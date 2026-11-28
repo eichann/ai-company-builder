@@ -1,6 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { buildConversationRows, rowsAboutRecord, markMatches, paginateConversationRows, paletteConsultations, listCountText } from './conversationRows'
+import { buildConversationRows, rowsAboutRecord, markMatches, paginateConversationRows, paletteConsultations, listCountText, consultationCount } from './conversationRows'
 import type { ChatSessionSummary } from '../../../shared/chat-history'
 const session = (id: string, extra: Partial<ChatSessionSummary> = {}): ChatSessionSummary => ({ id, companyId: 'company', title: id, messageCount: 0, preview: '', createdAt: '2026-01-01', updatedAt: '2026-01-01', ...extra })
 test('open conversations appear once, ahead of pinned and closed history', () => {
@@ -108,4 +108,9 @@ test('a blank new consultation is not counted: the first day says nothing, not �
   // Once something was sent (or a draft written), it counts; the blank tab beside it still does not.
   const had = buildConversationRows([session('had', { sent: true }), session('draft', { sent: false, draftInput: '見積の件' })], [blankTab], '')
   assert.equal(listCountText(had, false), '2件の相談')
+})
+test('a group heading counts like the list: the blank tab is left out, a search counts the rows it shows', () => {
+  const rows = buildConversationRows([session('had', { sent: true })], [{ id: 'blank', title: '新しい相談', sessionId: null }], '')
+  assert.equal(consultationCount(rows, false), 1)
+  assert.equal(consultationCount(rows, true), 2)
 })

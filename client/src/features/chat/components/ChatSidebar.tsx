@@ -6,7 +6,7 @@ import { ThingIcon } from '../../../shared/ui/ThingIcon'
 import { NewDot, StatusBadge } from '../../../shared/ui/primitives'
 
 import { startConsultationDrag } from '../../../shared/lib/dragTypes'
-import { paginateConversationRows, buildConversationRows, conversationLine, isEmptyConversation, rowsAboutRecord, markMatches, listCountText, type ConversationTab } from '../conversationRows'
+import { paginateConversationRows, buildConversationRows, conversationLine, isEmptyConversation, rowsAboutRecord, markMatches, listCountText, consultationCount, type ConversationTab } from '../conversationRows'
 import { useConsultationTopics } from '../consultationTopicsStore'
 import { groupConversationRows, type ConsultationStatus, type ConversationGroupKey } from '../consultationStatus'
 import { useConsultationStatuses } from '../consultationStatusStore'
@@ -79,7 +79,7 @@ function GroupHeading({ group, first, count, folded, unread, onToggle }: { group
       {group.key === 'pinned' && <PushPin size={11} weight="fill" aria-hidden />}{group.label}
       {unread && <NewDot className="ml-1" />}
     </span>
-    <span className="font-normal tabular-nums text-gray-500 dark:text-zinc-400">{count}件</span>
+    {count > 0 && <span className="font-normal tabular-nums text-gray-500 dark:text-zinc-400">{count}件</span>}
   </>
   if (!foldable) return <h3 className={sticky}><div className={tone}>{content}</div></h3>
   return <h3 className={sticky}>
@@ -172,8 +172,10 @@ export function ChatSidebar({ companyId, tabs, activeTabId, onSelectTab, onOpenS
   const statuses = useMemo(() => ({ get: (tabId: string) => statusOfTab(tabId, localStatuses, windows) }), [localStatuses, windows])
   const { visibleRows, remaining } = useMemo(() => paginateConversationRows(rows, historyLimit), [rows, historyLimit])
   const groups = useMemo(() => groupConversationRows(visibleRows, id => statuses.get(id)), [visibleRows, statuses])
-  // Counts include history not loaded yet (all of it is 終わったもの: closed conversations).
-  const groupCounts = useMemo(() => new Map(groupConversationRows(rows, id => statuses.get(id)).map(group => [group.key, group.rows.length])), [rows, statuses])
+  // Counts include history not loaded yet (all of it is 終わったもの: closed conversations); a blank new
+  // consultation is not counted (`consultationCount`), a search counts its matches.
+  const searching = !!query.trim()
+  const groupCounts = useMemo(() => new Map(groupConversationRows(rows, id => statuses.get(id)).map(group => [group.key, consultationCount(group.rows, searching)])), [rows, statuses, searching])
   // The header count is what the AI waits for; a blank new conversation is not counted.
   // Folded groups (remembered per company); a search shows every match.
   const { collapsed: storedCollapsed, toggle: toggleGroup } = useCollapsedGroups(companyId)
@@ -276,7 +278,7 @@ export function ChatSidebar({ companyId, tabs, activeTabId, onSelectTab, onOpenS
         {text && <button type="button" onClick={clearSearch} aria-label="検索をクリア"><X size={12} /></button>}
       </label>
       <p className="flex items-center gap-2 text-xs text-gray-500" aria-live="polite">
-        {loading ? '読み込んでいます' : listCountText(rows, !!query.trim())}
+        {loading ? '読み込んでいます' : listCountText(rows, searching)}
       </p>
     </div>
     {error && <div role="alert" className="px-3 pb-2 text-xs text-red-600">{error}<button onClick={() => refreshRef.current()} className="block underline mt-1">再読み込み</button></div>}
@@ -295,7 +297,7 @@ export function ChatSidebar({ companyId, tabs, activeTabId, onSelectTab, onOpenS
         </p>)}
       {!loading && !rows.length && <p className="p-3 text-xs text-gray-500">{query ? '一致する相談がありません。' : 'まだ相談はありません。'}</p>}
       {groups.map((group, groupIndex) => <section key={group.key} aria-label={group.label}>
-        <GroupHeading group={group} first={groupIndex === 0} count={groupCounts.get(group.key) ?? group.rows.length}
+        <GroupHeading group={group} first={groupIndex === 0} count={groupCounts.get(group.key) ?? 0}
           folded={collapsed.has(group.key)} onToggle={toggleGroup}
           unread={collapsed.has(group.key) && group.rows.some(row => row.tab && statuses.get(row.tab.id)?.state === 'unseen')} />
         <div id={`conversation-group-${group.key}`} hidden={collapsed.has(group.key)}>

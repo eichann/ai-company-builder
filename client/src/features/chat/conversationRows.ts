@@ -65,9 +65,17 @@ export function buildConversationRows(sessions: ChatSessionSummary[], tabs: Conv
  * on the first day is not a consultation yet, so it never makes 「1件の相談」.
  */
 export function listCountText(rows: readonly { session?: ChatSessionSummary }[], searching: boolean): string | null {
-  if (searching) return `${rows.length}件`
-  const count = rows.filter(row => !isEmptyConversation(row.session)).length
+  const count = consultationCount(rows, searching)
+  if (searching) return `${count}件`
   return count > 0 ? `${count}件の相談` : null
+}
+
+/**
+ * How many consultations `rows` hold, for the count under the search box and on each group heading: a search counts
+ * the rows it shows; otherwise a blank new consultation (`isEmptyConversation`) is not one yet and is left out.
+ */
+export function consultationCount(rows: readonly { session?: ChatSessionSummary }[], searching: boolean): number {
+  return searching ? rows.length : rows.filter(row => !isEmptyConversation(row.session)).length
 }
 
 /**

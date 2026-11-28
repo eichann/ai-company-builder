@@ -158,12 +158,13 @@ one place an added agent brings its own controls; everything else asks the regis
 - **Empty words** (owner decision 2026-11-28, 20番-8): the line under the search box is 「N件の相談」, 「N件」 while
   searching, and nothing for an empty list, which 「まだ相談はありません。」 already says (`listCountText`,
   `conversationRows.ts`). 「N件の相談」 leaves out a blank new consultation (`isEmptyConversation`: nothing sent, no
-  draft, not renamed or pinned), so a member's first day shows no count rather than 「1件の相談」. A conversation the member has not written in yet shows one line under the greeting
+  draft, not renamed or pinned), so a member's first day shows no count rather than 「1件の相談」; each group heading
+  counts the same way (`consultationCount`; a search counts the rows it shows) and shows no count at 0. A conversation the member has not written in yet shows one line under the greeting
   (`EMPTY_CONVERSATION_HINT`, `ChatMessageList.tsx`, the consultation named by `THING_NAMES`): where to write, and that
   it stays in the list; it goes with the first message. Tests: `src/features/chat/conversation-rows.test.ts`,
   `tests/ui/chat-panel.spec.ts` 「a first day…」.
 - Each group heading except あなたの番 folds its rows (owner, 2026-10-30): a button with
-  `aria-expanded` and a chevron, the count still shown. あなたの番 never folds, so what the AI waits
+  `aria-expanded` and a chevron, the count (if any) still shown. あなたの番 never folds, so what the AI waits
   for cannot be folded away; a folded group with an unread reply shows 新着 on its heading.
   Folded groups are remembered per company in localStorage (`chatCollapsedGroups:<companyId>`,
   `src/features/chat/hooks/useCollapsedGroups.ts`; unreadable → all open); while the search box
