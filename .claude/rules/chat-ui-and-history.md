@@ -157,7 +157,8 @@ one place an added agent brings its own controls; everything else asks the regis
   titled 「新しい相談」 (`chat.newChat`; saved titles stay). Test: `src/features/chat/conversation-line.test.ts`.
 - **Empty words** (owner decision 2026-11-28, 20番-8): the line under the search box is 「N件の相談」, 「N件」 while
   searching, and nothing for an empty list, which 「まだ相談はありません。」 already says (`listCountText`,
-  `conversationRows.ts`). A conversation the member has not written in yet shows one line under the greeting
+  `conversationRows.ts`). 「N件の相談」 leaves out a blank new consultation (`isEmptyConversation`: nothing sent, no
+  draft, not renamed or pinned), so a member's first day shows no count rather than 「1件の相談」. A conversation the member has not written in yet shows one line under the greeting
   (`EMPTY_CONVERSATION_HINT`, `ChatMessageList.tsx`, the consultation named by `THING_NAMES`): where to write, and that
   it stays in the list; it goes with the first message. Tests: `src/features/chat/conversation-rows.test.ts`,
   `tests/ui/chat-panel.spec.ts` 「a first day…」.

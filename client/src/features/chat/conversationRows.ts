@@ -59,11 +59,14 @@ export function buildConversationRows(sessions: ChatSessionSummary[], tabs: Conv
 }
 
 /**
- * The line under the search box: 「N件」 for a search, 「N件の相談」 otherwise — and nothing for an empty list, which
- * 「まだ相談はありません」 already says (owner decision 2026-11-28, 20番-8: never said twice).
+ * The line under the search box: 「N件」 for a search (the rows it shows), 「N件の相談」 otherwise — and nothing for an
+ * empty list, which 「まだ相談はありません」 already says (owner decision 2026-11-28, 20番-8: never said twice).
+ * 「N件の相談」 counts only consultations worth keeping (`isEmptyConversation`): the blank 「新しい相談」 a member sees
+ * on the first day is not a consultation yet, so it never makes 「1件の相談」.
  */
-export function listCountText(count: number, searching: boolean): string | null {
-  if (searching) return `${count}件`
+export function listCountText(rows: readonly { session?: ChatSessionSummary }[], searching: boolean): string | null {
+  if (searching) return `${rows.length}件`
+  const count = rows.filter(row => !isEmptyConversation(row.session)).length
   return count > 0 ? `${count}件の相談` : null
 }
 

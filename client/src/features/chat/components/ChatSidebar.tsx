@@ -276,7 +276,7 @@ export function ChatSidebar({ companyId, tabs, activeTabId, onSelectTab, onOpenS
         {text && <button type="button" onClick={clearSearch} aria-label="検索をクリア"><X size={12} /></button>}
       </label>
       <p className="flex items-center gap-2 text-xs text-gray-500" aria-live="polite">
-        {loading ? '読み込んでいます' : listCountText(rows.length, !!query.trim())}
+        {loading ? '読み込んでいます' : listCountText(rows, !!query.trim())}
       </p>
     </div>
     {error && <div role="alert" className="px-3 pb-2 text-xs text-red-600">{error}<button onClick={() => refreshRef.current()} className="block underline mt-1">再読み込み</button></div>}
