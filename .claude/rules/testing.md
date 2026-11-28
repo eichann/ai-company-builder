@@ -152,7 +152,7 @@ its latest window (#154); the renderer bundle ≤ 3.2 MiB JS (raised from 2.2 �
   conflicts between parallel PRs. Over 50 KB: lazy-load what is new, or split the change; an exception
   is the owner's decision. Locally: build the base into another folder and pass `--base`.
   **Stage pull requests** (owner decision 2026-11-29, #965): a stage branch's pull request into main
-  (`next/<topic>-stage-N`, one merge so the stage reverts as one) is held to the budget alone — the
+  (`next/<topic>-stage-N` of this repository, never a fork's; one merge so the stage reverts as one) is held to the budget alone — the
   growth is still printed — because each pull request it bundles passed the 50 KB guard against the
   stage branch (CI runs on `next/**`). Code lands on a stage branch only through such pull requests
   (and merges of main); a direct commit there would bypass the guard.
