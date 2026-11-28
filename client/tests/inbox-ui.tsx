@@ -5,11 +5,14 @@
 // the request through `getApproval`). What was opened shows in `#opened`, the ids marked read in
 // `#read`, an approval or a send that reached main in `#acted` (a row must never get there by itself).
 // `window.__acbInbox.approvedElsewhere()`: another PC approved the request — main reads again without it.
+// `window.__acbInbox.leaveCompany()`: the company era ends (another company opened), as appStore does.
 // `?theme=dark` for dark mode; `?offline=1`: marking read cannot reach the server. Synthetic data only.
 // `?plans=1`: 「ブラウザ操作」 is switched on — the slot gets the plans' list and the real plan card (a draft and a
 // run nobody knows the result of); `?plans=off`: switched off (no list handed in, as AppShell does). Every
 // `listBrowserPlans` reaching main counts in `#plan-reads`; a run, cancel or confirm shows in `#acted`.
 // `window.__acbInbox.planApprovedElsewhere()`: the draft was approved on another PC (the next read lacks it).
+// `window.__acbInbox.takenOff()` (with `?contact=`): taken off the contact's list — its reads answer missing; `#refreshes`
+// counts the inbox asking main to read the notices again (answered as not reached: the notices read before stay).
 // `&chatcard=1`: the draft's card as a consultation shows it, outside the inbox (its ［任せる］ runs it there).
 // `?many=N` (working through the inbox, notifications.md "Working through the inbox"): N more 新着 on a fixed clock
 // (2026-11-27), so the list has more than its first 15 rows; `&approvals=N` N more approvals waiting (approving lands,
@@ -29,12 +32,13 @@ import { listBrowserPlans } from '../src/features/browser-plans/api'
 import { planStatesVersion, subscribePlanStates } from '../src/features/browser-plans/planStore'
 import type { BrowserInboxPlans } from '../shared/browser-plans'
 import type { BrowserPlanView } from '../../shared/types/browser-plans'
-import type { NoticesState } from '../shared/notifications-app'
+import { NO_NOTICES, type NoticesState } from '../shared/notifications-app'
 import type { NotificationItem } from '../../shared/types/notifications'
 import type { ApprovalView } from '../../shared/types/approvals'
 import type { ContactFinishAnswer, ContactFinishRequest, ContactUndoAnswer, ContactUndoRequest, ContactView } from '../shared/contact-card'
 import { emitter, installElectronAPI } from './ui/fixtures/electron-api'
 import { useKeybindings } from '../src/shared/commands/commands'
+import { endCompanyEra } from '../src/shared/lib/companyEra'
 
 const params = new URLSearchParams(location.search)
 if (params.get('theme') === 'dark') document.documentElement.classList.add('dark')
@@ -99,6 +103,8 @@ let state: NoticesState = MANUAL ? manualState : {
     ],
   },
 }
+// `?empty=1`: a first day — nothing waits and nothing is new (owner decision 2026-11-28, 20番-8).
+if (params.get('empty') === '1') state = { available: true, myTurn: { total: 0, items: [], resting: 0 }, notices: { available: true, unread: 0, items: [] } }
 // A fixed clock for the rows added below (never the real date: a test must not change with the day it runs).
 const FIXED = (minute: number) => new Date(Date.UTC(2026, 10, 27, 0, 0) + minute * 60_000).toISOString()
 const MANY = Number(params.get('many') ?? 0)
@@ -215,6 +221,9 @@ function Preview() {
   const [planReads, setPlanReads] = useState(0)
   // Every read of the notices main hands over (`#state-reads`): going down the list must ask nothing more.
   const [stateReads, setStateReads] = useState(0)
+  // Each 「read the notices again now」 the inbox asked main for (`#refreshes`): it answers as not reached here, so the
+  // page keeps the notices read before (what a member sees until main's read comes back, or when it cannot).
+  const [refreshes, setRefreshes] = useState(0)
   installElectronAPI({
     listBrowserPlans: async () => { setPlanReads(n => n + 1); return { ok: true, inbox: browserInbox } },
     getBrowserPlan: async (_companyId, planId) => ({ ok: true, card: { plan: planView(planId), ready: { ok: true }, stoppedHere: false, runningHere: false, siteHost: MANUAL ? 'haishin.example.net' : 'manager.linestep.net' } }),
@@ -229,6 +238,7 @@ function Preview() {
     confirmBrowserExecution: async () => { setActed('confirm'); return { ok: false, offline: true, message: '（見本）' } },
     watchNotifications: async () => {},
     getNotificationsState: async () => { setStateReads(n => n + 1); return state },
+    refreshNotifications: async () => { setRefreshes(n => n + 1); return NO_NOTICES },
     onNotificationsChanged: changed.subscribe,
     markNotificationsRead: async (companyId, ids) => {
       if (params.get('offline') === '1') throw new Error('offline')
@@ -287,6 +297,7 @@ function Preview() {
       <pre id="acted">{acted}</pre>
       <pre id="plan-reads">{planReads}</pre>
       <pre id="state-reads">{stateReads}</pre>
+      <pre id="refreshes">{refreshes}</pre>
       {params.get('chatcard') === '1' && <section aria-label="相談のカード"><BrowserPlanCard companyId="co-preview" planId={DRAFT} /></section>}
       <div className="mt-auto h-[480px]" style={params.get('narrow') === '1' ? { width: 360 } : undefined}>{inbox && <BottomPanel content={inbox} onClose={() => setOpened('closed')} />}</div>
       {inbox?.dialog}
@@ -302,9 +313,17 @@ Object.assign(window, {
       state = { ...state, myTurn: { ...state.myTurn, total: state.myTurn.total - 1, items: state.myTurn.items.filter(i => i.type !== 'approval') } }
       changed.emit({ companyId: 'co-preview' })
     },
+    /** Another company opened (or a sign-out): what was started before answers into an era that has ended. */
+    leaveCompany() {
+      endCompanyEra()
+    },
     /** The browser plan's draft was approved on another PC: the next read of the plans no longer lists it. */
     planApprovedElsewhere() {
       browserInbox = { ...browserInbox, plans: [] }
+    },
+    /** Taken off the contact's 「この人たちだけ」: the server answers its reads as missing (the notices on screen stay). */
+    takenOff() {
+      contactNow = null
     },
     /** `&firstread=offline`: the server is reached again and the PC says it is online. */
     reconnect() {

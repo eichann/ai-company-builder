@@ -73,6 +73,8 @@ jobs:
         env:
           EVENT_NAME: ${{ github.event_name }}
           BASE_REF: ${{ github.base_ref }}
+          HEAD_REPO: ${{ github.event.pull_request.head.repo.full_name }}
+          THIS_REPO: ${{ github.repository }}
         run: .github/scripts/changed-areas.sh "$EVENT_NAME" "$BASE_REF"
 
   typecheck:
@@ -245,9 +247,22 @@ jobs:
           npx vite build
       - name: Renderer bundle size
         working-directory: client
+        # A stage branch's pull request into main (next/<topic>-stage-N, ux-stage-branches) only
+        # bundles pull requests that each passed the 50 KB growth guard against the stage branch,
+        # so it is held to the budget alone (owner decision 2026-11-29; testing.md); only from this
+        # repository's own branches (a fork's branch name proves nothing). The head ref
+        # goes through env, never into the script text.
+        env:
+          HEAD_REF: ${{ github.head_ref }}
+          BASE_REF: ${{ github.base_ref }}
+          HEAD_REPO: ${{ github.event.pull_request.head.repo.full_name }}
+          THIS_REPO: ${{ github.repository }}
         run: |
           npx vite build
-          if [ "${{ github.event_name }}" = "pull_request" ]; then
+          if [ "${{ github.event_name }}" = "pull_request" ] && [ "$BASE_REF" = "main" ] && [ "$HEAD_REPO" = "$THIS_REPO" ] && [[ "$HEAD_REF" =~ ^next/[a-z0-9-]+-stage-[0-9]+$ ]]; then
+            echo "[perf] stage pull request ($HEAD_REF): its pull requests each passed the growth guard; budget only"
+            node scripts/check-bundle-size.mjs dist --base ../../acb-base/client/dist --max-growth-kb 100000
+          elif [ "${{ github.event_name }}" = "pull_request" ]; then
             node scripts/check-bundle-size.mjs dist --base ../../acb-base/client/dist
           else
             node scripts/check-bundle-size.mjs dist
@@ -483,6 +498,8 @@ jobs:
         env:
           EVENT_NAME: ${{ github.event_name }}
           BASE_REF: ${{ github.base_ref }}
+          HEAD_REPO: ${{ github.event.pull_request.head.repo.full_name }}
+          THIS_REPO: ${{ github.repository }}
           BEFORE: ${{ github.event.before }}
         run: |
           if [ "$EVENT_NAME" = "pull_request" ]; then

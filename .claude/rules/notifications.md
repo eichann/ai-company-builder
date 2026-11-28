@@ -346,8 +346,8 @@ owner-only record, another company hear nothing; content-free) — mutation-chec
   `/records/my-turn` and `/me/notifications` for the company on screen with the session in the
   Cookie header — at `notifications:watch`, every 5 minutes, and on a `records` or `notifications`
   signal for that company (`agent-push-channel.ts` `onNotifications`, wired in `main.ts`). IPC
-  (`features/notifications/ipc.ts`): `notifications:watch` / `state` / `markRead` / `settings` /
-  `setSetting`, event `notifications:changed` (the inbox's only: the task list does not listen).
+  (`features/notifications/ipc.ts`): `notifications:watch` / `state` / `refresh` (read the company on screen again now and answer that look: `inbox.md` "A contact gone is no row at all") / `markRead` /
+  `settings` / `setSetting`, event `notifications:changed` (the inbox's only: the task list does not listen).
   Signals come once per burst (`push-signal-fanout.ts`, ≤ 250 ms after the first). A `records`
   signal also sends `records:changed` (the task list re-reads, `tasks-ui.md`); so does the member's
   own AI writing a record in this app, which also asks this watcher again at once. When the
@@ -452,7 +452,9 @@ replaced I1's ① 「the number = あなた待ち = this week's turn」 and ③ 
   records its newest notices name, ≤ 30). A contact whose reply is over with a やること left is in 「確認したもの」.
 - **Visibility is the server's**: every row comes from `/records/my-turn`, `/me/notifications`, the arrivals and the plans,
   which already left out what the member cannot read (and the contacts, read the same way); the inbox never filters on the
-  client instead. AppShell is keyed by company and `useNotices` drops another company's answer; a contact's read or press
+  client instead. The one thing it hides on top (never instead): a notice about a contact the store learnt is `gone` after
+  those notices were read — no row of any kind until main's read made after it (`notifications:refresh`) lists the id again
+  (`inbox.md` "A contact gone is no row at all"). AppShell is keyed by company and `useNotices` drops another company's answer; a contact's read or press
   answered after a company change shows nothing (the company era). **Nothing is stored** (`inboxView` rebuilds every
   answer; no new server table; the contact IPC of `inbox.md` is the only addition).
 - **Nothing irreversible from a row**: `InboxAction` has no approve or send — ［承認する…］ / ［開く…］ open the approval card
@@ -491,6 +493,11 @@ Never a row's own approve or send (unchanged): only the card's buttons act.
   never counted). **On one line** (decision 6): under 440 px (`KINDS_FIT_PX`, measured with `useIsNarrowerThan`)
   すべて and the first two stay and the rest are one 「その他」 select (`foldKinds`), which shows the kind chosen when it is
   among them. Another chip or kind is a new look.
+- **A first day** (owner decision 2026-11-28, 20番-8): while the look has no row at all under すべて
+  (`showsKindChips`, `workModel.ts`), the kind chips are hidden (a row of zeros says nothing) and, under 「新着」, one line
+  says what comes here (`INBOX_PURPOSE`: 「ここには、あなたが動かすもの（承認・送る前の確認・止まった仕事）と、新しい知らせが届きます。」).
+  A kind other than すべて keeps the chips, so the member can always go back. Tests: `src/features/inbox/workModel.test.ts`,
+  `tests/ui/inbox.spec.ts` 「a first day…」 (`inbox-ui.html?empty=1`).
 - **15 rows first** (decision 4, `INBOX_PAGE`): the first 15 rows across the sections in order (`paged`); reaching the end
   (`useWhenVisible`, an IntersectionObserver on a callback ref, no effect) or pressing 「続きを表示（あと N 件）」 draws 15 more.
   **The rows are what main already read**: going down asks the server nothing (`/records/my-turn` holds the turn's first
@@ -529,7 +536,9 @@ Never a row's own approve or send (unchanged): only the card's buttons act.
   (`besideDone.ts`: `openBeside` stamps the era the card was opened in — `Beside.era`, no card without one —, and
   `finishBeside` is the `onDone` of an approval, a mail draft, a browser plan and a 連絡 alike): a press answered in
   another era moves no row and says no 「『…』を片づけました」 — the old screen's callback once put company A's 件名 on
-  company B's list (Codex review of UX stage 2). A new kind of card gets the same `onDone`. Test: `besideDone.test.ts`.
+  company B's list (Codex review of UX stage 2). A new kind of card gets the same `onDone`. Test: `besideDone.test.ts`;
+  through the real approval card, `tests/ui/inbox.spec.ts` 「an approval answered after the company changed…」
+  (`inbox-ui.html` `window.__acbInbox.leaveCompany()`).
 - **Not here (stage 5, 案4's skeleton)**: folding the consultation list when a card opens beside (decision 5: today the chat
   pane is beside the middle, the bottom panel under it — folding the list would give the inbox no room), the 「連絡」
   destination with ［返事待ち］, the counts on the left destination, 案B (the card large with 前へ・次へ) on a narrow window.

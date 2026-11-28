@@ -196,6 +196,7 @@ contract.invoke jobProposals:candidate
 contract.invoke jobProposals:createSetWatch
 contract.invoke jobProposals:discard
 contract.invoke jobProposals:mine
+contract.invoke jobProposals:revise
 contract.invoke jobProposals:setWatchSkills
 contract.invoke jobProposals:submit
 contract.invoke jobProposals:withdraw
@@ -230,6 +231,7 @@ contract.invoke minutes:skip
 contract.invoke minutes:skipReading
 contract.invoke minutes:watch
 contract.invoke notifications:markRead
+contract.invoke notifications:refresh
 contract.invoke notifications:setSetting
 contract.invoke notifications:settings
 contract.invoke notifications:state
@@ -656,6 +658,7 @@ contract.type ElectronAPI.reconcileJobOccurrence = reconcileJobOccurrence: Invok
 contract.type ElectronAPI.reconcilePluginOperation = reconcilePluginOperation: Invoke<'pluginOperations:reconcile'>
 contract.type ElectronAPI.reconcileTaskRun = reconcileTaskRun: Invoke<'tasks:reconcile'>
 contract.type ElectronAPI.recreatePluginOperation = recreatePluginOperation: Invoke<'pluginOperations:recreate'>
+contract.type ElectronAPI.refreshNotifications = refreshNotifications: Invoke<'notifications:refresh'>
 contract.type ElectronAPI.registerAllowedRoot = registerAllowedRoot: Invoke<'fs:registerAllowedRoot'>
 contract.type ElectronAPI.registerBrowserPc = registerBrowserPc: Invoke<'browserDevice:register'>
 contract.type ElectronAPI.reloadDocView = reloadDocView: Invoke<'docView:reload'>
@@ -675,6 +678,7 @@ contract.type ElectronAPI.resumeJob = resumeJob: Invoke<'jobs:resume'>
 contract.type ElectronAPI.retryAiTurn = retryAiTurn: Invoke<'aiTurns:retry'>
 contract.type ElectronAPI.retryJobOccurrence = retryJobOccurrence: Invoke<'jobs:retryOccurrence'>
 contract.type ElectronAPI.retryTaskRun = retryTaskRun: Invoke<'tasks:retryRun'>
+contract.type ElectronAPI.reviseJobCandidate = reviseJobCandidate: Invoke<'jobProposals:revise'>
 contract.type ElectronAPI.rewatchJob = rewatchJob: Invoke<'jobs:rewatch'>
 contract.type ElectronAPI.runBrowserPlan = runBrowserPlan: Invoke<'browserPlans:run'>
 contract.type ElectronAPI.runBrowserWrite = runBrowserWrite: Invoke<'browserLines:runWrite'>
@@ -898,7 +902,7 @@ contract.type IpcInvokeChannels.'api:getCompanies' = 'api:getCompanies': { args:
 contract.type IpcInvokeChannels.'api:getDepartments' = 'api:getDepartments': { args: [companyId: string]; result: DepartmentsResult }
 contract.type IpcInvokeChannels.'app:closeResponse' = 'app:closeResponse': { args: [answer: 'ack' | 'close' | 'stay']; result: void }
 contract.type IpcInvokeChannels.'appCommand:respond' = 'appCommand:respond': { args: [requestId: string, answer: AppCommandAnswer]; result: void }
-contract.type IpcInvokeChannels.'appLink:acceptServer' = 'appLink:acceptServer': { args: []; result: SimpleResult }
+contract.type IpcInvokeChannels.'appLink:acceptServer' = 'appLink:acceptServer': { args: [shown: string]; result: SimpleResult }
 contract.type IpcInvokeChannels.'appLink:dismissServer' = 'appLink:dismissServer': { args: []; result: void }
 contract.type IpcInvokeChannels.'appLink:serverOffer' = 'appLink:serverOffer': { args: []; result: { server: string } | null }
 contract.type IpcInvokeChannels.'approvals:approve' = 'approvals:approve': { args: [companyId: string, approvalId: string, hash: string, reason: string]; result: ApprovalResult }
@@ -907,7 +911,7 @@ contract.type IpcInvokeChannels.'approvals:sameAs' = 'approvals:sameAs': { args:
 contract.type IpcInvokeChannels.'approvals:sendBack' = 'approvals:sendBack': { args: [companyId: string, approvalId: string, reason: string]; result: ApprovalResult }
 contract.type IpcInvokeChannels.'approvals:withdraw' = 'approvals:withdraw': { args: [companyId: string, approvalId: string]; result: ApprovalResult }
 contract.type IpcInvokeChannels.'auth:getSession' = 'auth:getSession': { args: []; result: SessionResult }
-contract.type IpcInvokeChannels.'auth:signIn' = 'auth:signIn': { args: [email: string, password: string]; result: AuthResult }
+contract.type IpcInvokeChannels.'auth:signIn' = 'auth:signIn': { args: [email: string, password: string, server: string]; result: AuthResult }
 contract.type IpcInvokeChannels.'auth:signOut' = 'auth:signOut': { args: []; result: SimpleResult }
 contract.type IpcInvokeChannels.'auth:signUp' = 'auth:signUp': { args: [email: string, password: string, name?: string]; result: AuthResult }
 contract.type IpcInvokeChannels.'backup:list' = 'backup:list': { args: [repoPath: string]; result: BackupListResult }
@@ -1054,6 +1058,7 @@ contract.type IpcInvokeChannels.'jobProposals:candidate' = 'jobProposals:candida
 contract.type IpcInvokeChannels.'jobProposals:createSetWatch' = 'jobProposals:createSetWatch': { args: [companyId: string, choice: SetWatchChoice]; result: SetWatchCandidateResult }
 contract.type IpcInvokeChannels.'jobProposals:discard' = 'jobProposals:discard': { args: [companyId: string, candidateId: string]; result: JobCandidateDiscardResult }
 contract.type IpcInvokeChannels.'jobProposals:mine' = 'jobProposals:mine': { args: [companyId: string]; result: MyJobProposalsResult }
+contract.type IpcInvokeChannels.'jobProposals:revise' = 'jobProposals:revise': { args: [companyId: string, candidateId: string, fingerprint: string, input: JobCandidateInput]; result: JobCandidateReviseResult }
 contract.type IpcInvokeChannels.'jobProposals:setWatchSkills' = 'jobProposals:setWatchSkills': { args: [companyId: string]; result: SetWatchSkillsResult }
 contract.type IpcInvokeChannels.'jobProposals:submit' = 'jobProposals:submit': { args: [companyId: string, candidateId: string, fingerprint: string]; result: JobProposalResult }
 contract.type IpcInvokeChannels.'jobProposals:withdraw' = 'jobProposals:withdraw': { args: [companyId: string, proposalId: string]; result: JobProposalResult }
@@ -1088,6 +1093,7 @@ contract.type IpcInvokeChannels.'minutes:skip' = 'minutes:skip': { args: [compan
 contract.type IpcInvokeChannels.'minutes:skipReading' = 'minutes:skipReading': { args: [companyId: string, meetingId: string, expectedVersion: number]; result: MeetingPressResult }
 contract.type IpcInvokeChannels.'minutes:watch' = 'minutes:watch': { args: [companyId: string | null]; result: void }
 contract.type IpcInvokeChannels.'notifications:markRead' = 'notifications:markRead': { args: [companyId: string, ids: string[] | 'all']; result: NoticesActionResult }
+contract.type IpcInvokeChannels.'notifications:refresh' = 'notifications:refresh': { args: [companyId: string]; result: NoticesState }
 contract.type IpcInvokeChannels.'notifications:setSetting' = 'notifications:setSetting': { args: [companyId: string, kind: string, on: boolean]; result: NoticesActionResult }
 contract.type IpcInvokeChannels.'notifications:settings' = 'notifications:settings': { args: [companyId: string]; result: { success: true; kinds: Record<string, boolean> } | { success: false; error: string } }
 contract.type IpcInvokeChannels.'notifications:state' = 'notifications:state': { args: [companyId: string]; result: NoticesState }
@@ -1283,7 +1289,7 @@ main.handle api:getCompanies @ features/auth/ipc.ts ()
 main.handle api:getDepartments @ features/auth/ipc.ts (companyId: string)
 main.handle app:closeResponse @ main.ts (answer: 'ack' | 'close' | 'stay')
 main.handle appCommand:respond @ features/app-commands/ipc.ts (requestId: string, answer: AppCommandAnswer)
-main.handle appLink:acceptServer @ features/app-link/ipc.ts ()
+main.handle appLink:acceptServer @ features/app-link/ipc.ts (shown?: unknown)
 main.handle appLink:dismissServer @ features/app-link/ipc.ts ()
 main.handle appLink:serverOffer @ features/app-link/ipc.ts ()
 main.handle approvals:approve @ features/approvals/ipc.ts (companyId, approvalId, hash, reason)
@@ -1292,7 +1298,7 @@ main.handle approvals:sameAs @ features/approvals/ipc.ts (companyId, approvalId,
 main.handle approvals:sendBack @ features/approvals/ipc.ts (companyId, approvalId, reason)
 main.handle approvals:withdraw @ features/approvals/ipc.ts (companyId, approvalId)
 main.handle auth:getSession @ features/auth/ipc.ts ()
-main.handle auth:signIn @ features/auth/ipc.ts (email: string, password: string)
+main.handle auth:signIn @ features/auth/ipc.ts (email: string, password: string, server: unknown)
 main.handle auth:signOut @ features/auth/ipc.ts ()
 main.handle auth:signUp @ features/auth/ipc.ts (email: string, password: string, name?: string)
 main.handle backup:list @ features/backups/ipc.ts (unsafeRepoPath: string)
@@ -1439,6 +1445,7 @@ main.handle jobProposals:candidate @ features/jobs/proposals.ts (companyId, cand
 main.handle jobProposals:createSetWatch @ features/jobs/proposals.ts (companyId, choice)
 main.handle jobProposals:discard @ features/jobs/proposals.ts (companyId, candidateId)
 main.handle jobProposals:mine @ features/jobs/proposals.ts (companyId)
+main.handle jobProposals:revise @ features/jobs/proposals.ts (companyId, candidateId, fingerprint, input)
 main.handle jobProposals:setWatchSkills @ features/jobs/proposals.ts (companyId)
 main.handle jobProposals:submit @ features/jobs/proposals.ts (companyId, candidateId, fingerprint)
 main.handle jobProposals:withdraw @ features/jobs/proposals.ts (companyId, proposalId)
@@ -1473,6 +1480,7 @@ main.handle minutes:skip @ features/minutes/ipc.ts (companyId, minutesId)
 main.handle minutes:skipReading @ features/minutes/ipc.ts (companyId, meetingId, expectedVersion)
 main.handle minutes:watch @ features/minutes/ipc.ts (companyId)
 main.handle notifications:markRead @ features/notifications/ipc.ts (companyId, ids)
+main.handle notifications:refresh @ features/notifications/ipc.ts (companyId)
 main.handle notifications:setSetting @ features/notifications/ipc.ts (companyId, kind, on)
 main.handle notifications:settings @ features/notifications/ipc.ts (companyId)
 main.handle notifications:state @ features/notifications/ipc.ts (companyId)
@@ -1596,8 +1604,8 @@ main.send sparse:progress @ features/download-choices/ipc.ts
 main.send tool-approval-request @ main.ts
 main.send voice:event @ voice-input.ts
 main.send writeAccess:changed @ main.ts
-preload acceptAppLinkServer -> invoke appLink:acceptServer()
-preload acceptAppLinkServer : () => Promise<SimpleResult>
+preload acceptAppLinkServer -> invoke appLink:acceptServer($0)
+preload acceptAppLinkServer : (shown: string) => Promise<SimpleResult>
 preload acceptJob -> invoke jobs:accept($0, $1, $2, $3)
 preload acceptJob : (companyId: string, jobId: string, version: number, fingerprint: string) => Promise<JobActionResult>
 preload actOnTask -> invoke tasks:act($0, $1, $2)
@@ -2056,6 +2064,8 @@ preload reconcileTaskRun -> invoke tasks:reconcile($0, $1, $2, $3)
 preload reconcileTaskRun : (companyId: string, runId: string, key: string, done: boolean) => Promise<TaskWriteResult>
 preload recreatePluginOperation -> invoke pluginOperations:recreate($0, $1, $2, $3, $4)
 preload recreatePluginOperation : (companyId: string, pluginId: string, operationId: string, confirm: boolean, conversationId?: string | undefined) => Promise<PluginOperationResult>
+preload refreshNotifications -> invoke notifications:refresh($0)
+preload refreshNotifications : (companyId: string) => Promise<NoticesState>
 preload registerAllowedRoot -> invoke fs:registerAllowedRoot($0)
 preload registerAllowedRoot : (path: string) => Promise<{ success: boolean; }>
 preload registerBrowserPc -> invoke browserDevice:register($0, $1)
@@ -2094,6 +2104,8 @@ preload retryJobOccurrence -> invoke jobs:retryOccurrence($0, $1, $2)
 preload retryJobOccurrence : (companyId: string, jobId: string, occurrenceId: string) => Promise<JobActionResult>
 preload retryTaskRun -> invoke tasks:retryRun($0, $1)
 preload retryTaskRun : (companyId: string, runId: string) => Promise<TaskWriteResult>
+preload reviseJobCandidate -> invoke jobProposals:revise($0, $1, $2, $3)
+preload reviseJobCandidate : (companyId: string, candidateId: string, fingerprint: string, input: JobCandidateInput) => Promise<JobCandidateReviseResult>
 preload rewatchJob -> invoke jobs:rewatch($0, $1, $2, $3)
 preload rewatchJob : (companyId: string, jobId: string, version: number, recordId: string) => Promise<JobActionResult>
 preload runBrowserPlan -> invoke browserPlans:run($0, $1, $2)
@@ -2170,8 +2182,8 @@ preload shareTask -> invoke tasks:share($0, $1, $2, $3)
 preload shareTask : (companyId: string, recordId: string, folder: string, expectedVersion: number) => Promise<TaskWriteResult>
 preload shareTaskToBundle -> invoke tasks:shareToBundle($0, $1, $2)
 preload shareTaskToBundle : (companyId: string, recordId: string, expectedVersion: number) => Promise<TaskWriteResult>
-preload signIn -> invoke auth:signIn($0, $1)
-preload signIn : (email: string, password: string) => Promise<AuthResult>
+preload signIn -> invoke auth:signIn($0, $1, $2)
+preload signIn : (email: string, password: string, server: string) => Promise<AuthResult>
 preload signOut -> invoke auth:signOut()
 preload signOut : () => Promise<SimpleResult>
 preload signUp -> invoke auth:signUp($0, $1, $2)

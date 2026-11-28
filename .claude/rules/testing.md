@@ -151,6 +151,11 @@ its latest window (#154); the renderer bundle ≤ 3.3 MiB JS (raised from 2.2 �
   a committed baseline: one runner and toolchain for both sizes, nothing to keep up to date, no
   conflicts between parallel PRs. Over 50 KB: lazy-load what is new, or split the change; an exception
   is the owner's decision. Locally: build the base into another folder and pass `--base`.
+  **Stage pull requests** (owner decision 2026-11-29, #965): a stage branch's pull request into main
+  (`next/<topic>-stage-N` of this repository, never a fork's; one merge so the stage reverts as one) is held to the budget alone — the
+  growth is still printed — because each pull request it bundles passed the 50 KB guard against the
+  stage branch (CI runs on `next/**`). Code lands on a stage branch only through such pull requests
+  (and merges of main); a direct commit there would bypass the guard.
 
 - **Files loaded on demand only** (`dist/vendor/`, 2026-11-28; owner decision asked in the pull request that added it):
   mermaid for a reply's diagrams (`chat-ui-and-history.md` "Diagrams in a reply") is one file there, loaded only when a

@@ -21,6 +21,7 @@ import type { GoogleFeature, GoogleRelayService } from '../shared/google'
 import type { MailAwaitReply, MailDraftEdit } from '../shared/outbound-mail'
 import type { AbsenceAddInput } from '../shared/absences'
 import type { SetWatchChoice } from '../shared/job-proposals'
+import type { JobCandidateInput } from '../../shared/core/job-proposals'
 import type { RecordsTableQuery } from '../shared/records-table'
 import type { AfterMeetingChange } from '../shared/after-meeting'
 import type { DocViewBounds } from '../shared/doc-frame'
@@ -85,8 +86,8 @@ const api: ElectronAPI = {
   // Authentication
   signUp: (email: string, password: string, name?: string) =>
     invoke('auth:signUp', email, password, name),
-  signIn: (email: string, password: string) =>
-    invoke('auth:signIn', email, password),
+  signIn: (email: string, password: string, server: string) =>
+    invoke('auth:signIn', email, password, server),
   signOut: () => invoke('auth:signOut'),
   getSession: () => invoke('auth:getSession'),
 
@@ -205,6 +206,7 @@ const api: ElectronAPI = {
   getMyJobProposals: (companyId: string) => invoke('jobProposals:mine', companyId),
   withdrawJobProposal: (companyId: string, proposalId: string) => invoke('jobProposals:withdraw', companyId, proposalId),
   discardJobCandidate: (companyId: string, candidateId: string) => invoke('jobProposals:discard', companyId, candidateId),
+  reviseJobCandidate: (companyId: string, candidateId: string, fingerprint: string, input: JobCandidateInput) => invoke('jobProposals:revise', companyId, candidateId, fingerprint, input),
   getSetWatchSkills: (companyId: string) => invoke('jobProposals:setWatchSkills', companyId),
   createSetWatchCandidate: (companyId: string, choice: SetWatchChoice) => invoke('jobProposals:createSetWatch', companyId, choice),
   getJobRepeatAsk: (companyId: string) => invoke('jobRepeatAsks:get', companyId),
@@ -264,6 +266,7 @@ const api: ElectronAPI = {
   retryAiTurn: (companyId: string, recordId: string) => invoke('aiTurns:retry', companyId, recordId),
   watchNotifications: (companyId: string | null) => invoke('notifications:watch', companyId),
   getNotificationsState: (companyId: string) => invoke('notifications:state', companyId),
+  refreshNotifications: (companyId: string) => invoke('notifications:refresh', companyId),
   markNotificationsRead: (companyId: string, ids: string[] | 'all') => invoke('notifications:markRead', companyId, ids),
   getNotificationSettings: (companyId: string) => invoke('notifications:settings', companyId),
   setNotificationSetting: (companyId: string, kind: string, on: boolean) => invoke('notifications:setSetting', companyId, kind, on),
@@ -384,7 +387,7 @@ const api: ElectronAPI = {
   setServerUrl: (url: string) => invoke('config:setServerUrl', url),
   validateServerUrl: (url: string) => invoke('config:validateServerUrl', url),
   getAppLinkServerOffer: () => invoke('appLink:serverOffer'),
-  acceptAppLinkServer: () => invoke('appLink:acceptServer'),
+  acceptAppLinkServer: (shown: string) => invoke('appLink:acceptServer', shown),
   dismissAppLinkServer: () => invoke('appLink:dismissServer'),
   getAgentEnvPassthrough: () => invoke('config:getAgentEnvPassthrough'),
   setAgentEnvPassthrough: (names: string[]) => invoke('config:setAgentEnvPassthrough', names),
