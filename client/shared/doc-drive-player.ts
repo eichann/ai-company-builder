@@ -32,7 +32,12 @@ export const DRIVE_PLAYER_ACTIONS = ['play', 'browser', 'cancel', 'close', 'unpl
 export type DrivePlayerAction = typeof DRIVE_PLAYER_ACTIONS[number]
 
 /** The page itself, the video's bytes, or an action. */
-export type DrivePlayerTarget = { token: string; kind: 'page' } | { token: string; kind: 'video' } | { token: string; kind: 'action'; action: DrivePlayerAction }
+export type DrivePlayerTarget =
+  | { token: string; kind: 'page' }
+  | { token: string; kind: 'video' }
+  | { token: string; kind: 'action'; action: DrivePlayerAction }
+  /** Where its playing video is (`at/<milliseconds>`, at most about a second old): ［続きから再生］ when a hidden page answers late. */
+  | { token: string; kind: 'position'; at: number }
 
 /** The address of a player's page (`?v=` only makes each load its own). */
 export function drivePlayerPageUrl(token: string, version = 0): string {
@@ -41,7 +46,7 @@ export function drivePlayerPageUrl(token: string, version = 0): string {
 
 /**
  * Read a player address on the raw string: exactly `acb-drive-video://<token>/` then nothing (the
- * page), `video` (its bytes) or one of the actions; a query or fragment is dropped. Anything else —
+ * page), `video` (its bytes), one of the actions or `at/<ms>` (where its video is); a query or fragment is dropped. Anything else —
  * another path, a user-info or port, an encoded name — is null.
  */
 export function parseDrivePlayerUrl(url: unknown): DrivePlayerTarget | null {
@@ -58,6 +63,8 @@ export function parseDrivePlayerUrl(url: unknown): DrivePlayerTarget | null {
   if (!DRIVE_PLAYER_TOKEN_RE.test(token)) return null
   if (path === '') return { token, kind: 'page' }
   if (path === 'video') return { token, kind: 'video' }
+  const position = /^at\/(\d{1,9})$/.exec(path)
+  if (position) return { token, kind: 'position', at: Number(position[1]) / 1000 }
   return (DRIVE_PLAYER_ACTIONS as readonly string[]).includes(path) ? { token, kind: 'action', action: path as DrivePlayerAction } : null
 }
 

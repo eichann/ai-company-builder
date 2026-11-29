@@ -37,7 +37,7 @@ import type { DocViewHandle, DocViewHooks, DocViewPort } from './features/doc-fr
 import { REVIEW_WORLD } from './features/doc-frames/review-world'
 import { DRIVE_PLAYER_SCHEME, parseDrivePlayerUrl } from '../shared/doc-drive-player'
 import type { DrivePlayerHandle, DrivePlayerHooks, DrivePlayerPort } from './features/doc-frames/players'
-import { stageCode } from './features/doc-frames/player-page'
+import { stageCode, SUSPEND_CODE } from './features/doc-frames/player-page'
 
 /** A focus of the view counts as the member's when a click (or touch) in it came this close to it. */
 export const FOCUS_CLICK_WINDOW_MS = 600
@@ -482,8 +482,6 @@ export function createDocViewShell(options: DocViewShellOptions): DocViewPort {
 }
 
 
-/** Pause a player's video and answer where it was (seconds): ACB's own page, no document in it. */
-const SUSPEND_CODE = `(() => { const v = document.querySelector('video'); if (!v) return null; v.pause(); return v.currentTime })()`
 
 /** In memory (no `persist:`): ACB's players over a document's Drive videos have a session of their own. */
 export const PLAYER_PARTITION = 'acb-player'
@@ -597,12 +595,13 @@ export function createDrivePlayerShell(options: DrivePlayerShellOptions): DriveP
       }
       contents.setWebRTCIPHandlingPolicy('disable_non_proxied_udp')
       contents.setWindowOpenHandler(() => ({ action: 'deny' }))
-      // Only its own page loads; its own actions are asked for by going to them (refused, then acted on).
+      // Only its own page loads; its own actions (and where its video is) are asked for by going to them (refused, then acted on).
       const navigate = (event: { url: string; isMainFrame: boolean; preventDefault: () => void }) => {
         const target = parseDrivePlayerUrl(event.url)
         if (event.isMainFrame && target && target.token === token && target.kind === 'page') return
         event.preventDefault()
         if (event.isMainFrame && target && target.token === token && target.kind === 'action') hooks.onAction(id, target.action)
+        if (event.isMainFrame && target && target.token === token && target.kind === 'position') hooks.onPosition(id, target.at)
       }
       contents.on('will-frame-navigate', navigate)
       contents.on('will-redirect', event => event.preventDefault())

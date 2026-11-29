@@ -15,7 +15,7 @@ import { registerLocalFileScheme } from '../../electron/electron-adapter'
 import { createDocViewShell, createDrivePlayerShell } from '../../electron/doc-view'
 import { createDocFrames } from '../../electron/features/doc-frames/protocol'
 import { createDocViews } from '../../electron/features/doc-frames/views'
-import { createDrivePlayers } from '../../electron/features/doc-frames/players'
+import { createDrivePlayers, type DrivePlayerPort } from '../../electron/features/doc-frames/players'
 import { DRIVE_PLAYER_SCHEME } from '../../shared/doc-drive-player'
 
 const dir = process.env.PLAYER_TEST_DIR!
@@ -150,9 +150,11 @@ const d = document.createElement('iframe'); d.src = ${JSON.stringify(drive(SCRIP
   // again PLAYER_PAGE_RELOADS times, no more, and then shows 「もう一度」 (whose page is refused the same way).
   let refuseNewPlayers: Set<number> | null = null
   const refusedAlways = new Set<string>()
+  /** Where each player's page last said its video was (its `at/<ms>`, passed on to the players unchanged). */
+  const positions = new Map<number, number>()
   const players = createDrivePlayers({
     // The server's answers, with one page answer redirected on demand (the redirect guard).
-    shell: server => createDrivePlayerShell({
+    shell: server => withPositions(createDrivePlayerShell({
       ...server,
       owns: (pageId, url) => {
         const isPage = /\/\?v=\d+$/.test(url)
@@ -167,7 +169,7 @@ const d = document.createElement('iframe'); d.src = ${JSON.stringify(drive(SCRIP
         return server.serve(request)
       },
       log: { warn: () => {} },
-    }),
+    }), positions),
     stream: (companyId, fileId, range, signal) => fetch(`http://127.0.0.1:${fake.port}/api/companies/${companyId}/me/google/drive/view/${fileId}`, { signal, headers: { Cookie: 'session=member', ...(range ? { Range: range } : {}) } }),
     pick: async (_companyId, fileId) => { picks.push(fileId); fake.pick(); return { ok: true, kept: true } },
     openExternal: async () => {},
@@ -258,6 +260,12 @@ const d = document.createElement('iframe'); d.src = ${JSON.stringify(drive(SCRIP
   // Hidden while it plays (an overlay of the app): paused and stopped; ［続きから再生］ goes on from where it was.
   // Paused at 0.5 s (it was sought to 0.8 s above): where it is when it is hidden.
   await pa.executeJavaScript('new Promise(r => { const v = document.querySelector("video"); v.onseeked = () => r(0); v.currentTime = 0.5; setTimeout(r, 3000) })', true).catch(() => {})
+  // Until main has heard where it is (the page tells it on the seek), up to 5 s.
+  for (let i = 0; i < 50 && positions.get(pa.id) !== 0.5; i++) await wait(100)
+  // Its page busy for 1.5 s as it is hidden (a hidden, throttled player on a busy computer answers late; CI
+  // macOS answered after the 1 s bound and the video started again from the beginning): where its page last
+  // said it was is what ［続きから再生］ goes on from.
+  await pa.executeJavaScript('setTimeout(() => { const t = Date.now(); while (Date.now() - t < 1500); }, 0); 0', true).catch(() => {})
   views.place(viewId, win.webContents.id, null)
   // Waits until the player has paused itself (no <video> left), up to 10 s on a busy runner.
   for (let i = 0; i < 100 && (await pa.executeJavaScript('!!document.querySelector("video")', true).catch(() => false)); i++) await wait(100)
@@ -368,3 +376,8 @@ const d = document.createElement('iframe'); d.src = ${JSON.stringify(drive(SCRIP
 }
 
 void app.whenReady().then(() => run().catch(fail))
+
+/** The shell, with each player's reported position recorded on the way to the players. */
+function withPositions<T extends { create: DrivePlayerPort['create'] }>(shell: T, positions: Map<number, number>): T {
+  return { ...shell, create: (windowId, hooks) => shell.create(windowId, { ...hooks, onPosition: (id, at) => { positions.set(id, at); hooks.onPosition(id, at) } }) }
+}
