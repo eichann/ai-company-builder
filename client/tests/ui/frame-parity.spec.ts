@@ -306,3 +306,95 @@ test('destination frame: the inbox’s card tab is not restored after a restart,
   await expect(page.locator('[data-destination="inbox"]')).toHaveAttribute('aria-current', 'page')
   expectNoPageErrors(state)
 })
+
+// The consultation's list (UX stage 5 S4, decisions 21・22 #5 and #12; destinationLayout.ts `consultationListPlacement`):
+// in the destination frame it starts open beside the conversation in a window of 1600 px or more, is folded and opens
+// over the conversation in a narrower one, and folds first when the middle would get too narrow; the conversation
+// stays. Entering a placement applies its default; within one only the member opens or closes it.
+const consultationList = (page: Page) => page.locator('[data-consultation-list]')
+const listToggle = (page: Page) => page.getByRole('button', { name: 'AIへの相談の一覧を開閉' })
+const MESSAGE = '営業部の訪問メモ_1123.md を読んで、A社の田村さんへのお礼メールの下書きを'
+const boxOf = async (locator: ReturnType<Page['locator']>) => (await locator.boundingBox())!
+/** The middle's width: between the list column's divider and the consultation's. */
+const middleWidth = async (page: Page) => {
+  const listEdge = await boxOf(page.getByRole('separator', { name: '一覧と中身の境目' }))
+  return (await boxOf(chatDivider(page, 'destinations'))).x - (listEdge.x + listEdge.width)
+}
+
+test('destination frame: the consultation list starts open beside the conversation from 1600 px; under 1600 it is folded and opens over it', async ({ page }) => {
+  await page.setViewportSize({ width: 1700, height: 900 })
+  const state = await openPreview(page, 'skill-layout', { frame: 'destinations', manual: '1' })
+  // A list destination (Skill covers the middle, so it would need only the side's minimum).
+  await place(page, /^ファイル$/).click()
+  const conversation = page.getByText(MESSAGE)
+  await expect(consultationList(page)).toHaveAttribute('data-consultation-list', 'beside')
+  await expect(conversation).toBeVisible()
+  // Beside: the list ends where the conversation's column starts, and the middle keeps its 360 px.
+  const list = await boxOf(consultationList(page))
+  expect(list.x + list.width).toBeLessThanOrEqual((await boxOf(conversation)).x)
+  expect(await middleWidth(page)).toBeGreaterThanOrEqual(360)
+  await page.screenshot({ path: 'test-results/frame-destinations-list-beside.png' })
+
+  // Narrower than 1600: the list folds, the conversation stays; opened by hand it goes over the conversation.
+  await page.setViewportSize({ width: 1599, height: 900 })
+  await expect(consultationList(page)).toHaveCount(0)
+  await expect(conversation).toBeVisible()
+  await listToggle(page).click()
+  await expect(consultationList(page)).toHaveAttribute('data-consultation-list', 'over')
+  // Within the narrow band the hand choice holds while the window changes.
+  await page.setViewportSize({ width: 1400, height: 900 })
+  await expect(consultationList(page)).toHaveAttribute('data-consultation-list', 'over')
+  await page.screenshot({ path: 'test-results/frame-destinations-list-over.png' })
+
+  // Back to 1600: beside and open again; a hand close gives its room back to the middle and holds within that band.
+  await page.setViewportSize({ width: 1600, height: 900 })
+  await expect(consultationList(page)).toHaveAttribute('data-consultation-list', 'beside')
+  const besideMiddle = await middleWidth(page)
+  await listToggle(page).click()
+  await expect(consultationList(page)).toHaveCount(0)
+  await expect.poll(() => middleWidth(page)).toBe(besideMiddle + 256)
+  await page.setViewportSize({ width: 1750, height: 900 })
+  await expect(consultationList(page)).toHaveCount(0)
+  await expect(conversation).toBeVisible()
+  expectNoPageErrors(state)
+})
+
+test('destination frame: when the middle would get too narrow, the consultation list folds before any pane gets smaller', async ({ page }) => {
+  // List column 400 + consultation 700: the list fits beside (the middle keeping 360) only from 1804 px.
+  await page.setViewportSize({ width: 1900, height: 900 })
+  const seed = { 'frameLayout:demo': JSON.stringify({ version: 1, list: 400, chat: 700 }) }
+  const state = await openPreview(page, 'skill-layout', { frame: 'destinations', manual: '1', seed: JSON.stringify(seed) })
+  await place(page, /^ファイル$/).click()
+  const divider = chatDivider(page, 'destinations')
+  await expect(consultationList(page)).toHaveAttribute('data-consultation-list', 'beside')
+  await expect(divider).toHaveAttribute('aria-valuenow', '700')
+
+  await page.setViewportSize({ width: 1700, height: 900 })
+  await expect(consultationList(page)).toHaveCount(0)
+  // The conversation keeps the width the member chose: the list gave its room to the middle.
+  await expect(divider).toHaveAttribute('aria-valuenow', '700')
+  await expect(page.getByText(MESSAGE)).toBeVisible()
+  expect(await middleWidth(page)).toBeGreaterThanOrEqual(360)
+
+  // The member's own resize never brings the list back under the pointer (Codex review): the divider follows the keys.
+  await divider.focus()
+  for (let i = 0; i < 2; i++) await page.keyboard.press('Shift+ArrowRight')
+  await expect(divider).toHaveAttribute('aria-valuenow', '572')
+  await expect(consultationList(page)).toHaveCount(0)
+  // A change of the window decides again: now it fits beside.
+  await page.setViewportSize({ width: 1720, height: 900 })
+  await expect(consultationList(page)).toHaveAttribute('data-consultation-list', 'beside')
+  await expect(divider).toHaveAttribute('aria-valuenow', '572')
+  expectNoPageErrors(state)
+})
+
+test('classic frame: the consultation list stays closed at the start even in a wide window (unchanged)', async ({ page }) => {
+  await page.setViewportSize({ width: 1700, height: 900 })
+  const state = await openPreview(page, 'skill-layout', { frame: 'classic', manual: '1' })
+  await expect(page.getByText(MESSAGE)).toBeVisible()
+  await expect(consultationList(page)).toHaveCount(0)
+  await listToggle(page).click()
+  // The classic pane (416 px) is under 680 px: the list goes over the conversation, as before.
+  await expect(consultationList(page)).toHaveAttribute('data-consultation-list', 'over')
+  expectNoPageErrors(state)
+})

@@ -276,7 +276,19 @@ D7–D9, confirmed 2026-10-30).
   ファイル beside it in classic). Its sizes are `features/workspace/destinationLayout.ts` (pure, tested): the
   split tree's rules on the window less the strip, saved under `frameLayout:<company id>` = `{ version: 1, list, chat }`
   (`useSplitLayout`'s `LayoutStorage`); it never writes the classic `layout:<company id>`, so switching back shows the
-  classic layout as it was. **The switch** is `src/app/frameChoice.ts`: this PC only (localStorage `appFrame` =
+  classic layout as it was. **The consultation list in the destination frame** (S4, decisions 21・22 #5 and #12):
+  open beside the conversation from a 1600 px window, folded and opened over the conversation under it, and folded
+  first when the middle would go under `MIDDLE_MIN` with it beside — before the window takes room from the
+  consultation or the list column (`consultationListPlacement`, `DESTINATION_LAYOUT_STORAGE.chatAside`). Beside, the
+  list's 256 px (`CONSULTATION_LIST_WIDTH`, ChatSidebar's `w-64`) is drawn on top of the consultation's saved width
+  (`useSplitLayout` `chatAside`, `PaneView.chatAside`), so folding gives the room to the middle and the saved size
+  stays the conversation's; with it beside, a drag of either divider stops where the middle keeps its minimum. The
+  placement is decided again only when the window, the panes shown or the company change (and on 「いつもの形に戻す」),
+  never by the member's own drag or keys, so a divider never jumps under the pointer; it depends on no measurement, so
+  it cannot loop. Open / closed is AppShell's state (`consultationListOpen`: entering beside opens, entering over folds,
+  within one placement the member's toggle holds), handed to `ChatPanel` `consultationList`; closed beside gives the
+  256 px back to the middle. Tests: `destinationLayout.test.ts` (1599 / 1600, 1803 / 1804), `frame-parity.spec.ts`
+  「the consultation list …」. **The switch** is `src/app/frameChoice.ts`: this PC only (localStorage `appFrame` =
   `classic` | `destinations`; unreadable or unknown → the default, **`destinations`** during the four weeks), one item
   in あなたの丸 → 「表示・言語」 (「前の画面の形に戻す」 / 「新しい画面の形にする」); AppShell picks the frame and its
   order. The consultation and the open tabs stay mounted across a switch (`shared/hooks/useKeptPart.tsx`: a portal

@@ -59,6 +59,18 @@ interface ChatPanelProps {
    * the start, it hid the conversation in a narrow pane); preview pages that test the list open it.
    */
   listOpenAtStart?: boolean
+  /**
+   * The list as the frame places it (the destination frame): beside the conversation or over it, and whether it is
+   * open (the frame's state: what is beside takes room from the middle). Absent = the classic rule: the panel's own
+   * open state (`listOpenAtStart`), beside the conversation, over it in a pane under 680 px. The conversation always stays.
+   */
+  consultationList?: ConsultationListView
+}
+
+export interface ConsultationListView {
+  placement: 'beside' | 'over'
+  open: boolean
+  onOpenChange: (open: boolean) => void
 }
 
 const NO_AI_TURNS: readonly AiTurnCandidate[] = []
@@ -70,13 +82,16 @@ export function ChatPanel(props: ChatPanelProps) {
   return <CompanyChatPanel key={`${userId}:${companyId}`} userId={userId} {...props} />
 }
 
-function CompanyChatPanel({ userId, departmentPath, activeDepartment, slashCommands, paneId = 'chat', aiTurnQueue = NO_AI_TURNS, onAiTurnItems, features, focus, todayFolder, listOpenAtStart = false }: ChatPanelProps & { userId: string }) {
+function CompanyChatPanel({ userId, departmentPath, activeDepartment, slashCommands, paneId = 'chat', aiTurnQueue = NO_AI_TURNS, onAiTurnItems, features, focus, todayFolder, listOpenAtStart = false, consultationList }: ChatPanelProps & { userId: string }) {
   const { t } = useTranslation()
   const chatServer = useChatServer()
   const currentCompany = useAppStore((s) => s.currentCompany)
 
-  const [panelRef, compact] = useIsNarrowerThan<HTMLDivElement>(680)
-  const [sidebarOpen, setSidebarOpen] = useState(listOpenAtStart)
+  const [panelRef, narrow] = useIsNarrowerThan<HTMLDivElement>(680)
+  const [ownListOpen, setOwnListOpen] = useState(listOpenAtStart)
+  const sidebarOpen = consultationList ? consultationList.open : ownListOpen
+  const setSidebarOpen = consultationList ? consultationList.onOpenChange : setOwnListOpen
+  const compact = consultationList ? consultationList.placement === 'over' : narrow
   const [showSettings, setShowSettings] = useState(false)
 
   // The chat's working folder (ChatConversation: departmentPath || the company root).
@@ -214,7 +229,7 @@ function CompanyChatPanel({ userId, departmentPath, activeDepartment, slashComma
 
   const openSettings = useCallback(() => setShowSettings(true), [])
   const openInWindow = useCallback((sessionId: string) => { void moveToWindow(sessionId) }, [moveToWindow])
-  const toggleSidebar = useCallback(() => setSidebarOpen(open => !open), [])
+  const toggleSidebar = useCallback(() => setSidebarOpen(!sidebarOpen), [setSidebarOpen, sidebarOpen])
   // The layout passes a new object on every render; only its value matters.
   const departmentName = activeDepartment?.name
   const departmentFolder = activeDepartment?.folder
@@ -266,7 +281,7 @@ function CompanyChatPanel({ userId, departmentPath, activeDepartment, slashComma
     <div ref={panelRef} className="h-full relative flex min-w-0" {...commandArea('chat', paneId)}>
       {sidebarOpen && <>
         {compact && <button aria-label="AIへの相談の一覧を閉じる" className="absolute inset-0 bg-black/20 z-20" onClick={() => setSidebarOpen(false)} />}
-        <div className={compact ? 'absolute inset-y-0 left-0 z-30 shadow-xl' : 'shrink-0'}>
+        <div className={compact ? 'absolute inset-y-0 left-0 z-30 shadow-xl' : 'shrink-0'} data-consultation-list={compact ? 'over' : 'beside'}>
           <ChatSidebar companyId={currentCompany!.id} tabs={tabs} activeTabId={activeTabId} focus={focus}
             windows={chatWindows} onOpenInWindow={id => void moveToWindow(id)}
             onSelectTab={id => { setActiveTabId(id); if (compact) setSidebarOpen(false) }}

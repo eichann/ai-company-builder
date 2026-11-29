@@ -1,6 +1,9 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { DESTINATION_LAYOUT_STORAGE, DESTINATION_STRIP_WIDTH, parseDestinationLayout, serializeDestinationLayout } from './destinationLayout'
+import {
+  CONSULTATION_LIST_WIDTH, DESTINATION_LAYOUT_STORAGE, DESTINATION_STRIP_WIDTH, consultationListOpen, consultationListPlacement, parseDestinationLayout,
+  serializeDestinationLayout,
+} from './destinationLayout'
 import { CLASSIC_LAYOUT_STORAGE, DEFAULT_LAYOUT, MIDDLE_MIN, fitLayout, layoutAfterResize, paneRange, paneSize, serializeLayout, withPaneSize, type PaneView } from './layoutTree'
 
 const ALL: PaneView = { leftShown: true, chatShown: true, middleShown: true }
@@ -50,4 +53,67 @@ test('dragging the list column stops where the middle would go under 360 px besi
   const { max } = paneRange('fileTree', shown, window - DESTINATION_STRIP_WIDTH, ALL)
   const after = layoutAfterResize(DEFAULT_LAYOUT, shown, 'files', 'fileTree', max)
   assert.equal(middleOf(window, drawn(after, window)), MIDDLE_MIN)
+})
+
+// The consultation list (UX stage 5 S4, decisions 21・22 #5 and #12): beside the conversation from 1600 px, over it
+// below; when the middle would go under its minimum, the list folds before any pane is made smaller.
+const placementIn = (window: number, layout = DEFAULT_LAYOUT, view = ALL) =>
+  consultationListPlacement(drawn(layout, window, view), window - DESTINATION_STRIP_WIDTH, view)
+const asideIn = (window: number, layout = DEFAULT_LAYOUT, view = ALL) =>
+  DESTINATION_LAYOUT_STORAGE.chatAside!(drawn(layout, window, view), window - DESTINATION_STRIP_WIDTH, view)
+
+test('the consultation list sits beside the conversation from a 1600 px window, over it in a narrower one', () => {
+  assert.equal(placementIn(1600), 'beside')
+  assert.equal(placementIn(1599), 'over')
+  assert.equal(placementIn(1280), 'over')
+  assert.equal(asideIn(1600), CONSULTATION_LIST_WIDTH)
+  assert.equal(asideIn(1599), 0)
+})
+
+test('a middle that would get too narrow folds the list first: beside only while the middle keeps its minimum with the list', () => {
+  // left 400 + chat 700: the middle keeps 360 with the list beside only from 80 + 404 + 704 + 256 + 360 = 1804 px.
+  const wide = { ...DEFAULT_LAYOUT, files: withPaneSize(DEFAULT_LAYOUT.files, 'fileTree', 400), screen: withPaneSize(DEFAULT_LAYOUT.screen, 'chat', 700) }
+  assert.equal(placementIn(1804, wide), 'beside')
+  assert.equal(placementIn(1803, wide), 'over')
+  // Folded, the panes keep the sizes the member chose (nothing is made smaller yet) and the middle gets the room.
+  const folded = drawn(wide, 1803)
+  assert.equal(paneSize(folded.screen, 'chat'), 700)
+  assert.equal(paneSize(folded.files, 'fileTree'), 400)
+  assert.ok(middleOf(1803, folded) >= MIDDLE_MIN)
+  // Beside, the middle has at least its minimum after the list is drawn.
+  const beside = fitLayout(wide, 1804 - DESTINATION_STRIP_WIDTH, { ...ALL, chatAside: CONSULTATION_LIST_WIDTH })
+  assert.equal(middleOf(1804, beside) - CONSULTATION_LIST_WIDTH, MIDDLE_MIN)
+})
+
+test('no list beside a hidden consultation; a wide destination (Skill) needs only the side’s minimum', () => {
+  assert.equal(placementIn(2400, DEFAULT_LAYOUT, { ...ALL, chatShown: false }), 'over')
+  const big = { ...DEFAULT_LAYOUT, screen: withPaneSize(DEFAULT_LAYOUT.screen, 'chat', 900) }
+  // 80 + 264 + 904 + 256 + 360 = 1864 with the middle shown; a wide destination covers it (side minimum 300, no left room).
+  assert.equal(placementIn(1700, big), 'over')
+  assert.equal(placementIn(1700, big, { ...ALL, middleShown: false }), 'beside')
+})
+
+const withLayoutChat = (layout: ReturnType<typeof drawn>, chat: number) => ({ ...layout, screen: withPaneSize(layout.screen, 'chat', chat) })
+
+test('with the list beside, a drag of the consultation or the list column stops where the middle keeps its minimum', () => {
+  const window = 1700
+  const view = { ...ALL, chatAside: CONSULTATION_LIST_WIDTH }
+  const shown = fitLayout(DEFAULT_LAYOUT, window - DESTINATION_STRIP_WIDTH, view)
+  const chatMax = paneRange('chat', shown, window - DESTINATION_STRIP_WIDTH, view).max
+  const treeMax = paneRange('fileTree', shown, window - DESTINATION_STRIP_WIDTH, view).max
+  assert.equal(middleOf(window, withLayoutChat(shown, chatMax)) - CONSULTATION_LIST_WIDTH, MIDDLE_MIN)
+  assert.equal(middleOf(window, { ...shown, files: withPaneSize(shown.files, 'fileTree', treeMax) }) - CONSULTATION_LIST_WIDTH, MIDDLE_MIN)
+  // So a drag never makes the list fold under the pointer: at the drag's end it still fits beside.
+  assert.equal(consultationListPlacement(withLayoutChat(shown, chatMax), window - DESTINATION_STRIP_WIDTH, ALL), 'beside')
+})
+
+test('the list opens when it comes beside and folds when it goes over; within one placement the member’s choice holds', () => {
+  assert.equal(consultationListOpen(null, 'beside'), true)
+  assert.equal(consultationListOpen(null, 'over'), false)
+  // A hand close beside, a hand open over: kept while the placement stays.
+  assert.equal(consultationListOpen({ placement: 'beside', open: false }, 'beside'), false)
+  assert.equal(consultationListOpen({ placement: 'over', open: true }, 'over'), true)
+  // Another placement: its default, whatever was chosen before.
+  assert.equal(consultationListOpen({ placement: 'beside', open: true }, 'over'), false)
+  assert.equal(consultationListOpen({ placement: 'over', open: false }, 'beside'), true)
 })

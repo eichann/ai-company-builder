@@ -3,13 +3,44 @@
 // panel. Saved per company under its own key, `frameLayout:<company id>`, never the classic frame's
 // `layout:<company id>`: switching back shows the classic layout as the member left it.
 // The size rules are layoutTree.ts's, applied to the window minus the strip.
-import { DEFAULT_LAYOUT, PANE_LIMITS, withPaneSize, type LayoutStorage, type WorkspaceLayout } from './layoutTree'
+import { DEFAULT_LAYOUT, PANE_LIMITS, spareWidth, withPaneSize, type LayoutStorage, type PaneView, type WorkspaceLayout } from './layoutTree'
 import { clampWidth } from './panelResize'
 
 /** The strip of destinations at the far left: fixed, never resized or hidden (names always shown). Tailwind `w-20`. */
 export const DESTINATION_STRIP_WIDTH = 80
 export const DESTINATION_LAYOUT_KEY_PREFIX = 'frameLayout:'
 const DESTINATION_LAYOUT_VERSION = 1
+
+/** The list of consultations beside the conversation (ChatSidebar, Tailwind `w-64`). */
+export const CONSULTATION_LIST_WIDTH = 256
+/** From this window width the list may sit beside the conversation; under it the list goes over the conversation (decision 21・22 #12). */
+export const CONSULTATION_LIST_BESIDE_FROM = 1600
+
+/** Where the right side's list of consultations sits: beside the conversation, or folded and opened over it. */
+export type ConsultationListPlacement = 'beside' | 'over'
+
+/**
+ * Beside only in a window of 1600 px or more, with the consultation shown, and only while the middle keeps its
+ * minimum with the list counted: when the middle would get narrower, the list folds (goes over) first, and only
+ * then does the window take room from the consultation and the left column. `fitted`: the sizes fitted without
+ * the list in the split tree's `width` (the window less the strip). The conversation always stays.
+ */
+export function consultationListPlacement(fitted: WorkspaceLayout, width: number, view: PaneView): ConsultationListPlacement {
+  if (!view.chatShown || width + DESTINATION_STRIP_WIDTH < CONSULTATION_LIST_BESIDE_FROM) return 'over'
+  return spareWidth(fitted, width, { ...view, chatAside: 0 }) >= CONSULTATION_LIST_WIDTH ? 'beside' : 'over'
+}
+
+/** The member's open / closed choice and the placement it was made in. */
+export interface ConsultationListChoice { placement: ConsultationListPlacement; open: boolean }
+
+/**
+ * Whether the list is open in `placement`: the member's choice while it was made in this placement, else the
+ * placement's default (beside: open, over: folded). So entering a placement folds or opens it, and within one an
+ * automatic change never undoes a hand open or close.
+ */
+export function consultationListOpen(choice: ConsultationListChoice | null, placement: ConsultationListPlacement): boolean {
+  return choice && choice.placement === placement ? choice.open : placement === 'beside'
+}
 
 const sized = (value: unknown, paneId: string): number | null => {
   if (typeof value !== 'number' || !Number.isFinite(value)) return null
@@ -46,4 +77,5 @@ export const DESTINATION_LAYOUT_STORAGE: LayoutStorage = {
   parse: raw => parseDestinationLayout(raw),
   serialize: serializeDestinationLayout,
   reservedWidth: DESTINATION_STRIP_WIDTH,
+  chatAside: (fitted, width, view) => consultationListPlacement(fitted, width, view) === 'beside' ? CONSULTATION_LIST_WIDTH : 0,
 }

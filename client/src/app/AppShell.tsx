@@ -1,6 +1,6 @@
 import { Suspense, useState, useMemo, useCallback, useRef, type ReactNode } from 'react'
 import { useTranslation } from 'react-i18next'
-import { ChatPanel } from '../features/chat/components/ChatPanel'
+import { ChatPanel, type ConsultationListView } from '../features/chat/components/ChatPanel'
 import { useLinkedConsultations } from '../features/chat/recordConsultationsStore'
 import { useConsultationTopics } from '../features/chat/consultationTopicsStore'
 import { getChatSessionSummaries, patchChatSession } from '../features/chat/api'
@@ -118,7 +118,7 @@ import { destinationLeftTabs } from './frames/destinationOrder'
 import type { FrameParts } from './frames/frameParts'
 import { frameSwitch, readFrameChoice, writeFrameChoice, type AppFrame } from './frameChoice'
 import { CLASSIC_LAYOUT_STORAGE } from '../features/workspace/layoutTree'
-import { DESTINATION_LAYOUT_STORAGE } from '../features/workspace/destinationLayout'
+import { DESTINATION_LAYOUT_STORAGE, consultationListOpen, type ConsultationListChoice } from '../features/workspace/destinationLayout'
 import { Tray } from '@phosphor-icons/react'
 
 // The destination frame's one tab for the inbox's card (a screen tab: never kept across a restart).
@@ -744,8 +744,19 @@ export function AppShell({ bottomPanel, inboxNewsSince }: AppShellProps = {}) {
   // screen (layoutTree.ts); a wide left tab covers the middle, unless the left column is hidden.
   const middleShown = shownLeft?.kind !== 'wide' || hidden.has('fileTree')
   const paneView = useMemo(() => ({ leftShown: !hidden.has('fileTree'), chatShown: !hidden.has('chat'), middleShown }), [hidden, middleShown])
+  // The destination frame's consultation list (destinationLayout.ts): beside the conversation when it has room, else
+  // folded and opened over it; the member's open / close holds within one placement. Open beside, it takes its width
+  // from the middle, so its state is the frame's.
+  const [listChoice, setListChoice] = useState<ConsultationListChoice | null>(null)
   const split = useSplitLayout(currentCompany?.id, paneView, paneId => setPaneShown(paneId, false),
-    frame === 'destinations' ? DESTINATION_LAYOUT_STORAGE : CLASSIC_LAYOUT_STORAGE)
+    frame === 'destinations' ? DESTINATION_LAYOUT_STORAGE : CLASSIC_LAYOUT_STORAGE, consultationListOpen(listChoice, 'beside'))
+  const listPlacement = split.asideFits ? 'beside' as const : 'over' as const
+  if (listChoice && listChoice.placement !== listPlacement) setListChoice(null)
+  const consultationList: ConsultationListView | undefined = frame === 'destinations' ? {
+    placement: listPlacement,
+    open: consultationListOpen(listChoice, listPlacement),
+    onOpenChange: open => setListChoice({ placement: listPlacement, open }),
+  } : undefined
   const resetLayout = () => { split.resetSizes(); setHidden(new Set()); setBottomOpen(false) }
   // Just typed in the chat: ⌘⇧C stays with the chat input instead of hiding it.
   useCommandHandler('layout.toggleChat', toggleChat, { acceptsKey: () => !isChatInputRecentlyActive() })
@@ -842,6 +853,7 @@ export function AppShell({ bottomPanel, inboxNewsSince }: AppShellProps = {}) {
       features={features}
       focus={activeRecordId ? { recordId: activeRecordId, title: recordLooks[activeRecordId]?.title ?? '' } : null}
       todayFolder={today.folderNow}
+      consultationList={paneId === 'chat' ? consultationList : undefined}
     />
   )
   // The consultation and the open tabs stay mounted when the member switches frames: a reply being written
