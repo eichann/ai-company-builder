@@ -33,7 +33,7 @@
 //   src/app/frames/           the frame: values from features only from workspace;
 //                             features import nothing of src/app or the frame but
 //                             src/shared/frame/destinations.ts; declared ids unique
-//                             and every id the classic frame places declared
+//                             and every id a frame (classic, destinations) places declared
 //   window.electronAPI        in the renderer only through a data layer
 //                             (src/features/<name>/api.ts, src/shared/ipc/);
 //                             the files that still call it directly are a
@@ -443,7 +443,7 @@ function destinationProblems(declared: Array<[file: string, ids: string[]]>, ord
   ]
 }
 
-test('every destination id is declared once, and every id the classic frame places is declared', async () => {
+test('every destination id is declared once, and every id either frame places is declared', async () => {
   const featuresDir = join(CLIENT, 'src', 'features')
   const files = readdirSync(featuresDir).map(name => join(featuresDir, name, 'destinations.ts')).filter(f => existsSync(f))
   assert.ok(files.length > 0, 'no feature declares a destination: update this test')
@@ -454,6 +454,8 @@ test('every destination id is declared once, and every id the classic frame plac
   }
   const { CLASSIC_TABS } = await import(pathToFileURL(join(CLIENT, 'src', 'app', 'frames', 'classicTabs.ts')).href)
   assert.deepEqual(destinationProblems(declared, CLASSIC_TABS), [])
+  const { DESTINATION_ORDER } = await import(pathToFileURL(join(CLIENT, 'src', 'app', 'frames', 'destinationOrder.ts')).href)
+  assert.deepEqual(destinationProblems(declared, DESTINATION_ORDER), [])
 })
 
 test('the frame and destination checks catch violations (self-test)', () => {

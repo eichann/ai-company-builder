@@ -1,10 +1,11 @@
 import { useCallback, useRef, useState, type ReactNode } from 'react'
-import { ArrowCounterClockwise, CaretDown, ClockCounterClockwise, CloudArrowUp, GearSix, Globe, House, ListChecks, Moon, Question, SignOut, SpinnerGap, Sun, WarningCircle } from '@phosphor-icons/react'
+import { ArrowCounterClockwise, CaretDown, ClockCounterClockwise, CloudArrowUp, GearSix, Globe, House, Layout, ListChecks, Moon, Question, SignOut, SpinnerGap, Sun, WarningCircle } from '@phosphor-icons/react'
 import { useAppStore } from '../stores/appStore'
 import { useAuthStore } from '../stores/authStore'
 import { WORKING_FOLDER_BACKUP_NOTE, WORKING_FOLDER_NOTE } from '../../shared/company-folder'
 import { useDismiss } from '../shared/hooks/useDismiss'
 import { STOP_ICON } from '../shared/ui/stateStyles'
+import type { AppFrame } from './frameChoice'
 
 interface Props {
   companyName: string | undefined
@@ -32,7 +33,12 @@ interface Props {
   companySwitcher?: ReactNode
   /** Show / hide the left column and the consultation (features/workspace). */
   layoutControls?: ReactNode
+  /** 「表示・言語」's one switch between the new and the previous arrangement of the screen (this PC only: frameChoice.ts). */
+  frameSwitch?: FrameSwitch
 }
+
+/** What the switch says it does, and what pressing it gives. */
+interface FrameSwitch { label: string; to: AppFrame; onSwitch: (to: AppFrame) => void }
 
 const ICON_BUTTON = 'p-2 rounded-control text-text-muted hover:bg-surface-sunken hover:text-text transition-colors'
 const MENU = 'absolute right-0 top-full z-menu mt-1 rounded-control border border-[color:var(--color-border)] bg-surface-raised p-1 shadow-pop'
@@ -44,7 +50,7 @@ const DIVIDER = <div className="mx-1 h-4 w-px bg-border-strong" />
  * ［受け箱］［同期 ▾］｜［左の欄］［AIチャット］｜［?］［あなたの丸 ▾］. Sign-out, light / dark and the
  * language are never on the bar itself (owner): they are in the member's menu.
  */
-export function TitleBar({ companyName, isLoadingPreview, isSyncing, syncTitle = 'サーバーと同期', syncWaitsForYou = false, sharedFolder = true, onPreview, onSync, onShowBackups, onShowSettings, onShowManual, onLogout, onResetLayout, inbox, companySwitcher, layoutControls }: Props) {
+export function TitleBar({ companyName, isLoadingPreview, isSyncing, syncTitle = 'サーバーと同期', syncWaitsForYou = false, sharedFolder = true, onPreview, onSync, onShowBackups, onShowSettings, onShowManual, onLogout, onResetLayout, inbox, companySwitcher, layoutControls, frameSwitch }: Props) {
   const hasCompany = useAppStore((s) => s.currentCompany) != null
   // The tooltip's first line is the button's name; the rest (last automatic sync, why it waits) goes in the menu.
   const syncStatus = syncTitle.split('\n').slice(1).join('\n')
@@ -104,7 +110,7 @@ export function TitleBar({ companyName, isLoadingPreview, isSyncing, syncTitle =
         </button>
         )}
         <MemberMenu sharedFolder={sharedFolder} hasCompany={hasCompany} companyName={companyName}
-          onShowSettings={onShowSettings} onShowBackups={onShowBackups} onResetLayout={onResetLayout} onLogout={onLogout} />
+          onShowSettings={onShowSettings} onShowBackups={onShowBackups} onResetLayout={onResetLayout} onLogout={onLogout} frameSwitch={frameSwitch} />
       </div>
     </header>
   )
@@ -117,9 +123,9 @@ function initialOf(name: string | null | undefined, email: string | undefined): 
 }
 
 /** あなたの丸: who is signed in, then 設定・バックアップ履歴・いつもの形 / 表示・言語 / ログアウト (last, apart). */
-function MemberMenu({ sharedFolder, hasCompany, companyName, onShowSettings, onShowBackups, onResetLayout, onLogout }: {
+function MemberMenu({ sharedFolder, hasCompany, companyName, onShowSettings, onShowBackups, onResetLayout, onLogout, frameSwitch }: {
   sharedFolder: boolean; hasCompany: boolean; companyName: string | undefined
-  onShowSettings: () => void; onShowBackups: () => void; onResetLayout?: () => void; onLogout: () => void
+  onShowSettings: () => void; onShowBackups: () => void; onResetLayout?: () => void; onLogout: () => void; frameSwitch?: FrameSwitch
 }) {
   const user = useAuthStore((s) => s.user)
   const theme = useAppStore((s) => s.theme)
@@ -163,6 +169,13 @@ function MemberMenu({ sharedFolder, hasCompany, companyName, onShowSettings, onS
             <Globe size={16} className="text-text-muted" />
             <span className="flex-1">言語</span><span className="text-caption text-text-subtle">{language === 'ja' ? '日本語' : 'English'}</span>
           </button>
+          {/* The whole screen is arranged anew: the menu closes with it. */}
+          {frameSwitch && (
+            <button type="button" role="menuitem" className={MENU_ITEM} onClick={() => { close(); frameSwitch.onSwitch(frameSwitch.to) }}>
+              <Layout size={16} className="text-text-muted" />
+              <span className="flex-1">{frameSwitch.label}</span>
+            </button>
+          )}
         </div>
         <div className="border-t border-[color:var(--color-border)] pt-1">
           <button type="button" role="menuitem" className={MENU_ITEM} onClick={() => { close(); onLogout() }}>

@@ -9,6 +9,8 @@
 //   keep      1 = keep what the previous load saved (an app restart); otherwise storage starts empty
 //   seed      JSON {key: value} written to localStorage before the screen mounts
 //             (what an earlier version of the app saved)
+//   frame     destinations = the new frame (UX stage 5: the destination strip, no bottom panel) | classic;
+//             absent = classic on an empty start (tests/ui/frame-parity.spec.ts runs its checks in both)
 //   tasks     1 = records on with a task list: the やること tab shows (tests/ui/tasks-layout.spec.ts)
 //             slow = the same list, answered only after window.__acbLayout.answerTasks() (the tab while it loads)
 //   check     1 = (with tasks=1) each row offers its ☑ 完了にする, and the opened task's card its ［完了にする］;
@@ -89,6 +91,11 @@ const downloadOffline = params.get('download') === 'offline'
 try {
   if (params.get('keep') !== '1') localStorage.clear()
   for (const [key, value] of Object.entries(JSON.parse(params.get('seed') ?? '{}') as Record<string, string>)) localStorage.setItem(key, value)
+  // ?frame=destinations|classic: the frame this PC chose (frameChoice.ts). A page that starts empty shows the
+  // classic one, which the older specs and the manual's scenes were written for; ?keep=1 keeps what was switched.
+  const frame = params.get('frame')
+  if (frame) localStorage.setItem('appFrame', frame)
+  else if (params.get('keep') !== '1' && localStorage.getItem('appFrame') === null) localStorage.setItem('appFrame', 'classic')
 } catch { /* preview only */ }
 // The one-time AI action log notice only with ?notice=1 (it would cover the chat in the other specs).
 if (params.get('notice') !== '1') markAgentLogNoticeSeen('u_me')

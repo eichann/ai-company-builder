@@ -16,7 +16,7 @@ do) stay in their own files — `files-and-editor.md`, `chat-ui-and-history.md`,
 ```
 client/src/
   app/              start-up, providers, the screen skeleton (AppShell): composes features
-    frames/           how the main screen's parts are arranged (ClassicFrame)
+    frames/           how the main screen's parts are arranged (ClassicFrame, DestinationFrame)
   features/<name>/  one feature: its screens, hooks, data access, pure logic and tests
     components/       presentational parts (props in, JSX out)
     hooks/            state, effects and data loading, one concern per hook
@@ -260,6 +260,24 @@ D7–D9, confirmed 2026-10-30).
   not where it sits). `src/app/frames/ClassicFrame.tsx` only arranges them (the three splits, the
   bottom panel drawn in two places, the collapsed strips) and imports values only from
   `features/workspace/`; everything else comes through its props.
+  **Two frames for four weeks (UX stage 5 S1, owner decision 2026-11-28/29).** `src/app/frames/DestinationFrame.tsx`
+  (plan 4) arranges the same `FrameParts`: the destination strip at the far left (`features/workspace/components/
+  DestinationStrip.tsx`, fixed `w-20` = `DESTINATION_STRIP_WIDTH`, every name shown under its icon, ordered by
+  `DESTINATION_ORDER` in `frames/destinationOrder.ts`), the chosen destination's list column (`LeftPanelScreens`, the
+  same mount policy as the classic tabs), the open tabs in the middle (the same `TabbedEditorPanel`: preview tab, 固定,
+  片づける / 開き直す unchanged) and the consultation on the right; opening something never changes the consultation.
+  **No bottom panel**: until the inbox is a destination (S2) the title bar's ［受け箱］ / ⌘J lay the inbox over the
+  middle (over the list column too under a wide destination or the not-downloaded prompt), and choosing a destination
+  or opening a tab (the one shown included) puts it away. Its sizes are `features/workspace/destinationLayout.ts` (pure, tested): the
+  split tree's rules on the window less the strip, saved under `frameLayout:<company id>` = `{ version: 1, list, chat }`
+  (`useSplitLayout`'s `LayoutStorage`); it never writes the classic `layout:<company id>`, so switching back shows the
+  classic layout as it was. **The switch** is `src/app/frameChoice.ts`: this PC only (localStorage `appFrame` =
+  `classic` | `destinations`; unreadable or unknown → the default, **`destinations`** during the four weeks), one item
+  in あなたの丸 → 「表示・言語」 (「前の画面の形に戻す」 / 「新しい画面の形にする」); AppShell picks the frame and its
+  order. The consultation and the open tabs stay mounted across a switch (`shared/hooks/useKeptPart.tsx`: a portal
+  into a node each frame only lends a spot), so a reply being written or an unsaved edit is never cut. Both frames' checks: `tests/ui/frame-parity.spec.ts` (`skill-layout-ui.html?frame=classic|destinations`; the
+  preview starts classic when no frame is given). After the four weeks one PR deletes `ClassicFrame`, its order, the
+  switch and the classic key's reading.
 - **Destinations (2026-11-29, UX stage 5 M2b).** A feature that has a place on the main screen
   **declares** it in `features/<f>/destinations.ts` (`SKILLS_DESTINATION`, `FILES_DESTINATION`,
   `TASKS_DESTINATION` + `PRESS_DESTINATION`, `SEARCH_DESTINATION`) with the generic `Destination` of
@@ -275,7 +293,7 @@ D7–D9, confirmed 2026-10-30).
   (each with a self-test): a feature imports nothing of `src/app/` and of `src/shared/frame/` only
   `destinations.ts` (it reaches workspace's frame parts by no means either: the feature → feature
   rule); a frame imports values from features only from `features/workspace/`; every
-  `features/*/destinations.ts` declares something, no id twice, and every id `CLASSIC_TABS` places is
+  `features/*/destinations.ts` declares something, no id twice, and every id `CLASSIC_TABS` or `DESTINATION_ORDER` places is
   declared. A new place: declare it in its feature, give its parts in AppShell, place it in the frame.
 - **Split-tree layout (built, Phase 4-3; sizes reworked by B1, 2026-11-22).** Pane sizes are a
   tree of row / column splits, the chat pane one leaf: `src/features/workspace/layoutTree.ts`
@@ -345,7 +363,7 @@ D7–D9, confirmed 2026-10-30).
 - **The title bar** (`src/app/TitleBar.tsx`, owner decision 2026-11-26, 依頼2): ［受け箱］［同期 ▾］｜［左の欄］
   ［AIチャット］｜［?］［あなたの丸 ▾］. The sync ▾ holds 「変更を確認してから同期」 and the tooltip's status lines (last
   automatic sync); the waiting sync keeps its amber mark. あなたの丸 (the name's first letter, else the email's) holds
-  name and company / 設定・バックアップ履歴・画面をいつもの形に戻す / 表示・言語 / ログアウト (last, apart). **Sign-out,
+  name and company / 設定・バックアップ履歴・画面をいつもの形に戻す / 表示・言語 (with the frame switch, "The frame") / ログアウト (last, apart). **Sign-out,
   light / dark and the language are never on the bar itself** (owner). A company without the shared folder shows
   「この PC だけで作業」 instead of sync and no バックアップ履歴. Menus: Enter / Space open (focus on the first item),
   ↑ ↓ move, Esc (focus back) or a press outside closes (`useDismiss`). Test: `tests/ui/skill-layout.spec.ts` 「the

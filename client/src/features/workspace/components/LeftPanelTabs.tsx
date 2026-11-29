@@ -14,9 +14,6 @@ interface Props {
 export function LeftPanelTabs({ panels, selectedId, onSelect }: Props) {
   const shown = shownPanels(panels)
   const activeId = resolveLeftPanel(selectedId, panels)
-  // Panels opened at least once stay mounted (hidden), so switching tabs keeps their state.
-  const [visited, setVisited] = useState<ReadonlySet<string>>(() => new Set(activeId ? [activeId] : []))
-  if (activeId && !visited.has(activeId)) setVisited(new Set([...visited, activeId]))
   // The tab whose peek is open (pointer on the tab or its peek, or focus on the tab).
   const [peeking, setPeeking] = useState<string | null>(null)
   // Too narrow for icon and name side by side: the name goes under the icon, smaller. Names always
@@ -81,13 +78,23 @@ export function LeftPanelTabs({ panels, selectedId, onSelect }: Props) {
         })}
       </div>
 
-      <div className="flex-1 overflow-hidden min-w-0">
-        {shown.map(panel => (panel.mount === 'always' || visited.has(panel.id)) && (
-          <div key={panel.id} className={`h-full ${panel.className ?? ''} ${panel.id !== activeId ? 'hidden' : ''}`}>
-            {panel.render()}
-          </div>
-        ))}
-      </div>
+      <LeftPanelScreens panels={panels} activeId={activeId} />
     </>
+  )
+}
+
+/** The chosen panel's screen; the panels opened so far stay mounted (hidden), so switching keeps their state. */
+export function LeftPanelScreens({ panels, activeId }: { panels: ReadonlyArray<LeftPanel>; activeId: string | null }) {
+  const shown = shownPanels(panels)
+  const [visited, setVisited] = useState<ReadonlySet<string>>(() => new Set(activeId ? [activeId] : []))
+  if (activeId && !visited.has(activeId)) setVisited(new Set([...visited, activeId]))
+  return (
+    <div className="flex-1 overflow-hidden min-w-0">
+      {shown.map(panel => (panel.mount === 'always' || visited.has(panel.id)) && (
+        <div key={panel.id} className={`h-full ${panel.className ?? ''} ${panel.id !== activeId ? 'hidden' : ''}`}>
+          {panel.render()}
+        </div>
+      ))}
+    </div>
   )
 }
