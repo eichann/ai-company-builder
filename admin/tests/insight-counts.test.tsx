@@ -20,17 +20,17 @@ const answer: InsightCountsAnswer = {
   from: '2026-11-02',
   to: '2026-11-29',
   minMembers: 5,
-  rows: [{ day: '2026-11-09', kind: 'asked_not_accepted', surfaced: 7, acted: 3, snoozed: 2, dismissed: 1 }],
+  rows: [{ day: '2026-11-09', kind: 'asked_not_accepted', surfaced: 7, acted: 5, snoozed: null, dismissed: null }],
 }
 
 describe('気づきの数', () => {
-  it('shows each day and kind with its totals in plain words, and says the 5-member rule', async () => {
+  it('shows each day and kind with its totals in plain words, a figure under 5 members as 「5人未満」, and says the rule', async () => {
     mockApi({ ...companyRoutes(ownerCapabilities), [`GET ${base}/insight-counts`]: { body: ok(answer) } })
     renderInCompany(<InsightCountsPage />)
     const table = await screen.findByRole('table', { name: '気づきの数' })
     const row = within(table).getByRole('row', { name: /11\/9/ })
-    expect(within(row).getAllByRole('cell').map((c) => c.textContent)).toEqual(['11/9', '頼んだことが引き受けられていない', '7', '3', '2', '1'])
-    expect(screen.getByText(/5人未満のときは数を出しません/)).toBeInTheDocument()
+    expect(within(row).getAllByRole('cell').map((c) => c.textContent)).toEqual(['11/9', '頼んだことが引き受けられていない', '7', '5', '5人未満', '5人未満'])
+    expect(screen.getByText(/5人以上の分が集まったときだけ出します/)).toBeInTheDocument()
   })
 
   it('nothing to show yet: says from when numbers appear', async () => {

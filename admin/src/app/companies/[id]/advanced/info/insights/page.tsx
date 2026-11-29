@@ -14,12 +14,15 @@ import { INSIGHT_COUNTS_DAYS, isInsightKind } from '../../../../../../../../shar
 
 const TITLE = '気づきの数'
 
+/** A figure from fewer than 5 members (none included) comes as null. */
+const figure = (n: number | null) => (n === null ? <span className="text-muted-foreground">5人未満</span> : n)
+
 const dayLabel = (day: string) => `${Number(day.slice(5, 7))}/${Number(day.slice(8, 10))}`
 
 /**
  * 「気づきの数」 (notifications.md "気づき", design §8, D9): per kind and company day, how many insights the app put
- * at the head and what was pressed — totals only. The server answers only days and kinds with at least 5 members
- * in them and never who; this page shows what it is given. Owners and admins only.
+ * at the head and what was pressed — totals only. The server answers each figure only from 5 members (else null,
+ * shown 「5人未満」, alike for none) and never who; this page shows what it is given. Owners and admins only.
  */
 export default function InsightCountsPage() {
   const { companyId, role, isAdmin } = useCompany()
@@ -43,17 +46,17 @@ export default function InsightCountsPage() {
       <AdvancedCrumb />
       <PageHeader
         title={TITLE}
-        description={`アプリの「気づき」が、どの種類をどれだけ出し、どう扱われたかの合計です（この${INSIGHT_COUNTS_DAYS}日）。だれが押したかは、だれにも見えません。`}
+        description={`アプリの「気づき」が、どの種類をどれだけ出し、どう扱われたかの合計です（昨日までの${INSIGHT_COUNTS_DAYS}日）。だれが押したかは、だれにも見えません。`}
       />
       <p className="mb-4 text-body text-muted-foreground">
-        一人ひとりの動きが分からないように、その日にその種類の気づきがあった人が{minMembers}人未満のときは数を出しません。
+        一人ひとりの動きが分からないように、どの数も、その日に{minMembers}人以上の分が集まったときだけ出します。それより少ないとき（0人のときも）は「{minMembers}人未満」と出します。
       </p>
       {view.loading || (!view.data && !view.error) ? (
         <ListSkeleton rows={3} />
       ) : view.error && !view.data ? (
         <ErrorState error={view.error} onRetry={view.reload} />
       ) : rows.length === 0 ? (
-        <EmptyState icon={ChartBar} title="まだ出せる数はありません" description={`${minMembers}人以上に気づきがあった日から、ここに数が出ます。`} />
+        <EmptyState icon={ChartBar} title="まだ出せる数はありません" description={`${minMembers}人以上の分が集まった日から、ここに数が出ます。`} />
       ) : (
         <Card className="gap-0 overflow-hidden py-0">
           <Table aria-label={TITLE}>
@@ -72,10 +75,10 @@ export default function InsightCountsPage() {
                 <TableRow key={`${r.day}:${r.kind}`}>
                   <TableCell>{dayLabel(r.day)}</TableCell>
                   <TableCell>{isInsightKind(r.kind) ? INSIGHT_KIND_NAMES[r.kind] : r.kind}</TableCell>
-                  <TableCell className="text-right tabular-nums">{r.surfaced}</TableCell>
-                  <TableCell className="text-right tabular-nums">{r.acted}</TableCell>
-                  <TableCell className="text-right tabular-nums">{r.snoozed}</TableCell>
-                  <TableCell className="text-right tabular-nums">{r.dismissed}</TableCell>
+                  <TableCell className="text-right tabular-nums">{figure(r.surfaced)}</TableCell>
+                  <TableCell className="text-right tabular-nums">{figure(r.acted)}</TableCell>
+                  <TableCell className="text-right tabular-nums">{figure(r.snoozed)}</TableCell>
+                  <TableCell className="text-right tabular-nums">{figure(r.dismissed)}</TableCell>
                 </TableRow>
               ))}
             </TableBody>

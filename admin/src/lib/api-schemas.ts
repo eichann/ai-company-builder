@@ -212,10 +212,10 @@ export const insightCountsSchema: z.ZodMiniType<InsightCountsAnswer> = z.looseOb
   rows: z.array(z.looseObject({
     day: str,
     kind: str,
-    surfaced: z.number(),
-    acted: z.number(),
-    snoozed: z.number(),
-    dismissed: z.number(),
+    surfaced: z.nullable(z.number()),
+    acted: z.nullable(z.number()),
+    snoozed: z.nullable(z.number()),
+    dismissed: z.nullable(z.number()),
   })),
 }) as unknown as z.ZodMiniType<InsightCountsAnswer>
 

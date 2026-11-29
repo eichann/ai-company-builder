@@ -69,7 +69,7 @@ export const INSIGHT_LIMITS = Object.freeze({
  * the usual small-group threshold), so nobody's own presses can be read from a small team's figures.
  */
 export const INSIGHT_COUNTS_MIN_MEMBERS = 5
-/** Company days the admin's figures cover, today included. */
+/** Company days the admin's figures cover: days that are over, yesterday back (today's would show each press as it happens). */
 export const INSIGHT_COUNTS_DAYS = 28
 
 /** Working hours of a business day, company time (design D4): insights are added only inside them. */

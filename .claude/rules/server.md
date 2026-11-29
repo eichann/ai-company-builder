@@ -376,7 +376,7 @@ GET  /api/config                                  setup state (no auth)
                               POST /me/insights/:key/snooze | dismiss | acted,
                               POST /me/insights-mute (session only, the member's own),
                               GET /insight-counts (owner/admin: per-kind day totals, days and kinds
-                              with 5 members or more only)                    insights.ts
+                              with 5 members or more only, each figure)       insights.ts
                                                                 (気づき: notifications.md "気づき")
                               GET|PUT /records/settings, GET /records/problems,
                               POST /records/reindex, GET /records/types,

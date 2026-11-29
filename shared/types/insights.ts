@@ -65,27 +65,28 @@ export interface InsightMuteAnswer {
 
 /**
  * One company day's figures of one kind, for the admin (design §8, D9 「種類ごとの合計だけ」). Never who, never how
- * many members; a day and kind with fewer than `minMembers` members in it is not in the answer at all.
+ * many members. Each figure on its own needs `minMembers` different members, else it is null — the same for none and
+ * for 1–4; a day and kind with no figure from `minMembers` members is not in the answer at all.
  */
 export interface InsightCountRow {
   /** Company day, `YYYY-MM-DD`. */
   day: string
   kind: InsightKind
   /** Put at the head by a review. */
-  surfaced: number
+  surfaced: number | null
   /** A card's button pressed (opened what it pointed to). */
-  acted: number
+  acted: number | null
   /** 後回し. */
-  snoozed: number
+  snoozed: number | null
   /** 要らない. */
-  dismissed: number
+  dismissed: number | null
 }
 
 export interface InsightCountsAnswer {
-  /** The company days covered, inclusive. */
+  /** The company days covered, inclusive: days that are over (yesterday back). */
   from: string
   to: string
-  /** Days and kinds with fewer members than this are left out (5). */
+  /** A figure from fewer members than this is null; a day and kind with none is left out (5). */
   minMembers: number
   /** By day, then kind. */
   rows: InsightCountRow[]

@@ -6,7 +6,7 @@
  * time. The insights themselves are never stored: they are built again from the records on every read.
  * Behind the company handle (ports/insights.ts). Stage 0 PR 0-3 adds the admin's per-day counts
  * (`insight_daily_counts`, design §3-5, §8: **no user column**, so no per-member figure can be read from it)
- * and the short-lived `insight_daily_members` that only lets those counts know how many members a cell has.
+ * and the short-lived `insight_daily_members` that only lets those counts know how many members each figure has.
  */
 export const insightSchema = `
     -- One member's mark on one insight (or a muted kind). Why each column:
@@ -54,32 +54,32 @@ export const insightSchema = `
       PRIMARY KEY (company_id, user_id)
     );
 
-    -- The admin's figures (design §8, D9 「種類ごとの合計だけ」): one row per company day and kind, **no user column**.
-    --   day                the company day (YYYY-MM-DD, company time)
-    --   surfaced           insights put at the head by a review that day
-    --   acted, snoozed, dismissed   presses that day, each counted when the mark first goes into that state
-    --                      (the same press again, or a retry, counts nothing)
-    --   members            how many different members the row's counts come from (insight_daily_members);
-    --                      the admin's read shows a row only from 5 members up (INSIGHT_COUNTS_MIN_MEMBERS)
+    -- The admin's figures (design §8, D9 「種類ごとの合計だけ」): one row per company day, kind and event, **no user column**.
+    --   day      the company day (YYYY-MM-DD, company time)
+    --   event    surfaced (put at the head by a review) / acted / snoozed / dismissed (a press answering an insight
+    --            that was put at the head: the first answer to that time at the head, so a retry or the same press
+    --            again counts nothing)
+    --   count    how many
+    --   members  how many different members the count comes from (insight_daily_members); the admin's read shows
+    --            a figure only from 5 members up (INSIGHT_COUNTS_MIN_MEMBERS), each event on its own
     CREATE TABLE IF NOT EXISTS insight_daily_counts (
       company_id TEXT NOT NULL REFERENCES companies(id) ON DELETE CASCADE,
       day TEXT NOT NULL,
       kind TEXT NOT NULL,
-      surfaced INTEGER NOT NULL DEFAULT 0 CHECK (surfaced >= 0),
-      acted INTEGER NOT NULL DEFAULT 0 CHECK (acted >= 0),
-      snoozed INTEGER NOT NULL DEFAULT 0 CHECK (snoozed >= 0),
-      dismissed INTEGER NOT NULL DEFAULT 0 CHECK (dismissed >= 0),
+      event TEXT NOT NULL CHECK (event IN ('surfaced', 'acted', 'snoozed', 'dismissed')),
+      count INTEGER NOT NULL DEFAULT 0 CHECK (count >= 0),
       members INTEGER NOT NULL DEFAULT 0 CHECK (members >= 0),
-      PRIMARY KEY (company_id, day, kind)
+      PRIMARY KEY (company_id, day, kind, event)
     );
 
-    -- Which members already count in a day's row of a kind, so insight_daily_counts.members counts each once.
-    -- Never read by any API; rows older than two days are deleted as counting goes on (the day is over).
+    -- Which members already count in a day's figure of a kind and event, so insight_daily_counts.members counts each
+    -- once. Never read by any API; rows older than two days are deleted as counting goes on (the day is over).
     CREATE TABLE IF NOT EXISTS insight_daily_members (
       company_id TEXT NOT NULL REFERENCES companies(id) ON DELETE CASCADE,
       day TEXT NOT NULL,
       kind TEXT NOT NULL,
+      event TEXT NOT NULL,
       user_id TEXT NOT NULL,
-      PRIMARY KEY (company_id, day, kind, user_id)
+      PRIMARY KEY (company_id, day, kind, event, user_id)
     );
 `

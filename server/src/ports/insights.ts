@@ -33,15 +33,15 @@ export type InsightMarkChange =
   | { state: 'dismissed'; reason: string | null }
   | { state: 'acted'; action: string }
 
-/** One company day's figures of one kind (`insight_daily_counts`): no member in it, only how many count in it. */
+export type InsightCountEvent = 'surfaced' | 'acted' | 'snoozed' | 'dismissed'
+
+/** One company day's figure of one kind and event (`insight_daily_counts`): no member in it, only how many count in it. */
 export interface InsightDailyCountRow {
   day: string
   kind: string
-  surfaced: number
-  acted: number
-  snoozed: number
-  dismissed: number
-  /** Different members whose events are in this row (the admin's read shows it only from 5 up). */
+  event: InsightCountEvent
+  count: number
+  /** Different members in this figure (the admin's read shows it only from 5 up). */
   members: number
 }
 
@@ -65,9 +65,9 @@ export interface InsightRepository {
   /**
    * Upsert one mark (the same press again writes the same values). `acted` is counted only: it keeps its first time
    * and action, and leaves a 後回し or 要らない as it is (only a `surfaced` mark becomes `acted`).
-   * In the same transaction the company `day`'s figures count the press once — only when the mark goes into
-   * that state now (snoozed: not already in a 後回し not yet over; dismissed: not already; acted: its first
-   * press) — so a retried or repeated press never counts twice.
+   * In the same transaction the company `day`'s figures count the press once — only as an answer to an insight
+   * put at the head (snoozed / dismissed: the mark is `surfaced` or `acted` now — once per time at the head; acted:
+   * put at the head and never pressed before) — so a retry, the same press again, toggling 後回し / 要らない or a key never shown counts nothing.
    */
   mark(userId: string, key: string, kind: InsightKind, change: InsightMarkChange, at: string, day: string): InsightMarkRow
   /** The company's figures of the days `from` … `to` (company days, inclusive), by day then kind. No member named. */

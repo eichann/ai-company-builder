@@ -11,7 +11,7 @@
  *   POST /me/insights/:key/acted         { action }   → InsightMarkAnswer (counted only)
  *   POST /me/insights-mute               { kind, on } → InsightMuteAnswer
  *   GET  /insight-counts                              → InsightCountsAnswer (owners and admins: per-kind day totals
- *                                                       only, days and kinds with 5 members or more; others 403)
+ *                                                       only, days that are over, each figure from 5 members; others 403)
  *
  * `insights-review` and `insights-mute` have their own segments: a static segment beside `:key` would make Hono's RegExpRouter fall
  * back (server.md "Route paths keep Hono's RegExpRouter").
