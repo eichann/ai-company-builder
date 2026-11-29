@@ -34,6 +34,7 @@ import {
   secondOpinionSchema,
   securityAlertSettingsSchema,
   securityAlertsSchema,
+  insightCountsSchema,
   brokerSchema,
   capabilitiesSchema,
   clientActivitiesSchema,
@@ -1014,6 +1015,17 @@ export const securityAlertsApi = {
   get: (companyId: string) => getData(`/api/companies/${enc(companyId)}/security-alerts`, securityAlertsSchema),
   setSlackDm: (companyId: string, slackDm: boolean) =>
     getData(`/api/companies/${enc(companyId)}/security-alerts/settings`, securityAlertSettingsSchema, { method: 'PUT', body: { slackDm } }),
+}
+
+// ---------------------------------------------------------------------------
+// 「気づきの数」 (notifications.md "気づき"): shapes from shared/types/insights.ts. Owners/admins; per-kind day
+// totals only, days and kinds with 5 members or more (the server leaves the rest out).
+// ---------------------------------------------------------------------------
+
+export type { InsightCountRow, InsightCountsAnswer } from '../../../shared/types/insights'
+
+export const insightCountsApi = {
+  get: (companyId: string) => getData(`/api/companies/${enc(companyId)}/insight-counts`, insightCountsSchema),
 }
 
 // ---------------------------------------------------------------------------

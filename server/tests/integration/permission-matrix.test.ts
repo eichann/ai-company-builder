@@ -468,6 +468,8 @@ const MATRIX: Row[] = [
   r('POST /api/companies/:companyId/me/insights/:key/snooze', w => ({ path: `${C(w)}/me/insights/x/snooze`, body: {} }), [400, 400, 400, 400, 404, 401]),
   r('POST /api/companies/:companyId/me/insights/:key/dismiss', w => ({ path: `${C(w)}/me/insights/x/dismiss`, body: {} }), [400, 400, 400, 400, 404, 401]),
   r('POST /api/companies/:companyId/me/insights/:key/acted', w => ({ path: `${C(w)}/me/insights/x/acted`, body: {} }), [400, 400, 400, 400, 404, 401]),
+  // The admin's per-kind day figures of 気づき (notifications.md "気づき"): owners and admins only.
+  r('GET /api/companies/:companyId/insight-counts', w => ({ path: `${C(w)}/insight-counts` }), [200, 200, 403, 403, 404, 401]),
   r('POST /api/companies/:companyId/me/insights-mute', w => ({ path: `${C(w)}/me/insights-mute`, body: {} }), [400, 400, 400, 400, 404, 401]),
   // The Skill shelf is only for a company without the shared folder; this one has it (409
   // SKILL_SHELF_NOT_HERE). Who may do what in a company without it: tests/integration/skill-shelf.test.ts.

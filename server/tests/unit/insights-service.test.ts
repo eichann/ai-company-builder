@@ -15,7 +15,10 @@
  * - more records than one read looks at → `record_cap` in `coverage`;
  * - malformed keys and bodies are refused with plain Japanese and nothing written;
  * - read only: nothing but the insight tables changes, whatever is read or pressed;
- * - a member leaving the company takes their marks and reviews with them.
+ * - a member leaving the company takes their marks and reviews with them;
+ * - the admin's figures (PR 0-3): owners and admins only; per kind and day only, a day and kind only from 5
+ *   members (one member's or four members' presses are never in the answer, nor who, nor how many members);
+ *   this company's only; each review and press counted once (a retry, the same press again: nothing more).
  */
 import { beforeEach, describe, expect, it } from 'vitest'
 import Database from 'better-sqlite3'
@@ -37,11 +40,15 @@ import type { Member } from '../../src/services/access'
 import { DEFAULT_TASK_SETTINGS } from '../../../shared/core/task-settings'
 import { DEFAULT_WORK_SWITCH_POLICIES, MEMBER_ONLY_POLICY, workSwitchOn } from '../../../shared/core/work-switches'
 import { INSIGHT_LIMITS, insightKey } from '../../../shared/core/insights'
-import { MARKS_PER_MEMBER } from '../../src/services/insights'
+import { INSIGHT_COUNTS_FORBIDDEN, MARKS_PER_MEMBER } from '../../src/services/insights'
 
 const TS = '2026-11-01T00:00:00.000Z'
 const ROLES: Record<string, Record<string, string>> = {
-  a: { 'u-owner': 'owner', 'u-alice': 'member', 'u-bob': 'member', 'u-carol': 'member' },
+  a: {
+    'u-owner': 'owner', 'u-alice': 'member', 'u-bob': 'member', 'u-carol': 'member',
+    // The admin's figures need five members of their own (k = 5) and an admin.
+    'u-admin': 'admin', 'u-dave': 'member', 'u-erin': 'member', 'u-fred': 'member',
+  },
   b: { 'u-zed': 'owner', 'u-alice': 'member', 'u-bob': 'member' },
 }
 const NAMES: Record<string, string> = { 'u-owner': '阿部', 'u-alice': '佐藤', 'u-bob': '鈴木', 'u-carol': '田中', 'u-zed': '山田' }
@@ -527,5 +534,116 @@ describe('read only toward everything else', () => {
     expect([count('insight_marks', 'a'), count('insight_surfaces', 'a')]).toEqual([0, 0])
     expect(count('insight_marks', 'b')).toBeGreaterThan(0)
     expect(count('insight_surfaces', 'b')).toBe(1)
+  })
+})
+
+describe('the admin’s figures (insight_daily_counts)', () => {
+  const ASKERS = ['u-alice', 'u-bob', 'u-carol', 'u-dave', 'u-erin']
+  /** Each asker asks u-fred; three business days later each one's review puts 「まだ引き受けられていません」 at the head. */
+  async function askedBy(askers: string[]) {
+    for (const u of askers) await turnOn(u)
+    const ids = new Map(askers.map(u => [u, ask(`${u} の件`, u, 'u-fred')]))
+    later()
+    return new Map(askers.map(u => [u, list(u).items.find(i => i.recordId === ids.get(u))!.key]))
+  }
+  type Raw = { day: string; kind: string; event: string; count: number; members: number }
+  const raw = (co = 'a') => conn.prepare('SELECT day, kind, event, count, members FROM insight_daily_counts WHERE company_id = ? ORDER BY day, kind, event').all(co) as Raw[]
+  const figure = (event: string, day = '2026-11-09', co = 'a') => raw(co).find(r => r.day === day && r.event === event)
+  /** The admin reads the next morning: only days that are over are answered. */
+  const counts = (userId: string, co = 'a') => {
+    const at = nowMs
+    nowMs = Math.max(jst('2026-11-10T09:00'), at + 86_400_000)
+    try { return insights.counts(m(userId, co)) } finally { nowMs = at }
+  }
+  const NONE = { surfaced: null, acted: null, snoozed: null, dismissed: null }
+
+  it('owners and admins only; a member gets 403 and nothing', async () => {
+    await askedBy(ASKERS)
+    for (const u of ['u-owner', 'u-admin']) expect(ok(counts(u)).rows).toHaveLength(1)
+    for (const u of ['u-alice', 'u-fred']) {
+      expect(counts(u)).toEqual({ ok: false, kind: 'forbidden', body: { error: INSIGHT_COUNTS_FORBIDDEN } })
+    }
+  })
+
+  it('one member’s figures never show — not even that the day had any', async () => {
+    const key = (await askedBy(['u-alice'])).get('u-alice')!
+    ok(insights.acted(m('u-alice'), key, { action: 'openRecord' }))
+    ok(insights.snooze(m('u-alice'), key, { until: 'tomorrow' }))
+    expect(raw().map(r => [r.event, r.count, r.members])).toEqual([['acted', 1, 1], ['snoozed', 1, 1], ['surfaced', 1, 1]])
+    expect(ok(counts('u-owner'))).toEqual({ from: '2026-10-13', to: '2026-11-09', minMembers: 5, rows: [] })
+  })
+
+  it('four members on one day: still nothing', async () => {
+    const keys = await askedBy(ASKERS.slice(0, 4))
+    for (const [u, k] of keys) ok(insights.acted(m(u), k, { action: 'openRecord' }))
+    expect(figure('surfaced')).toMatchObject({ count: 4, members: 4 })
+    expect(ok(counts('u-admin')).rows).toEqual([])
+  })
+
+  it('each figure needs 5 members of its own: 5 shown, 2 pressing is 「5人未満」 (null, as none)', async () => {
+    const keys = await askedBy(ASKERS)
+    for (const u of ASKERS.slice(0, 2)) ok(insights.acted(m(u), keys.get(u)!, { action: 'openRecord' }))
+    for (const u of ASKERS) ok(insights.dismiss(m(u), keys.get(u)!, { reason: 'not_mine' }))
+    const rows = ok(counts('u-admin')).rows
+    expect(rows).toEqual([{ ...NONE, day: '2026-11-09', kind: 'asked_not_accepted', surfaced: 5, dismissed: 5 }])
+    for (const r of rows) expect(Object.keys(r).sort()).toEqual(['acted', 'day', 'dismissed', 'kind', 'snoozed', 'surfaced'])
+    // A day past the 28, and today while it goes on, are not answered.
+    conn.prepare("INSERT INTO insight_daily_counts (company_id, day, kind, event, count, members) VALUES ('a', '2026-10-12', 'reply_overdue', 'surfaced', 9, 9)").run()
+    expect(ok(counts('u-admin')).rows.map(r => r.day)).toEqual(['2026-11-09'])
+    expect(ok(insights.counts(m('u-admin'))).rows.map(r => r.day)).not.toContain('2026-11-09')
+  })
+
+  it('a press counts once per time at the head: a retry, the same press, toggling or a made-up key count nothing', async () => {
+    const keys = await askedBy(ASKERS)
+    const k = keys.get('u-alice')!
+    for (let i = 0; i < 3; i++) {
+      list('u-alice')
+      ok(insights.acted(m('u-alice'), k, { action: 'openRecord' }))
+      ok(insights.snooze(m('u-alice'), k, { until: 'tomorrow' }))
+      ok(insights.dismiss(m('u-alice'), k, {}))
+      ok(insights.snooze(m('u-alice'), k, { until: 'next_week' }))
+    }
+    // A key that was never put at the head (any material of a record the member reads): accepted, not counted.
+    const id = keys.get('u-bob')!.split(':')[1]
+    ok(insights.dismiss(m('u-bob'), insightKey('asked_overdue', id, 'd424242'), {}))
+    ok(insights.acted(m('u-bob'), insightKey('asked_overdue', id, 'd424242'), { action: 'openRecord' }))
+    // A refused press (a record that is not there) neither.
+    expect(insights.acted(m('u-bob'), insightKey('asked_overdue', 'task-0123456789abcdef', 'd1'), { action: 'openRecord' })).toMatchObject({ ok: false })
+    expect(raw().map(r => [r.event, r.count, r.members])).toEqual([['acted', 1, 1], ['snoozed', 1, 1], ['surfaced', 5, 5]])
+    // Put at the head again after its 後回し ended: a new answer counts.
+    nowMs = jst('2026-11-24T10:00')
+    const kb = keys.get('u-bob')!
+    ok(insights.snooze(m('u-bob'), kb, { until: 'tomorrow' }))
+    nowMs = jst('2026-11-25T09:05')
+    expect(list('u-bob').review.fresh).toEqual([kb])
+    ok(insights.snooze(m('u-bob'), kb, { until: 'tomorrow' }))
+    expect(figure('snoozed', '2026-11-24')).toMatchObject({ count: 1, members: 1 })
+    expect(figure('snoozed', '2026-11-25')).toMatchObject({ count: 1, members: 1 })
+  })
+
+  it('this company’s only: another company’s figures never show', async () => {
+    await askedBy(ASKERS)
+    conn.prepare("INSERT INTO insight_daily_counts (company_id, day, kind, event, count, members) VALUES ('b', '2026-11-09', 'reply_overdue', 'surfaced', 70, 9)").run()
+    expect(ok(counts('u-owner')).rows.map(r => r.kind)).toEqual(['asked_not_accepted'])
+    expect(ok(counts('u-zed', 'b')).rows).toEqual([{ ...NONE, day: '2026-11-09', kind: 'reply_overdue', surfaced: 70 }])
+    // u-alice and u-bob are members of b too; their reviews in a are not b's.
+    expect(raw('b')).toHaveLength(1)
+  })
+
+  it('who counts is kept two days only; leaving and coming back the same day is not a second member', async () => {
+    await askedBy(ASKERS)
+    const cols = (t: string) => (conn.prepare(`PRAGMA table_info(${t})`).all() as Array<{ name: string }>).map(c => c.name)
+    expect(cols('insight_daily_counts')).not.toContain('user_id')
+    expect(conn.prepare("SELECT COUNT(*) AS n FROM insight_daily_members WHERE company_id = 'a'").get()).toEqual({ n: 5 })
+    // u-alice leaves (marks and reviews go) and comes back the same day: her new review is not a sixth member.
+    source.forCompany('a').insights.forgetMember('u-alice')
+    nowMs += 31 * 60_000
+    list('u-alice')
+    expect(figure('surfaced')).toMatchObject({ count: 6, members: 5 })
+    // Three days later the next count forgets who counted on 11-09 (the day is over; its figures stay).
+    nowMs = jst('2026-11-12T10:00')
+    ok(insights.snooze(m('u-alice'), list('u-alice').items[0].key, { until: 'tomorrow' }))
+    expect(conn.prepare("SELECT day, event, user_id FROM insight_daily_members WHERE company_id = 'a'").all()).toEqual([{ day: '2026-11-12', event: 'snoozed', user_id: 'u-alice' }])
+    expect(figure('surfaced')).toMatchObject({ count: 6, members: 5 })
   })
 })

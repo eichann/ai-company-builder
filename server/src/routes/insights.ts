@@ -10,6 +10,8 @@
  *   POST /me/insights/:key/dismiss       { reason? }  → InsightMarkAnswer
  *   POST /me/insights/:key/acted         { action }   → InsightMarkAnswer (counted only)
  *   POST /me/insights-mute               { kind, on } → InsightMuteAnswer
+ *   GET  /insight-counts                              → InsightCountsAnswer (owners and admins: per-kind day totals
+ *                                                       only, days that are over, each figure from 5 members; others 403)
  *
  * `insights-review` and `insights-mute` have their own segments: a static segment beside `:key` would make Hono's RegExpRouter fall
  * back (server.md "Route paths keep Hono's RegExpRouter").
@@ -50,4 +52,11 @@ insightsRoute.post('/me/insights/:key/acted', companyMember, serviceBody, (c) =>
 insightsRoute.post('/me/insights-mute', companyMember, serviceBody, (c) => {
   const r = insights.mute(c.var.member, c.var.body)
   return r.ok ? c.json({ success: true, data: r.value }, 200) : refusal(c, r)
+})
+
+insightsRoute.get('/insight-counts', companyMember, (c) => {
+  const r = insights.counts(c.var.member)
+  if (!r.ok) return refusal(c, r)
+  c.header('Cache-Control', 'no-store')
+  return c.json({ success: true, data: r.value }, 200)
 })

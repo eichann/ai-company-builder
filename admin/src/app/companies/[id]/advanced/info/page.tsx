@@ -117,6 +117,18 @@ export default function SettingsPage() {
           </div>
         </Card>
 
+        <Card>
+          <CardHeader className="pb-4">
+            <CardTitle>気づきの数</CardTitle>
+            <CardDescription>アプリの「気づき」を種類ごとに、出した数と押された数の合計で見られます。だれの数かは出ません。</CardDescription>
+          </CardHeader>
+          <div className="border-t px-5 py-3">
+            <Button variant="outline" size="sm" asChild>
+              <Link href={`/companies/${companyId}/advanced/info/insights`}>開く</Link>
+            </Button>
+          </div>
+        </Card>
+
         {role === 'admin' && (
           <Card className="border-destructive/30">
             <CardHeader className="pb-5">

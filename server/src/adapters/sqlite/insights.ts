@@ -4,7 +4,7 @@
  */
 import type Database from 'better-sqlite3'
 import { insightMuteKey } from '../../../shared/core/insights'
-import type { InsightMarkRow, InsightRepository, InsightSurfaceRow } from '../../ports/insights'
+import type { InsightCountEvent, InsightDailyCountRow, InsightMarkRow, InsightRepository, InsightSurfaceRow } from '../../ports/insights'
 
 type MarkRow = {
   insight_key: string; kind: string; state: InsightMarkRow['state']; surfaced_count: number; first_surfaced_at: string | null
@@ -20,7 +20,24 @@ const toMark = (r: MarkRow): InsightMarkRow => ({
   dismissReason: r.dismiss_reason, updatedAt: r.updated_at,
 })
 
+/** `insight_daily_members` rows are needed only while their day can still be counted. */
+const MEMBER_DAYS_KEPT = 2
+const daysBefore = (day: string, n: number) => new Date(Date.parse(`${day}T00:00:00Z`) - n * 86_400_000).toISOString().slice(0, 10)
+
 export function sqliteInsightRepository(conn: Database.Database, companyId: string): InsightRepository {
+  /**
+   * Add `by` to one figure of the company `day`, `kind` and `event`, the member counted once in its `members`. Called
+   * inside the write's own transaction, so the figure moves exactly when the mark or review is written.
+   */
+  const count = (userId: string, day: string, kind: string, event: InsightCountEvent, by = 1) => {
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(day)) throw new Error('insight count: day is not a company day')
+    conn.prepare('DELETE FROM insight_daily_members WHERE company_id = ? AND day < ?').run(companyId, daysBefore(day, MEMBER_DAYS_KEPT))
+    const added = conn.prepare('INSERT INTO insight_daily_members (company_id, day, kind, event, user_id) VALUES (?, ?, ?, ?, ?) ON CONFLICT DO NOTHING')
+      .run(companyId, day, kind, event, userId).changes
+    conn.prepare(`INSERT INTO insight_daily_counts (company_id, day, kind, event, count, members) VALUES (?, ?, ?, ?, ?, ?)
+        ON CONFLICT(company_id, day, kind, event) DO UPDATE SET count = count + excluded.count, members = members + excluded.members`)
+      .run(companyId, day, kind, event, by, added)
+  }
   const one = (userId: string, key: string) => conn.prepare(`SELECT ${MARK_COLUMNS} FROM insight_marks WHERE company_id = ? AND user_id = ? AND insight_key = ?`)
     .get(companyId, userId, key) as MarkRow | undefined
   return {
@@ -52,11 +69,21 @@ export function sqliteInsightRepository(conn: Database.Database, companyId: stri
             first_surfaced_at = coalesce(first_surfaced_at, excluded.first_surfaced_at), last_surfaced_at = excluded.last_surfaced_at,
             snooze_until = NULL, updated_at = excluded.updated_at`)
         for (const f of fresh) put.run(companyId, userId, f.key, f.kind, at, at, at)
+        const perKind = new Map<string, number>()
+        for (const f of fresh) perKind.set(f.kind, (perKind.get(f.kind) ?? 0) + 1)
+        for (const [kind, n] of perKind) count(userId, day.day, kind, 'surfaced', n)
         return true
       })()
     },
-    mark(userId, key, kind, change, at) {
+    mark(userId, key, kind, change, at, day) {
       return conn.transaction((): InsightMarkRow => {
+        const before = one(userId, key)
+        // Counted only as an answer to an insight put at the head — acted its first press, 後回し / 要らない once per
+        // time at the head (from `surfaced`, or `acted`, which only a surfaced mark becomes): a retry, the same press
+        // again, toggling 後回し / 要らない, or a key never shown (made up) counts nothing.
+        const shown = !!before && before.surfaced_count > 0
+        const enters = change.state === 'acted' ? shown && before!.acted_at === null : shown && (before!.state === 'surfaced' || before!.state === 'acted')
+        if (enters) count(userId, day, kind, change.state)
         conn.prepare(`INSERT INTO insight_marks (company_id, user_id, insight_key, kind, state, updated_at) VALUES (?, ?, ?, ?, ?, ?)
             ON CONFLICT(company_id, user_id, insight_key) DO NOTHING`).run(companyId, userId, key, kind, change.state, at)
         if (change.state === 'snoozed') {
@@ -77,6 +104,10 @@ export function sqliteInsightRepository(conn: Database.Database, companyId: stri
         }
         return toMark(one(userId, key) as MarkRow)
       })()
+    },
+    dailyCounts(from, to) {
+      return conn.prepare(`SELECT day, kind, event, count, members FROM insight_daily_counts
+          WHERE company_id = ? AND day >= ? AND day <= ? ORDER BY day, kind, event`).all(companyId, from, to) as InsightDailyCountRow[]
     },
     setMute(userId, kind, on, at) {
       if (on) {

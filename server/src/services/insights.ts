@@ -19,22 +19,28 @@
  * - **Off is nothing**: the member's switch 「気づき」 (`MEMBER_ONLY_POLICY`, off until they turn it on) off →
  *   nothing read, nothing written, `available: false`.
  * - **No text stored or logged**: keys are ids and digits (`parseInsightKey`), codes are closed lists.
+ * - **The admin sees per-kind day totals only** (design §8, D9; stage 0 PR 0-3): `counts` — owners and admins,
+ *   their own company — reads `insight_daily_counts` (no user column) and answers each figure (a day, kind and
+ *   event) only when at least `INSIGHT_COUNTS_MIN_MEMBERS` (5) different members count in it (else null, alike for
+ *   none), a day and kind without any such figure not at all, and only days that are over (today's figures, watched
+ *   as they move, would tell who pressed), so nobody's own presses can be read from a small team. The figures are
+ *   counted in the same transactions as the review and the presses, once per answer (`ports/insights.ts`).
  */
 import { insightWords } from '../../shared/core/insight-words'
 import {
-  findInsights, INSIGHT_LIMITS, isInsightActedAction, isInsightDismissReason, isInsightKind, isInsightSnooze,
+  findInsights, INSIGHT_COUNTS_DAYS, INSIGHT_COUNTS_MIN_MEMBERS, INSIGHT_LIMITS, isInsightActedAction, isInsightDismissReason, isInsightKind, isInsightSnooze,
   parseInsightKey, parseInsightMuteKey, reviewDecision, snoozeUntil, type Insight, type InsightKind, type InsightReview,
 } from '../../shared/core/insights'
 import { companyNow } from '../../shared/core/calendar'
 import { WAIT_OVER } from '../../shared/core/core-types'
 import { RECORD_ID_RE } from '../../shared/core/records'
 import type { TaskSettings } from '../../shared/core/task-settings'
-import type { InsightItem, InsightMarkAnswer, InsightMuteAnswer, InsightsAnswer } from '../../shared/types/insights'
+import type { InsightCountRow, InsightCountsAnswer, InsightItem, InsightMarkAnswer, InsightMuteAnswer, InsightsAnswer } from '../../shared/types/insights'
 import type { Clock } from '../ports/clock'
 import type { CompanyDataSource } from '../ports/company-data'
 import type { InsightMarkChange, InsightMarkRow } from '../ports/insights'
 import type { RecordAccessRow } from '../ports/records'
-import type { Member } from './access'
+import { requireFullAccess, type Member } from './access'
 import { ok, refuse, type Outcome } from './outcome'
 import { recordReader } from './record-access'
 import { currentTypes } from './record-index'
@@ -42,6 +48,7 @@ import { currentTypes } from './record-index'
 export const INSIGHTS_OFF = { error: '気づきはいまオフになっています。設定でオンにすると使えます。', code: 'INSIGHTS_OFF' } as const
 export const INSIGHT_NOT_FOUND = { error: 'この気づきは見つかりませんでした。', code: 'INSIGHT_NOT_FOUND' } as const
 export const INSIGHT_MARKS_FULL = { error: '気づきの印が多すぎます。しばらくしてからもう一度お試しください。', code: 'INSIGHT_MARKS_FULL' } as const
+export const INSIGHT_COUNTS_FORBIDDEN = 'Only owners and admins can see the insight counts'
 export const BAD_INSIGHT_KEY = { error: '気づきの指定が正しくありません。', code: 'BAD_INSIGHT_KEY' } as const
 export const BAD_INSIGHT_BODY = {
   snooze: { error: '後回しの期間は「明日の朝まで」か「来週の月曜まで」から選んでください。', code: 'BAD_INSIGHT_SNOOZE' },
@@ -194,7 +201,9 @@ export function createInsightService(deps: InsightServiceDeps) {
     if (marks.length >= MARKS_PER_MEMBER && !marks.some(m => m.key === key.value.key)) {
       return refuse('conflict', INSIGHT_MARKS_FULL.error, { code: INSIGHT_MARKS_FULL.code })
     }
-    const row = repo.mark(member.userId, key.value.key, key.value.kind, c.value, deps.clock.now())
+    const nowMs = deps.clock.nowMs()
+    const day = companyNow(nowMs, deps.timeZoneOf(member.companyId)).slice(0, 10)
+    const row = repo.mark(member.userId, key.value.key, key.value.kind, c.value, new Date(nowMs).toISOString(), day)
     return ok({ key: row.key, state: row.state === 'surfaced' ? 'acted' : row.state, snoozeUntil: row.snoozeUntil })
   }
 
@@ -302,6 +311,35 @@ export function createInsightService(deps: InsightServiceDeps) {
         if (!isObject(body) || !isInsightActedAction(body.action)) return refuse('bad-request', BAD_INSIGHT_BODY.acted.error, { code: BAD_INSIGHT_BODY.acted.code })
         return ok({ state: 'acted', action: body.action })
       })
+    },
+
+    /**
+     * GET …/insight-counts — owners and admins: the last `INSIGHT_COUNTS_DAYS` company days' figures per kind (days
+     * that are over: yesterday back),
+     * only the days and kinds with at least `INSIGHT_COUNTS_MIN_MEMBERS` members in them; never who, never
+     * how many members, never a record. A day and kind with no figure from 5 members is not there at all; within
+     * one, a figure under 5 members is null, alike for none and for 1–4. Reads only; the members' own switches do not matter here.
+     */
+    counts(member: Member): Outcome<InsightCountsAnswer> {
+      const allowed = requireFullAccess(member, INSIGHT_COUNTS_FORBIDDEN)
+      if (!allowed.ok) return allowed
+      const nowMs = deps.clock.nowMs()
+      const timeZone = deps.timeZoneOf(member.companyId)
+      // Days that are over only: today's figures move while people press, and watching them move would tell
+      // who pressed what (someone seen at their PC, then a +1).
+      const dayBefore = (day: string, n: number) => new Date(Date.parse(`${day}T00:00:00Z`) - n * 86_400_000).toISOString().slice(0, 10)
+      const to = dayBefore(companyNow(nowMs, timeZone).slice(0, 10), 1)
+      const from = dayBefore(to, INSIGHT_COUNTS_DAYS - 1)
+      // Each figure on its own: shown only from 5 members, else null (fewer than 5 — or none: the two read alike).
+      const rows = new Map<string, InsightCountRow>()
+      for (const r of handleOf(member).insights.dailyCounts(from, to)) {
+        if (r.members < INSIGHT_COUNTS_MIN_MEMBERS || !isInsightKind(r.kind)) continue
+        const at = `${r.day} ${r.kind}`
+        const row = rows.get(at) ?? { day: r.day, kind: r.kind, surfaced: null, acted: null, snoozed: null, dismissed: null }
+        row[r.event] = r.count
+        rows.set(at, row)
+      }
+      return ok({ from, to, minMembers: INSIGHT_COUNTS_MIN_MEMBERS, rows: [...rows.values()] })
     },
 
     /** POST …/me/insights-mute { kind, on } — 「この種類は出さない」 for the member alone. */

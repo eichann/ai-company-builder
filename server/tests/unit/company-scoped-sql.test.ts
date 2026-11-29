@@ -109,6 +109,8 @@ const HANDLE_TABLES: Record<string, string[]> = {
   // 気づき's marks and reviews (notifications.md "気づき"), through the handle only.
   insight_marks: ['adapters/sqlite/insights.ts'],
   insight_surfaces: ['adapters/sqlite/insights.ts'],
+  insight_daily_counts: ['adapters/sqlite/insights.ts'],
+  insight_daily_members: ['adapters/sqlite/insights.ts'],
   // The Skill shelf of a company without the shared folder (plugins.md "The Skill shelf").
   shelf_items: ['adapters/sqlite/skill-shelf.ts'],
   shelf_versions: ['adapters/sqlite/skill-shelf.ts'],

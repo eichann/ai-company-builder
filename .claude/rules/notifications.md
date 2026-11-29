@@ -653,8 +653,26 @@ put away (要らない). The rules (which records, which thresholds, the key, th
   muted kind is the row `mute:<kind>` (state `dismissed`). Marks not changed for `markKeepDays` (90) are forgotten
   by a review; **mute rows are kept** until turned off. `insight_surfaces (company_id, user_id)` — the last review
   (compare-and-set: two PCs reading at once make one review), the company day, reviews and Mac notifications that
-  day. A member leaving the company loses both (`removeMember`). The admin's per-kind day counts
-  (`insight_daily_counts`, no user column) come with PR 0-3.
+  day. A member leaving the company loses both (`removeMember`).
+- **The admin's figures** (「気づきの数」, stage 0 PR 0-3, design §8 / D9 「種類ごとの合計だけ」):
+  `insight_daily_counts (company_id, day, kind, event)` — event `surfaced` / `acted` / `snoozed` / `dismissed`,
+  `count`, `members` — has **no user column**. Counted only inside the writes' own transactions (never by a GET): a
+  review that happened adds its fresh keys per kind to `surfaced`; a press counts only as an answer to an insight put
+  at the head (acted: its first press on a mark that was put at the head; 後回し / 要らない: from `surfaced` or
+  `acted`, once per time at the head), so a retry, the same press again, toggling 後回し ⇄ 要らない, a made-up key
+  never shown or a refused press counts nothing. `members` counts each member once per day, kind and event through
+  `insight_daily_members (company_id, day, kind, event, user_id)`, read by no API and pruned to the last two days as
+  counting goes on (a member leaving keeps theirs until then, so leaving and coming back the same day is not a second
+  member). `GET /api/companies/:id/insight-counts` (owner / admin, else 403; `InsightCountsAnswer`) answers the last
+  28 company days **that are over** (yesterday back: today's figures, watched as they move, would show who pressed);
+  **each figure on its own needs 5 members** (`INSIGHT_COUNTS_MIN_MEMBERS`, k = 5), else it is `null` — alike for
+  none and for 1–4 (the page says 「5人未満」) —, and a day and kind with no figure from 5 members is left out
+  entirely; never who or how many members. Known limit of k: when all five did the same (`surfaced 5`, `dismissed
+  5`), it says that all of them did. The members' own switches do not change who may read it. The company time
+  zone is the fixed default (`composition.ts`): a per-company zone would let a closed day open again — decide then.
+  Admin console: 詳しい設定 › 会社の情報 › 「気づきの数」 (`advanced/info/insights`, kind names
+  `INSIGHT_KIND_NAMES`, the rule said on the page). The design's `ignored` / `desktop` / `desktop_opened` figures
+  come later as more events.
 - **The writes** (session only; check order key → body → switch → the record):
   `POST /me/insights/:key/snooze { until: 'tomorrow' | 'next_week' }` (until 09:00 of the next business day / next
   Monday, `snoozeUntil`), `…/dismiss { reason?: 'done_already' | 'waiting_on_purpose' | 'not_mine' }`, `…/acted {
@@ -670,7 +688,10 @@ put away (要らない). The rules (which records, which thresholds, the key, th
   members-only and private-folder records never there, also for their 頼んだ人, the drafts too; another company;
   another member's marks; 要らない, 後回し, mute, acted, the review and its compare-and-set, absent today; the cap;
   GET changes no table at all; the review POST idempotent within its window;
-  malformed input; read only; leaving — each guard mutation-checked), `tests/unit/insights.test.ts` (the rules),
+  malformed input; read only; leaving; the admin's figures: owner / admin only, nothing below 5 members (one member,
+  four members, each figure on its own), totals only, days that are over, this company's only, each press and review
+  counted once (retry, toggling, made-up keys), the 2-day members rows, leaving and coming back —
+  each guard mutation-checked), `tests/unit/insights.test.ts` (the rules), `admin/tests/insight-counts.test.tsx`,
   permission matrix rows + `CROSS` (a key naming another company's record).
 
 ## Tests
