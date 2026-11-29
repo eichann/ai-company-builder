@@ -1,6 +1,6 @@
 import { Suspense, useState, useMemo, useCallback, useRef, type ReactNode } from 'react'
 import { useTranslation } from 'react-i18next'
-import { Lightning, FolderSimple, MagnifyingGlass, ChatCircle, CaretLeft, CaretRight, ListChecks, HandPointing } from '@phosphor-icons/react'
+import { Lightning, FolderSimple, MagnifyingGlass, ListChecks, HandPointing } from '@phosphor-icons/react'
 import { ChatPanel } from '../features/chat/components/ChatPanel'
 import { useLinkedConsultations } from '../features/chat/recordConsultationsStore'
 import { useConsultationTopics } from '../features/chat/consultationTopicsStore'
@@ -38,14 +38,13 @@ import { AppDialogs } from './AppDialogs'
 import { LeftPanelTabs } from '../features/workspace/components/LeftPanelTabs'
 import { resolveLeftPanel, type LeftPanel } from '../features/workspace/leftPanels'
 import { SkillsPanel } from '../features/skills/components/SkillsPanel'
-import { SplitView } from '../features/workspace/components/SplitView'
 import { LayoutControls } from '../features/workspace/components/LayoutControls'
-import { BottomPanel, type BottomPanelContent } from '../features/workspace/components/BottomPanel'
+import type { BottomPanelContent } from '../features/workspace/components/BottomPanel'
 import { DepartmentBar } from '../features/workspace/components/DepartmentBar'
 import { useSplitLayout } from '../features/workspace/hooks/useSplitLayout'
 import { useDepartmentSelection } from '../features/workspace/hooks/useDepartmentSelection'
 import { useDepartmentAvailability } from '../features/workspace/hooks/useDepartmentAvailability'
-import { PANE_LIMITS, withPaneShown } from '../features/workspace/layoutTree'
+import { withPaneShown } from '../features/workspace/layoutTree'
 import { useEditorPersistence, type RestoredTabs } from '../features/editor/hooks/useEditorPersistence'
 import { useEditorTabs } from '../features/editor/hooks/useEditorTabs'
 import { useTabTidying } from '../features/editor/hooks/useTabTidying'
@@ -109,24 +108,11 @@ import { closeStopsTheAI } from '../../shared/chat-windows'
 import { someConsultationStatus } from '../features/chat/consultationStatusStore'
 import { useCompanySwitch } from '../features/company/hooks/useCompanySwitch'
 import { CompanySwitcher } from '../features/company/components/CompanySwitcher'
+import { ClassicFrame } from './frames/ClassicFrame'
+import type { FrameParts } from './frames/frameParts'
 
-// The main screen: composes the features (state lives in their hooks) and lays them out.
-
-// Classes of each pane of the split tree besides its size (SplitView adds that).
-const PANE_CLASSES: Record<string, string> = {
-  side: 'relative flex flex-col border-r border-gray-200 dark:border-zinc-800 bg-white dark:bg-zinc-900',
-  fileTree: 'overflow-hidden',
-  // Nothing of the consultation is drawn outside its pane (over the middle's tabs).
-  chat: 'min-w-0 overflow-hidden',
-  tabs: 'min-h-0',
-  bottom: 'min-h-0 overflow-hidden',
-}
-const paneClassName = (paneId: string) => PANE_CLASSES[paneId] ?? ''
-const DIVIDER_LABELS: Record<string, string> = {
-  files: 'ファイルツリーとエディタの境目',
-  middle: 'エディタと下のパネルの境目',
-}
-const dividerLabel = (splitId: string) => DIVIDER_LABELS[splitId] ?? '左の欄とチャットの境目'
+// The main screen: composes the features (state lives in their hooks) into its parts; a frame
+// (frames/ClassicFrame.tsx) lays them out.
 
 // navigator.platform: the one platform hint the renderer has (Electron reports 'MacIntel' on every Mac).
 const IS_MAC = typeof navigator !== 'undefined' && navigator.platform.startsWith('Mac')
@@ -710,11 +696,8 @@ export function AppShell({ bottomPanel, inboxNewsSince }: AppShellProps = {}) {
   // Pane sizes as a split tree, saved per company and fitted to the window for the panes on
   // screen (layoutTree.ts); a wide left tab covers the middle, unless the left column is hidden.
   const middleShown = !shownLeft?.wide || hidden.has('fileTree')
-  // The bottom panel sits under the middle only while the middle is really on screen.
-  const panelInMiddle = middleShown && !isSelectedDeptUnsynced
   const paneView = useMemo(() => ({ leftShown: !hidden.has('fileTree'), chatShown: !hidden.has('chat'), middleShown }), [hidden, middleShown])
   const split = useSplitLayout(currentCompany?.id, paneView, paneId => setPaneShown(paneId, false))
-  const layout = split.shown
   const resetLayout = () => { split.resetSizes(); setHidden(new Set()); setBottomOpen(false) }
   // Just typed in the chat: ⌘⇧C stays with the chat input instead of hiding it.
   useCommandHandler('layout.toggleChat', toggleChat, { acceptsKey: () => !isChatInputRecentlyActive() })
@@ -722,184 +705,114 @@ export function AppShell({ bottomPanel, inboxNewsSince }: AppShellProps = {}) {
   useCommandHandler('layout.toggleLeft', toggleLeft, { acceptsKey: input => !isMacControlKey(input, IS_MAC) })
   // ⌘J the same way (never Ctrl+J on a Mac); declined while nothing is there to show.
   useCommandHandler('layout.toggleBottom', toggleBottom, { acceptsKey: input => hasBottom && !isMacControlKey(input, IS_MAC) })
-  const splitHandlers = {
-    paneClassName, dividerLabel, dividerState: split.divider, onResizeStart: split.startResize, onResize: split.resize,
-    onNudge: split.nudge, onReset: split.resetDivider,
-  }
 
-  return (
-    <div className="h-screen flex flex-col bg-gray-100 dark:bg-zinc-950">
-      <TitleBar
-        companyName={currentCompany?.name}
-        isLoadingPreview={sync.isLoadingPreview}
-        isSyncing={sync.isSyncing}
-        syncTitle={autoSync.syncButtonTitle}
-        syncWaitsForYou={autoSync.syncWaitsForMember}
-        sharedFolder={sharedFolder}
-        onPreview={sync.handlePreview}
-        onSync={() => handleSync()}
-        onShowBackups={() => setShowBackupHistory(true)}
-        onShowSettings={() => setShowSettings(true)}
-        onShowManual={() => { void runCommand('help.openManual', {}) }}
-        onLogout={() => { void handleLogout() }}
-        companySwitcher={currentCompany ? (
-          <CompanySwitcher
-            companyName={currentCompany.name}
-            shown={companySwitch.shown}
-            targets={companySwitch.targets}
-            onSwitch={company => { void companySwitch.switchTo(company) }}
-            question={companySwitch.question}
-            onAnswer={companySwitch.answer}
-            waitingForSync={companySwitch.waitingForSync}
-            onStopWaiting={companySwitch.stopWaiting}
-          />
-        ) : undefined}
-        onResetLayout={resetLayout}
-        layoutControls={<LayoutControls leftShown={!hidden.has('fileTree')} chatShown={!hidden.has('chat')}
-          onToggleLeft={toggleLeft} onToggleChat={toggleChat} />}
-        inbox={inbox?.titleBarButton}
-      />
+  const titleBar = (
+    <TitleBar
+      companyName={currentCompany?.name}
+      isLoadingPreview={sync.isLoadingPreview}
+      isSyncing={sync.isSyncing}
+      syncTitle={autoSync.syncButtonTitle}
+      syncWaitsForYou={autoSync.syncWaitsForMember}
+      sharedFolder={sharedFolder}
+      onPreview={sync.handlePreview}
+      onSync={() => handleSync()}
+      onShowBackups={() => setShowBackupHistory(true)}
+      onShowSettings={() => setShowSettings(true)}
+      onShowManual={() => { void runCommand('help.openManual', {}) }}
+      onLogout={() => { void handleLogout() }}
+      companySwitcher={currentCompany ? (
+        <CompanySwitcher
+          companyName={currentCompany.name}
+          shown={companySwitch.shown}
+          targets={companySwitch.targets}
+          onSwitch={company => { void companySwitch.switchTo(company) }}
+          question={companySwitch.question}
+          onAnswer={companySwitch.answer}
+          waitingForSync={companySwitch.waitingForSync}
+          onStopWaiting={companySwitch.stopWaiting}
+        />
+      ) : undefined}
+      onResetLayout={resetLayout}
+      layoutControls={<LayoutControls leftShown={!hidden.has('fileTree')} chatShown={!hidden.has('chat')}
+        onToggleLeft={toggleLeft} onToggleChat={toggleChat} />}
+      inbox={inbox?.titleBarButton}
+    />
+  )
+  const departmentBar = (
+    <DepartmentBar
+      departments={departments}
+      isLoading={isLoadingDepartments}
+      selectedId={selectedDeptId}
+      onSelect={handleSelectDept}
+      unsyncedFolders={unsyncedFolders}
+      showNotDownloadedNote={isCompanyWide && sparseCheckout.enabled && !!unsyncedFolders && unsyncedFolders.size > 0}
+      onOpenSettings={() => setShowSettings(true)}
+    />
+  )
+  const openTabs = (
+    <TabbedEditorPanel
+      openFiles={openFiles}
+      activeFilePath={activeFilePath}
+      previewFilePath={previewFilePath}
+      tabLabels={tabLabels}
+      recordLooks={recordLooks}
+      onSelectFile={selectOpenFile}
+      onCloseFile={handleCloseFile}
+      onPinFile={handlePinFile}
+      navigation={<PlaceNavigation canBack={places.canBack} canForward={places.canForward} onBack={places.back} onForward={places.forward} />}
+      renderRecord={middleCard}
+      viewLooks={{ [RECORDS_TABLE_VIEW]: RECORDS_TABLE_TAB_LOOK, [MANUAL_VIEW]: MANUAL_TAB_LOOK, [JOB_PROPOSAL_VIEW]: JOB_PROPOSAL_TAB_LOOK }}
+      renderView={name => name === MANUAL_VIEW ? renderManual(manualTarget)
+        : name === JOB_PROPOSAL_VIEW ? renderJobProposalTab(jobProposalTarget, currentCompany?.id ?? null)
+        : name === RECORDS_TABLE_VIEW && currentCompany ? renderRecordsTable(currentCompany.id, id => openTab(recordTabKey(id))) : null}
+      gotoLine={gotoLine?.path === activeFilePath ? gotoLine.line : null}
+      aside={activeFilePath && !activeRecordId && rootPath && sharedFolder
+        ? <FileSidePanel companyId={currentCompany?.id} rootPath={rootPath} filePath={activeFilePath} />
+        : undefined}
+      pinnedTabs={tidying.pinned}
+      onTogglePinned={tidying.togglePinned}
+      arrangement={arrangement}
+      notice={<TabTidyingNotice tidying={tidying} />}
+      tabsEnd={<TabTidyingMenu tidying={tidying} arrangement={arrangement} activeKey={activeFilePath} looks={recordLooks} />}
+      inPlaceEditing
+      selection={EDITOR_SELECTION}
+      reviewFrame={EDITOR_REVIEW_FRAME}
+    />
+  )
+  const parts: FrameParts = {
+    titleBar,
+    overlays: <>
       <LeaveConfirmDialog question={leaving.question} onAnswer={leaving.answer} />
       {inbox?.dialog}
       {meetings.meetingToast}
-      <DepartmentBar
-        departments={departments}
-        isLoading={isLoadingDepartments}
-        selectedId={selectedDeptId}
-        onSelect={handleSelectDept}
-        unsyncedFolders={unsyncedFolders}
-        showNotDownloadedNote={isCompanyWide && sparseCheckout.enabled && !!unsyncedFolders && unsyncedFolders.size > 0}
-        onOpenSettings={() => setShowSettings(true)}
+    </>,
+    departments: departmentBar,
+    leftTabs: <LeftPanelTabs panels={leftPanels} selectedId={leftTab} onSelect={selectLeftTab} />,
+    openTabs,
+    renderChat: paneId => (
+      <ChatPanel
+        departmentPath={rootPath}
+        activeDepartment={isCompanyWide ? undefined : selectedDept ? { name: selectedDept.name, folder: selectedDept.folder } : undefined}
+        slashCommands={slashCommands}
+        paneId={paneId}
+        aiTurnQueue={aiTurns}
+        onAiTurnItems={setAiTurnItems}
+        features={features}
+        focus={activeRecordId ? { recordId: activeRecordId, title: recordLooks[activeRecordId]?.title ?? '' } : null}
+        todayFolder={today.folderNow}
       />
-
-      {/* Main Content: the split tree (features/workspace/layoutTree.ts); the chat is one pane */}
-      <SplitView
-        split={layout.screen}
-        limits={PANE_LIMITS}
-        collapsed={hidden.has('chat') ? 'chat' : null}
-        className="flex-1 overflow-hidden"
-        {...splitHandlers}
-        renderCollapsed={() => (
-          <button
-            onClick={toggleChat}
-            className="flex-shrink-0 w-6 flex flex-col items-center justify-center gap-1 bg-gray-100 dark:bg-zinc-800 border-l border-gray-200 dark:border-zinc-700 hover:bg-gray-200 dark:hover:bg-zinc-700 transition-colors cursor-pointer group"
-            title="AIチャットを表示 (⌘⇧C)"
-          >
-            <CaretLeft size={14} className="text-gray-400 dark:text-zinc-500 group-hover:text-gray-600 dark:group-hover:text-zinc-300 transition-colors" />
-            <ChatCircle size={16} className="text-gray-400 dark:text-zinc-500 group-hover:text-gray-600 dark:group-hover:text-zinc-300 transition-colors" />
-          </button>
-        )}
-        renderPane={(paneId) => paneId === 'chat' ? (
-          // Always mounted to keep its state while hidden.
-          <ChatPanel
-            departmentPath={rootPath}
-            activeDepartment={isCompanyWide ? undefined : selectedDept ? { name: selectedDept.name, folder: selectedDept.folder } : undefined}
-            slashCommands={slashCommands}
-            paneId={paneId}
-            aiTurnQueue={aiTurns}
-            onAiTurnItems={setAiTurnItems}
-            features={features}
-            focus={activeRecordId ? { recordId: activeRecordId, title: recordLooks[activeRecordId]?.title ?? '' } : null}
-            todayFolder={today.folderNow}
-          />
-        ) : (
-        <>
-        {/* Left side. The not-downloaded prompt is an overlay: the file tree
-            and the other tabs stay mounted underneath (no cold re-read on a
-            department switch), hidden while it shows. */}
-          <div
-            // Measured for the bottom panel's height: as tall as the middle, which fills this side.
-            ref={split.middleRef}
-            className="flex-1 min-h-0 flex flex-col"
-          >
-            {/* While a wide left tab (Skill…) or the not-downloaded prompt covers the middle, the bottom panel
-                spans this whole side under it (owner decision (b), 2026-11-22), so the inbox shows from every
-                tab; otherwise it stays under the middle. Both splits are always drawn, so switching tabs
-                remounts neither side. */}
-            <SplitView
-              split={layout.middle} limits={PANE_LIMITS} className="h-full w-full min-w-0"
-              collapsed={panel && bottomOpen && !panelInMiddle ? null : 'bottom'}
-              {...splitHandlers}
-              renderPane={outer => outer === 'bottom' ? (
-                panel && !panelInMiddle ? <BottomPanel content={panel} onClose={() => setBottomOpen(false)} /> : null
-              ) : (
-            <div className="relative h-full min-h-0">
-            <div className={`h-full ${isSelectedDeptUnsynced ? 'invisible' : ''}`} aria-hidden={isSelectedDeptUnsynced || undefined}>
-            {/* The left tab beside the middle (open files and records, plan A); a wide tab covers the middle, which stays mounted. */}
-            <SplitView
-              split={layout.files} limits={PANE_LIMITS} className="h-full min-w-0"
-              collapsed={hidden.has('fileTree') ? 'fileTree' : shownLeft?.wide ? 'editor' : null}
-              {...splitHandlers}
-              renderCollapsed={id => id === 'fileTree' ? (
-                <button type="button" onClick={toggleLeft} title="左の欄を出す (⌘B)"
-                  className="flex-shrink-0 w-6 flex flex-col items-center justify-center gap-1 bg-surface-sunken border-r border-border-strong text-text-subtle hover:text-text transition-colors">
-                  <CaretRight size={14} />
-                  <FolderSimple size={16} />
-                </button>
-              ) : null}
-              renderPane={id => id === 'fileTree' ? (
-                <div className="h-full flex flex-col min-w-0"><LeftPanelTabs panels={leftPanels} selectedId={leftTab} onSelect={selectLeftTab} /></div>
-              ) : (
-                // The middle: its tabs over the bottom panel (the `middle` split).
-                <div className="h-full min-h-0">
-                  <SplitView
-                    split={layout.middle} limits={PANE_LIMITS} className="h-full w-full min-w-0"
-                    collapsed={panel && bottomOpen && panelInMiddle ? null : 'bottom'}
-                    {...splitHandlers}
-                    renderPane={inMiddle => inMiddle === 'bottom' ? (
-                      panel && panelInMiddle ? <BottomPanel content={panel} onClose={() => setBottomOpen(false)} /> : null
-                    ) : (
-                      <TabbedEditorPanel
-                        openFiles={openFiles}
-                        activeFilePath={activeFilePath}
-                        previewFilePath={previewFilePath}
-                        tabLabels={tabLabels}
-                        recordLooks={recordLooks}
-                        onSelectFile={selectOpenFile}
-                        onCloseFile={handleCloseFile}
-                        onPinFile={handlePinFile}
-                        navigation={<PlaceNavigation canBack={places.canBack} canForward={places.canForward} onBack={places.back} onForward={places.forward} />}
-                        renderRecord={middleCard}
-                        viewLooks={{ [RECORDS_TABLE_VIEW]: RECORDS_TABLE_TAB_LOOK, [MANUAL_VIEW]: MANUAL_TAB_LOOK, [JOB_PROPOSAL_VIEW]: JOB_PROPOSAL_TAB_LOOK }}
-                        renderView={name => name === MANUAL_VIEW ? renderManual(manualTarget)
-                          : name === JOB_PROPOSAL_VIEW ? renderJobProposalTab(jobProposalTarget, currentCompany?.id ?? null)
-                          : name === RECORDS_TABLE_VIEW && currentCompany ? renderRecordsTable(currentCompany.id, id => openTab(recordTabKey(id))) : null}
-                        gotoLine={gotoLine?.path === activeFilePath ? gotoLine.line : null}
-                        aside={activeFilePath && !activeRecordId && rootPath && sharedFolder
-                          ? <FileSidePanel companyId={currentCompany?.id} rootPath={rootPath} filePath={activeFilePath} />
-                          : undefined}
-                        pinnedTabs={tidying.pinned}
-                        onTogglePinned={tidying.togglePinned}
-                        arrangement={arrangement}
-                        notice={<TabTidyingNotice tidying={tidying} />}
-                        tabsEnd={<TabTidyingMenu tidying={tidying} arrangement={arrangement} activeKey={activeFilePath} looks={recordLooks} />}
-                        inPlaceEditing
-                        selection={EDITOR_SELECTION}
-                        reviewFrame={EDITOR_REVIEW_FRAME}
-                      />
-                    )}
-                  />
-                </div>
-              )}
-            />
-            </div>
-            {isSelectedDeptUnsynced && (
-              <DepartmentDownloadPrompt
-                departmentName={selectedDept?.name}
-                color={selectedDept?.color}
-                isDownloading={isDownloading}
-                error={downloadError}
-                onDownload={handleDownloadDepartment}
-              />
-            )}
-            </div>
-              )}
-            />
-          </div>
-        </>
-        )}
+    ),
+    inbox: panel,
+    notDownloaded: isSelectedDeptUnsynced ? (
+      <DepartmentDownloadPrompt
+        departmentName={selectedDept?.name}
+        color={selectedDept?.color}
+        isDownloading={isDownloading}
+        error={downloadError}
+        onDownload={handleDownloadDepartment}
       />
-
+    ) : undefined,
+    dialogs: <>
       {meetings.choosingBundle && currentCompany && renderMeetingBundleChooser(currentCompany.id, meetings.choosingBundle, {
         word: bundleWord,
         onChosen: () => { taskList.reload(); meetings.bundleChosen() },
@@ -962,6 +875,11 @@ export function AppShell({ bottomPanel, inboxNewsSince }: AppShellProps = {}) {
         showBackupHistory={showBackupHistory}
         setShowBackupHistory={setShowBackupHistory}
       />
-    </div>
+    </>,
+  }
+
+  return (
+    <ClassicFrame parts={parts} split={split} hidden={hidden} leftWide={!!shownLeft?.wide} middleShown={middleShown}
+      bottomOpen={bottomOpen} onCloseBottom={() => setBottomOpen(false)} onToggleLeft={toggleLeft} onToggleChat={toggleChat} />
   )
 }
