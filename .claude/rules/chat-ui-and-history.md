@@ -155,7 +155,9 @@ one place an added agent brings its own controls; everything else asks the regis
   the member's (`ai-turns.md` "Closing the consultation"). Tests:
   `client/src/features/chat/consultation-status.test.ts`, `tests/ui/chat-panel.spec.ts`.
 - A row's second line while no turn runs (`conversationLine`, `conversationRows.ts`): the draft
-  (「下書き：…」), else the last words (`sessionPreview` skips a reply that was only tool work);
+  (「下書き：…」), else the last words (`sessionPreview`: a reply's last text between tool calls — what it said once
+  its work was done, not the notes it wrote to itself on the way, often English (staging 2026-11-29) —; it skips a
+  reply that was only tool work);
   「（まだ何も書いていません）」 only while the member has sent nothing; a consultation already had with no
   words to show (one the app started) has no line — never an invitation to start. A new consultation is
   titled 「新しい相談」 (`chat.newChat`; saved titles stay). Test: `src/features/chat/conversation-line.test.ts`.
