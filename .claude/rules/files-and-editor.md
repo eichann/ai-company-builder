@@ -730,6 +730,15 @@ of symbols to fix a word. **What was not edited never changes by one byte.**
   count; press = fold / open, its 「…」 or right-click = menu). A folded group still shows the tab
   that is open (the chip is ringed): the member always sees where they are. A new tab lands at the
   end of its run (its kind group when grouped; outside any named group).
+- **The selected tab stays in view** (UX decision 21・22 item 11, 2026-11-28): when the tabs overflow a
+  narrow middle, the strip (only the strip, never the page) scrolls so the selected tab is wholly
+  shown — on selecting, on opening (also a restored tab), and whenever the strip is resized (the pane
+  made narrower) or the selected tab changes width (a record's title read, the unsaved dot).
+  `EditorTabBar` does it for both frames with ref callbacks (the selected tab's ref is new per
+  selected key; one ResizeObserver on the strip and the selected tab), no effect. The scroll is
+  instant (Codex review: a smooth one still running carried a later choice out of view; also nothing
+  moves under reduced motion). Order, pinning, the preview tab and the tidy are unchanged. Test:
+  `tests/ui/tabs-follow-selected.spec.ts` (both frames).
 - **Drag inside the bar moves; anywhere else links** (the drop target decides). A tab's drag still
   carries the record / file data with `effectAllowed: link` (a tab never moves a file in the tree)
   plus `TAB_DRAG_TYPE` (`dragTypes.ts`); the bar takes it only for its own tab (a ref, not state:
