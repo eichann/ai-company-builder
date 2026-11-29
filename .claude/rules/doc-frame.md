@@ -804,14 +804,18 @@ hosts, and nothing else):
   `local-file:`, `file:`, `acb-plugin:`, another token, the web, its own `.css`) and its own page
   allowed; the app's reload closes the view and revokes its grant.
 - A2 in `doc-frame-electron.test.ts` (the window shown and focused — the harness takes the system's focus
-  (`app.focus({ steal: true })`) before the shown keyboard measurement and before the click + keys one, and takes
+  (`app.focus({ steal: true })`) before each keyboard measurement but the full-screen one (shown, click + keys, hidden again, reload, back
+  to the app, closed with the keyboard), and takes
   either again, at most 3 times, when the window lost the system's focus during it: on the shared CI Macs
   something else took it now and then, leaving neither the app nor the document the keyboard, or handing it to
   the app on the way back (the "Known" above); a measurement the window kept the focus through is never taken
   again): the keyboard stays the app's
   while the document loads, calls `focus()` every 100 ms and has `autofocus`, hidden and shown, and
   is the document's after a click; a click no longer counts once the member went back to the app
-  (a page reloading on blur takes nothing); placed at the app page's zoom (CSS px × 1.25), visible and
+  (a page reloading on blur takes nothing — waited for by events: the reload's load, the focus it gives the
+  view, the keyboard back on the app's page; taken again, at most 3 times, when it came back later than
+  `FOCUS_CLICK_WINDOW_MS` after the click, where the click's expiry alone would give it back; CI 2026-11-29
+  saw neither focused, the window having lost the system's focus); placed at the app page's zoom (CSS px × 1.25), visible and
   unmuted, another window cannot move it; hidden again → hidden, muted, the keyboard back to the
   app; Escape in the document in full screen leaves it; a reload keeps zoom 2 and scroll 600, also
   for a page whose `autofocus` field comes after its load (put back after its first frame), and
