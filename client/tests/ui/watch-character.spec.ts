@@ -15,7 +15,7 @@ test('the 100 members each get a different character, named as the watch', async
   await expect(kids).toHaveCount(100)
   const drawings = await kids.evaluateAll(els => els.map(el => el.querySelector('svg')!.innerHTML.replace(/watch-clip-[A-Za-z0-9_-]+/g, '')))
   expect(new Set(drawings).size).toBe(100)
-  await expect(kids.first().getByRole('img', { name: '見張り役' })).toBeVisible()
+  await expect(kids.first().getByRole('img', { name: 'とまり' })).toBeVisible()
   expectNoPageErrors(state)
 })
 

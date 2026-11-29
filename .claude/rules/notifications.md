@@ -656,7 +656,9 @@ put away (要らない). The rules (which records, which thresholds, the key, th
 - **The member's switch 「気づき」** (`insights`, `shared/core/work-switches.ts`): `MEMBER_ONLY_POLICY` (always allowed,
   **off until the member turns it on**; no company or admin setting reaches it; `PUT /me/work-switches { switch:
   'insights', on }`, answered as the optional `insights` of `GET`). Off → `available: false`, nothing read, nothing
-  written; the writes answer 409 `INSIGHTS_OFF`. No screen offers it yet (the app's 設定 lists its switches by name).
+  written; the writes answer 409 `INSIGHTS_OFF`. The app offers it in 設定 → AI に任せること as 「気づきを出す」 (stage 1 PR 1-4,
+  `MySwitchesSection`, words `INSIGHTS_SWITCH_TEXT` in `client/shared/insights.ts`; shown only when the server answers it;
+  `tests/ui/my-switches.spec.ts`), and the manual explains it in chapter 25 「気づき」.
   The company's own 「使う機能」 line (design D13) comes later.
 - **Tables** (`db/schema/insights.ts`, behind the handle's `insights`, `ports/insights.ts`; no text, title or name):
   `insight_marks (company_id, user_id, insight_key)` — kind, state `surfaced` / `snoozed` / `dismissed` / `acted`,

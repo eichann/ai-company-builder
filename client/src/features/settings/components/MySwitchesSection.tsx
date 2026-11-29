@@ -1,5 +1,6 @@
 // 設定 → AI に任せること: the member's own 「受信を読む」 and 「AI が自動で進める」 (言葉の決まり 5c), 「AI に完了を頼めるようにする」
-// (the member's alone, shown only when the server answers it; records.md "The AI at the member's request"), and
+// (the member's alone, shown only when the server answers it; records.md "The AI at the member's request"), 「気づきを出す」
+// (the member's alone too, shown only when the server answers it; notifications.md "気づき in the app"), and
 // 「届いた議事録を AI が自動で読む」 (MeetingAutoReadSetting).
 // The company decides whether each may be used (管理画面の「詳しい設定」); one it stops is greyed
 // with 「会社の設定で止まっています」 — in the warning colour, since an admin can turn it back on
@@ -8,6 +9,7 @@ import { SpinnerGap, WarningCircle } from '@phosphor-icons/react'
 import { Button, Callout, Card, SectionHeader, Switch } from '../../../shared/ui/primitives'
 import { companyHasMailOrChat, CONNECT_MAIL_CHAT_TEXT, WORK_SWITCH_COMPANY_OFF_TEXT, WORK_SWITCH_NAMES, type WorkSwitch } from '../../../../shared/work-switches'
 import { AI_COMPLETES_SWITCH_TEXT } from '../../../../shared/ai-asked'
+import { INSIGHTS_SWITCH_TEXT } from '../../../../shared/insights'
 import { CALM } from '../../../../shared/thing-words'
 import { useWorkSwitches } from '../hooks/useWorkSwitches'
 import { MeetingAutoReadSetting } from './MeetingAutoReadSetting'
@@ -27,6 +29,10 @@ const SWITCHES: Array<{ key: WorkSwitch; title: string; text: string }> = [
     key: 'aiCompletes', title: WORK_SWITCH_NAMES.aiCompletes,
     text: AI_COMPLETES_SWITCH_TEXT,
   },
+  {
+    key: 'insights', title: WORK_SWITCH_NAMES.insights,
+    text: INSIGHTS_SWITCH_TEXT,
+  },
 ]
 
 /** `onOpenGoogle`: 受信を読む is on but Google has not let ACB read the mail yet — the way to 「Google で許可」. */
@@ -44,7 +50,7 @@ export function MySwitchesSection({ companyId, onOpenGoogle }: { companyId: stri
           <Card className="divide-y divide-zinc-100 dark:divide-white/[0.06]">
             {SWITCHES.map(w => {
               const s = switches[w.key]
-              // An older server answers no aiCompletes: no such switch then.
+              // An older server answers no aiCompletes / insights: no such switch then.
               if (!s) return null
               // No mail or chat in the company (owner decision 2026-11-03): one line on what connecting does, no switch.
               if (w.key === 'readIncoming' && !companyHasMailOrChat(switches)) {
