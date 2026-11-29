@@ -398,3 +398,125 @@ test('classic frame: the consultation list stays closed at the start even in a w
   await expect(consultationList(page)).toHaveAttribute('data-consultation-list', 'over')
   expectNoPageErrors(state)
 })
+
+// The consultation list, its links and the record cards in both frames (UX stage 5 S8): the same ChatSidebar, the same
+// 「この件の相談」 and the same cards, only placed differently. The rules themselves are chat-panel.spec.ts' and
+// tasks-layout.spec.ts'; these catch a frame that drops what it hands on (the viewed record, the window port, a card).
+const sidebar = (page: Page) => page.getByRole('complementary', { name: 'AIへの相談' })
+const conversationRow = (page: Page, id: string) => sidebar(page).locator(`[data-conversation-id="${id}"]`)
+const layoutCalls = (page: Page, name: string) => page.evaluate(n => (window as unknown as { __acbLayout: { calls: Array<{ name: string; args: unknown[] }> } }).__acbLayout.calls.filter(c => c.name === n).map(c => c.args), name)
+const ESTIMATE = '見積の書き方を教えてください。'
+
+for (const frame of FRAMES) {
+  test.describe(`${frame} frame`, () => {
+    test('the consultation list: a group folds, the search finds by topic, a pin moves the row, 別ウィンドウで開く moves it out', async ({ page }) => {
+      const state = await openPreview(page, 'skill-layout', { frame, manual: '1', tasks: '1', links: '1' })
+      await expect(page.getByText(MESSAGE)).toBeVisible()
+      await listToggle(page).click()
+      const list = sidebar(page)
+      const done = list.getByRole('button', { name: /^終わったもの/ })
+      await expect(conversationRow(page, 's_estimate')).toBeVisible()
+      await done.click()
+      await expect(done).toHaveAttribute('aria-expanded', 'false')
+      await expect(conversationRow(page, 's_estimate')).toBeHidden()
+      await done.click()
+
+      // Found by the やること it is about, not by its own name.
+      await list.getByRole('textbox', { name: '相談を検索' }).fill('提案書を仕上げる')
+      await expect(list.locator('[data-conversation-id]')).toHaveCount(1)
+      await expect(conversationRow(page, 'thanks-mail')).toBeVisible()
+      await list.getByRole('button', { name: '検索をクリア' }).click()
+      await expect(list.locator('[data-conversation-id]')).toHaveCount(2)
+
+      await conversationRow(page, 's_estimate').getByRole('button', { name: 'ピン留め', exact: true }).click()
+      await expect(list.getByRole('region', { name: 'ピン留め' }).locator('[data-conversation-id="s_estimate"]')).toBeVisible()
+      expect(await layoutCalls(page, 'patchChatSession')).toEqual([['s_estimate', { pinned: true }]])
+
+      await conversationRow(page, 's_estimate').getByRole('button', { name: '別ウィンドウで開く' }).click()
+      await expect(conversationRow(page, 's_estimate')).toContainText('別ウィンドウで表示中')
+      expect(await layoutCalls(page, 'openChatWindow')).toEqual([['s_estimate']])
+      // The conversation on screen is not the one moved out.
+      await expect(page.getByText(MESSAGE)).toBeVisible()
+      expectNoPageErrors(state)
+    })
+
+    test('a record open in the middle: 「この件の相談」 and the link marks in the list, ［この件を相談する・続きから］ continues it', async ({ page }) => {
+      const state = await openPreview(page, 'skill-layout', { frame, manual: '1', tasks: '1', links: '1' })
+      await expect(page.getByText(MESSAGE)).toBeVisible()
+      await listToggle(page).click()
+      const list = sidebar(page)
+      // Link marks: the main topic, and 「ほか 1 件」 for the 案件 linked as well.
+      const thanks = conversationRow(page, 'thanks-mail')
+      await expect(thanks.locator('[data-linked-record]')).toHaveAttribute('data-linked-record', 'task-aaaaaa1')
+      await expect(thanks.locator('[data-more-links]')).toHaveText('ほか 1 件')
+      await expect(list.getByRole('region', { name: 'この件の相談' })).toHaveCount(0)
+
+      // Another consultation on screen, then the やること opened in the middle.
+      await conversationRow(page, 's_estimate').getByRole('button', { name: /^見積の相談/ }).click()
+      await expect(page.getByText(ESTIMATE)).toBeVisible()
+      await place(page, /^やること/).click()
+      await page.getByRole('region', { name: 'やることの一覧' }).locator('[data-work-row="task-aaaaaa1"]').click()
+      const card = page.getByTestId('task-card')
+      await expect(card.getByRole('heading', { name: 'A社 提案書を仕上げる' })).toBeVisible()
+      if (!(await list.isVisible())) await listToggle(page).click()
+      const about = list.getByRole('region', { name: 'この件の相談' })
+      await expect(about.getByRole('heading')).toHaveText('この件の相談（1）')
+      await expect(about.locator('[data-about-row="thanks-mail"]')).toBeVisible()
+      await expect(thanks.locator('[data-badge="selected"]')).toHaveText('この件')
+      const only = list.getByRole('switch', { name: 'いま見ているものの相談だけ' })
+      await only.click()
+      await expect(list.locator('[data-conversation-id]')).toHaveCount(1)
+      await only.click()
+      // Opening the record did not change the consultation; the card's button brings the linked one back.
+      await expect(page.getByText(ESTIMATE)).toBeVisible()
+      await card.getByRole('button', { name: 'この件を相談する・続きから' }).click()
+      await expect(page.getByText(MESSAGE)).toBeVisible()
+      await expect(card).toBeVisible()
+      expectNoPageErrors(state)
+    })
+
+    test('working through やること: a row shows its card with 「n / N」, ↓ shows the next, ☑ goes on to the next, 取り消す comes back', async ({ page }) => {
+      const state = await openPreview(page, 'skill-layout', { frame, tasks: '1', work: '1', check: '1' })
+      await place(page, /^やること/).click()
+      const list = page.getByRole('region', { name: 'やることの一覧' })
+      const tabs = page.getByRole('tablist', { name: '開いているもの' })
+      await list.locator('[data-work-row="task-aaaaaa1"]').click()
+      const bar = page.getByRole('group', { name: '一覧の何件目か' })
+      await expect(bar).toContainText('1 / 3')
+      await page.keyboard.press('ArrowDown')
+      await expect(tabs.getByRole('tab', { name: /やること 2/ })).toHaveAttribute('aria-selected', 'true')
+      await expect(bar).toContainText('2 / 3')
+      await list.getByRole('button', { name: '「やること 2」を完了にする' }).click()
+      await expect(tabs.getByRole('tab', { name: /やること 3/ })).toHaveAttribute('aria-selected', 'true')
+      const notice = list.locator('[data-work-notice]')
+      await expect(notice).toContainText('「やること 2」を片づけました。次の件です')
+      await notice.getByRole('button', { name: '取り消す' }).click()
+      await expect(tabs.getByRole('tab', { name: /やること 2/ })).toHaveAttribute('aria-selected', 'true')
+      expect(await layoutCalls(page, 'undoTaskAction')).toEqual([['demo', 'task-row001', 2, 2]])
+      expectNoPageErrors(state)
+    })
+
+    test('a record card: a 案件’s card shows its やること beside it and ↓ moves; a record found in 探す opens in the middle', async ({ page }) => {
+      const PROJECT = 'acb-record:project-aaaaaa1'
+      const state = await openPreview(page, 'skill-layout', { frame, tasks: '1', work: '1', seed: JSON.stringify({
+        'editor:demo': JSON.stringify({ openFiles: [PROJECT], activeFilePath: PROJECT, leftTab: 'files', records: {
+          'project-aaaaaa1': { title: '新人研修の見直し', type: 'project' },
+        } }),
+      }) })
+      await page.getByTestId('record-card').locator('[data-work-row="task-row001"]').click()
+      const side = page.getByRole('region', { name: '選んだやること' })
+      await expect(side.getByTestId('task-card')).toContainText('やること 2')
+      await expect(side.getByRole('group', { name: '一覧の何件目か' })).toContainText('2 / 3')
+      await page.keyboard.press('ArrowDown')
+      await expect(side.getByTestId('task-card')).toContainText('やること 3')
+
+      await place(page, /^探す$/).click()
+      await page.getByRole('textbox').filter({ visible: true }).first().fill('提案')
+      await page.locator('[data-find-panel]').getByRole('button', { name: /A社 提案書を仕上げる/ }).click()
+      await expect(page.getByTestId('task-card').getByRole('heading', { name: 'A社 提案書を仕上げる' })).toBeVisible()
+      // The 案件's tab stays among the open tabs.
+      await expect(page.getByRole('tablist', { name: '開いているもの' }).getByRole('tab', { name: /新人研修の見直し/ })).toBeVisible()
+      expectNoPageErrors(state)
+    })
+  })
+}

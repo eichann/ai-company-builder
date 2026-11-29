@@ -12,7 +12,7 @@ type ReadStore = Pick<Storage, 'getItem'>
 type WriteStore = Pick<Storage, 'setItem'>
 
 /** What was saved, read as a frame: anything else (nothing, another word, an older value) is the default. */
-export function parseFrameChoice(raw: string | null | undefined): AppFrame {
+function parseFrameChoice(raw: string | null | undefined): AppFrame {
   return raw === 'classic' || raw === 'destinations' ? raw : DEFAULT_FRAME
 }
 

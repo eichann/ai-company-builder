@@ -42,7 +42,7 @@ interface Props {
 const NO_WINDOWS: ReadonlyMap<string, ChatWindowStatus> = new Map()
 const SEARCH_DELAY_MS = 200
 /** Why 「いま見ているものの相談だけ」 cannot be pressed while nothing is open in the middle. */
-export const NOTHING_VIEWED_REASON = 'やることや案件を開くと、その相談だけに絞れます'
+const NOTHING_VIEWED_REASON = 'やることや案件を開くと、その相談だけに絞れます'
 
 /** The parts of `text` the search matched, marked. */
 function Marked({ text, query }: { text: string; query: string }) {

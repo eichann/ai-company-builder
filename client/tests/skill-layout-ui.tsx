@@ -47,6 +47,8 @@
 //               the AI works, a choice question, a command to confirm, a refused write, a review
 //               request, a Skill; chapters 18 and 26: a やること the AI makes, the time-job question and its
 //               proposal card), and three earlier consultations in the list
+//     links     1 = the consultation is about A社 提案書を仕上げる (tasks=1) and linked to 新人研修の見直し too, a second one
+//               (見積の相談) is about nothing; pins are kept, 別ウィンドウで開く recorded (tests/ui/frame-parity.spec.ts)
 //     kind      none (with manual=1): thank-you-mail came from the company's Skills (「会社の Skill」, chapter 43)
 //     tasks     manual = (instead of tasks=1) 山田さん's やること (chapter 17): the tab, today's meeting and the
 //               title bar's ［受け箱］ with what waits for him
@@ -1091,6 +1093,44 @@ if (MANUAL) {
       respondAgentInteraction: async () => true,
       onToolApprovalRequest: liveApprovals.subscribe,
       respondToolApproval: async () => true,
+    } satisfies Partial<ElectronAPI>)
+  }
+  // &links=1: the consultation is about RECORD_TASK (tasks=1 lists it) and linked to RECORD_PROJECT as well; a second one
+  // (見積の相談) about nothing. A pin is kept and told to the panes like main does; 別ウィンドウで開く is recorded.
+  if (params.get('links') === '1') {
+    const estimate = { id: 's_estimate', companyId: COMPANY, title: '見積の相談', createdAt: at(90), updatedAt: at(80), revision: 1,
+      messages: [{ id: 'e1', role: 'user' as const, timestamp: at(90), content: '見積の書き方を教えてください。' }] }
+    const pinned = new Set<string>()
+    const history = emitter<{ companyId: string; sessionId?: string; kind?: 'save' | 'patch' | 'delete' }>()
+    const windows = emitter<{ windows: Array<{ companyId: string; sessionId: string; status: { state: 'idle'; line: string } }> }>()
+    const look = (r: typeof RECORD_TASK | typeof RECORD_PROJECT) => ({ id: r.id, title: r.title, thing: r.thing, typeLabel: null, kindName: r.typeLabel })
+    const summaries = () => [
+      { id: session.id, companyId: COMPANY, title: session.title, createdAt: session.createdAt, updatedAt: session.updatedAt, messageCount: 2, sent: true, preview: '',
+        topicRecordId: RECORD_TASK.id, links: [{ kind: 'record' as const, id: RECORD_TASK.id, main: true as const }, { kind: 'record' as const, id: RECORD_PROJECT.id }] },
+      { id: estimate.id, companyId: COMPANY, title: estimate.title, createdAt: estimate.createdAt, updatedAt: estimate.updatedAt, messageCount: 1, sent: true, preview: '' },
+    ].map(s => (pinned.has(s.id) ? { ...s, pinned: true } : s))
+    Object.assign(api, {
+      getChatSessionSummaries: async () => summaries(),
+      searchChatSessions: async () => [],
+      getChatSession: async (_company: string, id: string) => (id === session.id ? { ...session, topicRecordId: RECORD_TASK.id } : id === estimate.id ? estimate : null),
+      getConsultationTopics: async (_company: string, ids: string[]) => ({ success: true as const, topics: Object.fromEntries(ids.map(id => [id,
+        id === RECORD_TASK.id ? { own: look(RECORD_TASK), bundle: null } : id === RECORD_PROJECT.id ? { own: null, bundle: look(RECORD_PROJECT) } : null])) }),
+      patchChatSession: async (_company: string, sessionId: string, patch) => {
+        record('patchChatSession', [sessionId, patch])
+        if (patch.pinned === true) pinned.add(sessionId)
+        if (patch.pinned === false) pinned.delete(sessionId)
+        history.emit({ companyId: COMPANY, sessionId, kind: 'patch' })
+        return null
+      },
+      onChatHistoryChanged: history.subscribe,
+      openChatWindow: async (sessionId: string) => {
+        record('openChatWindow', [sessionId])
+        windows.emit({ windows: [{ companyId: COMPANY, sessionId, status: { state: 'idle', line: '' } }] })
+        return { ok: true, focused: false }
+      },
+      focusChatWindow: async (sessionId: string) => { record('focusChatWindow', [sessionId]); return true },
+      listChatWindows: async () => [],
+      onChatWindowsChanged: windows.subscribe,
     } satisfies Partial<ElectronAPI>)
   }
   const realFetch = window.fetch.bind(window)
