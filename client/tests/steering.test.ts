@@ -137,12 +137,19 @@ test('Claude connection: the running query is attached for steering and detached
   assert.equal(options.streamingInput, 'always')
   assert.equal(options.promptSuggestions, undefined)
   assert.equal(await steering.send('x', () => {}), 'unavailable')
-  const query = Object.assign(fakeQuery(), { async *[Symbol.asyncIterator]() { yield INIT; await new Promise(resolve => setTimeout(resolve, 5)); yield { type: 'result', subtype: 'success', user_message_uuids: [] } } })
+  // The turn's result comes only when the test says so (a timer here raced the
+  // send on a loaded CI machine: the query ended first, so 'unavailable' was right).
+  let answer!: () => void
+  const answered = new Promise<void>(resolve => { answer = resolve })
+  const query = Object.assign(fakeQuery(), { async *[Symbol.asyncIterator]() { yield INIT; await answered; yield { type: 'result', subtype: 'success', user_message_uuids: [] } } })
   options.onQueryCreated(query)
   const reading = (async () => { for await (const message of query as unknown as AsyncIterable<unknown>) void message })()
   await tick()
   const sent = steering.send('途中の指示', () => {})
   await tick()
+  // The instruction reached the running query before its turn answered.
+  assert.equal(query.streamed.length, 1)
+  answer()
   await reading
   // Result came without consuming it → withdrawn; the query is over → nothing attached.
   assert.equal(await sent, 'not-delivered')
