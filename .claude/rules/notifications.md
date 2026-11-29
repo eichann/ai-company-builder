@@ -31,6 +31,12 @@ paths:
   - "server/src/adapters/sqlite/insights.ts"
   - "server/src/db/schema/insights.ts"
   - "server/tests/unit/insights*.test.ts"
+  - "client/shared/insights.ts"
+  - "client/electron/features/insights/**"
+  - "client/src/features/insights/**"
+  - "client/tests/insights-watch.test.ts"
+  - "client/tests/insights-desktop.test.ts"
+  - "client/tests/ipc-insights.test.ts"
 ---
 
 # Notices (知らせ), 「あなたの番」 and the inbox (受け箱) (stage 2 S5; the inbox I1 / I2)
@@ -650,7 +656,9 @@ put away (要らない). The rules (which records, which thresholds, the key, th
 - **The member's switch 「気づき」** (`insights`, `shared/core/work-switches.ts`): `MEMBER_ONLY_POLICY` (always allowed,
   **off until the member turns it on**; no company or admin setting reaches it; `PUT /me/work-switches { switch:
   'insights', on }`, answered as the optional `insights` of `GET`). Off → `available: false`, nothing read, nothing
-  written; the writes answer 409 `INSIGHTS_OFF`. No screen offers it yet (the app's 設定 lists its switches by name).
+  written; the writes answer 409 `INSIGHTS_OFF`. The app offers it in 設定 → AI に任せること as 「気づきを出す」 (stage 1 PR 1-4,
+  `MySwitchesSection`, words `INSIGHTS_SWITCH_TEXT` in `client/shared/insights.ts`; shown only when the server answers it;
+  `tests/ui/my-switches.spec.ts`), and the manual explains it in chapter 25 「気づき」.
   The company's own 「使う機能」 line (design D13) comes later.
 - **Tables** (`db/schema/insights.ts`, behind the handle's `insights`, `ports/insights.ts`; no text, title or name):
   `insight_marks (company_id, user_id, insight_key)` — kind, state `surfaced` / `snoozed` / `dismissed` / `acted`,
@@ -698,6 +706,117 @@ put away (要らない). The rules (which records, which thresholds, the key, th
   counted once (retry, toggling, made-up keys), the 2-day members rows, leaving and coming back —
   each guard mutation-checked), `tests/unit/insights.test.ts` (the rules), `admin/tests/insight-counts.test.tsx`,
   permission matrix rows + `CROSS` (a key naming another company's record).
+
+## 気づき in the app (stage 1 PR 1-1: main; PR 1-2: the panel)
+
+Main reads 気づき for the company the title bar watches, with the member's session (never in the renderer), and keeps
+the answer for the renderer: `client/electron/features/insights/watch.ts` (`createInsightsWatch`), IPC
+`insights:state` / `insights:refresh` / `insights:mark` and the event `insights:changed` (`features/insights/ipc.ts`,
+payloads `client/shared/insights.ts`, the renderer's ports `src/features/insights/api.ts`). The rules and words stay
+the server's; the app draws the answer.
+
+- **When it reads** (design §3-4; never on every look of the title bar, so the requests stay few): the company comes
+  on screen (the notices watcher's `onWatch`: start, another company, signed in again); the main window's focus when
+  the last read is older than 5 minutes (`createMainWindowHost` `onFocus`); the review window — every 31 minutes (the
+  server's 30 and a minute), the first spread over 5 minutes per PC, **only inside working hours of a business day,
+  company time** (`inWorkingHours` on the server's clock: this PC's clock plus the skew from the last answer's
+  `checkedAt`, so a PC clock that is off neither skips nor adds review windows; company holidays the server decides); the notices watcher's later look that
+  found 「あなたの番」 or the notices changed (`onChangeFound`, never its first look), at most once a minute (a later
+  one at the end of the gap); and the panel's `insights:refresh` when the answer is older than a minute. One read
+  at a time, asked meanwhile → once more after it. About 25–60 requests a member and working day (17 review windows,
+  the focus and the changes capped as above); none outside working hours but the focus and the changes.
+- **The review**: `POST /me/insights-review` only when a read's answer says `review.due` **and** `pending > 0`
+  (nothing waiting: no POST, so the next one found is reviewed at the next read rather than 30 minutes after an empty
+  review); its answer is the state kept. A failed POST keeps GET's answer — except 401 (the session ended): nothing is kept.
+- **The switch off** (`available: false`), an older server (404) or no membership (403): that one answer, then
+  nothing is read — not the review window, the focus, the changes or the panel — until the company comes on screen
+  again or the work switches' answer in this app says 「気づき」 is on (`workSwitches:get` / `set` → `onSwitches` →
+  `memberSwitch`; only the newest request's answer for the company, and only when the session that asked is still
+  the one signed in); turned off there → dropped at once. A mark answered `INSIGHTS_OFF` turns it off too — only if nothing changed since the press (era, session, company).
+- **Stale answers**: a company switch, `stop()` (sign-out, quit) or the switch turned off bumps an era; a read whose
+  era, company or session scope (server × cookies) changed on its way keeps and tells nothing. What is kept is
+  answered only for the company and session it was read with (another sign-in sees none of it). 401 → dropped.
+- **Off line / 5xx**: the last answer stays with `unreached: true`; `insightsUncheckedLines` says
+  「14:05 からサーバーにつながっていません。それより後のことは確かめられていません」 (the server's `checkedAt`, never this PC's clock)
+  and the coverage words.
+- **Validated in main** (`insightsAnswerOf`): an answer not of the contract's shape is dropped and the last one stays;
+  an item whose key does not parse or whose kind / record disagree with its key, without its words, or repeated, alone
+  is dropped; evidence keeps only known fields of their form (dates, ids, a count); words cut at 300; unknown coverage
+  and kinds dropped; at most 500 items.
+- **Marks** (`insights:mark(companyId, key, input)`): `input` a closed union — `{ mark: 'snooze', until }`,
+  `{ mark: 'dismiss', reason? }`, `{ mark: 'acted', action }` (`INSIGHT_ACTED_ACTIONS`: opening only) — and the key
+  must parse; anything else answers `BAD_REQUEST` with no request. 後回し / 要らない read again at once and answer the
+  new state; `acted` does not. The server's refusal words are passed on (≤ 300 characters).
+- **The panel** (stage 1 PR 1-2, design §2-1–§2-4): `src/features/insights` — `model.ts` (`insightsPanelView`,
+  `insightButtons`, pure), `components/InsightsPanel.tsx`, `hooks/useInsightsSlot.tsx` (its slot, `APP_SHELL_SLOTS`).
+  **Placed at the top of 受け箱's list in both frames** through the inbox's slot (`useInboxSlot` input `top`, drawn above
+  the rows in the classic bottom panel and in the destination frame's 受け箱 column; not under 連絡): AppShell hands the
+  insights slot's `panel(openIds)` in, neither feature imports the other. Head row: the member's own character (`features/watch`
+  `WatchCharacter`, composed by AppShell and handed to the slot as `character(state)`: the insights feature imports no
+  other feature; seed = the signed-in account id, `rerolls` 0 until choosing another is stored; its only name is
+  `WATCH_NAME`, `watch.md`) in the state `insightsCharacterState` gives — something not confirmed (off line, the server's
+  coverage) → `stale`, which stands still (owner decision 「確かめられていない」はじっと止まる), insights → `noticed`, none →
+  `idle`; reduced motion moves nothing (the watch's CSS). The region's name is 「気づき」 (`INSIGHTS_NAME`, D12). 「気になることが N
+  件あります」 (`insightsHeadline`), 「14:30 に確かめました」 (the server's `checkedAt`, `insightsCheckedLine`), ［見張っているもの］
+  (what is watched, 「サーバーで … に確かめました」, 確かめられていないもの plus the fixed 「ACB の外…で送ったメールの返事待ちは見ていません」).
+  Then 「確かめられていないもの」 lines (`insightsUncheckedLines`: off line since `checkedAt`, the server's coverage) and,
+  always and small, 「ACB の外（Gmail から直接など）で送ったメールの返事待ちは見ていません」 (`INSIGHTS_NEVER_SEEN`). A card
+  each for the server's `head` items, **3 at most** (`INSIGHT_HEAD_MAX`); the rest — and what the server keeps quiet —
+  under 「ほかに N 件」, folded at first (open, the toggle reads 「たたむ」). A card: the server's two lines (`words`: titles and names were put in by the server with the
+  member's reader — the app adds no title or id), **one blue button** and the others, and 「…」 with 後回し（明日の朝まで /
+  来週の月曜まで）and 要らない (`insights:mark`; after 要らない an optional reason, kept on screen even when that was the
+  last card). Off line (`unreached`) only opening is offered.
+- **A press only opens** (design D5; `InsightPress` has no approving, sending or changing kind — `model.test.ts` fails to
+  compile otherwise): ［催促の下書きを作る］ → AppShell's `draftNudge` (`chat.consultAbout { purpose: 'nudge' }`, the task card's
+  path; the record's title is read again at the press with the member's session (`getRecordCard`: the server decides
+  what they read now, never a title kept from an earlier look; one answered after another company came on screen starts
+  nothing — the company era), and a record that cannot be read opens its card, which says why); ［下書きを確かめて送る…］
+  → the command **`card.open { kind: 'mail', id: draftId }`** (`commands.md`; handled by `useInboxSlot`: the card where the
+  inbox shows its cards, its row's when it is one); ［やることを開く］［待つ日を変える…］［返事は別の所で来た…］ → the record's card
+  (`onOpenRecord`, 全社 first from a department not downloaded); ［〇〇さんにひとこと…］ (D6 b) → a consultation about the
+  record (`consultAbout`), nothing sent. Each press also sends `acted` with what it opened (counted by the server only).
+- **What is open waits** (design §2-1): an insight about the record open in the middle (`activeRecordId`) or the inbox's
+  card shown now (`top`'s `shownCardId`: a draft's id matches `evidence.draftId`) is not drawn meanwhile. The consultation
+  shown in the chat is not known to AppShell yet: its insights still show (stage 2, with the consultations' watch).
+- **Nothing at all** while the member's switch is off (`available: false`, the default) or nothing is left to show (the
+  coordinator's decision for stage 1, narrower than design §2-4's 「いつも確かめた時刻を出す」: an empty panel is not drawn).
+  Read when the company comes on screen, when main says it changed, and when the panel's spot comes into view
+  (`insights:refresh`; main reads only when its answer is older than a minute) — no new effect (`useIpcEvent`,
+  `useWhenVisible`). An answer or a press answered for another company is dropped.
+- Tests: `src/features/insights/model.test.ts` (off / empty → nothing; the character's state; 3 at the head, the rest and the quiet ones folded;
+  what is open waits; each kind's blue button and only opening; no id or kind code in the words; off line lines),
+  `tests/ui/insights-panel.spec.ts` (both frames: at the top of 受け箱, the fold, ［見張っているもの］, each button's target
+  and `acted`, the card shown and the record open hide theirs, 後回し / 要らない and the reason, off line without 「…」,
+  the switch off → no panel; the character's state, still when not confirmed and under reduced motion; the always-shown line; a title read for the nudge; the reason after the last card) —
+  mutation-checked.
+- **The Mac notification** (stage 1 PR 1-3, design §2-5 D3 / D4, §5-2; `features/insights/desktop.ts`): only from a review's
+  answer that was kept (watch.ts `onReviewed`: the `POST …/insights-review` answered for the era, company and session that
+  asked — never a GET's, a failed review's or a stale one), when the server allows one (`review.desktop`: it counts ≤ 2
+  a member and company day, inside working hours of a business day, not absent, compare-and-set — so of two PCs only
+  the one that made the review may notify). On top of that, this PC: each insight once (`<userData>/insights-notified.json`,
+  `<companyId>/<key>` and the day's count — no text; kept across a restart); at most `INSIGHTS_DESKTOP_PER_DAY` (2) a
+  company day **on this PC, all companies together** (stricter than the server's per company; an answer of an earlier day
+  than the one remembered counts as used up, so the count never starts again backwards); only inside 9:00–18:00 of
+  the answer's `checkedAt` (the server's company time, never this PC's clock); only keys among the answer's items at the
+  head, of a kind not muted; nothing while unreached or off. The record is written before the notification is shown,
+  and not written → not shown (lost rather than twice). **Words** `insightsDesktopNotice` (`shared/core/insight-words.ts`,
+  the owner reviews them): 「気になることが N 件あります」 / 「受け箱のいちばん上の「気づき」で確かめられます」 — the lock screen shows
+  them, so never a title, a person's or customer's name, a folder, an id or the cards' `words`. A click focuses the window
+  and sends `notifications:openTasks` for that company (the inbox opens; its top is 「気づき」); another company on screen
+  meanwhile → it only focuses.
+- Not yet: the 「閉じていた間」 line, the character's 「動いている」 /
+  「済んだ」 states (after a press; design §9), the mute question after three 要らない (design §2-3).
+- Tests: `client/tests/insights-watch.test.ts` (the switch off and 404 / 403: nothing more asked; the review only when
+  due and waiting, its answer kept; a failed review; off line; a company switch, sign-out and new cookies on the way;
+  another session sees nothing; malformed answers and items; working hours; the focus and change throttles; marks
+  checked before any request, forwarded, re-read; the notices watcher's `onWatch` / `onChangeFound`; the work
+  switches' `onSwitches` (failed, another session's or an older answer not told); a 401 on the review; the server's
+  clock for working hours; a press answered after a sign-in — each guard mutation-checked),
+  `client/tests/insights-desktop.test.ts` (the Mac notification: no title, name, customer, id or key in its words; ≤ 2 a
+  day on this PC by the server's day, a new day again; once per insight across a restart, per company; quiet hours by
+  the server's answer; only what the server allowed, at the head, not muted, not off or unreached; not remembered → not
+  shown; only a review's kept answer is told — mutation-checked), `client/tests/ipc-insights.test.ts` (through the real
+  main.ts: the session only in the request, never in the answer; a bad press reaches no server; a sign-out drops it).
 
 ## Tests
 

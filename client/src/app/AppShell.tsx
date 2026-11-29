@@ -7,6 +7,8 @@ import { getChatSessionSummaries, patchChatSession } from '../features/chat/api'
 import { paletteConsultations } from '../features/chat/conversationRows'
 import { refreshFileVersions } from '../features/history/refresh'
 import { RecordCard } from '../features/records/components/RecordCard'
+import { getRecordCard } from '../features/records/api'
+import { currentCompanyEra, inEra } from '../shared/lib/companyEra'
 import { usePlaceHistory } from '../features/editor/hooks/usePlaceHistory'
 import { PlaceNavigation } from '../features/editor/components/PlaceNavigation'
 import { FileSidePanel } from './FileSidePanel'
@@ -75,6 +77,8 @@ import type { AiTurnItemsView } from '../../shared/ai-turns'
 import { DETACH_FAILED, detachOutcome } from '../../shared/consultation-links'
 import { useNotices, useOpenTasksRequest } from '../features/notifications/hooks/useNotices'
 import { useInboxSlot } from '../features/inbox/hooks/useInboxSlot'
+import { useInsightsSlot } from '../features/insights/hooks/useInsightsSlot'
+import { WatchCharacter } from '../features/watch/components/WatchCharacter'
 import { useTaskList } from '../features/tasks/hooks/useTaskList'
 import { useSeenTasks } from '../features/tasks/hooks/useSeenTasks'
 import { usePluginStepTurns } from '../features/plugin-steps/hooks/usePluginStepTurns'
@@ -596,13 +600,35 @@ export function AppShell({ bottomPanel, inboxNewsSince }: AppShellProps = {}) {
   // rows open the same cards as a task. Classic: the bottom panel's content, the card beside its list (a preview may hand
   // in a sample instead). Destination frame: two places (受け箱・連絡), the card as one screen tab. Its ［受け箱］ is the title bar's.
   const inboxTabOpen = openFiles.includes(INBOX_TAB)
+  const openRecordFromInbox = (id: string) => { if (isSelectedDeptUnsynced) handleSelectDept(COMPANY_TAB_ID); openTab(recordTabKey(id)) }
+  // 気づき (features/insights): its panel at the top of 受け箱 in either frame. A press only opens — a consultation the way a
+  // task card starts one. Its title is read again at the press with the member's session (the server decides what they
+  // read now, never a title kept from before); a record that cannot be read opens its card, which says why.
+  const insights = useInsightsSlot({
+    companyId: currentCompany?.id,
+    onConsult: (recordId, purpose) => {
+      if (!currentCompany) return
+      // Answered after another company came on screen: nothing starts there (the company era).
+      const era = currentCompanyEra()
+      void getRecordCard(currentCompany.id, recordId).then(r => {
+        if (!inEra(era)) return
+        if (!r?.success || !r.card.record.title) { openRecordFromInbox(recordId); return }
+        const task = { id: recordId, title: r.card.record.title }
+        if (purpose === 'nudge') draftNudge(task); else consultAbout(task)
+      }, () => { if (inEra(era)) openRecordFromInbox(recordId) })
+    },
+    onOpenRecord: openRecordFromInbox,
+    memberName: id => taskList.data?.members?.find(m => m.id === id)?.name ?? null,
+    // The member's own character (watch.md): chosen from their account id; choosing another (rerolls) is not stored yet.
+    character: state => signedInUserId ? <WatchCharacter memberId={signedInUserId} rerolls={0} size={24} state={state} /> : null,
+  })
   const inbox = useInboxSlot({
     // From a department not downloaded here (its prompt hides the middle and the list), 全社 shows what was opened.
     companyId: currentCompany?.id, notices, features,
     // The meetings (the banner on やること before 2026-11-26) are its rows, each with the minutes feature's buttons.
     meetings: meetings.inboxMeetings, onMeetingSeen: meetings.inboxMeetingSeen, meetingNote: meetings.meetingSuggestion, newsSince: inboxNewsSince,
     open: bottomOpen && !bottomPanel, onToggle: () => setBottomOpen(o => !o),
-    onOpenRecord: id => { if (isSelectedDeptUnsynced) handleSelectDept(COMPANY_TAB_ID); openTab(recordTabKey(id)) },
+    onOpenRecord: openRecordFromInbox,
     onOpenTasks: () => { if (isSelectedDeptUnsynced) handleSelectDept(COMPANY_TAB_ID); openTasks() },
     onOpenJobs: () => { if (!showSettings) setSettingsFocus({ tab: 'jobs', at: Date.now() }); setShowSettings(true) },
     renderApprovalCard: (id, onDone) => approvalCard(id, '', onDone),
@@ -612,6 +638,8 @@ export function AppShell({ bottomPanel, inboxNewsSince }: AppShellProps = {}) {
     browserPlans: currentCompany ? { list: listBrowserPlans, renderCard: (id, onDone) => <BrowserPlanCard key={id} companyId={currentCompany.id} planId={id} onDone={onDone} />, planStates: PLAN_STATES } : undefined,
     // 「連絡」1枚's 「田中さんが返します」: the names the task list already read (none yet → 「ほかの人」).
     memberName: id => taskList.data?.members?.find(m => m.id === id)?.name ?? null,
+    // The record open in the middle and the inbox's card shown now are being dealt with: their 気づき wait meanwhile.
+    top: shownCardId => insights.panel(new Set([activeRecordId, shownCardId].filter((id): id is string => !!id))),
     destinations: frame === 'destinations' ? {
       selectedId: leftTab, listShown: !hidden.has('fileTree'), select: selectLeftTab,
       cardTab: {

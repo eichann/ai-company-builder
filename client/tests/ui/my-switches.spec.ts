@@ -6,7 +6,8 @@
 // 「届いた議事録を AI が自動で読む」 suggests 「社外の人がいる会議だけ」 to a member who never chose, sends the
 // choice, says once (per PC) that past per-series 読まない are gone when 「全部」 is picked, and stays
 // hidden for a server that does not answer it; 「AI に完了を頼めるようにする」 (the member's alone) starts off, is sent for
-// itself, and is not shown for a server that does not answer it.
+// itself, and is not shown for a server that does not answer it; 「気づきを出す」 likewise (off at first, sent for itself,
+// says it only shows and changes nothing, absent from an older server).
 import { test, expect } from '@playwright/test'
 import { expectNoPageErrors, openPreview } from './helpers'
 
@@ -94,5 +95,24 @@ test('「AI に完了を頼めるようにする」: off at first, the member\'s
   const older = await openPreview(page, 'download-folders', { tab: 'mine', aiCompletes: 'none' })
   await expect(page.getByRole('switch', { name: '受信を読む' })).toBeVisible()
   await expect(page.getByRole('switch', { name: 'AI に完了を頼めるようにする' })).toHaveCount(0)
+  expectNoPageErrors(older)
+})
+
+test('「気づきを出す」: off at first, the member\'s own, sent for itself, says it changes nothing; absent from an older server', async ({ page }) => {
+  const state = await openPreview(page, 'download-folders', { tab: 'mine' })
+  const insights = page.getByRole('switch', { name: '気づきを出す' })
+  const row = page.locator('[data-my-switch="insights"]')
+  await expect(insights).toHaveAttribute('aria-checked', 'false')
+  await expect(row).toContainText('何かを変えることはありません')
+  await expect(row).toContainText('1日2回まで')
+  await insights.click()
+  await expect(insights).toHaveAttribute('aria-checked', 'true')
+  await insights.click()
+  await expect(insights).toHaveAttribute('aria-checked', 'false')
+  expect(await page.evaluate(() => (window as unknown as { __switchesSet: string[] }).__switchesSet)).toEqual(['insights:true', 'insights:false'])
+  expectNoPageErrors(state)
+  const older = await openPreview(page, 'download-folders', { tab: 'mine', insights: 'none' })
+  await expect(page.getByRole('switch', { name: 'AI が自動で進める' })).toBeVisible()
+  await expect(page.getByRole('switch', { name: '気づきを出す' })).toHaveCount(0)
   expectNoPageErrors(older)
 })

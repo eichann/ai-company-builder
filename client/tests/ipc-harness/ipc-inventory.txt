@@ -10,6 +10,7 @@ contract.events chatWindow:fileRequested
 contract.events docView:event
 contract.events fs:changes
 contract.events handoff:changed
+contract.events insights:changed
 contract.events minutes:changed
 contract.events notifications:changed
 contract.events notifications:openTasks
@@ -192,6 +193,9 @@ contract.invoke inbox:contact
 contract.invoke inbox:contactArchived
 contract.invoke inbox:finishContact
 contract.invoke inbox:undoContact
+contract.invoke insights:mark
+contract.invoke insights:refresh
+contract.invoke insights:state
 contract.invoke jobProposals:candidate
 contract.invoke jobProposals:createSetWatch
 contract.invoke jobProposals:discard
@@ -529,6 +533,7 @@ contract.type ElectronAPI.getEnvStatus = getEnvStatus: Invoke<'env:status'>
 contract.type ElectronAPI.getGoogleRelay = getGoogleRelay: Invoke<'google:relay'>
 contract.type ElectronAPI.getGoogleStatus = getGoogleStatus: Invoke<'google:status'>
 contract.type ElectronAPI.getHandoff = getHandoff: Invoke<'handoff:get'>
+contract.type ElectronAPI.getInsightsState = getInsightsState: Invoke<'insights:state'>
 contract.type ElectronAPI.getInviteChoices = getInviteChoices: Invoke<'minutes:inviteChoices'>
 contract.type ElectronAPI.getJobCandidate = getJobCandidate: Invoke<'jobProposals:candidate'>
 contract.type ElectronAPI.getJobRepeatAsk = getJobRepeatAsk: Invoke<'jobRepeatAsks:get'>
@@ -600,6 +605,7 @@ contract.type ElectronAPI.makeBundlePrivate = makeBundlePrivate: Invoke<'tasks:m
 contract.type ElectronAPI.makeBundlePrivatePlan = makeBundlePrivatePlan: Invoke<'tasks:makeBundlePrivatePlan'>
 contract.type ElectronAPI.makeSkillPrivate = makeSkillPrivate: Invoke<'skills:makePrivate'>
 contract.type ElectronAPI.markGoogleSeen = markGoogleSeen: Invoke<'google:markSeen'>
+contract.type ElectronAPI.markInsight = markInsight: Invoke<'insights:mark'>
 contract.type ElectronAPI.markNotificationsRead = markNotificationsRead: Invoke<'notifications:markRead'>
 contract.type ElectronAPI.markSlackSeen = markSlackSeen: Invoke<'slack:markSeen'>
 contract.type ElectronAPI.moveEnvKeyToServer = moveEnvKeyToServer: Invoke<'brokerKeys:moveFromEnv'>
@@ -618,6 +624,7 @@ contract.type ElectronAPI.onFileChange = onFileChange: (callback: (data: FileCha
 contract.type ElectronAPI.onFileChanges = onFileChanges: Subscribe<'fs:changes'>
 contract.type ElectronAPI.onFileRequestedFromChatWindow = onFileRequestedFromChatWindow: Subscribe<'chatWindow:fileRequested'>
 contract.type ElectronAPI.onHandoffChanged = onHandoffChanged: Subscribe<'handoff:changed'>
+contract.type ElectronAPI.onInsightsChanged = onInsightsChanged: Subscribe<'insights:changed'>
 contract.type ElectronAPI.onMinutesChanged = onMinutesChanged: Subscribe<'minutes:changed'>
 contract.type ElectronAPI.onNotificationsChanged = onNotificationsChanged: Subscribe<'notifications:changed'>
 contract.type ElectronAPI.onNotificationsOpenTasks = onNotificationsOpenTasks: Subscribe<'notifications:openTasks'>
@@ -658,6 +665,7 @@ contract.type ElectronAPI.reconcileJobOccurrence = reconcileJobOccurrence: Invok
 contract.type ElectronAPI.reconcilePluginOperation = reconcilePluginOperation: Invoke<'pluginOperations:reconcile'>
 contract.type ElectronAPI.reconcileTaskRun = reconcileTaskRun: Invoke<'tasks:reconcile'>
 contract.type ElectronAPI.recreatePluginOperation = recreatePluginOperation: Invoke<'pluginOperations:recreate'>
+contract.type ElectronAPI.refreshInsights = refreshInsights: Invoke<'insights:refresh'>
 contract.type ElectronAPI.refreshNotifications = refreshNotifications: Invoke<'notifications:refresh'>
 contract.type ElectronAPI.registerAllowedRoot = registerAllowedRoot: Invoke<'fs:registerAllowedRoot'>
 contract.type ElectronAPI.registerBrowserPc = registerBrowserPc: Invoke<'browserDevice:register'>
@@ -871,6 +879,7 @@ contract.type IpcEventChannels.'chatWindow:fileRequested' = 'chatWindow:fileRequ
 contract.type IpcEventChannels.'docView:event' = 'docView:event': [event: DocViewEvent]
 contract.type IpcEventChannels.'fs:changes' = 'fs:changes': [changes: FileChangeEvent[]]
 contract.type IpcEventChannels.'handoff:changed' = 'handoff:changed': [scope: { companyId: string; sessionId: string }]
+contract.type IpcEventChannels.'insights:changed' = 'insights:changed': [data: { companyId: string }]
 contract.type IpcEventChannels.'minutes:changed' = 'minutes:changed': [data: { companyId: string }]
 contract.type IpcEventChannels.'notifications:changed' = 'notifications:changed': [data: { companyId: string }]
 contract.type IpcEventChannels.'notifications:openTasks' = 'notifications:openTasks': [data: { companyId: string }]
@@ -1054,6 +1063,9 @@ contract.type IpcInvokeChannels.'inbox:contact' = 'inbox:contact': { args: [comp
 contract.type IpcInvokeChannels.'inbox:contactArchived' = 'inbox:contactArchived': { args: [companyId: string, interactionId: string, afterVersion: number]; result: ContactArchivedResult }
 contract.type IpcInvokeChannels.'inbox:finishContact' = 'inbox:finishContact': { args: [companyId: string, interactionId: string, input: ContactFinishRequest]; result: ContactFinishAnswer }
 contract.type IpcInvokeChannels.'inbox:undoContact' = 'inbox:undoContact': { args: [companyId: string, interactionId: string, input: ContactUndoRequest]; result: ContactUndoAnswer }
+contract.type IpcInvokeChannels.'insights:mark' = 'insights:mark': { args: [companyId: string, key: string, input: InsightMarkInput]; result: InsightMarkResult }
+contract.type IpcInvokeChannels.'insights:refresh' = 'insights:refresh': { args: [companyId: string]; result: InsightsState }
+contract.type IpcInvokeChannels.'insights:state' = 'insights:state': { args: [companyId: string]; result: InsightsState }
 contract.type IpcInvokeChannels.'jobProposals:candidate' = 'jobProposals:candidate': { args: [companyId: string, candidateId: string]; result: JobCandidateResult }
 contract.type IpcInvokeChannels.'jobProposals:createSetWatch' = 'jobProposals:createSetWatch': { args: [companyId: string, choice: SetWatchChoice]; result: SetWatchCandidateResult }
 contract.type IpcInvokeChannels.'jobProposals:discard' = 'jobProposals:discard': { args: [companyId: string, candidateId: string]; result: JobCandidateDiscardResult }
@@ -1441,6 +1453,9 @@ main.handle inbox:contact @ features/inbox/contact-ipc.ts (companyId, id)
 main.handle inbox:contactArchived @ features/inbox/contact-ipc.ts (companyId, interactionId, afterVersion)
 main.handle inbox:finishContact @ features/inbox/contact-ipc.ts (companyId, interactionId, input)
 main.handle inbox:undoContact @ features/inbox/contact-ipc.ts (companyId, interactionId, input)
+main.handle insights:mark @ features/insights/ipc.ts (companyId, key, input)
+main.handle insights:refresh @ features/insights/ipc.ts (companyId)
+main.handle insights:state @ features/insights/ipc.ts (companyId)
 main.handle jobProposals:candidate @ features/jobs/proposals.ts (companyId, candidateId)
 main.handle jobProposals:createSetWatch @ features/jobs/proposals.ts (companyId, choice)
 main.handle jobProposals:discard @ features/jobs/proposals.ts (companyId, candidateId)
@@ -1593,6 +1608,7 @@ main.send chatWindow:fileRequested @ features/chat-windows/ipc.ts
 main.send docView:event @ main.ts
 main.send fs:changes @ features/fs/ipc.ts
 main.send handoff:changed @ main.ts
+main.send insights:changed @ main.ts
 main.send minutes:changed @ main.ts
 main.send notifications:changed @ main.ts
 main.send notifications:openTasks @ main.ts
@@ -1806,6 +1822,8 @@ preload getGoogleStatus -> invoke google:status($0)
 preload getGoogleStatus : (companyId: string) => Promise<GoogleStatusResult>
 preload getHandoff -> invoke handoff:get($0, $1)
 preload getHandoff : (company: string, id: string) => Promise<HandoffView>
+preload getInsightsState -> invoke insights:state($0)
+preload getInsightsState : (companyId: string) => Promise<InsightsState>
 preload getInviteChoices -> invoke minutes:inviteChoices($0, $1)
 preload getInviteChoices : (companyId: string, recordId: string) => Promise<MeetingInviteChoicesResult>
 preload getJobCandidate -> invoke jobProposals:candidate($0, $1)
@@ -1948,6 +1966,8 @@ preload makeSkillPrivate -> invoke skills:makePrivate($0, $1)
 preload makeSkillPrivate : (rootPath: string, skillRelativePath: string) => Promise<SimpleResult & { code?: "already_shared" | undefined; }>
 preload markGoogleSeen -> invoke google:markSeen($0)
 preload markGoogleSeen : (companyId: string) => Promise<GoogleStatusResult>
+preload markInsight -> invoke insights:mark($0, $1, $2)
+preload markInsight : (companyId: string, key: string, input: InsightMarkInput) => Promise<InsightMarkResult>
 preload markNotificationsRead -> invoke notifications:markRead($0, $1)
 preload markNotificationsRead : (companyId: string, ids: string[] | "all") => Promise<NoticesActionResult>
 preload markSlackSeen -> invoke slack:markSeen($0)
@@ -1984,6 +2004,8 @@ preload onFileRequestedFromChatWindow -> on chatWindow:fileRequested(<fn>) ; rem
 preload onFileRequestedFromChatWindow : (callback: (request: ChatWindowFileRequest) => void) => () => void
 preload onHandoffChanged -> on handoff:changed(<fn>) ; removeListener handoff:changed(<fn>)
 preload onHandoffChanged : (callback: (scope: { companyId: string; sessionId: string; }) => void) => () => void
+preload onInsightsChanged -> on insights:changed(<fn>) ; removeListener insights:changed(<fn>)
+preload onInsightsChanged : (callback: (data: { companyId: string; }) => void) => () => void
 preload onMinutesChanged -> on minutes:changed(<fn>) ; removeListener minutes:changed(<fn>)
 preload onMinutesChanged : (callback: (data: { companyId: string; }) => void) => () => void
 preload onNotificationsChanged -> on notifications:changed(<fn>) ; removeListener notifications:changed(<fn>)
@@ -2064,6 +2086,8 @@ preload reconcileTaskRun -> invoke tasks:reconcile($0, $1, $2, $3)
 preload reconcileTaskRun : (companyId: string, runId: string, key: string, done: boolean) => Promise<TaskWriteResult>
 preload recreatePluginOperation -> invoke pluginOperations:recreate($0, $1, $2, $3, $4)
 preload recreatePluginOperation : (companyId: string, pluginId: string, operationId: string, confirm: boolean, conversationId?: string | undefined) => Promise<PluginOperationResult>
+preload refreshInsights -> invoke insights:refresh($0)
+preload refreshInsights : (companyId: string) => Promise<InsightsState>
 preload refreshNotifications -> invoke notifications:refresh($0)
 preload refreshNotifications : (companyId: string) => Promise<NoticesState>
 preload registerAllowedRoot -> invoke fs:registerAllowedRoot($0)

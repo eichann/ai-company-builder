@@ -33,6 +33,10 @@
 //   inbox     1 = records on with one approval waiting and one notice: the real inbox (I1) in the bottom panel
 //             (the destination frame: its 受け箱・連絡 places); work = two approvals and the real approval card, whose
 //             「承認する」 lands (working through the inbox); with slow=1 it answers a second later
+//   insights  (with inbox=1) 気づき at the top of 受け箱, the member's switch on: 1 = four insights (three at the head, one
+//             folded; one about 見積の下書きを確かめる of tasks=1, one with a mail draft), many = five at the head, offline = 1 off
+//             line since 14:05 (only opening offered), one = that one on line, title = as 1 with the nudge's record readable
+//             (getRecordCard, recorded), off = the switch off; the presses are recorded (markInsight)
 //   manual    1 = the user manual's fictional company (client/tests/manual/scenes.ts): 検証A社 (other: 検証B社),
 //             山田 太郎 in 営業部 (訪問メモ, 提案書, 下書き), 総務部 not downloaded, three Skills, and one
 //             consultation (お礼メールの下書き) in 「AIへの相談」 with a chat server faked for reading it
@@ -86,6 +90,8 @@ import { readOnlyMessage } from '../shared/write-access'
 import { JOB_PROPOSAL_PART_TYPE } from '../shared/job-proposals'
 import { MANUAL_JOB_CANDIDATE, MANUAL_JOB_DEFINITION, MANUAL_JOB_FINGERPRINT } from './ui/fixtures/manual-job'
 import { builtinToolDisplay } from '../shared/tool-display'
+import { NO_INSIGHTS, type InsightItem, type InsightMarkInput, type InsightsState } from '../shared/insights'
+import { insightWords } from '../../shared/core/insight-words'
 
 const params = new URLSearchParams(location.search)
 // A sample for the bottom panel's frame (B2) in place of the inbox (I1), which needs records on (?inbox=1).
@@ -647,6 +653,48 @@ if (params.get('inbox') === '1' || params.get('inbox') === 'work') {
       record('markNotificationsRead', [companyId])
       setTimeout(() => notices.emit({ companyId }), 0)
       return { success: true }
+    },
+  } satisfies Partial<ElectronAPI>)
+}
+// ?insights=…: what main holds of 気づき (notifications.md "気づき in the app"), words built by the server's own copy.
+if (params.get('insights')) {
+  const mode = params.get('insights')
+  const changed = emitter<{ companyId: string }>()
+  const at = (kind: InsightItem['kind'], recordId: string, head: boolean, evidence: InsightItem['evidence'], data: { title: string; person?: string }): InsightItem => {
+    const base = { key: `${kind}:${recordId}:v2`, kind, recordId, recordType: kind === 'reply_overdue' ? 'reply_request' : 'task', since: '2026-11-20T10:00', evidence, head }
+    return { ...base, words: insightWords(base, data) }
+  }
+  const all: InsightItem[] = [
+    at('reply_overdue', 'task-prep0001', true, { waitedSince: '2026-11-20T10:00', waitUntil: '2026-11-25', businessDays: 3, noticedAt: '2026-11-25T09:00' }, { title: '見積の下書きを確かめる', person: '佐藤' }),
+    at('nudge_draft_waiting', 'reply_request-draft0001', true, { draftId: 'outbound_message-draft01', draftAt: '2026-11-26T11:00' }, { title: '見積もりの確認', person: '佐藤' }),
+    at('asked_not_accepted', 'task-asked0001', true, { askedAt: '2026-11-24T10:00', businessDays: 3, assignee: 'u_takahashi' }, { title: '研修資料の確認', person: '高橋' }),
+    at('asked_overdue', 'task-asked0002', mode === 'many', { due: '2026-11-26', assignee: 'u-nakamura' }, { title: '議事録のまとめ', person: '中村' }),
+    ...(mode === 'many' ? [at('asked_overdue', 'task-asked0003', true, { due: '2026-11-27', assignee: 'u-tanaka' }, { title: '請求書の確認', person: '田中' })] : []),
+  ]
+  let items = mode === 'offline' || mode === 'one' ? all.slice(0, 1) : all
+  const now = new Date()
+  const today = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`
+  const insightsState = (): InsightsState => mode === 'off'
+    ? NO_INSIGHTS
+    : { available: true, checkedAt: `${today}T${mode === 'offline' ? '14:05' : '14:30'}`, coverage: [], items, pending: 0, mutedKinds: [], unreached: mode === 'offline' }
+  Object.assign(api, {
+    getInsightsState: async (companyId: string) => { record('getInsightsState', [companyId]); return insightsState() },
+    refreshInsights: async (companyId: string) => { record('refreshInsights', [companyId]); return insightsState() },
+    onInsightsChanged: changed.subscribe,
+    // ?insights=title: the nudge's record is read for its title (the screen has not read it); recorded.
+    ...(mode === 'title' ? { getRecordCard: async (companyId: string, recordId: string) => {
+      record('getRecordCard', [companyId, recordId])
+      return { success: true, card: { record: { ...RECORD_TASK, id: recordId, title: '見積の下書きを確かめる' } } } as never
+    } } : {}),
+    // The draft's card opened from a 気づき: read and recorded (its contents are the mail card's own page, mail-draft-card-ui).
+    getOutboundMail: async (companyId: string, messageId: string) => {
+      record('getOutboundMail', [companyId, messageId])
+      return { success: false, offline: false, code: null, error: '（見本）下書きの中身はここでは読みません。' }
+    },
+    markInsight: async (companyId: string, key: string, input: InsightMarkInput) => {
+      record('markInsight', [companyId, key, input])
+      if (input.mark !== 'acted') items = items.filter(i => i.key !== key)
+      return { success: true, state: insightsState() }
     },
   } satisfies Partial<ElectronAPI>)
 }

@@ -1,0 +1,142 @@
+// 気づき's panel at the top of the inbox (orchestrator design §2-1–§2-4, stage 1 PR 1-2): what it shows of main's answer,
+// and each card's buttons. Pure. The rules and the words are the server's (`shared/core/insights.ts`, `insight-words.ts`):
+// this only picks the cards, hides what the member has open now, and says which button opens what.
+import { insightsCheckedLine, insightsHeadline } from '../../../../shared/core/insight-words'
+import { insightsUncheckedLines, type InsightActedAction, type InsightItem, type InsightsState } from '../../../shared/insights'
+import type { WatchState } from '../../../shared/watch-character'
+
+/** The panel's name (design D12: the mechanism is 「気づき」). The character beside it is named only by `WATCH_NAME`. */
+export const INSIGHTS_NAME = '気づき'
+
+/** Cards drawn at the head; the rest is 「ほかに N 件」 (design §2-1). */
+export const INSIGHT_HEAD_MAX = 3
+
+/**
+ * What a card's button does. **Only opens** (design D5: stage 1 never changes a record from the panel): a consultation
+ * about the record (the AI drafts, the member sends), the record's card, or one of the inbox's cards. A kind that
+ * approves, sends or completes does not exist here — `pressesOnlyOpen` in model.test.ts fails to compile if one is added.
+ */
+export type InsightPress =
+  | { kind: 'consult'; recordId: string; purpose: 'nudge' | 'talk' }
+  | { kind: 'openRecord'; recordId: string }
+  | { kind: 'openCard'; card: 'mail'; id: string }
+
+export interface InsightButton {
+  label: string
+  press: InsightPress
+  /** What the server counts the press as (`acted`: opening only). */
+  acted: InsightActedAction
+}
+
+export interface InsightCard {
+  key: string
+  line: string
+  evidence: string
+  /** The one blue button: the member's next step. */
+  primary: InsightButton
+  others: InsightButton[]
+}
+
+export interface InsightsPanelView {
+  /** 「気になることが N 件あります」. */
+  headline: string
+  /** 「14:30 に確かめました」 (the server's clock). */
+  checked: string
+  /** 「確かめられていないもの」 now (offline, the server's own coverage). */
+  unchecked: string[]
+  head: InsightCard[]
+  folded: InsightCard[]
+  /** Off line: the answer shown is the last one kept; only opening is offered (no 後回し / 要らない). */
+  unreached: boolean
+  /** The character's state (watch.md, design §9): motion only, the words above say what it means. */
+  character: WatchState
+}
+
+/**
+ * The character's state from what the panel says (design §9, the top one wins): something not confirmed (off line, the
+ * server's own coverage) → `stale`, which stands still (owner decision: 「確かめられていない」はじっと止まる); insights to
+ * show → `noticed`; nothing → `idle`.
+ */
+export function insightsCharacterState(unchecked: readonly string[], shown: number): WatchState {
+  if (unchecked.length > 0) return 'stale'
+  return shown > 0 ? 'noticed' : 'idle'
+}
+
+/** Shown always, under 「見張っているもの」 (design §2-4): what the watch cannot see by its nature. */
+export const INSIGHTS_NEVER_SEEN = 'ACB の外（Gmail から直接など）で送ったメールの返事待ちは見ていません'
+
+/** What the watch looks at in stage 1 (design §2-4). */
+export const INSIGHTS_WATCHED = ['返事のお願いと、返事待ちのやること', '頼んだやること'] as const
+
+/** A card's buttons, by kind (design §2-2 / §2-3). `nameOf` gives a member's name (the asked person), as data. */
+export function insightButtons(item: InsightItem, nameOf: (memberId: string) => string | null = () => null): { primary: InsightButton; others: InsightButton[] } {
+  const open: InsightButton = { label: 'やることを開く', press: { kind: 'openRecord', recordId: item.recordId }, acted: 'openRecord' }
+  switch (item.kind) {
+    case 'reply_overdue':
+      return {
+        primary: { label: '催促の下書きを作る', press: { kind: 'consult', recordId: item.recordId, purpose: 'nudge' }, acted: 'consultNudge' },
+        // Both are the card's own (its 見込みの日, ［済んだ（もう待たない）］): the panel only opens it, the member presses there.
+        others: [
+          { label: '待つ日を変える…', press: { kind: 'openRecord', recordId: item.recordId }, acted: 'openRecord' },
+          { label: '返事は別の所で来た…', press: { kind: 'openRecord', recordId: item.recordId }, acted: 'openRecord' },
+        ],
+      }
+    case 'nudge_draft_waiting': {
+      const draft = item.evidence.draftId
+      return {
+        primary: draft
+          ? { label: '下書きを確かめて送る…', press: { kind: 'openCard', card: 'mail', id: draft }, acted: 'openMailDraft' }
+          : { label: '下書きを確かめて送る…', press: { kind: 'openRecord', recordId: item.recordId }, acted: 'openRecord' },
+        others: [],
+      }
+    }
+    case 'asked_not_accepted':
+    case 'asked_overdue': {
+      // Design D6, stage 1 b: a consultation drafts a line the member passes on themselves (Slack…); nothing is sent.
+      const name = item.evidence.assignee ? nameOf(item.evidence.assignee) : null
+      return {
+        primary: open,
+        others: [{ label: name ? `${name}さんにひとこと…` : 'ひとこと伝える文を作る…', press: { kind: 'consult', recordId: item.recordId, purpose: 'talk' }, acted: 'openConsultation' }],
+      }
+    }
+  }
+}
+
+/** Is this insight about something the member has open now (a record's card, a card of the inbox)? Then it waits. */
+export const isOpenNow = (item: InsightItem, openIds: ReadonlySet<string>): boolean =>
+  openIds.has(item.recordId) || (!!item.evidence.draftId && openIds.has(item.evidence.draftId))
+
+/**
+ * The panel, or null when it shows nothing: the member's switch is off (`available` false, the default), or there is no
+ * insight to show (none, or only ones about what is open now). `today` is the company day, for 「11/27 14:30」.
+ */
+export function insightsPanelView(state: InsightsState, openIds: ReadonlySet<string>, today: string, nameOf?: (memberId: string) => string | null): InsightsPanelView | null {
+  if (!state.available || !state.checkedAt) return null
+  const shown = state.items.filter(i => !isOpenNow(i, openIds))
+  if (shown.length === 0) return null
+  const card = (item: InsightItem): InsightCard => ({ key: item.key, line: item.words.line, evidence: item.words.evidence, ...insightButtons(item, nameOf) })
+  const head = shown.filter(i => i.head).slice(0, INSIGHT_HEAD_MAX)
+  const atHead = new Set(head.map(i => i.key))
+  const unchecked = insightsUncheckedLines(state, today)
+  return {
+    headline: insightsHeadline(shown.length),
+    checked: insightsCheckedLine(state.checkedAt, today),
+    unchecked,
+    head: head.map(card),
+    folded: shown.filter(i => !atHead.has(i.key)).map(card),
+    unreached: state.unreached,
+    character: insightsCharacterState(unchecked, shown.length),
+  }
+}
+
+/** The reasons offered after 「要らない」 (optional; design §2-3). */
+export const DISMISS_REASONS = [
+  { reason: 'done_already', label: 'もう済んでいる' },
+  { reason: 'waiting_on_purpose', label: '待つと決めている' },
+  { reason: 'not_mine', label: '自分の件ではない' },
+] as const
+
+export const SNOOZE_CHOICES = [
+  { until: 'tomorrow', label: '後回し：明日の朝まで', done: '明日の朝まで後回しにしました' },
+  { until: 'next_week', label: '後回し：来週の月曜まで', done: '来週の月曜まで後回しにしました' },
+] as const

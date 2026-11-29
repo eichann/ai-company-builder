@@ -44,6 +44,7 @@ import type { WritingAudience, WritingStyle } from '../../shared/core/writing-st
 // lane A ▲
 // lane B ▼
 import type { ContactFinishRequest, ContactUndoRequest } from '../shared/contact-card'
+import type { InsightMarkInput } from '../shared/insights'
 // lane B ▲
 // lane C ▼
 import type { BrowserConfirmResult } from '../shared/browser-plans'
@@ -515,6 +516,10 @@ const api: ElectronAPI = {
   finishContact: (companyId: string, interactionId: string, input: ContactFinishRequest) => invoke('inbox:finishContact', companyId, interactionId, input),
   undoContactFinish: (companyId: string, interactionId: string, input: ContactUndoRequest) => invoke('inbox:undoContact', companyId, interactionId, input),
   getContactArchived: (companyId: string, interactionId: string, afterVersion: number) => invoke('inbox:contactArchived', companyId, interactionId, afterVersion),
+  getInsightsState: (companyId: string) => invoke('insights:state', companyId),
+  refreshInsights: (companyId: string) => invoke('insights:refresh', companyId),
+  markInsight: (companyId: string, key: string, input: InsightMarkInput) => invoke('insights:mark', companyId, key, input),
+  onInsightsChanged: callback => subscribe('insights:changed', callback),
   // lane B ▲
   // lane C ▼
   getBrowserSites: (companyId: string) => invoke('browser:sites', companyId),

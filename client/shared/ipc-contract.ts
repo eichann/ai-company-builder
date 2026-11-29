@@ -82,6 +82,7 @@ import type { WritingAudience, WritingStyle } from '../../shared/core/writing-st
 // lane A ▲
 // lane B ▼
 import type { ContactArchivedResult, ContactFinishAnswer, ContactFinishRequest, ContactReadResult, ContactUndoAnswer, ContactUndoRequest } from './contact-card'
+import type { InsightMarkInput, InsightMarkResult, InsightsState } from './insights'
 // lane B ▲
 // lane C ▼
 import type { BrowserActionResult, BrowserSitesResult } from './browser-operation'
@@ -967,6 +968,11 @@ export interface IpcInvokeChannels {
   'inbox:undoContact': { args: [companyId: string, interactionId: string, input: ContactUndoRequest]; result: ContactUndoAnswer }
   // After that ［取り消す］: whether the mail stays archived in Gmail (ACB's archive note after the finish's entry `afterVersion`).
   'inbox:contactArchived': { args: [companyId: string, interactionId: string, afterVersion: number]; result: ContactArchivedResult }
+  // 気づき (notifications.md "気づき in the app"): what main read for the company on screen, and a card's press.
+  'insights:state': { args: [companyId: string]; result: InsightsState }
+  /** The panel asks: read now when the answer is older than a minute, then answer it (another company: nothing). */
+  'insights:refresh': { args: [companyId: string]; result: InsightsState }
+  'insights:mark': { args: [companyId: string, key: string, input: InsightMarkInput]; result: InsightMarkResult }
   // lane B ▲
   // lane C ▼
   /** 「ブラウザ操作」: the member's sites now (empty when off, unknown or unreadable; main window only). */
@@ -1083,6 +1089,8 @@ export interface IpcEventChannels {
   'skillShelf:changed': [change: { companyId: string }]
   // lane A ▲
   // lane B ▼
+  /** 気づき of this company may have changed: re-read it (`insights:state`). */
+  'insights:changed': [data: { companyId: string }]
   // lane B ▲
   // lane C ▼
   /** The member's 「ブラウザ操作」 sites of a company may have changed: ask `browser:sites` again. */
@@ -1481,6 +1489,10 @@ export interface ElectronAPI {
   finishContact: Invoke<'inbox:finishContact'>
   undoContactFinish: Invoke<'inbox:undoContact'>
   getContactArchived: Invoke<'inbox:contactArchived'>
+  getInsightsState: Invoke<'insights:state'>
+  refreshInsights: Invoke<'insights:refresh'>
+  markInsight: Invoke<'insights:mark'>
+  onInsightsChanged: Subscribe<'insights:changed'>
   // lane B ▲
   // lane C ▼
   getBrowserSites: Invoke<'browser:sites'>
