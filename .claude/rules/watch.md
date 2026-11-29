@@ -12,8 +12,8 @@ The watch AI (見張り役, the orchestrator) has a small character per member, 
 (owner decisions 2026-11-28, from the image board of that day). Stage 0: the parts, the React part
 and a preview page only — it is on no screen yet; it will first show on the member's own screen.
 
-- **One name, one place.** Its name is not decided: members read `WATCH_NAME`
-  (`client/shared/thing-words.ts`, 「見張り役」 for now) and nothing else spells it. Ids, data,
+- **One name, one place.** Its name is 「とまり」 (owner decision 2026-11-29): members read `WATCH_NAME`
+  (`client/shared/thing-words.ts`) and nothing else spells it. Ids, data,
   files, types, CSS classes and SVG say `watch`. `client/tests/watch-character.test.ts` fails when
   the name is written anywhere else in `client/src` / `client/shared`.
 - **Chosen from the member id and a count.** `watchPartsFor({ memberId, rerolls, version })`

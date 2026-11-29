@@ -6,6 +6,7 @@ import assert from 'node:assert/strict'
 import fs from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { WATCH_NAME } from '../shared/thing-words'
 import {
   WATCH_PART_ORDER, WATCH_PARTS_LATEST, WATCH_PARTS_TABLES, WATCH_SIZES, watchFigure, watchPartsFor,
   type WatchNode, type WatchParts, type WatchPartsTable,
@@ -117,11 +118,14 @@ test('the drawing is made from the bundled parts only: a member id never appears
 test('the character\'s screen name is written in one place (thing-words.ts)', () => {
   const client = path.join(path.dirname(fileURLToPath(import.meta.url)), '..')
   const found: string[] = []
+  // The name as a written string (quoted, in 「」 or as JSX text): 「とまり」 is also the tail of
+  // common words like まとまり, so a bare substring search would flag them.
+  const spellsName = (text: string) => [['\'', '\''], ['"', '"'], ['`', '`'], ['「', '」'], ['>', '<']].some(([a, b]) => text.includes(`${a}${WATCH_NAME}${b}`))
   const scan = (dir: string) => {
     for (const e of fs.readdirSync(path.join(client, dir), { withFileTypes: true })) {
       const rel = `${dir}/${e.name}`
       if (e.isDirectory()) scan(rel)
-      else if (/\.(tsx?|css)$/.test(e.name) && !/\.test\.tsx?$/.test(e.name) && fs.readFileSync(path.join(client, rel), 'utf8').includes('見張り役')) found.push(rel)
+      else if (/\.(tsx?|css)$/.test(e.name) && !/\.test\.tsx?$/.test(e.name) && spellsName(fs.readFileSync(path.join(client, rel), 'utf8'))) found.push(rel)
     }
   }
   scan('src'); scan('shared')

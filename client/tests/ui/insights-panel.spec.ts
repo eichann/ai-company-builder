@@ -21,7 +21,7 @@ for (const frame of FRAMES) {
       // The member's own character, noticing; named only by its one name, never another.
       const character = panel(page).locator('[data-insights-character] svg.watch-character')
       await expect(character).toHaveAttribute('data-state', 'noticed')
-      await expect(character).toHaveAttribute('aria-label', '見張り役')
+      await expect(character).toHaveAttribute('aria-label', 'とまり')
       await expect(panel(page)).toContainText('14:30 に確かめました')
       await expect(panel(page).locator('[data-insight]')).toHaveCount(3)
       await expect(card(page, 'task-prep0001')).toContainText('佐藤さんから、まだ返事が来ていません')
