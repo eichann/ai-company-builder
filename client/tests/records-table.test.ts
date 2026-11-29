@@ -117,3 +117,16 @@ test('状態 shows a company type\'s own state names (state_labels), not its ids
   assert.ok(page.success)
   assert.deepEqual(page.rows.map(row => row.stateLabel), ['準備中', '開催済み'])
 })
+
+// Staging 2026-11-29: 会議の記録's table showed 出席したメンバー as the raw JSON of member ids. Names, and a person who is
+// not (or no longer) a member as 「メンバー」 — never an id.
+test('a meeting\'s 出席したメンバー reads as names, a removed member as 「メンバー」, never an id', async () => {
+  const meeting = summary('meeting-0000aa', { attendees: '["u-sato","u-gone"]' }, { type: 'meeting', state: 'read' })
+  const { api } = server([meeting])
+  const page = await api.page('c1', { kind: 'meeting', openOnly: false, offset: 0 })
+  assert.ok(page.success)
+  assert.ok(page.columns.some(c => c.field === 'attendees'))
+  const cell = page.rows[0].cells.attendees
+  assert.equal(cell.text, '佐藤、メンバー')
+  assert.doesNotMatch(String(cell.sort), /u-sato|u-gone|\[/)
+})
