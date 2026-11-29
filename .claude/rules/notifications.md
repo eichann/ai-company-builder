@@ -526,7 +526,9 @@ Never a row's own approve or send (unchanged): only the card's buttons act.
   the card first; `ContactCard` `onFinished`: a finish written). The next row takes its place (`work.ended`; the last
   one → the card goes) and the list says 「『…』を片づけました。次の件です」; ［取り消す］ only where the press can be taken back (a
   contact's finish, at the versions it answered); approvals and sends cannot. A send whose result nobody knows stays.
-  A press answered after the member opened another card changes nothing on screen (that card stays). When the list was
+  A press answered after the member opened another card changes nothing on screen (that card stays); neither does one
+  answered after the card was closed (［閉じる］, its tab closed: no card reopens; owner 2026-11-29 for the classic frame too,
+  `frame-parity.spec.ts` 「a press answered after its card was closed…」). When the list was
   read again first and the finished row is already gone, the row now in its place comes next (`Beside.at`, the same line).
   The contact's undo from the list: not reached → its words and ［取り消す］ again (`WorkUndoAnswer` `{ again }`); whether
   Gmail keeps the mail not known → no Gmail line, never 「元に戻せませんでした」.

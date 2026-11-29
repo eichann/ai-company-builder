@@ -232,6 +232,26 @@ test('destination frame: 受け箱 and 連絡 are places of the strip (受け箱
   expectNoPageErrors(state)
 })
 
+test('classic frame: a press answered after its card was closed beside the list opens no next card (owner 2026-11-29)', async ({ page }) => {
+  const state = await openPreview(page, 'skill-layout', { frame: 'classic', inbox: 'work', slow: '1' })
+  await inboxButton(page).click()
+  await openApproval(page, 'approval-0000aa')
+  const card = inboxCard(page)
+  await expect(card).toContainText('金額の変更')
+  await card.getByRole('button', { name: '承認する', exact: true }).click()
+  await card.getByRole('button', { name: '閉じる' }).click()
+  await expect(card).toHaveCount(0)
+  // The answer lands (the row leaves the list): the panel stays as the member left it, no card beside.
+  await expect(page.locator('[data-inbox-row="record:approval-0000aa"]')).toHaveCount(0, { timeout: 5000 })
+  await expect(page.locator('[data-inbox-row="record:approval-0000bb"]')).toBeVisible()
+  await expect(card).toHaveCount(0)
+  // Enter on a row still opens its card as before.
+  await page.locator('[data-inbox-row="record:approval-0000bb"] [data-work-row]').focus()
+  await page.keyboard.press('Enter')
+  await expect(card).toContainText('値引きの承認')
+  expectNoPageErrors(state)
+})
+
 test('destination frame: a card closed with Esc opens again with Enter on its row; a press answered after its tab closed opens nothing (Codex review)', async ({ page }) => {
   const state = await openPreview(page, 'skill-layout', { frame: 'destinations', inbox: 'work', slow: '1' })
   await inboxButton(page).click()
