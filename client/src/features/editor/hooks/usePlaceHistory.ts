@@ -1,5 +1,5 @@
 import { useCallback, useState } from 'react'
-import { canGoBack, canGoForward, EMPTY_PLACES, stepPlace, visitPlace, type EditorPlace, type PlaceHistory } from '../places'
+import { canGoBack, canGoForward, EMPTY_PLACES, forgetPlace, stepPlace, visitPlace, type EditorPlace, type PlaceHistory } from '../places'
 
 interface Options {
   /** A new company starts a new history. */
@@ -36,6 +36,14 @@ export function usePlaceHistory({ companyId, activeFilePath, showFile }: Options
   return {
     /** A tab was shown: a file's path or a record's tab key (`editorTabs.ts`). */
     visitFile: useCallback((path: string) => visit({ kind: 'file', path }), [visit]),
+    /**
+     * A tab that cannot come back (`forgetPlace`), closed now; `shownNext` is the tab shown in its place, which becomes
+     * the place shown, so ← → go on from what the member sees.
+     */
+    forget: useCallback((path: string, shownNext: string | null) => setState(s => {
+      const left = forgetPlace(s.history, path)
+      return { ...s, history: shownNext ? visitPlace(left, { kind: 'file', path: shownNext }) : left }
+    }), []),
     back: useCallback(() => step(-1), [step]),
     forward: useCallback(() => step(1), [step]),
     canBack: canGoBack(history),

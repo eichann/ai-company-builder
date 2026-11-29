@@ -138,6 +138,8 @@ for (const frame of FRAMES) {
 const inboxButton = (page: Page) => page.locator('[data-inbox-button]')
 const inboxCard = (page: Page) => page.locator('[data-work-card="inbox"]')
 const inboxTab = (page: Page) => tab(page, 'acb-view:inbox')
+/** The tab selected in the middle's tab bar (the title's element sits inside it). */
+const selectedTab = (page: Page) => page.getByRole('tablist', { name: '開いているもの' }).getByRole('tab', { selected: true })
 const openApproval = (page: Page, id: string) =>
   page.locator(`[data-inbox-row="record:${id}"]`).getByRole('button', { name: '承認する…' }).click()
 
@@ -273,6 +275,82 @@ test('destination frame: a card closed with Esc opens again with Enter on its ro
   await expect(page.locator('[data-inbox-row="record:approval-0000aa"]')).toHaveCount(0, { timeout: 5000 })
   await expect(inboxTab(page)).toHaveCount(0)
   await expect(card).toHaveCount(0)
+  expectNoPageErrors(state)
+})
+
+test('destination frame: a press answered after the member selected another tab never selects the card’s tab again (Codex review of stage 5)', async ({ page }) => {
+  const state = await openPreview(page, 'skill-layout', { frame: 'destinations', inbox: 'work', slow: '1' })
+  const readme = tab(page, `${ROOT}/README.md`)
+  await place(page, /^ファイル$/).click()
+  await page.getByRole('button', { name: 'README.md' }).dblclick()
+  await inboxButton(page).click()
+  await openApproval(page, 'approval-0000aa')
+  const card = inboxCard(page)
+  await expect(card).toContainText('金額の変更')
+  await card.getByRole('button', { name: '承認する', exact: true }).click()
+  // The member looks at another tab while the answer is on its way.
+  await readme.click()
+  await expect(selectedTab(page).getByTitle(`${ROOT}/README.md`, { exact: true })).toHaveCount(1)
+  await expect(page.locator('[data-inbox-row="record:approval-0000aa"]')).toHaveCount(0, { timeout: 5000 })
+  // The answer moved nothing on screen: README stays selected, the card's tab stays where it was, not selected.
+  await expect(page.locator('[data-work-notice]')).toHaveText('「金額の変更」を片づけました。次の件は一覧から開けます')
+  await expect(selectedTab(page).getByTitle(`${ROOT}/README.md`, { exact: true })).toHaveCount(1)
+  await expect(inboxTab(page)).toHaveCount(1)
+  // Back on the card's tab: the finished card, not the next one opened behind the member's back.
+  await inboxTab(page).click()
+  await expect(card).toContainText('金額の変更')
+  await expect(card).not.toContainText('値引きの承認')
+  expectNoPageErrors(state)
+})
+
+test('destination frame: after a frame switch, ← never brings the inbox’s card tab back (Codex review of stage 5)', async ({ page }) => {
+  const state = await openPreview(page, 'skill-layout', { frame: 'destinations', inbox: 'work' })
+  const readme = tab(page, `${ROOT}/README.md`)
+  await place(page, /^ファイル$/).click()
+  await page.getByRole('button', { name: 'README.md' }).dblclick()
+  await inboxButton(page).click()
+  await openApproval(page, 'approval-0000aa')
+  await expect(inboxTab(page)).toBeVisible()
+  await readme.click()
+  await switchFrame(page, 'destinations')
+  await inFrame(page, 'classic')
+  await expect(inboxTab(page)).toHaveCount(0)
+  const back = page.getByRole('button', { name: '戻る' })
+  for (let i = 0; i < 3 && await back.isEnabled(); i++) {
+    await back.click()
+    await expect(inboxTab(page)).toHaveCount(0)
+  }
+  // A card opened in classic's inbox is drawn once, beside its list in the bottom panel.
+  await expect(page.getByRole('region', { name: '受け箱' })).toBeVisible()
+  await openApproval(page, 'approval-0000aa')
+  await expect(inboxCard(page)).toHaveCount(1)
+  await expect(inboxTab(page)).toHaveCount(0)
+  expectNoPageErrors(state)
+})
+
+test('destination frame: switching the frame while the card’s tab is shown makes the tab shown instead the place ← goes back from (Codex review of this fix)', async ({ page }) => {
+  const state = await openPreview(page, 'skill-layout', { frame: 'destinations', inbox: 'work' })
+  const readme = tab(page, `${ROOT}/README.md`)
+  const supplies = tab(page, `${ROOT}/総務/備品.md`)
+  await place(page, /^ファイル$/).click()
+  await page.getByRole('button', { name: 'README.md' }).dblclick()
+  await page.getByRole('button', { name: '総務', exact: true }).click()
+  await page.getByRole('button', { name: '備品.md' }).dblclick()
+  await readme.click()
+  await inboxButton(page).click()
+  await openApproval(page, 'approval-0000aa')
+  await expect(selectedTab(page).getByTitle('acb-view:inbox', { exact: true })).toHaveCount(1)
+  await switchFrame(page, 'destinations')
+  await inFrame(page, 'classic')
+  // The card's tab goes, the last tab left is shown, and ← goes back to README (shown before the card), → returns.
+  await expect(selectedTab(page).getByTitle(`${ROOT}/総務/備品.md`, { exact: true })).toHaveCount(1)
+  await page.getByRole('button', { name: '戻る' }).click()
+  await expect(selectedTab(page).getByTitle(`${ROOT}/README.md`, { exact: true })).toHaveCount(1)
+  await page.getByRole('button', { name: '進む' }).click()
+  await expect(selectedTab(page).getByTitle(`${ROOT}/総務/備品.md`, { exact: true })).toHaveCount(1)
+  await expect(page.getByRole('button', { name: '進む' })).toBeDisabled()
+  await expect(supplies).toHaveCount(1)
+  await expect(inboxTab(page)).toHaveCount(0)
   expectNoPageErrors(state)
 })
 
@@ -472,6 +550,33 @@ for (const frame of FRAMES) {
       await card.getByRole('button', { name: 'この件を相談する・続きから' }).click()
       await expect(page.getByText(MESSAGE)).toBeVisible()
       await expect(card).toBeVisible()
+      expectNoPageErrors(state)
+    })
+
+    test('「いま見ているものの相談だけ」 stays on when the list is folded and opened again and across a frame switch, while the same record is viewed (Codex review of stage 5)', async ({ page }) => {
+      const state = await openPreview(page, 'skill-layout', { frame, manual: '1', tasks: '1', links: '1' })
+      await expect(page.getByText(MESSAGE)).toBeVisible()
+      await place(page, /^やること/).click()
+      await page.getByRole('region', { name: 'やることの一覧' }).locator('[data-work-row="task-aaaaaa1"]').click()
+      await expect(page.getByTestId('task-card').getByRole('heading', { name: 'A社 提案書を仕上げる' })).toBeVisible()
+      const list = sidebar(page)
+      if (!(await list.isVisible())) await listToggle(page).click()
+      const only = list.getByRole('switch', { name: 'いま見ているものの相談だけ' })
+      await only.click()
+      await expect(only).toHaveAttribute('aria-checked', 'true')
+      await expect(list.locator('[data-conversation-id]')).toHaveCount(1)
+      // Folded and opened again.
+      await list.getByRole('button', { name: 'AIへの相談の一覧を閉じる' }).click()
+      await expect(list).toHaveCount(0)
+      await listToggle(page).click()
+      await expect(only).toHaveAttribute('aria-checked', 'true')
+      await expect(list.locator('[data-conversation-id]')).toHaveCount(1)
+      // The other frame, the same record still open in the middle.
+      await switchFrame(page, frame)
+      await inFrame(page, other(frame))
+      if (!(await list.isVisible())) await listToggle(page).click()
+      await expect(only).toHaveAttribute('aria-checked', 'true')
+      await expect(list.locator('[data-conversation-id]')).toHaveCount(1)
       expectNoPageErrors(state)
     })
 

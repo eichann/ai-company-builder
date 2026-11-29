@@ -605,6 +605,7 @@ export function AppShell({ bottomPanel, inboxNewsSince }: AppShellProps = {}) {
       selectedId: leftTab, listShown: !hidden.has('fileTree'), select: selectLeftTab,
       cardTab: {
         open: inboxTabOpen,
+        shown: inboxTabOpen && activeFilePath === INBOX_TAB,
         // From a department not downloaded here (its prompt covers the middle), 全社 shows the card.
         show: () => { if (isSelectedDeptUnsynced) handleSelectDept(COMPANY_TAB_ID); openTab(INBOX_TAB) },
         close: () => closeTabs([INBOX_TAB]),
@@ -619,8 +620,11 @@ export function AppShell({ bottomPanel, inboxNewsSince }: AppShellProps = {}) {
   const showInbox = () => { if (!hasBottom) openTasks(); else if (frame === 'destinations') inbox?.show(); else setBottomOpen(true) }
   // Switching frames closes the inbox's card tab (UX stage 5 S2): its card belongs to one frame's way of working through.
   // The inbox on screen stays on screen: 受け箱・連絡 ⇄ the bottom panel (classic has neither place: ファイル beside it).
+  // Nor does ← bring it back (in classic it would be an empty tab, then a second copy of a card the panel shows).
   const chooseFrame = (next: AppFrame) => {
     closeTabs([INBOX_TAB])
+    // The tab `closeTabs` shows instead (the last one left) when the card's was the one shown.
+    places.forget(INBOX_TAB, activeFilePath === INBOX_TAB ? openFiles.filter(k => k !== INBOX_TAB).slice(-1)[0] ?? null : activeFilePath)
     inbox?.closeContent()
     const onInboxPlace = !!inbox?.places.some(p => p.destination.id === leftTab)
     if (next === 'classic' && onInboxPlace) { setLeftTab('files'); setBottomOpen(true) }

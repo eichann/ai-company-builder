@@ -25,7 +25,7 @@ Object.assign(window, { electronAPI: {
 export function Preview() {
   const [tab, setTab] = useState(true)
   return <main className="h-screen bg-white text-gray-900"><div className="px-4 py-2 text-xs bg-amber-50 text-amber-900">表示確認用の人工データです。本番の履歴やAIには接続しません。</div><div className="flex h-[calc(100%-32px)]">
-    <ChatSidebar companyId={companyId} tabs={tab ? [{ id: 'tab', title: '予約フォーム', sessionId: 'example' }] : []} activeTabId="tab" onSelectTab={() => {}} onOpenSession={() => setTab(true)} onCloseTab={() => setTab(false)} onNew={() => {}} onHide={() => {}} />
+    <ChatSidebar companyId={companyId} tabs={tab ? [{ id: 'tab', title: '予約フォーム', sessionId: 'example' }] : []} activeTabId="tab" onSelectTab={() => {}} onOpenSession={() => setTab(true)} onCloseTab={() => setTab(false)} onNew={() => {}} onHide={() => {}} onlyViewed={false} onOnlyViewedChange={() => {}} />
     <section className="flex-1"><header className="border-b px-4 py-3 text-sm font-medium">相談 · Codex</header><HandoffControl companyId={companyId} sessionId="example" /><p className="p-8 text-sm">予約フォームの相談を続けます。<br /><br />メモの閲覧、更新待ち、相談を閉じた後のメモ保持を操作できます。</p></section>
   </div></main>
 }

@@ -21,6 +21,9 @@ export type Beside = BesideCard & { rowKey: string | null; title: string; readKe
 export const openBeside = (card: BesideCard, row: { rowKey: string | null; title: string; readKey: string; at: number }): Beside =>
   ({ ...card, ...row, era: currentCompanyEra() })
 
+/** The list's line when the card was finished while the member looked at another tab (nothing opened for them). */
+export const awayWords = (title: string) => `「${title}」を片づけました。次の件は一覧から開けます`
+
 export interface BesideDoneDeps {
   /** `useWorkThrough.ended`: the next row when the finished one is the row shown. */
   ended: (rowKey: string, title: string, undo?: () => Promise<WorkUndoAnswer>) => 'next' | 'last' | null
@@ -32,6 +35,11 @@ export interface BesideDoneDeps {
   close: () => void
   /** The browser plans read again (a card closed). */
   readPlansAgain: () => void
+  /**
+   * The card is open but not on screen (the destination frame: its tab is open and the member selected another one).
+   * Then nothing moves: the finished card stays in its tab, which is never selected for it, and the list says so.
+   */
+  away?: () => boolean
   /** Whether the era still holds (injected in tests). */
   holds?: (started: CompanyEra) => boolean
 }
@@ -44,6 +52,10 @@ export interface BesideDoneDeps {
 export function finishBeside(done: Beside, undo: (() => Promise<WorkUndoAnswer>) | undefined, deps: BesideDoneDeps): void {
   if (!(deps.holds ?? inEra)(done.era)) return
   deps.readPlansAgain()
+  if (deps.away?.()) {
+    if (done.rowKey) setWorkNotice(INBOX_WORK_KEY, { text: awayWords(done.title), undo: undo ? undoOfEnded(INBOX_WORK_KEY, done.rowKey, done.title, undo, deps.show) : null })
+    return
+  }
   // `ended` moves on only while that card's row is the one shown; a press answered after the member opened another
   // card changes nothing on screen (that other card stays as it is).
   const next = done.rowKey ? deps.ended(done.rowKey, done.title, undo) : null
