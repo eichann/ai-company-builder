@@ -21,6 +21,7 @@ import { createInsightsWatch, INSIGHTS_TIMING, insightsAnswerOf } from '../elect
 import { createNotificationsWatcher } from '../electron/features/notifications/watcher'
 import { createWorkSwitchesApi } from '../electron/features/work-switches/ipc'
 import { insightsUncheckedLines, NO_INSIGHTS } from '../shared/insights'
+import { companyNow, DEFAULT_COMPANY_TIME_ZONE } from '../../shared/core/calendar'
 
 const quiet = { warn: () => {} }
 const tick = async () => { for (let i = 0; i < 5; i++) await new Promise<void>(r => setImmediate(r)) }
@@ -47,9 +48,11 @@ type Reply = { status?: number; json?: unknown } | 'offline' | Promise<{ status?
 function world(options: { now?: number } = {}) {
   const calls: Array<{ method: string; path: string; body: unknown; cookie: string }> = []
   const routes = new Map<string, () => Reply>()
-  routes.set('GET /me/insights', () => ({ json: { success: true, data: answer() } }))
   const timers: Array<{ fn: () => void; at: number; done: boolean }> = []
   let clock = options.now ?? MONDAY_10
+  // The server's company time agrees with this PC's clock unless a test says otherwise.
+  const checkedAt = companyNow(clock, DEFAULT_COMPANY_TIME_ZONE)
+  routes.set('GET /me/insights', () => ({ json: { success: true, data: answer({ checkedAt }) } }))
   let cookies = ['s=1']
   const changed: string[] = []
   const fetchImpl = (async (url: string, init: RequestInit) => {
@@ -375,4 +378,82 @@ test('the work switches\' answers tell who follows them; a failed one tells noth
   status = 500
   await api.get('co')
   assert.deepEqual(heard, [['co', true], ['co', true]])
+})
+
+test('the session ends on the review (401): nothing of GET\'s answer is kept', async () => {
+  const w = world()
+  w.routes.set('GET /me/insights', () => ({ json: { success: true, data: answer({ review: { due: true, fresh: [], desktop: false }, pending: 1 }) } }))
+  w.routes.set('POST /me/insights-review', () => ({ status: 401, json: { error: 'Unauthorized' } }))
+  w.watch.watch('co')
+  await tick()
+  assert.equal(w.reviews(), 1)
+  assert.deepEqual(w.watch.state('co'), NO_INSIGHTS)
+})
+
+test('the review window follows the server\'s clock, not a PC clock that is off', async () => {
+  // This PC says 20:00; the server answered 10:00 (its company time): the review windows read.
+  const w = world({ now: MONDAY_20 })
+  w.routes.set('GET /me/insights', () => ({ json: { success: true, data: answer({ checkedAt: '2026-11-30T10:00' }) } }))
+  w.watch.watch('co')
+  await tick()
+  await w.pass(2 * INSIGHTS_TIMING.reviewEveryMs)
+  assert.ok(w.reads() >= 3, `read ${w.reads()} times`)
+  // And the other way: the PC says 10:00, the server 20:00 → no review window reads.
+  const night = world()
+  night.routes.set('GET /me/insights', () => ({ json: { success: true, data: answer({ checkedAt: '2026-11-30T20:00' }) } }))
+  night.watch.watch('co')
+  await tick()
+  await night.pass(2 * INSIGHTS_TIMING.reviewEveryMs)
+  assert.equal(night.reads(), 1)
+})
+
+test('a press answered after a sign-in and company switch changes nothing of the new watch', async () => {
+  const w = world()
+  w.watch.watch('co')
+  await tick()
+  let release!: () => void
+  w.routes.set(`POST /me/insights/${encodeURIComponent(KEY)}/dismiss`, () => new Promise(resolve => { release = () => resolve({ status: 409, json: { error: 'off', code: 'INSIGHTS_OFF' } }) }))
+  const pressed = w.watch.mark('co', KEY, { mark: 'dismiss' })
+  await tick()
+  w.setCookies(['s=2'])
+  w.watch.watch('other')
+  w.watch.watch('co')
+  await tick()
+  release()
+  await pressed
+  const reads = w.reads()
+  await w.pass(INSIGHTS_TIMING.focusFreshMs)
+  w.watch.focus()
+  await tick()
+  assert.ok(w.reads() > reads, 'the new watch still reads')
+  assert.equal(w.watch.state('co').items.length, 1)
+})
+
+test('the work switches tell only the newest answer of the session that asked', async () => {
+  const heard: Array<boolean | undefined> = []
+  let cookies = ['s=1']
+  const pending: Array<(on: boolean) => void> = []
+  const api = createWorkSwitchesApi({
+    baseUrl: () => 'https://acb.example.jp', cookies: () => cookies, log: quiet,
+    fetch: (() => new Promise(resolve => pending.push(on => resolve(Response.json({ success: true, data: { insights: { on, allowed: true } } }))))) as unknown as typeof fetch,
+    onSwitches: (_id, s) => heard.push(s.insights?.on),
+  })
+  // A read for one account answers after another signed in: not told.
+  const old = api.get('co')
+  await tick()
+  cookies = ['s=2']
+  pending.shift()!(false)
+  await old
+  assert.deepEqual(heard, [])
+  // An older read answering after a newer change: only the change is told.
+  const read = api.get('co')
+  const change = api.set('co', 'insights', true)
+  await tick()
+  const answerRead = pending.shift()!
+  const answerChange = pending.shift()!
+  answerChange(true)
+  await change
+  answerRead(false)
+  await read
+  assert.deepEqual(heard, [true])
 })

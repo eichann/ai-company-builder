@@ -711,18 +711,20 @@ the server's; the app draws the answer.
   on screen (the notices watcher's `onWatch`: start, another company, signed in again); the main window's focus when
   the last read is older than 5 minutes (`createMainWindowHost` `onFocus`); the review window — every 31 minutes (the
   server's 30 and a minute), the first spread over 5 minutes per PC, **only inside working hours of a business day,
-  company time** (`inWorkingHours`; company holidays the server decides); the notices watcher's later look that
+  company time** (`inWorkingHours` on the server's clock: this PC's clock plus the skew from the last answer's
+  `checkedAt`, so a PC clock that is off neither skips nor adds review windows; company holidays the server decides); the notices watcher's later look that
   found 「あなたの番」 or the notices changed (`onChangeFound`, never its first look), at most once a minute (a later
   one at the end of the gap); and the panel's `insights:refresh` when the answer is older than a minute. One read
   at a time, asked meanwhile → once more after it. About 25–60 requests a member and working day (17 review windows,
   the focus and the changes capped as above); none outside working hours but the focus and the changes.
 - **The review**: `POST /me/insights-review` only when a read's answer says `review.due` **and** `pending > 0`
   (nothing waiting: no POST, so the next one found is reviewed at the next read rather than 30 minutes after an empty
-  review); its answer is the state kept. A failed POST keeps GET's answer.
+  review); its answer is the state kept. A failed POST keeps GET's answer — except 401 (the session ended): nothing is kept.
 - **The switch off** (`available: false`), an older server (404) or no membership (403): that one answer, then
   nothing is read — not the review window, the focus, the changes or the panel — until the company comes on screen
   again or the work switches' answer in this app says 「気づき」 is on (`workSwitches:get` / `set` → `onSwitches` →
-  `memberSwitch`); turned off there → dropped at once. A mark answered `INSIGHTS_OFF` turns it off too.
+  `memberSwitch`; only the newest request's answer for the company, and only when the session that asked is still
+  the one signed in); turned off there → dropped at once. A mark answered `INSIGHTS_OFF` turns it off too — only if nothing changed since the press (era, session, company).
 - **Stale answers**: a company switch, `stop()` (sign-out, quit) or the switch turned off bumps an era; a read whose
   era, company or session scope (server × cookies) changed on its way keeps and tells nothing. What is kept is
   answered only for the company and session it was read with (another sign-in sees none of it). 401 → dropped.
@@ -742,7 +744,8 @@ the server's; the app draws the answer.
   due and waiting, its answer kept; a failed review; off line; a company switch, sign-out and new cookies on the way;
   another session sees nothing; malformed answers and items; working hours; the focus and change throttles; marks
   checked before any request, forwarded, re-read; the notices watcher's `onWatch` / `onChangeFound`; the work
-  switches' `onSwitches` — each guard mutation-checked), `client/tests/ipc-insights.test.ts` (through the real
+  switches' `onSwitches` (failed, another session's or an older answer not told); a 401 on the review; the server's
+  clock for working hours; a press answered after a sign-in — each guard mutation-checked), `client/tests/ipc-insights.test.ts` (through the real
   main.ts: the session only in the request, never in the answer; a bad press reaches no server; a sign-out drops it).
 
 ## Tests

@@ -21,7 +21,7 @@
 // session's scope are compared before anything is kept). An answer that does not have the contract's shape is
 // dropped; an item that does not, alone.
 
-import { companyNow, DEFAULT_COMPANY_TIME_ZONE } from '../../../../shared/core/calendar'
+import { companyNow, companyTimeMs, DEFAULT_COMPANY_TIME_ZONE } from '../../../../shared/core/calendar'
 import { INSIGHT_LIMITS, inWorkingHours, isInsightActedAction, isInsightDismissReason, isInsightKind, isInsightSnooze, parseInsightKey } from '../../../../shared/core/insights'
 import { RECORD_ID_RE } from '../../../../shared/core/records'
 import type { InsightCoverage, InsightItem, InsightKind } from '../../../../shared/types/insights'
@@ -67,6 +67,8 @@ const WORDS_MAX = 300
 
 type Answer = { status: number; body: { data?: unknown; error?: unknown; code?: unknown } | null }
 type Parsed = { state: InsightsState; due: boolean }
+/** Signed out on the server (401): this read ends with nothing kept. */
+const ENDED = Symbol('ended')
 
 const isObject = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v)
 const count = (v: unknown): v is number => typeof v === 'number' && Number.isInteger(v) && v >= 0
@@ -157,6 +159,11 @@ export function createInsightsWatch(deps: InsightsWatchDeps) {
   /** When the last read started (this PC's clock; only its age matters); 0 = none yet. */
   let lastReadAt = 0
   let running: { again: boolean; done: Promise<void> } | null = null
+  /**
+   * The server's company time minus this PC's clock, from the last answer's `checkedAt` (minute precision): the
+   * working-hours gate of the review window follows the server's clock, not a PC's that is off.
+   */
+  let serverSkewMs = 0
   let reviewTimer: unknown = null
   let signalTimer: unknown = null
 
@@ -222,22 +229,29 @@ export function createInsightsWatch(deps: InsightsWatchDeps) {
     lastReadAt = now()
     const stale = () => era !== myEra || current !== companyId || scope() !== s
 
+    const startedAt = lastReadAt
     const first = await call(companyId, 'GET', '/me/insights')
     if (stale()) return
     let outcome = settle(companyId, s, first)
+    if (outcome === ENDED) return
     if (outcome && outcome.due && outcome.state.pending > 0) {
       const reviewed = await call(companyId, 'POST', '/me/insights-review')
       if (stale()) return
-      // The review's answer is the newer state; if it failed, GET's answer stands (the next read reviews).
+      // The review's answer is the newer state; if it failed, GET's answer stands (the next read reviews) — unless
+      // the session ended or the watch turned off meanwhile.
       const after = settle(companyId, s, reviewed)
+      if (after === ENDED || stale() || off) return
       if (after) outcome = after
-      else if (stale() || off) return
     }
-    if (outcome) keep(companyId, s, outcome.state)
+    if (outcome) {
+      const serverAt = companyTimeMs(outcome.state.checkedAt, DEFAULT_COMPANY_TIME_ZONE)
+      if (Number.isFinite(serverAt)) serverSkewMs = serverAt - startedAt
+      keep(companyId, s, outcome.state)
+    }
   }
 
   /** What an answer means: a state to keep, or null (handled here: off, unreached, signed out, dropped). */
-  function settle(companyId: string, s: string, r: Answer | null): Parsed | null {
+  function settle(companyId: string, s: string, r: Answer | null): Parsed | null | typeof ENDED {
     if (!r || r.status >= 500) {
       if (r) log.warn(`[insights] answered ${r.status}`)
       // Off line or a failing server: what was shown stays, said to be unconfirmed since its check.
@@ -247,7 +261,7 @@ export function createInsightsWatch(deps: InsightsWatchDeps) {
       return null
     }
     // Signed out on the server: nothing of the old session is shown (a new sign-in watches again).
-    if (r.status === 401) { keep(companyId, s, NO_INSIGHTS); return null }
+    if (r.status === 401) { keep(companyId, s, NO_INSIGHTS); return ENDED }
     // An older server that has no such route, or not a member (any more): nothing more is asked.
     if (r.status === 404 || r.status === 403) { turnOff(companyId, s); return null }
     if (r.status !== 200) { log.warn(`[insights] answered ${r.status}`); return null }
@@ -263,7 +277,7 @@ export function createInsightsWatch(deps: InsightsWatchDeps) {
       reviewTimer = null
       if (era !== myEra || current === null || off) return
       // Outside working hours no review can be due (the server's rule; its company holidays it decides itself).
-      if (inWorkingHours(companyNow(now(), DEFAULT_COMPANY_TIME_ZONE))) void read()
+      if (inWorkingHours(companyNow(now() + serverSkewMs, DEFAULT_COMPANY_TIME_ZONE))) void read()
       scheduleReview(INSIGHTS_TIMING.reviewEveryMs)
     }, ms)
   }
@@ -333,19 +347,23 @@ export function createInsightsWatch(deps: InsightsWatchDeps) {
       if (typeof companyId !== 'string' || !COMPANY.test(companyId) || parseInsightKey(key) === null || !request) {
         return { success: false, code: 'BAD_REQUEST', error: '入力が正しくありません。' }
       }
+      const myEra = era
+      const s = scope()
       const r = await call(companyId, 'POST', `/me/insights/${encodeURIComponent(key as string)}/${request.segment}`, request.body)
+      // Answered for the watch as it was when pressed: a sign-in, company switch or switch change meanwhile is not touched.
+      const same = era === myEra && scope() === s && companyId === current
       if (!r) return { success: false, code: null, error: INSIGHTS_OFFLINE_TEXT }
       if (r.status !== 200) {
         const code = typeof r.body?.code === 'string' ? r.body.code : null
         log.warn(`[insights] a mark answered ${r.status}${code ? ` ${code}` : ''}`)
-        if (code === 'INSIGHTS_OFF' && companyId === current) turnOff(companyId, scope())
+        if (code === 'INSIGHTS_OFF' && same) turnOff(companyId, s)
         return {
           success: false, code,
           error: typeof r.body?.error === 'string' && r.status < 500 ? r.body.error.slice(0, WORDS_MAX) : `サーバーでエラーが起きました（HTTP ${r.status}）。`,
         }
       }
       // 後回し / 要らない take the card away: read again (an `acted` press changes nothing shown).
-      if (request.segment !== 'acted' && companyId === current) { lastReadAt = 0; await read() }
+      if (request.segment !== 'acted' && same) { lastReadAt = 0; await read() }
       return { success: true, state: this.state(companyId) }
     },
 

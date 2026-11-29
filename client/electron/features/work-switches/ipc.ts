@@ -59,8 +59,19 @@ export function createWorkSwitchesApi(deps: WorkSwitchesDeps) {
     }
   }
 
-  function told(companyId: string, result: WorkSwitchesResult): WorkSwitchesResult {
-    if (result.success) {
+  /** Per company: the request started last; only its answer is told (an older one answering later is not). */
+  const latest = new Map<string, number>()
+  let asked = 0
+  /** Starts a request: what `told` compares (the session it is sent with, its number). */
+  function ask(companyId: string) {
+    const n = ++asked
+    latest.set(companyId, n)
+    return { n, cookies: deps.cookies().join('; ') }
+  }
+
+  function told(companyId: string, sent: { n: number; cookies: string }, result: WorkSwitchesResult): WorkSwitchesResult {
+    // Another sign-in meanwhile, or a newer request for the company: the answer is the caller's, not news for others.
+    if (result.success && latest.get(companyId) === sent.n && deps.cookies().join('; ') === sent.cookies) {
       try { deps.onSwitches?.(companyId, result.switches) } catch { /* a listener's failure never changes the answer */ }
     }
     return result
@@ -69,11 +80,13 @@ export function createWorkSwitchesApi(deps: WorkSwitchesDeps) {
   return {
     async get(companyId: unknown): Promise<WorkSwitchesResult> {
       if (typeof companyId !== 'string' || !ID.test(companyId)) return BAD_INPUT
-      return told(companyId, answer('get', await call(companyId, 'GET')))
+      const sent = ask(companyId)
+      return told(companyId, sent, answer('get', await call(companyId, 'GET')))
     },
     async set(companyId: unknown, which: unknown, on: unknown): Promise<WorkSwitchesResult> {
       if (typeof companyId !== 'string' || !ID.test(companyId) || !isWorkSwitch(which) || typeof on !== 'boolean') return BAD_INPUT
-      return told(companyId, answer('set', await call(companyId, 'PUT', { switch: which, on })))
+      const sent = ask(companyId)
+      return told(companyId, sent, answer('set', await call(companyId, 'PUT', { switch: which, on })))
     },
   }
 }
