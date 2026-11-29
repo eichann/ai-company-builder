@@ -72,6 +72,7 @@ import { useAuthStore } from '../stores/authStore'
 import { useMinutesSlots } from '../features/minutes/hooks/useMinutesSlots'
 import { renderMeetingBundleChooser, renderMeetingPanel } from './meetingCard'
 import type { AiTurnItemsView } from '../../shared/ai-turns'
+import { DETACH_FAILED, detachOutcome } from '../../shared/consultation-links'
 import { useNotices, useOpenTasksRequest } from '../features/notifications/hooks/useNotices'
 import { useInboxSlot } from '../features/inbox/hooks/useInboxSlot'
 import { useTaskList } from '../features/tasks/hooks/useTaskList'
@@ -516,7 +517,8 @@ export function AppShell({ bottomPanel, inboxNewsSince }: AppShellProps = {}) {
             <AfterMeetingPart enabled={features.afterMeeting} companyId={currentCompany.id} rootPath={rootPath ?? ''} task={ctx.task} busy={ctx.busy} onComplete={ctx.complete} />
           </>,
         } : {})}
-        onDetachConsultation={sessionId => { void patchChatSession(currentCompany.id, sessionId, { topicRecordId: null }).catch(() => {}) }} /></div>
+        // Compare-and-clear: taken off only while its main topic is still this やること (another screen may have changed it).
+        onDetachConsultation={sessionId => patchChatSession(currentCompany.id, sessionId, { topicRecordId: null, ifTopicRecordId: recordId }).then(detachOutcome, () => DETACH_FAILED)} /></div>
     }
     // A business plugin's `start: person` steps at the record's state (plugin-steps.md) sit above its card.
     // A まとまり chosen from the list or the title bar: a meeting's open card reads again (its key).

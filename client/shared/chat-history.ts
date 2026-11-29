@@ -135,6 +135,12 @@ export type ChatMetadataPatch = Partial<Pick<ChatSession,
   addLink?: { kind: 'record'; id: string }
   /** Takes one link off; the main topic's → the topic is off as with `topicRecordId: null` (no other becomes it). */
   removeLink?: { kind: 'record'; id: string }
+  /**
+   * Compare-and-change (UX stage 5 S7): the patch applies only while the main topic is still this record (null: while
+   * it has none); otherwise nothing changes and the stored conversation comes back as it is (a card's 「外す」 never takes
+   * off a topic that another screen changed meanwhile, and a row's 「つながりを外す」 never takes off a link that became the topic).
+   */
+  ifTopicRecordId?: string | null
 }
 
 export type ChatSaveResult =

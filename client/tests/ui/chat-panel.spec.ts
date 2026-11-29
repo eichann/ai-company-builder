@@ -1069,7 +1069,43 @@ test('「いま見ているものの相談だけ」 narrows to consultations lin
   await expect(list.locator('[data-conversation-id]')).toHaveCount(7)
 })
 
-test('「AIに相談する」 while a record is open: the new consultation carries its chip above the input (stored with the first message); × leaves it unlinked', async ({ page }) => {
+// 「あとからつなぐ」 (UX stage 5 S7, decision 4): a row's 「…」 links the consultation to what is viewed now as well, or takes
+// that link off; never its main topic, never the conversation on screen. Disabled items say why (viewedLink.test.ts: rules).
+test('a row\'s 「…」 links it to what is viewed now as well, says why not when it cannot, and takes a non-main link off; the topic and the open conversation stay', async ({ page }) => {
+  await page.goto('/tests/chat-header-ui.html?list=open&history=record&links=1&focus=deal-0000bb&turn=manual')
+  const list = page.getByRole('complementary', { name: 'AIへの相談' })
+  const menuOf = async (id: string) => {
+    await list.locator(`[data-conversation-id="${id}"]`).getByRole('button', { name: 'つながりの操作' }).click()
+    return list.getByRole('menu')
+  }
+  const patches = () => chat(page, c => (c as unknown as { patches: Array<Record<string, unknown>> }).patches)
+  // Not linked yet: linked as well, and nothing else changes.
+  let menu = await menuOf('rec-news')
+  await expect(menu.getByRole('menuitem', { name: /いま見ているものとのつながりを外す/ })).toHaveCount(0)
+  await menu.getByRole('menuitem', { name: /いま見ているものにもつなぐ/ }).click()
+  await expect.poll(patches).toEqual([{ sessionId: 'rec-news', addLink: { kind: 'record', id: 'deal-0000bb' } }])
+  await expect(list.locator('[data-conversation-id="rec-meeting"]').getByRole('button', { name: /来週の定例の議題/ })).toHaveAttribute('aria-current', 'page')
+  // Its main topic: cannot be pressed, with the reason.
+  menu = await menuOf('rec-sample')
+  await expect(menu.getByRole('menuitem', { name: /いま見ているものにもつなぐ/ })).toBeDisabled()
+  await expect(menu).toContainText('いま見ているものが、この相談の主な話題です')
+  await page.keyboard.press('Escape')
+  // Linked besides its topic: said so, and the link can be taken off — only while the topic is still what the row showed.
+  menu = await menuOf('rec-price')
+  await expect(menu.getByRole('menuitem', { name: /いま見ているものにもつなぐ/ })).toBeDisabled()
+  await expect(menu).toContainText('いま見ているものには、もうつながっています')
+  if (process.env.SCREENSHOTS) await page.screenshot({ path: `${process.env.SCREENSHOTS}/chat-link-later-menu.png` })
+  await menu.getByRole('menuitem', { name: /いま見ているものとのつながりを外す/ }).click()
+  await expect.poll(async () => (await patches()).at(-1)).toEqual({ sessionId: 'rec-price', removeLink: { kind: 'record', id: 'deal-0000bb' }, ifTopicRecordId: 'task-0000aa' })
+  expect((await patches()).some(p => 'topicRecordId' in p)).toBe(false)
+  // Nothing viewed: cannot be pressed, and it says how.
+  await page.goto('/tests/chat-header-ui.html?list=open&history=record&links=1&turn=manual')
+  menu = await menuOf('rec-news')
+  await expect(menu.getByRole('menuitem', { name: /いま見ているものにもつなぐ/ })).toBeDisabled()
+  await expect(menu).toContainText('やることや案件を開くと、この相談をそれにつなげます')
+})
+
+test('「AIに相談する」 while a record is open: the new consultation carries its chip above the input (stored with the first message, not with a draft); × leaves it unlinked', async ({ page }) => {
   await page.goto('/tests/chat-header-ui.html?list=open&history=record&focus=task-0000aa&turn=manual')
   const list = page.getByRole('complementary', { name: 'AIへの相談' })
   await list.getByRole('button', { name: 'AIに相談する' }).click()
@@ -1077,7 +1113,13 @@ test('「AIに相談する」 while a record is open: the new consultation carri
   await expect(chip).toHaveText('このやること：見積書を作り直す')
   // Before the first message the chip is by the input, not under the header.
   await expect(page.locator('[data-topic-chip]:not([data-topic-chip="composer"])').locator('visible=true')).toHaveCount(0)
-  await send(page, '単価の根拠を教えて')
+  // A draft saved before the first message links nothing yet (decision 8: linked when the first message is sent).
+  await input(page).click()
+  await page.keyboard.insertText('単価の')
+  const draftSaves = () => chat(page, c => c.requests.filter(r => r.path === 'saveChatSession' && r.body?.draftInput === '単価の').map(r => r.body?.topicRecordId ?? null))
+  await expect.poll(async () => (await draftSaves()).length, { timeout: 10_000 }).toBeGreaterThan(0)
+  expect(new Set(await draftSaves())).toEqual(new Set([null]))
+  await send(page, '根拠を教えて')
   await turnStarted(page)
   const flushed = await chat(page, c => c.requests.filter(r => r.path === 'flushChatSession').map(r => r.body?.topicRecordId ?? null))
   expect(flushed.at(-1)).toBe('task-0000aa')

@@ -450,7 +450,10 @@ group lists this PC's consultations whose main topic is the record (`topicRecord
 change, given by AppShell) — each opens with `chat.openConsultation` — and offers **one** button
 (owner 2026-11-02): with ≥ 1 consultation listed only ［＋新しい相談］ (`chat.consultAbout` with
 `fresh`; the rows open the existing ones), with none only ［相談する］ (starts one;
-`src/shared/ui/consultationLinks.tsx`). The list row's hover 「相談する」 (latest, else new) is
+`src/shared/ui/consultationLinks.tsx`). Beside the card's title, **［この件を相談する］** (UX stage 5 S7, decision 1 of
+2026-11-28; 「この件を相談する・続きから」 while a consultation is listed; `consultationLinks` `ask`, on the task card and the
+record card) runs `chat.consultAbout` without `fresh`: the chat continues the one linked to it (its main topic first,
+"Consulting about a task"), else starts one. The list row's hover 「相談する」 (latest, else new) is
 unchanged. Tests: `record-card.spec.ts`, `task-card.spec.ts`.
 
 A **meeting** and a **来た連絡** get their own parts in the record card (`RecordDetails.tsx`, built by
@@ -658,8 +661,10 @@ The list and the card are complete without Gmail / Slack; following mail and cha
 - 「相談する」 on the card (its 「AIへの相談」 group on the right: 「相談する」 while none exists, else only 「＋新しい相談」 = `fresh`, and the consultations about it listed there; the card also shows 見られる人 top right — `tasks:card` asks `POST …/viewers` for that task and passes only its answer) and on a list row (on hover) run `chat.consultAbout`
   (`commands.md`; composed by AppShell, `consultAbout`). The chat pane opens the member's most
   recent consultation whose main topic is the task (`topicRecordId` in the history and its
-  summary: this PC's consultations, the member's own); without one it starts 「<title> の相談」
-  with `topicRecordId` set.
+  summary: this PC's consultations, the member's own); without one, the most recent one linked to it otherwise
+  (`links`, UX stage 5 S7); without either it starts 「<title> の相談」 with `topicRecordId` set. Only links to the
+  thing itself count (decision 8 of 2026-11-28): with consultations on both a 案件 and its やること, each continues its own
+  (`consultationAbout`). Nothing switches the open conversation or a topic by itself (decision 4).
 - The AI gets the task through its record tools, not pasted text: the first message (the app's
   instruction, composed by `taskConsultFirstMessage`, `client/shared/task-consult.ts`) names the task
   by id and asks it to read it with `records_get` (state, whose turn, due, links, what the AI
@@ -680,7 +685,7 @@ The list and the card are complete without Gmail / Slack; following mail and cha
 - Not yet: a change to the task while its consultation exists as one new card in that
   consultation (batched) — the second part of S12.
 - Tests: `client/tests/task-consult.test.ts` (the latest one about that task; found after a
-  restart; the first message names the id, never the contents), `tests/ui/chat-panel.spec.ts`
+  restart; the first message names the id, never the contents; main topic first, then another link, the viewed thing's own), `tests/ui/chat-panel.spec.ts`
   (「相談する」 starts one with the topic, then opens it instead), `task-card.spec.ts`,
   `tasks-list.spec.ts` (the buttons).
 
@@ -696,6 +701,10 @@ The list and the card are complete without Gmail / Slack; following mail and cha
   the same task). A record the member cannot read shows no chip.
 - **Taking it off**: the chip's × or the card's consultation row 「…」→「このやることから外す」
   (`consultationLinks(…, onDetach)`, composed by AppShell; only on a row whose main topic is the card) → `patchChatSession { topicRecordId: null }`
+  — the card's press is a compare-and-clear (`ifTopicRecordId: <this task>`, UX stage 5 S7): taken off only while the topic
+  is still this task; another screen changed it meanwhile → nothing changes and the card says 「この相談の主な話題は、もうこの
+  やることではありません。外していません。」 (`detachOutcome`, `client/shared/consultation-links.ts`; tests:
+  `chat-history-store.test.ts` 「a patch with ifTopicRecordId…」, `task-card.spec.ts` 「…after another screen changed the topic…」)
   → `topicDetached`: no topic is set by itself again, no more automatic links (`chat-ui-and-history.md`
   "History store"). The consultation and the links already made stay.
 - **New files are linked** (`chat-server.ts`, a consultation whose topic is a `task-` record; not an
@@ -999,14 +1008,18 @@ link stays possible (［＋ファイル・フォルダをつなぐ］, ［〇〇
   both). A file needs a non-origin `file` link (「決めたことにはファイルやフォルダはつなげません」). The
   link is made at the version just read; the answer's entry gives 「…をつなぎました［取り消す］」
   (`tasks:undo` of that entry on the record holding it); already linked → 「…はもうつながっています」.
-- **A consultation dropped on a record** becomes one about it (its topic, as 「相談する」 and the
-  AI's task do: `patchChatSession { topicRecordId }`, through the one wrapper `setConsultationTopic`,
-  `src/shared/ipc/link-drop.ts`). **A consultation already about another record asks first** (owner
-  decision 2026-11-03, the chat's own rule and words: `topicOnDrop` / `switchTopicQuestion`,
-  `client/shared/consultation-topics.ts`): 「『A』の相談を『B』の相談に切り替えますか？」 ［切り替える］
-  ［このまま］ at the drop zone (titles via `recordViews:topics`); no topic yet → at once — 「「見積の相談」をこのやることについての相談に
-  しました［取り消す］」, 取り消す putting the earlier topic back (none → taken off). Setting a topic
-  clears `topicDetached`, so the next save keeps it (`chat-history-store.ts` `patch`).
+- **A consultation dropped on a record** without a main topic becomes one about it (its topic, as 「相談する」 and the
+  AI's task do: `patchChatSession { topicRecordId, ifTopicRecordId: null }`, through `patchConsultation`,
+  `src/shared/ipc/link-drop.ts`) — 「「見積の相談」をこのやることについての相談にしました［取り消す］」, 取り消す taking it off
+  again only while it is still that topic. **One already about another record keeps its topic and is linked here as
+  well** (UX stage 5 S7, decision 4 of 2026-11-28; it used to ask 「…に切り替えますか？」): `addLink`, 「「見積の相談」をこのやること
+  にもつなぎました（主な話題はそのままです）［取り消す］」, 取り消す = `removeLink` only while the topic is unchanged (it never takes off
+  a link that became the topic). Linked already (any link, read from the summaries: `consultationLinksTo`) → 「…はもうこの
+  やることにつながっています」, nothing written and no 取り消す (it would take off a link made before). A topic another screen set
+  between the drag and the drop is never replaced: the store's compare-and-change (`ifTopicRecordId`) answers it and the
+  record is linked instead. Setting a topic clears `topicDetached`, so the next save keeps it (`chat-history-store.ts`
+  `patch`). Tests: `task-card.spec.ts` 「a consultation about another やること dropped…」, 「a consultation dragged as having no
+  topic, given one meanwhile…」, `tasks-list.spec.ts`.
 - **Wording**: the card's zone says what happens — 「ここに落とすと、つながります」 with what may be
   dropped under it; the chat input's drop keeps its own 「ファイルをドロップして参照」 (the AI reads it).
 - **Where the drop answers** (owner 2026-11-03, 使い心地のメモ #4): at the place dropped on — on a card

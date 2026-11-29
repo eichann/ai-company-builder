@@ -293,7 +293,11 @@ installElectronAPI({
   getHandoff: async () => params.get('handoff') === 'saved'
     ? { status: 'saved', message: '最新のメモです。', canUpdate: true, pendingTurns: 0, updatedAt: '2026-11-27T12:30:00.000Z', provider: 'claude-code', markdown: '## 要点\n\n- 見積書は10月版の単価で作る' }
     : { status: 'waiting', message: 'メモはまだありません。', canUpdate: false, pendingTurns: 0 },
-  saveChatSession: async () => ({ status: 'saved', revision: 1 }) as ChatSaveReceipt,
+  // The autosave (?turn=manual): recorded like the synchronous save, so a spec can see what a draft-only save carries.
+  saveChatSession: async (_company: string, session: ChatSession) => {
+    if (manual) control.requests.push({ path: 'saveChatSession', body: JSON.parse(JSON.stringify(session)) })
+    return { status: 'saved', revision: 1 } as ChatSaveReceipt
+  },
   deleteChatSession: async (_company: string, id: string) => { aiTurns.deleted.push(id); return true },
   patchChatSession: async (_company: string, sessionId: string, patch) => { control.patches.push({ sessionId, ...patch }); return null },
   // The synchronous save before a send, recorded in order with the requests.

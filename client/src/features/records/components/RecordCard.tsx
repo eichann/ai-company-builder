@@ -373,7 +373,7 @@ function CardBody({ card, rootPath, incoming, renderMeeting, onReload, sections,
   // A meeting's chip says the AI has read it: the band stays only while the AI works.
   const ai = detail?.kind === 'meeting' && !card.ai?.working ? null : card.ai
   return (
-    <RecordPage testId="record-card" kind={record.thing} name={record.typeLabel} title={record.title} chips={chips} from={from} actions={actions}
+    <RecordPage testId="record-card" kind={record.thing} name={record.typeLabel} title={record.title} chips={chips} from={from} actions={actions || consult.ask ? <>{actions}{consult.ask}</> : null}
       seenBy={card.viewers ? <SeenBy who={detail?.kind === 'meeting' ? meetingSeenWords(detail.attendees.length, card.viewers) : card.viewers.text} /> : record.personal ? <SeenBy who={ONLY_YOU} /> : null}
       top={card.featureOff || ai ? <>{card.featureOff && <FeatureOffBand />}{ai && <AiBand ai={ai} onShowHistory={() => setHistoryOpen(true)} />}</> : null}
       bottomLast={detail?.kind === 'meeting'}
