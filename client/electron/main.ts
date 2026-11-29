@@ -111,6 +111,8 @@ import { registerWritingStyleIpc } from './features/writing-style/ipc'
 // lane A ▲
 // lane B ▼
 import { registerContactIpc } from './features/inbox/contact-ipc'
+import { registerInsightsIpc } from './features/insights/ipc'
+import { createInsightsWatch } from './features/insights/watch'
 // lane B ▲
 // lane C ▼
 import { createBrowserWindowShell } from './browser-window'
@@ -182,6 +184,8 @@ const claudeCli = createClaudeCli()
 const appPages = createAppPages(__dirname)
 // Set once the consultation windows exist (below): they go with the main window.
 let closeChatWindowsWithMain = () => {}
+// Set once 気づき's watch exists (below): the main window's focus is one of its moments to read.
+let onMainWindowFocus = () => {}
 // Set once sync is wired (below): closing the window waits for a running sync.
 let syncBeforeClose: { isRunning(): boolean; whenIdle(): Promise<void>; resumeAutomaticRuns(): void } | null = null
 // The main window; closing it first lets the renderer save every open tab.
@@ -193,6 +197,7 @@ const mainWindowHost = createMainWindowHost({
   docbaseCookie: () => config.load().docbaseCookie,
   onClosed: () => closeChatWindowsWithMain(),
   sync: () => syncBeforeClose,
+  onFocus: () => onMainWindowFocus(),
 })
 // Events to the window (features/ports.ts WindowPort).
 const appWindow = mainWindowHost.port
@@ -361,6 +366,16 @@ registerMinutesIpc(ipc, minutes, createMeetingsApi({
   // ［AI に読ませる］ accepted: the runner's queue (received minutes) is read again at once.
   onReadRequested: companyId => minutes.recheck(companyId),
 }))
+// 気づき (features/insights, notifications.md "気づき in the app"): read with the session here for the company the
+// title bar watches — when it comes on screen, the window's focus, the 30-minute review window and when the title
+// bar's look found a change — never on every look; nothing while the member's switch is off.
+const insights = createInsightsWatch({
+  baseUrl: getServerApiUrl,
+  cookies: session.cookies,
+  onChanged: companyId => appWindow.send('insights:changed', { companyId }),
+})
+onMainWindowFocus = () => insights.focus()
+lifecycle.beforeQuit(() => insights.stop())
 // The title bar's 「あなたの番」 and bell (features/notifications): read with the session here; a Mac
 // notification only for an approval request, a new item in あなたの番 or a fresh notice the server marks (E-27).
 const notices = createNotificationsWatcher({
@@ -371,6 +386,8 @@ const notices = createNotificationsWatcher({
   onTurnChanged: companyId => appWindow.send('records:changed', { companyId }),
   myTurn: turnReads,
   watchSignals: companyId => agentControl.watchSignals(companyId),
+  onWatch: companyId => insights.watch(companyId),
+  onChangeFound: companyId => insights.noticesChanged(companyId),
   // A click brings the window forward; the morning's 「今日のあなたの番」 also opens the task list.
   desktopNotify: (title, body, click) => desktopShell.notify(title, body, () => {
     mainWindowHost.focus()
@@ -494,7 +511,8 @@ registerJobsIpc(ipc, {
   },
 })
 // AI に任せること → 「受信を読む」「AI が自動で進める」 (features/work-switches): the member's own, with the session.
-registerWorkSwitchesIpc(ipc, { baseUrl: getServerApiUrl, cookies: session.cookies })
+// 「気づき」 as the server answers it here: turned on → read now; off → nothing more is read (features/insights).
+registerWorkSwitchesIpc(ipc, { baseUrl: getServerApiUrl, cookies: session.cookies, onSwitches: (companyId, switches) => insights.memberSwitch(companyId, switches.insights?.on) })
 // 見られる人 for the lists (features/viewers): with the session.
 registerViewersIpc(ipc, { baseUrl: getServerApiUrl, cookies: session.cookies })
 // The chat's mail card: drafts edited and sent by the person, with the session (outbound-mail.md).
@@ -637,6 +655,7 @@ registerWritingStyleIpc(ipc, writingStyles)
 // lane A ▲
 // lane B ▼
 registerContactIpc(ipc, { baseUrl: getServerApiUrl, cookies: session.cookies, changed: companyId => inFlightReads.changed(companyId) })
+registerInsightsIpc(ipc, insights)
 // lane B ▲
 // lane C ▼
 registerPluginStepsIpc(ipc, { baseUrl: getServerApiUrl, cookies: session.cookies, readProcedure: readPluginProcedure, paths: allowedRoots, isWorkingFolder: root => workingFolders.has(root) })
@@ -838,6 +857,7 @@ registerAuthIpc(ipc, {
     companyFilesApi.clear()
     minutes.stop()
     notices.stop()
+    insights.stop()
     // Signals still waiting were the previous account's.
     pushSignals.stop()
     // Another account must not find this one's consultations on screen.

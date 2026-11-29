@@ -14,6 +14,8 @@ export interface WorkSwitchesDeps {
   fetch?: typeof fetch
   log?: Pick<Console, 'warn'>
   timeoutMs?: number
+  /** The server answered the member's switches (a read or a change): who follows one of them hears it (main.ts). */
+  onSwitches?: (companyId: string, switches: MyWorkSwitches) => void
 }
 
 /** Ids that go into the server URL: no separators, dots or encoded characters. */
@@ -57,14 +59,34 @@ export function createWorkSwitchesApi(deps: WorkSwitchesDeps) {
     }
   }
 
+  /** Per company: the request started last; only its answer is told (an older one answering later is not). */
+  const latest = new Map<string, number>()
+  let asked = 0
+  /** Starts a request: what `told` compares (the session it is sent with, its number). */
+  function ask(companyId: string) {
+    const n = ++asked
+    latest.set(companyId, n)
+    return { n, cookies: deps.cookies().join('; ') }
+  }
+
+  function told(companyId: string, sent: { n: number; cookies: string }, result: WorkSwitchesResult): WorkSwitchesResult {
+    // Another sign-in meanwhile, or a newer request for the company: the answer is the caller's, not news for others.
+    if (result.success && latest.get(companyId) === sent.n && deps.cookies().join('; ') === sent.cookies) {
+      try { deps.onSwitches?.(companyId, result.switches) } catch { /* a listener's failure never changes the answer */ }
+    }
+    return result
+  }
+
   return {
     async get(companyId: unknown): Promise<WorkSwitchesResult> {
       if (typeof companyId !== 'string' || !ID.test(companyId)) return BAD_INPUT
-      return answer('get', await call(companyId, 'GET'))
+      const sent = ask(companyId)
+      return told(companyId, sent, answer('get', await call(companyId, 'GET')))
     },
     async set(companyId: unknown, which: unknown, on: unknown): Promise<WorkSwitchesResult> {
       if (typeof companyId !== 'string' || !ID.test(companyId) || !isWorkSwitch(which) || typeof on !== 'boolean') return BAD_INPUT
-      return answer('set', await call(companyId, 'PUT', { switch: which, on }))
+      const sent = ask(companyId)
+      return told(companyId, sent, answer('set', await call(companyId, 'PUT', { switch: which, on })))
     },
   }
 }

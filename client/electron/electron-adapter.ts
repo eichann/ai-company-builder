@@ -302,6 +302,8 @@ export function createMainWindowHost(options: {
   onClosed: () => void
   /** The running app's sync (null until it is wired): closing waits for it. */
   sync: () => { isRunning(): boolean; whenIdle(): Promise<void>; resumeAutomaticRuns(): void } | null
+  /** The window got the focus (気づき reads again when its answer is old: features/insights). */
+  onFocus?: () => void
 }) {
   let current: BrowserWindow | null = null
   let guard: CloseGuard | null = null
@@ -324,6 +326,7 @@ export function createMainWindowHost(options: {
       })
       current = win
       win.on('closed', options.onClosed)
+      if (options.onFocus) win.on('focus', options.onFocus)
       keepAppPageInWindow(win.webContents, options.page())
       const winGuard = createCloseGuard({
         ask: () => options.askClose(port),
