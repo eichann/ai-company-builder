@@ -70,3 +70,15 @@ test('the row already gone from a list read again (same era): the row now in its
   assert.deepEqual(calls, ['plans', 'ended record:b1', 'show record:b2'])
   assert.match(noticeOf(INBOX_WORK_KEY)?.text ?? '', /「B社の件」を片づけました/)
 })
+
+test('the card’s tab open but another tab selected (destination frame): a late answer shows, opens, selects or closes nothing — only the list says so', () => {
+  for (const order of [['record:b1', 'record:b2'], ['record:b2', 'record:b3']]) {
+    forgetAllWork()
+    publishOrder(INBOX_WORK_KEY, order)
+    const opened = openBeside({ kind: 'approval', id: 'approval-b1' }, { rowKey: 'record:b1', title: 'B社の件', readKey: 'open4', at: 0 })
+    const { deps, calls } = listOf('record:b1', () => opened)
+    finishBeside(opened, undefined, { ...deps, away: () => true })
+    assert.deepEqual(calls, ['plans'], order.join())
+    assert.equal(noticeOf(INBOX_WORK_KEY)?.text, '「B社の件」を片づけました。次の件は一覧から開けます')
+  }
+})

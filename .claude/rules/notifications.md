@@ -562,14 +562,20 @@ The classic frame is unchanged (the bottom panel, the card beside the list). In 
   that tab** (decision 11; `useWorkThrough` `onBack`; the bar says 「Esc で閉じる」 — beside the list Esc still goes back to
   the row). The card shows only while that tab is open: its ×, 「タブを片づける」 or anything else that closes it puts the card
   away; its row is then no longer the one shown, so Enter on it opens the card again and a press answered after the tab
-  closed opens no next card (Codex review of S2). A row that opens elsewhere (a record) closes the card's tab. From a department not downloaded here the card
+  closed opens no next card (Codex review of S2). **Open is not shown**: a press answered while the card's tab is open but
+  the member selected another tab (`cardTab.shown` false; `BesideDoneDeps.away`) moves nothing — no next card, the tab
+  neither selected nor closed, the finished card stays in it — and the list says 「「…」を片づけました。次の件は一覧から開けます」
+  (`awayWords`; ［取り消す］ where the press can be taken back; Codex review of stage 5). A row that opens elsewhere (a record) closes the card's tab. From a department not downloaded here the card
   switches to 全社 first (the places themselves stay usable over its prompt: `companyWide`).
 - **Switching frames closes the card's tab** (explicitly, in AppShell's switch) and keeps the inbox on screen: 受け箱・連絡
-  become the bottom panel (ファイル beside it), the bottom panel becomes 受け箱.
+  become the bottom panel (ファイル beside it), the bottom panel becomes 受け箱. The switch also drops the tab from ← →
+  (`usePlaceHistory` `forget`, `places.ts` `forgetPlace`): ［←］ never brings back an empty card tab in classic, nor a second
+  copy of a card the bottom panel shows (Codex review of stage 5).
 - 「返事が来ました」 (`reply_arrived`) never enters あなた待ち, whatever the frame (`model.test.ts`).
 - Tests: `tests/ui/frame-parity.spec.ts` (a row opens its card beside / as a tab, ［閉じる］ and Esc, working through to the
   next card in both frames; the places, counts and 連絡's narrowing, the title bar and ⌘J; not restored, closed by a frame
-  switch; the classic tabs without them — `skill-layout-ui.html?inbox=work|1`), `src/features/inbox/model.test.ts`
+  switch and ← not bringing it back, a late answer while another tab is selected; the classic tabs without them —
+  `skill-layout-ui.html?inbox=work|1`), `src/features/editor/places.test.ts`, `src/features/inbox/model.test.ts`
   (「返事が来ました」 never あなた待ち) — mutation-checked.
 - Tests: `src/features/inbox/besideDone.test.ts` (a card of the company left behind finished late changes nothing, every
   kind; in its own era the next row comes), `src/features/inbox/workModel.test.ts` (案2's complement, replies 新着, kept in place and not counted, never twice,

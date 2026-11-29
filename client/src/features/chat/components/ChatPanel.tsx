@@ -92,6 +92,11 @@ function CompanyChatPanel({ userId, departmentPath, activeDepartment, slashComma
   const sidebarOpen = consultationList ? consultationList.open : ownListOpen
   const setSidebarOpen = consultationList ? consultationList.onOpenChange : setOwnListOpen
   const compact = consultationList ? consultationList.placement === 'over' : narrow
+  // 「いま見ているものの相談だけ」 (the list's switch): in memory only (stage 5 plan, decision 8: not remembered, no setting),
+  // here and not in the list, so folding or moving the list keeps it. Nothing viewed any more (the record closed): it goes
+  // off, so opening a record later never narrows by itself; another record keeps it on. (Adjusted during render.)
+  const [onlyViewed, setOnlyViewed] = useState(false)
+  if (onlyViewed && !focus?.recordId) setOnlyViewed(false)
   const [showSettings, setShowSettings] = useState(false)
 
   // The chat's working folder (ChatConversation: departmentPath || the company root).
@@ -283,6 +288,7 @@ function CompanyChatPanel({ userId, departmentPath, activeDepartment, slashComma
         {compact && <button aria-label="AIへの相談の一覧を閉じる" className="absolute inset-0 bg-black/20 z-20" onClick={() => setSidebarOpen(false)} />}
         <div className={compact ? 'absolute inset-y-0 left-0 z-30 shadow-xl' : 'shrink-0'} data-consultation-list={compact ? 'over' : 'beside'}>
           <ChatSidebar companyId={currentCompany!.id} tabs={tabs} activeTabId={activeTabId} focus={focus}
+            onlyViewed={onlyViewed} onOnlyViewedChange={setOnlyViewed}
             windows={chatWindows} onOpenInWindow={id => void moveToWindow(id)}
             onSelectTab={id => { setActiveTabId(id); if (compact) setSidebarOpen(false) }}
             onOpenSession={id => { openOrFocus(id); if (compact) setSidebarOpen(false) }}

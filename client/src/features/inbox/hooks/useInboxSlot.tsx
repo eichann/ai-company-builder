@@ -79,8 +79,11 @@ export interface InboxDestinations {
   listShown: boolean
   /** Choose a place (the title bar's ［受け箱］, ⌘J). */
   select: (id: string) => void
-  /** The middle's one tab that shows the card: whether it is open now, open it, close it. */
-  cardTab: { open: boolean; show: () => void; close: () => void }
+  /**
+   * The middle's one tab that shows the card: whether it is open now, whether it is the tab selected (open and shown —
+   * the member may have moved to another tab), open (and select) it, close it.
+   */
+  cardTab: { open: boolean; shown: boolean; show: () => void; close: () => void }
 }
 
 /** A place the inbox declares, with what the frame draws there. */
@@ -186,6 +189,8 @@ export function useInboxSlot({ companyId, notices, meetings = NO_MEETINGS, onMee
   const work = useWorkThrough({ listKey: INBOX_WORK_KEY, shownId: shownNow, open: key => { const item = rowOf(key); if (item) openItem(item) },
     onBack: destinations ? () => closeBeside() : undefined })
   const besideNow = useLatestRef(besideShown)
+  // The card's tab is open but the member selected another tab: a late answer must not bring the card's tab back.
+  const cardAway = useLatestRef(!!destinations && destinations.cardTab.open && !destinations.cardTab.shown)
   /** The card opened or put away by the inbox itself; in the destination frame its tab opens or closes with it. */
   const putBeside = (next: Beside | null) => {
     setBeside(next)
@@ -248,6 +253,7 @@ export function useInboxSlot({ companyId, notices, meetings = NO_MEETINGS, onMee
    */
   const doneOf = (done: Beside) => (undo?: () => Promise<WorkUndoAnswer>) => finishBeside(done, undo, {
     ended: work.ended, show: work.show, current: () => besideNow.current, close: () => putBeside(null), readPlansAgain: () => setPlanReadKey(k => k + 1),
+    away: () => cardAway.current,
   })
   // A row's own button (［AI に読ませる］, ［読まない］…) is the member acting on it: its news is seen too.
   const pressButton = (item: InboxItem, button: InboxRowButton) => {

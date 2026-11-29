@@ -37,6 +37,12 @@ interface Props {
    * above the full list (never hiding it), and 「いま見ているものの相談だけ」 narrows the list to those linked to it.
    */
   focus?: { recordId: string; title: string } | null
+  /**
+   * 「いま見ているものの相談だけ」 is on: held by the panel (in memory only, stage 5 decision 8), so folding the list, its
+   * placement or the frame changing never turns it off; the panel turns it off while nothing is viewed.
+   */
+  onlyViewed: boolean
+  onOnlyViewedChange: (on: boolean) => void
 }
 
 const NO_WINDOWS: ReadonlyMap<string, ChatWindowStatus> = new Map()
@@ -95,16 +101,13 @@ function GroupHeading({ group, first, count, folded, unread, onToggle }: { group
   </h3>
 }
 
-export function ChatSidebar({ companyId, tabs, activeTabId, onSelectTab, onOpenSession, onCloseTab, onNew, onHide, windows = NO_WINDOWS, onOpenInWindow, focus }: Props) {
+export function ChatSidebar({ companyId, tabs, activeTabId, onSelectTab, onOpenSession, onCloseTab, onNew, onHide, windows = NO_WINDOWS, onOpenInWindow, focus, onlyViewed, onOnlyViewedChange }: Props) {
   const [sessions, setSessions] = useState<ChatSessionSummary[]>([])
   // What the box shows, and what the list is narrowed by: typing settles first, and an IME's
   // unconfirmed text never narrows (the list would jump at every kana).
   const [text, setText] = useState('')
   const [query, setQueryState] = useState('')
   const [historyLimit, setHistoryLimit] = useState(20)
-  // 「いま見ているものの相談だけ」: in memory only (stage 5 plan, decision 8: not remembered, no setting). It narrows only
-  // while something is viewed; with nothing open the switch is off and cannot be pressed.
-  const [onlyViewed, setOnlyViewed] = useState(false)
   const reasonId = useId()
   const composing = useRef(false)
   const searchTimer = useRef<number | undefined>(undefined)
@@ -175,9 +178,6 @@ export function ChatSidebar({ companyId, tabs, activeTabId, onSelectTab, onOpenS
     [sessions, tabs, windows, query, contentMatches, topics])
   // Narrowed to what is viewed now by any link (not only the main topic); hiding rows never switches the conversation.
   const viewedId = focus?.recordId ?? null
-  // Nothing viewed any more (the record was closed): the switch goes off, so opening a record later never narrows by itself.
-  // Moving from one record to another keeps it on, narrowing to the new one. (Adjusted during render, not in an effect.)
-  if (onlyViewed && !viewedId) setOnlyViewed(false)
   const narrowed = onlyViewed && !!viewedId
   const rows = useMemo(() => narrowed && viewedId ? rowsLinkedTo(allRows, viewedId) : allRows, [allRows, narrowed, viewedId])
   // A record open in the middle: its consultations on top (all of them, not only the loaded page), the full list unchanged
@@ -319,7 +319,7 @@ export function ChatSidebar({ companyId, tabs, activeTabId, onSelectTab, onOpenS
         {text && <button type="button" onClick={clearSearch} aria-label="検索をクリア"><X size={12} /></button>}
       </label>
       <div className="flex items-start gap-2 text-small" data-only-viewed>
-        <Switch on={narrowed} onToggle={() => { setOnlyViewed(!narrowed); setHistoryLimit(20) }} disabled={!viewedId} label="いま見ているものの相談だけ"
+        <Switch on={narrowed} onToggle={() => { onOnlyViewedChange(!narrowed); setHistoryLimit(20) }} disabled={!viewedId} label="いま見ているものの相談だけ"
           describedBy={viewedId ? undefined : reasonId} />
         <span className="min-w-0">
           <span className={viewedId ? 'text-text-muted' : 'text-text-subtle'} aria-hidden>いま見ているものの相談だけ</span>
