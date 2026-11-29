@@ -602,20 +602,19 @@ export function AppShell({ bottomPanel, inboxNewsSince }: AppShellProps = {}) {
   const inboxTabOpen = openFiles.includes(INBOX_TAB)
   const openRecordFromInbox = (id: string) => { if (isSelectedDeptUnsynced) handleSelectDept(COMPANY_TAB_ID); openTab(recordTabKey(id)) }
   // 気づき (features/insights): its panel at the top of 受け箱 in either frame. A press only opens — a consultation the way a
-  // task card starts one; a title this screen has not read is read with the member's session (the server's answer), and
-  // a record that cannot be read now opens its card, which says why.
+  // task card starts one. Its title is read again at the press with the member's session (the server decides what they
+  // read now, never a title kept from before); a record that cannot be read opens its card, which says why.
   const insights = useInsightsSlot({
     companyId: currentCompany?.id,
     onConsult: (recordId, purpose) => {
-      const consult = (title: string) => { if (purpose === 'nudge') draftNudge({ id: recordId, title }); else consultAbout({ id: recordId, title }) }
-      const known = recordLooks[recordId]?.title ?? taskList.data?.items.find(i => i.id === recordId)?.title
-      if (known) { consult(known); return }
       if (!currentCompany) return
       // Answered after another company came on screen: nothing starts there (the company era).
       const era = currentCompanyEra()
       void getRecordCard(currentCompany.id, recordId).then(r => {
         if (!inEra(era)) return
-        if (r?.success && r.card.record.title) consult(r.card.record.title); else openRecordFromInbox(recordId)
+        if (!r?.success || !r.card.record.title) { openRecordFromInbox(recordId); return }
+        const task = { id: recordId, title: r.card.record.title }
+        if (purpose === 'nudge') draftNudge(task); else consultAbout(task)
       }, () => { if (inEra(era)) openRecordFromInbox(recordId) })
     },
     onOpenRecord: openRecordFromInbox,

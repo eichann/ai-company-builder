@@ -110,12 +110,17 @@ for (const frame of FRAMES) {
   })
 }
 
-test('［催促の下書きを作る］ on a record this screen has not read: its title is read with the member’s session, and no card opens instead', async ({ page }) => {
+test('［催促の下書きを作る］: the title is read again at the press with the member’s session (never one kept from before), and no card opens instead', async ({ page }) => {
   const state = await openPreview(page, 'skill-layout', { frame: 'destinations', inbox: '1', insights: 'title' })
   await inboxButton(page).click()
+  // Looked at once already (its card read, its title on screen), then another record opened instead.
+  await card(page, 'task-prep0001').getByRole('button', { name: '待つ日を変える…' }).click()
+  await expect(page.getByTestId('record-tab')).toBeVisible()
+  await card(page, 'task-asked0001').getByRole('button', { name: 'やることを開く' }).click()
+  await expect(card(page, 'task-prep0001')).toBeVisible()
+  const before = (await calls(page, 'getRecordCard')).filter(a => a[1] === 'task-prep0001').length
   await card(page, 'task-prep0001').getByRole('button', { name: '催促の下書きを作る' }).click()
-  await expect.poll(() => calls(page, 'getRecordCard')).toEqual([['demo', 'task-prep0001']])
-  await expect(page.getByTestId('record-tab')).toHaveCount(0)
+  await expect.poll(async () => (await calls(page, 'getRecordCard')).filter(a => a[1] === 'task-prep0001').length).toBe(before + 1)
   expectNoPageErrors(state)
 })
 

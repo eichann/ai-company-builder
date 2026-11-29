@@ -765,9 +765,9 @@ the server's; the app draws the answer.
   last card). Off line (`unreached`) only opening is offered.
 - **A press only opens** (design D5; `InsightPress` has no approving, sending or changing kind — `model.test.ts` fails to
   compile otherwise): ［催促の下書きを作る］ → AppShell's `draftNudge` (`chat.consultAbout { purpose: 'nudge' }`, the task card's
-  path; the record's title from what the screen read, else read with the member's session (`getRecordCard`, the
-  server's answer; one answered after another company came on screen starts nothing — the company era), and a record
-  that cannot be read opens its card, which says why); ［下書きを確かめて送る…］
+  path; the record's title is read again at the press with the member's session (`getRecordCard`: the server decides
+  what they read now, never a title kept from an earlier look; one answered after another company came on screen starts
+  nothing — the company era), and a record that cannot be read opens its card, which says why); ［下書きを確かめて送る…］
   → the command **`card.open { kind: 'mail', id: draftId }`** (`commands.md`; handled by `useInboxSlot`: the card where the
   inbox shows its cards, its row's when it is one); ［やることを開く］［待つ日を変える…］［返事は別の所で来た…］ → the record's card
   (`onOpenRecord`, 全社 first from a department not downloaded); ［〇〇さんにひとこと…］ (D6 b) → a consultation about the
