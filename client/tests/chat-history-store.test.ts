@@ -320,3 +320,106 @@ test('times an earlier version stamped by re-saving are put back to the last mes
   const reopened = new ChatHistoryStore(dir)
   assert.equal(reopened.get(company, 'b')?.updatedAt, '2026-10-31T01:00:00.000Z')
 })
+
+const linkIds = (s: ChatSession | null | undefined) => s?.links?.map(l => [l.id, l.main])
+
+test('links: the first save brings the topic as the main link; a save never changes links; patch adds and removes', async t => {
+  const { dir, store } = fixture(t)
+  const first = saved(store.save(company, session('chat', { topicRecordId: 'task-0000aa', links: [{ kind: 'record', id: 'task-0000zz', at: '2020-01-01T00:00:00Z' }] })))
+  assert.deepEqual(linkIds(first), [['task-0000aa', true]], 'a save cannot bring its own links')
+  store.patch(company, 'chat', { addLink: { kind: 'record', id: 'task-0000bb' } })
+  // An autosave without links (every renderer today) keeps them.
+  const later = saved(store.save(company, { ...first, links: undefined, draftInput: '下書き' }))
+  assert.deepEqual(linkIds(later), [['task-0000aa', true], ['task-0000bb', undefined]])
+  assert.deepEqual(store.summaries(company)[0].links, [{ kind: 'record', id: 'task-0000aa', main: true }, { kind: 'record', id: 'task-0000bb' }])
+  // Changing the topic replaces the main link and keeps the others.
+  store.patch(company, 'chat', { topicRecordId: 'task-0000cc' })
+  assert.deepEqual(linkIds(store.get(company, 'chat')), [['task-0000cc', true], ['task-0000bb', undefined]])
+  // Taking the main link off takes the topic off; the other link does not become the topic.
+  const off = store.patch(company, 'chat', { removeLink: { kind: 'record', id: 'task-0000cc' } })!
+  assert.equal(off.topicRecordId, undefined)
+  assert.equal(off.topicDetached, true)
+  assert.deepEqual(linkIds(off), [['task-0000bb', undefined]])
+  // A later save cannot bring the topic back either.
+  saved(store.save(company, { ...later, revision: off.revision, topicRecordId: 'task-0000aa' }))
+  assert.deepEqual(linkIds(store.get(company, 'chat')), [['task-0000bb', undefined]])
+  await store.flush()
+  assert.deepEqual(linkIds(new ChatHistoryStore(dir).get(company, 'chat')), [['task-0000bb', undefined]])
+})
+
+test('links: a refused link (bad id, unknown kind, the 21st) changes nothing at all', t => {
+  const { store } = fixture(t)
+  saved(store.save(company, session('chat')))
+  for (let i = 0; i < 20; i++) store.patch(company, 'chat', { addLink: { kind: 'record', id: `task-${String(i).padStart(6, '0')}` } })
+  const before = store.get(company, 'chat')!
+  assert.throws(() => store.patch(company, 'chat', { pinned: true, addLink: { kind: 'record', id: 'task-zzzzzz' } }), /20 件まで/)
+  assert.throws(() => store.patch(company, 'chat', { addLink: { kind: 'record', id: 'not an id' } }), /不正な記録/)
+  assert.throws(() => store.patch(company, 'chat', { addLink: { kind: 'file', id: 'task-0000aa' } as never }), /不正な記録/)
+  assert.equal(store.get(company, 'chat'), before)
+  // An older renderer's patch shapes still work and keep the links.
+  store.patch(company, 'chat', { pinned: true })
+  assert.equal(store.get(company, 'chat')!.links?.length, 20)
+})
+
+test('links an older app left behind are put right when the file is read, without writing it', t => {
+  const { file, store } = fixture(t)
+  const at = '2020-01-01T00:00:00Z'
+  const foreign = { kind: 'file', path: 'a.md', at }
+  fs.writeFileSync(file, JSON.stringify({ sessions: [
+    // It changed the topic (only topicRecordId), keeping the links a newer app wrote.
+    session('changed', { topicRecordId: 'task-0000cc', links: [{ kind: 'record', id: 'task-0000aa', at, main: true }, { kind: 'record', id: 'task-0000bb', at }, foreign] }),
+    // It took the topic off.
+    session('detached', { topicDetached: true, links: [{ kind: 'record', id: 'task-0000aa', at, main: true }, { kind: 'record', id: 'task-0000bb', at }] }),
+    // It never knew links.
+    session('old', { topicRecordId: 'task-0000dd' }),
+  ] }))
+  const before = fs.readFileSync(file, 'utf8')
+  assert.deepEqual(store.get(company, 'changed')!.links, [{ kind: 'record', id: 'task-0000cc', at, main: true }, { kind: 'record', id: 'task-0000bb', at }, foreign])
+  assert.deepEqual(store.get(company, 'detached')!.links, [{ kind: 'record', id: 'task-0000bb', at }])
+  assert.deepEqual(store.get(company, 'old')!.links, [{ kind: 'record', id: 'task-0000dd', at, main: true }])
+  assert.deepEqual(store.summaries(company).find(s => s.id === 'changed')!.links, [{ kind: 'record', id: 'task-0000cc', main: true }, { kind: 'record', id: 'task-0000bb' }])
+  assert.equal(fs.readFileSync(file, 'utf8'), before, 'reading alone writes nothing')
+  // Removing a record link keeps the unknown kind.
+  store.patch(company, 'changed', { removeLink: { kind: 'record', id: 'task-0000bb' } })
+  assert.deepEqual(store.get(company, 'changed')!.links?.map(l => l.kind), ['record', 'file'])
+})
+
+test('links: malformed links never make the history unreadable, and the repair reaches disk with the next change', async t => {
+  const { dir, file, store } = fixture(t)
+  fs.writeFileSync(file, JSON.stringify({ sessions: [
+    session('a', { links: 'x' as never }), session('b', { links: [null, { kind: 1 }] as never, topicRecordId: 'task-0000aa' }),
+  ] }))
+  assert.equal(store.get(company, 'a')!.links, undefined)
+  assert.deepEqual(linkIds(store.get(company, 'b')), [['task-0000aa', true]])
+  store.patch(company, 'a', { pinned: true })
+  await store.flush()
+  const onDisk = JSON.parse(fs.readFileSync(file, 'utf8')).sessions as ChatSession[]
+  assert.equal(onDisk.find(s => s.id === 'a')!.links, undefined)
+  assert.deepEqual(linkIds(onDisk.find(s => s.id === 'b')), [['task-0000aa', true]])
+  assert.deepEqual(linkIds(new ChatHistoryStore(dir).get(company, 'b')), [['task-0000aa', true]])
+})
+
+test('links: a link patch keeps the time and lets the next save through; removing what is not linked changes nothing', t => {
+  const { store } = fixture(t)
+  const first = saved(store.save(company, session('chat')))
+  const linked = store.patch(company, 'chat', { addLink: { kind: 'record', id: 'task-0000bb' } })!
+  assert.equal(linked.updatedAt, first.updatedAt)
+  saved(store.save(company, { ...first, draftInput: 'x' }))
+  const off = store.patch(company, 'chat', { removeLink: { kind: 'record', id: 'task-0000cc' } })!
+  assert.equal(off.topicDetached, undefined)
+  assert.deepEqual(linkIds(off), [['task-0000bb', undefined]])
+  // A task the AI made in a consultation with links but no topic becomes the main link; the others stay.
+  store.patch(company, 'chat', { topicRecordId: 'task-0000dd' })
+  assert.deepEqual(linkIds(store.get(company, 'chat')), [['task-0000dd', true], ['task-0000bb', undefined]])
+  // Setting and removing the same topic in one patch ends with no topic.
+  const both = store.patch(company, 'chat', { topicRecordId: 'task-0000ee', removeLink: { kind: 'record', id: 'task-0000ee' } })!
+  assert.equal(both.topicRecordId, undefined)
+  assert.equal(both.topicDetached, true)
+})
+
+test('links: a first save with a malformed topic keeps no topic, so the topic and its main link never differ', t => {
+  const { store } = fixture(t)
+  const first = saved(store.save(company, session('chat', { topicRecordId: 'not a record' })))
+  assert.equal(first.topicRecordId, undefined)
+  assert.equal(first.links, undefined)
+})
