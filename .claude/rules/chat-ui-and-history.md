@@ -375,6 +375,31 @@ request / status shapes and their checks, `closeStopsTheAI`), the window registr
   on the task"). A reply's linked files are stored as `linkedFiles` (`data-file-linked`). Test:
   `client/tests/consultation-task.test.ts`. The line 「この回は、会社の記録…の道具なしで答えています」
   (`data-record-tools-missing`, `records.md` "When the record tools are missing") is live only: never stored.
+- **Links (つながり) are metadata too** (UX stage 5 M1, owner 2026-11-29: one consultation links to many
+  things; stored only, no screen uses them yet). `links` holds every link, the main topic included as the
+  one `main` link; `topicRecordId` stays its copy for older apps and wins when the two disagree. One place
+  keeps them right: the store, with the rules as pure functions in `client/shared/consultation-links.ts`.
+  - Only `patch` changes them: `addLink` / `removeLink` (`{ kind: 'record', id }`, on `chatHistory:patchSession`;
+    no new channel, an older renderer's patches work as before). A save never takes `links` from what it is
+    given and keeps the stored ones; a first save carrying 「相談する」's topic gets it as the main link. A
+    topic change (`topicRecordId`) replaces the main link and keeps the others.
+  - Read-time repair for a file an older app wrote (`reconcileLinks`, at load in memory, written only with
+    the next change; summaries ask `linksOf` too): a topic missing from `links` → added as main; a `main`
+    link that is not the topic → dropped (that app changed or took off the topic).
+  - Taking the main link off is `topicRecordId: null` (`topicDetached`); no other link becomes the topic by
+    itself. Adding never makes the main topic.
+  - Only kind `record` with a `TOPIC_RECORD_RE` id is accepted, once per id, at most 20
+    (`MAX_CONSULTATION_LINKS`; the 21st is refused with 「つなげられるのは 20 件までです。」, the whole patch
+    unapplied); a topic itself is never refused for the limit. An entry of an unknown kind, or a record
+    link whose id this version does not read (a newer app's), is kept as stored and left out of summaries;
+    a record link keeps fields a newer app added. A save that brings a topic that is not a record id keeps
+    no topic, so the topic and its main link never differ.
+  - Summaries carry `links` without their times (known kinds only). `isEmptyConversation` does not look at
+    links yet: the screen that first adds a link to an unsent consultation must make it count (stage 5).
+  - An app older than this one drops `links` on its own save (the main topic survives through
+    `topicRecordId`); hence stage 5's screens ship only after this store has been released once.
+  Tests: `client/tests/consultation-links.test.ts`, `client/tests/chat-history-store.test.ts` 「links…」
+  (mutation-checked).
 - A message stores its tool calls only as `[Tool: name]` text (plus `toolLines`, see 「Tool rows」); what must survive a restart is a
   record next to `content`: `choicePrompts`, `steerInstructions` (both with `at`),
   `consultationReferences`, `droppedRecords` (records dropped on the input that went with it,

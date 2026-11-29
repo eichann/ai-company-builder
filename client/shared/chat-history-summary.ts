@@ -1,4 +1,5 @@
 import type { ChatSession, ChatSessionSummary } from './chat-history'
+import { linksOf, summaryLinks } from './consultation-links'
 
 /** Longest preview kept in a summary (the sidebar shows one truncated line). */
 export const SUMMARY_PREVIEW_CHARS = 120
@@ -35,7 +36,12 @@ export function summarizeSession(session: ChatSession): ChatSessionSummary {
     ...(session.pinnedAt !== undefined ? { pinnedAt: session.pinnedAt } : {}),
     ...(session.revision !== undefined ? { revision: session.revision } : {}),
     ...(session.topicRecordId ? { topicRecordId: session.topicRecordId } : {}),
+    ...withLinks(summaryLinks(linksOf(session))),
   }
+}
+
+function withLinks(links: ChatSessionSummary['links']): Pick<ChatSessionSummary, 'links'> {
+  return links ? { links } : {}
 }
 
 /** Search normalisation shared by the sidebar (titles, drafts) and the store (message bodies). */
