@@ -22,7 +22,7 @@ import { CONTACT_NAME } from '../../../../shared/thing-words'
 import { besideCardOf, INBOX_PAGE, kindCounts, limitShowing, narrowed, orderOf, paged, sectionsOf, showsKindChips, type BesideCard, type InboxKind } from '../workModel'
 import { useWorkThrough } from '../../../shared/hooks/useWorkThrough'
 import { WorkThroughBar, WorkThroughNotice } from '../../../shared/ui/WorkThrough'
-import { commandArea } from '../../../shared/commands/commands'
+import { commandArea, useCommandHandler } from '../../../shared/commands/commands'
 import type { WorkUndoAnswer } from '../../../shared/lib/workThrough'
 import { finishBeside, INBOX_WORK_KEY, openBeside, type Beside } from '../besideDone'
 import { useLatestRef } from '../../../shared/hooks/useLatestRef'
@@ -69,6 +69,11 @@ interface InboxSlotInput {
    * row's card opens as one tab in the middle. Absent: the classic frame (`open`, the bottom panel, the card beside the list).
    */
   destinations?: InboxDestinations
+  /**
+   * Drawn at the top of 受け箱's list in either frame (気づき, composed by AppShell): told the id of the card shown now (a
+   * draft, an approval, a 連絡), whose matter is being dealt with. Absent = nothing above the list.
+   */
+  top?: (shownCardId: string | null) => ReactNode
 }
 
 /** What the destination frame tells the inbox and lets it do. */
@@ -130,7 +135,7 @@ const NO_MEETINGS: readonly MeetingNewsRow[] = []
  * records are off and it has no notices (no panel, no button, ⌘J declined: never an empty frame). The chosen chip lives
  * here, so moving the panel keeps it.
  */
-export function useInboxSlot({ companyId, notices, meetings = NO_MEETINGS, onMeetingSeen, meetingNote, features = DEFAULT_FEATURES, open: panelOpen, onToggle, onOpenRecord, onOpenTasks, onOpenJobs, renderApprovalCard, renderMailDraft, browserPlans, newsSince, memberName, contactPorts, destinations }: InboxSlotInput):
+export function useInboxSlot({ companyId, notices, meetings = NO_MEETINGS, onMeetingSeen, meetingNote, features = DEFAULT_FEATURES, open: panelOpen, onToggle, onOpenRecord, onOpenTasks, onOpenJobs, renderApprovalCard, renderMailDraft, browserPlans, newsSince, memberName, contactPorts, destinations, top }: InboxSlotInput):
   InboxSlot | undefined {
   // The destination frame: which of the inbox's places is chosen (none: another destination), and whether its list shows.
   const ownPlace = destinations && (destinations.selectedId === INBOX_DESTINATION.id || destinations.selectedId === CONTACT_DESTINATION.id) ? destinations.selectedId : null
@@ -245,6 +250,18 @@ export function useInboxSlot({ companyId, notices, meetings = NO_MEETINGS, onMee
     }
   }
 
+  // `card.open` (気づき's ［下書きを確かめて送る…］): the card where this frame shows the inbox's cards, as a row's would open.
+  // A row of it in the list is the one shown, so working through goes on from there; else the card stands alone.
+  useCommandHandler('card.open', ({ kind: cardKind, id }) => {
+    const row = [...view.waiting, ...view.news].find(i => { const c = besideCardOf(i); return c?.kind === cardKind && c.id === id })
+    if (row) { openItem(row); return }
+    setError(null)
+    setStatus(null)
+    setShownKey(null)
+    putBeside(openBeside({ kind: cardKind, id }, { rowKey: null, title: '', readKey: `open${Date.now()}`, at: 0 }))
+    if (destinations) destinations.select(INBOX_DESTINATION.id)
+  })
+
   if (!companyId || !available) return undefined
 
   /**
@@ -325,6 +342,7 @@ export function useInboxSlot({ companyId, notices, meetings = NO_MEETINGS, onMee
   const listPane = <>
     {place === 'inbox' && showsKindChips(kind, sections) && <div className="flex-shrink-0 border-b border-[color:var(--color-border)] bg-bg"><KindChips kind={kind} counts={kindCount} onKind={chooseKind} /></div>}
     <div className="min-h-0 flex-1 overflow-auto">
+      {place === 'inbox' && top?.(besideShown?.id ?? null)}
       <InboxList sections={drawn.sections} totals={totals} redCount={lookKind === 'all'} filter={filter} elsewhere={view.counts.elsewhere} onOpenTasks={onOpenTasks}
         turnNotListed={view.turnNotListed} unreadNotListed={view.unreadNotListed}
         more={{ left: drawn.left, onMore: () => setLimit(l => l + INBOX_PAGE) }}

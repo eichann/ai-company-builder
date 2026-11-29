@@ -1,0 +1,106 @@
+// 気づき's panel (notifications.md "気づき in the app", design §2-1–§2-4). Each test names what it guards.
+import { test } from 'node:test'
+import assert from 'node:assert/strict'
+import { insightWords } from '../../../../shared/core/insight-words'
+import type { InsightItem, InsightsState } from '../../../shared/insights'
+import { INSIGHT_HEAD_MAX, insightButtons, insightsCharacterState, insightsPanelView, type InsightPress } from './model'
+
+// Type-level guard (`pnpm typecheck`, design D5): a card's button only opens; a press that approves, sends, completes,
+// changes or marks something done fails to compile here.
+type ChangesSomething = Extract<InsightPress['kind'], `${string}${'approve' | 'Approve' | 'send' | 'Send' | 'complete' | 'Complete' | 'done' | 'Done' | 'set' | 'Set' | 'change' | 'Change'}${string}`>
+const pressesOnlyOpen: [ChangesSomething] extends [never] ? true : false = true
+void pressesOnlyOpen
+
+const TODAY = '2026-11-28'
+let n = 0
+function item(kind: InsightItem['kind'], over: Partial<InsightItem> = {}, data = { title: '見積もりの確認', person: '佐藤' }): InsightItem {
+  const recordId = over.recordId ?? `task-${String(++n).padStart(6, '0')}`
+  const base = {
+    key: `${kind}:${recordId}:v${n}`, kind, recordId, recordType: kind === 'reply_overdue' ? 'reply_request' : 'task', since: '2026-11-20T10:00',
+    evidence: { waitedSince: '2026-11-20T10:00', waitUntil: '2026-11-25', businessDays: 3, noticedAt: '2026-11-25T09:00', draftAt: '2026-11-26T11:00', askedAt: '2026-11-24T10:00', due: '2026-11-26', assignee: 'u-nakamura' },
+    head: true, ...over,
+  }
+  return { ...base, words: insightWords(base, data) } as InsightItem
+}
+const state = (items: InsightItem[], over: Partial<InsightsState> = {}): InsightsState =>
+  ({ available: true, checkedAt: `${TODAY}T14:30`, coverage: [], items, pending: 0, mutedKinds: [], unreached: false, ...over })
+const NONE = new Set<string>()
+
+test('the switch off (the default) or nothing to show → no panel at all', () => {
+  assert.equal(insightsPanelView(state([item('reply_overdue')], { available: false }), NONE, TODAY), null)
+  assert.equal(insightsPanelView(state([]), NONE, TODAY), null)
+})
+
+test('three cards at the head at most; the rest is folded under 「ほかに N 件」, and the headline counts them all', () => {
+  const items = [1, 2, 3, 4, 5].map(() => item('asked_overdue'))
+  const view = insightsPanelView(state(items), NONE, TODAY)!
+  assert.equal(view.head.length, INSIGHT_HEAD_MAX)
+  assert.deepEqual(view.folded.map(c => c.key), items.slice(3).map(i => i.key))
+  assert.equal(view.headline, '気になることが 5 件あります')
+  // What the server keeps quiet (not at the head) is folded even when there is room.
+  const quiet = insightsPanelView(state([item('asked_overdue'), item('asked_overdue', { head: false })]), NONE, TODAY)!
+  assert.equal(quiet.head.length, 1)
+  assert.equal(quiet.folded.length, 1)
+})
+
+test('what the member has open now (the record in the middle, the draft beside the list) waits; the rest stays', () => {
+  const open = item('asked_overdue')
+  const draft = item('nudge_draft_waiting', { evidence: { draftId: 'outbound_message-draft01', draftAt: '2026-11-26T11:00' } })
+  const other = item('asked_not_accepted')
+  const view = insightsPanelView(state([open, draft, other]), new Set([open.recordId, 'outbound_message-draft01']), TODAY)!
+  assert.deepEqual([...view.head, ...view.folded].map(c => c.key), [other.key])
+  assert.equal(view.headline, '気になることが 1 件あります')
+  // Only those: everything open → nothing at all.
+  assert.equal(insightsPanelView(state([open]), new Set([open.recordId]), TODAY), null)
+})
+
+test('each card: one blue button for the next step, by kind; every one only opens', () => {
+  const replyItem = item('reply_overdue')
+  const reply = insightButtons(replyItem)
+  assert.equal(reply.primary.label, '催促の下書きを作る')
+  assert.deepEqual(reply.primary.press, { kind: 'consult', recordId: replyItem.recordId, purpose: 'nudge' })
+  assert.equal(reply.primary.acted, 'consultNudge')
+  assert.deepEqual(reply.others.map(b => [b.label, b.press.kind]), [['待つ日を変える…', 'openRecord'], ['返事は別の所で来た…', 'openRecord']])
+
+  const draft = insightButtons(item('nudge_draft_waiting', { evidence: { draftId: 'outbound_message-draft01' } }))
+  assert.deepEqual(draft.primary.press, { kind: 'openCard', card: 'mail', id: 'outbound_message-draft01' })
+  assert.equal(draft.primary.acted, 'openMailDraft')
+  // No draft id in the evidence: the record's card, never a guessed card.
+  assert.equal(insightButtons(item('nudge_draft_waiting', { evidence: {} })).primary.press.kind, 'openRecord')
+
+  const asked = insightButtons(item('asked_not_accepted'), id => (id === 'u-nakamura' ? '中村' : null))
+  assert.equal(asked.primary.label, 'やることを開く')
+  assert.equal(asked.primary.press.kind, 'openRecord')
+  assert.deepEqual(asked.others.map(b => b.label), ['中村さんにひとこと…'])
+  // A name not known: no id in its place.
+  assert.deepEqual(insightButtons(item('asked_overdue')).others.map(b => b.label), ['ひとこと伝える文を作る…'])
+})
+
+test('plain Japanese on the panel: the server\'s words, the check time, never an id or a kind code', () => {
+  const items = [item('reply_overdue'), item('nudge_draft_waiting'), item('asked_not_accepted'), item('asked_overdue')]
+  const view = insightsPanelView(state(items), NONE, TODAY, () => '中村')!
+  assert.equal(view.checked, '14:30 に確かめました')
+  const text = [view.headline, view.checked, ...view.unchecked, ...view.head.flatMap(c => [c.line, c.evidence, c.primary.label, ...c.others.map(b => b.label)]), ...view.folded.flatMap(c => [c.line, c.evidence])].join('\n')
+  for (const i of items) {
+    assert.ok(!text.includes(i.recordId), `no record id: ${i.recordId}`)
+    assert.ok(!text.includes(i.kind), `no kind code: ${i.kind}`)
+  }
+  assert.ok(!text.includes('u-nakamura'))
+  assert.match(view.head[0]!.line, /佐藤さんから、まだ返事が来ていません/)
+})
+
+test('the character: noticing while there are insights, calm with none, standing still whenever something is not confirmed', () => {
+  assert.equal(insightsPanelView(state([item('asked_overdue')]), NONE, TODAY)!.character, 'noticed')
+  // Off line or the server's own coverage: still (`stale`), even with insights on the panel (the top state wins).
+  assert.equal(insightsPanelView(state([item('asked_overdue')], { unreached: true }), NONE, TODAY)!.character, 'stale')
+  assert.equal(insightsPanelView(state([item('asked_overdue')], { coverage: ['partial'] }), NONE, TODAY)!.character, 'stale')
+  assert.equal(insightsCharacterState([], 0), 'idle')
+  assert.equal(insightsCharacterState(['…'], 0), 'stale')
+})
+
+test('「確かめられていないもの」: off line since the server\'s last check (its clock, another day dated), and the server\'s own', () => {
+  const view = insightsPanelView(state([item('asked_overdue')], { unreached: true, checkedAt: '2026-11-27T14:05', coverage: ['record_cap'] }), NONE, TODAY)!
+  assert.deepEqual(view.unchecked, ['11/27 14:05 からサーバーにつながっていません。それより後のことは確かめられていません', '一度に確かめられる数を超えたため、ほかにもあるかもしれません'])
+  assert.equal(view.checked, '11/27 14:05 に確かめました')
+  assert.equal(view.unreached, true)
+})
