@@ -258,6 +258,22 @@ export function serializeLayout(layout: WorkspaceLayout): string {
   return JSON.stringify({ version: LAYOUT_VERSION, trees: layout })
 }
 
+/**
+ * Where a frame keeps its sizes (per company, in localStorage) and how wide its fixed parts beside
+ * the split tree are: the classic frame's `layout:<id>`, the destination frame's own key.
+ */
+export interface LayoutStorage {
+  key: (companyId: string) => string
+  parse: (raw: string | null, windowWidth: number) => WorkspaceLayout
+  serialize: (layout: WorkspaceLayout) => string
+  /** Width the frame spends beside the split tree (the destination strip); the size rules apply to the rest. */
+  reservedWidth: number
+}
+
+export const CLASSIC_LAYOUT_STORAGE: LayoutStorage = {
+  key: companyId => `layout:${companyId}`, parse: parseLayout, serialize: serializeLayout, reservedWidth: 0,
+}
+
 /** The divider's size as the member reads it while dragging: 「340px（画面の 27%）」, a height 「260px（画面の高さの 33%）」. */
 export function sizeText(size: number, windowSize: number, dimension: 'width' | 'height' = 'width'): string {
   const share = windowSize > 0 ? Math.round((size / windowSize) * 100) : 0

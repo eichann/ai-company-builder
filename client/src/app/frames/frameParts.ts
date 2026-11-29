@@ -1,9 +1,10 @@
 import type { ReactNode } from 'react'
 import type { BottomPanelContent } from '../../features/workspace/components/BottomPanel'
+import type { LeftPanel } from '../../features/workspace/leftPanels'
 
 /**
  * The main screen's parts, rendered by AppShell (which holds their state) and arranged by a frame
- * (`ClassicFrame`). Named by what each part is, not by where today's frame puts it.
+ * (`ClassicFrame`, `DestinationFrame`). Named by what each part is, not by where today's frame puts it.
  */
 export interface FrameParts {
   /** The bar at the top: company, sync, inbox button, layout controls, the member's menu. */
@@ -12,8 +13,13 @@ export interface FrameParts {
   overlays: ReactNode
   /** The department tabs. */
   departments: ReactNode
-  /** The left panel's tabs with the chosen tab's screen. */
-  leftTabs: ReactNode
+  /** The declared destinations with their parts, in the frame's order (classic: the left tabs; new: the strip). */
+  places: {
+    panels: ReadonlyArray<LeftPanel>
+    /** The remembered one; an id without a shown panel opens the first. */
+    selectedId: string
+    onSelect: (id: string) => void
+  }
   /** The open files and records (the editor's tabs). */
   openTabs: ReactNode
   /** One consultation pane of the layout tree. */

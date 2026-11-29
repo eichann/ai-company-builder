@@ -34,7 +34,6 @@ import { TabbedEditorPanel } from '../features/editor/components/TabbedEditorPan
 import { EDITOR_SELECTION } from './editorSelection'
 import { EDITOR_REVIEW_FRAME } from './editorReviewFrame'
 import { AppDialogs } from './AppDialogs'
-import { LeftPanelTabs } from '../features/workspace/components/LeftPanelTabs'
 import { leftPanel, resolveLeftPanel } from '../features/workspace/leftPanels'
 import { SKILLS_DESTINATION } from '../features/skills/destinations'
 import { FILES_DESTINATION } from '../features/files/destinations'
@@ -113,10 +112,17 @@ import { useCompanySwitch } from '../features/company/hooks/useCompanySwitch'
 import { CompanySwitcher } from '../features/company/components/CompanySwitcher'
 import { ClassicFrame } from './frames/ClassicFrame'
 import { classicLeftTabs } from './frames/classicTabs'
+import { DestinationFrame } from './frames/DestinationFrame'
+import { destinationLeftTabs } from './frames/destinationOrder'
 import type { FrameParts } from './frames/frameParts'
+import { frameSwitch, readFrameChoice, writeFrameChoice, type AppFrame } from './frameChoice'
+import { CLASSIC_LAYOUT_STORAGE } from '../features/workspace/layoutTree'
+import { DESTINATION_LAYOUT_STORAGE } from '../features/workspace/destinationLayout'
 
 // The main screen: composes the features (state lives in their hooks) into its parts; a frame
-// (frames/ClassicFrame.tsx) lays them out.
+// (frames/ClassicFrame.tsx, or frames/DestinationFrame.tsx by this PC's choice: frameChoice.ts) lays them out.
+
+const localStore = () => { try { return typeof localStorage === 'undefined' ? undefined : localStorage } catch { return undefined } }
 
 // navigator.platform: the one platform hint the renderer has (Electron reports 'MacIntel' on every Mac).
 const IS_MAC = typeof navigator !== 'undefined' && navigator.platform.startsWith('Mac')
@@ -209,7 +215,17 @@ export function AppShell({ bottomPanel, inboxNewsSince }: AppShellProps = {}) {
   const toggleChat = useCallback(() => setPaneShown('chat'), [setPaneShown])
   const toggleLeft = useCallback(() => setPaneShown('fileTree'), [setPaneShown])
   // The bottom panel starts closed at every start (owner decision 6); only its height is saved.
+  // In the destination frame the same state lays the inbox over the middle (it has no bottom panel).
   const [bottomOpen, setBottomOpen] = useState(false)
+  // Which frame arranges the screen: this PC's choice, the new one by default (frameChoice.ts).
+  const [frame, setFrame] = useState<AppFrame>(() => readFrameChoice(localStore()))
+  const chooseFrame = (next: AppFrame) => { writeFrameChoice(localStore(), next); setFrame(next) }
+  // The inbox laid over the middle steps aside when something else is opened there.
+  const [coverSeenTab, setCoverSeenTab] = useState(activeFilePath)
+  if (coverSeenTab !== activeFilePath) {
+    setCoverSeenTab(activeFilePath)
+    if (frame === 'destinations' && bottomOpen) setBottomOpen(false)
+  }
   // A left tab asked for (⌘⇧F, 今日のフォルダ, 「あなたの番」, a folder link) shows the column too, even when it is already the chosen tab.
   const showLeftTab = useCallback((id: string) => { setLeftTab(id); setPaneShown('fileTree', true) }, [setLeftTab, setPaneShown])
 
@@ -597,7 +613,7 @@ export function AppShell({ bottomPanel, inboxNewsSince }: AppShellProps = {}) {
     selectLeftTab('skills')
   }
   // The left panel's tabs: each feature's declared destination with its parts here; the frame orders them.
-  const leftPanels = classicLeftTabs([
+  const leftPanels = (frame === 'destinations' ? destinationLeftTabs : classicLeftTabs)([
     leftPanel(SKILLS_DESTINATION, {
       className: 'flex',
       render: () => (
@@ -697,7 +713,8 @@ export function AppShell({ bottomPanel, inboxNewsSince }: AppShellProps = {}) {
   // screen (layoutTree.ts); a wide left tab covers the middle, unless the left column is hidden.
   const middleShown = shownLeft?.kind !== 'wide' || hidden.has('fileTree')
   const paneView = useMemo(() => ({ leftShown: !hidden.has('fileTree'), chatShown: !hidden.has('chat'), middleShown }), [hidden, middleShown])
-  const split = useSplitLayout(currentCompany?.id, paneView, paneId => setPaneShown(paneId, false))
+  const split = useSplitLayout(currentCompany?.id, paneView, paneId => setPaneShown(paneId, false),
+    frame === 'destinations' ? DESTINATION_LAYOUT_STORAGE : CLASSIC_LAYOUT_STORAGE)
   const resetLayout = () => { split.resetSizes(); setHidden(new Set()); setBottomOpen(false) }
   // Just typed in the chat: ⌘⇧C stays with the chat input instead of hiding it.
   useCommandHandler('layout.toggleChat', toggleChat, { acceptsKey: () => !isChatInputRecentlyActive() })
@@ -733,6 +750,7 @@ export function AppShell({ bottomPanel, inboxNewsSince }: AppShellProps = {}) {
         />
       ) : undefined}
       onResetLayout={resetLayout}
+      frameSwitch={{ ...frameSwitch(frame), onSwitch: chooseFrame }}
       layoutControls={<LayoutControls leftShown={!hidden.has('fileTree')} chatShown={!hidden.has('chat')}
         onToggleLeft={toggleLeft} onToggleChat={toggleChat} />}
       inbox={inbox?.titleBarButton}
@@ -787,7 +805,7 @@ export function AppShell({ bottomPanel, inboxNewsSince }: AppShellProps = {}) {
       {meetings.meetingToast}
     </>,
     departments: departmentBar,
-    leftTabs: <LeftPanelTabs panels={leftPanels} selectedId={leftTab} onSelect={selectLeftTab} />,
+    places: { panels: leftPanels, selectedId: leftTab, onSelect: selectLeftTab },
     openTabs,
     renderChat: paneId => (
       <ChatPanel
@@ -878,6 +896,12 @@ export function AppShell({ bottomPanel, inboxNewsSince }: AppShellProps = {}) {
     </>,
   }
 
+  if (frame === 'destinations') {
+    return (
+      <DestinationFrame parts={parts} split={split} hidden={hidden} leftWide={shownLeft?.kind === 'wide'} middleShown={middleShown}
+        inboxOpen={bottomOpen} onCloseInbox={() => setBottomOpen(false)} onToggleChat={toggleChat} />
+    )
+  }
   return (
     <ClassicFrame parts={parts} split={split} hidden={hidden} leftWide={shownLeft?.kind === 'wide'} middleShown={middleShown}
       bottomOpen={bottomOpen} onCloseBottom={() => setBottomOpen(false)} onToggleLeft={toggleLeft} onToggleChat={toggleChat} />
