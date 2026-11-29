@@ -8,13 +8,13 @@ import { clampWidth } from './panelResize'
 
 /** The strip of destinations at the far left: fixed, never resized or hidden (names always shown). Tailwind `w-20`. */
 export const DESTINATION_STRIP_WIDTH = 80
-export const DESTINATION_LAYOUT_KEY_PREFIX = 'frameLayout:'
+const DESTINATION_LAYOUT_KEY_PREFIX = 'frameLayout:'
 const DESTINATION_LAYOUT_VERSION = 1
 
 /** The list of consultations beside the conversation (ChatSidebar, Tailwind `w-64`). */
 export const CONSULTATION_LIST_WIDTH = 256
 /** From this window width the list may sit beside the conversation; under it the list goes over the conversation (decision 21・22 #12). */
-export const CONSULTATION_LIST_BESIDE_FROM = 1600
+const CONSULTATION_LIST_BESIDE_FROM = 1600
 
 /** Where the right side's list of consultations sits: beside the conversation, or folded and opened over it. */
 export type ConsultationListPlacement = 'beside' | 'over'

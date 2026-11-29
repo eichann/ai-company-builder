@@ -49,7 +49,7 @@ export function linkedRecordIds(session: Pick<ChatSessionSummary, 'topicRecordId
  * (null) or has not answered for yet (absent) is neither shown nor counted, so the count never tells of a record the
  * member cannot see.
  */
-export function linkMarkOf(ids: readonly string[], topics: ReadonlyMap<string, ConsultationTopic | null> | undefined): { linked: TopicRecordLook | null; moreLinks: number } {
+function linkMarkOf(ids: readonly string[], topics: ReadonlyMap<string, ConsultationTopic | null> | undefined): { linked: TopicRecordLook | null; moreLinks: number } {
   const readable = readableLinks(ids, topics)
   return { linked: readable[0] ?? null, moreLinks: Math.max(0, readable.length - 1) }
 }
