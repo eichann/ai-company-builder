@@ -40,6 +40,9 @@ for (const frame of FRAMES) {
       await expect(watched).toContainText('ACB の外（Gmail から直接など）で送ったメールの返事待ちは見ていません')
       await page.keyboard.press('Escape')
       await expect(watched).toHaveCount(0)
+      // Always on the panel, small (design §2-4), not only inside 見張っているもの.
+      await expect(panel(page).locator('[data-insights-never]')).toBeVisible()
+      await expect(panel(page).locator('[data-insights-never]')).toHaveText('ACB の外（Gmail から直接など）で送ったメールの返事待ちは見ていません')
       await page.screenshot({ path: `test-results/insights-${frame}.png` })
       expectNoPageErrors(state)
     })
@@ -92,6 +95,27 @@ for (const frame of FRAMES) {
     })
   })
 }
+
+test('［催促の下書きを作る］ on a record this screen has not read: its title is read with the member’s session, and no card opens instead', async ({ page }) => {
+  const state = await openPreview(page, 'skill-layout', { frame: 'destinations', inbox: '1', insights: 'title' })
+  await inboxButton(page).click()
+  await card(page, 'task-prep0001').getByRole('button', { name: '催促の下書きを作る' }).click()
+  await expect.poll(() => calls(page, 'getRecordCard')).toEqual([['demo', 'task-prep0001']])
+  await expect(page.getByTestId('record-tab')).toHaveCount(0)
+  expectNoPageErrors(state)
+})
+
+test('the last card put away with 要らない: the panel goes, the optional reason stays until chosen', async ({ page }) => {
+  const state = await openPreview(page, 'skill-layout', { frame: 'classic', inbox: '1', insights: 'one' })
+  await inboxButton(page).click()
+  await card(page, 'task-prep0001').getByRole('button', { name: 'この気づきのほかの操作' }).click()
+  await page.getByRole('menuitem', { name: /要らない/ }).click()
+  await expect(card(page, 'task-prep0001')).toHaveCount(0)
+  await panel(page).getByRole('button', { name: 'もう済んでいる' }).click()
+  await expect(panel(page)).toHaveCount(0)
+  expect((await calls(page, 'markInsight')).map(a => a[2])).toEqual([{ mark: 'dismiss' }, { mark: 'dismiss', reason: 'done_already' }])
+  expectNoPageErrors(state)
+})
 
 test('off line: 「14:05 からサーバーにつながっていません…」 on the head row, and only opening offered (no 「…」)', async ({ page }) => {
   const state = await openPreview(page, 'skill-layout', { frame: 'destinations', inbox: '1', insights: 'offline' })

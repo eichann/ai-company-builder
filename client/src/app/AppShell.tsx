@@ -7,6 +7,8 @@ import { getChatSessionSummaries, patchChatSession } from '../features/chat/api'
 import { paletteConsultations } from '../features/chat/conversationRows'
 import { refreshFileVersions } from '../features/history/refresh'
 import { RecordCard } from '../features/records/components/RecordCard'
+import { getRecordCard } from '../features/records/api'
+import { currentCompanyEra, inEra } from '../shared/lib/companyEra'
 import { usePlaceHistory } from '../features/editor/hooks/usePlaceHistory'
 import { PlaceNavigation } from '../features/editor/components/PlaceNavigation'
 import { FileSidePanel } from './FileSidePanel'
@@ -599,13 +601,21 @@ export function AppShell({ bottomPanel, inboxNewsSince }: AppShellProps = {}) {
   const inboxTabOpen = openFiles.includes(INBOX_TAB)
   const openRecordFromInbox = (id: string) => { if (isSelectedDeptUnsynced) handleSelectDept(COMPANY_TAB_ID); openTab(recordTabKey(id)) }
   // 気づき (features/insights): its panel at the top of 受け箱 in either frame. A press only opens — a consultation the way a
-  // task card starts one (its title known here), else the record's card, where the same buttons are.
+  // task card starts one; a title this screen has not read is read with the member's session (the server's answer), and
+  // a record that cannot be read now opens its card, which says why.
   const insights = useInsightsSlot({
     companyId: currentCompany?.id,
     onConsult: (recordId, purpose) => {
-      const title = recordLooks[recordId]?.title ?? taskList.data?.items.find(i => i.id === recordId)?.title
-      if (!title) { openRecordFromInbox(recordId); return }
-      if (purpose === 'nudge') draftNudge({ id: recordId, title }); else consultAbout({ id: recordId, title })
+      const consult = (title: string) => { if (purpose === 'nudge') draftNudge({ id: recordId, title }); else consultAbout({ id: recordId, title }) }
+      const known = recordLooks[recordId]?.title ?? taskList.data?.items.find(i => i.id === recordId)?.title
+      if (known) { consult(known); return }
+      if (!currentCompany) return
+      // Answered after another company came on screen: nothing starts there (the company era).
+      const era = currentCompanyEra()
+      void getRecordCard(currentCompany.id, recordId).then(r => {
+        if (!inEra(era)) return
+        if (r?.success && r.card.record.title) consult(r.card.record.title); else openRecordFromInbox(recordId)
+      }, () => { if (inEra(era)) openRecordFromInbox(recordId) })
     },
     onOpenRecord: openRecordFromInbox,
     memberName: id => taskList.data?.members?.find(m => m.id === id)?.name ?? null,

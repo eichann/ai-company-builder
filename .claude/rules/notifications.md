@@ -752,14 +752,18 @@ the server's; the app draws the answer.
   (decorative, never named: the region's name is `WATCH_NAME` 「気づき」, `client/shared/thing-words.ts`), 「気になることが N
   件あります」 (`insightsHeadline`), 「14:30 に確かめました」 (the server's `checkedAt`, `insightsCheckedLine`), ［見張っているもの］
   (what is watched, 「サーバーで … に確かめました」, 確かめられていないもの plus the fixed 「ACB の外…で送ったメールの返事待ちは見ていません」).
-  Then 「確かめられていないもの」 lines (`insightsUncheckedLines`: off line since `checkedAt`, the server's coverage). A card
+  Then 「確かめられていないもの」 lines (`insightsUncheckedLines`: off line since `checkedAt`, the server's coverage) and,
+  always and small, 「ACB の外（Gmail から直接など）で送ったメールの返事待ちは見ていません」 (`INSIGHTS_NEVER_SEEN`). A card
   each for the server's `head` items, **3 at most** (`INSIGHT_HEAD_MAX`); the rest — and what the server keeps quiet —
   under 「ほかに N 件」, folded. A card: the server's two lines (`words`: titles and names were put in by the server with the
   member's reader — the app adds no title or id), **one blue button** and the others, and 「…」 with 後回し（明日の朝まで /
-  来週の月曜まで）and 要らない (`insights:mark`; after 要らない an optional reason). Off line (`unreached`) only opening is offered.
+  来週の月曜まで）and 要らない (`insights:mark`; after 要らない an optional reason, kept on screen even when that was the
+  last card). Off line (`unreached`) only opening is offered.
 - **A press only opens** (design D5; `InsightPress` has no approving, sending or changing kind — `model.test.ts` fails to
   compile otherwise): ［催促の下書きを作る］ → AppShell's `draftNudge` (`chat.consultAbout { purpose: 'nudge' }`, the task card's
-  path; the record's title from what the screen read, else the record's card, where the same button is); ［下書きを確かめて送る…］
+  path; the record's title from what the screen read, else read with the member's session (`getRecordCard`, the
+  server's answer; one answered after another company came on screen starts nothing — the company era), and a record
+  that cannot be read opens its card, which says why); ［下書きを確かめて送る…］
   → the command **`card.open { kind: 'mail', id: draftId }`** (`commands.md`; handled by `useInboxSlot`: the card where the
   inbox shows its cards, its row's when it is one); ［やることを開く］［待つ日を変える…］［返事は別の所で来た…］ → the record's card
   (`onOpenRecord`, 全社 first from a department not downloaded); ［〇〇さんにひとこと…］ (D6 b) → a consultation about the
@@ -776,7 +780,8 @@ the server's; the app draws the answer.
   what is open waits; each kind's blue button and only opening; no id or kind code in the words; off line lines),
   `tests/ui/insights-panel.spec.ts` (both frames: at the top of 受け箱, the fold, ［見張っているもの］, each button's target
   and `acted`, the card shown and the record open hide theirs, 後回し / 要らない and the reason, off line without 「…」,
-  the switch off → no panel) — mutation-checked.
+  the switch off → no panel; the always-shown line; a title read for the nudge; the reason after the last card) —
+  mutation-checked.
 - Not yet: the Mac notification of `review.desktop` (1-3), the 「閉じていた間」 line, the character's own part, the
   mute question after three 要らない (design §2-3).
 - Tests: `client/tests/insights-watch.test.ts` (the switch off and 404 / 403: nothing more asked; the review only when

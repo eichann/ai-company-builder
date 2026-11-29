@@ -98,9 +98,9 @@ export function useInsightsSlot({ companyId, onConsult, onOpenRecord, memberName
     // Seen while nothing shows too: opening the inbox asks main to read again (it may have something new).
     return (
       <div ref={seen} data-insights-slot>
-        {view && <InsightsPanel key={companyId} view={view} onPress={onPress} onSnooze={onSnooze} onDismiss={onDismiss}
+        <InsightsPanel key={companyId} view={view} onPress={onPress} onSnooze={onSnooze} onDismiss={onDismiss}
           reasonFor={shownPress.reasonFor} onReason={onReason} onReasonClose={() => setPress(p => ({ ...p, reasonFor: null }))}
-          error={shownPress.error} status={shownPress.status} />}
+          error={shownPress.error} status={shownPress.status} />
       </div>
     )
   }

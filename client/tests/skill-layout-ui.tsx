@@ -35,7 +35,8 @@
 //             「承認する」 lands (working through the inbox); with slow=1 it answers a second later
 //   insights  (with inbox=1) 気づき at the top of 受け箱, the member's switch on: 1 = four insights (three at the head, one
 //             folded; one about 見積の下書きを確かめる of tasks=1, one with a mail draft), many = five at the head, offline = 1 off
-//             line since 14:05 (only opening offered), off = the switch off; the presses are recorded (markInsight)
+//             line since 14:05 (only opening offered), one = that one on line, title = as 1 with the nudge's record readable
+//             (getRecordCard, recorded), off = the switch off; the presses are recorded (markInsight)
 //   manual    1 = the user manual's fictional company (client/tests/manual/scenes.ts): 検証A社 (other: 検証B社),
 //             山田 太郎 in 営業部 (訪問メモ, 提案書, 下書き), 総務部 not downloaded, three Skills, and one
 //             consultation (お礼メールの下書き) in 「AIへの相談」 with a chat server faked for reading it
@@ -670,7 +671,7 @@ if (params.get('insights')) {
     at('asked_overdue', 'task-asked0002', mode === 'many', { due: '2026-11-26', assignee: 'u-nakamura' }, { title: '議事録のまとめ', person: '中村' }),
     ...(mode === 'many' ? [at('asked_overdue', 'task-asked0003', true, { due: '2026-11-27', assignee: 'u-tanaka' }, { title: '請求書の確認', person: '田中' })] : []),
   ]
-  let items = mode === 'offline' ? all.slice(0, 1) : all
+  let items = mode === 'offline' || mode === 'one' ? all.slice(0, 1) : all
   const now = new Date()
   const today = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`
   const insightsState = (): InsightsState => mode === 'off'
@@ -680,6 +681,11 @@ if (params.get('insights')) {
     getInsightsState: async (companyId: string) => { record('getInsightsState', [companyId]); return insightsState() },
     refreshInsights: async (companyId: string) => { record('refreshInsights', [companyId]); return insightsState() },
     onInsightsChanged: changed.subscribe,
+    // ?insights=title: the nudge's record is read for its title (the screen has not read it); recorded.
+    ...(mode === 'title' ? { getRecordCard: async (companyId: string, recordId: string) => {
+      record('getRecordCard', [companyId, recordId])
+      return { success: true, card: { record: { ...RECORD_TASK, id: recordId, title: '見積の下書きを確かめる' } } } as never
+    } } : {}),
     // The draft's card opened from a 気づき: read and recorded (its contents are the mail card's own page, mail-draft-card-ui).
     getOutboundMail: async (companyId: string, messageId: string) => {
       record('getOutboundMail', [companyId, messageId])

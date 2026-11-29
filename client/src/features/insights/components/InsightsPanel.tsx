@@ -8,7 +8,8 @@ import { DISMISS_REASONS, INSIGHTS_NEVER_SEEN, INSIGHTS_WATCHED, SNOOZE_CHOICES,
 import type { InsightDismissReason, InsightSnooze } from '../../../../shared/insights'
 
 export interface InsightsPanelProps {
-  view: InsightsPanelView
+  /** Null: no card to show (the last one was just put away), only the answer to that press. */
+  view: InsightsPanelView | null
   onPress: (card: InsightCard, button: InsightButton) => void
   onSnooze: (card: InsightCard, until: InsightSnooze) => void
   onDismiss: (card: InsightCard) => void
@@ -28,6 +29,15 @@ export interface InsightsPanelProps {
  */
 export function InsightsPanel({ view, onPress, onSnooze, onDismiss, reasonFor, onReason, onReasonClose, error, status }: InsightsPanelProps) {
   const [foldedOpen, setFoldedOpen] = useState(false)
+  // The last card put away: no panel, only the optional reason after 「要らない」 (or a refusal) until answered or closed.
+  if (!view) {
+    return reasonFor || error
+      ? <section aria-label={WATCH_NAME} data-insights className="border-b border-[color:var(--color-border)] bg-bg pt-2">
+          <PressLines reasonFor={reasonFor} onReason={onReason} onReasonClose={onReasonClose} error={error} status={null} />
+        </section>
+      : null
+  }
+  const pressLines = <PressLines reasonFor={reasonFor} onReason={onReason} onReasonClose={onReasonClose} error={error} status={status} />
   return (
     <section aria-label={WATCH_NAME} data-insights className="border-b border-[color:var(--color-border)] bg-bg">
       <div className="flex flex-wrap items-center gap-x-2 gap-y-1 px-3 pt-2.5 pb-1.5">
@@ -42,15 +52,9 @@ export function InsightsPanel({ view, onPress, onSnooze, onDismiss, reasonFor, o
       {view.unchecked.map(line => (
         <p key={line} data-insights-unchecked className="px-3 pb-1 text-small text-warning-text">{line}</p>
       ))}
-      {error && <p role="alert" className="px-3 pb-1 text-small text-danger-text">{error}</p>}
-      {status && !error && <p role="status" className="px-3 pb-1 text-small text-success-text">{status}</p>}
-      {reasonFor && (
-        <div data-insights-reason className="flex flex-wrap items-center gap-1.5 px-3 pb-1.5 text-small text-text-muted">
-          <span>「要らない」にしました。よければ理由を選んでください：</span>
-          {DISMISS_REASONS.map(r => <Button key={r.reason} size="sm" variant="ghost" onClick={() => onReason(r.reason)}>{r.label}</Button>)}
-          <button type="button" aria-label="理由を選ばない" onClick={onReasonClose} className="rounded-control p-1 text-text-subtle hover:bg-surface-sunken hover:text-text"><X size={12} aria-hidden /></button>
-        </div>
-      )}
+      {/* Always, small (design §2-4): the watch never sees mail sent outside ACB. */}
+      <p data-insights-never className="px-3 pb-1 text-caption font-normal text-text-subtle">{INSIGHTS_NEVER_SEEN}</p>
+      {pressLines}
       <ul className="px-3 pb-2">
         {view.head.map(card => <Card key={card.key} card={card} offline={view.unreached} onPress={onPress} onSnooze={onSnooze} onDismiss={onDismiss} />)}
       </ul>
@@ -67,6 +71,21 @@ export function InsightsPanel({ view, onPress, onSnooze, onDismiss, reasonFor, o
       )}
     </section>
   )
+}
+
+/** The answer to the last press: a refusal, what was done, or the optional reason after 「要らない」. */
+function PressLines({ reasonFor, onReason, onReasonClose, error, status }: Pick<InsightsPanelProps, 'reasonFor' | 'onReason' | 'onReasonClose' | 'error' | 'status'>) {
+  return <>
+    {error && <p role="alert" className="px-3 pb-1 text-small text-danger-text">{error}</p>}
+    {status && !error && <p role="status" className="px-3 pb-1 text-small text-success-text">{status}</p>}
+    {reasonFor && (
+      <div data-insights-reason className="flex flex-wrap items-center gap-1.5 px-3 pb-1.5 text-small text-text-muted">
+        <span>「要らない」にしました。よければ理由を選んでください：</span>
+        {DISMISS_REASONS.map(r => <Button key={r.reason} size="sm" variant="ghost" onClick={() => onReason(r.reason)}>{r.label}</Button>)}
+        <button type="button" aria-label="理由を選ばない" onClick={onReasonClose} className="rounded-control p-1 text-text-subtle hover:bg-surface-sunken hover:text-text"><X size={12} aria-hidden /></button>
+      </div>
+    )}
+  </>
 }
 
 function Card({ card, offline, onPress, onSnooze, onDismiss }: { card: InsightCard; offline: boolean } & Pick<InsightsPanelProps, 'onPress' | 'onSnooze' | 'onDismiss'>) {
