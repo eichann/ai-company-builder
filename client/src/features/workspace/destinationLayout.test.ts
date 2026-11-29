@@ -1,7 +1,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import {
-  CONSULTATION_LIST_WIDTH, DESTINATION_LAYOUT_STORAGE, DESTINATION_STRIP_WIDTH, consultationListPlacement, parseDestinationLayout,
+  CONSULTATION_LIST_WIDTH, DESTINATION_LAYOUT_STORAGE, DESTINATION_STRIP_WIDTH, consultationListOpen, consultationListPlacement, parseDestinationLayout,
   serializeDestinationLayout,
 } from './destinationLayout'
 import { CLASSIC_LAYOUT_STORAGE, DEFAULT_LAYOUT, MIDDLE_MIN, fitLayout, layoutAfterResize, paneRange, paneSize, serializeLayout, withPaneSize, type PaneView } from './layoutTree'
@@ -105,4 +105,15 @@ test('with the list beside, a drag of the consultation or the list column stops 
   assert.equal(middleOf(window, { ...shown, files: withPaneSize(shown.files, 'fileTree', treeMax) }) - CONSULTATION_LIST_WIDTH, MIDDLE_MIN)
   // So a drag never makes the list fold under the pointer: at the drag's end it still fits beside.
   assert.equal(consultationListPlacement(withLayoutChat(shown, chatMax), window - DESTINATION_STRIP_WIDTH, ALL), 'beside')
+})
+
+test('the list opens when it comes beside and folds when it goes over; within one placement the member’s choice holds', () => {
+  assert.equal(consultationListOpen(null, 'beside'), true)
+  assert.equal(consultationListOpen(null, 'over'), false)
+  // A hand close beside, a hand open over: kept while the placement stays.
+  assert.equal(consultationListOpen({ placement: 'beside', open: false }, 'beside'), false)
+  assert.equal(consultationListOpen({ placement: 'over', open: true }, 'over'), true)
+  // Another placement: its default, whatever was chosen before.
+  assert.equal(consultationListOpen({ placement: 'beside', open: true }, 'over'), false)
+  assert.equal(consultationListOpen({ placement: 'over', open: false }, 'beside'), true)
 })

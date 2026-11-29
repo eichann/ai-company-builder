@@ -46,7 +46,11 @@ export interface DividerState { value: number; min: number; max: number; text: s
  * layoutTree.ts), divider drags and keys. `onCollapse`: the consultation was dragged well under
  * its minimum (the screen hides it).
  */
-export function useSplitLayout(companyId: string | undefined, view: PaneView, onCollapse: (paneId: string) => void, storage: LayoutStorage = CLASSIC_LAYOUT_STORAGE) {
+export function useSplitLayout(
+  companyId: string | undefined, view: PaneView, onCollapse: (paneId: string) => void, storage: LayoutStorage = CLASSIC_LAYOUT_STORAGE,
+  /** Whether what the frame may draw beside the consultation is drawn (the list is open). */
+  asideShown = true,
+) {
   const key = companyId ? storage.key(companyId) : undefined
   const [state, setState] = useState(() => ({ key, storage, layout: readLayout(key, storage), loaded: true }))
   // Another company or another frame: that entry is read; the one left is not written.
@@ -83,16 +87,22 @@ export function useSplitLayout(companyId: string | undefined, view: PaneView, on
     measure()
   }, [])
 
-  // What the frame draws beside the consultation (the destination frame's list) is decided on the sizes fitted
-  // without it; when it is drawn, it counts in every size rule (the drags stop before the middle's minimum).
-  const { chatAside: asideOf } = storage
-  const { shown, view: drawnView, chatAside } = useMemo(() => {
-    const fitted = fitLayout(state.layout, width, view, middleHeight)
-    const aside = asideOf?.(fitted, width, view) ?? 0
-    if (aside <= 0) return { shown: fitted, view, chatAside: 0 }
-    const withAside = { ...view, chatAside: aside }
-    return { shown: fitLayout(state.layout, width, withAside, middleHeight), view: withAside, chatAside: aside }
-  }, [state.layout, width, view, middleHeight, asideOf])
+  // What the frame may draw beside the consultation (the destination frame's list) is decided on the sizes fitted
+  // without it, again only when the window, the panes shown or the company change: never by the member's own drag or
+  // keys, so a divider never jumps under the pointer. Drawn only while `asideShown`; then it counts in every size
+  // rule (the drags stop before the middle's minimum).
+  const fitted = useMemo(() => fitLayout(state.layout, width, view, middleHeight), [state.layout, width, view, middleHeight])
+  const asideNow = storage.chatAside?.(fitted, width, view) ?? 0
+  const placeAt = `${key ?? ''}|${width}|${view.leftShown}|${view.chatShown}|${view.middleShown}`
+  const [placed, setPlaced] = useState<{ at: string; width: number } | null>(null)
+  if (storage.chatAside && placed?.at !== placeAt) setPlaced({ at: placeAt, width: asideNow })
+  const asideFits = placed?.at === placeAt ? placed.width : asideNow
+  const chatAside = asideShown ? asideFits : 0
+  const { shown, drawnView } = useMemo(() => {
+    if (chatAside <= 0) return { shown: fitted, drawnView: view }
+    const withAside = { ...view, chatAside }
+    return { shown: fitLayout(state.layout, width, withAside, middleHeight), drawnView: withAside }
+  }, [fitted, chatAside, state.layout, width, view, middleHeight])
   const latest = useLatestRef({ shown, view: drawnView, middleHeight })
   const onCollapseRef = useLatestRef(onCollapse)
 
@@ -141,6 +151,7 @@ export function useSplitLayout(companyId: string | undefined, view: PaneView, on
   /** 「いつもの形に戻す」: the first sizes (the screen shows every pane again). */
   const resetSizes = useCallback(() => {
     setState(s => ({ ...s, layout: DEFAULT_LAYOUT, loaded: false }))
+    setPlaced(null)
   }, [])
 
   const divider = useCallback((splitId: string, dividerIndex: number): DividerState | null => {
@@ -149,6 +160,9 @@ export function useSplitLayout(companyId: string | undefined, view: PaneView, on
     return t && { value: t.size, min: t.range.min, max: t.range.max, text }
   }, [shown, drawnView, width, windowSeen, middleHeight])
 
-  /** `chatAside`: the width drawn beside the consultation in its pane now (0 = none), on top of its size in `shown`. */
-  return { shown, chatAside, middleRef, startResize, resize, nudge, resetDivider, resetSizes, divider }
+  /**
+   * `asideFits`: the frame's part beside the consultation has room now (the list goes beside, else over); `chatAside`:
+   * the width drawn beside it in its pane (0 = none), on top of its size in `shown`.
+   */
+  return { shown, asideFits: asideFits > 0, chatAside, middleRef, startResize, resize, nudge, resetDivider, resetSizes, divider }
 }

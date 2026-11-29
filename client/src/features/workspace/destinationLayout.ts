@@ -30,6 +30,18 @@ export function consultationListPlacement(fitted: WorkspaceLayout, width: number
   return spareWidth(fitted, width, { ...view, chatAside: 0 }) >= CONSULTATION_LIST_WIDTH ? 'beside' : 'over'
 }
 
+/** The member's open / closed choice and the placement it was made in. */
+export interface ConsultationListChoice { placement: ConsultationListPlacement; open: boolean }
+
+/**
+ * Whether the list is open in `placement`: the member's choice while it was made in this placement, else the
+ * placement's default (beside: open, over: folded). So entering a placement folds or opens it, and within one an
+ * automatic change never undoes a hand open or close.
+ */
+export function consultationListOpen(choice: ConsultationListChoice | null, placement: ConsultationListPlacement): boolean {
+  return choice && choice.placement === placement ? choice.open : placement === 'beside'
+}
+
 const sized = (value: unknown, paneId: string): number | null => {
   if (typeof value !== 'number' || !Number.isFinite(value)) return null
   const limits = PANE_LIMITS[paneId] ?? {}

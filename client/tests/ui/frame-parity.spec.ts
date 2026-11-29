@@ -346,11 +346,13 @@ test('destination frame: the consultation list starts open beside the conversati
   await expect(consultationList(page)).toHaveAttribute('data-consultation-list', 'over')
   await page.screenshot({ path: 'test-results/frame-destinations-list-over.png' })
 
-  // Back to 1600: beside and open again; a hand close holds within that band too.
+  // Back to 1600: beside and open again; a hand close gives its room back to the middle and holds within that band.
   await page.setViewportSize({ width: 1600, height: 900 })
   await expect(consultationList(page)).toHaveAttribute('data-consultation-list', 'beside')
+  const besideMiddle = await middleWidth(page)
   await listToggle(page).click()
   await expect(consultationList(page)).toHaveCount(0)
+  await expect.poll(() => middleWidth(page)).toBe(besideMiddle + 256)
   await page.setViewportSize({ width: 1750, height: 900 })
   await expect(consultationList(page)).toHaveCount(0)
   await expect(conversation).toBeVisible()
@@ -373,6 +375,16 @@ test('destination frame: when the middle would get too narrow, the consultation 
   await expect(divider).toHaveAttribute('aria-valuenow', '700')
   await expect(page.getByText(MESSAGE)).toBeVisible()
   expect(await middleWidth(page)).toBeGreaterThanOrEqual(360)
+
+  // The member's own resize never brings the list back under the pointer (Codex review): the divider follows the keys.
+  await divider.focus()
+  for (let i = 0; i < 2; i++) await page.keyboard.press('Shift+ArrowRight')
+  await expect(divider).toHaveAttribute('aria-valuenow', '572')
+  await expect(consultationList(page)).toHaveCount(0)
+  // A change of the window decides again: now it fits beside.
+  await page.setViewportSize({ width: 1720, height: 900 })
+  await expect(consultationList(page)).toHaveAttribute('data-consultation-list', 'beside')
+  await expect(divider).toHaveAttribute('aria-valuenow', '572')
   expectNoPageErrors(state)
 })
 
