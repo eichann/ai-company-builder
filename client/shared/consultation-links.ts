@@ -74,13 +74,29 @@ export function linksOf(session: Pick<ChatSession, 'links' | 'topicRecordId' | '
   return reconcileLinks(session.links, session.topicRecordId, session.updatedAt)
 }
 
-/** `links` with one more record linked (not the main topic). Linked already → unchanged; full → refused. */
+/**
+ * `links` with one more record linked (not the main topic); full → refused. Linked already (not as the main topic) → the
+ * same link, made again at `at`: whoever linked it last owns its 取り消す (`removeLink.at`), so an undo of an earlier add
+ * never takes off a link someone linked again since. The main topic stays as it is.
+ */
 export function withLinkAdded(links: readonly StoredConsultationLink[] | undefined, ref: unknown, at: string): StoredConsultationLink[] {
   const { kind, id } = checkedRef(ref)
   const current = [...(links ?? [])]
-  if (current.some(link => isRecordLink(link) && link.id === id)) return current
+  const index = current.findIndex(link => isRecordLink(link) && link.id === id)
+  if (index >= 0) {
+    const found = current[index] as ConsultationLink
+    if (!found.main) current[index] = { ...found, at }
+    return current
+  }
   if (current.length >= MAX_CONSULTATION_LINKS) throw new Error(CONSULTATION_LINKS_FULL)
   return [...current, { kind, id, at }]
+}
+
+/** When the link to `ref`'s record was made (last), or undefined when it is not linked. */
+export function linkMadeAt(links: readonly StoredConsultationLink[] | undefined, ref: unknown): string | undefined {
+  const { id } = checkedRef(ref)
+  const found = (links ?? []).find((link): link is ConsultationLink => isRecordLink(link) && link.id === id)
+  return found?.at
 }
 
 /**

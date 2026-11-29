@@ -1082,6 +1082,21 @@ test('取り消す of a dropped consultation link, after its topic changed elsew
   expectNoPageErrors(state)
 })
 
+// Another window linked the same やること again (after taking it off, or while it was linked) between the drop and 取り消す:
+// the store compares the link's time, so the newer link stays and the notice says why.
+test('取り消す of a dropped consultation link never takes off the same link another window made again since', async ({ page }) => {
+  const state = await openPreview(page, 'task-card')
+  const { links, drop } = await dropOnLinks(page, 'application/x-acb-consultation', { sessionId: 's-9', title: '会場の相談', topicRecordId: 'task-0000bb' })
+  await drop()
+  const done = links.getByRole('status').filter({ hasText: 'にもつなぎました' })
+  await page.evaluate(() => { (window as unknown as { __acbRelink: (s: string, id: string) => void }).__acbRelink('s-9', 'task-0000aa') })
+  await done.getByRole('button', { name: '取り消す' }).click()
+  await expect(links.getByRole('alert')).toHaveText('取り消せませんでした。ほかの画面でもう一度つながれたためです。')
+  await expect(page.locator('#acted')).toHaveText('link s-9+task-0000aa,unchanged s-9')
+  expect(await page.evaluate(() => (window as unknown as { __acbConsultations: Record<string, { links: string[] }> }).__acbConsultations['s-9'].links)).toEqual(['task-0000aa'])
+  expectNoPageErrors(state)
+})
+
 // The drag's copy is stale (it said 「no topic」, another screen set one since): the history read at the drop decides, so
 // the topic is not replaced; the record is linked instead (reviews of S7). The store's own compare-and-change covers a
 // change between that read and the write (chat-history-store.test.ts).

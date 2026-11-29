@@ -7,7 +7,7 @@ import type { DropLinkChoice, DroppedThing } from '../../../shared/link-drop'
 import { draggedConsultation, draggedFilePaths, draggedRecord, isLinkableDrag } from '../lib/dragTypes'
 import { consultationLinkState, dropLinkOnRecord, patchConsultation, undoDropLink, type ConsultationTopics, type LinkDrops } from '../ipc/link-drop'
 import { topicOnDrop } from '../../../shared/consultation-topics'
-import { isRecordLink, linksOf } from '../../../shared/consultation-links'
+import { isRecordLink, linkMadeAt, linksOf } from '../../../shared/consultation-links'
 import type { ChatSession } from '../../../shared/chat-history'
 
 /** What the last drop left: what happened with ［取り消す］, a question with its choices, or why not. */
@@ -40,6 +40,9 @@ export const DROP_REFUSAL_MS = 5000
 
 /** 取り消す of a link added by a drop, refused because the consultation's topic changed meanwhile. */
 export const UNDO_TOPIC_CHANGED = '取り消せませんでした。この相談の主な話題が変わったためです。'
+
+/** 取り消す of a link added by a drop, refused because another window linked the same record again since. */
+export const UNDO_LINKED_AGAIN = '取り消せませんでした。ほかの画面でもう一度つながれたためです。'
 
 /** Whether the stored consultation still links `recordId` (by any link). */
 const linksTo = (session: ChatSession, recordId: string): boolean => !!linksOf(session)?.some(link => isRecordLink(link) && link.id === recordId)
@@ -130,12 +133,15 @@ export function useLinkDrop({ companyId, rootPath, targetWord, onChanged, localF
     if (!after) { gone(); return }
     // The topic as the link was added; it became this record meanwhile (another screen) → no 取り消す: that would take the topic off.
     const topicThen = after.topicRecordId ?? null
+    // The link this drop made (its time): 取り消す takes off that one only, never one another window linked again since.
+    const madeAt = linkMadeAt(linksOf(after), { kind: 'record', id: targetId })
     setNotice(targetId, {
       kind: 'done', text: `${name}をこの${targetWord}にもつなぎました（主な話題はそのままです）`,
-      undo: topicThen === targetId ? null : async () => {
+      undo: topicThen === targetId || !madeAt ? null : async () => {
         // Taken off only while the topic is still what it was; done only when the link is really gone.
-        const back = await patch({ removeLink: { kind: 'record', id: targetId }, ifTopicRecordId: topicThen })
-        setNotice(targetId, back && !linksTo(back, targetId) ? { kind: 'done', text: '取り消しました', undo: null } : { kind: 'error', text: UNDO_TOPIC_CHANGED })
+        const back = await patch({ removeLink: { kind: 'record', id: targetId, at: madeAt }, ifTopicRecordId: topicThen })
+        const failed = !back || (back.topicRecordId ?? null) !== topicThen ? UNDO_TOPIC_CHANGED : linksTo(back, targetId) ? UNDO_LINKED_AGAIN : null
+        setNotice(targetId, failed ? { kind: 'error', text: failed } : { kind: 'done', text: '取り消しました', undo: null })
         onChanged?.()
       },
     })
