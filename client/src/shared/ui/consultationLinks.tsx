@@ -40,7 +40,7 @@ export function consultationLinks(consultations: readonly LinkedConsultation[], 
     ask: (
       <button type="button" data-consult-about onClick={() => onConsult(false)}
         title={rows.length > 0 ? 'この件につながっている相談の続きを、右に開きます' : 'この件について、新しく AI に相談します'}
-        className="inline-flex shrink-0 items-center gap-1 rounded-control border border-border-control bg-surface-raised px-2 py-0.5 text-small text-link hover:bg-selected-bg">
+        className="inline-flex shrink-0 items-center whitespace-nowrap gap-1 rounded-control border border-border-control bg-surface-raised px-2 py-0.5 text-small text-link hover:bg-selected-bg">
         <ChatCircleDots size={13} aria-hidden />{consultAboutLabel(rows.length)}
       </button>
     ),

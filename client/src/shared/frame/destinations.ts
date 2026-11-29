@@ -16,4 +16,10 @@ export interface Destination {
    * is shown. Either way it then stays mounted, hidden, to keep its state.
    */
   mount: 'always' | 'once-opened'
+  /**
+   * A 'list' place whose rows need more room than the list column's own minimum (受け箱・連絡: words and buttons on a
+   * row): the column is drawn at least this wide (px) while it is shown and the window has room; the size the member
+   * chose for every place is kept.
+   */
+  listMin?: number
 }

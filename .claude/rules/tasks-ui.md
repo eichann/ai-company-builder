@@ -441,7 +441,8 @@ not awaited: `records.md` "Whose turn it was"). Order (owner: 成果物は相談
    person (担当 自分, 「自分が担当する」), never for who can see.
 
 Every record opens in one layout (`src/shared/ui/RecordPage.tsx`: the kind's icon and name, short
-chips, the big title with the actions beside it, where it came from, the body, folded fields and
+chips, the big title with the actions beside it — under it, wrapping, when the middle is narrow: the title keeps
+`basis-56`, never one character a line (`narrow-columns.spec.ts`) —, where it came from, the body, folded fields and
 経緯) with 「つながっているもの」 as a table of contents on the right (`src/shared/ui/LinkedColumn.tsx`):
 what is linked **directly**, one group per kind by its plain name (`typeLabel` = `thingName`, so
 案件 and プロジェクト stay two groups and 「まとまり」「やりとり」 never show), in a fixed order (`groupLinks`,

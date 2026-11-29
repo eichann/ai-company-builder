@@ -93,7 +93,8 @@ export function useSplitLayout(
   // rule (the drags stop before the middle's minimum).
   const fitted = useMemo(() => fitLayout(state.layout, width, view, middleHeight), [state.layout, width, view, middleHeight])
   const asideNow = storage.chatAside?.(fitted, width, view) ?? 0
-  const placeAt = `${key ?? ''}|${width}|${view.leftShown}|${view.chatShown}|${view.middleShown}`
+  // A place with a wider list column (`listMin`) changes the panes' sizes like showing a pane does: decided again too.
+  const placeAt = `${key ?? ''}|${width}|${view.leftShown}|${view.chatShown}|${view.middleShown}|${view.listMin ?? 0}`
   const [placed, setPlaced] = useState<{ at: string; width: number } | null>(null)
   if (storage.chatAside && placed?.at !== placeAt) setPlaced({ at: placeAt, width: asideNow })
   const asideFits = placed?.at === placeAt ? placed.width : asideNow

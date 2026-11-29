@@ -205,3 +205,29 @@ test('resizing the bottom panel moves no width, and resizing a width keeps the p
 test('a height shown while dragging is the share of the window\'s height', () => {
   assert.equal(sizeText(260, 800, 'height'), '260px（画面の高さの 33%）')
 })
+
+test('a place with its own list minimum (受け箱): drawn that wide over a narrower saved size, the saved size kept, the window still wins', () => {
+  const inbox: PaneView = { ...ALL, listMin: 400 }
+  const l = sized(416, 260)
+  // Room enough: 400 px, and the consultation gives way first so the middle keeps its minimum.
+  const wide = fitLayout(l, 1400, inbox)
+  assert.equal(treeOf(wide), 400)
+  assert.equal(treeOf(fitLayout(l, 1400, ALL)), 260)
+  const tight = fitLayout(l, 1120, inbox)
+  assert.equal(treeOf(tight), 400)
+  assert.ok(middleOf(tight, 1120) >= MIDDLE_MIN)
+  // A small window takes the column under it (never under the column's own 200), the middle still at its minimum.
+  const small = fitLayout(l, 920, inbox)
+  assert.ok(treeOf(small) < 400 && treeOf(small) >= PANE_LIMITS.fileTree.min!)
+  assert.ok(middleOf(small, 920) >= MIDDLE_MIN)
+  // A saved size above it is drawn as saved; a drag stops at it while the window has room.
+  assert.equal(treeOf(fitLayout(sized(416, 500), 1600, inbox)), 500)
+  assert.equal(paneRange('fileTree', wide, 1400, inbox).min, 400)
+  assert.equal(paneRange('fileTree', fitLayout(l, 1400, ALL), 1400, ALL).min, PANE_LIMITS.fileTree.min)
+  // Resizing the consultation while 受け箱 is shown saves the list's own 260, not the 400 drawn (Codex review).
+  const afterChat = layoutAfterResize(l, wide, 'screen', 'chat', 430)
+  assert.equal(chatOf(afterChat), 430)
+  assert.equal(treeOf(afterChat), 260)
+  // Resizing the list itself there saves what the member chose.
+  assert.equal(treeOf(layoutAfterResize(l, wide, 'files', 'fileTree', 450)), 450)
+})
