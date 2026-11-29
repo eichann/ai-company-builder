@@ -45,7 +45,7 @@ interface Result {
   reloaded: { zoom: number; scrollY: number; keyboard: { app: boolean; doc: boolean } }
   lateAutofocus: { shown: { scrollY: number; focused: string }; hiddenTwice: number }
   backFromSource: { hiddenAtOnce: boolean; oldGone: boolean; oldServed: number; scrollY: number; plainCloseThenOpen: number }
-  backToApp: { clickedIn: { app: boolean; doc: boolean }; after: { app: boolean; doc: boolean } }
+  backToApp: { clickedIn: { app: boolean; doc: boolean }; after: { app: boolean; doc: boolean }; reloaded: boolean; focusedByLoad: boolean; inClickWindow: boolean }
   links: { events: unknown[]; stayed: boolean }
   crashEvents: unknown[]
   review: { syntheticTries: number; afterSynthetic: number; selections: unknown[]; pageHooksCalled: string[]; marked: boolean; found: string }
@@ -183,8 +183,11 @@ test('a document never takes the keyboard by itself (its load, focus(), autofocu
 })
 
 test('a click into the document no longer counts once the member went back to the app: a reload on blur takes nothing', { skip }, () => {
-  assert.deepEqual(result.backToApp.clickedIn, { app: false, doc: true }, 'control: the click gave it the keyboard')
-  assert.deepEqual(result.backToApp.after, { app: true, doc: false })
+  const b = result.backToApp
+  assert.deepEqual(b.clickedIn, { app: false, doc: true }, 'control: the click gave it the keyboard')
+  assert.deepEqual([b.reloaded, b.focusedByLoad], [true, true], 'control: the page reloaded on blur and its load focused the view')
+  assert.deepEqual(b.after, { app: true, doc: false })
+  assert.equal(b.inClickWindow, true, 'control: the keyboard came back within FOCUS_CLICK_WINDOW_MS of the click, so only forgetting the click on blur gave it back')
 })
 
 test('shown over its tab: placed at the app page\'s zoom, visible and unmuted; another window cannot move it', { skip }, () => {

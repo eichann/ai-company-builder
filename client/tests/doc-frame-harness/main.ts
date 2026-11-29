@@ -16,7 +16,7 @@ import fs from 'node:fs'
 import net from 'node:net'
 import path from 'node:path'
 import { registerLocalFileScheme } from '../../electron/electron-adapter'
-import { createDocViewShell, DOC_PARTITION } from '../../electron/doc-view'
+import { createDocViewShell, DOC_PARTITION, FOCUS_CLICK_WINDOW_MS } from '../../electron/doc-view'
 import { startRefusingProxy } from '../../electron/browser-window'
 import { createDocFrames } from '../../electron/features/doc-frames/protocol'
 import { createDocViews } from '../../electron/features/doc-frames/views'
@@ -385,35 +385,76 @@ async function run() {
   await wait(1500)
   result.fullScreen = { before: fullScreenBefore, after: win.isFullScreen(), pageFullScreen: await win.webContents.executeJavaScript('!!document.fullscreenElement'), keyboard: keyboard() }
   // Hidden again (an overlay): hidden, muted, and the keyboard the document had goes back to the app.
-  doc.contents.sendInputEvent({ type: 'mouseDown', x: 20, y: 20, button: 'left', clickCount: 1 })
-  doc.contents.focus()
-  await wait(300)
-  const before = keyboard()
-  views.place(doc.viewId, win.webContents.id, null)
-  await wait(300)
-  result.hiddenAgain = { focusedBefore: before.doc, visible: viewOf(doc.viewId).getVisible(), muted: doc.contents.isAudioMuted(), visibility: await js('document.visibilityState'), keyboard: keyboard() }
+  result.hiddenAgain = await whileFocused(async () => {
+    views.place(doc.viewId, win.webContents.id, { x: 0, y: 0, width: 800, height: 600 })
+    doc.contents.sendInputEvent({ type: 'mouseDown', x: 20, y: 20, button: 'left', clickCount: 1 })
+    doc.contents.focus()
+    await wait(300)
+    const before = keyboard()
+    views.place(doc.viewId, win.webContents.id, null)
+    await wait(300)
+    return { focusedBefore: before.doc, visible: viewOf(doc.viewId).getVisible(), muted: doc.contents.isAudioMuted(), visibility: await js('document.visibilityState'), keyboard: keyboard() }
+  })
   // Zoom and reload: the zoom stays, and the scroll position is kept.
-  views.place(doc.viewId, win.webContents.id, { x: 0, y: 0, width: 800, height: 600 })
-  views.zoom(doc.viewId, win.webContents.id, 2)
-  await js('window.scrollTo(0, 600)')
-  await reloadSettled(doc.viewId, doc.contents)
-  // The load focused the view; the shell judges that focus FOCUS_CHECK_DELAY_MS later (2 s at most here).
-  for (let i = 0; i < 40 && !keyboard().app; i++) await wait(50)
-  result.reloaded = { zoom: doc.contents.getZoomFactor(), scrollY: await js('window.scrollY'), keyboard: keyboard() }
+  result.reloaded = await whileFocused(async () => {
+    views.place(doc.viewId, win.webContents.id, { x: 0, y: 0, width: 800, height: 600 })
+    views.zoom(doc.viewId, win.webContents.id, 2)
+    await js('window.scrollTo(0, 600)')
+    await reloadSettled(doc.viewId, doc.contents)
+    // The load focused the view; the shell judges that focus FOCUS_CHECK_DELAY_MS later (2 s at most here).
+    for (let i = 0; i < 40 && !keyboard().app; i++) await wait(50)
+    return { zoom: doc.contents.getZoomFactor(), scrollY: await js('window.scrollY'), keyboard: keyboard() }
+  })
   views.zoom(doc.viewId, win.webContents.id, 1)
   // The member clicks into the document, then goes back to the app within the click's window; the
   // page reloads itself when it loses the keyboard (a load focuses the view): the app keeps it.
-  await js('window.onblur = () => location.reload(); 0')
-  doc.contents.sendInputEvent({ type: 'mouseDown', x: 20, y: 20, button: 'left', clickCount: 1 })
-  doc.contents.sendInputEvent({ type: 'mouseUp', x: 20, y: 20, button: 'left', clickCount: 1 })
-  doc.contents.focus()
-  await wait(100)
-  const clickedIn = keyboard()
-  win.webContents.focus()
-  await wait(1000)
-  for (let i = 0; i < 50 && doc.contents.isLoading(); i++) await wait(100)
-  await wait(300)
-  result.backToApp = { clickedIn, after: keyboard() }
+  // Measured while the window holds the system's focus: on CI the window once lost it during this
+  // measurement (neither the app nor the document focused; reproduced by activating Finder mid-way).
+  // It waits for what happens, not for a fixed time: the reload's load, the focus the load gives the
+  // view, then the shell's judgement that gives the keyboard back. It shows the guard only when the
+  // keyboard came back within the click's window, measured when the app's page got it (not when the
+  // shell's timer was due: on a busy computer it runs late, and after FOCUS_CLICK_WINDOW_MS the click
+  // has expired by itself, guard or not): one that came back later is taken again, a few times at most.
+  const backToApp = async () => {
+    await js('window.onblur = () => location.reload(); 0')
+    let focusAt: number | null = null
+    let appBackAt: number | null = null
+    let loading = false
+    const onStart = () => { loading = true }
+    const onFocus = () => { if (loading) focusAt ??= Date.now() }
+    const onAppFocus = () => { if (focusAt !== null) appBackAt ??= Date.now() }
+    win.webContents.on('focus', onAppFocus)
+    let onLoaded = () => {}
+    doc.contents.on('did-start-loading', onStart)
+    doc.contents.on('focus', onFocus)
+    const reload = new Promise<boolean>(resolve => {
+      onLoaded = () => { if (loading) resolve(true) }
+      doc.contents.on('did-finish-load', onLoaded)
+      void wait(5_000).then(() => resolve(false))
+    })
+    const clickAt = Date.now()
+    doc.contents.sendInputEvent({ type: 'mouseDown', x: 20, y: 20, button: 'left', clickCount: 1 })
+    doc.contents.sendInputEvent({ type: 'mouseUp', x: 20, y: 20, button: 'left', clickCount: 1 })
+    doc.contents.focus()
+    for (let i = 0; i < 20 && !doc.contents.isFocused(); i++) await wait(10)
+    const clickedIn = keyboard()
+    win.webContents.focus()
+    const reloaded = await reload
+    // The shell judges a focus FOCUS_CHECK_DELAY_MS after it (2 s at most here).
+    for (let i = 0; i < 40 && !(appBackAt !== null && keyboard().app && !keyboard().doc); i++) await wait(50)
+    const after = keyboard()
+    doc.contents.off('did-start-loading', onStart)
+    doc.contents.off('focus', onFocus)
+    doc.contents.off('did-finish-load', onLoaded)
+    win.webContents.off('focus', onAppFocus)
+    const backAfterClick = appBackAt === null ? null : appBackAt - clickAt
+    return { clickedIn, after, reloaded, focusedByLoad: focusAt !== null, inClickWindow: backAfterClick !== null && backAfterClick <= FOCUS_CLICK_WINDOW_MS }
+  }
+  for (let attempt = 1; ; attempt++) {
+    const measured = await whileFocused(backToApp)
+    result.backToApp = measured
+    if (measured.inClickWindow || attempt === 3) break
+  }
   result.hostAPI = await win.webContents.executeJavaScript('typeof window.electronAPI', true)
   result.windowsAfterPopup = BrowserWindow.getAllWindows().length
   // Give preconnect and WebRTC time to try.
@@ -476,22 +517,24 @@ async function run() {
   result.otherViewId = other?.viewId ?? null
 
   // A view closed while it has the keyboard (中身 by ⌘⇧V, the tab closed): the keyboard goes back to the app.
-  const third = await open(path.join(folder, 'page2.html'))
-  views.place(third.viewId, win.webContents.id, { x: 0, y: 0, width: 800, height: 600 })
-  await wait(300)
-  // Give the document the keyboard by a click (as the member does). On a busy CI Mac one click was not
-  // always enough (the control below failed twice on PR #796): click again until it holds, at most
-  // ~3 s, so the test measures the close, not the click's timing.
-  for (let i = 0; i < 10 && !third.contents.isFocused(); i++) {
-    third.contents.sendInputEvent({ type: 'mouseDown', x: 20, y: 20, button: 'left', clickCount: 1 })
-    third.contents.sendInputEvent({ type: 'mouseUp', x: 20, y: 20, button: 'left', clickCount: 1 })
-    third.contents.focus()
+  result.closedWithKeyboard = await whileFocused(async () => {
+    const third = await open(path.join(folder, 'page2.html'))
+    views.place(third.viewId, win.webContents.id, { x: 0, y: 0, width: 800, height: 600 })
     await wait(300)
-  }
-  const closedHad = { app: win.webContents.isFocused(), doc: third.contents.isFocused() }
-  views.close(third.viewId, win.webContents.id)
-  await wait(500)
-  result.closedWithKeyboard = { before: closedHad, appAfter: win.webContents.isFocused() }
+    // Give the document the keyboard by a click (as the member does). On a busy CI Mac one click was not
+    // always enough (the control below failed twice on PR #796): click again until it holds, at most
+    // ~3 s, so the test measures the close, not the click's timing.
+    for (let i = 0; i < 10 && !third.contents.isFocused(); i++) {
+      third.contents.sendInputEvent({ type: 'mouseDown', x: 20, y: 20, button: 'left', clickCount: 1 })
+      third.contents.sendInputEvent({ type: 'mouseUp', x: 20, y: 20, button: 'left', clickCount: 1 })
+      third.contents.focus()
+      await wait(300)
+    }
+    const closedHad = { app: win.webContents.isFocused(), doc: third.contents.isFocused() }
+    views.close(third.viewId, win.webContents.id)
+    await wait(500)
+    return { before: closedHad, appAfter: win.webContents.isFocused() }
+  })
 
   // A page whose autofocus field comes after its load (a first frame later than the load, as under
   // CPU load, made certain): reloaded, the member stays where they were scrolled. Then hidden and
