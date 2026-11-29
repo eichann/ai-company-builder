@@ -13,6 +13,7 @@ import assert from 'node:assert/strict'
 import fs from 'node:fs'
 import path from 'node:path'
 import { commitRepo, git, loadMain, writeFiles, SERVER_URL, type MainHarness } from './ipc-harness/main-harness.ts'
+import { app } from './ipc-harness/fake-electron.ts'
 import type { ChatSession } from '../shared/chat-history'
 import { AUTH_SERVER_CHANGED } from '../electron/features/auth/ipc.ts'
 
@@ -26,6 +27,13 @@ before(async () => {
 after(() => h.shutdown())
 
 const FAKE_KEY = 'sk-ant-FAKE-test-key-WXYZ'
+
+// Staging 2026-11-29: each feature's quit hook was its own `app` listener, and Node warned at 11 `before-quit`
+// listeners. Main's hooks run behind one listener per event (voice input, started in app.whenReady, keeps its own).
+test('quitting: the features\' quit hooks share one app listener per event, far under Node\'s warning', () => {
+  assert.ok(app.listenerCount('before-quit') <= 2, `before-quit: ${app.listenerCount('before-quit')} listeners`)
+  assert.ok(app.listenerCount('will-quit') <= 1, `will-quit: ${app.listenerCount('will-quit')} listeners`)
+})
 
 test('settings: defaults, validation, persisted in userData/config.json', async () => {
   const configFile = path.join(h.userData, 'config.json')

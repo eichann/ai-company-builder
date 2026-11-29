@@ -157,7 +157,9 @@ one place an added agent brings its own controls; everything else asks the regis
 - A row's second line while no turn runs (`conversationLine`, `conversationRows.ts`): the draft
   (「下書き：…」), else the last words (`sessionPreview`: a reply's last text between tool calls — what it said once
   its work was done, not the notes it wrote to itself on the way, often English (staging 2026-11-29) —; it skips a
-  reply that was only tool work);
+  reply that was only tool work), as plain words (`plainPreviewText`, `client/shared/chat-history-summary.ts`, staging
+  2026-11-29: no Markdown emphasis, heading / list marks, link targets, backticks or HTML tags, and a fenced block — a
+  rich reply's slide or diagram — dropped whole; applied to a summary stored before too, display only);
   「（まだ何も書いていません）」 only while the member has sent nothing; a consultation already had with no
   words to show (one the app started) has no line — never an invitation to start. A new consultation is
   titled 「新しい相談」 (`chat.newChat`; saved titles stay). Test: `src/features/chat/conversation-line.test.ts`.

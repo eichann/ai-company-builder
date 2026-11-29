@@ -17,13 +17,78 @@ export function sessionPreview(session: Pick<ChatSession, 'messages'>): string {
     if (message.id === '1' || message.appInstruction || !message.content.trim()) continue
     const pieces = message.content.split(/\[Tool:[^\]]*\]/)
     for (let p = pieces.length - 1; p >= 0; p--) {
-      // Clean only a bounded head: a piece can be tens of KB and only 120 characters are shown.
-      const line = pieces[p].slice(0, SUMMARY_PREVIEW_CHARS * 8).replace(/\s+/g, ' ').trim().slice(0, SUMMARY_PREVIEW_CHARS)
+      // Fenced blocks go first over the whole piece (one linear pass), then only a bounded head is cleaned: a piece can be
+      // tens of KB and only 120 characters are shown.
+      const line = plainPreviewText(withoutFencedBlocks(pieces[p]).slice(0, SUMMARY_PREVIEW_CHARS * 8)).slice(0, SUMMARY_PREVIEW_CHARS)
       if (line) return line
     }
     // A reply that was only tool work has no words: the words before it are the preview.
   }
   return ''
+}
+
+/**
+ * Fenced code blocks (``` or ~~~, any info string such as `acb-slide`) removed whole; one cut off by the end goes to the
+ * end. With lines, a fence opens and closes only on a line of its own (as Markdown reads it: backticks inside the code
+ * never close it); a stored preview has no lines left, so there any run of three closes the one that opened.
+ */
+function withoutFencedBlocks(text: string): string {
+  if (!text.includes('\n')) return withoutFencesInOneLine(text)
+  const kept: string[] = []
+  let fence: string | null = null
+  for (const line of text.split('\n')) {
+    if (fence) {
+      const close = /^ {0,3}(`{3,}|~{3,})[ \t]*$/.exec(line)
+      if (close && close[1][0] === fence[0] && close[1].length >= fence.length) fence = null
+      continue
+    }
+    const open = /^ {0,3}(`{3,}|~{3,})/.exec(line)
+    if (open) fence = open[1]
+    else kept.push(line)
+  }
+  return kept.join('\n')
+}
+
+function withoutFencesInOneLine(text: string): string {
+  const open = /(`{3,}|~{3,})/g
+  let out = ''
+  let from = 0
+  for (let m = open.exec(text); m; m = open.exec(text)) {
+    out += text.slice(from, m.index) + ' '
+    const close = text.indexOf(m[1], m.index + m[1].length)
+    if (close < 0) return out
+    from = close + m[1].length
+    open.lastIndex = from
+  }
+  return out + text.slice(from)
+}
+
+/**
+ * The words of a reply as one plain line for the consultation list (staging 2026-11-29: rows showed `**`, a whole
+ * ```` ```acb-slide <div style=… ```` block and inline-code backticks): tool markers, fenced blocks (a rich reply's slide or
+ * diagram is no words), HTML tags, Markdown emphasis, heading / list / quote marks and link targets removed, inline code
+ * kept as its text, whitespace one space. Display only: what is stored in a conversation is never changed.
+ */
+export function plainPreviewText(text: string): string {
+  // Inline code is its words as written: set aside first, so neither the tag nor the emphasis rules touch `a<b`.
+  const code: string[] = []
+  const words = withoutFencedBlocks(text.replace(/\[Tool:[^\]]*\]/g, ' '))
+    .replace(/`+([^`]*)`+/g, (_, inner: string) => `${code.push(inner) - 1}`)
+    .replace(/`/g, '')
+    .replace(/<!--[\s\S]*?(?:-->|$)/g, ' ')
+    .replace(/<((?:https?|mailto):[^<>\s]+)>/g, '$1')
+    // A tag, or one cut off by the end of a stored preview (`<div style=…`: a name, then nothing or an attribute);
+    // never 「a < b」 or 「a<b です」.
+    .replace(/<\/?[A-Za-z][A-Za-z0-9-]*(?:\s[^<>]*)?>/g, ' ')
+    .replace(/<[A-Za-z][A-Za-z0-9-]*(?:\s+[\w:-]+=[^<>]*)?$/, ' ')
+    .replace(/!\[([^\]]*)\]\([^)]*\)?/g, '$1')
+    .replace(/\[([^\]]+)\]\([^)]*\)?/g, '$1')
+    .replace(/^[ \t]*(?:#{1,6}[ \t]+|>[ \t]?|[-*+][ \t]+|\d+[.)][ \t]+)/gm, '')
+    .replace(/(\*\*|__|~~)(.+?)\1/g, '$2')
+    .replace(/\*(\S(?:[^*]*?\S)?)\*/g, '$1')
+    .replace(/(^|[^\p{L}\p{N}_])_(\S(?:[^_]*?\S)?)_(?![\p{L}\p{N}_])/gu, '$1$2')
+    .replace(/\*\*|~~/g, '')
+  return words.replace(/(\d+)/g, (_, i: string) => code[Number(i)] ?? '').replace(/\s+/g, ' ').trim()
 }
 
 /** Everything the session lists need, without the message bodies. */

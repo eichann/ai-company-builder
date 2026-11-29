@@ -60,11 +60,40 @@ const send = <C extends SendChannel>(channel: C, ...args: SendArgs<C>): void => 
 }
 const sendSync = <C extends SyncChannel>(channel: C, ...args: SyncArgs<C>): SyncResult<C> =>
   ipcRenderer.sendSync(channel, ...args)
-/** Listen to a main → renderer event; returns the unsubscribe. */
+type Subscriber = (...payload: unknown[]) => void
+/** Each channel's subscribers, behind one ipcRenderer listener while any is there. */
+const subscribers = new Map<string, { listener: (_event: unknown, ...payload: unknown[]) => void; callbacks: Set<Subscriber> }>()
+
+/**
+ * Listen to a main → renderer event; returns the unsubscribe. Every open consultation tab stays mounted and listens
+ * (chat history, hand-off memo, voice, questions and approvals), so ~30 tabs meant ~30 ipcRenderer listeners per
+ * channel and Node's MaxListenersExceededWarning (staging 2026-11-29) though each was removed with its tab. One
+ * ipcRenderer listener per channel fans out to them instead, and goes when the last one unsubscribes.
+ */
 function subscribe<C extends EventChannel>(channel: C, callback: (...payload: EventPayload<C>) => void): () => void {
-  const listener = (_event: unknown, ...payload: EventPayload<C>) => callback(...payload)
-  ipcRenderer.on(channel, listener)
-  return () => { ipcRenderer.removeListener(channel, listener) }
+  let entry = subscribers.get(channel)
+  if (!entry) {
+    const callbacks = new Set<Subscriber>()
+    const listener = (_event: unknown, ...payload: unknown[]) => {
+      // A copy: a callback may unsubscribe (or subscribe) while the event is handed out.
+      for (const each of [...callbacks]) {
+        // One failing subscriber never keeps the event from the others; its error is still reported.
+        try { each(...payload) } catch (error) { setTimeout(() => { throw error }) }
+      }
+    }
+    entry = { listener, callbacks }
+    subscribers.set(channel, entry)
+    ipcRenderer.on(channel, listener)
+  }
+  // Its own function, so one callback subscribed twice is two subscriptions.
+  const own: Subscriber = (...payload) => callback(...(payload as EventPayload<C>))
+  const { callbacks, listener } = entry
+  callbacks.add(own)
+  return () => {
+    if (!callbacks.delete(own) || callbacks.size > 0) return
+    subscribers.delete(channel)
+    ipcRenderer.removeListener(channel, listener)
+  }
 }
 
 type GitFileStatus = 'added' | 'modified' | 'deleted'

@@ -236,8 +236,14 @@ export function recordKindOf(type: string, def?: Pick<TypeDefinition, 'implement
 /** States in members' words, per type: its own `state_labels`, else `thing-words.ts`; a state no one names: null (no chip). */
 export const stateLabel = (state: string | null, type?: string, def?: Pick<TypeDefinition, 'stateLabels'>): string | null => stateWord(state, type, def?.stateLabels)
 
-/** Fields kept for the machinery (hashes, outside ids, pointers): never on the card. */
-const HIDDEN_FIELDS = new Set(['source_ref', 'source_key', 'payload_hash', 'payload_version', 'result_operation_id', 'provider_message_id', 'doc_version', 'next_actor', 'attendees', 'approver_rule', 'approver_role', 'operation'])
+/**
+ * Fields kept for the machinery (hashes, outside ids and versions, pointers): never shown to a member, on the card or
+ * in the records table (staging 2026-11-29: the table's 「議事録の版」 read `notes:7,transcript:7`, the minutes documents'
+ * Google versions the server compares to read them again).
+ */
+export const MACHINERY_FIELDS: ReadonlySet<string> = new Set(['source_ref', 'source_key', 'payload_hash', 'payload_version', 'result_operation_id', 'provider_message_id', 'doc_version', 'operation'])
+/** Also off the card: shown in the card's own parts (attendees, whose turn) or only the approval card's words. */
+const HIDDEN_FIELDS = new Set([...MACHINERY_FIELDS, 'next_actor', 'attendees', 'approver_rule', 'approver_role'])
 
 export function summaryView(r: RecordSummary, def: TypeDefinition | undefined): RecordViewSummary {
   return {
