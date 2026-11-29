@@ -27,6 +27,11 @@ export interface MyWorkSwitches {
    */
   aiCompletes?: WorkSwitchState
   /**
+   * 気づき (orchestrator design 2026-11-28, stage 0): the member's alone, always `allowed`, off until they
+   * turn it on (`GET /me/insights` answers nothing while off). Absent from an older server.
+   */
+  insights?: WorkSwitchState
+  /**
    * The company's チームの進め方 (task settings `teamMode`, default off): the team's steps on a task
    * (引き受け待ち, 確かめる人・レビューと差し戻し, 受けられない, 返事待ち, 代わりの人) are offered.
    * The company's alone: no member choice, not changed through this route.

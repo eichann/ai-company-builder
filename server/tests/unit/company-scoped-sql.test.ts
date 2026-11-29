@@ -106,6 +106,9 @@ const HANDLE_TABLES: Record<string, string[]> = {
   ai_job_set_feedback: ['adapters/sqlite/jobs.ts'],
   // Which Skill a consultation used (records.md "Which Skill"); copied by the records / Drive adapters through skillUsesJson.
   consultation_skill_uses: ['adapters/sqlite/skill-uses.ts'],
+  // 気づき's marks and reviews (notifications.md "気づき"), through the handle only.
+  insight_marks: ['adapters/sqlite/insights.ts'],
+  insight_surfaces: ['adapters/sqlite/insights.ts'],
   // The Skill shelf of a company without the shared folder (plugins.md "The Skill shelf").
   shelf_items: ['adapters/sqlite/skill-shelf.ts'],
   shelf_versions: ['adapters/sqlite/skill-shelf.ts'],
@@ -232,6 +235,7 @@ const HANDLE_FACTORIES = [
   'sqliteGroupRepository', 'sqlitePermissionHistoryRepository',
   'sqliteHoldingTicketRepository', 'sqliteHoldingItemRepository',
   'sqliteJobRepository',
+  'sqliteInsightRepository',
   // Lanes (server.md "Lane markers"): add only right under your lane's ▼.
   // lane A ▼
   // lane A ▲

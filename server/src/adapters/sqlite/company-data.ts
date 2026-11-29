@@ -23,6 +23,7 @@ import { sqliteScopeRepository } from './scopes'
 import { sqliteSecondOpinionSettingRepository } from './second-opinion'
 import { sqliteSecurityAlertRepository } from './security-alerts'
 import { sqliteSkillUseRepository } from './skill-uses'
+import { sqliteInsightRepository } from './insights'
 import { sqliteSkillShelfRepository } from './skill-shelf'
 import { sqliteTaskSettingsRepository } from './task-settings'
 
@@ -95,6 +96,7 @@ export function sqliteCompanyData(conn: Database.Database, options: { readerChan
         aiRuns: sqliteAiRunRepository(conn, companyId),
         jobs: sqliteJobRepository(conn, companyId),
         skillUses: sqliteSkillUseRepository(conn, companyId),
+        insights: sqliteInsightRepository(conn, companyId),
         secondOpinion: sqliteSecondOpinionSettingRepository(conn, companyId),
         securityAlerts: sqliteSecurityAlertRepository(conn, companyId),
         skillShelf: sqliteSkillShelfRepository(conn, companyId),

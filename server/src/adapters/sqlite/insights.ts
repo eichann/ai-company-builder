@@ -1,0 +1,92 @@
+/**
+ * SQLite storage of 気づき's marks and reviews (ports/insights.ts, db/schema/insights.ts), limited to one
+ * company: every statement binds `company_id = ?` and the member's `user_id`.
+ */
+import type Database from 'better-sqlite3'
+import { insightMuteKey } from '../../../shared/core/insights'
+import type { InsightMarkRow, InsightRepository, InsightSurfaceRow } from '../../ports/insights'
+
+type MarkRow = {
+  insight_key: string; kind: string; state: InsightMarkRow['state']; surfaced_count: number; first_surfaced_at: string | null
+  last_surfaced_at: string | null; snooze_until: string | null; acted_at: string | null; action_code: string | null
+  dismiss_reason: string | null; updated_at: string
+}
+
+const MARK_COLUMNS = 'insight_key, kind, state, surfaced_count, first_surfaced_at, last_surfaced_at, snooze_until, acted_at, action_code, dismiss_reason, updated_at'
+
+const toMark = (r: MarkRow): InsightMarkRow => ({
+  key: r.insight_key, kind: r.kind, state: r.state, surfacedCount: r.surfaced_count, firstSurfacedAt: r.first_surfaced_at,
+  lastSurfacedAt: r.last_surfaced_at, snoozeUntil: r.snooze_until, actedAt: r.acted_at, actionCode: r.action_code,
+  dismissReason: r.dismiss_reason, updatedAt: r.updated_at,
+})
+
+export function sqliteInsightRepository(conn: Database.Database, companyId: string): InsightRepository {
+  const one = (userId: string, key: string) => conn.prepare(`SELECT ${MARK_COLUMNS} FROM insight_marks WHERE company_id = ? AND user_id = ? AND insight_key = ?`)
+    .get(companyId, userId, key) as MarkRow | undefined
+  return {
+    marks(userId) {
+      return (conn.prepare(`SELECT ${MARK_COLUMNS} FROM insight_marks WHERE company_id = ? AND user_id = ? ORDER BY insight_key`)
+        .all(companyId, userId) as MarkRow[]).map(toMark)
+    },
+    prune(userId, before) {
+      conn.prepare("DELETE FROM insight_marks WHERE company_id = ? AND user_id = ? AND updated_at < ? AND insight_key NOT LIKE 'mute:%'")
+        .run(companyId, userId, before)
+    },
+    surfaces(userId) {
+      const r = conn.prepare('SELECT last_review_at, day, reviews_today, desktop_today FROM insight_surfaces WHERE company_id = ? AND user_id = ?')
+        .get(companyId, userId) as { last_review_at: string | null; day: string | null; reviews_today: number; desktop_today: number } | undefined
+      if (!r) return null
+      const row: InsightSurfaceRow = { lastReviewAt: r.last_review_at, day: r.day, reviewsToday: r.reviews_today, desktopToday: r.desktop_today }
+      return row
+    },
+    review(userId, seen, at, day, fresh) {
+      return conn.transaction((): boolean => {
+        conn.prepare('INSERT INTO insight_surfaces (company_id, user_id) VALUES (?, ?) ON CONFLICT(company_id, user_id) DO NOTHING').run(companyId, userId)
+        const moved = conn.prepare(`UPDATE insight_surfaces SET last_review_at = ?, day = ?, reviews_today = ?, desktop_today = ?
+            WHERE company_id = ? AND user_id = ? AND last_review_at IS ?`)
+          .run(at, day.day, day.reviewsToday, day.desktopToday, companyId, userId, seen)
+        if (moved.changes !== 1) return false
+        const put = conn.prepare(`INSERT INTO insight_marks (company_id, user_id, insight_key, kind, state, surfaced_count, first_surfaced_at, last_surfaced_at, updated_at)
+            VALUES (?, ?, ?, ?, 'surfaced', 1, ?, ?, ?)
+          ON CONFLICT(company_id, user_id, insight_key) DO UPDATE SET state = 'surfaced', surfaced_count = surfaced_count + 1,
+            first_surfaced_at = coalesce(first_surfaced_at, excluded.first_surfaced_at), last_surfaced_at = excluded.last_surfaced_at,
+            snooze_until = NULL, updated_at = excluded.updated_at`)
+        for (const f of fresh) put.run(companyId, userId, f.key, f.kind, at, at, at)
+        return true
+      })()
+    },
+    mark(userId, key, kind, change, at) {
+      return conn.transaction((): InsightMarkRow => {
+        conn.prepare(`INSERT INTO insight_marks (company_id, user_id, insight_key, kind, state, updated_at) VALUES (?, ?, ?, ?, ?, ?)
+            ON CONFLICT(company_id, user_id, insight_key) DO NOTHING`).run(companyId, userId, key, kind, change.state, at)
+        if (change.state === 'snoozed') {
+          conn.prepare(`UPDATE insight_marks SET state = 'snoozed', snooze_until = ?, updated_at = ?
+              WHERE company_id = ? AND user_id = ? AND insight_key = ?`)
+            .run(change.snoozeUntil, at, companyId, userId, key)
+        } else if (change.state === 'dismissed') {
+          conn.prepare(`UPDATE insight_marks SET state = 'dismissed', dismiss_reason = ?, snooze_until = NULL, updated_at = ?
+              WHERE company_id = ? AND user_id = ? AND insight_key = ?`)
+            .run(change.reason, at, companyId, userId, key)
+        } else {
+          // Pressing again is the same press: the first time and action stay.
+          conn.prepare(`UPDATE insight_marks SET state = 'acted', acted_at = coalesce(acted_at, ?), action_code = coalesce(action_code, ?),
+              snooze_until = NULL, updated_at = ? WHERE company_id = ? AND user_id = ? AND insight_key = ?`)
+            .run(at, change.action, at, companyId, userId, key)
+        }
+        return toMark(one(userId, key) as MarkRow)
+      })()
+    },
+    setMute(userId, kind, on, at) {
+      if (on) {
+        conn.prepare(`INSERT INTO insight_marks (company_id, user_id, insight_key, kind, state, updated_at) VALUES (?, ?, ?, ?, 'dismissed', ?)
+            ON CONFLICT(company_id, user_id, insight_key) DO NOTHING`).run(companyId, userId, insightMuteKey(kind), kind, at)
+      } else {
+        conn.prepare('DELETE FROM insight_marks WHERE company_id = ? AND user_id = ? AND insight_key = ?').run(companyId, userId, insightMuteKey(kind))
+      }
+    },
+    forgetMember(userId) {
+      conn.prepare('DELETE FROM insight_marks WHERE company_id = ? AND user_id = ?').run(companyId, userId)
+      conn.prepare('DELETE FROM insight_surfaces WHERE company_id = ? AND user_id = ?').run(companyId, userId)
+    },
+  }
+}

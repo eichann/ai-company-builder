@@ -104,13 +104,16 @@ live next to the task settings but in their own table: `records.md` "Features on
   (`records.md` "The AI at the member's request"). `GET` answers it as the optional `aiCompletes`; the app shows it only
   then (`MySwitchesSection.tsx`). Test: `server/tests/integration/ai-asked-close.test.ts`. It governs every such action but a
   correction of words: 「件名・目的を直す」 by the member's AI (task version 16) needs no switch (`records.md` "Task version 16").
+- **「気づき」** (`insights`, orchestrator design 2026-11-28, stage 0): the fourth switch, also **the member's alone**
+  (`MEMBER_ONLY_POLICY`, starts off in stages 0–1; design D7 decides stage 2). On, `GET /me/insights` answers the
+  watch (`notifications.md` "気づき"). `GET` answers it as the optional `insights`; no screen shows it yet.
 - Stored per member behind the handle (`member_work_switches`, `tasks.workSwitches` /
   `saveWorkSwitches`; a leaver's row goes with `removeMember`). When the table is first made
   (`migrateMemberWorkSwitches`, once), a member who read incoming messages — Google's 受信を読む
   granted and not turned off, or Slack's reading granted and not turned off — gets 受信を読む
   chosen on (Google's own toggle turned off → chosen off), so the 初めの値 "off" changes nothing
   for them.
-- `GET|PUT /api/companies/:id/me/work-switches` (`{ switch: 'readIncoming' | 'autoRun' | 'aiCompletes', on }`, any
+- `GET|PUT /api/companies/:id/me/work-switches` (`{ switch: 'readIncoming' | 'autoRun' | 'aiCompletes' | 'insights', on }`, any
   member, their own only) → `MyWorkSwitches` (`shared/types/work-switches.ts`: per switch `on`,
   `allowed`, `companyDefault`, `chosen` (null = never chose); 受信を読む adds `connected: { mail,
   chat }` — what Google / Slack let ACB read, so the app can offer 「Google で許可」), plus the

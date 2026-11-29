@@ -105,6 +105,7 @@ import { createRecordRunSubjects, runSubjectsByKind } from './services/run-subje
 import { createJobRuns } from './services/job-runs'
 import { setDeclinedNotice } from './services/job-set-watch'
 import { createSkillUseService } from './services/skill-uses'
+import { createInsightService } from './services/insights'
 import { createGroupService } from './services/groups'
 import { createServerClock } from './services/server-clock'
 import { createHoldingTicketService } from './services/holding-tickets'
@@ -432,6 +433,7 @@ export function createServices(conn: Database.Database, brokerCipher: BrokerCiph
     delegateCannotRead: (companyId, absenteeId, delegateId, setterId) => notifications.delegateCannotRead(companyId, absenteeId, delegateId, setterId),
   })
   const actsFor = (companyId: string, userId: string) => absences.actsFor(companyId, userId)
+  const peopleNames = createPeopleNames({ memberships: repos.memberships, accounts: shared.accounts })
   // The Skill shelf and 定期の仕事 (jobs.md; composition/jobs.ts): definitions and approval (PR 3a);
   // occurrences and the server's operation below (PR 3b).
   const { skillShelf, jobs, jobProposals } = wireJobs({
@@ -1016,12 +1018,22 @@ export function createServices(conn: Database.Database, brokerCipher: BrokerCiph
     // The names behind person ids in the AI's record answers (records.md "Typed tools in the app").
     // 探す (records.md "探す"): records found by words, with department, mine, 案件 and summaries.
     recordFind: createRecordFind({ companyData: shared.companyData }),
-    peopleNames: createPeopleNames({ memberships: repos.memberships, accounts: shared.accounts }),
+    peopleNames,
     absences,
     aiRuns,
     recordEngine,
     // Which company Skill a consultation used (records.md "Which Skill").
     skillUses: createSkillUseService(shared),
+    // 気づき, the watch (notifications.md "気づき"): read only toward records; the member's own switch.
+    insights: createInsightService({
+      ...shared,
+      insightsOn: (companyId, userId) => workSwitches.isOn(companyId, userId, 'insights'),
+      settingsOf: companyId => taskSettings.settingsOf(companyId),
+      timeZoneOf: () => DEFAULT_COMPANY_TIME_ZONE,
+      absentToday: (companyId, userId) => absences.coverOf(companyId, userId) !== null,
+      typeOff,
+      namesOf: (member, ids) => peopleNames.namesIn(member, ids),
+    }),
     // The Skill shelf of a company without the shared folder (plugins.md "The Skill shelf").
     skillShelf,
     // 見える人のまとまり (server.md "Groups"): owners/admins keep them; rules name them.

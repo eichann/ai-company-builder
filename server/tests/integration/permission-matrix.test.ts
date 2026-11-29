@@ -462,6 +462,12 @@ const MATRIX: Row[] = [
   r('POST /api/companies/:companyId/me/record-tokens', w => ({ path: `${C(w)}/me/record-tokens`, body: {} }), [400, 400, 400, 400, 404, 401]),
   r('DELETE /api/companies/:companyId/me/record-tokens/:tokenId', w => ({ path: `${C(w)}/me/record-tokens/no-such-token` }), [404, 404, 404, 404, 404, 401]),
   r('POST /api/companies/:companyId/me/skill-uses', w => ({ path: `${C(w)}/me/skill-uses`, body: {} }), [400, 400, 400, 400, 404, 401]),
+  // 気づき (notifications.md "気づき"): any member, their own only; a bad key or body → 400 before anything is read.
+  r('GET /api/companies/:companyId/me/insights', w => ({ path: `${C(w)}/me/insights` }), [200, 200, 200, 200, 404, 401]),
+  r('POST /api/companies/:companyId/me/insights/:key/snooze', w => ({ path: `${C(w)}/me/insights/x/snooze`, body: {} }), [400, 400, 400, 400, 404, 401]),
+  r('POST /api/companies/:companyId/me/insights/:key/dismiss', w => ({ path: `${C(w)}/me/insights/x/dismiss`, body: {} }), [400, 400, 400, 400, 404, 401]),
+  r('POST /api/companies/:companyId/me/insights/:key/acted', w => ({ path: `${C(w)}/me/insights/x/acted`, body: {} }), [400, 400, 400, 400, 404, 401]),
+  r('POST /api/companies/:companyId/me/insights-mute', w => ({ path: `${C(w)}/me/insights-mute`, body: {} }), [400, 400, 400, 400, 404, 401]),
   // The Skill shelf is only for a company without the shared folder; this one has it (409
   // SKILL_SHELF_NOT_HERE). Who may do what in a company without it: tests/integration/skill-shelf.test.ts.
   r('GET /api/companies/:companyId/skill-shelf', w => ({ path: `${C(w)}/skill-shelf` }), [409, 409, 409, 409, 404, 401]),
@@ -877,6 +883,10 @@ const CROSS: CrossRow[] = [
   x('DELETE /api/companies/:companyId/me/broker-tokens/:tokenId', (w, id) => ({ path: `${C(w)}/me/broker-tokens/${id}` }), w => w.other.token),
 
   x('GET /api/companies/:companyId/records/item/:recordId', (w, id) => ({ path: `${C(w)}/records/item/${id}` }), w => w.other.record, 'deal-nosuch01'),
+  // 気づき: a key names a record; another company's is a key about a record that exists nowhere.
+  x('POST /api/companies/:companyId/me/insights/:key/snooze', (w, id) => ({ path: `${C(w)}/me/insights/asked_not_accepted:${id}:v1/snooze`, body: { until: 'tomorrow' } }), w => w.other.record, 'deal-nosuch01'),
+  x('POST /api/companies/:companyId/me/insights/:key/dismiss', (w, id) => ({ path: `${C(w)}/me/insights/asked_not_accepted:${id}:v1/dismiss`, body: {} }), w => w.other.record, 'deal-nosuch01'),
+  x('POST /api/companies/:companyId/me/insights/:key/acted', (w, id) => ({ path: `${C(w)}/me/insights/asked_not_accepted:${id}:v1/acted`, body: { action: 'openRecord' } }), w => w.other.record, 'deal-nosuch01'),
   x('POST /api/companies/:companyId/records/item/:recordId/actions/:action', (w, id) => ({ path: `${C(w)}/records/item/${id}/actions/start`, body: { expectedVersion: 0 } }), w => w.other.record, 'deal-nosuch01'),
   x('POST /api/companies/:companyId/records/item/:recordId/undo', (w, id) => ({ path: `${C(w)}/records/item/${id}/undo`, body: { version: 1, expectedVersion: 1 } }), w => w.other.record, 'deal-nosuch01'),
   x('GET /api/companies/:companyId/records/item/:recordId/history', (w, id) => ({ path: `${C(w)}/records/item/${id}/history` }), w => w.other.record, 'deal-nosuch01'),

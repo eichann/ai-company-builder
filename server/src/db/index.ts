@@ -20,6 +20,7 @@ import { migratePluginInstallKeyReference, migratePluginOperationCreates, migrat
 import { migrateAiAskedColumns, migrateMeetingAutoRead, migrateMeetingAutoSeries, migrateRecordLedgerDelivery, migrateRecordLedgerProvenance, migrateRecordLinkCreator, migrateRecordPersonalOwner, migrateRecordTypeSources, migrateRecordViewerSets, migrateRecordViewers, recordSchema } from './schema/records'
 import { migrateMemberAbsenceHistory, migrateMemberWorkSwitches, taskSchema } from './schema/tasks'
 import { migrateSkillUseColumns, skillUseSchema } from './schema/skill-uses'
+import { insightSchema } from './schema/insights'
 import { securityAlertSchema } from './schema/security-alerts'
 import { migrateShelfHistoryRequester, skillShelfSchema } from './schema/skill-shelf'
 import { holdingSchema, migrateHoldingErased } from './schema/holding'
@@ -101,6 +102,8 @@ const SCHEMA = [
   // Scheduled jobs (jobs.md): definitions, versions, occurrences, the company's stop switch.
   jobSchema,
   skillUseSchema,
+  // 気づき, the watch: marks and reviews (notifications.md "気づき").
+  insightSchema,
   // 「気になる動き」 (security-alerts.md).
   securityAlertSchema,
   // The Skill shelf of a company without the shared folder (plugins.md "The Skill shelf").

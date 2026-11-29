@@ -372,6 +372,9 @@ GET  /api/config                                  setup state (no auth)
                               GET /me/notifications, POST /me/notifications/read,
                               GET|PUT /me/notifications/settings              notifications.ts
                                                                 (知らせ: notifications.md)
+                              GET /me/insights, POST /me/insights/:key/snooze | dismiss | acted,
+                              POST /me/insights-mute (session only, the member's own)   insights.ts
+                                                                (気づき: notifications.md "気づき")
                               GET|PUT /records/settings, GET /records/problems,
                               POST /records/reindex, GET /records/types,
                               POST /records/query, GET /records/item/:recordId,
