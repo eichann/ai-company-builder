@@ -48,6 +48,15 @@ export type InsightMarkResult =
   | { success: true; state: InsightsState }
   | { success: false; code: string | null; error: string }
 
+/**
+ * 設定 → AI に任せること 「気づきを出す」 (design D7, stage 1 PR 1-4): what turning it on does, for the member.
+ * The 2 a day and the hours are `INSIGHT_LIMITS.desktopPerDay` and `WORKING_HOURS` (shared/core/insights.ts).
+ */
+export const INSIGHTS_SWITCH_TEXT =
+  '返事が来ていない・頼んだことが引き受けられていないなど、止まったままのものを、受け箱のいちばん上の「気づき」で知らせます。' +
+  '見るのはあなたが見られる記録だけで、何かを変えることはありません。新しく見つかると Mac の通知が出ます（1日2回まで、営業日の 9:00〜18:00）。' +
+  'この設定はあなただけのものです。'
+
 export const INSIGHTS_OFFLINE_TEXT = 'サーバーにつながらないため、いまは気づきの印を付けられません。'
 
 /**
