@@ -186,3 +186,55 @@ export function nextMeetingCardLoad(prev: MeetingCardLoad, answer: MeetingCardSt
   const error = answer === 'threw' || !answer.error ? MEETING_CARD_LOAD_FAILED : answer.error
   return prev.kind === 'ready' ? { ...prev, refreshFailed: error } : { kind: 'failed', error }
 }
+
+// 「会議の記録」 (UX stage 5 S3, the destination frame's list column; minutes.md "The meeting records destination"):
+// the member's recent meetings from the arrivals the app already reads. The server answers only the meetings whose
+// list names the member, so nothing here can show a meeting they may not read.
+
+/** One row of 「会議の記録」. */
+export interface MeetingRecordRow {
+  recordId: string
+  title: string
+  meetingAt: string | null
+  /** Where the reading stands, in the member's words. */
+  state: string
+}
+
+const RECORD_STATE_WORDS: Record<MeetingArrivalView['status'], string> = {
+  arrived: 'まだ読んでいません',
+  failed: 'まだ読んでいません',
+  asked: 'AI が読む予定です',
+  reading: 'AI が読んでいます',
+  read: '読み終わりました',
+  skipped: '読まないにしました',
+}
+
+const meetingTime = (iso: string | null): number => {
+  const t = iso === null ? Number.NaN : Date.parse(iso)
+  return Number.isNaN(t) ? Number.NEGATIVE_INFINITY : t
+}
+
+/** The rows, the most recent meeting first (a meeting without a time last, as given), each meeting once. */
+export function meetingRecordRows(items: readonly MeetingArrivalView[]): MeetingRecordRow[] {
+  const seen = new Set<string>()
+  const rows: MeetingRecordRow[] = []
+  const ordered = items.map((item, given) => ({ item, given, at: meetingTime(item.meetingAt) }))
+    .sort((a, b) => (a.at === b.at ? a.given - b.given : b.at > a.at ? 1 : -1))
+  for (const { item } of ordered) {
+    if (seen.has(item.recordId)) continue
+    seen.add(item.recordId)
+    rows.push({ recordId: item.recordId, title: item.title, meetingAt: item.meetingAt, state: RECORD_STATE_WORDS[item.status] ?? '' })
+  }
+  return rows
+}
+
+/**
+ * Whether 「会議の記録」 has a place: only while the company uses records and 会議と議事録 (「使う機能」), and not once the
+ * server answered it has no meetings for this app (an older server, records off). Before the first answer it is shown
+ * (its list says it is reading), so a remembered destination does not jump away at start. `recordsOn` comes from the
+ * task list's answer, read again on every change: the arrivals keep their last good answer through a failed read, so
+ * they alone would keep a list of meetings after records were turned off.
+ */
+export function meetingRecordsShown(facts: { recordsOn: boolean; meetingsOn: boolean; read: boolean; available: boolean }): boolean {
+  return facts.recordsOn && facts.meetingsOn && (!facts.read || facts.available)
+}

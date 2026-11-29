@@ -774,6 +774,21 @@ Records off → 404 `RECORDS_DISABLED`. The AI's emergency stop ends record toke
   tasks feature's `BundleChooser`, `linkMeetingBundle`) is composed in `src/app/meetingCard.tsx` or
   handed in by AppShell.
 
+- **The meeting records destination** (「会議の記録」, UX stage 5 S3, owner decision 2026-11-28 21・22番 10 and plan
+  段5 S3; never 「会議」: not the meetings to come): `features/minutes/destinations.ts` declares it; the slot hands
+  `meetingRecords { destination, shown, list }` to AppShell, which places it in the destination frame only. Its list
+  (`components/MeetingRecordsList.tsx`) is **the arrivals the app already reads** (`useMeetingArrivals`, no new server
+  call): the meetings whose list names the member, so nothing unreadable can appear — the last 3 days, newest first
+  (`meetingRecordRows`: a meeting without a readable time last, each meeting once), each with its time and reading in
+  plain words; a row opens the meeting in a tab in the middle (`openRecord`, as from the inbox), ［表で見る］ opens
+  「記録の一覧」 with kind `meeting` (`showMeetingTable`, the records table AppShell opens) for older ones. Empty:
+  「この3日間に、あなたが出た会議の記録はまだありません。」. **Shown only while records and 会議と議事録 are on** and not
+  once the arrivals answered `available: false` (an older server); before the first answer it shows 「読み込んでいます…」
+  (`meetingRecordsShown`). Records come from the task list's answer (`available`, read again on every change), because
+  the arrivals keep their last good answer through a failed read and would keep the list after records were turned off
+  (Codex review). Tests: `src/features/minutes/model.test.ts` (order, once, words, when shown),
+  `tests/ui/meeting-records.spec.ts` (`skill-layout-ui.html?frame=destinations&meetings=1|none`, `features=meetingsoff`,
+  `records=off` turned off after a read; the classic frame without it) — each checked by mutation.
 - **Checking** (`client/electron/features/minutes/checker.ts`, main; the session stays there):
   the renderer names the company it works in (`minutes:watch`, from `useMinutesNotices` in
   `useMinutesSlots`, which `AppShell` mounts; the subscription's end sends `null`); main then checks at once, every 10 minutes
