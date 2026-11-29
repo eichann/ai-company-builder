@@ -47,6 +47,11 @@ export interface PaneView {
   leftShown: boolean; chatShown: boolean; middleShown: boolean
   /** Width a frame draws beside the shown consultation, inside its pane (the destination frame's consultation list). */
   chatAside?: number
+  /**
+   * The list column's minimum for the place shown in it (a destination's `listMin`, e.g. 受け箱): drawn at least this
+   * wide, above the saved size, while the window has room; a smaller window still takes it down to the column's own min.
+   */
+  listMin?: number
 }
 
 /**
@@ -123,6 +128,9 @@ export function resizedBy(split: SplitNode, dividerIndex: number): { paneId: str
 
 const leftMax = (windowWidth: number) =>
   Math.max(PANE_LIMITS.fileTree.min!, Math.min(LEFT_MAX, Math.floor(windowWidth * LEFT_MAX_SHARE)))
+/** The narrowest the left column is drawn for the place it shows (never above its widest in this window). */
+const listMin = (windowWidth: number, view: PaneView) =>
+  Math.min(leftMax(windowWidth), Math.max(PANE_LIMITS.fileTree.min!, view.listMin ?? 0))
 
 /** Room the side needs besides a shown left column: the middle's minimum, or the side's with a wide left tab. */
 const sideNeed = (view: PaneView) => (view.middleShown ? MIDDLE_MIN : PANE_LIMITS.side.min!)
@@ -148,7 +156,7 @@ export function fitLayout(layout: WorkspaceLayout, windowWidth: number, view: Pa
   const chatMin = PANE_LIMITS.chat.min!
   const treeMin = PANE_LIMITS.fileTree.min!
   let chat = Math.max(chatMin, paneSize(layout.screen, 'chat') ?? chatMin)
-  let tree = clampWidth(paneSize(layout.files, 'fileTree') ?? treeMin, treeMin, leftMax(windowWidth))
+  let tree = clampWidth(paneSize(layout.files, 'fileTree') ?? treeMin, listMin(windowWidth, view), leftMax(windowWidth))
   let over = leftRoom(tree, view) + chatRoom(chat, view) + sideNeed(view) - windowWidth
   if (over > 0 && view.chatShown) {
     const smaller = Math.max(chatMin, chat - over)
@@ -174,7 +182,9 @@ export function paneRange(paneId: string, shown: WorkspaceLayout, windowWidth: n
   if (paneId === 'bottom') return { min, max: bottomMax(middleHeight) }
   if (paneId === 'fileTree') {
     const room = windowWidth - chatRoom(paneSize(shown.screen, 'chat') ?? 0, view) - MIDDLE_MIN - DIVIDER
-    return { min, max: Math.max(min, Math.min(leftMax(windowWidth), room)) }
+    const max = Math.max(min, Math.min(leftMax(windowWidth), room))
+    // A place's own minimum holds for a drag too, as far as the window lets the column be that wide.
+    return { min: Math.min(max, listMin(windowWidth, view)), max }
   }
   if (paneId === 'chat') {
     const room = windowWidth - leftRoom(paneSize(shown.files, 'fileTree') ?? 0, view) - sideNeed(view) - DIVIDER - (view.chatAside ?? 0)
@@ -186,10 +196,16 @@ export function paneRange(paneId: string, shown: WorkspaceLayout, windowWidth: n
 /**
  * What is saved after the member sets one pane's size: the sizes drawn now (`drawn`, from
  * `fitLayout`) with that pane changed, so a pane drawn smaller than saved stays as drawn and one
- * divider never moves another. `saved` itself when nothing changes.
+ * divider never moves another. A pane drawn wider than saved (the list column under a place's
+ * `listMin`) keeps its saved size: another place shows it as the member left it. `saved` itself when nothing changes.
  */
 export function layoutAfterResize(saved: WorkspaceLayout, drawn: WorkspaceLayout, splitId: SplitId, paneId: string, size: number): WorkspaceLayout {
-  const next = { ...drawn, [splitId]: withPaneSize(drawn[splitId], paneId, size) }
+  const kept = (id: SplitId): SplitNode => ({ ...drawn[id], sizes: drawn[id].sizes.map((s, i) => {
+    const before = saved[id].sizes[i]
+    return s != null && before != null ? Math.min(s, before) : s
+  }) })
+  const next: WorkspaceLayout = { screen: kept('screen'), files: kept('files'), middle: kept('middle') }
+  next[splitId] = withPaneSize(next[splitId], paneId, size)
   const same = (a: SplitNode, b: SplitNode) => a.sizes.every((s, i) => s === b.sizes[i])
   return same(next.screen, saved.screen) && same(next.files, saved.files) && same(next.middle, saved.middle) ? saved : next
 }

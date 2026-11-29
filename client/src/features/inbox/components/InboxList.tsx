@@ -63,7 +63,8 @@ export function KindChips({ kind, counts, onKind }: { kind: InboxKind; counts: R
   const label = (id: InboxKind) => INBOX_KINDS.find(k => k.id === id)!.label
   const inFolded = folded.includes(kind)
   return (
-    <div ref={ref} role="group" aria-label="種類で絞る" data-inbox-kinds className="flex min-w-0 flex-nowrap items-center gap-1.5 overflow-hidden px-3 py-1.5">
+    // Still one line in a column narrower than the folded chips (the window's smallest): the line scrolls, never clips.
+    <div ref={ref} role="group" aria-label="種類で絞る" data-inbox-kinds className="flex min-w-0 flex-nowrap items-center gap-1.5 overflow-x-auto px-3 py-1.5">
       {shown.map(id => (
         <button key={id} type="button" aria-pressed={kind === id} data-inbox-kind={id} onClick={() => onKind(id)} className={`${CHIP} flex-shrink-0 ${chipLook(kind === id)}`}>
           {label(id)} <span className="tabular-nums">{countText(counts[id])}</span>
@@ -106,27 +107,31 @@ export function InboxRow({ item, buttons = [], current, onOpen, onSeen, onButton
   const primary = item.section === 'waiting' && (item.action.kind === 'openApprovalCard' || item.action.kind === 'openMailDraft' || item.action.kind === 'openBrowserPlan')
   // A stop about nothing to open is dealt with elsewhere: its only button is ［済んだ］.
   const opens = !(item.stop && item.action.kind === 'none')
+  // In a narrow column (the destination frame's list) the buttons go under the words instead of squeezing them: the
+  // words (with their mark and icon) keep `basis-56` before the buttons may stand beside them; in the wide bottom panel nothing moves.
   return (
     <li data-inbox-row={item.key} data-inbox-current={current ? '' : undefined}
-      className={`relative flex items-start gap-2.5 border-b border-[color:var(--color-border)] px-3 py-2.5 ${current ? 'bg-selected-bg' : ''}`}>
-      <span className="mt-1 flex w-4 flex-shrink-0 justify-center">
-        {isNew ? <NewDot label="新着" /> : null}
-      </span>
-      <span className="mt-0.5 flex-shrink-0 text-text-subtle">
-        {item.thing === 'notice' ? <Bell size={14} aria-hidden /> : <ThingIcon kind={item.thing} size={14} />}
-      </span>
-      <button type="button" data-work-row={item.key} onClick={() => { if (opens) onOpen(item) }} className="min-w-0 flex-1 text-left">
-        <span className="flex flex-wrap items-center gap-1.5">
-          <span className={`truncate text-body ${dim ? 'text-text-muted' : 'font-strong text-text'}`}>{item.title}</span>
-          <StatusBadge variant={toneVariant(item.badge.tone)}>{item.badge.word}</StatusBadge>
+      className={`relative flex flex-wrap items-start gap-2.5 border-b border-[color:var(--color-border)] px-3 py-2.5 ${current ? 'bg-selected-bg' : ''}`}>
+      <span className="flex min-w-0 grow basis-56 items-start gap-2.5">
+        <span className="mt-1 flex w-4 flex-shrink-0 justify-center">
+          {isNew ? <NewDot label="新着" /> : null}
         </span>
-        <span className="mt-0.5 block text-small text-text-muted">{item.line}</span>
-        {item.expiresSoon && <span data-inbox-expires className="mt-0.5 block text-small text-warning-text">あと1日で読めなくなります</span>}
-        <span className="mt-0.5 block text-caption text-text-subtle">
-          {[item.source, item.at ? when(item.at) : null, item.due ? `期限 ${shortDue(item.due)}` : null].filter(Boolean).join('・')}
+        <span className="mt-0.5 flex-shrink-0 text-text-subtle">
+          {item.thing === 'notice' ? <Bell size={14} aria-hidden /> : <ThingIcon kind={item.thing} size={14} />}
         </span>
-      </button>
-      <span className="flex flex-shrink-0 flex-wrap items-center justify-end gap-1.5">
+        <button type="button" data-work-row={item.key} onClick={() => { if (opens) onOpen(item) }} className="min-w-0 flex-1 text-left">
+          <span className="flex flex-wrap items-center gap-1.5">
+            <span className={`truncate text-body ${dim ? 'text-text-muted' : 'font-strong text-text'}`}>{item.title}</span>
+            <StatusBadge variant={toneVariant(item.badge.tone)}>{item.badge.word}</StatusBadge>
+          </span>
+          <span className="mt-0.5 block text-small text-text-muted">{item.line}</span>
+          {item.expiresSoon && <span data-inbox-expires className="mt-0.5 block text-small text-warning-text">あと1日で読めなくなります</span>}
+          <span className="mt-0.5 block text-caption text-text-subtle">
+            {[item.source, item.at ? when(item.at) : null, item.due ? `期限 ${shortDue(item.due)}` : null].filter(Boolean).join('・')}
+          </span>
+        </button>
+      </span>
+      <span className="ml-auto flex min-w-0 max-w-full flex-wrap items-center justify-end gap-1.5">
         {buttons.map(b => <Button key={b.label} size="sm" variant={b.primary ? 'primary' : 'secondary'} disabled={b.disabled} title={b.title} onClick={() => onButton(item, b)}>{b.label}</Button>)}
         {item.undo && onUndo && (undone
           ? <span className="text-small text-text-muted">元に戻しました</span>

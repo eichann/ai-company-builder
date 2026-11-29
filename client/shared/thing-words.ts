@@ -129,17 +129,21 @@ const COMMON_STATE_WORDS: Readonly<Record<string, string>> = {
   ...STATE_WORDS.task, ...STATE_WORDS.meeting, ...STATE_WORDS.decision, ...STATE_WORDS.outbound_message, ...STATE_WORDS.approval,
   // Archiving (アーカイブ) is the task's word; another type's 中止 stays 「やめた」.
   cancelled: 'やめた（しまった）', handled: '対応済み', active: '進めている', bundle_waiting: 'まとまりの分を待っている', bundle_working: 'まとまりの分を進めている',
+  // A company's or a plugin's type often opens with `open` and ends with `closed` without naming them (staging 2026-11-29:
+  // a 案件's chip read 「open」).
+  open: '進めている', closed: '終わった',
 }
 
 /**
  * A state in members' words: the type's own `state_labels` first (a company's or a plugin's type
- * names its states, records.md "Type definitions"), then the core's words above, else as it is.
+ * names its states, records.md "Type definitions"), then the core's words above. A state no one names
+ * is null — never its machine name on a member's screen (言葉の決まり 1.; staging 2026-11-29).
  */
 export function stateWord(state: string | null | undefined, type?: string, labels?: Readonly<Record<string, string>>): string | null {
   if (!state) return null
   // Own keys only: a state named like an object's built-in (`constructor`) is no word of any table.
   const own = (table: Readonly<Record<string, string>> | undefined) => (table && Object.prototype.hasOwnProperty.call(table, state) ? table[state] : undefined)
-  return own(labels) ?? own(type && Object.prototype.hasOwnProperty.call(STATE_WORDS, type) ? STATE_WORDS[type] : undefined) ?? own(COMMON_STATE_WORDS) ?? state
+  return own(labels) ?? own(type && Object.prototype.hasOwnProperty.call(STATE_WORDS, type) ? STATE_WORDS[type] : undefined) ?? own(COMMON_STATE_WORDS) ?? null
 }
 
 // --- Next steps and turns ---------------------------------------------------------------

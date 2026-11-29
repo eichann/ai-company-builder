@@ -157,8 +157,17 @@ function manySession(i: number) {
 if (editHistory) {
   try { localStorage.setItem('chatTabs:preview-company', JSON.stringify({ tabs: [{ title: '見積書の相談', sessionId: 'edit-history' }], activeIndex: 0 })) } catch { /* preview only */ }
 }
+// history=record&draft=start: the app restarted with a new consultation's draft about task-0000aa not sent yet (its
+// starting topic saved with the draft, `startTopicRecordId`); draft=plain: the same draft saved without it (an earlier app).
+const restoredDraft = recordHistory ? params.get('draft') : null
 if (recordHistory) {
-  try { localStorage.setItem('chatTabs:preview-company', JSON.stringify({ tabs: [{ title: '来週の定例の議題', sessionId: 'rec-meeting' }], activeIndex: 0 })) } catch { /* preview only */ }
+  const tab = restoredDraft ? { title: '新しい相談', sessionId: 'rec-draft' } : { title: '来週の定例の議題', sessionId: 'rec-meeting' }
+  try { localStorage.setItem('chatTabs:preview-company', JSON.stringify({ tabs: [tab], activeIndex: 0 })) } catch { /* preview only */ }
+}
+function restoredDraftSession() {
+  const at = new Date(now - 60_000).toISOString()
+  return { id: 'rec-draft', companyId: 'preview-company', title: '新しい相談', createdAt: at, updatedAt: at, revision: 1, draftInput: '単価の', messages: [],
+    ...(restoredDraft === 'start' ? { startTopicRecordId: 'task-0000aa' } : {}) }
 }
 function recordSummary(c: (typeof RECORD_HISTORY)[number]) {
   const at = new Date(now - c.hours * 3_600_000).toISOString()
@@ -288,7 +297,7 @@ installElectronAPI({
   getChatSession: async (_company: string, id: string) => longHistory && id === 'long-history' ? longSession() as ChatSession
     : editHistory && id === 'edit-history' ? editSession() as ChatSession
       : manyHistory && /^closed-\d+$/.test(id) ? manySession(Number(id.slice(7))) as ChatSession
-        : recordHistory ? recordSession(id) as ChatSession | null : null,
+        : recordHistory ? (restoredDraft && id === 'rec-draft' ? restoredDraftSession() : recordSession(id)) as ChatSession | null : null,
   getAgentInteractions: async () => [],
   onAgentInteraction: interactions.subscribe,
   onAgentInteractionClosed: interactionsClosed.subscribe,
@@ -388,6 +397,8 @@ const control = {
   suggestion: null as string | null,
   open: () => current !== null,
   failNextFlush: false,
+  /** The next reply sends nothing until the test does (the chat stays 「考え中…」, `submitted`). */
+  holdStart: false,
   /** The member switches light / dark (the title bar's 表示). */
   toggleTheme: () => useAppStore.getState().toggleTheme(),
   send(chunk: unknown) { current?.enqueue(sse(chunk)) },
@@ -444,6 +455,7 @@ function manualStream(signal: AbortSignal | null | undefined): Response {
         if (current === controller) current = null
         try { controller.error(new DOMException('The user aborted a request.', 'AbortError')) } catch { /* already closed */ }
       })
+      if (control.holdStart) { control.holdStart = false; return }
       control.send({ type: 'start', messageId: `assistant-${control.requests.length}` })
       control.send({ type: 'start-step' })
     },

@@ -111,6 +111,8 @@ export type ChatInputRequest =
     /** The app's first message went out (its id) in this tab's new conversation (「この作業をする」 closes it by itself once done). */
     onSent?: (sent: { tabId: string; conversationId: string; messageId: string }) => void }
   | { kind: 'insertText'; text: string }
+  /** chat.openAbout: the composer takes the focus (nothing is sent). */
+  | { kind: 'focusInput' }
   /** 「AI に直してもらう」: `message` sent into this tab's consultation (kept, `appSent`); `answer` gets the reply when that turn ends. */
   | { kind: 'inlineFix'; message: string; answer: (reply: InlineFixReply) => void }
   /**
@@ -228,7 +230,7 @@ export const ChatPanelChat = memo(function ChatPanelChat({ tabId, isShown, depar
   stampNewMessages(timestampsRef.current, messages)
 
   // The conversation in the history store: restore, autosave, flush, new chat.
-  const { isRestoringSession, historyReadyRef, deletedRef, unmountedRef, messagesRef, titleGenerationDoneRef, customTitleRef, minutesIdRef, topicRecordId: topicShown, setTopic, otherLinkIds, replyStyle, setReplyStyle, startNewChat } = useChatHistory({
+  const { isRestoringSession, historyReadyRef, deletedRef, unmountedRef, messagesRef, titleGenerationDoneRef, customTitleRef, minutesIdRef, topicRecordId: topicShown, restoredStartTopic, setTopic, otherLinkIds, replyStyle, setReplyStyle, startNewChat } = useChatHistory({
     conversation,
     initialSessionId,
     initialTopicRecordId,
@@ -466,6 +468,12 @@ export const ChatPanelChat = memo(function ChatPanelChat({ tabId, isShown, depar
         .finally(() => { if (inlineFixRef.current === waiting) { inlineFixRef.current = null; answer({ ok: false, reason: 'failed' }) } })
       return
     }
+    if (inputRequest?.kind === 'focusInput') {
+      if (!isShown || !historyReadyRef.current) return
+      onInputRequestConsumed?.()
+      chatInputApiRef.current?.focus()
+      return
+    }
     if (isShown && inputRequest?.kind === 'insertText') {
       if (inputRequest.text && chatInputApiRef.current?.replaceText(inputRequest.text)) onInputRequestConsumed?.()
       return
@@ -534,8 +542,9 @@ export const ChatPanelChat = memo(function ChatPanelChat({ tabId, isShown, depar
   }, [messages])
 
   // The topic this new consultation started with (the record open in the middle), until the member's first message:
-  // a proposal by the input, not yet the consultation's heading. A dropped record's topic stays under the header.
-  const topicBeforeFirstMessage = !!topicShown && topicShown === initialTopicRecordId && !messages.some(message => message.role === 'user')
+  // a proposal by the input, not yet the consultation's heading (also when a restored draft brought it back). A dropped
+  // record's topic stays under the header.
+  const topicBeforeFirstMessage = !!topicShown && topicShown === (initialTopicRecordId ?? restoredStartTopic) && !messages.some(message => message.role === 'user')
   const removeTopic = useCallback(() => {
     const sessionId = appSessionIdRef.current
     setTopic(null)

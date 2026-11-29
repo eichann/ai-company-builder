@@ -74,7 +74,8 @@ export function droppedRecordSummary(detail: RecordDetail & { people?: Record<st
   const def = types.get(r.type)
   const people = detail.people ?? {}
   const lines = [`■ ${thingOf(r, types)}『${r.title || '（名前なし）'}』（${r.id}）`]
-  const state = stateWord(r.state, r.type, def?.stateLabels)
+  // For the AI, a state no one names is still said by its id (members never see it: stateWord answers null).
+  const state = stateWord(r.state, r.type, def?.stateLabels) ?? r.state
   if (state) lines.push(`- 状態：${state}${r.personal ? '（本人だけのもの）' : ''}`)
   const turn = turnLine(r, def, people)
   if (turn) lines.push(`- 番：${turn}`)
@@ -95,7 +96,7 @@ export function droppedRecordSummary(detail: RecordDetail & { people?: Record<st
   if (others.length) {
     const shown = others.slice(0, MAX_RECORDS).map(l => {
       const linkLabel = l.direction === 'out' ? def?.links[l.name]?.label : null
-      const linkedState = stateWord(l.record!.state, l.record!.type, types.get(l.record!.type)?.stateLabels)
+      const linkedState = stateWord(l.record!.state, l.record!.type, types.get(l.record!.type)?.stateLabels) ?? l.record!.state
       return `${linkLabel ? `${linkLabel}：` : ''}${thingOf(l.record!, types)}『${l.record!.title}』（${l.record!.id}${linkedState ? `・${linkedState}` : ''}）`
     })
     lines.push(`- つながっている記録：${shown.join('、')}${others.length > MAX_RECORDS ? ` ほか${others.length - MAX_RECORDS}件` : ''}`)

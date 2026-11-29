@@ -441,7 +441,8 @@ not awaited: `records.md` "Whose turn it was"). Order (owner: 成果物は相談
    person (担当 自分, 「自分が担当する」), never for who can see.
 
 Every record opens in one layout (`src/shared/ui/RecordPage.tsx`: the kind's icon and name, short
-chips, the big title with the actions beside it, where it came from, the body, folded fields and
+chips, the big title with the actions beside it — under it, wrapping, when the middle is narrow: the title keeps
+`basis-56`, never one character a line (`narrow-columns.spec.ts`) —, where it came from, the body, folded fields and
 経緯) with 「つながっているもの」 as a table of contents on the right (`src/shared/ui/LinkedColumn.tsx`):
 what is linked **directly**, one group per kind by its plain name (`typeLabel` = `thingName`, so
 案件 and プロジェクト stay two groups and 「まとまり」「やりとり」 never show), in a fixed order (`groupLinks`,
@@ -455,9 +456,12 @@ change, given by AppShell) — each opens with `chat.openConsultation` — and o
 `fresh`; the rows open the existing ones), with none only ［相談する］ (starts one;
 `src/shared/ui/consultationLinks.tsx`). Beside the card's title, **［この件を相談する］** (UX stage 5 S7, decision 1 of
 2026-11-28; 「この件を相談する・続きから」 while a consultation is listed; `consultationLinks` `ask`, on the task card and the
-record card) runs `chat.consultAbout` without `fresh`: the chat continues the one linked to it (its main topic first,
-"Consulting about a task"), else starts one. The list row's hover 「相談する」 (latest, else new) is
-unchanged. Tests: `record-card.spec.ts`, `task-card.spec.ts`.
+record card) runs `chat.openAbout` (`ConsultPress` `ask`): the chat continues the one linked to it (its main topic
+first, "Consulting about a task"), else opens a new one about it that **waits for the member to write** — its topic
+chip by a focused input, linked when the first message is sent (decision 8); nothing is sent and no AI turn starts
+(staging 2026-11-29: it ran `chat.consultAbout`, whose first message started the AI — one press used ~160k tokens).
+「相談する」 and ［＋新しい相談］ keep `chat.consultAbout` and its first message (the AI reads the task, S12). The list
+row's hover 「相談する」 (latest, else new) is unchanged. Tests: `record-card.spec.ts`, `task-card.spec.ts`.
 
 A **meeting** and a **来た連絡** get their own parts in the record card (`RecordDetails.tsx`, built by
 main with `recordDetailOf`, `client/shared/record-details.ts`; the fields they show are not repeated
@@ -1020,13 +1024,16 @@ link stays possible (［＋ファイル・フォルダをつなぐ］, ［〇〇
   well** (UX stage 5 S7, decision 4 of 2026-11-28; it used to ask 「…に切り替えますか？」): `addLink`, 「「見積の相談」をこのやること
   にもつなぎました（主な話題はそのままです）［取り消す］」, 取り消す = `removeLink` only while the topic is unchanged (none offered
   when the record became the topic meanwhile; refused → 「取り消せませんでした。この相談の主な話題が変わったためです。」, never
-  「取り消しました」 while the link is still there). Linked already → 「…はもうこのやることにつながっています」, nothing written and
+  「取り消しました」 while the link is still there) and only of the link this drop made (`removeLink.at`, the link's time in
+  the patch's answer): another window that linked the same record again since keeps its link →
+  「取り消せませんでした。ほかの画面でもう一度つながれたためです。」 (`chat-ui-and-history.md` "Links"). Linked already → 「…はもうこのやることにつながっています」, nothing written and
   no 取り消す (it would take off a link made before). A topic another screen set
   between the drag and the drop is never replaced: the store's compare-and-change (`ifTopicRecordId`) answers it and the
   record is linked instead. Setting a topic clears `topicDetached`, so the next save keeps it (`chat-history-store.ts`
   `patch`). Tests: `task-card.spec.ts` 「a consultation about another やること dropped…」, 「取り消す of a dropped consultation
   link, after its topic changed elsewhere…」, 「a consultation dragged as having no topic, given one since…」, 「取り消す after a
-  drop made a linked consultation about the やること keeps the earlier link」, `tasks-list.spec.ts`.
+  drop made a linked consultation about the やること keeps the earlier link」, 「取り消す of a dropped consultation link never takes
+  off the same link another window made again since」, `tasks-list.spec.ts`.
 - **Wording**: the card's zone says what happens — 「ここに落とすと、つながります」 with what may be
   dropped under it; the chat input's drop keeps its own 「ファイルをドロップして参照」 (the AI reads it).
 - **Where the drop answers** (owner 2026-11-03, 使い心地のメモ #4): at the place dropped on — on a card
@@ -1141,7 +1148,9 @@ switch, and lives in its own places with a few doors.
   forgets the rows and drops answers on their way.
 - **Columns** come from the kind's declared server fields that fit a line (person, date, datetime,
   choice, number, tags, boolean, text — no long text or record ids; `columnsOf`), 担当 / 責任者 / 期限 first,
-  five shown until the member picks others with 「列」 (memory only). Always 状態, 題名 and 更新日.
+  five shown until the member picks others with 「列」 (memory only). Always 状態, 題名 and 更新日. A text field that keeps
+  member ids as a JSON array (a meeting's 出席したメンバー, `MEMBER_LIST_FIELDS`) reads as names joined by 「、」, someone
+  not (or no longer) a member as 「メンバー」 — never an id (staging 2026-11-29; `records-table.test.ts`).
 - **Sorting and the text filter work on the rows read** (`model.ts`): a header press is ascending →
   descending → the server's order (newest change first), empty values last; the filter folds width and
   case and looks in the title, state and shown cells. When the kind has more than one page, the foot

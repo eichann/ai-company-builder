@@ -11,6 +11,7 @@ type Frame = typeof FRAMES[number]
 const CHAT_DIVIDER: Record<Frame, string> = { classic: '左の欄とチャットの境目', destinations: '中身とAIへの相談の境目' }
 const LAYOUT_KEY: Record<Frame, string> = { classic: 'layout:demo', destinations: 'frameLayout:demo' }
 const SWITCH_TO_OTHER: Record<Frame, string> = { classic: '新しい画面の形にする', destinations: '前の画面の形に戻す' }
+const MANUAL_NOW = new Date('2026-11-20T10:30:00+09:00')
 const other = (frame: Frame): Frame => (frame === 'classic' ? 'destinations' : 'classic')
 
 // The left tab (classic) or the strip's destination (new): a button named by the destination either way.
@@ -57,6 +58,9 @@ for (const frame of FRAMES) {
     })
 
     test('opening a task or a file never changes the consultation on the right', async ({ page }) => {
+      // The manual's clock (tests/manual/shoot.spec.ts): its task is due today at 17:00, so after 17:00 it would be
+      // 期限切れ, folded into 「まとめて直す…」 with no row to open (tasks-ui.md) — the test failed every evening.
+      await page.clock.setFixedTime(MANUAL_NOW)
       const state = await openPreview(page, 'skill-layout', { frame, manual: '1', tasks: 'manual' })
       const conversation = page.getByText('営業部の訪問メモ_1123.md を読んで、A社の田村さんへのお礼メールの下書きを')
       await expect(conversation).toBeVisible()

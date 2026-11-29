@@ -589,6 +589,11 @@ The classic frame is unchanged (the bottom panel, the card beside the list). In 
   tab there, in one place (`usePlaceHistory` `forget`, `places.ts` `forgetPlace`), and the tab shown instead becomes the
   place shown. ［←］ never brings back an empty card tab, nor a second copy of a card the bottom panel shows (Codex reviews
   of stage 5). Another company starts a new history anyway.
+- **The list column** (staging check of v0.2.0): both places declare `listMin` 400 px (`renderer-structure.md` "The
+  frame"), so the list is drawn that wide whenever the window has room. A row adapts to a narrower column: its mark, icon
+  and words keep `basis-56` and its buttons go under them (right-aligned, wrapping) instead of squeezing the words; in the
+  wide bottom panel they stay beside the words as before. The kind chips stay on one line (decision 6), and in a column
+  narrower than the folded chips that line scrolls on its own. Test: `tests/ui/narrow-columns.spec.ts`.
 - 「返事が来ました」 (`reply_arrived`) never enters あなた待ち, whatever the frame (`model.test.ts`).
 - Tests: `tests/ui/frame-parity.spec.ts` (a row opens its card beside / as a tab, ［閉じる］ and Esc, working through to the
   next card in both frames; the places, counts and 連絡's narrowing, the title bar and ⌘J; not restored, closed by a frame
