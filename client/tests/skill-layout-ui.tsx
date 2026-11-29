@@ -99,7 +99,7 @@ try {
   if (params.get('keep') !== '1') localStorage.clear()
   for (const [key, value] of Object.entries(JSON.parse(params.get('seed') ?? '{}') as Record<string, string>)) localStorage.setItem(key, value)
   // ?frame=destinations|classic: the frame this PC chose (frameChoice.ts). A page that starts empty shows the
-  // classic one, which the older specs and the manual's scenes were written for; ?keep=1 keeps what was switched.
+  // classic one, which the older specs were written for (the manual's scenes pass ?frame=destinations); ?keep=1 keeps what was switched.
   const frame = params.get('frame')
   if (frame) localStorage.setItem('appFrame', frame)
   else if (params.get('keep') !== '1' && localStorage.getItem('appFrame') === null) localStorage.setItem('appFrame', 'classic')
@@ -517,9 +517,13 @@ const api: Partial<ElectronAPI> = {
     : { success: true, data: { available: params.has('meetings') && !(params.get('records') === 'off' && recordsOffNow), listDepartmentIds: null, items: [],
       ...(featuresParam.includes('meetingsoff') ? { features: { taskList: true, meetings: false, inbox: true, decisions: true, projects: true, afterMeeting: false } } : {}) } },
   // ?plugin=1: one plugin's left tab (its screen is not loaded here; only the tab strip is looked at).
+  // ?plugin=deal (with manual=1): the manual's 法人営業 plugin and its 「案件」 (chapter 31), as plugin-slots-ui.html declares it.
   getPluginScreens: async () => ({ success: true, screens: params.get('plugin') === '1' ? [{
     plugin: { id: 'tv-program', version: '1.0.0' }, label: '番組づくり',
     tab: { label: '番組', icon: 'FilmSlate', entry: 'index.html' }, peek: null, recordSections: [], fileActions: [],
+  }] : MANUAL && params.get('plugin') === 'deal' ? [{
+    plugin: { id: 'corporate-sales', version: '0.1.0' }, label: '法人営業',
+    tab: { label: '案件', icon: 'Briefcase', entry: 'ui/index.html' }, peek: null, recordSections: [], fileActions: [],
   }] : [] }) as never,
   // ?check=1: the ☑ on a row (the list reads again; this fake's list does not change).
   actOnTask: async (companyId: string, recordId: string, input: unknown) => {

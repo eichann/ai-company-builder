@@ -303,8 +303,8 @@ D7–D9, confirmed 2026-10-30).
     else needs it; the boundary test's `CLASSIC_TABS` check and the classic half of `frame-parity.spec.ts` go with them.
     Until then, a change to a part shared by both frames is checked in both.
   - Tests: `tests/ui/frame-parity.spec.ts` runs the same checks in both frames (`skill-layout-ui.html?frame=classic|
-    destinations`; the preview starts classic when no frame is given, and so do the manual's scenes, whose pages
-    describe the classic screen), `destinationLayout.test.ts` (1599 / 1600, 1803 / 1804), `frameChoice.test.ts`.
+    destinations`; the preview starts classic when no frame is given; the manual's scenes pass `frame: 'destinations'`,
+    and its pages describe that frame — chapter 4 tells how to go back for the four weeks), `destinationLayout.test.ts` (1599 / 1600, 1803 / 1804), `frameChoice.test.ts`.
 - **Destinations (UX stage 5 M2b).** A feature that has a place on the main screen **declares** it in
   `features/<f>/destinations.ts` (`SKILLS_DESTINATION`, `FILES_DESTINATION`, `TASKS_DESTINATION` + `PRESS_DESTINATION`,
   `SEARCH_DESTINATION`, `INBOX_DESTINATION` + `CONTACT_DESTINATION`, `MEETING_RECORDS_DESTINATION`) with the generic
