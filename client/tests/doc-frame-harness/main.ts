@@ -35,7 +35,12 @@ const writeResult = (value: unknown) => {
   fs.writeFileSync(`${file}.tmp`, JSON.stringify(value))
   fs.renameSync(`${file}.tmp`, file)
 }
+// Only the first failure is written: after a timeout, `app.exit` closes the views, which rejects the request
+// the harness was stuck on (「Render frame was disposed…」) and would overwrite "timed out" with that stack.
+let failed = false
 const fail = (error: unknown) => {
+  if (failed) return
+  failed = true
   writeResult({ error: error instanceof Error ? error.stack : String(error) })
   app.exit(1)
 }
