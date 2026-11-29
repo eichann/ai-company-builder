@@ -1,5 +1,5 @@
 import type { ChatSessionSummary } from '../../../shared/chat-history'
-import { normalizeSearchText } from '../../../shared/chat-history-summary'
+import { normalizeSearchText, plainPreviewText, SUMMARY_PREVIEW_CHARS } from '../../../shared/chat-history-summary'
 import { consultationLinkedRecord, type ConsultationTopic, type TopicRecordLook } from '../../../shared/consultation-topics'
 
 export interface ConversationTab { id: string; title: string; sessionId: string | null }
@@ -28,7 +28,8 @@ function oneLine(text: string): string {
 export function conversationLine(session: ChatSessionSummary | undefined): string | undefined {
   const draft = session?.draftInput?.trim()
   if (draft) return `下書き：${oneLine(draft)}`
-  const preview = session?.preview ? oneLine(session.preview) : ''
+  // Plain words also for a summary stored before the preview was made plain (no Markdown, fences or tags).
+  const preview = session?.preview ? plainPreviewText(session.preview).slice(0, SUMMARY_PREVIEW_CHARS) : ''
   if (preview) return preview
   return isUnsent(session) ? '（まだ何も書いていません）' : undefined
 }

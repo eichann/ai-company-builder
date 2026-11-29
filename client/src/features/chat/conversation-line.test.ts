@@ -3,7 +3,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { conversationLine } from './conversationRows'
-import { sessionPreview } from '../../../shared/chat-history-summary'
+import { plainPreviewText, sessionPreview } from '../../../shared/chat-history-summary'
 import type { ChatSessionSummary } from '../../../shared/chat-history'
 
 const session = (id: string, extra: Partial<ChatSessionSummary> = {}): ChatSessionSummary =>
@@ -40,4 +40,36 @@ test('the preview is what a reply said last, after its work, not a note it wrote
     { id: 'a1', role: 'assistant' as const, content: '\n[Tool: mcp__acb_records__minutes_read]Retry tasks without minutes link.\n[Tool: mcp__acb_records__records_create]\n議事録を読んで、タスクを2件作りました。\n[Tool: mcp__acb_records__records_create]', timestamp: at },
   ]
   assert.equal(sessionPreview({ messages }), '議事録を読んで、タスクを2件作りました。')
+})
+
+// Staging 2026-11-29 (v0.2.1): rows of 「AIへの相談」 showed the reply's Markdown and markup — `**`, a whole
+// ```acb-slide <div style=…> block, inline-code backticks. The line is plain words; the stored conversation is untouched.
+test('the list line is plain words: no emphasis marks, no fenced blocks, no backticks, no HTML tags', () => {
+  const plain = plainPreviewText
+  assert.equal(plain('**状態**：やること（`todo`）です'), '状態：やること（todo）です')
+  assert.equal(plain('まとめました。\n```acb-slide\n<div style="padding:8px">スライド</div>\n```\n詳しくは上をご覧ください。'), 'まとめました。 詳しくは上をご覧ください。')
+  // A stored preview is cut at 120 characters with its newlines made spaces: the fence and the tag never close.
+  assert.equal(plain('提案書の案です。 ```acb-slide <div style="display:flex;gap:12px'), '提案書の案です。')
+  assert.equal(plain('<b>重要</b> な点は <span style="color:red">3つ</span>'), '重要 な点は 3つ')
+  assert.equal(plain('## 結果\n- *一つ目*\n- ~~古い案~~\n> 引用\n1. [資料](https://example.com/a)'), '結果 一つ目 古い案 引用 資料')
+  // Words that only look like markup stay.
+  assert.equal(plain('a < b、snake_case_name、2 * 3 = 6'), 'a < b、snake_case_name、2 * 3 = 6')
+  // Codex review: inline code and an autolink are words, never a tag that swallows the rest.
+  assert.equal(plain('条件は `a<b` です。次に進んでください。'), '条件は a<b です。次に進んでください。')
+  assert.equal(plain('確認先は <https://example.com> です'), '確認先は https://example.com です')
+  // Backticks inside a fenced block never close it: only a fence on a line of its own does.
+  assert.equal(plain('完了しました。\n```html\n<div title="```">内部</div>\n```\nご確認ください。'), '完了しました。 ご確認ください。')
+})
+
+test('a summary stored with Markdown shows plain on the row; a reply ending in a slide previews its words', () => {
+  assert.equal(conversationLine(session('md', { sent: true, messageCount: 2, preview: 'やること「**テスト**」を確かめました ```acb-slide <div style=' })), 'やること「テスト」を確かめました')
+  const at = '2026-11-29T00:00:00.000Z'
+  const slide = '```acb-slide\n' + '<div style="padding:4px">x</div>\n'.repeat(200) + '```'
+  const messages = [
+    { id: 'u1', role: 'user' as const, content: '提案書を作って', timestamp: at },
+    { id: 'a1', role: 'assistant' as const, content: `**提案書**を作りました。\n${slide}`, timestamp: at },
+  ]
+  assert.equal(sessionPreview({ messages }), '提案書を作りました。')
+  // Only a fenced block, no words: the words before it (the member's request) are the preview.
+  assert.equal(sessionPreview({ messages: [messages[0], { ...messages[1], content: slide }] }), '提案書を作って')
 })
