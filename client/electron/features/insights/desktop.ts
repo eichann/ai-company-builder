@@ -124,8 +124,17 @@ export function fileInsightsNotifiedStore(file: string): InsightsNotifiedStore {
     load() {
       try { return JSON.parse(fs.readFileSync(file, 'utf8')) as unknown } catch { return null }
     },
+    // Replaced whole (a temporary file, flushed, renamed over it): a failed write keeps the last record, never a
+    // truncated file that would read as none and notify again.
     save(record) {
-      fs.writeFileSync(file, JSON.stringify(record), { mode: 0o600 })
+      const temporary = `${file}.${process.pid}.${Date.now()}.tmp`
+      try {
+        const fd = fs.openSync(temporary, 'wx', 0o600)
+        try { fs.writeFileSync(fd, JSON.stringify(record)); fs.fsyncSync(fd) } finally { fs.closeSync(fd) }
+        fs.renameSync(temporary, file)
+      } finally {
+        try { fs.unlinkSync(temporary) } catch { /* renamed, or never made */ }
+      }
     },
   }
 }

@@ -104,6 +104,27 @@ test('one insight once per PC, also after a restart; the same key in another com
   }
 })
 
+test('a failed write keeps the record on disk: a restart still knows what was shown', () => {
+  const dir = makeTempDir('acb-insights-desktop-')
+  try {
+    const file = path.join(dir, 'insights-notified.json')
+    const store = fileInsightsNotifiedStore(file)
+    const kept = { day: '2026-11-30', count: 1, keys: ['co/reply_overdue:task-abc001:v1'] }
+    store.save(kept)
+    // The next write cannot finish (the folder became read-only): the earlier record is still whole.
+    fs.chmodSync(dir, 0o500)
+    try {
+      assert.throws(() => store.save({ day: '2026-11-30', count: 2, keys: [] }))
+    } finally {
+      fs.chmodSync(dir, 0o700)
+    }
+    assert.deepEqual(store.load(), kept)
+    assert.deepEqual(fs.readdirSync(dir), ['insights-notified.json'])
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true })
+  }
+})
+
 test('quiet hours: nothing before 9:00, from 18:00, on a weekend — by the server\'s answer, not this PC', () => {
   for (const at of ['2026-11-30T08:59', '2026-11-30T18:00', '2026-11-30T23:10', '2026-11-28T10:00', '2026-11-29T12:00']) {
     const { d, shown } = desktop()
