@@ -381,6 +381,7 @@ test('a renderer feature never imports another feature, beyond the files registe
 const APP_SHELL_SLOTS: Record<string, string> = {
   minutes: 'src/features/minutes/hooks/useMinutesSlots',
   inbox: 'src/features/inbox/hooks/useInboxSlot',
+  insights: 'src/features/insights/hooks/useInsightsSlot',
 }
 
 /** AppShell's imports of a slot feature other than its slot file. */

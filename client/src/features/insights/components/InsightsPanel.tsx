@@ -1,0 +1,114 @@
+import { useRef, useState } from 'react'
+import { CaretDown, CaretRight, Eye, X } from '@phosphor-icons/react'
+import { Button } from '../../../shared/ui/primitives'
+import { MoreMenu } from '../../../shared/ui/MoreMenu'
+import { useDismiss } from '../../../shared/hooks/useDismiss'
+import { WATCH_NAME } from '../../../../shared/thing-words'
+import { DISMISS_REASONS, INSIGHTS_NEVER_SEEN, INSIGHTS_WATCHED, SNOOZE_CHOICES, type InsightButton, type InsightCard, type InsightsPanelView } from '../model'
+import type { InsightDismissReason, InsightSnooze } from '../../../../shared/insights'
+
+export interface InsightsPanelProps {
+  view: InsightsPanelView
+  onPress: (card: InsightCard, button: InsightButton) => void
+  onSnooze: (card: InsightCard, until: InsightSnooze) => void
+  onDismiss: (card: InsightCard) => void
+  /** After 「要らない」: the optional reason for the card just put away (null: none asked now). */
+  reasonFor: string | null
+  onReason: (reason: InsightDismissReason) => void
+  onReasonClose: () => void
+  /** The last press's answer: a refusal (alert) or what was done (status). */
+  error: string | null
+  status: string | null
+}
+
+/**
+ * 気づき at the top of the inbox (design §2-1): the head row — the character, 「気になることが N 件あります」, the server's
+ * check time, ［見張っているもの］ — then a card each, three at most, the rest folded under 「ほかに N 件」. The character is
+ * a round placeholder until its own part arrives (design §9): it says nothing by itself, the words carry everything.
+ */
+export function InsightsPanel({ view, onPress, onSnooze, onDismiss, reasonFor, onReason, onReasonClose, error, status }: InsightsPanelProps) {
+  const [foldedOpen, setFoldedOpen] = useState(false)
+  return (
+    <section aria-label={WATCH_NAME} data-insights className="border-b border-[color:var(--color-border)] bg-bg">
+      <div className="flex flex-wrap items-center gap-x-2 gap-y-1 px-3 pt-2.5 pb-1.5">
+        <span data-insights-character aria-hidden className="flex size-tap flex-shrink-0 items-center justify-center rounded-full border border-ai-border bg-ai-bg text-ai-icon">
+          <Eye size={14} />
+        </span>
+        <h3 aria-live="polite" className="text-small font-strong text-text">{view.headline}</h3>
+        <span data-insights-checked className="text-caption font-normal text-text-subtle">{view.checked}</span>
+        <span className="flex-1" />
+        <Watched view={view} />
+      </div>
+      {view.unchecked.map(line => (
+        <p key={line} data-insights-unchecked className="px-3 pb-1 text-small text-warning-text">{line}</p>
+      ))}
+      {error && <p role="alert" className="px-3 pb-1 text-small text-danger-text">{error}</p>}
+      {status && !error && <p role="status" className="px-3 pb-1 text-small text-success-text">{status}</p>}
+      {reasonFor && (
+        <div data-insights-reason className="flex flex-wrap items-center gap-1.5 px-3 pb-1.5 text-small text-text-muted">
+          <span>「要らない」にしました。よければ理由を選んでください：</span>
+          {DISMISS_REASONS.map(r => <Button key={r.reason} size="sm" variant="ghost" onClick={() => onReason(r.reason)}>{r.label}</Button>)}
+          <button type="button" aria-label="理由を選ばない" onClick={onReasonClose} className="rounded-control p-1 text-text-subtle hover:bg-surface-sunken hover:text-text"><X size={12} aria-hidden /></button>
+        </div>
+      )}
+      <ul className="px-3 pb-2">
+        {view.head.map(card => <Card key={card.key} card={card} offline={view.unreached} onPress={onPress} onSnooze={onSnooze} onDismiss={onDismiss} />)}
+      </ul>
+      {view.folded.length > 0 && (
+        <div className="px-3 pb-2">
+          <button type="button" aria-expanded={foldedOpen} data-insights-fold onClick={() => setFoldedOpen(o => !o)}
+            className="inline-flex items-center gap-1 text-small text-link hover:text-link-hover">
+            {foldedOpen ? <CaretDown size={12} aria-hidden /> : <CaretRight size={12} aria-hidden />}ほかに {view.folded.length} 件
+          </button>
+          {foldedOpen && <ul className="pt-1">
+            {view.folded.map(card => <Card key={card.key} card={card} offline={view.unreached} onPress={onPress} onSnooze={onSnooze} onDismiss={onDismiss} />)}
+          </ul>}
+        </div>
+      )}
+    </section>
+  )
+}
+
+function Card({ card, offline, onPress, onSnooze, onDismiss }: { card: InsightCard; offline: boolean } & Pick<InsightsPanelProps, 'onPress' | 'onSnooze' | 'onDismiss'>) {
+  return (
+    <li data-insight={card.key} className="mt-1.5 rounded-control border border-[color:var(--color-border)] bg-surface-raised px-3 py-2">
+      <p className="text-body font-strong text-text">{card.line}</p>
+      <p className="mt-0.5 text-small text-text-muted">{card.evidence}</p>
+      <div className="mt-1.5 flex flex-wrap items-center gap-1.5">
+        <Button size="sm" variant="primary" onClick={() => onPress(card, card.primary)}>{card.primary.label}</Button>
+        {card.others.map(b => <Button key={b.label} size="sm" variant="secondary" onClick={() => onPress(card, b)}>{b.label}</Button>)}
+        {/* Off line the marks cannot reach the server: only opening is offered (design §2-4). */}
+        {!offline && <MoreMenu compact label="この気づきのほかの操作" items={[
+          ...SNOOZE_CHOICES.map(c => ({ label: c.label, hint: 'その時まで出しません', onClick: () => onSnooze(card, c.until) })),
+          { label: '要らない', hint: 'この気づきは二度と出しません（材料が変わると、別の気づきとして出ます）', onClick: () => onDismiss(card) },
+        ]} />}
+      </div>
+    </li>
+  )
+}
+
+/** ［見張っているもの］ (design §2-4): what is watched, when the server checked, and what could not be checked. */
+function Watched({ view }: { view: InsightsPanelView }) {
+  const [open, setOpen] = useState(false)
+  const ref = useRef<HTMLDivElement>(null)
+  useDismiss(ref.current, open, () => setOpen(false))
+  return (
+    <div ref={ref} className="relative">
+      <button type="button" aria-expanded={open} onClick={() => setOpen(o => !o)}
+        className="rounded-control px-1.5 py-1 text-small text-text-muted hover:bg-surface-sunken hover:text-text">見張っているもの</button>
+      {open && (
+        <div role="dialog" aria-label="見張っているもの" data-insights-watched
+          className="absolute right-0 top-full z-menu mt-1 w-72 rounded-card border border-[color:var(--color-border)] bg-surface-raised p-3 text-small text-text shadow-pop">
+          <p className="font-strong">見張っているもの</p>
+          <ul className="mt-1 list-disc pl-4 text-text-muted">{INSIGHTS_WATCHED.map(w => <li key={w}>{w}</li>)}</ul>
+          <p className="mt-2 text-text-muted">サーバーで {view.checked}</p>
+          <p className="mt-2 font-strong">確かめられていないもの</p>
+          <ul className="mt-1 list-disc pl-4 text-text-muted">
+            {view.unchecked.map(line => <li key={line}>{line}</li>)}
+            <li>{INSIGHTS_NEVER_SEEN}</li>
+          </ul>
+        </div>
+      )}
+    </div>
+  )
+}

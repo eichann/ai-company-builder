@@ -37,6 +37,12 @@ export const THING_NAMES: Readonly<Record<Exclude<ThingKind, 'bundle' | 'other'>
  */
 export const DECISION_PROPOSAL_NAME = '決めたことの案'
 
+/**
+ * The watch's name on screen (orchestrator design D12: the mechanism and the manual call it 「気づき」). The character that
+ * speaks for it is drawn by its own part and is never named here: what a member reads is always this word.
+ */
+export const WATCH_NAME = '気づき'
+
 /** A record as far as its look goes: its type, the type's label and interfaces, its state. */
 export interface ThingRecord {
   type: string
