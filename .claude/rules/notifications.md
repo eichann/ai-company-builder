@@ -793,7 +793,8 @@ the server's; the app draws the answer.
   a member and company day, inside working hours of a business day, not absent, compare-and-set — so of two PCs only
   the one that made the review may notify). On top of that, this PC: each insight once (`<userData>/insights-notified.json`,
   `<companyId>/<key>` and the day's count — no text; kept across a restart); at most `INSIGHTS_DESKTOP_PER_DAY` (2) a
-  company day **on this PC, all companies together** (stricter than the server's per company); only inside 9:00–18:00 of
+  company day **on this PC, all companies together** (stricter than the server's per company; an answer of an earlier day
+  than the one remembered counts as used up, so the count never starts again backwards); only inside 9:00–18:00 of
   the answer's `checkedAt` (the server's company time, never this PC's clock); only keys among the answer's items at the
   head, of a kind not muted; nothing while unreached or off. The record is written before the notification is shown,
   and not written → not shown (lost rather than twice). **Words** `insightsDesktopNotice` (`shared/core/insight-words.ts`,

@@ -15,7 +15,7 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import fs from 'node:fs'
 import path from 'node:path'
-import { createInsightsDesktop, fileInsightsNotifiedStore, INSIGHTS_DESKTOP_PER_DAY, type InsightsNotified, type InsightsReviewed } from '../electron/features/insights/desktop'
+import { createInsightsDesktop, fileInsightsNotifiedStore, INSIGHTS_DESKTOP_PER_DAY, notifiedOf, type InsightsNotified, type InsightsReviewed } from '../electron/features/insights/desktop'
 import { createInsightsWatch } from '../electron/features/insights/watch'
 import type { InsightItem } from '../shared/insights'
 import { makeTempDir } from '../../shared/testing/temp-dirs'
@@ -78,6 +78,19 @@ test('at most 2 a day on this PC (the server\'s company day); the next day start
   // Tuesday, the server says (whatever this PC's clock reads).
   d.reviewed('co', reviewed([item(5)], { checkedAt: '2026-12-01T09:00' }))
   assert.equal(shown.length, 3)
+  // An answer of the day before (another company's zone, a server clock set back) never starts the count again.
+  d.reviewed('other', reviewed([item(6)], { checkedAt: '2026-11-30T17:00' }))
+  d.reviewed('co', reviewed([item(7)], { checkedAt: '2026-12-01T10:00' }))
+  assert.equal(shown.length, 4)
+  d.reviewed('co', reviewed([item(8)], { checkedAt: '2026-12-01T11:00' }))
+  assert.equal(shown.length, 4, 'Tuesday\'s two were used')
+})
+
+test('a record read back is kept within its bounds: a broken day or count, too many keys', () => {
+  assert.deepEqual(notifiedOf({ day: 'yesterday', count: 5, keys: ['co/k'] }), { day: '', count: 0, keys: ['co/k'] })
+  assert.deepEqual(notifiedOf({ day: '2026-11-30', count: -1, keys: 'x' }), { day: '2026-11-30', count: 0, keys: [] })
+  assert.equal(notifiedOf({ day: '2026-11-30', count: 1, keys: Array.from({ length: 600 }, (_, n) => `co/k${n}`) }).keys.length, 500)
+  assert.deepEqual(notifiedOf(null), { day: '', count: 0, keys: [] })
 })
 
 test('one insight once per PC, also after a restart; the same key in another company is another insight', () => {

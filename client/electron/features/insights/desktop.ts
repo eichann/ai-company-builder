@@ -68,6 +68,9 @@ export function insightsDesktopDecision(companyId: string, reviewed: InsightsRev
   const { state } = reviewed
   if (!reviewed.desktop || !state.available || state.unreached || !inWorkingHours(state.checkedAt)) return null
   const day = state.checkedAt.slice(0, 10)
+  // A day before the one remembered (another company's zone, a server clock set back): counted as used up — the
+  // day never goes back and starts the count again.
+  if (before.day !== '' && day < before.day) return null
   const usedToday = before.day === day ? before.count : 0
   if (usedToday >= INSIGHTS_DESKTOP_PER_DAY) return null
   const shown = new Set(before.keys)
