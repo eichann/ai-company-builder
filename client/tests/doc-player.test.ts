@@ -10,12 +10,13 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import fs from 'node:fs'
 import path from 'node:path'
+import vm from 'node:vm'
 import { AllowedRoots } from '../electron/allowed-roots'
 import { createDocFrames } from '../electron/features/doc-frames/protocol'
 import { createDocViews, type DocViewHandle, type DocViewHooks, type DocViewPort } from '../electron/features/doc-frames/views'
 import { registerDocViewsIpc } from '../electron/features/doc-frames/ipc'
 import { ACTION_GUARD_MS, createDrivePlayers, type DrivePlayerHooks, type DriveViewPickResult } from '../electron/features/doc-frames/players'
-import { drivePlayerPage, PLAYER_PAGE_CSP } from '../electron/features/doc-frames/player-page'
+import { drivePlayerPage, PLAYER_PAGE_CSP, SUSPEND_CODE } from '../electron/features/doc-frames/player-page'
 import { embedPlacement, overlayPlacement, parseByteRange, parseContentRange, parseDrivePlayerUrl, drivePlayerRefusal, type DrivePlayerPlacement } from '../shared/doc-drive-player'
 import type { DocViewBounds, DocViewEvent } from '../shared/doc-frame'
 import { makeTempDir } from '../../shared/testing/temp-dirs'
@@ -523,6 +524,25 @@ test('hidden while playing (an overlay, scrolled out): paused, its streams abort
   await w.show(viewId, [{ src: drive(A), box: box(0, 0) }])
   await w.press(id, 'play')
   assert.match(await w.page(id), /src="video#t=12\.5"/)
+})
+
+test('the playing page tells main where its video is (on a seek, at most once a second while it plays), and nothing once main paused it for hiding', () => {
+  const script = /<script>(.*)<\/script>/.exec(drivePlayerPage({ kind: 'playing' }, false))![1]
+  const listeners = new Map<string, Array<() => void>>()
+  const fire = (type: string) => { for (const fn of listeners.get(type) ?? []) fn() }
+  const video = { currentTime: 0, error: null, addEventListener: (type: string, fn: () => void) => listeners.set(type, [...(listeners.get(type) ?? []), fn]), pause: () => fire('pause') }
+  const asked: string[] = []
+  const page: Record<string, unknown> = { document: { querySelector: () => video }, location: { set href(url: string) { asked.push(url) } }, Date }
+  page.window = page
+  vm.runInNewContext(script, page)
+  video.currentTime = 0.5
+  fire('seeked')
+  fire('timeupdate')
+  assert.deepEqual(asked, ['at/500'], 'on the seek; the timeupdate right after is within the second')
+  video.currentTime = 0.6
+  assert.equal(vm.runInNewContext(SUSPEND_CODE, page), 0.6, 'paused, where it was')
+  fire('seeked')
+  assert.deepEqual(asked, ['at/500'], 'nothing after main paused it: a late one could cancel the paused page')
 })
 
 test('hidden while playing, its page not answering in time: paused all the same, ［続きから再生］ goes on from where the page last said it was', async () => {

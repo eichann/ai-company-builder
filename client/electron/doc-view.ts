@@ -37,7 +37,7 @@ import type { DocViewHandle, DocViewHooks, DocViewPort } from './features/doc-fr
 import { REVIEW_WORLD } from './features/doc-frames/review-world'
 import { DRIVE_PLAYER_SCHEME, parseDrivePlayerUrl } from '../shared/doc-drive-player'
 import type { DrivePlayerHandle, DrivePlayerHooks, DrivePlayerPort } from './features/doc-frames/players'
-import { stageCode } from './features/doc-frames/player-page'
+import { stageCode, SUSPEND_CODE } from './features/doc-frames/player-page'
 
 /** A focus of the view counts as the member's when a click (or touch) in it came this close to it. */
 export const FOCUS_CLICK_WINDOW_MS = 600
@@ -482,8 +482,6 @@ export function createDocViewShell(options: DocViewShellOptions): DocViewPort {
 }
 
 
-/** Pause a player's video and answer where it was (seconds): ACB's own page, no document in it. */
-const SUSPEND_CODE = `(() => { const v = document.querySelector('video'); if (!v) return null; v.pause(); return v.currentTime })()`
 
 /** In memory (no `persist:`): ACB's players over a document's Drive videos have a session of their own. */
 export const PLAYER_PARTITION = 'acb-player'

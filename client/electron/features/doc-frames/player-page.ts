@@ -53,9 +53,16 @@ a.small{height:auto;padding:2px var(--space-2);font-size:var(--font-size-caption
 /**
  * The one script: a video the player cannot read (codec) or whose bytes stopped asks main what to show;
  * while it plays it tells main where it is (`at/<ms>`, at most once a second, and on a seek or pause), so a
- * hidden player whose page answers late still goes on from there (doc-frame.md "Hidden while it plays").
+ * hidden player whose page answers late still goes on from there (doc-frame.md "Hidden while it plays");
+ * none once main has paused it (`acbSuspended`, set by SUSPEND_CODE below).
  */
-const SCRIPT = `(()=>{const v=document.querySelector('video');if(!v)return;v.addEventListener('error',()=>{const c=v.error&&v.error.code;location.href=(c===3||c===4)?'unplayable':'failed'});let last=0;const tell=now=>{const t=v.currentTime;if(!(t>=0&&t<1e6))return;const d=Date.now();if(!now&&d-last<1000)return;last=d;location.href='at/'+Math.floor(t*1000)};v.addEventListener('timeupdate',()=>tell(false));v.addEventListener('seeked',()=>tell(true));v.addEventListener('pause',()=>tell(true))})()`
+const SCRIPT = `(()=>{const v=document.querySelector('video');if(!v)return;v.addEventListener('error',()=>{const c=v.error&&v.error.code;location.href=(c===3||c===4)?'unplayable':'failed'});let last=0;const tell=now=>{if(window.acbSuspended)return;const t=v.currentTime;if(!(t>=0&&t<1e6))return;const d=Date.now();if(!now&&d-last<1000)return;last=d;location.href='at/'+Math.floor(t*1000)};v.addEventListener('timeupdate',()=>tell(false));v.addEventListener('seeked',()=>tell(true));v.addEventListener('pause',()=>tell(true))})()`
+/**
+ * What main runs in the page when the player is hidden while it plays (`doc-view.ts` `suspend`): pause the
+ * video and answer where it was (seconds). From then on the page reports no position (`acbSuspended`, read
+ * by SCRIPT): a late `at/` could cancel main's load of the paused page.
+ */
+export const SUSPEND_CODE = `(() => { window.acbSuspended = true; const v = document.querySelector('video'); if (!v) return null; v.pause(); return v.currentTime })()`
 const SCRIPT_HASH = `'sha256-${createHash('sha256').update(SCRIPT).digest('base64')}'`
 
 /** The player page's CSP: nothing from the network, the video from its own address, its one script. */

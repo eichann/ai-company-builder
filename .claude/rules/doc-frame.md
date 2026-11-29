@@ -487,8 +487,10 @@ rewritten — the player is ACB's UI, a view of its own drawn above the document
   macOS, 2026-11-28), so while it plays the page also tells main where it is (`at/<ms>` by its one
   script, at most once a second and on a seek or pause; main's parse takes only digits, its own token,
   the main frame, and keeps it only while that player is `playing`): with no answer in time, that last
-  position is used. Guards: `doc-player.test.ts` (no answer → the last reported position) and the
-  Electron harness (its page kept busy 1.5 s as it is hidden).
+  position is used. Once main runs its pause (`SUSPEND_CODE`, `player-page.ts`) the page reports nothing
+  more (`acbSuspended`): a late `at/` navigation could cancel main's load of the paused page. Guards:
+  `doc-player.test.ts` (no answer → the last reported position; the page script and SUSPEND_CODE run
+  together: no report after the pause) and the Electron harness (its page kept busy 1.5 s as it is hidden).
 - **Clickjacking** (review 2026-11-27): a press (`play`, `browser`, `close`) is taken only on a shown player
   and not within `ACTION_GUARD_MS` (500 ms) of it appearing, moving (the page's layout) or being raised — a
   document cannot slide a player under the member's pointer as they click.
