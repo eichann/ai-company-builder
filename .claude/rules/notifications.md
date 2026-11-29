@@ -35,6 +35,7 @@ paths:
   - "client/electron/features/insights/**"
   - "client/src/features/insights/**"
   - "client/tests/insights-watch.test.ts"
+  - "client/tests/insights-desktop.test.ts"
   - "client/tests/ipc-insights.test.ts"
 ---
 
@@ -786,14 +787,33 @@ the server's; the app draws the answer.
   and `acted`, the card shown and the record open hide theirs, 後回し / 要らない and the reason, off line without 「…」,
   the switch off → no panel; the character's state, still when not confirmed and under reduced motion; the always-shown line; a title read for the nudge; the reason after the last card) —
   mutation-checked.
-- Not yet: the Mac notification of `review.desktop` (1-3), the 「閉じていた間」 line, the character's 「動いている」 /
+- **The Mac notification** (stage 1 PR 1-3, design §2-5 D3 / D4, §5-2; `features/insights/desktop.ts`): only from a review's
+  answer that was kept (watch.ts `onReviewed`: the `POST …/insights-review` answered for the era, company and session that
+  asked — never a GET's, a failed review's or a stale one), when the server allows one (`review.desktop`: it counts ≤ 2
+  a member and company day, inside working hours of a business day, not absent, compare-and-set — so of two PCs only
+  the one that made the review may notify). On top of that, this PC: each insight once (`<userData>/insights-notified.json`,
+  `<companyId>/<key>` and the day's count — no text; kept across a restart); at most `INSIGHTS_DESKTOP_PER_DAY` (2) a
+  company day **on this PC, all companies together** (stricter than the server's per company; an answer of an earlier day
+  than the one remembered counts as used up, so the count never starts again backwards); only inside 9:00–18:00 of
+  the answer's `checkedAt` (the server's company time, never this PC's clock); only keys among the answer's items at the
+  head, of a kind not muted; nothing while unreached or off. The record is written before the notification is shown,
+  and not written → not shown (lost rather than twice). **Words** `insightsDesktopNotice` (`shared/core/insight-words.ts`,
+  the owner reviews them): 「気になることが N 件あります」 / 「受け箱のいちばん上の「気づき」で確かめられます」 — the lock screen shows
+  them, so never a title, a person's or customer's name, a folder, an id or the cards' `words`. A click focuses the window
+  and sends `notifications:openTasks` for that company (the inbox opens; its top is 「気づき」); another company on screen
+  meanwhile → it only focuses.
+- Not yet: the 「閉じていた間」 line, the character's 「動いている」 /
   「済んだ」 states (after a press; design §9), the mute question after three 要らない (design §2-3).
 - Tests: `client/tests/insights-watch.test.ts` (the switch off and 404 / 403: nothing more asked; the review only when
   due and waiting, its answer kept; a failed review; off line; a company switch, sign-out and new cookies on the way;
   another session sees nothing; malformed answers and items; working hours; the focus and change throttles; marks
   checked before any request, forwarded, re-read; the notices watcher's `onWatch` / `onChangeFound`; the work
   switches' `onSwitches` (failed, another session's or an older answer not told); a 401 on the review; the server's
-  clock for working hours; a press answered after a sign-in — each guard mutation-checked), `client/tests/ipc-insights.test.ts` (through the real
+  clock for working hours; a press answered after a sign-in — each guard mutation-checked),
+  `client/tests/insights-desktop.test.ts` (the Mac notification: no title, name, customer, id or key in its words; ≤ 2 a
+  day on this PC by the server's day, a new day again; once per insight across a restart, per company; quiet hours by
+  the server's answer; only what the server allowed, at the head, not muted, not off or unreached; not remembered → not
+  shown; only a review's kept answer is told — mutation-checked), `client/tests/ipc-insights.test.ts` (through the real
   main.ts: the session only in the request, never in the answer; a bad press reaches no server; a sign-out drops it).
 
 ## Tests

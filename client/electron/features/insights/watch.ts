@@ -32,6 +32,12 @@ export interface InsightsWatchDeps {
   cookies: () => string[]
   /** This company's state changed: the renderer re-reads it (main.ts sends insights:changed). */
   onChanged: (companyId: string) => void
+  /**
+   * A review (`POST …/insights-review`) answered for the company on screen and its answer was kept: what it put at
+   * the head and whether the server allows a Mac notification for them (main.ts → `desktop.ts`). Not for a GET, a
+   * failed review or one whose answer came for an older era, company or session.
+   */
+  onReviewed?: (companyId: string, reviewed: { state: InsightsState; fresh: string[]; desktop: boolean }) => void
   fetch?: typeof fetch
   log?: Pick<Console, 'warn'>
   /** This PC's clock: only for how long ago main read (never for what is shown) and the working-hours gate. */
@@ -66,7 +72,7 @@ const ITEMS_MAX = INSIGHT_LIMITS.recordsPerRead
 const WORDS_MAX = 300
 
 type Answer = { status: number; body: { data?: unknown; error?: unknown; code?: unknown } | null }
-type Parsed = { state: InsightsState; due: boolean }
+type Parsed = { state: InsightsState; due: boolean; fresh: string[]; desktop: boolean }
 /** Signed out on the server (401): this read ends with nothing kept. */
 const ENDED = Symbol('ended')
 
@@ -111,7 +117,7 @@ function itemOf(v: unknown): InsightItem | null {
 /** The answer of `GET /me/insights` / `POST …/insights-review`, or null when it is not the contract's shape. */
 export function insightsAnswerOf(data: unknown): Parsed | null {
   if (!isObject(data) || typeof data.available !== 'boolean') return null
-  if (!data.available) return { state: NO_INSIGHTS, due: false }
+  if (!data.available) return { state: NO_INSIGHTS, due: false, fresh: [], desktop: false }
   const review = data.review
   if (typeof data.checkedAt !== 'string' || !LOCAL.test(data.checkedAt) || !Array.isArray(data.items) || !Array.isArray(data.coverage)
     || !count(data.pending) || !isObject(review) || typeof review.due !== 'boolean') return null
@@ -126,6 +132,9 @@ export function insightsAnswerOf(data: unknown): Parsed | null {
   return {
     state: { available: true, checkedAt: data.checkedAt, coverage, items, pending: data.pending, mutedKinds, unreached: false },
     due: review.due,
+    // Only keys among the kept items (a key the answer does not show is no notification).
+    fresh: Array.isArray(review.fresh) ? [...new Set(review.fresh.filter((k): k is string => typeof k === 'string' && seen.has(k)))] : [],
+    desktop: review.desktop === true,
   }
 }
 
@@ -234,6 +243,7 @@ export function createInsightsWatch(deps: InsightsWatchDeps) {
     if (stale()) return
     let outcome = settle(companyId, s, first)
     if (outcome === ENDED) return
+    let reviewedNow = false
     if (outcome && outcome.due && outcome.state.pending > 0) {
       const reviewed = await call(companyId, 'POST', '/me/insights-review')
       if (stale()) return
@@ -241,12 +251,15 @@ export function createInsightsWatch(deps: InsightsWatchDeps) {
       // the session ended or the watch turned off meanwhile.
       const after = settle(companyId, s, reviewed)
       if (after === ENDED || stale() || off) return
-      if (after) outcome = after
+      if (after) { outcome = after; reviewedNow = true }
     }
     if (outcome) {
       const serverAt = companyTimeMs(outcome.state.checkedAt, DEFAULT_COMPANY_TIME_ZONE)
       if (Number.isFinite(serverAt)) serverSkewMs = serverAt - startedAt
       keep(companyId, s, outcome.state)
+      if (reviewedNow) {
+        try { deps.onReviewed?.(companyId, { state: outcome.state, fresh: outcome.fresh, desktop: outcome.desktop }) } catch { /* the panel still shows them */ }
+      }
     }
   }
 

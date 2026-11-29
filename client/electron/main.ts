@@ -113,6 +113,7 @@ import { registerWritingStyleIpc } from './features/writing-style/ipc'
 import { registerContactIpc } from './features/inbox/contact-ipc'
 import { registerInsightsIpc } from './features/insights/ipc'
 import { createInsightsWatch } from './features/insights/watch'
+import { createInsightsDesktop, fileInsightsNotifiedStore } from './features/insights/desktop'
 // lane B ▲
 // lane C ▼
 import { createBrowserWindowShell } from './browser-window'
@@ -369,10 +370,21 @@ registerMinutesIpc(ipc, minutes, createMeetingsApi({
 // 気づき (features/insights, notifications.md "気づき in the app"): read with the session here for the company the
 // title bar watches — when it comes on screen, the window's focus, the 30-minute review window and when the title
 // bar's look found a change — never on every look; nothing while the member's switch is off.
+// 気づき's Mac notification (features/insights/desktop.ts): ≤ 2 a day, once per insight on this PC, no title or name
+// (the lock screen shows it); a click opens 受け箱, whose top is 「気づき」.
+const insightsDesktop = createInsightsDesktop({
+  notify: (title, body, companyId) => desktopShell.notify(title, body, () => {
+    mainWindowHost.focus()
+    appWindow.send('notifications:openTasks', { companyId })
+  }),
+  store: fileInsightsNotifiedStore(path.join(userDataDir(), 'insights-notified.json')),
+})
 const insights = createInsightsWatch({
   baseUrl: getServerApiUrl,
   cookies: session.cookies,
   onChanged: companyId => appWindow.send('insights:changed', { companyId }),
+  // A review's new ones: one Mac notification when the server allows it (insightsDesktop above).
+  onReviewed: (companyId, reviewed) => insightsDesktop.reviewed(companyId, reviewed),
 })
 onMainWindowFocus = () => insights.focus()
 lifecycle.beforeQuit(() => insights.stop())

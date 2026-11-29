@@ -91,6 +91,19 @@ export function insightsHeadline(count: number): string {
   return count > 0 ? `気になることが ${count} 件あります` : 'いまは気になることはありません'
 }
 
+/**
+ * The Mac notification of a review's new insights (design §2-5 D3, §5-2: the owner reviews these words). It shows on
+ * the lock screen, so it says **how many and where to look, nothing else**: no record title, no person's or
+ * customer's name, no folder, no id — never `words` (the cards say what it is once the app is open). `count` is the
+ * number of insights new to this PC (1–3: a review adds at most 3).
+ */
+export function insightsDesktopNotice(count: number): { title: string; body: string } {
+  return { title: `気になることが ${count} 件あります`, body: INSIGHTS_DESKTOP_BODY }
+}
+
+/** The notification's second line: where the member finds them (a click opens 受け箱, its top is 「気づき」). */
+export const INSIGHTS_DESKTOP_BODY = '受け箱のいちばん上の「気づき」で確かめられます'
+
 /** 「14:30 に確かめました」 (today) or 「11/27 14:30 に確かめました」, from the server's `checkedAt`. */
 export function insightsCheckedLine(checkedAt: string, today: string): string {
   return `${checkedAt.slice(0, 10) === today ? checkedAt.slice(11, 16) : insightDate(checkedAt)} に確かめました`
