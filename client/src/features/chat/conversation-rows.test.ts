@@ -1,6 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { buildConversationRows, rowsAboutRecord, markMatches, paginateConversationRows, paletteConsultations, listCountText, consultationCount } from './conversationRows'
+import { buildConversationRows, rowsAboutRecord, rowsLinkedTo, moreLinksText, markMatches, paginateConversationRows, paletteConsultations, listCountText, consultationCount } from './conversationRows'
 import type { ChatSessionSummary } from '../../../shared/chat-history'
 const session = (id: string, extra: Partial<ChatSessionSummary> = {}): ChatSessionSummary => ({ id, companyId: 'company', title: id, messageCount: 0, preview: '', createdAt: '2026-01-01', updatedAt: '2026-01-01', ...extra })
 test('open conversations appear once, ahead of pinned and closed history', () => {
@@ -113,4 +113,49 @@ test('a group heading counts like the list: the blank tab is left out, a search 
   const rows = buildConversationRows([session('had', { sent: true })], [{ id: 'blank', title: '新しい相談', sessionId: null }], '')
   assert.equal(consultationCount(rows, false), 1)
   assert.equal(consultationCount(rows, true), 2)
+})
+
+const main = (id: string) => ({ kind: 'record' as const, id, main: true as const })
+const other = (id: string) => ({ kind: 'record' as const, id })
+test('a row shows its main topic and 「ほか N 件」 of the other links the member may read; an unreadable or unanswered record is neither shown nor counted', () => {
+  const topics = new Map([
+    ['task-0000aa', { own: look('task-0000aa', '見積書を作り直す', 'task'), bundle: null }],
+    ['deal-0000bb', { own: null, bundle: look('deal-0000bb', '株式会社サンプル', 'bundle') }],
+    ['task-0000dd', { own: look('task-0000dd', '請求書を送る', 'task'), bundle: null }],
+    ['task-0000cc', null],
+  ])
+  const sessions = [
+    session('three', { topicRecordId: 'task-0000aa', links: [main('task-0000aa'), other('deal-0000bb'), other('task-0000cc'), other('task-0000dd'), other('task-0000ee')], updatedAt: '2026-01-04' }),
+    session('hidden-main', { topicRecordId: 'task-0000cc', links: [main('task-0000cc'), other('deal-0000bb')], updatedAt: '2026-01-03' }),
+    session('no-main', { links: [other('task-0000dd')], updatedAt: '2026-01-02' }),
+    session('only-hidden', { links: [other('task-0000cc')], updatedAt: '2026-01-01' }),
+  ]
+  const rows = buildConversationRows(sessions, [], '', undefined, topics)
+  const marks = rows.map(r => [r.session?.id, r.linked?.title ?? null, moreLinksText(r.moreLinks)])
+  assert.deepEqual(marks, [
+    // task-0000cc is not readable (null) and task-0000ee not answered yet: 2 others readable, not 4.
+    ['three', '見積書を作り直す', 'ほか 2 件'],
+    // The main topic cannot be read: the readable link shows instead, never the hidden one's title or count.
+    ['hidden-main', '株式会社サンプル', null],
+    ['no-main', '請求書を送る', null],
+    ['only-hidden', null, null],
+  ])
+  assert.equal(moreLinksText(1), 'ほか 1 件')
+  assert.equal(moreLinksText(0), null)
+})
+
+test('「いま見ているものの相談だけ」 keeps the consultations linked to the record by any link, in the list order; 「この件の相談」 includes them, main topics first', () => {
+  const sessions = [
+    session('linked-later', { topicRecordId: 'task-02', links: [main('task-02'), other('deal-01')], updatedAt: '2026-01-04' }),
+    session('main-topic', { topicRecordId: 'deal-01', links: [main('deal-01')], updatedAt: '2026-01-03' }),
+    session('task-of-deal', { topicRecordId: 'task-01', links: [main('task-01')], updatedAt: '2026-01-02' }),
+    // An older summary with the topic alone still counts by its topic.
+    session('topic-only', { topicRecordId: 'deal-01', updatedAt: '2026-01-01' }),
+  ]
+  const rows = buildConversationRows(sessions, [], '')
+  assert.deepEqual(rowsLinkedTo(rows, 'deal-01').map(r => r.session?.id), ['linked-later', 'main-topic', 'topic-only'])
+  assert.deepEqual(rowsAboutRecord(rows, 'deal-01').map(r => r.session?.id), ['main-topic', 'topic-only', 'linked-later'])
+  // A 案件's やること's consultation is still not one about the 案件.
+  assert.deepEqual(rowsLinkedTo(rows, 'task-01').map(r => r.session?.id), ['task-of-deal'])
+  assert.deepEqual(rowsLinkedTo(rows, 'nothing'), [])
 })

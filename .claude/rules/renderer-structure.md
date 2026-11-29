@@ -16,7 +16,7 @@ do) stay in their own files — `files-and-editor.md`, `chat-ui-and-history.md`,
 ```
 client/src/
   app/              start-up, providers, the screen skeleton (AppShell): composes features
-    frames/           how the main screen's parts are arranged (ClassicFrame)
+    frames/           how the main screen's parts are arranged (ClassicFrame, DestinationFrame)
   features/<name>/  one feature: its screens, hooks, data access, pure logic and tests
     components/       presentational parts (props in, JSX out)
     hooks/            state, effects and data loading, one concern per hook
@@ -40,8 +40,8 @@ choice), `skills`, `files`, `editor`, `doc-review` (the Markdown review of a doc
 file's 「つながっているもの」), `settings`, `auth` (server address, sign-in, session),
 `company` (choosing a company and setting its folder up: the company selector), `tasks` (やること:
 the task list tab, `tasks-ui.md`),
-`notifications` (the notices' port and `useNotices`, `notifications.md`), `inbox` (受け箱: the bottom
-panel's one list and the title bar's ［受け箱］ since I2, `notifications.md` "The inbox"), `absences` (the settings'
+`notifications` (the notices' port and `useNotices`, `notifications.md`), `inbox` (受け箱: the classic bottom
+panel's one list, the destination frame's 受け箱・連絡 places, and the title bar's ［受け箱］ since I2, `notifications.md` "The inbox"), `absences` (the settings'
 「不在と代わりの人」, shown by `settings`; `records.md` "Absence and the delegate"), `jobs` (the settings'
 「定期の仕事」: the member's scheduled jobs and 「受け取る」, `jobs.md` "The screens"), `records-table` (「記録の一覧」, the
 middle's table of records; reached only through its `entry.tsx`, `tasks-ui.md` "The records table (B4)"), `after-meeting` (4b-4's update proposal card and weekly buttons under a job's やること, behind the company switch `afterMeeting`; reached only through its `entry.tsx`, `jobs.md` "The 4b-4 screens (PR6-A)"), `browser-plans` (「ブラウザ操作」's approval card,
@@ -253,30 +253,80 @@ D7–D9, confirmed 2026-10-30).
   kept (an extension's tab may register later; `skill-layout-state.spec.ts`). An extension's
   entry will carry the text its manifest declares and render the app's isolated frame, never its
   own React. Same idea as the agent registry (`client/shared/agents/registry.ts`).
-- **The frame (2026-11-29, UX stage 5 M2a).** `AppShell` assembles the screen: the hooks, the state
-  (hidden panes, the bottom panel open, `useSplitLayout`, the shortcuts) and the rendered parts, handed
-  as one typed `FrameParts` (`src/app/frames/frameParts.ts`: title bar, overlays, department tabs, left
-  tabs, open tabs, a chat pane, the inbox, the not-downloaded prompt, dialogs; named by what a part is,
-  not where it sits). `src/app/frames/ClassicFrame.tsx` only arranges them (the three splits, the
-  bottom panel drawn in two places, the collapsed strips) and imports values only from
-  `features/workspace/`; everything else comes through its props.
-- **Destinations (2026-11-29, UX stage 5 M2b).** A feature that has a place on the main screen
-  **declares** it in `features/<f>/destinations.ts` (`SKILLS_DESTINATION`, `FILES_DESTINATION`,
-  `TASKS_DESTINATION` + `PRESS_DESTINATION`, `SEARCH_DESTINATION`) with the generic `Destination` of
-  `src/shared/frame/destinations.ts`: only what never changes while the app runs — `id`, `title`
-  (a function, read when drawn, so a translated name follows the language), `icon`, `kind` (`'list'`:
-  the narrow column beside the open tabs; `'wide'`: covers them, which stay mounted) and `mount`. A
-  plugin's tab is a `Destination` too, built from its manifest in `app/pluginSlots.tsx`. What changes
-  (`render`, badge, dot, visible, `onOpen`, `peek`, `className`: `LeftPanelParts`) is AppShell's;
-  `leftPanel(destination, parts)` (`features/workspace/leftPanels.ts`) joins them into a `LeftPanel`.
-  **The frame owns order and placement**: `CLASSIC_TABS` (`src/app/frames/classicTabs.ts`, ids in
-  today's order) and `classicLeftTabs` (a panel the frame does not place — a plugin's — after, as
-  given). A feature never says where it goes or next to what. Guarded by `architecture-boundaries.test.ts`
-  (each with a self-test): a feature imports nothing of `src/app/` and of `src/shared/frame/` only
-  `destinations.ts` (it reaches workspace's frame parts by no means either: the feature → feature
-  rule); a frame imports values from features only from `features/workspace/`; every
-  `features/*/destinations.ts` declares something, no id twice, and every id `CLASSIC_TABS` places is
-  declared. A new place: declare it in its feature, give its parts in AppShell, place it in the frame.
+- **The frame (UX stage 5, 2026-11-29).** `AppShell` assembles the screen — the hooks, the state (hidden panes,
+  the bottom panel open, the consultation list open, `useSplitLayout`, the shortcuts) and the rendered parts — and
+  hands the parts as one typed `FrameParts` (`src/app/frames/frameParts.ts`: title bar, overlays, department tabs,
+  `places` (the destinations with their parts), open tabs, a chat pane, the inbox, the not-downloaded prompt,
+  dialogs; named by what a part is, not where it sits). A frame only arranges them: it imports values only from
+  `features/workspace/` and gets everything else through its props. **Two frames for four weeks** (owner decision
+  2026-11-28/29):
+  - **`ClassicFrame`** (`src/app/frames/ClassicFrame.tsx`): today's screen — the left tabs (`CLASSIC_TABS`), the three
+    splits, the bottom panel with the inbox (drawn in two places, below), the collapsed strips. Its sizes are the
+    classic `layout:<company id>` ("Split-tree layout").
+  - **`DestinationFrame`** (`src/app/frames/DestinationFrame.tsx`, plan 4, **the default**): the destination strip at
+    the far left (`features/workspace/components/DestinationStrip.tsx`, fixed `w-20` = `DESTINATION_STRIP_WIDTH`, every
+    name under its icon, in `DESTINATION_ORDER`), the chosen destination's list column (`LeftPanelScreens`, the classic
+    tabs' mount policy), the open tabs in the middle (the same `TabbedEditorPanel`: preview tab, 固定, 片づける / 開き直す
+    unchanged) and the consultation on the right; opening something never changes the consultation. **No bottom
+    panel**: the inbox is two destinations, 受け箱 (first, with the title bar's two counts as its `mark`) and 連絡 (after
+    やること, no count), declared by the inbox feature and handed by its slot (`useInboxSlot` `places`; `visible` only in
+    this frame); the title bar's ［受け箱］, ⌘J, ⌘K 「受け箱」 and the morning's Mac notification choose 受け箱, and a row's
+    card opens as the middle's one screen tab `acb-view:inbox` (`notifications.md` "The inbox in the destination
+    frame"). 「会議の記録」 is a destination of this frame only ("Destinations"). A destination marked `companyWide`
+    (受け箱・連絡) stays usable over a department not downloaded here: the prompt then covers only the middle.
+    Sizes: `features/workspace/destinationLayout.ts` (pure, tested), the split tree's rules on the window less the
+    strip, saved under `frameLayout:<company id>` = `{ version: 1, list, chat }` (`useSplitLayout`'s `LayoutStorage`);
+    it never writes `layout:<company id>`, so switching back shows the classic layout as it was. **The consultation
+    list** (decisions 21・22 #5 and #12): beside the conversation from a 1600 px window, folded and opened over the
+    conversation under it, and folded first when the middle would go under `MIDDLE_MIN` with it beside — before the
+    window takes room from the consultation or the list column (`consultationListPlacement`,
+    `DESTINATION_LAYOUT_STORAGE.chatAside`). Beside, its 256 px (`CONSULTATION_LIST_WIDTH`, ChatSidebar's `w-64`) is
+    drawn on top of the consultation's saved width (`useSplitLayout` `chatAside`), so folding gives the room to the
+    middle and the saved size stays the conversation's; a drag of either divider stops where the middle keeps its
+    minimum. The placement is decided again only when the window, the panes shown or the company change (and on
+    「いつもの形に戻す」), never by the member's own drag or keys, and it depends on no measurement (no loop). Open /
+    closed is AppShell's `consultationListOpen` (entering beside opens, entering over folds, within one placement the
+    member's toggle holds), handed to `ChatPanel` `consultationList`. The classic frame keeps its list closed at start.
+  - **The same parts in both**: ChatSidebar (groups, search, pins, 別ウィンドウで開く, link marks, 「この件の相談」 for the
+    record viewed in the middle, 「いま見ているものの相談だけ」), the record and task cards with ［この件を相談する］,
+    working through やること and the inbox, are one component each; only where they sit differs.
+  - **The switch** is `src/app/frameChoice.ts`: this PC only (localStorage `appFrame` = `classic` | `destinations`;
+    unreadable or unknown → the default, `destinations`), one item in あなたの丸 → 「表示・言語」 (「前の画面の形に戻す」 /
+    「新しい画面の形にする」); AppShell picks the frame and its order. The consultation and the open tabs stay mounted
+    across a switch (`shared/hooks/useKeptPart.tsx`: a portal into a node each frame only lends a spot), so a reply
+    being written or an unsaved edit is never cut; switching closes the inbox's card tab and keeps the inbox on screen
+    (受け箱・連絡 ⇄ the bottom panel, ファイル beside it in classic).
+  - **The four weeks** start when stage 5 reaches main (version 0.2.0). Then **one PR (D1) deletes the classic
+    frame**: `ClassicFrame`, `CLASSIC_TABS` / `classicLeftTabs`, the switch (`frameChoice.ts` and its menu item), the
+    classic `layout:<company id>` reading, the bottom panel (`BottomPanel.tsx`, the `middle` tree, ⌘J's panel toggle,
+    the inbox slot's classic `title` / `heading` / `body` and the card beside the list) and `useKeptPart` if nothing
+    else needs it; the boundary test's `CLASSIC_TABS` check and the classic half of `frame-parity.spec.ts` go with them.
+    Until then, a change to a part shared by both frames is checked in both.
+  - Tests: `tests/ui/frame-parity.spec.ts` runs the same checks in both frames (`skill-layout-ui.html?frame=classic|
+    destinations`; the preview starts classic when no frame is given; the manual's scenes pass `frame: 'destinations'`,
+    and its pages describe that frame — chapter 4 tells how to go back for the four weeks), `destinationLayout.test.ts` (1599 / 1600, 1803 / 1804), `frameChoice.test.ts`.
+- **Destinations (UX stage 5 M2b).** A feature that has a place on the main screen **declares** it in
+  `features/<f>/destinations.ts` (`SKILLS_DESTINATION`, `FILES_DESTINATION`, `TASKS_DESTINATION` + `PRESS_DESTINATION`,
+  `SEARCH_DESTINATION`, `INBOX_DESTINATION` + `CONTACT_DESTINATION`, `MEETING_RECORDS_DESTINATION`) with the generic
+  `Destination` of `src/shared/frame/destinations.ts`: only what never changes while the app runs — `id`, `title` (a
+  function, read when drawn, so a translated name follows the language), `icon`, `kind` (`'list'`: the narrow column
+  beside the open tabs; `'wide'`: covers them, which stay mounted) and `mount`. A plugin's tab is a `Destination` too,
+  built from its manifest in `app/pluginSlots.tsx`. What changes (`render`, badge, dot, visible, `onOpen`, `peek`,
+  `className`, `companyWide`: `LeftPanelParts`) is AppShell's; `leftPanel(destination, parts)`
+  (`features/workspace/leftPanels.ts`) joins them into a `LeftPanel`. **The frame owns order and placement**:
+  `CLASSIC_TABS` (`src/app/frames/classicTabs.ts`: skills, files, tasks, press, search) and `DESTINATION_ORDER`
+  (`src/app/frames/destinationOrder.ts`: inbox, skills, files, tasks, press, contact, meetings, search), both through
+  `inFrameOrder` (`frameOrder.ts`: a panel the frame does not place — a plugin's — after, as given). A feature never
+  says where it goes or next to what. Guarded by `architecture-boundaries.test.ts` (each with a self-test): a feature
+  imports nothing of `src/app/` and of `src/shared/frame/` only `destinations.ts` (nor workspace's frame parts: the
+  feature → feature rule); a frame imports values from features only from `features/workspace/`; every
+  `features/*/destinations.ts` declares something, no id twice, and every id `CLASSIC_TABS` or `DESTINATION_ORDER`
+  places is declared. A new place: declare it in its feature, give its parts in AppShell, place it in the frame(s).
+  A feature with a slot (`APP_SHELL_SLOTS`) hands its declaration and its list through the slot, since AppShell
+  imports nothing else of it: 受け箱・連絡 (`useInboxSlot` `places`) and **「会議の記録」** (UX stage 5 S3:
+  `useMinutesSlots().meetingRecords` — `destination`, `shown`, `list(activeRecordId)`; minutes.md "The meeting records
+  destination"), placed after 連絡 and shown in the destination frame only (`visible: frame === 'destinations' &&
+  shown`; `tests/ui/meeting-records.spec.ts`).
 - **Split-tree layout (built, Phase 4-3; sizes reworked by B1, 2026-11-22).** Pane sizes are a
   tree of row / column splits, the chat pane one leaf: `src/features/workspace/layoutTree.ts`
   (tree, limits, saved shape and **every size rule**), `hooks/useSplitLayout.ts` (per company in
@@ -327,7 +377,9 @@ D7–D9, confirmed 2026-10-30).
   empty frame: records off and no company notices → no inbox). `skill-layout-ui.html?bottom=1` gives
   the preview a sample, `?inbox=1` the real inbox (`skill-layout-state.spec.ts` 「the bottom panel」).
   **The inbox (受け箱, I1, owner design 2026-11-22)**: `features/inbox` — `model.ts` (`inboxView`,
-  pure), `hooks/useInboxSlot.tsx` (its slot, `APP_SHELL_SLOTS`), `components/InboxList.tsx`,
+  pure), `hooks/useInboxSlot.tsx` (its slot, `APP_SHELL_SLOTS`: one look for both frames — the classic panel's
+  `title` / `heading` / `body`, the destination frame's `places` / `list` / `content` / `closeContent`; one copy of the list
+  and the card), `destinations.ts` (受け箱・連絡), `components/InboxList.tsx`,
   `workModel.ts` (pure: the chips, kinds, paging and the rows kept in place, UX 11), `InboxButton.tsx` (the title bar's ［受け箱］, I2: opens and closes this panel like ⌘J),
   `NoticeSettingsDialog.tsx`, and 「連絡」1枚 (`contactModel.ts`, `contactStore.ts`, `contactPress.ts`,
   `hooks/useContacts.ts`, `components/ContactCard.tsx`: a part that knows no frame, `inbox.md` "One contact in the app"); what it shows and its guards are `notifications.md` "The inbox". A tree added later is optional within a version (missing → its first look; `trees.middle`
@@ -345,7 +397,7 @@ D7–D9, confirmed 2026-10-30).
 - **The title bar** (`src/app/TitleBar.tsx`, owner decision 2026-11-26, 依頼2): ［受け箱］［同期 ▾］｜［左の欄］
   ［AIチャット］｜［?］［あなたの丸 ▾］. The sync ▾ holds 「変更を確認してから同期」 and the tooltip's status lines (last
   automatic sync); the waiting sync keeps its amber mark. あなたの丸 (the name's first letter, else the email's) holds
-  name and company / 設定・バックアップ履歴・画面をいつもの形に戻す / 表示・言語 / ログアウト (last, apart). **Sign-out,
+  name and company / 設定・バックアップ履歴・画面をいつもの形に戻す / 表示・言語 (with the frame switch, "The frame") / ログアウト (last, apart). **Sign-out,
   light / dark and the language are never on the bar itself** (owner). A company without the shared folder shows
   「この PC だけで作業」 instead of sync and no バックアップ履歴. Menus: Enter / Space open (focus on the first item),
   ↑ ↓ move, Esc (focus back) or a press outside closes (`useDismiss`). Test: `tests/ui/skill-layout.spec.ts` 「the

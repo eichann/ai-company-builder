@@ -98,6 +98,20 @@ export function withLinkRemoved(links: readonly StoredConsultationLink[] | undef
   return { links: out.length > 0 ? out : undefined, removedMain }
 }
 
+/** What a card's 「外す」 (`patch { topicRecordId: null, ifTopicRecordId }`) left, in members' words; null = taken off. */
+export const DETACH_TOPIC_CHANGED = 'この相談の主な話題は、もうこのやることではありません。外していません。'
+export const DETACH_SESSION_GONE = '相談が見つかりませんでした。消されたかもしれません。'
+export const DETACH_FAILED = '外せませんでした。もう一度お試しください。'
+
+/**
+ * The answer to a compare-and-clear of the topic: the stored conversation after the patch (null: not found). Still about
+ * another record → the topic was changed meanwhile and nothing was written; no topic → taken off (by this press or before).
+ */
+export function detachOutcome(after: Pick<ChatSession, 'topicRecordId'> | null): string | null {
+  if (!after) return DETACH_SESSION_GONE
+  return after.topicRecordId ? DETACH_TOPIC_CHANGED : null
+}
+
 /** What a session list shows: known links only, without their times. */
 export function summaryLinks(links: readonly StoredConsultationLink[] | undefined): ConsultationLinkRef[] | undefined {
   const out: ConsultationLinkRef[] = []

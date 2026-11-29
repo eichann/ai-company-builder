@@ -247,9 +247,9 @@ client/src/shared/ui/DriveFiles.tsx arbitrary-value=2 opacity-scale=2 palette-co
 client/src/shared/ui/DriveLinkAction.tsx palette-color=11
 client/src/shared/ui/HoverTooltip.tsx arbitrary-value=1 z-index=1
 client/src/shared/ui/InputDialog.tsx type-scale=1
-client/src/shared/ui/LinkDropNotice.tsx opacity-scale=2 palette-color=10 radius-scale=3
+client/src/shared/ui/LinkDropNotice.tsx opacity-scale=2 palette-color=7 radius-scale=2
 client/src/shared/ui/LinkedColumn.tsx arbitrary-value=2 palette-color=17 radius-scale=2
-client/src/shared/ui/MoreMenu.tsx arbitrary-value=1 palette-color=17 radius-scale=2 shadow-scale=1 white-black=2 z-index=1
+client/src/shared/ui/MoreMenu.tsx arbitrary-value=1 palette-color=17 radius-scale=2 shadow-scale=1 white-black=2
 client/src/shared/ui/RecordPage.tsx arbitrary-value=3 opacity-scale=1 palette-color=24 radius-scale=3 white-black=1
 client/src/shared/ui/ThingIcon.tsx arbitrary-value=1 palette-color=35
 client/src/shared/ui/consultationLinks.tsx palette-color=4 radius-scale=2

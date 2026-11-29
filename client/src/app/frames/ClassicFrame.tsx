@@ -1,6 +1,7 @@
 import { CaretLeft, CaretRight, ChatCircle, FolderSimple } from '@phosphor-icons/react'
 import { SplitView } from '../../features/workspace/components/SplitView'
 import { BottomPanel } from '../../features/workspace/components/BottomPanel'
+import { LeftPanelTabs } from '../../features/workspace/components/LeftPanelTabs'
 import { PANE_LIMITS } from '../../features/workspace/layoutTree'
 import type { useSplitLayout } from '../../features/workspace/hooks/useSplitLayout'
 import type { FrameParts } from './frameParts'
@@ -111,7 +112,7 @@ export function ClassicFrame({ parts, split, hidden, leftWide, middleShown, bott
                 </button>
               ) : null}
               renderPane={id => id === 'fileTree' ? (
-                <div className="h-full flex flex-col min-w-0">{parts.leftTabs}</div>
+                <div className="h-full flex flex-col min-w-0"><LeftPanelTabs panels={parts.places.panels} selectedId={parts.places.selectedId} onSelect={parts.places.onSelect} /></div>
               ) : (
                 // The middle: its tabs over the bottom panel (the `middle` split).
                 <div className="h-full min-h-0">

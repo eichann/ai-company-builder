@@ -286,3 +286,18 @@ test('the contacts read for the rows are the ones the notices name, read again w
   assert.deepEqual(contactsToRead(s, 30), ['reply_request-def456@5', 'interaction-abc123@2'])
   assert.deepEqual(contactsToRead(s, 1), ['reply_request-def456@5'])
 })
+
+test('「返事が来ました」 (reply_arrived) is never あなた待ち — alone, beside its 返事のお願い in the turn, or folded into its 連絡 (UX stage 5 S2)', () => {
+  const came = notice('reply_arrived', 'reply_request-def456', LATER)
+  const looks = [
+    inboxView(state([], [came])),
+    inboxView(state([turn('reply_request-def456', 'reply_request', 'open')], [came])),
+    inboxView(state([turn('reply_request-def456', 'reply_request', 'open')], [came]), [], undefined, INBOX_NEWS_SINCE, contactsOf(contactView('open'))),
+  ]
+  for (const v of looks) {
+    assert.deepEqual(v.waiting, [])
+    assert.equal(v.counts.waiting, 0)
+    assert.equal(v.news.length, 1, 'it is 新着: the blue count')
+    assert.equal(v.news[0].stop, undefined)
+  }
+})

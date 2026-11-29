@@ -1,6 +1,6 @@
 import type { ChatSessionSummary } from '../../../shared/chat-history'
 import { normalizeSearchText } from '../../../shared/chat-history-summary'
-import { consultationLinkedRecord, type ConsultationTopic } from '../../../shared/consultation-topics'
+import { consultationLinkedRecord, type ConsultationTopic, type TopicRecordLook } from '../../../shared/consultation-topics'
 
 export interface ConversationTab { id: string; title: string; sessionId: string | null }
 
@@ -34,6 +34,37 @@ export function conversationLine(session: ChatSessionSummary | undefined): strin
 }
 
 /**
+ * Every record a consultation is linked to (つながり, summary `links`), its main topic first, then the others in the
+ * order they were linked. The topic (`topicRecordId`) is the authority for the main one, as in the store.
+ */
+export function linkedRecordIds(session: Pick<ChatSessionSummary, 'topicRecordId' | 'links'> | undefined): string[] {
+  const ids = session?.topicRecordId ? [session.topicRecordId] : []
+  for (const link of session?.links ?? []) if (link.kind === 'record' && !ids.includes(link.id)) ids.push(link.id)
+  return ids
+}
+
+/**
+ * What a row shows of its links (decisions 8 and 13 of 2026-11-28): the first one the member may read — the main topic
+ * when it is readable — and how many more readable ones (「ほか N 件」). A record the server did not let this member read
+ * (null) or has not answered for yet (absent) is neither shown nor counted, so the count never tells of a record the
+ * member cannot see.
+ */
+function linkMarkOf(ids: readonly string[], topics: ReadonlyMap<string, ConsultationTopic | null> | undefined): { linked: TopicRecordLook | null; moreLinks: number } {
+  const readable = readableLinks(ids, topics)
+  return { linked: readable[0] ?? null, moreLinks: Math.max(0, readable.length - 1) }
+}
+
+/** The linked records the server answered as readable, in `ids`' order (null or not answered yet → left out). */
+export function readableLinks(ids: readonly string[], topics: ReadonlyMap<string, ConsultationTopic | null> | undefined): TopicRecordLook[] {
+  return ids.flatMap(id => { const look = consultationLinkedRecord(topics?.get(id)); return look ? [look] : [] })
+}
+
+/** 「ほか N 件」 under a row's linked record, or nothing for none. */
+export function moreLinksText(count: number): string | null {
+  return count > 0 ? `ほか ${count} 件` : null
+}
+
+/**
  * Rows of the conversation list. Sessions are summaries (no message bodies);
  * a search over message bodies runs in the main process
  * (`searchChatSessions`) and arrives as `contentMatches`. Titles and drafts
@@ -44,12 +75,12 @@ export function conversationLine(session: ChatSessionSummary | undefined): strin
 export function buildConversationRows(sessions: ChatSessionSummary[], tabs: ConversationTab[], query: string, contentMatches?: ReadonlySet<string>, topics?: ReadonlyMap<string, ConsultationTopic | null>) {
     const byId = new Map(sessions.map(s => [s.id, s]))
     const openIds = new Set(tabs.map(t => t.sessionId))
-    const linkedOf = (session: ChatSessionSummary | undefined) => consultationLinkedRecord(session?.topicRecordId ? topics?.get(session.topicRecordId) : null)
+    const linksOf = (session: ChatSessionSummary | undefined) => { const linkIds = linkedRecordIds(session); return { linkIds, ...linkMarkOf(linkIds, topics) } }
     const open = tabs.map(tab => {
       const session = byId.get(tab.sessionId ?? '')
-      return { key: tab.id, tab, session, title: session?.title ?? tab.title, linked: linkedOf(session) }
+      return { key: tab.id, tab, session, title: session?.title ?? tab.title, ...linksOf(session) }
     })
-    const past = sessions.filter(s => !openIds.has(s.id) && !isEmptyConversation(s)).map(session => ({ key: session.id, tab: undefined, session, title: session.title, linked: linkedOf(session) }))
+    const past = sessions.filter(s => !openIds.has(s.id) && !isEmptyConversation(s)).map(session => ({ key: session.id, tab: undefined, session, title: session.title, ...linksOf(session) }))
     const needle = normalizeSearchText(query.trim())
     return [...open, ...past].filter(row => !needle || (row.session && contentMatches?.has(row.session.id)) ||
       [row.title, row.session?.draftInput ?? '', row.linked?.title ?? ''].some(text => normalizeSearchText(text).includes(needle)))
@@ -132,11 +163,18 @@ export function paginateConversationRows(rows: ReturnType<typeof buildConversati
 }
 
 /**
- * The consultations about the record open in the middle (owner 2026-11-26, replacing the narrowed list): only those whose
- * stored main topic is that record itself — not those of the things inside it (a 案件's やること's consultations show when
- * that やること is open). Shown as a small section above the full list, which stays as it is; the conversation on screen
- * is never counted as one about the record unless its topic says so.
+ * The consultations about the record open in the middle (owner 2026-11-26, replacing the narrowed list): those linked to
+ * that record itself — as their main topic or as another link (decision 7 of 2026-11-28) —, main-topic ones first, each
+ * part in the list's order; not those of the things inside it (a 案件's やること's consultations show when that やること is
+ * open). Shown as a small section above the full list, which stays as it is; the conversation on screen is never counted
+ * as one about the record unless its links say so.
  */
-export function rowsAboutRecord<T extends { session?: ChatSessionSummary }>(rows: readonly T[], recordId: string): T[] {
-  return rows.filter(row => row.session?.topicRecordId === recordId)
+export function rowsAboutRecord<T extends { session?: ChatSessionSummary; linkIds: readonly string[] }>(rows: readonly T[], recordId: string): T[] {
+  const linked = rowsLinkedTo(rows, recordId)
+  return [...linked.filter(row => row.session?.topicRecordId === recordId), ...linked.filter(row => row.session?.topicRecordId !== recordId)]
+}
+
+/** 「いま見ているものの相談だけ」: the rows linked to `recordId` by any link, in the list's own order. */
+export function rowsLinkedTo<T extends { linkIds: readonly string[] }>(rows: readonly T[], recordId: string): T[] {
+  return rows.filter(row => row.linkIds.includes(recordId))
 }

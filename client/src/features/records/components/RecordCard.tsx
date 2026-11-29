@@ -370,10 +370,12 @@ function CardBody({ card, rootPath, incoming, renderMeeting, onReload, sections,
     ...(turns.has(r.key) ? { ...r, sub: turns.get(r.key) ?? undefined } : r),
     ...(removable.has(r.key) ? { menu: [{ label: 'つながりを外す', hint: '相手の記録は消えません', onClick: () => onUnlink(removable.get(r.key)!, r.label) }] } : {}),
   })), ...driveRows, ...(detail?.kind === 'meeting' ? meetingOpenRows(detail) : []), ...consult.rows]
+  // ［この件を相談する］ beside the title; a meeting's panel has its own ［この会議について相談する］ (one button, not two).
+  const ask = detail?.kind === 'meeting' && renderMeeting ? null : consult.ask
   // A meeting's chip says the AI has read it: the band stays only while the AI works.
   const ai = detail?.kind === 'meeting' && !card.ai?.working ? null : card.ai
   return (
-    <RecordPage testId="record-card" kind={record.thing} name={record.typeLabel} title={record.title} chips={chips} from={from} actions={actions}
+    <RecordPage testId="record-card" kind={record.thing} name={record.typeLabel} title={record.title} chips={chips} from={from} actions={actions || ask ? <>{actions}{ask}</> : null}
       seenBy={card.viewers ? <SeenBy who={detail?.kind === 'meeting' ? meetingSeenWords(detail.attendees.length, card.viewers) : card.viewers.text} /> : record.personal ? <SeenBy who={ONLY_YOU} /> : null}
       top={card.featureOff || ai ? <>{card.featureOff && <FeatureOffBand />}{ai && <AiBand ai={ai} onShowHistory={() => setHistoryOpen(true)} />}</> : null}
       bottomLast={detail?.kind === 'meeting'}

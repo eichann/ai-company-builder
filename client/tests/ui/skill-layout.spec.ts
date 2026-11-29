@@ -327,7 +327,7 @@ test('the title bar has no sign-out, theme or language button: they are in あ�
   await me.focus()
   await page.keyboard.press('Enter')
   const menu = page.getByRole('menu', { name: 'あなたのメニュー' })
-  await expect(menu.getByRole('menuitem')).toHaveText(['設定', 'バックアップ履歴', '画面をいつもの形に戻す', /表示/, /言語/, 'ログアウト'])
+  await expect(menu.getByRole('menuitem')).toHaveText(['設定', 'バックアップ履歴', '画面をいつもの形に戻す', /表示/, /言語/, '新しい画面の形にする', 'ログアウト'])
   await expect(menu.getByRole('menuitem', { name: '設定' })).toBeFocused()
   // A switch keeps the menu open and the focus where it was (a re-render does not jump back to 設定).
   for (let i = 0; i < 3; i++) await page.keyboard.press('ArrowDown')

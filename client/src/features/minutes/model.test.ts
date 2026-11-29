@@ -2,7 +2,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import type { MeetingArrivalView } from '../../../shared/minutes-app'
-import { invitedText, meetingBanner, meetingNewsOf, mergeMeetingRows, MEETING_CARD_LOAD_FAILED, MEETING_EXPIRES_SOON_MS, nextMeetingCardLoad, offeredSets, readingWords, type MeetingBanner, type MeetingCardLoad } from './model'
+import { invitedText, meetingBanner, meetingRecordRows, meetingRecordsShown, meetingNewsOf, mergeMeetingRows, MEETING_CARD_LOAD_FAILED, MEETING_EXPIRES_SOON_MS, nextMeetingCardLoad, offeredSets, readingWords, type MeetingBanner, type MeetingCardLoad } from './model'
 
 const NOW = new Date(2026, 10, 4, 13, 0).getTime()
 const item = (over: Partial<MeetingArrivalView> = {}): MeetingArrivalView => ({
@@ -141,4 +141,33 @@ test('the card\'s load: a failure is said (never an empty card), 「使えない
   // ［もう一度］ that works clears the line; a failed first read recovers the same way.
   assert.deepEqual(nextMeetingCardLoad(kept, ok), { kind: 'ready', state: ok, refreshFailed: null })
   assert.equal(nextMeetingCardLoad({ kind: 'failed', error: 'x' }, ok).kind, 'ready')
+})
+
+test('「会議の記録」: the most recent meeting first, one without a time last, each meeting once, in the member\'s words', () => {
+  const at = (h: number) => new Date(2026, 10, 4, h, 0).toISOString()
+  const rows = meetingRecordRows([
+    item({ recordId: 'meeting-old', title: '朝会', meetingAt: at(9), status: 'read' }),
+    item({ recordId: 'meeting-none', title: '時間のない会議', meetingAt: null }),
+    item({ recordId: 'meeting-new', title: '定例', meetingAt: at(15), status: 'reading' }),
+    item({ recordId: 'meeting-bad', title: '読めない時間', meetingAt: 'not a time', status: 'skipped' }),
+    item({ recordId: 'meeting-old', title: '朝会（重複）', meetingAt: at(9) }),
+    item({ recordId: 'meeting-mid', title: 'A社 打ち合わせ', meetingAt: at(12), status: 'failed' }),
+  ])
+  assert.deepEqual(rows.map(r => r.recordId), ['meeting-new', 'meeting-mid', 'meeting-old', 'meeting-none', 'meeting-bad'])
+  assert.deepEqual(rows.map(r => r.state), ['AI が読んでいます', 'まだ読んでいません', '読み終わりました', 'まだ読んでいません', '読まないにしました'])
+  assert.equal(rows[2].title, '朝会')
+  assert.deepEqual(meetingRecordRows([]), [])
+})
+
+test('「会議の記録」 has a place only while 会議と議事録 is on and the server keeps meetings for this app', () => {
+  assert.equal(meetingRecordsShown({ recordsOn: true, meetingsOn: true, read: true, available: true }), true)
+  // Off in 「使う機能」: never, even before the first answer.
+  assert.equal(meetingRecordsShown({ recordsOn: true, meetingsOn: false, read: false, available: false }), false)
+  assert.equal(meetingRecordsShown({ recordsOn: true, meetingsOn: false, read: true, available: true }), false)
+  // An older server or records off answered: none.
+  assert.equal(meetingRecordsShown({ recordsOn: true, meetingsOn: true, read: true, available: false }), false)
+  // Records turned off after meetings were read: gone, though the arrivals still hold their last answer.
+  assert.equal(meetingRecordsShown({ recordsOn: false, meetingsOn: true, read: true, available: true }), false)
+  // Still reading: shown, its list says so.
+  assert.equal(meetingRecordsShown({ recordsOn: true, meetingsOn: true, read: false, available: false }), true)
 })

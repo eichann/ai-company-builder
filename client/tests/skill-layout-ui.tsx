@@ -9,6 +9,8 @@
 //   keep      1 = keep what the previous load saved (an app restart); otherwise storage starts empty
 //   seed      JSON {key: value} written to localStorage before the screen mounts
 //             (what an earlier version of the app saved)
+//   frame     destinations = the new frame (UX stage 5: the destination strip, no bottom panel) | classic;
+//             absent = classic on an empty start (tests/ui/frame-parity.spec.ts runs its checks in both)
 //   tasks     1 = records on with a task list: the やること tab shows (tests/ui/tasks-layout.spec.ts)
 //             slow = the same list, answered only after window.__acbLayout.answerTasks() (the tab while it loads)
 //   check     1 = (with tasks=1) each row offers its ☑ 完了にする, and the opened task's card its ［完了にする］;
@@ -22,10 +24,15 @@
 //   (a プロジェクト `project-aaaaaa1` whose 責任者 is the member opens in the record card with ［終える］, recorded as actOnTask)
 //   features  (「使う機能」) listoff = the task list turned off: 「確かめること」 with an approval, an AI-prepared task,
 //             a decision to confirm, an arrived meeting and today's meeting; listoff,meetingsoff = 会議 off too
+//   meetings  none = the server keeps meetings but the member has none of late; 1 = the member's recent meetings (arrivals, out of order) for 「会議の記録」 in the destination frame;
+//             with features=meetingsoff (without listoff) the company has 会議と議事録 turned off; with records=off,
+//             window.__acbLayout.turnRecordsOff() turns records off after the first answers (the arrivals keep theirs)
 //   companies 1 | 2 = the member's companies from the server (株式会社デモ, then 別会社); absent = the list cannot be read
 //   sync      manual = 「サーバーと同期」 runs until window.__acbLayout.finishSync()
 //   bottom    1 = a sample in the bottom panel instead of the inbox; absent = the inbox when main has one (see inbox)
 //   inbox     1 = records on with one approval waiting and one notice: the real inbox (I1) in the bottom panel
+//             (the destination frame: its 受け箱・連絡 places); work = two approvals and the real approval card, whose
+//             「承認する」 lands (working through the inbox); with slow=1 it answers a second later
 //   manual    1 = the user manual's fictional company (client/tests/manual/scenes.ts): 検証A社 (other: 検証B社),
 //             山田 太郎 in 営業部 (訪問メモ, 提案書, 下書き), 総務部 not downloaded, three Skills, and one
 //             consultation (お礼メールの下書き) in 「AIへの相談」 with a chat server faked for reading it
@@ -40,6 +47,8 @@
 //               the AI works, a choice question, a command to confirm, a refused write, a review
 //               request, a Skill; chapters 18 and 26: a やること the AI makes, the time-job question and its
 //               proposal card), and three earlier consultations in the list
+//     links     1 = the consultation is about A社 提案書を仕上げる (tasks=1) and linked to 新人研修の見直し too, a second one
+//               (見積の相談) is about nothing; pins are kept, 別ウィンドウで開く recorded (tests/ui/frame-parity.spec.ts)
 //     kind      none (with manual=1): thank-you-mail came from the company's Skills (「会社の Skill」, chapter 43)
 //     tasks     manual = (instead of tasks=1) 山田さん's やること (chapter 17): the tab, today's meeting and the
 //               title bar's ［受け箱］ with what waits for him
@@ -89,6 +98,11 @@ const downloadOffline = params.get('download') === 'offline'
 try {
   if (params.get('keep') !== '1') localStorage.clear()
   for (const [key, value] of Object.entries(JSON.parse(params.get('seed') ?? '{}') as Record<string, string>)) localStorage.setItem(key, value)
+  // ?frame=destinations|classic: the frame this PC chose (frameChoice.ts). A page that starts empty shows the
+  // classic one, which the older specs were written for (the manual's scenes pass ?frame=destinations); ?keep=1 keeps what was switched.
+  const frame = params.get('frame')
+  if (frame) localStorage.setItem('appFrame', frame)
+  else if (params.get('keep') !== '1' && localStorage.getItem('appFrame') === null) localStorage.setItem('appFrame', 'classic')
 } catch { /* preview only */ }
 // The one-time AI action log notice only with ?notice=1 (it would cover the chat in the other specs).
 if (params.get('notice') !== '1') markAgentLogNoticeSeen('u_me')
@@ -286,6 +300,8 @@ let finishSync: (() => void) | null = null
 /** ?tasks=slow: the task list reads waiting for `answerTasks()`. */
 const taskWaiters: Array<() => void> = []
 let tasksAnswered = false
+/** ?records=off: `turnRecordsOff()` was called (the task list then answers records off). */
+let recordsOffNow = false
 const calls: Array<{ name: string; args: unknown[] }> = []
 const record = (name: string, args: unknown[]) => { calls.push({ name, args }) }
 
@@ -437,7 +453,10 @@ const api: Partial<ElectronAPI> = {
     } }
     : { success: false, offline: false, notFound: true, error: '見つかりません。消されたか、見られないものです。' },
   // 「記録の一覧」 (features/records-table): the server's answer for やること, already what this member reads.
-  getRecordsTablePage: async (_companyId, query) => ({ success: true, available: true, kinds: [{ name: 'task', label: 'やること' }], kind: 'task',
+  // ?meetings=…: 会議 is a kind too, and asked for it the answer is that kind (its rows here are left as for やること).
+  getRecordsTablePage: async (_companyId, query) => ({ success: true, available: true,
+    kinds: [{ name: 'task', label: 'やること' }, ...(params.has('meetings') ? [{ name: 'meeting', label: '会議' }] : [])],
+    kind: params.has('meetings') && query.kind === 'meeting' ? 'meeting' : 'task',
     columns: [{ field: 'assignee', label: '担当', kind: 'person', shown: true }], total: 1, offset: query.offset,
     rows: [{ id: RECORD_TASK.id, title: RECORD_TASK.title, stateLabel: '進めている', finished: false, updatedAt: RECORD_TASK.updatedAt, cells: { assignee: { text: '田中 太郎', sort: '田中 太郎' } } }] }),
   // A task opens in the task card (features/tasks): the same data, with nothing for this member to press.
@@ -494,11 +513,17 @@ const api: Partial<ElectronAPI> = {
       tags: [], waitingFor: null, personal: false, own: true, actingFor: null, bundle: null, finishedAt: null, stateLabel: null,
       ...(params.get('check') === '1' ? { check: { action: 'complete' as const } } : {}),
     })) } }
-    : { success: true, data: { available: false, listDepartmentIds: null, items: [] } },
+    // ?meetings=…: records on (no tasks), so 「会議の記録」 may show; ?records=off turns them off once read.
+    : { success: true, data: { available: params.has('meetings') && !(params.get('records') === 'off' && recordsOffNow), listDepartmentIds: null, items: [],
+      ...(featuresParam.includes('meetingsoff') ? { features: { taskList: true, meetings: false, inbox: true, decisions: true, projects: true, afterMeeting: false } } : {}) } },
   // ?plugin=1: one plugin's left tab (its screen is not loaded here; only the tab strip is looked at).
+  // ?plugin=deal (with manual=1): the manual's 法人営業 plugin and its 「案件」 (chapter 31), as plugin-slots-ui.html declares it.
   getPluginScreens: async () => ({ success: true, screens: params.get('plugin') === '1' ? [{
     plugin: { id: 'tv-program', version: '1.0.0' }, label: '番組づくり',
     tab: { label: '番組', icon: 'FilmSlate', entry: 'index.html' }, peek: null, recordSections: [], fileActions: [],
+  }] : MANUAL && params.get('plugin') === 'deal' ? [{
+    plugin: { id: 'corporate-sales', version: '0.1.0' }, label: '法人営業',
+    tab: { label: '案件', icon: 'Briefcase', entry: 'ui/index.html' }, peek: null, recordSections: [], fileActions: [],
   }] : [] }) as never,
   // ?check=1: the ☑ on a row (the list reads again; this fake's list does not change).
   actOnTask: async (companyId: string, recordId: string, input: unknown) => {
@@ -545,6 +570,13 @@ const api: Partial<ElectronAPI> = {
   // Answered even with 会議 off (the server would answer none): the screen must not show them by itself.
   getMeetingArrivals: async () => featuresParam.includes('listoff')
     ? { available: true, items: [{ recordId: 'meeting-0000cc', title: 'A社 定例', version: 2, meetingAt: '2026-11-02T01:00:00Z', status: 'arrived' as const, attendeeCount: 2, by: null, byYou: false, series: false, autoSeries: false, made: null }] }
+    : params.get('meetings') === '1'
+    ? { available: true, items: [
+      { recordId: 'meeting-0000a1', title: '朝会', version: 1, meetingAt: '2026-11-02T00:00:00Z', status: 'read' as const, attendeeCount: 3, by: null, byYou: false, series: true, autoSeries: false, made: { decisions: 1, proposals: 2 } },
+      { recordId: 'meeting-0000a2', title: 'A社 定例', version: 1, meetingAt: '2026-11-02T05:00:00Z', status: 'arrived' as const, attendeeCount: 2, by: null, byYou: false, series: false, autoSeries: false, made: null },
+      { recordId: 'meeting-0000a3', title: '採用の打ち合わせ', version: 1, meetingAt: '2026-11-01T06:00:00Z', status: 'skipped' as const, attendeeCount: 2, by: null, byYou: true, series: false, autoSeries: false, made: null },
+    ] }
+    : params.get('meetings') === 'none' ? { available: true, items: [] }
     : { available: false, items: [] },
   // With the task list off the arrived meeting is the inbox's row (its 「議事録が届きました」 notice unread).
   ...(featuresParam.includes('listoff') ? {
@@ -576,15 +608,38 @@ if (MANUAL && params.get('tasks') === 'manual') {
   } satisfies Partial<ElectronAPI>)
 }
 // ?inbox=1: the real inbox (I1) from a turn and a notice main read (records on, no task list here).
-if (params.get('inbox') === '1') {
+// ?inbox=work: two approvals to work through, the real approval card (its 「承認する」 lands: the request leaves the turn).
+if (params.get('inbox') === '1' || params.get('inbox') === 'work') {
   const notices = emitter<{ companyId: string }>()
   let read = false
+  const approvals = params.get('inbox') === 'work'
+    ? [{ id: 'approval-0000aa', title: '金額の変更' }, { id: 'approval-0000bb', title: '値引きの承認' }]
+    : [{ id: 'approval-0000aa', title: '金額の変更' }]
+  let pending = approvals.map(a => a.id)
+  const approvalView = (id: string) => ({
+    id, state: pending.includes(id) ? 'pending' : 'approved', recordVersion: 1, pluginId: 'hubspot', operation: 'update_deal',
+    operationLabel: '案件の欄を HubSpot に書き戻す', systemLabel: 'HubSpot', recordId: 'deal-preview01', recordTitle: approvals.find(a => a.id === id)?.title ?? '',
+    changes: [{ field: 'amount', label: '金額', before: 1200000, after: 1500000, beforeShown: '1,200,000', afterShown: '1,500,000', changePercent: 25 }],
+    create: null, similar: null, basis: { meetingId: null, meetingTitle: null, quote: null }, precedents: { total: 0, items: [] }, materials: [],
+    proposedReason: '2 拠点の追加導入のため', requestedBy: 'u-yamada', requestedByAi: true, approver: 'u-me', approverRule: 'dept_manager', approverRuleLabel: '部署の管理役',
+    hash: `sha256:${'0'.repeat(64)}`, version: 1, createdAt: new Date().toISOString(), viewerMayApprove: pending.includes(id), viewerIsRequester: false,
+    outcome: pending.includes(id) ? null : { at: new Date().toISOString(), by: 'u-me', onBehalfOf: null, note: '承認します', resultOperationId: 'op-1' },
+  })
   Object.assign(api, {
+    getApproval: async (_companyId: string, id: string) => ({ success: true, approval: approvalView(id), names: { 'u-yamada': '山田', 'u-me': '阿部' } }) as never,
+    approveApproval: async (companyId: string, id: string) => {
+      record('approveApproval', [companyId, id])
+      // `&slow=1`: the answer comes a second later (the member may close the card meanwhile).
+      if (params.get('slow') === '1') await new Promise(resolve => setTimeout(resolve, 1000))
+      pending = pending.filter(p => p !== id)
+      setTimeout(() => notices.emit({ companyId }), 0)
+      return { success: true, approval: approvalView(id) } as never
+    },
     watchNotifications: async () => {},
     onNotificationsChanged: notices.subscribe,
     getNotificationsState: async () => ({
       available: true,
-      myTurn: { total: 1, items: [{ id: 'approval-0000aa', type: 'approval', title: '金額の変更', state: 'pending', due: null }] },
+      myTurn: { total: pending.length, items: approvals.filter(a => pending.includes(a.id)).map(a => ({ id: a.id, type: 'approval', title: a.title, state: 'pending', due: null })) },
       notices: { available: true, unread: read ? 0 : 1, items: [{ id: 'n-1', kind: 'request_done', recordId: 'task-done0001', recordType: 'task', recordTitle: '見積書の確認', version: 2, text: '佐藤さんが「見積書の確認」を完了にしました', createdAt: new Date().toISOString(), read }] },
     }),
     markNotificationsRead: async (companyId: string) => {
@@ -1044,6 +1099,44 @@ if (MANUAL) {
       respondToolApproval: async () => true,
     } satisfies Partial<ElectronAPI>)
   }
+  // &links=1: the consultation is about RECORD_TASK (tasks=1 lists it) and linked to RECORD_PROJECT as well; a second one
+  // (見積の相談) about nothing. A pin is kept and told to the panes like main does; 別ウィンドウで開く is recorded.
+  if (params.get('links') === '1') {
+    const estimate = { id: 's_estimate', companyId: COMPANY, title: '見積の相談', createdAt: at(90), updatedAt: at(80), revision: 1,
+      messages: [{ id: 'e1', role: 'user' as const, timestamp: at(90), content: '見積の書き方を教えてください。' }] }
+    const pinned = new Set<string>()
+    const history = emitter<{ companyId: string; sessionId?: string; kind?: 'save' | 'patch' | 'delete' }>()
+    const windows = emitter<{ windows: Array<{ companyId: string; sessionId: string; status: { state: 'idle'; line: string } }> }>()
+    const look = (r: typeof RECORD_TASK | typeof RECORD_PROJECT) => ({ id: r.id, title: r.title, thing: r.thing, typeLabel: null, kindName: r.typeLabel })
+    const summaries = () => [
+      { id: session.id, companyId: COMPANY, title: session.title, createdAt: session.createdAt, updatedAt: session.updatedAt, messageCount: 2, sent: true, preview: '',
+        topicRecordId: RECORD_TASK.id, links: [{ kind: 'record' as const, id: RECORD_TASK.id, main: true as const }, { kind: 'record' as const, id: RECORD_PROJECT.id }] },
+      { id: estimate.id, companyId: COMPANY, title: estimate.title, createdAt: estimate.createdAt, updatedAt: estimate.updatedAt, messageCount: 1, sent: true, preview: '' },
+    ].map(s => (pinned.has(s.id) ? { ...s, pinned: true } : s))
+    Object.assign(api, {
+      getChatSessionSummaries: async () => summaries(),
+      searchChatSessions: async () => [],
+      getChatSession: async (_company: string, id: string) => (id === session.id ? { ...session, topicRecordId: RECORD_TASK.id } : id === estimate.id ? estimate : null),
+      getConsultationTopics: async (_company: string, ids: string[]) => ({ success: true as const, topics: Object.fromEntries(ids.map(id => [id,
+        id === RECORD_TASK.id ? { own: look(RECORD_TASK), bundle: null } : id === RECORD_PROJECT.id ? { own: null, bundle: look(RECORD_PROJECT) } : null])) }),
+      patchChatSession: async (_company: string, sessionId: string, patch) => {
+        record('patchChatSession', [sessionId, patch])
+        if (patch.pinned === true) pinned.add(sessionId)
+        if (patch.pinned === false) pinned.delete(sessionId)
+        history.emit({ companyId: COMPANY, sessionId, kind: 'patch' })
+        return null
+      },
+      onChatHistoryChanged: history.subscribe,
+      openChatWindow: async (sessionId: string) => {
+        record('openChatWindow', [sessionId])
+        windows.emit({ windows: [{ companyId: COMPANY, sessionId, status: { state: 'idle', line: '' } }] })
+        return { ok: true, focused: false }
+      },
+      focusChatWindow: async (sessionId: string) => { record('focusChatWindow', [sessionId]); return true },
+      listChatWindows: async () => [],
+      onChatWindowsChanged: windows.subscribe,
+    } satisfies Partial<ElectronAPI>)
+  }
   const realFetch = window.fetch.bind(window)
   window.fetch = async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url
@@ -1067,6 +1160,8 @@ Object.assign(window, {
     emit(changes: Array<{ type: string; path: string }>) { fileChanges.emit(changes) },
     /** A consultation's own window asked main to open this file here. */
     fileFromChatWindow(path: string) { fileRequests.emit({ path }) },
+    /** ?records=off: an admin turned records off; main says records changed (the arrivals keep their last answer). */
+    turnRecordsOff() { recordsOffNow = true; recordsChanged.emit({ companyId: COMPANY }) },
     /** The consultation's AI linked a file to the task: a new version, and main says records changed. */
     aiLinksFile(path: string) {
       taskVersion += 1

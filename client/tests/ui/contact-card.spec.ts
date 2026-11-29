@@ -54,6 +54,23 @@ test('with a draft the main button checks and sends it; ［返した（下書き
   await expect(page.locator('#acted')).toHaveText('')
 })
 
+test('Esc that closes the card’s 「…」 menu stops there: the focus stays on 「…」 and only the next Esc goes back to the row (2nd Codex review of stage 5)', async ({ page }) => {
+  const state = await openPreview(page, 'inbox', { contact: 'draft' })
+  await openCard(page)
+  const more = card(page).getByRole('button', { name: 'その他の操作' })
+  await more.focus()
+  await page.keyboard.press('Enter')
+  await expect(card(page).getByRole('menu')).toBeVisible()
+  await page.keyboard.press('Escape')
+  await expect(card(page).getByRole('menu')).toHaveCount(0)
+  await expect(more).toBeFocused()
+  await expect(card(page).locator('[data-contact-card]')).toBeVisible()
+  // The next Esc is the card's: back to its row.
+  await page.keyboard.press('Escape')
+  await expect(row(page).locator('[data-work-row]')).toBeFocused()
+  expectNoPageErrors(state)
+})
+
 test('the draft opened from a contact keeps its place in the list: 「4 / 8」 and ［次の件］ stay, and once sent the next row comes (Codex review)', async ({ page }) => {
   const state = await openPreview(page, 'inbox', { contact: 'draft' })
   await openCard(page)

@@ -2,6 +2,9 @@ import { LinkSimple, ListChecks, X } from '@phosphor-icons/react'
 import { consultationLinkedRecord } from '../../../../shared/consultation-topics'
 import { runCommand, useCommandAvailable } from '../../../shared/commands/commands'
 import { useConsultationTopics } from '../consultationTopicsStore'
+import { moreLinksText, readableLinks } from '../conversationRows'
+
+const NO_LINKS: readonly string[] = []
 
 /**
  * The record this consultation is about (its topic: 「相談する」 on the task, the task the AI made in
@@ -11,11 +14,14 @@ import { useConsultationTopics } from '../consultationTopicsStore'
  * cannot read shows nothing. `fallbackTitle`: the title the app's instruction named, until the server answers.
  * `place="composer"`: before the member's first message the chip sits above the input (「このやること：…」, on by
  * default); × there means the new consultation is not linked at all.
+ * `otherLinkIds`: the records it links besides its topic; the header chip adds 「ほか N 件」 for the readable ones only
+ * (decisions 8 and 13 of 2026-11-28), never for one the member cannot read.
  */
-export function TopicChip({ companyId, recordId, fallbackTitle, onRemove, place = 'header' }: { companyId: string; recordId: string; fallbackTitle?: string; onRemove: () => void; place?: 'header' | 'composer' }) {
+export function TopicChip({ companyId, recordId, otherLinkIds = NO_LINKS, fallbackTitle, onRemove, place = 'header' }: { companyId: string; recordId: string; otherLinkIds?: readonly string[]; fallbackTitle?: string; onRemove: () => void; place?: 'header' | 'composer' }) {
   const canOpen = useCommandAvailable('record.open')
-  const topics = useConsultationTopics(companyId, [recordId])
+  const topics = useConsultationTopics(companyId, [recordId, ...otherLinkIds])
   const topic = topics.get(recordId)
+  const more = moreLinksText(readableLinks(otherLinkIds, topics).length)
   if (topic === null) return null
   const look = consultationLinkedRecord(topic)
   // The topic's own kind (やること, 案件, 会議の記録…): a record dropped on the input may be any of them.
@@ -51,6 +57,7 @@ export function TopicChip({ companyId, recordId, fallbackTitle, onRemove, place 
           <X size={11} />
         </button>
       </span>
+      {more && <span className="ml-1.5 text-caption text-text-subtle" data-more-links>{more}</span>}
     </div>
   )
 }

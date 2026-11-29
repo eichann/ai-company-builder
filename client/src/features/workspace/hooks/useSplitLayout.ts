@@ -2,22 +2,23 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useEventListener } from '../../../shared/hooks/useEventListener'
 import { useLatestRef } from '../../../shared/hooks/useLatestRef'
 import {
-  DEFAULT_LAYOUT, dragPane, fitLayout, layoutAfterResize, paneRange, paneSize, parseLayout, resizedBy, serializeLayout, sizeText,
-  type PaneView, type SplitId, type SplitNode, type WorkspaceLayout,
+  CLASSIC_LAYOUT_STORAGE, DEFAULT_LAYOUT, dragPane, fitLayout, layoutAfterResize, paneRange, paneSize, resizedBy, sizeText,
+  type LayoutStorage, type PaneView, type SplitId, type SplitNode, type WorkspaceLayout,
 } from '../layoutTree'
 
-// Per company in localStorage `layout:<company id>` (layoutTree.ts holds the shape and every size rule).
-const LAYOUT_KEY_PREFIX = 'layout:'
+// Per company in localStorage under the frame's key (classic: `layout:<company id>`); layoutTree.ts
+// holds the shape and every size rule.
 
-const windowWidth = () => (typeof window === 'undefined' ? 0 : window.innerWidth)
+const innerWidth = () => (typeof window === 'undefined' ? 0 : window.innerWidth)
 const windowHeight = () => (typeof window === 'undefined' ? 0 : window.innerHeight)
 
-function readLayout(companyId: string | undefined): WorkspaceLayout {
-  if (!companyId) return parseLayout(null)
+function readLayout(key: string | undefined, storage: LayoutStorage): WorkspaceLayout {
+  const width = Math.max(0, innerWidth() - storage.reservedWidth)
+  if (!key) return storage.parse(null, width)
   try {
-    return parseLayout(localStorage.getItem(`${LAYOUT_KEY_PREFIX}${companyId}`), windowWidth())
+    return storage.parse(localStorage.getItem(key), width)
   } catch {
-    return parseLayout(null)
+    return storage.parse(null, width)
   }
 }
 
@@ -45,22 +46,32 @@ export interface DividerState { value: number; min: number; max: number; text: s
  * layoutTree.ts), divider drags and keys. `onCollapse`: the consultation was dragged well under
  * its minimum (the screen hides it).
  */
-export function useSplitLayout(companyId: string | undefined, view: PaneView, onCollapse: (paneId: string) => void) {
-  const [state, setState] = useState(() => ({ companyId, layout: readLayout(companyId), loaded: true }))
-  if (state.companyId !== companyId) setState({ companyId, layout: readLayout(companyId), loaded: true })
+export function useSplitLayout(
+  companyId: string | undefined, view: PaneView, onCollapse: (paneId: string) => void, storage: LayoutStorage = CLASSIC_LAYOUT_STORAGE,
+  /** Whether what the frame may draw beside the consultation is drawn (the list is open). */
+  asideShown = true,
+) {
+  const key = companyId ? storage.key(companyId) : undefined
+  const [state, setState] = useState(() => ({ key, storage, layout: readLayout(key, storage), loaded: true }))
+  // Another company or another frame: that entry is read; the one left is not written.
+  if (state.key !== key || state.storage !== storage) setState({ key, storage, layout: readLayout(key, storage), loaded: true })
 
   // Only a change by the member is written: opening a company leaves its entry as it was.
   useEffect(() => {
-    if (!state.companyId || state.loaded) return
+    if (!state.key || state.loaded) return
     try {
-      localStorage.setItem(`${LAYOUT_KEY_PREFIX}${state.companyId}`, serializeLayout(state.layout))
+      localStorage.setItem(state.key, state.storage.serialize(state.layout))
     } catch {
       // Storage may be unavailable; the layout still works for this session.
     }
   }, [state])
 
-  const [width, setWidth] = useState(windowWidth)
-  useEventListener(typeof window === 'undefined' ? null : window, 'resize', () => setWidth(windowWidth()))
+  // The width the split tree has: the window less what the frame keeps beside it (the destination strip).
+  const reserved = storage.reservedWidth
+  const windowWidth = useCallback(() => Math.max(0, innerWidth() - reserved), [reserved])
+  const [windowSeen, setWindowSeen] = useState(innerWidth)
+  const width = Math.max(0, windowSeen - reserved)
+  useEventListener(typeof window === 'undefined' ? null : window, 'resize', () => setWindowSeen(innerWidth()))
 
   // The middle's height (tabs + bottom panel), measured: what the bottom panel may take depends on it.
   // A hidden middle (a wide left tab) measures 0 and keeps the last height.
@@ -76,8 +87,23 @@ export function useSplitLayout(companyId: string | undefined, view: PaneView, on
     measure()
   }, [])
 
-  const shown = useMemo(() => fitLayout(state.layout, width, view, middleHeight), [state.layout, width, view, middleHeight])
-  const latest = useLatestRef({ shown, view, middleHeight })
+  // What the frame may draw beside the consultation (the destination frame's list) is decided on the sizes fitted
+  // without it, again only when the window, the panes shown or the company change: never by the member's own drag or
+  // keys, so a divider never jumps under the pointer. Drawn only while `asideShown`; then it counts in every size
+  // rule (the drags stop before the middle's minimum).
+  const fitted = useMemo(() => fitLayout(state.layout, width, view, middleHeight), [state.layout, width, view, middleHeight])
+  const asideNow = storage.chatAside?.(fitted, width, view) ?? 0
+  const placeAt = `${key ?? ''}|${width}|${view.leftShown}|${view.chatShown}|${view.middleShown}`
+  const [placed, setPlaced] = useState<{ at: string; width: number } | null>(null)
+  if (storage.chatAside && placed?.at !== placeAt) setPlaced({ at: placeAt, width: asideNow })
+  const asideFits = placed?.at === placeAt ? placed.width : asideNow
+  const chatAside = asideShown ? asideFits : 0
+  const { shown, drawnView } = useMemo(() => {
+    if (chatAside <= 0) return { shown: fitted, drawnView: view }
+    const withAside = { ...view, chatAside }
+    return { shown: fitLayout(state.layout, width, withAside, middleHeight), drawnView: withAside }
+  }, [fitted, chatAside, state.layout, width, view, middleHeight])
+  const latest = useLatestRef({ shown, view: drawnView, middleHeight })
   const onCollapseRef = useLatestRef(onCollapse)
 
   // The other panes keep the size they are drawn at (layoutTree.ts `layoutAfterResize`).
@@ -91,7 +117,7 @@ export function useSplitLayout(companyId: string | undefined, view: PaneView, on
   }, [latest])
 
   const target = useCallback((splitId: string, dividerIndex: number) =>
-    dividerTarget(latest.current.shown, latest.current.view, windowWidth(), latest.current.middleHeight, splitId, dividerIndex), [latest])
+    dividerTarget(latest.current.shown, latest.current.view, windowWidth(), latest.current.middleHeight, splitId, dividerIndex), [latest, windowWidth])
 
   // Each drag snapshots the drawn size at pointerdown and derives the size from the pointer's
   // total offset (panelResize.ts); dragging the consultation well under its minimum hides it.
@@ -125,13 +151,18 @@ export function useSplitLayout(companyId: string | undefined, view: PaneView, on
   /** 「いつもの形に戻す」: the first sizes (the screen shows every pane again). */
   const resetSizes = useCallback(() => {
     setState(s => ({ ...s, layout: DEFAULT_LAYOUT, loaded: false }))
+    setPlaced(null)
   }, [])
 
   const divider = useCallback((splitId: string, dividerIndex: number): DividerState | null => {
-    const t = dividerTarget(shown, view, width, middleHeight, splitId, dividerIndex)
-    const text = splitId === 'middle' ? sizeText(t?.size ?? 0, windowHeight(), 'height') : sizeText(t?.size ?? 0, width)
+    const t = dividerTarget(shown, drawnView, width, middleHeight, splitId, dividerIndex)
+    const text = splitId === 'middle' ? sizeText(t?.size ?? 0, windowHeight(), 'height') : sizeText(t?.size ?? 0, windowSeen)
     return t && { value: t.size, min: t.range.min, max: t.range.max, text }
-  }, [shown, view, width, middleHeight])
+  }, [shown, drawnView, width, windowSeen, middleHeight])
 
-  return { shown, middleRef, startResize, resize, nudge, resetDivider, resetSizes, divider }
+  /**
+   * `asideFits`: the frame's part beside the consultation has room now (the list goes beside, else over); `chatAside`:
+   * the width drawn beside it in its pane (0 = none), on top of its size in `shown`.
+   */
+  return { shown, asideFits: asideFits > 0, chatAside, middleRef, startResize, resize, nudge, resetDivider, resetSizes, divider }
 }

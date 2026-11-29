@@ -469,6 +469,8 @@ export class ChatHistoryStore {
     if (entry.deleted.has(sessionId)) return null
     const existing = entry.byId.get(sessionId)
     if (!existing) return null
+    // Asked only while the topic is still that record: changed meanwhile → nothing is written (the caller says so).
+    if (patch.ifTopicRecordId !== undefined && (existing.topicRecordId ?? null) !== patch.ifTopicRecordId) return existing
     const session: ChatSession = { ...existing }
     if (patch.title !== undefined) {
       if (typeof patch.title !== 'string' || !patch.title.trim()) throw new Error('相談名が空です。')

@@ -2,10 +2,11 @@
 // tasks features' cards (the screen hands both the same consultations and 「相談する」).
 import { ChatCircleDots, Plus } from '@phosphor-icons/react'
 import { runCommand } from '../commands/commands'
+import type { ReactNode } from 'react'
 import type { LinkedGroupExtra, LinkedRow } from './LinkedColumn'
 
-/** One consultation whose main topic is the record (this PC's history). */
-export interface LinkedConsultation { sessionId: string; title: string; updatedAt: string }
+/** One consultation linked to the record (this PC's history); `main`: the record is its main topic (主な話題). */
+export interface LinkedConsultation { sessionId: string; title: string; updatedAt: string; main?: boolean }
 
 const NAME = 'AIへの相談'
 
@@ -14,21 +15,35 @@ function when(at: string): string {
   return Number.isNaN(d.getTime()) ? '' : d.toLocaleString('ja-JP', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' })
 }
 
+/** ［この件を相談する］'s words: with a consultation linked already it continues one (decision 8 of 2026-11-28). */
+export function consultAboutLabel(linked: number): string {
+  return linked > 0 ? 'この件を相談する・続きから' : 'この件を相談する'
+}
+
 /**
- * Its rows (each opens in the chat) and the group's one button (owner 2026-11-02): with a
+ * Its rows (each opens in the chat), the group's one button (owner 2026-11-02): with a
  * consultation about it already, its row opens it, so only ［＋新しい相談］ (`fresh`); with none,
- * ［相談する］ starts one.
+ * ［相談する］ starts one — and ［この件を相談する］ beside the card's title (`ask`, UX stage 5 S7): the
+ * consultation linked to this thing continues (its main topic first, `chat.consultAbout`), else a new one starts.
  */
-export function consultationLinks(consultations: readonly LinkedConsultation[], onConsult?: (fresh: boolean) => void, onDetach?: (sessionId: string) => void): { rows: LinkedRow[]; extra: LinkedGroupExtra | null } {
+export function consultationLinks(consultations: readonly LinkedConsultation[], onConsult?: (fresh: boolean) => void, onDetach?: (sessionId: string) => void): { rows: LinkedRow[]; extra: LinkedGroupExtra | null; ask: ReactNode } {
   const rows: LinkedRow[] = consultations.map(c => ({
     key: `consultation:${c.sessionId}`, name: NAME, kind: 'consultation', label: c.title, sub: when(c.updatedAt),
     onOpen: () => { void runCommand('chat.openConsultation', { sessionId: c.sessionId }).catch(() => {}) },
     // A task's consultation (owner decision 2026-11-03): taken off, it no longer links its new files here.
-    ...(onDetach ? { menu: [{ label: 'このやることから外す', hint: '相談は残ります。新しく作ったファイルも、もうつなぎません', onClick: () => onDetach(c.sessionId) }] } : {}),
+    // Only a main topic is taken off here; another link is not this card's topic to take off.
+    ...(onDetach && c.main !== false ? { menu: [{ label: 'このやることから外す', hint: '相談は残ります。新しく作ったファイルも、もうつなぎません', onClick: () => onDetach(c.sessionId) }] } : {}),
   }))
-  if (!onConsult) return { rows, extra: null }
+  if (!onConsult) return { rows, extra: null, ask: null }
   return {
     rows,
+    ask: (
+      <button type="button" data-consult-about onClick={() => onConsult(false)}
+        title={rows.length > 0 ? 'この件につながっている相談の続きを、右に開きます' : 'この件について、新しく AI に相談します'}
+        className="inline-flex shrink-0 items-center gap-1 rounded-control border border-border-control bg-surface-raised px-2 py-0.5 text-small text-link hover:bg-selected-bg">
+        <ChatCircleDots size={13} aria-hidden />{consultAboutLabel(rows.length)}
+      </button>
+    ),
     extra: {
       name: NAME, kind: 'consultation',
       action: (

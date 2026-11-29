@@ -1,4 +1,4 @@
-import { useRef, useState, type ReactNode } from 'react'
+import { useCallback, useRef, useState, type ReactNode } from 'react'
 import { Broom, CaretDown, CaretRight, FolderPlus, Minus, PencilSimple, PushPin, X } from '@phosphor-icons/react'
 import { ContextMenu, type ContextMenuItem } from '../../../shared/ui/ContextMenu'
 import { FILE_PATHS_DRAG_TYPE, isTabDrag, LINK_EFFECT_ALLOWED, startRecordDrag, TAB_DRAG_TYPE } from '../../../shared/lib/dragTypes'
@@ -40,6 +40,19 @@ type DropAt = { key: string; place: 'before' | 'after' } | { group: string }
 type Menu = { x: number; y: number; items: ContextMenuItem[] }
 
 /**
+ * Scrolls the strip (only the strip, never the page) so the tab is wholly in view; a tab wider than
+ * the strip shows its start. Instant: no animation left running to carry a later choice out of view,
+ * and nothing moves for someone who asked for reduced motion.
+ */
+function keepInView(tab: HTMLElement, strip: HTMLElement): void {
+  const start = tab.getBoundingClientRect().left - strip.getBoundingClientRect().left + strip.scrollLeft
+  const end = start + tab.offsetWidth
+  const shownEnd = strip.scrollLeft + strip.clientWidth
+  if (start < strip.scrollLeft) strip.scrollLeft = start
+  else if (end > shownEnd) strip.scrollLeft = Math.min(start, end - strip.clientWidth)
+}
+
+/**
  * One tab per open file or record: a preview tab in italics, a dot while unsaved, the department of
  * a file from elsewhere; a record by its kind's icon and its title (plan A, no 「ファイルではありません」 line).
  * A tab dragged inside the bar moves (an insertion line shows where); dropped anywhere else it links.
@@ -51,6 +64,27 @@ export function EditorTabBar({ openFiles, fileContents, activeFilePath, previewF
   const [dropAt, setDropAt] = useState<DropAt | null>(null)
   const looks = recordLooks ?? {}
   const sections: TabSection[] = arrangement?.sections ?? [{ id: 'all', keys: openFiles }]
+
+  // The selected tab stays in view when the tabs overflow a narrow middle (UX decision 21・22 item 11):
+  // a new ref for each selected key brings it in on selecting and opening; one observer on the strip
+  // (the pane made narrower) and on the selected tab (its title read, a dot added). Ref callbacks, no effect.
+  const selectedTab = useRef<HTMLDivElement | null>(null)
+  const observer = useRef<ResizeObserver | null>(null)
+  const selectedRef = useCallback((tab: HTMLDivElement | null) => {
+    if (selectedTab.current) observer.current?.unobserve(selectedTab.current)
+    selectedTab.current = tab
+    // On the first mount the strip's ref comes after this one and observes the tab itself.
+    if (tab && activeFilePath !== null) observer.current?.observe(tab)
+  }, [activeFilePath])
+  const stripRef = useCallback((strip: HTMLDivElement | null) => {
+    observer.current?.disconnect()
+    observer.current = null
+    if (!strip) return
+    const watch = new ResizeObserver(() => { if (selectedTab.current) keepInView(selectedTab.current, strip) })
+    watch.observe(strip)
+    if (selectedTab.current) watch.observe(selectedTab.current)
+    observer.current = watch
+  }, [])
 
   const tabMenu = (key: string): ContextMenuItem[] => {
     const items: ContextMenuItem[] = []
@@ -105,6 +139,7 @@ export function EditorTabBar({ openFiles, fileContents, activeFilePath, previewF
     return (
       <div
         key={filePath}
+        ref={isActive ? selectedRef : undefined}
         role="tab"
         aria-selected={isActive}
         // Focusable by script only (no extra Tab stop): 「片づけたタブ」 gives focus back here when what
@@ -198,7 +233,7 @@ export function EditorTabBar({ openFiles, fileContents, activeFilePath, previewF
     <div className="flex-shrink-0 flex items-center border-b border-gray-200 dark:border-zinc-800/50 bg-gray-100 dark:bg-zinc-900/50">
       {menu && <ContextMenu position={{ x: menu.x, y: menu.y }} onClose={() => setMenu(null)} items={menu.items} />}
       {arrangement?.dialog && <TabGroupDialog key={JSON.stringify(arrangement.dialog)} dialog={arrangement.dialog} onSave={arrangement.saveDialog} onCancel={arrangement.closeDialog} />}
-      <div className="flex min-w-0 flex-1 overflow-x-auto" role="tablist" aria-label="開いているもの"
+      <div ref={stripRef} className="flex min-w-0 flex-1 overflow-x-auto" role="tablist" aria-label="開いているもの"
         onDragLeave={e => { if (!e.currentTarget.contains(e.relatedTarget as Node | null)) setDropAt(null) }}>
         {sections.map(section => {
           const chip = !!arrangement && (section.group || section.kind)

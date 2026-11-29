@@ -1,6 +1,6 @@
 import { Suspense, useState, useMemo, useCallback, useRef, type ReactNode } from 'react'
 import { useTranslation } from 'react-i18next'
-import { ChatPanel } from '../features/chat/components/ChatPanel'
+import { ChatPanel, type ConsultationListView } from '../features/chat/components/ChatPanel'
 import { useLinkedConsultations } from '../features/chat/recordConsultationsStore'
 import { useConsultationTopics } from '../features/chat/consultationTopicsStore'
 import { getChatSessionSummaries, patchChatSession } from '../features/chat/api'
@@ -34,7 +34,6 @@ import { TabbedEditorPanel } from '../features/editor/components/TabbedEditorPan
 import { EDITOR_SELECTION } from './editorSelection'
 import { EDITOR_REVIEW_FRAME } from './editorReviewFrame'
 import { AppDialogs } from './AppDialogs'
-import { LeftPanelTabs } from '../features/workspace/components/LeftPanelTabs'
 import { leftPanel, resolveLeftPanel } from '../features/workspace/leftPanels'
 import { SKILLS_DESTINATION } from '../features/skills/destinations'
 import { FILES_DESTINATION } from '../features/files/destinations'
@@ -45,6 +44,7 @@ import { LayoutControls } from '../features/workspace/components/LayoutControls'
 import type { BottomPanelContent } from '../features/workspace/components/BottomPanel'
 import { DepartmentBar } from '../features/workspace/components/DepartmentBar'
 import { useSplitLayout } from '../features/workspace/hooks/useSplitLayout'
+import { useKeptPart } from '../shared/hooks/useKeptPart'
 import { useDepartmentSelection } from '../features/workspace/hooks/useDepartmentSelection'
 import { useDepartmentAvailability } from '../features/workspace/hooks/useDepartmentAvailability'
 import { withPaneShown } from '../features/workspace/layoutTree'
@@ -72,6 +72,7 @@ import { useAuthStore } from '../stores/authStore'
 import { useMinutesSlots } from '../features/minutes/hooks/useMinutesSlots'
 import { renderMeetingBundleChooser, renderMeetingPanel } from './meetingCard'
 import type { AiTurnItemsView } from '../../shared/ai-turns'
+import { DETACH_FAILED, detachOutcome } from '../../shared/consultation-links'
 import { useNotices, useOpenTasksRequest } from '../features/notifications/hooks/useNotices'
 import { useInboxSlot } from '../features/inbox/hooks/useInboxSlot'
 import { useTaskList } from '../features/tasks/hooks/useTaskList'
@@ -113,10 +114,23 @@ import { useCompanySwitch } from '../features/company/hooks/useCompanySwitch'
 import { CompanySwitcher } from '../features/company/components/CompanySwitcher'
 import { ClassicFrame } from './frames/ClassicFrame'
 import { classicLeftTabs } from './frames/classicTabs'
+import { DestinationFrame } from './frames/DestinationFrame'
+import { destinationLeftTabs } from './frames/destinationOrder'
 import type { FrameParts } from './frames/frameParts'
+import { frameSwitch, readFrameChoice, writeFrameChoice, type AppFrame } from './frameChoice'
+import { CLASSIC_LAYOUT_STORAGE } from '../features/workspace/layoutTree'
+import { DESTINATION_LAYOUT_STORAGE, consultationListOpen, type ConsultationListChoice } from '../features/workspace/destinationLayout'
+import { Tray } from '@phosphor-icons/react'
+
+// The destination frame's one tab for the inbox's card (a screen tab: never kept across a restart).
+const INBOX_VIEW = 'inbox'
+const INBOX_TAB = viewTabKey(INBOX_VIEW)
+const INBOX_TAB_ICON = <Tray size={14} className="flex-shrink-0" aria-hidden />
 
 // The main screen: composes the features (state lives in their hooks) into its parts; a frame
-// (frames/ClassicFrame.tsx) lays them out.
+// (frames/ClassicFrame.tsx, or frames/DestinationFrame.tsx by this PC's choice: frameChoice.ts) lays them out.
+
+const localStore = () => { try { return typeof localStorage === 'undefined' ? undefined : localStorage } catch { return undefined } }
 
 // navigator.platform: the one platform hint the renderer has (Electron reports 'MacIntel' on every Mac).
 const IS_MAC = typeof navigator !== 'undefined' && navigator.platform.startsWith('Mac')
@@ -188,8 +202,14 @@ export function AppShell({ bottomPanel, inboxNewsSince }: AppShellProps = {}) {
       return { ...prev, [id]: look }
     })
   }, [setRecordLooks])
+  // The bottom panel starts closed at every start (owner decision 6); only its height is saved.
+  const [bottomOpen, setBottomOpen] = useState(false)
+  // Which frame arranges the screen: this PC's choice, the new one by default (frameChoice.ts).
+  const [frame, setFrame] = useState<AppFrame>(() => readFrameChoice(localStore()))
+  // Tabs closed any way (set below, once the place history exists).
+  const tabsClosed = useRef<(keys: readonly string[], shownNext: string | null) => void>(() => {})
   const { previewFilePath, openFile: handleOpenFile, pinFile: handlePinFile, selectFile: handleSelectOpenFile, closeFile: handleCloseFile, closeTabs, openTabs: reopenTabs } =
-    useEditorTabs({ openFiles, setOpenFiles, activeFilePath, setActiveFilePath })
+    useEditorTabs({ openFiles, setOpenFiles, activeFilePath, setActiveFilePath, onClosed: (keys, shownNext) => tabsClosed.current(keys, shownNext) })
   // 「タブを片づける」 (tabs.tidy / list / restore, also the AI's) and the daily tidy; 固定 tabs stay.
   const tidying = useTabTidying({ companyId: currentCompany?.id, rootPath, openTabs: openFiles, pinnedTabs, setPinnedTabs, recordLooks, closeTabs,
     reopenTabs: keys => { reopenTabs(keys); if (middleHidden.current && keys.length > 0) setLeftTab('files') } })
@@ -208,8 +228,6 @@ export function AppShell({ bottomPanel, inboxNewsSince }: AppShellProps = {}) {
   const setPaneShown = useCallback((paneId: string, shown?: boolean) => setHidden(h => withPaneShown(h, paneId, shown)), [])
   const toggleChat = useCallback(() => setPaneShown('chat'), [setPaneShown])
   const toggleLeft = useCallback(() => setPaneShown('fileTree'), [setPaneShown])
-  // The bottom panel starts closed at every start (owner decision 6); only its height is saved.
-  const [bottomOpen, setBottomOpen] = useState(false)
   // A left tab asked for (⌘⇧F, 今日のフォルダ, 「あなたの番」, a folder link) shows the column too, even when it is already the chosen tab.
   const showLeftTab = useCallback((id: string) => { setLeftTab(id); setPaneShown('fileTree', true) }, [setLeftTab, setPaneShown])
 
@@ -227,6 +245,10 @@ export function AppShell({ bottomPanel, inboxNewsSince }: AppShellProps = {}) {
   }, [openFiles, handleSelectOpenFile, handleOpenFile, handlePinFile])
   const places = usePlaceHistory({ companyId: currentCompany?.id, activeFilePath, showFile: showFileAgain })
   const { visitFile } = places
+  // The inbox's card tab gone any way (×, ［閉じる］, Esc, 片づける, the last card finished, a frame switch): ← → never
+  // bring it back, an empty tab or a second copy of a card (Codex review of stage 5); the tab shown instead is the place
+  // shown. Another company starts a new history anyway.
+  tabsClosed.current = (keys, shownNext) => { if (keys.includes(INBOX_TAB)) places.forget(INBOX_TAB, shownNext) }
   const activeRecordId = recordIdOfTab(activeFilePath)
   const openFileFromTree = useCallback((path: string) => { visitFile(path); handleOpenFile(path) }, [visitFile, handleOpenFile])
   const selectOpenFile = useCallback((path: string) => { visitFile(path); handleSelectOpenFile(path) }, [visitFile, handleSelectOpenFile])
@@ -458,7 +480,7 @@ export function AppShell({ bottomPanel, inboxNewsSince }: AppShellProps = {}) {
   const bundleWord = deptBundleKind?.name ?? 'プロジェクト'
   // Meetings and received minutes (features/minutes): its banners, buttons and title bar rows.
   const meetings = useMinutesSlots({ companyId: currentCompany?.id, features, taskItems: taskList.data?.items ?? [], reloadTasks: taskList.reload, aiTurnItems,
-    tasksShown, bundleWord, linkBundle: linkMeetingBundle, openRecord: id => openTab(recordTabKey(id)) })
+    tasksShown, bundleWord, linkBundle: linkMeetingBundle, openRecord: id => openTab(recordTabKey(id)), recordsOn: taskList.data?.available !== false, showMeetingTable: () => showRecordsTable('meeting') })
   // What the chat's runner starts by itself: every waiting kind that has a step (ai-turn-steps/registry.ts).
   const aiTurns = useMemo(
     () => aiTurnQueue({ minutes: meetings.aiTurnMinutes, tasks: taskList.data?.items ?? [], plugins: pluginTurns, jobs: jobTurns, asked: meetings.askedMeetings }),
@@ -501,7 +523,8 @@ export function AppShell({ bottomPanel, inboxNewsSince }: AppShellProps = {}) {
             <AfterMeetingPart enabled={features.afterMeeting} companyId={currentCompany.id} rootPath={rootPath ?? ''} task={ctx.task} busy={ctx.busy} onComplete={ctx.complete} />
           </>,
         } : {})}
-        onDetachConsultation={sessionId => { void patchChatSession(currentCompany.id, sessionId, { topicRecordId: null }).catch(() => {}) }} /></div>
+        // Compare-and-clear: taken off only while its main topic is still this やること (another screen may have changed it).
+        onDetachConsultation={sessionId => patchChatSession(currentCompany.id, sessionId, { topicRecordId: null, ifTopicRecordId: recordId }).then(detachOutcome, () => DETACH_FAILED)} /></div>
     }
     // A business plugin's `start: person` steps at the record's state (plugin-steps.md) sit above its card.
     // A まとまり chosen from the list or the title bar: a meeting's open card reads again (its key).
@@ -564,9 +587,10 @@ export function AppShell({ bottomPanel, inboxNewsSince }: AppShellProps = {}) {
     showLeftTab(id)
   }
   const openTasks = () => { if (tasksShown) selectLeftTab('tasks'); else if (pressShown) selectLeftTab('press') }
-  // The inbox (features/inbox) is the bottom panel's content: あなた待ち and 新着 from what main already read and the
-  // meetings; its approval and mail rows open the same cards as a task, beside its list (a preview may hand in a sample instead).
-  // Its ［受け箱］ is the title bar's.
+  // The inbox (features/inbox): あなた待ち and 新着 from what main already read and the meetings; its approval and mail
+  // rows open the same cards as a task. Classic: the bottom panel's content, the card beside its list (a preview may hand
+  // in a sample instead). Destination frame: two places (受け箱・連絡), the card as one screen tab. Its ［受け箱］ is the title bar's.
+  const inboxTabOpen = openFiles.includes(INBOX_TAB)
   const inbox = useInboxSlot({
     // From a department not downloaded here (its prompt hides the middle and the list), 全社 shows what was opened.
     companyId: currentCompany?.id, notices, features,
@@ -583,12 +607,35 @@ export function AppShell({ bottomPanel, inboxNewsSince }: AppShellProps = {}) {
     browserPlans: currentCompany ? { list: listBrowserPlans, renderCard: (id, onDone) => <BrowserPlanCard key={id} companyId={currentCompany.id} planId={id} onDone={onDone} />, planStates: PLAN_STATES } : undefined,
     // 「連絡」1枚's 「田中さんが返します」: the names the task list already read (none yet → 「ほかの人」).
     memberName: id => taskList.data?.members?.find(m => m.id === id)?.name ?? null,
+    destinations: frame === 'destinations' ? {
+      selectedId: leftTab, listShown: !hidden.has('fileTree'), select: selectLeftTab,
+      cardTab: {
+        open: inboxTabOpen,
+        shown: inboxTabOpen && activeFilePath === INBOX_TAB,
+        // From a department not downloaded here (its prompt covers the middle), 全社 shows the card.
+        show: () => { if (isSelectedDeptUnsynced) handleSelectDept(COMPANY_TAB_ID); openTab(INBOX_TAB) },
+        close: () => closeTabs([INBOX_TAB]),
+      },
+    } : undefined,
   })
-  const panel: BottomPanelContent | undefined = bottomPanel ?? inbox
-  const hasBottom = panel !== undefined
-  const toggleBottom = useCallback(() => { if (hasBottom) setBottomOpen(open => !open) }, [hasBottom])
+  const panel: BottomPanelContent | undefined = frame === 'classic' ? bottomPanel ?? inbox : undefined
+  const hasBottom = frame === 'classic' ? panel !== undefined : inbox !== undefined
+  // ⌘J: the classic frame opens or closes the bottom panel; the destination frame chooses 受け箱 (decision 6).
+  const toggleBottom = () => { if (frame === 'destinations') inbox?.show(); else if (hasBottom) setBottomOpen(open => !open) }
   // The morning's 「今日のあなたの番」 Mac notification and ⌘K 「受け箱」 open the inbox (I2); without one, the task list.
-  const showInbox = () => { if (hasBottom) setBottomOpen(true); else openTasks() }
+  const showInbox = () => { if (!hasBottom) openTasks(); else if (frame === 'destinations') inbox?.show(); else setBottomOpen(true) }
+  // Switching frames closes the inbox's card tab (UX stage 5 S2): its card belongs to one frame's way of working through.
+  // The inbox on screen stays on screen: 受け箱・連絡 ⇄ the bottom panel (classic has neither place: ファイル beside it).
+  // Nor does ← bring it back (in classic it would be an empty tab, then a second copy of a card the panel shows).
+  const chooseFrame = (next: AppFrame) => {
+    closeTabs([INBOX_TAB])
+    inbox?.closeContent()
+    const onInboxPlace = !!inbox?.places.some(p => p.destination.id === leftTab)
+    if (next === 'classic' && onInboxPlace) { setLeftTab('files'); setBottomOpen(true) }
+    if (next === 'destinations' && bottomOpen && inbox) { showLeftTab(inbox.places[0].destination.id); setBottomOpen(false) }
+    writeFrameChoice(localStore(), next)
+    setFrame(next)
+  }
   useOpenTasksRequest(currentCompany?.id, showInbox)
   // A skill opens where a click in the Skill tab opens it; a company-wide one under 全社.
   const openSkillFromPalette = (id: string) => {
@@ -597,7 +644,7 @@ export function AppShell({ bottomPanel, inboxNewsSince }: AppShellProps = {}) {
     selectLeftTab('skills')
   }
   // The left panel's tabs: each feature's declared destination with its parts here; the frame orders them.
-  const leftPanels = classicLeftTabs([
+  const leftPanels = (frame === 'destinations' ? destinationLeftTabs : classicLeftTabs)([
     leftPanel(SKILLS_DESTINATION, {
       className: 'flex',
       render: () => (
@@ -680,6 +727,12 @@ export function AppShell({ bottomPanel, inboxNewsSince }: AppShellProps = {}) {
           onOpen={id => { const item = taskList.data?.items.find(i => i.id === id); if (item) openListItem(item); else openTab(recordTabKey(id)) }} />
       ) : null,
     }),
+    // 「会議の記録」: the destination frame only (the classic frame keeps its tabs as they were); none while 会議 is off.
+    leftPanel(meetings.meetingRecords.destination, {
+      className: 'flex',
+      visible: frame === 'destinations' && meetings.meetingRecords.shown,
+      render: () => meetings.meetingRecords.list(activeRecordId),
+    }),
     leftPanel(SEARCH_DESTINATION, {
       onOpen: () => requestAnimationFrame(() => searchInputRef.current?.focus()),
       render: () => <SearchPanel rootPath={rootPath || ''} companyId={currentCompany?.id} departmentFolder={effectiveDeptFolder} inputRef={searchInputRef}
@@ -688,6 +741,10 @@ export function AppShell({ bottomPanel, inboxNewsSince }: AppShellProps = {}) {
         notDownloaded={sparseCheckout.enabled ? sparseCheckout.excludedPaths : undefined}
         onOpenFile={(path, line) => { if (line !== undefined) setGotoLine({ path, line }); openTab(path) }} />,
     }),
+    // 受け箱 and 連絡: the destination frame's only (the classic frame keeps the bottom panel).
+    ...(inbox?.places ?? []).map(place => leftPanel(place.destination, {
+      visible: frame === 'destinations', mark: place.mark, render: place.render, companyWide: true, className: 'flex',
+    })),
     ...plugins.tabs,
   ])
   const shownLeft = leftPanels.find(p => p.id === resolveLeftPanel(leftTab, leftPanels))
@@ -697,7 +754,19 @@ export function AppShell({ bottomPanel, inboxNewsSince }: AppShellProps = {}) {
   // screen (layoutTree.ts); a wide left tab covers the middle, unless the left column is hidden.
   const middleShown = shownLeft?.kind !== 'wide' || hidden.has('fileTree')
   const paneView = useMemo(() => ({ leftShown: !hidden.has('fileTree'), chatShown: !hidden.has('chat'), middleShown }), [hidden, middleShown])
-  const split = useSplitLayout(currentCompany?.id, paneView, paneId => setPaneShown(paneId, false))
+  // The destination frame's consultation list (destinationLayout.ts): beside the conversation when it has room, else
+  // folded and opened over it; the member's open / close holds within one placement. Open beside, it takes its width
+  // from the middle, so its state is the frame's.
+  const [listChoice, setListChoice] = useState<ConsultationListChoice | null>(null)
+  const split = useSplitLayout(currentCompany?.id, paneView, paneId => setPaneShown(paneId, false),
+    frame === 'destinations' ? DESTINATION_LAYOUT_STORAGE : CLASSIC_LAYOUT_STORAGE, consultationListOpen(listChoice, 'beside'))
+  const listPlacement = split.asideFits ? 'beside' as const : 'over' as const
+  if (listChoice && listChoice.placement !== listPlacement) setListChoice(null)
+  const consultationList: ConsultationListView | undefined = frame === 'destinations' ? {
+    placement: listPlacement,
+    open: consultationListOpen(listChoice, listPlacement),
+    onOpenChange: open => setListChoice({ placement: listPlacement, open }),
+  } : undefined
   const resetLayout = () => { split.resetSizes(); setHidden(new Set()); setBottomOpen(false) }
   // Just typed in the chat: ⌘⇧C stays with the chat input instead of hiding it.
   useCommandHandler('layout.toggleChat', toggleChat, { acceptsKey: () => !isChatInputRecentlyActive() })
@@ -733,6 +802,7 @@ export function AppShell({ bottomPanel, inboxNewsSince }: AppShellProps = {}) {
         />
       ) : undefined}
       onResetLayout={resetLayout}
+      frameSwitch={{ ...frameSwitch(frame), onSwitch: chooseFrame }}
       layoutControls={<LayoutControls leftShown={!hidden.has('fileTree')} chatShown={!hidden.has('chat')}
         onToggleLeft={toggleLeft} onToggleChat={toggleChat} />}
       inbox={inbox?.titleBarButton}
@@ -757,12 +827,15 @@ export function AppShell({ bottomPanel, inboxNewsSince }: AppShellProps = {}) {
       tabLabels={tabLabels}
       recordLooks={recordLooks}
       onSelectFile={selectOpenFile}
-      onCloseFile={handleCloseFile}
+      // The inbox's card tab closed by its ×: the card goes with it.
+      onCloseFile={key => { if (key === INBOX_TAB) inbox?.closeContent(); handleCloseFile(key) }}
       onPinFile={handlePinFile}
       navigation={<PlaceNavigation canBack={places.canBack} canForward={places.canForward} onBack={places.back} onForward={places.forward} />}
       renderRecord={middleCard}
-      viewLooks={{ [RECORDS_TABLE_VIEW]: RECORDS_TABLE_TAB_LOOK, [MANUAL_VIEW]: MANUAL_TAB_LOOK, [JOB_PROPOSAL_VIEW]: JOB_PROPOSAL_TAB_LOOK }}
+      viewLooks={{ [RECORDS_TABLE_VIEW]: RECORDS_TABLE_TAB_LOOK, [MANUAL_VIEW]: MANUAL_TAB_LOOK, [JOB_PROPOSAL_VIEW]: JOB_PROPOSAL_TAB_LOOK,
+        [INBOX_VIEW]: { title: inbox?.contentTitle ?? '受け箱', icon: INBOX_TAB_ICON } }}
       renderView={name => name === MANUAL_VIEW ? renderManual(manualTarget)
+        : name === INBOX_VIEW ? inbox?.content ?? null
         : name === JOB_PROPOSAL_VIEW ? renderJobProposalTab(jobProposalTarget, currentCompany?.id ?? null)
         : name === RECORDS_TABLE_VIEW && currentCompany ? renderRecordsTable(currentCompany.id, id => openTab(recordTabKey(id))) : null}
       gotoLine={gotoLine?.path === activeFilePath ? gotoLine.line : null}
@@ -779,6 +852,24 @@ export function AppShell({ bottomPanel, inboxNewsSince }: AppShellProps = {}) {
       reviewFrame={EDITOR_REVIEW_FRAME}
     />
   )
+  const chatPane = (paneId: string) => (
+    <ChatPanel
+      departmentPath={rootPath}
+      activeDepartment={isCompanyWide ? undefined : selectedDept ? { name: selectedDept.name, folder: selectedDept.folder } : undefined}
+      slashCommands={slashCommands}
+      paneId={paneId}
+      aiTurnQueue={aiTurns}
+      onAiTurnItems={setAiTurnItems}
+      features={features}
+      focus={activeRecordId ? { recordId: activeRecordId, title: recordLooks[activeRecordId]?.title ?? '' } : null}
+      todayFolder={today.folderNow}
+      consultationList={paneId === 'chat' ? consultationList : undefined}
+    />
+  )
+  // The consultation and the open tabs stay mounted when the member switches frames: a reply being written
+  // or an unsaved edit is never cut by rearranging the screen.
+  const keptChat = useKeptPart(chatPane('chat'))
+  const keptTabs = useKeptPart(openTabs)
   const parts: FrameParts = {
     titleBar,
     overlays: <>
@@ -787,21 +878,9 @@ export function AppShell({ bottomPanel, inboxNewsSince }: AppShellProps = {}) {
       {meetings.meetingToast}
     </>,
     departments: departmentBar,
-    leftTabs: <LeftPanelTabs panels={leftPanels} selectedId={leftTab} onSelect={selectLeftTab} />,
-    openTabs,
-    renderChat: paneId => (
-      <ChatPanel
-        departmentPath={rootPath}
-        activeDepartment={isCompanyWide ? undefined : selectedDept ? { name: selectedDept.name, folder: selectedDept.folder } : undefined}
-        slashCommands={slashCommands}
-        paneId={paneId}
-        aiTurnQueue={aiTurns}
-        onAiTurnItems={setAiTurnItems}
-        features={features}
-        focus={activeRecordId ? { recordId: activeRecordId, title: recordLooks[activeRecordId]?.title ?? '' } : null}
-        todayFolder={today.folderNow}
-      />
-    ),
+    places: { panels: leftPanels, selectedId: leftTab, onSelect: selectLeftTab },
+    openTabs: keptTabs.place('h-full'),
+    renderChat: paneId => paneId === 'chat' ? keptChat.place('h-full') : chatPane(paneId),
     inbox: panel,
     notDownloaded: isSelectedDeptUnsynced ? (
       <DepartmentDownloadPrompt
@@ -879,7 +958,15 @@ export function AppShell({ bottomPanel, inboxNewsSince }: AppShellProps = {}) {
   }
 
   return (
-    <ClassicFrame parts={parts} split={split} hidden={hidden} leftWide={shownLeft?.kind === 'wide'} middleShown={middleShown}
-      bottomOpen={bottomOpen} onCloseBottom={() => setBottomOpen(false)} onToggleLeft={toggleLeft} onToggleChat={toggleChat} />
+    <>
+      {frame === 'destinations' ? (
+        <DestinationFrame parts={parts} split={split} hidden={hidden} leftWide={shownLeft?.kind === 'wide'} onToggleChat={toggleChat} />
+      ) : (
+        <ClassicFrame parts={parts} split={split} hidden={hidden} leftWide={shownLeft?.kind === 'wide'} middleShown={middleShown}
+          bottomOpen={bottomOpen} onCloseBottom={() => setBottomOpen(false)} onToggleLeft={toggleLeft} onToggleChat={toggleChat} />
+      )}
+      {keptChat.portal}
+      {keptTabs.portal}
+    </>
   )
 }

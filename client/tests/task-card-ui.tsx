@@ -19,6 +19,7 @@
 // file linked only.
 // The owner-only task links a note in a `.personal/` folder (on this Mac); ［＋ 新しいファイル］ makes one through the
 // screen's `createTodayFile` (`today <name>` in `#acted`, 「既存.md」 answers a taken name), and `file.open` is logged as `open <path>`.
+import { DETACH_TOPIC_CHANGED } from '../shared/consultation-links'
 import { createRoot } from 'react-dom/client'
 import '../src/i18n'
 import '../src/index.css'
@@ -187,6 +188,10 @@ const manualDraft: OutboundMailView = {
 const acted: string[] = []
 const show = (id: string, line: string) => { acted.push(line); document.getElementById(id)!.textContent = acted.join(',') }
 
+const previewConsultations: Record<string, { topic?: string; links: string[] }> = { 's-9': { topic: 'task-0000bb', links: [] } }
+// A spec changes a consultation as another screen would (its topic meanwhile).
+;(window as unknown as { __acbConsultations: typeof previewConsultations }).__acbConsultations = previewConsultations
+
 installElectronAPI({
   getTaskCard: async () => ({ success: true, card }),
   getMyJobOccurrences: async () => ({ success: true, supported: true, occurrences: SETWATCH && SETWATCH !== 'none' ? [{
@@ -199,11 +204,19 @@ installElectronAPI({
     return params.get('refuse') === '1' ? { success: false, offline: false, code: 'JOB_NOT_FOUND', error: '定期の仕事が見つかりません。' } : { success: true, recorded: true }
   },
   dropLinkOnRecord: fakeDropLink(line => show('acted', line)),
-  patchChatSession: async (_c, sessionId, patch) => { show('acted', `topic ${sessionId}=${String(patch.topicRecordId)}`); return {} as never },
-  // The titles 「…に切り替えますか？」 names (a consultation about another やること dropped on the card).
-  getConsultationTopics: async (_c, ids) => ({ success: true, topics: Object.fromEntries(ids.map(id => [id, {
-    own: { id, title: id === 'task-0000bb' ? '会場を押さえる' : 'A社 見積書を 150万円 で作り直す', thing: 'task' as const, typeLabel: null, kindName: 'やること' }, bundle: null,
-  }])) }),
+  // This PC's consultations as the store keeps them (s-9 is about task-0000bb): topic and links, with its compare-and-change.
+  patchChatSession: async (_c, sessionId, patch) => {
+    const c = previewConsultations[sessionId] ??= { links: [] }
+    if (patch.ifTopicRecordId !== undefined && (c.topic ?? null) !== patch.ifTopicRecordId) { show('acted', `unchanged ${sessionId}`); return { topicRecordId: c.topic, updatedAt: '', links: c.links.map(id => ({ kind: 'record', id, at: '' })) } as never }
+    if (patch.topicRecordId !== undefined) { c.topic = patch.topicRecordId ?? undefined; show('acted', `topic ${sessionId}=${String(patch.topicRecordId)}`) }
+    if (patch.addLink) { c.links.push(patch.addLink.id); show('acted', `link ${sessionId}+${patch.addLink.id}`) }
+    if (patch.removeLink) { c.links = c.links.filter(id => id !== patch.removeLink!.id); show('acted', `link ${sessionId}-${patch.removeLink.id}`) }
+    return { topicRecordId: c.topic, updatedAt: '', links: [...(c.topic ? [{ kind: 'record', id: c.topic, at: '', main: true }] : []), ...c.links.map(id => ({ kind: 'record', id, at: '' }))] } as never
+  },
+  getChatSessionSummaries: async () => Object.entries(previewConsultations).map(([id, c]) => ({
+    id, companyId: 'co', title: id, createdAt: '', updatedAt: '', messageCount: 2, preview: '', ...(c.topic ? { topicRecordId: c.topic } : {}),
+    links: [...(c.topic ? [{ kind: 'record' as const, id: c.topic, main: true as const }] : []), ...c.links.map(l => ({ kind: 'record' as const, id: l }))],
+  })),
   createBundle: async (_c, input) => { show('acted', `create ${input.type} ${input.title} folder=${input.folder ?? ''}`); return { success: true, recordId: 'deal-0009zz' } },
   linkRecordToRecord: async (_c, recordId, input) => {
     show('acted', `link ${recordId} ${input.link}=${input.target}@${input.expectedVersion}${input.narrow ? ' narrow' : ''}`)
@@ -320,7 +333,7 @@ function Preview() {
           meetingBesideTitle: true,
           renderJobPart: ctx => <JobTaskPanel companyId="co-preview" task={ctx.task} busy={ctx.busy} onComplete={ctx.complete} onDismiss={ctx.dismiss} />,
         } : {})}
-        sharedFolder={!noFolder} tagsInUse={['営業', '見積', '経理']} createTodayFile={createTodayFile} notDownloadedFolderOf={p => (p === '総務' || p.startsWith('総務/') ? '総務' : null)} onDetachConsultation={id => show('acted', `detach ${id}`)} />
+        sharedFolder={!noFolder} tagsInUse={['営業', '見積', '経理']} createTodayFile={createTodayFile} notDownloadedFolderOf={p => (p === '総務' || p.startsWith('総務/') ? '総務' : null)} onDetachConsultation={async id => { show('acted', `detach ${id}`); return params.get('detach') === 'changed' ? DETACH_TOPIC_CHANGED : null }} />
     </main>
   )
 }

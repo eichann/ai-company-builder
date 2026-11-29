@@ -7,7 +7,9 @@ import { meetingNewsOfTurn, meetingTurns, type MeetingNewsRow, type RowButton } 
 import { meetingBundleWords, type TaskListItem } from '../../../../shared/tasks'
 import type { CompanyFeatures } from '../../../../../shared/core/features'
 import { declineMeetingBundle, skipMinutes } from '../api'
-import { mergeMeetingRows } from '../model'
+import { meetingRecordRows, meetingRecordsShown, mergeMeetingRows } from '../model'
+import { MEETING_RECORDS_DESTINATION } from '../destinations'
+import { MeetingRecordsList } from '../components/MeetingRecordsList'
 import { startMinutesReading } from '../startReading'
 import { useMeetingArrivals } from './useMeetingArrivals'
 import { useMeetingInboxRows } from './useMeetingInboxRows'
@@ -30,9 +32,13 @@ interface Args {
   /** はい on a suggested まとまり (the tasks feature's link). */
   linkBundle: (companyId: string, meetingId: string, bundleId: string) => Promise<unknown>
   openRecord: (recordId: string) => void
+  /** Records are on for the company (the task list's answer; true while it is not read yet). */
+  recordsOn: boolean
+  /** ［表で見る］ in 「会議の記録」: 「記録の一覧」 of meetings (the records-table feature's, handed in). */
+  showMeetingTable: () => void
 }
 
-export function useMinutesSlots({ companyId, features, taskItems, reloadTasks, aiTurnItems, tasksShown, bundleWord, linkBundle, openRecord }: Args) {
+export function useMinutesSlots({ companyId, features, taskItems, reloadTasks, aiTurnItems, tasksShown, bundleWord, linkBundle, openRecord, recordsOn, showMeetingTable }: Args) {
   // Received minutes: main checks while Google may read the member's minutes; the
   // AI turn runner reads them, the task list shows them in 「AI の番」.
   const minutes = useMinutesNotices(companyId)
@@ -80,6 +86,9 @@ export function useMinutesSlots({ companyId, features, taskItems, reloadTasks, a
   })
   // One meeting is one row (owner: 「同じ会議が受け箱に2行出ない」): the arrival's row, a stop from the list winning its look.
   const inboxMeetings = mergeMeetingRows(arrivalRows.rows, turnRows)
+  // 「会議の記録」 (the destination frame's list column): the same arrivals, newest first.
+  const recordRows = useMemo(() => meetingRecordRows(meetings.arrivals.items), [meetings.arrivals])
+  const recordsShown = !!companyId && meetingRecordsShown({ recordsOn, meetingsOn: features.meetings, read: meetings.read, available: meetings.arrivals.available })
 
   return {
     /** The runner's queue: the received minutes, and the meetings the member asked to be read. */
@@ -99,5 +108,13 @@ export function useMinutesSlots({ companyId, features, taskItems, reloadTasks, a
     choosingBundle,
     bundleChosen: () => setBundleRev(n => n + 1),
     closeBundleChooser: () => setChoosingBundle(null),
+    /** 「会議の記録」: its declaration, whether it has a place, and its list (a row opens the meeting in a tab). */
+    meetingRecords: {
+      destination: MEETING_RECORDS_DESTINATION,
+      shown: recordsShown,
+      list: (activeRecordId: string | null) => (
+        <MeetingRecordsList rows={recordsShown ? recordRows : []} loading={!meetings.read} activeRecordId={activeRecordId} onOpen={openRecord} onShowTable={showMeetingTable} />
+      ),
+    },
   }
 }

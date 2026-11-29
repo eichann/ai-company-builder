@@ -1,7 +1,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import {
-  MAX_CONSULTATION_LINKS, linksOf, reconcileLinks, summaryLinks, withLinkAdded, withLinkRemoved,
+  DETACH_SESSION_GONE, DETACH_TOPIC_CHANGED, MAX_CONSULTATION_LINKS, detachOutcome, linksOf, reconcileLinks, summaryLinks, withLinkAdded, withLinkRemoved,
 } from '../shared/consultation-links'
 import type { StoredConsultationLink } from '../shared/chat-history'
 
@@ -56,4 +56,12 @@ test('removing says whether it was the main topic and promotes nothing', () => {
   assert.deepEqual(withLinkRemoved(stored, { kind: 'record', id: 'task-0000aa' }), { links: [link('task-0000bb')], removedMain: true })
   assert.deepEqual(withLinkRemoved(stored, { kind: 'record', id: 'task-0000bb' }), { links: [main('task-0000aa')], removedMain: false })
   assert.throws(() => withLinkRemoved(stored, { kind: 'record', id: '' }), /不正な記録/)
+})
+
+// A card's 「外す」 (UX stage 5 S7): the store answers the conversation as it stands; a topic another screen set meanwhile
+// is said plainly (never reported as taken off), and a deleted consultation is not either.
+test('「外す」 on a card says why when the topic changed meanwhile or the consultation is gone', () => {
+  assert.equal(detachOutcome({ topicRecordId: undefined }), null)
+  assert.equal(detachOutcome({ topicRecordId: 'task-0000bb' }), DETACH_TOPIC_CHANGED)
+  assert.equal(detachOutcome(null), DETACH_SESSION_GONE)
 })
