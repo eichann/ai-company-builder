@@ -456,9 +456,12 @@ change, given by AppShell) — each opens with `chat.openConsultation` — and o
 `fresh`; the rows open the existing ones), with none only ［相談する］ (starts one;
 `src/shared/ui/consultationLinks.tsx`). Beside the card's title, **［この件を相談する］** (UX stage 5 S7, decision 1 of
 2026-11-28; 「この件を相談する・続きから」 while a consultation is listed; `consultationLinks` `ask`, on the task card and the
-record card) runs `chat.consultAbout` without `fresh`: the chat continues the one linked to it (its main topic first,
-"Consulting about a task"), else starts one. The list row's hover 「相談する」 (latest, else new) is
-unchanged. Tests: `record-card.spec.ts`, `task-card.spec.ts`.
+record card) runs `chat.openAbout` (`ConsultPress` `ask`): the chat continues the one linked to it (its main topic
+first, "Consulting about a task"), else opens a new one about it that **waits for the member to write** — its topic
+chip by a focused input, linked when the first message is sent (decision 8); nothing is sent and no AI turn starts
+(staging 2026-11-29: it ran `chat.consultAbout`, whose first message started the AI — one press used ~160k tokens).
+「相談する」 and ［＋新しい相談］ keep `chat.consultAbout` and its first message (the AI reads the task, S12). The list
+row's hover 「相談する」 (latest, else new) is unchanged. Tests: `record-card.spec.ts`, `task-card.spec.ts`.
 
 A **meeting** and a **来た連絡** get their own parts in the record card (`RecordDetails.tsx`, built by
 main with `recordDetailOf`, `client/shared/record-details.ts`; the fields they show are not repeated

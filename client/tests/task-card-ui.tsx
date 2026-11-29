@@ -333,7 +333,7 @@ function Preview() {
       <TaskCard companyId="co-preview" rootPath="/Users/me/company" recordId={card.record.id} renderPrepared={r => (MANUAL ? <PreparedMailCard companyId="co-preview" messageId={r.id} /> : <div data-testid="prepared">用意したもの：{r.title}</div>)}
         renderSource={r => <div>元のメール：{r.title}</div>}
         shareFolders={MANUAL ? [{ folder: '営業部', name: '営業部' }] : [{ folder: '営業', name: '営業部' }, { folder: '経理', name: '経理部' }]}
-        onConsult={(r, fresh) => show('acted', `consult ${r.id}${fresh ? ' fresh' : ''}`)}
+        onConsult={(r, press) => show('acted', `consult ${r.id}${press === 'start' ? '' : ` ${press}`}`)}
         onNudge={r => show('acted', `nudge ${r.id}`)}
         bundleKind={MANUAL ? { type: 'project', name: 'プロジェクト', source: 'core' } : { type: 'deal', name: '案件', source: 'plugin' }} bundleFolder="営業部"
         {...(withPlaces ? { bundlePlaces: { defaultFolder: '開発部', choices: [

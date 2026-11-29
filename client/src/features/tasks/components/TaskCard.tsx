@@ -14,7 +14,7 @@ import type { BundleKind } from '../../../../../shared/types/records'
 import { CALM, ONLY_YOU } from '../../../../shared/thing-words'
 import { RecordMarks } from '../../records/components/RecordRows'
 import { fileRow, pathFacts, recordRow, type NotDownloadedFolderOf } from '../../records/components/linkRows'
-import { consultationLinks, type LinkedConsultation } from '../../../shared/ui/consultationLinks'
+import { consultationLinks, type ConsultPress, type LinkedConsultation } from '../../../shared/ui/consultationLinks'
 import { LinkedColumn, type LinkedRow } from '../../../shared/ui/LinkedColumn'
 import { SeenBy } from '../../../shared/ui/ThingIcon'
 import { Chip, FieldsFold, HistoryFold, RecordPage } from '../../../shared/ui/RecordPage'
@@ -59,8 +59,8 @@ interface Props {
   renderSections?: (record: RecordViewSummary) => ReactNode
   /** The departments the member can write to, offered by 「部署に出す」 on an owner-only task. */
   shareFolders?: ShareFolder[]
-  /** 「相談する」: the member's latest consultation about this task, else a new one (AppShell: `chat.consultAbout`). */
-  onConsult?: (record: { id: string; title: string }, fresh?: boolean) => void
+  /** 「相談する」 / ［＋新しい相談］ / ［この件を相談する］ (`ConsultPress`; AppShell: `chat.consultAbout`, `chat.openAbout` for ［この件を相談する］). */
+  onConsult?: (record: { id: string; title: string }, press: ConsultPress) => void
   /** ［催促の下書きを作る］ on a task whose 返事の見込み passed (AppShell: `chat.consultAbout` with purpose `nudge`). */
   onNudge?: (record: { id: string; title: string }) => void
   /** Consultations whose main topic is this task (this PC's), listed in 「つながっているもの」. */
@@ -420,7 +420,7 @@ interface BodyProps {
   /** Offered only for an owner-only task (empty otherwise). */
   shareFolders: ShareFolder[]
   onShare: (folder: string) => Promise<string | null>
-  onConsult?: (record: { id: string; title: string }, fresh?: boolean) => void
+  onConsult?: (record: { id: string; title: string }, press: ConsultPress) => void
   onNudge?: (record: { id: string; title: string }) => void
   consultations: readonly LinkedConsultation[]
   onDetachConsultation?: (sessionId: string) => Promise<string | null>
@@ -469,7 +469,7 @@ function CardBody({ card, top, onEditText, jobPart, meetingTitle, team, rootPath
   ]
   // 「AIへの相談」 on the right: the consultations about this task, ［相談する］［＋新しい相談］.
   // 「このやることから外す」 answers why not (the topic changed meanwhile) on the card, where the other link refusals show.
-  const consult = consultationLinks(consultations, onConsult && (fresh => onConsult({ id: record.id, title: record.title }, fresh)),
+  const consult = consultationLinks(consultations, onConsult && (press => onConsult({ id: record.id, title: record.title }, press)),
     onDetachConsultation && (sessionId => { void onDetachConsultation(sessionId).then(setLinkError) }))
   const setDue = card.actions.find(a => a.action === 'set_due')
   const doneLine = whenDoneLine(card)

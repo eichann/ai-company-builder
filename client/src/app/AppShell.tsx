@@ -88,6 +88,7 @@ import { StepDeliverables } from '../features/plugin-steps/components/StepDelive
 import { TASK_LIST_WORK_KEY, TaskListPanel } from '../features/tasks/components/TaskListPanel'
 import { useWorkThrough } from '../shared/hooks/useWorkThrough'
 import { WorkThroughBar } from '../shared/ui/WorkThrough'
+import type { ConsultPress } from '../shared/ui/consultationLinks'
 import { CorePressPanel } from '../features/tasks/components/CorePressPanel'
 import { featuresFrom } from '../../../shared/core/features'
 import { renderRecordBundleField } from './recordBundleField'
@@ -454,8 +455,12 @@ export function AppShell({ bottomPanel, inboxNewsSince }: AppShellProps = {}) {
 
   // 「部署に出す」 offers the departments the member can write to (the server checks again).
   const shareFolders = rootPath ? departments.filter(d => d.folder && !isReadOnly(`${rootPath}/${d.folder}`)).map(d => ({ folder: d.folder, name: d.name })) : []
-  // 「相談する」 on a task: the chat opens the member's latest consultation about it, else starts one.
-  const consultAbout = (task: { id: string; title: string }, fresh = false) => { void runCommand('chat.consultAbout', { recordId: task.id, title: task.title, ...(fresh ? { fresh } : {}) }).catch(() => {}) }
+  // 「相談する」 on a task: the chat opens the member's latest consultation about it, else starts one (its first message has the
+  // AI read the task). ［この件を相談する］ (`ask`) sends nothing: the linked one opens, else a new one waits for the member.
+  const consultAbout = (task: { id: string; title: string }, press: ConsultPress = 'start') => {
+    if (press === 'ask') { void runCommand('chat.openAbout', { recordId: task.id }).catch(() => {}); return }
+    void runCommand('chat.consultAbout', { recordId: task.id, title: task.title, ...(press === 'fresh' ? { fresh: true } : {}) }).catch(() => {})
+  }
   // ［催促の下書きを作る］ on a task whose 返事の見込み passed: a new consultation that drafts the nudge (the member sends it).
   const draftNudge = (task: { id: string; title: string }) => { void runCommand('chat.consultAbout', { recordId: task.id, title: task.title, purpose: 'nudge' }).catch(() => {}) }
   // A record's 「つながっているもの」 lists the consultations about it (this PC's history).
