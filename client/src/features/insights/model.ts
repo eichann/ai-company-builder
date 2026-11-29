@@ -3,6 +3,10 @@
 // this only picks the cards, hides what the member has open now, and says which button opens what.
 import { insightsCheckedLine, insightsHeadline } from '../../../../shared/core/insight-words'
 import { insightsUncheckedLines, type InsightActedAction, type InsightItem, type InsightsState } from '../../../shared/insights'
+import type { WatchState } from '../../../shared/watch-character'
+
+/** The panel's name (design D12: the mechanism is 「気づき」). The character beside it is named only by `WATCH_NAME`. */
+export const INSIGHTS_NAME = '気づき'
 
 /** Cards drawn at the head; the rest is 「ほかに N 件」 (design §2-1). */
 export const INSIGHT_HEAD_MAX = 3
@@ -44,6 +48,18 @@ export interface InsightsPanelView {
   folded: InsightCard[]
   /** Off line: the answer shown is the last one kept; only opening is offered (no 後回し / 要らない). */
   unreached: boolean
+  /** The character's state (watch.md, design §9): motion only, the words above say what it means. */
+  character: WatchState
+}
+
+/**
+ * The character's state from what the panel says (design §9, the top one wins): something not confirmed (off line, the
+ * server's own coverage) → `stale`, which stands still (owner decision: 「確かめられていない」はじっと止まる); insights to
+ * show → `noticed`; nothing → `idle`.
+ */
+export function insightsCharacterState(unchecked: readonly string[], shown: number): WatchState {
+  if (unchecked.length > 0) return 'stale'
+  return shown > 0 ? 'noticed' : 'idle'
 }
 
 /** Shown always, under 「見張っているもの」 (design §2-4): what the watch cannot see by its nature. */
@@ -101,13 +117,15 @@ export function insightsPanelView(state: InsightsState, openIds: ReadonlySet<str
   const card = (item: InsightItem): InsightCard => ({ key: item.key, line: item.words.line, evidence: item.words.evidence, ...insightButtons(item, nameOf) })
   const head = shown.filter(i => i.head).slice(0, INSIGHT_HEAD_MAX)
   const atHead = new Set(head.map(i => i.key))
+  const unchecked = insightsUncheckedLines(state, today)
   return {
     headline: insightsHeadline(shown.length),
     checked: insightsCheckedLine(state.checkedAt, today),
-    unchecked: insightsUncheckedLines(state, today),
+    unchecked,
     head: head.map(card),
     folded: shown.filter(i => !atHead.has(i.key)).map(card),
     unreached: state.unreached,
+    character: insightsCharacterState(unchecked, shown.length),
   }
 }
 

@@ -18,6 +18,10 @@ for (const frame of FRAMES) {
       const inbox = page.getByRole('region', { name: '受け箱' })
       await expect(inbox.getByRole('region', { name: '気づき' })).toBeVisible()
       await expect(panel(page)).toContainText('気になることが 4 件あります')
+      // The member's own character, noticing; named only by its one name, never another.
+      const character = panel(page).locator('[data-insights-character] svg.watch-character')
+      await expect(character).toHaveAttribute('data-state', 'noticed')
+      await expect(character).toHaveAttribute('aria-label', '見張り役')
       await expect(panel(page)).toContainText('14:30 に確かめました')
       await expect(panel(page).locator('[data-insight]')).toHaveCount(3)
       await expect(card(page, 'task-prep0001')).toContainText('佐藤さんから、まだ返事が来ていません')
@@ -127,10 +131,26 @@ test('the last card put away with 要らない: the panel goes, the optional rea
   expectNoPageErrors(state)
 })
 
+test('with reduced motion the noticing character does not move; its posture and the words carry it', async ({ page }) => {
+  await page.emulateMedia({ reducedMotion: 'reduce' })
+  const state = await openPreview(page, 'skill-layout', { frame: 'destinations', inbox: '1', insights: '1' })
+  await inboxButton(page).click()
+  const character = panel(page).locator('[data-insights-character] svg.watch-character')
+  await expect(character).toHaveAttribute('data-state', 'noticed')
+  const moving = await character.evaluate(svg => [svg, ...svg.querySelectorAll('*')].filter(el => getComputedStyle(el).animationName !== 'none').length)
+  expect(moving).toBe(0)
+  expectNoPageErrors(state)
+})
+
 test('off line: 「14:05 からサーバーにつながっていません…」 on the head row, and only opening offered (no 「…」)', async ({ page }) => {
   const state = await openPreview(page, 'skill-layout', { frame: 'destinations', inbox: '1', insights: 'offline' })
   await inboxButton(page).click()
   await expect(panel(page)).toContainText('14:05 からサーバーにつながっていません。それより後のことは確かめられていません')
+  // Not confirmed: the character stands still (owner decision), nothing of it moves.
+  const character = panel(page).locator('[data-insights-character] svg.watch-character')
+  await expect(character).toHaveAttribute('data-state', 'stale')
+  const moving = await character.evaluate(svg => [svg, ...svg.querySelectorAll('*')].filter(el => getComputedStyle(el).animationName !== 'none').length)
+  expect(moving).toBe(0)
   await expect(card(page, 'task-prep0001').getByRole('button', { name: '催促の下書きを作る' })).toBeVisible()
   await expect(panel(page).getByRole('button', { name: 'この気づきのほかの操作' })).toHaveCount(0)
   expectNoPageErrors(state)

@@ -1,10 +1,10 @@
-import { useRef, useState } from 'react'
+import { useRef, useState, type ReactNode } from 'react'
 import { CaretRight, CaretUp, Eye, X } from '@phosphor-icons/react'
 import { Button } from '../../../shared/ui/primitives'
 import { MoreMenu } from '../../../shared/ui/MoreMenu'
 import { useDismiss } from '../../../shared/hooks/useDismiss'
-import { WATCH_NAME } from '../../../../shared/thing-words'
-import { DISMISS_REASONS, INSIGHTS_NEVER_SEEN, INSIGHTS_WATCHED, SNOOZE_CHOICES, type InsightButton, type InsightCard, type InsightsPanelView } from '../model'
+import type { WatchState } from '../../../../shared/watch-character'
+import { DISMISS_REASONS, INSIGHTS_NAME, INSIGHTS_NEVER_SEEN, INSIGHTS_WATCHED, SNOOZE_CHOICES, type InsightButton, type InsightCard, type InsightsPanelView } from '../model'
 import type { InsightDismissReason, InsightSnooze } from '../../../../shared/insights'
 
 export interface InsightsPanelProps {
@@ -20,6 +20,8 @@ export interface InsightsPanelProps {
   /** The last press's answer: a refusal (alert) or what was done (status). */
   error: string | null
   status: string | null
+  /** The watch's character in its state, composed by the app (features/watch); absent = a quiet round mark. */
+  character?: (state: WatchState) => ReactNode
 }
 
 /**
@@ -27,22 +29,22 @@ export interface InsightsPanelProps {
  * check time, ［見張っているもの］ — then a card each, three at most, the rest folded under 「ほかに N 件」. The character is
  * a round placeholder until its own part arrives (design §9): it says nothing by itself, the words carry everything.
  */
-export function InsightsPanel({ view, onPress, onSnooze, onDismiss, reasonFor, onReason, onReasonClose, error, status }: InsightsPanelProps) {
+export function InsightsPanel({ view, onPress, onSnooze, onDismiss, reasonFor, onReason, onReasonClose, error, status, character }: InsightsPanelProps) {
   const [foldedOpen, setFoldedOpen] = useState(false)
   // The last card put away: no panel, only the optional reason after 「要らない」 (or a refusal) until answered or closed.
   if (!view) {
     return reasonFor || error
-      ? <section aria-label={WATCH_NAME} data-insights className="border-b border-[color:var(--color-border)] bg-bg pt-2">
+      ? <section aria-label={INSIGHTS_NAME} data-insights className="border-b border-[color:var(--color-border)] bg-bg pt-2">
           <PressLines reasonFor={reasonFor} onReason={onReason} onReasonClose={onReasonClose} error={error} status={null} />
         </section>
       : null
   }
   const pressLines = <PressLines reasonFor={reasonFor} onReason={onReason} onReasonClose={onReasonClose} error={error} status={status} />
   return (
-    <section aria-label={WATCH_NAME} data-insights className="border-b border-[color:var(--color-border)] bg-bg">
+    <section aria-label={INSIGHTS_NAME} data-insights className="border-b border-[color:var(--color-border)] bg-bg">
       <div className="flex flex-wrap items-center gap-x-2 gap-y-1 px-3 pt-2.5 pb-1.5">
-        <span data-insights-character aria-hidden className="flex size-tap flex-shrink-0 items-center justify-center rounded-full border border-ai-border bg-ai-bg text-ai-icon">
-          <Eye size={14} />
+        <span data-insights-character={view.character} className="flex size-tap flex-shrink-0 items-center justify-center">
+          {character ? character(view.character) : <span aria-hidden className="flex size-tap items-center justify-center rounded-full border border-ai-border bg-ai-bg text-ai-icon"><Eye size={14} /></span>}
         </span>
         <h3 aria-live="polite" className="text-small font-strong text-text">{view.headline}</h3>
         <span data-insights-checked className="text-caption font-normal text-text-subtle">{view.checked}</span>

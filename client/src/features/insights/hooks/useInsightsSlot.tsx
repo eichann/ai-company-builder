@@ -2,6 +2,7 @@ import { useCallback, useState, type ReactNode } from 'react'
 import { dayWindow, DEFAULT_COMPANY_TIME_ZONE } from '../../../../../shared/core/calendar'
 import { INSIGHTS_OFFLINE_TEXT, NO_INSIGHTS, type InsightDismissReason, type InsightMarkInput, type InsightSnooze, type InsightsState } from '../../../../shared/insights'
 import { runCommand } from '../../../shared/commands/commands'
+import type { WatchState } from '../../../../shared/watch-character'
 import { useIpcEvent } from '../../../shared/hooks/useIpcEvent'
 import { useWhenVisible } from '../../../shared/hooks/useWhenVisible'
 import { useLatestRef } from '../../../shared/hooks/useLatestRef'
@@ -20,6 +21,8 @@ interface InsightsSlotInput {
   onOpenRecord: (recordId: string) => void
   /** A member's name (the asked person's, for 「中村さんにひとこと…」), as data; absent = no name. */
   memberName?: (memberId: string) => string | null
+  /** The watch's character in a state (features/watch, composed by AppShell: no feature imports another). */
+  character?: (state: WatchState) => ReactNode
   /** The company day (`YYYY-MM-DD`); only a preview on a fixed clock hands another. */
   today?: string
   /** A preview's ports; absent = the main process. */
@@ -40,7 +43,7 @@ export interface InsightsSlot {
  * for the company on screen, read when the company comes on screen, when main says it changed and when the panel comes
  * into view (main reads again only when its answer is older than a minute), and the card's presses.
  */
-export function useInsightsSlot({ companyId, onConsult, onOpenRecord, memberName, today, ports }: InsightsSlotInput): InsightsSlot {
+export function useInsightsSlot({ companyId, onConsult, onOpenRecord, memberName, character, today, ports }: InsightsSlotInput): InsightsSlot {
   const reads = ports?.reads
   const writes = ports?.writes
   const [held, setHeld] = useState<{ companyId: string | undefined; value: InsightsState }>({ companyId, value: NO_INSIGHTS })
@@ -100,7 +103,7 @@ export function useInsightsSlot({ companyId, onConsult, onOpenRecord, memberName
       <div ref={seen} data-insights-slot>
         <InsightsPanel key={companyId} view={view} onPress={onPress} onSnooze={onSnooze} onDismiss={onDismiss}
           reasonFor={shownPress.reasonFor} onReason={onReason} onReasonClose={() => setPress(p => ({ ...p, reasonFor: null }))}
-          error={shownPress.error} status={shownPress.status} />
+          error={shownPress.error} status={shownPress.status} character={character} />
       </div>
     )
   }

@@ -3,7 +3,7 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { insightWords } from '../../../../shared/core/insight-words'
 import type { InsightItem, InsightsState } from '../../../shared/insights'
-import { INSIGHT_HEAD_MAX, insightButtons, insightsPanelView, type InsightPress } from './model'
+import { INSIGHT_HEAD_MAX, insightButtons, insightsCharacterState, insightsPanelView, type InsightPress } from './model'
 
 // Type-level guard (`pnpm typecheck`, design D5): a card's button only opens; a press that approves, sends, completes,
 // changes or marks something done fails to compile here.
@@ -87,6 +87,15 @@ test('plain Japanese on the panel: the server\'s words, the check time, never an
   }
   assert.ok(!text.includes('u-nakamura'))
   assert.match(view.head[0]!.line, /佐藤さんから、まだ返事が来ていません/)
+})
+
+test('the character: noticing while there are insights, calm with none, standing still whenever something is not confirmed', () => {
+  assert.equal(insightsPanelView(state([item('asked_overdue')]), NONE, TODAY)!.character, 'noticed')
+  // Off line or the server's own coverage: still (`stale`), even with insights on the panel (the top state wins).
+  assert.equal(insightsPanelView(state([item('asked_overdue')], { unreached: true }), NONE, TODAY)!.character, 'stale')
+  assert.equal(insightsPanelView(state([item('asked_overdue')], { coverage: ['partial'] }), NONE, TODAY)!.character, 'stale')
+  assert.equal(insightsCharacterState([], 0), 'idle')
+  assert.equal(insightsCharacterState(['…'], 0), 'stale')
 })
 
 test('「確かめられていないもの」: off line since the server\'s last check (its clock, another day dated), and the server\'s own', () => {

@@ -748,8 +748,12 @@ the server's; the app draws the answer.
   `insightButtons`, pure), `components/InsightsPanel.tsx`, `hooks/useInsightsSlot.tsx` (its slot, `APP_SHELL_SLOTS`).
   **Placed at the top of 受け箱's list in both frames** through the inbox's slot (`useInboxSlot` input `top`, drawn above
   the rows in the classic bottom panel and in the destination frame's 受け箱 column; not under 連絡): AppShell hands the
-  insights slot's `panel(openIds)` in, neither feature imports the other. Head row: a round placeholder for the character
-  (decorative, never named: the region's name is `WATCH_NAME` 「気づき」, `client/shared/thing-words.ts`), 「気になることが N
+  insights slot's `panel(openIds)` in, neither feature imports the other. Head row: the member's own character (`features/watch`
+  `WatchCharacter`, composed by AppShell and handed to the slot as `character(state)`: the insights feature imports no
+  other feature; seed = the signed-in account id, `rerolls` 0 until choosing another is stored; its only name is
+  `WATCH_NAME`, `watch.md`) in the state `insightsCharacterState` gives — something not confirmed (off line, the server's
+  coverage) → `stale`, which stands still (owner decision 「確かめられていない」はじっと止まる), insights → `noticed`, none →
+  `idle`; reduced motion moves nothing (the watch's CSS). The region's name is 「気づき」 (`INSIGHTS_NAME`, D12). 「気になることが N
   件あります」 (`insightsHeadline`), 「14:30 に確かめました」 (the server's `checkedAt`, `insightsCheckedLine`), ［見張っているもの］
   (what is watched, 「サーバーで … に確かめました」, 確かめられていないもの plus the fixed 「ACB の外…で送ったメールの返事待ちは見ていません」).
   Then 「確かめられていないもの」 lines (`insightsUncheckedLines`: off line since `checkedAt`, the server's coverage) and,
@@ -776,14 +780,14 @@ the server's; the app draws the answer.
   Read when the company comes on screen, when main says it changed, and when the panel's spot comes into view
   (`insights:refresh`; main reads only when its answer is older than a minute) — no new effect (`useIpcEvent`,
   `useWhenVisible`). An answer or a press answered for another company is dropped.
-- Tests: `src/features/insights/model.test.ts` (off / empty → nothing; 3 at the head, the rest and the quiet ones folded;
+- Tests: `src/features/insights/model.test.ts` (off / empty → nothing; the character's state; 3 at the head, the rest and the quiet ones folded;
   what is open waits; each kind's blue button and only opening; no id or kind code in the words; off line lines),
   `tests/ui/insights-panel.spec.ts` (both frames: at the top of 受け箱, the fold, ［見張っているもの］, each button's target
   and `acted`, the card shown and the record open hide theirs, 後回し / 要らない and the reason, off line without 「…」,
-  the switch off → no panel; the always-shown line; a title read for the nudge; the reason after the last card) —
+  the switch off → no panel; the character's state, still when not confirmed and under reduced motion; the always-shown line; a title read for the nudge; the reason after the last card) —
   mutation-checked.
-- Not yet: the Mac notification of `review.desktop` (1-3), the 「閉じていた間」 line, the character's own part, the
-  mute question after three 要らない (design §2-3).
+- Not yet: the Mac notification of `review.desktop` (1-3), the 「閉じていた間」 line, the character's 「動いている」 /
+  「済んだ」 states (after a press; design §9), the mute question after three 要らない (design §2-3).
 - Tests: `client/tests/insights-watch.test.ts` (the switch off and 404 / 403: nothing more asked; the review only when
   due and waiting, its answer kept; a failed review; off line; a company switch, sign-out and new cookies on the way;
   another session sees nothing; malformed answers and items; working hours; the focus and change throttles; marks

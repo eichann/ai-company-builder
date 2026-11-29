@@ -78,6 +78,7 @@ import { DETACH_FAILED, detachOutcome } from '../../shared/consultation-links'
 import { useNotices, useOpenTasksRequest } from '../features/notifications/hooks/useNotices'
 import { useInboxSlot } from '../features/inbox/hooks/useInboxSlot'
 import { useInsightsSlot } from '../features/insights/hooks/useInsightsSlot'
+import { WatchCharacter } from '../features/watch/components/WatchCharacter'
 import { useTaskList } from '../features/tasks/hooks/useTaskList'
 import { useSeenTasks } from '../features/tasks/hooks/useSeenTasks'
 import { usePluginStepTurns } from '../features/plugin-steps/hooks/usePluginStepTurns'
@@ -619,6 +620,8 @@ export function AppShell({ bottomPanel, inboxNewsSince }: AppShellProps = {}) {
     },
     onOpenRecord: openRecordFromInbox,
     memberName: id => taskList.data?.members?.find(m => m.id === id)?.name ?? null,
+    // The member's own character (watch.md): chosen from their account id; choosing another (rerolls) is not stored yet.
+    character: state => signedInUserId ? <WatchCharacter memberId={signedInUserId} rerolls={0} size={24} state={state} /> : null,
   })
   const inbox = useInboxSlot({
     // From a department not downloaded here (its prompt hides the middle and the list), 全社 shows what was opened.
