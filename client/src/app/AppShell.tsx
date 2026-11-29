@@ -473,7 +473,7 @@ export function AppShell({ bottomPanel, inboxNewsSince }: AppShellProps = {}) {
   const bundleWord = deptBundleKind?.name ?? 'プロジェクト'
   // Meetings and received minutes (features/minutes): its banners, buttons and title bar rows.
   const meetings = useMinutesSlots({ companyId: currentCompany?.id, features, taskItems: taskList.data?.items ?? [], reloadTasks: taskList.reload, aiTurnItems,
-    tasksShown, bundleWord, linkBundle: linkMeetingBundle, openRecord: id => openTab(recordTabKey(id)) })
+    tasksShown, bundleWord, linkBundle: linkMeetingBundle, openRecord: id => openTab(recordTabKey(id)), recordsOn: taskList.data?.available !== false, showMeetingTable: () => showRecordsTable('meeting') })
   // What the chat's runner starts by itself: every waiting kind that has a step (ai-turn-steps/registry.ts).
   const aiTurns = useMemo(
     () => aiTurnQueue({ minutes: meetings.aiTurnMinutes, tasks: taskList.data?.items ?? [], plugins: pluginTurns, jobs: jobTurns, asked: meetings.askedMeetings }),
@@ -716,6 +716,12 @@ export function AppShell({ bottomPanel, inboxNewsSince }: AppShellProps = {}) {
         <CorePressPanel companyId={currentCompany.id} data={taskList.data} showCalendar={features.meetings}
           onOpen={id => { const item = taskList.data?.items.find(i => i.id === id); if (item) openListItem(item); else openTab(recordTabKey(id)) }} />
       ) : null,
+    }),
+    // 「会議の記録」: the destination frame only (the classic frame keeps its tabs as they were); none while 会議 is off.
+    leftPanel(meetings.meetingRecords.destination, {
+      className: 'flex',
+      visible: frame === 'destinations' && meetings.meetingRecords.shown,
+      render: () => meetings.meetingRecords.list(activeRecordId),
     }),
     leftPanel(SEARCH_DESTINATION, {
       onOpen: () => requestAnimationFrame(() => searchInputRef.current?.focus()),

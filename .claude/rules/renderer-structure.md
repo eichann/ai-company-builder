@@ -285,7 +285,7 @@ D7–D9, confirmed 2026-10-30).
   switch and the classic key's reading.
 - **Destinations (2026-11-29, UX stage 5 M2b).** A feature that has a place on the main screen
   **declares** it in `features/<f>/destinations.ts` (`SKILLS_DESTINATION`, `FILES_DESTINATION`,
-  `TASKS_DESTINATION` + `PRESS_DESTINATION`, `SEARCH_DESTINATION`, `INBOX_DESTINATION` + `CONTACT_DESTINATION`) with the generic `Destination` of
+  `TASKS_DESTINATION` + `PRESS_DESTINATION`, `SEARCH_DESTINATION`, `INBOX_DESTINATION` + `CONTACT_DESTINATION`, `MEETING_RECORDS_DESTINATION`) with the generic `Destination` of
   `src/shared/frame/destinations.ts`: only what never changes while the app runs — `id`, `title`
   (a function, read when drawn, so a translated name follows the language), `icon`, `kind` (`'list'`:
   the narrow column beside the open tabs; `'wide'`: covers them, which stay mounted) and `mount`. A
@@ -300,6 +300,11 @@ D7–D9, confirmed 2026-10-30).
   rule); a frame imports values from features only from `features/workspace/`; every
   `features/*/destinations.ts` declares something, no id twice, and every id `CLASSIC_TABS` or `DESTINATION_ORDER` places is
   declared. A new place: declare it in its feature, give its parts in AppShell, place it in the frame.
+  A feature with a slot (`APP_SHELL_SLOTS`) hands its declaration and its list through the slot, since AppShell
+  imports nothing else of it: **「会議の記録」** (UX stage 5 S3) is `useMinutesSlots().meetingRecords` (`destination`,
+  `shown`, `list(activeRecordId)`; minutes.md "The meeting records destination"), placed by `DESTINATION_ORDER` after 連絡 (after
+  やること / 確かめること) and shown in the destination frame only (`visible: frame === 'destinations' && shown`: the
+  classic frame's tabs stay as they were; `tests/ui/meeting-records.spec.ts`).
 - **Split-tree layout (built, Phase 4-3; sizes reworked by B1, 2026-11-22).** Pane sizes are a
   tree of row / column splits, the chat pane one leaf: `src/features/workspace/layoutTree.ts`
   (tree, limits, saved shape and **every size rule**), `hooks/useSplitLayout.ts` (per company in
