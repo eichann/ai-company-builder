@@ -56,6 +56,17 @@ export const COMMANDS = defineCommands([
     target: { arg: 'pane', area: 'chat' },
   },
   {
+    // ［この件を相談する］ beside a record's title (UX stage 5 S7, decision 8 of 2026-11-28): the consultation linked to the
+    // record opens, else a new one about it waits for the member's words (its topic by the input, linked once they send).
+    // Nothing is sent: the member writes first (unlike chat.consultAbout, whose first message starts the AI).
+    id: 'chat.openAbout', title: 'この件の相談を開く', class: 'view',
+    args: z.object({
+      recordId: z.string().regex(/^[a-z][a-z0-9_]{0,39}-[0-9a-z]{6,32}$/).describe('The record the consultation is about'),
+      pane: z.string().optional().describe('The chat pane; the one used last when left out'),
+    }),
+    target: { arg: 'pane', area: 'chat' },
+  },
+  {
     // A consultation listed in a record's 「つながっているもの」: shows it in the chat pane.
     id: 'chat.openConsultation', title: '相談を開く', class: 'view',
     args: z.object({

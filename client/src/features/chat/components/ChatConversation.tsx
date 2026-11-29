@@ -111,6 +111,8 @@ export type ChatInputRequest =
     /** The app's first message went out (its id) in this tab's new conversation (「この作業をする」 closes it by itself once done). */
     onSent?: (sent: { tabId: string; conversationId: string; messageId: string }) => void }
   | { kind: 'insertText'; text: string }
+  /** chat.openAbout: the composer takes the focus (nothing is sent). */
+  | { kind: 'focusInput' }
   /** 「AI に直してもらう」: `message` sent into this tab's consultation (kept, `appSent`); `answer` gets the reply when that turn ends. */
   | { kind: 'inlineFix'; message: string; answer: (reply: InlineFixReply) => void }
   /**
@@ -464,6 +466,12 @@ export const ChatPanelChat = memo(function ChatPanelChat({ tabId, isShown, depar
       void sendTurn(message, undefined, undefined, undefined, undefined, id => { waiting.messageId = id }, true, true)
         .catch(() => {})
         .finally(() => { if (inlineFixRef.current === waiting) { inlineFixRef.current = null; answer({ ok: false, reason: 'failed' }) } })
+      return
+    }
+    if (inputRequest?.kind === 'focusInput') {
+      if (!isShown || !historyReadyRef.current) return
+      onInputRequestConsumed?.()
+      chatInputApiRef.current?.focus()
       return
     }
     if (isShown && inputRequest?.kind === 'insertText') {

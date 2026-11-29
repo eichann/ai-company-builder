@@ -4,17 +4,24 @@ import { linksOf, summaryLinks } from './consultation-links'
 /** Longest preview kept in a summary (the sidebar shows one truncated line). */
 export const SUMMARY_PREVIEW_CHARS = 120
 
-/** The sidebar's one-line preview: the last non-empty message, tool markers and runs of whitespace removed. */
+/**
+ * The sidebar's one-line preview: the last words of the last message that has any — in a reply, its last text between
+ * tool calls (what the AI said once its work was done), tool markers and runs of whitespace removed. A reply's earlier
+ * texts are the AI's notes to itself while working, often English (staging 2026-11-29: 「Retry tasks without minutes
+ * link.」 headed the row of a consultation that ended in a Japanese summary).
+ */
 export function sessionPreview(session: Pick<ChatSession, 'messages'>): string {
   for (let i = session.messages.length - 1; i >= 0; i--) {
     const message = session.messages[i]
     // The app's instruction to the AI is not the member's words (app-instruction.ts).
     if (message.id === '1' || message.appInstruction || !message.content.trim()) continue
-    // Clean only a bounded head: a reply can be tens of KB and only 120 characters are shown.
-    const line = message.content.slice(0, SUMMARY_PREVIEW_CHARS * 8)
-      .replace(/\[Tool:[^\]]*\]/g, '').replace(/\s+/g, ' ').trim().slice(0, SUMMARY_PREVIEW_CHARS)
+    const pieces = message.content.split(/\[Tool:[^\]]*\]/)
+    for (let p = pieces.length - 1; p >= 0; p--) {
+      // Clean only a bounded head: a piece can be tens of KB and only 120 characters are shown.
+      const line = pieces[p].slice(0, SUMMARY_PREVIEW_CHARS * 8).replace(/\s+/g, ' ').trim().slice(0, SUMMARY_PREVIEW_CHARS)
+      if (line) return line
+    }
     // A reply that was only tool work has no words: the words before it are the preview.
-    if (line) return line
   }
   return ''
 }

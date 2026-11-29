@@ -401,14 +401,15 @@ export const MessageList = memo(function MessageList({
       )}
 
       {/* Thinking indicator when submitted but no response yet */}
+      {/* Named as the reply that follows it (staging 2026-11-29: it read 「ASSISTANT」 until the first words). */}
       {status === 'submitted' && (
-        <div className="animate-fade-in">
+        <div className="animate-fade-in" data-thinking-indicator>
           <div className="flex items-center gap-2 mb-2">
-            <div className="w-5 h-5 rounded-md bg-primary flex items-center justify-center">
-              <Sparkle size={11} weight="fill" className="text-white" />
+            <div className="w-5 h-5 rounded-small bg-primary flex items-center justify-center">
+              <Sparkle size={11} weight="fill" className="text-on-primary" />
             </div>
-            <span className="text-caption font-medium tracking-wide uppercase text-ink-muted">
-              Assistant
+            <span className="text-caption font-normal text-text-muted">
+              {t('chat.assistant')}
             </span>
           </div>
           <div className="inline-flex items-center gap-2 px-4 py-3 rounded-2xl rounded-tl-md bg-surface-elevated/80 border border-white/[0.04]">

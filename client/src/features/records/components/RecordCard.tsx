@@ -5,7 +5,7 @@ import { CircleNotch } from '@phosphor-icons/react'
 import type { MakePrivateOffer, RecordCardView, RecordViewSummary, RemovableLink } from '../../../../shared/record-views'
 import { CALM, ONLY_YOU } from '../../../../shared/thing-words'
 import { bundleDoneWords, meetingSeenWords, type BundleAction } from '../../../../shared/record-details'
-import { consultationLinks, type LinkedConsultation } from '../../../shared/ui/consultationLinks'
+import { consultationLinks, type ConsultPress, type LinkedConsultation } from '../../../shared/ui/consultationLinks'
 import { LinkedColumn, type LinkedDrop } from '../../../shared/ui/LinkedColumn'
 import { LinkDropNotice } from '../../../shared/ui/LinkDropNotice'
 import { useLinkDrop } from '../../../shared/hooks/useLinkDrop'
@@ -47,8 +47,8 @@ interface Props {
   renderApproval?: (approvalId: string) => ReactNode
   /** Consultations whose main topic is this record (this PC's), listed in 「つながっているもの」. */
   consultations?: readonly LinkedConsultation[]
-  /** 「相談する」 (the latest about it, else a new one) / 「＋新しい相談」 (`fresh`). */
-  onConsult?: (record: { id: string; title: string }, fresh: boolean) => void
+  /** 「相談する」 (the latest about it, else a new one) / 「＋新しい相談」 / ［この件を相談する］ (`ConsultPress`). */
+  onConsult?: (record: { id: string; title: string }, press: ConsultPress) => void
   /** A meeting's or a 来た連絡's 案件・プロジェクト field (［変える］［外す］［〇〇につなぐ］), drawn by the screen. */
   renderBundleField?: (field: BundleFieldContext) => ReactNode
   /** The not-downloaded folder holding a path (a linked folder left out on this computer is marked). */
@@ -285,7 +285,7 @@ export function RecordCard({ companyId, rootPath, recordId, renderSections, rend
       accepts: e => linkDrop.accepts(e) || (!!driveExtra && !busy && mayCarryLink(e.dataTransfer)),
       onDrop: e => { if (linkDrop.accepts(e) || !driveExtra) linkDrop.drop(card.record.id, e); else linkDriveText(droppedText(e.dataTransfer)) },
       notice: <LinkDropNotice notice={linkDrop.notice} busy={linkDrop.busy} /> }} onUnlink={(link, label) => void unlink(link, label)}
-    consult={consultationLinks(consultations, onConsult && (fresh => onConsult({ id: card.record.id, title: card.record.title }, fresh)))} />
+    consult={consultationLinks(consultations, onConsult && (press => onConsult({ id: card.record.id, title: card.record.title }, press)))} />
   if (!workable) return <>{makePrivateDialog}{cardBody}</>
   // The やること finished beside it: the next one takes its place (or, the last, the side closes); the 案件 reads again.
   const peekEnded = (taskId: string, undo?: () => Promise<string | null>) => {

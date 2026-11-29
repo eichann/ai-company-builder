@@ -7,6 +7,7 @@
 import type { FieldDef, FieldKind, TypeDefinition } from '../../shared/core/record-types'
 import type { RecordFieldValue, RecordSummary } from '../../shared/types/records'
 import { fieldText, stateLabel } from './record-views'
+import { memberIds } from './record-details'
 import { thingName } from './thing-words'
 
 /** One page per call: the server's largest page. 「さらに読む」 asks for the next one. */
@@ -117,14 +118,27 @@ function sortValue(f: FieldDef, value: RecordFieldValue, text: string | null): s
   return text
 }
 
+/**
+ * Text fields that hold member ids as a JSON array (`ACCEPTANCE`'s `attendees`, core-types.ts): shown by name, someone
+ * not (or no longer) a member as 「メンバー」 like a person cell — never an id (staging 2026-11-29: 出席したメンバー read
+ * `["aGp4yM3Hu4…`).
+ */
+const MEMBER_LIST_FIELDS: Readonly<Record<string, readonly string[]>> = { meeting: ['attendees'] }
+
+function memberListText(value: RecordFieldValue, people: Record<string, string>): string | null {
+  const ids = memberIds(value)
+  return ids.length > 0 ? ids.map(id => people[id] ?? 'メンバー').join('、') : null
+}
+
 /** One row from the server's summary (people by name: `people` = member id → name). */
 export function rowOf(r: RecordSummary, def: TypeDefinition, columns: readonly RecordsTableColumn[], people: Record<string, string>): RecordsTableRow {
   const cells: Record<string, RecordsTableCell> = {}
   for (const c of columns) {
     const f = def.fields[c.field]
     const value = r.fields[c.field] ?? null
-    const text = fieldText(f, value, people)
-    cells[c.field] = { text, sort: sortValue(f, value, text) }
+    const memberList = MEMBER_LIST_FIELDS[r.type]?.includes(c.field) ?? false
+    const text = memberList ? memberListText(value, people) : fieldText(f, value, people)
+    cells[c.field] = { text, sort: memberList ? text : sortValue(f, value, text) }
   }
   return {
     id: r.id, title: r.title || '（名前なし）', stateLabel: stateLabel(r.state, r.type, def),

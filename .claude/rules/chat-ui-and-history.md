@@ -155,7 +155,9 @@ one place an added agent brings its own controls; everything else asks the regis
   the member's (`ai-turns.md` "Closing the consultation"). Tests:
   `client/src/features/chat/consultation-status.test.ts`, `tests/ui/chat-panel.spec.ts`.
 - A row's second line while no turn runs (`conversationLine`, `conversationRows.ts`): the draft
-  (「下書き：…」), else the last words (`sessionPreview` skips a reply that was only tool work);
+  (「下書き：…」), else the last words (`sessionPreview`: a reply's last text between tool calls — what it said once
+  its work was done, not the notes it wrote to itself on the way, often English (staging 2026-11-29) —; it skips a
+  reply that was only tool work);
   「（まだ何も書いていません）」 only while the member has sent nothing; a consultation already had with no
   words to show (one the app started) has no line — never an invitation to start. A new consultation is
   titled 「新しい相談」 (`chat.newChat`; saved titles stay). Test: `src/features/chat/conversation-line.test.ts`.
@@ -219,7 +221,8 @@ one place an added agent brings its own controls; everything else asks the regis
     conversation's patches); the composer chip does not.
   - **The switch 「いま見ているものの相談だけ」** (shared `Switch`, under the search box): narrows the list to
     consultations linked to what is viewed now by any link (`rowsLinkedTo`; counts follow). "Viewed now" is the same
-    `focus` prop as 「この件の相談」 (AppShell's `activeRecordId`): no new channel, no feature import. In memory only, not
+    `focus` prop as 「この件の相談」 (AppShell's `activeRecordId`): no new channel, no feature import. Its words are a
+    `<label for>` of the switch, so pressing them toggles it too (staging 2026-11-29). In memory only, not
     remembered, no setting; held by `ChatPanel` (not the list), so folding and opening the list, its placement changing
     and a frame switch keep it while the same record is viewed (`frame-parity.spec.ts`, Codex review of stage 5). Nothing viewed → off, disabled, with 「やることや案件を開くと、その相談だけに絞れます」 as its
     description; closing the record turns it off (so a later record never narrows by itself); moving to another record

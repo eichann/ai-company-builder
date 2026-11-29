@@ -146,14 +146,14 @@ test('「AIへの相談」 in 「つながっているもの」: with consultati
   await expect(group).toContainText('A社 打ち合わせのあと')
   await expect(group.getByRole('button', { name: '相談する' })).toHaveCount(0)
   await group.getByRole('button', { name: '新しい相談' }).click()
-  await expect(page.locator('#opened')).toHaveText('consult meeting-0000aa true')
+  await expect(page.locator('#opened')).toHaveText('consult meeting-0000aa fresh')
   expectNoPageErrors(state)
 
   const none = await openPreview(page, 'record-card', { consult: 'none' })
   const empty = page.getByRole('complementary', { name: 'つながっているもの' }).getByRole('region', { name: 'AIへの相談' })
   await expect(empty.getByRole('button', { name: '新しい相談' })).toHaveCount(0)
   await empty.getByRole('button', { name: '相談する' }).click()
-  await expect(page.locator('#opened')).toHaveText('consult meeting-0000aa false')
+  await expect(page.locator('#opened')).toHaveText('consult meeting-0000aa start')
   expectNoPageErrors(none)
 })
 

@@ -445,11 +445,11 @@ test('「部署に出す」 on an owner-only task sends the chosen department; a
 })
 
 // ［この件を相談する］ (UX stage 5 S7): with a consultation linked it continues one (never `fresh`: the chat chooses which,
-// task-consult.test.ts), and says so.
+// task-consult.test.ts), and says so. It is its own press (`ask` → `chat.openAbout`, which sends nothing), not 「相談する」.
 test('［この件を相談する・続きから］ beside the title continues the consultation linked to the task', async ({ page }) => {
   const state = await openPreview(page, 'task-card')
   await page.getByRole('button', { name: 'この件を相談する・続きから' }).click()
-  await expect(page.locator('#acted')).toHaveText('consult task-0000aa')
+  await expect(page.locator('#acted')).toHaveText('consult task-0000aa ask')
   expectNoPageErrors(state)
 })
 
@@ -458,9 +458,10 @@ test('「相談する」 on the card (no consultation yet) asks for a consultati
   await expect(page.getByRole('button', { name: '新しい相談' })).toHaveCount(0)
   await page.getByRole('button', { name: '相談する', exact: true }).click()
   await expect(page.locator('#acted')).toHaveText('consult task-0000aa')
-  // ［この件を相談する］ beside the title asks the same (nothing linked yet: a new one about it).
+  // ［この件を相談する］ beside the title is the press that waits for the member's words (staging 2026-11-29: it must not
+  // start the AI the way 「相談する」 does).
   await page.getByRole('button', { name: 'この件を相談する', exact: true }).click()
-  await expect(page.locator('#acted')).toHaveText('consult task-0000aa,consult task-0000aa')
+  await expect(page.locator('#acted')).toHaveText('consult task-0000aa,consult task-0000aa ask')
   expectNoPageErrors(state)
 })
 

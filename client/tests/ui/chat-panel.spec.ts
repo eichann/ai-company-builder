@@ -15,6 +15,7 @@ type Control = {
   open(): boolean
   /** The next synchronous save of a consultation is refused. */
   failNextFlush: boolean
+  holdStart: boolean
   send(chunk: unknown): void
   text(id: string, delta: string): void
   finish(): void
@@ -1055,6 +1056,12 @@ test('「いま見ているものの相談だけ」 narrows to consultations lin
   await expect(list.getByText('2件の相談')).toBeVisible()
   await only.click()
   await expect(list.locator('[data-conversation-id]')).toHaveCount(7)
+  // Its words toggle it too (staging 2026-11-29: only the knob did).
+  const words = list.locator('[data-only-viewed] label', { hasText: 'いま見ているものの相談だけ' })
+  await words.click()
+  await expect(only).toHaveAttribute('aria-checked', 'true')
+  await words.click()
+  await expect(only).toHaveAttribute('aria-checked', 'false')
   // Nothing linked to what is viewed: one plain line.
   await page.goto('/tests/chat-header-ui.html?list=open&history=record&links=1&focus=task-0000cc')
   await list.getByRole('switch', { name: 'いま見ているものの相談だけ' }).click()
@@ -1066,6 +1073,9 @@ test('「いま見ているものの相談だけ」 narrows to consultations lin
   await expect(off).toBeDisabled()
   await expect(off).toHaveAttribute('aria-checked', 'false')
   await expect(off).toHaveAccessibleDescription('やることや案件を開くと、その相談だけに絞れます')
+  // (Playwright waits for the label's control to be enabled; `force` presses the words as a member would.)
+  await list.locator('[data-only-viewed] label', { hasText: 'いま見ているものの相談だけ' }).click({ force: true })
+  await expect(off).toHaveAttribute('aria-checked', 'false')
   await expect(list.locator('[data-conversation-id]')).toHaveCount(7)
 })
 
@@ -1138,6 +1148,55 @@ test('「AIに相談する」 while a record is open: the new consultation carri
   const second = await chat(page, c => c.requests.filter(r => r.path === 'flushChatSession').map(r => r.body?.topicRecordId ?? null))
   expect(second.at(-1)).toBeNull()
   await expect(page.locator('[data-topic-chip]').locator('visible=true')).toHaveCount(0)
+})
+
+// Staging 2026-11-29: while the AI had not answered yet, its name read 「ASSISTANT」 (English, upper case) above 「考え中…」.
+test('while the AI has not answered yet, it is named 「アシスタント」 like its replies, never in English', async ({ page }) => {
+  await page.goto('/tests/chat-header-ui.html?list=open&history=record&turn=manual')
+  await expect(page.getByText('議題を3つにまとめました。').and(page.locator('p:not(.truncate)'))).toBeVisible({ timeout: 15_000 })
+  await chat(page, c => { c.holdStart = true })
+  await send(page, '議題を足したい')
+  await turnStarted(page)
+  const waiting = page.locator('[data-thinking-indicator]').locator('visible=true')
+  await expect(waiting).toContainText('アシスタント')
+  await expect(waiting).toContainText('考え中')
+  await expect(waiting).not.toContainText(/assistant/i)
+  await chat(page, c => { c.send({ type: 'start', messageId: 'held' }); c.finish() })
+  await expect(waiting).toHaveCount(0)
+})
+
+// ［この件を相談する］ (staging 2026-11-29: one press started the AI by itself and spent ~160k tokens): `chat.openAbout` sends
+// nothing. With no consultation about the record a new one waits with its topic chip by the input, focused, and is linked
+// with the member's first message (decision 8); with one, that one opens — still nothing sent.
+test('［この件を相談する］ (chat.openAbout) sends nothing: a new consultation waits with the topic by a focused input; a linked one opens', async ({ page }) => {
+  await page.goto('/tests/chat-header-ui.html?list=open&history=record&focus=task-0000cc&turn=manual')
+  const run = (id: string, args: Record<string, unknown>) =>
+    page.evaluate(([id, args]) => (window as unknown as { __acbCommands: { run: (id: string, args: unknown) => Promise<unknown> } }).__acbCommands.run(id, args), [id, args] as const)
+  const chatBodies = () => chat(page, c => c.requests.filter(r => r.path === '/api/chat').length)
+  await expect(page.getByText('議題を3つにまとめました。').and(page.locator('p:not(.truncate)'))).toBeVisible({ timeout: 15_000 })
+
+  await run('chat.openAbout', { recordId: 'task-0000cc' })
+  const chip = page.locator('[data-topic-chip="composer"]').locator('visible=true')
+  await expect(chip).toHaveText('このやること：備品の発注をまとめる')
+  await expect(input(page)).toBeFocused()
+  await page.waitForTimeout(300)
+  expect(await chatBodies()).toBe(0)
+  // The member writes first; that message links it.
+  await page.keyboard.insertText('発注先を比べたい')
+  await page.keyboard.press('Meta+Enter')
+  await turnStarted(page)
+  const flushed = await chat(page, c => c.requests.filter(r => r.path === 'flushChatSession').map(r => r.body?.topicRecordId ?? null))
+  expect(flushed.at(-1)).toBe('task-0000cc')
+  const sent = await chat(page, c => c.requests.find(r => r.path === '/api/chat')?.body)
+  expect(JSON.stringify(sent?.messages)).not.toContain('records_get')
+  await chat(page, c => c.finish())
+
+  // A record with consultations: the latest about it opens (its words on screen), and nothing more is sent.
+  await run('chat.openAbout', { recordId: 'task-0000aa' })
+  await expect(page.getByText('10月版の単価で計算し直しました。').and(page.locator('p:not(.truncate)'))).toBeVisible()
+  await expect(input(page)).toBeFocused()
+  await page.waitForTimeout(300)
+  expect(await chatBodies()).toBe(1)
 })
 
 // The starting topic waits for the first message (decision 8); the history answering a pin of the saved draft has no topic
