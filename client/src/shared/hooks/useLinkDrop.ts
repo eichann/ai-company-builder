@@ -140,7 +140,7 @@ export function useLinkDrop({ companyId, rootPath, targetWord, onChanged, localF
       undo: topicThen === targetId || !madeAt ? null : async () => {
         // Taken off only while the topic is still what it was; done only when the link is really gone.
         const back = await patch({ removeLink: { kind: 'record', id: targetId, at: madeAt }, ifTopicRecordId: topicThen })
-        const failed = !back || (back.topicRecordId ?? null) !== topicThen ? UNDO_TOPIC_CHANGED : linksTo(back, targetId) ? UNDO_LINKED_AGAIN : null
+        const failed = !back ? '相談が見つかりませんでした。消されたかもしれません。' : (back.topicRecordId ?? null) !== topicThen ? UNDO_TOPIC_CHANGED : linksTo(back, targetId) ? UNDO_LINKED_AGAIN : null
         setNotice(targetId, failed ? { kind: 'error', text: failed } : { kind: 'done', text: '取り消しました', undo: null })
         onChanged?.()
       },
