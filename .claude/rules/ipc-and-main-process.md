@@ -265,6 +265,14 @@ Electron import). The renderer types `window.electronAPI` itself (`src/shared/ip
 `declare global`), so it does not depend on `preload.ts`; preview pages fake it with
 `Window['electronAPI']` (`tests/ui/fixtures`).
 
+**Listeners** (staging 2026-11-29, `MaxListenersExceededWarning`): every open consultation tab stays mounted and
+listens, so preload's `subscribe` keeps **one** ipcRenderer listener per channel that hands each event to its
+subscribers (a throwing one is reported and never keeps it from the others) and removes it with the last unsubscribe;
+main's quit hooks (`AppLifecycle`, `main.ts`; the windows' `quitting()` too) run in order behind one `before-quit` and
+one `will-quit` listener, a throwing hook logged and the rest still run. Add a quit hook with `lifecycle.beforeQuit` /
+`willQuit`, never another `app.on('before-quit')`. Tests: `tests/preload-subscriptions.test.ts`, `tests/ipc-app.test.ts`
+「quitting: …」.
+
 How to add a channel:
 1. Add it to `shared/ipc-contract.ts` (channel → `{ args, result }`, or the event payload) and its
    `ElectronAPI` method (`Invoke<'channel'>`, or a hand-written signature when it adapts args).

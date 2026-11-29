@@ -140,6 +140,7 @@ export const app = {
   quit: () => { throw new Error('app.quit() called under test') },
   on: (event: string, fn: (...args: unknown[]) => void) => { appEvents.on(event, fn); return app },
   emit: (event: string, ...args: unknown[]) => appEvents.emit(event, ...args),
+  listenerCount: (event: string) => appEvents.listenerCount(event),
   whenReady: () => readyPromise,
   getPath: (name: string) => {
     const p = fake.paths[name]
@@ -246,9 +247,16 @@ export const systemPreferences = {
 
 export interface RendererCall { method: string; channel: string; args: unknown[] }
 
+type RendererListener = (event: unknown, ...payload: unknown[]) => void
+const rendererListeners = new Map<string, RendererListener[]>()
+
 export const renderer = {
   exposed: {} as Record<string, unknown>,
   calls: [] as RendererCall[],
+  /** ipcRenderer listeners on a channel now (what Node's MaxListenersExceededWarning counts). */
+  listenerCount: (channel: string): number => rendererListeners.get(channel)?.length ?? 0,
+  /** Main sends an event to this window. */
+  emit: (channel: string, ...payload: unknown[]) => { for (const l of [...rendererListeners.get(channel) ?? []]) l({}, ...payload) },
 }
 
 export const contextBridge = {
@@ -259,9 +267,20 @@ export const ipcRenderer = {
   invoke: (channel: string, ...args: unknown[]) => { renderer.calls.push({ method: 'invoke', channel, args }); return Promise.resolve(undefined) },
   send: (channel: string, ...args: unknown[]) => { renderer.calls.push({ method: 'send', channel, args }) },
   sendSync: (channel: string, ...args: unknown[]) => { renderer.calls.push({ method: 'sendSync', channel, args }); return { result: '<result>' } },
-  on: (channel: string, ...args: unknown[]) => { renderer.calls.push({ method: 'on', channel, args }); return ipcRenderer },
-  off: (channel: string, ...args: unknown[]) => { renderer.calls.push({ method: 'off', channel, args }); return ipcRenderer },
-  removeListener: (channel: string, ...args: unknown[]) => { renderer.calls.push({ method: 'removeListener', channel, args }); return ipcRenderer },
+  on: (channel: string, ...args: unknown[]) => {
+    renderer.calls.push({ method: 'on', channel, args })
+    rendererListeners.set(channel, [...rendererListeners.get(channel) ?? [], args[0] as RendererListener])
+    return ipcRenderer
+  },
+  off: (channel: string, ...args: unknown[]) => { renderer.calls.push({ method: 'off', channel, args }); return removeRendererListener(channel, args[0]) },
+  removeListener: (channel: string, ...args: unknown[]) => { renderer.calls.push({ method: 'removeListener', channel, args }); return removeRendererListener(channel, args[0]) },
+}
+
+function removeRendererListener(channel: string, listener: unknown) {
+  const list = rendererListeners.get(channel) ?? []
+  const at = list.indexOf(listener as RendererListener)
+  if (at >= 0) rendererListeners.set(channel, [...list.slice(0, at), ...list.slice(at + 1)])
+  return ipcRenderer
 }
 
 export default {

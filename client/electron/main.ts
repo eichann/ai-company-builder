@@ -150,10 +150,20 @@ import { registerAppCommandsIpc } from './features/app-commands/ipc'
 
 // Every channel below is checked against the IPC contract (shared/ipc-contract.ts).
 const ipc = typedIpc<IpcMainInvokeEvent, IpcMainEvent>(ipcMain)
-// Quit hooks for the features, run in the order they were added.
+// Quit hooks for the features, run in the order they were added, behind one listener per event: a dozen features stop
+// something on quit, and one `app` listener each set off Node's MaxListenersExceededWarning (staging 2026-11-29). One
+// hook that throws never keeps the others from stopping their work or saving.
+const quitHooks = { before: [] as Array<() => void>, will: [] as Array<() => void> }
+const runQuitHooks = (hooks: Array<() => void>) => () => {
+  for (const hook of hooks) {
+    try { hook() } catch (error) { console.error('[quit] A quit hook failed:', error) }
+  }
+}
+app.on('before-quit', runQuitHooks(quitHooks.before))
+app.on('will-quit', runQuitHooks(quitHooks.will))
 const lifecycle: AppLifecycle = {
-  beforeQuit: fn => { app.on('before-quit', fn) },
-  willQuit: fn => { app.on('will-quit', fn) },
+  beforeQuit: fn => { quitHooks.before.push(fn) },
+  willQuit: fn => { quitHooks.will.push(fn) },
 }
 
 // Allowed directory roots for file system access control
@@ -224,7 +234,7 @@ registerLocalFileScheme()
 // on every session, before any window exists.
 guardEverySession(appPages.page())
 
-app.on('before-quit', () => mainWindowHost.quitting())
+lifecycle.beforeQuit(() => mainWindowHost.quitting())
 // The main window's answer to app:closeRequested (only that window may answer).
 ipc.handle('app:closeResponse', (event, answer: 'ack' | 'close' | 'stay') => mainWindowHost.answerClose(event.sender.id, answer))
 
@@ -255,7 +265,7 @@ const chatWindowShell = createChatWindowHost({
   },
 })
 // Quitting closes every window without asking (as for the main window's own running turns).
-app.on('before-quit', () => chatWindowShell.quitting())
+lifecycle.beforeQuit(() => chatWindowShell.quitting())
 const chatWindows = registerChatWindowsIpc(ipc, {
   host: chatWindowShell.host,
   paths: allowedRoots,
