@@ -1,6 +1,7 @@
-import { useRef, useState, type ReactNode } from 'react'
+import { useCallback, useRef, useState, type ReactNode } from 'react'
 import { Check, DotsThreeVertical } from '@phosphor-icons/react'
 import { useEventListener } from '../hooks/useEventListener'
+import { MENU_MARGIN, menuPlacement } from './moreMenuPlacement'
 
 export interface MoreMenuItem {
   label: string
@@ -24,12 +25,31 @@ interface Props {
   align?: 'left' | 'right'
 }
 
-/** 「…」: the secondary actions behind the one main button, each with a one-line hint. */
+/**
+ * 「…」: the secondary actions behind the one main button, each with a one-line hint. The menu is `position: fixed`, placed
+ * from the button's box before paint (under it, above when only there it fits, else on the roomier side scrolling inside; aligned to its right or left edge and moved
+ * to stay inside the window), so a scrolling list or a narrow column never cuts it.
+ */
 export function MoreMenu({ items, label = 'その他の操作', compact, align = 'right' }: Props) {
   const [open, setOpen] = useState(false)
   const ref = useRef<HTMLDivElement>(null)
   useEventListener<MouseEvent>(document, 'mousedown', e => { if (!ref.current?.contains(e.target as Node)) setOpen(false) }, { enabled: open })
   useEventListener<KeyboardEvent>(document, 'keydown', e => { if (e.key === 'Escape') setOpen(false) }, { enabled: open })
+  const menuRef = useRef<HTMLDivElement | null>(null)
+  const place = useCallback((menu: HTMLDivElement | null) => {
+    menuRef.current = menu
+    const anchor = ref.current
+    if (!menu || !anchor) return
+    // Its whole height (borders included) even while a smaller max-height scrolls it.
+    const size = { w: menu.offsetWidth, h: menu.scrollHeight + menu.offsetHeight - menu.clientHeight }
+    const at = menuPlacement(anchor.getBoundingClientRect(), size, { w: window.innerWidth, h: window.innerHeight }, align)
+    menu.style.maxHeight = `${at.maxHeight}px`
+    menu.style.left = `${at.left}px`
+    menu.style.top = `${at.top}px`
+  }, [align])
+  // It follows the button when the list scrolls (opening a row's menu may scroll it) or the window changes size.
+  useEventListener(window, 'scroll', () => place(menuRef.current), { capture: true, enabled: open })
+  useEventListener(window, 'resize', () => place(menuRef.current), { enabled: open })
   if (items.length === 0) return null
   return (
     <div ref={ref} className="relative inline-block">
@@ -43,7 +63,7 @@ export function MoreMenu({ items, label = 'その他の操作', compact, align =
         <DotsThreeVertical size={compact ? 15 : 14} weight="bold" />{!compact && label}
       </button>
       {open && (
-        <div role="menu" className={`absolute ${align === 'right' ? 'right-0' : 'left-0'} top-full mt-1 z-40 w-[280px] rounded-control border border-gray-200 dark:border-zinc-700 bg-white dark:bg-zinc-800 shadow-xl p-1 text-left`}>
+        <div ref={place} role="menu" style={{ maxWidth: `calc(100vw - ${2 * MENU_MARGIN}px)` }} className={`fixed left-0 top-0 z-menu w-[280px] rounded-control border border-gray-200 dark:border-zinc-700 bg-white dark:bg-zinc-800 shadow-xl p-1 text-left overflow-y-auto`}>
           {items.map(i => (
             <button
               key={i.label} type="button" role={i.checked === undefined ? 'menuitem' : 'menuitemcheckbox'} aria-checked={i.checked}

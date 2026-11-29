@@ -580,6 +580,40 @@ for (const frame of FRAMES) {
       expectNoPageErrors(state)
     })
 
+    for (const [width, height] of [[1280, 800], [900, 800], [900, 420]]) {
+      test(`a row’s 「…」 menu is drawn whole inside the window, never cut by the list’s edge (${width}×${height})`, async ({ page }) => {
+        await page.setViewportSize({ width, height })
+        const state = await openPreview(page, 'skill-layout', { frame, manual: '1', tasks: '1', links: '1' })
+        await expect(page.getByText(MESSAGE)).toBeVisible()
+        await place(page, /^やること/).click()
+        await page.getByRole('region', { name: 'やることの一覧' }).locator('[data-work-row="task-aaaaaa1"]').click()
+        const list = sidebar(page)
+        if (!(await list.isVisible())) await listToggle(page).click()
+        await conversationRow(page, 's_estimate').getByRole('button', { name: 'つながりの操作' }).click()
+        const menu = list.getByRole('menu')
+        // The whole menu inside the window (a low one scrolls inside it).
+        const box = await menu.evaluate(el => { const r = el.getBoundingClientRect(); return { top: r.top, bottom: r.bottom, left: r.left, right: r.right } })
+        expect(box.top).toBeGreaterThanOrEqual(0)
+        expect(box.left).toBeGreaterThanOrEqual(0)
+        expect(box.bottom).toBeLessThanOrEqual(height)
+        expect(box.right).toBeLessThanOrEqual(width)
+        const item = menu.getByRole('menuitem', { name: /いま見ているものにもつなぐ/ })
+        await item.scrollIntoViewIfNeeded()
+        await expect(item).toBeVisible()
+        // Every corner of the item is on screen and is the item itself (nothing clips it or lies over it).
+        const corners = await item.evaluate(el => {
+          const r = el.getBoundingClientRect()
+          const at = (x: number, y: number) => x >= 0 && y >= 0 && x <= window.innerWidth && y <= window.innerHeight && el.contains(document.elementFromPoint(x, y))
+          return [at(r.left + 2, r.top + 2), at(r.right - 2, r.top + 2), at(r.left + 2, r.bottom - 2), at(r.right - 2, r.bottom - 2)]
+        })
+        expect(corners).toEqual([true, true, true, true])
+        await expect(item).toContainText('いま見ているものにもつなぐ')
+        await page.keyboard.press('Escape')
+        await expect(list.getByRole('menu')).toHaveCount(0)
+        expectNoPageErrors(state)
+      })
+    }
+
     test('working through やること: a row shows its card with 「n / N」, ↓ shows the next, ☑ goes on to the next, 取り消す comes back', async ({ page }) => {
       const state = await openPreview(page, 'skill-layout', { frame, tasks: '1', work: '1', check: '1' })
       await place(page, /^やること/).click()
