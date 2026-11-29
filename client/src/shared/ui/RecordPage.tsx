@@ -56,11 +56,12 @@ export function RecordPage({ testId, kind, name, chips, seenBy, top, title, titl
             {chips}
             {seenBy && <span className="ml-auto">{seenBy}</span>}
           </div>
-          <div className="flex items-start gap-3">
-            <h1 className="min-w-0 flex-1 text-[22px] font-bold leading-snug">
+          {/* In a narrow middle the actions go under the title (it keeps `basis-56`) rather than squeeze it to a character a line. */}
+          <div className="flex flex-wrap items-start gap-x-3 gap-y-2">
+            <h1 className="min-w-0 grow basis-56 text-[22px] font-bold leading-snug">
               {titleEdit ? <InlineText value={title} label="件名を直す" fieldLabel="件名" {...titleEdit}>{title}</InlineText> : title}
               {titleNote && <span data-title-note className="ml-1 text-title font-normal text-text-muted">{titleNote}</span>}</h1>
-            {actions && <div className="flex shrink-0 items-center gap-1.5 pt-1">{actions}</div>}
+            {actions && <div className="flex min-w-0 max-w-full flex-wrap items-center gap-1.5 pt-1">{actions}</div>}
           </div>
           {from}
         </header>
@@ -79,7 +80,7 @@ export function Chip({ children, tone = 'gray' }: { children: ReactNode; tone?: 
   return <StatusBadge variant={CHIP[tone]} icon={null}>{children}</StatusBadge>
 }
 
-export const MAIN_BUTTON = `inline-flex shrink-0 items-center gap-1.5 rounded-md px-3 py-1.5 text-small font-medium ${PRIMARY_ACTION}`
+export const MAIN_BUTTON = `inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-md px-3 py-1.5 text-small font-medium ${PRIMARY_ACTION}`
 export const SMALL_BUTTON = 'inline-flex shrink-0 items-center gap-1 rounded-md border border-gray-300 bg-white px-2 py-0.5 text-small text-gray-700 hover:border-primary hover:text-link disabled:opacity-50 dark:border-zinc-600 dark:bg-zinc-800 dark:text-zinc-200'
 
 /** A section folded until opened (details on demand). */

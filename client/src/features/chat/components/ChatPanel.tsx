@@ -128,9 +128,12 @@ function CompanyChatPanel({ userId, departmentPath, activeDepartment, slashComma
   })
   useCommandHandler('chat.openInWindow', ({ sessionId }) => moveToWindow(sessionId), { target: paneId })
   // A consultation another window shows is brought to the front there, never opened here too.
-  const openOrFocus = useCallback((sessionId: string) => {
-    if (chatWindows.has(sessionId)) void moveToWindow(sessionId)
-    else if (!showInOtherChatPane(sessionId, paneId)) openSession(sessionId)
+  // True when it is shown in this pane.
+  const openOrFocus = useCallback((sessionId: string): boolean => {
+    if (chatWindows.has(sessionId)) { void moveToWindow(sessionId); return false }
+    if (showInOtherChatPane(sessionId, paneId)) return false
+    openSession(sessionId)
+    return true
   }, [chatWindows, moveToWindow, openSession, paneId])
   // Which consultations this pane has open (chatPanes.ts): one is never open in two panes.
   const showHere = useLatestRef(openSession)
@@ -201,7 +204,19 @@ function CompanyChatPanel({ userId, departmentPath, activeDepartment, slashComma
     // Handed to the pane (a caller that recorded a press before asking, 「会議のあと」, takes it back when this is not true).
     return true
   }, { target: paneId })
-  useCommandHandler('chat.openConsultation', ({ sessionId }) => openOrFocus(sessionId), { target: paneId })
+  // ［この件を相談する］: the consultation linked to the record, else a new one about it (its topic chip by the input, linked
+  // when the first message is sent); the input is focused and nothing is sent — the member writes first (decision 8).
+  useCommandHandler('chat.openAbout', async ({ recordId }) => {
+    const existing = consultationAbout(companyId ? await getChatSessionSummaries(companyId).catch(() => []) : [], recordId)
+    if (existing) {
+      if (!openOrFocus(existing)) return
+    } else {
+      const tabId = createNewTab()
+      setStartTopics(map => ({ ...map, [tabId]: recordId }))
+    }
+    setInputRequest({ kind: 'focusInput' })
+  }, { target: paneId })
+  useCommandHandler('chat.openConsultation', ({ sessionId }) => { openOrFocus(sessionId) }, { target: paneId })
   const consumeInputRequest = useCallback(() => setInputRequest(null), [setInputRequest])
   // The member ended a record: its automatic consultations close, unless they hold anything of the member's.
   useCommandHandler('chat.closeRecordConsultations', ({ recordId }) => {

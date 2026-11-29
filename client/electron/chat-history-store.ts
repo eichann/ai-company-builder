@@ -5,7 +5,7 @@ import type { ChatSession, ChatSaveResult, ChatMetadataPatch, ChatSessionSummary
 import { normalizeSearchText, summarizeSession } from '../shared/chat-history-summary'
 import { isAgentId } from '../shared/agents/registry'
 import { TOPIC_RECORD_RE } from '../shared/task-consult'
-import { linksOf, reconcileLinks, withLinkAdded, withLinkRemoved } from '../shared/consultation-links'
+import { linkMadeAt, linksOf, reconcileLinks, withLinkAdded, withLinkRemoved } from '../shared/consultation-links'
 
 interface HistoryFile {
   sessions: ChatSession[]
@@ -172,6 +172,9 @@ function sortSessions<T extends { pinned?: boolean; updatedAt: string }>(session
 export class ChatHistoryStore {
   private entries = new Map<string, Entry>()
   private failures = new Map<string, { stamp: string | null; error: Error }>()
+  // The last time a patch stamped (ms): each patch's stamp is later, so a link made again in the same millisecond (or
+  // after the clock went back) never has the `at` an earlier 取り消す compares with (`removeLink.at`).
+  private lastPatchMs = 0
   private writeDelayMs: number
   private retryDelayMs: number
 
@@ -455,6 +458,9 @@ export class ChatHistoryStore {
     // (one an earlier version stored is left as it is).
     if (session.topicRecordId !== existing?.topicRecordId &&
         !(typeof session.topicRecordId === 'string' && TOPIC_RECORD_RE.test(session.topicRecordId))) delete session.topicRecordId
+    // A starting topic waits only for the first message, and only while the consultation has no topic of its own.
+    if (session.startTopicRecordId !== undefined && (typeof session.startTopicRecordId !== 'string' || !TOPIC_RECORD_RE.test(session.startTopicRecordId) ||
+        session.topicRecordId || session.topicDetached || session.messages.some(m => m.role === 'user'))) delete session.startTopicRecordId
     // Links are metadata: never taken from a save (only patch() changes them). The kept links, with
     // the topic as their main one (a first save carrying 「相談する」's topic adds it).
     setLinks(session, reconcileLinks(existing?.links, session.topicRecordId, now))
@@ -471,6 +477,9 @@ export class ChatHistoryStore {
     if (!existing) return null
     // Asked only while the topic is still that record: changed meanwhile → nothing is written (the caller says so).
     if (patch.ifTopicRecordId !== undefined && (existing.topicRecordId ?? null) !== patch.ifTopicRecordId) return existing
+    // A drop's 取り消す: only the link that drop made; linked again since (another window) or gone → nothing is written.
+    if (patch.removeLink?.at !== undefined &&
+        linkMadeAt(reconcileLinks(existing.links, existing.topicRecordId, existing.updatedAt), patch.removeLink) !== patch.removeLink.at) return existing
     const session: ChatSession = { ...existing }
     if (patch.title !== undefined) {
       if (typeof patch.title !== 'string' || !patch.title.trim()) throw new Error('相談名が空です。')
@@ -500,7 +509,8 @@ export class ChatHistoryStore {
     }
     // Links follow the topic (a changed topic replaces the main link), then the patch's own link
     // changes. Anything refused throws before the session is replaced: a patch applies whole or not at all.
-    const now = new Date().toISOString()
+    this.lastPatchMs = Math.max(Date.now(), this.lastPatchMs + 1)
+    const now = new Date(this.lastPatchMs).toISOString()
     let links = reconcileLinks(existing.links, session.topicRecordId, now)
     if (patch.addLink !== undefined) links = withLinkAdded(links, patch.addLink, now)
     if (patch.removeLink !== undefined) {
@@ -513,6 +523,8 @@ export class ChatHistoryStore {
       }
     }
     setLinks(session, links)
+    // A topic set now ends a starting topic still waiting for the first message (it is not this one any more).
+    if (session.topicRecordId || session.topicDetached) delete session.startTopicRecordId
     this.replace(entry, session)
     this.schedule(companyId, entry)
     return session

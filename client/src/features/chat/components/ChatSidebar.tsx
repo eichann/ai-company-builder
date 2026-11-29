@@ -109,6 +109,7 @@ export function ChatSidebar({ companyId, tabs, activeTabId, onSelectTab, onOpenS
   const [query, setQueryState] = useState('')
   const [historyLimit, setHistoryLimit] = useState(20)
   const reasonId = useId()
+  const switchId = useId()
   const composing = useRef(false)
   const searchTimer = useRef<number | undefined>(undefined)
   // A new search starts from the first page again (the panel is keyed by company).
@@ -319,10 +320,11 @@ export function ChatSidebar({ companyId, tabs, activeTabId, onSelectTab, onOpenS
         {text && <button type="button" onClick={clearSearch} aria-label="検索をクリア"><X size={12} /></button>}
       </label>
       <div className="flex items-start gap-2 text-small" data-only-viewed>
-        <Switch on={narrowed} onToggle={() => { onOnlyViewedChange(!narrowed); setHistoryLimit(20) }} disabled={!viewedId} label="いま見ているものの相談だけ"
+        <Switch id={switchId} on={narrowed} onToggle={() => { onOnlyViewedChange(!narrowed); setHistoryLimit(20) }} disabled={!viewedId} label="いま見ているものの相談だけ"
           describedBy={viewedId ? undefined : reasonId} />
         <span className="min-w-0">
-          <span className={viewedId ? 'text-text-muted' : 'text-text-subtle'} aria-hidden>いま見ているものの相談だけ</span>
+          {/* Its words toggle it as well (staging 2026-11-29: only the knob did). */}
+          <label htmlFor={switchId} className={viewedId ? 'cursor-pointer text-text-muted' : 'text-text-subtle'} aria-hidden>いま見ているものの相談だけ</label>
           {!viewedId && <span id={reasonId} className="block text-caption text-text-subtle">{NOTHING_VIEWED_REASON}</span>}
         </span>
       </div>

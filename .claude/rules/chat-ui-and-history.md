@@ -155,7 +155,9 @@ one place an added agent brings its own controls; everything else asks the regis
   the member's (`ai-turns.md` "Closing the consultation"). Tests:
   `client/src/features/chat/consultation-status.test.ts`, `tests/ui/chat-panel.spec.ts`.
 - A row's second line while no turn runs (`conversationLine`, `conversationRows.ts`): the draft
-  (「下書き：…」), else the last words (`sessionPreview` skips a reply that was only tool work);
+  (「下書き：…」), else the last words (`sessionPreview`: a reply's last text between tool calls — what it said once
+  its work was done, not the notes it wrote to itself on the way, often English (staging 2026-11-29) —; it skips a
+  reply that was only tool work);
   「（まだ何も書いていません）」 only while the member has sent nothing; a consultation already had with no
   words to show (one the app started) has no line — never an invitation to start. A new consultation is
   titled 「新しい相談」 (`chat.newChat`; saved titles stay). Test: `src/features/chat/conversation-line.test.ts`.
@@ -191,9 +193,16 @@ one place an added agent brings its own controls; everything else asks the regis
   `topicRecordId` the first save stores, as 「相談する」 does: with M1 the store makes it the one main link). **It is linked
   when the first message is sent** (UX stage 5 S7, decision 8 of 2026-11-28): a draft saved before that carries no topic
   (`startTopicWaitsRef`), so no row is marked for words not sent, and the history answering without it (a pin or a
-  rename of the saved draft) is not a take-off — the chip stays; after a restart such a draft is a plain one. Tests:
+  rename of the saved draft) is not a take-off — the chip stays. **The waiting topic is saved with the draft**
+  (`startTopicRecordId`, an optional field added in this version: not a topic, not a link, never in a summary, so the
+  row is not marked and `isEmptyConversation` is unchanged; the store keeps it only on a draft with no sent message, no
+  topic and not `topicDetached`, and drops it once a message is sent or a topic is set or taken off), so after a restart the
+  restored draft has the chip by the input again (`restoredStartTopic`) and its first message still links it. A draft an
+  earlier app saved has none and stays a plain draft; an earlier app's save drops it. Its title is read like any chip's
+  (`recordViews:topics`; not readable → no chip). Tests:
   `tests/ui/chat-panel.spec.ts` 「「AIに相談する」 while a record is open…」, 「a saved draft of a new consultation about a record
-  keeps its starting topic when pinned…」. Until the member's first message this starting topic's
+  keeps its starting topic when pinned…」, 「a new consultation's draft about a record, restored after a restart…」,
+  `client/tests/chat-history-store.test.ts` 「startTopicRecordId: …」. Until the member's first message this starting topic's
   chip sits above the input (a dropped record's stays under the header) (`TopicChip place="composer"`: 「このやること：<title>」, on by default); its × takes it off
   (`setTopic(null)`, plus `patch { topicRecordId: null }` if a copy is stored), so the consultation is not linked. After
   the first message the chip is the header's as for any topic. Each chat pane does this with its own `focus` and tabs,
@@ -212,7 +221,8 @@ one place an added agent brings its own controls; everything else asks the regis
     conversation's patches); the composer chip does not.
   - **The switch 「いま見ているものの相談だけ」** (shared `Switch`, under the search box): narrows the list to
     consultations linked to what is viewed now by any link (`rowsLinkedTo`; counts follow). "Viewed now" is the same
-    `focus` prop as 「この件の相談」 (AppShell's `activeRecordId`): no new channel, no feature import. In memory only, not
+    `focus` prop as 「この件の相談」 (AppShell's `activeRecordId`): no new channel, no feature import. Its words are a
+    `<label for>` of the switch, so pressing them toggles it too (staging 2026-11-29). In memory only, not
     remembered, no setting; held by `ChatPanel` (not the list), so folding and opening the list, its placement changing
     and a frame switch keep it while the same record is viewed (`frame-parity.spec.ts`, Codex review of stage 5). Nothing viewed → off, disabled, with 「やることや案件を開くと、その相談だけに絞れます」 as its
     description; closing the record turns it off (so a later record never narrows by itself); moving to another record
@@ -437,6 +447,12 @@ request / status shapes and their checks, `closeStopsTheAI`), the window registr
     link that is not the topic → dropped (that app changed or took off the topic).
   - Taking the main link off is `topicRecordId: null` (`topicDetached`); no other link becomes the topic by
     itself. Adding never makes the main topic.
+  - **Each link's `at` is when it was linked last**: `addLink` of a record linked already (not the main topic) stamps it
+    again, and every patch's stamp is later than the one before (`lastPatchMs`, even within a millisecond or with the
+    clock gone back). `removeLink { …, at }` (a drop's 取り消す) takes the link off only while its `at` is still that;
+    linked again since (another window, after taking it off or while it was there) or not linked → nothing written, the
+    stored conversation comes back unchanged and the drop's notice says 「取り消せませんでした。ほかの画面でもう一度つながれたためです。」.
+    Whoever linked it last owns its 取り消す. Test: `chat-history-store.test.ts` 「removeLink with at…」 (mutation-checked).
   - Only kind `record` with a `TOPIC_RECORD_RE` id is accepted, once per id, at most 20
     (`MAX_CONSULTATION_LINKS`; the 21st is refused with 「つなげられるのは 20 件までです。」, the whole patch
     unapplied); a topic itself is never refused for the limit. An entry of an unknown kind, or a record

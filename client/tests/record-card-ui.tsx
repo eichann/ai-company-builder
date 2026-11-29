@@ -204,7 +204,7 @@ function Preview() {
         renderSource={r => (r.type === 'interaction' && !MANUAL ? <div data-testid="thread">スレッドの前後と返事の下書き：{r.title}</div> : null)}
         renderApproval={id => <div data-testid="approval">承認のお願いのカード：{id}</div>}
         consultations={params.get('consult') === 'none' ? [] : [{ sessionId: 's-1', title: 'A社 打ち合わせのあと', updatedAt: '2026-11-05T07:00:00.000Z' }]}
-        onConsult={(r, fresh) => { opened.push(`consult ${r.id} ${fresh}`); document.getElementById('opened')!.textContent = opened.join('\n') }}
+        onConsult={(r, press) => { opened.push(`consult ${r.id} ${press}`); document.getElementById('opened')!.textContent = opened.join('\n') }}
         onEnded={id => say(`ended ${id}`)}
         renderBundleField={f => (realField || MANUAL
           ? renderRecordBundleField('co-preview', f, { type: 'project', name: 'プロジェクト', source: 'core' }, '営業部')

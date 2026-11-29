@@ -276,14 +276,19 @@ D7–D9, confirmed 2026-10-30).
     (受け箱・連絡) stays usable over a department not downloaded here: the prompt then covers only the middle.
     Sizes: `features/workspace/destinationLayout.ts` (pure, tested), the split tree's rules on the window less the
     strip, saved under `frameLayout:<company id>` = `{ version: 1, list, chat }` (`useSplitLayout`'s `LayoutStorage`);
-    it never writes `layout:<company id>`, so switching back shows the classic layout as it was. **The consultation
+    it never writes `layout:<company id>`, so switching back shows the classic layout as it was. **A place's list
+    minimum**: a destination may declare `listMin` (受け箱・連絡: 400 px, their rows were made for the wide bottom panel);
+    while it is chosen the list column is drawn at least that wide (`PaneView.listMin`, `fitLayout`), a drag of the
+    divider stops there, and the saved size (one for every place) is unchanged — a drag of another divider meanwhile
+    saves the list's own size, not the wider one drawn (`layoutAfterResize`); a smaller window still takes the column
+    down to its own 200 px after the consultation, so the middle keeps `MIDDLE_MIN` (`layoutTree.test.ts`). **The consultation
     list** (decisions 21・22 #5 and #12): beside the conversation from a 1600 px window, folded and opened over the
     conversation under it, and folded first when the middle would go under `MIDDLE_MIN` with it beside — before the
     window takes room from the consultation or the list column (`consultationListPlacement`,
     `DESTINATION_LAYOUT_STORAGE.chatAside`). Beside, its 256 px (`CONSULTATION_LIST_WIDTH`, ChatSidebar's `w-64`) is
     drawn on top of the consultation's saved width (`useSplitLayout` `chatAside`), so folding gives the room to the
     middle and the saved size stays the conversation's; a drag of either divider stops where the middle keeps its
-    minimum. The placement is decided again only when the window, the panes shown or the company change (and on
+    minimum. The placement is decided again only when the window, the panes shown, the place's `listMin` or the company change (and on
     「いつもの形に戻す」), never by the member's own drag or keys, and it depends on no measurement (no loop). Open /
     closed is AppShell's `consultationListOpen` (entering beside opens, entering over folds, within one placement the
     member's toggle holds), handed to `ChatPanel` `consultationList`. The classic frame keeps its list closed at start.
@@ -304,7 +309,9 @@ D7–D9, confirmed 2026-10-30).
     Until then, a change to a part shared by both frames is checked in both.
   - Tests: `tests/ui/frame-parity.spec.ts` runs the same checks in both frames (`skill-layout-ui.html?frame=classic|
     destinations`; the preview starts classic when no frame is given; the manual's scenes pass `frame: 'destinations'`,
-    and its pages describe that frame — chapter 4 tells how to go back for the four weeks), `destinationLayout.test.ts` (1599 / 1600, 1803 / 1804), `frameChoice.test.ts`.
+    and its pages describe that frame — chapter 4 tells how to go back for the four weeks), `destinationLayout.test.ts` (1599 / 1600, 1803 / 1804), `frameChoice.test.ts`,
+    `tests/ui/narrow-columns.spec.ts` (windows 1000 / 1200 / 1400 / 1700, both frames: no control of an inbox row or of the
+    task card outside its box, no title or row one character a line, no sideways scroll in the middle, ［表で見る］ on one line).
 - **Destinations (UX stage 5 M2b).** A feature that has a place on the main screen **declares** it in
   `features/<f>/destinations.ts` (`SKILLS_DESTINATION`, `FILES_DESTINATION`, `TASKS_DESTINATION` + `PRESS_DESTINATION`,
   `SEARCH_DESTINATION`, `INBOX_DESTINATION` + `CONTACT_DESTINATION`, `MEETING_RECORDS_DESTINATION`) with the generic

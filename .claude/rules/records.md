@@ -229,8 +229,10 @@ missing or not a boolean is its default —, `TYPE_FEATURE`, `FEATURE_TOOLS`, `F
   definition, so stored definitions compare equal). **Not breaking**: adding, changing or dropping a
   name is an ordinary change (a higher `version`, like any change — the push checker never refuses
   it, `companyExtensionConflicts` never counts it). The app shows them through `stateWord(state, type,
-  labels)` (`client/shared/thing-words.ts`: the type's own name first, then the core's words, else the
-  id), carried by `stateLabel(state, type, def)`: the record card's header and its linked rows
+  labels)` (`client/shared/thing-words.ts`: the type's own name first, then the core's words — which also name the
+  common `open` 「進めている」 and `closed` 「終わった」 —, else nothing: a state no one names shows no chip and an
+  empty cell, never its id — only the AI's summary of a dropped record still says the id; staging 2026-11-29, a 案件's
+  chip read 「open」; tests `thing-words.test.ts`, `type-state-labels.test.ts`), carried by `stateLabel(state, type, def)`: the record card's header and its linked rows
   (`summaryView`), 探す's rows (`findHitView`), the records table's 状態 (`rowOf`), the summary of a
   record dropped on the chat (`record-drop.ts`, its linked records too), and the AI's action tools
   (「準備中（planning） → 受付中（open）」 + 「メンバーには状態を表示名で言う」, `actionToolSpecs`; `records_types`

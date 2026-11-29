@@ -235,7 +235,8 @@ function incomingOpen(sourceRef: unknown): OpenLink | null {
   return null
 }
 
-function memberIds(raw: unknown): string[] {
+/** A field that keeps member ids as a JSON array (a meeting's `attendees`); anything else reads as none. */
+export function memberIds(raw: unknown): string[] {
   try {
     const list = typeof raw === 'string' ? JSON.parse(raw) as unknown : null
     return Array.isArray(list) ? list.filter((x): x is string => typeof x === 'string') : []

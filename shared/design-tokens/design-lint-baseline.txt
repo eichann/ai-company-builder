@@ -106,7 +106,7 @@ client/src/features/chat/components/ChatAuthSettings.tsx type-scale=27
 client/src/features/chat/components/ChatComposer.tsx palette-color=1 radius-scale=2 shadow-scale=1 type-scale=1 white-black=1 z-index=1
 client/src/features/chat/components/ChatConversation.tsx palette-color=3 type-scale=3 white-black=1
 client/src/features/chat/components/ChatMarkdownImage.tsx opacity-scale=1 palette-color=2
-client/src/features/chat/components/ChatMessageList.tsx arbitrary-value=7 color-opacity=1 palette-color=21 radius-scale=12 type-scale=4 white-black=3
+client/src/features/chat/components/ChatMessageList.tsx arbitrary-value=7 color-opacity=1 palette-color=21 radius-scale=11 type-scale=4 white-black=2
 client/src/features/chat/components/ChatPanel.tsx shadow-scale=1 white-black=1 z-index=3
 client/src/features/chat/components/ChatSidebar.tsx arbitrary-value=1 opacity-scale=1 palette-color=67 radius-scale=2 type-scale=11 white-black=3 z-index=1
 client/src/features/chat/components/ChoicePrompt.tsx arbitrary-value=4 opacity-scale=1 palette-color=47 radius-scale=4 shadow-scale=1 type-scale=8 white-black=4

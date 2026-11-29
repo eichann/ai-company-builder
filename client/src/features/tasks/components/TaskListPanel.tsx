@@ -308,7 +308,7 @@ export function TaskListPanel({ companyId, rootPath, list, aiTurns, activeRecord
         />
       )}
       <section aria-label="やることの一覧" className="flex h-full w-full flex-col bg-white dark:bg-zinc-900">
-        <div className="flex h-10 flex-shrink-0 items-center gap-2 border-b border-gray-200 px-3 dark:border-zinc-800">
+        <div className="flex min-h-10 flex-shrink-0 flex-wrap items-center gap-x-2 gap-y-1 border-b border-gray-200 px-3 py-1 dark:border-zinc-800">
           <span role="group" aria-label="並べ方" className="inline-flex overflow-hidden rounded-md border border-gray-200 text-caption font-normal dark:border-zinc-700">
             {(['turn', 'bundle', 'date'] as const).map(m => (
               <button key={m} type="button" aria-pressed={mode === m} onClick={() => setMode(m)}
@@ -319,7 +319,7 @@ export function TaskListPanel({ companyId, rootPath, list, aiTurns, activeRecord
           </span>
           {onShowTable && (
             <button type="button" onClick={onShowTable} title="やることや決めたことを表で見る（並べ替え・絞り込み）"
-              className="ml-auto inline-flex h-control-sm items-center gap-1 rounded-control border border-border-control px-control-sm-x text-small text-text-muted hover:bg-surface-sunken hover:text-text">
+              className="ml-auto inline-flex h-control-sm flex-shrink-0 items-center gap-1 whitespace-nowrap rounded-control border border-border-control px-control-sm-x text-small text-text-muted hover:bg-surface-sunken hover:text-text">
               <Table size={13} aria-hidden />表で見る
             </button>
           )}

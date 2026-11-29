@@ -449,3 +449,61 @@ test('a patch with ifTopicRecordId applies only while the topic is still that (n
   assert.equal(set.topicRecordId, 'task-0000cc')
   assert.equal(store.patch(company, 'chat', { topicRecordId: 'task-0000dd', ifTopicRecordId: null })!.topicRecordId, 'task-0000cc')
 })
+
+// A drop's 取り消す names the link it made (`removeLink.at`): another window that took it off and linked the same record
+// again, or linked it again while it was there, owns it now, so the undo writes nothing and that link stays.
+test('removeLink with at takes off only the link made then, never one linked again since (same millisecond included)', t => {
+  const { store } = fixture(t)
+  saved(store.save(company, session('chat')))
+  const ref = { kind: 'record' as const, id: 'task-0000bb' }
+  const atOf = (s: ChatSession | null) => s?.links?.find(l => l.kind === 'record' && l.id === 'task-0000bb')?.at as string | undefined
+  const dropAt = atOf(store.patch(company, 'chat', { addLink: ref }))!
+  // Taken off and linked again elsewhere, back to back (the same millisecond is likely here).
+  store.patch(company, 'chat', { removeLink: ref })
+  const againAt = atOf(store.patch(company, 'chat', { addLink: ref }))!
+  assert.notEqual(againAt, dropAt)
+  const before = store.get(company, 'chat')
+  assert.equal(store.patch(company, 'chat', { removeLink: { ...ref, at: dropAt } }), before, 'nothing is written')
+  assert.equal(atOf(store.get(company, 'chat')), againAt)
+  // Linked again while it was linked: the newer adder owns it.
+  store.patch(company, 'chat', { addLink: ref })
+  const latest = atOf(store.get(company, 'chat'))!
+  assert.notEqual(latest, againAt)
+  assert.equal(store.patch(company, 'chat', { removeLink: { ...ref, at: againAt } }), store.get(company, 'chat'))
+  assert.equal(atOf(store.get(company, 'chat')), latest)
+  // Its own link, untouched since: taken off.
+  assert.equal(atOf(store.patch(company, 'chat', { removeLink: { ...ref, at: latest } })), undefined)
+  // Not linked at all: nothing written.
+  const gone = store.get(company, 'chat')
+  assert.equal(store.patch(company, 'chat', { removeLink: { ...ref, at: latest } }), gone)
+})
+
+// A new consultation started while a record is open waits for the first message to be linked (decision 8); its starting
+// topic is saved with the draft so a restart keeps it, but it is not a topic: no summary, no link, gone once sent.
+test('startTopicRecordId: kept with an unsent draft only, never in a summary or a link; the first message or a topic ends it', t => {
+  const { store } = fixture(t)
+  const draft = saved(store.save(company, session('chat', { messages: [], draftInput: '単価の', startTopicRecordId: 'task-0000aa' })))
+  assert.equal(draft.startTopicRecordId, 'task-0000aa')
+  assert.equal(draft.topicRecordId, undefined)
+  assert.equal(draft.links, undefined)
+  const summary = store.summaries(company)[0]
+  assert.equal(JSON.stringify(summary).includes('task-0000aa'), false, 'a summary never carries it')
+  // A pin of the draft keeps it.
+  assert.equal(store.patch(company, 'chat', { pinned: true })!.startTopicRecordId, 'task-0000aa')
+  // The first message: the renderer sends the topic; the waiting one goes.
+  const sent = saved(store.save(company, { ...store.get(company, 'chat')!, draftInput: '', topicRecordId: 'task-0000aa',
+    messages: [{ id: 'm1', role: 'user', content: '単価の根拠', timestamp: new Date().toISOString() }] }))
+  assert.equal(sent.startTopicRecordId, undefined)
+  assert.equal(sent.topicRecordId, 'task-0000aa')
+  // A save that brings one with a sent message, or a malformed id, keeps none.
+  assert.equal(saved(store.save(company, { ...sent, startTopicRecordId: 'task-0000bb' })).startTopicRecordId, undefined)
+  assert.equal(saved(store.save(company, session('bad', { messages: [], draftInput: 'x', startTopicRecordId: 'not a record' }))).startTopicRecordId, undefined)
+  // Another screen gave it a topic (a drop on a record): the waiting one is not this consultation's any more.
+  saved(store.save(company, session('other', { messages: [], draftInput: 'y', startTopicRecordId: 'task-0000aa' })))
+  assert.equal(store.patch(company, 'other', { topicRecordId: 'task-0000cc' })!.startTopicRecordId, undefined)
+  // × on the chip with a stored copy: taken off, and a later save never brings it back.
+  saved(store.save(company, session('detached', { messages: [], draftInput: 'z', startTopicRecordId: 'task-0000aa' })))
+  const off = store.patch(company, 'detached', { topicRecordId: null })!
+  assert.equal(off.startTopicRecordId, undefined)
+  assert.equal(saved(store.save(company, { ...off, startTopicRecordId: 'task-0000aa' })).startTopicRecordId, undefined)
+})

@@ -30,3 +30,14 @@ test('the preview skips a reply that was only tool work and takes the words befo
   ]
   assert.equal(sessionPreview({ messages }), '先月の売上をまとめて')
 })
+
+// Staging 2026-11-29: a reply's first text was the AI's English note to itself between tool calls (「Retry tasks without
+// minutes link.」), and the row showed it instead of the Japanese summary the reply ended with.
+test('the preview is what a reply said last, after its work, not a note it wrote between tool calls', () => {
+  const at = '2026-11-29T00:00:00.000Z'
+  const messages = [
+    { id: 'u1', role: 'user' as const, content: '議事録を片づけて', timestamp: at },
+    { id: 'a1', role: 'assistant' as const, content: '\n[Tool: mcp__acb_records__minutes_read]Retry tasks without minutes link.\n[Tool: mcp__acb_records__records_create]\n議事録を読んで、タスクを2件作りました。\n[Tool: mcp__acb_records__records_create]', timestamp: at },
+  ]
+  assert.equal(sessionPreview({ messages }), '議事録を読んで、タスクを2件作りました。')
+})
