@@ -474,7 +474,7 @@ replaced I1's ① 「the number = あなた待ち = this week's turn」 and ③ 
   `data-inbox-waiting`), each exactly as the list counts it (`InboxView.counts`; 99+; the only place the two counts show,
   the chips carry none: "Working through the inbox"); no word 「受け箱」, no solid pill, no dot; a
   count of 0 is not shown. Its name (aria-label and tooltip alike, `inboxButtonName`): 「受け箱：新着 N 件・あなた待ち N 件 (⌘J)」.
-  Pressing it opens or closes the bottom panel — the same state as ⌘J. No button when there is no inbox.
+  Pressing it opens or closes the bottom panel — the same state as ⌘J (the destination frame: it chooses 受け箱, "The inbox in the destination frame"). No button when there is no inbox.
 - The morning summary's Mac notification and ⌘K 「受け箱」 open the inbox (`useOpenTasksRequest`, `AppDialogs`).
 - 「知らせの設定」 is in the inbox's heading (a late answer never reopens it once closed).
 
@@ -484,7 +484,7 @@ through a list", list key `inbox`). Pure parts in `features/inbox/workModel.ts`;
 Never a row's own approve or send (unchanged): only the card's buttons act.
 
 - **The chips switch, the title bar counts** (decision 7): ［あなた待ち］［新着］ carry no number (the title bar's ［受け箱］ has
-  both, the one place they show; 案4's left destination takes that place in stage 5); 「確認したもの N」 keeps its own. Each
+  both, the one place they show; the destination frame's 受け箱 shows the same two since S2); 「確認したもの N」 keeps its own. Each
   section's heading keeps its count (under the kind chosen); あなた待ち's is red only under すべて (narrowed it is a part,
   never a second red count).
 - **Kinds** (`INBOX_KINDS`, `kindOf`): すべて・止まった (a stop)・承認 (anything about an approval, a browser plan's included)・
@@ -539,9 +539,35 @@ Never a row's own approve or send (unchanged): only the card's buttons act.
   company B's list (Codex review of UX stage 2). A new kind of card gets the same `onDone`. Test: `besideDone.test.ts`;
   through the real approval card, `tests/ui/inbox.spec.ts` 「an approval answered after the company changed…」
   (`inbox-ui.html` `window.__acbInbox.leaveCompany()`).
-- **Not here (stage 5, 案4's skeleton)**: folding the consultation list when a card opens beside (decision 5: today the chat
-  pane is beside the middle, the bottom panel under it — folding the list would give the inbox no room), the 「連絡」
-  destination with ［返事待ち］, the counts on the left destination, 案B (the card large with 前へ・次へ) on a narrow window.
+- **Not here yet (stage 5, 案4's skeleton)**: folding the consultation list when a card opens beside (decision 5), the
+  「連絡」 destination's own tabs ［あなたの番］［返事待ち］［送ったもの］［すべて］ (S2 shows it as the inbox narrowed to 連絡・メール),
+  案B (the card large with 前へ・次へ) on a narrow window.
+
+### The inbox in the destination frame (UX stage 5 S2, owner decisions 2026-11-28 「21・22番」 3 and 11, plan decisions 3 and 6)
+The classic frame is unchanged (the bottom panel, the card beside the list). In the destination frame
+(`renderer-structure.md` "The frame") the same slot (`useInboxSlot`, input `destinations`) hands:
+
+- **Two places** declared by the inbox feature (`features/inbox/destinations.ts`; 「連絡」 is no feature of its own): 受け箱
+  — the whole list, with the title bar's two counts under its name (`InboxCounts`, the same component as ［受け箱］) — and
+  連絡 — the same list narrowed to 連絡・メール (`lookKind`; the kind chips are not drawn there; the 「連絡・メール」 chip stays
+  in 受け箱), **no count** (plan decision 3). One look behind both (the chips, the opened 新着 kept in place); 受け箱 ⇄ 連絡
+  is another look like another kind. Only the chosen place draws its list, so one list publishes the order ↑ ↓ go over.
+  The title bar's ［受け箱］ (pressed while 受け箱 is chosen), ⌘J, ⌘K 「受け箱」 and the morning's Mac notification choose
+  受け箱 (plan decision 6).
+- **A row's card is the middle's one screen tab** `acb-view:inbox` (named by the card's kind, 「承認のお願い」…; never kept
+  across a restart, `files-and-editor.md` "Screen tabs"), with the same `WorkThroughBar` and the same `finishBeside`: the
+  next row's card takes the same tab, ［前の件］［次の件］, the notice and ［取り消す］ as beside the list. **［閉じる］ and Esc close
+  that tab** (decision 11; `useWorkThrough` `onBack`; the bar says 「Esc で閉じる」 — beside the list Esc still goes back to
+  the row). The card shows only while that tab is open: its ×, 「タブを片づける」 or anything else that closes it puts the card
+  away. A row that opens elsewhere (a record) closes the card's tab. From a department not downloaded here the card
+  switches to 全社 first (the places themselves stay usable over its prompt: `companyWide`).
+- **Switching frames closes the card's tab** (explicitly, in AppShell's switch) and keeps the inbox on screen: 受け箱・連絡
+  become the bottom panel (ファイル beside it), the bottom panel becomes 受け箱.
+- 「返事が来ました」 (`reply_arrived`) never enters あなた待ち, whatever the frame (`model.test.ts`).
+- Tests: `tests/ui/frame-parity.spec.ts` (a row opens its card beside / as a tab, ［閉じる］ and Esc, working through to the
+  next card in both frames; the places, counts and 連絡's narrowing, the title bar and ⌘J; not restored, closed by a frame
+  switch; the classic tabs without them — `skill-layout-ui.html?inbox=work|1`), `src/features/inbox/model.test.ts`
+  (「返事が来ました」 never あなた待ち) — mutation-checked.
 - Tests: `src/features/inbox/besideDone.test.ts` (a card of the company left behind finished late changes nothing, every
   kind; in its own era the next row comes), `src/features/inbox/workModel.test.ts` (案2's complement, replies 新着, kept in place and not counted, never twice,
   kinds and counts, 15 and the next page, 「その他」, which rows open beside), `src/shared/lib/workThrough.test.ts` (an undo's own

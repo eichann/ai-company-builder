@@ -23,7 +23,7 @@ export function DestinationStrip({ panels, activeId, onSelect }: Props) {
       {shown.map(panel => {
         const active = panel.id === activeId
         const Icon = panel.icon
-        const mark = panel.badgeCount ? (
+        const mark = panel.mark ? null : panel.badgeCount ? (
           <span className="absolute right-1.5 top-1 block min-w-5 px-1 rounded-full bg-primary text-on-primary text-caption text-center">
             {panel.badgeCount}
           </span>
@@ -41,6 +41,7 @@ export function DestinationStrip({ panels, activeId, onSelect }: Props) {
                 ${active ? 'bg-selected-bg text-selected-text font-strong' : 'text-text-muted hover:bg-surface-raised hover:text-text'}`}>
               <Icon size={20} weight={active ? 'fill' : 'regular'} className="flex-shrink-0" />
               <span data-destination-name className="block max-w-full truncate whitespace-nowrap">{panel.title}</span>
+              {panel.mark && <span data-destination-mark className="flex max-w-full items-center gap-0.5 overflow-hidden font-normal">{panel.mark}</span>}
               {mark}
             </button>
             {panel.peek && peeking === panel.id && <div className="absolute left-full top-0 z-menu pl-1">{panel.peek()}</div>}
