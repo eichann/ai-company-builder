@@ -472,6 +472,9 @@ describe('GET writes nothing; the review is a POST', () => {
     const rows = () => JSON.stringify([conn.prepare('SELECT * FROM insight_marks ORDER BY insight_key').all(), conn.prepare('SELECT * FROM insight_surfaces').all()])
     const first = list('u-alice')
     expect(first.review.fresh).toHaveLength(1)
+    // A mark that passes its 90 days between the two presses: the second still writes nothing.
+    conn.prepare("INSERT INTO insight_marks (company_id, user_id, insight_key, kind, state, updated_at) VALUES ('a', 'u-alice', 'asked_overdue:task-old000:d1', 'asked_overdue', 'dismissed', ?)")
+      .run(new Date(nowMs + 5 * 60_000 - INSIGHT_LIMITS.markKeepDays * 86_400_000 - 1).toISOString())
     const written = rows()
     nowMs += 5 * 60_000
     const again = list('u-alice')

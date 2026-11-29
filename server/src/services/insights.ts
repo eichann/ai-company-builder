@@ -212,8 +212,6 @@ export function createInsightService(deps: InsightServiceDeps) {
     if (found.coverage.includes('partial')) console.warn(`[insights] some records of company ${member.companyId} could not be judged for user ${member.userId}; left out and said`)
 
     const repo = handle.insights
-    // Marks past the 90 days already count as none (`reviewDecision`); only a review forgets them.
-    if (writeReview) repo.prune(member.userId, new Date(nowMs - INSIGHT_LIMITS.markKeepDays * 86_400_000).toISOString())
     const absentToday = deps.absentToday(member.companyId, member.userId)
     const decide = () => {
       const marks = repo.marks(member.userId)
@@ -241,8 +239,11 @@ export function createInsightService(deps: InsightServiceDeps) {
         reviewsToday: (sameDay ? surfaces!.reviewsToday : 0) + 1,
         desktopToday: (sameDay ? surfaces!.desktopToday : 0) + (decision.desktop ? 1 : 0),
       }, decision.fresh.map(key => ({ key, kind: kindOf.get(key)! })))
+      // Marks past the 90 days already count as none (`reviewDecision`); only a review that happened forgets them,
+      // so a press again within the window writes nothing at all.
+      if (reviewed) repo.prune(member.userId, new Date(nowMs - INSIGHT_LIMITS.markKeepDays * 86_400_000).toISOString())
       // Another PC made this review first: show what it put at the head, add nothing more.
-      if (!reviewed) ({ decision, surfaces, mutedKinds } = decide())
+      else ({ decision, surfaces, mutedKinds } = decide())
     }
     // Still due (a GET, or a review another PC has not made yet): its additions wait for `POST …/insights-review`.
     const dueNow = !reviewed && decision.review

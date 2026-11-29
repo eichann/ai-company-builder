@@ -592,11 +592,12 @@ put away (要らない). The rules (which records, which thresholds, the key, th
   filtered it — → `coverage: ['record_cap']` (never how many). A rule failing on a record → `partial` and one
   `[insights]` warning with the company and member ids only.
 - **A GET writes nothing** (coordinator review of #987: another site can make a browser send a GET with the
-  SameSite=Lax session cookie): `GET /me/insights` changes no table — not the marks, not the reviews, not the
-  90-day forgetting. What a review would add now stays in `pending` and `review.due` says one is due.
+  SameSite=Lax session cookie): the watch writes nothing on `GET /me/insights` — not the marks, not the reviews, not
+  the 90-day forgetting (the app-wide `client_activity` middleware still notes the app's build on every API request,
+  as for any GET: `server.md`). What a review would add now stays in `pending` and `review.due` says one is due.
   **The review (見直し) is `POST /me/insights-review`** (session only; same checks; no body): when one is due
   (working hours, not absent, 30 minutes since the last) it puts the new ones at the head (≤ 3, ≤ 9 new a
-  day), counts the review and the day's Mac notification (≤ 2), forgets marks past 90 days, and answers as
+  day), counts the review and the day's Mac notification (≤ 2), then forgets marks past 90 days, and answers as
   GET plus `review.fresh` / `review.desktop`. Compare-and-set on `last_review_at`: pressed twice, or by two PCs,
   within one window it counts once and writes nothing more. A cross-site POST arrives without the Lax cookie
   (401); the server has no separate CSRF / Origin check for POSTs (CORS + SameSite=Lax is the boundary today).
