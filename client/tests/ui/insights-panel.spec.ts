@@ -124,14 +124,16 @@ test('［催促の下書きを作る］: the title is read again at the press wi
   expectNoPageErrors(state)
 })
 
-test('the last card put away with 要らない: the panel goes, the optional reason stays until chosen', async ({ page }) => {
+test('the last card put away with 要らない: the cards go, the optional reason stays until chosen, then the quiet head row', async ({ page }) => {
   const state = await openPreview(page, 'skill-layout', { frame: 'classic', inbox: '1', insights: 'one' })
   await inboxButton(page).click()
   await card(page, 'task-prep0001').getByRole('button', { name: 'この気づきのほかの操作' }).click()
   await page.getByRole('menuitem', { name: /要らない/ }).click()
   await expect(card(page, 'task-prep0001')).toHaveCount(0)
   await panel(page).getByRole('button', { name: 'もう済んでいる' }).click()
-  await expect(panel(page)).toHaveCount(0)
+  await expect(panel(page).locator('[data-insights-reason]')).toHaveCount(0)
+  await expect(panel(page).locator('[data-insight]')).toHaveCount(0)
+  await expect(panel(page)).toContainText('いまは気になることはありません')
   expect((await calls(page, 'markInsight')).map(a => a[2])).toEqual([{ mark: 'dismiss' }, { mark: 'dismiss', reason: 'done_already' }])
   expectNoPageErrors(state)
 })
@@ -169,4 +171,54 @@ test('the member’s switch off (the default): no panel in either frame, the inb
     await expect(panel(page)).toHaveCount(0)
     expectNoPageErrors(state)
   }
+})
+
+// Design §2-4: while the switch is on the panel never goes silent — no notice is not 「何も止まっていない」.
+for (const frame of FRAMES) {
+  test(`${frame} frame: the switch on with nothing to show — the compact head row: とまり at rest, the check time, 見張っているもの`, async ({ page }) => {
+    const state = await openPreview(page, 'skill-layout', { frame, inbox: '1', insights: 'empty' })
+    await inboxButton(page).click()
+    await expect(page.getByRole('region', { name: '受け箱' }).getByRole('region', { name: '気づき' })).toBeVisible()
+    await expect(panel(page)).toHaveAttribute('data-insights-quiet', 'true')
+    await expect(panel(page).getByRole('heading')).toHaveText('いまは気になることはありません')
+    const character = panel(page).locator('[data-insights-character] svg.watch-character')
+    await expect(character).toHaveAttribute('data-state', 'idle')
+    await expect(character).toHaveAttribute('aria-label', 'とまり')
+    await expect(panel(page).locator('[data-insights-checked]')).toHaveText('14:30 に確かめました')
+    await expect(panel(page).locator('[data-insight]')).toHaveCount(0)
+    await expect(panel(page).locator('[data-insights-fold]')).toHaveCount(0)
+    await expect(panel(page).locator('[data-insights-unchecked]')).toHaveCount(0)
+    await panel(page).getByRole('button', { name: '見張っているもの' }).click()
+    await expect(page.getByRole('dialog', { name: '見張っているもの' })).toContainText('サーバーで 14:30 に確かめました')
+    await page.keyboard.press('Escape')
+    // Compact: it does not push the inbox's list down much.
+    const box = (await panel(page).boundingBox())!
+    expect(box.height).toBeLessThan(120)
+    await page.screenshot({ path: `test-results/insights-empty-${frame}.png` })
+    expectNoPageErrors(state)
+  })
+}
+
+test('the switch on, off line with nothing to show: the head row says so honestly and とまり stands still', async ({ page }) => {
+  const state = await openPreview(page, 'skill-layout', { frame: 'destinations', inbox: '1', insights: 'empty-offline' })
+  await inboxButton(page).click()
+  await expect(panel(page).getByRole('heading')).toHaveText('気になることは見つかっていません')
+  await expect(panel(page).locator('[data-insights-checked]')).toHaveText('14:05 に確かめました')
+  await expect(panel(page).locator('[data-insights-unchecked]')).toHaveText('14:05 からサーバーにつながっていません。それより後のことは確かめられていません')
+  const character = panel(page).locator('[data-insights-character] svg.watch-character')
+  await expect(character).toHaveAttribute('data-state', 'stale')
+  await expect(character).toHaveAttribute('aria-label', 'とまり')
+  await expect(panel(page)).not.toContainText('いまは気になることはありません')
+  expectNoPageErrors(state)
+})
+
+test('the switch on, never checked yet: 「まだ確かめられていません」, no check time, とまり stands still', async ({ page }) => {
+  const state = await openPreview(page, 'skill-layout', { frame: 'classic', inbox: '1', insights: 'unchecked' })
+  await inboxButton(page).click()
+  await expect(panel(page).getByRole('heading')).toHaveText('まだ確かめられていません')
+  await expect(panel(page).locator('[data-insights-checked]')).toHaveCount(0)
+  await expect(panel(page).locator('[data-insights-unchecked]')).toHaveText('まだサーバーで確かめられていません。気になることがあるかどうかは、つながってから分かります')
+  await expect(panel(page).locator('[data-insights-character] svg.watch-character')).toHaveAttribute('data-state', 'stale')
+  await expect(panel(page).getByRole('button', { name: '見張っているもの' })).toBeVisible()
+  expectNoPageErrors(state)
 })

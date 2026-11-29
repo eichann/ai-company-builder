@@ -778,16 +778,25 @@ the server's; the app draws the answer.
 - **What is open waits** (design §2-1): an insight about the record open in the middle (`activeRecordId`) or the inbox's
   card shown now (`top`'s `shownCardId`: a draft's id matches `evidence.draftId`) is not drawn meanwhile. The consultation
   shown in the chat is not known to AppShell yet: its insights still show (stage 2, with the consultations' watch).
-- **Nothing at all** while the member's switch is off (`available: false`, the default) or nothing is left to show (the
-  coordinator's decision for stage 1, narrower than design §2-4's 「いつも確かめた時刻を出す」: an empty panel is not drawn).
+- **Nothing at all only while the member's switch is off** (`available: false`, the default). **While it is on the panel
+  always shows** (design §2-4, owner report 2026-11-30: silence must never read as 「何も止まっていない」 — no notice is not
+  safe): with no card to show (none, or only ones about what is open now) it is the compact head row alone (`quiet`, no
+  cards, no fold): the character `idle` and 「いまは気になることはありません」, the check time, ［見張っているもの］ and the always-small
+  line. Not confirmed → the character `stale` and honest words (`insightsQuietHeadline`, `client/shared/insights.ts`):
+  never checked yet (no `checkedAt`) → 「まだ確かめられていません」 with `INSIGHTS_NOT_CHECKED_LINE` 「まだサーバーで確かめられて
+  いません。気になることがあるかどうかは、つながってから分かります」 and no check time; off line since the last check →
+  「気になることは見つかっていません」 with the check time and 「14:05 からサーバーにつながっていません…」. After the last card is
+  put away the quiet row stays (the optional reason under it).
   Read when the company comes on screen, when main says it changed, and when the panel's spot comes into view
   (`insights:refresh`; main reads only when its answer is older than a minute) — no new effect (`useIpcEvent`,
   `useWhenVisible`). An answer or a press answered for another company is dropped.
-- Tests: `src/features/insights/model.test.ts` (off / empty → nothing; the character's state; 3 at the head, the rest and the quiet ones folded;
+- Tests: `src/features/insights/model.test.ts` (off → nothing; on + empty or only open ones → the quiet row, idle, the
+  check time; never checked / off line → honest words, stale; the character's state; 3 at the head, the rest and the quiet ones folded;
   what is open waits; each kind's blue button and only opening; no id or kind code in the words; off line lines),
   `tests/ui/insights-panel.spec.ts` (both frames: at the top of 受け箱, the fold, ［見張っているもの］, each button's target
   and `acted`, the card shown and the record open hide theirs, 後回し / 要らない and the reason, off line without 「…」,
-  the switch off → no panel; the character's state, still when not confirmed and under reduced motion; the always-shown line; a title read for the nudge; the reason after the last card) —
+  the switch off → no panel; on + empty → the compact quiet row with とまり idle and the check time in both frames; on +
+  off line / never checked with none → stale and honest words; the character's state, still when not confirmed and under reduced motion; the always-shown line; a title read for the nudge; the reason after the last card, then the quiet row) —
   mutation-checked.
 - **The Mac notification** (stage 1 PR 1-3, design §2-5 D3 / D4, §5-2; `features/insights/desktop.ts`): only from a review's
   answer that was kept (watch.ts `onReviewed`: the `POST …/insights-review` answered for the era, company and session that

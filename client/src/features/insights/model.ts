@@ -2,7 +2,7 @@
 // and each card's buttons. Pure. The rules and the words are the server's (`shared/core/insights.ts`, `insight-words.ts`):
 // this only picks the cards, hides what the member has open now, and says which button opens what.
 import { insightsCheckedLine, insightsHeadline } from '../../../../shared/core/insight-words'
-import { insightsUncheckedLines, type InsightActedAction, type InsightItem, type InsightsState } from '../../../shared/insights'
+import { insightsQuietHeadline, insightsUncheckedLines, type InsightActedAction, type InsightItem, type InsightsState } from '../../../shared/insights'
 import type { WatchState } from '../../../shared/watch-character'
 
 /** The panel's name (design D12: the mechanism is 「気づき」). The character beside it is named only by `WATCH_NAME`. */
@@ -38,14 +38,16 @@ export interface InsightCard {
 }
 
 export interface InsightsPanelView {
-  /** 「気になることが N 件あります」. */
+  /** 「気になることが N 件あります」, or with no card `insightsQuietHeadline` (「いまは気になることはありません」…). */
   headline: string
-  /** 「14:30 に確かめました」 (the server's clock). */
+  /** 「14:30 に確かめました」 (the server's clock); '' when the server has not answered a check yet. */
   checked: string
   /** 「確かめられていないもの」 now (offline, the server's own coverage). */
   unchecked: string[]
   head: InsightCard[]
   folded: InsightCard[]
+  /** No card to show: the head row alone, compact (no cards, no fold). */
+  quiet: boolean
   /** Off line: the answer shown is the last one kept; only opening is offered (no 後回し / 要らない). */
   unreached: boolean
   /** The character's state (watch.md, design §9): motion only, the words above say what it means. */
@@ -107,23 +109,25 @@ export const isOpenNow = (item: InsightItem, openIds: ReadonlySet<string>): bool
   openIds.has(item.recordId) || (!!item.evidence.draftId && openIds.has(item.evidence.draftId))
 
 /**
- * The panel, or null when it shows nothing: the member's switch is off (`available` false, the default), or there is no
- * insight to show (none, or only ones about what is open now). `today` is the company day, for 「11/27 14:30」.
+ * The panel, or null only while the member's switch is off (`available` false, the default). While it is on the panel
+ * always shows (design §2-4: silence is never read as 「何も止まっていない」): with nothing to show — none, or only ones
+ * about what is open now — it is the head row alone (`quiet`): the character, `insightsQuietHeadline`, the check time,
+ * ［見張っているもの］ and what is not confirmed (never checked yet, off line). `today` is the company day, for 「11/27 14:30」.
  */
 export function insightsPanelView(state: InsightsState, openIds: ReadonlySet<string>, today: string, nameOf?: (memberId: string) => string | null): InsightsPanelView | null {
-  if (!state.available || !state.checkedAt) return null
-  const shown = state.items.filter(i => !isOpenNow(i, openIds))
-  if (shown.length === 0) return null
+  if (!state.available) return null
+  const shown = state.checkedAt ? state.items.filter(i => !isOpenNow(i, openIds)) : []
   const card = (item: InsightItem): InsightCard => ({ key: item.key, line: item.words.line, evidence: item.words.evidence, ...insightButtons(item, nameOf) })
   const head = shown.filter(i => i.head).slice(0, INSIGHT_HEAD_MAX)
   const atHead = new Set(head.map(i => i.key))
   const unchecked = insightsUncheckedLines(state, today)
   return {
-    headline: insightsHeadline(shown.length),
-    checked: insightsCheckedLine(state.checkedAt, today),
+    headline: shown.length > 0 ? insightsHeadline(shown.length) : insightsQuietHeadline(state),
+    checked: state.checkedAt ? insightsCheckedLine(state.checkedAt, today) : '',
     unchecked,
     head: head.map(card),
     folded: shown.filter(i => !atHead.has(i.key)).map(card),
+    quiet: shown.length === 0,
     unreached: state.unreached,
     character: insightsCharacterState(unchecked, shown.length),
   }
