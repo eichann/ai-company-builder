@@ -190,7 +190,10 @@ one place an added agent brings its own controls; everything else asks the regis
   takes that record as its topic from the start (`initialTopicRecordId` → `useChatHistory`'s `setTopic`, the same
   `topicRecordId` the first save stores, as 「相談する」 does: with M1 the store makes it the one main link). **It is linked
   when the first message is sent** (UX stage 5 S7, decision 8 of 2026-11-28): a draft saved before that carries no topic
-  (`startTopicWaitsRef`), so no row is marked for words not sent; after a restart such a draft is a plain one. Until the member's first message this starting topic's
+  (`startTopicWaitsRef`), so no row is marked for words not sent, and the history answering without it (a pin or a
+  rename of the saved draft) is not a take-off — the chip stays; after a restart such a draft is a plain one. Tests:
+  `tests/ui/chat-panel.spec.ts` 「「AIに相談する」 while a record is open…」, 「a saved draft of a new consultation about a record
+  keeps its starting topic when pinned…」. Until the member's first message this starting topic's
   chip sits above the input (a dropped record's stays under the header) (`TopicChip place="composer"`: 「このやること：<title>」, on by default); its × takes it off
   (`setTopic(null)`, plus `patch { topicRecordId: null }` if a copy is stored), so the consultation is not linked. After
   the first message the chip is the header's as for any topic. Each chat pane does this with its own `focus` and tabs,

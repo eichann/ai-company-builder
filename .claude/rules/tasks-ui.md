@@ -1008,18 +1008,22 @@ link stays possible (［＋ファイル・フォルダをつなぐ］, ［〇〇
   both). A file needs a non-origin `file` link (「決めたことにはファイルやフォルダはつなげません」). The
   link is made at the version just read; the answer's entry gives 「…をつなぎました［取り消す］」
   (`tasks:undo` of that entry on the record holding it); already linked → 「…はもうつながっています」.
-- **A consultation dropped on a record** without a main topic becomes one about it (its topic, as 「相談する」 and the
-  AI's task do: `patchChatSession { topicRecordId, ifTopicRecordId: null }`, through `patchConsultation`,
-  `src/shared/ipc/link-drop.ts`) — 「「見積の相談」をこのやることについての相談にしました［取り消す］」, 取り消す taking it off
-  again only while it is still that topic. **One already about another record keeps its topic and is linked here as
+- **A consultation dropped on a record** — its topic and links read from the history at the drop
+  (`consultationLinkState`, `src/shared/ipc/link-drop.ts`; the drag's copy only when that cannot be read) — without a
+  main topic becomes one about it (its topic, as 「相談する」 and the AI's task do: `patchChatSession { topicRecordId,
+  ifTopicRecordId: null }`, through `patchConsultation`) — 「「見積の相談」をこのやることについての相談にしました［取り消す］」, 取り消す
+  taking it off again only while it is still that topic, and putting back the link it had to this record before (a
+  link the member made is never lost by 取り消す). **One already about another record keeps its topic and is linked here as
   well** (UX stage 5 S7, decision 4 of 2026-11-28; it used to ask 「…に切り替えますか？」): `addLink`, 「「見積の相談」をこのやること
-  にもつなぎました（主な話題はそのままです）［取り消す］」, 取り消す = `removeLink` only while the topic is unchanged (it never takes off
-  a link that became the topic). Linked already (any link, read from the summaries: `consultationLinksTo`) → 「…はもうこの
-  やることにつながっています」, nothing written and no 取り消す (it would take off a link made before). A topic another screen set
+  にもつなぎました（主な話題はそのままです）［取り消す］」, 取り消す = `removeLink` only while the topic is unchanged (none offered
+  when the record became the topic meanwhile; refused → 「取り消せませんでした。この相談の主な話題が変わったためです。」, never
+  「取り消しました」 while the link is still there). Linked already → 「…はもうこのやることにつながっています」, nothing written and
+  no 取り消す (it would take off a link made before). A topic another screen set
   between the drag and the drop is never replaced: the store's compare-and-change (`ifTopicRecordId`) answers it and the
   record is linked instead. Setting a topic clears `topicDetached`, so the next save keeps it (`chat-history-store.ts`
-  `patch`). Tests: `task-card.spec.ts` 「a consultation about another やること dropped…」, 「a consultation dragged as having no
-  topic, given one meanwhile…」, `tasks-list.spec.ts`.
+  `patch`). Tests: `task-card.spec.ts` 「a consultation about another やること dropped…」, 「取り消す of a dropped consultation
+  link, after its topic changed elsewhere…」, 「a consultation dragged as having no topic, given one since…」, 「取り消す after a
+  drop made a linked consultation about the やること keeps the earlier link」, `tasks-list.spec.ts`.
 - **Wording**: the card's zone says what happens — 「ここに落とすと、つながります」 with what may be
   dropped under it; the chat input's drop keeps its own 「ファイルをドロップして参照」 (the AI reads it).
 - **Where the drop answers** (owner 2026-11-03, 使い心地のメモ #4): at the place dropped on — on a card

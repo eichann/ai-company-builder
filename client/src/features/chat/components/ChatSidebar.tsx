@@ -209,7 +209,8 @@ export function ChatSidebar({ companyId, tabs, activeTabId, onSelectTab, onOpenS
     const expected = session.topicRecordId ?? null
     try {
       const after = await patchChatSession(companyId, session.id, { removeLink: ref, ifTopicRecordId: expected })
-      if (after && (after.topicRecordId ?? null) !== expected) setError(UNLINK_TOPIC_CHANGED)
+      if (!after) setError('相談が見つかりませんでした。消されたかもしれません。')
+      else if ((after.topicRecordId ?? null) !== expected) setError(UNLINK_TOPIC_CHANGED)
     } catch (e) { setError(e instanceof Error ? e.message : '変更を保存できませんでした。') }
   }
   // A conversation closed before anything was sent is not kept in the history.

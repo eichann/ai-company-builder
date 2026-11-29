@@ -1068,12 +1068,42 @@ test('a consultation about another やること dropped on the card is linked he
   expectNoPageErrors(state)
 })
 
-// The drag said 「no topic」 but another screen set one meanwhile: the topic is not replaced; the record is linked instead.
-test('a consultation dragged as having no topic, given one meanwhile, is linked rather than having its topic replaced', async ({ page }) => {
+// 取り消す after another screen changed the topic: the store takes nothing off (compare-and-change) and the card says so,
+// never 「取り消しました」 (Codex review of S7).
+test('取り消す of a dropped consultation link, after its topic changed elsewhere, takes nothing off and says why', async ({ page }) => {
+  const state = await openPreview(page, 'task-card')
+  const { links, drop } = await dropOnLinks(page, 'application/x-acb-consultation', { sessionId: 's-9', title: '会場の相談', topicRecordId: 'task-0000bb' })
+  await drop()
+  const done = links.getByRole('status').filter({ hasText: 'にもつなぎました' })
+  await page.evaluate(() => { (window as unknown as { __acbConsultations: Record<string, { topic?: string }> }).__acbConsultations['s-9'].topic = 'task-0000cc' })
+  await done.getByRole('button', { name: '取り消す' }).click()
+  await expect(links.getByRole('alert')).toHaveText('取り消せませんでした。この相談の主な話題が変わったためです。')
+  await expect(page.locator('#acted')).toHaveText('link s-9+task-0000aa,unchanged s-9')
+  expectNoPageErrors(state)
+})
+
+// The drag's copy is stale (it said 「no topic」, another screen set one since): the history read at the drop decides, so
+// the topic is not replaced; the record is linked instead (reviews of S7). The store's own compare-and-change covers a
+// change between that read and the write (chat-history-store.test.ts).
+test('a consultation dragged as having no topic, given one since, is linked rather than having its topic replaced', async ({ page }) => {
   const state = await openPreview(page, 'task-card')
   await (await dropOnLinks(page, 'application/x-acb-consultation', { sessionId: 's-9', title: '会場の相談' })).drop()
-  await expect(page.locator('#acted')).toHaveText('unchanged s-9,link s-9+task-0000aa')
   await expect(page.getByRole('status').filter({ hasText: 'にもつなぎました（主な話題はそのままです）' })).toBeVisible()
+  await expect(page.locator('#acted')).toHaveText('link s-9+task-0000aa')
+  expectNoPageErrors(state)
+})
+
+// A consultation with no topic that already links this やること (「いま見ているものにもつなぐ」) becomes one about it; 取り消す
+// takes the topic off and keeps the link the member made before (independent review of S7).
+test('取り消す after a drop made a linked consultation about the やること keeps the earlier link', async ({ page }) => {
+  const state = await openPreview(page, 'task-card')
+  await page.evaluate(() => { (window as unknown as { __acbConsultations: Record<string, { topic?: string; links: string[] }> }).__acbConsultations['s-9'] = { links: ['task-0000aa'] } })
+  const { links, drop } = await dropOnLinks(page, 'application/x-acb-consultation', { sessionId: 's-9', title: '会場の相談' })
+  await drop()
+  const done = links.getByRole('status').filter({ hasText: '「会場の相談」をこのやることについての相談にしました' })
+  await done.getByRole('button', { name: '取り消す' }).click()
+  await expect(page.locator('#acted')).toHaveText('topic s-9=task-0000aa,topic s-9=null,link s-9+task-0000aa')
+  await expect(links.getByRole('status').filter({ hasText: '取り消しました' })).toBeVisible()
   expectNoPageErrors(state)
 })
 

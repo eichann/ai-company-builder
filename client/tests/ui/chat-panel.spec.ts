@@ -1140,6 +1140,28 @@ test('「AIに相談する」 while a record is open: the new consultation carri
   await expect(page.locator('[data-topic-chip]').locator('visible=true')).toHaveCount(0)
 })
 
+// The starting topic waits for the first message (decision 8); the history answering a pin of the saved draft has no topic
+// yet, which is not a take-off: the chip stays and the first message still links the consultation (Codex review of S7).
+test('a saved draft of a new consultation about a record keeps its starting topic when pinned, and is linked with the first message', async ({ page }) => {
+  await page.goto('/tests/chat-header-ui.html?list=open&history=record&focus=task-0000aa&turn=manual&saves=1')
+  const list = page.getByRole('complementary', { name: 'AIへの相談' })
+  await list.getByRole('button', { name: 'AIに相談する' }).click()
+  const chip = page.locator('[data-topic-chip="composer"]').locator('visible=true')
+  await expect(chip).toHaveText('このやること：見積書を作り直す')
+  await input(page).click()
+  await page.keyboard.insertText('単価の')
+  const draftRow = list.locator('[data-conversation-id]').filter({ hasText: '下書き：単価の' })
+  await expect(draftRow).toHaveCount(1, { timeout: 10_000 })
+  await draftRow.getByRole('button', { name: 'ピン留め', exact: true }).click()
+  await expect(draftRow.getByRole('button', { name: 'ピン留めを解除' })).toBeVisible()
+  await expect(chip).toHaveText('このやること：見積書を作り直す')
+  await input(page).click()
+  await page.keyboard.press('Meta+Enter')
+  await turnStarted(page)
+  const flushed = await chat(page, c => c.requests.filter(r => r.path === 'flushChatSession').map(r => r.body?.topicRecordId ?? null))
+  expect(flushed.at(-1)).toBe('task-0000aa')
+})
+
 test('the screenshots of 「この件の相談」 for the owner (SCREENSHOTS=<dir>)', async ({ page }) => {
   const dir = process.env.SCREENSHOTS
   test.skip(!dir, 'only when SCREENSHOTS is set')

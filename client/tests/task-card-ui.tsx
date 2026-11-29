@@ -189,6 +189,8 @@ const acted: string[] = []
 const show = (id: string, line: string) => { acted.push(line); document.getElementById(id)!.textContent = acted.join(',') }
 
 const previewConsultations: Record<string, { topic?: string; links: string[] }> = { 's-9': { topic: 'task-0000bb', links: [] } }
+// A spec changes a consultation as another screen would (its topic meanwhile).
+;(window as unknown as { __acbConsultations: typeof previewConsultations }).__acbConsultations = previewConsultations
 
 installElectronAPI({
   getTaskCard: async () => ({ success: true, card }),
@@ -205,11 +207,11 @@ installElectronAPI({
   // This PC's consultations as the store keeps them (s-9 is about task-0000bb): topic and links, with its compare-and-change.
   patchChatSession: async (_c, sessionId, patch) => {
     const c = previewConsultations[sessionId] ??= { links: [] }
-    if (patch.ifTopicRecordId !== undefined && (c.topic ?? null) !== patch.ifTopicRecordId) { show('acted', `unchanged ${sessionId}`); return { topicRecordId: c.topic } as never }
+    if (patch.ifTopicRecordId !== undefined && (c.topic ?? null) !== patch.ifTopicRecordId) { show('acted', `unchanged ${sessionId}`); return { topicRecordId: c.topic, updatedAt: '', links: c.links.map(id => ({ kind: 'record', id, at: '' })) } as never }
     if (patch.topicRecordId !== undefined) { c.topic = patch.topicRecordId ?? undefined; show('acted', `topic ${sessionId}=${String(patch.topicRecordId)}`) }
     if (patch.addLink) { c.links.push(patch.addLink.id); show('acted', `link ${sessionId}+${patch.addLink.id}`) }
     if (patch.removeLink) { c.links = c.links.filter(id => id !== patch.removeLink!.id); show('acted', `link ${sessionId}-${patch.removeLink.id}`) }
-    return { topicRecordId: c.topic } as never
+    return { topicRecordId: c.topic, updatedAt: '', links: [...(c.topic ? [{ kind: 'record', id: c.topic, at: '', main: true }] : []), ...c.links.map(id => ({ kind: 'record', id, at: '' }))] } as never
   },
   getChatSessionSummaries: async () => Object.entries(previewConsultations).map(([id, c]) => ({
     id, companyId: 'co', title: id, createdAt: '', updatedAt: '', messageCount: 2, preview: '', ...(c.topic ? { topicRecordId: c.topic } : {}),

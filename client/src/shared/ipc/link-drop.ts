@@ -26,9 +26,13 @@ export function patchConsultation(companyId: string, sessionId: string, changes:
   return port.patchChatSession(companyId, sessionId, changes)
 }
 
-/** Whether the stored consultation links `recordId` already, by any link (unreadable answer: false). */
-export async function consultationLinksTo(companyId: string, sessionId: string, recordId: string, port: ConsultationTopics = window.electronAPI): Promise<boolean> {
-  const summaries = await Promise.resolve().then(() => port.getChatSessionSummaries(companyId)).catch(() => [])
-  const session = summaries.find(s => s.id === sessionId)
-  return !!session && (session.topicRecordId === recordId || !!session.links?.some(link => link.kind === 'record' && link.id === recordId))
+/**
+ * The stored consultation's topic now and whether it links `recordId` by a link besides the topic (null: not found, or the
+ * history could not be read — the caller goes by what the drag carried).
+ */
+export async function consultationLinkState(companyId: string, sessionId: string, recordId: string, port: ConsultationTopics = window.electronAPI): Promise<{ topic: string | null; linked: boolean } | null> {
+  const summaries = await Promise.resolve().then(() => port.getChatSessionSummaries(companyId)).catch(() => null)
+  const session = summaries?.find(s => s.id === sessionId)
+  if (!session) return null
+  return { topic: session.topicRecordId ?? null, linked: !!session.links?.some(link => link.kind === 'record' && link.id === recordId && !link.main) }
 }

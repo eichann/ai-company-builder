@@ -5,8 +5,10 @@ import { useInterval } from './useInterval'
 import { isPathWithin, normalizePathSeparators } from '../lib/path'
 import type { DropLinkChoice, DroppedThing } from '../../../shared/link-drop'
 import { draggedConsultation, draggedFilePaths, draggedRecord, isLinkableDrag } from '../lib/dragTypes'
-import { consultationLinksTo, dropLinkOnRecord, patchConsultation, undoDropLink, type ConsultationTopics, type LinkDrops } from '../ipc/link-drop'
+import { consultationLinkState, dropLinkOnRecord, patchConsultation, undoDropLink, type ConsultationTopics, type LinkDrops } from '../ipc/link-drop'
 import { topicOnDrop } from '../../../shared/consultation-topics'
+import { isRecordLink, linksOf } from '../../../shared/consultation-links'
+import type { ChatSession } from '../../../shared/chat-history'
 
 /** What the last drop left: what happened with ［取り消す］, a question with its choices, or why not. */
 export type LinkDropNotice =
@@ -35,6 +37,12 @@ export interface LinkDropOptions {
  * 2026-11-03, 使い心地のメモ #4); what was done (with ［取り消す］) and a question stay until the next drop.
  */
 export const DROP_REFUSAL_MS = 5000
+
+/** 取り消す of a link added by a drop, refused because the consultation's topic changed meanwhile. */
+export const UNDO_TOPIC_CHANGED = '取り消せませんでした。この相談の主な話題が変わったためです。'
+
+/** Whether the stored consultation still links `recordId` (by any link). */
+const linksTo = (session: ChatSession, recordId: string): boolean => !!linksOf(session)?.some(link => isRecordLink(link) && link.id === recordId)
 
 const companyPath = (path: string, rootPath: string): string | null => {
   const p = normalizePathSeparators(path)
@@ -83,22 +91,27 @@ export function useLinkDrop({ companyId, rootPath, targetWord, onChanged, localF
   }
 
   // A consultation dropped on a record (UX stage 5 S7, decision 4): one without a main topic takes this record as it; one
-  // about another record keeps its topic and is linked here as well. Each change is a compare-and-change on the topic
-  // (`ifTopicRecordId`), so a topic another screen set meanwhile is never replaced: the record is linked instead.
-  const topic = async (targetId: string, sessionId: string, title: string, before: string | undefined): Promise<void> => {
+  // about another record keeps its topic and is linked here as well. Its topic and links are read from the history at the
+  // drop (the drag's copy may be stale), and each change is a compare-and-change on the topic (`ifTopicRecordId`), so a
+  // topic another screen set meanwhile is never replaced: the record is linked instead.
+  const topic = async (targetId: string, sessionId: string, title: string, dragged: string | undefined): Promise<void> => {
     const name = `「${title || '相談'}」`
     const patch = (changes: Parameters<typeof patchConsultation>[2]) => patchConsultation(companyId, sessionId, changes, ports.topics).catch(() => null)
     const gone = () => setNotice(targetId, { kind: 'error', text: '相談が見つかりませんでした。消されたかもしれません。' })
+    const now = await consultationLinkState(companyId, sessionId, targetId, ports.topics)
+    let before = now ? now.topic ?? undefined : dragged
     if (topicOnDrop(before, targetId) === 'same') { setNotice(targetId, { kind: 'done', text: `${name}はもうこの${targetWord}についての相談です`, undo: null }); return }
     if (!before) {
       const after = await patch({ topicRecordId: targetId, ifTopicRecordId: null })
       if (!after) { gone(); return }
       if (after.topicRecordId === targetId) {
+        // Linked already (not as the topic): 取り消す puts that link back as it was, never takes it off.
+        const keepLink = !!now?.linked
         setNotice(targetId, {
           kind: 'done', text: `${name}をこの${targetWord}についての相談にしました`,
           undo: async () => {
-            const back = await patch({ topicRecordId: null, ifTopicRecordId: targetId })
-            setNotice(targetId, back && !back.topicRecordId ? { kind: 'done', text: '取り消しました', undo: null } : { kind: 'error', text: 'できませんでした。' })
+            const back = await patch({ topicRecordId: null, ifTopicRecordId: targetId, ...(keepLink ? { addLink: { kind: 'record' as const, id: targetId } } : {}) })
+            setNotice(targetId, back && !back.topicRecordId ? { kind: 'done', text: '取り消しました', undo: null } : { kind: 'error', text: UNDO_TOPIC_CHANGED })
             onChanged?.()
           },
         })
@@ -109,18 +122,20 @@ export function useLinkDrop({ companyId, rootPath, targetWord, onChanged, localF
       before = after.topicRecordId
     }
     // Linked here already: said so, and nothing to undo (取り消す must never take off a link the member made before).
-    if (await consultationLinksTo(companyId, sessionId, targetId, ports.topics)) {
+    if (now?.linked) {
       setNotice(targetId, { kind: 'done', text: `${name}はもうこの${targetWord}につながっています`, undo: null })
       return
     }
     const after = await patch({ addLink: { kind: 'record', id: targetId } })
     if (!after) { gone(); return }
+    // The topic as the link was added; it became this record meanwhile (another screen) → no 取り消す: that would take the topic off.
+    const topicThen = after.topicRecordId ?? null
     setNotice(targetId, {
       kind: 'done', text: `${name}をこの${targetWord}にもつなぎました（主な話題はそのままです）`,
-      undo: async () => {
-        // Taken off only while it is not the topic (it may have become one meanwhile).
-        const back = await patch({ removeLink: { kind: 'record', id: targetId }, ifTopicRecordId: after.topicRecordId ?? null })
-        setNotice(targetId, back && back.topicRecordId !== targetId ? { kind: 'done', text: '取り消しました', undo: null } : { kind: 'error', text: 'できませんでした。' })
+      undo: topicThen === targetId ? null : async () => {
+        // Taken off only while the topic is still what it was; done only when the link is really gone.
+        const back = await patch({ removeLink: { kind: 'record', id: targetId }, ifTopicRecordId: topicThen })
+        setNotice(targetId, back && !linksTo(back, targetId) ? { kind: 'done', text: '取り消しました', undo: null } : { kind: 'error', text: UNDO_TOPIC_CHANGED })
         onChanged?.()
       },
     })
