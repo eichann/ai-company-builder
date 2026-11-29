@@ -49,6 +49,8 @@ export interface DrivePlayerHooks {
   onAction(playerId: number, action: DrivePlayerAction): void
   /** The member pressed one of the app's shortcuts in the player (as in the document: `doc-view.ts`). */
   onShortcut(playerId: number, key: KeyInput): void
+  /** Where the player's playing video is (seconds, finite and >= 0: its own page's `at/<ms>`). */
+  onPosition(playerId: number, at: number): void
   /** The player's view went (closed, crashed). */
   onGone(playerId: number): void
   /** The player's page stayed refused by its session's hook, loaded again and again (`doc-view.ts`): it would stay blank. */
@@ -120,6 +122,8 @@ interface Player {
   placedAt: number
   /** Where its video was when it was hidden while playing (seconds): ［続きから再生］ starts there. */
   resumeAt: number
+  /** Where its playing page last said its video was (seconds): used when the page does not answer in time on hiding. */
+  lastAt: number
   /** Its page now is the 「もう一度」 shown because the page before stayed refused (`onPageRefused`): never shown again for itself. */
   pageRefused: boolean
 }
@@ -188,7 +192,8 @@ export function createDrivePlayers(deps: DrivePlayersDeps) {
     const asked = p.handle ? p.handle.suspend().catch(() => null) : Promise.resolve(null)
     void asked.then(at => {
       if (p.closed || p.view.kind !== 'playing') return
-      p.resumeAt = typeof at === 'number' && Number.isFinite(at) && at > 0 ? at : 0
+      // A hidden page answers late on a busy computer (throttled): then where it last said it was.
+      p.resumeAt = typeof at === 'number' && Number.isFinite(at) && at > 0 ? at : p.lastAt
       show(p, { kind: 'paused' })
       for (const stream of p.streams) stream.abort()
       p.streams.clear()
@@ -239,6 +244,10 @@ export function createDrivePlayers(deps: DrivePlayersDeps) {
       const v = p && views.get(p.viewId)
       if (p && v && !p.closed) deps.notify?.(v.windowId, { viewId: p.viewId, kind: 'shortcut', key })
     },
+    onPosition(playerId, at) {
+      const p = byPage.get(playerId)
+      if (p && !p.closed && p.view.kind === 'playing' && Number.isFinite(at) && at >= 0) p.lastAt = at
+    },
     onGone(playerId) {
       const p = byPage.get(playerId)
       if (p) close(p)
@@ -280,7 +289,7 @@ export function createDrivePlayers(deps: DrivePlayersDeps) {
   const make = (viewId: number, fileId: string, overlay: boolean): Player | null => {
     const v = views.get(viewId)
     if (!v) return null
-    const p: Player = { token: newToken(), viewId, fileId, overlay, handle: null, closed: false, view: { kind: 'poster' }, version: 0, placement: null, streams: new Set(), picking: null, placedAt: now(), resumeAt: 0, pageRefused: false }
+    const p: Player = { token: newToken(), viewId, fileId, overlay, handle: null, closed: false, view: { kind: 'poster' }, version: 0, placement: null, streams: new Set(), picking: null, placedAt: now(), resumeAt: 0, lastAt: 0, pageRefused: false }
     byToken.set(p.token, p)
     void (shell ??= deps.shell(server)).create(v.windowId, hooks).then(handle => {
       if (!handle) { close(p); return }
@@ -402,6 +411,7 @@ export function createDrivePlayers(deps: DrivePlayersDeps) {
     if (first.ok) {
       const at = p.resumeAt
       p.resumeAt = 0
+      p.lastAt = at
       show(p, at > 0 ? { kind: 'playing', at } : { kind: 'playing' })
     }
     else if (first.status === 0) show(p, { kind: 'error', message: DRIVE_PLAYER_WORDS.offline, retry: true, browser: true })
