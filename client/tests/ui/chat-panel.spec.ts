@@ -489,7 +489,8 @@ test('a group heading folds its rows, stays folded after a reload, and a search 
 
   await heading.click()
   await expect(heading).toHaveAttribute('aria-expanded', 'false')
-  await expect(heading).toContainText('1件')
+  // Only a blank new consultation in the group: not counted, so no 「1件」 (nor 「0件」).
+  await expect(heading).not.toContainText('件')
   await expect(row).toBeHidden()
   // The conversation itself stays on screen.
   await expect(input(page)).toBeVisible()

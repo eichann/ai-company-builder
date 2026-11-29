@@ -1,6 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { buildConversationRows, rowsAboutRecord, markMatches, paginateConversationRows, paletteConsultations, listCountText } from './conversationRows'
+import { buildConversationRows, rowsAboutRecord, markMatches, paginateConversationRows, paletteConsultations, listCountText, consultationCount } from './conversationRows'
 import type { ChatSessionSummary } from '../../../shared/chat-history'
 const session = (id: string, extra: Partial<ChatSessionSummary> = {}): ChatSessionSummary => ({ id, companyId: 'company', title: id, messageCount: 0, preview: '', createdAt: '2026-01-01', updatedAt: '2026-01-01', ...extra })
 test('open conversations appear once, ahead of pinned and closed history', () => {
@@ -93,7 +93,24 @@ test('the matched part is marked the way the search matches it (width and case f
   assert.equal(marked('見積書', '  '), '見積書')
 })
 test('the count line never says 「0件の相談」 beside 「まだ相談はありません」 (20番-8); a search still says 「0件」', () => {
-  assert.equal(listCountText(0, false), null)
-  assert.equal(listCountText(3, false), '3件の相談')
-  assert.equal(listCountText(0, true), '0件')
+  const rows = (n: number) => buildConversationRows(Array.from({ length: n }, (_, i) => session(`s${i}`, { sent: true })), [], '')
+  assert.equal(listCountText(rows(0), false), null)
+  assert.equal(listCountText(rows(3), false), '3件の相談')
+  assert.equal(listCountText(rows(0), true), '0件')
+})
+test('a blank new consultation is not counted: the first day says nothing, not 「1件の相談」', () => {
+  const blankTab = { id: 'blank', title: '新しい相談', sessionId: null }
+  // The first day: only the blank tab the app opened.
+  assert.equal(listCountText(buildConversationRows([], [blankTab], ''), false), null)
+  // Stored but never sent, no draft: still not a consultation.
+  const stored = buildConversationRows([session('unsent', { sent: false })], [{ id: 't', title: '新しい相談', sessionId: 'unsent' }], '')
+  assert.equal(listCountText(stored, false), null)
+  // Once something was sent (or a draft written), it counts; the blank tab beside it still does not.
+  const had = buildConversationRows([session('had', { sent: true }), session('draft', { sent: false, draftInput: '見積の件' })], [blankTab], '')
+  assert.equal(listCountText(had, false), '2件の相談')
+})
+test('a group heading counts like the list: the blank tab is left out, a search counts the rows it shows', () => {
+  const rows = buildConversationRows([session('had', { sent: true })], [{ id: 'blank', title: '新しい相談', sessionId: null }], '')
+  assert.equal(consultationCount(rows, false), 1)
+  assert.equal(consultationCount(rows, true), 2)
 })
