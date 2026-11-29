@@ -268,13 +268,14 @@ D7–D9, confirmed 2026-10-30).
   片づける / 開き直す unchanged) and the consultation on the right; opening something never changes the consultation.
   **No bottom panel**: until the inbox is a destination (S2) the title bar's ［受け箱］ / ⌘J lay the inbox over the
   middle (over the list column too under a wide destination or the not-downloaded prompt), and choosing a destination
-  or opening another tab puts it away. Its sizes are `features/workspace/destinationLayout.ts` (pure, tested): the
+  or opening a tab (the one shown included) puts it away. Its sizes are `features/workspace/destinationLayout.ts` (pure, tested): the
   split tree's rules on the window less the strip, saved under `frameLayout:<company id>` = `{ version: 1, list, chat }`
   (`useSplitLayout`'s `LayoutStorage`); it never writes the classic `layout:<company id>`, so switching back shows the
   classic layout as it was. **The switch** is `src/app/frameChoice.ts`: this PC only (localStorage `appFrame` =
   `classic` | `destinations`; unreadable or unknown → the default, **`destinations`** during the four weeks), one item
   in あなたの丸 → 「表示・言語」 (「前の画面の形に戻す」 / 「新しい画面の形にする」); AppShell picks the frame and its
-  order. Both frames' checks: `tests/ui/frame-parity.spec.ts` (`skill-layout-ui.html?frame=classic|destinations`; the
+  order. The consultation and the open tabs stay mounted across a switch (`shared/hooks/useKeptPart.tsx`: a portal
+  into a node each frame only lends a spot), so a reply being written or an unsaved edit is never cut. Both frames' checks: `tests/ui/frame-parity.spec.ts` (`skill-layout-ui.html?frame=classic|destinations`; the
   preview starts classic when no frame is given). After the four weeks one PR deletes `ClassicFrame`, its order, the
   switch and the classic key's reading.
 - **Destinations (2026-11-29, UX stage 5 M2b).** A feature that has a place on the main screen

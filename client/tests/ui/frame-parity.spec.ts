@@ -107,10 +107,32 @@ for (const frame of FRAMES) {
       await inFrame(page, there)
       expectNoPageErrors(state)
     })
+
+    test('switching the frame keeps the consultation and the open tabs mounted (a reply being written is not cut)', async ({ page }) => {
+      const state = await openPreview(page, 'skill-layout', { frame, manual: '1' })
+      const message = page.getByText('営業部の訪問メモ_1123.md を読んで、A社の田村さんへのお礼メールの下書きを')
+      await place(page, /^ファイル$/).click()
+      await page.getByRole('button', { name: 'はじめに.md' }).dblclick()
+      const doc = tab(page, '/Users/yamada/AI Company Builder/検証A社/はじめに.md')
+      await expect(doc).toBeVisible()
+      // Marks on the very elements: an unmount and mount again would draw new ones without them.
+      await message.evaluate(el => { (el as HTMLElement).dataset.keptMark = 'chat' })
+      await doc.evaluate(el => { (el as HTMLElement).dataset.keptMark = 'tab' })
+
+      await switchFrame(page, frame)
+      await inFrame(page, other(frame))
+      await expect(page.locator('[data-kept-mark="chat"]')).toBeVisible()
+      await expect(page.locator('[data-kept-mark="tab"]')).toBeVisible()
+      await switchFrame(page, other(frame))
+      await inFrame(page, frame)
+      await expect(page.locator('[data-kept-mark="chat"]')).toBeVisible()
+      await expect(page.locator('[data-kept-mark="tab"]')).toBeVisible()
+      expectNoPageErrors(state)
+    })
   })
 }
 
-test('the new frame has no bottom panel: the title bar’s 受け箱 lays the inbox over the middle, and choosing a destination puts it away', async ({ page }) => {
+test('the new frame has no bottom panel: the title bar’s 受け箱 lays the inbox over the middle; opening a tab or choosing a destination puts it away', async ({ page }) => {
   const state = await openPreview(page, 'skill-layout', { frame: 'destinations', tasks: '1', inbox: '1' })
   await place(page, /^ファイル$/).click()
   await page.getByRole('button', { name: /^受け箱/ }).first().click()
@@ -121,6 +143,14 @@ test('the new frame has no bottom panel: the title bar’s 受け箱 lays the in
   await expect(page.getByRole('button', { name: 'README.md' })).toBeVisible()
   await page.screenshot({ path: 'test-results/frame-destinations-inbox.png' })
   await page.getByRole('button', { name: '受け箱を閉じる (⌘J)' }).click()
+  await expect(inbox).toHaveCount(0)
+
+  // Opening the file already shown puts the inbox away too (the middle shows what was asked for).
+  await page.getByRole('button', { name: 'README.md' }).dblclick()
+  await expect(tab(page, `${ROOT}/README.md`)).toBeVisible()
+  await page.getByRole('button', { name: /^受け箱/ }).first().click()
+  await expect(inbox).toBeVisible()
+  await page.getByRole('button', { name: 'README.md' }).click()
   await expect(inbox).toHaveCount(0)
 
   await page.getByRole('button', { name: /^受け箱/ }).first().click()

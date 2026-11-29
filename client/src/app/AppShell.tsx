@@ -44,6 +44,7 @@ import { LayoutControls } from '../features/workspace/components/LayoutControls'
 import type { BottomPanelContent } from '../features/workspace/components/BottomPanel'
 import { DepartmentBar } from '../features/workspace/components/DepartmentBar'
 import { useSplitLayout } from '../features/workspace/hooks/useSplitLayout'
+import { useKeptPart } from '../shared/hooks/useKeptPart'
 import { useDepartmentSelection } from '../features/workspace/hooks/useDepartmentSelection'
 import { useDepartmentAvailability } from '../features/workspace/hooks/useDepartmentAvailability'
 import { withPaneShown } from '../features/workspace/layoutTree'
@@ -194,8 +195,17 @@ export function AppShell({ bottomPanel, inboxNewsSince }: AppShellProps = {}) {
       return { ...prev, [id]: look }
     })
   }, [setRecordLooks])
-  const { previewFilePath, openFile: handleOpenFile, pinFile: handlePinFile, selectFile: handleSelectOpenFile, closeFile: handleCloseFile, closeTabs, openTabs: reopenTabs } =
+  // The bottom panel starts closed at every start (owner decision 6); only its height is saved.
+  // In the destination frame the same state lays the inbox over the middle (it has no bottom panel).
+  const [bottomOpen, setBottomOpen] = useState(false)
+  // Which frame arranges the screen: this PC's choice, the new one by default (frameChoice.ts).
+  const [frame, setFrame] = useState<AppFrame>(() => readFrameChoice(localStore()))
+  const chooseFrame = (next: AppFrame) => { writeFrameChoice(localStore(), next); setFrame(next) }
+  const { previewFilePath, openFile: openFileTab, pinFile: handlePinFile, selectFile: selectFileTab, closeFile: handleCloseFile, closeTabs, openTabs: reopenTabs } =
     useEditorTabs({ openFiles, setOpenFiles, activeFilePath, setActiveFilePath })
+  // In the destination frame the inbox lies over the middle: opening or choosing a tab (the one shown included) puts it away.
+  const handleOpenFile = useCallback((path: string) => { if (frame === 'destinations') setBottomOpen(false); openFileTab(path) }, [frame, openFileTab])
+  const handleSelectOpenFile = useCallback((path: string) => { if (frame === 'destinations') setBottomOpen(false); selectFileTab(path) }, [frame, selectFileTab])
   // 「タブを片づける」 (tabs.tidy / list / restore, also the AI's) and the daily tidy; 固定 tabs stay.
   const tidying = useTabTidying({ companyId: currentCompany?.id, rootPath, openTabs: openFiles, pinnedTabs, setPinnedTabs, recordLooks, closeTabs,
     reopenTabs: keys => { reopenTabs(keys); if (middleHidden.current && keys.length > 0) setLeftTab('files') } })
@@ -214,18 +224,6 @@ export function AppShell({ bottomPanel, inboxNewsSince }: AppShellProps = {}) {
   const setPaneShown = useCallback((paneId: string, shown?: boolean) => setHidden(h => withPaneShown(h, paneId, shown)), [])
   const toggleChat = useCallback(() => setPaneShown('chat'), [setPaneShown])
   const toggleLeft = useCallback(() => setPaneShown('fileTree'), [setPaneShown])
-  // The bottom panel starts closed at every start (owner decision 6); only its height is saved.
-  // In the destination frame the same state lays the inbox over the middle (it has no bottom panel).
-  const [bottomOpen, setBottomOpen] = useState(false)
-  // Which frame arranges the screen: this PC's choice, the new one by default (frameChoice.ts).
-  const [frame, setFrame] = useState<AppFrame>(() => readFrameChoice(localStore()))
-  const chooseFrame = (next: AppFrame) => { writeFrameChoice(localStore(), next); setFrame(next) }
-  // The inbox laid over the middle steps aside when something else is opened there.
-  const [coverSeenTab, setCoverSeenTab] = useState(activeFilePath)
-  if (coverSeenTab !== activeFilePath) {
-    setCoverSeenTab(activeFilePath)
-    if (frame === 'destinations' && bottomOpen) setBottomOpen(false)
-  }
   // A left tab asked for (⌘⇧F, 今日のフォルダ, 「あなたの番」, a folder link) shows the column too, even when it is already the chosen tab.
   const showLeftTab = useCallback((id: string) => { setLeftTab(id); setPaneShown('fileTree', true) }, [setLeftTab, setPaneShown])
 
@@ -797,6 +795,23 @@ export function AppShell({ bottomPanel, inboxNewsSince }: AppShellProps = {}) {
       reviewFrame={EDITOR_REVIEW_FRAME}
     />
   )
+  const chatPane = (paneId: string) => (
+    <ChatPanel
+      departmentPath={rootPath}
+      activeDepartment={isCompanyWide ? undefined : selectedDept ? { name: selectedDept.name, folder: selectedDept.folder } : undefined}
+      slashCommands={slashCommands}
+      paneId={paneId}
+      aiTurnQueue={aiTurns}
+      onAiTurnItems={setAiTurnItems}
+      features={features}
+      focus={activeRecordId ? { recordId: activeRecordId, title: recordLooks[activeRecordId]?.title ?? '' } : null}
+      todayFolder={today.folderNow}
+    />
+  )
+  // The consultation and the open tabs stay mounted when the member switches frames: a reply being written
+  // or an unsaved edit is never cut by rearranging the screen.
+  const keptChat = useKeptPart(chatPane('chat'))
+  const keptTabs = useKeptPart(openTabs)
   const parts: FrameParts = {
     titleBar,
     overlays: <>
@@ -806,20 +821,8 @@ export function AppShell({ bottomPanel, inboxNewsSince }: AppShellProps = {}) {
     </>,
     departments: departmentBar,
     places: { panels: leftPanels, selectedId: leftTab, onSelect: selectLeftTab },
-    openTabs,
-    renderChat: paneId => (
-      <ChatPanel
-        departmentPath={rootPath}
-        activeDepartment={isCompanyWide ? undefined : selectedDept ? { name: selectedDept.name, folder: selectedDept.folder } : undefined}
-        slashCommands={slashCommands}
-        paneId={paneId}
-        aiTurnQueue={aiTurns}
-        onAiTurnItems={setAiTurnItems}
-        features={features}
-        focus={activeRecordId ? { recordId: activeRecordId, title: recordLooks[activeRecordId]?.title ?? '' } : null}
-        todayFolder={today.folderNow}
-      />
-    ),
+    openTabs: keptTabs.place('h-full'),
+    renderChat: paneId => paneId === 'chat' ? keptChat.place('h-full') : chatPane(paneId),
     inbox: panel,
     notDownloaded: isSelectedDeptUnsynced ? (
       <DepartmentDownloadPrompt
@@ -896,14 +899,17 @@ export function AppShell({ bottomPanel, inboxNewsSince }: AppShellProps = {}) {
     </>,
   }
 
-  if (frame === 'destinations') {
-    return (
-      <DestinationFrame parts={parts} split={split} hidden={hidden} leftWide={shownLeft?.kind === 'wide'} middleShown={middleShown}
-        inboxOpen={bottomOpen} onCloseInbox={() => setBottomOpen(false)} onToggleChat={toggleChat} />
-    )
-  }
   return (
-    <ClassicFrame parts={parts} split={split} hidden={hidden} leftWide={shownLeft?.kind === 'wide'} middleShown={middleShown}
-      bottomOpen={bottomOpen} onCloseBottom={() => setBottomOpen(false)} onToggleLeft={toggleLeft} onToggleChat={toggleChat} />
+    <>
+      {frame === 'destinations' ? (
+        <DestinationFrame parts={parts} split={split} hidden={hidden} leftWide={shownLeft?.kind === 'wide'} middleShown={middleShown}
+          inboxOpen={bottomOpen} onCloseInbox={() => setBottomOpen(false)} onToggleChat={toggleChat} />
+      ) : (
+        <ClassicFrame parts={parts} split={split} hidden={hidden} leftWide={shownLeft?.kind === 'wide'} middleShown={middleShown}
+          bottomOpen={bottomOpen} onCloseBottom={() => setBottomOpen(false)} onToggleLeft={toggleLeft} onToggleChat={toggleChat} />
+      )}
+      {keptChat.portal}
+      {keptTabs.portal}
+    </>
   )
 }
