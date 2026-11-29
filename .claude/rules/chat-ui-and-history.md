@@ -175,8 +175,9 @@ one place an added agent brings its own controls; everything else asks the regis
 - **「この件の相談」: the record open in the middle** (owner 2026-11-26, replacing the narrowed list of
   2026-11-02 and its 「表示中の相談（このことについての相談ではありません）」 box: the whole list disappearing read as odd).
   Opening a record (AppShell's `activeRecordId`, given as `focus`) never hides the list and never switches the
-  consultation on screen. Above the full list, a small section 「この件の相談（N）」 lists the consultations whose
-  stored main topic (`topicRecordId`) is that record itself — never those of the things inside it (a 案件's やること's
+  consultation on screen. Above the full list, a small section 「この件の相談（N）」 lists the consultations linked to
+  that record itself — as their main topic (`topicRecordId`) or by another link (`links`, UX stage 5 S6, decision 7):
+  main-topic ones first — never those of the things inside it (a 案件's やること's
   consultations show when that やること is open) — from all rows, not only the loaded page (`rowsAboutRecord` in
   `conversationRows.ts`; one line each: state, title, date; pressing it opens it like its row). The full list below is
   unchanged; the same rows carry a small 「この件」 mark (`StatusBadge` `selected`). None → one quiet line
@@ -191,6 +192,30 @@ one place an added agent brings its own controls; everything else asks the regis
   `tests/ui/chat-panel.spec.ts` (「a record open in the middle…」, 「a record with no consultation…」, 「「AIに相談する」
   while a record is open…」; preview `chat-header-ui.html?history=record&focus=task-0000aa|task-0000cc`,
   `SCREENSHOTS=<dir>` shoots the five states).
+- **Link marks and 「いま見ているものの相談だけ」** (UX stage 5 S6, decisions 8・9・12・13 of 2026-11-28). The list stays
+  ChatSidebar; it only adds:
+  - **A row's mark**: the first linked record the member may read — the main topic when readable — (link mark,
+    `ThingIcon`, title) and 「ほか N 件」 for the other readable links (`linkedRecordIds` → `linkMarkOf`,
+    `moreLinksText`). Every linked id is asked through `recordViews:topics` as before; a record answered null (not
+    readable) or not answered yet is neither shown nor counted, so the count never tells of a record the member cannot
+    see. The search still matches the shown record's title. The topic chip in the header adds the same 「ほか N 件」
+    (`TopicChip` `otherLinkIds`, from `useChatHistory`'s `otherLinkIds`: the stored links at restore and on this
+    conversation's patches); the composer chip does not.
+  - **The switch 「いま見ているものの相談だけ」** (shared `Switch`, under the search box): narrows the list to
+    consultations linked to what is viewed now by any link (`rowsLinkedTo`; counts follow). "Viewed now" is the same
+    `focus` prop as 「この件の相談」 (AppShell's `activeRecordId`): no new channel, no feature import. In memory only, not
+    remembered, no setting. Nothing viewed → off, disabled, with 「やることや案件を開くと、その相談だけに絞れます」 as its
+    description; closing the record turns it off (so a later record never narrows by itself); moving to another record
+    keeps it on. Nothing linked → 「いま見ているものの相談はありません。」. Hiding rows never switches the conversation; a
+    blank new consultation shows once stored (its first words), like 「この件の相談」.
+  - **A record's 「つながっているもの」** (`recordConsultationsStore` `consultationsByRecord`) lists the consultations linking
+    it otherwise too, after the main-topic ones; only a main one (`LinkedConsultation.main`) offers
+    「このやることから外す」 (it takes the topic off; another link is not that card's topic). 「相談する」 still continues only a
+    consultation whose main topic it is (`consultationAbout`).
+  Tests: `src/features/chat/conversation-rows.test.ts` (mark and ほか N 件 readable only, filter by any link, main first),
+  `src/features/chat/recordConsultations.test.ts`, `src/shared/ui/consultationLinks.test.ts` (no detach for a non-main
+  link), `tests/ui/chat-panel.spec.ts` 「links besides the main topic…」, 「「いま見ているものの相談だけ」…」 (preview
+  `chat-header-ui.html?history=record&links=1&focus=<id>`).
 - **A record dropped on the input** (owner, 2026-11-03 「使い心地のメモ」 #5). A record drag (a task row,
   a 探す row, a record tab in the middle; `tasks-ui.md` "Drag sources") onto the composer:
   - **The drop frame says what will happen** (`features/chat/recordDrop.ts` `composerDragOf` /
@@ -376,7 +401,7 @@ request / status shapes and their checks, `closeStopsTheAI`), the window registr
   `client/tests/consultation-task.test.ts`. The line 「この回は、会社の記録…の道具なしで答えています」
   (`data-record-tools-missing`, `records.md` "When the record tools are missing") is live only: never stored.
 - **Links (つながり) are metadata too** (UX stage 5 M1, owner 2026-11-29: one consultation links to many
-  things; stored only, no screen uses them yet). `links` holds every link, the main topic included as the
+  things; S6 shows them in the list — "Link marks" above —, nothing on screen adds one yet). `links` holds every link, the main topic included as the
   one `main` link; `topicRecordId` stays its copy for older apps and wins when the two disagree. One place
   keeps them right: the store, with the rules as pure functions in `client/shared/consultation-links.ts`.
   - Only `patch` changes them: `addLink` / `removeLink` (`{ kind: 'record', id }`, on `chatHistory:patchSession`;
@@ -395,7 +420,8 @@ request / status shapes and their checks, `closeStopsTheAI`), the window registr
     a record link keeps fields a newer app added. A save that brings a topic that is not a record id keeps
     no topic, so the topic and its main link never differ.
   - Summaries carry `links` without their times (known kinds only). `isEmptyConversation` does not look at
-    links yet: the screen that first adds a link to an unsent consultation must make it count (stage 5).
+    links yet: S6 only shows links and adds none; the screen that first adds a link to an unsent consultation (S7)
+    must make it count.
   - An app older than this one drops `links` on its own save (the main topic survives through
     `topicRecordId`); hence stage 5's screens ship only after this store has been released once.
   Tests: `client/tests/consultation-links.test.ts`, `client/tests/chat-history-store.test.ts` 「links…」

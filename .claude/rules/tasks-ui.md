@@ -445,8 +445,8 @@ what is linked **directly**, one group per kind by its plain name (`typeLabel` =
 `src/shared/lib/linkGroups.ts`; a bundle's やること first), three rows per kind and the rest under
 「ほか n 件」 (`foldLinks`). Rows show the name, not the state; a finished request (`finished`) is
 faint and struck through. A file's own 「つながっているもの」 uses the same column. Its 「AIへの相談」
-group lists this PC's consultations whose main topic is the record (`topicRecordId`;
-`features/chat/recordConsultationsStore.ts`, read when a screen first asks and on every history
+group lists this PC's consultations whose main topic is the record (`topicRecordId`), then those linking it otherwise
+(`links`, UX stage 5 S6; `features/chat/recordConsultationsStore.ts`, read when a screen first asks and on every history
 change, given by AppShell) — each opens with `chat.openConsultation` — and offers **one** button
 (owner 2026-11-02): with ≥ 1 consultation listed only ［＋新しい相談］ (`chat.consultAbout` with
 `fresh`; the rows open the existing ones), with none only ［相談する］ (starts one;
@@ -695,7 +695,7 @@ The list and the card are complete without Gmail / Slack; following mail and cha
   input, `chat-ui-and-history.md` "A record dropped on the input" —, opens the card; it replaces the task instruction chip for
   the same task). A record the member cannot read shows no chip.
 - **Taking it off**: the chip's × or the card's consultation row 「…」→「このやることから外す」
-  (`consultationLinks(…, onDetach)`, composed by AppShell) → `patchChatSession { topicRecordId: null }`
+  (`consultationLinks(…, onDetach)`, composed by AppShell; only on a row whose main topic is the card) → `patchChatSession { topicRecordId: null }`
   → `topicDetached`: no topic is set by itself again, no more automatic links (`chat-ui-and-history.md`
   "History store"). The consultation and the links already made stay.
 - **New files are linked** (`chat-server.ts`, a consultation whose topic is a `task-` record; not an
