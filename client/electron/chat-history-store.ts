@@ -5,6 +5,7 @@ import type { ChatSession, ChatSaveResult, ChatMetadataPatch, ChatSessionSummary
 import { normalizeSearchText, summarizeSession } from '../shared/chat-history-summary'
 import { isAgentId } from '../shared/agents/registry'
 import { TOPIC_RECORD_RE } from '../shared/task-consult'
+import { linksOf, reconcileLinks, withLinkAdded, withLinkRemoved } from '../shared/consultation-links'
 
 interface HistoryFile {
   sessions: ChatSession[]
@@ -234,6 +235,15 @@ export class ChatHistoryStore {
       data.sessions[index] = s
       entry.byId.set(s.id, s)
     }
+    // Links an older app left out of step with its topic are put right in memory (not written for it).
+    for (const [index, s] of data.sessions.entries()) {
+      const links = linksOf(s)
+      if (JSON.stringify(links) === JSON.stringify(s.links)) continue
+      const fixed = { ...s }
+      setLinks(fixed, links)
+      data.sessions[index] = fixed
+      entry.byId.set(s.id, fixed)
+    }
     this.entries.set(companyId, entry)
     if (repaired.length > 0) this.schedule(companyId, entry)
     return entry
@@ -418,6 +428,7 @@ export class ChatHistoryStore {
         (!sameWriter && (incoming.revision ?? 0) !== (existing.revision ?? 0)))) {
       return { status: 'conflict', session: existing }
     }
+    const now = new Date().toISOString()
     const session: ChatSession = {
       ...incoming,
       // Metadata is edited through patch(), not a stale full-conversation snapshot.
@@ -438,8 +449,15 @@ export class ChatHistoryStore {
       // words in another shape (a newer app's fields, a restore) keeps the time and the list's order.
       updatedAt: existing && (existing.draftInput ?? '') === (incoming.draftInput ?? '') &&
         sameConversation(existing.messages, incoming.messages)
-        ? existing.updatedAt : new Date().toISOString(),
+        ? existing.updatedAt : now,
     }
+    // A topic a save brings is a record id, as patch() requires, so it always has its main link
+    // (one an earlier version stored is left as it is).
+    if (session.topicRecordId !== existing?.topicRecordId &&
+        !(typeof session.topicRecordId === 'string' && TOPIC_RECORD_RE.test(session.topicRecordId))) delete session.topicRecordId
+    // Links are metadata: never taken from a save (only patch() changes them). The kept links, with
+    // the topic as their main one (a first save carrying 「相談する」's topic adds it).
+    setLinks(session, reconcileLinks(existing?.links, session.topicRecordId, now))
     this.replace(entry, session)
     this.schedule(companyId, entry)
     return { status: 'saved', session }
@@ -478,6 +496,21 @@ export class ChatHistoryStore {
       // Set by the member (a consultation dropped on a やること): a later save must keep it.
       delete session.topicDetached
     }
+    // Links follow the topic (a changed topic replaces the main link), then the patch's own link
+    // changes. Anything refused throws before the session is replaced: a patch applies whole or not at all.
+    const now = new Date().toISOString()
+    let links = reconcileLinks(existing.links, session.topicRecordId, now)
+    if (patch.addLink !== undefined) links = withLinkAdded(links, patch.addLink, now)
+    if (patch.removeLink !== undefined) {
+      const removed = withLinkRemoved(links, patch.removeLink)
+      links = removed.links
+      // The member took the main topic off: as `topicRecordId: null`; no other link becomes the topic.
+      if (removed.removedMain) {
+        delete session.topicRecordId
+        session.topicDetached = true
+      }
+    }
+    setLinks(session, links)
     this.replace(entry, session)
     this.schedule(companyId, entry)
     return session
@@ -494,6 +527,12 @@ export class ChatHistoryStore {
     // No coalescing window: the deleted conversation leaves the disk (and the backup) right away.
     this.schedule(companyId, entry, 0)
   }
+}
+
+/** Sets or removes `links` on a session being built (never one already handed out). */
+function setLinks(session: ChatSession, links: ChatSession['links']): void {
+  if (links) session.links = links
+  else delete session.links
 }
 
 /** Same messages as before (the autosave sends the whole conversation each time). */
