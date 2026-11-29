@@ -228,7 +228,7 @@ export const ChatPanelChat = memo(function ChatPanelChat({ tabId, isShown, depar
   stampNewMessages(timestampsRef.current, messages)
 
   // The conversation in the history store: restore, autosave, flush, new chat.
-  const { isRestoringSession, historyReadyRef, deletedRef, unmountedRef, messagesRef, titleGenerationDoneRef, customTitleRef, minutesIdRef, topicRecordId: topicShown, setTopic, otherLinkIds, replyStyle, setReplyStyle, startNewChat } = useChatHistory({
+  const { isRestoringSession, historyReadyRef, deletedRef, unmountedRef, messagesRef, titleGenerationDoneRef, customTitleRef, minutesIdRef, topicRecordId: topicShown, restoredStartTopic, setTopic, otherLinkIds, replyStyle, setReplyStyle, startNewChat } = useChatHistory({
     conversation,
     initialSessionId,
     initialTopicRecordId,
@@ -534,8 +534,9 @@ export const ChatPanelChat = memo(function ChatPanelChat({ tabId, isShown, depar
   }, [messages])
 
   // The topic this new consultation started with (the record open in the middle), until the member's first message:
-  // a proposal by the input, not yet the consultation's heading. A dropped record's topic stays under the header.
-  const topicBeforeFirstMessage = !!topicShown && topicShown === initialTopicRecordId && !messages.some(message => message.role === 'user')
+  // a proposal by the input, not yet the consultation's heading (also when a restored draft brought it back). A dropped
+  // record's topic stays under the header.
+  const topicBeforeFirstMessage = !!topicShown && topicShown === (initialTopicRecordId ?? restoredStartTopic) && !messages.some(message => message.role === 'user')
   const removeTopic = useCallback(() => {
     const sessionId = appSessionIdRef.current
     setTopic(null)

@@ -189,8 +189,16 @@ const acted: string[] = []
 const show = (id: string, line: string) => { acted.push(line); document.getElementById(id)!.textContent = acted.join(',') }
 
 const previewConsultations: Record<string, { topic?: string; links: string[] }> = { 's-9': { topic: 'task-0000bb', links: [] } }
-// A spec changes a consultation as another screen would (its topic meanwhile).
+const linkTimes: Record<string, string> = {}
+let linkClock = 0
+const stampLink = (sessionId: string, id: string) => { linkTimes[`${sessionId}:${id}`] = new Date(Date.UTC(2026, 10, 29, 0, 0, ++linkClock)).toISOString() }
+// A spec changes a consultation as another screen would (its topic meanwhile; `__acbRelink`: the same link made again).
 ;(window as unknown as { __acbConsultations: typeof previewConsultations }).__acbConsultations = previewConsultations
+;(window as unknown as { __acbRelink: (sessionId: string, id: string) => void }).__acbRelink = (sessionId, id) => {
+  const c = previewConsultations[sessionId] ??= { links: [] }
+  if (!c.links.includes(id)) c.links.push(id)
+  stampLink(sessionId, id)
+}
 
 installElectronAPI({
   getTaskCard: async () => ({ success: true, card }),
@@ -207,11 +215,15 @@ installElectronAPI({
   // This PC's consultations as the store keeps them (s-9 is about task-0000bb): topic and links, with its compare-and-change.
   patchChatSession: async (_c, sessionId, patch) => {
     const c = previewConsultations[sessionId] ??= { links: [] }
-    if (patch.ifTopicRecordId !== undefined && (c.topic ?? null) !== patch.ifTopicRecordId) { show('acted', `unchanged ${sessionId}`); return { topicRecordId: c.topic, updatedAt: '', links: c.links.map(id => ({ kind: 'record', id, at: '' })) } as never }
+    // When each link was made, as the store keeps it (`removeLink.at`: a drop's 取り消す takes off only its own link).
+    const atOf = (id: string) => linkTimes[`${sessionId}:${id}`] ?? '2026-11-01T00:00:00.000Z'
+    const answer = () => ({ topicRecordId: c.topic, updatedAt: '', links: [...(c.topic ? [{ kind: 'record', id: c.topic, at: atOf(c.topic), main: true }] : []), ...c.links.map(id => ({ kind: 'record', id, at: atOf(id) }))] }) as never
+    if (patch.ifTopicRecordId !== undefined && (c.topic ?? null) !== patch.ifTopicRecordId) { show('acted', `unchanged ${sessionId}`); return answer() }
+    if (patch.removeLink?.at !== undefined && (!c.links.includes(patch.removeLink.id) || atOf(patch.removeLink.id) !== patch.removeLink.at)) { show('acted', `unchanged ${sessionId}`); return answer() }
     if (patch.topicRecordId !== undefined) { c.topic = patch.topicRecordId ?? undefined; show('acted', `topic ${sessionId}=${String(patch.topicRecordId)}`) }
-    if (patch.addLink) { c.links.push(patch.addLink.id); show('acted', `link ${sessionId}+${patch.addLink.id}`) }
+    if (patch.addLink) { if (!c.links.includes(patch.addLink.id)) c.links.push(patch.addLink.id); stampLink(sessionId, patch.addLink.id); show('acted', `link ${sessionId}+${patch.addLink.id}`) }
     if (patch.removeLink) { c.links = c.links.filter(id => id !== patch.removeLink!.id); show('acted', `link ${sessionId}-${patch.removeLink.id}`) }
-    return { topicRecordId: c.topic, updatedAt: '', links: [...(c.topic ? [{ kind: 'record', id: c.topic, at: '', main: true }] : []), ...c.links.map(id => ({ kind: 'record', id, at: '' }))] } as never
+    return answer()
   },
   getChatSessionSummaries: async () => Object.entries(previewConsultations).map(([id, c]) => ({
     id, companyId: 'co', title: id, createdAt: '', updatedAt: '', messageCount: 2, preview: '', ...(c.topic ? { topicRecordId: c.topic } : {}),

@@ -1162,6 +1162,29 @@ test('a saved draft of a new consultation about a record keeps its starting topi
   expect(flushed.at(-1)).toBe('task-0000aa')
 })
 
+// The starting topic is saved with the draft (`startTopicRecordId`, not a topic): after a restart the draft keeps its chip
+// by the input, its saves still link nothing, and the first message links it. A draft an earlier app saved stays plain.
+test('a new consultation\'s draft about a record, restored after a restart, keeps its starting topic and is linked with the first message', async ({ page }) => {
+  await page.goto('/tests/chat-header-ui.html?list=open&history=record&draft=start&turn=manual')
+  const chip = page.locator('[data-topic-chip="composer"]').locator('visible=true')
+  await expect(chip).toHaveText('このやること：見積書を作り直す')
+  await expect(page.locator('[data-topic-chip]:not([data-topic-chip="composer"])').locator('visible=true')).toHaveCount(0)
+  await input(page).click()
+  await page.keyboard.insertText('根拠')
+  const draftSaves = () => chat(page, c => c.requests.filter(r => r.path === 'saveChatSession' && r.body?.draftInput === '単価の根拠').map(r => [r.body?.topicRecordId ?? null, r.body?.startTopicRecordId ?? null]))
+  await expect.poll(async () => (await draftSaves()).length, { timeout: 10_000 }).toBeGreaterThan(0)
+  expect(new Set((await draftSaves()).map(String))).toEqual(new Set([String([null, 'task-0000aa'])]))
+  await page.keyboard.press('Meta+Enter')
+  await turnStarted(page)
+  const flushed = await chat(page, c => c.requests.filter(r => r.path === 'flushChatSession').map(r => [r.body?.topicRecordId ?? null, r.body?.startTopicRecordId ?? null]))
+  expect(flushed.at(-1)).toEqual(['task-0000aa', null])
+  await expect(page.locator('[data-topic-chip]').locator('visible=true')).toContainText('このやることについての相談：見積書を作り直す')
+
+  await page.goto('/tests/chat-header-ui.html?list=open&history=record&draft=plain&turn=manual')
+  await expect(input(page)).toContainText('単価の')
+  await expect(page.locator('[data-topic-chip]').locator('visible=true')).toHaveCount(0)
+})
+
 test('the screenshots of 「この件の相談」 for the owner (SCREENSHOTS=<dir>)', async ({ page }) => {
   const dir = process.env.SCREENSHOTS
   test.skip(!dir, 'only when SCREENSHOTS is set')

@@ -1020,13 +1020,16 @@ link stays possible (［＋ファイル・フォルダをつなぐ］, ［〇〇
   well** (UX stage 5 S7, decision 4 of 2026-11-28; it used to ask 「…に切り替えますか？」): `addLink`, 「「見積の相談」をこのやること
   にもつなぎました（主な話題はそのままです）［取り消す］」, 取り消す = `removeLink` only while the topic is unchanged (none offered
   when the record became the topic meanwhile; refused → 「取り消せませんでした。この相談の主な話題が変わったためです。」, never
-  「取り消しました」 while the link is still there). Linked already → 「…はもうこのやることにつながっています」, nothing written and
+  「取り消しました」 while the link is still there) and only of the link this drop made (`removeLink.at`, the link's time in
+  the patch's answer): another window that linked the same record again since keeps its link →
+  「取り消せませんでした。ほかの画面でもう一度つながれたためです。」 (`chat-ui-and-history.md` "Links"). Linked already → 「…はもうこのやることにつながっています」, nothing written and
   no 取り消す (it would take off a link made before). A topic another screen set
   between the drag and the drop is never replaced: the store's compare-and-change (`ifTopicRecordId`) answers it and the
   record is linked instead. Setting a topic clears `topicDetached`, so the next save keeps it (`chat-history-store.ts`
   `patch`). Tests: `task-card.spec.ts` 「a consultation about another やること dropped…」, 「取り消す of a dropped consultation
   link, after its topic changed elsewhere…」, 「a consultation dragged as having no topic, given one since…」, 「取り消す after a
-  drop made a linked consultation about the やること keeps the earlier link」, `tasks-list.spec.ts`.
+  drop made a linked consultation about the やること keeps the earlier link」, 「取り消す of a dropped consultation link never takes
+  off the same link another window made again since」, `tasks-list.spec.ts`.
 - **Wording**: the card's zone says what happens — 「ここに落とすと、つながります」 with what may be
   dropped under it; the chat input's drop keeps its own 「ファイルをドロップして参照」 (the AI reads it).
 - **Where the drop answers** (owner 2026-11-03, 使い心地のメモ #4): at the place dropped on — on a card
