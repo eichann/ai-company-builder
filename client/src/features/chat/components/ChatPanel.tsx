@@ -59,6 +59,12 @@ interface ChatPanelProps {
    * the start, it hid the conversation in a narrow pane); preview pages that test the list open it.
    */
   listOpenAtStart?: boolean
+  /**
+   * Where the frame puts the list (the destination frame; absent = the classic rule: beside the conversation, over
+   * it in a pane under 680 px, closed at the start). The list follows the placement: entering 'beside' opens it,
+   * entering 'over' folds it; within one placement only the member opens or closes it. The conversation always stays.
+   */
+  listPlacement?: 'beside' | 'over'
 }
 
 const NO_AI_TURNS: readonly AiTurnCandidate[] = []
@@ -70,13 +76,20 @@ export function ChatPanel(props: ChatPanelProps) {
   return <CompanyChatPanel key={`${userId}:${companyId}`} userId={userId} {...props} />
 }
 
-function CompanyChatPanel({ userId, departmentPath, activeDepartment, slashCommands, paneId = 'chat', aiTurnQueue = NO_AI_TURNS, onAiTurnItems, features, focus, todayFolder, listOpenAtStart = false }: ChatPanelProps & { userId: string }) {
+function CompanyChatPanel({ userId, departmentPath, activeDepartment, slashCommands, paneId = 'chat', aiTurnQueue = NO_AI_TURNS, onAiTurnItems, features, focus, todayFolder, listOpenAtStart = false, listPlacement }: ChatPanelProps & { userId: string }) {
   const { t } = useTranslation()
   const chatServer = useChatServer()
   const currentCompany = useAppStore((s) => s.currentCompany)
 
-  const [panelRef, compact] = useIsNarrowerThan<HTMLDivElement>(680)
-  const [sidebarOpen, setSidebarOpen] = useState(listOpenAtStart)
+  const [panelRef, narrow] = useIsNarrowerThan<HTMLDivElement>(680)
+  // The list's open state belongs to the placement it was set in: a new placement (the frame's, while rendering)
+  // starts from its own default, so an automatic fold never undoes the member's choice within one placement.
+  const [list, setList] = useState(() => ({ placement: listPlacement, open: listPlacement ? listPlacement === 'beside' : listOpenAtStart }))
+  if (list.placement !== listPlacement) setList({ placement: listPlacement, open: listPlacement === 'beside' })
+  const sidebarOpen = list.placement === listPlacement ? list.open : listPlacement === 'beside'
+  const setSidebarOpen = useCallback((open: boolean | ((was: boolean) => boolean)) =>
+    setList(s => ({ ...s, open: typeof open === 'function' ? open(s.open) : open })), [])
+  const compact = listPlacement ? listPlacement === 'over' : narrow
   const [showSettings, setShowSettings] = useState(false)
 
   // The chat's working folder (ChatConversation: departmentPath || the company root).
@@ -214,7 +227,7 @@ function CompanyChatPanel({ userId, departmentPath, activeDepartment, slashComma
 
   const openSettings = useCallback(() => setShowSettings(true), [])
   const openInWindow = useCallback((sessionId: string) => { void moveToWindow(sessionId) }, [moveToWindow])
-  const toggleSidebar = useCallback(() => setSidebarOpen(open => !open), [])
+  const toggleSidebar = useCallback(() => setSidebarOpen(open => !open), [setSidebarOpen])
   // The layout passes a new object on every render; only its value matters.
   const departmentName = activeDepartment?.name
   const departmentFolder = activeDepartment?.folder
@@ -266,7 +279,7 @@ function CompanyChatPanel({ userId, departmentPath, activeDepartment, slashComma
     <div ref={panelRef} className="h-full relative flex min-w-0" {...commandArea('chat', paneId)}>
       {sidebarOpen && <>
         {compact && <button aria-label="AIへの相談の一覧を閉じる" className="absolute inset-0 bg-black/20 z-20" onClick={() => setSidebarOpen(false)} />}
-        <div className={compact ? 'absolute inset-y-0 left-0 z-30 shadow-xl' : 'shrink-0'}>
+        <div className={compact ? 'absolute inset-y-0 left-0 z-30 shadow-xl' : 'shrink-0'} data-consultation-list={compact ? 'over' : 'beside'}>
           <ChatSidebar companyId={currentCompany!.id} tabs={tabs} activeTabId={activeTabId} focus={focus}
             windows={chatWindows} onOpenInWindow={id => void moveToWindow(id)}
             onSelectTab={id => { setActiveTabId(id); if (compact) setSidebarOpen(false) }}

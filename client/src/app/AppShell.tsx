@@ -836,6 +836,7 @@ export function AppShell({ bottomPanel, inboxNewsSince }: AppShellProps = {}) {
       features={features}
       focus={activeRecordId ? { recordId: activeRecordId, title: recordLooks[activeRecordId]?.title ?? '' } : null}
       todayFolder={today.folderNow}
+      listPlacement={frame === 'destinations' && paneId === 'chat' ? (split.chatAside > 0 ? 'beside' : 'over') : undefined}
     />
   )
   // The consultation and the open tabs stay mounted when the member switches frames: a reply being written

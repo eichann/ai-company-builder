@@ -83,8 +83,17 @@ export function useSplitLayout(companyId: string | undefined, view: PaneView, on
     measure()
   }, [])
 
-  const shown = useMemo(() => fitLayout(state.layout, width, view, middleHeight), [state.layout, width, view, middleHeight])
-  const latest = useLatestRef({ shown, view, middleHeight })
+  // What the frame draws beside the consultation (the destination frame's list) is decided on the sizes fitted
+  // without it; when it is drawn, it counts in every size rule (the drags stop before the middle's minimum).
+  const { chatAside: asideOf } = storage
+  const { shown, view: drawnView, chatAside } = useMemo(() => {
+    const fitted = fitLayout(state.layout, width, view, middleHeight)
+    const aside = asideOf?.(fitted, width, view) ?? 0
+    if (aside <= 0) return { shown: fitted, view, chatAside: 0 }
+    const withAside = { ...view, chatAside: aside }
+    return { shown: fitLayout(state.layout, width, withAside, middleHeight), view: withAside, chatAside: aside }
+  }, [state.layout, width, view, middleHeight, asideOf])
+  const latest = useLatestRef({ shown, view: drawnView, middleHeight })
   const onCollapseRef = useLatestRef(onCollapse)
 
   // The other panes keep the size they are drawn at (layoutTree.ts `layoutAfterResize`).
@@ -135,10 +144,11 @@ export function useSplitLayout(companyId: string | undefined, view: PaneView, on
   }, [])
 
   const divider = useCallback((splitId: string, dividerIndex: number): DividerState | null => {
-    const t = dividerTarget(shown, view, width, middleHeight, splitId, dividerIndex)
+    const t = dividerTarget(shown, drawnView, width, middleHeight, splitId, dividerIndex)
     const text = splitId === 'middle' ? sizeText(t?.size ?? 0, windowHeight(), 'height') : sizeText(t?.size ?? 0, windowSeen)
     return t && { value: t.size, min: t.range.min, max: t.range.max, text }
-  }, [shown, view, width, windowSeen, middleHeight])
+  }, [shown, drawnView, width, windowSeen, middleHeight])
 
-  return { shown, middleRef, startResize, resize, nudge, resetDivider, resetSizes, divider }
+  /** `chatAside`: the width drawn beside the consultation in its pane now (0 = none), on top of its size in `shown`. */
+  return { shown, chatAside, middleRef, startResize, resize, nudge, resetDivider, resetSizes, divider }
 }

@@ -43,7 +43,11 @@ export interface WorkspaceLayout { screen: SplitNode; files: SplitNode; middle: 
 export type SplitId = keyof WorkspaceLayout
 
 /** Which panes are on screen: the member hid the left column or the consultation; a wide left tab covers the middle. */
-export interface PaneView { leftShown: boolean; chatShown: boolean; middleShown: boolean }
+export interface PaneView {
+  leftShown: boolean; chatShown: boolean; middleShown: boolean
+  /** Width a frame draws beside the shown consultation, inside its pane (the destination frame's consultation list). */
+  chatAside?: number
+}
 
 /**
  * 2: the consultation has the fixed width, the side the rest (1: the side was fixed). A tree added
@@ -124,7 +128,7 @@ const leftMax = (windowWidth: number) =>
 const sideNeed = (view: PaneView) => (view.middleShown ? MIDDLE_MIN : PANE_LIMITS.side.min!)
 /** The window's width taken by the left column (its divider or strip included) when the middle is beside it. */
 const leftRoom = (fileTree: number, view: PaneView) => (!view.middleShown ? 0 : view.leftShown ? fileTree + DIVIDER : STRIP)
-const chatRoom = (chat: number, view: PaneView) => (view.chatShown ? chat + DIVIDER : STRIP)
+const chatRoom = (chat: number, view: PaneView) => (view.chatShown ? chat + (view.chatAside ?? 0) + DIVIDER : STRIP)
 /** The bottom panel's tallest in a middle this high (unknown height: no limit but its own). */
 const bottomMax = (middleHeight: number | undefined) =>
   middleHeight !== undefined && Number.isFinite(middleHeight) && middleHeight > 0
@@ -155,6 +159,11 @@ export function fitLayout(layout: WorkspaceLayout, windowWidth: number, view: Pa
   return { screen: withPaneSize(layout.screen, 'chat', chat), files: withPaneSize(layout.files, 'fileTree', tree), middle }
 }
 
+/** The width left over in this window once every pane of `shown` (from `fitLayout`) and the middle's minimum are counted. */
+export function spareWidth(shown: WorkspaceLayout, windowWidth: number, view: PaneView): number {
+  return windowWidth - leftRoom(paneSize(shown.files, 'fileTree') ?? 0, view) - chatRoom(paneSize(shown.screen, 'chat') ?? 0, view) - sideNeed(view)
+}
+
 /**
  * How far a pane may be dragged in this window, given what the others show now (`shown`, from
  * `fitLayout`): dragging one divider never moves another pane, the middle keeps MIDDLE_MIN, and its
@@ -168,7 +177,7 @@ export function paneRange(paneId: string, shown: WorkspaceLayout, windowWidth: n
     return { min, max: Math.max(min, Math.min(leftMax(windowWidth), room)) }
   }
   if (paneId === 'chat') {
-    const room = windowWidth - leftRoom(paneSize(shown.files, 'fileTree') ?? 0, view) - sideNeed(view) - DIVIDER
+    const room = windowWidth - leftRoom(paneSize(shown.files, 'fileTree') ?? 0, view) - sideNeed(view) - DIVIDER - (view.chatAside ?? 0)
     return { min, max: Math.max(min, room) }
   }
   return { min, max: Math.max(min, PANE_LIMITS[paneId]?.max ?? windowWidth) }
@@ -268,6 +277,11 @@ export interface LayoutStorage {
   serialize: (layout: WorkspaceLayout) => string
   /** Width the frame spends beside the split tree (the destination strip); the size rules apply to the rest. */
   reservedWidth: number
+  /**
+   * Width the frame draws beside the consultation in its pane (`PaneView.chatAside`), decided from the sizes fitted
+   * without it (`fitted`) in a split tree `width` wide: 0 or absent = nothing beside it.
+   */
+  chatAside?: (fitted: WorkspaceLayout, width: number, view: PaneView) => number
 }
 
 export const CLASSIC_LAYOUT_STORAGE: LayoutStorage = {

@@ -2,7 +2,7 @@ import { CaretLeft, ChatCircle } from '@phosphor-icons/react'
 import { SplitView } from '../../features/workspace/components/SplitView'
 import { DestinationStrip } from '../../features/workspace/components/DestinationStrip'
 import { LeftPanelScreens } from '../../features/workspace/components/LeftPanelTabs'
-import { PANE_LIMITS } from '../../features/workspace/layoutTree'
+import { PANE_LIMITS, paneSize, withPaneSize } from '../../features/workspace/layoutTree'
 import { resolveLeftPanel } from '../../features/workspace/leftPanels'
 import type { useSplitLayout } from '../../features/workspace/hooks/useSplitLayout'
 import type { FrameParts } from './frameParts'
@@ -31,6 +31,9 @@ interface DestinationFrameProps {
 
 export function DestinationFrame({ parts, split, hidden, leftWide, onToggleChat }: DestinationFrameProps) {
   const layout = split.shown
+  // The consultation's pane holds the list beside the conversation when it fits (destinationLayout.ts): its size is
+  // the conversation's, the list's width drawn on top.
+  const screen = split.chatAside > 0 ? withPaneSize(layout.screen, 'chat', (paneSize(layout.screen, 'chat') ?? 0) + split.chatAside) : layout.screen
   const { panels, selectedId, onSelect } = parts.places
   const activeId = resolveLeftPanel(selectedId, panels)
   const notDownloaded = parts.notDownloaded !== undefined
@@ -51,7 +54,7 @@ export function DestinationFrame({ parts, split, hidden, leftWide, onToggleChat 
       <div className="flex-1 min-h-0 flex overflow-hidden">
         <DestinationStrip panels={panels} activeId={activeId} onSelect={onSelect} />
         <SplitView
-          split={layout.screen}
+          split={screen}
           limits={PANE_LIMITS}
           collapsed={hidden.has('chat') ? 'chat' : null}
           className="flex-1 min-w-0 overflow-hidden"
