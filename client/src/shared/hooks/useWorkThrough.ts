@@ -30,10 +30,16 @@ export interface WorkThrough {
  * `data-work-card`, both marked `commandArea('list', listKey)`). `open` shows an item; the list publishes its order
  * (`workListRef`) and marks each row's open button `data-work-row`.
  */
-export function useWorkThrough({ listKey, shownId, open }: { listKey: string; shownId: string | null; open: (id: string) => void }): WorkThrough {
+export function useWorkThrough({ listKey, shownId, open, onBack }: {
+  listKey: string
+  shownId: string | null
+  open: (id: string) => void
+  /** Esc from the item, after the focus went back to its row: a side that shows the item as a tab closes it there. */
+  onBack?: () => void
+}): WorkThrough {
   const order = useSyncExternalStore(subscribeWork, () => orderOf(listKey))
   const shown = shownId !== null && order.includes(shownId) ? shownId : null
-  const latest = useLatestRef({ order, shown, open })
+  const latest = useLatestRef({ order, shown, open, onBack })
 
   const rowOf = (id: string) => document.querySelector<HTMLElement>(`[data-work-list="${listKey}"] [data-work-row="${id}"]`)
   const cardOf = () => document.querySelector<HTMLElement>(`[data-work-card="${listKey}"]`)
@@ -79,6 +85,7 @@ export function useWorkThrough({ listKey, shownId, open }: { listKey: string; sh
   useCommandHandler('list.back', () => {
     const id = latest.current.shown ?? placeOf(listKey)
     if (id) focusRow(id)
+    latest.current.onBack?.()
   }, { target, acceptsKey: () => inCard() && !keepsKeys() })
 
   const ended = (id: string, title: string, undo?: () => Promise<WorkUndoAnswer>) => {

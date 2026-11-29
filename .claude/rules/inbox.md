@@ -494,8 +494,11 @@ pressing each record's own action.
   the 返事のお願い kept showing it; `contactStore.test.ts`); `contactPress.ts` (a press and its undo, era-bound:
   an answer after a company change or a sign-out says nothing and reads nothing); `hooks/useContacts.ts` (the reads
   start from the subscription, no effect); `components/ContactCard.tsx` (props in: the store, the ports, `nameOf`,
-  `onOpenTask` / `onCheckDraft` / `onOpenRecord` — it knows no frame, so the 連絡 destination of stage 5 can place it as
-  is; today `useInboxSlot` puts it beside the inbox's list, region 「連絡」, `notifications.md` "Working through the inbox").
+  `onOpenTask` / `onCheckDraft` / `onOpenRecord` — it knows no frame; `useInboxSlot` puts it beside the inbox's list in
+  the classic frame and in the middle's inbox tab in the destination frame, region 「連絡」, `notifications.md` "Working
+  through the inbox"). **「連絡」 is no feature of its own** (owner decision 2026-11-28): the inbox feature declares two
+  destinations (`features/inbox/destinations.ts`, `INBOX_DESTINATION` / `CONTACT_DESTINATION`), and 連絡 is the same list
+  narrowed to 連絡・メール (`notifications.md` "The inbox in the destination frame").
   With `onFinished` (the inbox) a finish that was written hands the list an undo of exactly that finish (the same
   versions, `pressUndo`, era-bound) and the next row takes the card's place; the list's ［取り消す］ says the undo's words
   (the Gmail line included) and shows the contact again. Without it the card says what happened and offers ［取り消す］ itself.

@@ -119,6 +119,12 @@ import type { FrameParts } from './frames/frameParts'
 import { frameSwitch, readFrameChoice, writeFrameChoice, type AppFrame } from './frameChoice'
 import { CLASSIC_LAYOUT_STORAGE } from '../features/workspace/layoutTree'
 import { DESTINATION_LAYOUT_STORAGE } from '../features/workspace/destinationLayout'
+import { Tray } from '@phosphor-icons/react'
+
+// The destination frame's one tab for the inbox's card (a screen tab: never kept across a restart).
+const INBOX_VIEW = 'inbox'
+const INBOX_TAB = viewTabKey(INBOX_VIEW)
+const INBOX_TAB_ICON = <Tray size={14} className="flex-shrink-0" aria-hidden />
 
 // The main screen: composes the features (state lives in their hooks) into its parts; a frame
 // (frames/ClassicFrame.tsx, or frames/DestinationFrame.tsx by this PC's choice: frameChoice.ts) lays them out.
@@ -196,16 +202,11 @@ export function AppShell({ bottomPanel, inboxNewsSince }: AppShellProps = {}) {
     })
   }, [setRecordLooks])
   // The bottom panel starts closed at every start (owner decision 6); only its height is saved.
-  // In the destination frame the same state lays the inbox over the middle (it has no bottom panel).
   const [bottomOpen, setBottomOpen] = useState(false)
   // Which frame arranges the screen: this PC's choice, the new one by default (frameChoice.ts).
   const [frame, setFrame] = useState<AppFrame>(() => readFrameChoice(localStore()))
-  const chooseFrame = (next: AppFrame) => { writeFrameChoice(localStore(), next); setFrame(next) }
-  const { previewFilePath, openFile: openFileTab, pinFile: handlePinFile, selectFile: selectFileTab, closeFile: handleCloseFile, closeTabs, openTabs: reopenTabs } =
+  const { previewFilePath, openFile: handleOpenFile, pinFile: handlePinFile, selectFile: handleSelectOpenFile, closeFile: handleCloseFile, closeTabs, openTabs: reopenTabs } =
     useEditorTabs({ openFiles, setOpenFiles, activeFilePath, setActiveFilePath })
-  // In the destination frame the inbox lies over the middle: opening or choosing a tab (the one shown included) puts it away.
-  const handleOpenFile = useCallback((path: string) => { if (frame === 'destinations') setBottomOpen(false); openFileTab(path) }, [frame, openFileTab])
-  const handleSelectOpenFile = useCallback((path: string) => { if (frame === 'destinations') setBottomOpen(false); selectFileTab(path) }, [frame, selectFileTab])
   // 「タブを片づける」 (tabs.tidy / list / restore, also the AI's) and the daily tidy; 固定 tabs stay.
   const tidying = useTabTidying({ companyId: currentCompany?.id, rootPath, openTabs: openFiles, pinnedTabs, setPinnedTabs, recordLooks, closeTabs,
     reopenTabs: keys => { reopenTabs(keys); if (middleHidden.current && keys.length > 0) setLeftTab('files') } })
@@ -578,9 +579,10 @@ export function AppShell({ bottomPanel, inboxNewsSince }: AppShellProps = {}) {
     showLeftTab(id)
   }
   const openTasks = () => { if (tasksShown) selectLeftTab('tasks'); else if (pressShown) selectLeftTab('press') }
-  // The inbox (features/inbox) is the bottom panel's content: あなた待ち and 新着 from what main already read and the
-  // meetings; its approval and mail rows open the same cards as a task, beside its list (a preview may hand in a sample instead).
-  // Its ［受け箱］ is the title bar's.
+  // The inbox (features/inbox): あなた待ち and 新着 from what main already read and the meetings; its approval and mail
+  // rows open the same cards as a task. Classic: the bottom panel's content, the card beside its list (a preview may hand
+  // in a sample instead). Destination frame: two places (受け箱・連絡), the card as one screen tab. Its ［受け箱］ is the title bar's.
+  const inboxTabOpen = openFiles.includes(INBOX_TAB)
   const inbox = useInboxSlot({
     // From a department not downloaded here (its prompt hides the middle and the list), 全社 shows what was opened.
     companyId: currentCompany?.id, notices, features,
@@ -597,12 +599,33 @@ export function AppShell({ bottomPanel, inboxNewsSince }: AppShellProps = {}) {
     browserPlans: currentCompany ? { list: listBrowserPlans, renderCard: (id, onDone) => <BrowserPlanCard key={id} companyId={currentCompany.id} planId={id} onDone={onDone} />, planStates: PLAN_STATES } : undefined,
     // 「連絡」1枚's 「田中さんが返します」: the names the task list already read (none yet → 「ほかの人」).
     memberName: id => taskList.data?.members?.find(m => m.id === id)?.name ?? null,
+    destinations: frame === 'destinations' ? {
+      selectedId: leftTab, listShown: !hidden.has('fileTree'), select: selectLeftTab,
+      cardTab: {
+        open: inboxTabOpen,
+        // From a department not downloaded here (its prompt covers the middle), 全社 shows the card.
+        show: () => { if (isSelectedDeptUnsynced) handleSelectDept(COMPANY_TAB_ID); openTab(INBOX_TAB) },
+        close: () => closeTabs([INBOX_TAB]),
+      },
+    } : undefined,
   })
-  const panel: BottomPanelContent | undefined = bottomPanel ?? inbox
-  const hasBottom = panel !== undefined
-  const toggleBottom = useCallback(() => { if (hasBottom) setBottomOpen(open => !open) }, [hasBottom])
+  const panel: BottomPanelContent | undefined = frame === 'classic' ? bottomPanel ?? inbox : undefined
+  const hasBottom = frame === 'classic' ? panel !== undefined : inbox !== undefined
+  // ⌘J: the classic frame opens or closes the bottom panel; the destination frame chooses 受け箱 (decision 6).
+  const toggleBottom = () => { if (frame === 'destinations') inbox?.show(); else if (hasBottom) setBottomOpen(open => !open) }
   // The morning's 「今日のあなたの番」 Mac notification and ⌘K 「受け箱」 open the inbox (I2); without one, the task list.
-  const showInbox = () => { if (hasBottom) setBottomOpen(true); else openTasks() }
+  const showInbox = () => { if (!hasBottom) openTasks(); else if (frame === 'destinations') inbox?.show(); else setBottomOpen(true) }
+  // Switching frames closes the inbox's card tab (UX stage 5 S2): its card belongs to one frame's way of working through.
+  // The inbox on screen stays on screen: 受け箱・連絡 ⇄ the bottom panel (classic has neither place: ファイル beside it).
+  const chooseFrame = (next: AppFrame) => {
+    closeTabs([INBOX_TAB])
+    inbox?.closeContent()
+    const onInboxPlace = !!inbox?.places.some(p => p.destination.id === leftTab)
+    if (next === 'classic' && onInboxPlace) { setLeftTab('files'); setBottomOpen(true) }
+    if (next === 'destinations' && bottomOpen && inbox) { showLeftTab(inbox.places[0].destination.id); setBottomOpen(false) }
+    writeFrameChoice(localStore(), next)
+    setFrame(next)
+  }
   useOpenTasksRequest(currentCompany?.id, showInbox)
   // A skill opens where a click in the Skill tab opens it; a company-wide one under 全社.
   const openSkillFromPalette = (id: string) => {
@@ -702,6 +725,10 @@ export function AppShell({ bottomPanel, inboxNewsSince }: AppShellProps = {}) {
         notDownloaded={sparseCheckout.enabled ? sparseCheckout.excludedPaths : undefined}
         onOpenFile={(path, line) => { if (line !== undefined) setGotoLine({ path, line }); openTab(path) }} />,
     }),
+    // 受け箱 and 連絡: the destination frame's only (the classic frame keeps the bottom panel).
+    ...(inbox?.places ?? []).map(place => leftPanel(place.destination, {
+      visible: frame === 'destinations', mark: place.mark, render: place.render, companyWide: true, className: 'flex',
+    })),
     ...plugins.tabs,
   ])
   const shownLeft = leftPanels.find(p => p.id === resolveLeftPanel(leftTab, leftPanels))
@@ -773,12 +800,15 @@ export function AppShell({ bottomPanel, inboxNewsSince }: AppShellProps = {}) {
       tabLabels={tabLabels}
       recordLooks={recordLooks}
       onSelectFile={selectOpenFile}
-      onCloseFile={handleCloseFile}
+      // The inbox's card tab closed by its ×: the card goes with it.
+      onCloseFile={key => { if (key === INBOX_TAB) inbox?.closeContent(); handleCloseFile(key) }}
       onPinFile={handlePinFile}
       navigation={<PlaceNavigation canBack={places.canBack} canForward={places.canForward} onBack={places.back} onForward={places.forward} />}
       renderRecord={middleCard}
-      viewLooks={{ [RECORDS_TABLE_VIEW]: RECORDS_TABLE_TAB_LOOK, [MANUAL_VIEW]: MANUAL_TAB_LOOK, [JOB_PROPOSAL_VIEW]: JOB_PROPOSAL_TAB_LOOK }}
+      viewLooks={{ [RECORDS_TABLE_VIEW]: RECORDS_TABLE_TAB_LOOK, [MANUAL_VIEW]: MANUAL_TAB_LOOK, [JOB_PROPOSAL_VIEW]: JOB_PROPOSAL_TAB_LOOK,
+        [INBOX_VIEW]: { title: inbox?.contentTitle ?? '受け箱', icon: INBOX_TAB_ICON } }}
       renderView={name => name === MANUAL_VIEW ? renderManual(manualTarget)
+        : name === INBOX_VIEW ? inbox?.content ?? null
         : name === JOB_PROPOSAL_VIEW ? renderJobProposalTab(jobProposalTarget, currentCompany?.id ?? null)
         : name === RECORDS_TABLE_VIEW && currentCompany ? renderRecordsTable(currentCompany.id, id => openTab(recordTabKey(id))) : null}
       gotoLine={gotoLine?.path === activeFilePath ? gotoLine.line : null}
@@ -902,8 +932,7 @@ export function AppShell({ bottomPanel, inboxNewsSince }: AppShellProps = {}) {
   return (
     <>
       {frame === 'destinations' ? (
-        <DestinationFrame parts={parts} split={split} hidden={hidden} leftWide={shownLeft?.kind === 'wide'} middleShown={middleShown}
-          inboxOpen={bottomOpen} onCloseInbox={() => setBottomOpen(false)} onToggleChat={toggleChat} />
+        <DestinationFrame parts={parts} split={split} hidden={hidden} leftWide={shownLeft?.kind === 'wide'} onToggleChat={toggleChat} />
       ) : (
         <ClassicFrame parts={parts} split={split} hidden={hidden} leftWide={shownLeft?.kind === 'wide'} middleShown={middleShown}
           bottomOpen={bottomOpen} onCloseBottom={() => setBottomOpen(false)} onToggleLeft={toggleLeft} onToggleChat={toggleChat} />

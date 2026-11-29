@@ -40,8 +40,8 @@ choice), `skills`, `files`, `editor`, `doc-review` (the Markdown review of a doc
 file's 「つながっているもの」), `settings`, `auth` (server address, sign-in, session),
 `company` (choosing a company and setting its folder up: the company selector), `tasks` (やること:
 the task list tab, `tasks-ui.md`),
-`notifications` (the notices' port and `useNotices`, `notifications.md`), `inbox` (受け箱: the bottom
-panel's one list and the title bar's ［受け箱］ since I2, `notifications.md` "The inbox"), `absences` (the settings'
+`notifications` (the notices' port and `useNotices`, `notifications.md`), `inbox` (受け箱: the classic bottom
+panel's one list, the destination frame's 受け箱・連絡 places, and the title bar's ［受け箱］ since I2, `notifications.md` "The inbox"), `absences` (the settings'
 「不在と代わりの人」, shown by `settings`; `records.md` "Absence and the delegate"), `jobs` (the settings'
 「定期の仕事」: the member's scheduled jobs and 「受け取る」, `jobs.md` "The screens"), `records-table` (「記録の一覧」, the
 middle's table of records; reached only through its `entry.tsx`, `tasks-ui.md` "The records table (B4)"), `after-meeting` (4b-4's update proposal card and weekly buttons under a job's やること, behind the company switch `afterMeeting`; reached only through its `entry.tsx`, `jobs.md` "The 4b-4 screens (PR6-A)"), `browser-plans` (「ブラウザ操作」's approval card,
@@ -266,9 +266,14 @@ D7–D9, confirmed 2026-10-30).
   `DESTINATION_ORDER` in `frames/destinationOrder.ts`), the chosen destination's list column (`LeftPanelScreens`, the
   same mount policy as the classic tabs), the open tabs in the middle (the same `TabbedEditorPanel`: preview tab, 固定,
   片づける / 開き直す unchanged) and the consultation on the right; opening something never changes the consultation.
-  **No bottom panel**: until the inbox is a destination (S2) the title bar's ［受け箱］ / ⌘J lay the inbox over the
-  middle (over the list column too under a wide destination or the not-downloaded prompt), and choosing a destination
-  or opening a tab (the one shown included) puts it away. Its sizes are `features/workspace/destinationLayout.ts` (pure, tested): the
+  **No bottom panel** (S2): the inbox is two destinations, 受け箱 (first in the strip, with the title bar's two counts as
+  its `mark`) and 連絡 (after やること, no count), declared by the inbox feature and handed by its slot (`useInboxSlot`
+  `places`; `visible` only in this frame, so the classic tabs never show them); the title bar's ［受け箱］, ⌘J, ⌘K
+  「受け箱」 and the morning's Mac notification choose 受け箱. A row's card opens as the middle's one screen tab
+  `acb-view:inbox` (`notifications.md` "The inbox in the destination frame"). A destination marked `companyWide`
+  (`LeftPanelParts`: 受け箱・連絡) stays usable over a department not downloaded here: the prompt then covers only the
+  middle. Switching frames closes the inbox's card tab and keeps the inbox on screen (受け箱・連絡 ⇄ the bottom panel,
+  ファイル beside it in classic). Its sizes are `features/workspace/destinationLayout.ts` (pure, tested): the
   split tree's rules on the window less the strip, saved under `frameLayout:<company id>` = `{ version: 1, list, chat }`
   (`useSplitLayout`'s `LayoutStorage`); it never writes the classic `layout:<company id>`, so switching back shows the
   classic layout as it was. **The switch** is `src/app/frameChoice.ts`: this PC only (localStorage `appFrame` =
@@ -280,7 +285,7 @@ D7–D9, confirmed 2026-10-30).
   switch and the classic key's reading.
 - **Destinations (2026-11-29, UX stage 5 M2b).** A feature that has a place on the main screen
   **declares** it in `features/<f>/destinations.ts` (`SKILLS_DESTINATION`, `FILES_DESTINATION`,
-  `TASKS_DESTINATION` + `PRESS_DESTINATION`, `SEARCH_DESTINATION`) with the generic `Destination` of
+  `TASKS_DESTINATION` + `PRESS_DESTINATION`, `SEARCH_DESTINATION`, `INBOX_DESTINATION` + `CONTACT_DESTINATION`) with the generic `Destination` of
   `src/shared/frame/destinations.ts`: only what never changes while the app runs — `id`, `title`
   (a function, read when drawn, so a translated name follows the language), `icon`, `kind` (`'list'`:
   the narrow column beside the open tabs; `'wide'`: covers them, which stay mounted) and `mount`. A
@@ -345,7 +350,9 @@ D7–D9, confirmed 2026-10-30).
   empty frame: records off and no company notices → no inbox). `skill-layout-ui.html?bottom=1` gives
   the preview a sample, `?inbox=1` the real inbox (`skill-layout-state.spec.ts` 「the bottom panel」).
   **The inbox (受け箱, I1, owner design 2026-11-22)**: `features/inbox` — `model.ts` (`inboxView`,
-  pure), `hooks/useInboxSlot.tsx` (its slot, `APP_SHELL_SLOTS`), `components/InboxList.tsx`,
+  pure), `hooks/useInboxSlot.tsx` (its slot, `APP_SHELL_SLOTS`: one look for both frames — the classic panel's
+  `title` / `heading` / `body`, the destination frame's `places` / `list` / `content` / `closeContent`; one copy of the list
+  and the card), `destinations.ts` (受け箱・連絡), `components/InboxList.tsx`,
   `workModel.ts` (pure: the chips, kinds, paging and the rows kept in place, UX 11), `InboxButton.tsx` (the title bar's ［受け箱］, I2: opens and closes this panel like ⌘J),
   `NoticeSettingsDialog.tsx`, and 「連絡」1枚 (`contactModel.ts`, `contactStore.ts`, `contactPress.ts`,
   `hooks/useContacts.ts`, `components/ContactCard.tsx`: a part that knows no frame, `inbox.md` "One contact in the app"); what it shows and its guards are `notifications.md` "The inbox". A tree added later is optional within a version (missing → its first look; `trees.middle`

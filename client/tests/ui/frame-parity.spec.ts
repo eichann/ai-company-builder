@@ -132,31 +132,157 @@ for (const frame of FRAMES) {
   })
 }
 
-test('the new frame has no bottom panel: the title bar’s 受け箱 lays the inbox over the middle; opening a tab or choosing a destination puts it away', async ({ page }) => {
-  const state = await openPreview(page, 'skill-layout', { frame: 'destinations', tasks: '1', inbox: '1' })
+// The inbox in both frames (UX stage 5 S2, notifications.md "Working through the inbox"): the same list, the same card and
+// the same working through; only where the card shows differs — beside the list in the classic bottom panel, as the
+// middle's one inbox tab in the destination frame (［閉じる］ and Esc close that tab).
+const inboxButton = (page: Page) => page.locator('[data-inbox-button]')
+const inboxCard = (page: Page) => page.locator('[data-work-card="inbox"]')
+const inboxTab = (page: Page) => tab(page, 'acb-view:inbox')
+const openApproval = (page: Page, id: string) =>
+  page.locator(`[data-inbox-row="record:${id}"]`).getByRole('button', { name: '承認する…' }).click()
+
+for (const frame of FRAMES) {
+  test(`${frame} frame: an inbox row opens its card; ［閉じる］ closes it; working through moves to the next card in the same place`, async ({ page }) => {
+    const state = await openPreview(page, 'skill-layout', { frame, inbox: 'work' })
+    await inboxButton(page).click()
+    await openApproval(page, 'approval-0000aa')
+    const card = inboxCard(page)
+    await expect(card).toContainText('金額の変更')
+    if (frame === 'classic') {
+      // Beside the list inside the bottom panel; no tab opens.
+      await expect(page.getByRole('region', { name: '受け箱' }).locator('[data-work-card="inbox"]')).toBeVisible()
+      await expect(inboxTab(page)).toHaveCount(0)
+    } else {
+      // A tab in the middle, beside the list column.
+      await expect(inboxTab(page)).toBeVisible()
+      await expect(page.getByTestId('view-tab').locator('[data-work-card="inbox"]')).toBeVisible()
+      await expect(page.getByRole('region', { name: '受け箱' }).locator('[data-work-card="inbox"]')).toHaveCount(0)
+    }
+    await card.getByRole('button', { name: '閉じる' }).click()
+    await expect(card).toHaveCount(0)
+    await expect(inboxTab(page)).toHaveCount(0)
+
+    // Esc from the card: as a tab it closes it; beside the list it goes back to its row (unchanged).
+    await openApproval(page, 'approval-0000aa')
+    await card.focus()
+    await page.keyboard.press('Escape')
+    if (frame === 'classic') {
+      await expect(card).toBeVisible()
+      await expect(page.locator('[data-inbox-row="record:approval-0000aa"] [data-work-row]')).toBeFocused()
+    } else {
+      await expect(card).toHaveCount(0)
+      await expect(inboxTab(page)).toHaveCount(0)
+      await openApproval(page, 'approval-0000aa')
+    }
+
+    // Finished on its card: the next row's card takes its place, and the list says so.
+    await expect(card.getByRole('group', { name: '一覧の何件目か' })).toContainText('1 / 3')
+    await card.getByRole('button', { name: '承認する', exact: true }).click()
+    await expect(card).toContainText('値引きの承認')
+    await expect(page.locator('[data-work-notice]')).toHaveText('「金額の変更」を片づけました。次の件です')
+    if (frame === 'destinations') await expect(inboxTab(page)).toHaveCount(1)
+    await page.screenshot({ path: `test-results/frame-${frame}-inbox-card.png` })
+    expectNoPageErrors(state)
+  })
+}
+
+test('destination frame: 受け箱 and 連絡 are places of the strip (受け箱 with the title bar’s counts, 連絡 none); the classic frame keeps them off its tabs', async ({ page }) => {
+  const state = await openPreview(page, 'skill-layout', { frame: 'destinations', inbox: '1' })
+  const strip = page.locator('[data-destination-strip]')
+  const names = await strip.locator('[data-destination-name]').allTextContents()
+  expect(names[0]).toBe('受け箱')
+  expect(names).toContain('連絡')
+  // The same two counts as the title bar (新着 1, あなた待ち 1); 連絡 shows none.
+  const inboxPlace = strip.locator('[data-destination="inbox"]')
+  await expect(inboxPlace.locator('[data-inbox-news]')).toHaveText('1')
+  await expect(inboxPlace.locator('[data-inbox-waiting]')).toHaveText('1')
+  const contactPlace = strip.locator('[data-destination="contact"]')
+  await expect(contactPlace.locator('[data-destination-mark], [data-inbox-news], [data-inbox-waiting]')).toHaveCount(0)
+
+  // The title bar's ［受け箱］ chooses the place (no panel laid over the middle).
   await place(page, /^ファイル$/).click()
-  await page.getByRole('button', { name: /^受け箱/ }).first().click()
-  const inbox = page.getByRole('region', { name: '受け箱' })
-  await expect(inbox).toBeVisible()
+  await inboxButton(page).click()
+  await expect(inboxPlace).toHaveAttribute('aria-current', 'page')
+  await expect(inboxButton(page)).toHaveAttribute('aria-pressed', 'true')
+  const list = page.locator('[data-inbox-place]')
+  await expect(list).toHaveAttribute('data-inbox-place', 'inbox')
+  await expect(list.locator('[data-inbox-row="record:approval-0000aa"]')).toBeVisible()
+  await expect(list.locator('[data-inbox-kinds]')).toBeVisible()
   await expect(page.getByRole('separator', { name: /下のパネル/ })).toHaveCount(0)
-  // The list column stays beside it; the inbox covers the middle only.
-  await expect(page.getByRole('button', { name: 'README.md' })).toBeVisible()
+
+  // 連絡: the same list narrowed to 連絡・メール (no kind chips; an approval or a plain notice is not there).
+  await contactPlace.click()
+  await expect(list).toHaveAttribute('data-inbox-place', 'contact')
+  await expect(list.locator('[data-inbox-row="record:approval-0000aa"]')).toHaveCount(0)
+  await expect(list.locator('[data-inbox-row="record:task-done0001"]')).toHaveCount(0)
+  await expect(list.locator('[data-inbox-kinds]')).toHaveCount(0)
+  await page.screenshot({ path: 'test-results/frame-destinations-contact.png' })
+
+  // ⌘J chooses 受け箱 again.
+  await page.keyboard.press('ControlOrMeta+j')
+  await expect(list).toHaveAttribute('data-inbox-place', 'inbox')
   await page.screenshot({ path: 'test-results/frame-destinations-inbox.png' })
-  await page.getByRole('button', { name: '受け箱を閉じる (⌘J)' }).click()
-  await expect(inbox).toHaveCount(0)
 
-  // Opening the file already shown puts the inbox away too (the middle shows what was asked for).
+  // The classic frame: no 受け箱 / 連絡 among the left tabs (its inbox is the bottom panel).
+  await switchFrame(page, 'destinations')
+  await inFrame(page, 'classic')
+  await expect(page.locator('[data-left-tab="files"]')).toBeVisible()
+  await expect(page.locator('[data-left-tab="inbox"], [data-left-tab="contact"]')).toHaveCount(0)
+  await expect(page.locator('[data-inbox-place]')).toHaveCount(0)
+  expectNoPageErrors(state)
+})
+
+test('destination frame: a card closed with Esc opens again with Enter on its row; a press answered after its tab closed opens nothing (Codex review)', async ({ page }) => {
+  const state = await openPreview(page, 'skill-layout', { frame: 'destinations', inbox: 'work', slow: '1' })
+  await inboxButton(page).click()
+  await openApproval(page, 'approval-0000aa')
+  const card = inboxCard(page)
+  await card.focus()
+  await page.keyboard.press('Escape')
+  await expect(card).toHaveCount(0)
+  const row = page.locator('[data-inbox-row="record:approval-0000aa"] [data-work-row]')
+  await expect(row).toBeFocused()
+  await page.keyboard.press('Enter')
+  await expect(card).toContainText('金額の変更')
+  await expect(inboxTab(page)).toBeVisible()
+
+  // Approved, then the tab closed before the answer came: the next card does not open by itself.
+  await card.getByRole('button', { name: '承認する', exact: true }).click()
+  await card.getByRole('button', { name: '閉じる' }).click()
+  await expect(inboxTab(page)).toHaveCount(0)
+  await expect(page.locator('[data-inbox-row="record:approval-0000aa"]')).toHaveCount(0, { timeout: 5000 })
+  await expect(inboxTab(page)).toHaveCount(0)
+  await expect(card).toHaveCount(0)
+  expectNoPageErrors(state)
+})
+
+test('destination frame: the inbox’s card tab is not restored after a restart, and closes when the frame switches', async ({ page }) => {
+  const state = await openPreview(page, 'skill-layout', { frame: 'destinations', inbox: 'work' })
+  const readme = tab(page, `${ROOT}/README.md`)
+  await place(page, /^ファイル$/).click()
   await page.getByRole('button', { name: 'README.md' }).dblclick()
-  await expect(tab(page, `${ROOT}/README.md`)).toBeVisible()
-  await page.getByRole('button', { name: /^受け箱/ }).first().click()
-  await expect(inbox).toBeVisible()
-  await page.getByRole('button', { name: 'README.md' }).click()
-  await expect(inbox).toHaveCount(0)
+  await inboxButton(page).click()
+  await openApproval(page, 'approval-0000aa')
+  await expect(inboxTab(page)).toBeVisible()
+  await openPreview(page, 'skill-layout', { keep: '1', inbox: 'work' })
+  await inFrame(page, 'destinations')
+  // The tabs come back (README), the inbox's card tab does not.
+  await expect(readme).toBeVisible()
+  await expect(inboxTab(page)).toHaveCount(0)
 
-  await page.getByRole('button', { name: /^受け箱/ }).first().click()
-  await expect(inbox).toBeVisible()
-  await place(page, /^やること/).click()
-  await expect(inbox).toHaveCount(0)
-  await page.screenshot({ path: 'test-results/frame-destinations.png' })
+  await page.locator('[data-destination="inbox"]').click()
+  await openApproval(page, 'approval-0000aa')
+  await expect(inboxTab(page)).toBeVisible()
+  await switchFrame(page, 'destinations')
+  await inFrame(page, 'classic')
+  // The inbox stays on screen as the bottom panel, ファイル beside it: the middle's tabs are there, without the card's.
+  await expect(page.getByRole('region', { name: '受け箱' })).toBeVisible()
+  await expect(readme).toBeVisible()
+  await expect(inboxTab(page)).toHaveCount(0)
+  await expect(inboxCard(page)).toHaveCount(0)
+  // And back: the bottom panel on screen becomes the 受け箱 place.
+  await switchFrame(page, 'classic')
+  await inFrame(page, 'destinations')
+  await expect(page.locator('[data-destination="inbox"]')).toHaveAttribute('aria-current', 'page')
   expectNoPageErrors(state)
 })

@@ -28,6 +28,8 @@
 //   sync      manual = 「サーバーと同期」 runs until window.__acbLayout.finishSync()
 //   bottom    1 = a sample in the bottom panel instead of the inbox; absent = the inbox when main has one (see inbox)
 //   inbox     1 = records on with one approval waiting and one notice: the real inbox (I1) in the bottom panel
+//             (the destination frame: its 受け箱・連絡 places); work = two approvals and the real approval card, whose
+//             「承認する」 lands (working through the inbox); with slow=1 it answers a second later
 //   manual    1 = the user manual's fictional company (client/tests/manual/scenes.ts): 検証A社 (other: 検証B社),
 //             山田 太郎 in 営業部 (訪問メモ, 提案書, 下書き), 総務部 not downloaded, three Skills, and one
 //             consultation (お礼メールの下書き) in 「AIへの相談」 with a chat server faked for reading it
@@ -583,15 +585,38 @@ if (MANUAL && params.get('tasks') === 'manual') {
   } satisfies Partial<ElectronAPI>)
 }
 // ?inbox=1: the real inbox (I1) from a turn and a notice main read (records on, no task list here).
-if (params.get('inbox') === '1') {
+// ?inbox=work: two approvals to work through, the real approval card (its 「承認する」 lands: the request leaves the turn).
+if (params.get('inbox') === '1' || params.get('inbox') === 'work') {
   const notices = emitter<{ companyId: string }>()
   let read = false
+  const approvals = params.get('inbox') === 'work'
+    ? [{ id: 'approval-0000aa', title: '金額の変更' }, { id: 'approval-0000bb', title: '値引きの承認' }]
+    : [{ id: 'approval-0000aa', title: '金額の変更' }]
+  let pending = approvals.map(a => a.id)
+  const approvalView = (id: string) => ({
+    id, state: pending.includes(id) ? 'pending' : 'approved', recordVersion: 1, pluginId: 'hubspot', operation: 'update_deal',
+    operationLabel: '案件の欄を HubSpot に書き戻す', systemLabel: 'HubSpot', recordId: 'deal-preview01', recordTitle: approvals.find(a => a.id === id)?.title ?? '',
+    changes: [{ field: 'amount', label: '金額', before: 1200000, after: 1500000, beforeShown: '1,200,000', afterShown: '1,500,000', changePercent: 25 }],
+    create: null, similar: null, basis: { meetingId: null, meetingTitle: null, quote: null }, precedents: { total: 0, items: [] }, materials: [],
+    proposedReason: '2 拠点の追加導入のため', requestedBy: 'u-yamada', requestedByAi: true, approver: 'u-me', approverRule: 'dept_manager', approverRuleLabel: '部署の管理役',
+    hash: `sha256:${'0'.repeat(64)}`, version: 1, createdAt: new Date().toISOString(), viewerMayApprove: pending.includes(id), viewerIsRequester: false,
+    outcome: pending.includes(id) ? null : { at: new Date().toISOString(), by: 'u-me', onBehalfOf: null, note: '承認します', resultOperationId: 'op-1' },
+  })
   Object.assign(api, {
+    getApproval: async (_companyId: string, id: string) => ({ success: true, approval: approvalView(id), names: { 'u-yamada': '山田', 'u-me': '阿部' } }) as never,
+    approveApproval: async (companyId: string, id: string) => {
+      record('approveApproval', [companyId, id])
+      // `&slow=1`: the answer comes a second later (the member may close the card meanwhile).
+      if (params.get('slow') === '1') await new Promise(resolve => setTimeout(resolve, 1000))
+      pending = pending.filter(p => p !== id)
+      setTimeout(() => notices.emit({ companyId }), 0)
+      return { success: true, approval: approvalView(id) } as never
+    },
     watchNotifications: async () => {},
     onNotificationsChanged: notices.subscribe,
     getNotificationsState: async () => ({
       available: true,
-      myTurn: { total: 1, items: [{ id: 'approval-0000aa', type: 'approval', title: '金額の変更', state: 'pending', due: null }] },
+      myTurn: { total: pending.length, items: approvals.filter(a => pending.includes(a.id)).map(a => ({ id: a.id, type: 'approval', title: a.title, state: 'pending', due: null })) },
       notices: { available: true, unread: read ? 0 : 1, items: [{ id: 'n-1', kind: 'request_done', recordId: 'task-done0001', recordType: 'task', recordTitle: '見積書の確認', version: 2, text: '佐藤さんが「見積書の確認」を完了にしました', createdAt: new Date().toISOString(), read }] },
     }),
     markNotificationsRead: async (companyId: string) => {

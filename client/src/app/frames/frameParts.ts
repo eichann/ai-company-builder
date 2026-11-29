@@ -24,7 +24,10 @@ export interface FrameParts {
   openTabs: ReactNode
   /** One consultation pane of the layout tree. */
   renderChat: (paneId: string) => ReactNode
-  /** The inbox (or a preview's sample); undefined when there is nothing to show: then there is no panel. */
+  /**
+   * The classic frame's bottom panel: the inbox (or a preview's sample); undefined when there is nothing to show: then there
+   * is no panel. The destination frame has none: the inbox is two of its places and its cards are open tabs.
+   */
   inbox?: BottomPanelContent
   /** The prompt of a department not downloaded on this computer; undefined while the shown one is here. */
   notDownloaded?: ReactNode

@@ -1,5 +1,6 @@
-// The inbox's slot: the chips, the list worked through and the card beside it, and 「知らせの設定」. Over ~300 lines on
-// purpose: what opening a row does (read, kept in place, beside or in the middle, the next after a card's press) is one
+// The inbox's slot: the chips, the list worked through and the card it opens, and 「知らせの設定」 — for either frame (the
+// classic bottom panel with the card beside the list; the destination frame's two places with the card as a tab). Over
+// ~300 lines on purpose: what opening a row does (read, kept in place, the card, the next after a card's press) is one
 // sequence that reads the same state, and splitting it would pass that state around.
 import { useMemo, useState, type ReactNode } from 'react'
 import { flushSync } from 'react-dom'
@@ -7,7 +8,9 @@ import { NOTICES_OFFLINE_TEXT, type MeetingNewsRow, type NoticesState } from '..
 import { DEFAULT_FEATURES, type CompanyFeatures } from '../../../../../shared/core/features'
 import { getNoticeSettings, markNoticesRead, refreshNotices, setNoticeSetting, undoNoticedAiChange, undoNoticedChange } from '../../notifications/api'
 import { InboxChips, InboxList, KindChips, type InboxRowButton } from '../components/InboxList'
-import { InboxButton } from '../components/InboxButton'
+import { InboxButton, InboxCounts } from '../components/InboxButton'
+import { CONTACT_DESTINATION, INBOX_DESTINATION } from '../destinations'
+import type { Destination } from '../../../shared/frame/destinations'
 import { NoticeSettingsDialog } from '../components/NoticeSettingsDialog'
 import { hasFullAccessIn, readContact, type ContactReads, type ContactWrites } from '../api'
 import { useInboxBrowserPlans, type InboxBrowserPlanList, type InboxPlanStates } from './useInboxBrowserPlans'
@@ -61,6 +64,52 @@ interface InboxSlotInput {
   memberName?: (memberId: string) => string | null
   /** 「連絡」1枚's ports (a preview hands fakes); absent = the main process. */
   contactPorts?: { reads?: ContactReads; writes?: ContactWrites }
+  /**
+   * The destination frame (UX stage 5 S2): the inbox is two places of the strip (受け箱 and 連絡, `destinations.ts`) and a
+   * row's card opens as one tab in the middle. Absent: the classic frame (`open`, the bottom panel, the card beside the list).
+   */
+  destinations?: InboxDestinations
+}
+
+/** What the destination frame tells the inbox and lets it do. */
+export interface InboxDestinations {
+  /** The place chosen in the strip now (any destination's id). */
+  selectedId: string
+  /** The list column is on screen (the member did not hide it). */
+  listShown: boolean
+  /** Choose a place (the title bar's ［受け箱］, ⌘J). */
+  select: (id: string) => void
+  /** The middle's one tab that shows the card: whether it is open now, open it, close it. */
+  cardTab: { open: boolean; show: () => void; close: () => void }
+}
+
+/** A place the inbox declares, with what the frame draws there. */
+export interface InboxPlace {
+  destination: Destination
+  /** Beside the name in the strip (受け箱: the title bar's two counts; 連絡: none, owner decision 2026-11-29). */
+  mark?: ReactNode
+  /** The list column; nothing while another place is chosen (one list on screen publishes the order ↑ ↓ go over). */
+  render: () => ReactNode
+}
+
+/** What the slot hands AppShell: the classic panel's parts and the destination frame's, from one look. */
+export interface InboxSlot {
+  /** The classic bottom panel: its name, the chips, the list with the card beside it. */
+  title: string
+  heading: ReactNode
+  body: ReactNode
+  dialog: ReactNode
+  titleBarButton: ReactNode
+  /** The destination frame: the two places, the list column of the one chosen, and the card for the middle's tab. */
+  places: InboxPlace[]
+  list: ReactNode
+  content: ReactNode
+  /** The card's kind (承認のお願い, 連絡…): the tab's name. */
+  contentTitle: string
+  /** The card's tab was closed from outside the inbox (its ×, the frame switched): the card goes. */
+  closeContent: () => void
+  /** Show the inbox: the destination frame chooses its place (the classic frame opens its panel itself). */
+  show: () => void
 }
 
 const BESIDE_WORDS: Record<BesideCard['kind'], { title: string; note: string }> = {
@@ -78,8 +127,12 @@ const NO_MEETINGS: readonly MeetingNewsRow[] = []
  * records are off and it has no notices (no panel, no button, ⌘J declined: never an empty frame). The chosen chip lives
  * here, so moving the panel keeps it.
  */
-export function useInboxSlot({ companyId, notices, meetings = NO_MEETINGS, onMeetingSeen, meetingNote, features = DEFAULT_FEATURES, open: shown, onToggle, onOpenRecord, onOpenTasks, onOpenJobs, renderApprovalCard, renderMailDraft, browserPlans, newsSince, memberName, contactPorts }: InboxSlotInput):
-  { title: string; heading: ReactNode; body: ReactNode; dialog: ReactNode; titleBarButton: ReactNode } | undefined {
+export function useInboxSlot({ companyId, notices, meetings = NO_MEETINGS, onMeetingSeen, meetingNote, features = DEFAULT_FEATURES, open: panelOpen, onToggle, onOpenRecord, onOpenTasks, onOpenJobs, renderApprovalCard, renderMailDraft, browserPlans, newsSince, memberName, contactPorts, destinations }: InboxSlotInput):
+  InboxSlot | undefined {
+  // The destination frame: which of the inbox's places is chosen (none: another destination), and whether its list shows.
+  const ownPlace = destinations && (destinations.selectedId === INBOX_DESTINATION.id || destinations.selectedId === CONTACT_DESTINATION.id) ? destinations.selectedId : null
+  const place: 'inbox' | 'contact' = ownPlace === CONTACT_DESTINATION.id ? 'contact' : 'inbox'
+  const shown = destinations ? ownPlace !== null && destinations.listShown : panelOpen
   const [filter, setFilter] = useState<InboxFilter>('new')
   const [kind, setKind] = useState<InboxKind>('all')
   const [limit, setLimit] = useState(INBOX_PAGE)
@@ -93,6 +146,7 @@ export function useInboxSlot({ companyId, notices, meetings = NO_MEETINGS, onMee
   const [status, setStatus] = useState<string | null>(null)
   const [settings, setSettings] = useState<NoticeSettingsState | null>(null)
   const [wasShown, setWasShown] = useState(shown)
+  const [wasPlace, setWasPlace] = useState(place)
   // The plans are read again when the panel opens and when a card closes (approved or run there, or elsewhere).
   const [planReadKey, setPlanReadKey] = useState(0)
   const plans = useInboxBrowserPlans(companyId, browserPlans?.list, planReadKey, browserPlans?.planStates)
@@ -112,20 +166,42 @@ export function useInboxSlot({ companyId, notices, meetings = NO_MEETINGS, onMee
   const available = !!companyId && notices.available
 
   // What this look shows: the chip's sections with the opened 新着 kept, narrowed to the kind, the first `limit` rows drawn.
+  // 連絡 is the same list narrowed to 連絡・メール (the kind chip of that name stays in the whole inbox).
+  const lookKind: InboxKind = place === 'contact' ? 'contact' : kind
   const sections = sectionsOf(view, filter, lingering)
   const kindCount = kindCounts(sections)
-  const rows = narrowed(sections, kind)
+  const rows = narrowed(sections, lookKind)
   const order = orderOf(rows)
   const drawn = paged(rows, limit)
   const totals = { waiting: rows.waiting.length, news: rows.news.filter(i => !i.seenHere).length, seen: rows.seen.length }
   const rowOf = (key: string) => [...rows.waiting, ...rows.news, ...rows.moving, ...rows.seen].find(i => i.key === key)
-  const work = useWorkThrough({ listKey: INBOX_WORK_KEY, shownId: shownKey, open: key => { const item = rowOf(key); if (item) openItem(item) } })
-  const besideNow = useLatestRef(beside)
+  // The card on screen: in the destination frame only while its tab is open (closed any way, the card is gone).
+  const besideShown = destinations && !destinations.cardTab.open ? null : beside
+  // As a tab, a card row whose card is put away is no longer the one shown (Codex review of S2): Enter on it opens it
+  // again, and a press answered after its tab closed moves nothing (`finishBeside` → `ended` sees another row shown).
+  const shownRow = shownKey ? rowOf(shownKey) : undefined
+  const shownNow = destinations && shownRow && besideCardOf(shownRow) && !besideShown ? null : shownKey
+  // Esc from the card: as a tab it closes that tab (owner decision 2026-11-28, 11番); beside the list it goes back to the row.
+  const work = useWorkThrough({ listKey: INBOX_WORK_KEY, shownId: shownNow, open: key => { const item = rowOf(key); if (item) openItem(item) },
+    onBack: destinations ? () => closeBeside() : undefined })
+  const besideNow = useLatestRef(besideShown)
+  /** The card opened or put away by the inbox itself; in the destination frame its tab opens or closes with it. */
+  const putBeside = (next: Beside | null) => {
+    setBeside(next)
+    if (!destinations) return
+    if (next) destinations.cardTab.show()
+    else destinations.cardTab.close()
+  }
+  /** Put away by the inbox (［閉じる］, Esc in a tab): the plans are read again. */
+  function closeBeside() { putBeside(null); setPlanReadKey(k => k + 1) }
 
   /** A new look (another chip or kind, the panel opened again): the opened 新着 go where they belong, 15 rows again. */
   const newLook = () => { setLingering(new Set()); setLimit(INBOX_PAGE) }
   // The undo line is about what was just pressed: gone once the panel closes or opens again.
-  if (wasShown !== shown) { setWasShown(shown); setStatus(null); newLook(); setBeside(null); if (shown) { setPlanReadKey(k => k + 1); setContactsAgain(k => k + 1) } }
+  // Beside the list the card goes with the panel; as a tab it stays until that tab closes.
+  if (wasShown !== shown) { setWasShown(shown); setStatus(null); newLook(); if (!destinations) setBeside(null); if (shown) { setPlanReadKey(k => k + 1); setContactsAgain(k => k + 1) } }
+  // 受け箱 ⇄ 連絡 is another look, like another kind.
+  if (wasPlace !== place) { setWasPlace(place); newLook() }
 
   /** Looked at: its notices read on the server (every PC agrees), a finished meeting's news on this PC. */
   const markRead = (ids: string[]) => {
@@ -149,7 +225,7 @@ export function useInboxSlot({ companyId, notices, meetings = NO_MEETINGS, onMee
     if (needed > limit) flushSync(() => setLimit(needed))
     const card = besideCardOf(item)
     // Each opening reads a contact again (the card shows what is true now before anything is pressed).
-    setBeside(card ? openBeside(card, { rowKey: item.key, title: item.title, readKey: `open${Date.now()}`, at: Math.max(0, order.indexOf(item.key)) }) : null)
+    putBeside(card ? openBeside(card, { rowKey: item.key, title: item.title, readKey: `open${Date.now()}`, at: Math.max(0, order.indexOf(item.key)) }) : null)
     const a = item.action
     switch (a.kind) {
       case 'openRecord': onOpenRecord(a.recordId); break
@@ -170,7 +246,7 @@ export function useInboxSlot({ companyId, notices, meetings = NO_MEETINGS, onMee
    * (`finishBeside`: the next row, or nothing in another company era than the card's).
    */
   const doneOf = (done: Beside) => (undo?: () => Promise<WorkUndoAnswer>) => finishBeside(done, undo, {
-    ended: work.ended, show: work.show, current: () => besideNow.current, close: () => setBeside(null), readPlansAgain: () => setPlanReadKey(k => k + 1),
+    ended: work.ended, show: work.show, current: () => besideNow.current, close: () => putBeside(null), readPlansAgain: () => setPlanReadKey(k => k + 1),
   })
   // A row's own button (［AI に読ませる］, ［読まない］…) is the member acting on it: its news is seen too.
   const pressButton = (item: InboxItem, button: InboxRowButton) => {
@@ -212,52 +288,77 @@ export function useInboxSlot({ companyId, notices, meetings = NO_MEETINGS, onMee
   const meetingButtons = (id: string) => meetings.find(m => m.id === id)?.actions ?? []
   const chooseFilter = (f: InboxFilter) => { setFilter(f); newLook() }
   const chooseKind = (k: InboxKind) => { setKind(k); newLook() }
-  const closeBeside = () => { setBeside(null); setPlanReadKey(k => k + 1) }
-
-  const onDone = beside && doneOf(beside)
-  const besideCard = beside && onDone && (beside.kind === 'approval'
-    ? renderApprovalCard(beside.id, () => onDone())
-    : beside.kind === 'browser'
-    ? browserPlans?.renderCard(beside.id, () => onDone())
-    : beside.kind === 'contact'
-    ? <ContactCard key={beside.id} companyId={companyId} contactId={beside.id} store={contacts} readKey={beside.readKey} writes={contactPorts?.writes} reads={contactPorts?.reads} nameOf={memberName}
-        onOpenTask={id => { setBeside(null); onOpenRecord(id) }} onOpenRecord={id => { setBeside(null); onOpenRecord(id) }}
-        onCheckDraft={id => setBeside({ ...beside, kind: 'mail', id })}
+  const card = besideShown
+  const onDone = card && doneOf(card)
+  const besideCard = card && onDone && (card.kind === 'approval'
+    ? renderApprovalCard(card.id, () => onDone())
+    : card.kind === 'browser'
+    ? browserPlans?.renderCard(card.id, () => onDone())
+    : card.kind === 'contact'
+    ? <ContactCard key={card.id} companyId={companyId} contactId={card.id} store={contacts} readKey={card.readKey} writes={contactPorts?.writes} reads={contactPorts?.reads} nameOf={memberName}
+        onOpenTask={id => { putBeside(null); onOpenRecord(id) }} onOpenRecord={id => { putBeside(null); onOpenRecord(id) }}
+        onCheckDraft={id => setBeside({ ...card, kind: 'mail', id })}
         onFinished={u => onDone(u ?? undefined)} />
-    : renderMailDraft(beside.id, () => onDone()))
-  const words = beside ? BESIDE_WORDS[beside.kind] : null
-  // The card beside the list (owner decision 2026-11-28, 11番): 「3 / 11」, ［前の件］［次の件］ and ［閉じる］ over it.
-  const besidePane = beside && words && (
-    <section aria-label={words.title} data-work-card={INBOX_WORK_KEY} data-inbox-beside={beside.kind} tabIndex={-1} {...commandArea('list', INBOX_WORK_KEY)}
+    : renderMailDraft(card.id, () => onDone()))
+  const words = card ? BESIDE_WORDS[card.kind] : null
+  // The card (owner decision 2026-11-28, 11番): 「3 / 11」, ［前の件］［次の件］ and ［閉じる］ over it — beside the list in the
+  // classic panel, as the middle's tab in the destination frame (the same part either way).
+  const besidePane = card && words && (
+    <section aria-label={words.title} data-work-card={INBOX_WORK_KEY} data-inbox-beside={card.kind} tabIndex={-1} {...commandArea('list', INBOX_WORK_KEY)}
       className="flex min-h-0 min-w-0 flex-1 flex-col outline-none">
-      <WorkThroughBar position={beside.rowKey ? work.position : null} onStep={work.step} onClose={closeBeside} />
+      <WorkThroughBar position={card.rowKey ? work.position : null} onStep={work.step} onClose={closeBeside} escCloses={!!destinations} />
       <p className="flex-shrink-0 px-3 pt-2 text-small text-text-muted">{words.note}</p>
       <div className="min-h-0 flex-1 overflow-auto px-3 pb-3 pt-2">{besideCard}</div>
     </section>
   )
 
   const dialog = settings && <NoticeSettingsDialog kinds={settings.kinds} error={settings.error} features={features} fullAccess={settings.fullAccess ?? null} onSwitch={(k, on) => { void switchKind(k, on) }} onClose={() => setSettings(null)} />
+  const heading = <InboxChips filter={filter} seenCount={view.counts.seen} onFilter={chooseFilter} onSettings={() => { void openSettings() }} />
+  // The list itself, one copy for both frames: the kind chips (not under 連絡, which is one kind) and the rows.
+  const listPane = <>
+    {place === 'inbox' && showsKindChips(kind, sections) && <div className="flex-shrink-0 border-b border-[color:var(--color-border)] bg-bg"><KindChips kind={kind} counts={kindCount} onKind={chooseKind} /></div>}
+    <div className="min-h-0 flex-1 overflow-auto">
+      <InboxList sections={drawn.sections} totals={totals} redCount={lookKind === 'all'} filter={filter} elsewhere={view.counts.elsewhere} onOpenTasks={onOpenTasks}
+        turnNotListed={view.turnNotListed} unreadNotListed={view.unreadNotListed}
+        more={{ left: drawn.left, onMore: () => setLimit(l => l + INBOX_PAGE) }}
+        work={{ listKey: INBOX_WORK_KEY, order, currentKey: card?.rowKey ?? null }} notice={<WorkThroughNotice listKey={INBOX_WORK_KEY} />}
+        meetingButtons={meetingButtons} onOpen={item => work.show(item.key)} onSeen={item => { setError(null); seeRow(item) }} onButton={pressButton}
+        onUndo={item => { void undo(item) }} undone={undone} onAllSeen={allSeen} meetingNote={meetingNote} error={error} status={status}
+        empty={place === 'inbox' && !showsKindChips(kind, sections)} />
+    </div>
+  </>
+  const placeTitle = (place === 'contact' ? CONTACT_DESTINATION : INBOX_DESTINATION).title()
+  // The destination frame's list column: the place's name, the chips (知らせの設定 with them), the list.
+  const list = (
+    <section aria-label={placeTitle} data-inbox-place={place} className="flex h-full min-h-0 min-w-0 flex-1 flex-col">
+      <div className="flex-shrink-0 border-b border-[color:var(--color-border)] bg-bg px-3 py-1.5">
+        <h2 className="mb-1 text-small font-semibold text-text">{placeTitle}</h2>
+        {heading}
+      </div>
+      {listPane}
+    </section>
+  )
+  const show = () => destinations?.select(INBOX_DESTINATION.id)
 
   return {
     title: '受け箱',
-    heading: <InboxChips filter={filter} seenCount={view.counts.seen} onFilter={chooseFilter} onSettings={() => { void openSettings() }} />,
+    heading,
     body: (
       <div className="flex h-full min-h-0">
-        <div className={`flex min-h-0 min-w-0 flex-col ${besidePane ? 'w-2/5 flex-shrink-0 border-r border-[color:var(--color-border)]' : 'flex-1'}`}>
-          {showsKindChips(kind, sections) && <div className="flex-shrink-0 border-b border-[color:var(--color-border)] bg-bg"><KindChips kind={kind} counts={kindCount} onKind={chooseKind} /></div>}
-          <div className="min-h-0 flex-1 overflow-auto">
-            <InboxList sections={drawn.sections} totals={totals} redCount={kind === 'all'} filter={filter} elsewhere={view.counts.elsewhere} onOpenTasks={onOpenTasks}
-              turnNotListed={view.turnNotListed} unreadNotListed={view.unreadNotListed}
-              more={{ left: drawn.left, onMore: () => setLimit(l => l + INBOX_PAGE) }}
-              work={{ listKey: INBOX_WORK_KEY, order, currentKey: beside?.rowKey ?? null }} notice={<WorkThroughNotice listKey={INBOX_WORK_KEY} />}
-              meetingButtons={meetingButtons} onOpen={item => work.show(item.key)} onSeen={item => { setError(null); seeRow(item) }} onButton={pressButton}
-              onUndo={item => { void undo(item) }} undone={undone} onAllSeen={allSeen} meetingNote={meetingNote} error={error} status={status} empty={!showsKindChips(kind, sections)} />
-          </div>
-        </div>
+        <div className={`flex min-h-0 min-w-0 flex-col ${besidePane ? 'w-2/5 flex-shrink-0 border-r border-[color:var(--color-border)]' : 'flex-1'}`}>{listPane}</div>
         {besidePane}
       </div>
     ),
     dialog,
-    titleBarButton: <InboxButton news={view.counts.news} waiting={view.counts.waiting} open={shown} onToggle={onToggle} />,
+    titleBarButton: <InboxButton news={view.counts.news} waiting={view.counts.waiting} open={destinations ? ownPlace === INBOX_DESTINATION.id : shown} onToggle={destinations ? show : onToggle} />,
+    places: [
+      { destination: INBOX_DESTINATION, mark: <InboxCounts news={view.counts.news} waiting={view.counts.waiting} />, render: () => (ownPlace === INBOX_DESTINATION.id ? list : null) },
+      { destination: CONTACT_DESTINATION, render: () => (ownPlace === CONTACT_DESTINATION.id ? list : null) },
+    ],
+    list: ownPlace ? list : null,
+    content: besidePane || null,
+    contentTitle: words?.title ?? INBOX_DESTINATION.title(),
+    closeContent: () => { setBeside(null); setPlanReadKey(k => k + 1) },
+    show,
   }
 }
