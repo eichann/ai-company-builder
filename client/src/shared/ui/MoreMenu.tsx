@@ -10,6 +10,8 @@ export interface MoreMenuItem {
   icon?: ReactNode
   /** A switch: shown with a check while on (role menuitemcheckbox). */
   checked?: boolean
+  /** Shown but not pressable; its `hint` says why in plain words. */
+  disabled?: boolean
   onClick: () => void
 }
 
@@ -45,8 +47,9 @@ export function MoreMenu({ items, label = 'その他の操作', compact, align =
           {items.map(i => (
             <button
               key={i.label} type="button" role={i.checked === undefined ? 'menuitem' : 'menuitemcheckbox'} aria-checked={i.checked}
-              onClick={e => { e.stopPropagation(); setOpen(false); i.onClick() }}
-              className="w-full rounded-md px-2.5 py-1.5 text-left hover:bg-gray-100 dark:hover:bg-zinc-700"
+              disabled={i.disabled} aria-disabled={i.disabled || undefined}
+              onClick={e => { e.stopPropagation(); if (i.disabled) return; setOpen(false); i.onClick() }}
+              className="w-full rounded-md px-2.5 py-1.5 text-left hover:bg-gray-100 dark:hover:bg-zinc-700 disabled:cursor-not-allowed disabled:hover:bg-transparent disabled:opacity-disabled"
             >
               <span className={`flex items-center gap-1.5 text-small ${i.danger ? 'text-danger-text' : 'text-gray-800 dark:text-zinc-100'}`}>{i.icon}{i.label}{i.checked && <Check size={13} weight="bold" className="ml-auto text-selected-icon" />}</span>
               {i.hint && <span className="block text-caption font-normal leading-snug text-gray-500 dark:text-zinc-400">{i.hint}</span>}

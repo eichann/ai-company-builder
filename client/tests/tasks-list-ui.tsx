@@ -100,7 +100,7 @@ installElectronAPI({
   getTaskList: async () => ({ success: true, data }),
   // Something dropped on a row (a file, folder, record or consultation) links it (tasks-ui.md "Dropping links").
   dropLinkOnRecord: fakeDropLink(line => { acted.push(line); document.getElementById('acted')!.textContent = acted.join(',') }),
-  patchChatSession: async (_c, sessionId, patch) => { acted.push(`topic ${sessionId}=${String(patch.topicRecordId)}`); document.getElementById('acted')!.textContent = acted.join(','); return {} as never },
+  patchChatSession: async (_c, sessionId, patch) => { acted.push(`topic ${sessionId}=${String(patch.topicRecordId)}`); document.getElementById('acted')!.textContent = acted.join(','); return (patch.topicRecordId ? { topicRecordId: patch.topicRecordId } : {}) as never },
   getArchivedTasks: async (_companyId, cursor) => {
     acted.push(`archived ${cursor.assignee}`)
     document.getElementById('acted')!.textContent = acted.join(',')

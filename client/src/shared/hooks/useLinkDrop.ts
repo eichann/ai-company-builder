@@ -5,22 +5,22 @@ import { useInterval } from './useInterval'
 import { isPathWithin, normalizePathSeparators } from '../lib/path'
 import type { DropLinkChoice, DroppedThing } from '../../../shared/link-drop'
 import { draggedConsultation, draggedFilePaths, draggedRecord, isLinkableDrag } from '../lib/dragTypes'
-import { dropLinkOnRecord, setConsultationTopic, topicTitles, undoDropLink, type ConsultationTopics, type LinkDrops } from '../ipc/link-drop'
-import { switchTopicQuestion, topicOnDrop } from '../../../shared/consultation-topics'
+import { consultationLinkState, dropLinkOnRecord, patchConsultation, undoDropLink, type ConsultationTopics, type LinkDrops } from '../ipc/link-drop'
+import { topicOnDrop } from '../../../shared/consultation-topics'
+import { isRecordLink, linksOf } from '../../../shared/consultation-links'
+import type { ChatSession } from '../../../shared/chat-history'
 
 /** What the last drop left: what happened with ［取り消す］, a question with its choices, or why not. */
 export type LinkDropNotice =
   | { kind: 'done'; text: string; undo: (() => Promise<void>) | null }
   | { kind: 'choose'; question: string; choices: DropLinkChoice[]; pick: (link: string) => Promise<void>; cancel: () => void }
-  /** A consultation about another record: 「『A』の相談を『B』の相談に切り替えますか？」［切り替える］［このまま］. */
-  | { kind: 'switch'; question: string; confirm: () => Promise<void>; keep: () => void }
   | { kind: 'error'; text: string }
 
 export interface LinkDropOptions {
   companyId: string
   /** The member's company folder (a dragged file's path is named inside it). */
   rootPath: string
-  /** The record's kind name (やること, 案件): 「…をこのやることについての相談にしました」. */
+  /** The record's kind name (やること, 案件): 「…をこのやることについての相談にしました」, 「…にもつなぎました」. */
   targetWord: string
   /** Something was linked or put back (the card / the list reads again). */
   onChanged?: () => void
@@ -38,6 +38,12 @@ export interface LinkDropOptions {
  */
 export const DROP_REFUSAL_MS = 5000
 
+/** 取り消す of a link added by a drop, refused because the consultation's topic changed meanwhile. */
+export const UNDO_TOPIC_CHANGED = '取り消せませんでした。この相談の主な話題が変わったためです。'
+
+/** Whether the stored consultation still links `recordId` (by any link). */
+const linksTo = (session: ChatSession, recordId: string): boolean => !!linksOf(session)?.some(link => isRecordLink(link) && link.id === recordId)
+
 const companyPath = (path: string, rootPath: string): string | null => {
   const p = normalizePathSeparators(path)
   const root = normalizePathSeparators(rootPath).replace(/\/+$/, '')
@@ -47,7 +53,8 @@ const companyPath = (path: string, rootPath: string): string | null => {
 /**
  * What a drop on a record does: a file or folder from the tree, a record (list row, 探す, a tab)
  * or a consultation. Links go through `tasks:dropLink` (the link the two types allow, or a
- * choice); a consultation becomes one about the record (its topic, this PC's history). One notice
+ * choice); a consultation without a topic becomes one about the record, one about another record is linked to it as well
+ * (this PC's history; its topic never changes). One notice
  * per target, so a drop on a list row speaks where the list shows its messages.
  */
 export function useLinkDrop({ companyId, rootPath, targetWord, onChanged, localFiles = false, ports = {} }: LinkDropOptions) {
@@ -83,32 +90,56 @@ export function useLinkDrop({ companyId, rootPath, targetWord, onChanged, localF
     }
   }
 
-  const switchTo = async (targetId: string, sessionId: string, title: string, before: string | undefined): Promise<void> => {
-    const set = async (to: string | null) => (await setConsultationTopic(companyId, sessionId, to, ports.topics).catch(() => null)) !== null
-    if (!await set(targetId)) { setNotice(targetId, { kind: 'error', text: '相談が見つかりませんでした。消されたかもしれません。' }); return }
+  // A consultation dropped on a record (UX stage 5 S7, decision 4): one without a main topic takes this record as it; one
+  // about another record keeps its topic and is linked here as well. Its topic and links are read from the history at the
+  // drop (the drag's copy may be stale), and each change is a compare-and-change on the topic (`ifTopicRecordId`), so a
+  // topic another screen set meanwhile is never replaced: the record is linked instead.
+  const topic = async (targetId: string, sessionId: string, title: string, dragged: string | undefined): Promise<void> => {
+    const name = `「${title || '相談'}」`
+    const patch = (changes: Parameters<typeof patchConsultation>[2]) => patchConsultation(companyId, sessionId, changes, ports.topics).catch(() => null)
+    const gone = () => setNotice(targetId, { kind: 'error', text: '相談が見つかりませんでした。消されたかもしれません。' })
+    const now = await consultationLinkState(companyId, sessionId, targetId, ports.topics)
+    let before = now ? now.topic ?? undefined : dragged
+    if (topicOnDrop(before, targetId) === 'same') { setNotice(targetId, { kind: 'done', text: `${name}はもうこの${targetWord}についての相談です`, undo: null }); return }
+    if (!before) {
+      const after = await patch({ topicRecordId: targetId, ifTopicRecordId: null })
+      if (!after) { gone(); return }
+      if (after.topicRecordId === targetId) {
+        // Linked already (not as the topic): 取り消す puts that link back as it was, never takes it off.
+        const keepLink = !!now?.linked
+        setNotice(targetId, {
+          kind: 'done', text: `${name}をこの${targetWord}についての相談にしました`,
+          undo: async () => {
+            const back = await patch({ topicRecordId: null, ifTopicRecordId: targetId, ...(keepLink ? { addLink: { kind: 'record' as const, id: targetId } } : {}) })
+            setNotice(targetId, back && !back.topicRecordId ? { kind: 'done', text: '取り消しました', undo: null } : { kind: 'error', text: UNDO_TOPIC_CHANGED })
+            onChanged?.()
+          },
+        })
+        onChanged?.()
+        return
+      }
+      // A topic was set meanwhile: linked here instead, below.
+      before = after.topicRecordId
+    }
+    // Linked here already: said so, and nothing to undo (取り消す must never take off a link the member made before).
+    if (now?.linked) {
+      setNotice(targetId, { kind: 'done', text: `${name}はもうこの${targetWord}につながっています`, undo: null })
+      return
+    }
+    const after = await patch({ addLink: { kind: 'record', id: targetId } })
+    if (!after) { gone(); return }
+    // The topic as the link was added; it became this record meanwhile (another screen) → no 取り消す: that would take the topic off.
+    const topicThen = after.topicRecordId ?? null
     setNotice(targetId, {
-      kind: 'done', text: `「${title || '相談'}」をこの${targetWord}についての相談にしました`,
-      undo: async () => {
-        setNotice(targetId, await set(before ?? null) ? { kind: 'done', text: '取り消しました', undo: null } : { kind: 'error', text: 'できませんでした。' })
+      kind: 'done', text: `${name}をこの${targetWord}にもつなぎました（主な話題はそのままです）`,
+      undo: topicThen === targetId ? null : async () => {
+        // Taken off only while the topic is still what it was; done only when the link is really gone.
+        const back = await patch({ removeLink: { kind: 'record', id: targetId }, ifTopicRecordId: topicThen })
+        setNotice(targetId, back && !linksTo(back, targetId) ? { kind: 'done', text: '取り消しました', undo: null } : { kind: 'error', text: UNDO_TOPIC_CHANGED })
         onChanged?.()
       },
     })
     onChanged?.()
-  }
-
-  const topic = async (targetId: string, sessionId: string, title: string, before: string | undefined): Promise<void> => {
-    const decision = topicOnDrop(before, targetId)
-    if (decision === 'same') { setNotice(targetId, { kind: 'done', text: `「${title}」はもうこの${targetWord}についての相談です`, undo: null }); return }
-    // About another record already: ask first (owner 2026-11-03, the same question as the chat's drop).
-    if (decision === 'ask' && before) {
-      const titles = await topicTitles(companyId, [before, targetId], ports.topics)
-      setNotice(targetId, {
-        kind: 'switch', question: switchTopicQuestion(titles[before] ?? 'いまの主題', titles[targetId] ?? `この${targetWord}`),
-        confirm: () => switchTo(targetId, sessionId, title, before), keep: () => setNotice(targetId, null),
-      })
-      return
-    }
-    await switchTo(targetId, sessionId, title, before)
   }
 
   /** Drop handler for `targetId`: true when it took the drop. */

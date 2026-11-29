@@ -65,8 +65,11 @@ interface Props {
   onNudge?: (record: { id: string; title: string }) => void
   /** Consultations whose main topic is this task (this PC's), listed in 「つながっているもの」. */
   consultations?: readonly LinkedConsultation[]
-  /** 「…」→「このやることから外す」 on one of them (AppShell: the chat history's topic taken off). */
-  onDetachConsultation?: (sessionId: string) => void
+  /**
+   * 「…」→「このやることから外す」 on one of them (AppShell: the chat history's topic taken off, only while it is still this
+   * やること). Answers null when taken off, else why not in members' words (shown on the card).
+   */
+  onDetachConsultation?: (sessionId: string) => Promise<string | null>
   /** Tags in use in the member's list (most used first), for 「タグの候補」. */
   tagsInUse?: string[]
   /** チームの進め方, when the screen decides it; else the company's setting the card read. */
@@ -420,7 +423,7 @@ interface BodyProps {
   onConsult?: (record: { id: string; title: string }, fresh?: boolean) => void
   onNudge?: (record: { id: string; title: string }) => void
   consultations: readonly LinkedConsultation[]
-  onDetachConsultation?: (sessionId: string) => void
+  onDetachConsultation?: (sessionId: string) => Promise<string | null>
   tagField: ReactNode
   review: ReactNode
 }
@@ -465,7 +468,9 @@ function CardBody({ card, top, onEditText, jobPart, meetingTitle, team, rootPath
     ...typedFileRows(card, rootPath, typedFiles, busy, setLinkError),
   ]
   // 「AIへの相談」 on the right: the consultations about this task, ［相談する］［＋新しい相談］.
-  const consult = consultationLinks(consultations, onConsult && (fresh => onConsult({ id: record.id, title: record.title }, fresh)), onDetachConsultation)
+  // 「このやることから外す」 answers why not (the topic changed meanwhile) on the card, where the other link refusals show.
+  const consult = consultationLinks(consultations, onConsult && (fresh => onConsult({ id: record.id, title: record.title }, fresh)),
+    onDetachConsultation && (sessionId => { void onDetachConsultation(sessionId).then(setLinkError) }))
   const setDue = card.actions.find(a => a.action === 'set_due')
   const doneLine = whenDoneLine(card)
   const turn = record.state === 'preparing' ? 'AI の番' : null
@@ -483,6 +488,7 @@ function CardBody({ card, top, onEditText, jobPart, meetingTitle, team, rootPath
       </>}
       actions={<>
         <TaskActions key={`${record.state}@${record.version}`} card={card} busy={busy} team={team} today={now.date} onRun={onRun} />
+        {consult.ask}
       </>}
       from={<>
         {/* 目的 right under the title, corrected in place (task version 16). Not keyed by version: a reload (someone

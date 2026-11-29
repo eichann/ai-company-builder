@@ -188,7 +188,12 @@ one place an added agent brings its own controls; everything else asks the regis
   「この件の相談はまだありません」 (no box); no record open, or text in the search box → no section.
   **A new consultation started while a record is open** (「AIに相談する」 or the header's ＋; `ChatPanel` `startNew`)
   takes that record as its topic from the start (`initialTopicRecordId` → `useChatHistory`'s `setTopic`, the same
-  `topicRecordId` the first save stores, as 「相談する」 does: no new link). Until the member's first message this starting topic's
+  `topicRecordId` the first save stores, as 「相談する」 does: with M1 the store makes it the one main link). **It is linked
+  when the first message is sent** (UX stage 5 S7, decision 8 of 2026-11-28): a draft saved before that carries no topic
+  (`startTopicWaitsRef`), so no row is marked for words not sent, and the history answering without it (a pin or a
+  rename of the saved draft) is not a take-off — the chip stays; after a restart such a draft is a plain one. Tests:
+  `tests/ui/chat-panel.spec.ts` 「「AIに相談する」 while a record is open…」, 「a saved draft of a new consultation about a record
+  keeps its starting topic when pinned…」. Until the member's first message this starting topic's
   chip sits above the input (a dropped record's stays under the header) (`TopicChip place="composer"`: 「このやること：<title>」, on by default); its × takes it off
   (`setTopic(null)`, plus `patch { topicRecordId: null }` if a copy is stored), so the consultation is not linked. After
   the first message the chip is the header's as for any topic. Each chat pane does this with its own `focus` and tabs,
@@ -214,9 +219,23 @@ one place an added agent brings its own controls; everything else asks the regis
     blank new consultation shows once stored (its first words), like 「この件の相談」.
   - **A record's 「つながっているもの」** (`recordConsultationsStore` `consultationsByRecord`) lists the consultations linking
     it otherwise too, after the main-topic ones; only a main one (`LinkedConsultation.main`) offers
-    「このやることから外す」 (it takes the topic off; another link is not that card's topic). 「相談する」 still continues only a
-    consultation whose main topic it is (`consultationAbout`).
+    「このやることから外す」 (it takes the topic off; another link is not that card's topic). 「相談する」 continues the one whose
+    main topic it is, else one linking it otherwise (`consultationAbout`, S7 below).
+  - **Linking later** (UX stage 5 S7, decisions 1・4・13): a stored consultation's row has 「…」 (「つながりの操作」,
+    `features/chat/viewedLink.ts` `viewedLinkMenu`) with 「いま見ているものにもつなぐ」 (`patch { addLink }`: never the main topic,
+    never a switch of the conversation on screen) — disabled, its hint saying why, when nothing is viewed, the viewed
+    record is the main topic, it is linked already, or 20 links are listed (the store refuses the 21st anyway) — and,
+    while the viewed record is linked besides the topic, 「いま見ているものとのつながりを外す」 (`patch { removeLink,
+    ifTopicRecordId: <topic the row showed> }`: a link that became the topic meanwhile is not taken off; the list says
+    「この相談の主な話題が変わったため、外していません。…」). "Viewed" is the `focus` prop (no new channel, no feature import);
+    only the viewed record is named, so nothing unreadable is. A consultation dropped on a record's 「つながっているもの」
+    adds a link the same way when it already has a topic (`tasks-ui.md` "Dropping links"). The AI's topic and its
+    automatic file links stay on the main link only (`server-config.ts` unchanged). `isEmptyConversation` still does not
+    look at links (decision of S7): an unsent consultation with only a link is blank as before — the start topic is not
+    stored until the first message, and a link alone is no words of the member's to keep.
   Tests: `src/features/chat/conversation-rows.test.ts` (mark and ほか N 件 readable only, filter by any link, main first),
+  `src/features/chat/viewedLink.test.ts` (what the menu offers and why not), `tests/ui/chat-panel.spec.ts` 「a row's 「…」
+  links it to what is viewed now…」,
   `src/features/chat/recordConsultations.test.ts`, `src/shared/ui/consultationLinks.test.ts` (no detach for a non-main
   link), `tests/ui/chat-panel.spec.ts` 「links besides the main topic…」, 「「いま見ているものの相談だけ」…」 (preview
   `chat-header-ui.html?history=record&links=1&focus=<id>`).
@@ -405,7 +424,7 @@ request / status shapes and their checks, `closeStopsTheAI`), the window registr
   `client/tests/consultation-task.test.ts`. The line 「この回は、会社の記録…の道具なしで答えています」
   (`data-record-tools-missing`, `records.md` "When the record tools are missing") is live only: never stored.
 - **Links (つながり) are metadata too** (UX stage 5 M1, owner 2026-11-29: one consultation links to many
-  things; S6 shows them in the list — "Link marks" above —, nothing on screen adds one yet). `links` holds every link, the main topic included as the
+  things; S6 shows them in the list — "Link marks" above —, S7 adds them: 「いま見ているものにもつなぐ」 and a drop on a record). `links` holds every link, the main topic included as the
   one `main` link; `topicRecordId` stays its copy for older apps and wins when the two disagree. One place
   keeps them right: the store, with the rules as pure functions in `client/shared/consultation-links.ts`.
   - Only `patch` changes them: `addLink` / `removeLink` (`{ kind: 'record', id }`, on `chatHistory:patchSession`;
@@ -424,8 +443,10 @@ request / status shapes and their checks, `closeStopsTheAI`), the window registr
     a record link keeps fields a newer app added. A save that brings a topic that is not a record id keeps
     no topic, so the topic and its main link never differ.
   - Summaries carry `links` without their times (known kinds only). `isEmptyConversation` does not look at
-    links yet: S6 only shows links and adds none; the screen that first adds a link to an unsent consultation (S7)
-    must make it count.
+    links (decided in S7, "Linking later" above).
+  - **Compare-and-change** (S7): `ifTopicRecordId` (a record id, or null = no topic) makes a patch apply only while the
+    topic is still that; otherwise nothing is written and the stored conversation comes back unchanged (the caller says
+    so). Used by a card's 「外す」, a row's 「つながりを外す」 and the drop on a record.
   - An app older than this one drops `links` on its own save (the main topic survives through
     `topicRecordId`); hence stage 5's screens ship only after this store has been released once.
   Tests: `client/tests/consultation-links.test.ts`, `client/tests/chat-history-store.test.ts` 「links…」

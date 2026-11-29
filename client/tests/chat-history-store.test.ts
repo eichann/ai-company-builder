@@ -423,3 +423,29 @@ test('links: a first save with a malformed topic keeps no topic, so the topic an
   assert.equal(first.topicRecordId, undefined)
   assert.equal(first.links, undefined)
 })
+
+// UX stage 5 S7: a card's 「外す」 and a row's 「つながりを外す」 ask the store to change only while the topic is still what
+// the screen showed. Another screen changed it meanwhile → nothing is written; the stored conversation comes back as it is.
+test('a patch with ifTopicRecordId applies only while the topic is still that (null: none), else changes nothing', t => {
+  const { store } = fixture(t)
+  saved(store.save(company, session('chat', { topicRecordId: 'task-0000aa' })))
+  store.patch(company, 'chat', { addLink: { kind: 'record', id: 'task-0000bb' } })
+  // Another screen made task-0000bb the topic: the card of task-0000aa presses 「外す」 with what it showed.
+  store.patch(company, 'chat', { topicRecordId: 'task-0000bb' })
+  const before = store.get(company, 'chat')!
+  const stale = store.patch(company, 'chat', { topicRecordId: null, ifTopicRecordId: 'task-0000aa' })!
+  assert.equal(stale.topicRecordId, 'task-0000bb', 'the newer topic stays')
+  assert.equal(stale.topicDetached, undefined)
+  assert.equal(store.get(company, 'chat'), before, 'nothing was written')
+  // A row's 「つながりを外す」 of task-0000bb, shown while task-0000aa was the topic, now takes nothing off.
+  store.patch(company, 'chat', { removeLink: { kind: 'record', id: 'task-0000bb' }, ifTopicRecordId: 'task-0000aa' })
+  assert.equal(store.get(company, 'chat')!.topicRecordId, 'task-0000bb')
+  // Still the topic → applied.
+  const off = store.patch(company, 'chat', { topicRecordId: null, ifTopicRecordId: 'task-0000bb' })!
+  assert.equal(off.topicRecordId, undefined)
+  assert.equal(off.topicDetached, true)
+  // null: only while there is no topic.
+  const set = store.patch(company, 'chat', { topicRecordId: 'task-0000cc', ifTopicRecordId: null })!
+  assert.equal(set.topicRecordId, 'task-0000cc')
+  assert.equal(store.patch(company, 'chat', { topicRecordId: 'task-0000dd', ifTopicRecordId: null })!.topicRecordId, 'task-0000cc')
+})

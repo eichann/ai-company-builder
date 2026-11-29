@@ -100,6 +100,11 @@ const RECORD_HISTORY: Array<{ id: string; title: string; topic?: string; hours: 
 // history=record&links=1: links besides the main topic (つながり, stage 5). 見積書の単価を確かめる also links the 案件, another
 // やること and task-0000ff (not readable: never shown nor counted); 来週の定例の議題 (no topic) links task-0000aa.
 const recordLinks = recordHistory && params.get('links') === '1'
+// &saves=1: what the conversation saves is listed like a stored one, and a patch tells the panes (as main does), so a
+// spec can pin a saved draft and see what the tab makes of the history's answer.
+const keepSaves = params.get('saves') === '1'
+const savedHere = new Map<string, Record<string, unknown>>()
+const historyChanged = emitter<{ companyId: string; sessionId?: string; kind?: 'save' | 'patch' | 'delete' }>()
 const RECORD_LINKS: Record<string, string[]> = { 'rec-price': ['deal-0000bb', 'task-0000dd', 'task-0000ff'], 'rec-meeting': ['task-0000aa'] }
 const RECORD_TITLES: Record<string, string> = { 'task-0000aa': '見積書を作り直す', 'task-0000cc': '備品の発注をまとめる' }
 let signedOut = params.get('auth') === 'none'
@@ -274,7 +279,7 @@ installElectronAPI({
   hasApiKey: async () => false,
   getCodexStatus: async () => ({ available: true, authenticated: true, models: [{ id: 'gpt-5.5-codex', label: 'GPT-5.5-Codex', efforts: ['low', 'medium', 'high'], defaultEffort: 'medium', isDefault: true }] }) as CodexStatus,
   getChatSessionSummaries: async () => manyHistory ? Array.from({ length: 30 }, (_, i) => ({ id: `closed-${i}`, companyId: 'preview-company', title: `終わった相談 ${i + 1}`, ...(MANY_TOPICS[i] ? { topicRecordId: MANY_TOPICS[i] } : {}), messageCount: 2, sent: true, preview: '以上です。', createdAt: new Date(now - (i + 1) * 3_600_000).toISOString(), updatedAt: new Date(now - (i + 1) * 3_600_000).toISOString() })) as never
-    : recordHistory ? RECORD_HISTORY.map(recordSummary) as never
+    : recordHistory ? [...RECORD_HISTORY.map(recordSummary), ...savedHere.values()] as never
     : longHistory ? [{ id: 'long-history', companyId: 'preview-company', title: '長い相談（240件）', messageCount: 240, preview: '以上です。', createdAt: new Date(now).toISOString(), updatedAt: new Date(now).toISOString() }] as never
     : editHistory ? [{ id: 'edit-history', companyId: 'preview-company', title: '見積書の相談', topicRecordId: topicOn ? 'task-0000aa' : 'task-0000ed', messageCount: 4, preview: '単価を10月版にしました。', createdAt: new Date(now).toISOString(), updatedAt: new Date(now).toISOString() }] as never : [],
   searchChatSessions: async () => [],
@@ -293,9 +298,25 @@ installElectronAPI({
   getHandoff: async () => params.get('handoff') === 'saved'
     ? { status: 'saved', message: '最新のメモです。', canUpdate: true, pendingTurns: 0, updatedAt: '2026-11-27T12:30:00.000Z', provider: 'claude-code', markdown: '## 要点\n\n- 見積書は10月版の単価で作る' }
     : { status: 'waiting', message: 'メモはまだありません。', canUpdate: false, pendingTurns: 0 },
-  saveChatSession: async () => ({ status: 'saved', revision: 1 }) as ChatSaveReceipt,
+  // The autosave (?turn=manual): recorded like the synchronous save, so a spec can see what a draft-only save carries.
+  saveChatSession: async (_company: string, session: ChatSession) => {
+    if (manual) control.requests.push({ path: 'saveChatSession', body: JSON.parse(JSON.stringify(session)) })
+    if (keepSaves) {
+      const pinned = savedHere.get(session.id)?.pinned
+      savedHere.set(session.id, { id: session.id, companyId: session.companyId, title: session.title, ...(session.topicRecordId ? { topicRecordId: session.topicRecordId } : {}), draftInput: session.draftInput, messageCount: session.messages.length, sent: session.messages.some(m => m.role === 'user'), preview: '', createdAt: session.createdAt, updatedAt: session.updatedAt, ...(pinned ? { pinned } : {}) })
+      historyChanged.emit({ companyId: 'preview-company', sessionId: session.id, kind: 'save' })
+    }
+    return { status: 'saved', revision: 1 } as ChatSaveReceipt
+  },
   deleteChatSession: async (_company: string, id: string) => { aiTurns.deleted.push(id); return true },
-  patchChatSession: async (_company: string, sessionId: string, patch) => { control.patches.push({ sessionId, ...patch }); return null },
+  patchChatSession: async (_company: string, sessionId: string, patch) => {
+    control.patches.push({ sessionId, ...patch })
+    const saved = keepSaves ? savedHere.get(sessionId) : undefined
+    if (saved && typeof patch.pinned === 'boolean') saved.pinned = patch.pinned
+    if (saved) historyChanged.emit({ companyId: 'preview-company', sessionId, kind: 'patch' })
+    return null
+  },
+  onChatHistoryChanged: historyChanged.subscribe,
   // The synchronous save before a send, recorded in order with the requests.
   flushChatSession: (_company: string, session: ChatSession) => {
     if (manual) control.requests.push({ path: 'flushChatSession', body: JSON.parse(JSON.stringify(session)) })
