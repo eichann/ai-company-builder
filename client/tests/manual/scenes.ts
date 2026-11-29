@@ -80,12 +80,18 @@ export interface Scene {
 }
 
 // The main screen with the manual's company (skill-layout-ui.html ?manual=1: 検証A社, 山田 太郎 in
-// 営業部, 総務部 not downloaded, one consultation in 「AIへの相談」).
-const MAIN = { page: 'skill-layout', query: { companies: '2', manual: '1' } } as const
+// 営業部, 総務部 not downloaded, one consultation in 「AIへの相談」), in the frame the app opens in
+// (?frame=destinations: the destinations at the far left, renderer-structure.md "The frame").
+const MAIN = { page: 'skill-layout', query: { companies: '2', manual: '1', frame: 'destinations' } } as const
+// The same with 山田さん's やること and 受け箱 (?tasks=manual), so the destinations show 受け箱・やること・連絡 too.
+const MAIN_TASKS = { page: 'skill-layout', query: { ...MAIN.query, tasks: 'manual' } } as const
+/** The destinations at the far left (受け箱・Skill・ファイル・やること…). */
+const STRIP = 'role=navigation[name="行き先"]'
+const DESTINATION = (id: string) => `[data-destination="${id}"]`
 // The screens before a company opens, at a size that frames their centred card.
 const SELECTOR = { page: 'company-selector', query: { manual: '1' }, viewport: { width: 830, height: 680 } } as const
 // 15章: 総務部 downloaded (閲覧のみ), 営業部/過去資料 not downloaded, the private folder 営業部/提案前メモ.
-const MARKS = { page: 'skill-layout', query: { companies: '2', manual: '1', folders: 'marks' } } as const
+const MARKS = { page: 'skill-layout', query: { companies: '2', manual: '1', frame: 'destinations', folders: 'marks' } } as const
 const SIGN_IN = { page: 'sign-in', viewport: { width: 830, height: 620 } } as const
 
 // 「AIへの相談」 opens with its list over a narrow chat (as in the app): closed for a picture of the screen.
@@ -114,13 +120,13 @@ const PROPOSAL = 'role=button[name=/^提案書_A社向け\\.md/]'
 const EDITOR = '[data-in-place-editor] .ProseMirror'
 // The editor continues the list itself after Enter (「- 」).
 const ADDED_LINE = '\n次回：12/1 に見積を持って再訪問'
-// The main screen's three panes, found from the bars between them.
-const LEFT_PANE = 'xpath=//*[@aria-label="ファイルツリーとエディタの境目"]/preceding-sibling::*[1]'
-const EDITOR_PANE = 'xpath=//*[@aria-label="ファイルツリーとエディタの境目"]/following-sibling::*[1]'
-const CHAT_PANE = 'xpath=//*[@aria-label="左の欄とチャットの境目"]/following-sibling::*[1]'
+// The main screen's panes (the list, the middle, 「AIへの相談」), found from the bars between them.
+const LEFT_PANE = 'xpath=//*[@aria-label="一覧と中身の境目"]/preceding-sibling::*[1]'
+const EDITOR_PANE = 'xpath=//*[@aria-label="一覧と中身の境目"]/following-sibling::*[1]'
+const CHAT_PANE = 'xpath=//*[@aria-label="中身とAIへの相談の境目"]/following-sibling::*[1]'
 // 6〜9章: 「AIへの相談」 answering what is sent with a fixed reply (skill-layout-ui.html ?chat=live),
 // starting on a new consultation with three earlier ones in the list.
-const LIVE = { page: 'skill-layout', query: { companies: '2', manual: '1', chat: 'live' } } as const
+const LIVE = { page: 'skill-layout', query: { companies: '2', manual: '1', frame: 'destinations', chat: 'live' } } as const
 const COMPOSER = `${CHAT_PANE} >> .cm-content[role="textbox"]`
 /** The input's frame (the text and the send button). */
 const COMPOSER_BOX = `${COMPOSER} >> xpath=ancestor::div[.//button][1]`
@@ -166,12 +172,12 @@ const PLAN_CARD = 'role=group[name="承認のお願い（ブラウザ操作）"]
 const SKILL_CARD = (name: string) => `xpath=//*[normalize-space()="${name}"]/ancestor::div[.//button[normalize-space()="実行"]][1]`
 // 33〜38章 もっと便利に: the main screen with what those chapters show (skill-layout-ui.html ?extra=1: an HTML
 // proposal and its drawn document view, a longer 前の版, 「納期」 found in the visit notes, a Skill of 山田さん's own).
-const EXTRA = { page: 'skill-layout', query: { companies: '2', manual: '1', extra: '1' } } as const
+const EXTRA = { page: 'skill-layout', query: { companies: '2', manual: '1', frame: 'destinations', extra: '1' } } as const
 // 39〜40章: 営業部's file list as 山田さん sees it (private-folders-ui.html ?manual=1): 提案前メモ is private,
 // 研修の説明動画.mp4 is over 100 MB.
 const PRIVATE_TREE = { page: 'private-folders', query: { manual: '1' }, viewport: { width: 900, height: 700 } } as const
 const TOO_LARGE_BADGE = 'role=button[name="研修の説明動画.mp4は大きすぎて共有されていません"]'
-const EXTRA_LIVE ={ page: 'skill-layout', query: { companies: '2', manual: '1', extra: '1', chat: 'live' } } as const
+const EXTRA_LIVE ={ page: 'skill-layout', query: { companies: '2', manual: '1', frame: 'destinations', extra: '1', chat: 'live' } } as const
 const VISIT_MEMO_1120 = 'role=button[name=/^訪問メモ_1120\\.md/]'
 const HTML_REQUEST = '提案書_A社向け.md を、お客さまに見せる HTML の資料にしてください。'
 const DOC_PAGE = '[data-testid="doc-view-page"]'
@@ -414,19 +420,21 @@ export const scenes: Scene[] = [
   // ── 4章 画面の見方 ───────────────────────────────────────────────────────
   {
     id: 'shell-tour',
-    about: 'The whole screen with the four places used on day one.',
-    ...MAIN,
-    steps: [...SALES_FILES, { click: VISIT_MEMO }, { waitFor: 'text=納期は3月末を希望' }],
+    about: 'The whole screen: the sync button, the department tabs, the destinations, the list, the middle and 「AIへの相談」.',
+    ...MAIN_TASKS,
+    steps: [...SALES_FILES, { click: VISIT_MEMO }, { waitFor: 'text=納期は3月末を希望' }, { click: FOLD_SIDE }, SETTLE],
     annotations: [
       { box: SYNC }, { marker: { target: SYNC, label: '1', at: 'below' } },
       { marker: { target: SALES_TAB, label: '2' } },
-      { box: 'xpath=//button[normalize-space()="Skill"]/..' }, { marker: { target: 'xpath=//button[normalize-space()="Skill"]/..', label: '3' } },
-      { box: CHAT_PANE }, { marker: { target: CHAT_PANE, label: '4' } },
+      { box: STRIP }, { marker: { target: STRIP, label: '3' } },
+      { box: LEFT_PANE }, { marker: { target: LEFT_PANE, label: '4' } },
+      { box: EDITOR_PANE }, { marker: { target: EDITOR_PANE, label: '5' } },
+      { box: CHAT_PANE }, { marker: { target: CHAT_PANE, label: '6' } },
     ],
   },
   {
     id: 'screen-map',
-    about: 'Diagram: the screen as three areas (choose a file, read and write it, ask the AI).',
+    about: 'Diagram: the screen as four areas (the destinations, their list, the middle, the AI).',
     diagram: true,
   },
   {
@@ -488,6 +496,14 @@ export const scenes: Scene[] = [
     crop: { region: { x: 840, y: 0, width: 440, height: 330 } },
     annotations: [{ box: menuItem('画面をいつもの形に戻す') }, { marker: { target: menuItem('画面をいつもの形に戻す'), label: '1', at: 'left' } }],
   },
+  {
+    id: 'frame-switch-back',
+    about: 'あなたの丸 → 「前の画面の形に戻す」 (this PC only, for the weeks both shapes are offered).',
+    ...MAIN,
+    steps: [CHAT_READY, { click: ME }],
+    crop: { region: { x: 840, y: 0, width: 440, height: 330 } },
+    annotations: [{ box: menuItem('前の画面の形に戻す') }, { marker: { target: menuItem('前の画面の形に戻す'), label: '1', at: 'left' } }],
+  },
 
   // ── 5章 ファイルを開いて直す ─────────────────────────────────────────────
   {
@@ -519,7 +535,7 @@ export const scenes: Scene[] = [
     // The bubble shows while the document has the focus; 文字の大きさ only in a paragraph or heading (not a list item).
     keepFocus: true,
     steps: [...SALES_FILES, { click: PROPOSAL }, { waitFor: 'text=受発注の手作業を減らし' }, { click: EDITOR }, SELECT_TEXT('受発注の手作業を減らし', '[data-in-place-editor]'), { waitFor: 'role=toolbar[name="選んだ文字の飾り"]' }, SETTLE],
-    crop: { region: { x: 260, y: 90, width: 760, height: 320 } },
+    crop: { region: { x: 344, y: 90, width: 760, height: 320 } },
     annotations: [
       { box: 'role=toolbar[name="選んだ文字の飾り"]' },
       { marker: { target: 'role=button[name="太字"]', label: '1', at: 'below' } },
@@ -535,7 +551,7 @@ export const scenes: Scene[] = [
     // The list shows while the document has the focus.
     keepFocus: true,
     steps: [...SALES_FILES, { click: PROPOSAL }, { waitFor: 'text=受発注の手作業を減らし' }, { typeAtEnd: EDITOR, text: '\n\n/' }, { waitFor: 'role=listbox[name="形を選ぶ"]' }, SETTLE],
-    crop: { region: { x: 260, y: 200, width: 600, height: 560 } },
+    crop: { region: { x: 344, y: 200, width: 600, height: 560 } },
     annotations: [
       { box: 'role=listbox[name="形を選ぶ"]' },
       { marker: { target: 'role=listbox[name="形を選ぶ"]', label: '1', at: 'right' } },
@@ -547,7 +563,7 @@ export const scenes: Scene[] = [
     ...MAIN,
     keepFocus: true,
     steps: [...SALES_FILES, { click: PROPOSAL }, { waitFor: 'text=受発注の手作業を減らし' }, { typeAtEnd: EDITOR, text: '\n\n/表' }, { press: 'Enter' }, { waitFor: 'role=toolbar[name="表の操作"]' }, SETTLE],
-    crop: { region: { x: 260, y: 300, width: 760, height: 480 } },
+    crop: { region: { x: 344, y: 300, width: 760, height: 480 } },
     annotations: [
       { box: 'role=toolbar[name="表の操作"]' },
       { marker: { target: 'role=toolbar[name="表の操作"]', label: '1', at: 'left' } },
@@ -558,7 +574,7 @@ export const scenes: Scene[] = [
     about: 'Just after typing: the dot on the tab (not saved yet).',
     ...MAIN,
     steps: [...SALES_FILES, { click: VISIT_MEMO }, { waitFor: 'text=納期は3月末を希望' }, { typeAtEnd: EDITOR, text: ADDED_LINE }],
-    crop: { region: { x: 260, y: 121, width: 600, height: 200 } },
+    crop: { region: { x: 344, y: 121, width: 600, height: 200 } },
     annotations: [{ marker: { target: 'role=img[name="保存していない変更があります"]', label: '1', at: 'below' } }],
   },
   {
@@ -884,7 +900,7 @@ export const scenes: Scene[] = [
     steps: [...SALES_FILES, ...ASK(FIRST_REQUEST), { waitFor: 'text=/に作りました。見積を来週/' }, { click: THANKS_FILE }, { waitFor: 'text=本日のお打ち合わせのお礼' }, { click: FOLD_SIDE }, SETTLE],
     annotations: [
       { marker: { target: THANKS_FILE, label: '1', at: 'right' } },
-      { marker: { target: '.cm-line:has-text("見積を来週までにお送りいたします")', label: '2', at: 'left' } },
+      { marker: { target: `${EDITOR} >> p:has-text("見積を来週までにお送りいたします")`, label: '2', at: 'left' } },
     ],
   },
 
@@ -1039,8 +1055,8 @@ export const scenes: Scene[] = [
     about: 'The Skill’s SKILL.md opened in the editor: the AI’s instructions in plain words.',
     ...LIVE,
     steps: [CHAT_READY, { click: 'role=button[name="全社" s]' }, { click: SKILLS_TAB }, { click: `${SKILL_CARD('thank-you-mail')} >> role=button[name="設定"]` }, { click: 'role=button[name=/^SKILL\\.md/]' }, { waitFor: 'text=/件名は「本日のお打ち合わせのお礼」/' }, { click: FOLD_SIDE }, SETTLE],
-    crop: { region: { x: 260, y: 120, width: 600, height: 380 } },
-    annotations: [{ marker: { target: '.cm-line:has-text("1. 訪問メモを読み")', label: '1', at: 'left' } }],
+    crop: { region: { x: 344, y: 158, width: 600, height: 380 } },
+    annotations: [{ marker: { target: `${EDITOR} >> li:has-text("訪問メモを読み")`, label: '1', at: 'left' } }],
   },
   {
     id: 'chat-slash-skill',
@@ -1350,6 +1366,20 @@ export const scenes: Scene[] = [
     ],
   },
   {
+    id: 'consult-about-task',
+    about: 'A wide window: a やること opened as a tab, ［この件を相談する・続きから］, and the list of consultations beside the conversation with 「この件の相談」 and 「いま見ているものの相談だけ」.',
+    page: 'skill-layout',
+    query: { ...MAIN.query, tasks: '1', links: '1' },
+    viewport: { width: 1600, height: 900 },
+    steps: [CHAT_READY, { click: DESTINATION('tasks') }, { click: '[data-work-row="task-aaaaaa1"]' }, { waitFor: 'role=region[name="この件の相談"]' }, SETTLE],
+    crop: { region: { x: 340, y: 158, width: 1260, height: 560 } },
+    annotations: [
+      { box: 'role=button[name="この件を相談する・続きから"]' }, { marker: { target: 'role=button[name="この件を相談する・続きから"]', label: '1', at: 'below' } },
+      { box: 'role=region[name="この件の相談"]' }, { marker: { target: 'role=region[name="この件の相談"]', label: '2', at: 'left' } },
+      { box: 'role=switch[name="いま見ているものの相談だけ"]' }, { marker: { target: 'role=switch[name="いま見ているものの相談だけ"]', label: '3', at: 'left' } },
+    ],
+  },
+  {
     id: 'task-bundle-field',
     about: 'A task in no プロジェクト yet: ［プロジェクトにつなぐ］［新しいプロジェクトにする］.',
     ...CARD,
@@ -1502,17 +1532,17 @@ export const scenes: Scene[] = [
     ],
   },
   {
-    id: 'inbox-beside',
-    about: 'Working through the inbox: the kind chips, an approval\'s card beside the list with 「3 / 9」 and ［前の件］［次の件］.',
-    page: 'inbox',
-    query: { manual: '1', approvals: '6' },
-    viewport: { width: 1200, height: 800 },
-    steps: [{ click: '[data-inbox-row="record:approval-more0001"] >> role=button[name="承認する…"]' }, { waitFor: 'role=region[name="承認のお願い"] >> role=button[name="承認"]' }, SETTLE],
-    crop: { target: 'role=region[name="受け箱"]', padding: 0 },
+    id: 'inbox-destination',
+    about: 'The destination 受け箱: its list beside the strip, an approval\'s card opened as a tab in the middle with 「1 / 3」 and ［閉じる］.',
+    page: 'skill-layout',
+    query: { ...MAIN.query, inbox: 'work' },
+    steps: [CHAT_READY, { click: SALES_TAB }, { click: DESTINATION('inbox') }, { click: 'role=button[name="承認する…"] >> nth=0' },
+      { waitFor: 'role=group[name="一覧の何件目か"]' }, SETTLE],
     annotations: [
-      { box: 'role=group[name="種類で絞る"]' }, { marker: { target: '[data-inbox-kind="notice"]', label: '1', at: 'right' } },
-      { marker: { target: 'role=region[name="承認のお願い"] >> role=group[name="承認のお願い"]', label: '2', at: 'left' } },
-      { box: 'role=group[name="一覧の何件目か"]' }, { marker: { target: 'role=button[name="次の件"]', label: '3', at: 'right' } },
+      { box: DESTINATION('inbox') }, { marker: { target: DESTINATION('inbox'), label: '1', at: 'below' } },
+      { box: 'role=group[name="種類で絞る"]' }, { marker: { target: 'role=group[name="種類で絞る"]', label: '2' } },
+      { box: 'role=tab[name=/承認のお願い/]' }, { marker: { target: 'role=tab[name=/承認のお願い/]', label: '3', at: 'right' } },
+      { box: 'role=group[name="一覧の何件目か"] >> role=button[name="閉じる"]' }, { marker: { target: 'role=group[name="一覧の何件目か"] >> role=button[name="閉じる"]', label: '4', at: 'left' } },
     ],
   },
   {
@@ -1580,9 +1610,8 @@ export const scenes: Scene[] = [
   },
   {
     id: 'tasks-whole',
-    about: 'The main screen in the morning: ［受け箱］ in the title bar, the left tab ［やること］ and its list.',
-    page: 'skill-layout',
-    query: { companies: '2', manual: '1', tasks: 'manual' },
+    about: 'The main screen in the morning: ［受け箱］ in the title bar, the destination ［やること］ and its list.',
+    ...MAIN_TASKS,
     steps: [CHAT_READY, { click: SALES_TAB }, { click: TASKS_TAB }, { waitFor: 'text=セキュリティのチェックシートを埋める' }, SETTLE],
     annotations: [
       { box: '[data-inbox-button]' }, { marker: { target: '[data-inbox-button]', label: '1', at: 'below' } },
@@ -1893,11 +1922,12 @@ export const scenes: Scene[] = [
   // 31章: 法人営業's screens (plugin-slots-ui.html ?manual=1) and the customer list's writes (chat-outside-cards-ui.html).
   {
     id: 'plugin-tab',
-    about: 'The left pane\'s tabs with the business screen\'s 「案件」 next to 「ファイル」.',
-    ...DEAL_SCREENS,
-    steps: [{ waitFor: 'role=button[name=/案件/]' }],
-    crop: { region: { x: 0, y: 0, width: 300, height: 120 } },
-    annotations: [{ box: 'role=button[name=/案件/]' }, { marker: { target: 'role=button[name=/案件/]', label: '1', at: 'right' } }],
+    about: 'The destinations at the far left with the business screen\'s 「案件」 after 「探す」 (skill-layout-ui.html ?plugin=deal).',
+    page: 'skill-layout',
+    query: { ...MAIN.query, plugin: 'deal' },
+    steps: [CHAT_READY, { waitFor: 'role=navigation[name="行き先"] >> role=button[name="案件"]' }],
+    crop: { region: { x: 0, y: 121, width: 330, height: 280 } },
+    annotations: [{ box: 'role=navigation[name="行き先"] >> role=button[name="案件"]' }, { marker: { target: 'role=navigation[name="行き先"] >> role=button[name="案件"]', label: '1', at: 'right' } }],
   },
   {
     id: 'plugin-file-menu',
@@ -2043,7 +2073,7 @@ export const scenes: Scene[] = [
     about: 'The left 「探す」 tab with 「納期」: 営業部 only, ［全社で探す］, the period, and the lines found inside the files.',
     ...EXTRA,
     steps: [CHAT_READY, { click: SALES_TAB }, { click: 'role=button[name="探す" s]' }, { fill: 'role=textbox[name="探す"]', text: '納期' }, { waitFor: 'role=region[name="中身で見つかったもの"]' }, SETTLE],
-    crop: { region: { x: 0, y: 120, width: 300, height: 440 } },
+    crop: { region: { x: 0, y: 120, width: 380, height: 440 } },
     annotations: [
       { marker: { target: 'role=textbox[name="探す"]', label: '1', at: 'right' } },
       { box: 'role=button[name="全社で探す"]' }, { marker: { target: 'role=button[name="全社で探す"]', label: '2', at: 'right' } },
@@ -2056,7 +2086,7 @@ export const scenes: Scene[] = [
     about: 'The middle\'s ← → (戻る・進む) after opening two files.',
     ...EXTRA,
     steps: [...SALES_FILES, { click: VISIT_MEMO }, { click: PROPOSAL }, { waitFor: 'text=受発注の手作業を減らし' }],
-    crop: { region: { x: 260, y: 110, width: 600, height: 110 } },
+    crop: { region: { x: 344, y: 110, width: 600, height: 110 } },
     annotations: [
       { box: 'role=button[name="戻る"]' }, { note: { target: 'role=button[name="戻る"]', text: '① 戻る' } },
       { note: { target: 'role=button[name="進む"]', text: '② 進む', row: 2 } },
@@ -2087,7 +2117,7 @@ export const scenes: Scene[] = [
       ...SALES_FILES, { doubleClick: VISIT_MEMO }, { doubleClick: VISIT_MEMO_1120 }, { doubleClick: 'role=button[name=/^営業の進め方\\.md/]' }, { doubleClick: PROPOSAL },
       { click: 'role=button[name="タブの操作"]' }, { waitFor: 'role=menuitem[name=/^タブを片づける/]' },
     ],
-    crop: { region: { x: 260, y: 110, width: 600, height: 320 } },
+    crop: { region: { x: 344, y: 110, width: 600, height: 320 } },
     annotations: [
       { box: 'role=menuitem[name=/^タブを片づける/]' }, { marker: { target: 'role=menuitem[name=/^タブを片づける/]', label: '1', at: 'left' } },
       { marker: { target: 'role=menuitem[name=/^片づけたタブ/]', label: '2', at: 'left' } },
@@ -2101,7 +2131,7 @@ export const scenes: Scene[] = [
     about: '「今日のフォルダを開く」 pressed: 営業部/.personal/inbox/日付別/2026/20261120 made and shown.',
     ...EXTRA,
     steps: [...SALES_FILES, { click: 'role=button[name="今日のフォルダを開く"]' }, { waitFor: 'role=button[name="20261120"]' }],
-    crop: { region: { x: 0, y: 120, width: 330, height: 360 } },
+    crop: { region: { x: 0, y: 120, width: 410, height: 360 } },
     annotations: [
       { box: 'role=button[name="今日のフォルダを開く"]' }, { marker: { target: 'role=button[name="今日のフォルダを開く"]', label: '1', at: 'right' } },
       { marker: { target: 'role=button[name="20261120"]', label: '2', at: 'right' } },
@@ -2217,7 +2247,7 @@ export const scenes: Scene[] = [
     about: 'A file\'s side panel: 「前の版」 with who changed it when.',
     ...EXTRA,
     steps: [...SALES_FILES, { click: PROPOSAL }, { waitFor: 'role=button[name=/^提案書の進め方を直しました/]' }],
-    crop: { region: { x: 320, y: 120, width: 540, height: 280 } },
+    crop: { region: { x: 404, y: 120, width: 540, height: 280 } },
     annotations: [
       { box: 'role=region[name="前の版"]' }, { marker: { target: 'role=region[name="前の版"]', label: '1', at: 'left' } },
     ],
