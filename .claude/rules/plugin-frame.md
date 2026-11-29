@@ -139,8 +139,8 @@ plugin's own content only ever runs in `PluginFrame`. The slot parts load lazily
   operator (no longer listed — the store removes it), a pinned-only version, another company or a
   folder that does not match → no slot. The store tells the renderer (`plugins:changed`) only when
   what a company keeps changed (`store.ts` `onChanged`), so an equal policy never loops.
-- ① **Left tab** (`ui.tab`): a `LeftPanel` (`pluginTabId` = `plugin:<id>`, so an upgrade keeps the
-  chosen tab) after the core's tabs; the declared label, the icon from a short bundled list
+- ① **Left tab** (`ui.tab`): a `wide` `Destination` made into a `LeftPanel` (`pluginTabId` = `plugin:<id>`, so an upgrade keeps the
+  chosen tab), placed by the frame after the core's tabs (`renderer-structure.md` "Destinations"); the declared label, the icon from a short bundled list
   (`pluginIcons.ts`, anything else the plugin mark); content = the frame at `entry`.
 - ② **Peek** (`ui.peek`): drawn by the core, never a frame (plugins.md: no `entry`) — on hovering
   or focusing the plugin's tab, the member's task-list items whose type implements the declared

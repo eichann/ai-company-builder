@@ -29,6 +29,7 @@ client/src/
     lib/            logic that belongs to no single feature (paths, file events, perf marks)
     ipc/            window.electronAPI's types (electron-api.ts) and the ports of shared parts
     commands/       the renderer's command registry and shortcut dispatch (commands.md)
+    frame/          the generic `Destination` a feature declares (destinations.ts only)
   stores/           app-wide state (appStore, authStore); feature state lives in its feature
   i18n/  types/
 ```
@@ -248,7 +249,7 @@ D7–D9, confirmed 2026-10-30).
   name (11 px) under its icon; when even that does not fit (many plugin tabs) the strip scrolls
   sideways and the chosen tab is scrolled into view. The narrow column's minimum (`PANE_LIMITS.fileTree`,
   200 px) is what the five tabs need stacked (`tests/ui/tasks-layout.spec.ts`); `src/app/AppShell.tsx`
-  registers them. A remembered id with no shown panel opens the first one, and the saved id is
+  registers them from the features' declarations ("Destinations" below). A remembered id with no shown panel opens the first one, and the saved id is
   kept (an extension's tab may register later; `skill-layout-state.spec.ts`). An extension's
   entry will carry the text its manifest declares and render the app's isolated frame, never its
   own React. Same idea as the agent registry (`client/shared/agents/registry.ts`).
@@ -259,6 +260,23 @@ D7–D9, confirmed 2026-10-30).
   not where it sits). `src/app/frames/ClassicFrame.tsx` only arranges them (the three splits, the
   bottom panel drawn in two places, the collapsed strips) and imports values only from
   `features/workspace/`; everything else comes through its props.
+- **Destinations (2026-11-29, UX stage 5 M2b).** A feature that has a place on the main screen
+  **declares** it in `features/<f>/destinations.ts` (`SKILLS_DESTINATION`, `FILES_DESTINATION`,
+  `TASKS_DESTINATION` + `PRESS_DESTINATION`, `SEARCH_DESTINATION`) with the generic `Destination` of
+  `src/shared/frame/destinations.ts`: only what never changes while the app runs — `id`, `title`
+  (a function, read when drawn, so a translated name follows the language), `icon`, `kind` (`'list'`:
+  the narrow column beside the open tabs; `'wide'`: covers them, which stay mounted) and `mount`. A
+  plugin's tab is a `Destination` too, built from its manifest in `app/pluginSlots.tsx`. What changes
+  (`render`, badge, dot, visible, `onOpen`, `peek`, `className`: `LeftPanelParts`) is AppShell's;
+  `leftPanel(destination, parts)` (`features/workspace/leftPanels.ts`) joins them into a `LeftPanel`.
+  **The frame owns order and placement**: `CLASSIC_TABS` (`src/app/frames/classicTabs.ts`, ids in
+  today's order) and `classicLeftTabs` (a panel the frame does not place — a plugin's — after, as
+  given). A feature never says where it goes or next to what. Guarded by `architecture-boundaries.test.ts`
+  (each with a self-test): a feature imports nothing of `src/app/` and of `src/shared/frame/` only
+  `destinations.ts` (it reaches workspace's frame parts by no means either: the feature → feature
+  rule); a frame imports values from features only from `features/workspace/`; every
+  `features/*/destinations.ts` declares something, no id twice, and every id `CLASSIC_TABS` places is
+  declared. A new place: declare it in its feature, give its parts in AppShell, place it in the frame.
 - **Split-tree layout (built, Phase 4-3; sizes reworked by B1, 2026-11-22).** Pane sizes are a
   tree of row / column splits, the chat pane one leaf: `src/features/workspace/layoutTree.ts`
   (tree, limits, saved shape and **every size rule**), `hooks/useSplitLayout.ts` (per company in

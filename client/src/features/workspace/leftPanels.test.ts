@@ -4,7 +4,7 @@ import { Lightning } from '@phosphor-icons/react'
 import { resolveLeftPanel, shownPanels, type LeftPanel } from './leftPanels'
 
 const panel = (id: string, extra: Partial<LeftPanel> = {}): LeftPanel =>
-  ({ id, title: id, icon: Lightning, mount: 'once-opened', render: () => null, ...extra })
+  ({ id, title: id, icon: Lightning, kind: 'list', mount: 'once-opened', render: () => null, ...extra })
 const PANELS = [panel('skills'), panel('files', { mount: 'always' }), panel('search'), panel('history')]
 
 test('a remembered panel that is registered opens again', () => {

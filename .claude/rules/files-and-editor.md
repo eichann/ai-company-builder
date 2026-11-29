@@ -368,7 +368,7 @@ the result, disable their buttons meanwhile and show the reason (`role="alert"`)
 - **Files and records share the middle's tabs** (plan A, 新しい画面のデモ 2026-11-02): the left
   tab (ファイル, やること, 探す…) is the narrow column of the `files` split and the middle
   (`TabbedEditorPanel`) is beside it for every left tab, so switching the left tab keeps what is
-  open; a `wide` panel (Skill, a plugin's screen; `leftPanels.ts`) covers the middle, which stays
+  open; a `wide` destination (Skill, a plugin's screen; `kind: 'wide'`, `renderer-structure.md` "Destinations") covers the middle, which stays
   mounted. A record is a tab under the key `acb-record:<id>` (`editorTabs.ts` `recordTabKey`; no
   path can have it), drawn with its kind's icon and title (`RecordTabLook`, told by the card once
   read: `onLoaded`), and its card is drawn by the screen (`renderRecord`); only file tabs load

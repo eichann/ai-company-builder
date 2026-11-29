@@ -5,7 +5,8 @@ import { Suspense, type ReactNode } from 'react'
 import type { BridgeUiOpenArgs, PluginBridgeAnswer } from '../../shared/plugin-bridge-ops'
 import type { TaskListItem } from '../../shared/tasks'
 import { runCommand } from '../shared/commands/commands'
-import type { LeftPanel } from '../features/workspace/leftPanels'
+import type { Destination } from '../shared/frame/destinations'
+import { leftPanel, type LeftPanel } from '../features/workspace/leftPanels'
 import type { FileMenuExtraItem } from '../features/files/contextMenuItems'
 import type { PluginScreensState } from '../features/plugins/hooks/usePluginScreens'
 import { fileActionsFor, peekItems, pluginTabId, pluginTabs, recordSectionsFor, type FileActionSlot } from '../features/plugins/model'
@@ -55,16 +56,14 @@ export function pluginSlots({ companyId, rootPath, plugins, taskItems, onFileAct
 
   const tabs: LeftPanel[] = !companyId ? [] : pluginTabs(plugins.screens).map(screen => {
     const peeked = screen.peek ? peekItems(screen.peek, taskItems) : null
-    return {
-      id: pluginTabId(screen.plugin),
-      title: screen.tab.label,
-      icon: pluginIcon(screen.tab.icon),
-      mount: 'once-opened',
+    // A business plugin's screen takes the whole left side, like Skill; its manifest declares the rest.
+    const destination: Destination = { id: pluginTabId(screen.plugin), title: () => screen.tab.label, icon: pluginIcon(screen.tab.icon), kind: 'wide', mount: 'once-opened' }
+    return leftPanel(destination, {
       className: 'flex',
       badgeCount: peeked && screen.peek?.stateGroup === 'mine' ? peeked.length : null,
       render: () => <Suspense fallback={null}><PluginTabPanel companyId={companyId} screen={screen} failed={plugins.failed} onOpen={openFromPlugin} frameUrl={frameUrl} /></Suspense>,
       peek: peeked ? () => <Suspense fallback={null}><PluginPeek screen={screen} items={peeked} onOpenRecord={recordId => { void runCommand('record.open', { recordId }).catch(() => {}) }} /></Suspense> : undefined,
-    }
+    })
   })
 
   const renderSections = (record: { id: string; type: string }): ReactNode => {

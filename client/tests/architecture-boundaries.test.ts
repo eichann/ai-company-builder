@@ -30,6 +30,10 @@
 //                             never import another feature; app/ composes them.
 //                             Listed exceptions only, each with its reason.
 //   src/shared/               never imports src/features or src/app
+//   src/app/frames/           the frame: values from features only from workspace;
+//                             features import nothing of src/app or the frame but
+//                             src/shared/frame/destinations.ts; declared ids unique
+//                             and every id the classic frame places declared
 //   window.electronAPI        in the renderer only through a data layer
 //                             (src/features/<name>/api.ts, src/shared/ipc/);
 //                             the files that still call it directly are a
@@ -43,8 +47,8 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs'
-import { dirname, join, relative, resolve } from 'node:path'
-import { fileURLToPath } from 'node:url'
+import { dirname, join, posix, relative, resolve } from 'node:path'
+import { fileURLToPath, pathToFileURL } from 'node:url'
 
 const CLIENT = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 
@@ -92,7 +96,7 @@ function importsOf(file: string): string[] {
 
 /** Client-relative path of a relative or `@/` import ('electron/agents/claude'), or `pkg:<specifier>`. */
 function target(file: string, spec: string): string {
-  if (spec.startsWith('@/')) return `src/${spec.slice(2)}`.replace(/\.tsx?$/, '') // tsconfig / Vite alias
+  if (spec.startsWith('@/')) return posix.normalize(`src/${spec.slice(2)}`).replace(/\.tsx?$/, '') // tsconfig / Vite alias; `..` resolved
   if (!spec.startsWith('.')) return `pkg:${spec}`
   return relative(CLIENT, resolve(dirname(file), spec)).replace(/\.tsx?$/, '')
 }
@@ -394,6 +398,92 @@ test('AppShell reaches the minutes feature only through its slot (useMinutesSlot
   for (const slot of Object.values(APP_SHELL_SLOTS)) assert.ok(imported.includes(slot), `AppShell no longer uses ${slot}: update APP_SHELL_SLOTS`)
   assert.deepEqual(shellSlotViolations(['src/features/minutes/api', 'src/features/minutes/hooks/useMinutesSlots', 'src/features/tasks/api']),
     ['src/features/minutes/api'], 'the check sees a minutes import beside the slot (self-test)')
+})
+
+// ---- The frame and the destinations (renderer-structure.md "Destinations") ----
+// A feature only declares its destinations (features/<f>/destinations.ts, the type in
+// src/shared/frame/destinations.ts); the frame (src/app/frames/) owns order and placement.
+// Features never reach features/workspace/'s frame parts either: the feature → feature rule above.
+
+/** What a feature may import of the frame: nothing of src/app/, and of src/shared/frame/ only the declaration type. */
+const featureMayImportFrame = (t: string) =>
+  !/^src\/app(\/|$)/.test(t) && (!/^src\/shared\/frame(\/|$)/.test(t) || t === 'src/shared/frame/destinations')
+
+test('a feature never imports the frame: nothing of src/app/, of src/shared/frame/ only destinations.ts', () => {
+  const files = sourceFiles(join(CLIENT, 'src', 'features'), { tests: true })
+  assert.deepEqual(violations(files, featureMayImportFrame), [], 'declare a destination and let src/app/ place it, instead of importing the frame')
+})
+
+/** A frame's value imports from features: only features/workspace/ (everything else comes through its props). */
+function frameImportViolations(file: string, source: string): string[] {
+  return importStatementsIn(source)
+    .filter(s => !s.typeOnly && /^src\/features\//.test(target(file, s.spec)) && !/^src\/features\/workspace\//.test(target(file, s.spec)))
+    .map(s => `${rel(file)}: ${s.spec}`)
+}
+
+test('a frame (src/app/frames/) imports values from features only from features/workspace/', () => {
+  const files = sourceFiles(join(CLIENT, 'src', 'app', 'frames'), { tests: true })
+  assert.ok(files.length > 0, 'the frames folder moved: update this test')
+  assert.deepEqual(files.flatMap(f => frameImportViolations(f, readFileSync(f, 'utf8'))), [],
+    'hand the part to the frame through FrameParts (AppShell renders it) instead of importing it')
+})
+
+interface DeclaredDestination { id: string }
+const isDestination = (value: unknown): value is DeclaredDestination =>
+  typeof value === 'object' && value !== null && typeof (value as { id?: unknown }).id === 'string' && 'kind' in value && 'title' in value
+
+/** Ids declared twice, an id the frame orders that nobody declares, a destinations.ts that declares nothing. */
+function destinationProblems(declared: Array<[file: string, ids: string[]]>, order: readonly string[]): string[] {
+  const where = new Map<string, string[]>()
+  for (const [file, ids] of declared) for (const id of ids) where.set(id, [...(where.get(id) ?? []), file])
+  return [
+    ...declared.filter(([, ids]) => ids.length === 0).map(([file]) => `${file} declares no destination`),
+    ...[...where].filter(([, files]) => files.length > 1).map(([id, files]) => `'${id}' is declared ${files.length} times (${files.join(', ')})`),
+    ...order.filter(id => !where.has(id)).map(id => `'${id}' is placed by the frame but declared by no feature`),
+  ]
+}
+
+test('every destination id is declared once, and every id the classic frame places is declared', async () => {
+  const featuresDir = join(CLIENT, 'src', 'features')
+  const files = readdirSync(featuresDir).map(name => join(featuresDir, name, 'destinations.ts')).filter(f => existsSync(f))
+  assert.ok(files.length > 0, 'no feature declares a destination: update this test')
+  const declared: Array<[string, string[]]> = []
+  for (const file of files) {
+    const module: Record<string, unknown> = await import(pathToFileURL(file).href)
+    declared.push([rel(file), Object.values(module).filter(isDestination).map(d => d.id)])
+  }
+  const { CLASSIC_TABS } = await import(pathToFileURL(join(CLIENT, 'src', 'app', 'frames', 'classicTabs.ts')).href)
+  assert.deepEqual(destinationProblems(declared, CLASSIC_TABS), [])
+})
+
+test('the frame and destination checks catch violations (self-test)', () => {
+  const feature = join(CLIENT, 'src/features/tasks/components/X.tsx')
+  assert.equal(featureMayImportFrame(target(feature, '../../../app/frames/ClassicFrame')), false)
+  assert.equal(featureMayImportFrame(target(feature, '../../../app/AppShell')), false)
+  assert.equal(featureMayImportFrame(target(feature, '@/shared/frame/layout')), false)
+  assert.equal(featureMayImportFrame(target(feature, '../../../shared/frame/destinations')), true)
+  assert.equal(featureMayImportFrame(target(feature, '@/shared/../app/AppShell')), false, 'an alias with .. is resolved')
+  assert.equal(featureMayImportFrame(target(feature, '../../../shared/ui/primitives')), true)
+  const frame = join(CLIENT, 'src/app/frames/NewFrame.tsx')
+  assert.deepEqual(frameImportViolations(frame, [
+    "import { SplitView } from '../../features/workspace/components/SplitView'",
+    "import type { Task } from '../../features/tasks/model'",
+    "import { type Skill } from '../../features/skills/model'",
+    "import { InboxList } from '../../features/inbox/components/InboxList'",
+    "const Lazy = import('../../features/chat/components/ChatPanel')",
+    "import { X } from '@/shared/../features/tasks/model'",
+  ].join('\n')), [
+    'src/app/frames/NewFrame.tsx: ../../features/inbox/components/InboxList',
+    'src/app/frames/NewFrame.tsx: @/shared/../features/tasks/model',
+    'src/app/frames/NewFrame.tsx: ../../features/chat/components/ChatPanel',
+  ])
+  assert.deepEqual(destinationProblems([['a.ts', ['files', 'inbox']], ['b.ts', ['inbox']], ['c.ts', []]], ['files', 'search']), [
+    'c.ts declares no destination',
+    "'inbox' is declared 2 times (a.ts, b.ts)",
+    "'search' is placed by the frame but declared by no feature",
+  ])
+  assert.ok(isDestination({ id: 'files', title: () => 'ファイル', icon: null, kind: 'list', mount: 'always' }))
+  assert.ok(!isDestination(() => null) && !isDestination('files'))
 })
 
 const sharedMayImport = (t: string) => !/^src\/(features|app)(\/|$)/.test(t)

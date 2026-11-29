@@ -34,9 +34,9 @@ const row = (id: string, title: string): TaskListItem => ({
 })
 const noop = () => {}
 const PANELS = [
-  { id: 'files', title: 'ファイル', icon: FolderSimple, mount: 'always' as const, render: () => <p className="p-2">ファイルの一覧</p> },
-  { id: 'tasks', title: 'やること', icon: ListChecks, mount: 'always' as const, badgeCount: 3, render: () => <p className="p-2">やること</p> },
-  { id: 'inbox', title: '受け箱', icon: Tray, mount: 'always' as const, dot: true, render: () => <p className="p-2">受け箱</p> },
+  { id: 'files', title: 'ファイル', icon: FolderSimple, kind: 'list' as const, mount: 'always' as const, render: () => <p className="p-2">ファイルの一覧</p> },
+  { id: 'tasks', title: 'やること', icon: ListChecks, kind: 'list' as const, mount: 'always' as const, badgeCount: 3, render: () => <p className="p-2">やること</p> },
+  { id: 'inbox', title: '受け箱', icon: Tray, kind: 'list' as const, mount: 'always' as const, dot: true, render: () => <p className="p-2">受け箱</p> },
 ]
 
 function LeftTabs() {
