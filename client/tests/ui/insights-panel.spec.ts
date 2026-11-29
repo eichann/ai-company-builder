@@ -26,9 +26,19 @@ for (const frame of FRAMES) {
       const panelBox = (await panel(page).boundingBox())!
       const listBox = (await inbox.locator('[data-inbox-row]').first().boundingBox())!
       expect(panelBox.y).toBeLessThan(listBox.y)
-      await page.getByRole('button', { name: 'ほかに 1 件' }).click()
+      // Folded by default: the 4th is not there until 「ほかに 1 件」 opens it; open, the toggle reads 「たたむ」 and folds again.
+      await expect(card(page, 'task-asked0002')).toHaveCount(0)
+      const fold = panel(page).locator('[data-insights-fold]')
+      await expect(fold).toHaveText('ほかに 1 件')
+      await expect(fold).toHaveAttribute('aria-expanded', 'false')
+      await fold.click()
       await expect(panel(page).locator('[data-insight]')).toHaveCount(4)
       await expect(card(page, 'task-asked0002')).toContainText('頼んだ「議事録のまとめ」の期限が過ぎています')
+      await expect(fold).toHaveText('たたむ')
+      await expect(fold).toHaveAttribute('aria-expanded', 'true')
+      await fold.click()
+      await expect(panel(page).locator('[data-insight]')).toHaveCount(3)
+      await expect(fold).toHaveText('ほかに 1 件')
       // Plain Japanese: no record id, kind code or member id anywhere in the panel.
       const text = await panel(page).innerText()
       for (const id of ['task-prep0001', 'reply_overdue', 'asked_overdue', 'u_takahashi', 'outbound_message']) expect(text).not.toContain(id)

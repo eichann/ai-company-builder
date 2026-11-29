@@ -755,7 +755,7 @@ the server's; the app draws the answer.
   Then 「確かめられていないもの」 lines (`insightsUncheckedLines`: off line since `checkedAt`, the server's coverage) and,
   always and small, 「ACB の外（Gmail から直接など）で送ったメールの返事待ちは見ていません」 (`INSIGHTS_NEVER_SEEN`). A card
   each for the server's `head` items, **3 at most** (`INSIGHT_HEAD_MAX`); the rest — and what the server keeps quiet —
-  under 「ほかに N 件」, folded. A card: the server's two lines (`words`: titles and names were put in by the server with the
+  under 「ほかに N 件」, folded at first (open, the toggle reads 「たたむ」). A card: the server's two lines (`words`: titles and names were put in by the server with the
   member's reader — the app adds no title or id), **one blue button** and the others, and 「…」 with 後回し（明日の朝まで /
   来週の月曜まで）and 要らない (`insights:mark`; after 要らない an optional reason, kept on screen even when that was the
   last card). Off line (`unreached`) only opening is offered.

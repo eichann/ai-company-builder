@@ -1,5 +1,5 @@
 import { useRef, useState } from 'react'
-import { CaretDown, CaretRight, Eye, X } from '@phosphor-icons/react'
+import { CaretRight, CaretUp, Eye, X } from '@phosphor-icons/react'
 import { Button } from '../../../shared/ui/primitives'
 import { MoreMenu } from '../../../shared/ui/MoreMenu'
 import { useDismiss } from '../../../shared/hooks/useDismiss'
@@ -62,7 +62,7 @@ export function InsightsPanel({ view, onPress, onSnooze, onDismiss, reasonFor, o
         <div className="px-3 pb-2">
           <button type="button" aria-expanded={foldedOpen} data-insights-fold onClick={() => setFoldedOpen(o => !o)}
             className="inline-flex items-center gap-1 text-small text-link hover:text-link-hover">
-            {foldedOpen ? <CaretDown size={12} aria-hidden /> : <CaretRight size={12} aria-hidden />}ほかに {view.folded.length} 件
+            {foldedOpen ? <><CaretUp size={12} aria-hidden />たたむ</> : <><CaretRight size={12} aria-hidden />ほかに {view.folded.length} 件</>}
           </button>
           {foldedOpen && <ul className="pt-1">
             {view.folded.map(card => <Card key={card.key} card={card} offline={view.unreached} onPress={onPress} onSnooze={onSnooze} onDismiss={onDismiss} />)}
