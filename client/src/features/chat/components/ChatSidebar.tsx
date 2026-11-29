@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useEffect, useId, useMemo, useRef, useState } from 'react'
 import { AppWindow, ArrowSquareOut, CaretDown, ChatCircleDots, CheckCircle, CircleNotch, Eye, LinkSimple, MagnifyingGlass, Plus, PushPin, PencilSimple, ShieldWarning, Sparkle, Trash, WarningOctagon, X } from '@phosphor-icons/react'
 import type { ChatSessionSummary } from '../../../../shared/chat-history'
 import { ConfirmDialog } from '../../../shared/ui/ConfirmDialog'
@@ -103,6 +103,7 @@ export function ChatSidebar({ companyId, tabs, activeTabId, onSelectTab, onOpenS
   // 「いま見ているものの相談だけ」: in memory only (stage 5 plan, decision 8: not remembered, no setting). It narrows only
   // while something is viewed; with nothing open the switch is off and cannot be pressed.
   const [onlyViewed, setOnlyViewed] = useState(false)
+  const reasonId = useId()
   const composing = useRef(false)
   const searchTimer = useRef<number | undefined>(undefined)
   // A new search starts from the first page again (the panel is keyed by company).
@@ -295,11 +296,11 @@ export function ChatSidebar({ companyId, tabs, activeTabId, onSelectTab, onOpenS
         {text && <button type="button" onClick={clearSearch} aria-label="検索をクリア"><X size={12} /></button>}
       </label>
       <div className="flex items-start gap-2 text-small" data-only-viewed>
-        <Switch on={narrowed} onToggle={() => setOnlyViewed(!narrowed)} disabled={!viewedId} label="いま見ているものの相談だけ"
-          describedBy={viewedId ? undefined : 'only-viewed-reason'} />
+        <Switch on={narrowed} onToggle={() => { setOnlyViewed(!narrowed); setHistoryLimit(20) }} disabled={!viewedId} label="いま見ているものの相談だけ"
+          describedBy={viewedId ? undefined : reasonId} />
         <span className="min-w-0">
           <span className={viewedId ? 'text-text-muted' : 'text-text-subtle'} aria-hidden>いま見ているものの相談だけ</span>
-          {!viewedId && <span id="only-viewed-reason" className="block text-caption text-text-subtle">{NOTHING_VIEWED_REASON}</span>}
+          {!viewedId && <span id={reasonId} className="block text-caption text-text-subtle">{NOTHING_VIEWED_REASON}</span>}
         </span>
       </div>
       <p className="flex items-center gap-2 text-xs text-gray-500" aria-live="polite">

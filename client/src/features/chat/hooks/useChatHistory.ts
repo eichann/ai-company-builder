@@ -315,6 +315,7 @@ export function useChatHistory(o: ChatHistoryOptions) {
     customTitleRef.current = null
     minutesIdRef.current = null
     setTopic(null)
+    setOtherLinkIds(NO_LINKS)
     setReplyStyle('plain')
     return true
   }
