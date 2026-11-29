@@ -47,6 +47,11 @@ export interface PaneView {
   leftShown: boolean; chatShown: boolean; middleShown: boolean
   /** Width a frame draws beside the shown consultation, inside its pane (the destination frame's consultation list). */
   chatAside?: number
+  /**
+   * The list column's minimum for the place shown in it (a destination's `listMin`, e.g. 受け箱): drawn at least this
+   * wide, above the saved size, while the window has room; a smaller window still takes it down to the column's own min.
+   */
+  listMin?: number
 }
 
 /**
@@ -123,6 +128,9 @@ export function resizedBy(split: SplitNode, dividerIndex: number): { paneId: str
 
 const leftMax = (windowWidth: number) =>
   Math.max(PANE_LIMITS.fileTree.min!, Math.min(LEFT_MAX, Math.floor(windowWidth * LEFT_MAX_SHARE)))
+/** The narrowest the left column is drawn for the place it shows (never above its widest in this window). */
+const listMin = (windowWidth: number, view: PaneView) =>
+  Math.min(leftMax(windowWidth), Math.max(PANE_LIMITS.fileTree.min!, view.listMin ?? 0))
 
 /** Room the side needs besides a shown left column: the middle's minimum, or the side's with a wide left tab. */
 const sideNeed = (view: PaneView) => (view.middleShown ? MIDDLE_MIN : PANE_LIMITS.side.min!)
@@ -148,7 +156,7 @@ export function fitLayout(layout: WorkspaceLayout, windowWidth: number, view: Pa
   const chatMin = PANE_LIMITS.chat.min!
   const treeMin = PANE_LIMITS.fileTree.min!
   let chat = Math.max(chatMin, paneSize(layout.screen, 'chat') ?? chatMin)
-  let tree = clampWidth(paneSize(layout.files, 'fileTree') ?? treeMin, treeMin, leftMax(windowWidth))
+  let tree = clampWidth(paneSize(layout.files, 'fileTree') ?? treeMin, listMin(windowWidth, view), leftMax(windowWidth))
   let over = leftRoom(tree, view) + chatRoom(chat, view) + sideNeed(view) - windowWidth
   if (over > 0 && view.chatShown) {
     const smaller = Math.max(chatMin, chat - over)
@@ -174,7 +182,9 @@ export function paneRange(paneId: string, shown: WorkspaceLayout, windowWidth: n
   if (paneId === 'bottom') return { min, max: bottomMax(middleHeight) }
   if (paneId === 'fileTree') {
     const room = windowWidth - chatRoom(paneSize(shown.screen, 'chat') ?? 0, view) - MIDDLE_MIN - DIVIDER
-    return { min, max: Math.max(min, Math.min(leftMax(windowWidth), room)) }
+    const max = Math.max(min, Math.min(leftMax(windowWidth), room))
+    // A place's own minimum holds for a drag too, as far as the window lets the column be that wide.
+    return { min: Math.min(max, listMin(windowWidth, view)), max }
   }
   if (paneId === 'chat') {
     const room = windowWidth - leftRoom(paneSize(shown.files, 'fileTree') ?? 0, view) - sideNeed(view) - DIVIDER - (view.chatAside ?? 0)

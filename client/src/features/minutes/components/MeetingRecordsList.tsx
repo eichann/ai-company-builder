@@ -20,7 +20,7 @@ export function MeetingRecordsList({ rows, loading, activeRecordId, onOpen, onSh
       <div className="flex items-center gap-2 px-3 pt-2.5 pb-1">
         <p className="min-w-0 flex-1 truncate text-body font-medium text-text">会議の記録</p>
         <button type="button" onClick={onShowTable}
-          className="inline-flex flex-shrink-0 items-center gap-1 rounded-control px-1.5 py-1 text-small text-link hover:bg-surface-sunken hover:text-link-hover">
+          className="inline-flex flex-shrink-0 items-center gap-1 whitespace-nowrap rounded-control px-1.5 py-1 text-small text-link hover:bg-surface-sunken hover:text-link-hover">
           <Table size={14} aria-hidden />表で見る
         </button>
       </div>

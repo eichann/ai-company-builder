@@ -753,7 +753,9 @@ export function AppShell({ bottomPanel, inboxNewsSince }: AppShellProps = {}) {
   // Pane sizes as a split tree, saved per company and fitted to the window for the panes on
   // screen (layoutTree.ts); a wide left tab covers the middle, unless the left column is hidden.
   const middleShown = shownLeft?.kind !== 'wide' || hidden.has('fileTree')
-  const paneView = useMemo(() => ({ leftShown: !hidden.has('fileTree'), chatShown: !hidden.has('chat'), middleShown }), [hidden, middleShown])
+  // A place may want its list column wider than the column's own minimum (受け箱・連絡, destinationLayout's rules).
+  const listMin = frame === 'destinations' ? shownLeft?.listMin : undefined
+  const paneView = useMemo(() => ({ leftShown: !hidden.has('fileTree'), chatShown: !hidden.has('chat'), middleShown, listMin }), [hidden, middleShown, listMin])
   // The destination frame's consultation list (destinationLayout.ts): beside the conversation when it has room, else
   // folded and opened over it; the member's open / close holds within one placement. Open beside, it takes its width
   // from the middle, so its state is the frame's.
