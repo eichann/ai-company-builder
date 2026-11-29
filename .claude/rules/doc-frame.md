@@ -481,7 +481,16 @@ rewritten — the player is ACB's UI, a view of its own drawn above the document
 - **Hidden while it plays** (review 2026-11-27): the video is **paused** (the shell reads where it was), its
   streams are aborted (the server releases their slots), and the player shows 「プレイヤーが隠れたので、一時
   停止しました。」 ［続きから再生］ — it never plays unseen or muted. The press plays on from there (`#t=<s>`, a media
-  fragment; measured: 0.5 s).
+  fragment; measured: 0.5 s). Where it was is asked **before** the view is hidden, at most
+  `SCROLL_READ_MS` (1 s), and the paused page replaces the video either way. A hidden, throttled player
+  on a busy computer answered after that bound and the video started again from the beginning (CI
+  macOS, 2026-11-28), so while it plays the page also tells main where it is (`at/<ms>` by its one
+  script, at most once a second and on a seek or pause; main's parse takes only digits, its own token,
+  the main frame, and keeps it only while that player is `playing`): with no answer in time, that last
+  position is used. Once main runs its pause (`SUSPEND_CODE`, `player-page.ts`) the page reports nothing
+  more (`acbSuspended`): a late `at/` navigation could cancel main's load of the paused page. Guards:
+  `doc-player.test.ts` (no answer → the last reported position; the page script and SUSPEND_CODE run
+  together: no report after the pause) and the Electron harness (its page kept busy 1.5 s as it is hidden).
 - **Clickjacking** (review 2026-11-27): a press (`play`, `browser`, `close`) is taken only on a shown player
   and not within `ACTION_GUARD_MS` (500 ms) of it appearing, moving (the page's layout) or being raised — a
   document cannot slide a player under the member's pointer as they click.

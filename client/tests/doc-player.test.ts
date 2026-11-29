@@ -10,12 +10,13 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import fs from 'node:fs'
 import path from 'node:path'
+import vm from 'node:vm'
 import { AllowedRoots } from '../electron/allowed-roots'
 import { createDocFrames } from '../electron/features/doc-frames/protocol'
 import { createDocViews, type DocViewHandle, type DocViewHooks, type DocViewPort } from '../electron/features/doc-frames/views'
 import { registerDocViewsIpc } from '../electron/features/doc-frames/ipc'
 import { ACTION_GUARD_MS, createDrivePlayers, type DrivePlayerHooks, type DriveViewPickResult } from '../electron/features/doc-frames/players'
-import { drivePlayerPage, PLAYER_PAGE_CSP } from '../electron/features/doc-frames/player-page'
+import { drivePlayerPage, PLAYER_PAGE_CSP, SUSPEND_CODE } from '../electron/features/doc-frames/player-page'
 import { embedPlacement, overlayPlacement, parseByteRange, parseContentRange, parseDrivePlayerUrl, drivePlayerRefusal, type DrivePlayerPlacement } from '../shared/doc-drive-player'
 import type { DocViewBounds, DocViewEvent } from '../shared/doc-frame'
 import { makeTempDir } from '../../shared/testing/temp-dirs'
@@ -29,12 +30,13 @@ const OTHER_WINDOW = 2
 const AREA = { x: 10, y: 20, width: 800, height: 600 }
 const tick = () => new Promise(resolve => setTimeout(resolve, 5))
 
-test('a player\'s address: only its token and the page, its video or a known action', () => {
+test('a player\'s address: only its token and the page, its video, a known action or where its video is', () => {
   const t = 'a'.repeat(32)
   assert.deepEqual(parseDrivePlayerUrl(`acb-drive-video://${t}/?v=3`), { token: t, kind: 'page' })
   assert.deepEqual(parseDrivePlayerUrl(`acb-drive-video://${t}/video`), { token: t, kind: 'video' })
   assert.deepEqual(parseDrivePlayerUrl(`acb-drive-video://${t}/play`), { token: t, kind: 'action', action: 'play' })
-  for (const bad of [`acb-drive-video://${t}/../x`, `acb-drive-video://${t}/video/x`, `acb-drive-video://${t}/%76ideo`, `acb-drive-video://${t.slice(1)}/`, `acb-drive-video://user@${t}/`, `acb-drive-video://${t}:1/`, `acb-doc://${t}/`, `acb-drive-video://${t}/eval`]) {
+  assert.deepEqual(parseDrivePlayerUrl(`acb-drive-video://${t}/at/12345`), { token: t, kind: 'position', at: 12.345 })
+  for (const bad of [`acb-drive-video://${t}/at/-1`, `acb-drive-video://${t}/at/1.5`, `acb-drive-video://${t}/at/1e9`, `acb-drive-video://${t}/at/1234567890`, `acb-drive-video://${t}/at/`, `acb-drive-video://${t}/at/Infinity`, `acb-drive-video://${t}/../x`, `acb-drive-video://${t}/video/x`, `acb-drive-video://${t}/%76ideo`, `acb-drive-video://${t.slice(1)}/`, `acb-drive-video://user@${t}/`, `acb-drive-video://${t}:1/`, `acb-doc://${t}/`, `acb-drive-video://${t}/eval`]) {
     assert.equal(parseDrivePlayerUrl(bad), null, bad)
   }
 })
@@ -148,7 +150,7 @@ function world(options: {
     },
   }
   // The players' shell: views that record where they are and what they load.
-  const playerViews = new Map<number, { hooks: DrivePlayerHooks; loads: string[]; placed: DrivePlayerPlacement | null; destroyed: boolean; suspended: number }>()
+  const playerViews = new Map<number, { hooks: DrivePlayerHooks; loads: string[]; placed: DrivePlayerPlacement | null; destroyed: boolean; suspended: number; answer: number | null }>()
   /** The order the players' views are stacked in the window (the last on top). */
   const stack: number[] = []
   let nextPlayer = 500
@@ -167,7 +169,7 @@ function world(options: {
       return {
         async create(_windowId, hooks) {
           const id = nextPlayer++
-          const view = { hooks, loads: [] as string[], placed: null as DrivePlayerPlacement | null, destroyed: false, suspended: 0 }
+          const view = { hooks, loads: [] as string[], placed: null as DrivePlayerPlacement | null, destroyed: false, suspended: 0, answer: 12.5 as number | null }
           playerViews.set(id, view)
           stack.push(id)
           return {
@@ -175,7 +177,7 @@ function world(options: {
             load: url => { view.loads.push(url) },
             place: placement => { view.placed = placement },
             raise: () => { stack.splice(stack.indexOf(id), 1); stack.push(id) },
-            suspend: async () => { view.suspended++; return 12.5 },
+            suspend: async () => { view.suspended++; return view.answer },
             destroy: () => { view.destroyed = true },
           }
         },
@@ -522,6 +524,43 @@ test('hidden while playing (an overlay, scrolled out): paused, its streams abort
   await w.show(viewId, [{ src: drive(A), box: box(0, 0) }])
   await w.press(id, 'play')
   assert.match(await w.page(id), /src="video#t=12\.5"/)
+})
+
+test('the playing page tells main where its video is (on a seek, at most once a second while it plays), and nothing once main paused it for hiding', () => {
+  const script = /<script>(.*)<\/script>/.exec(drivePlayerPage({ kind: 'playing' }, false))![1]
+  const listeners = new Map<string, Array<() => void>>()
+  const fire = (type: string) => { for (const fn of listeners.get(type) ?? []) fn() }
+  const video = { currentTime: 0, error: null, addEventListener: (type: string, fn: () => void) => listeners.set(type, [...(listeners.get(type) ?? []), fn]), pause: () => fire('pause') }
+  const asked: string[] = []
+  const page: Record<string, unknown> = { document: { querySelector: () => video }, location: { set href(url: string) { asked.push(url) } }, Date }
+  page.window = page
+  vm.runInNewContext(script, page)
+  video.currentTime = 0.5
+  fire('seeked')
+  fire('timeupdate')
+  assert.deepEqual(asked, ['at/500'], 'on the seek; the timeupdate right after is within the second')
+  video.currentTime = 0.6
+  assert.equal(vm.runInNewContext(SUSPEND_CODE, page), 0.6, 'paused, where it was')
+  fire('seeked')
+  assert.deepEqual(asked, ['at/500'], 'nothing after main paused it: a late one could cancel the paused page')
+})
+
+test('hidden while playing, its page not answering in time: paused all the same, ［続きから再生］ goes on from where the page last said it was', async () => {
+  const w = world({ picked: new Set([A]), chunk: 100 })
+  const viewId = await w.open()
+  await w.show(viewId, [{ src: drive(A), box: box(0, 0) }])
+  const [[id, view]] = w.playersOf()
+  view.hooks.onPosition(id, 3)
+  await w.press(id, 'play')
+  view.hooks.onPosition(id, 7.3)
+  view.answer = null
+  await w.handlers.get('docView:setBounds')!(w.ev(true), viewId, null)
+  await w.settle()
+  assert.doesNotMatch(await w.page(id), /<video/, 'nothing plays unseen')
+  view.hooks.onPosition(id, 99)
+  await w.show(viewId, [{ src: drive(A), box: box(0, 0) }])
+  await w.press(id, 'play')
+  assert.match(await w.page(id), /src="video#t=7\.3"/, 'where it was while playing; not before it played, nor after it paused')
 })
 
 test('a player\'s page that stayed refused (its shell gave up loading it again) shows ［もう一度］, its stream ended; that page refused too stays as it is', async () => {
