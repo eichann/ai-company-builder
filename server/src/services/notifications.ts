@@ -31,7 +31,7 @@
  */
 import { isNotificationKind, JOB_OCCURRENCE_NOTIFICATION_KINDS, NOTIFICATION_DEFAULTS, NOTIFICATION_KINDS, NOTIFICATION_LIST_MAX, RECORDLESS_NOTIFICATION_KINDS } from '../../shared/types/notifications'
 import type { NotificationItem, NotificationKind, NotificationList, NotificationSettings } from '../../shared/types/notifications'
-import { DEFAULT_COMPANY_TIME_ZONE } from '../../shared/core/calendar'
+import { companyNow, DEFAULT_COMPANY_TIME_ZONE, OVERDUE_NOTICE_HOUR } from '../../shared/core/calendar'
 import { jobOutcomeWords } from '../../shared/core/job-words'
 import type { LedgerEntry, LedgerValue } from '../../shared/core/record-ledger'
 import { aiTurnStates, noTurnStates, type TypeDefinition } from '../../shared/core/record-types'
@@ -158,8 +158,8 @@ const typeOfRecordId = (recordId: string): string | null => {
 /** Why an absentee's item reaches nobody (a `delegate_stopped` notice's dedupe key ends with it). */
 type StopReason = 'cannot-read' | 'delegate-absent'
 
-/** An overdue notice is written from this hour (company time) of the first business day after the due's day (A-2). */
-export const OVERDUE_NOTICE_HOUR = 9
+/** An overdue notice is written from this hour (company time) of the first business day after the due's day (A-2; `shared/core/calendar.ts`). */
+export { OVERDUE_NOTICE_HOUR }
 
 /**
  * The latest business morning that has begun (`YYYY-MM-DD`): today when it is
@@ -233,14 +233,8 @@ const BAD_SETTINGS = 'Send { kinds: { <kind>: true | false } }'
 
 const str = (v: LedgerValue | undefined): string | null => (typeof v === 'string' && v !== '' ? v : null)
 
-/** The company's local date and time now in `timeZone`, `YYYY-MM-DDTHH:MM`. */
-export function companyNow(nowMs: number, timeZone: string): string {
-  const parts = new Intl.DateTimeFormat('en-US', {
-    timeZone, hourCycle: 'h23', year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit',
-  }).formatToParts(new Date(nowMs))
-  const p = (type: Intl.DateTimeFormatPartTypes) => parts.find(x => x.type === type)?.value ?? '00'
-  return `${p('year')}-${p('month')}-${p('day')}T${p('hour')}:${p('minute')}`
-}
+/** The company's local date and time now (`shared/core/calendar.ts`; kept exported here for its callers). */
+export { companyNow }
 
 /** The codes the fixed sentence below already says (the やること could not be made). */
 const TASK_CODES = new Set(['RECORDS_OFF', 'TASK_NOT_CREATED'])
