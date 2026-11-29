@@ -2,7 +2,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { insightWords } from '../../../../shared/core/insight-words'
-import type { InsightItem, InsightsState } from '../../../shared/insights'
+import { INSIGHTS_NOT_CHECKED_LINE, type InsightItem, type InsightsState } from '../../../shared/insights'
 import { INSIGHT_HEAD_MAX, insightButtons, insightsCharacterState, insightsPanelView, type InsightPress } from './model'
 
 // Type-level guard (`pnpm typecheck`, design D5): a card's button only opens; a press that approves, sends, completes,
@@ -26,9 +26,41 @@ const state = (items: InsightItem[], over: Partial<InsightsState> = {}): Insight
   ({ available: true, checkedAt: `${TODAY}T14:30`, coverage: [], items, pending: 0, mutedKinds: [], unreached: false, ...over })
 const NONE = new Set<string>()
 
-test('the switch off (the default) or nothing to show → no panel at all', () => {
+test('the switch off (the default) → no panel at all', () => {
   assert.equal(insightsPanelView(state([item('reply_overdue')], { available: false }), NONE, TODAY), null)
-  assert.equal(insightsPanelView(state([]), NONE, TODAY), null)
+  assert.equal(insightsPanelView(state([], { available: false, checkedAt: '' }), NONE, TODAY), null)
+})
+
+test('the switch on with nothing to show → the head row still (design §2-4): calm, the check time, no card', () => {
+  const view = insightsPanelView(state([]), NONE, TODAY)!
+  assert.ok(view, 'never silence while the switch is on')
+  assert.equal(view.quiet, true)
+  assert.equal(view.headline, 'いまは気になることはありません')
+  assert.equal(view.checked, '14:30 に確かめました')
+  assert.deepEqual(view.unchecked, [])
+  assert.deepEqual([...view.head, ...view.folded], [])
+  assert.equal(view.character, 'idle')
+  // The server's own coverage: the row says what was not confirmed, and the character stands still.
+  const partial = insightsPanelView(state([], { coverage: ['partial'] }), NONE, TODAY)!
+  assert.deepEqual(partial.unchecked, ['一部の確かめができませんでした'])
+  assert.equal(partial.character, 'stale')
+  // With cards it is not quiet.
+  assert.equal(insightsPanelView(state([item('asked_overdue')]), NONE, TODAY)!.quiet, false)
+})
+
+test('not checked yet or off line with nothing to show → the head row, honest: never 「いまは気になることはありません」, still', () => {
+  const never = insightsPanelView(state([], { checkedAt: '' }), NONE, TODAY)!
+  assert.equal(never.headline, 'まだ確かめられていません')
+  assert.equal(never.checked, '')
+  assert.deepEqual(never.unchecked, [INSIGHTS_NOT_CHECKED_LINE])
+  assert.equal(never.character, 'stale')
+  assert.equal(never.quiet, true)
+  const off = insightsPanelView(state([], { unreached: true, checkedAt: `${TODAY}T14:05` }), NONE, TODAY)!
+  assert.equal(off.headline, '気になることは見つかっていません')
+  assert.equal(off.checked, '14:05 に確かめました')
+  assert.deepEqual(off.unchecked, ['14:05 からサーバーにつながっていません。それより後のことは確かめられていません'])
+  assert.equal(off.character, 'stale')
+  assert.equal(off.quiet, true)
 })
 
 test('three cards at the head at most; the rest is folded under 「ほかに N 件」, and the headline counts them all', () => {
@@ -50,8 +82,11 @@ test('what the member has open now (the record in the middle, the draft beside t
   const view = insightsPanelView(state([open, draft, other]), new Set([open.recordId, 'outbound_message-draft01']), TODAY)!
   assert.deepEqual([...view.head, ...view.folded].map(c => c.key), [other.key])
   assert.equal(view.headline, '気になることが 1 件あります')
-  // Only those: everything open → nothing at all.
-  assert.equal(insightsPanelView(state([open]), new Set([open.recordId]), TODAY), null)
+  // Only those: everything open → the quiet head row, as with none.
+  const quiet = insightsPanelView(state([open]), new Set([open.recordId]), TODAY)!
+  assert.equal(quiet.quiet, true)
+  assert.equal(quiet.headline, 'いまは気になることはありません')
+  assert.equal(quiet.character, 'idle')
 })
 
 test('each card: one blue button for the next step, by kind; every one only opens', () => {

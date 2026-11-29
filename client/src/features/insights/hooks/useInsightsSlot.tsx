@@ -33,7 +33,7 @@ export interface InsightsSlot {
   /**
    * The panel for the top of the inbox's content, in whichever frame (the inbox's slot draws it there): `openIds` are the
    * records and cards the member has open now, whose insights wait meanwhile (design §2-1). Nothing while the member's
-   * switch is off or there is nothing to show.
+   * switch is off; while it is on, always (with nothing to show, the head row alone: design §2-4).
    */
   panel: (openIds: ReadonlySet<string>) => ReactNode
 }
@@ -98,7 +98,7 @@ export function useInsightsSlot({ companyId, onConsult, onOpenRecord, memberName
   const panel = (openIds: ReadonlySet<string>) => {
     if (!companyId || !state.available) return null
     const view = insightsPanelView(state, openIds, today ?? dayWindow(Date.now(), DEFAULT_COMPANY_TIME_ZONE).date, memberName)
-    // Seen while nothing shows too: opening the inbox asks main to read again (it may have something new).
+    // Seen with no card too: opening the inbox asks main to read again (it may have something new).
     return (
       <div ref={seen} data-insights-slot>
         <InsightsPanel key={companyId} view={view} onPress={onPress} onSnooze={onSnooze} onDismiss={onDismiss}

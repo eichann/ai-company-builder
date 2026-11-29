@@ -6,7 +6,7 @@
  *
  * Pure: imports only `shared/`.
  */
-import { insightDate, INSIGHT_COVERAGE_WORDS } from '../../shared/core/insight-words'
+import { insightDate, insightsHeadline, INSIGHT_COVERAGE_WORDS } from '../../shared/core/insight-words'
 import type { InsightActedAction, InsightCoverage, InsightDismissReason, InsightItem, InsightKind, InsightSnooze } from '../../shared/types/insights'
 
 export type { InsightActedAction, InsightCoverage, InsightDismissReason, InsightItem, InsightKind, InsightSnooze }
@@ -59,14 +59,30 @@ export const INSIGHTS_SWITCH_TEXT =
 
 export const INSIGHTS_OFFLINE_TEXT = 'サーバーにつながらないため、いまは気づきの印を付けられません。'
 
+/** No answer of the server's check yet (it could not be reached): nothing is known, so nothing is said to be fine. */
+export const INSIGHTS_NOT_CHECKED_LINE = 'まだサーバーで確かめられていません。気になることがあるかどうかは、つながってから分かります'
+
+/**
+ * The head row's line when no card is shown (design §2-4: never only 「いまは気になることはありません」 — the check time and
+ * ［見張っているもの］ always come with it). Not checked yet → 「まだ確かめられていません」; off line since the last check →
+ * 「気になることは見つかっていません」 (what was found by then, not a claim about now); checked → `insightsHeadline(0)`.
+ */
+export function insightsQuietHeadline(state: InsightsState): string {
+  if (!state.checkedAt) return 'まだ確かめられていません'
+  if (state.unreached) return '気になることは見つかっていません'
+  return insightsHeadline(0)
+}
+
 /**
  * 「確かめられていないもの」 the app shows above the cards (design §2-4): the server's own (`coverage`), and — when
- * the server could not be reached since its last answer — 「14:05 からサーバーにつながっていません…」. `today` is
+ * the server could not be reached since its last answer — 「14:05 からサーバーにつながっていません…」, or never answered yet —
+ * `INSIGHTS_NOT_CHECKED_LINE`. `today` is
  * the company day (`YYYY-MM-DD`), for 「11/27 14:05」 on another day.
  */
 export function insightsUncheckedLines(state: InsightsState, today: string): string[] {
   const lines: string[] = []
-  if (state.unreached && state.checkedAt) {
+  if (!state.checkedAt) lines.push(INSIGHTS_NOT_CHECKED_LINE)
+  else if (state.unreached) {
     const at = state.checkedAt.slice(0, 10) === today ? state.checkedAt.slice(11, 16) : insightDate(state.checkedAt)
     lines.push(`${at} からサーバーにつながっていません。それより後のことは確かめられていません`)
   }
