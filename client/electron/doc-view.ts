@@ -55,6 +55,13 @@ const SCROLL_WORLD = 1001
  */
 const SCROLL_READ_MS = 1000
 /**
+ * A player hidden while it plays waits this long at most for where its video was (［続きから再生］ goes on
+ * from there). The page is hidden and muted meanwhile, so nothing is seen or heard; the bound is only for
+ * a page that never answers. A hidden (background-throttled) player on a busy computer answered after
+ * SCROLL_READ_MS and the video started again from the beginning (CI macOS, 2026-11-28).
+ */
+const SUSPEND_READ_MS = 10_000
+/**
  * A player's page load the session's hook refused is loaded again at most this many times. A load that
  * replaces one still under way (［ここで再生］: 準備 → 選ぶ → 準備 → 再生 within milliseconds) sometimes
  * reaches the hook without its page's id (`webContentsId`), so the hook refuses it and the player stayed
@@ -701,7 +708,7 @@ export function createDrivePlayerShell(options: DrivePlayerShellOptions): DriveP
         suspend() {
           if (gone || contents.isDestroyed()) return Promise.resolve(null)
           let timer: ReturnType<typeof setTimeout> | undefined
-          const limit = new Promise<null>(resolve => { timer = setTimeout(() => resolve(null), SCROLL_READ_MS) })
+          const limit = new Promise<null>(resolve => { timer = setTimeout(() => resolve(null), SUSPEND_READ_MS) })
           const read = contents.executeJavaScript(SUSPEND_CODE).then(v => (typeof v === 'number' && Number.isFinite(v) ? v : null), () => null)
           return Promise.race([read, limit]).finally(() => clearTimeout(timer))
         },

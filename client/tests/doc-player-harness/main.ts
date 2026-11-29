@@ -258,6 +258,10 @@ const d = document.createElement('iframe'); d.src = ${JSON.stringify(drive(SCRIP
   // Hidden while it plays (an overlay of the app): paused and stopped; ［続きから再生］ goes on from where it was.
   // Paused at 0.5 s (it was sought to 0.8 s above): where it is when it is hidden.
   await pa.executeJavaScript('new Promise(r => { const v = document.querySelector("video"); v.onseeked = () => r(0); v.currentTime = 0.5; setTimeout(r, 3000) })', true).catch(() => {})
+  // Its page busy for 1.5 s as it is hidden (a hidden, throttled player on a busy computer answers late; CI
+  // macOS answered after the old 1 s bound and the video started again from the beginning): where it was is
+  // still what ［続きから再生］ goes on from.
+  await pa.executeJavaScript('setTimeout(() => { const t = Date.now(); while (Date.now() - t < 1500); }, 0); 0', true).catch(() => {})
   views.place(viewId, win.webContents.id, null)
   // Waits until the player has paused itself (no <video> left), up to 10 s on a busy runner.
   for (let i = 0; i < 100 && (await pa.executeJavaScript('!!document.querySelector("video")', true).catch(() => false)); i++) await wait(100)

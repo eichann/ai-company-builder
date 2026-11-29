@@ -201,8 +201,9 @@ export function createDrivePlayers(deps: DrivePlayersDeps) {
     p.placement = placement
     if (placement) p.placedAt = now()
     if (!p.handle) return
-    p.handle.place(placement)
+    // Hidden: where its video is is asked before the view is hidden (a hidden view's page is throttled).
     if (!placement && wasShown) suspend(p)
+    p.handle.place(placement)
   }
 
   const hooks: DrivePlayerHooks = {
