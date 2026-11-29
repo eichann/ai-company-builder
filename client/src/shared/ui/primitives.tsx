@@ -136,7 +136,9 @@ export function NewDot({ label = '新着', className = '', testId }: { label?: s
 }
 
 /** An on / off switch (the settings' toggles): 36×20, "on" the primary colour, "off" `border-strong` (3:1). */
-export function Switch({ on, onToggle, label, describedBy, disabled, className = 'mt-0.5' }: {
+export function Switch({ id, on, onToggle, label, describedBy, disabled, className = 'mt-0.5' }: {
+  /** For a `<label htmlFor>` beside it: pressing its words toggles it too. */
+  id?: string
   on: boolean
   onToggle: () => void
   label: string
@@ -148,6 +150,7 @@ export function Switch({ on, onToggle, label, describedBy, disabled, className =
   return (
     <button
       type="button"
+      id={id}
       role="switch"
       aria-checked={on}
       aria-label={label}

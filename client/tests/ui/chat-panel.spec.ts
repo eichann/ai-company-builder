@@ -1056,6 +1056,12 @@ test('「いま見ているものの相談だけ」 narrows to consultations lin
   await expect(list.getByText('2件の相談')).toBeVisible()
   await only.click()
   await expect(list.locator('[data-conversation-id]')).toHaveCount(7)
+  // Its words toggle it too (staging 2026-11-29: only the knob did).
+  const words = list.locator('[data-only-viewed] label', { hasText: 'いま見ているものの相談だけ' })
+  await words.click()
+  await expect(only).toHaveAttribute('aria-checked', 'true')
+  await words.click()
+  await expect(only).toHaveAttribute('aria-checked', 'false')
   // Nothing linked to what is viewed: one plain line.
   await page.goto('/tests/chat-header-ui.html?list=open&history=record&links=1&focus=task-0000cc')
   await list.getByRole('switch', { name: 'いま見ているものの相談だけ' }).click()
@@ -1067,6 +1073,9 @@ test('「いま見ているものの相談だけ」 narrows to consultations lin
   await expect(off).toBeDisabled()
   await expect(off).toHaveAttribute('aria-checked', 'false')
   await expect(off).toHaveAccessibleDescription('やることや案件を開くと、その相談だけに絞れます')
+  // (Playwright waits for the label's control to be enabled; `force` presses the words as a member would.)
+  await list.locator('[data-only-viewed] label', { hasText: 'いま見ているものの相談だけ' }).click({ force: true })
+  await expect(off).toHaveAttribute('aria-checked', 'false')
   await expect(list.locator('[data-conversation-id]')).toHaveCount(7)
 })
 
