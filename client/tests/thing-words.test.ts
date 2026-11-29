@@ -45,7 +45,11 @@ test('the same state word reads per type: a task in review is not an approval wa
   assert.equal(stateWord('pending', 'approval'), '承認待ち')
   assert.equal(stateWord('cancelled', 'task'), 'アーカイブ済み')
   assert.equal(stateWord('read', 'meeting'), 'AI が読み終えた')
-  assert.equal(stateWord('custom_state', 'deal'), 'custom_state')
+  // A state no one names is not shown at all, rather than as its machine name (staging 2026-11-29: a 案件 read 「open」).
+  assert.equal(stateWord('custom_state', 'deal'), null)
+  assert.equal(stateWord('open', 'deal'), '進めている')
+  assert.equal(stateWord('open', 'deal', { open: '商談中' }), '商談中')
+  assert.equal(stateWord('open', 'reply_request'), '返事をする')
   assert.equal(stateWord(null), null)
 })
 

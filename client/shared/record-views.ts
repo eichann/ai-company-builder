@@ -233,7 +233,7 @@ export function recordKindOf(type: string, def?: Pick<TypeDefinition, 'implement
   return 'other'
 }
 
-/** States in members' words, per type: its own `state_labels`, else `thing-words.ts`; a state no one names as it is. */
+/** States in members' words, per type: its own `state_labels`, else `thing-words.ts`; a state no one names: null (no chip). */
 export const stateLabel = (state: string | null, type?: string, def?: Pick<TypeDefinition, 'stateLabels'>): string | null => stateWord(state, type, def?.stateLabels)
 
 /** Fields kept for the machinery (hashes, outside ids, pointers): never on the card. */

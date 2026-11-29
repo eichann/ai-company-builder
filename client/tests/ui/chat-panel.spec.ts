@@ -15,6 +15,7 @@ type Control = {
   open(): boolean
   /** The next synchronous save of a consultation is refused. */
   failNextFlush: boolean
+  holdStart: boolean
   send(chunk: unknown): void
   text(id: string, delta: string): void
   finish(): void
@@ -1138,6 +1139,21 @@ test('「AIに相談する」 while a record is open: the new consultation carri
   const second = await chat(page, c => c.requests.filter(r => r.path === 'flushChatSession').map(r => r.body?.topicRecordId ?? null))
   expect(second.at(-1)).toBeNull()
   await expect(page.locator('[data-topic-chip]').locator('visible=true')).toHaveCount(0)
+})
+
+// Staging 2026-11-29: while the AI had not answered yet, its name read 「ASSISTANT」 (English, upper case) above 「考え中…」.
+test('while the AI has not answered yet, it is named 「アシスタント」 like its replies, never in English', async ({ page }) => {
+  await page.goto('/tests/chat-header-ui.html?list=open&history=record&turn=manual')
+  await expect(page.getByText('議題を3つにまとめました。').and(page.locator('p:not(.truncate)'))).toBeVisible({ timeout: 15_000 })
+  await chat(page, c => { c.holdStart = true })
+  await send(page, '議題を足したい')
+  await turnStarted(page)
+  const waiting = page.locator('[data-thinking-indicator]').locator('visible=true')
+  await expect(waiting).toContainText('アシスタント')
+  await expect(waiting).toContainText('考え中')
+  await expect(waiting).not.toContainText(/assistant/i)
+  await chat(page, c => { c.send({ type: 'start', messageId: 'held' }); c.finish() })
+  await expect(waiting).toHaveCount(0)
 })
 
 // ［この件を相談する］ (staging 2026-11-29: one press started the AI by itself and spent ~160k tokens): `chat.openAbout` sends

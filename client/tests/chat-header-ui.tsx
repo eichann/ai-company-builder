@@ -397,6 +397,8 @@ const control = {
   suggestion: null as string | null,
   open: () => current !== null,
   failNextFlush: false,
+  /** The next reply sends nothing until the test does (the chat stays 「考え中…」, `submitted`). */
+  holdStart: false,
   /** The member switches light / dark (the title bar's 表示). */
   toggleTheme: () => useAppStore.getState().toggleTheme(),
   send(chunk: unknown) { current?.enqueue(sse(chunk)) },
@@ -453,6 +455,7 @@ function manualStream(signal: AbortSignal | null | undefined): Response {
         if (current === controller) current = null
         try { controller.error(new DOMException('The user aborted a request.', 'AbortError')) } catch { /* already closed */ }
       })
+      if (control.holdStart) { control.holdStart = false; return }
       control.send({ type: 'start', messageId: `assistant-${control.requests.length}` })
       control.send({ type: 'start-step' })
     },

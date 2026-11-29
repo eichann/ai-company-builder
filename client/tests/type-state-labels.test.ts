@@ -40,25 +40,27 @@ const rec = (state: string, over: Partial<RecordSummary> = {}): RecordSummary =>
   fields: {}, version: 1, updatedAt: '2026-11-24T00:00:00Z', ...over,
 })
 
-test('a state is shown by the type\'s own name; without one, as before (the core\'s words, else as it is)', () => {
+test('a state is shown by the type\'s own name; without one, the core\'s words, else not at all (never its id)', () => {
   const def = round()
   assert.equal(stateWord('planning', def.name, def.stateLabels), '準備中')
   assert.equal(stateWord('open', def.name, def.stateLabels), '受付中')
   // The type's name wins over the core's shared word for the same state.
   assert.equal(stateWord('cancelled', def.name, def.stateLabels), 'やめた回')
   const plain = unnamed()
-  assert.equal(stateWord('planning', plain.name, plain.stateLabels), 'planning')
+  // Staging 2026-11-29: an unnamed state's id reached a member's chip (「open」). Not named: no word.
+  assert.equal(stateWord('planning', plain.name, plain.stateLabels), null)
   assert.equal(stateWord('cancelled', plain.name, plain.stateLabels), 'やめた（しまった）')
   assert.equal(stateWord('review', 'task', undefined), '確かめてもらっている')
   // Only the type's own names count: a state called like an object's built-in is not "named".
-  assert.equal(stateWord('constructor', def.name, def.stateLabels), 'constructor')
+  assert.equal(stateWord('constructor', def.name, def.stateLabels), null)
 })
 
 test('the record card, its linked rows and 探す show the named state', () => {
   const def = round()
   assert.equal(summaryView(rec('open'), def).stateLabel, '受付中')
   assert.equal(findHitView({ record: rec('held'), department: null, mine: false } as never, def).record.stateLabel, '開催済み')
-  assert.equal(summaryView(rec('open'), unnamed()).stateLabel, 'open', 'a type without names: unchanged')
+  assert.equal(summaryView(rec('open'), unnamed()).stateLabel, '進めている', 'a type without names: the core\'s word for `open`')
+  assert.equal(summaryView(rec('planning'), unnamed()).stateLabel, null, 'a state no one names: no chip, never its id')
 })
 
 test('a record dropped on the chat is summarised with its named state, and so are the records linked to it', () => {
