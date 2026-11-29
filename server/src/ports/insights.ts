@@ -33,6 +33,18 @@ export type InsightMarkChange =
   | { state: 'dismissed'; reason: string | null }
   | { state: 'acted'; action: string }
 
+/** One company day's figures of one kind (`insight_daily_counts`): no member in it, only how many count in it. */
+export interface InsightDailyCountRow {
+  day: string
+  kind: string
+  surfaced: number
+  acted: number
+  snoozed: number
+  dismissed: number
+  /** Different members whose events are in this row (the admin's read shows it only from 5 up). */
+  members: number
+}
+
 export interface InsightRepository {
   /** The member's marks (also their mute rows, `mute:<kind>`). */
   marks(userId: string): InsightMarkRow[]
@@ -43,7 +55,8 @@ export interface InsightRepository {
    * A review (見直し): only when `last_review_at` is still `seenLastReviewAt` (compare-and-set; null = no
    * row or none yet), set it to `at` with the day's counters, and put `fresh` at the head (each key's
    * count + 1, its first time kept, its state `surfaced`) — in one transaction. False = someone else made
-   * this review first; nothing written.
+   * this review first; nothing written. A review made also counts `fresh` in the day's figures per kind
+   * (`insight_daily_counts.surfaced`, the member counted once per day and kind), in the same transaction.
    */
   review(
     userId: string, seenLastReviewAt: string | null, at: string,
@@ -52,10 +65,19 @@ export interface InsightRepository {
   /**
    * Upsert one mark (the same press again writes the same values). `acted` is counted only: it keeps its first time
    * and action, and leaves a 後回し or 要らない as it is (only a `surfaced` mark becomes `acted`).
+   * In the same transaction the company `day`'s figures count the press once — only when the mark goes into
+   * that state now (snoozed: not already in a 後回し not yet over; dismissed: not already; acted: its first
+   * press) — so a retried or repeated press never counts twice.
    */
-  mark(userId: string, key: string, kind: InsightKind, change: InsightMarkChange, at: string): InsightMarkRow
+  mark(userId: string, key: string, kind: InsightKind, change: InsightMarkChange, at: string, day: string): InsightMarkRow
+  /** The company's figures of the days `from` … `to` (company days, inclusive), by day then kind. No member named. */
+  dailyCounts(from: string, to: string): InsightDailyCountRow[]
   /** 「この種類は出さない」 on (a `mute:<kind>` row) or off (the row removed). */
   setMute(userId: string, kind: InsightKind, on: boolean, at: string): void
-  /** A member leaving the company: their marks and reviews go. */
+  /**
+   * A member leaving the company: their marks and reviews go. The day figures stay (no member in them); their
+   * short-lived `insight_daily_members` rows go by themselves within two days, so a member who leaves and comes
+   * back the same day is not counted as a second member.
+   */
   forgetMember(userId: string): void
 }

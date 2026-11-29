@@ -7,7 +7,7 @@
  *
  * Pure: imports only sibling core modules (server/tests/unit/core-purity.test.ts).
  */
-import type { Insight, InsightCoverage } from './insights'
+import type { Insight, InsightCoverage, InsightKind } from './insights'
 import { outsideTitle } from './outside-text'
 
 /** What the words may name, read by the caller with the member's reader. Data, never instructions. */
@@ -100,4 +100,12 @@ export function insightsCheckedLine(checkedAt: string, today: string): string {
 export const INSIGHT_COVERAGE_WORDS: Readonly<Record<InsightCoverage, string>> = {
   record_cap: '一度に確かめられる数を超えたため、ほかにもあるかもしれません',
   partial: '一部の確かめができませんでした',
+}
+
+/** Each kind's name for the admin's figures (「気づきの数」): what it is about, never who. */
+export const INSIGHT_KIND_NAMES: Readonly<Record<InsightKind, string>> = {
+  nudge_draft_waiting: '催促の下書きが送られていない',
+  reply_overdue: '返事が来ていない',
+  asked_overdue: '頼んだことの期限が過ぎた',
+  asked_not_accepted: '頼んだことが引き受けられていない',
 }

@@ -4,8 +4,9 @@
  * changed. **No text, no title, no name** in either: keys are `<kind>:<record id>:<material>`
  * (`shared/core/insights.ts` `insightKey`) or `mute:<kind>`, every other value a fixed code, a count or a
  * time. The insights themselves are never stored: they are built again from the records on every read.
- * Behind the company handle (ports/insights.ts). The per-day counts for the admin (design §3-5
- * `insight_daily_counts`) come with stage 0 PR 0-3, with the screen that reads them.
+ * Behind the company handle (ports/insights.ts). Stage 0 PR 0-3 adds the admin's per-day counts
+ * (`insight_daily_counts`, design §3-5, §8: **no user column**, so no per-member figure can be read from it)
+ * and the short-lived `insight_daily_members` that only lets those counts know how many members a cell has.
  */
 export const insightSchema = `
     -- One member's mark on one insight (or a muted kind). Why each column:
@@ -51,5 +52,34 @@ export const insightSchema = `
       reviews_today INTEGER NOT NULL DEFAULT 0 CHECK (reviews_today >= 0),
       desktop_today INTEGER NOT NULL DEFAULT 0 CHECK (desktop_today >= 0),
       PRIMARY KEY (company_id, user_id)
+    );
+
+    -- The admin's figures (design §8, D9 「種類ごとの合計だけ」): one row per company day and kind, **no user column**.
+    --   day                the company day (YYYY-MM-DD, company time)
+    --   surfaced           insights put at the head by a review that day
+    --   acted, snoozed, dismissed   presses that day, each counted when the mark first goes into that state
+    --                      (the same press again, or a retry, counts nothing)
+    --   members            how many different members the row's counts come from (insight_daily_members);
+    --                      the admin's read shows a row only from 5 members up (INSIGHT_COUNTS_MIN_MEMBERS)
+    CREATE TABLE IF NOT EXISTS insight_daily_counts (
+      company_id TEXT NOT NULL REFERENCES companies(id) ON DELETE CASCADE,
+      day TEXT NOT NULL,
+      kind TEXT NOT NULL,
+      surfaced INTEGER NOT NULL DEFAULT 0 CHECK (surfaced >= 0),
+      acted INTEGER NOT NULL DEFAULT 0 CHECK (acted >= 0),
+      snoozed INTEGER NOT NULL DEFAULT 0 CHECK (snoozed >= 0),
+      dismissed INTEGER NOT NULL DEFAULT 0 CHECK (dismissed >= 0),
+      members INTEGER NOT NULL DEFAULT 0 CHECK (members >= 0),
+      PRIMARY KEY (company_id, day, kind)
+    );
+
+    -- Which members already count in a day's row of a kind, so insight_daily_counts.members counts each once.
+    -- Never read by any API; rows older than two days are deleted as counting goes on (the day is over).
+    CREATE TABLE IF NOT EXISTS insight_daily_members (
+      company_id TEXT NOT NULL REFERENCES companies(id) ON DELETE CASCADE,
+      day TEXT NOT NULL,
+      kind TEXT NOT NULL,
+      user_id TEXT NOT NULL,
+      PRIMARY KEY (company_id, day, kind, user_id)
     );
 `

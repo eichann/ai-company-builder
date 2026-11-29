@@ -102,6 +102,9 @@ const LATER_TABLES = [
   // notifications.md "気づき": each member's marks on insights, and their reviews.
   'insight_marks',
   'insight_surfaces',
+  // notifications.md "気づき" (stage 0 PR 0-3): the admin's per-kind day figures (no user column), and who already counts in a day's row.
+  'insight_daily_counts',
+  'insight_daily_members',
 ]
 /** Indexes later builds add on a table that was there before. */
 const LATER_INDEXES = [

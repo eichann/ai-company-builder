@@ -92,6 +92,7 @@ const TYPES: Record<string, string> = {
   SecondOpinion: 'SecondOpinionView',
   SecurityAlerts: 'SecurityAlertsView',
   SecurityAlertSettings: 'SecurityAlertSettings',
+  InsightCounts: 'InsightCountsAnswer',
   RecordSettings: 'RecordSettings',
   Features: 'FeaturesView',
   SandboxImpact: 'SandboxImpact',
@@ -314,6 +315,7 @@ beforeAll(async () => {
   app.route('/api/companies/:companyId', taskSettingsRoute)
   app.route('/api/companies/:companyId', (await import('../../src/routes/admin-home')).adminHomeRoute)
   app.route('/api/companies/:companyId', (await import('../../src/routes/security-alerts')).securityAlertsRoute)
+  app.route('/api/companies/:companyId', (await import('../../src/routes/insights')).insightsRoute)
   app.route('/api/companies/:companyId', inboxRoute)
   app.route('/api/companies/:companyId', (await import('../../src/routes/absences')).absencesRoute)
   app.route('/api/companies/:companyId', agentStopsRoute)
@@ -554,6 +556,10 @@ describe('admin API types (admin/src/lib/api.ts) match the server', () => {
   it('「気になる動き」', async () => {
     await expectShape('SecurityAlerts', USERS.owner, 'GET', `${base}/security-alerts`)
     await expectShape('SecurityAlertSettings', USERS.admin, 'PUT', `${base}/security-alerts/settings`, { slackDm: true })
+  })
+
+  it('「気づきの数」 (per-kind day totals only)', async () => {
+    await expectShape('InsightCounts', USERS.owner, 'GET', `${base}/insight-counts`)
   })
 
   it('「記録とやることの一覧を使う」 (the records switch)', async () => {
