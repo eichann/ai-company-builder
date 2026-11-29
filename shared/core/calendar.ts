@@ -64,3 +64,31 @@ export function dayWindow(nowMs: number, timeZone: string): { date: string; from
   const date = `${String(y).padStart(4, '0')}-${String(m + 1).padStart(2, '0')}-${String(d).padStart(2, '0')}`
   return { date, from, to }
 }
+
+/**
+ * The company's local date and time at `nowMs` in `timeZone`, `YYYY-MM-DDTHH:MM` (no zone). Rules
+ * that speak of company time compare these as text (they sort as time). Moved here from the
+ * server's notices (which re-export it) so `shared/core` rules (`insights.ts`) use the same one.
+ */
+export function companyNow(nowMs: number, timeZone: string): string {
+  const parts = new Intl.DateTimeFormat('en-US', {
+    timeZone, hourCycle: 'h23', year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit',
+  }).formatToParts(new Date(nowMs))
+  const p = (type: Intl.DateTimeFormatPartTypes) => parts.find(x => x.type === type)?.value ?? '00'
+  return `${p('year')}-${p('month')}-${p('day')}T${p('hour')}:${p('minute')}`
+}
+
+/**
+ * The instant of a company-local `YYYY-MM-DDTHH:MM` in `timeZone` (the inverse of `companyNow`;
+ * a time a clock change skips or repeats lands on one of its instants). NaN when malformed.
+ */
+export function companyTimeMs(local: string, timeZone: string): number {
+  const m = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})$/.exec(local)
+  if (!m) return NaN
+  const asUtc = Date.UTC(Number(m[1]), Number(m[2]) - 1, Number(m[3]), Number(m[4]), Number(m[5]))
+  const guess = asUtc - offsetMs(timeZone, asUtc)
+  return asUtc - offsetMs(timeZone, guess)
+}
+
+/** An overdue notice is written from this hour (company time) of the first business day after the due's day (A-2, `notifications.md`). */
+export const OVERDUE_NOTICE_HOUR = 9
