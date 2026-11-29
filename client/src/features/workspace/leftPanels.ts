@@ -1,31 +1,16 @@
-// The left panel's tabs as a list of registered panels (owner decision D7):
-// today's three (Skill / ファイル / 検索) are entries like any other, so
-// a later extension adds a tab by adding an entry, not by editing the screen.
+// The left panel's tabs as a list of registered panels (owner decision D7): a feature declares its
+// destination (shared/frame/destinations.ts), the screen adds the parts, a frame orders them.
 import type { ReactNode } from 'react'
-import type { Icon } from '@phosphor-icons/react'
+import type { Destination } from '../../shared/frame/destinations'
 
-export interface LeftPanel {
-  id: string
-  /** The tab's text. The app draws it; an extension only declares it (its manifest). */
-  title: string
-  /** One of the app's icons (an extension names one; it ships no React of its own). */
-  icon: Icon
+/** What the screen hands with a declared destination: everything that changes while the app runs. */
+export interface LeftPanelParts {
   /** A count shown on the tab (e.g. items waiting); nothing for 0 or none. */
   badgeCount?: number | null
   /** A small dot: something new came since the member last looked (the やること tab: no count, owner 2026-11-02). */
   dot?: boolean
   /** false = no tab; a remembered id of a hidden panel opens the default one. */
   visible?: boolean
-  /**
-   * 'always': mounted from the start; 'once-opened': mounted the first time it
-   * is shown. Either way it then stays mounted, hidden, to keep its state.
-   */
-  mount: 'always' | 'once-opened'
-  /**
-   * Takes the whole left side, covering the middle (open files and records), which stays mounted:
-   * Skill and a plugin's screen. Otherwise the panel is the narrow column beside the middle (plan A).
-   */
-  wide?: boolean
   /** Extra classes on the panel's container. */
   className?: string
   /** Its tab was clicked (the search panel focuses its box). */
@@ -34,6 +19,15 @@ export interface LeftPanel {
   render: () => ReactNode
   /** Shown while the pointer rests on (or the keyboard is on) the tab: a plugin's peek, drawn by the core. */
   peek?: () => ReactNode
+}
+
+/** A left tab: a feature's (or a plugin's) declared destination with the screen's parts, its name read now. */
+export interface LeftPanel extends Omit<Destination, 'title'>, LeftPanelParts {
+  title: string
+}
+
+export function leftPanel(destination: Destination, parts: LeftPanelParts): LeftPanel {
+  return { ...destination, title: destination.title(), ...parts }
 }
 
 /** The panels that have a tab, in order. */

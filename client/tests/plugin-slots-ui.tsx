@@ -123,7 +123,7 @@ function Preview() {
   })
   const panels = [
     {
-      id: 'files', title: 'ファイル', icon: FolderSimple, mount: 'always' as const,
+      id: 'files', title: 'ファイル', icon: FolderSimple, kind: 'list' as const, mount: 'always' as const,
       render: () => (
         <ul aria-label="ファイル" className="p-2 text-sm">
           {ENTRIES.map(e => (

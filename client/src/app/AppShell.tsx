@@ -1,6 +1,5 @@
 import { Suspense, useState, useMemo, useCallback, useRef, type ReactNode } from 'react'
 import { useTranslation } from 'react-i18next'
-import { Lightning, FolderSimple, MagnifyingGlass, ListChecks, HandPointing } from '@phosphor-icons/react'
 import { ChatPanel } from '../features/chat/components/ChatPanel'
 import { useLinkedConsultations } from '../features/chat/recordConsultationsStore'
 import { useConsultationTopics } from '../features/chat/consultationTopicsStore'
@@ -36,7 +35,11 @@ import { EDITOR_SELECTION } from './editorSelection'
 import { EDITOR_REVIEW_FRAME } from './editorReviewFrame'
 import { AppDialogs } from './AppDialogs'
 import { LeftPanelTabs } from '../features/workspace/components/LeftPanelTabs'
-import { resolveLeftPanel, type LeftPanel } from '../features/workspace/leftPanels'
+import { leftPanel, resolveLeftPanel } from '../features/workspace/leftPanels'
+import { SKILLS_DESTINATION } from '../features/skills/destinations'
+import { FILES_DESTINATION } from '../features/files/destinations'
+import { PRESS_DESTINATION, TASKS_DESTINATION } from '../features/tasks/destinations'
+import { SEARCH_DESTINATION } from '../features/search/destinations'
 import { SkillsPanel } from '../features/skills/components/SkillsPanel'
 import { LayoutControls } from '../features/workspace/components/LayoutControls'
 import type { BottomPanelContent } from '../features/workspace/components/BottomPanel'
@@ -109,6 +112,7 @@ import { someConsultationStatus } from '../features/chat/consultationStatusStore
 import { useCompanySwitch } from '../features/company/hooks/useCompanySwitch'
 import { CompanySwitcher } from '../features/company/components/CompanySwitcher'
 import { ClassicFrame } from './frames/ClassicFrame'
+import { classicLeftTabs } from './frames/classicTabs'
 import type { FrameParts } from './frames/frameParts'
 
 // The main screen: composes the features (state lives in their hooks) into its parts; a frame
@@ -131,7 +135,8 @@ interface AppShellProps {
 const PLAN_STATES = { subscribe: subscribePlanStates, version: planStatesVersion }
 
 export function AppShell({ bottomPanel, inboxNewsSince }: AppShellProps = {}) {
-  const { t } = useTranslation()
+  // Drawn again when the language changes: the left tabs' names are read as they are drawn.
+  useTranslation()
   const currentCompany = useAppStore((s) => s.currentCompany)
   const rootPath = currentCompany?.rootPath
   // A company without the shared folder (client/shared/company-folder.ts): rootPath is a plain
@@ -591,10 +596,10 @@ export function AppShell({ bottomPanel, inboxNewsSince }: AppShellProps = {}) {
     skillsTab.selectSkill(id)
     selectLeftTab('skills')
   }
-  // The left panel's tabs, registered like an extension's tab will be (features/workspace/leftPanels.ts).
-  const leftPanels: LeftPanel[] = [
-    {
-      id: 'skills', title: t('tabs.skills'), icon: Lightning, mount: 'once-opened', className: 'flex', wide: true,
+  // The left panel's tabs: each feature's declared destination with its parts here; the frame orders them.
+  const leftPanels = classicLeftTabs([
+    leftPanel(SKILLS_DESTINATION, {
+      className: 'flex',
       render: () => (
         <SkillsPanel
           skills={skills}
@@ -618,10 +623,8 @@ export function AppShell({ bottomPanel, inboxNewsSince }: AppShellProps = {}) {
           }}
         />
       ),
-    },
-    {
-      // Always mounted: the file tree and the open files keep their state.
-      id: 'files', title: t('tabs.files'), icon: FolderSimple, mount: 'always',
+    }),
+    leftPanel(FILES_DESTINATION, {
       render: () => (
         <FileTreePanel
           rootPath={rootPath || ''}
@@ -638,10 +641,10 @@ export function AppShell({ bottomPanel, inboxNewsSince }: AppShellProps = {}) {
           controls={treeControls}
         />
       ),
-    },
-    {
-      // Shown for the departments the company setting names (tasks-ui.md); records off → no tab.
-      id: 'tasks', title: 'やること', icon: ListChecks, mount: 'once-opened', className: 'flex',
+    }),
+    // Shown for the departments the company setting names (tasks-ui.md); records off → no tab.
+    leftPanel(TASKS_DESTINATION, {
+      className: 'flex',
       visible: tasksShown,
       // No count here: the count of あなたの番 is the title bar's alone (owner 2026-11-02); a dot for what is new.
       dot: leftTab !== 'tasks' && myTurnIds.some(id => !seenTasks.seen.has(id)),
@@ -667,35 +670,32 @@ export function AppShell({ bottomPanel, inboxNewsSince }: AppShellProps = {}) {
         </div>
         </div>
       ) : null,
-    },
-    {
-      // The task list turned off (「使う機能」): what only ACB can act on, with 今日の予定 (arrived minutes: the inbox).
-      id: 'press', title: '確かめること', icon: HandPointing, mount: 'once-opened', className: 'flex',
+    }),
+    // The task list turned off (「使う機能」): what only ACB can act on, with 今日の予定 (arrived minutes: the inbox).
+    leftPanel(PRESS_DESTINATION, {
+      className: 'flex',
       visible: pressShown,
       render: () => currentCompany ? (
         <CorePressPanel companyId={currentCompany.id} data={taskList.data} showCalendar={features.meetings}
           onOpen={id => { const item = taskList.data?.items.find(i => i.id === id); if (item) openListItem(item); else openTab(recordTabKey(id)) }} />
       ) : null,
-    },
-    {
-      // 探す (never 「検索」): the narrow column; what is found opens in a tab in the middle.
-      id: 'search', title: '探す', icon: MagnifyingGlass, mount: 'once-opened',
+    }),
+    leftPanel(SEARCH_DESTINATION, {
       onOpen: () => requestAnimationFrame(() => searchInputRef.current?.focus()),
       render: () => <SearchPanel rootPath={rootPath || ''} companyId={currentCompany?.id} departmentFolder={effectiveDeptFolder} inputRef={searchInputRef}
         departmentNames={departmentNames} recent={recentTabs} bundleWord={bundleWord} bundleKinds={bundleKinds} activeRecordId={activeRecordId}
         loadConsultations={loadFindConsultations} consultationTopics={consultationTopics} onOpenConsultation={openConsultation}
         notDownloaded={sparseCheckout.enabled ? sparseCheckout.excludedPaths : undefined}
         onOpenFile={(path, line) => { if (line !== undefined) setGotoLine({ path, line }); openTab(path) }} />,
-    },
-    // A business plugin's screen takes the whole left side, like Skill.
-    ...plugins.tabs.map(tab => ({ ...tab, wide: true })),
-  ]
+    }),
+    ...plugins.tabs,
+  ])
   const shownLeft = leftPanels.find(p => p.id === resolveLeftPanel(leftTab, leftPanels))
-  middleHidden.current = !!shownLeft?.wide
+  middleHidden.current = shownLeft?.kind === 'wide'
 
   // Pane sizes as a split tree, saved per company and fitted to the window for the panes on
   // screen (layoutTree.ts); a wide left tab covers the middle, unless the left column is hidden.
-  const middleShown = !shownLeft?.wide || hidden.has('fileTree')
+  const middleShown = shownLeft?.kind !== 'wide' || hidden.has('fileTree')
   const paneView = useMemo(() => ({ leftShown: !hidden.has('fileTree'), chatShown: !hidden.has('chat'), middleShown }), [hidden, middleShown])
   const split = useSplitLayout(currentCompany?.id, paneView, paneId => setPaneShown(paneId, false))
   const resetLayout = () => { split.resetSizes(); setHidden(new Set()); setBottomOpen(false) }
@@ -879,7 +879,7 @@ export function AppShell({ bottomPanel, inboxNewsSince }: AppShellProps = {}) {
   }
 
   return (
-    <ClassicFrame parts={parts} split={split} hidden={hidden} leftWide={!!shownLeft?.wide} middleShown={middleShown}
+    <ClassicFrame parts={parts} split={split} hidden={hidden} leftWide={shownLeft?.kind === 'wide'} middleShown={middleShown}
       bottomOpen={bottomOpen} onCloseBottom={() => setBottomOpen(false)} onToggleLeft={toggleLeft} onToggleChat={toggleChat} />
   )
 }
