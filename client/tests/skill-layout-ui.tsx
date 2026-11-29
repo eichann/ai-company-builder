@@ -451,7 +451,10 @@ const api: Partial<ElectronAPI> = {
     } }
     : { success: false, offline: false, notFound: true, error: '見つかりません。消されたか、見られないものです。' },
   // 「記録の一覧」 (features/records-table): the server's answer for やること, already what this member reads.
-  getRecordsTablePage: async (_companyId, query) => (record('getRecordsTablePage', [query.kind]), { success: true, available: true, kinds: [{ name: 'task', label: 'やること' }], kind: 'task',
+  // ?meetings=…: 会議 is a kind too, and asked for it the answer is that kind (its rows here are left as for やること).
+  getRecordsTablePage: async (_companyId, query) => ({ success: true, available: true,
+    kinds: [{ name: 'task', label: 'やること' }, ...(params.has('meetings') ? [{ name: 'meeting', label: '会議' }] : [])],
+    kind: params.has('meetings') && query.kind === 'meeting' ? 'meeting' : 'task',
     columns: [{ field: 'assignee', label: '担当', kind: 'person', shown: true }], total: 1, offset: query.offset,
     rows: [{ id: RECORD_TASK.id, title: RECORD_TASK.title, stateLabel: '進めている', finished: false, updatedAt: RECORD_TASK.updatedAt, cells: { assignee: { text: '田中 太郎', sort: '田中 太郎' } } }] }),
   // A task opens in the task card (features/tasks): the same data, with nothing for this member to press.

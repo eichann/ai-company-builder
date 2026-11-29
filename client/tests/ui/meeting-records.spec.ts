@@ -7,8 +7,6 @@ import { expectNoPageErrors, openPreview } from './helpers'
 
 const strip = (page: Page) => page.locator('[data-destination-strip]')
 const destination = (page: Page) => strip(page).getByRole('button', { name: /^会議の記録/ })
-const calls = (page: Page, name: string) =>
-  page.evaluate(n => (window as unknown as { __acbLayout: { calls: Array<{ name: string; args: unknown[] }> } }).__acbLayout.calls.filter(c => c.name === n).map(c => c.args), name)
 
 test('the destination lists the recent meetings newest first; a row opens its tab, ［表で見る］ the meetings table', async ({ page }) => {
   const state = await openPreview(page, 'skill-layout', { frame: 'destinations', meetings: '1' })
@@ -32,7 +30,8 @@ test('the destination lists the recent meetings newest first; a row opens its ta
 
   await list.getByRole('button', { name: '表で見る' }).click()
   await expect(page.getByRole('tablist', { name: '開いているもの' }).getByText('記録の一覧')).toBeVisible()
-  await expect.poll(() => calls(page, 'getRecordsTablePage')).toContainEqual(['meeting'])
+  // The table answers the kind it was asked for: 会議 is the chosen one.
+  await expect(page.getByRole('button', { name: '会議', exact: true })).toHaveAttribute('aria-pressed', 'true')
   expectNoPageErrors(state)
 })
 
