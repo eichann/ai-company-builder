@@ -193,7 +193,7 @@ export function createDrivePlayers(deps: DrivePlayersDeps) {
     void asked.then(at => {
       if (p.closed || p.view.kind !== 'playing') return
       // A hidden page answers late on a busy computer (throttled): then where it last said it was.
-      p.resumeAt = typeof at === 'number' && Number.isFinite(at) && at > 0 ? at : p.lastAt
+      p.resumeAt = typeof at === 'number' && Number.isFinite(at) && at >= 0 ? at : p.lastAt
       show(p, { kind: 'paused' })
       for (const stream of p.streams) stream.abort()
       p.streams.clear()
