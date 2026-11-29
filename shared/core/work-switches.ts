@@ -17,6 +17,10 @@
  *   complete their やること and end their 返事のお願い when they ask for it in a conversation
  *   (records.md "The AI at the member's request"). **The member's alone**: no company or admin
  *   setting reaches it (`MEMBER_ONLY_POLICY`), and each member starts off.
+ * - 気づき (`insights`, orchestrator design 2026-11-28 §3-1, stage 0 PR 0-2): the watch shows the
+ *   member what is stopped among the records they read (`GET /me/insights`). The member's alone too
+ *   (`MEMBER_ONLY_POLICY`): stages 0–1 start off for everyone (design D7: stage 2 decides whether it
+ *   starts on).
  *
  * The company decides, per switch (but `aiCompletes`), whether members may use it (`allowed`) and
  * what a member who never chose starts with (`memberDefault`); each member
@@ -26,7 +30,7 @@
  * Pure: imports only shared/core (server/tests/unit/core-purity.test.ts).
  */
 
-export const WORK_SWITCHES = ['readIncoming', 'autoRun', 'aiCompletes'] as const
+export const WORK_SWITCHES = ['readIncoming', 'autoRun', 'aiCompletes', 'insights'] as const
 export type WorkSwitch = typeof WORK_SWITCHES[number]
 
 export const isWorkSwitch = (v: unknown): v is WorkSwitch => (WORK_SWITCHES as readonly unknown[]).includes(v)
@@ -46,7 +50,7 @@ export type WorkSwitchPolicies = Record<WorkSwitch, WorkSwitchPolicy>
  * AI が自動で進める is allowed and each member starts on.
  */
 /**
- * A switch that is the member's alone (`aiCompletes`): always allowed, off until the member turns it
+ * A switch that is the member's alone (`aiCompletes`, `insights`): always allowed, off until the member turns it
  * on. Not in the task settings, so nothing a company or an admin saves changes it.
  */
 export const MEMBER_ONLY_POLICY: WorkSwitchPolicy = Object.freeze({ allowed: true, memberDefault: false })
@@ -55,6 +59,7 @@ export const DEFAULT_WORK_SWITCH_POLICIES: WorkSwitchPolicies = Object.freeze({
   readIncoming: Object.freeze({ allowed: true, memberDefault: false }),
   autoRun: Object.freeze({ allowed: true, memberDefault: true }),
   aiCompletes: MEMBER_ONLY_POLICY,
+  insights: MEMBER_ONLY_POLICY,
 }) as WorkSwitchPolicies
 
 /** What a member chose; a switch left out was never chosen (the company's 初めの値 applies). */

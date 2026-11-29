@@ -2173,7 +2173,7 @@ preload setServerUrl : (url: string) => Promise<boolean>
 preload setSlackFeature -> invoke slack:setFeature($0, $1, $2)
 preload setSlackFeature : (companyId: string, feature: "read" | "reply" | "notices", on: boolean) => Promise<SlackStatusResult>
 preload setWorkSwitch -> invoke workSwitches:set($0, $1, $2)
-preload setWorkSwitch : (companyId: string, which: "readIncoming" | "autoRun" | "aiCompletes", on: boolean) => Promise<WorkSwitchesResult>
+preload setWorkSwitch : (companyId: string, which: "readIncoming" | "autoRun" | "aiCompletes" | "insights", on: boolean) => Promise<WorkSwitchesResult>
 preload setWritingStyleEnabled -> invoke writingStyle:setEnabled($0, $1)
 preload setWritingStyleEnabled : (companyId: string, on: boolean) => Promise<WritingStyleResult>
 preload settleAiTurn -> invoke aiTurns:settle($0, $1)

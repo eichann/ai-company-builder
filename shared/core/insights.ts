@@ -445,7 +445,39 @@ export interface InsightMark {
 }
 
 /** 後回し: 「明日の朝まで」 / 「来週の月曜まで」. */
-export type InsightSnooze = 'tomorrow' | 'next_week'
+export const INSIGHT_SNOOZES = ['tomorrow', 'next_week'] as const
+export type InsightSnooze = typeof INSIGHT_SNOOZES[number]
+
+/**
+ * Why 「要らない」 (design §3-8; optional). Stored as this code (`insight_marks.dismiss_reason`), never a
+ * text the member typed. A closed list: adding one is additive, renaming one is not.
+ */
+export const INSIGHT_DISMISS_REASONS = ['done_already', 'waiting_on_purpose', 'not_mine'] as const
+export type InsightDismissReason = typeof INSIGHT_DISMISS_REASONS[number]
+
+/**
+ * What the member pressed on an insight's card that opened something (`POST …/acted`, design §3-7's
+ * `InsightAction` without 後回し / 要らない, which have their own routes). Counted only: it never changes a
+ * record, so no 承認・送信・実行・確定 may ever be one of these. Stored as the code (`insight_marks.action_code`).
+ */
+export const INSIGHT_ACTED_ACTIONS = ['openRecord', 'openApprovalCard', 'openMailDraft', 'openConsultation', 'consultNudge', 'openContactCard'] as const
+export type InsightActedAction = typeof INSIGHT_ACTED_ACTIONS[number]
+
+const inList = <T extends string>(list: readonly T[]) => (v: unknown): v is T => typeof v === 'string' && (list as readonly string[]).includes(v)
+export const isInsightSnooze = inList(INSIGHT_SNOOZES)
+export const isInsightDismissReason = inList(INSIGHT_DISMISS_REASONS)
+export const isInsightActedAction = inList(INSIGHT_ACTED_ACTIONS)
+
+/**
+ * The mark of a muted kind (「この種類は出さない」, design §3-5): one row per member and kind, kept until
+ * turned back on (never forgotten after `markKeepDays`, unlike the marks of one insight).
+ */
+export const insightMuteKey = (kind: InsightKind): string => `mute:${kind}`
+export function parseInsightMuteKey(value: unknown): InsightKind | null {
+  if (typeof value !== 'string' || !value.startsWith('mute:')) return null
+  const kind = value.slice(5)
+  return isInsightKind(kind) ? kind : null
+}
 
 /**
  * When a 後回し ends, as an ISO instant: `tomorrow` = 09:00 of the next business day (on a Friday,

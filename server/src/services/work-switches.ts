@@ -71,6 +71,7 @@ export function createWorkSwitches(deps: WorkSwitchesDeps) {
       },
       autoRun: workSwitchState(policies.autoRun, choices.autoRun),
       aiCompletes: workSwitchState(policies.aiCompletes, choices.aiCompletes),
+      insights: workSwitchState(policies.insights, choices.insights),
       teamMode: { on: settings.teamMode },
       ...(channels ? { channels } : {}),
     }
@@ -97,7 +98,7 @@ export function createWorkSwitches(deps: WorkSwitchesDeps) {
      */
     async set(member: Member, body: unknown): Promise<Outcome<MyWorkSwitches>> {
       if (!isObject(body) || !isWorkSwitch(body.switch) || typeof body.on !== 'boolean') {
-        return refuse('bad-request', 'switch must be readIncoming, autoRun or aiCompletes; on must be true or false')
+        return refuse('bad-request', 'switch must be readIncoming, autoRun, aiCompletes or insights; on must be true or false')
       }
       const policies = workSwitchPoliciesOf(deps.settingsOf(member.companyId))
       const next = chooseWorkSwitch(policies, choicesOf(member.companyId, member.userId), body.switch, body.on)

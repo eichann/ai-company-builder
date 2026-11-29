@@ -270,6 +270,7 @@ export function workSwitchPoliciesOf(settings: TaskSettings): WorkSwitchPolicies
     autoRun: { allowed: settings.autoRun.enabled, memberDefault: settings.autoRun.memberDefault },
     // The member's alone: the company's settings never reach it.
     aiCompletes: MEMBER_ONLY_POLICY,
+    insights: MEMBER_ONLY_POLICY,
   }
 }
 

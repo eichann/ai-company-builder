@@ -99,6 +99,9 @@ const LATER_TABLES = [
   // minutes.md 「届いた議事録を AI が自動で読む」: a series' 読まない, and each member's setting.
   'meeting_series_off',
   'meeting_auto_read',
+  // notifications.md "気づき": each member's marks on insights, and their reviews.
+  'insight_marks',
+  'insight_surfaces',
 ]
 /** Indexes later builds add on a table that was there before. */
 const LATER_INDEXES = [

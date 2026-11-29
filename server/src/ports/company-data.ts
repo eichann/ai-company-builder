@@ -43,6 +43,7 @@ import type { ScopeRepository } from './scopes'
 import type { SecondOpinionSettingRepository } from './second-opinion'
 import type { SecurityAlertRepository } from './security-alerts'
 import type { SkillUseRepository } from './skill-uses'
+import type { InsightRepository } from './insights'
 import type { SkillShelfRepository } from './skill-shelf'
 import type { TaskSettingsRepository } from './task-settings'
 
@@ -105,6 +106,8 @@ export interface CompanyData {
   readonly jobs: JobRepository
   /** Which company Skills members' consultations used (ports/skill-uses.ts, records.md "Which Skill"). */
   readonly skillUses: SkillUseRepository
+  /** 気づき: each member's marks on insights and their reviews; never a title or a name (ports/insights.ts, notifications.md "気づき"). */
+  readonly insights: InsightRepository
   /** 「もう一方の AI に聞く」: allowed for this company or not (ports/second-opinion.ts). */
   readonly secondOpinion: SecondOpinionSettingRepository
   /** 「気になる動き」: alerts, their setting, download counters, and the rules' reads (ports/security-alerts.ts). */

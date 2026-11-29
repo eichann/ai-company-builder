@@ -22,6 +22,15 @@ paths:
   - "shared/core/turn-timing.ts"
   - "shared/core/notification-settle.ts"
   - "server/tests/unit/notification-settle.test.ts"
+  - "shared/core/insights.ts"
+  - "shared/core/insight-words.ts"
+  - "shared/types/insights.ts"
+  - "server/src/services/insights.ts"
+  - "server/src/routes/insights.ts"
+  - "server/src/ports/insights.ts"
+  - "server/src/adapters/sqlite/insights.ts"
+  - "server/src/db/schema/insights.ts"
+  - "server/tests/unit/insights*.test.ts"
 ---
 
 # Notices (知らせ), 「あなたの番」 and the inbox (受け箱) (stage 2 S5; the inbox I1 / I2)
@@ -562,6 +571,68 @@ Never a row's own approve or send (unchanged): only the card's buttons act.
   request approved elsewhere leaves, the bulk never reaches あなた待ち, offline, the plans), `tests/ui/meetings.spec.ts` (the
   meetings' rows), `skill-layout-state.spec.ts` (the button and ⌘J one panel, ⌘K, the Mac notification),
   `status-colours.spec.ts` (the two counts' tokens, the rows' dots `unread`) — mutation-checked.
+
+## 気づき, the watch (orchestrator design 2026-11-28; stage 0 PR 0-2: server only, no screen yet)
+
+知らせ say what happened and are gone once read; 「あなたの番」 lists what waits. 気づき says, with its evidence, what
+has **stopped** among what the member reads — a reply the clock gave back that stayed untouched, a nudge draft
+left unsent, what they asked someone else that is not accepted or is overdue — and can be put off (後回し) or
+put away (要らない). The rules (which records, which thresholds, the key, the review) are `shared/core/insights.ts`
+(`shared-core.md`); the words `insight-words.ts`.
+
+- **Built on every read, never stored** (`services/insights.ts`): `GET /api/companies/:id/me/insights` (session only;
+  contract `shared/types/insights.ts` `InsightsAnswer`) reads the member's records through **their own
+  `recordReader`** — the clock's given-back turns where they are `assignee` (`WAIT_OVER` types in their person / AI
+  turn states) and the open `task`s where they are `requested_by` —, each record's ledger, the drafts it links
+  (`prepared`, only those the member reads), and the member's own notices; then `findInsights` and
+  `reviewDecision`, then the words with the record's title and the asked person's name (`peopleNames`: members of
+  this company only). Owner-only, members-only, private-folder and read-restricted records the member does not
+  read are not looked at at all (no item, no count, no word); a type whose feature is off (「見るだけ」) neither.
+  At most `recordsPerRead` (500) records a read; more — or a candidate scan (5000 rows) filled before the reader
+  filtered it — → `coverage: ['record_cap']` (never how many). A rule failing on a record → `partial` and one
+  `[insights]` warning with the company and member ids only.
+- **A GET writes nothing** (coordinator review of #987: another site can make a browser send a GET with the
+  SameSite=Lax session cookie): the watch writes nothing on `GET /me/insights` — not the marks, not the reviews, not
+  the 90-day forgetting (the app-wide `client_activity` middleware still notes the app's build on every API request,
+  as for any GET: `server.md`). What a review would add now stays in `pending` and `review.due` says one is due.
+  **The review (見直し) is `POST /me/insights-review`** (session only; same checks; no body): when one is due
+  (working hours, not absent, 30 minutes since the last) it puts the new ones at the head (≤ 3, ≤ 9 new a
+  day), counts the review and the day's Mac notification (≤ 2), then forgets marks past 90 days, and answers as
+  GET plus `review.fresh` / `review.desktop`. Compare-and-set on `last_review_at`: pressed twice, or by two PCs,
+  within one window it counts once and writes nothing more. A cross-site POST arrives without the Lax cookie
+  (401); the server has no separate CSRF / Origin check for POSTs (CORS + SameSite=Lax is the boundary today).
+- **Read only toward everything else**: the service writes only the insight tables; no record, notice, mail or
+  approval changes, whatever is read or pressed (test 「read only」 snapshots every other table).
+- **The member's switch 「気づき」** (`insights`, `shared/core/work-switches.ts`): `MEMBER_ONLY_POLICY` (always allowed,
+  **off until the member turns it on**; no company or admin setting reaches it; `PUT /me/work-switches { switch:
+  'insights', on }`, answered as the optional `insights` of `GET`). Off → `available: false`, nothing read, nothing
+  written; the writes answer 409 `INSIGHTS_OFF`. No screen offers it yet (the app's 設定 lists its switches by name).
+  The company's own 「使う機能」 line (design D13) comes later.
+- **Tables** (`db/schema/insights.ts`, behind the handle's `insights`, `ports/insights.ts`; no text, title or name):
+  `insight_marks (company_id, user_id, insight_key)` — kind, state `surfaced` / `snoozed` / `dismissed` / `acted`,
+  surfaced count, first / last surfaced, snooze end, acted time and action code, dismiss reason code, updated; a
+  muted kind is the row `mute:<kind>` (state `dismissed`). Marks not changed for `markKeepDays` (90) are forgotten
+  by a review; **mute rows are kept** until turned off. `insight_surfaces (company_id, user_id)` — the last review
+  (compare-and-set: two PCs reading at once make one review), the company day, reviews and Mac notifications that
+  day. A member leaving the company loses both (`removeMember`). The admin's per-kind day counts
+  (`insight_daily_counts`, no user column) come with PR 0-3.
+- **The writes** (session only; check order key → body → switch → the record):
+  `POST /me/insights/:key/snooze { until: 'tomorrow' | 'next_week' }` (until 09:00 of the next business day / next
+  Monday, `snoozeUntil`), `…/dismiss { reason?: 'done_already' | 'waiting_on_purpose' | 'not_mine' }`, `…/acted {
+  action }` (`INSIGHT_ACTED_ACTIONS`: what opens something — never an approve, send or complete; counted only, the
+  first press kept; it never undoes a 後回し or 要らない pressed meanwhile), `POST /me/insights-mute { kind, on }` (`insights-review` and `insights-mute` have their own
+  segments: a static one beside `:key` would break the router, `server.md`). A key must parse (`parseInsightKey`: kind, record id, material — ids and digits
+  only) else 400 `BAD_INSIGHT_KEY`; it is accepted only for a record the member reads now — another company's,
+  someone's owner-only record and a missing one get one 404 `INSIGHT_NOT_FOUND`. A 「見るだけ」 type's record is not
+  found either. At most `MARKS_PER_MEMBER` (2000) marks a member: a new key past it → 409 `INSIGHT_MARKS_FULL`.
+  The same press twice writes the same. Bodies are closed lists (400 with plain Japanese, nothing written). A record token or run token is no
+  session (401): no AI marks or reads them.
+- Tests: `server/tests/unit/insights-service.test.ts` (the switch off by default and off = nothing; owner-only,
+  members-only and private-folder records never there, also for their 頼んだ人, the drafts too; another company;
+  another member's marks; 要らない, 後回し, mute, acted, the review and its compare-and-set, absent today; the cap;
+  GET changes no table at all; the review POST idempotent within its window;
+  malformed input; read only; leaving — each guard mutation-checked), `tests/unit/insights.test.ts` (the rules),
+  permission matrix rows + `CROSS` (a key naming another company's record).
 
 ## Tests
 
