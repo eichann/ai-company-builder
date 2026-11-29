@@ -130,3 +130,16 @@ test('a meeting\'s 出席したメンバー reads as names, a removed member as 
   assert.equal(cell.text, '佐藤、メンバー')
   assert.doesNotMatch(String(cell.sort), /u-sato|u-gone|\[/)
 })
+
+// Staging 2026-11-29 (v0.2.1): 会議の記録's table showed 「議事録の版」 as `notes:7,transcript:7` — the minutes documents'
+// Google versions the server keeps to know when to read them again. Machinery fields are never a column.
+test('a meeting\'s machinery (議事録の版, 議事録への目印) is never a column the member can show', async () => {
+  const meeting = summary('meeting-0000aa', { doc_version: 'notes:7,transcript:7', source_ref: '{"event":"e1"}' }, { type: 'meeting', state: 'read' })
+  const { api } = server([meeting])
+  const page = await api.page('c1', { kind: 'meeting', openOnly: false, offset: 0 })
+  assert.ok(page.success)
+  const fields = page.columns.map(c => c.field)
+  assert.ok(!fields.includes('doc_version') && !fields.includes('source_ref'), fields.join(','))
+  assert.ok(fields.includes('meeting_at') && fields.includes('attendees'))
+  assert.doesNotMatch(JSON.stringify(page.rows[0].cells), /notes:7|"event"/)
+})

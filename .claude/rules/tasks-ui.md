@@ -1147,7 +1147,8 @@ switch, and lives in its own places with a few doors.
   `openRecordsTable`); nobody signed in reads nothing, and signing out (or another member signing in)
   forgets the rows and drops answers on their way.
 - **Columns** come from the kind's declared server fields that fit a line (person, date, datetime,
-  choice, number, tags, boolean, text — no long text or record ids; `columnsOf`), 担当 / 責任者 / 期限 first,
+  choice, number, tags, boolean, text — no long text or record ids, and never a machinery field such as 議事録の版 or a
+  hash: `MACHINERY_FIELDS`, `record-views.ts`, the card's hidden fields too; `columnsOf`), 担当 / 責任者 / 期限 first,
   five shown until the member picks others with 「列」 (memory only). Always 状態, 題名 and 更新日. A text field that keeps
   member ids as a JSON array (a meeting's 出席したメンバー, `MEMBER_LIST_FIELDS`) reads as names joined by 「、」, someone
   not (or no longer) a member as 「メンバー」 — never an id (staging 2026-11-29; `records-table.test.ts`).

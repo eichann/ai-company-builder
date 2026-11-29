@@ -6,7 +6,7 @@
 // not sure of this view): only `features/records-table` (main and renderer) uses this file.
 import type { FieldDef, FieldKind, TypeDefinition } from '../../shared/core/record-types'
 import type { RecordFieldValue, RecordSummary } from '../../shared/types/records'
-import { fieldText, stateLabel } from './record-views'
+import { fieldText, MACHINERY_FIELDS, stateLabel } from './record-views'
 import { memberIds } from './record-details'
 import { thingName } from './thing-words'
 
@@ -76,10 +76,10 @@ const COLUMN_KINDS: ReadonlySet<FieldKind> = new Set(['person', 'date', 'datetim
 const FIRST_FIELDS = ['assignee', 'owner', 'decided_by', 'due', 'meeting_at', 'requested_by', 'tags', 'important']
 const SHOWN_AT_FIRST = 5
 
-/** The kind's columns: its server fields a cell can show in a line (no long text, no record ids). */
+/** The kind's columns: its server fields a cell can show in a line (no long text, no record ids, no machinery). */
 export function columnsOf(def: TypeDefinition): RecordsTableColumn[] {
   const declared = Object.entries(def.fields)
-    .filter(([name, f]) => f.source === 'server' && COLUMN_KINDS.has(f.kind) && name !== 'title')
+    .filter(([name, f]) => f.source === 'server' && COLUMN_KINDS.has(f.kind) && name !== 'title' && !MACHINERY_FIELDS.has(name))
   const rank = (name: string) => { const i = FIRST_FIELDS.indexOf(name); return i < 0 ? FIRST_FIELDS.length : i }
   return declared
     .map(([field, f], i) => ({ field, f, i }))
