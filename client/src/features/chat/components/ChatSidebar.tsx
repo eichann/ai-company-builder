@@ -3,10 +3,10 @@ import { AppWindow, ArrowSquareOut, CaretDown, ChatCircleDots, CheckCircle, Circ
 import type { ChatSessionSummary } from '../../../../shared/chat-history'
 import { ConfirmDialog } from '../../../shared/ui/ConfirmDialog'
 import { ThingIcon } from '../../../shared/ui/ThingIcon'
-import { NewDot, StatusBadge } from '../../../shared/ui/primitives'
+import { NewDot, StatusBadge, Switch } from '../../../shared/ui/primitives'
 
 import { startConsultationDrag } from '../../../shared/lib/dragTypes'
-import { paginateConversationRows, buildConversationRows, conversationLine, isEmptyConversation, rowsAboutRecord, markMatches, listCountText, consultationCount, type ConversationTab } from '../conversationRows'
+import { paginateConversationRows, buildConversationRows, conversationLine, isEmptyConversation, linkedRecordIds, moreLinksText, rowsAboutRecord, rowsLinkedTo, markMatches, listCountText, consultationCount, type ConversationTab } from '../conversationRows'
 import { useConsultationTopics } from '../consultationTopicsStore'
 import { groupConversationRows, type ConsultationStatus, type ConversationGroupKey } from '../consultationStatus'
 import { useConsultationStatuses } from '../consultationStatusStore'
@@ -30,12 +30,17 @@ interface Props {
   windows?: ReadonlyMap<string, ChatWindowStatus>
   /** Opens it in a window of its own, or brings that window to the front. */
   onOpenInWindow?: (sessionId: string) => void
-  /** The record open in the middle: its consultations are listed in a small section above the full list (never hiding it). */
+  /**
+   * What the member is viewing now (the record open in the middle): its consultations are listed in a small section
+   * above the full list (never hiding it), and 「いま見ているものの相談だけ」 narrows the list to those linked to it.
+   */
   focus?: { recordId: string; title: string } | null
 }
 
 const NO_WINDOWS: ReadonlyMap<string, ChatWindowStatus> = new Map()
 const SEARCH_DELAY_MS = 200
+/** Why 「いま見ているものの相談だけ」 cannot be pressed while nothing is open in the middle. */
+export const NOTHING_VIEWED_REASON = 'やることや案件を開くと、その相談だけに絞れます'
 
 /** The parts of `text` the search matched, marked. */
 function Marked({ text, query }: { text: string; query: string }) {
@@ -95,6 +100,9 @@ export function ChatSidebar({ companyId, tabs, activeTabId, onSelectTab, onOpenS
   const [text, setText] = useState('')
   const [query, setQueryState] = useState('')
   const [historyLimit, setHistoryLimit] = useState(20)
+  // 「いま見ているものの相談だけ」: in memory only (stage 5 plan, decision 8: not remembered, no setting). It narrows only
+  // while something is viewed; with nothing open the switch is off and cannot be pressed.
+  const [onlyViewed, setOnlyViewed] = useState(false)
   const composing = useRef(false)
   const searchTimer = useRef<number | undefined>(undefined)
   // A new search starts from the first page again (the panel is keyed by company).
@@ -156,15 +164,23 @@ export function ChatSidebar({ companyId, tabs, activeTabId, onSelectTab, onOpenS
   }, [companyId, query, sessions])
 
   // The やること / 案件 each consultation is about, as far as the server lets this member read them.
-  const topicIds = useMemo(() => sessions.flatMap(s => (s.topicRecordId ? [s.topicRecordId] : [])), [sessions])
+  // Every linked record is asked (the main topic and the others), so a row can say 「ほか N 件」 of readable ones only.
+  const topicIds = useMemo(() => sessions.flatMap(s => linkedRecordIds(s)), [sessions])
   const topics = useConsultationTopics(companyId, topicIds)
   // Consultations other windows show are listed as open, with those windows' statuses.
-  const rows = useMemo(() => buildConversationRows(sessions, [...tabs, ...windowTabs(windows, tabs)], query, contentMatches ?? undefined, topics),
+  const allRows = useMemo(() => buildConversationRows(sessions, [...tabs, ...windowTabs(windows, tabs)], query, contentMatches ?? undefined, topics),
     [sessions, tabs, windows, query, contentMatches, topics])
+  // Narrowed to what is viewed now by any link (not only the main topic); hiding rows never switches the conversation.
+  const viewedId = focus?.recordId ?? null
+  // Nothing viewed any more (the record was closed): the switch goes off, so opening a record later never narrows by itself.
+  // Moving from one record to another keeps it on, narrowing to the new one. (Adjusted during render, not in an effect.)
+  if (onlyViewed && !viewedId) setOnlyViewed(false)
+  const narrowed = onlyViewed && !!viewedId
+  const rows = useMemo(() => narrowed && viewedId ? rowsLinkedTo(allRows, viewedId) : allRows, [allRows, narrowed, viewedId])
   // A record open in the middle: its consultations on top (all of them, not only the loaded page), the full list unchanged
   // below with the same rows marked. A search shows only its matches, so the section waits until the box is empty.
   const recordId = focus && !query.trim() ? focus.recordId : null
-  const about = useMemo(() => recordId ? rowsAboutRecord(rows, recordId) : null, [rows, recordId])
+  const about = useMemo(() => recordId ? rowsAboutRecord(allRows, recordId) : null, [allRows, recordId])
   const aboutKeys = useMemo(() => new Set(about?.map(row => row.key)), [about])
 
   // Each open tab's live status (consultationStatusStore, or the other window's); history rows are done.
@@ -242,7 +258,8 @@ export function ChatSidebar({ companyId, tabs, activeTabId, onSelectTab, onOpenS
         <div className="text-sm font-medium flex items-center gap-1.5" title={row.title}>{(live || session) && <StatusIcon status={live} />}<span className="truncate"><Marked text={row.title} query={query} /></span>{aboutKeys.has(row.key) && <StatusBadge variant="selected" compact icon={null} title="開いているものについての相談">この件</StatusBadge>}{live?.state === 'unseen' && <NewDot className="ml-auto" />}</div>
         {row.linked && <p className="mt-0.5 flex min-w-0 items-center gap-1 text-caption font-normal text-gray-500 dark:text-zinc-400" data-linked-record={row.linked.id}>
           <LinkSimple size={10} className="shrink-0 text-gray-400" aria-hidden /><ThingIcon kind={row.linked.thing} typeLabel={row.linked.typeLabel} label={row.linked.kindName} size={11} />
-          <span className="truncate"><Marked text={row.linked.title} query={query} /></span>
+          <span className="min-w-0 truncate"><Marked text={row.linked.title} query={query} /></span>
+          {row.moreLinks > 0 && <span className="shrink-0 text-text-subtle" data-more-links={row.moreLinks}>{moreLinksText(row.moreLinks)}</span>}
         </p>}
         {line && <p className={`text-xs truncate mt-1 ${live ? LINE_TONE[live.state] ?? 'text-gray-500 dark:text-zinc-400' : 'text-gray-500 dark:text-zinc-400'}`}>{line}</p>}
         <div className="flex gap-2 mt-1 text-[10px] text-gray-500"><span>{session ? new Date(session.updatedAt).toLocaleString('ja-JP', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' }) : '未送信'}</span>{elsewhere ? <span className="inline-flex items-center gap-0.5 text-link"><AppWindow size={11} aria-hidden />別ウィンドウで表示中</span> : active ? <span className="text-selected-text">表示中</span> : tab ? <span>開いています</span> : null}</div>
@@ -277,6 +294,14 @@ export function ChatSidebar({ companyId, tabs, activeTabId, onSelectTab, onOpenS
           className="w-full min-w-0 bg-transparent text-xs outline-none" />
         {text && <button type="button" onClick={clearSearch} aria-label="検索をクリア"><X size={12} /></button>}
       </label>
+      <div className="flex items-start gap-2 text-small" data-only-viewed>
+        <Switch on={narrowed} onToggle={() => setOnlyViewed(!narrowed)} disabled={!viewedId} label="いま見ているものの相談だけ"
+          describedBy={viewedId ? undefined : 'only-viewed-reason'} />
+        <span className="min-w-0">
+          <span className={viewedId ? 'text-text-muted' : 'text-text-subtle'} aria-hidden>いま見ているものの相談だけ</span>
+          {!viewedId && <span id="only-viewed-reason" className="block text-caption text-text-subtle">{NOTHING_VIEWED_REASON}</span>}
+        </span>
+      </div>
       <p className="flex items-center gap-2 text-xs text-gray-500" aria-live="polite">
         {loading ? '読み込んでいます' : listCountText(rows, searching)}
       </p>
@@ -295,7 +320,7 @@ export function ChatSidebar({ companyId, tabs, activeTabId, onSelectTab, onOpenS
         : <p role="note" aria-label="この件の相談" className="mt-1 mb-2 flex items-center gap-1 px-2 text-caption font-normal text-text-subtle">
           <LinkSimple size={11} aria-hidden className="shrink-0" />この件の相談はまだありません
         </p>)}
-      {!loading && !rows.length && <p className="p-3 text-xs text-gray-500">{query ? '一致する相談がありません。' : 'まだ相談はありません。'}</p>}
+      {!loading && !rows.length && <p className="p-3 text-xs text-gray-500">{query ? '一致する相談がありません。' : narrowed ? 'いま見ているものの相談はありません。' : 'まだ相談はありません。'}</p>}
       {groups.map((group, groupIndex) => <section key={group.key} aria-label={group.label}>
         <GroupHeading group={group} first={groupIndex === 0} count={groupCounts.get(group.key) ?? 0}
           folded={collapsed.has(group.key)} onToggle={toggleGroup}

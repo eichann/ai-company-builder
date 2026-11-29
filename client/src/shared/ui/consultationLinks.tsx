@@ -4,8 +4,8 @@ import { ChatCircleDots, Plus } from '@phosphor-icons/react'
 import { runCommand } from '../commands/commands'
 import type { LinkedGroupExtra, LinkedRow } from './LinkedColumn'
 
-/** One consultation whose main topic is the record (this PC's history). */
-export interface LinkedConsultation { sessionId: string; title: string; updatedAt: string }
+/** One consultation linked to the record (this PC's history); `main`: the record is its main topic (主な話題). */
+export interface LinkedConsultation { sessionId: string; title: string; updatedAt: string; main?: boolean }
 
 const NAME = 'AIへの相談'
 
@@ -24,7 +24,8 @@ export function consultationLinks(consultations: readonly LinkedConsultation[], 
     key: `consultation:${c.sessionId}`, name: NAME, kind: 'consultation', label: c.title, sub: when(c.updatedAt),
     onOpen: () => { void runCommand('chat.openConsultation', { sessionId: c.sessionId }).catch(() => {}) },
     // A task's consultation (owner decision 2026-11-03): taken off, it no longer links its new files here.
-    ...(onDetach ? { menu: [{ label: 'このやることから外す', hint: '相談は残ります。新しく作ったファイルも、もうつなぎません', onClick: () => onDetach(c.sessionId) }] } : {}),
+    // Only a main topic is taken off here; another link is not this card's topic to take off.
+    ...(onDetach && c.main !== false ? { menu: [{ label: 'このやることから外す', hint: '相談は残ります。新しく作ったファイルも、もうつなぎません', onClick: () => onDetach(c.sessionId) }] } : {}),
   }))
   if (!onConsult) return { rows, extra: null }
   return {

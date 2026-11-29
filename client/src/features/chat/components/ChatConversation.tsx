@@ -228,7 +228,7 @@ export const ChatPanelChat = memo(function ChatPanelChat({ tabId, isShown, depar
   stampNewMessages(timestampsRef.current, messages)
 
   // The conversation in the history store: restore, autosave, flush, new chat.
-  const { isRestoringSession, historyReadyRef, deletedRef, unmountedRef, messagesRef, titleGenerationDoneRef, customTitleRef, minutesIdRef, topicRecordId: topicShown, setTopic, replyStyle, setReplyStyle, startNewChat } = useChatHistory({
+  const { isRestoringSession, historyReadyRef, deletedRef, unmountedRef, messagesRef, titleGenerationDoneRef, customTitleRef, minutesIdRef, topicRecordId: topicShown, setTopic, otherLinkIds, replyStyle, setReplyStyle, startNewChat } = useChatHistory({
     conversation,
     initialSessionId,
     initialTopicRecordId,
@@ -573,7 +573,7 @@ export const ChatPanelChat = memo(function ChatPanelChat({ tabId, isShown, depar
       {/* The topic chip says the same as a task's instruction chip, with × (consultation-task.ts). A new consultation's
           starting topic sits above the input instead until the first message (on by default). */}
       {topicShown && currentCompany?.id && !topicBeforeFirstMessage
-        ? <TopicChip companyId={currentCompany.id} recordId={topicShown} fallbackTitle={instructionShown?.recordId === topicShown ? instructionShown.title : undefined} onRemove={removeTopic} />
+        ? <TopicChip companyId={currentCompany.id} recordId={topicShown} otherLinkIds={otherLinkIds} fallbackTitle={instructionShown?.recordId === topicShown ? instructionShown.title : undefined} onRemove={removeTopic} />
         : null}
       {instructionShown && !(topicShown && instructionShown.kind === 'task' && instructionShown.recordId === topicShown) && <AppInstructionChip instruction={instructionShown} />}
 

@@ -56,6 +56,7 @@ import { useTabArrangement } from '../src/features/editor/hooks/useTabArrangemen
 //                  consultation's input (a record becomes its topic; a file is read)
 //   ?history=record  the 「AIへの相談」 list beside a record open in the middle (with ?focus=<id>): 「この件の相談」 on top,
 //                  the full list below. task-0000aa has two consultations, task-0000cc none; no ?focus = no record open.
+//                  &links=1 adds links besides the main topics (RECORD_LINKS).
 //                  「AIに相談する」 then starts a consultation with the record's chip above the input (× takes it off).
 //   ?minutes=1     the task list beside the chat with one received minutes record in 「AI の番」
 //                  (「自分で読み取る」); the deal choice card's links are recorded in __acbChat.minutesLinks
@@ -96,6 +97,10 @@ const RECORD_HISTORY: Array<{ id: string; title: string; topic?: string; hours: 
   { id: 'rec-sample', title: '株式会社サンプルへの提案', topic: 'deal-0000bb', hours: 50, preview: '提案の骨子を作りました。' },
   { id: 'rec-news', title: '社内報の原稿', hours: 70, preview: '見出しを直しました。' },
 ]
+// history=record&links=1: links besides the main topic (つながり, stage 5). 見積書の単価を確かめる also links the 案件, another
+// やること and task-0000ff (not readable: never shown nor counted); 来週の定例の議題 (no topic) links task-0000aa.
+const recordLinks = recordHistory && params.get('links') === '1'
+const RECORD_LINKS: Record<string, string[]> = { 'rec-price': ['deal-0000bb', 'task-0000dd', 'task-0000ff'], 'rec-meeting': ['task-0000aa'] }
 const RECORD_TITLES: Record<string, string> = { 'task-0000aa': '見積書を作り直す', 'task-0000cc': '備品の発注をまとめる' }
 let signedOut = params.get('auth') === 'none'
 const signInCalls = { statusRoots: [] as Array<string | undefined>, startRoots: [] as Array<string | undefined> }
@@ -152,7 +157,9 @@ if (recordHistory) {
 }
 function recordSummary(c: (typeof RECORD_HISTORY)[number]) {
   const at = new Date(now - c.hours * 3_600_000).toISOString()
-  return { id: c.id, companyId: 'preview-company', title: c.title, ...(c.topic ? { topicRecordId: c.topic } : {}), messageCount: 2, sent: true, preview: c.preview, createdAt: at, updatedAt: at }
+  const others = recordLinks ? RECORD_LINKS[c.id] ?? [] : []
+  const links = [...(c.topic ? [{ kind: 'record' as const, id: c.topic, main: true as const }] : []), ...others.map(id => ({ kind: 'record' as const, id }))]
+  return { id: c.id, companyId: 'preview-company', title: c.title, ...(c.topic ? { topicRecordId: c.topic } : {}), ...(links.length ? { links } : {}), messageCount: 2, sent: true, preview: c.preview, createdAt: at, updatedAt: at }
 }
 function recordSession(id: string) {
   const c = RECORD_HISTORY.find(r => r.id === id)

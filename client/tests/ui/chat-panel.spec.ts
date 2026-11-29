@@ -1020,6 +1020,55 @@ test('a record with no consultation: one quiet line, the full list stays; no rec
   await expect(list.getByRole('note', { name: 'この件の相談' })).toHaveCount(0)
 })
 
+test('links besides the main topic: a row shows its main topic and 「ほか N 件」 of readable ones, 「この件の相談」 lists every linked one main first, the chip says it too', async ({ page }) => {
+  await page.goto('/tests/chat-header-ui.html?list=open&history=record&links=1&focus=task-0000aa')
+  const list = page.getByRole('complementary', { name: 'AIへの相談' })
+  const price = list.locator('[data-conversation-id="rec-price"]')
+  await expect(price.locator('[data-linked-record]')).toHaveAttribute('data-linked-record', 'task-0000aa')
+  // 案件 and another やること are readable, task-0000ff is not: 2, never 3, and its title nowhere.
+  await expect(price.locator('[data-more-links]')).toHaveText('ほか 2 件')
+  await expect(list.getByText('task-0000ff')).toHaveCount(0)
+  // No main topic: the readable link shows, with nothing more.
+  const meeting = list.locator('[data-conversation-id="rec-meeting"]')
+  await expect(meeting.locator('[data-linked-record]')).toContainText('見積書を作り直す')
+  await expect(meeting.locator('[data-more-links]')).toHaveCount(0)
+  const about = list.getByRole('region', { name: 'この件の相談' })
+  await expect(about.getByRole('heading')).toHaveText('この件の相談（3）')
+  await expect(about.locator('[data-about-row]')).toHaveText([/見積書の単価を確かめる/, /見積書の送り方/, /来週の定例の議題/])
+  // The open consultation is not switched by any of this; opening rec-price shows 「ほか 2 件」 beside its topic chip.
+  await expect(meeting.getByRole('button', { name: /来週の定例の議題/ })).toHaveAttribute('aria-current', 'page')
+  await price.getByRole('button', { name: /見積書の単価を確かめる/ }).click()
+  await expect(page.locator('[data-topic-chip] [data-more-links]')).toHaveText('ほか 2 件')
+})
+
+test('「いま見ているものの相談だけ」 narrows to consultations linked by any link, off again shows all; with nothing open it is off and says why', async ({ page }) => {
+  await page.goto('/tests/chat-header-ui.html?list=open&history=record&links=1&focus=deal-0000bb')
+  const list = page.getByRole('complementary', { name: 'AIへの相談' })
+  const only = list.getByRole('switch', { name: 'いま見ているものの相談だけ' })
+  await expect(only).toHaveAttribute('aria-checked', 'false')
+  await expect(list.locator('[data-conversation-id]')).toHaveCount(7)
+  await only.click()
+  await expect(only).toHaveAttribute('aria-checked', 'true')
+  // rec-sample's main topic is the 案件; rec-price links it besides its own やること.
+  await expect(list.locator('[data-conversation-id]')).toHaveCount(2)
+  for (const id of ['rec-price', 'rec-sample']) await expect(list.locator(`[data-conversation-id="${id}"]`)).toBeVisible()
+  await expect(list.getByText('2件の相談')).toBeVisible()
+  await only.click()
+  await expect(list.locator('[data-conversation-id]')).toHaveCount(7)
+  // Nothing linked to what is viewed: one plain line.
+  await page.goto('/tests/chat-header-ui.html?list=open&history=record&links=1&focus=task-0000cc')
+  await list.getByRole('switch', { name: 'いま見ているものの相談だけ' }).click()
+  await expect(list.locator('[data-conversation-id]')).toHaveCount(0)
+  await expect(list.getByText('いま見ているものの相談はありません。')).toBeVisible()
+  // Nothing open in the middle: cannot be pressed, and the reason is said.
+  await page.goto('/tests/chat-header-ui.html?list=open&history=record&links=1')
+  const off = list.getByRole('switch', { name: 'いま見ているものの相談だけ' })
+  await expect(off).toBeDisabled()
+  await expect(off).toHaveAttribute('aria-checked', 'false')
+  await expect(off).toHaveAccessibleDescription('やることや案件を開くと、その相談だけに絞れます')
+  await expect(list.locator('[data-conversation-id]')).toHaveCount(7)
+})
+
 test('「AIに相談する」 while a record is open: the new consultation carries its chip above the input (stored with the first message); × leaves it unlinked', async ({ page }) => {
   await page.goto('/tests/chat-header-ui.html?list=open&history=record&focus=task-0000aa&turn=manual')
   const list = page.getByRole('complementary', { name: 'AIへの相談' })
