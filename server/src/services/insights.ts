@@ -4,7 +4,8 @@
  * insights are built again from the records they read now (`findInsights`, the rules of
  * `shared/core/insights.ts`), with the words built at the same time (`insight-words.ts`); nothing about an
  * insight is stored but the member's own marks (後回し・要らない・押した・種類を止めた) and the time of their
- * last review (見直し), behind the company handle (`insights`).
+ * last review (見直し), behind the company handle (`insights`). `GET` writes nothing at all; the review and its
+ * counts are their own `POST` (`review`).
  *
  * Invariants (design §5-1) and what keeps each:
  * - **Read only toward everything else**: this service writes only `insights` (marks, reviews). It reads
@@ -159,7 +160,7 @@ export function createInsightService(deps: InsightServiceDeps) {
     })
   }
 
-  const empty = (): InsightsAnswer => ({ available: false, checkedAt: '', coverage: [], items: [], pending: 0, review: { fresh: [], desktop: false }, mutedKinds: [] })
+  const empty = (): InsightsAnswer => ({ available: false, checkedAt: '', coverage: [], items: [], pending: 0, review: { due: false, fresh: [], desktop: false }, mutedKinds: [] })
 
   /** A key as the rules make one: a known kind, a record id, its material (ids and digits only). */
   function parsedKey(rawKey: unknown): Outcome<{ key: string; kind: InsightKind }> {
@@ -197,62 +198,83 @@ export function createInsightService(deps: InsightServiceDeps) {
     return ok({ key: row.key, state: row.state === 'surfaced' ? 'acted' : row.state, snoozeUntil: row.snoozeUntil })
   }
 
-  return {
-    /** GET …/me/insights: the member's own, built now. A review (見直し) is written when one is due. */
-    list(member: Member): InsightsAnswer {
-      if (!deps.insightsOn(member.companyId, member.userId)) return empty()
-      const handle = handleOf(member)
-      if (!handle.records.settings().enabled) return empty()
-      const nowMs = deps.clock.nowMs()
-      const timeZone = deps.timeZoneOf(member.companyId)
-      const companyHolidays = deps.settingsOf(member.companyId).companyHolidays.map(h => h.date)
-      const read = recordsFor(member)
-      const found = findInsights({ memberId: member.userId, nowMs, timeZone, companyHolidays, records: read.records, notices: noticesFor(member) })
-      if (read.scanCapped && !found.coverage.includes('record_cap')) found.coverage.push('record_cap')
-      // Ids only (server.md "Request log"): which company and member, never a title or a record.
-      if (found.coverage.includes('partial')) console.warn(`[insights] some records of company ${member.companyId} could not be judged for user ${member.userId}; left out and said`)
+  function build(member: Member, writeReview: boolean): InsightsAnswer {
+    if (!deps.insightsOn(member.companyId, member.userId)) return empty()
+    const handle = handleOf(member)
+    if (!handle.records.settings().enabled) return empty()
+    const nowMs = deps.clock.nowMs()
+    const timeZone = deps.timeZoneOf(member.companyId)
+    const companyHolidays = deps.settingsOf(member.companyId).companyHolidays.map(h => h.date)
+    const read = recordsFor(member)
+    const found = findInsights({ memberId: member.userId, nowMs, timeZone, companyHolidays, records: read.records, notices: noticesFor(member) })
+    if (read.scanCapped && !found.coverage.includes('record_cap')) found.coverage.push('record_cap')
+    // Ids only (server.md "Request log"): which company and member, never a title or a record.
+    if (found.coverage.includes('partial')) console.warn(`[insights] some records of company ${member.companyId} could not be judged for user ${member.userId}; left out and said`)
 
-      const repo = handle.insights
-      repo.prune(member.userId, new Date(nowMs - INSIGHT_LIMITS.markKeepDays * 86_400_000).toISOString())
-      const absentToday = deps.absentToday(member.companyId, member.userId)
-      const decide = () => {
-        const marks = repo.marks(member.userId)
-        const surfaces = repo.surfaces(member.userId)
-        const mutedKinds = mutedOf(marks)
-        const decision = reviewDecision({
-          nowMs, timeZone, companyHolidays, absentToday, insights: found.items,
-          marks: marks.filter(m => parseInsightMuteKey(m.key) === null).map(markForRules), mutedKinds, surfaces,
-        })
-        return { decision, surfaces, mutedKinds }
-      }
-      let { decision, surfaces, mutedKinds } = decide()
-      if (decision.review) {
-        const today = companyNow(nowMs, timeZone).slice(0, 10)
-        const sameDay = surfaces?.day === today
-        const kindOf = new Map(found.items.map(i => [i.key, i.kind]))
-        const wrote = repo.review(member.userId, surfaces?.lastReviewAt ?? null, new Date(nowMs).toISOString(), {
-          day: today,
-          reviewsToday: (sameDay ? surfaces!.reviewsToday : 0) + 1,
-          desktopToday: (sameDay ? surfaces!.desktopToday : 0) + (decision.desktop ? 1 : 0),
-        }, decision.fresh.map(key => ({ key, kind: kindOf.get(key)! })))
-        if (!wrote) {
-          // Another PC made this review first: show what it put at the head, add nothing more.
-          ;({ decision, surfaces, mutedKinds } = decide())
-          if (decision.review) {
-            const fresh = new Set(decision.fresh)
-            decision = { ...decision, review: false, fresh: [], desktop: false, visible: decision.visible.filter(v => !fresh.has(v.key)), pending: decision.pending + fresh.size }
-          }
-        }
-      }
-      return {
-        available: true,
-        checkedAt: found.checkedAt,
-        coverage: found.coverage,
-        items: itemsOf(member, found.items, decision.visible),
-        pending: decision.pending,
-        review: { fresh: decision.review ? decision.fresh : [], desktop: decision.review && decision.desktop },
-        mutedKinds,
-      }
+    const repo = handle.insights
+    // Marks past the 90 days already count as none (`reviewDecision`); only a review forgets them.
+    if (writeReview) repo.prune(member.userId, new Date(nowMs - INSIGHT_LIMITS.markKeepDays * 86_400_000).toISOString())
+    const absentToday = deps.absentToday(member.companyId, member.userId)
+    const decide = () => {
+      const marks = repo.marks(member.userId)
+      const surfaces = repo.surfaces(member.userId)
+      const mutedKinds = mutedOf(marks)
+      const decision = reviewDecision({
+        nowMs, timeZone, companyHolidays, absentToday, insights: found.items,
+        marks: marks.filter(m => parseInsightMuteKey(m.key) === null).map(markForRules), mutedKinds, surfaces,
+      })
+      return { decision, surfaces, mutedKinds }
+    }
+    /** The answer without this review's additions: they stay pending. */
+    const withoutFresh = (d: InsightReview): InsightReview => {
+      const fresh = new Set(d.fresh)
+      return { ...d, fresh: [], desktop: false, visible: d.visible.filter(v => !fresh.has(v.key)), pending: d.pending + fresh.size }
+    }
+    let { decision, surfaces, mutedKinds } = decide()
+    let reviewed = false
+    if (decision.review && writeReview) {
+      const today = companyNow(nowMs, timeZone).slice(0, 10)
+      const sameDay = surfaces?.day === today
+      const kindOf = new Map(found.items.map(i => [i.key, i.kind]))
+      reviewed = repo.review(member.userId, surfaces?.lastReviewAt ?? null, new Date(nowMs).toISOString(), {
+        day: today,
+        reviewsToday: (sameDay ? surfaces!.reviewsToday : 0) + 1,
+        desktopToday: (sameDay ? surfaces!.desktopToday : 0) + (decision.desktop ? 1 : 0),
+      }, decision.fresh.map(key => ({ key, kind: kindOf.get(key)! })))
+      // Another PC made this review first: show what it put at the head, add nothing more.
+      if (!reviewed) ({ decision, surfaces, mutedKinds } = decide())
+    }
+    // Still due (a GET, or a review another PC has not made yet): its additions wait for `POST …/insights-review`.
+    const dueNow = !reviewed && decision.review
+    if (dueNow) decision = withoutFresh(decision)
+    return {
+      available: true,
+      checkedAt: found.checkedAt,
+      coverage: found.coverage,
+      items: itemsOf(member, found.items, decision.visible),
+      pending: decision.pending,
+      review: { due: dueNow, fresh: reviewed ? decision.fresh : [], desktop: reviewed && decision.desktop },
+      mutedKinds,
+    }
+  }
+
+  return {
+    /**
+     * GET …/me/insights: the member's own, built now. **Writes nothing** (a GET never does: another site could
+     * make the browser send one): what a review would add is left in `pending` and said by `review.due`.
+     */
+    list(member: Member): InsightsAnswer {
+      return build(member, false)
+    },
+
+    /**
+     * POST …/me/insights-review: the review (見直し) — when one is due (working hours, not absent, 30 minutes
+     * since the last), the new insights are put at the head and counted, with the day's Mac notification
+     * allowance; else nothing is written and the answer is GET's. Compare-and-set on the last review, so two PCs
+     * (or the same press twice) within one window count once.
+     */
+    review(member: Member): InsightsAnswer {
+      return build(member, true)
     },
 
     /** POST …/me/insights/:key/snooze { until } — 後回し until tomorrow's 09:00 or next Monday's. */

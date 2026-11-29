@@ -464,6 +464,7 @@ const MATRIX: Row[] = [
   r('POST /api/companies/:companyId/me/skill-uses', w => ({ path: `${C(w)}/me/skill-uses`, body: {} }), [400, 400, 400, 400, 404, 401]),
   // 気づき (notifications.md "気づき"): any member, their own only; a bad key or body → 400 before anything is read.
   r('GET /api/companies/:companyId/me/insights', w => ({ path: `${C(w)}/me/insights` }), [200, 200, 200, 200, 404, 401]),
+  r('POST /api/companies/:companyId/me/insights-review', w => ({ path: `${C(w)}/me/insights-review` }), [200, 200, 200, 200, 404, 401]),
   r('POST /api/companies/:companyId/me/insights/:key/snooze', w => ({ path: `${C(w)}/me/insights/x/snooze`, body: {} }), [400, 400, 400, 400, 404, 401]),
   r('POST /api/companies/:companyId/me/insights/:key/dismiss', w => ({ path: `${C(w)}/me/insights/x/dismiss`, body: {} }), [400, 400, 400, 400, 404, 401]),
   r('POST /api/companies/:companyId/me/insights/:key/acted', w => ({ path: `${C(w)}/me/insights/x/acted`, body: {} }), [400, 400, 400, 400, 404, 401]),

@@ -3,7 +3,8 @@
  * screen yet). Session only, the member's own; a record token or a run token is never one (401).
  * The rules are `shared/core/insights.ts`, the words `shared/core/insight-words.ts`.
  *
- *   GET  /api/companies/:id/me/insights                 → InsightsAnswer
+ *   GET  /api/companies/:id/me/insights                 → InsightsAnswer (writes nothing)
+ *   POST /api/companies/:id/me/insights-review          → InsightsAnswer (the review: puts the new ones at the head)
  *   POST /api/companies/:id/me/insights/:key/snooze    { until: 'tomorrow' | 'next_week' } → InsightMarkAnswer
  *   POST /api/companies/:id/me/insights/:key/dismiss   { reason?: InsightDismissReason }   → InsightMarkAnswer
  *   POST /api/companies/:id/me/insights/:key/acted     { action: InsightActedAction }      → InsightMarkAnswer
@@ -41,8 +42,11 @@ export interface InsightsAnswer {
   items: InsightItem[]
   /** Insights found but waiting for the next review (見直し) to be added. */
   pending: number
-  /** This read was a review: `fresh` were put at the head now; `desktop` — a Mac notification may be shown for them. */
-  review: { fresh: string[]; desktop: boolean }
+  /**
+   * The review (見直し, `POST …/insights-review`): `due` — one is due now (a GET only says so; its additions are in
+   * `pending`); `fresh` — put at the head by this review; `desktop` — a Mac notification may be shown for them.
+   */
+  review: { due: boolean; fresh: string[]; desktop: boolean }
   /** Kinds the member turned off (「この種類は出さない」). */
   mutedKinds: InsightKind[]
 }

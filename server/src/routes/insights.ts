@@ -4,13 +4,14 @@
  * session (401), so no AI marks or reads them here. Rules: services/insights.ts; contract
  * shared/types/insights.ts.
  *
- *   GET  /me/insights                     → InsightsAnswer (the member's own, built now)
+ *   GET  /me/insights                     → InsightsAnswer (the member's own, built now; writes nothing)
+ *   POST /me/insights-review              → InsightsAnswer (the review: the new ones put at the head, counted once)
  *   POST /me/insights/:key/snooze        { until }    → InsightMarkAnswer
  *   POST /me/insights/:key/dismiss       { reason? }  → InsightMarkAnswer
  *   POST /me/insights/:key/acted         { action }   → InsightMarkAnswer (counted only)
  *   POST /me/insights-mute               { kind, on } → InsightMuteAnswer
  *
- * `insights-mute` has its own segment: a static `mute` beside `:key` would make Hono's RegExpRouter fall
+ * `insights-review` and `insights-mute` have their own segments: a static segment beside `:key` would make Hono's RegExpRouter fall
  * back (server.md "Route paths keep Hono's RegExpRouter").
  */
 import { Hono } from 'hono'
@@ -23,6 +24,12 @@ const { insights } = services
 
 insightsRoute.get('/me/insights', companyMember, (c) => {
   return c.json({ success: true, data: insights.list(c.var.member) }, 200)
+})
+
+// A POST, not part of the GET: a GET is never a write (another site can make a browser send one). The session
+// cookie is SameSite=Lax, so a cross-site POST arrives without it (401); the app sends it from its main process.
+insightsRoute.post('/me/insights-review', companyMember, (c) => {
+  return c.json({ success: true, data: insights.review(c.var.member) }, 200)
 })
 
 insightsRoute.post('/me/insights/:key/snooze', companyMember, serviceBody, (c) => {

@@ -591,6 +591,15 @@ put away (要らない). The rules (which records, which thresholds, the key, th
   At most `recordsPerRead` (500) records a read; more — or a candidate scan (5000 rows) filled before the reader
   filtered it — → `coverage: ['record_cap']` (never how many). A rule failing on a record → `partial` and one
   `[insights]` warning with the company and member ids only.
+- **A GET writes nothing** (coordinator review of #987: another site can make a browser send a GET with the
+  SameSite=Lax session cookie): `GET /me/insights` changes no table — not the marks, not the reviews, not the
+  90-day forgetting. What a review would add now stays in `pending` and `review.due` says one is due.
+  **The review (見直し) is `POST /me/insights-review`** (session only; same checks; no body): when one is due
+  (working hours, not absent, 30 minutes since the last) it puts the new ones at the head (≤ 3, ≤ 9 new a
+  day), counts the review and the day's Mac notification (≤ 2), forgets marks past 90 days, and answers as
+  GET plus `review.fresh` / `review.desktop`. Compare-and-set on `last_review_at`: pressed twice, or by two PCs,
+  within one window it counts once and writes nothing more. A cross-site POST arrives without the Lax cookie
+  (401); the server has no separate CSRF / Origin check for POSTs (CORS + SameSite=Lax is the boundary today).
 - **Read only toward everything else**: the service writes only the insight tables; no record, notice, mail or
   approval changes, whatever is read or pressed (test 「read only」 snapshots every other table).
 - **The member's switch 「気づき」** (`insights`, `shared/core/work-switches.ts`): `MEMBER_ONLY_POLICY` (always allowed,
@@ -602,7 +611,7 @@ put away (要らない). The rules (which records, which thresholds, the key, th
   `insight_marks (company_id, user_id, insight_key)` — kind, state `surfaced` / `snoozed` / `dismissed` / `acted`,
   surfaced count, first / last surfaced, snooze end, acted time and action code, dismiss reason code, updated; a
   muted kind is the row `mute:<kind>` (state `dismissed`). Marks not changed for `markKeepDays` (90) are forgotten
-  on read; **mute rows are kept** until turned off. `insight_surfaces (company_id, user_id)` — the last review
+  by a review; **mute rows are kept** until turned off. `insight_surfaces (company_id, user_id)` — the last review
   (compare-and-set: two PCs reading at once make one review), the company day, reviews and Mac notifications that
   day. A member leaving the company loses both (`removeMember`). The admin's per-kind day counts
   (`insight_daily_counts`, no user column) come with PR 0-3.
@@ -610,8 +619,8 @@ put away (要らない). The rules (which records, which thresholds, the key, th
   `POST /me/insights/:key/snooze { until: 'tomorrow' | 'next_week' }` (until 09:00 of the next business day / next
   Monday, `snoozeUntil`), `…/dismiss { reason?: 'done_already' | 'waiting_on_purpose' | 'not_mine' }`, `…/acted {
   action }` (`INSIGHT_ACTED_ACTIONS`: what opens something — never an approve, send or complete; counted only, the
-  first press kept; it never undoes a 後回し or 要らない pressed meanwhile), `POST /me/insights-mute { kind, on }` (its own segment: a static `mute` beside `:key` would
-  break the router, `server.md`). A key must parse (`parseInsightKey`: kind, record id, material — ids and digits
+  first press kept; it never undoes a 後回し or 要らない pressed meanwhile), `POST /me/insights-mute { kind, on }` (`insights-review` and `insights-mute` have their own
+  segments: a static one beside `:key` would break the router, `server.md`). A key must parse (`parseInsightKey`: kind, record id, material — ids and digits
   only) else 400 `BAD_INSIGHT_KEY`; it is accepted only for a record the member reads now — another company's,
   someone's owner-only record and a missing one get one 404 `INSIGHT_NOT_FOUND`. A 「見るだけ」 type's record is not
   found either. At most `MARKS_PER_MEMBER` (2000) marks a member: a new key past it → 409 `INSIGHT_MARKS_FULL`.
@@ -620,6 +629,7 @@ put away (要らない). The rules (which records, which thresholds, the key, th
 - Tests: `server/tests/unit/insights-service.test.ts` (the switch off by default and off = nothing; owner-only,
   members-only and private-folder records never there, also for their 頼んだ人, the drafts too; another company;
   another member's marks; 要らない, 後回し, mute, acted, the review and its compare-and-set, absent today; the cap;
+  GET changes no table at all; the review POST idempotent within its window;
   malformed input; read only; leaving — each guard mutation-checked), `tests/unit/insights.test.ts` (the rules),
   permission matrix rows + `CROSS` (a key naming another company's record).
 

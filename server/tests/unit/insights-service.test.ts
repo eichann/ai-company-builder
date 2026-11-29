@@ -11,6 +11,7 @@
  * - only the member's own: another member's marks are never read or changed;
  * - marks persist and are obeyed (要らない, 後回し until it ends, a muted kind); the same press twice
  *   writes the same; a review once per 30 minutes (compare-and-set: two PCs make one);
+ * - GET writes nothing at all (no table changes, the insight tables included): the review is its own POST;
  * - more records than one read looks at → `record_cap` in `coverage`;
  * - malformed keys and bodies are refused with plain Japanese and nothing written;
  * - read only: nothing but the insight tables changes, whatever is read or pressed;
@@ -122,7 +123,10 @@ const ask = (title: string, by = 'u-alice', to = 'u-bob', co = 'a') =>
   ok(engine.create(m(by, co), HUMAN, { type: 'task', title, fields: { assignee: to } })).record.id
 /** Three business days later (11-03 is a holiday): the asked kind 「まだ引き受けられていません」 is due. */
 const later = () => { nowMs = jst('2026-11-09T10:00') }
-const list = (userId: string, co = 'a') => insights.list(m(userId, co))
+/** What the app does: the review (POST …/insights-review), which answers what GET would plus what it added. */
+const list = (userId: string, co = 'a') => insights.review(m(userId, co))
+/** GET …/me/insights: writes nothing. */
+const peek = (userId: string, co = 'a') => insights.list(m(userId, co))
 const keyOf = (id: string) => list('u-alice').items.find(i => i.recordId === id)?.key
 
 /** Every row of every table but the insight tables, to prove nothing else is written. */
@@ -433,6 +437,48 @@ describe('malformed input', () => {
     const refused = insights.dismiss(m('u-alice'), 'x', {})
     expect(refused.ok === false && refused.body.error).toMatch(/^[^a-zA-Z]+$/)
     expect(insightRows()).toEqual(before)
+  })
+})
+
+describe('GET writes nothing; the review is a POST', () => {
+  it('GET never changes any table, the insight tables included; it says a review is due', async () => {
+    await turnOn('u-alice')
+    const id = ask('見積の確認')
+    later()
+    const all = () => JSON.stringify((conn.prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%' ORDER BY name").all() as Array<{ name: string }>)
+      .map(t => [t.name, conn.prepare(`SELECT * FROM "${t.name}"`).all()]))
+    // A mark past the 90 days: GET leaves it (it counts as none), only a review forgets it.
+    conn.prepare("INSERT INTO insight_marks (company_id, user_id, insight_key, kind, state, updated_at) VALUES ('a', 'u-alice', ?, 'asked_overdue', 'dismissed', '2026-01-01T00:00:00.000Z')").run(`asked_overdue:${id}:d1`)
+    const before = all()
+    for (let i = 0; i < 3; i++) {
+      const answer = peek('u-alice')
+      expect(answer).toMatchObject({ available: true, items: [], pending: 1, review: { due: true, fresh: [], desktop: false } })
+    }
+    expect(all()).toBe(before)
+
+    const reviewed = list('u-alice')
+    expect(reviewed.review).toEqual({ due: false, fresh: [keyOf(id)], desktop: true })
+    expect(conn.prepare("SELECT COUNT(*) AS n FROM insight_marks WHERE insight_key = ?").get(`asked_overdue:${id}:d1`)).toEqual({ n: 0 })
+    // After the review GET shows it, still writing nothing.
+    const after = all()
+    expect(peek('u-alice')).toMatchObject({ items: [{ recordId: id, head: true }], pending: 0, review: { due: false } })
+    expect(all()).toBe(after)
+  })
+
+  it('the review is idempotent within its window: pressed again, nothing more is written or counted', async () => {
+    await turnOn('u-alice')
+    ask('見積の確認')
+    later()
+    const rows = () => JSON.stringify([conn.prepare('SELECT * FROM insight_marks ORDER BY insight_key').all(), conn.prepare('SELECT * FROM insight_surfaces').all()])
+    const first = list('u-alice')
+    expect(first.review.fresh).toHaveLength(1)
+    const written = rows()
+    nowMs += 5 * 60_000
+    const again = list('u-alice')
+    expect(again.review).toEqual({ due: false, fresh: [], desktop: false })
+    expect(again.items.map(i => i.key)).toEqual(first.items.map(i => i.key))
+    expect(rows()).toBe(written)
+    expect(conn.prepare("SELECT reviews_today, desktop_today FROM insight_surfaces WHERE company_id = 'a' AND user_id = 'u-alice'").get()).toEqual({ reviews_today: 1, desktop_today: 1 })
   })
 })
 
