@@ -1,0 +1,66 @@
+/**
+ * 気づき, the watch, in the app (orchestrator design 2026-11-28 §3-4, stage 1 PR 1-1; `.claude/rules/notifications.md`
+ * "気づき in the app"): what main read of `GET /me/insights` for the company on screen, as the renderer gets it
+ * (`insights:state`), and the member's own presses on a card (`insights:mark`). The session stays in main; the rules
+ * and the words are the server's (`shared/core/insights.ts`, `insight-words.ts`) — the app only draws the answer.
+ *
+ * Pure: imports only `shared/`.
+ */
+import { insightDate, INSIGHT_COVERAGE_WORDS } from '../../shared/core/insight-words'
+import type { InsightActedAction, InsightCoverage, InsightDismissReason, InsightItem, InsightKind, InsightSnooze } from '../../shared/types/insights'
+
+export type { InsightActedAction, InsightCoverage, InsightDismissReason, InsightItem, InsightKind, InsightSnooze }
+
+/** The company's watch as main last read it. */
+export interface InsightsState {
+  /**
+   * The watch runs for this member and company: their switch 「気づき」 is on and the server knows it. False →
+   * everything else is empty and main reads nothing more until the switch is turned on (or the app starts again).
+   */
+  available: boolean
+  /** Company time `YYYY-MM-DDTHH:MM` of the server's last check ('' when none). Never this PC's clock. */
+  checkedAt: string
+  /** Why the server's list may be short (`INSIGHT_COVERAGE_WORDS`). */
+  coverage: InsightCoverage[]
+  /** What the panel shows, in the server's order. */
+  items: InsightItem[]
+  /** Found, waiting for the next review (見直し) to be added. */
+  pending: number
+  mutedKinds: InsightKind[]
+  /**
+   * The server could not be reached since `checkedAt` (off line, or it failed): what is shown is that answer, kept;
+   * the panel says so (`insightsUncheckedLines`) and offers to open only.
+   */
+  unreached: boolean
+}
+
+export const NO_INSIGHTS: InsightsState = Object.freeze({
+  available: false, checkedAt: '', coverage: [], items: [], pending: 0, mutedKinds: [], unreached: false,
+}) as InsightsState
+
+/** A card's press the server keeps (the member's own; it never changes a record). */
+export type InsightMarkInput =
+  | { mark: 'snooze'; until: InsightSnooze }
+  | { mark: 'dismiss'; reason?: InsightDismissReason }
+  | { mark: 'acted'; action: InsightActedAction }
+
+export type InsightMarkResult =
+  | { success: true; state: InsightsState }
+  | { success: false; code: string | null; error: string }
+
+export const INSIGHTS_OFFLINE_TEXT = 'サーバーにつながらないため、いまは気づきの印を付けられません。'
+
+/**
+ * 「確かめられていないもの」 the app shows above the cards (design §2-4): the server's own (`coverage`), and — when
+ * the server could not be reached since its last answer — 「14:05 からサーバーにつながっていません…」. `today` is
+ * the company day (`YYYY-MM-DD`), for 「11/27 14:05」 on another day.
+ */
+export function insightsUncheckedLines(state: InsightsState, today: string): string[] {
+  const lines: string[] = []
+  if (state.unreached && state.checkedAt) {
+    const at = state.checkedAt.slice(0, 10) === today ? state.checkedAt.slice(11, 16) : insightDate(state.checkedAt)
+    lines.push(`${at} からサーバーにつながっていません。それより後のことは確かめられていません`)
+  }
+  for (const c of state.coverage) lines.push(INSIGHT_COVERAGE_WORDS[c])
+  return lines
+}

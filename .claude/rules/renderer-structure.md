@@ -40,7 +40,7 @@ choice), `skills`, `files`, `editor`, `doc-review` (the Markdown review of a doc
 file's 「つながっているもの」), `settings`, `auth` (server address, sign-in, session),
 `company` (choosing a company and setting its folder up: the company selector), `tasks` (やること:
 the task list tab, `tasks-ui.md`),
-`notifications` (the notices' port and `useNotices`, `notifications.md`), `inbox` (受け箱: the classic bottom
+`notifications` (the notices' port and `useNotices`, `notifications.md`), `insights` (気づき: its ports today, the panel in stage 1 PR 1-2, `notifications.md` "気づき in the app"), `inbox` (受け箱: the classic bottom
 panel's one list, the destination frame's 受け箱・連絡 places, and the title bar's ［受け箱］ since I2, `notifications.md` "The inbox"), `absences` (the settings'
 「不在と代わりの人」, shown by `settings`; `records.md` "Absence and the delegate"), `jobs` (the settings'
 「定期の仕事」: the member's scheduled jobs and 「受け取る」, `jobs.md` "The screens"), `records-table` (「記録の一覧」, the

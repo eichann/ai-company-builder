@@ -14,6 +14,8 @@ export interface WorkSwitchesDeps {
   fetch?: typeof fetch
   log?: Pick<Console, 'warn'>
   timeoutMs?: number
+  /** The server answered the member's switches (a read or a change): who follows one of them hears it (main.ts). */
+  onSwitches?: (companyId: string, switches: MyWorkSwitches) => void
 }
 
 /** Ids that go into the server URL: no separators, dots or encoded characters. */
@@ -57,14 +59,21 @@ export function createWorkSwitchesApi(deps: WorkSwitchesDeps) {
     }
   }
 
+  function told(companyId: string, result: WorkSwitchesResult): WorkSwitchesResult {
+    if (result.success) {
+      try { deps.onSwitches?.(companyId, result.switches) } catch { /* a listener's failure never changes the answer */ }
+    }
+    return result
+  }
+
   return {
     async get(companyId: unknown): Promise<WorkSwitchesResult> {
       if (typeof companyId !== 'string' || !ID.test(companyId)) return BAD_INPUT
-      return answer('get', await call(companyId, 'GET'))
+      return told(companyId, answer('get', await call(companyId, 'GET')))
     },
     async set(companyId: unknown, which: unknown, on: unknown): Promise<WorkSwitchesResult> {
       if (typeof companyId !== 'string' || !ID.test(companyId) || !isWorkSwitch(which) || typeof on !== 'boolean') return BAD_INPUT
-      return answer('set', await call(companyId, 'PUT', { switch: which, on }))
+      return told(companyId, answer('set', await call(companyId, 'PUT', { switch: which, on })))
     },
   }
 }

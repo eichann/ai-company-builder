@@ -33,6 +33,13 @@ export interface NotificationsWatcherDeps {
   myTurn?: MyTurnReads
   /** Keep the company's push channel open, so its signals arrive. */
   watchSignals?: (companyId: string) => void
+  /** The company on screen changed (null: none) — 気づき follows the same company (main.ts). */
+  onWatch?: (companyId: string | null) => void
+  /**
+   * A look after the company's first found 「あなたの番」 or the notices changed — one of 気づき's moments to read
+   * (main.ts; orchestrator design §3-4). Not called for the first look, which `onWatch` already announced.
+   */
+  onChangeFound?: (companyId: string) => void
   /** A Mac notification (the shell's); a click brings the app's window forward (and opens `target`). */
   desktopNotify?: (title: string, body: string, click: { companyId: string; target: DesktopTarget }) => void
   /** The notice ids already shown as a Mac notification on this PC (kept across restarts). */
@@ -136,7 +143,10 @@ export function createNotificationsWatcher(deps: NotificationsWatcherDeps) {
   function publishState(companyId: string, next: NoticesState, untold: boolean) {
     const before = known.get(companyId)
     known.set(companyId, next)
-    if (JSON.stringify(before) !== JSON.stringify(next)) deps.onChanged(companyId)
+    if (JSON.stringify(before) !== JSON.stringify(next)) {
+      deps.onChanged(companyId)
+      if (before !== undefined) deps.onChangeFound?.(companyId)
+    }
     if (untold && before !== undefined && JSON.stringify(before.myTurn) !== JSON.stringify(next.myTurn)) deps.onTurnChanged?.(companyId)
   }
 
@@ -231,6 +241,7 @@ export function createNotificationsWatcher(deps: NotificationsWatcherDeps) {
       if (companyId === current) return
       current = companyId
       if (timer !== null) { stopEvery(timer); timer = null }
+      deps.onWatch?.(companyId)
       if (companyId === null) return
       deps.watchSignals?.(companyId)
       timer = every(() => { if (current) void refresh(current) }, NOTICES_CHECK_INTERVAL_MS)

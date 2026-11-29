@@ -31,6 +31,11 @@ paths:
   - "server/src/adapters/sqlite/insights.ts"
   - "server/src/db/schema/insights.ts"
   - "server/tests/unit/insights*.test.ts"
+  - "client/shared/insights.ts"
+  - "client/electron/features/insights/**"
+  - "client/src/features/insights/**"
+  - "client/tests/insights-watch.test.ts"
+  - "client/tests/ipc-insights.test.ts"
 ---
 
 # Notices (知らせ), 「あなたの番」 and the inbox (受け箱) (stage 2 S5; the inbox I1 / I2)
@@ -693,6 +698,52 @@ put away (要らない). The rules (which records, which thresholds, the key, th
   counted once (retry, toggling, made-up keys), the 2-day members rows, leaving and coming back —
   each guard mutation-checked), `tests/unit/insights.test.ts` (the rules), `admin/tests/insight-counts.test.tsx`,
   permission matrix rows + `CROSS` (a key naming another company's record).
+
+## 気づき in the app (stage 1 PR 1-1: main only, no screen yet)
+
+Main reads 気づき for the company the title bar watches, with the member's session (never in the renderer), and keeps
+the answer for the renderer: `client/electron/features/insights/watch.ts` (`createInsightsWatch`), IPC
+`insights:state` / `insights:refresh` / `insights:mark` and the event `insights:changed` (`features/insights/ipc.ts`,
+payloads `client/shared/insights.ts`, the renderer's ports `src/features/insights/api.ts`). The rules and words stay
+the server's; the app draws the answer.
+
+- **When it reads** (design §3-4; never on every look of the title bar, so the requests stay few): the company comes
+  on screen (the notices watcher's `onWatch`: start, another company, signed in again); the main window's focus when
+  the last read is older than 5 minutes (`createMainWindowHost` `onFocus`); the review window — every 31 minutes (the
+  server's 30 and a minute), the first spread over 5 minutes per PC, **only inside working hours of a business day,
+  company time** (`inWorkingHours`; company holidays the server decides); the notices watcher's later look that
+  found 「あなたの番」 or the notices changed (`onChangeFound`, never its first look), at most once a minute (a later
+  one at the end of the gap); and the panel's `insights:refresh` when the answer is older than a minute. One read
+  at a time, asked meanwhile → once more after it. About 25–60 requests a member and working day (17 review windows,
+  the focus and the changes capped as above); none outside working hours but the focus and the changes.
+- **The review**: `POST /me/insights-review` only when a read's answer says `review.due` **and** `pending > 0`
+  (nothing waiting: no POST, so the next one found is reviewed at the next read rather than 30 minutes after an empty
+  review); its answer is the state kept. A failed POST keeps GET's answer.
+- **The switch off** (`available: false`), an older server (404) or no membership (403): that one answer, then
+  nothing is read — not the review window, the focus, the changes or the panel — until the company comes on screen
+  again or the work switches' answer in this app says 「気づき」 is on (`workSwitches:get` / `set` → `onSwitches` →
+  `memberSwitch`); turned off there → dropped at once. A mark answered `INSIGHTS_OFF` turns it off too.
+- **Stale answers**: a company switch, `stop()` (sign-out, quit) or the switch turned off bumps an era; a read whose
+  era, company or session scope (server × cookies) changed on its way keeps and tells nothing. What is kept is
+  answered only for the company and session it was read with (another sign-in sees none of it). 401 → dropped.
+- **Off line / 5xx**: the last answer stays with `unreached: true`; `insightsUncheckedLines` says
+  「14:05 からサーバーにつながっていません。それより後のことは確かめられていません」 (the server's `checkedAt`, never this PC's clock)
+  and the coverage words.
+- **Validated in main** (`insightsAnswerOf`): an answer not of the contract's shape is dropped and the last one stays;
+  an item whose key does not parse or whose kind / record disagree with its key, without its words, or repeated, alone
+  is dropped; evidence keeps only known fields of their form (dates, ids, a count); words cut at 300; unknown coverage
+  and kinds dropped; at most 500 items.
+- **Marks** (`insights:mark(companyId, key, input)`): `input` a closed union — `{ mark: 'snooze', until }`,
+  `{ mark: 'dismiss', reason? }`, `{ mark: 'acted', action }` (`INSIGHT_ACTED_ACTIONS`: opening only) — and the key
+  must parse; anything else answers `BAD_REQUEST` with no request. 後回し / 要らない read again at once and answer the
+  new state; `acted` does not. The server's refusal words are passed on (≤ 300 characters).
+- Not yet: the panel (1-2), the Mac notification of `review.desktop` (1-3), the 「閉じていた間」 line.
+- Tests: `client/tests/insights-watch.test.ts` (the switch off and 404 / 403: nothing more asked; the review only when
+  due and waiting, its answer kept; a failed review; off line; a company switch, sign-out and new cookies on the way;
+  another session sees nothing; malformed answers and items; working hours; the focus and change throttles; marks
+  checked before any request, forwarded, re-read; the notices watcher's `onWatch` / `onChangeFound`; the work
+  switches' `onSwitches` — each guard mutation-checked), `client/tests/ipc-insights.test.ts` (through the real
+  main.ts: the session only in the request, never in the answer; a bad press reaches no server; a sign-out drops it).
 
 ## Tests
 
