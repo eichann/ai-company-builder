@@ -57,6 +57,7 @@ import type {
 import type { RecordSettings } from '../../../shared/types/records'
 import type { SecondOpinionView } from '../../../shared/types/second-opinion'
 import type { SecurityAlertSettings, SecurityAlertView, SecurityAlertsView } from '../../../shared/types/security-alerts'
+import type { InsightCountsAnswer } from '../../../shared/types/insights'
 import type { ShelfListView, ShelfPublishResult, ShelfRequestContent, ShelfRequestDecided, ShelfRequestsView, ShelfVersionsView } from '../../../shared/types/skill-shelf'
 import type { SlackAdminView } from '../../../shared/types/slack'
 import type { DepartmentMembersView, TaskSettingsView } from '../../../shared/types/task-settings'
@@ -201,6 +202,22 @@ export const securityAlertsSchema: z.ZodMiniType<SecurityAlertsView> = z.looseOb
   items: z.array(securityAlertSchema),
   settings: securityAlertSettingsSchema,
 })
+
+// 「気づきの数」 (shared/types/insights.ts): per-kind day totals only. An unknown kind is still a string here; the
+// page names only the kinds it knows.
+export const insightCountsSchema: z.ZodMiniType<InsightCountsAnswer> = z.looseObject({
+  from: str,
+  to: str,
+  minMembers: z.number(),
+  rows: z.array(z.looseObject({
+    day: str,
+    kind: str,
+    surfaced: z.number(),
+    acted: z.number(),
+    snoozed: z.number(),
+    dismissed: z.number(),
+  })),
+}) as unknown as z.ZodMiniType<InsightCountsAnswer>
 
 export const adminHomeSchema: z.ZodMiniType<AdminHome> = z.looseObject({
   view: z.enum(['admin', 'manager']),
