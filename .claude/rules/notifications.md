@@ -568,9 +568,13 @@ The classic frame is unchanged (the bottom panel, the card beside the list). In 
   (`awayWords`; ［取り消す］ where the press can be taken back; Codex review of stage 5). A row that opens elsewhere (a record) closes the card's tab. From a department not downloaded here the card
   switches to 全社 first (the places themselves stay usable over its prompt: `companyWide`).
 - **Switching frames closes the card's tab** (explicitly, in AppShell's switch) and keeps the inbox on screen: 受け箱・連絡
-  become the bottom panel (ファイル beside it), the bottom panel becomes 受け箱. The switch also drops the tab from ← →
-  (`usePlaceHistory` `forget`, `places.ts` `forgetPlace`): ［←］ never brings back an empty card tab in classic, nor a second
-  copy of a card the bottom panel shows (Codex review of stage 5).
+  become the bottom panel (ファイル beside it), the bottom panel becomes 受け箱.
+- **The card's tab gone, any way, leaves ← → too**: its ×, ［閉じる］, Esc, 「タブを片づける」, the last card finished and the frame
+  switch all close it through `useEditorTabs` (`closeFile` / `closeTabs`), whose `onClosed` hands AppShell the keys and the
+  tab shown instead (`shownAfterClosingOne` / `shownAfterClosing`, the same rule the tabs use); AppShell forgets the card's
+  tab there, in one place (`usePlaceHistory` `forget`, `places.ts` `forgetPlace`), and the tab shown instead becomes the
+  place shown. ［←］ never brings back an empty card tab, nor a second copy of a card the bottom panel shows (Codex reviews
+  of stage 5). Another company starts a new history anyway.
 - 「返事が来ました」 (`reply_arrived`) never enters あなた待ち, whatever the frame (`model.test.ts`).
 - Tests: `tests/ui/frame-parity.spec.ts` (a row opens its card beside / as a tab, ［閉じる］ and Esc, working through to the
   next card in both frames; the places, counts and 連絡's narrowing, the title bar and ⌘J; not restored, closed by a frame

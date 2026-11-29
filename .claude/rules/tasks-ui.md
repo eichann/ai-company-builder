@@ -275,7 +275,10 @@ side that shows the items) and `ui/WorkThrough.tsx` (`WorkThroughBar`, `WorkThro
   `commands.md`): delivered only while the focus is in that list's rows (`data-work-list`) or in the item it shows
   (`data-work-card`, both marked `commandArea('list', key)`). ↑ ↓ from a row move the row's focus with it; from the
   item's own frame they keep the focus there; never from a field, a menu, a dialog or a button inside the item.
-  Enter on a row shows its item and moves the focus into it; Esc in the item puts the focus back on its row. With
+  Enter on a row shows its item and moves the focus into it; Esc in the item puts the focus back on its row — but an
+  Esc that closes an open menu or popover in the item (a 「…」, whose focus stays on its button) stops there: `MoreMenu`
+  stops the press, and `keepsKeys` passes over a button with `aria-haspopup` + `aria-expanded="true"`; only the next Esc
+  goes back (2nd Codex review of stage 5; `frame-parity.spec.ts` 「Esc that closes a card's 「…」 menu…」). With
   nothing of the list shown, ↓ / ↑ go back to **the place** (the last item shown from that list — by a key or a
   click, `show`), else the first / last. Another company or a sign-out forgets every list's order, place and notice
   (`forgetAllWork`, `appStore` `leaveCompanyOnScreen` beside `forgetAllShown`): a 取り消す of the last company never shows on the next one.
