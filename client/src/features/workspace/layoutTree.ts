@@ -196,10 +196,16 @@ export function paneRange(paneId: string, shown: WorkspaceLayout, windowWidth: n
 /**
  * What is saved after the member sets one pane's size: the sizes drawn now (`drawn`, from
  * `fitLayout`) with that pane changed, so a pane drawn smaller than saved stays as drawn and one
- * divider never moves another. `saved` itself when nothing changes.
+ * divider never moves another. A pane drawn wider than saved (the list column under a place's
+ * `listMin`) keeps its saved size: another place shows it as the member left it. `saved` itself when nothing changes.
  */
 export function layoutAfterResize(saved: WorkspaceLayout, drawn: WorkspaceLayout, splitId: SplitId, paneId: string, size: number): WorkspaceLayout {
-  const next = { ...drawn, [splitId]: withPaneSize(drawn[splitId], paneId, size) }
+  const kept = (id: SplitId): SplitNode => ({ ...drawn[id], sizes: drawn[id].sizes.map((s, i) => {
+    const before = saved[id].sizes[i]
+    return s != null && before != null ? Math.min(s, before) : s
+  }) })
+  const next: WorkspaceLayout = { screen: kept('screen'), files: kept('files'), middle: kept('middle') }
+  next[splitId] = withPaneSize(next[splitId], paneId, size)
   const same = (a: SplitNode, b: SplitNode) => a.sizes.every((s, i) => s === b.sizes[i])
   return same(next.screen, saved.screen) && same(next.files, saved.files) && same(next.middle, saved.middle) ? saved : next
 }

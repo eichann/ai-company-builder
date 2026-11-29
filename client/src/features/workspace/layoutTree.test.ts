@@ -224,4 +224,10 @@ test('a place with its own list minimum (受け箱): drawn that wide over a narr
   assert.equal(treeOf(fitLayout(sized(416, 500), 1600, inbox)), 500)
   assert.equal(paneRange('fileTree', wide, 1400, inbox).min, 400)
   assert.equal(paneRange('fileTree', fitLayout(l, 1400, ALL), 1400, ALL).min, PANE_LIMITS.fileTree.min)
+  // Resizing the consultation while 受け箱 is shown saves the list's own 260, not the 400 drawn (Codex review).
+  const afterChat = layoutAfterResize(l, wide, 'screen', 'chat', 430)
+  assert.equal(chatOf(afterChat), 430)
+  assert.equal(treeOf(afterChat), 260)
+  // Resizing the list itself there saves what the member chose.
+  assert.equal(treeOf(layoutAfterResize(l, wide, 'files', 'fileTree', 450)), 450)
 })

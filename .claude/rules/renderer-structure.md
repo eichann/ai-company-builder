@@ -279,7 +279,8 @@ D7–D9, confirmed 2026-10-30).
     it never writes `layout:<company id>`, so switching back shows the classic layout as it was. **A place's list
     minimum**: a destination may declare `listMin` (受け箱・連絡: 400 px, their rows were made for the wide bottom panel);
     while it is chosen the list column is drawn at least that wide (`PaneView.listMin`, `fitLayout`), a drag of the
-    divider stops there, and the saved size (one for every place) is unchanged; a smaller window still takes the column
+    divider stops there, and the saved size (one for every place) is unchanged — a drag of another divider meanwhile
+    saves the list's own size, not the wider one drawn (`layoutAfterResize`); a smaller window still takes the column
     down to its own 200 px after the consultation, so the middle keeps `MIDDLE_MIN` (`layoutTree.test.ts`). **The consultation
     list** (decisions 21・22 #5 and #12): beside the conversation from a 1600 px window, folded and opened over the
     conversation under it, and folded first when the middle would go under `MIDDLE_MIN` with it beside — before the
