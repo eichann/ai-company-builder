@@ -177,10 +177,11 @@ export function useInboxSlot({ companyId, notices, meetings = NO_MEETINGS, onMee
   const rowOf = (key: string) => [...rows.waiting, ...rows.news, ...rows.moving, ...rows.seen].find(i => i.key === key)
   // The card on screen: in the destination frame only while its tab is open (closed any way, the card is gone).
   const besideShown = destinations && !destinations.cardTab.open ? null : beside
-  // As a tab, a card row whose card is put away is no longer the one shown (Codex review of S2): Enter on it opens it
-  // again, and a press answered after its tab closed moves nothing (`finishBeside` → `ended` sees another row shown).
+  // A card row whose card is put away (［閉じる］, its tab closed) is no longer the one shown, in either frame (Codex review
+  // of S2; owner 2026-11-29 for the classic frame): Enter on it opens it again, and a press answered after the card closed
+  // opens no next card (`finishBeside` → `ended` sees no row shown).
   const shownRow = shownKey ? rowOf(shownKey) : undefined
-  const shownNow = destinations && shownRow && besideCardOf(shownRow) && !besideShown ? null : shownKey
+  const shownNow = shownRow && besideCardOf(shownRow) && !besideShown ? null : shownKey
   // Esc from the card: as a tab it closes that tab (owner decision 2026-11-28, 11番); beside the list it goes back to the row.
   const work = useWorkThrough({ listKey: INBOX_WORK_KEY, shownId: shownNow, open: key => { const item = rowOf(key); if (item) openItem(item) },
     onBack: destinations ? () => closeBeside() : undefined })
