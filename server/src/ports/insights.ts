@@ -49,7 +49,10 @@ export interface InsightRepository {
     userId: string, seenLastReviewAt: string | null, at: string,
     day: { day: string; reviewsToday: number; desktopToday: number }, fresh: ReadonlyArray<{ key: string; kind: InsightKind }>,
   ): boolean
-  /** Upsert one mark (the same press again writes the same values: `acted` keeps its first time and action). */
+  /**
+   * Upsert one mark (the same press again writes the same values). `acted` is counted only: it keeps its first time
+   * and action, and leaves a 後回し or 要らない as it is (only a `surfaced` mark becomes `acted`).
+   */
   mark(userId: string, key: string, kind: InsightKind, change: InsightMarkChange, at: string): InsightMarkRow
   /** 「この種類は出さない」 on (a `mute:<kind>` row) or off (the row removed). */
   setMute(userId: string, kind: InsightKind, on: boolean, at: string): void

@@ -40,6 +40,7 @@ import { currentTypes } from './record-index'
 
 export const INSIGHTS_OFF = { error: '気づきはいまオフになっています。設定でオンにすると使えます。', code: 'INSIGHTS_OFF' } as const
 export const INSIGHT_NOT_FOUND = { error: 'この気づきは見つかりませんでした。', code: 'INSIGHT_NOT_FOUND' } as const
+export const INSIGHT_MARKS_FULL = { error: '気づきの印が多すぎます。しばらくしてからもう一度お試しください。', code: 'INSIGHT_MARKS_FULL' } as const
 export const BAD_INSIGHT_KEY = { error: '気づきの指定が正しくありません。', code: 'BAD_INSIGHT_KEY' } as const
 export const BAD_INSIGHT_BODY = {
   snooze: { error: '後回しの期間は「明日の朝まで」か「来週の月曜まで」から選んでください。', code: 'BAD_INSIGHT_SNOOZE' },
@@ -50,6 +51,8 @@ export const BAD_INSIGHT_BODY = {
 
 /** Candidate rows read per query before the member's reader filters them (then `recordsPerRead` + 1 are looked at). */
 const SCAN_MAX = 5000
+/** Marks one member may keep (one per insight they pressed, and the muted kinds). */
+export const MARKS_PER_MEMBER = 2000
 /** The member's newest notices read for the evidence 「〇〇にお知らせ済み」. */
 const NOTICES_READ = 500
 /** The types the stage-1 rules look at: the reply kinds' (`WAIT_OVER`) and the asked kinds' (`task`). */
@@ -85,27 +88,30 @@ export function createInsightService(deps: InsightServiceDeps) {
   const handleOf = (member: Member) => deps.companyData.forCompany(member.companyId)
 
   /** The records the rules may look at: the member's own turns given back and what they asked others, read through their reader. */
-  function recordsFor(member: Member): unknown[] {
+  function recordsFor(member: Member): { records: unknown[]; scanCapped: boolean } {
     const handle = handleOf(member)
     const records = handle.records
     const types = currentTypes(records)
     const reader = recordReader(member, handle.scopes.listWithRules())
-    const visible = (rows: RecordAccessRow[]) => rows.filter(r => reader.record(r) && !deps.typeOff(member.companyId, r.type))
+    const visible = (rows: RecordAccessRow[]) => ({ rows: rows.filter(r => reader.record(r) && !deps.typeOff(member.companyId, r.type)), scanned: rows.length })
+    const none = { rows: [], scanned: 0 }
 
     const replyTypes = Object.keys(WAIT_OVER).filter(t => types.has(t))
     const replyStates = [...new Set(replyTypes.flatMap(t => [WAIT_OVER[t].personTurn, WAIT_OVER[t].aiTurn]))]
-    const mine = replyTypes.length === 0 ? [] : visible(records.candidates({
+    const mine = replyTypes.length === 0 ? none : visible(records.candidates({
       types: replyTypes, states: replyStates, fields: [{ name: 'assignee', values: [member.userId] }],
     }, SCAN_MAX))
     const task = types.get(ASKED_TYPE)?.definition
     const openTaskStates = task ? task.states.filter(s => !task.final.includes(s)) : []
-    const asked = openTaskStates.length === 0 ? [] : visible(records.candidates({
+    const asked = openTaskStates.length === 0 ? none : visible(records.candidates({
       types: [ASKED_TYPE], states: openTaskStates, fields: [{ name: 'requested_by', values: [member.userId] }],
     }, SCAN_MAX))
+    // A query that filled its scan may have left readable records unread: said as `record_cap`, never how many.
+    const scanCapped = mine.scanned >= SCAN_MAX || asked.scanned >= SCAN_MAX
     const seen = new Set<string>()
     // One more than a read looks at, so the rules can say `record_cap`.
-    const rows = [...mine, ...asked].filter(r => !seen.has(r.id) && (seen.add(r.id), true)).slice(0, INSIGHT_LIMITS.recordsPerRead + 1)
-    if (rows.length === 0) return []
+    const rows = [...mine.rows, ...asked.rows].filter(r => !seen.has(r.id) && (seen.add(r.id), true)).slice(0, INSIGHT_LIMITS.recordsPerRead + 1)
+    if (rows.length === 0) return { records: [], scanCapped }
     const ids = rows.map(r => r.id)
     const states = new Map(records.states(ids).map(s => [s.recordId, s]))
 
@@ -114,7 +120,7 @@ export function createInsightService(deps: InsightServiceDeps) {
     const targets = new Map(records.byIds([...new Set(preparedLinks.map(l => l.targetId as string))]).filter(r => reader.record(r)).map(r => [r.id, r]))
     const targetStates = new Map(records.states([...targets.keys()]).map(s => [s.recordId, s]))
 
-    return rows.map(r => {
+    return { scanCapped, records: rows.map(r => {
       const state = states.get(r.id)
       const def = types.get(r.type)?.definition
       const prepared = preparedLinks.filter(l => l.sourceId === r.id && targets.has(l.targetId as string)).map(l => {
@@ -127,7 +133,7 @@ export function createInsightService(deps: InsightServiceDeps) {
         ledger: records.ledger(r.id).map(e => ({ version: e.version, action: e.action, actorId: e.actorId, at: e.at, fromState: e.fromState, toState: e.toState })),
         prepared,
       }
-    })
+    }) }
   }
 
   function noticesFor(member: Member) {
@@ -166,7 +172,7 @@ export function createInsightService(deps: InsightServiceDeps) {
     const handle = handleOf(member)
     if (!handle.records.settings().enabled) return false
     const reader = recordReader(member, handle.scopes.listWithRules())
-    return handle.records.byIds([recordId]).some(r => reader.record(r))
+    return handle.records.byIds([recordId]).some(r => reader.record(r) && !deps.typeOff(member.companyId, r.type))
   }
 
   function mutedOf(marks: InsightMarkRow[]): InsightKind[] {
@@ -181,8 +187,14 @@ export function createInsightService(deps: InsightServiceDeps) {
     if (!deps.insightsOn(member.companyId, member.userId)) return refuse('conflict', INSIGHTS_OFF.error, { code: INSIGHTS_OFF.code })
     // Another company's, someone's owner-only record, a private folder's, a missing one: one answer.
     if (!reads(member, parseInsightKey(key.value.key)!.recordId)) return refuse('not-found', INSIGHT_NOT_FOUND.error, { code: INSIGHT_NOT_FOUND.code })
-    const row = handleOf(member).insights.mark(member.userId, key.value.key, key.value.kind, c.value, deps.clock.now())
-    return ok({ key: row.key, state: c.value.state, snoozeUntil: row.snoozeUntil })
+    const repo = handleOf(member).insights
+    // A member's marks are bounded: a new key past the limit is refused (the 90-day forgetting makes room).
+    const marks = repo.marks(member.userId)
+    if (marks.length >= MARKS_PER_MEMBER && !marks.some(m => m.key === key.value.key)) {
+      return refuse('conflict', INSIGHT_MARKS_FULL.error, { code: INSIGHT_MARKS_FULL.code })
+    }
+    const row = repo.mark(member.userId, key.value.key, key.value.kind, c.value, deps.clock.now())
+    return ok({ key: row.key, state: row.state === 'surfaced' ? 'acted' : row.state, snoozeUntil: row.snoozeUntil })
   }
 
   return {
@@ -194,7 +206,11 @@ export function createInsightService(deps: InsightServiceDeps) {
       const nowMs = deps.clock.nowMs()
       const timeZone = deps.timeZoneOf(member.companyId)
       const companyHolidays = deps.settingsOf(member.companyId).companyHolidays.map(h => h.date)
-      const found = findInsights({ memberId: member.userId, nowMs, timeZone, companyHolidays, records: recordsFor(member), notices: noticesFor(member) })
+      const read = recordsFor(member)
+      const found = findInsights({ memberId: member.userId, nowMs, timeZone, companyHolidays, records: read.records, notices: noticesFor(member) })
+      if (read.scanCapped && !found.coverage.includes('record_cap')) found.coverage.push('record_cap')
+      // Ids only (server.md "Request log"): which company and member, never a title or a record.
+      if (found.coverage.includes('partial')) console.warn(`[insights] some records of company ${member.companyId} could not be judged for user ${member.userId}; left out and said`)
 
       const repo = handle.insights
       repo.prune(member.userId, new Date(nowMs - INSIGHT_LIMITS.markKeepDays * 86_400_000).toISOString())

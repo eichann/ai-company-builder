@@ -68,9 +68,11 @@ export function sqliteInsightRepository(conn: Database.Database, companyId: stri
               WHERE company_id = ? AND user_id = ? AND insight_key = ?`)
             .run(change.reason, at, companyId, userId, key)
         } else {
-          // Pressing again is the same press: the first time and action stay.
-          conn.prepare(`UPDATE insight_marks SET state = 'acted', acted_at = coalesce(acted_at, ?), action_code = coalesce(action_code, ?),
-              snooze_until = NULL, updated_at = ? WHERE company_id = ? AND user_id = ? AND insight_key = ?`)
+          // Counted only: a 後回し or 要らない pressed meanwhile (another PC) stays as it is. Pressing again is the
+          // same press: the first time and action stay.
+          conn.prepare(`UPDATE insight_marks SET state = CASE WHEN state = 'surfaced' THEN 'acted' ELSE state END,
+              acted_at = coalesce(acted_at, ?), action_code = coalesce(action_code, ?), updated_at = ?
+              WHERE company_id = ? AND user_id = ? AND insight_key = ?`)
             .run(at, change.action, at, companyId, userId, key)
         }
         return toMark(one(userId, key) as MarkRow)

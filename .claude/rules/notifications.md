@@ -588,7 +588,9 @@ put away (要らない). The rules (which records, which thresholds, the key, th
   `reviewDecision`, then the words with the record's title and the asked person's name (`peopleNames`: members of
   this company only). Owner-only, members-only, private-folder and read-restricted records the member does not
   read are not looked at at all (no item, no count, no word); a type whose feature is off (「見るだけ」) neither.
-  At most `recordsPerRead` (500) records a read; more → `coverage: ['record_cap']`.
+  At most `recordsPerRead` (500) records a read; more — or a candidate scan (5000 rows) filled before the reader
+  filtered it — → `coverage: ['record_cap']` (never how many). A rule failing on a record → `partial` and one
+  `[insights]` warning with the company and member ids only.
 - **Read only toward everything else**: the service writes only the insight tables; no record, notice, mail or
   approval changes, whatever is read or pressed (test 「read only」 snapshots every other table).
 - **The member's switch 「気づき」** (`insights`, `shared/core/work-switches.ts`): `MEMBER_ONLY_POLICY` (always allowed,
@@ -608,11 +610,12 @@ put away (要らない). The rules (which records, which thresholds, the key, th
   `POST /me/insights/:key/snooze { until: 'tomorrow' | 'next_week' }` (until 09:00 of the next business day / next
   Monday, `snoozeUntil`), `…/dismiss { reason?: 'done_already' | 'waiting_on_purpose' | 'not_mine' }`, `…/acted {
   action }` (`INSIGHT_ACTED_ACTIONS`: what opens something — never an approve, send or complete; counted only, the
-  first press kept), `POST /me/insights-mute { kind, on }` (its own segment: a static `mute` beside `:key` would
+  first press kept; it never undoes a 後回し or 要らない pressed meanwhile), `POST /me/insights-mute { kind, on }` (its own segment: a static `mute` beside `:key` would
   break the router, `server.md`). A key must parse (`parseInsightKey`: kind, record id, material — ids and digits
   only) else 400 `BAD_INSIGHT_KEY`; it is accepted only for a record the member reads now — another company's,
-  someone's owner-only record and a missing one get one 404 `INSIGHT_NOT_FOUND`. The same press twice writes the
-  same. Bodies are closed lists (400 with plain Japanese, nothing written). A record token or run token is no
+  someone's owner-only record and a missing one get one 404 `INSIGHT_NOT_FOUND`. A 「見るだけ」 type's record is not
+  found either. At most `MARKS_PER_MEMBER` (2000) marks a member: a new key past it → 409 `INSIGHT_MARKS_FULL`.
+  The same press twice writes the same. Bodies are closed lists (400 with plain Japanese, nothing written). A record token or run token is no
   session (401): no AI marks or reads them.
 - Tests: `server/tests/unit/insights-service.test.ts` (the switch off by default and off = nothing; owner-only,
   members-only and private-folder records never there, also for their 頼んだ人, the drafts too; another company;

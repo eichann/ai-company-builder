@@ -36,6 +36,7 @@ import type { Member } from '../../src/services/access'
 import { DEFAULT_TASK_SETTINGS } from '../../../shared/core/task-settings'
 import { DEFAULT_WORK_SWITCH_POLICIES, MEMBER_ONLY_POLICY, workSwitchOn } from '../../../shared/core/work-switches'
 import { INSIGHT_LIMITS, insightKey } from '../../../shared/core/insights'
+import { MARKS_PER_MEMBER } from '../../src/services/insights'
 
 const TS = '2026-11-01T00:00:00.000Z'
 const ROLES: Record<string, Record<string, string>> = {
@@ -55,6 +56,7 @@ let switches: WorkSwitches
 let insights: InsightService
 let nowMs: number
 let absent: Set<string>
+let offTypes: Set<string>
 
 function ok<T>(r: { ok: true; value: T } | { ok: false; body: unknown }): T {
   if (!r.ok) throw new Error(JSON.stringify(r.body))
@@ -65,6 +67,7 @@ beforeEach(() => {
   // Monday 2026-11-02, 10:00 in Japan; 11-03 is 文化の日.
   nowMs = jst('2026-11-02T10:00')
   absent = new Set()
+  offTypes = new Set()
   conn = new Database(':memory:')
   initDatabase(conn)
   source = sqliteCompanyData(conn)
@@ -108,7 +111,7 @@ beforeEach(() => {
     settingsOf: () => DEFAULT_TASK_SETTINGS,
     timeZoneOf: () => 'Asia/Tokyo',
     absentToday: (_co, userId) => absent.has(userId),
-    typeOff: () => false,
+    typeOff: (_co, type) => offTypes.has(type),
     namesOf: (member, ids) => Object.fromEntries(ids.filter(id => roleOf(member.companyId, id) !== null && NAMES[id]).map(id => [id, NAMES[id]])),
   })
 })
@@ -262,6 +265,32 @@ describe('marks', () => {
     expect(list('u-alice').items.map(i => i.recordId)).toEqual([id])
   })
 
+  it('acted never undoes a 要らない or 後回し pressed meanwhile (another PC)', async () => {
+    await turnOn('u-alice')
+    const one = ask('一つ目')
+    const two = ask('二つ目')
+    later()
+    const [k1, k2] = [keyOf(one)!, keyOf(two)!]
+    ok(insights.dismiss(m('u-alice'), k1, {}))
+    expect(ok(insights.acted(m('u-alice'), k1, { action: 'openRecord' })).state).toBe('dismissed')
+    ok(insights.snooze(m('u-alice'), k2, { until: 'next_week' }))
+    expect(ok(insights.acted(m('u-alice'), k2, { action: 'openRecord' }))).toMatchObject({ state: 'snoozed', snoozeUntil: '2026-11-16T00:00:00.000Z' })
+    nowMs += 31 * 60_000
+    expect(list('u-alice').items).toEqual([])
+  })
+
+  it('a member’s marks are bounded; a key already marked still answers', async () => {
+    await turnOn('u-alice')
+    const id = ask('見積の確認')
+    later()
+    const key = keyOf(id)!
+    const put = conn.prepare("INSERT INTO insight_marks (company_id, user_id, insight_key, kind, state, updated_at) VALUES ('a', 'u-alice', ?, 'asked_overdue', 'dismissed', ?)")
+    for (let i = 1; i < MARKS_PER_MEMBER; i++) put.run(`asked_overdue:${id}:d${i}`, new Date(nowMs).toISOString())
+    ok(insights.dismiss(m('u-alice'), key, {}))
+    expect(insights.dismiss(m('u-alice'), insightKey('asked_overdue', id, 'd99999999'), {})).toMatchObject({ ok: false, kind: 'conflict', body: { code: 'INSIGHT_MARKS_FULL' } })
+    expect(ok(insights.dismiss(m('u-alice'), key, {})).state).toBe('dismissed')
+  })
+
   it('acted is counted only; pressed twice keeps the first press', async () => {
     await turnOn('u-alice')
     const id = ask('見積の確認')
@@ -319,6 +348,31 @@ describe('caps, coverage and the clock’s records', () => {
     const answer = list('u-alice')
     expect(answer.coverage).toEqual(['record_cap'])
     expect(answer.items.length + answer.pending).toBe(INSIGHT_LIMITS.recordsPerRead)
+  })
+
+  it('a scan filled by records the member cannot read still says record_cap (never how many)', async () => {
+    await turnOn('u-alice')
+    const id = ask('見えるもの')
+    later()
+    const at = new Date(nowMs + 60_000).toISOString()
+    const row = conn.prepare("INSERT INTO records (company_id, id, type, scope_id, path, folder, personal_owner, title, created_at, updated_at) VALUES ('a', ?, 'task', NULL, NULL, NULL, 'u-bob', '秘密', ?, ?)")
+    const state = conn.prepare(`INSERT INTO record_state (company_id, record_id, state, fields, version, updated_at) VALUES ('a', ?, 'todo', '{"requested_by":"u-alice","assignee":"u-bob"}', 1, ?)`)
+    conn.transaction(() => { for (let i = 0; i < 5000; i++) { const rid = `task-hidden${String(i).padStart(6, '0')}`; row.run(rid, at, at); state.run(rid, at) } })()
+    const answer = list('u-alice')
+    expect(answer.coverage).toEqual(['record_cap'])
+    expect(JSON.stringify(answer)).not.toMatch(/秘密|hidden/)
+    expect(answer.items.map(i => i.recordId)).not.toContain(id)
+  })
+
+  it('a type whose feature is off (見るだけ) is neither shown nor marked', async () => {
+    await turnOn('u-alice')
+    const id = ask('見積の確認')
+    later()
+    const key = keyOf(id)!
+    offTypes.add('task')
+    nowMs += 31 * 60_000
+    expect(list('u-alice').items).toEqual([])
+    expect(insights.dismiss(m('u-alice'), key, {})).toMatchObject({ ok: false, kind: 'not-found' })
   })
 
   it('a reply the clock gave back to the member: 「まだ返事が来ていません」', async () => {
