@@ -16,6 +16,7 @@ do) stay in their own files — `files-and-editor.md`, `chat-ui-and-history.md`,
 ```
 client/src/
   app/              start-up, providers, the screen skeleton (AppShell): composes features
+    frames/           how the main screen's parts are arranged (ClassicFrame)
   features/<name>/  one feature: its screens, hooks, data access, pure logic and tests
     components/       presentational parts (props in, JSX out)
     hooks/            state, effects and data loading, one concern per hook
@@ -251,6 +252,13 @@ D7–D9, confirmed 2026-10-30).
   kept (an extension's tab may register later; `skill-layout-state.spec.ts`). An extension's
   entry will carry the text its manifest declares and render the app's isolated frame, never its
   own React. Same idea as the agent registry (`client/shared/agents/registry.ts`).
+- **The frame (2026-11-29, UX stage 5 M2a).** `AppShell` assembles the screen: the hooks, the state
+  (hidden panes, the bottom panel open, `useSplitLayout`, the shortcuts) and the rendered parts, handed
+  as one typed `FrameParts` (`src/app/frames/frameParts.ts`: title bar, overlays, department tabs, left
+  tabs, open tabs, a chat pane, the inbox, the not-downloaded prompt, dialogs; named by what a part is,
+  not where it sits). `src/app/frames/ClassicFrame.tsx` only arranges them (the three splits, the
+  bottom panel drawn in two places, the collapsed strips) and imports values only from
+  `features/workspace/`; everything else comes through its props.
 - **Split-tree layout (built, Phase 4-3; sizes reworked by B1, 2026-11-22).** Pane sizes are a
   tree of row / column splits, the chat pane one leaf: `src/features/workspace/layoutTree.ts`
   (tree, limits, saved shape and **every size rule**), `hooks/useSplitLayout.ts` (per company in

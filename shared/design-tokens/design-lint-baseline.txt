@@ -91,10 +91,10 @@ admin/src/components/ui/table.tsx color-opacity=1 type-scale=2
 admin/src/components/ui/textarea.tsx arbitrary-value=2 color-opacity=2 opacity-scale=1 radius-scale=1 shadow-scale=1 type-scale=1
 admin/src/components/ui/tooltip.tsx radius-scale=1 type-scale=1 z-index=1
 client/src/app/AppDialogs.tsx arbitrary-value=1
-client/src/app/AppShell.tsx palette-color=19 white-black=1
 client/src/app/ChatWindowApp.tsx palette-color=10 shadow-scale=1 type-scale=2 white-black=2 z-index=2
 client/src/app/FileSidePanel.tsx arbitrary-value=1 palette-color=13 white-black=1
 client/src/app/TitleBar.tsx palette-color=16 radius-scale=1 shadow-scale=1 type-scale=3 white-black=2 z-index=1
+client/src/app/frames/ClassicFrame.tsx palette-color=19 white-black=1
 client/src/features/absences/components/AbsenceSection.tsx palette-color=23 white-black=4
 client/src/features/chat/components/AgentInteractionCard.tsx arbitrary-value=1 palette-color=2 type-scale=6 white-black=2
 client/src/features/chat/components/AgentLogNotice.tsx palette-color=8 shadow-scale=1 white-black=2 z-index=1
