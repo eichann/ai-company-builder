@@ -206,8 +206,10 @@ export function AppShell({ bottomPanel, inboxNewsSince }: AppShellProps = {}) {
   const [bottomOpen, setBottomOpen] = useState(false)
   // Which frame arranges the screen: this PC's choice, the new one by default (frameChoice.ts).
   const [frame, setFrame] = useState<AppFrame>(() => readFrameChoice(localStore()))
+  // Tabs closed any way (set below, once the place history exists).
+  const tabsClosed = useRef<(keys: readonly string[], shownNext: string | null) => void>(() => {})
   const { previewFilePath, openFile: handleOpenFile, pinFile: handlePinFile, selectFile: handleSelectOpenFile, closeFile: handleCloseFile, closeTabs, openTabs: reopenTabs } =
-    useEditorTabs({ openFiles, setOpenFiles, activeFilePath, setActiveFilePath })
+    useEditorTabs({ openFiles, setOpenFiles, activeFilePath, setActiveFilePath, onClosed: (keys, shownNext) => tabsClosed.current(keys, shownNext) })
   // 「タブを片づける」 (tabs.tidy / list / restore, also the AI's) and the daily tidy; 固定 tabs stay.
   const tidying = useTabTidying({ companyId: currentCompany?.id, rootPath, openTabs: openFiles, pinnedTabs, setPinnedTabs, recordLooks, closeTabs,
     reopenTabs: keys => { reopenTabs(keys); if (middleHidden.current && keys.length > 0) setLeftTab('files') } })
@@ -243,6 +245,10 @@ export function AppShell({ bottomPanel, inboxNewsSince }: AppShellProps = {}) {
   }, [openFiles, handleSelectOpenFile, handleOpenFile, handlePinFile])
   const places = usePlaceHistory({ companyId: currentCompany?.id, activeFilePath, showFile: showFileAgain })
   const { visitFile } = places
+  // The inbox's card tab gone any way (×, ［閉じる］, Esc, 片づける, the last card finished, a frame switch): ← → never
+  // bring it back, an empty tab or a second copy of a card (Codex review of stage 5); the tab shown instead is the place
+  // shown. Another company starts a new history anyway.
+  tabsClosed.current = (keys, shownNext) => { if (keys.includes(INBOX_TAB)) places.forget(INBOX_TAB, shownNext) }
   const activeRecordId = recordIdOfTab(activeFilePath)
   const openFileFromTree = useCallback((path: string) => { visitFile(path); handleOpenFile(path) }, [visitFile, handleOpenFile])
   const selectOpenFile = useCallback((path: string) => { visitFile(path); handleSelectOpenFile(path) }, [visitFile, handleSelectOpenFile])
@@ -623,8 +629,6 @@ export function AppShell({ bottomPanel, inboxNewsSince }: AppShellProps = {}) {
   // Nor does ← bring it back (in classic it would be an empty tab, then a second copy of a card the panel shows).
   const chooseFrame = (next: AppFrame) => {
     closeTabs([INBOX_TAB])
-    // The tab `closeTabs` shows instead (the last one left) when the card's was the one shown.
-    places.forget(INBOX_TAB, activeFilePath === INBOX_TAB ? openFiles.filter(k => k !== INBOX_TAB).slice(-1)[0] ?? null : activeFilePath)
     inbox?.closeContent()
     const onInboxPlace = !!inbox?.places.some(p => p.destination.id === leftTab)
     if (next === 'classic' && onInboxPlace) { setLeftTab('files'); setBottomOpen(true) }

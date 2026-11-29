@@ -5,8 +5,11 @@ import { useCommandHandler } from '../commands/commands'
 import { endedWords, nextAfterLeaving, orderOf, placeOf, positionIn, rememberPlace, setWorkNotice, stepIn, subscribeWork, undoOfEnded, type WorkPosition, type WorkUndoAnswer } from '../lib/workThrough'
 import { useLatestRef } from './useLatestRef'
 
-/** A field, a menu or a dialog keeps its own keys (↑ ↓ Enter Esc mean something there). */
-const KEEPS_ITS_KEYS = 'input, textarea, select, [contenteditable]:not([contenteditable="false"]), [role="dialog"], [role="alertdialog"], [role="menu"], [role="listbox"]'
+/**
+ * A field, a menu or a dialog keeps its own keys (↑ ↓ Enter Esc mean something there) — also a button whose menu or
+ * popover is open while the focus stays on it (「…」): its Esc closes that first, only the next one goes back.
+ */
+const KEEPS_ITS_KEYS = 'input, textarea, select, [contenteditable]:not([contenteditable="false"]), [role="dialog"], [role="alertdialog"], [role="menu"], [role="listbox"], [aria-haspopup][aria-expanded="true"]'
 
 export interface WorkThrough {
   /** 「3 / 11」 of the item shown, while it is one of the list's. */

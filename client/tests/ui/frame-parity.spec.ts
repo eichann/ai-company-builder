@@ -328,6 +328,31 @@ test('destination frame: after a frame switch, ← never brings the inbox’s ca
   expectNoPageErrors(state)
 })
 
+test('destination frame: the card’s tab closed by its ×, ［閉じる］ or Esc never comes back with ← or → (2nd Codex review of stage 5)', async ({ page }) => {
+  const state = await openPreview(page, 'skill-layout', { frame: 'destinations', inbox: 'work' })
+  await place(page, /^ファイル$/).click()
+  await page.getByRole('button', { name: 'README.md' }).dblclick()
+  await page.getByRole('button', { name: '総務', exact: true }).click()
+  await page.getByRole('button', { name: '備品.md' }).dblclick()
+  const back = page.getByRole('button', { name: '戻る' })
+  const forward = page.getByRole('button', { name: '進む' })
+  for (const how of ['×', '閉じる', 'Esc'] as const) {
+    await inboxButton(page).click()
+    await openApproval(page, 'approval-0000aa')
+    await expect(selectedTab(page).getByTitle('acb-view:inbox', { exact: true })).toHaveCount(1)
+    if (how === '×') await selectedTab(page).getByRole('button').last().click()
+    else if (how === '閉じる') await inboxCard(page).getByRole('button', { name: '閉じる' }).click()
+    else { await inboxCard(page).focus(); await page.keyboard.press('Escape') }
+    await expect(inboxTab(page)).toHaveCount(0)
+    // The tab shown instead is where ← → go from; neither way reaches the card's tab again.
+    await expect(selectedTab(page).getByTitle(`${ROOT}/総務/備品.md`, { exact: true })).toHaveCount(1)
+    for (let i = 0; i < 4 && await back.isEnabled(); i++) { await back.click(); await expect(inboxTab(page)).toHaveCount(0) }
+    for (let i = 0; i < 4 && await forward.isEnabled(); i++) { await forward.click(); await expect(inboxTab(page)).toHaveCount(0) }
+    await expect(selectedTab(page).getByTitle(`${ROOT}/総務/備品.md`, { exact: true })).toHaveCount(1)
+  }
+  expectNoPageErrors(state)
+})
+
 test('destination frame: switching the frame while the card’s tab is shown makes the tab shown instead the place ← goes back from (Codex review of this fix)', async ({ page }) => {
   const state = await openPreview(page, 'skill-layout', { frame: 'destinations', inbox: 'work' })
   const readme = tab(page, `${ROOT}/README.md`)
@@ -613,6 +638,31 @@ for (const frame of FRAMES) {
         expectNoPageErrors(state)
       })
     }
+
+    test('a row’s 「…」 menu closes once its row is scrolled out of the list, never left floating or cut (2nd Codex review of stage 5)', async ({ page }) => {
+      await page.setViewportSize({ width: 1280, height: 800 })
+      const state = await openPreview(page, 'skill-layout', { frame, manual: '1', tasks: '1', links: '1' })
+      await expect(page.getByText(MESSAGE)).toBeVisible()
+      const list = sidebar(page)
+      if (!(await list.isVisible())) await listToggle(page).click()
+      const more = conversationRow(page, 's_estimate').getByRole('button', { name: 'つながりの操作' })
+      await more.click()
+      await expect(list.getByRole('menu')).toBeVisible()
+      // The list scrolled so far the row's button is above its top edge (room made under the rows, as a long list has).
+      const scrolled = await more.evaluate(el => {
+        let box: HTMLElement | null = el.parentElement
+        while (box && !/(auto|scroll)/.test(getComputedStyle(box).overflowY)) box = box.parentElement
+        if (!box) return false
+        const pad = document.createElement('div')
+        pad.style.height = '3000px'
+        box.appendChild(pad)
+        box.scrollTop = el.getBoundingClientRect().bottom - box.getBoundingClientRect().top + 40
+        return el.getBoundingClientRect().bottom < box.getBoundingClientRect().top
+      })
+      expect(scrolled).toBe(true)
+      await expect(list.getByRole('menu')).toHaveCount(0)
+      expectNoPageErrors(state)
+    })
 
     test('working through やること: a row shows its card with 「n / N」, ↓ shows the next, ☑ goes on to the next, 取り消す comes back', async ({ page }) => {
       const state = await openPreview(page, 'skill-layout', { frame, tasks: '1', work: '1', check: '1' })
