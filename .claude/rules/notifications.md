@@ -559,7 +559,8 @@ The classic frame is unchanged (the bottom panel, the card beside the list). In 
   next row's card takes the same tab, ［前の件］［次の件］, the notice and ［取り消す］ as beside the list. **［閉じる］ and Esc close
   that tab** (decision 11; `useWorkThrough` `onBack`; the bar says 「Esc で閉じる」 — beside the list Esc still goes back to
   the row). The card shows only while that tab is open: its ×, 「タブを片づける」 or anything else that closes it puts the card
-  away. A row that opens elsewhere (a record) closes the card's tab. From a department not downloaded here the card
+  away; its row is then no longer the one shown, so Enter on it opens the card again and a press answered after the tab
+  closed opens no next card (Codex review of S2). A row that opens elsewhere (a record) closes the card's tab. From a department not downloaded here the card
   switches to 全社 first (the places themselves stay usable over its prompt: `companyWide`).
 - **Switching frames closes the card's tab** (explicitly, in AppShell's switch) and keeps the inbox on screen: 受け箱・連絡
   become the bottom panel (ファイル beside it), the bottom panel becomes 受け箱.

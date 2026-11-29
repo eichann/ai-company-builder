@@ -29,7 +29,7 @@
 //   bottom    1 = a sample in the bottom panel instead of the inbox; absent = the inbox when main has one (see inbox)
 //   inbox     1 = records on with one approval waiting and one notice: the real inbox (I1) in the bottom panel
 //             (the destination frame: its 受け箱・連絡 places); work = two approvals and the real approval card, whose
-//             「承認する」 lands (working through the inbox)
+//             「承認する」 lands (working through the inbox); with slow=1 it answers a second later
 //   manual    1 = the user manual's fictional company (client/tests/manual/scenes.ts): 検証A社 (other: 検証B社),
 //             山田 太郎 in 営業部 (訪問メモ, 提案書, 下書き), 総務部 not downloaded, three Skills, and one
 //             consultation (お礼メールの下書き) in 「AIへの相談」 with a chat server faked for reading it
@@ -606,6 +606,8 @@ if (params.get('inbox') === '1' || params.get('inbox') === 'work') {
     getApproval: async (_companyId: string, id: string) => ({ success: true, approval: approvalView(id), names: { 'u-yamada': '山田', 'u-me': '阿部' } }) as never,
     approveApproval: async (companyId: string, id: string) => {
       record('approveApproval', [companyId, id])
+      // `&slow=1`: the answer comes a second later (the member may close the card meanwhile).
+      if (params.get('slow') === '1') await new Promise(resolve => setTimeout(resolve, 1000))
       pending = pending.filter(p => p !== id)
       setTimeout(() => notices.emit({ companyId }), 0)
       return { success: true, approval: approvalView(id) } as never

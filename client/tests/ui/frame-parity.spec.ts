@@ -232,6 +232,30 @@ test('destination frame: 受け箱 and 連絡 are places of the strip (受け箱
   expectNoPageErrors(state)
 })
 
+test('destination frame: a card closed with Esc opens again with Enter on its row; a press answered after its tab closed opens nothing (Codex review)', async ({ page }) => {
+  const state = await openPreview(page, 'skill-layout', { frame: 'destinations', inbox: 'work', slow: '1' })
+  await inboxButton(page).click()
+  await openApproval(page, 'approval-0000aa')
+  const card = inboxCard(page)
+  await card.focus()
+  await page.keyboard.press('Escape')
+  await expect(card).toHaveCount(0)
+  const row = page.locator('[data-inbox-row="record:approval-0000aa"] [data-work-row]')
+  await expect(row).toBeFocused()
+  await page.keyboard.press('Enter')
+  await expect(card).toContainText('金額の変更')
+  await expect(inboxTab(page)).toBeVisible()
+
+  // Approved, then the tab closed before the answer came: the next card does not open by itself.
+  await card.getByRole('button', { name: '承認する', exact: true }).click()
+  await card.getByRole('button', { name: '閉じる' }).click()
+  await expect(inboxTab(page)).toHaveCount(0)
+  await expect(page.locator('[data-inbox-row="record:approval-0000aa"]')).toHaveCount(0, { timeout: 5000 })
+  await expect(inboxTab(page)).toHaveCount(0)
+  await expect(card).toHaveCount(0)
+  expectNoPageErrors(state)
+})
+
 test('destination frame: the inbox’s card tab is not restored after a restart, and closes when the frame switches', async ({ page }) => {
   const state = await openPreview(page, 'skill-layout', { frame: 'destinations', inbox: 'work' })
   const readme = tab(page, `${ROOT}/README.md`)
