@@ -8,28 +8,41 @@ import { sameStatus, type ConsultationStatus } from './consultationStatus'
 type Listener = () => void
 const listeners = new Set<Listener>()
 let statuses: ReadonlyMap<string, ConsultationStatus> = new Map()
+/** The conversation each tab holds now (tab id → conversation id), for readers that know a consultation by its id. */
+let conversations: ReadonlyMap<string, string> = new Map()
 
 function subscribe(listener: Listener) {
   listeners.add(listener)
   return () => { listeners.delete(listener) }
 }
 
-function replace(next: ReadonlyMap<string, ConsultationStatus>) {
+function replace(next: ReadonlyMap<string, ConsultationStatus>, nextConversations: ReadonlyMap<string, string> = conversations) {
   statuses = next
+  conversations = nextConversations
   for (const listener of listeners) listener()
 }
 
-export function publishConsultationStatus(tabId: string, status: ConsultationStatus) {
+/** `conversationId`: the conversation the tab holds now (absent: not known yet). */
+export function publishConsultationStatus(tabId: string, status: ConsultationStatus, conversationId?: string | null) {
   const current = statuses.get(tabId)
-  if (current && sameStatus(current, status)) return
-  replace(new Map(statuses).set(tabId, status))
+  const sameConversation = (conversations.get(tabId) ?? null) === (conversationId ?? null)
+  if (current && sameStatus(current, status) && sameConversation) return
+  const nextConversations = sameConversation ? conversations : new Map(conversations)
+  if (!sameConversation) {
+    const m = nextConversations as Map<string, string>
+    if (conversationId) m.set(tabId, conversationId); else m.delete(tabId)
+  }
+  // A new map either way: readers of either list take the change.
+  replace(new Map(statuses).set(tabId, status), nextConversations)
 }
 
 export function clearConsultationStatus(tabId: string) {
-  if (!statuses.has(tabId)) return
+  if (!statuses.has(tabId) && !conversations.has(tabId)) return
   const next = new Map(statuses)
   next.delete(tabId)
-  replace(next)
+  const nextConversations = new Map(conversations)
+  nextConversations.delete(tabId)
+  replace(next, nextConversations)
 }
 
 /** One tab's status now (outside React: an action that depends on it). */
@@ -50,4 +63,13 @@ export function subscribeConsultationStatuses(listener: () => void): () => void 
 
 export function useConsultationStatuses(): ReadonlyMap<string, ConsultationStatus> {
   return useSyncExternalStore(subscribe, () => statuses)
+}
+
+/**
+ * The status of the open tab holding this conversation (outside React: a reader that knows a consultation by its id —
+ * the app hands it, with `subscribeConsultationStatuses`, to とまり's 「頼んだこと」). Not one shown in a window of its own.
+ */
+export function consultationStatusOfConversation(conversationId: string): ConsultationStatus | undefined {
+  for (const [tabId, id] of conversations) if (id === conversationId) return statuses.get(tabId)
+  return undefined
 }

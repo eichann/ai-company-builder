@@ -45,8 +45,11 @@ interface Props {
   onShowRecordsTable: () => void
   /** ⌘K 「受け箱」: only while there is an inbox (records on, or the company's own notices). */
   onOpenInbox?: () => void
-  /** ⌘K's 「とまりに話しかける」 (features/tomari's slot; absent while とまり is not shown): runs `tomari.talk`. */
-  tomariAction?: { action: PaletteAction; icon: ReactNode } | null
+  /**
+   * ⌘K's とまり rows (features/tomari's slot; none while とまり is not shown): 「とまりに話しかける」 (T11) and, while something
+   * waits for the member, 「次のあなたの番へ」 (T12). Each runs its own press.
+   */
+  tomariActions?: ReadonlyArray<{ action: PaletteAction; icon: ReactNode; run: () => void }> | null
   /** 探す ⌘K's skills (already loaded) and 「AIへの相談」 (read when it opens), each opened in its usual place. */
   paletteSkills: PaletteSkill[]
   onOpenSkill: (skillId: string) => void
@@ -108,10 +111,11 @@ export function AppDialogs(props: Props) {
             onOpenSkill={props.onOpenSkill}
             loadConsultations={props.loadConsultations}
             onOpenConsultation={props.onOpenConsultation}
-            actions={[...(props.tomariAction ? [props.tomariAction.action] : []), ...(props.onOpenInbox ? [INBOX_PALETTE_ACTION] : []), ...PALETTE_ACTIONS]}
-            actionIcon={id => (id === props.tomariAction?.action.id ? props.tomariAction.icon : undefined)}
+            actions={[...(props.tomariActions ?? []).map(a => a.action), ...(props.onOpenInbox ? [INBOX_PALETTE_ACTION] : []), ...PALETTE_ACTIONS]}
+            actionIcon={id => props.tomariActions?.find(a => a.action.id === id)?.icon}
             onAction={id => {
-              if (id === props.tomariAction?.action.id) void runCommand('tomari.talk')
+              const tomari = props.tomariActions?.find(a => a.action.id === id)
+              if (tomari) tomari.run()
               else if (id === 'tidiedTabs') props.tidying.openList()
               else if (id === RECORDS_TABLE_PALETTE_ACTION.id) props.onShowRecordsTable()
               else if (id === INBOX_PALETTE_ACTION.id) props.onOpenInbox?.()

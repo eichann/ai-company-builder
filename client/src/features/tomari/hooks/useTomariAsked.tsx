@@ -1,0 +1,162 @@
+import { useCallback, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from 'react'
+import {
+  TOMARI_ASKED_WORDS, tomariAskedRows, tomariNextYourTurnSession, tomariSinceLines, tomariSinceShown,
+  type TomariAnswerResult, type TomariAskedView, type TomariLiveStatus,
+} from '../../../../shared/tomari-asked'
+import { useInterval } from '../../../shared/hooks/useInterval'
+import { useIpcEvent } from '../../../shared/hooks/useIpcEvent'
+import { useLatestRef } from '../../../shared/hooks/useLatestRef'
+import {
+  answerTomariAsked, getHandedConsultations, getTomariAsked, observeTomariHandoff, readAskedRecordTitles, subscribeTomari, tomariCardAnswered, type TomariAskedReads, type TomariAskedWrites,
+} from '../api'
+import { TomariAskedPanel, TomariSinceLines } from '../components/TomariAskedPanel'
+
+interface Input {
+  companyId: string | undefined
+  /** account × company: what is held is for this key only. */
+  scope: string | undefined
+  /** とまり's conversation, offered by T10's gate: nothing of 「頼んだこと」 without it. */
+  shown: boolean
+  /** Today's status of each open consultation, by its id (the chat's, composed by the app). */
+  live?: TomariLivePort
+  /** Opens a consultation in the chat (the app's). */
+  openConsultation?: (sessionId: string) => void
+  ports?: { reads?: TomariAskedReads; writes?: TomariAskedWrites }
+  /** The tag on a consultation とまり started (⑥). */
+  tag: ReactNode
+  /** A preview's fixed clock; absent = now. */
+  now?: () => number
+}
+
+export interface TomariAsked {
+  /** 「頼んだこと」 for the top of the inbox (under the box to talk to とまり); null while とまり is not shown. */
+  panel: ReactNode
+  /** ④ 「昨日から」, for under the inbox box and the head of とまり's conversation (null: nothing to say). */
+  since: ReactNode
+  /** ⑥ The consultations とまり started, and their tag in 「AIへの相談」. */
+  started: { ids: ReadonlySet<string>; tag: ReactNode } | null
+  /** ② ⌘K 「次のあなたの番へ」: opens the longest waiting one (null: none waits). */
+  nextYourTurn: (() => void) | null
+  /** A settle card in とまり's conversation was answered (its 「まだ押していないカード」 goes). */
+  onCardAnswered: (cardId: string) => void
+}
+
+/** Today's status of the open consultations (the chat's store): read when it changes, outside React's props. */
+export interface TomariLivePort {
+  subscribe: (listener: () => void) => () => void
+  get: (sessionId: string) => TomariLiveStatus | undefined
+}
+
+const noSubscription = () => () => {}
+const MINUTE = 60_000
+const noOpen = () => {}
+
+function outcomeWords(r: TomariAnswerResult): { text: string; ok: boolean } {
+  return r.ok ? { text: r.waiting ? `${TOMARI_ASKED_WORDS.answered}${TOMARI_ASKED_WORDS.answerWaits}` : TOMARI_ASKED_WORDS.answered, ok: true }
+    : { text: TOMARI_ASKED_WORDS.answerFailed, ok: false }
+}
+
+/**
+ * 「頼んだこと」 (piece T12): read from main where とまり is shown — when the company comes on screen and whenever main says
+ * とまり changed — with the linked records' titles read again with the member's permission. Fixed words only (the rules
+ * are client/shared/tomari-asked.ts); a minute's clock keeps 「2時間待ち」 and 「動きがありません」 current.
+ */
+export function useTomariAsked({ companyId, scope, shown, live, openConsultation, ports, tag, now: clock }: Input): TomariAsked {
+  const reads = ports?.reads
+  const writes = ports?.writes
+  const [held, setHeld] = useState<{ scope: string; view: TomariAskedView | null; titles: Record<string, string | null> | undefined; titleKey: string } | null>(null)
+  const [handed, setHanded] = useState<{ scope: string; ids: ReadonlySet<string> } | null>(null)
+  const [closedSince, setClosedSince] = useState<number | null>(null)
+  const [now, setNow] = useState(() => (clock ?? Date.now)())
+  const onScreen = useLatestRef(scope)
+  const handedRef = useLatestRef(handed)
+  useInterval(() => setNow((clock ?? Date.now)()), shown ? MINUTE : null)
+
+  // A handed consultation open in any tab (opened from the list, after the app opened again): its status goes to main,
+  // which translates it as for the tab とまり started (`tomariHandoffAfter`, one place). State and kind only, on a change.
+  const told = useRef<{ scope: string | undefined; sent: Map<string, string> }>({ scope: undefined, sent: new Map() })
+  const tellHanded = useCallback((c: string, k: string, ids: Iterable<string>) => {
+    if (!live) return
+    if (told.current.scope !== k) told.current = { scope: k, sent: new Map() }
+    const sent = told.current.sent
+    for (const id of ids) {
+      const status = live.get(id)
+      if (!status) { sent.delete(id); continue }
+      const key = `${status.state}:${status.kind ?? ''}`
+      if (sent.get(id) === key) continue
+      sent.set(id, key)
+      void observeTomariHandoff(c, id, { state: status.state, ...(status.kind ? { kind: status.kind } : {}) }, writes)
+    }
+  }, [live, writes])
+  const liveChanges = useCallback((listener: (payload: undefined) => void) => live?.subscribe(() => listener(undefined)), [live])
+  useIpcEvent(liveChanges, () => {
+    const k = onScreen.current
+    if (companyId && k && handedRef.current?.scope === k) tellHanded(companyId, k, handedRef.current.ids)
+  }, !!companyId && shown && !!live)
+
+  const subscribe = useCallback((listener: (payload: undefined) => void) => {
+    if (!companyId || !shown) return undefined
+    listener(undefined)
+    return subscribeTomari(companyId, () => listener(undefined), reads)
+  }, [companyId, shown, reads])
+  useIpcEvent(subscribe, () => {
+    if (!companyId || !scope) return
+    const c = companyId
+    const k = scope
+    // ⑥ From T7's hand-off record (`tomari:handedConsultations`), with each change of とまり.
+    void getHandedConsultations(c, reads).then(ids => {
+      if (onScreen.current !== k) return
+      setHanded({ scope: k, ids: new Set(ids) })
+      tellHanded(c, k, ids)
+    })
+    void getTomariAsked(c, reads).then(view => {
+      if (onScreen.current !== k) return
+      setNow((clock ?? Date.now)())
+      const ids = [...new Set((view?.items ?? []).flatMap(i => i.recordIds))]
+      const titleKey = ids.join(',')
+      // Titles are read again with every answer; new records name and count nothing until their reading comes back.
+      setHeld(h => (h && h.scope === k && h.titleKey === titleKey ? { ...h, view } : { scope: k, view, titles: ids.length ? undefined : {}, titleKey }))
+      if (!ids.length) return
+      void readAskedRecordTitles(c, ids, reads).then(titles => {
+        if (onScreen.current === k && titles) setHeld(h => (h && h.scope === k && h.titleKey === titleKey ? { ...h, titles } : h))
+      })
+    })
+  }, !!companyId && shown)
+
+  const current = held && held.scope === scope && shown ? held : null
+  const view = current?.view ?? null
+  const titles = current?.titles
+  const items = useMemo(() => view?.items ?? [], [view])
+  const home = view?.conversationId ?? null
+  // Only the handed consultations' own statuses re-render the rows (a streaming reply elsewhere does not).
+  const sessions = useMemo(() => [...new Set(items.flatMap(i => (i.handoff?.sessionId ? [i.handoff.sessionId] : [])))], [items])
+  const liveKey = useSyncExternalStore(live?.subscribe ?? noSubscription, () => (live ? JSON.stringify(sessions.map(id => live.get(id) ?? null)) : ''))
+  const rows = useMemo(() => {
+    const now_ = JSON.parse(liveKey || '[]') as Array<TomariLiveStatus | null>
+    const byId = new Map(sessions.map((id, i) => [id, now_[i] ?? undefined]))
+    return tomariAskedRows(items, { now, live: id => byId.get(id), titles, home })
+  }, [items, now, sessions, liveKey, titles, home])
+
+  const onAnswer = useCallback(async (requestId: string, words: string) => {
+    if (!companyId || !view) return outcomeWords({ ok: false, reason: 'failed' })
+    return outcomeWords(await answerTomariAsked(companyId, view.conversationId, requestId, words, writes))
+  }, [companyId, view, writes])
+
+  const panel = view ? <TomariAskedPanel shown={rows.shown} more={rows.more} onOpen={openConsultation ?? noOpen} onAnswer={onAnswer} /> : null
+
+  const lastClosedAt = view?.lastClosedAt ?? null
+  const sinceLines = useMemo(() => (lastClosedAt !== null && tomariSinceShown(lastClosedAt, now) ? tomariSinceLines(items, lastClosedAt, titles) : []),
+    [items, lastClosedAt, now, titles])
+  const since = lastClosedAt !== null && closedSince !== lastClosedAt && sinceLines.length
+    ? <TomariSinceLines closedAt={lastClosedAt} lines={sinceLines} onClose={() => setClosedSince(lastClosedAt)} />
+    : null
+
+  const startedIds = handed && handed.scope === scope && shown ? handed.ids : null
+  const started = useMemo(() => (startedIds?.size ? { ids: startedIds, tag } : null), [startedIds, tag])
+  const nextSession = tomariNextYourTurnSession(items, home)
+  const nextYourTurn = useMemo(() => (nextSession && openConsultation ? () => openConsultation(nextSession) : null), [nextSession, openConsultation])
+
+  const onCardAnswered = useCallback((cardId: string) => { if (companyId) void tomariCardAnswered(companyId, cardId, writes) }, [companyId, writes])
+
+  return { panel, since, started, nextYourTurn, onCardAnswered }
+}

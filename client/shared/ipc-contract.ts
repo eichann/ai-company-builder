@@ -87,6 +87,7 @@ import type { TomariSettingsChange, TomariSettingsView } from './tomari-settings
 import type { ContactArchivedResult, ContactFinishAnswer, ContactFinishRequest, ContactReadResult, ContactUndoAnswer, ContactUndoRequest } from './contact-card'
 import type { InsightMarkInput, InsightMarkResult, InsightsState } from './insights'
 import type { TomariOpenResult, TomariScreenView } from './tomari-screen'
+import type { TomariAnswerResult, TomariAskedView } from './tomari-asked'
 // lane B ▲
 // lane C ▼
 import type { BrowserActionResult, BrowserSitesResult } from './browser-operation'
@@ -984,6 +985,8 @@ export interface IpcInvokeChannels {
   // lane B ▼
   /** ⑥ 「とまりから」: the consultations とまり started for the member signed in now (ids only; main window only). */
   'tomari:handedConsultations': { args: [companyId: string]; result: string[] }
+  /** Today's status (no words) of a consultation とまり handed a request to, open in a tab とまり did not start (T12). */
+  'tomari:observeHandoff': { args: [companyId: string, sessionId: string, status: Pick<ChatWindowStatus, 'state' | 'kind'>]; result: boolean }
   // とまり's settings on this PC, the member's own (tomari-settings.ts; null = nobody signed in, or a change refused).
   'tomari:settings': { args: []; result: TomariSettingsView | null }
   'tomari:setSettings': { args: [change: TomariSettingsChange]; result: TomariSettingsView | null }
@@ -1011,6 +1014,12 @@ export interface IpcInvokeChannels {
   'tomari:forgetAll': { args: [companyId: string, conversationId: string]; result: TomariScreenView | null }
   /** ［続ける］ after 止まりました: the next turn is a new AI session given the memo (the screen then sends again). */
   'tomari:continue': { args: [companyId: string, conversationId: string]; result: boolean }
+  // 「頼んだこと」 above the inbox (tomari-asked.ts, features/tomari/asked-ipc.ts): main window only; null = とまり not shown.
+  'tomari:asked': { args: [companyId: string]; result: TomariAskedView | null }
+  /** ① ［伝える］ on a 「あなたの番です」 row: the words, with the press's mark made in とまり's conversation for them. */
+  'tomari:answer': { args: [companyId: string, requestId: string, words: string, markId: string]; result: TomariAnswerResult }
+  /** A settle card in とまり's conversation was pressed or declined (its 「まだ押していないカード」 is no more). */
+  'tomari:cardAnswered': { args: [companyId: string, cardId: string]; result: boolean }
   // lane B ▲
   // lane C ▼
   /** 「ブラウザ操作」: the member's sites now (empty when off, unknown or unreadable; main window only). */
@@ -1138,7 +1147,7 @@ export interface IpcEventChannels {
   // lane B ▼
   /** 気づき of this company may have changed: re-read it (`insights:state`). */
   'insights:changed': [data: { companyId: string }]
-  /** とまり of this company changed outside the screen (「ここで覚え直しました」): re-read it (`tomari:view`). */
+  /** とまり of this company changed outside the screen (「ここで覚え直しました」, a 「頼んだこと」): re-read it (`tomari:view`, `tomari:asked`). */
   'tomari:changed': [data: { companyId: string }]
   // lane B ▲
   // lane C ▼
@@ -1548,6 +1557,7 @@ export interface ElectronAPI {
   // lane A ▲
   // lane B ▼
   getHandedConsultations: Invoke<'tomari:handedConsultations'>
+  observeTomariHandoff: Invoke<'tomari:observeHandoff'>
   getTomariSettings: Invoke<'tomari:settings'>
   setTomariSettings: Invoke<'tomari:setSettings'>
   getContact: Invoke<'inbox:contact'>
@@ -1569,6 +1579,9 @@ export interface ElectronAPI {
   forgetAllTomari: Invoke<'tomari:forgetAll'>
   continueTomari: Invoke<'tomari:continue'>
   onTomariChanged: Subscribe<'tomari:changed'>
+  getTomariAsked: Invoke<'tomari:asked'>
+  answerTomariAsked: Invoke<'tomari:answer'>
+  tomariCardAnswered: Invoke<'tomari:cardAnswered'>
   // lane B ▲
   // lane C ▼
   getBrowserSites: Invoke<'browser:sites'>

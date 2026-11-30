@@ -5,7 +5,7 @@ import { useAppStore } from '../../../stores/appStore'
 import { useAuthStore } from '../../../stores/authStore'
 import { OpenConsultationContext } from '../consultation-context'
 import { type SlashCommandItem } from './SlashCommandDropdown'
-import { ChatSidebar } from './ChatSidebar'
+import { ChatSidebar, type PinnedStarted } from './ChatSidebar'
 import { ChatPanelChat, type ChatInputRequest, type KeptConversation } from './ChatConversation'
 import { AuthSettings } from './ChatAuthSettings'
 import { ChatAuthChecking, ChatSetupNeeded } from './ChatAuthGate'
@@ -91,6 +91,8 @@ export interface PinnedConversation {
    */
   request?: Extract<ChatInputRequest, { kind: 'pressedSend' }> | null
   onRequestTaken?: () => void
+  /** The consultations it started: their rows in the list carry its tag (とまり's 「とまりから」). */
+  started?: PinnedStarted
 }
 
 /** What a pinned conversation takes while it is shown; anything else is for an ordinary tab (it never starts a new chat). */
@@ -373,7 +375,8 @@ function CompanyChatPanel({ userId, departmentPath, activeDepartment, slashComma
             onOpenSession={id => { openOrFocus(id); if (compact) setSidebarOpen(false) }}
             onCloseTab={closeTab} onNew={() => { startNew(); if (compact) setSidebarOpen(false) }}
             onHide={() => setSidebarOpen(false)}
-            top={pinned?.row({ active: showPinned, onOpen: () => { setPinnedShown(true); if (compact) setSidebarOpen(false) } })} />
+            top={pinned?.row({ active: showPinned, onOpen: () => { setPinnedShown(true); if (compact) setSidebarOpen(false) } })}
+            started={pinned?.started} />
         </div>
       </>}
 

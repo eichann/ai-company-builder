@@ -527,6 +527,7 @@ const api: ElectronAPI = {
   // lane A ▲
   // lane B ▼
   getHandedConsultations: (companyId: string) => invoke('tomari:handedConsultations', companyId),
+  observeTomariHandoff: (companyId: string, sessionId: string, status: Pick<ChatWindowStatus, 'state' | 'kind'>) => invoke('tomari:observeHandoff', companyId, sessionId, status),
   getTomariSettings: () => invoke('tomari:settings'),
   setTomariSettings: (change: TomariSettingsChange) => invoke('tomari:setSettings', change),
   getContact: (companyId: string, recordId: string) => invoke('inbox:contact', companyId, recordId),
@@ -552,6 +553,9 @@ const api: ElectronAPI = {
   forgetAllTomari: (companyId: string, conversationId: string) => invoke('tomari:forgetAll', companyId, conversationId),
   continueTomari: (companyId: string, conversationId: string) => invoke('tomari:continue', companyId, conversationId),
   onTomariChanged: callback => subscribe('tomari:changed', callback),
+  getTomariAsked: (companyId: string) => invoke('tomari:asked', companyId),
+  answerTomariAsked: (companyId: string, requestId: string, words: string, markId: string) => invoke('tomari:answer', companyId, requestId, words, markId),
+  tomariCardAnswered: (companyId: string, cardId: string) => invoke('tomari:cardAnswered', companyId, cardId),
   // lane B ▲
   // lane C ▼
   getBrowserSites: (companyId: string) => invoke('browser:sites', companyId),

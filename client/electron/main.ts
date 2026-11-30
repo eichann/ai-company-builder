@@ -36,6 +36,7 @@ import { registerManualIpc } from './features/manual/ipc'
 import { readSparseConfig } from './sync/sparse'
 import { diskFiles, registerChatWindowsIpc } from './features/chat-windows/ipc'
 import { registerHiddenStarts, type HiddenStarts } from './features/chat/hidden-starts'
+import type { ChatWindowStatus } from '../shared/chat-windows'
 import { createSession } from './services/session'
 import { createInFlightReads } from './services/in-flight-reads'
 import { createPushSignalFanout } from './services/push-signal-fanout'
@@ -127,6 +128,8 @@ import { registerTomariConversationIpc } from './features/tomari/conversation-ip
 import { tomariTurnNarrowing } from './features/tomari/turn'
 import { companyRoleFromServer, createTomariGate } from './features/tomari/gate'
 import { tomariRequestsProvider } from './features/tomari/tools'
+import { createTomariAsked } from './features/tomari/asked'
+import { registerTomariAskedIpc } from './features/tomari/asked-ipc'
 import { createTomariRelay } from './features/tomari/relay'
 import { createTomariHandoffs } from './features/tomari/handoff'
 import { registerTomariHandoffIpc } from './features/tomari/handoff-ipc'
@@ -301,6 +304,8 @@ const chatWindowShell = createChatWindowHost({
 lifecycle.beforeQuit(() => chatWindowShell.quitting())
 // Consultations started behind the shown one (hidden-starts.ts, below) are followed into a window of their own.
 let startsInWindows: Pick<HiddenStarts, 'windowStatus' | 'windowClosed'> | null = null
+// A consultation とまり handed a request to, shown in a window of its own that とまり did not start (set below, T12).
+let handedInWindows: ((companyId: string, sessionId: string, status: ChatWindowStatus) => void) | null = null
 const chatWindows = registerChatWindowsIpc(ipc, {
   host: chatWindowShell.host,
   paths: allowedRoots,
@@ -309,7 +314,10 @@ const chatWindows = registerChatWindowsIpc(ipc, {
   focusMainWindow: () => mainWindowHost.focus(),
   files: diskFiles,
   // A consultation started behind the shown one and moved to a window of its own is followed there.
-  onWindowStatus: (context, status) => startsInWindows?.windowStatus(context.companyId, context.sessionId, status),
+  onWindowStatus: (context, status) => {
+    startsInWindows?.windowStatus(context.companyId, context.sessionId, status)
+    handedInWindows?.(context.companyId, context.sessionId, status)
+  },
   onWindowClosed: context => startsInWindows?.windowClosed(context.companyId, context.sessionId),
 })
 // Consultations main asks the main window to start behind the shown one (とまり's hand-offs, T7): 「AI の番」's opener.
@@ -763,7 +771,16 @@ const tomariGate = createTomariGate({
   role: companyId => companyRoleFromServer(getServerApiUrl(), session.cookies(), companyId),
   insightsOn: companyId => insights.state(companyId).available,
 })
-const tomariStore = createTomariStore({ dir: () => path.join(userDataDir(), 'tomari'), userId: session.userId, session: session.cookies })
+const tomariStore = createTomariStore({
+  dir: () => path.join(userDataDir(), 'tomari'), userId: session.userId, session: session.cookies,
+  // A request, a relay or the memo changed: the screen reads 「頼んだこと」 again (T12).
+  stateChanged: companyId => appWindow.send('tomari:changed', { companyId }),
+})
+const consultationTitle = (companyId: string, sessionId: string) => chatHistory.history.get(companyId, sessionId)?.title ?? null
+const tomariConversationOf = (companyId: string) => { const userId = session.userId(); return userId ? tomariConversationId(userId, companyId) : null }
+// 「頼んだこと」 above the inbox (T12): from とまり's file where the gate shows とまり; its settle cards' count; 「閉じた時刻」 (④).
+const tomariAsked = createTomariAsked({ store: tomariStore, shown: companyId => tomariGate.shown(companyId), conversationIdOf: tomariConversationOf, consultationTitle })
+lifecycle.beforeQuit(() => tomariAsked.closing())
 const tomariSession = createTomariSession({
   store: tomariStore,
   userId: session.userId,
@@ -773,9 +790,9 @@ const tomariSession = createTomariSession({
   // 「とまりが覚え直すまでの長さ」 (T14) goes to T3 for とまり's turns only.
   compaction: agent => tomariSettings.forTurn(agent),
   changed: companyId => appWindow.send('tomari:changed', { companyId }),
+  saved: (handle, messages) => tomariAsked.conversationSaved(handle, messages),
 })
 registerTomariConversationIpc(ipc, { session: tomariSession, gate: tomariGate, isMainWindow: senderId => mainWindowHost.isWindow(senderId) })
-const consultationTitle = (companyId: string, sessionId: string) => chatHistory.history.get(companyId, sessionId)?.title ?? null
 // とまり's 「伝える」 (T6): the mouth with とまり's file; its card's presses only from とまり's conversation while the gate shows it.
 const tomariRelay = createTomariRelay({
   mouth: relayMouth, store: tomariStore, shown: companyId => tomariGate.shown(companyId), consultationTitle,
@@ -784,7 +801,9 @@ const tomariRelay = createTomariRelay({
     return !!userId && tomariSession.isTomari(conversationId) && tomariConversationId(userId, companyId) === conversationId
   },
   changed: (companyId, relayId) => appWindow.send('relay:changed', { companyId, relayId }),
+  tomariConversation: tomariConversationOf,
 })
+registerTomariAskedIpc(ipc, { asked: tomariAsked, relay: tomariRelay, redeem: (markIds, target) => ownWordsMarks.redeem(markIds, target), isMainWindow: senderId => mainWindowHost.isWindow(senderId) })
 registerRelayCardIpc(ipc, {
   cards: tomariRelay,
   redeem: (markIds, target) => ownWordsMarks.redeem(markIds, target),
@@ -797,7 +816,14 @@ const tomariHandoffs = createTomariHandoffs({
   changed: companyId => appWindow.send('tomari:changed', { companyId }),
   every: (ms, fn) => { const timer = setInterval(fn, ms); timer.unref?.(); return () => clearInterval(timer) },
 })
-registerTomariHandoffIpc(ipc, { handoffs: tomariHandoffs, shown: companyId => tomariGate.shown(companyId), fromMainWindow: (event, companyId) => chatWindows.showsConsultation(event, companyId, null) })
+handedInWindows = (companyId, sessionId, status) => {
+  const handle = tomariStore.forSignedIn(companyId)
+  if (!handle) return
+  void tomariGate.shown(companyId).then(shown => {
+    if (shown) tomariHandoffs.observe(handle, sessionId, { state: status.state, ...(status.kind ? { kind: status.kind } : {}) })
+  }, () => {})
+}
+registerTomariHandoffIpc(ipc, { handoffs: tomariHandoffs, store: tomariStore, shown: companyId => tomariGate.shown(companyId), fromMainWindow: (event, companyId) => chatWindows.showsConsultation(event, companyId, null) })
 // とまり's turn in the chat (T5's narrowing): its tools, its reads (気づき, 「頼んだこと」), 「伝える」 and its session (T10).
 const tomariNarrowing = tomariTurnNarrowing({
   isTomari: tomariSession.isTomari,

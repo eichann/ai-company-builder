@@ -1,0 +1,120 @@
+/* eslint-disable react-refresh/only-export-components -- standalone preview page entry, never hot-reloaded as a module */
+// Preview page for とまり's 「頼んだこと」 (piece T12, tests/ui/tomari-asked.spec.ts): the real slot (features/tomari/hooks/
+// useTomariSlot) over a fake main that keeps 「頼んだこと」 as main hands them (`tomari:asked`), with
+// - the inbox's part: 「昨日から」 and 「頼んだこと」 as AppShell puts them under 気づき's head row;
+// - 「AIへの相談」 (the real ChatSidebar) with the pinned conversation's tag on the consultations とまり started (⑥);
+// - the real 「まとめて片づける案」 card inside the context the pinned conversation provides (its answer counts).
+// Today's statuses of the open consultations are handed in as AppShell does (`live`). What reached main shows in
+// window.__acbAsked. Synthetic data only. `?theme=dark` for dark mode.
+import { createRoot } from 'react-dom/client'
+import '../src/i18n'
+import '../src/index.css'
+import type { ChatSessionSummary } from '../shared/chat-history'
+import type { TomariAskedItem, TomariAskedView, TomariLiveStatus } from '../shared/tomari-asked'
+import type { SettleProposalCardRef } from '../shared/settle-proposals'
+import { useTomariSlot } from '../src/features/tomari/hooks/useTomariSlot'
+import { ChatSidebar } from '../src/features/chat/components/ChatSidebar'
+import { SettleProposalCard } from '../src/features/chat/components/SettleProposalCard'
+import { CardAnsweredContext } from '../src/features/chat/cardAnswered'
+import { WatchCharacter } from '../src/features/watch/components/WatchCharacter'
+import { emitter, installElectronAPI } from './ui/fixtures/electron-api'
+
+const params = new URLSearchParams(location.search)
+if (params.get('theme') === 'dark') document.documentElement.classList.add('dark')
+
+const COMPANY = 'preview-company'
+const TOMARI = 'tomari-preview0000000000000000000000'
+const MIN = 60_000
+const now = Date.now()
+
+const seen = { answers: [] as Array<{ requestId: string; words: string; mark: string }>, marks: [] as Array<{ conversationId: string; text: string }>, cardsAnswered: [] as string[], observed: [] as Array<{ sessionId: string; state: string; kind?: string }> }
+;(window as unknown as { __acbAsked: typeof seen }).__acbAsked = seen
+
+const handoff = (sessionId: string, status: NonNullable<TomariAskedItem['handoff']>['status'], lastMoveAt: number | null = null) => ({ sessionId, status, lastMoveAt })
+const item = (over: Partial<TomariAskedItem> & Pick<TomariAskedItem, 'id' | 'state'>): TomariAskedItem => ({
+  since: now - 5 * MIN, askedAt: now - 3 * 60 * MIN, handoff: null, recordIds: [], recordStates: [], relays: [], unpressedCards: 0, consultationTitle: null, ...over,
+})
+
+let items: TomariAskedItem[] = [
+  item({ id: 'q-research', state: 'stopped', since: now - 9 * 60 * MIN, handoff: handoff('s-research', 'interrupted'), consultationTitle: '競合の調べもの' }),
+  item({ id: 'q-prop', state: 'yourTurn', since: now - 125 * MIN, handoff: handoff('s-prop', 'needsYou'), consultationTitle: '提案書のたたき台' }),
+  item({ id: 'q-files', state: 'yourTurn', since: now - 12 * MIN, handoff: handoff('s-files', 'needsYou'), consultationTitle: 'ファイルの整理' }),
+  item({ id: 'q-cases', state: 'yourTurn', since: now - 8 * MIN, handoff: handoff('s-research2', 'needsYou'), consultationTitle: '事例の選び直し' }),
+  item({ id: 'card-c1', state: 'yourTurn', since: now - 3 * MIN, unpressedCards: 1 }),
+  item({ id: 'q-meeting', state: 'working', handoff: handoff('s-meeting', 'working', now - 45 * MIN), consultationTitle: '会議の準備' }),
+  // A result linked to a record the member cannot read now: neither named nor counted in 「昨日から」.
+  item({ id: 'q-hidden', state: 'result', since: now - 60 * MIN, recordIds: ['task-0000ff'], recordStates: ['othersTurn'] }),
+  item({ id: 'q-minutes', state: 'result', since: now - 30 * MIN, handoff: handoff('s-minutes', 'finished'), consultationTitle: '議事録のまとめ' }),
+]
+const view = (): TomariAskedView => ({ conversationId: TOMARI, items, lastClosedAt: now - 14 * 60 * MIN })
+const changed = emitter<{ companyId: string }>()
+
+const summary = (id: string, title: string): ChatSessionSummary => ({ id, companyId: COMPANY, title, createdAt: new Date(now - 60 * MIN).toISOString(), updatedAt: new Date(now - MIN).toISOString(), messageCount: 2, preview: '', sent: true })
+
+installElectronAPI({
+  openTomari: async () => ({ offered: true, conversationId: TOMARI }),
+  getTomariView: async () => ({ memo: [], compactions: [], health: 'ok', readOnly: false, revision: 1 }),
+  getTomariAsked: async () => view(),
+  getHandedConsultations: async () => items.flatMap(i => (i.handoff?.sessionId ? [i.handoff.sessionId] : [])),
+  onTomariChanged: changed.subscribe,
+  // task-0000ff: not readable for the member now. task-0000aa: the settle card's record.
+  getConsultationTopics: async (_c, ids) => ({ success: true, topics: Object.fromEntries(ids.map(id => [id, id === 'task-0000aa' ? { own: { id, title: '見積書を送る', thing: 'task', typeLabel: null, kindName: 'やること' }, bundle: null } : null])) }) as never,
+  markOwnWords: async (_c, conversationId, text) => { seen.marks.push({ conversationId, text }); return { mark: `mark-${seen.marks.length}` } },
+  answerTomariAsked: async (_c, requestId, words, mark) => {
+    seen.answers.push({ requestId, words, mark })
+    items = items.map(i => (i.id === requestId ? { ...i, relays: ['pending'] } : i))
+    changed.emit({ companyId: COMPANY })
+    return { ok: true, waiting: true }
+  },
+  observeTomariHandoff: async (_c, sessionId, status) => { seen.observed.push({ sessionId, ...status }); return true },
+  tomariCardAnswered: async (_c, cardId) => {
+    seen.cardsAnswered.push(cardId)
+    items = items.map(i => (i.id === `card-${cardId}` ? { ...i, unpressedCards: 0, state: 'done', since: Date.now() } : i))
+    changed.emit({ companyId: COMPANY })
+    return true
+  },
+  getChatSessionSummaries: async () => [summary('s-prop', '提案書のたたき台'), summary('s-meeting', '会議の準備'), summary('s-mine', '自分で始めた相談')],
+  searchChatSessions: async () => [],
+})
+
+// As AppShell hands them: today's status of the open consultations (the chat's own rule).
+const LIVE_STATUSES = new Map<string, TomariLiveStatus>([
+  ['s-prop', { state: 'needs-you', kind: 'review', line: '確認をお願いします：骨子' }],
+  ['s-research2', { state: 'needs-you', kind: 'question', line: 'どの事例を使いますか？' }],
+  ['s-files', { state: 'needs-you', kind: 'approve', line: '許可を待っています：古いファイルを消す' }],
+])
+const LIVE = { subscribe: () => () => {}, get: (id: string) => LIVE_STATUSES.get(id) }
+const CARD: SettleProposalCardRef = { id: 'c1', companyId: COMPANY, conversationId: TOMARI, items: [{ recordId: 'task-0000aa', action: 'complete', label: '完了にする', version: 3 }], at: new Date(now).toISOString() }
+const opened: string[] = []
+
+function Preview() {
+  const { pinned, asked, calls } = useTomariSlot({
+    companyId: COMPANY, userId: 'preview-user', live: LIVE,
+    openConsultation: id => { opened.push(id); document.getElementById('opened')!.textContent = opened.join(',') },
+    character: (state, size) => <WatchCharacter memberId="preview-user" rerolls={0} size={size} state={state} />,
+  })
+  return (
+    <div className="flex h-screen gap-4 bg-bg p-4 text-text">
+      <section aria-label="受け箱" className="w-[520px] shrink-0 rounded-card border border-[color:var(--color-border)] bg-surface pt-2">
+        {asked.since}{asked.panel}
+        <p className="px-3 text-caption text-text-subtle">開いた相談：<span id="opened" /></p>
+        {/* ⌘K's rows as AppDialogs gets them (the slot's `calls.palette`): each runs its own press. */}
+        <ul aria-label="⌘K のとまりの行" className="m-3 text-small">
+          {calls?.palette.map(row => <li key={row.action.id}><button type="button" data-palette-row={row.action.id} onClick={row.run} className="text-link">{row.action.title}</button></li>)}
+        </ul>
+      </section>
+      <section aria-label="とまりの会話" className="flex w-[420px] shrink-0 flex-col rounded-card border border-[color:var(--color-border)] bg-surface">
+        {pinned?.kept.strip}
+        <div className="p-3">
+          <CardAnsweredContext.Provider value={pinned?.kept.onCardAnswered ?? null}><SettleProposalCard card={CARD} /></CardAnsweredContext.Provider>
+        </div>
+      </section>
+      <section aria-label="AIへの相談" data-consultation-list className="w-[300px] shrink-0 rounded-card border border-[color:var(--color-border)] bg-surface">
+        <ChatSidebar companyId={COMPANY} tabs={[]} activeTabId="" onSelectTab={() => {}} onOpenSession={() => {}} onCloseTab={() => {}} onNew={() => {}} onHide={() => {}}
+          onlyViewed={false} onOnlyViewedChange={() => {}} started={pinned?.started} />
+      </section>
+    </div>
+  )
+}
+
+createRoot(document.getElementById('root')!).render(<Preview />)

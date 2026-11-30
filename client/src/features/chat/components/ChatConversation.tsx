@@ -53,6 +53,7 @@ import { ChatInput } from './ChatComposer'
 import { QueuedSendList } from './QueuedSendList'
 import { AppInstructionChip } from './AppInstructionChip'
 import { TopicChip } from './TopicChip'
+import { CardAnsweredContext } from '../cardAnswered'
 import { markOwnWords, patchChatSession, replyPageStillThere, saveReplyPage } from '../api'
 import { appInstructionOf, type AppInstruction } from '../../../../shared/app-instruction'
 import { inlineFixTurnAnswer, type InlineFixReply } from '../../../../shared/inline-fix'
@@ -133,6 +134,8 @@ export interface KeptConversation {
   placeholder?: string
   /** ［続ける］: asked first (false = nothing is sent), then the member's last words go again. */
   beforeContinue: () => Promise<boolean>
+  /** The member answered one of this conversation's cards (pressed or declined: `CardAnsweredContext`). */
+  onCardAnswered?: (cardId: string) => void
 }
 
 /** What chat.newConsultation / chat.insertText asked the pane to do (ChatPanel holds it until a tab can). */
@@ -537,7 +540,7 @@ export const ChatPanelChat = memo(function ChatPanelChat({ tabId, isShown, depar
     shown: isShown,
     lastReplyAsks: replyAsksTheMember(messagesRef.current),
   })
-  useConsultationStatus({ tabId, isShown, status, approval: pendingApproval, interaction: currentInteraction, messages, rootPath: currentCompany?.rootPath, readHold })
+  useConsultationStatus({ tabId, conversationId: currentSessionId, isShown, status, approval: pendingApproval, interaction: currentInteraction, messages, rootPath: currentCompany?.rootPath, readHold })
 
   // Left for another conversation with nothing typed: the tab closes and the empty conversation goes.
   useDiscardBlankOnLeave({
@@ -826,7 +829,7 @@ export const ChatPanelChat = memo(function ChatPanelChat({ tabId, isShown, depar
       )}
 
       {/* Messages Area */}
-      {kept ? <div className="relative flex min-h-0 flex-1 flex-col">{messagesArea}{kept.overlay}</div> : messagesArea}
+      {kept ? <div className="relative flex min-h-0 flex-1 flex-col"><CardAnsweredContext.Provider value={kept.onCardAnswered ?? null}>{messagesArea}</CardAnsweredContext.Provider>{kept.overlay}</div> : messagesArea}
 
       {models.agentUnavailable && (
         <div role="alert" className="px-4 py-2 text-sm text-amber-700 dark:text-amber-300">

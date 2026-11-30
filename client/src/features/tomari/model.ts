@@ -121,3 +121,8 @@ export function callKeyOpens(input: TalkKeyInput, key: CallKey, where: { dialogO
   if (where.inField && input.ctrlKey && input.altKey) return false
   return !where.dialogOpen
 }
+/** ⑥ The tag on a consultation とまり started, in 「AIへの相談」 (piece T12). */
+export const TOMARI_FROM_TAG = 'とまりから'
+
+/** ② ⌘K 「次のあなたの番へ」: the 「頼んだこと」 that has waited longest for the member (piece T12). */
+export const TOMARI_NEXT_YOUR_TURN_ACTION = { id: 'tomariNextYourTurn', title: '次のあなたの番へ', kindName: WATCH_NAME, words: ['次', 'つぎ', 'あなたの番', '番', '待って', '頼んだこと', WATCH_NAME] as readonly string[] }
