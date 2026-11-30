@@ -18,6 +18,7 @@ import type { AgentToolEvent } from '../../shared/agent-events'
 import type { ResolvedSandbox } from '../../shared/agents/sandbox-policy'
 import type { AgentSandboxUnavailable } from '../../../shared/core/agent-sandbox'
 import type { ToolStopCheck } from '../../shared/agent-stop'
+import type { TurnContextCompaction } from '../../shared/agents/context-compaction'
 
 /**
  * The member's AI sandbox for one turn (「AI の囲い」, agent-sandbox.md): the
@@ -143,6 +144,13 @@ export interface AgentConnection {
      * relay URLs, client/shared/broker-env.ts); agent-env.ts still filters them.
      */
     turnEnv?: Record<string, string>
+    /**
+     * 「とまりが覚え直すまでの長さ」 (shared/agents/context-compaction.ts): the agent's own auto compaction at this step's
+     * size, re-sent every turn (a resume or a model change starts from it again). Only とまり's session passes it; absent =
+     * the agent's own default, as every ordinary consultation. An agent without `capabilities.contextCompaction` ignores it.
+     * Never for an unattended step.
+     */
+    contextCompaction?: TurnContextCompaction
     /**
      * An unattended step of 「AI の番」 (ai-turns.md): only the given record tools and the
      * declared built-in tools; the member's own settings, MCP servers, hooks and plugins are not

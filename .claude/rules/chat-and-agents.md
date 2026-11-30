@@ -4,6 +4,7 @@ paths:
   - "client/shared/agents/**"
   - "client/shared/agent.ts"
   - "client/tests/agent-registry*.test.ts"
+  - "client/tests/context-compaction.test.ts"
   - "client/electron/handoff/**"
   - "client/electron/voice-formatter.ts"
   - "client/electron/chat-server.ts"
@@ -65,7 +66,8 @@ callers ask capabilities instead of branching on agent ids. Related: `chat-write
   imageInput, companyFilesMcp, references, writeGuard, privateReadGuard, handoff, oneShotText,
   webReader, secondOpinion, browserOperator — 「ブラウザ操作」's operator, Claude Code only, with its CLI floor
   `browserOperatorCli`, `agent-browser.md` "The operator and the preview" —, commitMessageFallback,
-  privateFolderCommitMessages, liveModelCatalog), and
+  privateFolderCommitMessages, liveModelCatalog, contextCompaction — with its bounds `contextCompaction`, "How long
+  とまり remembers" —), and
   `minCliVersion` (Codex: the oldest CLI the app starts, checked with `--version` before a chat
   turn and in the settings check — `agent-sandbox.md`).
 - **Every model id lives there.** `client/tests/agent-registry.test.ts` pins today's strings and
@@ -297,6 +299,41 @@ passage") ask **the current consultation's** AI, not a one-shot call: `chat.askT
 - 「AI の囲い」 (`agent-sandbox.md`): under the company's `enforce`, the chat passes the SDK
   `sandbox` option (strictAllowlist, no unsandboxed commands, denied places, the company's
   hosts) and `Read(...)` denies in the same flag settings; registry `capabilities.sandbox`.
+
+## How long とまり remembers (「とまりが覚え直すまでの長さ」, とまり design §4-4, T3)
+
+The owner decided (2026-11-30) that とまり's one long session uses the agents' own auto compaction, at a size each
+person chooses. `client/shared/agents/context-compaction.ts` (pure): the steps `short` / `normal` / `long` / `longest`
+(provisional tokens 150k / 250k / 400k / 700k: the trial decides, design §8-3; only the step's name is ever stored),
+`compactionTokens(agent, step, window)` within the registry's `contextCompaction` bounds, and the report
+`CompactionSettingReport` (`in-effect` / `not-in-effect` with `turned-off` / `other-value` / `unknown` with
+`agent-cannot-answer` / `no-answer`) for the setting's line (T14).
+
+- **Only とまり's session passes it** (`createChatModel`'s `contextCompaction`, injected by the caller; never an
+  unattended step, never a title). Every other consultation passes nothing and keeps each CLI's default, as before.
+  It is re-sent every turn, so a resume or a model change starts from it again.
+- **Claude Code**: flag settings `autoCompactWindow: n, autoCompactEnabled: true` (top level). Measured 2026-11-30 on
+  CLI 2.1.116, 2.1.150, 2.1.250, 2.1.304, 2.1.329, 2.1.332 (`getContextUsage({ detail: 'summary' })`, no model call): the
+  window becomes n and compaction starts ~33,000 below it; below 100,000 the value is silently ignored (so the floor is
+  100,000); above the model's window it is held there; the flag beats the member's and the project's
+  `autoCompactWindow` / `autoCompactEnabled: false`; per-model `modelSettings` is ignored by 2.1.250 (so not used). It
+  loses to the env `CLAUDE_CODE_AUTO_COMPACT_WINDOW` (a `CLAUDE_CODE_*` name the env allowlist passes) and
+  `DISABLE_AUTO_COMPACT=1`. The window is the registry model's (`claudeContextTokens`: `1m` → 1,000,000, else 200,000).
+  CLI 2.1.54 knows neither the setting nor the question (「Unsupported control request subtype: get_context_usage」).
+- **The read-back** (`watchClaudeCompaction`, in `onQueryCreated`): the CLI's own `rawMaxTokens` / `isAutoCompactEnabled`
+  / `autocompactSource` against what was asked (`claudeCompactionReport`), 30 s, once per query; `compact_boundary`
+  messages reach `onCompacted`.
+- **Codex**: thread config `model_auto_compact_token_limit: n, model_auto_compact_token_limit_scope: 'total'` on
+  `thread/start` and `thread/resume` (both measured on 0.167.0: the next turn opens with a `contextCompaction` item once
+  the context passed n; a limit below the fixed head, ~16k, compacts every turn). 0.153.4 (the floor) knows both keys.
+  Held at 90% of the window Codex reported (`thread/tokenUsage/updated` `modelContextWindow`, kept per model for the app
+  run), or of 258,400 before any report. Codex answers nothing about the limit in force: the report is always `unknown`
+  (`agent-cannot-answer`). The re-summary is the `contextCompaction` item (→ `onCompacted`); `thread/compacted` is
+  deprecated in the schema and was not sent.
+- The API key has no such setting (`capabilities.contextCompaction` false); it ignores the field.
+- Not here: the setting's screen and storage (T14), handing the open requests again after a re-summary (T2).
+- Tests: `client/tests/context-compaction.test.ts`, `tests/agent-connection.test.ts`, `tests/codex-connection.test.ts`
+  (「とまり」 cases), `tests/agent-registry.test.ts` (bounds with the capability) — mutation-checked.
 
 ## Signing in to Claude Code (no terminal, 計画 §12-5 #18)
 
