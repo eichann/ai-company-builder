@@ -59,7 +59,7 @@ export interface BrokerTokenDeps {
    * The company key a connector plugin's connection uses for the service
    * (plugins.md), or null: with several company keys the member may use, the
    * relay uses that one — the same key as the connector, not whichever was
-   * registered first (staging: an old practice key went to the real HubSpot).
+   * registered first (staging: an old practice key went to the real service).
    */
   connectionKeyId?: (companyId: string, service: string) => string | null
   /**

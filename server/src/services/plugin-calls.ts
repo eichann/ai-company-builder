@@ -54,7 +54,7 @@ export interface PluginCallDeps {
   companyData: CompanyDataSource
   clock: Clock
   ids: IdGenerator
-  plugins: Pick<PluginService, 'active'>
+  plugins: Pick<PluginService, 'active' | 'outsideWordsFor'>
   connector: Pick<PluginConnector, 'callDeclared'>
   gate: PluginOperationService['gate']
   /** The stops in force for this member: the company's and their own, the whole AI or a tool kind. */
@@ -212,7 +212,7 @@ export function createPluginCalls(deps: PluginCallDeps) {
       const handle = companyData.forCompany(member.companyId)
       if (!handle.records.settings().enabled) return refuse('not-found', RECORDS_DISABLED.error, { code: RECORDS_DISABLED.code })
       const active = await plugins.active(member.companyId, pluginId)
-      if (!active.ok) return notActive(active.problem)
+      if (!active.ok) return notActive(active.problem, plugins.outsideWordsFor(member.companyId, pluginId))
       if (aiStop(member, actor)) return refuse('forbidden', '管理者が AI の利用を一時停止しています。', { code: 'ACB_STOPPED' })
       const plugin = active.plugin
       const call = own(plugin.manifest.calls, name)

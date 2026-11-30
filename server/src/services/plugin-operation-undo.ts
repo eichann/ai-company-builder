@@ -29,12 +29,14 @@ export function createOperationUndo(
 ) {
   const { companyData, clock, plugins, connector, writer, importer, checks, records, sending, serialised } = deps
   const { readable, mayRun, precheckFor } = checks
+  /** The member-facing sentences naming the outside system the plugin reaches (outside-words.ts). */
+  const words = (companyId: string, pluginId: string) => plugins.outsideWordsFor(companyId, pluginId)
 
   /**
    * 「変更前の値を書き戻す」 (a person only; review §6.4): a new compensating
    * write of the raw previous values stored with the operation — never
    * re-read through the current mapping — on the same connection and
-   * account, only while HubSpot still holds what ACB wrote, after every
+   * account, only while the outside system still holds what ACB wrote, after every
    * check a new write gets. Downstream effects are not undone.
    * For a create, 「作ったものを取り消す」: an archive of the object ACB made
    * (only an `applied` create — its id came in the answer to ACB's create, or
@@ -52,14 +54,14 @@ export function createOperationUndo(
     if (op.operation === 'undo' || op.undoneBy !== null) return conflict('この変更はもう書き戻してあるか、書き戻しそのものです', 'NOT_UNDOABLE')
     if (op.state !== 'applied') {
       return conflict(op.state === 'observed'
-        ? 'HubSpot でその値になったことは分かりましたが、ACB が書いたと確かめられないため、書き戻せません'
-        : 'HubSpot に書けたと確かめられていない変更は、書き戻せません', 'NOT_UNDOABLE', { state: op.state })
+        ? words(member.companyId, pluginId).observedNoUndo
+        : words(member.companyId, pluginId).unconfirmedNoUndo, 'NOT_UNDOABLE', { state: op.state })
     }
     const active = await plugins.active(member.companyId, pluginId)
-    if (!active.ok) return notActive(active.problem)
+    if (!active.ok) return notActive(active.problem, words(member.companyId, pluginId))
     const plugin = active.plugin
     if (plugin.connectionId !== op.connectionId || (plugin.accountId !== null && plugin.accountId !== op.accountId)) {
-      return conflict('この変更は別の HubSpot のアカウント（接続）でしたものです。書き戻せません', 'ACCOUNT_CHANGED')
+      return conflict(words(member.companyId, pluginId).changeOfOtherConnectionNoUndo, 'ACCOUNT_CHANGED')
     }
     const declared = plugin.manifest.operations[op.operation]
     const human: OperationActor = { kind: 'human', conversationId: provenance.conversationId ?? null, proposedBy: provenance.proposedBy ?? null }
@@ -80,16 +82,16 @@ export function createOperationUndo(
 
     return serialised(`${member.companyId}|${op.connectionId}|${op.object}|${externalId}`, async () => {
       const account = await importer.verifyAccount(member.companyId, plugin, precheck)
-      if (!account.ok || account.accountId !== op.accountId) return conflict('この変更は別の HubSpot のアカウントでしたものです。書き戻せません', 'ACCOUNT_CHANGED')
+      if (!account.ok || account.accountId !== op.accountId) return conflict(words(member.companyId, pluginId).changeOfOtherAccountNoUndo, 'ACCOUNT_CHANGED')
       const written = JSON.parse(op.written) as Record<string, string>
       const previous = JSON.parse(op.previous) as Record<string, string>
       const props = Object.keys(written)
       const outside = await sending.readOutside(member.companyId, plugin, op.object, externalId, props, precheck)
-      if (!outside) return refuse('unavailable', 'HubSpot から今の値を読めませんでした（何も変えていません）', { code: 'OUTSIDE_UNAVAILABLE' })
+      if (!outside) return refuse('unavailable', words(member.companyId, pluginId).currentUnreadableNothingChanged, { code: 'OUTSIDE_UNAVAILABLE' })
       importer.applyOne(member.companyId, plugin, op.accountId, op.object, outside, {}, null)
       if (!same(written, rawOf(outside.properties, props))) {
         const now = externalToAcb({ manifest: plugin.manifest, types: plugin.types }, plugin.mapping, op.object, outside.properties).values
-        return conflict('HubSpot 側でそのあとに変わっているため、書き戻せません', 'CHANGED_OUTSIDE', { current: Object.fromEntries(names.map(n => [n, now[n] ?? null])) })
+        return conflict(words(member.companyId, pluginId).changedSinceNoUndo, 'CHANGED_OUTSIDE', { current: Object.fromEntries(names.map(n => [n, now[n] ?? null])) })
       }
       // The ACB values the previous raw values stand for (for the record's copy); the write itself sends the raw values.
       const back = externalToAcb({ manifest: plugin.manifest, types: plugin.types }, plugin.mapping, op.object, previous).values
@@ -124,7 +126,7 @@ export function createOperationUndo(
     const externalId = op.externalId
     return serialised(`${member.companyId}|${op.connectionId}|${op.object}|${externalId}`, async () => {
       const account = await importer.verifyAccount(member.companyId, plugin, precheck)
-      if (!account.ok || account.accountId !== op.accountId) return conflict('この操作は別の HubSpot のアカウントでしたものです。取り消せません', 'ACCOUNT_CHANGED')
+      if (!account.ok || account.accountId !== op.accountId) return conflict(words(member.companyId, plugin.pluginId).operationOfOtherAccount, 'ACCOUNT_CHANGED')
       const repo = companyData.forCompany(member.companyId).plugins
       const undoRow = records.newRow(member, human, plugin, {
         operation: 'undo', accountId: op.accountId, object: op.object, externalId, recordId: row.id, undoOf: op.id, fields: op.fields, written: '{}', previous: '{}',

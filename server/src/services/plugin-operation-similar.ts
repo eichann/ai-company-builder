@@ -25,6 +25,7 @@ import type { LedgerValue } from '../../shared/core/record-ledger'
 import type { TypeDefinition } from '../../shared/core/record-types'
 import { SIMILAR_MAX, type SimilarRecord, type SimilarRecords } from '../../shared/types/approvals'
 import type { CompanyData } from '../ports/company-data'
+import type { WireFilter } from '../ports/connector-wire'
 import type { RecordRow } from '../ports/records'
 import type { Member } from './access'
 import { ok, refuse, type Outcome } from './outcome'
@@ -35,7 +36,7 @@ import { TITLE_MAX } from './plugin-operation-inputs'
 import { recordReader } from './record-access'
 import { currentTypes } from './record-index'
 
-/** HubSpot's search takes at most 5 filter groups: up to 2 相手 and 3 words. */
+/** One search carries up to 2 相手 and 3 words (within the wire's `maxSearchGroups`; checked in createOperationSimilar). */
 const COUNTERPART_GROUPS = 2
 const NAME_WORDS = 3
 const SCAN = 50
@@ -46,9 +47,10 @@ export function titleWords(title: string): string[] {
 }
 
 export function createOperationSimilar(
-  deps: Pick<PluginOperationDeps, 'companyData' | 'plugins' | 'connector' | 'importer'> & { checks: Pick<OperationChecks, 'newRecordChecks' | 'precheckFor'> },
+  deps: Pick<PluginOperationDeps, 'companyData' | 'plugins' | 'connector' | 'importer' | 'wire'> & { checks: Pick<OperationChecks, 'newRecordChecks' | 'precheckFor'> },
 ) {
-  const { companyData, connector, importer, checks } = deps
+  const { companyData, connector, importer, checks, wire } = deps
+  if (COUNTERPART_GROUPS + NAME_WORDS > wire.maxSearchGroups) throw new Error('similar records: more search groups than the outside system takes')
 
   /** The 相手 the request is about: its meeting's 相手, with its 名寄せ identity and the same company domain — only records the member reads. */
   function counterpartsOf(member: Member, handle: CompanyData, meetingId: string | null): string[] {
@@ -108,29 +110,31 @@ export function createOperationSimilar(
     let outside: SimilarRecords['outside'] = 'not-asked'
     const search = rule.search
     if (search) {
-      const groups: Array<{ filters: Array<{ propertyName: string; operator: string; value: string }> }> = []
+      const groups: WireFilter[][] = []
       if (search.counterpart && rule.by.includes('counterpart')) {
         const cp = search.counterpart
         const outsideIds = [...new Set(counterparts.map(id => handle.plugins.linkOfRecord(id))
           .filter(l => !!l && l.pluginId === pluginId && l.connectionId === plugin.connectionId && l.object === cp.object && EXTERNAL_ID_RE.test(l.externalId))
           .map(l => l!.externalId))].slice(0, COUNTERPART_GROUPS)
-        for (const x of outsideIds) groups.push({ filters: [{ propertyName: cp.property, operator: 'EQ', value: x }] })
+        for (const x of outsideIds) groups.push([{ property: cp.property, is: 'equal', value: x }])
       }
-      if (titleFrom) for (const w of words) groups.push({ filters: [{ propertyName: titleFrom, operator: 'CONTAINS_TOKEN', value: `*${w}*` }] })
+      if (titleFrom) for (const w of words) groups.push([{ property: titleFrom, is: 'has-word', word: w }])
       if (groups.length > 0) {
         outside = 'unavailable'
         const precheck = checks.precheckFor(member, { kind: 'human' }, plugin, ['viewer'], null, c.place, () => true)
         const account = await importer.verifyAccount(member.companyId, plugin, precheck).catch(() => null)
         if (account?.ok) {
           const r = await connector.call(member.companyId, plugin, {
-            endpoint: 'search', object: search.object, body: { filterGroups: groups, properties: titleFrom ? [titleFrom] : [], limit: 20 },
+            endpoint: 'search', object: search.object, body: wire.searchBody({ anyOf: groups, properties: titleFrom ? [titleFrom] : [], limit: 20 }),
           }, precheck).catch(() => null)
-          if (r && r.ok && isObj(r.body) && Array.isArray(r.body.results)) {
+          const items = r && r.ok ? wire.searchPage(r.body).items : null
+          if (items) {
             outside = 'checked'
             const ids: string[] = []
-            for (const x of r.body.results) {
-              if (!isObj(x) || typeof x.id !== 'string' || !EXTERNAL_ID_RE.test(x.id)) continue
-              const link = handle.plugins.link(plugin.connectionId, account.accountId, search.object, x.id)
+            for (const x of items) {
+              const id = wire.idOf(x)
+              if (id === null || !EXTERNAL_ID_RE.test(id)) continue
+              const link = handle.plugins.link(plugin.connectionId, account.accountId, search.object, id)
               if (link && link.pluginId === pluginId) ids.push(link.recordId)
             }
             add(handle.records.byIds(ids), 'outside')

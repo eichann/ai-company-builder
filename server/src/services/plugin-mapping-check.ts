@@ -1,5 +1,5 @@
 /**
- * 「HubSpot に聞いて確かめる」 (milestone 3 P8, `.claude/rules/plugins.md`
+ * 「<the outside system> に聞いて確かめる」 (milestone 3 P8, `.claude/rules/plugins.md`
  * "The mapping"): a mapping — the text an owner/admin is editing, or the one
  * in force — checked against the outside system's real property list, read
  * through the connector (`properties_list`, a declared read).
@@ -15,10 +15,11 @@
  *   outside answer). When the outside system cannot be asked it says so; the
  *   mapping can still be saved (design §1-5).
  */
-import { checkMappingAgainstProperties, type ExternalPropertyInfo } from '../../shared/core/plugins'
+import { checkMappingAgainstProperties } from '../../shared/core/plugins'
 import type { PluginMappingCheck } from '../../shared/types/plugins'
 import type { Clock } from '../ports/clock'
 import type { CompanyDataSource } from '../ports/company-data'
+import type { ConnectorWire } from '../ports/connector-wire'
 import { hasFullAccess, type Member } from './access'
 import { ok, refuse, type Outcome } from './outcome'
 import type { PluginConnector } from './plugin-connector'
@@ -29,29 +30,13 @@ export interface PluginMappingCheckDeps {
   clock: Clock
   plugins: PluginService
   connector: PluginConnector
+  /** How the outside system's property list reads (ports/connector-wire.ts `propertyList`). */
+  wire: ConnectorWire
   roleOf: (companyId: string, userId: string) => string | null
 }
 
 const isObj = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v)
 const MAPPING_MAX = 128 * 1024
-
-/**
- * HubSpot's property list (`{ results: [{ name, type, calculated,
- * modificationMetadata: { readOnlyValue }, options: [{ value }], externalOptions }] }`,
- * part of the connector's wire format) in the core's words; null for another
- * shape. Options only for enumerations whose values HubSpot keeps itself
- * (owners are `externalOptions`; the mapping's `people` translates them).
- */
-export function propertiesFromAnswer(body: unknown): ExternalPropertyInfo[] | null {
-  if (!isObj(body) || !Array.isArray(body.results)) return null
-  return body.results.filter(isObj).filter(p => typeof p.name === 'string').map(p => ({
-    name: p.name as string,
-    readOnly: p.calculated === true || (isObj(p.modificationMetadata) && p.modificationMetadata.readOnlyValue === true),
-    options: (p.type === 'enumeration' || p.type === 'bool') && p.externalOptions !== true && Array.isArray(p.options)
-      ? p.options.filter(isObj).map(o => String(o.value))
-      : null,
-  }))
-}
 
 export function createPluginMappingCheckService(deps: PluginMappingCheckDeps) {
   const { companyData, clock, plugins, connector } = deps
@@ -85,7 +70,7 @@ export function createPluginMappingCheckService(deps: PluginMappingCheckDeps) {
       for (const object of Object.keys(plugin.mapping.objects)) {
         if (!plugin.manifest.objects[object]?.endpoints.properties_list) continue
         const r = await connector.call(companyId, plugin, { endpoint: 'properties_list', object }, precheck)
-        const properties = r.ok ? propertiesFromAnswer(r.body) : null
+        const properties = r.ok ? deps.wire.propertyList(r.body) : null
         if (!properties) {
           report.reachable = false
           report.reason = r.ok ? 'unreadable-answer' : r.reason

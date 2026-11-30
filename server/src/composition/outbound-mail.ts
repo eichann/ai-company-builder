@@ -28,7 +28,7 @@ export interface OutboundMailWiringDeps {
   serviceRecords: ServiceRecordWriter
   fixedPayloads: OutboundMailDeps['payloads']
   minutes: Pick<MinutesService, 'meetingAttendees'>
-  pluginImport: Pick<PluginImportService, 'recordContacts'>
+  pluginImport: Pick<PluginImportService, 'recordContacts' | 'contactProviders'>
   /** The core roles メールを送る / メールを読む / チャットに返す (connector-roles.md). */
   roleProviders: Pick<CoreConnectorsWiring['roleProviders'], 'mailSender' | 'mailReader' | 'chatSender'>
   taskSettings: Pick<TaskSettingsService, 'settingsOf'>
@@ -68,6 +68,7 @@ export function wireOutboundMail(deps: OutboundMailWiringDeps) {
       return r.ok ? r.value : null
     },
     bundleContacts: (member, bundleId) => pluginImport.recordContacts(member, bundleId),
+    contactSources: companyId => pluginImport.contactProviders(companyId),
     // The role メールを送る (the member's own permission at the company's mail connector).
     mail: coreConnectors.roleProviders.mailSender,
     // A reply into its 連絡's thread (outbound-mail.md "Replies"): the thread read through メールを読む; Slack's チャットに返す.

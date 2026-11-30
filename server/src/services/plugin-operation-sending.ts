@@ -7,7 +7,7 @@
  * update is read back (`observed` when the intended values are there), a lost
  * create is looked up by its correlation value, a lost archive by its `get`.
  */
-import { externalToAcb, type AcbValue, type ExternalProperties, type PluginOperation } from '../../shared/core/plugins'
+import { externalToAcb, type AcbValue, type PluginOperation } from '../../shared/core/plugins'
 import type { LedgerValue } from '../../shared/core/record-ledger'
 import type { PluginOperationRow } from '../ports/plugins'
 import type { Member } from './access'
@@ -15,7 +15,7 @@ import type { Outcome } from './outcome'
 import { EXTERNAL_ID_RE } from './plugin-connector'
 import type { OperationChecks } from './plugin-operation-checks'
 import {
-  CREATE_SEARCH_DELAY_MS, conflict, isObj, rawOf, same, stripTitle,
+  CREATE_SEARCH_DELAY_MS, conflict, rawOf, same, stripTitle,
   type OperationActor, type PluginOperationDeps, type RunAnswer,
 } from './plugin-operation-common'
 import { actorOf, receiptFor, type OperationRecords } from './plugin-operation-records'
@@ -23,17 +23,18 @@ import type { ActivePlugin } from './plugins'
 import type { ExternalRecordWriter } from './record-engine'
 
 export function createOperationSending(
-  deps: Pick<PluginOperationDeps, 'companyData' | 'clock' | 'connector' | 'writer' | 'importer'>
+  deps: Pick<PluginOperationDeps, 'companyData' | 'clock' | 'plugins' | 'connector' | 'writer' | 'importer' | 'wire'>
     & Pick<OperationChecks, 'valuesOf'> & Pick<OperationRecords, 'newRow' | 'answerFor'>,
 ) {
-  const { companyData, clock, connector, writer, importer } = deps
+  const { companyData, clock, plugins, connector, writer, importer, wire } = deps
 
   /** GET the outside object's properties the mapping reads (and those written). */
   async function readOutside(companyId: string, plugin: ActivePlugin, object: string, externalId: string, extra: string[], precheck: () => Promise<string | null>) {
     const properties = [...new Set([...importer.propertiesOf(plugin, object), ...extra])]
-    const r = await connector.call(companyId, plugin, { endpoint: 'get', object, id: externalId, query: { properties } }, precheck)
-    if (!r.ok || !isObj(r.body) || !isObj(r.body.properties) || r.body.id !== externalId) return null
-    return { id: externalId, properties: r.body.properties as ExternalProperties }
+    const r = await connector.call(companyId, plugin, { endpoint: 'get', object, id: externalId, query: wire.getQuery({ properties }) }, precheck)
+    const item = r.ok ? wire.objectOf(r.body) : null
+    if (!item || item.id !== externalId) return null
+    return { id: externalId, properties: item.properties }
   }
 
   // ── updates ──
@@ -51,7 +52,7 @@ export function createOperationSending(
     const written = JSON.parse(op.written) as Record<string, string>
     const externalId = op.externalId as string
     const recordId = op.recordId as string
-    const r = await connector.call(member.companyId, plugin, { endpoint: 'update', object: op.object, id: externalId, body: { properties: written } }, precheck)
+    const r = await connector.call(member.companyId, plugin, { endpoint: 'update', object: op.object, id: externalId, body: wire.updateBody(written) }, precheck)
     const at = () => clock.now()
     if (!r.ok) {
       // A 5xx may have been applied: as unknown as a lost answer. A 429 / 4xx / nothing sent: known not applied.
@@ -70,7 +71,7 @@ export function createOperationSending(
       fields: acbFields as Record<string, LedgerValue>, links: {}, action: ledger.action, source: plugin.pluginId, note: ledger.note, decision: ledger.decision,
       expectedVersion: current.version,
       actor: { ...actorOf(op, actor.kind === 'human' ? actor.proposedBy ?? null : null), source: actor.kind === 'ai' ? actor.source ?? null : null },
-      receipt: receiptFor(plugin, op, externalId, isObj(r.body) && typeof r.body.updatedAt === 'string' ? r.body.updatedAt : null),
+      receipt: receiptFor(plugin, op, externalId, wire.updatedAtOf(r.body)),
     })
     repo.updateOperation(op.id, { state: 'applied', recordVersion: applied.ok ? applied.version : null, reason: applied.ok ? null : 'ledger-not-written' }, at())
     // Read back after writing: anything else changed meanwhile arrives as an observed change.
@@ -160,10 +161,8 @@ export function createOperationSending(
   ): Promise<PluginOperationRow> {
     const repo = companyData.forCompany(companyId).plugins
     const declared = plugin.manifest.operations[op.operation]
-    const body: Record<string, unknown> = { properties: JSON.parse(op.written) as Record<string, string> }
-    if (attachTo && declared?.associationType) {
-      body.associations = [{ to: { id: attachTo }, types: [{ associationCategory: 'HUBSPOT_DEFINED', associationTypeId: declared.associationType }] }]
-    }
+    const body = wire.createBody(JSON.parse(op.written) as Record<string, string>,
+      attachTo && declared?.associationType ? { id: attachTo, associationType: declared.associationType } : null)
     const r = await connector.call(companyId, plugin, { endpoint: 'create', object: op.object, body }, precheck)
     if (!r.ok) {
       if (r.kind === 'unknown' || r.kind === 'server-error') {
@@ -173,7 +172,8 @@ export function createOperationSending(
       repo.updateOperation(op.id, { state: 'failed', reason: r.reason }, clock.now())
       return repo.operation(op.id)!
     }
-    const id = isObj(r.body) && typeof r.body.id === 'string' && EXTERNAL_ID_RE.test(r.body.id) ? r.body.id : null
+    const answered = wire.idOf(r.body)
+    const id = answered !== null && EXTERNAL_ID_RE.test(answered) ? answered : null
     if (!id) {
       repo.updateOperation(op.id, { state: 'sent-unknown', reason: 'unreadable-answer' }, clock.now())
       return reconcileCreate(companyId, plugin, repo.operation(op.id)!)
@@ -200,9 +200,10 @@ export function createOperationSending(
     let decided: 'found' | 'not-found' | 'unreachable' | null = null
     let foundId: string | null = null
     if (endpoints.get && EXTERNAL_ID_RE.test(op.id)) {
-      const r = await connector.call(companyId, plugin, { endpoint: 'get', object: op.object, id: op.id, query: { idProperty: property, properties: [property] } }, noStops)
-      if (r.ok && isObj(r.body) && typeof r.body.id === 'string' && EXTERNAL_ID_RE.test(r.body.id) && isObj(r.body.properties) && r.body.properties[property] === op.id) {
-        decided = 'found'; foundId = r.body.id
+      const r = await connector.call(companyId, plugin, { endpoint: 'get', object: op.object, id: op.id, query: wire.getQuery({ idProperty: property, properties: [property] }) }, noStops)
+      const item = r.ok ? wire.objectOf(r.body) : null
+      if (item && EXTERNAL_ID_RE.test(item.id) && item.properties[property] === op.id) {
+        decided = 'found'; foundId = item.id
       } else if (!r.ok && r.kind === 'refused' && r.status === 404) decided = 'not-found'
       // A 400 (the property is not a unique identifier for this object) falls back to search.
       else if (!(!r.ok && r.kind === 'refused' && r.status === 400)) decided = 'unreachable'
@@ -212,11 +213,12 @@ export function createOperationSending(
       if (clock.nowMs() - Date.parse(op.createdAt) < CREATE_SEARCH_DELAY_MS) return mark('too-early')
       const r = await connector.call(companyId, plugin, {
         endpoint: 'search', object: op.object,
-        body: { filterGroups: [{ filters: [{ propertyName: property, operator: 'EQ', value: op.id }] }], properties: [property], limit: 2 },
+        body: wire.searchBody({ anyOf: [[{ property, is: 'equal', value: op.id }]], properties: [property], limit: 2 }),
       }, noStops)
-      if (!r.ok || !isObj(r.body) || !Array.isArray(r.body.results)) decided = 'unreachable'
+      const items = r.ok ? wire.searchPage(r.body).items : null
+      if (!items) decided = 'unreachable'
       else {
-        const hit = r.body.results.find(x => isObj(x) && typeof x.id === 'string' && EXTERNAL_ID_RE.test(x.id) && isObj(x.properties) && x.properties[property] === op.id) as { id: string } | undefined
+        const hit = items.map(x => wire.objectOf(x)).find(x => x !== null && EXTERNAL_ID_RE.test(x.id) && x.properties[property] === op.id)
         decided = hit ? 'found' : 'not-found'
         foundId = hit?.id ?? null
       }
@@ -233,7 +235,7 @@ export function createOperationSending(
   ): Promise<Outcome<RunAnswer>> {
     const account = await importer.verifyAccount(member.companyId, plugin, precheck)
     if (!account.ok || (expectedAccount !== undefined && account.accountId !== expectedAccount)) {
-      return conflict('HubSpot のアカウントを確かめられないか、承認のときと違います', 'ACCOUNT_CHANGED', { reason: account.ok ? 'other-account' : account.reason })
+      return conflict(plugins.outsideWordsFor(member.companyId, plugin.pluginId).accountOfApproval, 'ACCOUNT_CHANGED', { reason: account.ok ? 'other-account' : account.reason })
     }
     const row0 = deps.newRow(member, actor, plugin, {
       operation, accountId: account.accountId, object: op.object, externalId: null, recordId: null,
@@ -251,7 +253,7 @@ export function createOperationSending(
   async function reconcileArchive(companyId: string, plugin: ActivePlugin, op: PluginOperationRow): Promise<PluginOperationRow> {
     const repo = companyData.forCompany(companyId).plugins
     if (!plugin.manifest.objects[op.object]?.endpoints.get || op.externalId === null) return op
-    const r = await connector.call(companyId, plugin, { endpoint: 'get', object: op.object, id: op.externalId, query: { properties: ['hs_object_id'] } }, async () => null)
+    const r = await connector.call(companyId, plugin, { endpoint: 'get', object: op.object, id: op.externalId, query: wire.getQuery({ properties: [wire.idOnly] }) }, async () => null)
     if (!r.ok && r.kind === 'refused' && r.status === 404) repo.updateOperation(op.id, { state: 'observed', reason: 'gone-actor-unknown' }, clock.now())
     else if (r.ok) repo.updateOperation(op.id, { state: 'sent-unknown', reason: 'still-there' }, clock.now())
     return repo.operation(op.id)!

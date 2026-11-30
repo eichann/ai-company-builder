@@ -6,7 +6,7 @@
  * create that is never automatic) is not refused any more: the request is
  * made instead.
  *   1. `prepareApproval` (plugin-operations.ts) runs every check a direct run
- *      would, reads HubSpot's raw value of each property now and builds the
+ *      would, reads the outside system's raw value of each property now and builds the
  *      payload; nothing is sent.
  *   2. The payload's canonical text is stored as version 1 of the request's
  *      fixed content (`fixed_payloads`) and the `approval` record is created
@@ -21,8 +21,8 @@
  *      version's — and the request is still pending. Approvals of one request
  *      are serialised here and the state is a compare-and-set, so it is used
  *      once. Then `executeApproved` re-checks everything and sends exactly the
- *      payload's raw values only while HubSpot still holds `rawBefore`.
- *      applied → `approved` (+ a 「決めたこと」 by the approver); HubSpot or the
+ *      payload's raw values only while the outside system still holds `rawBefore`.
+ *      applied → `approved` (+ a 「決めたこと」 by the approver); the outside system or the
  *      settings changed → `stale` (nothing written); a send that failed or
  *      whose answer was lost → `failed` with the operation id (never retried);
  *      anything else (a stop, the plugin off) → refused, still pending.
@@ -63,6 +63,7 @@ import { currentTypes, ensureCoreTypes } from './record-index'
 import { RECORDS_DISABLED } from './records'
 import { titleWords } from './plugin-operation-similar'
 import { createSourceSlots, type SourceSlots } from './source-slots'
+import type { OutsideWords } from './outside-words'
 
 const TYPE = 'approval'
 export const APPROVAL_NOT_FOUND = { error: '承認のお願いが見つかりません', code: 'APPROVAL_NOT_FOUND' }
@@ -70,7 +71,6 @@ export const APPROVAL_NOT_FOUND = { error: '承認のお願いが見つかりま
 export const APPROVER_CANNOT_READ = { error: '承認する人がこの記録を見られないため、お願いできません。管理者に相談してください。', code: 'APPROVER_CANNOT_READ' }
 /** The ledger note when a create is found to be the same as an existing record (never names it: the link holds it). */
 export const SAME_AS_NOTE = 'すでにある記録と同じため、作りませんでした'
-export const STALE_TEXT = 'HubSpot 側で変わっています。もう一度お願いし直してください'
 /** Codes of executeApproved meaning "what was approved no longer matches": the request is used up as stale. */
 const STALE_CODES = new Set(['CHANGED_OUTSIDE', 'APPROVAL_STALE', 'VERSION_CONFLICT', 'ACCOUNT_CHANGED', 'NOT_LINKED'])
 const LIST_MAX = 50
@@ -111,6 +111,8 @@ export interface ApprovalDeps {
   actsFor?: (companyId: string, userId: string) => string[]
   /** The plugin as installed (labels, mapping) even while stopped; null when unknown. Display only. */
   plugin: (companyId: string, pluginId: string) => Promise<ActivePlugin | null>
+  /** The sentences naming the outside system a plugin reaches (`plugins.outsideWordsFor`): a stale request's text. */
+  outsideWords: (companyId: string, pluginId: string) => OutsideWords
   /** 出どころ (services/source-slots.ts): a create's source and the pending requests on it the requester may see (default: over `companyData`). */
   slots?: SourceSlots
   /** A member's display name (「すでに〇〇さんがお願いを出しています」); none → 「ほかの人」. */
@@ -713,9 +715,10 @@ export function createApprovalService(deps: ApprovalDeps) {
           const code = typeof result.body.code === 'string' ? result.body.code : ''
           const op = isObj(result.body.operation) ? result.body.operation as unknown as PluginOperationRecordView : null
           if (STALE_CODES.has(code)) {
-            const t = settle('stale', {}, STALE_TEXT, false)
+            const staleText = deps.outsideWords(member.companyId, payload.plugin.id).staleApproval
+            const t = settle('stale', {}, staleText, false)
             if (!t.ok) logError('approvals', 'Marking an approval stale failed', undefined, { company: member.companyId, reason: t.reason })
-            return refuse('conflict', STALE_TEXT, { code, ...(await after().then(v => (v ? { approval: v } : {}))) })
+            return refuse('conflict', staleText, { code, ...(await after().then(v => (v ? { approval: v } : {}))) })
           }
           if (op) {
             // Sent and refused, or not known to have arrived: the approval is used (never retried automatically).

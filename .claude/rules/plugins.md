@@ -29,6 +29,10 @@ paths:
   - "server/tests/integration/plugins.test.ts"
   - "server/src/adapters/upstream-practice.ts"
   - "server/src/services/plugin-connector.ts"
+  - "server/src/ports/connector-wire.ts"
+  - "server/src/adapters/crm-hubspot.ts"
+  - "server/src/services/outside-words.ts"
+  - "shared/testing/service-names.ts"
   - "server/src/services/plugin-import.ts"
   - "server/tests/unit/plugin-connector.test.ts"
   - "server/tests/unit/plugin-schema-migrations.test.ts"
@@ -1424,10 +1428,17 @@ plugin's switch:
 - The key: `vault.reveal` right before each attempt, only into the service's credential header
   (`Authorization: Bearer` for HubSpot); never logged, stored, returned or put in an error. Error
   answers' bodies are dropped (they could echo what was sent).
-- Wire format: HubSpot's CRM API (search `{ filterGroups, properties, sorts, limit, after }` →
-  `{ results, paging.next.after, total }`; objects `{ id, properties, associations }`; account
-  `{ portalId }`; `pipeline` and `hs_lastmodifieddate` for the import window). Another shape
-  needs another connector kind in the core — never conditions in a declaration (§8-1).
+- Wire format: the services build every request body and query and read every answer only
+  through the port `ports/connector-wire.ts` (`ConnectorWire`: `searchBody` / `searchPage`,
+  `getQuery`, `objectOf`, `idOf`, `updateBody`, `createBody`, `accountOf`, `propertyList`,
+  `contactOf`, and the property names `lastModified`, `pipeline`, `idOnly`, `contacts`). The one
+  implementation is HubSpot's CRM API, `adapters/crm-hubspot.ts` (search `{ filterGroups,
+  properties, sorts, limit, after }` → `{ results, paging.next.after, total }`; objects `{ id,
+  properties, associations }`; account `{ portalId }`; `pipeline` and `hs_lastmodifieddate` for the
+  import window), handed in by the composition root. Another shape is another adapter behind the
+  same port (chosen per declaration there) — never conditions in a declaration (§8-1), never a
+  service name in a service. Test: `tests/unit/crm-hubspot.test.ts` pins each shape as the
+  services built it before (the fake HubSpot ignores operators and sort direction, so it cannot).
 - **Pace**: per company × connection at most 80 requests per 10 s and 4 searches per second
   (HubSpot Free / Starter: 100 per 10 s, search 5 per second; headroom for scripts on the same
   key), waiting rather than failing.
@@ -1443,12 +1454,45 @@ plugin's switch:
   §6.5). A refusal sends nothing.
 
 - **A deal's contacts for outbound mail** (milestone 4 G8, `outbound-mail.md`):
-  `pluginImport.dealContacts(member, dealRecordId)` reads, fresh, the deal's `get` with
-  `associations=contacts` and each contact's `get` (properties `email`, `firstname`, `lastname` —
-  HubSpot's wire format) through the declared object `contact` (a `get` only, no record type: people
-  are never imported). Only for a deal the member may read, imported through the current connection,
-  by a member in the connection's read scope (`plugins.readAllowed`); the account is checked first;
-  nothing is stored. A package without a `contact` object offers no HubSpot recipients.
+  `pluginImport.recordContacts(member, recordId)` reads, fresh, the record's `get` with its
+  contacts' association and each contact's `get` (the wire's `contacts`: HubSpot's `contacts`,
+  `email`, `firstname`, `lastname`) through the declared object `contact` (`CONTACT_OBJECT`, a
+  `get` only, no record type: people are never imported). Only for a deal the member may read,
+  imported through the current connection, by a member in the connection's read scope
+  (`plugins.readAllowed`); the account is checked first; nothing is stored. A package without a
+  `contact` object offers no contacts. **Declaring it is the capability** "can provide contacts":
+  `plugins.contactProviders(companyId)` lists the display names of the installed connectors that
+  have it, and outbound mail asks that, never a connector by name.
+
+## The outside system's name (owner decision D13, 2026-11-30)
+
+The core (`server/src/services`, `routes`, `ports`, `shared/core`, the app) **names no connected
+service** — not in a condition, not in a sentence for members, not in a comment. How a service
+speaks goes in its declaration, or, when a declaration cannot say it, in one adapter behind a port
+(`ports/connector-wire.ts` ← `adapters/crm-hubspot.ts`); a feature asks a capability ("a connector
+that can provide contacts"); a member reads the service's **display name**.
+
+- **The display name** (`services/outside-words.ts` `outsideName`): the key broker's label of a
+  built-in service (`builtinBrokerService(service).label`: 「HubSpot」), else the connector
+  declaration's `label`. `plugins.outsideLabel(companyId, pluginId)` finds it for a connector or a
+  business plugin's connector — from the installed versions on the shelf, else the newest the company
+  may use — also while the plugin cannot run (for the sentence saying so); unknown → 「つなぎ先」.
+- **Every sentence naming it** is in `outsideWords(name)` (`plugins.outsideWordsFor(companyId,
+  pluginId)`): the undo notices, 「もう一度作る」's warning, not running, the account checks, reads
+  and writes that failed, a stale approval, the auto acknowledgement — and `notAConnectorText`.
+  For 「HubSpot」 each reads word for word as the hard-coded text it replaced (test
+  `tests/unit/outside-words.test.ts`); a contract-3 connector's 「いまは … とつながっていません」 now
+  names its own service (it said HubSpot before).
+- **The guard**: `server/tests/unit/no-service-names.test.ts` (services, routes, ports,
+  `shared/core`) and `client/tests/no-service-names.test.ts` (the app, tests not scanned) fail on any
+  mention of a name in `SERVICE_NAMES` (`shared/testing/service-names.ts`: `hubspot`, `lstep`,
+  `newtm`, `salesforce`, `kintone`; any case, snake / kebab / camelCase, not inside another word).
+  Allowed, each with its reason: the key broker's built-in list (`shared/core/key-broker.ts`), a
+  site's folders (`client/connectors/`, `connector-maps/`, `browser-lines/`), the app's composition
+  root (`electron/main.ts`), the plugin trust fixtures script. Mentions from before the rule are a
+  per-file count (`KNOWN`) that **only shrinks** (a lower count fails until the number is lowered).
+  A new connector's name goes into `SERVICE_NAMES` when it is planned. A PR touching a connector
+  states 「本体に増えたサービス名：0件」 with `git grep -i <name> server/src shared/core client`.
 
 ## Import (P5, `services/plugin-import.ts`)
 
@@ -1764,9 +1808,9 @@ The server gate is the pair business plugin × operation, and inside a step's ru
   a business plugin's; the text being edited (or the mapping in force) parsed for this company like a save (400
   `MAPPING_INVALID` + `errors`), then each mapped object's declared `properties_list` read through
   the connector and `checkMappingAgainstProperties` applied → `PluginMappingCheck` (per object
-  `errors` / `warnings`, sentences only). HubSpot's answer is read as `{ results: [{ name, type,
-  calculated, modificationMetadata.readOnlyValue, options, externalOptions }] }`
-  (`propertiesFromAnswer`; owners are `externalOptions`, translated by `people`).
+  `errors` / `warnings`, sentences only). The answer is read by the wire's `propertyList`
+  (HubSpot's `{ results: [{ name, type, calculated, modificationMetadata.readOnlyValue, options,
+  externalOptions }] }`; owners are `externalOptions`, translated by `people`).
 - It works **before the plugin is on and before its auto fields are acknowledged** (checking
   comes first): `plugins.forChecking` requires the business plugin's install and its connector's
   (neither stopped by the operator, the same package fingerprints, a version it accepts) and a

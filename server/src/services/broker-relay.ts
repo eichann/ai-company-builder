@@ -511,7 +511,7 @@ export function createBrokerRelay(deps: BrokerRelayDeps) {
       if (!path || path.path.includes(token)) return jsonError(400, 'ACB_BAD_PATH', '宛先のパスの書き方が正しくありません。', grant)
       const { pathPrefixes, models } = grant.destinations
       // A built-in service's key saved with another service's host (before the server refused that):
-      // never used, so a HubSpot key cannot reach Gemini's host. The admin page marks it to fix.
+      // never used, so one built-in service's key cannot reach another's host. The admin page marks it to fix.
       if (builtin && builtinHostsOutside(builtin.service, grant.destinations.hosts).length > 0) {
         return jsonError(403, 'ACB_DESTINATION_NOT_ALLOWED', `この ${builtin.label} の鍵は送り先の設定が正しくないため使えません。管理者に「API キー」の画面で鍵の設定を直してもらってください。`, grant)
       }
@@ -540,7 +540,7 @@ export function createBrokerRelay(deps: BrokerRelayDeps) {
         if (!reads) return jsonError(403, 'ACB_MANAGED_BY_PLUGIN', `${target.label} の書き換えは、ACB のプラグインの決まった操作からだけ行えます（ここからは読むだけです）。`, grant)
         if (!managed.mayRead) return jsonError(403, 'ACB_READ_NOT_ALLOWED', `${target.label} は、管理者が決めた「中継で読める人」だけがここから読めます。`, grant)
       }
-      // 2b. The company keeps this service read-only (HubSpot once its plugin is on: writes go only through
+      // 2b. The company keeps this service read-only (a connector's service once its plugin is on: writes go only through
       // the plugin's typed operations, which never pass here): only reads are forwarded.
       // A method-override header would let a "GET" write on some APIs: refused while read-only.
       if (keyBroker.relayReadOnly(grant.companyId, req.service)

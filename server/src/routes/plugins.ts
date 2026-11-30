@@ -12,7 +12,7 @@
  *   PUT  /plugins/:pluginId/read-scope         { departmentIds, userIds } who may read it through the relay
  *   PUT  /plugins/:pluginId/mapping            { text } a new mapping version
  *   POST /plugins/:pluginId/mapping/restore    { version } an earlier mapping as the next version
- *   POST /plugins/:pluginId/mapping/check      { text? } 「HubSpot に聞いて確かめる」: the mapping against the outside property list
+ *   POST /plugins/:pluginId/mapping/check      { text? } 「<the outside system> に聞いて確かめる」: the mapping against the outside property list
  *   POST /plugins/:pluginId/import             bring the outside objects into the company map (one run per company)
  *   POST /plugins/:pluginId/connection/renew   the outside account changed on purpose: a new connection
  *

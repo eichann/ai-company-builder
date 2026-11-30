@@ -4,8 +4,8 @@
  * check), the app (the core-drawn mail card) and tests.
  *
  * - Recipients are **verified recipients** only: an address found in a source
- *   other than the AI — the meeting's calendar attendees, the HubSpot contacts
- *   of the deal, ACB members (CC), or one a person typed on the screen
+ *   other than the AI — the meeting's calendar attendees, the contacts of the
+ *   まとまり in its outside system, ACB members (CC), or one a person typed on the screen
  *   (「あなたが入力」). A draft names them by `ref`; an address the AI wrote
  *   that is in none of these is not even offered (the server keeps refs, not
  *   the AI's text).
@@ -25,6 +25,13 @@ import { japanDateTime } from './task-settings'
 
 export const RECIPIENT_SOURCES = ['calendar', 'hubspot', 'member', 'typed', 'thread'] as const
 export type RecipientSource = typeof RECIPIENT_SOURCES[number]
+/**
+ * The source of a まとまり's contacts in its outside system, offered by any connector that can provide
+ * contacts (asked by that capability, never by name). Its stored value is a wire value: every ref is a
+ * hash over it, stored rows and released apps carry it, so it keeps the spelling of the first such
+ * connector.
+ */
+export const CONTACTS_SOURCE = 'hubspot' satisfies RecipientSource
 
 export const RECIPIENT_SOURCE_LABELS: Record<RecipientSource, string> = {
   calendar: 'カレンダーの参加者',

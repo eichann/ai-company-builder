@@ -11,15 +11,14 @@
  * logged, returned, stored or put in an error. Answers are read as JSON
  * (≤ 5 MB); an error answer's body is dropped (it could echo what was sent).
  *
- * Wire format: HubSpot's CRM API (search bodies `{ filterGroups, properties,
- * sorts, limit, after }`, answers `{ results, paging.next.after }`, objects
- * `{ id, properties, updatedAt, associations }`, account details
- * `{ portalId }`). A system with another shape needs another connector kind
- * in the core, not conditions in a declaration (owner rule §8-1).
+ * Wire format: this module sends the bodies and queries it is given and hands
+ * the answers back as JSON; what they look like is the outside system's, built
+ * and read only through `ports/connector-wire.ts` (one adapter per shape). A
+ * system with another shape needs another adapter, not conditions in a
+ * declaration (owner rule §8-1).
  *
- * Pace and retries (HubSpot's limits: 100 requests per 10 s per key on Free
- * / Starter, search 5 per second; HubSpot does not say how long to wait after
- * a 429): per company and connection at most 80 requests per 10 s and 4
+ * Pace and retries (below the first connector's published limits: the adapter
+ * names them): per company and connection at most 80 requests per 10 s and 4
  * searches per second (headroom for scripts sharing the key), waiting rather
  * than failing. Retries depend on the kind of call (review §5.6):
  * - reads (GET, search): after a 429, a 5xx or a failure before anything was
@@ -42,7 +41,7 @@ import { EXTERNAL_ID_RE, type PluginEndpoint, type PluginEndpointName } from '..
 import type { UpstreamClient, UpstreamFailure } from '../ports/upstream'
 import type { ActivePlugin } from './plugins'
 
-/** One outside id as it may appear in a path (HubSpot's are digits). */
+/** One outside id as it may appear in a path (a plain id: `EXTERNAL_ID_RE`). */
 export { EXTERNAL_ID_RE }
 
 export type ConnectorEndpoint = PluginEndpointName | 'account_info'
