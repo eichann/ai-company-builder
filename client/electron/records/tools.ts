@@ -53,6 +53,7 @@ import { RECORD_ID_RE } from '../../../shared/core/records'
 import { JOB_PROPOSAL_INSTRUCTIONS, JOB_PROPOSAL_PLACES_TOOL, jobCandidateSummaryForAi, jobProposalRefusalForAi, jobProposalToolSpecs } from './job-proposal-tools'
 import { isJobCandidateId } from '../../../shared/core/job-proposals'
 import type { JobProposalCardRef } from '../../shared/job-proposals'
+import type { TurnTools } from '../../shared/tomari-tools'
 
 export const RECORDS_SERVER = 'acb_records'
 export const recordToolId = (name: string) => `mcp__${RECORDS_SERVER}__${name}`
@@ -118,6 +119,31 @@ export interface RecordToolSpec extends RecordToolDescriptor {
   askedTurnOnly?: true
   /** 「部署に出す案」 (`records_propose_share`): the answer becomes the app's card; nothing is shared until the member presses it. */
   shareProposal?: true
+  /** A refusal of a validated input before any call (null: go on), e.g. とまり's records_create naming another person. */
+  check?(input: Record<string, unknown>): { error: string; code: string } | null
+}
+
+/**
+ * What a turn's record tools leave out (`client/shared/tomari-tools.ts`, とまり design §5-2, D7, D19); absent = an
+ * ordinary consultation's tools. `actionsAtRequest: false` — no action the AI may run only at the member's request
+ * and none that ends the record (完了・終わりにする・アーカイブ・AI が判断して終わりにする … become the member's own press on
+ * a card), and no undo. `othersInRecords: false` — records_create makes only the member's own owner-only record and
+ * refuses any person field (an assignee, a reviewer); no action that takes a person or tells anyone (`notify`).
+ */
+export type RecordTurnTools = Pick<TurnTools, 'actionsAtRequest' | 'othersInRecords'>
+
+/** とまり's words for records_create (no placement, no other person: T8's 頼む案 card asks someone else). */
+const OWN_RECORD_WORDS = 'ここで作れるのは、メンバー本人だけに見える自分用の記録だけ（担当は本人、ほかの人には見えない）。担当・確かめる人など人の欄は入れない（入れると断られる）。' +
+  'ほかの人に頼む・部署に出すことは、この道具ではできない。 / Only the member\'s own owner-only record (assigned to them, seen by no one else); never a person field (refused). Asking someone else or a department is not done with this tool.'
+
+/** The person fields of a type (kind `person`): what only another path may set for とまり. */
+function personFields(t: TypeDefinition): string[] {
+  return Object.entries(t.fields).filter(([, f]) => f.kind === 'person').map(([name]) => name)
+}
+
+/** An action that takes a person to hand the record to or name (an actor argument the server fills is not one). */
+function actionNamesPerson(t: TypeDefinition, action: string, args: Record<string, FieldKind>): boolean {
+  return Object.entries(args).some(([arg, kind]) => kind === 'person' && !isActorArg(t.name, action, arg))
 }
 
 const id = z.string().regex(/^[a-z][a-z0-9_]{0,39}-[0-9a-z]{6,32}$/)
@@ -565,8 +591,10 @@ const UNDO_TOOL: RecordToolSpec = {
  * (the server refuses them anyway) — and a feature's own tools (decisions_record,
  * minutes_link_bundle) are offered only while it is on, whatever types exist.
  */
-export function actionToolSpecs(types: TypeDefinition[], place: { department?: string | null; companyScreen?: boolean; askedTurn?: boolean } = {}, features: CompanyFeatures = DEFAULT_FEATURES): RecordToolSpec[] {
+export function actionToolSpecs(types: TypeDefinition[], place: { department?: string | null; companyScreen?: boolean; askedTurn?: boolean; tools?: RecordTurnTools } = {}, features: CompanyFeatures = DEFAULT_FEATURES): RecordToolSpec[] {
   const specs: RecordToolSpec[] = []
+  const othersInRecords = place.tools?.othersInRecords !== false
+  const actionsAtRequest = place.tools?.actionsAtRequest !== false
   const live = types.filter(t => !typeIsViewOnly(t.name, features))
   // Service-owned types (議事録・承認のお願い・送るメール・決めたこと) are made by the server's own steps only.
   const creatable = live.filter(t => t.storage !== 'file' && !SERVICE_OWNED_TYPES.includes(t.name)).map(t => t.name)
@@ -581,24 +609,34 @@ export function actionToolSpecs(types: TypeDefinition[], place: { department?: s
         type: z.enum(creatable as [string, ...string[]]), title: z.string().min(1).max(200), summary: z.string().max(300).optional(),
         fields: z.record(z.string(), z.union([scalar, z.array(z.string().min(1).max(TAG_MAX_LENGTH)).max(TAGS_MAX_COUNT)])).optional()
           .describe('サーバーの欄。タグの欄は文字の並び / server fields; a tags field takes a list of strings'), links: z.record(z.string(), z.union([z.string(), z.array(z.string()).max(50)])).optional(),
-        personal: z.boolean().optional().describe('省く＝おまかせ（ほかの人が出てこなければ自分用）。true = 自分用（メンバー本人だけが見る。管理者にも見えない。担当は本人だけ）。false = 部署のやること / leave out = decided for you (owner-only unless someone else is involved); true = owner-only; false = a department\'s'),
+        ...(othersInRecords ? { personal: z.boolean().optional().describe('省く＝おまかせ（ほかの人が出てこなければ自分用）。true = 自分用（メンバー本人だけが見る。管理者にも見えない。担当は本人だけ）。false = 部署のやること / leave out = decided for you (owner-only unless someone else is involved); true = owner-only; false = a department\'s'),
         folder: z.string().min(1).max(200).optional().describe('置く部署のフォルダ（メンバーがほかの部署を名指ししたときだけ。省くと相談を始めた部署） / the department folder, only when the member names another department (default: the consultation\'s)'),
-        place: z.literal('company').optional().describe('"company" = 会社のみんなに見せる（メンバーが会社全体・全社と言ったときだけ。folder・personal と一緒にはしない） / "company" = the whole company, only when the member asks for it (never with folder or personal)'),
+        place: z.literal('company').optional().describe('"company" = 会社のみんなに見せる（メンバーが会社全体・全社と言ったときだけ。folder・personal と一緒にはしない） / "company" = the whole company, only when the member asks for it (never with folder or personal)') } : {}),
         quote: z.string().min(MINUTES_QUOTE_MIN).max(MINUTES_QUOTE_MAX).optional().describe('会議から作るとき（links.meeting と一緒に）：根拠になった議事録の文をそのまま写す（作り話や要約はだめ）。同じ会議で同じ根拠の案がもうあれば新しくは作られず、それが返る（reused・「同じ根拠の案がもうあります」）。件名が似た案があれば両方残り similar が付く。通し番号の目印（task:1 など）は付けない / for an output of a meeting (with links.meeting): the minutes text it rests on, copied exactly. The same basis in the same meeting returns the existing candidate (reused); a close title is kept and marked `similar`. Never invent serial keys such as task:1'),
         state: z.string().max(40).optional().describe('始める状態（型の create_states のどれか。例 task の preparing＝AI が下ごしらえしてから担当に渡す）。ふつうは省く / the state to start in (one of the type\'s create_states, e.g. task preparing: the AI prepares first, then hands it over); normally leave out'),
       }).strict(),
       description: `サーバーだけに置く記録（${creatable.join(', ')}）を作る。依頼した人は自分になる。人や顧客の名前ではなく id を使う。` +
         `links に使えるつながりは型ごとに決まっている（${linkNames}）。ほかの名前は断られる。` +
-        PLACEMENT_WORDS +
+        (othersInRecords ? PLACEMENT_WORDS : '') +
         `Create a server-only record (${creatable.join(', ')}). Name people and customers by id. \`links\` takes only the type's own link names (${linkNames}); any other is refused. ` +
-        PLACEMENT_WORDS_EN,
+        (othersInRecords ? PLACEMENT_WORDS_EN : OWN_RECORD_WORDS),
       // The consultation's department goes along as the server's default place (records.md "Where the AI puts a request");
       // on the 全社 tab, 全社 said on purpose (records.md "全社 is a choice"); an unattended run says neither.
       // 全社 said by the AI goes without the screen's hints and as 「部署のやること」 (`personal: false`), so a server from
       // before `place` (which ignores it) places a request in the whole company too, never in the screen's department.
+      // とまり (othersInRecords false): always the member's own owner-only record; a person field is refused before the call.
+      ...(othersInRecords ? {} : {
+        check: (input: Record<string, unknown>) => {
+          const t = types.find(x => x.name === input.type)
+          const named = t ? personFields(t).filter(f => (input.fields as Record<string, unknown> | undefined)?.[f] !== undefined) : []
+          return named.length > 0
+            ? { code: 'OTHERS_NOT_HERE', error: `ここでは人の欄（${named.join(', ')}）を入れられません。自分用の記録だけ作れます。ほかの人に頼むときは、頼む案を出してメンバーに押してもらいます。 / Person fields are not taken here: only the member's own record.` }
+            : null
+        },
+      }),
       request: input => ({
         method: 'POST', path: '/item',
-        body: input.place === 'company' ? { ...input, personal: input.personal ?? false }
+        body: !othersInRecords ? { ...input, personal: true } : input.place === 'company' ? { ...input, personal: input.personal ?? false }
           : place.department ? { ...input, defaultFolder: place.department } : place.companyScreen ? { ...input, defaultPlace: 'company' } : input,
       }),
       format: createdAnswer,
@@ -610,6 +648,12 @@ export function actionToolSpecs(types: TypeDefinition[], place: { department?: s
     for (const [name, a] of Object.entries(t.actions)) {
       // Only the server's own services run it (`who: [system]`, interaction 8's 「受信トレイから外れた」).
       if (isSystemOnly(a.who)) continue
+      // とまり (design §5-2, D19): an action the AI may run only at the member's request, or one that ends the record
+      // (its `to` a final state: 完了・中止・AI が判断して終わりにする …), is the member's own press on a card.
+      if (!actionsAtRequest && (!a.who.includes('ai') || (a.to !== null && t.final.includes(a.to)))) continue
+      // とまり (D7, §1-2 「人に頼む・知らせる」はしない): an action that takes a person (担当を替える, 見てもらう …) or tells
+      // anyone (`notify`: handing a prepared やること to its assignee, 期限を変える …) — T8's card, not a tool.
+      if (!othersInRecords && (actionNamesPerson(t, name, a.args) || a.notify.length > 0)) continue
       const tool = `${t.name}__${name}`
       if (!TOOL_NAME_RE.test(tool)) continue
       const shape: Record<string, ZodTypeAny> = {
@@ -679,7 +723,7 @@ export function actionToolSpecs(types: TypeDefinition[], place: { department?: s
     }
   }
   // 「取り消して」 (records.md "The AI at the member's request"): only in a turn the member started.
-  if (place.askedTurn === true) specs.push(UNDO_TOOL)
+  if (place.askedTurn === true && actionsAtRequest) specs.push(UNDO_TOOL)
   // Linking files later: types with a `file` link whose definition lets the AI act (the server checks again).
   const linkable = live.filter(t => !SERVICE_STATE_TYPES.includes(t.name) && Object.values(t.links).some(l => l.target === 'file')
     && Object.values(t.actions).some(a => a.who.includes('ai')))
@@ -1046,6 +1090,8 @@ export interface RecordToolsOptions {
   /** Card ids (default: random). */
   newId?: () => string
   now?: () => Date
+  /** What this turn's tools leave out (とまり, `RecordTurnTools`); absent = an ordinary consultation's. */
+  tools?: RecordTurnTools
 }
 
 /**
@@ -1084,7 +1130,7 @@ export async function createRecordTools(access: RecordTurnAccess, signal?: Abort
   // A feature's tools follow the feature, not whether its type exists (the types stay installed).
   const specs: RecordToolSpec[] = [
     ...LOOKUPS, ...(types.some(t => t.name === 'meeting') ? [minutesReadTool(features)] : []), ...(types.some(t => t.name === 'approval') ? APPROVAL_LOOKUPS : []),
-    ...(access.scope === 'act' ? actionToolSpecs(types, { department: options.department, companyScreen: options.companyScreen, askedTurn }, features) : []), ...pluginToolSpecs(plugins, access.scope === 'act'), ...pluginCallToolSpecs(plugins), ...mail,
+    ...(access.scope === 'act' ? actionToolSpecs(types, { department: options.department, companyScreen: options.companyScreen, askedTurn, tools: options.tools }, features) : []), ...pluginToolSpecs(plugins, access.scope === 'act'), ...pluginCallToolSpecs(plugins), ...mail,
     ...(offersJobProposals ? jobProposalToolSpecs() : []),
     // 「部署に出す」 widens who sees it and is never taken back: the AI only proposes it, in a turn the member started.
     ...(askedTurn && options.onShareProposal && options.companyId ? [SHARE_PROPOSAL_TOOL] : []),
@@ -1147,7 +1193,7 @@ export async function createRecordTools(access: RecordTurnAccess, signal?: Abort
       if (spec.mailCard === 'changed' && parsed.data.attachments !== undefined) return mailWithFiles(spec, parsed.data)
       // A meeting output's basis quote, checked against the minutes this turn read (the source's slot:
       // the quote is the candidate's identity). The server cannot read the minutes at create time.
-      const missed = quoteMissing(spec.name, parsed.data)
+      const missed = quoteMissing(spec.name, parsed.data) ?? spec.check?.(parsed.data) ?? null
       if (missed) return JSON.stringify(missed)
       const req = spec.request(parsed.data)
       if (spec.card) return runUpdate(spec.card, parsed.data, req)

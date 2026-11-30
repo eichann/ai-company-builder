@@ -10,9 +10,13 @@ import type { PathGuard } from '../features/ports'
 import type { PrivateFolderGuards } from '../features/private-folders/guards'
 import { notDownloadedFolders } from '../sync/not-downloaded'
 import type { ExtraRecordTools, RecordToolProvider } from './tools'
+import type { RecordTurnAccess } from './api'
 import type { JobWriteArea } from '../../shared/ai-turn-steps/job'
 import type { DriveOverwriteCard } from '../../shared/drive-overwrite'
 import type { WritingStyleKey } from '../../../shared/types/writing-style'
+import { createInsightsTool, type InsightsToolDeps } from '../features/insights/tool'
+import { createTomariTools, type TomariToolDeps } from '../features/tomari/tools'
+import type { TurnTools } from '../../shared/tomari-tools'
 
 export interface RecordToolProviderDeps {
   /** Google Drive (google-drive.md): only where the app can show Google Picker. */
@@ -37,6 +41,8 @@ export interface RecordToolProviderDeps {
    * key, handed beside the thread `inbox_read` reads; null when none or the member's check is off.
    */
   writingStyle?: (companyId: string) => ((key: WritingStyleKey | null | undefined) => string | null) | null
+  /** とまり's read tools (気づき, 「頼んだこと」): offered only in a turn whose `tools.tomariReads` is on; absent = none. */
+  tomariReads?: InsightsToolDeps & TomariToolDeps
 }
 
 /** The turn the tools are for: its company and the consultation's company folder. */
@@ -51,6 +57,13 @@ export interface RecordToolTurn {
   onDriveOverwrite?: (card: DriveOverwriteCard) => void
   /** The consultation's folder is the member's own working folder (a company without the shared folder). */
   workingFolder?: boolean
+  /** What this turn's tools leave out or add (とまり, `client/shared/tomari-tools.ts`); absent = an ordinary consultation's. */
+  tools?: Pick<TurnTools, 'drive' | 'tomariReads' | 'actionsAtRequest'>
+}
+
+/** The same token seen as a read token: a provider then offers its reads only (the server still decides each call). */
+function readOnlyAccess(access: RecordTurnAccess): RecordTurnAccess {
+  return { scope: 'read', boundToRun: access.boundToRun, memberTurn: false, call: access.call.bind(access), close: () => access.close() }
 }
 
 export function recordToolProviders(deps: RecordToolProviderDeps, turn: RecordToolTurn): RecordToolProvider[] {
@@ -63,7 +76,8 @@ export function recordToolProviders(deps: RecordToolProviderDeps, turn: RecordTo
   const job = turn.conversationId ? deps.jobDelivery?.(turn.conversationId) ?? null : null
   const jobAsksDrive = job === null || job.connector === 'google'
   // Google Drive's tools (google-drive.md); each turn asks the server whether Drive is set up for the company.
-  if (drivePicking && paths && jobAsksDrive) {
+  // とまり: no Drive (file work is handed to an ordinary consultation).
+  if (drivePicking && paths && jobAsksDrive && turn.tools?.drive !== false) {
     // A scheduled job's run: drive_put reads only from its own deliverable area (`<place>/.personal/<folder>/`), never
     // another company file (a prompt could otherwise send any file the member reads into the job's folder); no area → none.
     const area = turn.conversationId ? deps.jobWriteArea?.(turn.conversationId) ?? null : null
@@ -84,12 +98,23 @@ export function recordToolProviders(deps: RecordToolProviderDeps, turn: RecordTo
   // The member's own writing-style summary rides beside a thread read for a reply (features/writing-style).
   // Bound now, to the member this turn is for: another sign-in later gets nothing through it.
   const writingStyle = deps.writingStyle?.(turn.companyId) ?? undefined
-  providers.push((access, signal, t) => (t && !t.features.inbox ? Promise.resolve(null) : createInboxTools(access, signal, writingStyle)))
+  // とまり (tomari-tools.ts `actionsAtRequest`): the inbox's reads only — its judgement and reply check end or complete
+  // records, so its tools are made as for a read token.
+  const inboxReadsOnly = turn.tools?.actionsAtRequest === false
+  providers.push((access, signal, t) => (t && !t.features.inbox ? Promise.resolve(null)
+    : createInboxTools(inboxReadsOnly ? readOnlyAccess(access) : access, signal, writingStyle)))
   // lane B ▲
   // lane C ▼
   // A task's wait that is over (ai-turns.md): the wait-over step's one read of its task.
   providers.push((access, signal) => createTaskWaitTools(access, signal))
   // lane C ▲
+  // とまり's own reads (tomari-tools.ts): only in its turn, with the member's permissions now (features/insights/tool.ts,
+  // features/tomari/tools.ts).
+  const tomariReads = turn.tools?.tomariReads === true ? deps.tomariReads : undefined
+  if (tomariReads) {
+    providers.push((access, signal) => Promise.resolve(createInsightsTool(tomariReads, turn.companyId, access, signal)))
+    providers.push((access, signal) => Promise.resolve(createTomariTools(tomariReads, turn.companyId, access, signal)))
+  }
   // A scheduled job's run (jobs.md): its one report, only in the consultation main holds the run for.
   const report = turn.conversationId ? deps.jobReport?.(turn.conversationId) ?? null : null
   if (report) providers.push(() => Promise.resolve(createJobReportTools(report)))
