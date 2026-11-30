@@ -1300,8 +1300,9 @@ unchanged (storage keeps that meaning; what a create may leave unsaid is "全社
   to never create a record naming another person (`othersInRecords: false`, refused before any call); the AI's
   `records_propose_ask` draws a card and writes nothing, and ［頼む］ is the member's own `tasks:create` with their session
   after reading the source record again (another version → nothing) and finding no open やること of the same title
-  (`chat-and-agents.md` 「「頼む案」 and the consultations とまり handed work to」). The server still lets the AI's token create
-  for someone else in an ordinary consultation (U4, stage 2: `aiPlacement`).
+  (`chat-and-agents.md` 「「頼む案」 and the consultations とまり handed work to」). Since U4 (stage 2) the server refuses the
+  AI's create naming anyone else in every consultation ("Where the AI puts a request": `AI_ASKS_BY_CARD`), and every
+  consultation the member is in gets the card.
 - Tests: `server/tests/unit/record-personal.test.ts` (another member, a manager, an admin and the
   company owner get a missing record's answers on every route; query / count / text / my-turn
   exclude it; links to it refused alike and links from it hidden; `set_bundle` into an owner-only
@@ -1469,14 +1470,26 @@ folder the creator's own department ("A task and its 案件・プロジェクト
 - **About the member alone** — no `personal`, no `folder`, and no assignee or the member
   themself → `personal: true` (owner-only, above), assignee = the member (their turn). A business
   plugin's type is never made owner-only (it falls to the next rule).
-- **Another person, or a department asked for** — an assignee other than the member, or
-  `personal: false` (「部署のやることにして」) → `folder` = the one the AI named, else the app's
+- **Never another person** (とまり design D7, piece U4, 2026-12-01): a create whose person field (any field of kind
+  `person`: 担当・確かめる人・頼んだ人・責任者, a company's or a plugin's too) holds a member other than the token's member is
+  refused **before anything else is checked or written** — 403 `AI_ASKS_BY_CARD` (`refusals.ts`; one sentence, naming
+  no one and no place), whatever the type, the place, the gate or the token (a member's turn, a run). Such a record
+  would reach that person at once with nobody having pressed anything; the member asks through the 「頼む案」 card
+  (`chat-and-agents.md`) or the task list's ［頼む］ — a person's create (session) is untouched. **One exception: a
+  meeting's output** — the create links (through a link whose target is `meeting`) a live meeting the member reads; it
+  keeps the minutes' rules (`minutes.md` "Reading": homework for the meeting's people — also someone who was not there,
+  "Members-only records" — a proposal by default that a person adds, or at once where the company chose 「自動で作る」).
+  A meeting the member does not read, a missing one and a link to anything else count as none (the same answer as no
+  meeting). `createByAi` `othersNamedRefusal` (`create.ts`). Open owner decisions: the AI's actions that hand a record
+  to someone (担当を替える `assign`, 見てもらう `request_review`) are not covered (only a create is); a 案件・プロジェクト's
+  責任者 the AI used to name now stays the member (changed on the card).
+- **A department asked for** — `personal: false` (「部署のやることにして」), the member assigned → `folder` = the one the
+  AI named, else the app's
   `defaultFolder` (the department on screen when the message was sent: `chat-server.ts` passes
   `activeDepartment.folder` to the record tools, which add it to the body; the 全社 tab of a consultation
-  sends `defaultPlace: 'company'` = the whole company, "全社 is a choice" below); assignee as said, else the
-  member. The default folder is checked like any `folder`
-  (`placeFolder`: a private one is refused, `FOLDER_NOT_PLACEABLE` — never placed company-wide instead); an assignee who
-  cannot read it is refused (`ASSIGNEE_CANNOT_READ`).
+  sends `defaultPlace: 'company'` = the whole company, "全社 is a choice" below); the member assigned. The default
+  folder is checked like any `folder` (`placeFolder`: a private one is refused, `FOLDER_NOT_PLACEABLE` — never placed
+  company-wide instead).
 - A request made with an origin link to a message (a task's `interaction`) always gets a `due`: the
   AI's, else the company's reply 目安 (`messageDue`; `inbox.md` "A task from a message").
 - The answer carries `placed: { personal, folder, membersOnly? }` (every create's), and the tool adds
@@ -1489,7 +1502,10 @@ folder the creator's own department ("A task and its 案件・プロジェクト
   where it went.
 - Tests: `server/tests/unit/record-ai-placement.test.ts` (defaults, nobody else sees the personal
   one — owner and admin included, the department and 全社 cases, the private default refused, a
-  person's create untouched), `client/tests/records-tools.test.ts` (`defaultFolder` / `defaultPlace` sent, the
+  person's create untouched; U4: another person in any person field refused first, naming nothing, the member themself
+  not another, a meeting's output the member reads allowed, an unread / missing meeting and another link the same answer
+  as none — mutation-checked), `server/tests/integration/company-place-gate.test.ts` (U4's 403 through the route),
+  `client/tests/records-tools.test.ts` (`defaultFolder` / `defaultPlace` sent, the
   description, `tellMember`).
 
 ### 全社 is a choice (step 1, owner decisions 2026-11-23)
@@ -1522,8 +1538,8 @@ server build reads every new row the same way. What changes is what a **create**
   `create.ts` then decides:
   - **the AI** (`createByAi`), when the type may be owner-only (not a business plugin's), `personal` is not
     `false` and no person field names anyone but the member → **owner-only (本人だけ)**, the answer's `placed`
-    says so and `tellMember` tells the member (owner decision 2026-11-23). Otherwise (a plugin's type, someone
-    else named, `personal: false`) → as before, the whole company, **until the gate** (a released app's tool
+    says so and `tellMember` tells the member (owner decision 2026-11-23). Otherwise (a plugin's type, a meeting's
+    output for someone else, `personal: false`) → as before, the whole company, **until the gate** (a released app's tool
     cannot say `place`, and sends `defaultFolder` on a department tab, so the screen hint cannot tell old from new);
     then 400 `PLACE_REQUIRED` (`AI_PLACE_REQUIRED`: name a `folder` or `place: "company"`, or ask the member).
   - **a person**: the whole company, as every released app means it (its 全社 sends nothing), **until the

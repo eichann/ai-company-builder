@@ -525,8 +525,8 @@ describe('a task from a message (owner FB #13)', () => {
 
   it('a department’s message: only the assignee is told, and not once they cannot read it', async () => {
     const msg = message({ folder: '経理' })
-    // Made for bob (he is `asked`); alice's AI later giving it to her is not a task made from a message for her.
-    const forBob = ok(engine.createByAi(m('u-alice'), AI_ACTOR, { type: 'task', title: '請求を確かめる', folder: '経理', fields: { assignee: 'u-bob' }, links: { interaction: [msg] } })).record
+    // Made for bob by alice (he is `asked`; her AI cannot name him, U4); her AI later giving it to her is not a task made from a message for her.
+    const forBob = ok(engine.create(m('u-alice'), HUMAN, { type: 'task', title: '請求を確かめる', folder: '経理', fields: { assignee: 'u-bob' }, links: { interaction: [msg] } })).record
     expect(ofKind('u-bob', 'asked').map(i => i.recordId)).toEqual([forBob.id])
     expect(ofKind('u-bob', 'from_message')).toEqual([])
     ok(await engine.act(m('u-alice'), AI_ACTOR, forBob.id, 'assign', { expectedVersion: 1, note: '私がやります', args: { assignee: 'u-alice' } }))

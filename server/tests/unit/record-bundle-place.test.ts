@@ -138,9 +138,9 @@ describe('a task made for a まとまり takes its 見える範囲', () => {
     expect(await reads('u-carol', t.record.id)).toBe(false)
   })
 
-  it('the AI’s create for someone else: the まとまり’s place, never the consultation’s department', async () => {
+  it('the AI’s create for the まとまり (not owner-only): the まとまり’s place, never the consultation’s department', async () => {
     const p = privateProject()
-    const t = ok(engine.createByAi(m('u-alice'), AI, { type: 'task', title: '原価を出す', fields: { assignee: 'u-bob' }, links: { bundle: p.id }, defaultFolder: '開発部' }))
+    const t = ok(engine.createByAi(m('u-alice'), AI, { type: 'task', title: '原価を出す', personal: false, links: { bundle: p.id }, defaultFolder: '開発部' }))
     expect(t.placed).toEqual({ personal: false, folder: PRIVATE })
     expect(await reads('u-carol', t.record.id)).toBe(false)
   })
