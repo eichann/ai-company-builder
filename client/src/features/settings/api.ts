@@ -341,7 +341,7 @@ export type TomariSettingsPort = ElectronPort<'getTomariSettings' | 'setTomariSe
 
 /** Whether とまり shows for the member in this company at all (main's one gate; stage 1: the owner with 「気づき」 on). */
 export async function isTomariShown(companyId: string, port: TomariSettingsPort = window.electronAPI): Promise<boolean> {
-  try { return await port.isTomariShown(companyId) } catch { return false }
+  try { return (await port.isTomariShown(companyId)) === true } catch { return false }
 }
 
 export function getTomariSettings(port: TomariSettingsPort = window.electronAPI) {

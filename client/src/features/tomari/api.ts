@@ -11,7 +11,7 @@ export type TomariWrites = ElectronPort<'saveTomariSession' | 'flushTomariSessio
 
 /** とまり's conversation id for this member in this company, or not offered (main's one gate: stage 1, the owner with 気づき on). */
 export async function openTomari(companyId: string, reads: TomariReads = window.electronAPI): Promise<TomariOpenResult> {
-  try { return await reads.openTomari(companyId) } catch { return { offered: false, reason: 'unreachable' } }
+  try { return (await reads.openTomari(companyId)) ?? { offered: false, reason: 'no-answer' } } catch { return { offered: false, reason: 'unreachable' } }
 }
 
 export const getTomariSession = (companyId: string, conversationId: string, reads: TomariReads = window.electronAPI): Promise<ChatSession | null> =>
@@ -25,7 +25,7 @@ export const flushTomariSession = (companyId: string, session: ChatSession, writ
   writes.flushTomariSession(companyId, session)
 
 export async function getTomariView(companyId: string, reads: TomariReads = window.electronAPI): Promise<TomariScreenView | null> {
-  try { return await reads.getTomariView(companyId) } catch { return null }
+  try { return (await reads.getTomariView(companyId)) ?? null } catch { return null }
 }
 
 /** `listener` hears when this company's とまり changed outside the screen. Unsubscribing stops it. */
@@ -40,7 +40,7 @@ export async function readMemoRecords(companyId: string, recordIds: string[], re
   if (!recordIds.length) return {}
   try {
     const answer = await reads.getConsultationTopics(companyId, recordIds)
-    return answer.success ? answer.topics : null
+    return answer?.success ? answer.topics : null
   } catch { return null }
 }
 
