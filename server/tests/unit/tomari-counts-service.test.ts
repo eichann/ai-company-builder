@@ -4,7 +4,9 @@
  *
  * Guards (each fails when its check is removed or inverted):
  * - the 5-member floor: a figure from 1–4 members is never answered (nor `reported`), a day with none such not at
- *   all; each figure needs 5 of its own;
+ *   all; each figure needs 5 of its own; a family of metrics that add up is answered only when all of its figures
+ *   are, so a hidden part cannot be found by subtracting; an owner's or admin's report adds nothing (the reader
+ *   could subtract their own numbers);
  * - no per-person data: the figures table has no member column, and the answer holds no user id, no member count
  *   beside `reported`, and a second report of the same member and day (a retry, a second PC) adds nothing;
  * - no text: a body with another key, a string or fraction as a count, a key that is not code-shaped, a count over
@@ -12,7 +14,8 @@
  * - company isolation: a report counts in its own company only, the same person in two companies is two reports,
  *   one company's admin never reads another's figures;
  * - a shown figure never moves: the report window (yesterday back 3 days) and the shown days never overlap;
- *   today, the future and older days are refused; who reported is forgotten when the day closes;
+ *   today, the future and older days are refused; who reported is kept a week past the window (a clock stepped
+ *   back reopens nothing), then forgotten;
  * - owners and admins read; members and department managers get 403;
  * - the member's 「気づき」 off → a report is refused, nothing written.
  */
@@ -25,7 +28,7 @@ import { createWorkSwitches, type WorkSwitches } from '../../src/services/work-s
 import { BAD_TOMARI_COUNTS, createTomariCountService, TOMARI_COUNT_DAY_CLOSED, TOMARI_COUNTS_FORBIDDEN, TOMARI_OFF, type TomariCountService } from '../../src/services/tomari-counts'
 import type { Member } from '../../src/services/access'
 import { DEFAULT_TASK_SETTINGS } from '../../../shared/core/task-settings'
-import { TOMARI_COUNT_MAX, tomariReportDays, tomariShownDays } from '../../../shared/core/tomari-counts'
+import { TOMARI_COUNT_FAMILIES, TOMARI_COUNT_MAX, TOMARI_COUNT_METRICS, tomariReportDays, tomariShownDays } from '../../../shared/core/tomari-counts'
 
 const TS = '2026-11-01T00:00:00.000Z'
 const MEMBERS = ['u-1', 'u-2', 'u-3', 'u-4', 'u-5', 'u-6']
@@ -120,12 +123,38 @@ describe('the 5-member floor', () => {
   })
 
   it('each figure needs 5 members of its own', () => {
-    for (const u of MEMBERS.slice(0, 5)) ok(report(u, DAY, { spoke: 4 }))
-    // Only two of them handed something to a consultation: that figure is not answered.
-    ok(report('u-6', DAY, { spoke: 1, handed_to_consultation: 2 }))
-    // u-1 … u-5 each already reported 11-13; u-1 and u-2's handing over goes to 11-14 instead.
-    ok(report('u-1', '2026-11-14', { handed_to_consultation: 1 }))
-    expect(ok(readLater('u-admin')).rows).toEqual([{ day: DAY, reported: 6, counts: { spoke: 21 } }])
+    for (const u of MEMBERS.slice(0, 5)) ok(report(u, DAY, { spoke: 4, ai_tokens_k: 10 }))
+    // Only one member's memo failed: that figure is not answered, the others are.
+    ok(report('u-6', DAY, { spoke: 1, memo_failed: 2 }))
+    expect(ok(readLater('u-admin')).rows).toEqual([{ day: DAY, reported: 6, counts: { spoke: 21, ai_tokens_k: 50 } }])
+  })
+
+  it('a hidden part hides its whole family: no figure under 5 can be found by subtracting', () => {
+    // All six spoke and five settled it there; one alone could not (cannot_here from 1 member).
+    for (const u of MEMBERS.slice(0, 5)) ok(report(u, DAY, { spoke: 2, settled_here: 2, first_answer_lt5s: 2, ai_tokens_k: 3 }))
+    ok(report('u-6', DAY, { spoke: 1, cannot_here: 1, first_answer_ge60s: 1, ai_tokens_k: 3 }))
+    const [row] = ok(readLater('u-owner')).rows
+    // spoke 11 − settled_here 10 would be u-6's cannot_here: the whole family is left out, the rest stays.
+    expect(row).toEqual({ day: DAY, reported: 6, counts: { ai_tokens_k: 18 } })
+    // Once every part of the family is from 5 members, all of it shows.
+    nowMs = jst('2026-11-17T10:00')
+    for (const u of MEMBERS.slice(0, 5)) ok(report(u, '2026-11-14', { spoke: 1, cannot_here: 1 }))
+    nowMs = jst('2026-11-18T09:00')
+    expect(ok(tomari.counts(m('u-owner'))).rows.find(r => r.day === '2026-11-14')).toEqual({ day: '2026-11-14', reported: 5, counts: { spoke: 5, cannot_here: 5 } })
+  })
+
+  it('the families name known metrics, each in one family only', () => {
+    const all = TOMARI_COUNT_FAMILIES.flat()
+    expect(new Set(all).size).toBe(all.length)
+    for (const metric of all) expect(TOMARI_COUNT_METRICS).toContain(metric)
+  })
+
+  it('whoever reads the figures is never counted in them: an owner’s or admin’s report adds nothing', () => {
+    for (const u of MEMBERS.slice(0, 4)) ok(report(u, DAY, { spoke: 1 }))
+    for (const u of ['u-owner', 'u-admin']) expect(ok(report(u, DAY, { spoke: 9 }))).toEqual({ counted: false })
+    expect(raw().find(r => r.metric === 'reported')).toMatchObject({ count: 4, members: 4 })
+    expect(conn.prepare("SELECT user_id FROM tomari_daily_reports WHERE company_id = 'a' ORDER BY user_id").all()).toEqual(MEMBERS.slice(0, 4).map(user_id => ({ user_id })))
+    expect(ok(readLater('u-owner')).rows).toEqual([])
   })
 })
 
@@ -149,11 +178,26 @@ describe('no per-person data', () => {
     ])
   })
 
-  it('who reported is forgotten once the day can take no report', () => {
+  it('who reported is forgotten a week after the day can take no report', () => {
     ok(report('u-1', DAY, { spoke: 1 }))
-    nowMs = jst('2026-11-18T10:00')
-    ok(report('u-2', '2026-11-16', { spoke: 1 }))
-    expect(conn.prepare("SELECT day, user_id FROM tomari_daily_reports WHERE company_id = 'a'").all()).toEqual([{ day: '2026-11-16', user_id: 'u-2' }])
+    const reporters = () => conn.prepare("SELECT day, user_id FROM tomari_daily_reports WHERE company_id = 'a' ORDER BY day").all()
+    // 11-13 takes reports until 11-16; on 11-23 it is still kept, from 11-24 it is gone.
+    nowMs = jst('2026-11-23T10:00')
+    ok(report('u-2', '2026-11-22', { spoke: 1 }))
+    expect(reporters()).toEqual([{ day: DAY, user_id: 'u-1' }, { day: '2026-11-22', user_id: 'u-2' }])
+    nowMs = jst('2026-11-24T10:00')
+    ok(report('u-3', '2026-11-23', { spoke: 1 }))
+    expect(reporters()).toEqual([{ day: '2026-11-22', user_id: 'u-2' }, { day: '2026-11-23', user_id: 'u-3' }])
+  })
+
+  it('a server clock stepped back cannot open a day again for a second report', () => {
+    ok(report('u-1', DAY, { spoke: 1 }))
+    // Days later another report prunes; then the clock is set back to the 16th.
+    nowMs = jst('2026-11-20T10:00')
+    ok(report('u-2', '2026-11-19', { spoke: 1 }))
+    nowMs = jst('2026-11-16T10:00')
+    expect(ok(report('u-1', DAY, { spoke: 1 }))).toEqual({ counted: false })
+    expect(raw().find(r => r.day === DAY && r.metric === 'spoke')).toMatchObject({ count: 1, members: 1 })
   })
 })
 

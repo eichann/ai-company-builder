@@ -17,7 +17,7 @@ export interface TomariDailyCountRow {
 export interface TomariCountRepository {
   /**
    * Take one member's report for a company `day`, in one transaction: first forget who reported for days before
-   * `keepFrom` (they can take no report any more), then — only when this member has not reported for `day` yet — add
+   * `keepFrom` (well before the report window, so a clock stepped back cannot reopen a day), then — only when this member has not reported for `day` yet — add
    * each count (above 0) to its figure with the member counted once, and the member to `reported`. False: already
    * reported; nothing written.
    */

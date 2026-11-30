@@ -15,7 +15,10 @@ import type { TomariCountMetric } from '../core/tomari-counts'
 export type { TomariCountMetric }
 
 export interface TomariCountReportAnswer {
-  /** False: this member's report for the day was already taken (a retry, or another PC): nothing more was counted. */
+  /**
+   * False: nothing was added — this member's report for the day was already taken (a retry, or another PC), or the
+   * sender is an owner or admin (who reads the figures and so is never counted in them).
+   */
   counted: boolean
 }
 
@@ -25,7 +28,10 @@ export interface TomariCountRow {
   day: string
   /** Members who sent a report that day; null when fewer than `minMembers` (or none). */
   reported: number | null
-  /** Only the metrics whose figure comes from at least `minMembers` members; a metric left out is fewer, or none. */
+  /**
+   * Only the metrics whose figure comes from at least `minMembers` members — of a family of metrics that add up, only
+   * when all of its figures do (`TOMARI_COUNT_FAMILIES`). A metric left out is fewer, hidden with its family, or none.
+   */
   counts: Partial<Record<TomariCountMetric, number>>
 }
 

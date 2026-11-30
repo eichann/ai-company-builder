@@ -22,7 +22,8 @@ export const tomariSchema = `
     );
 
     -- Which members' reports a day has already taken, so each member counts once per day (a retry or a second PC adds
-    -- nothing). Never read by any API; a row goes as soon as its day can take no report (TOMARI_REPORT_LATE_DAYS).
+    -- nothing). Never read by any API; rows go, as reports come in, a week after their day can take no report
+    -- (TOMARI_REPORTERS_KEPT_EXTRA_DAYS: a server clock stepped back cannot reopen a day for a second report).
     CREATE TABLE IF NOT EXISTS tomari_daily_reports (
       company_id TEXT NOT NULL REFERENCES companies(id) ON DELETE CASCADE,
       day TEXT NOT NULL,

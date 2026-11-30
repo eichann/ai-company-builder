@@ -74,6 +74,50 @@ export const TOMARI_COUNT_MAX = 10_000
 export const TOMARI_TOKENS_K_MAX = 1_000_000
 /** Keys in one report's `counts`, at most. */
 export const TOMARI_REPORT_MAX_KEYS = 200
+/**
+ * Who already reported a day is kept this many days past the report window, so a server clock stepped back (NTP, a
+ * restored snapshot) cannot open a day again for a second report of the same member.
+ */
+export const TOMARI_REPORTERS_KEPT_EXTRA_DAYS = 7
+
+/**
+ * Metrics that add up to, or are parts of, one whole (話しかけた回数 and how each ended and how fast it was answered; the
+ * buckets of one time; where requests went…). A figure under the floor could be found by subtracting the shown parts
+ * from the shown whole, so **a family is answered only when every one of its figures there is from 5 members** —
+ * one hidden part hides the whole family. A metric in no family stands alone.
+ */
+export const TOMARI_COUNT_FAMILIES: ReadonlyArray<ReadonlyArray<TomariCountMetric>> = [
+  ['spoke', 'settled_here', 'handed_to_consultation', 'cannot_here', 'first_answer_lt5s', 'first_answer_lt15s', 'first_answer_lt60s', 'first_answer_ge60s'],
+  ['request_done', 'request_waiting', 'request_stopped', 'request_your_turn', 'request_unknown'],
+  ['your_turn_acted_lt10m', 'your_turn_acted_lt1h', 'your_turn_acted_lt1d', 'your_turn_acted_ge1d', 'your_turn_answered_button'],
+  ['that_understood', 'that_asked_again', 'compacted', 'that_missed_after_compaction', 'compaction_setting_longer', 'compaction_setting_shorter'],
+  ['stale_shown', 'stale_opened', 'stale_left'],
+  ['review_end_ai_fix', 'review_end_later', 'review_end_ask_person'],
+  ['since_yesterday_pressed', 'since_yesterday_closed'],
+  ['relay_sent', 'relay_during_work', 'relay_after_work', 'relay_not_delivered', 'relay_suggested', 'relay_suggested_pressed', 'relay_corrected'],
+  ['card_cancelled', 'card_undone', 'forget_pressed'],
+]
+
+/**
+ * What the admin may see of one day: from its stored figures (metric, count, how many members), only those from at
+ * least `TOMARI_COUNTS_MIN_MEMBERS` members, and of a family only when none of its figures is under the floor.
+ * Unknown metrics are left out. A metric with no figure at all counts as 0 and hides nothing (subtracting gives 0).
+ */
+export function shownTomariFigures(figures: ReadonlyArray<{ metric: string; count: number; members: number }>): {
+  reported: number | null
+  counts: Partial<Record<TomariCountMetric, number>>
+} {
+  const under = new Set(figures.filter(f => f.members < TOMARI_COUNTS_MIN_MEMBERS).map(f => f.metric))
+  const hiddenFamily = new Set(TOMARI_COUNT_FAMILIES.filter(fam => fam.some(m => under.has(m))).flat())
+  let reported: number | null = null
+  const counts: Partial<Record<TomariCountMetric, number>> = {}
+  for (const f of figures) {
+    if (under.has(f.metric)) continue
+    if (f.metric === TOMARI_REPORTED) reported = f.count
+    else if (isTomariCountMetric(f.metric) && !hiddenFamily.has(f.metric)) counts[f.metric] = f.count
+  }
+  return { reported, counts }
+}
 
 /** What a stored code looks like (also the table's CHECK): lower-case ASCII, digits, `_`, at most 48. */
 const CODE_RE = /^[a-z][a-z0-9_]{0,47}$/

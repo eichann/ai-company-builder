@@ -725,19 +725,28 @@ How とまり is used, for the owner and admins: **per-metric day totals only**,
   member's 「気づき」 is off (とまり comes with it) → 409 `TOMARI_OFF`. The day must be in `tomariReportDays` —
   yesterday back `TOMARI_REPORT_LATE_DAYS` (3) company days (a PC closed over a weekend still sends Friday's) — else
   409 `TOMARI_COUNT_DAY_CLOSED` (today, the future, older). **One report per member and day**: the first is taken
-  (`counted: true`), a retry or a second PC adds nothing (`counted: false`).
+  (`counted: true`), a retry or a second PC adds nothing (`counted: false`). **An owner's or admin's report adds
+  nothing** (`counted: false`, nothing written): whoever reads the figures could otherwise subtract their own numbers.
 - **Tables** (`server/src/db/schema/tomari.ts`, handle `tomariCounts`, `ports/tomari-counts.ts`):
   `tomari_daily_counts (company_id, day, metric)` — `count`, `members` — has **no user column**; `metric` has a CHECK
   (lower-case ASCII, digits, `_`, ≤ 48). `tomari_daily_reports (company_id, day, user_id)` records who already
-  reported a day (read by no API), pruned in the report's transaction as soon as its day can take no report.
+  reported a day (read by no API), pruned in a report's transaction a week (`TOMARI_REPORTERS_KEPT_EXTRA_DAYS`) after
+  its day can take no report — so a server clock stepped back cannot reopen a day for a second report; a company
+  whose members stop reporting keeps its last rows (ids only) until the next report.
 - **The read** `GET /api/companies/:id/tomari-counts` (owner / admin, else 403; `TomariCountsAnswer`, `no-store`):
   `tomariShownDays` — 28 company days ending the day **before** the report window begins, so no report can change a
   figure once it is shown (two reads can never be subtracted to find one late member's numbers). **Each figure on
   its own needs 5 members** (`TOMARI_COUNTS_MIN_MEMBERS`): a figure from fewer is left out of `counts` (`reported`
-  null), a day with none is left out entirely. Same known limit of k as 気づきの数 (all five did the same → it says
-  so). The company time zone is the fixed default (`composition.ts`), as for 気づき.
+  null), a day with none is left out entirely. **A family of metrics that add up** (`TOMARI_COUNT_FAMILIES`: 話しかけた
+  回数 with its endings and answer times, one time's buckets, where requests went, …) is answered only when every one
+  of its figures is from 5 members (`shownTomariFigures`), so a hidden part is never the shown whole minus the shown
+  parts. Known limits of k: all five did the same → it says so; one heavy user can dominate `ai_tokens_k`; an owner
+  who makes four accounts of their own and has them report can isolate the fifth (the server cannot tell such
+  accounts apart; 気づきの数 has the same limit). The company time zone is the fixed default (`composition.ts`), as
+  for 気づき.
 - Tests: `server/tests/unit/tomari-counts-service.test.ts` (the windows never overlap, refused days; the 5-member
-  floor, each figure on its own; no member column, nobody named, one report per member and day, forgetting who
+  floor, each figure on its own, a hidden part hides its family, owners' and admins' reports add nothing; a clock
+  stepped back; no member column, nobody named, one report per member and day, forgetting who
   reported; text refused in every shape, the table's CHECK, unknown codes dropped; company isolation; owner / admin
   only; the switch — each guard mutation-checked), permission matrix rows.
 
