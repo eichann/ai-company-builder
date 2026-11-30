@@ -110,11 +110,13 @@ export function creating(ctx: EngineContext) {
   /**
    * The member's AI names nobody else (とまり design D7, piece U4; records.md "Where the AI puts a request"): a person
    * field (担当・確かめる人・頼んだ人・責任者…) holding another member would make the record reach them with nobody having
-   * pressed anything, so it is refused before anything is checked or written (403 `AI_ASKS_BY_CARD`); the member asks
+   * pressed anything, so it is refused before the engine checks or writes anything (403 `AI_ASKS_BY_CARD`); the member asks
    * through the 「頼む案」 card or the task list, with their own session (`create`, untouched). One exception: a meeting's
-   * output (minutes.md "Reading", "The AI's proposals") — a record linking a live meeting the member reads — follows the
-   * company's 「会議から AI が作るやること」 (a proposal nobody is told of until a person adds it, by default), as the
-   * placement defaults leave it alone too. A meeting not read counts as none, so the answer tells nothing about it.
+   * homework (minutes.md "Reading", "The AI's proposals") — a type with a proposal rule (`proposalOf`: task), its origin
+   * link (`meeting`) naming a live meeting the member reads, starting where the proposal rule decides (no state, the
+   * initial one or the proposal one — never `preparing`, which the AI could then hand on itself): it follows the company's
+   * 「会議から AI が作るやること」 (a proposal nobody is told of until a person adds it, by default). A meeting not read, a
+   * missing or removed one, and any other link count as none, so the answer tells nothing about them.
    */
   function othersNamedRefusal(member: Member, body: unknown) {
     if (typeof body !== 'object' || body === null || Array.isArray(body)) return null
@@ -127,15 +129,17 @@ export function creating(ctx: EngineContext) {
     const namesOthers = Object.entries(fields as Record<string, unknown>)
       .some(([name, value]) => def.fields[name]?.kind === 'person' && typeof value === 'string' && value !== member.userId)
     if (!namesOthers) return null
+    const refusal = refuse('forbidden', AI_ASKS_BY_CARD.error, { code: AI_ASKS_BY_CARD.code })
+    const proposal = proposalOf(def.name)
+    const state = b.state
+    const startsAsDecided = state === undefined || state === null || state === def.initial || state === proposal?.state
+    if (!proposal || !startsAsDecided || def.links[proposal.origin]?.target !== 'meeting') return refusal
     const links = b.links
-    const meetingIds = typeof links !== 'object' || links === null || Array.isArray(links) ? []
-      : Object.entries(links as Record<string, unknown>)
-        .filter(([name]) => def.links[name]?.target === 'meeting' && def.links[name]?.targetIsInterface !== true)
-        .flatMap(([, v]) => (Array.isArray(v) ? v : [v]))
-        .filter((v): v is string => typeof v === 'string' && RECORD_ID_RE.test(v))
+    const said = typeof links === 'object' && links !== null && !Array.isArray(links) ? (links as Record<string, unknown>)[proposal.origin] : undefined
+    const meetingIds = (Array.isArray(said) ? said : [said]).filter((v): v is string => typeof v === 'string' && RECORD_ID_RE.test(v))
     const fromMeeting = meetingIds.length > 0 && opened.records.byIds(meetingIds)
       .some(r => r.type === 'meeting' && r.removedAt === null && opened.reader.record(r))
-    return fromMeeting ? null : refuse('forbidden', AI_ASKS_BY_CARD.error, { code: AI_ASKS_BY_CARD.code })
+    return fromMeeting ? null : refusal
   }
 
   /**

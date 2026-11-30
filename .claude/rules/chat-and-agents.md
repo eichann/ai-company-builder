@@ -931,8 +931,9 @@ modules**, types too (`architecture-boundaries.test.ts`; a general module takes 
   not in force is never believed to be. Codex's とまり (design §5-3) waits until its turn can go without them.
 - Still offered (owner's call): the agent's file reads (Read / Glob / Grep, the company-file tools; design §4-3 wants
   none), connector plugins' reads and update cards, mail drafts (sent only by the member's press), job proposals,
-  「部署に出す案」, 「もう一方の AI に聞く」 when the member names it, app commands, `request_review`. The server refuses an
-  AI-made record for someone else in every consultation (U4, `records.md` "Where the AI puts a request"). Test: `client/tests/tomari-tools.test.ts` (each guard
+  「部署に出す案」, 「もう一方の AI に聞く」 when the member names it, app commands, `request_review`. The server refuses the AI's
+  create naming someone else in every consultation (U4, `records.md` "Where the AI puts a request"); the AI's actions that
+  hand a record on (担当を替える, 見てもらう) are not covered yet (an open owner decision there). Test: `client/tests/tomari-tools.test.ts` (each guard
   mutation-checked; that chat-server uses `config.createConnection` is pinned by `chat-standing-instructions.test.ts`).
 
 ## The app's cards (とまり structure check 2, 2026-11-30)

@@ -8,8 +8,8 @@
  *   else — another member, the owner, an admin — finds it;
  * - another member in any person field (担当・確かめる人・頼んだ人・責任者…) → refused, 403 `AI_ASKS_BY_CARD`, nothing
  *   written, before any other check (とまり design D7, piece U4: the 「頼む案」 card asks them); a person's own create still
- *   may; a meeting's output (a meeting the member reads linked) keeps the minutes' own rules; a meeting the member does
- *   not read counts as none (the same answer as no meeting);
+ *   may; a meeting's homework (a task linking a meeting the member reads, not started in 準備中) keeps the minutes'
+ *   own rules; a meeting not read, removed or of another kind, and a type without the proposal rule, count as none;
  * - a department asked for (`personal: false`) → the consultation's
  *   department (`defaultFolder`), the member assigned; the 全社 tab said on purpose
  *   (`defaultPlace: 'company'`) → the whole company; a released app's 全社 tab (no default at all) → the
@@ -235,6 +235,26 @@ describe('the AI never names someone else (U4, とまり design D7): the 「頼�
     expect(missing).toEqual(asIfNone)
     expect(asIfNone).toMatchObject({ ok: false, body: { code: 'AI_ASKS_BY_CARD' } })
     expect(ids('u-bob')).toEqual([])
+  })
+
+  it('only as homework the proposal rule decides: never starting in 準備中 (the AI could hand it on itself), never a removed meeting, a non-meeting id or a type without the rule', () => {
+    const shared = meeting({ folder: 'コンテンツ' })
+    expect(engine.createByAi(m('u-alice'), AI, { type: 'task', title: '宿題', state: 'preparing', fields: { assignee: 'u-bob' }, links: { meeting: shared } }))
+      .toMatchObject({ ok: false, body: { code: 'AI_ASKS_BY_CARD' } })
+    const task = ok(engine.create(m('u-alice'), HUMAN, { type: 'task', title: 'もと', folder: 'コンテンツ' })).record.id
+    expect(engine.createByAi(m('u-alice'), AI, { type: 'task', title: '宿題', fields: { assignee: 'u-bob' }, links: { meeting: task } }))
+      .toMatchObject({ ok: false, body: { code: 'AI_ASKS_BY_CARD' } })
+    const gone = meeting({ folder: 'コンテンツ' })
+    conn.prepare('UPDATE records SET removed_at = ? WHERE company_id = ? AND id = ?').run(TS, 'a', gone)
+    expect(engine.createByAi(m('u-alice'), AI, { type: 'task', title: '宿題', fields: { assignee: 'u-bob' }, links: { meeting: gone } }))
+      .toMatchObject({ ok: false, body: { code: 'AI_ASKS_BY_CARD' } })
+    // A business plugin's type with a meeting link: no proposal rule, so no exception.
+    const t = parseTypeFile('visit', '---\nlabel: 訪問\nversion: 1\nstorage: server\nfields:\n  visitor: { label: 行く人, kind: person, source: server }\nlinks:\n  meeting: { label: 会議, target: meeting, cardinality: one }\nstates: [open]\n---\n')
+    if (!t.ok) throw new Error(t.errors.join())
+    source.forCompany('a').records.insertTypeVersion({ name: 'visit', version: 1, definition: canonicalTypeJson(t.definition), source: 'plugin', commitSha: null, createdAt: TS })
+    expect(engine.createByAi(m('u-alice'), AI, { type: 'visit', title: '訪問', folder: 'コンテンツ', fields: { visitor: 'u-bob' }, links: { meeting: shared } }))
+      .toMatchObject({ ok: false, body: { code: 'AI_ASKS_BY_CARD' } })
+    expect(ids('u-bob')).toEqual([task])
   })
 
   it('a link that is not to a meeting does not make it a meeting’s output', () => {

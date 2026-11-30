@@ -1472,17 +1472,23 @@ folder the creator's own department ("A task and its 案件・プロジェクト
   plugin's type is never made owner-only (it falls to the next rule).
 - **Never another person** (とまり design D7, piece U4, 2026-12-01): a create whose person field (any field of kind
   `person`: 担当・確かめる人・頼んだ人・責任者, a company's or a plugin's too) holds a member other than the token's member is
-  refused **before anything else is checked or written** — 403 `AI_ASKS_BY_CARD` (`refusals.ts`; one sentence, naming
-  no one and no place), whatever the type, the place, the gate or the token (a member's turn, a run). Such a record
-  would reach that person at once with nobody having pressed anything; the member asks through the 「頼む案」 card
-  (`chat-and-agents.md`) or the task list's ［頼む］ — a person's create (session) is untouched. **One exception: a
-  meeting's output** — the create links (through a link whose target is `meeting`) a live meeting the member reads; it
-  keeps the minutes' rules (`minutes.md` "Reading": homework for the meeting's people — also someone who was not there,
-  "Members-only records" — a proposal by default that a person adds, or at once where the company chose 「自動で作る」).
-  A meeting the member does not read, a missing one and a link to anything else count as none (the same answer as no
-  meeting). `createByAi` `othersNamedRefusal` (`create.ts`). Open owner decisions: the AI's actions that hand a record
-  to someone (担当を替える `assign`, 見てもらう `request_review`) are not covered (only a create is); a 案件・プロジェクト's
-  責任者 the AI used to name now stays the member (changed on the card).
+  refused **before the engine checks or writes anything** (only the route's folder check `checkPlace` comes first, with
+  its one answer for any folder that cannot be used) — 403 `AI_ASKS_BY_CARD` (`refusals.ts`; one sentence, naming no
+  one and no place, not even whether the id is a member), whatever the type, the place, the gate or the token (a
+  member's turn, a run). Such a record would reach that person at once with nobody having pressed anything; the member
+  asks through the 「頼む案」 card (`chat-and-agents.md`) or the task list's ［頼む］ — a person's create (session) is
+  untouched. **One exception: a meeting's homework** — a type with a proposal rule (`proposalOf`: task), its origin link
+  (`meeting`) naming a live meeting the member reads, and no `state` or the initial / proposal one (never `preparing`:
+  the AI's own `hand_over` would then hand it on). It keeps the minutes' rules (`minutes.md` "Reading": homework for the
+  meeting's people — also someone who was not there, "Members-only records" — a proposal by default that a person
+  adds, or at once where the company chose 「自動で作る」). A meeting the member does not read, a missing or removed one,
+  an id of another kind and any other link count as none (the same answer as no meeting). `createByAi`
+  `othersNamedRefusal` (`create.ts`). **Not covered (open owner decisions)**: the AI's actions that hand an existing
+  record on — 担当を替える (`assign`, `who` lists `ai`) and 見てもらう (`request_review`), so the AI could make a department
+  やること for the member and then hand it on; and the 「AI at the member's request」 settings (確かめる人・責任者, owner
+  decision 2026-11-26/28) stay as decided. A members-only list (`members`) naming someone is not a request (nobody is
+  told; the `records` signal reaches them). A 案件・プロジェクト's 責任者 the AI used to name now stays the member (changed
+  on the card).
 - **A department asked for** — `personal: false` (「部署のやることにして」), the member assigned → `folder` = the one the
   AI named, else the app's
   `defaultFolder` (the department on screen when the message was sent: `chat-server.ts` passes
