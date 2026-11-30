@@ -5,6 +5,7 @@ import type { ChatSession, ChatSaveResult, ChatMetadataPatch, ChatSessionSummary
 import { normalizeSearchText, summarizeSession } from '../shared/chat-history-summary'
 import { isAgentId } from '../shared/agents/registry'
 import { TOPIC_RECORD_RE } from '../shared/task-consult'
+import { storedRelayField } from '../shared/relay'
 import { linkMadeAt, linksOf, reconcileLinks, withLinkAdded, withLinkRemoved } from '../shared/consultation-links'
 
 interface HistoryFile {
@@ -453,6 +454,16 @@ export class ChatHistoryStore {
       updatedAt: existing && (existing.draftInput ?? '') === (incoming.draftInput ?? '') &&
         sameConversation(existing.messages, incoming.messages)
         ? existing.updatedAt : now,
+    }
+    // 「とまりが伝えました」 (relay.ts): a stored mark always agrees with its message's id; one that does not is dropped
+    // (the id decides anyway), so the file never holds a mark the id would contradict.
+    if (session.messages.some(m => m.relay !== undefined && storedRelayField(m) === null)) {
+      session.messages = session.messages.map(m => {
+        if (m.relay === undefined || storedRelayField(m) !== null) return m
+        const { relay: _dropped, ...rest } = m
+        void _dropped
+        return rest
+      })
     }
     // A topic a save brings is a record id, as patch() requires, so it always has its main link
     // (one an earlier version stored is left as it is).

@@ -19,6 +19,7 @@ import { RESTORED_TOOL_PART_TYPE, TOOL_MARKER_RE, restoredToolLine, storedToolLi
 import { toolRowOf } from './toolRows'
 import { appInstructionOf, appSentOf, readAppInstruction } from '../../../shared/app-instruction'
 import { droppedRecordsOf, readDroppedRecords } from '../../../shared/record-drop'
+import { relayMarkOf } from '../../../shared/relay'
 import { SECOND_OPINION_PART_TYPE, readSecondOpinionRecord, type SecondOpinionRecord } from '../../../shared/agents/second-opinion'
 
 // Conversion between the chat's live messages (AI SDK UIMessage) and the
@@ -54,6 +55,8 @@ export function uiMessageToSessionMessage(msg: UIMessage, timestamp: Date): Sess
   const toolLines: Record<string, StoredToolLine> = {}
   const appInstruction = appInstructionOf(msg)
   const droppedRecords = droppedRecordsOf(msg)
+  // 「とまりが伝えました」: the mark the message's id carries (relay.ts), stored as its field too.
+  const relay = relayMarkOf(msg)
   for (const part of msg.parts) {
     if (part.type === APPROVAL_PART_TYPE) {
       const ref = readApprovalCardRef((part as { data?: unknown }).data)
@@ -170,6 +173,7 @@ export function uiMessageToSessionMessage(msg: UIMessage, timestamp: Date): Sess
     ...(appInstruction ? { appInstruction } : {}),
     ...(appSentOf(msg) ? { appSent: true as const } : {}),
     ...(droppedRecords.length ? { droppedRecords } : {}),
+    ...(relay ? { relay } : {}),
   }
 }
 
@@ -263,11 +267,14 @@ export function sessionMessageToUIMessage(msg: SessionMessage): UIMessage {
   }
   const appInstruction = readAppInstruction(msg.appInstruction)
   const droppedRecords = readDroppedRecords(msg.droppedRecords)
+  // A relayed message stays the app's (`appSent`) even when an older app's re-save kept only its id.
+  const relay = relayMarkOf(msg)
+  const appSent = msg.appSent === true || relay !== null
   return {
     id: msg.id,
     role: msg.role as 'user' | 'assistant',
-    ...(appInstruction || msg.appSent === true || droppedRecords.length
-      ? { metadata: { ...(appInstruction ? { appInstruction } : {}), ...(msg.appSent === true ? { appSent: true } : {}), ...(droppedRecords.length ? { droppedRecords } : {}) } } : {}),
+    ...(appInstruction || appSent || droppedRecords.length
+      ? { metadata: { ...(appInstruction ? { appInstruction } : {}), ...(appSent ? { appSent: true } : {}), ...(droppedRecords.length ? { droppedRecords } : {}), ...(relay ? { relay } : {}) } } : {}),
     parts,
   }
 }

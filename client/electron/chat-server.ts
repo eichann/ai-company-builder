@@ -25,11 +25,12 @@ import { createSecondOpinionBudget, createSecondOpinionTools, secondOpinionTurn 
 import type { SecondOpinionRequest, SecondOpinionResult } from './agents/second-opinion-runner'
 import { SECOND_OPINION_PART_TYPE, askedTargets, latestMemberText, secondOpinionForbiddenInstructions, secondOpinionInstructions } from '../shared/agents/second-opinion'
 import { appLineOf, type OwnWords } from '../shared/own-words'
+import { isRelayedMessage } from '../shared/relay'
 import { recoverSessionModel } from './agents/recovery'
 import type { HandoffRecovery } from '../shared/handoff'
 import { resumeSession, agentInputMessages } from './agents/session'
 import type { AgentSession, AuthMode } from '../shared/agent'
-import { Hono } from 'hono'
+import { Hono, type Context } from 'hono'
 import { serve } from '@hono/node-server'
 import { cors } from 'hono/cors'
 import {
@@ -389,8 +390,8 @@ export async function startChatServer(config: ChatServerConfig) {
   })
 
   // POST /api/chat
-  app.post('/api/chat', async (c) => {
-    const body = await c.req.json()
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any -- the request body as parsed, read field by field below
+  const chatTurn = async (c: Context, body: any) => {
     const {
       messages,
       systemPrompt,
@@ -944,6 +945,20 @@ export async function startChatServer(config: ChatServerConfig) {
       label: toolDisplayTransform(acbToolDisplays(records), companyRootPath || workingDirectory || undefined),
       onError: error => error instanceof Error ? error.message : 'AIとの接続でエラーが発生しました。',
     })
+  }
+
+  app.post('/api/chat', async (c) => {
+    const body = await c.req.json()
+    const sessionKey = body && typeof body.appSessionId === 'string' ? body.appSessionId as string : undefined
+    // Words another consultation passed here (relay.ts) are this consultation's next turn, never part of one being
+    // prepared or running: they wait (the tab sends them again when it ends). Every request holds its consultation from
+    // here until its response runs, so the two cannot interleave.
+    const last: unknown = body && Array.isArray(body.messages) ? body.messages.at(-1) : undefined
+    if (last && typeof last === 'object' && isRelayedMessage(last as { id?: unknown; role?: unknown }) && sessionKey && chatTurns.isBusy(sessionKey)) {
+      return c.json({ error: 'この相談の AI が作業中のため、伝える文は作業が終わってから届けます。', code: 'RELAY_TARGET_BUSY' }, 409)
+    }
+    const release = sessionKey ? chatTurns.preparing(sessionKey) : () => {}
+    try { return await chatTurn(c, body) } finally { release() }
   })
 
   // GET /api/session/:appSessionId — return CLI session ID for persistence
@@ -1054,6 +1069,6 @@ ${transcript}
 
   // `turns.abort` / `abortAll` stop running turns from the main process (monitoring M2);
   // `runningCount` lets automatic sync wait while the AI works.
-  return { port, authToken, server, turns: { abort: chatTurns.abort, abortAll: chatTurns.abortAll, runningCount: chatTurns.runningCount } }
+  return { port, authToken, server, turns: { abort: chatTurns.abort, abortAll: chatTurns.abortAll, runningCount: chatTurns.runningCount, isRunning: chatTurns.isRunning } }
 }
 

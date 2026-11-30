@@ -18,6 +18,9 @@ paths:
   - "client/electron/agent-interactions.ts"
   - "client/electron/claude-oneshot.ts"
   - "client/electron/features/chat/**"
+  - "client/electron/features/relay/**"
+  - "client/shared/relay.ts"
+  - "client/tests/relay.test.ts"
   - "client/electron/features/agent-interactions/**"
   - "client/electron/services/claude-cli.ts"
   - "client/electron/services/claude-sign-in.ts"
@@ -577,7 +580,7 @@ repeats (PR D)").
   merged message carries marks only when every part has one (`mergeQueuedSends`). A retry without a press, a resume, a
   re-delivery after compaction, the next turn, an `appSent` / app-instruction message, a step's run or consultation:
   no own words.
-- **What depends on it today**: the records token's `memberTurn` (`records.md` "The AI at the member's request") and
+- **What depends on it today** (and T6's 「伝える」, "Passing words to another consultation"): the records token's `memberTurn` (`records.md` "The AI at the member's request") and
   「もう一方の AI に聞く」's `askedTargets` are given only in a turn with own words. Later とまり pieces (T6 「伝える」, ①
   ［答える］, ③ the review hand-off) ask `isOwnWordsFragment(fragment, ownWords)`: verbatim in one of the turn's texts
   (only white space and NFC may differ, never across two texts), at least `OWN_WORDS_FRAGMENT_MIN_CHARS` (2), from a
@@ -642,6 +645,62 @@ modules**, types too (`architecture-boundaries.test.ts`; a general module takes 
   「部署に出す案」, 「もう一方の AI に聞く」 when the member names it, app commands, `request_review`. The server does not yet
   refuse an AI-made record for someone else (U4). Test: `client/tests/tomari-tools.test.ts` (each guard
   mutation-checked; that chat-server uses `config.createConnection` is pinned by `chat-standing-instructions.test.ts`).
+
+## Passing words to another consultation (「伝える」, とまり T6, design §5-5 / N11)
+
+`client/shared/relay.ts` (pure, knows no とまり), the one mouth `electron/features/relay/mouth.ts` (`createRelayMouth`),
+とまり's wrapper `electron/features/tomari/relay.ts` (`createTomariRelay`: the only place that says "this is とまり").
+① ［答える］ and ③ the review hand-off are to use the same mouth; no other way of delivering words into a consultation.
+
+- **Without a press only the person's own words**: `relayAuthorized` — `own-words` authority (a turn with this turn's
+  redeemed marks, "The person's own words"): the words are `isOwnWordsFragment` of them **and** the target is the one
+  consultation whose title contains `naming`, itself a verbatim fragment, not kana alone and not overlapping the words
+  passed on (`namedConsultation`: the AI cannot pick 「金額」 of 「金額は税込で」 to steer it to 「金額の確認」; two or more, or
+  none → not named). Titles are this PC's (an automatic one is an AI's): at worst a name is ambiguous or points to another
+  consultation of the same person, shown in とまり's conversation. `pressed`: the person's ［伝える］ (or ①, ③), main's redeemed mark for exactly the words shown. Anything
+  else is `proposal`: nothing recorded, nothing sent. とまり's turn without own words (an app line, a resume, a
+  re-delivery) gets proposals only. `RELAY_MAX_CHARS` 2,000; one AI turn: `RELAY_PER_TURN` 3, one per target.
+- **Targets**: `relayTargetRefusal` — never the source (とまり itself), only a consultation in this company's history on
+  this PC (`RelayTargets.consultations`), never an automatic one (`automatic`: 「AI の番」, a job's or a plugin step's run).
+  Only とまり has the tool, and an app line never starts とまり's AI: no loops.
+- **Written down first** (`RelayRecorder`, とまり's file through `forSignedIn`, taken once per turn or press — by id
+  only, never the words): `pending` before the offer to the target's tab (`RelayDeliveryPort.offer`), `sending` before
+  that tab sends (`begin`, once per relay, only that tab's company and consultation; a `sending` that cannot be written
+  leaves it waiting; `requeue` puts a send the chat server refused as busy back to `pending`, written first, and the tab
+  drops the unsent message), then `delivered` / `failed`
+  (`settle`; `delivered` from `pending` — "it was there already" — only when the history has the message). A record
+  that cannot be written stops it. `cancel` only while `pending` (「取り消す」). No window takes it → `failed`.
+- **Never twice**: the target's message id is `relayMessageId` (`relay-<from>-<id>`); a relay found in the target's
+  history is settled `delivered` and not sent; `failed` / `unsure` (after a restart, T1's `tomariAfterRestart`) go again
+  only with `pressed` authority (`not-pressed` otherwise), only to the consultation recorded (`other-target`), after
+  that look.
+- **No escalation**: the relayed message is sent `appSent` with the mark (chat-ui-and-history.md 「とまりが伝えました」);
+  `latestMemberText` never reads a relayed message (`isRelayedMessage`: a relay id, or any `relay` field at all — one
+  that disagrees with the id or sits on a plain id still takes power away, never gives it back), so no own words, no
+  `memberTurn`, no `askedTargets`. For showing and "never twice" the id's mark wins (`relayMarkOf`). Its text is `relayMessageText` (a fixed frame 【とまりからの伝言：ご本人がとまりに頼んだことです】 + the
+  words; `relayWordsOf` takes the frame off for the bubble).
+- **Next turn only, never into a running one**: the target's tab sends it as an ordinary next request when
+  `relayTabStep` says `deliver` (not while its AI works, asks a question / an approval, or the person's own messages
+  wait); never through steering (Claude `streamInput`, Codex `turn/steer`). The chat server refuses a relayed last
+  message while a request of that consultation is being prepared or its response runs (`chatTurns.isBusy`: every
+  `/api/chat` request holds its consultation with `preparing` from its arrival until its response runs, so a relay
+  cannot slip in between the two; 409 `RELAY_TARGET_BUSY`).
+- **What the next turn is, per agent** (read in the code, 2026-11-30): an ordinary `/api/chat` request. With a stored
+  session of the same provider and model (`resumeSession`) only the last user message's text and files go
+  (`agentInputMessages(messages, resumeId)`): Claude Code as the SDK query's prompt with `resume: <session>`; Codex as
+  `thread/resume` (`threadId`, `excludeTurns: true`) then `turn/start` with that text. Without one (another provider or
+  model, or none) the visible history goes (Codex: 「ユーザー:」/「アシスタント:」 lines after its preface). Either way the
+  relayed text arrives as the turn's user message; nothing agent-specific is needed.
+- Not yet (PR (b)): the IPC (main → the target's window, `begin` / `settle` / `cancel` from it, the sender check), the
+  target tab's delivery and the 「とまりが伝えました」 bubble, the wiring in `main.ts`; とまり's tool (T5 / T10 hand it
+  `forTurn`). A finished automatic consultation is known to the renderer only (`automaticConsultationsStore`): the tab
+  refuses it there with the same rule.
+- Tests: `client/tests/relay.test.ts` (authority and naming, budget, tab step, the mark and the older app, never own
+  words, the history, the mouth's refusals / order / once / again / other target / requeue / cancel, とまり's sign-in
+  binding and no words in its file, `chatTurns.isBusy` from arrival to the response's end, the chat server's 409 while
+  another request is being prepared) — mutation-checked. The
+  older-app claim was also checked once by hand against `origin/main`'s `chatSessionMessages.ts` (2026-11-30): its
+  re-save keeps id, words and `appSent`; the mark comes back from the id.
 
 ## Instructions while the AI works (steering)
 
