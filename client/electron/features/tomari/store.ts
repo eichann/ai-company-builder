@@ -15,16 +15,24 @@
 //   view (`expectRevision`) is refused; a file changed on disk underneath is read again before the next change;
 // - the first time a file is read in a run, what was under way when the app stopped does not go on by itself
 //   (`tomariAfterRestart`: working → 止まりました, 送るところ → 届いたか分からない), saved at once.
+//
+// Who decides what:
+// - a request's state is never given by a caller: every change of the state file — a put, a relay, the start after a
+//   close — goes through `setState`, which decides each request's state and since again from its facts
+//   (`tomariStateDerived` → T1's `tomariRefreshed`);
+// - every write goes through a handle made for one person × company when the work starts (`forSignedIn`): before each
+//   read and write it checks the sign-in is still the one it was made under (same account, same session — as
+//   writing-style's `sameSignIn`), else it refuses. Work that outlives a sign-in never writes into the next person's file.
 import fs from 'fs'
 import path from 'path'
 import { randomUUID } from 'crypto'
 import { atomicWrite } from '../../chat-history-store'
 import {
-  emptyTomariState, prunedTomariRequests, readTomariConversation, readTomariMemoLine, readTomariRelay, readTomariRequest, readTomariState,
-  TOMARI_ID_RE, TOMARI_LIMITS, tomariConversationJson, tomariStateJson,
-  type TomariMemoLine, type TomariMessage, type TomariRead, type TomariRelayEntry, type TomariRequestEntry, type TomariState,
+  emptyTomariState, readTomariConversation, readTomariMemoLine, readTomariRelay, readTomariRequest, readTomariState,
+  TOMARI_ID_RE, TOMARI_LIMITS, tomariConversationJson, tomariStateDerived, tomariStateJson,
+  type TomariHandoffEntry, type TomariMemoLine, type TomariMessage, type TomariRead, type TomariRelayEntry, type TomariState,
 } from '../../../shared/tomari-file'
-import { tomariAfterRestart, tomariStateSince } from '../../../shared/tomari-requests'
+import { tomariAfterRestart, type TomariLinkedRecordStatus } from '../../../shared/tomari-requests'
 
 /** How the file read: as saved; restored from its backup (the broken one kept aside); or neither (とまり starts empty). */
 export type TomariFileHealth = 'ok' | 'restored' | 'unreadable'
@@ -44,12 +52,28 @@ export interface TomariStoreDeps {
   dir: () => string
   /** The signed-in member (services/session.ts); null = nobody: nothing read or written. */
   userId: () => string | null
+  /** The current sign-in (services/session.ts `cookies`: a new array on each sign-in); a handle refuses once it changed. */
+  session: () => unknown
+  /** The app's current answer: an admin has the AI stopped for this member in this company (a fact of every state). */
+  aiStopped?: (companyId: string) => boolean
   now?: () => number
   log?: Pick<Console, 'warn'>
 }
 
-/** A request as put by its owner: `since` is the store's (`tomariStateSince`). */
-export type TomariRequestPut = Omit<TomariRequestEntry, 'since'>
+/**
+ * A request as its owner puts it: facts only. Its state and since are the store's (`tomariStateDerived`); a `state`
+ * slipped in anyway is ignored.
+ */
+export interface TomariRequestPut {
+  id: string
+  askedAt: number
+  messageId: string | null
+  handoff: TomariHandoffEntry | null
+  /** Linked records by id, each with its state as the server answered for the member (a repeated id is refused). */
+  records: readonly { id: string; status: TomariLinkedRecordStatus }[]
+  /** Its cards in とまり's conversation the member has not pressed yet. */
+  unpressedCards: number
+}
 
 type Stamp = string | null
 
@@ -65,6 +89,15 @@ interface Entry {
   conversation: Part<TomariMessage[]>
   health: TomariFileHealth
   revision: number
+}
+
+/** Where one person × company keeps とまり, and the sign-in it was opened under. */
+interface Place {
+  key: string
+  folder: string
+  companyId: string
+  userId: string
+  session: unknown
 }
 
 /** Not this shape, or not readable at all (left alone). */
@@ -112,12 +145,19 @@ export function createTomariStore(deps: TomariStoreDeps) {
   const entries = new Map<string, Entry>()
   /** Folders whose 「アプリを閉じていた間」 was already applied in this run. */
   const restarted = new Set<string>()
+  const sessionNow = () => deps.session()
+  /** Revisions count up over the whole run (never again from 1 after a cached copy is dropped): an older view stays older. */
+  let lastRevision = 0
 
-  function folderOf(companyId: string): { key: string; folder: string } | null {
+  /** The signed-in member's place in this company now, or null (nobody signed in, a bad id). */
+  function placeOf(companyId: string): Place | null {
     const userId = deps.userId()
     if (!userId || !TOMARI_ID_RE.test(userId) || !TOMARI_ID_RE.test(companyId)) return null
-    return { key: `${userId}\u0000${companyId}`, folder: path.join(deps.dir(), userId, companyId) }
+    return { key: `${userId}\u0000${companyId}`, folder: path.join(deps.dir(), userId, companyId), companyId, userId, session: sessionNow() }
   }
+
+  /** Still the sign-in the place was opened under (writing-style's `sameSignIn`). */
+  const stillSignedIn = (at: Place) => deps.userId() === at.userId && sessionNow() === at.session
 
   /**
    * One file, strictly; a broken one moved aside and its backup used (and written back). Returns the part and
@@ -148,7 +188,7 @@ export function createTomariStore(deps: TomariStoreDeps) {
     return { part: { value: empty, extra: {}, newer: false, stamp: null }, health: 'unreadable' }
   }
 
-  function load(at: { key: string; folder: string }): Entry {
+  function load(at: Place): Entry {
     const stateFile = path.join(at.folder, 'state.json')
     const conversationFile = path.join(at.folder, 'conversation.json')
     const cached = entries.get(at.key)
@@ -157,54 +197,62 @@ export function createTomariStore(deps: TomariStoreDeps) {
     const c = loadPart(conversationFile, readTomariConversation, [] as TomariMessage[])
     const order: TomariFileHealth[] = ['ok', 'restored', 'unreadable']
     const health = order[Math.max(order.indexOf(s.health), order.indexOf(c.health), order.indexOf(cached?.health ?? 'ok'))]
-    const entry: Entry = { state: s.part, conversation: c.part, health, revision: (cached?.revision ?? 0) + 1 }
+    const entry: Entry = { state: s.part, conversation: c.part, health, revision: ++lastRevision }
     entries.set(at.key, entry)
     if (!restarted.has(at.key)) {
       restarted.add(at.key)
       afterRestart(at, entry)
+    } else if (!entry.state.newer) {
+      // Read again after a change underneath: shown as its facts give, saved with the next change.
+      setState(at, entry, entry.state.value)
     }
     return entry
   }
 
-  /** What was under way when the app stopped does not go on by itself; saved at once (a newer app's file: shown only). */
-  function afterRestart(at: { key: string; folder: string }, entry: Entry): void {
+  /** The only way the state file's value changes: every request's state and since decided again from its facts. */
+  function setState(at: Place, entry: Entry, next: TomariState): void {
+    entry.state = { ...entry.state, value: tomariStateDerived(entry.state.value, next, deps.aiStopped?.(at.companyId) ?? false, now()) }
+  }
+
+  /**
+   * What was under way when the app stopped does not go on by itself, and each request's state follows (a handoff
+   * cut off is 止まりました, from now): through `setState` like every change. Saved at once. A newer app's file is
+   * shown exactly as that app saved it: its states may rest on facts this version does not read, so they are never
+   * decided again here (that could show 済みました without its grounds).
+   */
+  function afterRestart(at: Place, entry: Entry): void {
+    if (entry.state.newer) return
     const st = entry.state.value
-    let changed = false
     const requests = st.requests.map(r => {
       if (!r.handoff) return r
       const status = tomariAfterRestart(r.handoff.status)
-      if (status === r.handoff.status) return r
-      changed = true
-      return { ...r, handoff: { ...r.handoff, status } }
+      return status === r.handoff.status ? r : { ...r, handoff: { ...r.handoff, status } }
     })
     const relays = st.relays.map(r => {
       const delivery = tomariAfterRestart(r.delivery)
-      if (delivery === r.delivery) return r
-      changed = true
-      return { ...r, delivery, at: now() }
+      return delivery === r.delivery ? r : { ...r, delivery, at: now() }
     })
-    if (!changed) return
-    entry.state = { ...entry.state, value: { ...st, requests, relays } }
-    if (!entry.state.newer) writeState(at, entry)
+    const before = tomariStateJson(st, {})
+    setState(at, entry, { ...st, requests, relays })
+    if (tomariStateJson(entry.state.value, {}) !== before) writeState(at, entry)
   }
 
-  function writeState(at: { folder: string }, entry: Entry): void {
+  function writeState(at: Place, entry: Entry): void {
     fs.mkdirSync(at.folder, { recursive: true, mode: 0o700 })
     entry.state.stamp = save(path.join(at.folder, 'state.json'), tomariStateJson(entry.state.value, entry.state.extra))
   }
 
-  function writeConversation(at: { folder: string }, entry: Entry): void {
+  function writeConversation(at: Place, entry: Entry): void {
     fs.mkdirSync(at.folder, { recursive: true, mode: 0o700 })
     entry.conversation.stamp = save(path.join(at.folder, 'conversation.json'), tomariConversationJson(entry.conversation.value, entry.conversation.extra))
   }
 
   /**
-   * One change of the latest copy, saved before it returns (false: nobody signed in, a bad id, a newer app's file, an
-   * older view, or the file could not be read or written — then nothing changed).
+   * One change of the latest copy, saved before it returns (false: the sign-in changed, a newer app's file, an older
+   * view, or the file could not be read or written — then nothing changed).
    */
-  function change(companyId: string, part: 'state' | 'conversation', apply: (entry: Entry) => boolean, expectRevision?: number): boolean {
-    const at = folderOf(companyId)
-    if (!at) return false
+  function change(at: Place, part: 'state' | 'conversation', apply: (entry: Entry) => boolean, expectRevision?: number): boolean {
+    if (!stillSignedIn(at)) return false
     try {
       const entry = load(at)
       if (entry[part].newer) return false
@@ -220,7 +268,7 @@ export function createTomariStore(deps: TomariStoreDeps) {
         entries.delete(at.key)
         throw e
       }
-      entry.revision++
+      entry.revision = ++lastRevision
       return true
     } catch {
       log.warn(READ_FAILED)
@@ -228,14 +276,8 @@ export function createTomariStore(deps: TomariStoreDeps) {
     }
   }
 
-  function setState(entry: Entry, next: TomariState): void {
-    entry.state = { ...entry.state, value: next }
-  }
-
-  /** とまり of the signed-in member in this company, or null (nobody signed in, a bad id, or the file could not be read). */
-  function read(companyId: string): TomariView | null {
-    const at = folderOf(companyId)
-    if (!at) return null
+  function readAt(at: Place): TomariView | null {
+    if (!stillSignedIn(at)) return null
     try {
       const e = load(at)
       return { state: e.state.value, messages: e.conversation.value, health: e.health, readOnly: e.state.newer || e.conversation.newer, revision: e.revision }
@@ -245,87 +287,159 @@ export function createTomariStore(deps: TomariStoreDeps) {
     }
   }
 
+  /** One person × company's とまり, for work started under the sign-in of the moment (see the head of this file). */
+  function handle(at: Place) {
+    return {
+      userId: at.userId,
+      companyId: at.companyId,
+
+      /** This person's とまり, or null once the sign-in changed (or the file could not be read). */
+      read: (): TomariView | null => readAt(at),
+
+      /** Adds a message at the end of the conversation (a message with the same id is refused). */
+      appendMessage(message: TomariMessage): boolean {
+        return change(at, 'conversation', e => {
+          if (!TOMARI_ID_RE.test(message.id) || e.conversation.value.some(m => m.id === message.id)) return false
+          e.conversation = { ...e.conversation, value: [...e.conversation.value, message] }
+          return true
+        })
+      },
+
+      /** Replaces one message (by id): a reply finished, a card pressed. */
+      updateMessage(message: TomariMessage): boolean {
+        return change(at, 'conversation', e => {
+          const index = e.conversation.value.findIndex(m => m.id === message.id)
+          if (index < 0) return false
+          const messages = [...e.conversation.value]
+          messages[index] = message
+          e.conversation = { ...e.conversation, value: messages }
+          return true
+        })
+      },
+
+      /** Removes messages the member chose to take off the screen (design §4-2), from the view they saw. */
+      removeMessages(ids: readonly string[], expectRevision: number): boolean {
+        return change(at, 'conversation', e => {
+          const drop = new Set(ids)
+          const messages = e.conversation.value.filter(m => !drop.has(m.id))
+          if (messages.length === e.conversation.value.length) return false
+          e.conversation = { ...e.conversation, value: messages }
+          return true
+        }, expectRevision)
+      },
+
+      /** Adds or replaces a request (by id) from its facts; its state and since are derived (`setState`). Titles never kept. */
+      putRequest(put: TomariRequestPut): boolean {
+        return change(at, 'state', e => {
+          const st = e.state.value
+          if (!Array.isArray(put.records)) return false
+          // Only the fact fields, each through the reader; the state here is a placeholder `setState` replaces.
+          const entry = readTomariRequest({
+            id: put.id, askedAt: put.askedAt, messageId: put.messageId, handoff: put.handoff,
+            recordIds: put.records.map(r => r?.id), recordStates: put.records.map(r => r?.status), unpressedCards: put.unpressedCards,
+            state: 'unknown', since: 0,
+          })
+          if (!entry) return false
+          const requests = st.requests.some(r => r.id === entry.id) ? st.requests.map(r => r.id === entry.id ? entry : r) : [...st.requests, entry]
+          setState(at, e, { ...st, requests })
+          return true
+        })
+      },
+
+      /** Adds or replaces words passed on (by id). Written before the app acts on it (`sending` before sending). */
+      putRelay(relay: Omit<TomariRelayEntry, 'at'>): boolean {
+        return change(at, 'state', e => {
+          const st = e.state.value
+          const entry = readTomariRelay({ ...relay, at: now() })
+          if (!entry) return false
+          const exists = st.relays.some(r => r.id === entry.id)
+          let relays = exists ? st.relays.map(r => r.id === entry.id ? entry : r) : [...st.relays, entry]
+          // Past the cap, the oldest settled ones go first (delivered, cancelled); nothing undecided is dropped.
+          const over = relays.length - TOMARI_LIMITS.relays
+          if (over > 0) {
+            const drop = new Set(relays.filter(r => r.delivery === 'delivered' || r.delivery === 'cancelled').sort((a, b) => a.at - b.at).slice(0, over).map(r => r.id))
+            relays = relays.filter(r => !drop.has(r.id))
+          }
+          // The request they are for follows (`setState`): words waiting, failed or unsure are facts of its state.
+          setState(at, e, { ...st, relays })
+          return true
+        })
+      },
+
+      /** Decides every request's state again: a fact from outside the file changed (the AI stopped, or allowed again). */
+      refresh(): boolean {
+        return change(at, 'state', e => {
+          const before = tomariStateJson(e.state.value, {})
+          setState(at, e, e.state.value)
+          return tomariStateJson(e.state.value, {}) !== before
+        })
+      },
+
+      /** 「とまりが覚えていること」 made again or fixed in place, from the view it was made from. */
+      setMemo(lines: readonly TomariMemoLine[], madeUpTo: string | null, expectRevision: number): boolean {
+        return change(at, 'state', e => {
+          // Each line rebuilt by its reader: only its id, text and record ids are kept (never a title).
+          const kept = lines.map(readTomariMemoLine)
+          if (lines.length > TOMARI_LIMITS.memoLines || kept.some(l => l === null) || (madeUpTo !== null && !TOMARI_ID_RE.test(madeUpTo))) return false
+          setState(at, e, { ...e.state.value, memo: { lines: kept as TomariMemoLine[], madeUpTo, madeAt: now() } })
+          return true
+        }, expectRevision)
+      },
+
+      /** When the app is closed (④ 「昨日から」). */
+      setLastClosed(): boolean {
+        return change(at, 'state', e => { setState(at, e, { ...e.state.value, lastClosedAt: now() }); return true })
+      },
+
+      /** 「全部忘れる」 (design §4-2): the conversation, the memo and the requests go; records on the server stay. */
+      forgetAll(expectRevision: number): boolean {
+        if (!stillSignedIn(at)) return false
+        try {
+          const entry = load(at)
+          // Both files checked before either changes: a newer app's file, or an older view, leaves everything as it was.
+          if (entry.state.newer || entry.conversation.newer || expectRevision !== entry.revision) return false
+          const before = { state: entry.state, conversation: entry.conversation }
+          entry.conversation = { ...entry.conversation, value: [] }
+          setState(at, entry, { ...emptyTomariState(), lastClosedAt: entry.state.value.lastClosedAt })
+          try {
+            writeConversation(at, entry)
+            writeState(at, entry)
+          } catch (e) {
+            entry.state = before.state
+            entry.conversation = before.conversation
+            entries.delete(at.key)
+            throw e
+          }
+          // Nothing forgotten stays recoverable: the backups and the copies kept aside go too.
+          for (const name of fs.readdirSync(at.folder)) {
+            if (/^(?:state|conversation)\.json\.(?:bak|broken-\d+)$/.test(name)) fs.rmSync(path.join(at.folder, name), { force: true })
+          }
+          entry.revision = ++lastRevision
+          return true
+        } catch {
+          log.warn(READ_FAILED)
+          return false
+        }
+      },
+    }
+  }
+
+  /** とまり of the member signed in now in this company, or null (nobody signed in, a bad id, or the file could not be read). */
+  function read(companyId: string): TomariView | null {
+    const at = placeOf(companyId)
+    return at ? readAt(at) : null
+  }
+
   return {
     read,
 
-    /** Adds a message at the end of the conversation (a message with the same id is refused). */
-    appendMessage(companyId: string, message: TomariMessage): boolean {
-      return change(companyId, 'conversation', e => {
-        if (!TOMARI_ID_RE.test(message.id) || e.conversation.value.some(m => m.id === message.id)) return false
-        e.conversation = { ...e.conversation, value: [...e.conversation.value, message] }
-        return true
-      })
-    },
-
-    /** Replaces one message (by id): a reply finished, a card pressed. */
-    updateMessage(companyId: string, message: TomariMessage): boolean {
-      return change(companyId, 'conversation', e => {
-        const index = e.conversation.value.findIndex(m => m.id === message.id)
-        if (index < 0) return false
-        const messages = [...e.conversation.value]
-        messages[index] = message
-        e.conversation = { ...e.conversation, value: messages }
-        return true
-      })
-    },
-
-    /** Removes messages the member chose to take off the screen (design §4-2), from the view they saw. */
-    removeMessages(companyId: string, ids: readonly string[], expectRevision: number): boolean {
-      return change(companyId, 'conversation', e => {
-        const drop = new Set(ids)
-        const messages = e.conversation.value.filter(m => !drop.has(m.id))
-        if (messages.length === e.conversation.value.length) return false
-        e.conversation = { ...e.conversation, value: messages }
-        return true
-      }, expectRevision)
-    },
-
-    /** Adds or replaces a request (by id); its `since` follows its state (`tomariStateSince`). Titles never kept. */
-    putRequest(companyId: string, put: TomariRequestPut): boolean {
-      return change(companyId, 'state', e => {
-        const st = e.state.value
-        const prev = st.requests.find(r => r.id === put.id) ?? null
-        const entry = readTomariRequest({ ...put, since: tomariStateSince(prev, put.state, now()) })
-        if (!entry) return false
-        const requests = prev ? st.requests.map(r => r.id === entry.id ? entry : r) : [...st.requests, entry]
-        setState(e, { ...st, requests: prunedTomariRequests(requests) })
-        return true
-      })
-    },
-
-    /** Adds or replaces words passed on (by id). Written before the app acts on it (`sending` before sending). */
-    putRelay(companyId: string, relay: Omit<TomariRelayEntry, 'at'>): boolean {
-      return change(companyId, 'state', e => {
-        const st = e.state.value
-        const entry = readTomariRelay({ ...relay, at: now() })
-        if (!entry) return false
-        const exists = st.relays.some(r => r.id === entry.id)
-        let relays = exists ? st.relays.map(r => r.id === entry.id ? entry : r) : [...st.relays, entry]
-        // Past the cap, the oldest settled ones go first (delivered, cancelled); nothing undecided is dropped.
-        const over = relays.length - TOMARI_LIMITS.relays
-        if (over > 0) {
-          const drop = new Set(relays.filter(r => r.delivery === 'delivered' || r.delivery === 'cancelled').sort((a, b) => a.at - b.at).slice(0, over).map(r => r.id))
-          relays = relays.filter(r => !drop.has(r.id))
-        }
-        setState(e, { ...st, relays })
-        return true
-      })
-    },
-
-    /** 「とまりが覚えていること」 made again or fixed in place, from the view it was made from. */
-    setMemo(companyId: string, lines: readonly TomariMemoLine[], madeUpTo: string | null, expectRevision: number): boolean {
-      return change(companyId, 'state', e => {
-        // Each line rebuilt by its reader: only its id, text and record ids are kept (never a title).
-        const kept = lines.map(readTomariMemoLine)
-        if (lines.length > TOMARI_LIMITS.memoLines || kept.some(l => l === null) || (madeUpTo !== null && !TOMARI_ID_RE.test(madeUpTo))) return false
-        setState(e, { ...e.state.value, memo: { lines: kept as TomariMemoLine[], madeUpTo, madeAt: now() } })
-        return true
-      }, expectRevision)
-    },
-
-    /** When the app is closed (④ 「昨日から」). */
-    setLastClosed(companyId: string): boolean {
-      return change(companyId, 'state', e => { setState(e, { ...e.state.value, lastClosedAt: now() }); return true })
+    /**
+     * The handle for the member signed in now in this company, or null (nobody signed in, a bad id). Take it when the
+     * work starts and write through it: it refuses once the sign-in changed. The only way to write.
+     */
+    forSignedIn(companyId: string): ReturnType<typeof handle> | null {
+      const at = placeOf(companyId)
+      return at ? handle(at) : null
     },
 
     /** ⑥ 「とまりから」: とまり started this consultation (its own record is untouched). */
@@ -333,39 +447,9 @@ export function createTomariStore(deps: TomariStoreDeps) {
       const view = read(companyId)
       return !!view && view.state.requests.some(r => r.handoff?.sessionId === sessionId)
     },
-
-    /** 「全部忘れる」 (design §4-2): the conversation, the memo and the requests go; records on the server stay. */
-    forgetAll(companyId: string, expectRevision: number): boolean {
-      const at = folderOf(companyId)
-      if (!at) return false
-      try {
-        const entry = load(at)
-        // Both files checked before either changes: a newer app's file, or an older view, leaves everything as it was.
-        if (entry.state.newer || entry.conversation.newer || expectRevision !== entry.revision) return false
-        const before = { state: entry.state, conversation: entry.conversation }
-        entry.conversation = { ...entry.conversation, value: [] }
-        setState(entry, { ...emptyTomariState(), lastClosedAt: entry.state.value.lastClosedAt })
-        try {
-          writeConversation(at, entry)
-          writeState(at, entry)
-        } catch (e) {
-          entry.state = before.state
-          entry.conversation = before.conversation
-          entries.delete(at.key)
-          throw e
-        }
-        // Nothing forgotten stays recoverable: the backups and the copies kept aside go too.
-        for (const name of fs.readdirSync(at.folder)) {
-          if (/^(?:state|conversation)\.json\.(?:bak|broken-\d+)$/.test(name)) fs.rmSync(path.join(at.folder, name), { force: true })
-        }
-        entry.revision++
-        return true
-      } catch {
-        log.warn(READ_FAILED)
-        return false
-      }
-    },
   }
 }
 
 export type TomariStore = ReturnType<typeof createTomariStore>
+/** One person × company's とまり (`TomariStore.forSignedIn`). */
+export type TomariMemberStore = NonNullable<ReturnType<TomariStore['forSignedIn']>>

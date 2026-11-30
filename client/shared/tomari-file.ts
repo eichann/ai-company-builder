@@ -15,11 +15,15 @@
  *   read as far as this version understands it and **never written** by this version. Unknown top-level keys of a
  *   file of this version are kept on save; a newer version that adds fields inside an entry raises `version`.
  * - A file that does not read as this shape is never saved over (the store moves it aside first).
+ * - A request's `state` / `since` are derived, never given: the file keeps the facts they come from (the handoff,
+ *   the linked records' last known states, the unpressed cards, the relays for it) and `tomariStateDerived` decides
+ *   them again on every change, with T1's one rule (`tomariRefreshed`).
  */
 import { RECORD_ID_RE } from '../../shared/core/records'
 import type { ChatSession } from './chat-history'
 import {
-  TOMARI_REQUEST_STATES, type TomariHandoffStatus, type TomariRelayDelivery, type TomariRequestState,
+  TOMARI_REQUEST_STATES, tomariRefreshed,
+  type TomariHandoffStatus, type TomariLinkedRecordStatus, type TomariRelayDelivery, type TomariRequestFacts, type TomariRequestState,
 } from './tomari-requests'
 
 export const TOMARI_FILE_VERSION = 1
@@ -32,12 +36,14 @@ export const TOMARI_LIMITS = Object.freeze({
   requests: 500,
   relays: 500,
   recordIdsPerEntry: 20,
+  cardsPerEntry: 100,
   memoLines: 100,
   memoLineChars: 500,
 })
 
 const HANDOFF_STATUSES: readonly TomariHandoffStatus[] = ['queued', 'working', 'needsYou', 'finished', 'failed', 'interrupted', 'notStarted', 'gone']
 const RELAY_DELIVERIES: readonly TomariRelayDelivery[] = ['pending', 'sending', 'delivered', 'failed', 'unsure', 'cancelled']
+const RECORD_STATUSES: readonly TomariLinkedRecordStatus[] = ['othersTurn', 'yourTurn', 'closed', 'unreadable']
 
 /** The consultation a request was handed to (⑥ 「とまりから」 is read from here; the consultation's record is untouched). */
 export interface TomariHandoffEntry {
@@ -57,9 +63,16 @@ export interface TomariRequestEntry {
   /** The member's message in とまり's conversation it came from, if known. */
   messageId: string | null
   handoff: TomariHandoffEntry | null
-  /** Linked records, by id only. */
+  /** Linked records, by id only (no repeats). */
   recordIds: string[]
-  /** The state last derived (`tomariRequestState`), and when it began (`tomariStateSince`: ② and 済みました's day). */
+  /** Each linked record's state as the server last answered for the member, in `recordIds`' order (same length). */
+  recordStates: TomariLinkedRecordStatus[]
+  /** Its cards in とまり's conversation the member has not pressed yet. */
+  unpressedCards: number
+  /**
+   * Derived, never given (`tomariStateDerived`): the state its facts give (`tomariRequestState`), and when it began
+   * (`tomariStateSince`: ② and 済みました's day).
+   */
   state: TomariRequestState
   since: number
 }
@@ -133,8 +146,39 @@ export function readTomariRequest(v: unknown): TomariRequestEntry | null {
   const messageId = idOrNull(v.messageId)
   const h = handoff(v.handoff)
   const ids = recordIds(v.recordIds)
-  if (messageId === undefined || h === undefined || ids === null) return null
-  return { id: v.id, askedAt: v.askedAt, messageId, handoff: h, recordIds: ids, state: v.state as TomariRequestState, since: v.since }
+  const states = v.recordStates
+  if (messageId === undefined || h === undefined || ids === null || !Array.isArray(v.recordIds) || ids.length !== v.recordIds.length
+    || !Array.isArray(states) || states.length !== ids.length || !states.every(s => RECORD_STATUSES.includes(s as TomariLinkedRecordStatus))
+    || !Number.isInteger(v.unpressedCards) || (v.unpressedCards as number) < 0 || (v.unpressedCards as number) > TOMARI_LIMITS.cardsPerEntry) return null
+  return {
+    id: v.id, askedAt: v.askedAt, messageId, handoff: h, recordIds: ids, recordStates: [...states] as TomariLinkedRecordStatus[],
+    unpressedCards: v.unpressedCards as number, state: v.state as TomariRequestState, since: v.since,
+  }
+}
+
+/** Everything a request's state comes from: its own entry, the relays for it, and the app's current stop answer. */
+export function tomariRequestFactsOf(request: TomariRequestEntry, relays: readonly TomariRelayEntry[], aiStopped: boolean): TomariRequestFacts {
+  return {
+    handoff: request.handoff ? { status: request.handoff.status, resultSeen: request.handoff.resultSeen } : null,
+    records: request.recordStates,
+    relays: relays.filter(r => r.requestId === request.id).map(r => r.delivery),
+    unpressedCards: request.unpressedCards,
+    aiStopped,
+  }
+}
+
+/**
+ * `next` with every request's `state` / `since` decided again from its facts (`tomariRefreshed`, against the same
+ * request in `prev`), then the list kept within its cap (`prunedTomariRequests`, which relies on derived states).
+ * Whatever state a request in `next` carries is ignored. The store applies it on every change of the state file.
+ */
+export function tomariStateDerived(prev: TomariState, next: TomariState, aiStopped: boolean, now: number): TomariState {
+  const before = new Map(prev.requests.map(r => [r.id, r]))
+  const requests = next.requests.map(r => {
+    const old = before.get(r.id)
+    return { ...r, ...tomariRefreshed(old ? { state: old.state, since: old.since } : null, tomariRequestFactsOf(r, next.relays, aiStopped), now) }
+  })
+  return { ...next, requests: prunedTomariRequests(requests) }
 }
 
 /** One relay with exactly the known fields, or null. */
