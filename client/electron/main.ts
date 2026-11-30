@@ -772,6 +772,8 @@ registerInsightsIpc(ipc, insights)
 const tomariGate = createTomariGate({
   role: companyId => companyRoleFromServer(getServerApiUrl(), session.cookies(), companyId),
   insightsOn: companyId => insights.state(companyId).available,
+  // The role is kept a minute per member × company; sign-in and sign-out forget it (below, registerAuthIpc).
+  userId: session.userId,
 })
 const tomariStore = createTomariStore({
   dir: () => path.join(userDataDir(), 'tomari'), userId: session.userId, session: session.cookies,
@@ -1073,8 +1075,11 @@ registerAuthIpc(ipc, {
     browserRecordings.clear()
     // …nor play this one's Drive videos (ACB's players over documents; their streams are aborted).
     drivePlayers.closeAll()
+    // …nor be shown とまり on this one's role.
+    tomariGate.forget()
   },
   onSignedIn: userId => {
+    tomariGate.forget()
     agentControl.eventSender.sessionStarted()
     browser.signedIn(userId)
     browserPlans.context.advance()

@@ -424,8 +424,14 @@ the screen `src/features/tomari/` (slot `useTomariSlot`, composed by AppShell in
   anything unknown is no. Main asks it in `features/tomari/gate.ts` (`createTomariGate`), `tomari:open` refuses everyone
   else (no id, so no turn is ever とまり's), and every other part asks `tomari:shown(companyId)`: the settings' とまり card
   (T14) shows nothing otherwise; T11 / T12 ask the same. On top of the gate the conversation needs an agent that can run
-  とまり with its tools alone (T5 `tomariAgentRefusal`). Tests: `client/tests/tomari-gate.test.ts` (a member, an admin, an
-  owner with 気づき off, an unknown role: nothing; mutation-checked), `tests/ui/tomari-settings.spec.ts` (no card).
+  とまり with its tools alone (T5 `tomariAgentRefusal`). **The role is kept, not asked at every question** (polling-reduction
+  plan; the second structure check of 2026-11-30: each 「とまりが変わった」 made the screen ask the gate twice, two
+  `GET /api/companies`): per member × company for `ROLE_KEPT_MS` (one minute of awake time, on `performance.now()`, so a
+  demotion shows within it), one read at a time, cut after `ROLE_READ_TIMEOUT_MS` (5 s; every question waits on it); sign-in and sign-out forget it (`gate.forget()` in main.ts's `onSignedIn` /
+  `onSignedOut`), an answer read with the session before (or while nobody is signed in) is dropped, and an unknown role is
+  never kept (still not shown, asked again next time). Tests: `client/tests/tomari-gate.test.ts` (a member, an admin, an
+  owner with 気づき off, an unknown role: nothing; the requests one change costs, counted through 「頼んだこと」 and the
+  handed consultations; sign-in / sign-out and a late answer; mutation-checked), `tests/ui/tomari-settings.spec.ts` (no card).
 - Not built here (later pieces): the memo's making is "「とまりのメモ」 made at fixed times" below, app lines
   themselves (T7: drawn as 「アプリより」 already, `appLine`). The ways to call とまり (T11) and 「頼んだこと」 (T12): below.
 - Tests: `client/tests/tomari-session.test.ts` (handed again once — also through a new session —, the brief, words
