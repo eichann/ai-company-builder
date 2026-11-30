@@ -6,7 +6,7 @@ import { markAgentLogNoticeSeen } from '../src/shared/lib/agentLogNotice'
 import '../src/i18n'
 import '../src/index.css'
 import { ChatPanel } from '../src/features/chat/components/ChatPanel'
-import { useTomariPreview } from './tomari-preview'
+import { useTomariPreview } from './tomari-preview-ui'
 import { useAppStore } from '../src/stores/appStore'
 import { useAuthStore } from '../src/stores/authStore'
 import { RATE_LIMITS_PART_TYPE, type RateLimitSnapshot } from '../shared/rate-limits'
@@ -59,7 +59,7 @@ import { useTabArrangement } from '../src/features/editor/hooks/useTabArrangemen
 //                  the full list below. task-0000aa has two consultations, task-0000cc none; no ?focus = no record open.
 //                  &links=1 adds links besides the main topics (RECORD_LINKS).
 //                  「AIに相談する」 then starts a consultation with the record's chip above the input (× takes it off).
-//   ?tomari=1      とまり's conversation pinned at the top of the list (tests/tomari-preview.tsx; __acbTomari records the presses)
+//   ?tomari=1      とまり's conversation pinned at the top of the list (tests/tomari-preview-ui.tsx; __acbTomari records the presses)
 //   ?minutes=1     the task list beside the chat with one received minutes record in 「AI の番」
 //                  (「自分で読み取る」); the deal choice card's links are recorded in __acbChat.minutesLinks
 

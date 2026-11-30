@@ -1,5 +1,5 @@
 // とまり's conversation screen (とまり design §2-2, §4-2, piece T10) in the real chat panel: tests/chat-header-ui.tsx
-// ?tomari=1 with the real slot (tests/tomari-preview.tsx). Pins: the row at the top of 「AIへの相談」, not a tab (no close,
+// ?tomari=1 with the real slot (tests/tomari-preview-ui.tsx). Pins: the row at the top of 「AIへの相談」, not a tab (no close,
 // no delete), とまり's name and face on its replies, the app's line and 「ここで覚え直しました」, ＋ opening a new tab instead of
 // replacing とまり, and 「とまりが覚えていること」: fixed in place, 忘れて, 全部忘れる after a confirmation; a record the member
 // can no longer read is counted, never named. SCREENSHOTS=<dir> shoots the pinned row and the memory view.
