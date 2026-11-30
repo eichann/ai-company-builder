@@ -540,6 +540,7 @@ const api: ElectronAPI = {
   onInsightsChanged: callback => subscribe('insights:changed', callback),
   isTomariShown: (companyId: string) => invoke('tomari:shown', companyId),
   openTomari: (companyId: string) => invoke('tomari:open', companyId),
+  setTomariOnScreen: (companyId: string | null) => invoke('tomari:onScreen', companyId),
   getTomariSession: (companyId: string, conversationId: string) => invoke('tomari:getSession', companyId, conversationId),
   saveTomariSession: (companyId: string, session: ChatSession) => invoke('tomari:saveSession', companyId, session),
   flushTomariSession: (companyId: string, session: ChatSession) => {

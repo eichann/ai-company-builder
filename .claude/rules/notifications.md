@@ -37,6 +37,8 @@ paths:
   - "client/tests/insights-watch.test.ts"
   - "client/tests/insights-desktop.test.ts"
   - "client/tests/ipc-insights.test.ts"
+  - "client/electron/features/tomari/desktop.ts"
+  - "client/tests/tomari-desktop.test.ts"
 ---
 
 # Notices (知らせ), 「あなたの番」 and the inbox (受け箱) (stage 2 S5; the inbox I1 / I2)
@@ -770,6 +772,40 @@ How とまり is used, for the owner and admins: **per-metric day totals only**,
   stepped back; no member column, nobody named, one report per member and day, forgetting who
   reported; text refused in every shape, the table's CHECK, unknown codes dropped; company isolation; owner / admin
   only; the switch — each guard mutation-checked), permission matrix rows.
+
+## とまり's Mac notification (the とまり entrance design 2026-11-30 D11, invariant 8, piece T15)
+
+`client/electron/features/tomari/desktop.ts`, built like 気づき's (below), wired in `main.ts` on とまり's store
+(`stateChanged`, after each change of the state file). One notification when a 「頼んだこと」 **became** 「あなたの番です」:
+
+- **The state is T1's**, read from とまり's file (`tomariRefreshed` keeps `state` and `since` there); nothing here decides one.
+- **Only where とまり is shown** (T10's gate, `features/tomari/gate.ts`), for the member signed in when the change
+  was told and still after the gate answered.
+- **Once per change**: the key is `<userId>/<companyId>/<request id>@<since>` (ids and a time, no text), remembered in
+  `<userData>/tomari-notified.json` (`fileTomariNotifiedStore`, written atomically) so a restart never repeats it; a request that
+  leaves the member's turn and comes back is a new change. The record is written before the notification is shown; not
+  written → not shown.
+- **Read again just before**: after the gate, とまり's file is read again and only requests still 「あなたの番です」 since the
+  same time count.
+- **Fresh only** (`TOMARI_TURN_FRESH_MS`, 15 minutes): what became the member's turn while the app was closed, in the quiet
+  hours or before the gate answered is never told later — 「昨日から」 (④) and the row above the inbox tell it.
+- **At most `TOMARI_TURN_PER_DAY` (3) a day per company on this PC** (this PC's day: とまり's facts live on this PC); a day
+  before the one remembered counts as used up.
+- **Quiet hours**: nothing outside 9:00–18:00 of a business day by this PC's clock (`inWorkingHours`: weekends and Japanese
+  holidays; the company's own holidays are the server's and not known here).
+- **Not while とまり is in front of the member**: its conversation shown and in view in the focused main window. The chat
+  tells main through `tomari:onScreen(companyId | null)` (main window only; anything else reads as not shown):
+  `PinnedConversation.onShown` from a sentinel drawn only while the pinned conversation is shown, watched by an
+  IntersectionObserver (`src/shared/hooks/useInView.ts`; a frame that keeps the chat mounted out of sight is not in view),
+  and main adds `mainWindowHost.isFocused()` and the member who said so. What was seen there is remembered as told (no count)
+  and never told later.
+- **Words** `tomariTurnNotice` (`client/shared/tomari-asked.ts`): 「頼んだことが、あなたの番になりました」 (or 「頼んだことの N 件が、
+  …」) / 「受け箱の上の「頼んだこと」で確かめられます」 — never a title, a consultation, a name or an id. A click focuses the window and
+  sends `notifications:openTasks` for that company (受け箱, 「頼んだこと」 at its top).
+- Tests: `client/tests/tomari-desktop.test.ts` (the words through the real とまり file; only 「あなたの番です」, once per change and
+  again after leaving; read again after the gate; another sign-in; the gate; 3 a day per company, a new day, a day back; quiet
+  hours; on screen, and not later; the fresh window; across a restart; not remembered → not shown; `tomari:onScreen` from the
+  main window only — each mutation-checked), `tests/ui/tomari-conversation.spec.ts` 「main hears whether とまり is in front…」.
 
 ## 気づき in the app (stage 1 PR 1-1: main; PR 1-2: the panel)
 

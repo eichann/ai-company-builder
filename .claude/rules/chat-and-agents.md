@@ -502,6 +502,8 @@ useTomariAsked.tsx`, `components/TomariAskedPanel.tsx`, drawn by AppShell under 
   words to the file's consultation, the mark used up, ④ never counting or naming an unreadable record, ⑥ no placeholder,
   the settle card's count, the gate and the closing time — mutation-checked), `src/features/chat/consultationStatusStore.test.ts`, `tests/ui/tomari-asked.spec.ts`
   (`tomari-asked-ui.html`: the rows, the answer box, 「昨日から」 in both places, the tag, the card's answer).
+- **The Mac notification** when a request became 「あなたの番です」 (T15) is `notifications.md` "とまり's Mac notification";
+  the pinned conversation's `onShown` (`tomari:onScreen`) holds it while とまり is in front of the member.
 - Not built here: answering a question card from the row, a
   consultation shown in a window of its own (no live status here: its row offers ［開く］ only), the first look of a day
   while the app stayed open (④ needs a close).

@@ -6,13 +6,20 @@
 //   tomari:view(companyId)                         「とまりが覚えていること」 and 「ここで覚え直しました」
 //   tomari:setMemoLine / forgetMemoLine / forgetAll  fix a line in place, 忘れて, 全部忘れる (a line already gone: nothing)
 //   tomari:continue                                ［続ける］: the next turn is a new AI session with the memo
+//   tomari:onScreen(companyId | null)              its conversation is (or is no longer) the one shown in the chat (T15)
 import type { IpcRegistrar } from '../../ipc/registrar'
 import type { TomariSession } from './session'
 import type { TomariGate } from './gate'
 
 const str = (v: unknown): v is string => typeof v === 'string' && v.length > 0 && v.length <= 200
 
-export function registerTomariConversationIpc(ipc: IpcRegistrar, deps: { session: TomariSession; gate: TomariGate; isMainWindow: (senderId: number) => boolean }): void {
+export function registerTomariConversationIpc(ipc: IpcRegistrar, deps: {
+  session: TomariSession
+  gate: TomariGate
+  isMainWindow: (senderId: number) => boolean
+  /** The company whose とまり conversation the main window's chat shows now (null: none): the Mac notification waits (T15). */
+  onScreen?: (companyId: string | null) => void
+}): void {
   const { session, gate, isMainWindow } = deps
   const main = (event: { sender: { id: number } }) => isMainWindow(event.sender.id)
   // Whether anything of とまり shows for the member in this company (gate.ts): its settings, and later its call key and rows.
@@ -38,6 +45,8 @@ export function registerTomariConversationIpc(ipc: IpcRegistrar, deps: { session
     main(event) && str(companyId) && str(lineId) ? session.forgetMemoLine(companyId, lineId) : null)
   ipc.handle('tomari:forgetAll', (event, companyId, conversationId) =>
     main(event) && str(companyId) && str(conversationId) ? session.forgetAll(companyId, conversationId) : null)
+  // The main window's only (another window never changes it); anything but a company id reads as 「not shown」.
+  ipc.handle('tomari:onScreen', (event, companyId) => { if (main(event)) deps.onScreen?.(str(companyId) ? companyId : null) })
   ipc.handle('tomari:continue', (event, companyId, conversationId) =>
     main(event) && str(companyId) && str(conversationId) ? session.continueFresh(companyId, conversationId) : false)
 }

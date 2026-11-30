@@ -5,7 +5,7 @@ import type { ChatSaveReceipt, ChatSession } from '../shared/chat-history'
 import type { TomariScreenView } from '../shared/tomari-screen'
 import type { TomariReads, TomariWrites } from '../src/features/tomari/api'
 import type { TomariCallKey } from '../shared/tomari-settings'
-import type { TomariKeyReads } from '../src/features/tomari/api'
+import type { TomariKeyReads, TomariScreenPort } from '../src/features/tomari/api'
 import { useTomariSlot } from '../src/features/tomari/hooks/useTomariSlot'
 import { WatchCharacter } from '../src/features/watch/components/WatchCharacter'
 
@@ -14,7 +14,7 @@ const at = (minutes: number) => new Date(Date.UTC(2026, 10, 30, 9, minutes)).toI
 
 let revoked = false
 ;(window as unknown as { __acbTomariRevoke: () => void }).__acbTomariRevoke = () => { revoked = true }
-const calls = { saves: 0, fixes: [] as Array<{ lineId: string; text: string }>, forgot: [] as string[], forgotAll: 0, continued: 0 }
+const calls = { saves: 0, fixes: [] as Array<{ lineId: string; text: string }>, forgot: [] as string[], forgotAll: 0, continued: 0, onScreen: [] as Array<string | null> }
 ;(window as unknown as { __acbTomari: typeof calls }).__acbTomari = calls
 
 let session: ChatSession = {
@@ -99,7 +99,9 @@ const keys: TomariKeyReads = {
     return { settings: { compaction: 'normal', callKey: chosen ? JSON.parse(chosen) as TomariCallKey : null }, agentId: 'claude-code', heard: null }
   },
 }
-const PORTS = { reads, writes, keys }
+// T15: what the chat said of とまり being in front of the member (main holds its Mac notification meanwhile).
+const screen: TomariScreenPort = { setTomariOnScreen: async companyId => { calls.onScreen.push(companyId) } }
+const PORTS = { reads, writes, keys, screen }
 
 /** The pinned とまり the preview's ChatPanel gets (null until it was opened), and T11's ways to call it. */
 export function useTomariPreview(onOpenConversation?: (conversationId: string) => void) {

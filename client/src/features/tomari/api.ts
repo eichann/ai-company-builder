@@ -30,6 +30,13 @@ export async function getTomariView(companyId: string, reads: TomariReads = wind
   try { return (await reads.getTomariView(companyId)) ?? null } catch { return null }
 }
 
+/** とまり's conversation is shown and in view in this company (null: not): main holds its Mac notification meanwhile (T15). */
+export type TomariScreenPort = ElectronPort<'setTomariOnScreen'>
+
+export function reportTomariOnScreen(companyId: string | null, port: TomariScreenPort = window.electronAPI): void {
+  try { void port.setTomariOnScreen(companyId).catch(() => {}) } catch { /* a notification may come; nothing else changes */ }
+}
+
 /** `listener` hears when this company's とまり changed outside the screen. Unsubscribing stops it. */
 export function subscribeTomari(companyId: string, listener: () => void, reads: Pick<TomariReads, 'onTomariChanged'> = window.electronAPI): () => void {
   let active = true
