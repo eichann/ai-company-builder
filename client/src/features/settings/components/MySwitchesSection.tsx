@@ -1,4 +1,4 @@
-// 設定 → AI に任せること: the member's own 「受信を読む」 and 「AI が自動で進める」 (言葉の決まり 5c), 「AI に完了を頼めるようにする」
+// 設定 → AI に任せること: とまり's settings on this PC first (TomariSettingsCard), then the member's own 「受信を読む」 and 「AI が自動で進める」 (言葉の決まり 5c), 「AI に完了を頼めるようにする」
 // (the member's alone, shown only when the server answers it; records.md "The AI at the member's request"), 「気づきを出す」
 // (the member's alone too, shown only when the server answers it; notifications.md "気づき in the app"), and
 // 「届いた議事録を AI が自動で読む」 (MeetingAutoReadSetting).
@@ -13,6 +13,7 @@ import { INSIGHTS_SWITCH_TEXT } from '../../../../shared/insights'
 import { CALM } from '../../../../shared/thing-words'
 import { useWorkSwitches } from '../hooks/useWorkSwitches'
 import { MeetingAutoReadSetting } from './MeetingAutoReadSetting'
+import { TomariSettingsCard } from './TomariSettingsCard'
 import { STOP_ICON, STOP_TEXT } from '../../../shared/ui/stateStyles'
 import { STOP_LOOK } from '../../../../../shared/design-tokens/stop-meaning'
 
@@ -41,6 +42,7 @@ export function MySwitchesSection({ companyId, onOpenGoogle }: { companyId: stri
   return (
     <div ref={loadRef} className="space-y-5 px-8 pb-8 pt-7">
       <SectionHeader title="AI に任せること" description="あなたの分だけの設定です。ほかの人には変わりません。" />
+      <TomariSettingsCard />
       {!switches && !error ? (
         <div className="flex items-center gap-2 py-10 text-body text-zinc-500"><SpinnerGap size={16} className="animate-spin" />{CALM.loading}</div>
       ) : !switches ? (

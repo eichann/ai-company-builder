@@ -316,6 +316,8 @@ contract.invoke tasks:unlinkFile
 contract.invoke tasks:unlinkRecord
 contract.invoke tasks:unlinkTarget
 contract.invoke threads:get
+contract.invoke tomari:setSettings
+contract.invoke tomari:settings
 contract.invoke tool-approval-response
 contract.invoke tools:start
 contract.invoke tools:stop
@@ -570,6 +572,7 @@ contract.type ElectronAPI.getTaskCard = getTaskCard: Invoke<'tasks:card'>
 contract.type ElectronAPI.getTaskDriveChoices = getTaskDriveChoices: Invoke<'tasks:driveChoices'>
 contract.type ElectronAPI.getTaskList = getTaskList: Invoke<'tasks:list'>
 contract.type ElectronAPI.getTaskProposals = getTaskProposals: Invoke<'tasks:proposals'>
+contract.type ElectronAPI.getTomariSettings = getTomariSettings: Invoke<'tomari:settings'>
 contract.type ElectronAPI.getViewers = getViewers: Invoke<'viewers:get'>
 contract.type ElectronAPI.getWatchChoices = getWatchChoices: Invoke<'jobs:watchChoices'>
 contract.type ElectronAPI.getWorkSwitches = getWorkSwitches: Invoke<'workSwitches:get'>
@@ -722,6 +725,7 @@ contract.type ElectronAPI.setPermissionMode = setPermissionMode: Invoke<'config:
 contract.type ElectronAPI.setPrivateFolderMembers = setPrivateFolderMembers: Invoke<'privateFolders:setMembers'>
 contract.type ElectronAPI.setServerUrl = setServerUrl: Invoke<'config:setServerUrl'>
 contract.type ElectronAPI.setSlackFeature = setSlackFeature: Invoke<'slack:setFeature'>
+contract.type ElectronAPI.setTomariSettings = setTomariSettings: Invoke<'tomari:setSettings'>
 contract.type ElectronAPI.setWorkSwitch = setWorkSwitch: Invoke<'workSwitches:set'>
 contract.type ElectronAPI.setWritingStyleEnabled = setWritingStyleEnabled: Invoke<'writingStyle:setEnabled'>
 contract.type ElectronAPI.settleAiTurn = settleAiTurn: Invoke<'aiTurns:settle'>
@@ -1188,6 +1192,8 @@ contract.type IpcInvokeChannels.'tasks:unlinkFile' = 'tasks:unlinkFile': { args:
 contract.type IpcInvokeChannels.'tasks:unlinkRecord' = 'tasks:unlinkRecord': { args: [companyId: string, recordId: string, input: RecordLinkInput]; result: TaskWriteResult }
 contract.type IpcInvokeChannels.'tasks:unlinkTarget' = 'tasks:unlinkTarget': { args: [companyId: string, recordId: string, target: TypedFileTarget, expectedVersion: number]; result: TaskWriteResult }
 contract.type IpcInvokeChannels.'threads:get' = 'threads:get': { args: [companyId: string, recordId: string]; result: RecordThreadResult }
+contract.type IpcInvokeChannels.'tomari:setSettings' = 'tomari:setSettings': { args: [change: TomariSettingsChange]; result: TomariSettingsView | null }
+contract.type IpcInvokeChannels.'tomari:settings' = 'tomari:settings': { args: []; result: TomariSettingsView | null }
 contract.type IpcInvokeChannels.'tool-approval-response' = 'tool-approval-response': { args: [toolUseId: string, approved: boolean]; result: boolean }
 contract.type IpcInvokeChannels.'tools:start' = 'tools:start': { args: [toolPath: string, startCommand?: string, companyId?: string]; result: StartToolResult }
 contract.type IpcInvokeChannels.'tools:stop' = 'tools:stop': { args: [toolPath: string]; result: StopToolResult }
@@ -1579,6 +1585,8 @@ main.handle tasks:unlinkFile @ features/tasks/ipc.ts (companyId, recordId, compa
 main.handle tasks:unlinkRecord @ features/tasks/ipc.ts (companyId, recordId, input)
 main.handle tasks:unlinkTarget @ features/tasks/ipc.ts (companyId, recordId, target, expectedVersion)
 main.handle threads:get @ features/threads/ipc.ts (companyId, recordId)
+main.handle tomari:setSettings @ features/tomari/ipc.ts (change)
+main.handle tomari:settings @ features/tomari/ipc.ts ()
 main.handle tool-approval-response @ features/agent-interactions/ipc.ts (toolUseId: string, approved: boolean)
 main.handle tools:start @ features/tools/ipc.ts (unsafeToolPath: string, startCommand: string = 'dev', companyId?: string)
 main.handle tools:stop @ features/tools/ipc.ts (toolPath: string)
@@ -1898,6 +1906,8 @@ preload getTaskList -> invoke tasks:list($0, $1)
 preload getTaskList : (companyId: string, options?: TaskListOptions | undefined) => Promise<TaskListResult>
 preload getTaskProposals -> invoke tasks:proposals($0, $1)
 preload getTaskProposals : (companyId: string, meetingId: string) => Promise<TaskProposalsResult>
+preload getTomariSettings -> invoke tomari:settings()
+preload getTomariSettings : () => Promise<TomariSettingsView | null>
 preload getViewers -> invoke viewers:get($0, $1)
 preload getViewers : (companyId: string, query: ViewersQuery) => Promise<ViewersResult>
 preload getWatchChoices -> invoke jobs:watchChoices($0, $1)
@@ -2202,6 +2212,8 @@ preload setServerUrl -> invoke config:setServerUrl($0)
 preload setServerUrl : (url: string) => Promise<boolean>
 preload setSlackFeature -> invoke slack:setFeature($0, $1, $2)
 preload setSlackFeature : (companyId: string, feature: "read" | "reply" | "notices", on: boolean) => Promise<SlackStatusResult>
+preload setTomariSettings -> invoke tomari:setSettings($0)
+preload setTomariSettings : (change: TomariSettingsChange) => Promise<TomariSettingsView | null>
 preload setWorkSwitch -> invoke workSwitches:set($0, $1, $2)
 preload setWorkSwitch : (companyId: string, which: "readIncoming" | "autoRun" | "aiCompletes" | "insights", on: boolean) => Promise<WorkSwitchesResult>
 preload setWritingStyleEnabled -> invoke writingStyle:setEnabled($0, $1)

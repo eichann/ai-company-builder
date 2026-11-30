@@ -210,6 +210,14 @@ type RecView =
   | { state: 'review'; host: string; lines: typeof REC_LINES; message: string | null; notes: string[]; words: Array<{ word: string; count: number }>; hosts: Array<{ host: string; loaded: boolean }>; titles: { lines: string; words: string; hosts: string } }
 let rec: RecView = { state: 'none', message: null, notes: [REC_NOTE] }
 let voicePrompt: string | null = null
+type TomariStep = 'short' | 'normal' | 'long' | 'longest'
+type TomariKey = { code: string; meta: boolean; ctrl: boolean; alt: boolean; shift: boolean }
+let tomari: { compaction: TomariStep; callKey: TomariKey | null } = { compaction: 'normal', callKey: null }
+const tomariAgent = params.get('tomari') === 'codex' ? 'codex' as const : params.get('tomari') === 'apikey' ? 'api-key' as const : 'claude-code' as const
+const tomariView = () => ({
+  settings: tomari, agentId: tomariAgent,
+  heard: params.get('tomari') === 'off' ? { agentId: 'claude-code' as const, length: 'normal' as const, report: { state: 'not-in-effect' as const, requestedTokens: 250_000, cause: 'turned-off' as const } } : null,
+})
 const recAnswer = () => ({ ok: true as const, view: rec })
 
 Object.assign(window, {
@@ -274,6 +282,14 @@ Object.assign(window, {
       getSlackStatus: async () => ({ success: true, data: { available: true, reason: null, connected: true, status: 'active', features: ['read', 'notices'], featuresOff: [], practice: false, seen: ['read', 'notices'] } }),
     } : {}),
     getWorkSwitches: async () => ({ success: true, switches: mySwitches() }),
+    // とまり's settings on this PC (T14): kept as main would; `?tomari=off` the agent answered auto compaction is turned off,
+    // `?tomari=codex` / `apikey` the agent in use. What was saved is kept on the window (`__tomariSaved`).
+    getTomariSettings: async () => tomariView(),
+    setTomariSettings: async (change: { compaction?: TomariStep; callKey?: TomariKey | null }) => {
+      ;((window as unknown as { __tomariSaved: unknown[] }).__tomariSaved ??= []).push(change)
+      tomari = { ...tomari, ...change }
+      return tomariView()
+    },
     // 「届いた議事録を AI が自動で読む」 (?autoread=new: never chose, starts off; absent: an older server, hidden).
     getMeetingAutoRead: async () => (params.get('autoread') === 'new' ? { success: true, setting: autoRead } : { success: false, error: '' }),
     setMeetingAutoRead: async (_companyId: string, mode: 'outside' | 'all' | 'off') => {

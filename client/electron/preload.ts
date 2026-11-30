@@ -43,6 +43,7 @@ import type { PluginPackageRef } from '../shared/plugin-bridge'
 import type { WritingAudience, WritingStyle } from '../../shared/core/writing-style'
 // lane A ▲
 // lane B ▼
+import type { TomariSettingsChange } from '../shared/tomari-settings'
 import type { ContactFinishRequest, ContactUndoRequest } from '../shared/contact-card'
 import type { InsightMarkInput } from '../shared/insights'
 // lane B ▲
@@ -513,6 +514,8 @@ const api: ElectronAPI = {
   removeWritingStyle: (companyId: string, connectorId?: string | null, audience?: WritingAudience | null) => invoke('writingStyle:remove', companyId, connectorId, audience),
   // lane A ▲
   // lane B ▼
+  getTomariSettings: () => invoke('tomari:settings'),
+  setTomariSettings: (change: TomariSettingsChange) => invoke('tomari:setSettings', change),
   getContact: (companyId: string, recordId: string) => invoke('inbox:contact', companyId, recordId),
   finishContact: (companyId: string, interactionId: string, input: ContactFinishRequest) => invoke('inbox:finishContact', companyId, interactionId, input),
   undoContactFinish: (companyId: string, interactionId: string, input: ContactUndoRequest) => invoke('inbox:undoContact', companyId, interactionId, input),

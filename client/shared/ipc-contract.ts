@@ -81,6 +81,7 @@ import type { WritingStyleResult } from './writing-style'
 import type { WritingAudience, WritingStyle } from '../../shared/core/writing-style'
 // lane A ▲
 // lane B ▼
+import type { TomariSettingsChange, TomariSettingsView } from './tomari-settings'
 import type { ContactArchivedResult, ContactFinishAnswer, ContactFinishRequest, ContactReadResult, ContactUndoAnswer, ContactUndoRequest } from './contact-card'
 import type { InsightMarkInput, InsightMarkResult, InsightsState } from './insights'
 // lane B ▲
@@ -964,6 +965,9 @@ export interface IpcInvokeChannels {
   'writingStyle:remove': { args: [companyId: string, connectorId?: string | null, audience?: WritingAudience | null]; result: WritingStyleResult }
   // lane A ▲
   // lane B ▼
+  // とまり's settings on this PC, the member's own (tomari-settings.ts; null = nobody signed in, or a change refused).
+  'tomari:settings': { args: []; result: TomariSettingsView | null }
+  'tomari:setSettings': { args: [change: TomariSettingsChange]; result: TomariSettingsView | null }
   // 「連絡」1枚 (inbox.md "One contact"): the contact as the member reads it, its ［返した］/［済んだ］ and their ［取り消す］ — both records or neither.
   'inbox:contact': { args: [companyId: string, recordId: string]; result: ContactReadResult }
   'inbox:finishContact': { args: [companyId: string, interactionId: string, input: ContactFinishRequest]; result: ContactFinishAnswer }
@@ -1488,6 +1492,8 @@ export interface ElectronAPI {
   removeWritingStyle: Invoke<'writingStyle:remove'>
   // lane A ▲
   // lane B ▼
+  getTomariSettings: Invoke<'tomari:settings'>
+  setTomariSettings: Invoke<'tomari:setSettings'>
   getContact: Invoke<'inbox:contact'>
   finishContact: Invoke<'inbox:finishContact'>
   undoContactFinish: Invoke<'inbox:undoContact'>

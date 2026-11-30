@@ -28,6 +28,8 @@ export interface AppConfig {
   browserOperatorToolset?: string
   /** Where the last consultation window (「別ウィンドウで開く」) was; the next one opens there. */
   chatWindowBounds?: { x?: number; y?: number; width: number; height: number }
+  /** とまり's settings per account (`features/tomari/settings.ts`; read through `readTomariSettings`). */
+  tomariSettings?: Record<string, unknown>
 }
 
 export interface ConfigStore {

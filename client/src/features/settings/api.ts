@@ -7,6 +7,7 @@ import type { ElectronAPI, ElectronPort } from '../../shared/ipc/electron-api'
 import type { GoogleFeature, GoogleRelayService } from '../../../shared/google'
 import type { SlackFeature } from '../../../shared/slack'
 import type { WorkSwitch } from '../../../shared/work-switches'
+import type { TomariSettingsChange } from '../../../shared/tomari-settings'
 import type { BrowserRecordingEdit } from '../../../shared/browser-recorder'
 import type { BrowserOperatorToolset } from '../../../shared/browser-operator-toolsets'
 import { FULL_ACCESS_ROLES } from '../../../../shared/core/permissions'
@@ -334,3 +335,14 @@ export const writingStyleCalls = (port: WritingStyleWrites = window.electronAPI)
   update: (companyId: string, connectorId: string, audience: WritingAudience, style: WritingStyle) => port.updateWritingStyle(companyId, connectorId, audience, style),
   remove: (companyId: string, connectorId?: string, audience?: WritingAudience) => port.removeWritingStyle(companyId, connectorId ?? null, audience ?? null),
 })
+
+/** とまり's settings on this PC, the member's own (「とまりが覚え直すまでの長さ」, the key that calls とまり). */
+export type TomariSettingsPort = ElectronPort<'getTomariSettings' | 'setTomariSettings'>
+
+export function getTomariSettings(port: TomariSettingsPort = window.electronAPI) {
+  return port.getTomariSettings()
+}
+
+export function setTomariSettings(change: TomariSettingsChange, port: TomariSettingsPort = window.electronAPI) {
+  return port.setTomariSettings(change)
+}
