@@ -19,11 +19,12 @@ import path from 'node:path'
 import type { UIMessage } from 'ai'
 import { makeTempDir, removeTempDir } from '../../shared/testing/temp-dirs'
 import {
-  createRelayTurnBudget, isRelayedMessage, namedConsultation, relayAuthorized, relayMarkOf, relayMessageId, relayMessageText, relayTabStep,
+  createRelayTurnBudget, isRelayedMessage, namedConsultation, readRelayOffer, relayRequestRefusal, relayTurnOutcome, relayAuthorized, relayMarkOf, relayMessageId, relayMessageText, relayTabStep,
   relayWordsOf, RELAY_PER_TURN, type RelayDelivery,
 } from '../shared/relay'
 import type { OwnWords } from '../shared/own-words'
 import { createRelayMouth, type RelayOffer, type RelayRecorder } from '../electron/features/relay/mouth'
+import { registerRelayIpc } from '../electron/features/relay/ipc'
 import { createTomariRelay } from '../electron/features/tomari/relay'
 import { createTomariStore } from '../electron/features/tomari/store'
 import { ChatHistoryStore } from '../electron/chat-history-store'
@@ -404,4 +405,76 @@ test('words relayed while another request of the consultation is still being pre
     first.abort()
     server.server.close()
   }
+})
+
+test('an offer the window gets is read strictly: its id, mark and message id agree, or it is no offer', () => {
+  const good = { relayId: 'r1', companyId: 'co', sessionId: 'est', mark: { id: 'r1', from: 'tomari' }, messageId: 'relay-tomari-r1', text: 'x', reopen: false }
+  assert.deepEqual(readRelayOffer(good), good)
+  assert.equal(readRelayOffer({ ...good, messageId: 'plain' }), null)
+  assert.equal(readRelayOffer({ ...good, relayId: 'r2' }), null)
+  assert.equal(readRelayOffer({ ...good, mark: { id: 'r1', from: 'someone' } }), null)
+  assert.equal(readRelayOffer({ ...good, reopen: 'yes' }), null)
+})
+
+test('a relayed turn: delivered once read, busy goes back, refused before the turn = failed, broken after = unsure', () => {
+  assert.equal(relayTurnOutcome({ status: 'ready', replied: true, refusal: null }), 'delivered')
+  // Stopped after the request was taken: the AI may have read it.
+  assert.equal(relayTurnOutcome({ status: 'ready', replied: false, refusal: null }), 'delivered')
+  assert.equal(relayTurnOutcome({ status: 'error', replied: true, refusal: null }), 'delivered')
+  assert.equal(relayTurnOutcome({ status: 'error', replied: false, refusal: 'busy' }), 'requeue')
+  assert.equal(relayTurnOutcome({ status: 'error', replied: false, refusal: 'refused' }), 'failed')
+  // A stream that broke, a disconnect: it may have reached the AI — never called 「伝えられなかった」.
+  assert.equal(relayTurnOutcome({ status: 'error', replied: false, refusal: null }), 'unsure')
+  // Only the chat server's JSON refusal counts as refused before the turn.
+  assert.equal(relayRequestRefusal(new Error(JSON.stringify({ error: '作業中', code: 'RELAY_TARGET_BUSY' }))), 'busy')
+  assert.equal(relayRequestRefusal(new Error(JSON.stringify({ error: '止めています', code: 'AI_STOPPED' }))), 'refused')
+  assert.equal(relayRequestRefusal(new Error('Claude Code process exited with code 1')), null)
+  assert.equal(relayRequestRefusal(new TypeError('Failed to fetch')), null)
+  assert.equal(relayRequestRefusal(new Error('RELAY_TARGET_BUSY somewhere in a reply')), null)
+})
+
+test('only a window that shows the target consultation may begin, requeue or settle its relay', async () => {
+  const w = mouthWorld()
+  w.pass()
+  const handlers = new Map<string, (...args: unknown[]) => unknown>()
+  const ipc = { handle: (channel: string, fn: (...args: unknown[]) => unknown) => { handlers.set(channel, fn) }, on: () => {} }
+  registerRelayIpc(ipc as never, { mouth: w.mouth, showsConsultation: (event: { shows: string }, _c: string, sessionId: string) => event.shows === sessionId })
+  const call = (channel: string, shows: string, ...args: unknown[]) => handlers.get(channel)!({ shows }, ...args)
+  // Another consultation's window, or one naming the target while showing another: nothing changes.
+  assert.deepEqual(await call('relay:begin', 'mtg', 'r1', 'co', 'est'), { ok: false })
+  assert.deepEqual(await call('relay:begin', 'mtg', 'r1', 'co', 'mtg'), { ok: false })
+  assert.deepEqual(await call('relay:settle', 'mtg', 'r1', 'co', 'est', 'failed'), { ok: false })
+  assert.equal(w.rec.state('r1'), 'pending')
+  assert.deepEqual(await call('relay:begin', 'est', 'r1', 'co', 'est'), { ok: true })
+  assert.deepEqual(await call('relay:requeue', 'mtg', 'r1', 'co', 'est'), { ok: false })
+  assert.deepEqual(await call('relay:requeue', 'est', 'r1', 'co', 'est'), { ok: true })
+  assert.deepEqual(await call('relay:begin', 'est', 'r1', 'co', 'est'), { ok: true })
+  assert.deepEqual(await call('relay:settle', 'est', 'r1', 'co', 'est', 'delivered'), { ok: true })
+  assert.equal(w.rec.state('r1'), 'delivered')
+})
+
+test('a begin refused only because 「送るところ」 could not be written keeps the relay the tab\'s; unsure only once sending', async () => {
+  let refuseSending = true
+  const flaky = memoryRecorder(delivery => delivery === 'sending' && refuseSending)
+  const w = mouthWorld()
+  w.pass({ recorder: flaky.recorder })
+  const handlers = new Map<string, (...args: unknown[]) => unknown>()
+  const ipc = { handle: (channel: string, fn: (...args: unknown[]) => unknown) => { handlers.set(channel, fn) }, on: () => {} }
+  registerRelayIpc(ipc as never, { mouth: w.mouth, showsConsultation: () => true })
+  const call = (channel: string, ...args: unknown[]) => handlers.get(channel)!({}, ...args)
+  assert.deepEqual(await call('relay:begin', 'r1', 'co', 'est'), { ok: false, wait: true })
+  assert.deepEqual(await call('relay:begin', 'r9', 'co', 'est'), { ok: false })
+  // 「届いたか分からない」 is no answer for one that was never being sent.
+  assert.equal(w.mouth.settle('r1', 'co', 'est', 'unsure'), false)
+  refuseSending = false
+  assert.deepEqual(await call('relay:begin', 'r1', 'co', 'est'), { ok: true })
+  assert.equal(w.mouth.settle('r1', 'co', 'est', 'unsure'), true)
+  assert.equal(flaky.state('r1'), 'unsure')
+})
+
+test('only the person\'s press reopens a consultation no tab shows (the offer says so)', () => {
+  const w = mouthWorld()
+  w.pass()
+  w.pass({ targetSessionId: 'mtg', words: '税込で', authority: { kind: 'pressed', ownWords: own('税込で') } })
+  assert.deepEqual(w.offers.map(o => [o.sessionId, o.reopen]), [['est', false], ['mtg', true]])
 })

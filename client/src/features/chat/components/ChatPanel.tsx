@@ -13,7 +13,9 @@ import { AgentLogNotice } from './AgentLogNotice'
 import { useChatServer } from '../hooks/useChatServer'
 import { useChatTabs } from '../hooks/useChatTabs'
 import { useAgentAuth } from '../hooks/useAgentAuth'
-import { getChatSession, getChatSessionSummaries } from '../api'
+import { getChatSession, getChatSessionSummaries, onRelayOffer, settleRelay } from '../api'
+import { useIpcEvent } from '../../../shared/hooks/useIpcEvent'
+import { readRelayOffer } from '../../../../shared/relay'
 import { useChatWindows } from '../hooks/useChatWindows'
 import { useMoveToWindow } from '../hooks/useMoveToWindow'
 import { consultationStatusOf, subscribeConsultationStatuses } from '../consultationStatusStore'
@@ -126,9 +128,9 @@ function CompanyChatPanel({ userId, departmentPath, activeDepartment, slashComma
   const showPinned = pinnedShown && !!pinned
   const setActiveTabId = useCallback((id: string) => { setPinnedShown(false); showTab(id) }, [showTab])
   const createNewTab = useCallback(() => { setPinnedShown(false); return createTab() }, [createTab])
-  const openSession = useCallback((sessionId: string, options?: { activate?: boolean }) => {
+  const openSession = useCallback((sessionId: string, options?: { activate?: boolean }): string => {
     if (options?.activate !== false) setPinnedShown(false)
-    openSessionTab(sessionId, options)
+    return openSessionTab(sessionId, options)
   }, [openSessionTab])
 
   // 「別ウィンドウで開く」: consultations other windows show, and moving one there.
@@ -257,6 +259,26 @@ function CompanyChatPanel({ userId, departmentPath, activeDepartment, slashComma
     forgetAutomaticConsultations(companyId, userId, closed.map(tab => tab.sessionId!))
   }, { target: paneId })
 
+  // 「伝える」 (shared/relay.ts) for a consultation no tab or window shows: the main pane opens it behind the shown one and
+  // hands the tab the words (one shown here, in a window or in another pane listens itself). Without the person's press
+  // a consultation that is not open is not opened for it (design §6-3): 「伝えられませんでした」.
+  const [relayRequests, setRelayRequests] = useState<ReadonlyArray<{ tabId: string; request: ChatInputRequest }>>([])
+  useIpcEvent(onRelayOffer, value => {
+    const offer = readRelayOffer(value)
+    if (!offer || paneId !== 'chat') return
+    // Another company on screen now: not delivered (「伝えられませんでした」), never left waiting without an end.
+    if (offer.companyId !== companyId) { void settleRelay(offer.relayId, offer.companyId, offer.sessionId, 'failed'); return }
+    if (chatWindows.has(offer.sessionId) || showInOtherChatPane(offer.sessionId, paneId)) return
+    if (tabsRef.current.some(tab => tab.sessionId === offer.sessionId)) return
+    if (!offer.reopen) { void settleRelay(offer.relayId, offer.companyId, offer.sessionId, 'failed'); return }
+    const tabId = openSession(offer.sessionId, { activate: false })
+    setRelayRequests(list => [...list, { tabId, request: { kind: 'relay', offer } }])
+  })
+  const consumeRelayRequest = useCallback((tabId: string) => setRelayRequests(list => {
+    const at = list.findIndex(r => r.tabId === tabId)
+    return at < 0 ? list : [...list.slice(0, at), ...list.slice(at + 1)]
+  }), [])
+
   // 「AI の番」: a hidden consultation (a tab behind the shown one) per record, one at a time.
   const [aiTurnRequest, setAiTurnRequest] = useState<{ tabId: string; request: ChatInputRequest } | null>(null)
   const consumeAiTurnRequest = useCallback(() => setAiTurnRequest(null), [])
@@ -373,8 +395,8 @@ function CompanyChatPanel({ userId, departmentPath, activeDepartment, slashComma
                 initialSessionId={tab.sessionId}
                 onSessionIdChange={tabCallbacks(tab.id).sessionId}
                 onLeftBlank={tabCallbacks(tab.id).close}
-                inputRequest={aiTurnRequest?.tabId === tab.id ? aiTurnRequest.request : tab.id === activeTabId && !showPinned ? inputRequest : null}
-                onInputRequestConsumed={aiTurnRequest?.tabId === tab.id ? consumeAiTurnRequest : consumeInputRequest}
+                inputRequest={aiTurnRequest?.tabId === tab.id ? aiTurnRequest.request : relayRequests.find(r => r.tabId === tab.id)?.request ?? (tab.id === activeTabId && !showPinned ? inputRequest : null)}
+                onInputRequestConsumed={aiTurnRequest?.tabId === tab.id ? consumeAiTurnRequest : relayRequests.some(r => r.tabId === tab.id) ? () => consumeRelayRequest(tab.id) : consumeInputRequest}
                 onOpenInWindow={openInWindow}
               />
             </div>

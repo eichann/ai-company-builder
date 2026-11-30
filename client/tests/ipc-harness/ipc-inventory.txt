@@ -16,6 +16,8 @@ contract.events notifications:changed
 contract.events notifications:openTasks
 contract.events plugins:changed
 contract.events records:changed
+contract.events relay:offer
+contract.events relay:withdrawn
 contract.events setup:progress
 contract.events skillShelf:changed
 contract.events sparse:progress
@@ -274,6 +276,9 @@ contract.invoke recordViews:forFile
 contract.invoke recordViews:search
 contract.invoke recordViews:topics
 contract.invoke recordsTable:page
+contract.invoke relay:begin
+contract.invoke relay:requeue
+contract.invoke relay:settle
 contract.invoke replyPage:save
 contract.invoke shell:openExternal
 contract.invoke skillShelf:editLocally
@@ -460,6 +465,7 @@ contract.type ElectronAPI.backupEdits = backupEdits: Invoke<'editor:backupEdits'
 contract.type ElectronAPI.backupList = backupList: Invoke<'backup:list'>
 contract.type ElectronAPI.backupOpenFolder = backupOpenFolder: Invoke<'backup:openFolder'>
 contract.type ElectronAPI.backupRestore = backupRestore: Invoke<'backup:restore'>
+contract.type ElectronAPI.beginRelay = beginRelay: Invoke<'relay:begin'>
 contract.type ElectronAPI.callPluginBridge = callPluginBridge: Invoke<'plugins:bridge'>
 contract.type ElectronAPI.cancelBrowserPlan = cancelBrowserPlan: Invoke<'browserPlans:cancel'>
 contract.type ElectronAPI.cancelBrowserWrite = cancelBrowserWrite: Invoke<'browserLines:cancelWrite'>
@@ -653,6 +659,8 @@ contract.type ElectronAPI.onNotificationsChanged = onNotificationsChanged: Subsc
 contract.type ElectronAPI.onNotificationsOpenTasks = onNotificationsOpenTasks: Subscribe<'notifications:openTasks'>
 contract.type ElectronAPI.onPluginsChanged = onPluginsChanged: Subscribe<'plugins:changed'>
 contract.type ElectronAPI.onRecordsChanged = onRecordsChanged: Subscribe<'records:changed'>
+contract.type ElectronAPI.onRelayOffer = onRelayOffer: Subscribe<'relay:offer'>
+contract.type ElectronAPI.onRelayWithdrawn = onRelayWithdrawn: Subscribe<'relay:withdrawn'>
 contract.type ElectronAPI.onSetupProgress = onSetupProgress: Subscribe<'setup:progress'>
 contract.type ElectronAPI.onSkillShelfChanged = onSkillShelfChanged: Subscribe<'skillShelf:changed'>
 contract.type ElectronAPI.onSparseProgress = onSparseProgress: Subscribe<'sparse:progress'>
@@ -702,6 +710,7 @@ contract.type ElectronAPI.renameItem = renameItem: Invoke<'fs:rename'>
 contract.type ElectronAPI.reportChatWindowStatus = reportChatWindowStatus: Invoke<'chatWindow:reportStatus'>
 contract.type ElectronAPI.requestCompanySkill = requestCompanySkill: Invoke<'skillShelf:requestPublish'>
 contract.type ElectronAPI.requestMeetingReading = requestMeetingReading: Invoke<'minutes:requestReading'>
+contract.type ElectronAPI.requeueRelay = requeueRelay: Invoke<'relay:requeue'>
 contract.type ElectronAPI.reservedPathRefusal = reservedPathRefusal: Invoke<'privateFolders:reservedPathRefusal'>
 contract.type ElectronAPI.resolveOutboundMail = resolveOutboundMail: Invoke<'outboundMail:resolve'>
 contract.type ElectronAPI.respondAgentInteraction = respondAgentInteraction: Invoke<'agent-interaction:respond'>
@@ -751,6 +760,7 @@ contract.type ElectronAPI.setTomariSettings = setTomariSettings: Invoke<'tomari:
 contract.type ElectronAPI.setWorkSwitch = setWorkSwitch: Invoke<'workSwitches:set'>
 contract.type ElectronAPI.setWritingStyleEnabled = setWritingStyleEnabled: Invoke<'writingStyle:setEnabled'>
 contract.type ElectronAPI.settleAiTurn = settleAiTurn: Invoke<'aiTurns:settle'>
+contract.type ElectronAPI.settleRelay = settleRelay: Invoke<'relay:settle'>
 contract.type ElectronAPI.shareTask = shareTask: Invoke<'tasks:share'>
 contract.type ElectronAPI.shareTaskToBundle = shareTaskToBundle: Invoke<'tasks:shareToBundle'>
 contract.type ElectronAPI.signIn = signIn: Invoke<'auth:signIn'>
@@ -913,6 +923,8 @@ contract.type IpcEventChannels.'notifications:changed' = 'notifications:changed'
 contract.type IpcEventChannels.'notifications:openTasks' = 'notifications:openTasks': [data: { companyId: string }]
 contract.type IpcEventChannels.'plugins:changed' = 'plugins:changed': [change: { companyId: string }]
 contract.type IpcEventChannels.'records:changed' = 'records:changed': [data: { companyId: string }]
+contract.type IpcEventChannels.'relay:offer' = 'relay:offer': [offer: RelayOffer]
+contract.type IpcEventChannels.'relay:withdrawn' = 'relay:withdrawn': [withdrawn: { relayId: string }]
 contract.type IpcEventChannels.'setup:progress' = 'setup:progress': [data: DownloadProgress]
 contract.type IpcEventChannels.'skillShelf:changed' = 'skillShelf:changed': [change: { companyId: string }]
 contract.type IpcEventChannels.'sparse:progress' = 'sparse:progress': [data: DownloadProgress]
@@ -1172,6 +1184,9 @@ contract.type IpcInvokeChannels.'recordViews:forFile' = 'recordViews:forFile': {
 contract.type IpcInvokeChannels.'recordViews:search' = 'recordViews:search': { args: [companyId: string, text: string]; result: RecordListResult }
 contract.type IpcInvokeChannels.'recordViews:topics' = 'recordViews:topics': { args: [companyId: string, recordIds: string[]]; result: ConsultationTopicsResult }
 contract.type IpcInvokeChannels.'recordsTable:page' = 'recordsTable:page': { args: [companyId: string, query: RecordsTableQuery]; result: RecordsTablePage }
+contract.type IpcInvokeChannels.'relay:begin' = 'relay:begin': { args: [relayId: string, companyId: string, sessionId: string]; result: { ok: boolean; wait?: true } }
+contract.type IpcInvokeChannels.'relay:requeue' = 'relay:requeue': { args: [relayId: string, companyId: string, sessionId: string]; result: { ok: boolean } }
+contract.type IpcInvokeChannels.'relay:settle' = 'relay:settle': { args: [relayId: string, companyId: string, sessionId: string, outcome: 'delivered' | 'failed' | 'unsure']; result: { ok: boolean } }
 contract.type IpcInvokeChannels.'replyPage:save' = 'replyPage:save': { args: [rootPath: string, todayFolder: string, consultation: ReplyPageConsultation, html: string]; result: ReplyPageSaveResult }
 contract.type IpcInvokeChannels.'shell:openExternal' = 'shell:openExternal': { args: [url: string]; result: SimpleResult }
 contract.type IpcInvokeChannels.'skillShelf:editLocally' = 'skillShelf:editLocally': { args: [rootPath: string, skillPath: string]; result: SimpleResult }
@@ -1575,6 +1590,9 @@ main.handle recordViews:forFile @ features/record-views/ipc.ts (companyId, compa
 main.handle recordViews:search @ features/record-views/ipc.ts (companyId, text)
 main.handle recordViews:topics @ features/record-views/ipc.ts (companyId, recordIds)
 main.handle recordsTable:page @ features/records-table/ipc.ts (companyId, query)
+main.handle relay:begin @ features/relay/ipc.ts (relayId: unknown, companyId: unknown, sessionId: unknown)
+main.handle relay:requeue @ features/relay/ipc.ts (relayId: unknown, companyId: unknown, sessionId: unknown)
+main.handle relay:settle @ features/relay/ipc.ts (relayId: unknown, companyId: unknown, sessionId: unknown, outcome: unknown)
 main.handle replyPage:save @ features/reply-pages/ipc.ts (rootPath: string, todayFolder: string, consultation: ReplyPageConsultation, html: string)
 main.handle shell:openExternal @ features/tools/ipc.ts (url: string)
 main.handle skillShelf:editLocally @ features/skill-shelf/ipc.ts (rootPath: string, skillPath: string)
@@ -1669,6 +1687,8 @@ main.send notifications:changed @ main.ts
 main.send notifications:openTasks @ main.ts
 main.send plugins:changed @ main.ts
 main.send records:changed @ main.ts
+main.send relay:offer @ main.ts
+main.send relay:withdrawn @ main.ts
 main.send setup:progress @ features/company-setup/ipc.ts
 main.send skillShelf:changed @ main.ts
 main.send sparse:progress @ features/download-choices/ipc.ts
@@ -1704,6 +1724,8 @@ preload backupOpenFolder -> invoke backup:openFolder($0)
 preload backupOpenFolder : (backupPath: string) => Promise<SimpleResult>
 preload backupRestore -> invoke backup:restore($0, $1, $2)
 preload backupRestore : (repoPath: string, backupId: string, filePath: string) => Promise<BackupRestoreResult>
+preload beginRelay -> invoke relay:begin($0, $1, $2)
+preload beginRelay : (relayId: string, companyId: string, sessionId: string) => Promise<{ ok: boolean; wait?: true | undefined; }>
 preload callPluginBridge -> invoke plugins:bridge($0, $1, $2, $3)
 preload callPluginBridge : (companyId: string, plugin: PluginPackageRef, op: string, args: unknown) => Promise<PluginBridgeAnswer>
 preload cancelBrowserPlan -> invoke browserPlans:cancel($0, $1)
@@ -2090,6 +2112,10 @@ preload onPluginsChanged -> on plugins:changed(<fn>) ; removeListener plugins:ch
 preload onPluginsChanged : (callback: (change: { companyId: string; }) => void) => () => void
 preload onRecordsChanged -> on records:changed(<fn>) ; removeListener records:changed(<fn>)
 preload onRecordsChanged : (callback: (data: { companyId: string; }) => void) => () => void
+preload onRelayOffer -> on relay:offer(<fn>) ; removeListener relay:offer(<fn>)
+preload onRelayOffer : (callback: (offer: RelayOffer) => void) => () => void
+preload onRelayWithdrawn -> on relay:withdrawn(<fn>) ; removeListener relay:withdrawn(<fn>)
+preload onRelayWithdrawn : (callback: (withdrawn: { relayId: string; }) => void) => () => void
 preload onSetupProgress -> on setup:progress(<fn>) ; removeListener setup:progress(<fn>)
 preload onSetupProgress : (callback: (data: DownloadProgress) => void) => () => void
 preload onSkillShelfChanged -> on skillShelf:changed(<fn>) ; removeListener skillShelf:changed(<fn>)
@@ -2188,6 +2214,8 @@ preload requestCompanySkill -> invoke skillShelf:requestPublish($0, $1, $2)
 preload requestCompanySkill : (rootPath: string, skillPath: string, leaveOutOutputs: boolean) => Promise<SkillShelfSendResult>
 preload requestMeetingReading -> invoke minutes:requestReading($0, $1, $2)
 preload requestMeetingReading : (companyId: string, meetingId: string, expectedVersion: number) => Promise<MeetingPressResult>
+preload requeueRelay -> invoke relay:requeue($0, $1, $2)
+preload requeueRelay : (relayId: string, companyId: string, sessionId: string) => Promise<{ ok: boolean; }>
 preload reservedPathRefusal -> invoke privateFolders:reservedPathRefusal($0)
 preload reservedPathRefusal : (targetPath: string) => Promise<string | null>
 preload resolveOutboundMail -> invoke outboundMail:resolve($0, $1, $2)
@@ -2286,6 +2314,8 @@ preload setWritingStyleEnabled -> invoke writingStyle:setEnabled($0, $1)
 preload setWritingStyleEnabled : (companyId: string, on: boolean) => Promise<WritingStyleResult>
 preload settleAiTurn -> invoke aiTurns:settle($0, $1)
 preload settleAiTurn : (companyId: string, recordId: string) => Promise<AiTurnSettleResult>
+preload settleRelay -> invoke relay:settle($0, $1, $2, $3)
+preload settleRelay : (relayId: string, companyId: string, sessionId: string, outcome: "delivered" | "failed" | "unsure") => Promise<{ ok: boolean; }>
 preload shareTask -> invoke tasks:share($0, $1, $2, $3)
 preload shareTask : (companyId: string, recordId: string, folder: string, expectedVersion: number) => Promise<TaskWriteResult>
 preload shareTaskToBundle -> invoke tasks:shareToBundle($0, $1, $2)

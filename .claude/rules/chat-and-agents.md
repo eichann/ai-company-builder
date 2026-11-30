@@ -23,6 +23,7 @@ paths:
   - "client/electron/features/relay/**"
   - "client/shared/relay.ts"
   - "client/tests/relay.test.ts"
+  - "client/tests/ui/chat-relay.spec.ts"
   - "client/electron/features/agent-interactions/**"
   - "client/electron/services/claude-cli.ts"
   - "client/electron/services/claude-sign-in.ts"
@@ -778,14 +779,49 @@ modules**, types too (`architecture-boundaries.test.ts`; a general module takes 
   `thread/resume` (`threadId`, `excludeTurns: true`) then `turn/start` with that text. Without one (another provider or
   model, or none) the visible history goes (Codex: 「ユーザー:」/「アシスタント:」 lines after its preface). Either way the
   relayed text arrives as the turn's user message; nothing agent-specific is needed.
-- Not yet (PR (b)): the IPC (main → the target's window, `begin` / `settle` / `cancel` from it, the sender check), the
-  target tab's delivery and the 「とまりが伝えました」 bubble, the wiring in `main.ts`; とまり's tool (T5 / T10 hand it
-  `forTurn`). A finished automatic consultation is known to the renderer only (`automaticConsultationsStore`): the tab
-  refuses it there with the same rule.
+- **The window side (T6 b)**: `main.ts` makes `relayMouth` — targets from this company's chat history
+  (`history.list`, `history.get` for "has this message"), `automatic` = a run this app holds in that consultation
+  (`aiTurnClaims.runsConversation`: a record's 「AI の番」, a job's or a plugin step's run) — and sends each offer
+  (`RelayOffer`, `relay:offer`) to the window that shows the target (`webContentsForSession`), else the main window;
+  `relay:withdrawn` to every window. `features/relay/ipc.ts`: `relay:begin` / `relay:requeue` / `relay:settle` only
+  from the main frame of a window that shows that consultation (`showsConsultation`), and the mouth checks the relay
+  is that consultation's. とまり's wrapper takes `relayMouth` where とまり's store is made (T10).
+- **The target's tab** (`src/features/chat/hooks/useRelayDelivery.ts`, in `ChatPanelChat`): takes offers for its own
+  conversation (`readRelayOffer`, strict), keeps them while `relayTabStep` says `wait`, refuses one of the person's
+  remembered automatic consultations (`isAutomaticConsultation`, `relayTargetRefusal`; main refuses a held run's) with
+  `failed`, settles `already`, and otherwise asks `relay:begin` (`{ ok }`; `{ ok: false, wait: true }` when only
+  「送るところ」 could not be written: the tab keeps it), **looks again** (the conversation, `relayTabStep`) and sends it
+  through `sendTurn` as the app's message (`appSent`, id `relayMessageId`, `metadata.relay`, no own-words mark, never
+  the records the person dropped on the input; `sendTurn` itself refuses a relay for another conversation, while a turn
+  runs or while a send of the person's is being prepared). One relay at a time per tab (`startingRef` until it is in
+  flight). The turn's end (`onFinish`, with the request's error from `useStreamingChat`'s `onRequestError`) decides with
+  `relayTurnOutcome` / `relayRequestRefusal`: read (a reply, or taken and stopped) → `delivered`; the server's JSON
+  refusal before the turn → the message leaves the conversation (and its saved copy) and `failed`, or for
+  `RELAY_TARGET_BUSY` `relay:requeue` and a growing wait (1 s, doubling, ≤ 30 s; nothing tries it sooner, so a server
+  still busy is not asked in a loop); broken after it began → `unsure` (`settle` accepts it only while `sending`), the
+  message kept. If removing a message cannot be saved, nothing is settled (it stays 「送るところ」, after a restart
+  「届いたか分からない」). It tries again when the tab becomes free (the queued-send flush's `onIdle`, the end of a send,
+  the history restored). A consultation no tab, window or other pane shows: the main pane opens it behind the shown one
+  only when `offer.reopen` (the person's press) and hands the tab the offer (`ChatInputRequest` `relay`); without a
+  press, or for another company than the one on screen, it settles `failed` (「伝えられませんでした」, design §6-3).
+- **The bubble** (`components/RelayedMessage.tsx`): a relay-marked message is drawn apart from the person's bubble —
+  「とまりが伝えました（あなたの頼み）」 and the words without the frame (`relayWordsOf`), no edit. Pressing it to open
+  とまり's conversation there is T10's (とまり's screen).
+- Known limits: a closed automatic consultation is forgotten from the remembered list (`forgetAutomaticConsultations`),
+  and a finished job's or plugin step's consultation is in no list (main refuses only a run it holds now): such a one is
+  an ordinary consultation by then (no step tools, no own words), reached only as any other. An offer whose tab or
+  window closes before it is sent stays 「待っています」 until とまり's ［取り消す］ or the next start (then
+  「伝えられませんでした」).
 - Tests: `client/tests/relay.test.ts` (authority and naming, budget, tab step, the mark and the older app, never own
   words, the history, the mouth's refusals / order / once / again / other target / requeue / cancel, とまり's sign-in
   binding and no words in its file, `chatTurns.isBusy` from arrival to the response's end, the chat server's 409 while
-  another request is being prepared) — mutation-checked. The
+  another request is being prepared, the offer read strictly, the turn's outcome and the refusal, the IPC sender check,
+  `begin`'s `wait`, `unsure` only while sending, `reopen` only for a press), `tests/ai-turn-claims.test.ts` (「伝える」
+  refuses a held run's consultation), `tests/ui/chat-relay.spec.ts` (waits for the running turn then goes as the next
+  one, the app's message without own words, the bubble, never twice, busy → back with its message removed and no
+  immediate retry, refused → `failed` and removed, broken → `unsure` and kept, the person's send during `begin` goes
+  first, dropped records stay for the person, main's refusal / an automatic one / an unopened one without a press send
+  nothing) — mutation-checked. The
   older-app claim was also checked once by hand against `origin/main`'s `chatSessionMessages.ts` (2026-11-30): its
   re-save keeps id, words and `appSent`; the mark comes back from the id.
 

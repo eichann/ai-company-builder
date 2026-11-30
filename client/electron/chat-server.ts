@@ -25,7 +25,7 @@ import { createSecondOpinionBudget, createSecondOpinionTools, secondOpinionTurn 
 import type { SecondOpinionRequest, SecondOpinionResult } from './agents/second-opinion-runner'
 import { SECOND_OPINION_PART_TYPE, askedTargets, latestMemberText, secondOpinionForbiddenInstructions, secondOpinionInstructions } from '../shared/agents/second-opinion'
 import { appLineOf, type OwnWords } from '../shared/own-words'
-import { isRelayedMessage } from '../shared/relay'
+import { isRelayedMessage, RELAY_TARGET_BUSY } from '../shared/relay'
 import { recoverSessionModel } from './agents/recovery'
 import type { HandoffRecovery } from '../shared/handoff'
 import { resumeSession, agentInputMessages } from './agents/session'
@@ -962,7 +962,7 @@ export async function startChatServer(config: ChatServerConfig) {
     // here until its response runs, so the two cannot interleave.
     const last: unknown = body && Array.isArray(body.messages) ? body.messages.at(-1) : undefined
     if (last && typeof last === 'object' && isRelayedMessage(last as { id?: unknown; role?: unknown }) && sessionKey && chatTurns.isBusy(sessionKey)) {
-      return c.json({ error: 'この相談の AI が作業中のため、伝える文は作業が終わってから届けます。', code: 'RELAY_TARGET_BUSY' }, 409)
+      return c.json({ error: 'この相談の AI が作業中のため、伝える文は作業が終わってから届けます。', code: RELAY_TARGET_BUSY }, 409)
     }
     const release = sessionKey ? chatTurns.preparing(sessionKey) : () => {}
     try { return await chatTurn(c, body) } finally { release() }

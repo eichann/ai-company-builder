@@ -372,6 +372,14 @@ export function createAiTurnClaims(deps: AiTurnClaimsDeps) {
     async jobTurns(companyId: string) {
       return jobs && COMPANY.test(companyId) ? jobs.turns(companyId) : []
     },
+    /**
+     * A run this app holds is in this consultation (「AI の番」 of a record, a scheduled job's run, a business plugin step's
+     * run): no person is in it, so 「伝える」 refuses it (chat-and-agents.md "Passing words to another consultation").
+     */
+    runsConversation(conversationId: string): boolean {
+      for (const entry of held.values()) if (entry.conversationId === conversationId) return true
+      return pluginTools.has(conversationId) || (jobs?.writeAreaOf(conversationId) ?? null) !== null
+    },
     /** A job run's tool ceiling for its consultation (the chat server asks it with step `job-procedure`). */
     jobTools(conversationId: string, step: string) {
       return jobs?.toolsOf(conversationId, step) ?? null

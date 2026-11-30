@@ -19,8 +19,10 @@
 import { randomUUID } from 'node:crypto'
 import {
   RELAY_ID_RE, RELAY_MAX_CHARS, relayAuthorized, relayMessageId, relayMessageText, relayTargetRefusal,
-  type RelayAuthority, type RelayDelivery, type RelayMark, type RelayRefusal, type RelaySource,
+  type RelayAuthority, type RelayDelivery, type RelayMark, type RelayOffer, type RelayRefusal, type RelaySource,
 } from '../../../shared/relay'
+
+export type { RelayOffer }
 
 /** Where the relay is written down: the caller's, bound to the person the work started for. */
 export interface RelayRecorder {
@@ -38,18 +40,6 @@ export interface RelayTargets {
   automatic(companyId: string, sessionId: string): boolean
   /** The consultation's stored history has this message. */
   hasMessage(companyId: string, sessionId: string, messageId: string): boolean
-}
-
-/** One relay offered to the target's tab: it sends it as its next turn (`begin` first), then `settle`s. */
-export interface RelayOffer {
-  relayId: string
-  companyId: string
-  sessionId: string
-  mark: RelayMark
-  /** The message's id in the target (`relayMessageId`). */
-  messageId: string
-  /** What the target's AI receives (`relayMessageText`). */
-  text: string
 }
 
 /** The window side: hands an offer to the tab of the target (opening one when none shows it). */
@@ -167,7 +157,7 @@ export function createRelayMouth(deps: RelayMouthDeps) {
       live.set(relayId, entry)
       let offered = false
       try {
-        offered = deps.port.offer({ relayId, companyId, sessionId: targetSessionId, mark, messageId, text: relayMessageText(from, words) })
+        offered = deps.port.offer({ relayId, companyId, sessionId: targetSessionId, mark, messageId, text: relayMessageText(from, words), reopen: input.authority?.kind === 'pressed' })
       } catch {
         offered = false
       }
@@ -204,14 +194,22 @@ export function createRelayMouth(deps: RelayMouthDeps) {
 
     /**
      * How it went, from the target's tab: `delivered` after the message was sent (or was found there already — then
-     * only if its history has it), `failed` when it could not be. Anything else, or another tab: ignored.
+     * only if its history has it), `failed` when it could not be, `unsure` when the send broke after it may have
+     * reached the AI. Anything else, or another tab: ignored.
      */
     settle(relayId: unknown, companyId: unknown, sessionId: unknown, outcome: unknown): boolean {
       const entry = liveFor(relayId, companyId, sessionId, null)
-      if (!entry || (outcome !== 'delivered' && outcome !== 'failed')) return false
+      if (!entry || (outcome !== 'delivered' && outcome !== 'failed' && outcome !== 'unsure')) return false
+      // 「届いたか分からない」 only once the tab was sending it.
+      if (outcome === 'unsure' && entry.state !== 'sending') return false
       if (outcome === 'delivered' && entry.state === 'pending' && !deps.targets.hasMessage(entry.companyId, entry.sessionId, entry.messageId)) return false
       live.delete(relayId as string)
       return record(relayId as string, entry, outcome)
+    },
+
+    /** Still waiting for this consultation's turn (a `begin` refused only because 「送るところ」 could not be written). */
+    waiting(relayId: unknown, companyId: unknown, sessionId: unknown): boolean {
+      return liveFor(relayId, companyId, sessionId, 'pending') !== null
     },
 
     /** The person took it back while it waited for the target's turn (「取り消す」); too late once it is being sent. */

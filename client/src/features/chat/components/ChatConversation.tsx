@@ -58,6 +58,10 @@ import { appInstructionOf, type AppInstruction } from '../../../../shared/app-in
 import { inlineFixTurnAnswer, type InlineFixReply } from '../../../../shared/inline-fix'
 import { chatErrorText } from '../chatErrorText'
 import { replyAsksTheMember } from '../aiTurns'
+import { useRelayDelivery } from '../hooks/useRelayDelivery'
+import { isAutomaticConsultation } from '../automaticConsultationsStore'
+import { useAuthStore } from '../../../stores/authStore'
+import type { RelayOffer } from '../../../../shared/relay'
 
 // One chat tab: a conversation with the agent. A composition of hooks
 // (hooks/, one concern each, in the order useChat needs them) and
@@ -147,6 +151,8 @@ export type ChatInputRequest =
    * record with this tab's conversation id; only when that wins, send the first message.
    */
   | { kind: 'aiTurn'; step: AiTurnStep | PluginRunStep | JobRunStep; title: string; minutesId?: string; claim: (conversationId: string) => Promise<{ message: string } | null>; onSent?: (messageId: string) => void }
+  /** 「伝える」: words for this tab's consultation, which its pane opened for them (shared/relay.ts); sent as its next turn. */
+  | { kind: 'relay'; offer: RelayOffer }
 
 // Memoised: every tab stays mounted, and the parent re-renders on any tab's
 // title change or tab switch. Its props are stable (see CompanyChatPanel).
@@ -239,8 +245,14 @@ export const ChatPanelChat = memo(function ChatPanelChat({ tabId, isShown, depar
 
   // A 「AI に直してもらう」 request waiting for its turn to end (its message id once created).
   const inlineFixRef = useRef<{ messageId: string | null; answer: (reply: InlineFixReply) => void } | null>(null)
+  // 「伝える」: how a relayed turn went (set below, once the send function exists); the request's error comes first.
+  const relayTurnFinishedRef = useRef<((event: { messages: readonly UIMessage[]; message: UIMessage; isError: boolean; error: unknown }) => void) | null>(null)
+  const requestErrorRef = useRef<unknown>(null)
+  const relayNextRef = useRef<(() => void) | null>(null)
   const { messages, sendMessage, status, stop, setMessages, error, regenerate } = useStreamingChat(transport, ({ messages: finishedMessages, message, isAbort, isDisconnect, isError, finishReason }) => {
     lastTurnAbortedRef.current = isAbort || isDisconnect || isError
+    relayTurnFinishedRef.current?.({ messages: finishedMessages, message, isError, error: requestErrorRef.current })
+    requestErrorRef.current = null
     const fix = inlineFixRef.current
     const fixAnswer = fix?.messageId ? inlineFixTurnAnswer(fix.messageId, { messageIds: finishedMessages.map(m => m.id), reply: message, isAbort, isError, isDisconnect }) : null
     if (fix && fixAnswer) { inlineFixRef.current = null; fix.answer(fixAnswer) }
@@ -248,7 +260,7 @@ export const ChatPanelChat = memo(function ChatPanelChat({ tabId, isShown, depar
     completeHandoffTurn(conversation, companyIdRef, { finishedMessages, message, isAbort, isDisconnect, isError, finishReason })
     // Fetch and store Claude CLI session ID for resume persistence
     persistAgentSession(conversation, chatServer, currentCompany?.id)
-  })
+  }, err => { requestErrorRef.current = err })
   const { pendingApproval, respondToApproval } = useToolApprovals(appSessionIdRef, status)
 
   useRateLimitsRefresh(chatServer, authMode, authModeRef)
@@ -319,7 +331,9 @@ export const ChatPanelChat = memo(function ChatPanelChat({ tabId, isShown, depar
   // `besideComposer`: sent beside what the member is typing (「AI に直してもらう」): their draft is neither cleared nor replaced.
   // `ownWords`: 'press' = the person pressed to send these words now (main marks them as theirs for one turn, if it saw the
   // press); marks = issued earlier at each press of messages that waited; absent = never the person's own request.
-  const sendTurn = useCallback(async (text: string, files?: File[], filePaths?: string[], editedMessageId?: string, instruction?: AppInstruction, onCreated?: (messageId: string) => void, appSent?: boolean, besideComposer?: boolean, ownWords?: 'press' | readonly string[]) => {
+  // `relay`: words another consultation passed here (shared/relay.ts), sent as the app's message with the relay's id and
+  // mark — only as this consultation's next turn, never into a running one (then nothing happens; the relay waits).
+  const sendTurn = useCallback(async (text: string, files?: File[], filePaths?: string[], editedMessageId?: string, instruction?: AppInstruction, onCreated?: (messageId: string) => void, appSent?: boolean, besideComposer?: boolean, ownWords?: 'press' | readonly string[], relay?: RelayOffer) => {
     if (!text.trim() && (!files || files.length === 0)) return
     const editing = editedMessageId !== undefined
     // An edit replaces part of the conversation: only while nothing runs.
@@ -348,7 +362,11 @@ export const ChatPanelChat = memo(function ChatPanelChat({ tabId, isShown, depar
       ? (!appSent && !instruction && text.trim() && markCompany && markConversation
         ? markOwnWords(markCompany, markConversation, text).then(mark => mark ? [mark] : []) : Promise.resolve([]))
       : Promise.resolve([...(ownWords ?? [])])
+    // A relay goes only into this very conversation, as its next turn, while nothing of the person's is on its way
+    // (useRelayDelivery checks first; this is the last word, read right before the send).
+    if (relay && (appSessionIdRef.current !== relay.sessionId || companyIdRef.current !== relay.companyId || preparingSendsRef.current > 0)) return
     if (status === 'streaming' || status === 'submitted') {
+      if (relay) return
       void marksAsked.then(([mark]) => {
         if (unmountedRef.current) return
         if (appSessionIdRef.current !== markConversation) {
@@ -397,15 +415,16 @@ export const ChatPanelChat = memo(function ChatPanelChat({ tabId, isShown, depar
       }
       if (filePaths && filePaths.length > 0) stageFilePaths(filePaths)
       // Dropped records go with this message once (main reads them now); its bubble says so.
-      const dropped = editing || instruction ? [] : pendingRecordsRef.current
+      // Not with the app's message or a relay: the records wait for the person's own next message.
+      const dropped = editing || instruction || relay ? [] : pendingRecordsRef.current
       if (dropped.length > 0) {
         pendingRecordIdsRef.current = dropped.map(r => r.id)
         setPendingRecords([])
       }
 
-      const metadata = { ...(instruction ? { appInstruction: instruction } : {}), ...(appSent ? { appSent: true } : {}), ...(dropped.length > 0 ? { droppedRecords: dropped } : {}) }
+      const metadata = { ...(instruction ? { appInstruction: instruction } : {}), ...(appSent || relay ? { appSent: true } : {}), ...(dropped.length > 0 ? { droppedRecords: dropped } : {}), ...(relay ? { relay: relay.mark } : {}) }
       const message: UIMessage = {
-        id: crypto.randomUUID(), role: 'user',
+        id: relay ? relay.messageId : crypto.randomUUID(), role: 'user',
         ...(Object.keys(metadata).length > 0 ? { metadata } : {}),
         parts: [{ type: 'text', text: text || '画像を確認してください' }],
       }
@@ -424,6 +443,8 @@ export const ChatPanelChat = memo(function ChatPanelChat({ tabId, isShown, depar
       catch (e) { setHistoryError(e instanceof Error ? e.message : '送信できませんでした。相談は保存されています。') }
     } finally {
       preparingSendsRef.current -= 1
+      // A relay waiting for this send to be over may go now (「伝える」).
+      relayNextRef.current?.()
     }
   }, [status, sendMessage, setMessages, currentSessionId, stageImages, stageFilePaths, appSessionIdRef, chatInputApiRef, messagesRef, saveRef, setCurrentSessionId, setHistoryError, timestampsRef, resetSuggestion, sendWhileRunning, lastTurnAbortedRef, pendingRecordsRef, unmountedRef, companyIdRef])
   // The composer's send: the person's press of their own words.
@@ -452,7 +473,34 @@ export const ChatPanelChat = memo(function ChatPanelChat({ tabId, isShown, depar
   const removePendingRecord = useCallback((id: string) => setPendingRecords(list => list.filter(r => r.id !== id)), [])
 
   // The turn ended: waiting sends go out together (or back into the input).
-  useQueuedSendFlush(steering, status, sendQueued, setMessages, chatInputApiRef)
+  // 「伝える」 (shared/relay.ts): words another consultation passed here go as this consultation's next turn.
+  const userId = useAuthStore(s => s.user?.id)
+  const relayView = useLatestRef({ status, pendingApproval, currentInteraction, queuedSends: queuedSends.length, userId })
+  const relay = useRelayDelivery({
+    read: () => {
+      const view = relayView.current
+      const companyId = companyIdRef.current ?? null
+      const conversationId = appSessionIdRef.current ?? null
+      return {
+        ready: historyReadyRef.current && !deletedRef.current && !unmountedRef.current,
+        companyId, conversationId,
+        running: view.status === 'submitted' || view.status === 'streaming',
+        asksPerson: !!view.pendingApproval || !!view.currentInteraction,
+        personWaiting: preparingSendsRef.current > 0 || view.queuedSends > 0 || editingMessagesRef.current.size > 0,
+        messages: messagesRef.current,
+        automatic: !!companyId && !!conversationId && !!view.userId && isAutomaticConsultation(companyId, view.userId, conversationId),
+      }
+    },
+    send: offer => sendTurn(offer.text, undefined, undefined, undefined, undefined, undefined, true, true, undefined, offer),
+    drop: async messageId => {
+      const kept = messagesRef.current.filter(m => m.id !== messageId)
+      setMessages(kept)
+      return saveRef.current(kept, true)
+    },
+  })
+  relayTurnFinishedRef.current = relay.turnFinished
+  relayNextRef.current = relay.tryNext
+  useQueuedSendFlush(steering, status, sendQueued, setMessages, chatInputApiRef, relay.tryNext)
 
   const running = status === 'submitted' || status === 'streaming'
   // Something of the member's is on its way or waits on them: a turn runs, a send is still reading
@@ -518,6 +566,14 @@ export const ChatPanelChat = memo(function ChatPanelChat({ tabId, isShown, depar
   // chat.insertText: the text goes into the composer. chat.newConsultation (e.g. a skill's 実行):
   // a new conversation, then its message is sent; waits for the history.
   useEffect(() => {
+    // 「伝える」: a relay its pane opened this tab for; it waits here like one main sent to the tab (useRelayDelivery).
+    if (inputRequest?.kind === 'relay') {
+      if (!historyReadyRef.current) return
+      onInputRequestConsumed?.()
+      relay.take(inputRequest.offer)
+      return
+    }
+    if (!isRestoringSession) relay.tryNext()
     // 「AI に直してもらう」: sent into this consultation in the member's place; only while nothing else runs here.
     if (inputRequest?.kind === 'inlineFix') {
       if (!isShown || !historyReadyRef.current) return

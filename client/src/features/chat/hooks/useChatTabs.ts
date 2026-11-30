@@ -47,13 +47,15 @@ export function useChatTabs(companyId: string, paneId: string, newChatTitle: str
   }, [newChatTitle])
 
   /** `activate: false` adds it behind the shown one (a consultation back from its own window). */
-  const openSession = useCallback((sessionId: string, { activate = true }: { activate?: boolean } = {}) => {
+  /** Its tab's id (an existing tab's, or the new one's). */
+  const openSession = useCallback((sessionId: string, { activate = true }: { activate?: boolean } = {}): string => {
     const existing = tabsRef.current.find(tab => tab.sessionId === sessionId)
-    if (existing) { if (activate) setActiveTabId(existing.id); return }
+    if (existing) { if (activate) setActiveTabId(existing.id); return existing.id }
     const tab = newChatTab(newChatTitle, sessionId)
     tabsRef.current = [...tabsRef.current, tab]
     setTabs(tabsRef.current)
     if (activate) setActiveTabId(tab.id)
+    return tab.id
   }, [newChatTitle])
 
   /**

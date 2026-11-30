@@ -200,6 +200,38 @@ export async function markOwnWords(companyId: string, conversationId: string, te
   catch { return null }
 }
 
+/** 「伝える」 (shared/relay.ts): words another consultation passed to one this window shows, and the tab's answers. */
+export type RelayDeliveryPort = ElectronPort<'onRelayOffer' | 'onRelayWithdrawn' | 'beginRelay' | 'requeueRelay' | 'settleRelay'>
+
+export function onRelayOffer(callback: Args<'onRelayOffer'>[0], port: RelayDeliveryPort = window.electronAPI) {
+  return port.onRelayOffer(callback)
+}
+
+export function onRelayWithdrawn(callback: Args<'onRelayWithdrawn'>[0], port: RelayDeliveryPort = window.electronAPI) {
+  return port.onRelayWithdrawn(callback)
+}
+
+/**
+ * Main wrote 「送るところ」 and the tab may send now (`go`); `later`: not now, still the tab's (or the call failed);
+ * `refused`: taken back, settled or another's — never sent.
+ */
+export async function beginRelay(relayId: string, companyId: string, sessionId: string, port: RelayDeliveryPort = window.electronAPI): Promise<'go' | 'later' | 'refused'> {
+  try {
+    const answer = await port.beginRelay(relayId, companyId, sessionId)
+    return answer.ok === true ? 'go' : answer.wait === true ? 'later' : 'refused'
+  } catch { return 'later' }
+}
+
+export async function requeueRelay(relayId: string, companyId: string, sessionId: string, port: RelayDeliveryPort = window.electronAPI): Promise<boolean> {
+  try { return (await port.requeueRelay(relayId, companyId, sessionId)).ok === true }
+  catch { return false }
+}
+
+export async function settleRelay(relayId: string, companyId: string, sessionId: string, outcome: 'delivered' | 'failed' | 'unsure', port: RelayDeliveryPort = window.electronAPI): Promise<boolean> {
+  try { return (await port.settleRelay(relayId, companyId, sessionId, outcome)).ok === true }
+  catch { return false }
+}
+
 export function getChatServerInfo(reads: ChatServerReads = window.electronAPI) {
   return reads.getChatServerInfo()
 }
