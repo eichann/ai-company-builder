@@ -84,6 +84,7 @@ import type { WritingAudience, WritingStyle } from '../../shared/core/writing-st
 import type { TomariSettingsChange, TomariSettingsView } from './tomari-settings'
 import type { ContactArchivedResult, ContactFinishAnswer, ContactFinishRequest, ContactReadResult, ContactUndoAnswer, ContactUndoRequest } from './contact-card'
 import type { InsightMarkInput, InsightMarkResult, InsightsState } from './insights'
+import type { TomariOpenResult, TomariScreenView } from './tomari-screen'
 // lane B ▲
 // lane C ▼
 import type { BrowserActionResult, BrowserSitesResult } from './browser-operation'
@@ -979,6 +980,17 @@ export interface IpcInvokeChannels {
   /** The panel asks: read now when the answer is older than a minute, then answer it (another company: nothing). */
   'insights:refresh': { args: [companyId: string]; result: InsightsState }
   'insights:mark': { args: [companyId: string, key: string, input: InsightMarkInput]; result: InsightMarkResult }
+  // とまり's one conversation (tomari-screen.ts, features/tomari/conversation-ipc.ts): the signed-in member's own, main
+  // window only; kept in とまり's file, never in the chat history. null = refused (not this member's, the line is gone).
+  'tomari:open': { args: [companyId: string]; result: TomariOpenResult }
+  'tomari:getSession': { args: [companyId: string, conversationId: string]; result: ChatSession | null }
+  'tomari:saveSession': { args: [companyId: string, session: ChatSession]; result: ChatSaveReceipt }
+  'tomari:view': { args: [companyId: string]; result: TomariScreenView | null }
+  'tomari:setMemoLine': { args: [companyId: string, lineId: string, text: string]; result: TomariScreenView | null }
+  'tomari:forgetMemoLine': { args: [companyId: string, lineId: string]; result: TomariScreenView | null }
+  'tomari:forgetAll': { args: [companyId: string, conversationId: string]; result: TomariScreenView | null }
+  /** ［続ける］ after 止まりました: the next turn is a new AI session given the memo (the screen then sends again). */
+  'tomari:continue': { args: [companyId: string, conversationId: string]; result: boolean }
   // lane B ▲
   // lane C ▼
   /** 「ブラウザ操作」: the member's sites now (empty when off, unknown or unreadable; main window only). */
@@ -1051,6 +1063,8 @@ export interface IpcSendChannels {
 export interface IpcSyncChannels {
   // Used only during unload, when an asynchronous renderer request cannot be awaited.
   'chatHistory:flushSession': { args: [companyId: string, session: ChatSession]; result: { result: ChatSaveReceipt; error?: undefined } | { error: string; result?: undefined } }
+  // The same for とまり's conversation (tomari:saveSession).
+  'tomari:flushSession': { args: [companyId: string, session: ChatSession]; result: { result: ChatSaveReceipt; error?: undefined } | { error: string; result?: undefined } }
 }
 
 /** main → renderer: webContents.send(channel, ...payload). */
@@ -1097,6 +1111,8 @@ export interface IpcEventChannels {
   // lane B ▼
   /** 気づき of this company may have changed: re-read it (`insights:state`). */
   'insights:changed': [data: { companyId: string }]
+  /** とまり of this company changed outside the screen (「ここで覚え直しました」): re-read it (`tomari:view`). */
+  'tomari:changed': [data: { companyId: string }]
   // lane B ▲
   // lane C ▼
   /** The member's 「ブラウザ操作」 sites of a company may have changed: ask `browser:sites` again. */
@@ -1502,6 +1518,16 @@ export interface ElectronAPI {
   refreshInsights: Invoke<'insights:refresh'>
   markInsight: Invoke<'insights:mark'>
   onInsightsChanged: Subscribe<'insights:changed'>
+  openTomari: Invoke<'tomari:open'>
+  getTomariSession: Invoke<'tomari:getSession'>
+  saveTomariSession: Invoke<'tomari:saveSession'>
+  flushTomariSession: (...args: SyncArgs<'tomari:flushSession'>) => ChatSaveReceipt
+  getTomariView: Invoke<'tomari:view'>
+  setTomariMemoLine: Invoke<'tomari:setMemoLine'>
+  forgetTomariMemoLine: Invoke<'tomari:forgetMemoLine'>
+  forgetAllTomari: Invoke<'tomari:forgetAll'>
+  continueTomari: Invoke<'tomari:continue'>
+  onTomariChanged: Subscribe<'tomari:changed'>
   // lane B ▲
   // lane C ▼
   getBrowserSites: Invoke<'browser:sites'>

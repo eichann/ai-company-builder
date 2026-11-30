@@ -28,10 +28,12 @@ import path from 'path'
 import { randomUUID } from 'crypto'
 import { atomicWrite } from '../../chat-history-store'
 import {
-  emptyTomariState, readTomariConversation, readTomariMemoLine, readTomariRelay, readTomariRequest, readTomariState,
+  emptyTomariConversation, emptyTomariState, readTomariConversation, readTomariMemoLine, readTomariRelay, readTomariRequest, readTomariState,
   TOMARI_ID_RE, TOMARI_LIMITS, tomariConversationJson, tomariStateDerived, tomariStateJson,
-  type TomariHandoffEntry, type TomariMemoLine, type TomariMessage, type TomariRead, type TomariRelayEntry, type TomariState,
+  type TomariCompaction, type TomariConversation, type TomariHandoffEntry, type TomariMemoLine, type TomariMessage, type TomariRead,
+  type TomariRelayEntry, type TomariState,
 } from '../../../shared/tomari-file'
+import type { AgentSession } from '../../../shared/agent'
 import { tomariAfterRestart, type TomariLinkedRecordStatus } from '../../../shared/tomari-requests'
 
 /** How the file read: as saved; restored from its backup (the broken one kept aside); or neither (とまり starts empty). */
@@ -40,6 +42,8 @@ export type TomariFileHealth = 'ok' | 'restored' | 'unreadable'
 export interface TomariView {
   state: TomariState
   messages: TomariMessage[]
+  /** The rest of conversation.json: the session the next turn resumes, the draft, 「ここで覚え直しました」, retired sessions. */
+  conversation: TomariConversation
   health: TomariFileHealth
   /** A newer app's file: shown, never written by this version. */
   readOnly: boolean
@@ -86,7 +90,7 @@ interface Part<T> {
 
 interface Entry {
   state: Part<TomariState>
-  conversation: Part<TomariMessage[]>
+  conversation: Part<TomariConversation>
   health: TomariFileHealth
   revision: number
 }
@@ -98,6 +102,12 @@ interface Place {
   companyId: string
   userId: string
   session: unknown
+}
+
+/** `c`'s retired sessions with `session` added (once; the oldest go past the cap). */
+function retiredWith(c: Pick<TomariConversation, 'retiredSessions'>, session: Pick<AgentSession, 'id'> | null): string[] {
+  if (!session || c.retiredSessions.includes(session.id)) return [...c.retiredSessions]
+  return [...c.retiredSessions, session.id].slice(-TOMARI_LIMITS.retiredSessions)
 }
 
 /** Not this shape, or not readable at all (left alone). */
@@ -194,7 +204,7 @@ export function createTomariStore(deps: TomariStoreDeps) {
     const cached = entries.get(at.key)
     if (cached && cached.state.stamp === stampOf(stateFile) && cached.conversation.stamp === stampOf(conversationFile)) return cached
     const s = loadPart(stateFile, readTomariState, emptyTomariState())
-    const c = loadPart(conversationFile, readTomariConversation, [] as TomariMessage[])
+    const c = loadPart(conversationFile, readTomariConversation, emptyTomariConversation())
     const order: TomariFileHealth[] = ['ok', 'restored', 'unreadable']
     const health = order[Math.max(order.indexOf(s.health), order.indexOf(c.health), order.indexOf(cached?.health ?? 'ok'))]
     const entry: Entry = { state: s.part, conversation: c.part, health, revision: ++lastRevision }
@@ -280,7 +290,7 @@ export function createTomariStore(deps: TomariStoreDeps) {
     if (!stillSignedIn(at)) return null
     try {
       const e = load(at)
-      return { state: e.state.value, messages: e.conversation.value, health: e.health, readOnly: e.state.newer || e.conversation.newer, revision: e.revision }
+      return { state: e.state.value, messages: e.conversation.value.messages, conversation: e.conversation.value, health: e.health, readOnly: e.state.newer || e.conversation.newer, revision: e.revision }
     } catch {
       log.warn(READ_FAILED)
       return null
@@ -299,8 +309,9 @@ export function createTomariStore(deps: TomariStoreDeps) {
       /** Adds a message at the end of the conversation (a message with the same id is refused). */
       appendMessage(message: TomariMessage): boolean {
         return change(at, 'conversation', e => {
-          if (!TOMARI_ID_RE.test(message.id) || e.conversation.value.some(m => m.id === message.id)) return false
-          e.conversation = { ...e.conversation, value: [...e.conversation.value, message] }
+          const c = e.conversation.value
+          if (!TOMARI_ID_RE.test(message.id) || c.messages.some(m => m.id === message.id)) return false
+          e.conversation = { ...e.conversation, value: { ...c, messages: [...c.messages, message] } }
           return true
         })
       },
@@ -308,11 +319,12 @@ export function createTomariStore(deps: TomariStoreDeps) {
       /** Replaces one message (by id): a reply finished, a card pressed. */
       updateMessage(message: TomariMessage): boolean {
         return change(at, 'conversation', e => {
-          const index = e.conversation.value.findIndex(m => m.id === message.id)
+          const c = e.conversation.value
+          const index = c.messages.findIndex(m => m.id === message.id)
           if (index < 0) return false
-          const messages = [...e.conversation.value]
+          const messages = [...c.messages]
           messages[index] = message
-          e.conversation = { ...e.conversation, value: messages }
+          e.conversation = { ...e.conversation, value: { ...c, messages } }
           return true
         })
       },
@@ -320,10 +332,11 @@ export function createTomariStore(deps: TomariStoreDeps) {
       /** Removes messages the member chose to take off the screen (design §4-2), from the view they saw. */
       removeMessages(ids: readonly string[], expectRevision: number): boolean {
         return change(at, 'conversation', e => {
+          const c = e.conversation.value
           const drop = new Set(ids)
-          const messages = e.conversation.value.filter(m => !drop.has(m.id))
-          if (messages.length === e.conversation.value.length) return false
-          e.conversation = { ...e.conversation, value: messages }
+          const messages = c.messages.filter(m => !drop.has(m.id))
+          if (messages.length === c.messages.length) return false
+          e.conversation = { ...e.conversation, value: { ...c, messages } }
           return true
         }, expectRevision)
       },
@@ -366,6 +379,73 @@ export function createTomariStore(deps: TomariStoreDeps) {
         })
       },
 
+      /**
+       * The screen's copy of the conversation (its words, the input's draft, the agent session it resumes): the
+       * messages and the draft as given; a retired session is never stored again (null instead). The compactions and the
+       * retired sessions are this store's own and stay.
+       */
+      saveConversation(next: { messages: readonly TomariMessage[]; draft: string; agentSession: AgentSession | null }): boolean {
+        return change(at, 'conversation', e => {
+          const c = e.conversation.value
+          const agentSession = next.agentSession && !c.retiredSessions.includes(next.agentSession.id) ? next.agentSession : null
+          const read = readTomariConversation({ ...c, version: 1, messages: next.messages, draft: next.draft, agentSession })
+          if (!read.ok || read.newer) return false
+          e.conversation = { ...e.conversation, value: read.value }
+          return true
+        })
+      },
+
+      /** The agent re-summarised itself in the turn after `afterMessageId` (「ここで覚え直しました」; handed again once). */
+      addCompaction(afterMessageId: string | null): boolean {
+        return change(at, 'conversation', e => {
+          const c = e.conversation.value
+          const compaction: TomariCompaction = { afterMessageId, at: now(), handedAgain: false }
+          e.conversation = { ...e.conversation, value: { ...c, compactions: [...c.compactions, compaction].slice(-TOMARI_LIMITS.compactions) } }
+          return true
+        })
+      },
+
+      /**
+       * A turn handed the agent what it was owed (the brief or the requests and memo): every re-summary so far counts as
+       * handed again, and the next turn's marks are cleared.
+       */
+      turnHanded(): boolean {
+        return change(at, 'conversation', e => {
+          const c = e.conversation.value
+          e.conversation = { ...e.conversation, value: {
+            ...c, compactions: c.compactions.map(x => (x.handedAgain ? x : { ...x, handedAgain: true })), nextTurn: { fresh: false, handMemo: false },
+          } }
+          return true
+        })
+      },
+
+      /**
+       * The agent's sessions so far are never resumed again, and the next turn starts a new one with the brief whatever
+       * session the chat would resume (「忘れて」, ［続ける］: design §4-2, §4-4). `forgetUpTo`: the words said until then are
+       * never passed again (「忘れて」). `alsoRetire`: the session a turn was about to resume.
+       */
+      startFresh(options: { forgetUpTo?: number; alsoRetire?: string | null } = {}): boolean {
+        return change(at, 'conversation', e => {
+          const c = e.conversation.value
+          let retiredSessions = retiredWith(c, c.agentSession)
+          if (options.alsoRetire) retiredSessions = retiredWith({ retiredSessions }, { id: options.alsoRetire })
+          e.conversation = { ...e.conversation, value: {
+            ...c, agentSession: null, retiredSessions, nextTurn: { ...c.nextTurn, fresh: true },
+            forgottenUpTo: options.forgetUpTo ?? c.forgottenUpTo,
+          } }
+          return true
+        })
+      },
+
+      /** The memo was fixed in place: the next turn hands it to the session once. */
+      handMemoNext(): boolean {
+        return change(at, 'conversation', e => {
+          const c = e.conversation.value
+          e.conversation = { ...e.conversation, value: { ...c, nextTurn: { ...c.nextTurn, handMemo: true } } }
+          return true
+        })
+      },
+
       /** Decides every request's state again: a fact from outside the file changed (the AI stopped, or allowed again). */
       refresh(): boolean {
         return change(at, 'state', e => {
@@ -399,7 +479,11 @@ export function createTomariStore(deps: TomariStoreDeps) {
           // Both files checked before either changes: a newer app's file, or an older view, leaves everything as it was.
           if (entry.state.newer || entry.conversation.newer || expectRevision !== entry.revision) return false
           const before = { state: entry.state, conversation: entry.conversation }
-          entry.conversation = { ...entry.conversation, value: [] }
+          // The sessions the agent held stay retired, and the next turn starts afresh whatever the chat holds (design §4-2).
+          const c = entry.conversation.value
+          entry.conversation = { ...entry.conversation, value: {
+            ...emptyTomariConversation(), retiredSessions: retiredWith(c, c.agentSession), nextTurn: { fresh: true, handMemo: false }, forgottenUpTo: now(),
+          } }
           setState(at, entry, { ...emptyTomariState(), lastClosedAt: entry.state.value.lastClosedAt })
           try {
             writeConversation(at, entry)

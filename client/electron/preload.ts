@@ -524,6 +524,20 @@ const api: ElectronAPI = {
   refreshInsights: (companyId: string) => invoke('insights:refresh', companyId),
   markInsight: (companyId: string, key: string, input: InsightMarkInput) => invoke('insights:mark', companyId, key, input),
   onInsightsChanged: callback => subscribe('insights:changed', callback),
+  openTomari: (companyId: string) => invoke('tomari:open', companyId),
+  getTomariSession: (companyId: string, conversationId: string) => invoke('tomari:getSession', companyId, conversationId),
+  saveTomariSession: (companyId: string, session: ChatSession) => invoke('tomari:saveSession', companyId, session),
+  flushTomariSession: (companyId: string, session: ChatSession) => {
+    const response = sendSync('tomari:flushSession', companyId, session)
+    if (response.error) throw new Error(response.error)
+    return response.result as ChatSaveReceipt
+  },
+  getTomariView: (companyId: string) => invoke('tomari:view', companyId),
+  setTomariMemoLine: (companyId: string, lineId: string, text: string) => invoke('tomari:setMemoLine', companyId, lineId, text),
+  forgetTomariMemoLine: (companyId: string, lineId: string) => invoke('tomari:forgetMemoLine', companyId, lineId),
+  forgetAllTomari: (companyId: string, conversationId: string) => invoke('tomari:forgetAll', companyId, conversationId),
+  continueTomari: (companyId: string, conversationId: string) => invoke('tomari:continue', companyId, conversationId),
+  onTomariChanged: callback => subscribe('tomari:changed', callback),
   // lane B ▲
   // lane C ▼
   getBrowserSites: (companyId: string) => invoke('browser:sites', companyId),

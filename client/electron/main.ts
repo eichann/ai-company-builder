@@ -118,6 +118,9 @@ import { registerContactIpc } from './features/inbox/contact-ipc'
 import { registerInsightsIpc } from './features/insights/ipc'
 import { createInsightsWatch } from './features/insights/watch'
 import { createInsightsDesktop, fileInsightsNotifiedStore } from './features/insights/desktop'
+import { createTomariStore } from './features/tomari/store'
+import { createTomariSession } from './features/tomari/session'
+import { registerTomariConversationIpc } from './features/tomari/conversation-ipc'
 // lane B ▲
 // lane C ▼
 import { createBrowserWindowShell } from './browser-window'
@@ -692,6 +695,21 @@ const tomariSettings = createTomariSettings({ config, userId: session.userId })
 registerTomariIpc(ipc, tomariSettings)
 registerContactIpc(ipc, { baseUrl: getServerApiUrl, cookies: session.cookies, changed: companyId => inFlightReads.changed(companyId) })
 registerInsightsIpc(ipc, insights)
+// とまり (features/tomari): its own file per account × company on this PC (T2), and its one conversation in the chat (T10).
+// Stage 1 shows とまり only where the member's 「気づき」 is on (the screen adds: the company's owner).
+const TOMARI_TURN_CONNECTED = false
+const tomariStore = createTomariStore({ dir: () => path.join(userDataDir(), 'tomari'), userId: session.userId, session: session.cookies })
+const tomariSession = createTomariSession({
+  store: tomariStore,
+  userId: session.userId,
+  // Not offered until its turn is connected to the chat (T5's narrowing: とまり's tools, `prepare` / `inputMessages`):
+  // without it とまり would run as an ordinary consultation, with every tool and without its memory.
+  notOffered: companyId => TOMARI_TURN_CONNECTED ? (insights.state(companyId).available ? null : 'insights-off') : 'turn-not-connected',
+  // 「とまりが覚え直すまでの長さ」 (T14) goes to T3 for とまり's turns only.
+  compaction: agent => tomariSettings.forTurn(agent),
+  changed: companyId => appWindow.send('tomari:changed', { companyId }),
+})
+registerTomariConversationIpc(ipc, { session: tomariSession, isMainWindow: senderId => mainWindowHost.isWindow(senderId) })
 // lane B ▲
 // lane C ▼
 registerPluginStepsIpc(ipc, { baseUrl: getServerApiUrl, cookies: session.cookies, readProcedure: readPluginProcedure, paths: allowedRoots, isWorkingFolder: root => workingFolders.has(root) })
