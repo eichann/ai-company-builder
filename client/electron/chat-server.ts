@@ -25,6 +25,7 @@ import { createSecondOpinionBudget, createSecondOpinionTools, secondOpinionTurn 
 import type { SecondOpinionRequest, SecondOpinionResult } from './agents/second-opinion-runner'
 import { SECOND_OPINION_PART_TYPE, askedTargets, latestMemberText, secondOpinionForbiddenInstructions, secondOpinionInstructions } from '../shared/agents/second-opinion'
 import { appLineOf, type OwnWords } from '../shared/own-words'
+import { RELAY_CARD_PART_TYPE, type RelayCardRef } from '../shared/relay-card'
 import { isRelayedMessage, RELAY_TARGET_BUSY } from '../shared/relay'
 import { recoverSessionModel } from './agents/recovery'
 import type { HandoffRecovery } from '../shared/handoff'
@@ -119,7 +120,7 @@ export interface ChatServerConfig extends AgentHost {
    * folder under `<department>/.personal/` its writes are held to this turn; null = an ordinary one.
    */
   stepWriteArea?: (companyId: string, conversationId: string) => Promise<string | WriteArea | null>
-  createRecordTools?: (request: { companyId: string; conversationId: string; agent: string; actions: boolean; requireRun?: boolean; memberTurn?: boolean; renewExpired?: boolean; onAskedClose?: (card: AiAskedCard) => void; companyRoot?: string; department?: string | null; companyScreen?: boolean; largeContext?: boolean; onOperationCard?: (card: PluginOperationCard) => void; onApprovalCard?: (card: ApprovalCardRef) => void; onBundleChoice?: (card: MinutesBundleChoiceCard) => void; onMailDraft?: (card: MailDraftCard) => void; onDriveOverwrite?: (card: DriveOverwriteCard) => void; jobProposals?: boolean; onJobProposalCard?: (card: JobProposalCardRef) => void; onShareProposal?: (card: ShareProposalCardRef) => void; onSettleProposal?: (card: SettleProposalCardRef) => void }, signal: AbortSignal) => Promise<RecordTools | { unavailable: RecordToolsMissingReason | 'no-run' } | null>
+  createRecordTools?: (request: { companyId: string; conversationId: string; agent: string; actions: boolean; requireRun?: boolean; memberTurn?: boolean; renewExpired?: boolean; onAskedClose?: (card: AiAskedCard) => void; companyRoot?: string; department?: string | null; companyScreen?: boolean; largeContext?: boolean; onOperationCard?: (card: PluginOperationCard) => void; onApprovalCard?: (card: ApprovalCardRef) => void; onBundleChoice?: (card: MinutesBundleChoiceCard) => void; onMailDraft?: (card: MailDraftCard) => void; onDriveOverwrite?: (card: DriveOverwriteCard) => void; jobProposals?: boolean; onJobProposalCard?: (card: JobProposalCardRef) => void; onShareProposal?: (card: ShareProposalCardRef) => void; onSettleProposal?: (card: SettleProposalCardRef) => void; ownWords?: OwnWords | null; onRelayCard?: (card: RelayCardRef) => void }, signal: AbortSignal) => Promise<RecordTools | { unavailable: RecordToolsMissingReason | 'no-run' } | null>
   /**
    * The consultation's topic as stored (chat history): the task its new files are linked to
    * (consultation-task.ts). Read at each new file, so a task the AI made earlier in the turn counts.
@@ -663,6 +664,11 @@ export async function startChatServer(config: ChatServerConfig) {
         onShareProposal: card => injector.push({ type: SHARE_PROPOSAL_PART_TYPE, id: `share-proposal-${card.id}`, data: card }),
         // 「まとめて片づける案」 (settle-proposals.ts): the app's own card; only the member's press settles.
         onSettleProposal: card => injector.push({ type: SETTLE_PROPOSAL_PART_TYPE, id: `settle-proposal-${card.id}`, data: card }),
+        // This turn's own words (the redeemed marks; none for a step's run or consultation, above), for a narrowed turn's
+        // own tools only: とまり's 「伝える」 decides with them (relay.ts).
+        ownWords,
+        // 「伝える」's card (relay-card.ts): the app's own card; a proposal goes only by the person's press on it.
+        onRelayCard: card => injector.push({ type: RELAY_CARD_PART_TYPE, id: `relay-card-${card.id}`, data: card }),
       }, c.req.raw.signal)).catch(() => ({ unavailable: 'unknown' as const })) ?? { unavailable: 'unknown' as const }
       : undefined
     const allRecords = prepared && !('unavailable' in prepared) ? prepared : undefined

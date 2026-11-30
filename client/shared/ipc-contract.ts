@@ -29,6 +29,7 @@ import type { VoiceCapabilities, VoiceDeviceList, VoiceEvent, VoiceInputAPI } fr
 import type { VoicePromptSettings } from './voice-prompt'
 import type { ChatHistoryChange, ChatMetadataPatch, ChatSaveReceipt, ChatSession, ChatSessionSummary } from './chat-history'
 import type { RelayOffer } from './relay'
+import type { RelayCardAnswer, RelayCardStatus } from './relay-card'
 import type { PermissionMode } from './permission-mode'
 import type { BrowserOperatorToolset } from './browser-operator-toolsets'
 import type { EditorEditsReason } from './editor-disk-state'
@@ -913,6 +914,11 @@ export interface IpcInvokeChannels {
   'relay:begin': { args: [relayId: string, companyId: string, sessionId: string]; result: { ok: boolean; wait?: true } }
   'relay:requeue': { args: [relayId: string, companyId: string, sessionId: string]; result: { ok: boolean } }
   'relay:settle': { args: [relayId: string, companyId: string, sessionId: string, outcome: 'delivered' | 'failed' | 'unsure']; result: { ok: boolean } }
+  // The 「伝える」 card (shared/relay-card.ts), from a window that shows the conversation the words come from: its relays
+  // now, ［伝える］ with the mark of the person's press (main sends only the words and target it holds), ［やめる］／［取り消す］.
+  'relay:cards': { args: [companyId: string, sourceSessionId: string, relayIds: string[]]; result: Record<string, RelayCardStatus> | null }
+  'relay:press': { args: [relayId: string, companyId: string, sourceSessionId: string, markId: string]; result: RelayCardAnswer }
+  'relay:withdraw': { args: [relayId: string, companyId: string, sourceSessionId: string]; result: RelayCardAnswer }
   // 「別ウィンドウで開く」 (shared/chat-windows.ts): open / focus / list / closeAll from the main
   // window only; getContext / reportStatus / openFile from a consultation's own window only.
   'chatWindow:open': { args: [sessionId: string, request: ChatWindowOpenRequest]; result: ChatWindowOpenResult }
@@ -1107,6 +1113,8 @@ export interface IpcEventChannels {
   // 「伝える」: words for a consultation this window shows (or, in the main window, one to open), and one taken back.
   'relay:offer': [offer: RelayOffer]
   'relay:withdrawn': [withdrawn: { relayId: string }]
+  // A card's relay changed (its card reads again; ids only).
+  'relay:changed': [change: { companyId: string; relayId: string }]
   // To the main window only: a consultation's window asked to open this file (checked by main).
   'chatWindow:fileRequested': [request: ChatWindowFileRequest]
   /** The member closes the main window or quits: save the open tabs first, then answer app:closeResponse. */
@@ -1472,6 +1480,10 @@ export interface ElectronAPI {
   settleRelay: Invoke<'relay:settle'>
   onRelayOffer: Subscribe<'relay:offer'>
   onRelayWithdrawn: Subscribe<'relay:withdrawn'>
+  getRelayCards: Invoke<'relay:cards'>
+  pressRelayCard: Invoke<'relay:press'>
+  withdrawRelayCard: Invoke<'relay:withdraw'>
+  onRelayChanged: Subscribe<'relay:changed'>
   onChatServerInfo: Subscribe<'chat-server:info'>
 
   // Consultations in windows of their own

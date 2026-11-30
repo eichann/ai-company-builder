@@ -42,6 +42,8 @@ export interface TomariPinned {
     beforeContinue: () => Promise<boolean>
   }
   generation: number
+  /** 「とまりが伝えました」 in another consultation opens とまり (relay.ts `RelaySource`). */
+  relaySource: 'tomari'
 }
 
 /**
@@ -142,6 +144,7 @@ export function useTomariSlot({ companyId: company, userId, character, ports }: 
     return {
       conversationId,
       generation,
+      relaySource: 'tomari',
       row: ({ active, onOpen }) => (
         <button type="button" onClick={onOpen} aria-current={active ? 'page' : undefined} data-tomari-pinned
           className={`mb-2 mt-1 flex w-full items-center gap-2 rounded-control border px-2 py-2 text-left focus-visible:outline-focus-ring ${active ? 'border-selected-border bg-selected-bg' : 'border-[color:var(--color-border)] bg-surface-raised hover:bg-surface-sunken'}`}>

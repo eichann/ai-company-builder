@@ -18,6 +18,7 @@ import type { CodexStatus } from '../shared/agent'
 import type { ChatSaveReceipt, ChatSession } from '../shared/chat-history'
 import type { ChatWindowsChange } from '../shared/chat-windows'
 import type { RelayOffer } from '../shared/relay'
+import type { RelayCardStatus } from '../shared/relay-card'
 import { emitter, installElectronAPI } from './ui/fixtures/electron-api'
 import { commands, runCommand } from '../src/shared/commands/commands'
 import { TaskListPanel } from '../src/features/tasks/components/TaskListPanel'
@@ -222,6 +223,14 @@ const windowCalls = { opened: [] as string[], focused: [] as string[] }
 const relayOffers = emitter<RelayOffer>()
 const relayWithdrawn = emitter<{ relayId: string }>()
 const relayCalls = { begun: [] as string[], requeued: [] as string[], settled: [] as Array<[string, string]>, refuseBegin: false, holdBegin: null as Promise<void> | null }
+// The 「伝える」 card in とまり's conversation (?tomari=1): main's relays as it holds them, and what the card asked. Main
+// sends only the words it holds, and only with a mark for exactly those words (here: `mark:<words>`).
+const relayCardChanged = emitter<{ companyId: string; relayId: string }>()
+const relayCardMain = new Map<string, { words: string; status: RelayCardStatus }>([
+  ['rown01', { words: '金額は税込で', status: { state: 'pending', targetTitle: '新TMの見積もり', canSend: false } }],
+  ['ridea01', { words: '1円未満は切り捨てで', status: { state: 'proposal', targetTitle: '提案書のたたき台', canSend: true } }],
+])
+const relayCardCalls = { pressed: [] as Array<[string, string]>, withdrawn: [] as string[] }
 const minutesLinks: Array<[string, string, string]> = []
 // 「部署に出す案」: what the card's press shared (company, task, folder, version) — the task reads as the member's alone, version 3.
 const shares: Array<[string, string, string, number]> = []
@@ -311,6 +320,23 @@ installElectronAPI({
   beginRelay: async relayId => { relayCalls.begun.push(relayId); if (relayCalls.holdBegin) await relayCalls.holdBegin; return { ok: !relayCalls.refuseBegin } },
   requeueRelay: async relayId => { relayCalls.requeued.push(relayId); return { ok: true } },
   settleRelay: async (relayId, _companyId, _sessionId, outcome) => { relayCalls.settled.push([relayId, outcome]); return { ok: true } },
+  getRelayCards: async (_companyId, _source, ids) => Object.fromEntries(ids.flatMap(id => { const r = relayCardMain.get(id); return r ? [[id, r.status]] : [] })),
+  onRelayChanged: relayCardChanged.subscribe,
+  pressRelayCard: async (relayId, _companyId, _source, markId) => {
+    relayCardCalls.pressed.push([relayId, markId])
+    const r = relayCardMain.get(relayId)
+    if (!r || !r.status.canSend) return { ok: false, reason: 'not-held' }
+    if (markId !== `mark:${r.words}`) return { ok: false, reason: 'not-pressed' }
+    r.status = { ...r.status, state: 'pending', canSend: false }
+    return { ok: true, status: r.status }
+  },
+  withdrawRelayCard: async (relayId) => {
+    relayCardCalls.withdrawn.push(relayId)
+    const r = relayCardMain.get(relayId)
+    if (!r) return { ok: false, reason: 'not-held' }
+    r.status = { ...r.status, state: r.status.state === 'proposal' ? 'dropped' : 'cancelled', canSend: false }
+    return { ok: true, status: r.status }
+  },
   getClaudeCodeStatus: async (root) => {
     signInCalls.statusRoots.push(root)
     return signedOut
@@ -438,6 +464,15 @@ const control = {
   relayOffer(offer: RelayOffer) { relayOffers.emit(offer) },
   relayWithdraw(relayId: string) { relayWithdrawn.emit({ relayId }) },
   relays: relayCalls,
+  /** The 「伝える」 card: what it asked main, and main saying a relay changed (the target's tab delivered it). */
+  relayCards: relayCardCalls,
+  relayCardDelivered(relayId: string) {
+    const r = relayCardMain.get(relayId)
+    if (r) r.status = { ...r.status, state: 'delivered', canSend: false }
+    relayCardChanged.emit({ companyId: 'preview-company', relayId })
+  },
+  /** Main's copy of a card's words (a renderer whose copy differs gets a mark main will not redeem). */
+  relayCardWords(relayId: string, words: string) { const r = relayCardMain.get(relayId); if (r) r.words = words },
   /** main's answer to the next 「送るところ」 waits until the spec lets it go. */
   holdBegin() { let go!: () => void; relayCalls.holdBegin = new Promise<void>(r => { go = r }); return () => { relayCalls.holdBegin = null; go() } },
   releaseBegin: null as (() => void) | null,
