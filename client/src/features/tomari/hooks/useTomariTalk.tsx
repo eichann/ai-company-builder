@@ -21,7 +21,13 @@ export type TomariTalkReply = { ok: true; reply: string } | { ok: false; reason:
  * The member's words for とまり's pinned conversation, sent there as from its own composer: the chat asks main for the
  * person's mark at once (T4, the press that sent them is still fresh), sends, and answers when that turn ends.
  */
-export interface TomariSendRequest { kind: 'pressedSend'; text: string; answer: (reply: TomariTalkReply) => void }
+export interface TomariSendRequest {
+  kind: 'pressedSend'
+  text: string
+  /** False once the box gave the words back (not taken in time): the chat then sends nothing. */
+  wanted: () => boolean
+  answer: (reply: TomariTalkReply) => void
+}
 
 type Place = 'inbox' | 'strip'
 
@@ -50,22 +56,24 @@ const isField = (target: EventTarget | null) =>
  */
 export function useTomariTalk({ scope, shown, face, mic, onOpenConversation, keyEpoch, keyReads }: TalkInput) {
   const live = shown && !!scope
-  const [drafts, setDrafts] = useState<{ scope: string | undefined; inbox: string; strip: string }>({ scope, inbox: '', strip: '' })
-  const [answer, setAnswer] = useState<{ scope: string; value: TalkAnswer } | null>(null)
+  // Per account × company: what the member wrote, とまり's last answer, the strip (another company never shows them).
+  const [drafts, setDrafts] = useState<Readonly<Record<string, Readonly<Record<Place, string>>>>>({})
+  const [answers, setAnswers] = useState<Readonly<Record<string, TalkAnswer>>>({})
   const [request, setRequest] = useState<{ scope: string; value: TomariSendRequest } | null>(null)
-  const [stripOpen, setStripOpen] = useState(false)
+  const [stripScope, setStripScope] = useState<string | null>(null)
+  const stripOpen = !!scope && stripScope === scope
   // Where the focus goes back when the strip closes: what had it when the strip was called.
   const [returnTo, setReturnTo] = useState<Element | null>(null)
-  const openStrip = useCallback(() => { setReturnTo(document.activeElement); setStripOpen(true) }, [])
+  const openStrip = useCallback(() => { setReturnTo(document.activeElement); setStripScope(scope ?? null) }, [scope])
+  const closeStrip = useCallback(() => setStripScope(null), [])
   const [callKey, setCallKey] = useState<TomariCallKey | null>(null)
-  const onScreen = useLatestRef(scope)
   const taken = useRef<WeakSet<TomariSendRequest>>(new WeakSet())
+  const requestRef = useLatestRef(request)
 
-  // Another account or company on screen: its drafts start empty (adjusted while rendering).
-  const shownDrafts = drafts.scope === scope ? drafts : { scope, inbox: '', strip: '' }
-  if (drafts.scope !== scope) setDrafts(shownDrafts)
-  const shownAnswer = answer && answer.scope === scope ? answer.value : null
+  const shownDrafts = (scope && drafts[scope]) || { inbox: '', strip: '' }
+  const shownAnswer = scope ? answers[scope] ?? null : null
   const waiting = shownAnswer?.state === 'waiting'
+  const setAnswer = useCallback((s: string, value: TalkAnswer) => setAnswers(a => ({ ...a, [s]: value })), [])
 
   // The member's key (T14), read when とまり comes on screen and whenever the settings open or close.
   // A new subscription at each moment the key may have changed: that subscription reads it once.
@@ -74,7 +82,9 @@ export function useTomariTalk({ scope, shown, face, mic, onOpenConversation, key
   useIpcEvent(readKey, () => { void readTomariCallKey(keyReads).then(setCallKey) }, live)
   const key = callKey ?? defaultTomariCallKey(MAC)
 
-  const setDraft = useCallback((place: Place, text: string) => setDrafts(d => ({ ...d, scope: onScreen.current, [place]: text })), [onScreen])
+  const setDraftOf = useCallback((s: string, place: Place, text: string) =>
+    setDrafts(d => ({ ...d, [s]: { ...(d[s] ?? { inbox: '', strip: '' }), [place]: text } })), [])
+  const setDraft = useCallback((place: Place, text: string) => { if (scope) setDraftOf(scope, place, text) }, [scope, setDraftOf])
   const setInbox = useCallback((text: string) => setDraft('inbox', text), [setDraft])
   const setStrip = useCallback((text: string) => setDraft('strip', text), [setDraft])
 
@@ -82,21 +92,22 @@ export function useTomariTalk({ scope, shown, face, mic, onOpenConversation, key
     if (!live || !scope || !text.trim()) return
     const s = scope
     // One turn at a time: the words stay in the box until とまり has answered.
-    if (waiting) { setAnswer({ scope: s, value: { state: 'refused', text: TOMARI_TALK_REFUSAL_TEXT.busy } }); return }
-    setDraft(place, '')
+    if (waiting) { setAnswer(s, { state: 'refused', text: TOMARI_TALK_REFUSAL_TEXT.busy }); return }
+    setDraftOf(s, place, '')
     let settled = false
     let timer: ReturnType<typeof setTimeout> | undefined
     const finish = (value: TalkAnswer, giveBack: boolean) => {
       if (settled) return
       settled = true
       clearTimeout(timer)
-      if (onScreen.current !== s) return
-      setAnswer({ scope: s, value })
+      // Kept for the company it was sent in, even when another is on screen now (back there, the box is free again).
+      setAnswer(s, value)
       // Never lost: words the chat did not take go back to the box they came from (unless something new is there).
-      if (giveBack) setDrafts(d => (d.scope === s && !d[place].trim() ? { ...d, [place]: text } : d))
+      if (giveBack) setDrafts(d => (d[s]?.[place].trim() ? d : { ...d, [s]: { ...(d[s] ?? { inbox: '', strip: '' }), [place]: text } }))
     }
     const value: TomariSendRequest = {
       kind: 'pressedSend', text,
+      wanted: () => !settled,
       answer: reply => reply.ok
         ? finish({ state: 'answered', text: tomariShortAnswer(reply.reply, plainPreviewText) || TOMARI_TALK_NO_WORDS }, false)
         : finish({ state: 'refused', text: TOMARI_TALK_REFUSAL_TEXT[reply.reason] }, reply.reason !== 'stopped'),
@@ -106,14 +117,15 @@ export function useTomariTalk({ scope, shown, face, mic, onOpenConversation, key
       setRequest(r => (r?.value === value ? null : r))
       finish({ state: 'refused', text: TOMARI_TALK_REFUSAL_TEXT.notReady }, true)
     }, TAKE_WITHIN_MS)
-    setAnswer({ scope: s, value: { state: 'waiting' } })
+    setAnswer(s, { state: 'waiting' })
     setRequest({ scope: s, value })
   }
   /** The chat took the request (it answers through `answer`). */
-  const takeRequest = useCallback(() => setRequest(r => {
-    if (r) taken.current.add(r.value)
-    return null
-  }), [])
+  const takeRequest = useCallback(() => {
+    // Marked at once (the timer may fire before the next render).
+    if (requestRef.current) taken.current.add(requestRef.current.value)
+    setRequest(null)
+  }, [requestRef])
 
   useCommandHandler('tomari.talk', () => { if (live && !stripOpen) openStrip() })
   // The call key, window-wide like the voice key (commands.md); read after everything else had the press.
@@ -121,11 +133,11 @@ export function useTomariTalk({ scope, shown, face, mic, onOpenConversation, key
     const dialogOpen = !!document.querySelector('[role="dialog"]:not([data-tomari-strip]), [role="alertdialog"]')
     if (!callKeyOpens(e, key, { dialogOpen, inField: isField(e.target) })) return
     e.preventDefault()
-    if (stripOpen) setStripOpen(false)
+    if (stripOpen) closeStrip()
     else openStrip()
   }, { enabled: live })
 
-  const openConversation = () => { setStripOpen(false); onOpenConversation?.() }
+  const openConversation = () => { closeStrip(); onOpenConversation?.() }
   // 「あなたの番です：…［開く］」: fed by 「頼んだこと」 (T12) through T1's rules; nothing before then.
   const turn: TalkTurnLine | null = null
   const boxProps = { answer: shownAnswer, turn, onOpenConversation: openConversation }
@@ -137,7 +149,7 @@ export function useTomariTalk({ scope, shown, face, mic, onOpenConversation, key
     </div>
   ) : null
   const strip = live && stripOpen ? (
-    <TomariCallStrip keyName={formatCallKey(key, MAC)} returnTo={returnTo} onClose={() => setStripOpen(false)}>
+    <TomariCallStrip keyName={formatCallKey(key, MAC)} returnTo={returnTo} onClose={closeStrip}>
       <TomariTalkBox place="strip" draft={shownDrafts.strip} onDraft={setStrip} onSend={text => send('strip', text)} face={face(16)} autoFocus
         mic={mic ? editor => mic(editor, 'strip') : undefined} {...boxProps} />
     </TomariCallStrip>

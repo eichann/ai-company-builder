@@ -61,7 +61,7 @@ export const TOMARI_TALK_WAITING = 'とまりが考えています…'
 export type TomariTalkRefusal = 'busy' | 'failed' | 'stopped' | 'notReady'
 export const TOMARI_TALK_REFUSAL_TEXT: Readonly<Record<TomariTalkRefusal, string>> = Object.freeze({
   busy: 'とまりはいま前のお話に答えています。答え終わってから、もう一度送ってください。',
-  failed: '送れませんでした。もう一度送るか、［会話を開く］で確かめてください。',
+  failed: 'うまく答えられませんでした。言葉は欄に戻しました。［会話を開く］で確かめてから送ってください。',
   stopped: '止めました。',
   notReady: 'とまりと話す準備ができていません。右の相談の欄を確かめてから、もう一度送ってください。',
 })

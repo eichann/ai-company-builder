@@ -20,7 +20,8 @@ export function TomariCallStrip({ keyName, returnTo, onClose, children }: {
     if (back instanceof HTMLElement && back.isConnected) requestAnimationFrame(() => back.focus())
   }
   useEventListener<KeyboardEvent>(document, 'keydown', e => {
-    if (e.key !== 'Escape' || e.isComposing) return
+    // An Esc something inside handled first (the microphone's panel) is theirs.
+    if (e.key !== 'Escape' || e.isComposing || e.defaultPrevented) return
     e.preventDefault()
     close()
   })

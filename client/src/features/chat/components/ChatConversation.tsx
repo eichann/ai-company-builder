@@ -151,7 +151,7 @@ export type ChatInputRequest =
    * from this tab's composer — the person's own (the mark is asked at once, while main still holds the press) — without
    * touching the composer; `answer` gets the reply when that turn ends, or busy while anything here runs or waits.
    */
-  | { kind: 'pressedSend'; text: string; answer: (reply: InlineFixReply) => void }
+  | { kind: 'pressedSend'; text: string; wanted: () => boolean; answer: (reply: InlineFixReply) => void }
   /**
    * 「AI の番」 run automatically (ai-turns.md), for a fresh tab behind the shown one: claim the
    * record with this tab's conversation id; only when that wins, send the first message.
@@ -607,7 +607,9 @@ export const ChatPanelChat = memo(function ChatPanelChat({ tabId, isShown, depar
     if (inputRequest?.kind === 'pressedSend') {
       if (!historyReadyRef.current) return
       onInputRequestConsumed?.()
-      const { text, answer } = inputRequest
+      const { text, wanted, answer } = inputRequest
+      // Given back to its box meanwhile (not taken in time): nothing is sent.
+      if (!wanted()) return
       if (tabBusy() || pressedSendRef.current) { answer({ ok: false, reason: 'busy' }); return }
       const waiting = { messageId: null as string | null, answer }
       pressedSendRef.current = waiting

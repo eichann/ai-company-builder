@@ -141,6 +141,8 @@ const localStore = () => { try { return typeof localStorage === 'undefined' ? un
 
 // navigator.platform: the one platform hint the renderer has (Electron reports 'MacIntel' on every Mac).
 const IS_MAC = typeof navigator !== 'undefined' && navigator.platform.startsWith('Mac')
+/** とまり's microphone reports nothing up: one function, so a render never cancels its recording (its `cancel` depends on it). */
+const NO_BUSY = () => {}
 
 // The first registered panel opens when nothing (or an id no panel has) is remembered.
 const DEFAULT_LEFT_PANEL = 'skills'
@@ -611,8 +613,12 @@ export function AppShell({ bottomPanel, inboxNewsSince }: AppShellProps = {}) {
     userId: signedInUserId ?? undefined,
     character: (state, size) => signedInUserId ? <WatchCharacter memberId={signedInUserId} rerolls={0} size={size} state={state} /> : null,
     // The chat's microphone (today's voice input); its key stays with the chat panes.
-    mic: (editor, place) => <VoiceInputControl editor={{ current: editor }} active pane={`tomari-${place}`} keyless disabled={false} scope={`tomari-${place}`} onBusy={() => {}} />,
-    onOpenConversation: openConsultation,
+    mic: (editor, place) => <VoiceInputControl editor={{ current: editor }} active pane={`tomari-${place}`} keyless disabled={false} scope={`tomari-${place}`} onBusy={NO_BUSY} />,
+    // とまり is pinned in the main pane only: named, so another pane used last never opens it as a tab.
+    onOpenConversation: sessionId => {
+      setPaneShown('chat', true)
+      void runCommand('chat.openConsultation', { sessionId, pane: 'chat' }).catch(() => {})
+    },
     keyEpoch: showSettings,
   })
   // 気づき (features/insights): its panel at the top of 受け箱 in either frame. A press only opens — a consultation the way a
