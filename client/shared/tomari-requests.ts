@@ -20,6 +20,8 @@
  * back) never makes something look older than it is.
  */
 
+import type { RelayDelivery } from './relay'
+
 /** The seven states, the winning one first (design §3-3). Also the order of the list above the inbox. */
 export const TOMARI_REQUEST_STATES = ['stopped', 'yourTurn', 'working', 'waiting', 'result', 'done', 'unknown'] as const
 export type TomariRequestState = typeof TOMARI_REQUEST_STATES[number]
@@ -70,7 +72,8 @@ export interface TomariHandoffFacts {
 export type TomariLinkedRecordStatus = 'othersTurn' | 'yourTurn' | 'closed' | 'unreadable'
 
 /**
- * Words とまり passes on to another consultation (design §5-5): written down before they are sent.
+ * Words とまり passes on to another consultation (design §5-5): written down before they are sent. The one list is
+ * the relay's (`shared/relay.ts` `RelayDelivery`, the mouth's); とまり keeps it per relay.
  * - `pending`: waiting for that consultation's AI to finish its turn (「作業が終わったら伝えます」).
  * - `sending`: written down as being sent now.
  * - `delivered`: it arrived (「伝えました」).
@@ -78,7 +81,7 @@ export type TomariLinkedRecordStatus = 'othersTurn' | 'yourTurn' | 'closed' | 'u
  * - `unsure`: it may or may not have arrived (「届いたか分からない」): the app stopped while sending.
  * - `cancelled`: the member took it back before it arrived.
  */
-export type TomariRelayDelivery = 'pending' | 'sending' | 'delivered' | 'failed' | 'unsure' | 'cancelled'
+export type TomariRelayDelivery = RelayDelivery
 
 /** Everything a request's state is derived from. Deliberately no text: see `NoText` below. */
 export interface TomariRequestFacts {

@@ -1,0 +1,332 @@
+/**
+ * 「伝える」 — words passed to another consultation (とまり T6; chat-and-agents.md "Passing words to another
+ * consultation"; shared/relay.ts, electron/features/relay/mouth.ts, electron/features/tomari/relay.ts). Guards:
+ * - words go without a press only when verbatim the person's own this turn, to the one consultation their words name;
+ *   anything else is a proposal: nothing recorded, nothing sent; a press approves exactly the words it showed;
+ * - never to the source itself, a consultation not in this company's history, or an automatic one; 3 per turn, 1 per target;
+ * - written down before acting (pending before the offer, sending before the send); no record, no send;
+ * - one id, one delivery: begin once; a relay found in the target is settled, never sent again; 「伝えられなかった」 /
+ *   「届いたか分からない」 go again only with a press; cancel only while it waits;
+ * - work for one sign-in never writes into the next person's とまり file, and the file keeps no words;
+ * - the target's mark: agrees with the message id or marks nothing; survives an older app's re-save (the id); a relayed
+ *   message is never the person's own words (no `memberTurn`), and never enters a running turn (409).
+ */
+import { test, after } from 'node:test'
+import assert from 'node:assert/strict'
+import fs from 'node:fs'
+import os from 'node:os'
+import path from 'node:path'
+import type { UIMessage } from 'ai'
+import { makeTempDir, removeTempDir } from '../../shared/testing/temp-dirs'
+import {
+  createRelayTurnBudget, namedConsultation, relayAuthorized, relayMarkOf, relayMessageId, relayMessageText, relayTabStep,
+  relayWordsOf, RELAY_PER_TURN, type RelayDelivery,
+} from '../shared/relay'
+import type { OwnWords } from '../shared/own-words'
+import { createRelayMouth, type RelayOffer, type RelayRecorder } from '../electron/features/relay/mouth'
+import { createTomariRelay } from '../electron/features/tomari/relay'
+import { createTomariStore } from '../electron/features/tomari/store'
+import { ChatHistoryStore } from '../electron/chat-history-store'
+import { sessionMessageToUIMessage, uiMessageToSessionMessage } from '../src/features/chat/chatSessionMessages'
+import { latestMemberText } from '../shared/agents/second-opinion'
+import { createOwnWordsMarks } from '../electron/features/chat/own-words'
+import type { ChatSession } from '../shared/chat-history'
+
+const roots: string[] = []
+after(() => { for (const r of roots) removeTempDir(r) })
+
+const own = (...texts: string[]): OwnWords => ({ kind: 'own-words', texts })
+const ASKED = own('さっきの見積もりの相談に、金額は税込でと伝えて')
+const CONSULTATIONS = [{ id: 'est', title: '新TMの見積もり' }, { id: 'mtg', title: '来週の会議の準備' }, { id: 'tomari', title: 'とまり' }]
+
+test('words go by themselves only when verbatim the person\'s, to the one consultation their words name', () => {
+  const ok = { kind: 'own-words' as const, ownWords: ASKED, naming: '見積もり' }
+  assert.equal(relayAuthorized('金額は税込で', 'est', ok, CONSULTATIONS), true)
+  // とまり's rewording or an addition: a proposal.
+  assert.equal(relayAuthorized('金額は税込で（10%）', 'est', ok, CONSULTATIONS), false)
+  assert.equal(relayAuthorized('税込にしてください', 'est', ok, CONSULTATIONS), false)
+  // Another target than the one named, or a naming that is not the person's, or names two consultations.
+  assert.equal(relayAuthorized('金額は税込で', 'mtg', ok, CONSULTATIONS), false)
+  assert.equal(relayAuthorized('金額は税込で', 'est', { ...ok, naming: '新TM' }, CONSULTATIONS), false)
+  assert.equal(namedConsultation('見積もり', ASKED, [...CONSULTATIONS, { id: 'est2', title: '見積もりの続き' }]), null)
+  // No own words this turn (an app line, a resume, a step), or none given: never.
+  assert.equal(relayAuthorized('金額は税込で', 'est', null, CONSULTATIONS), false)
+  assert.equal(relayAuthorized('金額は税込で', 'est', { ...ok, ownWords: own() }, CONSULTATIONS), false)
+  // A press approves exactly the words it showed.
+  assert.equal(relayAuthorized('税込にしてください', 'mtg', { kind: 'pressed', ownWords: own('税込にしてください') }, CONSULTATIONS), true)
+  assert.equal(relayAuthorized('税込にしてください。急ぎで', 'mtg', { kind: 'pressed', ownWords: own('税込にしてください') }, CONSULTATIONS), false)
+  assert.equal(relayAuthorized('a', 'mtg', { kind: 'pressed', ownWords: own('a', 'b') }, CONSULTATIONS), false)
+})
+
+test('one AI turn passes at most three, one per target', () => {
+  const budget = createRelayTurnBudget()
+  assert.equal(budget.take('a'), null)
+  assert.equal(budget.take('a'), 'target-limit')
+  assert.equal(budget.take('b'), null)
+  assert.equal(budget.take('c'), null)
+  assert.equal(RELAY_PER_TURN, 3)
+  assert.equal(budget.take('d'), 'turn-limit')
+})
+
+test('the target\'s tab sends it as its next turn only: never while its AI works or asks, never twice', () => {
+  const mark = { id: 'r1', from: 'tomari' as const }
+  const idle = { messageIds: ['m1'], running: false, asksPerson: false, personWaiting: false }
+  assert.equal(relayTabStep(idle, mark), 'deliver')
+  assert.equal(relayTabStep({ ...idle, running: true }, mark), 'wait')
+  assert.equal(relayTabStep({ ...idle, asksPerson: true }, mark), 'wait')
+  assert.equal(relayTabStep({ ...idle, personWaiting: true }, mark), 'wait')
+  assert.equal(relayTabStep({ ...idle, running: true, messageIds: [relayMessageId(mark)] }, mark), 'already')
+})
+
+test('a relay mark agrees with its message id or marks nothing; the id alone carries it after an older app', () => {
+  const id = relayMessageId({ id: 'r1', from: 'tomari' })
+  assert.deepEqual(relayMarkOf({ id, role: 'user', relay: { id: 'r1', from: 'tomari' } }), { id: 'r1', from: 'tomari' })
+  assert.deepEqual(relayMarkOf({ id, role: 'user' }), { id: 'r1', from: 'tomari' })
+  assert.equal(relayMarkOf({ id: 'm-plain', role: 'user', relay: { id: 'r1', from: 'tomari' } }), null)
+  assert.equal(relayMarkOf({ id, role: 'user', relay: { id: 'r2', from: 'tomari' } }), null)
+  assert.equal(relayMarkOf({ id, role: 'assistant' }), null)
+  assert.equal(relayMarkOf({ id: 'relay-someone-r1', role: 'user' }), null)
+  assert.equal(relayWordsOf('tomari', relayMessageText('tomari', '金額は税込で')), '金額は税込で')
+})
+
+function relayUiMessage(text = relayMessageText('tomari', '金額は税込で')): UIMessage {
+  const mark = { id: 'r1', from: 'tomari' as const }
+  return { id: relayMessageId(mark), role: 'user', metadata: { appSent: true, relay: mark }, parts: [{ type: 'text', text }] }
+}
+
+test('a relayed message is never the person\'s own words, whatever an older app kept of it', () => {
+  const live = relayUiMessage()
+  assert.equal(latestMemberText([live]), '')
+  // An older app re-saved it: only the id, the words and (maybe not even) appSent are left.
+  const stored = uiMessageToSessionMessage(live, new Date('2026-11-30T03:40:00Z'))
+  const { relay: _r, appSent: _a, ...olderApp } = stored
+  void _r; void _a
+  const restored = sessionMessageToUIMessage(olderApp)
+  assert.equal(latestMemberText([restored]), '')
+  assert.equal(latestMemberText([{ ...restored, metadata: undefined }]), '')
+  assert.deepEqual((restored.metadata as { relay?: unknown }).relay, { id: 'r1', from: 'tomari' })
+  assert.equal((restored.metadata as { appSent?: unknown }).appSent, true)
+})
+
+test('the history keeps the mark through a save, an older app\'s re-save, and drops one the id contradicts', async () => {
+  const root = makeTempDir('acb-relay-history-')
+  roots.push(root)
+  const store = new ChatHistoryStore(root, { writeDelayMs: 0 })
+  const message = uiMessageToSessionMessage(relayUiMessage(), new Date('2026-11-30T03:40:00Z'))
+  assert.deepEqual(message.relay, { id: 'r1', from: 'tomari' })
+  const forged = { id: 'plain', role: 'user' as const, content: 'x', timestamp: '2026-11-30T03:41:00.000Z', relay: { id: 'r9', from: 'tomari' as const } }
+  const session: ChatSession = { id: 's1', companyId: 'co', title: 't', messages: [message, forged], createdAt: '2026-11-30T03:40:00.000Z', updatedAt: '2026-11-30T03:40:00.000Z' }
+  const saved = store.save('co', session)
+  assert.equal(saved.status, 'saved')
+  const kept = store.get('co', 's1')!
+  assert.deepEqual(kept.messages[0].relay, { id: 'r1', from: 'tomari' })
+  assert.equal('relay' in kept.messages[1], false)
+  // An older app's renderer rebuilds the message without the field and its main saves what it was given.
+  const { relay: _dropped, ...older } = kept.messages[0]
+  void _dropped
+  assert.equal(store.save('co', { ...kept, messages: [older, kept.messages[1]] }).status, 'saved')
+  const after = store.get('co', 's1')!
+  assert.deepEqual(relayMarkOf(after.messages[0]), { id: 'r1', from: 'tomari' })
+  assert.equal(after.messages[0].content, relayMessageText('tomari', '金額は税込で'))
+  // The new app's next save puts the field back from the id.
+  assert.deepEqual(uiMessageToSessionMessage(sessionMessageToUIMessage(after.messages[0]), new Date()).relay, { id: 'r1', from: 'tomari' })
+})
+
+function memoryRecorder(fail = false) {
+  const rows = new Map<string, RelayDelivery>()
+  const log: Array<[string, RelayDelivery]> = []
+  const recorder: RelayRecorder = {
+    delivery: id => rows.get(id) ?? null,
+    put: entry => { if (fail) return false; rows.set(entry.id, entry.delivery); log.push([entry.id, entry.delivery]); return true },
+  }
+  return { recorder, rows, log }
+}
+
+function mouthWorld(opts: { offer?: boolean; messages?: string[]; automatic?: string[] } = {}) {
+  const offers: RelayOffer[] = []
+  const withdrawn: string[] = []
+  const messages = new Set(opts.messages ?? [])
+  const seenAtOffer: Array<RelayDelivery | null> = []
+  const rec = memoryRecorder()
+  let n = 0
+  const mouth = createRelayMouth({
+    targets: {
+      consultations: () => CONSULTATIONS,
+      automatic: (_c, s) => (opts.automatic ?? []).includes(s),
+      hasMessage: (_c, _s, m) => messages.has(m),
+    },
+    port: {
+      offer: o => { seenAtOffer.push(rec.recorder.delivery(o.relayId)); offers.push(o); return opts.offer ?? true },
+      withdraw: id => { withdrawn.push(id) },
+    },
+    newId: () => `r${++n}`,
+    log: { warn: () => {} },
+  })
+  const own = { kind: 'own-words' as const, ownWords: ASKED, naming: '見積もり' }
+  const pass = (over: Partial<Parameters<typeof mouth.pass>[0]> = {}) => mouth.pass({
+    companyId: 'co', sourceSessionId: 'tomari', targetSessionId: 'est', words: '金額は税込で', from: 'tomari', authority: own, recorder: rec.recorder, ...over,
+  })
+  return { mouth, pass, offers, withdrawn, messages, seenAtOffer, rec }
+}
+
+test('the mouth refuses the source itself, an unknown and an automatic consultation, and sends nothing for a proposal', () => {
+  const w = mouthWorld({ automatic: ['mtg'] })
+  assert.deepEqual(w.pass({ targetSessionId: 'tomari' }), { status: 'refused', reason: 'self' })
+  assert.deepEqual(w.pass({ targetSessionId: 'other-company-or-pc' }), { status: 'refused', reason: 'not-found' })
+  assert.deepEqual(w.pass({ targetSessionId: 'mtg', authority: { kind: 'pressed', ownWords: own('金額は税込で') } }), { status: 'refused', reason: 'automatic' })
+  assert.equal(w.pass({ words: '金額は税込（10%）で' }).status, 'proposal')
+  assert.equal(w.pass({ authority: null }).status, 'proposal')
+  assert.deepEqual(w.offers, [])
+  assert.deepEqual(w.rec.log, [])
+})
+
+test('the mouth writes pending before the offer and sending before the send; without a record nothing goes', () => {
+  const w = mouthWorld()
+  const first = w.pass()
+  assert.deepEqual(first, { status: 'waiting', relayId: 'r1' })
+  assert.deepEqual(w.seenAtOffer, ['pending'])
+  assert.equal(w.offers[0].messageId, relayMessageId({ id: 'r1', from: 'tomari' }))
+  assert.equal(w.offers[0].text, relayMessageText('tomari', '金額は税込で'))
+  // Only the target's tab, once.
+  assert.equal(w.mouth.begin('r1', 'co', 'mtg'), false)
+  assert.equal(w.mouth.begin('r1', 'co', 'est'), true)
+  assert.equal(w.rec.rows.get('r1'), 'sending')
+  assert.equal(w.mouth.begin('r1', 'co', 'est'), false)
+  assert.equal(w.mouth.cancel('r1'), false, 'too late once it is being sent')
+  assert.equal(w.mouth.settle('r1', 'co', 'est', 'delivered'), true)
+  assert.equal(w.rec.rows.get('r1'), 'delivered')
+  assert.equal(w.mouth.begin('r1', 'co', 'est'), false)
+
+  const none = mouthWorld()
+  const failing = memoryRecorder(true)
+  assert.deepEqual(none.pass({ recorder: failing.recorder }), { status: 'refused', reason: 'not-recorded' })
+  assert.deepEqual(none.offers, [])
+})
+
+test('one id is delivered once: found in the target it is settled, and failed or unsure go again only by a press', () => {
+  const w = mouthWorld({ offer: false })
+  assert.deepEqual(w.pass(), { status: 'failed', relayId: 'r1' })
+  assert.equal(w.rec.rows.get('r1'), 'failed')
+  // The AI (own words) cannot send it again; the person's press can.
+  assert.deepEqual(w.pass({ relayId: 'r1' }), { status: 'refused', reason: 'not-pressed' })
+  w.rec.rows.set('r1', 'unsure')
+  assert.deepEqual(w.pass({ relayId: 'r1' }), { status: 'refused', reason: 'not-pressed' })
+  // 「届いたか分からない」 that did arrive: settled, not offered again.
+  w.messages.add(relayMessageId({ id: 'r1', from: 'tomari' }))
+  const offered = w.offers.length
+  assert.deepEqual(w.pass({ relayId: 'r1', authority: { kind: 'pressed', ownWords: own('金額は税込で') } }), { status: 'delivered', relayId: 'r1' })
+  assert.equal(w.offers.length, offered)
+  assert.equal(w.rec.rows.get('r1'), 'delivered')
+  assert.deepEqual(w.pass({ relayId: 'r1', authority: { kind: 'pressed', ownWords: own('金額は税込で') } }), { status: 'refused', reason: 'settled' })
+})
+
+test('a tab may say it was there already only when the history has it; cancel works only while it waits', () => {
+  const w = mouthWorld()
+  w.pass()
+  assert.equal(w.mouth.settle('r1', 'co', 'est', 'delivered'), false, 'not sent and not in the history')
+  assert.equal(w.mouth.settle('r1', 'co', 'mtg', 'failed'), false, 'another tab')
+  w.messages.add(relayMessageId({ id: 'r1', from: 'tomari' }))
+  assert.equal(w.mouth.settle('r1', 'co', 'est', 'delivered'), true)
+  w.pass({ targetSessionId: 'est', relayId: undefined })
+  assert.equal(w.mouth.cancel('r2'), true)
+  assert.deepEqual(w.withdrawn, ['r2'])
+  assert.equal(w.rec.rows.get('r2'), 'cancelled')
+  assert.equal(w.mouth.begin('r2', 'co', 'est'), false)
+})
+
+test('とまり\'s relays write for the person the turn started for, by id only, and keep a turn\'s budget', () => {
+  const root = makeTempDir('acb-relay-tomari-')
+  roots.push(root)
+  let user = 'user_a'
+  let session: string[] = ['cookie-a']
+  const store = createTomariStore({ dir: () => path.join(root, 'tomari'), userId: () => user, session: () => session, log: { warn: () => {} } })
+  const w = mouthWorld()
+  const relay = createTomariRelay({ mouth: w.mouth, store })
+  const turn = relay.forTurn({ companyId: 'co1', tomariSessionId: 'tomari', ownWords: own('見積もりの相談と会議の相談に、金額は税込でと伝えて') })
+  assert.equal(turn.tell({ targetSessionId: 'est', words: '金額は税込で', naming: '見積もり' }).status, 'waiting')
+  assert.deepEqual(turn.tell({ targetSessionId: 'est', words: '金額は税込で', naming: '見積もり' }), { status: 'refused', reason: 'target-limit' })
+  const file = fs.readFileSync(path.join(root, 'tomari', 'user_a', 'co1', 'state.json'), 'utf8')
+  assert.equal(file.includes('税込'), false, 'the words never reach とまり\'s file')
+  assert.deepEqual(store.read('co1')!.state.relays.map(r => [r.targetSessionId, r.delivery]), [['est', 'pending']])
+  // Another person signs in while it waits: nothing is written into their file, and the turn writes nothing more.
+  user = 'user_b'
+  session = ['cookie-b']
+  assert.equal(w.mouth.begin('r1', 'co', 'est'), false)
+  assert.deepEqual(turn.tell({ targetSessionId: 'mtg', words: '金額は税込で', naming: '会議' }), { status: 'refused', reason: 'not-recorded' })
+  assert.equal(fs.existsSync(path.join(root, 'tomari', 'user_b')), false)
+  // A turn without the person's own words (resume, app line): proposals only.
+  user = 'user_a'
+  session = ['cookie-a2']
+  const quiet = relay.forTurn({ companyId: 'co1', tomariSessionId: 'tomari', ownWords: null })
+  assert.equal(quiet.tell({ targetSessionId: 'est', words: '金額は税込で', naming: '見積もり' }).status, 'proposal')
+})
+
+const ENTER = { type: 'keyDown', key: 'Enter', meta: true }
+
+async function chatServer(cliPath: string, marks?: ReturnType<typeof createOwnWordsMarks>) {
+  const { startChatServer } = await import('../electron/chat-server')
+  const asked: Array<boolean | undefined> = []
+  const server = await startChatServer({
+    getAuthMode: () => 'claude-code', getApiKey: () => undefined, buildSystemPrompt: () => '', getShellEnv: () => ({}),
+    getPermissionMode: () => 'default', isClaudeCodeAuthenticated: () => true, getClaudeCodeCliPath: () => cliPath, listenPort: 0,
+    getWriteGuard: () => ({ root: os.tmpdir(), getAccess: () => undefined }),
+    createRecordTools: async request => { asked.push(request.memberTurn); return null },
+    ...(marks ? { redeemOwnWords: (ids: unknown, target: { companyId: string; conversationId: string; text: string }) => marks.redeem(ids, target) } : {}),
+  })
+  const post = (body: Record<string, unknown>, signal?: AbortSignal) => fetch(`http://127.0.0.1:${server.port}/api/chat`, {
+    method: 'POST', signal,
+    headers: { Authorization: `Bearer ${server.authToken}`, 'Content-Type': 'application/json' },
+    body: JSON.stringify({ companyId: 'co', companyRootPath: os.tmpdir(), appSessionId: 'conv-1', ...body }),
+  })
+  return { server, asked, post }
+}
+
+test('a relayed message never gives its turn the person\'s power, even with a mark presented', async () => {
+  const marks = createOwnWordsMarks({ now: () => 1_000 })
+  const text = relayMessageText('tomari', '金額は税込で')
+  marks.noteInput(1, ENTER)
+  const mark = marks.issue(1, { companyId: 'co', conversationId: 'conv-1', text })!
+  const { server, asked, post } = await chatServer('/test/claude', marks)
+  const abort = new AbortController()
+  try {
+    const res = await post({ messages: [relayUiMessage(text)], ownWordsMarks: [mark] }, abort.signal)
+    await res.text().catch(() => '')
+  } catch { /* the turn itself is not what is tested */ } finally {
+    abort.abort()
+    server.server.close()
+  }
+  assert.deepEqual(asked, [false])
+})
+
+test('words relayed to a consultation whose turn runs wait: the chat server refuses them into the running turn', async () => {
+  const dir = makeTempDir('acb-relay-cli-')
+  roots.push(dir)
+  // A Claude Code that never answers: the first turn stays running.
+  const cli = path.join(dir, 'claude')
+  fs.writeFileSync(cli, '#!/bin/sh\nsleep 20\n', { mode: 0o755 })
+  const { server, post } = await chatServer(cli)
+  const first = new AbortController()
+  try {
+    const running = post({ messages: [{ id: 'm', role: 'user', parts: [{ type: 'text', text: '資料を作って' }] }] }, first.signal).catch(() => null)
+    let busy = 0
+    for (let i = 0; i < 50 && busy !== 409; i++) {
+      await new Promise(resolve => setTimeout(resolve, 100))
+      if (!server.turns.isRunning('conv-1')) continue
+      const res = await post({ messages: [{ id: 'm', role: 'user', parts: [{ type: 'text', text: '資料を作って' }] }, relayUiMessage()] })
+      busy = res.status
+      await res.text().catch(() => '')
+    }
+    assert.equal(busy, 409)
+    // Another consultation's relay is not held back by this one's turn.
+    const other = new AbortController()
+    const res = await post({ appSessionId: 'conv-2', messages: [relayUiMessage()] }, other.signal)
+    assert.notEqual(res.status, 409)
+    other.abort()
+    await res.text().catch(() => '')
+    first.abort()
+    await running
+  } finally {
+    first.abort()
+    server.server.close()
+  }
+})

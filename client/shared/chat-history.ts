@@ -17,6 +17,7 @@ import type { StoredToolLine } from './tool-display'
 import type { AppInstruction } from './app-instruction'
 import type { SecondOpinionRecord } from './agents/second-opinion'
 import type { FileLinkedPart } from './consultation-task'
+import type { RelayMark } from './relay'
 export interface ChatSession {
   id: string
   companyId: string
@@ -70,6 +71,11 @@ export interface ChatSession {
     appSent?: true
     /** Records the member dropped on the input that went to the AI with this message (record-drop.ts): a line in its bubble. */
     droppedRecords?: DroppedRecordRef[]
+    /**
+     * 「とまりが伝えました」 (relay.ts): words another consultation passed here as this message — the app's, never the
+     * member's own request. Its copy for older apps is the message's id (`relayMessageId`), which wins: `relayMarkOf`.
+     */
+    relay?: RelayMark
   }>
   createdAt: string
   updatedAt: string

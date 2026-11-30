@@ -157,6 +157,9 @@ export function createChatTurns(waitMs = SUGGESTION_WAIT_MS, hooks: ChatTurnsOpt
     /** Turns currently running (for tests and diagnostics). */
     runningCount: () => running.size,
 
+    /** A response of this conversation is running and not stopped (words relayed here wait for it: relay.ts). */
+    isRunning: (appSessionId: string): boolean => [...running].some(turn => turn.info.appSessionId === appSessionId && !turn.controller.signal.aborted),
+
     async steer(appSessionId: string, text: string): Promise<SteerResponse> {
       const turn = turns.get(appSessionId)
       if (!turn || !canSteerText(text)) return { status: 'unavailable' }

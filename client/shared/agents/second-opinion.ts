@@ -13,6 +13,7 @@ import { AGENTS, AGENT_IDS, type AgentId } from './registry'
 import { findInstructionLikeText } from '../../../shared/core/instruction-like'
 import { appSentOf } from '../app-instruction'
 import { appLineOf } from '../own-words'
+import { relayMarkOf } from '../relay'
 
 export const SECOND_OPINION_SERVER = 'acb_second_opinion'
 
@@ -102,6 +103,7 @@ export function memberNamesAgent(text: string, target: AgentId): boolean {
 
 /** What the request's messages look like here (the AI SDK's UIMessage, loosely). */
 export interface ConversationMessage {
+  id?: string
   role: string
   parts?: ReadonlyArray<{ type: string; text?: string }>
   metadata?: unknown
@@ -121,8 +123,9 @@ const composedByApp = (message: ConversationMessage) =>
 export function latestMemberText(messages: readonly ConversationMessage[]): string {
   const last = messages.at(-1)
   // Nor a message the app sent in the member's place (a Skill's 実行, minutes reading: app-instruction.ts `appSentOf`).
-  // Nor a line the app inserted (own-words.ts `appLineOf`).
-  if (!last || last.role !== 'user' || composedByApp(last) || appSentOf(last) || appLineOf(last)) return ''
+  // Nor a line the app inserted (own-words.ts `appLineOf`), nor words another consultation passed here (relay.ts: by its
+  // mark or its id alone, whatever else an older app kept of it).
+  if (!last || last.role !== 'user' || composedByApp(last) || appSentOf(last) || appLineOf(last) || relayMarkOf(last)) return ''
   return textOf(last)
 }
 

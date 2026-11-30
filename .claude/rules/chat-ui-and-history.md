@@ -470,6 +470,12 @@ request / status shapes and their checks, `closeStopsTheAI`), the window registr
     `topicRecordId`); hence stage 5's screens ship only after this store has been released once.
   Tests: `client/tests/consultation-links.test.ts`, `client/tests/chat-history-store.test.ts` 「links…」
   (mutation-checked).
+- **「とまりが伝えました」** (`relay`, とまり T6, `chat-and-agents.md` "Passing words to another consultation"): a user
+  message another consultation's 「伝える」 put here stores `relay: { id, from }` (`metadata.relay` live) and carries the
+  same mark in its id, `relay-<from>-<id>` (`relayMessageId`). An older app rebuilds a message from its id and the fields
+  it knows, so its re-save drops the field but keeps the id: `relayMarkOf` reads the field only when it agrees with the
+  id, else the id alone (and the restored message is `appSent` again); the history store drops a field the id
+  contradicts on save. Test: `client/tests/relay.test.ts` 「the history keeps the mark…」 (mutation-checked).
 - A message stores its tool calls only as `[Tool: name]` text (plus `toolLines`, see 「Tool rows」); what must survive a restart is a
   record next to `content`: `choicePrompts`, `steerInstructions` (both with `at`),
   `consultationReferences`, `droppedRecords` (records dropped on the input that went with it,
