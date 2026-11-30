@@ -237,8 +237,9 @@ a plugin can never draw a notice (§2-2).
   届きました」 — a member's own press (`POST /nudges { recordId, to }`, `notifications.nudge`; the card that sends it is U2).
   **Session only**: the route is `companyMember`, and the AI's routes (`/api/records-ai`, record tokens) have no nudge, so an
   AI never sends one. Sent only when, at the press: the sender reads the record (else 404 `NUDGE_RECORD_NOT_FOUND`, the same
-  answer as a record that exists nowhere — also for another company's id), it is not final and `to` is its `next_actor` or
-  `assignee` and not the sender (409 `NUDGE_NOT_WAITING`), `to` is a member who reads it now (409
+  answer as a record that exists nowhere — also for another company's id), it waits for `to` now — its `next_actor`, else its `assignee` (as
+  Slack's turn DM and an absentee's stop), not in a state of `noTurnStates` (final, the AI's turn, a proposal) — and `to`
+  is not the sender (409 `NUDGE_NOT_WAITING`), `to` is a member who reads it now (409
   `NUDGE_RECIPIENT_CANNOT_READ`; the words name no folder), and `to` has had no nudge about it **this company day** (key
   `nudged:<record>:<YYYY-MM-DD company time>`, the unique dedupe index decides — two presses at once write one row; 409
   `NUDGE_ALREADY_TODAY`, whoever pressed first). A record of a 「見るだけ」 type: 409 `FEATURE_OFF`. The row is an ordinary
@@ -247,7 +248,8 @@ a plugin can never draw a notice (§2-2).
   `desktop` while unread within `NUDGE_DESKTOP_FRESH_MS` (12 h). **Not handed to `outside`** (Slack): a notice inside ACB.
   An app released before it keeps it (it has a record id), shows the server's text as 「お知らせ」 新着 and its Mac
   notification, and lists no switch for it. Tests: `server/tests/unit/notifications.test.ts` 「a colleague's nudge」 (once per
-  record × recipient × company day, company time; only to whom it waits for, not final; the recipient's read check, refusal
+  record × recipient × company day, company time; only to whom it waits for — the next actor first, never final or
+  while the AI prepares; someone who left the company; records off; the recipient's read check, refusal
   naming nothing, gone once they lose it; the sender's read check = not found; another company's record; no words stored;
   never `outside`), `client/tests/notifications.test.ts` 「a notice of a kind this app does not know…」 (watcher + inbox with
   the nudge's shape and an unknown kind), the permission matrix (`POST …/nudges` + its `CROSS` body row) — mutation-checked.

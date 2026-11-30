@@ -1197,8 +1197,10 @@ export function createNotificationService(deps: NotificationServiceDeps) {
       const def = currentTypes(handle.records).get(rec.type)?.definition
       let fields: Record<string, LedgerValue> = {}
       try { fields = st ? JSON.parse(st.fields) as Record<string, LedgerValue> : {} } catch { fields = {} }
-      const waitsFor = to !== member.userId && (str(fields.next_actor) === to || str(fields.assignee) === to)
-      if (!st || st.state === null || !def || def.final.includes(st.state) || !waitsFor) {
+      // Whom it waits for now: the next actor, else the assignee (as an absentee's stop and Slack's turn DM), never in a
+      // state that waits for nobody (`noTurnStates`: final, the AI's turn, a proposal).
+      const waitsFor = to !== member.userId && (str(fields.next_actor) ?? str(fields.assignee)) === to
+      if (!st || st.state === null || !def || noTurnStates(def).has(st.state) || !waitsFor) {
         return refuse('conflict', 'このやることは今この人を待っていないため、知らせられません', { code: NUDGE_REFUSALS.notWaiting })
       }
       const role = deps.roleOf(member.companyId, to)

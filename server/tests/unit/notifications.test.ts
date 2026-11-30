@@ -24,7 +24,6 @@ import type { CompanyDataSource } from '../../src/ports/company-data'
 import { ensureCoreTypes } from '../../src/services/record-index'
 import { createRecordEngine, createServiceRecordWriter, type RecordChange, type RecordEngine, type ServiceRecordWriter } from '../../src/services/record-engine'
 import { createNotificationService, jobOccurrenceText, type NotificationService } from '../../src/services/notifications'
-import { RECORDLESS_NOTIFICATION_KINDS } from '../../../shared/types/notifications'
 import { createPushChannel, type PushChannel } from '../../src/services/push-channel'
 import type { Member } from '../../src/services/access'
 import type { PushEvent } from '../../../shared/types/agent-stop'
@@ -635,6 +634,24 @@ describe('a colleague’s nudge', () => {
     expect(nudgeRows()).toEqual({ n: 0 })
   })
 
+  it('the next actor first: handed to a reviewer, the assignee is not waited for; nobody while the AI prepares (independent review)', async () => {
+    const t = await startedTask()
+    ok(await engine.act(m('u-bob'), HUMAN, t.id, 'request_review', { expectedVersion: 2, args: { reviewer: 'u-carol' } }))
+    expect(refusal(nudge('u-alice', t.id, 'u-bob'))).toMatchObject({ kind: 'conflict', code: 'NUDGE_NOT_WAITING' })
+    ok(nudge('u-alice', t.id, 'u-carol'))
+    const p = ok(engine.create(m('u-alice'), HUMAN, { type: 'task', title: '下調べ', state: 'preparing', fields: { assignee: 'u-bob' } })).record
+    expect(refusal(nudge('u-alice', p.id, 'u-bob'))).toMatchObject({ kind: 'conflict', code: 'NUDGE_NOT_WAITING' })
+    expect(nudges('u-carol').map(i => i.recordId)).toEqual([t.id])
+    expect(nudges('u-bob')).toEqual([])
+  })
+
+  it('with the company’s records off nothing is written', async () => {
+    const t = await startedTask()
+    source.forCompany('a').records.setEnabled(false, 'u-owner', TS)
+    expect(refusal(nudge('u-alice', t.id, 'u-bob'))).toMatchObject({ kind: 'not-found', code: 'NUDGE_RECORD_NOT_FOUND' })
+    expect(nudgeRows()).toEqual({ n: 0 })
+  })
+
   it('only about a record the recipient can read now — refused naming nothing, and gone once they lose it', async () => {
     const t = await startedTask({ folder: '経理', title: '決算の数字' })
     closeAccounting('u-bob')
@@ -652,6 +669,20 @@ describe('a colleague’s nudge', () => {
     const bob = list('u-bob')
     expect(bob.items.filter(i => i.kind === 'nudged')).toEqual([])
     expect(JSON.stringify(bob)).not.toMatch(/請求の確認|決算|経理/)
+  })
+
+  it('never to someone who left the company, though the record still names them (Codex review)', async () => {
+    const t = await startedTask()
+    const bobPc = subscribe('a', 'u-bob')
+    const before = MEMBERS.a
+    MEMBERS.a = before.filter(u => u !== 'u-bob')
+    try {
+      expect(refusal(nudge('u-alice', t.id, 'u-bob'))).toMatchObject({ kind: 'conflict', code: 'NUDGE_RECIPIENT_CANNOT_READ' })
+    } finally {
+      MEMBERS.a = before
+    }
+    expect(nudgeRows()).toEqual({ n: 0 })
+    expect(bobPc).toEqual([])
   })
 
   it('a sender who cannot read the record gets the answer of one that does not exist', async () => {
@@ -673,15 +704,6 @@ describe('a colleague’s nudge', () => {
     ok(nudge('u-alice', t.id, 'u-bob', 'b'))
     expect(nudges('u-bob', 'b').map(i => i.recordId)).toEqual([t.id])
     expect(nudges('u-bob', 'a')).toEqual([])
-  })
-
-  it('kept by an app that does not know the kind: it is about a record (never recordless), as a released parser needs', async () => {
-    const t = await startedTask()
-    ok(nudge('u-alice', t.id, 'u-bob'))
-    const [item] = nudges('u-bob')
-    // A released watcher keeps a notice whose recordId is a record id, whatever its kind (client/tests/notifications.test.ts).
-    expect(item.recordId).toMatch(/^[a-z][a-z0-9_]{0,39}-[0-9a-z]{6,32}$/)
-    expect(RECORDLESS_NOTIFICATION_KINDS).not.toContain('nudged')
   })
 
   it('stays inside ACB: never handed to the outside hook (Slack DMs)', async () => {

@@ -108,8 +108,8 @@ export const NOTIFICATION_KINDS = [
   // Skill's browser declaration and its approval"): one admin-only browser kind, so no app's bundle or settings list grows.
   'browser_shape_changed',
   // A colleague's nudge (催促, とまり N9 / D8 stage 2): a member pressed ［知らせる］ about a record that waits for the
-  // recipient. Only by a person's own session (never an AI token), only to whom the record waits for (assignee /
-  // next actor) who can read it, at most once per record × recipient × company day (key `nudged:<record>:<day>`). No
+  // recipient. Only by a person's own session (never an AI token), only to whom the record waits for (its next actor,
+  // else its assignee; never final, the AI's turn or a proposal) who can read it, at most once per record × recipient × company day (key `nudged:<record>:<day>`). No
   // text is stored: built when read. An app released before it keeps it (it has a record) and shows the server's text.
   'nudged',
   'others',
@@ -309,7 +309,7 @@ export interface NudgeResult {
 export const NUDGE_REFUSALS = {
   /** Records off, the record gone, or not the sender's to read: the same answer as a record that does not exist. */
   notFound: 'NUDGE_RECORD_NOT_FOUND',
-  /** The record does not wait for `to` now (not its assignee or next actor), or it is finished, or `to` is the sender. */
+  /** The record does not wait for `to` now (its next actor, else assignee; nobody when final, the AI's turn or a proposal), or `to` is the sender. */
   notWaiting: 'NUDGE_NOT_WAITING',
   /** `to` is not a member of the company now, or cannot read this record now. */
   cannotRead: 'NUDGE_RECIPIENT_CANNOT_READ',
