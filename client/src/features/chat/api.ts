@@ -3,6 +3,7 @@
 // its port as the last parameter, defaulting to window.electronAPI.
 import type { ElectronAPI, ElectronPort } from '../../shared/ipc/electron-api'
 import type { ShareProposalCardRef } from '../../../shared/share-proposals'
+import type { RelayCardAnswer, RelayCardRef, RelayCardStatus } from '../../../shared/relay-card'
 import { AI_ASKED_UNDO_STALE_CODES } from '../../../shared/ai-asked'
 import { SETTLE_PROPOSAL_NOTE, type SettleItemNow, type SettleOutcome, type SettleProposalCardRef } from '../../../shared/settle-proposals'
 
@@ -230,6 +231,37 @@ export async function requeueRelay(relayId: string, companyId: string, sessionId
 export async function settleRelay(relayId: string, companyId: string, sessionId: string, outcome: 'delivered' | 'failed' | 'unsure', port: RelayDeliveryPort = window.electronAPI): Promise<boolean> {
   try { return (await port.settleRelay(relayId, companyId, sessionId, outcome)).ok === true }
   catch { return false }
+}
+
+/** The 「伝える」 card (shared/relay-card.ts) in the conversation the words come from: its relays now, and the presses. */
+export type RelayCardPort = ElectronPort<'getRelayCards' | 'onRelayChanged' | 'markOwnWords' | 'pressRelayCard' | 'withdrawRelayCard'>
+
+/** The cards' relays as main knows them (null: not answered — the card says so and offers nothing). */
+export async function readRelayCards(companyId: string, sourceSessionId: string, relayIds: string[], port: RelayCardPort = window.electronAPI): Promise<Record<string, RelayCardStatus> | null> {
+  try { return (await port.getRelayCards(companyId, sourceSessionId, relayIds)) ?? null }
+  catch { return null }
+}
+
+export function onRelayChanged(callback: Args<'onRelayChanged'>[0], port: RelayCardPort = window.electronAPI) {
+  return port.onRelayChanged(callback)
+}
+
+/**
+ * ［伝える］: a mark for exactly the card's words at this real press (`chat:markOwnWords`), then main sends the words and
+ * target it holds for the relay — never the card's copy (a copy that differs is refused).
+ */
+export async function pressRelayCard(card: RelayCardRef, port: RelayCardPort = window.electronAPI): Promise<RelayCardAnswer> {
+  try {
+    const mark = await markOwnWords(card.companyId, card.sourceSessionId, card.words, port)
+    if (!mark) return { ok: false, reason: 'not-pressed' }
+    return await port.pressRelayCard(card.id, card.companyId, card.sourceSessionId, mark)
+  } catch { return { ok: false, reason: 'refused' } }
+}
+
+/** ［やめる］ / ［取り消す］. */
+export async function withdrawRelayCard(card: RelayCardRef, port: RelayCardPort = window.electronAPI): Promise<RelayCardAnswer> {
+  try { return await port.withdrawRelayCard(card.id, card.companyId, card.sourceSessionId) }
+  catch { return { ok: false, reason: 'refused' } }
 }
 
 export function getChatServerInfo(reads: ChatServerReads = window.electronAPI) {

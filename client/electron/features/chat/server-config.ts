@@ -223,7 +223,7 @@ export function createChatServerConfig(deps: ChatServerConfigDeps): ChatServerCo
         instructions: companyFilesInstructions(notDownloaded),
       }
     },
-    createRecordTools: async ({ companyId, conversationId, agent, actions, requireRun, memberTurn, renewExpired, onAskedClose, companyRoot, department, companyScreen, largeContext, onOperationCard, onApprovalCard, onBundleChoice, onMailDraft, onDriveOverwrite, jobProposals, onJobProposalCard, onShareProposal, onSettleProposal }, signal) => {
+    createRecordTools: async ({ companyId, conversationId, agent, actions, requireRun, memberTurn, renewExpired, onAskedClose, companyRoot, department, companyScreen, largeContext, onOperationCard, onApprovalCard, onBundleChoice, onMailDraft, onDriveOverwrite, jobProposals, onJobProposalCard, onShareProposal, onSettleProposal, ownWords, onRelayCard }, signal) => {
       const opened = await deps.records.openTurnFor(companyId, { conversationId, agent, scope: actions ? 'act' : 'read', ...(requireRun ? { requireRun } : {}), ...(memberTurn && actions ? { memberTurn } : {}), ...(renewExpired ? { renewExpired } : {}) })
       // No token: why, for the AI and the screen (records.md "When the record tools are missing").
       if ('missing' in opened) return { unavailable: opened.missing }
@@ -234,7 +234,7 @@ export function createChatServerConfig(deps: ChatServerConfigDeps): ChatServerCo
       // A company without the shared folder: its folder is the member's own working folder (Drive's words say so).
       const workingFolder = !!companyRoot && deps.workingFolders?.has(companyRoot) === true
       const tools = toolsOf(conversationId)
-      const reads = deps.narrowing?.turnOf(conversationId)?.reads?.(companyId)
+      const reads = deps.narrowing?.turnOf(conversationId)?.reads?.(companyId, { conversationId, ownWords: ownWords ?? null, ...(onRelayCard ? { onRelayCard } : {}) })
       const toolProviders = recordToolProviders(deps, { companyId, companyRoot: companyRoot ?? null, topicTask, conversationId, onDriveOverwrite, workingFolder, tools, ...(reads ? { reads } : {}) })
       const onRecordChanged = deps.recordsChanged ? () => deps.recordsChanged?.(companyId) : undefined
       // A task the AI makes in a consultation without a topic becomes its topic (consultation-task.ts).

@@ -30,6 +30,8 @@ import { ShareProposalCard } from './ShareProposalCard'
 import { SHARE_PROPOSAL_PART_TYPE, readShareProposalCard } from '../../../../shared/share-proposals'
 import { SETTLE_PROPOSAL_PART_TYPE, readSettleProposalCard } from '../../../../shared/settle-proposals'
 import { SettleProposalCard } from './SettleProposalCard'
+import { RELAY_CARD_PART_TYPE, readRelayCardRef } from '../../../../shared/relay-card'
+import { RelayCard } from './RelayCard'
 import { AI_ASKED_PART_TYPE, readAiAskedCard } from '../../../../shared/ai-asked'
 import { AiAskedCardView } from './AiAskedCard'
 import { BROWSER_PLAN_PART_TYPE, readBrowserPlanCardRef } from '../../../../shared/browser-plans'
@@ -183,6 +185,10 @@ export function AssistantMessageParts({ parts, isStreaming, markdown }: { parts:
         if (part.type === SHARE_PROPOSAL_PART_TYPE) {
           const card = readShareProposalCard((part as { data?: unknown }).data)
           return card ? <ShareProposalCard key={item.key} card={card} /> : null
+        }
+        if (part.type === RELAY_CARD_PART_TYPE) {
+          const card = readRelayCardRef((part as { data?: unknown }).data)
+          return card ? <RelayCard key={item.key} card={card} /> : null
         }
         if (part.type === SETTLE_PROPOSAL_PART_TYPE) {
           const card = readSettleProposalCard((part as { data?: unknown }).data)

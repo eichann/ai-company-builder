@@ -12,14 +12,25 @@ import type { AgentConnection } from '../../agents/connection'
 import type { RecordToolProvider } from '../../records/tools'
 import { AGENTS, type AgentCapabilities, type AgentId } from '../../../shared/agents/registry'
 import { agentCanNarrowTo, CONSULTATION_TOOLS, type TurnTools } from '../../../shared/turn-tools'
+import type { OwnWords } from '../../../shared/own-words'
+import type { RelayCardRef } from '../../../shared/relay-card'
+
+/** What a narrowed turn's own tools know of the turn they are made for (the chat server's, for this turn only). */
+export interface NarrowedTurnContext {
+  conversationId: string
+  /** The person's own words of this turn (main's redeemed marks, own-words.ts); null = none this turn. */
+  ownWords: OwnWords | null
+  /** Puts a 「伝える」 card into this turn's reply (relay-card.ts); absent = the turn cannot show one. */
+  onRelayCard?: (card: RelayCardRef) => void
+}
 
 /** One conversation's narrowed turn. */
 export interface NarrowedTurn {
   tools: TurnTools
   /** Why an agent with these capabilities cannot run it (null: it can). Asked besides `agentCanNarrowTo`. */
   refusedFor(can: AgentCapabilities): string | null
-  /** Read tools only this turn gets, on its record token (for the company of the turn). */
-  reads?: (companyId: string) => readonly RecordToolProvider[]
+  /** Tools only this turn gets, on its record token (for the company of the turn, and what it knows of the turn). */
+  reads?: (companyId: string, turn: NarrowedTurnContext) => readonly RecordToolProvider[]
   /**
    * The conversation's own settings for each model request, after the narrowing (とまり's: its compaction step, and no
    * resume when a new session is due). Only these two fields are taken from the answer, so it can neither widen nor drop

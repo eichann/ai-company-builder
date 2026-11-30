@@ -8,6 +8,7 @@ import { APPROVAL_PART_TYPE, readApprovalCardRef, type ApprovalCardRef } from '.
 import { JOB_PROPOSAL_PART_TYPE, readJobProposalCardRef, type JobProposalCardRef } from '../../../shared/job-proposals'
 import { SHARE_PROPOSAL_PART_TYPE, readShareProposalCard, type ShareProposalCardRef } from '../../../shared/share-proposals'
 import { SETTLE_PROPOSAL_PART_TYPE, readSettleProposalCard, type SettleProposalCardRef } from '../../../shared/settle-proposals'
+import { RELAY_CARD_PART_TYPE, readRelayCardRef, type RelayCardRef } from '../../../shared/relay-card'
 import { AI_ASKED_PART_TYPE, readAiAskedCard, type AiAskedCard } from '../../../shared/ai-asked'
 import { BROWSER_PLAN_PART_TYPE, readBrowserPlanCardRef, type BrowserPlanCardRef } from '../../../shared/browser-plans'
 import { BROWSER_INSPECTION_PART_TYPE, readBrowserInspectionRef, type BrowserInspectionRef } from '../../../shared/browser-inspection'
@@ -45,6 +46,7 @@ export function uiMessageToSessionMessage(msg: UIMessage, timestamp: Date): Sess
   const jobProposals: JobProposalCardRef[] = []
   const shareProposals: ShareProposalCardRef[] = []
   const settleProposals: SettleProposalCardRef[] = []
+  const relayCards: RelayCardRef[] = []
   const aiAsked: AiAskedCard[] = []
   const browserPlans: BrowserPlanCardRef[] = []
   const browserInspections: BrowserInspectionRef[] = []
@@ -74,6 +76,11 @@ export function uiMessageToSessionMessage(msg: UIMessage, timestamp: Date): Sess
     if (part.type === SETTLE_PROPOSAL_PART_TYPE) {
       const ref = readSettleProposalCard((part as { data?: unknown }).data)
       if (ref && !settleProposals.some(j => j.id === ref.id)) { settleProposals.push(ref); cardOrder.push(`settle-proposal-${ref.id}`) }
+      continue
+    }
+    if (part.type === RELAY_CARD_PART_TYPE) {
+      const ref = readRelayCardRef((part as { data?: unknown }).data)
+      if (ref && !relayCards.some(j => j.id === ref.id)) { relayCards.push(ref); cardOrder.push(`relay-card-${ref.id}`) }
       continue
     }
     if (part.type === JOB_PROPOSAL_PART_TYPE) {
@@ -169,6 +176,7 @@ export function uiMessageToSessionMessage(msg: UIMessage, timestamp: Date): Sess
     ...(jobProposals.length ? { jobProposals } : {}),
     ...(shareProposals.length ? { shareProposals } : {}),
     ...(settleProposals.length ? { settleProposals } : {}),
+    ...(relayCards.length ? { relayCards } : {}),
     ...(aiAsked.length ? { aiAsked } : {}),
     ...(browserPlans.length ? { browserPlans } : {}),
     ...(browserInspections.length ? { browserInspections } : {}),
@@ -237,6 +245,10 @@ export function sessionMessageToUIMessage(msg: SessionMessage): UIMessage {
   for (const stored of msg.settleProposals || []) {
     const ref = readSettleProposalCard(stored)
     if (ref) cards.push({ type: SETTLE_PROPOSAL_PART_TYPE, id: `settle-proposal-${ref.id}`, data: ref })
+  }
+  for (const stored of msg.relayCards || []) {
+    const ref = readRelayCardRef(stored)
+    if (ref) cards.push({ type: RELAY_CARD_PART_TYPE, id: `relay-card-${ref.id}`, data: ref })
   }
   for (const stored of msg.jobProposals || []) {
     const ref = readJobProposalCardRef(stored)

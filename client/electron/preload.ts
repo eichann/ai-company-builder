@@ -468,6 +468,10 @@ const api: ElectronAPI = {
   settleRelay: (relayId: string, companyId: string, sessionId: string, outcome: 'delivered' | 'failed' | 'unsure') => invoke('relay:settle', relayId, companyId, sessionId, outcome),
   onRelayOffer: callback => subscribe('relay:offer', callback),
   onRelayWithdrawn: callback => subscribe('relay:withdrawn', callback),
+  getRelayCards: (companyId: string, sourceSessionId: string, relayIds: string[]) => invoke('relay:cards', companyId, sourceSessionId, relayIds),
+  pressRelayCard: (relayId: string, companyId: string, sourceSessionId: string, markId: string) => invoke('relay:press', relayId, companyId, sourceSessionId, markId),
+  withdrawRelayCard: (relayId: string, companyId: string, sourceSessionId: string) => invoke('relay:withdraw', relayId, companyId, sourceSessionId),
+  onRelayChanged: callback => subscribe('relay:changed', callback),
   onChatServerInfo: callback => subscribe('chat-server:info', callback),
 
   // Consultations in windows of their own

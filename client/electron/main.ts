@@ -58,7 +58,7 @@ import { createChatServerConfig } from './features/chat/server-config'
 import { createOwnWordsMarks } from './features/chat/own-words'
 import { registerOwnWordsIpc } from './features/chat/own-words-ipc'
 import { createRelayMouth } from './features/relay/mouth'
-import { registerRelayIpc } from './features/relay/ipc'
+import { registerRelayCardIpc, registerRelayIpc } from './features/relay/ipc'
 import { registerSkillsIpc } from './features/skills/ipc'
 import { createShelfClient } from './features/skill-shelf/client'
 import { registerSkillShelfIpc } from './features/skill-shelf/ipc'
@@ -126,6 +126,7 @@ import { registerTomariConversationIpc } from './features/tomari/conversation-ip
 import { tomariTurnNarrowing } from './features/tomari/turn'
 import { companyRoleFromServer, createTomariGate } from './features/tomari/gate'
 import { tomariRequestsProvider } from './features/tomari/tools'
+import { createTomariRelay } from './features/tomari/relay'
 import { insightsListProvider } from './features/insights/tool'
 import { tomariAgentRefusal } from '../shared/tomari-tools'
 import { AGENTS } from '../shared/agents/registry'
@@ -747,13 +748,25 @@ const tomariSession = createTomariSession({
   changed: companyId => appWindow.send('tomari:changed', { companyId }),
 })
 registerTomariConversationIpc(ipc, { session: tomariSession, gate: tomariGate, isMainWindow: senderId => mainWindowHost.isWindow(senderId) })
-// とまり's turn in the chat (T5's narrowing): its tools, its reads (気づき, 「頼んだこと」) and its session (T10).
+const consultationTitle = (companyId: string, sessionId: string) => chatHistory.history.get(companyId, sessionId)?.title ?? null
+// とまり's 「伝える」 (T6): the mouth with とまり's file; its card's presses only from とまり's conversation while the gate shows it.
+const tomariRelay = createTomariRelay({
+  mouth: relayMouth, store: tomariStore, isTomari: tomariSession.isTomari, shown: companyId => tomariGate.shown(companyId), consultationTitle,
+  changed: (companyId, relayId) => appWindow.send('relay:changed', { companyId, relayId }),
+})
+registerRelayCardIpc(ipc, {
+  cards: tomariRelay,
+  redeem: (markIds, target) => ownWordsMarks.redeem(markIds, target),
+  showsConsultation: (event, companyId, sessionId) => chatWindows.showsConsultation(event, companyId, sessionId),
+})
+// とまり's turn in the chat (T5's narrowing): its tools, its reads (気づき, 「頼んだこと」), 「伝える」 and its session (T10).
 const tomariNarrowing = tomariTurnNarrowing({
   isTomari: tomariSession.isTomari,
   reads: companyId => [
     insightsListProvider({ insights: c => insights.refreshNow(c) })(companyId),
-    tomariRequestsProvider({ store: tomariStore, consultationTitle: (c, id) => chatHistory.history.get(c, id)?.title ?? null })(companyId),
+    tomariRequestsProvider({ store: tomariStore, consultationTitle })(companyId),
   ],
+  relay: { relay: tomariRelay, store: tomariStore, consultationTitle },
   prepare: (request, agent) => tomariSession.prepare(request, agent),
   inputMessages: (conversationId, messages) => tomariSession.inputMessages(conversationId, messages),
 })

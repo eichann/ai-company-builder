@@ -24,6 +24,11 @@ paths:
   - "client/shared/relay.ts"
   - "client/tests/relay.test.ts"
   - "client/tests/ui/chat-relay.spec.ts"
+  - "client/shared/relay-card.ts"
+  - "client/electron/features/tomari/relay.ts"
+  - "client/electron/features/tomari/relay-tool.ts"
+  - "client/tests/tomari-relay-card.test.ts"
+  - "client/tests/ui/tomari-relay-card.spec.ts"
   - "client/electron/features/agent-interactions/**"
   - "client/electron/services/claude-cli.ts"
   - "client/electron/services/claude-sign-in.ts"
@@ -705,7 +710,8 @@ modules**, types too (`architecture-boundaries.test.ts`; a general module takes 
   (`features/tomari/tools.ts`: T2's file of the signed-in member; records by id only, each title and state read again
   with the turn's token, an unreadable one leaves no id or title, only `notShownRecords`; a request whose every record
   is out of sight says `unknown`; records past the call's 40 reads are `recordsNotReadNow`, never called lost; a
-  handed-off consultation named from this PC's history or `gone`). Titles are outside values.
+  handed-off consultation named from this PC's history or `gone`). Titles are outside values. And one tool that passes
+  words on, `tomari_relay_tell` ("Passing words to another consultation" → 「とまり's 「伝える」 tool and card」).
 - **「まとめて片づける案」** (T9, N12, D19; `client/shared/settle-proposals.ts`, `records/settle-proposal-tool.ts`): a turn
   without the actions at request (`actionsAtRequest: false`, general — today とまり's) that the member started gets
   `records_propose_settle { items: [{ id, action }] }` (≤ 20) instead. It **writes nothing**: each record read with the
@@ -805,13 +811,37 @@ modules**, types too (`architecture-boundaries.test.ts`; a general module takes 
   only when `offer.reopen` (the person's press) and hands the tab the offer (`ChatInputRequest` `relay`); without a
   press, or for another company than the one on screen, it settles `failed` (「伝えられませんでした」, design §6-3).
 - **The bubble** (`components/RelayedMessage.tsx`): a relay-marked message is drawn apart from the person's bubble —
-  「とまりが伝えました（あなたの頼み）」 and the words without the frame (`relayWordsOf`), no edit. Pressing it to open
-  とまり's conversation there is T10's (とまり's screen).
+  「とまりが伝えました（あなたの頼み）」 and the words without the frame (`relayWordsOf`), no edit. Pressing it opens
+  とまり's conversation (`OpenRelaySourceContext`, `src/features/chat/relay-source-context.ts`): the chat panel provides
+  it only while a pinned conversation with that `relaySource` is there (T10's gate), else the bubble is not a button.
+- **とまり's 「伝える」 tool and card** (T6 c): `tomari_relay_tell` (`features/tomari/relay-tool.ts`) is handed in with
+  とまり's turn only (`turn.ts` `relay`, T5's wrapping place; the general parts know only `NarrowedTurnContext`: the
+  conversation, the turn's own words — the chat server's redeemed marks, null for a step's run or consultation — and
+  `onRelayCard`). It goes through `createTomariRelay.forTurn` (the mouth's rules: own words verbatim to the one named
+  consultation go by themselves; anything else is a proposal). Every call not refused puts the app's card into the reply
+  (`data-relay-card`, stored as `relayCards`: relay id, target id, the words; never a title); a turn that cannot show a
+  card passes nothing; a `requestId` must be one of the member's requests. The wrapper holds each card's words and
+  target in memory (`held`, ≤ `TOMARI_RELAY_HELD_MAX`): after a restart a proposal is gone (the card says to ask again).
+  **The card** (`components/RelayCard.tsx`) shows only main's answer (`relay:cards`: state, the target's title read
+  now, `canSend`), read again on `relay:changed` (sent by the wrapper's recorder after each write). **［伝える］**: the
+  renderer asks `chat:markOwnWords` for exactly the card's words at that press, then `relay:press` with the mark; main
+  (`registerRelayCardIpc`, the main frame of a window that shows the source: `showsConsultation`) lets the wrapper send
+  only the held words to the held target (`pressed` authority), after the gate (`shown`), the member's とまり
+  (`isTomari`, after the gate's wait), the card being that conversation's and company's, and the mark redeemed for
+  exactly those words in that conversation — a copy that differs, no mark, another window or conversation sends nothing.
+  **［やめる］** on a proposal drops its words (a later press: `not-held`); on 「伝えられなかった」 / 「届いたか分からない」
+  it writes `cancelled`; **［取り消す］** on a waiting one is the mouth's `cancel`; nothing once sending or delivered.
+  Tests: `client/tests/tomari-relay-card.test.ts` (own words by themselves with a card, proposals otherwise, one per
+  target, no card → nothing; the press: only the held words and target, a mark for other words / none / another window /
+  not the member's とまり / the gate off / another conversation's card refused; drop, cancel, never a delivered one; the
+  failed card again by the press; the tool only when handed in; the chat server's own words only with a redeemed mark;
+  the stored card), `tests/ui/tomari-relay-card.spec.ts` (main's states on the cards, the mark for exactly the words
+  shown, a refusal, ［やめる］, a change read again, the bubble opening とまり) — mutation-checked.
 - Known limits: a closed automatic consultation is forgotten from the remembered list (`forgetAutomaticConsultations`),
   and a finished job's or plugin step's consultation is in no list (main refuses only a run it holds now): such a one is
   an ordinary consultation by then (no step tools, no own words), reached only as any other. An offer whose tab or
   window closes before it is sent stays 「待っています」 until とまり's ［取り消す］ or the next start (then
-  「伝えられませんでした」).
+  「伝えられませんでした」; its card offers ［伝える］ again only while this app run holds the words).
 - Tests: `client/tests/relay.test.ts` (authority and naming, budget, tab step, the mark and the older app, never own
   words, the history, the mouth's refusals / order / once / again / other target / requeue / cancel, とまり's sign-in
   binding and no words in its file, `chatTurns.isBusy` from arrival to the response's end, the chat server's 409 while

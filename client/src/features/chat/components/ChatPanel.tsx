@@ -15,7 +15,8 @@ import { useChatTabs } from '../hooks/useChatTabs'
 import { useAgentAuth } from '../hooks/useAgentAuth'
 import { getChatSession, getChatSessionSummaries, onRelayOffer, settleRelay } from '../api'
 import { useIpcEvent } from '../../../shared/hooks/useIpcEvent'
-import { readRelayOffer } from '../../../../shared/relay'
+import { readRelayOffer, type RelayMark, type RelaySource } from '../../../../shared/relay'
+import { OpenRelaySourceContext } from '../relay-source-context'
 import { useChatWindows } from '../hooks/useChatWindows'
 import { useMoveToWindow } from '../hooks/useMoveToWindow'
 import { consultationStatusOf, subscribeConsultationStatuses } from '../consultationStatusStore'
@@ -81,6 +82,8 @@ export interface PinnedConversation {
   kept: KeptConversation
   /** Changes when the conversation was replaced underneath it (「全部忘れる」): its tab starts again from its store. */
   generation: number
+  /** Words this conversation passed to another (「伝える」, relay.ts) are marked with this source: their bubble opens it. */
+  relaySource?: RelaySource
 }
 
 /** What a pinned conversation takes while it is shown; anything else is for an ordinary tab (it never starts a new chat). */
@@ -127,6 +130,9 @@ function CompanyChatPanel({ userId, departmentPath, activeDepartment, slashComma
   const [pinnedShown, setPinnedShown] = useState(false)
   const showPinned = pinnedShown && !!pinned
   const setActiveTabId = useCallback((id: string) => { setPinnedShown(false); showTab(id) }, [showTab])
+  // 「とまりが伝えました」 pressed in a tab: the pinned conversation the words came from comes to the front.
+  const pinnedSource = pinned?.relaySource
+  const openRelaySource = useMemo(() => (pinnedSource ? (mark: RelayMark) => { if (mark.from === pinnedSource) setPinnedShown(true) } : null), [pinnedSource])
   const createNewTab = useCallback(() => { setPinnedShown(false); return createTab() }, [createTab])
   const openSession = useCallback((sessionId: string, options?: { activate?: boolean }): string => {
     if (options?.activate !== false) setPinnedShown(false)
@@ -341,6 +347,7 @@ function CompanyChatPanel({ userId, departmentPath, activeDepartment, slashComma
   }
 
   return (
+    <OpenRelaySourceContext.Provider value={openRelaySource}>
     <OpenConsultationContext.Provider value={id => {
       if (!currentCompany) return
       void getChatSession(currentCompany.id, id).then(session => {
@@ -438,5 +445,6 @@ function CompanyChatPanel({ userId, departmentPath, activeDepartment, slashComma
       {!showSettings && <AgentLogNotice userId={userId} />}
     </div>
     </OpenConsultationContext.Provider>
+    </OpenRelaySourceContext.Provider>
   )
 }
