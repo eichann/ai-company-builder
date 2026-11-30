@@ -1,12 +1,15 @@
-// 設定 → AI に任せること → とまり (とまり design §4-4, §2-1, piece T14): 「とまりが覚え直すまでの長さ」 (4 steps) and the key
-// that calls とまり, both this PC's and the member's own (main keeps them per account). Each applies at once. The line
-// beside the length is the agent's own answer (tomariCompactionNote); the key is caught in place by pressing it.
+// 設定 → AI に任せること → とまり (とまり design §4-4, §2-1, piece T14): 「とまりを使う」 (on by default; off hides everything
+// of とまり), 「とまりが覚え直すまでの長さ」 (4 steps) and the key that calls とまり, all this PC's and the member's own (main
+// keeps them per account). Each applies at once. The line beside the length is the agent's own answer
+// (tomariCompactionNote); the key is caught in place by pressing it. An agent とまり cannot run on gets one line instead.
 import { useState, useSyncExternalStore } from 'react'
 import { WarningCircle } from '@phosphor-icons/react'
-import { Button, Callout, Card, SubHeading } from '../../../shared/ui/primitives'
+import { Button, Callout, Card, SubHeading, Switch } from '../../../shared/ui/primitives'
 import { CONTEXT_COMPACTION_LENGTHS, type ContextCompactionLength } from '../../../../shared/agents/context-compaction'
 import { defaultTomariCallKey, formatCallKey, tomariCompactionNote } from '../../../../shared/tomari-settings'
 import { WATCH_NAME } from '../../../../shared/thing-words'
+import { agentDescriptor } from '../../../../shared/agents/registry'
+import { tomariAgentRefusal } from '../../../../shared/tomari-tools'
 import { voiceShortcut } from '../../voice/voiceShortcut'
 import { useTomariSettings } from '../hooks/useTomariSettings'
 import { catchCallKey } from '../tomariCallKey'
@@ -20,9 +23,12 @@ const LENGTH_WORDS: Record<ContextCompactionLength, { label: string; note: strin
 
 const MAC = typeof navigator !== 'undefined' && /Mac/i.test(navigator.platform)
 
-/** Shown only when とまり shows for the member in this company (main's one gate); nothing otherwise. */
+/**
+ * 「とまりを使う」 whenever someone is signed in (so it can be turned back on); the rest only where main's one gate shows
+ * とまり in this company.
+ */
 export function TomariSettingsCard({ companyId }: { companyId: string }) {
-  const { loadRef, view, error, busy, change } = useTomariSettings(companyId)
+  const { loadRef, view, shown, error, busy, change } = useTomariSettings(companyId)
   const voiceKey = useSyncExternalStore(voiceShortcut.subscribe, voiceShortcut.getSnapshot)
   const [catching, setCatching] = useState(false)
   const [keyError, setKeyError] = useState<string | null>(null)
@@ -33,12 +39,26 @@ export function TomariSettingsCard({ companyId }: { companyId: string }) {
   const length = view.settings.compaction
   const note = tomariCompactionNote(view)
   const callKey = view.settings.callKey ?? defaultTomariCallKey(MAC)
+  const enabled = view.settings.enabled
+  const agent = agentDescriptor(view.agentId)
+  const agentRefusal = agent ? tomariAgentRefusal(agent.capabilities) : null
 
   return (
     <Card className="space-y-4 p-5">
       <div data-tomari-settings ref={loadRef} className="space-y-4">
         <SubHeading>{WATCH_NAME}</SubHeading>
-        <div>
+        <div className="flex items-start justify-between gap-3">
+          <div>
+            <p id="tomari-enabled-label" className="text-body font-medium text-text">とまりを使う</p>
+            <p id="tomari-enabled-note" className="mt-1 text-small leading-relaxed text-text-muted">
+              切ると、とまりの会話・受け箱の「とまりに話しかける」・呼ぶキー・頼んだこと・とまりからの通知が出なくなります。とまりが覚えていることは消えません。この設定はあなただけのもので、このパソコンの中にあります。
+            </p>
+          </div>
+          <Switch on={enabled} label="とまりを使う" describedBy="tomari-enabled-note" disabled={busy} onToggle={() => void change({ enabled: !enabled })} className="" />
+        </div>
+        {enabled && agentRefusal && <p data-tomari-agent-refusal className="text-small text-text-muted">{agentRefusal}</p>}
+        {!(enabled && shown) ? (error && <Callout tone="danger" role="alert">{error}</Callout>) : <>
+        <div className="border-t border-[color:var(--color-border)] pt-4">
           <p id="tomari-length-label" className="text-body font-medium text-text">とまりが覚え直すまでの長さ</p>
           <p className="mt-1 text-small leading-relaxed text-text-muted">
             会話が長くなると、AI の頭の中だけを自動でまとめ直します。画面の会話とあなたの言葉は、全部そのまま残ります。頼んだことの一覧と、ほかの相談に伝えたことは、まとめ直したあとも、そのまま AI に渡し直します。この設定はあなただけのもので、このパソコンの中にあります。
@@ -96,6 +116,7 @@ export function TomariSettingsCard({ companyId }: { companyId: string }) {
             </p>
           )}
         </div>
+        </>}
       </div>
     </Card>
   )

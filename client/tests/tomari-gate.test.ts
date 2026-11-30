@@ -1,14 +1,15 @@
 /**
- * Who sees とまり in stage 1 (とまり design §8-2; client/shared/tomari-gate.ts, electron/features/tomari/gate.ts). Guards:
- * - only the company's owner with 「気づき」 on: a member or an admin sees nothing of とまり, nor an owner with the switch
- *   off, nor anyone whose role cannot be read now;
+ * Who sees とまり (owner decision 2026-11-30; client/shared/tomari-gate.ts, electron/features/tomari/gate.ts). Guards:
+ * - every member of the company — owner, admin, member — with their own 「とまりを使う」 on; 「気づきを出す」 is not asked;
+ * - 「とまりを使う」 off: nothing of とまり, and the server is not asked for it;
+ * - anyone whose role cannot be read now (offline, not signed in, not in the company) sees nothing of とまり;
  * - the conversation is not opened for anyone else (no id, so no turn of theirs is ever とまり's);
  * - the role is the server's answer for the member's own session, for this company;
  * - one 「とまりが変わった」 costs no request to read the role again while it is kept (a minute): the screen's reads after
  *   it (「頼んだこと」, the handed consultations) ask the gate, and a handed consultation writes とまり's file every minute;
  * - what is kept is never another session's: sign-in and sign-out forget it, an answer landing after that is dropped,
  *   nobody signed in is not shown, an unknown role is never kept (asked again, still not shown meanwhile), and a
- *   demotion shows within the minute.
+ *   member who left the company stops seeing it within the minute.
  */
 import { test, after } from 'node:test'
 import assert from 'node:assert/strict'
@@ -25,35 +26,58 @@ import type { TomariGateRole } from '../shared/tomari-gate'
 const roots: string[] = []
 after(() => { for (const r of roots) removeTempDir(r) })
 
-function world(role: TomariGateRole | null | 'fails', insightsOn: boolean) {
+function world(role: TomariGateRole | null | 'fails', tomariOn: boolean, user: string | null = 'user_a') {
   const root = makeTempDir('acb-tomari-gate-')
   roots.push(root)
+  let asked = 0
   const gate = createTomariGate({
-    role: async () => { if (role === 'fails') throw new Error('offline'); return role },
-    insightsOn: () => insightsOn,
-    userId: () => 'user_a',
+    role: async () => { asked++; if (role === 'fails') throw new Error('offline'); return role },
+    tomariOn: () => tomariOn,
+    userId: () => user,
   })
-  const store = createTomariStore({ dir: () => path.join(root, 'tomari'), userId: () => 'user_a', session: () => 'c', log: { warn: () => {} } })
-  const session = createTomariSession({ store, userId: () => 'user_a', shown: c => gate.shown(c) })
-  return { gate, session }
+  const store = createTomariStore({ dir: () => path.join(root, 'tomari'), userId: () => user, session: () => 'c', log: { warn: () => {} } })
+  const session = createTomariSession({ store, userId: () => user, shown: c => gate.shown(c) })
+  return { gate, session, asked: () => asked }
 }
 
-test('a member or an admin sees nothing of とまり, nor an owner with 「気づき」 off, nor an unknown role', async () => {
-  for (const [role, on] of [['member', true], ['admin', true], ['owner', false], [null, true], ['fails', true]] as const) {
-    const w = world(role, on)
-    assert.equal(await w.gate.shown('co1'), false, `${role} / 気づき ${on}`)
+test('every member of the company sees とまり — the owner, an admin and a member — with 「とまりを使う」 on', async () => {
+  for (const role of ['owner', 'admin', 'member'] as const) {
+    const w = world(role, true)
+    assert.equal(await w.gate.shown('co1'), true, role)
     const opened = await w.session.open('co1')
-    assert.equal(opened.offered, false, `${role} / 気づき ${on}: not opened`)
+    assert.ok(opened.offered, `${role}: opened`)
+    assert.equal(w.session.isTomari(opened.conversationId), true)
+  }
+})
+
+test('nothing of とまり where the company or the role cannot be told — offline, not in the company, nobody signed in', async () => {
+  for (const [role, user] of [[null, 'user_a'], ['fails', 'user_a'], ['owner', null]] as const) {
+    const w = world(role, true, user)
+    assert.equal(await w.gate.shown('co1'), false, `${role} / ${user}`)
+    const opened = await w.session.open('co1')
+    assert.equal(opened.offered, false, `${role} / ${user}: not opened`)
     assert.equal(w.session.isTomari(tomariConversationId('user_a', 'co1')), false, 'no id was issued')
   }
 })
 
-test('the company\'s owner with 「気づき」 on sees とまり', async () => {
-  const w = world('owner', true)
-  assert.equal(await w.gate.shown('co1'), true)
-  const opened = await w.session.open('co1')
-  assert.ok(opened.offered)
-  assert.equal(w.session.isTomari(opened.conversationId), true)
+test('「とまりを使う」 off: nothing of とまり for any role, not opened, and the server is not asked for it', async () => {
+  for (const role of ['owner', 'admin', 'member'] as const) {
+    const w = world(role, false)
+    assert.equal(await w.gate.shown('co1'), false, role)
+    assert.equal((await w.session.open('co1')).offered, false, `${role}: not opened`)
+    assert.equal(w.session.isTomari(tomariConversationId('user_a', 'co1')), false, 'no id was issued')
+    assert.equal(w.asked(), 0, 'no role read for a switched-off とまり')
+  }
+})
+
+test('「とまりを使う」 turned off while the role was being read: still not shown', async () => {
+  let on = true
+  let release: (role: TomariGateRole | null) => void = () => {}
+  const gate = createTomariGate({ role: () => new Promise(resolve => { release = resolve }), tomariOn: () => on, userId: () => 'user_a' })
+  const pending = gate.shown('co1')
+  on = false
+  release('member')
+  assert.equal(await pending, false)
 })
 
 test('the role is the server\'s answer for this company, with the member\'s session; signed out or refused is no role', async () => {
@@ -86,7 +110,7 @@ function counted(roles: Record<string, Record<string, string>>) {
   }) as unknown as typeof fetch
   const gate = createTomariGate({
     role: companyId => companyRoleFromServer('https://acb.example', signedIn ? [`s=${signedIn}`] : [], companyId, fetchImpl),
-    insightsOn: () => true,
+    tomariOn: () => true,
     userId: () => signedIn,
     now: () => clock,
   })
@@ -119,12 +143,12 @@ test('a 「とまりが変わった」 reads the role from the server at most on
 })
 
 test('sign-in and sign-out forget the role: another account is asked with its own session and sees nothing of the first\'s', async () => {
-  const w = counted({ user_a: { co1: 'owner' }, user_b: { co1: 'member' } })
+  const w = counted({ user_a: { co1: 'owner' }, user_b: { co2: 'member' } })
   assert.equal(await w.gate.shown('co1'), true)
   w.signIn(null)
   assert.equal(await w.gate.shown('co1'), false, 'nobody signed in: not shown')
   w.signIn('user_b')
-  assert.equal(await w.gate.shown('co1'), false, 'user_b is a member')
+  assert.equal(await w.gate.shown('co1'), false, 'user_b is not in co1')
   assert.deepEqual(w.requests, ['user_a', 'user_b'], 'nothing asked while signed out; user_b with their own session')
   w.signIn('user_a')
   assert.equal(await w.gate.shown('co1'), true)
@@ -136,7 +160,7 @@ test('an answer that lands after a sign-in or sign-out is dropped, and is not ke
   let user: string | null = 'user_a'
   const gate = createTomariGate({
     role: () => new Promise(resolve => { releases.push(resolve) }),
-    insightsOn: () => true,
+    tomariOn: () => true,
     userId: () => user,
   })
   const pending = gate.shown('co1')
@@ -146,11 +170,12 @@ test('an answer that lands after a sign-in or sign-out is dropped, and is not ke
   assert.equal(releases.length, 2, 'user_b is asked on their own')
   releases[0]('owner')
   assert.equal(await pending, false, 'read for user_a, answered after user_b signed in')
-  releases[1]('member')
-  assert.equal(await next, false)
+  releases[1](null)
+  assert.equal(await next, false, 'user_b is not in the company')
   const again = gate.shown('co1')
-  assert.equal(releases.length, 2, 'user_b\'s own answer is kept')
-  assert.equal(await again, false, 'and user_a\'s late owner answer was not')
+  assert.equal(releases.length, 3, 'user_b\'s unknown answer is asked again, user_a\'s late one was not kept')
+  releases[2](null)
+  assert.equal(await again, false)
 })
 
 test('the same account signing in again never takes the role read with the session before', async () => {
@@ -158,7 +183,7 @@ test('the same account signing in again never takes the role read with the sessi
   let user: string | null = 'user_a'
   const gate = createTomariGate({
     role: () => new Promise(resolve => { releases.push(resolve) }),
-    insightsOn: () => true,
+    tomariOn: () => true,
     userId: () => user,
   })
   const before = gate.shown('co1')
@@ -173,10 +198,12 @@ test('the same account signing in again never takes the role read with the sessi
   const fresh = gate.shown('co1')
   releases[1]('owner')
   assert.equal(await pendingOld, false, 'read with the session before the sign-in')
-  releases[2]('member')
-  assert.equal(await fresh, false, 'the new session\'s answer')
-  assert.equal(await gate.shown('co1'), false, 'the late owner answer was never kept')
-  assert.equal(releases.length, 3)
+  releases[2](null)
+  assert.equal(await fresh, false, 'the new session\'s answer: not in the company now')
+  const after = gate.shown('co1')
+  assert.equal(releases.length, 4, 'the late owner answer was never kept: asked again')
+  releases[3](null)
+  assert.equal(await after, false)
 })
 
 test('an unknown role is never kept: not shown while unknown, shown once the server answers', async () => {
@@ -184,7 +211,7 @@ test('an unknown role is never kept: not shown while unknown, shown once the ser
   let asked = 0
   const gate = createTomariGate({
     role: async () => { asked++; if (role === 'fails') throw new Error('offline'); return role },
-    insightsOn: () => true,
+    tomariOn: () => true,
     userId: () => 'user_a',
     now: () => 0,
   })
@@ -204,7 +231,7 @@ test('a server that never answers holds the shared read only until its timeout: 
   }) as unknown as typeof fetch
   const gate = createTomariGate({
     role: companyId => companyRoleFromServer('https://acb.example', ['s=1'], companyId, hanging, 20),
-    insightsOn: () => true,
+    tomariOn: () => true,
     userId: () => 'user_a',
   })
   // AbortSignal.timeout's timer does not hold the event loop open (the app's does stay open).
@@ -216,13 +243,13 @@ test('a server that never answers holds the shared read only until its timeout: 
   assert.equal(asked, 2, 'the two questions shared one read; after the timeout the next one reads again')
 })
 
-test('a demotion shows within the minute', async () => {
-  const roles = { user_a: { co1: 'owner' } }
+test('a member who left the company stops seeing とまり within the minute', async () => {
+  const roles: Record<string, Record<string, string>> = { user_a: { co1: 'member' } }
   const w = counted(roles)
   assert.equal(await w.gate.shown('co1'), true)
-  roles.user_a.co1 = 'admin'
+  roles.user_a = {}
   w.tick(ROLE_KEPT_MS - 1)
   assert.equal(await w.gate.shown('co1'), true, 'still the kept answer')
   w.tick(1)
-  assert.equal(await w.gate.shown('co1'), false, 'read again after a minute: an admin sees nothing of とまり')
+  assert.equal(await w.gate.shown('co1'), false, 'read again after a minute: no longer in the company')
 })

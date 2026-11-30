@@ -143,6 +143,11 @@ export interface ChatServerConfig extends AgentHost {
    */
   secondOpinionAllowed?: (companyId: string) => Promise<boolean>
   /**
+   * Whether this conversation's turns may have 「もう一方の AI に聞く」 at all (a narrowed turn may not, turn-tools.ts);
+   * absent = yes. False: the turn neither gets the tool nor is told of it.
+   */
+  secondOpinionOffered?: (conversationId: string) => boolean
+  /**
    * 「ブラウザ操作」's request (browser-request/tools.ts; agent-browser.md "The card, the IPC and the request
    * tool"): undefined while the switch is off (no opt-in on this PC) — then the tool does not exist. `onPlan` puts the
    * plan's card into the reply (a reference; the card reads the server).
@@ -583,7 +588,8 @@ export async function startChatServer(config: ChatServerConfig) {
     const stopSecondOpinion = () => secondOpinionAbort.abort()
     if (c.req.raw.signal.aborted) stopSecondOpinion(); else c.req.raw.signal.addEventListener('abort', stopSecondOpinion, { once: true })
     const runSecondOpinion = config.runSecondOpinion
-    const namedTargets = ownWords && !aiTurnStep && connection.ownsConversation && runSecondOpinion && appSessionId && companyRootPath ? askedTargets(authMode, messages) : []
+    const namedTargets = ownWords && !aiTurnStep && connection.ownsConversation && runSecondOpinion && appSessionId && companyRootPath
+      && (config.secondOpinionOffered?.(appSessionId) ?? true) ? askedTargets(authMode, messages) : []
     // The company decides first (owner decision 2026-11-02): forbidden or unknown = no tool, so
     // nothing of the company reaches the other vendor from this turn.
     const secondOpinionAllowed = config.secondOpinionAllowed

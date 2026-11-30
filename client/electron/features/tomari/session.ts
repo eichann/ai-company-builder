@@ -30,7 +30,7 @@ export interface TomariSessionDeps {
   store: TomariStore
   /** The signed-in member (services/session.ts); null = nobody. */
   userId: () => string | null
-  /** Who sees とまり (`gate.ts`, stage 1: the company's owner with 「気づき」 on). Absent = nobody. */
+  /** Who sees とまり (`gate.ts`: a member of the company with 「とまりを使う」 on). Absent = nobody. */
   shown?: (companyId: string) => Promise<boolean>
   /** Why the member's agent cannot run とまり now (T5's `tomariAgentRefusal`), or null. */
   agentRefusal?: () => string | null
@@ -108,7 +108,7 @@ export function createTomariSession(deps: TomariSessionDeps) {
     async open(companyId: string): Promise<TomariOpenResult> {
       const userId = deps.userId()
       if (!userId || !deps.store.forSignedIn(companyId)) return { offered: false, reason: 'signed-out' }
-      // The one gate (stage 1): anyone else gets no id, so no turn of theirs is ever とまり's.
+      // The one gate: anyone else gets no id, so no turn of theirs is ever とまり's.
       if (!deps.shown || !(await deps.shown(companyId).catch(() => false))) return { offered: false, reason: 'not-shown' }
       if (deps.agentRefusal?.()) return { offered: false, reason: 'agent' }
       // The sign-in may have changed while the gate was asked.

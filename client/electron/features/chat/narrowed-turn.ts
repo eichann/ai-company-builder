@@ -5,8 +5,8 @@
 //
 // The connection is the one place every model request of a conversation passes — a first turn, a resumed one, a
 // recovery's new session — so none of them can carry the tools a narrowed turn must not have: the agent's own tools are
-// cut to its read tools (`ownTools: 'read'`), and 「Web で調べる」 and 「ブラウザ操作」 are dropped even if a caller built
-// them. An agent that cannot honour it (registry `dropsOwnTools`) refuses the turn instead of running wider.
+// cut to its read tools (`ownTools: 'read'`), and 「Web で調べる」, 「ブラウザ操作」 and 「もう一方の AI に聞く」 are dropped even
+// if a caller built them. An agent that cannot honour it (registry `dropsOwnTools`) refuses the turn instead of running wider.
 import type { UIMessage } from 'ai'
 import type { AgentConnection } from '../../agents/connection'
 import type { RecordToolProvider } from '../../records/tools'
@@ -77,9 +77,10 @@ export function narrowedConnection(connection: AgentConnection, agent: AgentId, 
       const refused = agentCanNarrowTo(turn.tools, can) ? turn.refusedFor(can) : (turn.refusedFor(can) ?? NARROWED_TURN_REFUSAL)
       if (refused) throw new Error(refused)
       const { tools } = turn
-      const { webResearch, browserRequest, browserInspect, ...rest } = request
+      const { webResearch, browserRequest, browserInspect, secondOpinion, ...rest } = request
       const narrowed = {
         ...rest,
+        ...(tools.secondOpinion && secondOpinion ? { secondOpinion } : {}),
         ...(tools.webResearch && webResearch ? { webResearch } : {}),
         ...(tools.browser && browserRequest ? { browserRequest } : {}),
         ...(tools.browser && browserInspect ? { browserInspect } : {}),

@@ -1,4 +1,4 @@
-import { useCallback, useMemo, useState, type ReactNode } from 'react'
+import { useCallback, useMemo, useRef, useState, type ReactNode } from 'react'
 import type { ChatSession } from '../../../../shared/chat-history'
 import type { ConsultationTopic } from '../../../../shared/consultation-topics'
 import type { TomariScreenView } from '../../../../shared/tomari-screen'
@@ -116,18 +116,24 @@ export function useTomariSlot({ companyId: company, userId, character, ports, mi
     void readMemoRecords(c, memoRecordIds(view), reads).then(t => { if (onScreen.current === k && t) setTitles(t) })
   }, [onScreen, reads])
 
-  // Opened once when the company comes on screen (and shown), then read again whenever main says it changed.
+  // Opened when the company comes on screen and again when the settings close (「とまりを使う」 may have changed: main's
+  // gate answers anew), then read again whenever main says it changed.
+  const fresh = useRef(true)
   const subscribe = useCallback((listener: (payload: undefined) => void) => {
     if (!companyId) return undefined
+    void keyEpoch
+    fresh.current = true
     listener(undefined)
     return subscribeTomari(companyId, () => listener(undefined), reads)
-  }, [companyId, reads])
+  }, [companyId, reads, keyEpoch])
   useIpcEvent(subscribe, () => {
     if (!companyId || !key) return
     const c = companyId
     const k = key
+    const reopen = fresh.current
+    fresh.current = false
     void (async () => {
-      const opened = held?.key === k && held.conversationId ? { offered: true as const, conversationId: held.conversationId }
+      const opened = !reopen && held?.key === k && held.conversationId ? { offered: true as const, conversationId: held.conversationId }
         : await openTomari(c, reads)
       if (onScreen.current !== k) return
       setHeld({ key: k, conversationId: opened.offered ? opened.conversationId : null, view: held?.key === k ? held.view : null })

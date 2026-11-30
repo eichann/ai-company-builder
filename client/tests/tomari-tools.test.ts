@@ -54,10 +54,10 @@ test('とまり\'s turn lacks file writing, shell, web, browser, Drive, actions 
   // An isTomari that throws narrows (never wider).
   assert.equal(turnToolsOf(tomariTurnNarrowing({ isTomari: () => { throw new Error('x') }, reads: () => [] }), 'other'), TOMARI_TOOLS)
   assert.deepEqual({ ...TOMARI_TOOLS }, {
-    ownTools: 'read', webResearch: false, browser: false, drive: false, actionsAtRequest: false, othersInRecords: false,
+    ownTools: 'read', webResearch: false, browser: false, drive: false, actionsAtRequest: false, othersInRecords: false, secondOpinion: false,
   })
   assert.deepEqual({ ...CONSULTATION_TOOLS }, {
-    ownTools: 'all', webResearch: true, browser: true, drive: true, actionsAtRequest: true, othersInRecords: true,
+    ownTools: 'all', webResearch: true, browser: true, drive: true, actionsAtRequest: true, othersInRecords: true, secondOpinion: true,
   })
 })
 
@@ -134,9 +134,10 @@ const builtTools = {
   webResearch: { execute: async () => '' },
   browserRequest: { description: 'x', execute: async () => '' },
   browserInspect: { description: 'x', execute: async () => '' },
-} as unknown as Pick<Parameters<AgentConnection['createChatModel']>[0], 'webResearch' | 'browserRequest' | 'browserInspect'>
+  secondOpinion: { tools: [{ id: 'mcp__acb_second_opinion__ask_codex', target: 'codex' }] },
+} as unknown as Pick<Parameters<AgentConnection['createChatModel']>[0], 'webResearch' | 'browserRequest' | 'browserInspect' | 'secondOpinion'>
 
-test('とまり\'s requests go without its own tools, 「Web で調べる」 and 「ブラウザ操作」 even when a caller built them', () => {
+test('とまり\'s requests go without its own tools, 「Web で調べる」, 「ブラウザ操作」 and 「もう一方の AI に聞く」 even when a caller built them', () => {
   const { connection, seen } = fakeConnection()
   const narrowed = narrowedConnection(connection, 'claude-code', narrowing)
   narrowed.createChatModel({ appSessionId: TOMARI, ...builtTools })
@@ -144,10 +145,12 @@ test('とまり\'s requests go without its own tools, 「Web で調べる」 and
   assert.equal(seen[0].webResearch, undefined)
   assert.equal(seen[0].browserRequest, undefined)
   assert.equal(seen[0].browserInspect, undefined)
+  // 「もう一方の AI に聞く」: after ［忘れて］ its material could carry forgotten words to the other vendor's AI (owner 2026-11-30).
+  assert.equal(seen[0].secondOpinion, undefined)
   // Another consultation: exactly as given.
   narrowed.createChatModel({ appSessionId: 'other', ...builtTools })
   assert.equal(seen[1].ownTools, undefined)
-  assert.ok(seen[1].webResearch && seen[1].browserRequest && seen[1].browserInspect)
+  assert.ok(seen[1].webResearch && seen[1].browserRequest && seen[1].browserInspect && seen[1].secondOpinion)
 })
 
 test('とまり\'s turn on an agent without dropsOwnTools is refused before the agent is asked', () => {
@@ -158,7 +161,7 @@ test('とまり\'s turn on an agent without dropsOwnTools is refused before the 
   }
 })
 
-test('the chat server config: とまり\'s conversation gets no 「Web で調べる」 or 「ブラウザ操作」, and its connection is narrowed', () => {
+test('the chat server config: とまり\'s conversation gets no 「Web で調べる」, 「ブラウザ操作」 or 「もう一方の AI に聞く」, and its connection is narrowed', () => {
   const plans = { requestAvailable: () => true, request: async () => ({}) }
   const deps = {
     narrowing,
@@ -172,6 +175,9 @@ test('the chat server config: とまり\'s conversation gets no 「Web で調べ
   const turn = (conversationId: string) => ({ companyId: 'co', conversationId, signal, onPlan: () => {}, onCard: () => {} })
   assert.equal(config.createBrowserRequest?.(turn(TOMARI)), undefined)
   assert.ok(config.createBrowserRequest?.(turn('other')))
+  // 「もう一方の AI に聞く」: とまり's turn is neither given the tool nor told of it; an ordinary consultation keeps it.
+  assert.equal(config.secondOpinionOffered?.(TOMARI), false)
+  assert.equal(config.secondOpinionOffered?.('other'), true)
   assert.throws(() => config.createConnection!('codex', {} as never).createChatModel({ appSessionId: TOMARI }), { message: TOMARI_AGENT_REFUSAL })
 })
 

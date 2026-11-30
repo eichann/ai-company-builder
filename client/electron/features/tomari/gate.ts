@@ -1,8 +1,9 @@
-// Who sees とまり (とまり design §8-2, stage 1: 「まずオーナー本人だけ」): the one gate every とまり part asks — the
-// conversation (T10), its settings (T14), the call key and the inbox's box (T11), 「頼んだこと」 (T12). The rule itself is
-// `tomariShownTo` (client/shared/tomari-gate.ts); this reads its two facts for the member signed in now: their role in the
-// company, as the server answers it with their session, and their 「気づき」 switch (the watch's answer). Anything not
-// known (offline, an older server, not read yet, nobody signed in) is "not shown".
+// Who sees とまり (owner decision 2026-11-30: every member, with their own 「とまりを使う」 on): the one gate every とまり
+// part asks — the conversation (T10), the call key and the inbox's box (T11), 「頼んだこと」 (T12), the Mac notification
+// (T15). The rule itself is `tomariShownTo` (client/shared/tomari-gate.ts); this reads its two facts for the member signed
+// in now: their role in the company, as the server answers it with their session (any role: it says they belong to the
+// company now), and their 「とまりを使う」 (T14's setting). Anything not known (offline, an older server, not read yet,
+// nobody signed in, not in the company) is "not shown".
 //
 // The role is read once and kept (polling-reduction plan: every 「とまりが変わった」 asks the gate two or three times, and
 // a handed consultation writes とまり's file every minute): per member × company, for ROLE_KEPT_MS on a clock that never
@@ -10,14 +11,14 @@
 // after it is dropped). Only a definite role is kept: an unknown one is asked again at the next question.
 import { tomariShownTo, type TomariGateRole } from '../../../shared/tomari-gate'
 
-/** How long a role read from the server answers the gate (a demotion shows within this). */
+/** How long a role read from the server answers the gate (leaving the company shows within this). */
 export const ROLE_KEPT_MS = 60_000
 
 export interface TomariGateDeps {
   /** The member's role in the company as the server answers it now (null: not known). */
   role: (companyId: string) => Promise<TomariGateRole | null>
-  /** The member's 「気づき」 switch is on for this company (the server's answer this app holds). */
-  insightsOn: (companyId: string) => boolean
+  /** The signed-in member's own 「とまりを使う」 (T14, this PC, per account; on by default). */
+  tomariOn: () => boolean
   /** The member signed in now (null: nobody, so not shown and nothing asked). */
   userId: () => string | null
   /** A clock that never goes back (ms); default `performance.now()`. */
@@ -56,8 +57,11 @@ export function createTomariGate(deps: TomariGateDeps) {
   return {
     async shown(companyId: string): Promise<boolean> {
       const userId = deps.userId()
-      const role = userId ? await roleOf(userId, companyId) : null
-      return tomariShownTo({ role, insightsOn: deps.insightsOn(companyId) })
+      // Switched off: nothing of とまり, and nothing asked of the server for it.
+      const tomariOn = deps.tomariOn()
+      const role = userId && tomariOn ? await roleOf(userId, companyId) : null
+      // Turned off while the role was read: still off.
+      return tomariShownTo({ role, tomariOn: tomariOn && deps.tomariOn() })
     },
     /** Sign-in or sign-out: every role kept or being read belongs to the session before. */
     forget(): void {

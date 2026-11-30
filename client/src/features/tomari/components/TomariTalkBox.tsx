@@ -42,6 +42,8 @@ function grow(el: HTMLTextAreaElement | null) {
   if (!el) return
   el.style.height = 'auto'
   const three = el.clientHeight
+  // Not laid out (mounted in a closed panel): keep its three rows rather than fix a height of 0.
+  if (!three) return
   el.style.height = `${Math.min(el.scrollHeight, Math.round((three * MAX_LINES) / 3))}px`
 }
 

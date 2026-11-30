@@ -96,7 +96,7 @@ const writes: TomariWrites = {
 const keys: TomariKeyReads = {
   getTomariSettings: async () => {
     const chosen = new URLSearchParams(location.search).get('callkey')
-    return { settings: { compaction: 'normal', callKey: chosen ? JSON.parse(chosen) as TomariCallKey : null }, agentId: 'claude-code', heard: null }
+    return { settings: { enabled: true, compaction: 'normal', callKey: chosen ? JSON.parse(chosen) as TomariCallKey : null }, agentId: 'claude-code', heard: null }
   },
 }
 // T15: what the chat said of とまり being in front of the member (main holds its Mac notification meanwhile).

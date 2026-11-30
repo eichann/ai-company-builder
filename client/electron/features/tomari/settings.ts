@@ -19,6 +19,8 @@ export interface TomariSettingsDeps {
 }
 
 export interface TomariSettingsStore {
+  /** The signed-in member's 「とまりを使う」 (main's gate); false when nobody is signed in. */
+  enabled(): boolean
   /** The screen's view; null when nobody is signed in. */
   view(): TomariSettingsView | null
   /** A change from the screen; null when refused (not a step / key) or nobody is signed in. */
@@ -42,6 +44,10 @@ export function createTomariSettings(deps: TomariSettingsDeps): TomariSettingsSt
   })
 
   return {
+    enabled() {
+      const userId = deps.userId()
+      return userId ? stored(userId).enabled : false
+    },
     view() {
       const userId = deps.userId()
       return userId ? viewOf(userId) : null
