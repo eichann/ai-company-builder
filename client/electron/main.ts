@@ -770,15 +770,14 @@ registerWritingStyleIpc(ipc, writingStyles)
 // lane B ▼
 // とまり's settings on this PC, per account (T14); T10's session reads `tomariSettings` for its turns.
 const tomariSettings = createTomariSettings({ config, userId: session.userId })
-registerTomariIpc(ipc, tomariSettings)
 registerContactIpc(ipc, { baseUrl: getServerApiUrl, cookies: session.cookies, changed: companyId => inFlightReads.changed(companyId) })
 registerInsightsIpc(ipc, insights)
 // とまり (features/tomari): its own file per account × company on this PC (T2), and its one conversation in the chat (T10).
-// Stage 1 shows とまり only where the member's 「気づき」 is on (the screen adds: the company's owner).
-// Who sees とまり (stage 1: the company's owner with 「気づき」 on): the one gate every とまり part asks (tomari:shown).
+// Who sees とまり (owner decision 2026-11-30: every member of the company, with their own 「とまりを使う」 on — 「気づき」
+// is not asked): the one gate every とまり part asks (tomari:shown).
 const tomariGate = createTomariGate({
   role: companyId => companyRoleFromServer(getServerApiUrl(), session.cookies(), companyId),
-  insightsOn: companyId => insights.state(companyId).available,
+  tomariOn: () => tomariSettings.enabled(),
   // The role is kept a minute per member × company; sign-in and sign-out forget it (below, registerAuthIpc).
   userId: session.userId,
 })
@@ -838,7 +837,7 @@ lifecycle.beforeQuit(() => tomariAsked.closing())
 const tomariSession = createTomariSession({
   store: tomariStore,
   userId: session.userId,
-  // Stage 1's gate (the company's owner with 「気づき」 on), and only on an agent that can run it with とまり's tools alone (T5).
+  // The one gate (a member of the company with 「とまりを使う」 on), and only on an agent that can run it with とまり's tools alone (T5).
   shown: companyId => tomariGate.shown(companyId),
   agentRefusal: () => tomariAgentRefusal(AGENTS[config.authMode()].capabilities),
   // 「とまりが覚え直すまでの長さ」 (T14) goes to T3 for とまり's turns only.
@@ -846,6 +845,8 @@ const tomariSession = createTomariSession({
   changed: companyId => appWindow.send('tomari:changed', { companyId }),
   saved: (handle, messages) => tomariAsked.conversationSaved(handle, messages),
 })
+// 「とまりを使う」 off closes とまり's conversation in main too (no turn, read or save from a screen still holding its id).
+registerTomariIpc(ipc, tomariSettings, { switchedOff: () => tomariSession.closeAll() })
 registerTomariConversationIpc(ipc, {
   session: tomariSession, gate: tomariGate, isMainWindow: senderId => mainWindowHost.isWindow(senderId),
   onScreen: companyId => tomariOnScreen.set(companyId),

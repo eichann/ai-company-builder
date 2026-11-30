@@ -339,7 +339,7 @@ export const writingStyleCalls = (port: WritingStyleWrites = window.electronAPI)
 /** とまり's settings on this PC, the member's own (「とまりが覚え直すまでの長さ」, the key that calls とまり). */
 export type TomariSettingsPort = ElectronPort<'getTomariSettings' | 'setTomariSettings' | 'isTomariShown'>
 
-/** Whether とまり shows for the member in this company at all (main's one gate; stage 1: the owner with 「気づき」 on). */
+/** Whether とまり shows for the member in this company at all (main's one gate: a member of the company, 「とまりを使う」 on). */
 export async function isTomariShown(companyId: string, port: TomariSettingsPort = window.electronAPI): Promise<boolean> {
   try { return (await port.isTomariShown(companyId)) === true } catch { return false }
 }

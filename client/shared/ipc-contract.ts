@@ -1004,7 +1004,7 @@ export interface IpcInvokeChannels {
   'insights:mark': { args: [companyId: string, key: string, input: InsightMarkInput]; result: InsightMarkResult }
   // とまり's one conversation (tomari-screen.ts, features/tomari/conversation-ipc.ts): the signed-in member's own, main
   // window only; kept in とまり's file, never in the chat history. null = refused (not this member's, the line is gone).
-  /** Whether anything of とまり shows for the member in this company (stage 1: the company's owner with 「気づき」 on). */
+  /** Whether anything of とまり shows for the member in this company (a member of it with 「とまりを使う」 on). */
   'tomari:shown': { args: [companyId: string]; result: boolean }
   'tomari:open': { args: [companyId: string]; result: TomariOpenResult }
   /** とまり's conversation is the one shown in the main window's chat now (`companyId`), or none (null): T15's 「開いている間は鳴らさない」. */

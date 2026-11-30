@@ -70,10 +70,33 @@ test('the line beside the length: 「効いていません」, 「確かめら�
   expectNoPageErrors(state)
 })
 
-test('the とまり part is not there at all when main\'s gate says とまり does not show for this member', async ({ page }) => {
+test('where main\'s gate does not show とまり (role unknown), only 「とまりを使う」 is there, none of the rest', async ({ page }) => {
   const state = await openPreview(page, 'download-folders', { tab: 'mine', tomarishown: 'no' })
-  await expect(settings(page).getByText('AI に任せること').first()).toBeVisible()
-  await expect(part(page)).toHaveCount(0)
+  await expect(part(page).getByRole('switch', { name: 'とまりを使う' })).toHaveAttribute('aria-checked', 'true')
   await expect(settings(page).getByText('とまりが覚え直すまでの長さ')).toHaveCount(0)
+  await expect(part(page).locator('[data-tomari-call-key]')).toHaveCount(0)
   expectNoPageErrors(state)
+})
+
+test('「とまりを使う」 off hides the rest and is saved at once; on again brings it back', async ({ page }) => {
+  const state = await openPreview(page, 'download-folders', { tab: 'mine' })
+  const toggle = part(page).getByRole('switch', { name: 'とまりを使う' })
+  await expect(toggle).toHaveAttribute('aria-checked', 'true')
+  await toggle.click()
+  await expect(toggle).toHaveAttribute('aria-checked', 'false')
+  expect(await saved(page)).toEqual([{ enabled: false }])
+  await expect(settings(page).getByText('とまりが覚え直すまでの長さ')).toHaveCount(0)
+  await toggle.click()
+  await expect(toggle).toHaveAttribute('aria-checked', 'true')
+  await expect(settings(page).getByText('とまりが覚え直すまでの長さ')).toBeVisible()
+  expectNoPageErrors(state)
+})
+
+test('on an agent とまり cannot run on (Codex), one line says so', async ({ page }) => {
+  const state = await openPreview(page, 'download-folders', { tab: 'mine', tomari: 'codex' })
+  await expect(part(page).locator('[data-tomari-agent-refusal]')).toHaveText('この AI では、とまりをまだ使えません。とまりは Claude Code で使えます。')
+  expectNoPageErrors(state)
+  const claude = await openPreview(page, 'download-folders', { tab: 'mine' })
+  await expect(part(page).locator('[data-tomari-agent-refusal]')).toHaveCount(0)
+  expectNoPageErrors(claude)
 })

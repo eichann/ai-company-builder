@@ -1,11 +1,13 @@
 /**
- * とまり's settings on this PC, per person (とまり design §4-4, §2-1, piece T14): 「とまりが覚え直すまでの長さ」 (a step of
+ * とまり's settings on this PC, per person (とまり design §4-4, §2-1, piece T14): 「とまりを使う」 (on by default; off hides
+ * everything of とまり — main's gate reads it, owner decision 2026-11-30), 「とまりが覚え直すまでの長さ」 (a step of
  * context-compaction.ts) and the key that calls とまり (T11 listens for it). Pure: main keeps them
  * (`electron/features/tomari/settings.ts`, config.json per account), the settings screen shows them.
  *
  * Invariants:
  * - Only a step's name is stored, never tokens (the steps' numbers may change with the trial, §8-3).
  * - Anything stored that does not read as a step or a key reads as the default; a change that is not one is refused.
+ * - 「とまりを使う」 is off only when exactly `false` was stored: anything else (nothing stored, an older app's file) is on.
  * - The line beside the setting comes from the agent's own answer (T3's report) for the agent in use now, never from
  *   what was asked: 「効いています」 only when that agent said so.
  */
@@ -61,6 +63,8 @@ export function formatCallKey(key: TomariCallKey, mac: boolean): string {
 }
 
 export interface TomariSettings {
+  /** 「とまりを使う」: off hides the pinned row, the inbox's box, the key strip, ⌘K's rows, 「頼んだこと」 and notifications. */
+  enabled: boolean
   compaction: ContextCompactionLength
   /** null = the default key (`defaultTomariCallKey` of the platform). */
   callKey: TomariCallKey | null
@@ -70,19 +74,25 @@ export interface TomariSettings {
 export function readTomariSettings(raw: unknown): TomariSettings {
   const v = (raw && typeof raw === 'object' ? raw : {}) as Record<string, unknown>
   return {
+    enabled: v.enabled !== false,
     compaction: isContextCompactionLength(v.compaction) ? v.compaction : DEFAULT_TOMARI_COMPACTION,
     callKey: isTomariCallKey(v.callKey) ? { code: v.callKey.code, meta: v.callKey.meta, ctrl: v.callKey.ctrl, alt: v.callKey.alt, shift: v.callKey.shift } : null,
   }
 }
 
 /** A change from the screen: each field present must be valid, or nothing changes. */
-export type TomariSettingsChange = { compaction?: ContextCompactionLength; callKey?: TomariCallKey | null }
+export type TomariSettingsChange = { enabled?: boolean; compaction?: ContextCompactionLength; callKey?: TomariCallKey | null }
 
 export function applyTomariSettingsChange(current: TomariSettings, change: unknown): TomariSettings | null {
   if (!change || typeof change !== 'object') return null
   const c = change as Record<string, unknown>
   const next = { ...current }
   let any = false
+  if ('enabled' in c) {
+    if (typeof c.enabled !== 'boolean') return null
+    next.enabled = c.enabled
+    any = true
+  }
   if ('compaction' in c) {
     if (!isContextCompactionLength(c.compaction)) return null
     next.compaction = c.compaction

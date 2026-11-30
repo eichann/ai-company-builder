@@ -1,6 +1,6 @@
 // とまり's one conversation for the screen (features/tomari/session.ts, piece T10). Main window only: とまり is shown in
 // the main window's chat and nowhere else (it never opens in a window of its own).
-//   tomari:shown(companyId)                        whether anything of とまり shows (gate.ts: the owner with 気づき on)
+//   tomari:shown(companyId)                        whether anything of とまり shows (gate.ts: a member with 「とまりを使う」 on)
 //   tomari:open(companyId)                         its conversation id, or not offered
 //   tomari:getSession / saveSession / flushSession  the conversation in the chat's history shape (flush: on unload)
 //   tomari:view(companyId)                         「とまりが覚えていること」 and 「ここで覚え直しました」

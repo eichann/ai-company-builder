@@ -699,6 +699,20 @@ if (params.get('insights')) {
     },
   } satisfies Partial<ElectronAPI>)
 }
+// ?tomari=1: main's gate offers とまり (its conversation id; nothing remembered, no 「頼んだこと」): its box sits at the top
+// of 受け箱 whether 「気づきを出す」 is on or off.
+if (params.get('tomari') === '1') {
+  Object.assign(api, {
+    openTomari: async (companyId: string) => ({ offered: true as const, conversationId: `tomari-preview-${companyId}` }),
+    // The box's microphone: no voice input here.
+    voiceInput: {
+      capabilities: async () => ({ available: false, reason: '', retryable: false }),
+      devices: async () => ({ ok: true, devices: [] }),
+      start: async () => {}, stop: async () => {}, cancel: async () => {},
+      onEvent: () => () => {}, onLevel: () => () => {}, onState: () => () => {},
+    } as never,
+  } satisfies Partial<ElectronAPI>)
+}
 // ?manual=1&chat=live: what 「AIへの相談」 answers (the manual's chapters 6–9). A request opens a
 // reply stream; its words choose the fixed reply (LIVE_REPLIES), which may stay open (the AI still
 // working, a question or a confirmation waiting) until the picture is taken.

@@ -12,7 +12,7 @@ import type { TomariReviewResult, TomariReviewTarget } from '../../../shared/tom
 export type TomariReads = ElectronPort<'openTomari' | 'getTomariSession' | 'getTomariView' | 'onTomariChanged' | 'getConsultationTopics'>
 export type TomariWrites = ElectronPort<'saveTomariSession' | 'flushTomariSession' | 'setTomariMemoLine' | 'forgetTomariMemoLine' | 'forgetAllTomari' | 'continueTomari'>
 
-/** とまり's conversation id for this member in this company, or not offered (main's one gate: stage 1, the owner with 気づき on). */
+/** とまり's conversation id for this member in this company, or not offered (main's one gate: a member of the company with 「とまりを使う」 on). */
 export async function openTomari(companyId: string, reads: TomariReads = window.electronAPI): Promise<TomariOpenResult> {
   try { return (await reads.openTomari(companyId)) ?? { offered: false, reason: 'no-answer' } } catch { return { offered: false, reason: 'unreachable' } }
 }

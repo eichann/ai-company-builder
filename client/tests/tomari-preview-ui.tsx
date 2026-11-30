@@ -6,6 +6,7 @@ import type { TomariScreenView } from '../shared/tomari-screen'
 import type { TomariReads, TomariWrites } from '../src/features/tomari/api'
 import type { TomariCallKey } from '../shared/tomari-settings'
 import type { TomariKeyReads, TomariScreenPort } from '../src/features/tomari/api'
+import { useSyncExternalStore } from 'react'
 import { useTomariSlot } from '../src/features/tomari/hooks/useTomariSlot'
 import { WatchCharacter } from '../src/features/watch/components/WatchCharacter'
 
@@ -57,9 +58,20 @@ const tellChanged = () => { for (const l of [...changedListeners]) l({ companyId
   tellChanged()
 }
 
+// __acbTomariSettingsClosed(on): the member closed the settings with 「とまりを使う」 on / off (main's gate answers so from then).
+let tomariOn = true
+let settingsEpoch = 0
+const epochListeners = new Set<() => void>()
+;(window as unknown as { __acbTomariSettingsClosed: (on: boolean) => void }).__acbTomariSettingsClosed = on => {
+  tomariOn = on
+  settingsEpoch++
+  for (const l of [...epochListeners]) l()
+}
+const subscribeEpoch = (l: () => void) => { epochListeners.add(l); return () => { epochListeners.delete(l) } }
+
 const reads: TomariReads = {
   // ?shown=no: T10's gate says とまり is not shown to this member (nothing of it, T11's calls included).
-  openTomari: async () => (new URLSearchParams(location.search).get('shown') === 'no' ? { offered: false, reason: 'not-shown' } : { offered: true, conversationId: ID }),
+  openTomari: async () => (new URLSearchParams(location.search).get('shown') === 'no' || !tomariOn ? { offered: false, reason: 'not-shown' } : { offered: true, conversationId: ID }),
   getTomariSession: async () => session,
   getTomariView: async () => view,
   onTomariChanged: listener => { changedListeners.add(listener); return () => { changedListeners.delete(listener) } },
@@ -96,7 +108,7 @@ const writes: TomariWrites = {
 const keys: TomariKeyReads = {
   getTomariSettings: async () => {
     const chosen = new URLSearchParams(location.search).get('callkey')
-    return { settings: { compaction: 'normal', callKey: chosen ? JSON.parse(chosen) as TomariCallKey : null }, agentId: 'claude-code', heard: null }
+    return { settings: { enabled: true, compaction: 'normal', callKey: chosen ? JSON.parse(chosen) as TomariCallKey : null }, agentId: 'claude-code', heard: null }
   },
 }
 // T15: what the chat said of とまり being in front of the member (main holds its Mac notification meanwhile).
@@ -105,8 +117,10 @@ const PORTS = { reads, writes, keys, screen }
 
 /** The pinned とまり the preview's ChatPanel gets (null until it was opened), and T11's ways to call it. */
 export function useTomariPreview(onOpenConversation?: (conversationId: string) => void) {
+  // AppShell hands the settings' open / closed state (`keyEpoch`): closing them is when the switch may have changed.
+  const keyEpoch = useSyncExternalStore(subscribeEpoch, () => settingsEpoch)
   return useTomariSlot({
-    companyId: 'preview-company', userId: 'preview-user', ports: PORTS, onOpenConversation,
+    companyId: 'preview-company', userId: 'preview-user', ports: PORTS, onOpenConversation, keyEpoch,
     character: (state, size) => <WatchCharacter memberId="preview-user" rerolls={0} size={size} state={state} />,
   })
 }

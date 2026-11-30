@@ -18,7 +18,7 @@ import type { TomariMemberStore, TomariStore } from './store'
 
 export interface TomariAskedDeps {
   store: Pick<TomariStore, 'forSignedIn'>
-  /** T10's gate (stage 1: the company's owner with 気づき on). */
+  /** T10's gate (a member of the company with 「とまりを使う」 on). */
   shown: (companyId: string) => Promise<boolean>
   /** とまり's conversation id for the member signed in now (T10's `tomariConversationId`), or null. */
   conversationIdOf: (companyId: string) => string | null
