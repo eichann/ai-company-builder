@@ -351,38 +351,24 @@ test('a relayed message never gives its turn the person\'s power, even with a ma
   assert.deepEqual(asked, [false])
 })
 
-test('words relayed to a consultation whose turn runs wait: the chat server refuses them into the running turn', async () => {
-  const dir = makeTempDir('acb-relay-cli-')
-  roots.push(dir)
-  // A Claude Code that never answers: the first turn stays running. (The turn's PATH is the test's empty shell env:
-  // the full path, which macOS and Linux both have.)
-  const cli = path.join(dir, 'claude')
-  fs.writeFileSync(cli, '#!/bin/sh\nexec /bin/sleep 20\n', { mode: 0o755 })
-  const { server, post } = await chatServer(cli)
-  const first = new AbortController()
-  try {
-    const running = post({ messages: [{ id: 'm', role: 'user', parts: [{ type: 'text', text: '資料を作って' }] }] }, first.signal).catch(() => null)
-    let busy = 0
-    for (let i = 0; i < 50 && busy !== 409; i++) {
-      await new Promise(resolve => setTimeout(resolve, 100))
-      if (!server.turns.isRunning('conv-1')) continue
-      const res = await post({ messages: [{ id: 'm', role: 'user', parts: [{ type: 'text', text: '資料を作って' }] }, relayUiMessage()] })
-      busy = res.status
-      await res.text().catch(() => '')
-    }
-    assert.equal(busy, 409)
-    // Another consultation's relay is not held back by this one's turn.
-    const other = new AbortController()
-    const res = await post({ appSessionId: 'conv-2', messages: [relayUiMessage()] }, other.signal)
-    assert.notEqual(res.status, 409)
-    other.abort()
-    await res.text().catch(() => '')
-    first.abort()
-    await running
-  } finally {
-    first.abort()
-    server.server.close()
-  }
+test('a consultation is busy for relayed words from a request\'s arrival until its response ends, and only that one', async () => {
+  const { createChatTurns } = await import('../electron/chat-turns')
+  const turns = createChatTurns()
+  assert.equal(turns.isBusy('conv-1'), false)
+  const release = turns.preparing('conv-1')
+  assert.equal(turns.isBusy('conv-1'), true)
+  assert.equal(turns.isBusy('conv-2'), false)
+  const response = turns.track({ appSessionId: 'conv-1', companyId: 'co' }, new AbortController().signal)
+  release()
+  release()
+  assert.equal(turns.isBusy('conv-1'), true, 'its response runs')
+  response.end()
+  assert.equal(turns.isBusy('conv-1'), false)
+  // A stopped response no longer holds it.
+  const stopped = new AbortController()
+  turns.track({ appSessionId: 'conv-1', companyId: 'co' }, stopped.signal)
+  stopped.abort()
+  assert.equal(turns.isBusy('conv-1'), false)
 })
 
 test('words relayed while another request of the consultation is still being prepared wait too (no interleaving)', async () => {

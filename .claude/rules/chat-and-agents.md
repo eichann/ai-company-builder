@@ -697,7 +697,8 @@ modules**, types too (`architecture-boundaries.test.ts`; a general module takes 
   refuses it there with the same rule.
 - Tests: `client/tests/relay.test.ts` (authority and naming, budget, tab step, the mark and the older app, never own
   words, the history, the mouth's refusals / order / once / again / other target / requeue / cancel, とまり's sign-in
-  binding and no words in its file, the chat server's 409 while running and while preparing) — mutation-checked. The
+  binding and no words in its file, `chatTurns.isBusy` from arrival to the response's end, the chat server's 409 while
+  another request is being prepared) — mutation-checked. The
   older-app claim was also checked once by hand against `origin/main`'s `chatSessionMessages.ts` (2026-11-30): its
   re-save keeps id, words and `appSent`; the mark comes back from the id.
 
