@@ -27,7 +27,7 @@ const TOMARI = 'tomari-preview0000000000000000000000'
 const MIN = 60_000
 const now = Date.now()
 
-const seen = { answers: [] as Array<{ requestId: string; words: string; mark: string }>, marks: [] as Array<{ conversationId: string; text: string }>, cardsAnswered: [] as string[] }
+const seen = { answers: [] as Array<{ requestId: string; words: string; mark: string }>, marks: [] as Array<{ conversationId: string; text: string }>, cardsAnswered: [] as string[], observed: [] as Array<{ sessionId: string; state: string; kind?: string }> }
 ;(window as unknown as { __acbAsked: typeof seen }).__acbAsked = seen
 
 const handoff = (sessionId: string, status: NonNullable<TomariAskedItem['handoff']>['status'], lastMoveAt: number | null = null) => ({ sessionId, status, lastMoveAt })
@@ -66,6 +66,7 @@ installElectronAPI({
     changed.emit({ companyId: COMPANY })
     return { ok: true, waiting: true }
   },
+  observeTomariHandoff: async (_c, sessionId, status) => { seen.observed.push({ sessionId, ...status }); return true },
   tomariCardAnswered: async (_c, cardId) => {
     seen.cardsAnswered.push(cardId)
     items = items.map(i => (i.id === `card-${cardId}` ? { ...i, unpressedCards: 0, state: 'done', since: Date.now() } : i))

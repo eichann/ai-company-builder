@@ -1,4 +1,4 @@
-import { useCallback, useMemo, useState, useSyncExternalStore, type ReactNode } from 'react'
+import { useCallback, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from 'react'
 import {
   TOMARI_ASKED_WORDS, tomariAskedRows, tomariNextYourTurnSession, tomariSinceLines, tomariSinceShown,
   type TomariAnswerResult, type TomariAskedView, type TomariLiveStatus,
@@ -7,7 +7,7 @@ import { useInterval } from '../../../shared/hooks/useInterval'
 import { useIpcEvent } from '../../../shared/hooks/useIpcEvent'
 import { useLatestRef } from '../../../shared/hooks/useLatestRef'
 import {
-  answerTomariAsked, getHandedConsultations, getTomariAsked, readAskedRecordTitles, subscribeTomari, tomariCardAnswered, type TomariAskedReads, type TomariAskedWrites,
+  answerTomariAsked, getHandedConsultations, getTomariAsked, observeTomariHandoff, readAskedRecordTitles, subscribeTomari, tomariCardAnswered, type TomariAskedReads, type TomariAskedWrites,
 } from '../api'
 import { TomariAskedPanel, TomariSinceLines } from '../components/TomariAskedPanel'
 
@@ -69,7 +69,30 @@ export function useTomariAsked({ companyId, scope, shown, live, openConsultation
   const [closedSince, setClosedSince] = useState<number | null>(null)
   const [now, setNow] = useState(() => (clock ?? Date.now)())
   const onScreen = useLatestRef(scope)
+  const handedRef = useLatestRef(handed)
   useInterval(() => setNow((clock ?? Date.now)()), shown ? MINUTE : null)
+
+  // A handed consultation open in any tab (opened from the list, after the app opened again): its status goes to main,
+  // which translates it as for the tab とまり started (`tomariHandoffAfter`, one place). State and kind only, on a change.
+  const told = useRef<{ scope: string | undefined; sent: Map<string, string> }>({ scope: undefined, sent: new Map() })
+  const tellHanded = useCallback((c: string, k: string, ids: Iterable<string>) => {
+    if (!live) return
+    if (told.current.scope !== k) told.current = { scope: k, sent: new Map() }
+    const sent = told.current.sent
+    for (const id of ids) {
+      const status = live.get(id)
+      if (!status) { sent.delete(id); continue }
+      const key = `${status.state}:${status.kind ?? ''}`
+      if (sent.get(id) === key) continue
+      sent.set(id, key)
+      void observeTomariHandoff(c, id, { state: status.state, ...(status.kind ? { kind: status.kind } : {}) }, writes)
+    }
+  }, [live, writes])
+  const liveChanges = useCallback((listener: (payload: undefined) => void) => live?.subscribe(() => listener(undefined)), [live])
+  useIpcEvent(liveChanges, () => {
+    const k = onScreen.current
+    if (companyId && k && handedRef.current?.scope === k) tellHanded(companyId, k, handedRef.current.ids)
+  }, !!companyId && shown && !!live)
 
   const subscribe = useCallback((listener: (payload: undefined) => void) => {
     if (!companyId || !shown) return undefined
@@ -81,7 +104,11 @@ export function useTomariAsked({ companyId, scope, shown, live, openConsultation
     const c = companyId
     const k = scope
     // ⑥ From T7's hand-off record (`tomari:handedConsultations`), with each change of とまり.
-    void getHandedConsultations(c, reads).then(ids => { if (onScreen.current === k) setHanded({ scope: k, ids: new Set(ids) }) })
+    void getHandedConsultations(c, reads).then(ids => {
+      if (onScreen.current !== k) return
+      setHanded({ scope: k, ids: new Set(ids) })
+      tellHanded(c, k, ids)
+    })
     void getTomariAsked(c, reads).then(view => {
       if (onScreen.current !== k) return
       setNow((clock ?? Date.now)())

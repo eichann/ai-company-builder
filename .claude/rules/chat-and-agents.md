@@ -995,6 +995,18 @@ Files, research, Skills and browser work go from とまり to an ordinary consul
   the copy lacks stays); the screen shows them when it reads the conversation again (`tomari:changed` is sent). ⑥
   「とまりから」: `tomari:handedConsultations` (ids from とまり's file, main window's main frame, only where とまり is shown) for
   T12's list.
+- **Followed wherever it is open** (the second structure check, finding 1): a handed consultation open in a tab or window
+  this run did not start — opened from the list or 「頼んだこと」's ［開く］／［見る］, after its own tab closed, after the app opened
+  again — still moves its request. The main window tells main the status of every tab holding a handed consultation (T12's
+  `useTomariAsked`, from the chat's `consultationStatusOfConversation`; state and kind only, once per change:
+  `tomari:observeHandoff`, main window's main frame, only where とまり is shown, written through the handle taken before
+  the gate is asked), and a consultation's own window does through `onWindowStatus`. `handoffs.observe` translates it with
+  the same `tomariHandoffAfter` from the facts in the file, its first status counted as after work (`sawWorking`), so
+  opening a result is 「見た」 (today's 新着 → 見た) and answering a 「確認をお願いします」 moves it on; a request this run follows
+  is left to its own tab; a stopped one stays stopped. A tab restored in the background at the app's start counts as
+  opened (as the list shows no 新着 for it either). Tests: `client/tests/tomari-asked.test.ts` (opened from the list →
+  seen; the app opened again → opened and answered → moves on; another window, another consultation: nothing —
+  mutation-checked), `tests/ui/tomari-asked.spec.ts` (the statuses told, no words).
 - The tool `tomari_hand_off` (`features/tomari/handoff-tool.ts`, made per turn by `turn.ts` with `NarrowedTurnContext`, as
   「伝える」): only where とまり is shown (T10's gate `tomariGate.shown`, asked at the call) and only in a turn of the member's
   own words (`ownWords`: an app line, a resume or a re-delivery hands nothing on); one per turn — a second call answers as

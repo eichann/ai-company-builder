@@ -263,6 +263,26 @@ export function createTomariHandoffs(deps: TomariHandoffsDeps) {
      */
     tick,
 
+    /**
+     * Today's status of a consultation とまり handed a request to, from wherever the member has it open — a tab or window
+     * this run did not start (opened from the list, after the app opened again, after the tab that started it closed).
+     * The same translation (`tomariHandoffAfter`), from the facts the file holds; a request this run follows is its own
+     * tab's. Its first status counts as after work (the work happened before), so opening a result is 「見た」 — the same
+     * event that clears 「新着」. A stopped handoff stays stopped (T7: never by itself).
+     */
+    observe(handle: TomariMemberStore, sessionId: string, status: ConsultationStateNow): boolean {
+      const entry = handle.read()?.state.requests.find(r => r.handoff?.sessionId === sessionId && tomariHandedSession(r.handoff) === sessionId)
+      if (!entry?.handoff || followed(handle, entry.id)) return false
+      const before: TomariHandoffLive = { facts: { status: entry.handoff.status, resultSeen: entry.handoff.resultSeen }, sawWorking: true, last: null }
+      const after = tomariHandoffAfter(before, status)
+      if (after.facts.status === before.facts.status && after.facts.resultSeen === before.facts.resultSeen) return false
+      const handoff: TomariHandoffEntry = { ...entry.handoff, status: after.facts.status, resultSeen: after.facts.resultSeen, lastMoveAt: now() }
+      if (!writeHandoff(handle, entry, handoff)) return false
+      const line = tomariHandoffLine(before.facts, after.facts)
+      if (line) addLine(handle, entry.id, line)
+      return true
+    },
+
     /** ⑥ 「とまりから」: the consultations とまり started for the member signed in now (ids only). */
     handedConsultations(companyId: string): string[] {
       const view = deps.store.read(companyId)

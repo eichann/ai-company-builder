@@ -30,6 +30,9 @@ import { createTomariStore } from '../electron/features/tomari/store'
 import { createTomariAsked } from '../electron/features/tomari/asked'
 import { registerTomariAskedIpc } from '../electron/features/tomari/asked-ipc'
 import { createOwnWordsMarks } from '../electron/features/chat/own-words'
+import { createTomariHandoffs } from '../electron/features/tomari/handoff'
+import { registerTomariHandoffIpc } from '../electron/features/tomari/handoff-ipc'
+import type { HiddenStartOwner } from '../electron/features/chat/hidden-starts'
 
 const MIN = 60_000
 const NOW = 1_800_000_000_000
@@ -272,4 +275,64 @@ test('main hands nothing where the gate does not show とまり, ids only otherw
   w.signInAs('user_a')
   w.asked.closing()
   assert.equal(w.handle().read()!.state.lastClosedAt, NOW + MIN)
+})
+
+// ---- a handed consultation open in a tab とまり did not start (the second structure check, finding 1) ----
+
+function handedWorld() {
+  const root = makeTempDir('acb-tomari-observe-')
+  roots.push(root)
+  let clock = NOW
+  const make = () => {
+    const store = createTomariStore({ dir: () => path.join(root, 'tomari'), userId: () => 'user_a', session: () => 'cookie', log: { warn: () => {} }, now: () => clock })
+    const owners: HiddenStartOwner[] = []
+    const handoffs = createTomariHandoffs({ store, starts: { start: o => { owners.push(o); return `s${owners.length}` }, cancel: () => {}, forget: () => {} }, now: () => clock, newId: () => 'placeholder', log: { warn: () => {} } })
+    const handlers = new Map<string, (event: SenderEvent, ...args: unknown[]) => unknown>()
+    registerTomariHandoffIpc({ handle: (ch: string, fn: (event: SenderEvent, ...args: unknown[]) => unknown) => { handlers.set(ch, fn) }, on: () => {} } as never, {
+      handoffs, store, shown: async () => true, fromMainWindow: (event: SenderEvent) => event.sender.id === MAIN_WINDOW,
+    })
+    const observe = (sessionId: string, status: { state: string; kind?: string }, event: SenderEvent = { sender: { id: MAIN_WINDOW } }) =>
+      Promise.resolve(handlers.get('tomari:observeHandoff')!(event, 'co1', sessionId, status)) as Promise<boolean>
+    const state = () => store.read('co1')!.state.requests.find(r => r.id === 'req-1')!.state
+    return { store, handoffs, owners, observe, state, handle: () => store.forSignedIn('co1')! }
+  }
+  return { make, tick: (ms: number) => { clock += ms } }
+}
+
+test('a result opened from the list (not the tab とまり started) is seen: 「結果が届いています」 clears', async () => {
+  const w = handedWorld()
+  const run = w.make()
+  run.handoffs.handOff(run.handle(), { requestId: 'req-1', title: '会議の準備', message: '議題を作って', folder: null })
+  run.owners[0].claim('conv-1')
+  run.owners[0].status({ state: 'working' })
+  run.owners[0].status({ state: 'unseen' })
+  // The tab とまり started closes with the result not seen: nobody follows it any more.
+  run.owners[0].closed()
+  assert.equal(run.state(), 'result')
+  // Another window or a frame: nothing. The member opens it from the list: today's rule says idle — seen.
+  assert.equal(await run.observe('conv-1', { state: 'idle' }, { sender: { id: 9 } }), false)
+  assert.equal(await run.observe('conv-1', { state: 'idle' }), true)
+  assert.equal(run.state(), 'done')
+})
+
+test('after the app opened again, opening the consultation and answering clears 「あなたの番です」, then its result is seen', async () => {
+  const w = handedWorld()
+  const first = w.make()
+  first.handoffs.handOff(first.handle(), { requestId: 'req-1', title: '会議の準備', message: '議題を作って', folder: null })
+  first.owners[0].claim('conv-1')
+  first.owners[0].status({ state: 'working' })
+  first.owners[0].status({ state: 'needs-you', kind: 'review' })
+  assert.equal(first.state(), 'yourTurn')
+  // The app closes and opens again (a new run: nothing followed).
+  w.tick(60_000)
+  const again = w.make()
+  assert.equal(again.state(), 'yourTurn')
+  // Opened: still asking for the check — no change; the member answers: its AI works, then the result is looked at.
+  assert.equal(await again.observe('conv-1', { state: 'needs-you', kind: 'review' }), false)
+  assert.equal(await again.observe('conv-1', { state: 'working' }), true)
+  assert.equal(again.state(), 'working')
+  assert.equal(await again.observe('conv-1', { state: 'idle' }), true)
+  assert.equal(again.state(), 'done')
+  // A consultation とまり did not start is not one: nothing written.
+  assert.equal(await again.observe('conv-other', { state: 'idle' }), false)
 })

@@ -985,6 +985,8 @@ export interface IpcInvokeChannels {
   // lane B ▼
   /** ⑥ 「とまりから」: the consultations とまり started for the member signed in now (ids only; main window only). */
   'tomari:handedConsultations': { args: [companyId: string]; result: string[] }
+  /** Today's status (no words) of a consultation とまり handed a request to, open in a tab とまり did not start (T12). */
+  'tomari:observeHandoff': { args: [companyId: string, sessionId: string, status: Pick<ChatWindowStatus, 'state' | 'kind'>]; result: boolean }
   // とまり's settings on this PC, the member's own (tomari-settings.ts; null = nobody signed in, or a change refused).
   'tomari:settings': { args: []; result: TomariSettingsView | null }
   'tomari:setSettings': { args: [change: TomariSettingsChange]; result: TomariSettingsView | null }
@@ -1555,6 +1557,7 @@ export interface ElectronAPI {
   // lane A ▲
   // lane B ▼
   getHandedConsultations: Invoke<'tomari:handedConsultations'>
+  observeTomariHandoff: Invoke<'tomari:observeHandoff'>
   getTomariSettings: Invoke<'tomari:settings'>
   setTomariSettings: Invoke<'tomari:setSettings'>
   getContact: Invoke<'inbox:contact'>

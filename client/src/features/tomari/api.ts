@@ -6,7 +6,7 @@ import type { ChatSaveReceipt, ChatSession } from '../../../shared/chat-history'
 import type { TomariOpenResult, TomariScreenView } from '../../../shared/tomari-screen'
 import type { ConsultationTopic } from '../../../shared/consultation-topics'
 import type { TomariCallKey } from '../../../shared/tomari-settings'
-import type { TomariAnswerResult, TomariAskedView } from '../../../shared/tomari-asked'
+import type { TomariAnswerResult, TomariAskedView, TomariLiveStatus } from '../../../shared/tomari-asked'
 
 export type TomariReads = ElectronPort<'openTomari' | 'getTomariSession' | 'getTomariView' | 'onTomariChanged' | 'getConsultationTopics'>
 export type TomariWrites = ElectronPort<'saveTomariSession' | 'flushTomariSession' | 'setTomariMemoLine' | 'forgetTomariMemoLine' | 'forgetAllTomari' | 'continueTomari'>
@@ -71,7 +71,7 @@ export async function continueTomari(companyId: string, conversationId: string, 
 
 // 「頼んだこと」 above the inbox (piece T12, features/tomari/asked-ipc.ts): main window only, where とまり is shown.
 export type TomariAskedReads = ElectronPort<'getTomariAsked' | 'onTomariChanged' | 'getConsultationTopics' | 'getHandedConsultations'>
-export type TomariAskedWrites = ElectronPort<'markOwnWords' | 'answerTomariAsked' | 'tomariCardAnswered'>
+export type TomariAskedWrites = ElectronPort<'markOwnWords' | 'answerTomariAsked' | 'tomariCardAnswered' | 'observeTomariHandoff'>
 
 /** The member's 「頼んだこと」 in this company (null: とまり not shown, or not readable now). */
 export async function getTomariAsked(companyId: string, reads: TomariAskedReads = window.electronAPI): Promise<TomariAskedView | null> {
@@ -113,6 +113,11 @@ export async function answerTomariAsked(companyId: string, conversationId: strin
     if (!mark) return { ok: false, reason: 'not-pressed' }
     return await writes.answerTomariAsked(companyId, requestId, words, mark)
   } catch { return { ok: false, reason: 'failed' } }
+}
+
+/** Today's status (state and kind, no words) of a handed consultation open in a tab とまり did not start (main translates it). */
+export async function observeTomariHandoff(companyId: string, sessionId: string, status: { state: TomariLiveStatus['state']; kind?: TomariLiveStatus['kind'] }, writes: TomariAskedWrites = window.electronAPI): Promise<void> {
+  try { await writes.observeTomariHandoff(companyId, sessionId, status) } catch { /* the next change tells it again */ }
 }
 
 /** A settle card in とまり's conversation was pressed or declined (bookkeeping: its 「まだ押していないカード」). */

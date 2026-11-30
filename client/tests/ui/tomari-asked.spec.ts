@@ -8,7 +8,7 @@ import { test, expect, type Page } from '@playwright/test'
 import { expectNoPageErrors, openPreview } from './helpers'
 
 const SCREENSHOTS = process.env.SCREENSHOTS
-type Seen = { answers: Array<{ requestId: string; words: string; mark: string }>; marks: Array<{ conversationId: string; text: string }>; cardsAnswered: string[] }
+type Seen = { answers: Array<{ requestId: string; words: string; mark: string }>; marks: Array<{ conversationId: string; text: string }>; cardsAnswered: string[]; observed: Array<{ sessionId: string; state: string; kind?: string }> }
 const seen = (page: Page) => page.evaluate(() => (window as unknown as { __acbAsked: Seen }).__acbAsked)
 const inbox = (page: Page) => page.getByRole('region', { name: '受け箱' })
 const asked = (page: Page) => inbox(page).getByRole('region', { name: '頼んだこと' })
@@ -34,6 +34,15 @@ test('three rows in their order, the rest folded; ② the wait and ⌘K; ⑤ the
   if (SCREENSHOTS) await inbox(page).screenshot({ path: `${SCREENSHOTS}/tomari-asked.png` })
   await inbox(page).locator('[data-palette-row="tomariNextYourTurn"]').click()
   await expect(page.locator('#opened')).toHaveText('s-prop')
+  expectNoPageErrors(state)
+})
+
+test('a consultation とまり handed a request to, open in any tab, tells main its status (state and kind, no words) once per change', async ({ page }) => {
+  const state = await openPreview(page, 'tomari-asked')
+  await expect.poll(async () => (await seen(page)).observed.map(o => o.sessionId).sort()).toEqual(['s-files', 's-prop', 's-research2'])
+  const s = await seen(page)
+  expect(s.observed.find(o => o.sessionId === 's-prop')).toEqual({ sessionId: 's-prop', state: 'needs-you', kind: 'review' })
+  expect(JSON.stringify(s.observed)).not.toContain('骨子')
   expectNoPageErrors(state)
 })
 

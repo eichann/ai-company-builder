@@ -527,6 +527,7 @@ const api: ElectronAPI = {
   // lane A ▲
   // lane B ▼
   getHandedConsultations: (companyId: string) => invoke('tomari:handedConsultations', companyId),
+  observeTomariHandoff: (companyId: string, sessionId: string, status: Pick<ChatWindowStatus, 'state' | 'kind'>) => invoke('tomari:observeHandoff', companyId, sessionId, status),
   getTomariSettings: () => invoke('tomari:settings'),
   setTomariSettings: (change: TomariSettingsChange) => invoke('tomari:setSettings', change),
   getContact: (companyId: string, recordId: string) => invoke('inbox:contact', companyId, recordId),

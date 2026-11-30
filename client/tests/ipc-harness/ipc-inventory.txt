@@ -337,6 +337,7 @@ contract.invoke tomari:forgetAll
 contract.invoke tomari:forgetMemoLine
 contract.invoke tomari:getSession
 contract.invoke tomari:handedConsultations
+contract.invoke tomari:observeHandoff
 contract.invoke tomari:open
 contract.invoke tomari:saveSession
 contract.invoke tomari:setMemoLine
@@ -656,6 +657,7 @@ contract.type ElectronAPI.markSlackSeen = markSlackSeen: Invoke<'slack:markSeen'
 contract.type ElectronAPI.moveEnvKeyToServer = moveEnvKeyToServer: Invoke<'brokerKeys:moveFromEnv'>
 contract.type ElectronAPI.moveItem = moveItem: Invoke<'fs:move'>
 contract.type ElectronAPI.noteAfterMeeting = noteAfterMeeting: Invoke<'afterMeeting:note'>
+contract.type ElectronAPI.observeTomariHandoff = observeTomariHandoff: Invoke<'tomari:observeHandoff'>
 contract.type ElectronAPI.onAgentInteraction = onAgentInteraction: Subscribe<'agent-interaction:request'>
 contract.type ElectronAPI.onAgentInteractionClosed = onAgentInteractionClosed: Subscribe<'agent-interaction:closed'>
 contract.type ElectronAPI.onAppCommandRequest = onAppCommandRequest: Subscribe<'appCommand:request'>
@@ -1267,6 +1269,7 @@ contract.type IpcInvokeChannels.'tomari:forgetAll' = 'tomari:forgetAll': { args:
 contract.type IpcInvokeChannels.'tomari:forgetMemoLine' = 'tomari:forgetMemoLine': { args: [companyId: string, lineId: string]; result: TomariScreenView | null }
 contract.type IpcInvokeChannels.'tomari:getSession' = 'tomari:getSession': { args: [companyId: string, conversationId: string]; result: ChatSession | null }
 contract.type IpcInvokeChannels.'tomari:handedConsultations' = 'tomari:handedConsultations': { args: [companyId: string]; result: string[] }
+contract.type IpcInvokeChannels.'tomari:observeHandoff' = 'tomari:observeHandoff': { args: [companyId: string, sessionId: string, status: Pick<ChatWindowStatus, 'state' | 'kind'>]; result: boolean }
 contract.type IpcInvokeChannels.'tomari:open' = 'tomari:open': { args: [companyId: string]; result: TomariOpenResult }
 contract.type IpcInvokeChannels.'tomari:saveSession' = 'tomari:saveSession': { args: [companyId: string, session: ChatSession]; result: ChatSaveReceipt }
 contract.type IpcInvokeChannels.'tomari:setMemoLine' = 'tomari:setMemoLine': { args: [companyId: string, lineId: string, text: string]; result: TomariScreenView | null }
@@ -1682,6 +1685,7 @@ main.handle tomari:forgetAll @ features/tomari/conversation-ipc.ts (companyId, c
 main.handle tomari:forgetMemoLine @ features/tomari/conversation-ipc.ts (companyId, lineId)
 main.handle tomari:getSession @ features/tomari/conversation-ipc.ts (companyId, conversationId)
 main.handle tomari:handedConsultations @ features/tomari/handoff-ipc.ts (companyId: unknown)
+main.handle tomari:observeHandoff @ features/tomari/handoff-ipc.ts (companyId: unknown, sessionId: unknown, status: unknown)
 main.handle tomari:open @ features/tomari/conversation-ipc.ts (companyId)
 main.handle tomari:saveSession @ features/tomari/conversation-ipc.ts (companyId, chat)
 main.handle tomari:setMemoLine @ features/tomari/conversation-ipc.ts (companyId, lineId, text)
@@ -2128,6 +2132,8 @@ preload moveItem -> invoke fs:move($0, $1)
 preload moveItem : (sourcePath: string, destPath: string) => Promise<FileOpResult>
 preload noteAfterMeeting -> invoke afterMeeting:note($0, $1, $2, $3)
 preload noteAfterMeeting : (companyId: string, rootPath: string, occurrenceId: string, change: AfterMeetingChange) => Promise<AfterMeetingNoteResult>
+preload observeTomariHandoff -> invoke tomari:observeHandoff($0, $1, $2)
+preload observeTomariHandoff : (companyId: string, sessionId: string, status: Pick<ChatWindowStatus, "state" | "kind">) => Promise<boolean>
 preload onAgentInteraction -> on agent-interaction:request(<fn>) ; removeListener agent-interaction:request(<fn>)
 preload onAgentInteraction : (callback: (request: AgentInteractionRequest) => void) => () => void
 preload onAgentInteractionClosed -> on agent-interaction:closed(<fn>) ; removeListener agent-interaction:closed(<fn>)
