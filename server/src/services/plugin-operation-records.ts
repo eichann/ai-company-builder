@@ -11,7 +11,7 @@ import type { Member } from './access'
 import { ok, refuse, type Outcome } from './outcome'
 import type { OperationChecks } from './plugin-operation-checks'
 import {
-  CREATE_UNDO_LABEL, CREATE_UNDO_NOTICE, UNDO_LABEL, UNDO_NOTICE,
+  CREATE_UNDO_LABEL, UNDO_LABEL,
   type OperationActor, type OperationView, type PluginOperationDeps, type RunAnswer,
 } from './plugin-operation-common'
 import type { ActivePlugin } from './plugins'
@@ -33,8 +33,8 @@ export const actorOf = (op: PluginOperationRow, proposedBy: 'ai' | null = null) 
 
 type NewRowParts = Pick<PluginOperationRow, 'operation' | 'accountId' | 'object' | 'externalId' | 'recordId' | 'fields' | 'written' | 'previous'> & { approvedBy?: string | null; undoOf?: string | null }
 
-export function createOperationRecords(deps: Pick<PluginOperationDeps, 'companyData' | 'clock' | 'ids'> & Pick<OperationChecks, 'valuesOf'>) {
-  const { companyData, clock } = deps
+export function createOperationRecords(deps: Pick<PluginOperationDeps, 'companyData' | 'clock' | 'ids' | 'plugins'> & Pick<OperationChecks, 'valuesOf'>) {
+  const { companyData, clock, plugins } = deps
 
   function newRow(member: Member, actor: OperationActor, plugin: ActivePlugin, parts: NewRowParts): PluginOperationRow {
     const at = clock.now()
@@ -55,6 +55,7 @@ export function createOperationRecords(deps: Pick<PluginOperationDeps, 'companyD
     const entry = kind !== 'create' && o.state === 'applied' && o.recordVersion !== null && o.recordId !== null
       ? handle.records.ledger(o.recordId).find(e => e.version === o.recordVersion) : undefined
     const created = kind === 'create'
+    const outside = plugins.outsideWordsFor(companyId, o.pluginId)
     const row = o.recordId ? handle.records.byIds([o.recordId])[0] : undefined
     const fields = JSON.parse(o.fields) as Record<string, AcbValue>
     const changes = entry ? entry.changes.map(c => ({ field: c.field, before: c.before as AcbValue, after: c.after as AcbValue })) : null
@@ -70,7 +71,7 @@ export function createOperationRecords(deps: Pick<PluginOperationDeps, 'companyD
       state: o.state, fields, changes, valueLabels,
       actorKind: o.actorKind === 'ai' ? 'ai' : 'human', reason: o.reason,
       undoable: o.operation !== 'undo' && o.state === 'applied' && o.undoneBy === null,
-      undoLabel: created ? CREATE_UNDO_LABEL : UNDO_LABEL, undoNotice: created ? CREATE_UNDO_NOTICE : UNDO_NOTICE,
+      undoLabel: created ? CREATE_UNDO_LABEL : UNDO_LABEL, undoNotice: created ? outside.createUndoNotice : outside.undoNotice,
       undoOf: o.undoOf, undoneBy: o.undoneBy, replacedBy: o.replacedBy,
       recreatable: created && o.state === 'sent-unknown' && o.reason === 'not-found' && o.replacedBy === null,
       approvedBy: o.approvedBy, recordVersion: o.recordVersion, createdAt: o.createdAt,
@@ -80,7 +81,7 @@ export function createOperationRecords(deps: Pick<PluginOperationDeps, 'companyD
   function answerFor(member: Member, op: PluginOperationRow): Outcome<RunAnswer> {
     const record = op.recordId ? { id: op.recordId, version: deps.valuesOf(member.companyId, op.recordId).version } : null
     if (op.state === 'failed') {
-      return refuse(op.reason === 'rate-limited' ? 'rate-limited' : 'conflict', 'HubSpot に書けませんでした（何も変わっていません）', { code: 'WRITE_FAILED', reason: op.reason, operation: view(member.companyId, op), record })
+      return refuse(op.reason === 'rate-limited' ? 'rate-limited' : 'conflict', plugins.outsideWordsFor(member.companyId, op.pluginId).writeFailed, { code: 'WRITE_FAILED', reason: op.reason, operation: view(member.companyId, op), record })
     }
     return ok({ operation: view(member.companyId, op), record })
   }

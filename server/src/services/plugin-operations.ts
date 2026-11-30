@@ -29,7 +29,7 @@
  * 7. the outside account is the connection's; for an update the outside object
  *    is read again — a difference is brought in first (an `external` entry)
  *    and the request is refused as stale (a read just before detects known
- *    differences; HubSpot's object update has no conditional form we can
+ *    differences; the first connector's object update has no conditional form we can
  *    rely on, so a change made after this read can still be overwritten);
  * 8. right before the send — and the connector asks again after any wait —
  *    every switch, the member's role and the policy are checked again.
@@ -40,7 +40,7 @@
  * carries its operation id in the declaration's `correlation_property`
  * (`acb_operation_id`); after a lost answer it is looked up by that value
  * (`GET …/{opId}?idProperty=…` when the object has a `get`, else the declared
- * search, only 60 s after the send — HubSpot's search does not see a new object
+ * search, only 60 s after the send — an outside search may not see a new object
  * at once — design §4-4). Found → it is ours (the value proves it): `applied`,
  * undoable. Not found → stays `sent-unknown` (reason `not-found`: "not found"
  * never means "does not exist"); a person may then press 「もう一度作る」 (a new
@@ -68,7 +68,7 @@ import { createOperationApprovals } from './plugin-operation-approvals'
 import { createOperationSimilar } from './plugin-operation-similar'
 import { createOperationChecks, createPolicy, fieldsAuto, notAuto } from './plugin-operation-checks'
 import {
-  RECREATE_WARNING, approvalRequired, conflict, createSerialiser, isObj, opNotFound, operationOff, rawOf, same,
+  approvalRequired, conflict, createSerialiser, isObj, opNotFound, operationOff, rawOf, same,
   type OperationActor, type OperationView, type PluginOperationDeps, type RunAnswer,
 } from './plugin-operation-common'
 import { attachedInput, noteOf, recordInput } from './plugin-operation-inputs'
@@ -78,7 +78,7 @@ import { createOperationUndo } from './plugin-operation-undo'
 import type { ActivePlugin } from './plugins'
 
 export {
-  CREATE_SEARCH_DELAY_MS, CREATE_UNDO_LABEL, CREATE_UNDO_NOTICE, RECREATE_WARNING, UNDO_LABEL, UNDO_NOTICE,
+  CREATE_SEARCH_DELAY_MS, CREATE_UNDO_LABEL, UNDO_LABEL,
   type OperationActor, type OperationView, type PluginOperationDeps,
 } from './plugin-operation-common'
 
@@ -94,6 +94,8 @@ export function createPluginOperationService(deps: PluginOperationDeps) {
   const undoing = createOperationUndo({ ...deps, checks, records, sending, serialised })
   const approvals = createOperationApprovals({ ...deps, checks, records, sending, serialised })
   const similar = createOperationSimilar({ ...deps, checks })
+  /** The member-facing sentences naming the outside system the plugin reaches (outside-words.ts). */
+  const words = (companyId: string, pluginId: string) => plugins.outsideWordsFor(companyId, pluginId)
 
   /** A create attached to a record, run directly (policy `auto`) — also 「もう一度作る」. */
   async function runAttached(
@@ -109,7 +111,7 @@ export function createPluginOperationService(deps: PluginOperationDeps) {
     if (policy !== 'auto') return (await approvalStepRefusal(member, actor, plugin.pluginId)) ?? approvalRequired()
     const precheck = precheckFor(member, actor, plugin, op.who, recordId, place, p => createPolicy(p, operation, op) === 'auto')
     const account = await importer.verifyAccount(member.companyId, plugin, precheck)
-    if (!account.ok || account.accountId !== link.accountId) return conflict('HubSpot のアカウントを確かめられないか、この記録のものと違います', 'ACCOUNT_CHANGED', { reason: account.ok ? 'other-account' : account.reason })
+    if (!account.ok || account.accountId !== link.accountId) return conflict(words(member.companyId, plugin.pluginId).accountOfRecord, 'ACCOUNT_CHANGED', { reason: account.ok ? 'other-account' : account.reason })
     const row0 = newRow(member, actor, plugin, {
       operation, accountId: link.accountId, object: op.object, externalId: null, recordId, fields: JSON.stringify(input.fields), written: '', previous: '{}',
     })
@@ -163,15 +165,15 @@ export function createPluginOperationService(deps: PluginOperationDeps) {
 
       return serialised(`${member.companyId}|${plugin.connectionId}|${link.object}|${link.externalId}`, async () => {
         const account = await importer.verifyAccount(member.companyId, plugin, precheck)
-        if (!account.ok || account.accountId !== link.accountId) return conflict('HubSpot のアカウントを確かめられないか、この記録のものと違います', 'ACCOUNT_CHANGED', { reason: account.ok ? 'other-account' : account.reason })
+        if (!account.ok || account.accountId !== link.accountId) return conflict(words(member.companyId, pluginId).accountOfRecord, 'ACCOUNT_CHANGED', { reason: account.ok ? 'other-account' : account.reason })
         const properties = Object.keys(translated.properties)
         const outside = await readOutside(member.companyId, plugin, link.object, link.externalId, properties, precheck)
-        if (!outside) return refuse('unavailable', 'HubSpot から今の値を読めませんでした（何も変えていません）', { code: 'OUTSIDE_UNAVAILABLE' })
-        // Someone changed it in HubSpot: bring that in first, and refuse the stale request.
+        if (!outside) return refuse('unavailable', words(member.companyId, pluginId).currentUnreadableNothingChanged, { code: 'OUTSIDE_UNAVAILABLE' })
+        // Someone changed it in the outside system: bring that in first, and refuse the stale request.
         const seen = importer.applyOne(member.companyId, plugin, link.accountId, link.object, outside, {}, null)
         if (seen?.changed) {
           const now = externalToAcb(pkg, plugin.mapping, link.object, outside.properties).values
-          return conflict('HubSpot 側で先に変わっていました。最新の値を見てからもう一度お試しください', 'VERSION_CONFLICT', {
+          return conflict(words(member.companyId, pluginId).changedFirst, 'VERSION_CONFLICT', {
             version: valuesOf(member.companyId, recordId).version, current: Object.fromEntries(names.map(n => [n, now[n] ?? null])),
           })
         }
@@ -246,10 +248,10 @@ export function createPluginOperationService(deps: PluginOperationDeps) {
       if (op.actorId !== member.userId && !FULL_ACCESS_ROLES.has(member.role)) return refuse('forbidden', '自分の変更か、管理者だけが確かめられます', { code: 'NOT_ALLOWED' })
       if (op.state !== 'sent-unknown') return ok({ operation: view(member.companyId, op) })
       const active = await plugins.active(member.companyId, pluginId, { collectingFacts: true })
-      if (!active.ok) return conflict('いまは HubSpot を読めません', 'PLUGIN_NOT_ACTIVE', { problem: active.problem })
+      if (!active.ok) return conflict(words(member.companyId, pluginId).cannotRead, 'PLUGIN_NOT_ACTIVE', { problem: active.problem })
       if (active.plugin.connectionId !== op.connectionId) return conflict('この変更は別の接続でしたものです', 'ACCOUNT_CHANGED')
       const account = await importer.verifyAccount(member.companyId, active.plugin, async () => null)
-      if (!account.ok || account.accountId !== op.accountId) return conflict('この変更は別の HubSpot のアカウントでしたものです', 'ACCOUNT_CHANGED')
+      if (!account.ok || account.accountId !== op.accountId) return conflict(words(member.companyId, pluginId).changeOfOtherAccount, 'ACCOUNT_CHANGED')
       const kind = kindOf(op)
       if (kind === 'create') return ok({ operation: view(member.companyId, await reconcileCreate(member.companyId, active.plugin, op)) })
       if (kind === 'undo' && op.previous === '{}') return ok({ operation: view(member.companyId, await reconcileArchive(member.companyId, active.plugin, op)) })
@@ -260,7 +262,7 @@ export function createPluginOperationService(deps: PluginOperationDeps) {
      * 「もう一度作る」 (a person only, design §4-4): only for a create whose
      * answer was lost and which reconciling did not find (`not-found`), by its
      * actor or an owner / admin, with `{ confirm: true }` after
-     * `RECREATE_WARNING`. Looks it up once more first; then runs the same
+     * the warning (`recreateWarning`). Looks it up once more first; then runs the same
      * create as a NEW operation (new correlation value) with every check of a
      * direct run — a create needing approval stays refused (APPROVAL_REQUIRED).
      */
@@ -269,9 +271,10 @@ export function createPluginOperationService(deps: PluginOperationDeps) {
       if (!op) return opNotFound()
       if (op.actorId !== member.userId && !FULL_ACCESS_ROLES.has(member.role)) return refuse('forbidden', '自分の（自分の AI の）操作か、管理者だけがもう一度作れます', { code: 'NOT_ALLOWED' })
       if (kindOf(op) !== 'create' || op.state !== 'sent-unknown' || op.reason !== 'not-found' || op.replacedBy !== null) {
-        return conflict('「HubSpot で見つからなかった」作る操作だけ、もう一度作れます（先に「もう一度確かめる」を押してください）', 'NOT_RECREATABLE', { state: op.state, reason: op.reason })
+        return conflict(words(member.companyId, pluginId).notRecreatable, 'NOT_RECREATABLE', { state: op.state, reason: op.reason })
       }
-      if (!isObj(body) || body.confirm !== true) return conflict(RECREATE_WARNING, 'RECREATE_NEEDS_CONFIRMATION', { warning: RECREATE_WARNING })
+      const warning = words(member.companyId, pluginId).recreateWarning
+      if (!isObj(body) || body.confirm !== true) return conflict(warning, 'RECREATE_NEEDS_CONFIRMATION', { warning })
       const human: OperationActor = { kind: 'human', ...(typeof body.conversationId === 'string' ? { conversationId: body.conversationId.slice(0, 200) } : {}) }
       // Look once more (the first answer may have been "not yet").
       const facts = await plugins.active(member.companyId, pluginId, { collectingFacts: true })

@@ -63,7 +63,7 @@ export interface PluginInstallRow {
   service: string
   /** The connection (a new id when the outside account changes; a key rotation keeps it). */
   connectionId: string
-  /** The outside account (HubSpot's portal id), set by the connector's first call; null until then. */
+  /** The outside account (as the wire names it: `ConnectorWire.accountOf`), set by the connector's first call; null until then. */
   accountId: string | null
   enabled: boolean
   /** When first turned on; from then on the relay never writes to `service` for this company. */

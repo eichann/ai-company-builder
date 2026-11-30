@@ -195,7 +195,7 @@ export function createKeyBrokerService(deps: KeyBrokerDeps) {
     return `${what}: this service's requests go to ${relay.host} only`
   }
 
-  /** A built-in service's keys go to its own hosts only (a HubSpot key never to Gemini's host). */
+  /** A built-in service's keys go to its own hosts only (one built-in service's key never to another's host). */
   function builtinHostsRefusal(service: string, hosts: readonly string[]) {
     if (builtinHostsOutside(service, hosts).length === 0) return null
     return refuse('bad-request', builtinHostsMessage(service), { code: 'HOSTS_NOT_FOR_SERVICE' })
@@ -601,7 +601,7 @@ export function createKeyBrokerService(deps: KeyBrokerDeps) {
      * PUT …/broker/services/:service/read-only { readOnly } — the relay
      * forwards only reads for the service (GET / HEAD and the built-in
      * service's read-only POSTs, `brokerRelayReadOnlyAllows`). Milestone 3:
-     * turned on for HubSpot when its plugin is on (P4), so writes go only
+     * turned on for a connector's service when its plugin is on (P4), so writes go only
      * through the plugin's typed operations. History action `read-only`.
      */
     setReadOnly(member: Member, service: string, body: unknown): Outcome<BrokerView> {

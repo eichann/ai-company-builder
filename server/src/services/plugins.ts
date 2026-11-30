@@ -9,13 +9,13 @@
  * stopped on its own, with the company key, the connection (account), the
  * relay's read scope and read-only switch; it knows no business plugin. A
  * **business plugin** owns types (stored in the company as soon as it is
- * turned on) and, when it names a connector (`connector: hubspot >= 0.3.0`),
+ * turned on) and, when it names a connector (`connector: <id> >= 0.3.0`),
  * the mapping (読み替え表, versioned, field policies included), the
  * acknowledged automatic fields, the import and the typed operations: what
  * runs is the business plugin's use of the connector (`combineUse`), keyed by
  * the business plugin's id. Without its connector (absent, off, stopped, too
  * old) the business plugin still works inside ACB; only its connector-backed
- * parts stop (`connector-*`, 「HubSpot との行き来は止まっています」). One type
+ * parts stop (`connector-*`, 「<the outside system> との行き来は止まっています」). One type
  * name has one owner.
  *
  * `active()` is what the connector (P5) and the typed operations (P6) ask
@@ -49,14 +49,15 @@ import { ok, refuse, type Outcome } from './outcome'
 import { createPluginAiTools } from './plugin-ai-tools'
 import { activeOf, createPluginEvaluation } from './plugin-evaluation'
 import { createPluginRelayScope } from './plugin-relay-scope'
+import { OUTSIDE_FALLBACK, notAConnectorText, outsideName, outsideNameOfService, outsideWords } from './outside-words'
 import {
-  AUTO_ACKNOWLEDGEMENT, CONNECTOR_PROBLEMS, NOT_A_BUSINESS, NOT_A_CONNECTOR, NO_CONNECTOR, PLUGIN_NOT_FOUND, PLUGINS_FORBIDDEN,
+  CONNECTOR_PROBLEMS, CONTACT_OBJECT, NOT_A_BUSINESS, NOT_A_CONNECTOR, NO_CONNECTOR, PLUGIN_NOT_FOUND, PLUGINS_FORBIDDEN,
   TYPE_EXTENSION_CONFLICT, businessTypePlan, connectorRequired, storeBusinessTypes, type ActivePlugin, type PluginServiceDeps,
 } from './plugin-service-common'
 import { createPluginViews } from './plugin-views'
 
 export {
-  AUTO_ACKNOWLEDGEMENT, AUTO_CREATE_PREFIX, NOT_A_BUSINESS, NOT_A_CONNECTOR, NO_CONNECTOR, PLUGIN_NOT_FOUND, PLUGINS_FORBIDDEN,
+  AUTO_CREATE_PREFIX, CONTACT_OBJECT, NOT_A_BUSINESS, NOT_A_CONNECTOR, NO_CONNECTOR, PLUGIN_NOT_FOUND, PLUGINS_FORBIDDEN,
   connectorRequired, storeBusinessTypes, type ActivePlugin, type PluginKeyInfo, type PluginServiceDeps,
 } from './plugin-service-common'
 
@@ -103,7 +104,30 @@ export function createPluginService(deps: PluginServiceDeps) {
   }
 
   const notFound = () => refuse('not-found', PLUGIN_NOT_FOUND.error, { code: PLUGIN_NOT_FOUND.code })
-  const notAConnector = () => refuse('conflict', NOT_A_CONNECTOR.error, { code: NOT_A_CONNECTOR.code })
+  const notAConnector = (companyId: string, pluginId: string) =>
+    refuse('conflict', notAConnectorText(outsideLabel(companyId, pluginId)), { code: NOT_A_CONNECTOR.code })
+
+  /**
+   * The display name of the outside system `pluginId` reaches (a connector's own, a business plugin's
+   * connector's: `outsideName`), from the installed versions on the shelf, else the newest this company
+   * may use — also while it cannot run, for the sentence that says so. Null when unknown.
+   */
+  function outsideLabel(companyId: string, pluginId: string): string | null {
+    const repo = companyData.forCompany(companyId).plugins
+    const manifestOf = (id: string) => {
+      const install = repo.install(id)
+      return (install ? shelf.find(companyId, id, install.version)?.pkg.manifest : undefined)
+        ?? shelf.packagesFor(companyId).filter(p => p.pkg.manifest.id === id).at(-1)?.pkg.manifest
+    }
+    if (typeof pluginId !== 'string') return null
+    const own = manifestOf(pluginId)
+    if (!own) return null
+    if (own.role === 'connector') return outsideName(own)
+    if (!own.uses) return null
+    const connector = manifestOf(own.uses.connector.id)
+    // Its connector's package is not on the shelf: the key broker's built-in service of that id still names it.
+    return connector ? outsideName(connector) : outsideNameOfService(own.uses.connector.id)
+  }
   /** The installed version is a business plugin (it has no key, connection or read scope). */
   const isBusinessInstall = (companyId: string, install: PluginInstallRow) =>
     install.service === '' || shelf.find(companyId, install.pluginId, install.version)?.pkg.manifest.role === 'business'
@@ -424,7 +448,7 @@ export function createPluginService(deps: PluginServiceDeps) {
       const repo = handle.plugins
       const install = repo.install(pluginId)
       if (!install) return refuse('conflict', '先にプラグインを入れてください（版と鍵を選ぶ）', { code: 'NOT_INSTALLED' })
-      if (isBusinessInstall(member.companyId, install)) return notAConnector()
+      if (isBusinessInstall(member.companyId, install)) return notAConnector(member.companyId, pluginId)
       const known_ = new Set(handle.departments.list().map(d => d.id))
       if (departmentIds.some(id => !known_.has(id))) return refuse('bad-request', 'この会社にない部署が含まれています', { code: 'READ_SCOPE_INVALID' })
       if (userIds.some(id => !deps.isMember(member.companyId, id))) return refuse('bad-request', 'この会社のメンバーではない人が含まれています', { code: 'READ_SCOPE_INVALID' })
@@ -461,6 +485,26 @@ export function createPluginService(deps: PluginServiceDeps) {
       return saveVersion(member, pluginId, row.text, 'restore', { from: row.version }, acks)
     },
 
+    outsideLabel,
+    /** The member-facing sentences naming the outside system `pluginId` reaches (outside-words.ts). */
+    outsideWordsFor(companyId: string, pluginId: string) {
+      return outsideWords(outsideLabel(companyId, pluginId) ?? OUTSIDE_FALLBACK)
+    },
+    /** A business plugin asked for a connector's settings (409 NOT_A_CONNECTOR). */
+    notAConnector,
+    /**
+     * The display names of the company's installed connectors that can provide a record's contacts
+     * (they declare the `contact` object with a `get`): what outbound mail calls the source, asked by
+     * that capability (outbound-mail.md "Verified recipients"). Whether one reads now is decided per call.
+     */
+    contactProviders(companyId: string): string[] {
+      const names = companyData.forCompany(companyId).plugins.installs().flatMap(i => {
+        const m = shelf.find(companyId, i.pluginId, i.version)?.pkg.manifest
+        return m && m.role === 'connector' && m.objects[CONTACT_OBJECT]?.endpoints.get ? [outsideName(m)] : []
+      })
+      return [...new Set(names)]
+    },
+
     // The relay's rule and read scope (plugin-relay-scope.ts).
     ...relayScope,
 
@@ -474,7 +518,7 @@ export function createPluginService(deps: PluginServiceDeps) {
     },
 
     /**
-     * For 「HubSpot に聞いて確かめる」 (P8, services/plugin-mapping-check.ts): a
+     * For 「<the outside system> に聞いて確かめる」 (P8, services/plugin-mapping-check.ts): a
      * business plugin's use of its connector with the connector's key and a
      * mapping — `text`, else the one in force — for the connector's reads of
      * the outside property list. Unlike `active()` it does not need either
@@ -547,17 +591,18 @@ export function createPluginService(deps: PluginServiceDeps) {
     if (unplaced.length > 0) return refuse('bad-request', '読み替え表を保存できません', { code: 'MAPPING_INVALID', errors: unplaced })
     // A field that would write automatically needs the acknowledgement, recorded with who and when.
     const missing = unacknowledgedAuto(member.companyId, pluginId, editing.use, parsed.mapping)
+    const acknowledgement = outsideWords(outsideName(editing.use.manifest)).autoAcknowledgement
     const unconfirmed = missing.filter(f => !acknowledge.includes(f.field))
     if (unconfirmed.length > 0) {
-      return refuse('bad-request', `自動で書き戻す欄は、「${AUTO_ACKNOWLEDGEMENT}」の確認が要ります`, {
-        code: 'AUTO_NEEDS_ACKNOWLEDGEMENT', fields: unconfirmed.map(f => f.field), acknowledgement: AUTO_ACKNOWLEDGEMENT,
+      return refuse('bad-request', `自動で書き戻す欄は、「${acknowledgement}」の確認が要ります`, {
+        code: 'AUTO_NEEDS_ACKNOWLEDGEMENT', fields: unconfirmed.map(f => f.field), acknowledgement,
       })
     }
     const version = (repo.mappingVersions(pluginId)[0]?.version ?? 0) + 1
     const at = clock.now()
     if (missing.length > 0) {
       repo.addPolicyAcks(missing.map(f => ({ pluginId, field: f.field, property: f.property, acknowledgedBy: member.userId, acknowledgedAt: at })),
-        history(pluginId, 'acknowledge', member.userId, at, { fields: missing, acknowledgement: AUTO_ACKNOWLEDGEMENT }))
+        history(pluginId, 'acknowledge', member.userId, at, { fields: missing, acknowledgement }))
     }
     repo.addMapping({ pluginId, version, text, createdAt: at, createdBy: member.userId },
       history(pluginId, action, member.userId, at, { version, ...extra }))

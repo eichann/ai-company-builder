@@ -14,10 +14,10 @@
  *
  * Connectors and business plugins are read on their own (owner decision
  * 2026-11-01): a connector knows no business plugin, and a business plugin
- * names the connector it can use (`connector: hubspot >= 0.3.0`), joined per
+ * names the connector it can use (`connector: <id> >= 0.3.0`), joined per
  * company when it runs (`combineUse`). Old shapes are refused with the reason
- * (a connector with its own types — hubspot@0.1.x — or with `maps_to` —
- * hubspot@0.2.0): an install of one shows `not-on-shelf` until a new version
+ * (a connector with its own types — the first connector's 0.1.x — or with `maps_to` —
+ * its 0.2.0): an install of one shows `not-on-shelf` until a new version
  * is chosen.
  *
  * A browser connector (`browser`, plugins.md "Browser connectors (contract

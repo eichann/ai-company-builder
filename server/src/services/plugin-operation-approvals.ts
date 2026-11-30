@@ -31,6 +31,8 @@ export function createOperationApprovals(
 ) {
   const { companyData, plugins, importer, checks, records, sending, serialised } = deps
   const { valuesOf, precheckFor } = checks
+  /** The member-facing sentences naming the outside system the plugin reaches (outside-words.ts). */
+  const words = (companyId: string, pluginId: string) => plugins.outsideWordsFor(companyId, pluginId)
 
   return {
     /**
@@ -70,7 +72,7 @@ export function createOperationApprovals(
         if (policy !== 'prior') return conflict('この操作は承認なしで動きます', 'APPROVAL_NOT_NEEDED')
         const precheck = precheckFor(member, actor, plugin, op.who, null, place, () => true)
         const account = await importer.verifyAccount(member.companyId, plugin, precheck)
-        if (!account.ok) return conflict('HubSpot のアカウントを確かめられません', 'ACCOUNT_CHANGED', { reason: account.reason })
+        if (!account.ok) return conflict(words(member.companyId, pluginId).accountUnconfirmable, 'ACCOUNT_CHANGED', { reason: account.reason })
         return ok({
           payload: { ...head(plugin), accountId: account.accountId, record: null, object: op.object, externalId: null, changes: [], create: { title: given.fields.title as string, properties: given.properties } },
           approver: approverFor(plugin.manifest, plugin.mapping, operation, {}), folder: place,
@@ -92,7 +94,7 @@ export function createOperationApprovals(
         if (policy === 'off') return operationOff()
         if (policy !== 'prior') return conflict('この操作は承認なしで動きます', 'APPROVAL_NOT_NEEDED')
         const account = await importer.verifyAccount(member.companyId, plugin, precheck)
-        if (!account.ok || account.accountId !== link.accountId) return conflict('HubSpot のアカウントを確かめられないか、この記録のものと違います', 'ACCOUNT_CHANGED')
+        if (!account.ok || account.accountId !== link.accountId) return conflict(words(member.companyId, pluginId).accountOfRecord, 'ACCOUNT_CHANGED')
         return ok({
           payload: {
             ...head(plugin), accountId: link.accountId, record: { id: recordId, version: valuesOf(member.companyId, recordId).version }, object: op.object,
@@ -121,14 +123,14 @@ export function createOperationApprovals(
       if (current.version !== b.expectedVersion) return conflict('ほかの人が先に変えました。最新の状態を見てからもう一度お試しください', 'VERSION_CONFLICT', { version: current.version })
       return serialised(`${member.companyId}|${plugin.connectionId}|${link.object}|${link.externalId}`, async () => {
         const account = await importer.verifyAccount(member.companyId, plugin, precheck)
-        if (!account.ok || account.accountId !== link.accountId) return conflict('HubSpot のアカウントを確かめられないか、この記録のものと違います', 'ACCOUNT_CHANGED')
+        if (!account.ok || account.accountId !== link.accountId) return conflict(words(member.companyId, pluginId).accountOfRecord, 'ACCOUNT_CHANGED')
         const properties = Object.keys(translated.properties)
         const outside = await sending.readOutside(member.companyId, plugin, link.object, link.externalId, properties, precheck)
-        if (!outside) return refuse('unavailable', 'HubSpot から今の値を読めませんでした', { code: 'OUTSIDE_UNAVAILABLE' })
+        if (!outside) return refuse('unavailable', words(member.companyId, pluginId).currentUnreadable, { code: 'OUTSIDE_UNAVAILABLE' })
         const seen = importer.applyOne(member.companyId, plugin, link.accountId, link.object, outside, {}, null)
         if (seen?.changed) {
           const now = externalToAcb(pkg, plugin.mapping, link.object, outside.properties).values
-          return conflict('HubSpot 側で先に変わっていました。最新の値を見てからもう一度お試しください', 'VERSION_CONFLICT', {
+          return conflict(words(member.companyId, pluginId).changedFirst, 'VERSION_CONFLICT', {
             version: valuesOf(member.companyId, recordId).version, current: Object.fromEntries(names.map(n => [n, now[n] ?? null])),
           })
         }
@@ -181,7 +183,7 @@ export function createOperationApprovals(
       }
       if (!companyData.forCompany(companyId).records.settings().enabled) return refuse('not-found', RECORDS_DISABLED.error, { code: RECORDS_DISABLED.code })
       const active = await plugins.active(companyId, payload.plugin.id)
-      if (!active.ok) return notActive(active.problem)
+      if (!active.ok) return notActive(active.problem, words(companyId, payload.plugin.id))
       const plugin = active.plugin
       if (plugin.version !== payload.plugin.version || plugin.fingerprint !== payload.plugin.fingerprint || plugin.mappingVersion !== payload.mappingVersion
         || plugin.connectionId !== payload.connectionId || (plugin.accountId !== null && plugin.accountId !== payload.accountId)) {
@@ -202,7 +204,7 @@ export function createOperationApprovals(
         const precheck = precheckFor(member, actor, plugin, op.who, null, place, p => createPolicy(p, operation, op) !== 'off')
         const asked = { title: payload.create.title, ...stripTitle(externalToAcb({ manifest: plugin.manifest, types: plugin.types }, plugin.mapping, op.object, payload.create.properties).values) }
         const sent = await sending.sendNewRecord(member, actor, plugin, operation, op, { fields: asked, properties: payload.create.properties }, precheck, { ...decided, approvedBy: approver.userId }, payload.accountId)
-        return sent.ok ? (sent.value.operation ? ok(sent.value.operation) : refuse('conflict', 'HubSpot に送れませんでした', { code: 'WRITE_FAILED' })) : sent
+        return sent.ok ? (sent.value.operation ? ok(sent.value.operation) : refuse('conflict', words(companyId, payload.plugin.id).notSent, { code: 'WRITE_FAILED' })) : sent
       }
 
       // On a record: it must still be readable, linked through this connection to the same outside object.
@@ -222,7 +224,7 @@ export function createOperationApprovals(
         if (createPolicy(plugin, operation, op) === 'off') return operationOff()
         const precheck = precheckFor(member, actor, plugin, op.who, recordId, place, p => createPolicy(p, operation, op) !== 'off')
         const account = await importer.verifyAccount(companyId, plugin, precheck)
-        if (!account.ok || account.accountId !== payload.accountId) return conflict('HubSpot のアカウントを確かめられないか、承認のときと違います', 'ACCOUNT_CHANGED')
+        if (!account.ok || account.accountId !== payload.accountId) return conflict(words(companyId, payload.plugin.id).accountOfApproval, 'ACCOUNT_CHANGED')
         // The ACB words of what is sent, from the payload's raw content (for the operation record and card).
         const fields: Record<string, AcbValue> = {}
         for (const [slot, property] of Object.entries(op.content)) {
@@ -236,11 +238,11 @@ export function createOperationApprovals(
         repo.insertOperation(row0)
         const settled = await sending.sendCreate(companyId, plugin, row0, link.externalId, precheck, decided)
         return settled.state === 'failed'
-          ? refuse('conflict', 'HubSpot に書けませんでした（何も変わっていません）', { code: 'WRITE_FAILED', reason: settled.reason, operation: records.view(companyId, settled) })
+          ? refuse('conflict', words(companyId, payload.plugin.id).writeFailed, { code: 'WRITE_FAILED', reason: settled.reason, operation: records.view(companyId, settled) })
           : ok(records.view(companyId, settled))
       }
 
-      // An update: exactly the payload's raw values, only while HubSpot still holds rawBefore.
+      // An update: exactly the payload's raw values, only while the outside system still holds rawBefore.
       if (!Array.isArray(payload.changes) || payload.changes.length === 0) return refuse('bad-request', 'payload: changes')
       const names = payload.changes.map(c => c.field)
       const stillWritable = (p: ActivePlugin) => names.every(f => effectiveFieldPolicy(p, p.mapping, operation, f) !== 'off')
@@ -249,14 +251,14 @@ export function createOperationApprovals(
       const externalId = link.externalId
       return serialised(`${companyId}|${plugin.connectionId}|${link.object}|${externalId}`, async () => {
         const account = await importer.verifyAccount(companyId, plugin, precheck)
-        if (!account.ok || account.accountId !== payload.accountId) return conflict('HubSpot のアカウントを確かめられないか、承認のときと違います', 'ACCOUNT_CHANGED')
+        if (!account.ok || account.accountId !== payload.accountId) return conflict(words(companyId, payload.plugin.id).accountOfApproval, 'ACCOUNT_CHANGED')
         const props = payload.changes.map(c => c.property)
         const outside = await sending.readOutside(companyId, plugin, link.object, externalId, props, precheck)
-        if (!outside) return refuse('unavailable', 'HubSpot から今の値を読めませんでした（何も変えていません）', { code: 'OUTSIDE_UNAVAILABLE' })
+        if (!outside) return refuse('unavailable', words(companyId, payload.plugin.id).currentUnreadableNothingChanged, { code: 'OUTSIDE_UNAVAILABLE' })
         importer.applyOne(companyId, plugin, link.accountId, link.object, outside, {}, null)
         const now = rawOf(outside.properties, props)
         if (payload.changes.some(c => (c.rawBefore ?? '') !== now[c.property])) {
-          return conflict('承認のあとで HubSpot の値が変わったため、書いていません。もう一度お願いしてください', 'CHANGED_OUTSIDE', {
+          return conflict(words(companyId, payload.plugin.id).changedAfterApproval, 'CHANGED_OUTSIDE', {
             current: Object.fromEntries(payload.changes.map(c => [c.field, now[c.property] === '' ? null : now[c.property]])),
           })
         }
@@ -269,7 +271,7 @@ export function createOperationApprovals(
         repo.insertOperation(row0)
         const settled = await sending.sendAndSettle(member, actor, plugin, row0, asked, precheck, { action: `${plugin.pluginId}.${operation}`, note: reason, decision: true })
         return settled.state === 'failed'
-          ? refuse(settled.reason === 'rate-limited' ? 'rate-limited' : 'conflict', 'HubSpot に書けませんでした（何も変わっていません）', { code: 'WRITE_FAILED', reason: settled.reason, operation: records.view(companyId, settled) })
+          ? refuse(settled.reason === 'rate-limited' ? 'rate-limited' : 'conflict', words(companyId, payload.plugin.id).writeFailed, { code: 'WRITE_FAILED', reason: settled.reason, operation: records.view(companyId, settled) })
           : ok(records.view(companyId, settled))
       })
     },

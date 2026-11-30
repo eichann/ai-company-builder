@@ -54,7 +54,7 @@ read fresh on every call:
 | source | where | label |
 |---|---|---|
 | `calendar` | the meeting's attendees outside the company's domain (`minutes.meetingAttendees`, the minutes' calendar event re-read from Google with the member's own permission — only for the minutes' assignee or an attendee, `minutes.md`; internal = the Google client's domain + the author's) | カレンダーの参加者 |
-| `hubspot` | the まとまり's contacts in its outside system: the connector's declared `get` of the linked object with `associations=contacts`, then each contact's `get` (`plugin-import.ts` `recordContacts`; object `contact` in the declaration, HubSpot's `email` / `firstname` / `lastname`). Only for a deal the member may read, imported through the current connection, by a member in the connection's read scope (`plugins.readAllowed`). Nothing is stored | HubSpot の連絡先 |
+| `hubspot` (`CONTACTS_SOURCE`) | the まとまり's contacts in its outside system, from any connector that can provide contacts (declares the object `contact`: `plugins.md` "A deal's contacts"): the declared `get` of the linked object with its contacts' association, then each contact's `get` (`plugin-import.ts` `recordContacts`, read through the connector's wire). Only for a deal the member may read, imported through the current connection, by a member in the connection's read scope (`plugins.readAllowed`). Nothing is stored. The stored value keeps its first spelling (a wire value: refs hash it, released apps read it); the service names it only as `CONTACTS_SOURCE` | HubSpot の連絡先 |
 | `member` | the company's members (for CC), the author left out | ACB のメンバー |
 | `typed` | an address a **person** typed for this draft (`POST …/recipients`, session only; `normalizeEmail`, a name without line breaks or `<>"`) | あなたが入力 |
 
@@ -113,7 +113,9 @@ In this order, nothing sent unless all pass:
    `google:connect(['mail'])`), and its account is the draft's From (else 409 `FROM_CHANGED`);
 4. every recipient is still at its source right now (only the sources the version uses are
    read): unreadable → 409 `RECIPIENTS_UNVERIFIABLE` 「…確かめられないため送れません…」;
-   gone → 409 `RECIPIENT_GONE` + `goneRefs`;
+   gone → 409 `RECIPIENT_GONE` + `goneRefs`; both sentences name the sources as 「カレンダー」 and
+   each connector that can provide contacts by its display name (`contactSources` =
+   `plugins.contactProviders`, `plugins.md` "The outside system's name");
 5. each attached file is read again from storage and must match the version (size, sha256, `%PDF-`),
    else 409 `ATTACHMENT_CHANGED`; then, in **one transaction with no `await`** (`claimSend`, both
    channels): the draft is **read again** — steps 3 and 4 awaited Google and the sources, and

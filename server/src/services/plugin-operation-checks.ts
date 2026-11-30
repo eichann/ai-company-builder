@@ -324,7 +324,7 @@ export function createOperationChecks(deps: Pick<PluginOperationDeps, 'companyDa
     const row = readable(member, recordId)
     if (!row) return { refusal: notFound() } as const
     const active = await plugins.active(member.companyId, pluginId)
-    if (!active.ok) return { refusal: notActive(active.problem) } as const
+    if (!active.ok) return { refusal: notActive(active.problem, plugins.outsideWordsFor(member.companyId, pluginId)) } as const
     if (actor.kind === 'ai' && deps.aiStopped(member.companyId)) return { refusal: refuse('forbidden', '管理者が AI の利用を一時停止しています。', { code: 'ACB_STOPPED' }) } as const
     const plugin = active.plugin
     const op = Object.prototype.hasOwnProperty.call(plugin.manifest.operations, operation) ? plugin.manifest.operations[operation] : undefined
@@ -348,7 +348,7 @@ export function createOperationChecks(deps: Pick<PluginOperationDeps, 'companyDa
     if (gate) return { refusal: gate } as const
     if (!companyData.forCompany(member.companyId).records.settings().enabled) return { refusal: refuse('not-found', RECORDS_DISABLED.error, { code: RECORDS_DISABLED.code }) } as const
     const active = await plugins.active(member.companyId, pluginId)
-    if (!active.ok) return { refusal: notActive(active.problem) } as const
+    if (!active.ok) return { refusal: notActive(active.problem, plugins.outsideWordsFor(member.companyId, pluginId)) } as const
     if (actor.kind === 'ai' && deps.aiStopped(member.companyId)) return { refusal: refuse('forbidden', '管理者が AI の利用を一時停止しています。', { code: 'ACB_STOPPED' }) } as const
     const plugin = active.plugin
     const op = Object.prototype.hasOwnProperty.call(plugin.manifest.operations, operation) ? plugin.manifest.operations[operation] : undefined

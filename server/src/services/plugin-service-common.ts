@@ -14,14 +14,20 @@ import type { Member } from './access'
 import type { PluginShelf } from './plugin-shelf'
 
 export const PLUGINS_FORBIDDEN = 'つなぎ先のプラグインを設定できるのは、オーナーと管理者だけです'
-/** What an owner / admin confirms before a field writes automatically (owner, 2026-10-31). */
-export const AUTO_ACKNOWLEDGEMENT = 'この欄の変更をきっかけに動く HubSpot のワークフローがないか確かめました'
 
 /** The acknowledged "property" of an automatic create operation: `create:<object>`. */
 export const AUTO_CREATE_PREFIX = 'create:'
 
+/**
+ * The declaration's object for a record's people: a connector declaring it with a `get` can provide
+ * contacts (outbound mail's recipients, plugin-import.ts `recordContacts`) — asked by this capability,
+ * never by the connector's name.
+ */
+export const CONTACT_OBJECT = 'contact'
+
 export const PLUGIN_NOT_FOUND = { error: 'このプラグインはありません', code: 'PLUGIN_NOT_FOUND' } as const
-export const NOT_A_CONNECTOR = { error: '業務のプラグインには、つなぎ先の設定（鍵・中継で読める人・接続）はありません。それはつなぎ先（例：HubSpot）で設定します', code: 'NOT_A_CONNECTOR' } as const
+/** A business plugin asked for a connector's settings; the sentence names its connector (`notAConnectorText`, outside-words.ts). */
+export const NOT_A_CONNECTOR = { code: 'NOT_A_CONNECTOR' } as const
 export const NOT_A_BUSINESS = { error: 'つなぎ先には、読み替え表・取り込み・記録への操作はありません。それはつなぎ先を使う業務（例：法人営業）で設定します', code: 'NOT_A_BUSINESS' } as const
 export const NO_CONNECTOR = { error: 'この業務は外のサービスにつながないため、読み替え表や取り込みはありません', code: 'NO_CONNECTOR' } as const
 

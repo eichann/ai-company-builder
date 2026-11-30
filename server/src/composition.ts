@@ -122,6 +122,7 @@ import { createPluginShelf } from './services/plugin-shelf'
 import { createPluginService } from './services/plugins'
 import { createPluginCalls } from './services/plugin-calls'
 import { createPluginConnector } from './services/plugin-connector'
+import { hubspotWire } from './adapters/crm-hubspot'
 import { createPluginImportService } from './services/plugin-import'
 import { createPluginOperationService } from './services/plugin-operations'
 import { createPluginMappingCheckService } from './services/plugin-mapping-check'
@@ -610,13 +611,16 @@ export function createServices(conn: Database.Database, brokerCipher: BrokerCiph
     notify: notifyRecords,
     recordChanged,
   })
+  // How an object connector's outside system speaks (ports/connector-wire.ts): the one shape today. A second
+  // shape would be chosen per declaration here, never by a service.
+  const connectorWire = hubspotWire
   const pluginImport = createPluginImportService({
-    ...shared, plugins, connector: pluginConnector, writer: externalRecords,
+    ...shared, plugins, connector: pluginConnector, writer: externalRecords, wire: connectorWire,
     roleOf: (companyId, userId) => access.memberOf(companyId, userId)?.role ?? null,
   })
 
   const pluginOperations = createPluginOperationService({
-    ...shared, plugins, connector: pluginConnector, writer: externalRecords, importer: pluginImport,
+    ...shared, plugins, connector: pluginConnector, writer: externalRecords, importer: pluginImport, wire: connectorWire,
     roleOf: (companyId, userId) => access.memberOf(companyId, userId)?.role ?? null,
     managedFolders: (companyId, userId) => permissionViews.managedFolders(companyId, userId),
     aiStopped: companyId => agentStops.companyStopped(companyId),
@@ -668,11 +672,12 @@ export function createServices(conn: Database.Database, brokerCipher: BrokerCiph
       const r = await plugins.active(companyId, pluginId, { collectingFacts: true })
       return r.ok ? r.plugin : null
     },
+    outsideWords: (companyId, pluginId) => plugins.outsideWordsFor(companyId, pluginId),
   })
 
-  // 「HubSpot に聞いて確かめる」 (P8): the outside property list, read through the connector.
+  // 「<the outside system> に聞いて確かめる」 (P8): the outside property list, read through the connector.
   const pluginMappingCheck = createPluginMappingCheckService({
-    ...shared, plugins, connector: pluginConnector,
+    ...shared, plugins, connector: pluginConnector, wire: connectorWire,
     roleOf: (companyId, userId) => access.memberOf(companyId, userId)?.role ?? null,
   })
 

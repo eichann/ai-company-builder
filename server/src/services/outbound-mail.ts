@@ -6,7 +6,7 @@
  *   `ref`; a ref resolves only to an address found, fresh, in one of the
  *   draft's sources: the meeting's calendar attendees outside the company's
  *   domain (`meetingAttendees`), the outside system's contacts of the まとまり
- *   (a 案件's HubSpot contacts: a declared read through the plugin connector,
+ *   (a 案件's contacts in its outside system: a declared read through the plugin connector,
  *   for members in its read scope who may read it), ACB members (CC), and
  *   addresses a person typed on the
  *   screen for this draft (「あなたが入力」, session only). An address the AI
@@ -19,7 +19,7 @@
  * - **Sending is a person's, with their session** (no AI route, no admin key,
  *   nothing automatic): the author, the hash of the version on screen equal to
  *   the current one, every recipient still at its source right now (calendar
- *   and HubSpot read again; unreadable → nothing sent), the member's Google
+ *   and the contacts read again; unreadable → nothing sent), the member's Google
  *   permission to send, then the send row is written BEFORE Gmail is called,
  *   once, never retried. A lost answer or a 5xx is `unknown` until the person
  *   says whether it was sent.
@@ -39,7 +39,7 @@ import {
   awaitReplyDefault, awaitReplyUntilProblem, awaitReplyWaitUntil,
   chatReplyCanonical, chatReplyProblems, countLinks, emailDomain, isExternalAddress, mailContentCanonical, mailContentProblems, MAIL_LIMITS,
   MESSAGE_ID_RE, normalizeEmail, REPLY_REFERENCES_MAX, type MailReplyHeaders, type RecipientSource,
-  ALREADY_SENT_OLD_APP_TEXT, alreadySentText, RESEND_REASON_MAX, resendReasonOf, triedToSendText,
+  ALREADY_SENT_OLD_APP_TEXT, alreadySentText, CONTACTS_SOURCE, RESEND_REASON_MAX, resendReasonOf, triedToSendText,
 } from '../../shared/core/mail'
 import { sourceKey, type Source } from '../../shared/core/source-slots'
 import { MEETING_TYPE } from '../../shared/core/minutes'
@@ -96,7 +96,11 @@ export const ATTACHMENTS_NOT_SHOWN_TEXT = 'このメールにはファイル（P
 const ATTACHMENT_CHANGED_TEXT = '付いているファイルが、確かめたときのものと違っています。もう一度確かめてください。何も送っていません。'
 const MAIL_UNAVAILABLE = 'いまは Google でメールを送れません（止められているか、つながりません）。何も送っていません。'
 const MAIL_TURNED_OFF = '「メールを送る」をオフにしています。アプリの「設定」→「Google」でオンにしてから、もう一度押してください。何も送っていません。'
-const UNVERIFIABLE = 'いまは宛先の出どころ（カレンダー・HubSpot）を読めず、宛先を確かめられないため送れません。少し待ってから、もう一度「確かめて送る」を押してください。'
+/** The sources named when a recipient cannot be checked: the calendar and each connector that can provide contacts. */
+const unverifiableText = (contactSources: string[]) =>
+  `いまは宛先の出どころ（${['カレンダー', ...contactSources].join('・')}）を読めず、宛先を確かめられないため送れません。少し待ってから、もう一度「確かめて送る」を押してください。`
+const recipientGoneText = (contactSources: string[]) =>
+  `宛先の中に、もう出どころ（${['カレンダーの参加者', ...contactSources.map(s => `${s} の連絡先`)].join('・')}など）にない人がいます。宛先を直してから、もう一度確かめてください。`
 
 export type { MailSendResult }
 
@@ -128,6 +132,8 @@ export interface OutboundMailDeps {
   meetingAttendees: (companyId: string, userId: string, meetingId: string) => Promise<Array<{ email: string; name: string | null; organizer: boolean }> | null>
   /** The まとまり's contacts in its outside system, read now through the plugin connector (plugin-import.ts `recordContacts`). */
   bundleContacts: (member: Member, bundleId: string) => Promise<{ ok: true; contacts: Array<{ email: string | null; name: string | null }> } | { ok: false; reason: string }>
+  /** The display names of the company's connectors that can provide contacts (`plugins.contactProviders`); absent → none. */
+  contactSources?: (companyId: string) => string[]
   /** The core role メールを送る (connector-roles.md): the member's own permission at the company's mail connector; never retried. */
   mail: MailSender
   /** メールを読む (the role): a reply's thread — its recipients (source `thread`) and its In-Reply-To / References. */
@@ -336,11 +342,11 @@ export function createOutboundMailService(deps: OutboundMailDeps) {
         for (const a of attendees) if (normalizeEmail(a.email) && isExternalAddress(normalizeEmail(a.email)!, internal)) add('calendar', a.email, a.name)
       }
     }
-    if (ctx.bundleId && wants('hubspot')) {
+    if (ctx.bundleId && wants(CONTACTS_SOURCE)) {
       let r: Awaited<ReturnType<OutboundMailDeps['bundleContacts']>>
       try { r = await deps.bundleContacts(member, ctx.bundleId) } catch (err) { logError('outbound-mail', 'contacts could not be read', err); r = { ok: false, reason: 'error' } }
-      if (!r.ok) unreadable.push('hubspot')
-      else for (const c of r.contacts) add('hubspot', c.email, c.name)
+      if (!r.ok) unreadable.push(CONTACTS_SOURCE)
+      else for (const c of r.contacts) add(CONTACTS_SOURCE, c.email, c.name)
     }
     if (wants('member')) {
       for (const m of deps.members(member.companyId)) if (m.userId !== member.userId) add('member', m.email, m.name)
@@ -680,11 +686,12 @@ export function createOutboundMailService(deps: OutboundMailDeps) {
     const all = [...v.to, ...v.cc]
     const need = new Set(all.map(r => r.source))
     const fresh = await collect(member, draftCtx(member.companyId, d.mail), need)
-    if (all.some(r => fresh.unreadable.includes(r.source))) return refuse('conflict', UNVERIFIABLE, { code: 'RECIPIENTS_UNVERIFIABLE' })
+    const contactSources = deps.contactSources?.(member.companyId) ?? []
+    if (all.some(r => fresh.unreadable.includes(r.source))) return refuse('conflict', unverifiableText(contactSources), { code: 'RECIPIENTS_UNVERIFIABLE' })
     const now = new Set(fresh.recipients.map(r => `${r.ref}|${r.email}`))
     const gone = all.filter(r => !now.has(`${r.ref}|${r.email}`)).map(r => r.ref)
     if (gone.length > 0) {
-      return refuse('conflict', '宛先の中に、もう出どころ（カレンダーの参加者・HubSpot の連絡先など）にない人がいます。宛先を直してから、もう一度確かめてください。', { code: 'RECIPIENT_GONE', goneRefs: gone })
+      return refuse('conflict', recipientGoneText(contactSources), { code: 'RECIPIENT_GONE', goneRefs: gone })
     }
     // 4. Each file read again from storage: exactly the bytes the version names (size and sha256), else nothing leaves.
     const fileBytes: Array<{ name: string; bytes: Uint8Array }> = []

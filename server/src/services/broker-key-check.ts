@@ -4,7 +4,7 @@
  * service's fixed host, with the key in the service's own header:
  *
  * - built-in services: their `check` (Gemini `GET /v1beta/models`, OpenAI and
- *   Anthropic `GET /v1/models`, HubSpot `GET /crm/objects/2026-03/deals`) on the built-in host, and only when the key may
+ *   Anthropic `GET /v1/models`; each built-in's `check` in shared/core/key-broker.ts) on the built-in host, and only when the key may
  *   go to that host (its destinations);
  * - generic services (K9): the definition's optional `checkPath` under its one
  *   host and base path; without one → `not-checkable`.

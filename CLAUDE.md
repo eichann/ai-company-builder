@@ -130,6 +130,10 @@ Environment: copy `.env.example` to `.env`; `AUTH_SECRET` (`openssl rand -base64
   (a listed cycle that disappears fails until removed); between files there is none in the app
   or the server, and none may appear. New code goes where its layer is; widen
   an exception only with a reason the owner would accept.
+- **The core names no connected service** (owner decision D13): no `hubspot`, `lstep`… in
+  `server/src/services|routes|ports`, `shared/core` or the app. A service's way of speaking goes in
+  its declaration or one adapter behind a port, members read its display name, features ask a
+  capability (`no-service-names.test.ts`, server and client). → `plugins.md` "The outside system's name"
 - **Agents and models come from the registry** (`client/shared/agents/registry.ts`, factories
   in `client/electron/agents/registry.ts`): callers ask `capabilities` instead of branching on an
   agent id, and every model id lives there (a test fails on a literal elsewhere), so adding a

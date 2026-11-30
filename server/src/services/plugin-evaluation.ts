@@ -23,7 +23,7 @@ type Evaluated = { problem: PluginProblem; active: null } | { problem: null; act
  * Fields that would write automatically, with the outside property each
  * writes — and create operations that would run automatically (milestone 4:
  * `log_meeting: auto`), named by the operation, their "property" being
- * `create:<object>` (the admin confirms no HubSpot workflow starts when such
+ * `create:<object>` (the admin confirms no workflow of the outside system starts when such
  * an object is created).
  */
 function autoFields(pkg: PluginPackage, mapping: PluginMapping): Array<{ field: string; property: string }> {

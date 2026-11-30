@@ -364,6 +364,8 @@ describe('outbound mail', () => {
     google.changeEvent(GOOGLE_SEED.salesEvent, { removeAttendee: GOOGLE_SEED.customerYamaguchi })
     const r = await person('m-sato', 'POST', `/outbound/${made.body.data.draft.id}/send`, { hash: made.body.data.draft.hash })
     expect([r.status, r.body.code]).toEqual([409, 'RECIPIENT_GONE'])
+    // The connector that can provide contacts is named by its display name (D13): word for word as before.
+    expect(r.body.error).toBe('宛先の中に、もう出どころ（カレンダーの参加者・HubSpot の連絡先など）にない人がいます。宛先を直してから、もう一度確かめてください。')
     expect(r.body.goneRefs).toEqual([pick(recipients, 'calendar', GOOGLE_SEED.customerYamaguchi).ref])
     expect(sentCount()).toBe(0)
     expect(stateOf(made.body.data.draft.id).state).toBe('draft')
@@ -374,7 +376,7 @@ describe('outbound mail', () => {
     const now = (await person('m-sato', 'GET', `/outbound/${draft.id}`)).body.data.draft
     const r = await person('m-sato', 'POST', `/outbound/${draft.id}/send`, { hash: now.hash })
     expect([r.status, r.body.code]).toEqual([409, 'RECIPIENTS_UNVERIFIABLE'])
-    expect(r.body.error).toContain('確かめられないため送れません')
+    expect(r.body.error).toBe('いまは宛先の出どころ（カレンダー・HubSpot）を読めず、宛先を確かめられないため送れません。少し待ってから、もう一度「確かめて送る」を押してください。')
     expect(sentCount()).toBe(0)
     expect((await services.plugins.setEnabled(owner, 'sample-hub', { enabled: true })).ok).toBe(true)
   })

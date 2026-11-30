@@ -11,7 +11,7 @@
  * - Before anything else the connection is checked against the outside
  *   account (`account_info`): the first answer binds it; another account
  *   stops every call until an owner/admin starts a new connection (review
- *   §5.7). Practice and real HubSpot are different accounts, so they never mix.
+ *   §5.7). A practice copy and the real system are different accounts, so they never mix.
  * - Every request re-asks `active()` (the kill switches), the records switch
  *   and the caller's role right before it is sent (review §6.5).
  * - What a run saw is reported as it is: how many, whether the `max` cut it
@@ -24,6 +24,7 @@ import type { ExternalReceipt, LedgerValue } from '../../shared/core/record-ledg
 import { RECORD_ID_RE } from '../../shared/core/records'
 import type { Clock, IdGenerator } from '../ports/clock'
 import type { CompanyDataSource } from '../ports/company-data'
+import type { ConnectorWire, WireFilter } from '../ports/connector-wire'
 import { hasFullAccess, type Member } from './access'
 import { ok, refuse, type Outcome } from './outcome'
 import { EXTERNAL_ID_RE, type ConnectorCall, type ConnectorResult, type PluginConnector } from './plugin-connector'
@@ -31,16 +32,12 @@ import type { ActivePlugin, PluginService } from './plugins'
 import { recordReader } from './record-access'
 import type { ExternalRecordWriter } from './record-engine'
 import { RECORD_NOT_FOUND } from './records'
-import { NOT_A_CONNECTOR, PLUGIN_NOT_FOUND, PLUGINS_FORBIDDEN, storeBusinessTypes } from './plugins'
+import { CONTACT_OBJECT, PLUGIN_NOT_FOUND, PLUGINS_FORBIDDEN, storeBusinessTypes } from './plugins'
+import { outsideName, outsideWords } from './outside-words'
 
 export const IMPORT_TIME_LIMIT_MS = 5 * 60_000
 const PAGE = 100
-/** The declaration's object for a deal's people, and HubSpot's association name for them (outbound mail). */
-export const CONTACT_OBJECT = 'contact'
-const CONTACT_ASSOCIATION = 'contacts'
 const MAX_CONTACTS = 20
-/** The outside system's last-modified property (HubSpot's; part of the connector's wire format). */
-const MODIFIED = 'hs_lastmodifieddate'
 
 export interface PluginImportDeps {
   companyData: CompanyDataSource
@@ -49,6 +46,8 @@ export interface PluginImportDeps {
   plugins: PluginService
   connector: PluginConnector
   writer: ExternalRecordWriter
+  /** How the outside system's requests and answers read (ports/connector-wire.ts). */
+  wire: ConnectorWire
   roleOf: (companyId: string, userId: string) => string | null
 }
 
@@ -56,22 +55,11 @@ export interface PluginImportDeps {
 import type { ImportObjectReport, ImportReport } from '../../shared/types/plugins'
 export type { ImportObjectReport, ImportReport }
 
-const isObj = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v)
-
-/** The outside system's answer for one object: `{ id, properties, associations }` (HubSpot's shape). */
-function objectOf(body: unknown): { id: string; properties: ExternalProperties; associations: Record<string, string[]> } | null {
-  if (!isObj(body) || typeof body.id !== 'string' || !isObj(body.properties)) return null
-  const associations: Record<string, string[]> = {}
-  if (isObj(body.associations)) {
-    for (const [name, a] of Object.entries(body.associations)) {
-      if (isObj(a) && Array.isArray(a.results)) associations[name] = a.results.filter(isObj).map(r => String(r.id)).filter(id => EXTERNAL_ID_RE.test(id))
-    }
-  }
-  return { id: body.id, properties: body.properties as ExternalProperties, associations }
-}
-
 export function createPluginImportService(deps: PluginImportDeps) {
-  const { companyData, clock, plugins, connector, writer } = deps
+  const { companyData, clock, plugins, connector, writer, wire } = deps
+  const objectOf = (body: unknown) => wire.objectOf(body)
+  /** The outside property saying when an object last changed (the import's window and order). */
+  const MODIFIED = wire.lastModified
   const running = new Set<string>()
 
   /**
@@ -102,7 +90,7 @@ export function createPluginImportService(deps: PluginImportDeps) {
     if (!plugin.manifest.accountInfo) return { ok: true, accountId: plugin.accountId ?? '-' }
     const r = await connector.call(companyId, plugin, { endpoint: 'account_info' }, precheck)
     if (!r.ok) return { ok: false, reason: r.reason }
-    const seen = isObj(r.body) && (typeof r.body.portalId === 'number' || typeof r.body.portalId === 'string') ? String(r.body.portalId) : null
+    const seen = wire.accountOf(r.body)
     if (!seen || !EXTERNAL_ID_RE.test(seen)) return { ok: false, reason: 'account-unreadable' }
     if (plugin.accountId === seen) return { ok: true, accountId: seen }
     if (plugin.accountId === null) {
@@ -185,7 +173,7 @@ export function createPluginImportService(deps: PluginImportDeps) {
       for (const externalId of (associations[rule.fromAssociation] ?? []).slice(0, 20)) {
         const key = `${targetObject}|${externalId}`
         if (!cache.has(key)) {
-          const r = await connector.call(companyId, plugin, { endpoint: 'get', object: targetObject, id: externalId, query: { properties: propertiesOf(plugin, targetObject) } }, precheck)
+          const r = await connector.call(companyId, plugin, { endpoint: 'get', object: targetObject, id: externalId, query: wire.getQuery({ properties: propertiesOf(plugin, targetObject) }) }, precheck)
           const item = r.ok ? objectOf(r.body) : null
           cache.set(key, item ? applyOne(companyId, plugin, accountId, targetObject, item, {}, null)?.recordId ?? null : null)
         }
@@ -203,10 +191,10 @@ export function createPluginImportService(deps: PluginImportDeps) {
   ): Promise<{ report: ImportObjectReport; stop: { status: ImportReport['status']; reason: string } | null }> {
     const rule = plugin.mapping.objects[object]
     const report: ImportObjectReport = { seen: 0, created: 0, updated: 0, unchanged: 0, truncated: false, problems: {} }
-    const filters: Array<Record<string, unknown>> = []
-    if (rule.import.pipelines.length > 0) filters.push({ propertyName: 'pipeline', operator: 'IN', values: rule.import.pipelines })
+    const filters: WireFilter[] = []
+    if (rule.import.pipelines.length > 0) filters.push({ property: wire.pipeline, is: 'one-of', values: rule.import.pipelines })
     if (rule.import.updatedWithinDays !== null) {
-      filters.push({ propertyName: MODIFIED, operator: 'GTE', value: String(clock.nowMs() - rule.import.updatedWithinDays * 86_400_000) })
+      filters.push({ property: MODIFIED, is: 'at-least', value: String(clock.nowMs() - rule.import.updatedWithinDays * 86_400_000) })
     }
     const hasLinks = Object.keys(rule.links).length > 0
     let after: string | null = null
@@ -215,15 +203,12 @@ export function createPluginImportService(deps: PluginImportDeps) {
       const limit = Math.min(PAGE, rule.import.max - report.seen)
       const call: ConnectorCall = {
         endpoint: 'search', object,
-        body: {
-          filterGroups: filters.length > 0 ? [{ filters }] : [], properties: propertiesOf(plugin, object),
-          sorts: [{ propertyName: MODIFIED, direction: 'DESCENDING' }], limit, ...(after ? { after } : {}),
-        },
+        body: wire.searchBody({ anyOf: filters.length > 0 ? [filters] : [], properties: propertiesOf(plugin, object), newestFirst: true, limit, after }),
       }
       const r: ConnectorResult = await connector.call(companyId, plugin, call, precheck)
       if (!r.ok) return { report, stop: { status: r.kind === 'not-sent' ? 'stopped' : 'failed', reason: r.reason } }
-      const body = isObj(r.body) ? r.body : {}
-      const results = Array.isArray(body.results) ? body.results : []
+      const page = wire.searchPage(r.body)
+      const results = page.items ?? []
       for (const raw of results) {
         const item = objectOf(raw)
         if (!item || !EXTERNAL_ID_RE.test(item.id)) { report.problems['取り込めない形の答え'] = (report.problems['取り込めない形の答え'] ?? 0) + 1; continue }
@@ -233,7 +218,7 @@ export function createPluginImportService(deps: PluginImportDeps) {
           // Associations come with a get of the object (search answers carry none).
           const got = await connector.call(companyId, plugin, {
             endpoint: 'get', object, id: item.id,
-            query: { properties: propertiesOf(plugin, object), associations: Object.values(rule.links).map(l => l.fromAssociation) },
+            query: wire.getQuery({ properties: propertiesOf(plugin, object), associations: Object.values(rule.links).map(l => l.fromAssociation) }),
           }, precheck)
           const full = got.ok ? objectOf(got.body) : null
           if (!got.ok && got.kind === 'not-sent') return { report, stop: { status: 'stopped', reason: got.reason } }
@@ -245,9 +230,9 @@ export function createPluginImportService(deps: PluginImportDeps) {
         else if (done.changed) report.updated++
         else report.unchanged++
       }
-      const next = isObj(body.paging) && isObj(body.paging.next) && typeof body.paging.next.after === 'string' ? body.paging.next.after : null
+      const next = page.next
       if (report.seen >= rule.import.max) {
-        report.truncated = next !== null || (typeof body.total === 'number' && body.total > report.seen)
+        report.truncated = next !== null || (page.total !== null && page.total > report.seen)
         return { report, stop: null }
       }
       if (!next || results.length === 0) return { report, stop: null }
@@ -295,7 +280,7 @@ export function createPluginImportService(deps: PluginImportDeps) {
         })
       }
       if (report.reason === 'account-changed') {
-        return refuse('conflict', 'HubSpot のアカウントが、この接続のものと違います。新しい接続にするかを管理者が決めてください', { code: 'ACCOUNT_CHANGED', report })
+        return refuse('conflict', plugins.outsideWordsFor(companyId, pluginId).accountChangedImport, { code: 'ACCOUNT_CHANGED', report })
       }
       return ok(report)
     },
@@ -311,19 +296,20 @@ export function createPluginImportService(deps: PluginImportDeps) {
       const readable = row && row.removedAt === null && recordReader(member, handle.scopes.listWithRules()).record(row)
       if (!readable) return refuse('not-found', RECORD_NOT_FOUND.error, { code: RECORD_NOT_FOUND.code })
       const active = await plugins.active(member.companyId, pluginId)
-      if (!active.ok) return refuse('conflict', 'いまは HubSpot とつながっていません', { code: 'PLUGIN_NOT_ACTIVE', problem: active.problem })
+      if (!active.ok) return refuse('conflict', plugins.outsideWordsFor(member.companyId, pluginId).notConnected, { code: 'PLUGIN_NOT_ACTIVE', problem: active.problem })
       const plugin = active.plugin
+      const words = outsideWords(outsideName(plugin.manifest))
       const link = handle.plugins.linkOfRecord(recordId)
       if (!link || link.pluginId !== pluginId || link.connectionId !== plugin.connectionId) {
         return refuse('conflict', 'この記録は、いまの接続から取り込んだものではありません', { code: 'NOT_LINKED' })
       }
       const check = precheck ?? precheckFor(member.companyId, pluginId, plugin.connectionId, { userId: member.userId, needsFullAccess: false })
       const account = await verifyAccount(member.companyId, plugin, check)
-      if (!account.ok) return refuse('conflict', 'HubSpot と確かめられませんでした', { code: account.reason === 'account-changed' ? 'ACCOUNT_CHANGED' : 'NOT_CONFIRMED', reason: account.reason })
-      if (account.accountId !== link.accountId) return refuse('conflict', 'この記録は別の HubSpot のアカウントのものです', { code: 'ACCOUNT_CHANGED' })
-      const r = await connector.call(member.companyId, plugin, { endpoint: 'get', object: link.object, id: link.externalId, query: { properties: propertiesOf(plugin, link.object) } }, check)
+      if (!account.ok) return refuse('conflict', words.accountNotConfirmed, { code: account.reason === 'account-changed' ? 'ACCOUNT_CHANGED' : 'NOT_CONFIRMED', reason: account.reason })
+      if (account.accountId !== link.accountId) return refuse('conflict', words.recordOfOtherAccount, { code: 'ACCOUNT_CHANGED' })
+      const r = await connector.call(member.companyId, plugin, { endpoint: 'get', object: link.object, id: link.externalId, query: wire.getQuery({ properties: propertiesOf(plugin, link.object) }) }, check)
       const item = r.ok ? objectOf(r.body) : null
-      if (!item) return refuse('unavailable', 'HubSpot から読めませんでした', { code: 'OUTSIDE_UNAVAILABLE', reason: r.ok ? 'unreadable-answer' : r.reason })
+      if (!item) return refuse('unavailable', words.unreadable, { code: 'OUTSIDE_UNAVAILABLE', reason: r.ok ? 'unreadable-answer' : r.reason })
       const applied = applyOne(member.companyId, plugin, account.accountId, link.object, item, {}, null)
       if (!applied) return refuse('conflict', '記録に反映できませんでした', { code: 'NOT_APPLIED' })
       const version = handle.records.states([recordId])[0]?.version ?? 0
@@ -333,8 +319,8 @@ export function createPluginImportService(deps: PluginImportDeps) {
     /**
      * The contacts of a deal the member may read (outbound mail's verified
      * recipients, outbound-mail.md): read fresh from the outside system on every
-     * call — the deal with its `contacts` association, then each contact's
-     * `get` (HubSpot's wire format: `email`, `firstname`, `lastname`). Only for
+     * call — the deal with its contacts' association, then each contact's
+     * `get` (both as the wire names them: `ConnectorWire.contacts`). Only for
      * a record the member may read, imported through the current connection,
      * by a member in the connection's read scope, and only when the package
      * declares a `contact` object with `get`. Nothing is stored.
@@ -356,20 +342,22 @@ export function createPluginImportService(deps: PluginImportDeps) {
       const account = await verifyAccount(member.companyId, plugin, check)
       if (!account.ok) return { ok: false, reason: account.reason }
       if (account.accountId !== link.accountId) return { ok: false, reason: 'account-changed' }
-      const deal = await connector.call(member.companyId, plugin, { endpoint: 'get', object: link.object, id: link.externalId, query: { properties: 'hs_object_id', associations: CONTACT_ASSOCIATION } }, check)
+      const deal = await connector.call(member.companyId, plugin, { endpoint: 'get', object: link.object, id: link.externalId, query: wire.getQuery({ properties: wire.idOnly, associations: wire.contacts.association }) }, check)
       const item = deal.ok ? objectOf(deal.body) : null
       if (!item) return { ok: false, reason: deal.ok ? 'unreadable-answer' : deal.reason }
       const contacts: Array<{ externalId: string; email: string | null; name: string | null }> = []
-      for (const externalId of (item.associations[CONTACT_ASSOCIATION] ?? []).slice(0, MAX_CONTACTS)) {
-        const r = await connector.call(member.companyId, plugin, { endpoint: 'get', object: CONTACT_OBJECT, id: externalId, query: { properties: ['email', 'firstname', 'lastname'] } }, check)
+      for (const externalId of (item.associations[wire.contacts.association] ?? []).slice(0, MAX_CONTACTS)) {
+        const r = await connector.call(member.companyId, plugin, { endpoint: 'get', object: CONTACT_OBJECT, id: externalId, query: wire.getQuery({ properties: [...wire.contacts.properties] }) }, check)
         const c = r.ok ? objectOf(r.body) : null
         if (!c) return { ok: false, reason: r.ok ? 'unreadable-answer' : r.reason }
-        const p = c.properties as Record<string, unknown>
-        const text = (v: unknown) => (typeof v === 'string' && v.trim() !== '' ? v.trim() : null)
-        const name = [text(p.lastname), text(p.firstname)].filter(Boolean).join(' ')
-        contacts.push({ externalId, email: text(p.email), name: name === '' ? null : name })
+        contacts.push({ externalId, ...wire.contactOf(c.properties) })
       }
       return { ok: true, contacts }
+    },
+
+    /** The display names of the company's connectors that can provide a record's contacts (`plugins.contactProviders`). */
+    contactProviders(companyId: string): string[] {
+      return plugins.contactProviders(companyId)
     },
 
     /** POST /plugins/:pluginId/connection/renew — owner/admin, a connector: the outside account changed on purpose; a new connection. */
@@ -379,7 +367,7 @@ export function createPluginImportService(deps: PluginImportDeps) {
       const install = typeof pluginId === 'string' ? repo.install(pluginId) : null
       if (!install) return refuse('not-found', PLUGIN_NOT_FOUND.error, { code: PLUGIN_NOT_FOUND.code })
       // The connection is the connector's (a business plugin has none of its own).
-      if (install.service === '') return refuse('conflict', NOT_A_CONNECTOR.error, { code: NOT_A_CONNECTOR.code })
+      if (install.service === '') return plugins.notAConnector(member.companyId, pluginId)
       const connectionId = deps.ids.newId()
       const at = clock.now()
       repo.renewConnection(pluginId, connectionId, at, member.userId, {
