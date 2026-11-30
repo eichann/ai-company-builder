@@ -21,6 +21,7 @@ import { migrateAiAskedColumns, migrateMeetingAutoRead, migrateMeetingAutoSeries
 import { migrateMemberAbsenceHistory, migrateMemberWorkSwitches, taskSchema } from './schema/tasks'
 import { migrateSkillUseColumns, skillUseSchema } from './schema/skill-uses'
 import { insightSchema } from './schema/insights'
+import { tomariSchema } from './schema/tomari'
 import { securityAlertSchema } from './schema/security-alerts'
 import { migrateShelfHistoryRequester, skillShelfSchema } from './schema/skill-shelf'
 import { holdingSchema, migrateHoldingErased } from './schema/holding'
@@ -104,6 +105,8 @@ const SCHEMA = [
   skillUseSchema,
   // 気づき, the watch: marks and reviews (notifications.md "気づき").
   insightSchema,
+  // とまりの数: per-metric day totals, no user column (notifications.md "とまりの数").
+  tomariSchema,
   // 「気になる動き」 (security-alerts.md).
   securityAlertSchema,
   // The Skill shelf of a company without the shared folder (plugins.md "The Skill shelf").

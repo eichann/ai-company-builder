@@ -44,6 +44,7 @@ import type { SecondOpinionSettingRepository } from './second-opinion'
 import type { SecurityAlertRepository } from './security-alerts'
 import type { SkillUseRepository } from './skill-uses'
 import type { InsightRepository } from './insights'
+import type { TomariCountRepository } from './tomari-counts'
 import type { SkillShelfRepository } from './skill-shelf'
 import type { TaskSettingsRepository } from './task-settings'
 
@@ -108,6 +109,8 @@ export interface CompanyData {
   readonly skillUses: SkillUseRepository
   /** 気づき: each member's marks on insights and their reviews; never a title or a name (ports/insights.ts, notifications.md "気づき"). */
   readonly insights: InsightRepository
+  /** とまりの数: per-metric day totals with no member in them, and who already reported a day (ports/tomari-counts.ts, notifications.md "とまりの数"). */
+  readonly tomariCounts: TomariCountRepository
   /** 「もう一方の AI に聞く」: allowed for this company or not (ports/second-opinion.ts). */
   readonly secondOpinion: SecondOpinionSettingRepository
   /** 「気になる動き」: alerts, their setting, download counters, and the rules' reads (ports/security-alerts.ts). */

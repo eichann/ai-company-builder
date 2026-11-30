@@ -105,6 +105,9 @@ const LATER_TABLES = [
   // notifications.md "気づき" (stage 0 PR 0-3): the admin's per-kind day figures (no user column), and who already counts in a day's row.
   'insight_daily_counts',
   'insight_daily_members',
+  // notifications.md "とまりの数" (T16): per-metric day totals (no user column), and who already reported a day.
+  'tomari_daily_counts',
+  'tomari_daily_reports',
 ]
 /** Indexes later builds add on a table that was there before. */
 const LATER_INDEXES = [

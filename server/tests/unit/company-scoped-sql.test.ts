@@ -111,6 +111,9 @@ const HANDLE_TABLES: Record<string, string[]> = {
   insight_surfaces: ['adapters/sqlite/insights.ts'],
   insight_daily_counts: ['adapters/sqlite/insights.ts'],
   insight_daily_members: ['adapters/sqlite/insights.ts'],
+  // とまりの数 (notifications.md "とまりの数"), through the handle only.
+  tomari_daily_counts: ['adapters/sqlite/tomari-counts.ts'],
+  tomari_daily_reports: ['adapters/sqlite/tomari-counts.ts'],
   // The Skill shelf of a company without the shared folder (plugins.md "The Skill shelf").
   shelf_items: ['adapters/sqlite/skill-shelf.ts'],
   shelf_versions: ['adapters/sqlite/skill-shelf.ts'],
@@ -238,6 +241,7 @@ const HANDLE_FACTORIES = [
   'sqliteHoldingTicketRepository', 'sqliteHoldingItemRepository',
   'sqliteJobRepository',
   'sqliteInsightRepository',
+  'sqliteTomariCountRepository',
   // Lanes (server.md "Lane markers"): add only right under your lane's ▼.
   // lane A ▼
   // lane A ▲

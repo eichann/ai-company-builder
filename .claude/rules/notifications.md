@@ -707,6 +707,40 @@ put away (要らない). The rules (which records, which thresholds, the key, th
   each guard mutation-checked), `tests/unit/insights.test.ts` (the rules), `admin/tests/insight-counts.test.tsx`,
   permission matrix rows + `CROSS` (a key naming another company's record).
 
+## とまりの数 (the とまり entrance design 2026-11-30 §8-3, piece T16: server only; the app's counting and sending is T12)
+
+How とまり is used, for the owner and admins: **per-metric day totals only**, never one member's number, never text.
+
+- **Codes** (`shared/core/tomari-counts.ts`, `TOMARI_COUNT_METRICS`): a closed, additive list (a code is stored data:
+  never renamed or given another meaning; a new measure is a new code) — 話しかけた回数 and how each ended, the first
+  answer's time in buckets, where requests went, 「あなたの番」 to acting in buckets, 「あれ」, まとめ直し, メモ, 30分,
+  レビューの終わり, 昨日から, ほかの相談とのやりとり, cards, 「忘れて」, AI の量 (`ai_tokens_k`). `reported` is the server's
+  own: members who sent a report that day.
+- **The report** `POST /api/companies/:id/me/tomari-counts { day, counts }` (session only, the member's own; contract
+  `shared/types/tomari-counts.ts`): one finished company day per report, `counts` a map of codes to whole numbers.
+  Strict (`parseTomariCountReport`): any other key, a string / fraction / negative count, a key that is not
+  code-shaped (`^[a-z][a-z0-9_]{0,47}$`, so no sentence rides in a key), more than 200 keys, a count over
+  `TOMARI_COUNT_MAX` (10,000; `ai_tokens_k` 1,000,000) → 400 `BAD_TOMARI_COUNTS`, nothing written. A code-shaped one
+  this build does not know is dropped (a newer app may send more). Check order body → switch → day. While the
+  member's 「気づき」 is off (とまり comes with it) → 409 `TOMARI_OFF`. The day must be in `tomariReportDays` —
+  yesterday back `TOMARI_REPORT_LATE_DAYS` (3) company days (a PC closed over a weekend still sends Friday's) — else
+  409 `TOMARI_COUNT_DAY_CLOSED` (today, the future, older). **One report per member and day**: the first is taken
+  (`counted: true`), a retry or a second PC adds nothing (`counted: false`).
+- **Tables** (`server/src/db/schema/tomari.ts`, handle `tomariCounts`, `ports/tomari-counts.ts`):
+  `tomari_daily_counts (company_id, day, metric)` — `count`, `members` — has **no user column**; `metric` has a CHECK
+  (lower-case ASCII, digits, `_`, ≤ 48). `tomari_daily_reports (company_id, day, user_id)` records who already
+  reported a day (read by no API), pruned in the report's transaction as soon as its day can take no report.
+- **The read** `GET /api/companies/:id/tomari-counts` (owner / admin, else 403; `TomariCountsAnswer`, `no-store`):
+  `tomariShownDays` — 28 company days ending the day **before** the report window begins, so no report can change a
+  figure once it is shown (two reads can never be subtracted to find one late member's numbers). **Each figure on
+  its own needs 5 members** (`TOMARI_COUNTS_MIN_MEMBERS`): a figure from fewer is left out of `counts` (`reported`
+  null), a day with none is left out entirely. Same known limit of k as 気づきの数 (all five did the same → it says
+  so). The company time zone is the fixed default (`composition.ts`), as for 気づき.
+- Tests: `server/tests/unit/tomari-counts-service.test.ts` (the windows never overlap, refused days; the 5-member
+  floor, each figure on its own; no member column, nobody named, one report per member and day, forgetting who
+  reported; text refused in every shape, the table's CHECK, unknown codes dropped; company isolation; owner / admin
+  only; the switch — each guard mutation-checked), permission matrix rows.
+
 ## 気づき in the app (stage 1 PR 1-1: main; PR 1-2: the panel)
 
 Main reads 気づき for the company the title bar watches, with the member's session (never in the renderer), and keeps
