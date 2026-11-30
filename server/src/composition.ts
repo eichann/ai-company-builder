@@ -106,6 +106,7 @@ import { createJobRuns } from './services/job-runs'
 import { setDeclinedNotice } from './services/job-set-watch'
 import { createSkillUseService } from './services/skill-uses'
 import { createInsightService } from './services/insights'
+import { createTomariCountService } from './services/tomari-counts'
 import { createGroupService } from './services/groups'
 import { createServerClock } from './services/server-clock'
 import { createHoldingTicketService } from './services/holding-tickets'
@@ -1033,6 +1034,12 @@ export function createServices(conn: Database.Database, brokerCipher: BrokerCiph
       absentToday: (companyId, userId) => absences.coverOf(companyId, userId) !== null,
       typeOff,
       namesOf: (member, ids) => peopleNames.namesIn(member, ids),
+    }),
+    // とまりの数 (notifications.md "とまりの数"): per-metric day totals only; とまり comes with the member's 「気づき」.
+    tomariCounts: createTomariCountService({
+      ...shared,
+      tomariOn: (companyId, userId) => workSwitches.isOn(companyId, userId, 'insights'),
+      timeZoneOf: () => DEFAULT_COMPANY_TIME_ZONE,
     }),
     // The Skill shelf of a company without the shared folder (plugins.md "The Skill shelf").
     skillShelf,

@@ -471,6 +471,9 @@ const MATRIX: Row[] = [
   // The admin's per-kind day figures of 気づき (notifications.md "気づき"): owners and admins only.
   r('GET /api/companies/:companyId/insight-counts', w => ({ path: `${C(w)}/insight-counts` }), [200, 200, 403, 403, 404, 401]),
   r('POST /api/companies/:companyId/me/insights-mute', w => ({ path: `${C(w)}/me/insights-mute`, body: {} }), [400, 400, 400, 400, 404, 401]),
+  // とまりの数 (notifications.md "とまりの数"): any member reports their own day (bad body → 400); only owners / admins read.
+  r('POST /api/companies/:companyId/me/tomari-counts', w => ({ path: `${C(w)}/me/tomari-counts`, body: {} }), [400, 400, 400, 400, 404, 401]),
+  r('GET /api/companies/:companyId/tomari-counts', w => ({ path: `${C(w)}/tomari-counts` }), [200, 200, 403, 403, 404, 401]),
   // The Skill shelf is only for a company without the shared folder; this one has it (409
   // SKILL_SHELF_NOT_HERE). Who may do what in a company without it: tests/integration/skill-shelf.test.ts.
   r('GET /api/companies/:companyId/skill-shelf', w => ({ path: `${C(w)}/skill-shelf` }), [409, 409, 409, 409, 404, 401]),

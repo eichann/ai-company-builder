@@ -377,6 +377,10 @@ GET  /api/config                                  setup state (no auth)
                               POST /me/insights-mute (session only, the member's own),
                               GET /insight-counts (owner/admin: per-kind day totals, days and kinds
                               with 5 members or more only, each figure)       insights.ts
+                              POST /me/tomari-counts (session only, the member's own finished day),
+                              GET /tomari-counts (owner/admin: per-metric day totals, each figure from
+                              5 members, only days no report can change)      tomari.ts
+                                                                (とまりの数: notifications.md "とまりの数")
                                                                 (気づき: notifications.md "気づき")
                               GET|PUT /records/settings, GET /records/problems,
                               POST /records/reindex, GET /records/types,
@@ -977,7 +981,7 @@ changes nothing more).
   (Better Auth; one WAL connection for the process, `lib/auth.ts` `authDb`, also used by
   `/api/config` and the sign-up check — `tests/unit/auth-db.test.ts`). Schema: one module per area in `server/src/db/schema/` (company, permissions, agents,
   broker, records, plugins, connectors, fixed-payloads, tasks, content-store, outbound-mail,
-  notifications, ai-runs, jobs), each with its tables, indexes and migrations; `server/src/db/index.ts`
+  notifications, ai-runs, jobs, insights, tomari), each with its tables, indexes and migrations; `server/src/db/index.ts`
   `initDatabase` is the one ordered entry point: every area's `CREATE TABLE IF NOT EXISTS` in one
   batch at startup (a new area goes in its `SCHEMA` list), then the migrations in a fixed order,
   then the permission seeding. Columns added later get an idempotent check-then-`ALTER TABLE`
