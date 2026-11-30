@@ -218,6 +218,14 @@ const windowCalls = { opened: [] as string[], focused: [] as string[] }
 const minutesLinks: Array<[string, string, string]> = []
 // 「部署に出す案」: what the card's press shared (company, task, folder, version) — the task reads as the member's alone, version 3.
 const shares: Array<[string, string, string, number]> = []
+// 「まとめて片づける案」: the records its card reads (title, state, version), what its press did and what ［取り消す］ undid.
+const settleRecords = new Map<string, { version: number; title: string; stateLabel: string }>([
+  ['task-5e771e0000000001', { version: 4, title: '見積を送る', stateLabel: '未着手' }],
+  ['task-5e771e0000000002', { version: 6, title: '請求書を確かめる', stateLabel: '進めている' }],
+  ['task-5e771e0000000003', { version: 2, title: '議事録を回す', stateLabel: '未着手' }],
+])
+const settled: Array<[string, string, string, number]> = []
+const settleUndone: Array<[string, string, number]> = []
 const MINUTES_NOTICE: MinutesNotice = { id: 'minutes-0a1b2c3d4e5f60718293a4b5', title: 'A社 商談', meetingAt: '2026-11-05T06:00:00.000Z', version: 1 }
 const autoTurn = params.get('autoturn')
 const MEETING_ITEM: TaskListItem = {
@@ -258,7 +266,25 @@ installElectronAPI({
     return { ok: true }
   },
   linkMinutesBundle: async (companyId, minutesId, bundleId) => { minutesLinks.push([companyId, minutesId, bundleId]); return { success: true } },
-  getRecordCard: async (_companyId, recordId) => ({ success: true, card: { version: shares.length > 0 ? 4 : 3, record: { id: recordId, ...(shares.length > 0 ? {} : { personal: true as const }) } } } as never),
+  getRecordCard: async (_companyId, recordId) => {
+    const r = settleRecords.get(recordId)
+    return r ? { success: true, card: { version: r.version, record: { id: recordId, title: r.title, stateLabel: r.stateLabel } } } as never
+      : { success: true, card: { version: shares.length > 0 ? 4 : 3, record: { id: recordId, ...(shares.length > 0 ? {} : { personal: true as const }) } } } as never
+  },
+  actOnTask: async (companyId, recordId, input) => {
+    settled.push([companyId, recordId, input.action, input.expectedVersion])
+    const r = settleRecords.get(recordId)
+    if (!r || r.version !== input.expectedVersion) return { success: false, offline: false, code: 'VERSION_CONFLICT', error: '変わっていました' }
+    r.version += 1
+    r.stateLabel = '完了'
+    return { success: true, recordId, entryVersion: r.version }
+  },
+  undoTaskAction: async (companyId, recordId, version) => {
+    settleUndone.push([companyId, recordId, version])
+    const r = settleRecords.get(recordId)
+    if (r) { r.version += 1; r.stateLabel = '未着手' }
+    return { success: true, recordId }
+  },
   shareTask: async (companyId, recordId, folder, expectedVersion) => { shares.push([companyId, recordId, folder, expectedVersion]); return { success: true, recordId } },
   // The task list as main answers it: the received meeting waits in 「AI の番」.
   getTaskList: async () => ({ success: true, data: { available: true, listDepartmentIds: null, items: [MEETING_ITEM] } }),
@@ -295,7 +321,10 @@ installElectronAPI({
     : editHistory ? [{ id: 'edit-history', companyId: 'preview-company', title: '見積書の相談', topicRecordId: topicOn ? 'task-0000aa' : 'task-0000ed', messageCount: 4, preview: '単価を10月版にしました。', createdAt: new Date(now).toISOString(), updatedAt: new Date(now).toISOString() }] as never : [],
   searchChatSessions: async () => [],
   // What the company server lets this member read of those topics: task-0000ff is not readable.
-  getConsultationTopics: async (_company, ids) => ({ success: true, topics: Object.fromEntries(ids.map(id => [id, TOPICS[id] ?? null])) }),
+  getConsultationTopics: async (_company, ids) => ({ success: true, topics: Object.fromEntries(ids.map(id => {
+    const r = settleRecords.get(id)
+    return [id, r ? { own: { id, title: r.title, thing: 'task' as const, typeLabel: null, kindName: 'やること', stateLabel: r.stateLabel }, bundle: null } : TOPICS[id] ?? null]
+  })) }),
   getChatSession: async (_company: string, id: string) => longHistory && id === 'long-history' ? longSession() as ChatSession
     : editHistory && id === 'edit-history' ? editSession() as ChatSession
       : manyHistory && /^closed-\d+$/.test(id) ? manySession(Number(id.slice(7))) as ChatSession
@@ -428,6 +457,10 @@ const control = {
   minutesLinks,
   /** 「部署に出す案」: what the card's press shared (company, task, folder, version). */
   shares,
+  /** 「まとめて片づける案」: its records, what the press did (company, record, action, version) and what ［取り消す］ undid. */
+  settleRecords,
+  settled,
+  settleUndone,
   /** 「AI の番」 run automatically: the claims (company, record, version, conversation) and settles. */
   aiTurns,
   /** Files the chat asked the main screen to open (a review request's files). */

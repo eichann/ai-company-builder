@@ -786,8 +786,10 @@ export function createTasksApi(deps: TasksDeps) {
         ...(input.ok ? { ok: input.ok } : {}),
       }
       const a = await call(companyId, 'POST', `/records/item/${encodeURIComponent(recordId)}/actions/${input.action}`, body)
-      if (a?.status === 200) return { success: true, recordId }
-      return failure(`act ${input.action}`, a)
+      if (a?.status !== 200) return failure(`act ${input.action}`, a)
+      // The entry it made: what a card's ［取り消す］ undoes (「まとめて片づける案」, settle-proposals.ts).
+      const entry = (a.json?.data as { entry?: { version?: unknown } | null } | undefined)?.entry
+      return { success: true, recordId, ...(typeof entry?.version === 'number' ? { entryVersion: entry.version } : {}) }
     },
   }
 }

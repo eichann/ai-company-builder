@@ -47,6 +47,8 @@ import { actionToolDisplay, pluginOperationDisplay, recordToolDisplay } from '..
 import { AI_ASKED_INSTRUCTIONS, aiAskedDoneWords, type AiAskedCard, type AiAskedItem } from '../../shared/ai-asked'
 import { ASKED_AFTER_RENEWAL } from '../../shared/record-tools-missing'
 import { shareFolderOf, type ShareProposalCardRef } from '../../shared/share-proposals'
+import type { SettleProposalCardRef } from '../../shared/settle-proposals'
+import { proposeSettle, SETTLE_PROPOSAL_DESCRIPTOR, SETTLE_PROPOSAL_INSTRUCTIONS, SETTLE_PROPOSAL_SCHEMA } from './settle-proposal-tool'
 import { onceMore, RecordsApiError, type RecordTurnAccess } from './api'
 import type { MailAttachmentRead } from './mail-attachments'
 import { RECORD_ID_RE } from '../../../shared/core/records'
@@ -118,6 +120,8 @@ export interface RecordToolSpec extends RecordToolDescriptor {
   askedTurnOnly?: true
   /** 「部署に出す案」 (`records_propose_share`): the answer becomes the app's card; nothing is shared until the member presses it. */
   shareProposal?: true
+  /** 「まとめて片づける案」 (`records_propose_settle`, settle-proposal-tool.ts): a card; nothing changes until the member presses it. */
+  settleProposal?: true
   /** A refusal of a validated input before any call (null: go on), e.g. とまり's records_create naming another person. */
   check?(input: Record<string, unknown>): { error: string; code: string } | null
 }
@@ -561,6 +565,16 @@ const SHARE_PROPOSAL_TOOL: RecordToolSpec = {
     'メンバーがこの会話で「部署に出して」「みんなに見せて」のように頼んだときだけ使う（自分の判断では使わない）。出す先が分からなければ先に聞く。カードを出したら「カードから出せます」とだけ伝え、「出しました」とは言わない。\n' +
     'Propose showing a やること only the member sees to a department, as the app\'s card: you never share it (it widens who sees it, for good); the member decides with the card\'s button. Only when they asked in this conversation; never say it was shared.',
   request: input => ({ method: 'GET', path: `/item/${enc(String(input.id))}` }),
+}
+
+/**
+ * 「まとめて片づける案」: a turn without the actions at the member's request (a narrowed turn, `actionsAtRequest: false`)
+ * gets this card instead — the member's press settles, never the AI. Offered only in a turn the member started.
+ */
+const SETTLE_PROPOSAL_TOOL: RecordToolSpec = {
+  ...SETTLE_PROPOSAL_DESCRIPTOR, askedTurnOnly: true, settleProposal: true,
+  // Never sent: the tool reads each record itself (settle-proposal-tool.ts).
+  request: () => ({ method: 'GET', path: '/types' }),
 }
 
 /**
@@ -1051,6 +1065,10 @@ export interface RecordToolsOptions {
   onJobProposalCard?: (card: JobProposalCardRef) => void
   /** 「部署に出す案」: the app's card for the reply; only the member's press on it shares (share-proposals.ts). */
   onShareProposal?: (card: ShareProposalCardRef) => void
+  /** 「まとめて片づける案」: the app's card for the reply; only the member's press settles (settle-proposals.ts). */
+  onSettleProposal?: (card: SettleProposalCardRef) => void
+  /** The member the turn is for (null / absent: unknown — the card then carries nothing). */
+  memberId?: string | null
   /** The AI ran an action at the member's request: the turn's one card (every item so far), pushed again with each. */
   onAskedClose?: (card: AiAskedCard) => void
   /** A mail draft was made or changed: its card for the reply. */
@@ -1124,6 +1142,7 @@ export async function createRecordTools(access: RecordTurnAccess, signal?: Abort
   const offersJobProposals = options.jobProposals === true && access.scope === 'act' && access.boundToRun !== true
   // A turn the member started, as the server marked its token (records.md "The AI at the member's request").
   const askedTurn = access.memberTurn === true && access.scope === 'act' && access.boundToRun !== true
+  const offersSettleCard = askedTurn && options.tools?.actionsAtRequest === false && !!options.onSettleProposal && !!options.companyId
   const askedItems: AiAskedItem[] = []
   const askedCardId = (options.newId ?? (() => crypto.randomUUID()))()
   // A feature's tools follow the feature, not whether its type exists (the types stay installed).
@@ -1133,6 +1152,8 @@ export async function createRecordTools(access: RecordTurnAccess, signal?: Abort
     ...(offersJobProposals ? jobProposalToolSpecs() : []),
     // 「部署に出す」 widens who sees it and is never taken back: the AI only proposes it, in a turn the member started.
     ...(askedTurn && options.onShareProposal && options.companyId ? [SHARE_PROPOSAL_TOOL] : []),
+    // Ending or accepting records is the member's own press in a turn without the actions at request (とまり design D19).
+    ...(offersSettleCard ? [SETTLE_PROPOSAL_TOOL] : []),
   ].filter(spec => toolAllowed(spec.name, features))
   const newId = options.newId ?? (() => crypto.randomUUID())
   const now = options.now ?? (() => new Date())
@@ -1177,7 +1198,8 @@ export async function createRecordTools(access: RecordTurnAccess, signal?: Abort
   return {
     specs: [...specs, ...extraSpecs],
     instructions: recordsInstructions(features) + (offersJobProposals ? JOB_PROPOSAL_INSTRUCTIONS : '')
-      + (askedTurn && specs.some(s => s.askedCard) ? AI_ASKED_INSTRUCTIONS : '') + extraInstructions,
+      + (askedTurn && specs.some(s => s.askedCard) ? AI_ASKED_INSTRUCTIONS : '')
+      + (specs.some(s => s.settleProposal) ? SETTLE_PROPOSAL_INSTRUCTIONS : '') + extraInstructions,
     close: () => access.close(),
     readTask,
     linkNewFile,
@@ -1200,6 +1222,9 @@ export async function createRecordTools(access: RecordTurnAccess, signal?: Abort
       // The turn's token was issued again (past its life): the member's-turn mark is gone, say so in fixed words.
       if ((spec.askedCard || spec.askedTurnOnly) && access.memberTurn !== true) return JSON.stringify(ASKED_AFTER_RENEWAL)
       if (spec.shareProposal) return proposeShare(parsed.data, req)
+      if (spec.settleProposal && options.companyId && options.onSettleProposal) {
+        return proposeSettle(SETTLE_PROPOSAL_SCHEMA.parse(parsed.data), { access, signal, types, features, companyId: options.companyId, conversationId: options.conversationId ?? null, memberId: options.memberId ?? null, onCard: options.onSettleProposal, newId, now })
+      }
       if (spec.jobProposalCard) return makeJobCandidate(req)
       try {
         const minutesId = spec.name === MINUTES_READ_NAME ? String(parsed.data.id) : null

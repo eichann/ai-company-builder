@@ -2334,6 +2334,12 @@ to press each one. Now the member may let their own AI do exactly that, **in a c
   「ほかの経路で返信済み（もう返した）」, at or after the undone entry — whose mail row is not finished and whose body is
   kept; ledger `draft_restored`, `SERVICE_TRANSITIONS.outbound_message` discarded → draft, the inbox only). Nothing is
   sent by it.
+- **A narrowed turn proposes instead** (とまり design D19, piece T9): a turn whose tools leave out the actions at request
+  (`RecordTurnTools.actionsAtRequest: false`) has none of these tools nor `records_undo`; the AI's
+  `records_propose_settle` draws 「まとめて片づける案」 — only records whose `ai_on_request` field holds the member — and the
+  member's one press runs each ticked action as **their own**
+  (session, `tasks:act`, `who` as on screen — no `askedBy`, no setting needed), at the card's version
+  (`chat-and-agents.md` "Narrowed turns and とまり's tools").
 - **Outside text in a member's turn** (owner decision asked, safe side recorded): in such a conversation the AI also reads
   outside text (mail, minutes, the web), and the server cannot tell an instruction planted there from the member's
   request. What limits it: only the member's own records (assignee; for 件名・目的 and アーカイブ also the requester), only these actions (those that end or accept, two that correct, the undo of their own recent change), at most 20 a turn, each on

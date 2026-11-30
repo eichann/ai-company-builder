@@ -25,6 +25,8 @@ type Control = {
   windows: { opened: string[]; focused: string[] }
   windowChanged(change: unknown): void
   shares: Array<[string, string, string, number]>
+  settled: Array<[string, string, string, number]>
+  settleUndone: Array<[string, string, number]>
 }
 declare global { interface Window { __acbChat: Control } }
 
@@ -334,6 +336,38 @@ test('「部署に出す案」: the card shares only when the member presses it,
   await second.getByRole('button', { name: 'やめる' }).click()
   await expect(second.getByRole('status')).toContainText('出さないことにしました')
   expect((await chat(page, c => c.shares)).length).toBe(1)
+})
+
+// 「まとめて片づける案」 (settle-proposals.ts, とまり T9): the card carries ids only — the titles shown are read with the member's
+// session; nothing changes until the one press; an unticked record is never touched; a record whose version moved since the
+// card was made is skipped and said so; ［取り消す］ undoes exactly what the press did.
+test('「まとめて片づける案」: one press settles the ticked records only, skips a changed one, and ［取り消す］ takes it back', async ({ page }) => {
+  await openPreview(page, 'chat-header', { list: 'open', turn: 'manual' })
+  await send(page, 'この3件を終わりにして')
+  await turnStarted(page)
+  await chat(page, c => {
+    c.send({ type: 'data-settle-proposal', id: 'settle-proposal-s1', data: { id: 's1', companyId: 'co-1', conversationId: null, at: '2026-11-30T00:00:00.000Z', items: [
+      { recordId: 'task-5e771e0000000001', action: 'complete', label: '完了にする', version: 4 },
+      { recordId: 'task-5e771e0000000002', action: 'complete', label: '完了にする', version: 5 },
+      { recordId: 'task-5e771e0000000003', action: 'complete', label: '完了にする', version: 2 },
+    ] } })
+    c.finish()
+  })
+  const box = page.getByRole('group', { name: 'まとめて片づける案（3件）' })
+  await expect(box).toContainText('「見積を送る」を完了にする')
+  await expect(box).toContainText('いま：進めている')
+  expect(await chat(page, c => c.settled)).toEqual([])
+  await box.getByRole('checkbox', { name: '議事録を回すを完了にする' }).uncheck()
+  await box.getByRole('button', { name: '2件を片づける' }).click()
+  const row = (id: string) => box.locator(`[data-settle-item="${id}"]`)
+  await expect(row('task-5e771e0000000001').getByRole('status')).toHaveText('完了にしました')
+  await expect(row('task-5e771e0000000002').getByRole('status')).toContainText('変わっていたので、触りませんでした')
+  await expect(row('task-5e771e0000000003').getByRole('status')).toHaveText('外したので、触っていません。')
+  expect(await chat(page, c => c.settled)).toEqual([['co-1', 'task-5e771e0000000001', 'complete', 4]])
+  await expect(box.getByRole('button', { name: /件を片づける/ })).toHaveCount(0)
+  await row('task-5e771e0000000001').getByRole('button', { name: '取り消す' }).click()
+  await expect(row('task-5e771e0000000001')).toContainText('取り消しました')
+  expect(await chat(page, c => c.settleUndone)).toEqual([['co-1', 'task-5e771e0000000001', 5]])
 })
 
 test('a choice question waits above the input of its own conversation, survives a tab switch, and is answered in place', async ({ page }) => {
