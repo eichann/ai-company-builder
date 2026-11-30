@@ -774,6 +774,7 @@ export function createServices(conn: Database.Database, brokerCipher: BrokerCiph
     conn, core: coreConnectors, ...shared, brokerVault, upstream, practiceList, memberOAuth,
     isMember: (companyId, userId) => access.memberOf(companyId, userId) !== null,
     operatorStopped: connectorId => pluginShelf.isStopped(connectorId, ''),
+    shelf: pluginShelf,
     readsIncoming: readIncoming.on,
     // The inbox (lane B) is built below: called only after construction.
     internalDomains: companyId => inboxLane.inbox.internalDomains(companyId),

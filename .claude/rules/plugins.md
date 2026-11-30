@@ -365,8 +365,9 @@ a connector's objects, operations and fixed calls are untouched and **a call nev
 `manifest.operations`**: `plugins.aiTools` lists only that map and a released app's `pluginToolSpecs`
 sends any kind it does not know to its update tool (`combineUse` keeps them apart; `kind: act` in
 `operations` is refused); calls have their own list, `PluginAiTools.calls`. **`read`, `search` and
-`document` run** ("Reading through a call" below); `act`, `signature`, `polls` and `events` stay
-declarations. Only keys present are parsed into the manifest (`calling`, `calls`, `events`, `polls`, all
+`document` run** ("Reading through a call" below); **a connector's `signature` and `events` are read by the
+outside intake** (`outside-events.md`: an outside service's signed events are checked and kept; nothing runs on them
+yet); `act`, `polls` and a business plugin's `events` stay declarations. Only keys present are parsed into the manifest (`calling`, `calls`, `events`, `polls`, all
 optional), so older packages read exactly as before.
 
 ```yaml

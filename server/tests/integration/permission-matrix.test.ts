@@ -151,6 +151,8 @@ interface World {
     holdingItem: string
     /** A received (waiting) item of the other company's private folder (private-folders.md "Holding: review"). */
     holdingWaiting: string
+    /** An outside intake of the other company (outside-events.md). */
+    outsideIntake: string
   }
 }
 
@@ -711,6 +713,12 @@ const MATRIX: Row[] = [
   // 「返事の下書きを、わたしの書き方に合わせる」: the member's own sent messages, only through a connector serving a role now.
   r('GET /api/companies/:companyId/me/writing-sources', w => ({ path: `${C(w)}/me/writing-sources` }), MEMBERS, 'the member\'s own sources (none while nothing is connected)'),
   r('GET /api/companies/:companyId/me/writing-sources/:connectorId/samples', w => ({ path: `${C(w)}/me/writing-sources/nosuch/samples` }), [404, 404, 404, 404, 404, 401], 'no connector serves a role with the capability in this company'),
+  // The outside intake (outside-events.md): owners and admins manage it; the mouth itself is public, its secret the proof.
+  r('GET /api/companies/:companyId/outside-intakes', w => ({ path: `${C(w)}/outside-intakes` }), [200, 200, 403, 403, 404, 401]),
+  r('POST /api/companies/:companyId/outside-intakes', w => ({ path: `${C(w)}/outside-intakes`, body: {} }), [400, 400, 403, 403, 404, 401]),
+  r('POST /api/companies/:companyId/outside-intakes/:intakeId/secret', w => ({ path: `${C(w)}/outside-intakes/nosuch/secret` }), [404, 404, 403, 403, 404, 401]),
+  r('PUT /api/companies/:companyId/outside-intakes/:intakeId/enabled', w => ({ path: `${C(w)}/outside-intakes/nosuch/enabled`, body: {} }), [400, 400, 403, 403, 404, 401]),
+  r('POST /api/outside-events/:companyId/:intakeId', w => ({ path: `/api/outside-events/${w.co}/nosuch`, body: {} }), [401, 401, 401, 401, 401, 401], 'public: the intake\'s own secret signs the body; unsigned → 401'),
   // lane A ▲
   // lane B ▼
   // Matching people and companies (名寄せ, identity.md): any member, only records they can read;
@@ -1008,6 +1016,10 @@ const CROSS: CrossRow[] = [
   x('DELETE /api/companies/:companyId/slack/grants/:userId', (w, id) => ({ path: `${C(w)}/slack/grants/${id}` }), w => w.other.googleGrant, 'pm-nobody'),
   // Another company's record is missing here (an unreadable / owner-only one: tests/integration/threads.test.ts).
   x('GET /api/companies/:companyId/threads/:recordId', (w, id) => ({ path: `${C(w)}/threads/${id}` }), w => w.other.record, 'interaction-nosuch01'),
+  // Another company's intake is missing here: not renewed, not switched, not a mouth of this company.
+  x('POST /api/companies/:companyId/outside-intakes/:intakeId/secret', (w, id) => ({ path: `${C(w)}/outside-intakes/${id}/secret` }), w => w.other.outsideIntake),
+  x('PUT /api/companies/:companyId/outside-intakes/:intakeId/enabled', (w, id) => ({ path: `${C(w)}/outside-intakes/${id}/enabled`, body: { enabled: false } }), w => w.other.outsideIntake),
+  x('POST /api/outside-events/:companyId/:intakeId', (w, id) => ({ path: `/api/outside-events/${w.co}/${id}`, body: {} }), w => w.other.outsideIntake),
   // lane A ▲
   // lane B ▼
   x('GET /api/companies/:companyId/identities/records/:recordId', (w, id) => ({ path: `${C(w)}/identities/records/${id}` }), w => w.other.record, 'deal-nosuch01'),
@@ -1422,6 +1434,9 @@ async function seed(): Promise<World> {
     db.prepare(`INSERT INTO holding_files (company_id, item_id, idx, path, kind, size, sha256, stored) VALUES (?, ?, 0, 'a.md', 'changed', 1, ?, 1)`)
       .run(company, `holding-item-${suffix}`, 'b'.repeat(64))
   }
+  // An outside intake of the other company, on (rows as adapters/sqlite/outside-intake.ts writes them; the sealed secret is a placeholder).
+  db.prepare(`INSERT INTO outside_intakes (id, company_id, plugin_id, secret_sealed, secret_set_at, secret_set_by, enabled, created_at, created_by, updated_at, updated_by)
+    VALUES ('outside-intake-other-1', ?, 'other-portal', '{}', ?, ?, 1, ?, ?, ?, ?)`).run(other, expires, otherMember, expires, otherMember, expires, otherMember)
   // A pending request to publish a Skill on the other company's shelf (rows as adapters/sqlite/skill-shelf.ts writes them).
   db.prepare(`INSERT INTO shelf_requests (id, company_id, department_id, name, requested_by, requested_at, version, files, file_count, total_bytes, autorun, state)
     VALUES ('shelf-request-other-1', ?, NULL, 'other-request', ?, ?, ?, '[]', 0, 0, 0, 'pending')`).run(other, otherMember, expires, 'a'.repeat(64))
@@ -1477,7 +1492,7 @@ async function seed(): Promise<World> {
       browserRecording: OTHER_RECORDING,
       browserSkillDraft: OTHER_DRAFT,
       browserRun: OTHER_RUN,
-
+      outsideIntake: 'outside-intake-other-1',
     },
   }
 }

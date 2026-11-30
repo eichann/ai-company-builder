@@ -61,6 +61,7 @@ import { coreConnectorsRoute } from './routes/core-connectors'
 import { slackEventsRoute, slackRoute } from './routes/slack-connection'
 import { recordsAiThreadsRoute, threadsRoute } from './routes/threads'
 import { writingSamplesRoute } from './routes/writing-samples'
+import { outsideEventsRoute, outsideIntakesRoute } from './routes/outside-events'
 // lane A ▲
 // lane B ▼
 import { identitiesRoute } from './routes/identities'
@@ -256,6 +257,9 @@ app.route('/api/companies/:companyId', threadsRoute)
 app.route('/api/records-ai/threads', recordsAiThreadsRoute)
 // 「返事の下書きを、わたしの書き方に合わせる」: the member's own sent messages, handed to their PC (nothing kept).
 app.route('/api/companies/:companyId', writingSamplesRoute)
+// The outside intake (outside-events.md): events an outside service signs with its intake's secret; owners / admins manage the intakes.
+app.route('/api/outside-events', outsideEventsRoute)
+app.route('/api/companies/:companyId', outsideIntakesRoute)
 // lane A ▲
 // lane B ▼
 // Matching people and companies (名寄せ, identity.md): members decide, the AI only proposes.

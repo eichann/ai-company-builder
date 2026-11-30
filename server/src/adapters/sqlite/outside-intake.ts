@@ -1,0 +1,83 @@
+/**
+ * SQLite storage of the outside intake (ports/outside-intake.ts, db/schema/outside-intake.ts), limited to one
+ * company: every statement binds `company_id = ?`.
+ */
+import type Database from 'better-sqlite3'
+import type { OutsideEventRow, OutsideIntakeRepository, OutsideIntakeRow } from '../../ports/outside-intake'
+import type { SealedSecret } from '../../ports/secret-cipher'
+
+interface IntakeDbRow {
+  id: string; plugin_id: string; enabled: number; created_at: string; created_by: string
+  secret_set_at: string; secret_set_by: string; updated_at: string; updated_by: string
+}
+interface EventDbRow {
+  id: string; plugin_id: string; connection_id: string; intake_id: string | null; external_id: string
+  type: string; occurred_at: string; received_at: string; fields: string
+}
+
+const INTAKE_COLUMNS = 'id, plugin_id, enabled, created_at, created_by, secret_set_at, secret_set_by, updated_at, updated_by'
+const intakeOf = (r: IntakeDbRow): OutsideIntakeRow => ({
+  id: r.id, pluginId: r.plugin_id, enabled: r.enabled === 1, createdAt: r.created_at, createdBy: r.created_by,
+  secretSetAt: r.secret_set_at, secretSetBy: r.secret_set_by, updatedAt: r.updated_at, updatedBy: r.updated_by,
+})
+const eventOf = (r: EventDbRow): OutsideEventRow => ({
+  id: r.id, pluginId: r.plugin_id, connectionId: r.connection_id, intakeId: r.intake_id, externalId: r.external_id,
+  type: r.type, occurredAt: r.occurred_at, receivedAt: r.received_at, fields: r.fields,
+})
+
+export function sqliteOutsideIntakeRepository(conn: Database.Database, companyId: string): OutsideIntakeRepository {
+  return {
+    intakes() {
+      return (conn.prepare(`SELECT ${INTAKE_COLUMNS} FROM outside_intakes WHERE company_id = ? ORDER BY created_at, id`)
+        .all(companyId) as IntakeDbRow[]).map(intakeOf)
+    },
+    intake(id) {
+      const r = conn.prepare(`SELECT ${INTAKE_COLUMNS} FROM outside_intakes WHERE company_id = ? AND id = ?`).get(companyId, id) as IntakeDbRow | undefined
+      return r ? intakeOf(r) : null
+    },
+    byPlugin(pluginId) {
+      const r = conn.prepare(`SELECT ${INTAKE_COLUMNS} FROM outside_intakes WHERE company_id = ? AND plugin_id = ?`).get(companyId, pluginId) as IntakeDbRow | undefined
+      return r ? intakeOf(r) : null
+    },
+    sealedSecret(id) {
+      const r = conn.prepare('SELECT secret_sealed FROM outside_intakes WHERE company_id = ? AND id = ?').get(companyId, id) as { secret_sealed: string } | undefined
+      return r ? JSON.parse(r.secret_sealed) as SealedSecret : null
+    },
+    add(row, secret) {
+      return conn.prepare(`INSERT INTO outside_intakes (id, company_id, plugin_id, secret_sealed, secret_set_at, secret_set_by, enabled,
+          created_at, created_by, updated_at, updated_by) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT DO NOTHING`)
+        .run(row.id, companyId, row.pluginId, JSON.stringify(secret), row.secretSetAt, row.secretSetBy, row.enabled ? 1 : 0,
+          row.createdAt, row.createdBy, row.updatedAt, row.updatedBy).changes === 1
+    },
+    replaceSecret(id, secret, at, by) {
+      return conn.prepare(`UPDATE outside_intakes SET secret_sealed = ?, secret_set_at = ?, secret_set_by = ?, updated_at = ?, updated_by = ?
+          WHERE company_id = ? AND id = ?`).run(JSON.stringify(secret), at, by, at, by, companyId, id).changes === 1
+    },
+    setEnabled(id, enabled, at, by) {
+      return conn.prepare('UPDATE outside_intakes SET enabled = ?, updated_at = ?, updated_by = ? WHERE company_id = ? AND id = ?')
+        .run(enabled ? 1 : 0, at, by, companyId, id).changes === 1
+    },
+    take(event, limits) {
+      return conn.transaction(() => {
+        conn.prepare('DELETE FROM outside_events WHERE company_id = ? AND received_at < ?').run(companyId, limits.keepFrom)
+        const seen = conn.prepare(`SELECT 1 FROM outside_events WHERE company_id = ? AND plugin_id = ? AND connection_id = ? AND external_id = ?`)
+          .get(companyId, event.pluginId, event.connectionId, event.externalId)
+        if (seen) return 'duplicate' as const
+        const minute = (conn.prepare('SELECT COUNT(*) AS n FROM outside_events WHERE company_id = ? AND intake_id IS ? AND received_at >= ?')
+          .get(companyId, event.intakeId, limits.minuteFrom) as { n: number }).n
+        const day = (conn.prepare('SELECT COUNT(*) AS n FROM outside_events WHERE company_id = ? AND received_at >= ?')
+          .get(companyId, limits.dayFrom) as { n: number }).n
+        if (minute >= limits.perMinute || day >= limits.perDay) return 'over-limit' as const
+        const changes = conn.prepare(`INSERT INTO outside_events (id, company_id, plugin_id, connection_id, intake_id, external_id, type,
+            occurred_at, received_at, fields, state) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'received') ON CONFLICT DO NOTHING`)
+          .run(event.id, companyId, event.pluginId, event.connectionId, event.intakeId, event.externalId, event.type,
+            event.occurredAt, event.receivedAt, event.fields).changes
+        return changes === 1 ? 'taken' as const : 'duplicate' as const
+      })()
+    },
+    recentEvents(limit) {
+      return (conn.prepare(`SELECT id, plugin_id, connection_id, intake_id, external_id, type, occurred_at, received_at, fields
+          FROM outside_events WHERE company_id = ? ORDER BY received_at DESC, id DESC LIMIT ?`).all(companyId, limit) as EventDbRow[]).map(eventOf)
+    },
+  }
+}

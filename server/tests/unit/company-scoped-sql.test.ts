@@ -171,6 +171,9 @@ const HANDLE_TABLES: Record<string, string[]> = {
   connector_setup_seen: ['adapters/sqlite/connectors.ts'],
   // The admin's choice of a core connector per role (connector-roles.md).
   connector_role_choices: ['adapters/sqlite/connectors.ts'],
+  // The outside intake (outside-events.md).
+  outside_intakes: ['adapters/sqlite/outside-intake.ts'],
+  outside_events: ['adapters/sqlite/outside-intake.ts'],
   // lane A ▲
   // lane B ▼
   // Matching people and companies (identity.md).
@@ -244,6 +247,7 @@ const HANDLE_FACTORIES = [
   'sqliteTomariCountRepository',
   // Lanes (server.md "Lane markers"): add only right under your lane's ▼.
   // lane A ▼
+  'sqliteOutsideIntakeRepository',
   // lane A ▲
   // lane B ▼
   'sqliteIdentityRepository',
