@@ -326,6 +326,7 @@ contract.invoke tomari:saveSession
 contract.invoke tomari:setMemoLine
 contract.invoke tomari:setSettings
 contract.invoke tomari:settings
+contract.invoke tomari:shown
 contract.invoke tomari:view
 contract.invoke tool-approval-response
 contract.invoke tools:start
@@ -610,6 +611,7 @@ contract.type ElectronAPI.gitSync = gitSync: Invoke<'git:sync'>
 contract.type ElectronAPI.gitUnsharedLargeFiles = gitUnsharedLargeFiles: Invoke<'git:unsharedLargeFiles'>
 contract.type ElectronAPI.hasApiKey = hasApiKey: Invoke<'config:hasApiKey'>
 contract.type ElectronAPI.inviteToRecord = inviteToRecord: Invoke<'minutes:invite'>
+contract.type ElectronAPI.isTomariShown = isTomariShown: Invoke<'tomari:shown'>
 contract.type ElectronAPI.linkDriveFilesToTask = linkDriveFilesToTask: Invoke<'tasks:linkDriveFiles'>
 contract.type ElectronAPI.linkFileToTask = linkFileToTask: Invoke<'tasks:linkFile'>
 contract.type ElectronAPI.linkMinutesBundle = linkMinutesBundle: Invoke<'minutes:linkBundle'>
@@ -1222,6 +1224,7 @@ contract.type IpcInvokeChannels.'tomari:saveSession' = 'tomari:saveSession': { a
 contract.type IpcInvokeChannels.'tomari:setMemoLine' = 'tomari:setMemoLine': { args: [companyId: string, lineId: string, text: string]; result: TomariScreenView | null }
 contract.type IpcInvokeChannels.'tomari:setSettings' = 'tomari:setSettings': { args: [change: TomariSettingsChange]; result: TomariSettingsView | null }
 contract.type IpcInvokeChannels.'tomari:settings' = 'tomari:settings': { args: []; result: TomariSettingsView | null }
+contract.type IpcInvokeChannels.'tomari:shown' = 'tomari:shown': { args: [companyId: string]; result: boolean }
 contract.type IpcInvokeChannels.'tomari:view' = 'tomari:view': { args: [companyId: string]; result: TomariScreenView | null }
 contract.type IpcInvokeChannels.'tool-approval-response' = 'tool-approval-response': { args: [toolUseId: string, approved: boolean]; result: boolean }
 contract.type IpcInvokeChannels.'tools:start' = 'tools:start': { args: [toolPath: string, startCommand?: string, companyId?: string]; result: StartToolResult }
@@ -1624,6 +1627,7 @@ main.handle tomari:saveSession @ features/tomari/conversation-ipc.ts (companyId,
 main.handle tomari:setMemoLine @ features/tomari/conversation-ipc.ts (companyId, lineId, text)
 main.handle tomari:setSettings @ features/tomari/ipc.ts (change)
 main.handle tomari:settings @ features/tomari/ipc.ts ()
+main.handle tomari:shown @ features/tomari/conversation-ipc.ts (companyId)
 main.handle tomari:view @ features/tomari/conversation-ipc.ts (companyId)
 main.handle tool-approval-response @ features/agent-interactions/ipc.ts (toolUseId: string, approved: boolean)
 main.handle tools:start @ features/tools/ipc.ts (unsafeToolPath: string, startCommand: string = 'dev', companyId?: string)
@@ -2002,6 +2006,8 @@ preload hasApiKey -> invoke config:hasApiKey()
 preload hasApiKey : () => Promise<boolean>
 preload inviteToRecord -> invoke minutes:invite($0, $1, $2, $3, $4)
 preload inviteToRecord : (companyId: string, recordId: string, memberIds: string[], expectedVersion: number, sets?: InviteSet[] | undefined) => Promise<MeetingInviteResult>
+preload isTomariShown -> invoke tomari:shown($0)
+preload isTomariShown : (companyId: string) => Promise<boolean>
 preload linkDriveFilesToTask -> invoke tasks:linkDriveFiles($0, $1, $2, $3)
 preload linkDriveFilesToTask : (companyId: string, recordId: string, expectedVersion: number, options?: TaskDriveLinkOptions | undefined) => Promise<TaskDriveLinkResult>
 preload linkFileToTask -> invoke tasks:linkFile($0, $1, $2, $3)

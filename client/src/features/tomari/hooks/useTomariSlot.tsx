@@ -7,7 +7,7 @@ import type { WatchState } from '../../../../shared/watch-character'
 import { useIpcEvent } from '../../../shared/hooks/useIpcEvent'
 import { useLatestRef } from '../../../shared/hooks/useLatestRef'
 import {
-  continueTomari, flushTomariSession, isCompanyOwner, forgetAllTomari, forgetTomariMemoLine, getTomariSession, getTomariView, openTomari, readMemoRecords,
+  continueTomari, flushTomariSession, forgetAllTomari, forgetTomariMemoLine, getTomariSession, getTomariView, openTomari, readMemoRecords,
   saveTomariSession, setTomariMemoLine, subscribeTomari, type TomariReads, type TomariWrites,
 } from '../api'
 import { compactionLines, memoRecordIds, memoRows, TOMARI_EMPTY_HINT, TOMARI_MEMORY_TITLE, TOMARI_PLACEHOLDER, TOMARI_ROW_LINE, TOMARI_STRIP_LINE } from '../model'
@@ -84,7 +84,7 @@ export function useTomariSlot({ companyId: company, userId, character, ports }: 
     const k = key
     void (async () => {
       const opened = held?.key === k && held.conversationId ? { offered: true as const, conversationId: held.conversationId }
-        : await isCompanyOwner(c, reads) ? await openTomari(c, reads) : { offered: false as const, reason: 'not-owner' }
+        : await openTomari(c, reads)
       if (onScreen.current !== k) return
       setHeld({ key: k, conversationId: opened.offered ? opened.conversationId : null, view: held?.key === k ? held.view : null })
       take(c, k, opened.offered ? await getTomariView(c, reads) : null)

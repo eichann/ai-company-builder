@@ -22,9 +22,10 @@ export interface NarrowedTurn {
   reads?: (companyId: string) => readonly RecordToolProvider[]
   /**
    * The conversation's own settings for each model request, after the narrowing (とまり's: its compaction step, and no
-   * resume when a new session is due). It may refuse by throwing.
+   * resume when a new session is due). Only these two fields are taken from the answer, so it can neither widen nor drop
+   * anything else of the request. It may refuse by throwing.
    */
-  prepare?: (request: ChatModelRequest, agent: AgentId) => ChatModelRequest
+  prepare?: (request: ChatModelRequest, agent: AgentId) => NarrowedTurnSettings
   /**
    * What the agent reads of the visible conversation this turn (asked after `prepare`); undefined = the chat's usual
    * choice. It may refuse by throwing.
@@ -33,6 +34,13 @@ export interface NarrowedTurn {
 }
 
 type ChatModelRequest = Parameters<AgentConnection['createChatModel']>[0]
+
+/** What a narrowed conversation sets on a model request of its own (`NarrowedTurn.prepare`). */
+export interface NarrowedTurnSettings {
+  /** The session to resume; undefined = a new one. */
+  resumeId: string | undefined
+  contextCompaction?: ChatModelRequest['contextCompaction']
+}
 
 /** Which conversations are narrowed: null = an ordinary consultation. Must not throw. */
 export interface TurnNarrowing {
@@ -66,14 +74,15 @@ export function narrowedConnection(connection: AgentConnection, agent: AgentId, 
         ...(tools.browser && browserInspect ? { browserInspect } : {}),
         ...(tools.ownTools === 'read' ? { ownTools: 'read' as const } : {}),
       }
-      // The conversation's own settings come after the narrowing and never widen it: what it may not have stays out.
-      const prepared = turn.prepare ? turn.prepare(narrowed, agent) : narrowed
+      if (!turn.prepare) return connection.createChatModel(narrowed)
+      // The conversation's own settings: only the session to resume and the compaction step, nothing else.
+      const { resumeId: _resume, contextCompaction: _compaction, ...kept } = narrowed
+      void _resume; void _compaction
+      const settings = turn.prepare(narrowed, agent)
       return connection.createChatModel({
-        ...prepared,
-        ...(narrowed.ownTools ? { ownTools: narrowed.ownTools } : {}),
-        ...(narrowed.webResearch ? {} : { webResearch: undefined }),
-        ...(narrowed.browserRequest ? {} : { browserRequest: undefined }),
-        ...(narrowed.browserInspect ? {} : { browserInspect: undefined }),
+        ...kept,
+        ...(settings.resumeId ? { resumeId: settings.resumeId } : {}),
+        ...(settings.contextCompaction ? { contextCompaction: settings.contextCompaction } : {}),
       })
     },
     inputMessages(messages, appSessionId) {

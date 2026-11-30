@@ -42,7 +42,7 @@ export function MySwitchesSection({ companyId, onOpenGoogle }: { companyId: stri
   return (
     <div ref={loadRef} className="space-y-5 px-8 pb-8 pt-7">
       <SectionHeader title="AI に任せること" description="あなたの分だけの設定です。ほかの人には変わりません。" />
-      <TomariSettingsCard />
+      <TomariSettingsCard companyId={companyId} />
       {!switches && !error ? (
         <div className="flex items-center gap-2 py-10 text-body text-zinc-500"><SpinnerGap size={16} className="animate-spin" />{CALM.loading}</div>
       ) : !switches ? (

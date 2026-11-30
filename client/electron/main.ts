@@ -122,6 +122,7 @@ import { createTomariStore } from './features/tomari/store'
 import { createTomariSession } from './features/tomari/session'
 import { registerTomariConversationIpc } from './features/tomari/conversation-ipc'
 import { tomariTurnNarrowing } from './features/tomari/turn'
+import { companyRoleFromServer, createTomariGate } from './features/tomari/gate'
 import { tomariRequestsProvider } from './features/tomari/tools'
 import { insightsListProvider } from './features/insights/tool'
 import { tomariAgentRefusal } from '../shared/tomari-tools'
@@ -702,17 +703,23 @@ registerContactIpc(ipc, { baseUrl: getServerApiUrl, cookies: session.cookies, ch
 registerInsightsIpc(ipc, insights)
 // とまり (features/tomari): its own file per account × company on this PC (T2), and its one conversation in the chat (T10).
 // Stage 1 shows とまり only where the member's 「気づき」 is on (the screen adds: the company's owner).
+// Who sees とまり (stage 1: the company's owner with 「気づき」 on): the one gate every とまり part asks (tomari:shown).
+const tomariGate = createTomariGate({
+  role: companyId => companyRoleFromServer(getServerApiUrl(), session.cookies(), companyId),
+  insightsOn: companyId => insights.state(companyId).available,
+})
 const tomariStore = createTomariStore({ dir: () => path.join(userDataDir(), 'tomari'), userId: session.userId, session: session.cookies })
 const tomariSession = createTomariSession({
   store: tomariStore,
   userId: session.userId,
-  // Only on an agent that can run it with とまり's tools alone (T5), and while the member's 「気づき」 is on (stage 1).
-  notOffered: companyId => tomariAgentRefusal(AGENTS[config.authMode()].capabilities) ? 'agent' : insights.state(companyId).available ? null : 'insights-off',
+  // Stage 1's gate (the company's owner with 「気づき」 on), and only on an agent that can run it with とまり's tools alone (T5).
+  shown: companyId => tomariGate.shown(companyId),
+  agentRefusal: () => tomariAgentRefusal(AGENTS[config.authMode()].capabilities),
   // 「とまりが覚え直すまでの長さ」 (T14) goes to T3 for とまり's turns only.
   compaction: agent => tomariSettings.forTurn(agent),
   changed: companyId => appWindow.send('tomari:changed', { companyId }),
 })
-registerTomariConversationIpc(ipc, { session: tomariSession, isMainWindow: senderId => mainWindowHost.isWindow(senderId) })
+registerTomariConversationIpc(ipc, { session: tomariSession, gate: tomariGate, isMainWindow: senderId => mainWindowHost.isWindow(senderId) })
 // とまり's turn in the chat (T5's narrowing): its tools, its reads (気づき, 「頼んだこと」) and its session (T10).
 const tomariNarrowing = tomariTurnNarrowing({
   isTomari: tomariSession.isTomari,

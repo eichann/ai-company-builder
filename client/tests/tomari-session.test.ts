@@ -28,7 +28,7 @@ type Request = Parameters<AgentConnection['createChatModel']>[0]
 const roots: string[] = []
 after(() => { for (const r of roots) removeTempDir(r) })
 
-function world() {
+async function world() {
   const root = makeTempDir('acb-tomari-session-')
   roots.push(root)
   let user: string | null = 'user_a'
@@ -43,8 +43,9 @@ function world() {
     compaction: () => ({ length: 'normal' }),
     changed: c => changed.push(c),
     now: () => clock,
+    shown: async () => true,
   })
-  const opened = session.open('co1')
+  const opened = await session.open('co1')
   assert.equal(opened.offered, true)
   const id = opened.offered ? opened.conversationId : ''
   return {
@@ -75,8 +76,8 @@ function world() {
 
 const memoLine = (id: string, text: string, recordIds: string[] = []) => ({ id, text, recordIds })
 
-test('after a re-summary the next turn hands the open requests again, and only that one turn', () => {
-  const w = world()
+test('after a re-summary the next turn hands the open requests again, and only that one turn', async () => {
+  const w = await world()
   w.save([['m1', 'user', '見積もりの件を頼む']], { providerId: 'claude-code', id: 'S1' })
   assert.equal(w.store.forSignedIn('co1')!.putRequest({ id: 'req1', askedAt: 5, messageId: 'm1', handoff: null, records: [{ id: 'task-abc123', status: 'othersTurn' }], unpressedCards: 0 }), true)
 
@@ -98,8 +99,8 @@ test('after a re-summary the next turn hands the open requests again, and only t
   assert.equal(tomariTurnPlan('S1', w.store.forSignedIn('co1')!.read()!.conversation).kind, 'none')
 })
 
-test('a turn without a session gets the brief — memo, open requests, words since the memo — never older words or titles', () => {
-  const w = world()
+test('a turn without a session gets the brief — memo, open requests, words since the memo — never older words or titles', async () => {
+  const w = await world()
   w.save([['m1', 'user', '去年の古い話'], ['a1', 'assistant', '古い答え'], ['m2', 'user', 'メモのあとの話']])
   const view = w.store.forSignedIn('co1')!.read()!
   assert.equal(w.store.forSignedIn('co1')!.setMemo([memoLine('l1', '税込で見積もる', ['task-abc123'])], 'a1', view.revision), true)
@@ -111,8 +112,8 @@ test('a turn without a session gets the brief — memo, open requests, words sin
   assert.match(text, /本人の頼みではありません/)
 })
 
-test('「忘れて」 retires the AI\'s session: never resumed again, never stored again, and the words before are not passed', () => {
-  const w = world()
+test('「忘れて」 retires the AI\'s session: never resumed again, never stored again, and the words before are not passed', async () => {
+  const w = await world()
   w.save([['m1', 'user', '秘密の段取り']], { providerId: 'claude-code', id: 'S1' })
   const v = w.store.forSignedIn('co1')!.read()!
   w.store.forSignedIn('co1')!.setMemo([memoLine('l1', '秘密の段取りを覚えておく'), memoLine('l2', '金曜に見直す')], null, v.revision)
@@ -134,8 +135,8 @@ test('「忘れて」 retires the AI\'s session: never resumed again, never stor
   assert.equal(w.turn('S1', 'm3').request.resumeId, undefined)
 })
 
-test('「全部忘れる」 empties the conversation, and a screen holding the old one cannot write it back', () => {
-  const w = world()
+test('「全部忘れる」 empties the conversation, and a screen holding the old one cannot write it back', async () => {
+  const w = await world()
   w.save([['m1', 'user', '覚えていてほしくない話']], { providerId: 'claude-code', id: 'S1' })
   const old = w.session.session('co1', w.id)!
   const after = w.session.forgetAll('co1', w.id)
@@ -148,10 +149,11 @@ test('「全部忘れる」 empties the conversation, and a screen holding the o
   assert.equal(w.save([['n1', 'user', 'はじめまして']]).status, 'saved')
 })
 
-test('only the signed-in member\'s own とまり: other requests pass untouched, and a turn writes for whoever started it', () => {
-  const w = world()
-  const other = { appSessionId: 'consultation-1', resumeId: 'X', workingDirectory: '/tmp' } as Request
-  assert.equal(w.session.prepare(other, 'claude-code'), other)
+test('only the signed-in member\'s own とまり: other requests pass untouched, and a turn writes for whoever started it', async () => {
+  const w = await world()
+  // A conversation not opened for the member signed in now is never run as とまり (the narrowing sends every
+  // とまり-shaped id here; an ordinary one never reaches it).
+  assert.throws(() => w.session.prepare({ appSessionId: tomariConversationId('user_b', 'co1'), resumeId: 'X', workingDirectory: '/tmp' } as Request, 'claude-code'), /開き直して/)
   assert.equal(w.session.inputMessages('consultation-1', []), undefined)
   assert.equal(w.session.isTomari(tomariConversationId('user_b', 'co1')), false, 'an id never opened is nobody\'s とまり')
 
@@ -165,15 +167,15 @@ test('only the signed-in member\'s own とまり: other requests pass untouched,
   assert.deepEqual(w.session.view('co1')!.compactions, [], 'the turn A started wrote nothing once the sign-in changed')
 })
 
-test('a turn of とまり is refused when its file is a newer app\'s, rather than run on what this version cannot read', () => {
-  const w = world()
+test('a turn of とまり is refused when its file is a newer app\'s, rather than run on what this version cannot read', async () => {
+  const w = await world()
   fs.mkdirSync(w.dir, { recursive: true })
   fs.writeFileSync(path.join(w.dir, 'conversation.json'), JSON.stringify({ version: 2, messages: [] }))
   assert.throws(() => w.turn(undefined, 'm1'), /とまりの覚えていることを読めない/)
 })
 
-test('「忘れて」 starts a new session even when the chat resumes one とまり\'s file never saw, and it is never stored again', () => {
-  const w = world()
+test('「忘れて」 starts a new session even when the chat resumes one とまり\'s file never saw, and it is never stored again', async () => {
+  const w = await world()
   w.save([['m1', 'user', '前の話']], { providerId: 'claude-code', id: 'S1' })
   w.store.forSignedIn('co1')!.setMemo([memoLine('l1', '忘れてほしいこと')], null, w.store.forSignedIn('co1')!.read()!.revision)
   // The chat moved on to S2 in a turn the screen has not saved yet; then the member presses 忘れて.
@@ -187,8 +189,8 @@ test('「忘れて」 starts a new session even when the chat resumes one とま
   assert.equal(w.turn('S3', 'm3').request.resumeId, 'S3')
 })
 
-test('words since a memo whose message is gone (an edit, a resend) are only those said after the memo was made', () => {
-  const w = world()
+test('words since a memo whose message is gone (an edit, a resend) are only those said after the memo was made', async () => {
+  const w = await world()
   w.save([['m1', 'user', 'ずっと前の話'], ['a1', 'assistant', 'その答え']])
   w.store.forSignedIn('co1')!.setMemo([memoLine('l1', 'メモ')], 'a1', w.store.forSignedIn('co1')!.read()!.revision)
   // a1 is cut away (a resend), then a new word is said.
@@ -198,8 +200,8 @@ test('words since a memo whose message is gone (an edit, a resend) are only thos
   assert.doesNotMatch(text, /ずっと前の話/)
 })
 
-test('a re-summary and then a new session: the brief hands the requests, and the turn after hands nothing more', () => {
-  const w = world()
+test('a re-summary and then a new session: the brief hands the requests, and the turn after hands nothing more', async () => {
+  const w = await world()
   w.save([['m1', 'user', '頼む']], { providerId: 'claude-code', id: 'S1' })
   w.store.forSignedIn('co1')!.putRequest({ id: 'req1', askedAt: 5, messageId: 'm1', handoff: null, records: [{ id: 'task-abc123', status: 'othersTurn' }], unpressedCards: 0 })
   w.turn('S1', 'm1').request.contextCompaction!.onCompacted!({})
@@ -210,8 +212,8 @@ test('a re-summary and then a new session: the brief hands the requests, and the
   assert.doesNotMatch(next.text, /req1/, 'not handed a second time')
 })
 
-test('a memo line fixed in place goes to the session that goes on, once', () => {
-  const w = world()
+test('a memo line fixed in place goes to the session that goes on, once', async () => {
+  const w = await world()
   w.save([['m1', 'user', '話']], { providerId: 'claude-code', id: 'S1' })
   w.store.forSignedIn('co1')!.setMemo([memoLine('l1', '金曜に見直す')], null, w.store.forSignedIn('co1')!.read()!.revision)
   assert.ok(w.session.setMemoLine('co1', 'l1', '金曜の朝に見直す'))

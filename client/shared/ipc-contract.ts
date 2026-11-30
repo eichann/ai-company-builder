@@ -982,6 +982,8 @@ export interface IpcInvokeChannels {
   'insights:mark': { args: [companyId: string, key: string, input: InsightMarkInput]; result: InsightMarkResult }
   // とまり's one conversation (tomari-screen.ts, features/tomari/conversation-ipc.ts): the signed-in member's own, main
   // window only; kept in とまり's file, never in the chat history. null = refused (not this member's, the line is gone).
+  /** Whether anything of とまり shows for the member in this company (stage 1: the company's owner with 「気づき」 on). */
+  'tomari:shown': { args: [companyId: string]; result: boolean }
   'tomari:open': { args: [companyId: string]; result: TomariOpenResult }
   'tomari:getSession': { args: [companyId: string, conversationId: string]; result: ChatSession | null }
   'tomari:saveSession': { args: [companyId: string, session: ChatSession]; result: ChatSaveReceipt }
@@ -1518,6 +1520,7 @@ export interface ElectronAPI {
   refreshInsights: Invoke<'insights:refresh'>
   markInsight: Invoke<'insights:mark'>
   onInsightsChanged: Subscribe<'insights:changed'>
+  isTomariShown: Invoke<'tomari:shown'>
   openTomari: Invoke<'tomari:open'>
   getTomariSession: Invoke<'tomari:getSession'>
   saveTomariSession: Invoke<'tomari:saveSession'>

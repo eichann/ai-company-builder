@@ -16,9 +16,10 @@
  */
 import type { TomariConversation, TomariMemo, TomariMessage, TomariRequestEntry } from './tomari-file'
 import { TOMARI_REQUEST_STATE_WORDS } from './tomari-requests'
+import { WATCH_NAME } from './thing-words'
 
 /** The conversation's name in the list, and the AI's name on its replies. */
-export const TOMARI_CONVERSATION_TITLE = 'とまり'
+export const TOMARI_CONVERSATION_TITLE = WATCH_NAME
 
 export const TOMARI_BRIEF_LIMITS = Object.freeze({
   /** Open requests handed to the AI; the rest are counted (the read tool lists them all). */
@@ -83,7 +84,7 @@ export function tomariWordsSinceMemo(messages: readonly TomariMessage[], memo: P
   const lines: string[] = []
   let chars = 0
   for (const m of since.slice(-TOMARI_BRIEF_LIMITS.recentMessages).reverse()) {
-    const line = `${m.role === 'user' ? '本人' : 'とまり'}：${m.content.trim()}`
+    const line = `${m.role === 'user' ? '本人' : WATCH_NAME}：${m.content.trim()}`
     if (chars + line.length > TOMARI_BRIEF_LIMITS.recentChars) break
     chars += line.length
     lines.unshift(line)

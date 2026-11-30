@@ -66,8 +66,8 @@ test('a とまり turn without a session reads the brief and the latest words on
   const root = makeTempDir('acb-tomari-turn-')
   roots.push(root)
   const store = createTomariStore({ dir: () => path.join(root, 'tomari'), userId: () => 'user_a', session: () => 'c', log: { warn: () => {} } })
-  const session = createTomariSession({ store, userId: () => 'user_a', compaction: () => ({ length: 'long' }) })
-  const opened = session.open('co1')
+  const session = createTomariSession({ store, userId: () => 'user_a', compaction: () => ({ length: 'long' }), shown: async () => true })
+  const opened = await session.open('co1')
   assert.ok(opened.offered)
   const narrowing = tomariTurnNarrowing({ isTomari: session.isTomari, reads: () => [], prepare: session.prepare, inputMessages: session.inputMessages })
 
@@ -92,8 +92,8 @@ test('the conversation\'s own settings never widen its narrowing', () => {
     turnOf: () => ({
       tools: { ...CONSULTATION_TOOLS, ownTools: 'read', webResearch: false, browser: false },
       refusedFor: () => null,
-      // A careless prepare puts back what the narrowing took out.
-      prepare: request => ({ ...request, ownTools: undefined, webResearch: {} as never, browserRequest: {} as never }),
+      // A careless prepare puts back what the narrowing took out: only its own two settings are taken.
+      prepare: request => ({ ...request, ownTools: undefined, webResearch: {} as never, browserRequest: {} as never, browserInspect: {} as never, resumeId: 'r1' }) as never,
     }),
   }
   narrowedConnection(agent.connection, 'claude-code', narrowing).createChatModel({ appSessionId: 'x', webResearch: {} as never } as Request)
@@ -101,4 +101,6 @@ test('the conversation\'s own settings never widen its narrowing', () => {
   assert.equal(request.ownTools, 'read')
   assert.equal(request.webResearch, undefined)
   assert.equal(request.browserRequest, undefined)
+  assert.equal(request.browserInspect, undefined)
+  assert.equal(request.resumeId, 'r1', 'its own setting is taken')
 })

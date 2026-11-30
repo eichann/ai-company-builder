@@ -36,7 +36,6 @@ const bump = () => { view = { ...view, revision: view.revision + 1 } }
 
 const reads: TomariReads = {
   openTomari: async () => ({ offered: true, conversationId: ID }),
-  getCompanies: async () => ({ success: true, data: [{ id: 'preview-company', name: 'デモ株式会社', role: 'owner' }] }) as never,
   getTomariSession: async () => session,
   getTomariView: async () => view,
   onTomariChanged: () => () => {},

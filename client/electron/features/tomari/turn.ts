@@ -6,6 +6,7 @@
 import type { NarrowedTurn, TurnNarrowing } from '../chat/narrowed-turn'
 import type { RecordToolProvider } from '../../records/tools'
 import { TOMARI_TOOLS, tomariAgentRefusal } from '../../../shared/tomari-tools'
+import { isTomariShapedId } from './session'
 
 export interface TomariTurnDeps {
   /** Whether the conversation is とまり's (T10's answer). A throw counts as とまり's (narrower, never wider). */
@@ -23,8 +24,9 @@ export function tomariTurnNarrowing(deps: TomariTurnDeps): TurnNarrowing {
     ...(deps.prepare ? { prepare: deps.prepare } : {}), ...(deps.inputMessages ? { inputMessages: deps.inputMessages } : {}),
   }
   return {
+    // An id of とまり's shape is narrowed whoever's it is (another account signed in, an old tab): its `prepare` refuses it.
     turnOf: conversationId => {
-      try { return deps.isTomari(conversationId) ? turn : null } catch { return turn }
+      try { return deps.isTomari(conversationId) || isTomariShapedId(conversationId) ? turn : null } catch { return turn }
     },
   }
 }

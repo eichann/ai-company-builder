@@ -348,7 +348,8 @@ person chooses. `client/shared/agents/context-compaction.ts` (pure): the steps `
   (T10) passes `forTurn(agentId)` as `contextCompaction`: the step, and an `onSetting` bound to that turn's account and
   step (a late answer never lands on another member or confirms a newer step; memory, this app run). main refuses the
   OS's keys too (`callKeyProblem`).
-  The screen is the first card of Settings → 「AI に任せること」 (`TomariSettingsCard.tsx`): four steps applied at once,
+  The screen is the first card of Settings → 「AI に任せること」 (`TomariSettingsCard.tsx`; only where とまり shows,
+  `tomari:shown`, "とまり's conversation"): four steps applied at once,
   the key changed in place by pressing it (refused: no ⌘ / Ctrl, a catalog key, the voice key, ⌘Q / ⌘W / ⌘H / ⌘M /
   ⌘Space / Ctrl+Space; `tomariCallKey.ts`), and the line `tomariCompactionNote`: 「効いていません」 from a `not-in-effect`
   answer of the agent in use, 「確かめられません」 up front for an agent whose bounds say `answersInEffect: false` (Codex)
@@ -404,8 +405,13 @@ the screen `src/features/tomari/` (slot `useTomariSlot`, composed by AppShell in
 - **Nothing goes on by itself**: a turn that failed, or one the app closed in the middle of (the member's words last,
   no reply), shows 止まりました ［続ける］; the press makes the next turn a new session with the brief
   (`tomari:continue`) and sends the member's last words again with a fresh mark (as 「再生成」).
-- **Offered** only on an agent that can run とまり with its tools alone (T5 `tomariAgentRefusal`) and while the member's
-  「気づき」 is on (main's `notOffered`); stage 1 also asks the company's owner (the screen, `getCompanies`).
+- **Who sees とまり: one gate** (stage 1, design §8-2): `client/shared/tomari-gate.ts` `tomariShownTo` — the company's
+  `owner` (the server's answer for the member's session, `GET /api/companies`) with 「気づき」 on (the watch's answer);
+  anything unknown is no. Main asks it in `features/tomari/gate.ts` (`createTomariGate`), `tomari:open` refuses everyone
+  else (no id, so no turn is ever とまり's), and every other part asks `tomari:shown(companyId)`: the settings' とまり card
+  (T14) shows nothing otherwise; T11 / T12 ask the same. On top of the gate the conversation needs an agent that can run
+  とまり with its tools alone (T5 `tomariAgentRefusal`). Tests: `client/tests/tomari-gate.test.ts` (a member, an admin, an
+  owner with 気づき off, an unknown role: nothing; mutation-checked), `tests/ui/tomari-settings.spec.ts` (no card).
 - Not built here (later pieces): the memo's making (none writes it yet: the screen shows what the file holds), app lines
   themselves (T7: drawn as 「アプリより」 already, `appLine`), the call key and the inbox's box (T11), 「頼んだこと」 (T12).
 - Tests: `client/tests/tomari-session.test.ts` (handed again once — also through a new session —, the brief, words
@@ -668,7 +674,10 @@ refusal and own reads; `narrowedConnection`, installed as `ChatServerConfig.crea
 turn may also carry its conversation's own `prepare` (each model request, applied after the narrowing and never widening
 it: the agent's own tools, 「Web で調べる」 and 「ブラウザ操作」 stay as narrowed whatever it returns) and `inputMessages` (what
 the agent reads of the visible conversation; the chat server asks `connection.inputMessages` before `agentInputMessages`) —
-とまり's session (T10, "とまり's conversation"). Test: `client/tests/tomari-turn.test.ts` (through the real chat server).
+とまり's session (T10, "とまり's conversation"); only `resumeId` and `contextCompaction` are taken from `prepare`'s answer, so it
+can neither widen nor drop anything else. An id of とまり's shape is narrowed whoever's it is (its `prepare` refuses one not
+opened for the member signed in now). A refusal from the connection (`createChatModel` throwing) ends the turn and its
+record token and answers 400 with the words. Test: `client/tests/tomari-turn.test.ts` (through the real chat server).
 `ChatServerConfigDeps.narrowing` is handed in by the composition root; absent, every turn is as before. とまり's
 narrowing is `features/tomari/turn.ts` `tomariTurnNarrowing({ isTomari, reads, prepare, inputMessages })` with `client/shared/tomari-tools.ts`
 (`TOMARI_TOOLS`, `tomariAgentRefusal`) — the one place that says "this is とまり" (T4, T6, T10 reuse it); main.ts builds it

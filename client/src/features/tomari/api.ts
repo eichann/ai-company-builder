@@ -6,20 +6,10 @@ import type { ChatSaveReceipt, ChatSession } from '../../../shared/chat-history'
 import type { TomariOpenResult, TomariScreenView } from '../../../shared/tomari-screen'
 import type { ConsultationTopic } from '../../../shared/consultation-topics'
 
-export type TomariReads = ElectronPort<'openTomari' | 'getTomariSession' | 'getTomariView' | 'onTomariChanged' | 'getConsultationTopics' | 'getCompanies'>
+export type TomariReads = ElectronPort<'openTomari' | 'getTomariSession' | 'getTomariView' | 'onTomariChanged' | 'getConsultationTopics'>
 export type TomariWrites = ElectronPort<'saveTomariSession' | 'flushTomariSession' | 'setTomariMemoLine' | 'forgetTomariMemoLine' | 'forgetAllTomari' | 'continueTomari'>
 
-/**
- * Stage 1 (design §8-2): とまり is shown to the company's owner only (the server's answer of the member's role; unknown
- * — offline, not listed — is not the owner). Main also asks that their 「気づき」 is on.
- */
-export async function isCompanyOwner(companyId: string, reads: TomariReads = window.electronAPI): Promise<boolean> {
-  try {
-    const result = await reads.getCompanies()
-    return result.success && result.data?.find(c => c.id === companyId)?.role === 'owner'
-  } catch { return false }
-}
-
+/** とまり's conversation id for this member in this company, or not offered (main's one gate: stage 1, the owner with 気づき on). */
 export async function openTomari(companyId: string, reads: TomariReads = window.electronAPI): Promise<TomariOpenResult> {
   try { return await reads.openTomari(companyId) } catch { return { offered: false, reason: 'unreachable' } }
 }

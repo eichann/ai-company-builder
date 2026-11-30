@@ -14,6 +14,7 @@
 import { createHash } from 'crypto'
 import type { UIMessage } from 'ai'
 import type { AgentConnection } from '../../agents/connection'
+import type { NarrowedTurnSettings } from '../chat/narrowed-turn'
 import { agentInputMessages } from '../../agents/session'
 import type { AgentId } from '../../../shared/agents/registry'
 import type { TurnContextCompaction } from '../../../shared/agents/context-compaction'
@@ -29,11 +30,10 @@ export interface TomariSessionDeps {
   store: TomariStore
   /** The signed-in member (services/session.ts); null = nobody. */
   userId: () => string | null
-  /**
-   * Why とまり is not offered to this member in this company now, or null (stage 1: the agent must be able to run it —
-   * T5's `tomariAgentRefusal` — and the member's 「気づき」 must be on).
-   */
-  notOffered?: (companyId: string) => string | null
+  /** Who sees とまり (`gate.ts`, stage 1: the company's owner with 「気づき」 on). Absent = nobody. */
+  shown?: (companyId: string) => Promise<boolean>
+  /** Why the member's agent cannot run とまり now (T5's `tomariAgentRefusal`), or null. */
+  agentRefusal?: () => string | null
   /** The member's 「とまりが覚え直すまでの長さ」 for a turn with this agent (T14's `forTurn`). Absent = the agent's default. */
   compaction?: (agent: AgentId) => Pick<TurnContextCompaction, 'length' | 'onSetting'>
   /** The screen should read とまり again (a re-summary was written). */
@@ -51,6 +51,11 @@ interface Turn {
 }
 
 const ID_PREFIX = 'tomari-'
+
+/** A conversation id of とまり's shape (whoever's): the narrowing treats it as とまり's, never as an ordinary one. */
+export const isTomariShapedId = (conversationId: string) => conversationId.startsWith(ID_PREFIX)
+
+const TOMARI_NOT_OPEN = 'とまりの会話を開き直してください。'
 
 /** とまり's conversation id for one account × company: stable, and names neither. */
 export function tomariConversationId(userId: string, companyId: string): string {
@@ -98,12 +103,14 @@ export function createTomariSession(deps: TomariSessionDeps) {
     isTomari: (conversationId: string): boolean => placeOf(conversationId) !== null,
 
     /** とまり for the screen: its conversation id, or why it is not there. */
-    open(companyId: string): TomariOpenResult {
+    async open(companyId: string): Promise<TomariOpenResult> {
       const userId = deps.userId()
-      const handle = deps.store.forSignedIn(companyId)
-      if (!userId || !handle) return { offered: false, reason: 'signed-out' }
-      const refusal = deps.notOffered?.(companyId) ?? null
-      if (refusal) return { offered: false, reason: refusal }
+      if (!userId || !deps.store.forSignedIn(companyId)) return { offered: false, reason: 'signed-out' }
+      // The one gate (stage 1): anyone else gets no id, so no turn of theirs is ever とまり's.
+      if (!deps.shown || !(await deps.shown(companyId).catch(() => false))) return { offered: false, reason: 'not-shown' }
+      if (deps.agentRefusal?.()) return { offered: false, reason: 'agent' }
+      // The sign-in may have changed while the gate was asked.
+      if (deps.userId() !== userId) return { offered: false, reason: 'signed-out' }
       const conversationId = tomariConversationId(userId, companyId)
       issued.set(conversationId, { userId, companyId })
       return { offered: true, conversationId }
@@ -202,10 +209,11 @@ export function createTomariSession(deps: TomariSessionDeps) {
      * no resume of a retired session, nor of any session once a new one is due (the one it would have resumed is retired
      * then too: the chat may hold a session とまり's file never saw). Any other conversation's request comes back as it was.
      */
-    prepare(request: ChatModelRequest, agent: AgentId): ChatModelRequest {
+    prepare(request: ChatModelRequest, agent: AgentId): NarrowedTurnSettings {
       const conversationId = request.appSessionId
       const at = placeOf(conversationId)
-      if (!conversationId || !at) return request
+      // A とまり id not opened for the member signed in now (another account signed in, an old tab): never run.
+      if (!conversationId || !at) throw new Error(TOMARI_NOT_OPEN)
       const handle = deps.store.forSignedIn(at.companyId)
       const view = handle?.read()
       // とまり without its file would answer without its memory: the turn is refused rather than run blind.
@@ -223,9 +231,7 @@ export function createTomariSession(deps: TomariSessionDeps) {
           if (turn.handle.addCompaction(turn.latestId)) deps.changed?.(turn.companyId)
         },
       }
-      const { resumeId: _resume, ...rest } = request
-      void _resume
-      return { ...rest, ...(plan.resumeId ? { resumeId: plan.resumeId } : {}), ...(contextCompaction ? { contextCompaction } : {}) }
+      return { resumeId: plan.resumeId, ...(contextCompaction ? { contextCompaction } : {}) }
     },
 
     /**
