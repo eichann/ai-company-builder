@@ -608,3 +608,21 @@ export async function readCompanyFolders(rootPath: string, reads: JobProposalCho
 export async function readCompanySkillFolders(rootPath: string, reads: JobProposalChoiceReads = window.electronAPI) {
   return reads.readDirectory(`${rootPath.replace(/\/+$/, '')}/.claude/skills`).catch(() => [])
 }
+
+/**
+ * Consultations main asks the main window to start behind the shown one (main's `features/chat/hidden-starts.ts`):
+ * the request, the tab's one claim (the first message, or null), and its status until it closes.
+ */
+export type HiddenStartPort = ElectronPort<'onHiddenStart' | 'claimHiddenStart' | 'reportHiddenStatus'>
+
+export function onHiddenStart(callback: Args<'onHiddenStart'>[0], port: HiddenStartPort = window.electronAPI) {
+  return port.onHiddenStart(callback)
+}
+
+export function claimHiddenStart(startId: string, conversationId: string, port: HiddenStartPort = window.electronAPI) {
+  return port.claimHiddenStart(startId, conversationId)
+}
+
+export function reportHiddenStatus(startId: string, status: Args<'reportHiddenStatus'>[1], port: HiddenStartPort = window.electronAPI) {
+  return port.reportHiddenStatus(startId, status)
+}

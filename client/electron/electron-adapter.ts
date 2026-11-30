@@ -329,6 +329,8 @@ export function createMainWindowHost(options: {
   onFocus?: () => void
   /** The person's presses on the window (「本人の頼み」). */
   input?: WindowInputWatch
+  /** The window's page went (reloaded, or its renderer died) while the window stays: what it ran is gone. */
+  onPageGone?: () => void
 }) {
   let current: BrowserWindow | null = null
   let guard: CloseGuard | null = null
@@ -352,6 +354,11 @@ export function createMainWindowHost(options: {
       current = win
       win.on('closed', options.onClosed)
       if (options.onFocus) win.on('focus', options.onFocus)
+      if (options.onPageGone) {
+        const gone = options.onPageGone
+        win.webContents.on('render-process-gone', () => gone())
+        win.webContents.on('did-start-navigation', details => { if (details.isMainFrame && !details.isSameDocument) gone() })
+      }
       keepAppPageInWindow(win.webContents, options.page())
       watchWindowInput(win.webContents, options.input)
       const winGuard = createCloseGuard({

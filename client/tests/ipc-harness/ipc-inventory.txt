@@ -4,6 +4,7 @@ contract.events app:closeRequested
 contract.events appCommand:request
 contract.events browser:changed
 contract.events chat-server:info
+contract.events chat:hiddenStart
 contract.events chatHistory:changed
 contract.events chatWindow:changed
 contract.events chatWindow:fileRequested
@@ -91,6 +92,8 @@ contract.invoke browserRecording:start
 contract.invoke browserRecording:stop
 contract.invoke calendar:today
 contract.invoke chat-server:getInfo
+contract.invoke chat:hiddenClaim
+contract.invoke chat:hiddenStatus
 contract.invoke chat:markOwnWords
 contract.invoke chatHistory:deleteSession
 contract.invoke chatHistory:getSession
@@ -330,6 +333,7 @@ contract.invoke tomari:continue
 contract.invoke tomari:forgetAll
 contract.invoke tomari:forgetMemoLine
 contract.invoke tomari:getSession
+contract.invoke tomari:handedConsultations
 contract.invoke tomari:open
 contract.invoke tomari:saveSession
 contract.invoke tomari:setMemoLine
@@ -476,6 +480,7 @@ contract.type ElectronAPI.cancelBrowserWrite = cancelBrowserWrite: Invoke<'brows
 contract.type ElectronAPI.cancelClaudeSignIn = cancelClaudeSignIn: Invoke<'claudeSignIn:cancel'>
 contract.type ElectronAPI.checkMinutes = checkMinutes: Invoke<'minutes:check'>
 contract.type ElectronAPI.claimAiTurn = claimAiTurn: Invoke<'aiTurns:claim'>
+contract.type ElectronAPI.claimHiddenStart = claimHiddenStart: Invoke<'chat:hiddenClaim'>
 contract.type ElectronAPI.clearBrowserLogin = clearBrowserLogin: Invoke<'browser:clearLogin'>
 contract.type ElectronAPI.closeChatWindows = closeChatWindows: Invoke<'chatWindow:closeAll'>
 contract.type ElectronAPI.closeDocView = closeDocView: Invoke<'docView:close'>
@@ -560,6 +565,7 @@ contract.type ElectronAPI.getDriveTrustedFolders = getDriveTrustedFolders: Invok
 contract.type ElectronAPI.getEnvStatus = getEnvStatus: Invoke<'env:status'>
 contract.type ElectronAPI.getGoogleRelay = getGoogleRelay: Invoke<'google:relay'>
 contract.type ElectronAPI.getGoogleStatus = getGoogleStatus: Invoke<'google:status'>
+contract.type ElectronAPI.getHandedConsultations = getHandedConsultations: Invoke<'tomari:handedConsultations'>
 contract.type ElectronAPI.getHandoff = getHandoff: Invoke<'handoff:get'>
 contract.type ElectronAPI.getInsightsState = getInsightsState: Invoke<'insights:state'>
 contract.type ElectronAPI.getInviteChoices = getInviteChoices: Invoke<'minutes:inviteChoices'>
@@ -658,6 +664,7 @@ contract.type ElectronAPI.onFileChange = onFileChange: (callback: (data: FileCha
 contract.type ElectronAPI.onFileChanges = onFileChanges: Subscribe<'fs:changes'>
 contract.type ElectronAPI.onFileRequestedFromChatWindow = onFileRequestedFromChatWindow: Subscribe<'chatWindow:fileRequested'>
 contract.type ElectronAPI.onHandoffChanged = onHandoffChanged: Subscribe<'handoff:changed'>
+contract.type ElectronAPI.onHiddenStart = onHiddenStart: Subscribe<'chat:hiddenStart'>
 contract.type ElectronAPI.onInsightsChanged = onInsightsChanged: Subscribe<'insights:changed'>
 contract.type ElectronAPI.onMinutesChanged = onMinutesChanged: Subscribe<'minutes:changed'>
 contract.type ElectronAPI.onNotificationsChanged = onNotificationsChanged: Subscribe<'notifications:changed'>
@@ -715,6 +722,7 @@ contract.type ElectronAPI.removeOutboundMailAttachment = removeOutboundMailAttac
 contract.type ElectronAPI.removeWritingStyle = removeWritingStyle: Invoke<'writingStyle:remove'>
 contract.type ElectronAPI.renameItem = renameItem: Invoke<'fs:rename'>
 contract.type ElectronAPI.reportChatWindowStatus = reportChatWindowStatus: Invoke<'chatWindow:reportStatus'>
+contract.type ElectronAPI.reportHiddenStatus = reportHiddenStatus: Invoke<'chat:hiddenStatus'>
 contract.type ElectronAPI.requestCompanySkill = requestCompanySkill: Invoke<'skillShelf:requestPublish'>
 contract.type ElectronAPI.requestMeetingReading = requestMeetingReading: Invoke<'minutes:requestReading'>
 contract.type ElectronAPI.requeueRelay = requeueRelay: Invoke<'relay:requeue'>
@@ -919,6 +927,7 @@ contract.type IpcEventChannels.'app:closeRequested' = 'app:closeRequested': []
 contract.type IpcEventChannels.'appCommand:request' = 'appCommand:request': [request: AppCommandRequest]
 contract.type IpcEventChannels.'browser:changed' = 'browser:changed': [change: { companyId: string }]
 contract.type IpcEventChannels.'chat-server:info' = 'chat-server:info': [info: ChatServerInfo]
+contract.type IpcEventChannels.'chat:hiddenStart' = 'chat:hiddenStart': [request: HiddenStartRequest]
 contract.type IpcEventChannels.'chatHistory:changed' = 'chatHistory:changed': [data: ChatHistoryChange]
 contract.type IpcEventChannels.'chatWindow:changed' = 'chatWindow:changed': [change: ChatWindowsChange]
 contract.type IpcEventChannels.'chatWindow:fileRequested' = 'chatWindow:fileRequested': [request: ChatWindowFileRequest]
@@ -1007,6 +1016,8 @@ contract.type IpcInvokeChannels.'browserRecording:start' = 'browserRecording:sta
 contract.type IpcInvokeChannels.'browserRecording:stop' = 'browserRecording:stop': { args: [companyId: string]; result: BrowserRecordingResult }
 contract.type IpcInvokeChannels.'calendar:today' = 'calendar:today': { args: [companyId: string, options?: CalendarTodayOptions]; result: CalendarTodayResult }
 contract.type IpcInvokeChannels.'chat-server:getInfo' = 'chat-server:getInfo': { args: []; result: ChatServerInfo | null }
+contract.type IpcInvokeChannels.'chat:hiddenClaim' = 'chat:hiddenClaim': { args: [startId: string, conversationId: string]; result: { message: string } | null }
+contract.type IpcInvokeChannels.'chat:hiddenStatus' = 'chat:hiddenStatus': { args: [startId: string, status: ChatWindowStatus | 'closed']; result: boolean }
 contract.type IpcInvokeChannels.'chat:markOwnWords' = 'chat:markOwnWords': { args: [companyId: string, conversationId: string, text: string]; result: { mark: string | null } }
 contract.type IpcInvokeChannels.'chatHistory:deleteSession' = 'chatHistory:deleteSession': { args: [companyId: string, sessionId: string]; result: boolean }
 contract.type IpcInvokeChannels.'chatHistory:getSession' = 'chatHistory:getSession': { args: [companyId: string, sessionId: string]; result: ChatSession | null }
@@ -1246,6 +1257,7 @@ contract.type IpcInvokeChannels.'tomari:continue' = 'tomari:continue': { args: [
 contract.type IpcInvokeChannels.'tomari:forgetAll' = 'tomari:forgetAll': { args: [companyId: string, conversationId: string]; result: TomariScreenView | null }
 contract.type IpcInvokeChannels.'tomari:forgetMemoLine' = 'tomari:forgetMemoLine': { args: [companyId: string, lineId: string]; result: TomariScreenView | null }
 contract.type IpcInvokeChannels.'tomari:getSession' = 'tomari:getSession': { args: [companyId: string, conversationId: string]; result: ChatSession | null }
+contract.type IpcInvokeChannels.'tomari:handedConsultations' = 'tomari:handedConsultations': { args: [companyId: string]; result: string[] }
 contract.type IpcInvokeChannels.'tomari:open' = 'tomari:open': { args: [companyId: string]; result: TomariOpenResult }
 contract.type IpcInvokeChannels.'tomari:saveSession' = 'tomari:saveSession': { args: [companyId: string, session: ChatSession]; result: ChatSaveReceipt }
 contract.type IpcInvokeChannels.'tomari:setMemoLine' = 'tomari:setMemoLine': { args: [companyId: string, lineId: string, text: string]; result: TomariScreenView | null }
@@ -1416,6 +1428,8 @@ main.handle browserRecording:start @ features/browser/recording-ipc.ts (companyI
 main.handle browserRecording:stop @ features/browser/recording-ipc.ts (companyId)
 main.handle calendar:today @ features/calendar/ipc.ts (companyId: string, options?: CalendarTodayOptions)
 main.handle chat-server:getInfo @ main.ts ()
+main.handle chat:hiddenClaim @ features/chat/hidden-starts.ts (startId: unknown, conversationId: unknown)
+main.handle chat:hiddenStatus @ features/chat/hidden-starts.ts (startId: unknown, status: unknown)
 main.handle chat:markOwnWords @ features/chat/own-words-ipc.ts (companyId: unknown, conversationId: unknown, text: unknown)
 main.handle chatHistory:deleteSession @ features/chat-history/ipc.ts (companyId: string, sessionId: string)
 main.handle chatHistory:getSession @ features/chat-history/ipc.ts (companyId: string, sessionId: string)
@@ -1655,6 +1669,7 @@ main.handle tomari:continue @ features/tomari/conversation-ipc.ts (companyId, co
 main.handle tomari:forgetAll @ features/tomari/conversation-ipc.ts (companyId, conversationId)
 main.handle tomari:forgetMemoLine @ features/tomari/conversation-ipc.ts (companyId, lineId)
 main.handle tomari:getSession @ features/tomari/conversation-ipc.ts (companyId, conversationId)
+main.handle tomari:handedConsultations @ features/tomari/handoff-ipc.ts (companyId: unknown)
 main.handle tomari:open @ features/tomari/conversation-ipc.ts (companyId)
 main.handle tomari:saveSession @ features/tomari/conversation-ipc.ts (companyId, chat)
 main.handle tomari:setMemoLine @ features/tomari/conversation-ipc.ts (companyId, lineId, text)
@@ -1690,6 +1705,7 @@ main.send app:closeRequested @ main.ts
 main.send appCommand:request @ features/app-commands/ipc.ts
 main.send browser:changed @ main.ts
 main.send chat-server:info @ main.ts
+main.send chat:hiddenStart @ main.ts
 main.send chatHistory:changed @ features/chat-history/ipc.ts
 main.send chatWindow:changed @ features/chat-windows/ipc.ts
 main.send chatWindow:fileRequested @ features/chat-windows/ipc.ts
@@ -1754,6 +1770,8 @@ preload checkMinutes -> invoke minutes:check($0)
 preload checkMinutes : (companyId: string) => Promise<MinutesActionResult>
 preload claimAiTurn -> invoke aiTurns:claim($0, $1, $2, $3, $4)
 preload claimAiTurn : (companyId: string, recordId: string, expectedVersion: number, conversationId: string, companyRoot?: string | undefined) => Promise<AiTurnClaimResult>
+preload claimHiddenStart -> invoke chat:hiddenClaim($0, $1)
+preload claimHiddenStart : (startId: string, conversationId: string) => Promise<{ message: string; } | null>
 preload clearBrowserLogin -> invoke browser:clearLogin($0, $1)
 preload clearBrowserLogin : (companyId: string, host: string) => Promise<BrowserActionResult>
 preload closeChatWindows -> invoke chatWindow:closeAll()
@@ -1922,6 +1940,8 @@ preload getGoogleRelay -> invoke google:relay($0)
 preload getGoogleRelay : (companyId: string) => Promise<GoogleRelayResult>
 preload getGoogleStatus -> invoke google:status($0)
 preload getGoogleStatus : (companyId: string) => Promise<GoogleStatusResult>
+preload getHandedConsultations -> invoke tomari:handedConsultations($0)
+preload getHandedConsultations : (companyId: string) => Promise<string[]>
 preload getHandoff -> invoke handoff:get($0, $1)
 preload getHandoff : (company: string, id: string) => Promise<HandoffView>
 preload getInsightsState -> invoke insights:state($0)
@@ -2118,6 +2138,8 @@ preload onFileRequestedFromChatWindow -> on chatWindow:fileRequested(<fn>) ; rem
 preload onFileRequestedFromChatWindow : (callback: (request: ChatWindowFileRequest) => void) => () => void
 preload onHandoffChanged -> on handoff:changed(<fn>) ; removeListener handoff:changed(<fn>)
 preload onHandoffChanged : (callback: (scope: { companyId: string; sessionId: string; }) => void) => () => void
+preload onHiddenStart -> on chat:hiddenStart(<fn>) ; removeListener chat:hiddenStart(<fn>)
+preload onHiddenStart : (callback: (request: HiddenStartRequest) => void) => () => void
 preload onInsightsChanged -> on insights:changed(<fn>) ; removeListener insights:changed(<fn>)
 preload onInsightsChanged : (callback: (data: { companyId: string; }) => void) => () => void
 preload onMinutesChanged -> on minutes:changed(<fn>) ; removeListener minutes:changed(<fn>)
@@ -2232,6 +2254,8 @@ preload renameItem -> invoke fs:rename($0, $1)
 preload renameItem : (oldPath: string, newPath: string) => Promise<FileOpResult & { newPath?: string | undefined; }>
 preload reportChatWindowStatus -> invoke chatWindow:reportStatus($0)
 preload reportChatWindowStatus : (status: ChatWindowStatus) => Promise<boolean>
+preload reportHiddenStatus -> invoke chat:hiddenStatus($0, $1)
+preload reportHiddenStatus : (startId: string, status: ChatWindowStatus | "closed") => Promise<boolean>
 preload requestCompanySkill -> invoke skillShelf:requestPublish($0, $1, $2)
 preload requestCompanySkill : (rootPath: string, skillPath: string, leaveOutOutputs: boolean) => Promise<SkillShelfSendResult>
 preload requestMeetingReading -> invoke minutes:requestReading($0, $1, $2)
@@ -2440,3 +2464,4 @@ preload withdrawRelayCard -> invoke relay:withdraw($0, $1, $2)
 preload withdrawRelayCard : (relayId: string, companyId: string, sourceSessionId: string) => Promise<RelayCardAnswer>
 preload writeFile -> invoke fs:writeFile($0, $1)
 preload writeFile : (path: string, content: string) => Promise<boolean>
+unmatched.preloadApiUnusedByRenderer getHandedConsultations

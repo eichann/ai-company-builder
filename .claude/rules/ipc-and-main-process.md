@@ -43,7 +43,9 @@ Full text: `docs/architecture/main-process-and-ipc.md` (internal).
   shell:openExternal; running tools stop on quit), `app-link` (appLink:serverOffer / acceptServer /
   dismissServer: the invitation link's server address, below), `chat` (`server-config.ts`: what the embedded
   chat server gets; `system-prompt.ts`; `own-words-ipc.ts` chat:markOwnWords: 「本人の頼み」's one-turn mark, from a
-  window that shows the consultation, at a send press the shell saw on it, `chat-and-agents.md` "The person's own words"), `relay` (relay:begin / requeue / settle and the events relay:offer / relay:withdrawn: 「伝える」's target tab, from a window that shows that consultation; `chat-and-agents.md` "Passing words to another consultation"), `chat-windows` (chatWindow:*, 「別ウィンドウで開く」;
+  window that shows the consultation, at a send press the shell saw on it, `chat-and-agents.md` "The person's own words"; `hidden-starts.ts` chat:hiddenClaim / hiddenStatus and the event
+  `chat:hiddenStart`: a consultation main starts behind the shown one, main window's main frame only, `chat-and-agents.md`
+  "とまり hands work to a consultation"), `relay` (relay:begin / requeue / settle and the events relay:offer / relay:withdrawn: 「伝える」's target tab, from a window that shows that consultation; `chat-and-agents.md` "Passing words to another consultation"), `chat-windows` (chatWindow:*, 「別ウィンドウで開く」;
   the windows themselves come from `electron-adapter.ts` `createChatWindowHost`),
   `tomari` (`conversation-ipc.ts` tomari:open / getSession / saveSession / flushSession / view / setMemoLine /
   forgetMemoLine / forgetAll / continue and the event `tomari:changed`: とまり's one conversation, main window only,

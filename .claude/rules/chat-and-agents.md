@@ -17,6 +17,9 @@ paths:
   - "client/shared/turn-tools.ts"
   - "client/electron/features/tomari/turn.ts"
   - "client/tests/tomari-tools.test.ts"
+  - "client/shared/tomari-handoff.ts"
+  - "client/electron/features/tomari/handoff*.ts"
+  - "client/tests/tomari-handoff.test.ts"
   - "client/electron/agent-interactions.ts"
   - "client/electron/claude-oneshot.ts"
   - "client/electron/features/chat/**"
@@ -859,6 +862,52 @@ modules**, types too (`architecture-boundaries.test.ts`; a general module takes 
   nothing) — mutation-checked. The
   older-app claim was also checked once by hand against `origin/main`'s `chatSessionMessages.ts` (2026-11-30): its
   re-save keeps id, words and `appSent`; the mark comes back from the id.
+
+## とまり hands work to a consultation (「相談に渡す」, とまり design §3-4, §5-4, §6-3, N6, piece T7)
+
+Files, research, Skills and browser work go from とまり to an ordinary consultation it starts behind the shown one.
+
+- **The opener is 「AI の番」's.** General, naming no とまり: `features/chat/hidden-starts.ts` (main) sends the main window
+  `chat:hiddenStart`; its main chat pane (`paneId === 'chat'`, the company's) opens a background tab
+  (`src/features/chat/hooks/useBehindRequests.ts`, one request per tab, so 「AI の番」's and these never take each other's
+  place) whose request `hiddenStart` claims once with the tab's conversation id (`chat:hiddenClaim`); only an answer is
+  sent, as the app's words (`appSent`: the handed consultation never gets the member's power, §5-2), with an ordinary
+  consultation's tools (no step). A refused claim closes the tab and deletes its empty copy. Both invokes come from the
+  main window's main frame only (`showsConsultation(event, companyId, null)`).
+- **Today's status, translated once.** The tab tells main each change of its status's state and kind (today's rule,
+  `consultationStatus.ts`; `chat:hiddenStatus`), and `closed` when its status goes (tab closed, pane gone); once moved to
+  a window of its own, that window's reports (chat-windows `onWindowStatus` / `onWindowClosed`) take over: 「別ウィンドウで
+  開く」 removes the tab before it asks for the window, so a tab's `closed` ends the start only when, `HIDDEN_CLOSE_GRACE_MS`
+  (5 s) later, no window of its own shows it. The main window closing, reloading or losing its renderer ends every
+  start not in a window of its own (`mainWindowClosed`; `createMainWindowHost` `onPageGone`). `client/shared/tomari-handoff.ts` `tomariHandoffAfter` is the one translation into the
+  handoff's words (structure check rule 4): working, needs-you → `needsYou` (any kind), failed, unseen → `finished`
+  not seen, idle after it worked → `finished` **seen** — the same event that clears 「新着」, so there is no second
+  "seen" mark; an idle before it worked is the fresh tab. Closing while it works or waits for an answer
+  (`closeStopsTheAI`) is `interrupted` (「止まりました」); a stopped one never moves again.
+- **The queue** (`features/tomari/handoff.ts`, the app's, not the AI's): a request is written to とまり's file as `queued`
+  before the window is asked, and as `working` with the tab's conversation before the claim answers (no record, no
+  start; the same request id again gives the same one — the tool mints one per turn, so a turn run again is a new
+  request until T10 hands it the member's message id). At most `TOMARI_HANDOFF_LIMITS.running` (3) work at once — `working`
+  ones, starts not claimed yet, and turns waiting mid-way for an approval or an answer (`closeStopsTheAI`: they go on
+  once answered, without asking the queue); 「確認をお願いします」 comes after the turn and frees it —, two whose folders overlap
+  (`tomariFoldersOverlap`; the tool's `folder`, null = writes no files) never together; the rest wait, a day at most
+  (`notStarted`). A start never claimed within 2 minutes goes back to waiting; one whose AI never worked within 2
+  minutes is `failed` and no longer followed (`forget`: a late start neither comes back nor holds a slot), as 「AI の番」
+  gives up. The folder is the AI's word (a scheduling hint, not a write limit). The words to send are in memory only (after a restart a waiting one did not start, T1).
+- **For whom.** The turn's tool takes the handle (`forSignedIn`) when the turn's tools are made; every write goes through
+  it, and once the sign-in changed the request is no longer followed. A request the file says is under way but this run
+  does not follow is settled by T1's restart rule when the next request comes (`tomariAfterRestart`).
+- **Lines.** A finish not seen, the member's turn, or a stop puts one app line (`appLine`, fixed words
+  `TOMARI_HANDOFF_LINE_WORDS`, ids only in its id) into とまり's conversation through the same handle; it never starts
+  とまり's AI (T4). The screen's save of an older copy keeps such lines (`saveConversation`: an app line the file has and
+  the copy lacks stays); the screen shows them when it reads the conversation again (`tomari:changed` is sent). ⑥
+  「とまりから」: `tomari:handedConsultations` (ids from とまり's file, main window's main frame, only where とまり is shown) for
+  T12's list.
+- The tool `tomari_hand_off` (`features/tomari/handoff-tool.ts`, made per turn by `turn.ts` with `NarrowedTurnContext`, as
+  「伝える」): only where とまり is shown (T10's gate `tomariGate.shown`, asked at the call) and only in a turn of the member's
+  own words (`ownWords`: an app line, a resume or a re-delivery hands nothing on); one per turn — a second call answers as
+  the first. Test: `client/tests/tomari-handoff.test.ts`, `tests/ui/hidden-starts.spec.ts`
+  (each guard mutation-checked).
 
 ## Instructions while the AI works (steering)
 

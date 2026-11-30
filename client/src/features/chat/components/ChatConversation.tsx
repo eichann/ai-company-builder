@@ -153,6 +153,11 @@ export type ChatInputRequest =
   | { kind: 'aiTurn'; step: AiTurnStep | PluginRunStep | JobRunStep; title: string; minutesId?: string; claim: (conversationId: string) => Promise<{ message: string } | null>; onSent?: (messageId: string) => void }
   /** 「伝える」: words for this tab's consultation, which its pane opened for them (shared/relay.ts); sent as its next turn. */
   | { kind: 'relay'; offer: RelayOffer }
+  /**
+   * A consultation main asked to start behind the shown one (main's hidden-starts.ts; とまり's hand-offs), for a fresh
+   * tab: claim with this tab's conversation id; only an answer is sent, as the app's words (never the member's).
+   */
+  | { kind: 'hiddenStart'; title: string; claim: (conversationId: string) => Promise<{ message: string } | null> }
 
 // Memoised: every tab stays mounted, and the parent re-renders on any tab's
 // title change or tab switch. Its props are stable (see CompanyChatPanel).
@@ -614,6 +619,22 @@ export const ChatPanelChat = memo(function ChatPanelChat({ tabId, isShown, depar
         if (minutesId) minutesIdRef.current = minutesId
         aiTurnStepRef.current = step
         void sendTurn(message, undefined, undefined, undefined, undefined, onSent, true)
+      })
+      return
+    }
+    // Not shown either: the same fresh tab as 「AI の番」's, without its step (an ordinary consultation's tools).
+    if (inputRequest?.kind === 'hiddenStart') {
+      if (!historyReadyRef.current) return
+      const { title, claim } = inputRequest
+      onInputRequestConsumed?.()
+      const conversationId = appSessionIdRef.current
+      if (!conversationId) { void claim(''); return }
+      void claim(conversationId).then(claimed => {
+        if (!claimed || appSessionIdRef.current !== conversationId) return
+        customTitleRef.current = { title, auto: false }
+        titleGenerationDoneRef.current = true
+        onTitleChange?.(title)
+        void sendTurn(claimed.message, undefined, undefined, undefined, undefined, undefined, true)
       })
       return
     }

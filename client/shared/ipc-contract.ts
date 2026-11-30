@@ -22,7 +22,7 @@
 
 import type { HandoffCompletion, HandoffView } from './handoff'
 import type { AgentInteractionRequest, AgentInteractionResponse } from './agent-interaction'
-import type { ChatWindowContext, ChatWindowFileRequest, ChatWindowInfo, ChatWindowOpenFileResult, ChatWindowOpenRequest, ChatWindowOpenResult, ChatWindowStatus, ChatWindowsChange } from './chat-windows'
+import type { ChatWindowContext, ChatWindowFileRequest, ChatWindowInfo, ChatWindowOpenFileResult, ChatWindowOpenRequest, ChatWindowOpenResult, ChatWindowStatus, ChatWindowsChange, HiddenStartRequest } from './chat-windows'
 import type { AuthMode, CodexStatus } from './agent'
 import type { ClaudeSignIn, ClaudeSignInResult } from './claude-sign-in'
 import type { VoiceCapabilities, VoiceDeviceList, VoiceEvent, VoiceInputAPI } from './voice-input'
@@ -919,6 +919,10 @@ export interface IpcInvokeChannels {
   'relay:cards': { args: [companyId: string, sourceSessionId: string, relayIds: string[]]; result: Record<string, RelayCardStatus> | null }
   'relay:press': { args: [relayId: string, companyId: string, sourceSessionId: string, markId: string]; result: RelayCardAnswer }
   'relay:withdraw': { args: [relayId: string, companyId: string, sourceSessionId: string]; result: RelayCardAnswer }
+  // A consultation main asked the main window to start behind the shown one (features/chat/hidden-starts.ts): its tab
+  // claims once with its conversation id (the first message, or null), then reports its status until it is closed.
+  'chat:hiddenClaim': { args: [startId: string, conversationId: string]; result: { message: string } | null }
+  'chat:hiddenStatus': { args: [startId: string, status: ChatWindowStatus | 'closed']; result: boolean }
   // 「別ウィンドウで開く」 (shared/chat-windows.ts): open / focus / list / closeAll from the main
   // window only; getContext / reportStatus / openFile from a consultation's own window only.
   'chatWindow:open': { args: [sessionId: string, request: ChatWindowOpenRequest]; result: ChatWindowOpenResult }
@@ -978,6 +982,8 @@ export interface IpcInvokeChannels {
   'writingStyle:remove': { args: [companyId: string, connectorId?: string | null, audience?: WritingAudience | null]; result: WritingStyleResult }
   // lane A ▲
   // lane B ▼
+  /** ⑥ 「とまりから」: the consultations とまり started for the member signed in now (ids only; main window only). */
+  'tomari:handedConsultations': { args: [companyId: string]; result: string[] }
   // とまり's settings on this PC, the member's own (tomari-settings.ts; null = nobody signed in, or a change refused).
   'tomari:settings': { args: []; result: TomariSettingsView | null }
   'tomari:setSettings': { args: [change: TomariSettingsChange]; result: TomariSettingsView | null }
@@ -1115,6 +1121,8 @@ export interface IpcEventChannels {
   'relay:withdrawn': [withdrawn: { relayId: string }]
   // A card's relay changed (its card reads again; ids only).
   'relay:changed': [change: { companyId: string; relayId: string }]
+  /** To the main window only: start a consultation behind the shown one (its main chat pane claims it, `chat:hiddenClaim`). */
+  'chat:hiddenStart': [request: HiddenStartRequest]
   // To the main window only: a consultation's window asked to open this file (checked by main).
   'chatWindow:fileRequested': [request: ChatWindowFileRequest]
   /** The member closes the main window or quits: save the open tabs first, then answer app:closeResponse. */
@@ -1484,6 +1492,9 @@ export interface ElectronAPI {
   pressRelayCard: Invoke<'relay:press'>
   withdrawRelayCard: Invoke<'relay:withdraw'>
   onRelayChanged: Subscribe<'relay:changed'>
+  claimHiddenStart: Invoke<'chat:hiddenClaim'>
+  reportHiddenStatus: Invoke<'chat:hiddenStatus'>
+  onHiddenStart: Subscribe<'chat:hiddenStart'>
   onChatServerInfo: Subscribe<'chat-server:info'>
 
   // Consultations in windows of their own
@@ -1536,6 +1547,7 @@ export interface ElectronAPI {
   removeWritingStyle: Invoke<'writingStyle:remove'>
   // lane A ▲
   // lane B ▼
+  getHandedConsultations: Invoke<'tomari:handedConsultations'>
   getTomariSettings: Invoke<'tomari:settings'>
   setTomariSettings: Invoke<'tomari:setSettings'>
   getContact: Invoke<'inbox:contact'>

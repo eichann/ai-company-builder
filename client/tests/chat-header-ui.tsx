@@ -16,7 +16,7 @@ import { STEER_PART_TYPE, type SteerStatus } from '../shared/steer'
 import type { AgentInteractionRequest, AgentInteractionResponse } from '../shared/agent-interaction'
 import type { CodexStatus } from '../shared/agent'
 import type { ChatSaveReceipt, ChatSession } from '../shared/chat-history'
-import type { ChatWindowsChange } from '../shared/chat-windows'
+import type { ChatWindowsChange, HiddenStartRequest } from '../shared/chat-windows'
 import type { RelayOffer } from '../shared/relay'
 import type { RelayCardStatus } from '../shared/relay-card'
 import { emitter, installElectronAPI } from './ui/fixtures/electron-api'
@@ -249,6 +249,10 @@ const MEETING_ITEM: TaskListItem = {
   due: null, tags: [], turn: 'ai', waitingFor: null, personal: false, own: false, actingFor: null, bundle: null, finishedAt: null,
 }
 const aiTurns = { claims: [] as Array<[string, string, number, string]>, settled: [] as string[], retried: [] as string[], order: [] as string[], deleted: [] as string[] }
+// Consultations main starts behind the shown one (main's hidden-starts.ts): __acbChat.startHidden(startId) asks; a start
+// id beginning with `refused` is refused at its claim. Claims and the statuses told back are recorded in __acbChat.hidden.
+const hiddenStarts = emitter<HiddenStartRequest>()
+const hidden = { claims: [] as Array<[string, string]>, statuses: [] as Array<[string, string]> }
 // ?pages=1: a today folder, so a rich reply offers ［大きく見る］［ページとして残す］; what the chat asked main to keep is
 // recorded in __acbChat.pagesSaved (the page's HTML, the folder, the consultation) and answered with a new name each time.
 const pagesOn = params.get('pages') === '1'
@@ -266,6 +270,15 @@ installElectronAPI({
     return { success: true, path: `${rootPath}/${todayFolder}/ページ/${name}`, name }
   },
   getAutoTurnSettings: async () => ({ enabled: true, dailyLimit: 20, stopAfterFailures: 3 }),
+  onHiddenStart: hiddenStarts.subscribe,
+  claimHiddenStart: async (startId, conversationId) => {
+    hidden.claims.push([startId, conversationId])
+    return startId.startsWith('refused') ? null : { message: `渡された仕事 ${startId}` }
+  },
+  reportHiddenStatus: async (startId, status) => {
+    hidden.statuses.push([startId, status === 'closed' ? 'closed' : `${status.state}${status.kind ? `:${status.kind}` : ''}`])
+    return true
+  },
   getAiTurnStopConfirmed: async () => true,
   claimAiTurn: async (companyId, recordId, version, conversationId) => {
     aiTurns.claims.push([companyId, recordId, version, conversationId])
@@ -524,6 +537,9 @@ const control = {
   settleUndone,
   /** 「AI の番」 run automatically: the claims (company, record, version, conversation) and settles. */
   aiTurns,
+  /** Consultations main starts behind the shown one: ask for one, and what the chat claimed and told back. */
+  startHidden(startId: string, title = '会議の準備', companyId = 'preview-company') { hiddenStarts.emit({ startId, companyId, title }) },
+  hidden,
   /** Files the chat asked the main screen to open (a review request's files). */
   opened: [] as string[],
   /** HTML pages the chat asked the editor to show (`editor.viewDocument`). */

@@ -9,6 +9,7 @@ import type { RecordToolProvider } from '../../records/tools'
 import { TOMARI_TOOLS, tomariAgentRefusal } from '../../../shared/tomari-tools'
 import { isTomariShapedId } from './session'
 import { tomariRelayTool, type TomariRelayToolDeps } from './relay-tool'
+import { tomariHandoffTool, type TomariHandoffToolDeps } from './handoff-tool'
 
 export interface TomariTurnDeps {
   /** Whether the conversation is とまり's (T10's answer). A throw counts as とまり's (narrower, never wider). */
@@ -17,6 +18,8 @@ export interface TomariTurnDeps {
   reads: (companyId: string) => readonly RecordToolProvider[]
   /** 「伝える」 (relay-tool.ts, T6): とまり's one tool that passes words on, made per turn with its own words. Absent = none. */
   relay?: TomariRelayToolDeps
+  /** 「相談に渡す」 (handoff-tool.ts, T7): made per turn with its own words. Absent = none. */
+  handoff?: TomariHandoffToolDeps
   /** とまり's session (T10, `features/tomari/session.ts`): each model request, and what the agent reads this turn. */
   prepare?: NarrowedTurn['prepare']
   inputMessages?: NarrowedTurn['inputMessages']
@@ -28,6 +31,7 @@ export function tomariTurnNarrowing(deps: TomariTurnDeps): TurnNarrowing {
     reads: (companyId: string, context: NarrowedTurnContext) => [
       ...deps.reads(companyId),
       ...(deps.relay ? [tomariRelayTool(deps.relay, companyId, context)] : []),
+      ...(deps.handoff ? [tomariHandoffTool(deps.handoff, companyId, context)] : []),
     ],
     ...(deps.prepare ? { prepare: deps.prepare } : {}), ...(deps.inputMessages ? { inputMessages: deps.inputMessages } : {}),
   }

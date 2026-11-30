@@ -1,0 +1,292 @@
+// とまり hands a bigger request to an ordinary consultation (とまり design 2026-11-30 §3-4, §5-4, §6-3, N6, piece T7;
+// rules client/shared/tomari-handoff.ts). The consultation starts behind the shown one the way 「AI の番」 does: main asks
+// the main window (features/chat/hidden-starts.ts, which knows no とまり), the tab claims with its conversation id, and
+// only a claim answered here sends the first message — the app's words (`appSent`), never the member's.
+//
+// - **Written before it starts.** A request is written to とまり's file as 「待っています」 (`queued`) before anything is
+//   asked of the window, and as `working` with the tab's conversation before the claim answers: no record, no start.
+//   The same request id again gives the same one (a second press, a turn run again): one consultation per request.
+// - **At most three at once, never two in one folder** (`tomariHandoffStarts`); the rest wait, a day at most
+//   (「始めませんでした」). The words to send stay in memory only: after a restart a waiting one did not start (T1).
+// - **For whom it started.** Every write goes through the handle taken when the request came (`forSignedIn`); once the
+//   sign-in changed it refuses and this run stops following that request. A request left 'working' or 'queued' by a run
+//   or sign-in that is gone is read again as T1's restart rule says (`tomariAfterRestart`): it never goes on by itself.
+// - **Today's status, translated once** (`tomariHandoffAfter`); a closed tab or window is 「止まりました」 and nothing here
+//   starts it again. A finish, the member's turn or a stop puts one line of the app's into とまり's conversation
+//   (fixed words, ids only; T4/T10: such a line never starts とまり's AI).
+import { randomUUID } from 'crypto'
+import {
+  TOMARI_HANDOFF_LIMITS, TOMARI_HANDOFF_LINE_WORDS, tomariHandoffAfter, tomariHandoffLine, tomariHandoffStarts,
+  type ConsultationStateNow, type TomariHandoffLive,
+} from '../../../shared/tomari-handoff'
+import { tomariAfterRestart, type TomariHandoffFacts } from '../../../shared/tomari-requests'
+import type { TomariHandoffEntry, TomariMessage, TomariRequestEntry } from '../../../shared/tomari-file'
+import { closeStopsTheAI } from '../../../shared/chat-windows'
+import type { HiddenStartOwner, HiddenStarts } from '../chat/hidden-starts'
+import type { TomariMemberStore, TomariStore } from './store'
+
+export interface TomariHandoffsDeps {
+  store: Pick<TomariStore, 'read'>
+  starts: Pick<HiddenStarts, 'start' | 'cancel' | 'forget'>
+  /** とまり's screen should read its conversation again (a line was added). */
+  changed?: (companyId: string) => void
+  now?: () => number
+  newId?: () => string
+  log?: Pick<Console, 'warn'>
+  /** Runs `tick` every `ms` while anything is followed (a timer); returns its stop. Absent = the owner calls `tick`. */
+  every?: (ms: number, fn: () => void) => () => void
+}
+
+/** How often the queue's clock looks (claims not taken, starts that never worked, a day's wait). */
+export const TOMARI_HANDOFF_TICK_MS = 30_000
+
+export interface TomariHandOff {
+  /** The request's id: the same id again is the same request (one consultation). */
+  requestId: string
+  title: string
+  /** The first message of the consultation (the app's words, sent once it starts). */
+  message: string
+  /** The folder the work writes in (`tomariHandoffFolder`), null when it writes no files. */
+  folder: string | null
+}
+
+export type TomariHandOffResult = { ok: true; waiting: boolean } | { ok: false; error: string }
+
+interface Job {
+  requestId: string
+  handle: TomariMemberStore
+  title: string
+  /** Until the claim: the words to send (memory only). */
+  message: string | null
+  folder: string | null
+  queuedAt: number
+  phase: 'waiting' | 'offered' | 'open'
+  startId: string | null
+  offeredAt: number
+  openedAt: number
+  live: TomariHandoffLive | null
+  lastWriteAt: number
+}
+
+const NOT_WRITTEN = 'とまりの記録に書けませんでした。'
+/** ⑤ 「動きがありません」: how often a consultation that keeps moving writes its last move. */
+const MOVE_WRITE_MS = 60_000
+
+const personOf = (handle: TomariMemberStore) => `${handle.userId}\u0000${handle.companyId}`
+
+export function createTomariHandoffs(deps: TomariHandoffsDeps) {
+  const now = deps.now ?? (() => Date.now())
+  const newId = deps.newId ?? randomUUID
+  const log = deps.log ?? console
+  /** This run's requests being followed, by person × company × request. */
+  const jobs = new Map<string, Job>()
+  const keyOf = (handle: TomariMemberStore, requestId: string) => `${personOf(handle)}\u0000${requestId}`
+  let stopClock: (() => void) | null = null
+  /** The clock runs only while something is followed. */
+  function clock(): void {
+    if (jobs.size > 0 && !stopClock && deps.every) stopClock = deps.every(TOMARI_HANDOFF_TICK_MS, () => tick())
+    else if (jobs.size === 0 && stopClock) { stopClock(); stopClock = null }
+  }
+
+  const entryOf = (handle: TomariMemberStore, requestId: string): TomariRequestEntry | null =>
+    handle.read()?.state.requests.find(r => r.id === requestId) ?? null
+
+  /** The request again with another handoff (its other facts as the file has them); false: not written. */
+  function writeHandoff(handle: TomariMemberStore, entry: TomariRequestEntry, handoff: TomariHandoffEntry): boolean {
+    return handle.putRequest({
+      id: entry.id, askedAt: entry.askedAt, messageId: entry.messageId, handoff,
+      records: entry.recordIds.map((id, i) => ({ id, status: entry.recordStates[i] })), unpressedCards: entry.unpressedCards,
+    })
+  }
+
+  function stopFollowing(job: Job): void {
+    jobs.delete(keyOf(job.handle, job.requestId))
+    if (job.startId && job.phase === 'offered') deps.starts.cancel(job.startId)
+    clock()
+  }
+
+  /** The app's line in とまり's conversation (T10 draws `appLine` as 「アプリより」; it never starts とまり's AI). */
+  function addLine(handle: TomariMemberStore, requestId: string, kind: keyof typeof TOMARI_HANDOFF_LINE_WORDS): void {
+    const at = now()
+    const line: TomariMessage = {
+      id: `tl-${requestId}-${kind}-${at}`, role: 'assistant', content: TOMARI_HANDOFF_LINE_WORDS[kind],
+      timestamp: new Date(at).toISOString(), appLine: true,
+    }
+    if (handle.appendMessage(line)) deps.changed?.(handle.companyId)
+  }
+
+  /**
+   * The handoff's facts changed (or only its last move): written through the job's handle, then its line. A request
+   * gone from the file (全部忘れる) or a sign-in that changed: this run stops following it.
+   */
+  function record(job: Job, facts: TomariHandoffFacts, prev: TomariHandoffFacts, sessionId?: string): boolean {
+    const entry = entryOf(job.handle, job.requestId)
+    if (!entry?.handoff) { stopFollowing(job); return false }
+    const at = now()
+    const handoff: TomariHandoffEntry = { ...entry.handoff, ...(sessionId ? { sessionId, startedAt: at } : {}), status: facts.status, resultSeen: facts.resultSeen, lastMoveAt: at }
+    if (!writeHandoff(job.handle, entry, handoff)) { stopFollowing(job); return false }
+    job.lastWriteAt = at
+    const line = tomariHandoffLine(prev, facts)
+    if (line) addLine(job.handle, job.requestId, line)
+    return true
+  }
+
+  /** The job this run follows for the request, if its sign-in still holds (one whose sign-in went is dropped). */
+  function followed(handle: TomariMemberStore, requestId: string): Job | null {
+    const job = jobs.get(keyOf(handle, requestId))
+    if (!job) return null
+    if (job.handle.read() !== null) return job
+    stopFollowing(job)
+    return null
+  }
+
+  /** A request this run is not following but the file has as under way: T1's restart rule (it never goes on by itself). */
+  function settleOrphans(handle: TomariMemberStore): void {
+    const view = handle.read()
+    if (!view || view.readOnly) return
+    for (const r of view.state.requests) {
+      if (!r.handoff || followed(handle, r.id)) continue
+      const status = tomariAfterRestart(r.handoff.status)
+      if (status !== r.handoff.status) writeHandoff(handle, r, { ...r.handoff, status })
+    }
+  }
+
+  function ownerFor(job: Job): HiddenStartOwner {
+    return {
+      companyId: job.handle.companyId,
+      title: job.title,
+      claim(conversationId) {
+        if (jobs.get(keyOf(job.handle, job.requestId)) !== job || job.phase !== 'offered' || job.message === null) return null
+        const working: TomariHandoffFacts = { status: 'working', resultSeen: false }
+        // 「始めた」 is written before the first message goes: no record, no start.
+        if (!record(job, working, { status: 'queued', resultSeen: false }, conversationId)) return null
+        const message = job.message
+        job.message = null
+        job.phase = 'open'
+        job.openedAt = now()
+        job.live = { facts: working, sawWorking: false, last: null }
+        return message
+      },
+      status(status) { report(job, status) },
+      closed() {
+        if (jobs.get(keyOf(job.handle, job.requestId)) !== job) return
+        if (job.phase === 'offered') { job.phase = 'waiting'; job.startId = null; pump(); return }
+        report(job, 'closed')
+        jobs.delete(keyOf(job.handle, job.requestId))
+        pump()
+      },
+    }
+  }
+
+  function report(job: Job, status: ConsultationStateNow | 'closed'): void {
+    if (jobs.get(keyOf(job.handle, job.requestId)) !== job || job.phase !== 'open' || !job.live) return
+    const before = job.live
+    const after = tomariHandoffAfter(before, status)
+    job.live = after
+    const changed = after.facts.status !== before.facts.status || after.facts.resultSeen !== before.facts.resultSeen
+    if (changed || (status !== 'closed' && now() - job.lastWriteAt >= MOVE_WRITE_MS)) record(job, after.facts, before.facts)
+    // Also when only the kind changed (an approval answered, 「確認をお願いします」): what holds a slot may differ.
+    pump()
+  }
+
+  /**
+   * A job's turn is under way: offered and not claimed yet, working, or waiting in the middle of its turn for an approval
+   * or an answer (that turn goes on as soon as the member answers, without asking the queue again). It holds its slot
+   * and its folder. 「確認をお願いします」 comes after the turn ended: it holds neither.
+   */
+  function holdsSlot(job: Job): boolean {
+    if (job.phase === 'offered') return true
+    if (job.phase !== 'open' || !job.live) return false
+    return job.live.facts.status === 'working' || (job.live.facts.status === 'needsYou' && closeStopsTheAI(job.live.last ?? undefined))
+  }
+
+  /** Starts what may start, and ends what waited a day; per person × company. */
+  function pump(): void {
+    const t = now()
+    const byPerson = new Map<string, Job[]>()
+    for (const job of [...jobs.values()]) {
+      // Its sign-in went: it holds no slot and is not followed any more (the next request reads it again).
+      if (job.handle.read() === null) { stopFollowing(job); continue }
+      const list = byPerson.get(personOf(job.handle)) ?? []
+      list.push(job)
+      byPerson.set(personOf(job.handle), list)
+    }
+    for (const list of byPerson.values()) {
+      const working = list.filter(holdsSlot)
+      const waiting = list.filter(j => j.phase === 'waiting')
+      const { start, expired } = tomariHandoffStarts(waiting.map(j => ({ requestId: j.requestId, folder: j.folder, queuedAt: j.queuedAt })), working, t)
+      for (const job of waiting) {
+        if (expired.includes(job.requestId)) {
+          record(job, { status: 'notStarted', resultSeen: false }, { status: 'queued', resultSeen: false })
+          jobs.delete(keyOf(job.handle, job.requestId))
+        } else if (start.includes(job.requestId)) {
+          const startId = deps.starts.start(ownerFor(job))
+          // No main window to ask: it waits for the next turn of the queue.
+          if (startId) { job.phase = 'offered'; job.startId = startId; job.offeredAt = t }
+        }
+      }
+    }
+    clock()
+  }
+
+  return {
+    /**
+     * Hands a request to a new consultation for the person `handle` was taken for. Written as waiting first; started now
+     * when a slot is free. The same request again gives the one it already has.
+     */
+    handOff(handle: TomariMemberStore, input: TomariHandOff): TomariHandOffResult {
+      const view = handle.read()
+      if (!view || view.readOnly) return { ok: false, error: NOT_WRITTEN }
+      const known = view.state.requests.find(r => r.id === input.requestId)
+      if (known) return known.handoff ? { ok: true, waiting: known.handoff.status === 'queued' } : { ok: false, error: NOT_WRITTEN }
+      settleOrphans(handle)
+      const t = now()
+      const written = handle.putRequest({
+        id: input.requestId, askedAt: t, messageId: null, records: [], unpressedCards: 0,
+        // The consultation does not exist yet: a fresh id until the tab claims with its own.
+        handoff: { sessionId: newId(), status: 'queued', resultSeen: false, startedAt: t, lastMoveAt: null },
+      })
+      if (!written) return { ok: false, error: NOT_WRITTEN }
+      const job: Job = {
+        requestId: input.requestId, handle, title: input.title, message: input.message, folder: input.folder,
+        queuedAt: t, phase: 'waiting', startId: null, offeredAt: 0, openedAt: 0, live: null, lastWriteAt: t,
+      }
+      jobs.set(keyOf(handle, input.requestId), job)
+      pump()
+      return { ok: true, waiting: job.phase !== 'offered' }
+    },
+
+    /**
+     * The queue's clock: a start the window never claimed goes back to waiting; one whose AI never began working
+     * stopped; a day's wait ends. Then what may start, starts.
+     */
+    tick,
+
+    /** ⑥ 「とまりから」: the consultations とまり started for the member signed in now (ids only). */
+    handedConsultations(companyId: string): string[] {
+      const view = deps.store.read(companyId)
+      if (!view) return []
+      return view.state.requests.flatMap(r => r.handoff && r.handoff.status !== 'queued' && r.handoff.status !== 'notStarted' ? [r.handoff.sessionId] : [])
+    },
+  }
+
+  function tick(): void {
+    const t = now()
+    for (const job of [...jobs.values()]) {
+      if (job.phase === 'offered' && t - job.offeredAt >= TOMARI_HANDOFF_LIMITS.startMs) {
+        if (job.startId) deps.starts.cancel(job.startId)
+        job.phase = 'waiting'
+        job.startId = null
+      } else if (job.phase === 'open' && job.live && !job.live.sawWorking && job.live.facts.status === 'working' && t - job.openedAt >= TOMARI_HANDOFF_LIMITS.startMs) {
+        // Given up on, like 「AI の番」's start: stopped, and no longer followed (a late start would not hold a slot).
+        const before = job.live.facts
+        if (!record(job, { status: 'failed', resultSeen: before.resultSeen }, before)) log.warn('[tomari] a handoff that never started could not be recorded')
+        if (job.startId) deps.starts.forget(job.startId)
+        stopFollowing(job)
+      }
+    }
+    pump()
+  }
+}
+
+export type TomariHandoffs = ReturnType<typeof createTomariHandoffs>
