@@ -1184,9 +1184,9 @@ contract.type IpcInvokeChannels.'recordViews:forFile' = 'recordViews:forFile': {
 contract.type IpcInvokeChannels.'recordViews:search' = 'recordViews:search': { args: [companyId: string, text: string]; result: RecordListResult }
 contract.type IpcInvokeChannels.'recordViews:topics' = 'recordViews:topics': { args: [companyId: string, recordIds: string[]]; result: ConsultationTopicsResult }
 contract.type IpcInvokeChannels.'recordsTable:page' = 'recordsTable:page': { args: [companyId: string, query: RecordsTableQuery]; result: RecordsTablePage }
-contract.type IpcInvokeChannels.'relay:begin' = 'relay:begin': { args: [relayId: string, companyId: string, sessionId: string]; result: { ok: boolean } }
+contract.type IpcInvokeChannels.'relay:begin' = 'relay:begin': { args: [relayId: string, companyId: string, sessionId: string]; result: { ok: boolean; wait?: true } }
 contract.type IpcInvokeChannels.'relay:requeue' = 'relay:requeue': { args: [relayId: string, companyId: string, sessionId: string]; result: { ok: boolean } }
-contract.type IpcInvokeChannels.'relay:settle' = 'relay:settle': { args: [relayId: string, companyId: string, sessionId: string, outcome: 'delivered' | 'failed']; result: { ok: boolean } }
+contract.type IpcInvokeChannels.'relay:settle' = 'relay:settle': { args: [relayId: string, companyId: string, sessionId: string, outcome: 'delivered' | 'failed' | 'unsure']; result: { ok: boolean } }
 contract.type IpcInvokeChannels.'replyPage:save' = 'replyPage:save': { args: [rootPath: string, todayFolder: string, consultation: ReplyPageConsultation, html: string]; result: ReplyPageSaveResult }
 contract.type IpcInvokeChannels.'shell:openExternal' = 'shell:openExternal': { args: [url: string]; result: SimpleResult }
 contract.type IpcInvokeChannels.'skillShelf:editLocally' = 'skillShelf:editLocally': { args: [rootPath: string, skillPath: string]; result: SimpleResult }
@@ -1725,7 +1725,7 @@ preload backupOpenFolder : (backupPath: string) => Promise<SimpleResult>
 preload backupRestore -> invoke backup:restore($0, $1, $2)
 preload backupRestore : (repoPath: string, backupId: string, filePath: string) => Promise<BackupRestoreResult>
 preload beginRelay -> invoke relay:begin($0, $1, $2)
-preload beginRelay : (relayId: string, companyId: string, sessionId: string) => Promise<{ ok: boolean; }>
+preload beginRelay : (relayId: string, companyId: string, sessionId: string) => Promise<{ ok: boolean; wait?: true | undefined; }>
 preload callPluginBridge -> invoke plugins:bridge($0, $1, $2, $3)
 preload callPluginBridge : (companyId: string, plugin: PluginPackageRef, op: string, args: unknown) => Promise<PluginBridgeAnswer>
 preload cancelBrowserPlan -> invoke browserPlans:cancel($0, $1)
@@ -2315,7 +2315,7 @@ preload setWritingStyleEnabled : (companyId: string, on: boolean) => Promise<Wri
 preload settleAiTurn -> invoke aiTurns:settle($0, $1)
 preload settleAiTurn : (companyId: string, recordId: string) => Promise<AiTurnSettleResult>
 preload settleRelay -> invoke relay:settle($0, $1, $2, $3)
-preload settleRelay : (relayId: string, companyId: string, sessionId: string, outcome: "delivered" | "failed") => Promise<{ ok: boolean; }>
+preload settleRelay : (relayId: string, companyId: string, sessionId: string, outcome: "delivered" | "failed" | "unsure") => Promise<{ ok: boolean; }>
 preload shareTask -> invoke tasks:share($0, $1, $2, $3)
 preload shareTask : (companyId: string, recordId: string, folder: string, expectedVersion: number) => Promise<TaskWriteResult>
 preload shareTaskToBundle -> invoke tasks:shareToBundle($0, $1, $2)

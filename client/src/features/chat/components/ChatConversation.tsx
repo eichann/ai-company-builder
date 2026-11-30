@@ -362,6 +362,9 @@ export const ChatPanelChat = memo(function ChatPanelChat({ tabId, isShown, depar
       ? (!appSent && !instruction && text.trim() && markCompany && markConversation
         ? markOwnWords(markCompany, markConversation, text).then(mark => mark ? [mark] : []) : Promise.resolve([]))
       : Promise.resolve([...(ownWords ?? [])])
+    // A relay goes only into this very conversation, as its next turn, while nothing of the person's is on its way
+    // (useRelayDelivery checks first; this is the last word, read right before the send).
+    if (relay && (appSessionIdRef.current !== relay.sessionId || companyIdRef.current !== relay.companyId || preparingSendsRef.current > 0)) return
     if (status === 'streaming' || status === 'submitted') {
       if (relay) return
       void marksAsked.then(([mark]) => {
@@ -412,7 +415,8 @@ export const ChatPanelChat = memo(function ChatPanelChat({ tabId, isShown, depar
       }
       if (filePaths && filePaths.length > 0) stageFilePaths(filePaths)
       // Dropped records go with this message once (main reads them now); its bubble says so.
-      const dropped = editing || instruction ? [] : pendingRecordsRef.current
+      // Not with the app's message or a relay: the records wait for the person's own next message.
+      const dropped = editing || instruction || relay ? [] : pendingRecordsRef.current
       if (dropped.length > 0) {
         pendingRecordIdsRef.current = dropped.map(r => r.id)
         setPendingRecords([])
@@ -491,7 +495,7 @@ export const ChatPanelChat = memo(function ChatPanelChat({ tabId, isShown, depar
     drop: async messageId => {
       const kept = messagesRef.current.filter(m => m.id !== messageId)
       setMessages(kept)
-      await saveRef.current(kept, true)
+      return saveRef.current(kept, true)
     },
   })
   relayTurnFinishedRef.current = relay.turnFinished

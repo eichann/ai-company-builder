@@ -265,7 +265,9 @@ function CompanyChatPanel({ userId, departmentPath, activeDepartment, slashComma
   const [relayRequests, setRelayRequests] = useState<ReadonlyArray<{ tabId: string; request: ChatInputRequest }>>([])
   useIpcEvent(onRelayOffer, value => {
     const offer = readRelayOffer(value)
-    if (!offer || paneId !== 'chat' || offer.companyId !== companyId) return
+    if (!offer || paneId !== 'chat') return
+    // Another company on screen now: not delivered (「伝えられませんでした」), never left waiting without an end.
+    if (offer.companyId !== companyId) { void settleRelay(offer.relayId, offer.companyId, offer.sessionId, 'failed'); return }
     if (chatWindows.has(offer.sessionId) || showInOtherChatPane(offer.sessionId, paneId)) return
     if (tabsRef.current.some(tab => tab.sessionId === offer.sessionId)) return
     if (!offer.reopen) { void settleRelay(offer.relayId, offer.companyId, offer.sessionId, 'failed'); return }

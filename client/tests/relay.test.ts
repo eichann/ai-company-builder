@@ -19,7 +19,7 @@ import path from 'node:path'
 import type { UIMessage } from 'ai'
 import { makeTempDir, removeTempDir } from '../../shared/testing/temp-dirs'
 import {
-  createRelayTurnBudget, isRelayedMessage, namedConsultation, readRelayOffer, relayTurnOutcome, relayAuthorized, relayMarkOf, relayMessageId, relayMessageText, relayTabStep,
+  createRelayTurnBudget, isRelayedMessage, namedConsultation, readRelayOffer, relayRequestRefusal, relayTurnOutcome, relayAuthorized, relayMarkOf, relayMessageId, relayMessageText, relayTabStep,
   relayWordsOf, RELAY_PER_TURN, type RelayDelivery,
 } from '../shared/relay'
 import type { OwnWords } from '../shared/own-words'
@@ -416,13 +416,21 @@ test('an offer the window gets is read strictly: its id, mark and message id agr
   assert.equal(readRelayOffer({ ...good, reopen: 'yes' }), null)
 })
 
-test('a relayed turn counts as delivered once its AI may have read it; busy goes back; never reached = failed', () => {
-  assert.equal(relayTurnOutcome({ status: 'ready', replied: true, busy: false }), 'delivered')
+test('a relayed turn: delivered once read, busy goes back, refused before the turn = failed, broken after = unsure', () => {
+  assert.equal(relayTurnOutcome({ status: 'ready', replied: true, refusal: null }), 'delivered')
   // Stopped after the request was taken: the AI may have read it.
-  assert.equal(relayTurnOutcome({ status: 'ready', replied: false, busy: false }), 'delivered')
-  assert.equal(relayTurnOutcome({ status: 'error', replied: true, busy: false }), 'delivered')
-  assert.equal(relayTurnOutcome({ status: 'error', replied: false, busy: true }), 'requeue')
-  assert.equal(relayTurnOutcome({ status: 'error', replied: false, busy: false }), 'failed')
+  assert.equal(relayTurnOutcome({ status: 'ready', replied: false, refusal: null }), 'delivered')
+  assert.equal(relayTurnOutcome({ status: 'error', replied: true, refusal: null }), 'delivered')
+  assert.equal(relayTurnOutcome({ status: 'error', replied: false, refusal: 'busy' }), 'requeue')
+  assert.equal(relayTurnOutcome({ status: 'error', replied: false, refusal: 'refused' }), 'failed')
+  // A stream that broke, a disconnect: it may have reached the AI — never called 「伝えられなかった」.
+  assert.equal(relayTurnOutcome({ status: 'error', replied: false, refusal: null }), 'unsure')
+  // Only the chat server's JSON refusal counts as refused before the turn.
+  assert.equal(relayRequestRefusal(new Error(JSON.stringify({ error: '作業中', code: 'RELAY_TARGET_BUSY' }))), 'busy')
+  assert.equal(relayRequestRefusal(new Error(JSON.stringify({ error: '止めています', code: 'AI_STOPPED' }))), 'refused')
+  assert.equal(relayRequestRefusal(new Error('Claude Code process exited with code 1')), null)
+  assert.equal(relayRequestRefusal(new TypeError('Failed to fetch')), null)
+  assert.equal(relayRequestRefusal(new Error('RELAY_TARGET_BUSY somewhere in a reply')), null)
 })
 
 test('only a window that shows the target consultation may begin, requeue or settle its relay', async () => {
@@ -443,6 +451,25 @@ test('only a window that shows the target consultation may begin, requeue or set
   assert.deepEqual(await call('relay:begin', 'est', 'r1', 'co', 'est'), { ok: true })
   assert.deepEqual(await call('relay:settle', 'est', 'r1', 'co', 'est', 'delivered'), { ok: true })
   assert.equal(w.rec.state('r1'), 'delivered')
+})
+
+test('a begin refused only because 「送るところ」 could not be written keeps the relay the tab\'s; unsure only once sending', async () => {
+  let refuseSending = true
+  const flaky = memoryRecorder(delivery => delivery === 'sending' && refuseSending)
+  const w = mouthWorld()
+  w.pass({ recorder: flaky.recorder })
+  const handlers = new Map<string, (...args: unknown[]) => unknown>()
+  const ipc = { handle: (channel: string, fn: (...args: unknown[]) => unknown) => { handlers.set(channel, fn) }, on: () => {} }
+  registerRelayIpc(ipc as never, { mouth: w.mouth, showsConsultation: () => true })
+  const call = (channel: string, ...args: unknown[]) => handlers.get(channel)!({}, ...args)
+  assert.deepEqual(await call('relay:begin', 'r1', 'co', 'est'), { ok: false, wait: true })
+  assert.deepEqual(await call('relay:begin', 'r9', 'co', 'est'), { ok: false })
+  // 「届いたか分からない」 is no answer for one that was never being sent.
+  assert.equal(w.mouth.settle('r1', 'co', 'est', 'unsure'), false)
+  refuseSending = false
+  assert.deepEqual(await call('relay:begin', 'r1', 'co', 'est'), { ok: true })
+  assert.equal(w.mouth.settle('r1', 'co', 'est', 'unsure'), true)
+  assert.equal(flaky.state('r1'), 'unsure')
 })
 
 test('only the person\'s press reopens a consultation no tab shows (the offer says so)', () => {

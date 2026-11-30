@@ -243,12 +243,32 @@ export function readRelayOffer(value: unknown): RelayOffer | null {
 }
 
 /**
- * How a relayed turn went, when the target's turn is over: `delivered` once its AI may have read it (the reply began,
- * or the request was taken and then stopped); `requeue` when the chat server refused it as busy (it waits for the
- * next turn again); `failed` when it never reached the AI (then the tab removes the message, so a later look for its
- * id does not find a message the AI never read).
+ * Whether a failed request was refused by the chat server before its turn began: its answer is the server's JSON
+ * refusal (`{ error, code }`, what the transport hands over as the error's message) — `busy` for RELAY_TARGET_BUSY.
+ * Anything else (a stream that broke, a disconnect) may have reached the AI: null.
  */
-export function relayTurnOutcome(turn: { status: 'ready' | 'error'; replied: boolean; busy: boolean }): 'delivered' | 'requeue' | 'failed' {
+export function relayRequestRefusal(error: unknown): 'busy' | 'refused' | null {
+  if (!(error instanceof Error)) return null
+  const text = error.message.trim()
+  if (!text.startsWith('{')) return null
+  try {
+    const body: unknown = JSON.parse(text)
+    if (!body || typeof body !== 'object' || typeof (body as { error?: unknown }).error !== 'string') return null
+    return (body as { code?: unknown }).code === RELAY_TARGET_BUSY ? 'busy' : 'refused'
+  } catch {
+    return null
+  }
+}
+
+/**
+ * How a relayed turn went, when the target's turn is over: `delivered` once its AI read it (the reply began, or the
+ * request was taken and then stopped); `requeue` when the chat server refused it as busy (it waits for the next turn
+ * again); `failed` when the server refused it before the turn began (it never reached the AI: the tab removes the
+ * message, so a later look for its id does not find a message the AI never read); `unsure` when it broke after it may
+ * have reached the AI (the message stays; 「届いたか分からない」, sent again only by the person's press).
+ */
+export function relayTurnOutcome(turn: { status: 'ready' | 'error'; replied: boolean; refusal: 'busy' | 'refused' | null }): 'delivered' | 'requeue' | 'failed' | 'unsure' {
   if (turn.replied || turn.status === 'ready') return 'delivered'
-  return turn.busy ? 'requeue' : 'failed'
+  if (turn.refusal === 'busy') return 'requeue'
+  return turn.refusal === 'refused' ? 'failed' : 'unsure'
 }

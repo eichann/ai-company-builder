@@ -194,14 +194,22 @@ export function createRelayMouth(deps: RelayMouthDeps) {
 
     /**
      * How it went, from the target's tab: `delivered` after the message was sent (or was found there already — then
-     * only if its history has it), `failed` when it could not be. Anything else, or another tab: ignored.
+     * only if its history has it), `failed` when it could not be, `unsure` when the send broke after it may have
+     * reached the AI. Anything else, or another tab: ignored.
      */
     settle(relayId: unknown, companyId: unknown, sessionId: unknown, outcome: unknown): boolean {
       const entry = liveFor(relayId, companyId, sessionId, null)
-      if (!entry || (outcome !== 'delivered' && outcome !== 'failed')) return false
+      if (!entry || (outcome !== 'delivered' && outcome !== 'failed' && outcome !== 'unsure')) return false
+      // 「届いたか分からない」 only once the tab was sending it.
+      if (outcome === 'unsure' && entry.state !== 'sending') return false
       if (outcome === 'delivered' && entry.state === 'pending' && !deps.targets.hasMessage(entry.companyId, entry.sessionId, entry.messageId)) return false
       live.delete(relayId as string)
       return record(relayId as string, entry, outcome)
+    },
+
+    /** Still waiting for this consultation's turn (a `begin` refused only because 「送るところ」 could not be written). */
+    waiting(relayId: unknown, companyId: unknown, sessionId: unknown): boolean {
+      return liveFor(relayId, companyId, sessionId, 'pending') !== null
     },
 
     /** The person took it back while it waited for the target's turn (「取り消す」); too late once it is being sent. */

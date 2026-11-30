@@ -211,10 +211,15 @@ export function onRelayWithdrawn(callback: Args<'onRelayWithdrawn'>[0], port: Re
   return port.onRelayWithdrawn(callback)
 }
 
-/** Main wrote 「送るところ」 and the tab may send now; false (refused, taken back, a failing call) = do not send. */
-export async function beginRelay(relayId: string, companyId: string, sessionId: string, port: RelayDeliveryPort = window.electronAPI): Promise<boolean> {
-  try { return (await port.beginRelay(relayId, companyId, sessionId)).ok === true }
-  catch { return false }
+/**
+ * Main wrote 「送るところ」 and the tab may send now (`go`); `later`: not now, still the tab's (or the call failed);
+ * `refused`: taken back, settled or another's — never sent.
+ */
+export async function beginRelay(relayId: string, companyId: string, sessionId: string, port: RelayDeliveryPort = window.electronAPI): Promise<'go' | 'later' | 'refused'> {
+  try {
+    const answer = await port.beginRelay(relayId, companyId, sessionId)
+    return answer.ok === true ? 'go' : answer.wait === true ? 'later' : 'refused'
+  } catch { return 'later' }
 }
 
 export async function requeueRelay(relayId: string, companyId: string, sessionId: string, port: RelayDeliveryPort = window.electronAPI): Promise<boolean> {
@@ -222,7 +227,7 @@ export async function requeueRelay(relayId: string, companyId: string, sessionId
   catch { return false }
 }
 
-export async function settleRelay(relayId: string, companyId: string, sessionId: string, outcome: 'delivered' | 'failed', port: RelayDeliveryPort = window.electronAPI): Promise<boolean> {
+export async function settleRelay(relayId: string, companyId: string, sessionId: string, outcome: 'delivered' | 'failed' | 'unsure', port: RelayDeliveryPort = window.electronAPI): Promise<boolean> {
   try { return (await port.settleRelay(relayId, companyId, sessionId, outcome)).ok === true }
   catch { return false }
 }

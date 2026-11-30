@@ -221,7 +221,7 @@ const windowCalls = { opened: [] as string[], focused: [] as string[] }
 // 「伝える」: main's offers and what the tab answered (begin before the send, requeue, settle).
 const relayOffers = emitter<RelayOffer>()
 const relayWithdrawn = emitter<{ relayId: string }>()
-const relayCalls = { begun: [] as string[], requeued: [] as string[], settled: [] as Array<[string, string]>, refuseBegin: false }
+const relayCalls = { begun: [] as string[], requeued: [] as string[], settled: [] as Array<[string, string]>, refuseBegin: false, holdBegin: null as Promise<void> | null }
 const minutesLinks: Array<[string, string, string]> = []
 // 「部署に出す案」: what the card's press shared (company, task, folder, version) — the task reads as the member's alone, version 3.
 const shares: Array<[string, string, string, number]> = []
@@ -308,7 +308,7 @@ installElectronAPI({
   markOwnWords: async (_companyId, _conversationId, text) => ({ mark: `mark:${text}` }),
   onRelayOffer: relayOffers.subscribe,
   onRelayWithdrawn: relayWithdrawn.subscribe,
-  beginRelay: async relayId => { relayCalls.begun.push(relayId); return { ok: !relayCalls.refuseBegin } },
+  beginRelay: async relayId => { relayCalls.begun.push(relayId); if (relayCalls.holdBegin) await relayCalls.holdBegin; return { ok: !relayCalls.refuseBegin } },
   requeueRelay: async relayId => { relayCalls.requeued.push(relayId); return { ok: true } },
   settleRelay: async (relayId, _companyId, _sessionId, outcome) => { relayCalls.settled.push([relayId, outcome]); return { ok: true } },
   getClaudeCodeStatus: async (root) => {
@@ -438,7 +438,14 @@ const control = {
   relayOffer(offer: RelayOffer) { relayOffers.emit(offer) },
   relayWithdraw(relayId: string) { relayWithdrawn.emit({ relayId }) },
   relays: relayCalls,
-  busyNext: false,
+  /** main's answer to the next 「送るところ」 waits until the spec lets it go. */
+  holdBegin() { let go!: () => void; relayCalls.holdBegin = new Promise<void>(r => { go = r }); return () => { relayCalls.holdBegin = null; go() } },
+  releaseBegin: null as (() => void) | null,
+  /** How many of the next /api/chat requests the server refuses as busy (409). */
+  busyNext: 0,
+  /** The next /api/chat refused by the server before its turn (another JSON refusal), or broken after it began. */
+  refuseNext: false,
+  breakNext: false,
   /** The conversation the last /api/chat was for. */
   sessionId: () => currentSessionId,
   /** Metadata changes the chat asked main for (the topic taken off). */
@@ -527,8 +534,16 @@ window.fetch = async (input: RequestInfo | URL, init?: RequestInit) => {
   if (manual) control.requests.push({ path, body })
   if (manual && path === '/api/chat') {
     currentSessionId = typeof body?.appSessionId === 'string' ? body.appSessionId : null
-    if (control.busyNext) {
-      control.busyNext = false
+    if (control.refuseNext) {
+      control.refuseNext = false
+      return new Response(JSON.stringify({ error: 'いまは AI が止められています。', code: 'AI_STOPPED' }), { status: 403, headers: { 'content-type': 'application/json' } })
+    }
+    if (control.breakNext) {
+      control.breakNext = false
+      return new Response(new ReadableStream({ start(c) { c.enqueue(new TextEncoder().encode('data: {"type":"start"}\n\n')); c.error(new Error('Claude Code process exited with code 1')) } }), { headers: { 'content-type': 'text/event-stream', 'x-vercel-ai-ui-message-stream': 'v1' } })
+    }
+    if (control.busyNext > 0) {
+      control.busyNext -= 1
       return new Response(JSON.stringify({ error: 'この相談の AI が作業中のため、伝える文は作業が終わってから届けます。', code: 'RELAY_TARGET_BUSY' }), { status: 409, headers: { 'content-type': 'application/json' } })
     }
     return manualStream(init?.signal)

@@ -910,9 +910,9 @@ export interface IpcInvokeChannels {
   'chat:markOwnWords': { args: [companyId: string, conversationId: string, text: string]; result: { mark: string | null } }
   // 「伝える」 (shared/relay.ts): the target consultation's tab, from a window that shows it — right before it sends
   // (main writes 「送るところ」 first; ok false = do not send), a send refused as busy, how it went.
-  'relay:begin': { args: [relayId: string, companyId: string, sessionId: string]; result: { ok: boolean } }
+  'relay:begin': { args: [relayId: string, companyId: string, sessionId: string]; result: { ok: boolean; wait?: true } }
   'relay:requeue': { args: [relayId: string, companyId: string, sessionId: string]; result: { ok: boolean } }
-  'relay:settle': { args: [relayId: string, companyId: string, sessionId: string, outcome: 'delivered' | 'failed']; result: { ok: boolean } }
+  'relay:settle': { args: [relayId: string, companyId: string, sessionId: string, outcome: 'delivered' | 'failed' | 'unsure']; result: { ok: boolean } }
   // 「別ウィンドウで開く」 (shared/chat-windows.ts): open / focus / list / closeAll from the main
   // window only; getContext / reportStatus / openFile from a consultation's own window only.
   'chatWindow:open': { args: [sessionId: string, request: ChatWindowOpenRequest]; result: ChatWindowOpenResult }

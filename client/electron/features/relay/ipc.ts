@@ -9,7 +9,7 @@ import type { IpcInvokeEvent, IpcMessageEvent, IpcRegistrar } from '../../ipc/re
 import type { RelayMouth } from './mouth'
 
 export interface RelayIpcDeps<E> {
-  mouth: Pick<RelayMouth, 'begin' | 'requeue' | 'settle'>
+  mouth: Pick<RelayMouth, 'begin' | 'requeue' | 'settle' | 'waiting'>
   showsConsultation: (event: E, companyId: string, sessionId: string) => boolean
 }
 
@@ -19,8 +19,12 @@ export function registerRelayIpc<E extends IpcInvokeEvent>(ipc: IpcRegistrar<E, 
   const from = (event: E, companyId: unknown, sessionId: unknown) =>
     isId(companyId) && isId(sessionId) && deps.showsConsultation(event, companyId, sessionId)
 
-  ipc.handle('relay:begin', (event: E, relayId: unknown, companyId: unknown, sessionId: unknown) =>
-    ({ ok: from(event, companyId, sessionId) && deps.mouth.begin(relayId, companyId, sessionId) }))
+  // `wait`: not now, but still this tab's to send later (「送るところ」 could not be written); otherwise refused for good.
+  ipc.handle('relay:begin', (event: E, relayId: unknown, companyId: unknown, sessionId: unknown) => {
+    if (!from(event, companyId, sessionId)) return { ok: false }
+    if (deps.mouth.begin(relayId, companyId, sessionId)) return { ok: true }
+    return deps.mouth.waiting(relayId, companyId, sessionId) ? { ok: false, wait: true } : { ok: false }
+  })
   ipc.handle('relay:requeue', (event: E, relayId: unknown, companyId: unknown, sessionId: unknown) =>
     ({ ok: from(event, companyId, sessionId) && deps.mouth.requeue(relayId, companyId, sessionId) }))
   ipc.handle('relay:settle', (event: E, relayId: unknown, companyId: unknown, sessionId: unknown, outcome: unknown) =>
