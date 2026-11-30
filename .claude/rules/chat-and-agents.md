@@ -841,7 +841,7 @@ record token and answers 400 with the words. Test: `client/tests/tomari-turn.tes
 `ChatServerConfigDeps.narrowing` is handed in by the composition root; absent, every turn is as before. とまり's
 narrowing is `features/tomari/turn.ts` `tomariTurnNarrowing({ isTomari, isHanded, reads, prepare, inputMessages })` with `client/shared/tomari-tools.ts`
 (`TOMARI_TOOLS`, `tomariAgentRefusal`) — the one place that says "this is とまり" (T4, T6, T10 reuse it); main.ts builds it
-(T10) with `insightsListProvider` and `tomariRequestsProvider`. **In the main process and `client/shared`, only とまり's own modules and the IPC surface (`main.ts`, `preload.ts`, `ipc-contract.ts`) import とまり's
+(T10) with `insightsListProvider`, `tomariRequestsProvider` and `calendarUpcomingProvider`. **In the main process and `client/shared`, only とまり's own modules and the IPC surface (`main.ts`, `preload.ts`, `ipc-contract.ts`) import とまり's
 modules**, types too (`architecture-boundaries.test.ts`; a general module takes the port instead).
 
 - とまり never gets: any of the agent's own tools but its read and question tools, nor an MCP server the app did not
@@ -868,7 +868,9 @@ modules**, types too (`architecture-boundaries.test.ts`; a general module takes 
   (`features/tomari/tools.ts`: T2's file of the signed-in member; records by id only, each title and state read again
   with the turn's token, an unreadable one leaves no id or title, only `notShownRecords`; a request whose every record
   is out of sight says `unknown`; records past the call's 40 reads are `recordsNotReadNow`, never called lost; a
-  handed-off consultation named from this PC's history or `gone`). Titles are outside values. And one tool that passes
+  handed-off consultation named from this PC's history or `gone`). Titles are outside values. Also
+  `calendar_upcoming` (`features/calendar/tool.ts`, U3): the member's own calendar up to 14 days, read with the
+  session, a private event's time only (`calendar.md` "とまり's tool"). And one tool that passes
   words on, `tomari_relay_tell` ("Passing words to another consultation" → 「とまり's 「伝える」 tool and card」).
 - **「まとめて片づける案」** (T9, N12, D19; `client/shared/settle-proposals.ts`, `records/settle-proposal-tool.ts`): a turn
   without the actions at request (`actionsAtRequest: false`, general — today とまり's) that the member started gets

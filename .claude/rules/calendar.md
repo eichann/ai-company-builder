@@ -10,6 +10,7 @@ paths:
   - "server/tests/unit/google-calendar.test.ts"
   - "client/shared/calendar.ts"
   - "client/electron/features/calendar/**"
+  - "client/tests/calendar-upcoming-tool.test.ts"
   - "client/src/features/tasks/api.ts"
   - "client/tests/calendar-today.test.ts"
 ---
@@ -71,8 +72,7 @@ The same reader also answers **the next days** for とまり's tool (N10 of the 
 ## The next days (とまり's N10, U3)
 
 `GET /api/companies/:companyId/me/calendar/upcoming?days=N` (`routes/calendar.ts` →
-`services/calendar.ts` `upcoming(member, rawDays)`), for とまり's tool on the PC (the tool itself
-comes later). Same guard, same reader, same reasons, `no-store`, always 200 for a member with a
+`services/calendar.ts` `upcoming(member, rawDays)`), for とまり's tool on the PC ("とまり's tool" below). Same guard, same reader, same reasons, `no-store`, always 200 for a member with a
 valid `days`.
 
 - **Only the member's own calendar**: the member from the session, the reader asked for that
@@ -92,6 +92,24 @@ valid `days`.
 - All-day events (both routes): taken as the company's days. A Google calendar in another time zone
   than the company's may return an all-day event of the day before or after; it is dropped, where
   「今日の予定」 once showed it across today.
+
+### とまり's tool (`calendar_upcoming`, U3)
+
+`client/electron/features/calendar/tool.ts` (`calendarUpcomingProvider`), handed to とまり's turn only (`main.ts` →
+`features/tomari/turn.ts` `reads`; an ordinary consultation never gets it). It reads with the member's **session**
+(`createCalendarApi().upcoming`, the route above — never `/me/calendar/today`), not the turn's record token.
+
+- Input `{ days? }` only, strict: 1…14 (default 14), anything else or any other key (a person, a calendar) refused
+  before a request. The server holds the cap too.
+- Answer for the AI: `read: true`, the dates, the company time zone and each event's start / end in company time
+  (`YYYY-MM-DD HH:mm`; all-day: its first and last day), all-day, online, count and outside flag; the title as an
+  outside value. A `private` event gives its time only — a title a server sent anyway is dropped. At most 200 events
+  (`more` counts the rest). A reason, a refusal, a malformed answer or no server → `read: false` and fixed words (no
+  server text, no service named: 「設定の「仕事の道具をつなぐ」で予定を読む許可を」 for `not-connected`).
+- Nothing kept; logged: the status only. Not gated on the feature 会議と議事録 (the route is not either).
+- Test: `client/tests/calendar-upcoming-tool.test.ts` (the own route with the session, never today's; > 14 days and a
+  person / calendar key refused with no request; a private title dropped; reasons / refusals / offline say nothing of
+  the server; no title logged — mutation-checked).
 
 ## What is never kept or answered
 
