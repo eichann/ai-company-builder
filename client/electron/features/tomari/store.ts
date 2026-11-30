@@ -53,7 +53,7 @@ export interface TomariStoreDeps {
   /** The signed-in member (services/session.ts); null = nobody: nothing read or written. */
   userId: () => string | null
   /** The current sign-in (services/session.ts `cookies`: a new array on each sign-in); a handle refuses once it changed. */
-  session?: () => unknown
+  session: () => unknown
   /** The app's current answer: an admin has the AI stopped for this member in this company (a fact of every state). */
   aiStopped?: (companyId: string) => boolean
   now?: () => number
@@ -145,7 +145,9 @@ export function createTomariStore(deps: TomariStoreDeps) {
   const entries = new Map<string, Entry>()
   /** Folders whose 「アプリを閉じていた間」 was already applied in this run. */
   const restarted = new Set<string>()
-  const sessionNow = () => deps.session?.() ?? null
+  const sessionNow = () => deps.session()
+  /** Revisions count up over the whole run (never again from 1 after a cached copy is dropped): an older view stays older. */
+  let lastRevision = 0
 
   /** The signed-in member's place in this company now, or null (nobody signed in, a bad id). */
   function placeOf(companyId: string): Place | null {
@@ -195,11 +197,14 @@ export function createTomariStore(deps: TomariStoreDeps) {
     const c = loadPart(conversationFile, readTomariConversation, [] as TomariMessage[])
     const order: TomariFileHealth[] = ['ok', 'restored', 'unreadable']
     const health = order[Math.max(order.indexOf(s.health), order.indexOf(c.health), order.indexOf(cached?.health ?? 'ok'))]
-    const entry: Entry = { state: s.part, conversation: c.part, health, revision: (cached?.revision ?? 0) + 1 }
+    const entry: Entry = { state: s.part, conversation: c.part, health, revision: ++lastRevision }
     entries.set(at.key, entry)
     if (!restarted.has(at.key)) {
       restarted.add(at.key)
       afterRestart(at, entry)
+    } else if (!entry.state.newer) {
+      // Read again after a change underneath: shown as its facts give, saved with the next change.
+      setState(at, entry, entry.state.value)
     }
     return entry
   }
@@ -211,9 +216,12 @@ export function createTomariStore(deps: TomariStoreDeps) {
 
   /**
    * What was under way when the app stopped does not go on by itself, and each request's state follows (a handoff
-   * cut off is 止まりました, from now): through `setState` like every change. Saved at once (a newer app's file: shown only).
+   * cut off is 止まりました, from now): through `setState` like every change. Saved at once. A newer app's file is
+   * shown exactly as that app saved it: its states may rest on facts this version does not read, so they are never
+   * decided again here (that could show 済みました without its grounds).
    */
   function afterRestart(at: Place, entry: Entry): void {
+    if (entry.state.newer) return
     const st = entry.state.value
     const requests = st.requests.map(r => {
       if (!r.handoff) return r
@@ -226,7 +234,7 @@ export function createTomariStore(deps: TomariStoreDeps) {
     })
     const before = tomariStateJson(st, {})
     setState(at, entry, { ...st, requests, relays })
-    if (!entry.state.newer && tomariStateJson(entry.state.value, {}) !== before) writeState(at, entry)
+    if (tomariStateJson(entry.state.value, {}) !== before) writeState(at, entry)
   }
 
   function writeState(at: Place, entry: Entry): void {
@@ -260,7 +268,7 @@ export function createTomariStore(deps: TomariStoreDeps) {
         entries.delete(at.key)
         throw e
       }
-      entry.revision++
+      entry.revision = ++lastRevision
       return true
     } catch {
       log.warn(READ_FAILED)
@@ -406,7 +414,7 @@ export function createTomariStore(deps: TomariStoreDeps) {
           for (const name of fs.readdirSync(at.folder)) {
             if (/^(?:state|conversation)\.json\.(?:bak|broken-\d+)$/.test(name)) fs.rmSync(path.join(at.folder, name), { force: true })
           }
-          entry.revision++
+          entry.revision = ++lastRevision
           return true
         } catch {
           log.warn(READ_FAILED)

@@ -261,6 +261,46 @@ test('a state written into the file by hand is decided again from its facts at t
   assert.equal(w.make().read('co1')!.state.requests[0].state, 'waiting')
 })
 
+test('a newer app\'s file is shown as that app decided: never decided again from what this version reads', () => {
+  const w = world()
+  w.store.forSignedIn('co1')!.putRequest(request({ records: [{ id: 'task-abc123', status: 'closed' }], handoff: working }))
+  const raw = JSON.parse(fs.readFileSync(w.stateFile(), 'utf8'))
+  // A newer app stopped it for a reason this version cannot read; by the facts this version knows it would be done.
+  raw.version = 2
+  raw.requests[0].state = 'stopped'
+  raw.requests[0].handoff.status = 'finished'
+  raw.requests[0].handoff.resultSeen = true
+  fs.writeFileSync(w.stateFile(), JSON.stringify(raw))
+  const v = w.make().read('co1')!
+  assert.equal(v.readOnly, true)
+  assert.equal(v.state.requests[0].state, 'stopped')
+})
+
+test('a file changed underneath in the same run is shown as its facts give', () => {
+  const w = world()
+  const t = w.store.forSignedIn('co1')!
+  t.putRequest(request())
+  const raw = JSON.parse(fs.readFileSync(w.stateFile(), 'utf8'))
+  raw.requests[0].state = 'done'
+  raw.requests[0].since = 7
+  fs.writeFileSync(w.stateFile(), JSON.stringify(raw))
+  w.tick(10)
+  assert.equal(w.store.read('co1')!.state.requests[0].state, 'waiting')
+})
+
+test('a view from before a failed save stays older: its change is refused afterwards', () => {
+  const w = world()
+  const t = w.store.forSignedIn('co1')!
+  const early = t.read()!
+  assert.equal(t.appendMessage(message('m1')), true)
+  // The next save fails (its backup's place is taken by a folder): the cached copy is dropped.
+  fs.mkdirSync(path.join(`${w.conversationFile()}.bak`, 'x'), { recursive: true })
+  assert.equal(t.appendMessage(message('m2')), false)
+  fs.rmSync(`${w.conversationFile()}.bak`, { recursive: true })
+  assert.equal(t.removeMessages(['m1'], early.revision), false)
+  assert.deepEqual(t.read()!.messages.map(m => m.id), ['m1'])
+})
+
 test('work started for one person never writes into the next person\'s file, nor after a new sign-in', () => {
   const w = world()
   const forA = w.store.forSignedIn('co1')!
