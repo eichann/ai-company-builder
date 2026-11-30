@@ -284,6 +284,8 @@ Object.assign(window, {
     getWorkSwitches: async () => ({ success: true, switches: mySwitches() }),
     // とまり's settings on this PC (T14): kept as main would; `?tomari=off` the agent answered auto compaction is turned off,
     // `?tomari=codex` / `apikey` the agent in use. What was saved is kept on the window (`__tomariSaved`).
+    // `?tomarishown=no`: main's gate says とまり does not show for this member (not the owner, or 気づき off).
+    isTomariShown: async () => params.get('tomarishown') !== 'no',
     getTomariSettings: async () => tomariView(),
     setTomariSettings: async (change: { compaction?: TomariStep; callKey?: TomariKey | null }) => {
       ;((window as unknown as { __tomariSaved: unknown[] }).__tomariSaved ??= []).push(change)

@@ -8,7 +8,7 @@ import type { BrowserRequestTools } from '../browser-request/tools'
 import type { BrowserInspectTools } from '../browser-request/inspect-tool'
 import type { SecondOpinionTools } from './second-opinion'
 import type { AgentInteraction, AgentInteractionResponse } from '../../shared/agent-interaction'
-import type { LanguageModel } from 'ai'
+import type { LanguageModel, UIMessage } from 'ai'
 import type { WriteGuard } from '../write-guard'
 import type { PrivateReadContext, PrivateReadState } from '../private-read-guard'
 import type { ChoiceQuestion, ChoiceResult } from '../../shared/choice-prompt'
@@ -66,6 +66,11 @@ export interface AgentConnection {
   readonly ownsConversation: boolean
   isMissingSession?(error: unknown, sessionId: string): boolean
   authenticationError(): string | undefined
+  /**
+   * What the agent reads of the visible conversation this turn, when the conversation decides it (a narrowed one's:
+   * features/chat/narrowed-turn.ts); undefined = the chat's usual choice (`agentInputMessages`).
+   */
+  inputMessages?(messages: UIMessage[], appSessionId: string | undefined): UIMessage[] | undefined
   createChatModel(request: {
     /**
      * What ACB tells the AI for the whole conversation (chat-server.ts): the agent puts it in its own instructions

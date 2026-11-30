@@ -1,12 +1,13 @@
 import { useCallback, useRef, useState } from 'react'
 import type { TomariSettingsChange, TomariSettingsView } from '../../../../shared/tomari-settings'
-import { getTomariSettings, setTomariSettings } from '../api'
+import { getTomariSettings, isTomariShown, setTomariSettings } from '../api'
 
 /**
- * とまり's settings on this PC (main keeps them per account), read when the section mounts; a change shows what main
- * kept. A null view once loaded = nobody signed in (the part shows nothing).
+ * とまり's settings on this PC (main keeps them per account), read when the section mounts — only when とまり shows for
+ * the member in this company (main's one gate) — ; a change shows what main kept. A null view = not shown, or nobody
+ * signed in (the part shows nothing).
  */
-export function useTomariSettings() {
+export function useTomariSettings(companyId: string) {
   const [view, setView] = useState<TomariSettingsView | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
@@ -16,8 +17,10 @@ export function useTomariSettings() {
   const loadRef = useCallback((el: HTMLElement | null) => {
     if (!el || started.current) return
     started.current = true
-    void getTomariSettings().then(setView).catch(() => setError('とまりの設定を読めませんでした。'))
-  }, [])
+    void isTomariShown(companyId).then(shown => {
+      if (shown) return getTomariSettings().then(setView)
+    }).catch(() => setError('とまりの設定を読めませんでした。'))
+  }, [companyId])
 
   const change = useCallback(async (next: TomariSettingsChange) => {
     setBusy(true)

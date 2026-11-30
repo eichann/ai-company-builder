@@ -78,6 +78,7 @@ import { DETACH_FAILED, detachOutcome } from '../../shared/consultation-links'
 import { useNotices, useOpenTasksRequest } from '../features/notifications/hooks/useNotices'
 import { useInboxSlot } from '../features/inbox/hooks/useInboxSlot'
 import { useInsightsSlot } from '../features/insights/hooks/useInsightsSlot'
+import { useTomariSlot } from '../features/tomari/hooks/useTomariSlot'
 import { WatchCharacter } from '../features/watch/components/WatchCharacter'
 import { useTaskList } from '../features/tasks/hooks/useTaskList'
 import { useSeenTasks } from '../features/tasks/hooks/useSeenTasks'
@@ -622,6 +623,13 @@ export function AppShell({ bottomPanel, inboxNewsSince }: AppShellProps = {}) {
     // The member's own character (watch.md): chosen from their account id; choosing another (rerolls) is not stored yet.
     character: state => signedInUserId ? <WatchCharacter memberId={signedInUserId} rerolls={0} size={24} state={state} /> : null,
   })
+  // とまり (features/tomari, piece T10): its one conversation pinned at the top of 「AIへの相談」 in the main chat pane.
+  // Stage 1 (design §8-2): the company's owner only, with their 「気づき」 on.
+  const tomari = useTomariSlot({
+    companyId: currentCompany?.id,
+    userId: signedInUserId ?? undefined,
+    character: (state, size) => signedInUserId ? <WatchCharacter memberId={signedInUserId} rerolls={0} size={size} state={state} /> : null,
+  })
   const inbox = useInboxSlot({
     // From a department not downloaded here (its prompt hides the middle and the list), 全社 shows what was opened.
     companyId: currentCompany?.id, notices, features,
@@ -899,6 +907,7 @@ export function AppShell({ bottomPanel, inboxNewsSince }: AppShellProps = {}) {
       focus={activeRecordId ? { recordId: activeRecordId, title: recordLooks[activeRecordId]?.title ?? '' } : null}
       todayFolder={today.folderNow}
       consultationList={paneId === 'chat' ? consultationList : undefined}
+      pinned={paneId === 'chat' ? tomari.pinned : undefined}
     />
   )
   // The consultation and the open tabs stay mounted when the member switches frames: a reply being written

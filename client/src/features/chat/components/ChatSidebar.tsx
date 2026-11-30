@@ -1,4 +1,4 @@
-import { useEffect, useId, useMemo, useRef, useState } from 'react'
+import { useEffect, useId, useMemo, useRef, useState, type ReactNode } from 'react'
 import { AppWindow, ArrowSquareOut, CaretDown, ChatCircleDots, CheckCircle, CircleNotch, Eye, LinkSimple, MagnifyingGlass, Plus, PushPin, PencilSimple, ShieldWarning, Sparkle, Trash, WarningOctagon, X } from '@phosphor-icons/react'
 import type { ChatSessionSummary } from '../../../../shared/chat-history'
 import { ConfirmDialog } from '../../../shared/ui/ConfirmDialog'
@@ -43,6 +43,8 @@ interface Props {
    */
   onlyViewed: boolean
   onOnlyViewedChange: (on: boolean) => void
+  /** Drawn first in the list, above everything (a pinned conversation's row: とまり, composed by the app). */
+  top?: ReactNode
 }
 
 const NO_WINDOWS: ReadonlyMap<string, ChatWindowStatus> = new Map()
@@ -101,7 +103,7 @@ function GroupHeading({ group, first, count, folded, unread, onToggle }: { group
   </h3>
 }
 
-export function ChatSidebar({ companyId, tabs, activeTabId, onSelectTab, onOpenSession, onCloseTab, onNew, onHide, windows = NO_WINDOWS, onOpenInWindow, focus, onlyViewed, onOnlyViewedChange }: Props) {
+export function ChatSidebar({ companyId, tabs, activeTabId, onSelectTab, onOpenSession, onCloseTab, onNew, onHide, windows = NO_WINDOWS, onOpenInWindow, focus, onlyViewed, onOnlyViewedChange, top }: Props) {
   const [sessions, setSessions] = useState<ChatSessionSummary[]>([])
   // What the box shows, and what the list is narrowed by: typing settles first, and an IME's
   // unconfirmed text never narrows (the list would jump at every kana).
@@ -334,6 +336,7 @@ export function ChatSidebar({ companyId, tabs, activeTabId, onSelectTab, onOpenS
     </div>
     {error && <div role="alert" className="px-3 pb-2 text-xs text-red-600">{error}<button onClick={() => refreshRef.current()} className="block underline mt-1">再読み込み</button></div>}
     <div className="flex-1 min-h-0 overflow-y-auto px-2 pb-3">
+      {top}
       {about && !loading && (about.length
         ? <section aria-label="この件の相談" className="mt-1 mb-2 rounded-control border border-selected-border bg-surface-raised p-1">
           <h3 className="flex items-center gap-1 px-1 pb-1 text-caption text-selected-text">

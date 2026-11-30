@@ -6,19 +6,27 @@
 import type { NarrowedTurn, TurnNarrowing } from '../chat/narrowed-turn'
 import type { RecordToolProvider } from '../../records/tools'
 import { TOMARI_TOOLS, tomariAgentRefusal } from '../../../shared/tomari-tools'
+import { isTomariShapedId } from './session'
 
 export interface TomariTurnDeps {
   /** Whether the conversation is とまり's (T10's answer). A throw counts as とまり's (narrower, never wider). */
   isTomari: (conversationId: string) => boolean
   /** とまり's read tools for a company (気づき, 「頼んだこと」), riding on the turn's record token. */
   reads: (companyId: string) => readonly RecordToolProvider[]
+  /** とまり's session (T10, `features/tomari/session.ts`): each model request, and what the agent reads this turn. */
+  prepare?: NarrowedTurn['prepare']
+  inputMessages?: NarrowedTurn['inputMessages']
 }
 
 export function tomariTurnNarrowing(deps: TomariTurnDeps): TurnNarrowing {
-  const turn: NarrowedTurn = { tools: TOMARI_TOOLS, refusedFor: tomariAgentRefusal, reads: deps.reads }
+  const turn: NarrowedTurn = {
+    tools: TOMARI_TOOLS, refusedFor: tomariAgentRefusal, reads: deps.reads,
+    ...(deps.prepare ? { prepare: deps.prepare } : {}), ...(deps.inputMessages ? { inputMessages: deps.inputMessages } : {}),
+  }
   return {
+    // An id of とまり's shape is narrowed whoever's it is (another account signed in, an old tab): its `prepare` refuses it.
     turnOf: conversationId => {
-      try { return deps.isTomari(conversationId) ? turn : null } catch { return turn }
+      try { return deps.isTomari(conversationId) || isTomariShapedId(conversationId) ? turn : null } catch { return turn }
     },
   }
 }

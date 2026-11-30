@@ -5,6 +5,8 @@ paths:
   - "client/shared/agent.ts"
   - "client/tests/agent-registry*.test.ts"
   - "client/tests/context-compaction.test.ts"
+  - "client/electron/features/tomari/session.ts"
+  - "client/shared/tomari-session.ts"
   - "client/electron/handoff/**"
   - "client/electron/voice-formatter.ts"
   - "client/electron/chat-server.ts"
@@ -346,19 +348,78 @@ person chooses. `client/shared/agents/context-compaction.ts` (pure): the steps `
   (T10) passes `forTurn(agentId)` as `contextCompaction`: the step, and an `onSetting` bound to that turn's account and
   step (a late answer never lands on another member or confirms a newer step; memory, this app run). main refuses the
   OS's keys too (`callKeyProblem`).
-  The screen is the first card of Settings → 「AI に任せること」 (`TomariSettingsCard.tsx`): four steps applied at once,
+  The screen is the first card of Settings → 「AI に任せること」 (`TomariSettingsCard.tsx`; only where とまり shows,
+  `tomari:shown`, "とまり's conversation"): four steps applied at once,
   the key changed in place by pressing it (refused: no ⌘ / Ctrl, a catalog key, the voice key, ⌘Q / ⌘W / ⌘H / ⌘M /
   ⌘Space / Ctrl+Space; `tomariCallKey.ts`), and the line `tomariCompactionNote`: 「効いていません」 from a `not-in-effect`
   answer of the agent in use, 「確かめられません」 up front for an agent whose bounds say `answersInEffect: false` (Codex)
   or after no answer, 「使われません」 for an agent without the capability, 「動いていました」 only for the step chosen now.
   Tests: `client/tests/tomari-settings.test.ts`, `src/features/settings/tomariCallKey.test.ts`,
   `tests/ui/tomari-settings.spec.ts`.
-- Not here: handing the open requests again after a re-summary (design §4-4,
-  invariant 16) is **T10**'s: とまり's conversation wires `onCompacted` to a one-time mark, and the next turn opens with
-  the open requests (ids and states only, from とまり's file) — not T2 (the file only keeps them) and not T3 (which only
-  reports the re-summary).
+- Handing the open requests again after a re-summary (design §4-4, invariant 16) is **T10**'s ("とまり's conversation"
+  below): `onCompacted` writes a re-summary into とまり's file, and the next turn — once — opens with the open requests.
 - Tests: `client/tests/context-compaction.test.ts`, `tests/agent-connection.test.ts`, `tests/codex-connection.test.ts`
   (「とまり」 cases), `tests/agent-registry.test.ts` (bounds with the capability) — mutation-checked.
+
+## とまり's conversation (とまり design §2-2, §4-2, §4-4, §5-1, piece T10)
+
+One conversation per account × company, pinned at the top of 「AIへの相談」, never closed or deleted. Main:
+`electron/features/tomari/session.ts` (the one place that knows which conversation is とまり's), `conversation-ipc.ts`
+(`tomari:*`, main window only); rules `client/shared/tomari-session.ts` (pure); payloads `client/shared/tomari-screen.ts`;
+the screen `src/features/tomari/` (slot `useTomariSlot`, composed by AppShell into ChatPanel's `pinned`).
+
+- **Kept in とまり's own file**, never in `chat-history/` (an older app never sees it): `conversation.json` holds the
+  messages, the draft, the agent session it resumes, the re-summaries (`compactions`, each with `handedAgain`), the
+  retired sessions, what the next turn owes (`nextTurn: { fresh, handMemo }`) and `forgottenUpTo`
+  (`client/shared/tomari-file.ts`; keys added to T2's shape, a file without them reads as empty). The screen reads and
+  saves it in the chat's history shape (`tomari:getSession` / `saveSession` / `flushSession`); its id is `tomari-` +
+  sha256(account, company) (names neither), and only an id main opened for the member signed in now is とまり's
+  (`isTomari`; `view` and the memo's presses also need it opened): another account signed in on this PC has none of it.
+- **Each turn** (`prepare` on the model request, then `inputMessages`, through T5's narrowing, built in `main.ts`): the member's step of
+  「とまりが覚え直すまでの長さ」 (T14 `forTurn`) goes to T3 as `contextCompaction`, whose `onCompacted` writes a
+  re-summary after the member's message of that turn (「ここで覚え直しました」, `tomari:changed`). `tomariTurnPlan`:
+  - a session to resume and nothing owed → the member's latest words only;
+  - something owed → before the latest words, the open requests after a re-summary (ids, fixed state words:
+    `tomariOpenRequestsText`, newest 20) and / or the memo after it was fixed in place (`tomariHandAgain`);
+  - nothing to resume, a retired session, or `nextTurn.fresh` → a new session given the brief only (`tomariBrief`: the
+    memo, the open requests, the words since the memo — after `madeUpTo`, or after `madeAt` when that message is gone;
+    never at or before `forgottenUpTo`; ≤ 12 messages / 6,000 characters; no app line, app instruction or app-sent
+    message) — never the whole visible conversation (no 160,000-character stop). When a new session is due the session
+    the chat was about to resume is retired too (the chat may hold one とまり's file never saw).
+  Owed items are marked handed in `inputMessages`, where the words are really made for the agent (`turnHanded`), so
+  each goes exactly once (a brief counts for both), also across a restart. The brief and what is owed are app text
+  marked 「本人の頼みではありません」; the turn's own-words mark (T4) is decided before, on the member's words alone.
+  Everything a turn writes goes through the handle taken when it began (`forSignedIn`): a sign-in that changed
+  meanwhile writes nothing. とまり's file unreadable or a newer app's → the turn is refused (「とまりの覚えていることを
+  読めないため…」), never run without its memory. A session the agent cannot find is not recovered from the visible
+  conversation (the handoff's recovery finds no history for とまり and stops): 止まりました ［続ける］ below.
+- **「とまりが覚えていること」** (`tomari:view`, `setMemoLine`, `forgetMemoLine`, `forgetAll`; judged by the line, not by
+  the file's revision, which the conversation's autosave moves): a line fixed in place (the session goes on and is
+  handed the memo once); 「忘れて」 first makes the next turn a new session and sets `forgottenUpTo` to now, then removes
+  the line — a retired session is never resumed and never stored again (a save that brings it back stores none), and
+  what was said until then is never passed again, so the forgotten thing comes back neither from the AI's head nor from
+  the words; 「全部忘れる」 (after a confirmation) empties the conversation, the memo and the requests (records on the
+  server stay), makes the next turn fresh and refuses any save from a screen that still holds the old conversation
+  (`deleted`); the tab then reads it again. Records are by id; the screen reads titles with the member's permission
+  (`recordViews:topics`), and one no longer readable is only counted (「見られなくなった記録が N 件」).
+- **Nothing goes on by itself**: a turn that failed, or one the app closed in the middle of (the member's words last,
+  no reply), shows 止まりました ［続ける］; the press makes the next turn a new session with the brief
+  (`tomari:continue`) and sends the member's last words again with a fresh mark (as 「再生成」).
+- **Who sees とまり: one gate** (stage 1, design §8-2): `client/shared/tomari-gate.ts` `tomariShownTo` — the company's
+  `owner` (the server's answer for the member's session, `GET /api/companies`) with 「気づき」 on (the watch's answer);
+  anything unknown is no. Main asks it in `features/tomari/gate.ts` (`createTomariGate`), `tomari:open` refuses everyone
+  else (no id, so no turn is ever とまり's), and every other part asks `tomari:shown(companyId)`: the settings' とまり card
+  (T14) shows nothing otherwise; T11 / T12 ask the same. On top of the gate the conversation needs an agent that can run
+  とまり with its tools alone (T5 `tomariAgentRefusal`). Tests: `client/tests/tomari-gate.test.ts` (a member, an admin, an
+  owner with 気づき off, an unknown role: nothing; mutation-checked), `tests/ui/tomari-settings.spec.ts` (no card).
+- Not built here (later pieces): the memo's making (none writes it yet: the screen shows what the file holds), app lines
+  themselves (T7: drawn as 「アプリより」 already, `appLine`), the call key and the inbox's box (T11), 「頼んだこと」 (T12).
+- Tests: `client/tests/tomari-session.test.ts` (handed again once — also through a new session —, the brief, words
+  since a memo whose message is gone, 忘れて — also of a session only the chat held —, a fixed memo handed once, 全部忘れる,
+  only the member's own, a turn's writes bound to its sign-in, a newer file refused — each guard mutation-checked),
+  `src/features/tomari/model.test.ts`, `tests/ui/tomari-conversation.spec.ts` (`chat-header-ui.html?tomari=1`: the pinned
+  row, no close or delete, とまり's name and face, the app's line and 「ここで覚え直しました」, ＋ opens a new tab, the memory
+  view: fixed in place, 忘れて, 全部忘れる, an unreadable record counted only).
 
 ## Signing in to Claude Code (no terminal, 計画 §12-5 #18)
 
@@ -609,9 +670,16 @@ repeats (PR D)").
 The tools are split, not described (owner: 「説明文で頼むのではなく、道具で分ける」). The general part names no special
 conversation: `client/shared/turn-tools.ts` (`TurnTools`, `CONSULTATION_TOOLS`, `agentCanNarrowTo`) and
 `features/chat/narrowed-turn.ts` (`TurnNarrowing` — which conversations are narrowed, `NarrowedTurn` — their tools,
-refusal and own reads; `narrowedConnection`, installed as `ChatServerConfig.createConnection`; `turnToolsOf`).
+refusal and own reads; `narrowedConnection`, installed as `ChatServerConfig.createConnection`; `turnToolsOf`). A narrowed
+turn may also carry its conversation's own `prepare` (each model request, applied after the narrowing and never widening
+it: the agent's own tools, 「Web で調べる」 and 「ブラウザ操作」 stay as narrowed whatever it returns) and `inputMessages` (what
+the agent reads of the visible conversation; the chat server asks `connection.inputMessages` before `agentInputMessages`) —
+とまり's session (T10, "とまり's conversation"); only `resumeId` and `contextCompaction` are taken from `prepare`'s answer, so it
+can neither widen nor drop anything else. An id of とまり's shape is narrowed whoever's it is (its `prepare` refuses one not
+opened for the member signed in now). A refusal from the connection (`createChatModel` throwing) ends the turn and its
+record token and answers 400 with the words. Test: `client/tests/tomari-turn.test.ts` (through the real chat server).
 `ChatServerConfigDeps.narrowing` is handed in by the composition root; absent, every turn is as before. とまり's
-narrowing is `features/tomari/turn.ts` `tomariTurnNarrowing({ isTomari, reads })` with `client/shared/tomari-tools.ts`
+narrowing is `features/tomari/turn.ts` `tomariTurnNarrowing({ isTomari, reads, prepare, inputMessages })` with `client/shared/tomari-tools.ts`
 (`TOMARI_TOOLS`, `tomariAgentRefusal`) — the one place that says "this is とまり" (T4, T6, T10 reuse it); main.ts builds it
 (T10) with `insightsListProvider` and `tomariRequestsProvider`. **In the main process and `client/shared`, only とまり's own modules and the IPC surface (`main.ts`, `preload.ts`, `ipc-contract.ts`) import とまり's
 modules**, types too (`architecture-boundaries.test.ts`; a general module takes the port instead).

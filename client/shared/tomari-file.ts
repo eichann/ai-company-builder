@@ -2,7 +2,9 @@
  * とまり's own file on this PC (とまり design 2026-11-30 §4-1, piece T2): its shape and the strict reading of it.
  * Pure; the main process keeps it (`electron/features/tomari/store.ts`), per account and company:
  *   <userData>/tomari/<userId>/<companyId>/state.json         requests, words passed on, the memo, last closed
- *   <userData>/tomari/<userId>/<companyId>/conversation.json  the conversation (the member's words, とまり's replies)
+ *   <userData>/tomari/<userId>/<companyId>/conversation.json  the conversation (the member's words, とまり's replies), the
+ *                                                             agent's own session it resumes, the input's draft, and
+ *                                                             where the agent re-summarised itself (「ここで覚え直しました」)
  * Two files: the state is small and is written (fsynced) before the app acts on it — 「始めた」 before a handoff
  * starts, 「送るところ」 before words are passed on (design §5-4, §5-5) — without rewriting a long conversation.
  *
@@ -20,6 +22,8 @@
  *   them again on every change, with T1's one rule (`tomariRefreshed`).
  */
 import { RECORD_ID_RE } from '../../shared/core/records'
+import type { AgentSession } from './agent'
+import { isAgentId } from './agents/registry'
 import type { ChatSession } from './chat-history'
 import {
   TOMARI_REQUEST_STATES, tomariRefreshed,
@@ -39,6 +43,10 @@ export const TOMARI_LIMITS = Object.freeze({
   cardsPerEntry: 100,
   memoLines: 100,
   memoLineChars: 500,
+  /** 「ここで覚え直しました」 lines kept (the oldest go first). */
+  compactions: 200,
+  retiredSessions: 20,
+  draftChars: 100_000,
 })
 
 const HANDOFF_STATUSES: readonly TomariHandoffStatus[] = ['queued', 'working', 'needsYou', 'finished', 'failed', 'interrupted', 'notStarted', 'gone']
@@ -111,6 +119,42 @@ export interface TomariState {
 }
 
 export type TomariMessage = ChatSession['messages'][number]
+
+/** The agent re-summarised its own conversation (T3's `onCompacted`) during the turn after this member's message. */
+export interface TomariCompaction {
+  /** The member's message of that turn (null: not known). */
+  afterMessageId: string | null
+  at: number
+  /** The open requests went to the agent again on the turn after it (design §4-4, invariant 16: once). */
+  handedAgain: boolean
+}
+
+/** conversation.json: what the screen shows and what the next turn resumes. */
+export interface TomariConversation {
+  messages: TomariMessage[]
+  /** The agent's own session the next turn resumes (null: a new one starts, with とまり's memo: T10). */
+  agentSession: AgentSession | null
+  /** The input's unsent words. */
+  draft: string
+  compactions: TomariCompaction[]
+  /**
+   * Agent sessions never resumed again (「忘れて」, 「全部忘れる」, ［続ける］ start a new one: design §4-2, §4-4): a turn
+   * that would resume one starts afresh with the memo instead, and a save that brings one back stores none.
+   */
+  retiredSessions: string[]
+  /**
+   * What the next turn must do whatever session the chat would resume (cleared by the turn that does it): `fresh` — a
+   * new session with the brief (「忘れて」, ［続ける］: the chat may hold a session this file never saw); `handMemo` — the
+   * memo goes to the session once (fixed in place).
+   */
+  nextTurn: { fresh: boolean; handMemo: boolean }
+  /** Words said at or before this time (this PC's ms) are never passed to the AI again (「忘れて」); null = none. */
+  forgottenUpTo: number | null
+}
+
+export const emptyTomariConversation = (): TomariConversation => ({
+  messages: [], agentSession: null, draft: '', compactions: [], retiredSessions: [], nextTurn: { fresh: false, handMemo: false }, forgottenUpTo: null,
+})
 
 export const emptyTomariState = (): TomariState => ({
   version: TOMARI_FILE_VERSION, requests: [], relays: [], memo: { lines: [], madeUpTo: null, madeAt: null }, lastClosedAt: null,
@@ -253,21 +297,48 @@ function readMessage(v: unknown): TomariMessage | null {
   return v as unknown as TomariMessage
 }
 
-/** conversation.json, strictly: `{ version, messages }` (a message keeps every field the chat's messages have). */
-export function readTomariConversation(raw: unknown): TomariRead<TomariMessage[]> {
-  return isObject(raw) ? newerOrNot(raw, decodeConversation(raw), [] as TomariMessage[]) : { ok: false }
+/** An agent's own session as the chat reports it (`AgentSession`), or null; undefined = not one. */
+export function readAgentSession(v: unknown): AgentSession | null | undefined {
+  if (v === undefined || v === null) return null
+  if (!isObject(v) || !isAgentId(v.providerId) || typeof v.id !== 'string' || v.id === '' || v.id.length > 200
+    || (v.modelId !== undefined && typeof v.modelId !== 'string')) return undefined
+  return { providerId: v.providerId, id: v.id, ...(typeof v.modelId === 'string' ? { modelId: v.modelId } : {}) }
 }
 
-function decodeConversation(raw: unknown): TomariRead<TomariMessage[]> {
+export function readTomariCompaction(v: unknown): TomariCompaction | null {
+  if (!isObject(v) || !isTime(v.at) || typeof v.handedAgain !== 'boolean') return null
+  const afterMessageId = typeof v.afterMessageId === 'string' && v.afterMessageId.length <= 200 ? v.afterMessageId : v.afterMessageId === null ? null : undefined
+  return afterMessageId === undefined ? null : { afterMessageId, at: v.at, handedAgain: v.handedAgain }
+}
+
+const isSessionId = (v: unknown): v is string => typeof v === 'string' && v !== '' && v.length <= 200
+
+/**
+ * conversation.json, strictly: `{ version, messages, agentSession?, draft?, compactions? }` (a message keeps every field
+ * the chat's messages have). A key not there yet reads as empty; one that is there must read.
+ */
+export function readTomariConversation(raw: unknown): TomariRead<TomariConversation> {
+  return isObject(raw) ? newerOrNot(raw, decodeConversation(raw), emptyTomariConversation()) : { ok: false }
+}
+
+function decodeConversation(raw: unknown): TomariRead<TomariConversation> {
   if (!isObject(raw)) return { ok: false }
   const v = version(raw.version)
   if (v === null) return { ok: false }
   const newer = v > TOMARI_FILE_VERSION
-  const { version: _v, messages: ms, ...extra } = raw
+  const { version: _v, messages: ms, agentSession: as, draft: d, compactions: cs, retiredSessions: rs, nextTurn: nt, forgottenUpTo: fu, ...extra } = raw
   void _v
   const messages = list(ms, readMessage, newer)
-  if (!messages || new Set(messages.map(m => m.id)).size !== messages.length) return { ok: false }
-  return { ok: true, value: messages, extra, newer }
+  const agentSession = readAgentSession(as)
+  const draft = d === undefined ? '' : typeof d === 'string' && d.length <= TOMARI_LIMITS.draftChars ? d : undefined
+  const compactions = cs === undefined ? [] : list(cs, readTomariCompaction, newer)
+  const retiredSessions = rs === undefined ? [] : Array.isArray(rs) && rs.every(isSessionId) ? [...rs] as string[] : null
+  const nextTurn = nt === undefined ? { fresh: false, handMemo: false }
+    : isObject(nt) && typeof nt.fresh === 'boolean' && typeof nt.handMemo === 'boolean' ? { fresh: nt.fresh, handMemo: nt.handMemo } : null
+  const forgottenUpTo = fu === undefined ? null : timeOrNull(fu)
+  if (!messages || new Set(messages.map(m => m.id)).size !== messages.length || agentSession === undefined || draft === undefined || !compactions
+    || !retiredSessions || !nextTurn || forgottenUpTo === undefined) return { ok: false }
+  return { ok: true, value: { messages, agentSession, draft, compactions, retiredSessions, nextTurn, forgottenUpTo }, extra, newer }
 }
 
 /**
@@ -279,8 +350,13 @@ export function tomariStateJson(state: TomariState, extra: Record<string, unknow
   return JSON.stringify({ ...extra, version: TOMARI_FILE_VERSION, requests, relays, memo, lastClosedAt })
 }
 
-export function tomariConversationJson(messages: readonly TomariMessage[], extra: Record<string, unknown>): string {
-  return JSON.stringify({ ...extra, version: TOMARI_FILE_VERSION, messages })
+export function tomariConversationJson(conversation: TomariConversation, extra: Record<string, unknown>): string {
+  const { messages, agentSession, draft, compactions, retiredSessions, nextTurn, forgottenUpTo } = conversation
+  return JSON.stringify({
+    ...extra, version: TOMARI_FILE_VERSION, messages, agentSession, draft,
+    compactions: compactions.slice(-TOMARI_LIMITS.compactions), retiredSessions: retiredSessions.slice(-TOMARI_LIMITS.retiredSessions),
+    nextTurn, forgottenUpTo,
+  })
 }
 
 /** Past `TOMARI_LIMITS.requests`, the oldest 済みました go first; nothing else is dropped. */

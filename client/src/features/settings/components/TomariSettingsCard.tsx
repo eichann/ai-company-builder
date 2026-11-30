@@ -20,8 +20,9 @@ const LENGTH_WORDS: Record<ContextCompactionLength, { label: string; note: strin
 
 const MAC = typeof navigator !== 'undefined' && /Mac/i.test(navigator.platform)
 
-export function TomariSettingsCard() {
-  const { loadRef, view, error, busy, change } = useTomariSettings()
+/** Shown only when とまり shows for the member in this company (main's one gate); nothing otherwise. */
+export function TomariSettingsCard({ companyId }: { companyId: string }) {
+  const { loadRef, view, error, busy, change } = useTomariSettings(companyId)
   const voiceKey = useSyncExternalStore(voiceShortcut.subscribe, voiceShortcut.getSnapshot)
   const [catching, setCatching] = useState(false)
   const [keyError, setKeyError] = useState<string | null>(null)

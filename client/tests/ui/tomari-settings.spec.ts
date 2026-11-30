@@ -69,3 +69,11 @@ test('the line beside the length: 「効いていません」, 「確かめら�
   await expect(part(page).locator('[data-tomari-compaction-note="quiet"]')).toBeVisible()
   expectNoPageErrors(state)
 })
+
+test('the とまり part is not there at all when main\'s gate says とまり does not show for this member', async ({ page }) => {
+  const state = await openPreview(page, 'download-folders', { tab: 'mine', tomarishown: 'no' })
+  await expect(settings(page).getByText('AI に任せること').first()).toBeVisible()
+  await expect(part(page)).toHaveCount(0)
+  await expect(settings(page).getByText('とまりが覚え直すまでの長さ')).toHaveCount(0)
+  expectNoPageErrors(state)
+})

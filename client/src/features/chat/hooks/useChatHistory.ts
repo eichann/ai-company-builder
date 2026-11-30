@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type MutableRefObject } from 'react'
 import type { UIMessage } from 'ai'
-import type { ChatSession, ChatSessionSummary } from '../../../../shared/chat-history'
+import type { ChatSaveReceipt, ChatSession, ChatSessionSummary } from '../../../../shared/chat-history'
 import { linksOf, summaryLinks } from '../../../../shared/consultation-links'
 import { linkedRecordIds } from '../conversationRows'
 import { replyStyleOf, type ReplyStyle } from '../../../../shared/reply-style'
@@ -21,8 +21,21 @@ function otherLinksOf(conversation: ChatSession | ChatSessionSummary): readonly 
   return ids.length ? ids : NO_LINKS
 }
 
+/**
+ * Where a conversation is kept when it is not in the chat history (a pinned conversation, kept by its own feature):
+ * read, saved and flushed (on unload) in the history's shape. It is never replaced by a new chat in its tab, and its
+ * title is its own (no summaries are read for it).
+ */
+export interface KeptConversationStore {
+  get(companyId: string, conversationId: string): Promise<ChatSession | null>
+  save(companyId: string, session: ChatSession): Promise<ChatSaveReceipt>
+  flush(companyId: string, session: ChatSession): ChatSaveReceipt
+}
+
 export interface ChatHistoryOptions {
   conversation: Conversation
+  /** A conversation kept elsewhere (`KeptConversationStore`); absent = the chat history. */
+  store?: KeptConversationStore
   /** The conversation this tab was opened with (null: a new chat). */
   initialSessionId: string | null | undefined
   /** A new conversation's topic from the start (「AIに相談する」 while a record is open in the middle); the member may take it off. */
@@ -122,15 +135,18 @@ export function useChatHistory(o: ChatHistoryOptions) {
       try {
         await loadSessions()
         const session = initialSessionId && companyId
-          ? await getChatSession(companyId, initialSessionId) : null
+          ? await (o.store ? o.store.get(companyId, initialSessionId) : getChatSession(companyId, initialSessionId)) : null
         if (cancelled) return
+        // A kept conversation that cannot be read is not replaced by a new one under another id.
+        if (!session && o.store) throw new Error('会話を読み込めませんでした。')
         if (session) {
           revisionRef.current = session.revision ?? 0
           createdAtRef.current = session.createdAt
           claudeSessionIdRef.current = session.claudeSessionId ?? null
           agentSessionRef.current = session.agentSession
           for (const msg of session.messages) timestampsRef.current.set(msg.id, new Date(msg.timestamp))
-          setMessages(session.messages.map(sessionMessageToUIMessage))
+          // A kept conversation may have no message yet: it opens with the greeting like a new one.
+          setMessages(session.messages.length ? session.messages.map(sessionMessageToUIMessage) : greetingMessages(o.greeting))
           o.setMessageImages(new Map(session.messages.filter(m => m.images).map(m => [m.id, m.images!])))
           o.setMessageReferenceFiles(new Map(session.messages.filter(m => m.referenceFiles).map(m => [m.id, m.referenceFiles!])))
           draftRef.current = session.draftInput ?? ''
@@ -202,11 +218,12 @@ export function useChatHistory(o: ChatHistoryOptions) {
     // sidebar or the AI) concerns it; saves come from the tab itself.
     if (data.sessionId && (data.sessionId !== appSessionIdRef.current || data.kind !== 'patch')) return
     void loadSessions().catch(() => {})
-  }, !!companyId)
+  }, !!companyId && !o.store)
 
   // Session functions
   async function loadSessions() {
-    if (!companyId) return
+    // A kept conversation has no summary in the history: its title and topic are its own.
+    if (!companyId || o.store) return
     try {
       // Summaries only: this tab needs its own title, never the other conversations' bodies.
       const loadedSessions = await getChatSessionSummaries(companyId)
@@ -266,8 +283,8 @@ export function useChatHistory(o: ChatHistoryOptions) {
     pendingFingerprintRef.current = fingerprint
     try {
       const result = sync
-        ? flushChatSession(companyId, session)
-        : await saveChatSession(companyId, session)
+        ? (o.store ? o.store.flush(companyId, session) : flushChatSession(companyId, session))
+        : await (o.store ? o.store.save(companyId, session) : saveChatSession(companyId, session))
       if (appSessionIdRef.current !== sessionId) return true
       if (result.status === 'deleted') {
         deletedRef.current = true
@@ -300,6 +317,8 @@ export function useChatHistory(o: ChatHistoryOptions) {
   saveRef.current = saveCurrentSession
 
   async function startNewChat(options?: { skipSave?: boolean }) {
+    // A kept conversation is never replaced in its tab (a new consultation opens a tab of its own).
+    if (o.store) return false
     // Stop any in-flight stream so a partial assistant response is captured before saving
     if (status === 'streaming' || status === 'submitted') {
       stop()

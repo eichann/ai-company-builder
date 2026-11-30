@@ -795,7 +795,10 @@ export async function startChatServer(config: ChatServerConfig) {
     const recoveryEvent = (status: HandoffRecovery['status']) => {
       if (companyId && appSessionId) config.onRecovery?.(companyId, appSessionId, { status, usedMemo, at: new Date().toISOString() })
     }
-    const model = companyId && appSessionId && config.prepareRecovery && existingCliSessionId
+    // A connection may refuse the turn here (a narrowed conversation the agent cannot run, or its own refusal): the
+    // member reads why, and the turn and its record token end.
+    let model: ReturnType<typeof connection.createChatModel>
+    try { model = companyId && appSessionId && config.prepareRecovery && existingCliSessionId
       ? recoverSessionModel(connection, modelRequest, {
         prepare: () => config.prepareRecovery!(companyId, appSessionId, messages),
         started: value => { usedMemo = value; recoveryEvent('recovering') },
@@ -807,6 +810,7 @@ export async function startChatServer(config: ChatServerConfig) {
         finished: () => recoveryEvent('recovered'),
         failed: () => recoveryEvent('error'),
       }) : connection.createChatModel(modelRequest)
+    } catch (error) { turn?.end('failed'); void records?.close(); return c.json({ error: error instanceof Error ? error.message : String(error) }, 400) }
 
     // API key mode: add filesystem tools + optional skill tools
     const tools = (() => {
@@ -820,9 +824,9 @@ export async function startChatServer(config: ChatServerConfig) {
 
     let inputMessages = messages
     try {
-      if (connection.ownsConversation) inputMessages = agentInputMessages(messages, existingCliSessionId)
+      if (connection.ownsConversation) inputMessages = connection.inputMessages?.(messages, appSessionId) ?? agentInputMessages(messages, existingCliSessionId)
       else if (candidate && candidate.providerId !== authMode) inputMessages = agentInputMessages(messages)
-    } catch (error) { turn?.end('failed'); return c.json({ error: error instanceof Error ? error.message : String(error) }, 400) }
+    } catch (error) { turn?.end('failed'); void records?.close(); return c.json({ error: error instanceof Error ? error.message : String(error) }, 400) }
     const modelMessages = await convertToModelMessages(inputMessages)
 
     // Claude Code CLI mode with resume: send only the latest user message

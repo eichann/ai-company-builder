@@ -407,6 +407,7 @@ const APP_SHELL_SLOTS: Record<string, string> = {
   minutes: 'src/features/minutes/hooks/useMinutesSlots',
   inbox: 'src/features/inbox/hooks/useInboxSlot',
   insights: 'src/features/insights/hooks/useInsightsSlot',
+  tomari: 'src/features/tomari/hooks/useTomariSlot',
 }
 
 /** AppShell's imports of a slot feature other than its slot file. */
