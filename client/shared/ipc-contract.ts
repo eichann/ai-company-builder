@@ -88,6 +88,7 @@ import type { ContactArchivedResult, ContactFinishAnswer, ContactFinishRequest, 
 import type { InsightMarkInput, InsightMarkResult, InsightsState } from './insights'
 import type { TomariOpenResult, TomariScreenView } from './tomari-screen'
 import type { TomariAnswerResult, TomariAskedView } from './tomari-asked'
+import type { TomariReviewResult, TomariReviewTarget } from './tomari-review'
 // lane B ▲
 // lane C ▼
 import type { BrowserActionResult, BrowserSitesResult } from './browser-operation'
@@ -1022,6 +1023,10 @@ export interface IpcInvokeChannels {
   'tomari:answer': { args: [companyId: string, requestId: string, words: string, markId: string]; result: TomariAnswerResult }
   /** A settle card in とまり's conversation was pressed or declined (its 「まだ押していないカード」 is no more). */
   'tomari:cardAnswered': { args: [companyId: string, cardId: string]; result: boolean }
+  // ③ The choice after ［レビュー完了］ (tomari-review.ts, features/tomari/review-ipc.ts): main window only; null = とまり not shown.
+  'tomari:reviewTarget': { args: [companyId: string, document: string]; result: TomariReviewTarget | null }
+  /** 「AI に直してもらう」: exactly these words, with the press's mark made in とまり's conversation for them. */
+  'tomari:reviewHandOff': { args: [companyId: string, document: string, words: string, markId: string]; result: TomariReviewResult }
   // lane B ▲
   // lane C ▼
   /** 「ブラウザ操作」: the member's sites now (empty when off, unknown or unreadable; main window only). */
@@ -1585,6 +1590,8 @@ export interface ElectronAPI {
   getTomariAsked: Invoke<'tomari:asked'>
   answerTomariAsked: Invoke<'tomari:answer'>
   tomariCardAnswered: Invoke<'tomari:cardAnswered'>
+  getTomariReviewTarget: Invoke<'tomari:reviewTarget'>
+  handTomariReview: Invoke<'tomari:reviewHandOff'>
   // lane B ▲
   // lane C ▼
   getBrowserSites: Invoke<'browser:sites'>

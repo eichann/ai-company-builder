@@ -1,7 +1,7 @@
 /**
  * The one mouth that passes words to another consultation of this person on this PC (「伝える」, とまり design §5-5,
  * N11, piece T6; chat-and-agents.md "Passing words to another consultation"). とまり's 「伝える」 uses it today; ①
- * ［答える］ and ③ the review hand-off are to use it too — no other way of delivering words into a consultation is made.
+ * ［答える］ and ③ the review hand-off (features/tomari/review.ts) use it too — no other way of delivering words into a consultation is made.
  * It knows no とまり: who passes (`from`), the record (`RelayRecorder`, the caller's for the person the work started for)
  * and the window side (`RelayDeliveryPort`) are handed in. No Electron: tests run it under plain Node.
  *

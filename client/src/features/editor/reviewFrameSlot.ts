@@ -23,7 +23,8 @@ export interface OpenDocumentReview {
   saveError: ReviewSaveFailure | null
   dismissSaveError: () => void
   startReview: () => Promise<boolean>
-  completeReview: () => Promise<boolean>
+  /** `onCompleted`: told once the completed review is saved, a retry of a failed save included (「完了した」). */
+  completeReview: (onCompleted?: (saved: Review) => void) => Promise<boolean>
   cancelReview: () => Promise<boolean>
   /** Into the review in progress. */
   addComment: AddComment
@@ -54,6 +55,14 @@ export interface ReviewFrameSlot {
   saveError: (props: { failure: ReviewSaveFailure; onDismiss: () => void }) => ReactNode
   /** Above the document: the review in progress (［完了］, ［やめる］). */
   banner: (props: { activeReview: Review; onComplete: () => void; onCancel: () => void }) => ReactNode
+  /**
+   * 「完了した」 (the one notice the review gains, とまり design N15): the member's own review was just completed here and
+   * saved — with its comments as they were and every review of the document as shown. The screen may offer what to do
+   * next (`completedChoice`); absent, a review ends exactly as it always did.
+   */
+  reviewCompleted?: (done: { filePath: string; review: Review; reviews: Review[] }) => void
+  /** Above the document: what the screen offers after `reviewCompleted` (nothing when it offers nothing). */
+  completedChoice?: (props: { filePath: string }) => ReactNode
   /** Above the document: a completed review being read (［閉じる］, 「変更を確認」). */
   completedBanner: (props: { activeReview: Review; onClose: () => void; showDiff?: boolean; onToggleDiff?: () => void }) => ReactNode
   /** Beside ［レビューする］: the completed reviews to read. */

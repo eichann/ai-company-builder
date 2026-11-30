@@ -92,9 +92,30 @@ if (params.get('second') === '1') {
 const slowDir = params.get('slow') === '1' ? DIR : null
 const sleep = (ms: number) => new Promise(resolve => setTimeout(resolve, ms))
 
+// ?tomari=maker|new: とまり is shown (main answers the review's target: the consultation that made the document, or a
+// new one); without it main answers nothing, as while とまり is hidden. window.__acbTomari records what the choice asked.
+const tomari = params.get('tomari')
+const tomariSeen: { targets: string[]; marks: Array<{ conversationId: string; text: string }>; handed: Array<{ document: string; words: string; mark: string }> } = { targets: [], marks: [], handed: [] }
+Object.assign(window, { __acbTomari: tomariSeen, __acbSignIn: (id: string, email: string) => useAuthStore.setState({ user: { id, email, name: id, image: null, emailVerified: true } }) })
+const tomariAPI = tomari ? {
+  getTomariReviewTarget: async (_companyId: string, document: string) => {
+    tomariSeen.targets.push(document)
+    return { conversationId: 'tomari-conv', consultationTitle: tomari === 'maker' ? '提案書のたたき台' : null }
+  },
+  markOwnWords: async (_companyId: string, conversationId: string, text: string) => {
+    tomariSeen.marks.push({ conversationId, text })
+    return { mark: `mark-${tomariSeen.marks.length}` }
+  },
+  handTomariReview: async (_companyId: string, document: string, words: string, mark: string) => {
+    tomariSeen.handed.push({ document, words, mark })
+    return { ok: true as const, to: tomari === 'maker' ? 'consultation' as const : 'new' as const, waiting: true }
+  },
+} : {}
+
 // window.__acbFailWrites(n): the next n file writes fail (a busy or refused file).
 let failWrites = 0
 installElectronAPI({
+  ...tomariAPI,
   readFile: async p => (p in files ? files[p] : null),
   exists: async p => p in files,
   writeFile: async (p, content) => {
