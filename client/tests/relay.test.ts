@@ -354,9 +354,10 @@ test('a relayed message never gives its turn the person\'s power, even with a ma
 test('words relayed to a consultation whose turn runs wait: the chat server refuses them into the running turn', async () => {
   const dir = makeTempDir('acb-relay-cli-')
   roots.push(dir)
-  // A Claude Code that never answers: the first turn stays running.
+  // A Claude Code that never answers: the first turn stays running. (The turn's PATH is the test's empty shell env:
+  // the full path, which macOS and Linux both have.)
   const cli = path.join(dir, 'claude')
-  fs.writeFileSync(cli, '#!/bin/sh\nsleep 20\n', { mode: 0o755 })
+  fs.writeFileSync(cli, '#!/bin/sh\nexec /bin/sleep 20\n', { mode: 0o755 })
   const { server, post } = await chatServer(cli)
   const first = new AbortController()
   try {
