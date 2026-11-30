@@ -30,6 +30,7 @@ import { consultationAbout, taskConsultFirstMessage, taskConsultPurposeTitle, ta
 import { agentCan } from '../../../../shared/agents/registry'
 import { inlineFixMessage, type InlineFixReply } from '../../../../shared/inline-fix'
 import { useAiTurnRunner } from '../hooks/useAiTurnRunner'
+import { useBehindRequests } from '../hooks/useBehindRequests'
 import { automaticConsultationsFor, consultationHoldOf, forgetAutomaticConsultations, rememberAutomaticConsultation } from '../automaticConsultationsStore'
 import { closesWhenRecordEnds, workConsultationStep } from '../aiTurns'
 import { AiTurnNotice } from './AiTurnNotice'
@@ -265,10 +266,12 @@ function CompanyChatPanel({ userId, departmentPath, activeDepartment, slashComma
     forgetAutomaticConsultations(companyId, userId, closed.map(tab => tab.sessionId!))
   }, { target: paneId })
 
+  // Tabs behind the shown one, one request each: 「AI の番」's runs, the consultations main starts there (the main pane
+  // only) and 「伝える」's words for a consultation opened for them.
+  const behind = useBehindRequests({ companyId, takesStarts: paneId === 'chat', openBackgroundTab, closeTab })
   // 「伝える」 (shared/relay.ts) for a consultation no tab or window shows: the main pane opens it behind the shown one and
   // hands the tab the words (one shown here, in a window or in another pane listens itself). Without the person's press
   // a consultation that is not open is not opened for it (design §6-3): 「伝えられませんでした」.
-  const [relayRequests, setRelayRequests] = useState<ReadonlyArray<{ tabId: string; request: ChatInputRequest }>>([])
   useIpcEvent(onRelayOffer, value => {
     const offer = readRelayOffer(value)
     if (!offer || paneId !== 'chat') return
@@ -278,16 +281,10 @@ function CompanyChatPanel({ userId, departmentPath, activeDepartment, slashComma
     if (tabsRef.current.some(tab => tab.sessionId === offer.sessionId)) return
     if (!offer.reopen) { void settleRelay(offer.relayId, offer.companyId, offer.sessionId, 'failed'); return }
     const tabId = openSession(offer.sessionId, { activate: false })
-    setRelayRequests(list => [...list, { tabId, request: { kind: 'relay', offer } }])
+    behind.deliver(tabId, { kind: 'relay', offer })
   })
-  const consumeRelayRequest = useCallback((tabId: string) => setRelayRequests(list => {
-    const at = list.findIndex(r => r.tabId === tabId)
-    return at < 0 ? list : [...list.slice(0, at), ...list.slice(at + 1)]
-  }), [])
 
   // 「AI の番」: a hidden consultation (a tab behind the shown one) per record, one at a time.
-  const [aiTurnRequest, setAiTurnRequest] = useState<{ tabId: string; request: ChatInputRequest } | null>(null)
-  const consumeAiTurnRequest = useCallback(() => setAiTurnRequest(null), [])
   const aiTurns = useAiTurnRunner({
     companyId: currentCompany?.id ?? '',
     companyRoot: currentCompany?.rootPath,
@@ -297,7 +294,7 @@ function CompanyChatPanel({ userId, departmentPath, activeDepartment, slashComma
     agentReady: isReady,
     openBackgroundTab,
     closeTab,
-    deliver: (tabId, request) => setAiTurnRequest({ tabId, request }),
+    deliver: behind.deliver,
     onItems: onAiTurnItems,
     features,
   })
@@ -402,8 +399,8 @@ function CompanyChatPanel({ userId, departmentPath, activeDepartment, slashComma
                 initialSessionId={tab.sessionId}
                 onSessionIdChange={tabCallbacks(tab.id).sessionId}
                 onLeftBlank={tabCallbacks(tab.id).close}
-                inputRequest={aiTurnRequest?.tabId === tab.id ? aiTurnRequest.request : relayRequests.find(r => r.tabId === tab.id)?.request ?? (tab.id === activeTabId && !showPinned ? inputRequest : null)}
-                onInputRequestConsumed={aiTurnRequest?.tabId === tab.id ? consumeAiTurnRequest : relayRequests.some(r => r.tabId === tab.id) ? () => consumeRelayRequest(tab.id) : consumeInputRequest}
+                inputRequest={behind.requestFor(tab.id) ?? (tab.id === activeTabId && !showPinned ? inputRequest : null)}
+                onInputRequestConsumed={behind.requestFor(tab.id) ? behind.consumedFor(tab.id) : consumeInputRequest}
                 onOpenInWindow={openInWindow}
               />
             </div>

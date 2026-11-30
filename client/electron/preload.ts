@@ -472,6 +472,9 @@ const api: ElectronAPI = {
   pressRelayCard: (relayId: string, companyId: string, sourceSessionId: string, markId: string) => invoke('relay:press', relayId, companyId, sourceSessionId, markId),
   withdrawRelayCard: (relayId: string, companyId: string, sourceSessionId: string) => invoke('relay:withdraw', relayId, companyId, sourceSessionId),
   onRelayChanged: callback => subscribe('relay:changed', callback),
+  claimHiddenStart: (startId: string, conversationId: string) => invoke('chat:hiddenClaim', startId, conversationId),
+  reportHiddenStatus: (startId: string, status: ChatWindowStatus | 'closed') => invoke('chat:hiddenStatus', startId, status),
+  onHiddenStart: callback => subscribe('chat:hiddenStart', callback),
   onChatServerInfo: callback => subscribe('chat-server:info', callback),
 
   // Consultations in windows of their own
@@ -523,6 +526,7 @@ const api: ElectronAPI = {
   removeWritingStyle: (companyId: string, connectorId?: string | null, audience?: WritingAudience | null) => invoke('writingStyle:remove', companyId, connectorId, audience),
   // lane A ▲
   // lane B ▼
+  getHandedConsultations: (companyId: string) => invoke('tomari:handedConsultations', companyId),
   getTomariSettings: () => invoke('tomari:settings'),
   setTomariSettings: (change: TomariSettingsChange) => invoke('tomari:setSettings', change),
   getContact: (companyId: string, recordId: string) => invoke('inbox:contact', companyId, recordId),

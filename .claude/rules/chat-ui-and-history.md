@@ -116,8 +116,10 @@ one place an added agent brings its own controls; everything else asks the regis
 - Other features reach the chat only through commands: `chat.newConsultation` (a skill's 実行)
   and `chat.insertText`, handled per pane in `ChatPanel.tsx` and passed to the shown tab as
   `inputRequest` (`commands.md`), which `ChatPanelChat` carries out; there is no store field for
-  chat input. The one request a tab takes while not shown is `aiTurn`: the automatic 「AI の番」
-  in a fresh background tab (`ai-turns.md`); the other is `relay`: 「伝える」's words for a consultation the main pane opened
+  chat input. The requests a tab takes while not shown are `aiTurn` (the automatic 「AI の番」
+  in a fresh background tab, `ai-turns.md`), `hiddenStart` (a consultation main starts there — とまり's hand-offs —,
+  `chat-and-agents.md` "とまり hands work to a consultation"; each background tab has its own request,
+  `useBehindRequests`) and `relay`: 「伝える」's words for a consultation the main pane opened
   behind the shown one for them (`chat-and-agents.md` "Passing words to another consultation"). `chat.askToFix` (「AI に直してもらう」, `chat-and-agents.md` "In-place
   fixes") is the request `inlineFix`: the shown tab sends it into **its current consultation** (not a new one) unless
   anything of the tab runs or waits (`tabBusy`; then answered `busy`), waits for the turn that carried it to end

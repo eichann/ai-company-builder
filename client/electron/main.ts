@@ -35,6 +35,7 @@ import { createManualSite } from './features/manual/site'
 import { registerManualIpc } from './features/manual/ipc'
 import { readSparseConfig } from './sync/sparse'
 import { diskFiles, registerChatWindowsIpc } from './features/chat-windows/ipc'
+import { registerHiddenStarts, type HiddenStarts } from './features/chat/hidden-starts'
 import { createSession } from './services/session'
 import { createInFlightReads } from './services/in-flight-reads'
 import { createPushSignalFanout } from './services/push-signal-fanout'
@@ -127,6 +128,8 @@ import { tomariTurnNarrowing } from './features/tomari/turn'
 import { companyRoleFromServer, createTomariGate } from './features/tomari/gate'
 import { tomariRequestsProvider } from './features/tomari/tools'
 import { createTomariRelay } from './features/tomari/relay'
+import { createTomariHandoffs } from './features/tomari/handoff'
+import { registerTomariHandoffIpc } from './features/tomari/handoff-ipc'
 import { insightsListProvider } from './features/insights/tool'
 import { tomariAgentRefusal } from '../shared/tomari-tools'
 import { AGENTS } from '../shared/agents/registry'
@@ -211,6 +214,7 @@ const claudeCli = createClaudeCli()
 const appPages = createAppPages(__dirname)
 // Set once the consultation windows exist (below): they go with the main window.
 let closeChatWindowsWithMain = () => {}
+let onMainPageGone = () => {}
 // Set once 気づき's watch exists (below): the main window's focus is one of its moments to read.
 let onMainWindowFocus = () => {}
 // Set once sync is wired (below): closing the window waits for a running sync.
@@ -229,6 +233,8 @@ const mainWindowHost = createMainWindowHost({
   onClosed: () => closeChatWindowsWithMain(),
   sync: () => syncBeforeClose,
   onFocus: () => onMainWindowFocus(),
+  // A reload or a renderer that died: the consultations started behind the shown one went with the page.
+  onPageGone: () => onMainPageGone(),
 })
 // Events to the window (features/ports.ts WindowPort).
 const appWindow = mainWindowHost.port
@@ -293,6 +299,8 @@ const chatWindowShell = createChatWindowHost({
 })
 // Quitting closes every window without asking (as for the main window's own running turns).
 lifecycle.beforeQuit(() => chatWindowShell.quitting())
+// Consultations started behind the shown one (hidden-starts.ts, below) are followed into a window of their own.
+let startsInWindows: Pick<HiddenStarts, 'windowStatus' | 'windowClosed'> | null = null
 const chatWindows = registerChatWindowsIpc(ipc, {
   host: chatWindowShell.host,
   paths: allowedRoots,
@@ -300,9 +308,28 @@ const chatWindows = registerChatWindowsIpc(ipc, {
   mainWindow: mainWindowHost.port,
   focusMainWindow: () => mainWindowHost.focus(),
   files: diskFiles,
+  // A consultation started behind the shown one and moved to a window of its own is followed there.
+  onWindowStatus: (context, status) => startsInWindows?.windowStatus(context.companyId, context.sessionId, status),
+  onWindowClosed: context => startsInWindows?.windowClosed(context.companyId, context.sessionId),
 })
-// Their status shows only in the main window's list, so they close with it.
-closeChatWindowsWithMain = () => chatWindows.closeAll()
+// Consultations main asks the main window to start behind the shown one (とまり's hand-offs, T7): 「AI の番」's opener.
+const hiddenStarts = registerHiddenStarts(ipc, {
+  send: request => {
+    if (!mainWindowHost.window()) return false
+    mainWindowHost.port.send('chat:hiddenStart', request)
+    return true
+  },
+  fromMainWindow: (event, companyId) => chatWindows.showsConsultation(event, companyId, null),
+  inOwnWindow: sessionId => chatWindows.windowForSession(sessionId) !== undefined,
+  later: (ms, fn) => { setTimeout(fn, ms).unref?.() },
+})
+startsInWindows = hiddenStarts
+// Their status shows only in the main window's list, so they close with it; so do the consultations started behind it.
+closeChatWindowsWithMain = () => {
+  chatWindows.closeAll()
+  hiddenStarts.mainWindowClosed()
+}
+onMainPageGone = () => hiddenStarts.mainWindowClosed()
 // A mark only for a window that shows the consultation, at a press the shell saw on it.
 registerOwnWordsIpc(ipc, { marks: ownWordsMarks, showsConsultation: (event, companyId, sessionId) => chatWindows.showsConsultation(event, companyId, sessionId) })
 /** The window showing a consultation: its own window when it has one, else the main window. */
@@ -763,6 +790,14 @@ registerRelayCardIpc(ipc, {
   redeem: (markIds, target) => ownWordsMarks.redeem(markIds, target),
   showsConsultation: (event, companyId, sessionId) => chatWindows.showsConsultation(event, companyId, sessionId),
 })
+// とまり's hand-offs to consultations started behind the shown one (T7), only where とまり is shown (the gate).
+const tomariHandoffs = createTomariHandoffs({
+  store: tomariStore,
+  starts: hiddenStarts,
+  changed: companyId => appWindow.send('tomari:changed', { companyId }),
+  every: (ms, fn) => { const timer = setInterval(fn, ms); timer.unref?.(); return () => clearInterval(timer) },
+})
+registerTomariHandoffIpc(ipc, { handoffs: tomariHandoffs, shown: companyId => tomariGate.shown(companyId), fromMainWindow: (event, companyId) => chatWindows.showsConsultation(event, companyId, null) })
 // とまり's turn in the chat (T5's narrowing): its tools, its reads (気づき, 「頼んだこと」), 「伝える」 and its session (T10).
 const tomariNarrowing = tomariTurnNarrowing({
   isTomari: tomariSession.isTomari,
@@ -771,6 +806,7 @@ const tomariNarrowing = tomariTurnNarrowing({
     tomariRequestsProvider({ store: tomariStore, consultationTitle })(companyId),
   ],
   relay: { relay: tomariRelay, store: tomariStore, consultationTitle },
+  handoff: { store: tomariStore, handoffs: tomariHandoffs, shown: c => tomariGate.shown(c) },
   prepare: (request, agent) => tomariSession.prepare(request, agent),
   inputMessages: (conversationId, messages) => tomariSession.inputMessages(conversationId, messages),
 })

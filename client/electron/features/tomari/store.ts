@@ -388,7 +388,11 @@ export function createTomariStore(deps: TomariStoreDeps) {
         return change(at, 'conversation', e => {
           const c = e.conversation.value
           const agentSession = next.agentSession && !c.retiredSessions.includes(next.agentSession.id) ? next.agentSession : null
-          const read = readTomariConversation({ ...c, version: 1, messages: next.messages, draft: next.draft, agentSession })
+          // A line the app put in since the screen read the conversation (T7's 「終わりました」) is not the screen's to drop.
+          const shown = new Set(next.messages.map(m => m.id))
+          const linesAdded = c.messages.filter(m => m.appLine === true && !shown.has(m.id))
+          const messages = linesAdded.length ? [...next.messages, ...linesAdded] : next.messages
+          const read = readTomariConversation({ ...c, version: 1, messages, draft: next.draft, agentSession })
           if (!read.ok || read.newer) return false
           e.conversation = { ...e.conversation, value: read.value }
           return true
