@@ -19,3 +19,29 @@ export interface CalendarToday {
   events: CalendarEvent[]
   reason: CalendarTodayReason | null
 }
+
+/**
+ * One event of the next days (とまり's N10). The neutral shape, except that an event marked
+ * private in the calendar answers its time only: `title` is '' and `private` is true (the same
+ * line the minutes draw: a private meeting is never read into ACB's AI).
+ */
+export interface CalendarUpcomingEvent extends CalendarEvent {
+  private: boolean
+}
+
+/**
+ * `GET /api/companies/:id/me/calendar/upcoming?days=N` — the member's own events from today
+ * through `lastDate` (N company days, 1…`CALENDAR_UPCOMING_MAX_DAYS`, default the most), read
+ * now (nothing stored). Not being able to read is not an error, as for today.
+ */
+export interface CalendarUpcoming {
+  /** Today in the company's time zone, `YYYY-MM-DD`. */
+  firstDate: string
+  /** The last day read (inclusive), `YYYY-MM-DD`. */
+  lastDate: string
+  days: number
+  timeZone: string
+  /** By start time; at the same start, all-day events first. */
+  events: CalendarUpcomingEvent[]
+  reason: CalendarTodayReason | null
+}

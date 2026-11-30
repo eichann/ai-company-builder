@@ -25,7 +25,7 @@ export interface CalendarEvent {
   /** The calendar's own opaque id of the event (for list keys and later links). */
   id: string
   title: string
-  /** ISO 8601 (UTC). An all-day event spans the whole day it covers within today's window. */
+  /** ISO 8601 (UTC). An all-day event spans its own days (the company's midnights), cut to the window read. */
   start: string
   end: string
   allDay: boolean
@@ -53,16 +53,36 @@ function midnight(timeZone: string, y: number, m: number, d: number, nearMs: num
   return Date.UTC(y, m, d) - offsetMs(timeZone, guess)
 }
 
-/** Today in `timeZone` at `nowMs`: its date (`YYYY-MM-DD`) and [from, to) as instants. */
-export function dayWindow(nowMs: number, timeZone: string): { date: string; from: number; to: number } {
+/** The calendar date (y, m, d) as `YYYY-MM-DD` (d may run past the month: it is normalized). */
+function dateText(y: number, m: number, d: number): string {
+  const t = new Date(Date.UTC(y, m, d))
+  return `${String(t.getUTCFullYear()).padStart(4, '0')}-${String(t.getUTCMonth() + 1).padStart(2, '0')}-${String(t.getUTCDate()).padStart(2, '0')}`
+}
+
+/**
+ * The most company days 「予定を見る」 reads at once (とまり's N10, `calendar.md` "The next days"):
+ * today and the 13 days after it — enough for "next week" from any day of this one.
+ */
+export const CALENDAR_UPCOMING_MAX_DAYS = 14
+
+/**
+ * `days` company days from today in `timeZone` at `nowMs`: the first and last date (`YYYY-MM-DD`)
+ * and [from, to) as instants (local midnight of today to local midnight after the last day).
+ */
+export function daysWindow(nowMs: number, timeZone: string, days: number): { firstDate: string; lastDate: string; from: number; to: number } {
   const local = new Date(nowMs + offsetMs(timeZone, nowMs))
   const y = local.getUTCFullYear()
   const m = local.getUTCMonth()
   const d = local.getUTCDate()
   const from = midnight(timeZone, y, m, d, nowMs)
-  const to = midnight(timeZone, y, m, d + 1, from + 24 * 60 * 60 * 1000)
-  const date = `${String(y).padStart(4, '0')}-${String(m + 1).padStart(2, '0')}-${String(d).padStart(2, '0')}`
-  return { date, from, to }
+  const to = midnight(timeZone, y, m, d + days, from + days * 24 * 60 * 60 * 1000)
+  return { firstDate: dateText(y, m, d), lastDate: dateText(y, m, d + days - 1), from, to }
+}
+
+/** Today in `timeZone` at `nowMs`: its date (`YYYY-MM-DD`) and [from, to) as instants. */
+export function dayWindow(nowMs: number, timeZone: string): { date: string; from: number; to: number } {
+  const { firstDate, from, to } = daysWindow(nowMs, timeZone, 1)
+  return { date: firstDate, from, to }
 }
 
 /**

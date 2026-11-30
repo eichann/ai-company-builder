@@ -663,6 +663,7 @@ const MATRIX: Row[] = [
   // 「今日の予定」 (calendar.md): any member, their own calendar only (nothing in the request names
   // another person); Google is not set up here, so the answer is an empty list with a reason.
   r('GET /api/companies/:companyId/me/calendar/today', w => ({ path: `${C(w)}/me/calendar/today` }), MEMBERS, 'Google not set up: an empty list and `stopped`, nothing read'),
+  r('GET /api/companies/:companyId/me/calendar/upcoming', w => ({ path: `${C(w)}/me/calendar/upcoming` }), MEMBERS, 'とまり N10, the same: own calendar only, 14 days at most, nothing read here'),
 
   // Invitations
   r('GET /api/companies/:companyId/invitations', w => ({ path: `${C(w)}/invitations` }), [200, 200, 403, 403, 403, 401]),
