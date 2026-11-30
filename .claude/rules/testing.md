@@ -143,11 +143,23 @@ npx vite -c tests/ui/vite.config.ts    # look at a page: http://localhost:5174/t
 handle for a 15k-file company and a first file-tree view of one ~55 KB read (#151); search of
 「の」 over ~6.5k files capped at 500 matches / < 1 MB, folder `git log` (#153); autosave of an
 ~8 MB history returning at once, summaries < 500 KB, the 564-message conversation rendering only
-its latest window (#154); the renderer bundle ≤ 3.4 MiB JS (raised from 2.2 → 2.3 → 2.5 on 2026-11-02, owner decision; code splitting is planned with the visual batch; 2.5 → 2.55 on 2026-11-03 for drag-to-link, 2.55 → 3.0 on 2026-11-03 「ちょっと上げて良い」, 3.0 → 3.2 on 2026-11-25 after #846 + #847 together passed it, 3.2 → 3.3 on 2026-11-29 for 「AI に直してもらう」, 3.3 → 3.4 on 2026-11-30 for とまり's settings (T14) (each asked in its pull request), owner decisions; reasons in the script).
-- **Growth per pull request** (owner decision 2026-11-03, with the 3.0 MiB budget, now 3.3): on a pull request
+its latest window (#154); the renderer JS **loaded at start** ≤ 3.38 MiB (below).
+- **What is measured: the startup JS** (owner decision 2026-11-30). The module scripts and modulepreload
+  links `dist/index.html` names, plus every chunk they import statically, followed through each chunk's own
+  static imports (`[perf] bundle.rendererStartupJs`). A chunk reached only through `import()` (`React.lazy`,
+  a feature loaded on first use) is **lazy**: it does not count, so lazy-loading a screen lowers the number.
+  Each lazy chunk in `dist/assets` has its own ceiling, 300,000 bytes (`LAZY_CHUNK_BUDGET_BYTES`): one that
+  big is a new dependency, the owner's decision (`dist/vendor/` below). The total of `dist/assets` is
+  printed (`bundle.rendererJs`), not budgeted. The budget was set from next/tomari-stage-2's 3,521,930
+  bytes at start with ~22 KB of room, so it stays tight: lazy-load a new screen, or raise the budget in
+  the script with a reason. History of the earlier all-chunk budget (2.2 → … → 3.4 MiB, owner decisions,
+  each asked in its pull request): in the script. Self-test: `client/tests/check-bundle-size.test.ts` (a
+  fake lazy chunk does not count, a fake static import does, a huge lazy chunk fails, the growth guard).
+- **Growth per pull request** (owner decision 2026-11-03; on the startup JS since 2026-11-30): on a pull request
   the job also builds the base (the checkout is the PR merged into its base, so `HEAD^1` is the base
   tip; `git worktree`, install, `vite build`) and `check-bundle-size.mjs --base <dir>` fails when the
-  renderer JS grows by more than 50 KB (`--max-growth-kb`). Built in the same job rather than read from
+  startup JS grows by more than 50 KB (`--max-growth-kb`; the growth of all of `dist/assets` is printed).
+  Built in the same job rather than read from
   a committed baseline: one runner and toolchain for both sizes, nothing to keep up to date, no
   conflicts between parallel PRs. Over 50 KB: lazy-load what is new, or split the change; an exception
   is the owner's decision. Locally: build the base into another folder and pass `--base`.
@@ -159,7 +171,7 @@ its latest window (#154); the renderer bundle ≤ 3.4 MiB JS (raised from 2.2 �
 
 - **Files loaded on demand only** (`dist/vendor/`, 2026-11-28; owner decision asked in the pull request that added it):
   mermaid for a reply's diagrams (`chat-ui-and-history.md` "Diagrams in a reply") is one file there, loaded only when a
-  diagram is drawn, never at start. `check-bundle-size.mjs` does not add it to the renderer JS above; it measures each
+  diagram is drawn, never at start. `check-bundle-size.mjs` does not add it to the lazy chunks above; it measures each
   such file against its own budget in `ON_DEMAND_VENDOR` (`[perf] bundle.onDemand.<name>`) and fails on any file there
   that is not listed, so the folder is no way around the budget. The in-place document editor (Milkdown, its chunk
   named after `src/features/editor/milkdownSurface.ts`, `files-and-editor.md` "Editing a document in place") is the

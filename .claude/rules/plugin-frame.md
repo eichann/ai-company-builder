@@ -125,7 +125,7 @@ is URL user-info (`acb-plugin://a@1.2.3/` has host `1.2.3`), and a dotted host r
 
 Where a plugin's screens appear. The core draws every slot's place, label, icon and menu; the
 plugin's own content only ever runs in `PluginFrame`. The slot parts load lazily
-(`components/LazyPluginSlots.tsx`, inside `<Suspense>`): the renderer bundle has a budget
+(`components/LazyPluginSlots.tsx`, inside `<Suspense>`): the renderer JS loaded at start has a budget
 (`scripts/check-bundle-size.mjs`), so keep the declaration parser and frame code out of it. Styling follows the existing tabs and cards
 (the owner's visual pass comes later).
 
