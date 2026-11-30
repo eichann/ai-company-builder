@@ -7,6 +7,7 @@ import '../src/i18n'
 import '../src/index.css'
 import { ChatPanel } from '../src/features/chat/components/ChatPanel'
 import { useTomariPreview } from './tomari-preview-ui'
+import { TomariTalkPreview } from './tomari-talk-preview-ui'
 import { useAppStore } from '../src/stores/appStore'
 import { useAuthStore } from '../src/stores/authStore'
 import { RATE_LIMITS_PART_TYPE, type RateLimitSnapshot } from '../shared/rate-limits'
@@ -62,6 +63,8 @@ import { useTabArrangement } from '../src/features/editor/hooks/useTabArrangemen
 //                  &links=1 adds links besides the main topics (RECORD_LINKS).
 //                  「AIに相談する」 then starts a consultation with the record's chip above the input (× takes it off).
 //   ?tomari=1      とまり's conversation pinned at the top of the list (tests/tomari-preview-ui.tsx; __acbTomari records the presses)
+//   ?talk=1        with ?tomari=1: T11's ways to call とまり beside the chat (the inbox's box, other fields, ⌘K, the strip);
+//                  ?shown=no: T10's gate says no; ?callkey=<json>: the member's chosen key
 //   ?minutes=1     the task list beside the chat with one received minutes record in 「AI の番」
 //                  (「自分で読み取る」); the deal choice card's links are recorded in __acbChat.minutesLinks
 
@@ -682,8 +685,10 @@ function PreviewChatPanel(props: Parameters<typeof ChatPanel>[0]) {
   return params.get('tomari') === '1' ? <TomariChatPanel {...props} /> : <ChatPanel {...props} />
 }
 function TomariChatPanel(props: Parameters<typeof ChatPanel>[0]) {
-  const pinned = useTomariPreview()
-  return <ChatPanel {...props} pinned={pinned} />
+  const { pinned, calls } = useTomariPreview(sessionId => void runCommand('chat.openConsultation', { sessionId }))
+  const panel = <ChatPanel {...props} pinned={pinned} />
+  // ?talk=1: T11's ways to call とまり beside the chat (tests/tomari-preview-ui.tsx).
+  return params.get('talk') === '1' ? <div className="flex h-full">{<TomariTalkPreview calls={calls} />}<div className="h-full min-w-0 flex-1">{panel}</div></div> : panel
 }
 
 const width = Number(params.get('width')) || 760

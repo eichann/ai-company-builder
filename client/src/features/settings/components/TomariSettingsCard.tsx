@@ -5,11 +5,11 @@ import { useState, useSyncExternalStore } from 'react'
 import { WarningCircle } from '@phosphor-icons/react'
 import { Button, Callout, Card, SubHeading } from '../../../shared/ui/primitives'
 import { CONTEXT_COMPACTION_LENGTHS, type ContextCompactionLength } from '../../../../shared/agents/context-compaction'
-import { defaultTomariCallKey, tomariCompactionNote } from '../../../../shared/tomari-settings'
+import { defaultTomariCallKey, formatCallKey, tomariCompactionNote } from '../../../../shared/tomari-settings'
 import { WATCH_NAME } from '../../../../shared/thing-words'
 import { voiceShortcut } from '../../voice/voiceShortcut'
 import { useTomariSettings } from '../hooks/useTomariSettings'
-import { catchCallKey, formatCallKey } from '../tomariCallKey'
+import { catchCallKey } from '../tomariCallKey'
 
 const LENGTH_WORDS: Record<ContextCompactionLength, { label: string; note: string }> = {
   short: { label: '短め', note: 'こまめに覚え直します。答えが速く、費用も少なめ。前の細かい話は忘れやすくなります' },

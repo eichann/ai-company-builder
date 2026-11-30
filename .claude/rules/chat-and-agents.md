@@ -422,7 +422,7 @@ the screen `src/features/tomari/` (slot `useTomariSlot`, composed by AppShell in
   とまり with its tools alone (T5 `tomariAgentRefusal`). Tests: `client/tests/tomari-gate.test.ts` (a member, an admin, an
   owner with 気づき off, an unknown role: nothing; mutation-checked), `tests/ui/tomari-settings.spec.ts` (no card).
 - Not built here (later pieces): the memo's making (none writes it yet: the screen shows what the file holds), app lines
-  themselves (T7: drawn as 「アプリより」 already, `appLine`), the call key and the inbox's box (T11), 「頼んだこと」 (T12).
+  themselves (T7: drawn as 「アプリより」 already, `appLine`), 「頼んだこと」 (T12). The ways to call とまり (T11): below.
 - Tests: `client/tests/tomari-session.test.ts` (handed again once — also through a new session —, the brief, words
   since a memo whose message is gone, 忘れて — also of a session only the chat held —, a fixed memo handed once, 全部忘れる,
   only the member's own, a turn's writes bound to its sign-in, a newer file refused — each guard mutation-checked),
@@ -622,6 +622,36 @@ In such a turn (the create tool really offered, never an unattended step: `repea
 question 「毎週同じ時間にやりましょうか？」 for a company Skill used on 3 distinct days (`jobRepeatAsk`, `jobs.md` "Asking after
 repeats (PR D)").
 
+## Calling とまり (とまり design §2-1, §2-2, piece T11)
+
+`src/features/tomari/hooks/useTomariTalk.tsx` (through the slot's `calls`), `components/TomariTalkBox.tsx`,
+`TomariCallStrip.tsx`, the pure rules in `model.ts` (`isTalkSendKey`, `callKeyOpens`, `tomariShortAnswer`).
+
+- **Only where T10's gate offered the conversation**: every part is null until `tomari:open` gave an id (the slot's
+  `calls`): no box, no key listener, no `tomari.talk` handler (so no ⌘K row), no strip.
+- **The box** 「とまりに話しかける」 sits in 気づき's panel under its head row (`useInsightsSlot` `talk`, composed by
+  AppShell): about three lines, growing to about eight, Enter a new line, ⌘Enter / Ctrl+Enter sends — never while a
+  word is composed (`isComposing`, keyCode 229) —, the chat's microphone (`VoiceInputControl` `keyless`: its button
+  only, the voice key stays with the chat panes) and a send button inside.
+- **Sending is the composer's send**: the slot hands the pinned conversation a `pressedSend` request (`ChatPanel`
+  `pinned.request`, taken whether or not とまり is shown); `ChatConversation` sends it with `ownWords: 'press'`, so main's
+  mark (T4) is asked at once for exactly those words — main gives one only at a real ⌘Enter / click on the main window.
+  The composer is not touched. Busy (anything of とまり's runs or waits) or not taken within 4 s (the chat not ready):
+  refused, and the words go back to the box they came from; one turn at a time from the boxes.
+- **The short answer**: the reply's plain words (`plainPreviewText`, the list's rule) cut at 200 characters, three
+  lines; cards never show there; ［会話を開く］ runs `chat.openConsultation` with とまり's id, which `ChatPanel` shows
+  in its pinned place. 「あなたの番です：…［開く］」 (`TalkTurnLine`) is a seam for T12 (T1's rules decide it): empty now.
+- **The call key** (T14's choice, else ⌘⇧Space / Ctrl+Shift+Space): one `window` keydown listener (bubble phase,
+  so a field or a shortcut that handled the press keeps it), as the voice key. `callKeyOpens` refuses a composing key,
+  a repeat, a press already taken (`defaultPrevented`), Ctrl+Alt in a field (AltGr) and any open dialog (the settings
+  catching a key). It toggles the strip; the key is read again when the settings open or close. The strip
+  (`role="dialog"`, the palette's veil) has the same box; Esc, the veil or ✕ close it and the focus goes back to what
+  had it.
+- **⌘K**: 「とまりに話しかける」 (kind とまり, とまり's face) runs `tomari.talk`, which opens the strip.
+- Tests: `src/features/tomari/model.test.ts` (send key, call key guards, short answer), `tests/ui/tomari-talk.spec.ts`
+  (`chat-header-ui.html?tomari=1&talk=1`: Enter vs ⌘Enter with T4's mark, IME, the key from a field / not from a field
+  that keeps it or while composing, the chosen key, ⌘K's row, the gate hiding everything) — each guard mutation-checked.
+
 ## The person's own words (「本人の頼み」, とまり T4, 2026-11-30)
 
 `client/shared/own-words.ts` (pure: limits, `OwnWords`, `appLineOf`, `isOwnWordsFragment`), main's marks
@@ -638,8 +668,8 @@ repeats (PR D)").
   within `OWN_WORDS_PRESS_MS` (5 s, a clock that never goes back) of a press on that very window, and one press gives
   one mark (the press is used up). Only what the press is leaves the shell (type, key name, modifiers), never text.
   The renderer asks at once and checks, before it sends, that the tab still shows that conversation (else the words go
-  back to the input). Presses that ask: the composer's send, an edited message's resend and 「再生成」 (a fresh mark for
-  the last words of the person's). The review card's 「この内容で進めて」 and a card's fixed answer (`say`) are the app's
+  back to the input). Presses that ask: the composer's send, an edited message's resend, 「再生成」 (a fresh mark for
+  the last words of the person's) and とまり's box and strip (T11, `pressedSend`: the main window shows that conversation). The review card's 「この内容で進めて」 and a card's fixed answer (`say`) are the app's
   words and ask none.
 - **One turn**: the mark is bound to the company, the conversation and the exact text, lives `OWN_WORDS_MARK_TTL_MS`
   (1 h: a message sent while the AI works waits for the turn), and the chat server redeems it once

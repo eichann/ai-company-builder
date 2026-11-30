@@ -1,6 +1,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { catchCallKey, CALL_KEY_NEEDS_MOD, formatCallKey } from './tomariCallKey'
+import { catchCallKey, CALL_KEY_NEEDS_MOD } from './tomariCallKey'
+import { formatCallKey } from '../../../shared/tomari-settings'
 
 // The key that calls とまり (T14): it never steals typing, a key the app or the OS already uses, or the voice key.
 

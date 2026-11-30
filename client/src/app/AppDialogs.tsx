@@ -45,6 +45,8 @@ interface Props {
   onShowRecordsTable: () => void
   /** ⌘K 「受け箱」: only while there is an inbox (records on, or the company's own notices). */
   onOpenInbox?: () => void
+  /** ⌘K's 「とまりに話しかける」 (features/tomari's slot; absent while とまり is not shown): runs `tomari.talk`. */
+  tomariAction?: { action: PaletteAction; icon: ReactNode } | null
   /** 探す ⌘K's skills (already loaded) and 「AIへの相談」 (read when it opens), each opened in its usual place. */
   paletteSkills: PaletteSkill[]
   onOpenSkill: (skillId: string) => void
@@ -106,9 +108,11 @@ export function AppDialogs(props: Props) {
             onOpenSkill={props.onOpenSkill}
             loadConsultations={props.loadConsultations}
             onOpenConsultation={props.onOpenConsultation}
-            actions={props.onOpenInbox ? [INBOX_PALETTE_ACTION, ...PALETTE_ACTIONS] : PALETTE_ACTIONS}
+            actions={[...(props.tomariAction ? [props.tomariAction.action] : []), ...(props.onOpenInbox ? [INBOX_PALETTE_ACTION] : []), ...PALETTE_ACTIONS]}
+            actionIcon={id => (id === props.tomariAction?.action.id ? props.tomariAction.icon : undefined)}
             onAction={id => {
-              if (id === 'tidiedTabs') props.tidying.openList()
+              if (id === props.tomariAction?.action.id) void runCommand('tomari.talk')
+              else if (id === 'tidiedTabs') props.tidying.openList()
               else if (id === RECORDS_TABLE_PALETTE_ACTION.id) props.onShowRecordsTable()
               else if (id === INBOX_PALETTE_ACTION.id) props.onOpenInbox?.()
               else if (id === MANUAL_PALETTE_ACTION.id) void runCommand('help.openManual', {})
