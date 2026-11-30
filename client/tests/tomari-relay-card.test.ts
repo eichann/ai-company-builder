@@ -45,6 +45,7 @@ function world(opts: { offer?: boolean } = {}) {
   let user = 'user_a'
   let session = ['cookie-a']
   let shown = true
+  let whileAsked: (() => void) | null = null
   const store = createTomariStore({ dir: () => path.join(root, 'tomari'), userId: () => user, session: () => session, log: { warn: () => {} } })
   const offers: RelayOffer[] = []
   const withdrawn: string[] = []
@@ -59,8 +60,8 @@ function world(opts: { offer?: boolean } = {}) {
   const relay = createTomariRelay({
     mouth, store,
     // The member's とまり of each company (`tomari-…`), only while they are signed in.
-    isTomari: id => id.startsWith('tomari-') && user === 'user_a',
-    shown: async () => shown,
+    isTomari: (id, companyId) => user === 'user_a' && (id === TOMARI ? companyId === 'co1' : id === 'tomari-bbbb' && companyId === 'co2'),
+    shown: async () => { whileAsked?.(); return shown },
     consultationTitle: (_c, id) => CONSULTATIONS.find(c => c.id === id)?.title ?? null,
     changed: (_c, id) => { changed.push(id) },
   })
@@ -97,7 +98,7 @@ function world(opts: { offer?: boolean } = {}) {
   return {
     store, relay, mouth, offers, withdrawn, changed, marks, call, main, turn, press,
     signInAs: (u: string) => { user = u; session = [`cookie-${u}`] },
-    gate: (on: boolean) => { shown = on },
+    gate: (on: boolean, during: (() => void) | null = null) => { shown = on; whileAsked = during },
     relays: () => store.read('co1')?.state.relays.map(r => [r.id, r.targetSessionId, r.delivery]) ?? [],
   }
 }
@@ -170,9 +171,18 @@ test('a press from another window, from a conversation that is not the member\'s
   assert.deepEqual(await w.press(card.id, card.words, { event: other }), { ok: false, reason: 'not-shown' })
   // A forged source: an ordinary consultation the main window shows.
   assert.deepEqual(await w.press(card.id, card.words, { source: 'est' }), { ok: false, reason: 'not-shown' })
-  // とまり not shown to the member now (T10's gate).
+  // とまり not shown to the member now (T10's gate): refused, the card offers no ［伝える］, and the press's mark is used up.
   w.gate(false)
+  w.marks.noteInput(MAIN_WINDOW, CLICK)
+  const mark = w.marks.issue(MAIN_WINDOW, { companyId: 'co1', conversationId: TOMARI, text: card.words })!
+  assert.deepEqual(await w.call('relay:press', w.main, card.id, 'co1', TOMARI, mark), { ok: false, reason: 'not-shown' })
+  assert.deepEqual(await w.call('relay:cards', w.main, 'co1', TOMARI, [card.id]), { [card.id]: { state: 'proposal', targetTitle: '来週の会議の準備', canSend: false } })
+  w.gate(true)
+  assert.deepEqual(await w.call('relay:press', w.main, card.id, 'co1', TOMARI, mark), { ok: false, reason: 'not-pressed' })
+  // The sign-in changes while the gate is asked: the press is not the next person's.
+  w.gate(true, () => w.signInAs('user_b'))
   assert.deepEqual(await w.press(card.id, card.words), { ok: false, reason: 'not-shown' })
+  w.signInAs('user_a')
   w.gate(true)
   // Another person signed in: the conversation is not their とまり.
   w.signInAs('user_b')
@@ -180,7 +190,9 @@ test('a press from another window, from a conversation that is not the member\'s
   w.signInAs('user_a')
   // A relay id no card of this conversation holds, or this card pressed from the member's とまり of another company.
   assert.deepEqual(await w.press('r99', card.words), { ok: false, reason: 'not-held' })
-  assert.deepEqual(await w.press(card.id, card.words, { source: 'tomari-bbbb' }), { ok: false, reason: 'not-held' })
+  assert.deepEqual(await w.call('relay:press', w.main, card.id, 'co2', 'tomari-bbbb', 'm'), { ok: false, reason: 'not-held' })
+  // とまり of one company named with another company: not that member's とまり there.
+  assert.deepEqual(await w.call('relay:press', w.main, card.id, 'co2', TOMARI, 'm'), { ok: false, reason: 'not-shown' })
   assert.equal(w.offers.length, 0)
   // Its statuses are not another conversation's to read either.
   assert.equal(await w.call('relay:cards', { sender: { id: 7 }, shows: 'est' }, 'co1', TOMARI, [card.id]), null)
@@ -212,6 +224,14 @@ test('［やめる］ drops a proposal for good, ［取り消す］ takes back o
   assert.equal(w.mouth.settle(sent.id, 'co1', 'est', 'delivered'), true)
   assert.deepEqual(await w.call('relay:withdraw', w.main, sent.id, 'co1', TOMARI), { ok: false, reason: 'refused' })
   assert.deepEqual(w.relays().find(r => r[0] === sent.id), [sent.id, 'est', 'delivered'])
+  // 「届いたか分からない」 may have arrived: never put down as taken back.
+  const t3 = await w.turn(own('会議の相談に、資料は来週でと伝えて'))
+  await t3.tell({ consultationId: 'mtg', words: '資料は来週で', naming: '会議' })
+  const [broken] = t3.cards
+  assert.equal(w.mouth.begin(broken.id, 'co1', 'mtg'), true)
+  assert.equal(w.mouth.settle(broken.id, 'co1', 'mtg', 'unsure'), true)
+  assert.deepEqual(await w.call('relay:withdraw', w.main, broken.id, 'co1', TOMARI), { ok: false, reason: 'refused' })
+  assert.deepEqual(w.relays().find(r => r[0] === broken.id), [broken.id, 'mtg', 'unsure'])
 })
 
 test('「伝えられませんでした」 goes again only by the press, to the same target; it can be put down with ［やめる］', async () => {

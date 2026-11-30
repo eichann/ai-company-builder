@@ -42,7 +42,7 @@ export function registerRelayIpc<E extends IpcInvokeEvent>(ipc: IpcRegistrar<E, 
  * holds for that relay, in that conversation — never for words the window names.
  */
 export interface RelayCardPort {
-  statuses(companyId: string, sourceSessionId: string, relayIds: readonly string[]): Record<string, RelayCardStatus> | null
+  statuses(companyId: string, sourceSessionId: string, relayIds: readonly string[]): Promise<Record<string, RelayCardStatus> | null>
   press(input: { companyId: string; sourceSessionId: string; relayId: string; redeem: (words: string) => OwnWords | null }): Promise<RelayCardAnswer>
   withdraw(companyId: string, sourceSessionId: string, relayId: string): RelayCardAnswer
 }
@@ -66,13 +66,20 @@ export function registerRelayCardIpc<E extends IpcInvokeEvent>(ipc: IpcRegistrar
     return deps.cards.statuses(companyId as string, sourceSessionId as string, relayIds as string[])
   })
   ipc.handle('relay:press', async (event: E, relayId: unknown, companyId: unknown, sourceSessionId: unknown, markId: unknown) => {
-    if (!from(event, companyId, sourceSessionId) || !isId(relayId) || !isId(markId)) return REFUSED
-    const company = companyId as string
-    const source = sourceSessionId as string
-    return deps.cards.press({
-      companyId: company, sourceSessionId: source, relayId,
-      redeem: words => deps.redeem([markId], { companyId: company, conversationId: source, text: words }),
-    })
+    if (!isId(markId)) return REFUSED
+    let used = false
+    const redeem = (words: string) => {
+      used = true
+      return deps.redeem([markId], { companyId: String(companyId), conversationId: String(sourceSessionId), text: words })
+    }
+    try {
+      if (!from(event, companyId, sourceSessionId) || !isId(relayId)) return REFUSED
+      return await deps.cards.press({ companyId: companyId as string, sourceSessionId: sourceSessionId as string, relayId, redeem })
+    } finally {
+      // A press refused before its mark was asked still uses it up (redeeming takes it whatever the text): it never
+      // lingers as the person's own words for a later turn of that conversation (independent review).
+      if (!used) redeem('')
+    }
   })
   ipc.handle('relay:withdraw', (event: E, relayId: unknown, companyId: unknown, sourceSessionId: unknown) =>
     (from(event, companyId, sourceSessionId) && isId(relayId) ? deps.cards.withdraw(companyId as string, sourceSessionId as string, relayId) : REFUSED))

@@ -38,8 +38,8 @@ interface Held {
 export interface TomariRelayDeps {
   mouth: Pick<RelayMouth, 'pass' | 'cancel'>
   store: Pick<TomariStore, 'forSignedIn'>
-  /** Whether a conversation is the signed-in member's とまり (T10's `isTomari`): where a card may be pressed. Absent = none. */
-  isTomari?: (conversationId: string) => boolean
+  /** Whether a conversation is the signed-in member's とまり of this company (T10): where a card may be pressed. Absent = none. */
+  isTomari?: (conversationId: string, companyId: string) => boolean
   /** T10's gate (the owner with 気づき on), asked at each press. Absent = not shown. */
   shown?: (companyId: string) => Promise<boolean>
   /** A consultation's title on this PC now (null: not there any more). */
@@ -73,10 +73,11 @@ export function createTomariRelay(deps: TomariRelayDeps) {
     },
   })
 
-  /** The card's press may come only from the signed-in member's とまり, while とまり is shown to them. */
-  const fromTomari = (sourceSessionId: string) => {
-    try { return deps.isTomari?.(sourceSessionId) === true } catch { return false }
+  /** A card's press may come only from the signed-in member's とまり of that company. */
+  const fromTomari = (sourceSessionId: string, companyId: string) => {
+    try { return deps.isTomari?.(sourceSessionId, companyId) === true } catch { return false }
   }
+  const gateShows = (companyId: string) => Promise.resolve(deps.shown?.(companyId) ?? false).catch(() => false)
 
   /** What the card shows now: from the record and what this app holds, never from the stored card. */
   function statusOf(companyId: string, relayId: string): RelayCardStatus {
@@ -113,14 +114,16 @@ export function createTomariRelay(deps: TomariRelayDeps) {
       }
     },
 
-    /** The cards' relays as they stand now (only for the member's とまり). */
-    statuses(companyId: string, sourceSessionId: string, relayIds: readonly string[]): Record<string, RelayCardStatus> | null {
-      if (!fromTomari(sourceSessionId)) return null
+    /** The cards' relays as they stand now (only for the member's とまり; ［伝える］ only while the gate shows とまり). */
+    async statuses(companyId: string, sourceSessionId: string, relayIds: readonly string[]): Promise<Record<string, RelayCardStatus> | null> {
+      const shown = await gateShows(companyId)
+      if (!fromTomari(sourceSessionId, companyId)) return null
       return Object.fromEntries(relayIds.map(id => {
         const h = held.get(id)
         // Another conversation's card is not this one's to read.
         if (h && (h.companyId !== companyId || h.sourceSessionId !== sourceSessionId)) return [id, { state: 'unknown', targetTitle: null, canSend: false }]
-        return [id, statusOf(companyId, id)]
+        const status = statusOf(companyId, id)
+        return [id, shown ? status : { ...status, canSend: false }]
       }))
     },
 
@@ -129,9 +132,9 @@ export function createTomariRelay(deps: TomariRelayDeps) {
      * target, with `redeem` — the press's mark redeemed for exactly those words in this conversation (T4).
      */
     async press(input: { companyId: string; sourceSessionId: string; relayId: string; redeem: (words: string) => OwnWords | null }): Promise<RelayCardAnswer> {
-      const shown = await Promise.resolve(deps.shown?.(input.companyId) ?? false).catch(() => false)
+      const shown = await gateShows(input.companyId)
       // The gate, and the member's とまり as signed in now (after waiting for the gate).
-      if (!shown || !fromTomari(input.sourceSessionId)) return { ok: false, reason: 'not-shown' }
+      if (!shown || !fromTomari(input.sourceSessionId, input.companyId)) return { ok: false, reason: 'not-shown' }
       const h = held.get(input.relayId)
       if (!h || h.companyId !== input.companyId || h.sourceSessionId !== input.sourceSessionId || h.words === null) return { ok: false, reason: 'not-held' }
       const pressed = input.redeem(h.words)
@@ -149,11 +152,11 @@ export function createTomariRelay(deps: TomariRelayDeps) {
 
     /**
      * ［やめる］ / ［取り消す］: a proposal is dropped (nothing was recorded or sent), a relay waiting for its target's turn is
-     * taken back (the mouth's cancel), and 「伝えられなかった」 / 「届いたか分からない」 are put down as taken back. Too late once
-     * it is being sent or delivered.
+     * taken back (the mouth's cancel), and 「伝えられなかった」 is put down as taken back. Never 「届いたか分からない」 (it may
+     * have arrived: it is not written down as 「何も届いていません」), nor one being sent or delivered.
      */
     withdraw(companyId: string, sourceSessionId: string, relayId: string): RelayCardAnswer {
-      if (!fromTomari(sourceSessionId)) return { ok: false, reason: 'not-shown' }
+      if (!fromTomari(sourceSessionId, companyId)) return { ok: false, reason: 'not-shown' }
       const h = held.get(relayId)
       if (h && (h.companyId !== companyId || h.sourceSessionId !== sourceSessionId)) return { ok: false, reason: 'not-held' }
       const handle = deps.store.forSignedIn(companyId)
@@ -166,7 +169,7 @@ export function createTomariRelay(deps: TomariRelayDeps) {
       // Only a relay of this person's とまり file (the mouth's cancel takes any id).
       if (recorded.delivery === 'pending') {
         if (!deps.mouth.cancel(relayId)) return { ok: false, reason: 'refused' }
-      } else if (recorded.delivery === 'failed' || recorded.delivery === 'unsure') {
+      } else if (recorded.delivery === 'failed') {
         if (!handle || !recorderOf(handle, companyId).put({ id: relayId, requestId: recorded.requestId, targetSessionId: recorded.targetSessionId, delivery: 'cancelled' })) return { ok: false, reason: 'refused' }
       } else {
         return { ok: false, reason: 'refused' }

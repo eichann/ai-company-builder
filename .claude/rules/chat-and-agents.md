@@ -827,10 +827,15 @@ modules**, types too (`architecture-boundaries.test.ts`; a general module takes 
   renderer asks `chat:markOwnWords` for exactly the card's words at that press, then `relay:press` with the mark; main
   (`registerRelayCardIpc`, the main frame of a window that shows the source: `showsConsultation`) lets the wrapper send
   only the held words to the held target (`pressed` authority), after the gate (`shown`), the member's とまり
-  (`isTomari`, after the gate's wait), the card being that conversation's and company's, and the mark redeemed for
-  exactly those words in that conversation — a copy that differs, no mark, another window or conversation sends nothing.
-  **［やめる］** on a proposal drops its words (a later press: `not-held`); on 「伝えられなかった」 / 「届いたか分からない」
-  it writes `cancelled`; **［取り消す］** on a waiting one is the mouth's `cancel`; nothing once sending or delivered.
+  of that company (`isTomari(id, company)`, after the gate's wait), the card being that conversation's and company's,
+  and the mark redeemed for exactly those words in that conversation — a copy that differs, no mark, another window or
+  conversation sends nothing; a press refused before that still uses its mark up. `relay:cards` answers `canSend: false`
+  while the gate is off. Known limits: a relay sent by itself whose reply is then lost (stopped, regenerated, 「全部忘れる」)
+  has no card left (its 「頼んだこと」 still shows it); a dropped proposal's words stay in とまり's conversation as its text;
+  held words are not cleared on sign-out (only that member's とまり id can press them).
+  **［やめる］** on a proposal drops its words (a later press: `not-held`); on 「伝えられなかった」 it writes `cancelled`;
+  「届いたか分からない」 has none (it may have arrived; Codex review); **［取り消す］** on a waiting one is the mouth's
+  `cancel`; nothing once sending or delivered.
   Tests: `client/tests/tomari-relay-card.test.ts` (own words by themselves with a card, proposals otherwise, one per
   target, no card → nothing; the press: only the held words and target, a mark for other words / none / another window /
   not the member's とまり / the gate off / another conversation's card refused; drop, cancel, never a delivered one; the

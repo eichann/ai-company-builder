@@ -121,7 +121,7 @@ import { registerInsightsIpc } from './features/insights/ipc'
 import { createInsightsWatch } from './features/insights/watch'
 import { createInsightsDesktop, fileInsightsNotifiedStore } from './features/insights/desktop'
 import { createTomariStore } from './features/tomari/store'
-import { createTomariSession } from './features/tomari/session'
+import { createTomariSession, tomariConversationId } from './features/tomari/session'
 import { registerTomariConversationIpc } from './features/tomari/conversation-ipc'
 import { tomariTurnNarrowing } from './features/tomari/turn'
 import { companyRoleFromServer, createTomariGate } from './features/tomari/gate'
@@ -751,7 +751,11 @@ registerTomariConversationIpc(ipc, { session: tomariSession, gate: tomariGate, i
 const consultationTitle = (companyId: string, sessionId: string) => chatHistory.history.get(companyId, sessionId)?.title ?? null
 // とまり's 「伝える」 (T6): the mouth with とまり's file; its card's presses only from とまり's conversation while the gate shows it.
 const tomariRelay = createTomariRelay({
-  mouth: relayMouth, store: tomariStore, isTomari: tomariSession.isTomari, shown: companyId => tomariGate.shown(companyId), consultationTitle,
+  mouth: relayMouth, store: tomariStore, shown: companyId => tomariGate.shown(companyId), consultationTitle,
+  isTomari: (conversationId, companyId) => {
+    const userId = session.userId()
+    return !!userId && tomariSession.isTomari(conversationId) && tomariConversationId(userId, companyId) === conversationId
+  },
   changed: (companyId, relayId) => appWindow.send('relay:changed', { companyId, relayId }),
 })
 registerRelayCardIpc(ipc, {

@@ -98,8 +98,11 @@ export const RELAY_CARD_WORDS = {
   } satisfies Record<RelayCardRefusal, string>,
 } as const
 
-/** Which presses the card offers in a state (［伝える］ only while main holds the words). */
+/**
+ * Which presses the card offers in a state (［伝える］ only while main holds the words). 「届いたか分からない」 has no
+ * ［やめる］: it may have arrived, so it is never put down as 「何も届いていません」 (Codex review).
+ */
 export function relayCardActions(status: Pick<RelayCardStatus, 'state' | 'canSend'>): { send: boolean; drop: boolean; cancel: boolean } {
   const again = status.state === 'proposal' || status.state === 'failed' || status.state === 'unsure'
-  return { send: again && status.canSend, drop: again, cancel: status.state === 'pending' }
+  return { send: again && status.canSend, drop: status.state === 'proposal' || status.state === 'failed', cancel: status.state === 'pending' }
 }
