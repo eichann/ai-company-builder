@@ -17,6 +17,7 @@ import type { AgentInteractionRequest, AgentInteractionResponse } from '../share
 import type { CodexStatus } from '../shared/agent'
 import type { ChatSaveReceipt, ChatSession } from '../shared/chat-history'
 import type { ChatWindowsChange } from '../shared/chat-windows'
+import type { RelayOffer } from '../shared/relay'
 import { emitter, installElectronAPI } from './ui/fixtures/electron-api'
 import { commands, runCommand } from '../src/shared/commands/commands'
 import { TaskListPanel } from '../src/features/tasks/components/TaskListPanel'
@@ -217,6 +218,10 @@ const interactionsClosed = emitter<AgentInteractionRequest>()
 // 「別ウィンドウで開く」: main's window registry, faked (opening reports the window like main does).
 const windowChanges = emitter<ChatWindowsChange>()
 const windowCalls = { opened: [] as string[], focused: [] as string[] }
+// 「伝える」: main's offers and what the tab answered (begin before the send, requeue, settle).
+const relayOffers = emitter<RelayOffer>()
+const relayWithdrawn = emitter<{ relayId: string }>()
+const relayCalls = { begun: [] as string[], requeued: [] as string[], settled: [] as Array<[string, string]>, refuseBegin: false }
 const minutesLinks: Array<[string, string, string]> = []
 // 「部署に出す案」: what the card's press shared (company, task, folder, version) — the task reads as the member's alone, version 3.
 const shares: Array<[string, string, string, number]> = []
@@ -301,6 +306,11 @@ installElectronAPI({
   getChatServerInfo: async () => ({ port: PORT, authToken: 'preview' }),
   // 「本人の頼み」: main would give a mark only at a press it saw; here every ask gets one named after its words.
   markOwnWords: async (_companyId, _conversationId, text) => ({ mark: `mark:${text}` }),
+  onRelayOffer: relayOffers.subscribe,
+  onRelayWithdrawn: relayWithdrawn.subscribe,
+  beginRelay: async relayId => { relayCalls.begun.push(relayId); return { ok: !relayCalls.refuseBegin } },
+  requeueRelay: async relayId => { relayCalls.requeued.push(relayId); return { ok: true } },
+  settleRelay: async (relayId, _companyId, _sessionId, outcome) => { relayCalls.settled.push([relayId, outcome]); return { ok: true } },
   getClaudeCodeStatus: async (root) => {
     signInCalls.statusRoots.push(root)
     return signedOut
@@ -424,6 +434,13 @@ let currentSessionId: string | null = null
 let steerCount = 0
 const control = {
   requests: [] as Array<{ path: string; body: Record<string, unknown> | null }>,
+  /** 「伝える」: main hands this window an offer; what the tab answered; the next /api/chat refused as busy (409). */
+  relayOffer(offer: RelayOffer) { relayOffers.emit(offer) },
+  relayWithdraw(relayId: string) { relayWithdrawn.emit({ relayId }) },
+  relays: relayCalls,
+  busyNext: false,
+  /** The conversation the last /api/chat was for. */
+  sessionId: () => currentSessionId,
   /** Metadata changes the chat asked main for (the topic taken off). */
   patches: [] as Array<Record<string, unknown>>,
   steerStatus: 'delivered' as SteerStatus,
@@ -510,6 +527,10 @@ window.fetch = async (input: RequestInfo | URL, init?: RequestInit) => {
   if (manual) control.requests.push({ path, body })
   if (manual && path === '/api/chat') {
     currentSessionId = typeof body?.appSessionId === 'string' ? body.appSessionId : null
+    if (control.busyNext) {
+      control.busyNext = false
+      return new Response(JSON.stringify({ error: 'この相談の AI が作業中のため、伝える文は作業が終わってから届けます。', code: 'RELAY_TARGET_BUSY' }), { status: 409, headers: { 'content-type': 'application/json' } })
+    }
     return manualStream(init?.signal)
   }
   if (manual && path === '/api/steer') {

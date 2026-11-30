@@ -463,6 +463,11 @@ const api: ElectronAPI = {
   // Chat server info (for useChat transport)
   getChatServerInfo: () => invoke('chat-server:getInfo'),
   markOwnWords: (companyId: string, conversationId: string, text: string) => invoke('chat:markOwnWords', companyId, conversationId, text),
+  beginRelay: (relayId: string, companyId: string, sessionId: string) => invoke('relay:begin', relayId, companyId, sessionId),
+  requeueRelay: (relayId: string, companyId: string, sessionId: string) => invoke('relay:requeue', relayId, companyId, sessionId),
+  settleRelay: (relayId: string, companyId: string, sessionId: string, outcome: 'delivered' | 'failed') => invoke('relay:settle', relayId, companyId, sessionId, outcome),
+  onRelayOffer: callback => subscribe('relay:offer', callback),
+  onRelayWithdrawn: callback => subscribe('relay:withdrawn', callback),
   onChatServerInfo: callback => subscribe('chat-server:info', callback),
 
   // Consultations in windows of their own

@@ -57,6 +57,8 @@ import { wireSync } from './features/sync/wire'
 import { createChatServerConfig } from './features/chat/server-config'
 import { createOwnWordsMarks } from './features/chat/own-words'
 import { registerOwnWordsIpc } from './features/chat/own-words-ipc'
+import { createRelayMouth } from './features/relay/mouth'
+import { registerRelayIpc } from './features/relay/ipc'
 import { registerSkillsIpc } from './features/skills/ipc'
 import { createShelfClient } from './features/skill-shelf/client'
 import { registerSkillShelfIpc } from './features/skill-shelf/ipc'
@@ -655,6 +657,31 @@ const aiTurnClaims = createAiTurnClaims({
     }),
   },
 })
+
+// 「伝える」 (features/relay, chat-and-agents.md "Passing words to another consultation"): the one mouth. Targets are this
+// company's consultations in the history on this PC, never one a run of this app is in; offers go to the window that
+// shows the target (else the main window, which opens it). とまり's 「伝える」 (features/tomari/relay.ts) takes `relayMouth`.
+const relayMouth = createRelayMouth({
+  targets: {
+    consultations: companyId => {
+      try { return chatHistory.history.list(companyId).map(s => ({ id: s.id, title: s.title })) } catch { return null }
+    },
+    automatic: (_companyId, sessionId) => aiTurnClaims.runsConversation(sessionId),
+    hasMessage: (companyId, sessionId, messageId) => {
+      try { return chatHistory.history.get(companyId, sessionId)?.messages.some(m => m.id === messageId) ?? false } catch { return false }
+    },
+  },
+  port: {
+    offer: offer => {
+      const contents = webContentsForSession(offer.sessionId)
+      if (!contents || contents.isDestroyed()) return false
+      contents.send('relay:offer', offer)
+      return true
+    },
+    withdraw: relayId => conversationWindows.send('relay:withdrawn', { relayId }),
+  },
+})
+registerRelayIpc(ipc, { mouth: relayMouth, showsConsultation: (event, companyId, sessionId) => chatWindows.showsConsultation(event, companyId, sessionId) })
 jobRunRefused = aiTurnClaims.runRefused
 registerAiTurnsIpc(ipc, {
   claims: aiTurnClaims,

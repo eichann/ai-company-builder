@@ -19,8 +19,10 @@
 import { randomUUID } from 'node:crypto'
 import {
   RELAY_ID_RE, RELAY_MAX_CHARS, relayAuthorized, relayMessageId, relayMessageText, relayTargetRefusal,
-  type RelayAuthority, type RelayDelivery, type RelayMark, type RelayRefusal, type RelaySource,
+  type RelayAuthority, type RelayDelivery, type RelayMark, type RelayOffer, type RelayRefusal, type RelaySource,
 } from '../../../shared/relay'
+
+export type { RelayOffer }
 
 /** Where the relay is written down: the caller's, bound to the person the work started for. */
 export interface RelayRecorder {
@@ -38,18 +40,6 @@ export interface RelayTargets {
   automatic(companyId: string, sessionId: string): boolean
   /** The consultation's stored history has this message. */
   hasMessage(companyId: string, sessionId: string, messageId: string): boolean
-}
-
-/** One relay offered to the target's tab: it sends it as its next turn (`begin` first), then `settle`s. */
-export interface RelayOffer {
-  relayId: string
-  companyId: string
-  sessionId: string
-  mark: RelayMark
-  /** The message's id in the target (`relayMessageId`). */
-  messageId: string
-  /** What the target's AI receives (`relayMessageText`). */
-  text: string
 }
 
 /** The window side: hands an offer to the tab of the target (opening one when none shows it). */
@@ -167,7 +157,7 @@ export function createRelayMouth(deps: RelayMouthDeps) {
       live.set(relayId, entry)
       let offered = false
       try {
-        offered = deps.port.offer({ relayId, companyId, sessionId: targetSessionId, mark, messageId, text: relayMessageText(from, words) })
+        offered = deps.port.offer({ relayId, companyId, sessionId: targetSessionId, mark, messageId, text: relayMessageText(from, words), reopen: input.authority?.kind === 'pressed' })
       } catch {
         offered = false
       }

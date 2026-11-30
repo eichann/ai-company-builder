@@ -42,6 +42,14 @@ export function automaticConsultationsFor(companyId: string, userId: string, rec
   return automaticConsultationsOf(read(storageKey(companyId, userId)), recordId)
 }
 
+/**
+ * One of this member's automatic consultations here, finished or not, while it is remembered (「伝える」 refuses it with
+ * `relayTargetRefusal`; main refuses one whose run it holds).
+ */
+export function isAutomaticConsultation(companyId: string, userId: string, sessionId: string): boolean {
+  return read(storageKey(companyId, userId)).some(([remembered]) => remembered === sessionId)
+}
+
 /** These were closed: nothing more to do for them. */
 export function forgetAutomaticConsultations(companyId: string, userId: string, sessionIds: readonly string[]): void {
   if (sessionIds.length === 0) return

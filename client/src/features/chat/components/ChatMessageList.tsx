@@ -9,6 +9,8 @@ import { earlierAnchor, windowStart } from '../messageWindow'
 import { appInstructionOf } from '../../../../shared/app-instruction'
 import { appLineOf } from '../../../../shared/own-words'
 import { droppedRecordsOf } from '../../../../shared/record-drop'
+import { relayMarkOf } from '../../../../shared/relay'
+import { RelayedMessage } from './RelayedMessage'
 import { droppedRecordLine } from '../recordDrop'
 import { PRIMARY_ACTION } from '../../../shared/ui/buttonStyles'
 import { THING_NAMES } from '../../../../shared/thing-words'
@@ -239,6 +241,7 @@ function AppLine({ message }: { message: UIMessage }) {
 const MessageItem = memo(function MessageItem({ message, isStreaming, timestamp, images, referenceFiles, isLastAssistant, canRegenerate, onRegenerate, canEdit, onEditSubmit, onEditingChange, deferOffscreen, assistant }: MessageItemProps) {
   const { t } = useTranslation()
   const isUser = message.role === 'user'
+  const relayMark = isUser ? relayMarkOf(message) : null
   const markdownRender = useAppStore((s) => s.chatMarkdownRender)
   // The app's instruction to the AI is not the member's words: the chat's chip names it instead (app-instruction.ts).
   if (isUser && appInstructionOf(message)) return null
@@ -259,8 +262,11 @@ const MessageItem = memo(function MessageItem({ message, isStreaming, timestamp,
         {/* Parts rendering for assistant */}
         {!isUser && <AssistantMessageParts parts={message.parts} isStreaming={isStreaming} markdown={markdownRender} />}
 
+        {/* Words another consultation passed here (「とまりが伝えました」, shared/relay.ts): never drawn as the member's own. */}
+        {isUser && relayMark && <RelayedMessage message={message} mark={relayMark} />}
+
         {/* User message */}
-        {isUser && (
+        {isUser && !relayMark && (
           <UserMessageBubble
             message={message}
             images={images}

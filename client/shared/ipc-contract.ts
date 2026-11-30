@@ -28,6 +28,7 @@ import type { ClaudeSignIn, ClaudeSignInResult } from './claude-sign-in'
 import type { VoiceCapabilities, VoiceDeviceList, VoiceEvent, VoiceInputAPI } from './voice-input'
 import type { VoicePromptSettings } from './voice-prompt'
 import type { ChatHistoryChange, ChatMetadataPatch, ChatSaveReceipt, ChatSession, ChatSessionSummary } from './chat-history'
+import type { RelayOffer } from './relay'
 import type { PermissionMode } from './permission-mode'
 import type { BrowserOperatorToolset } from './browser-operator-toolsets'
 import type { EditorEditsReason } from './editor-disk-state'
@@ -907,6 +908,11 @@ export interface IpcInvokeChannels {
   'chat-server:getInfo': { args: []; result: ChatServerInfo | null }
   // 「本人の頼み」 (shared/own-words.ts): a mark for the words sent at the person's real press on this window, or null.
   'chat:markOwnWords': { args: [companyId: string, conversationId: string, text: string]; result: { mark: string | null } }
+  // 「伝える」 (shared/relay.ts): the target consultation's tab, from a window that shows it — right before it sends
+  // (main writes 「送るところ」 first; ok false = do not send), a send refused as busy, how it went.
+  'relay:begin': { args: [relayId: string, companyId: string, sessionId: string]; result: { ok: boolean } }
+  'relay:requeue': { args: [relayId: string, companyId: string, sessionId: string]; result: { ok: boolean } }
+  'relay:settle': { args: [relayId: string, companyId: string, sessionId: string, outcome: 'delivered' | 'failed']; result: { ok: boolean } }
   // 「別ウィンドウで開く」 (shared/chat-windows.ts): open / focus / list / closeAll from the main
   // window only; getContext / reportStatus / openFile from a consultation's own window only.
   'chatWindow:open': { args: [sessionId: string, request: ChatWindowOpenRequest]; result: ChatWindowOpenResult }
@@ -1098,6 +1104,9 @@ export interface IpcEventChannels {
   'chatHistory:changed': [data: ChatHistoryChange]
   'chat-server:info': [info: ChatServerInfo]
   'chatWindow:changed': [change: ChatWindowsChange]
+  // 「伝える」: words for a consultation this window shows (or, in the main window, one to open), and one taken back.
+  'relay:offer': [offer: RelayOffer]
+  'relay:withdrawn': [withdrawn: { relayId: string }]
   // To the main window only: a consultation's window asked to open this file (checked by main).
   'chatWindow:fileRequested': [request: ChatWindowFileRequest]
   /** The member closes the main window or quits: save the open tabs first, then answer app:closeResponse. */
@@ -1458,6 +1467,11 @@ export interface ElectronAPI {
   // Chat server (for useChat transport)
   getChatServerInfo: Invoke<'chat-server:getInfo'>
   markOwnWords: Invoke<'chat:markOwnWords'>
+  beginRelay: Invoke<'relay:begin'>
+  requeueRelay: Invoke<'relay:requeue'>
+  settleRelay: Invoke<'relay:settle'>
+  onRelayOffer: Subscribe<'relay:offer'>
+  onRelayWithdrawn: Subscribe<'relay:withdrawn'>
   onChatServerInfo: Subscribe<'chat-server:info'>
 
   // Consultations in windows of their own
