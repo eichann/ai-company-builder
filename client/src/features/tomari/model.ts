@@ -1,6 +1,7 @@
 // とまり's conversation screen (piece T10), pure: the words of 「ここで覚え直しました」 and of 「とまりが覚えていること」.
 import type { ConsultationTopic } from '../../../shared/consultation-topics'
 import type { TomariScreenView } from '../../../shared/tomari-screen'
+import { WATCH_NAME } from '../../../shared/thing-words'
 
 export const TOMARI_EMPTY_HINT = 'ちょっと聞きたいこと、頼みたいことを書いてください。とまりは前の話を覚えています。'
 export const TOMARI_PLACEHOLDER = 'とまりに話しかける（⌘Enter で送る）'
@@ -54,7 +55,7 @@ export const memoRecordIds = (view: Pick<TomariScreenView, 'memo'> | null): stri
 
 export const TOMARI_TALK_LABEL = 'とまりに話しかける'
 /** What ⌘K finds 「とまりに話しかける」 by, besides its title. */
-export const TOMARI_TALK_WORDS: readonly string[] = ['とまり', 'tomari', '話しかける', 'はなしかける', '頼む', 'たのむ']
+export const TOMARI_TALK_WORDS: readonly string[] = [WATCH_NAME, 'tomari', '話しかける', 'はなしかける', '頼む', 'たのむ']
 export const TOMARI_TALK_WAITING = 'とまりが考えています…'
 
 /** Why a send from the box or the strip got no answer (the chat's answer, or nobody took it). */
