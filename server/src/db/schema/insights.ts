@@ -61,7 +61,7 @@ export const insightSchema = `
     --            again counts nothing)
     --   count    how many
     --   members  how many different members the count comes from (insight_daily_members); the admin's read shows
-    --            a figure only from 5 members up (INSIGHT_COUNTS_MIN_MEMBERS), each event on its own
+    --            a figure only from 5 members up (SMALL_GROUP_FLOOR), each event on its own
     CREATE TABLE IF NOT EXISTS insight_daily_counts (
       company_id TEXT NOT NULL REFERENCES companies(id) ON DELETE CASCADE,
       day TEXT NOT NULL,
