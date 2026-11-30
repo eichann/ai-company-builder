@@ -128,9 +128,9 @@ function CompanyChatPanel({ userId, departmentPath, activeDepartment, slashComma
   const showPinned = pinnedShown && !!pinned
   const setActiveTabId = useCallback((id: string) => { setPinnedShown(false); showTab(id) }, [showTab])
   const createNewTab = useCallback(() => { setPinnedShown(false); return createTab() }, [createTab])
-  const openSession = useCallback((sessionId: string, options?: { activate?: boolean }) => {
+  const openSession = useCallback((sessionId: string, options?: { activate?: boolean }): string => {
     if (options?.activate !== false) setPinnedShown(false)
-    openSessionTab(sessionId, options)
+    return openSessionTab(sessionId, options)
   }, [openSessionTab])
 
   // 「別ウィンドウで開く」: consultations other windows show, and moving one there.
