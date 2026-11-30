@@ -6,6 +6,7 @@ import { WarningCircle } from '@phosphor-icons/react'
 import { Button, Callout, Card, SubHeading } from '../../../shared/ui/primitives'
 import { CONTEXT_COMPACTION_LENGTHS, type ContextCompactionLength } from '../../../../shared/agents/context-compaction'
 import { defaultTomariCallKey, tomariCompactionNote } from '../../../../shared/tomari-settings'
+import { WATCH_NAME } from '../../../../shared/thing-words'
 import { voiceShortcut } from '../../voice/voiceShortcut'
 import { useTomariSettings } from '../hooks/useTomariSettings'
 import { catchCallKey, formatCallKey } from '../tomariCallKey'
@@ -35,7 +36,7 @@ export function TomariSettingsCard() {
   return (
     <Card className="space-y-4 p-5">
       <div data-tomari-settings ref={loadRef} className="space-y-4">
-        <SubHeading>とまり</SubHeading>
+        <SubHeading>{WATCH_NAME}</SubHeading>
         <div>
           <p id="tomari-length-label" className="text-body font-medium text-text">とまりが覚え直すまでの長さ</p>
           <p className="mt-1 text-small leading-relaxed text-text-muted">

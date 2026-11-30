@@ -28,6 +28,9 @@
 // 2026-11-29: 3.2 → 3.3 MiB (owner's standing rule: take the recommendation; asked in the pull request). next/ux-stage-4
 // stood at 3,353,264 bytes (2 KB under); 「AI に直してもらう」 (UX check 9 PR5: the card, the request and its words to
 // the AI, +15.1 KB) passed it. Lazy chunks count here, so splitting would not lower it; the 50 KB growth guard stays.
+// 2026-11-30: 3.3 → 3.4 MiB (owner's standing rule: take the recommendation; asked in the pull request). next/tomari-stage-1
+// stood at 3,453,555 bytes (6.6 KB under); とまり's settings card (T14: the four steps, the call key, the notes, +8.9 KB)
+// passed it, and the stage's later screens (T10, T11) would too. The 50 KB growth guard per pull request stays.
 //
 // Usage: node scripts/check-bundle-size.mjs [distDir] [--budget-mib N] [--base baseDistDir] [--max-growth-kb N]
 import fs from 'node:fs'
@@ -40,7 +43,7 @@ for (let i = 0; i < args.length; i++) {
   if (args[i].startsWith('--')) options.set(args[i], args[++i])
   else positional.push(args[i])
 }
-const budgetMiB = options.has('--budget-mib') ? Number(options.get('--budget-mib')) : 3.3
+const budgetMiB = options.has('--budget-mib') ? Number(options.get('--budget-mib')) : 3.4
 const maxGrowthKb = options.has('--max-growth-kb') ? Number(options.get('--max-growth-kb')) : 50
 const dist = positional[0] ?? 'dist'
 
