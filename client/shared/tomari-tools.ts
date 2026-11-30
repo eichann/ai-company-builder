@@ -23,9 +23,10 @@ export const TOMARI_TOOLS: TurnTools = Object.freeze({
 
 /**
  * A consultation とまり handed work to (T7, design §5-2, D7, piece T8): an ordinary consultation's tools, except that it
- * makes no record naming another person and runs no action that takes or tells anyone — asking someone is the 「頼む案」
- * card the member presses (`ask-proposals.ts`). It stays so after the member writes in it (the tools follow who started
- * the consultation, never the turn). An ordinary consultation keeps `CONSULTATION_TOOLS` (U4 is stage 2).
+ * makes no record naming another person and runs no record action that takes or tells anyone — asking someone is the
+ * 「頼む案」 card the member presses (`ask-proposals.ts`). Its other tools are an ordinary consultation's (plugin writes,
+ * 決めたこと, job proposals, 「ブラウザ操作」 stay: the owner's call). It stays so after the member writes in it (the tools
+ * follow who started the consultation, never the turn). An ordinary consultation keeps `CONSULTATION_TOOLS` (U4: stage 2).
  */
 export const TOMARI_HANDED_TOOLS: TurnTools = Object.freeze({ ...CONSULTATION_TOOLS, othersInRecords: false })
 

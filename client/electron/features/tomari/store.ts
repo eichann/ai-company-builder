@@ -550,8 +550,9 @@ export function createTomariStore(deps: TomariStoreDeps) {
 
     /**
      * T8 (D7): とまり started this consultation for the member signed in now, in any company of theirs on this PC — the
-     * chat's narrowing knows only the conversation. A company whose file does not read says nothing (an unreadable file
-     * holds no request either). Throws when the folder of the member's files cannot be listed (the caller narrows then).
+     * chat's narrowing knows only the conversation. Throws when it cannot tell — the member's folder cannot be listed, or
+     * a company's file did not read or was put back from its backup (it may lack the newest handoff) and does not name
+     * the conversation — so the caller narrows (never wider).
      */
     startedByTomariAnywhere(sessionId: string): boolean {
       const userId = deps.userId()
@@ -561,7 +562,15 @@ export function createTomariStore(deps: TomariStoreDeps) {
         if ((e as NodeJS.ErrnoException).code === 'ENOENT') return false
         throw e
       }
-      return companies.some(companyId => TOMARI_ID_RE.test(companyId) && (read(companyId)?.state.requests.some(r => r.handoff?.sessionId === sessionId) ?? false))
+      let unsure = false
+      for (const companyId of companies) {
+        if (!TOMARI_ID_RE.test(companyId)) continue
+        const view = read(companyId)
+        if (view?.state.requests.some(r => r.handoff?.sessionId === sessionId)) return true
+        if (!view || view.health !== 'ok') unsure = true
+      }
+      if (unsure) throw new Error('とまりの記録を読めないため、とまりが始めた相談か確かめられません。')
+      return false
     },
   }
 }

@@ -100,14 +100,20 @@ const CARD: AskProposalCardRef = {
   place: { folder: '営業部' }, basis: { recordId: BASIS, version: 7 }, at: '2026-11-30T10:00:00.000Z',
 }
 
-function fakePort(opts: { version?: number; notFound?: boolean; found?: Array<{ id: string; type: string; title: string; finished?: true }>; searchFails?: boolean } = {}) {
+function fakePort(opts: { version?: number; notFound?: boolean; found?: Array<{ id: string; title: string; askedOfOthers?: true }>; searchFails?: boolean; me?: string } = {}) {
   const created: unknown[] = []
+  const read: string[] = []
   const port = {
-    getRecordCard: async () => opts.notFound ? { success: false, notFound: true, error: 'x' } : { success: true, card: { version: opts.version ?? 7 } },
-    searchRecords: async () => opts.searchFails ? { success: false, offline: true, error: 'オフライン' } : { success: true, available: true, total: 0, records: opts.found ?? [] },
+    getConsultationTopics: async (_c: string, ids: string[]) => {
+      read.push(...ids)
+      return { success: true, topics: { [BASIS]: opts.notFound ? null : { own: { id: BASIS, title: 't', version: opts.version ?? 7 }, bundle: null } } }
+    },
+    getTaskList: async () => opts.searchFails ? { success: false, offline: true, error: 'オフライン' } : { success: true, data: { available: true, listDepartmentIds: null, me: opts.me ?? 'user_me', items: opts.found ?? [] } },
+    // The card read: it would tell the server the member opened the record — never used by the press.
+    getRecordCard: async () => { throw new Error('the press must not open the record') },
     createTask: async (_c: string, input: unknown) => { created.push(input); return { success: true, recordId: 'task-made000001' } },
   } as unknown as AskProposalPort
-  return { port, created }
+  return { port, created, read }
 }
 
 test('the press creates the member\'s own やること through tasks:create, at the place the card shows', async () => {
@@ -122,7 +128,11 @@ test('the press creates the member\'s own やること through tasks:create, at 
   assert.deepEqual(company.created, [{ title: CARD.title, assignee: 'user_ito', due: '2026-12-04' }])
 })
 
-test('the press reads again first: a changed or missing record, or no answer, creates nothing', async () => {
+test('the press reads again first (a plain read): a changed or missing record, no answer, or the member themself creates nothing', async () => {
+  const self = fakePort({ me: 'user_ito' })
+  assert.equal((await pressAskProposal(CARD, CARD.title, self.port)).kind, 'self')
+  assert.deepEqual(self.created, [])
+  assert.deepEqual(self.read, [BASIS])
   for (const [opts, kind] of [[{ version: 8 }, 'changed'], [{ notFound: true }, 'gone'], [{ searchFails: true }, 'error']] as const) {
     const f = fakePort(opts)
     assert.equal((await pressAskProposal(CARD, CARD.title, f.port)).kind, kind)
@@ -131,11 +141,11 @@ test('the press reads again first: a changed or missing record, or no answer, cr
 })
 
 test('an open やること of the same title is not asked again (a second press, a card shown after a restart)', async () => {
-  const f = fakePort({ found: [{ id: 'task-made000001', type: 'task', title: ' 見積もりの確認 ' }] })
+  const f = fakePort({ found: [{ id: 'task-made000001', title: ' 見積もりの確認 ', askedOfOthers: true }] })
   assert.deepEqual(await pressAskProposal(CARD, CARD.title, f.port), { kind: 'already', recordId: 'task-made000001' })
   assert.deepEqual(f.created, [])
-  // A finished one, another kind, or a close title is not the same request.
-  const g = fakePort({ found: [{ id: 'task-old', type: 'task', title: '見積もりの確認', finished: true }, { id: 'project-x', type: 'project', title: '見積もりの確認' }, { id: 'task-y', type: 'task', title: '見積もりの確認2' }] })
+  // One not asked of someone else by the member (their own, one finished today) or a close title is not the same request.
+  const g = fakePort({ found: [{ id: 'task-own', title: '見積もりの確認' }, { id: 'task-y', title: '見積もりの確認2', askedOfOthers: true }] })
   assert.equal((await pressAskProposal(CARD, CARD.title, g.port)).kind, 'done')
 })
 
@@ -209,6 +219,13 @@ test('"handed" comes from とまり\'s file of the member signed in now, in any 
   user = 'user_b'
   assert.equal(store.startedByTomariAnywhere('s1'), false, 'another account\'s とまり says nothing')
   assert.ok(fs.existsSync(path.join(root, 'tomari', 'user_a', 'co2')))
+  // A company's file that does not read (and has no good backup) cannot tell: the answer throws, so the turn narrows.
+  user = 'user_a'
+  const broken = createTomariStore({ dir: () => path.join(root, 'tomari'), userId: () => user, session: () => `cookie-${user}`, log: { warn: () => {} } })
+  fs.mkdirSync(path.join(root, 'tomari', 'user_a', 'co3'), { recursive: true })
+  fs.writeFileSync(path.join(root, 'tomari', 'user_a', 'co3', 'state.json'), '{ not json')
+  assert.equal(broken.startedByTomariAnywhere('s1'), true, 'found in a company that reads')
+  assert.throws(() => broken.startedByTomariAnywhere('s2'))
 })
 
 // ─── The nudge ───────────────────────────────────────────────────────────────────────────────

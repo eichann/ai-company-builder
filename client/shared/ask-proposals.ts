@@ -11,8 +11,8 @@
  * - Nothing is created before ［頼む］. The press is the member's own create through the app's `tasks:create` with their
  *   session (the server decides it as for the task list's 「頼む」: who may be asked, where it is placed, acceptance).
  * - The press reads again first, with the member's session: the record it was proposed from (`basis`) must still be at
- *   the version the AI read, else nothing is created; and an open やること of the same title the member already sees
- *   means it was asked already (a second press, a card shown again after a restart): nothing is created again.
+ *   the version the AI read, else nothing is created; and an open やること of the same title the member already asked of
+ *   someone else means it was asked already (a second press, a card shown again after a restart): nothing again.
  * Pure: main, the renderer and tests use it.
  */
 import { appCardKind } from './app-card'
@@ -84,12 +84,13 @@ export function readAskProposalCard(data: unknown): AskProposalCardRef | undefin
 }
 
 /**
- * Whether the やること was asked already: an open やること of exactly this title among what the member reads now (the
- * press's re-read). Exact title only (NFC, trimmed), never a close one; a finished one does not count.
+ * Whether the やること was asked already: among the member's open やること asked of someone else (the task list's
+ * `askedOfOthers`, read again at the press), one of exactly this title (NFC, trimmed; never a close one). A finished one
+ * does not count.
  */
-export function askedAlready(title: string, found: ReadonlyArray<{ id: string; type: string; title: string; finished?: true }>): string | null {
+export function askedAlready(title: string, items: ReadonlyArray<{ id: string; title: string; askedOfOthers?: true }>): string | null {
   const want = title.normalize('NFC').trim()
-  return found.find(r => r.type === 'task' && !r.finished && r.title.normalize('NFC').trim() === want)?.id ?? null
+  return items.find(r => r.askedOfOthers === true && r.title.normalize('NFC').trim() === want)?.id ?? null
 }
 
 /** The card's words (the app's, never the AI's). */
@@ -118,6 +119,7 @@ export const ASK_PROPOSAL_WORDS = {
   already: '同じ件名の、まだ終わっていないやることがもうあります。重ねて頼まないよう、何も作っていません。',
   openMade: 'やることを開く',
   unknownPerson: 'この人に頼めるか確かめられませんでした。何も作っていません。',
+  self: '頼む相手があなた自身になっています。何も作っていません。自分のやることは、とまりに「やることにして」と頼んでください。',
 } as const
 
 /** 「頼む案」. The app's card kind (app-card.ts): it waits for the member's ［頼む］ or ［やめる］. */

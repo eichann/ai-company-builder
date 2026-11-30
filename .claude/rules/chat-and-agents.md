@@ -876,20 +876,29 @@ modules**, types too (`architecture-boundaries.test.ts`; a general module takes 
   `records/ask-proposal-tool.ts`). Giving a やること to another person reaches them at once, so **とまり's turn and every
   consultation とまり started** (`tomariTurnNarrowing`'s `isHanded`, required: main.ts passes
   `TomariStore.startedByTomariAnywhere` — any request of the signed-in member's とまり, in any of their companies on this PC,
-  whose handoff names the conversation; a throw narrows) never create one: the handed consultation's tools are
+  whose handoff names the conversation; it throws when it cannot tell — a company's file unreadable or put back from its
+  backup —, and a throw narrows) never create one: the handed consultation's tools are
   `TOMARI_HANDED_TOOLS` (an ordinary consultation's, with `othersInRecords: false`: `records_create` refuses a person field
-  with `OTHERS_NOT_HERE`, makes only the member's own owner-only record, and no action that takes or tells a person). It
-  stays so after the member writes in it (the tools follow who started it, never the turn). Both get
+  with `OTHERS_NOT_HERE`, makes only the member's own owner-only record, and no record action that takes or tells a
+  person). It stays so after the member writes in it (the tools follow who started it, never the turn) for as long as
+  とまり keeps the request (「全部忘れる」, or a finished request dropped past the file's limit, makes it an ordinary
+  consultation again, as §5-2's "the member's own words make it ordinary"). **Still open in a handed consultation** (owner's
+  call, listed in the PR): connector plugins' writes and approval requests, `decisions_record`, job proposals, 「ブラウザ操作」
+  and the member's own MCP connectors — only records naming a person are closed here. Both get
   `records_propose_ask { title, assignee, due?, folder | wholeCompany | bundleId, basisId? }` as a narrowed turn's read
   (not offered by `records/tools.ts`): it **writes nothing** — the 案件 and the record it came from (`basisId`) are read with
   the turn's token (missing / unreadable → no card), exactly one place is required (`PLACE_NEEDED`: the AI asks the
   member), the folder is a company path (`shareFolderOf`) — and draws the card (`data-ask-proposal`, stored as
   `askProposals`, `awaitsAnswer`): title (editable in place), the person's name read with the member's session when shown
   (`absences:get`'s members; not a member now or not read → ［頼む］ disabled), due and 見られる人. ［頼む］
-  (`pressAskProposal`, session only) reads the source record again — another version, or gone, creates nothing —, then
-  looks for an open やること of exactly that title the member reads (`recordViews:search`, `askedAlready`: a second press
+  (`pressAskProposal`, session only) reads the source record again as a plain read (`recordViews:topics`, which now also
+  answers `version`, additive; never the card read's 「開いた」 signal) — another version, or gone, creates nothing —, refuses
+  the member themself as the person (`self`), then
+  looks for an open やること of exactly that title the member asked of someone else (`tasks:list` read fresh, its
+  `askedOfOthers` items, `askedAlready`; up to the list's 200 open requests: a second press
   or a card shown again after a restart creates nothing again), then the app's `tasks:create` as the task list's 「頼む」
-  (acceptance, place and who may be asked are the server's). An ordinary consultation is unchanged (it still creates for others; U4 is stage 2).
+  (acceptance, place and who may be asked are the server's). Two windows pressing the same card at the same moment can both
+  pass the look-up (no server-side key yet). An ordinary consultation is unchanged (it still creates for others; U4 is stage 2).
   **「ひとこと（あなたが貼る）」** (D8 stage 1, `client/shared/nudge-texts.ts`, `features/tomari/nudge-tool.ts`): とまり's
   `nudge_text_draft { text, person?, recordId? }` draws a card the member edits and copies (［コピーする］, the clipboard
   only); ACB sends nothing (the in-ACB notice is U2). Test: `client/tests/tomari-ask-proposals.test.ts` (each guard

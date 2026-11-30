@@ -505,28 +505,37 @@ export async function pressShareProposal(card: ShareProposalCardRef, port: Share
 
 /**
  * 「頼む案」 (ask-proposals.ts): ［頼む］ is the member's own press — every read and the create with their session in main.
- * First the record it was proposed from, read again (still the version the AI read?), then whether an open やること of this
- * title is there already (pressed before, or the card shown again after a restart), then the app's `tasks:create`, as the
+ * First the record it was proposed from, read again (still the version the AI read?), then whether the member asked an
+ * open やること of this title already (the task list, read fresh: pressed before, or the card shown again after a restart),
+ * then the app's `tasks:create`, as the
  * task list's 「頼む」. Anything not as expected creates nothing. The AI has no path to it.
  */
-export type AskProposalPort = ElectronPort<'getRecordCard' | 'searchRecords' | 'createTask'>
+export type AskProposalPort = ElectronPort<'getConsultationTopics' | 'getTaskList' | 'createTask'>
 
 export type AskProposalOutcome =
-  | { kind: 'done'; recordId: string } | { kind: 'already'; recordId: string } | { kind: 'changed' } | { kind: 'gone' } | { kind: 'error'; text: string }
+  | { kind: 'done'; recordId: string } | { kind: 'already'; recordId: string } | { kind: 'changed' } | { kind: 'gone' } | { kind: 'self' }
+  | { kind: 'error'; text: string }
 
 const OFFLINE_TEXT = 'サーバーにつながりませんでした。もう一度お試しください。'
 
 export async function pressAskProposal(card: AskProposalCardRef, title: string, port: AskProposalPort = window.electronAPI): Promise<AskProposalOutcome> {
   if (card.basis) {
+    // A plain read (never the card read's 「開いた」 signal): a version not answered is not the card's.
     let now
-    try { now = await port.getRecordCard(card.companyId, card.basis.recordId) } catch { now = null }
-    if (!now || !now.success) return now && 'notFound' in now && now.notFound ? { kind: 'gone' } : { kind: 'error', text: now && !now.success ? now.error : OFFLINE_TEXT }
-    if (now.card.version !== card.basis.version) return { kind: 'changed' }
+    try { now = await port.getConsultationTopics(card.companyId, [card.basis.recordId]) } catch { now = null }
+    if (!now || !now.success) return { kind: 'error', text: now && !now.success ? now.error : OFFLINE_TEXT }
+    const topic = now.topics[card.basis.recordId]
+    if (topic === undefined) return { kind: 'error', text: OFFLINE_TEXT }
+    if (topic === null) return { kind: 'gone' }
+    if ((topic.own ?? topic.bundle)?.version !== card.basis.version) return { kind: 'changed' }
   }
-  let found
-  try { found = await port.searchRecords(card.companyId, title) } catch { found = null }
-  if (!found || !found.success) return { kind: 'error', text: found && !found.success ? found.error : OFFLINE_TEXT }
-  const made = askedAlready(title, found.records)
+  let list
+  try { list = await port.getTaskList(card.companyId, { fresh: true }) } catch { list = null }
+  if (!list || !list.success) return { kind: 'error', text: list && !list.success ? list.error : OFFLINE_TEXT }
+  if (!list.data.available) return { kind: 'error', text: 'この会社では、やることの一覧を使っていません。' }
+  // The member themself: no one to ask (`tasks:create` would make their own やること, not what the card says).
+  if (list.data.me === card.assignee) return { kind: 'self' }
+  const made = askedAlready(title, list.data.items)
   if (made) return { kind: 'already', recordId: made }
   const place = card.place
   let r

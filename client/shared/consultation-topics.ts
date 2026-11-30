@@ -19,6 +19,8 @@ export interface TopicRecordLook {
   kindName: string
   /** Its state in members' words (「未着手」), when it has one (additive: an older main sends none). */
   stateLabel?: string | null
+  /** Its version now (a card's re-read compares it: 「頼む案」; additive: an older main sends none). */
+  version?: number
 }
 
 /**
@@ -46,7 +48,7 @@ type Defs = ReadonlyMap<string, Pick<TypeDefinition, 'label' | 'implements'> & P
 function lookOf(r: RecordDetail['record'], defs: Defs): TopicRecordLook {
   const def = defs.get(r.type)
   const thing = { type: r.type, typeLabel: def?.label ?? null, implements: def?.implements, state: r.state }
-  return { id: r.id, title: r.title || '（名前なし）', thing: thingKindOf(thing), typeLabel: def?.label ?? null, kindName: thingName(thing), stateLabel: stateWord(r.state, r.type, def?.stateLabels) }
+  return { id: r.id, title: r.title || '（名前なし）', thing: thingKindOf(thing), typeLabel: def?.label ?? null, kindName: thingName(thing), stateLabel: stateWord(r.state, r.type, def?.stateLabels), version: r.version }
 }
 
 /** The record's own title in a topics answer (a 案件 answers as its bundle look); null when the member cannot read it. */

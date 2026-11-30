@@ -42,6 +42,7 @@ export const AskProposalCard = memo(function AskProposalCard({ card, port }: { c
       else if (r.kind === 'already') setOutcome({ tone: 'info', text: W.already, final: true, recordId: r.recordId })
       else if (r.kind === 'changed') setOutcome({ tone: 'warn', text: W.changed, final: true })
       else if (r.kind === 'gone') setOutcome({ tone: 'info', text: W.gone, final: true })
+      else if (r.kind === 'self') setOutcome({ tone: 'info', text: W.self, final: true })
       else setOutcome({ tone: 'error', text: r.text, final: false })
       if (r.kind !== 'error') answered?.(card.id)
     } finally {
