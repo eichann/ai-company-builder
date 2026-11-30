@@ -733,6 +733,22 @@ test('editing a message resends it like a normal send: saved first without the l
   await expect(page.locator('[title="営業部/価格表/2026-10改定.pdf"]').locator('visible=true')).toBeVisible()
 })
 
+// 「本人の頼み」 (shared/own-words.ts): the composer's send carries main's mark for exactly its words; a message the app sends
+// in the member's place (a Skill's 実行) never asks for one, so the AI never takes it as the member's own request.
+test('own words: the member\'s send carries the mark for its words; a message the app sends carries none', async ({ page }) => {
+  await openPreview(page, 'chat-header', { list: 'open', turn: 'manual' })
+  const bodies = () => chat(page, c => c.requests.filter(r => r.path === '/api/chat').map(r => r.body as { ownWordsMarks?: string[] }))
+  await expect(input(page)).toBeVisible()
+  await send(page, 'この3件を完了にして')
+  await expect.poll(async () => (await bodies()).length).toBe(1)
+  expect((await bodies())[0].ownWordsMarks).toEqual(['mark:この3件を完了にして'])
+  await turnStarted(page)
+  await chat(page, c => c.finish())
+  await page.evaluate(() => (window as unknown as { __acbCommands: { run: (id: string, args: unknown) => Promise<unknown> } }).__acbCommands.run('chat.newConsultation', { message: '/monthly-report ' }))
+  await expect.poll(async () => (await bodies()).length).toBe(2)
+  expect((await bodies())[1].ownWordsMarks).toBeUndefined()
+})
+
 // chat.newConsultation is what a skill's 実行 runs; chat.insertText fills the composer (commands.md).
 test('chat commands: a new consultation sends its message; inserted text waits in the composer; another pane is not reached', async ({ page }) => {
   await openPreview(page, 'chat-header', { list: 'open', turn: 'manual' })

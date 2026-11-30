@@ -416,7 +416,8 @@ agent), renderer `SecondOpinionQuote.tsx`. Tests `client/tests/second-opinion.te
   conversation (①… → 直しました / そのままにしました, 「どうしますか？」). The other AI's own words are
   a folded quote 「Codex の答えを全部見る」 after the reply's text: a `data-second-opinion` part,
   stored with the reply as `secondOpinions`, drawn as plain text (no links, no images).
-- **Only when the member asked.** `askedTargets(asker, messages)`: the request's last message
+- **Only when the member asked.** `askedTargets(asker, messages)`, only in a turn with the person's own words ("The
+  person's own words": a redeemed mark): the request's last message
   must be the member's own (not one the app composed, `appInstruction`) and name the agent
   (registry `askNames`, case-insensitive). Only then does the turn get the tool (`ask_codex`,
   `ask_claude_code` on MCP server `acb_second_opinion`, one per named agent); in any other turn
@@ -482,12 +483,49 @@ A member's proposal of a time job (`job_proposal_places`, `job_proposal_create`,
 only to a consultation the member is in — the chat server passes `jobProposals` false for every 「AI の番」, job run and
 step consultation, and the tools need an `act` token not bound to a run (`RecordTurnAccess.boundToRun`); the candidate
 becomes the app's card, and only the member's press submits it (`jobs.md` "Member proposals" "The app (PR C)").
-A turn the member started with their own words asks its token with `memberTurn` (`records.md` "The AI at the member's
-request"): only then may the AI complete the member's やること / end their 返事のお願い when they ask, each shown on one card
+A turn the member started with their own words — this turn's redeemed mark ("The person's own words") — asks its token
+with `memberTurn` (`records.md` "The AI at the member's request"): only then may the AI complete the member's やること / end their 返事のお願い when they ask, each shown on one card
 per turn with ［取り消す］ (`client/shared/ai-asked.ts`).
 In such a turn (the create tool really offered, never an unattended step: `repeatAskForTurn`) main may add a one-time
 question 「毎週同じ時間にやりましょうか？」 for a company Skill used on 3 distinct days (`jobRepeatAsk`, `jobs.md` "Asking after
 repeats (PR D)").
+
+## The person's own words (「本人の頼み」, とまり T4, 2026-11-30)
+
+`client/shared/own-words.ts` (pure: limits, `OwnWords`, `appLineOf`, `isOwnWordsFragment`), main's marks
+`electron/features/chat/own-words.ts` (`createOwnWordsMarks`, `isSendPress`), `chat:markOwnWords`
+(`features/chat/own-words-ipc.ts`), the shell's `watchWindowInput` (`electron-adapter.ts`, every app window).
+
+- **Where the mark comes from**: the shell reports each app window's real input — `before-input-event` (keys) and
+  `input-event` (pointer) see only input from the OS; a page's synthetic event, a script's `click()`, a document view
+  (its own webContents), another consultation or an agent never reaches them. A **send press** is Enter held down once
+  (⌘Enter too; not a repeat) or a pointer press. At such a press the renderer asks `chat:markOwnWords(company,
+  conversation, text)`; main gives a mark only from the main frame of a window that shows that consultation
+  (chat-windows `showsConsultation`), only within `OWN_WORDS_PRESS_MS` (5 s) of a press on that very window, and one
+  press gives one mark (the press is used up). Only what the press is leaves the shell (type, key name), never text.
+- **One turn**: the mark is bound to the company, the conversation and the exact text, lives `OWN_WORDS_MARK_TTL_MS`
+  (1 h: a message sent while the AI works waits for the turn), and the chat server redeems it once
+  (`redeemOwnWords`, the request's `ownWordsMarks`): every named mark is used up whatever the answer, and the turn's
+  `OwnWords` exist only when each is live, of this company and conversation, and their texts joined with
+  `QUEUED_SENDS_SEPARATOR` are exactly the request's latest member text (`latestMemberText`). Waiting messages carry
+  the marks issued at their own presses (`QueuedSend.ownWordsMark`); the merged message carries marks only when every
+  part has one (`mergeQueuedSends`). A retry, 「やり直す」 (regenerate), a resume, a re-delivery after compaction, the
+  next turn, an `appSent` / app-instruction message, a step's run or consultation: no own words.
+- **What depends on it today**: the records token's `memberTurn` (`records.md` "The AI at the member's request") and
+  「もう一方の AI に聞く」's `askedTargets` are given only in a turn with own words. Later とまり pieces (T6 「伝える」, ①
+  ［答える］, ③ the review hand-off) ask `isOwnWordsFragment(fragment, ownWords)`: verbatim in one of the turn's texts,
+  only white space and NFC may differ, never across two texts; anything else is a proposal the person presses.
+- **App lines** (`metadata.appLine`, とまり's 「終わりました」): never the person's words, and a request ending with one is
+  refused (400 `APP_LINE_NO_TURN`) — an app line never starts the AI.
+- **What it does not prove**: main cannot see what was typed (IME), so a mark proves a real press on that window just
+  before, not that the text is what the fingers typed; a renderer taken over could still mark its own text at the
+  person's next press. The server's checks (the setting, the record's fields, the run, the cap) stay what decides.
+- Tests: `client/tests/own-words.test.ts` (presses, one press one mark, windows, redeem once / words / conversation /
+  expiry / order, waiting messages, the IPC sender check, fragments, the chat server's `memberTurn` only with a
+  redeemed mark and never the next turn, an app line starts nothing), `tests/ipc-own-words.test.ts` (the real main:
+  only the window's own send press, a subframe refused), `tests/chat-panel-helpers.test.ts` (one request carries the
+  marks), `tests/ui/chat-panel.spec.ts` 「own words: …」 (the composer's send carries the mark, a Skill's 実行 none) —
+  mutation-checked.
 
 ## Instructions while the AI works (steering)
 

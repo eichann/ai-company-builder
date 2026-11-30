@@ -271,6 +271,8 @@ installElectronAPI({
   listChatWindows: async () => [],
   onChatWindowsChanged: windowChanges.subscribe,
   getChatServerInfo: async () => ({ port: PORT, authToken: 'preview' }),
+  // 「本人の頼み」: main would give a mark only at a press it saw; here every ask gets one named after its words.
+  markOwnWords: async (_companyId, _conversationId, text) => ({ mark: `mark:${text}` }),
   getClaudeCodeStatus: async (root) => {
     signInCalls.statusRoots.push(root)
     return signedOut

@@ -1,5 +1,6 @@
 import type { UIMessage } from 'ai'
 import { STEER_PART_TYPE } from '../../../shared/steer'
+import { QUEUED_SENDS_SEPARATOR } from '../../../shared/own-words'
 
 // Messages the member sends while the AI works (shared/steer.ts): pushed into
 // the running turn when the agent can take them, otherwise they wait above the
@@ -12,6 +13,8 @@ export interface QueuedSend {
   filePaths?: string[]
   /** Its `data-steer` part, when the agent took it but did not read it in time. */
   steerPartId?: string
+  /** 「本人の頼み」: main's mark for this text, issued at the press that sent it (shared/own-words.ts). */
+  ownWordsMark?: string
 }
 
 /** The part id the chat server gave a steered instruction (`data-steer`). */
@@ -29,13 +32,18 @@ export function withoutSteerParts(messages: UIMessage[], ids: ReadonlySet<string
 }
 
 /** All waiting messages as one: one more turn, not a race of several. */
-export function mergeQueuedSends(queue: readonly QueuedSend[]): { text: string; files?: File[]; filePaths?: string[] } {
+export function mergeQueuedSends(queue: readonly QueuedSend[]): { text: string; files?: File[]; filePaths?: string[]; ownWordsMarks?: string[] } {
   const files = queue.flatMap(item => item.files ?? [])
   const filePaths = [...new Set(queue.flatMap(item => item.filePaths ?? []))]
+  // The merged message is the person's own words only when every part of it is (the chat server joins the marks' texts
+  // with the same separator and compares).
+  const marks = queue.map(item => item.ownWordsMark)
+  const ownWordsMarks = marks.length > 0 && marks.every((mark): mark is string => !!mark) ? marks : undefined
   return {
-    text: queue.map(item => item.text).join('\n\n'),
+    text: queue.map(item => item.text).join(QUEUED_SENDS_SEPARATOR),
     files: files.length ? files : undefined,
     filePaths: filePaths.length ? filePaths : undefined,
+    ...(ownWordsMarks ? { ownWordsMarks } : {}),
   }
 }
 

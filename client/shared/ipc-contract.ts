@@ -903,6 +903,8 @@ export interface IpcInvokeChannels {
   'chatHistory:patchSession': { args: [companyId: string, sessionId: string, patch: ChatMetadataPatch]; result: ChatSession | null }
   'chatHistory:deleteSession': { args: [companyId: string, sessionId: string]; result: boolean }
   'chat-server:getInfo': { args: []; result: ChatServerInfo | null }
+  // 「本人の頼み」 (shared/own-words.ts): a mark for the words sent at the person's real press on this window, or null.
+  'chat:markOwnWords': { args: [companyId: string, conversationId: string, text: string]; result: { mark: string | null } }
   // 「別ウィンドウで開く」 (shared/chat-windows.ts): open / focus / list / closeAll from the main
   // window only; getContext / reportStatus / openFile from a consultation's own window only.
   'chatWindow:open': { args: [sessionId: string, request: ChatWindowOpenRequest]; result: ChatWindowOpenResult }
@@ -1433,6 +1435,7 @@ export interface ElectronAPI {
 
   // Chat server (for useChat transport)
   getChatServerInfo: Invoke<'chat-server:getInfo'>
+  markOwnWords: Invoke<'chat:markOwnWords'>
   onChatServerInfo: Subscribe<'chat-server:info'>
 
   // Consultations in windows of their own

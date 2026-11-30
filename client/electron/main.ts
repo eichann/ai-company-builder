@@ -55,6 +55,8 @@ import { registerFsIpc } from './features/fs/ipc'
 import { registerReplyPagesIpc } from './features/reply-pages/ipc'
 import { wireSync } from './features/sync/wire'
 import { createChatServerConfig } from './features/chat/server-config'
+import { createOwnWordsMarks } from './features/chat/own-words'
+import { registerOwnWordsIpc } from './features/chat/own-words-ipc'
 import { registerSkillsIpc } from './features/skills/ipc'
 import { createShelfClient } from './features/skill-shelf/client'
 import { registerSkillShelfIpc } from './features/skill-shelf/ipc'
@@ -199,8 +201,12 @@ let closeChatWindowsWithMain = () => {}
 let onMainWindowFocus = () => {}
 // Set once sync is wired (below): closing the window waits for a running sync.
 let syncBeforeClose: { isRunning(): boolean; whenIdle(): Promise<void>; resumeAutomaticRuns(): void } | null = null
+// 「本人の頼み」 (features/chat/own-words.ts): the person's real presses on the app's windows, and the one-turn marks.
+const ownWordsMarks = createOwnWordsMarks()
+const windowInput = { seen: ownWordsMarks.noteInput, gone: ownWordsMarks.forgetWindow }
 // The main window; closing it first lets the renderer save every open tab.
 const mainWindowHost = createMainWindowHost({
+  input: windowInput,
   webPreferences: appPages.webPreferences,
   page: appPages.page,
   load: win => appPages.load(win),
@@ -257,6 +263,7 @@ app.on('activate', () => {
 
 // 「別ウィンドウで開く」: consultations in windows of their own (features/chat-windows).
 const chatWindowShell = createChatWindowHost({
+  input: windowInput,
   webPreferences: appPages.webPreferences,
   page: appPages.page,
   load: win => appPages.load(win, { window: 'chat' }),
@@ -282,6 +289,8 @@ const chatWindows = registerChatWindowsIpc(ipc, {
 })
 // Their status shows only in the main window's list, so they close with it.
 closeChatWindowsWithMain = () => chatWindows.closeAll()
+// A mark only for a window that shows the consultation, at a press the shell saw on it.
+registerOwnWordsIpc(ipc, { marks: ownWordsMarks, showsConsultation: (event, companyId, sessionId) => chatWindows.showsConsultation(event, companyId, sessionId) })
 /** The window showing a consultation: its own window when it has one, else the main window. */
 function webContentsForSession(appSessionId?: string): WebContents | undefined {
   const windowId = appSessionId ? chatWindows.windowForSession(appSessionId) : undefined
@@ -1063,6 +1072,8 @@ app.whenReady().then(async () => {
     // A business plugin's step run: only its step's tools (plugin-steps.md), from the claim main holds.
     const result = await startChatServer({
       ...serverConfig,
+      // 「本人の頼み」: a turn's own words only through a mark main issued at the person's press, used once.
+      redeemOwnWords: (markIds, target) => ownWordsMarks.redeem(markIds, target),
       pluginStepTools: (conversationId, step) => aiTurnClaims.pluginStepTools(conversationId, step) ?? aiTurnClaims.jobTools(conversationId, step),
       // A person step's consultation: its AI's plugin power is that step's (plugin-steps.md).
       bindPluginStep: async (companyId, conversationId, step) => {

@@ -461,6 +461,7 @@ const api: ElectronAPI = {
 
   // Chat server info (for useChat transport)
   getChatServerInfo: () => invoke('chat-server:getInfo'),
+  markOwnWords: (companyId: string, conversationId: string, text: string) => invoke('chat:markOwnWords', companyId, conversationId, text),
   onChatServerInfo: callback => subscribe('chat-server:info', callback),
 
   // Consultations in windows of their own
