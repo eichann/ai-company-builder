@@ -27,6 +27,7 @@ import { tomariTurnNarrowing } from '../electron/features/tomari/turn'
 import { createTomariStore } from '../electron/features/tomari/store'
 import { createOwnWordsMarks } from '../electron/features/chat/own-words'
 import type { RecordTurnAccess } from '../electron/records/api'
+import type { RecordToolProvider } from '../electron/records/tools'
 
 const roots: string[] = []
 after(() => { for (const r of roots) removeTempDir(r) })
@@ -252,12 +253,13 @@ test('「伝えられませんでした」 goes again only by the press, to the 
 
 test('「伝える」 is in とまり\'s turn only when handed in, with that turn\'s own words', async () => {
   const w = world()
-  const base = { isTomari: () => true, reads: () => [] }
+  const base = { isTomari: () => true, isHanded: () => false, reads: () => [] }
   const ctx = { conversationId: TOMARI, ownWords: ASKED }
-  assert.equal(tomariTurnNarrowing(base).turnOf(TOMARI)!.reads!('co1', ctx).length, 0)
+  const names = async (providers: readonly RecordToolProvider[]) =>
+    (await Promise.all(providers.map(p => p({} as RecordTurnAccess)))).flatMap(t => t?.specs.map(s => s.name) ?? [])
+  assert.ok(!(await names(tomariTurnNarrowing(base).turnOf(TOMARI)!.reads!('co1', ctx))).includes(TOMARI_RELAY_TOOL))
   const withRelay = tomariTurnNarrowing({ ...base, relay: { relay: w.relay, store: w.store, consultationTitle: () => null } }).turnOf(TOMARI)!.reads!('co1', ctx)
-  const tools = await withRelay[0]({} as RecordTurnAccess)
-  assert.deepEqual(tools?.specs.map(s => s.name), [TOMARI_RELAY_TOOL])
+  assert.deepEqual((await names(withRelay)).filter(n => n === TOMARI_RELAY_TOOL), [TOMARI_RELAY_TOOL])
 })
 
 test('the chat server hands the narrowed turn\'s tools the turn\'s own words only when the turn redeemed a mark', async () => {

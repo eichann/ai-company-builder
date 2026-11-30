@@ -137,6 +137,8 @@ export const ACB_TOOL_DISPLAYS: Readonly<Record<string, ToolDisplay>> = {
   }),
   [records('records_link_file')]: say('記録にファイルをつなぎました', '記録にファイルをつないでいます', '記録にファイルを {n} 件つなぎました', input => companyPath(input.path)),
   [records('records_propose_share')]: say('部署に出す案をカードにしました', '部署に出す案を用意しています', '部署に出す案を {n} 件カードにしました'),
+  [records('records_propose_ask')]: say('頼む案をカードにしました', '頼む案を用意しています', '頼む案を {n} 件カードにしました'),
+  [records('nudge_text_draft')]: say('ひとことの案をカードにしました', 'ひとことの案を用意しています', 'ひとことの案を {n} 件カードにしました'),
   [records('records_propose_settle')]: say('まとめて片づける案をカードにしました', 'まとめて片づける案を用意しています', 'まとめて片づける案を {n} 回カードにしました'),
   [records('records_undo')]: say('頼まれた変更を取り消しました', '頼まれた変更を取り消しています', '頼まれた変更を {n} 件取り消しました'),
   [records('records_unlink_file')]: say('記録からファイルを外しました', '記録からファイルを外しています', '記録からファイルを {n} 件外しました', input => companyPath(input.path)),
