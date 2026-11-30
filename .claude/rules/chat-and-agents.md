@@ -331,7 +331,10 @@ person chooses. `client/shared/agents/context-compaction.ts` (pure): the steps `
   (`agent-cannot-answer`). The re-summary is the `contextCompaction` item (→ `onCompacted`); `thread/compacted` is
   deprecated in the schema and was not sent.
 - The API key has no such setting (`capabilities.contextCompaction` false); it ignores the field.
-- Not here: the setting's screen and storage (T14), handing the open requests again after a re-summary (T2).
+- Not here: the setting's screen and storage (T14). Handing the open requests again after a re-summary (design §4-4,
+  invariant 16) is **T10**'s: とまり's conversation wires `onCompacted` to a one-time mark, and the next turn opens with
+  the open requests (ids and states only, from とまり's file) — not T2 (the file only keeps them) and not T3 (which only
+  reports the re-summary).
 - Tests: `client/tests/context-compaction.test.ts`, `tests/agent-connection.test.ts`, `tests/codex-connection.test.ts`
   (「とまり」 cases), `tests/agent-registry.test.ts` (bounds with the capability) — mutation-checked.
 

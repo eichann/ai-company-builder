@@ -7,6 +7,7 @@
  * - 「済みました」 comes from records and cards only (#5): `tomariRequestState` takes `TomariRequestFacts`, which
  *   holds literal states, booleans and a count — no text field, so an AI's 「伝えました」 cannot reach it (checked at
  *   compile time below, `NoText`). An unpressed card keeps it 「あなたの番です」 whatever the AI said.
+ * - A saved state is only ever `tomariRefreshed`'s answer: とまり's store takes facts, never a state.
  * - Seven states only; the top one wins (`TOMARI_REQUEST_STATES` is that order, also the list's order).
  * - 「分かりません」 when a fact cannot be confirmed: never turned into 「済みました」 or 「止まりました」 by guessing.
  * - After the app was closed, nothing restarts by itself: a handoff that was working is 「止まりました」, a word
@@ -158,6 +159,16 @@ export interface TomariListedRequest {
   state: TomariRequestState
   /** `tomariStateSince` of the current state. */
   since: number
+}
+
+/**
+ * The one place a request's state is decided (and when it began): from its facts, never from a caller's word.
+ * とまり's file keeps the answer next to the facts; the store derives it again on every change of either
+ * (`tomariStateDerived` in `tomari-file.ts`) — a put, a relay, the app's start after a close.
+ */
+export function tomariRefreshed(prev: TomariListedRequest | null, facts: TomariRequestFacts, now: number): TomariListedRequest {
+  const state = tomariRequestState(facts)
+  return { state, since: tomariStateSince(prev, state, now) }
 }
 
 /**
