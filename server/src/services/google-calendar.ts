@@ -13,10 +13,11 @@
  * Nothing is stored or logged: titles and attendees are only passed through,
  * and attendee addresses never leave this module (a count and a flag do).
  */
-import type { CalendarEvent, CalendarTodayReason } from '../../shared/core/calendar'
+import { companyTimeMs, type CalendarTodayReason } from '../../shared/core/calendar'
 import { GOOGLE_SCOPE } from '../../shared/core/google'
 import { isExternalAddress } from '../../shared/core/mail'
-import type { CalendarRead, CalendarReader } from '../ports/calendar'
+import { isPrivateEventVisibility } from '../../shared/core/minutes'
+import type { CalendarRead, CalendarReadEvent, CalendarReader } from '../ports/calendar'
 import type { GoogleResult } from './google-client'
 import type { GoogleRequester } from './google-meetings'
 
@@ -50,10 +51,12 @@ const dateOnly = (v: string | null): string | null => (v && /^\d{4}-\d{2}-\d{2}$
 
 /**
  * One Google event as the neutral shape, or null when it is not a meeting of the
- * member's day: cancelled, declined by the member, a working-location marker, or
- * outside [fromMs, toMs). All-day events are kept with `allDay` and the day's window.
+ * member's window: cancelled, declined by the member, a working-location marker, or
+ * outside [fromMs, toMs). All-day events are kept with `allDay`, spanning their own
+ * days (local midnights in `timeZone`) cut to the window — for a one-day window,
+ * exactly that day. Visibility private / confidential → `markedPrivate`.
  */
-export function calendarEventOf(raw: unknown, domain: string | null, fromMs: number, toMs: number): CalendarEvent | null {
+export function calendarEventOf(raw: unknown, domain: string | null, fromMs: number, toMs: number, timeZone: string): CalendarReadEvent | null {
   if (!isObj(raw) || raw.status === 'cancelled' || raw.eventType === 'workingLocation') return null
   const id = str(raw.id)
   if (!id || id.length > ID_MAX) return null
@@ -61,13 +64,16 @@ export function calendarEventOf(raw: unknown, domain: string | null, fromMs: num
   if (attendees.some(a => a.self === true && a.responseStatus === 'declined')) return null
 
   let start: number, end: number, allDay = false
-  if (isObj(raw.start) && dateOnly(str(raw.start.date))) {
-    // An all-day event (Google's own days; timeMin / timeMax already chose the ones covering today):
-    // shown as today's whole window.
-    if (!isObj(raw.end) || !dateOnly(str(raw.end.date))) return null
+  const startDate = isObj(raw.start) ? dateOnly(str(raw.start.date)) : null
+  if (startDate) {
+    // An all-day event: its own days (end.date is the day after the last), as the company's
+    // midnights, cut to the window.
+    const endDate = isObj(raw.end) ? dateOnly(str(raw.end.date)) : null
+    if (!endDate) return null
     allDay = true
-    start = fromMs
-    end = toMs
+    start = Math.max(fromMs, companyTimeMs(`${startDate}T00:00`, timeZone))
+    end = Math.min(toMs, companyTimeMs(`${endDate}T00:00`, timeZone))
+    if (Number.isNaN(start) || Number.isNaN(end) || end <= start) return null
   } else {
     start = Date.parse(isObj(raw.start) ? str(raw.start.dateTime) ?? '' : '')
     end = Date.parse(isObj(raw.end) ? str(raw.end.dateTime) ?? '' : '')
@@ -92,14 +98,15 @@ export function calendarEventOf(raw: unknown, domain: string | null, fromMs: num
     online,
     attendeeCount: emails.size,
     hasExternalAttendees: domain !== null && [...emails].some(e => isExternalAddress(e, [domain])),
+    markedPrivate: isPrivateEventVisibility(raw.visibility),
   }
 }
 
 export function createGoogleCalendar(deps: GoogleCalendarDeps): CalendarReader {
   return {
-    async eventsBetween(companyId, userId, fromMs, toMs): Promise<CalendarRead> {
+    async eventsBetween(companyId, userId, fromMs, toMs, timeZone): Promise<CalendarRead> {
       const domain = deps.internalDomain(companyId)
-      const events: CalendarEvent[] = []
+      const events: CalendarReadEvent[] = []
       let pageToken: string | null = null
       for (let page = 0; page < MAX_PAGES; page++) {
         const r = await deps.request(companyId, userId, {
@@ -114,7 +121,7 @@ export function createGoogleCalendar(deps: GoogleCalendarDeps): CalendarReader {
         if (!r.ok) return { ok: false, reason: calendarReasonOf(r) }
         const body = isObj(r.json) ? r.json : {}
         for (const item of Array.isArray(body.items) ? body.items : []) {
-          const e = calendarEventOf(item, domain, fromMs, toMs)
+          const e = calendarEventOf(item, domain, fromMs, toMs, timeZone)
           if (e) events.push(e)
         }
         pageToken = str(body.nextPageToken)

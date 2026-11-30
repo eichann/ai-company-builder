@@ -50,7 +50,7 @@ function setup(usable: Record<string, boolean>) {
 describe('routed role ports', () => {
   it('a call reaches the one usable connector serving the role', async () => {
     const { providers, calls } = setup({ google: true })
-    await providers.calendar.eventsBetween('c1', 'u1', 0, 1)
+    await providers.calendar.eventsBetween('c1', 'u1', 0, 1, 'Asia/Tokyo')
     await providers.mailReader.listMessages('c1', 'u1', { afterMs: 0 })
     expect(await providers.mailSender.senderAccount('c1', 'u1')).toEqual({ ok: true, account: 'google@x.example' })
     await providers.meetings.meetEvents('c1', 'u1', new Date(0), new Date(1))
@@ -59,7 +59,7 @@ describe('routed role ports', () => {
 
   it('no usable connector: an answer in the role\'s terms, and nothing is called', async () => {
     const { providers, calls } = setup({})
-    expect(await providers.calendar.eventsBetween('c1', 'u1', 0, 1)).toEqual({ ok: false, reason: 'stopped' })
+    expect(await providers.calendar.eventsBetween('c1', 'u1', 0, 1, 'Asia/Tokyo')).toEqual({ ok: false, reason: 'stopped' })
     expect(await providers.mailReader.getMessage('c1', 'u1', 'm1')).toEqual({ ok: false, reason: 'stopped' })
     expect(await providers.mailSender.senderAccount('c1', 'u1')).toEqual({ ok: false, reason: 'unavailable' })
     expect(await providers.mailSender.send('c1', 'u1', 'raw')).toMatchObject({ ok: false, kind: 'not-sent', reason: 'no-connector' })

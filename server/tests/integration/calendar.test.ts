@@ -12,6 +12,14 @@
  * - no permission / Google off / Google failing → 200, an empty list and a reason;
  * - nothing is kept: no title in any table or log line; `Cache-Control: no-store`;
  * - the answer has counts and flags only, never an attendee's address.
+ *
+ * The next days (`GET /me/calendar/upcoming`, とまり's N10), each mutation-checked too:
+ * - only the member's own calendar (a colleague's meeting never shows; nothing in the query names
+ *   another person);
+ * - at most 14 company days: `?days=` beyond, zero or malformed → 400 before any Google call, and
+ *   Google is asked for no instant past the 14th day's end;
+ * - an event marked private answers its time only: no title;
+ * - nothing kept, no address or attendee name, `no-store`.
  */
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
 import { chmodSync, rmSync, writeFileSync } from 'fs'
@@ -50,6 +58,13 @@ const SECRET = 'fake-google-secret-NOT-REAL-calendar-0123456789'
 const ts = () => new Date().toISOString()
 const SALES_TITLE = '研修導入のご相談（株式会社サンプル）'
 const INTERNAL_TITLE = '営業定例（社内）'
+const FOLLOW_UP_TITLE = '研修導入のご相談 2回目（株式会社サンプル）'
+const PRIVATE_TITLE = '人事面談（佐藤・非公開）'
+const COLLEAGUE_TITLE = '田中の1on1（人事）'
+const LAST_DAY_TITLE = '月次の振り返り'
+const TOO_FAR_TITLE = '15日目の打ち合わせ'
+const PRIVATE_EVENT = 'p0private0sato01'
+const LAST_DAY_EVENT = 'l0last0da0sato01'
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 let app: any, services: any, db: any
@@ -72,6 +87,10 @@ async function call(user: string | null, method: string, path: string, body?: un
 }
 const C = (co = CO) => `/api/companies/${co}`
 const today = (user: string, co = CO) => call(user, 'GET', `${C(co)}/me/calendar/today`)
+const upcoming = (user: string, query = '', co = CO) => call(user, 'GET', `${C(co)}/me/calendar/upcoming${query}`)
+/** The Google calendar list requests made since `before`, as their query. */
+const calendarAsks = (before: number) => google.requests.slice(before)
+  .filter(r => r.path.endsWith('/events')).map(r => new URLSearchParams(r.search))
 const at = (iso: string) => vi.setSystemTime(new Date(iso))
 
 async function allow(user: string, email: string) {
@@ -98,7 +117,17 @@ function everyStoredText(): string {
 }
 
 beforeAll(async () => {
-  google = createFakeGoogle({ seed: defaultGoogleSeed() })
+  // Events of the next days beside the seed's (11-05 internal + sales, 11-12 follow-up).
+  const seed = defaultGoogleSeed()
+  const sato = { email: GOOGLE_SEED.member, responseStatus: 'accepted' as const }
+  const tanaka = { email: GOOGLE_SEED.colleague, responseStatus: 'accepted' as const }
+  seed.events.push(
+    { id: PRIVATE_EVENT, summary: PRIVATE_TITLE, start: '2026-11-06T10:00:00+09:00', end: '2026-11-06T11:00:00+09:00', organizer: GOOGLE_SEED.member, attendees: [sato], visibility: 'private' },
+    { id: 'c0colleague00001', summary: COLLEAGUE_TITLE, start: '2026-11-10T10:00:00+09:00', end: '2026-11-10T10:30:00+09:00', organizer: GOOGLE_SEED.colleague, attendees: [tanaka, { email: 'yamada@div.example', responseStatus: 'accepted' }] },
+    { id: LAST_DAY_EVENT, summary: LAST_DAY_TITLE, start: '2026-11-18T23:00:00+09:00', end: '2026-11-18T23:30:00+09:00', organizer: GOOGLE_SEED.member, attendees: [] },
+    { id: 't0toofar0sato001', summary: TOO_FAR_TITLE, start: '2026-11-19T00:00:00+09:00', end: '2026-11-19T00:30:00+09:00', organizer: GOOGLE_SEED.member, attendees: [] },
+  )
+  google = createFakeGoogle({ seed })
   google.addClient({ clientId: CLIENT_ID, clientSecret: SECRET, redirectUris: [REDIRECT] })
   googleServer = await listen(google.app.fetch)
 
@@ -146,6 +175,94 @@ afterAll(async () => {
   await new Promise(r => googleServer.close(r))
   rmSync(kekDir, { recursive: true, force: true })
   for (const k of ['BROKER_KEK_FILE', 'PUBLIC_URL', 'ACB_ALLOW_FAKE_UPSTREAMS', 'ACB_FAKE_GOOGLE_URL']) delete process.env[k]
+})
+
+describe('GET /me/calendar/upcoming (とまり, N10)', () => {
+  it("the member's own events of 14 company days from today; a private one answers its time only", async () => {
+    at('2026-11-05T09:00:00+09:00')
+    const before = google.requests.length
+    const r = await upcoming('cal-sato')
+    expect(r.status, r.text).toBe(200)
+    expect(r.headers.get('cache-control')).toBe('no-store')
+    expect(r.body.data).toMatchObject({ firstDate: '2026-11-05', lastDate: '2026-11-18', days: 14, timeZone: 'Asia/Tokyo', reason: null })
+    expect(r.body.data.events.map((e: Json) => [e.id, e.title, e.private])).toEqual([
+      [GOOGLE_SEED.internalEvent, INTERNAL_TITLE, false],
+      [GOOGLE_SEED.salesEvent, SALES_TITLE, false],
+      [PRIVATE_EVENT, '', true],
+      [GOOGLE_SEED.followUpEvent, FOLLOW_UP_TITLE, false],
+      [LAST_DAY_EVENT, LAST_DAY_TITLE, false],
+    ])
+    expect(r.body.data.events[2]).toMatchObject({ start: '2026-11-06T01:00:00.000Z', end: '2026-11-06T02:00:00.000Z' })
+    // Google is asked for today's midnight up to the 14th day's end, never further.
+    const asks = calendarAsks(before)
+    expect(asks.length).toBeGreaterThan(0)
+    for (const q of asks) {
+      expect(q.get('timeMin')).toBe('2026-11-04T15:00:00.000Z')
+      expect(q.get('timeMax')).toBe('2026-11-18T15:00:00.000Z')
+    }
+    // Neither the private title, nor an address, nor an attendee's name.
+    for (const leak of [PRIVATE_TITLE, TOO_FAR_TITLE, '@', '鈴木', '山口']) expect(r.text).not.toContain(leak)
+  })
+
+  it('at most 14 days: beyond, zero or malformed is refused before any read; fewer days read fewer', async () => {
+    at('2026-11-05T09:00:00+09:00')
+    const before = google.requests.length
+    for (const q of ['?days=15', '?days=30', '?days=0', '?days=-1', '?days=1.5', '?days=abc', '?days=', '?days=014x']) {
+      const r = await upcoming('cal-sato', q)
+      expect(r.status, `${q}: ${r.text}`).toBe(400)
+      expect(r.text).not.toContain(SALES_TITLE)
+    }
+    expect(google.requests.length).toBe(before)
+    const three = await upcoming('cal-sato', '?days=3')
+    expect(three.body.data).toMatchObject({ firstDate: '2026-11-05', lastDate: '2026-11-07', days: 3 })
+    expect(three.body.data.events.map((e: Json) => e.id)).toEqual([GOOGLE_SEED.internalEvent, GOOGLE_SEED.salesEvent, PRIVATE_EVENT])
+    const fourteen = await upcoming('cal-sato', '?days=14')
+    expect(fourteen.body.data.events.map((e: Json) => e.id)).toContain(LAST_DAY_EVENT)
+  })
+
+  it("only the member's own calendar: a colleague's events never show, and the query cannot name anyone", async () => {
+    at('2026-11-05T09:00:00+09:00')
+    const t = await upcoming('cal-tanaka')
+    expect(t.status, t.text).toBe(200)
+    expect(t.body.data.events.map((e: Json) => e.title)).toEqual([INTERNAL_TITLE, COLLEAGUE_TITLE])
+    for (const leak of [SALES_TITLE, PRIVATE_TITLE, FOLLOW_UP_TITLE]) expect(t.text).not.toContain(leak)
+    const s = await upcoming('cal-sato', '?userId=cal-tanaka&user=cal-tanaka&calendarId=tanaka%40div.example')
+    expect(s.status, s.text).toBe(200)
+    expect(s.text).not.toContain(COLLEAGUE_TITLE)
+    expect(s.body.data.events.map((e: Json) => e.id)).toContain(GOOGLE_SEED.salesEvent)
+    // 山田 is on 田中's meeting but never allowed Google: nothing, and Google is not asked.
+    const before = google.requests.length
+    const y = await upcoming('cal-yamada')
+    expect(y.body.data).toMatchObject({ events: [], reason: 'not-connected' })
+    expect(google.requests.length).toBe(before)
+  })
+
+  it('cross-company and signed out: 404 / 401; the same person elsewhere reads nothing', async () => {
+    at('2026-11-05T09:00:00+09:00')
+    expect((await upcoming('cal-other-owner')).status).toBe(404)
+    const before = google.requests.length
+    const other = await upcoming('cal-sato', '', OTHER)
+    expect([other.status, other.body.data.reason, other.body.data.events]).toEqual([200, 'stopped', []])
+    expect(google.requests.length).toBe(before)
+    expect((await call(null, 'GET', `${C()}/me/calendar/upcoming`)).status).toBe(401)
+  })
+
+  it('Google failing → 200, an empty list and unavailable', async () => {
+    at('2026-11-05T09:00:00+09:00')
+    google.faults.failNext(5, 500)
+    const failing = await upcoming('cal-sato')
+    google.faults.reset()
+    expect([failing.status, failing.body.data.reason, failing.body.data.events]).toEqual([200, 'unavailable', []])
+  })
+
+  it('nothing is kept: no title of the next days in any table or log line', () => {
+    const stored = everyStoredText()
+    const logs = logLines.join('\n')
+    for (const title of [FOLLOW_UP_TITLE, PRIVATE_TITLE, COLLEAGUE_TITLE, LAST_DAY_TITLE]) {
+      expect(stored).not.toContain(title)
+      expect(logs).not.toContain(title)
+    }
+  })
 })
 
 describe('GET /me/calendar/today', () => {

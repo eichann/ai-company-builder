@@ -57,10 +57,10 @@ export function createRoleProviders(resolver: RoleResolver, given: Record<string
   }
 
   const calendar: CalendarReader = {
-    async eventsBetween(companyId, userId, fromMs, toMs): Promise<CalendarRead> {
+    async eventsBetween(companyId, userId, fromMs, toMs, timeZone): Promise<CalendarRead> {
       const p = await pick(companyId, 'calendar', 'read', 'calendar')
       if (!p.ok) return { ok: false, reason: p.reason === 'none' ? 'stopped' : 'unavailable' }
-      return p.impl.eventsBetween(companyId, userId, fromMs, toMs)
+      return p.impl.eventsBetween(companyId, userId, fromMs, toMs, timeZone)
     },
   }
 
