@@ -335,7 +335,9 @@ person chooses. `client/shared/agents/context-compaction.ts` (pure): the steps `
   per account, in config.json `tomariSettings[<userId>]` with the key that calls とまり (T11 listens for it); only the
   step's name and the key are stored, anything else reads as the default (`normal`, the platform's ⌘⇧Space /
   Ctrl+Shift+Space) and a change that is not one is refused (`tomari:settings` / `tomari:setSettings`). とまり's session
-  (T10) passes `compactionLength()` and hands each `onSetting` report to `heard(agentId, report)` (memory, this app run).
+  (T10) passes `forTurn(agentId)` as `contextCompaction`: the step, and an `onSetting` bound to that turn's account and
+  step (a late answer never lands on another member or confirms a newer step; memory, this app run). main refuses the
+  OS's keys too (`callKeyProblem`).
   The screen is the first card of Settings → 「AI に任せること」 (`TomariSettingsCard.tsx`): four steps applied at once,
   the key changed in place by pressing it (refused: no ⌘ / Ctrl, a catalog key, the voice key, ⌘Q / ⌘W / ⌘H / ⌘M /
   ⌘Space / Ctrl+Space; `tomariCallKey.ts`), and the line `tomariCompactionNote`: 「効いていません」 from a `not-in-effect`

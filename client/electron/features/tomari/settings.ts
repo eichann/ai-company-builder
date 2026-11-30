@@ -2,12 +2,13 @@
 // `tomariSettings[<userId>]`, so another member signed in on this PC has their own. Nobody signed in: nothing read
 // or written. The agent's last answer about the setting (T3's report) is kept for this app run only.
 //
-// For later wiring (T10, とまり's session): `compactionLength()` is what a turn passes as
-// `contextCompaction.length`, `heard(agentId, report)` its `onSetting`.
+// For later wiring (T10, とまり's session): `forTurn(agentId)` is what a turn passes as `contextCompaction` — the step
+// and an `onSetting` bound to the account and step of that turn, so an answer that arrives after a sign-in switch or a
+// change of step is never shown as another account's, nor as confirming the new step.
 import type { AgentId } from '../../../shared/agents/registry'
-import type { CompactionSettingReport, ContextCompactionLength } from '../../../shared/agents/context-compaction'
+import type { TurnContextCompaction } from '../../../shared/agents/context-compaction'
 import {
-  applyTomariSettingsChange, readTomariSettings, type TomariCompactionHeard, type TomariSettings, type TomariSettingsView,
+  applyTomariSettingsChange, DEFAULT_TOMARI_COMPACTION, readTomariSettings, type TomariCompactionHeard, type TomariSettings, type TomariSettingsView,
 } from '../../../shared/tomari-settings'
 import type { ConfigStore } from '../../services/config-store'
 
@@ -22,10 +23,11 @@ export interface TomariSettingsStore {
   view(): TomariSettingsView | null
   /** A change from the screen; null when refused (not a step / key) or nobody is signed in. */
   change(change: unknown): TomariSettingsView | null
-  /** The step とまり's next turn passes (the default when nobody is signed in or nothing was chosen). */
-  compactionLength(): ContextCompactionLength
-  /** The agent answered how the setting stands (a turn's `onSetting`): shown beside the setting. */
-  heard(agentId: AgentId, report: CompactionSettingReport): void
+  /**
+   * What とまり's turn with `agentId` hands the agent: the member's step (the default when nobody is signed in or nothing
+   * was chosen), and where the agent's answer about it goes (shown beside the setting, for that account and step).
+   */
+  forTurn(agentId: AgentId): Pick<TurnContextCompaction, 'length' | 'onSetting'>
 }
 
 export function createTomariSettings(deps: TomariSettingsDeps): TomariSettingsStore {
@@ -55,14 +57,13 @@ export function createTomariSettings(deps: TomariSettingsDeps): TomariSettingsSt
       deps.config.save(config)
       return viewOf(userId)
     },
-    compactionLength() {
+    forTurn(agentId) {
       const userId = deps.userId()
-      return stored(userId ?? '').compaction
-    },
-    heard(agentId, report) {
-      const userId = deps.userId()
-      if (!userId) return
-      heardBy.set(userId, { agentId, length: stored(userId).compaction, report })
+      const length = userId ? stored(userId).compaction : DEFAULT_TOMARI_COMPACTION
+      return {
+        length,
+        onSetting: report => { if (userId) heardBy.set(userId, { agentId, length, report }) },
+      }
     },
   }
 }

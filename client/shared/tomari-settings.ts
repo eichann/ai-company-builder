@@ -20,12 +20,28 @@ export interface TomariCallKey { code: string; meta: boolean; ctrl: boolean; alt
 
 const CALL_KEY_CODE = /^(Key[A-Z]|Digit[0-9]|Space)$/
 
+// ⌘Q quits, ⌘W closes the window, ⌘H hides the app, ⌘M minimizes it, ⌘Space / Ctrl+Space switch the input language.
+const OS_KEYS: ReadonlyArray<{ mod: 'meta' | 'ctrl'; code: string }> = [
+  { mod: 'meta', code: 'KeyQ' }, { mod: 'meta', code: 'KeyW' }, { mod: 'meta', code: 'KeyH' }, { mod: 'meta', code: 'KeyM' },
+  { mod: 'meta', code: 'Space' }, { mod: 'ctrl', code: 'Space' },
+]
+
+/**
+ * Why a key cannot call とまり: `shape` (no ⌘ / Ctrl, or not a letter, digit or Space: it would steal typing) or `os`
+ * (the computer takes it). Checked where a key is stored too, so no caller of the IPC stores one.
+ */
+export function callKeyProblem(key: TomariCallKey): 'shape' | 'os' | null {
+  if (!CALL_KEY_CODE.test(key.code) || (!key.meta && !key.ctrl)) return 'shape'
+  const other = (mod: 'meta' | 'ctrl') => (mod === 'meta' ? key.ctrl : key.meta)
+  if (OS_KEYS.some(k => k.code === key.code && key[k.mod] && !other(k.mod) && !key.alt && !key.shift)) return 'os'
+  return null
+}
+
 export function isTomariCallKey(value: unknown): value is TomariCallKey {
   if (!value || typeof value !== 'object') return false
   const v = value as Record<string, unknown>
-  return typeof v.code === 'string' && CALL_KEY_CODE.test(v.code)
-    && ['meta', 'ctrl', 'alt', 'shift'].every(k => typeof v[k] === 'boolean')
-    && (v.meta === true || v.ctrl === true)
+  return typeof v.code === 'string' && ['meta', 'ctrl', 'alt', 'shift'].every(k => typeof v[k] === 'boolean')
+    && callKeyProblem(v as unknown as TomariCallKey) === null
 }
 
 /** The design's example key: ⌘⇧Space on a Mac, Ctrl+Shift+Space elsewhere. */

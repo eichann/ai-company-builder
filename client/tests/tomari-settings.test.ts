@@ -25,9 +25,9 @@ function world(initial: AppConfig = {}, agent: AgentId = 'claude-code') {
 
 test('the step chosen on the screen is what とまり\'s turn hands each agent, through T3\'s table', () => {
   const w = world()
-  assert.equal(w.settings.compactionLength(), 'normal')
+  assert.equal(w.settings.forTurn('claude-code').length, 'normal')
   assert.ok(w.settings.change({ compaction: 'long' }))
-  const length = w.settings.compactionLength()
+  const length = w.settings.forTurn('claude-code').length
   assert.equal(length, 'long')
   assert.equal(compactionTokens('claude-code', length, 1_000_000), CONTEXT_COMPACTION_TOKENS.long)
   assert.equal(compactionTokens('codex', length, 1_000_000), CONTEXT_COMPACTION_TOKENS.long)
@@ -39,10 +39,10 @@ test('per person: another member signed in on this PC has their own, and nobody 
   const w = world()
   w.settings.change({ compaction: 'short' })
   w.signIn('u-b')
-  assert.equal(w.settings.compactionLength(), 'normal')
+  assert.equal(w.settings.forTurn('claude-code').length, 'normal')
   w.settings.change({ compaction: 'longest' })
   w.signIn('u-a')
-  assert.equal(w.settings.compactionLength(), 'short')
+  assert.equal(w.settings.forTurn('claude-code').length, 'short')
   w.signIn(null)
   const before = w.saved()
   assert.equal(w.settings.view(), null)
@@ -63,18 +63,18 @@ test('a change that is not a step or a key is refused and nothing is stored', ()
 
 test('what an older or hand-edited config.json holds reads as the default, never as tokens', () => {
   const w = world({ tomariSettings: { 'u-a': { compaction: 120000, callKey: { code: 'Escape', meta: true } } } })
-  assert.equal(w.settings.compactionLength(), 'normal')
+  assert.equal(w.settings.forTurn('claude-code').length, 'normal')
   assert.equal(w.settings.view()?.settings.callKey, null)
   // A user id like a prototype key is just another account.
   w.signIn('__proto__')
-  assert.equal(w.settings.compactionLength(), 'normal')
+  assert.equal(w.settings.forTurn('claude-code').length, 'normal')
 })
 
 const view = (over: Partial<TomariSettingsView>): TomariSettingsView => ({ settings: { compaction: 'normal', callKey: null }, agentId: 'claude-code', heard: null, ...over })
 
 test('the line says 「効いていません」 when the agent answered that something else decides', () => {
   const w = world()
-  w.settings.heard('claude-code', { state: 'not-in-effect', requestedTokens: 250_000, cause: 'turned-off' })
+  w.settings.forTurn('claude-code').onSetting!({ state: 'not-in-effect', requestedTokens: 250_000, cause: 'turned-off' })
   const note = tomariCompactionNote(w.settings.view()!)
   assert.equal(note.kind, 'not-in-effect')
   assert.ok('title' in note && note.title === TOMARI_NOT_IN_EFFECT_TITLE)
@@ -82,6 +82,29 @@ test('the line says 「効いていません」 when the agent answered that som
   // Still true after the member picks another step: the cause is this PC's setting, not the step.
   w.settings.change({ compaction: 'long' })
   assert.equal(tomariCompactionNote(w.settings.view()!).kind, 'not-in-effect')
+})
+
+test('a late answer stays with the account and the step of its turn', () => {
+  const w = world()
+  const turn = w.settings.forTurn('claude-code')
+  // The member picks another step before the agent answers about the turn that ran with ふつう.
+  w.settings.change({ compaction: 'long' })
+  turn.onSetting!({ state: 'in-effect', requestedTokens: 250_000, windowTokens: 250_000 })
+  assert.equal(w.settings.view()!.heard!.length, 'normal')
+  assert.notEqual(tomariCompactionNote(w.settings.view()!).kind, 'in-effect')
+  // Another member signs in before an answer of the first member's turn arrives.
+  const first = w.settings.forTurn('claude-code')
+  w.signIn('u-b')
+  first.onSetting!({ state: 'not-in-effect', requestedTokens: 250_000, cause: 'turned-off' })
+  assert.equal(w.settings.view()!.heard, null)
+  w.signIn('u-a')
+  assert.equal(tomariCompactionNote(w.settings.view()!).kind, 'not-in-effect')
+})
+
+test('a key the computer takes (⌘Q) is refused by main too, whatever the screen sent', () => {
+  const w = world()
+  assert.equal(w.settings.change({ callKey: { code: 'KeyQ', meta: true, ctrl: false, alt: false, shift: false } }), null)
+  assert.equal(w.saved(), 0)
 })
 
 test('「効いています」 only for the step chosen now, and only from the agent in use now', () => {
