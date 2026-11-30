@@ -55,7 +55,7 @@ export function uiMessageToSessionMessage(msg: UIMessage, timestamp: Date): Sess
   const toolLines: Record<string, StoredToolLine> = {}
   const appInstruction = appInstructionOf(msg)
   const droppedRecords = droppedRecordsOf(msg)
-  // 「とまりが伝えました」: from `metadata.relay` agreeing with the id, or the id alone (relay.ts).
+  // 「とまりが伝えました」: the mark the message's id carries (relay.ts), stored as its field too.
   const relay = relayMarkOf(msg)
   for (const part of msg.parts) {
     if (part.type === APPROVAL_PART_TYPE) {

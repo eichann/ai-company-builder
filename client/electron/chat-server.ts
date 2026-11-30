@@ -25,12 +25,12 @@ import { createSecondOpinionBudget, createSecondOpinionTools, secondOpinionTurn 
 import type { SecondOpinionRequest, SecondOpinionResult } from './agents/second-opinion-runner'
 import { SECOND_OPINION_PART_TYPE, askedTargets, latestMemberText, secondOpinionForbiddenInstructions, secondOpinionInstructions } from '../shared/agents/second-opinion'
 import { appLineOf, type OwnWords } from '../shared/own-words'
-import { relayMarkOf } from '../shared/relay'
+import { isRelayedMessage } from '../shared/relay'
 import { recoverSessionModel } from './agents/recovery'
 import type { HandoffRecovery } from '../shared/handoff'
 import { resumeSession, agentInputMessages } from './agents/session'
 import type { AgentSession, AuthMode } from '../shared/agent'
-import { Hono } from 'hono'
+import { Hono, type Context } from 'hono'
 import { serve } from '@hono/node-server'
 import { cors } from 'hono/cors'
 import {
@@ -390,8 +390,8 @@ export async function startChatServer(config: ChatServerConfig) {
   })
 
   // POST /api/chat
-  app.post('/api/chat', async (c) => {
-    const body = await c.req.json()
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any -- the request body as parsed, read field by field below
+  const chatTurn = async (c: Context, body: any) => {
     const {
       messages,
       systemPrompt,
@@ -434,11 +434,6 @@ export async function startChatServer(config: ChatServerConfig) {
     // A line the app inserted (shared/own-words.ts `appLineOf`) never starts the AI's turn.
     const lastMessage = Array.isArray(messages) ? messages.at(-1) : undefined
     if (lastMessage && appLineOf(lastMessage)) return c.json({ error: 'アプリが入れた行では AI は動きません。', code: 'APP_LINE_NO_TURN' }, 400)
-    // Words another consultation passed here (relay.ts) are this consultation's next turn, never part of a running one:
-    // while a response of it runs, they wait (the tab sends them again when it ends).
-    if (lastMessage && relayMarkOf(lastMessage) && appSessionId && chatTurns.isRunning(appSessionId)) {
-      return c.json({ error: 'この相談の AI が作業中のため、伝える文は作業が終わってから届けます。', code: 'RELAY_TARGET_BUSY' }, 409)
-    }
     // Which Skill this consultation used (records.md "Which Skill"): seen in the AI action log's events.
     // 「毎週同じ時間にやりましょうか？」's count (jobs.md "Asking after repeats (PR D)"): connected below, only when this turn
     // offers the job proposal tools — an unattended run's or a step's Skill never counts.
@@ -950,6 +945,20 @@ export async function startChatServer(config: ChatServerConfig) {
       label: toolDisplayTransform(acbToolDisplays(records), companyRootPath || workingDirectory || undefined),
       onError: error => error instanceof Error ? error.message : 'AIとの接続でエラーが発生しました。',
     })
+  }
+
+  app.post('/api/chat', async (c) => {
+    const body = await c.req.json()
+    const sessionKey = body && typeof body.appSessionId === 'string' ? body.appSessionId as string : undefined
+    // Words another consultation passed here (relay.ts) are this consultation's next turn, never part of one being
+    // prepared or running: they wait (the tab sends them again when it ends). Every request holds its consultation from
+    // here until its response runs, so the two cannot interleave.
+    const last: unknown = body && Array.isArray(body.messages) ? body.messages.at(-1) : undefined
+    if (last && typeof last === 'object' && isRelayedMessage(last as { id?: unknown; role?: unknown }) && sessionKey && chatTurns.isBusy(sessionKey)) {
+      return c.json({ error: 'この相談の AI が作業中のため、伝える文は作業が終わってから届けます。', code: 'RELAY_TARGET_BUSY' }, 409)
+    }
+    const release = sessionKey ? chatTurns.preparing(sessionKey) : () => {}
+    try { return await chatTurn(c, body) } finally { release() }
   })
 
   // GET /api/session/:appSessionId — return CLI session ID for persistence

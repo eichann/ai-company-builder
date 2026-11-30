@@ -45,6 +45,8 @@ export function createChatTurns(waitMs = SUGGESTION_WAIT_MS, hooks: ChatTurnsOpt
   const turns = new Map<string, Turn>()
   const suggestions = new Map<string, SuggestionSlot>()
   const running = new Set<RunningTurn>()
+  const preparingCounts = new Map<string, number>()
+  const isRunning = (appSessionId: string): boolean => [...running].some(turn => turn.info.appSessionId === appSessionId && !turn.controller.signal.aborted)
 
   const stop = (turn: RunningTurn, reason: TurnStopReason) => {
     if (turn.controller.signal.aborted) return
@@ -157,8 +159,27 @@ export function createChatTurns(waitMs = SUGGESTION_WAIT_MS, hooks: ChatTurnsOpt
     /** Turns currently running (for tests and diagnostics). */
     runningCount: () => running.size,
 
-    /** A response of this conversation is running and not stopped (words relayed here wait for it: relay.ts). */
-    isRunning: (appSessionId: string): boolean => [...running].some(turn => turn.info.appSessionId === appSessionId && !turn.controller.signal.aborted),
+    /** A response of this conversation is running and not stopped. */
+    isRunning,
+
+    /**
+     * A request of this conversation is being prepared (from its arrival until its response runs or it was refused):
+     * held from the start, so words relayed here meanwhile wait (relay.ts). Returns the release (once).
+     */
+    preparing(appSessionId: string): () => void {
+      preparingCounts.set(appSessionId, (preparingCounts.get(appSessionId) ?? 0) + 1)
+      let released = false
+      return () => {
+        if (released) return
+        released = true
+        const left = (preparingCounts.get(appSessionId) ?? 1) - 1
+        if (left > 0) preparingCounts.set(appSessionId, left)
+        else preparingCounts.delete(appSessionId)
+      }
+    },
+
+    /** Prepared or running: words relayed here are not taken now (relay.ts, the chat server's 409). */
+    isBusy: (appSessionId: string): boolean => (preparingCounts.get(appSessionId) ?? 0) > 0 || isRunning(appSessionId),
 
     async steer(appSessionId: string, text: string): Promise<SteerResponse> {
       const turn = turns.get(appSessionId)

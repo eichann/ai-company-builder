@@ -19,7 +19,10 @@ type Handle = NonNullable<ReturnType<TomariStore['forSignedIn']>>
 /** とまり's file as the mouth's record (by id only: the target, the request, the state — never the words). */
 function recorderOf(handle: Handle): RelayRecorder {
   return {
-    delivery: relayId => handle.read()?.state.relays.find(r => r.id === relayId)?.delivery ?? null,
+    recorded: relayId => {
+      const relay = handle.read()?.state.relays.find(r => r.id === relayId)
+      return relay ? { delivery: relay.delivery, targetSessionId: relay.targetSessionId } : null
+    },
     put: entry => handle.putRelay(entry),
   }
 }

@@ -75,19 +75,35 @@ export function readRelayMark(value: unknown): RelayMark | null {
   return { id: v.id, from: v.from as RelaySource }
 }
 
+/** A message's `relay` field (stored) or `metadata.relay` (live), as given; undefined when it has none. */
+function relayFieldOf(message: { relay?: unknown; metadata?: unknown }): unknown {
+  if (message.relay !== undefined) return message.relay
+  return message.metadata && typeof message.metadata === 'object' ? (message.metadata as { relay?: unknown }).relay : undefined
+}
+
 /**
- * A message's relay mark: its `relay` field (stored) or `metadata.relay` (live) when it agrees with the message's id,
- * else the id's own (an older app re-saved it without the field). A field that disagrees with the id marks nothing;
- * only a person's-side message (`user`) is ever one.
+ * A message's relay mark, for showing 「とまりが伝えました」 and for "never twice": its id's (`relayMessageId`), which every
+ * app version keeps, and wins — a `relay` field adds nothing and one that disagrees is ignored. Only a person's-side
+ * message (`user`) is ever one.
  */
-export function relayMarkOf(message: { id?: unknown; role?: unknown; relay?: unknown; metadata?: unknown }): RelayMark | null {
-  if (message.role !== 'user') return null
-  const fromId = relayMarkOfId(message.id)
-  const metadata = message.metadata && typeof message.metadata === 'object' ? (message.metadata as { relay?: unknown }).relay : undefined
-  const field = message.relay !== undefined ? message.relay : metadata
-  if (field === undefined) return fromId
-  const mark = readRelayMark(field)
-  return mark && fromId && mark.id === fromId.id && mark.from === fromId.from ? mark : null
+export function relayMarkOf(message: { id?: unknown; role?: unknown }): RelayMark | null {
+  return message.role === 'user' ? relayMarkOfId(message.id) : null
+}
+
+/**
+ * Whether a message must be treated as relayed (never the person's own words, never into a running turn): its id
+ * carries a mark, or it has any `relay` field at all — a field that disagrees with the id, or sits on a plain id,
+ * still takes power away, never gives it back (the safe side).
+ */
+export function isRelayedMessage(message: { id?: unknown; role?: unknown; relay?: unknown; metadata?: unknown }): boolean {
+  return relayMarkOf(message) !== null || relayFieldOf(message) !== undefined
+}
+
+/** The `relay` field to store: the id's mark, only when the message gave one that agrees with it (else none). */
+export function storedRelayField(message: { id?: unknown; role?: unknown; relay?: unknown; metadata?: unknown }): RelayMark | null {
+  const mark = relayMarkOf(message)
+  const field = readRelayMark(relayFieldOf(message))
+  return mark && field && field.id === mark.id && field.from === mark.from ? mark : null
 }
 
 /** The frame around the words the target's AI reads (and the stored text an older app shows as a plain message). */
@@ -110,12 +126,22 @@ export function relayWordsOf(from: RelaySource, text: string): string {
 const comparable = (text: string) => text.normalize('NFC').replace(/\s+/gu, ' ').trim()
 
 /**
- * The one consultation `naming` names: `naming` is a verbatim fragment of the person's own words this turn and occurs
- * in exactly one consultation's title. Two or more (or none): null — then the person chooses, with ［伝える］.
+ * The one consultation `naming` names: `naming` is a verbatim fragment of the person's own words this turn, not kana
+ * alone, not overlapping the `words` passed on, and occurs in exactly one consultation's title. Two or more (or none):
+ * null — then the person chooses, with ［伝える］. Titles are this PC's (an automatic title is written by an AI from the
+ * conversation): a title can at most make a name ambiguous or point to another consultation of the same person, whose
+ * delivery the person sees (the target is shown in とまり's conversation).
  */
-export function namedConsultation(naming: string, ownWords: OwnWords | null | undefined, consultations: readonly { id: string; title: string }[]): string | null {
+export function namedConsultation(naming: string, ownWords: OwnWords | null | undefined, consultations: readonly { id: string; title: string }[], words?: string): string | null {
   if (!isOwnWordsFragment(naming, ownWords)) return null
   const part = comparable(naming)
+  // Not a particle or kana alone (「の相談」「について」 name nothing), and never a piece of the words passed on: the AI
+  // cannot pick a word of the message itself (「金額」 of 「金額は税込で」) to steer it to another consultation.
+  if (/^[\p{Script=Hiragana}ー\s]*$/u.test(part)) return null
+  if (words !== undefined) {
+    const said = comparable(words)
+    if (said.includes(part) || part.includes(said)) return null
+  }
   const named = consultations.filter(c => typeof c.title === 'string' && comparable(c.title).includes(part))
   return named.length === 1 ? named[0].id : null
 }
@@ -135,17 +161,17 @@ export type RelayAuthority =
 export function relayAuthorized(words: string, targetId: string, authority: RelayAuthority | null | undefined, consultations: readonly { id: string; title: string }[]): boolean {
   if (!authority || typeof words !== 'string' || words.trim() === '' || words.length > RELAY_MAX_CHARS) return false
   if (authority.kind === 'pressed') return authority.ownWords.texts.length === 1 && authority.ownWords.texts[0] === words
-  return isOwnWordsFragment(words, authority.ownWords) && namedConsultation(authority.naming, authority.ownWords, consultations) === targetId
+  return isOwnWordsFragment(words, authority.ownWords) && namedConsultation(authority.naming, authority.ownWords, consultations, words) === targetId
 }
 
 /**
  * Why words are not passed (nothing is sent): the target (`self`, `not-found`, `automatic`), the words (`too-long`), the
  * turn's budget (`turn-limit`, `target-limit`), the relay itself (`in-flight`: already on its way; `settled`: delivered
- * or taken back; `not-pressed`: sending it again needs the person's press), or its record (`not-recorded`: written
+ * or taken back; `not-pressed`: sending it again needs the person's press; `other-target`: again, but elsewhere), or its record (`not-recorded`: written
  * down first, or not sent at all).
  */
 export type RelayRefusal = 'self' | 'not-found' | 'automatic' | 'too-long' | 'turn-limit' | 'target-limit'
-  | 'in-flight' | 'settled' | 'not-pressed' | 'not-recorded'
+  | 'in-flight' | 'settled' | 'not-pressed' | 'not-recorded' | 'other-target'
 
 /**
  * The target's refusal, or null. Only a consultation of this person and company on this PC (`exists`: its history has

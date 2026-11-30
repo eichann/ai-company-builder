@@ -654,8 +654,10 @@ modules**, types too (`architecture-boundaries.test.ts`; a general module takes 
 
 - **Without a press only the person's own words**: `relayAuthorized` — `own-words` authority (a turn with this turn's
   redeemed marks, "The person's own words"): the words are `isOwnWordsFragment` of them **and** the target is the one
-  consultation whose title contains `naming`, itself a verbatim fragment (`namedConsultation`; two or more, or none →
-  not named). `pressed`: the person's ［伝える］ (or ①, ③), main's redeemed mark for exactly the words shown. Anything
+  consultation whose title contains `naming`, itself a verbatim fragment, not kana alone and not overlapping the words
+  passed on (`namedConsultation`: the AI cannot pick 「金額」 of 「金額は税込で」 to steer it to 「金額の確認」; two or more, or
+  none → not named). Titles are this PC's (an automatic one is an AI's): at worst a name is ambiguous or points to another
+  consultation of the same person, shown in とまり's conversation. `pressed`: the person's ［伝える］ (or ①, ③), main's redeemed mark for exactly the words shown. Anything
   else is `proposal`: nothing recorded, nothing sent. とまり's turn without own words (an app line, a resume, a
   re-delivery) gets proposals only. `RELAY_MAX_CHARS` 2,000; one AI turn: `RELAY_PER_TURN` 3, one per target.
 - **Targets**: `relayTargetRefusal` — never the source (とまり itself), only a consultation in this company's history on
@@ -663,20 +665,26 @@ modules**, types too (`architecture-boundaries.test.ts`; a general module takes 
   Only とまり has the tool, and an app line never starts とまり's AI: no loops.
 - **Written down first** (`RelayRecorder`, とまり's file through `forSignedIn`, taken once per turn or press — by id
   only, never the words): `pending` before the offer to the target's tab (`RelayDeliveryPort.offer`), `sending` before
-  that tab sends (`begin`, once per relay, only that tab's company and consultation), then `delivered` / `failed`
+  that tab sends (`begin`, once per relay, only that tab's company and consultation; a `sending` that cannot be written
+  leaves it waiting; `requeue` puts a send the chat server refused as busy back to `pending`, written first, and the tab
+  drops the unsent message), then `delivered` / `failed`
   (`settle`; `delivered` from `pending` — "it was there already" — only when the history has the message). A record
   that cannot be written stops it. `cancel` only while `pending` (「取り消す」). No window takes it → `failed`.
 - **Never twice**: the target's message id is `relayMessageId` (`relay-<from>-<id>`); a relay found in the target's
   history is settled `delivered` and not sent; `failed` / `unsure` (after a restart, T1's `tomariAfterRestart`) go again
-  only with `pressed` authority (`not-pressed` otherwise), after that look.
+  only with `pressed` authority (`not-pressed` otherwise), only to the consultation recorded (`other-target`), after
+  that look.
 - **No escalation**: the relayed message is sent `appSent` with the mark (chat-ui-and-history.md 「とまりが伝えました」);
-  `latestMemberText` never reads a relay-marked message (by its id alone too), so no own words, no `memberTurn`, no
-  `askedTargets`. Its text is `relayMessageText` (a fixed frame 【とまりからの伝言：ご本人がとまりに頼んだことです】 + the
+  `latestMemberText` never reads a relayed message (`isRelayedMessage`: a relay id, or any `relay` field at all — one
+  that disagrees with the id or sits on a plain id still takes power away, never gives it back), so no own words, no
+  `memberTurn`, no `askedTargets`. For showing and "never twice" the id's mark wins (`relayMarkOf`). Its text is `relayMessageText` (a fixed frame 【とまりからの伝言：ご本人がとまりに頼んだことです】 + the
   words; `relayWordsOf` takes the frame off for the bubble).
 - **Next turn only, never into a running one**: the target's tab sends it as an ordinary next request when
   `relayTabStep` says `deliver` (not while its AI works, asks a question / an approval, or the person's own messages
-  wait); never through steering (Claude `streamInput`, Codex `turn/steer`). The chat server refuses a relay-marked last
-  message while a response of that consultation runs (`chatTurns.isRunning`, 409 `RELAY_TARGET_BUSY`).
+  wait); never through steering (Claude `streamInput`, Codex `turn/steer`). The chat server refuses a relayed last
+  message while a request of that consultation is being prepared or its response runs (`chatTurns.isBusy`: every
+  `/api/chat` request holds its consultation with `preparing` from its arrival until its response runs, so a relay
+  cannot slip in between the two; 409 `RELAY_TARGET_BUSY`).
 - **What the next turn is, per agent** (read in the code, 2026-11-30): an ordinary `/api/chat` request. With a stored
   session of the same provider and model (`resumeSession`) only the last user message's text and files go
   (`agentInputMessages(messages, resumeId)`): Claude Code as the SDK query's prompt with `resume: <session>`; Codex as
@@ -687,9 +695,11 @@ modules**, types too (`architecture-boundaries.test.ts`; a general module takes 
   target tab's delivery and the 「とまりが伝えました」 bubble, the wiring in `main.ts`; とまり's tool (T5 / T10 hand it
   `forTurn`). A finished automatic consultation is known to the renderer only (`automaticConsultationsStore`): the tab
   refuses it there with the same rule.
-- Tests: `client/tests/relay.test.ts` (authority, budget, tab step, the mark and the older app, never own words, the
-  history, the mouth's refusals / order / once / again / cancel, とまり's sign-in binding and no words in its file, the
-  chat server's 409) — mutation-checked.
+- Tests: `client/tests/relay.test.ts` (authority and naming, budget, tab step, the mark and the older app, never own
+  words, the history, the mouth's refusals / order / once / again / other target / requeue / cancel, とまり's sign-in
+  binding and no words in its file, the chat server's 409 while running and while preparing) — mutation-checked. The
+  older-app claim was also checked once by hand against `origin/main`'s `chatSessionMessages.ts` (2026-11-30): its
+  re-save keeps id, words and `appSent`; the mark comes back from the id.
 
 ## Instructions while the AI works (steering)
 

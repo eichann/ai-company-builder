@@ -13,7 +13,7 @@ import { AGENTS, AGENT_IDS, type AgentId } from './registry'
 import { findInstructionLikeText } from '../../../shared/core/instruction-like'
 import { appSentOf } from '../app-instruction'
 import { appLineOf } from '../own-words'
-import { relayMarkOf } from '../relay'
+import { isRelayedMessage } from '../relay'
 
 export const SECOND_OPINION_SERVER = 'acb_second_opinion'
 
@@ -124,8 +124,8 @@ export function latestMemberText(messages: readonly ConversationMessage[]): stri
   const last = messages.at(-1)
   // Nor a message the app sent in the member's place (a Skill's 実行, minutes reading: app-instruction.ts `appSentOf`).
   // Nor a line the app inserted (own-words.ts `appLineOf`), nor words another consultation passed here (relay.ts: by its
-  // mark or its id alone, whatever else an older app kept of it).
-  if (!last || last.role !== 'user' || composedByApp(last) || appSentOf(last) || appLineOf(last) || relayMarkOf(last)) return ''
+  // id, or any relay field at all — whatever an older app kept of it, whatever a field claims).
+  if (!last || last.role !== 'user' || composedByApp(last) || appSentOf(last) || appLineOf(last) || isRelayedMessage(last)) return ''
   return textOf(last)
 }
 

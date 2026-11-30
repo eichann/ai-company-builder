@@ -9,7 +9,8 @@
  * - the target is refused unless it is a consultation in this company's history, not the source, not an automatic one;
  * - words go without a press only when `relayAuthorized`; else the answer is a proposal and nothing is recorded or sent;
  * - written down before it acts: `pending` before the offer to the target's tab, `sending` before that tab sends
- *   (`begin`), `delivered` / `failed` when it says how it went (`settle`); a record that cannot be written stops it;
+ *   (`begin`; back to `pending` by `requeue` when the send was refused as busy), `delivered` / `failed` when it says
+ *   how it went (`settle`); a record that cannot be written stops it;
  * - one id, one delivery: `begin` lets each relay send once; a relay already in the target's history is settled
  *   delivered, never sent again; 「伝えられなかった」 / 「届いたか分からない」 go again only with the person's press
  *   (`pressed` authority), after looking for the message in the target first;
@@ -23,8 +24,8 @@ import {
 
 /** Where the relay is written down: the caller's, bound to the person the work started for. */
 export interface RelayRecorder {
-  /** The relay's last recorded state, or null (never recorded). */
-  delivery(relayId: string): RelayDelivery | null
+  /** The relay's last recorded state and target, or null (never recorded). */
+  recorded(relayId: string): { delivery: RelayDelivery; targetSessionId: string } | null
   /** Writes it (durably, before returning true); false = not written (then nothing is sent). */
   put(entry: { id: string; requestId: string | null; targetSessionId: string; delivery: RelayDelivery }): boolean
 }
@@ -141,7 +142,10 @@ export function createRelayMouth(deps: RelayMouthDeps) {
       if (again && (typeof input.relayId !== 'string' || !RELAY_ID_RE.test(input.relayId))) return { status: 'refused', reason: 'not-recorded' }
       const relayId = again ? input.relayId as string : newId()
       if (live.has(relayId)) return { status: 'refused', reason: 'in-flight' }
-      const before = again ? input.recorder.delivery(relayId) : null
+      const recorded = again ? input.recorder.recorded(relayId) : null
+      // Sent again only to the consultation it was for (one that did arrive there is looked for there, below).
+      if (recorded && recorded.targetSessionId !== targetSessionId) return { status: 'refused', reason: 'other-target' }
+      const before = recorded?.delivery ?? null
       if (before === 'delivered' || before === 'cancelled') return { status: 'refused', reason: 'settled' }
       if (before === 'pending' || before === 'sending') return { status: 'refused', reason: 'in-flight' }
       // 「伝えられなかった」 / 「届いたか分からない」 never go again by themselves: only the person's press sends them.
@@ -181,13 +185,20 @@ export function createRelayMouth(deps: RelayMouthDeps) {
     begin(relayId: unknown, companyId: unknown, sessionId: unknown): boolean {
       const entry = liveFor(relayId, companyId, sessionId, 'pending')
       if (!entry) return false
-      if (!record(relayId as string, entry, 'sending')) {
-        // Not written down: not sent; the record still says 「まだ」, and nothing goes by itself after this.
-        live.delete(relayId as string)
-        record(relayId as string, entry, 'failed')
-        return false
-      }
+      // Not written down: not sent; it stays waiting (the tab may ask again, the person may take it back).
+      if (!record(relayId as string, entry, 'sending')) return false
       entry.state = 'sending'
+      return true
+    },
+
+    /**
+     * The send did not go out (the chat server answered 409 RELAY_TARGET_BUSY: a turn of the target began meanwhile):
+     * back to waiting for its next turn, written down first. The tab drops the message it did not send.
+     */
+    requeue(relayId: unknown, companyId: unknown, sessionId: unknown): boolean {
+      const entry = liveFor(relayId, companyId, sessionId, 'sending')
+      if (!entry || !record(relayId as string, entry, 'pending')) return false
+      entry.state = 'pending'
       return true
     },
 
