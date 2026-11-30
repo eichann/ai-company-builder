@@ -3,6 +3,7 @@
 // Guards (each test fails when its guard is removed):
 // - only the member's own calendar: the session's own route `/me/calendar/upcoming`, never `/me/calendar/today` (whose
 //   answer keeps a private title), and no input can name a person or a calendar;
+// - the account the turn began with: a sign-in changed since reads nothing;
 // - at most 14 days: anything else is refused before any request;
 // - a private event's title never reaches the AI, even when a server sent one;
 // - nothing about an event is logged; a refusal or a reason gives no events and no server text.
@@ -21,7 +22,7 @@ const UPCOMING: CalendarUpcoming = {
   ],
 }
 
-function harness(answer: { status: number; body: unknown } | 'offline') {
+function harness(answer: { status: number; body: unknown } | 'offline', account: () => string | null = () => 'u1') {
   const logs: string[] = []
   const urls: string[] = []
   const cookies: Array<string | null> = []
@@ -36,7 +37,7 @@ function harness(answer: { status: number; body: unknown } | 'offline') {
       return new Response(JSON.stringify(answer.body), { status: answer.status })
     }) as unknown as typeof fetch,
   })
-  const tool = createCalendarTool({ upcoming: api.upcoming }, 'co/1')
+  const tool = createCalendarTool({ upcoming: api.upcoming, account }, 'co/1')
   const call = async (input: unknown) => JSON.parse(await tool.execute('calendar_upcoming', input))
   return { call, logs, urls, cookies }
 }
@@ -92,4 +93,16 @@ test('a reason, a refusal, a malformed answer or no server: nothing read, no ser
   const bad = harness({ status: 403, body: { data: UPCOMING } })
   await bad.call({})
   assert.ok(![...ok.logs, ...bad.logs].join('\n').includes('研修'))
+})
+
+test('a sign-in that changed since the turn began (or nobody signed in) reads nothing', async () => {
+  let who: string | null = 'u1'
+  const h = harness({ status: 200, body: { data: UPCOMING } }, () => who)
+  who = 'u2'
+  const out = await h.call({})
+  assert.equal(out.read, false)
+  assert.deepEqual(h.urls, [])
+  const nobody = harness({ status: 200, body: { data: UPCOMING } }, () => null)
+  assert.equal((await nobody.call({})).read, false)
+  assert.deepEqual(nobody.urls, [])
 })

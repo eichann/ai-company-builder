@@ -904,7 +904,7 @@ const tomariNarrowing = tomariTurnNarrowing({
     insightsListProvider({ insights: c => insights.refreshNow(c) })(companyId),
     tomariRequestsProvider({ store: tomariStore, consultationTitle })(companyId),
     // U3 (N10): the member's own calendar, ≤ 14 days, with the session; never `/me/calendar/today`.
-    calendarUpcomingProvider({ upcoming: calendarApi.upcoming })(companyId),
+    calendarUpcomingProvider({ upcoming: calendarApi.upcoming, account: session.userId })(companyId),
   ],
   relay: { relay: tomariRelay, store: tomariStore, consultationTitle },
   handoff: { store: tomariStore, handoffs: tomariHandoffs, shown: c => tomariGate.shown(c) },

@@ -98,6 +98,8 @@ valid `days`.
 `client/electron/features/calendar/tool.ts` (`calendarUpcomingProvider`), handed to とまり's turn only (`main.ts` →
 `features/tomari/turn.ts` `reads`; an ordinary consultation never gets it). It reads with the member's **session**
 (`createCalendarApi().upcoming`, the route above — never `/me/calendar/today`), not the turn's record token.
+Because the session is read at each call, the tool is bound to the account signed in when the turn's tools were made
+(`account: session.userId`): a sign-in changed since, or nobody signed in, reads nothing.
 
 - Input `{ days? }` only, strict: 1…14 (default 14), anything else or any other key (a person, a calendar) refused
   before a request. The server holds the cap too.
@@ -107,7 +109,7 @@ valid `days`.
   (`more` counts the rest). A reason, a refusal, a malformed answer or no server → `read: false` and fixed words (no
   server text, no service named: 「設定の「仕事の道具をつなぐ」で予定を読む許可を」 for `not-connected`).
 - Nothing kept; logged: the status only. Not gated on the feature 会議と議事録 (the route is not either).
-- Test: `client/tests/calendar-upcoming-tool.test.ts` (the own route with the session, never today's; > 14 days and a
+- Test: `client/tests/calendar-upcoming-tool.test.ts` (the own route with the session, never today's; a changed sign-in reads nothing; > 14 days and a
   person / calendar key refused with no request; a private title dropped; reasons / refusals / offline say nothing of
   the server; no title logged — mutation-checked).
 

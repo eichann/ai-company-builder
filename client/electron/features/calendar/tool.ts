@@ -2,7 +2,8 @@
 // days"): `calendar_upcoming`, read only. Handed in with とまり's turn only (main.ts → `features/tomari/turn.ts` `reads`).
 //
 // - Only the signed-in member's own events: the read is the member's session to `/me/calendar/upcoming`; nothing in the
-//   input names a person or a calendar (the schema is strict), and the server answers the session's member alone.
+//   input names a person or a calendar (the schema is strict), and the server answers the session's member alone; the
+//   account must still be the one the turn began with.
 // - At most 14 company days: checked here before any read, and held by the server (400 past it).
 // - A private event answers its time only: the server sends no title, and a title that came anyway is dropped here.
 // - Nothing is kept (no cache, no file) and nothing about an event is logged; titles are outside values.
@@ -20,6 +21,8 @@ export const CALENDAR_UPCOMING_EVENTS_MAX = 200
 export interface CalendarToolDeps {
   /** The member's own events from today for `days` company days, with the session (`createCalendarApi().upcoming`). */
   upcoming: (companyId: string, days: number, signal?: AbortSignal) => Promise<CalendarUpcomingResult>
+  /** Who is signed in now (`session.userId`): the tool reads for the account its turn began with, never another. */
+  account: () => string | null
 }
 
 const json = (v: unknown) => JSON.stringify(v)
@@ -64,6 +67,9 @@ function eventView(e: CalendarUpcomingEvent, timeZone: string) {
 }
 
 export function createCalendarTool(deps: CalendarToolDeps, companyId: string, signal?: AbortSignal): ExtraRecordTools {
+  // The session is read at each call; a sign-in that changed since the turn began must not read the new account's days
+  // into the earlier member's conversation (the record token would stay bound; the session does not).
+  const turnAccount = deps.account()
   const spec: RecordToolDescriptor = {
     name: CALENDAR_UPCOMING_TOOL, readOnly: true,
     display: { label: '予定を確かめました', running: '予定を確かめています', many: '予定を {n} 回確かめました' },
@@ -81,6 +87,7 @@ export function createCalendarTool(deps: CalendarToolDeps, companyId: string, si
       const parsed = INPUT.safeParse(input ?? {})
       if (!parsed.success) return json({ error: `入力が正しくありません（days は 1〜${CALENDAR_UPCOMING_MAX_DAYS} の整数）。` })
       const days = parsed.data.days ?? CALENDAR_UPCOMING_MAX_DAYS
+      if (!turnAccount || deps.account() !== turnAccount) return json({ read: false, why: 'サインインが変わったため、予定を読みませんでした。' })
       let answer: CalendarUpcomingResult
       try { answer = await deps.upcoming(companyId, days, signal) } catch { answer = { success: false, offline: false, status: null } }
       if (!answer.success) {
