@@ -308,6 +308,15 @@ describe('sharing it with the whole company (「全社に出す」, place: compa
     expect(await service.get(m('u-bob'), record.id)).toMatchObject({ ok: false, body: { code: 'RECORD_NOT_FOUND' } })
   })
 
+  it('a members-only record is not made company-wide by someone on its list (the safe side; a department still can be chosen)', async () => {
+    const listed = ok(engine.create(m('u-alice'), HUMAN, { type: 'task', title: '二人だけの話', members: ['u-bob'], fields: { assignee: 'u-alice' } })).record
+    for (const who of ['u-alice', 'u-bob']) {
+      expect(engine.share(m(who), HUMAN, listed.id, { place: 'company', expectedVersion: listed.version })).toMatchObject({ ok: false, body: { code: 'COMPANY_NOT_FOR_LIST' } })
+    }
+    expect(source.forCompany('a').records.ledger(listed.id)).toHaveLength(1)
+    expect(await service.get(m('u-mallory'), listed.id)).toMatchObject({ ok: false, body: { code: 'RECORD_NOT_FOUND' } })
+  })
+
   it('nobody but the owner can make it company-wide: a manager, an admin, the company owner and another company get a missing record', async () => {
     const { record } = await alicesTask()
     for (const who of ['u-bob', 'u-admin', 'u-owner', 'u-mallory']) {

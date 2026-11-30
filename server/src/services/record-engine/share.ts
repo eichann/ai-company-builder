@@ -127,6 +127,9 @@ export function sharing(ctx: EngineContext) {
       if (companySaid && ((b.folder !== undefined && b.folder !== null) || b.toBundle !== undefined)) {
         return bad('会社全体と、部署や案件・プロジェクトは一緒に指定できません', 'PLACE_CONFLICT')
       }
+      // A members-only list is widened to the whole company only by a new rule (it would reach whoever joins later; who may
+      // widen a list is narrower: `mayWiden`). The safe side until the owner decides: owner-only records alone.
+      if (companySaid && row.members !== null) return bad('見る人を選んだ記録は、会社全体には出せません。部署を選んでください', 'COMPANY_NOT_FOR_LIST')
       let folder: string | null
       if (companySaid) {
         folder = null

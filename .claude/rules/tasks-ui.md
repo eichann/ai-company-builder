@@ -343,7 +343,8 @@ not awaited: `records.md` "Whose turn it was"). Order (owner: 成果物は相談
    ［〇〇の人に見せる］ is that way). With nothing to offer the badge is the plain 「あなただけ」. A record already shared
    shows who sees it and offers nothing. **The record card** (`RecordCard`, a 案件・プロジェクト or a 決めたこと of the member
    alone — `record.personal`, not 「見るだけ」) has the same badge with 全社, and offers **「つながっている〇件（あなただけのもの）も同じ
-   人たちに見せる」** — its linked records marked `personal` (the server marks them for their owner alone; `ownOnlyLinked`),
+   人たちに見せる」** — its linked やること and 決めたこと marked `personal` (the server marks them for their owner alone;
+   `ownOnlyLinked`: never the member's mail records, meetings or drafts by one tick),
    **off at first**: unticked, only the record is shown; ticked, the record first and then each at its own version
    (`shareWithLinked`; the record refused → nothing linked is sent; one linked refused stays as it was and the notice
    says 「つながっている N件は出せませんでした：…」 in the server's words). Tests: `client/tests/share-wider.test.ts`,

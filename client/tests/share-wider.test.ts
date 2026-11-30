@@ -1,7 +1,7 @@
 // 「部署・全社に出す」 from an owner-only record's 「あなただけ」 badge (records.md "Owner-only records", "全社 is a choice").
 // Guards:
-// - only the member's own linked records (`personal`, which the server marks for their owner alone) are ever offered to
-//   follow, each once, never the record itself; a shared one is never touched;
+// - only the member's own linked やること and 決めたこと (`personal`, which the server marks for their owner alone) are ever
+//   offered to follow, each once, never the record itself, a mail record or a meeting; a shared one is never touched;
 // - the record goes first; when it is refused nothing linked is shared (no linked record ends up wider than its まとまり);
 // - a linked record refused stays where it was and is reported, the others still go;
 // - the words name where it goes and say it cannot be made 「あなただけ」 again.
@@ -11,16 +11,20 @@ import { ownOnlyLinked, shareWithLinked, shareWords } from '../shared/share-wide
 
 const BUNDLE = 'project-0123456789abcdef'
 
-test('only the member’s own linked records are offered, once each, at their own version; never the record itself', () => {
+test('only the member’s own linked やること and 決めたこと are offered, once each, at their own version; never the record itself, a mail record or a meeting', () => {
   const links = [
-    { record: { id: 'task-aaaaaaaaaaaaaaaa', personal: true as const }, recordVersion: 2 },
-    { record: { id: 'decision-bbbbbbbbbbbbbbbb' }, recordVersion: 1 },
-    { record: { id: 'task-aaaaaaaaaaaaaaaa', personal: true as const }, recordVersion: 2 },
-    { record: { id: BUNDLE, personal: true as const }, recordVersion: 5 },
-    { record: { id: 'decision-cccccccccccccccc', personal: true as const } },
+    { record: { id: 'task-aaaaaaaaaaaaaaaa', type: 'task', personal: true as const }, recordVersion: 2 },
+    { record: { id: 'decision-bbbbbbbbbbbbbbbb', type: 'decision' }, recordVersion: 1 },
+    { record: { id: 'task-aaaaaaaaaaaaaaaa', type: 'task', personal: true as const }, recordVersion: 2 },
+    { record: { id: BUNDLE, type: 'project', personal: true as const }, recordVersion: 5 },
+    // The member's own mail record and meeting: never by one tick.
+    { record: { id: 'interaction-eeeeeeeeeeeeeeee', type: 'interaction', personal: true as const }, recordVersion: 1 },
+    { record: { id: 'meeting-ffffffffffffffff', type: 'meeting', personal: true as const }, recordVersion: 1 },
+    { record: { id: 'decision-0000000000000099', type: 'decision', personal: true as const }, recordVersion: 4 },
+    { record: { id: 'decision-cccccccccccccccc', type: 'decision', personal: true as const } },
     { path: '営業/見積.md' } as never,
   ]
-  assert.deepEqual(ownOnlyLinked(links, BUNDLE), [{ id: 'task-aaaaaaaaaaaaaaaa', version: 2 }])
+  assert.deepEqual(ownOnlyLinked(links, BUNDLE), [{ id: 'task-aaaaaaaaaaaaaaaa', version: 2 }, { id: 'decision-0000000000000099', version: 4 }])
 })
 
 test('the record first; refused, nothing linked is shared', async () => {

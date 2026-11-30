@@ -23,19 +23,22 @@ export function shareWords(target: ShareTarget | null): string {
 
 /** A linked record as the card has it: its summary (`personal` only for the member's own) and its version now. */
 export interface LinkedForShare {
-  record?: { id: string; personal?: true }
+  record?: { id: string; type: string; personal?: true }
   recordVersion?: number
 }
 
+/** The core types that may follow (what the AI makes for a まとまり): never a mail record, a meeting or a draft by one tick. */
+const FOLLOWING_TYPES: ReadonlySet<string> = new Set(['task', 'decision'])
+
 /**
- * The linked records that are the member's own alone (「あなただけ」, the server marks them only for their owner),
- * once each, with the version to share them at. Everything else is left as it is.
+ * The linked やること and 決めたこと that are the member's own alone (「あなただけ」, the server marks them only for their
+ * owner), once each, with the version to share them at. Everything else is left as it is.
  */
 export function ownOnlyLinked(links: readonly LinkedForShare[], self: string): Array<{ id: string; version: number }> {
   const seen = new Set<string>([self])
   const out: Array<{ id: string; version: number }> = []
   for (const l of links) {
-    if (!l.record?.personal || l.recordVersion === undefined || seen.has(l.record.id)) continue
+    if (!l.record?.personal || !FOLLOWING_TYPES.has(l.record.type) || l.recordVersion === undefined || seen.has(l.record.id)) continue
     seen.add(l.record.id)
     out.push({ id: l.record.id, version: l.recordVersion })
   }

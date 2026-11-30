@@ -1258,7 +1258,9 @@ unchanged (storage keeps that meaning; what a create may leave unsaid is "全社
   'company'`** (2026-11-30, owner report: a プロジェクト the AI made 「あなただけ」 could not be shown to the company) = the
   whole company said on purpose, the same word and refusals as on create ("全社 is a choice": another word 400 `BAD_PLACE`,
   with `folder` or `toBundle` 400 `PLACE_CONFLICT`); **who may**: the record's owner, as any member may create with
-  `place: 'company'` — no new permission; a record that follows a まとまり stays within it (`WIDER_THAN_BUNDLE`, below);
+  `place: 'company'` — no new permission; **owner-only records only**: a members-only record's listed member gets 400
+  `COMPANY_NOT_FOR_LIST` (it would reach whoever joins later, and who may widen a list is narrower: the safe side, an
+  open owner decision; a department folder stays possible); a record that follows a まとまり stays within it (`WIDER_THAN_BUNDLE`, below);
   an older server ignores the key and answers `FOLDER_REQUIRED` (never wider). Ledger `place.folder` after = null (the
   company). Widening a まとまり widens nothing linked to it: its owner-only やること and 決めたこと stay hers until each is
   shared (the app offers them as an explicit choice, `tasks-ui.md` "The card"). `folder` as on create (a company path the owner reads, not in a
