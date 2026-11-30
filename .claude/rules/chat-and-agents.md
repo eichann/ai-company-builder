@@ -382,6 +382,15 @@ One conversation per account × company, pinned at the top of 「AIへの相談�
 (`tomari:*`, main window only); rules `client/shared/tomari-session.ts` (pure); payloads `client/shared/tomari-screen.ts`;
 the screen `src/features/tomari/` (slot `useTomariSlot`, composed by AppShell into ChatPanel's `pinned`).
 
+- **The pinned row's line** (owner FB on 0.4.0: the fixed 「いつもここにいます・閉じたり消したりできません」 was cut to 「閉じたり…」):
+  what waits, from 「頼んだこと」 (`tomariAskedSummary`: T1's states and words, by count, the two most pressing and
+  「ほか N件」 — 「あなたの番 1件・進めています 2件」), else 「いつでも話しかけられます」 (`TOMARI_ROW_IDLE`); it wraps rather than
+  being cut. That it cannot be closed or deleted is said by the row having no such button. Tests: `tomari-asked.test.ts`,
+  `tests/ui/tomari-asked.spec.ts`, `tests/ui/tomari-conversation.spec.ts`.
+- **Its name**: every とまり turn's latest message starts with one line naming it (`TOMARI_NAME_LINE`,
+  「【アプリより】あなたの名前は「とまり」です。」, added in `features/tomari/turn.ts` around the session's `inputMessages`; the chat's
+  standing text still calls the AI the company's assistant). A name only, no instructions. Test: `tomari-turn.test.ts`.
+
 - **Kept in とまり's own file**, never in `chat-history/` (an older app never sees it): `conversation.json` holds the
   messages, the draft, the agent session it resumes, the re-summaries (`compactions`, each with `handedAgain`), the
   retired sessions, what the next turn owes (`nextTurn: { fresh, handMemo }`) and `forgottenUpTo`
@@ -471,7 +480,7 @@ useTomariAsked.tsx`, `components/TomariAskedPanel.tsx`, drawn by AppShell under 
   authority — the target's next turn as the app's words (`appSent`-like, never into a running turn, never an answer to an
   approval or a question card: the relay waits until it ends); one at a time (words for that request still waiting for
   their turn refuse a second press). とまり's conversation gets the app line `TOMARI_ANSWERED_LINE` (`appLine`, no title;
-  kept by T7's save rule).
+  kept by T7's save rule, and shown at once in an open とまり conversation: "とまり's hand-off", Lines).
 - **④ 「昨日から」** (`tomariSinceLines`): what entered 結果が届いています / あなたの番です / 止まりました since `lastClosedAt`, shown when
   the app was closed ≥ 3 hours ago or on another day (`tomariSinceShown`), under the inbox box and under とまり's strip,
   ［閉じる］ puts it away (memory only). A request linking a record the member cannot read now — or whose reading has not
@@ -492,8 +501,7 @@ useTomariAsked.tsx`, `components/TomariAskedPanel.tsx`, drawn by AppShell under 
   words to the file's consultation, the mark used up, ④ never counting or naming an unreadable record, ⑥ no placeholder,
   the settle card's count, the gate and the closing time — mutation-checked), `src/features/chat/consultationStatusStore.test.ts`, `tests/ui/tomari-asked.spec.ts`
   (`tomari-asked-ui.html`: the rows, the answer box, 「昨日から」 in both places, the tag, the card's answer).
-- Not built here: the live merge of app lines into the pinned conversation (T7's
-  decision 6: ①'s line too shows when it reads the conversation again), answering a question card from the row, a
+- Not built here: answering a question card from the row, a
   consultation shown in a window of its own (no live status here: its row offers ［開く］ only), the first look of a day
   while the app stayed open (④ needs a close).
 
@@ -1027,7 +1035,13 @@ Files, research, Skills and browser work go from とまり to an ordinary consul
 - **Lines.** A finish not seen, the member's turn, or a stop puts one app line (`appLine`, fixed words
   `TOMARI_HANDOFF_LINE_WORDS`, ids only in its id) into とまり's conversation through the same handle; it never starts
   とまり's AI (T4). The screen's save of an older copy keeps such lines (`saveConversation`: an app line the file has and
-  the copy lacks stays); the screen shows them when it reads the conversation again (`tomari:changed` is sent). ⑥
+  the copy lacks stays). An open とまり conversation shows such a line at once: appending one tells the screen
+  (`tomari:changed`, as every change of the state file), and the pinned conversation reads its stored copy again and
+  appends only the app lines it does not show yet (`KeptConversation.onStoredChange` → `useKeptAppLines`,
+  `storedAppLinesToAdd`: by id, never twice, never a reply or the member's words) — never while a reply streams or before
+  its history is restored (tried again once that ended, so a streamed reply is never replaced). Tests:
+  `client/tests/tomari-store.test.ts` (an app line tells, the member's words do not), `tests/ui/tomari-conversation.spec.ts`
+  「a line main puts in while とまり is open…」 (at once, once, after the reply — mutation-checked). ⑥
   「とまりから」: `tomari:handedConsultations` (ids from とまり's file, main window's main frame, only where とまり is shown) for
   T12's list.
 - **Followed wherever it is open** (the second structure check, finding 1): a handed consultation open in a tab or window

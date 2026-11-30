@@ -25,7 +25,9 @@ test('とまり is pinned at the top of 「AIへの相談」: its row comes firs
   const first = list.locator('[data-tomari-pinned], section').first()
   await expect(first).toHaveAttribute('data-tomari-pinned', 'true')
   await expect(pinnedRow(page)).toContainText('とまり')
-  await expect(pinnedRow(page)).toContainText('閉じたり消したりできません')
+  // Nothing asked of とまり waits: a short line, never the cut explanation (no close or delete button says that).
+  await expect(pinnedRow(page).locator('[data-tomari-row-line]')).toHaveText('いつでも話しかけられます')
+  await expect(pinnedRow(page)).not.toContainText('閉じたり')
   await expect(pinnedRow(page).getByRole('button')).toHaveCount(0)
   if (SCREENSHOTS) await list.screenshot({ path: `${SCREENSHOTS}/tomari-pinned.png` })
 
@@ -100,5 +102,42 @@ test('「とまりが覚えていること」: a line fixed in place, 忘れて,
   // The conversation was emptied underneath: the tab starts again from the store, the old words gone.
   await memory.getByRole('button', { name: '閉じる' }).click()
   await expect(tomariPane(page).getByText('「見積もり」の相談に「金額は税込で」と伝えました。')).toHaveCount(0)
+  expectNoPageErrors(state)
+})
+
+type Control = { open(): boolean; send(chunk: unknown): void; text(id: string, delta: string): void; finish(): void }
+const chat = async <T>(page: Page, fn: (control: Control) => T) =>
+  (await page.evaluateHandle(() => (window as unknown as { __acbChat: Control }).__acbChat)).evaluate(fn)
+const appLine = (page: Page, id: string, words: string) =>
+  page.evaluate(([i, w]) => (window as unknown as { __acbTomariAppLine: (id: string, content: string) => void }).__acbTomariAppLine(i, w), [id, words])
+
+test('a line main puts in while とまり is open shows at once: once, and never in the middle of a reply', async ({ page }) => {
+  const state = await openTomari(page)
+  await pinnedRow(page).click()
+  const pane = tomariPane(page)
+  await expect(pane.locator('[data-app-line]')).toHaveCount(1)
+  // A handed consultation finished (T7's line): the open conversation reads it in, without opening again.
+  await appLine(page, 'tl-req-1-finished-1', '渡した相談が終わりました。結果は「AIへの相談」から開けます。')
+  await expect(pane.locator('[data-app-line]')).toHaveCount(2)
+  await expect(pane.locator('[data-app-line]').last()).toContainText('渡した相談が終わりました')
+  // Told again (another change of とまり): never twice.
+  await appLine(page, 'tl-req-1-finished-1', '渡した相談が終わりました。結果は「AIへの相談」から開けます。')
+  await page.waitForTimeout(300)
+  await expect(pane.locator('[data-app-line]')).toHaveCount(2)
+
+  // While とまり's reply streams, a new line waits; the reply is never cut, and the line comes after it.
+  await pane.locator('.cm-content[role="textbox"]').click()
+  await page.keyboard.insertText('会議の準備はどう？')
+  await page.keyboard.press('ControlOrMeta+Enter')
+  await expect.poll(() => chat(page, c => c.open())).toBe(true)
+  await chat(page, c => { c.send({ type: 'text-start', id: 't1' }); c.text('t1', '会議の準備は') })
+  await appLine(page, 'tl-req-2-yourTurn-1', '渡した相談が、あなたの番になりました。')
+  await page.waitForTimeout(500)
+  await expect(pane.locator('[data-app-line]')).toHaveCount(2)
+  await chat(page, c => { c.text('t1', '進んでいます。'); c.send({ type: 'text-end', id: 't1' }); c.finish() })
+  await expect(pane.getByText('会議の準備は進んでいます。')).toBeVisible()
+  await expect(pane.locator('[data-app-line]')).toHaveCount(3)
+  await expect(pane.locator('[data-app-line]').last()).toContainText('あなたの番になりました')
+  await expect(pane.getByText('会議の準備は進んでいます。')).toBeVisible()
   expectNoPageErrors(state)
 })

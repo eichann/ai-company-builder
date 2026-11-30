@@ -1,6 +1,6 @@
 import { useCallback, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from 'react'
 import {
-  TOMARI_ASKED_WORDS, tomariAskedRows, tomariNextYourTurnSession, tomariSinceLines, tomariSinceShown,
+  TOMARI_ASKED_WORDS, tomariAskedRows, tomariAskedSummary, tomariNextYourTurnSession, tomariSinceLines, tomariSinceShown,
   type TomariAnswerResult, type TomariAskedView, type TomariLiveStatus,
 } from '../../../../shared/tomari-asked'
 import { useInterval } from '../../../shared/hooks/useInterval'
@@ -37,6 +37,8 @@ export interface TomariAsked {
   started: { ids: ReadonlySet<string>; tag: ReactNode } | null
   /** ② ⌘K 「次のあなたの番へ」: opens the longest waiting one (null: none waits). */
   nextYourTurn: (() => void) | null
+  /** The pinned row's line: what waits, by state and count (null: nothing waits). */
+  summary: string | null
   /** A settle card in とまり's conversation was answered (its 「まだ押していないカード」 goes). */
   onCardAnswered: (cardId: string) => void
 }
@@ -158,5 +160,7 @@ export function useTomariAsked({ companyId, scope, shown, live, openConsultation
 
   const onCardAnswered = useCallback((cardId: string) => { if (companyId) void tomariCardAnswered(companyId, cardId, writes) }, [companyId, writes])
 
-  return { panel, since, started, nextYourTurn, onCardAnswered }
+  const summary = useMemo(() => (view ? tomariAskedSummary(items, now) : null), [view, items, now])
+
+  return { panel, since, started, nextYourTurn, onCardAnswered, summary }
 }

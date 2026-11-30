@@ -316,12 +316,15 @@ export function createTomariStore(deps: TomariStoreDeps) {
 
       /** Adds a message at the end of the conversation (a message with the same id is refused). */
       appendMessage(message: TomariMessage): boolean {
-        return change(at, 'conversation', e => {
+        const added = change(at, 'conversation', e => {
           const c = e.conversation.value
           if (!TOMARI_ID_RE.test(message.id) || c.messages.some(m => m.id === message.id)) return false
           e.conversation = { ...e.conversation, value: { ...c, messages: [...c.messages, message] } }
           return true
         })
+        // A line the app put in: the open conversation reads it in (the screen's own saves tell nothing).
+        if (added && message.appLine === true) told(at.companyId)
+        return added
       },
 
       /** Replaces one message (by id): a reply finished, a card pressed. */

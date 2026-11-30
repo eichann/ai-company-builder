@@ -110,6 +110,7 @@ function Preview() {
         </div>
       </section>
       <section aria-label="AIへの相談" data-consultation-list className="w-[300px] shrink-0 rounded-card border border-[color:var(--color-border)] bg-surface">
+        {pinned?.row({ active: false, onOpen: () => {} })}
         <ChatSidebar companyId={COMPANY} tabs={[]} activeTabId="" onSelectTab={() => {}} onOpenSession={() => {}} onCloseTab={() => {}} onNew={() => {}} onHide={() => {}}
           onlyViewed={false} onOnlyViewedChange={() => {}} started={pinned?.started} />
       </section>

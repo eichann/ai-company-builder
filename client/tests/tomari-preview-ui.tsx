@@ -46,12 +46,23 @@ let view: TomariScreenView = {
 }
 const bump = () => { view = { ...view, revision: view.revision + 1 } }
 
+// Main tells the screen とまり changed (`tomari:changed`). __acbTomariAppLine(id, words): main put an app line into the
+// conversation (T7's 「終わりました」) and says so — the open conversation reads it in.
+const changedListeners = new Set<(change: { companyId: string }) => void>()
+const tellChanged = () => { for (const l of [...changedListeners]) l({ companyId: 'preview-company' }) }
+;(window as unknown as { __acbTomariAppLine: (id: string, content: string) => void }).__acbTomariAppLine = (id, content) => {
+  if (!session.messages.some(m => m.id === id)) {
+    session = { ...session, messages: [...session.messages, { id, role: 'assistant', content, timestamp: new Date().toISOString(), appLine: true }] }
+  }
+  tellChanged()
+}
+
 const reads: TomariReads = {
   // ?shown=no: T10's gate says とまり is not shown to this member (nothing of it, T11's calls included).
   openTomari: async () => (new URLSearchParams(location.search).get('shown') === 'no' ? { offered: false, reason: 'not-shown' } : { offered: true, conversationId: ID }),
   getTomariSession: async () => session,
   getTomariView: async () => view,
-  onTomariChanged: () => () => {},
+  onTomariChanged: listener => { changedListeners.add(listener); return () => { changedListeners.delete(listener) } },
   // task-0000ff: no longer readable for the member (never named on the screen); task-0000aa until __acbTomariRevoke().
   getConsultationTopics: async (_c, ids) => ({ success: true, topics: Object.fromEntries(ids.map(id => [id, id === 'task-0000aa' && !revoked ? { own: { id, title: '見積書を作り直す', thing: 'task', typeLabel: null, kindName: 'やること' }, bundle: null } : null])) }) as never,
 }
@@ -62,7 +73,9 @@ const saved = (next: ChatSession): ChatSaveReceipt => {
   if ((next.revision ?? 0) < forgottenAt) return { status: 'deleted' }
   calls.saves++
   revision++
-  session = { ...next, revision }
+  // As main (T7): a line the app put in that this older copy lacks stays.
+  const shown = new Set(next.messages.map(m => m.id))
+  session = { ...next, messages: [...next.messages, ...session.messages.filter(m => m.appLine === true && !shown.has(m.id))], revision }
   return { status: 'saved', revision }
 }
 const writes: TomariWrites = {

@@ -87,6 +87,15 @@ test('④ 「昨日から」 under the inbox box and at the head of the conversa
   expectNoPageErrors(state)
 })
 
+test('the pinned row says what waits, by state and count, whole (it wraps, never cut mid-phrase)', async ({ page }) => {
+  const state = await openPreview(page, 'tomari-asked')
+  const line = page.getByRole('region', { name: 'AIへの相談' }).locator('[data-tomari-row-line]')
+  await expect(line).toHaveText('止まりました 1件・あなたの番 4件・ほか 3件')
+  // Not cut: the whole text is drawn (it may wrap), never clipped with an ellipsis.
+  expect(await line.evaluate(el => el.scrollWidth <= el.clientWidth && getComputedStyle(el).textOverflow !== 'ellipsis')).toBe(true)
+  expectNoPageErrors(state)
+})
+
 test('⑥ 「とまりから」 on the consultations とまり started, and none on the member\'s own', async ({ page }) => {
   const state = await openPreview(page, 'tomari-asked')
   const list = page.getByRole('region', { name: 'AIへの相談' })
