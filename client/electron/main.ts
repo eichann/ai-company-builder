@@ -1032,6 +1032,7 @@ app.whenReady().then(async () => {
       companyFiles: companyFilesApi,
       records: recordsApi,
       recordsChanged: recordsChangedHere,
+      memberId: session.userId,
       skillUses,
       jobRepeatAsks,
       toolApprovals,

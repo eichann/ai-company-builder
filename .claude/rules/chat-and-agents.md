@@ -637,6 +637,25 @@ modules**, types too (`architecture-boundaries.test.ts`; a general module takes 
   with the turn's token, an unreadable one leaves no id or title, only `notShownRecords`; a request whose every record
   is out of sight says `unknown`; records past the call's 40 reads are `recordsNotReadNow`, never called lost; a
   handed-off consultation named from this PC's history or `gone`). Titles are outside values.
+- **「まとめて片づける案」** (T9, N12, D19; `client/shared/settle-proposals.ts`, `records/settle-proposal-tool.ts`): a turn
+  without the actions at request (`actionsAtRequest: false`, general — today とまり's) that the member started gets
+  `records_propose_settle { items: [{ id, action }] }` (≤ 20) instead. It **writes nothing**: each record read with the
+  turn's token, its action allowed only by `settleActionOf` (an `ai_on_request` action that moves the state, no approval,
+  no argument but the actor — 完了・アーカイブ・引き受ける・終わりにする・もう返した・済んだ) from the record's state now, and
+  **only the member's own records** — the field `ai_on_request` names holds the member (`aiOnRequestField`, the signed-in
+  member from `ChatServerConfigDeps.memberId`; unknown → nothing), as for the AI's at-request path, never someone else's
+  やること an admin or requester could end on screen (independent review). The
+  card (`data-settle-proposal`, stored as `settleProposals`) holds **ids, actions and versions only**, never a title. The
+  renderer's `SettleProposalCard` reads each title / state with the member's session when it comes into view, as a plain
+  read (`recordViews:topics`, which now also answers `stateLabel`, additive — never the card read's 「開いた」 signal); its
+  one press (`pressSettleProposal`) acts only on `settleTargets` — ticked **and shown with its title now** (never one
+  loading, unread or out of sight; Codex review) —, each read again and run through `tasks:act` (session) at
+  exactly the card's version with the note 「まとめて片づけました」 — a moved version or `VERSION_CONFLICT` is skipped and
+  said so —; ［取り消す］ is `tasks:undo` of the entry that press made (`tasks:act` now answers `entryVersion`, additive),
+  offered again after a passing failure and not after `AI_ASKED_UNDO_STALE_CODES`.
+  A re-mounted card (tab switch, restart) offers the press again; the version check makes a second press skip what the
+  first one did. Not yet: pressing does not mark とまり's 「頼んだこと」 card as pressed (`unpressedCards`; T12's wiring).
+  Test: `client/tests/settle-proposals.test.ts`, `tests/ui/chat-panel.spec.ts` 「「まとめて片づける案」…」 (mutation-checked).
 - An agent without `dropsOwnTools` (Codex, the API key) refuses a narrowed `read` turn (とまり's:
   `TOMARI_AGENT_REFUSAL`, also `tomariAgentRefusal` for the screen, which also needs `recordsMcp`), and refuses a request with `ownTools: 'read'` itself: a restriction that is
   not in force is never believed to be. Codex's とまり (design §5-3) waits until its turn can go without them.

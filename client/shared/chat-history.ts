@@ -7,6 +7,7 @@ import type { PluginOperationCard } from './plugin-operations'
 import type { ApprovalCardRef } from './approvals'
 import type { JobProposalCardRef } from './job-proposals'
 import type { ShareProposalCardRef } from './share-proposals'
+import type { SettleProposalCardRef } from './settle-proposals'
 import type { AiAskedCard } from './ai-asked'
 import type { BrowserPlanCardRef } from './browser-plans'
 import type { BrowserInspectionRef } from './browser-inspection'
@@ -45,6 +46,8 @@ export interface ChatSession {
     jobProposals?: JobProposalCardRef[]
     /** 「部署に出す案」 cards (share-proposals.ts): references the member's press reads again. */
     shareProposals?: ShareProposalCardRef[]
+    /** 「まとめて片づける案」 cards (settle-proposals.ts): record ids only; the card reads titles again and the press acts. */
+    settleProposals?: SettleProposalCardRef[]
     /** What the AI completed or ended at the member's request in this reply, with ［取り消す］ per item (ai-asked.ts). */
     aiAsked?: AiAskedCard[]
     /** 「ブラウザ操作」 plans made in this reply (browser-plans.ts): a reference; the card reads the plan from the server. */

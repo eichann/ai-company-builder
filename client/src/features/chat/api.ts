@@ -3,6 +3,8 @@
 // its port as the last parameter, defaulting to window.electronAPI.
 import type { ElectronAPI, ElectronPort } from '../../shared/ipc/electron-api'
 import type { ShareProposalCardRef } from '../../../shared/share-proposals'
+import { AI_ASKED_UNDO_STALE_CODES } from '../../../shared/ai-asked'
+import { SETTLE_PROPOSAL_NOTE, type SettleItemNow, type SettleOutcome, type SettleProposalCardRef } from '../../../shared/settle-proposals'
 
 /** Reading the chat history on this computer: summaries, one conversation, body search, changes. */
 export type ChatHistoryReads = ElectronPort<'getChatSessionSummaries' | 'getChatSession' | 'searchChatSessions' | 'onChatHistoryChanged'>
@@ -434,6 +436,62 @@ export async function pressShareProposal(card: ShareProposalCardRef, port: Share
   if (r.success) return { kind: 'done' }
   if (r.code === 'NOT_PERSONAL') return { kind: 'already' }
   return r.code === 'VERSION_CONFLICT' ? { kind: 'changed' } : { kind: 'error', text: r.error }
+}
+
+/**
+ * 「まとめて片づける案」 (settle-proposals.ts): every read and write is the member's own, with their session in main — the
+ * titles and states read again as a plain read (`recordViews:topics`: never the card's 「開いた」 signal), each record to
+ * settle read again (`recordViews:card`) and acted on through the app's `tasks:act` at exactly the card's version, and
+ * ［取り消す］ the generic `tasks:undo` of the entry that press made. The AI has no path here.
+ */
+export type SettleProposalPort = ElectronPort<'getConsultationTopics' | 'getRecordCard' | 'actOnTask' | 'undoTaskAction'>
+
+export async function readSettleItems(card: SettleProposalCardRef, port: Pick<SettleProposalPort, 'getConsultationTopics'> = window.electronAPI): Promise<Record<string, SettleItemNow>> {
+  let r
+  try { r = await port.getConsultationTopics(card.companyId, card.items.map(i => i.recordId)) } catch { r = null }
+  const out: Record<string, SettleItemNow> = {}
+  for (const item of card.items) {
+    const topic = r?.success ? r.topics[item.recordId] : undefined
+    const look = topic ? topic.own ?? topic.bundle : null
+    out[item.recordId] = topic === undefined ? { kind: 'unknown' } : look ? { kind: 'seen', title: look.title, stateLabel: look.stateLabel ?? null } : { kind: 'unseen' }
+  }
+  return out
+}
+
+/**
+ * The one press: each record of `targets` (`settleTargets`: ticked and shown), in the card's order, read again (a record changed since the card was made is
+ * skipped, never acted on unseen) and acted on at the card's version. An unticked record is never read or touched.
+ */
+export async function pressSettleProposal(card: SettleProposalCardRef, targets: ReadonlySet<string>, port: Pick<SettleProposalPort, 'getRecordCard' | 'actOnTask'> = window.electronAPI): Promise<Record<string, SettleOutcome>> {
+  const out: Record<string, SettleOutcome> = {}
+  for (const item of card.items) {
+    if (!targets.has(item.recordId)) { out[item.recordId] = { kind: 'untouched' }; continue }
+    let now
+    try { now = await port.getRecordCard(card.companyId, item.recordId) } catch { now = null }
+    if (!now || !now.success) {
+      out[item.recordId] = now && now.notFound ? { kind: 'gone' } : { kind: 'error', text: now && !now.success ? now.error : 'サーバーにつながりませんでした。もう一度お試しください。' }
+      continue
+    }
+    if (now.card.version !== item.version) { out[item.recordId] = { kind: 'changed' }; continue }
+    let r
+    try { r = await port.actOnTask(card.companyId, item.recordId, { action: item.action, expectedVersion: item.version, note: SETTLE_PROPOSAL_NOTE }) } catch { r = null }
+    if (!r) out[item.recordId] = { kind: 'error', text: 'サーバーにつながりませんでした。もう一度お試しください。' }
+    else if (r.success) out[item.recordId] = { kind: 'done', undoVersion: r.entryVersion ?? null }
+    else out[item.recordId] = r.code === 'VERSION_CONFLICT' ? { kind: 'changed' } : { kind: 'error', text: r.error }
+  }
+  return out
+}
+
+/**
+ * ［取り消す］ of one record the press settled: the member's own undo of exactly that entry (as the AI-asked card's).
+ * `stale`: undone already or changed since (no use pressing again); any other refusal may be tried again.
+ */
+export async function undoSettled(companyId: string, recordId: string, entryVersion: number, port: AiAskedCardPort = window.electronAPI): Promise<{ kind: 'undone' } | { kind: 'stale' } | { kind: 'retry'; text: string }> {
+  let r
+  try { r = await undoAiAsked(companyId, recordId, entryVersion, port) } catch { r = null }
+  if (r?.success) return { kind: 'undone' }
+  if (r?.code && AI_ASKED_UNDO_STALE_CODES.includes(r.code)) return { kind: 'stale' }
+  return { kind: 'retry', text: r ? r.error : '取り消せませんでした。少し待ってから、もう一度押してください。' }
 }
 
 /** The record's state now, as the server answers it (null when it cannot be read): shown after a refused ［取り消す］. */

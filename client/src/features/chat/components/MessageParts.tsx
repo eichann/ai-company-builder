@@ -28,6 +28,8 @@ import { runCommand, useCommandAvailable } from '../../../shared/commands/comman
 import { JobProposalCard } from './JobProposalCard'
 import { ShareProposalCard } from './ShareProposalCard'
 import { SHARE_PROPOSAL_PART_TYPE, readShareProposalCard } from '../../../../shared/share-proposals'
+import { SETTLE_PROPOSAL_PART_TYPE, readSettleProposalCard } from '../../../../shared/settle-proposals'
+import { SettleProposalCard } from './SettleProposalCard'
 import { AI_ASKED_PART_TYPE, readAiAskedCard } from '../../../../shared/ai-asked'
 import { AiAskedCardView } from './AiAskedCard'
 import { BROWSER_PLAN_PART_TYPE, readBrowserPlanCardRef } from '../../../../shared/browser-plans'
@@ -181,6 +183,10 @@ export function AssistantMessageParts({ parts, isStreaming, markdown }: { parts:
         if (part.type === SHARE_PROPOSAL_PART_TYPE) {
           const card = readShareProposalCard((part as { data?: unknown }).data)
           return card ? <ShareProposalCard key={item.key} card={card} /> : null
+        }
+        if (part.type === SETTLE_PROPOSAL_PART_TYPE) {
+          const card = readSettleProposalCard((part as { data?: unknown }).data)
+          return card ? <SettleProposalCard key={item.key} card={card} /> : null
         }
         if (part.type === MAIL_DRAFT_PART_TYPE) {
           const card = readMailDraftCard((part as { data?: unknown }).data)
