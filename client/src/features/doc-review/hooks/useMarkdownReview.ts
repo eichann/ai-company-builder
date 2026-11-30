@@ -184,7 +184,8 @@ export function useMarkdownReview(filePath: string | null, reviewerName: string,
     })
   }, [filePath, reviewerName, reviewerEmail, hasReviewRequest, attempt, showReview, saveOwnReview])
 
-  const completeReview = useCallback(async (): Promise<boolean> => {
+  /** `onCompleted`: 「完了した」, told once the completed review is saved (a retry of a failed save included). */
+  const completeReview = useCallback(async (onCompleted?: (saved: Review) => void): Promise<boolean> => {
     if (!activeReview || !filePath) return false
     const review = activeReview
     return attempt('other', async () => {
@@ -194,6 +195,7 @@ export function useMarkdownReview(filePath: string | null, reviewerName: string,
       const saved = await saveOwnReview(filePath, { ...review, status: 'completed' as const, completedAt: new Date().toISOString(), snapshot })
       setReviews(prev => prev.map(r => r.id === saved.id ? saved : r))
       setActiveReview(null)
+      try { onCompleted?.(saved) } catch { /* what the screen does after is its own */ }
     })
   }, [activeReview, filePath, attempt, saveOwnReview, reading])
 

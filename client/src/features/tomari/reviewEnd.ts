@@ -4,12 +4,15 @@
 // Main answers nothing while とまり is hidden (T10's gate): then nothing is kept and the review ends as it always did.
 import { useSyncExternalStore } from 'react'
 import { useAppStore } from '../../stores/appStore'
+import { useAuthStore } from '../../stores/authStore'
 import { tomariReviewParts, type TomariReviewLike, type TomariReviewParts, type TomariReviewTarget } from '../../../shared/tomari-review'
 import { getTomariReviewTarget, type TomariReviewPort } from './api'
 
 export interface ReviewEnd {
   seq: number
   filePath: string
+  /** Whose and where: shown only while that member is signed in to that company (another sign-in never sees it). */
+  userId: string
   companyId: string
   /** The document's company path (what main and the AI are told). */
   document: string
@@ -34,14 +37,16 @@ export async function reviewEnded(done: { filePath: string; review: TomariReview
   const mine = ++seq
   set(null)
   const company = useAppStore.getState().currentCompany
+  const user = useAuthStore.getState().user
   const document = company ? companyPathOf(done.filePath, company.rootPath) : null
-  if (!company || !document) return
+  // Only the signed-in member's own review (a save that finished after a sign-in changed is nobody's to offer).
+  if (!company || !user || !document || !done.review.reviewerEmail || done.review.reviewerEmail !== user.email) return
   const parts = tomariReviewParts(done.review, done.reviews)
   if (parts.own.length === 0 && parts.others.length === 0) return
   const target = await getTomariReviewTarget(company.id, document, port as TomariReviewPort | undefined)
   // A newer completion, or another company meanwhile: this answer is nobody's now.
-  if (mine !== seq || !target || useAppStore.getState().currentCompany?.id !== company.id) return
-  set({ seq: mine, filePath: done.filePath, companyId: company.id, document, parts, target })
+  if (mine !== seq || !target || useAppStore.getState().currentCompany?.id !== company.id || useAuthStore.getState().user?.id !== user.id) return
+  set({ seq: mine, filePath: done.filePath, userId: user.id, companyId: company.id, document, parts, target })
 }
 
 /** The choice is closed (or done with): nothing is shown for it again. */
@@ -51,7 +56,10 @@ export function closeReviewEnd(which: number): void {
 
 const subscribe = (listener: () => void) => { listeners.add(listener); return () => { listeners.delete(listener) } }
 
-/** The review just completed for this file, while its choice is open (null otherwise). */
+/** The review just completed for this file, while its choice is open and its member and company are still the ones on screen. */
 export function useReviewEnd(filePath: string): ReviewEnd | null {
-  return useSyncExternalStore(subscribe, () => (current?.filePath === filePath ? current : null))
+  const end = useSyncExternalStore(subscribe, () => (current?.filePath === filePath ? current : null))
+  const userId = useAuthStore(s => s.user?.id ?? null)
+  const companyId = useAppStore(s => s.currentCompany?.id ?? null)
+  return end && end.userId === userId && end.companyId === companyId ? end : null
 }

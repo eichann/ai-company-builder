@@ -14,7 +14,7 @@ import { normalizeRepoPath } from '../../../../shared/core/paths'
 import type { OwnWords } from '../../../shared/own-words'
 import { relayTargetRefusal } from '../../../shared/relay'
 import { tomariHandedSession } from '../../../shared/tomari-asked'
-import { tomariHandoffFolder } from '../../../shared/tomari-handoff'
+import { tomariHandoffFolder, tomariHandoffPressedAgain } from '../../../shared/tomari-handoff'
 import type { TomariMessage, TomariRequestEntry } from '../../../shared/tomari-file'
 import {
   TOMARI_REVIEW_LINE, TOMARI_REVIEW_MAX_CHARS, tomariReviewTitle, type TomariReviewResult, type TomariReviewTarget,
@@ -41,9 +41,6 @@ export interface TomariReviewDeps {
   now?: () => number
   newId?: () => string
 }
-
-/** Statuses a handed consultation keeps when more words go to it (it is under way: its own tab moves it). */
-const UNDER_WAY = new Set(['working', 'needsYou', 'queued'])
 
 export function createTomariReview(deps: TomariReviewDeps) {
   const now = deps.now ?? (() => Date.now())
@@ -77,21 +74,21 @@ export function createTomariReview(deps: TomariReviewDeps) {
   })
 
   /**
-   * The request the words are for: the one already handed to that consultation (so its own tab keeps moving it), else a
-   * new one following it. A stopped or finished one is set to 「見た」 finished again, so what its tab reports next moves it.
+   * 「頼んだこと」 for words that reached the maker (`waiting` or `delivered`; written only then, never for a refusal): the
+   * request already handed to that consultation (so its own tab keeps moving one row), else a new one following it. Its
+   * status changes only by the one rule for a press (`tomariHandoffPressedAgain`).
    */
-  function requestFor(handle: TomariMemberStore, maker: string): string | null {
+  function track(handle: TomariMemberStore, maker: string, requestId: string, existing: TomariRequestEntry | null): void {
     const t = now()
-    const existing = handle.read()?.state.requests.find(r => tomariHandedSession(r.handoff) === maker) ?? null
-    if (existing?.handoff && UNDER_WAY.has(existing.handoff.status)) return existing.id
-    const base: Pick<TomariRequestEntry, 'id' | 'askedAt' | 'messageId' | 'recordIds' | 'recordStates' | 'unpressedCards'> = existing
-      ?? { id: newId(), askedAt: t, messageId: null, recordIds: [], recordStates: [], unpressedCards: 0 }
-    const written = handle.putRequest({
-      id: base.id, askedAt: base.askedAt, messageId: base.messageId, unpressedCards: base.unpressedCards,
+    const facts = existing?.handoff ? tomariHandoffPressedAgain(existing.handoff.status) : { status: 'finished' as const, resultSeen: true }
+    if (!facts) return
+    const base: Pick<TomariRequestEntry, 'askedAt' | 'messageId' | 'recordIds' | 'recordStates' | 'unpressedCards'> = existing
+      ?? { askedAt: t, messageId: null, recordIds: [], recordStates: [], unpressedCards: 0 }
+    handle.putRequest({
+      id: requestId, askedAt: base.askedAt, messageId: base.messageId, unpressedCards: base.unpressedCards,
       records: base.recordIds.map((id, i) => ({ id, status: base.recordStates[i] })),
-      handoff: { sessionId: maker, status: 'finished', resultSeen: true, startedAt: existing?.handoff?.startedAt ?? t, lastMoveAt: t },
+      handoff: { sessionId: maker, ...facts, startedAt: existing?.handoff?.startedAt ?? t, lastMoveAt: t },
     })
-    return written ? base.id : null
   }
 
   function line(handle: TomariMemberStore, id: string): void {
@@ -125,14 +122,15 @@ export function createTomariReview(deps: TomariReviewDeps) {
 
       const maker = usableMaker(input.companyId, path, source)
       if (maker) {
-        const requestId = requestFor(handle, maker)
-        if (!requestId) return { ok: false, reason: 'refused' }
+        const existing = handle.read()?.state.requests.find(r => tomariHandedSession(r.handoff) === maker) ?? null
+        const requestId = existing?.id ?? newId()
         const result = deps.mouth.pass({
           companyId: input.companyId, sourceSessionId: source, targetSessionId: maker, words: input.words, from: 'tomari',
           recorder: recorderOf(handle, input.companyId), requestId, authority: { kind: 'pressed', ownWords: pressed },
         })
         if (result.status === 'refused' || result.status === 'proposal') return { ok: false, reason: 'refused' }
         if (result.status === 'failed') return { ok: false, reason: 'failed' }
+        track(handle, maker, requestId, existing)
         line(handle, result.relayId)
         return { ok: true, to: 'consultation', waiting: result.status === 'waiting' }
       }

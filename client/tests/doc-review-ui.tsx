@@ -96,7 +96,7 @@ const sleep = (ms: number) => new Promise(resolve => setTimeout(resolve, ms))
 // new one); without it main answers nothing, as while とまり is hidden. window.__acbTomari records what the choice asked.
 const tomari = params.get('tomari')
 const tomariSeen: { targets: string[]; marks: Array<{ conversationId: string; text: string }>; handed: Array<{ document: string; words: string; mark: string }> } = { targets: [], marks: [], handed: [] }
-Object.assign(window, { __acbTomari: tomariSeen })
+Object.assign(window, { __acbTomari: tomariSeen, __acbSignIn: (id: string, email: string) => useAuthStore.setState({ user: { id, email, name: id, image: null, emailVerified: true } }) })
 const tomariAPI = tomari ? {
   getTomariReviewTarget: async (_companyId: string, document: string) => {
     tomariSeen.targets.push(document)

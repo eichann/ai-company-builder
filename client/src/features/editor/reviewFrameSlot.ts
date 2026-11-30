@@ -23,7 +23,8 @@ export interface OpenDocumentReview {
   saveError: ReviewSaveFailure | null
   dismissSaveError: () => void
   startReview: () => Promise<boolean>
-  completeReview: () => Promise<boolean>
+  /** `onCompleted`: told once the completed review is saved, a retry of a failed save included (「完了した」). */
+  completeReview: (onCompleted?: (saved: Review) => void) => Promise<boolean>
   cancelReview: () => Promise<boolean>
   /** Into the review in progress. */
   addComment: AddComment

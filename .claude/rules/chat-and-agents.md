@@ -1102,9 +1102,10 @@ Files, research, Skills and browser work go from とまり to an ordinary consul
 - **Only where とまり is shown**: after ［レビュー完了］ the renderer asks `tomari:reviewTarget` (T10's gate; null → no
   box, the review ends as before). The box: 「AI に直してもらう」／「このまま（あとで）」; stage 1 asks every time (D23).
   「人に見てもらう…」 (U5) is one more button there later. **Nothing starts until a press.**
-- **What goes**: the member's own comments of the review just completed (not resolved), each body verbatim and the words it
-  is about quoted as an outside title. Other people's completed reviews' comments and every reply (`others`) are never the
-  member's words: when there are any, 「AI に直してもらう」 first shows them and only ［ほかの人のコメントも伝える］ adds them, in one
+- **What goes**: the member's own comments of the review just completed (not resolved, written under the reviewer's own
+  name), each body verbatim and the words it is about quoted as an outside title — listed in the box before any press.
+  Other people's completed reviews' comments, a comment someone else put into the member's file, and every reply
+  (`others`) are never the member's words: when there are any, 「AI に直してもらう」 first shows them and only ［ほかの人のコメントも伝える］ adds them, in one
   outside-text block (`wrapOutsideText`); ［あなたのコメントだけ渡す］ sends none of their words. At most
   `RELAY_MAX_CHARS` (2,000): longer is refused with a sentence, nothing sent.
 - **The press**: the renderer asks `chat:markOwnWords` in とまり's conversation for exactly the words, then
@@ -1113,9 +1114,10 @@ Files, research, Skills and browser work go from とまり to an ordinary consul
 - **Where**: the consultation that made the document in this app run (the chat server's `fileCreated` from the agents'
   `onFileCreated`: a new file a consultation's turn wrote, never an unattended step's; `madeFiles`, memory only), if the
   relay mouth's own rule (`relayTargetRefusal` on its `RelayTargets`) takes it — through the mouth with `pressed` authority:
-  its next turn, waiting while it works, the app's message (no power there), written first. It is tracked in 「頼んだこと」 on
-  the request handed to that consultation (an existing one is reused; else a new one whose handoff is that consultation,
-  `finished` and seen, so its tab's status moves it: T12's observe). Otherwise (unknown, gone, an automatic run's, after a
+  its next turn, waiting while it works, the app's message (no power there), written first. Only once the words went
+  (`waiting` / `delivered`) is it tracked in 「頼んだこと」: on the request already handed to that consultation, else a new one
+  whose handoff is that consultation; its status changes only by `tomariHandoffPressedAgain` (`tomari-handoff.ts`: under way
+  unchanged, otherwise 「見た」 finished, so its tab's next status moves it through T12's observe — a press, never by itself). Otherwise (unknown, gone, an automatic run's, after a
   restart) とまり starts a new consultation through T7's queue with the words as its first message. Either way one app line
   `TOMARI_REVIEW_LINE` in とまり's conversation (never starts its AI).
 - Known limits: the maker is known only for a file it **created** in this run (not one it only edited, not after a restart);

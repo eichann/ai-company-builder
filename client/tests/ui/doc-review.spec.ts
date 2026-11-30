@@ -329,6 +329,8 @@ test('とまり shown: nothing starts before the choice; 「このまま」 send
   expect(Object.keys(sidecar(completed, mine[0]).review)).toEqual([...REVIEW_KEYS, 'snapshot'])
   expect(Object.keys(completed).filter(p => p.includes('.reply.'))).toEqual([])
   await expect(choice(page)).toContainText('何も選ばなければ、何も始まりません')
+  // What would go as the member's words is on screen before any press.
+  await expect(choice(page).locator('[data-review-own]')).toHaveText('「担当は営業部です」：部署名を正式名称に')
   await expect(choice(page)).toContainText('提案書のたたき台')
   let seen = await tomariSeen(page)
   expect(seen.targets).toEqual(['営業部/提案書.md'])
@@ -362,6 +364,21 @@ test('「AI に直してもらう」: other people\'s comments wait for the memb
   expect(seen.marks).toEqual([{ conversationId: 'tomari-conv', text: own.words }])
   expect(own.mark).toBe('mark-1')
   expect(await disk(page)).toEqual(completed)
+  expectNoPageErrors(state)
+})
+
+test('a completion saved by 「もう一度試す」 still offers the choice; another sign-in never sees it', async ({ page }) => {
+  const state = await openPreview(page, 'doc-review', { tomari: 'maker' })
+  await startOwnReview(page)
+  await failNextWrites(page, 3)
+  await page.getByRole('button', { name: 'レビュー完了' }).click()
+  await saveAlert(page).getByRole('button', { name: 'もう一度試す' }).click()
+  await expect(page.getByRole('button', { name: 'レビュー履歴 (2)' })).toBeVisible()
+  await expect(choice(page)).toContainText('何も選ばなければ、何も始まりません')
+  // Another member signs in on this PC: the box (with the first member's comments) is not theirs to see or send.
+  await page.evaluate(() => (window as unknown as { __acbSignIn: (id: string, email: string) => void }).__acbSignIn('u-other', 'other@example.com'))
+  await expect(choice(page)).toHaveCount(0)
+  expect((await tomariSeen(page)).handed).toEqual([])
   expectNoPageErrors(state)
 })
 

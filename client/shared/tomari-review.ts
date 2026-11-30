@@ -21,6 +21,7 @@ export interface TomariReviewLike {
   reviewerName: string
   status: 'in_progress' | 'completed'
   comments: ReadonlyArray<{
+    authorName: string
     selectedText: string
     body: string
     resolved: boolean
@@ -52,7 +53,9 @@ export function tomariReviewParts(mine: TomariReviewLike, reviews: readonly Toma
   const others: TomariReviewOthersComment[] = []
   for (const c of mine.comments) {
     if (c.resolved) continue
-    own.push({ quote: c.selectedText, body: c.body, orphaned: !!c.orphaned })
+    // A comment someone else put into this file (sync, the AI) is not the member's words.
+    if (c.authorName !== mine.reviewerName) others.push({ kind: 'comment', who: c.authorName, quote: c.selectedText, body: c.body })
+    else own.push({ quote: c.selectedText, body: c.body, orphaned: !!c.orphaned })
     for (const r of c.replies) others.push({ kind: 'reply', who: r.authorName, quote: c.selectedText, body: r.body })
   }
   for (const review of reviews) {
@@ -113,7 +116,7 @@ export type TomariReviewResult =
   | { ok: false; reason: 'not-shown' | 'not-pressed' | 'too-long' | 'refused' | 'failed' }
 
 /** The app's line in とまり's conversation (fixed words, no title). */
-export const TOMARI_REVIEW_LINE = 'レビューのコメントを、資料を直す相談に渡しました（あなたのコメントのまま）。'
+export const TOMARI_REVIEW_LINE = 'レビューのコメントを、資料を直す相談に渡しました。'
 /** The title of the consultation とまり starts when the maker is not known (the file's name only). */
 export function tomariReviewTitle(document: string): string {
   const name = document.split('/').pop() || document

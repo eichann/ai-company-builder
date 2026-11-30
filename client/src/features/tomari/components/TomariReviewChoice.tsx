@@ -50,6 +50,12 @@ function ChoiceBox({ end }: { end: ReviewEnd }) {
       <h3 className="mb-1 text-body font-strong">レビューが終わりました（あなたのコメント {own.length} 件）</h3>
       {step === 'choose' && <>
         <p className="mb-2 text-text-muted">このあと、どうしますか？ 何も選ばなければ、何も始まりません。</p>
+        {own.length > 0 && (
+          // What 「AI に直してもらう」 sends as the member's words: shown before the press.
+          <ul data-review-own className="mb-2 max-h-40 overflow-auto rounded-control bg-surface-sunken px-2 py-1">
+            {own.map((c, i) => <li key={i} className="text-caption">「{c.quote}」：{c.body}</li>)}
+          </ul>
+        )}
         <div className="flex flex-wrap gap-1.5">
           <Button size="sm" variant="primary" onClick={() => (others.length > 0 ? setStep('others') : void send(false))}>AI に直してもらう</Button>
           <Button size="sm" variant="ghost" onClick={() => setStep('later')}>このまま（あとで）</Button>

@@ -804,9 +804,9 @@ and by the AI: **do not change them by one character** (no renamed key, no reord
 - A save that still fails changes nothing on screen and says so in plain Japanese
   (`components/ReviewSaveError.tsx`): a comment or reply keeps its text in its box (press the
   button again); other actions offer 「もう一度試す」.
-- **「完了した」, the one notice** (とまり T13, design N15): once the member's own review is completed and saved, the editor
-  (`features/editor/completeReview.ts` `completeAndTell`, Markdown and HTML alike) tells the review frame's
-  `reviewCompleted` (the review with its comments as they were, and every review as shown); `completedChoice` draws what the
+- **「完了した」, the one notice** (とまり T13, design N15): `completeReview(onCompleted)` tells it once the completed review is
+  saved — 「もう一度試す」 after a failed save included; the editor (`features/editor/completeReview.ts` `completeAndTell`,
+  Markdown and HTML alike) hands it to the review frame's `reviewCompleted` (the saved review, and every review as shown); `completedChoice` draws what the
   screen offers above the document. `app/editorReviewFrame.ts` composes とまり's ③ there ("After a review: 「AI に直してもらう」",
   `chat-and-agents.md`) — it reads and writes **no sidecar**; while とまり is hidden nothing shows and a review ends as it
   always did (`tests/ui/doc-review.spec.ts` 「とまり hidden…」, 「…the review files stay byte for byte」).

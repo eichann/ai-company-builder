@@ -1,10 +1,9 @@
-// ［完了］ of a review in the editor: complete it, and once it is saved tell the screen (`reviewCompleted`, the review's
-// one notice; files-and-editor.md "Document review"). Nothing is told when completing failed or nothing was in progress.
+// ［完了］ of a review in the editor: complete it, and once it is saved — also by 「もう一度試す」 after a failed save — tell
+// the screen (`reviewCompleted`, the review's one notice; files-and-editor.md "Document review").
 import type { OpenDocumentReview, ReviewFrameSlot } from './reviewFrameSlot'
 
-export async function completeAndTell(frame: Pick<ReviewFrameSlot, 'reviewCompleted'>, filePath: string, review: Pick<OpenDocumentReview, 'activeReview' | 'reviews' | 'completeReview'>): Promise<void> {
-  const mine = review.activeReview
+export function completeAndTell(frame: Pick<ReviewFrameSlot, 'reviewCompleted'>, filePath: string, review: Pick<OpenDocumentReview, 'activeReview' | 'reviews' | 'completeReview'>): Promise<boolean> {
   const reviews = review.reviews
-  if (!mine || mine.status !== 'in_progress' || !(await review.completeReview())) return
-  frame.reviewCompleted?.({ filePath, review: { ...mine, status: 'completed' }, reviews })
+  if (review.activeReview?.status !== 'in_progress') return Promise.resolve(false)
+  return review.completeReview(saved => frame.reviewCompleted?.({ filePath, review: saved, reviews }))
 }
