@@ -29,8 +29,8 @@
  * - The push channel carries only `{ kind: 'notifications', version }`, a
  *   fresh value: the app asks again; it never acts on the signal.
  */
-import { isNotificationKind, JOB_OCCURRENCE_NOTIFICATION_KINDS, NOTIFICATION_DEFAULTS, NOTIFICATION_KINDS, NOTIFICATION_LIST_MAX, RECORDLESS_NOTIFICATION_KINDS } from '../../shared/types/notifications'
-import type { NotificationItem, NotificationKind, NotificationList, NotificationSettings } from '../../shared/types/notifications'
+import { isNotificationKind, JOB_OCCURRENCE_NOTIFICATION_KINDS, NOTIFICATION_DEFAULTS, NOTIFICATION_KINDS, NOTIFICATION_LIST_MAX, NUDGE_REFUSALS, RECORDLESS_NOTIFICATION_KINDS } from '../../shared/types/notifications'
+import type { NotificationItem, NotificationKind, NotificationList, NotificationSettings, NudgeResult } from '../../shared/types/notifications'
 import { companyNow, DEFAULT_COMPANY_TIME_ZONE, OVERDUE_NOTICE_HOUR } from '../../shared/core/calendar'
 import { jobOutcomeWords } from '../../shared/core/job-words'
 import type { LedgerEntry, LedgerValue } from '../../shared/core/record-ledger'
@@ -40,6 +40,7 @@ import { acceptanceOf, CLOCK_ACTOR, INBOX_ACTIONS, INBOX_ACTOR, INTAKE_UNSURE_ST
 import { restingTask, turnTiming } from '../../shared/core/turn-timing'
 import { MEETING_ARRIVED_STATE, MEETING_ATTENDEES_ACTION, MEETING_TYPE } from '../../shared/core/minutes'
 import { noticeSettled, type NoticeSubjectNow } from '../../shared/core/notification-settle'
+import { FEATURE_OFF } from '../../shared/core/features'
 import type { AccountDirectory } from '../ports/accounts'
 import type { Clock, IdGenerator } from '../ports/clock'
 import type { CompanyData, CompanyDataSource } from '../ports/company-data'
@@ -228,6 +229,12 @@ const ROWS_READ = 500
 const MAX_COMPUTED_CANDIDATES = 2000
 
 const READ_IDS_MAX = 200
+const BAD_NUDGE = 'Send { recordId, to }'
+/** A record id as the API takes it (`<type>-<token>`, shared/core/records.ts) and a member id; anything else is a bad request. */
+const NUDGE_RECORD_ID = /^[a-z][a-z0-9_]{0,39}-[0-9a-z]{6,32}$/
+const NUDGE_USER_ID = /^[A-Za-z0-9_-]{1,100}$/
+/** A nudge shows as a Mac notification only this long after it was sent (like being asked). */
+export const NUDGE_DESKTOP_FRESH_MS = 12 * 60 * 60_000
 const BAD_READ = 'Send { ids: [notice ids] } (up to 200) or { all: true }'
 const BAD_SETTINGS = 'Send { kinds: { <kind>: true | false } }'
 
@@ -767,6 +774,8 @@ export function createNotificationService(deps: NotificationServiceDeps) {
         return `${t}に相手から返事が来ました。AI が終わりの条件と照らし合わせます`
       case 'from_message':
         return `来た連絡から、やることを作りました：${t}`
+      case 'nudged':
+        return `${actor}から${t}の催促が届きました`
       case 'minutes_arrived':
         return `議事録が届きました：${t}`
       case 'ai_changed': {
@@ -1139,6 +1148,9 @@ export function createNotificationService(deps: NotificationServiceDeps) {
           if (r.kind === 'asked' && !read && nowMs - Date.parse(r.createdAt) < ASKED_DESKTOP_FRESH_MS) {
             desktop = { title: `${personText(r.actorId, names)}から頼まれました`, body: rec.title }
           }
+          if (r.kind === 'nudged' && !read && nowMs - Date.parse(r.createdAt) < NUDGE_DESKTOP_FRESH_MS) {
+            desktop = { title: `${personText(r.actorId, names)}から催促が届きました`, body: rec.title }
+          }
         }
         // The AI's automatic change: the operation for ［元に戻す］, and whether it was written back already.
         let aiChange: NotificationItem['aiChange']
@@ -1156,6 +1168,54 @@ export function createNotificationService(deps: NotificationServiceDeps) {
         }
       })
       return ok({ available: true, unread: visible.filter(r => r.readAt === null).length, items })
+    },
+
+    /**
+     * `POST /nudges` { recordId, to }: a colleague's nudge (催促, `nudged`; とまり N9 / D8). Called only from the
+     * session route — the member's own press; the AI's token never reaches it. Sent only when, now:
+     * the sender reads the record (else the answer of a record that does not exist), it is not finished and waits
+     * for `to` (its assignee or next actor, not the sender), `to` is a member who reads it, and `to` has had no
+     * nudge about it this company day (`nudged:<record>:<day>`, the unique dedupe index decides — also when two
+     * presses race). Nothing of the card's words is stored: the text is built when `to` reads (and only while
+     * they still read the record). Not handed to `outside` (Slack): it is a notice inside ACB.
+     */
+    nudge(member: Member, body: unknown): Outcome<NudgeResult> {
+      const b = body as Record<string, unknown> | null
+      if (typeof b !== 'object' || b === null || Array.isArray(b) || Object.keys(b).length !== 2) return refuse('bad-request', BAD_NUDGE, { code: 'BAD_REQUEST' })
+      const { recordId, to } = b
+      if (typeof recordId !== 'string' || !NUDGE_RECORD_ID.test(recordId) || typeof to !== 'string' || !NUDGE_USER_ID.test(to)) {
+        return refuse('bad-request', BAD_NUDGE, { code: 'BAD_REQUEST' })
+      }
+      const notFound = refuse('not-found', 'このやることは見つかりません', { code: NUDGE_REFUSALS.notFound })
+      const handle = companyData.forCompany(member.companyId)
+      if (!handle.records.settings().enabled) return notFound
+      const scopes = handle.scopes.listWithRules()
+      const rec = handle.records.byIds([recordId])[0]
+      if (!rec || rec.removedAt !== null || !recordReader(member, scopes).record(rec)) return notFound
+      if (deps.noticeOff?.(member.companyId, 'nudged', rec.type)) return refuse('conflict', FEATURE_OFF.error, { code: FEATURE_OFF.code })
+      const st = handle.records.states([rec.id])[0]
+      const def = currentTypes(handle.records).get(rec.type)?.definition
+      let fields: Record<string, LedgerValue> = {}
+      try { fields = st ? JSON.parse(st.fields) as Record<string, LedgerValue> : {} } catch { fields = {} }
+      const waitsFor = to !== member.userId && (str(fields.next_actor) === to || str(fields.assignee) === to)
+      if (!st || st.state === null || !def || def.final.includes(st.state) || !waitsFor) {
+        return refuse('conflict', 'このやることは今この人を待っていないため、知らせられません', { code: NUDGE_REFUSALS.notWaiting })
+      }
+      const role = deps.roleOf(member.companyId, to)
+      if (role === null || !recordReader({ companyId: member.companyId, userId: to, role }, scopes).record(rec)) {
+        return refuse('conflict', 'この人はこのやることを見られないため、知らせられません', { code: NUDGE_REFUSALS.cannotRead })
+      }
+      const now = clock.now()
+      const day = companyNow(clock.nowMs(), zoneOf(member.companyId)).slice(0, 10)
+      const row: NotificationRow = {
+        id: deps.ids.newId(), userId: to, kind: 'nudged', recordId: rec.id, recordVersion: st.version, action: '',
+        actorId: member.userId, actorKind: 'human', dedupeKey: `nudged:${rec.id}:${day}`, createdAt: now, readAt: null,
+      }
+      if (handle.notifications.insert([row]).length === 0) {
+        return refuse('conflict', 'この人には、このやることについて今日はもう知らせています', { code: NUDGE_REFUSALS.alreadyToday })
+      }
+      if (kindsOf(handle, to).nudged) { try { deps.push(member.companyId, [to]) } catch { /* their own check catches up */ } }
+      return ok({ sent: true })
     },
 
     /** `POST /me/notifications/read`: { ids } or { all: true } — the member's own only. */

@@ -637,6 +637,8 @@ const MATRIX: Row[] = [
   r('POST /api/companies/:companyId/me/notifications/read', w => ({ path: `${C(w)}/me/notifications/read`, body: {} }), [400, 400, 400, 400, 404, 401]),
   r('GET /api/companies/:companyId/me/notifications/settings', w => ({ path: `${C(w)}/me/notifications/settings` }), MEMBERS),
   r('PUT /api/companies/:companyId/me/notifications/settings', w => ({ path: `${C(w)}/me/notifications/settings`, body: {} }), [400, 400, 400, 400, 404, 401]),
+  // A colleague's nudge (催促, notifications.md "A colleague's nudge"): any member's own press, a session only.
+  r('POST /api/companies/:companyId/nudges', w => ({ path: `${C(w)}/nudges`, body: {} }), [400, 400, 400, 400, 404, 401], 'any member; who it reaches is the record\'s rule'),
   // Google Drive (google-drive.md): the member's own pick tickets and picks (any member); the AI's routes need a record token.
   r('POST /api/companies/:companyId/me/google/drive/picker', w => ({ path: `${C(w)}/me/google/drive/picker`, body: {} }), [400, 400, 400, 400, 404, 401], 'released apps\' Picker window: fails closed for everyone with a body'),
   r('POST /api/companies/:companyId/me/google/drive/pick-tickets', w => ({ path: `${C(w)}/me/google/drive/pick-tickets`, body: {} }), [400, 400, 400, 400, 404, 401]),
@@ -1066,6 +1068,8 @@ const CROSS: CrossRow[] = [
   x('GET /api/companies/:companyId/browser-recordings/:recordingId', (w, id) => ({ path: `${C(w)}/browser-recordings/${id}` }), w => w.other.browserRecording, NO_SUCH_RECORDING),
   x('DELETE /api/companies/:companyId/browser-recordings/:recordingId', (w, id) => ({ path: `${C(w)}/browser-recordings/${id}` }), w => w.other.browserRecording, NO_SUCH_RECORDING),
   // Another company's recording named to make a draft from: the same 404 as a recording that exists nowhere.
+  // Another company's record named in a nudge: the same 404 as a record that exists nowhere.
+  xBody('POST /api/companies/:companyId/nudges', (w, id) => ({ path: `${C(w)}/nudges`, body: { recordId: id, to: USER.member } }), w => w.other.record, 'deal-nosuch01'),
   xBody('POST /api/companies/:companyId/browser-skill-drafts', (w, id) => ({ path: `${C(w)}/browser-skill-drafts`, body: { recordingIds: [id] } }), w => w.other.browserRecording, NO_SUCH_RECORDING),
   x('GET /api/companies/:companyId/browser-skill-drafts/:draftId', (w, id) => ({ path: `${C(w)}/browser-skill-drafts/${id}` }), w => w.other.browserSkillDraft, NO_SUCH_DRAFT),
   x('PUT /api/companies/:companyId/browser-skill-drafts/:draftId', (w, id) => ({ path: `${C(w)}/browser-skill-drafts/${id}`, body: { expectedVersion: `sha256:${'1'.repeat(64)}`, steps: 'x' } }), w => w.other.browserSkillDraft, NO_SUCH_DRAFT),

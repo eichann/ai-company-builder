@@ -233,6 +233,24 @@ a plugin can never draw a notice (§2-2).
 - Read access is checked **when read** (`recordReader` with today's rules): a record the member
   can no longer read (rules changed, private folder) or that was removed drops out of the list
   and of `unread`; nothing of it is shown. Records off → `{ available: false }` (no inbox, unless the company's own notices).
+- **A colleague's nudge** (`nudged`, 催促; とまり design N9 / D8 stage 2, U1; on by default): 「Aliceさんから「…」の催促が
+  届きました」 — a member's own press (`POST /nudges { recordId, to }`, `notifications.nudge`; the card that sends it is U2).
+  **Session only**: the route is `companyMember`, and the AI's routes (`/api/records-ai`, record tokens) have no nudge, so an
+  AI never sends one. Sent only when, at the press: the sender reads the record (else 404 `NUDGE_RECORD_NOT_FOUND`, the same
+  answer as a record that exists nowhere — also for another company's id), it is not final and `to` is its `next_actor` or
+  `assignee` and not the sender (409 `NUDGE_NOT_WAITING`), `to` is a member who reads it now (409
+  `NUDGE_RECIPIENT_CANNOT_READ`; the words name no folder), and `to` has had no nudge about it **this company day** (key
+  `nudged:<record>:<YYYY-MM-DD company time>`, the unique dedupe index decides — two presses at once write one row; 409
+  `NUDGE_ALREADY_TODAY`, whoever pressed first). A record of a 「見るだけ」 type: 409 `FEATURE_OFF`. The row is an ordinary
+  notice (actor = the sender, `human`); **no text is stored** — the card's words are not sent; built when read, and gone with
+  the record's read access like every record notice. Pushed (kind + version) to `to` only, while their switch is on;
+  `desktop` while unread within `NUDGE_DESKTOP_FRESH_MS` (12 h). **Not handed to `outside`** (Slack): a notice inside ACB.
+  An app released before it keeps it (it has a record id), shows the server's text as 「お知らせ」 新着 and its Mac
+  notification, and lists no switch for it. Tests: `server/tests/unit/notifications.test.ts` 「a colleague's nudge」 (once per
+  record × recipient × company day, company time; only to whom it waits for, not final; the recipient's read check, refusal
+  naming nothing, gone once they lose it; the sender's read check = not found; another company's record; no words stored;
+  never `outside`), `client/tests/notifications.test.ts` 「a notice of a kind this app does not know…」 (watcher + inbox with
+  the nudge's shape and an unknown kind), the permission matrix (`POST …/nudges` + its `CROSS` body row) — mutation-checked.
 - Notices older than 90 days are forgotten when the member next reads (`NOTIFICATION_KEEP_DAYS`).
 - **Settled notices** (片付いた, 4b-4 「自動で読む・知らせ・受け箱の数」 第1.1版, owner decision D4: only the clear kinds):
   `GET /me/notifications` adds `settled: true` to an **unread** notice whose matter is over, by one table
@@ -255,9 +273,10 @@ GET  /me/notifications            any member: their own → { available, unread,
 POST /me/notifications/read       { ids: [≤ 200] } | { all: true } — only the caller's rows change
 GET  /me/notifications/settings   { kinds }
 PUT  /me/notifications/settings   { kinds: { <kind>: boolean } } (unknown kind → 400)
+POST /nudges                      { recordId, to } — a colleague's nudge (above): session only → { sent: true }
 ```
 
-No user id in any path or body: the member comes from the session; another member's or another
+No user id in any path or body (except a nudge's `to`, checked against the record): the member comes from the session; another member's or another
 company's notice id changes nothing (`changed: 0`). Marking read and changing settings push a bare
 `notifications` signal to the member's own connections (their other PC re-reads).
 
