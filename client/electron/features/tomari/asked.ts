@@ -12,6 +12,7 @@
 import type { TomariMessage } from '../../../shared/tomari-file'
 import { TOMARI_ID_RE } from '../../../shared/tomari-file'
 import { tomariAskedItems, type TomariAskedView } from '../../../shared/tomari-asked'
+import { tomariMemberAskedToRemember, tomariMemoDueForDay, type TomariMemoReason } from '../../../shared/tomari-memo'
 import type { TomariMemberStore, TomariStore } from './store'
 
 export interface TomariAskedDeps {
@@ -22,6 +23,8 @@ export interface TomariAskedDeps {
   conversationIdOf: (companyId: string) => string | null
   /** A consultation's title on this PC (null: not there any more). */
   consultationTitle: (companyId: string, sessionId: string) => string | null
+  /** 「とまりのメモ」 at its fixed times (memo.ts): the first look of a new day, the member's 「覚えておいて」. */
+  makeMemo?: (handle: TomariMemberStore, reason: TomariMemoReason) => void
   now?: () => number
 }
 
@@ -50,6 +53,11 @@ export function createTomariAsked(deps: TomariAskedDeps) {
   /** Settle cards the member answered in this run, by account × company × card (a save may come after the answer). */
   const answered = new Set<string>()
   const cardKey = (handle: Pick<TomariMemberStore, 'userId' | 'companyId'>, cardId: string) => `${handle.userId}\u0000${handle.companyId}\u0000${cardId}`
+  /** The day a 「new day」 memo was asked for, per account × company (once a day, whatever its outcome: no retry loop). */
+  const dayAsked = new Map<string, string>()
+  /** The member's messages whose 「覚えておいて」 asked for a memo already (once each). */
+  const rememberAsked = new Set<string>()
+  const dayOf = (ms: number) => { const d = new Date(ms); return `${d.getFullYear()}-${d.getMonth()}-${d.getDate()}` }
 
   return {
     /** The member's 「頼んだこと」 (null: とまり not shown, nobody signed in, or its file did not read). */
@@ -59,7 +67,14 @@ export function createTomariAsked(deps: TomariAskedDeps) {
       const handle = deps.store.forSignedIn(companyId)
       const view = handle?.read()
       if (!handle || !view || !conversationId) return null
-      shownIn.set(`${handle.userId}\u0000${companyId}`, { userId: handle.userId, companyId })
+      const key = `${handle.userId}\u0000${companyId}`
+      shownIn.set(key, { userId: handle.userId, companyId })
+      // The first look of a new day (once a day): the memo is made again from what was said since it.
+      const today = dayOf(now())
+      if (deps.makeMemo && !view.readOnly && dayAsked.get(key) !== today && tomariMemoDueForDay(view.state.memo.madeAt, now())) {
+        dayAsked.set(key, today)
+        deps.makeMemo(handle, 'newDay')
+      }
       return {
         conversationId,
         items: tomariAskedItems(view.state, sessionId => deps.consultationTitle(companyId, sessionId)),
@@ -74,6 +89,13 @@ export function createTomariAsked(deps: TomariAskedDeps) {
     conversationSaved(handle: TomariMemberStore, messages: readonly TomariMessage[]): void {
       const view = handle.read()
       if (!view || view.readOnly) return
+      // 「覚えておいて」 in the member's own latest message (never a line the app wrote): a memo, once for that message.
+      const latest = [...messages].reverse().find(m => m.role === 'user' && !(m.appLine || m.appSent || m.appInstruction))
+      const remember = latest ? `${handle.userId}\u0000${handle.companyId}\u0000${latest.id}` : null
+      if (latest && remember && deps.makeMemo && !rememberAsked.has(remember) && tomariMemberAskedToRemember(latest.content)) {
+        rememberAsked.add(remember)
+        deps.makeMemo(handle, 'asked')
+      }
       for (const { cardId, messageId } of settleCardsOf(messages, handle.companyId)) {
         const id = settleCardRequestId(cardId)
         if (!id || view.state.requests.some(r => r.id === id)) continue

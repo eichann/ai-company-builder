@@ -84,7 +84,7 @@ callers ask capabilities instead of branching on agent ids. Related: `chat-write
 - `client/shared/agents/registry.ts` (pure; main, renderer and tests import it): per agent id
   (`claude-code` / `codex` / `api-key`; `AuthMode` is an alias of `AgentId`) → labels, models
   (id, label, efforts, context, exact CLI string), defaults (Opus 5.5 + medium), the model per
-  job (`tasks`: chat / title / commitMessage / voice / writingStyle / handoff / webReader / secondOpinion / browserOperator), `askNames` (how a
+  job (`tasks`: chat / title / commitMessage / voice / writingStyle / tomariMemo / handoff / webReader / secondOpinion / browserOperator), `askNames` (how a
   member names the agent in a message: 「Codex」「コーデックス」, 「Claude」「クロード」) and `capabilities`
   (ownsConversation, steering, promptSuggestions, choicePrompts, subagentProgress, rateLimits,
   imageInput, companyFilesMcp, references, writeGuard, privateReadGuard, handoff, oneShotText,
@@ -426,7 +426,7 @@ the screen `src/features/tomari/` (slot `useTomariSlot`, composed by AppShell in
   (T14) shows nothing otherwise; T11 / T12 ask the same. On top of the gate the conversation needs an agent that can run
   とまり with its tools alone (T5 `tomariAgentRefusal`). Tests: `client/tests/tomari-gate.test.ts` (a member, an admin, an
   owner with 気づき off, an unknown role: nothing; mutation-checked), `tests/ui/tomari-settings.spec.ts` (no card).
-- Not built here (later pieces): the memo's making (none writes it yet: the screen shows what the file holds), app lines
+- Not built here (later pieces): the memo's making is "「とまりのメモ」 made at fixed times" below, app lines
   themselves (T7: drawn as 「アプリより」 already, `appLine`). The ways to call とまり (T11) and 「頼んだこと」 (T12): below.
 - Tests: `client/tests/tomari-session.test.ts` (handed again once — also through a new session —, the brief, words
   since a memo whose message is gone, 忘れて — also of a session only the chat held —, a fixed memo handed once, 全部忘れる,
@@ -486,10 +486,39 @@ useTomariAsked.tsx`, `components/TomariAskedPanel.tsx`, drawn by AppShell under 
   words to the file's consultation, the mark used up, ④ never counting or naming an unreadable record, ⑥ no placeholder,
   the settle card's count, the gate and the closing time — mutation-checked), `src/features/chat/consultationStatusStore.test.ts`, `tests/ui/tomari-asked.spec.ts`
   (`tomari-asked-ui.html`: the rows, the answer box, 「昨日から」 in both places, the tag, the card's answer).
-- Not built here: the memo's making (a later piece), the live merge of app lines into the pinned conversation (T7's
+- Not built here: the live merge of app lines into the pinned conversation (T7's
   decision 6: ①'s line too shows when it reads the conversation again), answering a question card from the row, a
   consultation shown in a window of its own (no live status here: its row offers ［開く］ only), the first look of a day
   while the app stayed open (④ needs a close).
+
+## 「とまりのメモ」 made at fixed times (とまり design §4-1 ②, §4-3, §4-4)
+
+Rules `client/shared/tomari-memo.ts`; main `electron/features/tomari/memo.ts` (`createTomariMemos`), triggered by
+`asked.ts` and `handoff.ts`, wired in `main.ts`.
+
+- **Fixed times only, apart from the agent's re-summary** (Codex has no hook before one): a handed consultation finished
+  (`createTomariHandoffs` `finished`, the 「終わりました」 line's moment), the first look of 「頼んだこと」 on a new day when the
+  memo was made on another day (`tomariMemoDueForDay`, once per account × company × day whatever the outcome), the
+  member's own 「覚えておいて」 (`tomariMemberAskedToRemember` on their latest message — never a line the app wrote —, once per
+  message). Nothing said since the memo: the AI is not asked.
+- **The member's agent as a tool-less one-shot** (`runOneShotText`, job `tomariMemo`: the registry's light model, as the
+  writing-style summary), in a neutral folder; never while an administrator stopped the AI (`oneShotAiAllowed`, asked again
+  before it is written). Given the memo, the open requests by id and state, and **the member's own words** since the memo
+  (`tomariWordsSinceMemo` over their messages only: とまり's replies carry titles its tools read) as one outside-text block.
+- **Records by id only**: every record the new memo or the open requests name is read with the member's session now
+  (`recordViews`' `topics`, `topicRecordTitle`); a line about a record the member cannot read now is dropped whole, and a
+  line holding any title read is dropped (`tomariMemoWithoutTitles`: NFKC, A–Z folded, titles of 2+ characters); titles that
+  cannot be read (offline, a reading missing) keep nothing new. A title the member typed themselves of a record no memo line
+  or request names cannot be known and is not looked for (it is their own words, as in the conversation, §4-3).
+- **Theirs wins**: a line fixed or forgotten, 「全部忘れる」 (a new `forgottenUpTo`) or the words it came from gone while the
+  memo was being made drop the result; a failure keeps the earlier memo; written through the handle taken at the start (a
+  sign-in that changed writes nothing); one making at a time per account × company. The screen reads it again
+  (`tomari:changed`, T10's 「とまりが覚えていること」); the running session is not handed it as the member's fix — a new
+  session's brief carries it, as does the turn after a re-summary (§4-4).
+- Tests: `client/tests/tomari-memo.test.ts` (titles dropped, a line about an unreadable record dropped, とまり's replies not
+  given, unread titles keep nothing, a bracket cannot close the data block, the member's fix and 「全部忘れる」 win, another
+  sign-in writes nothing, the AI stopped before and during, nothing to say, each fixed time once and
+  never for the app's line or the member's turn — mutation-checked), `agent-registry.test.ts` (the model).
 
 ## Signing in to Claude Code (no terminal, 計画 §12-5 #18)
 

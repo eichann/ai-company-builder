@@ -4,7 +4,7 @@
 import type { ElectronPort } from '../../shared/ipc/electron-api'
 import type { ChatSaveReceipt, ChatSession } from '../../../shared/chat-history'
 import type { TomariOpenResult, TomariScreenView } from '../../../shared/tomari-screen'
-import type { ConsultationTopic } from '../../../shared/consultation-topics'
+import { topicRecordTitle, type ConsultationTopic } from '../../../shared/consultation-topics'
 import type { TomariCallKey } from '../../../shared/tomari-settings'
 import type { TomariAnswerResult, TomariAskedView, TomariLiveStatus } from '../../../shared/tomari-asked'
 
@@ -95,9 +95,7 @@ export async function readAskedRecordTitles(companyId: string, recordIds: readon
     const out: Record<string, string | null> = {}
     for (const id of recordIds) {
       if (!(id in answer.topics)) continue
-      const topic = answer.topics[id]
-      // The record itself: its own look, or — when it is a 案件 — the bundle look (which is then itself).
-      out[id] = topic ? (topic.own ? topic.own.title : topic.bundle?.title ?? null) : null
+      out[id] = topicRecordTitle(answer.topics[id])
     }
     return out
   } catch { return null }
