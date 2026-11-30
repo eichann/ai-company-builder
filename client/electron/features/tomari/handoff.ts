@@ -283,6 +283,7 @@ export function createTomariHandoffs(deps: TomariHandoffsDeps) {
       if (!writeHandoff(handle, entry, handoff)) return false
       const line = tomariHandoffLine(before.facts, after.facts)
       if (line) addLine(handle, entry.id, line)
+      if (line === 'finished') { try { deps.finished?.(handle) } catch { /* the memo comes at its next time */ } }
       return true
     },
 
