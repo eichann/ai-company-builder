@@ -252,7 +252,7 @@ fine), `color-opacity` (`bg-warning/10`).
   `ChoicePrompt` 「回答する」, `AgentInteractionCard`, `ToolApprovalBanner`, `ReviewRequestCard`,
   `BrokerKeyNeededCard`, `ClaudeSignInCard`, `HandoffControl`, `VoiceInputControl`,
   `TopicSwitchAsk`, `ChatMessageList` resend, `MarkdownPreviewPane` 編集, `SyncPreviewDialog`
-  同期, `ContinueStepButton`, `TaskRow` accept, `ShareToDepartment`, `ShowToBundle`, `DriveFiles`
+  同期, `ContinueStepButton`, `TaskRow` accept, `ShareWider` (its ［この部署に出す］ / ［全社に出す］, since 2026-11-30), `ShowToBundle`, `DriveFiles`
   つなぐ, `LinkDropNotice`, `ReviewSidePanel`. `ConfirmDialog`'s main action was already the set
   (P1a). A new primary button uses `Button variant="primary"` or `PRIMARY_ACTION`, never a colour
   of its own.

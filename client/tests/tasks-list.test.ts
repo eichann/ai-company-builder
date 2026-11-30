@@ -313,6 +313,22 @@ test('「部署に出す」 sends only a company folder at the version shown; th
   assert.equal(!refused.success && refused.error, 'もう部署に出ています。')
 })
 
+test('「全社に出す」 says the whole company on purpose (place: company, never a folder) for any record id; a bad id or version sends nothing', async () => {
+  const h = harness({
+    'POST /api/companies/co1/records/item/project-abc123/share': { status: 200, body: { data: { record: { id: 'project-abc123' } } } },
+    'POST /api/companies/co1/records/item/task-wide12/share': { status: 400, body: { code: 'WIDER_THAN_BUNDLE', error: 'このやることは、つながっているまとまりより多くの人には見せられません。' } },
+  })
+  assert.equal((await h.api.shareCompany('co1', '../project-abc123', 3)).success, false)
+  assert.equal((await h.api.shareCompany('co1', 'project-abc123', 1.5)).success, false)
+  assert.equal(h.requests.length, 0)
+  assert.deepEqual(await h.api.shareCompany('co1', 'project-abc123', 3), { success: true, recordId: 'project-abc123' })
+  assert.deepEqual(h.requests.map(r => [r.url.replace('https://acb.test/api/companies/co1', ''), r.body]), [
+    ['/records/item/project-abc123/share', { place: 'company', expectedVersion: 3 }],
+  ])
+  const refused = await h.api.shareCompany('co1', 'task-wide12', 2)
+  assert.equal(!refused.success && refused.error, 'このやることは、つながっているまとまりより多くの人には見せられません。')
+})
+
 test('a meeting the server asks about waits in あなたの番 to be chosen, once, with its group', () => {
   const meeting: RecordSummary = { ...rec('meeting-00aa11', 'read', { assignee: ME }), type: 'meeting' }
   const q = { recordId: 'meeting-00aa11', title: 'A社 定例', version: 4, meetingAt: '2026-11-04T05:00:00.000Z', readAt: '2026-11-04T06:00:00.000Z', group: { key: 'g1', label: 'A社' }, suggested: null }

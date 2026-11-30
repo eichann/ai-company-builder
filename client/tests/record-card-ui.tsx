@@ -15,6 +15,8 @@
 // `&drive=off`: Drive not set up for the company.
 // `&owner=none`: one without a 責任者 (owner FB #34, made by the AI before the fix): only 責任者を替える (project v2's
 // who_fallback). `&purpose=url`: なんのため is a long URL (FB #36: it must wrap inside its tile).
+// `&own=1`: a プロジェクト the AI made for the member alone (「あなただけ」), linked to four 決めたことの案 of hers alone and one
+// shared: its badge offers 部署・全社 (`share <id> <folder|company>@<version>`; the fourth decision is refused).
 import { createRoot } from 'react-dom/client'
 import '../src/i18n'
 import '../src/index.css'
@@ -61,6 +63,7 @@ const replyDef = params.get('type') === 'v4'
 const ownerParam = params.get('owner')
 // `&purpose=url`: なんのため is one long URL (FB #36: it ran into 進み具合).
 const LONG_URL = 'https://docs.google.com/document/d/1AbCdEfGhIjKlMnOpQrStUvWxYz0123456789abcdefghijklmnopqrstuvwxyz/edit?tab=t.0#heading=h.abcdefghijkl'
+const OWN = params.get('own') === '1'
 let project = rec('project-0000p1', 'project', MANUAL ? 'A社 研修導入' : '新人研修の見直し', 'active', {
   ...(ownerParam === 'none' ? {} : { owner: ownerParam === 'other' ? 'u-abe' : ME }),
   purpose: params.get('purpose') === 'url' ? `資料：${LONG_URL}` : MANUAL ? 'A社の新人研修を4月から始められるようにする' : '研修を3日に縮める', due: MANUAL ? '2026-12-18' : '2026-12-01',
@@ -72,11 +75,17 @@ const projectTasks = MANUAL ? [
   rec('task-0000m3', 'task', 'セキュリティ資料を送る', 'awaiting_acceptance', { assignee: 'u-abe', requested_by: 'u-sato', due: '2026-11-24' }),
   rec('task-0000m4', 'task', '見積を出す', 'done', { assignee: 'u-sato' }),
 ] : []
+if (OWN) project = { ...project, personal: true }
+const ownDecisions = OWN ? [
+  ...[1, 2, 3, 4].map(n => ({ ...rec(`decision-0000d${n}`, 'decision', `決めたことの案 ${n}`, 'unconfirmed', { owner: ME }), version: n, personal: true as const })),
+  rec('decision-0000s1', 'decision', '前に決めたこと（共有）', 'confirmed', { owner: 'u-abe' }),
+] : []
 const projectBefore: RecordSummary[] = []
 const driveMode = params.get('drive') !== null
 const projectCard = () => {
   const actions = bundleActionsOf(defs.get('project'), project.state, project.fields, ME, people)
-  return { record: view(project), version: project.version, detail: { ...bundleDetailOf(project, projectTasks, ME, people), ...(actions ? { actions } : {}) }, fields: [], history: [], links: projectTasks.map(t => ({ label: 'プロジェクト', record: view(t) })), viewers: { kind: 'department' as const, text: '営業部のみんな', count: 4 },
+  return { record: view(project), version: project.version, detail: { ...bundleDetailOf(project, projectTasks, ME, people), ...(actions ? { actions } : {}) }, fields: [], history: [], links: [...projectTasks, ...ownDecisions].map(t => ({ label: 'プロジェクト', record: view(t), recordVersion: t.version })),
+    ...(project.personal ? {} : { viewers: { kind: 'department' as const, text: '営業部のみんな', count: 4 } }),
     ...(driveMode ? { driveLink: true as const, driveFiles: [{ fileId: '1ProjDocMine0001', mine: true, name: '研修の進め方（作業中）' }, { fileId: '1ProjDocOther001', mine: false, name: null }] } : {}) }
 }
 const replyCard = () => ({ record: view(reply), version: reply.version, detail: recordDetailOf(reply, people, ME, replyDef) ?? undefined, fields: [], history: [], links: [], viewers: { kind: 'only-you' as const, text: 'あなただけ', count: 1 } })
@@ -192,8 +201,16 @@ installElectronAPI({
     available: true, reason: null, connected: true, status: 'active', googleEmail: 'me@div.example', domain: 'div.example', practice: false, featuresOff: [], seen: [],
     features: ['minutes', 'drive'], companyFeatures: params.get('drive') === 'off' ? ['minutes'] : ['minutes', 'drive'],
   } as never }),
+  shareTask: async (_c, recordId, folder, version) => shareFake(recordId, folder, version),
+  shareTaskToCompany: async (_c, recordId, version) => shareFake(recordId, 'company', version),
   linkRecordToRecord: async (_c, recordId, input) => { say(`link ${recordId} ${input.link}=${input.target}@${input.expectedVersion}`); return { success: true, recordId, entryVersion: input.expectedVersion + 1 } },
 })
+function shareFake(recordId: string, where: string, version: number) {
+  say(`share ${recordId} ${where}@${version}`)
+  if (recordId === 'decision-0000d4') return { success: false as const, offline: false, code: 'X', error: 'この決めたことは、いまは出せません' }
+  if (recordId === project.id) project = { ...project, personal: undefined, version: project.version + 1 }
+  return { success: true as const, recordId }
+}
 function say(line: string) { opened.push(line); document.getElementById('opened')!.textContent = opened.join('\n') }
 
 function Preview() {
@@ -206,6 +223,7 @@ function Preview() {
         consultations={params.get('consult') === 'none' ? [] : [{ sessionId: 's-1', title: 'A社 打ち合わせのあと', updatedAt: '2026-11-05T07:00:00.000Z' }]}
         onConsult={(r, press) => { opened.push(`consult ${r.id} ${press}`); document.getElementById('opened')!.textContent = opened.join('\n') }}
         onEnded={id => say(`ended ${id}`)}
+        shareFolders={[{ folder: '営業部', name: '営業部' }, { folder: '経理部', name: '経理部' }]}
         renderBundleField={f => (realField || MANUAL
           ? renderRecordBundleField('co-preview', f, { type: 'project', name: 'プロジェクト', source: 'core' }, '営業部')
           : <div data-testid="bundle-field">{f.bundle?.title ?? 'なし'}・{f.removable ? '外せる' : '外せない'}</div>)} />

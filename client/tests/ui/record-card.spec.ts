@@ -437,3 +437,46 @@ test('a プロジェクト: a long URL in なんのため wraps inside its tile'
   expect(boxes!.tileRight).toBeLessThanOrEqual(boxes!.nextLeft)
   expectNoPageErrors(state)
 })
+
+// 「部署・全社に出す」 on a プロジェクト the AI made for the member alone (owner report 2026-11-30: no button to show it to the
+// whole company). The badge opens the choice in place; nothing is shown before the press; the linked 決めたことの案 of hers
+// follow only when she ticks them; one refused is said, the others go; a shared one is never touched.
+test('a プロジェクト of the member alone: 「あなただけ」 offers 全社 and departments; linked ones follow only when chosen', async ({ page }) => {
+  const state = await openPreview(page, 'record-card', { record: 'project', own: '1' })
+  const card = page.getByTestId('record-card')
+  const badge = card.getByRole('button', { name: 'あなただけ（部署・全社に出す）' })
+  await badge.click()
+  const form = page.getByRole('dialog', { name: '部署・全社に出す' })
+  await expect(form.getByLabel('出す先').locator('option')).toHaveText(['選んでください', '営業部', '経理部', '全社（会社のみんな）'])
+  const linked = form.getByRole('checkbox', { name: 'つながっている4件（あなただけのもの）も同じ人たちに見せる' })
+  await expect(linked).not.toBeChecked()
+  await form.getByLabel('出す先').selectOption({ label: '全社（会社のみんな）' })
+  await expect(form).toContainText('会社のみんなに見えるようになります。あとから「あなただけ」には戻せません。')
+  await expect(page.locator('#opened')).toHaveText('')
+  await form.getByRole('button', { name: '全社に出す' }).click()
+  // Not chosen: only the プロジェクト.
+  await expect(page.locator('#opened')).toHaveText('share project-0000p1 company@3')
+  await expect(card.getByRole('status')).toContainText('会社のみんなに見えるようにしました')
+  await expect(badge).toHaveCount(0)
+  expectNoPageErrors(state)
+
+  const chosen = await openPreview(page, 'record-card', { record: 'project', own: '1' })
+  await page.getByRole('button', { name: 'あなただけ（部署・全社に出す）' }).click()
+  const again = page.getByRole('dialog', { name: '部署・全社に出す' })
+  await again.getByLabel('出す先').selectOption({ label: '営業部' })
+  await again.getByRole('checkbox').check()
+  await again.getByRole('button', { name: 'この部署に出す' }).click()
+  await expect(page.locator('#opened')).toHaveText([
+    'share project-0000p1 営業部@3', 'share decision-0000d1 営業部@1', 'share decision-0000d2 営業部@2',
+    'share decision-0000d3 営業部@3', 'share decision-0000d4 営業部@4',
+  ].join('\n'))
+  await expect(page.getByTestId('record-card').getByRole('status'))
+    .toContainText('「営業部」を見られる人に見えるようにしました（つながっている3件も）。つながっている1件は出せませんでした：この決めたことは、いまは出せません')
+  expectNoPageErrors(chosen)
+
+  // Shown to a department already: the badge says who sees it and offers nothing.
+  const shared = await openPreview(page, 'record-card', { record: 'project' })
+  await expect(page.getByTestId('record-card').locator('[data-seen]')).toHaveText('営業部のみんな')
+  await expect(page.getByRole('button', { name: /^あなただけ（/ })).toHaveCount(0)
+  expectNoPageErrors(shared)
+})

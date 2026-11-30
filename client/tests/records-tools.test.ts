@@ -532,14 +532,14 @@ test('records_create\'s answer: where it went, in the member\'s words', async ()
     const tools = await createRecordTools((await answered(placed, fields, type).openTurn('co', { conversationId: 'c', agent: 'claude-code', scope: 'act' }))!)
     return JSON.parse(await tools!.execute('records_create', { type: 'task', title: 'x' })).tellMember as string
   }
-  assert.equal(await say({ personal: true, folder: null }, { assignee: 'u-me', requested_by: 'u-me' }), 'あなただけに見えるやることに入れました（部署に出すときはカードの［部署に出す］から）')
+  assert.equal(await say({ personal: true, folder: null }, { assignee: 'u-me', requested_by: 'u-me' }), 'あなただけに見えるやることに入れました（部署や全社に出すときは、カード右上の「あなただけ」から）')
   assert.match(await say({ personal: false, folder: 'コンテンツ' }, { assignee: 'u-tanaka', requested_by: 'u-me' }), /^「コンテンツ」のやることに、<担当の名前>さんの担当で入れました/)
   assert.equal(await say({ personal: false, folder: 'コンテンツ' }, { assignee: 'u-me', requested_by: 'u-me' }), '「コンテンツ」のやることに、あなたの担当で入れました')
   assert.match(await say({ personal: false, folder: null }, { assignee: 'u-tanaka', requested_by: 'u-me' }), /^会社全体のやることに/)
   // A meeting's people only is never told as the whole company.
   assert.match(await say({ personal: false, folder: null, membersOnly: true }, { assignee: 'u-tanaka', requested_by: 'u-me' }), /^決まった人だけに見えるやることに/)
   // Another kind of record the AI kept for the member alone (records.md "全社 is a choice"): said so, without the task's words.
-  assert.equal(await say({ personal: true, folder: null }, { owner: 'u-me' }, 'project'), 'あなただけに見える記録として置きました（ほかの人には見えません）')
+  assert.equal(await say({ personal: true, folder: null }, { owner: 'u-me' }, 'project'), 'あなただけに見える記録として置きました（ほかの人には見えません。部署や全社に出すときは、カード右上の「あなただけ」から）')
   assert.equal(await say({ personal: false, folder: null }, { owner: 'u-me' }, 'project'), '会社のみんなに見える記録として置きました')
 })
 
@@ -617,7 +617,7 @@ test('an operation without an AI tool: the AI says where in the app to do it, ne
   const { api } = fakeServer('act')
   const tools = await createRecordTools((await api.openTurn('co', { conversationId: 'c', agent: 'claude-code', scope: 'act' }))!)
   assert.match(tools.instructions, /「つながっていません」とは言わず、メンバーがアプリのどこで行うかを伝えて/)
-  for (const where of ['［部署に出す］', '［受けられない］', '［終える］', '［取り込まない］']) assert.ok(tools.instructions.includes(where), where)
+  for (const where of ['カード右上の「あなただけ」（部署・全社に出す', '［受けられない］', '［終える］', '［取り込まない］']) assert.ok(tools.instructions.includes(where), where)
   // What the AI may now do at the member's request (task 17) is no longer sent to the screen.
   for (const gone of ['「…」の［アーカイブ］', '［済んだ］と', 'やることの案件の欄の［外す］', '［終わったら］']) assert.ok(!tools.instructions.includes(gone), gone)
   // A business plugin's 案件 is not covered by the AI (its own type): its なんのため・期限・責任者 stay on the card (review of #894).

@@ -18,7 +18,7 @@ import { consultationLinks, type ConsultPress, type LinkedConsultation } from '.
 import { LinkedColumn, type LinkedRow } from '../../../shared/ui/LinkedColumn'
 import { SeenBy } from '../../../shared/ui/ThingIcon'
 import { Chip, FieldsFold, HistoryFold, RecordPage } from '../../../shared/ui/RecordPage'
-import { actOnTask, createBundle, createPrivateBundleFolder, linkFileToTask, reconcileTaskRun, retryTaskRun, setRecordLink, shareTaskToBundle, shareTaskToFolder, undoTaskAction, unlinkFileFromTask } from '../api'
+import { actOnTask, createBundle, createPrivateBundleFolder, linkFileToTask, reconcileTaskRun, retryTaskRun, setRecordLink, shareTaskToBundle, shareTaskToCompany, shareTaskToFolder, undoTaskAction, unlinkFileFromTask } from '../api'
 import { unlinkTypedFile } from '../../../shared/ipc/drive-links'
 import { useLinkDrop } from '../../../shared/hooks/useLinkDrop'
 import { LinkDropNotice } from '../../../shared/ui/LinkDropNotice'
@@ -27,7 +27,8 @@ import { editDoneWords, taskTitleEdit, whenDoneLine, type TextEditSteps } from '
 import { TaskPurpose } from './TaskTextEdit'
 import { companyNow, dueText } from '../model'
 import { RecordSourcePanel } from './RecordSourcePanel'
-import { ShareToDepartment, type ShareFolder } from './ShareToDepartment'
+import { ShareWider } from '../../../shared/ui/ShareWider'
+import type { ShareFolder, ShareTarget } from '../../../../shared/share-wider'
 import { MinutesReview } from './MinutesReview'
 import { TaskActions } from './TaskActions'
 import { BundleField } from './BundleField'
@@ -57,7 +58,7 @@ interface Props {
   renderSource: (record: RecordViewSummary) => ReactNode
   /** Business plugins' sections for this record's type (plugin-frame.md "The four slots"), drawn by the screen. */
   renderSections?: (record: RecordViewSummary) => ReactNode
-  /** The departments the member can write to, offered by 「部署に出す」 on an owner-only task. */
+  /** The departments the member can write to, offered from the 「あなただけ」 badge of an owner-only task. */
   shareFolders?: ShareFolder[]
   /** 「相談する」 / ［＋新しい相談］ / ［この件を相談する］ (`ConsultPress`; AppShell: `chat.consultAbout`, `chat.openAbout` for ［この件を相談する］). */
   onConsult?: (record: { id: string; title: string }, press: ConsultPress) => void
@@ -276,8 +277,9 @@ export function TaskCard({ companyId, rootPath, recordId, knownVersion, renderPr
     setNotice({ kind: 'done', text: `「${label}」とのつながりを外しました`, undo: target.kind === 'local' && r.entryVersion ? { recordId, version: r.entryVersion } : null })
     return null
   })
-  const share = (folder: string) => change(async () => {
-    const r = await shareTaskToFolder(companyId, recordId, folder, version)
+  // 「部署・全社に出す」 from the 「あなただけ」 badge: a department's readers, or the whole company said on purpose.
+  const share = (target: ShareTarget) => change(async () => {
+    const r = 'company' in target ? await shareTaskToCompany(companyId, recordId, version) : await shareTaskToFolder(companyId, recordId, target.folder, version)
     if (r.success && r.similar) setNotice({ kind: 'similar', similar: r.similar })
     return r.success ? null : r.error
   })
@@ -419,7 +421,7 @@ interface BodyProps {
   onRemoveBundle: () => Promise<string | null>
   /** Offered only for an owner-only task (empty otherwise). */
   shareFolders: ShareFolder[]
-  onShare: (folder: string) => Promise<string | null>
+  onShare: (target: ShareTarget) => Promise<string | null>
   onConsult?: (record: { id: string; title: string }, press: ConsultPress) => void
   onNudge?: (record: { id: string; title: string }) => void
   consultations: readonly LinkedConsultation[]
@@ -497,7 +499,10 @@ function CardBody({ card, top, onEditText, jobPart, meetingTitle, team, rootPath
         {card.origin && <OriginLine origin={card.origin} />}
       </>}
       bottom={<><HistoryFold lines={card.history} /><FieldsFold fields={card.fields} /></>}
-      seenBy={card.viewers ? <SeenBy who={card.viewers.text} /> : record.personal ? <SeenBy who={ONLY_YOU} /> : null}
+      // An owner-only task's 「あなただけ」 is where it is shown to more people; 全社 only without a まとまり (the server
+      // keeps a やること within its まとまり: ［〇〇の人に見せる］ is that way).
+      seenBy={record.personal ? <ShareWider folders={shareFolders} company={!card.bundle} busy={busy} onShare={onShare} />
+        : card.viewers ? <SeenBy who={card.viewers.text} /> : null}
       links={<LinkedColumn rows={[...rows, ...consult.rows]}
         extras={[{ name: 'ファイル', kind: 'file' as const, action: <>
           {onLinkFile && <TaskFiles rootPath={rootPath} linked={card.files.map(f => f.path)} busy={busy} onLink={onLinkFile} />}
@@ -561,7 +566,6 @@ function CardBody({ card, top, onEditText, jobPart, meetingTitle, team, rootPath
       {card.bundle && (record.personal || record.membersOnly) && <ShowToBundle bundle={card.bundle} busy={busy} onShow={onShowToBundle} />}
       <DueAndTags card={card} now={now} busy={busy} tagField={tagField}
         onSetDue={setDue ? due => onRun([{ action: 'set_due', args: { due } }], `期限を${dueText(due, now)}にしました${card.names.requester && !card.roles.requester ? `。頼んだ${card.names.requester}さんに知らせました` : ''}`) : null} />
-      <ShareToDepartment folders={shareFolders} busy={busy} onShare={onShare} />
       {/* もとの連絡: only for a task that came from one (no read, no 「読み込んでいます」 on every task). */}
       <RecordSourcePanel record={record}>{card.fromIncoming ? renderSource(record) : null}</RecordSourcePanel>
       {renderSections?.(record)}

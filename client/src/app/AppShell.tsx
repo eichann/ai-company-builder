@@ -463,7 +463,7 @@ export function AppShell({ bottomPanel, inboxNewsSince }: AppShellProps = {}) {
     return <RecordRow record={record} />
   }
 
-  // 「部署に出す」 offers the departments the member can write to (the server checks again).
+  // 「部署・全社に出す」 (an owner-only record's 「あなただけ」 badge) offers the departments the member can write to (the server checks again).
   const shareFolders = rootPath ? departments.filter(d => d.folder && !isReadOnly(`${rootPath}/${d.folder}`)).map(d => ({ folder: d.folder, name: d.name })) : []
   // 「相談する」 on a task: the chat opens the member's latest consultation about it, else starts one (its first message has the
   // AI read the task). ［この件を相談する］ (`ask`) sends nothing: the linked one opens, else a new one waits for the member.
@@ -543,7 +543,7 @@ export function AppShell({ bottomPanel, inboxNewsSince }: AppShellProps = {}) {
     }
     // A business plugin's `start: person` steps at the record's state (plugin-steps.md) sit above its card.
     // A まとまり chosen from the list or the title bar: a meeting's open card reads again (its key).
-    const readOnly = <div key={meetings.cardKey(recordId)}><PersonStepButtons companyId={currentCompany.id} rootPath={rootPath} recordId={recordId} /><ContinueStepButton companyId={currentCompany.id} rootPath={rootPath} recordId={recordId} /><StepDeliverables companyId={currentCompany.id} recordId={recordId} renderPrepared={renderPrepared} renderFile={f => <FileLinkRow rootPath={rootPath} path={f.path} broken={f.broken} />} /><RecordCard companyId={currentCompany.id} rootPath={rootPath} recordId={recordId} renderSections={plugins.renderSections} renderSource={record => renderRecordSource(currentCompany.id, record)} renderApproval={id => approvalCard(id, '')} consultations={recordConsultations.get(recordId)} onConsult={consultAbout} onEnded={ended} notDownloadedFolderOf={notDownloadedFolderOf}
+    const readOnly = <div key={meetings.cardKey(recordId)}><PersonStepButtons companyId={currentCompany.id} rootPath={rootPath} recordId={recordId} /><ContinueStepButton companyId={currentCompany.id} rootPath={rootPath} recordId={recordId} /><StepDeliverables companyId={currentCompany.id} recordId={recordId} renderPrepared={renderPrepared} renderFile={f => <FileLinkRow rootPath={rootPath} path={f.path} broken={f.broken} />} /><RecordCard companyId={currentCompany.id} rootPath={rootPath} recordId={recordId} shareFolders={shareFolders} renderSections={plugins.renderSections} renderSource={record => renderRecordSource(currentCompany.id, record)} renderApproval={id => approvalCard(id, '')} consultations={recordConsultations.get(recordId)} onConsult={consultAbout} onEnded={ended} notDownloadedFolderOf={notDownloadedFolderOf}
       // A 案件's やること worked through beside it: its own card, and finishing it there closes its automatic consultations too.
       renderPeek={(taskId, peekEnded) => recordCard(taskId, (id, undo) => {
         peekEnded(id, undo)

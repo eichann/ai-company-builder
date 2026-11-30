@@ -281,3 +281,72 @@ describe('sharing it to a folder (「部署に出す」)', () => {
     expect(ok(await service.get(m('u-bob'), record.id)).record.id).toBe(record.id)
   })
 })
+
+describe('sharing it with the whole company (「全社に出す」, place: company)', () => {
+  it('the owner makes it company-wide: everyone reads it, the ledger says the folder is the company’s (null)', async () => {
+    const { record } = await alicesTask()
+    expect(await service.get(m('u-mallory'), record.id)).toMatchObject({ ok: false, body: { code: 'RECORD_NOT_FOUND' } })
+    const r = ok(engine.share(m('u-alice'), HUMAN, record.id, { place: 'company', expectedVersion: 2 }))
+    expect(r.record.personal).toBeUndefined()
+    expect(r.entry).toMatchObject({
+      action: 'share', version: 3,
+      changes: [{ field: 'place.personal_owner', before: 'u-alice', after: null }, { field: 'place.folder', before: null, after: null }],
+    })
+    // 秘書室 shuts u-mallory out; the whole company does not.
+    for (const who of ['u-alice', 'u-bob', 'u-mallory', 'u-admin', 'u-owner']) expect(ok(await service.get(m(who), record.id)).record.version).toBe(3)
+    expect(engine.undo(m('u-alice'), HUMAN, record.id, { version: 3, expectedVersion: 3 })).toMatchObject({ ok: false, body: { code: 'NOT_UNDOABLE' } })
+    expect(engine.share(m('u-alice'), HUMAN, record.id, { place: 'company', expectedVersion: 3 })).toMatchObject({ ok: false, body: { code: 'NOT_PERSONAL' } })
+  })
+
+  it('only that word, never with a folder or toBundle; nothing is written on a refusal', async () => {
+    const { record } = await alicesTask()
+    expect(engine.share(m('u-alice'), HUMAN, record.id, { place: 'everyone', expectedVersion: 2 })).toMatchObject({ ok: false, body: { code: 'BAD_PLACE' } })
+    expect(engine.share(m('u-alice'), HUMAN, record.id, { place: 'company', folder: '秘書室', expectedVersion: 2 })).toMatchObject({ ok: false, body: { code: 'PLACE_CONFLICT' } })
+    expect(engine.share(m('u-alice'), HUMAN, record.id, { place: 'company', toBundle: true, expectedVersion: 2 })).toMatchObject({ ok: false, body: { code: 'PLACE_CONFLICT' } })
+    expect(engine.share(m('u-alice'), HUMAN, record.id, { place: 'company', expectedVersion: 1 })).toMatchObject({ ok: false, body: { code: 'VERSION_CONFLICT' } })
+    expect(source.forCompany('a').records.ledger(record.id)).toHaveLength(2)
+    expect(await service.get(m('u-bob'), record.id)).toMatchObject({ ok: false, body: { code: 'RECORD_NOT_FOUND' } })
+  })
+
+  it('a members-only record is not made company-wide by someone on its list (the safe side; a department still can be chosen)', async () => {
+    const listed = ok(engine.create(m('u-alice'), HUMAN, { type: 'task', title: '二人だけの話', members: ['u-bob'], fields: { assignee: 'u-alice' } })).record
+    for (const who of ['u-alice', 'u-bob']) {
+      expect(engine.share(m(who), HUMAN, listed.id, { place: 'company', expectedVersion: listed.version })).toMatchObject({ ok: false, body: { code: 'COMPANY_NOT_FOR_LIST' } })
+    }
+    expect(source.forCompany('a').records.ledger(listed.id)).toHaveLength(1)
+    expect(await service.get(m('u-mallory'), listed.id)).toMatchObject({ ok: false, body: { code: 'RECORD_NOT_FOUND' } })
+  })
+
+  it('nobody but the owner can make it company-wide: a manager, an admin, the company owner and another company get a missing record', async () => {
+    const { record } = await alicesTask()
+    for (const who of ['u-bob', 'u-admin', 'u-owner', 'u-mallory']) {
+      expect(engine.share(m(who), HUMAN, record.id, { place: 'company', expectedVersion: 2 })).toMatchObject({ ok: false, body: { code: 'RECORD_NOT_FOUND' } })
+    }
+    expect(engine.share(m('u-alice', 'b'), HUMAN, record.id, { place: 'company', expectedVersion: 2 })).toMatchObject({ ok: false, body: { code: 'RECORD_NOT_FOUND' } })
+    expect(source.forCompany('a').records.ledger(record.id)).toHaveLength(2)
+  })
+
+  it('a まとまり made for its member alone is shown to the whole company; its linked owner-only やること stay the member’s', async () => {
+    const bundle = ok(engine.create(m('u-alice'), AI, { type: 'project', title: '新しい研修', personal: true, fields: { owner: 'u-alice', purpose: '研修を作る' } })).record
+    const task = ok(engine.create(m('u-alice'), HUMAN, { type: 'task', title: '研修の案を書く', personal: true, fields: { assignee: 'u-alice' }, links: { bundle: bundle.id } })).record
+    expect(await service.get(m('u-bob'), bundle.id)).toMatchObject({ ok: false, body: { code: 'RECORD_NOT_FOUND' } })
+    ok(engine.share(m('u-alice'), HUMAN, bundle.id, { place: 'company', expectedVersion: bundle.version }))
+    expect(ok(await service.get(m('u-bob'), bundle.id)).record.title).toBe('新しい研修')
+    // Widening the まとまり widens nothing else: the やること stays hers alone until she shows it too.
+    expect(await service.get(m('u-bob'), task.id)).toMatchObject({ ok: false, body: { code: 'RECORD_NOT_FOUND' } })
+    expect(ok(await service.get(m('u-bob'), bundle.id)).links.map(l => l.record?.id)).not.toContain(task.id)
+    ok(engine.share(m('u-alice'), HUMAN, task.id, { place: 'company', expectedVersion: task.version }))
+    expect(ok(await service.get(m('u-bob'), task.id)).record.id).toBe(task.id)
+  })
+
+  it('a やること that follows a まとまり is never made wider than it (WIDER_THAN_BUNDLE, nothing written)', async () => {
+    const own = ok(engine.create(m('u-alice'), HUMAN, { type: 'project', title: '自分の取り組み', personal: true, fields: { owner: 'u-alice', purpose: 'x' } })).record
+    const dept = ok(engine.create(m('u-alice'), HUMAN, { type: 'project', title: '秘書室の取り組み', folder: '秘書室', fields: { owner: 'u-alice', purpose: 'x' } })).record
+    for (const b of [own, dept]) {
+      const task = ok(engine.create(m('u-alice'), HUMAN, { type: 'task', title: `${b.title}のやること`, personal: true, fields: { assignee: 'u-alice' }, links: { bundle: b.id } })).record
+      expect(engine.share(m('u-alice'), HUMAN, task.id, { place: 'company', expectedVersion: task.version })).toMatchObject({ ok: false, body: { code: 'WIDER_THAN_BUNDLE' } })
+      expect(source.forCompany('a').records.ledger(task.id)).toHaveLength(1)
+      expect(await service.get(m('u-bob'), task.id)).toMatchObject({ ok: false, body: { code: 'RECORD_NOT_FOUND' } })
+    }
+  })
+})

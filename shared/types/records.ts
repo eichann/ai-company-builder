@@ -20,7 +20,7 @@
  *   POST /records/item/:recordId/record-links        RecordLinkRequest → RecordLinkResult (link a record later)
  *   POST /records/item/:recordId/record-links/remove RecordLinkRequest → RecordLinkResult (remove that link;
  *                                                  取り消す = POST …/undo { version: entry.version, expectedVersion })
- *   POST /records/item/:recordId/share             ShareRecordRequest → { record, entry, similar? } (owner-only / members-only → a folder; session only)
+ *   POST /records/item/:recordId/share             ShareRecordRequest → { record, entry, similar? } (owner-only / members-only → a folder or 全社; session only)
  *   POST /records/item/:recordId/members           InviteRecordMembersRequest → { record, entry, added } (members-only; session only)
  *   GET  /records/item/:recordId/history           → { entries: LedgerEntry[] }
  *   GET  /records/item/:recordId/versions/:version → ReplayedState
@@ -481,6 +481,12 @@ export interface ShareRecordRequest {
    * owner only → 409 BUNDLE_NOT_PLACED.
    */
   toBundle?: true
+  /**
+   * 「全社に出す」: the whole company, said on purpose (records.md "全社 is a choice"), instead of `folder`
+   * or `toBundle` (with either → 400 PLACE_CONFLICT; another word → 400 BAD_PLACE). A server before it
+   * ignores the key and answers 400 FOLDER_REQUIRED (never wider).
+   */
+  place?: 'company'
   expectedVersion: number
   note?: string
   proposedBy?: 'ai'

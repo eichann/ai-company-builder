@@ -3,6 +3,7 @@
 // the member may read.
 import type { ElectronPort } from '../../shared/ipc/electron-api'
 import type { RemovableLink } from '../../../shared/record-views'
+import type { ShareTarget } from '../../../shared/share-wider'
 
 /** A record's card, and the records linked to a file (both read from the company server). */
 export type RecordReads = ElectronPort<'getRecordCard' | 'getRecordsForFile'>
@@ -43,6 +44,18 @@ export type RecordActions = ElectronPort<'actOnTask'>
 
 export function actOnRecord(companyId: string, recordId: string, action: string, expectedVersion: number, extra: { note?: string; args?: Record<string, string | null> } = {}, writes: RecordActions = window.electronAPI) {
   return writes.actOnTask(companyId, recordId, { action, expectedVersion, ...extra })
+}
+
+/**
+ * 「部署・全社に出す」 on an owner-only record (a 案件・プロジェクト, a 決めたこと…; records.md "Owner-only records"): a
+ * department's readers or the whole company, at the version shown. The `tasks:` channels take any record id; the
+ * server decides who may and where. Never undone. null = shown, else the server's words.
+ */
+export type RecordShareWrites = ElectronPort<'shareTask' | 'shareTaskToCompany'>
+
+export async function shareRecord(companyId: string, recordId: string, target: ShareTarget, expectedVersion: number, writes: RecordShareWrites = window.electronAPI): Promise<string | null> {
+  const r = 'company' in target ? await writes.shareTaskToCompany(companyId, recordId, expectedVersion) : await writes.shareTask(companyId, recordId, target.folder, expectedVersion)
+  return r.success ? null : r.error
 }
 
 /**

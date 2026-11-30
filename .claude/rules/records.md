@@ -1163,7 +1163,7 @@ POST    /records/reindex           owner/admin, { full: true }
 GET     /records/types             any member: definitions in force + stored versions
 POST    /records/item/:recordId/file-links (+ /remove)   link a file later ("Linking files later")
 POST    /records/item/:recordId/record-links (+ /remove) link a record later ("Linking records later")
-POST    /records/item/:recordId/share          the owner / a listed member shows an owner-only / members-only record to a folder (session only)
+POST    /records/item/:recordId/share          the owner / a listed member shows an owner-only / members-only record to a folder or the whole company (session only)
 POST    /records/item/:recordId/members        a listed member adds people / groups / departments to a members-only record (「招待する」, session only)
 POST    /records/item/:recordId/members/remove a listed member takes people / groups / departments off it (「見る人を減らす」, session only)
 GET     /records/item/:recordId/members/choices the groups / departments the caller may add, and the list's (session only)
@@ -1252,9 +1252,18 @@ unchanged (storage keeps that meaning; what a create may leave unsaid is "全社
   that would tell an unseen record from a missing one.
   Links from an owner-only record to a shared one are shown to the owner only (the other side's
   readers never see the owner-only end).
-- **Share** 「部署に出す／案件につなぐ」: `POST /records/item/:recordId/share { folder,
-  expectedVersion, note? }` (contract `ShareRecordRequest`), **session only** (no AI route). Only
-  the owner (nobody else finds it); `folder` as on create (a company path the owner reads, not in a
+- **Share** 「部署に出す／全社に出す／案件につなぐ」: `POST /records/item/:recordId/share { folder | place: 'company' |
+  toBundle, expectedVersion, note? }` (contract `ShareRecordRequest`), **session only** (no AI route), **any type** (a
+  やること, a 案件・プロジェクト, a 決めたこと…). Only the owner (nobody else finds it — not an owner / admin either); **`place:
+  'company'`** (2026-11-30, owner report: a プロジェクト the AI made 「あなただけ」 could not be shown to the company) = the
+  whole company said on purpose, the same word and refusals as on create ("全社 is a choice": another word 400 `BAD_PLACE`,
+  with `folder` or `toBundle` 400 `PLACE_CONFLICT`); **who may**: the record's owner, as any member may create with
+  `place: 'company'` — no new permission; **owner-only records only**: a members-only record's listed member gets 400
+  `COMPANY_NOT_FOR_LIST` (it would reach whoever joins later, and who may widen a list is narrower: the safe side, an
+  open owner decision; a department folder stays possible); a record that follows a まとまり stays within it (`WIDER_THAN_BUNDLE`, below);
+  an older server ignores the key and answers `FOLDER_REQUIRED` (never wider). Ledger `place.folder` after = null (the
+  company). Widening a まとまり widens nothing linked to it: its owner-only やること and 決めたこと stay hers until each is
+  shared (the app offers them as an explicit choice, `tasks-ui.md` "The card"). `folder` as on create (a company path the owner reads, not in a
   private folder — except the folder of the 案件・プロジェクト the task links to, or `toBundle`: "A task and
   its 案件・プロジェクト"; for a deal, the deal's folder), required (400 `FOLDER_REQUIRED`).
   **Where a record may be placed (audit B-M1)**: a `folder` inside a private folder (readable or
@@ -1291,7 +1300,8 @@ unchanged (storage keeps that meaning; what a create may leave unsaid is "全社
   company owner get a missing record's answers on every route; query / count / text / my-turn
   exclude it; links to it refused alike and links from it hidden; `set_bundle` into an owner-only
   bundle and `link:` / `finishedSince` / `sort` queries for anyone else; cross-company; existing rows
-  unchanged and the column migration; share only by the owner, its ledger entry, never undone —
+  unchanged and the column migration; share only by the owner, its ledger entry, never undone; 全社 (`place: 'company'`):
+  its refusals, only the owner, a まとまり shown without its linked やること, a やること never wider than its まとまり —
   mutation-checked), permission matrix rows + `CROSS`.
 
 ### Members-only records (「この人たちだけ」, owner decision 2026-11-04)
@@ -1464,10 +1474,10 @@ folder the creator's own department ("A task and its 案件・プロジェクト
 - A request made with an origin link to a message (a task's `interaction`) always gets a `due`: the
   AI's, else the company's reply 目安 (`messageDue`; `inbox.md` "A task from a message").
 - The answer carries `placed: { personal, folder, membersOnly? }` (every create's), and the tool adds
-  `tellMember` — 「あなただけに見えるやることに入れました（部署に出すときはカードの［部署に出す］から）」 /
+  `tellMember` — 「あなただけに見えるやることに入れました（部署や全社に出すときは、カード右上の「あなただけ」から）」 /
   「「コンテンツ」のやることに、<担当>さんの担当で入れました」 / 「決まった人だけに見えるやることに…」 (a meeting's
   list: never told as the whole company), and for another kind of record 「あなただけに見える記録として置きました
-  （ほかの人には見えません）」 / 「「<folder>」を見られる人に見える記録として置きました」 / 「会社のみんなに見える記録として
+  （ほかの人には見えません。部署や全社に出すときは、カード右上の「あなただけ」から）」 / 「「<folder>」を見られる人に見える記録として置きました」 / 「会社のみんなに見える記録として
   置きました」; the tool's description tells the AI when to name someone or a department, that 全社 is
   `place: "company"` only when the member asks for it, to ask the member on `PLACE_REQUIRED`, and to always say
   where it went.

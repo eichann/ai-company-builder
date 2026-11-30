@@ -329,12 +329,27 @@ not awaited: `records.md` "Whose turn it was"). Order (owner: 成果物は相談
    `SeenBy`; `ONLY_YOU` when the server gave no viewers), never also as a chip beside the state
    (owner 2026-11-03, 使い心地のメモ #9; `RecordMarks personal={false}` on both cards' heads); a task done on someone's OK says
    so — 「佐藤さんが阿部さんの了承を得たとして完了にしました（電話で）」 (`okWords`: an OK is never
-   called an approval), in the header and in 経緯. An owner-only task offers **「部署に出す」**
-   (`ShareToDepartment.tsx`): the member picks one of the departments they can write to
-   (`shareFolders`, composed by AppShell from the departments and `useWriteAccess`), is told it
-   cannot be made 「あなただけ」 again, and `tasks:share` → `POST …/share { folder, expectedVersion }`
-   (`records.md` "Owner-only records"; main sends only a `fileLinkPath`-checked company folder; the
-   server checks the owner and the folder). A task already shared offers nothing.
+   called an approval), in the header and in 経緯. **An owner-only record's 「あなただけ」 badge is where it is shown to
+   more people** (owner report 2026-11-30: a プロジェクト the AI made 「あなただけ」 had no way to be shown to the company;
+   `src/shared/ui/ShareWider.tsx`, words and order in `client/shared/share-wider.ts`): the badge is a button
+   「あなただけ ▾」 (name 「あなただけ（部署・全社に出す）」, or 「…（部署に出す）」 without 全社) that opens a small chooser right
+   under it (Esc or a press outside closes it, `useDismiss`): 出す先 — the departments the member can write to
+   (`shareFolders`, composed by AppShell from the departments and `useWriteAccess`) and **「全社（会社のみんな）」** — the
+   words naming where it goes and that it cannot be made 「あなただけ」 again (`shareWords`), then ［この部署に出す］ →
+   `tasks:share` → `POST …/share { folder, expectedVersion }`, or ［全社に出す］ → `tasks:shareCompany` → `POST …/share
+   { place: 'company', expectedVersion }` (`records.md` "Owner-only records"; main sends only a `fileLinkPath`-checked
+   company folder or the word; the server checks the owner, the folder and the まとまり). **全社 is not offered on a
+   やること linked to a 案件・プロジェクト** (`company={!card.bundle}`: the server keeps it within its まとまり, and
+   ［〇〇の人に見せる］ is that way). With nothing to offer the badge is the plain 「あなただけ」. A record already shared
+   shows who sees it and offers nothing. **The record card** (`RecordCard`, a 案件・プロジェクト or a 決めたこと of the member
+   alone — `record.personal`, not 「見るだけ」) has the same badge with 全社, and offers **「つながっている〇件（あなただけのもの）も同じ
+   人たちに見せる」** — its linked やること and 決めたこと marked `personal` (the server marks them for their owner alone;
+   `ownOnlyLinked`: never the member's mail records, meetings or drafts by one tick),
+   **off at first**: unticked, only the record is shown; ticked, the record first and then each at its own version
+   (`shareWithLinked`; the record refused → nothing linked is sent; one linked refused stays as it was and the notice
+   says 「つながっている N件は出せませんでした：…」 in the server's words). Tests: `client/tests/share-wider.test.ts`,
+   `tasks-list.test.ts` (「全社に出す」 sends only the word), `tests/ui/task-card.spec.ts`, `tests/ui/record-card.spec.ts`
+   (`?record=project&own=1`) — mutation-checked (the linked default, 全社 on a やること of a 案件).
    **件名 and 目的 are corrected where they are shown** (task version 16; owner 2026-11-27: the separate
    「件名・目的を直す」 box under 期限 was 「最悪の UX」 and is gone, with its link and its ［保存］［やめる］). For the
    requester or the assignee of an open task (`card.canEdit` from the type's `retitle` / `set_purpose` and the member's

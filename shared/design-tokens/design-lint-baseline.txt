@@ -223,7 +223,6 @@ client/src/features/tasks/components/MeetingTaskAdd.tsx opacity-scale=1 palette-
 client/src/features/tasks/components/MinutesReview.tsx opacity-scale=2 palette-color=35 radius-scale=2
 client/src/features/tasks/components/NewBundleDialog.tsx palette-color=18 radius-scale=1 white-black=1
 client/src/features/tasks/components/QuickAdd.tsx arbitrary-value=8 palette-color=37 shadow-scale=1 white-black=1 z-index=1
-client/src/features/tasks/components/ShareToDepartment.tsx opacity-scale=1 palette-color=17 radius-scale=1 white-black=1
 client/src/features/tasks/components/ShowToBundle.tsx opacity-scale=1 palette-color=12 radius-scale=1
 client/src/features/tasks/components/SimilarHint.tsx opacity-scale=1 palette-color=8 radius-scale=2
 client/src/features/tasks/components/TagField.tsx arbitrary-value=5 opacity-scale=4 palette-color=52 radius-scale=3 shadow-scale=1 white-black=2 z-index=1

@@ -2,7 +2,7 @@
 // AI prepared is on top; on a task to be checked first the assignee completes only by naming whose
 // OK (from 未着手 too since task version 9, at the version shown); 受けられない needs a reason; 延ばす sends a new due; a
 // run with an unknown outside result is settled by the member; the completed card states the OK
-// in words; 「あなただけ」 said once (top right, never a chip beside the state) and 例外（この件だけ） show; 「部署に出す」 is offered only on an
+// in words; 「あなただけ」 said once (top right, never a chip beside the state) and 例外（この件だけ） show; 「部署・全社に出す」 (from the 「あなただけ」 badge) is offered only on an
 // owner-only task and sends the chosen department at the version shown; the source slot shows what the screen gives
 // only on a task linking the 来た連絡 it came from; 返事待ちにする is in 「…」 without チームの進め方; the 「…」 of
 // 2026-11-03 (アーカイブ and ［戻す］, 「終わったら」 as one item, 「自分が担当する」 on top, 要らない only on a proposal).
@@ -414,22 +414,25 @@ test('the source slot shows what the screen gives only for a task that came from
   expectNoPageErrors(plain)
 })
 
-test('「部署に出す」 on an owner-only task sends the chosen department; a shared task does not offer it', async ({ page }) => {
+test('「部署に出す」 from the 「あなただけ」 badge sends the chosen department; a shared task does not offer it', async ({ page }) => {
   const state = await openPreview(page, 'task-card')
-  await page.getByRole('button', { name: '部署に出す' }).click()
-  const form = page.getByRole('group', { name: '部署に出す' })
+  // A やること of a 案件: departments only (the server keeps it within its 案件; ［〇〇の人に見せる］ is that way).
+  await page.getByRole('button', { name: 'あなただけ（部署に出す）' }).click()
+  const form = page.getByRole('dialog', { name: '部署に出す' })
+  await expect(form.getByRole('option', { name: '全社（会社のみんな）' })).toHaveCount(0)
   const submit = form.getByRole('button', { name: 'この部署に出す' })
   await expect(submit).toBeDisabled()
-  await form.getByLabel('出す先の部署').selectOption({ label: '経理部' })
+  await form.getByLabel('出す先').selectOption({ label: '経理部' })
   await expect(form).toContainText('「経理部」を見られる人みんなに見えるようになります。あとから「あなただけ」には戻せません。')
   await submit.click()
   await expect(page.locator('#acted')).toHaveText('share 経理@3')
+  await expect(form).toHaveCount(0)
   expectNoPageErrors(state)
 
   // A close item of the same meeting: one quiet line; ［まとめる］ puts this one away (取り消す after) and opens the other.
   const similarState = await openPreview(page, 'task-card', { similar: '1' })
-  await page.getByRole('button', { name: '部署に出す' }).click()
-  await page.getByRole('group', { name: '部署に出す' }).getByLabel('出す先の部署').selectOption({ label: '経理部' })
+  await page.getByRole('button', { name: 'あなただけ（部署に出す）' }).click()
+  await page.getByRole('dialog', { name: '部署に出す' }).getByLabel('出す先').selectOption({ label: '経理部' })
   await page.getByRole('button', { name: 'この部署に出す' }).click()
   const hint = page.getByRole('note', { name: '似ているやること' })
   await expect(hint).toContainText('似ているやることがあります：「A社に見積を送る」')
@@ -440,8 +443,25 @@ test('「部署に出す」 on an owner-only task sends the chosen department; a
 
   const sharedState = await openPreview(page, 'task-card', { shared: '1' })
   await expect(page.getByTestId('task-card')).toContainText('A社 見積書')
-  await expect(page.getByRole('button', { name: '部署に出す' })).toHaveCount(0)
+  await expect(page.getByRole('button', { name: /^あなただけ（/ })).toHaveCount(0)
   expectNoPageErrors(sharedState)
+})
+
+test('「全社に出す」: a やること with no 案件 offers the whole company from its badge, named before the press; Esc changes nothing', async ({ page }) => {
+  const state = await openPreview(page, 'task-card', { bundle: 'none' })
+  const badge = page.getByRole('button', { name: 'あなただけ（部署・全社に出す）' })
+  await badge.click()
+  const form = page.getByRole('dialog', { name: '部署・全社に出す' })
+  await page.keyboard.press('Escape')
+  await expect(form).toHaveCount(0)
+  await badge.click()
+  await form.getByLabel('出す先').selectOption({ label: '全社（会社のみんな）' })
+  await expect(form).toContainText('会社のみんなに見えるようになります。あとから「あなただけ」には戻せません。')
+  // A やること has nothing linked to offer.
+  await expect(form.getByRole('checkbox')).toHaveCount(0)
+  await form.getByRole('button', { name: '全社に出す' }).click()
+  await expect(page.locator('#acted')).toHaveText('share company@3')
+  expectNoPageErrors(state)
 })
 
 // ［この件を相談する］ (UX stage 5 S7): with a consultation linked it continues one (never `fresh`: the chat chooses which,
@@ -782,8 +802,8 @@ test('［〇〇の人に見せる］ on a task only the member sees that belongs
 
   // A close item of the same meeting: one quiet line; ［まとめる］ puts this one away (取り消す after) and opens the other.
   const similarState = await openPreview(page, 'task-card', { similar: '1' })
-  await page.getByRole('button', { name: '部署に出す' }).click()
-  await page.getByRole('group', { name: '部署に出す' }).getByLabel('出す先の部署').selectOption({ label: '経理部' })
+  await page.getByRole('button', { name: 'あなただけ（部署に出す）' }).click()
+  await page.getByRole('dialog', { name: '部署に出す' }).getByLabel('出す先').selectOption({ label: '経理部' })
   await page.getByRole('button', { name: 'この部署に出す' }).click()
   const hint = page.getByRole('note', { name: '似ているやること' })
   await expect(hint).toContainText('似ているやることがあります：「A社に見積を送る」')
