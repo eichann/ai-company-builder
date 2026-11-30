@@ -25,7 +25,7 @@ export interface CalendarEvent {
   /** The calendar's own opaque id of the event (for list keys and later links). */
   id: string
   title: string
-  /** ISO 8601 (UTC). An all-day event spans the whole day it covers within today's window. */
+  /** ISO 8601 (UTC). An all-day event spans its own days (the company's midnights), cut to the window read. */
   start: string
   end: string
   allDay: boolean

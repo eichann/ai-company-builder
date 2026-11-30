@@ -87,6 +87,11 @@ valid `days`.
 - Answer `CalendarUpcoming` (`shared/types/calendar.ts`): `{ firstDate, lastDate (inclusive), days,
   timeZone, events: CalendarUpcomingEvent[] (by start; all-day first at the same start), reason }`.
 - Limits as for today: ≤ 4 pages of 250 events from Google (1 000 in 14 days; beyond is not read).
+- **とまり's tool reads this route, never `/me/calendar/today`**: today's answer keeps a private
+  event's title for the member's own screen, so handing it to an AI would pass that title on.
+- All-day events (both routes): taken as the company's days. A Google calendar in another time zone
+  than the company's may return an all-day event of the day before or after; it is dropped, where
+  「今日の予定」 once showed it across today.
 
 ## What is never kept or answered
 

@@ -48,6 +48,9 @@ describe('calendarEventOf', () => {
     // Begun before the window, ending inside it: from the window's start.
     const before = calendarEventOf({ id: 'ev4', summary: '休暇', start: { date: '2026-11-03' }, end: { date: '2026-11-06' } }, 'div.example', from, to, TZ)
     expect(before).toMatchObject({ start: new Date(from).toISOString(), end: '2026-11-05T15:00:00.000Z' })
+    // A one-day window (「今日の予定」): an all-day event of another day that Google returned
+    // (a calendar in another time zone) is not today's.
+    expect(calendarEventOf({ id: 'ev6', summary: '翌日', start: { date: '2026-11-06' }, end: { date: '2026-11-07' } }, 'div.example', FROM, TO, TZ)).toBeNull()
     // Ended at the window's start: not in it.
     expect(calendarEventOf({ id: 'ev5', summary: '前日', start: { date: '2026-11-04' }, end: { date: '2026-11-05' } }, 'div.example', from, to, TZ)).toBeNull()
   })
