@@ -4,6 +4,8 @@
 // this one with とまり's conversation (T10) and its reads — 気づき (features/insights/tool.ts `insightsListProvider`) and
 // 「頼んだこと」 (`tomariRequestsProvider`) — and 「伝える」 (`relay-tool.ts`), and hands it in. The dependency points from
 // とまり to the general parts only.
+import type { UIMessage } from 'ai'
+import { WATCH_NAME } from '../../../shared/thing-words'
 import type { NarrowedTurn, NarrowedTurnContext, TurnNarrowing } from '../chat/narrowed-turn'
 import type { RecordToolProvider } from '../../records/tools'
 import { TOMARI_TOOLS, tomariAgentRefusal } from '../../../shared/tomari-tools'
@@ -25,7 +27,18 @@ export interface TomariTurnDeps {
   inputMessages?: NarrowedTurn['inputMessages']
 }
 
+/** The one line that tells とまり's AI its name, before the member's words of every turn (a name only: no instructions). */
+export const TOMARI_NAME_LINE = `【アプリより】あなたの名前は「${WATCH_NAME}」です。`
+
+/** The session's input with the name line first in the turn's latest message (undefined: the chat's usual choice). */
+function withName(messages: UIMessage[] | undefined): UIMessage[] | undefined {
+  const last = messages?.at(-1)
+  if (!messages || !last) return messages
+  return [...messages.slice(0, -1), { ...last, parts: [{ type: 'text', text: TOMARI_NAME_LINE }, ...last.parts] }]
+}
+
 export function tomariTurnNarrowing(deps: TomariTurnDeps): TurnNarrowing {
+  const inputMessages = deps.inputMessages
   const turn: NarrowedTurn = {
     tools: TOMARI_TOOLS, refusedFor: tomariAgentRefusal,
     reads: (companyId: string, context: NarrowedTurnContext) => [
@@ -33,7 +46,8 @@ export function tomariTurnNarrowing(deps: TomariTurnDeps): TurnNarrowing {
       ...(deps.relay ? [tomariRelayTool(deps.relay, companyId, context)] : []),
       ...(deps.handoff ? [tomariHandoffTool(deps.handoff, companyId, context)] : []),
     ],
-    ...(deps.prepare ? { prepare: deps.prepare } : {}), ...(deps.inputMessages ? { inputMessages: deps.inputMessages } : {}),
+    ...(deps.prepare ? { prepare: deps.prepare } : {}),
+    ...(inputMessages ? { inputMessages: (conversationId: string, messages: UIMessage[]) => withName(inputMessages(conversationId, messages)) } : {}),
   }
   return {
     // An id of とまり's shape is narrowed whoever's it is (another account signed in, an old tab): its `prepare` refuses it.

@@ -10,7 +10,7 @@ import {
   continueTomari, flushTomariSession, forgetAllTomari, forgetTomariMemoLine, getTomariSession, getTomariView, openTomari, readMemoRecords,
   saveTomariSession, setTomariMemoLine, subscribeTomari, type TomariKeyReads, type TomariReads, type TomariWrites,
 } from '../api'
-import { compactionLines, memoRecordIds, memoRows, TOMARI_TALK_LABEL, TOMARI_TALK_WORDS, TOMARI_EMPTY_HINT, TOMARI_MEMORY_TITLE, TOMARI_PLACEHOLDER, TOMARI_ROW_LINE, TOMARI_STRIP_LINE } from '../model'
+import { compactionLines, memoRecordIds, memoRows, TOMARI_TALK_LABEL, TOMARI_TALK_WORDS, TOMARI_EMPTY_HINT, TOMARI_MEMORY_TITLE, TOMARI_PLACEHOLDER, TOMARI_ROW_IDLE, TOMARI_STRIP_LINE } from '../model'
 import { TomariMemoryPanel } from '../components/TomariMemoryPanel'
 import type { TalkEditor } from '../components/TomariTalkBox'
 import { useTomariTalk, type TomariSendRequest } from './useTomariTalk'
@@ -211,7 +211,8 @@ export function useTomariSlot({ companyId: company, userId, character, ports, mi
           {face(32)}
           <span className="min-w-0 flex-1">
             <span className="block text-small font-strong text-text">{WATCH_NAME}</span>
-            <span className="block truncate text-caption font-normal text-text-muted">{TOMARI_ROW_LINE}</span>
+            {/* What waits, or that とまり is there: short words that wrap rather than cut (no close or delete button says the rest). */}
+            <span data-tomari-row-line className="block break-words text-caption font-normal text-text-muted">{asked.summary ?? TOMARI_ROW_IDLE}</span>
           </span>
         </button>
       ),
@@ -241,7 +242,7 @@ export function useTomariSlot({ companyId: company, userId, character, ports, mi
         onStoredChange: listener => subscribeTomari(c, listener, reads),
       },
     }
-  }, [companyId, conversationId, key, generation, face, store, memoryOpen, overlay, view, reads, take, writes, talk.request, talk.takeRequest, asked.started, asked.since, asked.onCardAnswered])
+  }, [companyId, conversationId, key, generation, face, store, memoryOpen, overlay, view, reads, take, writes, talk.request, talk.takeRequest, asked.started, asked.since, asked.onCardAnswered, asked.summary])
 
   return { pinned, calls, asked: { panel: asked.panel, since: asked.since } }
 }

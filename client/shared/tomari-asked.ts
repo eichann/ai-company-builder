@@ -210,6 +210,24 @@ export function tomariAskedOpens(item: Pick<TomariAskedItem, 'handoff'>, home: s
   return item.handoff?.sessionId ?? home
 }
 
+/** At most this many states make the pinned row's line (the most pressing first): it fits without being cut. */
+export const TOMARI_SUMMARY_STATES = 2
+
+/**
+ * The pinned とまり row's line in 「AIへの相談」: what is not over yet, by state and count in T1's order and words
+ * (「あなたの番 1件・進めています 2件」), the rest counted as 「ほか N 件」; null when nothing waits (済みました and requests no
+ * longer listed are not counted).
+ */
+export function tomariAskedSummary(items: readonly TomariAskedItem[], now: number): string | null {
+  const counts = new Map<TomariRequestState, number>()
+  for (const i of items) if (i.state !== 'done' && tomariRequestListed(i, now)) counts.set(i.state, (counts.get(i.state) ?? 0) + 1)
+  const states = tomariRequestOrder([...counts.keys()].map(state => ({ state, since: 0 }))).map(x => x.state)
+  if (!states.length) return null
+  const shown = states.slice(0, TOMARI_SUMMARY_STATES).map(s => `${TOMARI_REQUEST_STATE_WORDS[s].replace(/です$/u, '')} ${counts.get(s)}件`)
+  const rest = states.slice(TOMARI_SUMMARY_STATES).reduce((n, s) => n + (counts.get(s) ?? 0), 0)
+  return `${shown.join('・')}${rest > 0 ? `・ほか ${rest}件` : ''}`
+}
+
 /** ⌘K 「次のあなたの番へ」: where the 「あなたの番です」 that has waited longest opens (T1's order), or null. */
 export function tomariNextYourTurnSession(items: readonly TomariAskedItem[], home: string | null): string | null {
   const next = tomariRequestOrder(items).find(i => i.state === 'yourTurn' && tomariAskedOpens(i, home))

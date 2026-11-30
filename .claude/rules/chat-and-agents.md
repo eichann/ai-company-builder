@@ -382,6 +382,15 @@ One conversation per account × company, pinned at the top of 「AIへの相談�
 (`tomari:*`, main window only); rules `client/shared/tomari-session.ts` (pure); payloads `client/shared/tomari-screen.ts`;
 the screen `src/features/tomari/` (slot `useTomariSlot`, composed by AppShell into ChatPanel's `pinned`).
 
+- **The pinned row's line** (owner FB on 0.4.0: the fixed 「いつもここにいます・閉じたり消したりできません」 was cut to 「閉じたり…」):
+  what waits, from 「頼んだこと」 (`tomariAskedSummary`: T1's states and words, by count, the two most pressing and
+  「ほか N件」 — 「あなたの番 1件・進めています 2件」), else 「いつでも話しかけられます」 (`TOMARI_ROW_IDLE`); it wraps rather than
+  being cut. That it cannot be closed or deleted is said by the row having no such button. Tests: `tomari-asked.test.ts`,
+  `tests/ui/tomari-asked.spec.ts`, `tests/ui/tomari-conversation.spec.ts`.
+- **Its name**: every とまり turn's latest message starts with one line naming it (`TOMARI_NAME_LINE`,
+  「【アプリより】あなたの名前は「とまり」です。」, added in `features/tomari/turn.ts` around the session's `inputMessages`; the chat's
+  standing text still calls the AI the company's assistant). A name only, no instructions. Test: `tomari-turn.test.ts`.
+
 - **Kept in とまり's own file**, never in `chat-history/` (an older app never sees it): `conversation.json` holds the
   messages, the draft, the agent session it resumes, the re-summaries (`compactions`, each with `handedAgain`), the
   retired sessions, what the next turn owes (`nextTurn: { fresh, handMemo }`) and `forgottenUpTo`

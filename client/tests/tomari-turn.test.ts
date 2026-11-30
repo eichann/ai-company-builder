@@ -14,7 +14,7 @@ import { simulateReadableStream } from 'ai'
 import { makeTempDir, removeTempDir } from '../../shared/testing/temp-dirs'
 import { createTomariStore } from '../electron/features/tomari/store'
 import { createTomariSession } from '../electron/features/tomari/session'
-import { tomariTurnNarrowing } from '../electron/features/tomari/turn'
+import { TOMARI_NAME_LINE, tomariTurnNarrowing } from '../electron/features/tomari/turn'
 import { narrowedConnection, type TurnNarrowing } from '../electron/features/chat/narrowed-turn'
 import type { AgentConnection } from '../electron/agents/connection'
 import { CONSULTATION_TOOLS } from '../shared/turn-tools'
@@ -75,6 +75,9 @@ test('a とまり turn without a session reads the brief and the latest words on
   const tomari = await chatTurn(narrowing, agent, opened.conversationId, ['ずっと前の秘密の話', 'その答え', '今日なにをすればいい？'])
   assert.match(tomari.prompt, /とまりの会話の続き/)
   assert.match(tomari.prompt, /今日なにをすればいい？/)
+  // とまり knows its own name in every turn (a name line only, before the member's words).
+  assert.ok(tomari.prompt.includes(TOMARI_NAME_LINE))
+  assert.ok(tomari.prompt.indexOf(TOMARI_NAME_LINE) < tomari.prompt.indexOf('今日なにをすればいい？'))
   assert.doesNotMatch(tomari.prompt, /ずっと前の秘密の話/, 'not the visible conversation before them')
   assert.equal(tomari.request.contextCompaction?.length, 'long')
   assert.equal(tomari.request.ownTools, 'read')
@@ -82,6 +85,7 @@ test('a とまり turn without a session reads the brief and the latest words on
   const ordinary = await chatTurn(narrowing, agent, 'consultation-1', ['ずっと前の秘密の話', 'その答え', '今日なにをすればいい？'])
   assert.match(ordinary.prompt, /ずっと前の秘密の話/, 'an ordinary consultation without a session still reads its history')
   assert.doesNotMatch(ordinary.prompt, /とまりの会話の続き/)
+  assert.ok(!ordinary.prompt.includes(TOMARI_NAME_LINE), 'an ordinary consultation is not とまり')
   assert.equal(ordinary.request.contextCompaction, undefined)
   assert.equal(ordinary.request.ownTools, undefined)
 })

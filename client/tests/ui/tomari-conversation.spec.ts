@@ -25,7 +25,9 @@ test('とまり is pinned at the top of 「AIへの相談」: its row comes firs
   const first = list.locator('[data-tomari-pinned], section').first()
   await expect(first).toHaveAttribute('data-tomari-pinned', 'true')
   await expect(pinnedRow(page)).toContainText('とまり')
-  await expect(pinnedRow(page)).toContainText('閉じたり消したりできません')
+  // Nothing asked of とまり waits: a short line, never the cut explanation (no close or delete button says that).
+  await expect(pinnedRow(page).locator('[data-tomari-row-line]')).toHaveText('いつでも話しかけられます')
+  await expect(pinnedRow(page)).not.toContainText('閉じたり')
   await expect(pinnedRow(page).getByRole('button')).toHaveCount(0)
   if (SCREENSHOTS) await list.screenshot({ path: `${SCREENSHOTS}/tomari-pinned.png` })
 

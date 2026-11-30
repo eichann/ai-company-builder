@@ -19,7 +19,7 @@ import assert from 'node:assert/strict'
 import path from 'node:path'
 import { makeTempDir, removeTempDir } from '../../shared/testing/temp-dirs'
 import {
-  TOMARI_ASKED_SHOWN, tomariAnswerOffered, tomariAskedItems, tomariAskedRows, tomariNextYourTurnSession, tomariSinceLines, tomariSinceShown,
+  TOMARI_ASKED_SHOWN, tomariAnswerOffered, tomariAskedSummary, tomariAskedItems, tomariAskedRows, tomariNextYourTurnSession, tomariSinceLines, tomariSinceShown,
   TOMARI_SINCE_GAP_MS, type TomariAskedItem, type TomariLiveStatus,
 } from '../shared/tomari-asked'
 import { TOMARI_DONE_SHOWN_MS, TOMARI_STILL_AFTER_MS } from '../shared/tomari-requests'
@@ -335,4 +335,16 @@ test('after the app opened again, opening the consultation and answering clears 
   assert.equal(again.state(), 'done')
   // A consultation とまり did not start is not one: nothing written.
   assert.equal(await again.observe('conv-other', { state: 'idle' }), false)
+})
+
+test('the pinned row\'s line: what waits by state and count in T1\'s order and words, short; none when nothing waits', () => {
+  assert.equal(tomariAskedSummary([], NOW), null)
+  assert.equal(tomariAskedSummary([item({ id: 'd', state: 'done', since: NOW - MIN })], NOW), null, '済みました is not waiting')
+  const items = [
+    item({ id: 'w1', state: 'working' }), item({ id: 'w2', state: 'working' }),
+    item({ id: 'y', state: 'yourTurn' }),
+  ]
+  assert.equal(tomariAskedSummary(items, NOW), 'あなたの番 1件・進めています 2件')
+  // More kinds than fit: the most pressing two, the rest counted (never a phrase cut in the middle).
+  assert.equal(tomariAskedSummary([...items, item({ id: 's', state: 'stopped' }), item({ id: 'r', state: 'result' })], NOW), '止まりました 1件・あなたの番 1件・ほか 3件')
 })
