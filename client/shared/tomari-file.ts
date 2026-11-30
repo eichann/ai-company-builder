@@ -1,0 +1,248 @@
+/**
+ * とまり's own file on this PC (とまり design 2026-11-30 §4-1, piece T2): its shape and the strict reading of it.
+ * Pure; the main process keeps it (`electron/features/tomari/store.ts`), per account and company:
+ *   <userData>/tomari/<userId>/<companyId>/state.json         requests, words passed on, the memo, last closed
+ *   <userData>/tomari/<userId>/<companyId>/conversation.json  the conversation (the member's words, とまり's replies)
+ * Two files: the state is small and is written (fsynced) before the app acts on it — 「始めた」 before a handoff
+ * starts, 「送るところ」 before words are passed on (design §5-4, §5-5) — without rewriting a long conversation.
+ *
+ * Invariants:
+ * - Records and consultations are kept **by id only**: no entry has a field for a title or a name, and reading
+ *   keeps only the known fields of each entry, so a title written into the file by anyone does not survive the next
+ *   save (design §4-3, §6-2 「件名を入れない形を最初から」). Titles are read again from the server with the member's
+ *   permission when shown.
+ * - Additive: an older app never opens these files (they are not under `chat-history/`). A file of a newer version is
+ *   read as far as this version understands it and **never written** by this version. Unknown top-level keys of a
+ *   file of this version are kept on save; a newer version that adds fields inside an entry raises `version`.
+ * - A file that does not read as this shape is never saved over (the store moves it aside first).
+ */
+import { RECORD_ID_RE } from '../../shared/core/records'
+import type { ChatSession } from './chat-history'
+import {
+  TOMARI_REQUEST_STATES, type TomariHandoffStatus, type TomariRelayDelivery, type TomariRequestState,
+} from './tomari-requests'
+
+export const TOMARI_FILE_VERSION = 1
+
+/** Ids that become part of a path or are compared as such: no separators, dots or encoded characters. */
+export const TOMARI_ID_RE = /^[A-Za-z0-9_-]{1,100}$/
+
+export const TOMARI_LIMITS = Object.freeze({
+  /** Requests kept; past it the oldest 済みました go first (とまり still has the conversation). */
+  requests: 500,
+  relays: 500,
+  recordIdsPerEntry: 20,
+  memoLines: 100,
+  memoLineChars: 500,
+})
+
+const HANDOFF_STATUSES: readonly TomariHandoffStatus[] = ['queued', 'working', 'needsYou', 'finished', 'failed', 'interrupted', 'notStarted', 'gone']
+const RELAY_DELIVERIES: readonly TomariRelayDelivery[] = ['pending', 'sending', 'delivered', 'failed', 'unsure', 'cancelled']
+
+/** The consultation a request was handed to (⑥ 「とまりから」 is read from here; the consultation's record is untouched). */
+export interface TomariHandoffEntry {
+  sessionId: string
+  status: TomariHandoffStatus
+  /** The member opened its latest result (cleared when it finishes again). */
+  resultSeen: boolean
+  startedAt: number
+  /** Its last move (⑤), this PC's ms; null when none is known. */
+  lastMoveAt: number | null
+}
+
+/** One 「頼んだこと」. */
+export interface TomariRequestEntry {
+  id: string
+  askedAt: number
+  /** The member's message in とまり's conversation it came from, if known. */
+  messageId: string | null
+  handoff: TomariHandoffEntry | null
+  /** Linked records, by id only. */
+  recordIds: string[]
+  /** The state last derived (`tomariRequestState`), and when it began (`tomariStateSince`: ② and 済みました's day). */
+  state: TomariRequestState
+  since: number
+}
+
+/** Words とまり passed on (or is passing on) to another consultation of this member on this PC. */
+export interface TomariRelayEntry {
+  id: string
+  requestId: string | null
+  targetSessionId: string
+  delivery: TomariRelayDelivery
+  /** When `delivery` last changed. */
+  at: number
+}
+
+/** One line of 「とまりが覚えていること」; the records it is about by id, never their titles. */
+export interface TomariMemoLine {
+  id: string
+  text: string
+  recordIds: string[]
+}
+
+export interface TomariMemo {
+  lines: TomariMemoLine[]
+  /** The last conversation message the memo was made from (design §4-4), null when none. */
+  madeUpTo: string | null
+  madeAt: number | null
+}
+
+export interface TomariState {
+  version: number
+  requests: TomariRequestEntry[]
+  relays: TomariRelayEntry[]
+  memo: TomariMemo
+  /** When the app was last closed (④ 「昨日から」), this PC's ms. */
+  lastClosedAt: number | null
+}
+
+export type TomariMessage = ChatSession['messages'][number]
+
+export const emptyTomariState = (): TomariState => ({
+  version: TOMARI_FILE_VERSION, requests: [], relays: [], memo: { lines: [], madeUpTo: null, madeAt: null }, lastClosedAt: null,
+})
+
+/** A file's reading: `newer` = written by a newer app (read as far as understood, never saved over). */
+export type TomariRead<T> = { ok: true; value: T; extra: Record<string, unknown>; newer: boolean } | { ok: false }
+
+const isObject = (v: unknown): v is Record<string, unknown> => !!v && typeof v === 'object' && !Array.isArray(v)
+const isTime = (v: unknown): v is number => typeof v === 'number' && Number.isFinite(v) && v >= 0
+const isId = (v: unknown): v is string => typeof v === 'string' && TOMARI_ID_RE.test(v)
+const timeOrNull = (v: unknown): number | null | undefined => v === null ? null : isTime(v) ? v : undefined
+const idOrNull = (v: unknown): string | null | undefined => v === null ? null : isId(v) ? v : undefined
+
+function recordIds(v: unknown): string[] | null {
+  if (!Array.isArray(v) || v.length > TOMARI_LIMITS.recordIdsPerEntry) return null
+  return v.every(id => typeof id === 'string' && RECORD_ID_RE.test(id)) ? [...new Set(v as string[])] : null
+}
+
+function handoff(v: unknown): TomariHandoffEntry | null | undefined {
+  if (v === null) return null
+  if (!isObject(v) || !isId(v.sessionId) || !HANDOFF_STATUSES.includes(v.status as TomariHandoffStatus)
+    || typeof v.resultSeen !== 'boolean' || !isTime(v.startedAt)) return undefined
+  const lastMoveAt = timeOrNull(v.lastMoveAt)
+  if (lastMoveAt === undefined) return undefined
+  return { sessionId: v.sessionId, status: v.status as TomariHandoffStatus, resultSeen: v.resultSeen, startedAt: v.startedAt, lastMoveAt }
+}
+
+/** One request with exactly the known fields, or null. */
+export function readTomariRequest(v: unknown): TomariRequestEntry | null {
+  if (!isObject(v) || !isId(v.id) || !isTime(v.askedAt) || !isTime(v.since)
+    || !TOMARI_REQUEST_STATES.includes(v.state as TomariRequestState)) return null
+  const messageId = idOrNull(v.messageId)
+  const h = handoff(v.handoff)
+  const ids = recordIds(v.recordIds)
+  if (messageId === undefined || h === undefined || ids === null) return null
+  return { id: v.id, askedAt: v.askedAt, messageId, handoff: h, recordIds: ids, state: v.state as TomariRequestState, since: v.since }
+}
+
+/** One relay with exactly the known fields, or null. */
+export function readTomariRelay(v: unknown): TomariRelayEntry | null {
+  if (!isObject(v) || !isId(v.id) || !isId(v.targetSessionId) || !isTime(v.at)
+    || !RELAY_DELIVERIES.includes(v.delivery as TomariRelayDelivery)) return null
+  const requestId = idOrNull(v.requestId)
+  if (requestId === undefined) return null
+  return { id: v.id, requestId, targetSessionId: v.targetSessionId, delivery: v.delivery as TomariRelayDelivery, at: v.at }
+}
+
+/** One memo line with exactly the known fields, or null. */
+export function readTomariMemoLine(v: unknown): TomariMemoLine | null {
+  if (!isObject(v) || !isId(v.id) || typeof v.text !== 'string' || v.text.trim() === '' || v.text.length > TOMARI_LIMITS.memoLineChars) return null
+  const ids = recordIds(v.recordIds)
+  return ids === null ? null : { id: v.id, text: v.text, recordIds: ids }
+}
+
+/**
+ * Lists of a file of this version must read entirely (one bad entry = the file is not this shape: the store falls
+ * back on the backup rather than drop it); a newer file's entries this version cannot read are skipped (read only).
+ */
+function list<T>(v: unknown, read: (x: unknown) => T | null, newer: boolean): T[] | null {
+  if (!Array.isArray(v)) return null
+  const out: T[] = []
+  for (const x of v) {
+    const item = read(x)
+    if (item) out.push(item)
+    else if (!newer) return null
+  }
+  // A long list never makes the file unreadable: the cap is kept on save (`prunedTomariRequests`), not on reading.
+  return out
+}
+
+function version(v: unknown): number | null {
+  return typeof v === 'number' && Number.isInteger(v) && v >= 1 ? v : null
+}
+
+/** state.json, strictly (a newer app's file: as far as understood, `newer`). */
+export function readTomariState(raw: unknown): TomariRead<TomariState> {
+  return isObject(raw) ? newerOrNot(raw, decodeState(raw), emptyTomariState()) : { ok: false }
+}
+
+function decodeState(raw: unknown): TomariRead<TomariState> {
+  if (!isObject(raw)) return { ok: false }
+  const v = version(raw.version)
+  if (v === null) return { ok: false }
+  const newer = v > TOMARI_FILE_VERSION
+  const { version: _v, requests: rq, relays: rl, memo: m, lastClosedAt: lc, ...extra } = raw
+  void _v
+  const requests = list(rq, readTomariRequest, newer)
+  const relays = list(rl, readTomariRelay, newer)
+  if (!requests || !relays || !isObject(m)) return { ok: false }
+  const lines = list(m.lines, readTomariMemoLine, newer)
+  const madeUpTo = idOrNull(m.madeUpTo)
+  const madeAt = timeOrNull(m.madeAt)
+  const lastClosedAt = timeOrNull(lc)
+  if (!lines || madeUpTo === undefined || madeAt === undefined || lastClosedAt === undefined) return { ok: false }
+  if (new Set(requests.map(r => r.id)).size !== requests.length || new Set(relays.map(r => r.id)).size !== relays.length) return { ok: false }
+  return { ok: true, value: { version: v, requests, relays, memo: { lines, madeUpTo, madeAt }, lastClosedAt }, extra, newer }
+}
+
+/** A newer app's file this version cannot decode at all is still a newer app's file: shown empty, never written or moved. */
+function newerOrNot<T>(raw: Record<string, unknown>, read: TomariRead<T>, empty: T): TomariRead<T> {
+  const v = version(raw.version)
+  return read.ok || v === null || v <= TOMARI_FILE_VERSION ? read : { ok: true, value: empty, extra: {}, newer: true }
+}
+
+function readMessage(v: unknown): TomariMessage | null {
+  if (!isObject(v) || !isId(v.id) || (v.role !== 'user' && v.role !== 'assistant')
+    || typeof v.content !== 'string' || typeof v.timestamp !== 'string') return null
+  return v as unknown as TomariMessage
+}
+
+/** conversation.json, strictly: `{ version, messages }` (a message keeps every field the chat's messages have). */
+export function readTomariConversation(raw: unknown): TomariRead<TomariMessage[]> {
+  return isObject(raw) ? newerOrNot(raw, decodeConversation(raw), [] as TomariMessage[]) : { ok: false }
+}
+
+function decodeConversation(raw: unknown): TomariRead<TomariMessage[]> {
+  if (!isObject(raw)) return { ok: false }
+  const v = version(raw.version)
+  if (v === null) return { ok: false }
+  const newer = v > TOMARI_FILE_VERSION
+  const { version: _v, messages: ms, ...extra } = raw
+  void _v
+  const messages = list(ms, readMessage, newer)
+  if (!messages || new Set(messages.map(m => m.id)).size !== messages.length) return { ok: false }
+  return { ok: true, value: messages, extra, newer }
+}
+
+/**
+ * What is saved. Every entry in `state` comes from a reader (the file's, or the store's on each change), so it holds
+ * exactly the known fields; the file's unknown top-level keys come first.
+ */
+export function tomariStateJson(state: TomariState, extra: Record<string, unknown>): string {
+  const { requests, relays, memo, lastClosedAt } = state
+  return JSON.stringify({ ...extra, version: TOMARI_FILE_VERSION, requests, relays, memo, lastClosedAt })
+}
+
+export function tomariConversationJson(messages: readonly TomariMessage[], extra: Record<string, unknown>): string {
+  return JSON.stringify({ ...extra, version: TOMARI_FILE_VERSION, messages })
+}
+
+/** Past `TOMARI_LIMITS.requests`, the oldest 済みました go first; nothing else is dropped. */
+export function prunedTomariRequests(requests: readonly TomariRequestEntry[]): TomariRequestEntry[] {
+  const over = requests.length - TOMARI_LIMITS.requests
+  if (over <= 0) return [...requests]
+  const drop = new Set(requests.filter(r => r.state === 'done').sort((a, b) => a.since - b.since).slice(0, over).map(r => r.id))
+  return requests.filter(r => !drop.has(r.id))
+}
