@@ -76,7 +76,7 @@ import { driveFolderSharingText, drivePickRefusedText } from '../../shared/core/
 import { createCalendarApi, registerCalendarIpc } from './features/calendar/ipc'
 import { registerTasksIpc } from './features/tasks/ipc'
 import { registerPluginOperationsIpc } from './features/plugin-operations/ipc'
-import { registerRecordViewsIpc } from './features/record-views/ipc'
+import { createRecordViewsApi, registerRecordViewsIpc } from './features/record-views/ipc'
 import { registerRecordsTableIpc } from './features/records-table/ipc'
 import { registerAfterMeetingIpc } from './features/after-meeting/ipc'
 import { registerApprovalsIpc } from './features/approvals/ipc'
@@ -130,6 +130,8 @@ import { companyRoleFromServer, createTomariGate } from './features/tomari/gate'
 import { tomariRequestsProvider } from './features/tomari/tools'
 import { createTomariAsked } from './features/tomari/asked'
 import { registerTomariAskedIpc } from './features/tomari/asked-ipc'
+import { createTomariMemos } from './features/tomari/memo'
+import { topicRecordTitle } from '../shared/consultation-topics'
 import { createTomariRelay } from './features/tomari/relay'
 import { createTomariHandoffs } from './features/tomari/handoff'
 import { registerTomariHandoffIpc } from './features/tomari/handoff-ipc'
@@ -770,6 +772,8 @@ registerInsightsIpc(ipc, insights)
 const tomariGate = createTomariGate({
   role: companyId => companyRoleFromServer(getServerApiUrl(), session.cookies(), companyId),
   insightsOn: companyId => insights.state(companyId).available,
+  // The role is kept a minute per member × company; sign-in and sign-out forget it (below, registerAuthIpc).
+  userId: session.userId,
 })
 const tomariStore = createTomariStore({
   dir: () => path.join(userDataDir(), 'tomari'), userId: session.userId, session: session.cookies,
@@ -778,8 +782,24 @@ const tomariStore = createTomariStore({
 })
 const consultationTitle = (companyId: string, sessionId: string) => chatHistory.history.get(companyId, sessionId)?.title ?? null
 const tomariConversationOf = (companyId: string) => { const userId = session.userId(); return userId ? tomariConversationId(userId, companyId) : null }
+// 「とまりのメモ」 at fixed times: the member's agent as a tool-less one-shot; record titles read with the session never stay.
+const tomariRecordReads = createRecordViewsApi({ baseUrl: getServerApiUrl, cookies: session.cookies })
+const tomariMemos = createTomariMemos({
+  settings: () => ({ authMode: config.authMode(), apiKey: apiKey.read() }),
+  claudeReady: claudeCli.isAuthenticated, getCli: claudeCli.path, getEnv: shellEnv.env,
+  cwd: () => path.join(userDataDir(), 'tomari-memo-work'),
+  aiAllowed: () => agentControl.stop.oneShotAiAllowed(),
+  titles: async (companyId, ids) => {
+    const answer = await tomariRecordReads.topics(companyId, ids)
+    return answer.success ? Object.fromEntries(Object.entries(answer.topics).map(([id, topic]) => [id, topicRecordTitle(topic)])) : null
+  },
+  changed: companyId => appWindow.send('tomari:changed', { companyId }),
+})
 // 「頼んだこと」 above the inbox (T12): from とまり's file where the gate shows とまり; its settle cards' count; 「閉じた時刻」 (④).
-const tomariAsked = createTomariAsked({ store: tomariStore, shown: companyId => tomariGate.shown(companyId), conversationIdOf: tomariConversationOf, consultationTitle })
+const tomariAsked = createTomariAsked({
+  store: tomariStore, shown: companyId => tomariGate.shown(companyId), conversationIdOf: tomariConversationOf, consultationTitle,
+  makeMemo: (handle, reason) => { void tomariMemos.make(handle, reason) },
+})
 lifecycle.beforeQuit(() => tomariAsked.closing())
 const tomariSession = createTomariSession({
   store: tomariStore,
@@ -814,6 +834,7 @@ const tomariHandoffs = createTomariHandoffs({
   store: tomariStore,
   starts: hiddenStarts,
   changed: companyId => appWindow.send('tomari:changed', { companyId }),
+  finished: handle => { void tomariMemos.make(handle, 'handoffFinished') },
   every: (ms, fn) => { const timer = setInterval(fn, ms); timer.unref?.(); return () => clearInterval(timer) },
 })
 handedInWindows = (companyId, sessionId, status) => {
@@ -1054,8 +1075,11 @@ registerAuthIpc(ipc, {
     browserRecordings.clear()
     // …nor play this one's Drive videos (ACB's players over documents; their streams are aborted).
     drivePlayers.closeAll()
+    // …nor be shown とまり on this one's role.
+    tomariGate.forget()
   },
   onSignedIn: userId => {
+    tomariGate.forget()
     agentControl.eventSender.sessionStarted()
     browser.signedIn(userId)
     browserPlans.context.advance()

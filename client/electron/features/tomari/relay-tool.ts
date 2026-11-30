@@ -4,12 +4,13 @@
 // - the member's own words of this turn (T4's redeemed marks, `NarrowedTurnContext.ownWords`), verbatim, to the one
 //   consultation their words name go by themselves (at the target's next turn, never into its running one);
 // - anything else becomes a proposal: nothing is recorded or sent until the member presses ［伝える］ on the card;
-// - every call that is not refused puts the app's own card into the reply (`onRelayCard`); a turn that cannot show a
+// - every call that is not refused puts the app's own card into the reply (`onAppCard`); a turn that cannot show a
 //   card passes nothing (the member always sees what went where). What the card says is main's, never the AI's.
 import { z } from 'zod'
 import { outsideValue, OUTSIDE_VALUE_NOTE } from '../../../../shared/core/outside-text'
 import { RELAY_ID_RE, RELAY_MAX_CHARS, type RelayRefusal } from '../../../shared/relay'
-import type { RelayCardRef } from '../../../shared/relay-card'
+import { RELAY_CARD, type RelayCardRef } from '../../../shared/relay-card'
+import { appCardPart } from '../../../shared/app-card'
 import type { RecordToolDescriptor, RecordToolProvider } from '../../records/tools'
 import type { NarrowedTurnContext } from '../chat/narrowed-turn'
 import type { TomariRelay } from './relay'
@@ -68,7 +69,7 @@ export function tomariRelayTool(deps: TomariRelayToolDeps, companyId: string, tu
         if (!parsed.success) return JSON.stringify({ error: '入力が正しくありません。' })
         const { consultationId, words, naming, requestId } = parsed.data as { consultationId: string; words: string; naming?: string; requestId?: string }
         // Without a card the member would not see it: nothing is passed.
-        if (!turn.onRelayCard) return JSON.stringify({ error: 'この画面では伝言のカードを出せないため、伝えられません。' })
+        if (!turn.onAppCard) return JSON.stringify({ error: 'この画面では伝言のカードを出せないため、伝えられません。' })
         if (requestId !== undefined && !deps.store.read(companyId)?.state.requests.some(r => r.id === requestId)) {
           return JSON.stringify({ error: 'その「頼んだこと」はありません。' })
         }
@@ -78,7 +79,7 @@ export function tomariRelayTool(deps: TomariRelayToolDeps, companyId: string, tu
           id: result.relayId, companyId, sourceSessionId: turn.conversationId, targetSessionId: consultationId, from: 'tomari',
           words, proposal: result.status === 'proposal', at: new Date(now()).toISOString(),
         }
-        turn.onRelayCard(card)
+        turn.onAppCard(appCardPart(RELAY_CARD, card))
         let title: string | null = null
         try { title = deps.consultationTitle(companyId, consultationId) } catch { title = null }
         return JSON.stringify({

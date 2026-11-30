@@ -503,7 +503,8 @@ request / status shapes and their checks, `closeStopsTheAI`), the window registr
   actions and versions only: the card reads the titles again, `chat-and-agents.md` "Narrowed turns"), `browserPlans` (a 「ブラウザ操作」 plan's card, `data-browser-plan`, a reference only:
   the card reads the server, `agent-browser.md`), `browserInspections` (a 「ブラウザ操作」 inspection's card,
   `data-browser-inspection`, a reference only: main holds the card in memory, so after a restart it says the result is
-  gone, `agent-browser.md` "The inspection in the chat"). The app's cards come back after the text in
+  gone, `agent-browser.md` "The inspection in the chat"); these fields are one per kind of the app's cards
+(`client/shared/app-card-kinds.ts`, `chat-and-agents.md` "The app's cards"). The app's cards come back after the text in
   the order the tools produced them (`cardOrder`: their part ids, stored when a reply has two or
   more; `inCardOrder` in `chatSessionMessages.ts`). A conversation started from minutes keeps
   `minutesId` (and its title, not generated). One started by 「相談する」 keeps `topicRecordId`

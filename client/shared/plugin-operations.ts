@@ -1,3 +1,4 @@
+import { appCardKind } from './app-card'
 import type { PluginFieldValue, PluginOperationRecordView } from '../../shared/types/plugins'
 
 /**
@@ -360,3 +361,6 @@ export function shownValue(v: PluginFieldValue | undefined, valueLabels?: Record
   if (typeof v === 'string' && valueLabels && Object.prototype.hasOwnProperty.call(valueLabels, v)) return valueLabels[v]
   return String(v)
 }
+
+/** An outside system's write (「変更前の値を書き戻す」). The app's card kind (app-card.ts). */
+export const PLUGIN_OPERATION_CARD = appCardKind({ partType: PLUGIN_OPERATION_PART_TYPE, idPrefix: 'plugin-op', field: 'pluginOperations', read: readPluginOperationCard })

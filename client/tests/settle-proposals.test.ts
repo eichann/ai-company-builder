@@ -18,6 +18,7 @@ import { createRecordTools } from '../electron/records/tools'
 import { createTasksApi } from '../electron/features/tasks/ipc'
 import { coreTypeDefinitions } from '../../shared/core/core-types'
 import { TOMARI_TOOLS } from '../shared/tomari-tools'
+import type { AppCardPart } from '../shared/app-card'
 import { readSettleProposalCard, SETTLE_PROPOSAL_NOTE, SETTLE_PROPOSAL_PART_TYPE, settleActionOf, settleTargets, type SettleProposalCardRef } from '../shared/settle-proposals'
 import { pressSettleProposal, readSettleItems, undoSettled, type SettleProposalPort } from '../src/features/chat/api'
 import { sessionMessageToUIMessage, uiMessageToSessionMessage } from '../src/features/chat/chatSessionMessages'
@@ -53,7 +54,7 @@ type Rec = { id: string; type: string; state: string; version: number; title?: s
 const ME = 'u-me'
 const mine = { assignee: ME, requested_by: 'u-boss' }
 
-async function turn(opts: { memberTurn?: boolean; narrowed?: boolean; records?: Rec[]; expired?: boolean; memberId?: string | null } = {}) {
+async function turn(opts: { memberTurn?: boolean; narrowed?: boolean; records?: Rec[]; expired?: boolean; memberId?: string | null; noCards?: boolean } = {}) {
   const seen: Array<{ url: string; method: string }> = []
   const json = (status: number, data: unknown) => new Response(JSON.stringify({ success: true, data }), { status })
   let issued = 0
@@ -78,7 +79,7 @@ async function turn(opts: { memberTurn?: boolean; narrowed?: boolean; records?: 
   const cards: SettleProposalCardRef[] = []
   let n = 0
   const tools = await createRecordTools(access, undefined, {
-    companyId: 'co', conversationId: 'conv-1', newId: () => `card-${++n}`, onSettleProposal: c => cards.push(c), onAskedClose: () => {}, memberId: opts.memberId === undefined ? ME : opts.memberId,
+    companyId: 'co', conversationId: 'conv-1', newId: () => `card-${++n}`, ...(opts.noCards ? {} : { onAppCard: (p: AppCardPart) => { if (p.type === SETTLE_PROPOSAL_PART_TYPE) cards.push(p.data as SettleProposalCardRef) } }), memberId: opts.memberId === undefined ? ME : opts.memberId,
     ...(opts.narrowed ? { tools: TOMARI_TOOLS } : {}),
   })
   return { tools, cards, seen }
@@ -98,6 +99,14 @@ test('offered only in a narrowed turn the member started — and that turn has n
   assert.ok(ordinary.tools.specs.some(s => s.name === 'task__complete'))
   const notMine = await turn({ narrowed: true })
   assert.ok(!notMine.tools.specs.some(s => s.name === 'records_propose_settle'))
+})
+
+test('a turn that cannot show cards is offered neither the settle card nor 「部署に出す案」 (no proposal the member would not see)', async () => {
+  const names = (await turn({ memberTurn: true, narrowed: true, noCards: true })).tools.specs.map(s => s.name)
+  assert.ok(!names.includes('records_propose_settle'))
+  assert.ok(!names.some(n => /share/.test(n)), names.join(','))
+  const withCards = (await turn({ memberTurn: true, narrowed: true })).tools.specs.map(s => s.name)
+  assert.ok(withCards.includes('records_propose_settle') && withCards.some(n => /share/.test(n)), 'the same turn with cards gets both (self-test)')
 })
 
 test('the tool writes nothing: it reads each record with the turn\'s token and draws one card of ids, actions and versions', async () => {

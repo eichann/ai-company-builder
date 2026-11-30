@@ -59,7 +59,7 @@ async function turn(scope: 'read' | 'act') {
   const server = fakeServer(scope)
   const cards: MailDraftCard[] = []
   const access = await server.api.openTurn('co', { conversationId: 'conv-1', agent: scope === 'act' ? 'claude-code' : 'codex', scope })
-  const tools = await createRecordTools(access!, undefined, { companyId: 'co', conversationId: 'conv-1', onMailDraft: c => cards.push(c), newId: () => 'card-1' })
+  const tools = await createRecordTools(access!, undefined, { companyId: 'co', conversationId: 'conv-1', onAppCard: p => { if (p.type === MAIL_DRAFT_PART_TYPE) cards.push(p.data as MailDraftCard) }, newId: () => 'card-1' })
   return { tools: tools!, cards, seen: server.seen }
 }
 

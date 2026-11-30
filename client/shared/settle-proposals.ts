@@ -15,6 +15,7 @@
  *   (`ai_on_request`), never a correction of words, an approval, nor an action that takes arguments the press cannot give.
  * Pure: main, the renderer and tests use it.
  */
+import { appCardKind } from './app-card'
 import { AI_ASKED_PER_TURN, type TypeDefinition } from '../../shared/core/record-types'
 import { isActorArg } from '../../shared/core/core-types'
 import { RECORD_ID_RE } from '../../shared/core/records'
@@ -122,3 +123,6 @@ export type SettleOutcome =
   | { kind: 'changed' }
   | { kind: 'gone' }
   | { kind: 'error'; text: string }
+
+/** 「まとめて片づける案」: waits for the member's press or 「やめる」. The app's card kind (app-card.ts). */
+export const SETTLE_PROPOSAL_CARD = appCardKind({ partType: SETTLE_PROPOSAL_PART_TYPE, idPrefix: 'settle-proposal', field: 'settleProposals', read: readSettleProposalCard, awaitsAnswer: true })

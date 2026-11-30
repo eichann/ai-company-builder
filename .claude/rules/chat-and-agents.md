@@ -84,7 +84,7 @@ callers ask capabilities instead of branching on agent ids. Related: `chat-write
 - `client/shared/agents/registry.ts` (pure; main, renderer and tests import it): per agent id
   (`claude-code` / `codex` / `api-key`; `AuthMode` is an alias of `AgentId`) → labels, models
   (id, label, efforts, context, exact CLI string), defaults (Opus 5.5 + medium), the model per
-  job (`tasks`: chat / title / commitMessage / voice / writingStyle / handoff / webReader / secondOpinion / browserOperator), `askNames` (how a
+  job (`tasks`: chat / title / commitMessage / voice / writingStyle / tomariMemo / handoff / webReader / secondOpinion / browserOperator), `askNames` (how a
   member names the agent in a message: 「Codex」「コーデックス」, 「Claude」「クロード」) and `capabilities`
   (ownsConversation, steering, promptSuggestions, choicePrompts, subagentProgress, rateLimits,
   imageInput, companyFilesMcp, references, writeGuard, privateReadGuard, handoff, oneShotText,
@@ -382,6 +382,15 @@ One conversation per account × company, pinned at the top of 「AIへの相談�
 (`tomari:*`, main window only); rules `client/shared/tomari-session.ts` (pure); payloads `client/shared/tomari-screen.ts`;
 the screen `src/features/tomari/` (slot `useTomariSlot`, composed by AppShell into ChatPanel's `pinned`).
 
+- **The pinned row's line** (owner FB on 0.4.0: the fixed 「いつもここにいます・閉じたり消したりできません」 was cut to 「閉じたり…」):
+  what waits, from 「頼んだこと」 (`tomariAskedSummary`: T1's states and words, by count, the two most pressing and
+  「ほか N件」 — 「あなたの番 1件・進めています 2件」), else 「いつでも話しかけられます」 (`TOMARI_ROW_IDLE`); it wraps rather than
+  being cut. That it cannot be closed or deleted is said by the row having no such button. Tests: `tomari-asked.test.ts`,
+  `tests/ui/tomari-asked.spec.ts`, `tests/ui/tomari-conversation.spec.ts`.
+- **Its name**: every とまり turn's latest message starts with one line naming it (`TOMARI_NAME_LINE`,
+  「【アプリより】あなたの名前は「とまり」です。」, added in `features/tomari/turn.ts` around the session's `inputMessages`; the chat's
+  standing text still calls the AI the company's assistant). A name only, no instructions. Test: `tomari-turn.test.ts`.
+
 - **Kept in とまり's own file**, never in `chat-history/` (an older app never sees it): `conversation.json` holds the
   messages, the draft, the agent session it resumes, the re-summaries (`compactions`, each with `handedAgain`), the
   retired sessions, what the next turn owes (`nextTurn: { fresh, handMemo }`) and `forgottenUpTo`
@@ -424,9 +433,15 @@ the screen `src/features/tomari/` (slot `useTomariSlot`, composed by AppShell in
   anything unknown is no. Main asks it in `features/tomari/gate.ts` (`createTomariGate`), `tomari:open` refuses everyone
   else (no id, so no turn is ever とまり's), and every other part asks `tomari:shown(companyId)`: the settings' とまり card
   (T14) shows nothing otherwise; T11 / T12 ask the same. On top of the gate the conversation needs an agent that can run
-  とまり with its tools alone (T5 `tomariAgentRefusal`). Tests: `client/tests/tomari-gate.test.ts` (a member, an admin, an
-  owner with 気づき off, an unknown role: nothing; mutation-checked), `tests/ui/tomari-settings.spec.ts` (no card).
-- Not built here (later pieces): the memo's making (none writes it yet: the screen shows what the file holds), app lines
+  とまり with its tools alone (T5 `tomariAgentRefusal`). **The role is kept, not asked at every question** (polling-reduction
+  plan; the second structure check of 2026-11-30: each 「とまりが変わった」 made the screen ask the gate twice, two
+  `GET /api/companies`): per member × company for `ROLE_KEPT_MS` (one minute of awake time, on `performance.now()`, so a
+  demotion shows within it), one read at a time, cut after `ROLE_READ_TIMEOUT_MS` (5 s; every question waits on it); sign-in and sign-out forget it (`gate.forget()` in main.ts's `onSignedIn` /
+  `onSignedOut`), an answer read with the session before (or while nobody is signed in) is dropped, and an unknown role is
+  never kept (still not shown, asked again next time). Tests: `client/tests/tomari-gate.test.ts` (a member, an admin, an
+  owner with 気づき off, an unknown role: nothing; the requests one change costs, counted through 「頼んだこと」 and the
+  handed consultations; sign-in / sign-out and a late answer; mutation-checked), `tests/ui/tomari-settings.spec.ts` (no card).
+- Not built here (later pieces): the memo's making is "「とまりのメモ」 made at fixed times" below, app lines
   themselves (T7: drawn as 「アプリより」 already, `appLine`). The ways to call とまり (T11) and 「頼んだこと」 (T12): below.
 - Tests: `client/tests/tomari-session.test.ts` (handed again once — also through a new session —, the brief, words
   since a memo whose message is gone, 忘れて — also of a session only the chat held —, a fixed memo handed once, 全部忘れる,
@@ -465,7 +480,7 @@ useTomariAsked.tsx`, `components/TomariAskedPanel.tsx`, drawn by AppShell under 
   authority — the target's next turn as the app's words (`appSent`-like, never into a running turn, never an answer to an
   approval or a question card: the relay waits until it ends); one at a time (words for that request still waiting for
   their turn refuse a second press). とまり's conversation gets the app line `TOMARI_ANSWERED_LINE` (`appLine`, no title;
-  kept by T7's save rule).
+  kept by T7's save rule, and shown at once in an open とまり conversation: "とまり's hand-off", Lines).
 - **④ 「昨日から」** (`tomariSinceLines`): what entered 結果が届いています / あなたの番です / 止まりました since `lastClosedAt`, shown when
   the app was closed ≥ 3 hours ago or on another day (`tomariSinceShown`), under the inbox box and under とまり's strip,
   ［閉じる］ puts it away (memory only). A request linking a record the member cannot read now — or whose reading has not
@@ -475,8 +490,9 @@ useTomariAsked.tsx`, `components/TomariAskedPanel.tsx`, drawn by AppShell under 
   (`tomari:handedConsultations`, read with each change of とまり; its rule is `tomariHandedSession`: never a waiting
   placeholder). The chat knows no とまり: the tag is the
   pinned conversation's.
-- **The settle card's count** (T9): a 「まとめて片づける案」 saved in とまり's conversation (T10's save → `asked.conversationSaved`)
-  becomes one request `card-<card id>` with `unpressedCards: 1` (once); the card's press or ［やめる］ calls the pinned
+- **The cards' count** (T9): a card that waits for the member's answer (a kind marked `awaitsAnswer`, "The app's cards";
+  today only 「まとめて片づける案」 — a 「伝える」 card is not counted) saved in とまり's conversation (T10's save →
+  `asked.conversationSaved`) becomes one request `card-<card id>` with `unpressedCards: 1` (once); the card's press or ［やめる］ calls the pinned
   conversation's `KeptConversation.onCardAnswered` (`CardAnsweredContext`, chat's own) → `tomari:cardAnswered` (gate, main
   window) → 0 — also when the answer came before the save that brings the card (remembered for this run). Rows with no
   consultation (a card, a request not handed yet) open とまり's conversation (`tomariAskedOpens`; `chat.openConsultation`
@@ -486,10 +502,38 @@ useTomariAsked.tsx`, `components/TomariAskedPanel.tsx`, drawn by AppShell under 
   words to the file's consultation, the mark used up, ④ never counting or naming an unreadable record, ⑥ no placeholder,
   the settle card's count, the gate and the closing time — mutation-checked), `src/features/chat/consultationStatusStore.test.ts`, `tests/ui/tomari-asked.spec.ts`
   (`tomari-asked-ui.html`: the rows, the answer box, 「昨日から」 in both places, the tag, the card's answer).
-- Not built here: the memo's making (a later piece), the live merge of app lines into the pinned conversation (T7's
-  decision 6: ①'s line too shows when it reads the conversation again), answering a question card from the row, a
+- Not built here: answering a question card from the row, a
   consultation shown in a window of its own (no live status here: its row offers ［開く］ only), the first look of a day
   while the app stayed open (④ needs a close).
+
+## 「とまりのメモ」 made at fixed times (とまり design §4-1 ②, §4-3, §4-4)
+
+Rules `client/shared/tomari-memo.ts`; main `electron/features/tomari/memo.ts` (`createTomariMemos`), triggered by
+`asked.ts` and `handoff.ts`, wired in `main.ts`.
+
+- **Fixed times only, apart from the agent's re-summary** (Codex has no hook before one): a handed consultation finished
+  (`createTomariHandoffs` `finished`, the 「終わりました」 line's moment), the first look of 「頼んだこと」 on a new day when the
+  memo was made on another day (`tomariMemoDueForDay`, once per account × company × day whatever the outcome), the
+  member's own 「覚えておいて」 (`tomariMemberAskedToRemember` on their latest message — never a line the app wrote —, once per
+  message). Nothing said since the memo: the AI is not asked.
+- **The member's agent as a tool-less one-shot** (`runOneShotText`, job `tomariMemo`: the registry's light model, as the
+  writing-style summary), in a neutral folder; never while an administrator stopped the AI (`oneShotAiAllowed`, asked again
+  before it is written). Given the memo, the open requests by id and state, and **the member's own words** since the memo
+  (`tomariWordsSinceMemo` over their messages only: とまり's replies carry titles its tools read) as one outside-text block.
+- **Records by id only**: every record the new memo or the open requests name is read with the member's session now
+  (`recordViews`' `topics`, `topicRecordTitle`); a line about a record the member cannot read now is dropped whole, and a
+  line holding any title read is dropped (`tomariMemoWithoutTitles`: NFKC, A–Z folded, titles of 2+ characters); titles that
+  cannot be read (offline, a reading missing) keep nothing new. A title the member typed themselves of a record no memo line
+  or request names cannot be known and is not looked for (it is their own words, as in the conversation, §4-3).
+- **Theirs wins**: a line fixed or forgotten, 「全部忘れる」 (a new `forgottenUpTo`) or the words it came from gone while the
+  memo was being made drop the result; a failure keeps the earlier memo; written through the handle taken at the start (a
+  sign-in that changed writes nothing); one making at a time per account × company. The screen reads it again
+  (`tomari:changed`, T10's 「とまりが覚えていること」); the running session is not handed it as the member's fix — a new
+  session's brief carries it, as does the turn after a re-summary (§4-4).
+- Tests: `client/tests/tomari-memo.test.ts` (titles dropped, a line about an unreadable record dropped, とまり's replies not
+  given, unread titles keep nothing, a bracket cannot close the data block, the member's fix and 「全部忘れる」 win, another
+  sign-in writes nothing, the AI stopped before and during, nothing to say, each fixed time once and
+  never for the app's line or the member's turn — mutation-checked), `agent-registry.test.ts` (the model).
 
 ## Signing in to Claude Code (no terminal, 計画 §12-5 #18)
 
@@ -835,6 +879,33 @@ modules**, types too (`architecture-boundaries.test.ts`; a general module takes 
   refuse an AI-made record for someone else (U4). Test: `client/tests/tomari-tools.test.ts` (each guard
   mutation-checked; that chat-server uses `config.createConnection` is pinned by `chat-standing-instructions.test.ts`).
 
+## The app's cards (とまり structure check 2, 2026-11-30)
+
+The cards a reply carries — approval, 「定期の仕事の案」, 「部署に出す案」, 「まとめて片づける案」, 「伝える」, what the AI did at the
+member's request, a mail draft, 「どの案件の議事録ですか？」, an outside system's write, Drive's 「上書きする」, a 「ブラウザ操作」
+plan and inspection — have one shape (`client/shared/app-card.ts`): a kind is declared once in its own module
+(`appCardKind`: its data part `data-…`, its part id prefix, its stored message field, its strict `read`, and
+`latestWins` / `awaitsAnswer`), listed once in `client/shared/app-card-kinds.ts`, and drawn from one list in
+`src/features/chat/appCardViews.tsx`. A tool hands a card on as an `AppCardPart` (`appCardPart(kind, card)`, the only
+way to make one) through one `onAppCard` (`AppCardSink`): the chat server pushes it into the reply as it is; the record
+tools (`RecordToolsOptions`), the tool providers (`RecordToolTurn`) and a narrowed turn's tools
+(`NarrowedTurnContext`) get the same sink. Absent = the turn cannot show cards: the tools that exist only to make one
+(「部署に出す案」, 「まとめて片づける案」, 「伝える」) are not offered or pass nothing. The history keeps each kind's cards in its
+field (`StoredAppCards`, part of `ChatSession` messages; the names are released and never change) and `cardOrder`
+(`storedAppCardsOf` / `appCardPartsOf`; `chatSessionMessages.ts`).
+
+- **The shape carries, it never decides.** What a card's press does stays the card's own: its IPC, the member's session,
+  the exact payload it shows, the version it was made from, the server's checks. Nothing here authorizes anything.
+- **A new kind touches no general module**: its module, one line in `app-card-kinds.ts`, its card and one line in
+  `appCardViews.tsx`, and the tool that makes it. `client/tests/architecture-boundaries.test.ts` fails when the chat
+  server, its config, the narrowed turn, the stored history, its conversion, the chat panel's parts or とまり's count
+  (`asked.ts`) import a kind's module (`CARD_CARRIERS`; exceptions with their reason only shrink: today the chat server
+  still makes the two 「ブラウザ操作」 cards from the plan id its factories hand it), and when a declared kind is not
+  listed or has no view. `client/tests/app-cards.test.ts`: kinds never share a part type, field or prefix; cards of
+  several kinds come back in their order; only `awaitsAnswer` kinds are counted.
+- A kind marked `awaitsAnswer` calls `CardAnsweredContext` with its id on a press and on 「やめる」 (`cardAnswered.ts`); one
+  that forgot stays counted as not pressed (seen, never a silent 「済みました」).
+
 ## Passing words to another consultation (「伝える」, とまり T6, design §5-5 / N11)
 
 `client/shared/relay.ts` (pure, knows no とまり), the one mouth `electron/features/relay/mouth.ts` (`createRelayMouth`),
@@ -912,7 +983,7 @@ modules**, types too (`architecture-boundaries.test.ts`; a general module takes 
 - **とまり's 「伝える」 tool and card** (T6 c): `tomari_relay_tell` (`features/tomari/relay-tool.ts`) is handed in with
   とまり's turn only (`turn.ts` `relay`, T5's wrapping place; the general parts know only `NarrowedTurnContext`: the
   conversation, the turn's own words — the chat server's redeemed marks, null for a step's run or consultation — and
-  `onRelayCard`). It goes through `createTomariRelay.forTurn` (the mouth's rules: own words verbatim to the one named
+  `onAppCard`, "The app's cards"). It goes through `createTomariRelay.forTurn` (the mouth's rules: own words verbatim to the one named
   consultation go by themselves; anything else is a proposal). Every call not refused puts the app's card into the reply
   (`data-relay-card`, stored as `relayCards`: relay id, target id, the words; never a title); a turn that cannot show a
   card passes nothing; a `requestId` must be one of the member's requests. The wrapper holds each card's words and
@@ -992,7 +1063,13 @@ Files, research, Skills and browser work go from とまり to an ordinary consul
 - **Lines.** A finish not seen, the member's turn, or a stop puts one app line (`appLine`, fixed words
   `TOMARI_HANDOFF_LINE_WORDS`, ids only in its id) into とまり's conversation through the same handle; it never starts
   とまり's AI (T4). The screen's save of an older copy keeps such lines (`saveConversation`: an app line the file has and
-  the copy lacks stays); the screen shows them when it reads the conversation again (`tomari:changed` is sent). ⑥
+  the copy lacks stays). An open とまり conversation shows such a line at once: appending one tells the screen
+  (`tomari:changed`, as every change of the state file), and the pinned conversation reads its stored copy again and
+  appends only the app lines it does not show yet (`KeptConversation.onStoredChange` → `useKeptAppLines`,
+  `storedAppLinesToAdd`: by id, never twice, never a reply or the member's words) — never while a reply streams or before
+  its history is restored (tried again once that ended, so a streamed reply is never replaced). Tests:
+  `client/tests/tomari-store.test.ts` (an app line tells, the member's words do not), `tests/ui/tomari-conversation.spec.ts`
+  「a line main puts in while とまり is open…」 (at once, once, after the reply — mutation-checked). ⑥
   「とまりから」: `tomari:handedConsultations` (ids from とまり's file, main window's main frame, only where とまり is shown) for
   T12's list.
 - **Followed wherever it is open** (the second structure check, finding 1): a handed consultation open in a tab or window

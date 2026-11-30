@@ -30,31 +30,32 @@ import { CALL_CURSOR_RE } from '../../../shared/core/plugin-call-answer'
 import type { PluginAiOperation, PluginAiTools } from '../../../shared/types/plugins'
 import { OLD_CONNECTION_LABEL, type RecordDetail } from '../../../shared/types/records'
 import { droppedRecordSummary } from '../../shared/record-drop'
-import { CREATE_CONTENT_LABELS, aiSummaryOf, cardFromAnswer, cardFromRefusal, type CardContext, type PluginOperationCard } from '../../shared/plugin-operations'
-import { approvalSummaryForAi, type ApprovalCardRef } from '../../shared/approvals'
+import { CREATE_CONTENT_LABELS, PLUGIN_OPERATION_CARD, aiSummaryOf, cardFromAnswer, cardFromRefusal, type CardContext, type PluginOperationCard } from '../../shared/plugin-operations'
+import { APPROVAL_CARD, approvalSummaryForAi, type ApprovalCardRef } from '../../shared/approvals'
 import type { ApprovalRequested, ApprovalView } from '../../../shared/types/approvals'
 import type { MinutesText } from '../../../shared/types/minutes'
 import { keepHeadAndTail, MINUTES_QUOTE_MAX, MINUTES_QUOTE_MIN, MINUTES_READ_CHARS_LARGE, MINUTES_READ_CHARS_STANDARD, MINUTES_SKIP_MARK_RE, MINUTES_SUMMARY_MAX, minutesParts, quoteAppearsIn } from '../../../shared/core/minutes'
 import { INSTRUCTION_LIKE_WORDS } from '../../../shared/core/instruction-like'
 import { outsideBracketsNote, outsideTextFlags, wrapOutsideText } from '../../../shared/core/outside-text'
 import { markRecordOutside } from '../../shared/record-outside'
-import { bundleChoiceFor, type MinutesBundleChoiceCard } from '../../shared/minutes-app'
-import { aiMailSummary, readAlreadySent, readMailDraft, type MailDraftCard } from '../../shared/outbound-mail'
+import { MINUTES_BUNDLE_CHOICE_CARD, bundleChoiceFor } from '../../shared/minutes-app'
+import { MAIL_DRAFT_CARD, aiMailSummary, readAlreadySent, readMailDraft } from '../../shared/outbound-mail'
 import { MEETING_OUTPUT_REUSED_NOTE } from '../../../shared/core/meeting-outputs'
 import { startLoopbackMcp } from '../agents/loopback-mcp'
 import { shortText, type ToolDisplay } from '../../shared/tool-display'
 import { actionToolDisplay, pluginOperationDisplay, recordToolDisplay } from '../../shared/acb-tool-displays'
-import { AI_ASKED_INSTRUCTIONS, aiAskedDoneWords, type AiAskedCard, type AiAskedItem } from '../../shared/ai-asked'
+import { AI_ASKED_CARD, AI_ASKED_INSTRUCTIONS, aiAskedDoneWords, type AiAskedItem } from '../../shared/ai-asked'
 import { ASKED_AFTER_RENEWAL } from '../../shared/record-tools-missing'
-import { shareFolderOf, type ShareProposalCardRef } from '../../shared/share-proposals'
-import type { SettleProposalCardRef } from '../../shared/settle-proposals'
+import { SHARE_PROPOSAL_CARD, shareFolderOf } from '../../shared/share-proposals'
+import { SETTLE_PROPOSAL_CARD } from '../../shared/settle-proposals'
+import { appCardPart, type AppCardSink } from '../../shared/app-card'
 import { proposeSettle, SETTLE_PROPOSAL_DESCRIPTOR, SETTLE_PROPOSAL_INSTRUCTIONS, SETTLE_PROPOSAL_SCHEMA } from './settle-proposal-tool'
 import { onceMore, RecordsApiError, type RecordTurnAccess } from './api'
 import type { MailAttachmentRead } from './mail-attachments'
 import { RECORD_ID_RE } from '../../../shared/core/records'
 import { JOB_PROPOSAL_INSTRUCTIONS, JOB_PROPOSAL_PLACES_TOOL, jobCandidateSummaryForAi, jobProposalRefusalForAi, jobProposalToolSpecs } from './job-proposal-tools'
 import { isJobCandidateId } from '../../../shared/core/job-proposals'
-import type { JobProposalCardRef } from '../../shared/job-proposals'
+import { JOB_PROPOSAL_CARD } from '../../shared/job-proposals'
 
 export const RECORDS_SERVER = 'acb_records'
 export const recordToolId = (name: string) => `mcp__${RECORDS_SERVER}__${name}`
@@ -1050,29 +1051,20 @@ export interface RecordToolsOptions {
   /** For the cards: the company and the consultation. */
   companyId?: string
   conversationId?: string | null
-  /** A connector's update finished (any outcome): its card for the reply. */
-  onOperationCard?: (card: PluginOperationCard) => void
-  /** An approval request was made (an update needing approval) or shown (approvals_show): the app's card for the reply. */
-  onApprovalCard?: (card: ApprovalCardRef) => void
-  /** Minutes read with no まとまり linked and not exactly one candidate: the member chooses on this card. */
-  onBundleChoice?: (card: MinutesBundleChoiceCard) => void
+  /**
+   * Puts one of the app's cards into the reply (app-card.ts): a connector's update (any outcome), an approval request
+   * made or shown, 「どの案件の議事録ですか？」, a job proposal, 「部署に出す案」, 「まとめて片づける案」, what the AI did at the
+   * member's request (one card per turn, sent again with each item), a mail draft. Absent = the turn cannot show cards:
+   * the tools that exist only to make one (「部署に出す案」, 「まとめて片づける案」) are not offered.
+   */
+  onAppCard?: AppCardSink
   /**
    * Offer the job proposal tools (`job-proposal-tools.ts`): only for a consultation the member is in — the chat server
    * leaves it off for every unattended run and step consultation; also needs an `act` token not bound to a run.
    */
   jobProposals?: boolean
-  /** A job proposal candidate was made: the app's card for the reply (it reads the candidate with the session). */
-  onJobProposalCard?: (card: JobProposalCardRef) => void
-  /** 「部署に出す案」: the app's card for the reply; only the member's press on it shares (share-proposals.ts). */
-  onShareProposal?: (card: ShareProposalCardRef) => void
-  /** 「まとめて片づける案」: the app's card for the reply; only the member's press settles (settle-proposals.ts). */
-  onSettleProposal?: (card: SettleProposalCardRef) => void
   /** The member the turn is for (null / absent: unknown — the card then carries nothing). */
   memberId?: string | null
-  /** The AI ran an action at the member's request: the turn's one card (every item so far), pushed again with each. */
-  onAskedClose?: (card: AiAskedCard) => void
-  /** A mail draft was made or changed: its card for the reply. */
-  onMailDraft?: (card: MailDraftCard) => void
   /** Connectors' tools on the same token (`tool-providers.ts`); each one's null / failure = none of its tools this turn. */
   toolProviders?: readonly RecordToolProvider[]
   /** The department folder the consultation is in (null / absent = 全社): where a request for someone else goes by default. */
@@ -1142,7 +1134,7 @@ export async function createRecordTools(access: RecordTurnAccess, signal?: Abort
   const offersJobProposals = options.jobProposals === true && access.scope === 'act' && access.boundToRun !== true
   // A turn the member started, as the server marked its token (records.md "The AI at the member's request").
   const askedTurn = access.memberTurn === true && access.scope === 'act' && access.boundToRun !== true
-  const offersSettleCard = askedTurn && options.tools?.actionsAtRequest === false && !!options.onSettleProposal && !!options.companyId
+  const offersSettleCard = askedTurn && options.tools?.actionsAtRequest === false && !!options.onAppCard && !!options.companyId
   const askedItems: AiAskedItem[] = []
   const askedCardId = (options.newId ?? (() => crypto.randomUUID()))()
   // A feature's tools follow the feature, not whether its type exists (the types stay installed).
@@ -1151,7 +1143,7 @@ export async function createRecordTools(access: RecordTurnAccess, signal?: Abort
     ...(access.scope === 'act' ? actionToolSpecs(types, { department: options.department, companyScreen: options.companyScreen, askedTurn, tools: options.tools }, features) : []), ...pluginToolSpecs(plugins, access.scope === 'act'), ...pluginCallToolSpecs(plugins), ...mail,
     ...(offersJobProposals ? jobProposalToolSpecs() : []),
     // 「部署に出す」 widens who sees it and is never taken back: the AI only proposes it, in a turn the member started.
-    ...(askedTurn && options.onShareProposal && options.companyId ? [SHARE_PROPOSAL_TOOL] : []),
+    ...(askedTurn && options.onAppCard && options.companyId ? [SHARE_PROPOSAL_TOOL] : []),
     // Ending or accepting records is the member's own press in a turn without the actions at request (とまり design D19).
     ...(offersSettleCard ? [SETTLE_PROPOSAL_TOOL] : []),
   ].filter(spec => toolAllowed(spec.name, features))
@@ -1222,8 +1214,8 @@ export async function createRecordTools(access: RecordTurnAccess, signal?: Abort
       // The turn's token was issued again (past its life): the member's-turn mark is gone, say so in fixed words.
       if ((spec.askedCard || spec.askedTurnOnly) && access.memberTurn !== true) return JSON.stringify(ASKED_AFTER_RENEWAL)
       if (spec.shareProposal) return proposeShare(parsed.data, req)
-      if (spec.settleProposal && options.companyId && options.onSettleProposal) {
-        return proposeSettle(SETTLE_PROPOSAL_SCHEMA.parse(parsed.data), { access, signal, types, features, companyId: options.companyId, conversationId: options.conversationId ?? null, memberId: options.memberId ?? null, onCard: options.onSettleProposal, newId, now })
+      if (spec.settleProposal && options.companyId && options.onAppCard) {
+        return proposeSettle(SETTLE_PROPOSAL_SCHEMA.parse(parsed.data), { access, signal, types, features, companyId: options.companyId, conversationId: options.conversationId ?? null, memberId: options.memberId ?? null, onCard: card => options.onAppCard?.(appCardPart(SETTLE_PROPOSAL_CARD, card)), newId, now })
       }
       if (spec.jobProposalCard) return makeJobCandidate(req)
       try {
@@ -1248,7 +1240,7 @@ export async function createRecordTools(access: RecordTurnAccess, signal?: Abort
         if (spec.mailCard) {
           const draft = readMailDraft((answer as { draft?: unknown } | undefined)?.draft)
           if (!draft) return JSON.stringify({ error: 'サーバーの答えを読めませんでした。' })
-          if (options.companyId) options.onMailDraft?.({ id: newId(), companyId: options.companyId, conversationId: options.conversationId ?? null, draft, byAi: true, at: now().toISOString() })
+          if (options.companyId) options.onAppCard?.(appCardPart(MAIL_DRAFT_CARD, { id: newId(), companyId: options.companyId, conversationId: options.conversationId ?? null, draft, byAi: true, at: now().toISOString() }))
           // The same mail of the same meeting was made before (minutes.md "Outputs made once"): say so.
           const reused = (answer as { reused?: unknown }).reused === true ? { reused: true, note: MEETING_OUTPUT_REUSED_NOTE } : {}
           // A mail on the same source already went out (one the member may see): the AI may say so; nothing is stopped.
@@ -1259,7 +1251,7 @@ export async function createRecordTools(access: RecordTurnAccess, signal?: Abort
         // The card once per reading: with the first part, never again for the later ones.
         const choice = spec.bundleChoice && !laterPart && options.companyId && answer && typeof answer === 'object'
           ? bundleChoiceFor(answer as Parameters<typeof bundleChoiceFor>[0], { id: newId(), companyId: options.companyId }) : null
-        if (choice) options.onBundleChoice?.(choice)
+        if (choice) options.onAppCard?.(appCardPart(MINUTES_BUNDLE_CHOICE_CARD, choice))
         const told = choice
           ? '\n\n画面に「どのまとまりの会議ですか？」のカードを出しました。メンバーが選ぶまで、案件などへの書き込み（HubSpot など）はしないでください。 / A card asks the member which bundle (a deal…) this meeting belongs to; do not write to it until they choose.'
           : ''
@@ -1291,7 +1283,7 @@ export async function createRecordTools(access: RecordTurnAccess, signal?: Abort
       const title = typeof a.record?.title === 'string' && a.record.title.trim() ? a.record.title.trim().slice(0, 200) : '（件名なし）'
       askedItems.push({ recordId, title, done: aiAskedDoneWords(label), version })
       try {
-        options.onAskedClose?.({ id: askedCardId, companyId, conversationId: options.conversationId ?? null, items: [...askedItems], at: now().toISOString() })
+        options.onAppCard?.(appCardPart(AI_ASKED_CARD, { id: askedCardId, companyId, conversationId: options.conversationId ?? null, items: [...askedItems], at: now().toISOString() }))
       } catch { /* the record is done either way; the card is a nicety */ }
     }
     return JSON.stringify({
@@ -1358,7 +1350,7 @@ export async function createRecordTools(access: RecordTurnAccess, signal?: Abort
       problem = error.message
     }
     if (!draft) return JSON.stringify({ error: 'サーバーの答えを読めませんでした。' })
-    if (options.companyId) options.onMailDraft?.({ id: newId(), companyId: options.companyId, conversationId: options.conversationId ?? null, draft, byAi: true, at: now().toISOString() })
+    if (options.companyId) options.onAppCard?.(appCardPart(MAIL_DRAFT_CARD, { id: newId(), companyId: options.companyId, conversationId: options.conversationId ?? null, draft, byAi: true, at: now().toISOString() }))
     return JSON.stringify({
       ...aiMailSummary(draft), ...(reused ? { reused: true, note: MEETING_OUTPUT_REUSED_NOTE } : {}),
       ...(problem ? { attachmentProblem: `ファイルを付けきれませんでした：${problem}（カードには、いま付いているファイルだけが出ています）` } : {}),
@@ -1433,11 +1425,11 @@ export async function createRecordTools(access: RecordTurnAccess, signal?: Abort
       // Not a refusal the server gave (the turn stopped mid-request…): whether it arrived is not known.
       result = error instanceof RecordsApiError ? cardFromRefusal(ctx, error.code, error.message, error.details) : cardFromRefusal(ctx, 'OFFLINE', undefined)
       if (!(error instanceof RecordsApiError)) {
-        if (options.companyId) options.onOperationCard?.(result)
+        if (options.companyId) options.onAppCard?.(appCardPart(PLUGIN_OPERATION_CARD, result))
         throw error
       }
     }
-    if (options.companyId) options.onOperationCard?.(result)
+    if (options.companyId) options.onAppCard?.(appCardPart(PLUGIN_OPERATION_CARD, result))
     return JSON.stringify(aiSummaryOf(result))
   }
 
@@ -1467,7 +1459,7 @@ export async function createRecordTools(access: RecordTurnAccess, signal?: Abort
     if (!Number.isInteger(record.version)) return JSON.stringify({ error: 'このやることの版を読めませんでした。' })
     const title = typeof record.title === 'string' && record.title.trim() ? record.title.trim().slice(0, 200) : '（件名なし）'
     try {
-      options.onShareProposal?.({ id: newId(), companyId: options.companyId, conversationId: options.conversationId ?? null, recordId: record.id, title, folder, version: record.version as number, at: now().toISOString() })
+      options.onAppCard?.(appCardPart(SHARE_PROPOSAL_CARD, { id: newId(), companyId: options.companyId, conversationId: options.conversationId ?? null, recordId: record.id, title, folder, version: record.version as number, at: now().toISOString() }))
     } catch { /* the card is the only way to share it; without it nothing happens */ }
     return JSON.stringify({
       proposed: true, id: record.id, folder,
@@ -1480,7 +1472,7 @@ export async function createRecordTools(access: RecordTurnAccess, signal?: Abort
       const answer = await access.call(req.method, req.path, req.body, signal) as { id?: unknown; definition?: { name?: unknown } } | undefined
       if (!answer || !isJobCandidateId(answer.id)) return JSON.stringify({ error: 'サーバーの答えを読めませんでした。' })
       if (options.companyId) {
-        options.onJobProposalCard?.({ id: newId(), companyId: options.companyId, conversationId: options.conversationId ?? null, candidateId: answer.id, at: now().toISOString() })
+        options.onAppCard?.(appCardPart(JOB_PROPOSAL_CARD, { id: newId(), companyId: options.companyId, conversationId: options.conversationId ?? null, candidateId: answer.id, at: now().toISOString() }))
       }
       return jobCandidateSummaryForAi(answer.definition ?? {})
     } catch (error) {
@@ -1491,7 +1483,7 @@ export async function createRecordTools(access: RecordTurnAccess, signal?: Abort
 
   function approvalCard(approvalId: string, origin: ApprovalCardRef['origin']) {
     if (!options.companyId) return
-    options.onApprovalCard?.({ id: newId(), companyId: options.companyId, conversationId: options.conversationId ?? null, approvalId, origin, at: now().toISOString() })
+    options.onAppCard?.(appCardPart(APPROVAL_CARD, { id: newId(), companyId: options.companyId, conversationId: options.conversationId ?? null, approvalId, origin, at: now().toISOString() }))
   }
 
   /** approvals_show: the server says the member may see it; the card itself reads it with the member's session. */

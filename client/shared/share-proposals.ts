@@ -7,6 +7,7 @@
  * card's button (owner, folder, 見える範囲 of its 案件, the people it names). No AI route or record token reaches it.
  * Pure: main, the renderer and tests use it.
  */
+import { appCardKind } from './app-card'
 import { fileLinkPath, RECORD_ID_RE } from '../../shared/core/records'
 import { lookalikeKey } from '../../shared/core/paths'
 
@@ -73,3 +74,6 @@ export const SHARE_PROPOSAL_WORDS = {
   already: 'このやることは、もう「あなただけ」ではありません（部署に出ているか、見られる人が変わっています）。',
   gone: 'このやることは見つかりません（消えたか、見られなくなっています）。',
 } as const
+
+/** 「部署に出す案」. The app's card kind (app-card.ts). */
+export const SHARE_PROPOSAL_CARD = appCardKind({ partType: SHARE_PROPOSAL_PART_TYPE, idPrefix: 'share-proposal', field: 'shareProposals', read: readShareProposalCard })

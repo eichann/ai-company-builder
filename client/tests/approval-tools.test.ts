@@ -10,7 +10,8 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { createRecordsApi } from '../electron/records/api'
 import { createRecordTools } from '../electron/records/tools'
-import { readApprovalCardRef, type ApprovalCardRef } from '../shared/approvals'
+import { APPROVAL_PART_TYPE, readApprovalCardRef, type ApprovalCardRef } from '../shared/approvals'
+import { PLUGIN_OPERATION_PART_TYPE } from '../shared/plugin-operations'
 import type { PluginAiTools } from '../../shared/types/plugins'
 
 const TOKEN = 'acb_rec_co.' + 'b'.repeat(64)
@@ -46,7 +47,7 @@ async function turn(scope: 'read' | 'act') {
   const operations: unknown[] = []
   const tools = await createRecordTools(access!, undefined, {
     companyId: 'co', conversationId: 'conv-1', newId: () => 'card-1',
-    onApprovalCard: c => approvals.push(c), onOperationCard: c => operations.push(c),
+    onAppCard: p => { if (p.type === APPROVAL_PART_TYPE) approvals.push(p.data as ApprovalCardRef); else if (p.type === PLUGIN_OPERATION_PART_TYPE) operations.push(p.data) },
   })
   return { tools: tools!, approvals, operations, seen }
 }

@@ -13,15 +13,15 @@ import type { RecordToolProvider } from '../../records/tools'
 import { AGENTS, type AgentCapabilities, type AgentId } from '../../../shared/agents/registry'
 import { agentCanNarrowTo, CONSULTATION_TOOLS, type TurnTools } from '../../../shared/turn-tools'
 import type { OwnWords } from '../../../shared/own-words'
-import type { RelayCardRef } from '../../../shared/relay-card'
+import type { AppCardSink } from '../../../shared/app-card'
 
 /** What a narrowed turn's own tools know of the turn they are made for (the chat server's, for this turn only). */
 export interface NarrowedTurnContext {
   conversationId: string
   /** The person's own words of this turn (main's redeemed marks, own-words.ts); null = none this turn. */
   ownWords: OwnWords | null
-  /** Puts a 「伝える」 card into this turn's reply (relay-card.ts); absent = the turn cannot show one. */
-  onRelayCard?: (card: RelayCardRef) => void
+  /** Puts one of the app's cards into this turn's reply (app-card.ts); absent = the turn cannot show one. */
+  onAppCard?: AppCardSink
 }
 
 /** One conversation's narrowed turn. */

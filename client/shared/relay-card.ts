@@ -12,6 +12,7 @@
  *   with a mark issued at the person's real press for exactly those words (`own-words.ts`); the card's own copy of the
  *   words is what the person sees and asks the mark for — a copy that differs is refused, never sent.
  */
+import { appCardKind } from './app-card'
 import { RELAY_ID_RE, RELAY_MAX_CHARS, RELAY_SOURCES, type RelayDelivery, type RelaySource } from './relay'
 
 export const RELAY_CARD_PART_TYPE = 'data-relay-card'
@@ -106,3 +107,6 @@ export function relayCardActions(status: Pick<RelayCardStatus, 'state' | 'canSen
   const again = status.state === 'proposal' || status.state === 'failed' || status.state === 'unsure'
   return { send: again && status.canSend, drop: status.state === 'proposal' || status.state === 'failed', cancel: status.state === 'pending' }
 }
+
+/** 「伝える」's card. The app's card kind (app-card.ts). */
+export const RELAY_CARD = appCardKind({ partType: RELAY_CARD_PART_TYPE, idPrefix: 'relay-card', field: 'relayCards', read: readRelayCardRef })

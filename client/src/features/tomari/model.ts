@@ -5,7 +5,8 @@ import { WATCH_NAME } from '../../../shared/thing-words'
 
 export const TOMARI_EMPTY_HINT = 'ちょっと聞きたいこと、頼みたいことを書いてください。とまりは前の話を覚えています。'
 export const TOMARI_PLACEHOLDER = 'とまりに話しかける（⌘Enter で送る）'
-export const TOMARI_ROW_LINE = 'いつもここにいます・閉じたり消したりできません'
+/** The pinned row's line while nothing asked of とまり waits (with something waiting: `tomariAskedSummary`). */
+export const TOMARI_ROW_IDLE = 'いつでも話しかけられます'
 export const TOMARI_STRIP_LINE = 'あなたの とまり（このパソコンの中だけ）'
 export const TOMARI_MEMORY_TITLE = 'とまりが覚えていること'
 
