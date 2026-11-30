@@ -34,6 +34,8 @@ export interface TomariHandoffsDeps {
   now?: () => number
   newId?: () => string
   log?: Pick<Console, 'warn'>
+  /** A handed consultation finished (T12's memo is made again then: design §4-4). */
+  finished?: (handle: TomariMemberStore) => void
   /** Runs `tick` every `ms` while anything is followed (a timer); returns its stop. Absent = the owner calls `tick`. */
   every?: (ms: number, fn: () => void) => () => void
 }
@@ -129,6 +131,7 @@ export function createTomariHandoffs(deps: TomariHandoffsDeps) {
     job.lastWriteAt = at
     const line = tomariHandoffLine(prev, facts)
     if (line) addLine(job.handle, job.requestId, line)
+    if (line === 'finished') { try { deps.finished?.(job.handle) } catch { /* the memo comes at its next time */ } }
     return true
   }
 

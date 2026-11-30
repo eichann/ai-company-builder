@@ -49,6 +49,11 @@ function lookOf(r: RecordDetail['record'], defs: Defs): TopicRecordLook {
   return { id: r.id, title: r.title || '（名前なし）', thing: thingKindOf(thing), typeLabel: def?.label ?? null, kindName: thingName(thing), stateLabel: stateWord(r.state, r.type, def?.stateLabels) }
 }
 
+/** The record's own title in a topics answer (a 案件 answers as its bundle look); null when the member cannot read it. */
+export function topicRecordTitle(topic: ConsultationTopic | null | undefined): string | null {
+  return topic ? (topic.own ? topic.own.title : topic.bundle?.title ?? null) : null
+}
+
 /** The topic record's answer (`GET /records/item/:id`, which lists only readable linked records). */
 export function consultationTopicOf(detail: RecordDetail, defs: Defs): ConsultationTopic {
   const self = lookOf(detail.record, defs)
