@@ -4,13 +4,17 @@
  * writes each relay into とまり's file for the person signed in when the work started (`forSignedIn`, taken once per
  * turn or press: work that outlives a sign-in never writes into the next person's file), and keeps one AI turn's budget.
  *
- * Two ways in, nothing else:
+ * Three ways in, nothing else:
  * - `forTurn`: とまり's AI, in a turn with the person's own words (T4's redeemed marks). Words go by themselves only
  *   when verbatim theirs and to the one consultation their words name; else a proposal (the card's ［伝える］).
  * - `press`: the person pressed ［伝える］ on a card in とまり's conversation. Only the words and the target this app holds
  *   for that relay go (`held`, filled by `forTurn`), and only with a mark main issued at the person's real press in
  *   that conversation for exactly those words (`redeem`, T4): a card's copy that differs, another relay's target, a
  *   press from another conversation or one without a press sends nothing.
+ * - `answer` (①, T12): the person wrote an answer on a 「あなたの番です」 row of 「頼んだこと」 and pressed ［伝える］. Exactly
+ *   those words, with a mark main issued at that press for them in とまり's conversation, go to the consultation that
+ *   request was handed to — only while it is the member's turn there — as its next turn, like every relay: they answer
+ *   no approval and grant nothing.
  *
  * The words of a card live in this app's memory only (`held`), as the mouth's do while on their way: とまり's file keeps
  * the relay by id, target and state; after the app opens again a proposal is gone (the card says to ask again).
@@ -19,6 +23,8 @@ import type { OwnWords } from '../../../shared/own-words'
 import { createRelayTurnBudget } from '../../../shared/relay'
 import type { RelayCardAnswer, RelayCardState, RelayCardStatus } from '../../../shared/relay-card'
 import type { RelayMouth, RelayPassResult, RelayRecorder } from '../relay/mouth'
+import { tomariHandedSession, type TomariAnswerResult } from '../../../shared/tomari-asked'
+import type { TomariMessage } from '../../../shared/tomari-file'
 import type { TomariStore } from './store'
 
 type Handle = NonNullable<ReturnType<TomariStore['forSignedIn']>>
@@ -46,7 +52,13 @@ export interface TomariRelayDeps {
   consultationTitle?: (companyId: string, sessionId: string) => string | null
   /** A relay's record changed (its card reads again). */
   changed?: (companyId: string, relayId: string) => void
+  /** とまり's conversation id for the member signed in now (T10), or null: where ①'s answer is marked and noted. */
+  tomariConversation?: (companyId: string) => string | null
+  now?: () => number
 }
+
+/** The line とまり's conversation gets when ① answered (the app's, never the member's words; no title). */
+export const TOMARI_ANSWERED_LINE = '受け箱の「頼んだこと」から答えました（あなたの言葉のまま）。'
 
 /** Without a file to write to (nobody signed in, the sign-in changed): nothing is ever sent. */
 const NOT_RECORDED: RelayPassResult = { status: 'refused', reason: 'not-recorded' }
@@ -148,6 +160,35 @@ export function createTomariRelay(deps: TomariRelayDeps) {
       })
       if (result.status === 'refused' || result.status === 'proposal') return { ok: false, reason: 'refused' }
       return { ok: true, status: statusOf(input.companyId, input.relayId) }
+    },
+
+    /**
+     * ① ［伝える］ on a 「あなたの番です」 row: `words` to the consultation the request was handed to, as the person's press
+     * (`redeem`: the press's mark, made in とまり's conversation for exactly `words`). Only while that request is the
+     * member's turn in a handed consultation; the target is the file's, never the window's word.
+     */
+    async answer(input: { companyId: string; requestId: string; words: string; redeem: (conversationId: string, words: string) => OwnWords | null }): Promise<TomariAnswerResult> {
+      if (!(await gateShows(input.companyId))) return { ok: false, reason: 'not-shown' }
+      const source = deps.tomariConversation?.(input.companyId) ?? null
+      const handle = deps.store.forSignedIn(input.companyId)
+      const request = handle?.read()?.state.requests.find(r => r.id === input.requestId)
+      const target = request ? tomariHandedSession(request.handoff) : null
+      if (!source || !handle || !request || !target || request.state !== 'yourTurn' || request.handoff?.status !== 'needsYou') return { ok: false, reason: 'not-your-turn' }
+      // One answer at a time: words already waiting for that consultation's turn are not doubled by a second press.
+      const waiting = handle.read()?.state.relays.some(r => r.requestId === request.id && (r.delivery === 'pending' || r.delivery === 'sending'))
+      if (waiting) return { ok: false, reason: 'not-your-turn' }
+      const pressed = input.redeem(source, input.words)
+      if (!pressed) return { ok: false, reason: 'not-pressed' }
+      const result = deps.mouth.pass({
+        companyId: input.companyId, sourceSessionId: source, targetSessionId: target, words: input.words,
+        from: 'tomari', recorder: recorderOf(handle, input.companyId), requestId: request.id, authority: { kind: 'pressed', ownWords: pressed },
+      })
+      if (result.status === 'refused' || result.status === 'proposal') return { ok: false, reason: 'refused' }
+      if (result.status === 'failed') return { ok: false, reason: 'failed' }
+      const at = (deps.now ?? Date.now)()
+      const line: TomariMessage = { id: `ta-${result.relayId}`, role: 'assistant', content: TOMARI_ANSWERED_LINE, timestamp: new Date(at).toISOString(), appLine: true }
+      handle.appendMessage(line)
+      return { ok: true, waiting: result.status === 'waiting' }
     },
 
     /**

@@ -1,4 +1,4 @@
-import { memo, useRef, useState } from 'react'
+import { memo, useContext, useRef, useState } from 'react'
 import { Checks } from '@phosphor-icons/react'
 import { Button } from '../../../shared/ui/primitives'
 import { STATE_BOX, type StateBoxTone } from '../../../shared/ui/stateStyles'
@@ -6,6 +6,7 @@ import { useWhenVisible } from '../../../shared/hooks/useWhenVisible'
 import { aiAskedUndoStaleText } from '../../../../shared/ai-asked'
 import { SETTLE_PROPOSAL_WORDS as W, settleTargets, type SettleItemNow, type SettleOutcome, type SettleProposalCardRef, type SettleProposalItem } from '../../../../shared/settle-proposals'
 import { pressSettleProposal, readSettleItems, undoSettled, type SettleProposalPort } from '../api'
+import { CardAnsweredContext } from '../cardAnswered'
 
 type UndoState = { kind: 'idle' } | { kind: 'busy' } | { kind: 'undone' } | { kind: 'stale' } | { kind: 'retry'; text: string }
 
@@ -24,6 +25,8 @@ export const SettleProposalCard = memo(function SettleProposalCard({ card, port 
   const [declined, setDeclined] = useState(false)
   const [undo, setUndo] = useState<Record<string, UndoState>>({})
   const asked = useRef(false)
+  // A conversation that keeps count of its cards not pressed yet (とまり's 「頼んだこと」) hears the answer.
+  const answered = useContext(CardAnsweredContext)
 
   const read = () => { void (port ? readSettleItems(card, port) : readSettleItems(card)).then(setNow, () => undefined) }
   const visibleRef = useWhenVisible<HTMLDivElement>(() => { if (!asked.current) { asked.current = true; read() } })
@@ -40,6 +43,7 @@ export const SettleProposalCard = memo(function SettleProposalCard({ card, port 
     setBusy(true)
     try {
       setOutcomes(await (port ? pressSettleProposal(card, targets, port) : pressSettleProposal(card, targets)))
+      answered?.(card.id)
       read()
     } finally {
       setBusy(false)
@@ -97,7 +101,7 @@ export const SettleProposalCard = memo(function SettleProposalCard({ card, port 
         <div className="mt-2 flex flex-wrap items-center gap-2">
           <Button size="sm" variant="primary" disabled={busy || targets.size === 0} onClick={() => void press()}>{busy ? W.pressing : now === null ? W.reading : targets.size === 0 ? W.noneTicked : W.press(targets.size)}</Button>
           {someUnread && <Button size="sm" variant="ghost" disabled={busy} onClick={read}>{W.readAgain}</Button>}
-          <Button size="sm" variant="ghost" disabled={busy} onClick={() => setDeclined(true)}>{W.decline}</Button>
+          <Button size="sm" variant="ghost" disabled={busy} onClick={() => { setDeclined(true); answered?.(card.id) }}>{W.decline}</Button>
         </div>
       )}
     </div>

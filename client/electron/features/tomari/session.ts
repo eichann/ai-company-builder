@@ -38,6 +38,8 @@ export interface TomariSessionDeps {
   compaction?: (agent: AgentId) => Pick<TurnContextCompaction, 'length' | 'onSetting'>
   /** The screen should read とまり again (a re-summary was written). */
   changed?: (companyId: string) => void
+  /** The conversation was saved through this handle (T12: its settle cards become 「頼んだこと」). */
+  saved?: (handle: TomariMemberStore, messages: ChatSession['messages']) => void
   now?: () => number
 }
 
@@ -142,6 +144,7 @@ export function createTomariSession(deps: TomariSessionDeps) {
       const handle = deps.store.forSignedIn(companyId)
       const saved = handle?.saveConversation({ messages: session.messages, draft: session.draftInput ?? '', agentSession: session.agentSession ?? null })
       if (!handle || !saved) throw new Error('とまりの会話を保存できませんでした。')
+      try { deps.saved?.(handle, session.messages) } catch { /* the save stands; its 「頼んだこと」 come with the next one */ }
       return { status: 'saved', revision: handle.read()?.revision ?? 0 }
     },
 

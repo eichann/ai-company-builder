@@ -3,7 +3,6 @@
 import { useState } from 'react'
 import type { TomariCalls } from '../src/features/tomari/hooks/useTomariSlot'
 import { FindPalette } from '../src/features/search/components/FindPalette'
-import { runCommand } from '../src/shared/commands/commands'
 
 /**
  * ?talk=1 (T11): beside the chat, a stand-in for 受け箱's top with 「とまりに話しかける」, two other fields of the screen (one
@@ -25,8 +24,8 @@ export function TomariTalkPreview({ calls }: { calls: TomariCalls | null }) {
       <button type="button" onClick={() => setPalette(true)} className="self-start text-link">探す</button>
       {palette && (
         <FindPalette onClose={() => setPalette(false)} rootPath="" departmentFolder="" recent={[]} onSelectFile={() => {}} onOpenRecord={() => {}}
-          actions={calls ? [calls.palette.action] : []} actionIcon={id => (id === calls?.palette.action.id ? calls.palette.icon : undefined)}
-          onAction={id => { if (id === calls?.palette.action.id) void runCommand('tomari.talk') }} />
+          actions={calls ? calls.palette.map(r => r.action) : []} actionIcon={id => calls?.palette.find(r => r.action.id === id)?.icon}
+          onAction={id => { calls?.palette.find(r => r.action.id === id)?.run() }} />
       )}
       {calls?.strip}
     </div>

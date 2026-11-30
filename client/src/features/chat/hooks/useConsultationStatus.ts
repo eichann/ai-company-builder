@@ -15,8 +15,10 @@ import { useLatestRef } from '../../../shared/hooks/useLatestRef'
  * move on to another conversation. It also lets an automatic run's end, or its
  * record's end, read what the tab holds before closing it (`readHold`).
  */
-export function useConsultationStatus({ tabId, isShown, status, approval, interaction, messages, rootPath, readHold }: {
+export function useConsultationStatus({ tabId, conversationId, isShown, status, approval, interaction, messages, rootPath, readHold }: {
   tabId: string
+  /** The conversation the tab holds now (null: none saved yet). */
+  conversationId?: string | null
   isShown: boolean
   status: string
   approval?: { toolName: string; toolInput?: Record<string, unknown> }
@@ -45,8 +47,8 @@ export function useConsultationStatus({ tabId, isShown, status, approval, intera
   const derived = deriveConsultationStatus({ status, approval, interaction, lastMessage, progressLine, unseen, rootPath })
   const { state, kind, line } = derived
   useEffect(() => {
-    publishConsultationStatus(tabId, { state, kind, line })
-  }, [tabId, state, kind, line])
+    publishConsultationStatus(tabId, { state, kind, line }, conversationId)
+  }, [tabId, state, kind, line, conversationId])
   // The list forgets the tab when it closes.
   useEffect(() => {
     const unregister = registerConsultationHold(tabId, () => hold.current?.() ?? { ready: false, conversationId: null, draft: '', unsent: 0, busy: true, userMessageIds: [], shown: false })

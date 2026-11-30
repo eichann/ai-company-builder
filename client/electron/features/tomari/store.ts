@@ -62,6 +62,8 @@ export interface TomariStoreDeps {
   aiStopped?: (companyId: string) => boolean
   now?: () => number
   log?: Pick<Console, 'warn'>
+  /** The state file of this company changed (a request, a relay, the memo): the screen's 「頼んだこと」 reads it again. */
+  stateChanged?: (companyId: string) => void
 }
 
 /**
@@ -279,11 +281,17 @@ export function createTomariStore(deps: TomariStoreDeps) {
         throw e
       }
       entry.revision = ++lastRevision
+      if (part === 'state') told(at.companyId)
       return true
     } catch {
       log.warn(READ_FAILED)
       return false
     }
+  }
+
+  /** A listener's failure never undoes a write that was saved. */
+  function told(companyId: string): void {
+    try { deps.stateChanged?.(companyId) } catch { /* the screen reads again when it next asks */ }
   }
 
   function readAt(at: Place): TomariView | null {
@@ -503,6 +511,7 @@ export function createTomariStore(deps: TomariStoreDeps) {
             if (/^(?:state|conversation)\.json\.(?:bak|broken-\d+)$/.test(name)) fs.rmSync(path.join(at.folder, name), { force: true })
           }
           entry.revision = ++lastRevision
+          told(at.companyId)
           return true
         } catch {
           log.warn(READ_FAILED)

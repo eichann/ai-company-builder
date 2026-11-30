@@ -22,6 +22,7 @@ import {
 import { tomariAfterRestart, type TomariHandoffFacts } from '../../../shared/tomari-requests'
 import type { TomariHandoffEntry, TomariMessage, TomariRequestEntry } from '../../../shared/tomari-file'
 import { closeStopsTheAI } from '../../../shared/chat-windows'
+import { tomariHandedSession } from '../../../shared/tomari-asked'
 import type { HiddenStartOwner, HiddenStarts } from '../chat/hidden-starts'
 import type { TomariMemberStore, TomariStore } from './store'
 
@@ -266,7 +267,8 @@ export function createTomariHandoffs(deps: TomariHandoffsDeps) {
     handedConsultations(companyId: string): string[] {
       const view = deps.store.read(companyId)
       if (!view) return []
-      return view.state.requests.flatMap(r => r.handoff && r.handoff.status !== 'queued' && r.handoff.status !== 'notStarted' ? [r.handoff.sessionId] : [])
+      // The one rule of a consultation really started (a waiting handoff holds only a placeholder id): T12's too.
+      return view.state.requests.flatMap(r => { const id = tomariHandedSession(r.handoff); return id ? [id] : [] })
     },
   }
 

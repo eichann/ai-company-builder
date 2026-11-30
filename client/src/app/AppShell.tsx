@@ -116,7 +116,7 @@ import { LazyPluginFileActionDialog as PluginFileActionDialog } from '../feature
 import { pluginSlots, type FileActionOpen } from './pluginSlots'
 import { companyHasSharedFolder } from '../../shared/company-folder'
 import { closeStopsTheAI } from '../../shared/chat-windows'
-import { someConsultationStatus } from '../features/chat/consultationStatusStore'
+import { consultationStatusOfConversation, someConsultationStatus, subscribeConsultationStatuses } from '../features/chat/consultationStatusStore'
 import { useCompanySwitch } from '../features/company/hooks/useCompanySwitch'
 import { CompanySwitcher } from '../features/company/components/CompanySwitcher'
 import { ClassicFrame } from './frames/ClassicFrame'
@@ -143,6 +143,8 @@ const localStore = () => { try { return typeof localStorage === 'undefined' ? un
 const IS_MAC = typeof navigator !== 'undefined' && navigator.platform.startsWith('Mac')
 /** とまり's microphone reports nothing up: one function, so a render never cancels its recording (its `cancel` depends on it). */
 const NO_BUSY = () => {}
+/** Today's status of an open consultation by its id (the chat's rule), read by とまり's rows only when their own change. */
+const LIVE_CONSULTATIONS = { subscribe: subscribeConsultationStatuses, get: consultationStatusOfConversation }
 
 // The first registered panel opens when nothing (or an id no panel has) is remembered.
 const DEFAULT_LEFT_PANEL = 'skills'
@@ -605,9 +607,9 @@ export function AppShell({ bottomPanel, inboxNewsSince }: AppShellProps = {}) {
   // in a sample instead). Destination frame: two places (受け箱・連絡), the card as one screen tab. Its ［受け箱］ is the title bar's.
   const inboxTabOpen = openFiles.includes(INBOX_TAB)
   const openRecordFromInbox = (id: string) => { if (isSelectedDeptUnsynced) handleSelectDept(COMPANY_TAB_ID); openTab(recordTabKey(id)) }
-  // とまり (features/tomari, pieces T10, T11): its one conversation pinned at the top of 「AIへの相談」 in the main chat pane,
-  // and the ways to call it — the box at the top of 受け箱, the member's key, ⌘K. Stage 1 (design §8-2): the company's
-  // owner only, with their 「気づき」 on (T10's one gate).
+  // とまり (features/tomari, pieces T10, T11, T12): its one conversation pinned at the top of 「AIへの相談」 in the main chat
+  // pane, the ways to call it — the box at the top of 受け箱, the member's key, ⌘K — and 「頼んだこと」 under that box.
+  // Stage 1 (design §8-2): the company's owner only, with their 「気づき」 on (T10's one gate).
   const tomari = useTomariSlot({
     companyId: currentCompany?.id,
     userId: signedInUserId ?? undefined,
@@ -620,6 +622,13 @@ export function AppShell({ bottomPanel, inboxNewsSince }: AppShellProps = {}) {
       void runCommand('chat.openConsultation', { sessionId, pane: 'chat' }).catch(() => {})
     },
     keyEpoch: showSettings,
+    // Today's status of the open consultations (the chat's own rule), for ①'s question on a 「あなたの番です」 row; a row's
+    // ［開く］ opens its consultation (or とまり's own) in the main pane, as the conversation's.
+    live: LIVE_CONSULTATIONS,
+    openConsultation: sessionId => {
+      setPaneShown('chat', true)
+      void runCommand('chat.openConsultation', { sessionId, pane: 'chat' }).catch(() => {})
+    },
   })
   // 気づき (features/insights): its panel at the top of 受け箱 in either frame. A press only opens — a consultation the way a
   // task card starts one. Its title is read again at the press with the member's session (the server decides what they
@@ -641,7 +650,9 @@ export function AppShell({ bottomPanel, inboxNewsSince }: AppShellProps = {}) {
     memberName: id => taskList.data?.members?.find(m => m.id === id)?.name ?? null,
     // The member's own character (watch.md): chosen from their account id; choosing another (rerolls) is not stored yet.
     character: state => signedInUserId ? <WatchCharacter memberId={signedInUserId} rerolls={0} size={24} state={state} /> : null,
+    // とまり's box (T11), then 「昨日から」 and 「頼んだこと」 (T12), under 気づき's head row.
     talk: tomari.calls?.box,
+    asked: tomari.asked.panel ? <>{tomari.asked.since}{tomari.asked.panel}</> : null,
   })
   const inbox = useInboxSlot({
     // From a department not downloaded here (its prompt hides the middle and the list), 全社 shows what was opened.
@@ -998,7 +1009,7 @@ export function AppShell({ bottomPanel, inboxNewsSince }: AppShellProps = {}) {
         onOpenRecord={id => openTab(recordTabKey(id))}
         onShowRecordsTable={() => showRecordsTable()}
         onOpenInbox={hasBottom ? showInbox : undefined}
-        tomariAction={tomari.calls?.palette}
+        tomariActions={tomari.calls?.palette}
         paletteSkills={paletteSkills}
         onOpenSkill={openSkillFromPalette}
         loadConsultations={loadPaletteConsultations}

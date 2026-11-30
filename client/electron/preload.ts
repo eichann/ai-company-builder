@@ -552,6 +552,9 @@ const api: ElectronAPI = {
   forgetAllTomari: (companyId: string, conversationId: string) => invoke('tomari:forgetAll', companyId, conversationId),
   continueTomari: (companyId: string, conversationId: string) => invoke('tomari:continue', companyId, conversationId),
   onTomariChanged: callback => subscribe('tomari:changed', callback),
+  getTomariAsked: (companyId: string) => invoke('tomari:asked', companyId),
+  answerTomariAsked: (companyId: string, requestId: string, words: string, markId: string) => invoke('tomari:answer', companyId, requestId, words, markId),
+  tomariCardAnswered: (companyId: string, cardId: string) => invoke('tomari:cardAnswered', companyId, cardId),
   // lane B ▲
   // lane C ▼
   getBrowserSites: (companyId: string) => invoke('browser:sites', companyId),
