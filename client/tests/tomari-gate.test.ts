@@ -196,6 +196,26 @@ test('an unknown role is never kept: not shown while unknown, shown once the ser
   assert.equal(asked, 3, 'each unknown answer was asked again')
 })
 
+test('a server that never answers holds the shared read only until its timeout: then not shown, and asked again', async () => {
+  let asked = 0
+  const hanging = ((_url: string, init: { signal?: AbortSignal }) => {
+    asked++
+    return new Promise((_resolve, reject) => { init.signal?.addEventListener('abort', () => reject(init.signal!.reason)) })
+  }) as unknown as typeof fetch
+  const gate = createTomariGate({
+    role: companyId => companyRoleFromServer('https://acb.example', ['s=1'], companyId, hanging, 20),
+    insightsOn: () => true,
+    userId: () => 'user_a',
+  })
+  // AbortSignal.timeout's timer does not hold the event loop open (the app's does stay open).
+  const alive = setTimeout(() => {}, 5_000)
+  try {
+    assert.deepEqual(await Promise.all([gate.shown('co1'), gate.shown('co1')]), [false, false])
+    assert.equal(await gate.shown('co1'), false)
+  } finally { clearTimeout(alive) }
+  assert.equal(asked, 2, 'the two questions shared one read; after the timeout the next one reads again')
+})
+
 test('a demotion shows within the minute', async () => {
   const roles = { user_a: { co1: 'owner' } }
   const w = counted(roles)

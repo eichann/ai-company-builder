@@ -70,10 +70,13 @@ export function createTomariGate(deps: TomariGateDeps) {
 
 export type TomariGate = ReturnType<typeof createTomariGate>
 
+/** How long one role read may take: every question of the member × company waits on the one read (then: not shown). */
+export const ROLE_READ_TIMEOUT_MS = 5_000
+
 /** The role from `GET /api/companies` (the member's companies with their role), with the session in main. */
-export async function companyRoleFromServer(baseUrl: string, cookies: string[], companyId: string, fetchImpl: typeof fetch = fetch): Promise<TomariGateRole | null> {
+export async function companyRoleFromServer(baseUrl: string, cookies: string[], companyId: string, fetchImpl: typeof fetch = fetch, timeoutMs = ROLE_READ_TIMEOUT_MS): Promise<TomariGateRole | null> {
   if (!cookies.length) return null
-  const response = await fetchImpl(`${baseUrl}/api/companies`, { headers: { Cookie: cookies.join('; ') } })
+  const response = await fetchImpl(`${baseUrl}/api/companies`, { headers: { Cookie: cookies.join('; ') }, signal: AbortSignal.timeout(timeoutMs) })
   if (!response.ok) return null
   const data = await response.json() as { data?: Array<{ id?: unknown; role?: unknown }> }
   const role = Array.isArray(data?.data) ? data.data.find(c => c?.id === companyId)?.role : undefined
