@@ -163,9 +163,9 @@ function usableBounds(saved: WindowBounds | undefined, fallback: WindowBounds): 
 }
 
 /**
- * The person's own input on an app window, for 「本人の頼み」 (features/chat/own-words.ts). Only real input from the OS
- * reaches `before-input-event` (keys) and `input-event` (pointer): a page's synthetic event, a script's click() or an
- * agent never does. Only what the press is goes on (its type, the key's name), never what was typed.
+ * The person's own input on an app window, for 「本人の頼み」 (features/chat/own-words.ts). Only input from the OS (or
+ * main's own `sendInputEvent`, used only on 「ブラウザ操作」's window) reaches `before-input-event` (keys) and `input-event`
+ * (pointer): a page's synthetic event, a script's click() or an agent never does. Only what the press is goes on (its type, the key's name), never what was typed.
  */
 export interface WindowInputWatch {
   seen(webContentsId: number, input: WindowInput): void
@@ -174,7 +174,7 @@ export interface WindowInputWatch {
 function watchWindowInput(contents: WebContents, watch: WindowInputWatch | undefined): void {
   if (!watch) return
   const id = contents.id
-  contents.on('before-input-event', (_event, input) => watch.seen(id, { type: input.type, key: input.key, isAutoRepeat: input.isAutoRepeat }))
+  contents.on('before-input-event', (_event, input) => watch.seen(id, { type: input.type, key: input.key, isAutoRepeat: input.isAutoRepeat, meta: input.meta, control: input.control, isComposing: input.isComposing }))
   contents.on('input-event', (_event, input) => {
     if (input.type === 'mouseDown' || input.type === 'touchStart' || input.type === 'gestureTap') watch.seen(id, { type: input.type })
   })

@@ -18,14 +18,20 @@ export interface WindowInput {
   type: string
   key?: string
   isAutoRepeat?: boolean
+  meta?: boolean
+  control?: boolean
+  isComposing?: boolean
 }
 
 /**
- * The presses that send a message: Enter (or ⌘Enter) held down once, or a pointer press (the send button, a card's
- * button). Typing letters, moving the mouse or a held key repeating is no press.
+ * The presses that send a message: ⌘Enter / Ctrl+Enter held down once outside an IME's composition (the composer's and
+ * the edit box's only send keys), or a pointer press (the send button, 「やり直す」). Plain Enter and Space — which
+ * confirm every IME conversion and separate words — typing, moving the mouse or a held key repeating are no press.
  */
 export function isSendPress(input: WindowInput): boolean {
-  if (input.type === 'keyDown' || input.type === 'rawKeyDown') return input.key === 'Enter' && input.isAutoRepeat !== true
+  if (input.type === 'keyDown' || input.type === 'rawKeyDown') {
+    return input.key === 'Enter' && (input.meta === true || input.control === true) && input.isAutoRepeat !== true && input.isComposing !== true
+  }
   return input.type === 'mouseDown' || input.type === 'touchStart' || input.type === 'gestureTap'
 }
 
@@ -53,7 +59,8 @@ const isTarget = (t: OwnWordsTarget) => isId(t.companyId) && isId(t.conversation
   && t.text.trim() !== '' && t.text.length <= OWN_WORDS_MAX_CHARS
 
 export function createOwnWordsMarks(deps: { now?: () => number; newId?: () => string } = {}): OwnWordsMarks {
-  const now = deps.now ?? Date.now
+  // A clock that never goes back (a wall clock set back would refuse every press, or keep a mark alive).
+  const now = deps.now ?? (() => performance.now())
   const newId = deps.newId ?? (() => crypto.randomUUID())
   /** The latest send press per window not used for a mark yet. */
   const presses = new Map<number, number>()

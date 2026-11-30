@@ -24,9 +24,11 @@ test('a mark only after a send press on the app window itself, one per press; ty
   const window = h.renderer()
   assert.deepEqual(await ask(), { mark: null })
   window.emit('before-input-event', {}, { type: 'keyDown', key: 'x', isAutoRepeat: false })
+  // Plain Enter (an IME's confirmation) is typing, not sending.
+  window.emit('before-input-event', {}, { type: 'keyDown', key: 'Enter', isAutoRepeat: false, meta: false, control: false, isComposing: false })
   window.emit('input-event', {}, { type: 'mouseMove' })
   assert.deepEqual(await ask(), { mark: null })
-  window.emit('before-input-event', {}, { type: 'keyDown', key: 'Enter', isAutoRepeat: false })
+  window.emit('before-input-event', {}, { type: 'keyDown', key: 'Enter', isAutoRepeat: false, meta: true, control: false, isComposing: false })
   // A subframe (a plugin's screen, a rich reply) asking at that press: refused, and the press stays for the app's frame.
   const handler = h.fake.handlers.get('chat:markOwnWords')!
   assert.deepEqual(await handler({ sender: Object.assign(window, { mainFrame: { frameTreeNodeId: 1 } }), senderFrame: { frameTreeNodeId: 2 } } as never, 'co', 'conv-1', 'x'), { mark: null })

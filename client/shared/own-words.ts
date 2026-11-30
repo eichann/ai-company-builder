@@ -45,15 +45,37 @@ function comparable(text: string): string {
   return text.normalize('NFC').replace(/\s+/gu, ' ').trim()
 }
 
+/** Shortest fragment that counts (a particle or one character cut from a sentence says nothing of the person's). */
+export const OWN_WORDS_FRAGMENT_MIN_CHARS = 2
+/**
+ * Longest text a fragment may come from: a message longer than this is mostly pasted (a mail, a document someone else
+ * wrote), so nothing in it is delivered as the person's words without their press.
+ */
+export const OWN_WORDS_FRAGMENT_SOURCE_MAX_CHARS = 2_000
+/** A negation or a conditional glued to the end of a fragment turns its meaning around (「解除し｜ないで」). */
+const TURNING_SUFFIX = /^(?:ない|なく|なかっ|なけれ|ません|ませ|ず|ぬ|まい|ないで|なら|たら|れば|ても|でも)/u
+
 /**
  * Whether `fragment` is a verbatim part of one of the person's texts this turn — checked by the app, not by the AI
  * (とまり T6 「伝える」 delivers such a fragment without asking; anything else — reworded, added to, thought of, or
  * read in another consultation — becomes a proposal the person must press). Only white space and Unicode
- * normalisation may differ; a fragment never spans two of the texts. Empty or no own words: false.
+ * normalisation may differ; a fragment never spans two of the texts, is at least `OWN_WORDS_FRAGMENT_MIN_CHARS`, comes
+ * from a text no longer than `OWN_WORDS_FRAGMENT_SOURCE_MAX_CHARS`, and is never one whose very next characters negate
+ * or condition it there (every place it occurs must be free of that). Empty or no own words: false.
  */
 export function isOwnWordsFragment(fragment: string, ownWords: OwnWords | null | undefined): boolean {
   if (!ownWords || typeof fragment !== 'string') return false
   const part = comparable(fragment)
-  if (!part) return false
-  return ownWords.texts.some(text => comparable(text).includes(part))
+  // (An empty part would also loop forever below.)
+  if (!part || [...part].length < OWN_WORDS_FRAGMENT_MIN_CHARS) return false
+  return ownWords.texts.some(raw => {
+    if (raw.length > OWN_WORDS_FRAGMENT_SOURCE_MAX_CHARS) return false
+    const text = comparable(raw)
+    let found = false
+    for (let at = text.indexOf(part); at !== -1; at = text.indexOf(part, at + 1)) {
+      if (TURNING_SUFFIX.test(text.slice(at + part.length).trimStart())) return false
+      found = true
+    }
+    return found
+  })
 }

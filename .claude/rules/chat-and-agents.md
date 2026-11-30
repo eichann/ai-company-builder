@@ -497,34 +497,49 @@ repeats (PR D)").
 (`features/chat/own-words-ipc.ts`), the shell's `watchWindowInput` (`electron-adapter.ts`, every app window).
 
 - **Where the mark comes from**: the shell reports each app window's real input — `before-input-event` (keys) and
-  `input-event` (pointer) see only input from the OS; a page's synthetic event, a script's `click()`, a document view
-  (its own webContents), another consultation or an agent never reaches them. A **send press** is Enter held down once
-  (⌘Enter too; not a repeat) or a pointer press. At such a press the renderer asks `chat:markOwnWords(company,
-  conversation, text)`; main gives a mark only from the main frame of a window that shows that consultation
-  (chat-windows `showsConsultation`), only within `OWN_WORDS_PRESS_MS` (5 s) of a press on that very window, and one
-  press gives one mark (the press is used up). Only what the press is leaves the shell (type, key name), never text.
+  `input-event` (pointer) see only input from the OS (or main's own `sendInputEvent`, used only on 「ブラウザ操作」's
+  window); a page's synthetic event, a script's `click()`, a document view (its own webContents), another consultation
+  or an agent never reaches them. A **send press** is ⌘Enter / Ctrl+Enter held down once outside an IME's composition
+  (the composer's and the edit box's only send keys; plain Enter and Space confirm IME conversions, so they are typing)
+  or a pointer press. At such a press the renderer asks `chat:markOwnWords(company, conversation, text)`; main gives a
+  mark only from the main frame of a window that shows that consultation (chat-windows `showsConsultation`), only
+  within `OWN_WORDS_PRESS_MS` (5 s, a clock that never goes back) of a press on that very window, and one press gives
+  one mark (the press is used up). Only what the press is leaves the shell (type, key name, modifiers), never text.
+  The renderer asks at once and checks, before it sends, that the tab still shows that conversation (else the words go
+  back to the input). Presses that ask: the composer's send, an edited message's resend and 「再生成」 (a fresh mark for
+  the last words of the person's). The review card's 「この内容で進めて」 and a card's fixed answer (`say`) are the app's
+  words and ask none.
 - **One turn**: the mark is bound to the company, the conversation and the exact text, lives `OWN_WORDS_MARK_TTL_MS`
   (1 h: a message sent while the AI works waits for the turn), and the chat server redeems it once
-  (`redeemOwnWords`, the request's `ownWordsMarks`): every named mark is used up whatever the answer, and the turn's
-  `OwnWords` exist only when each is live, of this company and conversation, and their texts joined with
-  `QUEUED_SENDS_SEPARATOR` are exactly the request's latest member text (`latestMemberText`). Waiting messages carry
-  the marks issued at their own presses (`QueuedSend.ownWordsMark`); the merged message carries marks only when every
-  part has one (`mergeQueuedSends`). A retry, 「やり直す」 (regenerate), a resume, a re-delivery after compaction, the
-  next turn, an `appSent` / app-instruction message, a step's run or consultation: no own words.
+  (`redeemOwnWords`, the request's `ownWordsMarks`) — first, for every request that names marks, so a refused request
+  (an app line, a step) uses them up too. The turn's `OwnWords` exist only when each mark is live, of this company and
+  conversation, and their texts joined with `QUEUED_SENDS_SEPARATOR` are exactly the request's latest member text
+  (`latestMemberText`). Waiting messages carry the marks issued at their own presses (`QueuedSend.ownWordsMark`); the
+  merged message carries marks only when every part has one (`mergeQueuedSends`). A retry without a press, a resume, a
+  re-delivery after compaction, the next turn, an `appSent` / app-instruction message, a step's run or consultation:
+  no own words.
 - **What depends on it today**: the records token's `memberTurn` (`records.md` "The AI at the member's request") and
   「もう一方の AI に聞く」's `askedTargets` are given only in a turn with own words. Later とまり pieces (T6 「伝える」, ①
-  ［答える］, ③ the review hand-off) ask `isOwnWordsFragment(fragment, ownWords)`: verbatim in one of the turn's texts,
-  only white space and NFC may differ, never across two texts; anything else is a proposal the person presses.
+  ［答える］, ③ the review hand-off) ask `isOwnWordsFragment(fragment, ownWords)`: verbatim in one of the turn's texts
+  (only white space and NFC may differ, never across two texts), at least `OWN_WORDS_FRAGMENT_MIN_CHARS` (2), from a
+  text of at most `OWN_WORDS_FRAGMENT_SOURCE_MAX_CHARS` (2,000: a longer message is mostly pasted, someone else's
+  words), and not followed there by a negation or a condition (「解除し｜ないで」, 「税込にする｜なら」); anything else is a
+  proposal the person presses. It cannot see a negation of the delivery itself (「…と伝えないで」): T6 shows what it
+  delivers and keeps its own limits.
 - **App lines** (`metadata.appLine`, とまり's 「終わりました」): never the person's words, and a request ending with one is
   refused (400 `APP_LINE_NO_TURN`) — an app line never starts the AI.
-- **What it does not prove**: main cannot see what was typed (IME), so a mark proves a real press on that window just
-  before, not that the text is what the fingers typed; a renderer taken over could still mark its own text at the
-  person's next press. The server's checks (the setting, the record's fields, the run, the cap) stay what decides.
-- Tests: `client/tests/own-words.test.ts` (presses, one press one mark, windows, redeem once / words / conversation /
-  expiry / order, waiting messages, the IPC sender check, fragments, the chat server's `memberTurn` only with a
-  redeemed mark and never the next turn, an app line starts nothing), `tests/ipc-own-words.test.ts` (the real main:
-  only the window's own send press, a subframe refused), `tests/chat-panel-helpers.test.ts` (one request carries the
-  marks), `tests/ui/chat-panel.spec.ts` 「own words: …」 (the composer's send carries the mark, a Skill's 実行 none) —
+- **What it does not prove**: main cannot see what was typed (IME), so a mark proves a real send press on that window
+  just before, not that the text is what the fingers typed; a renderer taken over could still mark its own text at the
+  person's next send press, and a pointer press anywhere in the window counts (a frame inside it included). Text the
+  person adopted and sent — an accepted next-prompt suggestion, text `chat.insertText` put in the composer — counts as
+  theirs. VoiceOver / Switch Control activating the send button may raise no input event: no mark (safe side). The
+  server's checks (the setting, the record's fields, the run, the cap) stay what decides.
+- Tests: `client/tests/own-words.test.ts` (send presses — no plain Enter, Space or IME —, one press one mark, windows,
+  redeem once / words / conversation / expiry / order, waiting messages, the IPC sender check, fragments — short,
+  pasted, negated —, the chat server's `memberTurn` only with a redeemed mark and never the next turn, a step or an app
+  line using the mark up, an app line starts nothing), `tests/ipc-own-words.test.ts` (the real main: only the window's
+  own send press, a subframe refused), `tests/chat-panel-helpers.test.ts` (one request carries the marks),
+  `tests/ui/chat-panel.spec.ts` 「own words: …」 (the composer's send and 「再生成」 carry the mark, a Skill's 実行 none) —
   mutation-checked.
 
 ## Instructions while the AI works (steering)

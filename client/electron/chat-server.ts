@@ -422,15 +422,17 @@ export async function startChatServer(config: ChatServerConfig) {
 
     const authMode = requestedAuthMode || config.getAuthMode()
     if (!isAgentId(authMode)) return c.json({ error: '不明なAI接続方式です。' }, 400)
+    // 「本人の頼み」 for exactly this turn (chat-and-agents.md "The person's own words"): the person's latest words count
+    // only through the marks main issued at their press, redeemed here — used up first, whatever this request is — for
+    // this conversation and this very text. A step's run or consultation, a message the app composed or sent, a retry,
+    // a resume: none.
+    const ownText = Array.isArray(messages) ? latestMemberText(messages) : ''
+    const redeemed = ownWordsMarks !== undefined && config.redeemOwnWords
+      ? config.redeemOwnWords(ownWordsMarks, { companyId: companyId ?? '', conversationId: appSessionId ?? '', text: ownText }) : null
+    const ownWords = requestedStep === undefined && !requestedPluginStep && ownText.trim() !== '' ? redeemed : null
     // A line the app inserted (shared/own-words.ts `appLineOf`) never starts the AI's turn.
     const lastMessage = Array.isArray(messages) ? messages.at(-1) : undefined
     if (lastMessage && appLineOf(lastMessage)) return c.json({ error: 'アプリが入れた行では AI は動きません。', code: 'APP_LINE_NO_TURN' }, 400)
-    // 「本人の頼み」 for exactly this turn (chat-and-agents.md "The person's own words"): the person's latest words count
-    // only through the marks main issued at their press, redeemed once here for this conversation and this very text.
-    // A step's run or consultation, a message the app composed or sent, a retry, a resume: none.
-    const ownText = Array.isArray(messages) ? latestMemberText(messages) : ''
-    const ownWords = requestedStep === undefined && !requestedPluginStep && companyId && appSessionId && ownText.trim() !== '' && config.redeemOwnWords
-      ? config.redeemOwnWords(ownWordsMarks, { companyId, conversationId: appSessionId, text: ownText }) : null
     // Which Skill this consultation used (records.md "Which Skill"): seen in the AI action log's events.
     // 「毎週同じ時間にやりましょうか？」's count (jobs.md "Asking after repeats (PR D)"): connected below, only when this turn
     // offers the job proposal tools — an unattended run's or a step's Skill never counts.

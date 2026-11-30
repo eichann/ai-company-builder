@@ -743,10 +743,16 @@ test('own words: the member\'s send carries the mark for its words; a message th
   await expect.poll(async () => (await bodies()).length).toBe(1)
   expect((await bodies())[0].ownWordsMarks).toEqual(['mark:この3件を完了にして'])
   await turnStarted(page)
+  await chat(page, c => { c.text('t1', '完了にしました。'); c.send({ type: 'text-end', id: 't1' }); c.finish() })
+  // 「再生成」 is the person's press too: the same words get a fresh mark (the first was used by its turn).
+  await page.getByRole('button', { name: '再生成' }).click()
+  await expect.poll(async () => (await bodies()).length).toBe(2)
+  expect((await bodies())[1].ownWordsMarks).toEqual(['mark:この3件を完了にして'])
+  await turnStarted(page)
   await chat(page, c => c.finish())
   await page.evaluate(() => (window as unknown as { __acbCommands: { run: (id: string, args: unknown) => Promise<unknown> } }).__acbCommands.run('chat.newConsultation', { message: '/monthly-report ' }))
-  await expect.poll(async () => (await bodies()).length).toBe(2)
-  expect((await bodies())[1].ownWordsMarks).toBeUndefined()
+  await expect.poll(async () => (await bodies()).length).toBe(3)
+  expect((await bodies())[2].ownWordsMarks).toBeUndefined()
 })
 
 // chat.newConsultation is what a skill's 実行 runs; chat.insertText fills the composer (commands.md).
