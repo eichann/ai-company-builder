@@ -75,6 +75,7 @@ import { registerGoogleIpc } from './features/google/ipc'
 import { createDrivePicking } from './features/google/drive'
 import { driveFolderSharingText, drivePickRefusedText } from '../../shared/core/google-drive'
 import { createCalendarApi, registerCalendarIpc } from './features/calendar/ipc'
+import { calendarUpcomingProvider } from './features/calendar/tool'
 import { registerTasksIpc } from './features/tasks/ipc'
 import { registerPluginOperationsIpc } from './features/plugin-operations/ipc'
 import { createRecordViewsApi, registerRecordViewsIpc } from './features/record-views/ipc'
@@ -539,7 +540,8 @@ const drivePlayers = createDrivePlayers({
 lifecycle.beforeQuit(() => drivePlayers.closeAll())
 // 「今日の予定」 (features/calendar): the member's own meetings today, read by the server with the session here.
 // Asked once when the task list and 「確かめること」 ask at the same moment.
-const calendarToday = createCalendarTodayReads({ reads: inFlightReads, read: createCalendarApi({ baseUrl: getServerApiUrl, cookies: session.cookies }).today })
+const calendarApi = createCalendarApi({ baseUrl: getServerApiUrl, cookies: session.cookies })
+const calendarToday = createCalendarTodayReads({ reads: inFlightReads, read: calendarApi.today })
 registerCalendarIpc(ipc, { baseUrl: getServerApiUrl, cookies: session.cookies, today: calendarToday.today })
 // The task list (features/tasks): read and changed with the session here; the server decides who may.
 registerTasksIpc(ipc, {
@@ -901,6 +903,8 @@ const tomariNarrowing = tomariTurnNarrowing({
   reads: companyId => [
     insightsListProvider({ insights: c => insights.refreshNow(c) })(companyId),
     tomariRequestsProvider({ store: tomariStore, consultationTitle })(companyId),
+    // U3 (N10): the member's own calendar, ≤ 14 days, with the session; never `/me/calendar/today`.
+    calendarUpcomingProvider({ upcoming: calendarApi.upcoming, account: session.userId })(companyId),
   ],
   relay: { relay: tomariRelay, store: tomariStore, consultationTitle },
   handoff: { store: tomariStore, handoffs: tomariHandoffs, shown: c => tomariGate.shown(c) },
