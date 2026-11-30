@@ -26,6 +26,7 @@ import { createAgentPushChannel } from '../electron/services/agent-push-channel'
 import { createNotificationsWatcher } from '../electron/features/notifications/watcher'
 import { meetingTurns, NO_NOTICES, turnGroups } from '../shared/notifications-app'
 import type { TaskListItem } from '../shared/tasks'
+import { inboxView } from '../src/features/inbox/model'
 
 const V1 = 'a'.repeat(32)
 const tick = () => new Promise<void>(resolve => setImmediate(resolve))
@@ -111,6 +112,38 @@ test('the title bar counts only this week\'s turn: a task not started with no du
   assert.deepEqual(myTurn.items.map(i => i.id), ['task-week0001', 'task-over0002', 'task-strt0005', 'task-mins0006', 'task-prep0007', 'task-back0008', 'approval-appr0009'])
   assert.equal(myTurn.total, 7)
   assert.equal(myTurn.resting, 2)
+})
+
+// A colleague's nudge (`nudged`, notifications.md "A colleague's nudge") reaches apps released before the kind existed. Those
+// apps share this code path: the watcher keeps any kind about a record and the inbox shows the server's words. Checked with
+// the server's own shape and with a kind no build knows, so a kind filter added to either breaks this test.
+test('a notice of a kind this app does not know (a colleague\'s nudge to an older app) is kept with the server\'s words', async () => {
+  const nudge = {
+    id: 'n-nudge1', kind: 'nudged', recordId: 'task-aaaaaa01', recordType: 'task', recordTitle: '提案書を作る', version: 2,
+    text: 'Aliceさんから「提案書を作る」の催促が届きました', desktop: { title: 'Aliceさんから催促が届きました', body: '提案書を作る' },
+    createdAt: '2026-11-30T01:00:00.000Z', read: false,
+  }
+  const later = { ...nudge, id: 'n-later1', kind: 'a_kind_from_a_later_server', recordId: 'task-bbbbbb02', recordTitle: '見積書', text: '見積書について新しい知らせ', desktop: undefined }
+  const server: Server = { turn: [], notices: { available: true, unread: 2, items: [nudge, later] }, calls: [] }
+  const shown: Array<[string, string]> = []
+  const watcher = createNotificationsWatcher({
+    baseUrl: () => 'https://acb.example.jp', cookies: () => ['s=1'], onChanged: () => {}, desktopNotify: (title, body) => shown.push([title, body]),
+    fetch: fakeServer(server), log: quiet, setInterval: () => 0, clearInterval: () => {}, now: () => Date.parse('2026-11-30T02:00:00.000Z'),
+  })
+  await watcher.watch('co')
+  const state = watcher.state('co')
+  assert.deepEqual(state.notices.items.map(i => [i.id, i.text]), [[nudge.id, nudge.text], [later.id, later.text]])
+  // The server's fresh mark becomes one Mac notification, in the server's words.
+  assert.deepEqual(shown, [['Aliceさんから催促が届きました', '提案書を作る']])
+  // The inbox: a 新着 row per record, its line the server's text, opening the record (never dropped, never a stop).
+  const v = inboxView(state)
+  for (const n of [nudge, later]) {
+    const row = v.news.find(i => i.key === `record:${n.recordId}`)
+    assert.equal(row?.line, n.text)
+    assert.deepEqual(row?.action, { kind: 'openRecord', recordId: n.recordId, title: n.recordTitle })
+  }
+  assert.equal(v.counts.waiting, 0)
+  watcher.stop()
 })
 
 test('the watcher reads with the session in a header; a Mac notification only for what is new', async () => {

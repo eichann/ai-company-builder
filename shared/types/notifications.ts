@@ -107,6 +107,11 @@ export const NOTIFICATION_KINDS = [
   // kind also carries 「Skill の承認」's notices (key `browser_skill:waiting|text:<skill>:<hash>`, agent-browser.md "A
   // Skill's browser declaration and its approval"): one admin-only browser kind, so no app's bundle or settings list grows.
   'browser_shape_changed',
+  // A colleague's nudge (催促, とまり N9 / D8 stage 2): a member pressed ［知らせる］ about a record that waits for the
+  // recipient. Only by a person's own session (never an AI token), only to whom the record waits for (its next actor,
+  // else its assignee; never final, the AI's turn or a proposal) who can read it, at most once per record × recipient × company day (key `nudged:<record>:<day>`). No
+  // text is stored: built when read. An app released before it keeps it (it has a record) and shows the server's text.
+  'nudged',
   'others',
 ] as const
 export type NotificationKind = typeof NOTIFICATION_KINDS[number]
@@ -156,6 +161,7 @@ export const NOTIFICATION_KIND_LABELS: Record<NotificationKind, string> = {
   job_proposal_returned: '出した定期の仕事の案が差し戻された',
   company_restored: '会社のデータをバックアップから戻したため、自動の仕事を止めた（管理者だけ）',
   browser_shape_changed: 'ブラウザ操作で管理者の確かめが要る（サイトの形・Skill。管理者だけ）',
+  nudged: '担当していることについて、社内の人から催促が届いた',
   others: 'そのほかの動き（担当になった・差し戻された・中止されたなど）',
 }
 
@@ -201,6 +207,7 @@ export const NOTIFICATION_DEFAULTS: Record<NotificationKind, boolean> = {
   job_proposal_returned: true,
   company_restored: true,
   browser_shape_changed: true,
+  nudged: true,
   others: false,
 }
 
@@ -280,3 +287,32 @@ export type NotificationReadRequest = { ids: string[] } | { all: true }
 export interface NotificationSettings {
   kinds: Record<NotificationKind, boolean>
 }
+
+/**
+ * `POST …/nudges` (a colleague's nudge, `nudged`): the member's own press — a session, never the AI's token.
+ * `to` is whom the card showed; the server sends only when the record still waits for that member.
+ */
+export interface NudgeRequest {
+  recordId: string
+  to: string
+}
+
+/** The answer: written now. A second press the same company day is refused (`NUDGE_REFUSALS.alreadyToday`). */
+export interface NudgeResult {
+  sent: true
+}
+
+/**
+ * Why a nudge was not sent (the API error's `code`). The words name nothing the sender cannot already read: never a
+ * folder, never what the recipient can read beyond this record.
+ */
+export const NUDGE_REFUSALS = {
+  /** Records off, the record gone, or not the sender's to read: the same answer as a record that does not exist. */
+  notFound: 'NUDGE_RECORD_NOT_FOUND',
+  /** The record does not wait for `to` now (its next actor, else assignee; nobody when final, the AI's turn or a proposal), or `to` is the sender. */
+  notWaiting: 'NUDGE_NOT_WAITING',
+  /** `to` is not a member of the company now, or cannot read this record now. */
+  cannotRead: 'NUDGE_RECIPIENT_CANNOT_READ',
+  /** `to` was already nudged about this record today (company time). */
+  alreadyToday: 'NUDGE_ALREADY_TODAY',
+} as const

@@ -370,7 +370,8 @@ GET  /api/config                                  setup state (no auth)
                                                                               key-broker.ts
                                                                 (「API キー」: key-broker.md)
                               GET /me/notifications, POST /me/notifications/read,
-                              GET|PUT /me/notifications/settings              notifications.ts
+                              GET|PUT /me/notifications/settings,
+                              POST /nudges (a colleague's nudge, session only)  notifications.ts
                                                                 (知らせ: notifications.md)
                               GET /me/insights (writes nothing), POST /me/insights-review,
                               POST /me/insights/:key/snooze | dismiss | acted,

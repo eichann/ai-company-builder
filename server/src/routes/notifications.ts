@@ -8,6 +8,8 @@
  *   POST /me/notifications/read      { ids: [...] } or { all: true }
  *   GET  /me/notifications/settings  the kinds turned on / off
  *   PUT  /me/notifications/settings  { kinds: { <kind>: boolean } }
+ *   POST /nudges                     { recordId, to } — a colleague's nudge (催促, `nudged`): the member's own
+ *                                    press, so a session only (the AI's routes, /api/records-ai, have none)
  *
  * Non-members get 404 like every company route.
  */
@@ -41,4 +43,8 @@ notificationsRoute.get('/me/notifications/settings', companyMember, (c) => {
 
 notificationsRoute.put('/me/notifications/settings', companyMember, serviceBody, (c) => {
   return answer(c, notifications.setSettings(c.var.member, c.var.body))
+})
+
+notificationsRoute.post('/nudges', companyMember, serviceBody, (c) => {
+  return answer(c, notifications.nudge(c.var.member, c.var.body))
 })
