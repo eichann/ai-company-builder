@@ -54,6 +54,7 @@ import { QueuedSendList } from './QueuedSendList'
 import { AppInstructionChip } from './AppInstructionChip'
 import { TopicChip } from './TopicChip'
 import { CardAnsweredContext } from '../cardAnswered'
+import { useKeptAppLines } from '../hooks/useKeptAppLines'
 import { markOwnWords, patchChatSession, replyPageStillThere, saveReplyPage } from '../api'
 import { appInstructionOf, type AppInstruction } from '../../../../shared/app-instruction'
 import { inlineFixTurnAnswer, type InlineFixReply } from '../../../../shared/inline-fix'
@@ -136,6 +137,8 @@ export interface KeptConversation {
   beforeContinue: () => Promise<boolean>
   /** The member answered one of this conversation's cards (pressed or declined: `CardAnsweredContext`). */
   onCardAnswered?: (cardId: string) => void
+  /** Its store may gain lines the app wrote (とまり's 「終わりました」): told when it changed (`useKeptAppLines`). */
+  onStoredChange?: (listener: () => void) => () => void
 }
 
 /** What chat.newConsultation / chat.insertText asked the pane to do (ChatPanel holds it until a tab can). */
@@ -539,6 +542,16 @@ export const ChatPanelChat = memo(function ChatPanelChat({ tabId, isShown, depar
     userMessageIds: messagesRef.current.filter(message => message.role === 'user').map(message => message.id),
     shown: isShown,
     lastReplyAsks: replyAsksTheMember(messagesRef.current),
+  })
+  // A kept conversation shows the lines the app wrote into its store while it is open (never into a streamed reply).
+  useKeptAppLines({
+    onStoredChange: kept?.onStoredChange,
+    read: kept && currentCompany?.id ? () => kept.store.get(currentCompany.id, appSessionIdRef.current ?? '') : undefined,
+    conversationId: kept ? currentSessionId : null,
+    running: status === 'submitted' || status === 'streaming',
+    ready: !isRestoringSession && historyReadyRef.current,
+    setMessages,
+    onAdded: lines => { for (const m of lines) if (!timestampsRef.current.has(m.id)) timestampsRef.current.set(m.id, new Date(m.timestamp)) },
   })
   useConsultationStatus({ tabId, conversationId: currentSessionId, isShown, status, approval: pendingApproval, interaction: currentInteraction, messages, rootPath: currentCompany?.rootPath, readHold })
 

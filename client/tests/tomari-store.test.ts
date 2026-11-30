@@ -379,3 +379,21 @@ test('全部忘れる leaves nothing to recover, and changes nothing when either
   assert.equal(fs.readFileSync(x.stateFile(), 'utf8'), before)
   assert.equal(s.read('co1')!.state.requests.length, 1)
 })
+
+test('a line the app puts in tells the screen (it reads it into the open conversation); the screen\'s own words do not', () => {
+  const root = makeTempDir('acb-tomari-store-told-')
+  roots.push(root)
+  const told: string[] = []
+  const store = createTomariStore({
+    dir: () => path.join(root, 'tomari'), userId: () => 'user_a', session: () => 'cookie', now: () => 1_000, log: { warn: () => {} },
+    stateChanged: companyId => { told.push(companyId) },
+  })
+  const h = store.forSignedIn('co1')!
+  assert.equal(h.appendMessage({ id: 'm1', role: 'user', content: 'こんにちは', timestamp: new Date(1_000).toISOString() }), true)
+  assert.deepEqual(told, [])
+  assert.equal(h.appendMessage({ id: 'tl-1', role: 'assistant', content: '渡した相談が終わりました。', timestamp: new Date(1_000).toISOString(), appLine: true }), true)
+  assert.deepEqual(told, ['co1'])
+  // The same line again is refused: nothing to tell.
+  assert.equal(h.appendMessage({ id: 'tl-1', role: 'assistant', content: '渡した相談が終わりました。', timestamp: new Date(1_000).toISOString(), appLine: true }), false)
+  assert.deepEqual(told, ['co1'])
+})

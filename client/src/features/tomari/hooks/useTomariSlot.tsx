@@ -70,6 +70,8 @@ export interface TomariPinned {
     beforeContinue: () => Promise<boolean>
     /** A settle card answered: its 「まだ押していないカード」 in 「頼んだこと」 goes (T12). */
     onCardAnswered: (cardId: string) => void
+    /** とまり changed in main (`tomari:changed`): the open conversation reads in the lines the app wrote. */
+    onStoredChange: (listener: () => void) => () => void
   }
   generation: number
   /** 「とまりが伝えました」 in another consultation opens とまり (relay.ts `RelaySource`). */
@@ -236,6 +238,7 @@ export function useTomariSlot({ companyId: company, userId, character, ports, mi
         placeholder: TOMARI_PLACEHOLDER,
         beforeContinue: () => continueTomari(c, conversationId, writes),
         onCardAnswered: asked.onCardAnswered,
+        onStoredChange: listener => subscribeTomari(c, listener, reads),
       },
     }
   }, [companyId, conversationId, key, generation, face, store, memoryOpen, overlay, view, reads, take, writes, talk.request, talk.takeRequest, asked.started, asked.since, asked.onCardAnswered])
