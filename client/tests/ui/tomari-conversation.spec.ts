@@ -57,6 +57,16 @@ test('＋ while とまり is shown opens a new consultation of its own: とま�
   await expect(tomariPane(page).getByText('「見積もり」の相談に「金額は税込で」と伝えました。')).toBeVisible()
 })
 
+test('main hears whether とまり is in front of the member (T15: no Mac notification meanwhile): shown → its company, another tab → none', async ({ page }) => {
+  await openTomari(page)
+  const onScreen = async () => (await calls(page) as Calls & { onScreen: Array<string | null> }).onScreen
+  await expect.poll(async () => (await onScreen()).filter(c => c !== null)).toEqual([])
+  await pinnedRow(page).click()
+  await expect.poll(async () => (await onScreen()).at(-1)).toBe('preview-company')
+  await tomariPane(page).getByRole('button', { name: /新しい相談|相談を始める|新規/ }).first().click()
+  await expect.poll(async () => (await onScreen()).at(-1)).toBeNull()
+})
+
 test('「とまりが覚えていること」: a line fixed in place, 忘れて, and 全部忘れる after a confirmation; an unreadable record is only counted', async ({ page }) => {
   const state = await openTomari(page)
   await pinnedRow(page).click()

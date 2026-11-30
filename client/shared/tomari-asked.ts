@@ -103,6 +103,17 @@ export const TOMARI_ASKED_WORDS = Object.freeze({
   },
 } as const)
 
+/**
+ * The Mac notification when 「頼んだこと」 became 「あなたの番です」 (T15, design D11; main `features/tomari/desktop.ts`).
+ * Fixed words only — the lock screen shows them: how many and where to look, never a title, a name, a consultation or an id.
+ */
+export function tomariTurnNotice(count: number): { title: string; body: string } {
+  return { title: count > 1 ? `頼んだことの ${count} 件が、あなたの番になりました` : '頼んだことが、あなたの番になりました', body: TOMARI_TURN_NOTICE_BODY }
+}
+
+/** The notification's second line (a click opens 受け箱, with 「頼んだこと」 at its top). */
+export const TOMARI_TURN_NOTICE_BODY = '受け箱の上の「頼んだこと」で確かめられます'
+
 /** What the screen knows now of a handed consultation: today's status of its tab or window (`ConsultationStatus`). */
 export type TomariLiveStatus = Pick<ChatWindowStatus, 'state' | 'kind' | 'line'>
 

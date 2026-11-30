@@ -1006,6 +1006,8 @@ export interface IpcInvokeChannels {
   /** Whether anything of とまり shows for the member in this company (stage 1: the company's owner with 「気づき」 on). */
   'tomari:shown': { args: [companyId: string]; result: boolean }
   'tomari:open': { args: [companyId: string]; result: TomariOpenResult }
+  /** とまり's conversation is the one shown in the main window's chat now (`companyId`), or none (null): T15's 「開いている間は鳴らさない」. */
+  'tomari:onScreen': { args: [companyId: string | null]; result: void }
   'tomari:getSession': { args: [companyId: string, conversationId: string]; result: ChatSession | null }
   'tomari:saveSession': { args: [companyId: string, session: ChatSession]; result: ChatSaveReceipt }
   'tomari:view': { args: [companyId: string]; result: TomariScreenView | null }
@@ -1570,6 +1572,7 @@ export interface ElectronAPI {
   onInsightsChanged: Subscribe<'insights:changed'>
   isTomariShown: Invoke<'tomari:shown'>
   openTomari: Invoke<'tomari:open'>
+  setTomariOnScreen: Invoke<'tomari:onScreen'>
   getTomariSession: Invoke<'tomari:getSession'>
   saveTomariSession: Invoke<'tomari:saveSession'>
   flushTomariSession: (...args: SyncArgs<'tomari:flushSession'>) => ChatSaveReceipt

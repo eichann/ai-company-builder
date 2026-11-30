@@ -22,6 +22,7 @@ import { useMoveToWindow } from '../hooks/useMoveToWindow'
 import { consultationStatusOf, subscribeConsultationStatuses } from '../consultationStatusStore'
 import { publishChatPane, showInOtherChatPane } from '../chatPanes'
 import { useLatestRef } from '../../../shared/hooks/useLatestRef'
+import { useInView } from '../../../shared/hooks/useInView'
 import { commandArea, useCommandHandler } from '../../../shared/commands/commands'
 import type { CompanyFeatures } from '../../../../../shared/core/features'
 import type { AiTurnCandidate } from '../../../../shared/ai-turn-steps/types'
@@ -93,6 +94,8 @@ export interface PinnedConversation {
   onRequestTaken?: () => void
   /** The consultations it started: their rows in the list carry its tag (とまり's 「とまりから」). */
   started?: PinnedStarted
+  /** Told whether it is the one shown and in view now (とまり's Mac notification waits meanwhile, T15); false when it goes. */
+  onShown?: (shown: boolean) => void
 }
 
 /** What a pinned conversation takes while it is shown; anything else is for an ordinary tab (it never starts a new chat). */
@@ -138,6 +141,14 @@ function CompanyChatPanel({ userId, departmentPath, activeDepartment, slashComma
   // The pinned conversation is shown in place of the active tab; any tab shown or opened takes its place again.
   const [pinnedShown, setPinnedShown] = useState(false)
   const showPinned = pinnedShown && !!pinned
+  // Shown and really in view (not a frame that keeps the chat mounted out of sight, nor under the chat's settings): the
+  // pinned conversation is told, through a mark drawn only then; its going tells false — also to a pinned one now gone.
+  const pinnedShownTo = useRef<PinnedConversation['onShown']>(undefined)
+  const pinnedViewRef = useInView<HTMLSpanElement>(inView => {
+    const tell = pinned?.onShown ?? pinnedShownTo.current
+    pinnedShownTo.current = pinned?.onShown
+    tell?.(inView)
+  })
   const setActiveTabId = useCallback((id: string) => { setPinnedShown(false); showTab(id) }, [showTab])
   // 「とまりが伝えました」 pressed in a tab: the pinned conversation the words came from comes to the front.
   const pinnedSource = pinned?.relaySource
@@ -423,6 +434,7 @@ function CompanyChatPanel({ userId, departmentPath, activeDepartment, slashComma
         {pinned && (
           <div key={`${pinned.conversationId}:${pinned.generation}`} data-pinned-conversation
             className={`absolute inset-0 ${showPinned ? '' : 'invisible pointer-events-none [content-visibility:hidden]'}`}>
+            {showPinned && !showSettings && <span ref={pinnedViewRef} aria-hidden className="pointer-events-none absolute left-0 top-0 h-px w-px" />}
             <div className={showSettings && showPinned ? 'h-full invisible' : 'h-full'}>
               <ChatPanelChat
                 tabId={`pinned:${pinned.conversationId}`}
