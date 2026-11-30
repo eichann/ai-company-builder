@@ -67,6 +67,13 @@ test('「とまりが覚えていること」: a line fixed in place, 忘れて,
   await expect(memory.locator('[data-memo-unreadable]')).toHaveText('見られなくなった記録が1件あります（件名は出しません）')
   if (SCREENSHOTS) await memory.screenshot({ path: `${SCREENSHOTS}/tomari-memory.png` })
 
+  // The member can no longer read task-0000aa: opened again, the panel does not name it from the earlier answer.
+  await page.evaluate(() => (window as unknown as { __acbTomariRevoke: () => void }).__acbTomariRevoke())
+  await memory.getByRole('button', { name: '閉じる' }).click()
+  await tomariPane(page).getByRole('button', { name: 'とまりが覚えていること' }).click()
+  await expect(memory.locator('[data-memo-line="l1"]')).not.toContainText('見積書を作り直す')
+  await expect(memory.locator('[data-memo-unreadable]')).toHaveText('見られなくなった記録が2件あります（件名は出しません）')
+
   // Fixed where it is shown (edit in place): the words turn into a field, ⌘Enter saves.
   await memory.locator('[data-memo-line="l2"]').getByRole('button', { name: /覚えていることを直す/ }).first().click()
   const field = memory.getByRole('textbox', { name: /覚えていること/ })

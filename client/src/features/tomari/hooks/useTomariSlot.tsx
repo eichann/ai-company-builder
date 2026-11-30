@@ -66,7 +66,9 @@ export function useTomariSlot({ companyId: company, userId, character, ports }: 
   const take = useCallback((c: string, k: string, view: TomariScreenView | null) => {
     if (onScreen.current !== k) return
     setHeld(h => (h && h.key === k ? { ...h, view } : h))
-    // The memo's records by their titles as the member reads them now (never a title kept by とまり).
+    // The memo's records by their titles as the member reads them now (never a title kept by とまり, nor one read
+    // before: until the server answers again, no title shows and nothing is counted).
+    setTitles(undefined)
     void readMemoRecords(c, memoRecordIds(view), reads).then(t => { if (onScreen.current === k && t) setTitles(t) })
   }, [onScreen, reads])
 
@@ -101,10 +103,10 @@ export function useTomariSlot({ companyId: company, userId, character, ports }: 
     flush: (c: string, session: ChatSession) => flushTomariSession(c, session, writes),
   }), [reads, writes])
 
-  // A press's answer: the view it changed to, or why nothing changed (an older view: read again).
-  const after = useCallback((c: string, next: TomariScreenView | null, done: string) => {
-    const k = onScreen.current
-    if (!k) return false
+  // A press's answer, for the account × company the press was made in (`k`, taken before it was sent): the view it
+  // changed to, or why nothing changed (read again). Another company on screen by then: nothing of it shows.
+  const after = useCallback((c: string, k: string, next: TomariScreenView | null, done: string) => {
+    if (onScreen.current !== k) return false
     if (next) { take(c, k, next); setSaid({ text: done, ok: true }); return true }
     setSaid({ text: 'できませんでした。開き直してから、もう一度お試しください。', ok: false })
     void getTomariView(c, reads).then(v => take(c, k, v))
@@ -112,27 +114,27 @@ export function useTomariSlot({ companyId: company, userId, character, ports }: 
   }, [take, reads, onScreen])
 
   const rows = useMemo(() => memoRows(view, titles), [view, titles])
-  const overlay = useMemo(() => memoryOpen && companyId && conversationId ? (
+  const overlay = useMemo(() => memoryOpen && companyId && conversationId && key ? (
     <TomariMemoryPanel rows={rows.rows} unreadable={rows.unreadable} readOnly={!!view?.readOnly} health={view?.health ?? 'ok'}
       face={face(24)} said={said} onClose={() => setMemoryOpen(false)}
       onFix={async (lineId, text) => {
         if (!view) return ''
-        const ok = after(companyId, await setTomariMemoLine(companyId, lineId, text, writes), '直しました。次に話しかけたときから、直したメモで話します。')
+        const ok = after(companyId, key, await setTomariMemoLine(companyId, lineId, text, writes), '直しました。次に話しかけたときから、直したメモで話します。')
         return ok ? null : '直せませんでした。'
       }}
       onForget={lineId => {
         if (!view) return
         void forgetTomariMemoLine(companyId, lineId, writes)
-          .then(next => after(companyId, next, '忘れました。とまりは頭の中を新しくして、直したメモだけを持って続けます。'))
+          .then(next => after(companyId, key, next, '忘れました。とまりは頭の中を新しくして、直したメモだけを持って続けます。'))
       }}
       onForgetAll={() => {
         if (!view) return
         void forgetAllTomari(companyId, conversationId, writes).then(next => {
           // The conversation was emptied underneath: its tab starts again from the file.
-          if (after(companyId, next, '全部忘れました。')) setGeneration(g => g + 1)
+          if (after(companyId, key, next, '全部忘れました。')) setGeneration(g => g + 1)
         })
       }} />
-  ) : null, [memoryOpen, companyId, conversationId, rows, view, face, said, after, writes])
+  ) : null, [memoryOpen, companyId, conversationId, key, rows, view, face, said, after, writes])
 
   const pinned = useMemo<TomariPinned | null>(() => {
     if (!companyId || !conversationId) return null
@@ -156,7 +158,12 @@ export function useTomariSlot({ companyId: company, userId, character, ports }: 
         strip: (
           <div data-tomari-strip className="flex flex-shrink-0 items-center gap-2 border-b border-[color:var(--color-border)] px-3 py-1 text-caption font-normal text-text-muted">
             {face(16)}<span className="min-w-0 flex-1 truncate">{TOMARI_STRIP_LINE}</span>
-            <button type="button" aria-expanded={memoryOpen} onClick={() => { setSaid(null); setMemoryOpen(o => !o) }}
+            <button type="button" aria-expanded={memoryOpen} onClick={() => {
+              setSaid(null)
+              // Opened: read again, so a record the member can no longer read is not named from an earlier answer.
+              if (!memoryOpen && key) void getTomariView(c, reads).then(v => take(c, key, v))
+              setMemoryOpen(o => !o)
+            }}
               className="rounded-control px-1.5 py-0.5 text-link hover:bg-surface-sunken">{TOMARI_MEMORY_TITLE}</button>
           </div>
         ),
@@ -167,7 +174,7 @@ export function useTomariSlot({ companyId: company, userId, character, ports }: 
         beforeContinue: () => continueTomari(c, conversationId, writes),
       },
     }
-  }, [companyId, conversationId, generation, face, store, memoryOpen, overlay, view, writes])
+  }, [companyId, conversationId, key, generation, face, store, memoryOpen, overlay, view, reads, take, writes])
 
   return { pinned }
 }

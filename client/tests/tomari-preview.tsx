@@ -10,6 +10,8 @@ import { WatchCharacter } from '../src/features/watch/components/WatchCharacter'
 const ID = 'tomari-preview0000000000000000000000'
 const at = (minutes: number) => new Date(Date.UTC(2026, 10, 30, 9, minutes)).toISOString()
 
+let revoked = false
+;(window as unknown as { __acbTomariRevoke: () => void }).__acbTomariRevoke = () => { revoked = true }
 const calls = { saves: 0, fixes: [] as Array<{ lineId: string; text: string }>, forgot: [] as string[], forgotAll: 0, continued: 0 }
 ;(window as unknown as { __acbTomari: typeof calls }).__acbTomari = calls
 
@@ -38,8 +40,8 @@ const reads: TomariReads = {
   getTomariSession: async () => session,
   getTomariView: async () => view,
   onTomariChanged: () => () => {},
-  // task-0000ff: no longer readable for the member (never named on the screen).
-  getConsultationTopics: async (_c, ids) => ({ success: true, topics: Object.fromEntries(ids.map(id => [id, id === 'task-0000aa' ? { own: { id, title: '見積書を作り直す', thing: 'task', typeLabel: null, kindName: 'やること' }, bundle: null } : null])) }) as never,
+  // task-0000ff: no longer readable for the member (never named on the screen); task-0000aa until __acbTomariRevoke().
+  getConsultationTopics: async (_c, ids) => ({ success: true, topics: Object.fromEntries(ids.map(id => [id, id === 'task-0000aa' && !revoked ? { own: { id, title: '見積書を作り直す', thing: 'task', typeLabel: null, kindName: 'やること' }, bundle: null } : null])) }) as never,
 }
 let revision = 1
 // As main: a save from a view older than 「全部忘れる」 is of a conversation that is gone.
