@@ -11,7 +11,7 @@ export const tomariSchema = `
     --   metric   a code of TOMARI_COUNT_METRICS (shared/core/tomari-counts.ts), or 'reported' (members who sent a report)
     --   count    the members' counts added together
     --   members  how many different members the count comes from (one report per member and day: tomari_daily_reports);
-    --            the admin's read answers a figure only from 5 members up (TOMARI_COUNTS_MIN_MEMBERS)
+    --            the admin's read answers a figure only from 5 members up (SMALL_GROUP_FLOOR)
     CREATE TABLE IF NOT EXISTS tomari_daily_counts (
       company_id TEXT NOT NULL REFERENCES companies(id) ON DELETE CASCADE,
       day TEXT NOT NULL CHECK (day GLOB '[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]'),

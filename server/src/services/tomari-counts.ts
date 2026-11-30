@@ -8,7 +8,7 @@
  * - **No text**: a report is parsed strictly (`parseTomariCountReport`): a day and fixed codes with whole numbers,
  *   nothing else (400, nothing written); the table's CHECK refuses a metric that is not code-shaped.
  * - **No per-person figure**: the figures have no member column; the read answers a figure only when
- *   `TOMARI_COUNTS_MIN_MEMBERS` (5) different members count in it, and a family of metrics that add up
+ *   `SMALL_GROUP_FLOOR` (5, `shared/core/small-group-floor.ts`) different members count in it, and a family of metrics that add up
  *   (`TOMARI_COUNT_FAMILIES`) only when all of its figures do, so a hidden part cannot be found by subtracting
  *   (`shownTomariFigures`) — a day with nothing shown is not there at all.
  * - **The reader is not among those counted**: an owner's or admin's report is taken and adds nothing
@@ -25,8 +25,9 @@
  */
 import { companyNow } from '../../shared/core/calendar'
 import { addDays } from '../../shared/core/business-days'
+import { SMALL_GROUP_FLOOR } from '../../shared/core/small-group-floor'
 import {
-  parseTomariCountReport, shownTomariFigures, TOMARI_COUNTS_MIN_MEMBERS, TOMARI_REPORTERS_KEPT_EXTRA_DAYS, tomariReportDays, tomariShownDays,
+  parseTomariCountReport, shownTomariFigures, TOMARI_REPORTERS_KEPT_EXTRA_DAYS, tomariReportDays, tomariShownDays,
 } from '../../shared/core/tomari-counts'
 import type { TomariCountReportAnswer, TomariCountRow, TomariCountsAnswer } from '../../shared/types/tomari-counts'
 import type { Clock } from '../ports/clock'
@@ -84,7 +85,7 @@ export function createTomariCountService(deps: TomariCountServiceDeps) {
         const shown = shownTomariFigures(figures)
         if (shown.reported !== null || Object.keys(shown.counts).length > 0) rows.push({ day, ...shown })
       }
-      return ok({ from, to, minMembers: TOMARI_COUNTS_MIN_MEMBERS, rows })
+      return ok({ from, to, minMembers: SMALL_GROUP_FLOOR, rows })
     },
   }
 }

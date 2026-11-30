@@ -9,7 +9,7 @@
  *   The codes are this closed list; a code-shaped one this build does not know is dropped, never stored (a newer
  *   app may send more).
  * - **No per-person figure**: the stored figure has no member column (`server/src/db/schema/tomari.ts`); the
- *   admin's read answers a figure only when at least `TOMARI_COUNTS_MIN_MEMBERS` (5) different members count in it.
+ *   admin's read answers a figure only when at least `SMALL_GROUP_FLOOR` (5, `small-group-floor.ts`) different members count in it.
  * - **A shown figure never moves**: a day's report is taken only while the day is in
  *   `tomariReportDays` (yesterday back `TOMARI_REPORT_LATE_DAYS`), and the admin sees only days before that
  *   (`tomariShownDays`): the two windows never overlap, so a late report cannot be read as the difference
@@ -18,6 +18,7 @@
  * Pure: imports only sibling core modules (server/tests/unit/core-purity.test.ts).
  */
 import { addDays, isCalendarDate } from './business-days'
+import { fromEnoughMembers } from './small-group-floor'
 
 /**
  * The metric codes (§8-3), each a count for one member's company day. Additive only: a code is stored data, so it is
@@ -63,8 +64,6 @@ export function isTomariCountMetric(value: unknown): value is TomariCountMetric 
   return typeof value === 'string' && (TOMARI_COUNT_METRICS as readonly string[]).includes(value)
 }
 
-/** A figure is shown only when at least this many different members count in it (k = 5, as 気づきの数). */
-export const TOMARI_COUNTS_MIN_MEMBERS = 5
 /** Company days the admin's read covers. */
 export const TOMARI_COUNTS_DAYS = 28
 /** A day's report is taken from the next day until this many days after it (a PC closed over a weekend still sends Friday's). */
@@ -100,14 +99,14 @@ export const TOMARI_COUNT_FAMILIES: ReadonlyArray<ReadonlyArray<TomariCountMetri
 
 /**
  * What the admin may see of one day: from its stored figures (metric, count, how many members), only those from at
- * least `TOMARI_COUNTS_MIN_MEMBERS` members, and of a family only when none of its figures is under the floor.
+ * least `SMALL_GROUP_FLOOR` members (`fromEnoughMembers`), and of a family only when none of its figures is under the floor.
  * Unknown metrics are left out. A metric with no figure at all counts as 0 and hides nothing (subtracting gives 0).
  */
 export function shownTomariFigures(figures: ReadonlyArray<{ metric: string; count: number; members: number }>): {
   reported: number | null
   counts: Partial<Record<TomariCountMetric, number>>
 } {
-  const under = new Set(figures.filter(f => f.members < TOMARI_COUNTS_MIN_MEMBERS).map(f => f.metric))
+  const under = new Set(figures.filter(f => !fromEnoughMembers(f.members)).map(f => f.metric))
   const hiddenFamily = new Set(TOMARI_COUNT_FAMILIES.filter(fam => fam.some(m => under.has(m))).flat())
   let reported: number | null = null
   const counts: Partial<Record<TomariCountMetric, number>> = {}

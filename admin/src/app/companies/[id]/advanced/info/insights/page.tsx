@@ -11,11 +11,12 @@ import { useCompany } from '@/lib/company-context'
 import { useQuery } from '@/lib/use-query'
 import { INSIGHT_KIND_NAMES } from '../../../../../../../../shared/core/insight-words'
 import { INSIGHT_COUNTS_DAYS, isInsightKind } from '../../../../../../../../shared/core/insights'
+import { SMALL_GROUP_FLOOR } from '../../../../../../../../shared/core/small-group-floor'
 
 const TITLE = '気づきの数'
 
-/** A figure from fewer than 5 members (none included) comes as null. */
-const figure = (n: number | null) => (n === null ? <span className="text-muted-foreground">5人未満</span> : n)
+/** A figure from fewer than `minMembers` members (none included) comes as null. */
+const figure = (n: number | null, minMembers: number) => (n === null ? <span className="text-muted-foreground">{minMembers}人未満</span> : n)
 
 const dayLabel = (day: string) => `${Number(day.slice(5, 7))}/${Number(day.slice(8, 10))}`
 
@@ -38,7 +39,7 @@ export default function InsightCountsPage() {
     )
   }
 
-  const minMembers = view.data?.minMembers ?? 5
+  const minMembers = view.data?.minMembers ?? SMALL_GROUP_FLOOR
   const rows = (view.data?.rows ?? []).filter((r) => isInsightKind(r.kind))
 
   return (
@@ -75,10 +76,10 @@ export default function InsightCountsPage() {
                 <TableRow key={`${r.day}:${r.kind}`}>
                   <TableCell>{dayLabel(r.day)}</TableCell>
                   <TableCell>{isInsightKind(r.kind) ? INSIGHT_KIND_NAMES[r.kind] : r.kind}</TableCell>
-                  <TableCell className="text-right tabular-nums">{figure(r.surfaced)}</TableCell>
-                  <TableCell className="text-right tabular-nums">{figure(r.acted)}</TableCell>
-                  <TableCell className="text-right tabular-nums">{figure(r.snoozed)}</TableCell>
-                  <TableCell className="text-right tabular-nums">{figure(r.dismissed)}</TableCell>
+                  <TableCell className="text-right tabular-nums">{figure(r.surfaced, minMembers)}</TableCell>
+                  <TableCell className="text-right tabular-nums">{figure(r.acted, minMembers)}</TableCell>
+                  <TableCell className="text-right tabular-nums">{figure(r.snoozed, minMembers)}</TableCell>
+                  <TableCell className="text-right tabular-nums">{figure(r.dismissed, minMembers)}</TableCell>
                 </TableRow>
               ))}
             </TableBody>

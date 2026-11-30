@@ -63,12 +63,10 @@ export const INSIGHT_LIMITS = Object.freeze({
   markKeepDays: 90,
 })
 
-/**
- * The admin's per-kind day figures (design §8, D9 「種類ごとの合計だけ」): a company day's row of one kind is
- * shown only when at least this many different members count in it; fewer → 「5人未満」 and no number (k = 5,
- * the usual small-group threshold), so nobody's own presses can be read from a small team's figures.
+/*
+ * The admin's per-kind day figures (design §8, D9 「種類ごとの合計だけ」): a company day's figure of one kind is shown
+ * only from `SMALL_GROUP_FLOOR` members (`small-group-floor.ts`, the one copy shared with とまりの数); fewer → 「5人未満」.
  */
-export const INSIGHT_COUNTS_MIN_MEMBERS = 5
 /** Company days the admin's figures cover: days that are over, yesterday back (today's would show each press as it happens). */
 export const INSIGHT_COUNTS_DAYS = 28
 

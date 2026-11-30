@@ -21,14 +21,15 @@
  * - **No text stored or logged**: keys are ids and digits (`parseInsightKey`), codes are closed lists.
  * - **The admin sees per-kind day totals only** (design §8, D9; stage 0 PR 0-3): `counts` — owners and admins,
  *   their own company — reads `insight_daily_counts` (no user column) and answers each figure (a day, kind and
- *   event) only when at least `INSIGHT_COUNTS_MIN_MEMBERS` (5) different members count in it (else null, alike for
+ *   event) only when at least `SMALL_GROUP_FLOOR` (5, `shared/core/small-group-floor.ts`) different members count in it (else null, alike for
  *   none), a day and kind without any such figure not at all, and only days that are over (today's figures, watched
  *   as they move, would tell who pressed), so nobody's own presses can be read from a small team. The figures are
  *   counted in the same transactions as the review and the presses, once per answer (`ports/insights.ts`).
  */
 import { insightWords } from '../../shared/core/insight-words'
+import { fromEnoughMembers, SMALL_GROUP_FLOOR } from '../../shared/core/small-group-floor'
 import {
-  findInsights, INSIGHT_COUNTS_DAYS, INSIGHT_COUNTS_MIN_MEMBERS, INSIGHT_LIMITS, isInsightActedAction, isInsightDismissReason, isInsightKind, isInsightSnooze,
+  findInsights, INSIGHT_COUNTS_DAYS, INSIGHT_LIMITS, isInsightActedAction, isInsightDismissReason, isInsightKind, isInsightSnooze,
   parseInsightKey, parseInsightMuteKey, reviewDecision, snoozeUntil, type Insight, type InsightKind, type InsightReview,
 } from '../../shared/core/insights'
 import { companyNow } from '../../shared/core/calendar'
@@ -316,7 +317,7 @@ export function createInsightService(deps: InsightServiceDeps) {
     /**
      * GET …/insight-counts — owners and admins: the last `INSIGHT_COUNTS_DAYS` company days' figures per kind (days
      * that are over: yesterday back),
-     * only the days and kinds with at least `INSIGHT_COUNTS_MIN_MEMBERS` members in them; never who, never
+     * only the days and kinds with at least `SMALL_GROUP_FLOOR` members in them; never who, never
      * how many members, never a record. A day and kind with no figure from 5 members is not there at all; within
      * one, a figure under 5 members is null, alike for none and for 1–4. Reads only; the members' own switches do not matter here.
      */
@@ -333,13 +334,13 @@ export function createInsightService(deps: InsightServiceDeps) {
       // Each figure on its own: shown only from 5 members, else null (fewer than 5 — or none: the two read alike).
       const rows = new Map<string, InsightCountRow>()
       for (const r of handleOf(member).insights.dailyCounts(from, to)) {
-        if (r.members < INSIGHT_COUNTS_MIN_MEMBERS || !isInsightKind(r.kind)) continue
+        if (!fromEnoughMembers(r.members) || !isInsightKind(r.kind)) continue
         const at = `${r.day} ${r.kind}`
         const row = rows.get(at) ?? { day: r.day, kind: r.kind, surfaced: null, acted: null, snoozed: null, dismissed: null }
         row[r.event] = r.count
         rows.set(at, row)
       }
-      return ok({ from, to, minMembers: INSIGHT_COUNTS_MIN_MEMBERS, rows: [...rows.values()] })
+      return ok({ from, to, minMembers: SMALL_GROUP_FLOOR, rows: [...rows.values()] })
     },
 
     /** POST …/me/insights-mute { kind, on } — 「この種類は出さない」 for the member alone. */

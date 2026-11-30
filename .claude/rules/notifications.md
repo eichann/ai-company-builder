@@ -678,7 +678,7 @@ put away (要らない). The rules (which records, which thresholds, the key, th
   counting goes on (a member leaving keeps theirs until then, so leaving and coming back the same day is not a second
   member). `GET /api/companies/:id/insight-counts` (owner / admin, else 403; `InsightCountsAnswer`) answers the last
   28 company days **that are over** (yesterday back: today's figures, watched as they move, would show who pressed);
-  **each figure on its own needs 5 members** (`INSIGHT_COUNTS_MIN_MEMBERS`, k = 5), else it is `null` — alike for
+  **each figure on its own needs 5 members** (`fromEnoughMembers`, `SMALL_GROUP_FLOOR` in `shared/core/small-group-floor.ts`, k = 5, the one copy shared with とまりの数), else it is `null` — alike for
   none and for 1–4 (the page says 「5人未満」) —, and a day and kind with no figure from 5 members is left out
   entirely; never who or how many members. Known limit of k: when all five did the same (`surfaced 5`, `dismissed
   5`), it says that all of them did. The members' own switches do not change who may read it. The company time
@@ -736,7 +736,7 @@ How とまり is used, for the owner and admins: **per-metric day totals only**,
 - **The read** `GET /api/companies/:id/tomari-counts` (owner / admin, else 403; `TomariCountsAnswer`, `no-store`):
   `tomariShownDays` — 28 company days ending the day **before** the report window begins, so no report can change a
   figure once it is shown (two reads can never be subtracted to find one late member's numbers). **Each figure on
-  its own needs 5 members** (`TOMARI_COUNTS_MIN_MEMBERS`): a figure from fewer is left out of `counts` (`reported`
+  its own needs 5 members** (`fromEnoughMembers`, the floor 気づきの数 uses: `shared/core/small-group-floor.ts`): a figure from fewer is left out of `counts` (`reported`
   null), a day with none is left out entirely. **A family of metrics that add up** (`TOMARI_COUNT_FAMILIES`: 話しかけた
   回数 with its endings and answer times, one time's buckets, where requests went, …) is answered only when every one
   of its figures is from 5 members (`shownTomariFigures`), so a hidden part is never the shown whole minus the shown
