@@ -32,6 +32,11 @@ interface InsightsSlotInput {
   talk?: ReactNode
   /** Drawn under the panel's head row (AppShell: とまり's 「頼んだこと」, which shows only where とまり is shown). */
   asked?: ReactNode
+  /**
+   * The character's press where とまり is shown (AppShell: とまり's 「とまりに話しかける」 — D15, in place of stage 2's 「ACB に
+   * 聞く」); absent = the character is not a button (no new consultation is ever opened from it).
+   */
+  characterPress?: { label: string; run: () => void }
 }
 
 export interface InsightsSlot {
@@ -48,7 +53,7 @@ export interface InsightsSlot {
  * for the company on screen, read when the company comes on screen, when main says it changed and when the panel comes
  * into view (main reads again only when its answer is older than a minute), and the card's presses.
  */
-export function useInsightsSlot({ companyId, onConsult, onOpenRecord, memberName, character, today, ports, talk, asked }: InsightsSlotInput): InsightsSlot {
+export function useInsightsSlot({ companyId, onConsult, onOpenRecord, memberName, character, today, ports, talk, asked, characterPress }: InsightsSlotInput): InsightsSlot {
   const reads = ports?.reads
   const writes = ports?.writes
   const [held, setHeld] = useState<{ companyId: string | undefined; value: InsightsState }>({ companyId, value: NO_INSIGHTS })
@@ -112,7 +117,7 @@ export function useInsightsSlot({ companyId, onConsult, onOpenRecord, memberName
       <div ref={seen} data-insights-slot>
         <InsightsPanel key={companyId} view={view} onPress={onPress} onSnooze={onSnooze} onDismiss={onDismiss}
           reasonFor={shownPress.reasonFor} onReason={onReason} onReasonClose={() => setPress(p => ({ ...p, reasonFor: null }))}
-          error={shownPress.error} status={shownPress.status} character={character} talk={talk} asked={asked} />
+          error={shownPress.error} status={shownPress.status} character={character} characterPress={characterPress} talk={talk} asked={asked} />
       </div>
     )
   }

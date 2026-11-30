@@ -769,6 +769,12 @@ repeats (PR D)").
   (`role="dialog"`, the palette's veil) has the same box; Esc, the veil or ✕ close it and the focus goes back to what
   had it.
 - **⌘K**: 「とまりに話しかける」 (kind とまり, とまり's face) runs `tomari.talk`, which opens the strip.
+- **気づき's character is 「とまりに話しかける」** (とまり design D15, piece U6: it replaces the orchestrator plan's stage-2
+  「ACB に聞く」, which opened a new consultation at each press): where とまり is shown, the character in 気づき's head row is
+  a button (`useInsightsSlot` `characterPress`, from the slot's `calls.talkFromCharacter`, composed by AppShell) whose press
+  puts the caret in the box under it (`TomariTalkBox` `handle`) — nothing is sent, opened or started. Without とまり (the
+  gate, 「とまりを使う」 off) the character is no button. Test: `tests/ui/insights-panel.spec.ts` 「the character talks to
+  とまり…」 (both frames; mutation-checked: the focus).
 - Tests: `src/features/tomari/model.test.ts` (send key, call key guards, short answer), `tests/ui/tomari-talk.spec.ts`
   (`chat-header-ui.html?tomari=1&talk=1`: Enter vs ⌘Enter with T4's mark, IME, the key from a field / not from a field
   that keeps it or while composing, the chosen key, ⌘K's row, the gate hiding everything) — each guard mutation-checked.

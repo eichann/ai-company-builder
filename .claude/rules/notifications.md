@@ -880,7 +880,14 @@ the server's; the app draws the answer.
   record (`consultAbout`), nothing sent. Each press also sends `acted` with what it opened (counted by the server only).
 - **What is open waits** (design §2-1): an insight about the record open in the middle (`activeRecordId`) or the inbox's
   card shown now (`top`'s `shownCardId`: a draft's id matches `evidence.draftId`) is not drawn meanwhile. The consultation
-  shown in the chat is not known to AppShell yet: its insights still show (stage 2, with the consultations' watch).
+  shown in the chat is not known to AppShell: its insights still show.
+- **No consultation's state in 気づき** (とまり design D15 / §9 段2-2, piece U6: the planned 「このパソコンの相談の気づき」 was
+  replaced, so a consultation's state shows in one place only): what とまり handed on is in 「頼んだこと」, every other
+  consultation in 「AIへの相談」 (the list's own statuses). ［見張っているもの］ says so (`insightsConsultationsLine`: with とまり
+  shown it names 「頼んだこと」, without it only 「AIへの相談」), and a stall of a record 「頼んだこと」 waits on is raised here
+  only (`tomari-requests.ts`: the request stays 「待っています」). The character is 「とまりに話しかける」 where とまり is shown
+  (`chat-and-agents.md` "Calling とまり"; the old 「ACB に聞く」 is never built). Test: `tests/ui/insights-panel.spec.ts`
+  「the character talks to とまり…」.
 - **Nothing at all only while the member's switch is off** (`available: false`, the default). **While it is on the panel
   always shows** (design §2-4, owner report 2026-11-30: silence must never read as 「何も止まっていない」 — no notice is not
   safe): with no card to show (none, or only ones about what is open now) it is the compact head row alone (`quiet`, no
