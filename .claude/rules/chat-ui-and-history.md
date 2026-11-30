@@ -78,6 +78,17 @@ one place an added agent brings its own controls; everything else asks the regis
   `chat-header-ui.html?list=open` opens the list for the specs that test it, `?handoff=saved` gives
   a memo, `?voice=1` a working microphone.
 
+- **A pinned, kept conversation** (とまり's, `chat-and-agents.md` "とまり's conversation"; composed by AppShell from
+  `features/tomari`, the chat imports none of it): `ChatPanel`'s `pinned` draws its row first in the list (`ChatSidebar`
+  `top`) and keeps it mounted as a layer of its own, not one of the tabs (never remembered, closed, discarded when blank,
+  or moved to a window of its own); showing it hides the active tab, and any tab shown or opened takes its place again.
+  It takes `insertText` / `focusInput` only (and no record dropped on its input) — a new consultation or 「AI に直してもらう」 goes to the
+  tabs. `ChatPanelChat`'s `kept`: its own store (`KeptConversationStore`: `useChatHistory` reads, saves and flushes
+  through it, never the history; `startNewChat` refuses), its answerer's name and face (`MessageList` `assistant`), a
+  strip under the header, a panel over the messages, thin lines after messages (`linesAfter`), its empty hint and
+  placeholder; no hand-off memo; and 止まりました ［続ける］ when its turn failed or was cut off (`beforeContinue`, then the
+  last words again). App lines (`metadata.appLine`, history `appLine`) are drawn as 「アプリより」, for any
+  conversation. Test: `tests/ui/tomari-conversation.spec.ts`.
 - State lives in `hooks/`, one concern each: `useConversation`, `useChatDraft`,
   `useChatRequestContext` + `useChatTransport`, `useMessageAttachments` +
   `useAttachToLatestUserMessage`, `useChatHistory`, `useTitleGeneration`, `useAgentInteractions`

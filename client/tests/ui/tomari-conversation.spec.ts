@@ -1,0 +1,97 @@
+// とまり's conversation screen (とまり design §2-2, §4-2, piece T10) in the real chat panel: tests/chat-header-ui.tsx
+// ?tomari=1 with the real slot (tests/tomari-preview.tsx). Pins: the row at the top of 「AIへの相談」, not a tab (no close,
+// no delete), とまり's name and face on its replies, the app's line and 「ここで覚え直しました」, ＋ opening a new tab instead of
+// replacing とまり, and 「とまりが覚えていること」: fixed in place, 忘れて, 全部忘れる after a confirmation; a record the member
+// can no longer read is counted, never named. SCREENSHOTS=<dir> shoots the pinned row and the memory view.
+import { test, expect, type Page } from '@playwright/test'
+import { expectNoPageErrors, openPreview } from './helpers'
+
+const SCREENSHOTS = process.env.SCREENSHOTS
+type Calls = { saves: number; fixes: Array<{ lineId: string; text: string }>; forgot: string[]; forgotAll: number; continued: number }
+const calls = (page: Page) => page.evaluate(() => (window as unknown as { __acbTomari: Calls }).__acbTomari)
+const pinnedRow = (page: Page) => page.locator('[data-tomari-pinned]')
+const tomariPane = (page: Page) => page.locator('[data-pinned-conversation]')
+
+async function openTomari(page: Page) {
+  const state = await openPreview(page, 'chat-header', { tomari: '1', list: 'open', turn: 'manual' })
+  await expect(pinnedRow(page)).toBeVisible()
+  return state
+}
+
+test('とまり is pinned at the top of 「AIへの相談」: its row comes first, has no close or delete, and opens とまり\'s conversation', async ({ page }) => {
+  const state = await openTomari(page)
+  const list = page.locator('[data-consultation-list]')
+  // First in the list, before every group of consultations.
+  const first = list.locator('[data-tomari-pinned], section').first()
+  await expect(first).toHaveAttribute('data-tomari-pinned', 'true')
+  await expect(pinnedRow(page)).toContainText('とまり')
+  await expect(pinnedRow(page)).toContainText('閉じたり消したりできません')
+  await expect(pinnedRow(page).getByRole('button')).toHaveCount(0)
+  if (SCREENSHOTS) await list.screenshot({ path: `${SCREENSHOTS}/tomari-pinned.png` })
+
+  await pinnedRow(page).click()
+  await expect(pinnedRow(page)).toHaveAttribute('aria-current', 'page')
+  const pane = tomariPane(page)
+  await expect(pane).toBeVisible()
+  // とまり's name and face over its reply, the app's line drawn as the app's, the re-summary line after the member's words.
+  await expect(pane.getByText('「見積もり」の相談に「金額は税込で」と伝えました。')).toBeVisible()
+  await expect(pane.getByText('とまり', { exact: true }).first()).toBeVisible()
+  await expect(pane.getByRole('img', { name: 'とまり' }).first()).toBeVisible()
+  await expect(pane.locator('[data-app-line]')).toContainText('アプリより')
+  await expect(pane.locator('[data-divider]')).toContainText('ここで覚え直しました')
+  // Not a tab: nothing in the header closes it, and 「別ウィンドウで開く」 is not offered for it.
+  await expect(pane.getByRole('button', { name: '別ウィンドウで開く' })).toHaveCount(0)
+  if (SCREENSHOTS) await page.locator('#root').screenshot({ path: `${SCREENSHOTS}/tomari-conversation.png` })
+  expectNoPageErrors(state)
+})
+
+test('＋ while とまり is shown opens a new consultation of its own: とまり stays as it was', async ({ page }) => {
+  await openTomari(page)
+  await pinnedRow(page).click()
+  await tomariPane(page).getByRole('button', { name: /新しい相談|相談を始める|新規/ }).first().click()
+  await expect(tomariPane(page)).toBeHidden()
+  await expect(pinnedRow(page)).not.toHaveAttribute('aria-current', 'page')
+  await pinnedRow(page).click()
+  await expect(tomariPane(page).getByText('「見積もり」の相談に「金額は税込で」と伝えました。')).toBeVisible()
+})
+
+test('「とまりが覚えていること」: a line fixed in place, 忘れて, and 全部忘れる after a confirmation; an unreadable record is only counted', async ({ page }) => {
+  const state = await openTomari(page)
+  await pinnedRow(page).click()
+  await tomariPane(page).getByRole('button', { name: 'とまりが覚えていること' }).click()
+  const memory = page.getByRole('region', { name: 'とまりが覚えていること' })
+  await expect(memory).toBeVisible()
+  await expect(memory.locator('[data-memo-line]')).toHaveCount(3)
+  // The readable record by the title the server answered now; the unreadable one never named.
+  await expect(memory.locator('[data-memo-line="l1"]')).toContainText('見積書を作り直す')
+  await expect(memory.locator('[data-memo-unreadable]')).toHaveText('見られなくなった記録が1件あります（件名は出しません）')
+  if (SCREENSHOTS) await memory.screenshot({ path: `${SCREENSHOTS}/tomari-memory.png` })
+
+  // Fixed where it is shown (edit in place): the words turn into a field, ⌘Enter saves.
+  await memory.locator('[data-memo-line="l2"]').getByRole('button', { name: /覚えていることを直す/ }).first().click()
+  const field = memory.getByRole('textbox', { name: /覚えていること/ })
+  await field.fill('金曜の朝に見直す')
+  await field.press('ControlOrMeta+Enter')
+  await expect(memory.locator('[data-memo-line="l2"]')).toContainText('金曜の朝に見直す')
+  expect((await calls(page)).fixes).toEqual([{ lineId: 'l2', text: '金曜の朝に見直す' }])
+
+  await memory.locator('[data-memo-line="l3"]').getByRole('button', { name: '忘れて' }).click()
+  await expect(memory.locator('[data-memo-line]')).toHaveCount(2)
+  await expect(memory.getByRole('status')).toContainText('忘れました')
+  expect((await calls(page)).forgot).toEqual(['l3'])
+
+  // 全部忘れる asks first; やめる changes nothing.
+  await memory.getByRole('button', { name: '全部忘れる…' }).click()
+  const confirm = page.getByRole('alertdialog')
+  await expect(confirm).toContainText('記録は消えません')
+  await confirm.getByRole('button', { name: 'キャンセル' }).click()
+  expect((await calls(page)).forgotAll).toBe(0)
+  await memory.getByRole('button', { name: '全部忘れる…' }).click()
+  await page.getByRole('alertdialog').getByRole('button', { name: '全部忘れる' }).click()
+  await expect(memory.locator('[data-memo-empty]')).toBeVisible()
+  expect((await calls(page)).forgotAll).toBe(1)
+  // The conversation was emptied underneath: the tab starts again from the store, the old words gone.
+  await memory.getByRole('button', { name: '閉じる' }).click()
+  await expect(tomariPane(page).getByText('「見積もり」の相談に「金額は税込で」と伝えました。')).toHaveCount(0)
+  expectNoPageErrors(state)
+})

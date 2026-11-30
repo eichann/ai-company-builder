@@ -6,6 +6,7 @@ import { markAgentLogNoticeSeen } from '../src/shared/lib/agentLogNotice'
 import '../src/i18n'
 import '../src/index.css'
 import { ChatPanel } from '../src/features/chat/components/ChatPanel'
+import { useTomariPreview } from './tomari-preview'
 import { useAppStore } from '../src/stores/appStore'
 import { useAuthStore } from '../src/stores/authStore'
 import { RATE_LIMITS_PART_TYPE, type RateLimitSnapshot } from '../shared/rate-limits'
@@ -58,6 +59,7 @@ import { useTabArrangement } from '../src/features/editor/hooks/useTabArrangemen
 //                  the full list below. task-0000aa has two consultations, task-0000cc none; no ?focus = no record open.
 //                  &links=1 adds links besides the main topics (RECORD_LINKS).
 //                  「AIに相談する」 then starts a consultation with the record's chip above the input (× takes it off).
+//   ?tomari=1      とまり's conversation pinned at the top of the list (tests/tomari-preview.tsx; __acbTomari records the presses)
 //   ?minutes=1     the task list beside the chat with one received minutes record in 「AI の番」
 //                  (「自分で読み取る」); the deal choice card's links are recorded in __acbChat.minutesLinks
 
@@ -555,6 +557,15 @@ function OpenRecordStandIn({ recordId }: { recordId: string | null }) {
   )
 }
 
+/** The main pane's chat, with とまり pinned when ?tomari=1. */
+function PreviewChatPanel(props: Parameters<typeof ChatPanel>[0]) {
+  return params.get('tomari') === '1' ? <TomariChatPanel {...props} /> : <ChatPanel {...props} />
+}
+function TomariChatPanel(props: Parameters<typeof ChatPanel>[0]) {
+  const pinned = useTomariPreview()
+  return <ChatPanel {...props} pinned={pinned} />
+}
+
 const width = Number(params.get('width')) || 760
 // The list of consultations starts closed as in the app; ?list=open shows it from the start (the specs that test it).
 const listOpen = params.get('list') === 'open'
@@ -568,7 +579,7 @@ createRoot(document.getElementById('root')!).render(params.get('panes') === '2'
       {params.get('tabs') === '1' && <MiddleTabs />}
       {recordHistory && <OpenRecordStandIn recordId={params.get('focus')} />}
       <div style={{ width }} className="h-full flex-shrink-0 border-l border-gray-200 dark:border-zinc-800">
-        <ChatPanel departmentPath="/tmp/acb-preview" listOpenAtStart={listOpen} todayFolder={pagesOn ? () => PREVIEW_TODAY : undefined} aiTurnQueue={autoTurn ? [MINUTES_NOTICE] : undefined} onAiTurnItems={autoTurn ? view => showAiTurns(view) : undefined}
+        <PreviewChatPanel departmentPath="/tmp/acb-preview" listOpenAtStart={listOpen} todayFolder={pagesOn ? () => PREVIEW_TODAY : undefined} aiTurnQueue={autoTurn ? [MINUTES_NOTICE] : undefined} onAiTurnItems={autoTurn ? view => showAiTurns(view) : undefined}
           focus={params.get('focus') ? { recordId: params.get('focus')!, title: RECORD_TITLES[params.get('focus')!] ?? '見積書を作り直す' } : null} />
       </div>
     </div>,

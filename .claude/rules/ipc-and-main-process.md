@@ -45,6 +45,9 @@ Full text: `docs/architecture/main-process-and-ipc.md` (internal).
   chat server gets; `system-prompt.ts`; `own-words-ipc.ts` chat:markOwnWords: 「本人の頼み」's one-turn mark, from a
   window that shows the consultation, at a send press the shell saw on it, `chat-and-agents.md` "The person's own words"), `chat-windows` (chatWindow:*, 「別ウィンドウで開く」;
   the windows themselves come from `electron-adapter.ts` `createChatWindowHost`),
+  `tomari` (`conversation-ipc.ts` tomari:open / getSession / saveSession / flushSession / view / setMemoLine /
+  forgetMemoLine / forgetAll / continue and the event `tomari:changed`: とまり's one conversation, main window only,
+  `chat-and-agents.md` "とまり's conversation"; `ipc.ts` tomari:settings / setSettings),
   `plugin-operations` (pluginOperations:undo / reconcile / recreate: the chat card's person
   actions on an outside system's write, with the session; `plugins.md` "The app"), `minutes`
   (minutes:watch / check / notices / skip / linkBundle and the event `minutes:changed`:

@@ -18,6 +18,7 @@ import { restoreTextWithChoices, storedChoiceFromPart, storedSteerFromPart, type
 import { RESTORED_TOOL_PART_TYPE, TOOL_MARKER_RE, restoredToolLine, storedToolLine, type StoredToolLine } from '../../../shared/tool-display'
 import { toolRowOf } from './toolRows'
 import { appInstructionOf, appSentOf, readAppInstruction } from '../../../shared/app-instruction'
+import { appLineOf } from '../../../shared/own-words'
 import { droppedRecordsOf, readDroppedRecords } from '../../../shared/record-drop'
 import { relayMarkOf } from '../../../shared/relay'
 import { SECOND_OPINION_PART_TYPE, readSecondOpinionRecord, type SecondOpinionRecord } from '../../../shared/agents/second-opinion'
@@ -172,6 +173,7 @@ export function uiMessageToSessionMessage(msg: UIMessage, timestamp: Date): Sess
     ...(Object.keys(toolLines).length ? { toolLines } : {}),
     ...(appInstruction ? { appInstruction } : {}),
     ...(appSentOf(msg) ? { appSent: true as const } : {}),
+    ...(appLineOf(msg) ? { appLine: true as const } : {}),
     ...(droppedRecords.length ? { droppedRecords } : {}),
     ...(relay ? { relay } : {}),
   }
@@ -273,8 +275,8 @@ export function sessionMessageToUIMessage(msg: SessionMessage): UIMessage {
   return {
     id: msg.id,
     role: msg.role as 'user' | 'assistant',
-    ...(appInstruction || appSent || droppedRecords.length
-      ? { metadata: { ...(appInstruction ? { appInstruction } : {}), ...(appSent ? { appSent: true } : {}), ...(droppedRecords.length ? { droppedRecords } : {}), ...(relay ? { relay } : {}) } } : {}),
+    ...(appInstruction || appSent || msg.appLine === true || droppedRecords.length
+      ? { metadata: { ...(appInstruction ? { appInstruction } : {}), ...(appSent ? { appSent: true } : {}), ...(msg.appLine === true ? { appLine: true } : {}), ...(droppedRecords.length ? { droppedRecords } : {}), ...(relay ? { relay } : {}) } } : {}),
     parts,
   }
 }

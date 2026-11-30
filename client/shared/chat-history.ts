@@ -69,6 +69,8 @@ export interface ChatSession {
     appInstruction?: AppInstruction
     /** The app sent this message in the member's place (app-instruction.ts `appSentOf`): never the member's own request. */
     appSent?: true
+    /** A line the app put in (とまり's 「終わりました」, own-words.ts `appLineOf`): drawn as the app's, never the member's words. */
+    appLine?: true
     /** Records the member dropped on the input that went to the AI with this message (record-drop.ts): a line in its bubble. */
     droppedRecords?: DroppedRecordRef[]
     /**

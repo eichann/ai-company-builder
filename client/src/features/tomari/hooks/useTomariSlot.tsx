@@ -1,0 +1,173 @@
+import { useCallback, useMemo, useState, type ReactNode } from 'react'
+import type { ChatSession } from '../../../../shared/chat-history'
+import type { ConsultationTopic } from '../../../../shared/consultation-topics'
+import type { TomariScreenView } from '../../../../shared/tomari-screen'
+import { WATCH_NAME } from '../../../../shared/thing-words'
+import type { WatchState } from '../../../../shared/watch-character'
+import { useIpcEvent } from '../../../shared/hooks/useIpcEvent'
+import { useLatestRef } from '../../../shared/hooks/useLatestRef'
+import {
+  continueTomari, flushTomariSession, isCompanyOwner, forgetAllTomari, forgetTomariMemoLine, getTomariSession, getTomariView, openTomari, readMemoRecords,
+  saveTomariSession, setTomariMemoLine, subscribeTomari, type TomariReads, type TomariWrites,
+} from '../api'
+import { compactionLines, memoRecordIds, memoRows, TOMARI_EMPTY_HINT, TOMARI_MEMORY_TITLE, TOMARI_PLACEHOLDER, TOMARI_ROW_LINE, TOMARI_STRIP_LINE } from '../model'
+import { TomariMemoryPanel } from '../components/TomariMemoryPanel'
+
+interface TomariSlotInput {
+  companyId: string | undefined
+  /** The signed-in member: とまり is one per account × company. */
+  userId: string | undefined
+  /** The member's own character (features/watch, composed by AppShell: no feature imports another). */
+  character?: (state: WatchState, size: 16 | 24 | 32) => ReactNode
+  /** A preview's ports; absent = the main process. */
+  ports?: { reads?: TomariReads; writes?: TomariWrites }
+}
+
+/** What the chat pins at the top of 「AIへの相談」 (its `PinnedConversation`, matched by shape: the app composes the two). */
+export interface TomariPinned {
+  conversationId: string
+  row: (p: { active: boolean; onOpen: () => void }) => ReactNode
+  kept: {
+    store: {
+      get: (companyId: string, conversationId: string) => Promise<ChatSession | null>
+      save: (companyId: string, session: ChatSession) => ReturnType<typeof saveTomariSession>
+      flush: (companyId: string, session: ChatSession) => ReturnType<typeof flushTomariSession>
+    }
+    assistant: { name: string; icon: ReactNode }
+    strip: ReactNode
+    overlay: ReactNode
+    linesAfter: ReadonlyMap<string, string>
+    emptyHint: string
+    placeholder: string
+    beforeContinue: () => Promise<boolean>
+  }
+  generation: number
+}
+
+/**
+ * とまり's slot (piece T10): its one conversation pinned at the top of 「AIへの相談」 — never closed or deleted, kept in
+ * とまり's own file — its name and face on the replies, 「ここで覚え直しました」 lines, and 「とまりが覚えていること」 (fix in
+ * place, 忘れて, 全部忘れる). Read when the company comes on screen and when main says とまり changed.
+ */
+export function useTomariSlot({ companyId: company, userId, character, ports }: TomariSlotInput): { pinned: TomariPinned | null } {
+  // One とまり per account × company: everything held is for this key only.
+  const companyId = company && userId ? company : undefined
+  const key = companyId ? `${userId}\u0000${companyId}` : undefined
+  const reads = ports?.reads
+  const writes = ports?.writes
+  const [held, setHeld] = useState<{ key: string; conversationId: string | null; view: TomariScreenView | null } | null>(null)
+  const [titles, setTitles] = useState<Record<string, ConsultationTopic | null> | undefined>(undefined)
+  const [memoryOpen, setMemoryOpen] = useState(false)
+  const [said, setSaid] = useState<{ text: string; ok: boolean } | null>(null)
+  const [generation, setGeneration] = useState(0)
+  const onScreen = useLatestRef(key)
+  const characterRef = useLatestRef(character)
+
+  const take = useCallback((c: string, k: string, view: TomariScreenView | null) => {
+    if (onScreen.current !== k) return
+    setHeld(h => (h && h.key === k ? { ...h, view } : h))
+    // The memo's records by their titles as the member reads them now (never a title kept by とまり).
+    void readMemoRecords(c, memoRecordIds(view), reads).then(t => { if (onScreen.current === k && t) setTitles(t) })
+  }, [onScreen, reads])
+
+  // Opened once when the company comes on screen (and shown), then read again whenever main says it changed.
+  const subscribe = useCallback((listener: (payload: undefined) => void) => {
+    if (!companyId) return undefined
+    listener(undefined)
+    return subscribeTomari(companyId, () => listener(undefined), reads)
+  }, [companyId, reads])
+  useIpcEvent(subscribe, () => {
+    if (!companyId || !key) return
+    const c = companyId
+    const k = key
+    void (async () => {
+      const opened = held?.key === k && held.conversationId ? { offered: true as const, conversationId: held.conversationId }
+        : await isCompanyOwner(c, reads) ? await openTomari(c, reads) : { offered: false as const, reason: 'not-owner' }
+      if (onScreen.current !== k) return
+      setHeld({ key: k, conversationId: opened.offered ? opened.conversationId : null, view: held?.key === k ? held.view : null })
+      take(c, k, opened.offered ? await getTomariView(c, reads) : null)
+    })()
+  }, !!key)
+
+  const current = held && held.key === key ? held : null
+  const conversationId = current?.conversationId ?? null
+  const view = current?.view ?? null
+  // Read through a ref: the screen hands a new function each render, and the face is the member's own either way.
+  const face = useCallback((size: 16 | 24 | 32, state: WatchState = 'idle') => characterRef.current?.(state, size) ?? null, [characterRef])
+
+  const store = useMemo(() => ({
+    get: (c: string, id: string) => getTomariSession(c, id, reads),
+    save: (c: string, session: ChatSession) => saveTomariSession(c, session, writes),
+    flush: (c: string, session: ChatSession) => flushTomariSession(c, session, writes),
+  }), [reads, writes])
+
+  // A press's answer: the view it changed to, or why nothing changed (an older view: read again).
+  const after = useCallback((c: string, next: TomariScreenView | null, done: string) => {
+    const k = onScreen.current
+    if (!k) return false
+    if (next) { take(c, k, next); setSaid({ text: done, ok: true }); return true }
+    setSaid({ text: 'できませんでした。開き直してから、もう一度お試しください。', ok: false })
+    void getTomariView(c, reads).then(v => take(c, k, v))
+    return false
+  }, [take, reads, onScreen])
+
+  const rows = useMemo(() => memoRows(view, titles), [view, titles])
+  const overlay = useMemo(() => memoryOpen && companyId && conversationId ? (
+    <TomariMemoryPanel rows={rows.rows} unreadable={rows.unreadable} readOnly={!!view?.readOnly} health={view?.health ?? 'ok'}
+      face={face(24)} said={said} onClose={() => setMemoryOpen(false)}
+      onFix={async (lineId, text) => {
+        if (!view) return ''
+        const ok = after(companyId, await setTomariMemoLine(companyId, lineId, text, writes), '直しました。次に話しかけたときから、直したメモで話します。')
+        return ok ? null : '直せませんでした。'
+      }}
+      onForget={lineId => {
+        if (!view) return
+        void forgetTomariMemoLine(companyId, lineId, writes)
+          .then(next => after(companyId, next, '忘れました。とまりは頭の中を新しくして、直したメモだけを持って続けます。'))
+      }}
+      onForgetAll={() => {
+        if (!view) return
+        void forgetAllTomari(companyId, conversationId, writes).then(next => {
+          // The conversation was emptied underneath: its tab starts again from the file.
+          if (after(companyId, next, '全部忘れました。')) setGeneration(g => g + 1)
+        })
+      }} />
+  ) : null, [memoryOpen, companyId, conversationId, rows, view, face, said, after, writes])
+
+  const pinned = useMemo<TomariPinned | null>(() => {
+    if (!companyId || !conversationId) return null
+    const c = companyId
+    return {
+      conversationId,
+      generation,
+      row: ({ active, onOpen }) => (
+        <button type="button" onClick={onOpen} aria-current={active ? 'page' : undefined} data-tomari-pinned
+          className={`mb-2 mt-1 flex w-full items-center gap-2 rounded-control border px-2 py-2 text-left focus-visible:outline-focus-ring ${active ? 'border-selected-border bg-selected-bg' : 'border-[color:var(--color-border)] bg-surface-raised hover:bg-surface-sunken'}`}>
+          {face(32)}
+          <span className="min-w-0 flex-1">
+            <span className="block text-small font-strong text-text">{WATCH_NAME}</span>
+            <span className="block truncate text-caption font-normal text-text-muted">{TOMARI_ROW_LINE}</span>
+          </span>
+        </button>
+      ),
+      kept: {
+        store,
+        assistant: { name: WATCH_NAME, icon: face(24) },
+        strip: (
+          <div data-tomari-strip className="flex flex-shrink-0 items-center gap-2 border-b border-[color:var(--color-border)] px-3 py-1 text-caption font-normal text-text-muted">
+            {face(16)}<span className="min-w-0 flex-1 truncate">{TOMARI_STRIP_LINE}</span>
+            <button type="button" aria-expanded={memoryOpen} onClick={() => { setSaid(null); setMemoryOpen(o => !o) }}
+              className="rounded-control px-1.5 py-0.5 text-link hover:bg-surface-sunken">{TOMARI_MEMORY_TITLE}</button>
+          </div>
+        ),
+        overlay,
+        linesAfter: compactionLines(view),
+        emptyHint: TOMARI_EMPTY_HINT,
+        placeholder: TOMARI_PLACEHOLDER,
+        beforeContinue: () => continueTomari(c, conversationId, writes),
+      },
+    }
+  }, [companyId, conversationId, generation, face, store, memoryOpen, overlay, view, writes])
+
+  return { pinned }
+}
