@@ -53,7 +53,6 @@ import { RECORD_ID_RE } from '../../../shared/core/records'
 import { JOB_PROPOSAL_INSTRUCTIONS, JOB_PROPOSAL_PLACES_TOOL, jobCandidateSummaryForAi, jobProposalRefusalForAi, jobProposalToolSpecs } from './job-proposal-tools'
 import { isJobCandidateId } from '../../../shared/core/job-proposals'
 import type { JobProposalCardRef } from '../../shared/job-proposals'
-import type { TurnTools } from '../../shared/tomari-tools'
 
 export const RECORDS_SERVER = 'acb_records'
 export const recordToolId = (name: string) => `mcp__${RECORDS_SERVER}__${name}`
@@ -124,19 +123,19 @@ export interface RecordToolSpec extends RecordToolDescriptor {
 }
 
 /**
- * What a turn's record tools leave out (`client/shared/tomari-tools.ts`, とまり design §5-2, D7, D19); absent = an
- * ordinary consultation's tools. `actionsAtRequest: false` — no action the AI may run only at the member's request
+ * What a narrowed turn's record tools leave out (`client/shared/turn-tools.ts`, the same two fields; first とまり's,
+ * design §5-2, D7, D19); absent = an ordinary consultation's tools. `actionsAtRequest: false` — no action the AI may run only at the member's request
  * and none that ends the record (完了・終わりにする・アーカイブ・AI が判断して終わりにする … become the member's own press on
  * a card), and no undo. `othersInRecords: false` — records_create makes only the member's own owner-only record and
  * refuses any person field (an assignee, a reviewer); no action that takes a person or tells anyone (`notify`).
  */
-export type RecordTurnTools = Pick<TurnTools, 'actionsAtRequest' | 'othersInRecords'>
+export interface RecordTurnTools { actionsAtRequest: boolean; othersInRecords: boolean }
 
-/** とまり's words for records_create (no placement, no other person: T8's 頼む案 card asks someone else). */
+/** A narrowed turn's words for records_create (no placement, no other person: a card asks someone else). */
 const OWN_RECORD_WORDS = 'ここで作れるのは、メンバー本人だけに見える自分用の記録だけ（担当は本人、ほかの人には見えない）。担当・確かめる人など人の欄は入れない（入れると断られる）。' +
   'ほかの人に頼む・部署に出すことは、この道具ではできない。 / Only the member\'s own owner-only record (assigned to them, seen by no one else); never a person field (refused). Asking someone else or a department is not done with this tool.'
 
-/** The person fields of a type (kind `person`): what only another path may set for とまり. */
+/** The person fields of a type (kind `person`): what a narrowed turn's create may not set. */
 function personFields(t: TypeDefinition): string[] {
   return Object.entries(t.fields).filter(([, f]) => f.kind === 'person').map(([name]) => name)
 }
@@ -624,7 +623,7 @@ export function actionToolSpecs(types: TypeDefinition[], place: { department?: s
       // on the 全社 tab, 全社 said on purpose (records.md "全社 is a choice"); an unattended run says neither.
       // 全社 said by the AI goes without the screen's hints and as 「部署のやること」 (`personal: false`), so a server from
       // before `place` (which ignores it) places a request in the whole company too, never in the screen's department.
-      // とまり (othersInRecords false): always the member's own owner-only record; a person field is refused before the call.
+      // A narrowed turn (othersInRecords false): always the member's own owner-only record; a person field is refused first.
       ...(othersInRecords ? {} : {
         check: (input: Record<string, unknown>) => {
           const t = types.find(x => x.name === input.type)
@@ -648,10 +647,10 @@ export function actionToolSpecs(types: TypeDefinition[], place: { department?: s
     for (const [name, a] of Object.entries(t.actions)) {
       // Only the server's own services run it (`who: [system]`, interaction 8's 「受信トレイから外れた」).
       if (isSystemOnly(a.who)) continue
-      // とまり (design §5-2, D19): an action the AI may run only at the member's request, or one that ends the record
+      // A narrowed turn (とまり design §5-2, D19): an action the AI may run only at the member's request, or one that ends the record
       // (its `to` a final state: 完了・中止・AI が判断して終わりにする …), is the member's own press on a card.
       if (!actionsAtRequest && (!a.who.includes('ai') || (a.to !== null && t.final.includes(a.to)))) continue
-      // とまり (D7, §1-2 「人に頼む・知らせる」はしない): an action that takes a person (担当を替える, 見てもらう …) or tells
+      // A narrowed turn (D7, §1-2 「人に頼む・知らせる」はしない): an action that takes a person (担当を替える, 見てもらう …) or tells
       // anyone (`notify`: handing a prepared やること to its assignee, 期限を変える …) — T8's card, not a tool.
       if (!othersInRecords && (actionNamesPerson(t, name, a.args) || a.notify.length > 0)) continue
       const tool = `${t.name}__${name}`
@@ -1090,7 +1089,7 @@ export interface RecordToolsOptions {
   /** Card ids (default: random). */
   newId?: () => string
   now?: () => Date
-  /** What this turn's tools leave out (とまり, `RecordTurnTools`); absent = an ordinary consultation's. */
+  /** What this turn's tools leave out (a narrowed turn, `RecordTurnTools`); absent = an ordinary consultation's. */
   tools?: RecordTurnTools
 }
 

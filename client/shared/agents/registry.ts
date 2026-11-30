@@ -42,6 +42,13 @@ export interface AgentModel<Id extends string = string> {
   readonly cliModel: string
 }
 
+/**
+ * Which of the agent's own tools a chat turn has (`ownTools` on the request): `all`, or `read` — only its own read and
+ * question tools, and no MCP server but the app's. An allowlist, not a list of what is taken away: a tool a newer CLI
+ * adds is not given by default. Only an agent with `capabilities.dropsOwnTools` runs a `read` turn.
+ */
+export type OwnTools = 'all' | 'read'
+
 export interface AgentCapabilities {
   /**
    * A native agent (CLI) that owns its system prompt, tools and session: the

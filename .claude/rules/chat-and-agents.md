@@ -11,7 +11,9 @@ paths:
   - "client/electron/chat-turns.ts"
   - "client/electron/chat-tools.ts"
   - "client/shared/tomari-tools.ts"
-  - "client/electron/features/chat/tomari-turn.ts"
+  - "client/electron/features/chat/narrowed-turn.ts"
+  - "client/shared/turn-tools.ts"
+  - "client/electron/features/tomari/turn.ts"
   - "client/tests/tomari-tools.test.ts"
   - "client/electron/agent-interactions.ts"
   - "client/electron/claude-oneshot.ts"
@@ -599,18 +601,23 @@ repeats (PR D)").
   `tests/ui/chat-panel.spec.ts` 「own words: …」 (the composer's send and 「再生成」 carry the mark, a Skill's 実行 none) —
   mutation-checked.
 
-## とまり's tools (とまり design 2026-11-30 §3-1, §5-2, piece T5)
+## Narrowed turns and とまり's tools (とまり design 2026-11-30 §3-1, §5-2, piece T5)
 
-The tools are split, not described (owner: 「説明文で頼むのではなく、道具で分ける」). `client/shared/tomari-tools.ts`
-(pure) answers what a turn gets from one input, whether it is とまり's (`turnTools({ tomari })`: `TOMARI_TOOLS` /
-`CONSULTATION_TOOLS`); main applies it. Which conversation is とまり's is T10's answer, handed in as
-`ChatServerConfigDeps.tomari.isTomari` (`features/chat/server-config.ts`); absent, every turn is as before.
+The tools are split, not described (owner: 「説明文で頼むのではなく、道具で分ける」). The general part names no special
+conversation: `client/shared/turn-tools.ts` (`TurnTools`, `CONSULTATION_TOOLS`, `agentCanNarrowTo`) and
+`features/chat/narrowed-turn.ts` (`TurnNarrowing` — which conversations are narrowed, `NarrowedTurn` — their tools,
+refusal and own reads; `narrowedConnection`, installed as `ChatServerConfig.createConnection`; `turnToolsOf`).
+`ChatServerConfigDeps.narrowing` is handed in by the composition root; absent, every turn is as before. とまり's
+narrowing is `features/tomari/turn.ts` `tomariTurnNarrowing({ isTomari, reads })` with `client/shared/tomari-tools.ts`
+(`TOMARI_TOOLS`, `tomariAgentRefusal`) — the one place that says "this is とまり" (T4, T6, T10 reuse it); main.ts builds it
+(T10) with `insightsListProvider` and `tomariRequestsProvider`. **Only とまり's own modules and `main.ts` import とまり's
+modules**, types too (`architecture-boundaries.test.ts`; a general module takes the port instead).
 
 - とまり never gets: any of the agent's own tools but its read and question tools, nor an MCP server the app did not
   start (request `ownTools: 'read'`; Claude Code: the allowlist `tools: CLAUDE_READ_ONLY_TOOLS` — Read, Glob, Grep,
   AskUserQuestion, ToolSearch — so a tool a newer CLI adds is not given by default, `strictMcpConfig: true` — the
   member's claude.ai connectors, `.mcp.json` and plugins' servers do not load —, and `CLAUDE_READ_ONLY_DENIED` as a
-  second layer); 「Web で調べる」 and 「ブラウザ操作」 (their factories answer nothing, and `features/chat/tomari-turn.ts`
+  second layer); 「Web で調べる」 and 「ブラウザ操作」 (their factories answer nothing, and `narrowedConnection`
   strips them from every model request of the conversation — first turn, resume, recovery — as the one choke point,
   installed as `ChatServerConfig.createConnection`); Google Drive's tools; the inbox's judgement and reply check (its
   tools are made as for a read token); record actions the AI may run only at the member's request (no `ai` in `who`)
@@ -619,7 +626,7 @@ The tools are split, not described (owner: 「説明文で頼むのではなく�
   prepared やること handed over, 期限を変える) — and its `records_create` makes only the member's own owner-only record:
   no `personal` / `folder` / `place`, `personal: true` sent, a person field (`assignee`, `reviewer`) refused before any
   call (`OTHERS_NOT_HERE`; T8's 頼む案 card asks someone else, D7). `records/tools.ts` `RecordTurnTools`,
-  `records/tool-providers.ts` `tools`.
+  `records/tool-providers.ts` `tools` (and the turn's `reads`, handed in with its narrowing).
 - とまり gets two reads on its record token: `insights_list` (`features/insights/tool.ts`: the watch's answer for the
   member's session, read again past a minute; an unconfirmed answer — off line, never checked — gives no items; each
   record read again with the turn's token, an unreadable one left out and only counted) and `tomari_requests_list`
@@ -627,8 +634,8 @@ The tools are split, not described (owner: 「説明文で頼むのではなく�
   with the turn's token, an unreadable one leaves no id or title, only `notShownRecords`; a request whose every record
   is out of sight says `unknown`; records past the call's 40 reads are `recordsNotReadNow`, never called lost; a
   handed-off consultation named from this PC's history or `gone`). Titles are outside values.
-- An agent without `dropsOwnTools` (Codex, the API key) refuses とまり's turn (`TOMARI_AGENT_REFUSAL`, also
-  `tomariAgentRefusal` for the screen), and refuses a request with `ownTools: 'read'` itself: a restriction that is
+- An agent without `dropsOwnTools` (Codex, the API key) refuses a narrowed `read` turn (とまり's:
+  `TOMARI_AGENT_REFUSAL`, also `tomariAgentRefusal` for the screen, which also needs `recordsMcp`), and refuses a request with `ownTools: 'read'` itself: a restriction that is
   not in force is never believed to be. Codex's とまり (design §5-3) waits until its turn can go without them.
 - Still offered (owner's call): the agent's file reads (Read / Glob / Grep, the company-file tools; design §4-3 wants
   none), connector plugins' reads and update cards, mail drafts (sent only by the member's press), job proposals,

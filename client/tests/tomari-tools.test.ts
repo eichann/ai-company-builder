@@ -18,15 +18,17 @@ import { createClaudeConnection, CLAUDE_READ_ONLY_TOOLS, type ClaudeConnectionCo
 import { createApiConnection } from '../electron/agents/anthropic-api'
 import { createCodexConnection } from '../electron/agents/codex'
 import type { AgentConnection } from '../electron/agents/connection'
-import { tomariNarrowedConnection } from '../electron/features/chat/tomari-turn'
+import { narrowedConnection, turnToolsOf } from '../electron/features/chat/narrowed-turn'
+import { tomariTurnNarrowing } from '../electron/features/tomari/turn'
 import { createChatServerConfig, type ChatServerConfigDeps } from '../electron/features/chat/server-config'
 import { actionToolSpecs, createRecordTools } from '../electron/records/tools'
 import { recordToolProviders } from '../electron/records/tool-providers'
 import { RecordsApiError, type RecordTurnAccess } from '../electron/records/api'
-import { createInsightsTool } from '../electron/features/insights/tool'
-import { createTomariTools } from '../electron/features/tomari/tools'
+import { createInsightsTool, insightsListProvider } from '../electron/features/insights/tool'
+import { createTomariTools, tomariRequestsProvider } from '../electron/features/tomari/tools'
 import { AGENTS, AGENT_IDS } from '../shared/agents/registry'
-import { CONSULTATION_TOOLS, TOMARI_AGENT_REFUSAL, TOMARI_TOOLS, tomariAgentRefusal, turnTools } from '../shared/tomari-tools'
+import { TOMARI_AGENT_REFUSAL, TOMARI_TOOLS, tomariAgentRefusal } from '../shared/tomari-tools'
+import { CONSULTATION_TOOLS } from '../shared/turn-tools'
 import { NO_INSIGHTS, type InsightsState } from '../shared/insights'
 import { emptyTomariState, type TomariRequestEntry } from '../shared/tomari-file'
 import { coreTypeDefinitions } from '../../shared/core/core-types'
@@ -34,17 +36,28 @@ import { coreTypeDefinitions } from '../../shared/core/core-types'
 const TYPES = coreTypeDefinitions()
 const TOMARI = 'tomari-conv'
 const isTomari = (id: string) => id === TOMARI
+/** とまり's narrowing as the composition root builds it (T10): its conversation, and its two reads. */
+const narrowing = tomariTurnNarrowing({
+  isTomari,
+  reads: companyId => [
+    insightsListProvider({ insights: async () => NO_INSIGHTS })(companyId),
+    tomariRequestsProvider({ store: { read: () => null }, consultationTitle: () => null })(companyId),
+  ],
+})
 
 // ─── The selection ──────────────────────────────────────────────────────────────────────────
 
 test('とまり\'s turn lacks file writing, shell, web, browser, Drive, actions at request and others; a consultation keeps them', () => {
-  assert.equal(turnTools({ tomari: true }), TOMARI_TOOLS)
-  assert.equal(turnTools({ tomari: false }), CONSULTATION_TOOLS)
+  assert.equal(turnToolsOf(narrowing, TOMARI), TOMARI_TOOLS)
+  assert.equal(turnToolsOf(narrowing, 'other'), CONSULTATION_TOOLS)
+  assert.equal(turnToolsOf(undefined, TOMARI), CONSULTATION_TOOLS)
+  // An isTomari that throws narrows (never wider).
+  assert.equal(turnToolsOf(tomariTurnNarrowing({ isTomari: () => { throw new Error('x') }, reads: () => [] }), 'other'), TOMARI_TOOLS)
   assert.deepEqual({ ...TOMARI_TOOLS }, {
-    ownTools: 'read', webResearch: false, browser: false, drive: false, actionsAtRequest: false, othersInRecords: false, tomariReads: true,
+    ownTools: 'read', webResearch: false, browser: false, drive: false, actionsAtRequest: false, othersInRecords: false,
   })
   assert.deepEqual({ ...CONSULTATION_TOOLS }, {
-    ownTools: 'all', webResearch: true, browser: true, drive: true, actionsAtRequest: true, othersInRecords: true, tomariReads: false,
+    ownTools: 'all', webResearch: true, browser: true, drive: true, actionsAtRequest: true, othersInRecords: true,
   })
 })
 
@@ -54,6 +67,10 @@ test('とまり runs only on an agent the registry says can go without its own t
     assert.equal(tomariAgentRefusal(can), can.dropsOwnTools && can.recordsMcp ? null : TOMARI_AGENT_REFUSAL, id)
   }
   assert.equal(AGENTS['claude-code'].capabilities.dropsOwnTools, true)
+  // Its reads ride on the company map's tools: an agent without them cannot run it either.
+  assert.equal(tomariAgentRefusal({ dropsOwnTools: true, recordsMcp: false }), TOMARI_AGENT_REFUSAL)
+  assert.equal(tomariAgentRefusal({ dropsOwnTools: false, recordsMcp: true }), TOMARI_AGENT_REFUSAL)
+  assert.equal(tomariAgentRefusal({ dropsOwnTools: true, recordsMcp: true }), null)
   assert.equal(AGENTS.codex.capabilities.dropsOwnTools, false)
   assert.equal(AGENTS['api-key'].capabilities.dropsOwnTools, false)
 })
@@ -121,7 +138,7 @@ const builtTools = {
 
 test('とまり\'s requests go without its own tools, 「Web で調べる」 and 「ブラウザ操作」 even when a caller built them', () => {
   const { connection, seen } = fakeConnection()
-  const narrowed = tomariNarrowedConnection(connection, 'claude-code', isTomari)
+  const narrowed = narrowedConnection(connection, 'claude-code', narrowing)
   narrowed.createChatModel({ appSessionId: TOMARI, ...builtTools })
   assert.equal(seen[0].ownTools, 'read')
   assert.equal(seen[0].webResearch, undefined)
@@ -136,7 +153,7 @@ test('とまり\'s requests go without its own tools, 「Web で調べる」 and
 test('とまり\'s turn on an agent without dropsOwnTools is refused before the agent is asked', () => {
   for (const id of ['codex', 'api-key'] as const) {
     const { connection, seen } = fakeConnection()
-    assert.throws(() => tomariNarrowedConnection(connection, id, isTomari).createChatModel({ appSessionId: TOMARI }), { message: TOMARI_AGENT_REFUSAL })
+    assert.throws(() => narrowedConnection(connection, id, narrowing).createChatModel({ appSessionId: TOMARI }), { message: TOMARI_AGENT_REFUSAL })
     assert.equal(seen.length, 0)
   }
 })
@@ -144,7 +161,7 @@ test('とまり\'s turn on an agent without dropsOwnTools is refused before the 
 test('the chat server config: とまり\'s conversation gets no 「Web で調べる」 or 「ブラウザ操作」, and its connection is narrowed', () => {
   const plans = { requestAvailable: () => true, request: async () => ({}) }
   const deps = {
-    tomari: { isTomari, store: { read: () => null }, insights: async () => NO_INSIGHTS },
+    narrowing,
     browserPlans: plans, history: { get: () => undefined },
     claudeCli: { path: () => '/none' }, shellEnv: { env: () => ({}) },
   } as unknown as ChatServerConfigDeps
@@ -162,7 +179,7 @@ test('the chat server config hands とまり\'s conversation its narrowed record
   const names = async (conversationId: string) => {
     const { access } = fakeAccess()
     const deps = {
-      tomari: { isTomari, store: { read: () => null }, insights: async () => NO_INSIGHTS },
+      narrowing,
       records: { openTurnFor: async () => ({ access }) }, history: { get: () => undefined }, privateFolders: { readable: () => [] }, claudeCli: {}, shellEnv: {},
     } as unknown as ChatServerConfigDeps
     const made = await createChatServerConfig(deps).createRecordTools!({ companyId: 'co', conversationId, agent: 'claude-code', actions: true, memberTurn: true })
@@ -172,8 +189,10 @@ test('the chat server config hands とまり\'s conversation its narrowed record
   const tomari = await names(TOMARI)
   assert.ok(!tomari.includes('task__complete') && !tomari.includes('task__assign'))
   assert.ok(tomari.includes('insights_list') && tomari.includes('tomari_requests_list'))
+  assert.ok(tomari.includes('inbox_read') && !tomari.includes('inbox_judge'), 'the providers get the narrowed tools too')
   const other = await names('other')
   assert.ok(other.includes('task__complete') && other.includes('task__assign') && !other.includes('insights_list'))
+  assert.ok(other.includes('inbox_judge'))
 })
 
 // ─── The record tools ─────────────────────────────────────────────────────────────────────────
@@ -248,8 +267,7 @@ async function providerTools(tools: typeof TOMARI_TOOLS | undefined) {
   const providers = recordToolProviders({
     drivePicking: { pick: async () => ({ ok: false, reason: 'cancelled', message: 'x' }) } as never,
     paths: {} as never, privateFolders: { readable: () => [] },
-    tomariReads: { store: { read: () => null }, insights: async () => NO_INSIGHTS, consultationTitle: () => null },
-  }, { companyId: 'co', companyRoot: null, conversationId: 'c', ...(tools ? { tools } : {}) })
+  }, { companyId: 'co', companyRoot: null, conversationId: 'c', ...(tools ? { tools, reads: narrowing.turnOf(TOMARI)!.reads!('co') } : {}) })
   const made = await Promise.all(providers.map(p => p(access, undefined, { features: { inbox: true } as never }).catch(() => null)))
   return { names: made.flatMap(m => m?.specs.map(s => s.name) ?? []), calls }
 }

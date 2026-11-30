@@ -1,5 +1,5 @@
 // 気づき for とまり's AI (とまり design 2026-11-30 §4-5, piece T5): `insights_list`, read only. Rides on the turn's record
-// token (`records/tool-providers.ts`), offered only in とまり's turn (`client/shared/tomari-tools.ts` `tomariReads`).
+// token (`records/tool-providers.ts`), handed in only with とまり's turn (`features/tomari/turn.ts` `reads`).
 //
 // Only what the member can see now:
 // - the list is the watch's answer for the member's own session (`watch.ts`), read again when older than a minute
@@ -12,7 +12,7 @@ import { z } from 'zod'
 import { OUTSIDE_VALUE_NOTE, outsideValue } from '../../../../shared/core/outside-text'
 import { RECORD_ID_RE } from '../../../../shared/core/records'
 import type { RecordTurnAccess } from '../../records/api'
-import type { ExtraRecordTools, RecordToolDescriptor } from '../../records/tools'
+import type { ExtraRecordTools, RecordToolDescriptor, RecordToolProvider } from '../../records/tools'
 import type { InsightsState } from '../../../shared/insights'
 
 export const INSIGHTS_LIST_TOOL = 'insights_list'
@@ -59,4 +59,9 @@ export function createInsightsTool(deps: InsightsToolDeps, companyId: string, ac
       })
     },
   }
+}
+
+/** The provider of a company's 気づき for a turn that reads them (とまり's: features/tomari/turn.ts `reads`). */
+export function insightsListProvider(deps: InsightsToolDeps): (companyId: string) => RecordToolProvider {
+  return companyId => (access, signal) => Promise.resolve(createInsightsTool(deps, companyId, access, signal))
 }

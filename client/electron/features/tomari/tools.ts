@@ -1,6 +1,6 @@
 // 「頼んだこと」 for とまり's AI (とまり design 2026-11-30 §3-3, §4-3, §4-5, piece T5): `tomari_requests_list`, read only,
-// from とまり's own file (T2, `store.ts`). Rides on the turn's record token (`records/tool-providers.ts`), offered only
-// in とまり's turn (`client/shared/tomari-tools.ts` `tomariReads`).
+// from とまり's own file (T2, `store.ts`). Rides on the turn's record token (`records/tool-providers.ts`), handed in
+// with とまり's turn only (`turn.ts` `reads`, `tomariRequestsProvider`).
 //
 // Only what the member can see now:
 // - the file read is the signed-in member's own for this company (the store's folder is per account), read at the call;
@@ -16,7 +16,7 @@ import { OUTSIDE_VALUE_NOTE, outsideValue } from '../../../../shared/core/outsid
 import { RECORD_ID_RE } from '../../../../shared/core/records'
 import type { RecordDetail } from '../../../../shared/types/records'
 import type { RecordTurnAccess } from '../../records/api'
-import type { ExtraRecordTools, RecordToolDescriptor } from '../../records/tools'
+import type { ExtraRecordTools, RecordToolDescriptor, RecordToolProvider } from '../../records/tools'
 import { TOMARI_REQUEST_STATE_WORDS, tomariRequestOrder } from '../../../shared/tomari-requests'
 import type { TomariRequestEntry } from '../../../shared/tomari-file'
 import type { TomariStore } from './store'
@@ -98,4 +98,9 @@ export function createTomariTools(deps: TomariToolDeps, companyId: string, acces
     })
     return { found, checked: new Set(ids) }
   }
+}
+
+/** The provider of a company's 「頼んだこと」 for とまり's turn (`turn.ts` `reads`), on the turn's record token. */
+export function tomariRequestsProvider(deps: TomariToolDeps): (companyId: string) => RecordToolProvider {
+  return companyId => (access, signal) => Promise.resolve(createTomariTools(deps, companyId, access, signal))
 }

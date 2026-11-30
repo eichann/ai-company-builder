@@ -46,18 +46,7 @@ import { taskTopicOf, topicAfterTaskMade } from '../../../shared/consultation-ta
 import { browserRequestForTurn, type BrowserRequestPlans } from '../../browser-request/tools'
 import { browserInspectForTurn, type BrowserBrowsePlans, type BrowserInspectPlans, type BrowserWorkPlans, type BrowserWritePlans } from '../../browser-request/inspect-tool'
 import type { BrowserSkillDraftPlans } from '../../browser-request/skill-draft-tool'
-import { turnTools } from '../../../shared/tomari-tools'
-import { tomariNarrowedConnection } from './tomari-turn'
-import type { InsightsToolDeps } from '../insights/tool'
-import type { TomariToolDeps } from '../tomari/tools'
-
-/**
- * とまり's turn (とまり design 2026-11-30, piece T5; T10 hands it in): which conversation is とまり's, and what its read
- * tools read. Absent = no とまり: every turn is an ordinary consultation's, exactly as before.
- */
-export interface TomariTurnDeps extends InsightsToolDeps, Pick<TomariToolDeps, 'store'> {
-  isTomari: (conversationId: string) => boolean
-}
+import { narrowedConnection, turnToolsOf, type TurnNarrowing } from './narrowed-turn'
 
 export interface ChatServerConfigDeps {
   config: ConfigStore
@@ -136,7 +125,11 @@ export interface ChatServerConfigDeps {
   skillShelf?: Pick<SkillShelfStore, 'managedPaths' | 'turn'>
   /** Before every AI turn: a browser login kept on this PC goes first unless the turn is enclosed (agent-browser.md "Keeping a login on disk"). */
   beforeAiTurn?: ChatServerConfig['beforeAiTurn']
-  tomari?: TomariTurnDeps
+  /**
+   * Conversations whose turn has fewer tools (features/chat/narrowed-turn.ts; とまり's: features/tomari/turn.ts, handed
+   * in by main.ts). Absent = every turn is an ordinary consultation's, exactly as before.
+   */
+  narrowing?: TurnNarrowing
 }
 
 function hostOf(url: string): string | undefined {
@@ -146,14 +139,11 @@ function hostOf(url: string): string | undefined {
 export function createChatServerConfig(deps: ChatServerConfigDeps): ChatServerConfig {
   // 「Web で調べる」: calls per conversation, for the app's lifetime.
   const webResearchBudget = createWebResearchBudget()
-  // The tools of a conversation's turn (client/shared/tomari-tools.ts): とまり's for とまり's conversation, else today's.
-  const toolsOf = (conversationId: string | null | undefined) => turnTools({ tomari: !!conversationId && deps.tomari?.isTomari(conversationId) === true })
-  const tomariReads = deps.tomari
-    ? { store: deps.tomari.store, insights: deps.tomari.insights, consultationTitle: (companyId: string, sessionId: string) => deps.history.get(companyId, sessionId)?.title ?? null }
-    : undefined
+  // The tools of a conversation's turn: a narrowed one's (client/shared/turn-tools.ts), else today's.
+  const toolsOf = (conversationId: string | null | undefined) => turnToolsOf(deps.narrowing, conversationId)
   return {
-    // Every model request of とまり's conversation goes without the tools it must not have (features/chat/tomari-turn.ts).
-    createConnection: (id, host) => tomariNarrowedConnection(createAgentConnection(id, host), id, deps.tomari?.isTomari),
+    // Every model request of a narrowed conversation goes without the tools it must not have (features/chat/narrowed-turn.ts).
+    createConnection: (id, host) => narrowedConnection(createAgentConnection(id, host), id, deps.narrowing),
     getAuthMode: () => deps.config.authMode(),
     getApiKey: deps.apiKey,
     // Unset → 'auto'. A mode the user saved explicitly is kept as-is.
@@ -242,7 +232,8 @@ export function createChatServerConfig(deps: ChatServerConfigDeps): ChatServerCo
       // A company without the shared folder: its folder is the member's own working folder (Drive's words say so).
       const workingFolder = !!companyRoot && deps.workingFolders?.has(companyRoot) === true
       const tools = toolsOf(conversationId)
-      const toolProviders = recordToolProviders({ ...deps, tomariReads }, { companyId, companyRoot: companyRoot ?? null, topicTask, conversationId, onDriveOverwrite, workingFolder, tools })
+      const reads = deps.narrowing?.turnOf(conversationId)?.reads?.(companyId)
+      const toolProviders = recordToolProviders(deps, { companyId, companyRoot: companyRoot ?? null, topicTask, conversationId, onDriveOverwrite, workingFolder, tools, ...(reads ? { reads } : {}) })
       const onRecordChanged = deps.recordsChanged ? () => deps.recordsChanged?.(companyId) : undefined
       // A task the AI makes in a consultation without a topic becomes its topic (consultation-task.ts).
       const onRecordCreated = (made: { id: unknown; type: unknown }) => {
@@ -263,7 +254,7 @@ export function createChatServerConfig(deps: ChatServerConfigDeps): ChatServerCo
       .filter(s => s.topicRecordId === recordId && s.id !== exceptConversationId)
       .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))
       .map(s => s.title),
-    // とまり: no 「Web で調べる」 (its words are not told either); 調べもの goes to an ordinary consultation.
+    // A narrowed turn: no 「Web で調べる」 (its words are not told either); 調べもの goes to an ordinary consultation.
     createWebResearch: ({ agent, conversationId, signal }) => (!toolsOf(conversationId).webResearch ? undefined : {
       tools: createWebResearchTools({
         budget: webResearchBudget, conversationId, signal,
@@ -285,7 +276,7 @@ export function createChatServerConfig(deps: ChatServerConfigDeps): ChatServerCo
     },
     requestInteraction: deps.requestInteraction,
     runAppCommand: deps.runAppCommand,
-    // とまり: no 「ブラウザ操作」 (handed to an ordinary consultation).
+    // A narrowed turn: no 「ブラウザ操作」 (it goes to an ordinary consultation).
     createBrowserRequest: turn => (toolsOf(turn.conversationId).browser ? browserRequestForTurn(deps.browserPlans, turn) : undefined),
     createBrowserInspect: turn => (!toolsOf(turn.conversationId).browser ? undefined : browserInspectForTurn(deps.browserInspections, turn, deps.browserWrites, deps.browserBrowses, deps.browserWorks, deps.browserSkillDrafts)),
     requestToolApproval: (toolName, toolInput, toolUseId, appSessionId, reason) => deps.toolApprovals.request(toolName, toolInput, toolUseId, appSessionId, reason),

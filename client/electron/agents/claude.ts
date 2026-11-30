@@ -60,7 +60,7 @@ export const CLAUDE_UNATTENDED_DENIED_TOOLS: readonly string[] = [
   'Bash', 'BashOutput', 'KillShell', 'WebFetch', 'WebSearch', 'Write', 'Edit', 'MultiEdit', 'NotebookEdit', 'Task', 'Agent',
 ]
 /**
- * A turn with only its own read tools (`ownTools: 'read'`, とまり: client/shared/tomari-tools.ts): the built-in tools it
+ * A turn with only its own read tools (`ownTools: 'read'`, client/shared/turn-tools.ts; とまり's): the built-in tools it
  * has, as an allowlist (`tools`), so a tool a newer CLI adds is not given by default. ToolSearch loads the app's
  * on-demand record tools.
  */
