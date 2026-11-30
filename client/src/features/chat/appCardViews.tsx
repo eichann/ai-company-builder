@@ -1,4 +1,4 @@
-import type { ComponentType, ReactNode } from 'react'
+import { lazy, Suspense, type ComponentType, type ReactNode } from 'react'
 import type { AppCard, AppCardKind } from '../../../shared/app-card'
 import { appCardKindOf } from '../../../shared/app-card-kinds'
 import { PLUGIN_OPERATION_CARD } from '../../../shared/plugin-operations'
@@ -13,8 +13,8 @@ import { BROWSER_INSPECTION_CARD } from '../../../shared/browser-inspection'
 import { MINUTES_BUNDLE_CHOICE_CARD } from '../../../shared/minutes-app'
 import { MAIL_DRAFT_CARD } from '../../../shared/outbound-mail'
 import { DRIVE_OVERWRITE_CARD } from '../../../shared/drive-overwrite'
-import { ASK_PROPOSAL_CARD } from '../../../shared/ask-proposals'
-import { NUDGE_TEXT_CARD } from '../../../shared/nudge-texts'
+import { ASK_PROPOSAL_CARD, type AskProposalCardRef } from '../../../shared/ask-proposals'
+import { NUDGE_TEXT_CARD, type NudgeTextCardRef } from '../../../shared/nudge-texts'
 import { PluginOperationCard } from './components/PluginOperationCard'
 import { ShareProposalCard } from './components/ShareProposalCard'
 import { SettleProposalCard } from './components/SettleProposalCard'
@@ -23,8 +23,6 @@ import { AiAskedCardView } from './components/AiAskedCard'
 import { MinutesBundleChoiceCard } from './components/MinutesBundleChoiceCard'
 import { MailDraftCard } from './components/MailDraftCard'
 import { DriveOverwriteCard } from './components/DriveOverwriteCard'
-import { AskProposalCard } from './components/AskProposalCard'
-import { NudgeTextCard } from './components/NudgeTextCard'
 import { ApprovalCardView, BrowserInspectionCardView, BrowserPlanCardView, JobProposalCardView } from './components/ScreenAwareCards'
 
 // How the chat panel draws each of the app's cards (client/shared/app-card-kinds.ts): one entry per kind, so the panel
@@ -32,6 +30,20 @@ import { ApprovalCardView, BrowserInspectionCardView, BrowserPlanCardView, JobPr
 // `CardAnsweredContext` itself when it is pressed or put down.
 
 interface AppCardView { kind: AppCardKind; View: ComponentType<{ card: AppCard }> }
+
+/**
+ * A card not needed at start (とまり's 「頼む案」 and 「ひとこと」: only its turns draw them) loads with its first card, keeping
+ * the renderer's start-up JavaScript within its budget (scripts/check-bundle-size.mjs).
+ */
+function lazyCard<Card extends AppCard>(load: () => Promise<ComponentType<{ card: Card }>>): ComponentType<{ card: Card }> {
+  const Lazy = lazy(() => load().then(C => ({ default: C })))
+  function LazyCard({ card }: { card: Card }) {
+    return <Suspense fallback={null}><Lazy card={card} /></Suspense>
+  }
+  return LazyCard
+}
+const AskProposalCard = lazyCard<AskProposalCardRef>(() => import('./components/AskProposalCard').then(m => m.AskProposalCard))
+const NudgeTextCard = lazyCard<NudgeTextCardRef>(() => import('./components/NudgeTextCard').then(m => m.NudgeTextCard))
 
 function view<Card extends AppCard>(kind: AppCardKind<Card>, View: ComponentType<{ card: Card }>): AppCardView {
   return { kind: kind as unknown as AppCardKind, View: View as unknown as ComponentType<{ card: AppCard }> }
