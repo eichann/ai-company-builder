@@ -117,6 +117,11 @@ export interface ChatServerConfig extends AgentHost {
    * (consultation-task.ts). Read at each new file, so a task the AI made earlier in the turn counts.
    */
   consultationTopic?: (companyId: string, conversationId: string) => { topicRecordId?: string; topicDetached?: boolean } | null
+  /**
+   * A company file this consultation's AI created in a turn (a write where nothing was, finished ok:
+   * consultation-task.ts `newFilesOfCall`); never for an unattended step. Must not throw or block.
+   */
+  fileCreated?: (companyId: string, conversationId: string, companyPath: string) => void
   /** This PC's consultations about a record (their titles, newest first), but `exceptConversationId`: in a dropped record's summary. */
   consultationsAbout?: (companyId: string, recordId: string, exceptConversationId?: string) => string[]
   /**
@@ -701,8 +706,10 @@ export async function startChatServer(config: ChatServerConfig) {
         return records!.readDroppedRecord(id, about)
       })))
       : null
-    const onFileCreated = records && !aiTurnStep && companyId && appSessionId
+    const onFileCreated = (records || config.fileCreated) && !aiTurnStep && companyId && appSessionId
       ? (companyPath: string) => {
+        try { config.fileCreated?.(companyId, appSessionId, companyPath) } catch { /* who made a file is a nicety */ }
+        if (!records) return
         const task = topicOf()
         if (!task) return
         void records.linkNewFile(task, companyPath).then(async linked => {

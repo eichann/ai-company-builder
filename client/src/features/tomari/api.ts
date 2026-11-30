@@ -7,6 +7,7 @@ import type { TomariOpenResult, TomariScreenView } from '../../../shared/tomari-
 import { topicRecordTitle, type ConsultationTopic } from '../../../shared/consultation-topics'
 import type { TomariCallKey } from '../../../shared/tomari-settings'
 import type { TomariAnswerResult, TomariAskedView, TomariLiveStatus } from '../../../shared/tomari-asked'
+import type { TomariReviewResult, TomariReviewTarget } from '../../../shared/tomari-review'
 
 export type TomariReads = ElectronPort<'openTomari' | 'getTomariSession' | 'getTomariView' | 'onTomariChanged' | 'getConsultationTopics'>
 export type TomariWrites = ElectronPort<'saveTomariSession' | 'flushTomariSession' | 'setTomariMemoLine' | 'forgetTomariMemoLine' | 'forgetAllTomari' | 'continueTomari'>
@@ -123,6 +124,26 @@ export async function answerTomariAsked(companyId: string, conversationId: strin
 /** Today's status (state and kind, no words) of a handed consultation open in a tab とまり did not start (main translates it). */
 export async function observeTomariHandoff(companyId: string, sessionId: string, status: { state: TomariLiveStatus['state']; kind?: TomariLiveStatus['kind'] }, writes: TomariAskedWrites = window.electronAPI): Promise<void> {
   try { await writes.observeTomariHandoff(companyId, sessionId, status) } catch { /* the next change tells it again */ }
+}
+
+// ③ The choice after ［レビュー完了］ (piece T13, features/tomari/review-ipc.ts): main window only, where とまり is shown.
+export type TomariReviewPort = ElectronPort<'getTomariReviewTarget' | 'markOwnWords' | 'handTomariReview'>
+
+/** Where 「AI に直してもらう」 would go; null: とまり not shown (no choice: the review ends as it always did) or unknown. */
+export async function getTomariReviewTarget(companyId: string, document: string, port: TomariReviewPort = window.electronAPI): Promise<TomariReviewTarget | null> {
+  try { return (await port.getTomariReviewTarget(companyId, document)) ?? null } catch { return null }
+}
+
+/**
+ * 「AI に直してもらう」: a mark for exactly these words at this real press, in とまり's conversation (`chat:markOwnWords`),
+ * then main hands them on. Without a mark nothing is sent.
+ */
+export async function handTomariReview(companyId: string, conversationId: string, document: string, words: string, port: TomariReviewPort = window.electronAPI): Promise<TomariReviewResult> {
+  try {
+    const mark = (await port.markOwnWords(companyId, conversationId, words)).mark
+    if (!mark) return { ok: false, reason: 'not-pressed' }
+    return await port.handTomariReview(companyId, document, words, mark)
+  } catch { return { ok: false, reason: 'failed' } }
 }
 
 /** A settle card in とまり's conversation was pressed or declined (bookkeeping: its 「まだ押していないカード」). */

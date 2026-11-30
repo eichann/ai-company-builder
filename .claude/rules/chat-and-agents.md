@@ -912,7 +912,7 @@ field (`StoredAppCards`, part of `ChatSession` messages; the names are released 
 
 `client/shared/relay.ts` (pure, knows no とまり), the one mouth `electron/features/relay/mouth.ts` (`createRelayMouth`),
 とまり's wrapper `electron/features/tomari/relay.ts` (`createTomariRelay`: the only place that says "this is とまり").
-① ［答える］ and ③ the review hand-off are to use the same mouth; no other way of delivering words into a consultation.
+① ［答える］ and ③ the review hand-off (「After a review」) use the same mouth; no other way of delivering words into a consultation.
 
 - **Without a press only the person's own words**: `relayAuthorized` — `own-words` authority (a turn with this turn's
   redeemed marks, "The person's own words"): the words are `isOwnWordsFragment` of them **and** the target is the one
@@ -1092,6 +1092,41 @@ Files, research, Skills and browser work go from とまり to an ordinary consul
   the first. Test: `client/tests/tomari-handoff.test.ts`, `tests/ui/hidden-starts.spec.ts`
   (each guard mutation-checked).
 
+## After a review: 「AI に直してもらう」 (とまり design §2-4 場面2, §5-5, §6-1 #20, N15, piece T13)
+
+`client/shared/tomari-review.ts` (pure: what is handed on, the words), main's `features/tomari/review.ts` +
+`review-ipc.ts` (`tomari:reviewTarget`, `tomari:reviewHandOff`, main window only), the general
+`features/chat/made-files.ts`, the renderer's `features/tomari/reviewEnd.ts` (a small store fed by the editor's
+「完了した」, `files-and-editor.md` "Document review") and `components/TomariReviewChoice.tsx`.
+
+- **Only where とまり is shown**: after ［レビュー完了］ the renderer asks `tomari:reviewTarget` (T10's gate; null → no
+  box, the review ends as before). The box: 「AI に直してもらう」／「このまま（あとで）」; stage 1 asks every time (D23).
+  「人に見てもらう…」 (U5) is one more button there later. **Nothing starts until a press.**
+- **What goes**: the member's own comments of the review just completed (not resolved), each body verbatim and the words it
+  is about quoted as an outside title. Other people's completed reviews' comments and every reply (`others`) are never the
+  member's words: when there are any, 「AI に直してもらう」 first shows them and only ［ほかの人のコメントも伝える］ adds them, in one
+  outside-text block (`wrapOutsideText`); ［あなたのコメントだけ渡す］ sends none of their words. At most
+  `RELAY_MAX_CHARS` (2,000): longer is refused with a sentence, nothing sent.
+- **The press**: the renderer asks `chat:markOwnWords` in とまり's conversation for exactly the words, then
+  `tomari:reviewHandOff`; main redeems that mark for exactly those words (none → `not-pressed`, a press refused earlier
+  still uses its mark up), after the gate, for the member signed in (`forSignedIn`).
+- **Where**: the consultation that made the document in this app run (the chat server's `fileCreated` from the agents'
+  `onFileCreated`: a new file a consultation's turn wrote, never an unattended step's; `madeFiles`, memory only), if the
+  relay mouth's own rule (`relayTargetRefusal` on its `RelayTargets`) takes it — through the mouth with `pressed` authority:
+  its next turn, waiting while it works, the app's message (no power there), written first. It is tracked in 「頼んだこと」 on
+  the request handed to that consultation (an existing one is reused; else a new one whose handoff is that consultation,
+  `finished` and seen, so its tab's status moves it: T12's observe). Otherwise (unknown, gone, an automatic run's, after a
+  restart) とまり starts a new consultation through T7's queue with the words as its first message. Either way one app line
+  `TOMARI_REVIEW_LINE` in とまり's conversation (never starts its AI).
+- Known limits: the maker is known only for a file it **created** in this run (not one it only edited, not after a restart);
+  a consultation that only ever got ③'s words shows 「とまりから」 (⑥) as a handed one.
+- Tests: `client/tests/tomari-review.test.ts` (the words and parts; to the maker through the mouth, waiting while it works,
+  tracked, one request reused; no mark / gate off: nothing written or sent; unknown / automatic / gone → new consultation;
+  the IPC's main window and the mark used up; the made-files map; the chat server's `fileCreated`),
+  `tests/ui/doc-review.spec.ts` (hidden: no box; nothing before the choice; 「このまま」 sends nothing; the files byte for
+  byte; the others wait for the press and stay out of 「あなたのコメントだけ」; with the press, inside the outside block) —
+  mutation-checked.
+
 ## Instructions while the AI works (steering)
 
 `client/shared/steer.ts`, `agents/steering.ts`, `chat-turns.ts`; renderer side `useSteering` /
@@ -1171,7 +1206,7 @@ the server: `agent-events.md` ("Sending from the app").
 - **Where it is reported.** The host's `onToolEvent` (`AgentHostConfig`, plus `toolEventPaths`
   for home / userData); the chat server only adds `toolEventContext` (company, root, turn id, department) to
   the request. Each turn builds a tracker with `agents/tool-events.ts` `turnToolEvents`; every
-  emission is wrapped (a failing recorder never reaches the agent). With `toolEventContext.onFileCreated`
+  emission is wrapped (a failing recorder never reaches the agent). With `toolEventContext.onFileCreated` (also told to `ChatServerConfig.fileCreated`, which consultation made a file: "After a review")
   (a consultation about a task, `tasks-ui.md` "Consultations centre on the task") the tracker is
   wrapped by `watchNewFiles`: what a write is about to create is read when the call is decided or
   starts (`newFilesOfCall`, `client/shared/consultation-task.ts`: a `Write` / `writeFile` where

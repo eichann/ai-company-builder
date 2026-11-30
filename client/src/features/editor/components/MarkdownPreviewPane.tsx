@@ -8,6 +8,7 @@ import { findTextInMarkdown } from '../../doc-review/model'
 import type { SelectionSlot } from '../selectionSlot'
 import { Callout } from '../../../shared/ui/primitives'
 import { PRIMARY_ACTION } from '../../../shared/ui/buttonStyles'
+import { completeAndTell } from '../completeReview'
 
 interface Props {
   paneId: string
@@ -63,9 +64,10 @@ export function MarkdownPreviewPane({
       {review.saveError && frame.saveError({ failure: review.saveError, onDismiss: review.dismissSaveError })}
       {review.isReviewing && review.activeReview && frame.banner({
         activeReview: review.activeReview,
-        onComplete: review.completeReview,
+        onComplete: () => void completeAndTell(frame, filePath, review),
         onCancel: review.cancelReview,
       })}
+      {frame.completedChoice?.({ filePath })}
       {review.isViewingCompleted && review.activeReview && frame.completedBanner({
         activeReview: review.activeReview,
         onClose: () => { review.closeViewingReview(); setShowDiff(false) },

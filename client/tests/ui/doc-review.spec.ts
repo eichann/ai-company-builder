@@ -294,3 +294,90 @@ test('switching documents while the previous one still loads shows only the curr
   await expect(page.getByRole('button', { name: /佐藤/ })).toHaveCount(0)
   expectNoPageErrors(state)
 })
+
+// ③ とまり's choice after ［レビュー完了］ (piece T13, `features/tomari/components/TomariReviewChoice.tsx`).
+type TomariSeen = { targets: string[]; marks: Array<{ conversationId: string; text: string }>; handed: Array<{ document: string; words: string; mark: string }> }
+const tomariSeen = (page: Page) => page.evaluate(() => (window as unknown as { __acbTomari: TomariSeen }).__acbTomari)
+const choice = (page: Page) => page.getByRole('region', { name: 'レビューが終わりました' })
+
+/** A review of mine with one comment, completed; the disk right after completing. */
+async function reviewAndComplete(page: Page) {
+  await page.getByRole('button', { name: 'レビューする' }).click()
+  await selectText(page, '担当は営業部です')
+  await page.getByPlaceholder('コメントを入力... (⌘+Enter で送信)').fill('部署名を正式名称に')
+  await page.getByRole('button', { name: 'コメント', exact: true }).click()
+  await expect(page.getByText('部署名を正式名称に')).toBeVisible()
+  await page.getByRole('button', { name: 'レビュー完了' }).click()
+  await expect(page.getByRole('button', { name: 'レビュー履歴 (2)' })).toBeVisible()
+  return disk(page)
+}
+
+test('とまり hidden: completing a review offers nothing (the review ends as it always did)', async ({ page }) => {
+  const state = await openPreview(page, 'doc-review')
+  await reviewAndComplete(page)
+  await page.waitForTimeout(300)
+  await expect(choice(page)).toHaveCount(0)
+  expectNoPageErrors(state)
+})
+
+test('とまり shown: nothing starts before the choice; 「このまま」 sends nothing; the review files stay byte for byte', async ({ page }) => {
+  const state = await openPreview(page, 'doc-review', { tomari: 'maker' })
+  const completed = await reviewAndComplete(page)
+  // The review file is written exactly as without とまり (names and keys: the sidecar contract).
+  const mine = Object.keys(completed).filter(p => p !== `${DOC}.review.${SATO_REVIEW}.json` && /\.review\./.test(p))
+  expect(mine).toHaveLength(1)
+  expect(Object.keys(sidecar(completed, mine[0]).review)).toEqual([...REVIEW_KEYS, 'snapshot'])
+  expect(Object.keys(completed).filter(p => p.includes('.reply.'))).toEqual([])
+  await expect(choice(page)).toContainText('何も選ばなければ、何も始まりません')
+  await expect(choice(page)).toContainText('提案書のたたき台')
+  let seen = await tomariSeen(page)
+  expect(seen.targets).toEqual(['営業部/提案書.md'])
+  expect(seen.marks).toEqual([])
+  expect(seen.handed).toEqual([])
+  await choice(page).getByRole('button', { name: 'このまま（あとで）' }).click()
+  await expect(choice(page)).toContainText('何も始めていません')
+  seen = await tomariSeen(page)
+  expect(seen.marks).toEqual([])
+  expect(seen.handed).toEqual([])
+  expect(await disk(page)).toEqual(completed)
+  expectNoPageErrors(state)
+})
+
+test('「AI に直してもらう」: other people\'s comments wait for the member\'s press; 「あなたのコメントだけ」 sends none of their words', async ({ page }) => {
+  const state = await openPreview(page, 'doc-review', { tomari: 'maker' })
+  const completed = await reviewAndComplete(page)
+  // 佐藤's completed review is another person's: the first press alone sends nothing yet.
+  await choice(page).getByRole('button', { name: 'AI に直してもらう' }).click()
+  await expect(choice(page).locator('[data-review-others]')).toContainText('佐藤さん：根拠となる数字を添えてください')
+  expect((await tomariSeen(page)).handed).toEqual([])
+  await choice(page).getByRole('button', { name: 'あなたのコメントだけ渡す' }).click()
+  await expect(choice(page)).toContainText('コメントをあなたの言葉のまま渡しました')
+  const seen = await tomariSeen(page)
+  expect(seen.handed).toHaveLength(1)
+  const own = seen.handed[0]
+  expect(own.document).toBe('営業部/提案書.md')
+  expect(own.words).toContain('「担当は営業部です」について：部署名を正式名称に')
+  expect(own.words).not.toContain('根拠となる数字')
+  // The mark is asked in とまり's conversation for exactly the words sent.
+  expect(seen.marks).toEqual([{ conversationId: 'tomari-conv', text: own.words }])
+  expect(own.mark).toBe('mark-1')
+  expect(await disk(page)).toEqual(completed)
+  expectNoPageErrors(state)
+})
+
+test('「ほかの人のコメントも伝える」 puts them in the outside-text block, after the member\'s own words', async ({ page }) => {
+  const state = await openPreview(page, 'doc-review', { tomari: 'new' })
+  await reviewAndComplete(page)
+  await expect(choice(page)).toContainText('とまりが新しい相談を始めて')
+  await choice(page).getByRole('button', { name: 'AI に直してもらう' }).click()
+  await choice(page).getByRole('button', { name: 'ほかの人のコメントも伝える' }).click()
+  await expect(choice(page)).toContainText('とまりが新しい相談を始めて、コメントを渡しました')
+  const { handed } = await tomariSeen(page)
+  expect(handed).toHaveLength(1)
+  const words = handed[0].words
+  const block = words.indexOf('【ここからほかの人のコメントと返信')
+  expect(block).toBeGreaterThan(words.indexOf('部署名を正式名称に'))
+  expect(words.indexOf('根拠となる数字を添えてください')).toBeGreaterThan(block)
+  expect(words.indexOf('【ほかの人のコメントと返信ここまで】')).toBeGreaterThan(words.indexOf('根拠となる数字を添えてください'))
+  expectNoPageErrors(state)
+})
