@@ -85,6 +85,12 @@ export interface PinnedConversation {
   generation: number
   /** Words this conversation passed to another (「伝える」, relay.ts) are marked with this source: their bubble opens it. */
   relaySource?: RelaySource
+  /**
+   * Words the member pressed to send from outside the chat (とまり's box and strip): taken by the pinned conversation
+   * whether shown or not, sent as from its composer (the person's own words, T4), answered when that turn ends.
+   */
+  request?: Extract<ChatInputRequest, { kind: 'pressedSend' }> | null
+  onRequestTaken?: () => void
 }
 
 /** What a pinned conversation takes while it is shown; anything else is for an ordinary tab (it never starts a new chat). */
@@ -253,7 +259,11 @@ function CompanyChatPanel({ userId, departmentPath, activeDepartment, slashComma
     }
     setInputRequest({ kind: 'focusInput' })
   }, { target: paneId })
-  useCommandHandler('chat.openConsultation', ({ sessionId }) => { openOrFocus(sessionId) }, { target: paneId })
+  // The pinned conversation opens in its own place (it is never a tab).
+  useCommandHandler('chat.openConsultation', ({ sessionId }) => {
+    if (pinned && sessionId === pinned.conversationId) { setPinnedShown(true); return }
+    openOrFocus(sessionId)
+  }, { target: paneId })
   const consumeInputRequest = useCallback(() => setInputRequest(null), [setInputRequest])
   // The member ended a record: its automatic consultations close, unless they hold anything of the member's.
   useCommandHandler('chat.closeRecordConsultations', ({ recordId }) => {
@@ -427,8 +437,8 @@ function CompanyChatPanel({ userId, departmentPath, activeDepartment, slashComma
                 onToggleSidebar={toggleSidebar}
                 sidebarOpen={sidebarOpen}
                 initialSessionId={pinned.conversationId}
-                inputRequest={showPinned && inputRequest && PINNED_TAKES.has(inputRequest.kind) ? inputRequest : null}
-                onInputRequestConsumed={consumeInputRequest}
+                inputRequest={pinned.request ?? (showPinned && inputRequest && PINNED_TAKES.has(inputRequest.kind) ? inputRequest : null)}
+                onInputRequestConsumed={pinned.request ? pinned.onRequestTaken : consumeInputRequest}
                 kept={pinned.kept}
               />
             </div>

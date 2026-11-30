@@ -29,7 +29,7 @@ export interface PaletteItem {
 /** A skill the member has (the Skill tab's list and the company-wide ones behind slash commands). */
 export interface PaletteSkill { id: string; name: string; /** Its folder name, the slash command. */ command: string; group?: string }
 /** A list of the screen's own found by its name or other words (「片づけたタブ」: タブ, 片づけ…). */
-export interface PaletteAction { id: string; title: string; words: readonly string[] }
+export interface PaletteAction { id: string; title: string; words: readonly string[]; /** The kind at the right; absent = 一覧. */ kindName?: string }
 /** A consultation in 「AIへの相談」 (this computer's history), titled as the list shows it. */
 export interface PaletteConsultation { id: string; title: string }
 
@@ -57,7 +57,7 @@ export function paletteItems(
   // The screen's own lists first: few, and named by what the member typed.
   const out: PaletteItem[] = (more.actions ?? [])
     .filter(a => [a.title, ...a.words].some(w => fold(w).includes(fq) || fq.includes(fold(w))))
-    .map(a => ({ key: `action:${a.id}`, title: a.title, actionId: a.id, kindName: '一覧' }))
+    .map(a => ({ key: `action:${a.id}`, title: a.title, actionId: a.id, kindName: a.kindName ?? '一覧' }))
   out.push(...records.map(r => ({
     key: `record:${r.id}`, title: r.title, recordId: r.id, kindName: r.typeLabel,
     record: { type: r.type, typeLabel: r.typeLabel, implements: r.thing === 'bundle' ? ['bundle'] : undefined },

@@ -104,6 +104,7 @@ import { LinkToTaskDialog } from '../features/tasks/components/LinkToTaskDialog'
 import { linkFileToTask, linkMeetingBundle, makeExistingBundlePrivate } from '../features/tasks/api'
 import { TaskCard } from '../features/tasks/components/TaskCard'
 import { PreparedMailCard } from '../features/chat/components/PreparedMailCard'
+import { VoiceInputControl } from '../features/chat/components/VoiceInputControl'
 import { ApprovalCard } from '../features/chat/components/ApprovalCard'
 import { BrowserPlanCard } from '../features/browser-plans/components/BrowserPlanCard'
 import { listBrowserPlans } from '../features/browser-plans/api'
@@ -602,6 +603,18 @@ export function AppShell({ bottomPanel, inboxNewsSince }: AppShellProps = {}) {
   // in a sample instead). Destination frame: two places (受け箱・連絡), the card as one screen tab. Its ［受け箱］ is the title bar's.
   const inboxTabOpen = openFiles.includes(INBOX_TAB)
   const openRecordFromInbox = (id: string) => { if (isSelectedDeptUnsynced) handleSelectDept(COMPANY_TAB_ID); openTab(recordTabKey(id)) }
+  // とまり (features/tomari, pieces T10, T11): its one conversation pinned at the top of 「AIへの相談」 in the main chat pane,
+  // and the ways to call it — the box at the top of 受け箱, the member's key, ⌘K. Stage 1 (design §8-2): the company's
+  // owner only, with their 「気づき」 on (T10's one gate).
+  const tomari = useTomariSlot({
+    companyId: currentCompany?.id,
+    userId: signedInUserId ?? undefined,
+    character: (state, size) => signedInUserId ? <WatchCharacter memberId={signedInUserId} rerolls={0} size={size} state={state} /> : null,
+    // The chat's microphone (today's voice input); its key stays with the chat panes.
+    mic: (editor, place) => <VoiceInputControl editor={{ current: editor }} active pane={`tomari-${place}`} keyless disabled={false} scope={`tomari-${place}`} onBusy={() => {}} />,
+    onOpenConversation: openConsultation,
+    keyEpoch: showSettings,
+  })
   // 気づき (features/insights): its panel at the top of 受け箱 in either frame. A press only opens — a consultation the way a
   // task card starts one. Its title is read again at the press with the member's session (the server decides what they
   // read now, never a title kept from before); a record that cannot be read opens its card, which says why.
@@ -622,13 +635,7 @@ export function AppShell({ bottomPanel, inboxNewsSince }: AppShellProps = {}) {
     memberName: id => taskList.data?.members?.find(m => m.id === id)?.name ?? null,
     // The member's own character (watch.md): chosen from their account id; choosing another (rerolls) is not stored yet.
     character: state => signedInUserId ? <WatchCharacter memberId={signedInUserId} rerolls={0} size={24} state={state} /> : null,
-  })
-  // とまり (features/tomari, piece T10): its one conversation pinned at the top of 「AIへの相談」 in the main chat pane.
-  // Stage 1 (design §8-2): the company's owner only, with their 「気づき」 on.
-  const tomari = useTomariSlot({
-    companyId: currentCompany?.id,
-    userId: signedInUserId ?? undefined,
-    character: (state, size) => signedInUserId ? <WatchCharacter memberId={signedInUserId} rerolls={0} size={size} state={state} /> : null,
+    talk: tomari.calls?.box,
   })
   const inbox = useInboxSlot({
     // From a department not downloaded here (its prompt hides the middle and the list), 全社 shows what was opened.
@@ -920,6 +927,7 @@ export function AppShell({ bottomPanel, inboxNewsSince }: AppShellProps = {}) {
       <LeaveConfirmDialog question={leaving.question} onAnswer={leaving.answer} />
       {inbox?.dialog}
       {meetings.meetingToast}
+      {tomari.calls?.strip}
     </>,
     departments: departmentBar,
     places: { panels: leftPanels, selectedId: leftTab, onSelect: selectLeftTab },
@@ -984,6 +992,7 @@ export function AppShell({ bottomPanel, inboxNewsSince }: AppShellProps = {}) {
         onOpenRecord={id => openTab(recordTabKey(id))}
         onShowRecordsTable={() => showRecordsTable()}
         onOpenInbox={hasBottom ? showInbox : undefined}
+        tomariAction={tomari.calls?.palette}
         paletteSkills={paletteSkills}
         onOpenSkill={openSkillFromPalette}
         loadConsultations={loadPaletteConsultations}

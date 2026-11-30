@@ -1,0 +1,153 @@
+import { useCallback, useRef, useState, type ReactNode } from 'react'
+import { plainPreviewText } from '../../../../shared/chat-history-summary'
+import { defaultTomariCallKey, formatCallKey, type TomariCallKey } from '../../../../shared/tomari-settings'
+import { useCommandHandler } from '../../../shared/commands/commands'
+import { useEventListener } from '../../../shared/hooks/useEventListener'
+import { useIpcEvent } from '../../../shared/hooks/useIpcEvent'
+import { useLatestRef } from '../../../shared/hooks/useLatestRef'
+import { readTomariCallKey, type TomariKeyReads } from '../api'
+import { callKeyOpens, TOMARI_TALK_NO_WORDS, TOMARI_TALK_REFUSAL_TEXT, tomariShortAnswer, type TomariTalkRefusal } from '../model'
+import { TomariCallStrip } from '../components/TomariCallStrip'
+import { TomariTalkBox, type TalkAnswer, type TalkEditor, type TalkTurnLine } from '../components/TomariTalkBox'
+
+const MAC = typeof navigator !== 'undefined' && navigator.platform.startsWith('Mac')
+/** How long the chat has to take a send before the box says it is not ready (and gives the words back). */
+const TAKE_WITHIN_MS = 4_000
+
+/** The chat's answer to a send (its turn's end: `inline-fix.ts`' shape). */
+export type TomariTalkReply = { ok: true; reply: string } | { ok: false; reason: Exclude<TomariTalkRefusal, 'notReady'> }
+
+/**
+ * The member's words for とまり's pinned conversation, sent there as from its own composer: the chat asks main for the
+ * person's mark at once (T4, the press that sent them is still fresh), sends, and answers when that turn ends.
+ */
+export interface TomariSendRequest { kind: 'pressedSend'; text: string; answer: (reply: TomariTalkReply) => void }
+
+type Place = 'inbox' | 'strip'
+
+interface TalkInput {
+  /** The account × company on screen (one とまり each); undefined = none. */
+  scope: string | undefined
+  /** T10's gate answered: とまり's conversation is offered to this member here. Nothing of this shows otherwise. */
+  shown: boolean
+  face: (size: 16 | 24) => ReactNode
+  /** The app's voice input for a box (absent: no microphone). */
+  mic?: (editor: TalkEditor, place: Place) => ReactNode
+  /** Shows とまり's conversation in the chat (AppShell: the chat pane shown, the pinned conversation in front). */
+  onOpenConversation?: () => void
+  /** Read again when it changes (AppShell: the settings opened or closed, where the key is chosen). */
+  keyEpoch?: unknown
+  keyReads?: TomariKeyReads
+}
+
+const isField = (target: EventTarget | null) =>
+  target instanceof HTMLElement && (target.isContentEditable || ['INPUT', 'TEXTAREA', 'SELECT'].includes(target.tagName))
+
+/**
+ * The ways to call とまり (design §2-1, §2-2, piece T11): the box at the top of 受け箱, the strip the member's key opens,
+ * and 「とまりに話しかける」 (the `tomari.talk` command ⌘K runs). One latest answer for both boxes — it is one
+ * conversation — and a draft each.
+ */
+export function useTomariTalk({ scope, shown, face, mic, onOpenConversation, keyEpoch, keyReads }: TalkInput) {
+  const live = shown && !!scope
+  const [drafts, setDrafts] = useState<{ scope: string | undefined; inbox: string; strip: string }>({ scope, inbox: '', strip: '' })
+  const [answer, setAnswer] = useState<{ scope: string; value: TalkAnswer } | null>(null)
+  const [request, setRequest] = useState<{ scope: string; value: TomariSendRequest } | null>(null)
+  const [stripOpen, setStripOpen] = useState(false)
+  // Where the focus goes back when the strip closes: what had it when the strip was called.
+  const [returnTo, setReturnTo] = useState<Element | null>(null)
+  const openStrip = useCallback(() => { setReturnTo(document.activeElement); setStripOpen(true) }, [])
+  const [callKey, setCallKey] = useState<TomariCallKey | null>(null)
+  const onScreen = useLatestRef(scope)
+  const taken = useRef<WeakSet<TomariSendRequest>>(new WeakSet())
+
+  // Another account or company on screen: its drafts start empty (adjusted while rendering).
+  const shownDrafts = drafts.scope === scope ? drafts : { scope, inbox: '', strip: '' }
+  if (drafts.scope !== scope) setDrafts(shownDrafts)
+  const shownAnswer = answer && answer.scope === scope ? answer.value : null
+  const waiting = shownAnswer?.state === 'waiting'
+
+  // The member's key (T14), read when とまり comes on screen and whenever the settings open or close.
+  // A new subscription at each moment the key may have changed: that subscription reads it once.
+  const keyMoment = `${scope ?? ''}|${String(keyEpoch)}`
+  const readKey = useCallback((listener: (payload: string) => void) => { listener(keyMoment) }, [keyMoment])
+  useIpcEvent(readKey, () => { void readTomariCallKey(keyReads).then(setCallKey) }, live)
+  const key = callKey ?? defaultTomariCallKey(MAC)
+
+  const setDraft = useCallback((place: Place, text: string) => setDrafts(d => ({ ...d, scope: onScreen.current, [place]: text })), [onScreen])
+  const setInbox = useCallback((text: string) => setDraft('inbox', text), [setDraft])
+  const setStrip = useCallback((text: string) => setDraft('strip', text), [setDraft])
+
+  const send = (place: Place, text: string) => {
+    if (!live || !scope || !text.trim()) return
+    const s = scope
+    // One turn at a time: the words stay in the box until とまり has answered.
+    if (waiting) { setAnswer({ scope: s, value: { state: 'refused', text: TOMARI_TALK_REFUSAL_TEXT.busy } }); return }
+    setDraft(place, '')
+    let settled = false
+    let timer: ReturnType<typeof setTimeout> | undefined
+    const finish = (value: TalkAnswer, giveBack: boolean) => {
+      if (settled) return
+      settled = true
+      clearTimeout(timer)
+      if (onScreen.current !== s) return
+      setAnswer({ scope: s, value })
+      // Never lost: words the chat did not take go back to the box they came from (unless something new is there).
+      if (giveBack) setDrafts(d => (d.scope === s && !d[place].trim() ? { ...d, [place]: text } : d))
+    }
+    const value: TomariSendRequest = {
+      kind: 'pressedSend', text,
+      answer: reply => reply.ok
+        ? finish({ state: 'answered', text: tomariShortAnswer(reply.reply, plainPreviewText) || TOMARI_TALK_NO_WORDS }, false)
+        : finish({ state: 'refused', text: TOMARI_TALK_REFUSAL_TEXT[reply.reason] }, reply.reason !== 'stopped'),
+    }
+    timer = setTimeout(() => {
+      if (taken.current.has(value)) return
+      setRequest(r => (r?.value === value ? null : r))
+      finish({ state: 'refused', text: TOMARI_TALK_REFUSAL_TEXT.notReady }, true)
+    }, TAKE_WITHIN_MS)
+    setAnswer({ scope: s, value: { state: 'waiting' } })
+    setRequest({ scope: s, value })
+  }
+  /** The chat took the request (it answers through `answer`). */
+  const takeRequest = useCallback(() => setRequest(r => {
+    if (r) taken.current.add(r.value)
+    return null
+  }), [])
+
+  useCommandHandler('tomari.talk', () => { if (live && !stripOpen) openStrip() })
+  // The call key, window-wide like the voice key (commands.md); read after everything else had the press.
+  useEventListener<KeyboardEvent>(window, 'keydown', e => {
+    const dialogOpen = !!document.querySelector('[role="dialog"]:not([data-tomari-strip]), [role="alertdialog"]')
+    if (!callKeyOpens(e, key, { dialogOpen, inField: isField(e.target) })) return
+    e.preventDefault()
+    if (stripOpen) setStripOpen(false)
+    else openStrip()
+  }, { enabled: live })
+
+  const openConversation = () => { setStripOpen(false); onOpenConversation?.() }
+  // 「あなたの番です：…［開く］」: fed by 「頼んだこと」 (T12) through T1's rules; nothing before then.
+  const turn: TalkTurnLine | null = null
+  const boxProps = { answer: shownAnswer, turn, onOpenConversation: openConversation }
+
+  const box = live ? (
+    <div data-tomari-inbox className="px-3 pb-2 pt-1">
+      <TomariTalkBox place="inbox" draft={shownDrafts.inbox} onDraft={setInbox} onSend={text => send('inbox', text)} face={face(16)}
+        mic={mic ? editor => mic(editor, 'inbox') : undefined} {...boxProps} />
+    </div>
+  ) : null
+  const strip = live && stripOpen ? (
+    <TomariCallStrip keyName={formatCallKey(key, MAC)} returnTo={returnTo} onClose={() => setStripOpen(false)}>
+      <TomariTalkBox place="strip" draft={shownDrafts.strip} onDraft={setStrip} onSend={text => send('strip', text)} face={face(16)} autoFocus
+        mic={mic ? editor => mic(editor, 'strip') : undefined} {...boxProps} />
+    </TomariCallStrip>
+  ) : null
+
+  return {
+    /** For the pinned conversation: the send waiting for the chat to take it (this account × company only). */
+    request: live && request?.scope === scope ? request.value : null,
+    takeRequest,
+    box,
+    strip,
+  }
+}

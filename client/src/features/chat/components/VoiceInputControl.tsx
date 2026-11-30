@@ -29,7 +29,7 @@ function VoiceInputCommand({ pane, onToggle }: { pane: string; onToggle: () => v
  * composer were noise). What needs the member's eyes — recording, the level, the microphone settings,
  * a problem, text that could not be inserted — opens above the input (`panelHost`).
  */
-export function VoiceInputControl({ editor, active, pane, disabled, scope, onBusy, panelHost }: {
+export function VoiceInputControl({ editor, active, pane, disabled, scope, onBusy, panelHost, keyless = false }: {
   editor: React.MutableRefObject<VoiceEditor | null>
   /** Its composer is the shown tab of its pane. */
   active: boolean
@@ -40,6 +40,8 @@ export function VoiceInputControl({ editor, active, pane, disabled, scope, onBus
   onBusy: (busy: boolean) => void
   /** Where the panel above the input is drawn (absent: right after the buttons). */
   panelHost?: HTMLElement | null
+  /** Not a chat composer (とまり's box): only its button records; the voice key stays with the chat panes. */
+  keyless?: boolean
 }) {
   const shortcut = useSyncExternalStore(voiceShortcut.subscribe, voiceShortcut.getSnapshot)
   const { devices, deviceError, deviceFailure, refreshing, selectedDevice, configured } = useSyncExternalStore(microphoneSelection.subscribe, microphoneSelection.getSnapshot)
@@ -133,7 +135,7 @@ export function VoiceInputControl({ editor, active, pane, disabled, scope, onBus
       ? `${recordingDevice}で録音中。もう一度押すか ${shortcutText} で停止して、文章を整えます`
       : `音声入力（${shortcutText}）：1回押すと開始・もう1回で停止。話した内容を AI で整えて入力します`
   const buttons = <span className="inline-flex shrink-0 items-center">
-    {active && <VoiceInputCommand pane={pane} onToggle={() => void startOrStop()} />}
+    {active && !keyless && <VoiceInputCommand pane={pane} onToggle={() => void startOrStop()} />}
     <button type="button" onMouseDown={event => event.preventDefault()} onClick={() => void startOrStop()}
       disabled={phase !== 'listening' && (busy || disabled || !caps?.available || !devices?.length || deviceMissing)}
       title={buttonTitle}

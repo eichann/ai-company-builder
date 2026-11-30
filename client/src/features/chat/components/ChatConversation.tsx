@@ -147,6 +147,12 @@ export type ChatInputRequest =
   /** 「AI に直してもらう」: `message` sent into this tab's consultation (kept, `appSent`); `answer` gets the reply when that turn ends. */
   | { kind: 'inlineFix'; message: string; answer: (reply: InlineFixReply) => void }
   /**
+   * The member's words, pressed to send outside the chat (とまり's box and strip, for its pinned conversation): sent as
+   * from this tab's composer — the person's own (the mark is asked at once, while main still holds the press) — without
+   * touching the composer; `answer` gets the reply when that turn ends, or busy while anything here runs or waits.
+   */
+  | { kind: 'pressedSend'; text: string; answer: (reply: InlineFixReply) => void }
+  /**
    * 「AI の番」 run automatically (ai-turns.md), for a fresh tab behind the shown one: claim the
    * record with this tab's conversation id; only when that wins, send the first message.
    */
@@ -254,6 +260,8 @@ export const ChatPanelChat = memo(function ChatPanelChat({ tabId, isShown, depar
   const relayTurnFinishedRef = useRef<((event: { messages: readonly UIMessage[]; message: UIMessage; isError: boolean; error: unknown }) => void) | null>(null)
   const requestErrorRef = useRef<unknown>(null)
   const relayNextRef = useRef<(() => void) | null>(null)
+  // A pressed send from outside the chat waiting for its turn to end (the same answer as above).
+  const pressedSendRef = useRef<{ messageId: string | null; answer: (reply: InlineFixReply) => void } | null>(null)
   const { messages, sendMessage, status, stop, setMessages, error, regenerate } = useStreamingChat(transport, ({ messages: finishedMessages, message, isAbort, isDisconnect, isError, finishReason }) => {
     lastTurnAbortedRef.current = isAbort || isDisconnect || isError
     relayTurnFinishedRef.current?.({ messages: finishedMessages, message, isError, error: requestErrorRef.current })
@@ -261,6 +269,9 @@ export const ChatPanelChat = memo(function ChatPanelChat({ tabId, isShown, depar
     const fix = inlineFixRef.current
     const fixAnswer = fix?.messageId ? inlineFixTurnAnswer(fix.messageId, { messageIds: finishedMessages.map(m => m.id), reply: message, isAbort, isError, isDisconnect }) : null
     if (fix && fixAnswer) { inlineFixRef.current = null; fix.answer(fixAnswer) }
+    const pressed = pressedSendRef.current
+    const pressedAnswer = pressed?.messageId ? inlineFixTurnAnswer(pressed.messageId, { messageIds: finishedMessages.map(m => m.id), reply: message, isAbort, isError, isDisconnect }) : null
+    if (pressed && pressedAnswer) { pressedSendRef.current = null; pressed.answer(pressedAnswer) }
     suggestionTurnFinished(lastTurnAbortedRef.current)
     completeHandoffTurn(conversation, companyIdRef, { finishedMessages, message, isAbort, isDisconnect, isError, finishReason })
     // Fetch and store Claude CLI session ID for resume persistence
@@ -591,6 +602,19 @@ export const ChatPanelChat = memo(function ChatPanelChat({ tabId, isShown, depar
       void sendTurn(message, undefined, undefined, undefined, undefined, id => { waiting.messageId = id }, true, true)
         .catch(() => {})
         .finally(() => { if (inlineFixRef.current === waiting) { inlineFixRef.current = null; answer({ ok: false, reason: 'failed' }) } })
+      return
+    }
+    if (inputRequest?.kind === 'pressedSend') {
+      if (!historyReadyRef.current) return
+      onInputRequestConsumed?.()
+      const { text, answer } = inputRequest
+      if (tabBusy() || pressedSendRef.current) { answer({ ok: false, reason: 'busy' }); return }
+      const waiting = { messageId: null as string | null, answer }
+      pressedSendRef.current = waiting
+      void sendTurn(text, undefined, undefined, undefined, undefined, id => { waiting.messageId = id }, false, true, 'press')
+        .catch(() => {})
+        // The turn's end answers it (above); a send that never went out (its save failed) is answered here.
+        .finally(() => { if (pressedSendRef.current === waiting) { pressedSendRef.current = null; answer({ ok: false, reason: 'failed' }) } })
       return
     }
     if (inputRequest?.kind === 'focusInput') {

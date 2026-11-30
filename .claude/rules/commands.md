@@ -86,6 +86,7 @@ extension) become commands. Calls inside one feature stay direct function calls.
 | `chat.openInWindow` `{ sessionId, pane? }` | view (shows it in a window of its own; one shown elsewhere is focused) | each chat pane (`ChatPanel.tsx`, `useMoveToWindow`) | none yet; the row and header buttons call the same function directly (`chat-ui-and-history.md`) |
 | `chat.openConsultation` `{ sessionId, pane? }` | view (shows that consultation; one another window shows is focused there) | each chat pane (`ChatPanel.tsx`, `openOrFocus`) | a consultation row in a record's 「つながっているもの」 (`src/shared/ui/consultationLinks.tsx`) |
 | `chat.toggleVoiceInput` `{ pane? }` | outbound (recording goes to transcription and the AI tidies it) | the shown tab's composer of each chat pane (`VoiceInputControl.tsx`) | the member's voice key (`features/chat/hooks/useVoiceShortcut.ts`, below) |
+| `tomari.talk` | view (opens とまり's strip, sends nothing) | `features/tomari/hooks/useTomariTalk.tsx`, registered only while とまり is shown (T10's gate) | ⌘K's 「とまりに話しかける」 (`AppDialogs.tsx`; the row is there only while とまり is shown) |
 | `settings.openOwnKey` `{ service? }` | view | `AppShell.tsx`: Settings → 「Claude・Gemini などの鍵」, that service shown first (highlighted, its form open when the member may register; a new request remounts the panel) | the chat's 「<サービス> の鍵がありません」 card (`features/chat/components/BrokerKeyNeededCard.tsx`; a button only while a handler exists, `useCommandAvailable` — none in a consultation's own window) |
 | `records.runAction` `{ recordId, action, expectedVersion, note?, args?, links?, ok? }` | outbound (changes shared state, tells the person it names) | none yet (the task screen, milestone 5); choices from `client/shared/record-actions.ts` | none yet (`records.md`) |
 | `layout.toggleChat` ⌘⇧C (app) | view | `AppShell.tsx` (hides / shows the chat pane); declines the key for 1.2 s after typing in the chat (`isChatInputRecentlyActive`), so the key stays with the input | the shortcut; the collapsed chat's button and the title bar's 「画面の形」 button call the same function directly |
@@ -168,6 +169,9 @@ So the AI works only on the main window's tabs, and only for its own company. Te
   over by itself; one whose command does nothing on an HTML tab sets `keybinding.notInHtmlDocument`
   so the document keeps the key (today `editor.find` ⌘F and the selection bubble's keys; doc-frame.md "App shortcuts in a
   document").
+- The second window-wide key: the one that calls とまり (T14's choice, default ⌘⇧Space / Ctrl+Shift+Space;
+  `useTomariTalk`, bubble phase, `callKeyOpens`: never a composing key, a press a field or shortcut took, AltGr in a
+  field, or with a dialog open; `chat-and-agents.md` "Calling とまり"). Test: `tests/ui/tomari-talk.spec.ts`.
 - The one window-wide app key: voice input's start / stop (member-configurable, default ⌘⇧M), so
   not a catalog keybinding. `hooks/useVoiceShortcut.ts` holds one `window` capture listener per
   page (however many composers), skips composition, repeats and open dialogs, and runs

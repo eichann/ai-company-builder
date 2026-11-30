@@ -8,10 +8,12 @@ import { useIpcEvent } from '../../../shared/hooks/useIpcEvent'
 import { useLatestRef } from '../../../shared/hooks/useLatestRef'
 import {
   continueTomari, flushTomariSession, forgetAllTomari, forgetTomariMemoLine, getTomariSession, getTomariView, openTomari, readMemoRecords,
-  saveTomariSession, setTomariMemoLine, subscribeTomari, type TomariReads, type TomariWrites,
+  saveTomariSession, setTomariMemoLine, subscribeTomari, type TomariKeyReads, type TomariReads, type TomariWrites,
 } from '../api'
-import { compactionLines, memoRecordIds, memoRows, TOMARI_EMPTY_HINT, TOMARI_MEMORY_TITLE, TOMARI_PLACEHOLDER, TOMARI_ROW_LINE, TOMARI_STRIP_LINE } from '../model'
+import { compactionLines, memoRecordIds, memoRows, TOMARI_TALK_LABEL, TOMARI_TALK_WORDS, TOMARI_EMPTY_HINT, TOMARI_MEMORY_TITLE, TOMARI_PLACEHOLDER, TOMARI_ROW_LINE, TOMARI_STRIP_LINE } from '../model'
 import { TomariMemoryPanel } from '../components/TomariMemoryPanel'
+import type { TalkEditor } from '../components/TomariTalkBox'
+import { useTomariTalk, type TomariSendRequest } from './useTomariTalk'
 
 interface TomariSlotInput {
   companyId: string | undefined
@@ -20,7 +22,23 @@ interface TomariSlotInput {
   /** The member's own character (features/watch, composed by AppShell: no feature imports another). */
   character?: (state: WatchState, size: 16 | 24 | 32) => ReactNode
   /** A preview's ports; absent = the main process. */
-  ports?: { reads?: TomariReads; writes?: TomariWrites }
+  ports?: { reads?: TomariReads; writes?: TomariWrites; keys?: TomariKeyReads }
+  /** The app's voice input for a box (the chat's microphone, composed by AppShell); absent = no microphone. */
+  mic?: (editor: TalkEditor, place: 'inbox' | 'strip') => ReactNode
+  /** Shows this conversation in the chat (AppShell: the chat pane shown, `chat.openConsultation` puts とまり in front). */
+  onOpenConversation?: (conversationId: string) => void
+  /** Changes when the call key may have changed (AppShell: the settings opened or closed). */
+  keyEpoch?: unknown
+}
+
+/** The ways to call とまり (piece T11): each null while とまり is not shown (T10's gate). */
+export interface TomariCalls {
+  /** 「とまりに話しかける」 at the top of 受け箱 (気づき's panel draws it under its head row). */
+  box: ReactNode
+  /** The strip the member's key opens (drawn over the screen). */
+  strip: ReactNode
+  /** ⌘K's row 「とまりに話しかける」 with とまり's face (the row runs `tomari.talk`). */
+  palette: { action: { id: string; title: string; kindName: string; words: readonly string[] }; icon: ReactNode }
 }
 
 /** What the chat pins at the top of 「AIへの相談」 (its `PinnedConversation`, matched by shape: the app composes the two). */
@@ -44,6 +62,9 @@ export interface TomariPinned {
   generation: number
   /** 「とまりが伝えました」 in another consultation opens とまり (relay.ts `RelaySource`). */
   relaySource: 'tomari'
+  /** A send from the box or the strip, for the pinned conversation to take (it answers when that turn ends). */
+  request: TomariSendRequest | null
+  onRequestTaken: () => void
 }
 
 /**
@@ -51,7 +72,9 @@ export interface TomariPinned {
  * とまり's own file — its name and face on the replies, 「ここで覚え直しました」 lines, and 「とまりが覚えていること」 (fix in
  * place, 忘れて, 全部忘れる). Read when the company comes on screen and when main says とまり changed.
  */
-export function useTomariSlot({ companyId: company, userId, character, ports }: TomariSlotInput): { pinned: TomariPinned | null } {
+const TALK_PALETTE_ACTION = { id: 'tomari', title: TOMARI_TALK_LABEL, kindName: WATCH_NAME, words: TOMARI_TALK_WORDS }
+
+export function useTomariSlot({ companyId: company, userId, character, ports, mic, onOpenConversation, keyEpoch }: TomariSlotInput): { pinned: TomariPinned | null; calls: TomariCalls | null } {
   // One とまり per account × company: everything held is for this key only.
   const companyId = company && userId ? company : undefined
   const key = companyId ? `${userId}\u0000${companyId}` : undefined
@@ -115,6 +138,13 @@ export function useTomariSlot({ companyId: company, userId, character, ports }: 
     return false
   }, [take, reads, onScreen])
 
+  // T11: everything of it only where T10's gate offered とまり's conversation (`conversationId`).
+  const talk = useTomariTalk({
+    scope: key, shown: !!conversationId, face, mic, keyEpoch,
+    onOpenConversation: conversationId && onOpenConversation ? () => onOpenConversation(conversationId) : undefined, keyReads: ports?.keys,
+  })
+  const calls = useMemo<TomariCalls | null>(() => (talk.box ? { box: talk.box, strip: talk.strip, palette: { action: TALK_PALETTE_ACTION, icon: face(16) } } : null), [talk.box, talk.strip, face])
+
   const rows = useMemo(() => memoRows(view, titles), [view, titles])
   const overlay = useMemo(() => memoryOpen && companyId && conversationId && key ? (
     <TomariMemoryPanel rows={rows.rows} unreadable={rows.unreadable} readOnly={!!view?.readOnly} health={view?.health ?? 'ok'}
@@ -145,6 +175,8 @@ export function useTomariSlot({ companyId: company, userId, character, ports }: 
       conversationId,
       generation,
       relaySource: 'tomari',
+      request: talk.request,
+      onRequestTaken: talk.takeRequest,
       row: ({ active, onOpen }) => (
         <button type="button" onClick={onOpen} aria-current={active ? 'page' : undefined} data-tomari-pinned
           className={`mb-2 mt-1 flex w-full items-center gap-2 rounded-control border px-2 py-2 text-left focus-visible:outline-focus-ring ${active ? 'border-selected-border bg-selected-bg' : 'border-[color:var(--color-border)] bg-surface-raised hover:bg-surface-sunken'}`}>
@@ -177,7 +209,7 @@ export function useTomariSlot({ companyId: company, userId, character, ports }: 
         beforeContinue: () => continueTomari(c, conversationId, writes),
       },
     }
-  }, [companyId, conversationId, key, generation, face, store, memoryOpen, overlay, view, reads, take, writes])
+  }, [companyId, conversationId, key, generation, face, store, memoryOpen, overlay, view, reads, take, writes, talk.request, talk.takeRequest])
 
-  return { pinned }
+  return { pinned, calls }
 }

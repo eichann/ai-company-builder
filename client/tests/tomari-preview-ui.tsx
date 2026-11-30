@@ -4,6 +4,8 @@
 import type { ChatSaveReceipt, ChatSession } from '../shared/chat-history'
 import type { TomariScreenView } from '../shared/tomari-screen'
 import type { TomariReads, TomariWrites } from '../src/features/tomari/api'
+import type { TomariCallKey } from '../shared/tomari-settings'
+import type { TomariKeyReads } from '../src/features/tomari/api'
 import { useTomariSlot } from '../src/features/tomari/hooks/useTomariSlot'
 import { WatchCharacter } from '../src/features/watch/components/WatchCharacter'
 
@@ -45,7 +47,8 @@ let view: TomariScreenView = {
 const bump = () => { view = { ...view, revision: view.revision + 1 } }
 
 const reads: TomariReads = {
-  openTomari: async () => ({ offered: true, conversationId: ID }),
+  // ?shown=no: T10's gate says とまり is not shown to this member (nothing of it, T11's calls included).
+  openTomari: async () => (new URLSearchParams(location.search).get('shown') === 'no' ? { offered: false, reason: 'not-shown' } : { offered: true, conversationId: ID }),
   getTomariSession: async () => session,
   getTomariView: async () => view,
   onTomariChanged: () => () => {},
@@ -76,12 +79,19 @@ const writes: TomariWrites = {
   },
   continueTomari: async () => { calls.continued++; return true },
 }
-const PORTS = { reads, writes }
+// ?callkey=<json>: the key the member chose (T14); absent = the default (⌘⇧Space / Ctrl+Shift+Space).
+const keys: TomariKeyReads = {
+  getTomariSettings: async () => {
+    const chosen = new URLSearchParams(location.search).get('callkey')
+    return { settings: { compaction: 'normal', callKey: chosen ? JSON.parse(chosen) as TomariCallKey : null }, agentId: 'claude-code', heard: null }
+  },
+}
+const PORTS = { reads, writes, keys }
 
-/** The pinned とまり the preview's ChatPanel gets (null until it was opened). */
-export function useTomariPreview() {
+/** The pinned とまり the preview's ChatPanel gets (null until it was opened), and T11's ways to call it. */
+export function useTomariPreview(onOpenConversation?: (conversationId: string) => void) {
   return useTomariSlot({
-    companyId: 'preview-company', userId: 'preview-user', ports: PORTS,
+    companyId: 'preview-company', userId: 'preview-user', ports: PORTS, onOpenConversation,
     character: (state, size) => <WatchCharacter memberId="preview-user" rerolls={0} size={size} state={state} />,
-  }).pinned
+  })
 }

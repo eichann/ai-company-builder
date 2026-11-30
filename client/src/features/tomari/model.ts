@@ -49,3 +49,74 @@ export function memoRows(view: Pick<TomariScreenView, 'memo'> | null, titles: Re
 
 /** Every record id the memo names (to read their titles once). */
 export const memoRecordIds = (view: Pick<TomariScreenView, 'memo'> | null): string[] => [...new Set((view?.memo ?? []).flatMap(l => l.recordIds))]
+
+// ── The ways to call とまり (design §2-1, §2-2, piece T11) ──────────────────────────────────────────────────────────
+
+export const TOMARI_TALK_LABEL = 'とまりに話しかける'
+/** What ⌘K finds 「とまりに話しかける」 by, besides its title. */
+export const TOMARI_TALK_WORDS: readonly string[] = ['とまり', 'tomari', '話しかける', 'はなしかける', '頼む', 'たのむ']
+export const TOMARI_TALK_WAITING = 'とまりが考えています…'
+
+/** Why a send from the box or the strip got no answer (the chat's answer, or nobody took it). */
+export type TomariTalkRefusal = 'busy' | 'failed' | 'stopped' | 'notReady'
+export const TOMARI_TALK_REFUSAL_TEXT: Readonly<Record<TomariTalkRefusal, string>> = Object.freeze({
+  busy: 'とまりはいま前のお話に答えています。答え終わってから、もう一度送ってください。',
+  failed: '送れませんでした。もう一度送るか、［会話を開く］で確かめてください。',
+  stopped: '止めました。',
+  notReady: 'とまりと話す準備ができていません。右の相談の欄を確かめてから、もう一度送ってください。',
+})
+/** A reply with no words of its own (only cards or tools): the box points to the conversation. */
+export const TOMARI_TALK_NO_WORDS = '答えました。続きは会話で見てください。'
+/** Longest short answer under the box (drawn on three lines at most there). */
+export const TOMARI_SHORT_ANSWER_CHARS = 200
+
+/**
+ * The short answer under the box (design §2-2: 「AI の最後の答えの頭だけ」): the reply as plain words — the consultation
+ * list's rule, handed in as `plain` (no Markdown, no slide or diagram blocks, no tags) — cut at
+ * `TOMARI_SHORT_ANSWER_CHARS`. Cards are never drawn here; '' = the reply had no words.
+ */
+export function tomariShortAnswer(reply: string, plain: (text: string) => string): string {
+  const words = plain(reply)
+  return words.length > TOMARI_SHORT_ANSWER_CHARS ? `${words.slice(0, TOMARI_SHORT_ANSWER_CHARS)}…` : words
+}
+
+/** A key press as the box and the call key read it (a DOM `KeyboardEvent`, loosely). */
+export interface TalkKeyInput {
+  key: string
+  code: string
+  metaKey: boolean
+  ctrlKey: boolean
+  altKey: boolean
+  shiftKey: boolean
+  repeat?: boolean
+  isComposing?: boolean
+  /** 229: a key the IME is handling (reported on the Enter that confirms a conversion). */
+  keyCode?: number
+  defaultPrevented?: boolean
+}
+
+/**
+ * The box's send, as the chat's composer (design §2-1): ⌘Enter / Ctrl+Enter, never while a word is being composed — the
+ * Enter that confirms a Japanese conversion sends nothing. Plain Enter is a new line. Main counts the same press as the
+ * person's own (`own-words.ts` `isSendPress`), so the words go to とまり marked as theirs (T4).
+ */
+export function isTalkSendKey(input: TalkKeyInput): boolean {
+  return input.key === 'Enter' && (input.metaKey || input.ctrlKey) && !input.isComposing && input.keyCode !== 229 && !input.repeat
+}
+
+type CallKey = { code: string; meta: boolean; ctrl: boolean; alt: boolean; shift: boolean }
+
+/**
+ * Whether the call key (T14's choice, by its physical place) opens the strip now — 「アプリのどこにいても」 (design §2-1),
+ * yet never taking what belongs to the person's typing:
+ * - a word being composed (an IME's keys) or a held key repeating;
+ * - a press something else already took (`defaultPrevented`: a field, the editor or a shortcut handled it first);
+ * - Ctrl+Alt in a field: on Windows that is AltGr, which types a character there;
+ * - while another dialog is open (the settings catching a new key, a confirmation): the key stays with it.
+ */
+export function callKeyOpens(input: TalkKeyInput, key: CallKey, where: { dialogOpen: boolean; inField: boolean }): boolean {
+  if (input.isComposing || input.keyCode === 229 || input.repeat || input.defaultPrevented) return false
+  if (input.code !== key.code || input.metaKey !== key.meta || input.ctrlKey !== key.ctrl || input.altKey !== key.alt || input.shiftKey !== key.shift) return false
+  if (where.inField && input.ctrlKey && input.altKey) return false
+  return !where.dialogOpen
+}

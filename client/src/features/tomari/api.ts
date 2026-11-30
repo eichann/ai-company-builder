@@ -5,6 +5,7 @@ import type { ElectronPort } from '../../shared/ipc/electron-api'
 import type { ChatSaveReceipt, ChatSession } from '../../../shared/chat-history'
 import type { TomariOpenResult, TomariScreenView } from '../../../shared/tomari-screen'
 import type { ConsultationTopic } from '../../../shared/consultation-topics'
+import type { TomariCallKey } from '../../../shared/tomari-settings'
 
 export type TomariReads = ElectronPort<'openTomari' | 'getTomariSession' | 'getTomariView' | 'onTomariChanged' | 'getConsultationTopics'>
 export type TomariWrites = ElectronPort<'saveTomariSession' | 'flushTomariSession' | 'setTomariMemoLine' | 'forgetTomariMemoLine' | 'forgetAllTomari' | 'continueTomari'>
@@ -54,6 +55,14 @@ export const forgetTomariMemoLine = (companyId: string, lineId: string, writes: 
 
 export const forgetAllTomari = (companyId: string, conversationId: string, writes: TomariWrites = window.electronAPI) =>
   refused(() => writes.forgetAllTomari(companyId, conversationId))
+
+/** Reading the member's key that calls とまり (T14 keeps it in main per account). */
+export type TomariKeyReads = ElectronPort<'getTomariSettings'>
+
+/** The member's chosen call key; null = none chosen (the platform's default) or not readable now. */
+export async function readTomariCallKey(reads: TomariKeyReads = window.electronAPI): Promise<TomariCallKey | null> {
+  try { return (await reads.getTomariSettings())?.settings.callKey ?? null } catch { return null }
+}
 
 export async function continueTomari(companyId: string, conversationId: string, writes: TomariWrites = window.electronAPI): Promise<boolean> {
   try { return await writes.continueTomari(companyId, conversationId) } catch { return false }

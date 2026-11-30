@@ -24,10 +24,3 @@ export function catchCallKey(input: KeyInput & { code: string; repeat?: boolean 
   }
   return { key }
 }
-
-/** The key as the member reads it: ⌘⇧Space on a Mac, Ctrl + Shift + Space elsewhere. */
-export function formatCallKey(key: TomariCallKey, mac: boolean): string {
-  const name = key.code === 'Space' ? 'Space' : key.code.replace(/^(Key|Digit)/, '')
-  if (mac) return `${key.ctrl ? '⌃' : ''}${key.alt ? '⌥' : ''}${key.shift ? '⇧' : ''}${key.meta ? '⌘' : ''}${name}`
-  return [...(key.ctrl ? ['Ctrl'] : []), ...(key.alt ? ['Alt'] : []), ...(key.shift ? ['Shift'] : []), ...(key.meta ? ['Win'] : []), name].join(' + ')
-}

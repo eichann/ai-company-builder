@@ -53,6 +53,13 @@ export function sameCallKey(a: TomariCallKey, b: TomariCallKey): boolean {
   return a.code === b.code && a.meta === b.meta && a.ctrl === b.ctrl && a.alt === b.alt && a.shift === b.shift
 }
 
+/** The key as the member reads it: ⇧⌘Space on a Mac, Ctrl + Shift + Space elsewhere (the settings and the call strip). */
+export function formatCallKey(key: TomariCallKey, mac: boolean): string {
+  const name = key.code === 'Space' ? 'Space' : key.code.replace(/^(Key|Digit)/, '')
+  if (mac) return `${key.ctrl ? '⌃' : ''}${key.alt ? '⌥' : ''}${key.shift ? '⇧' : ''}${key.meta ? '⌘' : ''}${name}`
+  return [...(key.ctrl ? ['Ctrl'] : []), ...(key.alt ? ['Alt'] : []), ...(key.shift ? ['Shift'] : []), ...(key.meta ? ['Win'] : []), name].join(' + ')
+}
+
 export interface TomariSettings {
   compaction: ContextCompactionLength
   /** null = the default key (`defaultTomariCallKey` of the platform). */

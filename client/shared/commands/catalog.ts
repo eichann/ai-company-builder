@@ -134,6 +134,12 @@ export const COMMANDS = defineCommands([
     target: { arg: 'pane', area: 'chat' },
   },
   {
+    // とまり's strip (design §2-1): opens the box over the screen, sends nothing. Handled only while とまり is shown
+    // (its one gate); the member's own key (not a catalog binding, like the voice key) and ⌘K's row run it.
+    id: 'tomari.talk', title: 'とまりに話しかける', class: 'view',
+    args: z.object({}),
+  },
+  {
     // Settings → 「自分の鍵」, that service shown first (its form open when the member may register).
     id: 'settings.openOwnKey', title: '「Claude・Gemini などの鍵」の設定を開く', class: 'view',
     args: z.object({ service: z.string().regex(/^[a-z0-9][a-z0-9_-]{0,39}$/).optional().describe('The service to show first (gemini, openai, …)') }),
