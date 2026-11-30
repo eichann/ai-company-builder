@@ -112,6 +112,8 @@ import { createWritingSummarizer } from './features/writing-style/summarize'
 import { registerWritingStyleIpc } from './features/writing-style/ipc'
 // lane A ▲
 // lane B ▼
+import { createTomariSettings } from './features/tomari/settings'
+import { registerTomariIpc } from './features/tomari/ipc'
 import { registerContactIpc } from './features/inbox/contact-ipc'
 import { registerInsightsIpc } from './features/insights/ipc'
 import { createInsightsWatch } from './features/insights/watch'
@@ -685,6 +687,9 @@ const writingStyles = createWritingStyles({
 registerWritingStyleIpc(ipc, writingStyles)
 // lane A ▲
 // lane B ▼
+// とまり's settings on this PC, per account (T14); T10's session reads `tomariSettings` for its turns.
+const tomariSettings = createTomariSettings({ config, userId: session.userId })
+registerTomariIpc(ipc, tomariSettings)
 registerContactIpc(ipc, { baseUrl: getServerApiUrl, cookies: session.cookies, changed: companyId => inFlightReads.changed(companyId) })
 registerInsightsIpc(ipc, insights)
 // lane B ▲

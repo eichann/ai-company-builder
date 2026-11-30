@@ -143,6 +143,11 @@ export interface AgentCompactionBounds {
   readonly maxShareOfWindow: number
   /** The window assumed while the model's own is not known (Codex before its first token report). */
   readonly assumedWindowTokens?: number
+  /**
+   * The agent can say whether the value is in force (`CompactionSettingReport` other than `unknown` /
+   * `agent-cannot-answer`): the settings' line says 「確かめられません」 up front when it cannot (T14).
+   */
+  readonly answersInEffect: boolean
 }
 
 /** Which model the app uses for each job. `undefined` = the agent's own choice (documented per entry). */
@@ -260,7 +265,7 @@ const CLAUDE_CODE: AgentDescriptor<ClaudeModelId> = {
   browserOperatorCli: { min: '2.1.329' },
   // `autoCompactWindow` (measured 2026-11-30 on CLI 2.1.116–2.1.332): below 100,000 the CLI ignores it; it compacts
   // about 33,000 below the window itself, so the whole window may be asked.
-  contextCompaction: { minTokens: 100_000, maxShareOfWindow: 1 },
+  contextCompaction: { minTokens: 100_000, maxShareOfWindow: 1, answersInEffect: true },
   brokerReservedServices: ['anthropic'],
   capabilities: {
     ownsConversation: true,
@@ -342,7 +347,7 @@ const CODEX: AgentDescriptor = {
   // `model_auto_compact_token_limit` (measured 2026-11-30 on Codex 0.167.0; 0.153.4 knows it too): compacts at the start of
   // the next turn once the context passed it, so 10% of the window stays for the reply. The window comes with the
   // first token report; before it, the smallest seen (gpt-5.6-luna, 258,400).
-  contextCompaction: { maxShareOfWindow: 0.9, assumedWindowTokens: 258_400 },
+  contextCompaction: { maxShareOfWindow: 0.9, assumedWindowTokens: 258_400, answersInEffect: false },
   brokerReservedServices: ['openai'],
   capabilities: {
     ownsConversation: true,

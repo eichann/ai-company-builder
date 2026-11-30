@@ -1,0 +1,132 @@
+/**
+ * とまり's settings on this PC, per person (とまり design §4-4, §2-1, piece T14): 「とまりが覚え直すまでの長さ」 (a step of
+ * context-compaction.ts) and the key that calls とまり (T11 listens for it). Pure: main keeps them
+ * (`electron/features/tomari/settings.ts`, config.json per account), the settings screen shows them.
+ *
+ * Invariants:
+ * - Only a step's name is stored, never tokens (the steps' numbers may change with the trial, §8-3).
+ * - Anything stored that does not read as a step or a key reads as the default; a change that is not one is refused.
+ * - The line beside the setting comes from the agent's own answer (T3's report) for the agent in use now, never from
+ *   what was asked: 「効いています」 only when that agent said so.
+ */
+import { agentDescriptor, type AgentId } from './agents/registry'
+import { isContextCompactionLength, type CompactionSettingReport, type ContextCompactionLength } from './agents/context-compaction'
+
+/** The step before the member chooses one (provisional: the trial decides, design §8-3). */
+export const DEFAULT_TOMARI_COMPACTION: ContextCompactionLength = 'normal'
+
+/** A key by its physical place (`KeyboardEvent.code`), with ⌘ or Ctrl always (a bare key would steal typing). */
+export interface TomariCallKey { code: string; meta: boolean; ctrl: boolean; alt: boolean; shift: boolean }
+
+const CALL_KEY_CODE = /^(Key[A-Z]|Digit[0-9]|Space)$/
+
+export function isTomariCallKey(value: unknown): value is TomariCallKey {
+  if (!value || typeof value !== 'object') return false
+  const v = value as Record<string, unknown>
+  return typeof v.code === 'string' && CALL_KEY_CODE.test(v.code)
+    && ['meta', 'ctrl', 'alt', 'shift'].every(k => typeof v[k] === 'boolean')
+    && (v.meta === true || v.ctrl === true)
+}
+
+/** The design's example key: ⌘⇧Space on a Mac, Ctrl+Shift+Space elsewhere. */
+export function defaultTomariCallKey(mac: boolean): TomariCallKey {
+  return { code: 'Space', meta: mac, ctrl: !mac, alt: false, shift: true }
+}
+
+export function sameCallKey(a: TomariCallKey, b: TomariCallKey): boolean {
+  return a.code === b.code && a.meta === b.meta && a.ctrl === b.ctrl && a.alt === b.alt && a.shift === b.shift
+}
+
+export interface TomariSettings {
+  compaction: ContextCompactionLength
+  /** null = the default key (`defaultTomariCallKey` of the platform). */
+  callKey: TomariCallKey | null
+}
+
+/** What is stored for one person, read leniently field by field (anything unknown = the default). */
+export function readTomariSettings(raw: unknown): TomariSettings {
+  const v = (raw && typeof raw === 'object' ? raw : {}) as Record<string, unknown>
+  return {
+    compaction: isContextCompactionLength(v.compaction) ? v.compaction : DEFAULT_TOMARI_COMPACTION,
+    callKey: isTomariCallKey(v.callKey) ? { code: v.callKey.code, meta: v.callKey.meta, ctrl: v.callKey.ctrl, alt: v.callKey.alt, shift: v.callKey.shift } : null,
+  }
+}
+
+/** A change from the screen: each field present must be valid, or nothing changes. */
+export type TomariSettingsChange = { compaction?: ContextCompactionLength; callKey?: TomariCallKey | null }
+
+export function applyTomariSettingsChange(current: TomariSettings, change: unknown): TomariSettings | null {
+  if (!change || typeof change !== 'object') return null
+  const c = change as Record<string, unknown>
+  const next = { ...current }
+  let any = false
+  if ('compaction' in c) {
+    if (!isContextCompactionLength(c.compaction)) return null
+    next.compaction = c.compaction
+    any = true
+  }
+  if ('callKey' in c) {
+    if (c.callKey !== null && !isTomariCallKey(c.callKey)) return null
+    next.callKey = c.callKey === null ? null : readTomariSettings({ callKey: c.callKey }).callKey
+    any = true
+  }
+  return any ? next : null
+}
+
+/** The agent's last answer about the setting (this app run), with the agent and step it was about. */
+export interface TomariCompactionHeard {
+  agentId: AgentId
+  length: ContextCompactionLength
+  report: CompactionSettingReport
+}
+
+/** What the settings screen reads: the settings, the agent in use now, and the last answer heard. */
+export interface TomariSettingsView {
+  settings: TomariSettings
+  agentId: AgentId
+  heard: TomariCompactionHeard | null
+}
+
+/** The line beside 「とまりが覚え直すまでの長さ」. */
+export type TomariCompactionNote =
+  | { kind: 'not-used'; title: string; text: string }
+  | { kind: 'not-in-effect'; title: string; text: string }
+  | { kind: 'cannot-confirm'; title: string; text: string }
+  | { kind: 'in-effect'; text: string }
+  | { kind: 'quiet'; text: string }
+
+export const TOMARI_NOT_IN_EFFECT_TITLE = 'この AI では、いまこの設定が効いていません'
+export const TOMARI_CANNOT_CONFIRM_TITLE = 'この設定が効いているかを、確かめられません'
+
+/**
+ * The line for the agent in use now. A heard answer counts only when it is about that agent; one about another step
+ * still tells what holds this PC back (turned off, another value), but 「効いています」 only for the step chosen now.
+ */
+export function tomariCompactionNote(view: TomariSettingsView): TomariCompactionNote {
+  const agent = agentDescriptor(view.agentId)
+  const label = agent?.label ?? 'この AI'
+  const bounds = agent?.capabilities.contextCompaction ? agent.contextCompaction : undefined
+  if (!bounds) {
+    return { kind: 'not-used', title: 'いまの AI では、この設定は使われません', text: `いまの AI（${label}）には、この長さを伝える方法がありません。とまりは、その AI の決まった長さで覚え直します。` }
+  }
+  const heard = view.heard && view.heard.agentId === view.agentId ? view.heard : null
+  const report = heard?.report
+  if (report?.state === 'not-in-effect') {
+    return {
+      kind: 'not-in-effect', title: TOMARI_NOT_IN_EFFECT_TITLE,
+      text: report.cause === 'turned-off'
+        ? `このパソコンの ${label} の設定で、自動のまとめ直しが切られています。とまりの会話が長くなると止まることがあります。`
+        : `このパソコンの ${label} の設定で、別の長さが決められています。とまりは、その長さで覚え直します。`,
+    }
+  }
+  if (!bounds.answersInEffect || (report?.state === 'unknown' && report.cause === 'agent-cannot-answer')) {
+    return { kind: 'cannot-confirm', title: TOMARI_CANNOT_CONFIRM_TITLE, text: `${label} は、この設定が効いているかを答えません。選んだ長さは伝えています。` }
+  }
+  if (report?.state === 'unknown') {
+    return { kind: 'cannot-confirm', title: TOMARI_CANNOT_CONFIRM_TITLE, text: `この前とまりと話したとき、${label} から答えがありませんでした。次に話すときに、もう一度確かめます。` }
+  }
+  if (report?.state === 'in-effect' && heard?.length === view.settings.compaction) {
+    return { kind: 'in-effect', text: `この前とまりと話したとき、${label} はこの長さで動いていました。` }
+  }
+  return { kind: 'quiet', text: 'Claude と Codex のどちらでも、同じ段階として効きます。とまりと話すと、効いているかをここに出します。' }
+}

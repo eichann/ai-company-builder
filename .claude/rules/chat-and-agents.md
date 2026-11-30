@@ -331,7 +331,19 @@ person chooses. `client/shared/agents/context-compaction.ts` (pure): the steps `
   (`agent-cannot-answer`). The re-summary is the `contextCompaction` item (→ `onCompacted`); `thread/compacted` is
   deprecated in the schema and was not sent.
 - The API key has no such setting (`capabilities.contextCompaction` false); it ignores the field.
-- Not here: the setting's screen and storage (T14). Handing the open requests again after a re-summary (design §4-4,
+- **The setting (T14)**: `client/shared/tomari-settings.ts` (pure) and `electron/features/tomari/settings.ts` — this PC's,
+  per account, in config.json `tomariSettings[<userId>]` with the key that calls とまり (T11 listens for it); only the
+  step's name and the key are stored, anything else reads as the default (`normal`, the platform's ⌘⇧Space /
+  Ctrl+Shift+Space) and a change that is not one is refused (`tomari:settings` / `tomari:setSettings`). とまり's session
+  (T10) passes `compactionLength()` and hands each `onSetting` report to `heard(agentId, report)` (memory, this app run).
+  The screen is the first card of Settings → 「AI に任せること」 (`TomariSettingsCard.tsx`): four steps applied at once,
+  the key changed in place by pressing it (refused: no ⌘ / Ctrl, a catalog key, the voice key, ⌘Q / ⌘W / ⌘H / ⌘M /
+  ⌘Space / Ctrl+Space; `tomariCallKey.ts`), and the line `tomariCompactionNote`: 「効いていません」 from a `not-in-effect`
+  answer of the agent in use, 「確かめられません」 up front for an agent whose bounds say `answersInEffect: false` (Codex)
+  or after no answer, 「使われません」 for an agent without the capability, 「動いていました」 only for the step chosen now.
+  Tests: `client/tests/tomari-settings.test.ts`, `src/features/settings/tomariCallKey.test.ts`,
+  `tests/ui/tomari-settings.spec.ts`.
+- Not here: handing the open requests again after a re-summary (design §4-4,
   invariant 16) is **T10**'s: とまり's conversation wires `onCompacted` to a one-time mark, and the next turn opens with
   the open requests (ids and states only, from とまり's file) — not T2 (the file only keeps them) and not T3 (which only
   reports the re-summary).
