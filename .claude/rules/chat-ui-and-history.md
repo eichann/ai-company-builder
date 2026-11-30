@@ -502,7 +502,7 @@ request / status shapes and their checks, `closeStopsTheAI`), the window registr
   again, `records.md` "Owner-only records"), `settleProposals` (「まとめて片づける案」, `data-settle-proposal`, record ids,
   actions and versions only: the card reads the titles again, `chat-and-agents.md` "Narrowed turns"), `askProposals` (「頼む案」, `data-ask-proposal`: title, member id, due, place and the source record's version — the
   name is read when shown, the press reads again: `chat-and-agents.md` 「「頼む案」 and the consultations とまり handed work to」),
-  `nudgeTexts` (「ひとこと（あなたが貼る）」, `data-nudge-text`, the draft the member copies), `browserPlans` (a 「ブラウザ操作」 plan's card, `data-browser-plan`, a reference only:
+  `nudgeTexts` (「ひとこと（あなたが貼る）」, `data-nudge-text`, the draft the member copies), `nudgeProposals` (「知らせる案」, `data-nudge-proposal`: record id, its title as read and the member id), `browserPlans` (a 「ブラウザ操作」 plan's card, `data-browser-plan`, a reference only:
   the card reads the server, `agent-browser.md`), `browserInspections` (a 「ブラウザ操作」 inspection's card,
   `data-browser-inspection`, a reference only: main holds the card in memory, so after a restart it says the result is
   gone, `agent-browser.md` "The inspection in the chat"); these fields are one per kind of the app's cards

@@ -243,6 +243,7 @@ contract.invoke minutes:skip
 contract.invoke minutes:skipReading
 contract.invoke minutes:watch
 contract.invoke notifications:markRead
+contract.invoke notifications:nudge
 contract.invoke notifications:refresh
 contract.invoke notifications:setSetting
 contract.invoke notifications:settings
@@ -764,6 +765,7 @@ contract.type ElectronAPI.selectDirectory = selectDirectory: Invoke<'dialog:sele
 contract.type ElectronAPI.sendBackApproval = sendBackApproval: Invoke<'approvals:sendBack'>
 contract.type ElectronAPI.sendBrowserRecording = sendBrowserRecording: Invoke<'browserRecording:send'>
 contract.type ElectronAPI.sendJobFeedback = sendJobFeedback: Invoke<'jobs:feedback'>
+contract.type ElectronAPI.sendNudge = sendNudge: Invoke<'notifications:nudge'>
 contract.type ElectronAPI.sendOutboundMail = sendOutboundMail: Invoke<'outboundMail:send'>
 contract.type ElectronAPI.setAgentEnvPassthrough = setAgentEnvPassthrough: Invoke<'config:setAgentEnvPassthrough'>
 contract.type ElectronAPI.setApiKey = setApiKey: Invoke<'config:setApiKey'>
@@ -1183,6 +1185,7 @@ contract.type IpcInvokeChannels.'minutes:skip' = 'minutes:skip': { args: [compan
 contract.type IpcInvokeChannels.'minutes:skipReading' = 'minutes:skipReading': { args: [companyId: string, meetingId: string, expectedVersion: number]; result: MeetingPressResult }
 contract.type IpcInvokeChannels.'minutes:watch' = 'minutes:watch': { args: [companyId: string | null]; result: void }
 contract.type IpcInvokeChannels.'notifications:markRead' = 'notifications:markRead': { args: [companyId: string, ids: string[] | 'all']; result: NoticesActionResult }
+contract.type IpcInvokeChannels.'notifications:nudge' = 'notifications:nudge': { args: [companyId: string, recordId: string, to: string]; result: NudgeOutcome }
 contract.type IpcInvokeChannels.'notifications:refresh' = 'notifications:refresh': { args: [companyId: string]; result: NoticesState }
 contract.type IpcInvokeChannels.'notifications:setSetting' = 'notifications:setSetting': { args: [companyId: string, kind: string, on: boolean]; result: NoticesActionResult }
 contract.type IpcInvokeChannels.'notifications:settings' = 'notifications:settings': { args: [companyId: string]; result: { success: true; kinds: Record<string, boolean> } | { success: false; error: string } }
@@ -1603,6 +1606,7 @@ main.handle minutes:skip @ features/minutes/ipc.ts (companyId, minutesId)
 main.handle minutes:skipReading @ features/minutes/ipc.ts (companyId, meetingId, expectedVersion)
 main.handle minutes:watch @ features/minutes/ipc.ts (companyId)
 main.handle notifications:markRead @ features/notifications/ipc.ts (companyId, ids)
+main.handle notifications:nudge @ features/notifications/ipc.ts (companyId, recordId, to)
 main.handle notifications:refresh @ features/notifications/ipc.ts (companyId)
 main.handle notifications:setSetting @ features/notifications/ipc.ts (companyId, kind, on)
 main.handle notifications:settings @ features/notifications/ipc.ts (companyId)
@@ -2354,6 +2358,8 @@ preload sendBrowserRecording -> invoke browserRecording:send($0)
 preload sendBrowserRecording : (companyId: string) => Promise<BrowserRecordingResult>
 preload sendJobFeedback -> invoke jobs:feedback($0, $1, $2)
 preload sendJobFeedback : (companyId: string, occurrenceId: string, kind: string) => Promise<JobFeedbackResult>
+preload sendNudge -> invoke notifications:nudge($0, $1, $2)
+preload sendNudge : (companyId: string, recordId: string, to: string) => Promise<NudgeOutcome>
 preload sendOutboundMail -> invoke outboundMail:send($0, $1, $2, $3, $4, $5)
 preload sendOutboundMail : (companyId: string, messageId: string, hash: string, awaitReply?: MailAwaitReply | null | undefined, attachmentsShown?: string[] | null | undefined, resendReason?: string | null | undefined) => Promise<OutboundMailResult>
 preload setAgentEnvPassthrough -> invoke config:setAgentEnvPassthrough($0)

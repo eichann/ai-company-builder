@@ -1,6 +1,6 @@
 // 「ひとこと（あなたが貼る）」 for とまり's AI (client/shared/nudge-texts.ts; とまり design 場面1, D8 stage 1, piece T8):
 // `nudge_text_draft`, handed in with とまり's turn only (`turn.ts`). A 催促 to a colleague is drafted as a card the member
-// copies; nothing is sent from ACB and nothing is written (telling the colleague inside ACB is U2, stage 2). The やること it
+// copies; nothing is sent from ACB and nothing is written (telling the colleague inside ACB is U2's 「知らせる案」, `nudge-proposal-tool.ts`). The やること it
 // names is read with the turn's token first, so the card never points at something the member cannot read.
 import { randomUUID } from 'crypto'
 import { z } from 'zod'
@@ -21,12 +21,12 @@ const SPEC: RecordToolDescriptor = {
     person: z.string().regex(MEMBER_ID_RE).optional().describe('相手のメンバー id / the colleague\'s member id'),
     recordId: z.string().regex(RECORD_ID_RE).optional().describe('催促するやることの id / the やること it is about'),
   }).strict(),
-  description: '社内の人への催促のひとことを、メンバーがコピーして貼るカードにして出す。ACB からは送らない（いまは ACB の中で知らせる仕組みがない）。' +
+  description: '社内の人への催促のひとことを、メンバーがコピーして貼るカードにして出す。ACB からは送らない（ACB の中で知らせるのは nudge_propose の「知らせる案」）。社内のチャットなどに自分で貼る文がほしいと言われたときに使う。' +
     'カードを出したら「コピーして Slack などに貼ってください」とだけ伝え、「知らせました」とは言わない。社外の人には使わない（メールの下書きの道）。\n' +
     'Draft a nudge to a colleague as a card the member copies and pastes themselves; ACB sends nothing. Never say it was sent. Not for people outside the company.',
 }
 
-export const NUDGE_TEXT_INSTRUCTIONS = '\n社内の人に催促してと頼まれたら、該当のやることを確かめてから nudge_text_draft でひとことのカードを出す（ACB からは送らない。メンバーがコピーして貼る）。'
+export const NUDGE_TEXT_INSTRUCTIONS = '\n催促のひとことを 社内のチャットなどに自分で貼りたいと言われたら、該当のやることを確かめてから nudge_text_draft でひとことのカードを出す（ACB からは送らない。メンバーがコピーして貼る）。'
 
 export function nudgeTextProvider(companyId: string, ctx: { conversationId: string | null; onAppCard?: AppCardSink; newId?: () => string; now?: () => Date }): RecordToolProvider {
   const newId = ctx.newId ?? randomUUID

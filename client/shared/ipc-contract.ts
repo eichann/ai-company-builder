@@ -53,6 +53,7 @@ import type { InviteSet, MeetingArrivalsResult, MeetingAutoReadResult, MeetingBu
 import type { MeetingAutoReadMode } from '../../shared/core/minutes'
 import type { JobCandidateInput } from '../../shared/core/job-proposals'
 import type { NoticesActionResult, NoticesState } from './notifications-app'
+import type { NudgeOutcome } from './nudge-proposals'
 import type { FindHomeResult, FindResult, MakePrivatePlanResult, RecordCardResult, RecordListResult } from './record-views'
 import type { RecordsTablePage, RecordsTableQuery } from './records-table'
 import type { AfterMeetingChange, AfterMeetingNoteResult, AfterMeetingRead } from './after-meeting'
@@ -794,6 +795,8 @@ export interface IpcInvokeChannels {
   'notifications:markRead': { args: [companyId: string, ids: string[] | 'all']; result: NoticesActionResult }
   'notifications:settings': { args: [companyId: string]; result: { success: true; kinds: Record<string, boolean> } | { success: false; error: string } }
   'notifications:setSetting': { args: [companyId: string, kind: string, on: boolean]; result: NoticesActionResult }
+  // 「知らせる案」's ［知らせる］ (nudge-proposals.ts, notifications.md "A colleague's nudge"): the member's own press, session only.
+  'notifications:nudge': { args: [companyId: string, recordId: string, to: string]; result: NudgeOutcome }
   // What the app shows of records (record-views.ts), read with the session in main.
   'recordViews:search': { args: [companyId: string, text: string]; result: RecordListResult }
   'recordViews:find': { args: [companyId: string, text: string, today: string]; result: FindResult }
@@ -1447,6 +1450,7 @@ export interface ElectronAPI {
   markNotificationsRead: Invoke<'notifications:markRead'>
   getNotificationSettings: Invoke<'notifications:settings'>
   setNotificationSetting: Invoke<'notifications:setSetting'>
+  sendNudge: Invoke<'notifications:nudge'>
   onNotificationsChanged: Subscribe<'notifications:changed'>
   onNotificationsOpenTasks: Subscribe<'notifications:openTasks'>
   onRecordsChanged: Subscribe<'records:changed'>

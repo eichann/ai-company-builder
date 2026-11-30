@@ -302,6 +302,7 @@ const api: ElectronAPI = {
   markNotificationsRead: (companyId: string, ids: string[] | 'all') => invoke('notifications:markRead', companyId, ids),
   getNotificationSettings: (companyId: string) => invoke('notifications:settings', companyId),
   setNotificationSetting: (companyId: string, kind: string, on: boolean) => invoke('notifications:setSetting', companyId, kind, on),
+  sendNudge: (companyId: string, recordId: string, to: string) => invoke('notifications:nudge', companyId, recordId, to),
   onNotificationsChanged: callback => subscribe('notifications:changed', callback),
   onNotificationsOpenTasks: callback => subscribe('notifications:openTasks', callback),
   onRecordsChanged: callback => subscribe('records:changed', callback),

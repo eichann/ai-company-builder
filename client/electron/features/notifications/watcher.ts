@@ -17,6 +17,8 @@ import { desktopNoticesOf, NO_NOTICES, NOTICES_OFFLINE_TEXT, thisWeeksTurn, turn
 import { dayWindow, DEFAULT_COMPANY_TIME_ZONE } from '../../../../shared/core/calendar'
 import { turnTiming } from '../../../../shared/core/turn-timing'
 import type { MyTurnReads } from '../../services/turn-reads'
+import type { NudgeOutcome } from '../../../shared/nudge-proposals'
+import { nudgeOutcomeOf } from '../../../shared/nudge-proposal-press'
 
 export interface NotificationsWatcherDeps {
   baseUrl: () => string
@@ -59,6 +61,7 @@ const SHOWN_KEEP = 300
 const COMPANY = /^[A-Za-z0-9_-]{1,100}$/
 const RECORD = /^[a-z][a-z0-9_]{0,39}-[0-9a-z]{6,32}$/
 const NOTICE_ID = /^[A-Za-z0-9-]{1,100}$/
+const MEMBER = /^[A-Za-z0-9_-]{1,100}$/
 const PLUGIN_ID = /^[a-z][a-z0-9-]{0,63}$/
 
 type Answer = { status: number; body: { data?: unknown; error?: unknown } | null }
@@ -302,6 +305,16 @@ export function createNotificationsWatcher(deps: NotificationsWatcherDeps) {
       if (r.status !== 200) return { success: false, error: `知らせの設定を変えられませんでした（サーバーの応答 ${r.status}）。` }
       await refresh(companyId)
       return { success: true }
+    },
+
+    /**
+     * 「知らせる案」's ［知らせる］ (client/shared/nudge-proposals.ts; notifications.md "A colleague's nudge"): `POST /nudges`
+     * with the member's session — the member's own press, the only way the app sends one. The server decides (who, once a day).
+     */
+    async nudge(companyId: string, recordId: string, to: string): Promise<NudgeOutcome> {
+      if (!COMPANY.test(companyId) || !RECORD.test(recordId) || !MEMBER.test(to)) return { kind: 'error', text: '入力が正しくありません。' }
+      const r = await call(companyId, 'POST', '/nudges', { recordId, to })
+      return r ? nudgeOutcomeOf(r.status, r.body) : { kind: 'error', text: NOTICES_OFFLINE_TEXT }
     },
 
     /** Sign-out / quit: forget everything (another account must not see this one's). */

@@ -236,7 +236,7 @@ a plugin can never draw a notice (§2-2).
   can no longer read (rules changed, private folder) or that was removed drops out of the list
   and of `unread`; nothing of it is shown. Records off → `{ available: false }` (no inbox, unless the company's own notices).
 - **A colleague's nudge** (`nudged`, 催促; とまり design N9 / D8 stage 2, U1; on by default): 「Aliceさんから「…」の催促が
-  届きました」 — a member's own press (`POST /nudges { recordId, to }`, `notifications.nudge`; the card that sends it is U2).
+  届きました」 — a member's own press (`POST /nudges { recordId, to }`, `notifications.nudge`; the card that sends it is とまり's 「知らせる案」, `chat-and-agents.md`, through `notifications:nudge`).
   **Session only**: the route is `companyMember`, and the AI's routes (`/api/records-ai`, record tokens) have no nudge, so an
   AI never sends one. Sent only when, at the press: the sender reads the record (else 404 `NUDGE_RECORD_NOT_FOUND`, the same
   answer as a record that exists nowhere — also for another company's id), it waits for `to` now — its `next_actor`, else its `assignee` (as
