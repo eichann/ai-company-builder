@@ -19,6 +19,7 @@ import type { ResolvedSandbox } from '../../shared/agents/sandbox-policy'
 import type { AgentSandboxUnavailable } from '../../../shared/core/agent-sandbox'
 import type { ToolStopCheck } from '../../shared/agent-stop'
 import type { TurnContextCompaction } from '../../shared/agents/context-compaction'
+import type { OwnTools } from '../../shared/agents/registry'
 
 /**
  * The member's AI sandbox for one turn (「AI の囲い」, agent-sandbox.md): the
@@ -105,6 +106,13 @@ export interface AgentConnection {
      * other agent. Given → the agent offers its tools on `acb_second_opinion`.
      */
     secondOpinion?: SecondOpinionTools
+    /**
+     * `read` (a narrowed turn, client/shared/turn-tools.ts; とまり's): the turn has only the agent's own read and question tools and the
+     * app's MCP servers — no file writing, shell, web or outside MCP server. Absent / `all` = everything as today.
+     * Only an agent with `capabilities.dropsOwnTools` honours it; any other refuses it rather than run with tools the
+     * caller believes are gone.
+     */
+    ownTools?: OwnTools
     resumeId?: string
     /**
      * A file that marks the project root in a folder without `.git` (Codex: `project_root_markers`,

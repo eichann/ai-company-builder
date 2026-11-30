@@ -1,0 +1,24 @@
+// とまり's turn, handed to the chat as a narrowed turn (とまり design 2026-11-30 §3-1, §4-5, §5-2, piece T5): the one
+// place that says "this conversation is とまり's" and what that turn gets. The general parts (the agent connection, the
+// chat server, the record tools) know only `TurnNarrowing` (features/chat/narrowed-turn.ts); the composition root builds
+// this one with とまり's conversation (T10) and its reads — 気づき (features/insights/tool.ts `insightsListProvider`) and
+// 「頼んだこと」 (`tomariRequestsProvider`) — and hands it in. The dependency points from とまり to the general parts only.
+import type { NarrowedTurn, TurnNarrowing } from '../chat/narrowed-turn'
+import type { RecordToolProvider } from '../../records/tools'
+import { TOMARI_TOOLS, tomariAgentRefusal } from '../../../shared/tomari-tools'
+
+export interface TomariTurnDeps {
+  /** Whether the conversation is とまり's (T10's answer). A throw counts as とまり's (narrower, never wider). */
+  isTomari: (conversationId: string) => boolean
+  /** とまり's read tools for a company (気づき, 「頼んだこと」), riding on the turn's record token. */
+  reads: (companyId: string) => readonly RecordToolProvider[]
+}
+
+export function tomariTurnNarrowing(deps: TomariTurnDeps): TurnNarrowing {
+  const turn: NarrowedTurn = { tools: TOMARI_TOOLS, refusedFor: tomariAgentRefusal, reads: deps.reads }
+  return {
+    turnOf: conversationId => {
+      try { return deps.isTomari(conversationId) ? turn : null } catch { return turn }
+    },
+  }
+}

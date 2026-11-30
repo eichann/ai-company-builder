@@ -1,0 +1,366 @@
+/**
+ * とまり's tools (とまり design 2026-11-30 §3-1, §4-3, §4-5, §5-2, piece T5; client/shared/tomari-tools.ts).
+ *
+ * Guards (each test below fails when its guard is removed):
+ * - とまり's turn has none of: the agent's own file-writing, shell and web tools (Claude Code: denied for the session);
+ *   「Web で調べる」; 「ブラウザ操作」; Google Drive; the record actions the AI may run only at the member's request
+ *   (完了・中止・引き受ける …) and their undo; anything naming another person (records_create's person fields, 担当を
+ *   替える, 見てもらう) — records_create makes only the member's own owner-only record;
+ * - an ordinary consultation keeps all of it (nothing changes for today's members);
+ * - an agent that cannot go without its own tools (Codex, the API key) refuses とまり's turn rather than run wider;
+ * - the read tools answer only what the member can see now: 気づき only from a confirmed answer, each record read again
+ *   with the turn's token (unreadable → left out, counted, no id); 「頼んだこと」 the same, titles never from the file.
+ */
+import { test } from 'node:test'
+import assert from 'node:assert/strict'
+import { claudeCode } from 'ai-sdk-provider-claude-code'
+import { createClaudeConnection, CLAUDE_READ_ONLY_TOOLS, type ClaudeConnectionConfig } from '../electron/agents/claude'
+import { createApiConnection } from '../electron/agents/anthropic-api'
+import { createCodexConnection } from '../electron/agents/codex'
+import type { AgentConnection } from '../electron/agents/connection'
+import { narrowedConnection, turnToolsOf } from '../electron/features/chat/narrowed-turn'
+import { tomariTurnNarrowing } from '../electron/features/tomari/turn'
+import { createChatServerConfig, type ChatServerConfigDeps } from '../electron/features/chat/server-config'
+import { actionToolSpecs, createRecordTools } from '../electron/records/tools'
+import { recordToolProviders } from '../electron/records/tool-providers'
+import { RecordsApiError, type RecordTurnAccess } from '../electron/records/api'
+import { createInsightsTool, insightsListProvider } from '../electron/features/insights/tool'
+import { createTomariTools, tomariRequestsProvider } from '../electron/features/tomari/tools'
+import { AGENTS, AGENT_IDS } from '../shared/agents/registry'
+import { TOMARI_AGENT_REFUSAL, TOMARI_TOOLS, tomariAgentRefusal } from '../shared/tomari-tools'
+import { CONSULTATION_TOOLS } from '../shared/turn-tools'
+import { NO_INSIGHTS, type InsightsState } from '../shared/insights'
+import { emptyTomariState, type TomariRequestEntry } from '../shared/tomari-file'
+import { coreTypeDefinitions } from '../../shared/core/core-types'
+
+const TYPES = coreTypeDefinitions()
+const TOMARI = 'tomari-conv'
+const isTomari = (id: string) => id === TOMARI
+/** とまり's narrowing as the composition root builds it (T10): its conversation, and its two reads. */
+const narrowing = tomariTurnNarrowing({
+  isTomari,
+  reads: companyId => [
+    insightsListProvider({ insights: async () => NO_INSIGHTS })(companyId),
+    tomariRequestsProvider({ store: { read: () => null }, consultationTitle: () => null })(companyId),
+  ],
+})
+
+// ─── The selection ──────────────────────────────────────────────────────────────────────────
+
+test('とまり\'s turn lacks file writing, shell, web, browser, Drive, actions at request and others; a consultation keeps them', () => {
+  assert.equal(turnToolsOf(narrowing, TOMARI), TOMARI_TOOLS)
+  assert.equal(turnToolsOf(narrowing, 'other'), CONSULTATION_TOOLS)
+  assert.equal(turnToolsOf(undefined, TOMARI), CONSULTATION_TOOLS)
+  // An isTomari that throws narrows (never wider).
+  assert.equal(turnToolsOf(tomariTurnNarrowing({ isTomari: () => { throw new Error('x') }, reads: () => [] }), 'other'), TOMARI_TOOLS)
+  assert.deepEqual({ ...TOMARI_TOOLS }, {
+    ownTools: 'read', webResearch: false, browser: false, drive: false, actionsAtRequest: false, othersInRecords: false,
+  })
+  assert.deepEqual({ ...CONSULTATION_TOOLS }, {
+    ownTools: 'all', webResearch: true, browser: true, drive: true, actionsAtRequest: true, othersInRecords: true,
+  })
+})
+
+test('とまり runs only on an agent the registry says can go without its own tools (no agent id is compared)', () => {
+  for (const id of AGENT_IDS) {
+    const can = AGENTS[id].capabilities
+    assert.equal(tomariAgentRefusal(can), can.dropsOwnTools && can.recordsMcp ? null : TOMARI_AGENT_REFUSAL, id)
+  }
+  assert.equal(AGENTS['claude-code'].capabilities.dropsOwnTools, true)
+  // Its reads ride on the company map's tools: an agent without them cannot run it either.
+  assert.equal(tomariAgentRefusal({ dropsOwnTools: true, recordsMcp: false }), TOMARI_AGENT_REFUSAL)
+  assert.equal(tomariAgentRefusal({ dropsOwnTools: false, recordsMcp: true }), TOMARI_AGENT_REFUSAL)
+  assert.equal(tomariAgentRefusal({ dropsOwnTools: true, recordsMcp: true }), null)
+  assert.equal(AGENTS.codex.capabilities.dropsOwnTools, false)
+  assert.equal(AGENTS['api-key'].capabilities.dropsOwnTools, false)
+})
+
+// ─── The agent's own tools ─────────────────────────────────────────────────────────────────
+
+const claudeConfig: ClaudeConnectionConfig = {
+  getPermissionMode: () => 'default',
+  isClaudeCodeAuthenticated: () => true,
+  getClaudeCodeCliPath: () => '/test/claude',
+  getShellEnv: () => ({ PATH: '/test' }),
+}
+
+function claudeCapture() {
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any -- the factory's options are inspected loosely
+  let options: any
+  const factory = ((_model: string, o: unknown) => { options = o; return {} as ReturnType<typeof claudeCode> }) as typeof claudeCode
+  return { connection: createClaudeConnection(claudeConfig, factory), options: () => options }
+}
+
+test('Claude Code: a read-only turn has only its read and question tools (an allowlist), no outside MCP server, the rest denied', () => {
+  const { connection, options } = claudeCapture()
+  connection.createChatModel({ workingDirectory: '/p', standingInstructions: 'x', ownTools: 'read' })
+  const tomari = options()
+  // An allowlist: a tool a newer CLI adds (Monitor, PowerShell …) is not given by default.
+  assert.deepEqual([...tomari.tools].sort(), ['AskUserQuestion', 'Glob', 'Grep', 'Read', 'ToolSearch'])
+  assert.deepEqual(tomari.tools, [...CLAUDE_READ_ONLY_TOOLS])
+  assert.equal(tomari.strictMcpConfig, true, 'the member\'s connectors, .mcp.json and plugins\' MCP servers are not loaded')
+  const deny: string[] = tomari.settings.permissions.deny
+  for (const name of ['Write', 'Edit', 'MultiEdit', 'NotebookEdit', 'Bash', 'PowerShell', 'Monitor', 'WebFetch', 'WebSearch', 'Skill', 'Task', 'Agent']) assert.ok(deny.includes(name), name)
+  // An ordinary turn keeps everything.
+  connection.createChatModel({ workingDirectory: '/p', standingInstructions: 'x' })
+  const ordinary = options()
+  assert.equal(ordinary.tools, undefined)
+  assert.equal(ordinary.strictMcpConfig, undefined)
+  const ordinaryDeny: string[] = ordinary.settings.permissions?.deny ?? []
+  for (const name of ['Write', 'Edit', 'Bash', 'WebFetch', 'Monitor']) assert.ok(!ordinaryDeny.includes(name), name)
+})
+
+test('Codex and the API key refuse a turn without their own tools instead of running with them', () => {
+  const codex = createCodexConnection({ getCodexPath: () => '/none', getShellEnv: () => ({}) } as unknown as Parameters<typeof createCodexConnection>[0])
+  assert.throws(() => codex.createChatModel({ ownTools: 'read' }), /not supported/)
+  const api = createApiConnection({ getApiKey: () => 'k' })
+  assert.throws(() => api.createChatModel({ ownTools: 'read' }), /not supported/)
+})
+
+// ─── The connection every とまり request passes ──────────────────────────────────────────────
+
+function fakeConnection() {
+  const seen: Parameters<AgentConnection['createChatModel']>[0][] = []
+  const connection: AgentConnection = {
+    id: 'fake', ownsConversation: true, authenticationError: () => undefined,
+    createChatModel: request => { seen.push(request); return {} as ReturnType<AgentConnection['createChatModel']> },
+    createTitleModel: () => ({}) as ReturnType<AgentConnection['createTitleModel']>,
+    readMetadata: () => ({}),
+  }
+  return { connection, seen }
+}
+
+const builtTools = {
+  webResearch: { execute: async () => '' },
+  browserRequest: { description: 'x', execute: async () => '' },
+  browserInspect: { description: 'x', execute: async () => '' },
+} as unknown as Pick<Parameters<AgentConnection['createChatModel']>[0], 'webResearch' | 'browserRequest' | 'browserInspect'>
+
+test('とまり\'s requests go without its own tools, 「Web で調べる」 and 「ブラウザ操作」 even when a caller built them', () => {
+  const { connection, seen } = fakeConnection()
+  const narrowed = narrowedConnection(connection, 'claude-code', narrowing)
+  narrowed.createChatModel({ appSessionId: TOMARI, ...builtTools })
+  assert.equal(seen[0].ownTools, 'read')
+  assert.equal(seen[0].webResearch, undefined)
+  assert.equal(seen[0].browserRequest, undefined)
+  assert.equal(seen[0].browserInspect, undefined)
+  // Another consultation: exactly as given.
+  narrowed.createChatModel({ appSessionId: 'other', ...builtTools })
+  assert.equal(seen[1].ownTools, undefined)
+  assert.ok(seen[1].webResearch && seen[1].browserRequest && seen[1].browserInspect)
+})
+
+test('とまり\'s turn on an agent without dropsOwnTools is refused before the agent is asked', () => {
+  for (const id of ['codex', 'api-key'] as const) {
+    const { connection, seen } = fakeConnection()
+    assert.throws(() => narrowedConnection(connection, id, narrowing).createChatModel({ appSessionId: TOMARI }), { message: TOMARI_AGENT_REFUSAL })
+    assert.equal(seen.length, 0)
+  }
+})
+
+test('the chat server config: とまり\'s conversation gets no 「Web で調べる」 or 「ブラウザ操作」, and its connection is narrowed', () => {
+  const plans = { requestAvailable: () => true, request: async () => ({}) }
+  const deps = {
+    narrowing,
+    browserPlans: plans, history: { get: () => undefined },
+    claudeCli: { path: () => '/none' }, shellEnv: { env: () => ({}) },
+  } as unknown as ChatServerConfigDeps
+  const config = createChatServerConfig(deps)
+  const signal = new AbortController().signal
+  assert.equal(config.createWebResearch?.({ agent: 'claude-code', conversationId: TOMARI, signal }), undefined)
+  assert.ok(config.createWebResearch?.({ agent: 'claude-code', conversationId: 'other', signal }))
+  const turn = (conversationId: string) => ({ companyId: 'co', conversationId, signal, onPlan: () => {}, onCard: () => {} })
+  assert.equal(config.createBrowserRequest?.(turn(TOMARI)), undefined)
+  assert.ok(config.createBrowserRequest?.(turn('other')))
+  assert.throws(() => config.createConnection!('codex', {} as never).createChatModel({ appSessionId: TOMARI }), { message: TOMARI_AGENT_REFUSAL })
+})
+
+test('the chat server config hands とまり\'s conversation its narrowed record tools and its reads, another one today\'s', async () => {
+  const names = async (conversationId: string) => {
+    const { access } = fakeAccess()
+    const deps = {
+      narrowing,
+      records: { openTurnFor: async () => ({ access }) }, history: { get: () => undefined }, privateFolders: { readable: () => [] }, claudeCli: {}, shellEnv: {},
+    } as unknown as ChatServerConfigDeps
+    const made = await createChatServerConfig(deps).createRecordTools!({ companyId: 'co', conversationId, agent: 'claude-code', actions: true, memberTurn: true })
+    assert.ok(made && !('unavailable' in made))
+    return made.specs.map(s => s.name)
+  }
+  const tomari = await names(TOMARI)
+  assert.ok(!tomari.includes('task__complete') && !tomari.includes('task__assign'))
+  assert.ok(tomari.includes('insights_list') && tomari.includes('tomari_requests_list'))
+  assert.ok(tomari.includes('inbox_read') && !tomari.includes('inbox_judge'), 'the providers get the narrowed tools too')
+  const other = await names('other')
+  assert.ok(other.includes('task__complete') && other.includes('task__assign') && !other.includes('insights_list'))
+  assert.ok(other.includes('inbox_judge'))
+})
+
+// ─── The record tools ─────────────────────────────────────────────────────────────────────────
+
+function fakeAccess(answer: (method: string, path: string, body?: unknown) => unknown = () => ({ ok: true })) {
+  const calls: Array<{ method: string; path: string; body?: unknown }> = []
+  const access: RecordTurnAccess = {
+    scope: 'act', memberTurn: true,
+    async call(method, path, body) {
+      calls.push({ method, path, body })
+      if (path === '/types') return { types: TYPES.map(definition => ({ definition })) }
+      if (path === '/plugins') return { plugins: [] }
+      return answer(method, path, body)
+    },
+    async close() {},
+  }
+  return { access, calls }
+}
+
+// At the member's request, or ending the record (an AI's own ending too).
+const AT_REQUEST = ['task__complete', 'task__cancel', 'task__accept', 'task__retitle', 'records_undo', 'reply_request__ai_close']
+// Taking a person, or telling anyone (a prepared やること handed to its assignee, a new due told to the requester).
+const NAMES_PERSON = ['task__assign', 'task__request_review', 'task__finish_prep', 'task__hand_over', 'task__set_due']
+
+test('とまり\'s record tools: no action at the member\'s request, no undo, no action that takes a person', async () => {
+  const tomari = await createRecordTools(fakeAccess().access, undefined, { tools: TOMARI_TOOLS })
+  const names = tomari.specs.map(s => s.name)
+  for (const name of [...AT_REQUEST, ...NAMES_PERSON]) assert.ok(!names.includes(name), name)
+  assert.ok(names.includes('task__start') && names.includes('records_create') && names.includes('records_get'))
+  // An ordinary consultation the member started keeps them.
+  const ordinary = (await createRecordTools(fakeAccess().access)).specs.map(s => s.name)
+  for (const name of [...AT_REQUEST, ...NAMES_PERSON]) assert.ok(ordinary.includes(name), name)
+})
+
+test('とまり gets no action that takes a person even when it tells nobody (a company\'s own type)', () => {
+  const task = TYPES.find(t => t.name === 'task')!
+  const own = { ...task, actions: { ...task.actions, pass_to: { ...task.actions.assign, notify: [], approval: 'none' as const, who: ['assignee', 'ai'] } } }
+  const names = (tools?: typeof TOMARI_TOOLS) => actionToolSpecs([own], { ...(tools ? { tools } : {}) }).map(s => s.name)
+  assert.ok(!names(TOMARI_TOOLS).includes('task__pass_to'))
+  assert.ok(names().includes('task__pass_to'))
+})
+
+test('とまり\'s records_create makes only the member\'s own owner-only record and refuses a person field before any call', async () => {
+  const { access, calls } = fakeAccess(() => ({ record: { id: 'task-abcdef12', type: 'task' } }))
+  const tools = await createRecordTools(access, undefined, { tools: TOMARI_TOOLS })
+  const create = tools.specs.find(s => s.name === 'records_create')!
+  for (const key of ['personal', 'folder', 'place']) assert.ok(!(key in create.schema.shape), key)
+  const refused = JSON.parse(await tools.execute('records_create', { type: 'task', title: '見積を頼む', fields: { assignee: 'user-other' } }))
+  assert.equal(refused.code, 'OTHERS_NOT_HERE')
+  assert.ok(!calls.some(c => c.path === '/item'))
+  assert.ok(JSON.parse(await tools.execute('records_create', { type: 'task', title: '金曜に見直す', fields: { reviewer: 'user-other' } })).code === 'OTHERS_NOT_HERE')
+  // A placement the schema does not take is refused by the schema.
+  assert.ok(JSON.parse(await tools.execute('records_create', { type: 'task', title: 'x', personal: false })).error)
+  await tools.execute('records_create', { type: 'task', title: '金曜に見直す', fields: { due: '2026-12-04' } })
+  const made = calls.find(c => c.path === '/item')!
+  assert.equal((made.body as { personal?: unknown }).personal, true)
+})
+
+test('an ordinary consultation\'s records_create still places requests for others', async () => {
+  const { access, calls } = fakeAccess(() => ({ record: { id: 'task-abcdef12', type: 'task' } }))
+  const tools = await createRecordTools(access, undefined, { department: '営業部' })
+  await tools.execute('records_create', { type: 'task', title: '見積を頼む', fields: { assignee: 'user-other' } })
+  const made = calls.find(c => c.path === '/item')!
+  assert.equal((made.body as { personal?: unknown }).personal, undefined)
+  assert.equal((made.body as { defaultFolder?: unknown }).defaultFolder, '営業部')
+})
+
+// ─── The turn's providers ───────────────────────────────────────────────────────────────────
+
+async function providerTools(tools: typeof TOMARI_TOOLS | undefined) {
+  const { access, calls } = fakeAccess()
+  const providers = recordToolProviders({
+    drivePicking: { pick: async () => ({ ok: false, reason: 'cancelled', message: 'x' }) } as never,
+    paths: {} as never, privateFolders: { readable: () => [] },
+  }, { companyId: 'co', companyRoot: null, conversationId: 'c', ...(tools ? { tools, reads: narrowing.turnOf(TOMARI)!.reads!('co') } : {}) })
+  const made = await Promise.all(providers.map(p => p(access, undefined, { features: { inbox: true } as never }).catch(() => null)))
+  return { names: made.flatMap(m => m?.specs.map(s => s.name) ?? []), calls }
+}
+
+test('とまり\'s turn gets its read tools, the inbox\'s reads only and no Drive; an ordinary one the other way round', async () => {
+  const tomari = await providerTools(TOMARI_TOOLS)
+  assert.ok(tomari.names.includes('insights_list') && tomari.names.includes('tomari_requests_list'))
+  assert.ok(tomari.names.includes('inbox_read'))
+  assert.ok(!tomari.names.includes('inbox_judge') && !tomari.names.includes('inbox_reply_check'), 'no judgement that ends or completes records')
+  assert.ok(!tomari.calls.some(c => c.path.startsWith('/google/drive')), 'Drive is not even asked')
+  const ordinary = await providerTools(undefined)
+  assert.ok(!ordinary.names.includes('insights_list') && !ordinary.names.includes('tomari_requests_list'))
+  assert.ok(ordinary.names.includes('inbox_judge') && ordinary.names.includes('inbox_reply_check'))
+  assert.ok(ordinary.calls.some(c => c.path.startsWith('/google/drive')))
+})
+
+// ─── The read tools: only what the member can see now ─────────────────────────────────────────
+
+const readable = (ids: string[]) => (_method: string, path: string) => {
+  const id = decodeURIComponent(path.replace('/item/', ''))
+  if (!ids.includes(id)) throw new RecordsApiError('NOT_FOUND', '見つかりません。', 404)
+  return { record: { id, type: 'task', state: 'todo', title: `いまの件名 ${id}` } }
+}
+
+function insightsState(items: string[], over: Partial<InsightsState> = {}): InsightsState {
+  return {
+    ...NO_INSIGHTS, available: true, checkedAt: '2026-11-30T10:00',
+    items: items.map(recordId => ({
+      key: `asked_overdue:${recordId}:v1`, kind: 'asked_overdue', recordId, recordType: 'task', since: '2026-11-28', head: true,
+      evidence: {} as never, words: { line: `「${recordId}」が止まっています`, evidence: '11/28 から' },
+    })),
+    ...over,
+  }
+}
+
+test('insights_list: only records the member reads now; an unconfirmed answer gives no items', async () => {
+  const { access } = fakeAccess(readable(['task-aaaaaa11']))
+  const run = async (state: InsightsState) => JSON.parse(await createInsightsTool({ insights: async () => state }, 'co', access).execute('insights_list', {}))
+  const now = await run(insightsState(['task-aaaaaa11', 'task-bbbbbb22']))
+  assert.equal(now.checked, true)
+  assert.deepEqual(now.items.map((i: { recordId: string }) => i.recordId), ['task-aaaaaa11'])
+  assert.equal(now.notShown, 1)
+  assert.ok(!JSON.stringify(now).includes('task-bbbbbb22'), 'an unreadable record leaves no trace')
+  assert.deepEqual(now.items[0].line, { outside: '「task-aaaaaa11」が止まっています' })
+  const offline = await run(insightsState(['task-aaaaaa11'], { unreached: true }))
+  assert.equal(offline.checked, false)
+  assert.equal(offline.items, undefined)
+  assert.equal((await run(NO_INSIGHTS)).checked, false)
+})
+
+function request(id: string, over: Partial<TomariRequestEntry> = {}): TomariRequestEntry {
+  const recordIds = over.recordIds ?? []
+  return {
+    id, askedAt: 1_700_000_000_000, messageId: null, handoff: null, recordIds, recordStates: recordIds.map(() => 'othersTurn' as const),
+    unpressedCards: 0, state: 'waiting', since: 1_700_000_000_000, ...over,
+  }
+}
+
+test('tomari_requests_list: titles read again now, unreadable records only counted, finished ones only when asked', async () => {
+  const state = {
+    ...emptyTomariState(),
+    requests: [
+      request('r1', { recordIds: ['task-aaaaaa11', 'task-bbbbbb22'], handoff: { sessionId: 's1', status: 'working', resultSeen: false, startedAt: 1, lastMoveAt: null } }),
+      request('r2', { state: 'done', handoff: { sessionId: 's-gone', status: 'finished', resultSeen: true, startedAt: 1, lastMoveAt: null } }),
+    ],
+  }
+  const { access } = fakeAccess(readable(['task-aaaaaa11']))
+  const tools = createTomariTools({
+    store: { read: () => ({ state, messages: [], health: 'ok', readOnly: false, revision: 0 }) },
+    consultationTitle: (_co, id) => (id === 's1' ? '会議の準備' : null),
+  }, 'co', access)
+  const open = JSON.parse(await tools.execute('tomari_requests_list', {}))
+  assert.deepEqual(open.requests.map((r: { id: string }) => r.id), ['r1'])
+  const r1 = open.requests[0]
+  assert.equal(r1.stateWords, '待っています')
+  assert.deepEqual(r1.records, [{ id: 'task-aaaaaa11', type: 'task', state: 'todo', title: { outside: 'いまの件名 task-aaaaaa11' } }])
+  assert.equal(r1.notShownRecords, 1)
+  assert.ok(!JSON.stringify(open).includes('task-bbbbbb22'), 'an unreadable record leaves no trace')
+  assert.deepEqual(r1.handoff.title, { outside: '会議の準備' })
+  const all = JSON.parse(await tools.execute('tomari_requests_list', { include: 'all' }))
+  assert.equal(all.requests.find((r: { id: string }) => r.id === 'r2').handoff.gone, true)
+  // Every record a request rests on out of sight: its state is not told; records past the reads are not called lost.
+  const many = Array.from({ length: 41 }, (_, i) => `task-${String(i).padStart(8, '0')}`)
+  const state2 = { ...emptyTomariState(), requests: [request('r3', { state: 'stopped', recordIds: ['task-bbbbbb22'] }), request('r4', { recordIds: many.slice(0, 20) }), request('r5', { recordIds: many.slice(20, 41) })] }
+  const tools2 = createTomariTools({ store: { read: () => ({ state: state2, messages: [], health: 'ok', readOnly: false, revision: 0 }) }, consultationTitle: () => null }, 'co', fakeAccess(readable(many)).access)
+  const two = JSON.parse(await tools2.execute('tomari_requests_list', { include: 'all' }))
+  const r3 = two.requests.find((r: { id: string }) => r.id === 'r3')
+  assert.equal(r3.state, 'unknown')
+  assert.equal(r3.notShownRecords, 1)
+  const r5 = two.requests.find((r: { id: string }) => r.id === 'r5')
+  assert.equal(r5.notShownRecords, undefined)
+  assert.ok(r5.recordsNotReadNow > 0)
+  // Nobody signed in (or the file unreadable): nothing.
+  const none = createTomariTools({ store: { read: () => null }, consultationTitle: () => null }, 'co', access)
+  assert.ok(JSON.parse(await none.execute('tomari_requests_list', {})).error)
+})

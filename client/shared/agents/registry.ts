@@ -42,6 +42,13 @@ export interface AgentModel<Id extends string = string> {
   readonly cliModel: string
 }
 
+/**
+ * Which of the agent's own tools a chat turn has (`ownTools` on the request): `all`, or `read` — only its own read and
+ * question tools, and no MCP server but the app's. An allowlist, not a list of what is taken away: a tool a newer CLI
+ * adds is not given by default. Only an agent with `capabilities.dropsOwnTools` runs a `read` turn.
+ */
+export type OwnTools = 'all' | 'read'
+
 export interface AgentCapabilities {
   /**
    * A native agent (CLI) that owns its system prompt, tools and session: the
@@ -103,6 +110,13 @@ export interface AgentCapabilities {
    * material as JSON data, one JSON answer. Only Claude Code (Team login, owner decision 2026-11-21).
    */
   readonly browserOperator: boolean
+  /**
+   * A chat turn can keep only the agent's own read and question tools and the app's MCP servers (`ownTools: 'read'` on
+   * the request, `client/shared/tomari-tools.ts`): file writing, the shell, the web and outside MCP servers are not
+   * there at all, not merely refused. とまり runs only on an agent that has it. Claude Code: a `tools` allowlist,
+   * `strictMcpConfig` and a deny. Codex and the API key: not built (they refuse such a request).
+   */
+  readonly dropsOwnTools: boolean
   /**
    * The app can hand the company's AI sandbox (「AI の囲い」, sandbox-policy.ts)
    * to this agent's own sandbox (mode `enforce`). Without it, `enforce` runs as
@@ -287,6 +301,7 @@ const CLAUDE_CODE: AgentDescriptor<ClaudeModelId> = {
     webReader: true,
     secondOpinion: true,
     browserOperator: true,
+    dropsOwnTools: true,
     // macOS / Linux (sandboxPlatform): Claude Code's own sandbox via the SDK `sandbox` option.
     sandbox: true,
     commitMessageFallback: true,
@@ -370,6 +385,8 @@ const CODEX: AgentDescriptor = {
     // No `tasks.secondOpinion`: the catalog's default chat model at its default effort.
     secondOpinion: true,
     browserOperator: false,
+    // Not built yet: a Codex turn cannot go without its own file changes, commands and web search.
+    dropsOwnTools: false,
     // macOS: Codex's permission profile + network proxy (codexSandboxConfig), checked per thread.
     sandbox: true,
     commitMessageFallback: false,
@@ -421,6 +438,8 @@ const API_KEY: AgentDescriptor = {
     webReader: false,
     secondOpinion: false,
     browserOperator: false,
+    // Its loop's file tools (chat-tools.ts) are the app's; a turn without them is not built.
+    dropsOwnTools: false,
     sandbox: false,
     commitMessageFallback: true,
     privateFolderCommitMessages: true,

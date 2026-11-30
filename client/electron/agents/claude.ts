@@ -59,6 +59,17 @@ export const CLAUDE_BUILTIN_WEB_TOOLS = ['WebFetch', 'WebSearch'] as const
 export const CLAUDE_UNATTENDED_DENIED_TOOLS: readonly string[] = [
   'Bash', 'BashOutput', 'KillShell', 'WebFetch', 'WebSearch', 'Write', 'Edit', 'MultiEdit', 'NotebookEdit', 'Task', 'Agent',
 ]
+/**
+ * A turn with only its own read tools (`ownTools: 'read'`, client/shared/turn-tools.ts; とまり's): the built-in tools it
+ * has, as an allowlist (`tools`), so a tool a newer CLI adds is not given by default. ToolSearch loads the app's
+ * on-demand record tools.
+ */
+export const CLAUDE_READ_ONLY_TOOLS: readonly string[] = ['Read', 'Glob', 'Grep', 'AskUserQuestion', 'ToolSearch']
+/** …and, as a second layer, denied for the whole session (subagents included): writing, the shell, the web, scheduling. */
+export const CLAUDE_READ_ONLY_DENIED: readonly string[] = [
+  ...CLAUDE_UNATTENDED_DENIED_TOOLS, 'PowerShell', 'Monitor', 'Skill', 'EnterWorktree', 'ExitWorktree',
+  'CronCreate', 'CronDelete', 'ScheduleWakeup', 'RemoteTrigger', 'Workflow',
+]
 const UNATTENDED_REFUSAL = 'この自動の作業では、この道具は使えません。決められた道具だけで進め、できないことは最後にまとめて伝えてください。'
 
 /**
@@ -195,7 +206,7 @@ export function createClaudeConnection(config: ClaudeConnectionConfig, createMod
       const text = value?.data?.stderr || value?.message || ''
       return text.split('\n').some(line => line.trim() === `No conversation found with session ID: ${sessionId}`)
     },
-    createChatModel({ workingDirectory, appSessionId, modelId, effort, resumeId: existingCliSessionId, references: givenReferences, companyFiles: givenCompanyFiles, review: givenReview, appCommands: givenAppCommands, records, webResearch: givenWebResearch, browserRequest: givenBrowserRequest, browserInspect: givenBrowserInspect, secondOpinion: givenSecondOpinion, writeGuard, privateReads, askUser: givenAskUser, onEvent, steering: givenSteering, onPromptSuggestion: givenSuggestion, toolEventContext, sandbox, turnEnv, toolStop, unattended, standingInstructions, contextCompaction: givenCompaction }) {
+    createChatModel({ workingDirectory, appSessionId, modelId, effort, resumeId: existingCliSessionId, references: givenReferences, companyFiles: givenCompanyFiles, review: givenReview, appCommands: givenAppCommands, records, webResearch: givenWebResearch, browserRequest: givenBrowserRequest, browserInspect: givenBrowserInspect, secondOpinion: givenSecondOpinion, writeGuard, privateReads, askUser: givenAskUser, onEvent, steering: givenSteering, onPromptSuggestion: givenSuggestion, toolEventContext, sandbox, turnEnv, toolStop, unattended, standingInstructions, contextCompaction: givenCompaction, ownTools }) {
       // An unattended step (ai-turns.md) gets only its record tools: nothing else the app adds, nobody to ask.
       const references = unattended ? undefined : givenReferences
       const companyFiles = unattended ? undefined : givenCompanyFiles
@@ -532,6 +543,8 @@ export function createClaudeConnection(config: ClaudeConnectionConfig, createMod
         } : undefined
         // Claude Code's own system prompt for a consultation (never an unattended step): chat-and-agents.md "What ACB tells the AI".
         const withPreset = !!standingInstructions && !unattended
+        const readOnly = ownTools === 'read'
+        const ownDenied = readOnly ? CLAUDE_READ_ONLY_DENIED : []
         const model = createModel(resolvedModel, {
           pathToClaudeCodeExecutable: claudePath,
           permissionMode: mode,
@@ -557,6 +570,9 @@ export function createClaudeConnection(config: ClaudeConnectionConfig, createMod
           // Unattended: none of the member's own settings, MCP servers, hooks or plugins (like the hand-off agent).
           settingSources: unattended ? [] : ['user', 'project'],
           ...(unattended ? { strictMcpConfig: true, tools: [...unattended.builtinTools] } : {}),
+          // Only its own read tools (とまり): an allowlist, and no MCP server but the app's (the member's connectors,
+          // `.mcp.json`, a plugin's — strictMcpConfig), the member's settings and CLAUDE.md still loaded.
+          ...(readOnly && !unattended ? { strictMcpConfig: true, tools: [...CLAUDE_READ_ONLY_TOOLS] } : {}),
           // A set watch's pinned Skill copy lives outside the company folder: its reads are allowed there (the write guard's
           // `readOutside` still checks each one, links followed).
           ...(unattended?.readDirs?.length ? { additionalDirectories: [...unattended.readDirs] } : {}),
@@ -574,9 +590,11 @@ export function createClaudeConnection(config: ClaudeConnectionConfig, createMod
           // `autoCompactEnabled` (measured 2026-11-30); an env `CLAUDE_CODE_AUTO_COMPACT_WINDOW` / `DISABLE_AUTO_COMPACT` or a
           // managed setting still wins, which the read-back reports (watchClaudeCompaction). Top level, not `modelSettings`:
           // CLI 2.1.250 ignores the per-model key.
-          ...(webResearch || sandboxed || unattended || withPreset || compactionWindow ? { settings: {
-            ...(webResearch || sandboxed || unattended ? { permissions: { deny: [...new Set([
+          ...(webResearch || sandboxed || unattended || withPreset || compactionWindow || ownDenied.length > 0 ? { settings: {
+            ...(webResearch || sandboxed || unattended || ownDenied.length > 0 ? { permissions: { deny: [...new Set([
               ...(webResearch ? CLAUDE_BUILTIN_WEB_TOOLS : []),
+              // Only its own read tools (とまり): the rest denied too, a second layer under the allowlist.
+              ...ownDenied,
               ...(sandboxed && enforced ? enforced.permissionsDeny : []),
               // Unattended: shell, web and file writes denied too, unless the step declares them.
               ...(unattended ? CLAUDE_UNATTENDED_DENIED_TOOLS.filter(name => !unattended.builtinTools.includes(name)) : []),

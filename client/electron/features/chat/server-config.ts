@@ -19,7 +19,7 @@ import type { PathGuard } from '../ports'
 import { companyFilesInstructions, createCompanyFileTools } from '../../company-files/tools'
 import { createWebResearchBudget, createWebResearchTools } from '../../web-research/tools'
 import { WEB_RESEARCH_INSTRUCTIONS } from '../../../shared/web-research'
-import { runSecondOpinion, runWebReader } from '../../agents/registry'
+import { createAgentConnection, runSecondOpinion, runWebReader } from '../../agents/registry'
 import { ConsultationReferences } from '../../consultations/service'
 import type { HandoffService } from '../../handoff/service'
 import type { HandoffStore } from '../../handoff/store'
@@ -46,6 +46,7 @@ import { taskTopicOf, topicAfterTaskMade } from '../../../shared/consultation-ta
 import { browserRequestForTurn, type BrowserRequestPlans } from '../../browser-request/tools'
 import { browserInspectForTurn, type BrowserBrowsePlans, type BrowserInspectPlans, type BrowserWorkPlans, type BrowserWritePlans } from '../../browser-request/inspect-tool'
 import type { BrowserSkillDraftPlans } from '../../browser-request/skill-draft-tool'
+import { narrowedConnection, turnToolsOf, type TurnNarrowing } from './narrowed-turn'
 
 export interface ChatServerConfigDeps {
   config: ConfigStore
@@ -124,6 +125,11 @@ export interface ChatServerConfigDeps {
   skillShelf?: Pick<SkillShelfStore, 'managedPaths' | 'turn'>
   /** Before every AI turn: a browser login kept on this PC goes first unless the turn is enclosed (agent-browser.md "Keeping a login on disk"). */
   beforeAiTurn?: ChatServerConfig['beforeAiTurn']
+  /**
+   * Conversations whose turn has fewer tools (features/chat/narrowed-turn.ts; とまり's: features/tomari/turn.ts, handed
+   * in by main.ts). Absent = every turn is an ordinary consultation's, exactly as before.
+   */
+  narrowing?: TurnNarrowing
 }
 
 function hostOf(url: string): string | undefined {
@@ -133,7 +139,11 @@ function hostOf(url: string): string | undefined {
 export function createChatServerConfig(deps: ChatServerConfigDeps): ChatServerConfig {
   // 「Web で調べる」: calls per conversation, for the app's lifetime.
   const webResearchBudget = createWebResearchBudget()
+  // The tools of a conversation's turn: a narrowed one's (client/shared/turn-tools.ts), else today's.
+  const toolsOf = (conversationId: string | null | undefined) => turnToolsOf(deps.narrowing, conversationId)
   return {
+    // Every model request of a narrowed conversation goes without the tools it must not have (features/chat/narrowed-turn.ts).
+    createConnection: (id, host) => narrowedConnection(createAgentConnection(id, host), id, deps.narrowing),
     getAuthMode: () => deps.config.authMode(),
     getApiKey: deps.apiKey,
     // Unset → 'auto'. A mode the user saved explicitly is kept as-is.
@@ -221,7 +231,9 @@ export function createChatServerConfig(deps: ChatServerConfigDeps): ChatServerCo
       const topicTask = () => taskTopicOf(deps.history.get(companyId, conversationId))
       // A company without the shared folder: its folder is the member's own working folder (Drive's words say so).
       const workingFolder = !!companyRoot && deps.workingFolders?.has(companyRoot) === true
-      const toolProviders = recordToolProviders(deps, { companyId, companyRoot: companyRoot ?? null, topicTask, conversationId, onDriveOverwrite, workingFolder })
+      const tools = toolsOf(conversationId)
+      const reads = deps.narrowing?.turnOf(conversationId)?.reads?.(companyId)
+      const toolProviders = recordToolProviders(deps, { companyId, companyRoot: companyRoot ?? null, topicTask, conversationId, onDriveOverwrite, workingFolder, tools, ...(reads ? { reads } : {}) })
       const onRecordChanged = deps.recordsChanged ? () => deps.recordsChanged?.(companyId) : undefined
       // A task the AI makes in a consultation without a topic becomes its topic (consultation-task.ts).
       const onRecordCreated = (made: { id: unknown; type: unknown }) => {
@@ -230,7 +242,7 @@ export function createChatServerConfig(deps: ChatServerConfigDeps): ChatServerCo
       }
       // A mail draft's PDFs are read here, in main, inside this consultation's company folder only.
       const readAttachment = companyRoot ? (file: string) => readMailAttachment(file, companyRoot) : undefined
-      return createRecordTools(access, signal, { companyId, conversationId, department, companyScreen, largeContext, onRecordChanged, onRecordCreated, onOperationCard, onApprovalCard, onBundleChoice, onMailDraft, jobProposals, onJobProposalCard, onShareProposal, onAskedClose, toolProviders, readMailAttachment: readAttachment,
+      return createRecordTools(access, signal, { tools, companyId, conversationId, department, companyScreen, largeContext, onRecordChanged, onRecordCreated, onOperationCard, onApprovalCard, onBundleChoice, onMailDraft, jobProposals, onJobProposalCard, onShareProposal, onAskedClose, toolProviders, readMailAttachment: readAttachment,
         ...(deps.jobMinutesRead ? { onMinutesText: (recordId: string, text: string, docVersion: string | null) => deps.jobMinutesRead?.(conversationId, recordId, text, docVersion) } : {}) })
         .catch(error => ({ unavailable: missingReasonOf(error) }))
     },
@@ -242,7 +254,8 @@ export function createChatServerConfig(deps: ChatServerConfigDeps): ChatServerCo
       .filter(s => s.topicRecordId === recordId && s.id !== exceptConversationId)
       .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))
       .map(s => s.title),
-    createWebResearch: ({ agent, conversationId, signal }) => ({
+    // A narrowed turn: no 「Web で調べる」 (its words are not told either); 調べもの goes to an ordinary consultation.
+    createWebResearch: ({ agent, conversationId, signal }) => (!toolsOf(conversationId).webResearch ? undefined : {
       tools: createWebResearchTools({
         budget: webResearchBudget, conversationId, signal,
         // The member's own agent, read when the call runs (CLI path, environment).
@@ -263,8 +276,9 @@ export function createChatServerConfig(deps: ChatServerConfigDeps): ChatServerCo
     },
     requestInteraction: deps.requestInteraction,
     runAppCommand: deps.runAppCommand,
-    createBrowserRequest: turn => browserRequestForTurn(deps.browserPlans, turn),
-    createBrowserInspect: turn => browserInspectForTurn(deps.browserInspections, turn, deps.browserWrites, deps.browserBrowses, deps.browserWorks, deps.browserSkillDrafts),
+    // A narrowed turn: no 「ブラウザ操作」 (it goes to an ordinary consultation).
+    createBrowserRequest: turn => (toolsOf(turn.conversationId).browser ? browserRequestForTurn(deps.browserPlans, turn) : undefined),
+    createBrowserInspect: turn => (!toolsOf(turn.conversationId).browser ? undefined : browserInspectForTurn(deps.browserInspections, turn, deps.browserWrites, deps.browserBrowses, deps.browserWorks, deps.browserSkillDrafts)),
     requestToolApproval: (toolName, toolInput, toolUseId, appSessionId, reason) => deps.toolApprovals.request(toolName, toolInput, toolUseId, appSessionId, reason),
     cancelInteractions: appSessionId => {
       deps.toolApprovals.cancel(appSessionId)

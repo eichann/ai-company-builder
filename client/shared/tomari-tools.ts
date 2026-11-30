@@ -1,0 +1,29 @@
+/**
+ * とまり's tools (とまり design 2026-11-30 §3-1, §5-2, D7, piece T5), in the general terms of `turn-tools.ts`. The
+ * とまり feature hands them to the chat as a narrowed turn (`electron/features/tomari/turn.ts`); the general parts never
+ * import this file (`architecture-boundaries.test.ts`). The screen (T10) asks `tomariAgentRefusal` before offering とまり.
+ *
+ * とまり itself only reads how things stand, asks back, prepares cards, hands work on and passes words on. Work on
+ * files, the Web and the browser goes to an ordinary consultation.
+ *
+ * Invariants:
+ * - とまり never gets: any of the agent's own tools but its read and question tools (no file writing, shell or web),
+ *   nor an MCP server the app did not start; 「Web で調べる」; 「ブラウザ操作」; Google Drive; the record actions that end
+ *   a record or run only at the member's request, and the inbox's judgements (T9's card the member presses, D19);
+ *   anything that takes or tells another person (T8's 頼む案 card, D7) — it makes only the member's own records.
+ * - It runs only on an agent that can go without its own tools and has the company map's tools, where its reads ride
+ *   (`tomariAgentRefusal`): a restriction that is not in force is never believed to be.
+ */
+import type { AgentCapabilities } from './agents/registry'
+import { agentCanNarrowTo, type TurnTools } from './turn-tools'
+
+export const TOMARI_TOOLS: TurnTools = Object.freeze({
+  ownTools: 'read', webResearch: false, browser: false, drive: false, actionsAtRequest: false, othersInRecords: false,
+})
+
+export const TOMARI_AGENT_REFUSAL = 'この AI では、とまりをまだ使えません。とまりは Claude Code で使えます。'
+
+/** Why とまり cannot run on an agent with these capabilities, or null. */
+export function tomariAgentRefusal(can: Pick<AgentCapabilities, 'dropsOwnTools' | 'recordsMcp'>): string | null {
+  return agentCanNarrowTo(TOMARI_TOOLS, can) && can.recordsMcp ? null : TOMARI_AGENT_REFUSAL
+}
