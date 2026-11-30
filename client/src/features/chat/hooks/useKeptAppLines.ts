@@ -25,10 +25,12 @@ export function useKeptAppLines(input: {
 }): void {
   const state = useLatestRef(input)
   const waiting = useRef<number | null>(null)
+  /** Listening now: once the conversation unmounts (or stops listening), nothing is tried again or read in. */
+  const alive = useRef(false)
 
   const merge = useCallback(() => {
     const now = state.current
-    if (!now.read || !now.conversationId) return
+    if (!alive.current || !now.read || !now.conversationId) return
     // A reply streams (or the history is not restored yet): try again after it, never in the middle of it.
     if (now.running || !now.ready) {
       if (waiting.current === null) waiting.current = window.setTimeout(() => { waiting.current = null; merge() }, AFTER_REPLY_MS)
@@ -37,7 +39,7 @@ export function useKeptAppLines(input: {
     const conversationId = now.conversationId
     void now.read().then(stored => {
       const then = state.current
-      if (!stored || stored.id !== conversationId || then.conversationId !== conversationId) return
+      if (!alive.current || !stored || stored.id !== conversationId || then.conversationId !== conversationId) return
       if (then.running || !then.ready) { merge(); return }
       const added = stored.messages.filter(m => m.appLine === true)
       let appended = false
@@ -50,6 +52,15 @@ export function useKeptAppLines(input: {
     }, () => {})
   }, [state])
 
-  const subscribe = useCallback((listener: (payload: undefined) => void) => input.onStoredChange?.(() => listener(undefined)), [input.onStoredChange])
-  useIpcEvent(subscribe, merge, !!input.onStoredChange)
+  const { onStoredChange } = input
+  const subscribe = useCallback((listener: (payload: undefined) => void) => {
+    const stop = onStoredChange?.(() => listener(undefined))
+    alive.current = true
+    return () => {
+      stop?.()
+      alive.current = false
+      if (waiting.current !== null) { window.clearTimeout(waiting.current); waiting.current = null }
+    }
+  }, [onStoredChange])
+  useIpcEvent(subscribe, merge, !!onStoredChange)
 }
