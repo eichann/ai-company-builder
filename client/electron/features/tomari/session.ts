@@ -104,6 +104,12 @@ export function createTomariSession(deps: TomariSessionDeps) {
     /** Whether the conversation is the signed-in member's とまり. */
     isTomari: (conversationId: string): boolean => placeOf(conversationId) !== null,
 
+    /**
+     * 「とまりを使う」 turned off: every id opened in this app run is closed, so a screen that still holds one can neither
+     * run a turn (`prepare` refuses) nor read or save it; `open` gives it again once the gate shows とまり.
+     */
+    closeAll(): void { issued.clear() },
+
     /** とまり for the screen: its conversation id, or why it is not there. */
     async open(companyId: string): Promise<TomariOpenResult> {
       const userId = deps.userId()

@@ -770,7 +770,6 @@ registerWritingStyleIpc(ipc, writingStyles)
 // lane B ▼
 // とまり's settings on this PC, per account (T14); T10's session reads `tomariSettings` for its turns.
 const tomariSettings = createTomariSettings({ config, userId: session.userId })
-registerTomariIpc(ipc, tomariSettings)
 registerContactIpc(ipc, { baseUrl: getServerApiUrl, cookies: session.cookies, changed: companyId => inFlightReads.changed(companyId) })
 registerInsightsIpc(ipc, insights)
 // とまり (features/tomari): its own file per account × company on this PC (T2), and its one conversation in the chat (T10).
@@ -846,6 +845,8 @@ const tomariSession = createTomariSession({
   changed: companyId => appWindow.send('tomari:changed', { companyId }),
   saved: (handle, messages) => tomariAsked.conversationSaved(handle, messages),
 })
+// 「とまりを使う」 off closes とまり's conversation in main too (no turn, read or save from a screen still holding its id).
+registerTomariIpc(ipc, tomariSettings, { switchedOff: () => tomariSession.closeAll() })
 registerTomariConversationIpc(ipc, {
   session: tomariSession, gate: tomariGate, isMainWindow: senderId => mainWindowHost.isWindow(senderId),
   onScreen: companyId => tomariOnScreen.set(companyId),

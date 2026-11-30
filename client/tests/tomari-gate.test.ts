@@ -1,7 +1,8 @@
 /**
  * Who sees とまり (owner decision 2026-11-30; client/shared/tomari-gate.ts, electron/features/tomari/gate.ts). Guards:
  * - every member of the company — owner, admin, member — with their own 「とまりを使う」 on; 「気づきを出す」 is not asked;
- * - 「とまりを使う」 off: nothing of とまり, and the server is not asked for it;
+ * - 「とまりを使う」 off: nothing of とまり, and the server is not asked for it; a conversation already open is closed in main
+ *   (no turn, read or save from a screen still holding its id);
  * - anyone whose role cannot be read now (offline, not signed in, not in the company) sees nothing of とまり;
  * - the conversation is not opened for anyone else (no id, so no turn of theirs is ever とまり's);
  * - the role is the server's answer for the member's own session, for this company;
@@ -22,6 +23,9 @@ import { createTomariAsked } from '../electron/features/tomari/asked'
 import { createTomariHandoffs } from '../electron/features/tomari/handoff'
 import { registerTomariHandoffIpc } from '../electron/features/tomari/handoff-ipc'
 import type { TomariGateRole } from '../shared/tomari-gate'
+import { createTomariSettings } from '../electron/features/tomari/settings'
+import { registerTomariIpc } from '../electron/features/tomari/ipc'
+import type { AppConfig, ConfigStore } from '../electron/services/config-store'
 
 const roots: string[] = []
 after(() => { for (const r of roots) removeTempDir(r) })
@@ -68,6 +72,30 @@ test('「とまりを使う」 off: nothing of とまり for any role, not opene
     assert.equal(w.session.isTomari(tomariConversationId('user_a', 'co1')), false, 'no id was issued')
     assert.equal(w.asked(), 0, 'no role read for a switched-off とまり')
   }
+})
+
+test('「とまりを使う」 turned off closes a conversation already open: no turn, read or save from a screen still holding its id', async () => {
+  const root = makeTempDir('acb-tomari-gate-')
+  roots.push(root)
+  const handlers = new Map<string, (event: unknown, ...args: unknown[]) => unknown>()
+  const ipc = { handle: (ch: string, fn: (event: unknown, ...args: unknown[]) => unknown) => { handlers.set(ch, fn) }, on: () => {} } as never
+  let config: AppConfig = {}
+  const settings = createTomariSettings({ config: { load: () => config, save: next => { config = structuredClone(next) }, authMode: () => 'claude-code', serverUrl: () => '' } as ConfigStore, userId: () => 'user_a' })
+  const gate = createTomariGate({ role: async () => 'member', tomariOn: () => settings.enabled(), userId: () => 'user_a' })
+  const store = createTomariStore({ dir: () => path.join(root, 'tomari'), userId: () => 'user_a', session: () => 'c', log: { warn: () => {} } })
+  const session = createTomariSession({ store, userId: () => 'user_a', shown: c => gate.shown(c) })
+  // As main.ts wires it.
+  registerTomariIpc(ipc, settings, { switchedOff: () => session.closeAll() })
+  const opened = await session.open('co1')
+  assert.ok(opened.offered)
+  assert.equal(session.isTomari(opened.conversationId), true)
+  await handlers.get('tomari:setSettings')!({}, { enabled: false })
+  assert.equal(session.isTomari(opened.conversationId), false)
+  assert.throws(() => session.prepare({ appSessionId: opened.conversationId } as never, 'claude-code'))
+  assert.equal(session.session('co1', opened.conversationId), null)
+  assert.equal((await session.open('co1')).offered, false, 'not opened again while off')
+  await handlers.get('tomari:setSettings')!({}, { enabled: true })
+  assert.ok((await session.open('co1')).offered, 'on again: opened again')
 })
 
 test('「とまりを使う」 turned off while the role was being read: still not shown', async () => {

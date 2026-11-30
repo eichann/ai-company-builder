@@ -437,7 +437,8 @@ the screen `src/features/tomari/` (slot `useTomariSlot`, composed by AppShell in
   asked at all. Main asks it in `features/tomari/gate.ts` (`createTomariGate`), `tomari:open` refuses everyone else (no
   id, so no turn is ever とまり's), and every other part asks the same gate: the pinned row, the inbox's box, the key
   strip, ⌘K's rows and 「頼んだこと」 hang on `tomari:open`'s id (the slot opens again whenever the settings close, so
-  turning the switch off hides them at once), the Mac notification (T15), the hand-offs and the review's choice ask
+  turning the switch off hides them at once; and main closes every id it gave, `session.closeAll` from
+  `tomari:setSettings`, so a screen still holding one can run no turn, read or save), the Mac notification (T15), the hand-offs and the review's choice ask
   `shown`. The settings' とまり card (T14) shows 「とまりを使う」 to anyone signed in (so it can be turned back on) and
   the rest only where `tomari:shown` says yes. On top of the gate the conversation needs an agent that can run
   とまり with its tools alone (T5 `tomariAgentRefusal`): on Codex or the API key nothing of とまり opens, and the settings'
@@ -450,8 +451,9 @@ the screen `src/features/tomari/` (slot `useTomariSlot`, composed by AppShell in
   never kept (still not shown, asked again next time). Tests: `client/tests/tomari-gate.test.ts` (the owner, an admin and a
   member see it; 「とまりを使う」 off — also turned off during the read — or an unknown role / nobody signed in: nothing; the
   requests one change costs, counted through 「頼んだこと」 and the handed consultations; sign-in / sign-out and a late
-  answer; mutation-checked), `tests/ui/tomari-settings.spec.ts` (only the switch where the gate says no; off hides the
-  rest; Codex's line), `tests/ui/insights-panel.spec.ts` (「気づきを出す」 off: とまり's box still at the top of 受け箱).
+  answer; the switch closing an open conversation in main; mutation-checked), `tests/ui/tomari-settings.spec.ts` (only
+  the switch where the gate says no; off hides the rest; Codex's line), `tests/ui/tomari-talk.spec.ts` (off, then the
+  settings closing, hides the box, the pinned row and the key), `tests/ui/insights-panel.spec.ts` (「気づきを出す」 off: とまり's box still at the top of 受け箱).
 - Not built here (later pieces): the memo's making is "「とまりのメモ」 made at fixed times" below, app lines
   themselves (T7: drawn as 「アプリより」 already, `appLine`). The ways to call とまり (T11) and 「頼んだこと」 (T12): below.
 - Tests: `client/tests/tomari-session.test.ts` (handed again once — also through a new session —, the brief, words
@@ -851,7 +853,8 @@ modules**, types too (`architecture-boundaries.test.ts`; a general module takes 
   installed as `ChatServerConfig.createConnection`); 「もう一方の AI に聞く」 (`TurnTools.secondOpinion` false, owner
   decision 2026-11-30: its material is the visible conversation, so after ［忘れて］ words from before the forget could
   reach the other vendor's AI — `narrowedConnection` drops `secondOpinion` from every request, and the chat server's
-  `secondOpinionOffered` keeps the turn from being told of it; an ordinary consultation keeps it); Google Drive's tools; the inbox's judgement and reply check (its
+  `secondOpinionOffered` keeps the turn from being told of it — `client/tests/tomari-second-opinion.test.ts`, through the
+  real chat server —; an ordinary consultation keeps it); Google Drive's tools; the inbox's judgement and reply check (its
   tools are made as for a read token); record actions the AI may run only at the member's request (no `ai` in `who`)
   or that end the record (`to` a final state: 完了・中止・引き受ける・AI が判断して終わりにする …) and `records_undo` (T9's card
   the member presses instead, D19); actions that take a person or tell anyone (`notify`: 担当を替える, 見てもらう, a
