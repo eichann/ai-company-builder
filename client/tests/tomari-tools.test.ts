@@ -38,7 +38,7 @@ const TOMARI = 'tomari-conv'
 const isTomari = (id: string) => id === TOMARI
 /** とまり's narrowing as the composition root builds it (T10): its conversation, and its two reads. */
 const narrowing = tomariTurnNarrowing({
-  isTomari,
+  isTomari, isHanded: () => false,
   reads: companyId => [
     insightsListProvider({ insights: async () => NO_INSIGHTS })(companyId),
     tomariRequestsProvider({ store: { read: () => null }, consultationTitle: () => null })(companyId),
@@ -52,7 +52,7 @@ test('とまり\'s turn lacks file writing, shell, web, browser, Drive, actions 
   assert.equal(turnToolsOf(narrowing, 'other'), CONSULTATION_TOOLS)
   assert.equal(turnToolsOf(undefined, TOMARI), CONSULTATION_TOOLS)
   // An isTomari that throws narrows (never wider).
-  assert.equal(turnToolsOf(tomariTurnNarrowing({ isTomari: () => { throw new Error('x') }, reads: () => [] }), 'other'), TOMARI_TOOLS)
+  assert.equal(turnToolsOf(tomariTurnNarrowing({ isTomari: () => { throw new Error('x') }, isHanded: () => false, reads: () => [] }), 'other'), TOMARI_TOOLS)
   assert.deepEqual({ ...TOMARI_TOOLS }, {
     ownTools: 'read', webResearch: false, browser: false, drive: false, actionsAtRequest: false, othersInRecords: false,
   })
@@ -267,7 +267,7 @@ async function providerTools(tools: typeof TOMARI_TOOLS | undefined) {
   const providers = recordToolProviders({
     drivePicking: { pick: async () => ({ ok: false, reason: 'cancelled', message: 'x' }) } as never,
     paths: {} as never, privateFolders: { readable: () => [] },
-  }, { companyId: 'co', companyRoot: null, conversationId: 'c', ...(tools ? { tools, reads: narrowing.turnOf(TOMARI)!.reads!('co') } : {}) })
+  }, { companyId: 'co', companyRoot: null, conversationId: 'c', ...(tools ? { tools, reads: narrowing.turnOf(TOMARI)!.reads!('co', { conversationId: TOMARI, ownWords: null }) } : {}) })
   const made = await Promise.all(providers.map(p => p(access, undefined, { features: { inbox: true } as never }).catch(() => null)))
   return { names: made.flatMap(m => m?.specs.map(s => s.name) ?? []), calls }
 }

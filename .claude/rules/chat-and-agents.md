@@ -825,7 +825,7 @@ can neither widen nor drop anything else. An id of とまり's shape is narrowed
 opened for the member signed in now). A refusal from the connection (`createChatModel` throwing) ends the turn and its
 record token and answers 400 with the words. Test: `client/tests/tomari-turn.test.ts` (through the real chat server).
 `ChatServerConfigDeps.narrowing` is handed in by the composition root; absent, every turn is as before. とまり's
-narrowing is `features/tomari/turn.ts` `tomariTurnNarrowing({ isTomari, reads, prepare, inputMessages })` with `client/shared/tomari-tools.ts`
+narrowing is `features/tomari/turn.ts` `tomariTurnNarrowing({ isTomari, isHanded, reads, prepare, inputMessages })` with `client/shared/tomari-tools.ts`
 (`TOMARI_TOOLS`, `tomariAgentRefusal`) — the one place that says "this is とまり" (T4, T6, T10 reuse it); main.ts builds it
 (T10) with `insightsListProvider` and `tomariRequestsProvider`. **In the main process and `client/shared`, only とまり's own modules and the IPC surface (`main.ts`, `preload.ts`, `ipc-contract.ts`) import とまり's
 modules**, types too (`architecture-boundaries.test.ts`; a general module takes the port instead).
@@ -872,6 +872,28 @@ modules**, types too (`architecture-boundaries.test.ts`; a general module takes 
   first one did. In とまり's conversation its press or ［やめる］ takes the card's 「頼んだこと」 off the member's turn
   (`CardAnsweredContext`, "「頼んだこと」 above the inbox").
   Test: `client/tests/settle-proposals.test.ts`, `tests/ui/chat-panel.spec.ts` 「「まとめて片づける案」…」 (mutation-checked).
+- **「頼む案」 and the consultations とまり handed work to** (T8, N8, D7; `client/shared/ask-proposals.ts`,
+  `records/ask-proposal-tool.ts`). Giving a やること to another person reaches them at once, so **とまり's turn and every
+  consultation とまり started** (`tomariTurnNarrowing`'s `isHanded`, required: main.ts passes
+  `TomariStore.startedByTomariAnywhere` — any request of the signed-in member's とまり, in any of their companies on this PC,
+  whose handoff names the conversation; a throw narrows) never create one: the handed consultation's tools are
+  `TOMARI_HANDED_TOOLS` (an ordinary consultation's, with `othersInRecords: false`: `records_create` refuses a person field
+  with `OTHERS_NOT_HERE`, makes only the member's own owner-only record, and no action that takes or tells a person). It
+  stays so after the member writes in it (the tools follow who started it, never the turn). Both get
+  `records_propose_ask { title, assignee, due?, folder | wholeCompany | bundleId, basisId? }` as a narrowed turn's read
+  (not offered by `records/tools.ts`): it **writes nothing** — the 案件 and the record it came from (`basisId`) are read with
+  the turn's token (missing / unreadable → no card), exactly one place is required (`PLACE_NEEDED`: the AI asks the
+  member), the folder is a company path (`shareFolderOf`) — and draws the card (`data-ask-proposal`, stored as
+  `askProposals`, `awaitsAnswer`): title (editable in place), the person's name read with the member's session when shown
+  (`absences:get`'s members; not a member now or not read → ［頼む］ disabled), due and 見られる人. ［頼む］
+  (`pressAskProposal`, session only) reads the source record again — another version, or gone, creates nothing —, then
+  looks for an open やること of exactly that title the member reads (`recordViews:search`, `askedAlready`: a second press
+  or a card shown again after a restart creates nothing again), then the app's `tasks:create` as the task list's 「頼む」
+  (acceptance, place and who may be asked are the server's). An ordinary consultation is unchanged (it still creates for others; U4 is stage 2).
+  **「ひとこと（あなたが貼る）」** (D8 stage 1, `client/shared/nudge-texts.ts`, `features/tomari/nudge-tool.ts`): とまり's
+  `nudge_text_draft { text, person?, recordId? }` draws a card the member edits and copies (［コピーする］, the clipboard
+  only); ACB sends nothing (the in-ACB notice is U2). Test: `client/tests/tomari-ask-proposals.test.ts` (each guard
+  mutation-checked).
 - An agent without `dropsOwnTools` (Codex, the API key) refuses a narrowed `read` turn (とまり's:
   `TOMARI_AGENT_REFUSAL`, also `tomariAgentRefusal` for the screen, which also needs `recordsMcp`), and refuses a request with `ownTools: 'read'` itself: a restriction that is
   not in force is never believed to be. Codex's とまり (design §5-3) waits until its turn can go without them.

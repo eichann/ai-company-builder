@@ -42,6 +42,8 @@ test('the released names of each kind never change (stored history and released 
     ['data-minutes-deal-choice', 'minutes-deal', 'minutesDealChoices'],
     ['data-mail-draft', 'mail-draft', 'mailDrafts'],
     ['data-drive-overwrite', 'drive-overwrite', 'driveOverwrites'],
+    ['data-ask-proposal', 'ask-proposal', 'askProposals'],
+    ['data-nudge-text', 'nudge-text', 'nudgeTexts'],
   ])
 })
 

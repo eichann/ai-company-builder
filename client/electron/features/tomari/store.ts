@@ -547,6 +547,22 @@ export function createTomariStore(deps: TomariStoreDeps) {
       const view = read(companyId)
       return !!view && view.state.requests.some(r => r.handoff?.sessionId === sessionId)
     },
+
+    /**
+     * T8 (D7): とまり started this consultation for the member signed in now, in any company of theirs on this PC — the
+     * chat's narrowing knows only the conversation. A company whose file does not read says nothing (an unreadable file
+     * holds no request either). Throws when the folder of the member's files cannot be listed (the caller narrows then).
+     */
+    startedByTomariAnywhere(sessionId: string): boolean {
+      const userId = deps.userId()
+      if (!userId || !TOMARI_ID_RE.test(userId)) return false
+      let companies: string[]
+      try { companies = fs.readdirSync(path.join(deps.dir(), userId)) } catch (e) {
+        if ((e as NodeJS.ErrnoException).code === 'ENOENT') return false
+        throw e
+      }
+      return companies.some(companyId => TOMARI_ID_RE.test(companyId) && (read(companyId)?.state.requests.some(r => r.handoff?.sessionId === sessionId) ?? false))
+    },
   }
 }
 

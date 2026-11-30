@@ -891,9 +891,12 @@ const tomariReview = createTomariReview({
   changed: companyId => appWindow.send('tomari:changed', { companyId }),
 })
 registerTomariReviewIpc(ipc, { review: tomariReview, redeem: (markIds, target) => ownWordsMarks.redeem(markIds, target), isMainWindow: senderId => mainWindowHost.isWindow(senderId) })
-// とまり's turn in the chat (T5's narrowing): its tools, its reads (気づき, 「頼んだこと」), 「伝える」 and its session (T10).
+// とまり's turn in the chat (T5's narrowing): its tools, its reads (気づき, 「頼んだこと」), 「伝える」 and its session (T10);
+// and the consultations it handed work to (T8).
 const tomariNarrowing = tomariTurnNarrowing({
   isTomari: tomariSession.isTomari,
+  // T8 (D7): a consultation とまり handed work to asks another person only through the 「頼む案」 card.
+  isHanded: conversationId => tomariStore.startedByTomariAnywhere(conversationId),
   reads: companyId => [
     insightsListProvider({ insights: c => insights.refreshNow(c) })(companyId),
     tomariRequestsProvider({ store: tomariStore, consultationTitle })(companyId),

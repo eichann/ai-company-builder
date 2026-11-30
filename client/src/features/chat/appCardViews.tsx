@@ -13,6 +13,8 @@ import { BROWSER_INSPECTION_CARD } from '../../../shared/browser-inspection'
 import { MINUTES_BUNDLE_CHOICE_CARD } from '../../../shared/minutes-app'
 import { MAIL_DRAFT_CARD } from '../../../shared/outbound-mail'
 import { DRIVE_OVERWRITE_CARD } from '../../../shared/drive-overwrite'
+import { ASK_PROPOSAL_CARD } from '../../../shared/ask-proposals'
+import { NUDGE_TEXT_CARD } from '../../../shared/nudge-texts'
 import { PluginOperationCard } from './components/PluginOperationCard'
 import { ShareProposalCard } from './components/ShareProposalCard'
 import { SettleProposalCard } from './components/SettleProposalCard'
@@ -21,6 +23,8 @@ import { AiAskedCardView } from './components/AiAskedCard'
 import { MinutesBundleChoiceCard } from './components/MinutesBundleChoiceCard'
 import { MailDraftCard } from './components/MailDraftCard'
 import { DriveOverwriteCard } from './components/DriveOverwriteCard'
+import { AskProposalCard } from './components/AskProposalCard'
+import { NudgeTextCard } from './components/NudgeTextCard'
 import { ApprovalCardView, BrowserInspectionCardView, BrowserPlanCardView, JobProposalCardView } from './components/ScreenAwareCards'
 
 // How the chat panel draws each of the app's cards (client/shared/app-card-kinds.ts): one entry per kind, so the panel
@@ -46,6 +50,8 @@ export const APP_CARD_VIEWS: readonly AppCardView[] = [
   view(MINUTES_BUNDLE_CHOICE_CARD, MinutesBundleChoiceCard),
   view(MAIL_DRAFT_CARD, MailDraftCard),
   view(DRIVE_OVERWRITE_CARD, DriveOverwriteCard),
+  view(ASK_PROPOSAL_CARD, AskProposalCard),
+  view(NUDGE_TEXT_CARD, NudgeTextCard),
 ]
 
 const byPartType: ReadonlyMap<string, AppCardView> = new Map(APP_CARD_VIEWS.map(v => [v.kind.partType, v]))
