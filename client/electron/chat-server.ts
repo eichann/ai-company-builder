@@ -817,7 +817,7 @@ export async function startChatServer(config: ChatServerConfig) {
 
     let inputMessages = messages
     try {
-      if (connection.ownsConversation) inputMessages = agentInputMessages(messages, existingCliSessionId)
+      if (connection.ownsConversation) inputMessages = connection.inputMessages?.(messages, appSessionId) ?? agentInputMessages(messages, existingCliSessionId)
       else if (candidate && candidate.providerId !== authMode) inputMessages = agentInputMessages(messages)
     } catch (error) { turn?.end('failed'); return c.json({ error: error instanceof Error ? error.message : String(error) }, 400) }
     const modelMessages = await convertToModelMessages(inputMessages)

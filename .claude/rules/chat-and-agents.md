@@ -374,7 +374,7 @@ the screen `src/features/tomari/` (slot `useTomariSlot`, composed by AppShell in
   saves it in the chat's history shape (`tomari:getSession` / `saveSession` / `flushSession`); its id is `tomari-` +
   sha256(account, company) (names neither), and only an id main opened for the member signed in now is とまり's
   (`isTomari`; `view` and the memo's presses also need it opened): another account signed in on this PC has none of it.
-- **Each turn** (`prepare` on the model request, then `inputMessages`, through T5's narrowing): the member's step of
+- **Each turn** (`prepare` on the model request, then `inputMessages`, through T5's narrowing, built in `main.ts`): the member's step of
   「とまりが覚え直すまでの長さ」 (T14 `forTurn`) goes to T3 as `contextCompaction`, whose `onCompacted` writes a
   re-summary after the member's message of that turn (「ここで覚え直しました」, `tomari:changed`). `tomariTurnPlan`:
   - a session to resume and nothing owed → the member's latest words only;
@@ -404,9 +404,8 @@ the screen `src/features/tomari/` (slot `useTomariSlot`, composed by AppShell in
 - **Nothing goes on by itself**: a turn that failed, or one the app closed in the middle of (the member's words last,
   no reply), shows 止まりました ［続ける］; the press makes the next turn a new session with the brief
   (`tomari:continue`) and sends the member's last words again with a fresh mark (as 「再生成」).
-- **Not offered until its turn is connected** (`main.ts` `TOMARI_TURN_CONNECTED`): `prepare` / `inputMessages` and
-  `isTomari` reach the chat through T5's narrowing (`features/tomari/turn.ts`); until that is wired, `tomari:open` answers
-  `turn-not-connected` and nothing is shown — とまり never runs as an ordinary consultation (every tool, no memory).
+- **Offered** only on an agent that can run とまり with its tools alone (T5 `tomariAgentRefusal`) and while the member's
+  「気づき」 is on (main's `notOffered`); stage 1 also asks the company's owner (the screen, `getCompanies`).
 - Not built here (later pieces): the memo's making (none writes it yet: the screen shows what the file holds), app lines
   themselves (T7: drawn as 「アプリより」 already, `appLine`), the call key and the inbox's box (T11), 「頼んだこと」 (T12).
 - Tests: `client/tests/tomari-session.test.ts` (handed again once — also through a new session —, the brief, words
@@ -665,9 +664,13 @@ repeats (PR D)").
 The tools are split, not described (owner: 「説明文で頼むのではなく、道具で分ける」). The general part names no special
 conversation: `client/shared/turn-tools.ts` (`TurnTools`, `CONSULTATION_TOOLS`, `agentCanNarrowTo`) and
 `features/chat/narrowed-turn.ts` (`TurnNarrowing` — which conversations are narrowed, `NarrowedTurn` — their tools,
-refusal and own reads; `narrowedConnection`, installed as `ChatServerConfig.createConnection`; `turnToolsOf`).
+refusal and own reads; `narrowedConnection`, installed as `ChatServerConfig.createConnection`; `turnToolsOf`). A narrowed
+turn may also carry its conversation's own `prepare` (each model request, applied after the narrowing and never widening
+it: the agent's own tools, 「Web で調べる」 and 「ブラウザ操作」 stay as narrowed whatever it returns) and `inputMessages` (what
+the agent reads of the visible conversation; the chat server asks `connection.inputMessages` before `agentInputMessages`) —
+とまり's session (T10, "とまり's conversation"). Test: `client/tests/tomari-turn.test.ts` (through the real chat server).
 `ChatServerConfigDeps.narrowing` is handed in by the composition root; absent, every turn is as before. とまり's
-narrowing is `features/tomari/turn.ts` `tomariTurnNarrowing({ isTomari, reads })` with `client/shared/tomari-tools.ts`
+narrowing is `features/tomari/turn.ts` `tomariTurnNarrowing({ isTomari, reads, prepare, inputMessages })` with `client/shared/tomari-tools.ts`
 (`TOMARI_TOOLS`, `tomariAgentRefusal`) — the one place that says "this is とまり" (T4, T6, T10 reuse it); main.ts builds it
 (T10) with `insightsListProvider` and `tomariRequestsProvider`. **In the main process and `client/shared`, only とまり's own modules and the IPC surface (`main.ts`, `preload.ts`, `ipc-contract.ts`) import とまり's
 modules**, types too (`architecture-boundaries.test.ts`; a general module takes the port instead).
