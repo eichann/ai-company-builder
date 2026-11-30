@@ -169,7 +169,7 @@ test('reading minutes with two candidates puts the card in the reply (the app\'s
   }) as unknown as typeof globalThis.fetch
   const access = await createRecordsApi({ baseUrl: () => 'https://acb.example.jp', cookies: () => [SESSION], fetch }).openTurn('co', { conversationId: 'conv-1', agent: 'claude-code', scope: 'act' })
   const cards: MinutesBundleChoiceCard[] = []
-  const tools = await createRecordTools(access!, undefined, { companyId: 'co', conversationId: 'conv-1', onBundleChoice: c => cards.push(c), newId: () => 'card-1' })
+  const tools = await createRecordTools(access!, undefined, { companyId: 'co', conversationId: 'conv-1', onAppCard: p => { if (p.type === MINUTES_BUNDLE_CHOICE_PART_TYPE) cards.push(p.data as MinutesBundleChoiceCard) }, newId: () => 'card-1' })
   const out = await tools!.execute('minutes_read', { id: MINUTES_ID })
   assert.equal(cards.length, 1)
   assert.deepEqual(cards[0].candidates.map(c => c.id), ['deal-aaaaaa01', 'deal-bbbbbb02'])

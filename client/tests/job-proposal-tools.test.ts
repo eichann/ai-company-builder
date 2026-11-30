@@ -15,7 +15,7 @@ import { fileURLToPath } from 'node:url'
 import { createRecordsApi } from '../electron/records/api'
 import { createRecordTools } from '../electron/records/tools'
 import { JOB_PROPOSAL_CREATE_TOOL, JOB_PROPOSAL_PLACES_TOOL } from '../electron/records/job-proposal-tools'
-import { readJobProposalCardRef, type JobProposalCardRef } from '../shared/job-proposals'
+import { JOB_PROPOSAL_PART_TYPE, readJobProposalCardRef, type JobProposalCardRef } from '../shared/job-proposals'
 
 const TOKEN = 'acb_rec_co.' + 'b'.repeat(64)
 const CANDIDATE = 'jc.' + 'a'.repeat(32)
@@ -44,7 +44,7 @@ async function turn(opts: { scope?: 'read' | 'act'; jobProposals?: boolean; boun
   const access = await api.openTurn('co', { conversationId: 'conv-1', agent: 'claude-code', scope: opts.scope ?? 'act' })
   const cards: JobProposalCardRef[] = []
   const tools = (await createRecordTools(access!, undefined, {
-    companyId: 'co', conversationId: 'conv-1', newId: () => 'card-1', jobProposals: opts.jobProposals ?? true, onJobProposalCard: c => cards.push(c),
+    companyId: 'co', conversationId: 'conv-1', newId: () => 'card-1', jobProposals: opts.jobProposals ?? true, onAppCard: p => { if (p.type === JOB_PROPOSAL_PART_TYPE) cards.push(p.data as JobProposalCardRef) },
   }))!
   return { tools, cards, seen }
 }

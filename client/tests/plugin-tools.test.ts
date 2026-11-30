@@ -90,7 +90,7 @@ async function turn(scope: 'read' | 'act', operation?: Parameters<typeof fakeSer
   const server = fakeServer(scope, operation)
   const cards: PluginOperationCard[] = []
   const access = await server.api.openTurn('co', { conversationId: 'conv-1', agent: scope === 'act' ? 'claude-code' : 'codex', scope })
-  const tools = await createRecordTools(access!, undefined, { companyId: 'co', conversationId: 'conv-1', onOperationCard: c => cards.push(c), newId: () => 'card-1' })
+  const tools = await createRecordTools(access!, undefined, { companyId: 'co', conversationId: 'conv-1', onAppCard: p => { if (p.type === PLUGIN_OPERATION_PART_TYPE) cards.push(p.data as PluginOperationCard) }, newId: () => 'card-1' })
   return { tools: tools!, cards, seen: server.seen }
 }
 

@@ -78,7 +78,7 @@ async function turn(opts: { memberTurn?: boolean; narrowed?: boolean; records?: 
   const cards: SettleProposalCardRef[] = []
   let n = 0
   const tools = await createRecordTools(access, undefined, {
-    companyId: 'co', conversationId: 'conv-1', newId: () => `card-${++n}`, onSettleProposal: c => cards.push(c), onAskedClose: () => {}, memberId: opts.memberId === undefined ? ME : opts.memberId,
+    companyId: 'co', conversationId: 'conv-1', newId: () => `card-${++n}`, onAppCard: p => { if (p.type === SETTLE_PROPOSAL_PART_TYPE) cards.push(p.data as SettleProposalCardRef) }, memberId: opts.memberId === undefined ? ME : opts.memberId,
     ...(opts.narrowed ? { tools: TOMARI_TOOLS } : {}),
   })
   return { tools, cards, seen }

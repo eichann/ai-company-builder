@@ -1,0 +1,35 @@
+import { useContext } from 'react'
+import type { ApprovalCardRef } from '../../../../shared/approvals'
+import type { JobProposalCardRef } from '../../../../shared/job-proposals'
+import type { BrowserPlanCardRef } from '../../../../shared/browser-plans'
+import type { BrowserInspectionRef } from '../../../../shared/browser-inspection'
+import { runCommand, useCommandAvailable } from '../../../shared/commands/commands'
+import { ApprovalCard } from './ApprovalCard'
+import { JobProposalCard } from './JobProposalCard'
+import { BrowserPlanCard } from '../../browser-plans/components/BrowserPlanCard'
+import { BrowserInspectionCard } from '../../browser-plans/components/BrowserInspectionCard'
+import { ReviewActionsContext } from '../review-context'
+
+// The app's cards that need more than the card to be drawn (appCardViews.tsx): what they read of the screen around them.
+
+/** ［大きく開く（タブ）］ on an approval card: only where something opens a record's tab (not a consultation's own window). */
+export function ApprovalCardView({ card }: { card: ApprovalCardRef }) {
+  const canOpenRecord = useCommandAvailable('record.open')
+  return <ApprovalCard card={card} onOpenLarge={canOpenRecord ? () => void runCommand('record.open', { recordId: card.approvalId }) : undefined} />
+}
+
+/** The same for a 「定期の仕事の案」 card: a tab of its own (a candidate is not a record). */
+export function JobProposalCardView({ card }: { card: JobProposalCardRef }) {
+  const canOpen = useCommandAvailable('jobProposal.open')
+  return <JobProposalCard card={card} onOpenLarge={canOpen ? () => void runCommand('jobProposal.open', { companyId: card.companyId, candidateId: card.candidateId }) : undefined} />
+}
+
+export function BrowserPlanCardView({ card }: { card: BrowserPlanCardRef }) {
+  return <BrowserPlanCard companyId={card.companyId} planId={card.planId} />
+}
+
+/** A 「ブラウザ操作」 stopped card's answer buttons send the member's own message through the conversation's send. */
+export function BrowserInspectionCardView({ card }: { card: BrowserInspectionRef }) {
+  const { say } = useContext(ReviewActionsContext)
+  return <BrowserInspectionCard companyId={card.companyId} planId={card.planId} say={say} />
+}

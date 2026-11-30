@@ -5,6 +5,7 @@
  * renderer hands it, and the fixed words the consultation AI gets back from `browser_request`.
  * Pure: main, preload, the renderer and tests import it.
  */
+import { appCardKind } from './app-card'
 import type { BrowserPlanView } from '../../shared/types/browser-plans'
 import type { BrowserRunResult } from './browser-runner'
 
@@ -215,3 +216,6 @@ export function readBrowserInboxPlans(open: unknown, waiting: unknown, userId: s
   }
   return { plans, unsure }
 }
+
+/** A 「ブラウザ操作」 plan. The app's card kind (app-card.ts). */
+export const BROWSER_PLAN_CARD = appCardKind({ partType: BROWSER_PLAN_PART_TYPE, idPrefix: 'browser-plan', field: 'browserPlans', read: readBrowserPlanCardRef })

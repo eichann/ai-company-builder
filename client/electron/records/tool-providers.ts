@@ -12,7 +12,8 @@ import { notDownloadedFolders } from '../sync/not-downloaded'
 import type { ExtraRecordTools, RecordToolProvider } from './tools'
 import type { RecordTurnAccess } from './api'
 import type { JobWriteArea } from '../../shared/ai-turn-steps/job'
-import type { DriveOverwriteCard } from '../../shared/drive-overwrite'
+import { DRIVE_OVERWRITE_CARD } from '../../shared/drive-overwrite'
+import { appCardPart, type AppCardSink } from '../../shared/app-card'
 import type { WritingStyleKey } from '../../../shared/types/writing-style'
 import type { TurnTools } from '../../shared/turn-tools'
 
@@ -49,8 +50,8 @@ export interface RecordToolTurn {
   conversationId?: string
   /** The やること the consultation is about now (read at each use; null without one). */
   topicTask?: () => string | null
-  /** A Drive put waiting for the member's 「上書きする」: the app's own card for the reply (google-drive.md). */
-  onDriveOverwrite?: (card: DriveOverwriteCard) => void
+  /** Puts one of the app's cards into the reply (app-card.ts; a Drive put waiting for 「上書きする」, google-drive.md). */
+  onAppCard?: AppCardSink
   /** The consultation's folder is the member's own working folder (a company without the shared folder). */
   workingFolder?: boolean
   /** What this turn's tools leave out (a narrowed turn, `client/shared/turn-tools.ts`); absent = an ordinary consultation's. */
@@ -83,7 +84,7 @@ export function recordToolProviders(deps: RecordToolProviderDeps, turn: RecordTo
     const bound = !!turn.conversationId && (deps.runBound?.(turn.companyId, turn.conversationId) === true || (deps.jobReport?.(turn.conversationId) ?? null) !== null)
     const onlyUnder = area === null ? (bound ? null : undefined) : 'nowhere' in area ? null : `${area.place}/.personal/${area.folder}`
     providers.push((access, signal) => createDriveTools(access, {
-      picking: drivePicking, companyId: turn.companyId, companyRoot: turn.companyRoot, topicTask: turn.topicTask, onOverwriteCard: turn.onDriveOverwrite, workingFolder: turn.workingFolder === true,
+      picking: drivePicking, companyId: turn.companyId, companyRoot: turn.companyRoot, topicTask: turn.topicTask, onOverwriteCard: turn.onAppCard ? card => turn.onAppCard?.(appCardPart(DRIVE_OVERWRITE_CARD, card)) : undefined, workingFolder: turn.workingFolder === true,
       local: { pathGuard: paths, notDownloaded: notDownloadedFolders, privateFolders: () => deps.privateFolders.readable(turn.companyId), onlyUnder },
     }, signal))
   }

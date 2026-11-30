@@ -1,3 +1,4 @@
+import { appCardKind } from './app-card'
 import type { ApprovalState, ApprovalView, SameAsResult } from '../../shared/types/approvals'
 
 /**
@@ -94,3 +95,6 @@ export function approvalSummaryForAi(v: ApprovalView, existing: boolean, note: s
     changes: v.changes.map(c => ({ label: c.label, beforeShown: c.beforeShown, afterShown: c.afterShown, changePercent: c.changePercent })),
   }
 }
+
+/** An approval request made or shown. The app's card kind (app-card.ts). */
+export const APPROVAL_CARD = appCardKind({ partType: APPROVAL_PART_TYPE, idPrefix: 'approval', field: 'approvals', read: readApprovalCardRef })

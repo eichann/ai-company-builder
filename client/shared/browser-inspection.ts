@@ -8,6 +8,7 @@
  * for each check, its label (the line's and the map's words) and its mark — ✓ / ✗ / 「読み取れませんでした」 — never a
  * value, a field heading of a ✗ or the account (owner decision, the PC-registration memo v2).
  */
+import { appCardKind } from './app-card'
 import { BROWSER_CARD_MARK_WORDS, type BrowserCard, type BrowserCardCheckedBy, type BrowserCardMark, type BrowserCardRow, type BrowserCardValue } from '../../shared/core/browser-card'
 import { BROWSER_REQUEST_SERVER, BROWSER_COMPANY_ID_RE } from './browser-plans'
 import { BROWSER_RUN_ID_RE } from '../../shared/core/browser-run-log'
@@ -212,3 +213,6 @@ export function inspectionWordsForAi(card: BrowserCard): string {
   const lines = card.checks.map(c => `- ${c.label}: ${BROWSER_CARD_MARK_WORDS[c.mark]}`)
   return [BROWSER_INSPECT_WORDS.done(card.title), overall, ...lines, BROWSER_INSPECT_WORDS.footer].join('\n')
 }
+
+/** A 「ブラウザ操作」 inspection. The app's card kind (app-card.ts). */
+export const BROWSER_INSPECTION_CARD = appCardKind({ partType: BROWSER_INSPECTION_PART_TYPE, idPrefix: 'browser-inspection', field: 'browserInspections', read: readBrowserInspectionRef })

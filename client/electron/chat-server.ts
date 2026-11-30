@@ -9,23 +9,16 @@ import { createReviewTools, REVIEW_INSTRUCTIONS } from './review/tools'
 import { createAppCommandTools } from './app-commands/tools'
 import type { AppCommandAnswer } from '../shared/app-commands'
 import { REVIEW_PART_TYPE } from '../shared/review-request'
-import { PLUGIN_OPERATION_PART_TYPE, type PluginOperationCard } from '../shared/plugin-operations'
-import { APPROVAL_PART_TYPE, type ApprovalCardRef } from '../shared/approvals'
-import { JOB_PROPOSAL_PART_TYPE, type JobProposalCardRef } from '../shared/job-proposals'
-import { AI_ASKED_PART_TYPE, type AiAskedCard } from '../shared/ai-asked'
-import { BROWSER_PLAN_PART_TYPE, type BrowserPlanCardRef } from '../shared/browser-plans'
+import { BROWSER_PLAN_CARD, type BrowserPlanCardRef } from '../shared/browser-plans'
+import { appCardPart, type AppCardSink } from '../shared/app-card'
 import type { BrowserRequestTools } from './browser-request/tools'
 import type { BrowserInspectTools } from './browser-request/inspect-tool'
-import { BROWSER_INSPECTION_PART_TYPE, type BrowserInspectionRef } from '../shared/browser-inspection'
-import { MINUTES_BUNDLE_CHOICE_PART_TYPE, type MinutesBundleChoiceCard } from '../shared/minutes-app'
-import { MAIL_DRAFT_PART_TYPE, type MailDraftCard } from '../shared/outbound-mail'
-import { DRIVE_OVERWRITE_PART_TYPE, type DriveOverwriteCard } from '../shared/drive-overwrite'
+import { BROWSER_INSPECTION_CARD, type BrowserInspectionRef } from '../shared/browser-inspection'
 import type { WebResearchTools } from './web-research/tools'
 import { createSecondOpinionBudget, createSecondOpinionTools, secondOpinionTurn } from './agents/second-opinion'
 import type { SecondOpinionRequest, SecondOpinionResult } from './agents/second-opinion-runner'
 import { SECOND_OPINION_PART_TYPE, askedTargets, latestMemberText, secondOpinionForbiddenInstructions, secondOpinionInstructions } from '../shared/agents/second-opinion'
 import { appLineOf, type OwnWords } from '../shared/own-words'
-import { RELAY_CARD_PART_TYPE, type RelayCardRef } from '../shared/relay-card'
 import { isRelayedMessage, RELAY_TARGET_BUSY } from '../shared/relay'
 import { recoverSessionModel } from './agents/recovery'
 import type { HandoffRecovery } from '../shared/handoff'
@@ -59,8 +52,6 @@ import { AGENT_PROGRESS_PART_TYPE } from '../shared/agent-progress'
 import { createChatTurns } from './chat-turns'
 import { turnToolEvents } from './agents/tool-events'
 import { FILE_LINKED_PART_TYPE, taskTopicInstructions, taskTopicOf } from '../shared/consultation-task'
-import { SHARE_PROPOSAL_PART_TYPE, type ShareProposalCardRef } from '../shared/share-proposals'
-import { SETTLE_PROPOSAL_PART_TYPE, type SettleProposalCardRef } from '../shared/settle-proposals'
 import { RECORD_TOOLS_MISSING_PART_TYPE, recordToolsMissingInstructions, type RecordToolsMissingReason } from '../shared/record-tools-missing'
 import { replyPageFolderOf, replyStyleInstruction } from '../shared/reply-style'
 import { droppedRecordIdsOf, droppedRecordsContext, recordTopicInstructions, withTextBeforeLatestUserMessage } from '../shared/record-drop'
@@ -120,7 +111,7 @@ export interface ChatServerConfig extends AgentHost {
    * folder under `<department>/.personal/` its writes are held to this turn; null = an ordinary one.
    */
   stepWriteArea?: (companyId: string, conversationId: string) => Promise<string | WriteArea | null>
-  createRecordTools?: (request: { companyId: string; conversationId: string; agent: string; actions: boolean; requireRun?: boolean; memberTurn?: boolean; renewExpired?: boolean; onAskedClose?: (card: AiAskedCard) => void; companyRoot?: string; department?: string | null; companyScreen?: boolean; largeContext?: boolean; onOperationCard?: (card: PluginOperationCard) => void; onApprovalCard?: (card: ApprovalCardRef) => void; onBundleChoice?: (card: MinutesBundleChoiceCard) => void; onMailDraft?: (card: MailDraftCard) => void; onDriveOverwrite?: (card: DriveOverwriteCard) => void; jobProposals?: boolean; onJobProposalCard?: (card: JobProposalCardRef) => void; onShareProposal?: (card: ShareProposalCardRef) => void; onSettleProposal?: (card: SettleProposalCardRef) => void; ownWords?: OwnWords | null; onRelayCard?: (card: RelayCardRef) => void }, signal: AbortSignal) => Promise<RecordTools | { unavailable: RecordToolsMissingReason | 'no-run' } | null>
+  createRecordTools?: (request: { companyId: string; conversationId: string; agent: string; actions: boolean; requireRun?: boolean; memberTurn?: boolean; renewExpired?: boolean; companyRoot?: string; department?: string | null; companyScreen?: boolean; largeContext?: boolean; jobProposals?: boolean; ownWords?: OwnWords | null; onAppCard?: AppCardSink }, signal: AbortSignal) => Promise<RecordTools | { unavailable: RecordToolsMissingReason | 'no-run' } | null>
   /**
    * The consultation's topic as stored (chat history): the task its new files are linked to
    * (consultation-task.ts). Read at each new file, so a task the AI made earlier in the turn counts.
@@ -550,7 +541,7 @@ export async function startChatServer(config: ChatServerConfig) {
         companyId, conversationId: appSessionId || null, signal: browserRequestAbort.signal,
         onPlan: planId => {
           const ref: BrowserPlanCardRef = { id: planId, companyId, conversationId: appSessionId || null, planId, at: new Date().toISOString() }
-          injector.push({ type: BROWSER_PLAN_PART_TYPE, id: `browser-plan-${planId}`, data: ref })
+          injector.push(appCardPart(BROWSER_PLAN_CARD, ref))
         },
       })
       : undefined
@@ -560,7 +551,7 @@ export async function startChatServer(config: ChatServerConfig) {
         companyId, conversationId: appSessionId || null, signal: browserRequestAbort.signal, companyRoot: companyRootPath || null,
         onCard: planId => {
           const ref: BrowserInspectionRef = { id: planId, companyId, conversationId: appSessionId || null, planId, at: new Date().toISOString() }
-          injector.push({ type: BROWSER_INSPECTION_PART_TYPE, id: `browser-inspection-${planId}`, data: ref })
+          injector.push(appCardPart(BROWSER_INSPECTION_CARD, ref))
         },
       })
       : undefined
@@ -642,15 +633,6 @@ export async function startChatServer(config: ChatServerConfig) {
         companyScreen: !activeDepartment && requestedStep === undefined && !requestedPluginStep,
         // How much of long minutes this turn's model is handed (minutes.md "Long minutes").
         largeContext: modelHasLargeContext(authMode, typeof modelId === 'string' ? modelId : undefined),
-        onOperationCard: card => injector.push({ type: PLUGIN_OPERATION_PART_TYPE, id: `plugin-op-${card.id}`, data: card }),
-        // An approval request made or shown: the app's own card (approvals.ts), never the AI's text.
-        onApprovalCard: card => injector.push({ type: APPROVAL_PART_TYPE, id: `approval-${card.id}`, data: card }),
-        // 「どの案件の議事録ですか？」: the app's own card (minutes-app.ts), never the AI's text.
-        onBundleChoice: card => injector.push({ type: MINUTES_BUNDLE_CHOICE_PART_TYPE, id: `minutes-deal-${card.id}`, data: card }),
-        // A mail draft (mail_draft_*) becomes the app-drawn card with 「確かめて送る」 (outbound-mail.ts).
-        onMailDraft: card => injector.push({ type: MAIL_DRAFT_PART_TYPE, id: `mail-draft-${card.id}`, data: card }),
-        // A Google document someone else edited: 「上書きする」 / 「やめる」 is the person's, on the app's own card (drive-overwrite.ts).
-        onDriveOverwrite: card => injector.push({ type: DRIVE_OVERWRITE_PART_TYPE, id: `drive-overwrite-${card.id}`, data: card }),
         // A member's proposal of a time job (jobs.md "Member proposals"): only where the member is present — never an
         // unattended run or a step's consultation (the server refuses a run-bound token too). The card is the app's own.
         jobProposals: !aiTurnStep && !requestedPluginStep && !requestedStep && 'area' in stepLookup && !stepLookup.area,
@@ -658,17 +640,12 @@ export async function startChatServer(config: ChatServerConfig) {
         // turn's redeemed mark (`ownWords`), never an unattended run or step, a step's consultation, or a message the app
         // composed. The server drops the mark for a run's token too.
         memberTurn: ownWords !== null && !aiTurnStep && !requestedPluginStep && requestedStep === undefined && 'area' in stepLookup && !stepLookup.area,
-        onAskedClose: card => injector.push({ type: AI_ASKED_PART_TYPE, id: `ai-asked-${card.id}`, data: card }),
-        onJobProposalCard: card => injector.push({ type: JOB_PROPOSAL_PART_TYPE, id: `job-proposal-${card.id}`, data: card }),
-        // 「部署に出す案」 (share-proposals.ts): the app's own card; only the member's press shares.
-        onShareProposal: card => injector.push({ type: SHARE_PROPOSAL_PART_TYPE, id: `share-proposal-${card.id}`, data: card }),
-        // 「まとめて片づける案」 (settle-proposals.ts): the app's own card; only the member's press settles.
-        onSettleProposal: card => injector.push({ type: SETTLE_PROPOSAL_PART_TYPE, id: `settle-proposal-${card.id}`, data: card }),
         // This turn's own words (the redeemed marks; none for a step's run or consultation, above), for a narrowed turn's
         // own tools only: とまり's 「伝える」 decides with them (relay.ts).
         ownWords,
-        // 「伝える」's card (relay-card.ts): the app's own card; a proposal goes only by the person's press on it.
-        onRelayCard: card => injector.push({ type: RELAY_CARD_PART_TYPE, id: `relay-card-${card.id}`, data: card }),
+        // The app's own cards (app-card.ts: approval, mail draft, 「まとめて片づける案」, 「伝える」, …), never the AI's text;
+        // what a card's press does is its own (its IPC and the server), never decided here.
+        onAppCard: part => injector.push(part),
       }, c.req.raw.signal)).catch(() => ({ unavailable: 'unknown' as const })) ?? { unavailable: 'unknown' as const }
       : undefined
     const allRecords = prepared && !('unavailable' in prepared) ? prepared : undefined

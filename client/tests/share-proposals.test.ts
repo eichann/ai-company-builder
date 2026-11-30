@@ -42,7 +42,7 @@ async function turn(opts: { memberTurn?: boolean; bound?: boolean; record?: Reco
   const access = (await api.openTurn('co', { conversationId: 'conv-1', agent: 'claude-code', scope: 'act', renewExpired: true, ...(opts.memberTurn ? { memberTurn: true } : {}) }))!
   const cards: ShareProposalCardRef[] = []
   let n = 0
-  const tools = await createRecordTools(access, undefined, { companyId: 'co', conversationId: 'conv-1', newId: () => `card-${++n}`, onShareProposal: c => cards.push(c) })
+  const tools = await createRecordTools(access, undefined, { companyId: 'co', conversationId: 'conv-1', newId: () => `card-${++n}`, onAppCard: p => { if (p.type === SHARE_PROPOSAL_PART_TYPE) cards.push(p.data as ShareProposalCardRef) } })
   return { tools, cards, seen, access }
 }
 

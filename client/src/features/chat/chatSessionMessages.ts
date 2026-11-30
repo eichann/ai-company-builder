@@ -3,18 +3,7 @@ import { referenceFromTool, type ConsultationReference } from '../../../shared/c
 import type { ChatSession } from '../../../shared/chat-history'
 import type { GenerateTitleRequest } from '../../../shared/chat-server-api'
 import { REVIEW_PART_TYPE, readReviewRecord, type ReviewRecord } from '../../../shared/review-request'
-import { PLUGIN_OPERATION_PART_TYPE, readPluginOperationCard, type PluginOperationCard } from '../../../shared/plugin-operations'
-import { APPROVAL_PART_TYPE, readApprovalCardRef, type ApprovalCardRef } from '../../../shared/approvals'
-import { JOB_PROPOSAL_PART_TYPE, readJobProposalCardRef, type JobProposalCardRef } from '../../../shared/job-proposals'
-import { SHARE_PROPOSAL_PART_TYPE, readShareProposalCard, type ShareProposalCardRef } from '../../../shared/share-proposals'
-import { SETTLE_PROPOSAL_PART_TYPE, readSettleProposalCard, type SettleProposalCardRef } from '../../../shared/settle-proposals'
-import { RELAY_CARD_PART_TYPE, readRelayCardRef, type RelayCardRef } from '../../../shared/relay-card'
-import { AI_ASKED_PART_TYPE, readAiAskedCard, type AiAskedCard } from '../../../shared/ai-asked'
-import { BROWSER_PLAN_PART_TYPE, readBrowserPlanCardRef, type BrowserPlanCardRef } from '../../../shared/browser-plans'
-import { BROWSER_INSPECTION_PART_TYPE, readBrowserInspectionRef, type BrowserInspectionRef } from '../../../shared/browser-inspection'
-import { MINUTES_BUNDLE_CHOICE_PART_TYPE, readMinutesBundleChoiceCard, type MinutesBundleChoiceCard } from '../../../shared/minutes-app'
-import { MAIL_DRAFT_PART_TYPE, readMailDraftCard, type MailDraftCard } from '../../../shared/outbound-mail'
-import { DRIVE_OVERWRITE_PART_TYPE, readDriveOverwriteCard, type DriveOverwriteCard } from '../../../shared/drive-overwrite'
+import { appCardKindOf, appCardPartsOf, storedAppCardsOf } from '../../../shared/app-card-kinds'
 import { FILE_LINKED_PART_TYPE, readFileLinkedPart, type FileLinkedPart } from '../../../shared/consultation-task'
 import { restoreTextWithChoices, storedChoiceFromPart, storedSteerFromPart, type StoredChoicePrompt, type StoredSteer } from './choiceHistory'
 import { RESTORED_TOOL_PART_TYPE, TOOL_MARKER_RE, restoredToolLine, storedToolLine, type StoredToolLine } from '../../../shared/tool-display'
@@ -41,20 +30,8 @@ export function uiMessageToSessionMessage(msg: UIMessage, timestamp: Date): Sess
   const choicePrompts: StoredChoicePrompt[] = []
   const steerInstructions: StoredSteer[] = []
   const reviewRequests: ReviewRecord[] = []
-  const pluginOperations: PluginOperationCard[] = []
-  const approvals: ApprovalCardRef[] = []
-  const jobProposals: JobProposalCardRef[] = []
-  const shareProposals: ShareProposalCardRef[] = []
-  const settleProposals: SettleProposalCardRef[] = []
-  const relayCards: RelayCardRef[] = []
-  const aiAsked: AiAskedCard[] = []
-  const browserPlans: BrowserPlanCardRef[] = []
-  const browserInspections: BrowserInspectionRef[] = []
-  const minutesDealChoices: MinutesBundleChoiceCard[] = []
-  // The app's cards, in the order the tools produced them (restored in that order).
-  const cardOrder: string[] = []
-  const mailDrafts: MailDraftCard[] = []
-  const driveOverwrites: DriveOverwriteCard[] = []
+  // The app's cards (app-card-kinds.ts), each in its kind's field, and in the order the tools produced them (restored in that order).
+  const { fields: appCards, order: cardOrder } = storedAppCardsOf(msg.parts as ReadonlyArray<{ type: string; data?: unknown }>)
   const linkedFiles: FileLinkedPart[] = []
   const secondOpinions: SecondOpinionRecord[] = []
   const toolLines: Record<string, StoredToolLine> = {}
@@ -63,70 +40,7 @@ export function uiMessageToSessionMessage(msg: UIMessage, timestamp: Date): Sess
   // 「とまりが伝えました」: the mark the message's id carries (relay.ts), stored as its field too.
   const relay = relayMarkOf(msg)
   for (const part of msg.parts) {
-    if (part.type === APPROVAL_PART_TYPE) {
-      const ref = readApprovalCardRef((part as { data?: unknown }).data)
-      if (ref && !approvals.some(a => a.id === ref.id)) { approvals.push(ref); cardOrder.push(`approval-${ref.id}`) }
-      continue
-    }
-    if (part.type === SHARE_PROPOSAL_PART_TYPE) {
-      const ref = readShareProposalCard((part as { data?: unknown }).data)
-      if (ref && !shareProposals.some(j => j.id === ref.id)) { shareProposals.push(ref); cardOrder.push(`share-proposal-${ref.id}`) }
-      continue
-    }
-    if (part.type === SETTLE_PROPOSAL_PART_TYPE) {
-      const ref = readSettleProposalCard((part as { data?: unknown }).data)
-      if (ref && !settleProposals.some(j => j.id === ref.id)) { settleProposals.push(ref); cardOrder.push(`settle-proposal-${ref.id}`) }
-      continue
-    }
-    if (part.type === RELAY_CARD_PART_TYPE) {
-      const ref = readRelayCardRef((part as { data?: unknown }).data)
-      if (ref && !relayCards.some(j => j.id === ref.id)) { relayCards.push(ref); cardOrder.push(`relay-card-${ref.id}`) }
-      continue
-    }
-    if (part.type === JOB_PROPOSAL_PART_TYPE) {
-      const ref = readJobProposalCardRef((part as { data?: unknown }).data)
-      if (ref && !jobProposals.some(j => j.id === ref.id)) { jobProposals.push(ref); cardOrder.push(`job-proposal-${ref.id}`) }
-      continue
-    }
-    // One card per turn, sent again with every item: the latest copy wins.
-    if (part.type === AI_ASKED_PART_TYPE) {
-      const card = readAiAskedCard((part as { data?: unknown }).data)
-      if (!card) continue
-      const at = aiAsked.findIndex(c => c.id === card.id)
-      if (at >= 0) aiAsked[at] = card
-      else { aiAsked.push(card); cardOrder.push(`ai-asked-${card.id}`) }
-      continue
-    }
-    if (part.type === BROWSER_PLAN_PART_TYPE) {
-      const ref = readBrowserPlanCardRef((part as { data?: unknown }).data)
-      if (ref && !browserPlans.some(b => b.id === ref.id)) { browserPlans.push(ref); cardOrder.push(`browser-plan-${ref.id}`) }
-      continue
-    }
-    if (part.type === BROWSER_INSPECTION_PART_TYPE) {
-      const ref = readBrowserInspectionRef((part as { data?: unknown }).data)
-      if (ref && !browserInspections.some(b => b.id === ref.id)) { browserInspections.push(ref); cardOrder.push(`browser-inspection-${ref.id}`) }
-      continue
-    }
-    if (part.type === PLUGIN_OPERATION_PART_TYPE) {
-      const card = readPluginOperationCard((part as { data?: unknown }).data)
-      if (card && !pluginOperations.some(c => c.id === card.id)) { pluginOperations.push(card); cardOrder.push(`plugin-op-${card.id}`) }
-      continue
-    }
-    if (part.type === MINUTES_BUNDLE_CHOICE_PART_TYPE) {
-      const card = readMinutesBundleChoiceCard((part as { data?: unknown }).data)
-      if (card && !minutesDealChoices.some(c => c.id === card.id)) { minutesDealChoices.push(card); cardOrder.push(`minutes-deal-${card.id}`) }
-      continue
-    }
-    if (part.type === MAIL_DRAFT_PART_TYPE) {
-      const card = readMailDraftCard((part as { data?: unknown }).data)
-      if (card && !mailDrafts.some(c => c.id === card.id)) { mailDrafts.push(card); cardOrder.push(`mail-draft-${card.id}`) }
-      continue
-    }
-    if (part.type === DRIVE_OVERWRITE_PART_TYPE) {
-      const card = readDriveOverwriteCard((part as { data?: unknown }).data)
-      if (card && !driveOverwrites.some(c => c.id === card.id)) { driveOverwrites.push(card); cardOrder.push(`drive-overwrite-${card.id}`) }
-      continue
-    }
+    if (appCardKindOf(part.type)) continue
     if (part.type === FILE_LINKED_PART_TYPE) {
       const linked = readFileLinkedPart((part as { data?: unknown }).data)
       if (linked && !linkedFiles.some(l => l.path === linked.path)) linkedFiles.push(linked)
@@ -171,19 +85,8 @@ export function uiMessageToSessionMessage(msg: UIMessage, timestamp: Date): Sess
     ...(choicePrompts.length ? { choicePrompts } : {}),
     ...(steerInstructions.length ? { steerInstructions } : {}),
     ...(reviewRequests.length ? { reviewRequests } : {}),
-    ...(pluginOperations.length ? { pluginOperations } : {}),
-    ...(approvals.length ? { approvals } : {}),
-    ...(jobProposals.length ? { jobProposals } : {}),
-    ...(shareProposals.length ? { shareProposals } : {}),
-    ...(settleProposals.length ? { settleProposals } : {}),
-    ...(relayCards.length ? { relayCards } : {}),
-    ...(aiAsked.length ? { aiAsked } : {}),
-    ...(browserPlans.length ? { browserPlans } : {}),
-    ...(browserInspections.length ? { browserInspections } : {}),
-    ...(minutesDealChoices.length ? { minutesDealChoices } : {}),
+    ...appCards,
     ...(cardOrder.length > 1 ? { cardOrder } : {}),
-    ...(mailDrafts.length ? { mailDrafts } : {}),
-    ...(driveOverwrites.length ? { driveOverwrites } : {}),
     ...(linkedFiles.length ? { linkedFiles } : {}),
     ...(secondOpinions.length ? { secondOpinions } : {}),
     ...(Object.keys(toolLines).length ? { toolLines } : {}),
@@ -229,55 +132,7 @@ export function sessionMessageToUIMessage(msg: SessionMessage): UIMessage {
     else parts.push(part)
   }
   for (const ref of msg.consultationReferences || []) parts.push({ type: 'data-consultation-reference', data: ref })
-  const cards: UIMessage['parts'] = []
-  for (const stored of msg.pluginOperations || []) {
-    const card = readPluginOperationCard(stored)
-    if (card) cards.push({ type: PLUGIN_OPERATION_PART_TYPE, id: `plugin-op-${card.id}`, data: card })
-  }
-  for (const stored of msg.approvals || []) {
-    const ref = readApprovalCardRef(stored)
-    if (ref) cards.push({ type: APPROVAL_PART_TYPE, id: `approval-${ref.id}`, data: ref })
-  }
-  for (const stored of msg.shareProposals || []) {
-    const ref = readShareProposalCard(stored)
-    if (ref) cards.push({ type: SHARE_PROPOSAL_PART_TYPE, id: `share-proposal-${ref.id}`, data: ref })
-  }
-  for (const stored of msg.settleProposals || []) {
-    const ref = readSettleProposalCard(stored)
-    if (ref) cards.push({ type: SETTLE_PROPOSAL_PART_TYPE, id: `settle-proposal-${ref.id}`, data: ref })
-  }
-  for (const stored of msg.relayCards || []) {
-    const ref = readRelayCardRef(stored)
-    if (ref) cards.push({ type: RELAY_CARD_PART_TYPE, id: `relay-card-${ref.id}`, data: ref })
-  }
-  for (const stored of msg.jobProposals || []) {
-    const ref = readJobProposalCardRef(stored)
-    if (ref) cards.push({ type: JOB_PROPOSAL_PART_TYPE, id: `job-proposal-${ref.id}`, data: ref })
-  }
-  for (const stored of msg.aiAsked || []) {
-    const card = readAiAskedCard(stored)
-    if (card) cards.push({ type: AI_ASKED_PART_TYPE, id: `ai-asked-${card.id}`, data: card })
-  }
-  for (const stored of msg.browserPlans || []) {
-    const ref = readBrowserPlanCardRef(stored)
-    if (ref) cards.push({ type: BROWSER_PLAN_PART_TYPE, id: `browser-plan-${ref.id}`, data: ref })
-  }
-  for (const stored of msg.browserInspections || []) {
-    const ref = readBrowserInspectionRef(stored)
-    if (ref) cards.push({ type: BROWSER_INSPECTION_PART_TYPE, id: `browser-inspection-${ref.id}`, data: ref })
-  }
-  for (const stored of msg.minutesDealChoices || []) {
-    const card = readMinutesBundleChoiceCard(stored)
-    if (card) cards.push({ type: MINUTES_BUNDLE_CHOICE_PART_TYPE, id: `minutes-deal-${card.id}`, data: card })
-  }
-  for (const stored of msg.mailDrafts || []) {
-    const card = readMailDraftCard(stored)
-    if (card) cards.push({ type: MAIL_DRAFT_PART_TYPE, id: `mail-draft-${card.id}`, data: card })
-  }
-  for (const stored of msg.driveOverwrites || []) {
-    const card = readDriveOverwriteCard(stored)
-    if (card) cards.push({ type: DRIVE_OVERWRITE_PART_TYPE, id: `drive-overwrite-${card.id}`, data: card })
-  }
+  const cards = appCardPartsOf(msg) as unknown as UIMessage['parts']
   parts.push(...inCardOrder(cards, msg.cardOrder))
   for (const stored of msg.linkedFiles || []) {
     const linked = readFileLinkedPart(stored)

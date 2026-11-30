@@ -6,6 +6,7 @@
  * ［取り消す］ is the member's own generic undo of that entry, with their session (`tasks:undo`), never the AI.
  * Pure: types, limits, the reader of a stored / streamed card, and the AI's words.
  */
+import { appCardKind } from './app-card'
 import { AI_ASKED_PER_TURN, AI_ASKED_SETTING_WORDS } from '../../shared/core/record-types'
 import { RECORD_ID_RE } from '../../shared/core/records'
 import { pastTense } from './acb-tool-displays'
@@ -98,3 +99,6 @@ export const AI_ASKED_INSTRUCTIONS = '\n\n【メンバーに頼まれたとき�
   'or take back one of their own changes of the last 24 hours (records_undo); set the checker / when-done of a やること they asked for, ' +
   'or the purpose / due / owner of a プロジェクト they own; never on your own judgement. ' +
   `At most ${AI_ASKED_PER_TURN} per turn. On a refusal, relay its error sentence exactly.`
+
+/** What the AI did at the member's request: one card per turn, sent again with every item. The app's card kind (app-card.ts). */
+export const AI_ASKED_CARD = appCardKind({ partType: AI_ASKED_PART_TYPE, idPrefix: 'ai-asked', field: 'aiAsked', read: readAiAskedCard, latestWins: true })

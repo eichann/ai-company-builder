@@ -48,7 +48,7 @@ async function turn(opts: { memberTurn?: boolean; serverMarks?: boolean; bound?:
   const access = await api.openTurn('co', { conversationId: 'conv-1', agent: 'claude-code', scope: 'act', ...(opts.memberTurn ? { memberTurn: true } : {}) })
   const cards: AiAskedCard[] = []
   let n = 0
-  const tools = (await createRecordTools(access!, undefined, { companyId: 'co', conversationId: 'conv-1', newId: () => `card-${++n}`, onAskedClose: c => cards.push(c) }))!
+  const tools = (await createRecordTools(access!, undefined, { companyId: 'co', conversationId: 'conv-1', newId: () => `card-${++n}`, onAppCard: p => { if (p.type === AI_ASKED_PART_TYPE) cards.push(p.data as AiAskedCard) } }))!
   return { tools, cards, seen, access: access! }
 }
 const spec = (t: Awaited<ReturnType<typeof turn>>['tools'], name: string) => t.specs.find(s => s.name === name)!

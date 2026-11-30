@@ -21,7 +21,7 @@ import { readMailAttachment } from '../electron/records/mail-attachments'
 import { createRecordsApi } from '../electron/records/api'
 import { createRecordTools } from '../electron/records/tools'
 import { createOutboundMailApi } from '../electron/features/outbound-mail/ipc'
-import { readMailDraft } from '../shared/outbound-mail'
+import { MAIL_DRAFT_PART_TYPE, readMailDraft } from '../shared/outbound-mail'
 import type { OutboundMailView } from '../../shared/types/outbound-mail'
 import type { TypeDefinition } from '../../shared/core/record-types'
 import { makeTempDir } from '../../shared/testing/temp-dirs'
@@ -123,7 +123,7 @@ async function turnWith(root: string | null) {
   const cards: unknown[] = []
   const access = await server.api.openTurn('co', { conversationId: 'conv-1', agent: 'claude-code', scope: 'act' })
   const tools = await createRecordTools(access!, undefined, {
-    companyId: 'co', conversationId: 'conv-1', onMailDraft: c => cards.push(c), newId: () => 'card-1',
+    companyId: 'co', conversationId: 'conv-1', onAppCard: p => { if (p.type === MAIL_DRAFT_PART_TYPE) cards.push(p.data) }, newId: () => 'card-1',
     ...(root ? { readMailAttachment: (p: string) => readMailAttachment(p, root) } : {}),
   })
   return { tools: tools!, cards, seen: server.seen, current: server.now }

@@ -216,6 +216,54 @@ test('only とまり\'s own modules and the composition root import とまり\'s
   assert.ok(mayImportTomari(join(CLIENT, 'electron/main.ts')) && !mayImportTomari(join(CLIENT, 'electron/records/tool-providers.ts')))
 })
 
+/**
+ * The app's cards (client/shared/app-card.ts; とまり structure check 2, finding 3). A kind is declared in its own module,
+ * listed once in `shared/app-card-kinds.ts` and drawn from one list in `src/features/chat/appCardViews.tsx`. The general
+ * modules that carry every kind — the chat server and its config, the narrowed turn, the stored history, its conversion,
+ * the chat panel's parts and とまり's count of cards not answered — import no kind's module (types included), so a new
+ * kind touches none of them. The kinds' modules are read from the list's own imports.
+ */
+const CARD_CARRIERS = [
+  'electron/chat-server.ts', 'electron/features/chat/server-config.ts', 'electron/features/chat/narrowed-turn.ts',
+  'shared/chat-history.ts', 'src/features/chat/chatSessionMessages.ts', 'src/features/chat/components/MessageParts.tsx',
+  'electron/features/tomari/asked.ts',
+]
+/** A carrier that still makes one kind's card itself, with the reason. Only shrinks. */
+const CARD_CARRIER_EXCEPTIONS: Record<string, string> = {
+  'electron/chat-server.ts -> shared/browser-plans': 'the 「ブラウザ操作」 factories hand the chat server a plan id and it makes the card; moving it into them changes their ports and tests (follow-up)',
+  'electron/chat-server.ts -> shared/browser-inspection': 'the same, for the inspection card',
+}
+const KINDS_LIST = join(CLIENT, 'shared/app-card-kinds.ts')
+const cardKindModules = () => new Map(importStatementsIn(readFileSync(KINDS_LIST, 'utf8'))
+  .map(s => [target(KINDS_LIST, s.spec), s.spec] as const).filter(([t]) => t !== 'shared/app-card'))
+
+test('the general modules that carry the app\'s cards import no card kind\'s module, so a new kind touches none of them', () => {
+  const kinds = cardKindModules()
+  assert.ok(kinds.size >= 12 && kinds.has('shared/settle-proposals') && kinds.has('shared/relay-card'), 'the list names the kinds (self-test)')
+  const found: string[] = []
+  for (const file of CARD_CARRIERS) {
+    const abs = join(CLIENT, file)
+    assert.ok(existsSync(abs), `${file} moved: update CARD_CARRIERS`)
+    for (const spec of importsOf(abs)) if (kinds.has(target(abs, spec))) found.push(`${file} -> ${target(abs, spec)}`)
+  }
+  assert.deepEqual(found.filter(f => !(f in CARD_CARRIER_EXCEPTIONS)), [],
+    'a general module must not name a kind of card: hand it on as an AppCardPart (app-card.ts), drawn from appCardViews.tsx')
+  assert.deepEqual(Object.keys(CARD_CARRIER_EXCEPTIONS).filter(e => !found.includes(e)), [], 'an exception no longer occurs: remove it')
+})
+
+test('every kind of card is listed once and drawn: each appCardKind(...) is in app-card-kinds.ts and in appCardViews.tsx', () => {
+  const kinds = cardKindModules()
+  const listed = readFileSync(KINDS_LIST, 'utf8')
+  const views = readFileSync(join(CLIENT, 'src/features/chat/appCardViews.tsx'), 'utf8')
+  const declared = sourceFiles(join(CLIENT, 'shared')).flatMap(f => [...stripComments(readFileSync(f, 'utf8'))
+    .matchAll(/export const ([A-Z_]+) = appCardKind\(/g)].map(m => ({ module: rel(f).replace(/\.tsx?$/, ''), name: m[1] })))
+  assert.ok(declared.length >= 12, 'the declarations are found (self-test)')
+  assert.deepEqual(declared.filter(d => !kinds.has(d.module) || !new RegExp(`\\b${d.name}\\b`).test(listed)).map(d => d.name), [],
+    'a kind is declared but not listed in shared/app-card-kinds.ts: it would be neither stored nor counted')
+  assert.deepEqual(declared.filter(d => !new RegExp(`\\bview\\(${d.name},`).test(views)).map(d => d.name), [],
+    'a kind has no view in src/features/chat/appCardViews.tsx: it would be stored but never drawn')
+})
+
 test('client/shared imports only itself and the repository shared/', () => {
   const files = sourceFiles(join(CLIENT, 'shared'))
   assert.ok(files.length > 0)

@@ -16,6 +16,7 @@ import path from 'node:path'
 import { makeTempDir, removeTempDir } from '../../shared/testing/temp-dirs'
 import type { OwnWords } from '../shared/own-words'
 import { RELAY_CARD_PART_TYPE, readRelayCardRef, type RelayCardRef } from '../shared/relay-card'
+import type { AppCardPart } from '../shared/app-card'
 import { sessionMessageToUIMessage, uiMessageToSessionMessage } from '../src/features/chat/chatSessionMessages'
 import { relayMessageText } from '../shared/relay'
 import { createRelayMouth, type RelayOffer } from '../electron/features/relay/mouth'
@@ -81,7 +82,7 @@ function world(opts: { offer?: boolean } = {}) {
   async function turn(ownWords: OwnWords | null, withCards = true) {
     const cards: RelayCardRef[] = []
     const provider = tomariRelayTool({ relay, store, consultationTitle: (_c, id) => CONSULTATIONS.find(c => c.id === id)?.title ?? null, now: () => 0 }, 'co1',
-      { conversationId: TOMARI, ownWords, ...(withCards ? { onRelayCard: (c: RelayCardRef) => { cards.push(c) } } : {}) })
+      { conversationId: TOMARI, ownWords, ...(withCards ? { onAppCard: (p: AppCardPart) => { if (p.type === RELAY_CARD_PART_TYPE) cards.push(p.data as RelayCardRef) } } : {}) })
     const tools = (await provider({} as RecordTurnAccess))!
     const tell = async (input: Record<string, unknown>) => JSON.parse(await tools.execute(TOMARI_RELAY_TOOL, input)) as Record<string, unknown>
     return { tell, cards }
