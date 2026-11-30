@@ -49,7 +49,7 @@ import { ok, refuse, type Outcome } from './outcome'
 import { createPluginAiTools } from './plugin-ai-tools'
 import { activeOf, createPluginEvaluation } from './plugin-evaluation'
 import { createPluginRelayScope } from './plugin-relay-scope'
-import { OUTSIDE_FALLBACK, notAConnectorText, outsideName, outsideWords } from './outside-words'
+import { OUTSIDE_FALLBACK, notAConnectorText, outsideName, outsideNameOfService, outsideWords } from './outside-words'
 import {
   CONNECTOR_PROBLEMS, CONTACT_OBJECT, NOT_A_BUSINESS, NOT_A_CONNECTOR, NO_CONNECTOR, PLUGIN_NOT_FOUND, PLUGINS_FORBIDDEN,
   TYPE_EXTENSION_CONFLICT, businessTypePlan, connectorRequired, storeBusinessTypes, type ActivePlugin, type PluginServiceDeps,
@@ -123,8 +123,10 @@ export function createPluginService(deps: PluginServiceDeps) {
     const own = manifestOf(pluginId)
     if (!own) return null
     if (own.role === 'connector') return outsideName(own)
-    const connector = own.uses ? manifestOf(own.uses.connector.id) : undefined
-    return connector ? outsideName(connector) : null
+    if (!own.uses) return null
+    const connector = manifestOf(own.uses.connector.id)
+    // Its connector's package is not on the shelf: the key broker's built-in service of that id still names it.
+    return connector ? outsideName(connector) : outsideNameOfService(own.uses.connector.id)
   }
   /** The installed version is a business plugin (it has no key, connection or read scope). */
   const isBusinessInstall = (companyId: string, install: PluginInstallRow) =>

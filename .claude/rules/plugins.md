@@ -1146,7 +1146,7 @@ company never reaches any of it: the store knows a company only from
 - **`auto` needs a recorded acknowledgement** (owner, 2026-10-31): saving (or restoring) a
   mapping in which a field would write automatically needs `acknowledgeAuto: [field…]` — the
   admin confirms 「この欄の変更をきっかけに動く HubSpot のワークフローがないか確かめました」
-  (`AUTO_ACKNOWLEDGEMENT`); else 400 `AUTO_NEEDS_ACKNOWLEDGEMENT` with the fields. Stored per field
+  (`outsideWords(…).autoAcknowledgement`, `services/outside-words.ts`); else 400 `AUTO_NEEDS_ACKNOWLEDGEMENT` with the fields. Stored per field
   and outside property with who and when (`plugin_policy_acks`, history `acknowledge`); a field
   moved to another property needs a new one. A plugin whose automatic field lacks one does not
   run (`auto-not-acknowledged`; e.g. the package's recommended defaults right after install).
@@ -1476,22 +1476,24 @@ that can provide contacts"); a member reads the service's **display name**.
   built-in service (`builtinBrokerService(service).label`: 「HubSpot」), else the connector
   declaration's `label`. `plugins.outsideLabel(companyId, pluginId)` finds it for a connector or a
   business plugin's connector — from the installed versions on the shelf, else the newest the company
-  may use — also while the plugin cannot run (for the sentence saying so); unknown → 「つなぎ先」.
+  may use — also while the plugin cannot run (for the sentence saying so); a business plugin whose
+  connector is not on the shelf → the built-in service of the connector's id; unknown → 「つなぎ先」.
 - **Every sentence naming it** is in `outsideWords(name)` (`plugins.outsideWordsFor(companyId,
   pluginId)`): the undo notices, 「もう一度作る」's warning, not running, the account checks, reads
   and writes that failed, a stale approval, the auto acknowledgement — and `notAConnectorText`.
   For 「HubSpot」 each reads word for word as the hard-coded text it replaced (test
   `tests/unit/outside-words.test.ts`); a contract-3 connector's 「いまは … とつながっていません」 now
   names its own service (it said HubSpot before).
-- **The guard**: `server/tests/unit/no-service-names.test.ts` (services, routes, ports,
-  `shared/core`) and `client/tests/no-service-names.test.ts` (the app, tests not scanned) fail on any
+- **The guard**: `server/tests/unit/no-service-names.test.ts` (services, routes, ports, lib,
+  `shared/core`, `shared/types`) and `client/tests/no-service-names.test.ts` (the app, tests not scanned) fail on any
   mention of a name in `SERVICE_NAMES` (`shared/testing/service-names.ts`: `hubspot`, `lstep`,
   `newtm`, `salesforce`, `kintone`; any case, snake / kebab / camelCase, not inside another word).
   Allowed, each with its reason: the key broker's built-in list (`shared/core/key-broker.ts`), a
   site's folders (`client/connectors/`, `connector-maps/`, `browser-lines/`), the app's composition
   root (`electron/main.ts`), the plugin trust fixtures script. Mentions from before the rule are a
   per-file count (`KNOWN`) that **only shrinks** (a lower count fails until the number is lowered).
-  A new connector's name goes into `SERVICE_NAMES` when it is planned. A PR touching a connector
+  A new connector's name goes into `SERVICE_NAMES` when it is planned. Not caught: a plural
+  (`hubspots`), a katakana spelling, a mention swapped for another within a file's known count. A PR touching a connector
   states 「本体に増えたサービス名：0件」 with `git grep -i <name> server/src shared/core client`.
 
 ## Import (P5, `services/plugin-import.ts`)
@@ -1593,7 +1595,7 @@ POST /api/companies/:companyId/plugins/:pluginId/operations/:operationId/recreat
   what ACB wrote (else 409 `CHANGED_OUTSIDE` with the current values). It sends the stored raw
   previous values to the stored properties — never re-read through the current mapping (§6.1) —
   as a new operation (`operation: undo`, `undoOf`), and marks the original `undoneBy`. Every
-  answer carries `undoNotice` (`UNDO_NOTICE`): HubSpot workflows and notifications that followed
+  answer carries `undoNotice` (`outsideWords(…).undoNotice`): HubSpot workflows and notifications that followed
   are not undone (§5.4). A value changed B → A → S → A in HubSpot looks unchanged to this check.
 - Answers carry the operation record as its record's readers see it (`PluginOperationRecordView`,
   `shared/types/plugins.ts`): the record's title, `actorKind`, and for an applied write
@@ -1644,7 +1646,7 @@ POST /api/companies/:companyId/plugins/:pluginId/operations/:operationId/recreat
   package's meetings have no `get` on purpose (the search path).
 - **「もう一度作る」** (`recreate`, people only — the actor or an owner / admin): only for a create in
   `sent-unknown` / `not-found` not yet replaced, with `{ confirm: true }` after
-  `RECREATE_WARNING` (409 `RECREATE_NEEDS_CONFIRMATION`); it looks once more, then runs the same
+  `outsideWords(…).recreateWarning` (409 `RECREATE_NEEDS_CONFIRMATION`); it looks once more, then runs the same
   input as a **new** operation (new correlation value) with every check of a direct run (a create
   needing approval stays 409); the old one gets `replaced_by`. The AI has no such route.
 - **「作ったものを取り消す」** (`CREATE_UNDO_LABEL`; undo of a create, people only): an archive
@@ -1652,7 +1654,7 @@ POST /api/companies/:companyId/plugins/:pluginId/operations/:operationId/recreat
   answer to ACB's own create or was found by ACB's correlation value — by the actor or an owner /
   admin, re-checked like a new write (stops, membership, `who`, the create not `off`), same
   connection and account, as a new operation (`undo`, `undoOf`); the record's ledger notes it.
-  `CREATE_UNDO_NOTICE`: what HubSpot did after the create is not undone. An archive whose answer
+  `outsideWords(…).createUndoNotice`: what HubSpot did after the create is not undone. An archive whose answer
   was lost: reconcile reads the object (`observed` when gone, who removed it not known).
 - **Similar records** ("Similar records" below; `similarRecords(member, pluginId, operation, {
   title, meetingId })`, for the approval card, no route of its own).
@@ -1839,7 +1841,7 @@ The server gate is the pair business plugin × operation, and inside a step's ru
   changed, written back (`mappingToYaml`, read back unchanged by the strict reader; comments
   are not kept). Writing back always states the field's `policy` explicitly.
 - `auto` is saved only through the server's 400 `AUTO_NEEDS_ACKNOWLEDGEMENT`: the page lists
-  the fields, asks for the `AUTO_ACKNOWLEDGEMENT` checkbox and resends with `acknowledgeAuto`.
+  the fields, asks for the acknowledgement checkbox (`outsideWords(…).autoAcknowledgement`) and resends with `acknowledgeAuto`.
 - The practice HubSpot is said on the page (`practice` of the service in `GET /broker`).
 - Connector and business are separate entries (owner, 2026-11-01). A connector shows version,
   key, 「<HubSpot> を読める人」 and on / off (off: every business using it stops its exchange); no
@@ -1916,7 +1918,7 @@ The server gate is the pair business plugin × operation, and inside a step's ru
   `approvals.md`). 「もう一度作る」 (milestone 4 G9): once
   「もう一度確かめる」 answers `recreatable` (HubSpot did not show it), the card offers the button;
   pressing it sends IPC `pluginOperations:recreate` without `confirm`, shows the server's
-  `RECREATE_WARNING` (409 `RECREATE_NEEDS_CONFIRMATION`) with 「確かめたので作る」 / 「やめる」, and
+  `outsideWords(…).recreateWarning` (409 `RECREATE_NEEDS_CONFIRMATION`) with 「確かめたので作る」 / 「やめる」, and
   only then sends `confirm: true` — the person's session, never the record token
   (`client/tests/plugin-tools.test.ts`).
 - No jargon on the card (no 型 / プラグイン / オントロジー); the outside system is named by its

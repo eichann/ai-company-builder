@@ -19,6 +19,11 @@ export function outsideName(manifest: Pick<PluginManifest, 'service' | 'label'>)
   return builtinBrokerService(manifest.service)?.label ?? (manifest.label || OUTSIDE_FALLBACK)
 }
 
+/** A built-in service's display name by its id (the key broker's label), or null. */
+export function outsideNameOfService(service: string): string | null {
+  return builtinBrokerService(service)?.label ?? null
+}
+
 export const outsideWords = (s: string) => ({
   // ── the undo, the create's undo and 「もう一度作る」 (review §5.4, design §4-4) ──
   undoNotice: `${s} のワークフローや通知など、変更のあとに ${s} 側で起きたことは元に戻りません。`,

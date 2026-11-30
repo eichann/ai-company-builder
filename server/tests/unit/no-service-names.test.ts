@@ -1,7 +1,7 @@
 /**
  * The core names no outside service (owner decision D13, 2026-11-30; plugins.md "The outside system's
  * name"): no `hubspot`, `lstep`, `newtm`, `salesforce`, `kintone`… in `server/src/services`, `routes`,
- * `ports` or `shared/core` — not in a condition, a sentence for members or a comment. How a service speaks
+ * `ports`, `lib`, `shared/core` or `shared/types` — not in a condition, a sentence for members or a comment. How a service speaks
  * goes in its declaration or one adapter behind a port (`adapters/`, which only the composition root
  * imports); a member reads its display name (`services/outside-words.ts`); a feature asks a capability.
  * The rule and the matching are `shared/testing/service-names.ts`; the app's half is
@@ -12,7 +12,7 @@ import { resolve } from 'path'
 import { serviceNameMentions, serviceNameProblems, sourceFilesUnder } from '../../shared/testing/service-names'
 
 const ROOT = resolve(__dirname, '../../..')
-const SCANNED = ['server/src/services', 'server/src/routes', 'server/src/ports', 'shared/core']
+const SCANNED = ['server/src/services', 'server/src/routes', 'server/src/ports', 'server/src/lib', 'shared/core', 'shared/types']
 
 /** Places that name services by what they are, each with its reason. */
 const ALLOWED: Record<string, string> = {
@@ -29,6 +29,13 @@ const KNOWN: Record<string, number> = {
   // A sentence for members naming examples of work a restore may have left done (with Gmail, Drive).
   'server/src/services/notifications.ts': 1,
   'server/src/services/restore-pause.ts': 1,
+  // Staging's practice redirect per built-in service (ACB_FAKE_HUBSPOT_URL), beside Google's and Slack's.
+  'server/src/lib/config.ts': 6,
+  // API contracts' comments giving the first connector as an example.
+  'shared/types/approvals.ts': 1,
+  'shared/types/key-broker.ts': 1,
+  'shared/types/outbound-mail.ts': 1,
+  'shared/types/plugins.ts': 4,
   // The browser connector's facts schemas and declaration examples (agent-browser.md, generalization in progress).
   'shared/core/browser-plans.ts': 14,
   'shared/core/plugin-browser-declaration.ts': 1,
@@ -58,7 +65,7 @@ describe('the core names no outside service', () => {
     expect(serviceNameMentions('approvalStepRefusal BrowserSkillSteps skillsteps')).toEqual([])
   })
 
-  it('server/src/services, routes, ports and shared/core name none (beyond the allowed and the known list)', () => {
+  it('server/src/services, routes, ports, lib, shared/core and shared/types name none (beyond the allowed and the known list)', () => {
     const files = SCANNED.flatMap(d => sourceFilesUnder(resolve(ROOT, d)))
     expect(files.length).toBeGreaterThan(100)
     expect(serviceNameProblems(ROOT, files, ALLOWED, KNOWN)).toEqual([])
