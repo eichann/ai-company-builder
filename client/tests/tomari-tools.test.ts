@@ -319,7 +319,11 @@ test('insights_list: only records the member reads now; an unconfirmed answer gi
 })
 
 function request(id: string, over: Partial<TomariRequestEntry> = {}): TomariRequestEntry {
-  return { id, askedAt: 1_700_000_000_000, messageId: null, handoff: null, recordIds: [], state: 'waiting', since: 1_700_000_000_000, ...over }
+  const recordIds = over.recordIds ?? []
+  return {
+    id, askedAt: 1_700_000_000_000, messageId: null, handoff: null, recordIds, recordStates: recordIds.map(() => 'othersTurn' as const),
+    unpressedCards: 0, state: 'waiting', since: 1_700_000_000_000, ...over,
+  }
 }
 
 test('tomari_requests_list: titles read again now, unreadable records only counted, finished ones only when asked', async () => {
