@@ -28,7 +28,7 @@ import { coreTypeDefinitions } from '../../shared/core/core-types'
 import { OLD_CONNECTION_LABEL, RECORD_ACTION_AGENTS } from '../../shared/types/records'
 import { AGENT_IDS } from '../shared/agents/registry'
 import { keepHeadAndTail, MINUTES_PART_CHARS, MINUTES_READ_CHARS_LARGE, MINUTES_READ_CHARS_STANDARD, MINUTES_TEXT_FOOTER, MINUTES_TEXT_HEADER, MINUTES_TEXT_PAGED_MAX, minutesParts } from '../../shared/core/minutes'
-import { minutesFirstMessage } from '../shared/minutes-app'
+import { MINUTES_BUNDLE_CHOICE_PART_TYPE, minutesFirstMessage } from '../shared/minutes-app'
 import { autoMinutesFirstMessage } from '../shared/ai-turn-steps/minutes-reading'
 import { aiTurnStepAllowsRecordCall } from '../shared/ai-turn-steps/registry'
 
@@ -308,7 +308,7 @@ test('minutes_read hands long minutes over in parts (owner report 2026-11-05): e
   const access = await api.openTurn('co', { conversationId: 'c1', agent: 'claude-code', scope: 'act' })
   const cards: unknown[] = []
   // The chat default (a 1M-token model) is handed the whole 60,000 characters.
-  const tools = await createRecordTools(access!, undefined, { companyId: 'co', conversationId: 'c1', largeContext: true, onBundleChoice: c => cards.push(c), newId: () => 'card-1' })
+  const tools = await createRecordTools(access!, undefined, { companyId: 'co', conversationId: 'c1', largeContext: true, onAppCard: p => { if (p.type === MINUTES_BUNDLE_CHOICE_PART_TYPE) cards.push(p.data) }, newId: () => 'card-1' })
   const spec = tools!.specs.find(s => s.name === 'minutes_read')!
   // An older app's call (no part) is still valid input; the part is a whole number from 1.
   assert.equal(spec.schema.safeParse({ id: 'meeting-abcdef123456' }).success, true)

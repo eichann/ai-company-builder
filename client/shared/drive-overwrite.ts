@@ -1,3 +1,4 @@
+import { appCardKind } from './app-card'
 import type { DriveOverwriteConfirmation, DriveTrustedFolder } from '../../shared/types/google-drive'
 
 /**
@@ -170,3 +171,6 @@ export function driveOverwriteOutcome(result: DriveOverwriteDecisionResult | nul
   const text = (update ? DRIVE_OVERWRITE_WORDS.written : DRIVE_PUT_ASK_WORDS.written) + (result.commentsMayMove ? DRIVE_OVERWRITE_WORDS.comments : '') + (result.notLinked ? DRIVE_OVERWRITE_WORDS.notLinked : '')
   return { kind: 'written', text }
 }
+
+/** 「〇〇さんの直しが入っています」. The app's card kind (app-card.ts). */
+export const DRIVE_OVERWRITE_CARD = appCardKind({ partType: DRIVE_OVERWRITE_PART_TYPE, idPrefix: 'drive-overwrite', field: 'driveOverwrites', read: readDriveOverwriteCard })

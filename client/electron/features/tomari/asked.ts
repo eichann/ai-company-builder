@@ -4,13 +4,14 @@
 // - Read only where T10's gate shows とまり, for the member signed in now; records by id only (titles are read again by
 //   the screen with the member's permission). The handed consultation's title is the member's own, this PC's.
 // - States are never decided here: every write goes through the store's `putRequest` (facts only; T1's `tomariRefreshed`).
-// - 「まとめて片づける案」 (T9) in とまり's conversation is one 「頼んだこと」 with one card not pressed yet
-//   (`unpressedCards`, a fact of T1's state). It is put when the conversation is saved with the card in it, and the
-//   member's answer on the card (pressed or declined) takes the count back to 0. The card itself decides nothing here:
-//   it still settles only by the member's press, with their session.
+// - A card in とまり's conversation that waits for the member's answer (a kind marked `awaitsAnswer`, app-card.ts;
+//   today 「まとめて片づける案」, T9) is one 「頼んだこと」 with one card not pressed yet (`unpressedCards`, a fact of T1's
+//   state). It is put when the conversation is saved with the card in it, and the member's answer on the card (pressed
+//   or declined) takes the count back to 0. The card itself decides nothing here: what its press does stays its own.
 // - When the app closes, the companies whose 「頼んだこと」 were shown in this run note the time (④'s 「閉じてから」).
 import type { TomariMessage } from '../../../shared/tomari-file'
 import { TOMARI_ID_RE } from '../../../shared/tomari-file'
+import { storedCardsAwaitingAnswer } from '../../../shared/app-card-kinds'
 import { tomariAskedItems, type TomariAskedView } from '../../../shared/tomari-asked'
 import { tomariMemberAskedToRemember, tomariMemoDueForDay, type TomariMemoReason } from '../../../shared/tomari-memo'
 import type { TomariMemberStore, TomariStore } from './store'
@@ -28,19 +29,19 @@ export interface TomariAskedDeps {
   now?: () => number
 }
 
-/** The 「頼んだこと」 of one settle card in とまり's conversation. */
-export const settleCardRequestId = (cardId: string): string | null => {
+/** The 「頼んだこと」 of one card waiting for an answer in とまり's conversation (stored ids: `card-<card id>`). */
+export const cardRequestId = (cardId: string): string | null => {
   const id = `card-${cardId}`
   return TOMARI_ID_RE.test(id) ? id : null
 }
 
-/** The settle cards (T9) of a conversation's saved messages: their ids, with the message each came with. */
-function settleCardsOf(messages: readonly TomariMessage[], companyId: string): Array<{ cardId: string; messageId: string }> {
+/** The cards waiting for an answer in a conversation's saved messages, of any kind: their ids, with the message each came with. */
+function cardsAwaitingAnswerOf(messages: readonly TomariMessage[], companyId: string): Array<{ cardId: string; messageId: string }> {
   const out: Array<{ cardId: string; messageId: string }> = []
   for (const m of messages) {
-    if (m.role !== 'assistant' || !Array.isArray(m.settleProposals)) continue
-    for (const card of m.settleProposals) {
-      if (card && typeof card.id === 'string' && card.companyId === companyId) out.push({ cardId: card.id, messageId: m.id })
+    if (m.role !== 'assistant') continue
+    for (const card of storedCardsAwaitingAnswer(m)) {
+      if (card.companyId === companyId) out.push({ cardId: card.id, messageId: m.id })
     }
   }
   return out
@@ -50,7 +51,7 @@ export function createTomariAsked(deps: TomariAskedDeps) {
   const now = deps.now ?? (() => Date.now())
   /** Account × company whose 「頼んだこと」 were read in this run (their 「閉じた時刻」 is noted when the app closes). */
   const shownIn = new Map<string, { userId: string; companyId: string }>()
-  /** Settle cards the member answered in this run, by account × company × card (a save may come after the answer). */
+  /** Cards the member answered in this run, by account × company × card (a save may come after the answer). */
   const answered = new Set<string>()
   const cardKey = (handle: Pick<TomariMemberStore, 'userId' | 'companyId'>, cardId: string) => `${handle.userId}\u0000${handle.companyId}\u0000${cardId}`
   /** The day a 「new day」 memo was asked for, per account × company (once a day, whatever its outcome: no retry loop). */
@@ -83,7 +84,7 @@ export function createTomariAsked(deps: TomariAskedDeps) {
     },
 
     /**
-     * とまり's conversation was saved (T10's save, through the handle taken for it): each settle card in it that is not a
+     * とまり's conversation was saved (T10's save, through the handle taken for it): each card waiting for an answer in it that is not a
      * 「頼んだこと」 yet becomes one with one card to press. Only adds: an answered card is never asked again.
      */
     conversationSaved(handle: TomariMemberStore, messages: readonly TomariMessage[]): void {
@@ -96,8 +97,8 @@ export function createTomariAsked(deps: TomariAskedDeps) {
         rememberAsked.add(remember)
         deps.makeMemo(handle, 'asked')
       }
-      for (const { cardId, messageId } of settleCardsOf(messages, handle.companyId)) {
-        const id = settleCardRequestId(cardId)
+      for (const { cardId, messageId } of cardsAwaitingAnswerOf(messages, handle.companyId)) {
+        const id = cardRequestId(cardId)
         if (!id || view.state.requests.some(r => r.id === id)) continue
         // Answered before this save wrote it (the conversation saves every few seconds): nothing left to press.
         const unpressedCards = answered.has(cardKey(handle, cardId)) ? 0 : 1
@@ -106,13 +107,13 @@ export function createTomariAsked(deps: TomariAskedDeps) {
     },
 
     /**
-     * The member answered a settle card (pressed or declined): its 「まだ押していないカード」 is 0 — now, or when the save that
+     * The member answered a card (pressed or declined): its 「まだ押していないカード」 is 0 — now, or when the save that
      * brings the card comes. False: とまり not shown, or not a card of theirs (yet).
      */
     async cardAnswered(companyId: string, cardId: string): Promise<boolean> {
       if (!(await deps.shown(companyId).catch(() => false))) return false
       const handle = deps.store.forSignedIn(companyId)
-      const id = settleCardRequestId(cardId)
+      const id = cardRequestId(cardId)
       if (!handle || !id) return false
       answered.add(cardKey(handle, cardId))
       const entry = handle.read()?.state.requests.find(r => r.id === id)

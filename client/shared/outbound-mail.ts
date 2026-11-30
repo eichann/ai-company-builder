@@ -1,3 +1,4 @@
+import { appCardKind } from './app-card'
 import { CONTENT_HASH_RE } from '../../shared/core/fixed-content'
 import { ATTACHMENT_LIMITS, RECIPIENT_SOURCE_LABELS, RECIPIENT_SOURCES, RESEND_REASON_MAX, resendReasonOf, sanitizeAttachmentName, SHA256_HEX_RE, type RecipientSource } from '../../shared/core/mail'
 import { SOURCE_KINDS }
@@ -243,3 +244,6 @@ export function isContentHash(v: unknown): v is string {
 
   return typeof v === 'string' && CONTENT_HASH_RE.test(v)
 }
+
+/** A mail draft with 「確かめて送る」. The app's card kind (app-card.ts). */
+export const MAIL_DRAFT_CARD = appCardKind({ partType: MAIL_DRAFT_PART_TYPE, idPrefix: 'mail-draft', field: 'mailDrafts', read: readMailDraftCard })

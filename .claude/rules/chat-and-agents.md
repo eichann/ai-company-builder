@@ -490,8 +490,9 @@ useTomariAsked.tsx`, `components/TomariAskedPanel.tsx`, drawn by AppShell under 
   (`tomari:handedConsultations`, read with each change of とまり; its rule is `tomariHandedSession`: never a waiting
   placeholder). The chat knows no とまり: the tag is the
   pinned conversation's.
-- **The settle card's count** (T9): a 「まとめて片づける案」 saved in とまり's conversation (T10's save → `asked.conversationSaved`)
-  becomes one request `card-<card id>` with `unpressedCards: 1` (once); the card's press or ［やめる］ calls the pinned
+- **The cards' count** (T9): a card that waits for the member's answer (a kind marked `awaitsAnswer`, "The app's cards";
+  today only 「まとめて片づける案」 — a 「伝える」 card is not counted) saved in とまり's conversation (T10's save →
+  `asked.conversationSaved`) becomes one request `card-<card id>` with `unpressedCards: 1` (once); the card's press or ［やめる］ calls the pinned
   conversation's `KeptConversation.onCardAnswered` (`CardAnsweredContext`, chat's own) → `tomari:cardAnswered` (gate, main
   window) → 0 — also when the answer came before the save that brings the card (remembered for this run). Rows with no
   consultation (a card, a request not handed yet) open とまり's conversation (`tomariAskedOpens`; `chat.openConsultation`
@@ -878,6 +879,33 @@ modules**, types too (`architecture-boundaries.test.ts`; a general module takes 
   refuse an AI-made record for someone else (U4). Test: `client/tests/tomari-tools.test.ts` (each guard
   mutation-checked; that chat-server uses `config.createConnection` is pinned by `chat-standing-instructions.test.ts`).
 
+## The app's cards (とまり structure check 2, 2026-11-30)
+
+The cards a reply carries — approval, 「定期の仕事の案」, 「部署に出す案」, 「まとめて片づける案」, 「伝える」, what the AI did at the
+member's request, a mail draft, 「どの案件の議事録ですか？」, an outside system's write, Drive's 「上書きする」, a 「ブラウザ操作」
+plan and inspection — have one shape (`client/shared/app-card.ts`): a kind is declared once in its own module
+(`appCardKind`: its data part `data-…`, its part id prefix, its stored message field, its strict `read`, and
+`latestWins` / `awaitsAnswer`), listed once in `client/shared/app-card-kinds.ts`, and drawn from one list in
+`src/features/chat/appCardViews.tsx`. A tool hands a card on as an `AppCardPart` (`appCardPart(kind, card)`, the only
+way to make one) through one `onAppCard` (`AppCardSink`): the chat server pushes it into the reply as it is; the record
+tools (`RecordToolsOptions`), the tool providers (`RecordToolTurn`) and a narrowed turn's tools
+(`NarrowedTurnContext`) get the same sink. Absent = the turn cannot show cards: the tools that exist only to make one
+(「部署に出す案」, 「まとめて片づける案」, 「伝える」) are not offered or pass nothing. The history keeps each kind's cards in its
+field (`StoredAppCards`, part of `ChatSession` messages; the names are released and never change) and `cardOrder`
+(`storedAppCardsOf` / `appCardPartsOf`; `chatSessionMessages.ts`).
+
+- **The shape carries, it never decides.** What a card's press does stays the card's own: its IPC, the member's session,
+  the exact payload it shows, the version it was made from, the server's checks. Nothing here authorizes anything.
+- **A new kind touches no general module**: its module, one line in `app-card-kinds.ts`, its card and one line in
+  `appCardViews.tsx`, and the tool that makes it. `client/tests/architecture-boundaries.test.ts` fails when the chat
+  server, its config, the narrowed turn, the stored history, its conversion, the chat panel's parts or とまり's count
+  (`asked.ts`) import a kind's module (`CARD_CARRIERS`; exceptions with their reason only shrink: today the chat server
+  still makes the two 「ブラウザ操作」 cards from the plan id its factories hand it), and when a declared kind is not
+  listed or has no view. `client/tests/app-cards.test.ts`: kinds never share a part type, field or prefix; cards of
+  several kinds come back in their order; only `awaitsAnswer` kinds are counted.
+- A kind marked `awaitsAnswer` calls `CardAnsweredContext` with its id on a press and on 「やめる」 (`cardAnswered.ts`); one
+  that forgot stays counted as not pressed (seen, never a silent 「済みました」).
+
 ## Passing words to another consultation (「伝える」, とまり T6, design §5-5 / N11)
 
 `client/shared/relay.ts` (pure, knows no とまり), the one mouth `electron/features/relay/mouth.ts` (`createRelayMouth`),
@@ -955,7 +983,7 @@ modules**, types too (`architecture-boundaries.test.ts`; a general module takes 
 - **とまり's 「伝える」 tool and card** (T6 c): `tomari_relay_tell` (`features/tomari/relay-tool.ts`) is handed in with
   とまり's turn only (`turn.ts` `relay`, T5's wrapping place; the general parts know only `NarrowedTurnContext`: the
   conversation, the turn's own words — the chat server's redeemed marks, null for a step's run or consultation — and
-  `onRelayCard`). It goes through `createTomariRelay.forTurn` (the mouth's rules: own words verbatim to the one named
+  `onAppCard`, "The app's cards"). It goes through `createTomariRelay.forTurn` (the mouth's rules: own words verbatim to the one named
   consultation go by themselves; anything else is a proposal). Every call not refused puts the app's card into the reply
   (`data-relay-card`, stored as `relayCards`: relay id, target id, the words; never a title); a turn that cannot show a
   card passes nothing; a `requestId` must be one of the member's requests. The wrapper holds each card's words and

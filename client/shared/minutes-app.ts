@@ -10,6 +10,7 @@
  * reading once by pressing 「読み取る」 (design §9 q6, Anthropic terms §4-7).
  */
 
+import { appCardKind } from './app-card'
 import { outsideTitle } from '../../shared/core/outside-text'
 import { DEFAULT_FEATURES, type CompanyFeatures } from '../../shared/core/features'
 import type { MeetingAutoReadMode } from '../../shared/core/minutes'
@@ -275,3 +276,6 @@ export function meetingLinkSentence(kindName: string, viewers: { kind: string; t
       : viewers.text
   return `${kindName}につなぐと、この会議の内容の一部（次のアクションなど）が${who}に見えます。`
 }
+
+/** 「どの案件の議事録ですか？」. The app's card kind (app-card.ts). */
+export const MINUTES_BUNDLE_CHOICE_CARD = appCardKind({ partType: MINUTES_BUNDLE_CHOICE_PART_TYPE, idPrefix: 'minutes-deal', field: 'minutesDealChoices', read: readMinutesBundleChoiceCard })

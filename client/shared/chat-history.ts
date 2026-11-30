@@ -3,18 +3,7 @@ import type { AgentSession } from './agent'
 import type { ChoicePromptRecord } from './choice-prompt'
 import type { SteerRecord } from './steer'
 import type { ReviewRecord } from './review-request'
-import type { PluginOperationCard } from './plugin-operations'
-import type { ApprovalCardRef } from './approvals'
-import type { JobProposalCardRef } from './job-proposals'
-import type { ShareProposalCardRef } from './share-proposals'
-import type { SettleProposalCardRef } from './settle-proposals'
-import type { RelayCardRef } from './relay-card'
-import type { AiAskedCard } from './ai-asked'
-import type { BrowserPlanCardRef } from './browser-plans'
-import type { BrowserInspectionRef } from './browser-inspection'
-import type { MinutesBundleChoiceCard } from './minutes-app'
-import type { DriveOverwriteCard } from './drive-overwrite'
-import type { MailDraftCard } from './outbound-mail'
+import type { StoredAppCards } from './app-card-kinds'
 import type { StoredToolLine } from './tool-display'
 import type { AppInstruction } from './app-instruction'
 import type { SecondOpinionRecord } from './agents/second-opinion'
@@ -39,32 +28,8 @@ export interface ChatSession {
     steerInstructions?: Array<SteerRecord & { at?: number; seq?: number }>
     /** 「確認をお願いします」 requests in this reply (review-request.ts); shown after its text. */
     reviewRequests?: ReviewRecord[]
-    /** Outside systems' writes (HubSpot) in this reply, with 「変更前の値を書き戻す」 (plugin-operations.ts); shown after its text. */
-    pluginOperations?: PluginOperationCard[]
-    /** Approval requests made or shown in this reply (approvals.ts): a reference; the card reads the request from the server. */
-    approvals?: ApprovalCardRef[]
-    /** Job proposal candidates the AI made in this reply (job-proposals.ts): a reference; the card reads the candidate from the server. */
-    jobProposals?: JobProposalCardRef[]
-    /** 「部署に出す案」 cards (share-proposals.ts): references the member's press reads again. */
-    shareProposals?: ShareProposalCardRef[]
-    /** 「まとめて片づける案」 cards (settle-proposals.ts): record ids only; the card reads titles again and the press acts. */
-    settleProposals?: SettleProposalCardRef[]
-    /** 「伝える」 cards (relay-card.ts): the relay by id, its target by id and the words; main says how it stands. */
-    relayCards?: RelayCardRef[]
-    /** What the AI completed or ended at the member's request in this reply, with ［取り消す］ per item (ai-asked.ts). */
-    aiAsked?: AiAskedCard[]
-    /** 「ブラウザ操作」 plans made in this reply (browser-plans.ts): a reference; the card reads the plan from the server. */
-    browserPlans?: BrowserPlanCardRef[]
-    /** 「ブラウザ操作」 inspections made in this reply (browser-inspection.ts): a reference; main holds the card in memory only. */
-    browserInspections?: BrowserInspectionRef[]
-    /** 「どの案件の議事録ですか？」 cards in this reply (minutes-app.ts). */
-    minutesDealChoices?: MinutesBundleChoiceCard[]
     /** The app's cards in the order the tools produced them (part ids), when a reply has two or more. */
     cardOrder?: string[]
-    /** Mail drafts the AI made in this reply, drawn by the app with 「確かめて送る」 (outbound-mail.ts); shown after its text. */
-    mailDrafts?: MailDraftCard[]
-    /** 「〇〇さんの直しが入っています」 cards in this reply: 「上書きする」 / 「やめる」 for a Google document (drive-overwrite.ts). */
-    driveOverwrites?: DriveOverwriteCard[]
     /** Files the AI made in this reply that the app linked to the consultation's task (consultation-task.ts): one line each. */
     linkedFiles?: FileLinkedPart[]
     /** 「もう一方の AI に聞く」: the other AI's answers in this reply, shown as folded quotes after its text (agents/second-opinion.ts). */
@@ -84,7 +49,8 @@ export interface ChatSession {
      * member's own request. Its copy for older apps is the message's id (`relayMessageId`), which wins: `relayMarkOf`.
      */
     relay?: RelayMark
-  }>
+    // The app's cards (app-card-kinds.ts): one field per kind (`approvals`, `settleProposals`, `relayCards`, …).
+  } & StoredAppCards>
   createdAt: string
   updatedAt: string
   claudeSessionId?: string

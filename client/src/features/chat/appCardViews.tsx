@@ -1,0 +1,64 @@
+import type { ComponentType, ReactNode } from 'react'
+import type { AppCard, AppCardKind } from '../../../shared/app-card'
+import { appCardKindOf } from '../../../shared/app-card-kinds'
+import { PLUGIN_OPERATION_CARD } from '../../../shared/plugin-operations'
+import { APPROVAL_CARD } from '../../../shared/approvals'
+import { SHARE_PROPOSAL_CARD } from '../../../shared/share-proposals'
+import { SETTLE_PROPOSAL_CARD } from '../../../shared/settle-proposals'
+import { RELAY_CARD } from '../../../shared/relay-card'
+import { JOB_PROPOSAL_CARD } from '../../../shared/job-proposals'
+import { AI_ASKED_CARD } from '../../../shared/ai-asked'
+import { BROWSER_PLAN_CARD } from '../../../shared/browser-plans'
+import { BROWSER_INSPECTION_CARD } from '../../../shared/browser-inspection'
+import { MINUTES_BUNDLE_CHOICE_CARD } from '../../../shared/minutes-app'
+import { MAIL_DRAFT_CARD } from '../../../shared/outbound-mail'
+import { DRIVE_OVERWRITE_CARD } from '../../../shared/drive-overwrite'
+import { PluginOperationCard } from './components/PluginOperationCard'
+import { ShareProposalCard } from './components/ShareProposalCard'
+import { SettleProposalCard } from './components/SettleProposalCard'
+import { RelayCard } from './components/RelayCard'
+import { AiAskedCardView } from './components/AiAskedCard'
+import { MinutesBundleChoiceCard } from './components/MinutesBundleChoiceCard'
+import { MailDraftCard } from './components/MailDraftCard'
+import { DriveOverwriteCard } from './components/DriveOverwriteCard'
+import { ApprovalCardView, BrowserInspectionCardView, BrowserPlanCardView, JobProposalCardView } from './components/ScreenAwareCards'
+
+// How the chat panel draws each of the app's cards (client/shared/app-card-kinds.ts): one entry per kind, so the panel
+// (`MessageParts.tsx`) never names one. A card that waits for the person's answer (`awaitsAnswer`) tells
+// `CardAnsweredContext` itself when it is pressed or put down.
+
+interface AppCardView { kind: AppCardKind; View: ComponentType<{ card: AppCard }> }
+
+function view<Card extends AppCard>(kind: AppCardKind<Card>, View: ComponentType<{ card: Card }>): AppCardView {
+  return { kind: kind as unknown as AppCardKind, View: View as unknown as ComponentType<{ card: AppCard }> }
+}
+
+export const APP_CARD_VIEWS: readonly AppCardView[] = [
+  view(PLUGIN_OPERATION_CARD, PluginOperationCard),
+  view(APPROVAL_CARD, ApprovalCardView),
+  view(SHARE_PROPOSAL_CARD, ShareProposalCard),
+  view(SETTLE_PROPOSAL_CARD, SettleProposalCard),
+  view(RELAY_CARD, RelayCard),
+  view(JOB_PROPOSAL_CARD, JobProposalCardView),
+  view(AI_ASKED_CARD, AiAskedCardView),
+  view(BROWSER_PLAN_CARD, BrowserPlanCardView),
+  view(BROWSER_INSPECTION_CARD, BrowserInspectionCardView),
+  view(MINUTES_BUNDLE_CHOICE_CARD, MinutesBundleChoiceCard),
+  view(MAIL_DRAFT_CARD, MailDraftCard),
+  view(DRIVE_OVERWRITE_CARD, DriveOverwriteCard),
+]
+
+const byPartType: ReadonlyMap<string, AppCardView> = new Map(APP_CARD_VIEWS.map(v => [v.kind.partType, v]))
+
+/**
+ * One of the app's cards drawn from a reply's part: undefined when the part is not a card (the panel draws it
+ * otherwise), null when it is one that does not read as valid (drawn as nothing).
+ */
+export function appCardElement(part: { type: string; data?: unknown }, key: string): ReactNode | undefined {
+  if (!appCardKindOf(part.type)) return undefined
+  const entry = byPartType.get(part.type)
+  const card = entry?.kind.read(part.data)
+  if (!entry || !card) return null
+  const { View } = entry
+  return <View key={key} card={card} />
+}

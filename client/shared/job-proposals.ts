@@ -1,3 +1,4 @@
+import { appCardKind } from './app-card'
 import { JOB_PROPOSAL_SCHEMA, JOB_SET_WATCH_SCHEMA, isSetTrigger, jobSetWatchOpened, parseJobDefinition, type JobDefinition, type JobSetTrigger } from '../../shared/core/jobs'
 import { isValidFolderName, isValidSkillName } from '../../shared/core/names'
 import {
@@ -321,3 +322,6 @@ export function readSetWatchChoice(v: unknown): SetWatchChoice | null {
   if (new Set(all.map(r => `${r.place}/${r.skill}`)).size !== all.length) return null
   return { trigger: c.trigger, skill: run, readSkills: all }
 }
+
+/** A member's 「定期の仕事の案」. The app's card kind (app-card.ts). */
+export const JOB_PROPOSAL_CARD = appCardKind({ partType: JOB_PROPOSAL_PART_TYPE, idPrefix: 'job-proposal', field: 'jobProposals', read: readJobProposalCardRef })
