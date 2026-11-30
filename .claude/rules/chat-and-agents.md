@@ -610,7 +610,7 @@ refusal and own reads; `narrowedConnection`, installed as `ChatServerConfig.crea
 `ChatServerConfigDeps.narrowing` is handed in by the composition root; absent, every turn is as before. とまり's
 narrowing is `features/tomari/turn.ts` `tomariTurnNarrowing({ isTomari, reads })` with `client/shared/tomari-tools.ts`
 (`TOMARI_TOOLS`, `tomariAgentRefusal`) — the one place that says "this is とまり" (T4, T6, T10 reuse it); main.ts builds it
-(T10) with `insightsListProvider` and `tomariRequestsProvider`. **Only とまり's own modules and `main.ts` import とまり's
+(T10) with `insightsListProvider` and `tomariRequestsProvider`. **In the main process and `client/shared`, only とまり's own modules and the IPC surface (`main.ts`, `preload.ts`, `ipc-contract.ts`) import とまり's
 modules**, types too (`architecture-boundaries.test.ts`; a general module takes the port instead).
 
 - とまり never gets: any of the agent's own tools but its read and question tools, nor an MCP server the app did not
