@@ -19,6 +19,7 @@ import { turnTiming } from '../../../../shared/core/turn-timing'
 import type { MyTurnReads } from '../../services/turn-reads'
 import type { NudgeOutcome } from '../../../shared/nudge-proposals'
 import { nudgeOutcomeOf } from '../../../shared/nudge-proposal-press'
+import { MEMBER_ID_RE } from '../../../shared/ask-proposals'
 
 export interface NotificationsWatcherDeps {
   baseUrl: () => string
@@ -61,7 +62,6 @@ const SHOWN_KEEP = 300
 const COMPANY = /^[A-Za-z0-9_-]{1,100}$/
 const RECORD = /^[a-z][a-z0-9_]{0,39}-[0-9a-z]{6,32}$/
 const NOTICE_ID = /^[A-Za-z0-9-]{1,100}$/
-const MEMBER = /^[A-Za-z0-9_-]{1,100}$/
 const PLUGIN_ID = /^[a-z][a-z0-9-]{0,63}$/
 
 type Answer = { status: number; body: { data?: unknown; error?: unknown } | null }
@@ -312,7 +312,7 @@ export function createNotificationsWatcher(deps: NotificationsWatcherDeps) {
      * with the member's session — the member's own press, the only way the app sends one. The server decides (who, once a day).
      */
     async nudge(companyId: string, recordId: string, to: string): Promise<NudgeOutcome> {
-      if (!COMPANY.test(companyId) || !RECORD.test(recordId) || !MEMBER.test(to)) return { kind: 'error', text: '入力が正しくありません。' }
+      if (!COMPANY.test(companyId) || !RECORD.test(recordId) || !MEMBER_ID_RE.test(to)) return { kind: 'error', text: '入力が正しくありません。' }
       const r = await call(companyId, 'POST', '/nudges', { recordId, to })
       return r ? nudgeOutcomeOf(r.status, r.body) : { kind: 'error', text: NOTICES_OFFLINE_TEXT }
     },

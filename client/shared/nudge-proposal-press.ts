@@ -25,7 +25,7 @@ export function nudgeOutcomeOf(status: number, body: unknown): NudgeOutcome {
 /** The card's words (the app's, never the AI's). */
 export const NUDGE_PROPOSAL_WORDS = {
   heading: (name: string | null) => name ? `${name}さんに知らせる案（AI から）` : '知らせる案（AI から）',
-  lead: '押すまで、だれにも届きません。［知らせる］を押すと、相手の ACB に「催促が届きました」と知らせが届きます。届くのは、あなたの名前とやることの件名だけです。',
+  lead: '押すまで、だれにも届きません。［知らせる］を押すと、相手の ACB に催促の知らせを送ります。送るのは、あなたの名前とやることの件名だけです。',
   record: 'やること',
   person: '知らせる相手',
   personReading: '（読み込み中）',
@@ -36,7 +36,7 @@ export const NUDGE_PROPOSAL_WORDS = {
   press: '知らせる',
   pressing: '知らせています…',
   decline: 'やめる',
-  done: (name: string) => `${name}さんに知らせました。相手の ACB の受け箱に届いています。`,
+  done: (name: string) => `${name}さんに知らせました。`,
   declined: '知らせないことにしました（何も届いていません）。',
   alreadyToday: 'この人には、このやることについて今日はもう知らせています。明日になれば、また知らせられます。',
   notWaiting: 'このやることは、いまこの人を待っていないため、知らせていません。やることを開いて、いまの担当を確かめてください。',

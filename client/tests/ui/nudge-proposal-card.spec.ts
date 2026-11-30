@@ -14,7 +14,7 @@ test('nothing is sent until ［知らせる］; the press carries the card\'s �
   await expect(presses).toHaveCount(0)
   if (process.env.NUDGE_CARD_SCREENSHOT) await card.screenshot({ path: process.env.NUDGE_CARD_SCREENSHOT })
   await card.getByRole('button', { name: '知らせる', exact: true }).click()
-  await expect(card.getByRole('status')).toHaveText('中村さんに知らせました。相手の ACB の受け箱に届いています。')
+  await expect(card.getByRole('status')).toHaveText('中村さんに知らせました。')
   await expect(presses).toHaveText(['co-preview task-aaaaaaaaaaaa u-nakamura'])
   await expect(card.getByRole('button', { name: '知らせる', exact: true })).toHaveCount(0)
   if (process.env.NUDGE_CARD_SENT_SCREENSHOT) await card.screenshot({ path: process.env.NUDGE_CARD_SENT_SCREENSHOT })
