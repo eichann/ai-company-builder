@@ -128,3 +128,59 @@ test('an unattended step keeps its bare prompt: no preset, even when standing in
   assert.equal(read().options.systemPrompt, undefined)
   assert.equal(read().options.settings?.includeGitInstructions, undefined)
 })
+
+// 「とまりが覚え直すまでの長さ」 (とまり design §4-4, T3; chat-and-agents.md "How long とまり remembers").
+test('an ordinary consultation passes no compaction setting: the CLI keeps its own default', () => {
+  const { connection, read } = capture()
+  connection.createChatModel({ workingDirectory: '/project' })
+  assert.equal(read().options.settings, undefined)
+  connection.createChatModel({ workingDirectory: '/project', standingInstructions: 'x' })
+  assert.equal(read().options.settings.autoCompactWindow, undefined)
+  assert.equal(read().options.settings.autoCompactEnabled, undefined)
+})
+
+test('とまり\'s turn: the step becomes autoCompactWindow within the model\'s window, auto compaction on; never in an unattended step', () => {
+  const { connection, read } = capture()
+  connection.createChatModel({ workingDirectory: '/project', modelId: 'opus-5-5', contextCompaction: { length: 'normal' } })
+  assert.equal(read().options.settings.autoCompactWindow, 250_000)
+  assert.equal(read().options.settings.autoCompactEnabled, true)
+  // A standard-context model: held at its 200,000 window.
+  connection.createChatModel({ workingDirectory: '/project', modelId: 'sonnet', contextCompaction: { length: 'longest' } })
+  assert.equal(read().options.settings.autoCompactWindow, 200_000)
+  connection.createChatModel({ workingDirectory: '/project', contextCompaction: { length: 'normal' }, unattended: { builtinTools: [] } })
+  assert.equal(read().options.settings.autoCompactWindow, undefined)
+})
+
+function fakeQuery(answer: () => Promise<unknown>, messages: unknown[] = []) {
+  return { getContextUsage: answer, async *[Symbol.asyncIterator]() { for (const m of messages) yield m } }
+}
+
+test('the app can tell whether the setting is in force: the CLI\'s own answer, an env override, an old CLI', async () => {
+  const cases: Array<[() => Promise<unknown>, string]> = [
+    [async () => ({ rawMaxTokens: 250_000, autocompactSource: 'settings', isAutoCompactEnabled: true }), 'in-effect'],
+    // Measured: CLAUDE_CODE_AUTO_COMPACT_WINDOW (which the env allowlist passes) beats the flag settings.
+    [async () => ({ rawMaxTokens: 300_000, autocompactSource: 'env', isAutoCompactEnabled: true }), 'not-in-effect'],
+    // CLI 2.1.54: no such question, and no autoCompactWindow either.
+    [async () => { throw new Error('Unsupported control request subtype: get_context_usage') }, 'unknown'],
+  ]
+  for (const [answer, state] of cases) {
+    const { connection, read } = capture()
+    const reports: Array<{ state: string; cause?: string }> = []
+    connection.createChatModel({ workingDirectory: '/project', modelId: 'opus-5-5', contextCompaction: { length: 'normal', onSetting: r => reports.push(r) } })
+    read().options.onQueryCreated(fakeQuery(answer))
+    await new Promise(resolve => setImmediate(resolve))
+    assert.equal(reports.length, 1, state)
+    assert.equal(reports[0].state, state)
+    if (state === 'unknown') assert.equal(reports[0].cause, 'agent-cannot-answer')
+  }
+})
+
+test('a re-summary during とまり\'s turn reaches the caller (compact_boundary), so the list can be handed again', async () => {
+  const { connection, read } = capture()
+  const compacted: unknown[] = []
+  connection.createChatModel({ workingDirectory: '/project', contextCompaction: { length: 'short', onCompacted: info => compacted.push(info) } })
+  const query = fakeQuery(async () => ({}), [{ type: 'assistant' }, { type: 'system', subtype: 'compact_boundary', compact_metadata: { trigger: 'auto', pre_tokens: 160_000 } }])
+  read().options.onQueryCreated(query)
+  for await (const message of query as AsyncIterable<unknown>) void message // the provider's loop
+  assert.deepEqual(compacted, [{ trigger: 'auto' }])
+})

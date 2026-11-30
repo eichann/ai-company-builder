@@ -1,7 +1,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import type { LanguageModel, UIMessage } from 'ai'
-import { createCodexConnection, getCodexStatus, type CodexTransport } from '../electron/agents/codex'
+import { createCodexConnection, getCodexStatus, resetCodexContextWindows, type CodexTransport } from '../electron/agents/codex'
 import { agentInputMessages, resumeSession } from '../electron/agents/session'
 import type { RpcMessage } from '../electron/agents/codex-rpc'
 
@@ -277,4 +277,48 @@ test('web research: the app tool is served, Codex web search is off, and its cal
   await tick()
   assert.equal(plain.rpc.calls.find(c => c.method === 'thread/start')!.params.config, undefined)
   plain.rpc.complete(); await response
+})
+
+// 「とまりが覚え直すまでの長さ」 (とまり design §4-4, T3; chat-and-agents.md "How long とまり remembers"). Measured on Codex
+// 0.167.0: the thread config's limit takes effect on thread/start and thread/resume alike.
+test('とまり\'s thread gets the compaction limit on resume, counted over the whole context; an ordinary one gets none', async () => {
+  resetCodexContextWindows()
+  const reports: Array<{ state: string }> = []
+  const tomari = setup()
+  const response = (tomari.connection.createChatModel({ modelId: 'test-model', resumeId: 'thread-a', contextCompaction: { length: 'short', onSetting: r => reports.push(r) } }) as Model).doGenerate({ prompt })
+  await tick()
+  const config = tomari.rpc.calls.find(c => c.method === 'thread/resume')!.params.config as Record<string, unknown>
+  assert.equal(config.model_auto_compact_token_limit, 150_000)
+  assert.equal(config.model_auto_compact_token_limit_scope, 'total')
+  // Codex cannot say which limit is in force: the app must not claim it is.
+  assert.deepEqual(reports.map(r => r.state), ['unknown'])
+  tomari.rpc.complete(); await response
+
+  const plain = setup()
+  const ordinary = (plain.connection.createChatModel({ modelId: 'test-model', resumeId: 'thread-a' }) as Model).doGenerate({ prompt })
+  await tick()
+  assert.equal(plain.rpc.calls.find(c => c.method === 'thread/resume')!.params.config, undefined)
+  plain.rpc.complete(); await ordinary
+})
+
+test('the limit stays below the window Codex reported, and a re-summary item reaches the caller', async () => {
+  resetCodexContextWindows()
+  const first = setup()
+  const compacted: unknown[] = []
+  const turn = (first.connection.createChatModel({ modelId: 'test-model', contextCompaction: { length: 'longest', onCompacted: info => compacted.push(info) } }) as Model).doGenerate({ prompt })
+  await tick()
+  // Before any report: the assumed window (258,400 × 0.9).
+  assert.equal((first.rpc.calls.find(c => c.method === 'thread/start')!.params.config as Record<string, unknown>).model_auto_compact_token_limit, 232_560)
+  first.rpc.onMessage({ method: 'item/started', params: { threadId: 'thread-a', item: { id: 'c', type: 'contextCompaction' } } })
+  first.rpc.onMessage({ method: 'item/completed', params: { threadId: 'thread-a', item: { id: 'c', type: 'contextCompaction' } } })
+  const usage = { inputTokens: 1, outputTokens: 1, cachedInputTokens: 0, reasoningOutputTokens: 0 }
+  first.rpc.onMessage({ method: 'thread/tokenUsage/updated', params: { threadId: 'thread-a', tokenUsage: { last: usage, total: usage, modelContextWindow: 400_000 } } })
+  first.rpc.complete(); await turn
+  assert.equal(compacted.length, 1)
+
+  const next = setup()
+  const again = (next.connection.createChatModel({ modelId: 'test-model', contextCompaction: { length: 'longest' } }) as Model).doGenerate({ prompt })
+  await tick()
+  assert.equal((next.rpc.calls.find(c => c.method === 'thread/start')!.params.config as Record<string, unknown>).model_auto_compact_token_limit, 360_000)
+  next.rpc.complete(); await again
 })

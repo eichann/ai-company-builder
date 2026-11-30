@@ -28,6 +28,7 @@ import { AGENT_STOP_MESSAGES } from '../../shared/agent-stop'
 import { checkInstalledCodex, type CodexVersionCheck } from './codex-version'
 import { withoutBrokerEnv } from '../../shared/broker-env'
 import { CODEX_SANDBOX_PROFILE, SANDBOX_MESSAGES, codexSandboxConfig } from '../../shared/agents/sandbox-policy'
+import { compactionTokens } from '../../shared/agents/context-compaction'
 
 type Model = Extract<LanguageModel, { specificationVersion: 'v3' }>
 type StreamResult = Awaited<ReturnType<Model['doStream']>>
@@ -44,6 +45,13 @@ type Config = AgentHostConfig
 interface NativeModel { model: string; displayName: string; hidden?: boolean; isDefault: boolean; supportedReasoningEfforts: { reasoningEffort: string }[]; defaultReasoningEffort: string }
 interface NativeUsage { inputTokens: number; outputTokens: number; cachedInputTokens: number; reasoningOutputTokens: number }
 interface TokenUsage { last: NativeUsage; total: NativeUsage; modelContextWindow?: number }
+/**
+ * Each model's context window as Codex reported it (`thread/tokenUsage/updated` `modelContextWindow`), for this app run:
+ * 「とまりが覚え直すまでの長さ」 is held below it (context-compaction.ts; before the first report the registry's assumed one).
+ */
+const codexContextWindows = new Map<string, number>()
+/** Test seam: forget the windows seen. */
+export function resetCodexContextWindows() { codexContextWindows.clear() }
 const emptyUsage = (): Usage => ({ inputTokens: { total: undefined, noCache: undefined, cacheRead: undefined, cacheWrite: undefined }, outputTokens: { total: undefined, text: undefined, reasoning: undefined } })
 
 export async function readCodexModels(rpc: CodexTransport): Promise<CodexModel[]> {
@@ -119,6 +127,10 @@ function createModel(config: Config, request: Request, title = false, createRpc:
       const openText = new Set<string>()
       const tools = new Map<string, string>()
       let tokenUsage: TokenUsage | undefined
+      // The model this turn runs on (once chosen), for its context window.
+      let selectedModel: string | undefined
+      // 「とまりが覚え直すまでの長さ」: とまり's session only, never a title.
+      const compaction = title ? undefined : request.contextCompaction
       let timeout: ReturnType<typeof setTimeout> | undefined
       // The AI action log for this turn (shared/agent-events.ts); titles run no tools.
       const toolEvents = title ? undefined : turnToolEvents(config, 'codex', request)
@@ -278,7 +290,11 @@ function createModel(config: Config, request: Request, title = false, createRpc:
               if (p.threadId && threadId && p.threadId !== threadId) return
               if (message.method === 'serverRequest/resolved') pendingInteractions.get(String(p.requestId))?.abort()
               if (message.method === 'turn/started') { turnId = (p.turn as { id: string }).id; steerable() }
-              if (message.method === 'thread/tokenUsage/updated') tokenUsage = p.tokenUsage as TokenUsage
+              if (message.method === 'thread/tokenUsage/updated') {
+                tokenUsage = p.tokenUsage as TokenUsage
+                const window = tokenUsage?.modelContextWindow
+                if (selectedModel && typeof window === 'number' && window > 0) codexContextWindows.set(selectedModel, window)
+              }
               if (message.method === 'account/rateLimits/updated') reportRateLimits(p.rateLimits)
               if (message.method === 'item/agentMessage/delta') {
                 const id = String(p.itemId)
@@ -295,6 +311,10 @@ function createModel(config: Config, request: Request, title = false, createRpc:
                   return
                 }
                 recordCodexItem(toolEvents, message.method, item)
+                // Codex's re-summary is an item (`thread/compacted` is deprecated, and 0.167.0 no longer sent it: measured 2026-11-30).
+                if (item.type === 'contextCompaction' && message.method === 'item/completed') {
+                  try { compaction?.onCompacted?.({}) } catch { /* side information only */ }
+                }
                 if (item.type === 'agentMessage' && message.method === 'item/completed') {
                   if (!openText.has(item.id)) {
                     emit({ type: 'text-start', id: item.id }); emit({ type: 'text-delta', id: item.id, delta: item.text || '' })
@@ -352,6 +372,8 @@ function createModel(config: Config, request: Request, title = false, createRpc:
             if (!selected) throw new Error('選択したCodexモデルが利用できません。モデルを選び直してください。')
             const effort = title ? (selected.efforts.includes('low') ? 'low' : selected.defaultEffort) : request.effort || selected.defaultEffort
             if (!selected.efforts.includes(effort)) throw new Error('このCodexモデルは選択したeffortに対応していません。')
+            selectedModel = selected.id
+            const compactionLimit = compaction ? compactionTokens('codex', compaction.length, codexContextWindows.get(selected.id)) : undefined
             // The conversation's standing instructions first, then this turn's (chat-server.ts): developer instructions take both, every turn.
             const system = [request.standingInstructions, ...options.prompt.filter(m => m.role === 'system').map(m => m.content)].filter(Boolean).join('\n') + (askMcp ? CODEX_ASK_USER_INSTRUCTIONS : '')
             // A title is text only: every MCP server the member configured is disabled one by one, as the one-shots do
@@ -380,6 +402,8 @@ function createModel(config: Config, request: Request, title = false, createRpc:
               ...(Object.keys(mcpServers).length > 0 ? { mcp_servers: mcpServers } : {}),
               ...(webResearchMcp ? { web_search: 'disabled' } : {}),
               ...(sandboxed ? codexSandboxConfig(request.sandbox!.resolved) : {}),
+              // 「とまりが覚え直すまでの長さ」, counted over the whole context (design §4-4); thread/start and thread/resume both take it.
+              ...(compactionLimit ? { model_auto_compact_token_limit: compactionLimit, model_auto_compact_token_limit_scope: 'total' } : {}),
             }
             const legacySandbox = sandboxed ? {} : { sandbox: !title && request.workingDirectory ? 'workspace-write' : 'read-only' }
             const params = { ...(Object.keys(threadConfig).length > 0 ? { config: threadConfig } : {}), model: selected.id, modelProvider: 'openai', cwd: request.workingDirectory || os.tmpdir(), ...legacySandbox, approvalPolicy: title ? 'never' : 'on-request', approvalsReviewer: 'user', developerInstructions: system || undefined }
@@ -389,6 +413,8 @@ function createModel(config: Config, request: Request, title = false, createRpc:
             })
             threadId = result.thread.id
             emit({ type: 'response-metadata', id: threadId })
+            // Codex answers nothing about the limit in force (no read-back), so it stays unknown.
+            if (compactionLimit) { try { compaction?.onSetting?.({ state: 'unknown', requestedTokens: compactionLimit, cause: 'agent-cannot-answer' }) } catch { /* side information only */ } }
             // Self-check: Codex says which profile is in force. Anything else (an older
             // Codex, a config that overrides it) means the sandbox is not running.
             if (sandboxed && (result.activePermissionProfile?.id ?? null) !== CODEX_SANDBOX_PROFILE) {

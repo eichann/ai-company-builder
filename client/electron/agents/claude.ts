@@ -29,7 +29,8 @@ import { decidePrivateWrite, noteToolInput, noteToolResult, privateConfirmMessag
 import { answerAskUserQuestion } from './choice-tools'
 import { CLAUDE_CHOICE_TOOL } from '../../shared/choice-prompt'
 import { createClaudeSteer, tapQuery } from './steering'
-import { AGENTS, claudeCliEffort, claudeCliModel, type AgentEffort } from '../../shared/agents/registry'
+import { AGENTS, claudeCliEffort, claudeCliModel, claudeContextTokens, type AgentEffort } from '../../shared/agents/registry'
+import { claudeCompactionReport, compactionTokens, type CompactionSettingReport, type TurnContextCompaction } from '../../shared/agents/context-compaction'
 import { turnToolEvents } from './tool-events'
 import { createDeniedCallWatcher, recordCanUseTool, recordPreToolUse, recordToolEnd, verdict, type ToolVerdict } from './claude-tool-events'
 import { withoutBrokerEnv } from '../../shared/broker-env'
@@ -150,6 +151,37 @@ export function claudeAgentEvent(message: unknown): AgentEvent | undefined {
   return progress ? { type: 'agent-progress', progress } : undefined
 }
 
+/** How long the CLI may take to answer `get_context_usage` before the setting counts as unknown. */
+const CONTEXT_USAGE_TIMEOUT_MS = 30_000
+
+/**
+ * 「とまりが覚え直すまでの長さ」 on one SDK Query (chat-and-agents.md "How long とまり remembers"): its `compact_boundary`
+ * messages reach `onCompacted`, and the CLI's own answer about the window (`getContextUsage`, 'summary': no model call)
+ * reaches `onSetting` once. A CLI without the question (2.1.54 answers 「Unsupported control request subtype」) is
+ * `agent-cannot-answer`; no answer in time, `no-answer`.
+ */
+export function watchClaudeCompaction(query: unknown, requestedTokens: number, compaction: TurnContextCompaction, timeoutMs = CONTEXT_USAGE_TIMEOUT_MS): void {
+  if (compaction.onCompacted) tapSdkMessages(query, message => {
+    const value = message as { type?: unknown; subtype?: unknown; compact_metadata?: { trigger?: unknown } } | null
+    if (value?.type !== 'system' || value.subtype !== 'compact_boundary') return
+    const trigger = value.compact_metadata?.trigger
+    compaction.onCompacted!({ ...(trigger === 'auto' || trigger === 'manual' ? { trigger } : {}) })
+  })
+  const onSetting = compaction.onSetting
+  if (!onSetting) return
+  const report = (value: CompactionSettingReport) => { try { onSetting(value) } catch { /* side information only */ } }
+  const ask = (query as { getContextUsage?: (opts: { detail: 'summary' }) => Promise<unknown> } | null)?.getContextUsage
+  if (typeof ask !== 'function') { report({ state: 'unknown', requestedTokens, cause: 'agent-cannot-answer' }); return }
+  let timer: ReturnType<typeof setTimeout> | undefined
+  const late = new Promise<'late'>(resolve => { timer = setTimeout(() => resolve('late'), timeoutMs); timer.unref?.() })
+  void Promise.race([ask.call(query, { detail: 'summary' }), late]).then(answer => {
+    report(answer === 'late' ? { state: 'unknown', requestedTokens, cause: 'no-answer' } : claudeCompactionReport(requestedTokens, answer))
+  }, (error: unknown) => {
+    const text = error instanceof Error ? error.message : String(error)
+    report({ state: 'unknown', requestedTokens, cause: /Unsupported control request/i.test(text) ? 'agent-cannot-answer' : 'no-answer' })
+  }).finally(() => clearTimeout(timer))
+}
+
 export function createClaudeConnection(config: ClaudeConnectionConfig, createModel = claudeCode): AgentConnection {
   return {
     id: 'claude-code',
@@ -163,7 +195,7 @@ export function createClaudeConnection(config: ClaudeConnectionConfig, createMod
       const text = value?.data?.stderr || value?.message || ''
       return text.split('\n').some(line => line.trim() === `No conversation found with session ID: ${sessionId}`)
     },
-    createChatModel({ workingDirectory, appSessionId, modelId, effort, resumeId: existingCliSessionId, references: givenReferences, companyFiles: givenCompanyFiles, review: givenReview, appCommands: givenAppCommands, records, webResearch: givenWebResearch, browserRequest: givenBrowserRequest, browserInspect: givenBrowserInspect, secondOpinion: givenSecondOpinion, writeGuard, privateReads, askUser: givenAskUser, onEvent, steering: givenSteering, onPromptSuggestion: givenSuggestion, toolEventContext, sandbox, turnEnv, toolStop, unattended, standingInstructions }) {
+    createChatModel({ workingDirectory, appSessionId, modelId, effort, resumeId: existingCliSessionId, references: givenReferences, companyFiles: givenCompanyFiles, review: givenReview, appCommands: givenAppCommands, records, webResearch: givenWebResearch, browserRequest: givenBrowserRequest, browserInspect: givenBrowserInspect, secondOpinion: givenSecondOpinion, writeGuard, privateReads, askUser: givenAskUser, onEvent, steering: givenSteering, onPromptSuggestion: givenSuggestion, toolEventContext, sandbox, turnEnv, toolStop, unattended, standingInstructions, contextCompaction: givenCompaction }) {
       // An unattended step (ai-turns.md) gets only its record tools: nothing else the app adds, nobody to ask.
       const references = unattended ? undefined : givenReferences
       const companyFiles = unattended ? undefined : givenCompanyFiles
@@ -176,6 +208,7 @@ export function createClaudeConnection(config: ClaudeConnectionConfig, createMod
       const askUser = unattended ? undefined : givenAskUser
       const steering = unattended ? undefined : givenSteering
       const onPromptSuggestion = unattended ? undefined : givenSuggestion
+      const compaction = unattended ? undefined : givenCompaction
       const claudePath = config.getClaudeCodeCliPath()
       const requestedMode = config.getPermissionMode()
       const cliLacksAuto = requestedMode === 'auto' && autoUnsupportedClis.has(claudePath)
@@ -419,6 +452,8 @@ export function createClaudeConnection(config: ClaudeConnectionConfig, createMod
 
       const resolvedModel = claudeCliModel(modelId)
       const resolvedEffort = claudeCliEffort(resolvedModel, effort as AgentEffort | undefined)
+      // 「とまりが覚え直すまでの長さ」 (とまり's session only): Claude Code's `autoCompactWindow`, within the model's window.
+      const compactionWindow = compaction ? compactionTokens('claude-code', compaction.length, claudeContextTokens(resolvedModel)) : undefined
 
       const createNative = (mode: PermissionMode, sandboxed = !!enforced) => {
         // One MCP server instance per query: a fallback re-run must not reuse the first one.
@@ -535,7 +570,11 @@ export function createClaudeConnection(config: ClaudeConnectionConfig, createMod
           // With Claude Code's own system prompt (below), its Git workflow and the repository's status are left out
           // (`includeGitInstructions: false`, measured 2026-11-27: the branch, recent commits and the commit / PR
           // attribution rules otherwise open the first message): the app's sync owns Git, never the AI.
-          ...(webResearch || sandboxed || unattended || withPreset ? { settings: {
+          // 「とまりが覚え直すまでの長さ」: the flag settings beat the member's and the project's `autoCompactWindow` and
+          // `autoCompactEnabled` (measured 2026-11-30); an env `CLAUDE_CODE_AUTO_COMPACT_WINDOW` / `DISABLE_AUTO_COMPACT` or a
+          // managed setting still wins, which the read-back reports (watchClaudeCompaction). Top level, not `modelSettings`:
+          // CLI 2.1.250 ignores the per-model key.
+          ...(webResearch || sandboxed || unattended || withPreset || compactionWindow ? { settings: {
             ...(webResearch || sandboxed || unattended ? { permissions: { deny: [...new Set([
               ...(webResearch ? CLAUDE_BUILTIN_WEB_TOOLS : []),
               ...(sandboxed && enforced ? enforced.permissionsDeny : []),
@@ -543,6 +582,7 @@ export function createClaudeConnection(config: ClaudeConnectionConfig, createMod
               ...(unattended ? CLAUDE_UNATTENDED_DENIED_TOOLS.filter(name => !unattended.builtinTools.includes(name)) : []),
             ])] } } : {}),
             ...(withPreset ? { includeGitInstructions: false } : {}),
+            ...(compactionWindow ? { autoCompactWindow: compactionWindow, autoCompactEnabled: true } : {}),
           } } : {}),
           // The company sandbox (agent-sandbox.md): --settings layer, so the company
           // repository's .claude/settings.json cannot loosen it (strictAllowlist,
@@ -556,8 +596,9 @@ export function createClaudeConnection(config: ClaudeConnectionConfig, createMod
           // Both observers watch the same Query: usage/progress events, and
           // steering + prompt suggestions (each wraps the iterator the provider reads);
           // the action log closes this query's open calls when it ends.
-          ...(onEvent || onQueryCreated || toolEvents ? {
+          ...(onEvent || onQueryCreated || toolEvents || (compaction && compactionWindow) ? {
             onQueryCreated: (query: unknown) => {
+              if (compaction && compactionWindow) watchClaudeCompaction(query, compactionWindow, compaction)
               if (onEvent) tapSdkMessages(query, message => {
                 const event = claudeAgentEvent(message)
                 if (event) onEvent(event)

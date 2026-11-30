@@ -128,6 +128,21 @@ export interface AgentCapabilities {
    * and page cards whatever the agent (chat-ui-and-history.md "Diagrams in a reply", "Page cards in a reply").
    */
   readonly richReplies: boolean
+  /**
+   * Takes 「とまりが覚え直すまでの長さ」 (context-compaction.ts, とまり design §4-4): the agent's own auto compaction
+   * at a given size, within its `contextCompaction` bounds. Only とまり's session asks for it.
+   */
+  readonly contextCompaction: boolean
+}
+
+/** How an agent takes 「とまりが覚え直すまでの長さ」 (`capabilities.contextCompaction`; measured per CLI, context-compaction.ts). */
+export interface AgentCompactionBounds {
+  /** The smallest value the agent accepts (a smaller one it ignores). */
+  readonly minTokens?: number
+  /** The share of the model's window the value may reach; the rest is room for the reply. */
+  readonly maxShareOfWindow: number
+  /** The window assumed while the model's own is not known (Codex before its first token report). */
+  readonly assumedWindowTokens?: number
 }
 
 /** Which model the app uses for each job. `undefined` = the agent's own choice (documented per entry). */
@@ -190,6 +205,8 @@ export interface AgentDescriptor<ModelId extends string = string> {
    * design memo §33 1-5): its closed start's flags (`--safe-mode`, …) were checked on that version.
    */
   readonly browserOperatorCli?: { readonly min: string }
+  /** Present exactly when `capabilities.contextCompaction` (agent-registry.test.ts). */
+  readonly contextCompaction?: AgentCompactionBounds
 }
 
 // ---------------------------------------------------------------------------
@@ -241,6 +258,9 @@ const CLAUDE_CODE: AgentDescriptor<ClaudeModelId> = {
   // The oldest CLI the operator's closed start with its screen image (`--input-format stream-json`, an image block) was
   // checked on (2.1.329–2.1.332 on the owner's Mac, 2026-11-27; agent-browser.md "The operator sees the screen").
   browserOperatorCli: { min: '2.1.329' },
+  // `autoCompactWindow` (measured 2026-11-30 on CLI 2.1.116–2.1.332): below 100,000 the CLI ignores it; it compacts
+  // about 33,000 below the window itself, so the whole window may be asked.
+  contextCompaction: { minTokens: 100_000, maxShareOfWindow: 1 },
   brokerReservedServices: ['anthropic'],
   capabilities: {
     ownsConversation: true,
@@ -268,6 +288,7 @@ const CLAUDE_CODE: AgentDescriptor<ClaudeModelId> = {
     privateFolderCommitMessages: false,
     liveModelCatalog: false,
     richReplies: true,
+    contextCompaction: true,
   },
 }
 
@@ -318,6 +339,10 @@ const CODEX: AgentDescriptor = {
     // No webReader entry: the Web reader runs on the catalog's default chat
     // model at its default effort (owner decision 2026-10-29: not the light one).
   },
+  // `model_auto_compact_token_limit` (measured 2026-11-30 on Codex 0.167.0; 0.153.4 knows it too): compacts at the start of
+  // the next turn once the context passed it, so 10% of the window stays for the reply. The window comes with the
+  // first token report; before it, the smallest seen (gpt-5.6-luna, 258,400).
+  contextCompaction: { maxShareOfWindow: 0.9, assumedWindowTokens: 258_400 },
   brokerReservedServices: ['openai'],
   capabilities: {
     ownsConversation: true,
@@ -346,6 +371,7 @@ const CODEX: AgentDescriptor = {
     privateFolderCommitMessages: false,
     liveModelCatalog: true,
     richReplies: true,
+    contextCompaction: true,
   },
 }
 
@@ -395,6 +421,7 @@ const API_KEY: AgentDescriptor = {
     privateFolderCommitMessages: true,
     liveModelCatalog: false,
     richReplies: false,
+    contextCompaction: false,
   },
 }
 
@@ -439,6 +466,14 @@ export function modelHasLargeContext(agentId: unknown, modelId?: string): boolea
   const models: readonly AgentModel[] = agent.models
   const model = modelId ? models.find(m => m.id === modelId) : models.find(m => m.cliModel === agent.tasks.chat)
   return model?.context === '1m'
+}
+
+/**
+ * The context window of a Claude Code CLI model string, in tokens: a listed `1m` model one million, anything else
+ * (a standard model, an id passed through) 200,000 — the smaller, so a value sized by it is never past the window.
+ */
+export function claudeContextTokens(cliModel: string): number {
+  return CLAUDE_MODELS.find(m => m.cliModel === cliModel)?.context === '1m' ? 1_000_000 : 200_000
 }
 
 /** One capability of an id; false for an unknown id. */
