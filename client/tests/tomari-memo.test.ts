@@ -74,8 +74,37 @@ test('a line holding the title of a record it names is never kept; the rest by i
   assert.match(input.words, /【/)
   assert.ok(input.words.includes('〔ここまで〕'), 'a bracket in the words cannot close the data block')
   assert.equal(w.asked[0].job, 'tomariMemo')
-  // Handed to the session once, with its next turn.
-  assert.equal(w.store.read('co1')!.conversation.nextTurn.handMemo, true)
+  // Never handed to the running session as the member's own fix (a new session's brief carries it).
+  assert.equal(w.store.read('co1')!.conversation.nextTurn.handMemo, false)
+})
+
+test('a line about a record the member cannot read now is not kept, and とまり\'s replies never go to the AI', async () => {
+  const w = world()
+  w.say('m1', '退職面談の件、覚えておいて')
+  assert.equal(w.handle().appendMessage({ id: 'a1', role: 'assistant', content: '「〇〇社 退職面談」（task-bbbbbb）は返事待ちです', timestamp: at(w.now()) }), true)
+  w.titles({ 'task-aaaaaa': '新TMの見積書', 'task-bbbbbb': null })
+  w.reply('<tomari_memo>{"lines":[{"text":"〇〇社 退職面談は返事待ち","recordIds":["task-bbbbbb"]},{"text":"金曜に見直す","recordIds":[]}]}</tomari_memo>')
+  assert.equal(await w.memos.make(w.handle(), 'asked'), 'made')
+  assert.deepEqual(w.memo().lines.map(l => l.text), ['金曜に見直す'])
+  const input = w.asked[0].input as { words: string }
+  assert.ok(!input.words.includes('退職面談」（task'), 'とまり\'s reply (titles its tools read) is not given')
+  assert.ok(input.words.includes('退職面談の件、覚えておいて'))
+})
+
+test('「全部忘れる」 or the AI stopped while the memo is made: nothing forgotten comes back, nothing is written', async () => {
+  const w = world()
+  w.say('m1', '覚えておいて')
+  const revision = () => w.store.read('co1')!.revision
+  w.during(() => { assert.equal(w.handle().forgetAll(revision()), true) })
+  assert.equal(await w.memos.make(w.handle(), 'asked'), 'failed')
+  assert.deepEqual(w.memo().lines, [])
+  assert.equal(w.memo().madeAt, null)
+  w.during(() => {})
+  w.tick(1_000)
+  w.say('m2', 'もう一度')
+  w.during(() => w.stop())
+  assert.equal(await w.memos.make(w.handle(), 'asked'), 'failed')
+  assert.deepEqual(w.memo().lines, [])
 })
 
 test('titles that cannot be read now, an unreadable answer, the AI stopped: the earlier memo stays', async () => {

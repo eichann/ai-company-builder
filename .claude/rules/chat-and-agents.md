@@ -502,18 +502,22 @@ Rules `client/shared/tomari-memo.ts`; main `electron/features/tomari/memo.ts` (`
   member's own 「覚えておいて」 (`tomariMemberAskedToRemember` on their latest message — never a line the app wrote —, once per
   message). Nothing said since the memo: the AI is not asked.
 - **The member's agent as a tool-less one-shot** (`runOneShotText`, job `tomariMemo`: the registry's light model, as the
-  writing-style summary), in a neutral folder; never while an administrator stopped the AI (`oneShotAiAllowed`). Given the
-  memo, the open requests by id and state, and the words since the memo (`tomariWordsSinceMemo`) as one outside-text block.
+  writing-style summary), in a neutral folder; never while an administrator stopped the AI (`oneShotAiAllowed`, asked again
+  before it is written). Given the memo, the open requests by id and state, and **the member's own words** since the memo
+  (`tomariWordsSinceMemo` over their messages only: とまり's replies carry titles its tools read) as one outside-text block.
 - **Records by id only**: every record the new memo or the open requests name is read with the member's session now
-  (`recordViews`' `topics`, `topicRecordTitle`); a line holding any of their titles is dropped (`tomariMemoWithoutTitles`:
-  NFKC, A–Z folded, titles of 2+ characters); titles that cannot be read (offline, a reading missing) keep nothing new.
-  A title the member typed of a record no memo line or request names cannot be known and is not looked for.
-- **Theirs wins**: a line fixed or forgotten while the memo was being made drops the result; a failure keeps the earlier
-  memo; written through the handle taken at the start (a sign-in that changed writes nothing); one making at a time per
-  account × company. After it, the session is handed the memo once (`handMemoNext`) and the screen reads it again
-  (`tomari:changed`, T10's 「とまりが覚えていること」).
-- Tests: `client/tests/tomari-memo.test.ts` (titles dropped, unread titles keep nothing, a bracket cannot close the data
-  block, the member's fix wins, another sign-in writes nothing, the AI stopped, nothing to say, each fixed time once and
+  (`recordViews`' `topics`, `topicRecordTitle`); a line about a record the member cannot read now is dropped whole, and a
+  line holding any title read is dropped (`tomariMemoWithoutTitles`: NFKC, A–Z folded, titles of 2+ characters); titles that
+  cannot be read (offline, a reading missing) keep nothing new. A title the member typed themselves of a record no memo line
+  or request names cannot be known and is not looked for (it is their own words, as in the conversation, §4-3).
+- **Theirs wins**: a line fixed or forgotten, 「全部忘れる」 (a new `forgottenUpTo`) or the words it came from gone while the
+  memo was being made drop the result; a failure keeps the earlier memo; written through the handle taken at the start (a
+  sign-in that changed writes nothing); one making at a time per account × company. The screen reads it again
+  (`tomari:changed`, T10's 「とまりが覚えていること」); the running session is not handed it as the member's fix — a new
+  session's brief carries it, as does the turn after a re-summary (§4-4).
+- Tests: `client/tests/tomari-memo.test.ts` (titles dropped, a line about an unreadable record dropped, とまり's replies not
+  given, unread titles keep nothing, a bracket cannot close the data block, the member's fix and 「全部忘れる」 win, another
+  sign-in writes nothing, the AI stopped before and during, nothing to say, each fixed time once and
   never for the app's line or the member's turn — mutation-checked), `agent-registry.test.ts` (the model).
 
 ## Signing in to Claude Code (no terminal, 計画 §12-5 #18)

@@ -6,9 +6,13 @@
 // - Written through the handle taken when the work started (`forSignedIn`): a sign-in that changed meanwhile writes
 //   nothing. One making at a time per person × company.
 // - Records by id only: every title of a record the memo or the open requests name is read with the member's session
-//   now, and a line holding one is dropped. Titles that cannot be read now (offline): nothing is kept (never unchecked).
-// - The member fixed or forgot a line meanwhile: the result is dropped (theirs wins). A failure keeps the earlier memo.
-// - Shown in T10's 「とまりが覚えていること」; the next turn of the agent's session is handed it once (`handMemoNext`).
+//   now; a line about one the member cannot read now, or holding a title, is dropped. Titles that cannot be read now
+//   (offline): nothing is kept (never unchecked). Only the member's own words go to the AI — とまり's replies carry titles
+//   its tools read.
+// - The member fixed or forgot a line, or forgot everything, meanwhile: the result is dropped (theirs wins). A failure
+//   keeps the earlier memo; an administrator's stop before it is written drops it.
+// - Shown in T10's 「とまりが覚えていること」; a new session's brief and the turn after a re-summary carry it (never handed as
+//   the member's own fix).
 import fs from 'fs'
 import type { AuthMode } from '../../../shared/agent'
 import { isAgentId, type AgentId } from '../../../shared/agents/registry'
@@ -87,9 +91,10 @@ export function createTomariMemos(deps: TomariMemosDeps) {
       try {
         const before = handle.read()
         if (!before || before.readOnly) return 'failed'
-        const considered = before.messages.filter(m => !(m.appLine || m.appSent || m.appInstruction))
-        const words = tomariWordsSinceMemo(before.messages, before.state.memo, before.conversation.forgottenUpTo, null)
-        const upTo = considered.at(-1)?.id ?? null
+        // The member's own words only: とまり's replies carry titles its tools read (records the member may lose later).
+        const own = before.messages.filter(m => m.role === 'user' && !(m.appLine || m.appSent || m.appInstruction || m.relay))
+        const words = tomariWordsSinceMemo(own, before.state.memo, before.conversation.forgottenUpTo, null)
+        const upTo = own.at(-1)?.id ?? null
         if (!words.length || !upTo || upTo === before.state.memo.madeUpTo) return 'nothing'
         const raw = await summarize(tomariMemoInput({ memo: before.state.memo, requests: before.state.requests, words }))
         let n = 0
@@ -99,14 +104,22 @@ export function createTomariMemos(deps: TomariMemosDeps) {
         const ids = [...new Set([...lines.flatMap(l => l.recordIds), ...before.state.requests.flatMap(r => r.recordIds)])]
         const titles = ids.length ? await deps.titles(handle.companyId, ids) : {}
         if (!titles || ids.some(id => !(id in titles))) { log.warn('[tomari] record titles could not be read; the memo was not kept'); return 'failed' }
-        const kept = tomariMemoWithoutTitles(lines, Object.values(titles).filter((t): t is string => typeof t === 'string'))
+        // A line about a record the member cannot read now is not kept at all (its old title cannot be looked for).
+        const readable = lines.filter(l => l.recordIds.every(id => typeof titles[id] === 'string'))
+        const kept = tomariMemoWithoutTitles(readable, Object.values(titles).filter((t): t is string => typeof t === 'string'))
         const now = handle.read()
-        // Changed meanwhile (the member fixed or forgot a line, a memo made elsewhere): theirs wins.
-        if (!now || now.state.memo.madeAt !== before.state.memo.madeAt || JSON.stringify(now.state.memo.lines) !== JSON.stringify(before.state.memo.lines)) return 'failed'
+        // Changed meanwhile — a line fixed or forgotten, 「全部忘れる」 (a new forgetting point), the words it was made from
+        // gone, a memo made elsewhere —, or the AI stopped since: theirs wins, nothing is written.
+        if (!now || now.state.memo.madeAt !== before.state.memo.madeAt || JSON.stringify(now.state.memo.lines) !== JSON.stringify(before.state.memo.lines)
+          || now.conversation.forgottenUpTo !== before.conversation.forgottenUpTo || !now.messages.some(m => m.id === upTo)
+          || (deps.aiAllowed && !deps.aiAllowed())) return 'failed'
+        // Not handed to the running session as the member's fix: a new session's brief and a re-summary carry it (§4-4).
         if (!handle.setMemo(kept, upTo, now.revision)) return 'failed'
-        handle.handMemoNext()
         try { deps.changed?.(handle.companyId) } catch { /* the screen reads again when opened */ }
         return 'made'
+      } catch {
+        log.warn(`[tomari] the memo (${reason}) could not be made; the earlier one stays`)
+        return 'failed'
       } finally {
         running.delete(key)
       }
