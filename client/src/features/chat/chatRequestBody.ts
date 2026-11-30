@@ -28,6 +28,8 @@ export interface ChatRequestSources {
   /** Consumed by the request that carries them. */
   pendingImages: Ref<Array<{ mediaType: string; data: string }>>
   pendingFilePaths: Ref<string[]>
+  /** 「本人の頼み」: main's marks for this request's message (shared/own-words.ts), consumed by the request that carries them. */
+  pendingOwnWordsMarks?: Ref<string[]>
   /** Records dropped on the input (record-drop.ts): main reads each once for this request's message. */
   pendingRecordIds?: Ref<string[]>
   /** An unattended 「AI の番」 step: consumed by the one automatic request (ai-turns.md). */
@@ -79,6 +81,10 @@ export function buildChatRequestBody(s: ChatRequestSources): ChatRequestOptions 
   if (s.pendingRecordIds && s.pendingRecordIds.current.length > 0) {
     body.droppedRecordIds = s.pendingRecordIds.current
     s.pendingRecordIds.current = []
+  }
+  if (s.pendingOwnWordsMarks && s.pendingOwnWordsMarks.current.length > 0) {
+    body.ownWordsMarks = s.pendingOwnWordsMarks.current
+    s.pendingOwnWordsMarks.current = []
   }
   if (s.aiTurnStep?.current) {
     body.aiTurnStep = s.aiTurnStep.current

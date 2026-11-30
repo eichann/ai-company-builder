@@ -1,0 +1,111 @@
+import { useRef, useState } from 'react'
+import { CaretDown, CaretRight } from '@phosphor-icons/react'
+import { Button, StatusBadge, type StatusBadgeVariant } from '../../../shared/ui/primitives'
+import { TOMARI_ASKED_WORDS as W, TOMARI_SINCE_WORDS, type TomariAskedRow, type TomariSinceLine } from '../../../../shared/tomari-asked'
+import type { TomariRequestState } from '../../../../shared/tomari-requests'
+
+/** Each state's badge (stopped by a failure red, the member's turn amber, the AI at work violet; design-system "止まっている"). */
+const BADGE: Readonly<Record<TomariRequestState, StatusBadgeVariant>> = {
+  stopped: 'failed', yourTurn: 'warning', working: 'ai', waiting: 'neutral', result: 'info', done: 'success', unknown: 'readonly',
+}
+
+interface Props {
+  shown: TomariAskedRow[]
+  more: TomariAskedRow[]
+  onOpen: (sessionId: string) => void
+  /** ① The member's own words to the row's consultation: the line to show after (the words of the outcome). */
+  onAnswer: (requestId: string, words: string) => Promise<{ text: string; ok: boolean }>
+}
+
+/**
+ * 「頼んだこと」 (とまり design §2-3, §3-3): what the member asked とまり for and is not over yet, in fixed words — three
+ * rows, the rest folded. ① A row whose consultation asks something quotes it; one waiting for the member's check takes the
+ * answer in place — the member's words go to that consultation's next turn as they are. A question card in the middle of
+ * a turn, permissions and sending are answered in the consultation (［開く］).
+ */
+export function TomariAskedPanel({ shown, more, onOpen, onAnswer }: Props) {
+  const [folded, setFolded] = useState(true)
+  const [answering, setAnswering] = useState<string | null>(null)
+  const [draft, setDraft] = useState('')
+  const [busy, setBusy] = useState(false)
+  const [said, setSaid] = useState<{ id: string; text: string; ok: boolean } | null>(null)
+  const composing = useRef(false)
+
+  const send = async (row: TomariAskedRow) => {
+    const words = draft.trim()
+    if (!words || busy) return
+    setBusy(true)
+    try {
+      const outcome = await onAnswer(row.id, words)
+      setSaid({ id: row.id, ...outcome })
+      if (outcome.ok) { setAnswering(null); setDraft('') }
+    } finally { setBusy(false) }
+  }
+
+  const row = (r: TomariAskedRow) => (
+    <li key={r.id} data-asked-row={r.state}>
+      <div className="flex w-full min-w-0 items-center gap-1 rounded-control hover:bg-surface-sunken">
+        <button type="button" disabled={!r.open} onClick={() => { if (r.open) onOpen(r.open) }}
+          className="flex min-w-0 flex-1 items-center gap-2 px-2 py-1.5 text-left disabled:cursor-default">
+          <StatusBadge variant={BADGE[r.state]}>{r.stateWords}</StatusBadge>
+          <span className="min-w-0 flex-1 truncate text-small text-text">
+            {r.name ?? W.unnamed}
+            {r.detail && <span data-asked-detail className={r.still ? 'text-warning-text' : 'text-text-muted'}>（{r.detail}）</span>}
+          </span>
+          {r.waited && <span data-asked-waited className="shrink-0 text-caption font-normal text-text-subtle">{r.waited}</span>}
+          {r.open && !r.answerable && <span className="shrink-0 text-small text-link">［{r.openWord}］</span>}
+        </button>
+        {r.answerable && (
+          <button type="button" data-asked-answer aria-expanded={answering === r.id}
+            onClick={() => { setAnswering(answering === r.id ? null : r.id); setDraft(''); setSaid(null) }}
+            className="mr-1 shrink-0 rounded-control px-1.5 py-0.5 text-small text-link hover:bg-surface-raised">［{W.answer}］</button>
+        )}
+      </div>
+      {r.question && !r.answerable && (
+        <p data-asked-asks className="mb-1 ml-2 truncate text-caption font-normal text-text-muted">{W.question(r.name ?? W.unnamed)}<span data-asked-question>{r.question}</span></p>
+      )}
+      {r.answerable && answering === r.id && (
+        <div data-asked-answer-box className="mb-1.5 ml-2 mr-1 rounded-control border border-[color:var(--color-border)] bg-surface-raised p-2">
+          <p className="mb-1 text-small text-text">{W.question(r.name ?? W.unnamed)}<span data-asked-question>{r.question}</span></p>
+          <div className="flex items-end gap-1.5">
+            <textarea aria-label={W.answer} autoFocus rows={2} value={draft} placeholder={W.answerPlaceholder}
+              onChange={e => setDraft(e.target.value)}
+              onCompositionStart={() => { composing.current = true }} onCompositionEnd={() => { composing.current = false }}
+              onKeyDown={e => { if (e.key === 'Enter' && (e.metaKey || e.ctrlKey) && !composing.current && !e.nativeEvent.isComposing) { e.preventDefault(); void send(r) } }}
+              className="min-w-0 flex-1 resize-none rounded-control border border-border-control bg-bg px-2 py-1 text-small text-text outline-none focus:border-focus-border" />
+            <Button size="sm" variant="primary" disabled={!draft.trim() || busy} onClick={() => void send(r)}>{W.answerSend}</Button>
+          </div>
+          <p className="mt-1 text-caption font-normal text-text-subtle">{W.answerNote}</p>
+        </div>
+      )}
+      {said?.id === r.id && <p role={said.ok ? 'status' : 'alert'} className={`ml-2 text-caption font-normal ${said.ok ? 'text-text-muted' : 'text-danger-text'}`}>{said.text}</p>}
+    </li>
+  )
+
+  return (
+    <section aria-label={W.heading} data-tomari-asked className="px-3 pb-1.5">
+      <h3 className="flex items-center gap-2 pb-0.5 text-caption font-strong text-text-muted">{W.heading}<span className="font-normal text-text-subtle">{W.lead}</span></h3>
+      {shown.length === 0 ? <p className="px-2 py-1 text-small text-text-subtle">{W.empty}</p> : <ul>{shown.map(row)}</ul>}
+      {more.length > 0 && <>
+        <button type="button" onClick={() => setFolded(f => !f)} aria-expanded={!folded} className="inline-flex items-center gap-1 px-2 text-small text-link hover:text-link-hover">
+          {folded ? <><CaretRight size={12} aria-hidden />{W.more(more.length)}</> : <><CaretDown size={12} aria-hidden />{W.fold}</>}
+        </button>
+        {!folded && <ul>{more.map(row)}</ul>}
+      </>}
+    </section>
+  )
+}
+
+/** ④ 「昨日から」: lines the app made from the records in one fixed template (no AI wrote them); ［閉じる］ puts them away. */
+export function TomariSinceLines({ closedAt, lines, onClose }: { closedAt: number; lines: TomariSinceLine[]; onClose: () => void }) {
+  if (!lines.length) return null
+  return (
+    <div data-tomari-since className="mx-3 mb-1.5 rounded-control border border-[color:var(--color-border)] bg-surface-raised px-2.5 py-1.5 text-small">
+      <div className="mb-0.5 flex items-center gap-2">
+        <p className="min-w-0 flex-1 truncate text-caption font-strong text-text-muted">{TOMARI_SINCE_WORDS.heading(closedAt)}</p>
+        <button type="button" onClick={onClose} className="shrink-0 text-caption font-normal text-link hover:text-link-hover">{TOMARI_SINCE_WORDS.close}</button>
+      </div>
+      <ul className="space-y-0.5">{lines.map(l => <li key={l.kind} data-since-line={l.kind} className="truncate text-text">{TOMARI_SINCE_WORDS.line(l)}</li>)}</ul>
+    </div>
+  )
+}

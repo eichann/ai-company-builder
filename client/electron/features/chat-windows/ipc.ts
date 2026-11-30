@@ -14,7 +14,7 @@ import { notDownloadedFolderFor } from '../../sync/not-downloaded'
 import {
   CLOSE_WHILE_WORKING_DETAIL, CLOSE_WHILE_WORKING_MESSAGE, OPEN_FILE_NO_MAIN, OPEN_FILE_NOT_FOUND, OPEN_FILE_OUTSIDE,
   closeStopsTheAI, openFileNotDownloaded, parseOpenRequest, parseWindowStatus, validSessionId,
-  type ChatWindowContext, type ChatWindowOpenFileResult, type ChatWindowOpenResult,
+  type ChatWindowContext, type ChatWindowOpenFileResult, type ChatWindowOpenResult, type ChatWindowStatus,
 } from '../../../shared/chat-windows'
 import type { IpcRegistrar } from '../../ipc/registrar'
 import type { PathGuard, WindowPort } from '../ports'
@@ -53,6 +53,9 @@ export interface ChatWindowsDeps {
     isFile(absPath: string): boolean
   }
   log?: Pick<Console, 'warn'>
+  /** A consultation's window reported a new status / closed (hidden-starts.ts follows a consultation it started there). */
+  onWindowStatus?: (context: ChatWindowContext, status: ChatWindowStatus) => void
+  onWindowClosed?: (context: ChatWindowContext) => void
 }
 
 /** `files` on this computer's disk. */
@@ -93,7 +96,7 @@ export interface ChatWindows {
 
 const MAIN_ONLY = 'この操作はメインの画面からだけできます。'
 
-export function registerChatWindowsIpc(ipc: IpcRegistrar, { host, paths, isMainWindow, mainWindow, focusMainWindow, files, log = console }: ChatWindowsDeps): ChatWindows {
+export function registerChatWindowsIpc(ipc: IpcRegistrar, { host, paths, isMainWindow, mainWindow, focusMainWindow, files, log = console, onWindowStatus, onWindowClosed }: ChatWindowsDeps): ChatWindows {
   const registry = createChatWindowRegistry()
   const broadcast = (closed?: { companyId: string; sessionId: string }) =>
     mainWindow.send('chatWindow:changed', { windows: registry.list(), ...(closed ? { closed } : {}) })
@@ -113,6 +116,7 @@ export function registerChatWindowsIpc(ipc: IpcRegistrar, { host, paths, isMainW
       onClosed: () => {
         const entry = registry.release(windowId)
         if (entry) broadcast({ companyId: entry.context.companyId, sessionId: entry.context.sessionId })
+        if (entry) onWindowClosed?.(entry.context)
       },
     })
     const claimed = registry.claim(windowId, context)
@@ -159,7 +163,10 @@ export function registerChatWindowsIpc(ipc: IpcRegistrar, { host, paths, isMainW
   ipc.handle('chatWindow:reportStatus', (event, status: unknown) => {
     const parsed = parseWindowStatus(status)
     if (!parsed || !registry.get(event.sender.id)) return false
-    if (registry.setStatus(event.sender.id, parsed)) broadcast()
+    if (registry.setStatus(event.sender.id, parsed)) {
+      broadcast()
+      onWindowStatus?.(registry.get(event.sender.id)!.context, parsed)
+    }
     return true
   })
 

@@ -8,7 +8,7 @@ import type { BrowserRequestTools } from '../browser-request/tools'
 import type { BrowserInspectTools } from '../browser-request/inspect-tool'
 import type { SecondOpinionTools } from './second-opinion'
 import type { AgentInteraction, AgentInteractionResponse } from '../../shared/agent-interaction'
-import type { LanguageModel } from 'ai'
+import type { LanguageModel, UIMessage } from 'ai'
 import type { WriteGuard } from '../write-guard'
 import type { PrivateReadContext, PrivateReadState } from '../private-read-guard'
 import type { ChoiceQuestion, ChoiceResult } from '../../shared/choice-prompt'
@@ -18,6 +18,8 @@ import type { AgentToolEvent } from '../../shared/agent-events'
 import type { ResolvedSandbox } from '../../shared/agents/sandbox-policy'
 import type { AgentSandboxUnavailable } from '../../../shared/core/agent-sandbox'
 import type { ToolStopCheck } from '../../shared/agent-stop'
+import type { TurnContextCompaction } from '../../shared/agents/context-compaction'
+import type { OwnTools } from '../../shared/agents/registry'
 
 /**
  * The member's AI sandbox for one turn (「AI の囲い」, agent-sandbox.md): the
@@ -64,6 +66,11 @@ export interface AgentConnection {
   readonly ownsConversation: boolean
   isMissingSession?(error: unknown, sessionId: string): boolean
   authenticationError(): string | undefined
+  /**
+   * What the agent reads of the visible conversation this turn, when the conversation decides it (a narrowed one's:
+   * features/chat/narrowed-turn.ts); undefined = the chat's usual choice (`agentInputMessages`).
+   */
+  inputMessages?(messages: UIMessage[], appSessionId: string | undefined): UIMessage[] | undefined
   createChatModel(request: {
     /**
      * What ACB tells the AI for the whole conversation (chat-server.ts): the agent puts it in its own instructions
@@ -104,6 +111,13 @@ export interface AgentConnection {
      * other agent. Given → the agent offers its tools on `acb_second_opinion`.
      */
     secondOpinion?: SecondOpinionTools
+    /**
+     * `read` (a narrowed turn, client/shared/turn-tools.ts; とまり's): the turn has only the agent's own read and question tools and the
+     * app's MCP servers — no file writing, shell, web or outside MCP server. Absent / `all` = everything as today.
+     * Only an agent with `capabilities.dropsOwnTools` honours it; any other refuses it rather than run with tools the
+     * caller believes are gone.
+     */
+    ownTools?: OwnTools
     resumeId?: string
     /**
      * A file that marks the project root in a folder without `.git` (Codex: `project_root_markers`,
@@ -143,6 +157,13 @@ export interface AgentConnection {
      * relay URLs, client/shared/broker-env.ts); agent-env.ts still filters them.
      */
     turnEnv?: Record<string, string>
+    /**
+     * 「とまりが覚え直すまでの長さ」 (shared/agents/context-compaction.ts): the agent's own auto compaction at this step's
+     * size, re-sent every turn (a resume or a model change starts from it again). Only とまり's session passes it; absent =
+     * the agent's own default, as every ordinary consultation. An agent without `capabilities.contextCompaction` ignores it.
+     * Never for an unattended step.
+     */
+    contextCompaction?: TurnContextCompaction
     /**
      * An unattended step of 「AI の番」 (ai-turns.md): only the given record tools and the
      * declared built-in tools; the member's own settings, MCP servers, hooks and plugins are not

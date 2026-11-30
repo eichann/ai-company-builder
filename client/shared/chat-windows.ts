@@ -105,7 +105,7 @@ export function parseWindowStatus(value: unknown): ChatWindowStatus | null {
  * approval or an answer (both belong to the running turn). Turns are driven by
  * the window's page (its request to the chat server), so they end with it.
  */
-export function closeStopsTheAI(status: ChatWindowStatus | undefined): boolean {
+export function closeStopsTheAI(status: Pick<ChatWindowStatus, 'state' | 'kind'> | undefined): boolean {
   if (!status) return false
   return status.state === 'working' || (status.state === 'needs-you' && status.kind !== 'review')
 }
@@ -131,4 +131,11 @@ export const OPEN_FILE_NO_MAIN = 'メインの画面が開いていないため�
 /** A folder left out on this computer (a department folder of the company repository, never a private folder's). */
 export function openFileNotDownloaded(folder: string): string {
   return `このフォルダ（${folder}）はダウンロードしていないため、開けません。設定の「この PC に置くフォルダ」でダウンロードしてから開いてください。`
+}
+
+/** `chat:hiddenStart`: main asks the main window's chat to start a consultation behind the shown one (hidden-starts.ts). */
+export interface HiddenStartRequest {
+  startId: string
+  companyId: string
+  title: string
 }

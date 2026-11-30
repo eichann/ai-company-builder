@@ -1,0 +1,304 @@
+/**
+ * とまり's 「伝える」 tool and its card (とまり T6; chat-and-agents.md "Passing words to another consultation", "とまり's
+ * 「伝える」 tool and card"; electron/features/tomari/relay-tool.ts, relay.ts, electron/features/relay/ipc.ts). Guards:
+ * - the tool sends by itself only the member's own words of this turn, verbatim, to the consultation they named; anything
+ *   else is a proposal card: nothing recorded, nothing offered; no card to show → nothing passed;
+ * - ［伝える］ sends exactly the words and the target main holds for that card, and only with a mark issued at a real press
+ *   in that conversation for exactly those words: another text, no mark, another window, a conversation that is not the
+ *   member's とまり, the gate off, another conversation's card — nothing is sent;
+ * - ［やめる］ drops a proposal (a later press sends nothing), ［取り消す］ takes back one waiting, never one delivered;
+ * - the chat server hands a turn's own words to the narrowed turn's tools only when the turn redeemed a mark.
+ */
+import { test, after } from 'node:test'
+import assert from 'node:assert/strict'
+import os from 'node:os'
+import path from 'node:path'
+import { makeTempDir, removeTempDir } from '../../shared/testing/temp-dirs'
+import type { OwnWords } from '../shared/own-words'
+import { RELAY_CARD_PART_TYPE, readRelayCardRef, type RelayCardRef } from '../shared/relay-card'
+import { sessionMessageToUIMessage, uiMessageToSessionMessage } from '../src/features/chat/chatSessionMessages'
+import { relayMessageText } from '../shared/relay'
+import { createRelayMouth, type RelayOffer } from '../electron/features/relay/mouth'
+import { registerRelayCardIpc } from '../electron/features/relay/ipc'
+import { createTomariRelay } from '../electron/features/tomari/relay'
+import { tomariRelayTool, TOMARI_RELAY_TOOL } from '../electron/features/tomari/relay-tool'
+import { tomariTurnNarrowing } from '../electron/features/tomari/turn'
+import { createTomariStore } from '../electron/features/tomari/store'
+import { createOwnWordsMarks } from '../electron/features/chat/own-words'
+import type { RecordTurnAccess } from '../electron/records/api'
+
+const roots: string[] = []
+after(() => { for (const r of roots) removeTempDir(r) })
+
+const own = (...texts: string[]): OwnWords => ({ kind: 'own-words', texts })
+const TOMARI = 'tomari-aaaa'
+const CONSULTATIONS = [{ id: 'est', title: '新TMの見積もり' }, { id: 'mtg', title: '来週の会議の準備' }]
+const MAIN_WINDOW = 1
+const ENTER = { type: 'keyDown', key: 'Enter', meta: true }
+const CLICK = { type: 'mouseDown' }
+
+interface SenderEvent { sender: { id: number }; shows?: string }
+
+function world(opts: { offer?: boolean } = {}) {
+  const root = makeTempDir('acb-tomari-relay-card-')
+  roots.push(root)
+  let user = 'user_a'
+  let session = ['cookie-a']
+  let shown = true
+  let whileAsked: (() => void) | null = null
+  const store = createTomariStore({ dir: () => path.join(root, 'tomari'), userId: () => user, session: () => session, log: { warn: () => {} } })
+  const offers: RelayOffer[] = []
+  const withdrawn: string[] = []
+  const changed: string[] = []
+  let n = 0
+  const mouth = createRelayMouth({
+    targets: { consultations: () => CONSULTATIONS, automatic: () => false, hasMessage: () => false },
+    port: { offer: o => { offers.push(o); return opts.offer ?? true }, withdraw: id => { withdrawn.push(id) } },
+    newId: () => `r${++n}`,
+    log: { warn: () => {} },
+  })
+  const relay = createTomariRelay({
+    mouth, store,
+    // The member's とまり of each company (`tomari-…`), only while they are signed in.
+    isTomari: (id, companyId) => user === 'user_a' && (id === TOMARI ? companyId === 'co1' : id === 'tomari-bbbb' && companyId === 'co2'),
+    shown: async () => { whileAsked?.(); return shown },
+    consultationTitle: (_c, id) => CONSULTATIONS.find(c => c.id === id)?.title ?? null,
+    changed: (_c, id) => { changed.push(id) },
+  })
+  const marks = createOwnWordsMarks({ now: () => 1_000 })
+  const handlers = new Map<string, (event: SenderEvent, ...args: unknown[]) => unknown>()
+  const ipc = { handle: (channel: string, fn: (event: SenderEvent, ...args: unknown[]) => unknown) => { handlers.set(channel, fn) }, on: () => {} }
+  registerRelayCardIpc(ipc as never, {
+    cards: relay,
+    redeem: (ids, target) => marks.redeem(ids, target),
+    // As chat-windows: the main window shows every conversation; a consultation's own window only its own.
+    showsConsultation: (event: SenderEvent, _c: string, sessionId: string) => event.sender.id === MAIN_WINDOW || event.shows === sessionId,
+  })
+  const call = (channel: string, event: SenderEvent, ...args: unknown[]) => Promise.resolve(handlers.get(channel)!(event, ...args))
+  const main: SenderEvent = { sender: { id: MAIN_WINDOW } }
+
+  /** One とまり turn with these own words (null: none) and its tool. */
+  async function turn(ownWords: OwnWords | null, withCards = true) {
+    const cards: RelayCardRef[] = []
+    const provider = tomariRelayTool({ relay, store, consultationTitle: (_c, id) => CONSULTATIONS.find(c => c.id === id)?.title ?? null, now: () => 0 }, 'co1',
+      { conversationId: TOMARI, ownWords, ...(withCards ? { onRelayCard: (c: RelayCardRef) => { cards.push(c) } } : {}) })
+    const tools = (await provider({} as RecordTurnAccess))!
+    const tell = async (input: Record<string, unknown>) => JSON.parse(await tools.execute(TOMARI_RELAY_TOOL, input)) as Record<string, unknown>
+    return { tell, cards }
+  }
+
+  /** The member's real press on the window, then the card's ［伝える］ with a mark for `text` (the card's words). */
+  async function press(relayId: string, text: string, opts: { event?: SenderEvent; source?: string; markId?: string } = {}) {
+    const event = opts.event ?? main
+    marks.noteInput(event.sender.id, CLICK)
+    const markId = opts.markId ?? marks.issue(event.sender.id, { companyId: 'co1', conversationId: opts.source ?? TOMARI, text }) ?? 'none'
+    return call('relay:press', event, relayId, 'co1', opts.source ?? TOMARI, markId) as Promise<{ ok: boolean; reason?: string; status?: { state: string } }>
+  }
+
+  return {
+    store, relay, mouth, offers, withdrawn, changed, marks, call, main, turn, press,
+    signInAs: (u: string) => { user = u; session = [`cookie-${u}`] },
+    gate: (on: boolean, during: (() => void) | null = null) => { shown = on; whileAsked = during },
+    relays: () => store.read('co1')?.state.relays.map(r => [r.id, r.targetSessionId, r.delivery]) ?? [],
+  }
+}
+
+const ASKED = own('見積もりの相談に、金額は税込でと伝えて')
+
+test('the tool sends the member\'s own words to the named consultation by itself, with a card, and anything else only as a proposal', async () => {
+  const w = world()
+  const t = await w.turn(ASKED)
+  const ownAnswer = await t.tell({ consultationId: 'est', words: '金額は税込で', naming: '見積もり' })
+  assert.equal(ownAnswer.status, 'waiting')
+  assert.deepEqual(w.offers.map(o => [o.sessionId, o.text]), [['est', relayMessageText('tomari', '金額は税込で')]])
+  assert.deepEqual(t.cards.map(c => [c.id, c.targetSessionId, c.words, c.proposal, c.sourceSessionId]), [['r1', 'est', '金額は税込で', false, TOMARI]])
+  // とまり's rewording, its own thought, or to another consultation than the one named: a card, nothing recorded or offered.
+  assert.equal((await t.tell({ consultationId: 'mtg', words: '金額は税込で（10%）', naming: '会議' })).status, 'proposal')
+  const thought = await w.turn(ASKED)
+  assert.equal((await thought.tell({ consultationId: 'mtg', words: '1円未満は切り捨てで' })).status, 'proposal')
+  assert.equal((await thought.tell({ consultationId: 'est', words: '金額は税込で', naming: '会議' })).status, 'proposal')
+  // One turn: one per target.
+  assert.equal((await thought.tell({ consultationId: 'mtg', words: '金額は税込で', naming: '会議' })).code, 'target-limit')
+  assert.equal(w.offers.length, 1)
+  assert.deepEqual(w.relays(), [['r1', 'est', 'pending']])
+  assert.deepEqual([...t.cards, ...thought.cards].slice(1).map(c => [c.targetSessionId, c.proposal]), [['mtg', true], ['mtg', true], ['est', true]])
+  // A turn without own words (a resume, the app's line): proposals only, even for the very words.
+  const quiet = await w.turn(null)
+  assert.equal((await quiet.tell({ consultationId: 'mtg', words: '金額は税込で', naming: '会議' })).status, 'proposal')
+  assert.equal(w.offers.length, 1)
+})
+
+test('without a card to show, or for a target it may not reach, the tool passes nothing', async () => {
+  const w = world()
+  const blind = await w.turn(ASKED, false)
+  assert.match(String((await blind.tell({ consultationId: 'est', words: '金額は税込で', naming: '見積もり' })).error), /カードを出せない/)
+  const t = await w.turn(ASKED)
+  assert.equal((await t.tell({ consultationId: 'other-pc', words: '金額は税込で', naming: '見積もり' })).code, 'not-found')
+  assert.equal((await t.tell({ consultationId: TOMARI, words: '金額は税込で', naming: '見積もり' })).code, 'self')
+  assert.match(String((await t.tell({ consultationId: 'est', words: '金額は税込で', naming: '見積もり', requestId: 'nope' })).error), /頼んだこと/)
+  assert.deepEqual([w.offers.length, t.cards.length, w.relays().length], [0, 0, 0])
+})
+
+test('［伝える］ sends exactly the held words to the held target, and only with a real press\'s mark for exactly those words', async () => {
+  const w = world()
+  const t = await w.turn(ASKED)
+  await t.tell({ consultationId: 'mtg', words: '1円未満は切り捨てで' })
+  const [card] = t.cards
+  assert.equal(card.proposal, true)
+  // The card's copy says other words: the mark is for them, and main redeems it only for the words it holds.
+  assert.deepEqual(await w.press(card.id, '1円未満は切り上げで'), { ok: false, reason: 'not-pressed' })
+  // No press main saw (a script's click): no mark, nothing sent.
+  assert.deepEqual(await w.press(card.id, card.words, { markId: 'made-up' }), { ok: false, reason: 'not-pressed' })
+  assert.deepEqual([w.offers.length, w.relays().length], [0, 0])
+  const sent = await w.press(card.id, card.words)
+  assert.equal(sent.ok, true)
+  assert.equal(sent.status?.state, 'pending')
+  // To the target the card was made for, with the held words — the press names no target at all.
+  assert.deepEqual(w.offers.map(o => [o.relayId, o.sessionId, o.text, o.reopen]), [[card.id, 'mtg', relayMessageText('tomari', '1円未満は切り捨てで'), true]])
+  assert.deepEqual(w.relays(), [[card.id, 'mtg', 'pending']])
+  // Once on its way, another press sends nothing more.
+  assert.deepEqual(await w.press(card.id, card.words), { ok: false, reason: 'refused' })
+  assert.equal(w.offers.length, 1)
+})
+
+test('a press from another window, from a conversation that is not the member\'s とまり, with the gate off or for another conversation\'s card sends nothing', async () => {
+  const w = world()
+  const t = await w.turn(ASKED)
+  await t.tell({ consultationId: 'mtg', words: '1円未満は切り捨てで' })
+  const [card] = t.cards
+  // A consultation's own window (it shows another conversation), even with a mark it got at a press there.
+  const other: SenderEvent = { sender: { id: 7 }, shows: 'est' }
+  assert.deepEqual(await w.press(card.id, card.words, { event: other }), { ok: false, reason: 'not-shown' })
+  // A forged source: an ordinary consultation the main window shows.
+  assert.deepEqual(await w.press(card.id, card.words, { source: 'est' }), { ok: false, reason: 'not-shown' })
+  // とまり not shown to the member now (T10's gate): refused, the card offers no ［伝える］, and the press's mark is used up.
+  w.gate(false)
+  w.marks.noteInput(MAIN_WINDOW, CLICK)
+  const mark = w.marks.issue(MAIN_WINDOW, { companyId: 'co1', conversationId: TOMARI, text: card.words })!
+  assert.deepEqual(await w.call('relay:press', w.main, card.id, 'co1', TOMARI, mark), { ok: false, reason: 'not-shown' })
+  assert.deepEqual(await w.call('relay:cards', w.main, 'co1', TOMARI, [card.id]), { [card.id]: { state: 'proposal', targetTitle: '来週の会議の準備', canSend: false } })
+  w.gate(true)
+  assert.deepEqual(await w.call('relay:press', w.main, card.id, 'co1', TOMARI, mark), { ok: false, reason: 'not-pressed' })
+  // The sign-in changes while the gate is asked: the press is not the next person's.
+  w.gate(true, () => w.signInAs('user_b'))
+  assert.deepEqual(await w.press(card.id, card.words), { ok: false, reason: 'not-shown' })
+  w.signInAs('user_a')
+  w.gate(true)
+  // Another person signed in: the conversation is not their とまり.
+  w.signInAs('user_b')
+  assert.deepEqual(await w.press(card.id, card.words), { ok: false, reason: 'not-shown' })
+  w.signInAs('user_a')
+  // A relay id no card of this conversation holds, or this card pressed from the member's とまり of another company.
+  assert.deepEqual(await w.press('r99', card.words), { ok: false, reason: 'not-held' })
+  assert.deepEqual(await w.call('relay:press', w.main, card.id, 'co2', 'tomari-bbbb', 'm'), { ok: false, reason: 'not-held' })
+  // とまり of one company named with another company: not that member's とまり there.
+  assert.deepEqual(await w.call('relay:press', w.main, card.id, 'co2', TOMARI, 'm'), { ok: false, reason: 'not-shown' })
+  assert.equal(w.offers.length, 0)
+  // Its statuses are not another conversation's to read either.
+  assert.equal(await w.call('relay:cards', { sender: { id: 7 }, shows: 'est' }, 'co1', TOMARI, [card.id]), null)
+  assert.deepEqual(await w.call('relay:cards', w.main, 'co1', TOMARI, [card.id]), { [card.id]: { state: 'proposal', targetTitle: '来週の会議の準備', canSend: true } })
+})
+
+test('［やめる］ drops a proposal for good, ［取り消す］ takes back one waiting, never one delivered', async () => {
+  const w = world()
+  const t = await w.turn(ASKED)
+  await t.tell({ consultationId: 'est', words: '金額は税込で', naming: '見積もり' })
+  await t.tell({ consultationId: 'mtg', words: '1円未満は切り捨てで' })
+  const [waiting, proposal] = t.cards
+  const dropped = await w.call('relay:withdraw', w.main, proposal.id, 'co1', TOMARI) as { ok: boolean; status: { state: string; canSend: boolean } }
+  assert.deepEqual([dropped.ok, dropped.status.state, dropped.status.canSend], [true, 'dropped', false])
+  assert.deepEqual(await w.press(proposal.id, proposal.words), { ok: false, reason: 'not-held' })
+  assert.deepEqual(w.relays().map(r => r[0]), [waiting.id], 'a dropped proposal was never recorded')
+  // From another window: nothing is taken back.
+  assert.deepEqual(await w.call('relay:withdraw', { sender: { id: 7 }, shows: 'est' }, waiting.id, 'co1', TOMARI), { ok: false, reason: 'not-shown' })
+  const cancelled = await w.call('relay:withdraw', w.main, waiting.id, 'co1', TOMARI) as { ok: boolean; status: { state: string } }
+  assert.deepEqual([cancelled.ok, cancelled.status.state], [true, 'cancelled'])
+  assert.deepEqual(w.withdrawn, [waiting.id])
+  assert.deepEqual(w.relays(), [[waiting.id, 'est', 'cancelled']])
+  assert.ok(w.changed.includes(waiting.id), 'the card is told to read again')
+  // Delivered: too late to take back.
+  const t2 = await w.turn(ASKED)
+  await t2.tell({ consultationId: 'est', words: '金額は税込で', naming: '見積もり' })
+  const [sent] = t2.cards
+  assert.equal(w.mouth.begin(sent.id, 'co1', 'est'), true)
+  assert.equal(w.mouth.settle(sent.id, 'co1', 'est', 'delivered'), true)
+  assert.deepEqual(await w.call('relay:withdraw', w.main, sent.id, 'co1', TOMARI), { ok: false, reason: 'refused' })
+  assert.deepEqual(w.relays().find(r => r[0] === sent.id), [sent.id, 'est', 'delivered'])
+  // 「届いたか分からない」 may have arrived: never put down as taken back.
+  const t3 = await w.turn(own('会議の相談に、資料は来週でと伝えて'))
+  await t3.tell({ consultationId: 'mtg', words: '資料は来週で', naming: '会議' })
+  const [broken] = t3.cards
+  assert.equal(w.mouth.begin(broken.id, 'co1', 'mtg'), true)
+  assert.equal(w.mouth.settle(broken.id, 'co1', 'mtg', 'unsure'), true)
+  assert.deepEqual(await w.call('relay:withdraw', w.main, broken.id, 'co1', TOMARI), { ok: false, reason: 'refused' })
+  assert.deepEqual(w.relays().find(r => r[0] === broken.id), [broken.id, 'mtg', 'unsure'])
+})
+
+test('「伝えられませんでした」 goes again only by the press, to the same target; it can be put down with ［やめる］', async () => {
+  const w = world({ offer: false })
+  const t = await w.turn(ASKED)
+  assert.equal((await t.tell({ consultationId: 'est', words: '金額は税込で', naming: '見積もり' })).status, 'failed')
+  const [card] = t.cards
+  assert.deepEqual(w.relays(), [[card.id, 'est', 'failed']])
+  assert.deepEqual(await w.call('relay:cards', w.main, 'co1', TOMARI, [card.id]), { [card.id]: { state: 'failed', targetTitle: '新TMの見積もり', canSend: true } })
+  const again = await w.press(card.id, card.words)
+  assert.deepEqual([again.ok, again.status?.state], [true, 'failed'], 'still no window: offered again, still failed')
+  assert.deepEqual(w.offers.map(o => [o.relayId, o.sessionId, o.reopen]), [[card.id, 'est', false], [card.id, 'est', true]])
+  const put = await w.call('relay:withdraw', w.main, card.id, 'co1', TOMARI) as { ok: boolean; status: { state: string } }
+  assert.deepEqual([put.ok, put.status.state], [true, 'cancelled'])
+  assert.deepEqual(w.relays(), [[card.id, 'est', 'cancelled']])
+})
+
+test('「伝える」 is in とまり\'s turn only when handed in, with that turn\'s own words', async () => {
+  const w = world()
+  const base = { isTomari: () => true, reads: () => [] }
+  const ctx = { conversationId: TOMARI, ownWords: ASKED }
+  assert.equal(tomariTurnNarrowing(base).turnOf(TOMARI)!.reads!('co1', ctx).length, 0)
+  const withRelay = tomariTurnNarrowing({ ...base, relay: { relay: w.relay, store: w.store, consultationTitle: () => null } }).turnOf(TOMARI)!.reads!('co1', ctx)
+  const tools = await withRelay[0]({} as RecordTurnAccess)
+  assert.deepEqual(tools?.specs.map(s => s.name), [TOMARI_RELAY_TOOL])
+})
+
+test('the chat server hands the narrowed turn\'s tools the turn\'s own words only when the turn redeemed a mark', async () => {
+  const { startChatServer } = await import('../electron/chat-server')
+  const marks = createOwnWordsMarks({ now: () => 1_000 })
+  const text = '見積もりの相談に、金額は税込でと伝えて'
+  const seen: Array<OwnWords | null | undefined> = []
+  const server = await startChatServer({
+    getAuthMode: () => 'claude-code', getApiKey: () => undefined, buildSystemPrompt: () => '', getShellEnv: () => ({}),
+    getPermissionMode: () => 'default', isClaudeCodeAuthenticated: () => true, getClaudeCodeCliPath: () => '/test/claude', listenPort: 0,
+    getWriteGuard: () => ({ root: os.tmpdir(), getAccess: () => undefined }),
+    createRecordTools: async request => { seen.push(request.ownWords); return null },
+    redeemOwnWords: (ids: unknown, target: { companyId: string; conversationId: string; text: string }) => marks.redeem(ids, target),
+  })
+  const post = async (body: Record<string, unknown>) => {
+    const abort = new AbortController()
+    try {
+      const res = await fetch(`http://127.0.0.1:${server.port}/api/chat`, {
+        method: 'POST', signal: abort.signal,
+        headers: { Authorization: `Bearer ${server.authToken}`, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ companyId: 'co', companyRootPath: os.tmpdir(), appSessionId: 'conv-1', messages: [{ id: 'm1', role: 'user', parts: [{ type: 'text', text }] }], ...body }),
+      })
+      await res.text().catch(() => '')
+    } catch { /* the turn itself is not what is tested */ } finally { abort.abort() }
+  }
+  try {
+    marks.noteInput(1, ENTER)
+    const mark = marks.issue(1, { companyId: 'co', conversationId: 'conv-1', text })!
+    await post({ ownWordsMarks: [mark] })
+    await post({})
+  } finally {
+    server.server.close()
+  }
+  assert.deepEqual(seen, [own(text), null])
+})
+
+test('the card comes back from a saved conversation with exactly its fields; a malformed one is none', () => {
+  const card: RelayCardRef = { id: 'r1', companyId: 'co1', sourceSessionId: TOMARI, targetSessionId: 'mtg', from: 'tomari', words: '1円未満は切り捨てで', proposal: true, at: '2026-11-30T00:00:00.000Z' }
+  const ui = { id: 'a1', role: 'assistant' as const, parts: [{ type: 'text' as const, text: '案を出しました。' }, { type: RELAY_CARD_PART_TYPE, id: 'relay-card-r1', data: { ...card, title: '来週の会議の準備' } }] }
+  const stored = uiMessageToSessionMessage(ui as never, new Date())
+  assert.deepEqual(stored.relayCards, [card], 'no title is kept: it is read again when shown')
+  const back = sessionMessageToUIMessage(stored)
+  assert.deepEqual(back.parts.filter(p => p.type === RELAY_CARD_PART_TYPE).map(p => (p as { data?: unknown }).data), [card])
+  for (const bad of [{ ...card, id: '../r1' }, { ...card, from: 'someone' }, { ...card, words: '' }, { ...card, proposal: 'yes' }]) assert.equal(readRelayCardRef(bad), undefined)
+})

@@ -78,6 +78,17 @@ one place an added agent brings its own controls; everything else asks the regis
   `chat-header-ui.html?list=open` opens the list for the specs that test it, `?handoff=saved` gives
   a memo, `?voice=1` a working microphone.
 
+- **A pinned, kept conversation** (とまり's, `chat-and-agents.md` "とまり's conversation"; composed by AppShell from
+  `features/tomari`, the chat imports none of it): `ChatPanel`'s `pinned` draws its row first in the list (`ChatSidebar`
+  `top`) and keeps it mounted as a layer of its own, not one of the tabs (never remembered, closed, discarded when blank,
+  or moved to a window of its own); showing it hides the active tab, and any tab shown or opened takes its place again.
+  It takes `insertText` / `focusInput` only (and no record dropped on its input) — a new consultation or 「AI に直してもらう」 goes to the
+  tabs. `ChatPanelChat`'s `kept`: its own store (`KeptConversationStore`: `useChatHistory` reads, saves and flushes
+  through it, never the history; `startNewChat` refuses), its answerer's name and face (`MessageList` `assistant`), a
+  strip under the header, a panel over the messages, thin lines after messages (`linesAfter`), its empty hint and
+  placeholder; no hand-off memo; and 止まりました ［続ける］ when its turn failed or was cut off (`beforeContinue`, then the
+  last words again). App lines (`metadata.appLine`, history `appLine`) are drawn as 「アプリより」, for any
+  conversation. Test: `tests/ui/tomari-conversation.spec.ts`.
 - State lives in `hooks/`, one concern each: `useConversation`, `useChatDraft`,
   `useChatRequestContext` + `useChatTransport`, `useMessageAttachments` +
   `useAttachToLatestUserMessage`, `useChatHistory`, `useTitleGeneration`, `useAgentInteractions`
@@ -105,8 +116,11 @@ one place an added agent brings its own controls; everything else asks the regis
 - Other features reach the chat only through commands: `chat.newConsultation` (a skill's 実行)
   and `chat.insertText`, handled per pane in `ChatPanel.tsx` and passed to the shown tab as
   `inputRequest` (`commands.md`), which `ChatPanelChat` carries out; there is no store field for
-  chat input. The one request a tab takes while not shown is `aiTurn`: the automatic 「AI の番」
-  in a fresh background tab (`ai-turns.md`). `chat.askToFix` (「AI に直してもらう」, `chat-and-agents.md` "In-place
+  chat input. The requests a tab takes while not shown are `aiTurn` (the automatic 「AI の番」
+  in a fresh background tab, `ai-turns.md`), `hiddenStart` (a consultation main starts there — とまり's hand-offs —,
+  `chat-and-agents.md` "とまり hands work to a consultation"; each background tab has its own request,
+  `useBehindRequests`) and `relay`: 「伝える」's words for a consultation the main pane opened
+  behind the shown one for them (`chat-and-agents.md` "Passing words to another consultation"). `chat.askToFix` (「AI に直してもらう」, `chat-and-agents.md` "In-place
   fixes") is the request `inlineFix`: the shown tab sends it into **its current consultation** (not a new one) unless
   anything of the tab runs or waits (`tabBusy`; then answered `busy`), waits for the turn that carried it to end
   (`inlineFixRef`, settled in `onFinish` with `inlineFixTurnAnswer`) and answers the command with the reply; a send that
@@ -470,6 +484,12 @@ request / status shapes and their checks, `closeStopsTheAI`), the window registr
     `topicRecordId`); hence stage 5's screens ship only after this store has been released once.
   Tests: `client/tests/consultation-links.test.ts`, `client/tests/chat-history-store.test.ts` 「links…」
   (mutation-checked).
+- **「とまりが伝えました」** (`relay`, とまり T6, `chat-and-agents.md` "Passing words to another consultation"): a user
+  message another consultation's 「伝える」 put here stores `relay: { id, from }` (`metadata.relay` live) and carries the
+  same mark in its id, `relay-<from>-<id>` (`relayMessageId`). An older app rebuilds a message from its id and the fields
+  it knows, so its re-save drops the field but keeps the id: `relayMarkOf` reads the field only when it agrees with the
+  id, else the id alone (and the restored message is `appSent` again); the history store drops a field the id
+  contradicts on save. Test: `client/tests/relay.test.ts` 「the history keeps the mark…」 (mutation-checked).
 - A message stores its tool calls only as `[Tool: name]` text (plus `toolLines`, see 「Tool rows」); what must survive a restart is a
   record next to `content`: `choicePrompts`, `steerInstructions` (both with `at`),
   `consultationReferences`, `droppedRecords` (records dropped on the input that went with it,
@@ -479,7 +499,8 @@ request / status shapes and their checks, `closeStopsTheAI`), the window registr
 「Codex の答えを全部見る」, `chat-and-agents.md`), `minutesDealChoices`
   (「どの案件の議事録ですか？」, `minutes.md` "The app"), `mailDrafts` (the mail card, `data-mail-draft`,
   `outbound-mail.md`), `shareProposals` (「部署に出す案」, `data-share-proposal`, a reference only: the press reads the task
-  again, `records.md` "Owner-only records"), `browserPlans` (a 「ブラウザ操作」 plan's card, `data-browser-plan`, a reference only:
+  again, `records.md` "Owner-only records"), `settleProposals` (「まとめて片づける案」, `data-settle-proposal`, record ids,
+  actions and versions only: the card reads the titles again, `chat-and-agents.md` "Narrowed turns"), `browserPlans` (a 「ブラウザ操作」 plan's card, `data-browser-plan`, a reference only:
   the card reads the server, `agent-browser.md`), `browserInspections` (a 「ブラウザ操作」 inspection's card,
   `data-browser-inspection`, a reference only: main holds the card in memory, so after a restart it says the result is
   gone, `agent-browser.md` "The inspection in the chat"). The app's cards come back after the text in

@@ -22,12 +22,14 @@
 
 import type { HandoffCompletion, HandoffView } from './handoff'
 import type { AgentInteractionRequest, AgentInteractionResponse } from './agent-interaction'
-import type { ChatWindowContext, ChatWindowFileRequest, ChatWindowInfo, ChatWindowOpenFileResult, ChatWindowOpenRequest, ChatWindowOpenResult, ChatWindowStatus, ChatWindowsChange } from './chat-windows'
+import type { ChatWindowContext, ChatWindowFileRequest, ChatWindowInfo, ChatWindowOpenFileResult, ChatWindowOpenRequest, ChatWindowOpenResult, ChatWindowStatus, ChatWindowsChange, HiddenStartRequest } from './chat-windows'
 import type { AuthMode, CodexStatus } from './agent'
 import type { ClaudeSignIn, ClaudeSignInResult } from './claude-sign-in'
 import type { VoiceCapabilities, VoiceDeviceList, VoiceEvent, VoiceInputAPI } from './voice-input'
 import type { VoicePromptSettings } from './voice-prompt'
 import type { ChatHistoryChange, ChatMetadataPatch, ChatSaveReceipt, ChatSession, ChatSessionSummary } from './chat-history'
+import type { RelayOffer } from './relay'
+import type { RelayCardAnswer, RelayCardStatus } from './relay-card'
 import type { PermissionMode } from './permission-mode'
 import type { BrowserOperatorToolset } from './browser-operator-toolsets'
 import type { EditorEditsReason } from './editor-disk-state'
@@ -81,8 +83,11 @@ import type { WritingStyleResult } from './writing-style'
 import type { WritingAudience, WritingStyle } from '../../shared/core/writing-style'
 // lane A ▲
 // lane B ▼
+import type { TomariSettingsChange, TomariSettingsView } from './tomari-settings'
 import type { ContactArchivedResult, ContactFinishAnswer, ContactFinishRequest, ContactReadResult, ContactUndoAnswer, ContactUndoRequest } from './contact-card'
 import type { InsightMarkInput, InsightMarkResult, InsightsState } from './insights'
+import type { TomariOpenResult, TomariScreenView } from './tomari-screen'
+import type { TomariAnswerResult, TomariAskedView } from './tomari-asked'
 // lane B ▲
 // lane C ▼
 import type { BrowserActionResult, BrowserSitesResult } from './browser-operation'
@@ -903,6 +908,22 @@ export interface IpcInvokeChannels {
   'chatHistory:patchSession': { args: [companyId: string, sessionId: string, patch: ChatMetadataPatch]; result: ChatSession | null }
   'chatHistory:deleteSession': { args: [companyId: string, sessionId: string]; result: boolean }
   'chat-server:getInfo': { args: []; result: ChatServerInfo | null }
+  // 「本人の頼み」 (shared/own-words.ts): a mark for the words sent at the person's real press on this window, or null.
+  'chat:markOwnWords': { args: [companyId: string, conversationId: string, text: string]; result: { mark: string | null } }
+  // 「伝える」 (shared/relay.ts): the target consultation's tab, from a window that shows it — right before it sends
+  // (main writes 「送るところ」 first; ok false = do not send), a send refused as busy, how it went.
+  'relay:begin': { args: [relayId: string, companyId: string, sessionId: string]; result: { ok: boolean; wait?: true } }
+  'relay:requeue': { args: [relayId: string, companyId: string, sessionId: string]; result: { ok: boolean } }
+  'relay:settle': { args: [relayId: string, companyId: string, sessionId: string, outcome: 'delivered' | 'failed' | 'unsure']; result: { ok: boolean } }
+  // The 「伝える」 card (shared/relay-card.ts), from a window that shows the conversation the words come from: its relays
+  // now, ［伝える］ with the mark of the person's press (main sends only the words and target it holds), ［やめる］／［取り消す］.
+  'relay:cards': { args: [companyId: string, sourceSessionId: string, relayIds: string[]]; result: Record<string, RelayCardStatus> | null }
+  'relay:press': { args: [relayId: string, companyId: string, sourceSessionId: string, markId: string]; result: RelayCardAnswer }
+  'relay:withdraw': { args: [relayId: string, companyId: string, sourceSessionId: string]; result: RelayCardAnswer }
+  // A consultation main asked the main window to start behind the shown one (features/chat/hidden-starts.ts): its tab
+  // claims once with its conversation id (the first message, or null), then reports its status until it is closed.
+  'chat:hiddenClaim': { args: [startId: string, conversationId: string]; result: { message: string } | null }
+  'chat:hiddenStatus': { args: [startId: string, status: ChatWindowStatus | 'closed']; result: boolean }
   // 「別ウィンドウで開く」 (shared/chat-windows.ts): open / focus / list / closeAll from the main
   // window only; getContext / reportStatus / openFile from a consultation's own window only.
   'chatWindow:open': { args: [sessionId: string, request: ChatWindowOpenRequest]; result: ChatWindowOpenResult }
@@ -962,6 +983,13 @@ export interface IpcInvokeChannels {
   'writingStyle:remove': { args: [companyId: string, connectorId?: string | null, audience?: WritingAudience | null]; result: WritingStyleResult }
   // lane A ▲
   // lane B ▼
+  /** ⑥ 「とまりから」: the consultations とまり started for the member signed in now (ids only; main window only). */
+  'tomari:handedConsultations': { args: [companyId: string]; result: string[] }
+  /** Today's status (no words) of a consultation とまり handed a request to, open in a tab とまり did not start (T12). */
+  'tomari:observeHandoff': { args: [companyId: string, sessionId: string, status: Pick<ChatWindowStatus, 'state' | 'kind'>]; result: boolean }
+  // とまり's settings on this PC, the member's own (tomari-settings.ts; null = nobody signed in, or a change refused).
+  'tomari:settings': { args: []; result: TomariSettingsView | null }
+  'tomari:setSettings': { args: [change: TomariSettingsChange]; result: TomariSettingsView | null }
   // 「連絡」1枚 (inbox.md "One contact"): the contact as the member reads it, its ［返した］/［済んだ］ and their ［取り消す］ — both records or neither.
   'inbox:contact': { args: [companyId: string, recordId: string]; result: ContactReadResult }
   'inbox:finishContact': { args: [companyId: string, interactionId: string, input: ContactFinishRequest]; result: ContactFinishAnswer }
@@ -973,6 +1001,25 @@ export interface IpcInvokeChannels {
   /** The panel asks: read now when the answer is older than a minute, then answer it (another company: nothing). */
   'insights:refresh': { args: [companyId: string]; result: InsightsState }
   'insights:mark': { args: [companyId: string, key: string, input: InsightMarkInput]; result: InsightMarkResult }
+  // とまり's one conversation (tomari-screen.ts, features/tomari/conversation-ipc.ts): the signed-in member's own, main
+  // window only; kept in とまり's file, never in the chat history. null = refused (not this member's, the line is gone).
+  /** Whether anything of とまり shows for the member in this company (stage 1: the company's owner with 「気づき」 on). */
+  'tomari:shown': { args: [companyId: string]; result: boolean }
+  'tomari:open': { args: [companyId: string]; result: TomariOpenResult }
+  'tomari:getSession': { args: [companyId: string, conversationId: string]; result: ChatSession | null }
+  'tomari:saveSession': { args: [companyId: string, session: ChatSession]; result: ChatSaveReceipt }
+  'tomari:view': { args: [companyId: string]; result: TomariScreenView | null }
+  'tomari:setMemoLine': { args: [companyId: string, lineId: string, text: string]; result: TomariScreenView | null }
+  'tomari:forgetMemoLine': { args: [companyId: string, lineId: string]; result: TomariScreenView | null }
+  'tomari:forgetAll': { args: [companyId: string, conversationId: string]; result: TomariScreenView | null }
+  /** ［続ける］ after 止まりました: the next turn is a new AI session given the memo (the screen then sends again). */
+  'tomari:continue': { args: [companyId: string, conversationId: string]; result: boolean }
+  // 「頼んだこと」 above the inbox (tomari-asked.ts, features/tomari/asked-ipc.ts): main window only; null = とまり not shown.
+  'tomari:asked': { args: [companyId: string]; result: TomariAskedView | null }
+  /** ① ［伝える］ on a 「あなたの番です」 row: the words, with the press's mark made in とまり's conversation for them. */
+  'tomari:answer': { args: [companyId: string, requestId: string, words: string, markId: string]; result: TomariAnswerResult }
+  /** A settle card in とまり's conversation was pressed or declined (its 「まだ押していないカード」 is no more). */
+  'tomari:cardAnswered': { args: [companyId: string, cardId: string]; result: boolean }
   // lane B ▲
   // lane C ▼
   /** 「ブラウザ操作」: the member's sites now (empty when off, unknown or unreadable; main window only). */
@@ -1045,6 +1092,8 @@ export interface IpcSendChannels {
 export interface IpcSyncChannels {
   // Used only during unload, when an asynchronous renderer request cannot be awaited.
   'chatHistory:flushSession': { args: [companyId: string, session: ChatSession]; result: { result: ChatSaveReceipt; error?: undefined } | { error: string; result?: undefined } }
+  // The same for とまり's conversation (tomari:saveSession).
+  'tomari:flushSession': { args: [companyId: string, session: ChatSession]; result: { result: ChatSaveReceipt; error?: undefined } | { error: string; result?: undefined } }
 }
 
 /** main → renderer: webContents.send(channel, ...payload). */
@@ -1076,6 +1125,13 @@ export interface IpcEventChannels {
   'chatHistory:changed': [data: ChatHistoryChange]
   'chat-server:info': [info: ChatServerInfo]
   'chatWindow:changed': [change: ChatWindowsChange]
+  // 「伝える」: words for a consultation this window shows (or, in the main window, one to open), and one taken back.
+  'relay:offer': [offer: RelayOffer]
+  'relay:withdrawn': [withdrawn: { relayId: string }]
+  // A card's relay changed (its card reads again; ids only).
+  'relay:changed': [change: { companyId: string; relayId: string }]
+  /** To the main window only: start a consultation behind the shown one (its main chat pane claims it, `chat:hiddenClaim`). */
+  'chat:hiddenStart': [request: HiddenStartRequest]
   // To the main window only: a consultation's window asked to open this file (checked by main).
   'chatWindow:fileRequested': [request: ChatWindowFileRequest]
   /** The member closes the main window or quits: save the open tabs first, then answer app:closeResponse. */
@@ -1091,6 +1147,8 @@ export interface IpcEventChannels {
   // lane B ▼
   /** 気づき of this company may have changed: re-read it (`insights:state`). */
   'insights:changed': [data: { companyId: string }]
+  /** とまり of this company changed outside the screen (「ここで覚え直しました」, a 「頼んだこと」): re-read it (`tomari:view`, `tomari:asked`). */
+  'tomari:changed': [data: { companyId: string }]
   // lane B ▲
   // lane C ▼
   /** The member's 「ブラウザ操作」 sites of a company may have changed: ask `browser:sites` again. */
@@ -1433,6 +1491,19 @@ export interface ElectronAPI {
 
   // Chat server (for useChat transport)
   getChatServerInfo: Invoke<'chat-server:getInfo'>
+  markOwnWords: Invoke<'chat:markOwnWords'>
+  beginRelay: Invoke<'relay:begin'>
+  requeueRelay: Invoke<'relay:requeue'>
+  settleRelay: Invoke<'relay:settle'>
+  onRelayOffer: Subscribe<'relay:offer'>
+  onRelayWithdrawn: Subscribe<'relay:withdrawn'>
+  getRelayCards: Invoke<'relay:cards'>
+  pressRelayCard: Invoke<'relay:press'>
+  withdrawRelayCard: Invoke<'relay:withdraw'>
+  onRelayChanged: Subscribe<'relay:changed'>
+  claimHiddenStart: Invoke<'chat:hiddenClaim'>
+  reportHiddenStatus: Invoke<'chat:hiddenStatus'>
+  onHiddenStart: Subscribe<'chat:hiddenStart'>
   onChatServerInfo: Subscribe<'chat-server:info'>
 
   // Consultations in windows of their own
@@ -1485,6 +1556,10 @@ export interface ElectronAPI {
   removeWritingStyle: Invoke<'writingStyle:remove'>
   // lane A ▲
   // lane B ▼
+  getHandedConsultations: Invoke<'tomari:handedConsultations'>
+  observeTomariHandoff: Invoke<'tomari:observeHandoff'>
+  getTomariSettings: Invoke<'tomari:settings'>
+  setTomariSettings: Invoke<'tomari:setSettings'>
   getContact: Invoke<'inbox:contact'>
   finishContact: Invoke<'inbox:finishContact'>
   undoContactFinish: Invoke<'inbox:undoContact'>
@@ -1493,6 +1568,20 @@ export interface ElectronAPI {
   refreshInsights: Invoke<'insights:refresh'>
   markInsight: Invoke<'insights:mark'>
   onInsightsChanged: Subscribe<'insights:changed'>
+  isTomariShown: Invoke<'tomari:shown'>
+  openTomari: Invoke<'tomari:open'>
+  getTomariSession: Invoke<'tomari:getSession'>
+  saveTomariSession: Invoke<'tomari:saveSession'>
+  flushTomariSession: (...args: SyncArgs<'tomari:flushSession'>) => ChatSaveReceipt
+  getTomariView: Invoke<'tomari:view'>
+  setTomariMemoLine: Invoke<'tomari:setMemoLine'>
+  forgetTomariMemoLine: Invoke<'tomari:forgetMemoLine'>
+  forgetAllTomari: Invoke<'tomari:forgetAll'>
+  continueTomari: Invoke<'tomari:continue'>
+  onTomariChanged: Subscribe<'tomari:changed'>
+  getTomariAsked: Invoke<'tomari:asked'>
+  answerTomariAsked: Invoke<'tomari:answer'>
+  tomariCardAnswered: Invoke<'tomari:cardAnswered'>
   // lane B ▲
   // lane C ▼
   getBrowserSites: Invoke<'browser:sites'>

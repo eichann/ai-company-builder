@@ -185,7 +185,12 @@ test('経緯 says the AI did it at the member\'s request; other AI entries read 
 async function chatTurn(body: Record<string, unknown>, extra: Record<string, unknown> = {}) {
   const { startChatServer } = await import('../electron/chat-server')
   const asked: Array<boolean | undefined> = []
+  // Every request comes with the mark main issued at the member's press for its last message (own-words.test.ts tests the
+  // mark itself): what is tested here is which turns may count as the member's at all.
+  const messages = (body.messages ?? [{ id: 'm', role: 'user', parts: [{ type: 'text', text: 'この7件を完了にして' }] }]) as Parameters<typeof latestMemberText>[0]
+  const text = latestMemberText(messages)
   const server = await startChatServer({
+    redeemOwnWords: (ids, target) => Array.isArray(ids) && ids[0] === 'mark' && text !== '' && target.text === text ? { kind: 'own-words', texts: [text] } : null,
     getAuthMode: () => 'claude-code', getApiKey: () => undefined, buildSystemPrompt: () => '', getShellEnv: () => ({}),
     getPermissionMode: () => 'default', isClaudeCodeAuthenticated: () => true, getClaudeCodeCliPath: () => '/test/claude', listenPort: 0,
     getWriteGuard: () => ({ root: os.tmpdir(), getAccess: () => undefined }),
@@ -197,7 +202,7 @@ async function chatTurn(body: Record<string, unknown>, extra: Record<string, unk
     const res = await fetch(`http://127.0.0.1:${server.port}/api/chat`, {
       method: 'POST', signal: abort.signal,
       headers: { Authorization: `Bearer ${server.authToken}`, 'Content-Type': 'application/json' },
-      body: JSON.stringify({ messages: [{ id: 'm', role: 'user', parts: [{ type: 'text', text: 'この7件を完了にして' }] }], companyId: 'co', companyRootPath: os.tmpdir(), ...body }),
+      body: JSON.stringify({ messages, companyId: 'co', companyRootPath: os.tmpdir(), ownWordsMarks: ['mark'], ...body }),
     })
     await res.text().catch(() => '')
   } catch { /* the turn itself is not what is tested */ } finally {

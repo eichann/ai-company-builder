@@ -1,0 +1,274 @@
+/**
+ * 「伝える」 — words passed to another consultation of the same person on this PC (とまり design 2026-11-30 §5-5, N11,
+ * piece T6; chat-and-agents.md "Passing words to another consultation"). Pure: main's mouth
+ * (`electron/features/relay/mouth.ts`), the chat history, the chat server and the renderer use these rules. Nothing here
+ * knows とまり: `from` names who passed them as data, so ① ［答える］ and ③ the review hand-off use the same mouth later.
+ *
+ * Invariants (design §6-1 #12–#15):
+ * - Words go without a press only when the app sees they are the person's own: a verbatim fragment of their words of
+ *   this very turn (`isOwnWordsFragment`) sent to the one consultation those words name (`namedConsultation`). Anything
+ *   else waits for the person's ［伝える］, which approves exactly the words it showed (`relayAuthorized`).
+ * - A relayed message is the app's, never the person's own request: it reaches the target as its own next turn, marked
+ *   (`RelayMark`), sent like `appSent`, and `latestMemberText` never reads it — so the target's AI gains no power.
+ * - Never into a running turn: the target's tab waits for its turn to end (`relayTabStep`), the chat server refuses one
+ *   that arrives while a turn of that consultation is open.
+ * - One id per relay; the target's message carries it in its own id (`relayMessageId`), which every version of the app
+ *   keeps — the same id is never delivered twice, and 「届いたか分からない」 is settled by looking for it.
+ * - Never to the consultation the words come from, never to an automatic one (`relayTargetRefusal`): no loops.
+ */
+import { isOwnWordsFragment, type OwnWords } from './own-words'
+
+/** Who passed the words on (shown in the target: 「とまりが伝えました」). Additive: a newer app may add sources. */
+export const RELAY_SOURCES = ['tomari'] as const
+export type RelaySource = typeof RELAY_SOURCES[number]
+
+/** A relay's id: part of a message id and of a path-free record (no separators, dots or encoded characters). */
+export const RELAY_ID_RE = /^[A-Za-z0-9_-]{1,64}$/
+
+/**
+ * How words passed on are kept (とまり's file keeps one per relay, by id only, design §5-5 「4つの記録」):
+ * - `pending`: waiting for the target's AI to finish its turn (「作業が終わったら伝えます」);
+ * - `sending`: written down as being sent now (before the send);
+ * - `delivered`: it arrived (「伝えました」);
+ * - `failed`: not delivered (「伝えられませんでした」);
+ * - `unsure`: it may or may not have arrived (「届いたか分からない」: the app stopped while sending);
+ * - `cancelled`: the person took it back before it arrived.
+ */
+export type RelayDelivery = 'pending' | 'sending' | 'delivered' | 'failed' | 'unsure' | 'cancelled'
+
+/** The mark on a relayed message in the target's history (`ChatSession` message `relay`, AI SDK `metadata.relay`). */
+export interface RelayMark {
+  id: string
+  from: RelaySource
+}
+
+/** Most relays one turn of the AI may start, and to one target (design §5-5 「1つの番で伝える回数」). */
+export const RELAY_PER_TURN = 3
+export const RELAY_PER_TARGET_PER_TURN = 1
+/** Longest words passed on (a relay is a short instruction; a document goes as a file, not as words). */
+export const RELAY_MAX_CHARS = 2_000
+
+/**
+ * The relayed message's id in the target: `relay-<source>-<id>`. The one field every app version keeps on a re-save
+ * (an older app rebuilds a message from its id, words and the fields it knows), so the mark and the "never twice" check
+ * survive an older app (`relayMarkOf` falls back on it).
+ */
+export function relayMessageId(mark: RelayMark): string {
+  return `relay-${mark.from}-${mark.id}`
+}
+
+const MESSAGE_ID_RE = /^relay-([a-z]+)-([A-Za-z0-9_-]{1,64})$/
+
+/** The mark a message id carries, or null. */
+export function relayMarkOfId(messageId: unknown): RelayMark | null {
+  if (typeof messageId !== 'string') return null
+  const match = MESSAGE_ID_RE.exec(messageId)
+  if (!match || !(RELAY_SOURCES as readonly string[]).includes(match[1])) return null
+  return { id: match[2], from: match[1] as RelaySource }
+}
+
+/** A stored or received value read as a mark; anything else is none. */
+export function readRelayMark(value: unknown): RelayMark | null {
+  if (!value || typeof value !== 'object') return null
+  const v = value as Record<string, unknown>
+  if (typeof v.id !== 'string' || !RELAY_ID_RE.test(v.id) || !(RELAY_SOURCES as readonly unknown[]).includes(v.from)) return null
+  return { id: v.id, from: v.from as RelaySource }
+}
+
+/** A message's `relay` field (stored) or `metadata.relay` (live), as given; undefined when it has none. */
+function relayFieldOf(message: { relay?: unknown; metadata?: unknown }): unknown {
+  if (message.relay !== undefined) return message.relay
+  return message.metadata && typeof message.metadata === 'object' ? (message.metadata as { relay?: unknown }).relay : undefined
+}
+
+/**
+ * A message's relay mark, for showing 「とまりが伝えました」 and for "never twice": its id's (`relayMessageId`), which every
+ * app version keeps, and wins — a `relay` field adds nothing and one that disagrees is ignored. Only a person's-side
+ * message (`user`) is ever one.
+ */
+export function relayMarkOf(message: { id?: unknown; role?: unknown }): RelayMark | null {
+  return message.role === 'user' ? relayMarkOfId(message.id) : null
+}
+
+/**
+ * Whether a message must be treated as relayed (never the person's own words, never into a running turn): its id
+ * carries a mark, or it has any `relay` field at all — a field that disagrees with the id, or sits on a plain id,
+ * still takes power away, never gives it back (the safe side).
+ */
+export function isRelayedMessage(message: { id?: unknown; role?: unknown; relay?: unknown; metadata?: unknown }): boolean {
+  return relayMarkOf(message) !== null || relayFieldOf(message) !== undefined
+}
+
+/** The `relay` field to store: the id's mark, only when the message gave one that agrees with it (else none). */
+export function storedRelayField(message: { id?: unknown; role?: unknown; relay?: unknown; metadata?: unknown }): RelayMark | null {
+  const mark = relayMarkOf(message)
+  const field = readRelayMark(relayFieldOf(message))
+  return mark && field && field.id === mark.id && field.from === mark.from ? mark : null
+}
+
+/** The frame around the words the target's AI reads (and the stored text an older app shows as a plain message). */
+const RELAY_FRAMES: Readonly<Record<RelaySource, string>> = Object.freeze({
+  tomari: '【とまりからの伝言：ご本人がとまりに頼んだことです】\n',
+})
+
+/** What the target's AI receives (and what its history keeps as the message's words). */
+export function relayMessageText(from: RelaySource, words: string): string {
+  return RELAY_FRAMES[from] + words
+}
+
+/** The person's words of a relayed message, without the frame (for 「とまりが伝えました」); the text as it is otherwise. */
+export function relayWordsOf(from: RelaySource, text: string): string {
+  const frame = RELAY_FRAMES[from]
+  return text.startsWith(frame) ? text.slice(frame.length) : text
+}
+
+/** For comparing names: NFC, white space one space, no ends (as `isOwnWordsFragment` compares). */
+const comparable = (text: string) => text.normalize('NFC').replace(/\s+/gu, ' ').trim()
+
+/**
+ * The one consultation `naming` names: `naming` is a verbatim fragment of the person's own words this turn, not kana
+ * alone, not overlapping the `words` passed on, and occurs in exactly one consultation's title. Two or more (or none):
+ * null — then the person chooses, with ［伝える］. Titles are this PC's (an automatic title is written by an AI from the
+ * conversation): a title can at most make a name ambiguous or point to another consultation of the same person, whose
+ * delivery the person sees (the target is shown in とまり's conversation).
+ */
+export function namedConsultation(naming: string, ownWords: OwnWords | null | undefined, consultations: readonly { id: string; title: string }[], words?: string): string | null {
+  if (!isOwnWordsFragment(naming, ownWords)) return null
+  const part = comparable(naming)
+  // Not a particle or kana alone (「の相談」「について」 name nothing), and never a piece of the words passed on: the AI
+  // cannot pick a word of the message itself (「金額」 of 「金額は税込で」) to steer it to another consultation.
+  if (/^[\p{Script=Hiragana}ー\s]*$/u.test(part)) return null
+  if (words !== undefined) {
+    const said = comparable(words)
+    if (said.includes(part) || part.includes(said)) return null
+  }
+  const named = consultations.filter(c => typeof c.title === 'string' && comparable(c.title).includes(part))
+  return named.length === 1 ? named[0].id : null
+}
+
+/**
+ * Why the person may have these words passed without another press:
+ * - `own-words`: the AI's turn with the person's own words; the words must be a verbatim fragment of them, and the
+ *   target the one consultation `naming` (also theirs, verbatim) names.
+ * - `pressed`: the person pressed ［伝える］ (or ①'s answer box, ③'s hand-off) on exactly these words; main redeemed the
+ *   press's mark for them (`own-words.ts`): its texts are exactly `words`.
+ */
+export type RelayAuthority =
+  | { kind: 'own-words'; ownWords: OwnWords; naming: string }
+  | { kind: 'pressed'; ownWords: OwnWords }
+
+/** Whether `words` may go to `targetId` now; false = a proposal the person presses (never sent by itself). */
+export function relayAuthorized(words: string, targetId: string, authority: RelayAuthority | null | undefined, consultations: readonly { id: string; title: string }[]): boolean {
+  if (!authority || typeof words !== 'string' || words.trim() === '' || words.length > RELAY_MAX_CHARS) return false
+  if (authority.kind === 'pressed') return authority.ownWords.texts.length === 1 && authority.ownWords.texts[0] === words
+  return isOwnWordsFragment(words, authority.ownWords) && namedConsultation(authority.naming, authority.ownWords, consultations, words) === targetId
+}
+
+/**
+ * Why words are not passed (nothing is sent): the target (`self`, `not-found`, `automatic`), the words (`too-long`), the
+ * turn's budget (`turn-limit`, `target-limit`), the relay itself (`in-flight`: already on its way; `settled`: delivered
+ * or taken back; `not-pressed`: sending it again needs the person's press; `other-target`: again, but elsewhere), or its record (`not-recorded`: written
+ * down first, or not sent at all).
+ */
+export type RelayRefusal = 'self' | 'not-found' | 'automatic' | 'too-long' | 'turn-limit' | 'target-limit'
+  | 'in-flight' | 'settled' | 'not-pressed' | 'not-recorded' | 'other-target'
+
+/**
+ * The target's refusal, or null. Only a consultation of this person and company on this PC (`exists`: its history has
+ * it), never the consultation the words come from, and never an automatic one (「AI の番」, a scheduled job's or a business
+ * plugin step's run): those have no person in them, and no AI may start the next turn of another's.
+ */
+export function relayTargetRefusal(target: { sessionId: string; sourceSessionId: string; exists: boolean; automatic: boolean }): RelayRefusal | null {
+  if (target.sessionId === target.sourceSessionId) return 'self'
+  if (!target.exists) return 'not-found'
+  if (target.automatic) return 'automatic'
+  return null
+}
+
+/** One AI turn's relays: at most `RELAY_PER_TURN`, one per target. `take` counts only what it allows. */
+export function createRelayTurnBudget() {
+  const targets = new Set<string>()
+  return {
+    take(targetId: string): RelayRefusal | null {
+      if (targets.has(targetId)) return 'target-limit'
+      if (targets.size >= RELAY_PER_TURN) return 'turn-limit'
+      targets.add(targetId)
+      return null
+    },
+  }
+}
+
+/**
+ * What the target's tab does with a relay waiting for it: `already` when its conversation has the relay's message (sent
+ * before: settled delivered, never sent again); `wait` while its AI works, asks the person something (a question, an
+ * approval: とまり never answers for them) or anything of the person's waits to go; `deliver` otherwise — as its next
+ * turn, never into the running one.
+ */
+export function relayTabStep(tab: { messageIds: readonly string[]; running: boolean; asksPerson: boolean; personWaiting: boolean }, mark: RelayMark): 'already' | 'wait' | 'deliver' {
+  if (tab.messageIds.includes(relayMessageId(mark))) return 'already'
+  return tab.running || tab.asksPerson || tab.personWaiting ? 'wait' : 'deliver'
+}
+
+/** The chat server's answer to a relayed message that arrived while a request of that consultation ran (409). */
+export const RELAY_TARGET_BUSY = 'RELAY_TARGET_BUSY'
+
+/**
+ * One relay handed to the window that shows its target (IPC `relay:offer`): its tab sends it as that consultation's
+ * next turn (`relay:begin` first) and says how it went (`relay:settle` / `relay:requeue`). The words are in `text`
+ * (framed, `relayMessageText`); main keeps them nowhere else.
+ */
+export interface RelayOffer {
+  relayId: string
+  companyId: string
+  sessionId: string
+  mark: RelayMark
+  /** The message's id in the target (`relayMessageId`). */
+  messageId: string
+  text: string
+  /**
+   * The person pressed for it: a consultation not open in any tab or window is opened again for it (design §6-3
+   * 「閉じた相談には、本人が［伝える］を押したときだけ開き直して届けます」). Without a press, such a one is not delivered.
+   */
+  reopen: boolean
+}
+
+/** A relay offer as received over IPC, with exactly the known fields, or null. */
+export function readRelayOffer(value: unknown): RelayOffer | null {
+  if (!value || typeof value !== 'object') return null
+  const v = value as Record<string, unknown>
+  const mark = readRelayMark(v.mark)
+  if (!mark || v.relayId !== mark.id || typeof v.companyId !== 'string' || typeof v.sessionId !== 'string'
+    || v.messageId !== relayMessageId(mark) || typeof v.text !== 'string' || typeof v.reopen !== 'boolean') return null
+  return { relayId: mark.id, companyId: v.companyId, sessionId: v.sessionId, mark, messageId: v.messageId, text: v.text, reopen: v.reopen }
+}
+
+/**
+ * Whether a failed request was refused by the chat server before its turn began: its answer is the server's JSON
+ * refusal (`{ error, code }`, what the transport hands over as the error's message) — `busy` for RELAY_TARGET_BUSY.
+ * Anything else (a stream that broke, a disconnect) may have reached the AI: null.
+ */
+export function relayRequestRefusal(error: unknown): 'busy' | 'refused' | null {
+  if (!(error instanceof Error)) return null
+  const text = error.message.trim()
+  if (!text.startsWith('{')) return null
+  try {
+    const body: unknown = JSON.parse(text)
+    if (!body || typeof body !== 'object' || typeof (body as { error?: unknown }).error !== 'string') return null
+    return (body as { code?: unknown }).code === RELAY_TARGET_BUSY ? 'busy' : 'refused'
+  } catch {
+    return null
+  }
+}
+
+/**
+ * How a relayed turn went, when the target's turn is over: `delivered` once its AI read it (the reply began, or the
+ * request was taken and then stopped); `requeue` when the chat server refused it as busy (it waits for the next turn
+ * again); `failed` when the server refused it before the turn began (it never reached the AI: the tab removes the
+ * message, so a later look for its id does not find a message the AI never read); `unsure` when it broke after it may
+ * have reached the AI (the message stays; 「届いたか分からない」, sent again only by the person's press).
+ */
+export function relayTurnOutcome(turn: { status: 'ready' | 'error'; replied: boolean; refusal: 'busy' | 'refused' | null }): 'delivered' | 'requeue' | 'failed' | 'unsure' {
+  if (turn.replied || turn.status === 'ready') return 'delivered'
+  if (turn.refusal === 'busy') return 'requeue'
+  return turn.refusal === 'refused' ? 'failed' : 'unsure'
+}

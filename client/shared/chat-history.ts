@@ -7,6 +7,8 @@ import type { PluginOperationCard } from './plugin-operations'
 import type { ApprovalCardRef } from './approvals'
 import type { JobProposalCardRef } from './job-proposals'
 import type { ShareProposalCardRef } from './share-proposals'
+import type { SettleProposalCardRef } from './settle-proposals'
+import type { RelayCardRef } from './relay-card'
 import type { AiAskedCard } from './ai-asked'
 import type { BrowserPlanCardRef } from './browser-plans'
 import type { BrowserInspectionRef } from './browser-inspection'
@@ -17,6 +19,7 @@ import type { StoredToolLine } from './tool-display'
 import type { AppInstruction } from './app-instruction'
 import type { SecondOpinionRecord } from './agents/second-opinion'
 import type { FileLinkedPart } from './consultation-task'
+import type { RelayMark } from './relay'
 export interface ChatSession {
   id: string
   companyId: string
@@ -44,6 +47,10 @@ export interface ChatSession {
     jobProposals?: JobProposalCardRef[]
     /** 「部署に出す案」 cards (share-proposals.ts): references the member's press reads again. */
     shareProposals?: ShareProposalCardRef[]
+    /** 「まとめて片づける案」 cards (settle-proposals.ts): record ids only; the card reads titles again and the press acts. */
+    settleProposals?: SettleProposalCardRef[]
+    /** 「伝える」 cards (relay-card.ts): the relay by id, its target by id and the words; main says how it stands. */
+    relayCards?: RelayCardRef[]
     /** What the AI completed or ended at the member's request in this reply, with ［取り消す］ per item (ai-asked.ts). */
     aiAsked?: AiAskedCard[]
     /** 「ブラウザ操作」 plans made in this reply (browser-plans.ts): a reference; the card reads the plan from the server. */
@@ -68,8 +75,15 @@ export interface ChatSession {
     appInstruction?: AppInstruction
     /** The app sent this message in the member's place (app-instruction.ts `appSentOf`): never the member's own request. */
     appSent?: true
+    /** A line the app put in (とまり's 「終わりました」, own-words.ts `appLineOf`): drawn as the app's, never the member's words. */
+    appLine?: true
     /** Records the member dropped on the input that went to the AI with this message (record-drop.ts): a line in its bubble. */
     droppedRecords?: DroppedRecordRef[]
+    /**
+     * 「とまりが伝えました」 (relay.ts): words another consultation passed here as this message — the app's, never the
+     * member's own request. Its copy for older apps is the message's id (`relayMessageId`), which wins: `relayMarkOf`.
+     */
+    relay?: RelayMark
   }>
   createdAt: string
   updatedAt: string

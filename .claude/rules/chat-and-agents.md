@@ -4,14 +4,39 @@ paths:
   - "client/shared/agents/**"
   - "client/shared/agent.ts"
   - "client/tests/agent-registry*.test.ts"
+  - "client/tests/context-compaction.test.ts"
+  - "client/electron/features/tomari/session.ts"
+  - "client/shared/tomari-session.ts"
   - "client/electron/handoff/**"
   - "client/electron/voice-formatter.ts"
   - "client/electron/chat-server.ts"
   - "client/electron/chat-turns.ts"
   - "client/electron/chat-tools.ts"
+  - "client/shared/tomari-tools.ts"
+  - "client/electron/features/chat/narrowed-turn.ts"
+  - "client/shared/turn-tools.ts"
+  - "client/electron/features/tomari/turn.ts"
+  - "client/tests/tomari-tools.test.ts"
+  - "client/shared/tomari-handoff.ts"
+  - "client/electron/features/tomari/handoff*.ts"
+  - "client/tests/tomari-handoff.test.ts"
+  - "client/shared/tomari-asked.ts"
+  - "client/electron/features/tomari/asked*.ts"
+  - "client/src/features/tomari/**"
+  - "client/tests/tomari-asked*"
+  - "client/tests/ui/tomari-asked.spec.ts"
   - "client/electron/agent-interactions.ts"
   - "client/electron/claude-oneshot.ts"
   - "client/electron/features/chat/**"
+  - "client/electron/features/relay/**"
+  - "client/shared/relay.ts"
+  - "client/tests/relay.test.ts"
+  - "client/tests/ui/chat-relay.spec.ts"
+  - "client/shared/relay-card.ts"
+  - "client/electron/features/tomari/relay.ts"
+  - "client/electron/features/tomari/relay-tool.ts"
+  - "client/tests/tomari-relay-card.test.ts"
+  - "client/tests/ui/tomari-relay-card.spec.ts"
   - "client/electron/features/agent-interactions/**"
   - "client/electron/services/claude-cli.ts"
   - "client/electron/services/claude-sign-in.ts"
@@ -65,7 +90,8 @@ callers ask capabilities instead of branching on agent ids. Related: `chat-write
   imageInput, companyFilesMcp, references, writeGuard, privateReadGuard, handoff, oneShotText,
   webReader, secondOpinion, browserOperator — 「ブラウザ操作」's operator, Claude Code only, with its CLI floor
   `browserOperatorCli`, `agent-browser.md` "The operator and the preview" —, commitMessageFallback,
-  privateFolderCommitMessages, liveModelCatalog), and
+  privateFolderCommitMessages, liveModelCatalog, dropsOwnTools — a turn can keep only the agent's own read tools, Claude Code only, "とまり's tools" below —, contextCompaction — with its bounds `contextCompaction`, "How long
+  とまり remembers" —), and
   `minCliVersion` (Codex: the oldest CLI the app starts, checked with `--version` before a chat
   turn and in the settings check — `agent-sandbox.md`).
 - **Every model id lives there.** `client/tests/agent-registry.test.ts` pins today's strings and
@@ -298,6 +324,173 @@ passage") ask **the current consultation's** AI, not a one-shot call: `chat.askT
   `sandbox` option (strictAllowlist, no unsandboxed commands, denied places, the company's
   hosts) and `Read(...)` denies in the same flag settings; registry `capabilities.sandbox`.
 
+## How long とまり remembers (「とまりが覚え直すまでの長さ」, とまり design §4-4, T3)
+
+The owner decided (2026-11-30) that とまり's one long session uses the agents' own auto compaction, at a size each
+person chooses. `client/shared/agents/context-compaction.ts` (pure): the steps `short` / `normal` / `long` / `longest`
+(provisional tokens 150k / 250k / 400k / 700k: the trial decides, design §8-3; only the step's name is ever stored),
+`compactionTokens(agent, step, window)` within the registry's `contextCompaction` bounds, and the report
+`CompactionSettingReport` (`in-effect` / `not-in-effect` with `turned-off` / `other-value` / `unknown` with
+`agent-cannot-answer` / `no-answer`) for the setting's line (T14).
+
+- **Only とまり's session passes it** (`createChatModel`'s `contextCompaction`, injected by the caller; never an
+  unattended step, never a title). Every other consultation passes nothing and keeps each CLI's default, as before.
+  It is re-sent every turn, so a resume or a model change starts from it again.
+- **Claude Code**: flag settings `autoCompactWindow: n, autoCompactEnabled: true` (top level). Measured 2026-11-30 on
+  CLI 2.1.116, 2.1.150, 2.1.250, 2.1.304, 2.1.329, 2.1.332 (`getContextUsage({ detail: 'summary' })`, no model call): the
+  window becomes n and compaction starts ~33,000 below it; below 100,000 the value is silently ignored (so the floor is
+  100,000); above the model's window it is held there; the flag beats the member's and the project's
+  `autoCompactWindow` / `autoCompactEnabled: false`; per-model `modelSettings` is ignored by 2.1.250 (so not used). It
+  loses to the env `CLAUDE_CODE_AUTO_COMPACT_WINDOW` (a `CLAUDE_CODE_*` name the env allowlist passes) and
+  `DISABLE_AUTO_COMPACT=1`. The window is the registry model's (`claudeContextTokens`: `1m` → 1,000,000, else 200,000).
+  CLI 2.1.54 knows neither the setting nor the question (「Unsupported control request subtype: get_context_usage」).
+- **The read-back** (`watchClaudeCompaction`, in `onQueryCreated`): the CLI's own `rawMaxTokens` / `isAutoCompactEnabled`
+  / `autocompactSource` against what was asked (`claudeCompactionReport`), 30 s, once per query; `compact_boundary`
+  messages reach `onCompacted`.
+- **Codex**: thread config `model_auto_compact_token_limit: n, model_auto_compact_token_limit_scope: 'total'` on
+  `thread/start` and `thread/resume` (both measured on 0.167.0: the next turn opens with a `contextCompaction` item once
+  the context passed n; a limit below the fixed head, ~16k, compacts every turn). 0.153.4 (the floor) knows both keys.
+  Held at 90% of the window Codex reported (`thread/tokenUsage/updated` `modelContextWindow`, kept per model for the app
+  run), or of 258,400 before any report. Codex answers nothing about the limit in force: the report is always `unknown`
+  (`agent-cannot-answer`). The re-summary is the `contextCompaction` item (→ `onCompacted`); `thread/compacted` is
+  deprecated in the schema and was not sent.
+- The API key has no such setting (`capabilities.contextCompaction` false); it ignores the field.
+- **The setting (T14)**: `client/shared/tomari-settings.ts` (pure) and `electron/features/tomari/settings.ts` — this PC's,
+  per account, in config.json `tomariSettings[<userId>]` with the key that calls とまり (T11 listens for it); only the
+  step's name and the key are stored, anything else reads as the default (`normal`, the platform's ⌘⇧Space /
+  Ctrl+Shift+Space) and a change that is not one is refused (`tomari:settings` / `tomari:setSettings`). とまり's session
+  (T10) passes `forTurn(agentId)` as `contextCompaction`: the step, and an `onSetting` bound to that turn's account and
+  step (a late answer never lands on another member or confirms a newer step; memory, this app run). main refuses the
+  OS's keys too (`callKeyProblem`).
+  The screen is the first card of Settings → 「AI に任せること」 (`TomariSettingsCard.tsx`; only where とまり shows,
+  `tomari:shown`, "とまり's conversation"): four steps applied at once,
+  the key changed in place by pressing it (refused: no ⌘ / Ctrl, a catalog key, the voice key, ⌘Q / ⌘W / ⌘H / ⌘M /
+  ⌘Space / Ctrl+Space; `tomariCallKey.ts`), and the line `tomariCompactionNote`: 「効いていません」 from a `not-in-effect`
+  answer of the agent in use, 「確かめられません」 up front for an agent whose bounds say `answersInEffect: false` (Codex)
+  or after no answer, 「使われません」 for an agent without the capability, 「動いていました」 only for the step chosen now.
+  Tests: `client/tests/tomari-settings.test.ts`, `src/features/settings/tomariCallKey.test.ts`,
+  `tests/ui/tomari-settings.spec.ts`.
+- Handing the open requests again after a re-summary (design §4-4, invariant 16) is **T10**'s ("とまり's conversation"
+  below): `onCompacted` writes a re-summary into とまり's file, and the next turn — once — opens with the open requests.
+- Tests: `client/tests/context-compaction.test.ts`, `tests/agent-connection.test.ts`, `tests/codex-connection.test.ts`
+  (「とまり」 cases), `tests/agent-registry.test.ts` (bounds with the capability) — mutation-checked.
+
+## とまり's conversation (とまり design §2-2, §4-2, §4-4, §5-1, piece T10)
+
+One conversation per account × company, pinned at the top of 「AIへの相談」, never closed or deleted. Main:
+`electron/features/tomari/session.ts` (the one place that knows which conversation is とまり's), `conversation-ipc.ts`
+(`tomari:*`, main window only); rules `client/shared/tomari-session.ts` (pure); payloads `client/shared/tomari-screen.ts`;
+the screen `src/features/tomari/` (slot `useTomariSlot`, composed by AppShell into ChatPanel's `pinned`).
+
+- **Kept in とまり's own file**, never in `chat-history/` (an older app never sees it): `conversation.json` holds the
+  messages, the draft, the agent session it resumes, the re-summaries (`compactions`, each with `handedAgain`), the
+  retired sessions, what the next turn owes (`nextTurn: { fresh, handMemo }`) and `forgottenUpTo`
+  (`client/shared/tomari-file.ts`; keys added to T2's shape, a file without them reads as empty). The screen reads and
+  saves it in the chat's history shape (`tomari:getSession` / `saveSession` / `flushSession`); its id is `tomari-` +
+  sha256(account, company) (names neither), and only an id main opened for the member signed in now is とまり's
+  (`isTomari`; `view` and the memo's presses also need it opened): another account signed in on this PC has none of it.
+- **Each turn** (`prepare` on the model request, then `inputMessages`, through T5's narrowing, built in `main.ts`): the member's step of
+  「とまりが覚え直すまでの長さ」 (T14 `forTurn`) goes to T3 as `contextCompaction`, whose `onCompacted` writes a
+  re-summary after the member's message of that turn (「ここで覚え直しました」, `tomari:changed`). `tomariTurnPlan`:
+  - a session to resume and nothing owed → the member's latest words only;
+  - something owed → before the latest words, the open requests after a re-summary (ids, fixed state words:
+    `tomariOpenRequestsText`, newest 20) and / or the memo after it was fixed in place (`tomariHandAgain`);
+  - nothing to resume, a retired session, or `nextTurn.fresh` → a new session given the brief only (`tomariBrief`: the
+    memo, the open requests, the words since the memo — after `madeUpTo`, or after `madeAt` when that message is gone;
+    never at or before `forgottenUpTo`; ≤ 12 messages / 6,000 characters; no app line, app instruction or app-sent
+    message) — never the whole visible conversation (no 160,000-character stop). When a new session is due the session
+    the chat was about to resume is retired too (the chat may hold one とまり's file never saw).
+  Owed items are marked handed in `inputMessages`, where the words are really made for the agent (`turnHanded`), so
+  each goes exactly once (a brief counts for both), also across a restart. The brief and what is owed are app text
+  marked 「本人の頼みではありません」; the turn's own-words mark (T4) is decided before, on the member's words alone.
+  Everything a turn writes goes through the handle taken when it began (`forSignedIn`): a sign-in that changed
+  meanwhile writes nothing. とまり's file unreadable or a newer app's → the turn is refused (「とまりの覚えていることを
+  読めないため…」), never run without its memory. A session the agent cannot find is not recovered from the visible
+  conversation (the handoff's recovery finds no history for とまり and stops): 止まりました ［続ける］ below.
+- **「とまりが覚えていること」** (`tomari:view`, `setMemoLine`, `forgetMemoLine`, `forgetAll`; judged by the line, not by
+  the file's revision, which the conversation's autosave moves): a line fixed in place (the session goes on and is
+  handed the memo once); 「忘れて」 first makes the next turn a new session and sets `forgottenUpTo` to now, then removes
+  the line — a retired session is never resumed and never stored again (a save that brings it back stores none), and
+  what was said until then is never passed again, so the forgotten thing comes back neither from the AI's head nor from
+  the words; 「全部忘れる」 (after a confirmation) empties the conversation, the memo and the requests (records on the
+  server stay), makes the next turn fresh and refuses any save from a screen that still holds the old conversation
+  (`deleted`); the tab then reads it again. Records are by id; the screen reads titles with the member's permission
+  (`recordViews:topics`), and one no longer readable is only counted (「見られなくなった記録が N 件」).
+- **Nothing goes on by itself**: a turn that failed, or one the app closed in the middle of (the member's words last,
+  no reply), shows 止まりました ［続ける］; the press makes the next turn a new session with the brief
+  (`tomari:continue`) and sends the member's last words again with a fresh mark (as 「再生成」).
+- **Who sees とまり: one gate** (stage 1, design §8-2): `client/shared/tomari-gate.ts` `tomariShownTo` — the company's
+  `owner` (the server's answer for the member's session, `GET /api/companies`) with 「気づき」 on (the watch's answer);
+  anything unknown is no. Main asks it in `features/tomari/gate.ts` (`createTomariGate`), `tomari:open` refuses everyone
+  else (no id, so no turn is ever とまり's), and every other part asks `tomari:shown(companyId)`: the settings' とまり card
+  (T14) shows nothing otherwise; T11 / T12 ask the same. On top of the gate the conversation needs an agent that can run
+  とまり with its tools alone (T5 `tomariAgentRefusal`). Tests: `client/tests/tomari-gate.test.ts` (a member, an admin, an
+  owner with 気づき off, an unknown role: nothing; mutation-checked), `tests/ui/tomari-settings.spec.ts` (no card).
+- Not built here (later pieces): the memo's making (none writes it yet: the screen shows what the file holds), app lines
+  themselves (T7: drawn as 「アプリより」 already, `appLine`). The ways to call とまり (T11) and 「頼んだこと」 (T12): below.
+- Tests: `client/tests/tomari-session.test.ts` (handed again once — also through a new session —, the brief, words
+  since a memo whose message is gone, 忘れて — also of a session only the chat held —, a fixed memo handed once, 全部忘れる,
+  only the member's own, a turn's writes bound to its sign-in, a newer file refused — each guard mutation-checked),
+  `src/features/tomari/model.test.ts`, `tests/ui/tomari-conversation.spec.ts` (`chat-header-ui.html?tomari=1`: the pinned
+  row, no close or delete, とまり's name and face, the app's line and 「ここで覚え直しました」, ＋ opens a new tab, the memory
+  view: fixed in place, 忘れて, 全部忘れる, an unreadable record counted only).
+
+## 「頼んだこと」 above the inbox (とまり design §2-3, §3-3, §4-5, §12 ①②④⑤⑥, piece T12)
+
+Rules `client/shared/tomari-asked.ts` (pure); main `electron/features/tomari/asked.ts`, `asked-ipc.ts` (`tomari:asked`,
+`tomari:answer`, `tomari:cardAnswered`, main window only) and `relay.ts` `answer`; screen `src/features/tomari/hooks/
+useTomariAsked.tsx`, `components/TomariAskedPanel.tsx`, drawn by AppShell under 気づき's head row after T11's box
+(`useInsightsSlot` `talk`, then `asked`) through the tomari slot (`useTomariSlot` → `asked`).
+
+- **Where とまり is shown only**: `tomari:asked` asks T10's gate and answers null otherwise; the member signed in now,
+  through `store.forSignedIn`. The payload is ids, T1's states and facts, and the handed consultation's own title on this
+  PC (`TomariAskedItem`); never a record title.
+- **States are T1's**: nothing here decides one; every write goes through `putRequest` (facts only). The store tells the
+  screen (`stateChanged` → `tomari:changed`) after each change of the state file.
+- **Rows in fixed words** (`tomariAskedRows`): T1's order (the longest waiting 「あなたの番です」 first, ②), three shown and
+  the rest under 「ほかに N 件」, 済みました gone after a day; a name is the handed consultation's title or a linked record's
+  title read now with the member's permission (`readAskedRecordTitles` → `recordViews:topics`), never an unreadable one;
+  ② 「2時間待ち」 on 「あなたの番です」; ⑤ 「30分 動きがありません」 a note on 進めています only (T7's `lastMoveAt`), never a state;
+  ⌘K 「次のあなたの番へ」 (T11's seam: the slot's `calls.palette` rows, `AppDialogs` `tomariActions`, each with its own
+  `run`) opens the longest waiting one's consultation, shown only while one waits.
+- **① ［答える］** only while today's status of the handed consultation (the chat's `consultationStatusStore`, by conversation:
+  `consultationStatusOfConversation` + `subscribeConsultationStatuses`, AppShell's `LIVE_CONSULTATIONS`; the rows re-render
+  only when those consultations' own statuses change) is `needs-you` with kind `review` (「確認をお願いします」 after its turn:
+  the words go at once as its next turn). A question card in the middle of a turn (`question`) is quoted with ［開く］ only —
+  a relay waits behind such a card and would arrive after it, out of place —; a permission (`approve`) is neither quoted
+  nor answered. The quoted line is that status line, cut at 60 characters. The press takes a mark in とまり's conversation for
+  exactly the typed words (`chat:markOwnWords`), then `tomari:answer` → `relay.answer`: gate, the request read from the
+  file (its state 「あなたの番です」 and its handoff `needsYou`; the target is the file's consultation, never one the window
+  names), the mark redeemed for exactly those words (used up whatever happens), then the relay mouth with `pressed`
+  authority — the target's next turn as the app's words (`appSent`-like, never into a running turn, never an answer to an
+  approval or a question card: the relay waits until it ends); one at a time (words for that request still waiting for
+  their turn refuse a second press). とまり's conversation gets the app line `TOMARI_ANSWERED_LINE` (`appLine`, no title;
+  kept by T7's save rule).
+- **④ 「昨日から」** (`tomariSinceLines`): what entered 結果が届いています / あなたの番です / 止まりました since `lastClosedAt`, shown when
+  the app was closed ≥ 3 hours ago or on another day (`tomariSinceShown`), under the inbox box and under とまり's strip,
+  ［閉じる］ puts it away (memory only). A request linking a record the member cannot read now — or whose reading has not
+  come back — is neither counted nor named. `lastClosedAt` is written when the app quits (`lifecycle.beforeQuit` →
+  `asked.closing()`), for the companies whose 「頼んだこと」 were read in that run, by the account signed in then only.
+- **⑥ 「とまりから」**: `PinnedConversation.started` (ids + tag) → `ChatSidebar` `started`, from T7's hand-off record
+  (`tomari:handedConsultations`, read with each change of とまり; its rule is `tomariHandedSession`: never a waiting
+  placeholder). The chat knows no とまり: the tag is the
+  pinned conversation's.
+- **The settle card's count** (T9): a 「まとめて片づける案」 saved in とまり's conversation (T10's save → `asked.conversationSaved`)
+  becomes one request `card-<card id>` with `unpressedCards: 1` (once); the card's press or ［やめる］ calls the pinned
+  conversation's `KeptConversation.onCardAnswered` (`CardAnsweredContext`, chat's own) → `tomari:cardAnswered` (gate, main
+  window) → 0 — also when the answer came before the save that brings the card (remembered for this run). Rows with no
+  consultation (a card, a request not handed yet) open とまり's conversation (`tomariAskedOpens`; `chat.openConsultation`
+  of the pinned id shows it). Only
+  bookkeeping: the card still settles only by the member's press with their session.
+- Tests: `client/tests/tomari-asked.test.ts` (order, folding, ②, ⑤, ① only on a question / check and only the pressed
+  words to the file's consultation, the mark used up, ④ never counting or naming an unreadable record, ⑥ no placeholder,
+  the settle card's count, the gate and the closing time — mutation-checked), `src/features/chat/consultationStatusStore.test.ts`, `tests/ui/tomari-asked.spec.ts`
+  (`tomari-asked-ui.html`: the rows, the answer box, 「昨日から」 in both places, the tag, the card's answer).
+- Not built here: the memo's making (a later piece), the live merge of app lines into the pinned conversation (T7's
+  decision 6: ①'s line too shows when it reads the conversation again), answering a question card from the row, a
+  consultation shown in a window of its own (no live status here: its row offers ［開く］ only), the first look of a day
+  while the app stayed open (④ needs a close).
+
 ## Signing in to Claude Code (no terminal, 計画 §12-5 #18)
 
 Members have no terminal. The chat's setup screen (`ChatAuthGate.tsx`, and the Claude card in
@@ -416,7 +609,8 @@ agent), renderer `SecondOpinionQuote.tsx`. Tests `client/tests/second-opinion.te
   conversation (①… → 直しました / そのままにしました, 「どうしますか？」). The other AI's own words are
   a folded quote 「Codex の答えを全部見る」 after the reply's text: a `data-second-opinion` part,
   stored with the reply as `secondOpinions`, drawn as plain text (no links, no images).
-- **Only when the member asked.** `askedTargets(asker, messages)`: the request's last message
+- **Only when the member asked.** `askedTargets(asker, messages)`, only in a turn with the person's own words ("The
+  person's own words": a redeemed mark): the request's last message
   must be the member's own (not one the app composed, `appInstruction`) and name the agent
   (registry `askNames`, case-insensitive). Only then does the turn get the tool (`ask_codex`,
   `ask_claude_code` on MCP server `acb_second_opinion`, one per named agent); in any other turn
@@ -482,12 +676,342 @@ A member's proposal of a time job (`job_proposal_places`, `job_proposal_create`,
 only to a consultation the member is in — the chat server passes `jobProposals` false for every 「AI の番」, job run and
 step consultation, and the tools need an `act` token not bound to a run (`RecordTurnAccess.boundToRun`); the candidate
 becomes the app's card, and only the member's press submits it (`jobs.md` "Member proposals" "The app (PR C)").
-A turn the member started with their own words asks its token with `memberTurn` (`records.md` "The AI at the member's
-request"): only then may the AI complete the member's やること / end their 返事のお願い when they ask, each shown on one card
+A turn the member started with their own words — this turn's redeemed mark ("The person's own words") — asks its token
+with `memberTurn` (`records.md` "The AI at the member's request"): only then may the AI complete the member's やること / end their 返事のお願い when they ask, each shown on one card
 per turn with ［取り消す］ (`client/shared/ai-asked.ts`).
 In such a turn (the create tool really offered, never an unattended step: `repeatAskForTurn`) main may add a one-time
 question 「毎週同じ時間にやりましょうか？」 for a company Skill used on 3 distinct days (`jobRepeatAsk`, `jobs.md` "Asking after
 repeats (PR D)").
+
+## Calling とまり (とまり design §2-1, §2-2, piece T11)
+
+`src/features/tomari/hooks/useTomariTalk.tsx` (through the slot's `calls`), `components/TomariTalkBox.tsx`,
+`TomariCallStrip.tsx`, the pure rules in `model.ts` (`isTalkSendKey`, `callKeyOpens`, `tomariShortAnswer`).
+
+- **Only where T10's gate offered the conversation**: every part is null until `tomari:open` gave an id (the slot's
+  `calls`): no box, no key listener, no `tomari.talk` handler (so no ⌘K row), no strip.
+- **The box** 「とまりに話しかける」 sits in 気づき's panel under its head row (`useInsightsSlot` `talk`, composed by
+  AppShell): about three lines, growing to about eight, Enter a new line, ⌘Enter / Ctrl+Enter sends — never while a
+  word is composed (`isComposing`, keyCode 229) —, the chat's microphone (`VoiceInputControl` `keyless`: its button
+  only, the voice key stays with the chat panes) and a send button inside.
+- **Sending is the composer's send**: the slot hands the pinned conversation a `pressedSend` request (`ChatPanel`
+  `pinned.request`, taken whether or not とまり is shown); `ChatConversation` sends it with `ownWords: 'press'`, so main's
+  mark (T4) is asked at once for exactly those words — main gives one only at a real ⌘Enter / click on the main window.
+  The composer is not touched. Busy (anything of とまり's runs or waits) or not taken within 4 s (the chat not ready):
+  refused, and the words go back to the box they came from; one turn at a time from the boxes.
+- **The short answer**: the reply's plain words (`plainPreviewText`, the list's rule) cut at 200 characters, three
+  lines; cards never show there; ［会話を開く］ runs `chat.openConsultation` with とまり's id, which `ChatPanel` shows
+  in its pinned place. 「あなたの番です：…［開く］」 (`TalkTurnLine`) is a seam for T12 (T1's rules decide it): empty now.
+- **The call key** (T14's choice, else ⌘⇧Space / Ctrl+Shift+Space): one `window` keydown listener (bubble phase,
+  so a field or a shortcut that handled the press keeps it), as the voice key. `callKeyOpens` refuses a composing key,
+  a repeat, a press already taken (`defaultPrevented`), Ctrl+Alt in a field (AltGr) and any open dialog (the settings
+  catching a key). It toggles the strip; the key is read again when the settings open or close. The strip
+  (`role="dialog"`, the palette's veil) has the same box; Esc, the veil or ✕ close it and the focus goes back to what
+  had it.
+- **⌘K**: 「とまりに話しかける」 (kind とまり, とまり's face) runs `tomari.talk`, which opens the strip.
+- Tests: `src/features/tomari/model.test.ts` (send key, call key guards, short answer), `tests/ui/tomari-talk.spec.ts`
+  (`chat-header-ui.html?tomari=1&talk=1`: Enter vs ⌘Enter with T4's mark, IME, the key from a field / not from a field
+  that keeps it or while composing, the chosen key, ⌘K's row, the gate hiding everything) — each guard mutation-checked.
+
+## The person's own words (「本人の頼み」, とまり T4, 2026-11-30)
+
+`client/shared/own-words.ts` (pure: limits, `OwnWords`, `appLineOf`, `isOwnWordsFragment`), main's marks
+`electron/features/chat/own-words.ts` (`createOwnWordsMarks`, `isSendPress`), `chat:markOwnWords`
+(`features/chat/own-words-ipc.ts`), the shell's `watchWindowInput` (`electron-adapter.ts`, every app window).
+
+- **Where the mark comes from**: the shell reports each app window's real input — `before-input-event` (keys) and
+  `input-event` (pointer) see only input from the OS (or main's own `sendInputEvent`, used only on 「ブラウザ操作」's
+  window); a page's synthetic event, a script's `click()`, a document view (its own webContents), another consultation
+  or an agent never reaches them. A **send press** is ⌘Enter / Ctrl+Enter held down once outside an IME's composition
+  (the composer's and the edit box's only send keys; plain Enter and Space confirm IME conversions, so they are typing)
+  or a pointer press. At such a press the renderer asks `chat:markOwnWords(company, conversation, text)`; main gives a
+  mark only from the main frame of a window that shows that consultation (chat-windows `showsConsultation`), only
+  within `OWN_WORDS_PRESS_MS` (5 s, a clock that never goes back) of a press on that very window, and one press gives
+  one mark (the press is used up). Only what the press is leaves the shell (type, key name, modifiers), never text.
+  The renderer asks at once and checks, before it sends, that the tab still shows that conversation (else the words go
+  back to the input). Presses that ask: the composer's send, an edited message's resend, 「再生成」 (a fresh mark for
+  the last words of the person's) and とまり's box and strip (T11, `pressedSend`: the main window shows that conversation). The review card's 「この内容で進めて」 and a card's fixed answer (`say`) are the app's
+  words and ask none.
+- **One turn**: the mark is bound to the company, the conversation and the exact text, lives `OWN_WORDS_MARK_TTL_MS`
+  (1 h: a message sent while the AI works waits for the turn), and the chat server redeems it once
+  (`redeemOwnWords`, the request's `ownWordsMarks`) — first, for every request that names marks, so a refused request
+  (an app line, a step) uses them up too. The turn's `OwnWords` exist only when each mark is live, of this company and
+  conversation, and their texts joined with `QUEUED_SENDS_SEPARATOR` are exactly the request's latest member text
+  (`latestMemberText`). Waiting messages carry the marks issued at their own presses (`QueuedSend.ownWordsMark`); the
+  merged message carries marks only when every part has one (`mergeQueuedSends`). A retry without a press, a resume, a
+  re-delivery after compaction, the next turn, an `appSent` / app-instruction message, a step's run or consultation:
+  no own words.
+- **What depends on it today** (and T6's 「伝える」, "Passing words to another consultation"): the records token's `memberTurn` (`records.md` "The AI at the member's request") and
+  「もう一方の AI に聞く」's `askedTargets` are given only in a turn with own words. Later とまり pieces (T6 「伝える」, ①
+  ［答える］, ③ the review hand-off) ask `isOwnWordsFragment(fragment, ownWords)`: verbatim in one of the turn's texts
+  (only white space and NFC may differ, never across two texts), at least `OWN_WORDS_FRAGMENT_MIN_CHARS` (2), from a
+  text of at most `OWN_WORDS_FRAGMENT_SOURCE_MAX_CHARS` (2,000: a longer message is mostly pasted, someone else's
+  words), and not followed there by a negation or a condition (「解除し｜ないで」, 「税込にする｜なら」); anything else is a
+  proposal the person presses. It cannot see a negation of the delivery itself (「…と伝えないで」): T6 shows what it
+  delivers and keeps its own limits.
+- **App lines** (`metadata.appLine`, とまり's 「終わりました」): never the person's words, and a request ending with one is
+  refused (400 `APP_LINE_NO_TURN`) — an app line never starts the AI.
+- **What it does not prove**: main cannot see what was typed (IME), so a mark proves a real send press on that window
+  just before, not that the text is what the fingers typed; a renderer taken over could still mark its own text at the
+  person's next send press, and a pointer press anywhere in the window counts (a frame inside it included). Text the
+  person adopted and sent — an accepted next-prompt suggestion, text `chat.insertText` put in the composer — counts as
+  theirs. VoiceOver / Switch Control activating the send button may raise no input event: no mark (safe side). The
+  server's checks (the setting, the record's fields, the run, the cap) stay what decides.
+- Tests: `client/tests/own-words.test.ts` (send presses — no plain Enter, Space or IME —, one press one mark, windows,
+  redeem once / words / conversation / expiry / order, waiting messages, the IPC sender check, fragments — short,
+  pasted, negated —, the chat server's `memberTurn` only with a redeemed mark and never the next turn, a step or an app
+  line using the mark up, an app line starts nothing), `tests/ipc-own-words.test.ts` (the real main: only the window's
+  own send press, a subframe refused), `tests/chat-panel-helpers.test.ts` (one request carries the marks),
+  `tests/ui/chat-panel.spec.ts` 「own words: …」 (the composer's send and 「再生成」 carry the mark, a Skill's 実行 none) —
+  mutation-checked.
+
+## Narrowed turns and とまり's tools (とまり design 2026-11-30 §3-1, §5-2, piece T5)
+
+The tools are split, not described (owner: 「説明文で頼むのではなく、道具で分ける」). The general part names no special
+conversation: `client/shared/turn-tools.ts` (`TurnTools`, `CONSULTATION_TOOLS`, `agentCanNarrowTo`) and
+`features/chat/narrowed-turn.ts` (`TurnNarrowing` — which conversations are narrowed, `NarrowedTurn` — their tools,
+refusal and own reads; `narrowedConnection`, installed as `ChatServerConfig.createConnection`; `turnToolsOf`). A narrowed
+turn may also carry its conversation's own `prepare` (each model request, applied after the narrowing and never widening
+it: the agent's own tools, 「Web で調べる」 and 「ブラウザ操作」 stay as narrowed whatever it returns) and `inputMessages` (what
+the agent reads of the visible conversation; the chat server asks `connection.inputMessages` before `agentInputMessages`) —
+とまり's session (T10, "とまり's conversation"); only `resumeId` and `contextCompaction` are taken from `prepare`'s answer, so it
+can neither widen nor drop anything else. An id of とまり's shape is narrowed whoever's it is (its `prepare` refuses one not
+opened for the member signed in now). A refusal from the connection (`createChatModel` throwing) ends the turn and its
+record token and answers 400 with the words. Test: `client/tests/tomari-turn.test.ts` (through the real chat server).
+`ChatServerConfigDeps.narrowing` is handed in by the composition root; absent, every turn is as before. とまり's
+narrowing is `features/tomari/turn.ts` `tomariTurnNarrowing({ isTomari, reads, prepare, inputMessages })` with `client/shared/tomari-tools.ts`
+(`TOMARI_TOOLS`, `tomariAgentRefusal`) — the one place that says "this is とまり" (T4, T6, T10 reuse it); main.ts builds it
+(T10) with `insightsListProvider` and `tomariRequestsProvider`. **In the main process and `client/shared`, only とまり's own modules and the IPC surface (`main.ts`, `preload.ts`, `ipc-contract.ts`) import とまり's
+modules**, types too (`architecture-boundaries.test.ts`; a general module takes the port instead).
+
+- とまり never gets: any of the agent's own tools but its read and question tools, nor an MCP server the app did not
+  start (request `ownTools: 'read'`; Claude Code: the allowlist `tools: CLAUDE_READ_ONLY_TOOLS` — Read, Glob, Grep,
+  AskUserQuestion, ToolSearch — so a tool a newer CLI adds is not given by default, `strictMcpConfig: true` — the
+  member's claude.ai connectors, `.mcp.json` and plugins' servers do not load —, and `CLAUDE_READ_ONLY_DENIED` as a
+  second layer); 「Web で調べる」 and 「ブラウザ操作」 (their factories answer nothing, and `narrowedConnection`
+  strips them from every model request of the conversation — first turn, resume, recovery — as the one choke point,
+  installed as `ChatServerConfig.createConnection`); Google Drive's tools; the inbox's judgement and reply check (its
+  tools are made as for a read token); record actions the AI may run only at the member's request (no `ai` in `who`)
+  or that end the record (`to` a final state: 完了・中止・引き受ける・AI が判断して終わりにする …) and `records_undo` (T9's card
+  the member presses instead, D19); actions that take a person or tell anyone (`notify`: 担当を替える, 見てもらう, a
+  prepared やること handed over, 期限を変える) — and its `records_create` makes only the member's own owner-only record:
+  no `personal` / `folder` / `place`, `personal: true` sent, a person field (`assignee`, `reviewer`) refused before any
+  call (`OTHERS_NOT_HERE`; T8's 頼む案 card asks someone else, D7). `records/tools.ts` `RecordTurnTools`,
+  `records/tool-providers.ts` `tools` (and the turn's `reads`, handed in with its narrowing).
+- とまり gets two reads on its record token: `insights_list` (`features/insights/tool.ts`: the watch's answer for the
+  member's session, read again past a minute; an unconfirmed answer — off line, never checked — gives no items; each
+  record read again with the turn's token, an unreadable one left out and only counted) and `tomari_requests_list`
+  (`features/tomari/tools.ts`: T2's file of the signed-in member; records by id only, each title and state read again
+  with the turn's token, an unreadable one leaves no id or title, only `notShownRecords`; a request whose every record
+  is out of sight says `unknown`; records past the call's 40 reads are `recordsNotReadNow`, never called lost; a
+  handed-off consultation named from this PC's history or `gone`). Titles are outside values. And one tool that passes
+  words on, `tomari_relay_tell` ("Passing words to another consultation" → 「とまり's 「伝える」 tool and card」).
+- **「まとめて片づける案」** (T9, N12, D19; `client/shared/settle-proposals.ts`, `records/settle-proposal-tool.ts`): a turn
+  without the actions at request (`actionsAtRequest: false`, general — today とまり's) that the member started gets
+  `records_propose_settle { items: [{ id, action }] }` (≤ 20) instead. It **writes nothing**: each record read with the
+  turn's token, its action allowed only by `settleActionOf` (an `ai_on_request` action that moves the state, no approval,
+  no argument but the actor — 完了・アーカイブ・引き受ける・終わりにする・もう返した・済んだ) from the record's state now, and
+  **only the member's own records** — the field `ai_on_request` names holds the member (`aiOnRequestField`, the signed-in
+  member from `ChatServerConfigDeps.memberId`; unknown → nothing), as for the AI's at-request path, never someone else's
+  やること an admin or requester could end on screen (independent review). The
+  card (`data-settle-proposal`, stored as `settleProposals`) holds **ids, actions and versions only**, never a title. The
+  renderer's `SettleProposalCard` reads each title / state with the member's session when it comes into view, as a plain
+  read (`recordViews:topics`, which now also answers `stateLabel`, additive — never the card read's 「開いた」 signal); its
+  one press (`pressSettleProposal`) acts only on `settleTargets` — ticked **and shown with its title now** (never one
+  loading, unread or out of sight; Codex review) —, each read again and run through `tasks:act` (session) at
+  exactly the card's version with the note 「まとめて片づけました」 — a moved version or `VERSION_CONFLICT` is skipped and
+  said so —; ［取り消す］ is `tasks:undo` of the entry that press made (`tasks:act` now answers `entryVersion`, additive),
+  offered again after a passing failure and not after `AI_ASKED_UNDO_STALE_CODES`.
+  A re-mounted card (tab switch, restart) offers the press again; the version check makes a second press skip what the
+  first one did. In とまり's conversation its press or ［やめる］ takes the card's 「頼んだこと」 off the member's turn
+  (`CardAnsweredContext`, "「頼んだこと」 above the inbox").
+  Test: `client/tests/settle-proposals.test.ts`, `tests/ui/chat-panel.spec.ts` 「「まとめて片づける案」…」 (mutation-checked).
+- An agent without `dropsOwnTools` (Codex, the API key) refuses a narrowed `read` turn (とまり's:
+  `TOMARI_AGENT_REFUSAL`, also `tomariAgentRefusal` for the screen, which also needs `recordsMcp`), and refuses a request with `ownTools: 'read'` itself: a restriction that is
+  not in force is never believed to be. Codex's とまり (design §5-3) waits until its turn can go without them.
+- Still offered (owner's call): the agent's file reads (Read / Glob / Grep, the company-file tools; design §4-3 wants
+  none), connector plugins' reads and update cards, mail drafts (sent only by the member's press), job proposals,
+  「部署に出す案」, 「もう一方の AI に聞く」 when the member names it, app commands, `request_review`. The server does not yet
+  refuse an AI-made record for someone else (U4). Test: `client/tests/tomari-tools.test.ts` (each guard
+  mutation-checked; that chat-server uses `config.createConnection` is pinned by `chat-standing-instructions.test.ts`).
+
+## Passing words to another consultation (「伝える」, とまり T6, design §5-5 / N11)
+
+`client/shared/relay.ts` (pure, knows no とまり), the one mouth `electron/features/relay/mouth.ts` (`createRelayMouth`),
+とまり's wrapper `electron/features/tomari/relay.ts` (`createTomariRelay`: the only place that says "this is とまり").
+① ［答える］ and ③ the review hand-off are to use the same mouth; no other way of delivering words into a consultation.
+
+- **Without a press only the person's own words**: `relayAuthorized` — `own-words` authority (a turn with this turn's
+  redeemed marks, "The person's own words"): the words are `isOwnWordsFragment` of them **and** the target is the one
+  consultation whose title contains `naming`, itself a verbatim fragment, not kana alone and not overlapping the words
+  passed on (`namedConsultation`: the AI cannot pick 「金額」 of 「金額は税込で」 to steer it to 「金額の確認」; two or more, or
+  none → not named). Titles are this PC's (an automatic one is an AI's): at worst a name is ambiguous or points to another
+  consultation of the same person, shown in とまり's conversation. `pressed`: the person's ［伝える］ (or ①, ③), main's redeemed mark for exactly the words shown. Anything
+  else is `proposal`: nothing recorded, nothing sent. とまり's turn without own words (an app line, a resume, a
+  re-delivery) gets proposals only. `RELAY_MAX_CHARS` 2,000; one AI turn: `RELAY_PER_TURN` 3, one per target.
+- **Targets**: `relayTargetRefusal` — never the source (とまり itself), only a consultation in this company's history on
+  this PC (`RelayTargets.consultations`), never an automatic one (`automatic`: 「AI の番」, a job's or a plugin step's run).
+  Only とまり has the tool, and an app line never starts とまり's AI: no loops.
+- **Written down first** (`RelayRecorder`, とまり's file through `forSignedIn`, taken once per turn or press — by id
+  only, never the words): `pending` before the offer to the target's tab (`RelayDeliveryPort.offer`), `sending` before
+  that tab sends (`begin`, once per relay, only that tab's company and consultation; a `sending` that cannot be written
+  leaves it waiting; `requeue` puts a send the chat server refused as busy back to `pending`, written first, and the tab
+  drops the unsent message), then `delivered` / `failed`
+  (`settle`; `delivered` from `pending` — "it was there already" — only when the history has the message). A record
+  that cannot be written stops it. `cancel` only while `pending` (「取り消す」). No window takes it → `failed`.
+- **Never twice**: the target's message id is `relayMessageId` (`relay-<from>-<id>`); a relay found in the target's
+  history is settled `delivered` and not sent; `failed` / `unsure` (after a restart, T1's `tomariAfterRestart`) go again
+  only with `pressed` authority (`not-pressed` otherwise), only to the consultation recorded (`other-target`), after
+  that look.
+- **No escalation**: the relayed message is sent `appSent` with the mark (chat-ui-and-history.md 「とまりが伝えました」);
+  `latestMemberText` never reads a relayed message (`isRelayedMessage`: a relay id, or any `relay` field at all — one
+  that disagrees with the id or sits on a plain id still takes power away, never gives it back), so no own words, no
+  `memberTurn`, no `askedTargets`. For showing and "never twice" the id's mark wins (`relayMarkOf`). Its text is `relayMessageText` (a fixed frame 【とまりからの伝言：ご本人がとまりに頼んだことです】 + the
+  words; `relayWordsOf` takes the frame off for the bubble).
+- **Next turn only, never into a running one**: the target's tab sends it as an ordinary next request when
+  `relayTabStep` says `deliver` (not while its AI works, asks a question / an approval, or the person's own messages
+  wait); never through steering (Claude `streamInput`, Codex `turn/steer`). The chat server refuses a relayed last
+  message while a request of that consultation is being prepared or its response runs (`chatTurns.isBusy`: every
+  `/api/chat` request holds its consultation with `preparing` from its arrival until its response runs, so a relay
+  cannot slip in between the two; 409 `RELAY_TARGET_BUSY`).
+- **What the next turn is, per agent** (read in the code, 2026-11-30): an ordinary `/api/chat` request. With a stored
+  session of the same provider and model (`resumeSession`) only the last user message's text and files go
+  (`agentInputMessages(messages, resumeId)`): Claude Code as the SDK query's prompt with `resume: <session>`; Codex as
+  `thread/resume` (`threadId`, `excludeTurns: true`) then `turn/start` with that text. Without one (another provider or
+  model, or none) the visible history goes (Codex: 「ユーザー:」/「アシスタント:」 lines after its preface). Either way the
+  relayed text arrives as the turn's user message; nothing agent-specific is needed.
+- **The window side (T6 b)**: `main.ts` makes `relayMouth` — targets from this company's chat history
+  (`history.list`, `history.get` for "has this message"), `automatic` = a run this app holds in that consultation
+  (`aiTurnClaims.runsConversation`: a record's 「AI の番」, a job's or a plugin step's run) — and sends each offer
+  (`RelayOffer`, `relay:offer`) to the window that shows the target (`webContentsForSession`), else the main window;
+  `relay:withdrawn` to every window. `features/relay/ipc.ts`: `relay:begin` / `relay:requeue` / `relay:settle` only
+  from the main frame of a window that shows that consultation (`showsConsultation`), and the mouth checks the relay
+  is that consultation's. とまり's wrapper takes `relayMouth` where とまり's store is made (T10).
+- **The target's tab** (`src/features/chat/hooks/useRelayDelivery.ts`, in `ChatPanelChat`): takes offers for its own
+  conversation (`readRelayOffer`, strict), keeps them while `relayTabStep` says `wait`, refuses one of the person's
+  remembered automatic consultations (`isAutomaticConsultation`, `relayTargetRefusal`; main refuses a held run's) with
+  `failed`, settles `already`, and otherwise asks `relay:begin` (`{ ok }`; `{ ok: false, wait: true }` when only
+  「送るところ」 could not be written: the tab keeps it), **looks again** (the conversation, `relayTabStep`) and sends it
+  through `sendTurn` as the app's message (`appSent`, id `relayMessageId`, `metadata.relay`, no own-words mark, never
+  the records the person dropped on the input; `sendTurn` itself refuses a relay for another conversation, while a turn
+  runs or while a send of the person's is being prepared). One relay at a time per tab (`startingRef` until it is in
+  flight). The turn's end (`onFinish`, with the request's error from `useStreamingChat`'s `onRequestError`) decides with
+  `relayTurnOutcome` / `relayRequestRefusal`: read (a reply, or taken and stopped) → `delivered`; the server's JSON
+  refusal before the turn → the message leaves the conversation (and its saved copy) and `failed`, or for
+  `RELAY_TARGET_BUSY` `relay:requeue` and a growing wait (1 s, doubling, ≤ 30 s; nothing tries it sooner, so a server
+  still busy is not asked in a loop); broken after it began → `unsure` (`settle` accepts it only while `sending`), the
+  message kept. If removing a message cannot be saved, nothing is settled (it stays 「送るところ」, after a restart
+  「届いたか分からない」). It tries again when the tab becomes free (the queued-send flush's `onIdle`, the end of a send,
+  the history restored). A consultation no tab, window or other pane shows: the main pane opens it behind the shown one
+  only when `offer.reopen` (the person's press) and hands the tab the offer (`ChatInputRequest` `relay`); without a
+  press, or for another company than the one on screen, it settles `failed` (「伝えられませんでした」, design §6-3).
+- **The bubble** (`components/RelayedMessage.tsx`): a relay-marked message is drawn apart from the person's bubble —
+  「とまりが伝えました（あなたの頼み）」 and the words without the frame (`relayWordsOf`), no edit. Pressing it opens
+  とまり's conversation (`OpenRelaySourceContext`, `src/features/chat/relay-source-context.ts`): the chat panel provides
+  it only while a pinned conversation with that `relaySource` is there (T10's gate), else the bubble is not a button.
+- **とまり's 「伝える」 tool and card** (T6 c): `tomari_relay_tell` (`features/tomari/relay-tool.ts`) is handed in with
+  とまり's turn only (`turn.ts` `relay`, T5's wrapping place; the general parts know only `NarrowedTurnContext`: the
+  conversation, the turn's own words — the chat server's redeemed marks, null for a step's run or consultation — and
+  `onRelayCard`). It goes through `createTomariRelay.forTurn` (the mouth's rules: own words verbatim to the one named
+  consultation go by themselves; anything else is a proposal). Every call not refused puts the app's card into the reply
+  (`data-relay-card`, stored as `relayCards`: relay id, target id, the words; never a title); a turn that cannot show a
+  card passes nothing; a `requestId` must be one of the member's requests. The wrapper holds each card's words and
+  target in memory (`held`, ≤ `TOMARI_RELAY_HELD_MAX`): after a restart a proposal is gone (the card says to ask again).
+  **The card** (`components/RelayCard.tsx`) shows only main's answer (`relay:cards`: state, the target's title read
+  now, `canSend`), read again on `relay:changed` (sent by the wrapper's recorder after each write). **［伝える］**: the
+  renderer asks `chat:markOwnWords` for exactly the card's words at that press, then `relay:press` with the mark; main
+  (`registerRelayCardIpc`, the main frame of a window that shows the source: `showsConsultation`) lets the wrapper send
+  only the held words to the held target (`pressed` authority), after the gate (`shown`), the member's とまり
+  of that company (`isTomari(id, company)`, after the gate's wait), the card being that conversation's and company's,
+  and the mark redeemed for exactly those words in that conversation — a copy that differs, no mark, another window or
+  conversation sends nothing; a press refused before that still uses its mark up. `relay:cards` answers `canSend: false`
+  while the gate is off. Known limits: a relay sent by itself whose reply is then lost (stopped, regenerated, 「全部忘れる」)
+  has no card left (its 「頼んだこと」 still shows it); a dropped proposal's words stay in とまり's conversation as its text;
+  held words are not cleared on sign-out (only that member's とまり id can press them).
+  **［やめる］** on a proposal drops its words (a later press: `not-held`); on 「伝えられなかった」 it writes `cancelled`;
+  「届いたか分からない」 has none (it may have arrived; Codex review); **［取り消す］** on a waiting one is the mouth's
+  `cancel`; nothing once sending or delivered.
+  Tests: `client/tests/tomari-relay-card.test.ts` (own words by themselves with a card, proposals otherwise, one per
+  target, no card → nothing; the press: only the held words and target, a mark for other words / none / another window /
+  not the member's とまり / the gate off / another conversation's card refused; drop, cancel, never a delivered one; the
+  failed card again by the press; the tool only when handed in; the chat server's own words only with a redeemed mark;
+  the stored card), `tests/ui/tomari-relay-card.spec.ts` (main's states on the cards, the mark for exactly the words
+  shown, a refusal, ［やめる］, a change read again, the bubble opening とまり) — mutation-checked.
+- Known limits: a closed automatic consultation is forgotten from the remembered list (`forgetAutomaticConsultations`),
+  and a finished job's or plugin step's consultation is in no list (main refuses only a run it holds now): such a one is
+  an ordinary consultation by then (no step tools, no own words), reached only as any other. An offer whose tab or
+  window closes before it is sent stays 「待っています」 until とまり's ［取り消す］ or the next start (then
+  「伝えられませんでした」; its card offers ［伝える］ again only while this app run holds the words).
+- Tests: `client/tests/relay.test.ts` (authority and naming, budget, tab step, the mark and the older app, never own
+  words, the history, the mouth's refusals / order / once / again / other target / requeue / cancel, とまり's sign-in
+  binding and no words in its file, `chatTurns.isBusy` from arrival to the response's end, the chat server's 409 while
+  another request is being prepared, the offer read strictly, the turn's outcome and the refusal, the IPC sender check,
+  `begin`'s `wait`, `unsure` only while sending, `reopen` only for a press), `tests/ai-turn-claims.test.ts` (「伝える」
+  refuses a held run's consultation), `tests/ui/chat-relay.spec.ts` (waits for the running turn then goes as the next
+  one, the app's message without own words, the bubble, never twice, busy → back with its message removed and no
+  immediate retry, refused → `failed` and removed, broken → `unsure` and kept, the person's send during `begin` goes
+  first, dropped records stay for the person, main's refusal / an automatic one / an unopened one without a press send
+  nothing) — mutation-checked. The
+  older-app claim was also checked once by hand against `origin/main`'s `chatSessionMessages.ts` (2026-11-30): its
+  re-save keeps id, words and `appSent`; the mark comes back from the id.
+
+## とまり hands work to a consultation (「相談に渡す」, とまり design §3-4, §5-4, §6-3, N6, piece T7)
+
+Files, research, Skills and browser work go from とまり to an ordinary consultation it starts behind the shown one.
+
+- **The opener is 「AI の番」's.** General, naming no とまり: `features/chat/hidden-starts.ts` (main) sends the main window
+  `chat:hiddenStart`; its main chat pane (`paneId === 'chat'`, the company's) opens a background tab
+  (`src/features/chat/hooks/useBehindRequests.ts`, one request per tab, so 「AI の番」's and these never take each other's
+  place) whose request `hiddenStart` claims once with the tab's conversation id (`chat:hiddenClaim`); only an answer is
+  sent, as the app's words (`appSent`: the handed consultation never gets the member's power, §5-2), with an ordinary
+  consultation's tools (no step). A refused claim closes the tab and deletes its empty copy. Both invokes come from the
+  main window's main frame only (`showsConsultation(event, companyId, null)`).
+- **Today's status, translated once.** The tab tells main each change of its status's state and kind (today's rule,
+  `consultationStatus.ts`; `chat:hiddenStatus`), and `closed` when its status goes (tab closed, pane gone); once moved to
+  a window of its own, that window's reports (chat-windows `onWindowStatus` / `onWindowClosed`) take over: 「別ウィンドウで
+  開く」 removes the tab before it asks for the window, so a tab's `closed` ends the start only when, `HIDDEN_CLOSE_GRACE_MS`
+  (5 s) later, no window of its own shows it. The main window closing, reloading or losing its renderer ends every
+  start not in a window of its own (`mainWindowClosed`; `createMainWindowHost` `onPageGone`). `client/shared/tomari-handoff.ts` `tomariHandoffAfter` is the one translation into the
+  handoff's words (structure check rule 4): working, needs-you → `needsYou` (any kind), failed, unseen → `finished`
+  not seen, idle after it worked → `finished` **seen** — the same event that clears 「新着」, so there is no second
+  "seen" mark; an idle before it worked is the fresh tab. Closing while it works or waits for an answer
+  (`closeStopsTheAI`) is `interrupted` (「止まりました」); a stopped one never moves again.
+- **The queue** (`features/tomari/handoff.ts`, the app's, not the AI's): a request is written to とまり's file as `queued`
+  before the window is asked, and as `working` with the tab's conversation before the claim answers (no record, no
+  start; the same request id again gives the same one — the tool mints one per turn, so a turn run again is a new
+  request until T10 hands it the member's message id). At most `TOMARI_HANDOFF_LIMITS.running` (3) work at once — `working`
+  ones, starts not claimed yet, and turns waiting mid-way for an approval or an answer (`closeStopsTheAI`: they go on
+  once answered, without asking the queue); 「確認をお願いします」 comes after the turn and frees it —, two whose folders overlap
+  (`tomariFoldersOverlap`; the tool's `folder`, null = writes no files) never together; the rest wait, a day at most
+  (`notStarted`). A start never claimed within 2 minutes goes back to waiting; one whose AI never worked within 2
+  minutes is `failed` and no longer followed (`forget`: a late start neither comes back nor holds a slot), as 「AI の番」
+  gives up. The folder is the AI's word (a scheduling hint, not a write limit). The words to send are in memory only (after a restart a waiting one did not start, T1).
+- **For whom.** The turn's tool takes the handle (`forSignedIn`) when the turn's tools are made; every write goes through
+  it, and once the sign-in changed the request is no longer followed. A request the file says is under way but this run
+  does not follow is settled by T1's restart rule when the next request comes (`tomariAfterRestart`).
+- **Lines.** A finish not seen, the member's turn, or a stop puts one app line (`appLine`, fixed words
+  `TOMARI_HANDOFF_LINE_WORDS`, ids only in its id) into とまり's conversation through the same handle; it never starts
+  とまり's AI (T4). The screen's save of an older copy keeps such lines (`saveConversation`: an app line the file has and
+  the copy lacks stays); the screen shows them when it reads the conversation again (`tomari:changed` is sent). ⑥
+  「とまりから」: `tomari:handedConsultations` (ids from とまり's file, main window's main frame, only where とまり is shown) for
+  T12's list.
+- **Followed wherever it is open** (the second structure check, finding 1): a handed consultation open in a tab or window
+  this run did not start — opened from the list or 「頼んだこと」's ［開く］／［見る］, after its own tab closed, after the app opened
+  again — still moves its request. The main window tells main the status of every tab holding a handed consultation (T12's
+  `useTomariAsked`, from the chat's `consultationStatusOfConversation`; state and kind only, once per change:
+  `tomari:observeHandoff`, main window's main frame, only where とまり is shown, written through the handle taken before
+  the gate is asked), and a consultation's own window does through `onWindowStatus`. `handoffs.observe` translates it with
+  the same `tomariHandoffAfter` from the facts in the file, its first status counted as after work (`sawWorking`), so
+  opening a result is 「見た」 (today's 新着 → 見た) and answering a 「確認をお願いします」 moves it on; a request this run follows
+  is left to its own tab; a stopped one stays stopped. A tab restored in the background at the app's start counts as
+  opened (as the list shows no 新着 for it either). Tests: `client/tests/tomari-asked.test.ts` (opened from the list →
+  seen; the app opened again → opened and answered → moves on; another window, another consultation: nothing —
+  mutation-checked), `tests/ui/tomari-asked.spec.ts` (the statuses told, no words).
+- The tool `tomari_hand_off` (`features/tomari/handoff-tool.ts`, made per turn by `turn.ts` with `NarrowedTurnContext`, as
+  「伝える」): only where とまり is shown (T10's gate `tomariGate.shown`, asked at the call) and only in a turn of the member's
+  own words (`ownWords`: an app line, a resume or a re-delivery hands nothing on); one per turn — a second call answers as
+  the first. Test: `client/tests/tomari-handoff.test.ts`, `tests/ui/hidden-starts.spec.ts`
+  (each guard mutation-checked).
 
 ## Instructions while the AI works (steering)
 

@@ -1,0 +1,126 @@
+// とまり's conversation and memory in the main process (features/tomari/conversation-ipc.ts, piece T10): small ports,
+// each function taking its port last (default window.electronAPI). Kept in とまり's own file on this PC, never in the
+// chat history; records are by id, and their titles are read again with the member's permission when shown.
+import type { ElectronPort } from '../../shared/ipc/electron-api'
+import type { ChatSaveReceipt, ChatSession } from '../../../shared/chat-history'
+import type { TomariOpenResult, TomariScreenView } from '../../../shared/tomari-screen'
+import type { ConsultationTopic } from '../../../shared/consultation-topics'
+import type { TomariCallKey } from '../../../shared/tomari-settings'
+import type { TomariAnswerResult, TomariAskedView, TomariLiveStatus } from '../../../shared/tomari-asked'
+
+export type TomariReads = ElectronPort<'openTomari' | 'getTomariSession' | 'getTomariView' | 'onTomariChanged' | 'getConsultationTopics'>
+export type TomariWrites = ElectronPort<'saveTomariSession' | 'flushTomariSession' | 'setTomariMemoLine' | 'forgetTomariMemoLine' | 'forgetAllTomari' | 'continueTomari'>
+
+/** とまり's conversation id for this member in this company, or not offered (main's one gate: stage 1, the owner with 気づき on). */
+export async function openTomari(companyId: string, reads: TomariReads = window.electronAPI): Promise<TomariOpenResult> {
+  try { return (await reads.openTomari(companyId)) ?? { offered: false, reason: 'no-answer' } } catch { return { offered: false, reason: 'unreachable' } }
+}
+
+export const getTomariSession = (companyId: string, conversationId: string, reads: TomariReads = window.electronAPI): Promise<ChatSession | null> =>
+  reads.getTomariSession(companyId, conversationId)
+
+export const saveTomariSession = (companyId: string, session: ChatSession, writes: TomariWrites = window.electronAPI): Promise<ChatSaveReceipt> =>
+  writes.saveTomariSession(companyId, session)
+
+/** The synchronous save on unload (as the chat history's flush). */
+export const flushTomariSession = (companyId: string, session: ChatSession, writes: TomariWrites = window.electronAPI): ChatSaveReceipt =>
+  writes.flushTomariSession(companyId, session)
+
+export async function getTomariView(companyId: string, reads: TomariReads = window.electronAPI): Promise<TomariScreenView | null> {
+  try { return (await reads.getTomariView(companyId)) ?? null } catch { return null }
+}
+
+/** `listener` hears when this company's とまり changed outside the screen. Unsubscribing stops it. */
+export function subscribeTomari(companyId: string, listener: () => void, reads: Pick<TomariReads, 'onTomariChanged'> = window.electronAPI): () => void {
+  let active = true
+  const stop = reads.onTomariChanged(change => { if (active && change.companyId === companyId) listener() })
+  return () => { active = false; stop?.() }
+}
+
+/** The memo's records as the member may read them now (null: not readable any more; never a title kept by とまり). */
+export async function readMemoRecords(companyId: string, recordIds: string[], reads: TomariReads = window.electronAPI): Promise<Record<string, ConsultationTopic | null> | null> {
+  if (!recordIds.length) return {}
+  try {
+    const answer = await reads.getConsultationTopics(companyId, recordIds)
+    return answer?.success ? answer.topics : null
+  } catch { return null }
+}
+
+const refused = async <T>(run: () => Promise<T | null>): Promise<T | null> => { try { return await run() } catch { return null } }
+
+export const setTomariMemoLine = (companyId: string, lineId: string, text: string, writes: TomariWrites = window.electronAPI) =>
+  refused(() => writes.setTomariMemoLine(companyId, lineId, text))
+
+export const forgetTomariMemoLine = (companyId: string, lineId: string, writes: TomariWrites = window.electronAPI) =>
+  refused(() => writes.forgetTomariMemoLine(companyId, lineId))
+
+export const forgetAllTomari = (companyId: string, conversationId: string, writes: TomariWrites = window.electronAPI) =>
+  refused(() => writes.forgetAllTomari(companyId, conversationId))
+
+/** Reading the member's key that calls とまり (T14 keeps it in main per account). */
+export type TomariKeyReads = ElectronPort<'getTomariSettings'>
+
+/** The member's chosen call key; null = none chosen (the platform's default) or not readable now. */
+export async function readTomariCallKey(reads: TomariKeyReads = window.electronAPI): Promise<TomariCallKey | null> {
+  try { return (await reads.getTomariSettings())?.settings.callKey ?? null } catch { return null }
+}
+
+export async function continueTomari(companyId: string, conversationId: string, writes: TomariWrites = window.electronAPI): Promise<boolean> {
+  try { return await writes.continueTomari(companyId, conversationId) } catch { return false }
+}
+
+// 「頼んだこと」 above the inbox (piece T12, features/tomari/asked-ipc.ts): main window only, where とまり is shown.
+export type TomariAskedReads = ElectronPort<'getTomariAsked' | 'onTomariChanged' | 'getConsultationTopics' | 'getHandedConsultations'>
+export type TomariAskedWrites = ElectronPort<'markOwnWords' | 'answerTomariAsked' | 'tomariCardAnswered' | 'observeTomariHandoff'>
+
+/** The member's 「頼んだこと」 in this company (null: とまり not shown, or not readable now). */
+export async function getTomariAsked(companyId: string, reads: TomariAskedReads = window.electronAPI): Promise<TomariAskedView | null> {
+  try { return (await reads.getTomariAsked(companyId)) ?? null } catch { return null }
+}
+
+/** ⑥ The consultations とまり started for the member (ids only, T7's hand-off record; none while とまり is not shown). */
+export async function getHandedConsultations(companyId: string, reads: TomariAskedReads = window.electronAPI): Promise<string[]> {
+  try { return (await reads.getHandedConsultations(companyId)) ?? [] } catch { return [] }
+}
+
+/**
+ * Each linked record's own title as the member may read it now (null: cannot read it now); null when nothing could be
+ * asked (offline). Never a title kept by とまり.
+ */
+export async function readAskedRecordTitles(companyId: string, recordIds: readonly string[], reads: TomariAskedReads = window.electronAPI): Promise<Record<string, string | null> | null> {
+  if (!recordIds.length) return {}
+  try {
+    const answer = await reads.getConsultationTopics(companyId, [...recordIds])
+    if (!answer?.success) return null
+    const out: Record<string, string | null> = {}
+    for (const id of recordIds) {
+      if (!(id in answer.topics)) continue
+      const topic = answer.topics[id]
+      // The record itself: its own look, or — when it is a 案件 — the bundle look (which is then itself).
+      out[id] = topic ? (topic.own ? topic.own.title : topic.bundle?.title ?? null) : null
+    }
+    return out
+  } catch { return null }
+}
+
+/**
+ * ① ［伝える］ on a 「あなたの番です」 row: a mark for exactly these words at this real press, in とまり's conversation
+ * (`chat:markOwnWords`), then main hands them to the consultation's next turn. Without a mark nothing is sent.
+ */
+export async function answerTomariAsked(companyId: string, conversationId: string, requestId: string, words: string, writes: TomariAskedWrites = window.electronAPI): Promise<TomariAnswerResult> {
+  try {
+    const mark = (await writes.markOwnWords(companyId, conversationId, words)).mark
+    if (!mark) return { ok: false, reason: 'not-pressed' }
+    return await writes.answerTomariAsked(companyId, requestId, words, mark)
+  } catch { return { ok: false, reason: 'failed' } }
+}
+
+/** Today's status (state and kind, no words) of a handed consultation open in a tab とまり did not start (main translates it). */
+export async function observeTomariHandoff(companyId: string, sessionId: string, status: { state: TomariLiveStatus['state']; kind?: TomariLiveStatus['kind'] }, writes: TomariAskedWrites = window.electronAPI): Promise<void> {
+  try { await writes.observeTomariHandoff(companyId, sessionId, status) } catch { /* the next change tells it again */ }
+}
+
+/** A settle card in とまり's conversation was pressed or declined (bookkeeping: its 「まだ押していないカード」). */
+export async function tomariCardAnswered(companyId: string, cardId: string, writes: TomariAskedWrites = window.electronAPI): Promise<void> {
+  try { await writes.tomariCardAnswered(companyId, cardId) } catch { /* the count catches up with the next answer */ }
+}

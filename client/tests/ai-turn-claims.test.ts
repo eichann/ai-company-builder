@@ -330,3 +330,14 @@ test('a task whose wait is over is claimed from 準備中 as the wait-over step 
   assert.deepEqual(await claimsFor(waiting).claim(COMPANY, TASK, 4, 'conversation-cccc'), { claimed: false, reason: 'taken' })
   assert.equal(waiting.calls.filter(c => c.endsWith('/ai-run-claims')).length, 0)
 })
+
+test('「伝える」 refuses a consultation a run of this app is in, only while the run is held', async () => {
+  const server = fakeServer()
+  const pc = claimsFor(server)
+  assert.equal(pc.runsConversation('conversation-aaaa'), false)
+  assert.deepEqual(await pc.claim(COMPANY, RECORD, 3, 'conversation-aaaa'), { claimed: true, version: 4 })
+  assert.equal(pc.runsConversation('conversation-aaaa'), true)
+  assert.equal(pc.runsConversation('conversation-bbbb'), false)
+  await pc.settle(COMPANY, RECORD)
+  assert.equal(pc.runsConversation('conversation-aaaa'), false)
+})

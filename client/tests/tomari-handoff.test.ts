@@ -1,0 +1,366 @@
+/**
+ * とまり hands a request to an ordinary consultation (とまり design 2026-11-30 §3-4, §5-4, §6-3, N6, piece T7;
+ * client/shared/tomari-handoff.ts, electron/features/tomari/handoff.ts, handoff-tool.ts, electron/features/chat/hidden-starts.ts).
+ * Guards:
+ * - one consultation per request: the same request again, or a second call in one turn, never starts a second;
+ * - written before it starts: 「待っています」 before the window is asked, `working` with the tab's conversation before
+ *   the first message is handed out — a write that fails starts nothing;
+ * - at most three work at once, the rest wait (and start when one is done); two whose folders overlap never work together;
+ *   a day's wait ends as 「始めませんでした」;
+ * - closing the tab or window is 「止まりました」 and nothing starts it again; a start whose AI never worked stopped;
+ * - work started for one sign-in writes nothing once it changed (not into the next person's file, not into the first's);
+ * - the status comes from today's rule only (`tomariHandoffAfter`), and 「見た」 is today's unseen → idle;
+ * - the app's lines say fixed words, no title; a seen result adds none;
+ * - only where とまり is shown (T10's gate), and only in a turn of the member's own words: otherwise nothing is written
+ *   or started;
+ * - a line the app put in survives the screen's next save of its older copy;
+ * - the main-window mouth: a start is claimed once, from the main window only; a tab left for its own window is followed
+ *   there, not ended; the main window closing ends the rest.
+ */
+import { test, after } from 'node:test'
+import assert from 'node:assert/strict'
+import path from 'node:path'
+import { makeTempDir, removeTempDir } from '../../shared/testing/temp-dirs'
+import { createTomariStore } from '../electron/features/tomari/store'
+import { createTomariHandoffs } from '../electron/features/tomari/handoff'
+import { createTomariHandoffTool } from '../electron/features/tomari/handoff-tool'
+import { registerHiddenStarts, type HiddenStartOwner } from '../electron/features/chat/hidden-starts'
+import {
+  TOMARI_HANDOFF_LIMITS, TOMARI_HANDOFF_LINE_WORDS, tomariFoldersOverlap, tomariHandoffAfter, tomariHandoffFolder, tomariHandoffStarts,
+  type TomariHandoffLive,
+} from '../shared/tomari-handoff'
+import type { ChatWindowStatus } from '../shared/chat-windows'
+
+const roots: string[] = []
+after(() => { for (const r of roots) removeTempDir(r) })
+
+function world() {
+  const root = makeTempDir('acb-tomari-handoff-')
+  roots.push(root)
+  let user: string | null = 'user_a'
+  let session: string[] = ['cookie-user_a']
+  let clock = 1_000_000
+  const store = createTomariStore({ dir: () => path.join(root, 'tomari'), userId: () => user, session: () => session, now: () => clock, log: { warn: () => {} } })
+  /** What the main window was asked to start, and the owners main handed in. */
+  const offered: Array<{ startId: string; owner: HiddenStartOwner; requestInFile: string | undefined }> = []
+  let window = true
+  let n = 0
+  const starts = {
+    start(owner: HiddenStartOwner) {
+      if (!window) return null
+      const startId = `start${++n}`
+      const view = store.read('co1')
+      offered.push({ startId, owner, requestInFile: view?.state.requests.at(-1)?.handoff?.status })
+      return startId
+    },
+    cancel: () => {},
+    forget: () => {},
+  }
+  let ids = 0
+  const handoffs = createTomariHandoffs({ store, starts, now: () => clock, newId: () => `sess-placeholder-${++ids}`, log: { warn: () => {} } })
+  return {
+    store, handoffs, offered,
+    handle: () => store.forSignedIn('co1')!,
+    signIn: (u: string) => { user = u; session = [`cookie-${u}`] },
+    noWindow: () => { window = false },
+    tick: (ms: number) => { clock += ms },
+    request: (id: string) => store.read('co1')?.state.requests.find(r => r.id === id) ?? null,
+    lines: () => (store.read('co1')?.messages ?? []).filter(m => m.id.startsWith('tl-')),
+  }
+}
+
+/** A turn of the member's own words (T4); `null` = an app line, a resume, a re-delivery. */
+const OWN = { ownWords: { kind: 'own-words' as const, texts: ['会議の準備をして'] } }
+const job = (requestId: string, folder: string | null = null) => ({ requestId, title: '会議の準備', message: '来週の会議の議題を作って', folder })
+const status = (state: ChatWindowStatus['state'], kind?: ChatWindowStatus['kind']) => ({ state, ...(kind ? { kind } : {}) })
+
+test('one consultation per request: the same request again, or a second call in the turn, starts nothing more', async () => {
+  const w = world()
+  const h = w.handle()
+  assert.deepEqual(w.handoffs.handOff(h, job('req-1')), { ok: true, waiting: false })
+  assert.equal(w.handoffs.handOff(h, job('req-1')).ok, true)
+  assert.equal(w.offered.length, 1)
+  // A claim taken twice: the second is refused.
+  assert.equal(w.offered[0].owner.claim('conv-1'), '来週の会議の議題を作って')
+  assert.equal(w.offered[0].owner.claim('conv-2'), null)
+  // The tool: one per turn, the second call answers as the first did.
+  const tool = createTomariHandoffTool({ store: w.store, handoffs: w.handoffs, shown: async () => true, newId: () => `turn-${w.offered.length}-${Math.random().toString(36).slice(2, 8)}` }, 'co1', OWN)
+  const first = await tool.execute('tomari_hand_off', { title: '資料', message: '資料を作って', folder: '営業' })
+  const second = await tool.execute('tomari_hand_off', { title: '別の資料', message: '別のを作って', folder: '総務' })
+  assert.equal(second, first)
+  assert.equal(w.offered.length, 2)
+})
+
+test('written before it starts: waiting in the file when the window is asked, working with the conversation before the message goes', () => {
+  const w = world()
+  w.handoffs.handOff(w.handle(), job('req-1'))
+  assert.equal(w.offered[0].requestInFile, 'queued')
+  assert.equal(w.offered[0].owner.claim('conv-1') !== null, true)
+  const r = w.request('req-1')!
+  assert.equal(r.handoff!.status, 'working')
+  assert.equal(r.handoff!.sessionId, 'conv-1')
+  assert.equal(r.state, 'working')
+  // No main window to ask: it waits (and starts when asked again).
+  const w2 = world()
+  w2.noWindow()
+  assert.deepEqual(w2.handoffs.handOff(w2.handle(), job('req-1')), { ok: true, waiting: true })
+  assert.equal(w2.request('req-1')!.handoff!.status, 'queued')
+})
+
+test('a write that fails starts nothing: another sign-in before the claim gets no message', () => {
+  const w = world()
+  w.handoffs.handOff(w.handle(), job('req-1'))
+  w.signIn('user_b')
+  assert.equal(w.offered[0].owner.claim('conv-1'), null)
+  assert.equal(w.store.read('co1')?.state.requests.length, 0)
+  // The first write fails (a disk error): nothing is asked of the window.
+  const v = world()
+  const refusing = { ...v.handle(), putRequest: () => false }
+  assert.equal(v.handoffs.handOff(refusing, job('req-1')).ok, false)
+  assert.equal(v.offered.length, 0)
+})
+
+test('at most three work at once; the fourth waits and starts when one is done', () => {
+  const w = world()
+  const h = w.handle()
+  for (const [i, folder] of ['営業', '総務', '経理', '人事'].entries()) w.handoffs.handOff(h, job(`req-${i}`, folder))
+  assert.equal(w.offered.length, TOMARI_HANDOFF_LIMITS.running)
+  assert.equal(w.request('req-3')!.state, 'waiting')
+  w.offered.forEach((o, i) => o.owner.claim(`conv-${i}`))
+  for (const o of w.offered) o.owner.status(status('working'))
+  assert.equal(w.offered.length, 3)
+  w.offered[0].owner.status(status('unseen'))
+  assert.equal(w.offered.length, 4)
+  assert.equal(w.offered[3].owner.title, '会議の準備')
+})
+
+test('two jobs in overlapping folders never work together; a job writing no files overlaps none', () => {
+  const w = world()
+  const h = w.handle()
+  w.handoffs.handOff(h, job('req-a', '営業'))
+  w.handoffs.handOff(h, job('req-b', '営業/見積'))
+  w.handoffs.handOff(h, job('req-c', null))
+  assert.deepEqual(w.offered.map(o => o.owner.claim(`conv-${o.startId}`)).length, 2)
+  assert.equal(w.request('req-b')!.handoff!.status, 'queued')
+  // The first ends: the second starts.
+  w.offered[0].owner.status(status('working'))
+  w.offered[0].owner.status(status('idle'))
+  assert.equal(w.offered.length, 3)
+  // Waiting for an approval in the middle of its turn, it keeps its folder (the turn goes on once answered)…
+  // (offered: 営業, none, 営業/見積 — the third started once the first ended)
+  w.offered[2].owner.claim('conv-b')
+  w.offered[2].owner.status(status('working'))
+  w.handoffs.handOff(h, job('req-d', '営業/見積/表'))
+  w.offered[2].owner.status(status('needs-you', 'approve'))
+  assert.equal(w.offered.length, 3)
+  // …but 「確認をお願いします」 comes after the turn ended: the folder is free.
+  w.offered[2].owner.status(status('needs-you', 'review'))
+  assert.equal(w.offered.length, 4)
+  assert.equal(tomariFoldersOverlap('', '営業'), true)
+  assert.equal(tomariFoldersOverlap('営業', '総務'), false)
+  assert.equal(tomariFoldersOverlap(null, ''), false)
+  assert.equal(tomariHandoffFolder('../外'), undefined)
+  assert.equal(tomariHandoffFolder('/営業/見積/'), '営業/見積')
+})
+
+test('a day of waiting ends as 「始めませんでした」 with the app\'s line; a start whose AI never worked stopped', () => {
+  const w = world()
+  w.noWindow()
+  w.handoffs.handOff(w.handle(), job('req-1'))
+  w.tick(TOMARI_HANDOFF_LIMITS.waitMs)
+  w.handoffs.tick()
+  assert.equal(w.request('req-1')!.handoff!.status, 'notStarted')
+  assert.equal(w.request('req-1')!.state, 'stopped')
+  assert.deepEqual(w.lines().map(l => l.content), [TOMARI_HANDOFF_LINE_WORDS.stopped])
+
+  const v = world()
+  v.handoffs.handOff(v.handle(), job('req-1'))
+  v.offered[0].owner.claim('conv-1')
+  v.offered[0].owner.status(status('idle'))
+  v.tick(TOMARI_HANDOFF_LIMITS.startMs)
+  v.handoffs.tick()
+  assert.equal(v.request('req-1')!.handoff!.status, 'failed')
+  // Given up on: a late start is not followed (it neither comes back to life nor holds a slot).
+  v.offered[0].owner.status(status('working'))
+  assert.equal(v.request('req-1')!.handoff!.status, 'failed')
+  for (const id of ['req-2', 'req-3', 'req-4']) v.handoffs.handOff(v.handle(), job(id))
+  assert.equal(v.offered.length, 4)
+})
+
+test('closing it is 止まりました and nothing starts it again', () => {
+  const w = world()
+  w.handoffs.handOff(w.handle(), job('req-1', '営業'))
+  w.offered[0].owner.claim('conv-1')
+  w.offered[0].owner.status(status('working'))
+  w.offered[0].owner.closed()
+  assert.equal(w.request('req-1')!.handoff!.status, 'interrupted')
+  assert.equal(w.request('req-1')!.state, 'stopped')
+  w.offered[0].owner.status(status('working'))
+  w.tick(TOMARI_HANDOFF_LIMITS.startMs * 2)
+  w.handoffs.tick()
+  w.handoffs.handOff(w.handle(), job('req-1', '営業'))
+  assert.equal(w.offered.length, 1)
+  assert.equal(w.request('req-1')!.handoff!.status, 'interrupted')
+  // Closed after it finished: it stays finished.
+  const v = world()
+  v.handoffs.handOff(v.handle(), job('req-1'))
+  v.offered[0].owner.claim('conv-1')
+  v.offered[0].owner.status(status('working'))
+  v.offered[0].owner.status(status('unseen'))
+  v.offered[0].owner.closed()
+  assert.equal(v.request('req-1')!.handoff!.status, 'finished')
+})
+
+test('a request left working by a sign-in that is gone is 止まりました when the next request comes', () => {
+  const w = world()
+  w.handoffs.handOff(w.handle(), job('req-1'))
+  w.offered[0].owner.claim('conv-1')
+  w.signIn('user_b')
+  w.signIn('user_a')
+  w.handoffs.handOff(w.handle(), job('req-2'))
+  assert.equal(w.request('req-1')!.handoff!.status, 'interrupted')
+})
+
+test('work started for one sign-in writes nothing once it changed', () => {
+  const w = world()
+  w.handoffs.handOff(w.handle(), job('req-1'))
+  w.offered[0].owner.claim('conv-1')
+  const before = JSON.stringify(w.store.read('co1'))
+  w.signIn('user_b')
+  w.offered[0].owner.status(status('working'))
+  w.offered[0].owner.status(status('unseen'))
+  assert.equal(w.store.read('co1')?.state.requests.length, 0)
+  w.signIn('user_a')
+  const now = w.store.read('co1')!
+  assert.equal(now.state.requests[0].handoff!.status, JSON.parse(before).state.requests[0].handoff.status)
+  assert.equal(now.messages.length, 0)
+})
+
+test('the status comes from today\'s rule; 「見た」 is today\'s unseen → idle, and lines follow', () => {
+  const live = (status: TomariHandoffLive['facts']['status'], sawWorking = true, resultSeen = false): TomariHandoffLive =>
+    ({ facts: { status, resultSeen }, sawWorking, last: null })
+  assert.equal(tomariHandoffAfter(live('working', false), status('working')).facts.status, 'working')
+  assert.equal(tomariHandoffAfter(live('working'), status('needs-you', 'approve')).facts.status, 'needsYou')
+  assert.equal(tomariHandoffAfter(live('working'), status('needs-you', 'review')).facts.status, 'needsYou')
+  assert.equal(tomariHandoffAfter(live('working'), status('failed')).facts.status, 'failed')
+  assert.deepEqual(tomariHandoffAfter(live('working'), status('unseen')).facts, { status: 'finished', resultSeen: false })
+  assert.deepEqual(tomariHandoffAfter(live('finished'), status('idle')).facts, { status: 'finished', resultSeen: true })
+  // The fresh tab's idle before its first message is no finish.
+  assert.equal(tomariHandoffAfter(live('working', false), status('idle')).facts.status, 'working')
+  // Closing: while working or asking it stops; after a finish, or while 「確認をお願いします」 waits, it does not.
+  assert.equal(tomariHandoffAfter(live('working'), 'closed').facts.status, 'interrupted')
+  const asking = tomariHandoffAfter(live('working'), status('needs-you', 'question'))
+  assert.equal(tomariHandoffAfter(asking, 'closed').facts.status, 'interrupted')
+  const review = tomariHandoffAfter(live('working'), status('needs-you', 'review'))
+  assert.equal(tomariHandoffAfter(review, 'closed').facts.status, 'needsYou')
+  // Stopped ones never move again.
+  assert.equal(tomariHandoffAfter(live('interrupted'), status('working')).facts.status, 'interrupted')
+
+  const w = world()
+  w.handoffs.handOff(w.handle(), job('req-1'))
+  w.offered[0].owner.claim('conv-1')
+  w.offered[0].owner.status(status('working'))
+  w.offered[0].owner.status(status('needs-you', 'question'))
+  w.offered[0].owner.status(status('working'))
+  w.offered[0].owner.status(status('unseen'))
+  assert.equal(w.request('req-1')!.state, 'result')
+  w.offered[0].owner.status(status('idle'))
+  assert.equal(w.request('req-1')!.state, 'done')
+  assert.deepEqual(w.lines().map(l => l.content), [TOMARI_HANDOFF_LINE_WORDS.yourTurn, TOMARI_HANDOFF_LINE_WORDS.finished])
+  for (const l of w.lines()) {
+    assert.equal(l.role, 'assistant')
+    assert.equal((l as { appLine?: true }).appLine, true)
+    assert.doesNotMatch(l.content, /会議の準備/)
+  }
+  // ⑥ 「とまりから」: the consultation it started, by id.
+  assert.deepEqual(w.handoffs.handedConsultations('co1'), ['conv-1'])
+})
+
+test('the queue\'s rule alone: oldest first, within the slots, a clock turned back never expires one', () => {
+  const waiting = [
+    { requestId: 'b', folder: '総務', queuedAt: 20 },
+    { requestId: 'a', folder: '営業', queuedAt: 10 },
+    { requestId: 'c', folder: '営業', queuedAt: 30 },
+  ]
+  assert.deepEqual(tomariHandoffStarts(waiting, [], 40), { start: ['a', 'b'], expired: [] })
+  assert.deepEqual(tomariHandoffStarts(waiting, [{ folder: null }, { folder: null }], 40).start, ['a'])
+  assert.deepEqual(tomariHandoffStarts(waiting, [], 0).expired, [])
+})
+
+test('the main-window mouth: one claim from the main window; a tab gone to its own window is followed there', () => {
+  const handlers = new Map<string, (...args: unknown[]) => unknown>()
+  const ipc = { handle: (channel: string, fn: (...args: unknown[]) => unknown) => { handlers.set(channel, fn) }, on: () => {} }
+  const sent: unknown[] = []
+  const inWindow = new Set<string>()
+  const timers: Array<() => void> = []
+  const starts = registerHiddenStarts(ipc as never, {
+    send: request => { sent.push(request); return true },
+    fromMainWindow: event => (event as { main: boolean }).main,
+    inOwnWindow: id => inWindow.has(id),
+    newId: () => `s${sent.length + 1}`,
+    later: (_ms, fn) => { timers.push(fn) },
+  })
+  const told: string[] = []
+  const owner: HiddenStartOwner = { companyId: 'co1', title: 't', claim: id => `first for ${id}`, status: s => told.push(s.state), closed: () => told.push('closed') }
+  const startId = starts.start(owner)!
+  const main = { main: true }
+  assert.equal(handlers.get('chat:hiddenClaim')!({ main: false }, startId, 'conv-1'), null)
+  assert.deepEqual(handlers.get('chat:hiddenClaim')!(main, startId, 'conv-1'), { message: 'first for conv-1' })
+  assert.equal(handlers.get('chat:hiddenClaim')!(main, startId, 'conv-1'), null)
+  assert.equal(handlers.get('chat:hiddenStatus')!({ main: false }, startId, { state: 'working', line: '' }), false)
+  handlers.get('chat:hiddenStatus')!(main, startId, { state: 'working', line: '' })
+  // 「別ウィンドウで開く」 takes the tab away first, then opens the window: the tab's `closed` comes first.
+  handlers.get('chat:hiddenStatus')!(main, startId, 'closed')
+  inWindow.add('conv-1')
+  for (const fn of timers.splice(0)) fn()
+  starts.windowStatus('co1', 'conv-1', { state: 'unseen', line: '' })
+  starts.mainWindowClosed()
+  assert.deepEqual(told, ['working', 'unseen'])
+  starts.windowClosed('co1', 'conv-1')
+  assert.deepEqual(told, ['working', 'unseen', 'closed'])
+  // The main window closing ends one shown in no window of its own.
+  const second = starts.start({ ...owner, closed: () => told.push('second closed') })!
+  handlers.get('chat:hiddenClaim')!(main, second, 'conv-2')
+  starts.mainWindowClosed()
+  assert.equal(told.at(-1), 'second closed')
+  // A tab closed with no window to go to ends once the grace is over.
+  const third = starts.start({ ...owner, closed: () => told.push('third closed') })!
+  handlers.get('chat:hiddenClaim')!(main, third, 'conv-3')
+  handlers.get('chat:hiddenStatus')!(main, third, 'closed')
+  assert.notEqual(told.at(-1), 'third closed')
+  for (const fn of timers.splice(0)) fn()
+  assert.equal(told.at(-1), 'third closed')
+})
+
+test('only where とまり is shown: otherwise the tool writes and starts nothing', async () => {
+  const w = world()
+  let shown = false
+  const tool = createTomariHandoffTool({ store: w.store, handoffs: w.handoffs, shown: async () => shown, newId: () => 'turn-1' }, 'co1', OWN)
+  assert.match(await tool.execute('tomari_hand_off', { title: '資料', message: '資料を作って', folder: null }), /error/)
+  assert.equal(w.offered.length, 0)
+  assert.equal(w.store.read('co1')?.state.requests.length, 0)
+  shown = true
+  assert.match(await tool.execute('tomari_hand_off', { title: '資料', message: '資料を作って', folder: null }), /handed/)
+  assert.equal(w.offered.length, 1)
+})
+
+test('a line the app put in survives the screen saving the copy it read before', () => {
+  const w = world()
+  w.handoffs.handOff(w.handle(), job('req-1'))
+  const screenCopy = w.store.read('co1')!.messages
+  w.offered[0].owner.claim('conv-1')
+  w.offered[0].owner.status(status('working'))
+  w.offered[0].owner.status(status('unseen'))
+  assert.equal(w.lines().length, 1)
+  const mine = { id: 'm-1', role: 'user' as const, content: 'ありがとう', timestamp: '2026-11-30T10:00:00.000Z' }
+  assert.equal(w.handle().saveConversation({ messages: [...screenCopy, mine], draft: '', agentSession: null }), true)
+  assert.deepEqual(w.store.read('co1')!.messages.map(m => m.id), ['m-1', w.lines()[0].id])
+})
+
+test('only in a turn of the member\'s own words: an app line or a resume hands nothing on', async () => {
+  const w = world()
+  const tool = createTomariHandoffTool({ store: w.store, handoffs: w.handoffs, shown: async () => true, newId: () => 'turn-1' }, 'co1', { ownWords: null })
+  assert.match(await tool.execute('tomari_hand_off', { title: '資料', message: '資料を作って', folder: null }), /error/)
+  assert.equal(w.offered.length, 0)
+  assert.equal(w.store.read('co1')?.state.requests.length, 0)
+})

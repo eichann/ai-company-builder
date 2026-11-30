@@ -151,6 +151,13 @@ test('chat request body: dropped records go with one send only', () => {
   assert.equal(buildChatRequestBody(s).droppedRecordIds, undefined)
 })
 
+// 「本人の頼み」's marks belong to the message sent at that press: a later request (a retry, the next turn) never carries them.
+test('chat request body: the own-words marks go with one request only', () => {
+  const s = sources({ pendingOwnWordsMarks: { current: ['mark-1'] } })
+  assert.deepEqual(buildChatRequestBody(s).ownWordsMarks, ['mark-1'])
+  assert.equal(buildChatRequestBody(s).ownWordsMarks, undefined)
+})
+
 // The transport is made once: a 「返事の形」 switched mid-consultation must reach the next request, and ふつう sends nothing.
 test('chat request body: 「返事の形」 is read when each request is made; the plain reply sends nothing', () => {
   const replyStyle: { current: 'plain' | 'rich' } = { current: 'plain' }

@@ -24,11 +24,14 @@ import type { WebResearchTools } from './web-research/tools'
 import { createSecondOpinionBudget, createSecondOpinionTools, secondOpinionTurn } from './agents/second-opinion'
 import type { SecondOpinionRequest, SecondOpinionResult } from './agents/second-opinion-runner'
 import { SECOND_OPINION_PART_TYPE, askedTargets, latestMemberText, secondOpinionForbiddenInstructions, secondOpinionInstructions } from '../shared/agents/second-opinion'
+import { appLineOf, type OwnWords } from '../shared/own-words'
+import { RELAY_CARD_PART_TYPE, type RelayCardRef } from '../shared/relay-card'
+import { isRelayedMessage, RELAY_TARGET_BUSY } from '../shared/relay'
 import { recoverSessionModel } from './agents/recovery'
 import type { HandoffRecovery } from '../shared/handoff'
 import { resumeSession, agentInputMessages } from './agents/session'
 import type { AgentSession, AuthMode } from '../shared/agent'
-import { Hono } from 'hono'
+import { Hono, type Context } from 'hono'
 import { serve } from '@hono/node-server'
 import { cors } from 'hono/cors'
 import {
@@ -57,6 +60,7 @@ import { createChatTurns } from './chat-turns'
 import { turnToolEvents } from './agents/tool-events'
 import { FILE_LINKED_PART_TYPE, taskTopicInstructions, taskTopicOf } from '../shared/consultation-task'
 import { SHARE_PROPOSAL_PART_TYPE, type ShareProposalCardRef } from '../shared/share-proposals'
+import { SETTLE_PROPOSAL_PART_TYPE, type SettleProposalCardRef } from '../shared/settle-proposals'
 import { RECORD_TOOLS_MISSING_PART_TYPE, recordToolsMissingInstructions, type RecordToolsMissingReason } from '../shared/record-tools-missing'
 import { replyPageFolderOf, replyStyleInstruction } from '../shared/reply-style'
 import { droppedRecordIdsOf, droppedRecordsContext, recordTopicInstructions, withTextBeforeLatestUserMessage } from '../shared/record-drop'
@@ -107,11 +111,16 @@ export interface ChatServerConfig extends AgentHost {
   bindPluginStep?: (companyId: string, conversationId: string, step: { recordId: string; pluginId: string; step: string }) => Promise<boolean>
   pluginStepTools?: (conversationId: string, step: string) => AiTurnToolCeiling | null
   /**
+   * 「本人の頼み」 (shared/own-words.ts): the turn's own words, from the marks main issued at the person's presses —
+   * each used up here, whatever the answer. Absent = no turn is ever the person's own request.
+   */
+  redeemOwnWords?: (markIds: unknown, target: { companyId: string; conversationId: string; text: string }) => OwnWords | null
+  /**
    * A business plugin step's run or consultation (plugin-steps.md "The deliverable folder"): the
    * folder under `<department>/.personal/` its writes are held to this turn; null = an ordinary one.
    */
   stepWriteArea?: (companyId: string, conversationId: string) => Promise<string | WriteArea | null>
-  createRecordTools?: (request: { companyId: string; conversationId: string; agent: string; actions: boolean; requireRun?: boolean; memberTurn?: boolean; renewExpired?: boolean; onAskedClose?: (card: AiAskedCard) => void; companyRoot?: string; department?: string | null; companyScreen?: boolean; largeContext?: boolean; onOperationCard?: (card: PluginOperationCard) => void; onApprovalCard?: (card: ApprovalCardRef) => void; onBundleChoice?: (card: MinutesBundleChoiceCard) => void; onMailDraft?: (card: MailDraftCard) => void; onDriveOverwrite?: (card: DriveOverwriteCard) => void; jobProposals?: boolean; onJobProposalCard?: (card: JobProposalCardRef) => void; onShareProposal?: (card: ShareProposalCardRef) => void }, signal: AbortSignal) => Promise<RecordTools | { unavailable: RecordToolsMissingReason | 'no-run' } | null>
+  createRecordTools?: (request: { companyId: string; conversationId: string; agent: string; actions: boolean; requireRun?: boolean; memberTurn?: boolean; renewExpired?: boolean; onAskedClose?: (card: AiAskedCard) => void; companyRoot?: string; department?: string | null; companyScreen?: boolean; largeContext?: boolean; onOperationCard?: (card: PluginOperationCard) => void; onApprovalCard?: (card: ApprovalCardRef) => void; onBundleChoice?: (card: MinutesBundleChoiceCard) => void; onMailDraft?: (card: MailDraftCard) => void; onDriveOverwrite?: (card: DriveOverwriteCard) => void; jobProposals?: boolean; onJobProposalCard?: (card: JobProposalCardRef) => void; onShareProposal?: (card: ShareProposalCardRef) => void; onSettleProposal?: (card: SettleProposalCardRef) => void; ownWords?: OwnWords | null; onRelayCard?: (card: RelayCardRef) => void }, signal: AbortSignal) => Promise<RecordTools | { unavailable: RecordToolsMissingReason | 'no-run' } | null>
   /**
    * The consultation's topic as stored (chat history): the task its new files are linked to
    * (consultation-task.ts). Read at each new file, so a task the AI made earlier in the turn counts.
@@ -383,8 +392,8 @@ export async function startChatServer(config: ChatServerConfig) {
   })
 
   // POST /api/chat
-  app.post('/api/chat', async (c) => {
-    const body = await c.req.json()
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any -- the request body as parsed, read field by field below
+  const chatTurn = async (c: Context, body: any) => {
     const {
       messages,
       systemPrompt,
@@ -407,6 +416,7 @@ export async function startChatServer(config: ChatServerConfig) {
       todayFolder: requestedTodayFolder,
       droppedRecordIds: requestedDroppedRecords,
       replyStyle,
+      ownWordsMarks,
     }: ChatRequestOptions & {
       messages: UIMessage[]
       systemPrompt?: string
@@ -415,6 +425,17 @@ export async function startChatServer(config: ChatServerConfig) {
 
     const authMode = requestedAuthMode || config.getAuthMode()
     if (!isAgentId(authMode)) return c.json({ error: '不明なAI接続方式です。' }, 400)
+    // 「本人の頼み」 for exactly this turn (chat-and-agents.md "The person's own words"): the person's latest words count
+    // only through the marks main issued at their press, redeemed here — used up first, whatever this request is — for
+    // this conversation and this very text. A step's run or consultation, a message the app composed or sent, a retry,
+    // a resume: none.
+    const ownText = Array.isArray(messages) ? latestMemberText(messages) : ''
+    const redeemed = ownWordsMarks !== undefined && config.redeemOwnWords
+      ? config.redeemOwnWords(ownWordsMarks, { companyId: companyId ?? '', conversationId: appSessionId ?? '', text: ownText }) : null
+    const ownWords = requestedStep === undefined && !requestedPluginStep && ownText.trim() !== '' ? redeemed : null
+    // A line the app inserted (shared/own-words.ts `appLineOf`) never starts the AI's turn.
+    const lastMessage = Array.isArray(messages) ? messages.at(-1) : undefined
+    if (lastMessage && appLineOf(lastMessage)) return c.json({ error: 'アプリが入れた行では AI は動きません。', code: 'APP_LINE_NO_TURN' }, 400)
     // Which Skill this consultation used (records.md "Which Skill"): seen in the AI action log's events.
     // 「毎週同じ時間にやりましょうか？」's count (jobs.md "Asking after repeats (PR D)"): connected below, only when this turn
     // offers the job proposal tools — an unattended run's or a step's Skill never counts.
@@ -566,7 +587,7 @@ export async function startChatServer(config: ChatServerConfig) {
     const stopSecondOpinion = () => secondOpinionAbort.abort()
     if (c.req.raw.signal.aborted) stopSecondOpinion(); else c.req.raw.signal.addEventListener('abort', stopSecondOpinion, { once: true })
     const runSecondOpinion = config.runSecondOpinion
-    const namedTargets = !aiTurnStep && connection.ownsConversation && runSecondOpinion && appSessionId && companyRootPath ? askedTargets(authMode, messages) : []
+    const namedTargets = ownWords && !aiTurnStep && connection.ownsConversation && runSecondOpinion && appSessionId && companyRootPath ? askedTargets(authMode, messages) : []
     // The company decides first (owner decision 2026-11-02): forbidden or unknown = no tool, so
     // nothing of the company reaches the other vendor from this turn.
     const secondOpinionAllowed = config.secondOpinionAllowed
@@ -633,14 +654,21 @@ export async function startChatServer(config: ChatServerConfig) {
         // A member's proposal of a time job (jobs.md "Member proposals"): only where the member is present — never an
         // unattended run or a step's consultation (the server refuses a run-bound token too). The card is the app's own.
         jobProposals: !aiTurnStep && !requestedPluginStep && !requestedStep && 'area' in stepLookup && !stepLookup.area,
-        // A turn the member started with their own words (records.md "The AI at the member's request"): never an unattended
-        // run or step, a step's consultation, or a message the app composed. The server drops the mark for a run's token too.
-        memberTurn: !aiTurnStep && !requestedPluginStep && requestedStep === undefined && 'area' in stepLookup && !stepLookup.area
-          && latestMemberText(messages).trim() !== '',
+        // A turn the member started with their own words (records.md "The AI at the member's request"): only with this
+        // turn's redeemed mark (`ownWords`), never an unattended run or step, a step's consultation, or a message the app
+        // composed. The server drops the mark for a run's token too.
+        memberTurn: ownWords !== null && !aiTurnStep && !requestedPluginStep && requestedStep === undefined && 'area' in stepLookup && !stepLookup.area,
         onAskedClose: card => injector.push({ type: AI_ASKED_PART_TYPE, id: `ai-asked-${card.id}`, data: card }),
         onJobProposalCard: card => injector.push({ type: JOB_PROPOSAL_PART_TYPE, id: `job-proposal-${card.id}`, data: card }),
         // 「部署に出す案」 (share-proposals.ts): the app's own card; only the member's press shares.
         onShareProposal: card => injector.push({ type: SHARE_PROPOSAL_PART_TYPE, id: `share-proposal-${card.id}`, data: card }),
+        // 「まとめて片づける案」 (settle-proposals.ts): the app's own card; only the member's press settles.
+        onSettleProposal: card => injector.push({ type: SETTLE_PROPOSAL_PART_TYPE, id: `settle-proposal-${card.id}`, data: card }),
+        // This turn's own words (the redeemed marks; none for a step's run or consultation, above), for a narrowed turn's
+        // own tools only: とまり's 「伝える」 decides with them (relay.ts).
+        ownWords,
+        // 「伝える」's card (relay-card.ts): the app's own card; a proposal goes only by the person's press on it.
+        onRelayCard: card => injector.push({ type: RELAY_CARD_PART_TYPE, id: `relay-card-${card.id}`, data: card }),
       }, c.req.raw.signal)).catch(() => ({ unavailable: 'unknown' as const })) ?? { unavailable: 'unknown' as const }
       : undefined
     const allRecords = prepared && !('unavailable' in prepared) ? prepared : undefined
@@ -773,7 +801,10 @@ export async function startChatServer(config: ChatServerConfig) {
     const recoveryEvent = (status: HandoffRecovery['status']) => {
       if (companyId && appSessionId) config.onRecovery?.(companyId, appSessionId, { status, usedMemo, at: new Date().toISOString() })
     }
-    const model = companyId && appSessionId && config.prepareRecovery && existingCliSessionId
+    // A connection may refuse the turn here (a narrowed conversation the agent cannot run, or its own refusal): the
+    // member reads why, and the turn and its record token end.
+    let model: ReturnType<typeof connection.createChatModel>
+    try { model = companyId && appSessionId && config.prepareRecovery && existingCliSessionId
       ? recoverSessionModel(connection, modelRequest, {
         prepare: () => config.prepareRecovery!(companyId, appSessionId, messages),
         started: value => { usedMemo = value; recoveryEvent('recovering') },
@@ -785,6 +816,7 @@ export async function startChatServer(config: ChatServerConfig) {
         finished: () => recoveryEvent('recovered'),
         failed: () => recoveryEvent('error'),
       }) : connection.createChatModel(modelRequest)
+    } catch (error) { turn?.end('failed'); void records?.close(); return c.json({ error: error instanceof Error ? error.message : String(error) }, 400) }
 
     // API key mode: add filesystem tools + optional skill tools
     const tools = (() => {
@@ -798,9 +830,9 @@ export async function startChatServer(config: ChatServerConfig) {
 
     let inputMessages = messages
     try {
-      if (connection.ownsConversation) inputMessages = agentInputMessages(messages, existingCliSessionId)
+      if (connection.ownsConversation) inputMessages = connection.inputMessages?.(messages, appSessionId) ?? agentInputMessages(messages, existingCliSessionId)
       else if (candidate && candidate.providerId !== authMode) inputMessages = agentInputMessages(messages)
-    } catch (error) { turn?.end('failed'); return c.json({ error: error instanceof Error ? error.message : String(error) }, 400) }
+    } catch (error) { turn?.end('failed'); void records?.close(); return c.json({ error: error instanceof Error ? error.message : String(error) }, 400) }
     const modelMessages = await convertToModelMessages(inputMessages)
 
     // Claude Code CLI mode with resume: send only the latest user message
@@ -926,6 +958,20 @@ export async function startChatServer(config: ChatServerConfig) {
       label: toolDisplayTransform(acbToolDisplays(records), companyRootPath || workingDirectory || undefined),
       onError: error => error instanceof Error ? error.message : 'AIとの接続でエラーが発生しました。',
     })
+  }
+
+  app.post('/api/chat', async (c) => {
+    const body = await c.req.json()
+    const sessionKey = body && typeof body.appSessionId === 'string' ? body.appSessionId as string : undefined
+    // Words another consultation passed here (relay.ts) are this consultation's next turn, never part of one being
+    // prepared or running: they wait (the tab sends them again when it ends). Every request holds its consultation from
+    // here until its response runs, so the two cannot interleave.
+    const last: unknown = body && Array.isArray(body.messages) ? body.messages.at(-1) : undefined
+    if (last && typeof last === 'object' && isRelayedMessage(last as { id?: unknown; role?: unknown }) && sessionKey && chatTurns.isBusy(sessionKey)) {
+      return c.json({ error: 'この相談の AI が作業中のため、伝える文は作業が終わってから届けます。', code: RELAY_TARGET_BUSY }, 409)
+    }
+    const release = sessionKey ? chatTurns.preparing(sessionKey) : () => {}
+    try { return await chatTurn(c, body) } finally { release() }
   })
 
   // GET /api/session/:appSessionId — return CLI session ID for persistence
@@ -1036,6 +1082,6 @@ ${transcript}
 
   // `turns.abort` / `abortAll` stop running turns from the main process (monitoring M2);
   // `runningCount` lets automatic sync wait while the AI works.
-  return { port, authToken, server, turns: { abort: chatTurns.abort, abortAll: chatTurns.abortAll, runningCount: chatTurns.runningCount } }
+  return { port, authToken, server, turns: { abort: chatTurns.abort, abortAll: chatTurns.abortAll, runningCount: chatTurns.runningCount, isRunning: chatTurns.isRunning } }
 }
 

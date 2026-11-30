@@ -3,6 +3,9 @@
 // its port as the last parameter, defaulting to window.electronAPI.
 import type { ElectronAPI, ElectronPort } from '../../shared/ipc/electron-api'
 import type { ShareProposalCardRef } from '../../../shared/share-proposals'
+import type { RelayCardAnswer, RelayCardRef, RelayCardStatus } from '../../../shared/relay-card'
+import { AI_ASKED_UNDO_STALE_CODES } from '../../../shared/ai-asked'
+import { SETTLE_PROPOSAL_NOTE, type SettleItemNow, type SettleOutcome, type SettleProposalCardRef } from '../../../shared/settle-proposals'
 
 /** Reading the chat history on this computer: summaries, one conversation, body search, changes. */
 export type ChatHistoryReads = ElectronPort<'getChatSessionSummaries' | 'getChatSession' | 'searchChatSessions' | 'onChatHistoryChanged'>
@@ -187,6 +190,78 @@ export function respondAgentInteraction(id: string, response: Args<'respondAgent
 
 export function respondToolApproval(toolUseId: string, approved: boolean, answers: AgentAnswers = window.electronAPI) {
   return answers.respondToolApproval(toolUseId, approved)
+}
+
+/** Asking main to mark the words sent at the person's press as theirs for one turn (shared/own-words.ts). */
+export type OwnWordsOutbound = ElectronPort<'markOwnWords'>
+
+/** The mark's id, or null (no press main saw, another window, a failing call): then the turn is not theirs. */
+export async function markOwnWords(companyId: string, conversationId: string, text: string, port: OwnWordsOutbound = window.electronAPI): Promise<string | null> {
+  try { return (await port.markOwnWords(companyId, conversationId, text)).mark ?? null }
+  catch { return null }
+}
+
+/** 「伝える」 (shared/relay.ts): words another consultation passed to one this window shows, and the tab's answers. */
+export type RelayDeliveryPort = ElectronPort<'onRelayOffer' | 'onRelayWithdrawn' | 'beginRelay' | 'requeueRelay' | 'settleRelay'>
+
+export function onRelayOffer(callback: Args<'onRelayOffer'>[0], port: RelayDeliveryPort = window.electronAPI) {
+  return port.onRelayOffer(callback)
+}
+
+export function onRelayWithdrawn(callback: Args<'onRelayWithdrawn'>[0], port: RelayDeliveryPort = window.electronAPI) {
+  return port.onRelayWithdrawn(callback)
+}
+
+/**
+ * Main wrote 「送るところ」 and the tab may send now (`go`); `later`: not now, still the tab's (or the call failed);
+ * `refused`: taken back, settled or another's — never sent.
+ */
+export async function beginRelay(relayId: string, companyId: string, sessionId: string, port: RelayDeliveryPort = window.electronAPI): Promise<'go' | 'later' | 'refused'> {
+  try {
+    const answer = await port.beginRelay(relayId, companyId, sessionId)
+    return answer.ok === true ? 'go' : answer.wait === true ? 'later' : 'refused'
+  } catch { return 'later' }
+}
+
+export async function requeueRelay(relayId: string, companyId: string, sessionId: string, port: RelayDeliveryPort = window.electronAPI): Promise<boolean> {
+  try { return (await port.requeueRelay(relayId, companyId, sessionId)).ok === true }
+  catch { return false }
+}
+
+export async function settleRelay(relayId: string, companyId: string, sessionId: string, outcome: 'delivered' | 'failed' | 'unsure', port: RelayDeliveryPort = window.electronAPI): Promise<boolean> {
+  try { return (await port.settleRelay(relayId, companyId, sessionId, outcome)).ok === true }
+  catch { return false }
+}
+
+/** The 「伝える」 card (shared/relay-card.ts) in the conversation the words come from: its relays now, and the presses. */
+export type RelayCardPort = ElectronPort<'getRelayCards' | 'onRelayChanged' | 'markOwnWords' | 'pressRelayCard' | 'withdrawRelayCard'>
+
+/** The cards' relays as main knows them (null: not answered — the card says so and offers nothing). */
+export async function readRelayCards(companyId: string, sourceSessionId: string, relayIds: string[], port: RelayCardPort = window.electronAPI): Promise<Record<string, RelayCardStatus> | null> {
+  try { return (await port.getRelayCards(companyId, sourceSessionId, relayIds)) ?? null }
+  catch { return null }
+}
+
+export function onRelayChanged(callback: Args<'onRelayChanged'>[0], port: RelayCardPort = window.electronAPI) {
+  return port.onRelayChanged(callback)
+}
+
+/**
+ * ［伝える］: a mark for exactly the card's words at this real press (`chat:markOwnWords`), then main sends the words and
+ * target it holds for the relay — never the card's copy (a copy that differs is refused).
+ */
+export async function pressRelayCard(card: RelayCardRef, port: RelayCardPort = window.electronAPI): Promise<RelayCardAnswer> {
+  try {
+    const mark = await markOwnWords(card.companyId, card.sourceSessionId, card.words, port)
+    if (!mark) return { ok: false, reason: 'not-pressed' }
+    return await port.pressRelayCard(card.id, card.companyId, card.sourceSessionId, mark)
+  } catch { return { ok: false, reason: 'refused' } }
+}
+
+/** ［やめる］ / ［取り消す］. */
+export async function withdrawRelayCard(card: RelayCardRef, port: RelayCardPort = window.electronAPI): Promise<RelayCardAnswer> {
+  try { return await port.withdrawRelayCard(card.id, card.companyId, card.sourceSessionId) }
+  catch { return { ok: false, reason: 'refused' } }
 }
 
 export function getChatServerInfo(reads: ChatServerReads = window.electronAPI) {
@@ -427,6 +502,62 @@ export async function pressShareProposal(card: ShareProposalCardRef, port: Share
   return r.code === 'VERSION_CONFLICT' ? { kind: 'changed' } : { kind: 'error', text: r.error }
 }
 
+/**
+ * 「まとめて片づける案」 (settle-proposals.ts): every read and write is the member's own, with their session in main — the
+ * titles and states read again as a plain read (`recordViews:topics`: never the card's 「開いた」 signal), each record to
+ * settle read again (`recordViews:card`) and acted on through the app's `tasks:act` at exactly the card's version, and
+ * ［取り消す］ the generic `tasks:undo` of the entry that press made. The AI has no path here.
+ */
+export type SettleProposalPort = ElectronPort<'getConsultationTopics' | 'getRecordCard' | 'actOnTask' | 'undoTaskAction'>
+
+export async function readSettleItems(card: SettleProposalCardRef, port: Pick<SettleProposalPort, 'getConsultationTopics'> = window.electronAPI): Promise<Record<string, SettleItemNow>> {
+  let r
+  try { r = await port.getConsultationTopics(card.companyId, card.items.map(i => i.recordId)) } catch { r = null }
+  const out: Record<string, SettleItemNow> = {}
+  for (const item of card.items) {
+    const topic = r?.success ? r.topics[item.recordId] : undefined
+    const look = topic ? topic.own ?? topic.bundle : null
+    out[item.recordId] = topic === undefined ? { kind: 'unknown' } : look ? { kind: 'seen', title: look.title, stateLabel: look.stateLabel ?? null } : { kind: 'unseen' }
+  }
+  return out
+}
+
+/**
+ * The one press: each record of `targets` (`settleTargets`: ticked and shown), in the card's order, read again (a record changed since the card was made is
+ * skipped, never acted on unseen) and acted on at the card's version. An unticked record is never read or touched.
+ */
+export async function pressSettleProposal(card: SettleProposalCardRef, targets: ReadonlySet<string>, port: Pick<SettleProposalPort, 'getRecordCard' | 'actOnTask'> = window.electronAPI): Promise<Record<string, SettleOutcome>> {
+  const out: Record<string, SettleOutcome> = {}
+  for (const item of card.items) {
+    if (!targets.has(item.recordId)) { out[item.recordId] = { kind: 'untouched' }; continue }
+    let now
+    try { now = await port.getRecordCard(card.companyId, item.recordId) } catch { now = null }
+    if (!now || !now.success) {
+      out[item.recordId] = now && now.notFound ? { kind: 'gone' } : { kind: 'error', text: now && !now.success ? now.error : 'サーバーにつながりませんでした。もう一度お試しください。' }
+      continue
+    }
+    if (now.card.version !== item.version) { out[item.recordId] = { kind: 'changed' }; continue }
+    let r
+    try { r = await port.actOnTask(card.companyId, item.recordId, { action: item.action, expectedVersion: item.version, note: SETTLE_PROPOSAL_NOTE }) } catch { r = null }
+    if (!r) out[item.recordId] = { kind: 'error', text: 'サーバーにつながりませんでした。もう一度お試しください。' }
+    else if (r.success) out[item.recordId] = { kind: 'done', undoVersion: r.entryVersion ?? null }
+    else out[item.recordId] = r.code === 'VERSION_CONFLICT' ? { kind: 'changed' } : { kind: 'error', text: r.error }
+  }
+  return out
+}
+
+/**
+ * ［取り消す］ of one record the press settled: the member's own undo of exactly that entry (as the AI-asked card's).
+ * `stale`: undone already or changed since (no use pressing again); any other refusal may be tried again.
+ */
+export async function undoSettled(companyId: string, recordId: string, entryVersion: number, port: AiAskedCardPort = window.electronAPI): Promise<{ kind: 'undone' } | { kind: 'stale' } | { kind: 'retry'; text: string }> {
+  let r
+  try { r = await undoAiAsked(companyId, recordId, entryVersion, port) } catch { r = null }
+  if (r?.success) return { kind: 'undone' }
+  if (r?.code && AI_ASKED_UNDO_STALE_CODES.includes(r.code)) return { kind: 'stale' }
+  return { kind: 'retry', text: r ? r.error : '取り消せませんでした。少し待ってから、もう一度押してください。' }
+}
+
 /** The record's state now, as the server answers it (null when it cannot be read): shown after a refused ［取り消す］. */
 export async function aiAskedStateNow(companyId: string, recordId: string, port: AiAskedCardPort = window.electronAPI): Promise<string | null> {
   try {
@@ -476,4 +607,22 @@ export async function readCompanyFolders(rootPath: string, reads: JobProposalCho
 
 export async function readCompanySkillFolders(rootPath: string, reads: JobProposalChoiceReads = window.electronAPI) {
   return reads.readDirectory(`${rootPath.replace(/\/+$/, '')}/.claude/skills`).catch(() => [])
+}
+
+/**
+ * Consultations main asks the main window to start behind the shown one (main's `features/chat/hidden-starts.ts`):
+ * the request, the tab's one claim (the first message, or null), and its status until it closes.
+ */
+export type HiddenStartPort = ElectronPort<'onHiddenStart' | 'claimHiddenStart' | 'reportHiddenStatus'>
+
+export function onHiddenStart(callback: Args<'onHiddenStart'>[0], port: HiddenStartPort = window.electronAPI) {
+  return port.onHiddenStart(callback)
+}
+
+export function claimHiddenStart(startId: string, conversationId: string, port: HiddenStartPort = window.electronAPI) {
+  return port.claimHiddenStart(startId, conversationId)
+}
+
+export function reportHiddenStatus(startId: string, status: Args<'reportHiddenStatus'>[1], port: HiddenStartPort = window.electronAPI) {
+  return port.reportHiddenStatus(startId, status)
 }

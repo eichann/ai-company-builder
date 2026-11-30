@@ -35,6 +35,8 @@ import { createManualSite } from './features/manual/site'
 import { registerManualIpc } from './features/manual/ipc'
 import { readSparseConfig } from './sync/sparse'
 import { diskFiles, registerChatWindowsIpc } from './features/chat-windows/ipc'
+import { registerHiddenStarts, type HiddenStarts } from './features/chat/hidden-starts'
+import type { ChatWindowStatus } from '../shared/chat-windows'
 import { createSession } from './services/session'
 import { createInFlightReads } from './services/in-flight-reads'
 import { createPushSignalFanout } from './services/push-signal-fanout'
@@ -55,6 +57,10 @@ import { registerFsIpc } from './features/fs/ipc'
 import { registerReplyPagesIpc } from './features/reply-pages/ipc'
 import { wireSync } from './features/sync/wire'
 import { createChatServerConfig } from './features/chat/server-config'
+import { createOwnWordsMarks } from './features/chat/own-words'
+import { registerOwnWordsIpc } from './features/chat/own-words-ipc'
+import { createRelayMouth } from './features/relay/mouth'
+import { registerRelayCardIpc, registerRelayIpc } from './features/relay/ipc'
 import { registerSkillsIpc } from './features/skills/ipc'
 import { createShelfClient } from './features/skill-shelf/client'
 import { registerSkillShelfIpc } from './features/skill-shelf/ipc'
@@ -110,10 +116,26 @@ import { createWritingSummarizer } from './features/writing-style/summarize'
 import { registerWritingStyleIpc } from './features/writing-style/ipc'
 // lane A ▲
 // lane B ▼
+import { createTomariSettings } from './features/tomari/settings'
+import { registerTomariIpc } from './features/tomari/ipc'
 import { registerContactIpc } from './features/inbox/contact-ipc'
 import { registerInsightsIpc } from './features/insights/ipc'
 import { createInsightsWatch } from './features/insights/watch'
 import { createInsightsDesktop, fileInsightsNotifiedStore } from './features/insights/desktop'
+import { createTomariStore } from './features/tomari/store'
+import { createTomariSession, tomariConversationId } from './features/tomari/session'
+import { registerTomariConversationIpc } from './features/tomari/conversation-ipc'
+import { tomariTurnNarrowing } from './features/tomari/turn'
+import { companyRoleFromServer, createTomariGate } from './features/tomari/gate'
+import { tomariRequestsProvider } from './features/tomari/tools'
+import { createTomariAsked } from './features/tomari/asked'
+import { registerTomariAskedIpc } from './features/tomari/asked-ipc'
+import { createTomariRelay } from './features/tomari/relay'
+import { createTomariHandoffs } from './features/tomari/handoff'
+import { registerTomariHandoffIpc } from './features/tomari/handoff-ipc'
+import { insightsListProvider } from './features/insights/tool'
+import { tomariAgentRefusal } from '../shared/tomari-tools'
+import { AGENTS } from '../shared/agents/registry'
 // lane B ▲
 // lane C ▼
 import { createBrowserWindowShell } from './browser-window'
@@ -195,12 +217,17 @@ const claudeCli = createClaudeCli()
 const appPages = createAppPages(__dirname)
 // Set once the consultation windows exist (below): they go with the main window.
 let closeChatWindowsWithMain = () => {}
+let onMainPageGone = () => {}
 // Set once 気づき's watch exists (below): the main window's focus is one of its moments to read.
 let onMainWindowFocus = () => {}
 // Set once sync is wired (below): closing the window waits for a running sync.
 let syncBeforeClose: { isRunning(): boolean; whenIdle(): Promise<void>; resumeAutomaticRuns(): void } | null = null
+// 「本人の頼み」 (features/chat/own-words.ts): the person's real presses on the app's windows, and the one-turn marks.
+const ownWordsMarks = createOwnWordsMarks()
+const windowInput = { seen: ownWordsMarks.noteInput, gone: ownWordsMarks.forgetWindow }
 // The main window; closing it first lets the renderer save every open tab.
 const mainWindowHost = createMainWindowHost({
+  input: windowInput,
   webPreferences: appPages.webPreferences,
   page: appPages.page,
   load: win => appPages.load(win),
@@ -209,6 +236,8 @@ const mainWindowHost = createMainWindowHost({
   onClosed: () => closeChatWindowsWithMain(),
   sync: () => syncBeforeClose,
   onFocus: () => onMainWindowFocus(),
+  // A reload or a renderer that died: the consultations started behind the shown one went with the page.
+  onPageGone: () => onMainPageGone(),
 })
 // Events to the window (features/ports.ts WindowPort).
 const appWindow = mainWindowHost.port
@@ -257,6 +286,7 @@ app.on('activate', () => {
 
 // 「別ウィンドウで開く」: consultations in windows of their own (features/chat-windows).
 const chatWindowShell = createChatWindowHost({
+  input: windowInput,
   webPreferences: appPages.webPreferences,
   page: appPages.page,
   load: win => appPages.load(win, { window: 'chat' }),
@@ -272,6 +302,10 @@ const chatWindowShell = createChatWindowHost({
 })
 // Quitting closes every window without asking (as for the main window's own running turns).
 lifecycle.beforeQuit(() => chatWindowShell.quitting())
+// Consultations started behind the shown one (hidden-starts.ts, below) are followed into a window of their own.
+let startsInWindows: Pick<HiddenStarts, 'windowStatus' | 'windowClosed'> | null = null
+// A consultation とまり handed a request to, shown in a window of its own that とまり did not start (set below, T12).
+let handedInWindows: ((companyId: string, sessionId: string, status: ChatWindowStatus) => void) | null = null
 const chatWindows = registerChatWindowsIpc(ipc, {
   host: chatWindowShell.host,
   paths: allowedRoots,
@@ -279,9 +313,33 @@ const chatWindows = registerChatWindowsIpc(ipc, {
   mainWindow: mainWindowHost.port,
   focusMainWindow: () => mainWindowHost.focus(),
   files: diskFiles,
+  // A consultation started behind the shown one and moved to a window of its own is followed there.
+  onWindowStatus: (context, status) => {
+    startsInWindows?.windowStatus(context.companyId, context.sessionId, status)
+    handedInWindows?.(context.companyId, context.sessionId, status)
+  },
+  onWindowClosed: context => startsInWindows?.windowClosed(context.companyId, context.sessionId),
 })
-// Their status shows only in the main window's list, so they close with it.
-closeChatWindowsWithMain = () => chatWindows.closeAll()
+// Consultations main asks the main window to start behind the shown one (とまり's hand-offs, T7): 「AI の番」's opener.
+const hiddenStarts = registerHiddenStarts(ipc, {
+  send: request => {
+    if (!mainWindowHost.window()) return false
+    mainWindowHost.port.send('chat:hiddenStart', request)
+    return true
+  },
+  fromMainWindow: (event, companyId) => chatWindows.showsConsultation(event, companyId, null),
+  inOwnWindow: sessionId => chatWindows.windowForSession(sessionId) !== undefined,
+  later: (ms, fn) => { setTimeout(fn, ms).unref?.() },
+})
+startsInWindows = hiddenStarts
+// Their status shows only in the main window's list, so they close with it; so do the consultations started behind it.
+closeChatWindowsWithMain = () => {
+  chatWindows.closeAll()
+  hiddenStarts.mainWindowClosed()
+}
+onMainPageGone = () => hiddenStarts.mainWindowClosed()
+// A mark only for a window that shows the consultation, at a press the shell saw on it.
+registerOwnWordsIpc(ipc, { marks: ownWordsMarks, showsConsultation: (event, companyId, sessionId) => chatWindows.showsConsultation(event, companyId, sessionId) })
 /** The window showing a consultation: its own window when it has one, else the main window. */
 function webContentsForSession(appSessionId?: string): WebContents | undefined {
   const windowId = appSessionId ? chatWindows.windowForSession(appSessionId) : undefined
@@ -635,6 +693,31 @@ const aiTurnClaims = createAiTurnClaims({
     }),
   },
 })
+
+// 「伝える」 (features/relay, chat-and-agents.md "Passing words to another consultation"): the one mouth. Targets are this
+// company's consultations in the history on this PC, never one a run of this app is in; offers go to the window that
+// shows the target (else the main window, which opens it). とまり's 「伝える」 (features/tomari/relay.ts) takes `relayMouth`.
+const relayMouth = createRelayMouth({
+  targets: {
+    consultations: companyId => {
+      try { return chatHistory.history.list(companyId).map(s => ({ id: s.id, title: s.title })) } catch { return null }
+    },
+    automatic: (_companyId, sessionId) => aiTurnClaims.runsConversation(sessionId),
+    hasMessage: (companyId, sessionId, messageId) => {
+      try { return chatHistory.history.get(companyId, sessionId)?.messages.some(m => m.id === messageId) ?? false } catch { return false }
+    },
+  },
+  port: {
+    offer: offer => {
+      const contents = webContentsForSession(offer.sessionId)
+      if (!contents || contents.isDestroyed()) return false
+      contents.send('relay:offer', offer)
+      return true
+    },
+    withdraw: relayId => conversationWindows.send('relay:withdrawn', { relayId }),
+  },
+})
+registerRelayIpc(ipc, { mouth: relayMouth, showsConsultation: (event, companyId, sessionId) => chatWindows.showsConsultation(event, companyId, sessionId) })
 jobRunRefused = aiTurnClaims.runRefused
 registerAiTurnsIpc(ipc, {
   claims: aiTurnClaims,
@@ -676,8 +759,83 @@ const writingStyles = createWritingStyles({
 registerWritingStyleIpc(ipc, writingStyles)
 // lane A ▲
 // lane B ▼
+// とまり's settings on this PC, per account (T14); T10's session reads `tomariSettings` for its turns.
+const tomariSettings = createTomariSettings({ config, userId: session.userId })
+registerTomariIpc(ipc, tomariSettings)
 registerContactIpc(ipc, { baseUrl: getServerApiUrl, cookies: session.cookies, changed: companyId => inFlightReads.changed(companyId) })
 registerInsightsIpc(ipc, insights)
+// とまり (features/tomari): its own file per account × company on this PC (T2), and its one conversation in the chat (T10).
+// Stage 1 shows とまり only where the member's 「気づき」 is on (the screen adds: the company's owner).
+// Who sees とまり (stage 1: the company's owner with 「気づき」 on): the one gate every とまり part asks (tomari:shown).
+const tomariGate = createTomariGate({
+  role: companyId => companyRoleFromServer(getServerApiUrl(), session.cookies(), companyId),
+  insightsOn: companyId => insights.state(companyId).available,
+})
+const tomariStore = createTomariStore({
+  dir: () => path.join(userDataDir(), 'tomari'), userId: session.userId, session: session.cookies,
+  // A request, a relay or the memo changed: the screen reads 「頼んだこと」 again (T12).
+  stateChanged: companyId => appWindow.send('tomari:changed', { companyId }),
+})
+const consultationTitle = (companyId: string, sessionId: string) => chatHistory.history.get(companyId, sessionId)?.title ?? null
+const tomariConversationOf = (companyId: string) => { const userId = session.userId(); return userId ? tomariConversationId(userId, companyId) : null }
+// 「頼んだこと」 above the inbox (T12): from とまり's file where the gate shows とまり; its settle cards' count; 「閉じた時刻」 (④).
+const tomariAsked = createTomariAsked({ store: tomariStore, shown: companyId => tomariGate.shown(companyId), conversationIdOf: tomariConversationOf, consultationTitle })
+lifecycle.beforeQuit(() => tomariAsked.closing())
+const tomariSession = createTomariSession({
+  store: tomariStore,
+  userId: session.userId,
+  // Stage 1's gate (the company's owner with 「気づき」 on), and only on an agent that can run it with とまり's tools alone (T5).
+  shown: companyId => tomariGate.shown(companyId),
+  agentRefusal: () => tomariAgentRefusal(AGENTS[config.authMode()].capabilities),
+  // 「とまりが覚え直すまでの長さ」 (T14) goes to T3 for とまり's turns only.
+  compaction: agent => tomariSettings.forTurn(agent),
+  changed: companyId => appWindow.send('tomari:changed', { companyId }),
+  saved: (handle, messages) => tomariAsked.conversationSaved(handle, messages),
+})
+registerTomariConversationIpc(ipc, { session: tomariSession, gate: tomariGate, isMainWindow: senderId => mainWindowHost.isWindow(senderId) })
+// とまり's 「伝える」 (T6): the mouth with とまり's file; its card's presses only from とまり's conversation while the gate shows it.
+const tomariRelay = createTomariRelay({
+  mouth: relayMouth, store: tomariStore, shown: companyId => tomariGate.shown(companyId), consultationTitle,
+  isTomari: (conversationId, companyId) => {
+    const userId = session.userId()
+    return !!userId && tomariSession.isTomari(conversationId) && tomariConversationId(userId, companyId) === conversationId
+  },
+  changed: (companyId, relayId) => appWindow.send('relay:changed', { companyId, relayId }),
+  tomariConversation: tomariConversationOf,
+})
+registerTomariAskedIpc(ipc, { asked: tomariAsked, relay: tomariRelay, redeem: (markIds, target) => ownWordsMarks.redeem(markIds, target), isMainWindow: senderId => mainWindowHost.isWindow(senderId) })
+registerRelayCardIpc(ipc, {
+  cards: tomariRelay,
+  redeem: (markIds, target) => ownWordsMarks.redeem(markIds, target),
+  showsConsultation: (event, companyId, sessionId) => chatWindows.showsConsultation(event, companyId, sessionId),
+})
+// とまり's hand-offs to consultations started behind the shown one (T7), only where とまり is shown (the gate).
+const tomariHandoffs = createTomariHandoffs({
+  store: tomariStore,
+  starts: hiddenStarts,
+  changed: companyId => appWindow.send('tomari:changed', { companyId }),
+  every: (ms, fn) => { const timer = setInterval(fn, ms); timer.unref?.(); return () => clearInterval(timer) },
+})
+handedInWindows = (companyId, sessionId, status) => {
+  const handle = tomariStore.forSignedIn(companyId)
+  if (!handle) return
+  void tomariGate.shown(companyId).then(shown => {
+    if (shown) tomariHandoffs.observe(handle, sessionId, { state: status.state, ...(status.kind ? { kind: status.kind } : {}) })
+  }, () => {})
+}
+registerTomariHandoffIpc(ipc, { handoffs: tomariHandoffs, store: tomariStore, shown: companyId => tomariGate.shown(companyId), fromMainWindow: (event, companyId) => chatWindows.showsConsultation(event, companyId, null) })
+// とまり's turn in the chat (T5's narrowing): its tools, its reads (気づき, 「頼んだこと」), 「伝える」 and its session (T10).
+const tomariNarrowing = tomariTurnNarrowing({
+  isTomari: tomariSession.isTomari,
+  reads: companyId => [
+    insightsListProvider({ insights: c => insights.refreshNow(c) })(companyId),
+    tomariRequestsProvider({ store: tomariStore, consultationTitle })(companyId),
+  ],
+  relay: { relay: tomariRelay, store: tomariStore, consultationTitle },
+  handoff: { store: tomariStore, handoffs: tomariHandoffs, shown: c => tomariGate.shown(c) },
+  prepare: (request, agent) => tomariSession.prepare(request, agent),
+  inputMessages: (conversationId, messages) => tomariSession.inputMessages(conversationId, messages),
+})
 // lane B ▲
 // lane C ▼
 registerPluginStepsIpc(ipc, { baseUrl: getServerApiUrl, cookies: session.cookies, readProcedure: readPluginProcedure, paths: allowedRoots, isWorkingFolder: root => workingFolders.has(root) })
@@ -1006,6 +1164,7 @@ app.whenReady().then(async () => {
   try {
     const serverConfig = createChatServerConfig({
       config,
+      narrowing: tomariNarrowing,
       apiKey: apiKey.read,
       claudeCli,
       shellEnv,
@@ -1018,6 +1177,7 @@ app.whenReady().then(async () => {
       companyFiles: companyFilesApi,
       records: recordsApi,
       recordsChanged: recordsChangedHere,
+      memberId: session.userId,
       skillUses,
       jobRepeatAsks,
       toolApprovals,
@@ -1063,6 +1223,8 @@ app.whenReady().then(async () => {
     // A business plugin's step run: only its step's tools (plugin-steps.md), from the claim main holds.
     const result = await startChatServer({
       ...serverConfig,
+      // 「本人の頼み」: a turn's own words only through a mark main issued at the person's press, used once.
+      redeemOwnWords: (markIds, target) => ownWordsMarks.redeem(markIds, target),
       pluginStepTools: (conversationId, step) => aiTurnClaims.pluginStepTools(conversationId, step) ?? aiTurnClaims.jobTools(conversationId, step),
       // A person step's consultation: its AI's plugin power is that step's (plugin-steps.md).
       bindPluginStep: async (companyId, conversationId, step) => {

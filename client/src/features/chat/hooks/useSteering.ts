@@ -6,6 +6,7 @@ import { canSteerText } from '../../../../shared/steer'
 import type { ChatServerClient } from '../chatServerClient'
 import { mergeQueuedSends, returnedToInput, steerPartId, unreadSteerParts, withoutSteerParts, type QueuedSend } from '../queuedSends'
 import type { ChatInputApi } from './useChatDraft'
+import { useLatestRef } from '../../../shared/hooks/useLatestRef'
 
 /** Messages that did not go out return to the composer whole: text, images and file references. */
 export function returnToInput(input: ChatInputApi | null, items: readonly QueuedSend[]): void {
@@ -73,11 +74,15 @@ export type Steering = ReturnType<typeof useSteering>
 export function useQueuedSendFlush(
   { queuedSends, setQueuedSends, lastTurnAbortedRef }: Steering,
   status: string,
-  send: (text: string, files?: File[], filePaths?: string[]) => Promise<void>,
+  send: (text: string, files?: File[], filePaths?: string[], ownWordsMarks?: string[]) => Promise<void>,
   setMessages: (update: (messages: UIMessage[]) => UIMessage[]) => void,
   inputApiRef: MutableRefObject<ChatInputApi | null>,
+  /** Nothing waits and no turn runs (「伝える」's next relay may go: useRelayDelivery). */
+  onIdle?: () => void,
 ): void {
+  const onIdleRef = useLatestRef(onIdle)
   useEffect(() => {
+    if ((status === 'ready' || status === 'error') && queuedSends.length === 0) onIdleRef.current?.()
     if ((status !== 'ready' && status !== 'error') || queuedSends.length === 0) return
     const unread = unreadSteerParts(queuedSends)
     if (unread.size) {
@@ -91,6 +96,7 @@ export function useQueuedSendFlush(
     // All of them as one message: one more turn, not a race of several.
     const merged = mergeQueuedSends(queuedSends)
     setQueuedSends([])
-    void send(merged.text, merged.files, merged.filePaths)
-  }, [status, queuedSends, send, setMessages, inputApiRef, lastTurnAbortedRef, setQueuedSends])
+    // Their marks were issued at the presses that sent them; nobody pressed now (shared/own-words.ts).
+    void send(merged.text, merged.files, merged.filePaths, merged.ownWordsMarks ?? [])
+  }, [status, queuedSends, send, setMessages, inputApiRef, lastTurnAbortedRef, setQueuedSends, onIdleRef])
 }

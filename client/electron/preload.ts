@@ -43,6 +43,7 @@ import type { PluginPackageRef } from '../shared/plugin-bridge'
 import type { WritingAudience, WritingStyle } from '../../shared/core/writing-style'
 // lane A ▲
 // lane B ▼
+import type { TomariSettingsChange } from '../shared/tomari-settings'
 import type { ContactFinishRequest, ContactUndoRequest } from '../shared/contact-card'
 import type { InsightMarkInput } from '../shared/insights'
 // lane B ▲
@@ -461,6 +462,19 @@ const api: ElectronAPI = {
 
   // Chat server info (for useChat transport)
   getChatServerInfo: () => invoke('chat-server:getInfo'),
+  markOwnWords: (companyId: string, conversationId: string, text: string) => invoke('chat:markOwnWords', companyId, conversationId, text),
+  beginRelay: (relayId: string, companyId: string, sessionId: string) => invoke('relay:begin', relayId, companyId, sessionId),
+  requeueRelay: (relayId: string, companyId: string, sessionId: string) => invoke('relay:requeue', relayId, companyId, sessionId),
+  settleRelay: (relayId: string, companyId: string, sessionId: string, outcome: 'delivered' | 'failed' | 'unsure') => invoke('relay:settle', relayId, companyId, sessionId, outcome),
+  onRelayOffer: callback => subscribe('relay:offer', callback),
+  onRelayWithdrawn: callback => subscribe('relay:withdrawn', callback),
+  getRelayCards: (companyId: string, sourceSessionId: string, relayIds: string[]) => invoke('relay:cards', companyId, sourceSessionId, relayIds),
+  pressRelayCard: (relayId: string, companyId: string, sourceSessionId: string, markId: string) => invoke('relay:press', relayId, companyId, sourceSessionId, markId),
+  withdrawRelayCard: (relayId: string, companyId: string, sourceSessionId: string) => invoke('relay:withdraw', relayId, companyId, sourceSessionId),
+  onRelayChanged: callback => subscribe('relay:changed', callback),
+  claimHiddenStart: (startId: string, conversationId: string) => invoke('chat:hiddenClaim', startId, conversationId),
+  reportHiddenStatus: (startId: string, status: ChatWindowStatus | 'closed') => invoke('chat:hiddenStatus', startId, status),
+  onHiddenStart: callback => subscribe('chat:hiddenStart', callback),
   onChatServerInfo: callback => subscribe('chat-server:info', callback),
 
   // Consultations in windows of their own
@@ -512,6 +526,10 @@ const api: ElectronAPI = {
   removeWritingStyle: (companyId: string, connectorId?: string | null, audience?: WritingAudience | null) => invoke('writingStyle:remove', companyId, connectorId, audience),
   // lane A ▲
   // lane B ▼
+  getHandedConsultations: (companyId: string) => invoke('tomari:handedConsultations', companyId),
+  observeTomariHandoff: (companyId: string, sessionId: string, status: Pick<ChatWindowStatus, 'state' | 'kind'>) => invoke('tomari:observeHandoff', companyId, sessionId, status),
+  getTomariSettings: () => invoke('tomari:settings'),
+  setTomariSettings: (change: TomariSettingsChange) => invoke('tomari:setSettings', change),
   getContact: (companyId: string, recordId: string) => invoke('inbox:contact', companyId, recordId),
   finishContact: (companyId: string, interactionId: string, input: ContactFinishRequest) => invoke('inbox:finishContact', companyId, interactionId, input),
   undoContactFinish: (companyId: string, interactionId: string, input: ContactUndoRequest) => invoke('inbox:undoContact', companyId, interactionId, input),
@@ -520,6 +538,24 @@ const api: ElectronAPI = {
   refreshInsights: (companyId: string) => invoke('insights:refresh', companyId),
   markInsight: (companyId: string, key: string, input: InsightMarkInput) => invoke('insights:mark', companyId, key, input),
   onInsightsChanged: callback => subscribe('insights:changed', callback),
+  isTomariShown: (companyId: string) => invoke('tomari:shown', companyId),
+  openTomari: (companyId: string) => invoke('tomari:open', companyId),
+  getTomariSession: (companyId: string, conversationId: string) => invoke('tomari:getSession', companyId, conversationId),
+  saveTomariSession: (companyId: string, session: ChatSession) => invoke('tomari:saveSession', companyId, session),
+  flushTomariSession: (companyId: string, session: ChatSession) => {
+    const response = sendSync('tomari:flushSession', companyId, session)
+    if (response.error) throw new Error(response.error)
+    return response.result as ChatSaveReceipt
+  },
+  getTomariView: (companyId: string) => invoke('tomari:view', companyId),
+  setTomariMemoLine: (companyId: string, lineId: string, text: string) => invoke('tomari:setMemoLine', companyId, lineId, text),
+  forgetTomariMemoLine: (companyId: string, lineId: string) => invoke('tomari:forgetMemoLine', companyId, lineId),
+  forgetAllTomari: (companyId: string, conversationId: string) => invoke('tomari:forgetAll', companyId, conversationId),
+  continueTomari: (companyId: string, conversationId: string) => invoke('tomari:continue', companyId, conversationId),
+  onTomariChanged: callback => subscribe('tomari:changed', callback),
+  getTomariAsked: (companyId: string) => invoke('tomari:asked', companyId),
+  answerTomariAsked: (companyId: string, requestId: string, words: string, markId: string) => invoke('tomari:answer', companyId, requestId, words, markId),
+  tomariCardAnswered: (companyId: string, cardId: string) => invoke('tomari:cardAnswered', companyId, cardId),
   // lane B ▲
   // lane C ▼
   getBrowserSites: (companyId: string) => invoke('browser:sites', companyId),

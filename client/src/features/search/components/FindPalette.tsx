@@ -1,4 +1,4 @@
-import { useCallback, useMemo, useRef, useState } from 'react'
+import { useCallback, useMemo, useRef, useState, type ReactNode } from 'react'
 import { Broom, MagnifyingGlass } from '@phosphor-icons/react'
 import type { RecordViewSummary } from '../../../../shared/record-views'
 import { CALM, THING_NAMES } from '../../../../shared/thing-words'
@@ -27,13 +27,15 @@ interface Props {
   /** The screen's own lists found by name (「片づけたタブ」), opened by `onAction`. */
   actions?: readonly PaletteAction[]
   onAction?: (id: string) => void
+  /** An action's own icon (とまり's face); absent = the list mark. */
+  actionIcon?: (id: string) => ReactNode
 }
 
 /**
  * 探す ⌘K (Windows Ctrl+K; ⌘P too): open anything by its name — やること, 案件, 会議の記録,
  * Skill, AIへの相談, ファイル… — with the same icons as everywhere. Rendered only while open, so it starts empty.
  */
-export function FindPalette({ onClose, rootPath, companyId, departmentFolder, recent, onSelectFile, onOpenRecord, skills, onOpenSkill, loadConsultations, onOpenConsultation, actions, onAction }: Props) {
+export function FindPalette({ onClose, rootPath, companyId, departmentFolder, recent, onSelectFile, onOpenRecord, skills, onOpenSkill, loadConsultations, onOpenConsultation, actions, onAction, actionIcon }: Props) {
   const [query, setQuery] = useState('')
   const [files, setFiles] = useState<string[]>([])
   const [consultations, setConsultations] = useState<PaletteConsultation[]>([])
@@ -116,7 +118,7 @@ export function FindPalette({ onClose, rootPath, companyId, departmentFolder, re
             return (
               <li key={i.key} role="option" aria-selected={n === pick} onMouseEnter={() => setAt(n)} onClick={() => open(i)}
                 className={`flex cursor-pointer items-center gap-2.5 rounded-small px-2.5 py-1.5 ${n === pick ? 'bg-selected-bg' : 'hover:bg-surface-sunken'}`}>
-                {FileIc ? <FileIc size={15} className="flex-shrink-0" /> : i.actionId ? <Broom size={15} className="flex-shrink-0 text-text-muted" /> : i.record ? <RecordIcon record={i.record} size={15} />
+                {FileIc ? <FileIc size={15} className="flex-shrink-0" /> : i.actionId && actionIcon?.(i.actionId) ? <span className="flex flex-shrink-0">{actionIcon(i.actionId)}</span> : i.actionId ? <Broom size={15} className="flex-shrink-0 text-text-muted" /> : i.record ? <RecordIcon record={i.record} size={15} />
                   : <ThingIcon kind={i.skillId ? 'skill' : i.consultationId ? 'consultation' : 'other'} size={15} />}
                 <span className="min-w-0 flex-1">
                   <span className="block truncate text-small text-text">{name}</span>

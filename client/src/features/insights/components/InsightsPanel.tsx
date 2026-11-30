@@ -22,6 +22,10 @@ export interface InsightsPanelProps {
   status: string | null
   /** The watch's character in its state, composed by the app (features/watch); absent = a quiet round mark. */
   character?: (state: WatchState) => ReactNode
+  /** Under the head row, before the cards (design §2-3 row 2): 「とまりに話しかける」, composed by the app. */
+  talk?: ReactNode
+  /** Under the head row, before the cards (design §2-3 rows 2–3): とまり's 「昨日から」 and 「頼んだこと」, composed by the app. */
+  asked?: ReactNode
 }
 
 /**
@@ -31,7 +35,7 @@ export interface InsightsPanelProps {
  * §2-4: silence is never read as 「何も止まっていない」). Without its part the character is a round mark: it says nothing
  * by itself, the words carry everything.
  */
-export function InsightsPanel({ view, onPress, onSnooze, onDismiss, reasonFor, onReason, onReasonClose, error, status, character }: InsightsPanelProps) {
+export function InsightsPanel({ view, onPress, onSnooze, onDismiss, reasonFor, onReason, onReasonClose, error, status, character, talk, asked }: InsightsPanelProps) {
   const [foldedOpen, setFoldedOpen] = useState(false)
   // The switch off: no panel, only the optional reason after 「要らない」 (or a refusal) until answered or closed.
   if (!view) {
@@ -58,6 +62,8 @@ export function InsightsPanel({ view, onPress, onSnooze, onDismiss, reasonFor, o
       ))}
       {/* Always, small (design §2-4): the watch never sees mail sent outside ACB. */}
       <p data-insights-never className={`px-3 text-caption font-normal text-text-subtle ${view.quiet ? 'pb-2' : 'pb-1'}`}>{INSIGHTS_NEVER_SEEN}</p>
+      {talk}
+      {asked}
       {pressLines}
       {view.head.length > 0 && <ul className="px-3 pb-2">
         {view.head.map(card => <Card key={card.key} card={card} offline={view.unreached} onPress={onPress} onSnooze={onSnooze} onDismiss={onDismiss} />)}

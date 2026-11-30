@@ -1,0 +1,112 @@
+// とまり's 「頼んだこと」 (piece T12) through the real slot, on tests/tomari-asked-ui.html. Pins: three rows in T1's order and
+// the rest folded under 「ほかに N 件」; ② 「2時間待ち」 and ⌘K opening the longest waiting; ⑤ 「動きがありません」 as a note;
+// ① ［答える］ only on a question (not on a permission), sending the member's words as written, marked in とまり's
+// conversation; ④ 「昨日から」 under the inbox box and at the head of the conversation, never counting or naming a
+// record the member cannot read; ⑥ 「とまりから」 on the consultations とまり started only; the settle card's answer taking
+// its 「あなたの番です」 off. SCREENSHOTS=<dir> shoots the panel, the open answer and the list.
+import { test, expect, type Page } from '@playwright/test'
+import { expectNoPageErrors, openPreview } from './helpers'
+
+const SCREENSHOTS = process.env.SCREENSHOTS
+type Seen = { answers: Array<{ requestId: string; words: string; mark: string }>; marks: Array<{ conversationId: string; text: string }>; cardsAnswered: string[]; observed: Array<{ sessionId: string; state: string; kind?: string }> }
+const seen = (page: Page) => page.evaluate(() => (window as unknown as { __acbAsked: Seen }).__acbAsked)
+const inbox = (page: Page) => page.getByRole('region', { name: '受け箱' })
+const asked = (page: Page) => inbox(page).getByRole('region', { name: '頼んだこと' })
+const rows = (page: Page) => asked(page).locator('li[data-asked-row]')
+
+test('three rows in their order, the rest folded; ② the wait and ⌘K; ⑤ the note', async ({ page }) => {
+  const state = await openPreview(page, 'tomari-asked')
+  await expect(rows(page)).toHaveCount(3)
+  await expect(rows(page).nth(0)).toContainText('止まりました')
+  await expect(rows(page).nth(0)).toContainText('競合の調べもの（パソコンが閉じていたため）')
+  // ② The member's turn, the longest waiting first, with its wait.
+  await expect(rows(page).nth(1)).toContainText('提案書のたたき台')
+  await expect(rows(page).nth(1).locator('[data-asked-waited]')).toHaveText('2時間待ち')
+  await expect(rows(page).nth(2)).toContainText('ファイルの整理')
+  const more = asked(page).getByRole('button', { name: 'ほかに 5 件' })
+  await expect(more).toHaveAttribute('aria-expanded', 'false')
+  await more.click()
+  await expect(rows(page)).toHaveCount(8)
+  // ⑤ A note on 進めています, the state unchanged.
+  const meeting = rows(page).filter({ hasText: '会議の準備' })
+  await expect(meeting).toContainText('進めています')
+  await expect(meeting.locator('[data-asked-detail]')).toHaveText('（45分 動きがありません）')
+  if (SCREENSHOTS) await inbox(page).screenshot({ path: `${SCREENSHOTS}/tomari-asked.png` })
+  await inbox(page).locator('[data-palette-row="tomariNextYourTurn"]').click()
+  await expect(page.locator('#opened')).toHaveText('s-prop')
+  expectNoPageErrors(state)
+})
+
+test('a consultation とまり handed a request to, open in any tab, tells main its status (state and kind, no words) once per change', async ({ page }) => {
+  const state = await openPreview(page, 'tomari-asked')
+  await expect.poll(async () => (await seen(page)).observed.map(o => o.sessionId).sort()).toEqual(['s-files', 's-prop', 's-research2'])
+  const s = await seen(page)
+  expect(s.observed.find(o => o.sessionId === 's-prop')).toEqual({ sessionId: 's-prop', state: 'needs-you', kind: 'review' })
+  expect(JSON.stringify(s.observed)).not.toContain('骨子')
+  expectNoPageErrors(state)
+})
+
+test('① a check is answered on its row with the member\'s own words; a question card is quoted and opened; a permission only opened', async ({ page }) => {
+  const state = await openPreview(page, 'tomari-asked')
+  const files = rows(page).filter({ hasText: 'ファイルの整理' })
+  await expect(files.getByRole('button', { name: '［答える］' })).toHaveCount(0)
+  await expect(files).toContainText('［開く］')
+  await expect(files.locator('[data-asked-question]')).toHaveCount(0)
+  await asked(page).getByRole('button', { name: 'ほかに 5 件' }).click()
+  const cases = rows(page).filter({ hasText: '事例の選び直し' })
+  await expect(cases.locator('[data-asked-question]')).toHaveText('どの事例を使いますか？')
+  await expect(cases.getByRole('button', { name: '［答える］' })).toHaveCount(0)
+  await expect(cases).toContainText('［開く］')
+  const prop = rows(page).filter({ hasText: '提案書のたたき台' })
+  await prop.getByRole('button', { name: '［答える］' }).click()
+  await expect(prop.locator('[data-asked-question]')).toHaveText('確認をお願いします：骨子')
+  await prop.getByRole('textbox', { name: '答える' }).fill('  去年のサンプル商事の事例で  ')
+  if (SCREENSHOTS) await inbox(page).screenshot({ path: `${SCREENSHOTS}/tomari-asked-answer.png` })
+  await prop.getByRole('button', { name: '伝える' }).click()
+  await expect(prop.getByRole('status')).toContainText('伝えました')
+  const s = await seen(page)
+  expect(s.answers).toEqual([{ requestId: 'q-prop', words: '去年のサンプル商事の事例で', mark: 'mark-1' }])
+  expect(s.marks).toEqual([{ conversationId: 'tomari-preview0000000000000000000000', text: '去年のサンプル商事の事例で' }])
+  // The answer waits for the consultation's turn: the row says so, still the member's turn.
+  await expect(prop.locator('[data-asked-detail]')).toHaveText('（答えを預かっています。質問が終わったら届きます）')
+  // A second press is not offered twice by main either (node test); the box closed after it went.
+  await expect(prop.getByRole('textbox', { name: '答える' })).toHaveCount(0)
+  expectNoPageErrors(state)
+})
+
+test('④ 「昨日から」 under the inbox box and at the head of the conversation, without what the member cannot read', async ({ page }) => {
+  const state = await openPreview(page, 'tomari-asked')
+  const since = inbox(page).locator('[data-tomari-since]')
+  await expect(since).toContainText('昨日から')
+  await expect(since.locator('[data-since-line="result"]')).toHaveText('結果が届いたもの 1：議事録のまとめ')
+  await expect(since.locator('[data-since-line="stopped"]')).toHaveText('閉じていた間に止まったもの 1：競合の調べもの')
+  await expect(page.getByRole('region', { name: 'とまりの会話' }).locator('[data-tomari-since]')).toBeVisible()
+  // Put away: both go (the same answer).
+  await since.getByRole('button', { name: '閉じる' }).click()
+  await expect(page.locator('[data-tomari-since]')).toHaveCount(0)
+  expectNoPageErrors(state)
+})
+
+test('⑥ 「とまりから」 on the consultations とまり started, and none on the member\'s own', async ({ page }) => {
+  const state = await openPreview(page, 'tomari-asked')
+  const list = page.getByRole('region', { name: 'AIへの相談' })
+  const row = (title: string) => list.locator('[draggable], li, div').filter({ hasText: title }).last()
+  await expect(list).toContainText('自分で始めた相談')
+  await expect(list.locator('[data-started-by-pinned]')).toHaveCount(2)
+  await expect(row('提案書のたたき台').locator('[data-started-by-pinned]')).toContainText('とまりから')
+  await expect(row('自分で始めた相談').locator('[data-started-by-pinned]')).toHaveCount(0)
+  if (SCREENSHOTS) await list.screenshot({ path: `${SCREENSHOTS}/tomari-from-tag.png` })
+  expectNoPageErrors(state)
+})
+
+test('the settle card\'s answer takes its 「あなたの番です」 off 「頼んだこと」', async ({ page }) => {
+  const state = await openPreview(page, 'tomari-asked')
+  await asked(page).getByRole('button', { name: 'ほかに 5 件' }).click()
+  const card = rows(page).filter({ hasText: 'カードを確かめて押す' })
+  await expect(card).toContainText('あなたの番です')
+  await page.getByRole('group', { name: 'まとめて片づける案（1件）' }).getByRole('button', { name: 'やめる' }).click()
+  await expect.poll(async () => (await seen(page)).cardsAnswered).toEqual(['c1'])
+  await expect(rows(page).filter({ hasText: 'カードを確かめて押す' })).toHaveCount(0)
+  await expect(rows(page).filter({ hasText: '済みました' })).toHaveCount(1)
+  expectNoPageErrors(state)
+})

@@ -192,6 +192,30 @@ test('a site\'s map imports only its own folder and shared/core, the opened line
   assert.equal(mapMayImport('../shared/core/browser-opened', join(CLIENT, 'browser-lines/lstep.ts'), false), false)
 })
 
+/**
+ * とまり's modules (`shared/tomari-*.ts`, `electron/features/tomari/`): the main process's general parts — the agent
+ * connection, the chat server, the record tools, the consultations, every other feature — and `client/shared`'s other
+ * rules never import them, types included, so a later special conversation reuses the general narrowing without とまり,
+ * and とまり can be taken out without touching them. The dependency points from とまり to the general parts only; the
+ * composition root hands とまり in (とまり structure check 2026-11-30, finding 6). Not checked here, by their own rules:
+ * the shell's preload and the IPC contract, which carry every feature's channels and payload types
+ * (ipc-and-main-process.md "Lane markers"), and the renderer (renderer-structure.md), whose settings screen shows
+ * とまり's setting.
+ */
+const TOMARI_MODULE = /(^|\/)tomari(-[^/]*|\/.*)?$/
+const IPC_SURFACE = new Set(['electron/main.ts', 'electron/preload.ts', 'shared/ipc-contract.ts'])
+const mayImportTomari = (file: string) => TOMARI_MODULE.test(rel(file).replace(/\.tsx?$/, '')) || IPC_SURFACE.has(rel(file))
+
+test('only とまり\'s own modules and the composition root import とまり\'s modules in the main process and client/shared (types too)', () => {
+  const app = ['electron', 'shared'].flatMap(d => sourceFiles(join(CLIENT, d)))
+  const out = app.filter(f => !mayImportTomari(f)).flatMap(f => importsOf(f).filter(spec => TOMARI_MODULE.test(target(f, spec))).map(spec => `${rel(f)}: ${spec}`))
+  assert.deepEqual(out, [], 'a general module must not know とまり: take a port it is handed (features/chat/narrowed-turn.ts TurnNarrowing)')
+  // Self-tests: what counts as とまり's.
+  assert.ok(TOMARI_MODULE.test('shared/tomari-tools') && TOMARI_MODULE.test('electron/features/tomari/store') && TOMARI_MODULE.test('src/features/tomari/Panel'))
+  assert.ok(!TOMARI_MODULE.test('shared/turn-tools') && !TOMARI_MODULE.test('electron/features/chat/narrowed-turn'))
+  assert.ok(mayImportTomari(join(CLIENT, 'electron/main.ts')) && !mayImportTomari(join(CLIENT, 'electron/records/tool-providers.ts')))
+})
+
 test('client/shared imports only itself and the repository shared/', () => {
   const files = sourceFiles(join(CLIENT, 'shared'))
   assert.ok(files.length > 0)
@@ -327,6 +351,7 @@ const FEATURE_IMPORT_EXCEPTIONS: Record<string, string> = {
     'the tree hides review sidecars and marks documents with reviews (pure functions: isReviewSidecarFile, detectReviewStatus, hasUnseenReviews)',
   'settings -> voice/components/VoicePromptSettings.tsx': 'the settings panel shows the voice input\'s prompt settings, owned by the voice feature',
   'settings -> voice/components/VoiceShortcutSettings.tsx': 'the settings panel shows the voice input\'s key, owned by the voice feature',
+  'settings -> voice/voiceShortcut.ts': 'the key that calls とまり is refused when it is the member\'s voice key (TomariSettingsCard)',
   'tasks -> records/components/RecordRows.tsx': 'the task card\'s 「つながっているもの」 follows records and files with the record card\'s own rows (one look, record.open / file.open)',
   'tasks -> records/components/linkRows.tsx': 'the task card\'s 「つながっているもの」 rows are the record card\'s own (a record opens with record.open, a file with file.open; one look)',
   'settings -> absences/components/AbsenceSection.tsx': 'the settings panel shows 「不在と代わりの人」, owned by the absences feature (like the voice settings)',
@@ -382,6 +407,7 @@ const APP_SHELL_SLOTS: Record<string, string> = {
   minutes: 'src/features/minutes/hooks/useMinutesSlots',
   inbox: 'src/features/inbox/hooks/useInboxSlot',
   insights: 'src/features/insights/hooks/useInsightsSlot',
+  tomari: 'src/features/tomari/hooks/useTomariSlot',
 }
 
 /** AppShell's imports of a slot feature other than its slot file. */

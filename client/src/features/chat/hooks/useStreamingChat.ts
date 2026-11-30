@@ -29,15 +29,17 @@ export function handleTransientDataPart(part: { type: string; data?: unknown }):
  * (markdownBlocks.ts). `onFinish` is the latest render's (useChat calls it
  * through a ref).
  */
-export function useStreamingChat(transport: ChatTransport<UIMessage>, onFinish: (event: FinishEvent) => void): UseChatHelpers<UIMessage> {
+export function useStreamingChat(transport: ChatTransport<UIMessage>, onFinish: (event: FinishEvent) => void, onRequestError?: (error: Error) => void): UseChatHelpers<UIMessage> {
   const [streamThrottle, setStreamThrottle] = useState(() => streamThrottleMs(0))
 
   const chat = useChat({
     transport,
     experimental_throttle: streamThrottle,
     onFinish,
+    // Before onFinish (useChat calls it in its own finally): a turn's end can tell how its request failed.
     onError: (err) => {
       console.error('[useChat] Error:', err)
+      onRequestError?.(err)
     },
     onData: handleTransientDataPart,
   })

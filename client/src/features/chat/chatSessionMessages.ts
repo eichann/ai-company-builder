@@ -7,6 +7,8 @@ import { PLUGIN_OPERATION_PART_TYPE, readPluginOperationCard, type PluginOperati
 import { APPROVAL_PART_TYPE, readApprovalCardRef, type ApprovalCardRef } from '../../../shared/approvals'
 import { JOB_PROPOSAL_PART_TYPE, readJobProposalCardRef, type JobProposalCardRef } from '../../../shared/job-proposals'
 import { SHARE_PROPOSAL_PART_TYPE, readShareProposalCard, type ShareProposalCardRef } from '../../../shared/share-proposals'
+import { SETTLE_PROPOSAL_PART_TYPE, readSettleProposalCard, type SettleProposalCardRef } from '../../../shared/settle-proposals'
+import { RELAY_CARD_PART_TYPE, readRelayCardRef, type RelayCardRef } from '../../../shared/relay-card'
 import { AI_ASKED_PART_TYPE, readAiAskedCard, type AiAskedCard } from '../../../shared/ai-asked'
 import { BROWSER_PLAN_PART_TYPE, readBrowserPlanCardRef, type BrowserPlanCardRef } from '../../../shared/browser-plans'
 import { BROWSER_INSPECTION_PART_TYPE, readBrowserInspectionRef, type BrowserInspectionRef } from '../../../shared/browser-inspection'
@@ -18,7 +20,9 @@ import { restoreTextWithChoices, storedChoiceFromPart, storedSteerFromPart, type
 import { RESTORED_TOOL_PART_TYPE, TOOL_MARKER_RE, restoredToolLine, storedToolLine, type StoredToolLine } from '../../../shared/tool-display'
 import { toolRowOf } from './toolRows'
 import { appInstructionOf, appSentOf, readAppInstruction } from '../../../shared/app-instruction'
+import { appLineOf } from '../../../shared/own-words'
 import { droppedRecordsOf, readDroppedRecords } from '../../../shared/record-drop'
+import { relayMarkOf } from '../../../shared/relay'
 import { SECOND_OPINION_PART_TYPE, readSecondOpinionRecord, type SecondOpinionRecord } from '../../../shared/agents/second-opinion'
 
 // Conversion between the chat's live messages (AI SDK UIMessage) and the
@@ -41,6 +45,8 @@ export function uiMessageToSessionMessage(msg: UIMessage, timestamp: Date): Sess
   const approvals: ApprovalCardRef[] = []
   const jobProposals: JobProposalCardRef[] = []
   const shareProposals: ShareProposalCardRef[] = []
+  const settleProposals: SettleProposalCardRef[] = []
+  const relayCards: RelayCardRef[] = []
   const aiAsked: AiAskedCard[] = []
   const browserPlans: BrowserPlanCardRef[] = []
   const browserInspections: BrowserInspectionRef[] = []
@@ -54,6 +60,8 @@ export function uiMessageToSessionMessage(msg: UIMessage, timestamp: Date): Sess
   const toolLines: Record<string, StoredToolLine> = {}
   const appInstruction = appInstructionOf(msg)
   const droppedRecords = droppedRecordsOf(msg)
+  // 「とまりが伝えました」: the mark the message's id carries (relay.ts), stored as its field too.
+  const relay = relayMarkOf(msg)
   for (const part of msg.parts) {
     if (part.type === APPROVAL_PART_TYPE) {
       const ref = readApprovalCardRef((part as { data?: unknown }).data)
@@ -63,6 +71,16 @@ export function uiMessageToSessionMessage(msg: UIMessage, timestamp: Date): Sess
     if (part.type === SHARE_PROPOSAL_PART_TYPE) {
       const ref = readShareProposalCard((part as { data?: unknown }).data)
       if (ref && !shareProposals.some(j => j.id === ref.id)) { shareProposals.push(ref); cardOrder.push(`share-proposal-${ref.id}`) }
+      continue
+    }
+    if (part.type === SETTLE_PROPOSAL_PART_TYPE) {
+      const ref = readSettleProposalCard((part as { data?: unknown }).data)
+      if (ref && !settleProposals.some(j => j.id === ref.id)) { settleProposals.push(ref); cardOrder.push(`settle-proposal-${ref.id}`) }
+      continue
+    }
+    if (part.type === RELAY_CARD_PART_TYPE) {
+      const ref = readRelayCardRef((part as { data?: unknown }).data)
+      if (ref && !relayCards.some(j => j.id === ref.id)) { relayCards.push(ref); cardOrder.push(`relay-card-${ref.id}`) }
       continue
     }
     if (part.type === JOB_PROPOSAL_PART_TYPE) {
@@ -157,6 +175,8 @@ export function uiMessageToSessionMessage(msg: UIMessage, timestamp: Date): Sess
     ...(approvals.length ? { approvals } : {}),
     ...(jobProposals.length ? { jobProposals } : {}),
     ...(shareProposals.length ? { shareProposals } : {}),
+    ...(settleProposals.length ? { settleProposals } : {}),
+    ...(relayCards.length ? { relayCards } : {}),
     ...(aiAsked.length ? { aiAsked } : {}),
     ...(browserPlans.length ? { browserPlans } : {}),
     ...(browserInspections.length ? { browserInspections } : {}),
@@ -169,7 +189,9 @@ export function uiMessageToSessionMessage(msg: UIMessage, timestamp: Date): Sess
     ...(Object.keys(toolLines).length ? { toolLines } : {}),
     ...(appInstruction ? { appInstruction } : {}),
     ...(appSentOf(msg) ? { appSent: true as const } : {}),
+    ...(appLineOf(msg) ? { appLine: true as const } : {}),
     ...(droppedRecords.length ? { droppedRecords } : {}),
+    ...(relay ? { relay } : {}),
   }
 }
 
@@ -220,6 +242,14 @@ export function sessionMessageToUIMessage(msg: SessionMessage): UIMessage {
     const ref = readShareProposalCard(stored)
     if (ref) cards.push({ type: SHARE_PROPOSAL_PART_TYPE, id: `share-proposal-${ref.id}`, data: ref })
   }
+  for (const stored of msg.settleProposals || []) {
+    const ref = readSettleProposalCard(stored)
+    if (ref) cards.push({ type: SETTLE_PROPOSAL_PART_TYPE, id: `settle-proposal-${ref.id}`, data: ref })
+  }
+  for (const stored of msg.relayCards || []) {
+    const ref = readRelayCardRef(stored)
+    if (ref) cards.push({ type: RELAY_CARD_PART_TYPE, id: `relay-card-${ref.id}`, data: ref })
+  }
   for (const stored of msg.jobProposals || []) {
     const ref = readJobProposalCardRef(stored)
     if (ref) cards.push({ type: JOB_PROPOSAL_PART_TYPE, id: `job-proposal-${ref.id}`, data: ref })
@@ -263,11 +293,14 @@ export function sessionMessageToUIMessage(msg: SessionMessage): UIMessage {
   }
   const appInstruction = readAppInstruction(msg.appInstruction)
   const droppedRecords = readDroppedRecords(msg.droppedRecords)
+  // A relayed message stays the app's (`appSent`) even when an older app's re-save kept only its id.
+  const relay = relayMarkOf(msg)
+  const appSent = msg.appSent === true || relay !== null
   return {
     id: msg.id,
     role: msg.role as 'user' | 'assistant',
-    ...(appInstruction || msg.appSent === true || droppedRecords.length
-      ? { metadata: { ...(appInstruction ? { appInstruction } : {}), ...(msg.appSent === true ? { appSent: true } : {}), ...(droppedRecords.length ? { droppedRecords } : {}) } } : {}),
+    ...(appInstruction || appSent || msg.appLine === true || droppedRecords.length
+      ? { metadata: { ...(appInstruction ? { appInstruction } : {}), ...(appSent ? { appSent: true } : {}), ...(msg.appLine === true ? { appLine: true } : {}), ...(droppedRecords.length ? { droppedRecords } : {}), ...(relay ? { relay } : {}) } } : {}),
     parts,
   }
 }

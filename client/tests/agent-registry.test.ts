@@ -97,6 +97,9 @@ test('capabilities that depend on others are consistent', () => {
     if (c.handoff) assert.ok(tasks.handoff, `${id}: hand-off model`)
     // A Web reader needs a model: its own entry, or a live catalog to take the default from (Codex).
     if (c.webReader) assert.ok(tasks.webReader || c.liveModelCatalog, `${id}: Web reader model`)
+    // 「とまりが覚え直すまでの長さ」 rides on the agent's own session, and is sized by its bounds (context-compaction.ts).
+    if (c.contextCompaction) assert.ok(c.ownsConversation, `${id}.contextCompaction needs ownsConversation`)
+    assert.equal(!!AGENTS[id].contextCompaction, c.contextCompaction, `${id}: compaction bounds exactly with the capability`)
   }
 })
 

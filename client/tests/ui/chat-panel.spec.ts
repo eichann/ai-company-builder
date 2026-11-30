@@ -25,6 +25,8 @@ type Control = {
   windows: { opened: string[]; focused: string[] }
   windowChanged(change: unknown): void
   shares: Array<[string, string, string, number]>
+  settled: Array<[string, string, string, number]>
+  settleUndone: Array<[string, string, number]>
 }
 declare global { interface Window { __acbChat: Control } }
 
@@ -334,6 +336,38 @@ test('「部署に出す案」: the card shares only when the member presses it,
   await second.getByRole('button', { name: 'やめる' }).click()
   await expect(second.getByRole('status')).toContainText('出さないことにしました')
   expect((await chat(page, c => c.shares)).length).toBe(1)
+})
+
+// 「まとめて片づける案」 (settle-proposals.ts, とまり T9): the card carries ids only — the titles shown are read with the member's
+// session; nothing changes until the one press; an unticked record is never touched; a record whose version moved since the
+// card was made is skipped and said so; ［取り消す］ undoes exactly what the press did.
+test('「まとめて片づける案」: one press settles the ticked records only, skips a changed one, and ［取り消す］ takes it back', async ({ page }) => {
+  await openPreview(page, 'chat-header', { list: 'open', turn: 'manual' })
+  await send(page, 'この3件を終わりにして')
+  await turnStarted(page)
+  await chat(page, c => {
+    c.send({ type: 'data-settle-proposal', id: 'settle-proposal-s1', data: { id: 's1', companyId: 'co-1', conversationId: null, at: '2026-11-30T00:00:00.000Z', items: [
+      { recordId: 'task-5e771e0000000001', action: 'complete', label: '完了にする', version: 4 },
+      { recordId: 'task-5e771e0000000002', action: 'complete', label: '完了にする', version: 5 },
+      { recordId: 'task-5e771e0000000003', action: 'complete', label: '完了にする', version: 2 },
+    ] } })
+    c.finish()
+  })
+  const box = page.getByRole('group', { name: 'まとめて片づける案（3件）' })
+  await expect(box).toContainText('「見積を送る」を完了にする')
+  await expect(box).toContainText('いま：進めている')
+  expect(await chat(page, c => c.settled)).toEqual([])
+  await box.getByRole('checkbox', { name: '議事録を回すを完了にする' }).uncheck()
+  await box.getByRole('button', { name: '2件を片づける' }).click()
+  const row = (id: string) => box.locator(`[data-settle-item="${id}"]`)
+  await expect(row('task-5e771e0000000001').getByRole('status')).toHaveText('完了にしました')
+  await expect(row('task-5e771e0000000002').getByRole('status')).toContainText('変わっていたので、触りませんでした')
+  await expect(row('task-5e771e0000000003').getByRole('status')).toHaveText('外したので、触っていません。')
+  expect(await chat(page, c => c.settled)).toEqual([['co-1', 'task-5e771e0000000001', 'complete', 4]])
+  await expect(box.getByRole('button', { name: /件を片づける/ })).toHaveCount(0)
+  await row('task-5e771e0000000001').getByRole('button', { name: '取り消す' }).click()
+  await expect(row('task-5e771e0000000001')).toContainText('取り消しました')
+  expect(await chat(page, c => c.settleUndone)).toEqual([['co-1', 'task-5e771e0000000001', 5]])
 })
 
 test('a choice question waits above the input of its own conversation, survives a tab switch, and is answered in place', async ({ page }) => {
@@ -731,6 +765,28 @@ test('editing a message resends it like a normal send: saved first without the l
   expect(body.messages.filter(m => m.role === 'user').map(m => m.parts.map(p => p.text ?? '').join(''))).toEqual(['見積書をPDFで作って'])
   await expect(page.getByText('単価を見直して')).toHaveCount(0)
   await expect(page.locator('[title="営業部/価格表/2026-10改定.pdf"]').locator('visible=true')).toBeVisible()
+})
+
+// 「本人の頼み」 (shared/own-words.ts): the composer's send carries main's mark for exactly its words; a message the app sends
+// in the member's place (a Skill's 実行) never asks for one, so the AI never takes it as the member's own request.
+test('own words: the member\'s send carries the mark for its words; a message the app sends carries none', async ({ page }) => {
+  await openPreview(page, 'chat-header', { list: 'open', turn: 'manual' })
+  const bodies = () => chat(page, c => c.requests.filter(r => r.path === '/api/chat').map(r => r.body as { ownWordsMarks?: string[] }))
+  await expect(input(page)).toBeVisible()
+  await send(page, 'この3件を完了にして')
+  await expect.poll(async () => (await bodies()).length).toBe(1)
+  expect((await bodies())[0].ownWordsMarks).toEqual(['mark:この3件を完了にして'])
+  await turnStarted(page)
+  await chat(page, c => { c.text('t1', '完了にしました。'); c.send({ type: 'text-end', id: 't1' }); c.finish() })
+  // 「再生成」 is the person's press too: the same words get a fresh mark (the first was used by its turn).
+  await page.getByRole('button', { name: '再生成' }).click()
+  await expect.poll(async () => (await bodies()).length).toBe(2)
+  expect((await bodies())[1].ownWordsMarks).toEqual(['mark:この3件を完了にして'])
+  await turnStarted(page)
+  await chat(page, c => c.finish())
+  await page.evaluate(() => (window as unknown as { __acbCommands: { run: (id: string, args: unknown) => Promise<unknown> } }).__acbCommands.run('chat.newConsultation', { message: '/monthly-report ' }))
+  await expect.poll(async () => (await bodies()).length).toBe(3)
+  expect((await bodies())[2].ownWordsMarks).toBeUndefined()
 })
 
 // chat.newConsultation is what a skill's 実行 runs; chat.insertText fills the composer (commands.md).

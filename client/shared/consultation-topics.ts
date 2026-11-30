@@ -6,7 +6,7 @@
  */
 import type { RecordDetail } from '../../shared/types/records'
 import type { TypeDefinition } from '../../shared/core/record-types'
-import { thingKindOf, thingName, type ThingKind } from './thing-words'
+import { stateWord, thingKindOf, thingName, type ThingKind } from './thing-words'
 
 /** A record as a consultation's row shows it: its title and the icon of its kind. */
 export interface TopicRecordLook {
@@ -17,6 +17,8 @@ export interface TopicRecordLook {
   typeLabel: string | null
   /** The kind in words (やること, 案件…), read out with the icon. */
   kindName: string
+  /** Its state in members' words (「未着手」), when it has one (additive: an older main sends none). */
+  stateLabel?: string | null
 }
 
 /**
@@ -39,12 +41,12 @@ export type ConsultationTopicsResult =
 /** At most this many records are asked for in one call. */
 export const MAX_TOPIC_IDS = 200
 
-type Defs = ReadonlyMap<string, Pick<TypeDefinition, 'label' | 'implements'>>
+type Defs = ReadonlyMap<string, Pick<TypeDefinition, 'label' | 'implements'> & Partial<Pick<TypeDefinition, 'stateLabels'>>>
 
 function lookOf(r: RecordDetail['record'], defs: Defs): TopicRecordLook {
   const def = defs.get(r.type)
   const thing = { type: r.type, typeLabel: def?.label ?? null, implements: def?.implements, state: r.state }
-  return { id: r.id, title: r.title || '（名前なし）', thing: thingKindOf(thing), typeLabel: def?.label ?? null, kindName: thingName(thing) }
+  return { id: r.id, title: r.title || '（名前なし）', thing: thingKindOf(thing), typeLabel: def?.label ?? null, kindName: thingName(thing), stateLabel: stateWord(r.state, r.type, def?.stateLabels) }
 }
 
 /** The topic record's answer (`GET /records/item/:id`, which lists only readable linked records). */

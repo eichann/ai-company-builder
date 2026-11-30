@@ -6,6 +6,8 @@ import { markAgentLogNoticeSeen } from '../src/shared/lib/agentLogNotice'
 import '../src/i18n'
 import '../src/index.css'
 import { ChatPanel } from '../src/features/chat/components/ChatPanel'
+import { useTomariPreview } from './tomari-preview-ui'
+import { TomariTalkPreview } from './tomari-talk-preview-ui'
 import { useAppStore } from '../src/stores/appStore'
 import { useAuthStore } from '../src/stores/authStore'
 import { RATE_LIMITS_PART_TYPE, type RateLimitSnapshot } from '../shared/rate-limits'
@@ -15,7 +17,9 @@ import { STEER_PART_TYPE, type SteerStatus } from '../shared/steer'
 import type { AgentInteractionRequest, AgentInteractionResponse } from '../shared/agent-interaction'
 import type { CodexStatus } from '../shared/agent'
 import type { ChatSaveReceipt, ChatSession } from '../shared/chat-history'
-import type { ChatWindowsChange } from '../shared/chat-windows'
+import type { ChatWindowsChange, HiddenStartRequest } from '../shared/chat-windows'
+import type { RelayOffer } from '../shared/relay'
+import type { RelayCardStatus } from '../shared/relay-card'
 import { emitter, installElectronAPI } from './ui/fixtures/electron-api'
 import { commands, runCommand } from '../src/shared/commands/commands'
 import { TaskListPanel } from '../src/features/tasks/components/TaskListPanel'
@@ -58,6 +62,9 @@ import { useTabArrangement } from '../src/features/editor/hooks/useTabArrangemen
 //                  the full list below. task-0000aa has two consultations, task-0000cc none; no ?focus = no record open.
 //                  &links=1 adds links besides the main topics (RECORD_LINKS).
 //                  「AIに相談する」 then starts a consultation with the record's chip above the input (× takes it off).
+//   ?tomari=1      とまり's conversation pinned at the top of the list (tests/tomari-preview-ui.tsx; __acbTomari records the presses)
+//   ?talk=1        with ?tomari=1: T11's ways to call とまり beside the chat (the inbox's box, other fields, ⌘K, the strip);
+//                  ?shown=no: T10's gate says no; ?callkey=<json>: the member's chosen key
 //   ?minutes=1     the task list beside the chat with one received minutes record in 「AI の番」
 //                  (「自分で読み取る」); the deal choice card's links are recorded in __acbChat.minutesLinks
 
@@ -215,9 +222,29 @@ const interactionsClosed = emitter<AgentInteractionRequest>()
 // 「別ウィンドウで開く」: main's window registry, faked (opening reports the window like main does).
 const windowChanges = emitter<ChatWindowsChange>()
 const windowCalls = { opened: [] as string[], focused: [] as string[] }
+// 「伝える」: main's offers and what the tab answered (begin before the send, requeue, settle).
+const relayOffers = emitter<RelayOffer>()
+const relayWithdrawn = emitter<{ relayId: string }>()
+const relayCalls = { begun: [] as string[], requeued: [] as string[], settled: [] as Array<[string, string]>, refuseBegin: false, holdBegin: null as Promise<void> | null }
+// The 「伝える」 card in とまり's conversation (?tomari=1): main's relays as it holds them, and what the card asked. Main
+// sends only the words it holds, and only with a mark for exactly those words (here: `mark:<words>`).
+const relayCardChanged = emitter<{ companyId: string; relayId: string }>()
+const relayCardMain = new Map<string, { words: string; status: RelayCardStatus }>([
+  ['rown01', { words: '金額は税込で', status: { state: 'pending', targetTitle: '新TMの見積もり', canSend: false } }],
+  ['ridea01', { words: '1円未満は切り捨てで', status: { state: 'proposal', targetTitle: '提案書のたたき台', canSend: true } }],
+])
+const relayCardCalls = { pressed: [] as Array<[string, string]>, withdrawn: [] as string[] }
 const minutesLinks: Array<[string, string, string]> = []
 // 「部署に出す案」: what the card's press shared (company, task, folder, version) — the task reads as the member's alone, version 3.
 const shares: Array<[string, string, string, number]> = []
+// 「まとめて片づける案」: the records its card reads (title, state, version), what its press did and what ［取り消す］ undid.
+const settleRecords = new Map<string, { version: number; title: string; stateLabel: string }>([
+  ['task-5e771e0000000001', { version: 4, title: '見積を送る', stateLabel: '未着手' }],
+  ['task-5e771e0000000002', { version: 6, title: '請求書を確かめる', stateLabel: '進めている' }],
+  ['task-5e771e0000000003', { version: 2, title: '議事録を回す', stateLabel: '未着手' }],
+])
+const settled: Array<[string, string, string, number]> = []
+const settleUndone: Array<[string, string, number]> = []
 const MINUTES_NOTICE: MinutesNotice = { id: 'minutes-0a1b2c3d4e5f60718293a4b5', title: 'A社 商談', meetingAt: '2026-11-05T06:00:00.000Z', version: 1 }
 const autoTurn = params.get('autoturn')
 const MEETING_ITEM: TaskListItem = {
@@ -225,6 +252,10 @@ const MEETING_ITEM: TaskListItem = {
   due: null, tags: [], turn: 'ai', waitingFor: null, personal: false, own: false, actingFor: null, bundle: null, finishedAt: null,
 }
 const aiTurns = { claims: [] as Array<[string, string, number, string]>, settled: [] as string[], retried: [] as string[], order: [] as string[], deleted: [] as string[] }
+// Consultations main starts behind the shown one (main's hidden-starts.ts): __acbChat.startHidden(startId) asks; a start
+// id beginning with `refused` is refused at its claim. Claims and the statuses told back are recorded in __acbChat.hidden.
+const hiddenStarts = emitter<HiddenStartRequest>()
+const hidden = { claims: [] as Array<[string, string]>, statuses: [] as Array<[string, string]> }
 // ?pages=1: a today folder, so a rich reply offers ［大きく見る］［ページとして残す］; what the chat asked main to keep is
 // recorded in __acbChat.pagesSaved (the page's HTML, the folder, the consultation) and answered with a new name each time.
 const pagesOn = params.get('pages') === '1'
@@ -242,6 +273,15 @@ installElectronAPI({
     return { success: true, path: `${rootPath}/${todayFolder}/ページ/${name}`, name }
   },
   getAutoTurnSettings: async () => ({ enabled: true, dailyLimit: 20, stopAfterFailures: 3 }),
+  onHiddenStart: hiddenStarts.subscribe,
+  claimHiddenStart: async (startId, conversationId) => {
+    hidden.claims.push([startId, conversationId])
+    return startId.startsWith('refused') ? null : { message: `渡された仕事 ${startId}` }
+  },
+  reportHiddenStatus: async (startId, status) => {
+    hidden.statuses.push([startId, status === 'closed' ? 'closed' : `${status.state}${status.kind ? `:${status.kind}` : ''}`])
+    return true
+  },
   getAiTurnStopConfirmed: async () => true,
   claimAiTurn: async (companyId, recordId, version, conversationId) => {
     aiTurns.claims.push([companyId, recordId, version, conversationId])
@@ -258,7 +298,25 @@ installElectronAPI({
     return { ok: true }
   },
   linkMinutesBundle: async (companyId, minutesId, bundleId) => { minutesLinks.push([companyId, minutesId, bundleId]); return { success: true } },
-  getRecordCard: async (_companyId, recordId) => ({ success: true, card: { version: shares.length > 0 ? 4 : 3, record: { id: recordId, ...(shares.length > 0 ? {} : { personal: true as const }) } } } as never),
+  getRecordCard: async (_companyId, recordId) => {
+    const r = settleRecords.get(recordId)
+    return r ? { success: true, card: { version: r.version, record: { id: recordId, title: r.title, stateLabel: r.stateLabel } } } as never
+      : { success: true, card: { version: shares.length > 0 ? 4 : 3, record: { id: recordId, ...(shares.length > 0 ? {} : { personal: true as const }) } } } as never
+  },
+  actOnTask: async (companyId, recordId, input) => {
+    settled.push([companyId, recordId, input.action, input.expectedVersion])
+    const r = settleRecords.get(recordId)
+    if (!r || r.version !== input.expectedVersion) return { success: false, offline: false, code: 'VERSION_CONFLICT', error: '変わっていました' }
+    r.version += 1
+    r.stateLabel = '完了'
+    return { success: true, recordId, entryVersion: r.version }
+  },
+  undoTaskAction: async (companyId, recordId, version) => {
+    settleUndone.push([companyId, recordId, version])
+    const r = settleRecords.get(recordId)
+    if (r) { r.version += 1; r.stateLabel = '未着手' }
+    return { success: true, recordId }
+  },
   shareTask: async (companyId, recordId, folder, expectedVersion) => { shares.push([companyId, recordId, folder, expectedVersion]); return { success: true, recordId } },
   // The task list as main answers it: the received meeting waits in 「AI の番」.
   getTaskList: async () => ({ success: true, data: { available: true, listDepartmentIds: null, items: [MEETING_ITEM] } }),
@@ -271,6 +329,30 @@ installElectronAPI({
   listChatWindows: async () => [],
   onChatWindowsChanged: windowChanges.subscribe,
   getChatServerInfo: async () => ({ port: PORT, authToken: 'preview' }),
+  // 「本人の頼み」: main would give a mark only at a press it saw; here every ask gets one named after its words.
+  markOwnWords: async (_companyId, _conversationId, text) => ({ mark: `mark:${text}` }),
+  onRelayOffer: relayOffers.subscribe,
+  onRelayWithdrawn: relayWithdrawn.subscribe,
+  beginRelay: async relayId => { relayCalls.begun.push(relayId); if (relayCalls.holdBegin) await relayCalls.holdBegin; return { ok: !relayCalls.refuseBegin } },
+  requeueRelay: async relayId => { relayCalls.requeued.push(relayId); return { ok: true } },
+  settleRelay: async (relayId, _companyId, _sessionId, outcome) => { relayCalls.settled.push([relayId, outcome]); return { ok: true } },
+  getRelayCards: async (_companyId, _source, ids) => Object.fromEntries(ids.flatMap(id => { const r = relayCardMain.get(id); return r ? [[id, r.status]] : [] })),
+  onRelayChanged: relayCardChanged.subscribe,
+  pressRelayCard: async (relayId, _companyId, _source, markId) => {
+    relayCardCalls.pressed.push([relayId, markId])
+    const r = relayCardMain.get(relayId)
+    if (!r || !r.status.canSend) return { ok: false, reason: 'not-held' }
+    if (markId !== `mark:${r.words}`) return { ok: false, reason: 'not-pressed' }
+    r.status = { ...r.status, state: 'pending', canSend: false }
+    return { ok: true, status: r.status }
+  },
+  withdrawRelayCard: async (relayId) => {
+    relayCardCalls.withdrawn.push(relayId)
+    const r = relayCardMain.get(relayId)
+    if (!r) return { ok: false, reason: 'not-held' }
+    r.status = { ...r.status, state: r.status.state === 'proposal' ? 'dropped' : 'cancelled', canSend: false }
+    return { ok: true, status: r.status }
+  },
   getClaudeCodeStatus: async (root) => {
     signInCalls.statusRoots.push(root)
     return signedOut
@@ -293,7 +375,10 @@ installElectronAPI({
     : editHistory ? [{ id: 'edit-history', companyId: 'preview-company', title: '見積書の相談', topicRecordId: topicOn ? 'task-0000aa' : 'task-0000ed', messageCount: 4, preview: '単価を10月版にしました。', createdAt: new Date(now).toISOString(), updatedAt: new Date(now).toISOString() }] as never : [],
   searchChatSessions: async () => [],
   // What the company server lets this member read of those topics: task-0000ff is not readable.
-  getConsultationTopics: async (_company, ids) => ({ success: true, topics: Object.fromEntries(ids.map(id => [id, TOPICS[id] ?? null])) }),
+  getConsultationTopics: async (_company, ids) => ({ success: true, topics: Object.fromEntries(ids.map(id => {
+    const r = settleRecords.get(id)
+    return [id, r ? { own: { id, title: r.title, thing: 'task' as const, typeLabel: null, kindName: 'やること', stateLabel: r.stateLabel }, bundle: null } : TOPICS[id] ?? null]
+  })) }),
   getChatSession: async (_company: string, id: string) => longHistory && id === 'long-history' ? longSession() as ChatSession
     : editHistory && id === 'edit-history' ? editSession() as ChatSession
       : manyHistory && /^closed-\d+$/.test(id) ? manySession(Number(id.slice(7))) as ChatSession
@@ -391,6 +476,29 @@ let currentSessionId: string | null = null
 let steerCount = 0
 const control = {
   requests: [] as Array<{ path: string; body: Record<string, unknown> | null }>,
+  /** 「伝える」: main hands this window an offer; what the tab answered; the next /api/chat refused as busy (409). */
+  relayOffer(offer: RelayOffer) { relayOffers.emit(offer) },
+  relayWithdraw(relayId: string) { relayWithdrawn.emit({ relayId }) },
+  relays: relayCalls,
+  /** The 「伝える」 card: what it asked main, and main saying a relay changed (the target's tab delivered it). */
+  relayCards: relayCardCalls,
+  relayCardDelivered(relayId: string) {
+    const r = relayCardMain.get(relayId)
+    if (r) r.status = { ...r.status, state: 'delivered', canSend: false }
+    relayCardChanged.emit({ companyId: 'preview-company', relayId })
+  },
+  /** Main's copy of a card's words (a renderer whose copy differs gets a mark main will not redeem). */
+  relayCardWords(relayId: string, words: string) { const r = relayCardMain.get(relayId); if (r) r.words = words },
+  /** main's answer to the next 「送るところ」 waits until the spec lets it go. */
+  holdBegin() { let go!: () => void; relayCalls.holdBegin = new Promise<void>(r => { go = r }); return () => { relayCalls.holdBegin = null; go() } },
+  releaseBegin: null as (() => void) | null,
+  /** How many of the next /api/chat requests the server refuses as busy (409). */
+  busyNext: 0,
+  /** The next /api/chat refused by the server before its turn (another JSON refusal), or broken after it began. */
+  refuseNext: false,
+  breakNext: false,
+  /** The conversation the last /api/chat was for. */
+  sessionId: () => currentSessionId,
   /** Metadata changes the chat asked main for (the topic taken off). */
   patches: [] as Array<Record<string, unknown>>,
   steerStatus: 'delivered' as SteerStatus,
@@ -426,8 +534,15 @@ const control = {
   minutesLinks,
   /** 「部署に出す案」: what the card's press shared (company, task, folder, version). */
   shares,
+  /** 「まとめて片づける案」: its records, what the press did (company, record, action, version) and what ［取り消す］ undid. */
+  settleRecords,
+  settled,
+  settleUndone,
   /** 「AI の番」 run automatically: the claims (company, record, version, conversation) and settles. */
   aiTurns,
+  /** Consultations main starts behind the shown one: ask for one, and what the chat claimed and told back. */
+  startHidden(startId: string, title = '会議の準備', companyId = 'preview-company') { hiddenStarts.emit({ startId, companyId, title }) },
+  hidden,
   /** Files the chat asked the main screen to open (a review request's files). */
   opened: [] as string[],
   /** HTML pages the chat asked the editor to show (`editor.viewDocument`). */
@@ -473,6 +588,18 @@ window.fetch = async (input: RequestInfo | URL, init?: RequestInit) => {
   if (manual) control.requests.push({ path, body })
   if (manual && path === '/api/chat') {
     currentSessionId = typeof body?.appSessionId === 'string' ? body.appSessionId : null
+    if (control.refuseNext) {
+      control.refuseNext = false
+      return new Response(JSON.stringify({ error: 'いまは AI が止められています。', code: 'AI_STOPPED' }), { status: 403, headers: { 'content-type': 'application/json' } })
+    }
+    if (control.breakNext) {
+      control.breakNext = false
+      return new Response(new ReadableStream({ start(c) { c.enqueue(new TextEncoder().encode('data: {"type":"start"}\n\n')); c.error(new Error('Claude Code process exited with code 1')) } }), { headers: { 'content-type': 'text/event-stream', 'x-vercel-ai-ui-message-stream': 'v1' } })
+    }
+    if (control.busyNext > 0) {
+      control.busyNext -= 1
+      return new Response(JSON.stringify({ error: 'この相談の AI が作業中のため、伝える文は作業が終わってから届けます。', code: 'RELAY_TARGET_BUSY' }), { status: 409, headers: { 'content-type': 'application/json' } })
+    }
     return manualStream(init?.signal)
   }
   if (manual && path === '/api/steer') {
@@ -553,6 +680,17 @@ function OpenRecordStandIn({ recordId }: { recordId: string | null }) {
   )
 }
 
+/** The main pane's chat, with とまり pinned when ?tomari=1. */
+function PreviewChatPanel(props: Parameters<typeof ChatPanel>[0]) {
+  return params.get('tomari') === '1' ? <TomariChatPanel {...props} /> : <ChatPanel {...props} />
+}
+function TomariChatPanel(props: Parameters<typeof ChatPanel>[0]) {
+  const { pinned, calls } = useTomariPreview(sessionId => void runCommand('chat.openConsultation', { sessionId }))
+  const panel = <ChatPanel {...props} pinned={pinned} />
+  // ?talk=1: T11's ways to call とまり beside the chat (tests/tomari-preview-ui.tsx).
+  return params.get('talk') === '1' ? <div className="flex h-full">{<TomariTalkPreview calls={calls} />}<div className="h-full min-w-0 flex-1">{panel}</div></div> : panel
+}
+
 const width = Number(params.get('width')) || 760
 // The list of consultations starts closed as in the app; ?list=open shows it from the start (the specs that test it).
 const listOpen = params.get('list') === 'open'
@@ -566,7 +704,7 @@ createRoot(document.getElementById('root')!).render(params.get('panes') === '2'
       {params.get('tabs') === '1' && <MiddleTabs />}
       {recordHistory && <OpenRecordStandIn recordId={params.get('focus')} />}
       <div style={{ width }} className="h-full flex-shrink-0 border-l border-gray-200 dark:border-zinc-800">
-        <ChatPanel departmentPath="/tmp/acb-preview" listOpenAtStart={listOpen} todayFolder={pagesOn ? () => PREVIEW_TODAY : undefined} aiTurnQueue={autoTurn ? [MINUTES_NOTICE] : undefined} onAiTurnItems={autoTurn ? view => showAiTurns(view) : undefined}
+        <PreviewChatPanel departmentPath="/tmp/acb-preview" listOpenAtStart={listOpen} todayFolder={pagesOn ? () => PREVIEW_TODAY : undefined} aiTurnQueue={autoTurn ? [MINUTES_NOTICE] : undefined} onAiTurnItems={autoTurn ? view => showAiTurns(view) : undefined}
           focus={params.get('focus') ? { recordId: params.get('focus')!, title: RECORD_TITLES[params.get('focus')!] ?? '見積書を作り直す' } : null} />
       </div>
     </div>,

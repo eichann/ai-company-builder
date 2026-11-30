@@ -1,5 +1,5 @@
 // Over 300 lines: MessageList, MessageItem and UserMessageBubble change together (the windowed list and its items).
-import { useState, useEffect, useLayoutEffect, useRef, memo } from 'react'
+import { Fragment, useState, useEffect, useLayoutEffect, useRef, memo, type ReactNode } from 'react'
 import { useTranslation } from 'react-i18next'
 import type { UIMessage } from 'ai'
 import { Sparkle, CaretUp, File, PencilSimple, ArrowCounterClockwise, ListChecks } from '@phosphor-icons/react'
@@ -7,7 +7,10 @@ import { useAppStore } from '../../../stores/appStore'
 import { AssistantMessageParts } from './MessageParts'
 import { earlierAnchor, windowStart } from '../messageWindow'
 import { appInstructionOf } from '../../../../shared/app-instruction'
+import { appLineOf } from '../../../../shared/own-words'
 import { droppedRecordsOf } from '../../../../shared/record-drop'
+import { relayMarkOf } from '../../../../shared/relay'
+import { RelayedMessage } from './RelayedMessage'
 import { droppedRecordLine } from '../recordDrop'
 import { PRIMARY_ACTION } from '../../../shared/ui/buttonStyles'
 import { THING_NAMES } from '../../../../shared/thing-words'
@@ -217,14 +220,32 @@ interface MessageItemProps {
   onEditingChange?: (messageId: string, editing: boolean) => void
   /** Skip layout and paint while scrolled out of view (older messages only). */
   deferOffscreen?: boolean
+  /** Who answers, in place of 「アシスタント」 and the sparkle (a kept conversation's own name and face). */
+  assistant?: AssistantLook
 }
 
-const MessageItem = memo(function MessageItem({ message, isStreaming, timestamp, images, referenceFiles, isLastAssistant, canRegenerate, onRegenerate, canEdit, onEditSubmit, onEditingChange, deferOffscreen }: MessageItemProps) {
+/** A conversation's own answerer: its name and face over each reply. */
+export interface AssistantLook { name: string; icon: ReactNode }
+
+/** A line the app put into the conversation (own-words.ts `appLineOf`): not the member's words, and the AI does not run on it. */
+function AppLine({ message }: { message: UIMessage }) {
+  const text = message.parts.filter((p): p is Extract<typeof p, { type: 'text' }> => p.type === 'text').map(p => p.text).join('')
+  return (
+    <div data-app-line className="flex flex-wrap items-center gap-x-2 gap-y-1 rounded-control border border-dashed border-[color:var(--color-border)] px-3 py-1.5 text-small">
+      <span className="text-caption font-normal text-text-subtle">アプリより</span>
+      <span className="min-w-0 flex-1 text-text-muted">{text}</span>
+    </div>
+  )
+}
+
+const MessageItem = memo(function MessageItem({ message, isStreaming, timestamp, images, referenceFiles, isLastAssistant, canRegenerate, onRegenerate, canEdit, onEditSubmit, onEditingChange, deferOffscreen, assistant }: MessageItemProps) {
   const { t } = useTranslation()
   const isUser = message.role === 'user'
+  const relayMark = isUser ? relayMarkOf(message) : null
   const markdownRender = useAppStore((s) => s.chatMarkdownRender)
   // The app's instruction to the AI is not the member's words: the chat's chip names it instead (app-instruction.ts).
   if (isUser && appInstructionOf(message)) return null
+  if (appLineOf(message)) return <AppLine message={message} />
 
   return (
     // content-visibility: older messages scrolled out of view skip layout and
@@ -236,22 +257,16 @@ const MessageItem = memo(function MessageItem({ message, isStreaming, timestamp,
           sides); only the member's own bubbles stay narrower, aligned right. */}
       <div className={isUser ? 'max-w-[85%] ml-auto' : 'min-w-0'}>
         {/* Role indicator for assistant */}
-        {!isUser && (
-          <div className="flex items-center gap-2 mb-2">
-            <div className="w-5 h-5 rounded-small bg-primary flex items-center justify-center">
-              <Sparkle size={11} weight="fill" className="text-on-primary" />
-            </div>
-            <span className="text-caption font-normal text-text-muted">
-              {t('chat.assistant')}
-            </span>
-          </div>
-        )}
+        {!isUser && <AssistantName assistant={assistant} label={t('chat.assistant')} />}
 
         {/* Parts rendering for assistant */}
         {!isUser && <AssistantMessageParts parts={message.parts} isStreaming={isStreaming} markdown={markdownRender} />}
 
+        {/* Words another consultation passed here (「とまりが伝えました」, shared/relay.ts): never drawn as the member's own. */}
+        {isUser && relayMark && <RelayedMessage message={message} mark={relayMark} />}
+
         {/* User message */}
-        {isUser && (
+        {isUser && !relayMark && (
           <UserMessageBubble
             message={message}
             images={images}
@@ -298,6 +313,33 @@ interface MessageListProps {
   onRegenerate?: () => void
   onEditSubmit?: (messageId: string, newText: string) => void
   onEditingChange?: (messageId: string, editing: boolean) => void
+  /** A kept conversation's own answerer (its name and face over the replies). */
+  assistant?: AssistantLook
+  /** A thin line after a message (by its id; '' = before the first): 「ここで覚え直しました」. */
+  linesAfter?: ReadonlyMap<string, string>
+  /** What an empty conversation says instead of `EMPTY_CONVERSATION_HINT`. */
+  emptyHint?: string
+}
+
+/** Who answers: the sparkle and 「アシスタント」, or the conversation's own answerer. */
+function AssistantName({ assistant, label }: { assistant?: AssistantLook; label: string }) {
+  return (
+    <div className="flex items-center gap-2 mb-2">
+      {assistant ? assistant.icon : <div className="w-5 h-5 rounded-small bg-primary flex items-center justify-center">
+        <Sparkle size={11} weight="fill" className="text-on-primary" />
+      </div>}
+      <span className="text-caption font-normal text-text-muted">{assistant ? assistant.name : label}</span>
+    </div>
+  )
+}
+
+/** A thin dividing line with words (「ここで覚え直しました」). */
+function DividerLine({ text }: { text: string }) {
+  return (
+    <div data-divider className="flex items-center gap-2 text-caption font-normal text-text-subtle">
+      <span className="h-px flex-1 bg-[var(--color-border)]" />{text}<span className="h-px flex-1 bg-[var(--color-border)]" />
+    </div>
+  )
 }
 
 /**
@@ -320,6 +362,9 @@ export const MessageList = memo(function MessageList({
   onRegenerate,
   onEditSubmit,
   onEditingChange,
+  assistant,
+  linesAfter,
+  emptyHint = EMPTY_CONVERSATION_HINT,
 }: MessageListProps) {
   const { t } = useTranslation()
 
@@ -371,11 +416,13 @@ export const MessageList = memo(function MessageList({
           </button>
         </div>
       )}
+      {start === 0 && linesAfter?.get('') && <DividerLine text={linesAfter.get('')!} />}
       {messages.slice(start).map((message, offset) => {
         const index = start + offset
+        const after = linesAfter?.get(message.id)
         return (
+        <Fragment key={message.id}>
         <MessageItem
-          key={message.id}
           message={message}
           isStreaming={
             status === 'streaming' &&
@@ -392,26 +439,22 @@ export const MessageList = memo(function MessageList({
           onEditSubmit={onEditSubmit}
           onEditingChange={onEditingChange}
           deferOffscreen={index < messages.length - ALWAYS_RENDERED_MESSAGES}
+          assistant={assistant}
         />
+        {after && <DividerLine text={after} />}
+        </Fragment>
         )
       })}
 
       {status === 'ready' && !messages.some(m => m.role === 'user') && (
-        <p data-chat-empty-hint className="text-small text-text-muted">{EMPTY_CONVERSATION_HINT}</p>
+        <p data-chat-empty-hint className="text-small text-text-muted">{emptyHint}</p>
       )}
 
       {/* Thinking indicator when submitted but no response yet */}
       {/* Named as the reply that follows it (staging 2026-11-29: it read 「ASSISTANT」 until the first words). */}
       {status === 'submitted' && (
         <div className="animate-fade-in" data-thinking-indicator>
-          <div className="flex items-center gap-2 mb-2">
-            <div className="w-5 h-5 rounded-small bg-primary flex items-center justify-center">
-              <Sparkle size={11} weight="fill" className="text-on-primary" />
-            </div>
-            <span className="text-caption font-normal text-text-muted">
-              {t('chat.assistant')}
-            </span>
-          </div>
+          <AssistantName assistant={assistant} label={t('chat.assistant')} />
           <div className="inline-flex items-center gap-2 px-4 py-3 rounded-2xl rounded-tl-md bg-surface-elevated/80 border border-white/[0.04]">
             <ThinkingIndicator />
             <span className="text-sm text-ink-muted">{t('chat.thinking')}</span>

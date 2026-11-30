@@ -18,6 +18,7 @@ import { allowPermission, isAppPage, type AppPage } from './permission-policy'
 import { webLinkForBrowser } from './external-url'
 import type { DesktopShell, WindowPort } from './features/ports'
 import type { ChatWindowHost } from './features/chat-windows/ipc'
+import type { WindowInput } from './features/chat/own-words'
 import type { MessageBoxHost } from './sync/message-box-dialog'
 import type { SecretBox } from './services/api-key-store'
 import { CLOSE_DURING_SYNC_CHOICES, CLOSE_DURING_SYNC_QUESTION, createCloseGuard, type CloseAnswer, type CloseGuard } from './services/close-guard'
@@ -162,6 +163,25 @@ function usableBounds(saved: WindowBounds | undefined, fallback: WindowBounds): 
 }
 
 /**
+ * The person's own input on an app window, for 「本人の頼み」 (features/chat/own-words.ts). Only input from the OS (or
+ * main's own `sendInputEvent`, used only on 「ブラウザ操作」's window) reaches `before-input-event` (keys) and `input-event`
+ * (pointer): a page's synthetic event, a script's click() or an agent never does. Only what the press is goes on (its type, the key's name), never what was typed.
+ */
+export interface WindowInputWatch {
+  seen(webContentsId: number, input: WindowInput): void
+  gone(webContentsId: number): void
+}
+function watchWindowInput(contents: WebContents, watch: WindowInputWatch | undefined): void {
+  if (!watch) return
+  const id = contents.id
+  contents.on('before-input-event', (_event, input) => watch.seen(id, { type: input.type, key: input.key, isAutoRepeat: input.isAutoRepeat, meta: input.meta, control: input.control, isComposing: input.isComposing }))
+  contents.on('input-event', (_event, input) => {
+    if (input.type === 'mouseDown' || input.type === 'touchStart' || input.type === 'gestureTap') watch.seen(id, { type: input.type })
+  })
+  contents.once('destroyed', () => watch.gone(id))
+}
+
+/**
  * Consultation windows (「別ウィンドウで開く」, features/chat-windows): the
  * same page, preload and web preferences as the main window (`webPreferences`
  * is the main window's, so the hardening is one copy), loaded with
@@ -173,6 +193,8 @@ export function createChatWindowHost(options: {
   page: () => AppPage
   load: (win: BrowserWindow) => void
   bounds: { load(): WindowBounds | undefined; save(bounds: WindowBounds): void }
+  /** The person's presses on these windows (「本人の頼み」). */
+  input?: WindowInputWatch
 }) {
   const windows = new Map<number, BrowserWindow>()
   // Closes the app asks for (quitting, sign-out, the main window closed) do not ask the member.
@@ -196,6 +218,7 @@ export function createChatWindowHost(options: {
       const id = win.webContents.id
       windows.set(id, win)
       keepAppPageInWindow(win.webContents, options.page())
+      watchWindowInput(win.webContents, options.input)
       win.once('ready-to-show', () => win.show())
       let confirmed = false
       win.on('close', event => {
@@ -304,6 +327,10 @@ export function createMainWindowHost(options: {
   sync: () => { isRunning(): boolean; whenIdle(): Promise<void>; resumeAutomaticRuns(): void } | null
   /** The window got the focus (気づき reads again when its answer is old: features/insights). */
   onFocus?: () => void
+  /** The person's presses on the window (「本人の頼み」). */
+  input?: WindowInputWatch
+  /** The window's page went (reloaded, or its renderer died) while the window stays: what it ran is gone. */
+  onPageGone?: () => void
 }) {
   let current: BrowserWindow | null = null
   let guard: CloseGuard | null = null
@@ -327,7 +354,13 @@ export function createMainWindowHost(options: {
       current = win
       win.on('closed', options.onClosed)
       if (options.onFocus) win.on('focus', options.onFocus)
+      if (options.onPageGone) {
+        const gone = options.onPageGone
+        win.webContents.on('render-process-gone', () => gone())
+        win.webContents.on('did-start-navigation', details => { if (details.isMainFrame && !details.isSameDocument) gone() })
+      }
       keepAppPageInWindow(win.webContents, options.page())
+      watchWindowInput(win.webContents, options.input)
       const winGuard = createCloseGuard({
         ask: () => options.askClose(port),
         close: () => { if (!win.isDestroyed()) win.close() },

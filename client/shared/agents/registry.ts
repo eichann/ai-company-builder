@@ -42,6 +42,13 @@ export interface AgentModel<Id extends string = string> {
   readonly cliModel: string
 }
 
+/**
+ * Which of the agent's own tools a chat turn has (`ownTools` on the request): `all`, or `read` — only its own read and
+ * question tools, and no MCP server but the app's. An allowlist, not a list of what is taken away: a tool a newer CLI
+ * adds is not given by default. Only an agent with `capabilities.dropsOwnTools` runs a `read` turn.
+ */
+export type OwnTools = 'all' | 'read'
+
 export interface AgentCapabilities {
   /**
    * A native agent (CLI) that owns its system prompt, tools and session: the
@@ -104,6 +111,13 @@ export interface AgentCapabilities {
    */
   readonly browserOperator: boolean
   /**
+   * A chat turn can keep only the agent's own read and question tools and the app's MCP servers (`ownTools: 'read'` on
+   * the request, `client/shared/tomari-tools.ts`): file writing, the shell, the web and outside MCP servers are not
+   * there at all, not merely refused. とまり runs only on an agent that has it. Claude Code: a `tools` allowlist,
+   * `strictMcpConfig` and a deny. Codex and the API key: not built (they refuse such a request).
+   */
+  readonly dropsOwnTools: boolean
+  /**
    * The app can hand the company's AI sandbox (「AI の囲い」, sandbox-policy.ts)
    * to this agent's own sandbox (mode `enforce`). Without it, `enforce` runs as
    * the company's `onUnavailable` says (record only, or no AI).
@@ -128,6 +142,26 @@ export interface AgentCapabilities {
    * and page cards whatever the agent (chat-ui-and-history.md "Diagrams in a reply", "Page cards in a reply").
    */
   readonly richReplies: boolean
+  /**
+   * Takes 「とまりが覚え直すまでの長さ」 (context-compaction.ts, とまり design §4-4): the agent's own auto compaction
+   * at a given size, within its `contextCompaction` bounds. Only とまり's session asks for it.
+   */
+  readonly contextCompaction: boolean
+}
+
+/** How an agent takes 「とまりが覚え直すまでの長さ」 (`capabilities.contextCompaction`; measured per CLI, context-compaction.ts). */
+export interface AgentCompactionBounds {
+  /** The smallest value the agent accepts (a smaller one it ignores). */
+  readonly minTokens?: number
+  /** The share of the model's window the value may reach; the rest is room for the reply. */
+  readonly maxShareOfWindow: number
+  /** The window assumed while the model's own is not known (Codex before its first token report). */
+  readonly assumedWindowTokens?: number
+  /**
+   * The agent can say whether the value is in force (`CompactionSettingReport` other than `unknown` /
+   * `agent-cannot-answer`): the settings' line says 「確かめられません」 up front when it cannot (T14).
+   */
+  readonly answersInEffect: boolean
 }
 
 /** Which model the app uses for each job. `undefined` = the agent's own choice (documented per entry). */
@@ -190,6 +224,8 @@ export interface AgentDescriptor<ModelId extends string = string> {
    * design memo §33 1-5): its closed start's flags (`--safe-mode`, …) were checked on that version.
    */
   readonly browserOperatorCli?: { readonly min: string }
+  /** Present exactly when `capabilities.contextCompaction` (agent-registry.test.ts). */
+  readonly contextCompaction?: AgentCompactionBounds
 }
 
 // ---------------------------------------------------------------------------
@@ -241,6 +277,9 @@ const CLAUDE_CODE: AgentDescriptor<ClaudeModelId> = {
   // The oldest CLI the operator's closed start with its screen image (`--input-format stream-json`, an image block) was
   // checked on (2.1.329–2.1.332 on the owner's Mac, 2026-11-27; agent-browser.md "The operator sees the screen").
   browserOperatorCli: { min: '2.1.329' },
+  // `autoCompactWindow` (measured 2026-11-30 on CLI 2.1.116–2.1.332): below 100,000 the CLI ignores it; it compacts
+  // about 33,000 below the window itself, so the whole window may be asked.
+  contextCompaction: { minTokens: 100_000, maxShareOfWindow: 1, answersInEffect: true },
   brokerReservedServices: ['anthropic'],
   capabilities: {
     ownsConversation: true,
@@ -262,12 +301,14 @@ const CLAUDE_CODE: AgentDescriptor<ClaudeModelId> = {
     webReader: true,
     secondOpinion: true,
     browserOperator: true,
+    dropsOwnTools: true,
     // macOS / Linux (sandboxPlatform): Claude Code's own sandbox via the SDK `sandbox` option.
     sandbox: true,
     commitMessageFallback: true,
     privateFolderCommitMessages: false,
     liveModelCatalog: false,
     richReplies: true,
+    contextCompaction: true,
   },
 }
 
@@ -318,6 +359,10 @@ const CODEX: AgentDescriptor = {
     // No webReader entry: the Web reader runs on the catalog's default chat
     // model at its default effort (owner decision 2026-10-29: not the light one).
   },
+  // `model_auto_compact_token_limit` (measured 2026-11-30 on Codex 0.167.0; 0.153.4 knows it too): compacts at the start of
+  // the next turn once the context passed it, so 10% of the window stays for the reply. The window comes with the
+  // first token report; before it, the smallest seen (gpt-5.6-luna, 258,400).
+  contextCompaction: { maxShareOfWindow: 0.9, assumedWindowTokens: 258_400, answersInEffect: false },
   brokerReservedServices: ['openai'],
   capabilities: {
     ownsConversation: true,
@@ -340,12 +385,15 @@ const CODEX: AgentDescriptor = {
     // No `tasks.secondOpinion`: the catalog's default chat model at its default effort.
     secondOpinion: true,
     browserOperator: false,
+    // Not built yet: a Codex turn cannot go without its own file changes, commands and web search.
+    dropsOwnTools: false,
     // macOS: Codex's permission profile + network proxy (codexSandboxConfig), checked per thread.
     sandbox: true,
     commitMessageFallback: false,
     privateFolderCommitMessages: false,
     liveModelCatalog: true,
     richReplies: true,
+    contextCompaction: true,
   },
 }
 
@@ -390,11 +438,14 @@ const API_KEY: AgentDescriptor = {
     webReader: false,
     secondOpinion: false,
     browserOperator: false,
+    // Its loop's file tools (chat-tools.ts) are the app's; a turn without them is not built.
+    dropsOwnTools: false,
     sandbox: false,
     commitMessageFallback: true,
     privateFolderCommitMessages: true,
     liveModelCatalog: false,
     richReplies: false,
+    contextCompaction: false,
   },
 }
 
@@ -439,6 +490,14 @@ export function modelHasLargeContext(agentId: unknown, modelId?: string): boolea
   const models: readonly AgentModel[] = agent.models
   const model = modelId ? models.find(m => m.id === modelId) : models.find(m => m.cliModel === agent.tasks.chat)
   return model?.context === '1m'
+}
+
+/**
+ * The context window of a Claude Code CLI model string, in tokens: a listed `1m` model one million, anything else
+ * (a standard model, an id passed through) 200,000 — the smaller, so a value sized by it is never past the window.
+ */
+export function claudeContextTokens(cliModel: string): number {
+  return CLAUDE_MODELS.find(m => m.cliModel === cliModel)?.context === '1m' ? 1_000_000 : 200_000
 }
 
 /** One capability of an id; false for an unknown id. */

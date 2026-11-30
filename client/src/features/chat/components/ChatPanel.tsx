@@ -1,19 +1,22 @@
-import { useState, useEffect, useRef, useCallback, useMemo } from 'react'
+import { useState, useEffect, useRef, useCallback, useMemo, type ReactNode } from 'react'
 import { useIsNarrowerThan } from '../../../shared/hooks/useIsNarrowerThan'
 import { useTranslation } from 'react-i18next'
 import { useAppStore } from '../../../stores/appStore'
 import { useAuthStore } from '../../../stores/authStore'
 import { OpenConsultationContext } from '../consultation-context'
 import { type SlashCommandItem } from './SlashCommandDropdown'
-import { ChatSidebar } from './ChatSidebar'
-import { ChatPanelChat, type ChatInputRequest } from './ChatConversation'
+import { ChatSidebar, type PinnedStarted } from './ChatSidebar'
+import { ChatPanelChat, type ChatInputRequest, type KeptConversation } from './ChatConversation'
 import { AuthSettings } from './ChatAuthSettings'
 import { ChatAuthChecking, ChatSetupNeeded } from './ChatAuthGate'
 import { AgentLogNotice } from './AgentLogNotice'
 import { useChatServer } from '../hooks/useChatServer'
 import { useChatTabs } from '../hooks/useChatTabs'
 import { useAgentAuth } from '../hooks/useAgentAuth'
-import { getChatSession, getChatSessionSummaries } from '../api'
+import { getChatSession, getChatSessionSummaries, onRelayOffer, settleRelay } from '../api'
+import { useIpcEvent } from '../../../shared/hooks/useIpcEvent'
+import { readRelayOffer, type RelayMark, type RelaySource } from '../../../../shared/relay'
+import { OpenRelaySourceContext } from '../relay-source-context'
 import { useChatWindows } from '../hooks/useChatWindows'
 import { useMoveToWindow } from '../hooks/useMoveToWindow'
 import { consultationStatusOf, subscribeConsultationStatuses } from '../consultationStatusStore'
@@ -27,6 +30,7 @@ import { consultationAbout, taskConsultFirstMessage, taskConsultPurposeTitle, ta
 import { agentCan } from '../../../../shared/agents/registry'
 import { inlineFixMessage, type InlineFixReply } from '../../../../shared/inline-fix'
 import { useAiTurnRunner } from '../hooks/useAiTurnRunner'
+import { useBehindRequests } from '../hooks/useBehindRequests'
 import { automaticConsultationsFor, consultationHoldOf, forgetAutomaticConsultations, rememberAutomaticConsultation } from '../automaticConsultationsStore'
 import { closesWhenRecordEnds, workConsultationStep } from '../aiTurns'
 import { AiTurnNotice } from './AiTurnNotice'
@@ -65,7 +69,34 @@ interface ChatPanelProps {
    * open state (`listOpenAtStart`), beside the conversation, over it in a pane under 680 px. The conversation always stays.
    */
   consultationList?: ConsultationListView
+  /**
+   * A conversation pinned at the top of 「AIへの相談」 (とまり's, composed by the app): always there, never closed or
+   * deleted, not one of the tabs (never remembered or closed with them). Its row opens it in this pane.
+   */
+  pinned?: PinnedConversation | null
 }
+
+export interface PinnedConversation {
+  conversationId: string
+  /** Its row at the top of the list (`active`: it is the one shown). */
+  row: (p: { active: boolean; onOpen: () => void }) => ReactNode
+  kept: KeptConversation
+  /** Changes when the conversation was replaced underneath it (「全部忘れる」): its tab starts again from its store. */
+  generation: number
+  /** Words this conversation passed to another (「伝える」, relay.ts) are marked with this source: their bubble opens it. */
+  relaySource?: RelaySource
+  /**
+   * Words the member pressed to send from outside the chat (とまり's box and strip): taken by the pinned conversation
+   * whether shown or not, sent as from its composer (the person's own words, T4), answered when that turn ends.
+   */
+  request?: Extract<ChatInputRequest, { kind: 'pressedSend' }> | null
+  onRequestTaken?: () => void
+  /** The consultations it started: their rows in the list carry its tag (とまり's 「とまりから」). */
+  started?: PinnedStarted
+}
+
+/** What a pinned conversation takes while it is shown; anything else is for an ordinary tab (it never starts a new chat). */
+const PINNED_TAKES: ReadonlySet<ChatInputRequest['kind']> = new Set(['insertText', 'focusInput'])
 
 export interface ConsultationListView {
   placement: 'beside' | 'over'
@@ -82,7 +113,7 @@ export function ChatPanel(props: ChatPanelProps) {
   return <CompanyChatPanel key={`${userId}:${companyId}`} userId={userId} {...props} />
 }
 
-function CompanyChatPanel({ userId, departmentPath, activeDepartment, slashCommands, paneId = 'chat', aiTurnQueue = NO_AI_TURNS, onAiTurnItems, features, focus, todayFolder, listOpenAtStart = false, consultationList }: ChatPanelProps & { userId: string }) {
+function CompanyChatPanel({ userId, departmentPath, activeDepartment, slashCommands, paneId = 'chat', aiTurnQueue = NO_AI_TURNS, onAiTurnItems, features, focus, todayFolder, listOpenAtStart = false, consultationList, pinned }: ChatPanelProps & { userId: string }) {
   const { t } = useTranslation()
   const chatServer = useChatServer()
   const currentCompany = useAppStore((s) => s.currentCompany)
@@ -103,7 +134,19 @@ function CompanyChatPanel({ userId, departmentPath, activeDepartment, slashComma
   const auth = useAgentAuth(departmentPath || currentCompany?.rootPath)
   const { isReady, isChecking, authMode, codexStatus } = auth
 
-  const { tabs, activeTabId, setActiveTabId, createNewTab, openBackgroundTab, openSession, detachSession, closeTab, tabCallbacks } = useChatTabs(currentCompany?.id ?? '', paneId, t('chat.newChat'))
+  const { tabs, activeTabId, setActiveTabId: showTab, createNewTab: createTab, openBackgroundTab, openSession: openSessionTab, detachSession, closeTab, tabCallbacks } = useChatTabs(currentCompany?.id ?? '', paneId, t('chat.newChat'))
+  // The pinned conversation is shown in place of the active tab; any tab shown or opened takes its place again.
+  const [pinnedShown, setPinnedShown] = useState(false)
+  const showPinned = pinnedShown && !!pinned
+  const setActiveTabId = useCallback((id: string) => { setPinnedShown(false); showTab(id) }, [showTab])
+  // 「とまりが伝えました」 pressed in a tab: the pinned conversation the words came from comes to the front.
+  const pinnedSource = pinned?.relaySource
+  const openRelaySource = useMemo(() => (pinnedSource ? (mark: RelayMark) => { if (mark.from === pinnedSource) setPinnedShown(true) } : null), [pinnedSource])
+  const createNewTab = useCallback(() => { setPinnedShown(false); return createTab() }, [createTab])
+  const openSession = useCallback((sessionId: string, options?: { activate?: boolean }): string => {
+    if (options?.activate !== false) setPinnedShown(false)
+    return openSessionTab(sessionId, options)
+  }, [openSessionTab])
 
   // 「別ウィンドウで開く」: consultations other windows show, and moving one there.
   // One that comes back (its window closed) is listed here again as an open tab.
@@ -153,6 +196,8 @@ function CompanyChatPanel({ userId, departmentPath, activeDepartment, slashComma
   // A 「AI に直してもらう」 still waiting for the tab is answered when another request takes its place.
   const inputRequestRef = useLatestRef(inputRequest)
   const setInputRequest = useCallback((next: ChatInputRequest | null) => {
+    // A new consultation, a fix or a request the pinned one does not take goes to the tabs: they come to the front.
+    if (next && !PINNED_TAKES.has(next.kind)) setPinnedShown(false)
     const waiting = inputRequestRef.current
     if (next && waiting?.kind === 'inlineFix') waiting.answer({ ok: false, reason: 'busy' })
     inputRequestRef.current = next
@@ -216,7 +261,11 @@ function CompanyChatPanel({ userId, departmentPath, activeDepartment, slashComma
     }
     setInputRequest({ kind: 'focusInput' })
   }, { target: paneId })
-  useCommandHandler('chat.openConsultation', ({ sessionId }) => { openOrFocus(sessionId) }, { target: paneId })
+  // The pinned conversation opens in its own place (it is never a tab).
+  useCommandHandler('chat.openConsultation', ({ sessionId }) => {
+    if (pinned && sessionId === pinned.conversationId) { setPinnedShown(true); return }
+    openOrFocus(sessionId)
+  }, { target: paneId })
   const consumeInputRequest = useCallback(() => setInputRequest(null), [setInputRequest])
   // The member ended a record: its automatic consultations close, unless they hold anything of the member's.
   useCommandHandler('chat.closeRecordConsultations', ({ recordId }) => {
@@ -229,9 +278,25 @@ function CompanyChatPanel({ userId, departmentPath, activeDepartment, slashComma
     forgetAutomaticConsultations(companyId, userId, closed.map(tab => tab.sessionId!))
   }, { target: paneId })
 
+  // Tabs behind the shown one, one request each: 「AI の番」's runs, the consultations main starts there (the main pane
+  // only) and 「伝える」's words for a consultation opened for them.
+  const behind = useBehindRequests({ companyId, takesStarts: paneId === 'chat', openBackgroundTab, closeTab })
+  // 「伝える」 (shared/relay.ts) for a consultation no tab or window shows: the main pane opens it behind the shown one and
+  // hands the tab the words (one shown here, in a window or in another pane listens itself). Without the person's press
+  // a consultation that is not open is not opened for it (design §6-3): 「伝えられませんでした」.
+  useIpcEvent(onRelayOffer, value => {
+    const offer = readRelayOffer(value)
+    if (!offer || paneId !== 'chat') return
+    // Another company on screen now: not delivered (「伝えられませんでした」), never left waiting without an end.
+    if (offer.companyId !== companyId) { void settleRelay(offer.relayId, offer.companyId, offer.sessionId, 'failed'); return }
+    if (chatWindows.has(offer.sessionId) || showInOtherChatPane(offer.sessionId, paneId)) return
+    if (tabsRef.current.some(tab => tab.sessionId === offer.sessionId)) return
+    if (!offer.reopen) { void settleRelay(offer.relayId, offer.companyId, offer.sessionId, 'failed'); return }
+    const tabId = openSession(offer.sessionId, { activate: false })
+    behind.deliver(tabId, { kind: 'relay', offer })
+  })
+
   // 「AI の番」: a hidden consultation (a tab behind the shown one) per record, one at a time.
-  const [aiTurnRequest, setAiTurnRequest] = useState<{ tabId: string; request: ChatInputRequest } | null>(null)
-  const consumeAiTurnRequest = useCallback(() => setAiTurnRequest(null), [])
   const aiTurns = useAiTurnRunner({
     companyId: currentCompany?.id ?? '',
     companyRoot: currentCompany?.rootPath,
@@ -241,7 +306,7 @@ function CompanyChatPanel({ userId, departmentPath, activeDepartment, slashComma
     agentReady: isReady,
     openBackgroundTab,
     closeTab,
-    deliver: (tabId, request) => setAiTurnRequest({ tabId, request }),
+    deliver: behind.deliver,
     onItems: onAiTurnItems,
     features,
   })
@@ -291,6 +356,7 @@ function CompanyChatPanel({ userId, departmentPath, activeDepartment, slashComma
   }
 
   return (
+    <OpenRelaySourceContext.Provider value={openRelaySource}>
     <OpenConsultationContext.Provider value={id => {
       if (!currentCompany) return
       void getChatSession(currentCompany.id, id).then(session => {
@@ -302,13 +368,15 @@ function CompanyChatPanel({ userId, departmentPath, activeDepartment, slashComma
       {sidebarOpen && <>
         {compact && <button aria-label="AIへの相談の一覧を閉じる" className="absolute inset-0 bg-black/20 z-20" onClick={() => setSidebarOpen(false)} />}
         <div className={compact ? 'absolute inset-y-0 left-0 z-30 shadow-xl' : 'shrink-0'} data-consultation-list={compact ? 'over' : 'beside'}>
-          <ChatSidebar companyId={currentCompany!.id} tabs={tabs} activeTabId={activeTabId} focus={focus}
+          <ChatSidebar companyId={currentCompany!.id} tabs={tabs} activeTabId={showPinned ? '' : activeTabId} focus={focus}
             onlyViewed={onlyViewed} onOnlyViewedChange={setOnlyViewed}
             windows={chatWindows} onOpenInWindow={id => void moveToWindow(id)}
             onSelectTab={id => { setActiveTabId(id); if (compact) setSidebarOpen(false) }}
             onOpenSession={id => { openOrFocus(id); if (compact) setSidebarOpen(false) }}
             onCloseTab={closeTab} onNew={() => { startNew(); if (compact) setSidebarOpen(false) }}
-            onHide={() => setSidebarOpen(false)} />
+            onHide={() => setSidebarOpen(false)}
+            top={pinned?.row({ active: showPinned, onOpen: () => { setPinnedShown(true); if (compact) setSidebarOpen(false) } })}
+            started={pinned?.started} />
         </div>
       </>}
 
@@ -321,12 +389,12 @@ function CompanyChatPanel({ userId, departmentPath, activeDepartment, slashComma
             key={tab.id}
             // Hidden tabs stay mounted (streams, drafts, questions keep running)
             // but skip style, layout and paint entirely.
-            className={`absolute inset-0 ${tab.id === activeTabId ? '' : 'invisible pointer-events-none [content-visibility:hidden]'}`}
+            className={`absolute inset-0 ${tab.id === activeTabId && !showPinned ? '' : 'invisible pointer-events-none [content-visibility:hidden]'}`}
           >
             <div className={showSettings && tab.id === activeTabId ? 'h-full invisible' : 'h-full'}>
               <ChatPanelChat
                 tabId={tab.id}
-                isShown={tab.id === activeTabId}
+                isShown={tab.id === activeTabId && !showPinned}
                 paneId={paneId}
                 departmentPath={departmentPath}
                 activeDepartment={stableDepartment}
@@ -344,13 +412,41 @@ function CompanyChatPanel({ userId, departmentPath, activeDepartment, slashComma
                 initialSessionId={tab.sessionId}
                 onSessionIdChange={tabCallbacks(tab.id).sessionId}
                 onLeftBlank={tabCallbacks(tab.id).close}
-                inputRequest={aiTurnRequest?.tabId === tab.id ? aiTurnRequest.request : tab.id === activeTabId ? inputRequest : null}
-                onInputRequestConsumed={aiTurnRequest?.tabId === tab.id ? consumeAiTurnRequest : consumeInputRequest}
+                inputRequest={behind.requestFor(tab.id) ?? (tab.id === activeTabId && !showPinned ? inputRequest : null)}
+                onInputRequestConsumed={behind.requestFor(tab.id) ? behind.consumedFor(tab.id) : consumeInputRequest}
                 onOpenInWindow={openInWindow}
               />
             </div>
           </div>
         ))}
+        {/* The pinned conversation: mounted while it exists (its turn goes on behind a tab), its own store and look. */}
+        {pinned && (
+          <div key={`${pinned.conversationId}:${pinned.generation}`} data-pinned-conversation
+            className={`absolute inset-0 ${showPinned ? '' : 'invisible pointer-events-none [content-visibility:hidden]'}`}>
+            <div className={showSettings && showPinned ? 'h-full invisible' : 'h-full'}>
+              <ChatPanelChat
+                tabId={`pinned:${pinned.conversationId}`}
+                isShown={showPinned}
+                paneId={paneId}
+                departmentPath={departmentPath}
+                activeDepartment={stableDepartment}
+                todayFolder={todayFolder}
+                chatServer={chatServer}
+                authMode={authMode}
+                codexStatus={codexStatus}
+                slashCommands={slashCommands}
+                onShowSettings={openSettings}
+                onNewTab={startNew}
+                onToggleSidebar={toggleSidebar}
+                sidebarOpen={sidebarOpen}
+                initialSessionId={pinned.conversationId}
+                inputRequest={pinned.request ?? (showPinned && inputRequest && PINNED_TAKES.has(inputRequest.kind) ? inputRequest : null)}
+                onInputRequestConsumed={pinned.request ? pinned.onRequestTaken : consumeInputRequest}
+                kept={pinned.kept}
+              />
+            </div>
+          </div>
+        )}
       </div>
       </div>
 
@@ -359,5 +455,6 @@ function CompanyChatPanel({ userId, departmentPath, activeDepartment, slashComma
       {!showSettings && <AgentLogNotice userId={userId} />}
     </div>
     </OpenConsultationContext.Provider>
+    </OpenRelaySourceContext.Provider>
   )
 }
