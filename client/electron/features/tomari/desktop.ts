@@ -49,11 +49,11 @@ export interface TomariNotifiedStore {
   save(record: TomariNotified): void
 }
 
-const EMPTY: TomariNotified = Object.freeze({ day: '', counts: Object.freeze({}), keys: Object.freeze([]) }) as unknown as TomariNotified
+const empty = (): TomariNotified => ({ day: '', counts: {}, keys: [] })
 
 /** A stored record as it may be read back (anything else: none). */
 export function tomariNotifiedOf(raw: unknown): TomariNotified {
-  if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) return EMPTY
+  if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) return empty()
   const r = raw as Record<string, unknown>
   const day = typeof r.day === 'string' && DAY.test(r.day) ? r.day : ''
   const counts: Record<string, number> = {}
@@ -75,35 +75,57 @@ export interface TomariTurnMoment {
   companyId: string
   /** とまり's file as read just now (T1's states and since). */
   requests: readonly (TomariListedRequest & { id: string })[]
-  /** This PC's clock (ms) and its local time (`YYYY-MM-DDTHH:MM`). */
+  /** This PC's clock (ms), and the local time (`YYYY-MM-DDTHH:MM`) of a moment on it. */
   now: number
-  local: string
+  localAt: (ms: number) => string
   /** とまり's conversation is shown in the focused main window. */
   onScreen: boolean
 }
 
 /**
  * What this moment gives: a notification and the record after it, the record alone (seen on screen: remembered, nothing
- * shown), or null (nothing new, quiet hours, the day's 3 used).
+ * shown), or null (nothing new, quiet hours, the day's 3 used). A change that began in the quiet hours is never told, even
+ * when it is still fresh at 9:00.
  */
 export function tomariTurnDecision(m: TomariTurnMoment, before: TomariNotified):
   { notice: { title: string; body: string } | null; record: TomariNotified } | null {
   const told = new Set(before.keys)
   const fresh = m.requests
-    .filter(r => r.state === 'yourTurn' && r.since <= m.now && m.now - r.since <= TOMARI_TURN_FRESH_MS)
+    .filter(r => r.state === 'yourTurn' && r.since <= m.now && m.now - r.since <= TOMARI_TURN_FRESH_MS && inWorkingHours(m.localAt(r.since)))
     .map(r => tomariTurnKey(m.userId, m.companyId, r))
     .filter(key => !told.has(key))
   if (fresh.length === 0) return null
   const keys = [...before.keys, ...fresh].slice(-NOTIFIED_KEEP)
   if (m.onScreen) return { notice: null, record: { ...before, keys } }
-  if (!inWorkingHours(m.local)) return null
-  const day = m.local.slice(0, 10)
+  const local = m.localAt(m.now)
+  if (!inWorkingHours(local)) return null
+  const day = local.slice(0, 10)
   // A day before the one remembered (the clock set back): counted as used up, the count never starts again backwards.
   if (before.day !== '' && day < before.day) return null
   const counts = before.day === day ? before.counts : {}
   const used = counts[m.companyId] ?? 0
   if (used >= TOMARI_TURN_PER_DAY) return null
   return { notice: tomariTurnNotice(fresh.length), record: { day, counts: { ...counts, [m.companyId]: used + 1 }, keys } }
+}
+
+/**
+ * Whether とまり's conversation is in front of the member (`tomari:onScreen` from the main window's chat, for the member who
+ * said so, in the focused window). A page that went (reloaded, crashed) or a closed window forgets it: until the new page
+ * says so, とまり is not in front.
+ */
+export function createTomariOnScreen(deps: { userId: () => string | null; focused: () => boolean }) {
+  let shown: { userId: string; companyId: string } | null = null
+  return {
+    /** The chat's report (`companyId` null: not shown). */
+    set(companyId: string | null): void {
+      const userId = deps.userId()
+      shown = companyId && userId ? { userId, companyId } : null
+    },
+    clear(): void { shown = null },
+    is(companyId: string): boolean {
+      return shown !== null && shown.companyId === companyId && shown.userId === deps.userId() && deps.focused()
+    },
+  }
 }
 
 /** This PC's local time as `YYYY-MM-DDTHH:MM`. */
@@ -135,7 +157,7 @@ export function createTomariDesktop(deps: TomariDesktopDeps) {
   let record: TomariNotified | null = null
   const current = (): TomariNotified => {
     if (record === null) {
-      try { record = tomariNotifiedOf(deps.store.load()) } catch { record = EMPTY }
+      try { record = tomariNotifiedOf(deps.store.load()) } catch { record = empty() }
     }
     return record
   }
@@ -153,7 +175,7 @@ export function createTomariDesktop(deps: TomariDesktopDeps) {
       try { requests = deps.requests(companyId) } catch { requests = null }
       if (!requests) return
       const at = now()
-      const decision = tomariTurnDecision({ userId, companyId, requests, now: at, local: local(at), onScreen: deps.onScreen(companyId) }, current())
+      const decision = tomariTurnDecision({ userId, companyId, requests, now: at, localAt: local, onScreen: deps.onScreen(companyId) }, current())
       if (!decision) return
       try {
         deps.store.save(decision.record)

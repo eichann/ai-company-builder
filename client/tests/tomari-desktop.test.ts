@@ -9,18 +9,19 @@
  * - read again after the gate: a request no longer the member's turn is not shown; the sign-in changed → nothing;
  * - only where とまり is shown (the gate);
  * - at most 3 a day per company on this PC; another company counts apart; a new day starts again; the clock set back → none;
- * - quiet hours: only 9:00–18:00 of a business day;
+ * - quiet hours: only 9:00–18:00 of a business day, and a change that began before 9:00 is not told at 9:00;
  * - never while とまり's conversation is in front of the member, and what was seen there is not told later;
  * - a change older than TOMARI_TURN_FRESH_MS is never told (the app was closed, the quiet hours);
  * - not remembered → not shown;
- * - `tomari:onScreen` is the main window's only.
+ * - `tomari:onScreen` is the main window's only; main's 「in front」 needs the same member, the focused window, and is
+ *   forgotten when the page goes.
  */
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import fs from 'node:fs'
 import path from 'node:path'
 import {
-  createTomariDesktop, fileTomariNotifiedStore, tomariNotifiedOf, TOMARI_TURN_FRESH_MS, TOMARI_TURN_PER_DAY,
+  createTomariDesktop, createTomariOnScreen, fileTomariNotifiedStore, tomariNotifiedOf, TOMARI_TURN_FRESH_MS, TOMARI_TURN_PER_DAY,
   type TomariDesktopDeps, type TomariNotified,
 } from '../electron/features/tomari/desktop'
 import { createTomariStore } from '../electron/features/tomari/store'
@@ -42,7 +43,7 @@ function memoryStore(initial: unknown = null) {
 }
 
 function world(over: Partial<TomariDesktopDeps> & { reqs?: Req[] } = {}) {
-  const state = { reqs: over.reqs ?? [] as Req[], local: MONDAY_10, now: NOW, onScreen: false, user: 'user_a' as string | null }
+  const state = { reqs: over.reqs ?? [] as Req[], local: MONDAY_10, localBefore: null as string | null, now: NOW, onScreen: false, user: 'user_a' as string | null }
   const shown: Array<{ title: string; body: string; companyId: string }> = []
   const d = createTomariDesktop({
     userId: () => state.user,
@@ -52,7 +53,8 @@ function world(over: Partial<TomariDesktopDeps> & { reqs?: Req[] } = {}) {
     notify: (title, body, companyId) => shown.push({ title, body, companyId }),
     store: memoryStore(),
     now: () => state.now,
-    local: () => state.local,
+    // `localBefore`: the local time of any moment before now (when a request entered its state).
+    local: ms => (ms < state.now && state.localBefore ? state.localBefore : state.local),
     log: quiet,
     ...over,
   })
@@ -165,6 +167,12 @@ test('quiet hours: nothing before 9:00, from 18:00 or on a weekend / holiday (th
   w.state.local = '2026-11-30T09:00'
   await w.d.changed('co')
   assert.equal(w.shown.length, 1)
+  // Became the member's turn at 8:59 and still fresh at 9:00 (another change of the file): not told later.
+  const early = world({ reqs: [turn('r1', NOW - 60_000)] })
+  early.state.local = '2026-11-30T09:00'
+  early.state.localBefore = '2026-11-30T08:59'
+  await early.d.changed('co')
+  assert.equal(early.shown.length, 0)
 })
 
 test('never while とまり is in front of the member; what was seen there is not told later', async () => {
@@ -223,4 +231,25 @@ test('tomari:onScreen is the main window\'s only; anything but a company id is �
   onScreen({ sender: { id: 1 } }, 42)
   onScreen({ sender: { id: 1 } }, null)
   assert.deepEqual(told, ['co', null, null])
+})
+
+test('main\'s 「とまり is in front」: the member who said so, in the focused window; a page that went forgets it', () => {
+  let user: string | null = 'user_a'
+  let focused = true
+  const onScreen = createTomariOnScreen({ userId: () => user, focused: () => focused })
+  assert.equal(onScreen.is('co'), false)
+  onScreen.set('co')
+  assert.equal(onScreen.is('co'), true)
+  assert.equal(onScreen.is('other'), false)
+  focused = false
+  assert.equal(onScreen.is('co'), false)
+  focused = true
+  user = 'user_b'
+  assert.equal(onScreen.is('co'), false)
+  user = 'user_a'
+  onScreen.clear()
+  assert.equal(onScreen.is('co'), false)
+  onScreen.set('co')
+  onScreen.set(null)
+  assert.equal(onScreen.is('co'), false)
 })

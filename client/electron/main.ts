@@ -134,7 +134,7 @@ import { createTomariMemos } from './features/tomari/memo'
 import { topicRecordTitle } from '../shared/consultation-topics'
 import { createTomariRelay } from './features/tomari/relay'
 import { createTomariHandoffs } from './features/tomari/handoff'
-import { createTomariDesktop, fileTomariNotifiedStore } from './features/tomari/desktop'
+import { createTomariDesktop, createTomariOnScreen, fileTomariNotifiedStore } from './features/tomari/desktop'
 import { registerTomariHandoffIpc } from './features/tomari/handoff-ipc'
 import { insightsListProvider } from './features/insights/tool'
 import { tomariAgentRefusal } from '../shared/tomari-tools'
@@ -787,15 +787,20 @@ const tomariStore = createTomariStore({
     tomariTurnMayNotify(companyId)
   },
 })
-// The company whose とまり conversation the main window's chat shows (tomari:onScreen), for the member who said so.
-let tomariOnScreen: { userId: string; companyId: string } | null = null
+// The company whose とまり conversation the main window's chat shows (tomari:onScreen), for the member who said so; a page
+// that went or a closed window forgets it.
+const tomariOnScreen = createTomariOnScreen({ userId: session.userId, focused: () => mainWindowHost.isFocused() })
+const pageGoneBeforeTomari = onMainPageGone
+onMainPageGone = () => { pageGoneBeforeTomari(); tomariOnScreen.clear() }
+const closedBeforeTomari = closeChatWindowsWithMain
+closeChatWindowsWithMain = () => { closedBeforeTomari(); tomariOnScreen.clear() }
 // とまり's Mac notification (T15, features/tomari/desktop.ts): when a 「頼んだこと」 became 「あなたの番です」, no title, ≤ 3 a
 // company day, 9:00–18:00 of a business day, never while とまり is in front of the member; a click opens 受け箱.
 const tomariDesktop = createTomariDesktop({
   userId: session.userId,
   shown: companyId => tomariGate.shown(companyId),
   requests: companyId => tomariStore.read(companyId)?.state.requests ?? null,
-  onScreen: companyId => mainWindowHost.isFocused() && tomariOnScreen?.companyId === companyId && tomariOnScreen.userId === session.userId(),
+  onScreen: companyId => tomariOnScreen.is(companyId),
   notify: (title, body, companyId) => desktopShell.notify(title, body, () => {
     mainWindowHost.focus()
     appWindow.send('notifications:openTasks', { companyId })
@@ -837,7 +842,7 @@ const tomariSession = createTomariSession({
 })
 registerTomariConversationIpc(ipc, {
   session: tomariSession, gate: tomariGate, isMainWindow: senderId => mainWindowHost.isWindow(senderId),
-  onScreen: companyId => { const userId = session.userId(); tomariOnScreen = companyId && userId ? { userId, companyId } : null },
+  onScreen: companyId => tomariOnScreen.set(companyId),
 })
 // とまり's 「伝える」 (T6): the mouth with とまり's file; its card's presses only from とまり's conversation while the gate shows it.
 const tomariRelay = createTomariRelay({

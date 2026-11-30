@@ -792,19 +792,22 @@ How とまり is used, for the owner and admins: **per-metric day totals only**,
 - **At most `TOMARI_TURN_PER_DAY` (3) a day per company on this PC** (this PC's day: とまり's facts live on this PC); a day
   before the one remembered counts as used up.
 - **Quiet hours**: nothing outside 9:00–18:00 of a business day by this PC's clock (`inWorkingHours`: weekends and Japanese
-  holidays; the company's own holidays are the server's and not known here).
+  holidays; the company's own holidays are the server's and not known here), and a change that **began** outside them is
+  never told (8:59 is not told at 9:00).
 - **Not while とまり is in front of the member**: its conversation shown and in view in the focused main window. The chat
   tells main through `tomari:onScreen(companyId | null)` (main window only; anything else reads as not shown):
   `PinnedConversation.onShown` from a sentinel drawn only while the pinned conversation is shown, watched by an
   IntersectionObserver (`src/shared/hooks/useInView.ts`; a frame that keeps the chat mounted out of sight is not in view),
-  and main adds `mainWindowHost.isFocused()` and the member who said so. What was seen there is remembered as told (no count)
-  and never told later.
+  and main adds `mainWindowHost.isFocused()` and the member who said so (`createTomariOnScreen`; a page that went or a
+  closed window forgets it). Not counted as in front: the chat's settings over it, a pinned conversation that went (the
+  gate turned off: the last one is told false). What was seen there is remembered as told (no count) and never told later.
+  A handed consultation cut off by a restart is 止まりました (T1), never 「あなたの番です」, so the start tells nothing.
 - **Words** `tomariTurnNotice` (`client/shared/tomari-asked.ts`): 「頼んだことが、あなたの番になりました」 (or 「頼んだことの N 件が、
   …」) / 「受け箱の上の「頼んだこと」で確かめられます」 — never a title, a consultation, a name or an id. A click focuses the window and
   sends `notifications:openTasks` for that company (受け箱, 「頼んだこと」 at its top).
 - Tests: `client/tests/tomari-desktop.test.ts` (the words through the real とまり file; only 「あなたの番です」, once per change and
   again after leaving; read again after the gate; another sign-in; the gate; 3 a day per company, a new day, a day back; quiet
-  hours; on screen, and not later; the fresh window; across a restart; not remembered → not shown; `tomari:onScreen` from the
+  hours and a change that began in them; on screen, and not later; main's 「in front」 (member, focus, forgotten); the fresh window; across a restart; not remembered → not shown; `tomari:onScreen` from the
   main window only — each mutation-checked), `tests/ui/tomari-conversation.spec.ts` 「main hears whether とまり is in front…」.
 
 ## 気づき in the app (stage 1 PR 1-1: main; PR 1-2: the panel)
