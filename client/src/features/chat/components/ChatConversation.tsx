@@ -5,6 +5,7 @@ import { HandoffControl, type HandoffControlHandle } from './HandoffControl'
 import { AgentInteractionCard } from './AgentInteractionCard'
 import type { AuthMode, CodexStatus } from '../../../../shared/agent'
 import { agentCan } from '../../../../shared/agents/registry'
+import { latestMemberText, type ConversationMessage } from '../../../../shared/agents/second-opinion'
 import { promptSuggestionSetting } from '../../../shared/lib/promptSuggestionSetting'
 import { useEffect, useCallback, useMemo, useRef, useState, memo } from 'react'
 import { useLatestRef } from '../../../shared/hooks/useLatestRef'
@@ -50,7 +51,7 @@ import { ChatInput } from './ChatComposer'
 import { QueuedSendList } from './QueuedSendList'
 import { AppInstructionChip } from './AppInstructionChip'
 import { TopicChip } from './TopicChip'
-import { patchChatSession, replyPageStillThere, saveReplyPage } from '../api'
+import { markOwnWords, patchChatSession, replyPageStillThere, saveReplyPage } from '../api'
 import { appInstructionOf, type AppInstruction } from '../../../../shared/app-instruction'
 import { inlineFixTurnAnswer, type InlineFixReply } from '../../../../shared/inline-fix'
 import { chatErrorText } from '../chatErrorText'
@@ -62,6 +63,8 @@ import { replyAsksTheMember } from '../aiTurns'
 // Over 300 lines on purpose: the hook order is one sequence (chat-ui-and-history.md), read in one place.
 
 const IMAGE_READ_FAILED = '添付した画像を読み込めなかったため、送信しませんでした。入力した文は残してあります。画像を添付し直してから、もう一度送信してください。'
+// The same when a new conversation started here in the moment between the press and the send (the own-words mark is asked).
+const SEND_SWITCHED_CONVERSATION = '送信の準備中に新しい相談を始めたため、前の相談へのメッセージは送りませんでした。入力した文は入力欄に戻してあります。'
 const SEND_OUTLIVED_CONVERSATION = '画像の準備中に新しい相談を始めたため、前の相談へのメッセージは送りませんでした。入力した文と画像は入力欄に戻してあります。'
 
 export interface ChatPanelChatProps {
@@ -174,6 +177,8 @@ export const ChatPanelChat = memo(function ChatPanelChat({ tabId, isShown, depar
     else editingMessagesRef.current.delete(messageId)
   }, [])
   const pendingRecordIdsRef = useRef<string[]>([])
+  // 「本人の頼み」's marks for the next request's message (shared/own-words.ts), consumed by it.
+  const pendingOwnWordsMarksRef = useRef<string[]>([])
   // 「返事の形」 (reply-style.ts): read by each request, restored and stored with the conversation (useChatHistory).
   const replyStyleRef = useRef<ReplyStyle>('plain')
   const transport = useChatTransport(chatServer, {
@@ -193,6 +198,7 @@ export const ChatPanelChat = memo(function ChatPanelChat({ tabId, isShown, depar
     pendingImages: pendingImagesRef,
     pendingFilePaths: pendingFilePathsRef,
     pendingRecordIds: pendingRecordIdsRef,
+    pendingOwnWordsMarks: pendingOwnWordsMarksRef,
     handoffRequest: handoffRequestRef,
     aiTurnStep: aiTurnStepRef,
     pluginStep: pluginStepRef,
@@ -284,7 +290,9 @@ export const ChatPanelChat = memo(function ChatPanelChat({ tabId, isShown, depar
   // (synchronous save first, attachments staged) as any other message.
   // `appSent`: the app sends it in the member's place (a new consultation's or an AI turn's first message: app-instruction.ts).
   // `besideComposer`: sent beside what the member is typing (「AI に直してもらう」): their draft is neither cleared nor replaced.
-  const sendTurn = useCallback(async (text: string, files?: File[], filePaths?: string[], editedMessageId?: string, instruction?: AppInstruction, onCreated?: (messageId: string) => void, appSent?: boolean, besideComposer?: boolean) => {
+  // `ownWords`: 'press' = the person pressed to send these words now (main marks them as theirs for one turn, if it saw the
+  // press); marks = issued earlier at each press of messages that waited; absent = never the person's own request.
+  const sendTurn = useCallback(async (text: string, files?: File[], filePaths?: string[], editedMessageId?: string, instruction?: AppInstruction, onCreated?: (messageId: string) => void, appSent?: boolean, besideComposer?: boolean, ownWords?: 'press' | readonly string[]) => {
     if (!text.trim() && (!files || files.length === 0)) return
     const editing = editedMessageId !== undefined
     // An edit replaces part of the conversation: only while nothing runs.
@@ -305,8 +313,24 @@ export const ChatPanelChat = memo(function ChatPanelChat({ tabId, isShown, depar
     }
 
     resetSuggestion()
+    // 「本人の頼み」 (shared/own-words.ts): asked at once, while main still holds the press that sent this; awaited below,
+    // where a conversation that changed meanwhile gets nothing of this send.
+    const markCompany = companyIdRef.current
+    const markConversation = appSessionIdRef.current
+    const marksAsked: Promise<string[]> = ownWords === 'press'
+      ? (!appSent && !instruction && text.trim() && markCompany && markConversation
+        ? markOwnWords(markCompany, markConversation, text).then(mark => mark ? [mark] : []) : Promise.resolve([]))
+      : Promise.resolve([...(ownWords ?? [])])
     if (status === 'streaming' || status === 'submitted') {
-      sendWhileRunning({ text, files, filePaths })
+      void marksAsked.then(([mark]) => {
+        if (unmountedRef.current) return
+        if (appSessionIdRef.current !== markConversation) {
+          returnToInput(chatInputApiRef.current, [{ text, files, filePaths }])
+          setHistoryError(SEND_SWITCHED_CONVERSATION)
+          return
+        }
+        sendWhileRunning({ text, files, filePaths, ...(mark ? { ownWordsMark: mark } : {}) })
+      })
       return
     }
     lastTurnAbortedRef.current = false
@@ -315,6 +339,13 @@ export const ChatPanelChat = memo(function ChatPanelChat({ tabId, isShown, depar
     // The conversation this message belongs to (a new one may start in this tab while images are read).
     const conversationId = appSessionIdRef.current
     try {
+      const ownWordsMarks = await marksAsked
+      if (unmountedRef.current) return
+      if (appSessionIdRef.current !== conversationId) {
+        returnToInput(chatInputApiRef.current, [{ text, files, filePaths }])
+        setHistoryError(SEND_SWITCHED_CONVERSATION)
+        return
+      }
       // Images (base64) and file paths for the request body and the bubble
       if (files && files.length > 0) {
         let images
@@ -361,13 +392,17 @@ export const ChatPanelChat = memo(function ChatPanelChat({ tabId, isShown, depar
         return
       }
       if (editing) setMessages(base)
+      pendingOwnWordsMarksRef.current = ownWordsMarks
       try { await sendMessage(message) }
       catch (e) { setHistoryError(e instanceof Error ? e.message : '送信できませんでした。相談は保存されています。') }
     } finally {
       preparingSendsRef.current -= 1
     }
-  }, [status, sendMessage, setMessages, currentSessionId, stageImages, stageFilePaths, appSessionIdRef, chatInputApiRef, messagesRef, saveRef, setCurrentSessionId, setHistoryError, timestampsRef, resetSuggestion, sendWhileRunning, lastTurnAbortedRef, pendingRecordsRef, unmountedRef])
-  const handleSend = useCallback((text: string, files?: File[], filePaths?: string[]) => sendTurn(text, files, filePaths), [sendTurn])
+  }, [status, sendMessage, setMessages, currentSessionId, stageImages, stageFilePaths, appSessionIdRef, chatInputApiRef, messagesRef, saveRef, setCurrentSessionId, setHistoryError, timestampsRef, resetSuggestion, sendWhileRunning, lastTurnAbortedRef, pendingRecordsRef, unmountedRef, companyIdRef])
+  // The composer's send: the person's press of their own words.
+  const handleSend = useCallback((text: string, files?: File[], filePaths?: string[]) => sendTurn(text, files, filePaths, undefined, undefined, undefined, undefined, undefined, 'press'), [sendTurn])
+  // Messages that waited for the turn: their own marks, nobody pressed now.
+  const sendQueued = useCallback((text: string, files?: File[], filePaths?: string[], marks?: string[]) => sendTurn(text, files, filePaths, undefined, undefined, undefined, undefined, undefined, marks ?? []), [sendTurn])
 
   // A record dropped on the input (owner 2026-11-03 #5): the consultation becomes one about it — asked
   // first when it is about something else — and the record waits to go to the AI with the next message.
@@ -390,7 +425,7 @@ export const ChatPanelChat = memo(function ChatPanelChat({ tabId, isShown, depar
   const removePendingRecord = useCallback((id: string) => setPendingRecords(list => list.filter(r => r.id !== id)), [])
 
   // The turn ended: waiting sends go out together (or back into the input).
-  useQueuedSendFlush(steering, status, handleSend, setMessages, chatInputApiRef)
+  useQueuedSendFlush(steering, status, sendQueued, setMessages, chatInputApiRef)
 
   const running = status === 'submitted' || status === 'streaming'
   // Something of the member's is on its way or waits on them: a turn runs, a send is still reading
@@ -446,10 +481,11 @@ export const ChatPanelChat = memo(function ChatPanelChat({ tabId, isShown, depar
   } : null), [todayFolder, companyIdRef, companyRootRef, todayFolderRef, appSessionIdRef])
   const reviewActions = useMemo<ReviewActions>(() => ({
     pendingId: pendingReviewId,
-    confirm: () => { void handleSend(REVIEW_CONFIRM_MESSAGE) },
+    // The app's fixed words (「この内容で進めて」, a card's answer): the person pressed, but these are not their own words.
+    confirm: () => { void sendTurn(REVIEW_CONFIRM_MESSAGE) },
     requestChanges: () => chatInputApiRef.current?.focus(),
-    say: (text: string) => { void handleSend(text) },
-  }), [pendingReviewId, handleSend, chatInputApiRef])
+    say: (text: string) => { void sendTurn(text) },
+  }), [pendingReviewId, sendTurn, chatInputApiRef])
 
   // chat.insertText: the text goes into the composer. chat.newConsultation (e.g. a skill's 実行):
   // a new conversation, then its message is sent; waits for the history.
@@ -527,8 +563,19 @@ export const ChatPanelChat = memo(function ChatPanelChat({ tabId, isShown, depar
   sendTurnRef.current = sendTurn
   const referenceFilesRef = useRef(messageReferenceFiles)
   referenceFilesRef.current = messageReferenceFiles
+  // 「やり直す」 is a press of the person's too: their last words are asked a fresh mark (the first was used by its turn).
+  const handleRegenerate = useCallback(async () => {
+    const last = [...messagesRef.current].reverse().find(message => message.role === 'user')
+    const text = last ? latestMemberText([last as ConversationMessage]) : ''
+    const company = companyIdRef.current
+    const conversation = appSessionIdRef.current
+    const mark = text.trim() && company && conversation ? await markOwnWords(company, conversation, text) : null
+    if (unmountedRef.current || appSessionIdRef.current !== conversation) return
+    pendingOwnWordsMarksRef.current = mark ? [mark] : []
+    await regenerate()
+  }, [messagesRef, companyIdRef, appSessionIdRef, unmountedRef, regenerate])
   const handleEditMessage = useCallback((messageId: string, newText: string) => {
-    void sendTurnRef.current(newText, undefined, referenceFilesRef.current.get(messageId), messageId)
+    void sendTurnRef.current(newText, undefined, referenceFilesRef.current.get(messageId), messageId, undefined, undefined, undefined, undefined, 'press')
   }, [])
 
   // What the consultation is about, when the app started it with an instruction (shown instead of that
@@ -617,7 +664,7 @@ export const ChatPanelChat = memo(function ChatPanelChat({ tabId, isShown, depar
             timestamps={timestampsRef.current}
             messageImages={messageImages}
             messageReferenceFiles={messageReferenceFiles}
-            onRegenerate={regenerate}
+            onRegenerate={handleRegenerate}
             onEditSubmit={handleEditMessage}
             onEditingChange={handleEditingChange}
           />

@@ -2309,12 +2309,14 @@ to press each one. Now the member may let their own AI do exactly that, **in a c
   a scheduled job's run — runs with a run-bound token (`ai-turns.md`, `jobs.md`), so it can never carry it. A released
   app sends no mark, so its tokens never may. The app (`chat-server.ts`) asks it only when the request is no step, no
   plugin step, not a step's consultation (`stepWriteArea` none) and its last message is the member's own words
-  (`latestMemberText`: not an app instruction, and not a message the app sent in the member's place to start a
+  — since とまり T4 only with this turn's mark, which main issued at the member's real press on that window and the chat
+  server redeems once for exactly that text (`chat-and-agents.md` "The person's own words"; a retry, a resume or the
+  next turn has none) — (`latestMemberText`: not an app instruction, and not a message the app sent in the member's place to start a
   consultation — `chat.newConsultation`'s first message: a Skill's 実行 `/<skill> `, minutes reading, 「会議のたたき台を作る」,
   「AI に直してもらう」, and an automatic 「AI の番」's — marked `metadata.appSent`, stored with the message as `appSent`,
   `appSentOf` in `client/shared/app-instruction.ts`: its text may carry minutes or someone else's SKILL.md, so it is never
   the member's request until they write themselves). Like the agent name, the mark is the app's word: it stops a mistaken
-  app, not a forged one — what the server decides itself is the setting, the record's field and the run. A plain token
+  app (and a renderer path that sends with nobody pressing), not a forged one — what the server decides itself is the setting, the record's field and the run. A plain token
   → 403 `NOT_ALLOWED` (the words of today, 「この操作は AI からはできません…」).
 - **Cap**: `AI_ASKED_PER_TURN` (20) per token — one token per chat turn — counted by a compare-and-set on
   `record_ai_tokens.asked_closes` **inside the action's write transaction, after the state's compare-and-set**: a write

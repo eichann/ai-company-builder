@@ -87,6 +87,7 @@ contract.invoke browserRecording:start
 contract.invoke browserRecording:stop
 contract.invoke calendar:today
 contract.invoke chat-server:getInfo
+contract.invoke chat:markOwnWords
 contract.invoke chatHistory:deleteSession
 contract.invoke chatHistory:getSession
 contract.invoke chatHistory:getSummaries
@@ -607,6 +608,7 @@ contract.type ElectronAPI.makeSkillPrivate = makeSkillPrivate: Invoke<'skills:ma
 contract.type ElectronAPI.markGoogleSeen = markGoogleSeen: Invoke<'google:markSeen'>
 contract.type ElectronAPI.markInsight = markInsight: Invoke<'insights:mark'>
 contract.type ElectronAPI.markNotificationsRead = markNotificationsRead: Invoke<'notifications:markRead'>
+contract.type ElectronAPI.markOwnWords = markOwnWords: Invoke<'chat:markOwnWords'>
 contract.type ElectronAPI.markSlackSeen = markSlackSeen: Invoke<'slack:markSeen'>
 contract.type ElectronAPI.moveEnvKeyToServer = moveEnvKeyToServer: Invoke<'brokerKeys:moveFromEnv'>
 contract.type ElectronAPI.moveItem = moveItem: Invoke<'fs:move'>
@@ -957,6 +959,7 @@ contract.type IpcInvokeChannels.'browserRecording:start' = 'browserRecording:sta
 contract.type IpcInvokeChannels.'browserRecording:stop' = 'browserRecording:stop': { args: [companyId: string]; result: BrowserRecordingResult }
 contract.type IpcInvokeChannels.'calendar:today' = 'calendar:today': { args: [companyId: string, options?: CalendarTodayOptions]; result: CalendarTodayResult }
 contract.type IpcInvokeChannels.'chat-server:getInfo' = 'chat-server:getInfo': { args: []; result: ChatServerInfo | null }
+contract.type IpcInvokeChannels.'chat:markOwnWords' = 'chat:markOwnWords': { args: [companyId: string, conversationId: string, text: string]; result: { mark: string | null } }
 contract.type IpcInvokeChannels.'chatHistory:deleteSession' = 'chatHistory:deleteSession': { args: [companyId: string, sessionId: string]; result: boolean }
 contract.type IpcInvokeChannels.'chatHistory:getSession' = 'chatHistory:getSession': { args: [companyId: string, sessionId: string]; result: ChatSession | null }
 contract.type IpcInvokeChannels.'chatHistory:getSummaries' = 'chatHistory:getSummaries': { args: [companyId: string]; result: ChatSessionSummary[] }
@@ -1347,6 +1350,7 @@ main.handle browserRecording:start @ features/browser/recording-ipc.ts (companyI
 main.handle browserRecording:stop @ features/browser/recording-ipc.ts (companyId)
 main.handle calendar:today @ features/calendar/ipc.ts (companyId: string, options?: CalendarTodayOptions)
 main.handle chat-server:getInfo @ main.ts ()
+main.handle chat:markOwnWords @ features/chat/own-words-ipc.ts (companyId: unknown, conversationId: unknown, text: unknown)
 main.handle chatHistory:deleteSession @ features/chat-history/ipc.ts (companyId: string, sessionId: string)
 main.handle chatHistory:getSession @ features/chat-history/ipc.ts (companyId: string, sessionId: string)
 main.handle chatHistory:getSummaries @ features/chat-history/ipc.ts (companyId: string)
@@ -1970,6 +1974,8 @@ preload markInsight -> invoke insights:mark($0, $1, $2)
 preload markInsight : (companyId: string, key: string, input: InsightMarkInput) => Promise<InsightMarkResult>
 preload markNotificationsRead -> invoke notifications:markRead($0, $1)
 preload markNotificationsRead : (companyId: string, ids: string[] | "all") => Promise<NoticesActionResult>
+preload markOwnWords -> invoke chat:markOwnWords($0, $1, $2)
+preload markOwnWords : (companyId: string, conversationId: string, text: string) => Promise<{ mark: string | null; }>
 preload markSlackSeen -> invoke slack:markSeen($0)
 preload markSlackSeen : (companyId: string) => Promise<SlackStatusResult>
 preload moveEnvKeyToServer -> invoke brokerKeys:moveFromEnv($0, $1, $2)

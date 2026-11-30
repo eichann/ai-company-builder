@@ -70,6 +70,11 @@ export interface ChatRequestOptions {
    * binds the consultation to it on the server before the turn (its AI's plugin power is that step's).
    */
   pluginStep?: PluginPersonStep
+  /**
+   * 「本人の頼み」 (own-words.ts): the marks main issued at the person's presses for the words of this request's last
+   * message (one, or one per message that waited for the turn). Redeemed once by the chat server; absent = not theirs.
+   */
+  ownWordsMarks?: string[]
 }
 
 export interface SteerRequest { appSessionId: string; text: string }

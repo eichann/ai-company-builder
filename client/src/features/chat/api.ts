@@ -189,6 +189,15 @@ export function respondToolApproval(toolUseId: string, approved: boolean, answer
   return answers.respondToolApproval(toolUseId, approved)
 }
 
+/** Asking main to mark the words sent at the person's press as theirs for one turn (shared/own-words.ts). */
+export type OwnWordsOutbound = ElectronPort<'markOwnWords'>
+
+/** The mark's id, or null (no press main saw, another window, a failing call): then the turn is not theirs. */
+export async function markOwnWords(companyId: string, conversationId: string, text: string, port: OwnWordsOutbound = window.electronAPI): Promise<string | null> {
+  try { return (await port.markOwnWords(companyId, conversationId, text)).mark ?? null }
+  catch { return null }
+}
+
 export function getChatServerInfo(reads: ChatServerReads = window.electronAPI) {
   return reads.getChatServerInfo()
 }

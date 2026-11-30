@@ -24,6 +24,7 @@ import type { WebResearchTools } from './web-research/tools'
 import { createSecondOpinionBudget, createSecondOpinionTools, secondOpinionTurn } from './agents/second-opinion'
 import type { SecondOpinionRequest, SecondOpinionResult } from './agents/second-opinion-runner'
 import { SECOND_OPINION_PART_TYPE, askedTargets, latestMemberText, secondOpinionForbiddenInstructions, secondOpinionInstructions } from '../shared/agents/second-opinion'
+import { appLineOf, type OwnWords } from '../shared/own-words'
 import { recoverSessionModel } from './agents/recovery'
 import type { HandoffRecovery } from '../shared/handoff'
 import { resumeSession, agentInputMessages } from './agents/session'
@@ -106,6 +107,11 @@ export interface ChatServerConfig extends AgentHost {
    */
   bindPluginStep?: (companyId: string, conversationId: string, step: { recordId: string; pluginId: string; step: string }) => Promise<boolean>
   pluginStepTools?: (conversationId: string, step: string) => AiTurnToolCeiling | null
+  /**
+   * 「本人の頼み」 (shared/own-words.ts): the turn's own words, from the marks main issued at the person's presses —
+   * each used up here, whatever the answer. Absent = no turn is ever the person's own request.
+   */
+  redeemOwnWords?: (markIds: unknown, target: { companyId: string; conversationId: string; text: string }) => OwnWords | null
   /**
    * A business plugin step's run or consultation (plugin-steps.md "The deliverable folder"): the
    * folder under `<department>/.personal/` its writes are held to this turn; null = an ordinary one.
@@ -407,6 +413,7 @@ export async function startChatServer(config: ChatServerConfig) {
       todayFolder: requestedTodayFolder,
       droppedRecordIds: requestedDroppedRecords,
       replyStyle,
+      ownWordsMarks,
     }: ChatRequestOptions & {
       messages: UIMessage[]
       systemPrompt?: string
@@ -415,6 +422,17 @@ export async function startChatServer(config: ChatServerConfig) {
 
     const authMode = requestedAuthMode || config.getAuthMode()
     if (!isAgentId(authMode)) return c.json({ error: '不明なAI接続方式です。' }, 400)
+    // 「本人の頼み」 for exactly this turn (chat-and-agents.md "The person's own words"): the person's latest words count
+    // only through the marks main issued at their press, redeemed here — used up first, whatever this request is — for
+    // this conversation and this very text. A step's run or consultation, a message the app composed or sent, a retry,
+    // a resume: none.
+    const ownText = Array.isArray(messages) ? latestMemberText(messages) : ''
+    const redeemed = ownWordsMarks !== undefined && config.redeemOwnWords
+      ? config.redeemOwnWords(ownWordsMarks, { companyId: companyId ?? '', conversationId: appSessionId ?? '', text: ownText }) : null
+    const ownWords = requestedStep === undefined && !requestedPluginStep && ownText.trim() !== '' ? redeemed : null
+    // A line the app inserted (shared/own-words.ts `appLineOf`) never starts the AI's turn.
+    const lastMessage = Array.isArray(messages) ? messages.at(-1) : undefined
+    if (lastMessage && appLineOf(lastMessage)) return c.json({ error: 'アプリが入れた行では AI は動きません。', code: 'APP_LINE_NO_TURN' }, 400)
     // Which Skill this consultation used (records.md "Which Skill"): seen in the AI action log's events.
     // 「毎週同じ時間にやりましょうか？」's count (jobs.md "Asking after repeats (PR D)"): connected below, only when this turn
     // offers the job proposal tools — an unattended run's or a step's Skill never counts.
@@ -566,7 +584,7 @@ export async function startChatServer(config: ChatServerConfig) {
     const stopSecondOpinion = () => secondOpinionAbort.abort()
     if (c.req.raw.signal.aborted) stopSecondOpinion(); else c.req.raw.signal.addEventListener('abort', stopSecondOpinion, { once: true })
     const runSecondOpinion = config.runSecondOpinion
-    const namedTargets = !aiTurnStep && connection.ownsConversation && runSecondOpinion && appSessionId && companyRootPath ? askedTargets(authMode, messages) : []
+    const namedTargets = ownWords && !aiTurnStep && connection.ownsConversation && runSecondOpinion && appSessionId && companyRootPath ? askedTargets(authMode, messages) : []
     // The company decides first (owner decision 2026-11-02): forbidden or unknown = no tool, so
     // nothing of the company reaches the other vendor from this turn.
     const secondOpinionAllowed = config.secondOpinionAllowed
@@ -633,10 +651,10 @@ export async function startChatServer(config: ChatServerConfig) {
         // A member's proposal of a time job (jobs.md "Member proposals"): only where the member is present — never an
         // unattended run or a step's consultation (the server refuses a run-bound token too). The card is the app's own.
         jobProposals: !aiTurnStep && !requestedPluginStep && !requestedStep && 'area' in stepLookup && !stepLookup.area,
-        // A turn the member started with their own words (records.md "The AI at the member's request"): never an unattended
-        // run or step, a step's consultation, or a message the app composed. The server drops the mark for a run's token too.
-        memberTurn: !aiTurnStep && !requestedPluginStep && requestedStep === undefined && 'area' in stepLookup && !stepLookup.area
-          && latestMemberText(messages).trim() !== '',
+        // A turn the member started with their own words (records.md "The AI at the member's request"): only with this
+        // turn's redeemed mark (`ownWords`), never an unattended run or step, a step's consultation, or a message the app
+        // composed. The server drops the mark for a run's token too.
+        memberTurn: ownWords !== null && !aiTurnStep && !requestedPluginStep && requestedStep === undefined && 'area' in stepLookup && !stepLookup.area,
         onAskedClose: card => injector.push({ type: AI_ASKED_PART_TYPE, id: `ai-asked-${card.id}`, data: card }),
         onJobProposalCard: card => injector.push({ type: JOB_PROPOSAL_PART_TYPE, id: `job-proposal-${card.id}`, data: card }),
         // 「部署に出す案」 (share-proposals.ts): the app's own card; only the member's press shares.

@@ -73,7 +73,7 @@ export type Steering = ReturnType<typeof useSteering>
 export function useQueuedSendFlush(
   { queuedSends, setQueuedSends, lastTurnAbortedRef }: Steering,
   status: string,
-  send: (text: string, files?: File[], filePaths?: string[]) => Promise<void>,
+  send: (text: string, files?: File[], filePaths?: string[], ownWordsMarks?: string[]) => Promise<void>,
   setMessages: (update: (messages: UIMessage[]) => UIMessage[]) => void,
   inputApiRef: MutableRefObject<ChatInputApi | null>,
 ): void {
@@ -91,6 +91,7 @@ export function useQueuedSendFlush(
     // All of them as one message: one more turn, not a race of several.
     const merged = mergeQueuedSends(queuedSends)
     setQueuedSends([])
-    void send(merged.text, merged.files, merged.filePaths)
+    // Their marks were issued at the presses that sent them; nobody pressed now (shared/own-words.ts).
+    void send(merged.text, merged.files, merged.filePaths, merged.ownWordsMarks ?? [])
   }, [status, queuedSends, send, setMessages, inputApiRef, lastTurnAbortedRef, setQueuedSends])
 }

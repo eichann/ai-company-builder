@@ -42,7 +42,8 @@ Full text: `docs/architecture/main-process-and-ipc.md` (internal).
   `skillShelf:changed`: a company without the shared folder, `plugins.md` "The Skill shelf in the app"), `tools` (tools:start/stop,
   shell:openExternal; running tools stop on quit), `app-link` (appLink:serverOffer / acceptServer /
   dismissServer: the invitation link's server address, below), `chat` (`server-config.ts`: what the embedded
-  chat server gets; `system-prompt.ts`), `chat-windows` (chatWindow:*, 「別ウィンドウで開く」;
+  chat server gets; `system-prompt.ts`; `own-words-ipc.ts` chat:markOwnWords: 「本人の頼み」's one-turn mark, from a
+  window that shows the consultation, at a send press the shell saw on it, `chat-and-agents.md` "The person's own words"), `chat-windows` (chatWindow:*, 「別ウィンドウで開く」;
   the windows themselves come from `electron-adapter.ts` `createChatWindowHost`),
   `plugin-operations` (pluginOperations:undo / reconcile / recreate: the chat card's person
   actions on an outside system's write, with the session; `plugins.md` "The app"), `minutes`
