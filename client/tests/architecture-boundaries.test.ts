@@ -253,10 +253,12 @@ test('the general modules that carry the app\'s cards import no card kind\'s mod
 
 test('every kind of card is listed once and drawn: each appCardKind(...) is in app-card-kinds.ts and in appCardViews.tsx', () => {
   const kinds = cardKindModules()
-  const listed = readFileSync(KINDS_LIST, 'utf8')
+  // The list itself, not the whole file: an imported kind left out of the list must fail (Codex review).
+  const listed = /export const APP_CARD_KINDS = \[([\s\S]*?)\] as const/.exec(stripComments(readFileSync(KINDS_LIST, 'utf8')))?.[1] ?? ''
+  assert.ok(/\bSETTLE_PROPOSAL_CARD\b/.test(listed), 'the list is found (self-test)')
   const views = readFileSync(join(CLIENT, 'src/features/chat/appCardViews.tsx'), 'utf8')
   const declared = sourceFiles(join(CLIENT, 'shared')).flatMap(f => [...stripComments(readFileSync(f, 'utf8'))
-    .matchAll(/export const ([A-Z_]+) = appCardKind\(/g)].map(m => ({ module: rel(f).replace(/\.tsx?$/, ''), name: m[1] })))
+    .matchAll(/export const (\w+)\s*(?::[^=]+)?=\s*appCardKind\s*\(/g)].map(m => ({ module: rel(f).replace(/\.tsx?$/, ''), name: m[1] })))
   assert.ok(declared.length >= 12, 'the declarations are found (self-test)')
   assert.deepEqual(declared.filter(d => !kinds.has(d.module) || !new RegExp(`\\b${d.name}\\b`).test(listed)).map(d => d.name), [],
     'a kind is declared but not listed in shared/app-card-kinds.ts: it would be neither stored nor counted')

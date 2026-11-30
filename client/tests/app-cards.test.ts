@@ -1,5 +1,5 @@
 // The app's cards as one shape (client/shared/app-card.ts, app-card-kinds.ts). What these protect:
-// - two kinds never share a part type, a stored field or an id prefix (a shared one would store one kind's cards as
+// - the released part types, id prefixes and stored fields never change, and two kinds never share a part type, a stored field or an id prefix (a shared one would store one kind's cards as
 //   another's, or draw them with the wrong card);
 // - a reply's cards of different kinds come back after a save in the order the tools produced them, and an invalid one
 //   is neither kept nor drawn;
@@ -25,6 +25,24 @@ test('no two kinds of card share a part type, a stored field or an id prefix', (
     const values = APP_CARD_KINDS.map(k => k[key])
     assert.equal(new Set(values).size, values.length, key)
   }
+})
+
+test('the released names of each kind never change (stored history and released apps read them)', () => {
+  // part type, part id prefix, stored message field — as released; a rename would drop those cards from saved conversations.
+  assert.deepEqual(APP_CARD_KINDS.map(k => [k.partType, k.idPrefix, k.field]), [
+    ['data-plugin-operation', 'plugin-op', 'pluginOperations'],
+    ['data-approval', 'approval', 'approvals'],
+    ['data-share-proposal', 'share-proposal', 'shareProposals'],
+    ['data-settle-proposal', 'settle-proposal', 'settleProposals'],
+    ['data-relay-card', 'relay-card', 'relayCards'],
+    ['data-job-proposal', 'job-proposal', 'jobProposals'],
+    ['data-ai-asked', 'ai-asked', 'aiAsked'],
+    ['data-browser-plan', 'browser-plan', 'browserPlans'],
+    ['data-browser-inspection', 'browser-inspection', 'browserInspections'],
+    ['data-minutes-deal-choice', 'minutes-deal', 'minutesDealChoices'],
+    ['data-mail-draft', 'mail-draft', 'mailDrafts'],
+    ['data-drive-overwrite', 'drive-overwrite', 'driveOverwrites'],
+  ])
 })
 
 test('a reply\'s cards of several kinds come back after a save in the order the tools made them; an invalid card is dropped', () => {

@@ -62,7 +62,3 @@ export function appCardPartId(kind: Pick<AppCardKind, 'idPrefix'>, cardId: strin
   return `${kind.idPrefix}-${cardId}`
 }
 
-/** The card of `kind` a part carries (undefined: another kind's part, or not a valid card). */
-export function appCardOf<Card extends AppCard>(kind: AppCardKind<Card>, part: { type: string; data?: unknown }): Card | undefined {
-  return part.type === kind.partType ? kind.read(part.data) : undefined
-}
