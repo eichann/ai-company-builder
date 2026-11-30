@@ -609,7 +609,7 @@ export function AppShell({ bottomPanel, inboxNewsSince }: AppShellProps = {}) {
   const openRecordFromInbox = (id: string) => { if (isSelectedDeptUnsynced) handleSelectDept(COMPANY_TAB_ID); openTab(recordTabKey(id)) }
   // とまり (features/tomari, pieces T10, T11, T12): its one conversation pinned at the top of 「AIへの相談」 in the main chat
   // pane, the ways to call it — the box at the top of 受け箱, the member's key, ⌘K — and 「頼んだこと」 under that box.
-  // Stage 1 (design §8-2): the company's owner only, with their 「気づき」 on (T10's one gate).
+  // Every member of the company with their own 「とまりを使う」 on (T10's one gate; 「気づき」 is not asked).
   const tomari = useTomariSlot({
     companyId: currentCompany?.id,
     userId: signedInUserId ?? undefined,

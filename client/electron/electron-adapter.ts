@@ -404,6 +404,8 @@ export function createMainWindowHost(options: {
       if (answer === 'stay') quitRequested = false
     },
     isWindow: (webContentsId: number) => live()?.webContents.id === webContentsId,
+    /** The main window has the focus now (the member is looking at the app). */
+    isFocused: () => live()?.isFocused() ?? false,
     /** Brings it to the front; false when there is none. */
     focus() {
       const win = live()

@@ -32,7 +32,7 @@ test('the step chosen on the screen is what とまり\'s turn hands each agent, 
   assert.equal(compactionTokens('claude-code', length, 1_000_000), CONTEXT_COMPACTION_TOKENS.long)
   assert.equal(compactionTokens('codex', length, 1_000_000), CONTEXT_COMPACTION_TOKENS.long)
   // Only the step's name is stored, never tokens (the numbers may change with the trial).
-  assert.deepEqual(w.config().tomariSettings, { 'u-a': { compaction: 'long', callKey: null } })
+  assert.deepEqual(w.config().tomariSettings, { 'u-a': { enabled: true, compaction: 'long', callKey: null } })
 })
 
 test('per person: another member signed in on this PC has their own, and nobody signed in reads and writes nothing', () => {
@@ -52,7 +52,7 @@ test('per person: another member signed in on this PC has their own, and nobody 
 
 test('a change that is not a step or a key is refused and nothing is stored', () => {
   const w = world()
-  for (const bad of [{ compaction: '999999' }, { compaction: 'short', callKey: { code: 'KeyK', meta: false, ctrl: false, alt: false, shift: false } }, {}, null, 'short']) {
+  for (const bad of [{ compaction: '999999' }, { enabled: 'no' }, { enabled: false, compaction: '999999' }, { compaction: 'short', callKey: { code: 'KeyK', meta: false, ctrl: false, alt: false, shift: false } }, {}, null, 'short']) {
     assert.equal(w.settings.change(bad), null, JSON.stringify(bad))
   }
   assert.equal(w.saved(), 0)
@@ -70,7 +70,7 @@ test('what an older or hand-edited config.json holds reads as the default, never
   assert.equal(w.settings.forTurn('claude-code').length, 'normal')
 })
 
-const view = (over: Partial<TomariSettingsView>): TomariSettingsView => ({ settings: { compaction: 'normal', callKey: null }, agentId: 'claude-code', heard: null, ...over })
+const view = (over: Partial<TomariSettingsView>): TomariSettingsView => ({ settings: { enabled: true, compaction: 'normal', callKey: null }, agentId: 'claude-code', heard: null, ...over })
 
 test('the line says 「効いていません」 when the agent answered that something else decides', () => {
   const w = world()
@@ -110,7 +110,7 @@ test('a key the computer takes (⌘Q) is refused by main too, whatever the scree
 test('「効いています」 only for the step chosen now, and only from the agent in use now', () => {
   const inEffect = { agentId: 'claude-code' as const, length: 'normal' as const, report: { state: 'in-effect' as const, requestedTokens: 250_000, windowTokens: 250_000 } }
   assert.equal(tomariCompactionNote(view({ heard: inEffect })).kind, 'in-effect')
-  assert.equal(tomariCompactionNote(view({ heard: inEffect, settings: { compaction: 'long', callKey: null } })).kind, 'quiet')
+  assert.equal(tomariCompactionNote(view({ heard: inEffect, settings: { enabled: true, compaction: 'long', callKey: null } })).kind, 'quiet')
   // An answer about another agent says nothing about this one.
   const off = { agentId: 'claude-code' as const, length: 'normal' as const, report: { state: 'not-in-effect' as const, requestedTokens: 1, cause: 'turned-off' as const } }
   assert.equal(tomariCompactionNote(view({ agentId: 'codex', heard: off })).kind, 'cannot-confirm')
@@ -125,4 +125,20 @@ test('an agent that cannot say whether the value holds shows 「確かめられ�
 
 test('an agent without the capability says the setting is not used', () => {
   assert.equal(tomariCompactionNote(view({ agentId: 'api-key' })).kind, 'not-used')
+})
+
+test('「とまりを使う」 is on by default and off only when the member turned it off, per account', () => {
+  // An older app's file (no field), or anything but exactly false, reads as on.
+  const w = world({ tomariSettings: { 'u-a': { compaction: 'short' }, 'u-b': { enabled: 'no' } } } as AppConfig)
+  assert.equal(w.settings.enabled(), true)
+  assert.equal(w.settings.change({ enabled: false })?.settings.enabled, false)
+  assert.equal(w.settings.enabled(), false)
+  assert.equal(w.settings.forTurn('claude-code').length, 'short', 'the other settings stay')
+  w.signIn('u-b')
+  assert.equal(w.settings.enabled(), true, 'another member on this PC has their own')
+  w.signIn(null)
+  assert.equal(w.settings.enabled(), false, 'nobody signed in: off')
+  w.signIn('u-a')
+  assert.equal(w.settings.change({ enabled: true })?.settings.enabled, true)
+  assert.equal(w.settings.enabled(), true)
 })

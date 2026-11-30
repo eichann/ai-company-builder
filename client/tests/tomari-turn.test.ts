@@ -69,7 +69,7 @@ test('a とまり turn without a session reads the brief and the latest words on
   const session = createTomariSession({ store, userId: () => 'user_a', compaction: () => ({ length: 'long' }), shown: async () => true })
   const opened = await session.open('co1')
   assert.ok(opened.offered)
-  const narrowing = tomariTurnNarrowing({ isTomari: session.isTomari, reads: () => [], prepare: session.prepare, inputMessages: session.inputMessages })
+  const narrowing = tomariTurnNarrowing({ isTomari: session.isTomari, isHanded: () => false, reads: () => [], prepare: session.prepare, inputMessages: session.inputMessages })
 
   const agent = fakeAgent()
   const tomari = await chatTurn(narrowing, agent, opened.conversationId, ['ずっと前の秘密の話', 'その答え', '今日なにをすればいい？'])

@@ -3,19 +3,28 @@
 // chat server, the record tools) know only `TurnNarrowing` (features/chat/narrowed-turn.ts); the composition root builds
 // this one with とまり's conversation (T10) and its reads — 気づき (features/insights/tool.ts `insightsListProvider`) and
 // 「頼んだこと」 (`tomariRequestsProvider`) — and 「伝える」 (`relay-tool.ts`), and hands it in. The dependency points from
-// とまり to the general parts only.
+// とまり to the general parts only. It is also the one place that says "とまり handed work to this consultation" (T8, D7):
+// such a turn keeps today's tools but none that names or tells another person, and gets the 「頼む案」 card instead.
 import type { UIMessage } from 'ai'
 import { WATCH_NAME } from '../../../shared/thing-words'
 import type { NarrowedTurn, NarrowedTurnContext, TurnNarrowing } from '../chat/narrowed-turn'
 import type { RecordToolProvider } from '../../records/tools'
-import { TOMARI_TOOLS, tomariAgentRefusal } from '../../../shared/tomari-tools'
+import { TOMARI_HANDED_TOOLS, TOMARI_TOOLS, tomariAgentRefusal } from '../../../shared/tomari-tools'
+import { askProposalProvider } from '../../records/ask-proposal-tool'
 import { isTomariShapedId } from './session'
 import { tomariRelayTool, type TomariRelayToolDeps } from './relay-tool'
 import { tomariHandoffTool, type TomariHandoffToolDeps } from './handoff-tool'
+import { nudgeTextProvider } from './nudge-tool'
 
 export interface TomariTurnDeps {
   /** Whether the conversation is とまり's (T10's answer). A throw counts as とまり's (narrower, never wider). */
   isTomari: (conversationId: string) => boolean
+  /**
+   * Whether とまり started the conversation for the member signed in now (T7's handoff, `TomariStore.startedByTomariAnywhere`).
+   * A throw counts as handed (narrower, never wider). Required: a composition that forgot it would let those
+   * consultations create for others.
+   */
+  isHanded: (conversationId: string) => boolean
   /** とまり's read tools for a company (気づき, 「頼んだこと」), riding on the turn's record token. */
   reads: (companyId: string) => readonly RecordToolProvider[]
   /** 「伝える」 (relay-tool.ts, T6): とまり's one tool that passes words on, made per turn with its own words. Absent = none. */
@@ -45,14 +54,24 @@ export function tomariTurnNarrowing(deps: TomariTurnDeps): TurnNarrowing {
       ...deps.reads(companyId),
       ...(deps.relay ? [tomariRelayTool(deps.relay, companyId, context)] : []),
       ...(deps.handoff ? [tomariHandoffTool(deps.handoff, companyId, context)] : []),
+      // T8: asking another person is the member's press on a card; a 催促 is words the member copies (D8 stage 1).
+      askProposalProvider(companyId, context),
+      nudgeTextProvider(companyId, context),
     ],
     ...(deps.prepare ? { prepare: deps.prepare } : {}),
     ...(inputMessages ? { inputMessages: (conversationId: string, messages: UIMessage[]) => withName(inputMessages(conversationId, messages)) } : {}),
   }
+  // A consultation とまり handed work to (T8, D7): today's tools but none that names or tells another person; asking
+  // someone is the 「頼む案」 card. Nothing else of its turn changes (its session, its words, its agent).
+  const handed: NarrowedTurn = {
+    tools: TOMARI_HANDED_TOOLS, refusedFor: () => null,
+    reads: (companyId: string, context: NarrowedTurnContext) => [askProposalProvider(companyId, context)],
+  }
   return {
     // An id of とまり's shape is narrowed whoever's it is (another account signed in, an old tab): its `prepare` refuses it.
     turnOf: conversationId => {
-      try { return deps.isTomari(conversationId) || isTomariShapedId(conversationId) ? turn : null } catch { return turn }
+      try { if (deps.isTomari(conversationId) || isTomariShapedId(conversationId)) return turn } catch { return turn }
+      try { return deps.isHanded(conversationId) ? handed : null } catch { return handed }
     },
   }
 }

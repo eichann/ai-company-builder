@@ -34,8 +34,8 @@ test('a task topic is the task, with its 案件; a 案件 topic is the 案件; u
   const answer = await h.api.topics('co1', ['task-0000aa', 'deal-0000bb', 'task-0000cc', 'task-0000aa', '../x'])
   assert.equal(answer.success, true)
   if (!answer.success) return
-  const deal = { id: 'deal-0000bb', title: '株式会社サンプル', thing: 'bundle', typeLabel: '案件', kindName: '案件', stateLabel: '未着手' }
-  assert.deepEqual(answer.topics['task-0000aa'], { own: { id: 'task-0000aa', title: '見積書を作り直す', thing: 'task', typeLabel: null, kindName: 'やること', stateLabel: '未着手' }, bundle: deal })
+  const deal = { id: 'deal-0000bb', title: '株式会社サンプル', thing: 'bundle', typeLabel: '案件', kindName: '案件', stateLabel: '未着手', version: 1 }
+  assert.deepEqual(answer.topics['task-0000aa'], { own: { id: 'task-0000aa', title: '見積書を作り直す', thing: 'task', typeLabel: null, kindName: 'やること', stateLabel: '未着手', version: 1 }, bundle: deal })
   assert.deepEqual(answer.topics['deal-0000bb'], { own: null, bundle: deal })
   assert.equal(answer.topics['task-0000cc'], null)
   assert.deepEqual(Object.keys(answer.topics).sort(), ['deal-0000bb', 'task-0000aa', 'task-0000cc'])

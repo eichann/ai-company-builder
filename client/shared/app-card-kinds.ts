@@ -20,6 +20,8 @@ import { BROWSER_INSPECTION_CARD } from './browser-inspection'
 import { MINUTES_BUNDLE_CHOICE_CARD } from './minutes-app'
 import { MAIL_DRAFT_CARD } from './outbound-mail'
 import { DRIVE_OVERWRITE_CARD } from './drive-overwrite'
+import { ASK_PROPOSAL_CARD } from './ask-proposals'
+import { NUDGE_TEXT_CARD } from './nudge-texts'
 
 export const APP_CARD_KINDS = [
   PLUGIN_OPERATION_CARD,
@@ -34,6 +36,8 @@ export const APP_CARD_KINDS = [
   MINUTES_BUNDLE_CHOICE_CARD,
   MAIL_DRAFT_CARD,
   DRIVE_OVERWRITE_CARD,
+  ASK_PROPOSAL_CARD,
+  NUDGE_TEXT_CARD,
 ] as const
 
 type Kind = typeof APP_CARD_KINDS[number]

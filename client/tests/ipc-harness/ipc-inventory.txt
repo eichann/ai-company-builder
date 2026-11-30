@@ -339,7 +339,10 @@ contract.invoke tomari:forgetMemoLine
 contract.invoke tomari:getSession
 contract.invoke tomari:handedConsultations
 contract.invoke tomari:observeHandoff
+contract.invoke tomari:onScreen
 contract.invoke tomari:open
+contract.invoke tomari:reviewHandOff
+contract.invoke tomari:reviewTarget
 contract.invoke tomari:saveSession
 contract.invoke tomari:setMemoLine
 contract.invoke tomari:setSettings
@@ -611,6 +614,7 @@ contract.type ElectronAPI.getTaskDriveChoices = getTaskDriveChoices: Invoke<'tas
 contract.type ElectronAPI.getTaskList = getTaskList: Invoke<'tasks:list'>
 contract.type ElectronAPI.getTaskProposals = getTaskProposals: Invoke<'tasks:proposals'>
 contract.type ElectronAPI.getTomariAsked = getTomariAsked: Invoke<'tomari:asked'>
+contract.type ElectronAPI.getTomariReviewTarget = getTomariReviewTarget: Invoke<'tomari:reviewTarget'>
 contract.type ElectronAPI.getTomariSession = getTomariSession: Invoke<'tomari:getSession'>
 contract.type ElectronAPI.getTomariSettings = getTomariSettings: Invoke<'tomari:settings'>
 contract.type ElectronAPI.getTomariView = getTomariView: Invoke<'tomari:view'>
@@ -633,6 +637,7 @@ contract.type ElectronAPI.gitRevertFile = gitRevertFile: Invoke<'git:revertFile'
 contract.type ElectronAPI.gitSetupCompanyRemote = gitSetupCompanyRemote: Invoke<'git:setupCompanyRemote'>
 contract.type ElectronAPI.gitSync = gitSync: Invoke<'git:sync'>
 contract.type ElectronAPI.gitUnsharedLargeFiles = gitUnsharedLargeFiles: Invoke<'git:unsharedLargeFiles'>
+contract.type ElectronAPI.handTomariReview = handTomariReview: Invoke<'tomari:reviewHandOff'>
 contract.type ElectronAPI.hasApiKey = hasApiKey: Invoke<'config:hasApiKey'>
 contract.type ElectronAPI.inviteToRecord = inviteToRecord: Invoke<'minutes:invite'>
 contract.type ElectronAPI.isTomariShown = isTomariShown: Invoke<'tomari:shown'>
@@ -779,6 +784,7 @@ contract.type ElectronAPI.setPrivateFolderMembers = setPrivateFolderMembers: Inv
 contract.type ElectronAPI.setServerUrl = setServerUrl: Invoke<'config:setServerUrl'>
 contract.type ElectronAPI.setSlackFeature = setSlackFeature: Invoke<'slack:setFeature'>
 contract.type ElectronAPI.setTomariMemoLine = setTomariMemoLine: Invoke<'tomari:setMemoLine'>
+contract.type ElectronAPI.setTomariOnScreen = setTomariOnScreen: Invoke<'tomari:onScreen'>
 contract.type ElectronAPI.setTomariSettings = setTomariSettings: Invoke<'tomari:setSettings'>
 contract.type ElectronAPI.setWorkSwitch = setWorkSwitch: Invoke<'workSwitches:set'>
 contract.type ElectronAPI.setWritingStyleEnabled = setWritingStyleEnabled: Invoke<'writingStyle:setEnabled'>
@@ -1273,7 +1279,10 @@ contract.type IpcInvokeChannels.'tomari:forgetMemoLine' = 'tomari:forgetMemoLine
 contract.type IpcInvokeChannels.'tomari:getSession' = 'tomari:getSession': { args: [companyId: string, conversationId: string]; result: ChatSession | null }
 contract.type IpcInvokeChannels.'tomari:handedConsultations' = 'tomari:handedConsultations': { args: [companyId: string]; result: string[] }
 contract.type IpcInvokeChannels.'tomari:observeHandoff' = 'tomari:observeHandoff': { args: [companyId: string, sessionId: string, status: Pick<ChatWindowStatus, 'state' | 'kind'>]; result: boolean }
+contract.type IpcInvokeChannels.'tomari:onScreen' = 'tomari:onScreen': { args: [companyId: string | null]; result: void }
 contract.type IpcInvokeChannels.'tomari:open' = 'tomari:open': { args: [companyId: string]; result: TomariOpenResult }
+contract.type IpcInvokeChannels.'tomari:reviewHandOff' = 'tomari:reviewHandOff': { args: [companyId: string, document: string, words: string, markId: string]; result: TomariReviewResult }
+contract.type IpcInvokeChannels.'tomari:reviewTarget' = 'tomari:reviewTarget': { args: [companyId: string, document: string]; result: TomariReviewTarget | null }
 contract.type IpcInvokeChannels.'tomari:saveSession' = 'tomari:saveSession': { args: [companyId: string, session: ChatSession]; result: ChatSaveReceipt }
 contract.type IpcInvokeChannels.'tomari:setMemoLine' = 'tomari:setMemoLine': { args: [companyId: string, lineId: string, text: string]; result: TomariScreenView | null }
 contract.type IpcInvokeChannels.'tomari:setSettings' = 'tomari:setSettings': { args: [change: TomariSettingsChange]; result: TomariSettingsView | null }
@@ -1690,7 +1699,10 @@ main.handle tomari:forgetMemoLine @ features/tomari/conversation-ipc.ts (company
 main.handle tomari:getSession @ features/tomari/conversation-ipc.ts (companyId, conversationId)
 main.handle tomari:handedConsultations @ features/tomari/handoff-ipc.ts (companyId: unknown)
 main.handle tomari:observeHandoff @ features/tomari/handoff-ipc.ts (companyId: unknown, sessionId: unknown, status: unknown)
+main.handle tomari:onScreen @ features/tomari/conversation-ipc.ts (companyId)
 main.handle tomari:open @ features/tomari/conversation-ipc.ts (companyId)
+main.handle tomari:reviewHandOff @ features/tomari/review-ipc.ts (companyId, document, words, markId)
+main.handle tomari:reviewTarget @ features/tomari/review-ipc.ts (companyId, document)
 main.handle tomari:saveSession @ features/tomari/conversation-ipc.ts (companyId, chat)
 main.handle tomari:setMemoLine @ features/tomari/conversation-ipc.ts (companyId, lineId, text)
 main.handle tomari:setSettings @ features/tomari/ipc.ts (change)
@@ -2042,6 +2054,8 @@ preload getTaskProposals -> invoke tasks:proposals($0, $1)
 preload getTaskProposals : (companyId: string, meetingId: string) => Promise<TaskProposalsResult>
 preload getTomariAsked -> invoke tomari:asked($0)
 preload getTomariAsked : (companyId: string) => Promise<TomariAskedView | null>
+preload getTomariReviewTarget -> invoke tomari:reviewTarget($0, $1)
+preload getTomariReviewTarget : (companyId: string, document: string) => Promise<TomariReviewTarget | null>
 preload getTomariSession -> invoke tomari:getSession($0, $1)
 preload getTomariSession : (companyId: string, conversationId: string) => Promise<ChatSession | null>
 preload getTomariSettings -> invoke tomari:settings()
@@ -2086,6 +2100,8 @@ preload gitSync -> invoke git:sync($0, $1, $2)
 preload gitSync : (repoPath: string, companyId: string, commitMessage: string) => Promise<GitResult>
 preload gitUnsharedLargeFiles -> invoke git:unsharedLargeFiles($0)
 preload gitUnsharedLargeFiles : (repoPath: string) => Promise<{ success: boolean; files: string[]; }>
+preload handTomariReview -> invoke tomari:reviewHandOff($0, $1, $2, $3)
+preload handTomariReview : (companyId: string, document: string, words: string, markId: string) => Promise<TomariReviewResult>
 preload hasApiKey -> invoke config:hasApiKey()
 preload hasApiKey : () => Promise<boolean>
 preload inviteToRecord -> invoke minutes:invite($0, $1, $2, $3, $4)
@@ -2378,6 +2394,8 @@ preload setSlackFeature -> invoke slack:setFeature($0, $1, $2)
 preload setSlackFeature : (companyId: string, feature: "read" | "reply" | "notices", on: boolean) => Promise<SlackStatusResult>
 preload setTomariMemoLine -> invoke tomari:setMemoLine($0, $1, $2)
 preload setTomariMemoLine : (companyId: string, lineId: string, text: string) => Promise<TomariScreenView | null>
+preload setTomariOnScreen -> invoke tomari:onScreen($0)
+preload setTomariOnScreen : (companyId: string | null) => Promise<void>
 preload setTomariSettings -> invoke tomari:setSettings($0)
 preload setTomariSettings : (change: TomariSettingsChange) => Promise<TomariSettingsView | null>
 preload setWorkSwitch -> invoke workSwitches:set($0, $1, $2)

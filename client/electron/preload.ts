@@ -541,6 +541,7 @@ const api: ElectronAPI = {
   onInsightsChanged: callback => subscribe('insights:changed', callback),
   isTomariShown: (companyId: string) => invoke('tomari:shown', companyId),
   openTomari: (companyId: string) => invoke('tomari:open', companyId),
+  setTomariOnScreen: (companyId: string | null) => invoke('tomari:onScreen', companyId),
   getTomariSession: (companyId: string, conversationId: string) => invoke('tomari:getSession', companyId, conversationId),
   saveTomariSession: (companyId: string, session: ChatSession) => invoke('tomari:saveSession', companyId, session),
   flushTomariSession: (companyId: string, session: ChatSession) => {
@@ -557,6 +558,8 @@ const api: ElectronAPI = {
   getTomariAsked: (companyId: string) => invoke('tomari:asked', companyId),
   answerTomariAsked: (companyId: string, requestId: string, words: string, markId: string) => invoke('tomari:answer', companyId, requestId, words, markId),
   tomariCardAnswered: (companyId: string, cardId: string) => invoke('tomari:cardAnswered', companyId, cardId),
+  getTomariReviewTarget: (companyId: string, document: string) => invoke('tomari:reviewTarget', companyId, document),
+  handTomariReview: (companyId: string, document: string, words: string, markId: string) => invoke('tomari:reviewHandOff', companyId, document, words, markId),
   // lane B ▲
   // lane C ▼
   getBrowserSites: (companyId: string) => invoke('browser:sites', companyId),

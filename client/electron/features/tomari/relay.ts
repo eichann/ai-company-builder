@@ -46,7 +46,7 @@ export interface TomariRelayDeps {
   store: Pick<TomariStore, 'forSignedIn'>
   /** Whether a conversation is the signed-in member's とまり of this company (T10): where a card may be pressed. Absent = none. */
   isTomari?: (conversationId: string, companyId: string) => boolean
-  /** T10's gate (the owner with 気づき on), asked at each press. Absent = not shown. */
+  /** T10's gate (a member of the company with 「とまりを使う」 on), asked at each press. Absent = not shown. */
   shown?: (companyId: string) => Promise<boolean>
   /** A consultation's title on this PC now (null: not there any more). */
   consultationTitle?: (companyId: string, sessionId: string) => string | null

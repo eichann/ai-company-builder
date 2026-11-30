@@ -212,7 +212,7 @@ let rec: RecView = { state: 'none', message: null, notes: [REC_NOTE] }
 let voicePrompt: string | null = null
 type TomariStep = 'short' | 'normal' | 'long' | 'longest'
 type TomariKey = { code: string; meta: boolean; ctrl: boolean; alt: boolean; shift: boolean }
-let tomari: { compaction: TomariStep; callKey: TomariKey | null } = { compaction: 'normal', callKey: null }
+let tomari: { enabled: boolean; compaction: TomariStep; callKey: TomariKey | null } = { enabled: params.get('tomarienabled') !== 'no', compaction: 'normal', callKey: null }
 const tomariAgent = params.get('tomari') === 'codex' ? 'codex' as const : params.get('tomari') === 'apikey' ? 'api-key' as const : 'claude-code' as const
 const tomariView = () => ({
   settings: tomari, agentId: tomariAgent,
@@ -284,10 +284,11 @@ Object.assign(window, {
     getWorkSwitches: async () => ({ success: true, switches: mySwitches() }),
     // とまり's settings on this PC (T14): kept as main would; `?tomari=off` the agent answered auto compaction is turned off,
     // `?tomari=codex` / `apikey` the agent in use. What was saved is kept on the window (`__tomariSaved`).
-    // `?tomarishown=no`: main's gate says とまり does not show for this member (not the owner, or 気づき off).
-    isTomariShown: async () => params.get('tomarishown') !== 'no',
+    // `?tomarishown=no`: main's gate says とまり does not show for this member (role unknown: offline, not in the company);
+    // `?tomarienabled=no`: 「とまりを使う」 starts off (the gate then says not shown either).
+    isTomariShown: async () => params.get('tomarishown') !== 'no' && tomari.enabled,
     getTomariSettings: async () => tomariView(),
-    setTomariSettings: async (change: { compaction?: TomariStep; callKey?: TomariKey | null }) => {
+    setTomariSettings: async (change: { enabled?: boolean; compaction?: TomariStep; callKey?: TomariKey | null }) => {
       ;((window as unknown as { __tomariSaved: unknown[] }).__tomariSaved ??= []).push(change)
       tomari = { ...tomari, ...change }
       return tomariView()

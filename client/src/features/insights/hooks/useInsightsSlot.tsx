@@ -3,6 +3,7 @@ import { dayWindow, DEFAULT_COMPANY_TIME_ZONE } from '../../../../../shared/core
 import { INSIGHTS_OFFLINE_TEXT, NO_INSIGHTS, type InsightDismissReason, type InsightMarkInput, type InsightSnooze, type InsightsState } from '../../../../shared/insights'
 import { runCommand } from '../../../shared/commands/commands'
 import type { WatchState } from '../../../../shared/watch-character'
+import { WATCH_NAME } from '../../../../shared/thing-words'
 import { useIpcEvent } from '../../../shared/hooks/useIpcEvent'
 import { useWhenVisible } from '../../../shared/hooks/useWhenVisible'
 import { useLatestRef } from '../../../shared/hooks/useLatestRef'
@@ -100,7 +101,11 @@ export function useInsightsSlot({ companyId, onConsult, onOpenRecord, memberName
   }
 
   const panel = (openIds: ReadonlySet<string>) => {
-    if (!companyId || !state.available) return null
+    if (!companyId) return null
+    // 「気づきを出す」 off: no 気づき, but とまり's box and 「頼んだこと」 (their own gate) still sit at the top of 受け箱.
+    if (!state.available) {
+      return talk || asked ? <section aria-label={WATCH_NAME} data-insights-off className="border-b border-[color:var(--color-border)] bg-bg pt-2">{talk}{asked}</section> : null
+    }
     const view = insightsPanelView(state, openIds, today ?? dayWindow(Date.now(), DEFAULT_COMPANY_TIME_ZONE).date, memberName)
     // Seen with no card too: opening the inbox asks main to read again (it may have something new).
     return (

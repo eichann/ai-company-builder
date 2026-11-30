@@ -1,4 +1,4 @@
-import { useCallback, useMemo, useState, type ReactNode } from 'react'
+import { useCallback, useMemo, useRef, useState, type ReactNode } from 'react'
 import type { ChatSession } from '../../../../shared/chat-history'
 import type { ConsultationTopic } from '../../../../shared/consultation-topics'
 import type { TomariScreenView } from '../../../../shared/tomari-screen'
@@ -8,7 +8,7 @@ import { useIpcEvent } from '../../../shared/hooks/useIpcEvent'
 import { useLatestRef } from '../../../shared/hooks/useLatestRef'
 import {
   continueTomari, flushTomariSession, forgetAllTomari, forgetTomariMemoLine, getTomariSession, getTomariView, openTomari, readMemoRecords,
-  saveTomariSession, setTomariMemoLine, subscribeTomari, type TomariKeyReads, type TomariReads, type TomariWrites,
+  reportTomariOnScreen, saveTomariSession, setTomariMemoLine, subscribeTomari, type TomariKeyReads, type TomariReads, type TomariScreenPort, type TomariWrites,
 } from '../api'
 import { compactionLines, memoRecordIds, memoRows, TOMARI_TALK_LABEL, TOMARI_TALK_WORDS, TOMARI_EMPTY_HINT, TOMARI_MEMORY_TITLE, TOMARI_PLACEHOLDER, TOMARI_ROW_IDLE, TOMARI_STRIP_LINE } from '../model'
 import { TomariMemoryPanel } from '../components/TomariMemoryPanel'
@@ -25,7 +25,7 @@ interface TomariSlotInput {
   /** The member's own character (features/watch, composed by AppShell: no feature imports another). */
   character?: (state: WatchState, size: 16 | 24 | 32) => ReactNode
   /** A preview's ports; absent = the main process. */
-  ports?: { reads?: TomariReads; writes?: TomariWrites; keys?: TomariKeyReads; asked?: Parameters<typeof useTomariAsked>[0]['ports'] }
+  ports?: { reads?: TomariReads; writes?: TomariWrites; keys?: TomariKeyReads; screen?: TomariScreenPort; asked?: Parameters<typeof useTomariAsked>[0]['ports'] }
   /** The app's voice input for a box (the chat's microphone, composed by AppShell); absent = no microphone. */
   mic?: (editor: TalkEditor, place: 'inbox' | 'strip') => ReactNode
   /** Shows this conversation in the chat (AppShell: the chat pane shown, `chat.openConsultation` puts とまり in front). */
@@ -81,6 +81,8 @@ export interface TomariPinned {
   onRequestTaken: () => void
   /** ⑥ The consultations とまり started, tagged 「とまりから」 in the list (T12). */
   started?: { ids: ReadonlySet<string>; tag: ReactNode }
+  /** Shown and in view in the chat or not: main holds とまり's Mac notification meanwhile (T15). */
+  onShown: (shown: boolean) => void
 }
 
 /**
@@ -96,6 +98,7 @@ export function useTomariSlot({ companyId: company, userId, character, ports, mi
   const key = companyId ? `${userId}\u0000${companyId}` : undefined
   const reads = ports?.reads
   const writes = ports?.writes
+  const screen = ports?.screen
   const [held, setHeld] = useState<{ key: string; conversationId: string | null; view: TomariScreenView | null } | null>(null)
   const [titles, setTitles] = useState<Record<string, ConsultationTopic | null> | undefined>(undefined)
   const [memoryOpen, setMemoryOpen] = useState(false)
@@ -113,18 +116,24 @@ export function useTomariSlot({ companyId: company, userId, character, ports, mi
     void readMemoRecords(c, memoRecordIds(view), reads).then(t => { if (onScreen.current === k && t) setTitles(t) })
   }, [onScreen, reads])
 
-  // Opened once when the company comes on screen (and shown), then read again whenever main says it changed.
+  // Opened when the company comes on screen and again when the settings close (「とまりを使う」 may have changed: main's
+  // gate answers anew), then read again whenever main says it changed.
+  const fresh = useRef(true)
   const subscribe = useCallback((listener: (payload: undefined) => void) => {
     if (!companyId) return undefined
+    void keyEpoch
+    fresh.current = true
     listener(undefined)
     return subscribeTomari(companyId, () => listener(undefined), reads)
-  }, [companyId, reads])
+  }, [companyId, reads, keyEpoch])
   useIpcEvent(subscribe, () => {
     if (!companyId || !key) return
     const c = companyId
     const k = key
+    const reopen = fresh.current
+    fresh.current = false
     void (async () => {
-      const opened = held?.key === k && held.conversationId ? { offered: true as const, conversationId: held.conversationId }
+      const opened = !reopen && held?.key === k && held.conversationId ? { offered: true as const, conversationId: held.conversationId }
         : await openTomari(c, reads)
       if (onScreen.current !== k) return
       setHeld({ key: k, conversationId: opened.offered ? opened.conversationId : null, view: held?.key === k ? held.view : null })
@@ -205,6 +214,8 @@ export function useTomariSlot({ companyId: company, userId, character, ports, mi
       request: talk.request,
       onRequestTaken: talk.takeRequest,
       ...(asked.started ? { started: asked.started } : {}),
+      // T15: while it is in front of the member, a 「あなたの番です」 rings nothing.
+      onShown: shown => reportTomariOnScreen(shown ? c : null, screen),
       row: ({ active, onOpen }) => (
         <button type="button" onClick={onOpen} aria-current={active ? 'page' : undefined} data-tomari-pinned
           className={`mb-2 mt-1 flex w-full items-center gap-2 rounded-control border px-2 py-2 text-left focus-visible:outline-focus-ring ${active ? 'border-selected-border bg-selected-bg' : 'border-[color:var(--color-border)] bg-surface-raised hover:bg-surface-sunken'}`}>
@@ -242,7 +253,7 @@ export function useTomariSlot({ companyId: company, userId, character, ports, mi
         onStoredChange: listener => subscribeTomari(c, listener, reads),
       },
     }
-  }, [companyId, conversationId, key, generation, face, store, memoryOpen, overlay, view, reads, take, writes, talk.request, talk.takeRequest, asked.started, asked.since, asked.onCardAnswered, asked.summary])
+  }, [companyId, conversationId, key, generation, face, store, memoryOpen, overlay, view, reads, take, writes, talk.request, talk.takeRequest, asked.started, asked.since, asked.onCardAnswered, asked.summary, screen])
 
   return { pinned, calls, asked: { panel: asked.panel, since: asked.since } }
 }

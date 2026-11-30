@@ -117,6 +117,11 @@ export interface ChatServerConfig extends AgentHost {
    * (consultation-task.ts). Read at each new file, so a task the AI made earlier in the turn counts.
    */
   consultationTopic?: (companyId: string, conversationId: string) => { topicRecordId?: string; topicDetached?: boolean } | null
+  /**
+   * A company file this consultation's AI created in a turn (a write where nothing was, finished ok:
+   * consultation-task.ts `newFilesOfCall`); never for an unattended step. Must not throw or block.
+   */
+  fileCreated?: (companyId: string, conversationId: string, companyPath: string) => void
   /** This PC's consultations about a record (their titles, newest first), but `exceptConversationId`: in a dropped record's summary. */
   consultationsAbout?: (companyId: string, recordId: string, exceptConversationId?: string) => string[]
   /**
@@ -137,6 +142,11 @@ export interface ChatServerConfig extends AgentHost {
    * false, absent, unknown (offline, an older server) or a failure = not allowed: no tool at all.
    */
   secondOpinionAllowed?: (companyId: string) => Promise<boolean>
+  /**
+   * Whether this conversation's turns may have 「もう一方の AI に聞く」 at all (a narrowed turn may not, turn-tools.ts);
+   * absent = yes. False: the turn neither gets the tool nor is told of it.
+   */
+  secondOpinionOffered?: (conversationId: string) => boolean
   /**
    * 「ブラウザ操作」's request (browser-request/tools.ts; agent-browser.md "The card, the IPC and the request
    * tool"): undefined while the switch is off (no opt-in on this PC) — then the tool does not exist. `onPlan` puts the
@@ -578,7 +588,8 @@ export async function startChatServer(config: ChatServerConfig) {
     const stopSecondOpinion = () => secondOpinionAbort.abort()
     if (c.req.raw.signal.aborted) stopSecondOpinion(); else c.req.raw.signal.addEventListener('abort', stopSecondOpinion, { once: true })
     const runSecondOpinion = config.runSecondOpinion
-    const namedTargets = ownWords && !aiTurnStep && connection.ownsConversation && runSecondOpinion && appSessionId && companyRootPath ? askedTargets(authMode, messages) : []
+    const namedTargets = ownWords && !aiTurnStep && connection.ownsConversation && runSecondOpinion && appSessionId && companyRootPath
+      && (config.secondOpinionOffered?.(appSessionId) ?? true) ? askedTargets(authMode, messages) : []
     // The company decides first (owner decision 2026-11-02): forbidden or unknown = no tool, so
     // nothing of the company reaches the other vendor from this turn.
     const secondOpinionAllowed = config.secondOpinionAllowed
@@ -701,8 +712,10 @@ export async function startChatServer(config: ChatServerConfig) {
         return records!.readDroppedRecord(id, about)
       })))
       : null
-    const onFileCreated = records && !aiTurnStep && companyId && appSessionId
+    const onFileCreated = (records || config.fileCreated) && !aiTurnStep && companyId && appSessionId
       ? (companyPath: string) => {
+        try { config.fileCreated?.(companyId, appSessionId, companyPath) } catch { /* who made a file is a nicety */ }
+        if (!records) return
         const task = topicOf()
         if (!task) return
         void records.linkNewFile(task, companyPath).then(async linked => {

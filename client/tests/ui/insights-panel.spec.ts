@@ -173,6 +173,23 @@ test('the member’s switch off (the default): no panel in either frame, the inb
   }
 })
 
+// Owner decision 2026-11-30: とまり no longer follows 「気づきを出す」. With 気づき off and とまり shown, its box still sits at the
+// top of 受け箱, above the list, with no 気づき head row (before: nothing of とまり in the inbox).
+test('「気づきを出す」 off but とまり shown: its box at the top of 受け箱 in either frame, no 気づき panel', async ({ page }) => {
+  for (const frame of FRAMES) {
+    const state = await openPreview(page, 'skill-layout', { frame, inbox: '1', insights: 'off', tomari: '1' })
+    await inboxButton(page).click()
+    const inbox = page.getByRole('region', { name: '受け箱' })
+    const box = inbox.getByRole('textbox', { name: 'とまりに話しかける' })
+    await expect(box).toBeVisible()
+    await expect(panel(page)).toHaveCount(0)
+    const row = inbox.locator('[data-inbox-row]').first()
+    await expect(row).toBeVisible()
+    expect((await box.boundingBox())!.y).toBeLessThan((await row.boundingBox())!.y)
+    expectNoPageErrors(state)
+  }
+})
+
 // Design §2-4: while the switch is on the panel never goes silent — no notice is not 「何も止まっていない」.
 for (const frame of FRAMES) {
   test(`${frame} frame: the switch on with nothing to show — the compact head row: とまり at rest, the check time, 見張っているもの`, async ({ page }) => {

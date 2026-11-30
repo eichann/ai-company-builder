@@ -1296,6 +1296,12 @@ unchanged (storage keeps that meaning; what a create may leave unsaid is "全社
   #896); the server decides exactly as for the task card's button; a task already shared says so and is not shared
   again; a refusal shows the server's words. ［やめる］ changes nothing (a card left unanswered stops on the version). Tests: `client/tests/share-proposals.test.ts`,
   `tests/ui/chat-panel.spec.ts` 「「部署に出す案」…」.
+- **Asking someone else from a card** (「頼む案」, とまり design N8 / D7, piece T8): とまり and the consultations it handed work
+  to never create a record naming another person (`othersInRecords: false`, refused before any call); the AI's
+  `records_propose_ask` draws a card and writes nothing, and ［頼む］ is the member's own `tasks:create` with their session
+  after reading the source record again (another version → nothing) and finding no open やること of the same title
+  (`chat-and-agents.md` 「「頼む案」 and the consultations とまり handed work to」). The server still lets the AI's token create
+  for someone else in an ordinary consultation (U4, stage 2: `aiPlacement`).
 - Tests: `server/tests/unit/record-personal.test.ts` (another member, a manager, an admin and the
   company owner get a missing record's answers on every route; query / count / text / my-turn
   exclude it; links to it refused alike and links from it hidden; `set_bundle` into an owner-only

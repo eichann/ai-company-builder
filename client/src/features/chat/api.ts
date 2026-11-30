@@ -3,6 +3,7 @@
 // its port as the last parameter, defaulting to window.electronAPI.
 import type { ElectronAPI, ElectronPort } from '../../shared/ipc/electron-api'
 import type { ShareProposalCardRef } from '../../../shared/share-proposals'
+import { askedAlready, type AskProposalCardRef } from '../../../shared/ask-proposals'
 import type { RelayCardAnswer, RelayCardRef, RelayCardStatus } from '../../../shared/relay-card'
 import { AI_ASKED_UNDO_STALE_CODES } from '../../../shared/ai-asked'
 import { SETTLE_PROPOSAL_NOTE, type SettleItemNow, type SettleOutcome, type SettleProposalCardRef } from '../../../shared/settle-proposals'
@@ -500,6 +501,63 @@ export async function pressShareProposal(card: ShareProposalCardRef, port: Share
   if (r.success) return { kind: 'done' }
   if (r.code === 'NOT_PERSONAL') return { kind: 'already' }
   return r.code === 'VERSION_CONFLICT' ? { kind: 'changed' } : { kind: 'error', text: r.error }
+}
+
+/**
+ * 「頼む案」 (ask-proposals.ts): ［頼む］ is the member's own press — every read and the create with their session in main.
+ * First the record it was proposed from, read again (still the version the AI read?), then whether the member asked an
+ * open やること of this title already (the task list, read fresh: pressed before, or the card shown again after a restart),
+ * then the app's `tasks:create`, as the
+ * task list's 「頼む」. Anything not as expected creates nothing. The AI has no path to it.
+ */
+export type AskProposalPort = ElectronPort<'getConsultationTopics' | 'getTaskList' | 'createTask'>
+
+export type AskProposalOutcome =
+  | { kind: 'done'; recordId: string } | { kind: 'already'; recordId: string } | { kind: 'changed' } | { kind: 'gone' } | { kind: 'self' }
+  | { kind: 'error'; text: string }
+
+const OFFLINE_TEXT = 'サーバーにつながりませんでした。もう一度お試しください。'
+
+export async function pressAskProposal(card: AskProposalCardRef, title: string, port: AskProposalPort = window.electronAPI): Promise<AskProposalOutcome> {
+  if (card.basis) {
+    // A plain read (never the card read's 「開いた」 signal): a version not answered is not the card's.
+    let now
+    try { now = await port.getConsultationTopics(card.companyId, [card.basis.recordId]) } catch { now = null }
+    if (!now || !now.success) return { kind: 'error', text: now && !now.success ? now.error : OFFLINE_TEXT }
+    const topic = now.topics[card.basis.recordId]
+    if (topic === undefined) return { kind: 'error', text: OFFLINE_TEXT }
+    if (topic === null) return { kind: 'gone' }
+    if ((topic.own ?? topic.bundle)?.version !== card.basis.version) return { kind: 'changed' }
+  }
+  let list
+  try { list = await port.getTaskList(card.companyId, { fresh: true }) } catch { list = null }
+  if (!list || !list.success) return { kind: 'error', text: list && !list.success ? list.error : OFFLINE_TEXT }
+  if (!list.data.available) return { kind: 'error', text: 'この会社では、やることの一覧を使っていません。' }
+  // The member themself: no one to ask (`tasks:create` would make their own やること, not what the card says).
+  if (list.data.me === card.assignee) return { kind: 'self' }
+  const made = askedAlready(title, list.data.items)
+  if (made) return { kind: 'already', recordId: made }
+  const place = card.place
+  let r
+  try {
+    r = await port.createTask(card.companyId, {
+      title, assignee: card.assignee, due: card.due,
+      ...('folder' in place ? { folder: place.folder } : 'bundleId' in place ? { bundleId: place.bundleId } : {}),
+    })
+  } catch { r = null }
+  if (!r) return { kind: 'error', text: OFFLINE_TEXT }
+  return r.success ? { kind: 'done', recordId: r.recordId } : { kind: 'error', text: r.error }
+}
+
+/** The name of a member the card names, read with the member's session (`gone`: not a member now; `unknown`: not read). */
+export type MemberNamePort = ElectronPort<'getAbsences'>
+
+export async function readMemberName(companyId: string, memberId: string, port: MemberNamePort = window.electronAPI): Promise<{ kind: 'name'; name: string } | { kind: 'gone' } | { kind: 'unknown' }> {
+  let r
+  try { r = await port.getAbsences(companyId) } catch { r = null }
+  if (!r || !r.success || r.members.length === 0) return { kind: 'unknown' }
+  const m = r.members.find(x => x.userId === memberId)
+  return m ? { kind: 'name', name: m.name } : { kind: 'gone' }
 }
 
 /**

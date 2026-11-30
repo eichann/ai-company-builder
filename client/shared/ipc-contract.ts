@@ -88,6 +88,7 @@ import type { ContactArchivedResult, ContactFinishAnswer, ContactFinishRequest, 
 import type { InsightMarkInput, InsightMarkResult, InsightsState } from './insights'
 import type { TomariOpenResult, TomariScreenView } from './tomari-screen'
 import type { TomariAnswerResult, TomariAskedView } from './tomari-asked'
+import type { TomariReviewResult, TomariReviewTarget } from './tomari-review'
 // lane B ▲
 // lane C ▼
 import type { BrowserActionResult, BrowserSitesResult } from './browser-operation'
@@ -1004,9 +1005,11 @@ export interface IpcInvokeChannels {
   'insights:mark': { args: [companyId: string, key: string, input: InsightMarkInput]; result: InsightMarkResult }
   // とまり's one conversation (tomari-screen.ts, features/tomari/conversation-ipc.ts): the signed-in member's own, main
   // window only; kept in とまり's file, never in the chat history. null = refused (not this member's, the line is gone).
-  /** Whether anything of とまり shows for the member in this company (stage 1: the company's owner with 「気づき」 on). */
+  /** Whether anything of とまり shows for the member in this company (a member of it with 「とまりを使う」 on). */
   'tomari:shown': { args: [companyId: string]; result: boolean }
   'tomari:open': { args: [companyId: string]; result: TomariOpenResult }
+  /** とまり's conversation is the one shown in the main window's chat now (`companyId`), or none (null): T15's 「開いている間は鳴らさない」. */
+  'tomari:onScreen': { args: [companyId: string | null]; result: void }
   'tomari:getSession': { args: [companyId: string, conversationId: string]; result: ChatSession | null }
   'tomari:saveSession': { args: [companyId: string, session: ChatSession]; result: ChatSaveReceipt }
   'tomari:view': { args: [companyId: string]; result: TomariScreenView | null }
@@ -1021,6 +1024,10 @@ export interface IpcInvokeChannels {
   'tomari:answer': { args: [companyId: string, requestId: string, words: string, markId: string]; result: TomariAnswerResult }
   /** A settle card in とまり's conversation was pressed or declined (its 「まだ押していないカード」 is no more). */
   'tomari:cardAnswered': { args: [companyId: string, cardId: string]; result: boolean }
+  // ③ The choice after ［レビュー完了］ (tomari-review.ts, features/tomari/review-ipc.ts): main window only; null = とまり not shown.
+  'tomari:reviewTarget': { args: [companyId: string, document: string]; result: TomariReviewTarget | null }
+  /** 「AI に直してもらう」: exactly these words, with the press's mark made in とまり's conversation for them. */
+  'tomari:reviewHandOff': { args: [companyId: string, document: string, words: string, markId: string]; result: TomariReviewResult }
   // lane B ▲
   // lane C ▼
   /** 「ブラウザ操作」: the member's sites now (empty when off, unknown or unreadable; main window only). */
@@ -1572,6 +1579,7 @@ export interface ElectronAPI {
   onInsightsChanged: Subscribe<'insights:changed'>
   isTomariShown: Invoke<'tomari:shown'>
   openTomari: Invoke<'tomari:open'>
+  setTomariOnScreen: Invoke<'tomari:onScreen'>
   getTomariSession: Invoke<'tomari:getSession'>
   saveTomariSession: Invoke<'tomari:saveSession'>
   flushTomariSession: (...args: SyncArgs<'tomari:flushSession'>) => ChatSaveReceipt
@@ -1584,6 +1592,8 @@ export interface ElectronAPI {
   getTomariAsked: Invoke<'tomari:asked'>
   answerTomariAsked: Invoke<'tomari:answer'>
   tomariCardAnswered: Invoke<'tomari:cardAnswered'>
+  getTomariReviewTarget: Invoke<'tomari:reviewTarget'>
+  handTomariReview: Invoke<'tomari:reviewHandOff'>
   // lane B ▲
   // lane C ▼
   getBrowserSites: Invoke<'browser:sites'>

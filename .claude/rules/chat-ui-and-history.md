@@ -500,7 +500,9 @@ request / status shapes and their checks, `closeStopsTheAI`), the window registr
   (「どの案件の議事録ですか？」, `minutes.md` "The app"), `mailDrafts` (the mail card, `data-mail-draft`,
   `outbound-mail.md`), `shareProposals` (「部署に出す案」, `data-share-proposal`, a reference only: the press reads the task
   again, `records.md` "Owner-only records"), `settleProposals` (「まとめて片づける案」, `data-settle-proposal`, record ids,
-  actions and versions only: the card reads the titles again, `chat-and-agents.md` "Narrowed turns"), `browserPlans` (a 「ブラウザ操作」 plan's card, `data-browser-plan`, a reference only:
+  actions and versions only: the card reads the titles again, `chat-and-agents.md` "Narrowed turns"), `askProposals` (「頼む案」, `data-ask-proposal`: title, member id, due, place and the source record's version — the
+  name is read when shown, the press reads again: `chat-and-agents.md` 「「頼む案」 and the consultations とまり handed work to」),
+  `nudgeTexts` (「ひとこと（あなたが貼る）」, `data-nudge-text`, the draft the member copies), `browserPlans` (a 「ブラウザ操作」 plan's card, `data-browser-plan`, a reference only:
   the card reads the server, `agent-browser.md`), `browserInspections` (a 「ブラウザ操作」 inspection's card,
   `data-browser-inspection`, a reference only: main holds the card in memory, so after a restart it says the result is
   gone, `agent-browser.md` "The inspection in the chat"); these fields are one per kind of the app's cards

@@ -67,6 +67,16 @@ export function tomariHandoffAfter(live: TomariHandoffLive, now: ConsultationSta
   }
 }
 
+/**
+ * The member pressed to hand new words to a consultation (③ 「AI に直してもらう」, T13): what its handoff's status becomes.
+ * Under way (`working`, `needsYou`, `queued`): unchanged — its own tab moves it. Otherwise (finished, stopped, gone) it is
+ * 「見た」 finished again, so what that consultation's tab reports next (the words' turn) moves it through
+ * `tomariHandoffAfter`. Only a press does this: nothing restarts a stopped one by itself.
+ */
+export function tomariHandoffPressedAgain(status: TomariHandoffStatus): TomariHandoffFacts | null {
+  return status === 'working' || status === 'needsYou' || status === 'queued' ? null : { status: 'finished', resultSeen: true }
+}
+
 /** What the app's line in とまり's conversation says (design §3-4); null = no line. */
 export type TomariHandoffLineKind = 'finished' | 'yourTurn' | 'stopped'
 

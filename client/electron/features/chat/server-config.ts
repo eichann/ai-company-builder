@@ -132,6 +132,8 @@ export interface ChatServerConfigDeps {
   narrowing?: TurnNarrowing
   /** The signed-in member's id (null: nobody): 「まとめて片づける案」 carries only their own records. */
   memberId?: () => string | null
+  /** Which consultation made a company file (features/chat/made-files.ts): told each file a turn created. */
+  madeFiles?: { note(companyId: string, conversationId: string, companyPath: string): void }
 }
 
 function hostOf(url: string): string | undefined {
@@ -194,6 +196,8 @@ export function createChatServerConfig(deps: ChatServerConfigDeps): ChatServerCo
       deps.brokerTokens ? deps.brokerTokens.envFor({ companyId, conversationId, department, reservedServices: agentBrokerReservedServices(agent) }) : {},
     // 「もう一方の AI に聞く」: the company's setting from the policy (unknown = not allowed).
     secondOpinionAllowed: async companyId => secondOpinionAllowed(await deps.agentPolicy.refresh(companyId, { timeoutMs: 3000 })),
+    // A narrowed turn (とまり's): no 「もう一方の AI に聞く」, not even told of it (its connection drops the tool too).
+    secondOpinionOffered: conversationId => toolsOf(conversationId).secondOpinion,
     beforeAiTurn: deps.beforeAiTurn,
     getAgentSandbox: async (companyId, root) => {
       const policy = await deps.agentPolicy.refresh(companyId, { timeoutMs: 3000 })
@@ -248,6 +252,7 @@ export function createChatServerConfig(deps: ChatServerConfigDeps): ChatServerCo
         ...(deps.jobMinutesRead ? { onMinutesText: (recordId: string, text: string, docVersion: string | null) => deps.jobMinutesRead?.(conversationId, recordId, text, docVersion) } : {}) })
         .catch(error => ({ unavailable: missingReasonOf(error) }))
     },
+    ...(deps.madeFiles ? { fileCreated: (companyId: string, conversationId: string, companyPath: string) => deps.madeFiles?.note(companyId, conversationId, companyPath) } : {}),
     consultationTopic: (companyId, conversationId) => {
       const session = deps.history.get(companyId, conversationId)
       return session ? { topicRecordId: session.topicRecordId, topicDetached: session.topicDetached } : null

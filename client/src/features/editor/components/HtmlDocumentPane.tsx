@@ -15,6 +15,7 @@ import { rebuildRequestOf } from '../htmlViewer'
 import { runCommand, useCommandAvailable } from '../../../shared/commands/commands'
 import { useAppStore } from '../../../stores/appStore'
 import { BlockedPartsBand } from './BlockedPartsBand'
+import { completeAndTell } from '../completeReview'
 import { HTML_TAB_BAR, HtmlViewToggle } from './HtmlViewToggle'
 
 const TOOL = 'inline-flex items-center gap-1 h-control-sm px-control-sm-x rounded-control text-small text-text-muted hover:text-text hover:bg-surface-sunken disabled:opacity-disabled disabled:pointer-events-none focus-visible:outline-none focus-visible:ring-focus focus-visible:ring-focus-ring'
@@ -96,7 +97,8 @@ export function HtmlDocumentPane({ filePath, onShowSource, leavingForSource, zoo
       className={fullScreen ? 'fixed inset-0 z-overlay flex flex-col bg-bg' : 'h-full flex flex-col min-w-0'}
     >
       {review?.saveError && frame.saveError({ failure: review.saveError, onDismiss: review.dismissSaveError })}
-      {review && reviewing && activeReview && frame.banner({ activeReview, onComplete: review.completeReview, onCancel: review.cancelReview })}
+      {review && reviewing && activeReview && frame.banner({ activeReview, onComplete: () => void completeAndTell(frame, filePath, review), onCancel: review.cancelReview })}
+      {review && frame.completedChoice?.({ filePath })}
       {review && viewingCompleted && activeReview && frame.completedBanner({
         activeReview,
         onClose: () => { review.closeViewingReview(); setShowDiff(false); setNotShown(null) },

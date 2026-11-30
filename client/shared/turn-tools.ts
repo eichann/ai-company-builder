@@ -30,11 +30,16 @@ export interface TurnTools {
    * anyone (a `notify`: handing a prepared やること to its assignee, 期限を変える …).
    */
   othersInRecords: boolean
+  /**
+   * 「もう一方の AI に聞く」 (`chat-and-agents.md` "Asking the other AI"): its material is the visible conversation, so a
+   * conversation whose words may be ones the member asked to forget never gets it (とまり's ［忘れて］).
+   */
+  secondOpinion: boolean
 }
 
 /** An ordinary consultation: everything it has today. */
 export const CONSULTATION_TOOLS: TurnTools = Object.freeze({
-  ownTools: 'all', webResearch: true, browser: true, drive: true, actionsAtRequest: true, othersInRecords: true,
+  ownTools: 'all', webResearch: true, browser: true, drive: true, actionsAtRequest: true, othersInRecords: true, secondOpinion: true,
 })
 
 /** Whether an agent with these capabilities can run a turn with these tools (a restriction never believed when not in force). */
