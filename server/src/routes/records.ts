@@ -27,8 +27,9 @@
  *   POST    /records/item/:recordId/file-links/remove { path, link?, expectedVersion, note? } remove that link
  *   POST    /records/item/:recordId/record-links        { link, target, expectedVersion, note? } link a record later
  *   POST    /records/item/:recordId/record-links/remove { link, target, expectedVersion, note? } remove that link
- *   POST    /records/item/:recordId/share             { folder, expectedVersion, note? } the owner shows their
- *                                                     owner-only or members-only record to a folder's readers (session only)
+ *   POST    /records/item/:recordId/share             { folder | place: 'company' | toBundle, expectedVersion, note? } the owner
+ *                                                     shows their owner-only or members-only record to a folder's readers or the
+ *                                                     whole company (session only)
  *   GET     /records/item/:recordId/make-private      what 「非公開にする」 would do (who may: the department's
  *                                                     managers, owners / admins; a public まとまり only)
  *   POST    /records/item/:recordId/make-private      { folder, expectedVersion, note? } the まとまり into its own new

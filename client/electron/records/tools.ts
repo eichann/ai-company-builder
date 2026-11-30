@@ -528,7 +528,7 @@ function createdAnswer(answer: unknown): string {
   const task = a?.record?.type === undefined || a.record.type === 'task'
   const where = !placed ? null
     : placed.personal === true
-      ? (task ? 'あなただけに見えるやることに入れました（部署に出すときはカードの［部署に出す］から）' : 'あなただけに見える記録として置きました（ほかの人には見えません）')
+      ? (task ? 'あなただけに見えるやることに入れました（部署や全社に出すときは、カード右上の「あなただけ」から）' : 'あなただけに見える記録として置きました（ほかの人には見えません。部署や全社に出すときは、カード右上の「あなただけ」から）')
       // A members-only one (a meeting's people) is not the whole company: never told so.
       : placed.membersOnly === true ? (task ? `決まった人だけに見えるやることに、${whose}入れました` : '決まった人だけに見える記録として置きました')
         : task ? `${typeof placed.folder === 'string' ? `「${placed.folder}」` : '会社全体'}のやることに、${whose}入れました`
@@ -969,7 +969,7 @@ const FILE_MOVES_INSTRUCTIONS = `つながったファイルを動かすとき�
  * gets a tool for it.
  */
 export const SCREEN_ONLY_OPERATIONS: ReadonlyArray<{ what: string; where: string }> = [
-  { what: '見られる人を広げる（部署に出す・〇〇の人に見せる）', where: 'やることのカードの［部署に出す］／［〇〇の人に見せる］（「あなただけ」のやることを部署に出すのは、頼まれたら records_propose_share で案のカードを出せる。押すのはメンバー）' },
+  { what: '見られる人を広げる（部署・全社に出す・〇〇の人に見せる）', where: 'カード右上の「あなただけ」（部署・全社に出す。やること・案件・プロジェクト・決めたことで同じ）／やることの［〇〇の人に見せる］（「あなただけ」のやることを部署に出すのは、頼まれたら records_propose_share で案のカードを出せる。押すのはメンバー）' },
   { what: 'ほかの人の変更・24時間より前の変更・AI がしてよい操作ではない変更（決めたことの確かめ、やり直す、戻す、やることにする など）を取り消す', where: '操作のすぐあとにカードに出る［取り消す］（自分の変更か管理者だけ）' },
   { what: 'Gmail の受信トレイから外れた・Gmail でもアーカイブした来た連絡を戻す', where: '来た連絡のカードや知らせの［元に戻す］' },
   { what: 'やることを受けられないと返す', where: 'やることのカードの「…」の［受けられない］' },

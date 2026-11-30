@@ -33,7 +33,7 @@ AI Company Builder（ACB）の使い方をまとめたページです。アプ�
 
 17. [朝はここを見る：やることの一覧](17-yarukoto-ichiran.md)
 18. [やることを足す・終わらせる](18-yarukoto-tasu.md)
-19. [だれに見える？：あなただけ・部署に出す](19-dare-ni-mieru.md)
+19. [だれに見える？：あなただけ・部署や全社に出す](19-dare-ni-mieru.md)
 20. [人に頼む・頼まれる](20-tanomu.md)
 21. [AI の番：AI が先に用意してくれる](21-ai-no-ban.md)
 22. [プロジェクトでまとめる](22-project.md)

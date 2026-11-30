@@ -262,6 +262,7 @@ const api: ElectronAPI = {
   linkDriveFilesToTask: (companyId: string, recordId: string, expectedVersion: number, options?: TaskDriveLinkOptions) => invoke('tasks:linkDriveFiles', companyId, recordId, expectedVersion, options),
   getTaskDriveChoices: (companyId: string) => invoke('tasks:driveChoices', companyId),
   shareTask: (companyId: string, recordId: string, folder: string, expectedVersion: number) => invoke('tasks:share', companyId, recordId, folder, expectedVersion),
+  shareTaskToCompany: (companyId: string, recordId: string, expectedVersion: number) => invoke('tasks:shareCompany', companyId, recordId, expectedVersion),
   shareTaskToBundle: (companyId: string, recordId: string, expectedVersion: number) => invoke('tasks:shareToBundle', companyId, recordId, expectedVersion),
   makeBundlePrivate: (companyId: string, recordId: string, folder: string, expectedVersion: number) => invoke('tasks:makeBundlePrivate', companyId, recordId, folder, expectedVersion),
   makeBundlePrivatePlan: (companyId: string, recordId: string) => invoke('tasks:makeBundlePrivatePlan', companyId, recordId),

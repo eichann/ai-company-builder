@@ -311,6 +311,7 @@ installElectronAPI({
   },
   getPrivateFolderCreateContext: async () => ({ success: true, context: { role: 'member', managedDepartmentIds: rights === 'manager' ? ['d-dev'] : [], department: null, managerIds: [], members: [] } }),
   createPrivateFolder: async (_c, input) => { show('acted', `private ${input.parentPath}/${input.name}`); return { success: true, scopeId: 'scope-1', path: `${input.parentPath}/${input.name}`, viewerCount: 3 } },
+  shareTaskToCompany: async (_c, recordId, version) => { show('acted', `share company@${version}`); return { success: true, recordId } },
   shareTaskToBundle: async (_c, recordId, version) => { show('acted', `share to bundle@${version}`); return { success: true, recordId } },
   suggestTaskTags: async (_c, title, inUse) => ({ source: 'ai', tags: title.includes('見積') ? inUse.filter(t => t === '経理') : [] }),
   reconcileTaskRun: async (_c, runId, key, isDone) => { show('acted', `reconcile ${runId} ${key} ${isDone}`); return { success: true, recordId: '' } },

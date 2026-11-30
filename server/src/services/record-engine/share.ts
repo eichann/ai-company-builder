@@ -119,8 +119,18 @@ export function sharing(ctx: EngineContext) {
       // links to gives the place — its folder, a private one included (the member reads the まとまり, so
       // its folder), or the whole company. `toBundle: true` names it without a path.
       const bundle = linkedParent(records, def, records.linksFrom([row.id]), r => reader.record(r))
+      // `place: 'company'` = 全社, said on purpose (records.md "全社 is a choice"): the same word and refusals as on
+      // create, never with a folder or `toBundle`. Any reader may make their own record company-wide, as on create;
+      // a record that follows a まとまり stays within it (`withinItsBundles` below).
+      if (b.place !== undefined && b.place !== null && b.place !== 'company') return bad('place: "company" (the whole company) or left out', 'BAD_PLACE')
+      const companySaid = b.place === 'company'
+      if (companySaid && ((b.folder !== undefined && b.folder !== null) || b.toBundle !== undefined)) {
+        return bad('会社全体と、部署や案件・プロジェクトは一緒に指定できません', 'PLACE_CONFLICT')
+      }
       let folder: string | null
-      if (b.toBundle === true) {
+      if (companySaid) {
+        folder = null
+      } else if (b.toBundle === true) {
         if (!bundle) return bad('つながっている案件・プロジェクトがありません', 'NO_BUNDLE')
         if (bundle.personalOwner !== null || bundle.members !== null) return conflict('つなぐ先は見る人を選んだものなので、ここからは見せられません', 'BUNDLE_NOT_PLACED')
         folder = bundle.folder

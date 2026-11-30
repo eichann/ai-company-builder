@@ -13,7 +13,9 @@ import { SeenBy } from '../../../shared/ui/ThingIcon'
 import { Chip, FieldsFold, HistoryFold, RecordPage } from '../../../shared/ui/RecordPage'
 import { ProjectParticipants } from './ProjectParticipants'
 import { MakePrivateDialog } from './MakePrivateDialog'
-import { actOnRecord, undoRecordChange, unlinkRecord } from '../api'
+import { actOnRecord, shareRecord, undoRecordChange, unlinkRecord } from '../api'
+import { ShareWider } from '../../../shared/ui/ShareWider'
+import { ownOnlyLinked, shareWithLinked, type ShareFolder, type ShareTarget } from '../../../../shared/share-wider'
 import { useRecordCard } from '../hooks/useRecordCard'
 import { AiBand, BundleBody, type BundleTileEdit, type BundleWork } from './BundleBody'
 import { BundleActions, type BundleActInput } from './BundleActions'
@@ -71,6 +73,8 @@ interface Props {
    * the member finishes it there. Absent: a row opens the やること in a tab of its own.
    */
   renderPeek?: (taskId: string, ended: (taskId: string, undo?: () => Promise<string | null>) => void) => ReactNode
+  /** The departments the member can write to, offered from the 「あなただけ」 badge of their own 案件・プロジェクト or 決めたこと. */
+  shareFolders?: readonly ShareFolder[]
 }
 
 /** The card's parts the screen places around a meeting's own buttons and proposals. */
@@ -108,7 +112,7 @@ export interface BundleFieldContext {
  * 来た連絡's and a 案件・プロジェクト's own parts: what it is, its body, fields and 経緯 folded, the AI
  * working on it, and 「つながっているもの」.
  */
-export function RecordCard({ companyId, rootPath, recordId, renderSections, renderSource, onLoaded, renderApproval, consultations = [], onConsult, renderBundleField, notDownloadedFolderOf, renderMeeting, onEnded, onMakePrivate, renderPeek }: Props) {
+export function RecordCard({ companyId, rootPath, recordId, renderSections, renderSource, onLoaded, renderApproval, consultations = [], onConsult, renderBundleField, notDownloadedFolderOf, renderMeeting, onEnded, onMakePrivate, renderPeek, shareFolders = [] }: Props) {
   const { result, reload } = useRecordCard(companyId, recordId, onLoaded)
   // A 案件's やること worked through beside it (tasks-ui.md "Working through a list"): the card drawn again (its tab
   // switched back to) shows the one it showed, while it is still listed.
@@ -276,9 +280,28 @@ export function RecordCard({ companyId, rootPath, recordId, renderSections, rend
         return failure
       }} />
     : null
+  // 「部署・全社に出す」 from the 「あなただけ」 badge (records.md "Owner-only records"): a まとまり or a 決めたこと the AI made for
+  // the member alone. Its linked records of the member's alone follow only when chosen (off at first); each is its own share.
+  const linkedOwn = ownOnlyLinked(card.links, card.record.id)
+  const widen = async (target: ShareTarget, alsoLinked: boolean): Promise<string | null> => {
+    if (card.version === undefined) return null
+    setBusy(true)
+    let r: Awaited<ReturnType<typeof shareWithLinked>>
+    try {
+      r = await shareWithLinked({ id: card.record.id, version: card.version }, alsoLinked ? linkedOwn : [], (id, v) => shareRecord(companyId, id, target, v))
+    } finally { setBusy(false) }
+    if (r.error !== null) { reload(); return r.error }
+    const who = 'company' in target ? '会社のみんな' : `「${target.name}」を見られる人`
+    const more = r.shown > 0 ? `（つながっている${r.shown}件も）` : ''
+    const refused = r.refused > 0 ? `。つながっている${r.refused}件は出せませんでした：${r.firstRefusal ?? ''}` : ''
+    changed(`${who}に見えるようにしました${more}${refused}`, null)
+    return null
+  }
+  const widenable = !viewOnly && card.record.personal === true && card.version !== undefined && (card.record.kind === 'bundle' || card.record.kind === 'decision')
+  const seenBy = widenable ? <ShareWider folders={shareFolders} company busy={busy} linked={linkedOwn.length} onShare={widen} /> : null
   const detail = card.detail
   const workable = detail?.kind === 'bundle' && renderPeek
-  const cardBody = <CardBody bundleEdit={bundleEdit} {...(renderPeek && detail?.kind === 'bundle' ? { bundleWork: { listKey: workKey, shown: peek, onOpen: work.show } } : {})} participants={participants} card={card} rootPath={rootPath} incoming={incoming} renderMeeting={viewOnly ? undefined : renderMeeting} onReload={reload} sections={renderSections?.(card.record)} source={renderSource?.(card.record)} renderApproval={renderApproval}
+  const cardBody = <CardBody seenByOwn={seenBy} bundleEdit={bundleEdit} {...(renderPeek && detail?.kind === 'bundle' ? { bundleWork: { listKey: workKey, shown: peek, onOpen: work.show } } : {})} participants={participants} card={card} rootPath={rootPath} incoming={incoming} renderMeeting={viewOnly ? undefined : renderMeeting} onReload={reload} sections={renderSections?.(card.record)} source={renderSource?.(card.record)} renderApproval={renderApproval}
     field={field} notes={notes} notDownloadedFolderOf={notDownloadedFolderOf} driveRows={driveRows} driveExtra={driveExtra}
     drop={{ label: `ファイル・フォルダ・${driveExtra ? 'Drive のリンク・' : ''}やること・相談`,
       // A Drive link dragged from the browser is linked too, where the card offers Drive.
@@ -315,7 +338,9 @@ export function RecordCard({ companyId, rootPath, recordId, renderSections, rend
   )
 }
 
-function CardBody({ card, rootPath, incoming, renderMeeting, onReload, sections, source, renderApproval, consult, field, notes, drop, notDownloadedFolderOf, onUnlink, participants, driveRows, driveExtra, bundleEdit, bundleWork }: {
+function CardBody({ card, rootPath, incoming, renderMeeting, onReload, sections, source, renderApproval, consult, field, notes, drop, notDownloadedFolderOf, onUnlink, participants, driveRows, driveExtra, bundleEdit, bundleWork, seenByOwn }: {
+  /** The 「あなただけ」 badge that shows it to more people (`ShareWider`), in place of the plain one. */
+  seenByOwn: ReactNode
   bundleEdit?: BundleTileEdit
   /** A 案件's やること worked through beside it (absent: a row opens it in a tab). */
   bundleWork?: BundleWork
@@ -376,7 +401,7 @@ function CardBody({ card, rootPath, incoming, renderMeeting, onReload, sections,
   const ai = detail?.kind === 'meeting' && !card.ai?.working ? null : card.ai
   return (
     <RecordPage testId="record-card" kind={record.thing} name={record.typeLabel} title={record.title} chips={chips} from={from} actions={actions || ask ? <>{actions}{ask}</> : null}
-      seenBy={card.viewers ? <SeenBy who={detail?.kind === 'meeting' ? meetingSeenWords(detail.attendees.length, card.viewers) : card.viewers.text} /> : record.personal ? <SeenBy who={ONLY_YOU} /> : null}
+      seenBy={seenByOwn ?? (card.viewers ? <SeenBy who={detail?.kind === 'meeting' ? meetingSeenWords(detail.attendees.length, card.viewers) : card.viewers.text} /> : record.personal ? <SeenBy who={ONLY_YOU} /> : null)}
       top={card.featureOff || ai ? <>{card.featureOff && <FeatureOffBand />}{ai && <AiBand ai={ai} onShowHistory={() => setHistoryOpen(true)} />}</> : null}
       bottomLast={detail?.kind === 'meeting'}
       bottom={<><HistoryFold lines={card.history} open={historyOpen} onToggle={setHistoryOpen} /><FieldsFold fields={card.fields} /></>}

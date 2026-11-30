@@ -491,6 +491,17 @@ export function createTasksApi(deps: TasksDeps) {
       return a?.status === 200 ? withSimilar({ success: true, recordId }, a) : failure('share', a)
     },
 
+    /**
+     * 「全社に出す」: an owner-only record (any type: やること, 案件・プロジェクト, 決めたこと…) shown to the whole company,
+     * said on purpose (`place: 'company'`, records.md "全社 is a choice"). The server decides who may and refuses a
+     * record that follows a まとまり shown to fewer (WIDER_THAN_BUNDLE); an older server answers FOLDER_REQUIRED.
+     */
+    async shareCompany(companyId: string, recordId: string, expectedVersion: number): Promise<TaskWriteResult> {
+      if (!COMPANY.test(companyId) || typeof recordId !== 'string' || !RECORD_ID_RE.test(recordId) || !Number.isInteger(expectedVersion)) return BAD_INPUT
+      const a = await call(companyId, 'POST', `/records/item/${encodeURIComponent(recordId)}/share`, { place: 'company', expectedVersion })
+      return a?.status === 200 ? withSimilar({ success: true, recordId }, a) : failure('share to company', a)
+    },
+
     /** ［〇〇の人に見せる］: `toBundle` — the server takes the place of the 案件 the task links to. */
     async shareToBundle(companyId: string, recordId: string, expectedVersion: number): Promise<TaskWriteResult> {
       if (!COMPANY.test(companyId) || typeof recordId !== 'string' || !RECORD_ID_RE.test(recordId) || !Number.isInteger(expectedVersion)) return BAD_INPUT
@@ -819,6 +830,8 @@ export function registerTasksIpc(ipc: IpcRegistrar, deps: TasksDeps): void {
   ipc.handle('tasks:cancelDrivePick', (_event, companyId) => api.cancelDrivePick(typeof companyId === 'string' ? companyId : ''))
   ipc.handle('tasks:share', (_event, companyId, recordId, folder, expectedVersion) =>
     api.share(typeof companyId === 'string' ? companyId : '', recordId, folder, expectedVersion))
+  ipc.handle('tasks:shareCompany', (_event, companyId, recordId, expectedVersion) =>
+    api.shareCompany(typeof companyId === 'string' ? companyId : '', recordId, expectedVersion))
   ipc.handle('tasks:shareToBundle', (_event, companyId, recordId, expectedVersion) =>
     api.shareToBundle(typeof companyId === 'string' ? companyId : '', recordId, expectedVersion))
   ipc.handle('tasks:makeBundlePrivate', (_event, companyId, recordId, folder, expectedVersion) =>

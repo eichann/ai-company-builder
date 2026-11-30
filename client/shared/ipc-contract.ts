@@ -723,6 +723,7 @@ export interface IpcInvokeChannels {
   /** 「もう一度」 on a run held for a person. */
   /** 「部署に出す」: an owner-only task shown to a department folder's readers (never undone). */
   'tasks:share': { args: [companyId: string, recordId: string, folder: string, expectedVersion: number]; result: TaskWriteResult }
+  'tasks:shareCompany': { args: [companyId: string, recordId: string, expectedVersion: number]; result: TaskWriteResult }
   'tasks:shareToBundle': { args: [companyId: string, recordId: string, expectedVersion: number]; result: TaskWriteResult }
   /** 「非公開にする」: a public 案件・プロジェクト into its own new private folder (records.md "Making a 案件・プロジェクト private"). */
   'tasks:makeBundlePrivate': { args: [companyId: string, recordId: string, folder: string, expectedVersion: number]; result: TaskWriteResult }
@@ -1398,6 +1399,7 @@ export interface ElectronAPI {
   getTaskDriveChoices: Invoke<'tasks:driveChoices'>
   retryTaskRun: Invoke<'tasks:retryRun'>
   shareTask: Invoke<'tasks:share'>
+  shareTaskToCompany: Invoke<'tasks:shareCompany'>
   shareTaskToBundle: Invoke<'tasks:shareToBundle'>
   makeBundlePrivate: Invoke<'tasks:makeBundlePrivate'>
   makeBundlePrivatePlan: Invoke<'tasks:makeBundlePrivatePlan'>
