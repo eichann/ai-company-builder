@@ -151,13 +151,30 @@ describe('duties 1 and 2: from where, and who', () => {
     const t = newTask()
     expect(await act(m('u-mallory'), t.id, 'start', { expectedVersion: 1 })).toMatchObject({ ok: false, kind: 'forbidden' })
     ok(await act(m('u-bob'), t.id, 'start', { expectedVersion: 1, actor: ai }))
-    ok(await act(m('u-bob'), t.id, 'request_review', { expectedVersion: 2, args: { reviewer: 'u-carol' }, actor: ai }))
+    // Handing it to someone else is never the AI's (owner decision 2026-12-01, records.md "Where the AI puts a request"):
+    // the 「渡す案」 card's press is the person's own.
+    expect(await act(m('u-bob'), t.id, 'request_review', { expectedVersion: 2, args: { reviewer: 'u-carol' }, actor: ai }))
+      .toMatchObject({ ok: false, kind: 'forbidden', body: { code: 'AI_HANDS_BY_CARD' } })
+    ok(await act(m('u-bob'), t.id, 'request_review', { expectedVersion: 2, args: { reviewer: 'u-carol' } }))
     // complete: who = requested_by, reviewer — no ai: carol's AI cannot, carol can.
     const byAi = await act(m('u-carol'), t.id, 'complete', { expectedVersion: 3, actor: ai })
     expect(byAi).toMatchObject({ ok: false, kind: 'forbidden', body: { code: 'NOT_ALLOWED' } })
     // An owner is not in `who` either: roles do not bypass the type.
     expect(await act(owner(), t.id, 'complete', { expectedVersion: 3 })).toMatchObject({ ok: false, kind: 'forbidden' })
     expect(ok(await act(m('u-carol'), t.id, 'complete', { expectedVersion: 3 })).record.state).toBe('done')
+  })
+
+  it('the AI never hands a record to someone else (担当を替える, 見てもらう): refused, nothing written; the member themself and a person still may', async () => {
+    const t = newTask()
+    expect(await act(m('u-bob'), t.id, 'assign', { expectedVersion: 1, args: { assignee: 'u-carol' }, note: '替わって', actor: ai }))
+      .toMatchObject({ ok: false, kind: 'forbidden', body: { code: 'AI_HANDS_BY_CARD' } })
+    expect(await act(m('u-bob'), t.id, 'request_review', { expectedVersion: 1, args: { reviewer: 'u-carol' }, actor: ai }))
+      .toMatchObject({ ok: false, kind: 'forbidden', body: { code: 'AI_HANDS_BY_CARD' } })
+    expect(source.forCompany('a').records.ledger(t.id).map(e => e.version)).toEqual([1])
+    // The member themself is nobody else: their AI may.
+    ok(await act(m('u-bob'), t.id, 'assign', { expectedVersion: 1, args: { assignee: 'u-bob' }, note: '私がやります', actor: ai }))
+    // The person's own press (the card's) hands it on.
+    ok(await act(m('u-bob'), t.id, 'assign', { expectedVersion: 2, args: { assignee: 'u-carol' }, note: '替わって' }))
   })
 
   it('a note is required where the type says so', async () => {

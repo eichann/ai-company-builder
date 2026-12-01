@@ -951,9 +951,34 @@ modules**, types too (`architecture-boundaries.test.ts`; a general module takes 
 - Still offered (owner's call): the agent's file reads (Read / Glob / Grep, the company-file tools; design §4-3 wants
   none), connector plugins' reads and update cards, mail drafts (sent only by the member's press), job proposals,
   「部署に出す案」, 「もう一方の AI に聞く」 when the member names it, app commands, `request_review`. The server refuses the AI's
-  create naming someone else in every consultation (U4, `records.md` "Where the AI puts a request"); the AI's actions that
-  hand a record on (担当を替える, 見てもらう) are not covered yet (an open owner decision there). Test: `client/tests/tomari-tools.test.ts` (each guard
+  create naming someone else in every consultation (U4, `records.md` "Where the AI puts a request"), and its actions that
+  hand a record to someone else (担当を替える, 見てもらう, 確かめる人・責任者: `AI_HANDS_BY_CARD`, owner decision 2026-12-01) —
+  the 「渡す案」 card below. Test: `client/tests/tomari-tools.test.ts` (each guard
   mutation-checked; that chat-server uses `config.createConnection` is pinned by `chat-standing-instructions.test.ts`).
+
+## 「渡す案」: handing a record to someone else (owner decision 2026-12-01, the U4 follow-up)
+
+`client/shared/hand-proposals.ts` (the kind, `handArgOf`), `hand-proposal-words.ts` (its words, loaded with the card),
+`records/hand-proposal-tool.ts` (`records_propose_hand`), `src/features/chat/api/handProposal.ts` (the press),
+`components/HandProposalCard.tsx` (lazy, `appCardViews.tsx`).
+
+- **Offered only in a turn the member started** (their own words: `memberTurn`, an act token not bound to a run) that can
+  show a card, in every consultation (とまり's too; `records/tool-providers.ts`). It **writes nothing**: the record and the
+  types are read with the turn's token; only an action whose one argument is a person the engine does not fill
+  (`handArgOf`: 担当を替える, 見てもらう, 確かめる人を決める, 責任者を替える, a company's own such action) is carried
+  (`NOT_HANDABLE` otherwise); a note the type asks for is required (`NOTE_NEEDED`). The card (`data-hand-proposal`, stored as
+  `handProposals`, `awaitsAnswer`) holds ids, the action and its label from the type's definition (the app's words), the
+  person's id, the note (editable in place), `noteRequired` and the version read — never a title (read with the member's
+  session when shown, a plain read).
+- **［渡す］** (`pressHandProposal`, session only): the record read again (`recordViews:topics`; another version or gone →
+  nothing), the member themself refused (`self`), an empty required note refused, then `tasks:act` at exactly the card's
+  version with exactly the card's person and the note as shown; `VERSION_CONFLICT` reads as changed. The server decides
+  as for the record's own buttons. ［やめる］ changes nothing.
+- The AI is told in the tool's words and `AI_ASKED_INSTRUCTIONS` (naming the member themself stays the AI's at request).
+- Tests: `client/tests/hand-proposals.test.ts` (each guard mutation-checked: the turn's gate, the card gate, one person,
+  the note, the strict read, the press's version / gone / self / note / conflict), `tests/ui/hand-proposal-card.spec.ts`
+  (`hand-proposal-card-ui.html`: nothing until ［渡す］, the exact action with the note as edited, a changed record and
+  ［やめる］ act on nothing), `app-cards.test.ts` (its released names).
 
 ## The app's cards (とまり structure check 2, 2026-11-30)
 

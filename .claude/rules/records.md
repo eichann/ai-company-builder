@@ -1487,11 +1487,21 @@ folder the creator's own department ("A task and its 案件・プロジェクト
   meeting's people — also someone who was not there, "Members-only records" — a proposal by default that a person
   adds, or at once where the company chose 「自動で作る」). A meeting the member does not read, a missing or removed one,
   an id of another kind and any other link count as none (the same answer as no meeting). `createByAi`
-  `othersNamedRefusal` (`create.ts`). **Not covered (open owner decisions)**: the AI's actions that hand an existing
-  record on — 担当を替える (`assign`, `who` lists `ai`) and 見てもらう (`request_review`), so the AI could make a department
-  やること for the member and then hand it on; and the 「AI at the member's request」 settings (確かめる人・責任者, owner
-  decision 2026-11-26/28) stay as decided. A members-only list (`members`) naming someone is not a request (nobody is
-  told; the `records` signal reaches them). A 案件・プロジェクト's 責任者 the AI used to name now stays the member (changed
+  `othersNamedRefusal` (`create.ts`). A members-only list (`members`) naming someone is not a request (nobody is
+  told; the `records` signal reaches them).
+- **Never handed on by the AI either** (owner decision 2026-12-01, closing the two-step way round the create's refusal —
+  make it the member's, then hand it on): an action by the member's AI whose person argument holds a member other than
+  the token's member — 担当を替える (`assign`), 見てもらう (`request_review`), 確かめる人を決める (`set_reviewer`), 責任者を替える
+  (`set_owner`), any company's or plugin's person argument — is refused **right after who may act, before anything is read
+  or written**: 403 `AI_HANDS_BY_CARD` (`refusals.ts`, `act.ts`; names no one), whatever the token (a member's turn, a run)
+  and **also at the member's request** (`ai_on_request`: the 11/26–28 decisions now go through the card for anyone but the
+  member). The member themself stays allowed (「私がやります」, 確かめる人 = me). When the member asked, the AI draws the
+  「渡す案」 card (`records_propose_hand`, `chat-and-agents.md` 「「渡す案」」) and the member's own press runs the action with
+  their session — every engine rule as for the record's own buttons (`REVIEWER_CANNOT_READ`, `OWNER_CANNOT_READ`, who may).
+  Not covered: `hand_over` / `finish_prep` (the AI's 先に渡す / 用意ができた) hand a prepared やること to its **existing**
+  assignee and name no one. Tests: `server/tests/unit/record-engine.test.ts` 「the AI never hands a record to someone
+  else…」 (mutation-checked: the refusal, the member themself), `integration/ai-asked-close.test.ts` (set_reviewer /
+  set_owner at request: someone else refused, the member themself allowed, the press does it). A 案件・プロジェクト's 責任者 the AI used to name now stays the member (changed
   on the card).
 - **A department asked for** — `personal: false` (「部署のやることにして」), the member assigned → `folder` = the one the
   AI named, else the app's
@@ -2331,6 +2341,8 @@ to press each one. Now the member may let their own AI do exactly that, **in a c
 - **The requester's and the 責任者's settings** (task v18, project v3, owner decision 2026-11-27 PR C): task `set_reviewer`
   (確かめる人) and `set_when_done` (終わったら) `ai_on_request: [requested_by]`; the core プロジェクト's `set_purpose` (なんのため),
   `set_due` (期限) and `set_owner` (責任者) `ai_on_request: [owner]` — each only what that person may do on screen today.
+  **Since 2026-12-01 naming another person there is the 「渡す案」 card's press, never the AI's** (`AI_HANDS_BY_CARD`, "Where the
+  AI puts a request"); naming the member themself stays the AI's at request.
   なんのため is a correction of words (no setting); the others need the member's setting. Every engine rule stays: a 確かめる人
   who cannot read the task → `REVIEWER_CANNOT_READ`; `set_owner` hands the 責任者 over, after which the AI may change nothing
   there (the field no longer holds the member), **tells the new 責任者** (`notify: owner`, project v3), and — on every path,

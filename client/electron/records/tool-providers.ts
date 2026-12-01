@@ -17,6 +17,7 @@ import { appCardPart, type AppCardSink } from '../../shared/app-card'
 import type { WritingStyleKey } from '../../../shared/types/writing-style'
 import type { TurnTools } from '../../shared/turn-tools'
 import { askProposalProvider } from './ask-proposal-tool'
+import { handProposalProvider } from './hand-proposal-tool'
 
 export interface RecordToolProviderDeps {
   /** Google Drive (google-drive.md): only where the app can show Google Picker. */
@@ -118,6 +119,9 @@ export function recordToolProviders(deps: RecordToolProviderDeps, turn: RecordTo
     const ask = askProposalProvider(turn.companyId, { conversationId: turn.conversationId ?? null, onAppCard: turn.onAppCard })
     providers.push((access, signal, t) => (access.boundToRun === true ? Promise.resolve(null) : ask(access, signal, t)))
   }
+  // Handing a record to another member (担当を替える, 見てもらう …) is the member's press on the 「渡す案」 card (owner decision
+  // 2026-12-01: the server refuses the AI's, `AI_HANDS_BY_CARD`); offered only in a turn the member started (the provider asks).
+  if (turn.onAppCard) providers.push(handProposalProvider(turn.companyId, { conversationId: turn.conversationId ?? null, onAppCard: turn.onAppCard }))
   // A scheduled job's run (jobs.md): its one report, only in the consultation main holds the run for.
   const report = turn.conversationId ? deps.jobReport?.(turn.conversationId) ?? null : null
   if (report) providers.push(() => Promise.resolve(createJobReportTools(report)))

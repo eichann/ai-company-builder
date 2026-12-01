@@ -86,6 +86,16 @@ export const AI_ASKS_BY_CARD = {
   error: 'AI はほかの人を担当などにした記録を作れません。ほかの人に頼むときは「頼む案」のカード（records_propose_ask）を出してメンバーに押してもらうか、メンバーにやることの一覧の［頼む］から頼んでもらってください。',
   code: 'AI_ASKS_BY_CARD',
 } as const
+/**
+ * The member's AI never hands an existing record to another member either (owner decision 2026-12-01, U4 follow-up): an
+ * action whose person argument (担当を替える, 見てもらう, 確かめる人・責任者を決める …) holds someone else would reach them
+ * with nobody having pressed anything. When the member asked for it, the AI draws the 「渡す案」 card
+ * (records_propose_hand) and the member's own press does it with their session. Names no one.
+ */
+export const AI_HANDS_BY_CARD = {
+  error: 'AI はほかの人に記録を渡せません（担当を替える・見てもらう・確かめる人や責任者を決める）。メンバーに頼まれたときは「渡す案」のカード（records_propose_hand）を出し、メンバーに押してもらってください。',
+  code: 'AI_HANDS_BY_CARD',
+} as const
 export const AI_PLACE_REQUIRED = {
   error: 'どこに置くかが決まっていません。ほかの人に頼むときや、部署・会社全体のものにするときは、folder（部署のフォルダ）か place: "company"（会社全体）を指定してください。どちらか分からなければ、メンバーに聞いてください。',
   code: 'PLACE_REQUIRED',
