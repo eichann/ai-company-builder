@@ -344,6 +344,8 @@ export interface PluginPoll {
 
 /** A business plugin's use of a connector's call. */
 export interface CallUse { who: string[]; decision: boolean }
+/** A combined use's kind of work (the business plugin's `works`, checked against the connector's calls). */
+export type PluginWork = WorkUse
 /** A business plugin's reaction to an event: the type's record whose `match` field equals the event's runs `action`. */
 export interface EventUse { type: string; match: string; action: string }
 
@@ -395,6 +397,35 @@ export interface ConnectorUse {
   calls?: Record<string, CallUse>
   /** Contract 3: the connector's events it reacts to (absent: none). */
   events?: Record<string, EventUse>
+  /** Contract 3: kinds of work pinned to one outside subject (absent: none). Checked by `combineUse`. */
+  works?: Record<string, WorkUse>
+}
+
+/**
+ * A kind of work about one outside subject (outside-works.md; design memo 2026-12-01 §4-2 / §5): the server pins
+ * the AI's read and its one write to the work's own subject. Every value is a name the connector declares.
+ *
+ * ```yaml
+ * works:
+ *   reply:
+ *     label: 返事の下書き
+ *     subject: thread_ref            # the write's input that names the subject (kind id); the read's {id}
+ *     read: read_thread              # a read call (with {id}) the plugin uses
+ *     version: thread_version        # a plain field the read returns: the subject's version now
+ *     write: create_draft            # an act call the plugin uses (idempotency: header); the connector declares `result`
+ *     version_input: based_on_version   # the write's input carrying the version the draft was made from
+ *     stale: { regenerate: [THREAD_CHANGED], stop: [THREAD_REPLIED, THREAD_CLOSED] }   # the write's error codes
+ * ```
+ */
+export interface WorkUse {
+  label: string
+  subject: string
+  read: string
+  version: string
+  write: string
+  versionInput: string
+  /** The write's refusal codes meaning the subject moved: read again and write once more, or stop and show. */
+  stale: { regenerate: string[]; stop: string[] }
 }
 
 export interface OperationUse {
@@ -572,6 +603,8 @@ export interface PluginManifest {
   events?: Record<string, PluginEvent>
   /** Contract 3: a connector's polls; a combined use has them when it reacts to an event. */
   polls?: Record<string, PluginPoll>
+  /** Contract 3, a combined use only: the business plugin's kinds of work pinned to one outside subject. */
+  works?: Record<string, PluginWork>
   /** A business plugin's recommended field policies (a connector has none). */
   fieldPolicyDefaults: Record<string, FieldPolicy>
   /** A business plugin: how it uses its connector; null = it works inside ACB only. */

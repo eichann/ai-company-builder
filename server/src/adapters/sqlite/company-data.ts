@@ -47,6 +47,7 @@ import { sqliteBrowserSkillDraftRepository } from './browser-skill-drafts'
 import { sqliteBrowserSkillApprovalRepository } from './browser-skills'
 import { sqliteBrowserRunRepository } from './browser-runs'
 import { sqliteBrowserFrameRepository } from './browser-frames'
+import { sqliteOutsideWorkRepository } from './outside-works'
 // lane C ▲
 /** The scope methods that can take a private folder away from someone: tracked changes only. */
 function gatedScopes(scopes: ScopeRepository, gate: ReaderChangeGate, companyId: string): ScopeRepository {
@@ -122,6 +123,7 @@ export function sqliteCompanyData(conn: Database.Database, options: { readerChan
         browserSkills: sqliteBrowserSkillApprovalRepository(conn, companyId),
         browserRuns: sqliteBrowserRunRepository(conn, companyId),
         browserFrames: sqliteBrowserFrameRepository(conn, companyId),
+        outsideWorks: sqliteOutsideWorkRepository(conn, companyId),
         // lane C ▲
         archive: sqliteCompanyRowsExport(conn, companyId),
       }

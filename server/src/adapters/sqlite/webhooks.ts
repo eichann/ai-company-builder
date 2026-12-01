@@ -109,6 +109,16 @@ export function sqliteWebhookRepository(conn: Database.Database, companyId: stri
       return (conn.prepare(`SELECT ${EVENT_COLUMNS} FROM outside_events WHERE company_id = ? ORDER BY received_at DESC, id DESC LIMIT ?`)
         .all(companyId, page.limit) as EventDbRow[]).map(eventOf)
     },
+    pollCursor(pluginId, connectionId, poll) {
+      const r = conn.prepare('SELECT cursor FROM outside_poll_cursors WHERE company_id = ? AND plugin_id = ? AND connection_id = ? AND poll = ?')
+        .get(companyId, pluginId, connectionId, poll) as { cursor: string } | undefined
+      return r?.cursor ?? null
+    },
+    setPollCursor(pluginId, connectionId, poll, cursor, at) {
+      conn.prepare(`INSERT INTO outside_poll_cursors (company_id, plugin_id, connection_id, poll, cursor, updated_at) VALUES (?, ?, ?, ?, ?, ?)
+          ON CONFLICT(company_id, plugin_id, connection_id, poll) DO UPDATE SET cursor = excluded.cursor, updated_at = excluded.updated_at`)
+        .run(companyId, pluginId, connectionId, poll, cursor, at)
+    },
     lastReceived() {
       const rows = conn.prepare(`SELECT endpoint_id, MAX(received_at) AS at FROM outside_events WHERE company_id = ? AND endpoint_id IS NOT NULL GROUP BY endpoint_id`)
         .all(companyId) as Array<{ endpoint_id: string; at: string }>

@@ -17,7 +17,7 @@
  * repaired event re-sent keeps it. Which types and fields a service sends is its connector's declaration (`events`,
  * each field typed: `EVENT_FIELD_KINDS`). A released counterpart reads this, so it only grows.
  */
-import { EXTERNAL_ID_RE, type EventFieldKind } from './plugin-declaration'
+import { EXTERNAL_ID_RE, type EventFieldKind, type PluginEvent } from './plugin-declaration'
 import { settingDurationMinutes } from './plugin-settings'
 
 /** The body is pointers, never content: anything bigger is not an event. */
@@ -156,4 +156,20 @@ export function readOutsideEnvelope(raw: unknown, declared: Readonly<Record<stri
     fields[name] = value
   }
   return { ok: true, event: { ...base, fields, test: false } }
+}
+
+/**
+ * Each declared event's field rules (a connector's `events`), or null when a field lacks its shape: then nothing is
+ * taken, by a webhook or a poll (no free text).
+ */
+export function outsideFieldRules(events: Readonly<Record<string, PluginEvent>> | undefined): Record<string, Record<string, OutsideFieldRule>> | null {
+  const out: Record<string, Record<string, OutsideFieldRule>> = {}
+  for (const [type, event] of Object.entries(events ?? {})) {
+    out[type] = {}
+    for (const [name, f] of Object.entries(event.fields)) {
+      if (!f.kind) return null
+      out[type][name] = { kind: f.kind, ...(f.values ? { values: f.values } : {}), required: f.required === true }
+    }
+  }
+  return out
 }

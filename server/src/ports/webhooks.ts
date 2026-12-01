@@ -108,6 +108,10 @@ export interface WebhookRepository {
   events(page: OutsideEventPage): OutsideEventRow[]
   /** When each endpoint last took an event. */
   lastReceived(): Record<string, string>
+  /** The cursor of a declared poll's next page (null: from the start). */
+  pollCursor(pluginId: string, connectionId: string, poll: string): string | null
+  /** Move the cursor (after the page's events were saved). */
+  setPollCursor(pluginId: string, connectionId: string, poll: string, cursor: string, at: string): void
 }
 
 /**

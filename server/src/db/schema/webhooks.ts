@@ -62,6 +62,18 @@ export const webhookSchema = `
     CREATE INDEX IF NOT EXISTS idx_outside_events_endpoint ON outside_events(company_id, endpoint_id, received_at);
     CREATE INDEX IF NOT EXISTS idx_outside_events_external ON outside_events(company_id, external_id);
 
+    -- Where the server's own reading of a connector's events list (a declared poll) is: the cursor of the next page,
+    -- per company, connector, connection and poll. Moved only after the page's events were saved.
+    CREATE TABLE IF NOT EXISTS outside_poll_cursors (
+      company_id TEXT NOT NULL REFERENCES companies(id) ON DELETE CASCADE,
+      plugin_id TEXT NOT NULL,
+      connection_id TEXT NOT NULL,
+      poll TEXT NOT NULL,
+      cursor TEXT NOT NULL,
+      updated_at TEXT NOT NULL,
+      PRIMARY KEY (company_id, plugin_id, connection_id, poll)
+    );
+
     -- No row moves to another company; an event names an endpoint of its own company only.
     CREATE TRIGGER IF NOT EXISTS webhook_endpoints_company_fixed BEFORE UPDATE OF company_id ON webhook_endpoints
     BEGIN SELECT RAISE(ABORT, 'a webhook endpoint never moves to another company'); END;

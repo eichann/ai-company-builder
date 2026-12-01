@@ -232,6 +232,10 @@ const HANDLE_TABLES: Record<string, string[]> = {
   browser_frame_writes: ['adapters/sqlite/browser-frames.ts'],
   // The write ledger across requests (agent-browser.md "The write ledger across requests").
   browser_write_ledger: ['adapters/sqlite/browser-frames.ts'],
+  // Outside works (outside-works.md).
+  outside_works: ['adapters/sqlite/outside-works.ts'],
+  outside_poll_cursors: ['adapters/sqlite/webhooks.ts'],
+  outside_work_writes: ['adapters/sqlite/outside-works.ts'],
   // lane C ▲
 }
 /** Handle repository factories (each bound to one company): only the handle source builds them. */
@@ -264,6 +268,7 @@ const HANDLE_FACTORIES = [
   'sqliteBrowserSkillApprovalRepository',
   'sqliteBrowserRunRepository',
   'sqliteBrowserFrameRepository',
+  'sqliteOutsideWorkRepository',
   // lane C ▲
 ]
 const HANDLE_SOURCE = 'adapters/sqlite/company-data.ts'
