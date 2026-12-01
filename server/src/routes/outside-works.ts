@@ -7,6 +7,10 @@
  *     GET  /outside-works/:workId                               its responsible member or an owner / admin
  *     POST /outside-works/:workId/reconcile                     ask again whether a lost write was applied
  *     POST /plugins/:pluginId/polls/:poll/run                   owners / admins: read the connector's events list now
+ *     GET  /outside-works?scope=mine|all                        the member's own works (as responsible) / every work (owners / admins)
+ *     GET  /outside-work-routes                                 owners / admins: who each kind's events go to
+ *     PUT  /plugins/:pluginId/works/:work/route { responsibleUserId, enabled }   owners / admins
+ *     POST /outside-works/:workId/close                         「片付け」 a stopped work (its responsible member or an owner / admin)
  *   recordsAiOutsideWorksRoute (record token, /api/records-ai/outside-works): the responsible member's AI
  *     POST /:workId/read     (a read token is enough) the work's own subject; the server fills `{id}`
  *     POST /:workId/write    (an act token) { input } — the server fills the subject and the version read
@@ -34,6 +38,15 @@ outsideWorksRoute.post('/plugins/:pluginId/outside-works', companyMember, servic
 
 outsideWorksRoute.post('/plugins/:pluginId/polls/:poll/run', companyMember, async (c) =>
   answer(c, await outsidePolls.run(c.var.member, c.req.param('pluginId'), c.req.param('poll'))))
+
+outsideWorksRoute.get('/outside-works', companyMember, (c) => answer(c, outsideWorks.list(c.var.member, c.req.query('scope'))))
+
+outsideWorksRoute.get('/outside-work-routes', companyMember, async (c) => answer(c, await outsideWorks.routes(c.var.member)))
+
+outsideWorksRoute.put('/plugins/:pluginId/works/:work/route', companyMember, serviceBody, async (c) =>
+  answer(c, await outsideWorks.setRoute(c.var.member, c.req.param('pluginId'), c.req.param('work'), c.var.body)))
+
+outsideWorksRoute.post('/outside-works/:workId/close', companyMember, async (c) => answer(c, await outsideWorks.close(c.var.member, c.req.param('workId'))))
 
 outsideWorksRoute.get('/outside-works/:workId', companyMember, async (c) => answer(c, await outsideWorks.get(c.var.member, c.req.param('workId'))))
 

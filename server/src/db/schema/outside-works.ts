@@ -7,6 +7,8 @@
  * `state` columns have no CHECK (SQLite cannot change one without rebuilding the table): the service is the one place
  * that changes them, and treats a value it does not know as stopped.
  */
+import type Database from 'better-sqlite3'
+
 export const outsideWorkSchema = `
     -- One work: the business plugin's kind of work (its declaration's \`works\`), the subject it is pinned to, the member
     -- responsible (whose AI may read and write it), the connector's connection (outside account) it was started on —
@@ -55,4 +57,34 @@ export const outsideWorkSchema = `
     CREATE TRIGGER IF NOT EXISTS outside_work_writes_company BEFORE INSERT ON outside_work_writes
     WHEN (SELECT company_id FROM outside_works WHERE id = NEW.work_id) IS NOT NEW.company_id
     BEGIN SELECT RAISE(ABORT, 'a write belongs to a work of its own company'); END;
+
+    -- From an event to a work (outside-works.md): per company, business plugin and kind of work, who is responsible for
+    -- the works events start, and since when (only events received after enabled_at start one). One row per kind.
+    CREATE TABLE IF NOT EXISTS outside_work_routes (
+      company_id TEXT NOT NULL REFERENCES companies(id) ON DELETE CASCADE,
+      plugin_id TEXT NOT NULL,
+      work TEXT NOT NULL,
+      responsible_user_id TEXT NOT NULL,
+      enabled INTEGER NOT NULL DEFAULT 1,
+      enabled_at TEXT NOT NULL,
+      updated_at TEXT NOT NULL,
+      updated_by TEXT NOT NULL,
+      PRIMARY KEY (company_id, plugin_id, work)
+    );
 `
+
+/**
+ * Additive, every startup, idempotent (outside-works.md "From an event to a work"): a work started by an event names it
+ * (`event_id`: an event starts a given kind of work once — the unique index), and a person who closes a stopped work
+ * is kept (`closed_by`, `closed_at`); an event names the work it went to (`outside_events.routed_work_id`).
+ */
+export function migrateOutsideWorkEvents(conn: Database.Database): void {
+  const cols = (t: string) => new Set((conn.prepare(`PRAGMA table_info(${t})`).all() as Array<{ name: string }>).map(c => c.name))
+  const works = cols('outside_works')
+  if (!works.has('event_id')) conn.exec('ALTER TABLE outside_works ADD COLUMN event_id TEXT')
+  if (!works.has('closed_by')) conn.exec('ALTER TABLE outside_works ADD COLUMN closed_by TEXT')
+  if (!works.has('closed_at')) conn.exec('ALTER TABLE outside_works ADD COLUMN closed_at TEXT')
+  conn.exec('CREATE UNIQUE INDEX IF NOT EXISTS idx_outside_works_event ON outside_works(company_id, event_id, plugin_id, work) WHERE event_id IS NOT NULL')
+  conn.exec('CREATE INDEX IF NOT EXISTS idx_outside_works_subject ON outside_works(company_id, plugin_id, work, subject, state)')
+  if (!cols('outside_events').has('routed_work_id')) conn.exec('ALTER TABLE outside_events ADD COLUMN routed_work_id TEXT')
+}

@@ -3,7 +3,7 @@
  * is limited to the handle's company. Never a body: a write keeps its key, version and the hash of what was sent.
  */
 
-export type OutsideWorkState = 'open' | 'drafted' | 'stopped' | 'needs_person'
+export type OutsideWorkState = 'open' | 'drafted' | 'stopped' | 'needs_person' | 'closed'
 export type OutsideWriteState = 'pending' | 'applied' | 'refused' | 'stale' | 'rate_limited' | 'unknown'
 
 export interface OutsideWorkRow {
@@ -21,7 +21,27 @@ export interface OutsideWorkRow {
   createdAt: string
   createdBy: string
   updatedAt: string
+  /** The event that started it (null: a person did). */
+  eventId: string | null
+  /** Who closed it after it stopped (「片付け」), and when. */
+  closedBy: string | null
+  closedAt: string | null
 }
+
+/** Who is responsible for the works a kind's events start (outside_work_routes). */
+export interface OutsideWorkRouteRow {
+  pluginId: string
+  work: string
+  responsibleUserId: string
+  enabled: boolean
+  /** Only events received after this start a work. */
+  enabledAt: string
+  updatedAt: string
+  updatedBy: string
+}
+
+/** An event waiting to become a work: its id, type, the subject field's value, when it came. */
+export interface UnroutedEvent { id: string; type: string; fields: string; receivedAt: string }
 
 export interface OutsideWriteRow {
   /** The idempotency key. */
@@ -52,4 +72,23 @@ export interface OutsideWorkRepository {
   /** Remove a pending write that was never sent (refused before anything left ACB). */
   dropUnsent(id: string): void
   settleWrite(id: string, state: OutsideWriteState, code: string | null, at: string): void
+
+  routes(): OutsideWorkRouteRow[]
+  route(pluginId: string, work: string): OutsideWorkRouteRow | null
+  setRoute(row: OutsideWorkRouteRow): void
+  /** Events of the connector (its plugin id and connection) of these types, received after `since`, not routed yet, oldest first. */
+  unroutedEvents(connectorId: string, connectionId: string, types: readonly string[], since: string, limit: number): UnroutedEvent[]
+  /** The open work of a kind about a subject on this connection, if any (a second event about it goes to that one). */
+  openWorkAbout(pluginId: string, work: string, subject: string, connectionId: string, responsibleUserId: string): OutsideWorkRow | null
+  /**
+   * In the caller's transaction: mark the event routed to `workId` — only while it is still `received` (a
+   * compare-and-set: false when another tick took it).
+   */
+  markRouted(eventId: string, workId: string): boolean
+  /** Mark an event that cannot start a work (no usable subject): never looked at again. */
+  markUnroutable(eventId: string): void
+  /** The works of the company (owners / admins) or of one responsible member, newest first. */
+  works(filter: { responsibleUserId?: string; states?: readonly string[] }, limit: number): OutsideWorkRow[]
+  /** Close a stopped or person-waiting work (「片付け」), only from the state the caller saw. */
+  close(id: string, from: { state: string; attempt: number }, by: string, at: string): boolean
 }

@@ -475,7 +475,7 @@ export function parseWorkUses(v: YamlValue | undefined, err: Err): Record<string
     const where = `仕事「${name}」`
     if (!ONTOLOGY_NAME_RE.test(name)) { err(`${where}: 名前は英小文字・数字・_ で書いてください`); continue }
     if (!isYamlMap(w)) { err(`${where}は { label, subject, read, version, write, version_input, stale } の形で書いてください`); continue }
-    unknownKeys(`${where}: `, w, ['label', 'subject', 'read', 'version', 'write', 'version_input', 'stale'], err)
+    unknownKeys(`${where}: `, w, ['label', 'subject', 'read', 'version', 'write', 'version_input', 'stale', 'start_on'], err)
     if (!isStr(w.label) || w.label.length > 60 || /[\n\r]/.test(w.label)) { err(`${where}の label は1行の言葉（60文字まで）です`); continue }
     const names = { subject: w.subject, read: w.read, version: w.version, write: w.write, version_input: w.version_input }
     const bad = Object.entries(names).filter(([k, n]) => typeof n !== 'string' || !(k === 'read' || k === 'write' ? ONTOLOGY_NAME_RE : FIELD_NAME_RE).test(n))
@@ -487,9 +487,11 @@ export function parseWorkUses(v: YamlValue | undefined, err: Err): Record<string
     if (!regenerate || !stop || [...regenerate, ...stop].some(c => !WORK_CODE_RE.test(c)) || new Set([...regenerate, ...stop]).size !== regenerate.length + stop.length) {
       err(`${where}の stale の regenerate / stop は、書き込みが断られたときのコードの一覧です（重ねない）`); continue
     }
+    const startOn = w.start_on === undefined ? [] : strList(w.start_on)
+    if (!startOn || startOn.some(e => !ONTOLOGY_NAME_RE.test(e)) || new Set(startOn).size !== startOn.length) { err(`${where}の start_on は、つなぎ先の知らせの名前の一覧です`); continue }
     out[name] = {
       label: w.label as string, subject: w.subject as string, read: w.read as string, version: w.version as string,
-      write: w.write as string, versionInput: w.version_input as string, stale: { regenerate, stop },
+      write: w.write as string, versionInput: w.version_input as string, stale: { regenerate, stop }, startOn,
     }
   }
   return out

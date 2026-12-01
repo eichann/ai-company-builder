@@ -250,7 +250,13 @@ export function combineUse(business: PluginPackage, connector: PluginManifest): 
     const freeIds = Object.entries(write.inputs).filter(([n, i]) => i.kind === 'id' && n !== w.subject && n !== w.versionInput).map(([n]) => n)
     if (freeIds.length > 0) { errors.push(`${where}の write に、subject と version_input のほかの番号の入力（${freeIds.join(', ')}）は書けません`); continue }
     if (!connector.calling?.result) { errors.push(`${where}: 書き込みの結果を番号で確かめる道（つなぎ先の result）が要ります`); continue }
-    works[name] = { ...w, stale: { regenerate: [...w.stale.regenerate], stop: [...w.stale.stop] } }
+    // Each event that starts one carries the subject: a required plain id of the same name.
+    const badStart = w.startOn.filter(e => {
+      const field = own(connector.events, e)?.fields[w.subject]
+      return !field || field.kind !== 'id' || field.required !== true
+    })
+    if (badStart.length > 0) { errors.push(`${where}の start_on の知らせ（${badStart.join(', ')}）は、「${w.subject}」を必須の番号の項目（kind: id, required: true）として持つ知らせです`); continue }
+    works[name] = { ...w, stale: { regenerate: [...w.stale.regenerate], stop: [...w.stale.stop] }, startOn: [...w.startOn] }
   }
   if (errors.length === 0) {
     for (const [f, p] of Object.entries(b.fieldPolicyDefaults)) {

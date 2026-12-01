@@ -95,7 +95,10 @@ export function sqliteWebhookRepository(conn: Database.Database, companyId: stri
       })()
     },
     expire(before) {
-      return conn.prepare('DELETE FROM outside_events WHERE company_id = ? AND received_at < ?').run(companyId, before).changes
+      // Never an event whose work is not settled (outside-works.md): it stays while its work is open, stopped or waits for a person.
+      return conn.prepare(`DELETE FROM outside_events WHERE company_id = ? AND received_at < ? AND NOT (routed_work_id IS NOT NULL AND EXISTS (
+          SELECT 1 FROM outside_works w WHERE w.company_id = ? AND w.id = outside_events.routed_work_id AND w.state IN ('open', 'stopped', 'needs_person')))`)
+        .run(companyId, before, companyId).changes
     },
     events(page) {
       if (page.externalId !== undefined) {

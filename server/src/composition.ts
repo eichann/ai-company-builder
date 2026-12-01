@@ -656,7 +656,11 @@ export function createServices(conn: Database.Database, brokerCipher: BrokerCiph
   keyBroker.useRelayClosed((companyId, service, host) => plugins.relayClosed(companyId, service, host))
   plugins.useCallAccess((member, pluginId, who) => pluginOperations.gate.mayRunAt(member, { kind: 'ai' }, who, {}, '', { pluginId, recordId: null }))
   // Outside works (outside-works.md): a read and one draft pinned to one outside subject, through the calls' gate.
-  const outsideWorks = createOutsideWorks({ ...shared, plugins, calls: pluginCalls, gate: pluginOperations.gate, sha256: text => sha256TokenDigest.digest(text) })
+  const outsideWorks = createOutsideWorks({
+    ...shared, plugins, calls: pluginCalls, gate: pluginOperations.gate, sha256: text => sha256TokenDigest.digest(text),
+    roleOf: (companyId, userId) => access.memberOf(companyId, userId)?.role ?? null,
+    log: (message, err, context) => logError('outside-works', message, err, context),
+  })
   // The connector's events list, read by the server into the same receipts as the webhook endpoint's (outside-works.md).
   const outsidePolls = createOutsidePolls({ ...shared, plugins, shelf: pluginShelf, connector: pluginConnector })
 
@@ -965,6 +969,8 @@ export function createServices(conn: Database.Database, brokerCipher: BrokerCiph
       expireBrowserSkillDrafts: companyId => browserSkillDrafts.expire(companyId),
       // Received webhook events past their 30 days (webhooks.md), whether new ones arrive or not: every company.
       expireWebhookEvents: companyId => connectorsLane.webhooks.expire(companyId),
+      // Received events of a kind of work's `start_on` become works for its responsible member (outside-works.md): no AI.
+      routeOutsideEvents: companyId => outsideWorks.routeEvents(companyId),
       // The holding place's retention (private-folders.md "Holding: the member's upload"): every company.
       // First a take-in a stopped process left halfway is settled (private-folders.md "Holding: review").
       sweepHolding: async companyId => { await holdingReview.settleStale(companyId); return privateHolding.sweep(companyId) },

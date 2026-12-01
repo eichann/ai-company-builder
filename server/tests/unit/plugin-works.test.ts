@@ -22,12 +22,13 @@ function combine(business = BUSINESS, connector = CONNECTOR) {
 const errorsOf = (business: string, connector = CONNECTOR) => { const r = combine(business, connector); return r.ok ? [] : r.errors }
 
 describe('works', () => {
-  it('the fixture combines into one kind of work', () => {
+  it('the fixture combines into its kinds of work', () => {
     const r = combine()
-    expect(r.ok && r.value.manifest.works).toEqual({ reply: {
+    expect(Object.keys((r.ok && r.value.manifest.works) || {})).toEqual(['reply', 'follow_up'])
+    expect(r.ok && r.value.manifest.works?.reply).toEqual({
       label: '返事の下書き', subject: 'thread_ref', read: 'read_thread', version: 'thread_version', write: 'create_draft',
-      versionInput: 'based_on_version', stale: { regenerate: ['THREAD_CHANGED'], stop: ['THREAD_REPLIED', 'THREAD_CLOSED'] },
-    } })
+      versionInput: 'based_on_version', stale: { regenerate: ['THREAD_CHANGED'], stop: ['THREAD_REPLIED', 'THREAD_CLOSED'] }, startOn: ['mail_arrived'],
+    })
   })
 
   it('refuses a work whose parts do not fit the connector', () => {
@@ -43,6 +44,9 @@ describe('works', () => {
     // Every id the write takes is pinned; no {id} in its path.
     expect(errorsOf(BUSINESS, CONNECTOR.replace('      body: { kind: text, class: personal }\n', '      body: { kind: text, class: personal }\n      reply_to: { kind: id, class: normal, required: false }\n')).join()).toMatch(/reply_to/)
     expect(errorsOf(BUSINESS, CONNECTOR.replace('    path: /drafts\n', '    path: "/drafts/{id}"\n')).length).toBeGreaterThan(0)
+    // An event that starts a work carries its subject as a required id field.
+    expect(errorsOf(BUSINESS.replace('start_on: [mail_arrived]', 'start_on: [thread_closed, nothing]')).join()).toMatch(/start_on/)
+    expect(errorsOf(BUSINESS, CONNECTOR.replace('thread_ref: { class: normal, keep: pointer, kind: id, required: true }\n      message_ref', 'thread_ref: { class: normal, keep: pointer, kind: id }\n      message_ref')).join()).toMatch(/start_on/)
     // A call the business plugin does not use is not its to pin.
     expect(errorsOf(BUSINESS.replace('  create_draft: { who: ["role:support", ai] }\n', '')).join()).toMatch(/write は/)
   })

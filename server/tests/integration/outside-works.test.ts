@@ -22,6 +22,7 @@ import { serve, type ServerType } from '@hono/node-server'
 import { Hono } from 'hono'
 import { PLUGIN_FIXTURES } from '../helpers/plugin-packages'
 import { makeTempDir } from '../../shared/testing/temp-dirs'
+import { ROUTE_EVENTS_PER_TICK } from '../../src/services/outside-works'
 
 vi.setConfig({ testTimeout: 60_000, hookTimeout: 60_000 })
 vi.mock('../../src/lib/auth', () => ({
@@ -374,5 +375,170 @@ describe('reading the events list', () => {
     // Owners and admins only.
     expect((await services.outsidePolls.run(holder, BUSINESS, 'events')).kind).toBe('forbidden')
     expect((await services.outsidePolls.run(owner, BUSINESS, 'nothing')).body.code).toBe('POLL_NOT_FOUND')
+  })
+})
+
+describe('from an event to a work', () => {
+  const event = (id: string, fields: Json, opts: { type?: string; at?: number } = {}) => {
+    const at = new Date(Date.now() + (opts.at ?? 1000)).toISOString()
+    const conn = (db.prepare("SELECT connection_id FROM plugin_installs WHERE company_id = ? AND plugin_id = 'sample-inbox'").get(CO) as Json).connection_id
+    db.prepare(`INSERT INTO outside_events (id, company_id, plugin_id, plugin_version, plugin_fingerprint, connection_id, endpoint_id, external_id,
+      envelope_version, type, occurred_at, received_at, fields) VALUES (?, ?, 'sample-inbox', '1.0.0', 'f', ?, NULL, ?, 1, ?, ?, ?, ?)`)
+      .run(id, CO, conn, id, opts.type ?? 'mail_arrived', at, at, JSON.stringify(fields))
+  }
+  const eventRow = (id: string) => db.prepare('SELECT state, routed_work_id FROM outside_events WHERE company_id = ? AND id = ?').get(CO, id) as Json
+  const byEvent = () => db.prepare('SELECT * FROM outside_works WHERE company_id = ? AND event_id IS NOT NULL ORDER BY created_at, event_id').all(CO) as Json[]
+  const countFor = (workId: string) => (db.prepare('SELECT COUNT(*) AS n FROM outside_events WHERE company_id = ? AND routed_work_id = ?').get(CO, workId) as Json).n as number
+
+  it('only owners / admins set who is responsible, and only someone allowed the read', async () => {
+    expect((await works().setRoute(holder, BUSINESS, 'reply', { responsibleUserId: 'ow-holder', enabled: true })).kind).toBe('forbidden')
+    expect((await works().setRoute(owner, BUSINESS, 'reply', { responsibleUserId: 'ow-other', enabled: true })).body.code).toBe('RESPONSIBLE_NOT_ALLOWED')
+    expect((await works().setRoute(owner, BUSINESS, 'nothing', { responsibleUserId: 'ow-holder', enabled: true })).body.code).toBe('WORK_KIND_NOT_FOUND')
+    expect((await works().routes(owner)).value.routes).toMatchObject([
+      { pluginId: BUSINESS, work: 'reply', startOn: ['mail_arrived'], problem: 'not-set' }, { work: 'follow_up', problem: 'not-set' },
+    ])
+  })
+
+  it('an event of a start_on type becomes one work for the responsible member, with its routed mark, once', async () => {
+    event('ev-before', { thread_ref: 'T-before' }, { at: -60_000 })
+    const set = await works().setRoute(owner, BUSINESS, 'reply', { responsibleUserId: 'ow-holder', enabled: true })
+    expect(set.value.routes[0]).toMatchObject({ responsibleUserId: 'ow-holder', enabled: true, problem: null })
+    // An event starts one work: a second kind on the same event is refused while this one is on.
+    expect((await works().setRoute(owner, BUSINESS, 'follow_up', { responsibleUserId: 'ow-holder', enabled: true })).body.code).toBe('START_ON_TAKEN')
+    event('ev-1', { thread_ref: 'T-r1' })
+    event('ev-2', { thread_ref: 'T-r1' }, { at: 2000 })
+    event('ev-3', { thread_ref: 'T-r2' }, { at: 3000 })
+    event('ev-closed', { thread_ref: 'T-r1' }, { type: 'thread_closed', at: 4000 })
+    event('ev-nosubject', { thread_ref: 'bad subject' }, { at: 5000 })
+    vi.setSystemTime(Date.now() + 10_000)
+    expect(await works().routeEvents(CO)).toBe(2)
+    const made = byEvent()
+    expect(made.map((w: Json) => [w.event_id, w.subject, w.responsible_user_id, w.state, w.created_by])).toEqual([['ev-1', 'T-r1', 'ow-holder', 'open', 'event'], ['ev-3', 'T-r2', 'ow-holder', 'open', 'event']])
+    // The second event about the same open thread goes to that work; the others wait or are marked.
+    expect(eventRow('ev-1')).toEqual({ state: 'routed', routed_work_id: made[0].id })
+    expect(eventRow('ev-2')).toEqual({ state: 'routed', routed_work_id: made[0].id })
+    expect(eventRow('ev-before').state).toBe('received')
+    expect(eventRow('ev-closed').state).toBe('received')
+    expect(eventRow('ev-nosubject').state).toBe('unroutable')
+    // Once: another tick makes nothing more; an event starts a kind of work once (the database refuses a second).
+    expect(await works().routeEvents(CO)).toBe(0)
+    expect(() => db.prepare(`INSERT INTO outside_works (id, company_id, plugin_id, work, subject, responsible_user_id, connection_id, created_at, created_by, updated_at, event_id)
+      VALUES ('dup', ?, ?, 'reply', 'T-r1', 'ow-holder', 'c', 'x', 'event', 'x', 'ev-1')`).run(CO, BUSINESS)).toThrow(/UNIQUE/)
+    // The responsible member sees theirs; another member nothing; owners / admins all.
+    expect(works().list(holder, 'mine').value.works.filter((w: Json) => w.startedBy === 'event')).toHaveLength(2)
+    expect(works().list(other, 'mine').value.works).toEqual([])
+    expect(works().list(other, 'all').kind).toBe('forbidden')
+    expect(works().list(owner, 'all').value.works.length).toBeGreaterThanOrEqual(2)
+    // The work it made is worked like any other: read, then one draft.
+    thread('T-r1')
+    await works().read(holder, AI, made[0].id)
+    expect((await works().write(holder, AI, made[0].id, { input: { body: 'A' } })).value.outcome).toBe('drafted')
+  })
+
+  it('turned off, or the responsible member no longer allowed: events wait and the route says why', async () => {
+    expect((await works().setRoute(owner, BUSINESS, 'reply', { responsibleUserId: 'ow-holder', enabled: false })).value.routes[0].problem).toBe('off')
+    event('ev-off', { thread_ref: 'T-off' })
+    vi.setSystemTime(Date.now() + 10_000)
+    expect(await works().routeEvents(CO)).toBe(0)
+    expect(eventRow('ev-off').state).toBe('received')
+    // Turned on again: only what comes from now on.
+    await works().setRoute(owner, BUSINESS, 'reply', { responsibleUserId: 'ow-holder', enabled: true })
+    expect(await works().routeEvents(CO)).toBe(0)
+    expect(eventRow('ev-off').state).toBe('received')
+    const assignments = db.prepare('SELECT * FROM plugin_role_assignments WHERE company_id = ? AND plugin_id = ?').all(CO, BUSINESS) as Json[]
+    db.prepare('DELETE FROM plugin_role_assignments WHERE company_id = ? AND plugin_id = ?').run(CO, BUSINESS)
+    try {
+      event('ev-norole', { thread_ref: 'T-norole' })
+      vi.setSystemTime(Date.now() + 10_000)
+      expect(await works().routeEvents(CO)).toBe(0)
+      expect(eventRow('ev-norole').state).toBe('received')
+      expect((await works().routes(owner)).value.routes[0].problem).toBe('responsible-not-allowed')
+      // Turning it off needs nothing checked (its member may be gone).
+      expect((await works().setRoute(owner, BUSINESS, 'reply', { responsibleUserId: 'ow-holder', enabled: false })).value.routes[0].problem).toBe('off')
+      db.prepare("UPDATE outside_work_routes SET enabled = 1 WHERE company_id = ? AND plugin_id = ? AND work = 'reply'").run(CO, BUSINESS)
+    } finally {
+      for (const a of assignments) {
+        const cols = Object.keys(a)
+        db.prepare(`INSERT INTO plugin_role_assignments (${cols.join(', ')}) VALUES (${cols.map(() => '?').join(', ')})`).run(...cols.map(c => a[c]))
+      }
+    }
+    expect(await works().routeEvents(CO)).toBe(1)
+    // A member whose AI may not read cannot be made responsible: their AI is who works it.
+    const spy = vi.spyOn(services.pluginOperations.gate, 'mayRunAt').mockImplementation((_m, actor) => actor.kind !== 'ai')
+    try {
+      expect((await works().routes(owner)).value.routes[0].problem).toBe('responsible-not-allowed')
+    } finally {
+      spy.mockRestore()
+    }
+    // The route moves to another member: an event about a subject the old member's work holds starts a new work for the new one.
+    const held = byEvent().find((w: Json) => w.state === 'open')!
+    vi.spyOn(services.pluginOperations.gate, 'mayRunAt').mockReturnValue(true)
+    try {
+      await works().setRoute(owner, BUSINESS, 'reply', { responsibleUserId: 'ow-other', enabled: true })
+      event('ev-moved', { thread_ref: held.subject })
+      vi.setSystemTime(Date.now() + 10_000)
+      expect(await works().routeEvents(CO)).toBe(1)
+      expect(byEvent().find((w: Json) => w.event_id === 'ev-moved')).toMatchObject({ responsible_user_id: 'ow-other', subject: held.subject })
+      await works().setRoute(owner, BUSINESS, 'reply', { responsibleUserId: 'ow-holder', enabled: true })
+    } finally {
+      vi.restoreAllMocks()
+    }
+    // The business plugin stops running: its route stays listed, saying so.
+    db.prepare('UPDATE plugin_installs SET enabled = 0 WHERE company_id = ? AND plugin_id = ?').run(CO, BUSINESS)
+    try {
+      expect((await works().routes(owner)).value.routes).toMatchObject([{ pluginId: BUSINESS, work: 'reply', problem: 'plugin-not-running' }])
+      // Turned off while the plugin does not run.
+      expect((await works().setRoute(owner, BUSINESS, 'reply', { responsibleUserId: 'ow-holder', enabled: false })).value.routes[0].problem).toBe('off')
+      db.prepare("UPDATE outside_work_routes SET enabled = 1 WHERE company_id = ? AND plugin_id = ? AND work = 'reply'").run(CO, BUSINESS)
+    } finally {
+      db.prepare('UPDATE plugin_installs SET enabled = 1 WHERE company_id = ? AND plugin_id = ?').run(CO, BUSINESS)
+    }
+  })
+
+  it('after a new connection, an event about the same id starts a new work, never joins the old account\'s', async () => {
+    const old = byEvent().find((w: Json) => w.subject === 'T-r2' && w.state === 'open')!
+    const was = (db.prepare("SELECT connection_id FROM plugin_installs WHERE company_id = ? AND plugin_id = 'sample-inbox'").get(CO) as Json).connection_id
+    db.prepare("UPDATE plugin_installs SET connection_id = 'conn-new' WHERE company_id = ? AND plugin_id = 'sample-inbox'").run(CO)
+    try {
+      event('ev-newconn', { thread_ref: 'T-r2' })
+      vi.setSystemTime(Date.now() + 10_000)
+      expect(await works().routeEvents(CO)).toBe(1)
+      expect(eventRow('ev-newconn').routed_work_id).not.toBe(old.id)
+      // The old account's work cannot be worked any more: an owner / admin closes it (its member cannot while it is open).
+      expect((await works().close(holder, old.id)).body.code).toBe('WORK_NOT_STOPPED')
+      expect((await works().close(owner, old.id)).value.state).toBe('closed')
+    } finally {
+      db.prepare("UPDATE plugin_installs SET connection_id = ? WHERE company_id = ? AND plugin_id = 'sample-inbox'").run(was, CO)
+    }
+  })
+
+  it('a tick takes events in batches, and the next tick goes on past those already routed', async () => {
+    for (let i = 0; i <= ROUTE_EVENTS_PER_TICK; i++) event(`ev-many-${String(i).padStart(3, '0')}`, { thread_ref: 'T-many' }, { at: 1000 + i })
+    vi.setSystemTime(Date.now() + 10_000)
+    expect(await works().routeEvents(CO)).toBe(1)
+    expect(eventRow(`ev-many-${String(ROUTE_EVENTS_PER_TICK).padStart(3, '0')}`).state).toBe('received')
+    expect(await works().routeEvents(CO)).toBe(0)
+    expect(eventRow(`ev-many-${String(ROUTE_EVENTS_PER_TICK).padStart(3, '0')}`).state).toBe('routed')
+  })
+
+  it('the 30-day cleanup keeps an event whose work is unfinished; 「片付け」 closes a stopped work', async () => {
+    const old = new Date(Date.now() - 31 * 24 * 3_600_000).toISOString()
+    const open = byEvent().find((w: Json) => w.state === 'open')!
+    db.prepare('UPDATE outside_events SET received_at = ? WHERE company_id = ? AND routed_work_id = ?').run(old, CO, open.id)
+    db.prepare("UPDATE outside_events SET received_at = ? WHERE company_id = ? AND id = 'ev-before'").run(old, CO)
+    services.webhooks.expire(CO)
+    expect(countFor(open.id)).toBeGreaterThan(0)
+    expect(eventRow('ev-before')).toBeUndefined()
+    // 片付け: only a stopped work, by its responsible member or an owner / admin.
+    expect((await works().close(holder, open.id)).body.code).toBe('WORK_NOT_STOPPED')
+    for (const state of ['stopped', 'needs_person']) {
+      db.prepare("UPDATE outside_works SET state = ?, stop_code = 'X' WHERE company_id = ? AND id = ?").run(state, CO, open.id)
+      services.webhooks.expire(CO)
+      expect(countFor(open.id)).toBeGreaterThan(0)
+    }
+    expect((await works().close(other, open.id)).body.code).toBe('WORK_NOT_FOUND')
+    expect((await works().close(owner, open.id)).value).toMatchObject({ state: 'closed', closedBy: 'ow-owner', status: '人が片付けました' })
+    services.webhooks.expire(CO)
+    expect(countFor(open.id)).toBe(0)
   })
 })
