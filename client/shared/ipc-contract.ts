@@ -1032,6 +1032,8 @@ export interface IpcInvokeChannels {
   'tomari:answer': { args: [companyId: string, requestId: string, words: string, markId: string]; result: TomariAnswerResult }
   /** A settle card in とまり's conversation was pressed or declined (its 「まだ押していないカード」 is no more). */
   'tomari:cardAnswered': { args: [companyId: string, cardId: string]; result: boolean }
+  /** A 済みました 「頼んだこと」 the member put away (［確認した］, or opened it): it leaves the list (false: not 済みました now). */
+  'tomari:clearAsked': { args: [companyId: string, requestId: string]; result: boolean }
   // ③ The choice after ［レビュー完了］ (tomari-review.ts, features/tomari/review-ipc.ts): main window only; null = とまり not shown.
   'tomari:reviewTarget': { args: [companyId: string, document: string]; result: TomariReviewTarget | null }
   /** 「AI に直してもらう」: exactly these words, with the press's mark made in とまり's conversation for them. */
@@ -1605,6 +1607,7 @@ export interface ElectronAPI {
   getTomariAsked: Invoke<'tomari:asked'>
   answerTomariAsked: Invoke<'tomari:answer'>
   tomariCardAnswered: Invoke<'tomari:cardAnswered'>
+  tomariClearAsked: Invoke<'tomari:clearAsked'>
   getTomariReviewTarget: Invoke<'tomari:reviewTarget'>
   handTomariReview: Invoke<'tomari:reviewHandOff'>
   // lane B ▲

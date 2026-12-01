@@ -132,4 +132,4 @@ export const ASK_PROPOSAL_WORDS = {
 } as const
 
 /** 「頼む案」. The app's card kind (app-card.ts): it waits for the member's ［頼む］ or ［やめる］. */
-export const ASK_PROPOSAL_CARD = appCardKind({ partType: ASK_PROPOSAL_PART_TYPE, idPrefix: 'ask-proposal', field: 'askProposals', read: readAskProposalCard, awaitsAnswer: true })
+export const ASK_PROPOSAL_CARD = appCardKind({ partType: ASK_PROPOSAL_PART_TYPE, idPrefix: 'ask-proposal', field: 'askProposals', read: readAskProposalCard, awaitsAnswer: true, askedName: '頼む案' })

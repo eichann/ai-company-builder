@@ -35,7 +35,7 @@ interface TomariSlotInput {
   /** Today's status of each open consultation by its id (the chat's, composed by AppShell): ①'s question (T12). */
   live?: TomariLivePort
   /** Opens a consultation in the chat (AppShell): 「頼んだこと」's ［開く］ and ⌘K 「次のあなたの番へ」 (T12). */
-  openConsultation?: (sessionId: string) => void
+  openConsultation?: (sessionId: string, messageId?: string) => void
 }
 
 /** The ways to call とまり (piece T11): each null while とまり is not shown (T10's gate). */

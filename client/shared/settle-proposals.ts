@@ -125,4 +125,4 @@ export type SettleOutcome =
   | { kind: 'error'; text: string }
 
 /** 「まとめて片づける案」: waits for the member's press or 「やめる」. The app's card kind (app-card.ts). */
-export const SETTLE_PROPOSAL_CARD = appCardKind({ partType: SETTLE_PROPOSAL_PART_TYPE, idPrefix: 'settle-proposal', field: 'settleProposals', read: readSettleProposalCard, awaitsAnswer: true })
+export const SETTLE_PROPOSAL_CARD = appCardKind({ partType: SETTLE_PROPOSAL_PART_TYPE, idPrefix: 'settle-proposal', field: 'settleProposals', read: readSettleProposalCard, awaitsAnswer: true, askedName: 'まとめて片づける案' })

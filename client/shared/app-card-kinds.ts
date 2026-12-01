@@ -110,3 +110,13 @@ export function storedCardsAwaitingAnswer(message: StoredAppCards): AppCard[] {
   }
   return out
 }
+
+/** The fixed name of the kind of a card waiting for an answer in a stored reply (`askedName`), found by the card's id; null: none. */
+export function awaitingCardName(message: StoredAppCards, cardId: string): string | null {
+  for (const kind of APP_CARD_KINDS as readonly AppCardKind[]) {
+    if (!kind.awaitsAnswer) continue
+    const stored = (message as Record<string, unknown>)[kind.field]
+    if (Array.isArray(stored) && stored.some(raw => kind.read(raw)?.id === cardId)) return kind.askedName ?? null
+  }
+  return null
+}

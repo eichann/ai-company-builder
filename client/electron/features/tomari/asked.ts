@@ -11,7 +11,7 @@
 // - When the app closes, the companies whose 「頼んだこと」 were shown in this run note the time (④'s 「閉じてから」).
 import type { TomariMessage } from '../../../shared/tomari-file'
 import { TOMARI_ID_RE } from '../../../shared/tomari-file'
-import { storedCardsAwaitingAnswer } from '../../../shared/app-card-kinds'
+import { awaitingCardName, storedCardsAwaitingAnswer } from '../../../shared/app-card-kinds'
 import { tomariAskedItems, type TomariAskedView } from '../../../shared/tomari-asked'
 import { tomariMemberAskedToRemember, tomariMemoDueForDay, type TomariMemoReason } from '../../../shared/tomari-memo'
 import type { TomariMemberStore, TomariStore } from './store'
@@ -34,6 +34,9 @@ export const cardRequestId = (cardId: string): string | null => {
   const id = `card-${cardId}`
   return TOMARI_ID_RE.test(id) ? id : null
 }
+
+/** The card a 「頼んだこと」 stands for (`card-<card id>`), or null. */
+const cardIdOf = (requestId: string): string | null => (requestId.startsWith('card-') ? requestId.slice('card-'.length) : null)
 
 /** The cards waiting for an answer in a conversation's saved messages, of any kind: their ids, with the message each came with. */
 function cardsAwaitingAnswerOf(messages: readonly TomariMessage[], companyId: string): Array<{ cardId: string; messageId: string }> {
@@ -76,9 +79,16 @@ export function createTomariAsked(deps: TomariAskedDeps) {
         dayAsked.set(key, today)
         deps.makeMemo(handle, 'newDay')
       }
+      // A card's kind is named from the reply that brought it (the app's fixed words; the card's contents are never read out).
+      const byId = new Map(view.messages.map(m => [m.id, m]))
+      const cardName = ({ id, messageId }: { id: string; messageId: string | null }) => {
+        const cardId = cardIdOf(id)
+        const message = messageId ? byId.get(messageId) : undefined
+        return cardId && message?.role === 'assistant' ? awaitingCardName(message, cardId) : null
+      }
       return {
         conversationId,
-        items: tomariAskedItems(view.state, sessionId => deps.consultationTitle(companyId, sessionId)),
+        items: tomariAskedItems(view.state, sessionId => deps.consultationTitle(companyId, sessionId), cardName),
         lastClosedAt: view.state.lastClosedAt,
       }
     },
@@ -123,6 +133,13 @@ export function createTomariAsked(deps: TomariAskedDeps) {
         id: entry.id, askedAt: entry.askedAt, messageId: entry.messageId, handoff: entry.handoff,
         records: entry.recordIds.map((rid, i) => ({ id: rid, status: entry.recordStates[i] })), unpressedCards: 0,
       })
+    },
+
+    /** The member put a 「済みました」 away (［確認した］, or opened it). False: とまり not shown, or not 済みました now. */
+    async clear(companyId: string, requestId: string): Promise<boolean> {
+      if (typeof requestId !== 'string' || !(await deps.shown(companyId).catch(() => false))) return false
+      const handle = deps.store.forSignedIn(companyId)
+      return handle?.clearDone(requestId) ?? false
     },
 
     /** The app is closing: 「閉じた時刻」 for each company shown in this run (the member signed in now). */

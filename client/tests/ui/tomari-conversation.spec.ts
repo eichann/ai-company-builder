@@ -151,3 +151,18 @@ test('a line main puts in while とまり is open shows at once: once, and never
   await expect(pane.getByText('会議の準備は進んでいます。')).toBeVisible()
   expectNoPageErrors(state)
 })
+
+test('「頼んだこと」\'s ［開く］ on a card brings とまり to the front at that message, and still moves it when とまり is in front already', async ({ page }) => {
+  const state = await openTomari(page)
+  const run = (messageId: string) => page.evaluate(id => (window as unknown as { __acbCommands: { run: (c: string, a: unknown) => Promise<unknown> } }).__acbCommands
+    .run('chat.openConsultation', { sessionId: 'tomari-preview0000000000000000000000', messageId: id }), messageId)
+  // Another tab in front: とまり comes to the front, the card's message marked.
+  await run('ta2')
+  await expect(tomariPane(page)).toBeVisible()
+  await expect(tomariPane(page).locator('[data-message-marked]')).toContainText('端数の扱い')
+  // とまり already in front: pressing again is not nothing — the message is marked again (and scrolled to).
+  await expect(tomariPane(page).locator('[data-message-marked]')).toHaveCount(0, { timeout: 5_000 })
+  await run('ta1')
+  await expect(tomariPane(page).locator('[data-message-marked]')).toContainText('「見積もり」の相談に「金額は税込で」と伝えました。')
+  expectNoPageErrors(state)
+})

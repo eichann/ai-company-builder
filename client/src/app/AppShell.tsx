@@ -624,11 +624,11 @@ export function AppShell({ bottomPanel, inboxNewsSince }: AppShellProps = {}) {
     },
     keyEpoch: showSettings,
     // Today's status of the open consultations (the chat's own rule), for ①'s question on a 「あなたの番です」 row; a row's
-    // ［開く］ opens its consultation (or とまり's own) in the main pane, as the conversation's.
+    // ［開く］ opens its consultation (or とまり's own, at the card's message) in the main pane, as the conversation's.
     live: LIVE_CONSULTATIONS,
-    openConsultation: sessionId => {
+    openConsultation: (sessionId, messageId) => {
       setPaneShown('chat', true)
-      void runCommand('chat.openConsultation', { sessionId, pane: 'chat' }).catch(() => {})
+      void runCommand('chat.openConsultation', { sessionId, pane: 'chat', ...(messageId ? { messageId } : {}) }).catch(() => {})
     },
   })
   // 気づき (features/insights): its panel at the top of 受け箱 in either frame. A press only opens — a consultation the way a
