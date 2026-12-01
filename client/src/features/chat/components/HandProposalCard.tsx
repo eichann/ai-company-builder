@@ -12,7 +12,7 @@ import { pressHandProposal, readHandRecordTitle, type HandProposalOutcome, type 
 import { CardAnsweredContext } from '../cardAnswered'
 
 type Person = { kind: 'reading' } | { kind: 'name'; name: string } | { kind: 'gone' } | { kind: 'unknown' }
-type Title = { kind: 'reading' } | { kind: 'title'; text: string } | { kind: 'gone' }
+type Title = { kind: 'reading' } | { kind: 'title'; text: string } | { kind: 'gone' } | { kind: 'unread' }
 
 function outcomeView(r: HandProposalOutcome, name: string, label: string): { tone: StateBoxTone; text: string; final: boolean } {
   switch (r.kind) {
@@ -40,17 +40,23 @@ export const HandProposalCard = memo(function HandProposalCard({ card, port }: {
   const canOpen = useCommandAvailable('record.open')
   const answered = useContext(CardAnsweredContext)
 
+  // The record is shown before ［渡す］ can be pressed (Codex review): a title not read keeps it disabled and offers ［読み直す］.
+  const readTitle = () => {
+    setTitle({ kind: 'reading' })
+    void (port ? readHandRecordTitle(card.companyId, card.recordId, port) : readHandRecordTitle(card.companyId, card.recordId))
+      .then(t => setTitle(typeof t === 'string' ? { kind: 'title', text: t } : t === null ? { kind: 'gone' } : { kind: 'unread' }), () => setTitle({ kind: 'unread' }))
+  }
   const visibleRef = useWhenVisible<HTMLDivElement>(() => {
     if (asked.current) return
     asked.current = true
     void (port ? readMemberName(card.companyId, card.person, port) : readMemberName(card.companyId, card.person)).then(setPerson, () => setPerson({ kind: 'unknown' }))
-    void (port ? readHandRecordTitle(card.companyId, card.recordId, port) : readHandRecordTitle(card.companyId, card.recordId))
-      .then(t => setTitle(typeof t === 'string' ? { kind: 'title', text: t } : t === null ? { kind: 'gone' } : { kind: 'reading' }), () => setTitle({ kind: 'reading' }))
+    readTitle()
   })
 
   const name = person.kind === 'name' ? person.name : null
+  const shown = name !== null && title.kind === 'title'
   const press = async () => {
-    if (busy || !name) return
+    if (busy || !shown) return
     setBusy(true)
     setOutcome(null)
     try {
@@ -64,7 +70,7 @@ export const HandProposalCard = memo(function HandProposalCard({ card, port }: {
 
   const finished = outcome?.final === true
   const personText = person.kind === 'name' ? `${person.name}さん` : person.kind === 'reading' ? W.personReading : person.kind === 'gone' ? W.personGone : W.unknownPerson
-  const titleText = title.kind === 'title' ? title.text : title.kind === 'gone' ? W.recordGone : W.recordReading
+  const titleText = title.kind === 'title' ? title.text : title.kind === 'gone' ? W.recordGone : title.kind === 'unread' ? W.recordUnread : W.recordReading
   return (
     <div ref={visibleRef} role="group" aria-label={W.heading} data-hand-proposal className={`my-2 rounded-card border p-3 ${STATE_BOX.plain}`}>
       <div className="flex items-center gap-1.5 text-body font-strong text-text">
@@ -73,7 +79,7 @@ export const HandProposalCard = memo(function HandProposalCard({ card, port }: {
       </div>
       <p className="mt-1 text-small text-text-muted">{W.lead}</p>
       <div className="mt-2 space-y-1 text-small">
-        <div className="flex min-w-0 gap-2"><span className="shrink-0 text-text-muted">{W.record}</span><span data-hand-record className="min-w-0 text-text">{titleText}</span></div>
+        <div className="flex min-w-0 gap-2"><span className="shrink-0 text-text-muted">{W.record}</span><span data-hand-record className="min-w-0 text-text">{titleText}</span>{title.kind === 'unread' && !finished && <button type="button" className="shrink-0 text-link" onClick={readTitle}>{W.reread}</button>}</div>
         <div className="flex gap-2"><span className="text-text-muted">{W.what}</span><span className="text-text">{card.actionLabel}</span></div>
         <div className="flex gap-2"><span className="text-text-muted">{W.person}</span><span data-hand-person className={person.kind === 'name' ? 'text-text' : 'text-text-muted'}>{personText}</span></div>
         <div className="flex min-w-0 items-baseline gap-2">
@@ -90,7 +96,7 @@ export const HandProposalCard = memo(function HandProposalCard({ card, port }: {
       {outcome && <div role={outcome.tone === 'error' ? 'alert' : 'status'} className={`mt-2 rounded-control border px-2 py-1.5 text-small ${STATE_BOX[outcome.tone]}`}>{outcome.text}</div>}
       {!finished && (
         <div className="mt-2 flex flex-wrap items-center gap-2">
-          <Button size="sm" variant="primary" disabled={busy || !name} onClick={() => void press()}>{busy ? W.pressing : W.press}</Button>
+          <Button size="sm" variant="primary" disabled={busy || !shown} onClick={() => void press()}>{busy ? W.pressing : W.press}</Button>
           <Button size="sm" variant="ghost" disabled={busy} onClick={() => { setOutcome({ tone: 'plain', text: W.declined, final: true }); answered?.(card.id) }}>{W.decline}</Button>
         </div>
       )}

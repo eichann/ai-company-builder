@@ -8,6 +8,8 @@ export const HAND_PROPOSAL_WORDS = {
   record: '記録',
   recordReading: '（読み込み中）',
   recordGone: '（見つかりません）',
+  recordUnread: '（読み込めませんでした）',
+  reread: '読み直す',
   what: 'すること',
   person: '相手',
   personReading: '（読み込み中）',

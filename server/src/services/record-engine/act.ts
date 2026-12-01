@@ -378,11 +378,11 @@ export function acting(ctx: EngineContext) {
       // The member's AI never hands a record to another member (owner decision 2026-12-01, the U4 follow-up; records.md
       // "Where the AI puts a request"): a person argument holding someone else — 担当を替える, 見てもらう, 確かめる人・責任者を
       // 決める, also at the member's request — is the member's own press on the 「渡す案」 card. Checked after who may act, before
-      // anything is read from the body's values or written; the member themself stays allowed (an actor argument naming anyone else
-      // is refused here too, as the engine would: BAD_VALUE).
+      // anything is read from the body's values or written; the member themself stays allowed; an argument the engine fills with the
+      // person acting (`isActorArg`) keeps its own answer below (BAD_VALUE), not this one.
       if (actor.kind === 'ai' && typeof b.args === 'object' && b.args !== null && !Array.isArray(b.args)) {
         const said = b.args as Record<string, unknown>
-        const handsOn = Object.entries(action.args).some(([name, kind]) => kind === 'person'
+        const handsOn = Object.entries(action.args).some(([name, kind]) => kind === 'person' && !isActorArg(row.type, actionName, name)
           && typeof said[name] === 'string' && said[name] !== member.userId)
         if (handsOn) return refuse('forbidden', AI_HANDS_BY_CARD.error, { code: AI_HANDS_BY_CARD.code })
       }

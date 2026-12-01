@@ -1498,10 +1498,16 @@ folder the creator's own department ("A task and its 案件・プロジェクト
   member). The member themself stays allowed (「私がやります」, 確かめる人 = me). When the member asked, the AI draws the
   「渡す案」 card (`records_propose_hand`, `chat-and-agents.md` 「「渡す案」」) and the member's own press runs the action with
   their session — every engine rule as for the record's own buttons (`REVIEWER_CANNOT_READ`, `OWNER_CANNOT_READ`, who may).
-  Not covered: `hand_over` / `finish_prep` (the AI's 先に渡す / 用意ができた) hand a prepared やること to its **existing**
-  assignee and name no one. Tests: `server/tests/unit/record-engine.test.ts` 「the AI never hands a record to someone
+  An argument the engine fills with the person acting (`isActorArg`) keeps its own `BAD_VALUE`. **An undo by the AI** that
+  would set a person field to another member than now (taking back the member's own 担当を替える put it back on the former
+  assignee, who was told: independent review) is refused the same way (`undo.ts`); back to the member themself stays
+  allowed. Not covered: `hand_over` / `finish_prep` (the AI's 先に渡す / 用意ができた) hand a prepared やること to its
+  **existing** assignee and name no one; a connector plugin's write of a person field a company mapped `auto` (an owner
+  decision: `plugins.md` field policies). So since this rule, `set_owner`'s and `set_reviewer`'s `ai_on_request` only ever
+  let the AI name the member themself. Tests: `server/tests/unit/record-engine.test.ts` 「the AI never hands a record to someone
   else…」 (mutation-checked: the refusal, the member themself), `integration/ai-asked-close.test.ts` (set_reviewer /
-  set_owner at request: someone else refused, the member themself allowed, the press does it). A 案件・プロジェクト's 責任者 the AI used to name now stays the member (changed
+  set_owner at request: someone else refused, the member themself allowed, the press does it; 「an undo never hands it to
+  someone else either」, mutation-checked). A 案件・プロジェクト's 責任者 the AI used to name now stays the member (changed
   on the card).
 - **A department asked for** — `personal: false` (「部署のやることにして」), the member assigned → `folder` = the one the
   AI named, else the app's

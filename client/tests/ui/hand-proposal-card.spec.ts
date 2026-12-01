@@ -34,3 +34,14 @@ test('a record changed since the card acts on nothing; ［やめる］ acts on n
   await expect(acts).toHaveCount(0)
   expectNoPageErrors(state)
 })
+
+test('［渡す］ waits until the record is shown: a title not read keeps it disabled, and ［読み直す］ reads it again', async ({ page }) => {
+  const state = await openPreview(page, 'hand-proposal-card')
+  const card = page.getByRole('group', { name: '渡す案（AI から）' }).filter({ hasText: '確かめる人を決める' })
+  await expect(card.locator('[data-hand-record]')).toHaveText('（読み込めませんでした）')
+  await expect(card.getByRole('button', { name: '渡す', exact: true })).toBeDisabled()
+  await card.getByRole('button', { name: '読み直す' }).click()
+  await expect(card.locator('[data-hand-record]')).toHaveText('請求の確認')
+  await expect(card.getByRole('button', { name: '渡す', exact: true })).toBeEnabled()
+  expectNoPageErrors(state)
+})
