@@ -10,6 +10,9 @@ paths:
   - "server/tests/integration/webhooks.test.ts"
   - "server/tests/unit/outside-events.test.ts"
   - "server/tests/fixtures/plugins/sample-inbox/**"
+  - "server/src/lib/address-limit.ts"
+  - "server/tests/unit/address-limit.test.ts"
+  - "server/tests/integration/webhook-address-limit.test.ts"
 ---
 
 # Webhooks: events from outside (外の出来事を受け取る口)
@@ -85,13 +88,44 @@ two unseals and up to three HMACs, and shows whether a grace secret exists — s
 someone who already holds the 256-bit id. Opened secrets are kept in memory 5 minutes per endpoint and sealed value
 (≤ 1 000; a new or revoked secret is a new sealed value, never served from there), so unsigned requests do not unseal
 each time. Logs: only `over the limit` after a signature (never a body, header or secret); nothing before the
-signature is logged.
+signature is logged by the service (the address limit's count-only line is the one exception, below).
 
-**Not yet**: a limit on unsigned requests before the lookup (each costs a body read up to 64 KiB, a few indexed reads
-and, with fresh headers, up to three HMACs over the body; an unseal only on a cold cache) — the reverse proxy's limit
-for now, a token bucket later (needed before a KMS makes an unseal a paid call). **One server process**:
+Unsigned and wrongly signed requests are limited per client address **before** any of this ("The address limit"
+below); each one that passes still costs a body read up to 64 KiB, a few indexed reads and, with fresh headers, up to
+three HMACs over the body (an unseal only on a cold cache). **One server process**:
 the `UNIQUE` key holds for every writer of the same database; the read-again before the write is exact within one
 process — a second process (or a second database) would need the stop and the write decided in the database together.
+
+## The address limit (`lib/address-limit.ts`, mounted in `app.ts`; owner decision 2026-12-01)
+
+One middleware, `app.use('/api/webhooks/*', addressLimit(webhookAddressLimits()))`, right before the intake's route:
+it answers before the body is read, the endpoint looked up or a secret opened (an operations guard; the service's
+rules above do not depend on it). Production's Caddy is a stock build without a rate-limit module, so the limit is here.
+
+- **The client address**: the socket's peer; only when that peer is a trusted proxy (`TRUSTED_PROXIES`, IPs / CIDRs,
+  default `127.0.0.1,::1`; entries that are neither are ignored with one count-only line) the right-most
+  `X-Forwarded-For` hop that is not itself a trusted proxy — a client can prepend anything, only what the proxy
+  appended is believed; an entry that is not an IP stops the walk (the hop to its right counts). IPv4-mapped IPv6 is
+  its IPv4; **IPv6 counts per /64**. Behind Docker's published port the api's peer is the compose network's gateway
+  (not loopback), so the compose files set `127.0.0.1,::1,172.16.0.0/12,192.168.0.0/16` (`deployment.md`): with the
+  default loopback-only trust every caller would share the gateway's one budget. The port binds to loopback, so only
+  the host's proxy (or a LAN peer under `BIND_ADDR=0.0.0.0`, which could then pick its own key) reaches it that way.
+- **Two token buckets per address**, a whole minute's worth as the burst: `requests`
+  (`ACB_WEBHOOK_REQUESTS_PER_MINUTE`, 600) takes one per request; `failures` (`ACB_WEBHOOK_FAILURES_PER_MINUTE`, 60)
+  takes one per request and gets it back when the answer is 2xx, 429 or 503 (signed and kept / refused by a cap or a
+  stop, not the sender's fault). So refusals (401 / 400 / 413 / 404 …) and requests still running count against the
+  strict one, deliveries only against the wide one (above the intake's 120 a minute per endpoint, so one sending
+  address can serve several companies).
+- **Refused**: 429, empty body, `Retry-After` (seconds until both buckets hold a token), `Cache-Control: no-store`.
+  The sender retries a 429 with backoff ("Answers" above).
+- **Bounded memory**: at most `ACB_WEBHOOK_LIMIT_ADDRESSES` (10 000) addresses, least recently seen dropped first (a
+  dropped address starts again full) — a flood of new addresses costs a fixed amount, never more.
+- **Log**: at most one line a minute, `Webhooks: address limit refused N request(s) since the last line` — no address,
+  header or body.
+- **What it is not** (stated to the owner): in memory and per process — a restart forgets it, a second instance has
+  its own; it slows one address (or one /64), not a flood from many addresses, and cannot stop volumetric DDoS. That
+  is the edge's job (CDN / WAF), planned with the move to AWS or before outside customers.
+- Sign-in's limit is Better Auth's own (`server.md` "Sign-in") and does not use this.
 
 ## Storage (`db/schema/webhooks.ts`, behind the company handle `webhooks`; hard to undo — kept minimal)
 
@@ -149,3 +183,8 @@ the stale-version pre-check and the compare-and-set, the grace check at matching
 duplicate check and `ON CONFLICT`, the body limit and the service's size check), `tests/unit/outside-events.test.ts`
 (the standard, the published vector, the declaration's `standard_webhooks` and typed fields), `tests/unit/broker-vault.test.ts`
 (the re-wrap of webhook secrets and its compare-and-set), the permission matrix, `auth-guards.test.ts`, `company-scoped-sql.test.ts`.
+The address limit (each mutation-checked): `tests/unit/address-limit.test.ts` (`X-Forwarded-For` ignored from an
+untrusted peer, the right-most untrusted hop, garbage stops the walk, IPv4-mapped, /64, the LRU bound, refill and
+`Retry-After`, failures stricter than deliveries, one log line a minute without an address, the settings) and
+`tests/integration/webhook-address-limit.test.ts` (through `app.ts`: 429 before `services.webhooks.receive` runs, a
+spoofed header from an untrusted peer, the forwarded client behind the proxy).

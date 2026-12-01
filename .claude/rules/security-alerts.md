@@ -38,7 +38,8 @@ hourly download counter and the alerts themselves.
   change. A second sweep, a restart or a sweep after downtime adds nothing more.
 - Wrong passwords for an address that is no account are not counted (nothing to attribute;
   Better Auth's own rate limit covers them). One IP across accounts is **not** a rule yet: the
-  server would need a trusted-proxy setting to know the client's address.
+  server would need a trusted-proxy setting to know the client's address (`TRUSTED_PROXIES` exists since
+  the webhook intake's address limit, `webhooks.md`; sign-in does not use it yet).
 - File API reads (`/files/content`) are not counted (the admin console's reader; the app reads
   its own checkout).
 

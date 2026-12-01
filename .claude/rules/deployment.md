@@ -141,6 +141,11 @@ Self-hosting guides (English and Japanese, published): `docs/self-hosting/`. Ful
 - `OPERATOR_USER_IDS` (comma-separated user ids; a signed-in operator sees theirs at
   `/api/me`) and `COMPANY_CREATION_POLICY` (`operator`) decide who creates companies after the
   first one (`server.md` "Accounts and roles"); passed through by both compose files.
+- `TRUSTED_PROXIES` (peers whose `X-Forwarded-For` names the client; the webhook intake's address limit,
+  `webhooks.md` "The address limit"): both compose files and `staging/compose.yml` set
+  `127.0.0.1,::1,172.16.0.0/12,192.168.0.0/16`, because behind Docker's published port the api's peer is the
+  compose network's gateway (staging: its Caddy container). `ACB_WEBHOOK_FAILURES_PER_MINUTE` (60),
+  `ACB_WEBHOOK_REQUESTS_PER_MINUTE` (600), `ACB_WEBHOOK_LIMIT_ADDRESSES` (10 000) tune it (`.env.example`).
 - Required env (`.env`, from `.env.example`): `AUTH_SECRET` (`openssl rand -base64 32`),
   `PUBLIC_URL`. Node heap is capped (`NODE_OPTIONS=--max-old-space-size`, 2048 api / 1024 admin)
   so a slow leak restarts cleanly.
