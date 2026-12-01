@@ -1204,7 +1204,8 @@ Files, research, Skills and browser work go from とまり to an ordinary consul
 - **「人に見てもらう…」** (とまり design N19, piece U5; `components/ShowToPerson.tsx`, `api/showToPerson.ts`
   `readDocumentOpeners`, `client/shared/show-to-person.ts`): its press asks, with the member's session, the member list
   (`absences:get`) and the server which of the others could open the document (`viewers:canOpen`, `records.md` "Who can
-  see it": answered only for a file the member reads, ids only, never a place). **Only those are offered** — never the
+  see it": answered only for a file the member reads, ids only, never a place; ≤ 200 ids a call, so a larger company is
+  asked in batches and combined — any batch failing offers nobody). **Only those are offered** — never the
   member, never anyone the server did not name, nobody when either read fails, and nobody when a やること may not link the
   document (a private folder's: 「…資料を開ける人に、直接知らせてください」). Choosing one draws T8's 「頼む案」 card
   (`AskProposalCard`, heading 「見てもらう案」; `material` = the document, title 「『<name>』を見る」, seen by the document's

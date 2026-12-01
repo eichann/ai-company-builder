@@ -1493,7 +1493,8 @@ folder the creator's own department ("A task and its 案件・プロジェクト
   make it the member's, then hand it on): an action by the member's AI whose person argument holds a member other than
   the token's member — 担当を替える (`assign`), 見てもらう (`request_review`), 確かめる人を決める (`set_reviewer`), 責任者を替える
   (`set_owner`), any company's or plugin's person argument — is refused **right after who may act, before anything is read
-  or written**: 403 `AI_HANDS_BY_CARD` (`refusals.ts`, `act.ts`; names no one), whatever the token (a member's turn, a run)
+  or written**: 403 `AI_HANDS_BY_CARD` (`refusals.ts`, `act.ts`; names no one; its words also point to the record
+  screen's buttons, for an app without the card), whatever the token (a member's turn, a run)
   and **also at the member's request** (`ai_on_request`: the 11/26–28 decisions now go through the card for anyone but the
   member). The member themself stays allowed (「私がやります」, 確かめる人 = me). When the member asked, the AI draws the
   「渡す案」 card (`records_propose_hand`, `chat-and-agents.md` 「「渡す案」」) and the member's own press runs the action with

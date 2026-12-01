@@ -90,10 +90,11 @@ export const AI_ASKS_BY_CARD = {
  * The member's AI never hands an existing record to another member either (owner decision 2026-12-01, U4 follow-up): an
  * action whose person argument (担当を替える, 見てもらう, 確かめる人・責任者を決める …) holds someone else would reach them
  * with nobody having pressed anything. When the member asked for it, the AI draws the 「渡す案」 card
- * (records_propose_hand) and the member's own press does it with their session. Names no one.
+ * (records_propose_hand) and the member's own press does it with their session; an older app without that card is told
+ * the record screen's buttons, like `AI_ASKS_BY_CARD` names the task list's ［頼む］ (structure check 3, item 5). Names no one.
  */
 export const AI_HANDS_BY_CARD = {
-  error: 'AI はほかの人に記録を渡せません（担当を替える・見てもらう・確かめる人や責任者を決める）。メンバーに頼まれたときは「渡す案」のカード（records_propose_hand）を出し、メンバーに押してもらってください。',
+  error: 'AI はほかの人に記録を渡せません（担当を替える・見てもらう・確かめる人や責任者を決める）。メンバーに頼まれたときは「渡す案」のカード（records_propose_hand）を出してメンバーに押してもらうか、メンバーに記録の画面のボタン（担当を替える・見てもらう など）から渡してもらってください。',
   code: 'AI_HANDS_BY_CARD',
 } as const
 export const AI_PLACE_REQUIRED = {
