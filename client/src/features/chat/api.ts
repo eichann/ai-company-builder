@@ -4,6 +4,7 @@
 import type { ElectronAPI, ElectronPort } from '../../shared/ipc/electron-api'
 import type { ShareProposalCardRef } from '../../../shared/share-proposals'
 import { askedAlready, type AskProposalCardRef } from '../../../shared/ask-proposals'
+import type { NudgeOutcome, NudgeProposalCardRef } from '../../../shared/nudge-proposals'
 import type { RelayCardAnswer, RelayCardRef, RelayCardStatus } from '../../../shared/relay-card'
 import { AI_ASKED_UNDO_STALE_CODES } from '../../../shared/ai-asked'
 import { SETTLE_PROPOSAL_NOTE, type SettleItemNow, type SettleOutcome, type SettleProposalCardRef } from '../../../shared/settle-proposals'
@@ -547,6 +548,20 @@ export async function pressAskProposal(card: AskProposalCardRef, title: string, 
   } catch { r = null }
   if (!r) return { kind: 'error', text: OFFLINE_TEXT }
   return r.success ? { kind: 'done', recordId: r.recordId } : { kind: 'error', text: r.error }
+}
+
+/**
+ * 「知らせる案」 (nudge-proposals.ts): ［知らせる］ is the member's own press — `POST /nudges` with their session in main, the
+ * card's やること and colleague only (no words). The server decides; the outcome is what it answered. The AI has no path to it.
+ */
+export type NudgeProposalPort = ElectronPort<'sendNudge'>
+
+export async function pressNudgeProposal(card: NudgeProposalCardRef, port: NudgeProposalPort = window.electronAPI): Promise<NudgeOutcome> {
+  try {
+    return await port.sendNudge(card.companyId, card.recordId, card.person)
+  } catch {
+    return { kind: 'error', text: OFFLINE_TEXT }
+  }
 }
 
 /** The name of a member the card names, read with the member's session (`gone`: not a member now; `unknown`: not read). */

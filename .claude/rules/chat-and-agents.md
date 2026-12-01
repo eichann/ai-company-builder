@@ -924,8 +924,21 @@ modules**, types too (`architecture-boundaries.test.ts`; a general module takes 
   `client/tests/tomari-ask-proposals.test.ts` 「…an ordinary one too」, 「no card tool where nobody presses it…」.
   **「ひとこと（あなたが貼る）」** (D8 stage 1, `client/shared/nudge-texts.ts`, `features/tomari/nudge-tool.ts`): とまり's
   `nudge_text_draft { text, person?, recordId? }` draws a card the member edits and copies (［コピーする］, the clipboard
-  only); ACB sends nothing (the in-ACB notice is U2). Test: `client/tests/tomari-ask-proposals.test.ts` (each guard
+  only); ACB sends nothing (the in-ACB notice is 「知らせる案」 below). Test: `client/tests/tomari-ask-proposals.test.ts` (each guard
   mutation-checked).
+  **「知らせる案」** (場面1 段2, N9, U2; `client/shared/nudge-proposals.ts`, `features/tomari/nudge-proposal-tool.ts`): とまり's
+  turn only (not a handed consultation) gets `nudge_propose { recordId, person }`, which **sends nothing**: it reads the
+  やること with the turn's token (missing / unreadable → `NOT_FOUND`), checks it waits for that person now — its
+  `next_actor`, else its `assignee`, and it has a state (`NOT_WAITING` otherwise; the server decides again) — and draws the
+  card (`data-nudge-proposal`, stored as `nudgeProposals`, `awaitsAnswer`): the やること's title as read, the person's name
+  read when shown (not a member now or not read → ［知らせる］ disabled), the app's words only (no words of the AI reach the
+  colleague; the server stores none). ［知らせる］ is the member's own `notifications:nudge` → `POST /nudges { recordId, to }`
+  with their session (`notifications.md` "A colleague's nudge"); the answer is read strictly (`nudgeOutcomeOf`: only
+  `{ success: true, data: { sent: true } }` is sent; `NUDGE_ALREADY_TODAY`, `NUDGE_NOT_WAITING`, `NUDGE_RECIPIENT_CANNOT_READ`,
+  `NUDGE_RECORD_NOT_FOUND`, `FEATURE_OFF` each a plain sentence that ends the card; an older server's 404 says it does not
+  know it yet). A second press or a card shown again after a restart is the server's once-a-day refusal. Tests:
+  `client/tests/tomari-nudge-proposals.test.ts`, `tests/ui/nudge-proposal-card.spec.ts` (mutation-checked: the waiting
+  check, the strict answer, the member-id check before sending).
 - An agent without `dropsOwnTools` (Codex, the API key) refuses a narrowed `read` turn (とまり's:
   `TOMARI_AGENT_REFUSAL`, also `tomariAgentRefusal` for the screen, which also needs `recordsMcp`), and refuses a request with `ownTools: 'read'` itself: a restriction that is
   not in force is never believed to be. Codex's とまり (design §5-3) waits until its turn can go without them.

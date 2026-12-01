@@ -15,6 +15,7 @@ import { isTomariShapedId } from './session'
 import { tomariRelayTool, type TomariRelayToolDeps } from './relay-tool'
 import { tomariHandoffTool, type TomariHandoffToolDeps } from './handoff-tool'
 import { nudgeTextProvider } from './nudge-tool'
+import { nudgeProposalProvider } from './nudge-proposal-tool'
 
 export interface TomariTurnDeps {
   /** Whether the conversation is とまり's (T10's answer). A throw counts as とまり's (narrower, never wider). */
@@ -57,6 +58,8 @@ export function tomariTurnNarrowing(deps: TomariTurnDeps): TurnNarrowing {
       // T8: asking another person is the member's press on a card; a 催促 is words the member copies (D8 stage 1).
       askProposalProvider(companyId, context),
       nudgeTextProvider(companyId, context),
+      // U2 (N9): a 催促 inside ACB is the member's press on the 「知らせる案」 card.
+      nudgeProposalProvider(companyId, context),
     ],
     ...(deps.prepare ? { prepare: deps.prepare } : {}),
     ...(inputMessages ? { inputMessages: (conversationId: string, messages: UIMessage[]) => withName(inputMessages(conversationId, messages)) } : {}),
