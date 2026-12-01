@@ -856,6 +856,8 @@ const MATRIX: Row[] = [
   r('POST /api/companies/:companyId/plugins/:pluginId/polls/:poll/run', w => ({ path: `${C(w)}/plugins/no-such-plugin/polls/events/run` }), [409, 409, 403, 403, 404, 401]),
   r('GET /api/companies/:companyId/outside-works/:workId', w => ({ path: `${C(w)}/outside-works/nosuch` }), [404, 404, 404, 404, 404, 401]),
   r('GET /api/companies/:companyId/outside-works', w => ({ path: `${C(w)}/outside-works` }), [400, 400, 400, 400, 404, 401], 'scope is required: mine (any member) or all (owners / admins)'),
+  r('GET /api/companies/:companyId/me/outside-work-turns', w => ({ path: `${C(w)}/me/outside-work-turns` }), [200, 200, 200, 200, 404, 401], 'the member\'s own works only'),
+  r('POST /api/companies/:companyId/outside-work-claims', w => ({ path: `${C(w)}/outside-work-claims`, body: {} }), [400, 400, 400, 400, 404, 401]),
   r('GET /api/companies/:companyId/outside-work-routes', w => ({ path: `${C(w)}/outside-work-routes` }), [200, 200, 403, 403, 404, 401]),
   r('PUT /api/companies/:companyId/plugins/:pluginId/works/:work/route', w => ({ path: `${C(w)}/plugins/no-such-plugin/works/reply/route`, body: {} }), [400, 400, 403, 403, 404, 401]),
   r('POST /api/companies/:companyId/outside-works/:workId/close', w => ({ path: `${C(w)}/outside-works/nosuch/close` }), [404, 404, 404, 404, 404, 401]),
@@ -1107,6 +1109,7 @@ const CROSS: CrossRow[] = [
   // Another company's outside work, and another company's business plugin, are missing here (outside-works.md).
   x('GET /api/companies/:companyId/outside-works/:workId', (w, id) => ({ path: `${C(w)}/outside-works/${id}` }), w => w.other.outsideWork),
   x('POST /api/companies/:companyId/outside-works/:workId/reconcile', (w, id) => ({ path: `${C(w)}/outside-works/${id}/reconcile` }), w => w.other.outsideWork),
+  xBody('POST /api/companies/:companyId/outside-work-claims', (w, id) => ({ path: `${C(w)}/outside-work-claims`, body: { workId: id, deviceId: 'device-cross-1', conversationId: 'conv-cross' } }), w => w.other.outsideWork),
   x('POST /api/companies/:companyId/outside-works/:workId/close', (w, id) => ({ path: `${C(w)}/outside-works/${id}/close` }), w => w.other.outsideWork),
   x('PUT /api/companies/:companyId/plugins/:pluginId/works/:work/route', (w, id) => ({ path: `${C(w)}/plugins/${id}/works/reply/route`, body: { responsibleUserId: 'x', enabled: true } }), w => w.other.plugin, 'no-such-plugin'),
   x('POST /api/companies/:companyId/plugins/:pluginId/outside-works', (w, id) => ({ path: `${C(w)}/plugins/${id}/outside-works`, body: { work: 'reply', subject: 'T-1' } }), w => w.other.plugin, 'no-such-plugin'),

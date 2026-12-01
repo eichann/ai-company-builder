@@ -98,8 +98,9 @@ export type RecordRunSubjects = ReturnType<typeof createRecordRunSubjects>
  * the jobs' (services/job-runs.ts). A kind with no resolver is not found, and its hooks do nothing —
  * except `routeRefusal`, which refuses (a run of an unknown kind reaches no route).
  */
-export function runSubjectsByKind(byKind: { record: RunSubjects<Refusal>; occurrence?: RunSubjects<Refusal> }): RunSubjects<Refusal> {
-  const of = (kind: string): RunSubjects<Refusal> | undefined => (kind === 'record' ? byKind.record : kind === 'occurrence' ? byKind.occurrence : undefined)
+export function runSubjectsByKind(byKind: { record: RunSubjects<Refusal>; occurrence?: RunSubjects<Refusal>; outsideWork?: RunSubjects<Refusal> }): RunSubjects<Refusal> {
+  const of = (kind: string): RunSubjects<Refusal> | undefined => (kind === 'record' ? byKind.record : kind === 'occurrence' ? byKind.occurrence
+    : kind === 'outside-work' ? byKind.outsideWork : undefined)
   return {
     resolve(member, subject, step) {
       const s = of(subject.kind)

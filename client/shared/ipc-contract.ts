@@ -43,10 +43,11 @@ import type { GoogleConnectResult, GoogleFeature, GoogleStatusResult } from './g
 import type { PluginOperationResult } from './plugin-operations'
 import type { ApprovalResult } from './approvals'
 import type { AbsenceAddInput, AbsenceAddResult, AbsenceRemoveResult, AbsencesResult } from './absences'
-import type { JobActionResult, JobFeedbackResult, MyJobOccurrencesResult, MyJobsResult, WatchChoicesResult } from './jobs'
+import type { JobActionResult, JobFeedbackResult, MyJobOccurrencesResult, MyJobsResult, MyOutsideWorksResult, WatchChoicesResult } from './jobs'
 import type { JobCandidateDiscardResult, JobCandidateResult, JobCandidateReviseResult, JobProposalResult, MyJobProposalsResult, SetWatchCandidateResult, SetWatchChoice, SetWatchSkillsResult } from './job-proposals'
 import type { JobRepeatAskSetting } from './job-repeat-asks'
 import type { QueuedJobTurn } from './ai-turn-steps/job'
+import type { QueuedOutsideWork } from './ai-turn-steps/outside-work'
 import type { WorkSwitch, WorkSwitchesResult } from './work-switches'
 import type { ViewersQuery, ViewersResult } from './viewers'
 import type { InviteSet, MeetingArrivalsResult, MeetingAutoReadResult, MeetingBundleQuestionResult, MeetingCardStateResult, MeetingInviteChoicesResult, MeetingInviteResult, MeetingPressResult, MinutesActionResult, MinutesNoticesResult } from './minutes-app'
@@ -646,6 +647,7 @@ export interface IpcInvokeChannels {
   'jobs:mine': { args: [companyId: string]; result: MyJobsResult }
   /** The member's scheduled jobs' occurrences this app can run now (B PR 5a-2, jobs.md); main remembers them for the claim. Main window only. */
   'aiTurns:jobTurns': { args: [companyId: string]; result: QueuedJobTurn[] }
+  'aiTurns:outsideWorkTurns': { args: [companyId: string]; result: QueuedOutsideWork[] }
   /** Accept the version shown (its fingerprint: the server refuses another). */
   'jobs:accept': { args: [companyId: string, jobId: string, version: number, fingerprint: string]; result: JobActionResult }
   'jobs:pause': { args: [companyId: string, jobId: string]; result: JobActionResult }
@@ -656,6 +658,8 @@ export interface IpcInvokeChannels {
   'jobs:rewatch': { args: [companyId: string, jobId: string, version: number, recordId: string]; result: JobActionResult }
   /** Stage 4b-2 (D11): the event occurrences this PC's AI ran for the member, with what their rights let them press. */
   'jobs:occurrences': { args: [companyId: string]; result: MyJobOccurrencesResult }
+  'jobs:outsideWorks': { args: [companyId: string]; result: MyOutsideWorksResult }
+  'jobs:closeOutsideWork': { args: [companyId: string, workId: string]; result: JobActionResult }
   /** 「もう一度」 on one of them (the server decides). */
   'jobs:retryOccurrence': { args: [companyId: string, jobId: string, occurrenceId: string]; result: JobActionResult }
   /** 「後始末」: whether its run's outside operation was made (never starts it again). */
@@ -1363,12 +1367,15 @@ export interface ElectronAPI {
   removeAbsence: Invoke<'absences:remove'>
   getMyJobs: Invoke<'jobs:mine'>
   listJobTurns: Invoke<'aiTurns:jobTurns'>
+  listOutsideWorkTurns: Invoke<'aiTurns:outsideWorkTurns'>
   acceptJob: Invoke<'jobs:accept'>
   pauseJob: Invoke<'jobs:pause'>
   resumeJob: Invoke<'jobs:resume'>
   getWatchChoices: Invoke<'jobs:watchChoices'>
   rewatchJob: Invoke<'jobs:rewatch'>
   getMyJobOccurrences: Invoke<'jobs:occurrences'>
+  getMyOutsideWorks: Invoke<'jobs:outsideWorks'>
+  closeOutsideWork: Invoke<'jobs:closeOutsideWork'>
   retryJobOccurrence: Invoke<'jobs:retryOccurrence'>
   reconcileJobOccurrence: Invoke<'jobs:reconcileOccurrence'>
   sendJobFeedback: Invoke<'jobs:feedback'>

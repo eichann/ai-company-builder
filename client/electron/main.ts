@@ -1286,6 +1286,8 @@ app.whenReady().then(async () => {
       runAppCommand: appCommands.run,
       // A scheduled job's run reports its one やること here (jobs.md).
       jobReport: conversationId => aiTurnClaims.jobReporter(conversationId),
+      // An outside work's run: the work its two tools reach (outside-works.md).
+      outsideWork: conversationId => aiTurnClaims.outsideWorkOf(conversationId),
       // …and the only place its drive_put may read a file from (its deliverable area).
       jobWriteArea: conversationId => aiTurnClaims.jobWriteArea(conversationId),
       // …a set watch's run folder and judgement (4b-4 PR5), and the minutes its quotes are checked against.
@@ -1304,7 +1306,8 @@ app.whenReady().then(async () => {
       ...serverConfig,
       // 「本人の頼み」: a turn's own words only through a mark main issued at the person's press, used once.
       redeemOwnWords: (markIds, target) => ownWordsMarks.redeem(markIds, target),
-      pluginStepTools: (conversationId, step) => aiTurnClaims.pluginStepTools(conversationId, step) ?? aiTurnClaims.jobTools(conversationId, step),
+      pluginStepTools: (conversationId, step) => aiTurnClaims.pluginStepTools(conversationId, step) ?? aiTurnClaims.jobTools(conversationId, step)
+        ?? aiTurnClaims.outsideWorkTools(conversationId, step),
       // A person step's consultation: its AI's plugin power is that step's (plugin-steps.md).
       bindPluginStep: async (companyId, conversationId, step) => {
         const bound = await bindPersonStep(companyId, conversationId, step)
@@ -1315,6 +1318,8 @@ app.whenReady().then(async () => {
       // A scheduled job's run writes only where its grant says, or nowhere (jobs.md).
       stepWriteArea: (companyId, conversationId) => {
         const job = aiTurnClaims.jobWriteArea(conversationId)
+        // An outside work's run writes nowhere on this PC (its one draft goes through the work's route).
+        if (!job && aiTurnClaims.outsideWorkOf(conversationId)) return Promise.resolve({ nowhere: true as const, reads: [] })
         return job ? Promise.resolve(job) : stepWriteAreas.areaOf(companyId, conversationId)
       },
     })

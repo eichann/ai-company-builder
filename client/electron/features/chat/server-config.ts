@@ -100,6 +100,8 @@ export interface ChatServerConfigDeps {
   writingStyle?: RecordToolProviderDeps['writingStyle']
   /** A scheduled job's run held for a consultation: its `job_report` (features/ai-turns/job-runs.ts); null otherwise. */
   jobReport?: (conversationId: string) => ((result: unknown) => Promise<string | null>) | null
+  /** An outside work's run held for a consultation (outside-work-runs.ts): the work its two tools reach; null otherwise. */
+  outsideWork?: (conversationId: string) => { companyId: string; workId: string } | null
   /** A scheduled job's run held for a consultation: where it may write (its deliverable area); null otherwise. */
   jobWriteArea?: (conversationId: string) => JobWriteArea | null
   /** A set watch's run held for a consultation (4b-4 PR5): its `proposal_folder` and `job_report`; null otherwise. */

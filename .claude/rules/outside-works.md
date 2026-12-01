@@ -16,8 +16,7 @@ Design memo 「外の出来事を受け取る口の設計（案）」 第3版 §
 The first job is a CS reply draft: read the customer's thread, write **a draft** back; a person sends it (the
 connector declares no send). **No service name in this code** (D13): the subject, the calls and the stale codes are
 the business plugin's declaration (`works`), the shapes the connector's (`calls`, `result`, `polls`). Not here yet:
-the responsible member's app picking an event's work up by itself (the app's runner, the next PR — until then the
-member's AI works it in a consultation), the server clock running the poll (design §11 step 6).
+the server clock running the poll (design §11 step 6), the admin screen for endpoints and routes (design §11 step 5).
 
 ## The declaration (`works`, contract 3 business plugin; `parseWorkUses`, checked by `combineUse`)
 
@@ -117,11 +116,44 @@ counted, a malformed entry counted. **The cursor moves only after the page was s
 the list's end, `POLL_MAX_PAGES` (10), a refusal, or 410 `CURSOR_EXPIRED` (told, nothing reset). One run per company
 at a time (in memory). Read as `system`; every page asks `active()` again.
 
+## The responsible member's PC (run subject `outside-work`, `services/outside-works.ts` `runSubjects` / `turns`)
+
+An event-started work is run by its responsible member's app with its local AI (never on the server), through the run
+core (`services/ai-runs.ts`, `ai-turns.md` "Execution runs on the server"): subject kind `outside-work`, id the work's,
+step `outside-work` (`OUTSIDE_WORK_RUN_STEP`, `shared/core/ai-runs.ts`). Generations, the lease and renew, fencing and
+the emergency stop are the run core's.
+
+- **Listed and claimed** (`GET /me/outside-work-turns`, `POST /outside-work-claims { workId, deviceId, conversationId }`):
+  only a work **an event started** (a person's work is their consultation's), `open`, the caller its responsible member,
+  on the current connection, its kind still declared, the member (person and AI) allowed its read; no run held now
+  (lease live) or waiting (`retry_later` before its time, `waiting_*`), and none closed — anything else is left out of the
+  list and the claim answers the work's own refusal (`WORK_NOT_FOUND` for anyone else's or a person's work,
+  `WORK_NOT_OPEN`, `NOT_ALLOWED`) or the run core's (`RUN_CLAIMED`). In the claim's transaction the work must still be
+  open and theirs (`claimed`), else the claim rolls back. **PC closed**: the lease runs out, the work stays `open`, shown
+  in the member's list, and is listed again for the next claim.
+- **Every call of the run's token** (`routeRefusal`, whatever build calls): only `AI_TURN_BASE_ROUTES` and `POST
+  /outside-works/:workId/read | write` **of that very work**; everything else 403 `NOT_IN_STEP`. The calls' step gate
+  (`callStepRefusal`, which refuses every run-bound AI call) is passed only when the service checked the actor's run is
+  that work's own running run (`ownRun` → `calls.read` / `act`'s `workRun`); any other run gets `NOT_IN_STEP`.
+- **Renew**: refused (409 `WORK_NOT_OPEN`, the app stops its AI) once the work is no longer `open` / `drafted` or theirs
+  (a person closed it). Run-level 「もう一度」 and reconcile: 404 `RUN_NOT_FOUND` (the work's reconcile and 「片付け」 are the
+  work's).
+- **The finish** (`finishing`, in its transaction): a run that ends (`done` or a person's state) with the work still
+  `open` makes it `needs_person` (`AI_LEFT_IT` / `AI_RUN_STOPPED`) — never run again by itself; a draft left keeps it
+  `drafted`; a temporary failure leaves it open and listed again after its wait.
+- **Who sees it**: the list (`GET /outside-works?scope=mine`) as before; the app's Settings → 「定期の仕事」 shows 「外から届いた仕事」
+  with the server's words and 「片付ける」 for a stopped one (`OutsideWorks.tsx`, lazy-loaded).
+- Tests: `tests/integration/outside-works.test.ts` "the responsible member's PC runs an event's work" (listed only to the
+  member, a person's work never; held once; the token's routes; another work refused through the step gate; a finish
+  with nothing drafted → `needs_person`; a temporary failure listed again; a person's close refuses the renew and the
+  read; a lease run out lists it again) — mutation-checked; permission matrix rows + `CROSS` (`xBody`).
+
 ## Routes (`routes/outside-works.ts`)
 
 Session (`/api/companies/:companyId`): `POST /plugins/:pluginId/outside-works`, `GET /outside-works?scope=`,
 `GET /outside-works/:workId`, `POST /outside-works/:workId/reconcile | close`, `GET /outside-work-routes`,
-`PUT /plugins/:pluginId/works/:work/route`, `POST /plugins/:pluginId/polls/:poll/run`. Record token
+`PUT /plugins/:pluginId/works/:work/route`, `POST /plugins/:pluginId/polls/:poll/run`, `GET /me/outside-work-turns`,
+`POST /outside-work-claims`. Record token
 (`/api/records-ai/outside-works`): `POST /:workId/read` (`aiReads`), `POST /:workId/write { input }` (`aiActs`).
 Permission matrix rows + `CROSS` (another company's work or business plugin = one that does not exist).
 

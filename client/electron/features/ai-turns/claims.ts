@@ -25,6 +25,7 @@ import type { RecordsApi } from '../../records/api'
 import type { RunRegistry } from '../../records/runs'
 import { isOccurrenceId, type JobRunResult } from '../../../../shared/core/jobs'
 import { createSetWatchTools } from './set-watch-tools'
+import { createOutsideWorkRuns, isOutsideWorkCandidate } from './outside-work-runs'
 import { AI_RUN_RENEW_EVERY_MS, JOB_CONFIRM_MAX_AGE_MS, JOB_RENEW_TIMEOUT_MS, createJobRuns, jobRunGoneOnCall, jobRunGoneOnRenew, type ClockStamp, type HoldHandle, type JobRunDeps } from './job-runs'
 // lane C ▼
 import {
@@ -366,11 +367,29 @@ export function createAiTurnClaims(deps: AiTurnClaimsDeps) {
       deps.readProcedure?.(companyId, { source: 'company_skill', skill, fingerprint: tree }, 'SKILL.md', companyRoot) ?? Promise.resolve(null),
     ...deps.jobs,
   }) : null
+  // An outside work's run (outside-work-runs.ts, server outside-works.md): held like a job's run (it fails closed), with
+  // only the work's two tools. Only where jobs run (it needs their stop of a turn).
+  const outsideWorks = deps.jobs ? createOutsideWorkRuns({
+    session, hold, confirm, finishRun, clockStamp: stamp, deviceId: deps.deviceId, stopTurn: deps.jobs.stopTurn,
+    holds: (companyId, key, handle) => held.get(heldKey(companyId, key)) === handle,
+  }) : null
 
   return {
     /** The member's scheduled jobs' occurrences this app can run now (`GET /me/job-turns`); none without job support. */
     async jobTurns(companyId: string) {
       return jobs && COMPANY.test(companyId) ? jobs.turns(companyId) : []
+    },
+    /** The member's event-started outside works this app can run now (`GET /me/outside-work-turns`). */
+    async outsideWorkTurns(companyId: string) {
+      return outsideWorks && COMPANY.test(companyId) ? outsideWorks.turns(companyId) : []
+    },
+    /** An outside work run's tool ceiling for its consultation (step `outside-work`); null for any other. */
+    outsideWorkTools(conversationId: string, step: string) {
+      return outsideWorks?.toolsOf(conversationId, step) ?? null
+    },
+    /** The outside work a consultation's run holds (its two tools reach only it); null for any other consultation. */
+    outsideWorkOf(conversationId: string) {
+      return outsideWorks?.workOf(conversationId) ?? null
     },
     /**
      * A run this app holds is in this consultation (「AI の番」 of a record, a scheduled job's run, a business plugin step's
@@ -378,7 +397,7 @@ export function createAiTurnClaims(deps: AiTurnClaimsDeps) {
      */
     runsConversation(conversationId: string): boolean {
       for (const entry of held.values()) if (entry.conversationId === conversationId) return true
-      return pluginTools.has(conversationId) || (jobs?.writeAreaOf(conversationId) ?? null) !== null
+      return pluginTools.has(conversationId) || (jobs?.writeAreaOf(conversationId) ?? null) !== null || (outsideWorks?.workOf(conversationId) ?? null) !== null
     },
     /** A job run's tool ceiling for its consultation (the chat server asks it with step `job-procedure`). */
     jobTools(conversationId: string, step: string) {
@@ -463,6 +482,14 @@ export function createAiTurnClaims(deps: AiTurnClaimsDeps) {
      * was put back), and claiming at it would be refused every time.
      */
     async claim(companyId: string, recordId: string, noticeVersion: number, conversationId: string, companyRoot?: string | null): Promise<AiTurnClaimResult> {
+      // An outside work (`ow:<id>`): the same refusals as a job's (no person present), then its own claim.
+      if (isOutsideWorkCandidate(recordId)) {
+        if (!outsideWorks || !COMPANY.test(companyId) || !CONVERSATION.test(conversationId) || !outsideWorks.isWork(companyId, recordId)) return { claimed: false, reason: 'not-allowed' }
+        if (!deps.windowOpen() || !deps.aiAllowed() || !agentCan(deps.agent(), 'recordActions')) return { claimed: false, reason: 'not-allowed' }
+        if (!(await deps.stopPolicyConfirmed(companyId).catch(() => false))) return { claimed: false, reason: 'not-allowed' }
+        if (!(await autoTurnSettings(companyId)).enabled) return { claimed: false, reason: 'not-allowed' }
+        return outsideWorks.claim(companyId, recordId, conversationId)
+      }
       // A scheduled job's occurrence: the same refusals first (no person present), then its own claim.
       if (isOccurrenceId(recordId)) {
         if (!jobs || !COMPANY.test(companyId) || !CONVERSATION.test(conversationId) || !jobs.isJob(companyId, recordId)) return { claimed: false, reason: 'not-allowed' }
@@ -534,7 +561,7 @@ export function createAiTurnClaims(deps: AiTurnClaimsDeps) {
      */
     async retry(companyId: string, recordId: string): Promise<{ ok: boolean }> {
       // A job's occurrence: nothing to give back here (its 「もう一度」 is the server's, 5b); the server lists it again when it may run.
-      if (isOccurrenceId(recordId)) return { ok: true }
+      if (isOccurrenceId(recordId) || isOutsideWorkCandidate(recordId)) return { ok: true }
       if (!COMPANY.test(companyId) || (!aiTurnStepForRecord(recordId) && !pluginTurns.get(companyId)?.has(recordId))) return { ok: false }
       const list = await session(companyId, 'GET', '/ai-runs')
       const runs = list?.status === 200 ? (list.data as { runs?: Array<{ id?: unknown; recordId?: unknown }> } | undefined)?.runs ?? [] : []
@@ -547,6 +574,7 @@ export function createAiTurnClaims(deps: AiTurnClaimsDeps) {
     /** After the automatic turn: finished, failed, or still in progress → back to 「AI の番」. */
     async settle(companyId: string, recordId: string): Promise<AiTurnSettleResult> {
       if (isOccurrenceId(recordId)) return jobs && COMPANY.test(companyId) ? jobs.settle(companyId, recordId) : { outcome: 'unknown' }
+      if (isOutsideWorkCandidate(recordId)) return outsideWorks && COMPANY.test(companyId) ? outsideWorks.settle(companyId, recordId) : { outcome: 'unknown' }
       // lane C ▼
       const started = pluginStarts.get(heldKey(companyId, recordId))
       if (started !== undefined && COMPANY.test(companyId)) {

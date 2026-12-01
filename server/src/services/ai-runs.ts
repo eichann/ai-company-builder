@@ -28,7 +28,7 @@
  */
 import {
   AI_RUN_CLAIM_TTL_MS, AI_RUN_FAILURE_CLASSES, AI_RUN_PERSON_STATES, AI_RUN_STATE_LABELS, AI_RUN_STEP_RE, AI_RUN_TEMPORARY_LIMIT,
-  DEVICE_ID_RE, FAILURE_CODE_RE, OPERATION_KEY_RE, failureDestination, parseAiRunProcedure, retryDelayMs, type AiRunFailureClass, type AiRunProcedure,
+  DEVICE_ID_RE, FAILURE_CODE_RE, OPERATION_KEY_RE, OUTSIDE_WORK_RUN_STEP, failureDestination, parseAiRunProcedure, retryDelayMs, type AiRunFailureClass, type AiRunProcedure,
 } from '../../shared/core/ai-runs'
 import { parseClientVersion } from '../../shared/core/client-version'
 import { aiTurnRouteAllowed } from '../../shared/core/ai-turn-routes'
@@ -402,6 +402,20 @@ export function createAiRunService(deps: AiRunDeps) {
       return claimSubject(member, { kind: 'occurrence', id: occurrenceId, checks: (checks as string[] | undefined) ?? [], kinds, ...(typeof checkedCommit === 'string' ? { checkedCommit } : {}) }, JOB_PC_STEP, deviceId, conversationId, appBuild, { pluginVersion: null, stepsVersion: null })
     },
 
+    /**
+     * POST /outside-work-claims { workId, deviceId, conversationId } — the responsible member's app claims an outside work's run
+     * (outside-works.md "The responsible member's PC"); whose turn it is and what the run may reach are the work's subject.
+     */
+    async claimOutsideWork(member: Member, body: unknown, appBuild?: string | null): Promise<Outcome<{ run: AiRunView; created: boolean }>> {
+      if (!isObj(body)) return refuse('bad-request', 'Body must be a JSON object')
+      if (!Object.keys(body).every(k => ['workId', 'deviceId', 'conversationId'].includes(k))) return refuse('bad-request', 'Body is { workId, deviceId, conversationId }')
+      const { workId, deviceId, conversationId } = body
+      if (typeof workId !== 'string' || !/^[A-Za-z0-9_-]{1,64}$/.test(workId)) return refuse('bad-request', 'workId is a work id')
+      if (typeof deviceId !== 'string' || !DEVICE_ID_RE.test(deviceId)) return refuse('bad-request', 'deviceId is 8–100 letters, digits, _ or -')
+      if (!shortText(conversationId, 200)) return refuse('bad-request', 'conversationId is required (1–200 characters)')
+      return claimSubject(member, { kind: 'outside-work', id: workId }, OUTSIDE_WORK_RUN_STEP, deviceId, conversationId, appBuild, { pluginVersion: null, stepsVersion: null })
+    },
+
     /** POST …/ai-runs/:runId/renew { generation } — the holder extends its claim. */
     renew(member: Member, runId: string, body: unknown): Outcome<{ run: AiRunView }> {
       const own = ownRun(member, runId)
@@ -492,7 +506,8 @@ export function createAiRunService(deps: AiRunDeps) {
       const { r, run } = own
       // A job occurrence's run is retried on its occurrence only (stage 4b-1, owner memo 「段4b 設計メモ」 §4-3 / D11:
       // `POST /jobs/:jobId/occurrences/:id/retry`, who may press it and when are that route's): a missing run here.
-      if (run.subject.kind === 'occurrence') return refuse('not-found', RUN_NOT_FOUND.error, { code: RUN_NOT_FOUND.code })
+      // An outside work's run likewise: its work is looked at and closed on the work (outside-works.md).
+      if (run.subject.kind === 'occurrence' || run.subject.kind === 'outside-work') return refuse('not-found', RUN_NOT_FOUND.error, { code: RUN_NOT_FOUND.code })
       const nowMs = clock.nowMs()
       if (run.state === 'done') return refuse('conflict', 'この実行はもう終わっています', { code: 'RUN_DONE' })
       if (run.state === 'open') return ok({ run: view(r, run) })
@@ -542,7 +557,7 @@ export function createAiRunService(deps: AiRunDeps) {
       if ('ok' in own) return own
       // A job occurrence's run is reconciled on its occurrence only (stage 4b-1, D11: who may say what happened is that
       // route's — the version's responsible person while they read its record, or an owner / admin who does): missing here.
-      if (own.run.subject.kind === 'occurrence') return refuse('not-found', RUN_NOT_FOUND.error, { code: RUN_NOT_FOUND.code })
+      if (own.run.subject.kind === 'occurrence' || own.run.subject.kind === 'outside-work') return refuse('not-found', RUN_NOT_FOUND.error, { code: RUN_NOT_FOUND.code })
       if (!isObj(body) || typeof body.done !== 'boolean') return refuse('bad-request', 'done is true or false')
       return reconcileRun(member.companyId, own.r, own.run, key, body.done, member.userId)
     },

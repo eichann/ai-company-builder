@@ -1,3 +1,4 @@
+import { OUTSIDE_WORK_RUN_STEP } from '../../shared/core/ai-runs'
 import { boundedShelfPrompt } from '../shared/skill-shelf'
 import { JOB_PC_STEP } from '../../shared/core/jobs'
 import { aiTurnStepAllowsRecordCall, aiTurnStepAllowsRecordTool, aiTurnStepCreateTypes, aiTurnStepDefinition, isAiTurnStep } from '../shared/ai-turn-steps/registry'
@@ -635,7 +636,7 @@ export async function startChatServer(config: ChatServerConfig) {
       ? await Promise.resolve(config.createRecordTools({
         companyId, conversationId: appSessionId || crypto.randomUUID(), agent: authMode, actions: can.recordActions, companyRoot: companyRootPath || undefined,
         // A scheduled job's run: its token only with the run main holds (never an ordinary one).
-        ...(requestedStep === JOB_PC_STEP ? { requireRun: true } : {}),
+        ...(requestedStep === JOB_PC_STEP || requestedStep === OUTSIDE_WORK_RUN_STEP ? { requireRun: true } : {}),
         // An expired token is issued again only where the member is present: never an unattended step or run.
         ...(!aiTurnStep && requestedStep === undefined ? { renewExpired: true } : {}),
         // The department on screen: where a request for someone else goes (records.md "Where the AI puts a request").
@@ -909,7 +910,7 @@ export async function startChatServer(config: ChatServerConfig) {
     if (turnStop?.toolStopped('other') === 'all') chatTurns.abort(info => info.companyId === companyId, 'stopped-by-admin')
     // A job's run lost while this turn was being prepared (stage 4b-2, jobs.md "Fail closed": a renew refused, the watch's
     // window, a refused call): main's stop found no turn to stop then, so the run's ceiling is asked again now it is tracked.
-    if (requestedStep === JOB_PC_STEP && (!appSessionId || !config.pluginStepTools?.(appSessionId, requestedStep))) {
+    if ((requestedStep === JOB_PC_STEP || requestedStep === OUTSIDE_WORK_RUN_STEP) && (!appSessionId || !config.pluginStepTools?.(appSessionId, requestedStep))) {
       chatTurns.abort(info => info.appSessionId === appSessionId, 'job-ended')
     }
     let result

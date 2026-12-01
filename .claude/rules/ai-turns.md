@@ -553,6 +553,18 @@ so empty 「新しい相談」 never pile up. Tests: `aiTurns.test.ts`, `tests/u
 `?autoturn=taken`). Test: `client/tests/job-runs.test.ts`, `aiTurns.test.ts`
 (mutation-checked).
 
+## An outside work's run (server `outside-works.md` "The responsible member's PC")
+
+An event-started outside work is a candidate of the same queue (`aiTurnQueue`'s `outsideWorks`, id `ow:<work id>`,
+`job: true` and `outsideWork: true`), run by the same runner and hidden consultation with step `outside-work`
+(`OUTSIDE_WORK_RUN_STEP`). main's claim (`claims.ts`) routes such an id to `outside-work-runs.ts` after the same
+refusals as a job (main window, emergency stop, `recordActions`, the stop policy confirmed, 「自動で進める」 on): `POST
+/outside-work-claims`, held with a job's fail-closed guard, one confirmation before the AI starts. Only the work's two
+tools (`outside_work_read`, `outside_work_write`, `outside-work-tools.ts`, bound to the work held — the AI names no id),
+no built-in tool, no Drive, writes nowhere on the PC; its token only with the run (`requireRun`). Settle: read the work;
+drafted → done, anything else done too (the server hands it to a person), unreadable → `temporary`. Test:
+`client/tests/outside-work-runs.test.ts`.
+
 ## Not yet
 
 Other AI-turn kinds (each is one step file, "Steps"); the company setting itself (S6); notifications (S5).
