@@ -19,11 +19,13 @@
 import type Database from 'better-sqlite3'
 import { BUILTIN_CONNECTORS } from '../../shared/core/builtin-connectors'
 import { SLACK_CALLBACK_PATH, SLACK_HOST, slackEventsPath } from '../../shared/core/slack'
-import { nodeHmacSigner } from '../adapters/hmac'
+import { nodeHmacSigner, nodeWebhookSigner } from '../adapters/hmac'
 import { sqliteSlackData } from '../adapters/sqlite/slack'
+import { sqliteWebhookEndpointDirectory } from '../adapters/sqlite/webhooks'
 import type { PracticeUpstream } from '../lib/config'
 import type { AccountDirectory } from '../ports/accounts'
 import type { Clock, IdGenerator } from '../ports/clock'
+import type { Transactions } from '../ports/transactions'
 import type { CompanyDataSource } from '../ports/company-data'
 import type { InboxSource } from '../ports/inbox'
 import type { NotificationRow } from '../ports/notifications'
@@ -34,6 +36,8 @@ import { createSlackChat } from '../services/slack-chat'
 import { createSlackClient } from '../services/slack-client'
 import { createSlackConnector } from '../services/slack-connector'
 import { createSlackEvents, type SlackSignal } from '../services/slack-events'
+import { createWebhooks } from '../services/webhooks'
+import type { PluginShelf } from '../services/plugin-shelf'
 import { createSlackNames } from '../services/slack-names'
 import { createSlackNotices } from '../services/slack-notices'
 import { createThreadService } from '../services/threads'
@@ -129,6 +133,9 @@ export interface ConnectorsLaneDeps {
   readsIncoming(companyId: string, userId: string): boolean
   /** The company's own mail domains (the inbox's, lane B; called after construction only): 身内 by mail. */
   internalDomains(companyId: string): readonly string[]
+  transactions: Transactions
+  /** The plugin shelf: webhooks reads a connector's declaration (`events`, `signature`) and its stops. */
+  shelf: Pick<PluginShelf, 'find' | 'isStopped'>
 }
 
 export function wireConnectorsLane(deps: ConnectorsLaneDeps) {
@@ -220,8 +227,15 @@ export function wireConnectorsLane(deps: ConnectorsLaneDeps) {
     writingKeyOf: (member, role, thread) => writingSamples.keyForThread(member, role, thread),
   })
 
+  // Webhooks (webhooks.md): mouths outside services send events to, by their connector's declaration.
+  const webhooks = createWebhooks({
+    companyData, directory: sqliteWebhookEndpointDirectory(deps.conn), clock, ids, transactions: deps.transactions,
+    signer: nodeWebhookSigner, vault: brokerVault, shelf: deps.shelf, publicUrl: deps.publicUrl,
+  })
+
   return {
     connectorRoles: deps.core.connectorRoles,
+    webhooks,
     coreConnectors,
     threads,
     writingSamples,

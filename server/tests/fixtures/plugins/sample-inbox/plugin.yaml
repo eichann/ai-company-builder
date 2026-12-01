@@ -1,0 +1,36 @@
+# A contract-3 connector that tells ACB what happened (webhooks.md): a fictional
+# inbox whose events come by Standard Webhooks, each field typed. Used by the
+# webhooks tests only.
+id: sample-inbox
+label: 見本の受信箱
+version: 1.0.0
+kind: official
+contract: 3
+service: sample-inbox
+base_url: https://inbox.sample.example/api
+auth: { type: company_key, header: authorization, format: bearer, slots: [read, act] }
+account_info: { method: GET, path: /account, id_field: account_id, environment_field: environment, expected_environment: staging }
+actor: { member_header: X-ACB-Actor }
+calls:
+  read_thread:
+    label: 問い合わせを読む
+    kind: read
+    path: "/threads/{id}"
+    inputs:
+      id: { kind: id, class: normal }
+    returns:
+      thread_ref: { class: normal, keep: pointer }
+      status: { class: normal, keep: summary }
+events:
+  mail_arrived:
+    fields:
+      thread_ref: { class: normal, keep: pointer, kind: id, required: true }
+      message_ref: { class: normal, keep: pointer, kind: id }
+      queue: { class: normal, keep: summary, kind: code, values: [cs, sales] }
+      priority: { class: normal, keep: summary, kind: number }
+      urgent: { class: normal, keep: summary, kind: boolean }
+      due: { class: normal, keep: summary, kind: date }
+  thread_closed:
+    fields:
+      thread_ref: { class: normal, keep: pointer, kind: id, required: true }
+signature: { scheme: standard_webhooks, max_age: 5m }

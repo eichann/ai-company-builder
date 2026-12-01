@@ -11,6 +11,7 @@ import { randomBytes } from 'crypto'
 import { initDatabase } from '../../src/db'
 import { sqliteKeyBrokerRepository } from '../../src/adapters/sqlite/key-broker'
 import { localSecretCipher } from '../../src/adapters/local-secret-cipher'
+import { sqliteWebhookSecretRewrap } from '../../src/adapters/sqlite/webhooks'
 import { BrokerDisabledError, createBrokerVault } from '../../src/services/broker-vault'
 import type { BrokerKeyRow } from '../../src/ports/key-broker'
 
@@ -78,6 +79,44 @@ describe('the broker vault', () => {
     const onlyNew = createBrokerVault({ brokerKeys: w.brokerKeys, brokerCipher: { enabled: true, cipher: localSecretCipher(newKek) } })
     expect(await onlyNew.reveal('c1', 'k1')).toBe(FAKE_KEY)
     expect(await onlyNew.reveal('c2', 'k2')).toBe(FAKE_KEY)
+  })
+
+  it('a new KEK: rewrapAll also keeps webhook endpoints\' signing secrets (current and previous) readable', async () => {
+    const w = world()
+    const secrets = sqliteWebhookSecretRewrap(w.conn)
+    const vault = createBrokerVault({ brokerKeys: w.brokerKeys, brokerCipher: { enabled: true, cipher: localSecretCipher(w.kek) }, webhookSecrets: secrets })
+    const ctx = { purpose: 'acb-webhook-endpoint' as const, companyId: 'c1', id: 'wh_1' }
+    const current = await vault.sealConnector(ctx, 'whsec_current-NOT-REAL')
+    const previous = await vault.sealConnector(ctx, 'whsec_previous-NOT-REAL')
+    w.conn.prepare(`INSERT INTO webhook_endpoints (id, company_id, plugin_id, connection_id, secret_sealed, previous_secret_sealed, previous_valid_until,
+      secret_set_at, secret_set_by, created_at, created_by, updated_at, updated_by) VALUES ('wh_1', 'c1', 'p', 'c', ?, ?, '2999-01-01T00:00:00.000Z', ?, 'u', ?, 'u', ?, 'u')`)
+      .run(JSON.stringify(current), JSON.stringify(previous), w.at, w.at, w.at)
+    const newKek = randomBytes(32)
+    const rotating = createBrokerVault({ brokerKeys: w.brokerKeys, brokerCipher: { enabled: true, cipher: localSecretCipher(newKek, [w.kek]) }, webhookSecrets: secrets })
+    expect(await rotating.rewrapAll()).toEqual({ rewrapped: 2, current: 0, failed: 0 })
+    const onlyNew = createBrokerVault({ brokerKeys: w.brokerKeys, brokerCipher: { enabled: true, cipher: localSecretCipher(newKek) } })
+    const [now] = secrets.all().filter(s => s.which === 'current')
+    const [before] = secrets.all().filter(s => s.which === 'previous')
+    expect(await onlyNew.openConnector(ctx, now.sealed)).toBe('whsec_current-NOT-REAL')
+    expect(await onlyNew.openConnector(ctx, before.sealed)).toBe('whsec_previous-NOT-REAL')
+    expect(now.sealed.ciphertext).toBe(current.ciphertext)
+  })
+
+  it('a re-wrap never brings back a secret rotated or revoked while it ran', async () => {
+    const w = world()
+    const real = sqliteWebhookSecretRewrap(w.conn)
+    const vault = createBrokerVault({ brokerKeys: w.brokerKeys, brokerCipher: { enabled: true, cipher: localSecretCipher(w.kek) } })
+    const ctx = { purpose: 'acb-webhook-endpoint' as const, companyId: 'c1', id: 'wh_1' }
+    const old = await vault.sealConnector(ctx, 'whsec_old-NOT-REAL')
+    const revokedTo = await vault.sealConnector(ctx, 'whsec_new-NOT-REAL')
+    w.conn.prepare(`INSERT INTO webhook_endpoints (id, company_id, plugin_id, connection_id, secret_sealed, secret_set_at, secret_set_by, created_at, created_by,
+      updated_at, updated_by) VALUES ('wh_1', 'c1', 'p', 'c', ?, ?, 'u', ?, 'u', ?, 'u')`).run(JSON.stringify(old), w.at, w.at, w.at)
+    // The owner revokes between the read and the write of the re-wrap.
+    const racing = { all: () => { const items = real.all(); w.conn.prepare('UPDATE webhook_endpoints SET secret_sealed = ? WHERE id = ?').run(JSON.stringify(revokedTo), 'wh_1'); return items }, save: real.save }
+    const rotating = createBrokerVault({ brokerKeys: w.brokerKeys, brokerCipher: { enabled: true, cipher: localSecretCipher(randomBytes(32), [w.kek]) }, webhookSecrets: racing })
+    expect(await rotating.rewrapAll()).toEqual({ rewrapped: 0, current: 0, failed: 0 })
+    const [now] = real.all()
+    expect(now.sealed).toEqual(revokedTo)
   })
 
   it('without a KEK the broker is off and says why; nothing is sealed or revealed', async () => {

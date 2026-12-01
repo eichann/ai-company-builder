@@ -87,6 +87,7 @@ import { createAgentPolicyService } from './services/agent-policy'
 import { createSecondOpinionSettingService } from './services/second-opinion-setting'
 import { createPushChannel } from './services/push-channel'
 import { createBrokerVault } from './services/broker-vault'
+import { sqliteWebhookSecretRewrap } from './adapters/sqlite/webhooks'
 import { createKeyBrokerService } from './services/key-broker'
 import { createBrokerTokenService } from './services/broker-tokens'
 import { createOwnBrokerKeyService } from './services/own-broker-keys'
@@ -267,7 +268,8 @@ export function createServices(conn: Database.Database, brokerCipher: BrokerCiph
     companyFolders,
     managedFolders: permissionViews.managedFolders,
   })
-  const brokerVault = createBrokerVault({ ...repos, brokerCipher })
+  // Webhook endpoints' signing secrets are re-wrapped with the keys (webhooks.md).
+  const brokerVault = createBrokerVault({ ...repos, brokerCipher, webhookSecrets: sqliteWebhookSecretRewrap(conn) })
   // Staging only: HubSpot's connections may go to the fake HubSpot (never in production: lib/config.ts).
   const practice = options.practiceUpstreams ?? PRACTICE_UPSTREAMS
   const practiceList = practice.state === 'on' ? practice.upstreams : []
@@ -774,6 +776,7 @@ export function createServices(conn: Database.Database, brokerCipher: BrokerCiph
     conn, core: coreConnectors, ...shared, brokerVault, upstream, practiceList, memberOAuth,
     isMember: (companyId, userId) => access.memberOf(companyId, userId) !== null,
     operatorStopped: connectorId => pluginShelf.isStopped(connectorId, ''),
+    shelf: pluginShelf,
     readsIncoming: readIncoming.on,
     // The inbox (lane B) is built below: called only after construction.
     internalDomains: companyId => inboxLane.inbox.internalDomains(companyId),
@@ -949,6 +952,8 @@ export function createServices(conn: Database.Database, brokerCipher: BrokerCiph
       // 「ブラウザ操作」 recordings past their 30 days (agent-browser.md "Recording"): every company.
       expireBrowserRecordings: companyId => browserRecordings.expire(companyId),
       expireBrowserSkillDrafts: companyId => browserSkillDrafts.expire(companyId),
+      // Received webhook events past their 30 days (webhooks.md), whether new ones arrive or not: every company.
+      expireWebhookEvents: companyId => connectorsLane.webhooks.expire(companyId),
       // The holding place's retention (private-folders.md "Holding: the member's upload"): every company.
       // First a take-in a stopped process left halfway is settled (private-folders.md "Holding: review").
       sweepHolding: async companyId => { await holdingReview.settleStale(companyId); return privateHolding.sweep(companyId) },

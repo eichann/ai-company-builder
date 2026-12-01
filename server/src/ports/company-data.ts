@@ -50,6 +50,7 @@ import type { TaskSettingsRepository } from './task-settings'
 
 // Lanes (server.md "Lane markers"): add only right under your lane's ▼.
 // lane A ▼
+import type { WebhookRepository } from './webhooks'
 // lane A ▲
 // lane B ▼
 import type { IdentityRepository } from './identities'
@@ -119,6 +120,8 @@ export interface CompanyData {
   readonly skillShelf: SkillShelfRepository
   // Lanes (server.md "Lane markers"): add only right under your lane's ▼.
   // lane A ▼
+  /** Webhooks: mouths outside services send events to, and the events kept (ports/webhooks.ts, webhooks.md). */
+  readonly webhooks: WebhookRepository
   // lane A ▲
   // lane B ▼
   /** Matching people and companies (名寄せ): identities, proposals, history (ports/identities.ts, identity.md). */

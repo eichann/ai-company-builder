@@ -198,7 +198,8 @@ construction, not by remembering a check (owner plan 0.13–0.14).
   members' hourly download counts, the rules' read-only queries; `security-alerts.md`) and
   `skillShelf` (the Skill shelf of a company without the shared folder: items, versions, history, requests to publish;
   `plugins.md` "The Skill shelf") and `holding` / `holdingItems` (holding tickets, and what members handed over with
-  them: items and their files; `adapters/sqlite/holding.ts`, `private-folders.md` "Access removed", "Holding: the member's upload").
+  them: items and their files; `adapters/sqlite/holding.ts`, `private-folders.md` "Access removed", "Holding: the member's upload") and
+  `webhooks` (webhook endpoints and the events they took: `adapters/sqlite/webhooks.ts`, `webhooks.md`).
   Every company table has `company_id`, and handle statements filter by it directly. New tables
   (stage 4: types, company map, state engine…) are created behind the handle from the start,
   with `company_id`.
@@ -234,7 +235,8 @@ construction, not by remembering a check (owner plan 0.13–0.14).
   company's handle) and a key-broker token by hash. A member's holding tickets are found by their own user id across companies
   (`HoldingTicketLookup`: a person who left the company has no membership to find it by; `private-folders.md` "Holding:
   the member's upload"). A Google Picker pick ticket is found the same way, by its
-  sha256 (`sqlitePickTicketDirectory`, `google-drive.md`). The OAuth `state` names its company and is
+  sha256 (`sqlitePickTicketDirectory`, `google-drive.md`). A webhook delivery's company is found by its endpoint id
+  (`WebhookEndpointDirectory`, `webhooks.md`: the id is 256 random bits; everything after goes through that company's handle). The OAuth `state` names its company and is
   looked up only inside it by the sha256 of the whole value (`member-oauth.md`).
 - Do not add a repository method that reads or writes a company's rows without its company
   (`findById(id)`, `delete(id)`…); "the service checked first" is the old pattern this replaces.
@@ -429,6 +431,10 @@ GET  /api/config                                  setup state (no auth)
                               POST …/attachments, GET|DELETE …/attachments/:sha256,
                               POST …/send, POST …/resolve, POST …/discard  outbound-mail.ts
                                                                 (送るもの: outbound-mail.md)
+/api/webhooks                 POST /:endpointId — public: an outside service's event, Standard Webhooks with its endpoint's
+                              secret (webhooks.md)                       webhooks.ts
+/api/companies/:companyId     GET|POST /webhook-endpoints, POST /webhook-endpoints/:endpointId/secret | revoke,
+                              PUT /webhook-endpoints/:endpointId/enabled (owner/admin)   webhooks.ts
 /api/oauth                    GET /google/callback — public: Google sends the browser back;
                               the state finds the company (google-connector.md)  oauth.ts
                               GET|PUT /google/minutes-folder, POST /me/minutes/check,
