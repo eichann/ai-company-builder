@@ -87,4 +87,9 @@ export function migrateOutsideWorkEvents(conn: Database.Database): void {
   conn.exec('CREATE UNIQUE INDEX IF NOT EXISTS idx_outside_works_event ON outside_works(company_id, event_id, plugin_id, work) WHERE event_id IS NOT NULL')
   conn.exec('CREATE INDEX IF NOT EXISTS idx_outside_works_subject ON outside_works(company_id, plugin_id, work, subject, state)')
   if (!cols('outside_events').has('routed_work_id')) conn.exec('ALTER TABLE outside_events ADD COLUMN routed_work_id TEXT')
+  // The works a kind's events start per company day (outside-works.md "The day's cap"): over it the events wait.
+  if (!cols('outside_work_routes').has('daily_cap')) conn.exec('ALTER TABLE outside_work_routes ADD COLUMN daily_cap INTEGER NOT NULL DEFAULT 50')
+  // What a route waits for (its start_on and connector): the cleanup never removes an event still waiting for it.
+  if (!cols('outside_work_routes').has('start_on')) conn.exec("ALTER TABLE outside_work_routes ADD COLUMN start_on TEXT NOT NULL DEFAULT '[]'")
+  if (!cols('outside_work_routes').has('connector_id')) conn.exec("ALTER TABLE outside_work_routes ADD COLUMN connector_id TEXT NOT NULL DEFAULT ''")
 }

@@ -74,6 +74,11 @@ import {
   pluginRolesSchema,
   pluginSchema,
   pluginStepSkillsSchema,
+  webhookEndpointsSchema,
+  webhookEndpointSchema,
+  webhookCreatedSchema,
+  outsideWorkRoutesSchema,
+  outsideWorksSchema,
   privateFolderSchema,
   privateFoldersSchema,
   pushRejectionPageSchema,
@@ -1702,6 +1707,36 @@ export const JOB_START_PAGE = 50
  * round-trips (`ADMIN_JOB_SCHEMAS`, stage 4b-0.5), never what the shared parser reads.
  */
 const JOB_READS = { headers: { [JOB_SCHEMAS_HEADER]: ADMIN_JOB_SCHEMAS.join(',') } }
+
+// ---------------------------------------------------------------------------
+// 外から届く知らせ (owners / admins; webhooks.md, outside-works.md)
+// ---------------------------------------------------------------------------
+
+export type { OutsideWorkRouteView, OutsideWorkView } from '../../../shared/types/outside-works'
+export type { OutsideEventView, WebhookEndpointCreated, WebhookEndpointView, WebhookEndpointsAnswer } from '../../../shared/types/webhooks'
+
+const outsideBase = (companyId: string) => `/api/companies/${enc(companyId)}`
+
+export const outsideApi = {
+  /** The endpoints and the newest received events (`before` for the next page). */
+  endpoints: (companyId: string, before?: string) =>
+    getData(`${outsideBase(companyId)}/webhook-endpoints${before ? `?before=${enc(before)}` : ''}`, webhookEndpointsSchema),
+  /** A new endpoint for a connector: its URL and its secret, shown this once. */
+  createEndpoint: (companyId: string, pluginId: string) =>
+    getData(`${outsideBase(companyId)}/webhook-endpoints`, webhookCreatedSchema, { method: 'POST', body: { pluginId } }),
+  /** A normal rotation: the secret before still signs for a while. */
+  rotateSecret: (companyId: string, endpointId: string, secretVersion: number) =>
+    getData(`${outsideBase(companyId)}/webhook-endpoints/${enc(endpointId)}/secret`, webhookCreatedSchema, { method: 'POST', body: { secretVersion } }),
+  /** An emergency: the secret before stops at once. */
+  revokeSecret: (companyId: string, endpointId: string, secretVersion: number) =>
+    getData(`${outsideBase(companyId)}/webhook-endpoints/${enc(endpointId)}/revoke`, webhookCreatedSchema, { method: 'POST', body: { secretVersion } }),
+  setEndpointEnabled: (companyId: string, endpointId: string, enabled: boolean) =>
+    getData(`${outsideBase(companyId)}/webhook-endpoints/${enc(endpointId)}/enabled`, webhookEndpointSchema, { method: 'PUT', body: { enabled } }),
+  routes: (companyId: string) => getData(`${outsideBase(companyId)}/outside-work-routes`, outsideWorkRoutesSchema),
+  setRoute: (companyId: string, pluginId: string, work: string, body: { responsibleUserId: string; enabled: boolean; dailyCap?: number }) =>
+    getData(`${outsideBase(companyId)}/plugins/${enc(pluginId)}/works/${enc(work)}/route`, outsideWorkRoutesSchema, { method: 'PUT', body }),
+  works: (companyId: string) => getData(`${outsideBase(companyId)}/outside-works?scope=all`, outsideWorksSchema),
+}
 
 export const jobsApi = {
   list: (companyId: string) => getData(`/api/companies/${enc(companyId)}/jobs`, jobListSchema, JOB_READS),

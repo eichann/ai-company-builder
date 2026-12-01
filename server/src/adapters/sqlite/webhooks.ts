@@ -17,10 +17,11 @@ interface EndpointDbRow {
 interface EventDbRow {
   id: string; plugin_id: string; plugin_version: string; plugin_fingerprint: string; connection_id: string; endpoint_id: string | null
   external_id: string; envelope_version: number; type: string; occurred_at: string; received_at: string; fields: string
+  state: string; routed_work_id: string | null
 }
 
 const ENDPOINT_COLUMNS = 'id, plugin_id, connection_id, enabled, secret_version, previous_valid_until, ignored_count, ignored_last_type, ignored_last_at, created_at, created_by, secret_set_at, secret_set_by, updated_at, updated_by'
-const EVENT_COLUMNS = 'id, plugin_id, plugin_version, plugin_fingerprint, connection_id, endpoint_id, external_id, envelope_version, type, occurred_at, received_at, fields'
+const EVENT_COLUMNS = 'id, plugin_id, plugin_version, plugin_fingerprint, connection_id, endpoint_id, external_id, envelope_version, type, occurred_at, received_at, fields, state, routed_work_id'
 const endpointOf = (r: EndpointDbRow): WebhookEndpointRow => ({
   id: r.id, pluginId: r.plugin_id, connectionId: r.connection_id, enabled: r.enabled === 1, secretVersion: r.secret_version,
   previousValidUntil: r.previous_valid_until, ignoredCount: r.ignored_count, ignoredLastType: r.ignored_last_type, ignoredLastAt: r.ignored_last_at,
@@ -30,7 +31,7 @@ const endpointOf = (r: EndpointDbRow): WebhookEndpointRow => ({
 const eventOf = (r: EventDbRow): OutsideEventRow => ({
   id: r.id, pluginId: r.plugin_id, pluginVersion: r.plugin_version, pluginFingerprint: r.plugin_fingerprint, connectionId: r.connection_id,
   endpointId: r.endpoint_id, externalId: r.external_id, envelopeVersion: r.envelope_version, type: r.type, occurredAt: r.occurred_at,
-  receivedAt: r.received_at, fields: r.fields,
+  receivedAt: r.received_at, fields: r.fields, state: r.state, routedWorkId: r.routed_work_id,
 })
 const sealedText = (s: SealedSecret) => JSON.stringify(s)
 const sealedOf = (s: string | null): SealedSecret | null => (s === null ? null : JSON.parse(s) as SealedSecret)
@@ -96,9 +97,12 @@ export function sqliteWebhookRepository(conn: Database.Database, companyId: stri
     },
     expire(before) {
       // Never an event whose work is not settled (outside-works.md): it stays while its work is open, stopped or waits for a person.
+      // Nor one still waiting for an enabled route (the day's cap, outside-works.md): waiting is never dropped.
       return conn.prepare(`DELETE FROM outside_events WHERE company_id = ? AND received_at < ? AND NOT (routed_work_id IS NOT NULL AND EXISTS (
-          SELECT 1 FROM outside_works w WHERE w.company_id = ? AND w.id = outside_events.routed_work_id AND w.state IN ('open', 'stopped', 'needs_person')))`)
-        .run(companyId, before, companyId).changes
+          SELECT 1 FROM outside_works w WHERE w.company_id = ? AND w.id = outside_events.routed_work_id AND w.state IN ('open', 'stopped', 'needs_person')))
+          AND NOT (state = 'received' AND EXISTS (SELECT 1 FROM outside_work_routes r WHERE r.company_id = ? AND r.enabled = 1 AND r.connector_id = outside_events.plugin_id
+            AND r.enabled_at < outside_events.received_at AND outside_events.type IN (SELECT value FROM json_each(r.start_on))))`)
+        .run(companyId, before, companyId, companyId).changes
     },
     events(page) {
       if (page.externalId !== undefined) {

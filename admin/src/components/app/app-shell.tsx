@@ -9,6 +9,7 @@ import {
   BookOpenText,
   Buildings,
   CalendarCheck,
+  Tray,
   CaretUpDown,
   Check,
   Desktop,
@@ -94,6 +95,8 @@ export const NAV_ITEMS: NavItem[] = [
   { segment: 'integrations', label: 'つなぎ先', icon: PlugsConnected, visible: (c) => c.isAdmin },
   // 定期の仕事 (owners and admins; jobs.md "The screens", PR 4): approving and stopping is day-to-day work.
   { segment: 'jobs', label: '定期の仕事', icon: CalendarCheck, visible: (c) => c.isAdmin },
+  // 外から届く知らせ (owners and admins; outside-works.md): endpoints, who each kind of work goes to, what came.
+  { segment: 'outside', label: '外から届く知らせ', icon: Tray, visible: (c) => c.isAdmin },
 ]
 
 /** 「詳しい設定」: owners and admins (owner decision 2026-11-02: shown to admins, tucked away). */

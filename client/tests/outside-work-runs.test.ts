@@ -18,6 +18,8 @@ function world(answers: Partial<Record<string, { status: number; data: unknown }
   const stopped: string[] = []
   const holds = new Map<string, object>()
   let lost: (() => void) | null = null
+  let clockMs = 1_000_000
+  const timers: Array<{ fn: () => void; at: number }> = []
   const runs = createOutsideWorkRuns({
     deviceId: 'device-test-1',
     session: async (_c, method, path, body) => {
@@ -25,7 +27,7 @@ function world(answers: Partial<Record<string, { status: number; data: unknown }
       const a = answers[`${method} ${path}`]
       if (a) return a
       if (path === '/me/outside-work-turns') return { status: 200, data: { turns: [TURN] } }
-      if (path === '/outside-work-claims') return { status: 201, data: { run: { id: 'run-1', generation: 1 } } }
+      if (path === '/outside-work-claims') return { status: 201, data: { run: { id: 'run-1', generation: 1, createdAt: '2026-12-01T00:00:00.000Z', updatedAt: '2026-12-01T00:00:00.000Z' } } }
       return null
     },
     hold: (_c, key, _conv, _run, onLost) => { const h = {}; holds.set(key, h); lost = onLost; return h },
@@ -34,8 +36,11 @@ function world(answers: Partial<Record<string, { status: number; data: unknown }
     clockStamp: () => ({ mono: 0, wall: 0 }),
     finishRun: async (_c, key, failure) => { finished.push({ key, failure }); holds.delete(key); return { status: 200 } },
     stopTurn: c => stopped.push(c),
+    now: () => clockMs,
+    schedule: (fn, ms) => { timers.push({ fn, at: clockMs + ms }) },
   })
-  return { runs, calls, finished, stopped, holds, lose: () => lost?.() }
+  const advance = (ms: number) => { clockMs += ms; for (const t of timers.splice(0)) if (t.at <= clockMs) t.fn(); else timers.push(t) }
+  return { runs, calls, finished, stopped, holds, lose: () => lost?.(), advance }
 }
 
 test('the list is parsed strictly: a malformed work is left out, never guessed', () => {
@@ -114,4 +119,21 @@ test('the tools reach only the work held: no id from the AI', async () => {
   await tools.execute('outside_work_write', { input: { body: 'こんにちは' } })
   assert.equal(JSON.parse(await tools.execute('outside_work_read', { workId: 'w2' })).error, '入力が正しくありません。')
   assert.deepEqual(paths, ['/outside-works/w1/read', '/outside-works/w1/write'])
+})
+
+test("the AI is stopped a minute before the run's 15 minutes (counted on the server's clock); too late a claim starts nothing", async () => {
+  const w = world()
+  await w.runs.turns(CO)
+  assert.equal((await w.runs.claim(CO, 'ow:w1', 'conv-1')).claimed, true)
+  w.advance(13 * 60_000)
+  assert.deepEqual(w.stopped, [])
+  w.advance(60_000 + 1)
+  assert.deepEqual(w.stopped, ['conv-1'])
+  assert.deepEqual(w.finished.at(-1), { key: 'ow:w1', failure: { class: 'bad-input', code: 'TIME_LIMIT' } })
+  assert.equal(w.runs.toolsOf('conv-1', 'outside-work'), null)
+  // A re-claim of a run first claimed 14.5 minutes ago (the server's own times): nothing starts.
+  const late = world({ 'POST /outside-work-claims': { status: 200, data: { run: { id: 'run-1', generation: 2, createdAt: '2026-12-01T00:00:00.000Z', updatedAt: '2026-12-01T00:14:30.000Z' } } } })
+  await late.runs.turns(CO)
+  assert.deepEqual(await late.runs.claim(CO, 'ow:w1', 'conv-2'), { claimed: false, reason: 'unavailable' })
+  assert.deepEqual(late.finished, [{ key: 'ow:w1', failure: { class: 'bad-input', code: 'TIME_LIMIT' } }])
 })

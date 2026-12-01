@@ -46,6 +46,14 @@ export type AiRunSubjectKind = typeof AI_RUN_SUBJECT_KINDS[number]
  * subject kind `outside-work`, id the work's. It reaches the work's own read and write only.
  */
 export const OUTSIDE_WORK_RUN_STEP = 'outside-work'
+/**
+ * An outside work's run is a hard 15 minutes from its first claim (like a scheduled job's approved minutes): after it no
+ * call goes through, the renew is refused and the work waits for a person (`TIME_LIMIT`). The app stops its AI a minute before.
+ */
+export const OUTSIDE_WORK_RUN_LIMIT_MS = 15 * 60_000
+/** Works a kind of work's events start per company day by default (owners / admins change it, 1–`OUTSIDE_WORK_DAILY_CAP_MAX`). */
+export const OUTSIDE_WORK_DAILY_CAP_DEFAULT = 50
+export const OUTSIDE_WORK_DAILY_CAP_MAX = 1000
 
 /**
  * A run's state changes, kept per run in order (`ai_run_events`): the run's row is overwritten, so

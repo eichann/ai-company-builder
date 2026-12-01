@@ -142,6 +142,9 @@ const TYPES: Record<string, string> = {
   JobOccurrences: '{ occurrences: JobOccurrenceView[] }',
   JobsStop: '{ stopped: boolean }',
   JobRetry: 'JobRetryResult',
+  WebhookEndpoints: 'WebhookEndpointsAnswer',
+  OutsideRoutes: '{ routes: OutsideWorkRouteView[] }',
+  OutsideWorks: '{ works: OutsideWorkView[] }',
 }
 
 /** Known, reported differences: `<call>: <field path>` of a ShapeReport error. */
@@ -323,6 +326,8 @@ beforeAll(async () => {
   app.route('/api/companies/:companyId', pluginsRoute)
   app.route('/api/companies/:companyId', googleRoute)
   app.route('/api/companies/:companyId', coreConnectorsRoute)
+  app.route('/api/companies/:companyId', (await import('../../src/routes/webhooks')).webhookEndpointsRoute)
+  app.route('/api/companies/:companyId', (await import('../../src/routes/outside-works')).outsideWorksRoute)
   app.route('/api/companies/:companyId', (await import('../../src/routes/slack-connection')).slackRoute)
   app.route('/api/companies/:companyId', (await import('../../src/routes/minutes')).minutesRoute)
   app.route('/api/companies/:companyId', (await import('../../src/routes/records')).recordsRoute)
@@ -721,6 +726,12 @@ describe('admin API types (admin/src/lib/api.ts) match the server', () => {
       if (beforeMonday9) vi.useRealTimers()
     }
     await expectShape('JobsStop', USERS.owner, 'PUT', `${base}/jobs-stop`, { stopped: false })
+  })
+
+  it('外から届く知らせ (outside-works.md): the endpoints and events, who each kind goes to, the works', async () => {
+    await expectShape('WebhookEndpoints', USERS.owner, 'GET', `${base}/webhook-endpoints`)
+    await expectShape('OutsideRoutes', USERS.owner, 'GET', `${base}/outside-work-routes`)
+    await expectShape('OutsideWorks', USERS.owner, 'GET', `${base}/outside-works?scope=all`)
   })
 
   it('no field the admin reads is missing or of another type', () => {

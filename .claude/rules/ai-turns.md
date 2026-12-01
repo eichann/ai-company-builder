@@ -564,7 +564,8 @@ tools (`outside_work_read`, `outside_work_write`, `outside-work-tools.ts`, bound
 no built-in tool, no Drive, writes nowhere on the PC; its token only with the run (`requireRun`). Settle: read the work;
 drafted → done; still open and never read (the turn did not really run) → `temporary` `NOT_STARTED`; read but no draft,
 or stopped → done (the server hands it to a person); unreadable → `temporary`. A turn without its record token is refused
-(as a job's). Test:
+(as a job's). The AI stops a minute before the run's 15 minutes (`OUTSIDE_WORK_RUN_LIMIT_MS`, counted on the server's
+clock), finished `bad-input` `TIME_LIMIT`; a claim with less than that left starts nothing. Test:
 `client/tests/outside-work-runs.test.ts`.
 
 ## Not yet
