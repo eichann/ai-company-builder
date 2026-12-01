@@ -919,7 +919,7 @@ export function createServices(conn: Database.Database, brokerCipher: BrokerCiph
     features,
     workSwitches,
     // 見られる人 for the lists (records.md "Who can see it").
-    viewers: createViewersService({ ...repos, ...shared }),
+    viewers: createViewersService({ ...repos, ...shared, hasCompanyFolder: companyFolders.has }),
     // The server clock (notifications.md "The server clock"): started once per process by index.ts.
     serverClock: createServerClock({
       // Scheduled jobs (jobs.md): occurrences first for every company, then the runner, not awaited.

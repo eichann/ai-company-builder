@@ -48,7 +48,7 @@ import type { JobCandidateDiscardResult, JobCandidateResult, JobCandidateReviseR
 import type { JobRepeatAskSetting } from './job-repeat-asks'
 import type { QueuedJobTurn } from './ai-turn-steps/job'
 import type { WorkSwitch, WorkSwitchesResult } from './work-switches'
-import type { ViewersQuery, ViewersResult } from './viewers'
+import type { CanOpenResult, ViewersQuery, ViewersResult } from './viewers'
 import type { InviteSet, MeetingArrivalsResult, MeetingAutoReadResult, MeetingBundleQuestionResult, MeetingCardStateResult, MeetingInviteChoicesResult, MeetingInviteResult, MeetingPressResult, MinutesActionResult, MinutesNoticesResult } from './minutes-app'
 import type { MeetingAutoReadMode } from '../../shared/core/minutes'
 import type { JobCandidateInput } from '../../shared/core/job-proposals'
@@ -690,6 +690,7 @@ export interface IpcInvokeChannels {
   'workSwitches:set': { args: [companyId: string, which: WorkSwitch, on: boolean]; result: WorkSwitchesResult }
   // 見られる人 for the lists: the phrase per record id / company path, with the member's session.
   'viewers:get': { args: [companyId: string, query: ViewersQuery]; result: ViewersResult }
+  'viewers:canOpen': { args: [companyId: string, companyPath: string, userIds: string[]]; result: CanOpenResult }
   /** 「もう一度作る」 for a create HubSpot did not show (a person only); without `confirm` the server answers its warning. */
   'pluginOperations:recreate': { args: [companyId: string, pluginId: string, operationId: string, confirm: boolean, conversationId?: string]; result: PluginOperationResult }
   // 「今日の予定」 (calendar.md): the member's own meetings today, read by the server now (nothing stored).
@@ -1390,6 +1391,7 @@ export interface ElectronAPI {
   setWorkSwitch: Invoke<'workSwitches:set'>
   // 見られる人 for the lists.
   getViewers: Invoke<'viewers:get'>
+  canMembersOpen: Invoke<'viewers:canOpen'>
   recreatePluginOperation: Invoke<'pluginOperations:recreate'>
   // 「今日の予定」 for the task list (provider-neutral; no attendee address ever).
   getCalendarToday: Invoke<'calendar:today'>

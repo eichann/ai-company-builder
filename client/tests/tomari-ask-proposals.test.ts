@@ -26,12 +26,13 @@ import { createTomariStore } from '../electron/features/tomari/store'
 import { createChatServerConfig, type ChatServerConfigDeps } from '../electron/features/chat/server-config'
 import { turnToolsOf } from '../electron/features/chat/narrowed-turn'
 import { ASK_PROPOSAL_PART_TYPE, readAskProposalCard, type AskProposalCardRef } from '../shared/ask-proposals'
+import { showPlaceOf } from '../shared/show-to-person'
 import { NUDGE_TEXT_PART_TYPE, type NudgeTextCardRef } from '../shared/nudge-texts'
 import { appCardPartsOf, storedAppCardsOf } from '../shared/app-card-kinds'
 import type { AppCardPart } from '../shared/app-card'
 import { CONSULTATION_TOOLS } from '../shared/turn-tools'
 import { TOMARI_HANDED_TOOLS } from '../shared/tomari-tools'
-import { pressAskProposal, type AskProposalPort } from '../src/features/chat/api'
+import { pressAskProposal, type AskProposalPort } from '../src/features/chat/api/askProposal'
 
 const roots: string[] = []
 after(() => { for (const r of roots) removeTempDir(r) })
@@ -102,7 +103,7 @@ const CARD: AskProposalCardRef = {
   place: { folder: '営業部' }, basis: { recordId: BASIS, version: 7 }, at: '2026-11-30T10:00:00.000Z',
 }
 
-function fakePort(opts: { version?: number; notFound?: boolean; found?: Array<{ id: string; title: string; askedOfOthers?: true }>; searchFails?: boolean; me?: string } = {}) {
+function fakePort(opts: { version?: number; notFound?: boolean; found?: Array<{ id: string; title: string; askedOfOthers?: true }>; searchFails?: boolean; me?: string; openers?: string[]; linkable?: boolean; openFails?: boolean } = {}) {
   const created: unknown[] = []
   const read: string[] = []
   const port = {
@@ -114,6 +115,8 @@ function fakePort(opts: { version?: number; notFound?: boolean; found?: Array<{ 
     // The card read: it would tell the server the member opened the record — never used by the press.
     getRecordCard: async () => { throw new Error('the press must not open the record') },
     createTask: async (_c: string, input: unknown) => { created.push(input); return { success: true, recordId: 'task-made000001' } },
+    canMembersOpen: async (_c: string, _path: string, ids: string[]) => opts.openFails ? { success: false, offline: true, code: null, error: 'オフライン' }
+      : { success: true, canOpen: ids.filter(id => (opts.openers ?? ['user_ito']).includes(id)), linkable: opts.linkable ?? true },
   } as unknown as AskProposalPort
   return { port, created, read }
 }
@@ -149,6 +152,32 @@ test('an open やること of the same title is not asked again (a second press,
   // One not asked of someone else by the member (their own, one finished today) or a close title is not the same request.
   const g = fakePort({ found: [{ id: 'task-own', title: '見積もりの確認' }, { id: 'task-y', title: '見積もりの確認2', askedOfOthers: true }] })
   assert.equal((await pressAskProposal(CARD, CARD.title, g.port)).kind, 'done')
+})
+
+// 「人に見てもらう」 (U5, N19): the card carries the document; the press asks the server again and links it.
+const SHOW: AskProposalCardRef = { ...CARD, basis: null, due: null, title: '「提案.md」を見る', material: '営業部/提案.md' }
+
+test('「人に見てもらう」: the press asks again whether the person can open the document; only then the やること links it', async () => {
+  const ok = fakePort()
+  assert.equal((await pressAskProposal(SHOW, SHOW.title, ok.port)).kind, 'done')
+  assert.deepEqual(ok.created, [{ title: SHOW.title, assignee: 'user_ito', due: null, folder: '営業部', files: ['営業部/提案.md'] }])
+  for (const [opts, kind] of [[{ openers: [] }, 'cannot-open'], [{ linkable: false }, 'not-linkable'], [{ openFails: true }, 'error']] as const) {
+    const f = fakePort(opts)
+    assert.equal((await pressAskProposal(SHOW, SHOW.title, f.port)).kind, kind)
+    assert.deepEqual(f.created, [], kind)
+  }
+  // A card the AI drew carries no document and asks nothing about one.
+  const plain = fakePort({ openers: [] })
+  assert.equal((await pressAskProposal(CARD, CARD.title, plain.port)).kind, 'done')
+  assert.equal(JSON.stringify(plain.created).includes('files'), false)
+})
+
+test('「人に見てもらう」: a stored card never brings a document back; where it is seen comes from its department', () => {
+  const stored = readAskProposalCard(SHOW)
+  assert.equal(stored?.title, SHOW.title)
+  assert.equal(stored && "material" in stored, false)
+  assert.deepEqual(showPlaceOf('営業部/資料/提案.md'), { folder: '営業部' })
+  assert.deepEqual(showPlaceOf('全体メモ.md'), { wholeCompany: true })
 })
 
 test('the card is read strictly and survives the history (a save and a restart)', () => {

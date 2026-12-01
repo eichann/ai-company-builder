@@ -353,6 +353,7 @@ contract.invoke tomari:view
 contract.invoke tool-approval-response
 contract.invoke tools:start
 contract.invoke tools:stop
+contract.invoke viewers:canOpen
 contract.invoke viewers:get
 contract.invoke voice:cancel
 contract.invoke voice:capabilities
@@ -485,6 +486,7 @@ contract.type ElectronAPI.backupOpenFolder = backupOpenFolder: Invoke<'backup:op
 contract.type ElectronAPI.backupRestore = backupRestore: Invoke<'backup:restore'>
 contract.type ElectronAPI.beginRelay = beginRelay: Invoke<'relay:begin'>
 contract.type ElectronAPI.callPluginBridge = callPluginBridge: Invoke<'plugins:bridge'>
+contract.type ElectronAPI.canMembersOpen = canMembersOpen: Invoke<'viewers:canOpen'>
 contract.type ElectronAPI.cancelBrowserPlan = cancelBrowserPlan: Invoke<'browserPlans:cancel'>
 contract.type ElectronAPI.cancelBrowserWrite = cancelBrowserWrite: Invoke<'browserLines:cancelWrite'>
 contract.type ElectronAPI.cancelClaudeSignIn = cancelClaudeSignIn: Invoke<'claudeSignIn:cancel'>
@@ -1295,6 +1297,7 @@ contract.type IpcInvokeChannels.'tomari:view' = 'tomari:view': { args: [companyI
 contract.type IpcInvokeChannels.'tool-approval-response' = 'tool-approval-response': { args: [toolUseId: string, approved: boolean]; result: boolean }
 contract.type IpcInvokeChannels.'tools:start' = 'tools:start': { args: [toolPath: string, startCommand?: string, companyId?: string]; result: StartToolResult }
 contract.type IpcInvokeChannels.'tools:stop' = 'tools:stop': { args: [toolPath: string]; result: StopToolResult }
+contract.type IpcInvokeChannels.'viewers:canOpen' = 'viewers:canOpen': { args: [companyId: string, companyPath: string, userIds: string[]]; result: CanOpenResult }
 contract.type IpcInvokeChannels.'viewers:get' = 'viewers:get': { args: [companyId: string, query: ViewersQuery]; result: ViewersResult }
 contract.type IpcInvokeChannels.'voice:cancel' = 'voice:cancel': { args: [requestId: string]; result: void }
 contract.type IpcInvokeChannels.'voice:capabilities' = 'voice:capabilities': { args: []; result: VoiceCapabilities }
@@ -1716,6 +1719,7 @@ main.handle tomari:view @ features/tomari/conversation-ipc.ts (companyId)
 main.handle tool-approval-response @ features/agent-interactions/ipc.ts (toolUseId: string, approved: boolean)
 main.handle tools:start @ features/tools/ipc.ts (unsafeToolPath: string, startCommand: string = 'dev', companyId?: string)
 main.handle tools:stop @ features/tools/ipc.ts (toolPath: string)
+main.handle viewers:canOpen @ features/viewers/ipc.ts (companyId, companyPath, userIds)
 main.handle viewers:get @ features/viewers/ipc.ts (companyId, query)
 main.handle voice:cancel @ voice-input.ts (id: string)
 main.handle voice:capabilities @ voice-input.ts (<capabilities>)
@@ -1798,6 +1802,8 @@ preload beginRelay -> invoke relay:begin($0, $1, $2)
 preload beginRelay : (relayId: string, companyId: string, sessionId: string) => Promise<{ ok: boolean; wait?: true | undefined; }>
 preload callPluginBridge -> invoke plugins:bridge($0, $1, $2, $3)
 preload callPluginBridge : (companyId: string, plugin: PluginPackageRef, op: string, args: unknown) => Promise<PluginBridgeAnswer>
+preload canMembersOpen -> invoke viewers:canOpen($0, $1, $2)
+preload canMembersOpen : (companyId: string, companyPath: string, userIds: string[]) => Promise<CanOpenResult>
 preload cancelBrowserPlan -> invoke browserPlans:cancel($0, $1)
 preload cancelBrowserPlan : (companyId: string, planId: string) => Promise<BrowserPlanActAnswer>
 preload cancelBrowserWrite -> invoke browserLines:cancelWrite($0, $1)

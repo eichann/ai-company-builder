@@ -95,7 +95,11 @@ const sleep = (ms: number) => new Promise(resolve => setTimeout(resolve, ms))
 // ?tomari=maker|new: とまり is shown (main answers the review's target: the consultation that made the document, or a
 // new one); without it main answers nothing, as while とまり is hidden. window.__acbTomari records what the choice asked.
 const tomari = params.get('tomari')
-const tomariSeen: { targets: string[]; marks: Array<{ conversationId: string; text: string }>; handed: Array<{ document: string; words: string; mark: string }> } = { targets: [], marks: [], handed: [] }
+const tomariSeen: { targets: string[]; marks: Array<{ conversationId: string; text: string }>; handed: Array<{ document: string; words: string; mark: string }>; canOpenAsked: Array<{ document: string; ids: string[] }>; created: unknown[] } = { targets: [], marks: [], handed: [], canOpenAsked: [], created: [] }
+// 「人に見てもらう…」 (U5): the members, and who the server says could open the document (`?openers=` ids, comma-separated;
+// window.__acbOpeners changes the answer, e.g. someone who lost access before the press).
+let openers = (params.get('openers') ?? 'u-sato').split(',').filter(Boolean)
+Object.assign(window, { __acbOpeners: (ids: string[]) => { openers = ids } })
 Object.assign(window, { __acbTomari: tomariSeen, __acbSignIn: (id: string, email: string) => useAuthStore.setState({ user: { id, email, name: id, image: null, emailVerified: true } }) })
 const tomariAPI = tomari ? {
   getTomariReviewTarget: async (_companyId: string, document: string) => {
@@ -109,6 +113,16 @@ const tomariAPI = tomari ? {
   handTomariReview: async (_companyId: string, document: string, words: string, mark: string) => {
     tomariSeen.handed.push({ document, words, mark })
     return { ok: true as const, to: tomari === 'maker' ? 'consultation' as const : 'new' as const, waiting: true }
+  },
+  getAbsences: async () => ({ success: true as const, view: { mine: [], forMe: [] } as never, members: [{ userId: 'u-yamada', name: '山田' }, { userId: 'u-sato', name: '佐藤' }, { userId: 'u-ito', name: '伊藤' }] }),
+  canMembersOpen: async (_companyId: string, document: string, ids: string[]) => {
+    tomariSeen.canOpenAsked.push({ document, ids })
+    return { success: true as const, canOpen: ids.filter(id => openers.includes(id)), linkable: params.get('linkable') !== '0' }
+  },
+  getTaskList: async () => ({ success: true as const, data: { available: true, listDepartmentIds: null, me: 'u-yamada', items: [] } as never }),
+  createTask: async (_companyId: string, input: unknown) => {
+    tomariSeen.created.push(input)
+    return { success: true as const, recordId: 'task-made000001' }
   },
 } : {}
 
