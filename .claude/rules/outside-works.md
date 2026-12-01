@@ -1,0 +1,171 @@
+---
+paths:
+  - "server/src/services/outside-works.ts"
+  - "server/src/services/outside-polls.ts"
+  - "server/src/routes/outside-works.ts"
+  - "server/src/ports/outside-works.ts"
+  - "server/src/adapters/sqlite/outside-works.ts"
+  - "server/src/db/schema/outside-works.ts"
+  - "server/tests/integration/outside-works.test.ts"
+  - "server/tests/fixtures/plugins/sample-inbox-desk/**"
+---
+
+# Outside works: a read and one draft pinned to one outside subject
+
+Design memo 「外の出来事を受け取る口の設計（案）」 第3版 §4-2 – §4-4, §5, §8, §11 step 3 (owner-approved 2026-12-01).
+The first job is a CS reply draft: read the customer's thread, write **a draft** back; a person sends it (the
+connector declares no send). **No service name in this code** (D13): the subject, the calls and the stale codes are
+the business plugin's declaration (`works`), the shapes the connector's (`calls`, `result`, `polls`). Not here yet:
+the server clock running the poll (design §11 step 6), the admin screen for endpoints and routes (design §11 step 5).
+
+## The declaration (`works`, contract 3 business plugin; `parseWorkUses`, checked by `combineUse`)
+
+```yaml
+works:
+  reply:
+    label: 返事の下書き
+    subject: thread_ref              # the write's required `kind: id, class: normal` input naming the subject; the read's {id}
+    read: read_thread                # a read call the plugin uses, with {id}
+    version: thread_version          # a plain field the read returns (class normal, keep pointer)
+    write: create_draft              # an act call the plugin uses (idempotency: header); the connector must declare `result`
+    version_input: based_on_version  # the write's required `kind: id` input carrying the version the draft was made from
+    stale: { regenerate: [THREAD_CHANGED], stop: [THREAD_REPLIED, THREAD_CLOSED] }   # the write's refusal codes
+    start_on: [mail_arrived]         # optional: the connector's events that start one (each with `subject` as a required id field)
+```
+
+Closed choices and plain names only (owner rule §8-1). Combined into the manifest's `works`. `combineUse` also refuses a
+work whose write is not `nature: internal` or carries `decision: true` (**a work writes a draft — never a send, money or
+an irreversible write**), has `{id}` in its path, or takes any `kind: id` input besides `subject` and `version_input`
+(every id it sends is pinned by the server).
+
+## A work (`services/outside-works.ts`, tables `outside_works`, `outside_work_writes` behind the handle `outsideWorks`)
+
+- **Started** by a person who passes the read call's `who` (`POST /plugins/:pluginId/outside-works { work, subject }`;
+  the subject an `EXTERNAL_ID_RE`); they are its **responsible member**. It is bound to the connector's connection
+  of that moment (`connection_id`): after a new connection (another outside account) it is never read, written or
+  reconciled (409 `WORK_CONNECTION_CHANGED`) — the same ids may name something else there. Only they and their AI read or write it;
+  anyone else (another member, another member's AI) gets the same 404 `WORK_NOT_FOUND` as a work that does not
+  exist. Owners / admins may `GET` it and reconcile it.
+  A person cannot start one on a thread an event already opened a work of that kind for on the same connection
+  (409 `WORK_ALREADY_OPEN` with that work's id: no second draft for one thread).
+- **A work's read is used only inside a work**: `plugin-calls.ts` `read` refuses a call that is any work's `read`
+  (403 `CALL_IN_A_WORK`) unless asked by `outside-works.ts` (`inWork`), so the generic call routes
+  (`/plugins/:pluginId/calls/:call`, the AI's too) cannot point it at another subject.
+- **Pinned**: the read goes through the calls' gate (`plugin-calls.ts` `read`: step, records switch, `active()`, AI
+  stops, `who`, pace, account, access log) **with `{id}` = the work's subject**; the write's subject and
+  version inputs are **filled by the server** — a caller naming either gets 400 `WORK_INPUT_PINNED`. The version
+  the read returns is kept (`seen_version`, a compare-and-set on the open work and its attempt); no read, no write
+  (409 `WORK_READ_FIRST`).
+- **The write** (`plugin-calls.ts` `act`: the same gate, then one POST, never retried there): its idempotency key is
+  `acbw_` + sha256(`<work>.<version>.<attempt>`)[:48], **stored with the hash of the inputs before it is sent**
+  (`UNIQUE(company_id, work_id, attempt)`). The same attempt again: other inputs → 409 `WORK_RETRY_SAME_INPUT`
+  (never sent under that key); the very same inputs only after a 429 (`rate_limited`, the same key — **an attempt with a write keeps that
+  write's version**: a later read does not move `seen_version`, and the write is rebuilt from the stored version); a
+  write being sent by this process → 409 `WORK_WRITE_IN_FLIGHT`; a write left `pending` by a stopped server (not in
+  this process's in-flight set) is **looked up**, by the next write or by reconcile, never re-sent (one server
+  process: a second process would need the in-flight mark in the database). Refused before anything left ACB (the gate, a stop): the stored write goes.
+- **Outcomes**: applied → `drafted`. A lost answer or a 5xx → looked up by the key (the connector's `result`, `{id}` =
+  the key, as `system`): `applied` → drafted; anything else → `needs_person` (`unknown-result`) — **never a blind
+  re-send**; `POST /outside-works/:workId/reconcile` asks again. A `stale.regenerate` code at attempt 0 → the work
+  goes to attempt 1 with no version (read again: the new version makes a new key, so "same key, other inputs" never
+  happens); at attempt 1 → `stopped` (`moved-again`). A `stale.stop` code → `stopped` with that code. Any other
+  refusal → `needs_person`. The attempt is stored, so a restart or another PC never loops.
+- **No body is stored**: a write keeps its key, version, attempt, the inputs' hash and the outside's code. States have
+  no CHECK; an unknown one is shown as stopped; only this service changes them.
+- Triggers: a work never changes its company, plugin, kind, subject or responsible member; a write never changes what
+  it was; a write belongs to a work of its own company.
+
+## From an event to a work (`routeEvents`, the server clock; table `outside_work_routes`)
+
+- **Who is responsible** (owners / admins, `PUT /plugins/:pluginId/works/:work/route { responsibleUserId, enabled }`;
+  `GET /outside-work-routes` with each kind's `problem`: `not-set` / `off` / `plugin-not-running` /
+  `responsible-not-allowed`; a stored route of a plugin that does not run stays listed): one member per kind of work,
+  who must pass the kind's read `who` **as a person and as their AI** (their AI works it) — checked when set and again
+  on every tick. Turning on from off sets `enabled_at`: **only events received after it start works** (no backlog
+  floods anyone); events received while it was on but held (plugin not running, member not allowed) wait and come
+  later, 50 a tick, unless the 30-day cleanup took them. Turning off never checks anything (its member may be gone).
+  **An event starts one work**: turning on a kind is refused (409 `START_ON_TAKEN`) while another kind on the same
+  connector with one of its `start_on` events is on. Each change is a `plugin_history` line (`work-route`).
+- **The routing** (the server clock, every company, **no AI**): each enabled route's events of its `start_on` types, on
+  the business plugin's connector and current connection, state `received`, after `enabled_at`, oldest first,
+  `ROUTE_EVENTS_PER_TICK` (50) a tick. The subject is the event's field named `subject` (a plain id; otherwise the event
+  is marked `unroutable`, never looked at again). **In one transaction**: the work is made for the responsible member
+  (`created_by` `event`, `event_id`) — or, when a work of that kind about that subject is still open on the same
+  connection with the route's current member, the event goes to it (no second draft for one thread) — **and the event is marked `routed` with `routed_work_id`**, a compare-and-set
+  on its state (a second tick rolls back). An event starts a kind of work once: the unique index on
+  `(company_id, event_id, plugin_id, work)`. Nothing while the business plugin does not run or the responsible member
+  may not read: the events wait, the route shows why. An event whose transaction fails otherwise is logged (ids only)
+  and marked `unroutable`, never holding up the company's clock.
+- **Retention** (`webhooks.md`): the 30-day cleanup never removes an event whose work is `open`, `stopped` or
+  `needs_person`.
+- **Who sees what** (design §9): `GET /outside-works?scope=mine` — the member's own works (as responsible);
+  `scope=all` — owners / admins. Operational facts only (subject id, state, status, attempt, who started it, times):
+  never a body (none is stored); the thread itself is read only through the work, by its responsible member's AI.
+- **「片付け」** (`POST /outside-works/:workId/close`, the responsible member or an owner / admin): a work that is
+  `stopped` or `needs_person` becomes `closed` with who and when (`closed_by`, `closed_at`), after a person looked at
+  the outside side. An `open` work only by an owner / admin (one its member can no longer work: they left, another
+  account); never while its write is being sent (409). Its events may then go.
+
+## Reading the events list (`services/outside-polls.ts`, cursor in `outside_poll_cursors` behind the handle `webhooks`)
+
+`POST /plugins/:pluginId/polls/:poll/run` (owners / admins; the business plugin using the connector): the connector's
+declared poll (`GET <path>?<cursor param>=`) answering **the same envelopes as the webhook endpoint**
+(`readOutsideEnvelope` with the connector's typed events, `webhooks.md`); each kept once through the same `take`
+(`endpoint_id` NULL: an event that also came by webhook is a duplicate); an undeclared type or a test is skipped and
+counted, a malformed entry counted. **The cursor moves only after the page was saved**; over a limit it stays. Ends at
+the list's end, `POLL_MAX_PAGES` (10), a refusal, or 410 `CURSOR_EXPIRED` (told, nothing reset). One run per company
+at a time (in memory). Read as `system`; every page asks `active()` again.
+
+## The responsible member's PC (run subject `outside-work`, `services/outside-works.ts` `runSubjects` / `turns`)
+
+An event-started work is run by its responsible member's app with its local AI (never on the server), through the run
+core (`services/ai-runs.ts`, `ai-turns.md` "Execution runs on the server"): subject kind `outside-work`, id the work's,
+step `outside-work` (`OUTSIDE_WORK_RUN_STEP`, `shared/core/ai-runs.ts`). Generations, the lease and renew, fencing and
+the emergency stop are the run core's.
+
+- **Listed and claimed** (`GET /me/outside-work-turns`, `POST /outside-work-claims { workId, deviceId, conversationId }`):
+  only a work **an event started** (a person's work is their consultation's), `open`, the caller its responsible member,
+  on the current connection, its kind still declared, the member (person and AI) allowed its read; no run held now
+  (lease live) or waiting (`retry_later` before its time, `waiting_*`), and none closed — anything else is left out of the
+  list and the claim answers the work's own refusal (`WORK_NOT_FOUND` for anyone else's or a person's work,
+  `WORK_NOT_OPEN`, `NOT_ALLOWED`) or the run core's (`RUN_CLAIMED`). In the claim's transaction the work must still be
+  open and theirs, with no run of it ended before (`claimed`), else the claim rolls back. **PC closed**: the lease runs out, the work stays `open`, shown
+  in the member's list, and is listed again for the next claim.
+- **Every call of the run's token** (`routeRefusal`, whatever build calls): only `AI_TURN_BASE_ROUTES` and `POST
+  /outside-works/:workId/read | write` **of that very work**; everything else 403 `NOT_IN_STEP`. The calls' step gate
+  (`callStepRefusal`, which refuses every run-bound AI call) is passed only when the service checked the actor's run is
+  that work's own running run with its lease live (`ownRun` → `calls.read` / `act`'s `workRun`); any other run gets
+  `NOT_IN_STEP`.
+- **Renew**: refused (409 `WORK_NOT_OPEN`, the app stops its AI) once the work is no longer `open` / `drafted` or theirs
+  (a person closed it). Run-level 「もう一度」 and reconcile: 404 `RUN_NOT_FOUND` (the work's reconcile and 「片付け」 are the
+  work's).
+- **The finish** (`finishing`, in its transaction): a run that ends (`done` or a person's state) with the work still
+  `open` makes it `needs_person` (`AI_LEFT_IT` / `AI_RUN_STOPPED`) — never run again by itself; a draft left keeps it
+  `drafted`; a temporary failure leaves it open and listed again after its wait.
+- **Who sees it**: the list (`GET /outside-works?scope=mine`) as before; the app's Settings → 「定期の仕事」 shows 「外から届いた仕事」
+  with the server's words and 「片付ける」 for a stopped one (`OutsideWorks.tsx`, lazy-loaded).
+- Tests: `tests/integration/outside-works.test.ts` "the responsible member's PC runs an event's work" (listed only to the
+  member, a person's work never; held once; the token's routes; another work refused through the step gate; a finish
+  with nothing drafted → `needs_person`; a temporary failure listed again; a person's close refuses the renew and the
+  read; a lease run out lists it again) — mutation-checked; permission matrix rows + `CROSS` (`xBody`).
+
+## Routes (`routes/outside-works.ts`)
+
+Session (`/api/companies/:companyId`): `POST /plugins/:pluginId/outside-works`, `GET /outside-works?scope=`,
+`GET /outside-works/:workId`, `POST /outside-works/:workId/reconcile | close`, `GET /outside-work-routes`,
+`PUT /plugins/:pluginId/works/:work/route`, `POST /plugins/:pluginId/polls/:poll/run`, `GET /me/outside-work-turns`,
+`POST /outside-work-claims`. Record token
+(`/api/records-ai/outside-works`): `POST /:workId/read` (`aiReads`), `POST /:workId/write { input }` (`aiActs`).
+Permission matrix rows + `CROSS` (another company's work or business plugin = one that does not exist).
+
+## Tests
+
+`tests/integration/outside-works.test.ts` against a fake service behind the practice redirect (each guard
+mutation-checked: who starts, who acts, the read's pinned `{id}`, the pinned inputs, read first, the key and hash
+stored, other inputs refused, the in-flight refusal (two at once), the 429 resend of the same inputs only, the lookup
+of a lost answer and the stop, reconcile, one regeneration with a new key, the second stale → stopped, a stop code,
+only an act is written, the connector's write sends the key and is not retried; the poll's owners/admins check, the
+cursor kept over a limit and on an expired cursor, skipped and malformed entries counted). Layered: `{id}` in the write's path is also
+refused through its required `id` input (an unpinned id); the pinned inputs
+are refused and also placed after what the caller gave; an attempt's version is fixed both by `setSeenVersion`'s
+condition and by rebuilding from the stored write.

@@ -30,8 +30,8 @@
  */
 import {
   CALL_ACTORS, CALL_AUTH_FORMATS, CALL_AUTH_SLOTS, CALL_FAILURE_KINDS, CALL_IDEMPOTENCY_STYLES, CALL_INPUT_KINDS, CALL_NATURES, CALL_RESULT_STATES,
-  CALL_SIGNATURE_SCHEMES, DATA_CLASSES, KEEP_RULES, ROLE_WHO_PREFIX,
-  type CallUse, type EventUse, type PluginCall, type PluginCallInput, type PluginCallListing, type PluginCallRequest, type PluginCalling, type PluginCursor,
+  CALL_SIGNATURE_SCHEMES, DATA_CLASSES, EVENT_FIELD_KINDS, KEEP_RULES, ROLE_WHO_PREFIX, STANDARD_WEBHOOK_HEADERS,
+  type CallUse, type EventUse, type WorkUse, type PluginCall, type PluginCallInput, type PluginCallListing, type PluginCallRequest, type PluginCalling, type PluginCursor,
   type PluginDataField, type PluginEvent, type PluginManifest, type PluginPoll, type PluginReturn,
 } from './plugin-declaration'
 import { EXTERNAL_NAME_RE, checkPluginPathTemplate, isStr, strList, unknownKeys } from './plugin-declaration-rules'
@@ -45,7 +45,7 @@ type Err = (m: string) => void
 /** Top-level keys only a contract-3 connector may write. */
 export const CONNECTOR_V3_KEYS: readonly string[] = ['auth', 'actor', 'limits', 'errors', 'result', 'calls', 'events', 'signature', 'polls']
 /** Top-level keys only a contract-3 business plugin may write. */
-export const BUSINESS_V3_KEYS: readonly string[] = ['calls', 'events']
+export const BUSINESS_V3_KEYS: readonly string[] = ['calls', 'events', 'works']
 
 /** A field of an answer: one fixed name, never a path to one. */
 export const FIELD_NAME_RE = /^[A-Za-z0-9_-]{1,64}$/
@@ -72,14 +72,32 @@ function callPathProblem(path: YamlValue | undefined): string | null {
 
 function parseDataField(where: string, v: YamlValue, err: Err, eventOnly: boolean): PluginDataField | null {
   if (!isYamlMap(v)) { err(`${where}は { class, keep } の形で書いてください`); return null }
-  unknownKeys(`${where}: `, v, ['class', 'keep', 'outside'], err)
+  unknownKeys(`${where}: `, v, eventOnly ? ['class', 'keep', 'outside', 'kind', 'values', 'required'] : ['class', 'keep', 'outside'], err)
   const { class: dataClass, keep } = v
   const outside = v.outside ?? false
   if (!inList(dataClass, DATA_CLASSES)) { err(`${where}の class は ${DATA_CLASSES.join(' / ')} です`); return null }
   if (!inList(keep, KEEP_RULES)) { err(`${where}の keep は ${KEEP_RULES.join(' / ')} です`); return null }
   if (typeof outside !== 'boolean') { err(`${where}の outside は true か false です`); return null }
   if (eventOnly && dataClass !== 'normal' && keep !== 'pointer') { err(`${where}: 外から届く知らせに書けるのは class: normal か keep: pointer の項目だけです（中身は読みに行きます）`); return null }
-  return { dataClass, keep, outside }
+  const field: PluginDataField = { dataClass, keep, outside }
+  if (!eventOnly) return field
+  // An event's field may say the shape of its value (webhooks.md "Typed fields"); only what is written is kept.
+  if (v.kind !== undefined) {
+    if (!inList(v.kind, EVENT_FIELD_KINDS)) { err(`${where}の kind は ${EVENT_FIELD_KINDS.join(' / ')} です`); return null }
+    field.kind = v.kind
+  }
+  if (v.values !== undefined) {
+    const values = strList(v.values)
+    if (field.kind !== 'code' || !values || values.length === 0 || values.length > 50 || values.some(x => !/^[a-z0-9][a-z0-9_.-]{0,63}$/.test(x))) {
+      err(`${where}の values は kind: code の項目に、英小文字・数字の決まった値の一覧で書きます`); return null
+    }
+    field.values = values
+  } else if (field.kind === 'code') { err(`${where}: kind: code には values（決まった値の一覧）が要ります`); return null }
+  if (v.required !== undefined) {
+    if (typeof v.required !== 'boolean') { err(`${where}の required は true か false です`); return null }
+    field.required = v.required
+  }
+  return field
 }
 
 /**
@@ -309,6 +327,13 @@ function parseSignature(v: YamlValue | undefined, taken: string[], err: Err): Pl
   if (!isYamlMap(v)) { err('signature は { scheme, header, timestamp_header, max_age } の形で書いてください'); return null }
   unknownKeys('signature: ', v, ['scheme', 'header', 'timestamp_header', 'max_age'], err)
   if (!inList(v.scheme, CALL_SIGNATURE_SCHEMES)) { err(`signature の scheme は ${CALL_SIGNATURE_SCHEMES.join(' / ')} です`); return null }
+  if (v.scheme === 'standard_webhooks') {
+    // The standard fixes its headers: a declaration writes only the window.
+    if (v.header !== undefined || v.timestamp_header !== undefined) { err('signature: standard_webhooks のヘッダーは決まっています（webhook-id / webhook-timestamp / webhook-signature）。header と timestamp_header は書きません'); return null }
+    const minutes = settingDurationMinutes(v.max_age)
+    if (minutes === null || minutes > SIGNATURE_MAX_AGE_MINUTES) { err(`signature の max_age は 5m のような時間です（${SIGNATURE_MAX_AGE_MINUTES} 分まで）`); return null }
+    return { scheme: v.scheme, header: STANDARD_WEBHOOK_HEADERS.signature, timestampHeader: STANDARD_WEBHOOK_HEADERS.timestamp, maxAge: v.max_age as string }
+  }
   const header = headerProblem(v.header, taken)
   if (header) { err(`signature の header: ${header}`); return null }
   const timestamp = headerProblem(v.timestamp_header, [...taken, (v.header as string).toLowerCase()])
@@ -434,6 +459,40 @@ export function parseEventUses(v: YamlValue | undefined, err: Err): Record<strin
       continue
     }
     out[name] = { type, match, action }
+  }
+  return out
+}
+
+/** An error code a work's `stale` names: the top-level `code` of the write's refusal. */
+const WORK_CODE_RE = /^[A-Za-z0-9_.-]{1,64}$/
+
+/** A business plugin's `works` (`WorkUse`): names only, checked against the connector by `combineUse`. */
+export function parseWorkUses(v: YamlValue | undefined, err: Err): Record<string, WorkUse> {
+  const out: Record<string, WorkUse> = {}
+  if (v === undefined) return out
+  if (!isYamlMap(v)) { err('works は「仕事の名前: { label, subject, read, version, write, version_input, stale }」の形で書いてください'); return out }
+  for (const [name, w] of Object.entries(v)) {
+    const where = `仕事「${name}」`
+    if (!ONTOLOGY_NAME_RE.test(name)) { err(`${where}: 名前は英小文字・数字・_ で書いてください`); continue }
+    if (!isYamlMap(w)) { err(`${where}は { label, subject, read, version, write, version_input, stale } の形で書いてください`); continue }
+    unknownKeys(`${where}: `, w, ['label', 'subject', 'read', 'version', 'write', 'version_input', 'stale', 'start_on'], err)
+    if (!isStr(w.label) || w.label.length > 60 || /[\n\r]/.test(w.label)) { err(`${where}の label は1行の言葉（60文字まで）です`); continue }
+    const names = { subject: w.subject, read: w.read, version: w.version, write: w.write, version_input: w.version_input }
+    const bad = Object.entries(names).filter(([k, n]) => typeof n !== 'string' || !(k === 'read' || k === 'write' ? ONTOLOGY_NAME_RE : FIELD_NAME_RE).test(n))
+    if (bad.length > 0) { err(`${where}の ${bad.map(([k]) => k).join(' / ')} は名前で書いてください`); continue }
+    if (!isYamlMap(w.stale)) { err(`${where}の stale は { regenerate: [コード], stop: [コード] } の形で書いてください`); continue }
+    unknownKeys(`${where}の stale: `, w.stale, ['regenerate', 'stop'], err)
+    const regenerate = w.stale.regenerate === undefined ? [] : strList(w.stale.regenerate)
+    const stop = w.stale.stop === undefined ? [] : strList(w.stale.stop)
+    if (!regenerate || !stop || [...regenerate, ...stop].some(c => !WORK_CODE_RE.test(c)) || new Set([...regenerate, ...stop]).size !== regenerate.length + stop.length) {
+      err(`${where}の stale の regenerate / stop は、書き込みが断られたときのコードの一覧です（重ねない）`); continue
+    }
+    const startOn = w.start_on === undefined ? [] : strList(w.start_on)
+    if (!startOn || startOn.some(e => !ONTOLOGY_NAME_RE.test(e)) || new Set(startOn).size !== startOn.length) { err(`${where}の start_on は、つなぎ先の知らせの名前の一覧です`); continue }
+    out[name] = {
+      label: w.label as string, subject: w.subject as string, read: w.read as string, version: w.version as string,
+      write: w.write as string, versionInput: w.version_input as string, stale: { regenerate, stop }, startOn,
+    }
   }
   return out
 }

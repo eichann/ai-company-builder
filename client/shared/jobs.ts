@@ -204,3 +204,19 @@ export type MyJobOccurrencesResult = { success: true; supported: boolean; occurr
 
 /** 「後始末」's question for an outside operation whose result nobody knows, in plain words. */
 export const JOB_RECONCILE_ASK = 'が作られたか分かりません。あなたの「送るもの」や置き先で確かめて、どちらかを押してください。押しても、この回は動き出しません。'
+
+/**
+ * One outside work of the member's (server outside-works.md, `GET /outside-works?scope=mine`): operational facts only — never
+ * a body. `status` is the server's plain Japanese; `closable` when 「片付け」 applies (stopped or waiting for a person).
+ */
+export interface MyOutsideWork {
+  id: string
+  label: string
+  subject: string
+  state: string
+  status: string
+  startedBy: 'event' | 'person'
+  updatedAt: string
+  closable: boolean
+}
+export type MyOutsideWorksResult = { success: true; works: MyOutsideWork[] } | JobsFailure

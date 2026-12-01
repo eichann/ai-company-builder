@@ -87,6 +87,7 @@ import { createAgentPolicyService } from './services/agent-policy'
 import { createSecondOpinionSettingService } from './services/second-opinion-setting'
 import { createPushChannel } from './services/push-channel'
 import { createBrokerVault } from './services/broker-vault'
+import { sqliteWebhookSecretRewrap } from './adapters/sqlite/webhooks'
 import { createKeyBrokerService } from './services/key-broker'
 import { createBrokerTokenService } from './services/broker-tokens'
 import { createOwnBrokerKeyService } from './services/own-broker-keys'
@@ -121,6 +122,8 @@ import { createRecordAiTokenService } from './services/record-ai-tokens'
 import { createPluginShelf } from './services/plugin-shelf'
 import { createPluginService } from './services/plugins'
 import { createPluginCalls } from './services/plugin-calls'
+import { createOutsideWorks } from './services/outside-works'
+import { createOutsidePolls } from './services/outside-polls'
 import { createPluginConnector } from './services/plugin-connector'
 import { hubspotWire } from './adapters/crm-hubspot'
 import { createPluginImportService } from './services/plugin-import'
@@ -267,7 +270,8 @@ export function createServices(conn: Database.Database, brokerCipher: BrokerCiph
     companyFolders,
     managedFolders: permissionViews.managedFolders,
   })
-  const brokerVault = createBrokerVault({ ...repos, brokerCipher })
+  // Webhook endpoints' signing secrets are re-wrapped with the keys (webhooks.md).
+  const brokerVault = createBrokerVault({ ...repos, brokerCipher, webhookSecrets: sqliteWebhookSecretRewrap(conn) })
   // Staging only: HubSpot's connections may go to the fake HubSpot (never in production: lib/config.ts).
   const practice = options.practiceUpstreams ?? PRACTICE_UPSTREAMS
   const practiceList = practice.state === 'on' ? practice.upstreams : []
@@ -491,6 +495,8 @@ export function createServices(conn: Database.Database, brokerCipher: BrokerCiph
     outside: (companyId, rows) => connectorsLane.noticesOutside(companyId, rows),
     // A feature turned off writes none of its notices, nor any about its 「見るだけ」 records.
     noticeOff: (companyId, kind, recordType) => noticeTurnedOff(features.of(companyId), kind, recordType),
+    // A restore's notice names the company's connectors (outside-words.ts); bound late: built below.
+    connectorNamesOf: companyId => plugins.connectorNames(companyId),
   })
   /** The engine's notify: the notices of the people an entry concerns (the push signal is `recordChanged`'s). */
   const notifyRecords = (companyId: string, userIds: string[], change?: RecordChange) => {
@@ -649,6 +655,14 @@ export function createServices(conn: Database.Database, brokerCipher: BrokerCiph
   })
   keyBroker.useRelayClosed((companyId, service, host) => plugins.relayClosed(companyId, service, host))
   plugins.useCallAccess((member, pluginId, who) => pluginOperations.gate.mayRunAt(member, { kind: 'ai' }, who, {}, '', { pluginId, recordId: null }))
+  // Outside works (outside-works.md): a read and one draft pinned to one outside subject, through the calls' gate.
+  const outsideWorks = createOutsideWorks({
+    ...shared, plugins, calls: pluginCalls, gate: pluginOperations.gate, sha256: text => sha256TokenDigest.digest(text),
+    roleOf: (companyId, userId) => access.memberOf(companyId, userId)?.role ?? null,
+    log: (message, err, context) => logError('outside-works', message, err, context),
+  })
+  // The connector's events list, read by the server into the same receipts as the webhook endpoint's (outside-works.md).
+  const outsidePolls = createOutsidePolls({ ...shared, plugins, shelf: pluginShelf, connector: pluginConnector })
 
   // Approval requests with fixed content (milestone 4 G6, approvals.md): the service writer and the
   // operations' approval seam are handed to it only; its routes take a session (no AI route approves).
@@ -753,7 +767,7 @@ export function createServices(conn: Database.Database, brokerCipher: BrokerCiph
     },
   })
   const aiRuns = createAiRunService({
-    ...shared, tokenDigest: sha256TokenDigest, subjects: runSubjectsByKind({ record: runSubjects, occurrence: jobRuns.subjects }),
+    ...shared, tokenDigest: sha256TokenDigest, subjects: runSubjectsByKind({ record: runSubjects, occurrence: jobRuns.subjects, outsideWork: outsideWorks.runSubjects }),
     // The emergency stop: no run with nobody present starts while stopped; a renew is not refused (agent-stop.md).
     aiStops: member => agentStops.policyFor(member),
   })
@@ -774,6 +788,7 @@ export function createServices(conn: Database.Database, brokerCipher: BrokerCiph
     conn, core: coreConnectors, ...shared, brokerVault, upstream, practiceList, memberOAuth,
     isMember: (companyId, userId) => access.memberOf(companyId, userId) !== null,
     operatorStopped: connectorId => pluginShelf.isStopped(connectorId, ''),
+    shelf: pluginShelf,
     readsIncoming: readIncoming.on,
     // The inbox (lane B) is built below: called only after construction.
     internalDomains: companyId => inboxLane.inbox.internalDomains(companyId),
@@ -853,6 +868,7 @@ export function createServices(conn: Database.Database, brokerCipher: BrokerCiph
     holdDue: companyId => jobOccurrences.holdDue(companyId, null, 'COMPANY_STOPPED'),
     stopsChanged: companyId => agentPolicy.announce(companyId),
     noticesChanged: (companyId, userIds) => push.notify(companyId, userIds, { kind: 'notifications', version: shared.ids.newToken().slice(0, 32) }),
+    connectorNamesOf: companyId => plugins.connectorNames(companyId),
   })
 
   // 「気になる動き」 (security-alerts.md): the clock's sweep, git-http's download counter, sign-in (app.ts).
@@ -886,6 +902,8 @@ export function createServices(conn: Database.Database, brokerCipher: BrokerCiph
     pluginImport,
     pluginOperations,
     pluginCalls,
+    outsideWorks,
+    outsidePolls,
     pluginMappingCheck,
     approvals,
     fixedPayloads,
@@ -949,6 +967,10 @@ export function createServices(conn: Database.Database, brokerCipher: BrokerCiph
       // 「ブラウザ操作」 recordings past their 30 days (agent-browser.md "Recording"): every company.
       expireBrowserRecordings: companyId => browserRecordings.expire(companyId),
       expireBrowserSkillDrafts: companyId => browserSkillDrafts.expire(companyId),
+      // Received webhook events past their 30 days (webhooks.md), whether new ones arrive or not: every company.
+      expireWebhookEvents: companyId => connectorsLane.webhooks.expire(companyId),
+      // Received events of a kind of work's `start_on` become works for its responsible member (outside-works.md): no AI.
+      routeOutsideEvents: companyId => outsideWorks.routeEvents(companyId),
       // The holding place's retention (private-folders.md "Holding: the member's upload"): every company.
       // First a take-in a stopped process left halfway is settled (private-folders.md "Holding: review").
       sweepHolding: async companyId => { await holdingReview.settleStale(companyId); return privateHolding.sweep(companyId) },

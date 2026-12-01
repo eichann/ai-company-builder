@@ -1,7 +1,7 @@
 // Settings → 「定期の仕事」 (jobs.md "The screens"): the jobs the member is the responsible person of — what
 // one waiting for their 「受け取る」 will do, on whose rights, where — and their own pause / resume. The
 // sentences are the ones the admin approved (shared/core/job-words.ts); the server decides everything.
-import { useState } from 'react'
+import { Suspense, lazy, useState } from 'react'
 import { SpinnerGap } from '@phosphor-icons/react'
 import { Button, Callout, Card, SectionHeader, SubHeading } from '../../../shared/ui/primitives'
 import { JobOccurrences } from './JobOccurrences'
@@ -13,6 +13,9 @@ import { isSetTrigger } from '../../../../../shared/core/jobs'
 import { useMyJobs } from '../hooks/useMyJobs'
 import { hasSetWatch, placeLine } from '../model'
 import { JobWordsList } from './JobWordsList'
+
+// Loaded only when this section opens (the startup bundle stays as it was).
+const OutsideWorks = lazy(() => import('./OutsideWorks'))
 
 export function JobsSection({ companyId }: { companyId: string }) {
   const { loadRef, jobs, error, message, busy, accept, pause, resume, rewatch, reload } = useMyJobs(companyId)
@@ -27,6 +30,7 @@ export function JobsSection({ companyId }: { companyId: string }) {
         title="定期の仕事"
         description="あなたが責任者の、決まった時間に動く仕事です。あなたの権限で動くので、内容を確かめて「受け取る」を押すまでは動きません。"
       />
+      <Suspense fallback={null}><OutsideWorks companyId={companyId} /></Suspense>
       {!jobs && !error ? (
         <div className="flex items-center gap-2 py-10 text-body text-zinc-500"><SpinnerGap size={16} className="animate-spin" />読み込み中…</div>
       ) : !jobs ? (

@@ -26,9 +26,6 @@ const ALLOWED: Record<string, string> = {
  * went down must be lowered here, so it cannot grow back.
  */
 const KNOWN: Record<string, number> = {
-  // A sentence for members naming examples of work a restore may have left done (with Gmail, Drive).
-  'server/src/services/notifications.ts': 1,
-  'server/src/services/restore-pause.ts': 1,
   // Staging's practice redirect per built-in service (ACB_FAKE_HUBSPOT_URL), beside Google's and Slack's.
   'server/src/lib/config.ts': 6,
   // API contracts' comments giving the first connector as an example.

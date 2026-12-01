@@ -1,0 +1,633 @@
+/**
+ * Outside works (`.claude/rules/outside-works.md`; design memo 2026-12-01 §4-2, §5, §8, §11 step 3): one piece of work
+ * about **one outside subject** (a thread), of a kind a business plugin declares (`works`). The server pins the
+ * work's read and its write to that subject — the AI never names it — and makes the write safe to repeat:
+ *
+ * - **read**: the declared read call with `{id}` = the subject, through the calls' gate (`plugin-calls.ts` `read`);
+ *   the version it returns is kept as the version the next write is made from.
+ * - **write**: the declared act with the subject and that version filled in by the server; the AI gives only the
+ *   other declared inputs. One write per attempt (`UNIQUE`); its idempotency key is derived from (work, version,
+ *   attempt) and **stored with the hash of the inputs before the first send**. The same attempt is never sent again
+ *   with other inputs; a lost answer is looked up by the key (the connector's `result`), and when that does not say
+ *   "applied" the work stops for a person (`needs_person`) — never a blind re-send.
+ * - **stale** (the write's refusal codes the declaration lists): `regenerate` → the work moves to attempt 1 and wants a
+ *   new read (a new version, so a new key: "same key, other inputs" never happens); a second stale refusal, or a
+ *   `stop` code → stopped, shown. The attempt is stored, so a restart or another PC never loops.
+ *
+ * Who: a work is made by a person who may use the read call (`who`), and they are its responsible member; only they
+ * and their AI read or write it (anyone else: the same 404 as a work that does not exist); owners / admins may look at
+ * it and reconcile it. Nothing here names a service.
+ */
+import { EXTERNAL_ID_RE, type PluginManifest, type PluginWork } from '../../shared/core/plugin-declaration'
+import { canonicalJson } from '../../shared/core/fixed-content'
+import { OUTSIDE_WORK_RUN_STEP } from '../../shared/core/ai-runs'
+import { AI_TURN_BASE_ROUTES } from '../../shared/core/ai-turn-routes'
+import type { PluginCallAnswer } from '../../shared/types/plugins'
+import type { Clock, IdGenerator } from '../ports/clock'
+import type { CompanyDataSource } from '../ports/company-data'
+import type { OutsideWorkRow, OutsideWorkState, OutsideWriteState } from '../ports/outside-works'
+import type { RunSubjects } from '../ports/run-subjects'
+import type { Transactions } from '../ports/transactions'
+import { hasFullAccess, type Member } from './access'
+import { notInStep } from './not-in-step'
+import { ok, refuse, type Outcome, type Refusal } from './outcome'
+import type { CallActor, CallActAnswer, PluginCallService } from './plugin-calls'
+import { notActive, type OperationActor } from './plugin-operation-common'
+import type { PluginOperationService } from './plugin-operations'
+import type { PluginService } from './plugins'
+
+const NOT_FOUND = { error: 'この仕事はありません', code: 'WORK_NOT_FOUND' }
+const ID_RE = /^[A-Za-z0-9_-]{1,64}$/
+const KEY_PREFIX = 'acbw_'
+
+/** What a person or the AI sees of a work. Never a body. */
+export interface OutsideWorkView {
+  id: string
+  pluginId: string
+  work: string
+  label: string
+  subject: string
+  responsibleUserId: string
+  state: string
+  /** Why it stopped: the outside's refusal code, `moved-again` after the one regeneration, `unknown-result`. */
+  stopCode: string | null
+  /** The sentence for people. */
+  status: string
+  attempt: number
+  /** Read since the work (or its regeneration) began: a write may be made now. */
+  readyToWrite: boolean
+  createdAt: string
+  updatedAt: string
+  /** An event started it, or a person. */
+  startedBy: 'event' | 'person'
+  closedBy: string | null
+  closedAt: string | null
+}
+
+/** Who the works of a kind's events go to, as an owner / admin sees it. */
+export interface OutsideWorkRouteView {
+  pluginId: string
+  work: string
+  label: string
+  startOn: string[]
+  responsibleUserId: string | null
+  enabled: boolean
+  enabledAt: string | null
+  /** Why events do not become works now (null: they do). */
+  problem: 'not-set' | 'off' | 'plugin-not-running' | 'responsible-not-allowed' | null
+}
+
+export type OutsideWriteAnswer =
+  | { outcome: 'drafted'; work: OutsideWorkView }
+  | { outcome: 'read-again'; work: OutsideWorkView }
+  | { outcome: 'stopped'; work: OutsideWorkView }
+  | { outcome: 'unknown'; work: OutsideWorkView }
+  | { outcome: 'refused'; code: string | null; work: OutsideWorkView }
+  | { outcome: 'rate-limited'; work: OutsideWorkView }
+
+export interface OutsideWorkDeps {
+  companyData: CompanyDataSource
+  clock: Clock
+  ids: IdGenerator
+  transactions: Transactions
+  /** Lower-case hex sha256 of a text (the key's derivation, the inputs' hash). */
+  sha256: (text: string) => string
+  plugins: Pick<PluginService, 'active' | 'outsideWordsFor'>
+  calls: Pick<PluginCallService, 'read' | 'act' | 'lookup'>
+  gate: Pick<PluginOperationService['gate'], 'mayRunAt'>
+  /** A member's role in the company now (null: not a member). */
+  roleOf: (companyId: string, userId: string) => string | null
+  /** Logs an event the routing could not take (ids only). */
+  log?: (message: string, err: unknown, context: Record<string, string>) => void
+}
+
+const isObj = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v)
+const own = <T>(map: Record<string, T> | undefined, key: string): T | undefined => (map && Object.prototype.hasOwnProperty.call(map, key) ? map[key] : undefined)
+const KNOWN_STATES: readonly string[] = ['open', 'drafted', 'stopped', 'needs_person', 'closed']
+/** Events looked at per route and clock tick (the rest next tick, oldest first). */
+export const ROUTE_EVENTS_PER_TICK = 50
+/** Works answered per list. */
+const LIST_LIMIT = 100
+
+function statusOf(w: OutsideWorkRow): string {
+  switch (w.state) {
+    case 'open': return w.seenVersion ? '下書きを作れます' : w.attempt > 0 ? '相手の側で動いたため、読み直してから作り直します' : '読んでから下書きを作ります'
+    case 'drafted': return '下書きを作りました（送るのは人です）'
+    case 'stopped':
+      return w.stopCode === 'moved-again' ? '問い合わせが動き続けているため止めました'
+        : `相手の側で問い合わせが動いたため止めました（${w.stopCode ?? '理由不明'}）`
+    case 'needs_person': return w.stopCode === 'unknown-result'
+      ? '下書きが作れたか分かりません。相手の側で確かめてから「確かめる」を押してください'
+      : `相手に断られました（${w.stopCode ?? '理由不明'}）。人が確かめてください`
+    case 'closed': return '人が片付けました'
+    default: return '止まっています'
+  }
+}
+
+export function createOutsideWorks(deps: OutsideWorkDeps) {
+  const { companyData, clock, ids, transactions, sha256, plugins, calls, gate, roleOf, log } = deps
+
+  const viewOf = (w: OutsideWorkRow, label: string): OutsideWorkView => ({
+    id: w.id, pluginId: w.pluginId, work: w.work, label, subject: w.subject, responsibleUserId: w.responsibleUserId,
+    state: KNOWN_STATES.includes(w.state) ? w.state : 'stopped', stopCode: w.stopCode, status: statusOf(w), attempt: w.attempt,
+    readyToWrite: w.state === 'open' && w.seenVersion !== null, createdAt: w.createdAt, updatedAt: w.updatedAt,
+    startedBy: w.eventId ? 'event' : 'person', closedBy: w.closedBy, closedAt: w.closedAt,
+  })
+
+  /** The work and its declared kind, if this member may act on it (its responsible member, or their AI). */
+  async function workFor(member: Member, workId: string, mayLook = false):
+    Promise<{ ok: true; w: OutsideWorkRow; kind: PluginWork } | { ok: false; refusal: ReturnType<typeof refuse> }> {
+    const w = typeof workId === 'string' && ID_RE.test(workId) ? companyData.forCompany(member.companyId).outsideWorks.work(workId) : null
+    const allowed = w && (w.responsibleUserId === member.userId || (mayLook && hasFullAccess(member.role)))
+    if (!w || !allowed) return { ok: false, refusal: refuse('not-found', NOT_FOUND.error, { code: NOT_FOUND.code }) }
+    const active = await plugins.active(member.companyId, w.pluginId, { collectingFacts: mayLook })
+    if (!active.ok) return { ok: false, refusal: notActive(active.problem, plugins.outsideWordsFor(member.companyId, w.pluginId)) }
+    const kind = own(active.plugin.manifest.works, w.work)
+    if (!kind) return { ok: false, refusal: refuse('conflict', 'この仕事の種類は、いまの業務の版にありません', { code: 'WORK_KIND_GONE' }) }
+    // Started on one outside account: after a new connection the same ids may name something else there.
+    if (active.plugin.connectionId !== w.connectionId) return { ok: false, refusal: refuse('conflict', 'つなぎ先が新しくなったため、この仕事は続けられません', { code: 'WORK_CONNECTION_CHANGED' }) }
+    return { ok: true, w, kind }
+  }
+
+  const labelOf = (kind: PluginWork) => kind.label
+  const keyOf = (workId: string, version: string, attempt: number) => `${KEY_PREFIX}${sha256(`${workId}.${version}.${attempt}`).slice(0, 48)}`
+
+  function move(companyId: string, w: OutsideWorkRow, to: { state: OutsideWorkState; attempt?: number; stopCode?: string | null; seenVersion?: string | null }) {
+    return companyData.forCompany(companyId).outsideWorks.changeWork(w.id, { state: w.state, attempt: w.attempt }, to, clock.now())
+  }
+
+  /** Settle a write whose answer was lost: applied only when the service says so; otherwise the work waits for a person. */
+  async function settleUnknown(member: Member, w: OutsideWorkRow, key: string): Promise<'applied' | 'unknown'> {
+    const store = companyData.forCompany(member.companyId).outsideWorks
+    const found = await calls.lookup(member.companyId, w.pluginId, key)
+    const at = clock.now()
+    if (found === 'applied') {
+      transactions.run(() => {
+        store.settleWrite(key, 'applied', null, at)
+        store.changeWork(w.id, { state: w.state, attempt: w.attempt }, { state: 'drafted', stopCode: null }, at)
+      })
+      return 'applied'
+    }
+    transactions.run(() => {
+      store.settleWrite(key, 'unknown', found === 'not_found' ? 'not-found' : found, at)
+      store.changeWork(w.id, { state: w.state, attempt: w.attempt }, { state: 'needs_person', stopCode: 'unknown-result' }, at)
+    })
+    return 'unknown'
+  }
+
+  /** The member may be responsible for a kind's works: a member now, allowed the kind's read (its `who`, as a person). */
+  function responsibleAllowed(companyId: string, pluginId: string, manifest: PluginManifest, kind: PluginWork, userId: string): boolean {
+    const role = roleOf(companyId, userId)
+    const read = own(manifest.calls, kind.read)
+    if (role === null || !read) return false
+    // The member reads it and their AI works it: both must be allowed.
+    const member = { companyId, userId, role }
+    return gate.mayRunAt(member, { kind: 'human' }, read.who, {}, '', { pluginId, recordId: null })
+      && gate.mayRunAt(member, { kind: 'ai' }, read.who, {}, '', { pluginId, recordId: null })
+  }
+
+  async function routeProblem(companyId: string, pluginId: string, work: string, route: { enabled: boolean; responsibleUserId: string } | null): Promise<OutsideWorkRouteView['problem']> {
+    if (!route) return 'not-set'
+    if (!route.enabled) return 'off'
+    const active = await plugins.active(companyId, pluginId)
+    if (!active.ok) return 'plugin-not-running'
+    const kind = own(active.plugin.manifest.works, work)
+    return kind && responsibleAllowed(companyId, pluginId, active.plugin.manifest, kind, route.responsibleUserId) ? null : 'responsible-not-allowed'
+  }
+
+  /**
+   * The AI's run is this work's own run on its responsible member's PC (outside-works.md "The responsible member's PC"): only
+   * then may a run-bound call reach the connector (any other run is refused by the calls' step gate, as before).
+   */
+  function ownRun(member: Member, actor: CallActor, workId: string): boolean {
+    const run = actor.kind === 'ai' && actor.runId ? companyData.forCompany(member.companyId).aiRuns.byId(actor.runId) : null
+    return !!run && run.userId === member.userId && run.subject.kind === 'outside-work' && run.subject.id === workId
+      && run.step === OUTSIDE_WORK_RUN_STEP && run.state === 'running' && run.claimExpiresAt !== null && Date.parse(run.claimExpiresAt) > clock.nowMs()
+  }
+
+  /** A work its responsible member's PC may run now: started by an event, open, theirs, on the connection, the read allowed. */
+  async function runnable(member: Member, workId: string): Promise<{ ok: true; w: OutsideWorkRow; kind: PluginWork } | { ok: false; refusal: ReturnType<typeof refuse> }> {
+    const found = await workFor(member, workId)
+    if (!found.ok) return found
+    const { w, kind } = found
+    if (w.eventId === null) return { ok: false, refusal: refuse('not-found', NOT_FOUND.error, { code: NOT_FOUND.code }) }
+    if (w.state !== 'open') return { ok: false, refusal: refuse('conflict', statusOf(w), { code: 'WORK_NOT_OPEN', state: w.state }) }
+    const active = await plugins.active(member.companyId, w.pluginId)
+    if (!active.ok || !responsibleAllowed(member.companyId, w.pluginId, active.plugin.manifest, kind, member.userId)) {
+      return { ok: false, refusal: refuse('forbidden', 'この仕事を進める権限がありません', { code: 'NOT_ALLOWED' }) }
+    }
+    return found
+  }
+
+  /** Whether a run of the work may be claimed now (none, or one left: lease over, its retry time come). */
+  function claimableNow(companyId: string, workId: string): boolean {
+    const nowMs = clock.nowMs()
+    for (const r of companyData.forCompany(companyId).aiRuns.runsOf({ kind: 'outside-work', id: workId })) {
+      if (r.closedAt !== null) return false
+      if (r.state === 'running' && r.claimExpiresAt !== null && Date.parse(r.claimExpiresAt) > nowMs) return false
+      if (r.state === 'retry_later' && r.retryAt !== null && Date.parse(r.retryAt) > nowMs) return false
+      if (r.state === 'waiting_setup' || r.state === 'waiting_person' || r.state === 'waiting_reconcile') return false
+    }
+    return true
+  }
+
+  /** A run's end that leaves the work open hands it to a person (never run again by itself). */
+  const RUN_ENDS: readonly string[] = ['done', 'waiting_setup', 'waiting_person', 'waiting_reconcile']
+  const WORK_GONE = () => refuse('conflict', 'この仕事はもう進められません', { code: 'WORK_NOT_OPEN' })
+
+  const runSubjects: RunSubjects<Refusal> = {
+    async resolve(member, subject, step) {
+      if (subject.kind !== 'outside-work' || step !== OUTSIDE_WORK_RUN_STEP) return refuse('not-found', NOT_FOUND.error, { code: NOT_FOUND.code })
+      const found = await runnable(member as Member, subject.id)
+      return found.ok ? ok({ pin: null }) : found.refusal
+    },
+    claimed(member, run) {
+      // In the claim's transaction: still open and theirs (closed by a person, or drafted, meanwhile → the claim rolls back).
+      const handle = companyData.forCompany(member.companyId)
+      const w = handle.outsideWorks.work(run.subject.id)
+      // A work one run already ended is a person's now (never run again by itself), whatever its state says.
+      const ended = handle.aiRuns.runsOf({ kind: 'outside-work', id: run.subject.id }).some(r => r.id !== run.id && r.closedAt !== null)
+      return w && w.state === 'open' && w.responsibleUserId === member.userId && !ended ? null : WORK_GONE()
+    },
+    finishing(member, run) {
+      // A run that ended with the work still open (nothing drafted, or stopped): a person looks; it never runs again by itself.
+      if (!RUN_ENDS.includes(run.state)) return null
+      const store = companyData.forCompany(member.companyId).outsideWorks
+      const w = store.work(run.subject.id)
+      if (w && w.state === 'open') {
+        store.changeWork(w.id, { state: 'open', attempt: w.attempt }, { state: 'needs_person', stopCode: run.state === 'done' ? 'AI_LEFT_IT' : 'AI_RUN_STOPPED' }, clock.now())
+      }
+      return null
+    },
+    routeRefusal(member, run, route, params) {
+      if (run.step !== OUTSIDE_WORK_RUN_STEP) return notInStep()
+      if ((AI_TURN_BASE_ROUTES as readonly string[]).includes(route)) return null
+      const own = (route === 'POST /outside-works/:workId/read' || route === 'POST /outside-works/:workId/write') && params.workId === run.subject.id
+      if (!own) return notInStep()
+      const w = companyData.forCompany(member.companyId).outsideWorks.work(run.subject.id)
+      return w && w.responsibleUserId === member.userId ? null : notInStep()
+    },
+    renewRefusal(member, run) {
+      // Closed or stopped by a person meanwhile: the app stops its AI.
+      const w = companyData.forCompany(member.companyId).outsideWorks.work(run.subject.id)
+      return w && w.responsibleUserId === member.userId && (w.state === 'open' || w.state === 'drafted') ? null : WORK_GONE()
+    },
+    hides(member, run) {
+      const w = companyData.forCompany(member.companyId).outsideWorks.work(run.subject.id)
+      return !w || w.responsibleUserId !== member.userId
+    },
+    bindsTokens(run) { return run.subject.kind === 'outside-work' && run.step === OUTSIDE_WORK_RUN_STEP },
+    afterDone() { /* the work's state moved in the finish (`finishing`) */ },
+    afterFailed() { /* the work's state moved in the finish (`finishing`) */ },
+  }
+
+  /** Writes being sent by this process now (a pending write not in here was left by a stopped server). */
+  const inFlight = new Set<string>()
+
+  const fresh = (companyId: string, id: string) => companyData.forCompany(companyId).outsideWorks.work(id) as OutsideWorkRow
+
+  return {
+    /** A person starts a work about one subject (later: an event starts it). They must be allowed the read call. */
+    async create(member: Member, pluginId: string, body: unknown): Promise<Outcome<OutsideWorkView>> {
+      if (!isObj(body) || typeof body.work !== 'string' || typeof body.subject !== 'string') return refuse('bad-request', 'Body: { work, subject }')
+      if (!EXTERNAL_ID_RE.test(body.subject)) return refuse('bad-request', 'subject は外の番号です', { code: 'WORK_SUBJECT_INVALID' })
+      const active = await plugins.active(member.companyId, pluginId)
+      if (!active.ok) return notActive(active.problem, plugins.outsideWordsFor(member.companyId, pluginId))
+      const kind = own(active.plugin.manifest.works, body.work)
+      if (!kind) return refuse('not-found', 'この仕事の種類はありません', { code: 'WORK_KIND_NOT_FOUND' })
+      const read = own(active.plugin.manifest.calls, kind.read)
+      const person: OperationActor = { kind: 'human' }
+      if (!read || !gate.mayRunAt(member, person, read.who, {}, '', { pluginId, recordId: null })) {
+        return refuse('forbidden', 'この仕事を始める権限がありません', { code: 'NOT_ALLOWED' })
+      }
+      // A thread an event already opened a work for is that work's (no second draft for one thread).
+      const opened = companyData.forCompany(member.companyId).outsideWorks.openEventWorkAbout(pluginId, body.work, body.subject, active.plugin.connectionId)
+      if (opened) {
+        return refuse('conflict', 'この問い合わせには、届いた知らせから始まった仕事がもうあります。そちらで進めてください', { code: 'WORK_ALREADY_OPEN', workId: opened.id })
+      }
+      const at = clock.now()
+      const row: OutsideWorkRow = {
+        id: ids.newId(), pluginId, work: body.work, subject: body.subject, responsibleUserId: member.userId, connectionId: active.plugin.connectionId, state: 'open', stopCode: null,
+        seenVersion: null, attempt: 0, createdAt: at, createdBy: member.userId, updatedAt: at, eventId: null, closedBy: null, closedAt: null,
+      }
+      companyData.forCompany(member.companyId).outsideWorks.add(row)
+      return ok(viewOf(row, labelOf(kind)))
+    },
+
+    /** The work as its responsible member (or an owner / admin) sees it. */
+    async get(member: Member, workId: string): Promise<Outcome<OutsideWorkView>> {
+      const found = await workFor(member, workId, true)
+      if (!found.ok) return found.refusal
+      return ok(viewOf(found.w, labelOf(found.kind)))
+    },
+
+    /** Read the work's own subject (the server fills `{id}`), and keep the version it returns for the next write. */
+    async read(member: Member, actor: CallActor, workId: string): Promise<Outcome<{ answer: PluginCallAnswer; work: OutsideWorkView }>> {
+      const found = await workFor(member, workId)
+      if (!found.ok) return found.refusal
+      const { w, kind } = found
+      if (w.state !== 'open') return refuse('conflict', statusOf(w), { code: 'WORK_NOT_OPEN', state: w.state })
+      const read = await calls.read(member, actor, w.pluginId, kind.read, { input: { id: w.subject } }, true, ownRun(member, actor, w.id))
+      if (!read.ok) return read
+      const version = read.value.outcome === 'ok' && isObj(read.value.data) ? read.value.data[kind.version] : undefined
+      if (typeof version === 'string' && EXTERNAL_ID_RE.test(version)) {
+        companyData.forCompany(member.companyId).outsideWorks.setSeenVersion(w.id, w.attempt, version, clock.now())
+      }
+      return ok({ answer: read.value, work: viewOf(fresh(member.companyId, w.id), labelOf(kind)) })
+    },
+
+    /**
+     * Write the work's one draft: the server fills the subject and the version the last read saw; the caller gives the
+     * other declared inputs only. Stored before it is sent; never sent twice with other inputs.
+     */
+    async write(member: Member, actor: CallActor, workId: string, body: unknown): Promise<Outcome<OutsideWriteAnswer>> {
+      const found = await workFor(member, workId)
+      if (!found.ok) return found.refusal
+      const { w, kind } = found
+      const store = companyData.forCompany(member.companyId).outsideWorks
+      if (w.state !== 'open') return refuse('conflict', statusOf(w), { code: 'WORK_NOT_OPEN', state: w.state })
+      if (!w.seenVersion) return refuse('conflict', '先に問い合わせを読んでください', { code: 'WORK_READ_FIRST' })
+      const given = isObj(body) && isObj(body.input) ? body.input : isObj(body) && body.input === undefined ? {} : null
+      if (!given) return refuse('bad-request', 'Body: { input }')
+      if (own(given, kind.subject) !== undefined || own(given, kind.versionInput) !== undefined) {
+        return refuse('bad-request', `「${kind.subject}」と「${kind.versionInput}」はサーバーが入れます`, { code: 'WORK_INPUT_PINNED' })
+      }
+      // An attempt that already has a write keeps that write's version (a later read does not move it).
+      const existing = store.writeOf(w.id, w.attempt)
+      const version = existing?.version ?? w.seenVersion
+      const input = { ...given, [kind.subject]: w.subject, [kind.versionInput]: version }
+      const key = keyOf(w.id, version, w.attempt)
+      const bodyHash = sha256(canonicalJson(input))
+      const at = clock.now()
+
+      // One write per attempt, stored before it is sent. The same attempt again: only the very same inputs, and only
+      // when nothing could have been applied (a 429); a pending write no request of this process is sending (the
+      // server stopped half-way) is looked up, never re-sent; everything else answers what is known.
+      if (existing) {
+        if (existing.id !== key) return refuse('conflict', 'この回の下書きは、もう送っています', { code: 'WORK_WRITE_EXISTS' })
+        // The key stands for the inputs it was first sent with: after a 429, only the very same inputs go again.
+        if (existing.bodyHash !== bodyHash) return refuse('conflict', '回数の上限で止まった下書きは、同じ中身でもう一度送ってください', { code: 'WORK_RETRY_SAME_INPUT', state: existing.state })
+        if (existing.state === 'pending' && !inFlight.has(existing.id)) {
+          const settled = await settleUnknown(member, w, existing.id)
+          const view = viewOf(fresh(member.companyId, w.id), labelOf(kind))
+          return ok(settled === 'applied' ? { outcome: 'drafted', work: view } : { outcome: 'unknown', work: view })
+        }
+        if (existing.state !== 'rate_limited') return refuse('conflict', '下書きは送ったところです。結果を待ってください', { code: 'WORK_WRITE_IN_FLIGHT', state: existing.state })
+        store.settleWrite(key, 'pending', null, at)
+      } else if (!store.addWrite({ id: key, workId: w.id, attempt: w.attempt, version, bodyHash, state: 'pending', code: null, createdAt: at, settledAt: null })) {
+        return refuse('conflict', 'この回の下書きは、もう送っています', { code: 'WORK_WRITE_EXISTS' })
+      }
+
+      inFlight.add(key)
+      try {
+        const sent = await calls.act(member, actor, w.pluginId, kind.write, input, key, ownRun(member, actor, w.id))
+        if (!sent.ok) {
+          // Refused before anything left ACB (the gate, a stop, the pace): the stored write goes, the work stays open.
+          store.dropUnsent(key)
+          return sent
+        }
+        return ok(await settle(member, w, kind, key, sent.value))
+      } finally {
+        inFlight.delete(key)
+      }
+    },
+
+    /**
+     * 「片付け」: the responsible member or an owner / admin closes a work that stopped or waits for a person, after looking
+     * at it (the outside side as it is). Never a work still open or one whose write is being sent.
+     */
+    async close(member: Member, workId: string): Promise<Outcome<OutsideWorkView>> {
+      const store = companyData.forCompany(member.companyId).outsideWorks
+      const w = typeof workId === 'string' && ID_RE.test(workId) ? store.work(workId) : null
+      if (!w || !(w.responsibleUserId === member.userId || hasFullAccess(member.role))) return refuse('not-found', NOT_FOUND.error, { code: NOT_FOUND.code })
+      // An open work too, by an owner / admin only: one its member can no longer work (left, another account) must not stay forever.
+      const closable = w.state === 'needs_person' || w.state === 'stopped' || (w.state === 'open' && hasFullAccess(member.role))
+      if (!closable) return refuse('conflict', '止まっている仕事だけ片付けられます', { code: 'WORK_NOT_STOPPED', state: w.state })
+      const last = store.latestWrite(w.id)
+      if (last?.state === 'pending' && inFlight.has(last.id)) return refuse('conflict', '下書きを送っているところです', { code: 'WORK_WRITE_IN_FLIGHT' })
+      if (!store.close(w.id, { state: w.state, attempt: w.attempt }, member.userId, clock.now())) return refuse('conflict', 'ほかの人が先に変えました。読み直してください', { code: 'WORK_CHANGED' })
+      return ok(viewOf(fresh(member.companyId, w.id), w.work))
+    },
+
+    /** The works: `mine` (the member's own, as responsible) or `all` (owners / admins). Operational facts only, never a body. */
+    list(member: Member, scope: unknown): Outcome<{ works: OutsideWorkView[] }> {
+      if (scope !== 'mine' && scope !== 'all') return refuse('bad-request', 'scope は mine か all です')
+      if (scope === 'all' && !hasFullAccess(member.role)) return refuse('forbidden', 'すべての仕事を見るのは、持ち主と管理者だけです')
+      const rows = companyData.forCompany(member.companyId).outsideWorks.works(scope === 'mine' ? { responsibleUserId: member.userId } : {}, LIST_LIMIT)
+      return ok({ works: rows.map(w => viewOf(w, w.work)) })
+    },
+
+    /** Owners / admins: who the works of each kind (with `start_on`) of the company's business plugins go to. */
+    async routes(member: Member): Promise<Outcome<{ routes: OutsideWorkRouteView[] }>> {
+      if (!hasFullAccess(member.role)) return refuse('forbidden', '仕事の行き先を見るのは、持ち主と管理者だけです')
+      const store = companyData.forCompany(member.companyId).outsideWorks
+      const stored = store.routes()
+      const out: OutsideWorkRouteView[] = []
+      for (const install of companyData.forCompany(member.companyId).plugins.installs()) {
+        const active = await plugins.active(member.companyId, install.pluginId)
+        if (!active.ok) {
+          // Its routes stay listed, with why nothing comes.
+          for (const route of stored.filter(r => r.pluginId === install.pluginId)) {
+            out.push({
+              pluginId: route.pluginId, work: route.work, label: route.work, startOn: [], responsibleUserId: route.responsibleUserId,
+              enabled: route.enabled, enabledAt: route.enabled ? route.enabledAt : null, problem: route.enabled ? 'plugin-not-running' : 'off',
+            })
+          }
+          continue
+        }
+        for (const [name, kind] of Object.entries(active.plugin.manifest.works ?? {})) {
+          if (kind.startOn.length === 0) continue
+          const route = store.route(install.pluginId, name)
+          out.push({
+            pluginId: install.pluginId, work: name, label: kind.label, startOn: [...kind.startOn],
+            responsibleUserId: route?.responsibleUserId ?? null, enabled: route?.enabled ?? false, enabledAt: route?.enabled ? route.enabledAt : null,
+            problem: await routeProblem(member.companyId, install.pluginId, name, route),
+          })
+        }
+      }
+      return ok({ routes: out })
+    },
+
+    /**
+     * Owners / admins: the member responsible for the works a kind's events start, on or off. The member must be allowed
+     * the kind's read (its `who`); turning on counts only events received from now on (no backlog floods anyone).
+     */
+    async setRoute(member: Member, pluginId: string, work: string, body: unknown): Promise<Outcome<{ routes: OutsideWorkRouteView[] }>> {
+      if (!hasFullAccess(member.role)) return refuse('forbidden', '仕事の行き先を決めるのは、持ち主と管理者だけです')
+      if (!isObj(body) || typeof body.responsibleUserId !== 'string' || typeof body.enabled !== 'boolean') return refuse('bad-request', 'Body: { responsibleUserId, enabled }')
+      const store = companyData.forCompany(member.companyId).outsideWorks
+      const before = typeof pluginId === 'string' && typeof work === 'string' ? store.route(pluginId, work) : null
+      // Turning a stored route off always works (its member left, the plugin stopped): nothing to check.
+      if (!body.enabled && before) {
+        const at = clock.now()
+        transactions.run(() => {
+          store.setRoute({ ...before, enabled: false, updatedAt: at, updatedBy: member.userId })
+          companyData.forCompany(member.companyId).plugins.addHistory({
+            id: ids.newId(), pluginId, action: 'work-route', at, by: member.userId,
+            change: JSON.stringify({ work, responsibleUserId: before.responsibleUserId, enabled: false, before: { responsibleUserId: before.responsibleUserId, enabled: before.enabled } }),
+          })
+        })
+        return this.routes(member)
+      }
+      const active = await plugins.active(member.companyId, pluginId)
+      if (!active.ok) return notActive(active.problem, plugins.outsideWordsFor(member.companyId, pluginId))
+      const kind = typeof work === 'string' ? own(active.plugin.manifest.works, work) : undefined
+      if (!kind || kind.startOn.length === 0) return refuse('not-found', '出来事から始まる仕事の種類ではありません', { code: 'WORK_KIND_NOT_FOUND' })
+      if (!responsibleAllowed(member.companyId, pluginId, active.plugin.manifest, kind, body.responsibleUserId)) {
+        return refuse('bad-request', 'この人は、この仕事の問い合わせを読めません（役割を割り当ててください）', { code: 'RESPONSIBLE_NOT_ALLOWED' })
+      }
+      // An event starts one work: another kind already on for one of these events of the same connector is refused.
+      if (body.enabled) {
+        for (const other of store.routes()) {
+          if (!other.enabled || (other.pluginId === pluginId && other.work === work)) continue
+          const o = await plugins.active(member.companyId, other.pluginId)
+          const otherKind = o.ok && o.plugin.connectorId === active.plugin.connectorId ? own(o.plugin.manifest.works, other.work) : undefined
+          const shared = otherKind?.startOn.filter(t => kind.startOn.includes(t)) ?? []
+          if (shared.length > 0) return refuse('conflict', `同じ知らせ（${shared.join(', ')}）から始まる仕事が、ほかにもう動いています`, { code: 'START_ON_TAKEN', pluginId: other.pluginId, work: other.work })
+        }
+      }
+      const at = clock.now()
+      const enabledAt = body.enabled && before?.enabled ? before.enabledAt : at
+      transactions.run(() => {
+        store.setRoute({ pluginId, work, responsibleUserId: body.responsibleUserId as string, enabled: body.enabled as boolean, enabledAt, updatedAt: at, updatedBy: member.userId })
+        companyData.forCompany(member.companyId).plugins.addHistory({
+          id: ids.newId(), pluginId, action: 'work-route', at, by: member.userId,
+          change: JSON.stringify({ work, responsibleUserId: body.responsibleUserId, enabled: body.enabled, before: before ? { responsibleUserId: before.responsibleUserId, enabled: before.enabled } : null }),
+        })
+      })
+      return this.routes(member)
+    },
+
+    /**
+     * The server clock (no AI): each enabled route's events of its `start_on` types, received after it was turned on and
+     * not routed yet, oldest first, `ROUTE_EVENTS_PER_TICK` a tick. Each becomes a work for the route's responsible member
+     * — or goes to the open work already about that subject — **in one transaction with its routed mark** (the event is
+     * routed once: a compare-and-set on its state, and an event starts a kind of work once: a unique index). An event
+     * without a usable subject is marked and never looked at again. Nothing while the plugin does not run or the
+     * responsible member may not read (the events wait, the route shows why).
+     */
+    async routeEvents(companyId: string): Promise<number> {
+      const store = companyData.forCompany(companyId).outsideWorks
+      let made = 0
+      for (const route of store.routes()) {
+        if (!route.enabled) continue
+        const active = await plugins.active(companyId, route.pluginId)
+        if (!active.ok) continue
+        const kind = own(active.plugin.manifest.works, route.work)
+        if (!kind || kind.startOn.length === 0 || !responsibleAllowed(companyId, route.pluginId, active.plugin.manifest, kind, route.responsibleUserId)) continue
+        const plugin = active.plugin
+        for (const e of store.unroutedEvents(plugin.connectorId, plugin.connectionId, kind.startOn, route.enabledAt, ROUTE_EVENTS_PER_TICK)) {
+          let fields: unknown
+          try { fields = JSON.parse(e.fields) } catch { fields = null }
+          const subject = isObj(fields) ? fields[kind.subject] : undefined
+          if (typeof subject !== 'string' || !EXTERNAL_ID_RE.test(subject)) { store.markUnroutable(e.id); continue }
+          const at = clock.now()
+          try {
+            transactions.run(() => {
+              // Only a work on the same connection (another outside account's same id names something else) and of the
+              // route's responsible member now (a work left with someone else is never fed more).
+              const open = store.openWorkAbout(route.pluginId, route.work, subject, plugin.connectionId, route.responsibleUserId)
+              const workId = open?.id ?? ids.newId()
+              if (!open) {
+                store.add({
+                  id: workId, pluginId: route.pluginId, work: route.work, subject, responsibleUserId: route.responsibleUserId, connectionId: plugin.connectionId,
+                  state: 'open', stopCode: null, seenVersion: null, attempt: 0, createdAt: at, createdBy: 'event', updatedAt: at, eventId: e.id, closedBy: null, closedAt: null,
+                })
+              }
+              // Another tick took it first: roll the work back with it.
+              if (!store.markRouted(e.id, workId)) throw new RouteRaced()
+              if (!open) made++
+            })
+          } catch (err) {
+            if (err instanceof RouteRaced) continue
+            // One event that cannot be taken never holds up the rest of the company's clock: set aside, never retried.
+            log?.('Outside work routing: an event could not be taken', err, { company: companyId, event: e.id })
+            store.markUnroutable(e.id)
+          }
+        }
+      }
+      return made
+    },
+
+    /** The runs of works on their responsible member's PC (ai-runs.ts's subject kind `outside-work`). */
+    runSubjects,
+
+    /**
+     * `GET /me/outside-work-turns`: the member's works their PC may run now (started by an event, open, theirs; no live or
+     * waiting run). Operational facts only, never a body.
+     */
+    async turns(member: Member): Promise<Outcome<{ turns: OutsideWorkView[] }>> {
+      const rows = companyData.forCompany(member.companyId).outsideWorks.works({ responsibleUserId: member.userId, states: ['open'], startedByEvent: true }, LIST_LIMIT)
+      const out: OutsideWorkView[] = []
+      for (const w of rows) {
+        if (w.eventId === null || !claimableNow(member.companyId, w.id)) continue
+        const found = await runnable(member, w.id)
+        if (found.ok) out.push(viewOf(found.w, labelOf(found.kind)))
+      }
+      return ok({ turns: out })
+    },
+
+    /** A person (the responsible member or an owner / admin) asks again whether a lost write was applied. */
+    async reconcile(member: Member, workId: string): Promise<Outcome<OutsideWorkView>> {
+      const found = await workFor(member, workId, true)
+      if (!found.ok) return found.refusal
+      const { w, kind } = found
+      const last = companyData.forCompany(member.companyId).outsideWorks.latestWrite(w.id)
+      // A lost answer, or a write left pending by a stopped server (no request of this process is sending it).
+      const abandoned = last?.state === 'pending' && !inFlight.has(last.id) && w.state === 'open'
+      if (!last || !(abandoned || (last.state === 'unknown' && w.state === 'needs_person'))) return refuse('conflict', '確かめる書き込みはありません', { code: 'WORK_NOTHING_TO_RECONCILE' })
+      await settleUnknown(member, w, last.id)
+      return ok(viewOf(fresh(member.companyId, w.id), labelOf(kind)))
+    },
+  }
+
+  async function settle(member: Member, w: OutsideWorkRow, kind: PluginWork, key: string, a: CallActAnswer): Promise<OutsideWriteAnswer> {
+    const store = companyData.forCompany(member.companyId).outsideWorks
+    const at = clock.now()
+    const view = () => viewOf(fresh(member.companyId, w.id), labelOf(kind))
+    const done = (state: OutsideWriteState, code: string | null, to: Parameters<typeof move>[2] | null) =>
+      transactions.run(() => {
+        store.settleWrite(key, state, code, at)
+        if (to) move(member.companyId, w, to)
+      })
+    if (a.outcome === 'applied') {
+      done('applied', null, { state: 'drafted', stopCode: null })
+      return { outcome: 'drafted', work: view() }
+    }
+    if (a.outcome === 'unknown') {
+      const settled = await settleUnknown(member, w, key)
+      return settled === 'applied' ? { outcome: 'drafted', work: view() } : { outcome: 'unknown', work: view() }
+    }
+    if (a.outcome === 'not-sent') {
+      // Nothing left ACB after the gate (a precheck stopped it): the write goes, the work stays as it was.
+      store.dropUnsent(key)
+      return { outcome: 'refused', code: null, work: view() }
+    }
+    if (a.rateLimited) {
+      done('rate_limited', a.code ?? null, null)
+      return { outcome: 'rate-limited', work: view() }
+    }
+    const code = a.code ?? null
+    if (code !== null && kind.stale.regenerate.includes(code)) {
+      if (w.attempt === 0) {
+        // Once: the subject moved; read the newest version and write again (a new version and attempt: a new key).
+        done('stale', code, { state: 'open', attempt: 1, seenVersion: null, stopCode: null })
+        return { outcome: 'read-again', work: view() }
+      }
+      done('stale', code, { state: 'stopped', stopCode: 'moved-again' })
+      return { outcome: 'stopped', work: view() }
+    }
+    if (code !== null && kind.stale.stop.includes(code)) {
+      done('stale', code, { state: 'stopped', stopCode: code })
+      return { outcome: 'stopped', work: view() }
+    }
+    done('refused', code, { state: 'needs_person', stopCode: code ?? `status-${a.status ?? 'unknown'}` })
+    return { outcome: 'refused', code, work: view() }
+  }
+}
+
+class RouteRaced extends Error {
+  constructor() { super('routed meanwhile'); this.name = 'RouteRaced' }
+}
+
+export type OutsideWorks = ReturnType<typeof createOutsideWorks>

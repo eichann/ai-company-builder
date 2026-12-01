@@ -1,7 +1,8 @@
 import { useCallback, useState } from 'react'
 import type { QueuedJobTurn } from '../../../../shared/ai-turn-steps/job'
+import type { QueuedOutsideWork } from '../../../../shared/ai-turn-steps/outside-work'
 import { useIpcEvent } from '../../../shared/hooks/useIpcEvent'
-import { listJobTurns } from '../api'
+import { listJobTurns, listOutsideWorkTurns } from '../api'
 
 /** How often the list is read again (the clock makes occurrences every 5 minutes; the claim re-checks with the server). */
 const REFRESH_MS = 60_000
@@ -26,4 +27,20 @@ export function useJobTurns(companyId: string | undefined): readonly QueuedJobTu
     void listJobTurns(companyId).then(turns => setState({ companyId, turns: Array.isArray(turns) ? turns : NONE }), () => {})
   }, !!companyId)
   return state.companyId === companyId ? state.turns : NONE
+}
+
+const NO_WORKS: readonly QueuedOutsideWork[] = []
+
+/**
+ * The member's event-started outside works this PC may run now (server outside-works.md "The responsible member's PC"): the
+ * runner's queue takes them like a job's occurrences. Read on mount and every minute, as the jobs' list.
+ */
+export function useOutsideWorkTurns(companyId: string | undefined): readonly QueuedOutsideWork[] {
+  const [state, setState] = useState<{ companyId: string | undefined; turns: readonly QueuedOutsideWork[] }>({ companyId, turns: NO_WORKS })
+  const subscribe = useCallback((listener: (payload: undefined) => void) => companyId ? everyMinute(listener) : undefined, [companyId])
+  useIpcEvent(subscribe, () => {
+    if (!companyId) return
+    void listOutsideWorkTurns(companyId).then(turns => setState({ companyId, turns: Array.isArray(turns) ? turns : NO_WORKS }), () => {})
+  }, !!companyId)
+  return state.companyId === companyId ? state.turns : NO_WORKS
 }

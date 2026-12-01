@@ -6,8 +6,8 @@ import type { AfterMeetingChange } from '../../../shared/after-meeting'
 export type AfterMeetingReads = ElectronPort<'readAfterMeeting'>
 /** The card's mark on this PC: a press handed to a consultation (never the same item twice), an undo, ［いらない］. */
 export type AfterMeetingWrites = ElectronPort<'noteAfterMeeting'>
-/** A person's 「元に戻す」 of a HubSpot write (the server's undo: only while the written value is still there). */
-export type HubspotUndo = ElectronPort<'undoPluginOperation'>
+/** A person's 「元に戻す」 of an outside write (the server's undo: only while the written value is still there). */
+export type OutsideUndo = ElectronPort<'undoPluginOperation'>
 
 export function readAfterMeeting(companyId: string, rootPath: string, occurrenceId: string, reads: AfterMeetingReads = window.electronAPI) {
   // A window without it (a preview page, an older preload) shows nothing of this card.
@@ -18,6 +18,6 @@ export function noteAfterMeeting(companyId: string, rootPath: string, occurrence
   return writes.noteAfterMeeting(companyId, rootPath, occurrenceId, change)
 }
 
-export function undoHubspotWrite(companyId: string, pluginId: string, operationId: string, outbound: HubspotUndo = window.electronAPI) {
+export function undoOutsideWrite(companyId: string, pluginId: string, operationId: string, outbound: OutsideUndo = window.electronAPI) {
   return outbound.undoPluginOperation(companyId, pluginId, operationId, undefined)
 }

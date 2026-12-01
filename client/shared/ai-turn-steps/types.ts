@@ -25,6 +25,12 @@ export interface AiTurnCandidate {
    */
   job?: true
   /**
+   * An outside work run on this PC (`outside-work.ts`, server outside-works.md "The responsible member's PC"): `id` is
+   * `ow:<work id>`, the run's step `outside-work`, its first message made by main's claim. Always with `job` (ordered and
+   * counted like a job). Absent for everything else.
+   */
+  outsideWork?: true
+  /**
    * What today's attempts are counted under (`aiTurns.ts`), when not `id`: a job's occurrence sent back by an owner /
    * admin's 「もう一度」 is a new try (`<occurrence id>#<retries>`), not one more of the attempts it already used up.
    */

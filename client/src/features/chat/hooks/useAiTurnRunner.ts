@@ -2,6 +2,7 @@ import { useCallback, useRef, useState } from 'react'
 import type { AiTurnClaimResult, AiTurnItemsView, AiTurnItemView, AiTurnSettleResult, AutoTurnSettings } from '../../../../shared/ai-turns'
 import { pluginStepConsultationTitle } from '../../../../shared/ai-turn-steps/plugin'
 import { JOB_PC_STEP, jobConsultationTitle } from '../../../../shared/ai-turn-steps/job'
+import { OUTSIDE_WORK_RUN_STEP } from '../../../../shared/ai-turn-steps/outside-work'
 import { aiTurnStepForRecord } from '../../../../shared/ai-turn-steps/registry'
 import type { AiTurnCandidate } from '../../../../shared/ai-turn-steps/types'
 import { DEFAULT_FEATURES, type CompanyFeatures } from '../../../../../shared/core/features'
@@ -132,7 +133,8 @@ export function useAiTurnRunner(options: AiTurnRunnerOptions): { notice: string 
     const o = latest.current
     // A business plugin's step (plugin-steps.md) or a scheduled job (jobs.md): main's claim makes its first message from the pinned procedure.
     const pluginStep = notice.pluginStep ?? null
-    const job = notice.job ? JOB_PC_STEP : null
+    // An outside work runs as a job does, with its own step (only its two tools: outside-work.ts).
+    const job = notice.outsideWork ? OUTSIDE_WORK_RUN_STEP : notice.job ? JOB_PC_STEP : null
     const step = pluginStep || job ? null : aiTurnStepForRecord(notice.id, notice.state)
     const stepName = step?.step ?? pluginStep ?? job
     if (!stepName) return

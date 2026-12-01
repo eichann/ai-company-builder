@@ -224,7 +224,20 @@ export const CALL_RESULT_STATES = ['applied', 'pending', 'failed', 'not_found'] 
 export type CallResultState = typeof CALL_RESULT_STATES[number]
 export const CALL_AUTH_FORMATS = ['bearer', 'plain'] as const
 export const CALL_AUTH_SLOTS = ['read', 'act'] as const
-export const CALL_SIGNATURE_SCHEMES = ['hmac_sha256_ts_body'] as const
+/**
+ * How the outside signs what it sends. `standard_webhooks` (owner decision 2026-12-01: the webhooks' wire standard,
+ * webhooks.md) fixes its headers (`webhook-id`, `webhook-timestamp`, `webhook-signature`) — a declaration writes only
+ * its window; it is the one scheme the webhook endpoint verifies. `hmac_sha256_ts_body` stays declarable (older packages).
+ */
+export const CALL_SIGNATURE_SCHEMES = ['hmac_sha256_ts_body', 'standard_webhooks'] as const
+/** The Standard Webhooks headers (lower case). */
+export const STANDARD_WEBHOOK_HEADERS = Object.freeze({ id: 'webhook-id', timestamp: 'webhook-timestamp', signature: 'webhook-signature' })
+/**
+ * The shape an event field's value must have (webhooks.md "Typed fields"): an outside id, one of the declared codes,
+ * a number, a truth value, a date or time. There is no free text: what arrives by itself is never a body.
+ */
+export const EVENT_FIELD_KINDS = ['id', 'code', 'number', 'boolean', 'date'] as const
+export type EventFieldKind = typeof EVENT_FIELD_KINDS[number]
 export const CALL_IDEMPOTENCY_STYLES = ['header'] as const
 /** What the member header says on a run with no member. Fixed: the service conforms. */
 export const ACTOR_SYSTEM = 'system'
@@ -237,6 +250,10 @@ export interface PluginDataField {
   keep: KeepRule
   /** Text someone outside wrote: handed on wrapped as outside text, never as an instruction. A personal or sensitive string is wrapped whatever this says. */
   outside: boolean
+  /** An event's field only, when declared: the shape its value must have, its codes (`kind: code`), and whether every event carries it. */
+  kind?: EventFieldKind
+  values?: string[]
+  required?: boolean
 }
 
 export interface PluginCallInput {
@@ -327,6 +344,8 @@ export interface PluginPoll {
 
 /** A business plugin's use of a connector's call. */
 export interface CallUse { who: string[]; decision: boolean }
+/** A combined use's kind of work (the business plugin's `works`, checked against the connector's calls). */
+export type PluginWork = WorkUse
 /** A business plugin's reaction to an event: the type's record whose `match` field equals the event's runs `action`. */
 export interface EventUse { type: string; match: string; action: string }
 
@@ -378,6 +397,41 @@ export interface ConnectorUse {
   calls?: Record<string, CallUse>
   /** Contract 3: the connector's events it reacts to (absent: none). */
   events?: Record<string, EventUse>
+  /** Contract 3: kinds of work pinned to one outside subject (absent: none). Checked by `combineUse`. */
+  works?: Record<string, WorkUse>
+}
+
+/**
+ * A kind of work about one outside subject (outside-works.md; design memo 2026-12-01 §4-2 / §5): the server pins
+ * the AI's read and its one write to the work's own subject. Every value is a name the connector declares.
+ *
+ * ```yaml
+ * works:
+ *   reply:
+ *     label: 返事の下書き
+ *     subject: thread_ref            # the write's input that names the subject (kind id); the read's {id}
+ *     read: read_thread              # a read call (with {id}) the plugin uses
+ *     version: thread_version        # a plain field the read returns: the subject's version now
+ *     write: create_draft            # an act call the plugin uses (idempotency: header); the connector declares `result`
+ *     version_input: based_on_version   # the write's input carrying the version the draft was made from
+ *     stale: { regenerate: [THREAD_CHANGED], stop: [THREAD_REPLIED, THREAD_CLOSED] }   # the write's error codes
+ *     start_on: [mail_arrived]       # the connector's events that start one (each with the subject as a required id field)
+ * ```
+ */
+export interface WorkUse {
+  label: string
+  subject: string
+  read: string
+  version: string
+  write: string
+  versionInput: string
+  /** The write's refusal codes meaning the subject moved: read again and write once more, or stop and show. */
+  stale: { regenerate: string[]; stop: string[] }
+  /**
+   * The connector's events that start such a work (outside-works.md "From an event to a work"): each carries the
+   * subject as a required `id` field of the same name. Empty: only a person starts one.
+   */
+  startOn: string[]
 }
 
 export interface OperationUse {
@@ -555,6 +609,8 @@ export interface PluginManifest {
   events?: Record<string, PluginEvent>
   /** Contract 3: a connector's polls; a combined use has them when it reacts to an event. */
   polls?: Record<string, PluginPoll>
+  /** Contract 3, a combined use only: the business plugin's kinds of work pinned to one outside subject. */
+  works?: Record<string, PluginWork>
   /** A business plugin's recommended field policies (a connector has none). */
   fieldPolicyDefaults: Record<string, FieldPolicy>
   /** A business plugin: how it uses its connector; null = it works inside ACB only. */

@@ -9,7 +9,7 @@
  * (`<userData>/after-meeting/<company>/<occurrence>.json`: what was handed to a consultation, when, so nothing is applied twice).
  */
 import { RECORD_ID_RE } from '../../shared/core/records'
-import { SET_WATCH_HUBSPOT_ITEMS, SET_WATCH_UPDATES_MAX, SET_WATCH_UPDATE_TARGETS, SET_WATCH_UPDATES_VERSION, type SetUpdateItem, type SetUpdateValue } from './ai-turn-steps/set-watch'
+import { SET_WATCH_OUTSIDE_ITEMS, SET_WATCH_OUTSIDE_TARGET, SET_WATCH_UPDATES_MAX, SET_WATCH_UPDATE_TARGETS, SET_WATCH_UPDATES_VERSION, type SetUpdateItem, type SetUpdateValue } from './ai-turn-steps/set-watch'
 
 export const AFTER_MEETING_RESULT_FILE = 'result.json'
 export const AFTER_MEETING_RESULT_VERSION = 1
@@ -53,7 +53,7 @@ export interface ResultItem {
 }
 
 /**
- * An existing 案件 the card offers for a HubSpot 取引 (owner FB #43): read with the member's session from the records they
+ * An existing 案件 the card offers for an outside 取引 (owner FB #43): read with the member's session from the records they
  * read — the meeting's own 案件, one the file names, one of the meeting's 相手, one whose name holds the company's.
  */
 export interface DealChoice {
@@ -69,7 +69,7 @@ export interface DealChoice {
   for?: string
 }
 
-/** The member's choice for one HubSpot 取引 of the file: an existing 案件 (its id), or null = make a new one. */
+/** The member's choice for one outside 取引 of the file: an existing 案件 (its id), or null = make a new one. */
 export interface DealPick { 取引: string; 案件: string | null }
 
 /** What a press handed on of one item, kept so a card opened again shows what was applied (an added item, an edited value). */
@@ -82,7 +82,7 @@ export interface ApplyEntry { id: string; at: string; kind: 'apply' | 'undo'; ke
 export interface AfterMeetingMark {
   v: 1
   applies: ApplyEntry[]
-  /** Items whose HubSpot write the member took back here (the server's undo answered it). */
+  /** Items whose outside write the member took back here (the server's undo answered it). */
   undone: string[]
   /** ［いらない］ on the proposal's draft: its buttons fold (nothing recorded on the server). */
   draftDismissed: boolean
@@ -114,7 +114,7 @@ export type AfterMeetingRead =
     mark: AfterMeetingMark
     /** 確度's choices, from the business plugin's type the server answers (null: not found → typed). */
     stages: string[] | null
-    /** The 案件 the card offers for the HubSpot items (null: not read — offline, no 案件 type, no HubSpot item → no choice). */
+    /** The 案件 the card offers for the outside items (null: not read — offline, no 案件 type, no outside item → no choice). */
     deals: DealChoice[] | null
     /** The 案件 the meeting is linked to now (null: none, or not one the member reads). */
     meetingBundle: string | null
@@ -150,9 +150,9 @@ export function isUpdateValue(v: unknown): v is SetUpdateValue {
     && typeof (x as Record<string, unknown>).金額 === 'number' && Number.isFinite((x as Record<string, number>).金額))
 }
 
-/** An item's 項目 for its target: HubSpot's fixed list, a coefficient sheet's one short line. */
+/** An item's 項目 for its target: the outside system's fixed list, a coefficient sheet's one short line. */
 export function itemFits(target: unknown, item: unknown): boolean {
-  if (target === 'hubspot') return (SET_WATCH_HUBSPOT_ITEMS as readonly unknown[]).includes(item)
+  if (target === SET_WATCH_OUTSIDE_TARGET) return (SET_WATCH_OUTSIDE_ITEMS as readonly unknown[]).includes(item)
   return target === '係数表' && ONE_LINE(item, 40)
 }
 
@@ -319,9 +319,9 @@ export function mayUndoSheet(s: ItemStatus): boolean {
   return sheetWritten(s) !== null
 }
 
-/** A HubSpot item a person may take back through the server's undo (the server decides whether the written value is still there). */
-export function mayUndoHubspot(s: ItemStatus): s is { kind: 'result'; result: ResultItem & { 操作: string; プラグイン: string }; undone: boolean; via: 'apply'; written: ResultItem } {
-  return s.kind === 'result' && s.via === 'apply' && !s.undone && s.result.書き先 === 'hubspot' && s.result.状態 === '済み' && !!s.result.操作 && !!s.result.プラグイン
+/** An outside item a person may take back through the server's undo (the server decides whether the written value is still there). */
+export function mayUndoOutside(s: ItemStatus): s is { kind: 'result'; result: ResultItem & { 操作: string; プラグイン: string }; undone: boolean; via: 'apply'; written: ResultItem } {
+  return s.kind === 'result' && s.via === 'apply' && !s.undone && s.result.書き先 === SET_WATCH_OUTSIDE_TARGET && s.result.状態 === '済み' && !!s.result.操作 && !!s.result.プラグイン
 }
 
 /**
@@ -340,13 +340,13 @@ export function refusedKeys(change: { kind: 'apply' | 'undo'; keys: readonly str
 }
 
 /**
- * A press's 案件 choices, only of the shape the card sends: each a HubSpot 取引 the press hands on, once, with a record id or
+ * A press's 案件 choices, only of the shape the card sends: each an outside 取引 the press hands on, once, with a record id or
  * null (make a new one). Absent → none (an older card); anything else → null (refused).
  */
 export function dealPicks(v: unknown, items: readonly HandedItem[]): DealPick[] | null {
   if (v === undefined) return []
   if (!Array.isArray(v) || v.length > SET_WATCH_UPDATES_MAX) return null
-  const deals = new Set(items.filter(i => i.書き先 === 'hubspot').map(i => i.取引.normalize('NFC')))
+  const deals = new Set(items.filter(i => i.書き先 === SET_WATCH_OUTSIDE_TARGET).map(i => i.取引.normalize('NFC')))
   const seen = new Set<string>()
   const out: DealPick[] = []
   for (const raw of v) {
@@ -375,7 +375,7 @@ export function pickedBefore(deal: string, mark: AfterMeetingMark): string | nul
  * same 案件, never to another one.
  */
 export function dealLocked(deal: string, mark: AfterMeetingMark, results: readonly ResultItem[], now: number): string | null | undefined {
-  const same = (r: ResultItem) => r.書き先 === 'hubspot' && r.取引.normalize('NFC') === deal.normalize('NFC')
+  const same = (r: ResultItem) => r.書き先 === SET_WATCH_OUTSIDE_TARGET && r.取引.normalize('NFC') === deal.normalize('NFC')
   // What a consultation wrote (or asked to write) to decides first, also after a press that chose nothing (offline, an older card).
   const wrote = results.filter(r => same(r) && (r.状態 === '済み' || r.状態 === '承認待ち') && r.案件 && r.項目 !== '取引を作る')
   if (wrote.length > 0) return wrote[wrote.length - 1].案件
@@ -384,7 +384,7 @@ export function dealLocked(deal: string, mark: AfterMeetingMark, results: readon
   // 「新しく作る」 done: the 案件 made is where the rest goes (never a second one).
   const made = picked === null ? results.find(r => same(r) && r.項目 === '取引を作る' && r.状態 === '済み' && r.案件) : undefined
   const before = made?.案件 ?? picked
-  const prefix = `hubspot\n${deal.normalize('NFC')}\n`
+  const prefix = `${SET_WATCH_OUTSIDE_TARGET}\n${deal.normalize('NFC')}\n`
   const keys = new Set(mark.applies.flatMap(a => a.keys).filter(k => k.startsWith(prefix)))
   for (const key of keys) {
     const s = itemStatus(key, mark, results, now)
@@ -395,11 +395,11 @@ export function dealLocked(deal: string, mark: AfterMeetingMark, results: readon
 }
 
 /**
- * main's check beside `refusedKeys`: the HubSpot 取引 of a press whose 案件 an earlier press began writing to, and which this
+ * main's check beside `refusedKeys`: the outside 取引 of a press whose 案件 an earlier press began writing to, and which this
  * press would send elsewhere — another 案件, 「新しく作る」, or no choice at all (the consultation would search again).
  */
 export function movedDeals(picks: readonly DealPick[], handed: readonly HandedItem[], mark: AfterMeetingMark, results: readonly ResultItem[], now: number): string[] {
-  const deals = [...new Set(handed.filter(i => i.書き先 === 'hubspot').map(i => i.取引))]
+  const deals = [...new Set(handed.filter(i => i.書き先 === SET_WATCH_OUTSIDE_TARGET).map(i => i.取引))]
   return deals.filter(deal => {
     const locked = dealLocked(deal, mark, results, now)
     const pick = picks.find(p => p.取引.normalize('NFC') === deal.normalize('NFC'))

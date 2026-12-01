@@ -2,9 +2,9 @@
 // words built from status codes only. The server's answer is CalendarToday
 // (shared/types/calendar.ts); not being able to read the calendar is part of
 // that answer (an empty list with a reason), not a failure here.
-import type { CalendarToday } from '../../shared/types/calendar'
+import type { CalendarToday, CalendarUpcoming } from '../../shared/types/calendar'
 
-export type { CalendarEvent, CalendarToday, CalendarTodayReason } from '../../shared/types/calendar'
+export type { CalendarEvent, CalendarToday, CalendarTodayReason, CalendarUpcoming, CalendarUpcomingEvent } from '../../shared/types/calendar'
 
 export type CalendarTodayResult =
   | { success: true; data: CalendarToday }
@@ -22,6 +22,11 @@ export function calendarErrorText(status: number): string {
   return `今日の予定を読めませんでした（サーバーの応答 ${status}）。`
 }
 
+/** The next days (とまり's N10): the server's CalendarUpcoming, or a failure built from the status only. */
+export type CalendarUpcomingResult =
+  | { success: true; data: CalendarUpcoming }
+  | { success: false; offline: boolean; status: number | null }
+
 const isEvent = (v: unknown): boolean => {
   const e = v as Record<string, unknown> | null
   return !!e && typeof e === 'object' && typeof e.id === 'string' && typeof e.title === 'string'
@@ -35,4 +40,14 @@ export function isCalendarToday(v: unknown): v is CalendarToday {
   return !!t && typeof t === 'object' && typeof t.date === 'string' && typeof t.timeZone === 'string'
     && Array.isArray(t.events) && t.events.every(isEvent)
     && (t.reason === null || t.reason === 'not-connected' || t.reason === 'stopped' || t.reason === 'unavailable')
+}
+
+const isReason = (r: unknown): boolean => r === null || r === 'not-connected' || r === 'stopped' || r === 'unavailable'
+
+/** The server's answer for the next days, when it has the expected shape (each event says whether it is private). */
+export function isCalendarUpcoming(v: unknown): v is CalendarUpcoming {
+  const t = v as Record<string, unknown> | null
+  return !!t && typeof t === 'object' && typeof t.firstDate === 'string' && typeof t.lastDate === 'string'
+    && typeof t.days === 'number' && typeof t.timeZone === 'string' && isReason(t.reason)
+    && Array.isArray(t.events) && t.events.every(e => isEvent(e) && typeof (e as { private?: unknown }).private === 'boolean')
 }

@@ -22,12 +22,11 @@ import type { CompanyDataSource } from '../ports/company-data'
 import type { MembershipRepository } from '../ports/memberships'
 import type { Transactions } from '../ports/transactions'
 import { hasFullAccess } from './access'
+import { restoreStopReason } from './outside-words'
 
 /** Who stopped it (the jobs setting's `updated_by`, the stop's `stopped_by`): not a person. */
 export const RESTORE_ACTOR = 'acb:restore'
 
-/** The emergency stop's reason (shown on the admin console's stop page; ≤ 500 characters). */
-export const RESTORE_STOP_REASON = 'バックアップから戻したため、自動で止めました。戻す前にもう済んでいた仕事（送ったメール・Google Drive に置いたファイル・HubSpot への書き込みなど）を確かめてから、止めるのをやめてください。'
 
 export interface RestorePauseDeps {
   companyData: CompanyDataSource
@@ -41,6 +40,8 @@ export interface RestorePauseDeps {
   /** Push signals after the change (never fail it): owners' notices, every member's AI policy. */
   noticesChanged?: (companyId: string, userIds: string[]) => void
   stopsChanged?: (companyId: string) => void
+  /** The display names of the company's connectors: the stop's reason names them as the work outside to check (absent or none → 「つなぎ先」). */
+  connectorNamesOf?: (companyId: string) => string[]
 }
 
 export interface RestorePauseResult {
@@ -56,6 +57,7 @@ export function createRestorePause(deps: RestorePauseDeps) {
     pauseAfterRestore(companyId: string): RestorePauseResult {
       const handle = deps.companyData.forCompany(companyId)
       const at = deps.clock.now()
+      const reason = restoreStopReason(deps.connectorNamesOf?.(companyId) ?? [])
       const admins = deps.memberships.listByCompany(companyId).filter(m => hasFullAccess(m.role)).map(m => m.user_id)
       const result = deps.transactions.run((): RestorePauseResult => {
         handle.jobs.setStopped(true, RESTORE_ACTOR, at)
@@ -63,7 +65,7 @@ export function createRestorePause(deps: RestorePauseDeps) {
         const stopped = deps.agentStops.active(companyId).some(s => s.userId === null && s.tool === null)
         if (!stopped) {
           deps.agentStops.insert(companyId, {
-            id: deps.ids.newId(), userId: null, tool: null, reason: RESTORE_STOP_REASON,
+            id: deps.ids.newId(), userId: null, tool: null, reason,
             stoppedAt: at, stoppedBy: RESTORE_ACTOR, releasedAt: null, releasedBy: null,
           })
         }

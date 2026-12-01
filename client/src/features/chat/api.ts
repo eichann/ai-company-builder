@@ -343,7 +343,7 @@ export function onFileRequestedFromChatWindow(callback: Args<'onFileRequestedFro
 
 /**
  * The person's own actions on it, with their session (never the AI's token):
- * 「変更前の値を書き戻す」 writes to the outside system (HubSpot); reconciling reads it again.
+ * 「変更前の値を書き戻す」 writes to the outside system (the connector's); reconciling reads it again.
  */
 export type PluginOperationOutbound = ElectronPort<'undoPluginOperation' | 'reconcilePluginOperation' | 'recreatePluginOperation'>
 
@@ -383,7 +383,7 @@ export function recreatePluginOperation(companyId: string, pluginId: string, ope
   return outbound.recreatePluginOperation(companyId, pluginId, operationId, confirm, conversationId)
 }
 
-/** 「どの案件の議事録ですか？」: the person links the minutes to a deal with their session (nothing goes to HubSpot). */
+/** 「どの案件の議事録ですか？」: the person links the minutes to a deal with their session (nothing goes to the outside system). */
 export type MinutesBundleWrites = ElectronPort<'linkMinutesBundle' | 'declineMinutesBundle'>
 
 export function linkMinutesBundle(companyId: string, minutesId: string, bundleId: string, writes: MinutesBundleWrites = window.electronAPI) {

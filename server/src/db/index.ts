@@ -29,6 +29,7 @@ import { holdingSchema, migrateHoldingErased } from './schema/holding'
 // Lanes (server.md "Lane markers"): add only right under your lane's ▼.
 // lane A ▼
 import { slackSchema } from './schema/slack'
+import { webhookSchema } from './schema/webhooks'
 import { migrateDrivePickTicketPurpose, migrateDrivePutConfirmations, migrateDrivePutDocFingerprints, migrateDrivePutUpdates, migrateGoogleCompanyFeatures, migrateGoogleRelay } from './schema/connectors'
 // lane A ▲
 // lane B ▼
@@ -47,6 +48,7 @@ import { browserSkillDraftSchema } from './schema/browser-skill-drafts'
 import { browserSkillSchema } from './schema/browser-skills'
 import { browserRunSchema, migrateBrowserRunBudget, migrateBrowserRunPreviewBudget, migrateBrowserRunWriteSiteRefused } from './schema/browser-runs'
 import { browserFrameSchema, migrateBrowserFramePromise, migrateBrowserFrameQuery, migrateBrowserFrameWriteRefused } from './schema/browser-frames'
+import { migrateOutsideWorkEvents, outsideWorkSchema } from './schema/outside-works'
 // lane C ▲
 // The migrations tests run on their own against older databases.
 export { migrateCompanyFolderKind, migrateInvitationClaims } from './schema/company'
@@ -117,6 +119,8 @@ const SCHEMA = [
   // lane A ▼
   // The Slack connection (slack-connector.md).
   slackSchema,
+  // Webhooks (webhooks.md).
+  webhookSchema,
   // lane A ▲
   // lane B ▼
   identitySchema,
@@ -141,6 +145,8 @@ const SCHEMA = [
   browserRunSchema,
   // Writes within frames (agent-browser.md "Writes within frames"): new tables only.
   browserFrameSchema,
+  // Outside works: one work about one outside subject, and its writes (outside-works.md).
+  outsideWorkSchema,
   // lane C ▲
 ]
 
@@ -258,6 +264,8 @@ export function initDatabase(conn: Database.Database = sqlite) {
   migrateRecordViewerSets(conn)
   // A step's request closed by a scheduled job's approval (jobs.md "The set watch (schema 5)").
   migratePluginStepRequestCloser(conn)
+  // An event's work and a stopped work's closing (outside-works.md "From an event to a work").
+  migrateOutsideWorkEvents(conn)
   // lane C ▲
   // Each member's own switches (自分の設定); after the connector migrations (it reads their grants).
   migrateMemberWorkSwitches(conn)

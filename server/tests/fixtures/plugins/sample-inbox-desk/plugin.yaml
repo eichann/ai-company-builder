@@ -1,0 +1,34 @@
+# The business plugin using sample-inbox (outside-works.md): who may read a thread
+# and make a draft, and the kind of work pinned to one thread. Used by the
+# outside-works tests only.
+id: sample-inbox-desk
+label: 見本の窓口
+version: 1.0.0
+kind: official
+contract: 3
+types: [inquiry]
+connector: sample-inbox >= 1.0.0
+roles:
+  support: { label: 窓口の担当 }
+calls:
+  read_thread: { who: ["role:support", ai] }
+  create_draft: { who: ["role:support", ai] }
+works:
+  reply:
+    label: 返事の下書き
+    subject: thread_ref
+    read: read_thread
+    version: thread_version
+    write: create_draft
+    version_input: based_on_version
+    stale: { regenerate: [THREAD_CHANGED], stop: [THREAD_REPLIED, THREAD_CLOSED] }
+    start_on: [mail_arrived]
+  follow_up:
+    label: 追いかけの下書き
+    subject: thread_ref
+    read: read_thread
+    version: thread_version
+    write: create_draft
+    version_input: based_on_version
+    stale: { regenerate: [THREAD_CHANGED], stop: [THREAD_REPLIED, THREAD_CLOSED] }
+    start_on: [mail_arrived]

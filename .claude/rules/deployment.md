@@ -141,6 +141,13 @@ Self-hosting guides (English and Japanese, published): `docs/self-hosting/`. Ful
 - `OPERATOR_USER_IDS` (comma-separated user ids; a signed-in operator sees theirs at
   `/api/me`) and `COMPANY_CREATION_POLICY` (`operator`) decide who creates companies after the
   first one (`server.md` "Accounts and roles"); passed through by both compose files.
+- `TRUSTED_PROXIES` (peers whose `X-Forwarded-For` names the client; the webhook intake's address limit,
+  `webhooks.md` "The address limit"): both compose files and `staging/compose.yml` set
+  `127.0.0.1,::1,172.16.0.0/12,192.168.0.0/16`, because behind Docker's published port the api's peer is the
+  compose network's gateway (staging: its Caddy container). `ACB_WEBHOOK_FAILURES_PER_MINUTE` (60),
+  `ACB_WEBHOOK_REQUESTS_PER_MINUTE` (600), `ACB_WEBHOOK_LIMIT_ADDRESSES` (10 000) tune it (`.env.example`; passed through by both compose files, staging
+  keeps the defaults). An edge (CDN / load balancer) put in front of Caddy later must be in Caddy's own
+  `trusted_proxies`, or every client arrives as the edge's addresses.
 - Required env (`.env`, from `.env.example`): `AUTH_SECRET` (`openssl rand -base64 32`),
   `PUBLIC_URL`. Node heap is capped (`NODE_OPTIONS=--max-old-space-size`, 2048 api / 1024 admin)
   so a slow leak restarts cleanly.
@@ -261,9 +268,9 @@ restored company, in one transaction:
 - 「定期の仕事をすべて止める」 on (`ai_job_settings`, `updated_by` `acb:restore`) and what is due or running held
   (`COMPANY_STOPPED`, `jobs.md` "Held"; a running PC run ended);
 - the company-wide emergency stop of the whole AI (`agent_stops`, `stopped_by` `acb:restore`, a reason saying what to
-  check; not added again when one is in force): the server refuses AI runs' claims and tokens and the relay
+  check — the company's connectors by display name, 「つなぎ先」 without one: `restoreStopReason`, `shared/core/outside-words.ts`; not added again when one is in force): the server refuses AI runs' claims and tokens and the relay
   (`agent-stop.md`). Members cannot use the AI until it is released (owner decision on the safe side, see the PR);
-- the notice `company_restored` to every owner / admin (`notifications.md`).
+- the notice `company_restored` to every owner / admin (`notifications.md`; its text built when read, naming the connectors the same way: `companyRestoredText`).
 
 A person's own send is not stopped. Sends and Drive puts the copy holds as `sending` are settled by the server clock
 (`outbound-mail.md` "A send left half-done", `google-drive.md` "A put left half-done"). Owners / admins resume after

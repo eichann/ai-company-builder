@@ -80,7 +80,8 @@ up by the owner, 2026-10-30: right after the two dials).
   `{ purpose, companyId, keyId }` (`brokerSecretContext`), so a row copied elsewhere does not
   open. A KMS later is a new `KeyWrapper`; `vault.rewrapAll()` re-wraps data keys only (the
   ciphertext never changes, nothing is registered again). `envelopeSecretCipher(current,
-  previous)` opens rows of a retiring KEK while they are re-wrapped.
+  previous)` opens rows of a retiring KEK while they are re-wrapped. `rewrapAll` also re-wraps webhook endpoints'
+  signing secrets (`webhooks.md`: current and previous, a compare-and-set per row).
 - **KEK source**: `BROKER_KEK_FILE` (`lib/config.ts`), loaded once by `adapters/kek-file.ts`
   in `composition.ts`. The file holds 32 random bytes as base64. Refused (broker off, reason in
   the log, never the value): unset / empty / a character device (compose mounts `/dev/null`

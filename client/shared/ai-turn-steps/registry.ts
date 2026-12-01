@@ -13,6 +13,7 @@ import { minutesReading } from './minutes-reading'
 import { pluginTurnCandidate, type QueuedPluginStep } from './plugin'
 import { taskWaitOver } from './task-wait-over'
 import { jobTurnCandidate, type QueuedJobTurn } from './job'
+import { outsideWorkCandidate, type QueuedOutsideWork } from './outside-work'
 // lane C ▲
 import { claimStates, type AiTurnCandidate, type AiTurnStepDefinition } from './types'
 import { coreStepCreateTypes } from '../../../shared/core/ai-runs'
@@ -134,7 +135,7 @@ export function aiTurnStepCreateTypes(step: AiTurnStep): readonly string[] {
  * (`turn: 'ai'`). `asked`: meetings the member asked to be read themselves (they run while
  * 「自動で進める」 is off too).
  */
-export function aiTurnQueue(input: { minutes: readonly MinutesNotice[]; tasks: readonly TaskListItem[]; plugins?: readonly QueuedPluginStep[]; jobs?: readonly QueuedJobTurn[]; asked?: ReadonlySet<string> }): AiTurnCandidate[] {
+export function aiTurnQueue(input: { minutes: readonly MinutesNotice[]; tasks: readonly TaskListItem[]; plugins?: readonly QueuedPluginStep[]; jobs?: readonly QueuedJobTurn[]; outsideWorks?: readonly QueuedOutsideWork[]; asked?: ReadonlySet<string> }): AiTurnCandidate[] {
   const queue: AiTurnCandidate[] = []
   const seen = new Set<string>()
   // lane C ▼
@@ -166,6 +167,13 @@ export function aiTurnQueue(input: { minutes: readonly MinutesNotice[]; tasks: r
     if (seen.has(t.occurrenceId)) continue
     seen.add(t.occurrenceId)
     queue.push(jobTurnCandidate(t))
+  }
+  // An outside work an event started (outside-work.ts, server outside-works.md): ids of their own (`ow:…`), run like a job.
+  for (const t of input.outsideWorks ?? []) {
+    const c = outsideWorkCandidate(t)
+    if (seen.has(c.id)) continue
+    seen.add(c.id)
+    queue.push(c)
   }
   return queue
 }

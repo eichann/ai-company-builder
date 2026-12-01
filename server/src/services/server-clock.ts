@@ -91,6 +91,10 @@ export interface ServerClockDeps {
   expireBrowserRecordings?: (companyId: string) => number
   /** Skill drafts past their 30 days (agent-browser.md "A Skill's draft from a recording"). */
   expireBrowserSkillDrafts?: (companyId: string) => number
+  /** Received webhook events past their retention (webhooks.md): the number removed. Every company. */
+  expireWebhookEvents?: (companyId: string) => number
+  /** Received events that start works (outside-works.md "From an event to a work"): the works made. Every company. */
+  routeOutsideEvents?: (companyId: string) => Promise<number>
   /** The holding place's retention (private-folders.md "Holding: the member's upload"): items expired or removed. Every company. */
   sweepHolding?: (companyId: string) => Promise<number>
   /** Start the jobs' runner (services/job-occurrences.ts `createJobRunner`): never awaited by the clock. */
@@ -179,6 +183,8 @@ export function createServerClock(deps: ServerClockDeps) {
     if (deps.sweepHolding) run.holdingSwept += await deps.sweepHolding(companyId)
     if (deps.expireBrowserRecordings) run.recordingsDeleted += deps.expireBrowserRecordings(companyId)
     if (deps.expireBrowserSkillDrafts) run.draftsDeleted += deps.expireBrowserSkillDrafts(companyId)
+    if (deps.expireWebhookEvents) deps.expireWebhookEvents(companyId)
+    if (deps.routeOutsideEvents) await deps.routeOutsideEvents(companyId)
     if (deps.securitySweep) run.alerts += await deps.securitySweep(companyId)
     deps.driveSweep?.(companyId)
     const handle = deps.companyData.forCompany(companyId)

@@ -34,7 +34,7 @@ export interface OutboundMailDeps {
   cookies: () => string[]
   fetch?: typeof fetch
   log?: Pick<Console, 'warn'>
-  /** Per request (default 60 s: a send re-reads the calendar and HubSpot, then Gmail). */
+  /** Per request (default 60 s: a send re-reads the calendar and the contacts' connector, then sends). */
   timeoutMs?: number
   /** 「開いて確かめる」 hands the saved PDF to the OS viewer. */
   shell?: Pick<DesktopShell, 'openPath'>
