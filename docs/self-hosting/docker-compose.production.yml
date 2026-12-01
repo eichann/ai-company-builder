@@ -24,6 +24,14 @@ services:
       # Required: the address members and the admin console use (https://your-domain.com).
       # The server does not start without it in production.
       - PUBLIC_URL=${PUBLIC_URL:?Set PUBLIC_URL in .env (e.g. https://your-domain.com)}
+      # Peers whose X-Forwarded-For names the client (the webhook intake's address limit). Behind Docker's
+      # published port the peer is the compose network's gateway, so Docker's private ranges are trusted;
+      # the port binds to loopback, so only the host's proxy reaches it (webhooks.md "The address limit").
+      - TRUSTED_PROXIES=${TRUSTED_PROXIES:-127.0.0.1,::1,172.16.0.0/12,192.168.0.0/16}
+      # The limit per client address (per minute; IPv6 per /64) and how many addresses are remembered.
+      - ACB_WEBHOOK_FAILURES_PER_MINUTE=${ACB_WEBHOOK_FAILURES_PER_MINUTE:-60}
+      - ACB_WEBHOOK_REQUESTS_PER_MINUTE=${ACB_WEBHOOK_REQUESTS_PER_MINUTE:-600}
+      - ACB_WEBHOOK_LIMIT_ADDRESSES=${ACB_WEBHOOK_LIMIT_ADDRESSES:-10000}
       - SERVER_HOST=${SERVER_HOST}
       - SERVER_USER=${SERVER_USER}
       - HOST_REPOS_DIR=${HOST_REPOS_DIR}

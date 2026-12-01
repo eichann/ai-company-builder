@@ -61,7 +61,9 @@ import { coreConnectorsRoute } from './routes/core-connectors'
 import { slackEventsRoute, slackRoute } from './routes/slack-connection'
 import { recordsAiThreadsRoute, threadsRoute } from './routes/threads'
 import { writingSamplesRoute } from './routes/writing-samples'
-import { webhookRoute, webhookEndpointsRoute } from './routes/webhooks'
+import { webhookRoute, webhookEndpointsRoute, webhookFailureScope } from './routes/webhooks'
+import { addressLimit } from './lib/address-limit'
+import { webhookAddressLimits } from './lib/config'
 // lane A ▲
 // lane B ▼
 import { identitiesRoute } from './routes/identities'
@@ -259,6 +261,8 @@ app.route('/api/records-ai/threads', recordsAiThreadsRoute)
 // 「返事の下書きを、わたしの書き方に合わせる」: the member's own sent messages, handed to their PC (nothing kept).
 app.route('/api/companies/:companyId', writingSamplesRoute)
 // Webhooks (webhooks.md): events an outside service signs with its endpoint's secret; owners / admins manage the endpoints.
+// Before the body is read or anything looked up: a per-client-address limit (webhooks.md "The address limit").
+app.use('/api/webhooks/*', addressLimit({ ...webhookAddressLimits(), failureScope: webhookFailureScope }))
 app.route('/api/webhooks', webhookRoute)
 app.route('/api/companies/:companyId', webhookEndpointsRoute)
 // lane A ▲
