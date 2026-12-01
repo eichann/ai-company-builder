@@ -199,7 +199,7 @@ construction, not by remembering a check (owner plan 0.13–0.14).
   `skillShelf` (the Skill shelf of a company without the shared folder: items, versions, history, requests to publish;
   `plugins.md` "The Skill shelf") and `holding` / `holdingItems` (holding tickets, and what members handed over with
   them: items and their files; `adapters/sqlite/holding.ts`, `private-folders.md` "Access removed", "Holding: the member's upload") and
-  `outsideIntake` (outside intakes and the events they took: `adapters/sqlite/outside-intake.ts`, `outside-events.md`).
+  `webhooks` (webhook endpoints and the events they took: `adapters/sqlite/webhooks.ts`, `webhooks.md`).
   Every company table has `company_id`, and handle statements filter by it directly. New tables
   (stage 4: types, company map, state engine…) are created behind the handle from the start,
   with `company_id`.
@@ -430,10 +430,10 @@ GET  /api/config                                  setup state (no auth)
                               POST …/attachments, GET|DELETE …/attachments/:sha256,
                               POST …/send, POST …/resolve, POST …/discard  outbound-mail.ts
                                                                 (送るもの: outbound-mail.md)
-/api/outside-events          POST /:companyId/:intakeId — public: an outside service's event, signed with its intake's
-                              secret (outside-events.md)                       outside-events.ts
-/api/companies/:companyId     GET|POST /outside-intakes, POST /outside-intakes/:intakeId/secret,
-                              PUT /outside-intakes/:intakeId/enabled (owner/admin)   outside-events.ts
+/api/webhooks                 POST /:endpointId — public: an outside service's event, signed with its endpoint's
+                              secret (webhooks.md)                       outside-events.ts
+/api/companies/:companyId     GET|POST /webhook-endpoints, POST /webhook-endpoints/:endpointId/secret,
+                              PUT /webhook-endpoints/:endpointId/enabled (owner/admin)   outside-events.ts
 /api/oauth                    GET /google/callback — public: Google sends the browser back;
                               the state finds the company (google-connector.md)  oauth.ts
                               GET|PUT /google/minutes-folder, POST /me/minutes/check,

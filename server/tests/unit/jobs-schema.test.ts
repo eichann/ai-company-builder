@@ -108,8 +108,8 @@ const LATER_TABLES = [
   // notifications.md "とまりの数" (T16): per-metric day totals (no user column), and who already reported a day.
   'tomari_daily_counts',
   'tomari_daily_reports',
-  // outside-events.md: outside intakes and the events they took.
-  'outside_intakes',
+  // webhooks.md: webhook endpoints and the events they took.
+  'webhook_endpoints',
   'outside_events',
 ]
 /** Indexes later builds add on a table that was there before. */

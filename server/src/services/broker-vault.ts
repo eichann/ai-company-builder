@@ -40,8 +40,8 @@ export interface ConnectorSecretContext {
   purpose: 'acb-google-client' | `acb-${ConnectorProvider}-grant` | 'acb-oauth-pending'
     /** The company's Slack app: client secret, signing secret, bot token (slack-connector.md). */
     | 'acb-slack-app'
-    /** An outside intake's signing secret (outside-events.md): the row is the intake's id. */
-    | 'acb-outside-intake'
+    /** A webhook endpoint's signing secret (webhooks.md): the row is the endpoint's id. */
+    | 'acb-webhook-endpoint'
   companyId: string
   /** The row: `google-client`, the grant id, the state hash. */
   id: string

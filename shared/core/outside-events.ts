@@ -1,6 +1,6 @@
 /**
- * ACB's standard for an outside service telling ACB that something happened (`.claude/rules/outside-events.md`):
- * the envelope a counterpart sends to `POST /api/outside-events/:companyId/:intakeId` and the text its signature
+ * ACB's standard for an outside service telling ACB that something happened (`.claude/rules/webhooks.md`):
+ * the envelope a counterpart sends to `POST /api/webhooks/:companyId/:endpointId` and the text its signature
  * covers. One copy for the server, the admin console and tests; pure (no crypto here: the server's HMAC adapter
  * signs `outsideSignedText`).
  *
@@ -60,7 +60,7 @@ export function outsideSignatureHeadersOk(timestamp: string | undefined, signatu
 
 /**
  * The declared window in seconds (`max_age`, e.g. `5m`; the declaration allows up to 60 minutes), or null when it is
- * not one: an intake with no readable window accepts nothing.
+ * not one: an endpoint with no readable window accepts nothing.
  */
 export function outsideWindowSeconds(maxAge: string): number | null {
   const minutes = settingDurationMinutes(maxAge)

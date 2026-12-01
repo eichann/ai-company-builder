@@ -30,7 +30,7 @@ import { sqliteTaskSettingsRepository } from './task-settings'
 
 // Lanes (server.md "Lane markers"): add only right under your lane's ▼.
 // lane A ▼
-import { sqliteOutsideIntakeRepository } from './outside-intake'
+import { sqliteWebhookRepository } from './webhooks'
 // lane A ▲
 // lane B ▼
 import { sqliteIdentityRepository } from './identities'
@@ -105,7 +105,7 @@ export function sqliteCompanyData(conn: Database.Database, options: { readerChan
         skillShelf: sqliteSkillShelfRepository(conn, companyId),
         // Lanes (server.md "Lane markers"): add only right under your lane's ▼.
         // lane A ▼
-        outsideIntake: sqliteOutsideIntakeRepository(conn, companyId),
+        webhooks: sqliteWebhookRepository(conn, companyId),
         // lane A ▲
         // lane B ▼
         identities: sqliteIdentityRepository(conn, companyId),

@@ -21,6 +21,7 @@ import { BUILTIN_CONNECTORS } from '../../shared/core/builtin-connectors'
 import { SLACK_CALLBACK_PATH, SLACK_HOST, slackEventsPath } from '../../shared/core/slack'
 import { nodeHmacSigner } from '../adapters/hmac'
 import { sqliteSlackData } from '../adapters/sqlite/slack'
+import { sqliteWebhookEndpointDirectory } from '../adapters/sqlite/webhooks'
 import type { PracticeUpstream } from '../lib/config'
 import type { AccountDirectory } from '../ports/accounts'
 import type { Clock, IdGenerator } from '../ports/clock'
@@ -34,7 +35,7 @@ import { createSlackChat } from '../services/slack-chat'
 import { createSlackClient } from '../services/slack-client'
 import { createSlackConnector } from '../services/slack-connector'
 import { createSlackEvents, type SlackSignal } from '../services/slack-events'
-import { createOutsideIntake } from '../services/outside-intake'
+import { createWebhooks } from '../services/webhooks'
 import type { PluginShelf } from '../services/plugin-shelf'
 import { createSlackNames } from '../services/slack-names'
 import { createSlackNotices } from '../services/slack-notices'
@@ -131,7 +132,7 @@ export interface ConnectorsLaneDeps {
   readsIncoming(companyId: string, userId: string): boolean
   /** The company's own mail domains (the inbox's, lane B; called after construction only): 身内 by mail. */
   internalDomains(companyId: string): readonly string[]
-  /** The plugin shelf: the outside intake reads a connector's declaration (`events`, `signature`) and its stops. */
+  /** The plugin shelf: webhooks reads a connector's declaration (`events`, `signature`) and its stops. */
   shelf: Pick<PluginShelf, 'find' | 'isStopped'>
 }
 
@@ -224,14 +225,14 @@ export function wireConnectorsLane(deps: ConnectorsLaneDeps) {
     writingKeyOf: (member, role, thread) => writingSamples.keyForThread(member, role, thread),
   })
 
-  // The outside intake (outside-events.md): mouths outside services send events to, by their connector's declaration.
-  const outsideIntake = createOutsideIntake({
-    companyData, clock, ids, hmac: nodeHmacSigner, vault: brokerVault, shelf: deps.shelf, publicUrl: deps.publicUrl,
+  // Webhooks (webhooks.md): mouths outside services send events to, by their connector's declaration.
+  const webhooks = createWebhooks({
+    companyData, directory: sqliteWebhookEndpointDirectory(deps.conn), clock, ids, hmac: nodeHmacSigner, vault: brokerVault, shelf: deps.shelf, publicUrl: deps.publicUrl,
   })
 
   return {
     connectorRoles: deps.core.connectorRoles,
-    outsideIntake,
+    webhooks,
     coreConnectors,
     threads,
     writingSamples,

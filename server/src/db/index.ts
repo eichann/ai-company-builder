@@ -29,7 +29,7 @@ import { holdingSchema, migrateHoldingErased } from './schema/holding'
 // Lanes (server.md "Lane markers"): add only right under your lane's ▼.
 // lane A ▼
 import { slackSchema } from './schema/slack'
-import { outsideIntakeSchema } from './schema/outside-intake'
+import { webhookSchema } from './schema/webhooks'
 import { migrateDrivePickTicketPurpose, migrateDrivePutConfirmations, migrateDrivePutDocFingerprints, migrateDrivePutUpdates, migrateGoogleCompanyFeatures, migrateGoogleRelay } from './schema/connectors'
 // lane A ▲
 // lane B ▼
@@ -118,8 +118,8 @@ const SCHEMA = [
   // lane A ▼
   // The Slack connection (slack-connector.md).
   slackSchema,
-  // The outside intake (outside-events.md).
-  outsideIntakeSchema,
+  // Webhooks (webhooks.md).
+  webhookSchema,
   // lane A ▲
   // lane B ▼
   identitySchema,

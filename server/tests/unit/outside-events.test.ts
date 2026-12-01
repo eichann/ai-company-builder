@@ -1,5 +1,5 @@
 /**
- * ACB's standard for outside events (`shared/core/outside-events.ts`, `.claude/rules/outside-events.md`): what a
+ * ACB's standard for outside events (`shared/core/outside-events.ts`, `.claude/rules/webhooks.md`): what a
  * counterpart reads and builds to. The signature vector below is published in the design memo — a change here is a
  * change of a released contract.
  */

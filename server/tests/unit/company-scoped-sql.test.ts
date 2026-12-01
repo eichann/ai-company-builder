@@ -171,9 +171,9 @@ const HANDLE_TABLES: Record<string, string[]> = {
   connector_setup_seen: ['adapters/sqlite/connectors.ts'],
   // The admin's choice of a core connector per role (connector-roles.md).
   connector_role_choices: ['adapters/sqlite/connectors.ts'],
-  // The outside intake (outside-events.md).
-  outside_intakes: ['adapters/sqlite/outside-intake.ts'],
-  outside_events: ['adapters/sqlite/outside-intake.ts'],
+  // Webhooks (webhooks.md).
+  webhook_endpoints: ['adapters/sqlite/webhooks.ts'],
+  outside_events: ['adapters/sqlite/webhooks.ts'],
   // lane A ▲
   // lane B ▼
   // Matching people and companies (identity.md).
@@ -247,7 +247,7 @@ const HANDLE_FACTORIES = [
   'sqliteTomariCountRepository',
   // Lanes (server.md "Lane markers"): add only right under your lane's ▼.
   // lane A ▼
-  'sqliteOutsideIntakeRepository',
+  'sqliteWebhookRepository',
   // lane A ▲
   // lane B ▼
   'sqliteIdentityRepository',
@@ -278,6 +278,9 @@ const UNSCOPED: Record<string, Array<[sql: string, reason: string]>> = {
     ['SELECT ${COLUMNS} FROM agent_events WHERE ${w.sql}${cursor} ORDER BY at DESC, seq DESC LIMIT ?', BUILT_WHERE],
     ["SELECT strftime('%Y-%m-%d', at, ?) AS day, user_id, category, ${denied} AS denied, COUNT(*) AS n FROM agent_events WHERE ${w.sql} GROUP BY day, user_id, category, denied ORDER BY day ASC, user_id ASC, category ASC", BUILT_WHERE],
     ['SELECT DISTINCT company_id FROM agent_events', 'the retention job lists the companies it then prunes one at a time (ids only)'],
+  ],
+  'adapters/sqlite/webhooks.ts': [
+    ['SELECT company_id FROM webhook_endpoints WHERE id = ?', 'a webhook delivery brings only its endpoint id (unguessable, `wh_` + 256 bits): this lookup is what finds the company (control plane, webhooks.md)'],
   ],
   'adapters/sqlite/browser-plans.ts': [
     ['SELECT company_id, id FROM browser_executions WHERE secret_hash = ?', 'a browser execution\'s report brings only its secret: this lookup by the secret\'s hash is what finds the company (control plane)'],
