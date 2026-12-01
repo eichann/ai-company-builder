@@ -4,7 +4,8 @@
  * `restoreStopReason`). The core names no service: the bell's `company_restored` text and the emergency stop's reason
  * take the display names of the connectors the company installed (`plugins.connectorNames`, wired in composition.ts),
  * and 「つなぎ先」 when it has none. With the built-in HubSpot connector they read word for word as before.
- * Guards: the composition's two bindings (`connectorNamesOf` for the notices and for the restore), and the names.
+ * Guards: the composition's two bindings (`connectorNamesOf` for the notices and for the restore), the names, and a
+ * built-in connector named while its package is not on the shelf (the operator's restore command, cli/company-archive.ts).
  */
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
 import { chmodSync, cpSync, rmSync, writeFileSync } from 'fs'
@@ -29,6 +30,7 @@ const BEFORE_STOP = 'バックアップから戻したため、自動で止め�
 const HUB = 'rn-hub'
 const PORTAL = 'rn-portal'
 const NONE = 'rn-none'
+const OFF_SHELF = 'rn-off-shelf'
 const ts = () => new Date().toISOString()
 const owner = (co: string) => ({ companyId: co, userId: `${co}-owner`, role: 'owner' })
 
@@ -57,12 +59,12 @@ beforeAll(async () => {
 
   const { ensureCompanyScope } = await import('../../src/adapters/sqlite/permission-store')
   const audience = { allDepartments: true, departmentIds: [], everyone: true, addUserIds: [], removeUserIds: [] }
-  for (const co of [HUB, PORTAL, NONE]) {
+  for (const co of [HUB, PORTAL, NONE, OFF_SHELF]) {
     db.prepare('INSERT INTO companies (id, name, slug, owner_id, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?)').run(co, co, co, `${co}-owner`, ts(), ts())
     ensureCompanyScope(db, co)
     db.prepare('INSERT INTO memberships (id, user_id, company_id, role, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?)').run(`m-${co}`, `${co}-owner`, co, 'owner', ts(), ts())
   }
-  for (const [co, plugin, version, service, host] of [[HUB, 'sample-hub', '0.1.0', 'hubspot', 'api.hubapi.com'], [PORTAL, 'sample-portal', '1.0.0', 'sample-portal', 'portal.sample.example']]) {
+  for (const [co, plugin, version, service, host] of [[HUB, 'sample-hub', '0.1.0', 'hubspot', 'api.hubapi.com'], [OFF_SHELF, 'sample-hub', '0.1.0', 'hubspot', 'api.hubapi.com'], [PORTAL, 'sample-portal', '1.0.0', 'sample-portal', 'portal.sample.example']]) {
     const key = await services.keyBroker.create(owner(co), { service, displayName: service, secret: `pat-fake-NOT-REAL-${service}-0123456789`, audience, destinations: { hosts: [host], pathPrefixes: [], models: [] } })
     expect(key.ok, JSON.stringify(key)).toBe(true)
     const keyId = key.value.keys.find((k: Json) => k.service === service).id
@@ -98,6 +100,12 @@ describe('a restore names the company\'s own connectors', () => {
       expect(text).toContain('Google Drive に置いたファイル・見本のポータル への書き込みなど')
       expect(text).not.toMatch(/hubspot/i)
     }
+  })
+
+  it('a built-in connector whose package is not on the shelf is still named (the restore command before its shelf is read)', async () => {
+    rmSync(join(shelfDir, 'sample-hub@0.1.0'), { recursive: true, force: true })
+    expect((await services.pluginShelf.load()).loaded).not.toContain('sample-hub@0.1.0')
+    expect(restore(OFF_SHELF)).toEqual({ stop: BEFORE_STOP, notice: BEFORE_NOTICE })
   })
 
   it('a company without a connector reads 「つなぎ先」', () => {

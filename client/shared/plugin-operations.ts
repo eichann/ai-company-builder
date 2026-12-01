@@ -1,5 +1,5 @@
 import { appCardKind } from './app-card'
-import { OUTSIDE_FALLBACK, outsideWords } from '../../shared/core/outside-words'
+import { OUTSIDE_FALLBACK, createUndoNoticeText, undoNoticeText } from '../../shared/core/outside-words'
 import type { PluginFieldValue, PluginOperationRecordView } from '../../shared/types/plugins'
 
 /**
@@ -82,12 +82,12 @@ export interface PluginOperationCard {
 
 /**
  * What the card always says next to an applied write (review §5.4): the server's own sentence
- * (`shared/core/outside-words.ts`, `undoNotice` / next to a create `createUndoNotice`), naming the card's
+ * (`shared/core/outside-words.ts`, `undoNoticeText` / next to a create `createUndoNoticeText`), naming the card's
  * outside system — 「つなぎ先」 when the card has no name.
  */
 export function appliedNotice(card: Pick<PluginOperationCard, 'systemLabel' | 'kind'>): string {
-  const words = outsideWords(card.systemLabel || OUTSIDE_FALLBACK)
-  return card.kind === 'create' ? words.createUndoNotice : words.undoNotice
+  const name = card.systemLabel || OUTSIDE_FALLBACK
+  return card.kind === 'create' ? createUndoNoticeText(name) : undoNoticeText(name)
 }
 export const UNDO_BUTTON_LABEL = '変更前の値を書き戻す'
 export const CREATE_UNDO_BUTTON_LABEL = '作ったものを取り消す'

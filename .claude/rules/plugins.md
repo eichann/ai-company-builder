@@ -1477,7 +1477,7 @@ speaks goes in its declaration, or, when a declaration cannot say it, in one ada
 (`ports/connector-wire.ts` ← `adapters/crm-hubspot.ts`); a feature asks a capability ("a connector
 that can provide contacts"); a member reads the service's **display name**.
 
-- **The display name** (`shared/core/outside-words.ts` `outsideName`, re-exported by `services/outside-words.ts`; one copy for the server and the app): the key broker's label of a
+- **The display name** (`services/outside-words.ts` `outsideName`; the sentences themselves are `shared/core/outside-words.ts`, one copy for the server and the app, re-exported there): the key broker's label of a
   built-in service (`builtinBrokerService(service).label`: 「HubSpot」), else the connector
   declaration's `label`. `plugins.outsideLabel(companyId, pluginId)` finds it for a connector or a
   business plugin's connector — from the installed versions on the shelf, else the newest the company
@@ -1489,7 +1489,7 @@ that can provide contacts"); a member reads the service's **display name**.
   For 「HubSpot」 each reads word for word as the hard-coded text it replaced (test
   `tests/unit/outside-words.test.ts`); a contract-3 connector's 「いまは … とつながっていません」 now
   names its own service (it said HubSpot before). The app's chat card says the server's undo
-  notice from its own `systemLabel` (`client/shared/plugin-operations.ts` `appliedNotice`, 「つなぎ先」 when it has none).
+  notice (`undoNoticeText` / `createUndoNoticeText`) from its own `systemLabel` (`client/shared/plugin-operations.ts` `appliedNotice`, 「つなぎ先」 when it has none).
 - **A restore's sentences** (owner decision after D13, 2026-12-01; deployment.md "After a restore"): the bell's
   `company_restored` and the emergency stop's reason name the company's installed connectors by display name
   (`companyRestoredText` / `restoreStopReason`, `plugins.connectorNames`, bound as `connectorNamesOf` in

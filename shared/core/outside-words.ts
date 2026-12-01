@@ -2,34 +2,28 @@
  * Every sentence a member reads that names the outside system a business
  * plugin reaches through its connector (plugins.md "The outside system's
  * name"). The core names no service: each sentence takes the system's display
- * name — the key broker's label of a built-in service, else the connector
- * declaration's `label` (`outsideName`) — so a second connector reads its own
- * name, and the first connector's sentences read exactly as they did before.
- * One copy for the server (`server/src/services/outside-words.ts` re-exports it) and the app (the plugin
+ * name (`outsideName`, `server/src/services/outside-words.ts`: the key broker's
+ * label of a built-in service, else the connector declaration's `label`) — so a
+ * second connector reads its own name, and the first connector's sentences read
+ * exactly as they did before. Sentences only (imports nothing): one copy for the
+ * server (its `services/outside-words.ts` re-exports them) and the app (the plugin
  * operation card's notices, built from its `systemLabel`).
  * Test: `server/tests/unit/outside-words.test.ts` (each sentence for the first connector's name equal
  * to the text it replaced).
  */
-import { builtinBrokerService } from './key-broker'
-import type { PluginManifest } from './plugins'
 
 /** When the outside system cannot be named (a plugin not on the shelf, a business plugin without a connector). */
 export const OUTSIDE_FALLBACK = 'つなぎ先'
 
-/** The outside system's display name for a (combined or connector) declaration. */
-export function outsideName(manifest: Pick<PluginManifest, 'service' | 'label'>): string {
-  return builtinBrokerService(manifest.service)?.label ?? (manifest.label || OUTSIDE_FALLBACK)
-}
-
-/** A built-in service's display name by its id (the key broker's label), or null. */
-export function outsideNameOfService(service: string): string | null {
-  return builtinBrokerService(service)?.label ?? null
-}
+/** Next to an applied write: what the outside system did afterwards is not undone (review §5.4). */
+export const undoNoticeText = (s: string) => `${s} のワークフローや通知など、変更のあとに ${s} 側で起きたことは元に戻りません。`
+/** Next to a create ACB made: its undo moves it to the outside system's bin. */
+export const createUndoNoticeText = (s: string) => `${s} のごみ箱に移します。作ったあとに ${s} 側で起きたこと（ワークフローや通知など）は元に戻りません。`
 
 export const outsideWords = (s: string) => ({
   // ── the undo, the create's undo and 「もう一度作る」 (review §5.4, design §4-4) ──
-  undoNotice: `${s} のワークフローや通知など、変更のあとに ${s} 側で起きたことは元に戻りません。`,
-  createUndoNotice: `${s} のごみ箱に移します。作ったあとに ${s} 側で起きたこと（ワークフローや通知など）は元に戻りません。`,
+  undoNotice: undoNoticeText(s),
+  createUndoNotice: createUndoNoticeText(s),
   recreateWarning: `${s} で見つからなかったため、もう一度作ります。前に送ったものがあとから ${s} に現れると、二つになることがあります。${s} の画面で無いことを確かめてから押してください。`,
   notRecreatable: `「${s} で見つからなかった」作る操作だけ、もう一度作れます（先に「もう一度確かめる」を押してください）`,
 

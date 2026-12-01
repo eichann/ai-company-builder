@@ -85,7 +85,11 @@ async function main(argv: string[]): Promise<number> {
 /** The server's own restore pause (services/restore-pause.ts), built over this database. */
 async function restorePauseFor(db: import('better-sqlite3').Database): Promise<RestorePause> {
   const { createServices } = await import('../composition')
-  return createServices(db).restorePause
+  const services = createServices(db)
+  // The stop's reason and the notice name the company's connectors by display name (outside-words.ts): read the
+  // plugin shelf as the server does at start. Unreadable → built-in services are still named, the rest 「つなぎ先」.
+  await services.pluginShelf.load().catch(() => console.warn('The plugin shelf could not be read: connectors are named only when built in.'))
+  return services.restorePause
 }
 
 /**

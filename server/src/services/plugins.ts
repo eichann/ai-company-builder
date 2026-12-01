@@ -494,12 +494,16 @@ export function createPluginService(deps: PluginServiceDeps) {
     notAConnector,
     /**
      * The display names of the company's installed connectors (`outsideName`), on or off: the outside systems a
-     * restore's notice names as work that may already have been done (deployment.md "After a restore").
+     * restore's notice names as work that may already have been done (deployment.md "After a restore"). A connector
+     * whose package is not on the shelf (the operator's restore command before its shelf is read, a package taken
+     * away) is still named when its service is a built-in one (the key broker's label); else it is left out.
      */
     connectorNames(companyId: string): string[] {
       const names = companyData.forCompany(companyId).plugins.installs().flatMap(i => {
         const m = shelf.find(companyId, i.pluginId, i.version)?.pkg.manifest ?? shelf.packagesFor(companyId).filter(p => p.pkg.manifest.id === i.pluginId).at(-1)?.pkg.manifest
-        return m && m.role === 'connector' ? [outsideName(m)] : []
+        if (m) return m.role === 'connector' ? [outsideName(m)] : []
+        const builtin = i.service ? outsideNameOfService(i.service) : null
+        return builtin ? [builtin] : []
       })
       return [...new Set(names)]
     },
