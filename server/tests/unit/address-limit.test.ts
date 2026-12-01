@@ -49,8 +49,10 @@ describe('clientAddress', () => {
   })
 
   it('ignores trusted-proxy entries that are not an IP or CIDR', () => {
-    const { list, ignored } = trustedProxyList(['127.0.0.1', 'proxy.local', '10.0.0.0/33', '10.0.0.0/', ''])
-    expect(ignored).toEqual(['proxy.local', '10.0.0.0/33', '10.0.0.0/', ''])
+    const { list, ignored } = trustedProxyList(['127.0.0.1', 'proxy.local', '10.0.0.0/33', '10.0.0.0/', '', '0.0.0.0/0', '::/0'])
+    expect(ignored).toEqual(['proxy.local', '10.0.0.0/33', '10.0.0.0/', '', '0.0.0.0/0', '::/0'])
+    // "Trust everyone" is refused: a direct client's header is never read.
+    expect(clientAddress('203.0.113.9', '198.51.100.1', list)).toBe('203.0.113.9')
     expect(clientAddress('10.0.0.1', '198.51.100.1', list)).toBe('10.0.0.1')
   })
 })
@@ -68,8 +70,9 @@ describe('addressKey', () => {
 describe('AddressBuckets', () => {
   it('remembers at most maxKeys addresses, dropping the least recently seen', () => {
     const b = new AddressBuckets({ failuresPerMinute: 1, requestsPerMinute: 10, maxKeys: 100 })
-    for (let i = 0; i < 1000; i++) b.take(`k${i}`, 0)
+    for (let i = 0; i < 1000; i++) b.take(`k${i}`, 0, `k${i} wh_${i}`)
     expect(b.size).toBe(100)
+    expect(b.failureKeys).toBe(100)
     expect(b.has('k999')).toBe(true)
     expect(b.has('k0')).toBe(false)
     // Seen again → kept over the others.
@@ -124,10 +127,67 @@ describe('addressLimit (middleware)', () => {
     expect((await w.send('203.0.113.10')).status).toBe(401)
   })
 
-  it('counts deliveries against the request limit only', async () => {
-    const w = world({}, 200)
-    for (let i = 0; i < 5; i++) expect((await w.send('203.0.113.9')).status).toBe(200)
-    expect((await w.send('203.0.113.9')).status).toBe(429)
+  for (const status of [200, 202, 429, 503]) {
+    it(`counts an answer ${status} against the request limit only`, async () => {
+      const w = world({}, status)
+      for (let i = 0; i < 5; i++) expect((await w.send('203.0.113.9')).status).toBe(status)
+      expect(w.reached()).toBe(5)
+      expect((await w.send('203.0.113.9')).status).toBe(429)
+      expect(w.reached()).toBe(5)
+    })
+  }
+
+  for (const status of [400, 401, 404, 413, 500]) {
+    it(`counts an answer ${status} as a failure`, async () => {
+      const w = world({}, status)
+      for (let i = 0; i < 2; i++) await w.send('203.0.113.9')
+      expect((await w.send('203.0.113.9')).status).toBe(429)
+    })
+  }
+
+  it('a request still running holds its failure token', async () => {
+    let release!: () => void
+    const gate = new Promise<void>(r => { release = r })
+    const app = new Hono()
+    app.use('*', addressLimit({ failuresPerMinute: 2, requestsPerMinute: 100, maxAddresses: 100, trustedProxies: [], now: () => 0, log: () => {} }))
+    app.post('/x', async c => { await gate; return c.body(null, 200) })
+    const send = () => app.request('/x', { method: 'POST' }, { incoming: { socket: { remoteAddress: '203.0.113.9' } } })
+    const running = [send(), send()]
+    expect((await send()).status).toBe(429)
+    release()
+    for (const r of await Promise.all(running)) expect(r.status).toBe(200)
+    expect((await send()).status).toBe(200)
+  })
+
+  it('failures count per address and failure scope; all requests per address', async () => {
+    const app = new Hono()
+    app.use('*', addressLimit({ failuresPerMinute: 2, requestsPerMinute: 5, maxAddresses: 100, trustedProxies: [], now: () => 0, log: () => {},
+      failureScope: path => path.slice(1) }))
+    app.post('/:id', c => c.body(null, 401))
+    const send = (id: string) => app.request(`/${id}`, { method: 'POST' }, { incoming: { socket: { remoteAddress: '203.0.113.9' } } })
+    await send('a'); await send('a')
+    expect((await send('a')).status).toBe(429)
+    // Another endpoint behind the same sender's address still gets its own failures.
+    expect((await send('b')).status).toBe(401)
+    expect((await send('b')).status).toBe(401)
+    // The address's request limit (5; a refused request takes none) holds across endpoints.
+    expect((await send('c')).status).toBe(401)
+    expect((await send('d')).status).toBe(429)
+  })
+
+  it('warns once, without an address, when a private untrusted peer sends X-Forwarded-For', async () => {
+    const w = world({ trustedProxies: ['127.0.0.1'] })
+    await w.send('172.18.0.1', '198.51.100.1')
+    await w.send('172.18.0.1', '198.51.100.2')
+    await w.send('93.184.216.34', '198.51.100.1')
+    expect(w.lines).toHaveLength(1)
+    expect(w.lines[0]).toContain('TRUSTED_PROXIES')
+    expect(w.lines[0]).not.toMatch(/172\.18|198\.51/)
+    const quiet = world({ trustedProxies: ['127.0.0.1'] })
+    await quiet.send('172.18.0.1')
+    await quiet.send('127.0.0.1', '198.51.100.1')
+    await quiet.send('93.184.216.34', '198.51.100.1') // a public peer: its header is a client's own
+    expect(quiet.lines).toHaveLength(0)
   })
 
   it('a spoofed X-Forwarded-For from an untrusted peer does not escape the limit', async () => {

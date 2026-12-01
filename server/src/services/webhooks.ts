@@ -55,7 +55,7 @@ const PAGE = 50
 const OPENED_KEEP_MS = 5 * 60_000
 const OPENED_MAX = 1000
 /** An endpoint id: `wh_` + 256 random bits in base64url — the whole address, so it must not be guessable. */
-const ENDPOINT_ID_RE = /^wh_[A-Za-z0-9_-]{43}$/
+export const ENDPOINT_ID_RE = /^wh_[A-Za-z0-9_-]{43}$/
 /** A key no endpoint has: an unknown endpoint still costs one HMAC, so the time taken tells less. */
 const NO_ENDPOINT_KEY = Buffer.alloc(32).toString('base64')
 const PLUGIN_ID_MAX = 40

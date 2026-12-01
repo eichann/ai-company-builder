@@ -110,20 +110,32 @@ rules above do not depend on it). Production's Caddy is a stock build without a 
   (not loopback), so the compose files set `127.0.0.1,::1,172.16.0.0/12,192.168.0.0/16` (`deployment.md`): with the
   default loopback-only trust every caller would share the gateway's one budget. The port binds to loopback, so only
   the host's proxy (or a LAN peer under `BIND_ADDR=0.0.0.0`, which could then pick its own key) reaches it that way.
-- **Two token buckets per address**, a whole minute's worth as the burst: `requests`
-  (`ACB_WEBHOOK_REQUESTS_PER_MINUTE`, 600) takes one per request; `failures` (`ACB_WEBHOOK_FAILURES_PER_MINUTE`, 60)
-  takes one per request and gets it back when the answer is 2xx, 429 or 503 (signed and kept / refused by a cap or a
-  stop, not the sender's fault). So refusals (401 / 400 / 413 / 404 …) and requests still running count against the
+- **Two token buckets**, a whole minute's worth as the burst: `requests` (`ACB_WEBHOOK_REQUESTS_PER_MINUTE`, 600) per
+  address takes one per request; `failures` (`ACB_WEBHOOK_FAILURES_PER_MINUTE`, 60) per **address and endpoint id**
+  (`webhookFailureScope` in `routes/webhooks.ts`: the path's id when it has the id's shape, else the address alone)
+  takes one per request and gets it back when the answer is 2xx, 429 or 503 (kept / refused by a cap or a stop, not
+  the sender's fault). So refusals (401 / 400 / 413 / 404 / 500 …) and requests still running count against the
   strict one, deliveries only against the wide one (above the intake's 120 a minute per endpoint, so one sending
-  address can serve several companies).
+  address can serve several companies). Why per endpoint: an outside service sends for all its customers from the
+  same addresses, so one company's wrong secret (or someone else's account at that service aimed at made-up ids)
+  must not stop another company's deliveries. What remains: made-up ids from one address are bounded only by
+  `requests`, and one address over 600 a minute in all is refused for every endpoint — raise
+  `ACB_WEBHOOK_REQUESTS_PER_MINUTE` if a real sender comes near it.
 - **Refused**: 429, empty body, `Retry-After` (seconds until both buckets hold a token), `Cache-Control: no-store`.
   The sender retries a 429 with backoff ("Answers" above).
-- **Bounded memory**: at most `ACB_WEBHOOK_LIMIT_ADDRESSES` (10 000) addresses, least recently seen dropped first (a
-  dropped address starts again full) — a flood of new addresses costs a fixed amount, never more.
+- **Bounded memory**: at most `ACB_WEBHOOK_LIMIT_ADDRESSES` (10 000) keys per bucket kind, least recently seen
+  dropped first (a dropped key starts again full); keys are a normalized address (+ a 46-character id) — a flood of
+  new addresses or ids costs a fixed amount, never more.
 - **Log**: at most one line a minute, `Webhooks: address limit refused N request(s) since the last line` — no address,
-  header or body.
+  header or body; once per process `Address limit: a private peer sent X-Forwarded-For but is not in TRUSTED_PROXIES …`
+  (the proxy is probably outside the list — every client then shares its one budget); entries of `TRUSTED_PROXIES`
+  that are not an IP / CIDR, or `/0` (trust everyone), are ignored with a count-only line.
+- `X-Forwarded-For` entries with a port (`1.2.3.4:5678`) are not read (Caddy writes none). **When an edge (CDN /
+  load balancer) goes in front of Caddy**, Caddy must list it in its own `trusted_proxies`, or every client arrives
+  as the edge's few addresses and shares their budget.
 - **What it is not** (stated to the owner): in memory and per process — a restart forgets it, a second instance has
-  its own; it slows one address (or one /64), not a flood from many addresses, and cannot stop volumetric DDoS. That
+  its own; it slows one address (or one /64), not a flood from many addresses (a holder of a /48 has 65 536 /64s),
+  and cannot stop volumetric DDoS. That
   is the edge's job (CDN / WAF), planned with the move to AWS or before outside customers.
 - Sign-in's limit is Better Auth's own (`server.md` "Sign-in") and does not use this.
 
@@ -185,6 +197,8 @@ duplicate check and `ON CONFLICT`, the body limit and the service's size check),
 (the re-wrap of webhook secrets and its compare-and-set), the permission matrix, `auth-guards.test.ts`, `company-scoped-sql.test.ts`.
 The address limit (each mutation-checked): `tests/unit/address-limit.test.ts` (`X-Forwarded-For` ignored from an
 untrusted peer, the right-most untrusted hop, garbage stops the walk, IPv4-mapped, /64, the LRU bound, refill and
-`Retry-After`, failures stricter than deliveries, one log line a minute without an address, the settings) and
-`tests/integration/webhook-address-limit.test.ts` (through `app.ts`: 429 before `services.webhooks.receive` runs, a
-spoofed header from an untrusted peer, the forwarded client behind the proxy).
+`Retry-After`, each status that gives the failure token back or not, a running request holding it, failures per
+scope with requests per address, `/0` refused, the untrusted-private-peer warning, one log line a minute without an
+address, the settings) and `tests/integration/webhook-address-limit.test.ts` (through `app.ts`: 429 before
+`services.webhooks.receive` runs, a spoofed header from an untrusted peer, the forwarded client behind the proxy, one
+endpoint failing behind a shared address does not stop another).

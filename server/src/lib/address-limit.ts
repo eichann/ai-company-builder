@@ -8,24 +8,28 @@
  *   loopback) — the right-most `X-Forwarded-For` hop that is not itself a trusted proxy (a client can prepend anything
  *   to the header; only what the proxy appended is believed). IPv4 counts per address, IPv6 per /64 (one host
  *   usually holds a whole /64).
- * - Two token buckets per address: every request takes one from `requests`, and one from `failures` that it gives back
- *   when it ends 2xx, 429 or 503 (signed, or refused for a reason not the sender's). A request still running holds its
- *   failure token, so a burst of slow requests is bounded too.
- * - At most `maxAddresses` addresses are remembered (least recently seen dropped first), so the limiter cannot be
- *   used to fill memory; a dropped address starts again with full buckets.
+ * - Two token buckets: every request takes one from its address's `requests`, and one from `failures` — counted per
+ *   address and `failureScope` (the webhook intake: the endpoint id, so one tenant's broken endpoint behind a sender's
+ *   shared address does not use up another's) — that it gives back when it ends 2xx, 429 or 503 (signed, or refused
+ *   for a reason not the sender's). A request still running holds its failure token, so a burst of slow requests is
+ *   bounded too.
+ * - At most `maxAddresses` keys are remembered per bucket kind (least recently seen dropped first), so the limiter
+ *   cannot be used to fill memory; a dropped key starts again with a full bucket.
  * - Refused: 429, empty body, `Retry-After` in seconds. At most one log line a minute, with counts only (no address).
  *
  * Per process, reset on restart; it does not stop a flood from many addresses (the edge's job, later).
  */
 import { BlockList, isIP } from 'net'
 import type { MiddlewareHandler } from 'hono'
-import { expandIpv6 } from './net-ranges'
+import { expandIpv6, isPrivateAddress } from './net-ranges'
 
 export interface AddressLimitOptions {
   failuresPerMinute: number
   requestsPerMinute: number
   maxAddresses: number
   trustedProxies: readonly string[]
+  /** What else a failure is counted under besides the address (null: the address alone). Must be short and bounded. */
+  failureScope?: (path: string) => string | null
   now?: () => number
   log?: (line: string) => void
 }
@@ -56,7 +60,7 @@ export function trustedProxyList(entries: readonly string[]): { list: BlockList;
     const a = normalizeAddress(addr)
     const max = a?.kind === 'ipv4' ? 32 : 128
     const prefix = prefixText === undefined ? max : Number(prefixText)
-    if (!a || extra !== undefined || !Number.isInteger(prefix) || prefix < 0 || prefix > max || (prefixText !== undefined && prefixText.trim() === '')) {
+    if (!a || extra !== undefined || !Number.isInteger(prefix) || prefix < 1 || prefix > max || (prefixText !== undefined && prefixText.trim() === '')) {
       ignored.push(entry)
       continue
     }
@@ -96,60 +100,81 @@ export function addressKey(address: string): string {
 }
 
 interface Bucket { tokens: number; at: number }
-interface Entry { requests: Bucket; failures: Bucket }
 
-/** Token buckets per key, at most `maxKeys` keys (a Map kept in least-recently-seen order). */
-export class AddressBuckets {
-  private readonly entries = new Map<string, Entry>()
-  private readonly requestRate: number
-  private readonly failureRate: number
+/** One token bucket per key, at most `maxKeys` keys (a Map kept in least-recently-seen order). */
+class BucketStore {
+  private readonly buckets = new Map<string, Bucket>()
+  private readonly rate: number
 
-  constructor(private readonly opts: { failuresPerMinute: number; requestsPerMinute: number; maxKeys: number }) {
-    this.requestRate = opts.requestsPerMinute / 60_000
-    this.failureRate = opts.failuresPerMinute / 60_000
+  constructor(private readonly perMinute: number, private readonly maxKeys: number) {
+    this.rate = perMinute / 60_000
   }
 
-  get size(): number { return this.entries.size }
-  has(key: string): boolean { return this.entries.has(key) }
+  get size(): number { return this.buckets.size }
+  has(key: string): boolean { return this.buckets.has(key) }
 
-  private refill(b: Bucket, rate: number, capacity: number, now: number) {
-    b.tokens = Math.min(capacity, b.tokens + Math.max(0, now - b.at) * rate)
-    b.at = now
-  }
-
-  /** Take one request and one failure token, or say how many seconds until both could be taken. */
-  take(key: string, now: number): { ok: true } | { ok: false; retryAfterSeconds: number } {
-    let entry = this.entries.get(key)
-    if (entry) {
-      this.entries.delete(key)
+  /** The key's bucket, refilled to `now` and made the most recently seen (a new key starts full). */
+  touch(key: string, now: number): Bucket {
+    let b = this.buckets.get(key)
+    if (b) {
+      this.buckets.delete(key)
+      b.tokens = Math.min(this.perMinute, b.tokens + Math.max(0, now - b.at) * this.rate)
+      b.at = now
     } else {
-      entry = {
-        requests: { tokens: this.opts.requestsPerMinute, at: now },
-        failures: { tokens: this.opts.failuresPerMinute, at: now },
-      }
-      while (this.entries.size >= this.opts.maxKeys) {
-        const oldest = this.entries.keys().next().value
+      b = { tokens: this.perMinute, at: now }
+      while (this.buckets.size >= this.maxKeys) {
+        const oldest = this.buckets.keys().next().value
         if (oldest === undefined) break
-        this.entries.delete(oldest)
+        this.buckets.delete(oldest)
       }
     }
-    this.entries.set(key, entry)
-    this.refill(entry.requests, this.requestRate, this.opts.requestsPerMinute, now)
-    this.refill(entry.failures, this.failureRate, this.opts.failuresPerMinute, now)
-    if (entry.requests.tokens >= 1 && entry.failures.tokens >= 1) {
-      entry.requests.tokens -= 1
-      entry.failures.tokens -= 1
+    this.buckets.set(key, b)
+    return b
+  }
+
+  /** Milliseconds until the bucket holds one token. */
+  waitMs(b: Bucket): number { return b.tokens >= 1 ? 0 : (1 - b.tokens) / this.rate }
+
+  giveBack(key: string): void {
+    const b = this.buckets.get(key)
+    if (b) b.tokens = Math.min(this.perMinute, b.tokens + 1)
+  }
+}
+
+/**
+ * The two limits: `requests` per address key, `failures` per failure key (the address key and, for the webhook
+ * intake, the endpoint id: one tenant's broken endpoint behind a shared sender's address does not use up another's).
+ * Each store keeps at most `maxKeys` keys.
+ */
+export class AddressBuckets {
+  private readonly requests: BucketStore
+  private readonly failures: BucketStore
+
+  constructor(opts: { failuresPerMinute: number; requestsPerMinute: number; maxKeys: number }) {
+    this.requests = new BucketStore(opts.requestsPerMinute, opts.maxKeys)
+    this.failures = new BucketStore(opts.failuresPerMinute, opts.maxKeys)
+  }
+
+  get size(): number { return this.requests.size }
+  get failureKeys(): number { return this.failures.size }
+  has(key: string): boolean { return this.requests.has(key) }
+
+  /** Take one request token and one failure token, or say how many seconds until both could be taken. */
+  take(key: string, now: number, failureKey: string = key): { ok: true } | { ok: false; retryAfterSeconds: number } {
+    const r = this.requests.touch(key, now)
+    const f = this.failures.touch(failureKey, now)
+    if (r.tokens >= 1 && f.tokens >= 1) {
+      r.tokens -= 1
+      f.tokens -= 1
       return { ok: true }
     }
-    const wait = (b: Bucket, rate: number) => (b.tokens >= 1 ? 0 : (1 - b.tokens) / rate)
-    const ms = Math.max(wait(entry.requests, this.requestRate), wait(entry.failures, this.failureRate))
+    const ms = Math.max(this.requests.waitMs(r), this.failures.waitMs(f))
     return { ok: false, retryAfterSeconds: Math.max(1, Math.ceil(ms / 1000)) }
   }
 
   /** Give the failure token back (the request ended well). Nothing when the key was dropped meanwhile. */
-  giveBackFailure(key: string): void {
-    const entry = this.entries.get(key)
-    if (entry) entry.failures.tokens = Math.min(this.opts.failuresPerMinute, entry.failures.tokens + 1)
+  giveBackFailure(failureKey: string): void {
+    this.failures.giveBack(failureKey)
   }
 }
 
@@ -166,14 +191,24 @@ export function addressLimit(opts: AddressLimitOptions): MiddlewareHandler {
   if (ignored.length > 0) log(`Address limit: TRUSTED_PROXIES entries ignored (not an IP or CIDR): ${ignored.length}`)
   const buckets = new AddressBuckets({ failuresPerMinute: opts.failuresPerMinute, requestsPerMinute: opts.requestsPerMinute, maxKeys: opts.maxAddresses })
   let refused = 0
+  let warnedUntrustedPeer = false
   let lastLogAt = -Infinity
 
   return async (c, next) => {
     const env = c.env as { incoming?: { socket?: { remoteAddress?: string } } } | undefined
     const address = clientAddress(env?.incoming?.socket?.remoteAddress, c.req.header('x-forwarded-for'), list)
     const key = address === null ? 'unknown' : addressKey(address)
+    const scope = opts.failureScope?.(c.req.path) ?? null
+    const failureKey = scope === null ? key : `${key} ${scope}`
+    const peer = normalizeAddress(env?.incoming?.socket?.remoteAddress)
+    if (!warnedUntrustedPeer && peer && !isTrusted(list, peer) && isPrivateAddress(peer.address) && c.req.header('x-forwarded-for') !== undefined) {
+      // A private peer that is not trusted yet sends X-Forwarded-For: most likely the proxy, outside TRUSTED_PROXIES —
+      // then every client shares its one budget. Once per process, no address.
+      warnedUntrustedPeer = true
+      log('Address limit: a private peer sent X-Forwarded-For but is not in TRUSTED_PROXIES; clients behind it share one limit')
+    }
     const t = now()
-    const taken = buckets.take(key, t)
+    const taken = buckets.take(key, t, failureKey)
     if (!taken.ok) {
       refused++
       if (t - lastLogAt >= LOG_EVERY_MS) {
@@ -186,6 +221,6 @@ export function addressLimit(opts: AddressLimitOptions): MiddlewareHandler {
       return c.body(null, 429)
     }
     await next()
-    if (notAFailure(c.res.status)) buckets.giveBackFailure(key)
+    if (notAFailure(c.res.status)) buckets.giveBackFailure(failureKey)
   }
 }

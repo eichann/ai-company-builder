@@ -19,12 +19,22 @@ import type { Context } from 'hono'
 import { bodyLimit } from 'hono/body-limit'
 import { services } from '../composition'
 import { OUTSIDE_EVENT_MAX_BYTES } from '../../shared/core/outside-events'
+import { ENDPOINT_ID_RE } from '../services/webhooks'
 import type { Outcome } from '../services/outcome'
 import { companyMember, serviceBody } from './guards'
 import { publicRoute } from './guard-tags'
 import { refusal } from './respond'
 
 const { webhooks } = services
+
+/**
+ * What the address limit counts a failure under besides the address (app.ts, webhooks.md "The address limit"): the
+ * endpoint id when the path holds one of its shape, so a shared sender's address is limited per endpoint for failures.
+ */
+export function webhookFailureScope(path: string): string | null {
+  const id = path.slice(path.lastIndexOf('/') + 1)
+  return ENDPOINT_ID_RE.test(id) ? id : null
+}
 
 export const webhookRoute = new Hono()
 

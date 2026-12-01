@@ -145,7 +145,9 @@ Self-hosting guides (English and Japanese, published): `docs/self-hosting/`. Ful
   `webhooks.md` "The address limit"): both compose files and `staging/compose.yml` set
   `127.0.0.1,::1,172.16.0.0/12,192.168.0.0/16`, because behind Docker's published port the api's peer is the
   compose network's gateway (staging: its Caddy container). `ACB_WEBHOOK_FAILURES_PER_MINUTE` (60),
-  `ACB_WEBHOOK_REQUESTS_PER_MINUTE` (600), `ACB_WEBHOOK_LIMIT_ADDRESSES` (10 000) tune it (`.env.example`).
+  `ACB_WEBHOOK_REQUESTS_PER_MINUTE` (600), `ACB_WEBHOOK_LIMIT_ADDRESSES` (10 000) tune it (`.env.example`; passed through by both compose files, staging
+  keeps the defaults). An edge (CDN / load balancer) put in front of Caddy later must be in Caddy's own
+  `trusted_proxies`, or every client arrives as the edge's addresses.
 - Required env (`.env`, from `.env.example`): `AUTH_SECRET` (`openssl rand -base64 32`),
   `PUBLIC_URL`. Node heap is capped (`NODE_OPTIONS=--max-old-space-size`, 2048 api / 1024 admin)
   so a slow leak restarts cleanly.
