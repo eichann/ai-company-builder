@@ -7,6 +7,7 @@
  * remains (`open`: a note 「返事は済み」). The server allows only their own tasks from that message,
  * never archives, never touches another's. It never sends anything.
  */
+import { AI_TURN_START_LINE } from '../automatic-start'
 import type { AiTurnStepDefinition } from './types'
 import { OUTSIDE_TITLE_NOTE, outsideTitle } from '../../../shared/core/outside-text'
 
@@ -14,7 +15,7 @@ const TITLE_MAX = 40
 
 export function replyCheckFirstMessage(c: { id: string; title: string }, version: number | null): string {
   return [
-    '（アプリが AI の番として自動で始めた相談です。私はいま画面を見ていません。）',
+    AI_TURN_START_LINE,
     '',
     `来た連絡${outsideTitle(c.title)}（${c.id}）に、私が自分で返事をしました。この連絡から作ったタスクが、その返事で済んだかを確かめてください。`,
     OUTSIDE_TITLE_NOTE,

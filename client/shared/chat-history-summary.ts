@@ -1,5 +1,6 @@
 import type { ChatSession, ChatSessionSummary } from './chat-history'
 import { linksOf, summaryLinks } from './consultation-links'
+import { automaticStartRecordId, isAutomaticStartText } from './automatic-start'
 
 /** Longest preview kept in a summary (the sidebar shows one truncated line). */
 export const SUMMARY_PREVIEW_CHARS = 120
@@ -14,7 +15,7 @@ export function sessionPreview(session: Pick<ChatSession, 'messages'>): string {
   for (let i = session.messages.length - 1; i >= 0; i--) {
     const message = session.messages[i]
     // The app's instruction to the AI is not the member's words (app-instruction.ts).
-    if (message.id === '1' || message.appInstruction || !message.content.trim()) continue
+    if (message.id === '1' || message.appInstruction || !message.content.trim() || isAutomaticStart(message)) continue
     const pieces = message.content.split(/\[Tool:[^\]]*\]/)
     for (let p = pieces.length - 1; p >= 0; p--) {
       // Fenced blocks go first over the whole piece (one linear pass), then only a bounded head is cleaned: a piece can be
@@ -91,6 +92,26 @@ export function plainPreviewText(text: string): string {
   return words.replace(/(\d+)/g, (_, i: string) => code[Number(i)] ?? '').replace(/\s+/g, ' ').trim()
 }
 
+type StoredMessage = ChatSession['messages'][number]
+
+/** The app's own automatic first message (automatic-start.ts): its instructions, never the member's words. */
+function isAutomaticStart(message: StoredMessage): boolean {
+  return message.role === 'user' && message.appSent === true && isAutomaticStartText(message.content)
+}
+
+/**
+ * Started by the app and never written in by the member: at least one user message, every one the app's automatic start,
+ * no words steered into a reply and no draft (the draft is the member's too).
+ */
+function aiOnlyOf(session: ChatSession): Pick<ChatSessionSummary, 'aiOnly' | 'automaticRecordId'> {
+  const users = session.messages.filter(message => message.role === 'user')
+  const first = users[0]
+  const recordId = first && isAutomaticStart(first) ? automaticStartRecordId(first.content) : null
+  const aiOnly = users.length > 0 && users.every(isAutomaticStart) && !session.draftInput?.trim()
+    && !session.messages.some(message => (message.steerInstructions?.length ?? 0) > 0)
+  return { ...(aiOnly ? { aiOnly: true as const } : {}), ...(recordId ? { automaticRecordId: recordId } : {}) }
+}
+
 /** Everything the session lists need, without the message bodies. */
 export function summarizeSession(session: ChatSession): ChatSessionSummary {
   return {
@@ -109,6 +130,7 @@ export function summarizeSession(session: ChatSession): ChatSessionSummary {
     ...(session.revision !== undefined ? { revision: session.revision } : {}),
     ...(session.topicRecordId ? { topicRecordId: session.topicRecordId } : {}),
     ...withLinks(summaryLinks(linksOf(session))),
+    ...aiOnlyOf(session),
   }
 }
 

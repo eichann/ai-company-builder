@@ -59,7 +59,7 @@ export interface TomariCalls {
 /** What the chat pins at the top of 「AIへの相談」 (its `PinnedConversation`, matched by shape: the app composes the two). */
 export interface TomariPinned {
   conversationId: string
-  row: (p: { active: boolean; onOpen: () => void }) => ReactNode
+  row: (p: { active: boolean; onOpen: () => void; compact?: boolean }) => ReactNode
   kept: {
     store: {
       get: (companyId: string, conversationId: string) => Promise<ChatSession | null>
@@ -222,15 +222,21 @@ export function useTomariSlot({ companyId: company, userId, character, ports, mi
       ...(asked.started ? { started: asked.started } : {}),
       // T15: while it is in front of the member, a 「あなたの番です」 rings nothing.
       onShown: shown => reportTomariOnScreen(shown ? c : null, screen),
-      row: ({ active, onOpen }) => (
-        <button type="button" onClick={onOpen} aria-current={active ? 'page' : undefined} data-tomari-pinned
-          className={`mb-2 mt-1 flex w-full items-center gap-2 rounded-control border px-2 py-2 text-left focus-visible:outline-focus-ring ${active ? 'border-selected-border bg-selected-bg' : 'border-[color:var(--color-border)] bg-surface-raised hover:bg-surface-sunken'}`}>
-          {face(32)}
-          <span className="min-w-0 flex-1">
-            <span className="block text-small font-strong text-text">{WATCH_NAME}</span>
-            {/* What waits, or that とまり is there: short words that wrap rather than cut (no close or delete button says the rest). */}
-            <span data-tomari-row-line className="block break-words text-caption font-normal text-text-muted">{asked.summary ?? TOMARI_ROW_IDLE}</span>
-          </span>
+      // `compact`: stuck at the top of the scrolled list (owner FB 2026-12-01 #56), one line so the list keeps its room.
+      row: ({ active, onOpen, compact }) => (
+        <button type="button" onClick={onOpen} aria-current={active ? 'page' : undefined} data-tomari-pinned data-compact={compact ? 'true' : undefined}
+          className={`${compact ? 'gap-1.5 py-1' : 'mb-2 mt-1 gap-2 py-2'} flex w-full items-center rounded-control border px-2 text-left focus-visible:outline-focus-ring ${active ? 'border-selected-border bg-selected-bg' : 'border-[color:var(--color-border)] bg-surface-raised hover:bg-surface-sunken'}`}>
+          {face(compact ? 16 : 32)}
+          {compact
+            ? <span className="flex min-w-0 flex-1 items-baseline gap-1.5">
+              <span className="shrink-0 text-small font-strong text-text">{WATCH_NAME}</span>
+              <span data-tomari-row-line className="min-w-0 truncate text-caption font-normal text-text-muted" title={asked.summary ?? TOMARI_ROW_IDLE}>{asked.summary ?? TOMARI_ROW_IDLE}</span>
+            </span>
+            : <span className="min-w-0 flex-1">
+              <span className="block text-small font-strong text-text">{WATCH_NAME}</span>
+              {/* What waits, or that とまり is there: short words that wrap rather than cut (no close or delete button says the rest). */}
+              <span data-tomari-row-line className="block break-words text-caption font-normal text-text-muted">{asked.summary ?? TOMARI_ROW_IDLE}</span>
+            </span>}
         </button>
       ),
       kept: {

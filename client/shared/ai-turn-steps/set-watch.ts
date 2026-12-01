@@ -7,6 +7,7 @@
  * confidence, fixed unconfirmed words, and a count of update proposals). The quotes (`evidence`), the company's name and the
  * folder stay on this PC (I6).
  */
+import { JOB_START_LINE } from '../automatic-start'
 import {
   JOB_SET_UNCONFIRMED, parseJobSetReport,
   type JobDecision, type JobSetReport,
@@ -241,7 +242,7 @@ export interface SetWatchMessageInput {
 /** The run's first message (B2): the record and its meeting, the procedure, the pinned copy, the run folder, the report. */
 export function setWatchFirstMessage(input: SetWatchMessageInput): string {
   return [
-    '（アプリが定期の仕事として自動で始めた相談です。私はいま画面を見ていません。）',
+    JOB_START_LINE,
     '',
     `定期の仕事「${input.name}」を、次の手順書どおりに進めてください。`,
     '',

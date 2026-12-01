@@ -82,6 +82,9 @@ one place an added agent brings its own controls; everything else asks the regis
   `features/tomari`, the chat imports none of it): `ChatPanel`'s `pinned` draws its row first in the list (`ChatSidebar`
   `top`) and keeps it mounted as a layer of its own, not one of the tabs (never remembered, closed, discarded when blank,
   or moved to a window of its own); showing it hides the active tab, and any tab shown or opened takes its place again.
+  Its row stays at the top of the list while the list scrolls (owner FB 2026-12-01 #56; `ChatSidebar` `top(stuck)`: a 1px
+  edge above it, watched by `useInView`, says when it is stuck), drawn as one line then (`row({ compact })`), with the group
+  headings sticking under it (their `top` is its measured height). Test: `tests/ui/chat-automatic-consultations.spec.ts`.
   It takes `insertText` / `focusInput` only (and no record dropped on its input) — a new consultation or 「AI に直してもらう」 goes to the
   tabs. `ChatPanelChat`'s `kept`: its own store (`KeptConversationStore`: `useChatHistory` reads, saves and flushes
   through it, never the history; `startNewChat` refuses), its answerer's name and face (`MessageList` `assistant`), a
@@ -165,8 +168,20 @@ one place an added agent brings its own controls; everything else asks the regis
   「新着」 mark — the primary dot named 新着, design-system.md P2b —, and ones read and possibly continued) › 終わったもの (closed conversations only — closing ends one; a
   conversation closed with nothing sent and no draft is deleted, and such leftovers are not listed);
   a pinned conversation leaves ピン留め only for あなたの番. An automatic 「AI の番」 consultation closes
-  by itself when its run ends well, or when the member ends its record, unless it holds anything of
-  the member's (`ai-turns.md` "Closing the consultation"). Tests:
+  by itself when its run ends well, when the member ends its record, or when its record is settled however it was
+  settled, unless it holds anything of the member's (`ai-turns.md` "Closing the consultation").
+  **「AI が自動で進めた相談」** (owner FB 2026-12-01 #54: 744 consultations, 212 open, most 来た連絡「…」の判断): an open,
+  idle or unread consultation the app started and the member never wrote in (the summary's `aiOnly`,
+  `client/shared/chat-history-summary.ts`: every user message is the app's automatic start, `client/shared/automatic-start.ts`,
+  nothing steered, no draft) is grouped there, after 開いている相談 and not counted in it; the group is folded until the
+  member opens it (`FOLDED_AT_FIRST`, stored as `automatic:open` once opened, so a value an earlier version stored folds
+  it too). One that needs the member, failed, works or is pinned stays in its own group. Never deleted.
+  **The app's automatic first message** (owner FB #55) is its instructions to the AI (tool names, versions): the
+  transcript draws one quiet line 「アプリが自動で始めた相談です」 in its place (`isAutomaticStartMessage`, `ChatMessageList`),
+  no bubble, no 編集; the list's preview skips it. Only how it is shown changes: the AI still receives it whole. Tests:
+  `client/tests/automatic-start.test.ts`, `src/features/chat/consultation-status.test.ts`,
+  `src/features/chat/conversationGroups.test.ts`, `tests/ui/chat-automatic-consultations.spec.ts`
+  (`chat-header-ui.html?history=automatic`). Tests:
   `client/src/features/chat/consultation-status.test.ts`, `tests/ui/chat-panel.spec.ts`.
 - A row's second line while no turn runs (`conversationLine`, `conversationRows.ts`): the draft
   (「下書き：…」), else the last words (`sessionPreview`: a reply's last text between tool calls — what it said once

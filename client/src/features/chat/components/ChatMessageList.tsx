@@ -8,6 +8,8 @@ import { AssistantMessageParts } from './MessageParts'
 import { earlierAnchor, windowStartShowing } from '../messageWindow'
 import { appInstructionOf } from '../../../../shared/app-instruction'
 import { appLineOf } from '../../../../shared/own-words'
+import { AUTOMATIC_START_SHOWN } from '../../../../shared/automatic-start'
+import { isAutomaticStartMessage } from '../chatSessionMessages'
 import { droppedRecordsOf } from '../../../../shared/record-drop'
 import { relayMarkOf } from '../../../../shared/relay'
 import { RelayedMessage } from './RelayedMessage'
@@ -248,6 +250,8 @@ const MessageItem = memo(function MessageItem({ message, isStreaming, timestamp,
   // The app's instruction to the AI is not the member's words: the chat's chip names it instead (app-instruction.ts).
   if (isUser && appInstructionOf(message)) return null
   if (appLineOf(message)) return <AppLine message={message} />
+  // The app's automatic start is its instructions to the AI (tool names, versions): one quiet line in its place (FB #55).
+  if (isAutomaticStartMessage(message)) return <p data-automatic-start className="text-center text-caption font-normal text-text-subtle">{AUTOMATIC_START_SHOWN}</p>
 
   return (
     // content-visibility: older messages scrolled out of view skip layout and

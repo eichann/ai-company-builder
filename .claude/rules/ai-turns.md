@@ -107,7 +107,21 @@ turns").
   `closesWhenRecordEnds` holds (the same "nothing of the member's" check, without the outcome, status
   or shown conditions: a review or a failure kept it open, the member then ended the thing it was
   about). The pane's last tab is never closed (`closeTab`). A consultation moved to its own window is
-  not touched. Tabs left open before this change are not closed in bulk (not approved).
+  not touched.
+- **A settled record closes them wherever it was settled** (owner FB 2026-12-01 #54: a 来た連絡 settled in the inbox, by
+  mail or on another PC closed nothing; 212 stayed open). The summary carries the record an automatic 「AI の番」 was
+  about (`automaticRecordId`, read from its first message by `automaticStartRecordId`, `client/shared/automatic-start.ts`;
+  `tests/automatic-start.test.ts` holds every step's first message to it) and whether the member never wrote in it
+  (`aiOnly`). Each chat pane checks its open tabs of such consultations 10 s after it opens (the backlog of earlier
+  versions) and every 3 minutes (`useSettledConsultationsClose`): their records are read with the member's session
+  (`recordViews:topics`, ≤ 200 records a pass, in turns: `nextBatch`; it now answers `final`: the record is in one of its type's final states, additive), and a tab
+  closes (a member's close: history kept, 終わったもの) when `closesWhenRecordSettled`
+  (`src/features/chat/settledConsultations.ts`) holds — record final, the tab's user messages all the app's automatic
+  start (`ConsultationHold.onlyAutomatic`), no draft, nothing unsent or busy, not shown, not the run the runner holds
+  (`heldTabId`). Unreadable, not answered or offline closes nothing; running it again closes nothing more. Test:
+  `src/features/chat/settledConsultations.test.ts`, `tests/ui/chat-automatic-consultations.spec.ts`.
+- The app's first message is drawn as one quiet line, not a bubble (`chat-ui-and-history.md`), so it can no longer be
+  edited; the guard for an edit in progress (`editingMessagesRef`) stays for any other message.
 - **The consultation follows the record's name** (owner FB 2026-11-05): the title is made from the
   record's title when the run starts, and a run may rename its record (a message that came without
   a subject, 「（件名なし）」, gets the AI's short title — `inbox.md`). `aiTurns:settle` answers the

@@ -202,23 +202,14 @@ async function dropOnComposer(page: Page, record: { id: string; title: string })
   await composerOf(page).locator('xpath=ancestor::div[contains(@class, "rounded-card")][1]').dispatchEvent('drop', { dataTransfer: data })
 }
 
-test('ending the record keeps an automatic consultation with an edit of its message open, and after the edit is sent', async ({ page }) => {
+test('the app\'s first message of an automatic consultation is one quiet line: not the instructions, nothing to edit (FB #55)', async ({ page }) => {
+  // Before 2026-12-01 it was a bubble the member could edit (then the member's); it is the app's instructions to the AI.
   await openPreview(page, 'chat-header', { list: 'open', turn: 'manual', autoturn: 'fail' })
-  const row = await failedAutomaticShown(page)
-  const bubble = page.getByText('自動で始めた相談').locator('visible=true').locator('xpath=ancestor::div[contains(@class, "group")][1]')
-  await bubble.hover()
-  await bubble.getByTitle('編集').click()
-  const edit = page.locator('textarea').locator('visible=true')
-  await edit.press('End')
-  await edit.pressSequentially('（先方の名前も）')
-  await endRecordAndExpectKept(page, row)
-
-  // Sent: the rewritten message is the member's, not the app's.
-  await edit.press('Meta+Enter')
-  await expect.poll(() => chat(page, c => c.requests.filter(r => r.path === '/api/chat').length), { timeout: 15_000 }).toBe(2)
-  await chat(page, c => c.finish())
-  await expect(page.locator('textarea').locator('visible=true')).toHaveCount(0)
-  await endRecordAndExpectKept(page, row)
+  await failedAutomaticShown(page)
+  const line = page.locator('[data-automatic-start]').locator('visible=true')
+  await expect(line).toHaveText('アプリが自動で始めた相談です')
+  await expect(page.getByText(/minutes_read|meeting__start_reading|version は/).locator('visible=true')).toHaveCount(0)
+  await expect(page.getByTitle('編集').locator('visible=true')).toHaveCount(0)
 })
 
 test('ending the record keeps an automatic consultation whose message is still being prepared (an image being read)', async ({ page }) => {

@@ -84,7 +84,7 @@ function writeLog(key: string, log: AiTurnLog): void {
  * the record's version first, saved like any other consultation. The rules
  * are in aiTurns.ts; this hook carries them out on a timer.
  */
-export function useAiTurnRunner(options: AiTurnRunnerOptions): { notice: string | null; canResume: boolean; resume: () => void } {
+export function useAiTurnRunner(options: AiTurnRunnerOptions): { notice: string | null; canResume: boolean; resume: () => void; heldTabId: () => string | null } {
   const latest = useLatestRef(options)
   const key = storageKey(options.companyId, options.userId)
   const memoryLog = useRef<AiTurnLog | null>(null)
@@ -287,5 +287,7 @@ export function useAiTurnRunner(options: AiTurnRunnerOptions): { notice: string 
     setNotice({ text: null, canResume: false })
   }, [loadLog, saveLog])
 
-  return { notice: notice.text, canResume: notice.canResume, resume }
+  // The tab of the run in hand (claimed, running or being settled): nothing else closes it meanwhile.
+  const heldTabId = useCallback(() => running.current?.tabId ?? null, [])
+  return { notice: notice.text, canResume: notice.canResume, resume, heldTabId }
 }

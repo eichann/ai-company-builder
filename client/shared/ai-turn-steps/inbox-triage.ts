@@ -6,6 +6,7 @@
  * the card, `outbound-mail.md` "Replies"), nothing to do, やることにしない (with why: 「やることに
  * しなかった一覧」), or 確認待ち for the person. It never sends anything.
  */
+import { AI_TURN_START_LINE } from '../automatic-start'
 import { INBOX_AI_TITLE_MAX, INBOX_NO_SUBJECT } from '../../../shared/types/inbox'
 import { OUTSIDE_TITLE_NOTE, outsideTitle } from '../../../shared/core/outside-text'
 import type { AiTurnStepDefinition } from './types'
@@ -25,7 +26,7 @@ export function replyDraftSteps(what: string): string[] {
 /** The automatic run's first message: the app started it and the member is not watching. */
 export function inboxTriageFirstMessage(c: { id: string; title: string }, version: number | null): string {
   return [
-    '（アプリが AI の番として自動で始めた相談です。私はいま画面を見ていません。）',
+    AI_TURN_START_LINE,
     '',
     `来た連絡${outsideTitle(c.title)}（${c.id}）を判断してください。`,
     OUTSIDE_TITLE_NOTE,
