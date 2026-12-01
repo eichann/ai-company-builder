@@ -67,6 +67,7 @@ import type { BrowserSkillDraftRepository } from './browser-skill-drafts'
 import type { BrowserSkillApprovalRepository } from './browser-skills'
 import type { BrowserRunRepository } from './browser-runs'
 import type { BrowserFrameRepository } from './browser-frames'
+import type { OutsideWorkRepository } from './outside-works'
 // lane C ▲
 export interface CompanyData {
   /** The company this handle is limited to. */
@@ -150,6 +151,8 @@ export interface CompanyData {
   readonly browserRuns: BrowserRunRepository
   /** Writes within frames: a run's frames and the writes permitted (ports/browser-frames.ts, agent-browser.md "Writes within frames"). */
   readonly browserFrames: BrowserFrameRepository
+  /** Outside works: one work about one outside subject, and its writes by idempotency key (ports/outside-works.ts, outside-works.md). */
+  readonly outsideWorks: OutsideWorkRepository
   // lane C ▲
   /** Every row of the company, table by table (the per-company export, src/cli/company-archive.ts). */
   readonly archive: CompanyRowsExport

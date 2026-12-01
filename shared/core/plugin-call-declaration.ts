@@ -31,7 +31,7 @@
 import {
   CALL_ACTORS, CALL_AUTH_FORMATS, CALL_AUTH_SLOTS, CALL_FAILURE_KINDS, CALL_IDEMPOTENCY_STYLES, CALL_INPUT_KINDS, CALL_NATURES, CALL_RESULT_STATES,
   CALL_SIGNATURE_SCHEMES, DATA_CLASSES, EVENT_FIELD_KINDS, KEEP_RULES, ROLE_WHO_PREFIX, STANDARD_WEBHOOK_HEADERS,
-  type CallUse, type EventUse, type PluginCall, type PluginCallInput, type PluginCallListing, type PluginCallRequest, type PluginCalling, type PluginCursor,
+  type CallUse, type EventUse, type WorkUse, type PluginCall, type PluginCallInput, type PluginCallListing, type PluginCallRequest, type PluginCalling, type PluginCursor,
   type PluginDataField, type PluginEvent, type PluginManifest, type PluginPoll, type PluginReturn,
 } from './plugin-declaration'
 import { EXTERNAL_NAME_RE, checkPluginPathTemplate, isStr, strList, unknownKeys } from './plugin-declaration-rules'
@@ -45,7 +45,7 @@ type Err = (m: string) => void
 /** Top-level keys only a contract-3 connector may write. */
 export const CONNECTOR_V3_KEYS: readonly string[] = ['auth', 'actor', 'limits', 'errors', 'result', 'calls', 'events', 'signature', 'polls']
 /** Top-level keys only a contract-3 business plugin may write. */
-export const BUSINESS_V3_KEYS: readonly string[] = ['calls', 'events']
+export const BUSINESS_V3_KEYS: readonly string[] = ['calls', 'events', 'works']
 
 /** A field of an answer: one fixed name, never a path to one. */
 export const FIELD_NAME_RE = /^[A-Za-z0-9_-]{1,64}$/
@@ -459,6 +459,38 @@ export function parseEventUses(v: YamlValue | undefined, err: Err): Record<strin
       continue
     }
     out[name] = { type, match, action }
+  }
+  return out
+}
+
+/** An error code a work's `stale` names: the top-level `code` of the write's refusal. */
+const WORK_CODE_RE = /^[A-Za-z0-9_.-]{1,64}$/
+
+/** A business plugin's `works` (`WorkUse`): names only, checked against the connector by `combineUse`. */
+export function parseWorkUses(v: YamlValue | undefined, err: Err): Record<string, WorkUse> {
+  const out: Record<string, WorkUse> = {}
+  if (v === undefined) return out
+  if (!isYamlMap(v)) { err('works は「仕事の名前: { label, subject, read, version, write, version_input, stale }」の形で書いてください'); return out }
+  for (const [name, w] of Object.entries(v)) {
+    const where = `仕事「${name}」`
+    if (!ONTOLOGY_NAME_RE.test(name)) { err(`${where}: 名前は英小文字・数字・_ で書いてください`); continue }
+    if (!isYamlMap(w)) { err(`${where}は { label, subject, read, version, write, version_input, stale } の形で書いてください`); continue }
+    unknownKeys(`${where}: `, w, ['label', 'subject', 'read', 'version', 'write', 'version_input', 'stale'], err)
+    if (!isStr(w.label) || w.label.length > 60 || /[\n\r]/.test(w.label)) { err(`${where}の label は1行の言葉（60文字まで）です`); continue }
+    const names = { subject: w.subject, read: w.read, version: w.version, write: w.write, version_input: w.version_input }
+    const bad = Object.entries(names).filter(([k, n]) => typeof n !== 'string' || !(k === 'read' || k === 'write' ? ONTOLOGY_NAME_RE : FIELD_NAME_RE).test(n))
+    if (bad.length > 0) { err(`${where}の ${bad.map(([k]) => k).join(' / ')} は名前で書いてください`); continue }
+    if (!isYamlMap(w.stale)) { err(`${where}の stale は { regenerate: [コード], stop: [コード] } の形で書いてください`); continue }
+    unknownKeys(`${where}の stale: `, w.stale, ['regenerate', 'stop'], err)
+    const regenerate = w.stale.regenerate === undefined ? [] : strList(w.stale.regenerate)
+    const stop = w.stale.stop === undefined ? [] : strList(w.stale.stop)
+    if (!regenerate || !stop || [...regenerate, ...stop].some(c => !WORK_CODE_RE.test(c)) || new Set([...regenerate, ...stop]).size !== regenerate.length + stop.length) {
+      err(`${where}の stale の regenerate / stop は、書き込みが断られたときのコードの一覧です（重ねない）`); continue
+    }
+    out[name] = {
+      label: w.label as string, subject: w.subject as string, read: w.read as string, version: w.version as string,
+      write: w.write as string, versionInput: w.version_input as string, stale: { regenerate, stop },
+    }
   }
   return out
 }

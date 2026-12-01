@@ -1,0 +1,329 @@
+/**
+ * Outside works end to end (`.claude/rules/outside-works.md`): the real services, database, vault, shelf and
+ * connector against a fake service behind the practice redirect, speaking ACB's standard (design memo 2026-12-01
+ * §4-2 – §4-4) — the fixture connector `sample-inbox` and its business plugin `sample-inbox-desk` (works: reply).
+ *
+ * Guards (each mutation-checked; the PR names the survivors):
+ * - the read and the write are pinned to the work's own subject (the AI never names it; another member's AI, or a
+ *   member without the role, finds nothing);
+ * - the write's key is derived from (work, version, attempt) and stored with the inputs' hash before it is sent;
+ *   the same attempt is never sent with other inputs; only the very same inputs go again, and only after a 429;
+ * - a lost answer is looked up by the key: applied → drafted; otherwise the work stops for a person, nothing re-sent;
+ * - stale: one regeneration with a new read and a new key; a second stale refusal or a `stop` code → stopped;
+ * - the events list: the same envelopes as the webhook, kept once, the cursor moved only after the page was saved,
+ *   an expired cursor told; owners / admins only.
+ */
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
+import { chmodSync, cpSync, rmSync, writeFileSync } from 'fs'
+import { createHash, randomBytes } from 'crypto'
+import { join } from 'path'
+import type { AddressInfo } from 'net'
+import { serve, type ServerType } from '@hono/node-server'
+import { Hono } from 'hono'
+import { PLUGIN_FIXTURES } from '../helpers/plugin-packages'
+import { makeTempDir } from '../../shared/testing/temp-dirs'
+
+vi.setConfig({ testTimeout: 60_000, hookTimeout: 60_000 })
+vi.mock('../../src/lib/auth', () => ({
+  getUserFromRequest: vi.fn().mockResolvedValue(null),
+  getUsersByIds: vi.fn().mockReturnValue(new Map()),
+  auth: { handler: vi.fn().mockResolvedValue(new Response('', { status: 200 })), api: { getSession: vi.fn().mockResolvedValue(null) } },
+}))
+
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+type Json = any
+const CO = 'ow-co'
+const HOST = 'inbox.sample.example'
+const KEY = 'pat-fake-NOT-REAL-outside-works-0123456789'
+const BUSINESS = 'sample-inbox-desk'
+const ts = () => new Date().toISOString()
+const owner = { companyId: CO, userId: 'ow-owner', role: 'owner' }
+const holder = { companyId: CO, userId: 'ow-holder', role: 'member' }
+const other = { companyId: CO, userId: 'ow-other', role: 'member' }
+const AI = { kind: 'ai' as const, source: 'claude-code', conversationId: 'conv-ow', runId: null }
+const HUMAN = { kind: 'human' as const }
+
+/** The fake service: threads with a version, drafts by idempotency key, an events list with a cursor. */
+interface Thread { version: string; staleCode: string | null; moveOnRead: boolean }
+const fake = {
+  threads: new Map<string, Thread>(),
+  drafts: new Map<string, { hash: string; ref: string }>(),
+  posts: [] as Array<{ key: string; body: Json }>,
+  reads: [] as string[],
+  mode: null as null | 'apply-then-500' | '500' | '429',
+  events: [] as Json[],
+  expired: false,
+  reset() { this.threads.clear(); this.drafts.clear(); this.posts = []; this.reads = []; this.mode = null; this.events = []; this.expired = false },
+}
+const app = new Hono()
+app.get('/api/account', c => c.json({ account_id: 'acct-1', environment: 'staging' }))
+app.get('/api/threads/:id', c => {
+  const id = c.req.param('id')
+  fake.reads.push(id)
+  const t = fake.threads.get(id)
+  if (!t) return c.json({ code: 'NOT_FOUND' }, 404)
+  const answer = { thread_ref: id, thread_version: t.version, latest_message_ref: 'M-1', status: 'open', subject: '件名の文',
+    messages: [{ message_ref: 'M-1', from_role: 'customer', sent_at: '2026-12-01T09:00:00Z', body: 'お客さまの本文' }] }
+  // The subject moves right after it was read (a customer writes again, or staff replies).
+  if (t.moveOnRead) t.version = `${t.version}x`
+  return c.json(answer)
+})
+app.post('/api/drafts', async c => {
+  const key = c.req.header('idempotency-key') ?? ''
+  const body = await c.req.json() as Json
+  fake.posts.push({ key, body })
+  const hash = JSON.stringify(body)
+  const seen = fake.drafts.get(key)
+  if (seen) return seen.hash === hash ? c.json({ draft_ref: seen.ref }, 201) : c.json({ code: 'IDEMPOTENCY_MISMATCH' }, 409)
+  if (fake.mode === '429') { fake.mode = null; return c.json({ code: 'RATE_LIMITED' }, 429) }
+  if (fake.mode === '500') { fake.mode = null; return c.json({ code: 'BROKEN' }, 500) }
+  const t = fake.threads.get(body.thread_ref)
+  if (!t) return c.json({ code: 'NOT_FOUND' }, 404)
+  if (t.version !== body.based_on_version) return c.json({ code: t.staleCode ?? 'THREAD_CHANGED' }, 409)
+  const ref = `D-${fake.drafts.size + 1}`
+  fake.drafts.set(key, { hash, ref })
+  if (fake.mode === 'apply-then-500') { fake.mode = null; return c.json({ code: 'BROKEN' }, 500) }
+  return c.json({ draft_ref: ref }, 201)
+})
+app.get('/api/drafts/by-key/:key', c => (fake.drafts.has(c.req.param('key')) ? c.json({ status: 'draft' }) : c.json({ code: 'NOT_FOUND' }, 404)))
+app.get('/api/events', c => {
+  if (fake.expired) return c.json({ code: 'CURSOR_EXPIRED' }, 410)
+  const at = Number(c.req.query('cursor')?.replace('c_', '') ?? '0')
+  const page = fake.events.slice(at, at + 2)
+  return c.json({ events: page, next_cursor: `c_${at + page.length}` })
+})
+
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+let services: any, db: any
+let server: ServerType
+let kekDir: string, shelfDir: string
+const works = () => services.outsideWorks
+const writes = () => db.prepare('SELECT * FROM outside_work_writes WHERE company_id = ? ORDER BY created_at, attempt').all(CO) as Json[]
+const thread = (id: string, t: Partial<Thread> = {}) => fake.threads.set(id, { version: 'v1', staleCode: null, moveOnRead: false, ...t })
+let n = 0
+async function start(subject = `T-${++n}`) {
+  thread(subject)
+  const made = await works().create(holder, BUSINESS, { work: 'reply', subject })
+  expect(made.ok, JSON.stringify(made)).toBe(true)
+  return made.value.id as string
+}
+const keyOf = (workId: string, version: string, attempt: number) => `acbw_${createHash('sha256').update(`${workId}.${version}.${attempt}`).digest('hex').slice(0, 48)}`
+
+beforeAll(async () => {
+  server = serve({ fetch: app.fetch, port: 0, hostname: '127.0.0.1' })
+  await new Promise(r => setTimeout(r, 50))
+  const port = (server.address() as AddressInfo).port
+  kekDir = makeTempDir('acb-ow-kek-')
+  writeFileSync(join(kekDir, 'kek'), randomBytes(32).toString('base64'))
+  chmodSync(join(kekDir, 'kek'), 0o600)
+  shelfDir = makeTempDir('acb-ow-shelf-')
+  cpSync(join(PLUGIN_FIXTURES, 'sample-inbox'), join(shelfDir, 'sample-inbox@1.0.0'), { recursive: true })
+  cpSync(join(PLUGIN_FIXTURES, 'sample-inbox-desk'), join(shelfDir, 'sample-inbox-desk@1.0.0'), { recursive: true })
+  Object.assign(process.env, {
+    BROKER_KEK_FILE: join(kekDir, 'kek'), PLUGINS_DIR: shelfDir, ACB_ALLOW_FAKE_UPSTREAMS: '1',
+    ACB_FAKE_PORTAL_URL: `http://127.0.0.1:${port}`, ACB_FAKE_PORTAL_HOST: HOST, ACB_FAKE_PORTAL_SERVICE: 'sample-inbox',
+  })
+  vi.spyOn(console, 'log').mockImplementation(() => {})
+  vi.spyOn(console, 'warn').mockImplementation(() => {})
+
+  const dbModule = await import('../../src/db')
+  dbModule.initDatabase()
+  db = dbModule.db
+  services = (await import('../../src/composition')).services
+  const loaded = await services.pluginShelf.load()
+  expect(loaded.loaded, JSON.stringify(loaded.refused)).toContain('sample-inbox-desk@1.0.0')
+  const { ensureCompanyScope } = await import('../../src/adapters/sqlite/permission-store')
+  db.prepare('INSERT INTO companies (id, name, slug, owner_id, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?)').run(CO, CO, CO, 'ow-owner', ts(), ts())
+  ensureCompanyScope(db, CO)
+  for (const [u, r] of [['ow-owner', 'owner'], ['ow-holder', 'member'], ['ow-other', 'member']]) {
+    db.prepare('INSERT INTO memberships (id, user_id, company_id, role, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?)').run(`m-${u}`, u, CO, r, ts(), ts())
+  }
+  db.prepare('INSERT INTO record_settings (company_id, enabled, updated_at, updated_by) VALUES (?, 1, ?, ?)').run(CO, ts(), 'x')
+  const audience = { allDepartments: true, departmentIds: [], everyone: true, addUserIds: [], removeUserIds: [] }
+  const key = await services.keyBroker.create(owner, { service: 'sample-inbox', displayName: '受信箱', secret: KEY, audience, destinations: { hosts: [HOST], pathPrefixes: [], models: [] } })
+  expect(key.ok, JSON.stringify(key)).toBe(true)
+  expect((await services.plugins.install(owner, 'sample-inbox', { version: '1.0.0', keyId: key.value.keys[0].id })).ok).toBe(true)
+  expect((await services.plugins.install(owner, BUSINESS, { version: '1.0.0', keyId: null })).ok).toBe(true)
+  expect((await services.plugins.setEnabled(owner, 'sample-inbox', { enabled: true })).ok).toBe(true)
+  expect((await services.plugins.setEnabled(owner, BUSINESS, { enabled: true })).ok).toBe(true)
+  expect((await services.pluginRoles.assign(owner, BUSINESS, 'support', { userIds: ['ow-holder'] })).ok).toBe(true)
+})
+
+// Each test in a minute of its own: a member's share of the pace (a quarter of `per_minute`) is per minute.
+let minute = 0
+beforeEach(() => {
+  fake.reset()
+  vi.useFakeTimers({ toFake: ['Date'], now: Date.UTC(2026, 11, 1, 0, 0, 0) + ++minute * 61_000 })
+})
+afterEach(() => { vi.useRealTimers() })
+
+afterAll(async () => {
+  server.close()
+  rmSync(kekDir, { recursive: true, force: true })
+  rmSync(shelfDir, { recursive: true, force: true })
+})
+
+describe('a work pinned to its subject', () => {
+  it('only someone allowed the read starts one, and only its responsible member (and their AI) reads or writes it', async () => {
+    expect((await works().create(other, BUSINESS, { work: 'reply', subject: 'T-a' })).body.code).toBe('NOT_ALLOWED')
+    expect((await works().create(holder, BUSINESS, { work: 'nothing', subject: 'T-a' })).body.code).toBe('WORK_KIND_NOT_FOUND')
+    expect((await works().create(holder, BUSINESS, { work: 'reply', subject: 'T a/b' })).body.code).toBe('WORK_SUBJECT_INVALID')
+    const id = await start('T-a')
+    expect((await works().read(other, AI, id)).body.code).toBe('WORK_NOT_FOUND')
+    expect((await works().write(other, AI, id, { input: { body: 'x' } })).body.code).toBe('WORK_NOT_FOUND')
+    expect((await works().get(owner, id)).ok).toBe(true)
+    expect((await works().get(other, id)).body.code).toBe('WORK_NOT_FOUND')
+    expect(fake.reads).toEqual([])
+  })
+
+  it('the read goes to the work\'s own subject; the write carries it and the version read, with a key stored first', async () => {
+    const id = await start('T-pin')
+    expect((await works().write(holder, AI, id, { input: { body: 'まだ読んでいない' } })).body.code).toBe('WORK_READ_FIRST')
+    const read = await works().read(holder, AI, id)
+    expect(read.ok, JSON.stringify(read)).toBe(true)
+    expect(fake.reads).toEqual(['T-pin'])
+    expect(read.value.work.readyToWrite).toBe(true)
+    // The AI cannot name the subject or the version.
+    expect((await works().write(holder, AI, id, { input: { body: 'x', thread_ref: 'T-other' } })).body.code).toBe('WORK_INPUT_PINNED')
+    expect((await works().write(holder, AI, id, { input: { body: 'x', based_on_version: 'v9' } })).body.code).toBe('WORK_INPUT_PINNED')
+    const wrote = await works().write(holder, AI, id, { input: { body: '下書きの本文です' } })
+    expect(wrote.ok, JSON.stringify(wrote)).toBe(true)
+    expect(wrote.value).toMatchObject({ outcome: 'drafted', work: { state: 'drafted' } })
+    expect(fake.posts).toEqual([{ key: keyOf(id, 'v1', 0), body: { thread_ref: 'T-pin', based_on_version: 'v1', body: '下書きの本文です' } }])
+    const rows = writes().filter((w: Json) => w.work_id === id)
+    expect(rows).toMatchObject([{ id: keyOf(id, 'v1', 0), attempt: 0, version: 'v1', state: 'applied' }])
+    expect(JSON.stringify(db.prepare('SELECT * FROM outside_works').all()) + JSON.stringify(writes())).not.toContain('下書きの本文')
+    expect((await works().write(holder, AI, id, { input: { body: 'もう一度' } })).body.code).toBe('WORK_NOT_OPEN')
+  })
+})
+
+describe('writing safely', () => {
+  it('a 429 lets only the very same inputs go again with the same key; other inputs are refused', async () => {
+    const id = await start()
+    await works().read(holder, AI, id)
+    fake.mode = '429'
+    expect((await works().write(holder, AI, id, { input: { body: 'A' } })).value.outcome).toBe('rate-limited')
+    expect((await works().write(holder, AI, id, { input: { body: 'B' } })).body.code).toBe('WORK_WRITE_EXISTS')
+    expect((await works().write(holder, AI, id, { input: { body: 'A' } })).value.outcome).toBe('drafted')
+    expect(fake.posts.map(p => p.key)).toEqual([keyOf(id, 'v1', 0), keyOf(id, 'v1', 0)])
+    expect(fake.posts.every(p => p.body.body === 'A')).toBe(true)
+  })
+
+  it('two writes of one attempt at once: one goes, the other is told it is in flight (never sent twice)', async () => {
+    const id = await start()
+    await works().read(holder, AI, id)
+    const both = await Promise.all([works().write(holder, AI, id, { input: { body: 'A' } }), works().write(holder, AI, id, { input: { body: 'A' } })])
+    expect(both.filter((r: Json) => r.ok && r.value.outcome === 'drafted')).toHaveLength(1)
+    expect(both.find((r: Json) => !r.ok).body.code).toBe('WORK_WRITE_IN_FLIGHT')
+    expect(fake.posts).toHaveLength(1)
+    // Only a declared act is ever written: a read call is not one.
+    expect((await services.pluginCalls.act(holder, AI, BUSINESS, 'read_thread', { id: 'T-1' }, 'acbw_x')).body.code).toBe('CALL_NOT_FOUND')
+  })
+
+  it('a lost answer is looked up by the key: applied → drafted, never sent again', async () => {
+    const id = await start()
+    await works().read(holder, AI, id)
+    fake.mode = 'apply-then-500'
+    expect((await works().write(holder, AI, id, { input: { body: 'A' } })).value).toMatchObject({ outcome: 'drafted' })
+    expect(fake.posts).toHaveLength(1)
+  })
+
+  it('a lost answer the service does not know stops the work for a person; reconcile settles it later', async () => {
+    const id = await start()
+    await works().read(holder, AI, id)
+    fake.mode = '500'
+    expect((await works().write(holder, AI, id, { input: { body: 'A' } })).value).toMatchObject({ outcome: 'unknown', work: { state: 'needs_person', stopCode: 'unknown-result' } })
+    expect((await works().write(holder, AI, id, { input: { body: 'A' } })).body.code).toBe('WORK_NOT_OPEN')
+    expect((await works().reconcile(holder, id)).value.state).toBe('needs_person')
+    expect(fake.posts).toHaveLength(1)
+    fake.drafts.set(keyOf(id, 'v1', 0), { hash: 'x', ref: 'D-9' })
+    expect((await works().reconcile(owner, id)).value.state).toBe('drafted')
+    expect((await works().reconcile(other, id)).body.code).toBe('WORK_NOT_FOUND')
+  })
+
+  it('a moved subject: one regeneration with a new read and a new key; moved again → stopped', async () => {
+    const id = await start()
+    fake.threads.get(`T-${n}`)!.moveOnRead = true
+    await works().read(holder, AI, id)
+    const first = await works().write(holder, AI, id, { input: { body: 'A' } })
+    expect(first.value).toMatchObject({ outcome: 'read-again', work: { attempt: 1, readyToWrite: false } })
+    // The new attempt needs a new read: its version makes a new key.
+    expect((await works().write(holder, AI, id, { input: { body: 'B' } })).body.code).toBe('WORK_READ_FIRST')
+    await works().read(holder, AI, id)
+    const second = await works().write(holder, AI, id, { input: { body: 'B' } })
+    expect(second.value).toMatchObject({ outcome: 'stopped', work: { state: 'stopped', stopCode: 'moved-again' } })
+    expect(fake.posts.map(p => p.key)).toEqual([keyOf(id, 'v1', 0), keyOf(id, 'v1x', 1)])
+    expect(new Set(fake.posts.map(p => p.key)).size).toBe(2)
+  })
+
+  it('a moved subject that settles: the regenerated draft is made', async () => {
+    const id = await start()
+    const t = fake.threads.get(`T-${n}`)!
+    t.moveOnRead = true
+    await works().read(holder, AI, id)
+    expect((await works().write(holder, AI, id, { input: { body: 'A' } })).value.outcome).toBe('read-again')
+    t.moveOnRead = false
+    await works().read(holder, AI, id)
+    expect((await works().write(holder, AI, id, { input: { body: 'B' } })).value).toMatchObject({ outcome: 'drafted' })
+  })
+
+  it('a stop code (a person replied, closed) stops at once, without a regeneration', async () => {
+    const id = await start()
+    const t = fake.threads.get(`T-${n}`)!
+    t.moveOnRead = true
+    t.staleCode = 'THREAD_REPLIED'
+    await works().read(holder, AI, id)
+    expect((await works().write(holder, AI, id, { input: { body: 'A' } })).value).toMatchObject({ outcome: 'stopped', work: { stopCode: 'THREAD_REPLIED', attempt: 0 } })
+    expect(fake.posts).toHaveLength(1)
+  })
+
+  it('a write refused for another reason waits for a person', async () => {
+    const id = await start()
+    await works().read(holder, AI, id)
+    fake.threads.delete(`T-${n}`)
+    expect((await works().write(holder, AI, id, { input: { body: 'A' } })).value).toMatchObject({ outcome: 'refused', work: { state: 'needs_person' } })
+  })
+
+  it('a person may read and write their own work too (the same pinning)', async () => {
+    const id = await start()
+    await works().read(holder, HUMAN, id)
+    expect((await works().write(holder, HUMAN, id, { input: { body: 'A' } })).value.outcome).toBe('drafted')
+  })
+})
+
+describe('reading the events list', () => {
+  const env = (id: string, over: Json = {}) => ({ id, version: 1, type: 'mail_arrived', occurred_at: '2026-12-01T09:00:00Z', data: { thread_ref: 'T-1', queue: 'cs' }, ...over })
+
+  it('keeps the same envelopes once, moves the cursor after each saved page, skips what is not declared or malformed', async () => {
+    db.prepare('DELETE FROM outside_events').run()
+    db.prepare('DELETE FROM outside_poll_cursors').run()
+    fake.events = [env('e1'), env('e2', { type: 'payment_failed' }), env('e3'), { id: 'bad' }, env('e4')]
+    const r = await services.outsidePolls.run(owner, BUSINESS, 'events')
+    expect(r.value).toMatchObject({ taken: 3, ignored: 1, malformed: 1, ended: 'end' })
+    const cursor = () => (db.prepare('SELECT cursor FROM outside_poll_cursors WHERE company_id = ?').get(CO) as Json)?.cursor
+    expect(cursor()).toBe('c_5')
+    const kept = db.prepare('SELECT external_id, endpoint_id, plugin_id FROM outside_events WHERE company_id = ? ORDER BY external_id').all(CO) as Json[]
+    expect(kept).toEqual([{ external_id: 'e1', endpoint_id: null, plugin_id: 'sample-inbox' }, { external_id: 'e3', endpoint_id: null, plugin_id: 'sample-inbox' }, { external_id: 'e4', endpoint_id: null, plugin_id: 'sample-inbox' }])
+    // From the start again: the same events are duplicates (a webhook's too, same key).
+    db.prepare('DELETE FROM outside_poll_cursors').run()
+    expect((await services.outsidePolls.run(owner, BUSINESS, 'events')).value).toMatchObject({ taken: 0, duplicates: 3 })
+    // Over the limit: the page is not finished, so the cursor stays where it was.
+    db.prepare('DELETE FROM outside_events').run()
+    db.prepare('DELETE FROM outside_poll_cursors').run()
+    const at = new Date().toISOString()
+    const add = db.prepare(`INSERT INTO outside_events (id, company_id, plugin_id, plugin_version, plugin_fingerprint, connection_id, endpoint_id, external_id,
+      envelope_version, type, occurred_at, received_at, fields) VALUES (?, ?, 'sample-inbox', '1.0.0', 'f', 'c', NULL, ?, 1, 'mail_arrived', ?, ?, '{}')`)
+    for (let i = 0; i < 120; i++) add.run(`fill-${i}`, CO, `fill-${i}`, at, at)
+    expect((await services.outsidePolls.run(owner, BUSINESS, 'events')).value).toMatchObject({ ended: 'over-limit', taken: 0 })
+    expect(cursor()).toBeUndefined()
+    db.prepare("DELETE FROM outside_events WHERE external_id LIKE 'fill-%'").run()
+    await services.outsidePolls.run(owner, BUSINESS, 'events')
+    // An expired cursor is told; the cursor stays.
+    fake.expired = true
+    expect((await services.outsidePolls.run(owner, BUSINESS, 'events')).value.ended).toBe('cursor-expired')
+    expect(cursor()).toBe('c_5')
+    // Owners and admins only.
+    expect((await services.outsidePolls.run(holder, BUSINESS, 'events')).kind).toBe('forbidden')
+    expect((await services.outsidePolls.run(owner, BUSINESS, 'nothing')).body.code).toBe('POLL_NOT_FOUND')
+  })
+})

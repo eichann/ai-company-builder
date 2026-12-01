@@ -433,6 +433,9 @@ GET  /api/config                                  setup state (no auth)
                                                                 (送るもの: outbound-mail.md)
 /api/webhooks                 POST /:endpointId — public: an outside service's event, Standard Webhooks with its endpoint's
                               secret (webhooks.md)                       webhooks.ts
+/api/companies/:companyId     POST /plugins/:pluginId/outside-works, GET /outside-works/:workId, POST /outside-works/:workId/reconcile,
+                              POST /plugins/:pluginId/polls/:poll/run (owner/admin)      outside-works.ts
+/api/records-ai/outside-works POST /:workId/read, POST /:workId/write — the responsible member's AI   outside-works.ts
 /api/companies/:companyId     GET|POST /webhook-endpoints, POST /webhook-endpoints/:endpointId/secret | revoke,
                               PUT /webhook-endpoints/:endpointId/enabled (owner/admin)   webhooks.ts
 /api/oauth                    GET /google/callback — public: Google sends the browser back;

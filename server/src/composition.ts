@@ -122,6 +122,8 @@ import { createRecordAiTokenService } from './services/record-ai-tokens'
 import { createPluginShelf } from './services/plugin-shelf'
 import { createPluginService } from './services/plugins'
 import { createPluginCalls } from './services/plugin-calls'
+import { createOutsideWorks } from './services/outside-works'
+import { createOutsidePolls } from './services/outside-polls'
 import { createPluginConnector } from './services/plugin-connector'
 import { hubspotWire } from './adapters/crm-hubspot'
 import { createPluginImportService } from './services/plugin-import'
@@ -651,6 +653,10 @@ export function createServices(conn: Database.Database, brokerCipher: BrokerCiph
   })
   keyBroker.useRelayClosed((companyId, service, host) => plugins.relayClosed(companyId, service, host))
   plugins.useCallAccess((member, pluginId, who) => pluginOperations.gate.mayRunAt(member, { kind: 'ai' }, who, {}, '', { pluginId, recordId: null }))
+  // Outside works (outside-works.md): a read and one draft pinned to one outside subject, through the calls' gate.
+  const outsideWorks = createOutsideWorks({ ...shared, plugins, calls: pluginCalls, gate: pluginOperations.gate, sha256: text => sha256TokenDigest.digest(text) })
+  // The connector's events list, read by the server into the same receipts as the webhook endpoint's (outside-works.md).
+  const outsidePolls = createOutsidePolls({ ...shared, plugins, shelf: pluginShelf, connector: pluginConnector })
 
   // Approval requests with fixed content (milestone 4 G6, approvals.md): the service writer and the
   // operations' approval seam are handed to it only; its routes take a session (no AI route approves).
@@ -889,6 +895,8 @@ export function createServices(conn: Database.Database, brokerCipher: BrokerCiph
     pluginImport,
     pluginOperations,
     pluginCalls,
+    outsideWorks,
+    outsidePolls,
     pluginMappingCheck,
     approvals,
     fixedPayloads,

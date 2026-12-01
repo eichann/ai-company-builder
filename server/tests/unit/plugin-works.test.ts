@@ -1,0 +1,49 @@
+/**
+ * A business plugin's `works` (`outside-works.md`): names only, checked against the connector by `combineUse`, so a
+ * work's read, version, write, pinned inputs and lookup always fit what the server fills in.
+ */
+import { describe, expect, it } from 'vitest'
+import { readFileSync } from 'fs'
+import { join } from 'path'
+import { combineUse, parsePluginManifest, validatePluginPackage } from '../../../shared/core/plugins'
+import { PLUGIN_FIXTURES } from '../helpers/plugin-packages'
+
+const CONNECTOR = readFileSync(join(PLUGIN_FIXTURES, 'sample-inbox', 'plugin.yaml'), 'utf8')
+const BUSINESS = readFileSync(join(PLUGIN_FIXTURES, 'sample-inbox-desk', 'plugin.yaml'), 'utf8')
+const TYPES = { inquiry: readFileSync(join(PLUGIN_FIXTURES, 'sample-inbox-desk', 'types', 'inquiry.md'), 'utf8') }
+
+function combine(business = BUSINESS, connector = CONNECTOR) {
+  const c = parsePluginManifest(connector)
+  const b = validatePluginPackage({ manifest: business, types: TYPES })
+  if (!c.ok) return { ok: false as const, errors: c.errors }
+  if (!b.ok) return { ok: false as const, errors: b.errors }
+  return combineUse(b.value, c.value)
+}
+const errorsOf = (business: string, connector = CONNECTOR) => { const r = combine(business, connector); return r.ok ? [] : r.errors }
+
+describe('works', () => {
+  it('the fixture combines into one kind of work', () => {
+    const r = combine()
+    expect(r.ok && r.value.manifest.works).toEqual({ reply: {
+      label: '返事の下書き', subject: 'thread_ref', read: 'read_thread', version: 'thread_version', write: 'create_draft',
+      versionInput: 'based_on_version', stale: { regenerate: ['THREAD_CHANGED'], stop: ['THREAD_REPLIED', 'THREAD_CLOSED'] },
+    } })
+  })
+
+  it('refuses a work whose parts do not fit the connector', () => {
+    expect(errorsOf(BUSINESS.replace('read: read_thread', 'read: create_draft')).join()).toMatch(/read は/)
+    expect(errorsOf(BUSINESS.replace('version: thread_version', 'version: status')).join()).toMatch(/version は/)
+    expect(errorsOf(BUSINESS.replace('write: create_draft', 'write: read_thread')).join()).toMatch(/write は/)
+    expect(errorsOf(BUSINESS.replace('subject: thread_ref', 'subject: body')).join()).toMatch(/subject は/)
+    expect(errorsOf(BUSINESS.replace('version_input: based_on_version', 'version_input: thread_ref')).join()).toMatch(/version_input は/)
+    expect(errorsOf(BUSINESS, CONNECTOR.replace(/^result: .*\n/m, '')).join()).toMatch(/result/)
+    // A call the business plugin does not use is not its to pin.
+    expect(errorsOf(BUSINESS.replace('  create_draft: { who: ["role:support", ai] }\n', '')).join()).toMatch(/write は/)
+  })
+
+  it('names only: no condition, a code once', () => {
+    expect(errorsOf(BUSINESS.replace('stop: [THREAD_REPLIED, THREAD_CLOSED]', 'stop: [THREAD_CHANGED]')).join()).toMatch(/重ねない/)
+    expect(errorsOf(BUSINESS.replace('    label: 返事の下書き\n', '    label: 返事の下書き\n    when: urgent\n')).length).toBeGreaterThan(0)
+    expect(errorsOf(BUSINESS.replace('contract: 3', 'contract: 2')).join()).toMatch(/works/)
+  })
+})

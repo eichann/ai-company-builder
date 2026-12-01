@@ -11,6 +11,9 @@ base_url: https://inbox.sample.example/api
 auth: { type: company_key, header: authorization, format: bearer, slots: [read, act] }
 account_info: { method: GET, path: /account, id_field: account_id, environment_field: environment, expected_environment: staging }
 actor: { member_header: X-ACB-Actor }
+limits: { per_minute: 60 }
+errors: { map: { THREAD_CHANGED: bad-input, THREAD_REPLIED: bad-input, THREAD_CLOSED: bad-input, IDEMPOTENCY_MISMATCH: bad-input } }
+result: { path: "/drafts/by-key/{id}", status_field: status, map: { draft: applied, missing: not_found } }
 calls:
   read_thread:
     label: 問い合わせを読む
@@ -20,7 +23,29 @@ calls:
       id: { kind: id, class: normal }
     returns:
       thread_ref: { class: normal, keep: pointer }
+      thread_version: { class: normal, keep: pointer }
+      latest_message_ref: { class: normal, keep: pointer }
       status: { class: normal, keep: summary }
+      subject: { class: personal, keep: none, outside: true }
+      messages:
+        each:
+          message_ref: { class: normal, keep: pointer }
+          from_role: { class: normal, keep: summary }
+          sent_at: { class: normal, keep: summary }
+          body: { class: personal, keep: none, outside: true }
+  create_draft:
+    label: 返事の下書きを作る
+    kind: act
+    nature: internal
+    path: /drafts
+    inputs:
+      thread_ref: { kind: id, class: normal }
+      based_on_version: { kind: id, class: normal }
+      body: { kind: text, class: personal }
+    returns:
+      draft_ref: { class: normal, keep: pointer }
+    idempotency: { style: header }
+    undo: none
 events:
   mail_arrived:
     fields:
@@ -34,3 +59,12 @@ events:
     fields:
       thread_ref: { class: normal, keep: pointer, kind: id, required: true }
 signature: { scheme: standard_webhooks, max_age: 5m }
+polls:
+  events:
+    path: /events
+    cursor: { param: cursor, next: next_cursor }
+    items: events
+    type_field: type
+    every: 15m
+    fields:
+      thread_ref: { class: normal, keep: pointer }

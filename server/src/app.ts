@@ -80,6 +80,7 @@ import { browserRecordingsRoute } from './routes/browser-recordings'
 import { browserSkillDraftsRoute } from './routes/browser-skill-drafts'
 import { browserSkillsRoute } from './routes/browser-skills'
 import { browserFramesRoute } from './routes/browser-frames'
+import { outsideWorksRoute, recordsAiOutsideWorksRoute } from './routes/outside-works'
 // lane C ▲
 import { requestLog } from './lib/request-log'
 import { appDownloadUrl } from './lib/config'
@@ -283,4 +284,7 @@ app.route('/api/companies/:companyId', browserSkillsRoute)
 app.route('/api', browserLineReportRoute)
 app.route('/api/companies/:companyId', browserRunsRoute)
 app.route('/api/companies/:companyId', browserFramesRoute)
+// Outside works (outside-works.md): a read and one draft pinned to one outside subject.
+app.route('/api/companies/:companyId', outsideWorksRoute)
+app.route('/api/records-ai/outside-works', recordsAiOutsideWorksRoute)
 // lane C ▲

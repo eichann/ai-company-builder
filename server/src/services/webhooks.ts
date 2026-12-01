@@ -24,7 +24,7 @@
 import { outsideName } from './outside-words'
 import {
   OUTSIDE_EVENT_MAX_BYTES, WEBHOOK_SECRET_PREFIX, outsideSignedContent, outsideTimestampFresh, outsideWindowSeconds, readOutsideEnvelope,
-  webhookHeadersOk, webhookSecretKey, webhookSignatures, type OutsideEventError, type OutsideFieldRule,
+  outsideFieldRules, webhookHeadersOk, webhookSecretKey, webhookSignatures, type OutsideEventError, type OutsideFieldRule,
 } from '../../shared/core/outside-events'
 import { STANDARD_WEBHOOK_HEADERS, type PluginManifest } from '../../shared/core/plugin-declaration'
 import type { OutsideEventView, WebhookEndpointCreated, WebhookEndpointProblem, WebhookEndpointView, WebhookEndpointsAnswer } from '../../shared/types/webhooks'
@@ -94,19 +94,6 @@ type Connector = { install: PluginInstallRow; manifest: PluginManifest; signatur
 const sealContext = (companyId: string, endpointId: string): ConnectorSecretContext => ({ purpose: 'acb-webhook-endpoint', companyId, id: endpointId })
 const isObj = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v)
 
-/** Each declared event's field rules; null when a field lacks its shape (then nothing is taken: no free text). */
-function fieldRules(manifest: PluginManifest): Record<string, Record<string, OutsideFieldRule>> | null {
-  const out: Record<string, Record<string, OutsideFieldRule>> = {}
-  for (const [type, event] of Object.entries(manifest.events ?? {})) {
-    out[type] = {}
-    for (const [name, f] of Object.entries(event.fields)) {
-      if (!f.kind) return null
-      out[type][name] = { kind: f.kind, ...(f.values ? { values: f.values } : {}), required: f.required === true }
-    }
-  }
-  return out
-}
-
 export function createWebhooks(deps: WebhookDeps) {
   const { companyData, clock, ids, signer, vault, shelf, transactions } = deps
   const log = deps.log ?? console
@@ -121,7 +108,7 @@ export function createWebhooks(deps: WebhookDeps) {
     const manifest = found.pkg.manifest
     const signature = manifest.calling?.signature
     // The one scheme this endpoint verifies; every event field must declare its shape.
-    const rules = fieldRules(manifest)
+    const rules = outsideFieldRules(manifest.events)
     if (!signature || signature.scheme !== 'standard_webhooks' || outsideWindowSeconds(signature.maxAge) === null || !rules) return { ok: false, problem: 'no-signature' }
     // The secret was made for one outside account: after a new connection it authenticates nothing until renewed.
     if (boundTo !== null && install.connectionId !== boundTo) return { ok: false, problem: 'connection-changed' }

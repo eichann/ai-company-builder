@@ -111,6 +111,10 @@ const LATER_TABLES = [
   // webhooks.md: webhook endpoints and the events they took.
   'webhook_endpoints',
   'outside_events',
+  // outside-works.md: the server's cursor of a connector's events list; outside works and their writes.
+  'outside_poll_cursors',
+  'outside_works',
+  'outside_work_writes',
 ]
 /** Indexes later builds add on a table that was there before. */
 const LATER_INDEXES = [

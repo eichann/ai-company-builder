@@ -369,8 +369,10 @@ sends any kind it does not know to its update tool (`combineUse` keeps them apar
 webhook endpoint** (`webhooks.md`: an outside service's signed events are checked and kept; nothing runs on them
 yet) — only a connector declaring `signature: { scheme: standard_webhooks, max_age }` (the standard fixes the headers;
 `hmac_sha256_ts_body` stays declarable but no endpoint verifies it) whose every event field says its shape (`kind: id |
-code | number | boolean | date`, `values` for a code, `required`; event fields only, `EVENT_FIELD_KINDS`); `act`,
-`polls` and a business plugin's `events` stay declarations. Only keys present are parsed into the manifest (`calling`, `calls`, `events`, `polls`, all
+code | number | boolean | date`, `values` for a code, `required`; event fields only, `EVENT_FIELD_KINDS`); an `act` runs only as
+the write of an outside work (`outside-works.md`: a business plugin's `works` pins a read and one draft to one
+subject, with a stored idempotency key; `plugin-calls.ts` `act`); a `poll` runs when an owner / admin asks
+(`outside-works.md` "Reading the events list"); a business plugin's `events` stay declarations. Only keys present are parsed into the manifest (`calling`, `calls`, `events`, `polls`, all
 optional), so older packages read exactly as before.
 
 ```yaml
