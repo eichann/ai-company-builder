@@ -624,7 +624,7 @@ export interface IpcInvokeChannels {
   'google:connect': { args: [companyId: string, features: GoogleFeature[]]; result: GoogleConnectResult }
   /** 「許可をやめる」 (revoked at Google too). */
   'google:disconnect': { args: [companyId: string]; result: GoogleStatusResult }
-  // The chat card of an outside system's write (HubSpot): the person's own actions, with their session.
+  // The chat card of an outside system's write (a connector's): the person's own actions, with their session.
   /** 「変更前の値を書き戻す」 (a person's action; the consultation is informational provenance). */
   'pluginOperations:undo': { args: [companyId: string, pluginId: string, operationId: string, conversationId?: string]; result: PluginOperationResult }
   'pluginOperations:reconcile': { args: [companyId: string, pluginId: string, operationId: string]; result: PluginOperationResult }
@@ -689,7 +689,7 @@ export interface IpcInvokeChannels {
   'workSwitches:set': { args: [companyId: string, which: WorkSwitch, on: boolean]; result: WorkSwitchesResult }
   // 見られる人 for the lists: the phrase per record id / company path, with the member's session.
   'viewers:get': { args: [companyId: string, query: ViewersQuery]; result: ViewersResult }
-  /** 「もう一度作る」 for a create HubSpot did not show (a person only); without `confirm` the server answers its warning. */
+  /** 「もう一度作る」 for a create the outside system did not show (a person only); without `confirm` the server answers its warning. */
   'pluginOperations:recreate': { args: [companyId: string, pluginId: string, operationId: string, confirm: boolean, conversationId?: string]; result: PluginOperationResult }
   // 「今日の予定」 (calendar.md): the member's own meetings today, read by the server now (nothing stored).
   /** Not being able to read the calendar is an empty list with a reason (`data.reason`), not a failure. */
@@ -752,7 +752,7 @@ export interface IpcInvokeChannels {
   'minutes:notices': { args: [companyId: string]; result: MinutesNoticesResult }
   /** 「今は読まない」. */
   'minutes:skip': { args: [companyId: string, minutesId: string]; result: MinutesActionResult }
-  /** 「どの案件の議事録ですか？」: link the chosen deal (nothing is written to HubSpot). */
+  /** 「どの案件の議事録ですか？」: link the chosen deal (nothing is written to the outside system). */
   'minutes:linkBundle': { args: [companyId: string, minutesId: string, bundleId: string]; result: MinutesActionResult }
   /** 「まとまりはない（社内の会議など）」: the question closed for good (the person's choice, no AI turn). */
   'minutes:noBundle': { args: [companyId: string, minutesId: string]; result: MinutesActionResult }

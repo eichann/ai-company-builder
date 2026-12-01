@@ -268,9 +268,9 @@ restored company, in one transaction:
 - 「定期の仕事をすべて止める」 on (`ai_job_settings`, `updated_by` `acb:restore`) and what is due or running held
   (`COMPANY_STOPPED`, `jobs.md` "Held"; a running PC run ended);
 - the company-wide emergency stop of the whole AI (`agent_stops`, `stopped_by` `acb:restore`, a reason saying what to
-  check; not added again when one is in force): the server refuses AI runs' claims and tokens and the relay
+  check — the company's connectors by display name, 「つなぎ先」 without one: `restoreStopReason`, `shared/core/outside-words.ts`; not added again when one is in force): the server refuses AI runs' claims and tokens and the relay
   (`agent-stop.md`). Members cannot use the AI until it is released (owner decision on the safe side, see the PR);
-- the notice `company_restored` to every owner / admin (`notifications.md`).
+- the notice `company_restored` to every owner / admin (`notifications.md`; its text built when read, naming the connectors the same way: `companyRestoredText`).
 
 A person's own send is not stopped. Sends and Drive puts the copy holds as `sending` are settled by the server clock
 (`outbound-mail.md` "A send left half-done", `google-drive.md` "A put left half-done"). Owners / admins resume after

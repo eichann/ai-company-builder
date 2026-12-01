@@ -95,16 +95,27 @@ export function setJobResult(input: SetReportInput, updates: number): Record<str
  *
  * ```json
  * { "版": 1, "会議": "meeting-…", "更新案": [
- *   { "書き先": "hubspot", "取引": "<HubSpot の取引の番号、または 新規:<会社名>>", "項目": "確度", "値": "B", "根拠": "議事録の文", "理由": "…" },
+ *   { "書き先": <SET_WATCH_OUTSIDE_TARGET>, "取引": "<外の取引の番号、または 新規:<会社名>>", "項目": "確度", "値": "B", "根拠": "議事録の文", "理由": "…" },
  *   { "書き先": "係数表", "取引": "…", "項目": "計上月", "値": [{ "月": "2026-12", "金額": 300000 }] } ] }
  * ```
  * Each item is told apart by meeting + deal + item (S11 #11: never "the same day"): one item per 取引 and 項目 in a file.
  */
 export const SET_WATCH_UPDATES_FILE = '更新案.json'
 export const SET_WATCH_UPDATES_VERSION = 1
-/** What a HubSpot item may change (the plugin's operations, applied later in the person's consultation). */
-export const SET_WATCH_HUBSPOT_ITEMS = ['確度', '金額', '計上月', '次のアクション', '受注予定日', '商談の記録', '取引を作る'] as const
-/** The HubSpot item whose value is a day (`YYYY-MM-DD`, the business plugin's date shape): the deal's close date. */
+/**
+ * The outside system's write target, as the AI writes it in `更新案.json` and the consultation's AI in `result.json`, and as
+ * the card's mark keys it (`itemKey`): files kept on members' PCs, so the value stays what the first connector's files hold
+ * (owner decision after D13, 2026-12-01: the core names no service — this one stored value is the listed exception, written here once).
+ */
+export const SET_WATCH_OUTSIDE_TARGET = 'hubspot' as const
+/**
+ * The outside system's display name in 「会議のあと」's words (the card, the AI's first messages). This removable screen
+ * (4b-4) is not told the connector's label (`outsideName`) yet, so its one name lives here, beside the stored value.
+ */
+export const SET_WATCH_OUTSIDE_LABEL = 'HubSpot'
+/** What an outside item may change (the plugin's operations, applied later in the person's consultation). */
+export const SET_WATCH_OUTSIDE_ITEMS = ['確度', '金額', '計上月', '次のアクション', '受注予定日', '商談の記録', '取引を作る'] as const
+/** The outside item whose value is a day (`YYYY-MM-DD`, the business plugin's date shape): the deal's close date. */
 export const SET_WATCH_CLOSE_DATE = '受注予定日'
 
 /** A calendar day `YYYY-MM-DD` that exists (never 2026-02-30). */
@@ -112,7 +123,7 @@ export function isDayValue(v: unknown): v is string {
   return typeof v === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(v) && !Number.isNaN(Date.parse(`${v}T00:00:00Z`))
     && new Date(`${v}T00:00:00Z`).toISOString().slice(0, 10) === v
 }
-export const SET_WATCH_UPDATE_TARGETS = ['hubspot', '係数表'] as const
+export const SET_WATCH_UPDATE_TARGETS = [SET_WATCH_OUTSIDE_TARGET, '係数表'] as const
 /** The largest update proposals' file read (a few dozen short items). */
 export const SET_WATCH_UPDATES_FILE_MAX = 64 * 1024
 
@@ -152,12 +163,12 @@ export function parseUpdateProposals(text: string, meetingId: string, minutes: s
     if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) return { problem: `${at}が { } ではありません。` }
     const x = raw as Record<string, unknown>
     if (!Object.keys(x).every(k => ['書き先', '取引', '項目', '値', '根拠', '理由'].includes(k))) return { problem: `${at}：「書き先」「取引」「項目」「値」「根拠」「理由」のほかは書けません。` }
-    if (!(SET_WATCH_UPDATE_TARGETS as readonly unknown[]).includes(x.書き先)) return { problem: `${at}：「書き先」は hubspot か 係数表 にしてください。` }
+    if (!(SET_WATCH_UPDATE_TARGETS as readonly unknown[]).includes(x.書き先)) return { problem: `${at}：「書き先」は ${SET_WATCH_OUTSIDE_TARGET} か 係数表 にしてください。` }
     if (!ONE_LINE(x.取引, 100)) return { problem: `${at}：「取引」は1行・100字までにしてください。` }
-    const item = x.書き先 === 'hubspot' ? (SET_WATCH_HUBSPOT_ITEMS as readonly unknown[]).includes(x.項目) : ONE_LINE(x.項目, 40)
-    if (!item) return { problem: `${at}：「項目」は ${x.書き先 === 'hubspot' ? SET_WATCH_HUBSPOT_ITEMS.join('・') + ' のどれか' : '1行・40字まで'}にしてください。` }
+    const item = x.書き先 === SET_WATCH_OUTSIDE_TARGET ? (SET_WATCH_OUTSIDE_ITEMS as readonly unknown[]).includes(x.項目) : ONE_LINE(x.項目, 40)
+    if (!item) return { problem: `${at}：「項目」は ${x.書き先 === SET_WATCH_OUTSIDE_TARGET ? SET_WATCH_OUTSIDE_ITEMS.join('・') + ' のどれか' : '1行・40字まで'}にしてください。` }
     if (!updateValue(x.値)) return { problem: `${at}：「値」は文（2000字まで）・数・または [{ "月": "YYYY-MM", "金額": 数 }] にしてください。` }
-    if (x.書き先 === 'hubspot' && x.項目 === SET_WATCH_CLOSE_DATE && !isDayValue(x.値)) return { problem: `${at}：「${SET_WATCH_CLOSE_DATE}」の「値」は日付 "YYYY-MM-DD"（例："2026-12-15"）にしてください。` }
+    if (x.書き先 === SET_WATCH_OUTSIDE_TARGET && x.項目 === SET_WATCH_CLOSE_DATE && !isDayValue(x.値)) return { problem: `${at}：「${SET_WATCH_CLOSE_DATE}」の「値」は日付 "YYYY-MM-DD"（例："2026-12-15"）にしてください。` }
     if (x.根拠 !== undefined && (typeof x.根拠 !== 'string' || minutes === null || !quoteAppearsIn(minutes, x.根拠))) return { problem: `${at}：「根拠」が議事録に見つかりません。議事録の文をそのまま写してください。` }
     if (x.理由 !== undefined && (typeof x.理由 !== 'string' || x.理由.length > 300)) return { problem: `${at}：「理由」は300字までにしてください。` }
     const key = `${x.書き先}\n${(x.取引 as string).normalize('NFC')}\n${(x.項目 as string).normalize('NFC')}`
@@ -251,7 +262,7 @@ export function setWatchFirstMessage(input: SetWatchMessageInput): string {
     `- これまでの提案書のフォルダ「${input.base}/」は読めますが、書き換えられません。`,
     `- ファイルを作るときは、先に ${PROPOSAL_FOLDER_TOOL} を1回呼んで（company に会社名、meetingDate に会議の日付 YYYY-MM-DD）、この実行だけのフォルダをもらってください。書けるのはそのフォルダの中だけです。`,
     `- 提案書を作るときは、そのフォルダに ${SET_WATCH_DRAFT_FILES.join('・')} を作ってください（${SET_WATCH_DRAFT_FILES[SET_WATCH_DRAFT_FILES.length - 1]} は最後に）。画像は proposal.html に assets/<ファイル名> と書くだけにしてください（コピーはアプリがします）。`,
-    `- HubSpot や係数表の更新案は、そのフォルダの ${SET_WATCH_UPDATES_FILE} に1つのファイルで置いてください（どこにも書き込まないでください）。形：{ "版": ${SET_WATCH_UPDATES_VERSION}, "会議": "${input.meetingId}", "更新案": [{ "書き先": "hubspot" または "係数表", "取引": 取引の番号（無ければ 新規:会社名）, "項目": HubSpot なら ${SET_WATCH_HUBSPOT_ITEMS.join('・')}, "値": 文・数・[{ "月": "YYYY-MM", "金額": 数 }], "根拠": 議事録の文そのまま, "理由": 短い説明 }] }（${SET_WATCH_UPDATES_MAX} 件まで、同じ取引の同じ項目は1つ）。`,
+    `- ${SET_WATCH_OUTSIDE_LABEL} や係数表の更新案は、そのフォルダの ${SET_WATCH_UPDATES_FILE} に1つのファイルで置いてください（どこにも書き込まないでください）。形：{ "版": ${SET_WATCH_UPDATES_VERSION}, "会議": "${input.meetingId}", "更新案": [{ "書き先": "${SET_WATCH_OUTSIDE_TARGET}" または "係数表", "取引": 取引の番号（無ければ 新規:会社名）, "項目": ${SET_WATCH_OUTSIDE_LABEL} なら ${SET_WATCH_OUTSIDE_ITEMS.join('・')}, "値": 文・数・[{ "月": "YYYY-MM", "金額": 数 }], "根拠": 議事録の文そのまま, "理由": 短い説明 }] }（${SET_WATCH_UPDATES_MAX} 件まで、同じ取引の同じ項目は1つ）。`,
     '- 送る・承認するは人がします。やることや記録は自分で作らないでください。',
     AUTOMATIC_NO_SHELL_RULE,
     `- ${input.deadline} までに終えてください。それを過ぎると止まります。`,

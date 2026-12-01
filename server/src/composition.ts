@@ -495,6 +495,8 @@ export function createServices(conn: Database.Database, brokerCipher: BrokerCiph
     outside: (companyId, rows) => connectorsLane.noticesOutside(companyId, rows),
     // A feature turned off writes none of its notices, nor any about its 「見るだけ」 records.
     noticeOff: (companyId, kind, recordType) => noticeTurnedOff(features.of(companyId), kind, recordType),
+    // A restore's notice names the company's connectors (outside-words.ts); bound late: built below.
+    connectorNamesOf: companyId => plugins.connectorNames(companyId),
   })
   /** The engine's notify: the notices of the people an entry concerns (the push signal is `recordChanged`'s). */
   const notifyRecords = (companyId: string, userIds: string[], change?: RecordChange) => {
@@ -862,6 +864,7 @@ export function createServices(conn: Database.Database, brokerCipher: BrokerCiph
     holdDue: companyId => jobOccurrences.holdDue(companyId, null, 'COMPANY_STOPPED'),
     stopsChanged: companyId => agentPolicy.announce(companyId),
     noticesChanged: (companyId, userIds) => push.notify(companyId, userIds, { kind: 'notifications', version: shared.ids.newToken().slice(0, 32) }),
+    connectorNamesOf: companyId => plugins.connectorNames(companyId),
   })
 
   // 「気になる動き」 (security-alerts.md): the clock's sweep, git-http's download counter, sign-in (app.ts).

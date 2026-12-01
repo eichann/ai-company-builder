@@ -8,10 +8,10 @@ import { Button, Callout } from '../../../shared/ui/primitives'
 import { Dialog, DialogFooter, DialogTitle } from '../../../shared/ui/Dialog'
 import { ConfirmDialog } from '../../../shared/ui/ConfirmDialog'
 import { useInterval } from '../../../shared/hooks/useInterval'
-import { dealLocked, itemStatus, mayUndoHubspot, pickedBefore, sheetWritten, type AfterMeetingRead, type DealChoice, type DealPick, type UpdateTarget } from '../../../../shared/after-meeting'
-import { noteAfterMeeting, readAfterMeeting, undoHubspotWrite } from '../api'
+import { dealLocked, itemStatus, mayUndoOutside, pickedBefore, sheetWritten, type AfterMeetingRead, type DealChoice, type DealPick, type UpdateTarget } from '../../../../shared/after-meeting'
+import { noteAfterMeeting, readAfterMeeting, undoOutsideWrite } from '../api'
 import {
-  ADDABLE_HUBSPOT_ITEMS, ASK_MAX, addedItem, applyAsk, cardNotes, cardOffers, createSkipped, dealLine, dealsFor, dealsToChoose, defaultPick, draftsFrom, edited, handedItemOf, handedOf,
+  ADDABLE_OUTSIDE_ITEMS, ASK_MAX, SET_WATCH_OUTSIDE_LABEL, SET_WATCH_OUTSIDE_TARGET, addedItem, applyAsk, cardNotes, cardOffers, createSkipped, dealLine, dealsFor, dealsToChoose, defaultPick, draftsFrom, edited, handedItemOf, handedOf,
   isNewDeal, itemsToApply, newPressId, redoDraftAsk, shareDraftAsk, sharesWords, sheetUndoAsk, statusText, statusTone, valueProblem, valueText, type DraftItem,
 } from '../model'
 import { ValueEditor } from './ValueEditor'
@@ -29,7 +29,7 @@ export function UpdateProposalCard({ companyId, rootPath, occurrenceId, task }: 
   const [checking, setChecking] = useState<'apply' | 'undo' | null>(null)
   const [undoing, setUndoing] = useState<DraftItem | null>(null)
   const [adding, setAdding] = useState<{ target: UpdateTarget; deal: string; item: string; problem: string | null } | null>(null)
-  // The 案件 the member chose for a HubSpot 取引 (null: 「新しく作る」); a 取引 not in it takes `defaultPick`.
+  // The 案件 the member chose for an outside 取引 (null: 「新しく作る」); a 取引 not in it takes `defaultPick`.
   const [picks, setPicks] = useState<Record<string, string | null>>({})
   // One press at a time, also between a click and the state change (a double click); main checks again.
   const pressing = useRef(false)
@@ -61,7 +61,7 @@ export function UpdateProposalCard({ companyId, rootPath, occurrenceId, task }: 
   const offline = typeof navigator !== 'undefined' && navigator.onLine === false
   const disabled = working || !task.open
   const change = (key: string, patch: Partial<DraftItem>) => setItems(xs => (xs ?? []).map(x => (x.key === key ? { ...x, ...patch } : x)))
-  // The 案件 each HubSpot 取引 goes to (owner FB #43): locked once an earlier press began writing to one, else the member's or the default.
+  // The 案件 each outside 取引 goes to (owner FB #43): locked once an earlier press began writing to one, else the member's or the default.
   const pickOf = (deal: string): string | null | undefined => {
     // Locked first, also when the 案件 could not be read now (offline): a later press keeps writing where the earlier one did.
     const locked = dealLocked(deal, data.mark, data.results, now)
@@ -108,7 +108,7 @@ export function UpdateProposalCard({ companyId, rootPath, occurrenceId, task }: 
         return
       }
       setMessage(kind === 'apply'
-        ? '反映の相談を始めました。HubSpot と係数表に書くのは、その相談の AI です（承認が要るものは承認のお願いになります）。結果はここに出ます。'
+        ? `反映の相談を始めました。${SET_WATCH_OUTSIDE_LABEL} と係数表に書くのは、その相談の AI です（承認が要るものは承認のお願いになります）。結果はここに出ます。`
         : '係数表を元に戻す相談を始めました。結果はここに出ます。')
     } finally {
       pressing.current = false
@@ -117,19 +117,19 @@ export function UpdateProposalCard({ companyId, rootPath, occurrenceId, task }: 
     }
   }
 
-  const undoHubspot = async (d: DraftItem) => {
+  const undoOutside = async (d: DraftItem) => {
     const s = statusOf(d.key)
-    if (!mayUndoHubspot(s) || pressing.current) return
+    if (!mayUndoOutside(s) || pressing.current) return
     pressing.current = true
     setWorking(true)
     try {
-      const r = await undoHubspotWrite(companyId, s.result.プラグイン, s.result.操作)
+      const r = await undoOutsideWrite(companyId, s.result.プラグイン, s.result.操作)
       if (!r.success) { setMessage(r.error); return }
       const n = await noteAfterMeeting(companyId, rootPath, occurrenceId, { kind: 'undone', key: d.key })
       if (n.success) setData(prev => (prev ? { ...prev, mark: n.mark } : prev))
       // What the server says it took back (the operation id came from the consultation's file): said, so a mismatch is seen.
-      const what = r.operation.recordTitle ? `「${r.operation.recordTitle}」の値` : 'HubSpot の値'
-      setMessage(`${what}を元に戻しました（HubSpot のワークフローや通知は戻りません）。`)
+      const what = r.operation.recordTitle ? `「${r.operation.recordTitle}」の値` : `${SET_WATCH_OUTSIDE_LABEL} の値`
+      setMessage(`${what}を元に戻しました（${SET_WATCH_OUTSIDE_LABEL} のワークフローや通知は戻りません）。`)
     } finally {
       pressing.current = false
       setWorking(false)
@@ -148,7 +148,7 @@ export function UpdateProposalCard({ companyId, rootPath, occurrenceId, task }: 
   return (
     <section aria-label="会議のあとの更新案" className="space-y-3 rounded-card border border-border bg-surface-raised p-3 text-small text-text">
       <div className="flex flex-wrap items-center gap-2">
-        <h3 className="text-title font-strong">HubSpot・係数表の更新案</h3>
+        <h3 className="text-title font-strong">{SET_WATCH_OUTSIDE_LABEL}・係数表の更新案</h3>
         {unapplied > 0 && <span className="text-text-muted">反映していない更新案が {unapplied} 件あります</span>}
         <Button size="sm" variant="ghost" className="ml-auto" disabled={working} onClick={() => void reload()}>読み直す</Button>
       </div>
@@ -163,7 +163,7 @@ export function UpdateProposalCard({ companyId, rootPath, occurrenceId, task }: 
         if (typeof current === 'string' && !options.some(x => x.id === current)) options.push(dealOf(current))
         return (
           <fieldset key={g} aria-label={`取引「${g}」を書く案件`} className="space-y-1.5 rounded-control border border-border bg-surface p-2">
-            <legend className="px-1 font-strong">HubSpot に書く案件（AI の案：{g}）</legend>
+            <legend className="px-1 font-strong">{SET_WATCH_OUTSIDE_LABEL} に書く案件（AI の案：{g}）</legend>
             {locked && <p className="text-text-muted">前の反映で選んだ案件に、もう書き始めています（変えられません）。</p>}
             {options.map(x => (
               <label key={x.id} className="flex items-start gap-1.5">
@@ -197,7 +197,7 @@ export function UpdateProposalCard({ companyId, rootPath, occurrenceId, task }: 
               <div className="flex flex-wrap items-center gap-2">
                 <label className="inline-flex items-center gap-1.5">
                   <input type="checkbox" checked={d.on} disabled={!editable} onChange={e => change(d.key, { on: e.target.checked })} />
-                  <span className="font-strong">{d.書き先 === 'hubspot' ? 'HubSpot' : '係数表'}・{d.項目}</span>
+                  <span className="font-strong">{d.書き先 === SET_WATCH_OUTSIDE_TARGET ? SET_WATCH_OUTSIDE_LABEL : '係数表'}・{d.項目}</span>
                 </label>
                 <span className="text-text-muted">取引：{d.取引}</span>
                 {edited(d) && <span className="rounded-small bg-selected-bg px-1 text-selected-text">直しました</span>}
@@ -212,7 +212,7 @@ export function UpdateProposalCard({ companyId, rootPath, occurrenceId, task }: 
               {createSkipped(d, picked) && s.kind !== 'result' && <p className="text-text-muted">今ある案件を選んだので、取引は作りません。</p>}
               {editable && d.on && sharesWords(d) && (d.理由 || d.根拠) && (
                 <div className="flex flex-wrap gap-3 text-text-muted">
-                  {d.理由 && <label className="inline-flex items-center gap-1"><input type="checkbox" checked={d.shareReason} onChange={e => change(d.key, { shareReason: e.target.checked })} />理由を HubSpot・承認に渡す</label>}
+                  {d.理由 && <label className="inline-flex items-center gap-1"><input type="checkbox" checked={d.shareReason} onChange={e => change(d.key, { shareReason: e.target.checked })} />理由を {SET_WATCH_OUTSIDE_LABEL}・承認に渡す</label>}
                   {d.根拠 && <label className="inline-flex items-center gap-1"><input type="checkbox" checked={d.shareQuote} onChange={e => change(d.key, { shareQuote: e.target.checked })} />議事録の引用も渡す</label>}
                 </div>
               )}
@@ -226,7 +226,7 @@ export function UpdateProposalCard({ companyId, rootPath, occurrenceId, task }: 
                 {s.kind === 'result' && s.result.状態 === '承認待ち' && s.result.承認 && (
                   <Button size="sm" onClick={() => void runCommand('record.open', { recordId: s.result.承認! })}>開く</Button>
                 )}
-                {mayUndoHubspot(s) && <Button size="sm" disabled={working} onClick={() => setUndoing(d)}>この項目を元に戻す</Button>}
+                {mayUndoOutside(s) && <Button size="sm" disabled={working} onClick={() => setUndoing(d)}>この項目を元に戻す</Button>}
               </div>
             </li>
           )
@@ -236,20 +236,20 @@ export function UpdateProposalCard({ companyId, rootPath, occurrenceId, task }: 
         <div role="group" aria-label="項目を足す" className="space-y-2 rounded-control border border-border p-2">
           <div className="flex flex-wrap items-center gap-2">
             <select aria-label="書き先" className="rounded-control border border-border-control bg-bg px-2 py-1" value={adding.target} onChange={e => setAdding({ ...adding, target: e.target.value as UpdateTarget, item: '' })}>
-              <option value="hubspot">HubSpot</option><option value="係数表">係数表</option>
+              <option value={SET_WATCH_OUTSIDE_TARGET}>{SET_WATCH_OUTSIDE_LABEL}</option><option value="係数表">係数表</option>
             </select>
-            <input aria-label="取引" placeholder="取引（HubSpot の番号、または 新規:会社名）" className="min-w-0 flex-1 rounded-control border border-border-control bg-bg px-2 py-1" list={`deals-${occurrenceId}`} value={adding.deal} onChange={e => setAdding({ ...adding, deal: e.target.value })} />
+            <input aria-label="取引" placeholder={`取引（${SET_WATCH_OUTSIDE_LABEL} の番号、または 新規:会社名）`} className="min-w-0 flex-1 rounded-control border border-border-control bg-bg px-2 py-1" list={`deals-${occurrenceId}`} value={adding.deal} onChange={e => setAdding({ ...adding, deal: e.target.value })} />
             <datalist id={`deals-${occurrenceId}`}>{[...new Set(list.map(d => d.取引))].map(x => <option key={x} value={x} />)}</datalist>
-            {adding.target === 'hubspot'
+            {adding.target === SET_WATCH_OUTSIDE_TARGET
               ? <select aria-label="項目" className="rounded-control border border-border-control bg-bg px-2 py-1" value={adding.item} onChange={e => setAdding({ ...adding, item: e.target.value })}>
-                  <option value="">項目を選ぶ</option>{ADDABLE_HUBSPOT_ITEMS.map(x => <option key={x} value={x}>{x}</option>)}
+                  <option value="">項目を選ぶ</option>{ADDABLE_OUTSIDE_ITEMS.map(x => <option key={x} value={x}>{x}</option>)}
                 </select>
               : <input aria-label="項目" placeholder="係数表の項目" className="rounded-control border border-border-control bg-bg px-2 py-1" value={adding.item} onChange={e => setAdding({ ...adding, item: e.target.value })} />}
           </div>
           {adding.problem && <p role="alert" className="text-danger-text">{adding.problem}</p>}
           <div className="flex gap-2"><Button size="sm" onClick={add}>足す</Button><Button size="sm" variant="ghost" onClick={() => setAdding(null)}>やめる</Button></div>
         </div>
-      ) : task.open && <Button size="sm" variant="ghost" disabled={disabled} onClick={() => setAdding({ target: 'hubspot', deal: list[0]?.取引 ?? '', item: '', problem: null })}><Plus size={12} />項目を足す</Button>}
+      ) : task.open && <Button size="sm" variant="ghost" disabled={disabled} onClick={() => setAdding({ target: SET_WATCH_OUTSIDE_TARGET, deal: list[0]?.取引 ?? '', item: '', problem: null })}><Plus size={12} />項目を足す</Button>}
       <div className="flex flex-wrap items-center gap-2">
         {offers?.apply && task.open && (
           <Button size="sm" variant="primary" disabled={disabled || offline || chosen.length === 0} onClick={() => {
@@ -273,10 +273,10 @@ export function UpdateProposalCard({ companyId, rootPath, occurrenceId, task }: 
           }} />
       )}
       {checking === 'apply' && (
-        // The last check (S11 #1): exactly what goes to HubSpot, the approvals and the coefficient sheet, right before the press.
+        // The last check (S11 #1): exactly what goes to the outside system, the approvals and the coefficient sheet, right before the press.
         <Dialog onClose={() => setChecking(null)} labelledBy="after-meeting-check" size="lg" dismissible={!working}>
           <DialogTitle id="after-meeting-check">この内容で反映しますか？</DialogTitle>
-          <p className="mt-2 text-body text-text-muted">次の {chosen.length} 件だけを、相談の AI に渡します。HubSpot・承認のお願い・係数表に出るのは、ここにあるものだけです（相談の AI には、そう頼みます）。</p>
+          <p className="mt-2 text-body text-text-muted">次の {chosen.length} 件だけを、相談の AI に渡します。{SET_WATCH_OUTSIDE_LABEL}・承認のお願い・係数表に出るのは、ここにあるものだけです（相談の AI には、そう頼みます）。</p>
           {stopped.length > 0 && (
             <Callout tone="warning" className="mt-2">前に頼んだ相談が、まだ書いている途中かもしれません（{stopped.length} 件）。「AIへの相談」で前の相談が終わっているか確かめてから押してください。</Callout>
           )}
@@ -285,8 +285,8 @@ export function UpdateProposalCard({ companyId, rootPath, occurrenceId, task }: 
               const h = handedOf(d)
               return (
                 <li key={d.key} className="rounded-control border border-border p-2">
-                  <p className="font-strong">{d.書き先 === 'hubspot' ? 'HubSpot' : '係数表'}・{d.項目}（{d.取引}）</p>
-                  {d.書き先 === 'hubspot' && picked[d.取引] !== undefined && (
+                  <p className="font-strong">{d.書き先 === SET_WATCH_OUTSIDE_TARGET ? SET_WATCH_OUTSIDE_LABEL : '係数表'}・{d.項目}（{d.取引}）</p>
+                  {d.書き先 === SET_WATCH_OUTSIDE_TARGET && picked[d.取引] !== undefined && (
                     <p className="text-text-muted">書く案件：{picked[d.取引] === null ? '新しく作る' : dealOf(picked[d.取引] as string).title}</p>
                   )}
                   <p>{valueText(d.値)}</p>
@@ -321,9 +321,9 @@ export function UpdateProposalCard({ companyId, rootPath, occurrenceId, task }: 
         </Dialog>
       )}
       {undoing && (
-        <ConfirmDialog isOpen title="HubSpot の値を元に戻しますか？" confirmOnEnter={false} confirmText="元に戻す"
-          message={`「${undoing.項目}」（取引 ${undoing.取引}）を、相談の AI が書く前の値に戻します。HubSpot の値が書いたときのままのときだけ戻ります。HubSpot のワークフローや通知は戻りません。`}
-          onCancel={() => setUndoing(null)} onConfirm={() => void undoHubspot(undoing)} />
+        <ConfirmDialog isOpen title={`${SET_WATCH_OUTSIDE_LABEL} の値を元に戻しますか？`} confirmOnEnter={false} confirmText="元に戻す"
+          message={`「${undoing.項目}」（取引 ${undoing.取引}）を、相談の AI が書く前の値に戻します。${SET_WATCH_OUTSIDE_LABEL} の値が書いたときのままのときだけ戻ります。${SET_WATCH_OUTSIDE_LABEL} のワークフローや通知は戻りません。`}
+          onCancel={() => setUndoing(null)} onConfirm={() => void undoOutside(undoing)} />
       )}
     </section>
   )

@@ -68,7 +68,7 @@ export function undoNoticedChange(companyId: string, recordId: string, version: 
 /**
  * ［元に戻す］ on 「AI が変えました」 (`ai_changed`): the AI's plugin operation written back through the
  * member's session (`pluginOperations:undo`, 「変更前の値を書き戻す」 / 「作ったものを取り消す」); the server
- * re-checks everything (the assignee, HubSpot unchanged since, the field still automatic).
+ * re-checks everything (the assignee, the outside value unchanged since, the field still automatic).
  */
 export type NoticeOperationUndo = ElectronPort<'undoPluginOperation'>
 export async function undoNoticedAiChange(companyId: string, pluginId: string, operationId: string, writes: NoticeOperationUndo = window.electronAPI): Promise<{ success: true } | { success: false; error: string }> {
