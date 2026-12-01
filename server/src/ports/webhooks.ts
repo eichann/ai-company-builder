@@ -14,6 +14,10 @@ export interface WebhookEndpointRow {
   secretVersion: number
   /** Until when the secret before the last rotation still signs (null: none — none made, revoked, or a new connection). */
   previousValidUntil: string | null
+  /** Signed events of a type the declaration does not name: how many, the last one's type name and when. Nothing else. */
+  ignoredCount: number
+  ignoredLastType: string | null
+  ignoredLastAt: string | null
   createdAt: string
   createdBy: string
   secretSetAt: string
@@ -89,6 +93,8 @@ export interface WebhookRepository {
   add(row: WebhookEndpointRow, secret: SealedSecret): boolean
   /** Replace the secrets if still at the expected version (+ 1). False: not found, or another change came first. */
   changeSecret(id: string, change: WebhookSecretChange): boolean
+  /** One more signed event of an undeclared type: only its type name and the time are kept. */
+  countIgnored(id: string, type: string, at: string): void
   /** Turn on / off. False: no such endpoint. */
   setEnabled(id: string, enabled: boolean, at: string, by: string): boolean
   /**

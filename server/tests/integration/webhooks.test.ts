@@ -254,10 +254,25 @@ describe('the public mouth', () => {
     expect((await send({ body: b2, timestamp: t, signature: `${flipped} ${sign(endpoint.secret, idOf(b2), t, b2)}` })).status).toBe(200)
   })
 
-  it('refuses an envelope whose id is not the signed one, an undeclared type or version, a missing or free-text field', async () => {
+  it('accepts and does not use a type the declaration does not name: 200 ignored, nothing kept, its name counted', async () => {
+    clearEvents()
+    const before = (await call(`${CO}-owner`, 'GET', '/webhook-endpoints')).body.data.endpoints[0].ignored
+    expect(await send({ body: envelope({ type: 'payment_failed', data: { amount: 'secret words', note: 'x' } }) })).toEqual({ status: 200, body: { ok: true, ignored: true }, retryAfter: null })
+    expect(await send({ body: envelope({ type: 'payment_failed' }) })).toMatchObject({ status: 200, body: { ok: true, ignored: true } })
+    expect(events()).toHaveLength(0)
+    const after = (await call(`${CO}-owner`, 'GET', '/webhook-endpoints')).body.data.endpoints[0].ignored
+    expect(after).toMatchObject({ count: (before?.count ?? 0) + 2, lastType: 'payment_failed' })
+    expect(JSON.stringify(db.prepare('SELECT * FROM webhook_endpoints').all())).not.toContain('secret words')
+    // Still only after the signature, and a malformed envelope of any type is refused, not ignored.
+    expect((await send({ body: envelope({ type: 'payment_failed' }), signature: null })).status).toBe(401)
+    expect(await send({ body: envelope({ type: 'payment_failed', version: 'one' }) })).toMatchObject({ status: 400, body: { error: 'BAD_ENVELOPE' } })
+    expect(await send({ body: envelope({ type: 'not a name!' }) })).toMatchObject({ status: 400, body: { error: 'BAD_ENVELOPE' } })
+    expect((await call(`${CO}-owner`, 'GET', '/webhook-endpoints')).body.data.endpoints[0].ignored.count).toBe(after.count)
+  })
+
+  it('refuses an envelope whose id is not the signed one, an unread version, a missing or free-text field of a declared type', async () => {
     clearEvents()
     expect(await send({ body: envelope({ id: 'evt_a' }), webhookId: 'evt_b' })).toMatchObject({ status: 400, body: { error: 'BAD_ENVELOPE' } })
-    expect(await send({ body: envelope({ type: 'payment_failed' }) })).toMatchObject({ status: 400, body: { error: 'UNKNOWN_EVENT_TYPE' } })
     expect(await send({ body: envelope({ version: 2 }) })).toMatchObject({ status: 400, body: { error: 'UNSUPPORTED_VERSION' } })
     expect(await send({ body: envelope({ data: { queue: 'cs' } }) })).toMatchObject({ status: 400, body: { error: 'BAD_ENVELOPE' } })
     expect(await send({ body: envelope({ data: { thread_ref: 'customer@example.com' } }) })).toMatchObject({ status: 400, body: { error: 'BAD_ENVELOPE' } })

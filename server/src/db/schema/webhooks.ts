@@ -11,6 +11,7 @@ export const webhookSchema = `
     -- A mouth an outside service sends its events to: one per company and connector plugin. The id (wh_ + 256 random
     -- bits) is the whole address and not a secret. The signing secret is sealed by the key broker's vault, bound to the
     -- company and this row; during a normal rotation the previous one stays valid until previous_valid_until.
+    -- ignored_*: signed events of a type the declaration does not name — how many, the last type name and when; nothing else.
     -- secret_version: + 1 at each rotation or revocation (a rotation names the version it replaces: a stale one is refused).
     -- connection_id: the connector's connection (outside account) the secret was made for; another connection takes
     -- nothing until an owner / admin makes a new secret (which binds the endpoint to the connection of that moment).
@@ -23,6 +24,9 @@ export const webhookSchema = `
       secret_version INTEGER NOT NULL DEFAULT 1,
       previous_secret_sealed TEXT,
       previous_valid_until TEXT,
+      ignored_count INTEGER NOT NULL DEFAULT 0,
+      ignored_last_type TEXT,
+      ignored_last_at TEXT,
       secret_set_at TEXT NOT NULL,
       secret_set_by TEXT NOT NULL,
       enabled INTEGER NOT NULL DEFAULT 1,

@@ -81,6 +81,8 @@ describe('the envelope', () => {
     expect(readOutsideEnvelope({ ...base, type: 'payment_failed' }, DECLARED)).toEqual({ ok: false, error: 'UNKNOWN_EVENT_TYPE' })
     expect(readOutsideEnvelope({ ...base, type: 'constructor' }, DECLARED)).toEqual({ ok: false, error: 'UNKNOWN_EVENT_TYPE' })
     expect(readOutsideEnvelope({ ...base, version: 2 }, DECLARED)).toEqual({ ok: false, error: 'UNSUPPORTED_VERSION' })
+    // A type is a plain name: anything else is a malformed envelope, never an ignored type.
+    for (const type of ['', 'a b', 'メール', 'x'.repeat(65), '-x']) expect(readOutsideEnvelope({ ...base, type }, DECLARED), type).toEqual({ ok: false, error: 'BAD_ENVELOPE' })
   })
 
   it('refuses a missing required field, free text in a typed field, and every other shape problem', () => {

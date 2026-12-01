@@ -39,7 +39,12 @@ const OCCURRED_RE = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,9})?(?:Z|[+-]
 const DATE_RE = /^\d{4}-\d{2}-\d{2}(?:T\d{2}:\d{2}:\d{2}(?:\.\d{1,9})?(?:Z|[+-]\d{2}:\d{2}))?$/
 
 /** The answers a counterpart reads (fixed codes; a 401 has no body at all). */
-export const OUTSIDE_EVENT_ERRORS = ['BAD_ENVELOPE', 'UNKNOWN_EVENT_TYPE', 'UNSUPPORTED_VERSION', 'OVER_LIMIT', 'STOPPED'] as const
+export const OUTSIDE_EVENT_ERRORS = ['BAD_ENVELOPE', 'UNSUPPORTED_VERSION', 'OVER_LIMIT', 'STOPPED'] as const
+/**
+ * An event's type: a plain name. A well-formed envelope of a type the declaration does not name is accepted and not
+ * used (owner decision 2026-12-01: 200 `ignored`, counted by its name only, never kept).
+ */
+export const OUTSIDE_EVENT_TYPE_RE = /^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$/
 export type OutsideEventError = typeof OUTSIDE_EVENT_ERRORS[number]
 
 /** A declared field's value as kept. */
@@ -120,7 +125,7 @@ function fieldValue(v: unknown, rule: OutsideFieldRule): OutsideFieldValue | und
 /**
  * Read an envelope against the connector's declared events (event name → field name → rule). The test type needs no
  * declaration and keeps nothing of `data`. A version this build does not read is `UNSUPPORTED_VERSION`; a type not
- * declared `UNKNOWN_EVENT_TYPE`; any other problem — no or a bad id, time or version, `data` not an object, a declared
+ * declared `UNKNOWN_EVENT_TYPE` (the endpoint accepts it and uses nothing of it: `ignored`); any other problem — no or a bad id, time or version, `data` not an object, a declared
  * field of the wrong shape, a required field missing or null — `BAD_ENVELOPE`. Fields not declared, and keys beside
  * the five, are dropped without a word (a counterpart may add some).
  */
@@ -132,7 +137,7 @@ export function readOutsideEnvelope(raw: unknown, declared: Readonly<Record<stri
   if (typeof id !== 'string' || !OUTSIDE_EVENT_ID_RE.test(id)) return bad
   if (typeof version !== 'number' || !Number.isInteger(version)) return bad
   if (!OUTSIDE_EVENT_VERSIONS.includes(version)) return { ok: false, error: 'UNSUPPORTED_VERSION' }
-  if (typeof type !== 'string' || type.length === 0 || type.length > 64) return bad
+  if (typeof type !== 'string' || !OUTSIDE_EVENT_TYPE_RE.test(type)) return bad
   if (typeof occurred !== 'string' || !OCCURRED_RE.test(occurred)) return bad
   const ms = Date.parse(occurred)
   if (!Number.isFinite(ms)) return bad

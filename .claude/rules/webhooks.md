@@ -41,8 +41,11 @@ PR 1 (this state): events are checked, kept once and shown to owners / admins. *
 - **The body is ACB's envelope**: `{ id, version, type, occurred_at, data }`, JSON ≤ 64 KiB, read as **strict UTF-8
   with a BOM kept** (`TextDecoder` fatal, `ignoreBOM`: the HMAC over the text covers exactly the bytes; not UTF-8 →
   the same 401). `webhook-id` must equal `id` (one id per event, whichever way it comes; a repaired event re-sent keeps
-  it). `version` an integer this build reads (`OUTSIDE_EVENT_VERSIONS`: 1; else `UNSUPPORTED_VERSION`). `type` a
-  declared event, or `acb.test` (`OUTSIDE_TEST_EVENT_TYPE`: a signed test, kept and shown, never routed, needs no
+  it). `version` an integer this build reads (`OUTSIDE_EVENT_VERSIONS`: 1; else `UNSUPPORTED_VERSION`). `type` a plain
+  name (`OUTSIDE_EVENT_TYPE_RE`, else `BAD_ENVELOPE`): a declared event; **a type the declaration does not name is
+  accepted and not used** (owner decision 2026-12-01: 200 `{ ok: true, ignored: true }`, no event row, only
+  `webhook_endpoints.ignored_count` + the last type name and time, shown to admins as `ignored`; nothing of its data is
+  kept; only after the signature and the stops, and only for an otherwise well-formed envelope); or `acb.test` (`OUTSIDE_TEST_EVENT_TYPE`: a signed test, kept and shown, never routed, needs no
   declaration, keeps nothing of `data`). `occurred_at` ISO 8601 with a zone (normalized to UTC; ordering only, never
   the window).
 - **Typed fields** (`readOutsideEnvelope`; declaration: an event field's `kind` id / code (+ `values`) / number /
@@ -52,8 +55,9 @@ PR 1 (this state): events are checked, kept once and shown to owners / admins. *
   / time. A required field missing or null, or any field of the wrong shape → `BAD_ENVELOPE`. Fields not declared and
   keys beside the five are dropped silently. **What this guarantees and what not**: no free text, sentence or address
   can be stored in a field; a counterpart could still put an id-shaped value that means something else.
-- Answers: 200 `{ ok: true }` / `{ ok: true, duplicate: true }` (= **durably kept**, never "the work is done");
-  400 `{ error: BAD_ENVELOPE | UNKNOWN_EVENT_TYPE | UNSUPPORTED_VERSION }` (do not retry automatically: keep it in the
+- Answers: 200 `{ ok: true }` / `{ ok: true, duplicate: true }` (= **durably kept**, never "the work is done") /
+  `{ ok: true, ignored: true }` (an undeclared type: accepted, not used, not kept — the sender neither retries nor lists
+  it as failed); 400 `{ error: BAD_ENVELOPE | UNSUPPORTED_VERSION }` (do not retry automatically: keep it in the
   sender's failure list, repair, re-send with the same id); **401 empty** for every reason before the signature
   passed; 413 empty; 429 `OVER_LIMIT` + `Retry-After: 60`; 503 `STOPPED` + `Retry-After: 300`. The sender retries
   everything but 2xx / 400 / 401 / 413 with backoff and jitter up to a common cap, follows no redirect, and after the
@@ -91,7 +95,8 @@ process — a second process (or a second database) would need the stop and the 
 
 ## Storage (`db/schema/webhooks.ts`, behind the company handle `webhooks`; hard to undo — kept minimal)
 
-- `webhook_endpoints`: one per company and connector plugin (`UNIQUE(company_id, plugin_id)`); `secret_sealed` and,
+- `webhook_endpoints`: one per company and connector plugin (`UNIQUE(company_id, plugin_id)`); `ignored_count`,
+  `ignored_last_type`, `ignored_last_at` (undeclared types: a count and a name, nothing else); `secret_sealed` and,
   during a rotation's grace, `previous_secret_sealed` + `previous_valid_until` (vault purpose `acb-webhook-endpoint`,
   bound to company + endpoint; **re-wrapped with the broker's keys by `rewrapAll`**, `WebhookSecretRewrap`, whose write
 is a compare-and-set on the sealed value read — a rotation or revocation made during the re-wrap wins, so a re-wrap
@@ -137,7 +142,7 @@ Standard Webhooks and typed fields each required alone, the connection binding a
 secret, the grace and its end, the revocation, the stale version (and two at once), the read-again before the write
 (the endpoint switched off, the connector switched off, its package or outside account changed, the endpoint's
 connection changed, a revocation — and a normal rotation that does not stop it — each made while the delivery waits on
-the operator's stop file), the history lines, both limits, a re-delivery at the limit still `duplicate`, retention
+the operator's stop file), the history lines, an undeclared type ignored and counted (never kept), both limits, a re-delivery at the limit still `duplicate`, retention
 through the server clock without arrivals, paging,
 owners/admins only; layered on purpose, each alone enough: the pre-check and `UNIQUE` for one endpoint per connector,
 the stale-version pre-check and the compare-and-set, the grace check at matching and at the read-again, the

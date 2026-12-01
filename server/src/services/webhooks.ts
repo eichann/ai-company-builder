@@ -13,7 +13,7 @@
  * event field's shape, still on the connection the secret was made for (else the same empty 401) → the headers, the
  * window, one of the `v1` signatures made with the current secret or the previous one during its grace (401) → the
  * switches: the endpoint on, the connector on, the operator's stop (503) → `webhook-id` = the envelope's id, the
- * envelope against the declared events (400) → after the last await, in one synchronous stretch: what was decided on
+ * envelope against the declared events (400; a well-formed envelope of an undeclared type: 200 `ignored`, counted, not kept) → after the last await, in one synchronous stretch: what was decided on
  * is read again (endpoint on, the secret that matched still valid, same install — a stop, a revocation or a new
  * connection made meanwhile wins), then one transaction: a second delivery (200 duplicate), the limits (429), kept (200).
  * Every refusal before the signature is the same empty 401 after one HMAC over the body.
@@ -68,7 +68,7 @@ const NOT_FOUND = { error: 'この受け口はありません', code: 'WEBHOOK_E
 const SECRET_CHANGED = { error: 'ほかの人がこの受け口の秘密を先に作り直しました。画面を読み直してから、もう一度選んでください', code: 'WEBHOOK_SECRET_CHANGED' }
 
 export type OutsideReceiveAnswer =
-  | { status: 200; json: { ok: true; duplicate?: true } }
+  | { status: 200; json: { ok: true; duplicate?: true; ignored?: true } }
   | { status: 400 | 429 | 503; json: { error: OutsideEventError }; retryAfterSeconds?: number }
   | { status: 401 | 413 }
 
@@ -184,6 +184,7 @@ export function createWebhooks(deps: WebhookDeps) {
       enabled: row.enabled, problem: await problemOf(companyId, row), eventTypes: Object.keys(manifest?.events ?? {}),
       secretVersion: row.secretVersion, previousValidUntil: graceOver(row.previousValidUntil, clock.nowMs()) ? null : row.previousValidUntil,
       lastReceivedAt: last[row.id] ?? null,
+      ignored: row.ignoredCount > 0 ? { count: row.ignoredCount, lastType: row.ignoredLastType, lastAt: row.ignoredLastAt } : null,
       createdAt: row.createdAt, createdBy: row.createdBy, secretSetAt: row.secretSetAt, secretSetBy: row.secretSetBy,
       updatedAt: row.updatedAt, updatedBy: row.updatedBy,
     }
@@ -288,7 +289,9 @@ export function createWebhooks(deps: WebhookDeps) {
       // One id per event: the signed `webhook-id` is the envelope's.
       if (!isObj(parsed) || parsed.id !== id) return { status: 400, json: { error: 'BAD_ENVELOPE' } }
       const read = readOutsideEnvelope(parsed, c.rules)
-      if (!read.ok) return { status: 400, json: { error: read.error } }
+      // A type the declaration does not name is accepted and not used: counted by its name, never kept (below).
+      const ignoredType = !read.ok && read.error === 'UNKNOWN_EVENT_TYPE' ? (parsed as { type: string }).type : null
+      if (!read.ok && ignoredType === null) return { status: 400, json: { error: read.error as OutsideEventError } }
 
       // After the last await: read again what was decided on, in the same synchronous stretch as the write, so a stop,
       // a revocation or a new connection made while this delivery waited wins (server.md: a stop always wins).
@@ -305,6 +308,10 @@ export function createWebhooks(deps: WebhookDeps) {
 
       const nowMs = clock.nowMs()
       const iso = (ms: number) => new Date(ms).toISOString()
+      if (ignoredType !== null || !read.ok) {
+        store.countIgnored(row.id, ignoredType ?? '', iso(nowMs))
+        return { status: 200, json: { ok: true, ignored: true } }
+      }
       const taken = store.take({
         id: ids.newId(), pluginId: c.install.pluginId, pluginVersion: c.install.version, pluginFingerprint: c.install.fingerprint,
         connectionId: row.connectionId, endpointId: row.id, externalId: read.event.externalId, envelopeVersion: read.event.version,
@@ -367,6 +374,7 @@ export function createWebhooks(deps: WebhookDeps) {
       const at = clock.now()
       const row: WebhookEndpointRow = {
         id: newEndpointId(), pluginId, connectionId: c.c.install.connectionId, enabled: true, secretVersion: 1, previousValidUntil: null,
+        ignoredCount: 0, ignoredLastType: null, ignoredLastAt: null,
         createdAt: at, createdBy: member.userId, secretSetAt: at, secretSetBy: member.userId, updatedAt: at, updatedBy: member.userId,
       }
       const secret = newSecret()

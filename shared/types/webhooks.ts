@@ -49,6 +49,8 @@ export interface WebhookEndpointView {
   previousValidUntil: string | null
   /** When it last took an event (a test included); null: never, or longer ago than kept. */
   lastReceivedAt: string | null
+  /** Signed events of a type the declaration does not name (accepted, not used, not kept): how many, the last type name. */
+  ignored: { count: number; lastType: string | null; lastAt: string | null } | null
   createdAt: string
   createdBy: string
   secretSetAt: string

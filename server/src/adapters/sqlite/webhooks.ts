@@ -11,6 +11,7 @@ import type { SealedSecret } from '../../ports/secret-cipher'
 
 interface EndpointDbRow {
   id: string; plugin_id: string; connection_id: string; enabled: number; secret_version: number; previous_valid_until: string | null
+  ignored_count: number; ignored_last_type: string | null; ignored_last_at: string | null
   created_at: string; created_by: string; secret_set_at: string; secret_set_by: string; updated_at: string; updated_by: string
 }
 interface EventDbRow {
@@ -18,11 +19,12 @@ interface EventDbRow {
   external_id: string; envelope_version: number; type: string; occurred_at: string; received_at: string; fields: string
 }
 
-const ENDPOINT_COLUMNS = 'id, plugin_id, connection_id, enabled, secret_version, previous_valid_until, created_at, created_by, secret_set_at, secret_set_by, updated_at, updated_by'
+const ENDPOINT_COLUMNS = 'id, plugin_id, connection_id, enabled, secret_version, previous_valid_until, ignored_count, ignored_last_type, ignored_last_at, created_at, created_by, secret_set_at, secret_set_by, updated_at, updated_by'
 const EVENT_COLUMNS = 'id, plugin_id, plugin_version, plugin_fingerprint, connection_id, endpoint_id, external_id, envelope_version, type, occurred_at, received_at, fields'
 const endpointOf = (r: EndpointDbRow): WebhookEndpointRow => ({
   id: r.id, pluginId: r.plugin_id, connectionId: r.connection_id, enabled: r.enabled === 1, secretVersion: r.secret_version,
-  previousValidUntil: r.previous_valid_until, createdAt: r.created_at, createdBy: r.created_by,
+  previousValidUntil: r.previous_valid_until, ignoredCount: r.ignored_count, ignoredLastType: r.ignored_last_type, ignoredLastAt: r.ignored_last_at,
+  createdAt: r.created_at, createdBy: r.created_by,
   secretSetAt: r.secret_set_at, secretSetBy: r.secret_set_by, updatedAt: r.updated_at, updatedBy: r.updated_by,
 })
 const eventOf = (r: EventDbRow): OutsideEventRow => ({
@@ -66,6 +68,10 @@ export function sqliteWebhookRepository(conn: Database.Database, companyId: stri
           WHERE company_id = ? AND id = ? AND secret_version = ?`)
         .run(sealedText(c.current), c.previous ? sealedText(c.previous) : null, c.previous ? c.previousValidUntil : null, c.connectionId,
           c.at, c.by, c.at, c.by, companyId, id, c.expectedVersion).changes === 1
+    },
+    countIgnored(id, type, at) {
+      conn.prepare('UPDATE webhook_endpoints SET ignored_count = ignored_count + 1, ignored_last_type = ?, ignored_last_at = ? WHERE company_id = ? AND id = ?')
+        .run(type, at, companyId, id)
     },
     setEnabled(id, enabled, at, by) {
       return conn.prepare('UPDATE webhook_endpoints SET enabled = ?, updated_at = ?, updated_by = ? WHERE company_id = ? AND id = ?')
