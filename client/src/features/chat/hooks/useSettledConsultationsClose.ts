@@ -4,7 +4,11 @@ import { useLatestRef } from '../../../shared/hooks/useLatestRef'
 import { MAX_TOPIC_IDS } from '../../../../shared/consultation-topics'
 import { getChatSessionSummaries, getConsultationTopics } from '../api'
 import { consultationHoldOf, forgetAutomaticConsultations } from '../automaticConsultationsStore'
-import { closesWhenRecordSettled, nextBatch, settledCandidates, SETTLED_CHECK_MS, SETTLED_FIRST_CHECK_MS } from '../settledConsultations'
+
+/** How often open automatic consultations are checked against their records (a few reads of the member's own records). */
+const SETTLED_CHECK_MS = 3 * 60_000
+/** The first check after the panel opens (the backlog of earlier versions goes then). */
+const SETTLED_FIRST_CHECK_MS = 10_000
 
 interface Options {
   companyId: string
@@ -31,6 +35,8 @@ export function useSettledConsultationsClose(options: Options): void {
     checking.current = true
     void (async () => {
       const { companyId } = latest.current
+      // The rules load with the first check, not at start (startup budget, testing.md).
+      const { closesWhenRecordSettled, nextBatch, settledCandidates } = await import('../settledConsultations')
       const candidates = settledCandidates(latest.current.tabs, await getChatSessionSummaries(companyId))
       if (candidates.length === 0) return
       const batch = nextBatch([...new Set(candidates.map(c => c.recordId))], cursor.current, MAX_TOPIC_IDS)

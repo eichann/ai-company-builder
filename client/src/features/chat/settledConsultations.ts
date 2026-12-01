@@ -7,11 +7,6 @@ import type { ConsultationHold } from './aiTurns'
 // another PC closed nothing, and 212 stayed open). Closing is a member's close: the history stays, nothing is deleted,
 // and closing one already closed does nothing — so the same pass over the backlog is safe to run again.
 
-/** How often open automatic consultations are checked against their records (a few reads of the member's own records). */
-export const SETTLED_CHECK_MS = 3 * 60_000
-/** The first check after the panel opens (the backlog of earlier versions goes then). */
-export const SETTLED_FIRST_CHECK_MS = 10_000
-
 export interface SettledCandidate { tabId: string; sessionId: string; recordId: string }
 
 /** The open tabs whose conversation the app started about a record and the member never wrote in (by the summary). */
