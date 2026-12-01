@@ -1300,8 +1300,13 @@ unchanged (storage keeps that meaning; what a create may leave unsaid is "全社
   to never create a record naming another person (`othersInRecords: false`, refused before any call); the AI's
   `records_propose_ask` draws a card and writes nothing, and ［頼む］ is the member's own `tasks:create` with their session
   after reading the source record again (another version → nothing) and finding no open やること of the same title
-  (`chat-and-agents.md` 「「頼む案」 and the consultations とまり handed work to」). The server still lets the AI's token create
-  for someone else in an ordinary consultation (U4, stage 2: `aiPlacement`).
+  (`chat-and-agents.md` 「「頼む案」 and the consultations とまり handed work to」). **「人に見てもらう…」** after a review (N19,
+  U5, `chat-and-agents.md` "After a review") is the same card carrying the document (`material`): offered only for the
+  members `viewers/can-open` says could open it ("Who can see it"), and its ［頼む］ asks that again and links the document
+  (`links.files`, through `tasks:create`'s `files`) — someone who lost access meanwhile, or a document a やること may not
+  link, creates nothing. Since U4 (stage 2) the server refuses the
+  AI's create naming anyone else in every consultation ("Where the AI puts a request": `AI_ASKS_BY_CARD`), and every
+  consultation the member is in gets the card.
 - Tests: `server/tests/unit/record-personal.test.ts` (another member, a manager, an admin and the
   company owner get a missing record's answers on every route; query / count / text / my-turn
   exclude it; links to it refused alike and links from it hidden; `set_bundle` into an owner-only
@@ -1469,14 +1474,49 @@ folder the creator's own department ("A task and its 案件・プロジェクト
 - **About the member alone** — no `personal`, no `folder`, and no assignee or the member
   themself → `personal: true` (owner-only, above), assignee = the member (their turn). A business
   plugin's type is never made owner-only (it falls to the next rule).
-- **Another person, or a department asked for** — an assignee other than the member, or
-  `personal: false` (「部署のやることにして」) → `folder` = the one the AI named, else the app's
+- **Never another person** (とまり design D7, piece U4, 2026-12-01): a create whose person field (any field of kind
+  `person`: 担当・確かめる人・頼んだ人・責任者, a company's or a plugin's too) holds a member other than the token's member is
+  refused **before the engine checks or writes anything** (only the route's folder check `checkPlace` comes first, with
+  its one answer for any folder that cannot be used) — 403 `AI_ASKS_BY_CARD` (`refusals.ts`; one sentence, naming no
+  one and no place, not even whether the id is a member), whatever the type, the place, the gate or the token (a
+  member's turn, a run). Such a record would reach that person at once with nobody having pressed anything; the member
+  asks through the 「頼む案」 card (`chat-and-agents.md`) or the task list's ［頼む］ — a person's create (session) is
+  untouched. **One exception: a meeting's homework** — a type with a proposal rule (`proposalOf`: task), its origin link
+  (`meeting`) naming a live meeting the member reads, and no `state` or the initial / proposal one (never `preparing`:
+  the AI's own `hand_over` would then hand it on). It keeps the minutes' rules (`minutes.md` "Reading": homework for the
+  meeting's people — also someone who was not there, "Members-only records" — a proposal by default that a person
+  adds, or at once where the company chose 「自動で作る」). A meeting the member does not read, a missing or removed one,
+  an id of another kind and any other link count as none (the same answer as no meeting). `createByAi`
+  `othersNamedRefusal` (`create.ts`). A members-only list (`members`) naming someone is not a request (nobody is
+  told; the `records` signal reaches them).
+- **Never handed on by the AI either** (owner decision 2026-12-01, closing the two-step way round the create's refusal —
+  make it the member's, then hand it on): an action by the member's AI whose person argument holds a member other than
+  the token's member — 担当を替える (`assign`), 見てもらう (`request_review`), 確かめる人を決める (`set_reviewer`), 責任者を替える
+  (`set_owner`), any company's or plugin's person argument — is refused **right after who may act, before anything is read
+  or written**: 403 `AI_HANDS_BY_CARD` (`refusals.ts`, `act.ts`; names no one; its words also point to the record
+  screen's buttons, for an app without the card), whatever the token (a member's turn, a run)
+  and **also at the member's request** (`ai_on_request`: the 11/26–28 decisions now go through the card for anyone but the
+  member). The member themself stays allowed (「私がやります」, 確かめる人 = me). When the member asked, the AI draws the
+  「渡す案」 card (`records_propose_hand`, `chat-and-agents.md` 「「渡す案」」) and the member's own press runs the action with
+  their session — every engine rule as for the record's own buttons (`REVIEWER_CANNOT_READ`, `OWNER_CANNOT_READ`, who may).
+  An argument the engine fills with the person acting (`isActorArg`) keeps its own `BAD_VALUE`. **An undo by the AI** that
+  would set a person field to another member than now (taking back the member's own 担当を替える put it back on the former
+  assignee, who was told: independent review) is refused the same way (`undo.ts`); back to the member themself stays
+  allowed. Not covered: `hand_over` / `finish_prep` (the AI's 先に渡す / 用意ができた) hand a prepared やること to its
+  **existing** assignee and name no one; a connector plugin's write of a person field a company mapped `auto` (an owner
+  decision: `plugins.md` field policies). So since this rule, `set_owner`'s and `set_reviewer`'s `ai_on_request` only ever
+  let the AI name the member themself. Tests: `server/tests/unit/record-engine.test.ts` 「the AI never hands a record to someone
+  else…」 (mutation-checked: the refusal, the member themself), `integration/ai-asked-close.test.ts` (set_reviewer /
+  set_owner at request: someone else refused, the member themself allowed, the press does it; 「an undo never hands it to
+  someone else either」, mutation-checked). A 案件・プロジェクト's 責任者 the AI used to name now stays the member (changed
+  on the card).
+- **A department asked for** — `personal: false` (「部署のやることにして」), the member assigned → `folder` = the one the
+  AI named, else the app's
   `defaultFolder` (the department on screen when the message was sent: `chat-server.ts` passes
   `activeDepartment.folder` to the record tools, which add it to the body; the 全社 tab of a consultation
-  sends `defaultPlace: 'company'` = the whole company, "全社 is a choice" below); assignee as said, else the
-  member. The default folder is checked like any `folder`
-  (`placeFolder`: a private one is refused, `FOLDER_NOT_PLACEABLE` — never placed company-wide instead); an assignee who
-  cannot read it is refused (`ASSIGNEE_CANNOT_READ`).
+  sends `defaultPlace: 'company'` = the whole company, "全社 is a choice" below); the member assigned. The default
+  folder is checked like any `folder` (`placeFolder`: a private one is refused, `FOLDER_NOT_PLACEABLE` — never placed
+  company-wide instead).
 - A request made with an origin link to a message (a task's `interaction`) always gets a `due`: the
   AI's, else the company's reply 目安 (`messageDue`; `inbox.md` "A task from a message").
 - The answer carries `placed: { personal, folder, membersOnly? }` (every create's), and the tool adds
@@ -1489,7 +1529,10 @@ folder the creator's own department ("A task and its 案件・プロジェクト
   where it went.
 - Tests: `server/tests/unit/record-ai-placement.test.ts` (defaults, nobody else sees the personal
   one — owner and admin included, the department and 全社 cases, the private default refused, a
-  person's create untouched), `client/tests/records-tools.test.ts` (`defaultFolder` / `defaultPlace` sent, the
+  person's create untouched; U4: another person in any person field refused first, naming nothing, the member themself
+  not another, a meeting's output the member reads allowed, an unread / missing meeting and another link the same answer
+  as none — mutation-checked), `server/tests/integration/company-place-gate.test.ts` (U4's 403 through the route),
+  `client/tests/records-tools.test.ts` (`defaultFolder` / `defaultPlace` sent, the
   description, `tellMember`).
 
 ### 全社 is a choice (step 1, owner decisions 2026-11-23)
@@ -1522,8 +1565,8 @@ server build reads every new row the same way. What changes is what a **create**
   `create.ts` then decides:
   - **the AI** (`createByAi`), when the type may be owner-only (not a business plugin's), `personal` is not
     `false` and no person field names anyone but the member → **owner-only (本人だけ)**, the answer's `placed`
-    says so and `tellMember` tells the member (owner decision 2026-11-23). Otherwise (a plugin's type, someone
-    else named, `personal: false`) → as before, the whole company, **until the gate** (a released app's tool
+    says so and `tellMember` tells the member (owner decision 2026-11-23). Otherwise (a plugin's type, a meeting's
+    output for someone else, `personal: false`) → as before, the whole company, **until the gate** (a released app's tool
     cannot say `place`, and sends `defaultFolder` on a department tab, so the screen hint cannot tell old from new);
     then 400 `PLACE_REQUIRED` (`AI_PLACE_REQUIRED`: name a `folder` or `place: "company"`, or ask the member).
   - **a person**: the whole company, as every released app means it (its 全社 sends nothing), **until the
@@ -1585,7 +1628,24 @@ server build reads every new row the same way. What changes is what a **create**
   `cannotOpen: { <path>: n }` — for a record the caller reads and only paths the caller reads
   (anything else left out, as above), the number of members who read the record but not the path
   (counts > 0 only; an owner-only record → none). A number, never names or places. Same test.
-- App: IPC `viewers:get(companyId, { records?, files? })` → `ViewersResult`
+- **Which members could open a file** (とまり design N19, piece U5: 「人に見てもらう…」 after a review offers only them):
+  `POST /api/companies/:id/viewers/can-open { path, userIds }` (any member, session; ≤ 200 ids, 400 beyond) →
+  `CanOpenAnswer { canOpen, linkable }` (`shared/types/viewers.ts`, `viewers.canOpen`): the asked ids whose
+  `recordReader` reads the file, judged — like 見られる人's files — **over the folders the caller can see** (`visibleScopes`):
+  a private folder the caller does not read is not there, so a path inside it is answered exactly as a path that does not
+  exist at that spot (its department decides; Codex and independent review: judged over every folder, a hidden folder's
+  path answered nobody / not linkable while a missing sibling answered its department — a way to confirm a private folder
+  by guessing its name). Answered only for a file the caller reads so judged: a place denied to the caller, a bad path, a
+  `.personal/` one (on the caller's Mac only) and a company without the shared folder answer `{ canOpen: [], linkable:
+  false }`; no place is ever named (owner decision B); a non-member is never in it; ids only (names come from the member
+  list the caller already has). `linkable`: a やること may link it (not inside a private
+  folder, "Linking files later"). Told to the asking member alone; nothing is stored or notified. Tests:
+  `server/tests/unit/viewers.test.ts` 「which members could open a file (canOpen, U5)」 (a hidden private folder's path equals
+  a missing sibling's for any ids asked; each guard mutation-checked),
+  the permission matrix row.
+- App: IPC `viewers:get(companyId, { records?, files? })` → `ViewersResult`; `viewers:canOpen(companyId, companyPath,
+  userIds)` → `CanOpenResult` (a company path only — `fileLinkPath` — never sent otherwise; only ids that were asked and
+  `linkable === true` are believed: `client/tests/viewers-ipc.test.ts`)
   (`client/electron/features/viewers/ipc.ts`, `client/shared/viewers.ts`;
   `client/tests/viewers-ipc.test.ts`).
 
@@ -2288,6 +2348,8 @@ to press each one. Now the member may let their own AI do exactly that, **in a c
 - **The requester's and the 責任者's settings** (task v18, project v3, owner decision 2026-11-27 PR C): task `set_reviewer`
   (確かめる人) and `set_when_done` (終わったら) `ai_on_request: [requested_by]`; the core プロジェクト's `set_purpose` (なんのため),
   `set_due` (期限) and `set_owner` (責任者) `ai_on_request: [owner]` — each only what that person may do on screen today.
+  **Since 2026-12-01 naming another person there is the 「渡す案」 card's press, never the AI's** (`AI_HANDS_BY_CARD`, "Where the
+  AI puts a request"); naming the member themself stays the AI's at request.
   なんのため is a correction of words (no setting); the others need the member's setting. Every engine rule stays: a 確かめる人
   who cannot read the task → `REVIEWER_CANNOT_READ`; `set_owner` hands the 責任者 over, after which the AI may change nothing
   there (the field no longer holds the member), **tells the new 責任者** (`notify: owner`, project v3), and — on every path,

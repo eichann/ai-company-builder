@@ -109,11 +109,11 @@ PERF=(
   client/tests/perf/ client/electron/company-watcher.ts client/electron/git-search.ts
   client/electron/chat-history-store.ts client/electron/sync/
   client/shared/agents/ client/shared/chat-history-summary.ts client/shared/consultation-links.ts client/shared/sparse-paths.ts client/shared/task-consult.ts
-  client/shared/own-words.ts client/shared/relay.ts
+  client/shared/own-words.ts client/shared/relay.ts client/shared/automatic-start.ts
   client/src/features/chat/ client/src/features/files/ client/src/shared/lib/
   ':(glob)client/tsconfig*.json' client/package.json shared/core/paths.ts
   shared/core/instruction-like.ts shared/core/outside-text.ts shared/core/calendar.ts shared/testing/
-  client/shared/settle-proposals.ts client/shared/ask-proposals.ts client/shared/share-proposals.ts client/shared/ai-asked.ts client/shared/app-card.ts client/shared/acb-tool-displays.ts client/shared/app-instruction.ts
+  client/shared/settle-proposals.ts client/shared/ask-proposals.ts client/shared/nudge-proposals.ts client/shared/nudge-proposal-press.ts client/shared/share-proposals.ts client/shared/ai-asked.ts client/shared/app-card.ts client/shared/acb-tool-displays.ts client/shared/app-instruction.ts
   client/shared/thing-words.ts client/shared/tool-display-text.ts shared/core/business-days.ts shared/core/core-types.ts
   shared/core/record-types.ts shared/core/records.ts shared/core/yaml-lite.ts
 )

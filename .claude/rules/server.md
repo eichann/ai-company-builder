@@ -355,7 +355,8 @@ GET  /api/config                                  setup state (no auth)
                               GET|PUT /features (「使う機能」: records.md)    task-settings.ts
                               GET /home, PUT /home/holidays-checked           admin-home.ts
                                                                 (管理画面のホーム: "Admin home" below)
-                              POST /viewers (見られる人)                      viewers.ts
+                              POST /viewers (見られる人), POST /viewers/can-open (which members could open a
+                              file the caller reads: 「人に見てもらう」, records.md "Who can see it")  viewers.ts
                                                                 (やることの一覧の設定: tasks.md)
                               GET|POST /agent-stops, DELETE /agent-stops/:stopId,
                               GET /me/events (SSE push channel)               agent-stops.ts

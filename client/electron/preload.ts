@@ -248,6 +248,7 @@ const api: ElectronAPI = {
   getWorkSwitches: (companyId: string) => invoke('workSwitches:get', companyId),
   setWorkSwitch: (companyId: string, which: WorkSwitch, on: boolean) => invoke('workSwitches:set', companyId, which, on),
   getViewers: (companyId: string, query: ViewersQuery) => invoke('viewers:get', companyId, query),
+  canMembersOpen: (companyId: string, companyPath: string, userIds: string[]) => invoke('viewers:canOpen', companyId, companyPath, userIds),
   recreatePluginOperation: (companyId: string, pluginId: string, operationId: string, confirm: boolean, conversationId?: string) =>
     invoke('pluginOperations:recreate', companyId, pluginId, operationId, confirm, conversationId),
   getCalendarToday: (companyId: string, options?: CalendarTodayOptions) => invoke('calendar:today', companyId, options),
@@ -305,6 +306,7 @@ const api: ElectronAPI = {
   markNotificationsRead: (companyId: string, ids: string[] | 'all') => invoke('notifications:markRead', companyId, ids),
   getNotificationSettings: (companyId: string) => invoke('notifications:settings', companyId),
   setNotificationSetting: (companyId: string, kind: string, on: boolean) => invoke('notifications:setSetting', companyId, kind, on),
+  sendNudge: (companyId: string, recordId: string, to: string) => invoke('notifications:nudge', companyId, recordId, to),
   onNotificationsChanged: callback => subscribe('notifications:changed', callback),
   onNotificationsOpenTasks: callback => subscribe('notifications:openTasks', callback),
   onRecordsChanged: callback => subscribe('records:changed', callback),
@@ -561,6 +563,7 @@ const api: ElectronAPI = {
   getTomariAsked: (companyId: string) => invoke('tomari:asked', companyId),
   answerTomariAsked: (companyId: string, requestId: string, words: string, markId: string) => invoke('tomari:answer', companyId, requestId, words, markId),
   tomariCardAnswered: (companyId: string, cardId: string) => invoke('tomari:cardAnswered', companyId, cardId),
+  tomariClearAsked: (companyId: string, requestId: string) => invoke('tomari:clearAsked', companyId, requestId),
   getTomariReviewTarget: (companyId: string, document: string) => invoke('tomari:reviewTarget', companyId, document),
   handTomariReview: (companyId: string, document: string, words: string, markId: string) => invoke('tomari:reviewHandOff', companyId, document, words, markId),
   // lane B ▲

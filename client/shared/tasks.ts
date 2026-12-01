@@ -303,6 +303,8 @@ export interface TaskCreateInput {
    * 「似ているやることがあります」 (`similar`).
    */
   meetingId?: string | null
+  /** Company paths the new やること links (`links.files`; 「人に見てもらう」's document, U5). At most 10. */
+  files?: string[]
 }
 
 /** An action the list or the card runs on a record (the server decides who may). */

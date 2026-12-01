@@ -246,6 +246,7 @@ contract.invoke minutes:skip
 contract.invoke minutes:skipReading
 contract.invoke minutes:watch
 contract.invoke notifications:markRead
+contract.invoke notifications:nudge
 contract.invoke notifications:refresh
 contract.invoke notifications:setSetting
 contract.invoke notifications:settings
@@ -336,6 +337,7 @@ contract.invoke threads:get
 contract.invoke tomari:answer
 contract.invoke tomari:asked
 contract.invoke tomari:cardAnswered
+contract.invoke tomari:clearAsked
 contract.invoke tomari:continue
 contract.invoke tomari:forgetAll
 contract.invoke tomari:forgetMemoLine
@@ -355,6 +357,7 @@ contract.invoke tomari:view
 contract.invoke tool-approval-response
 contract.invoke tools:start
 contract.invoke tools:stop
+contract.invoke viewers:canOpen
 contract.invoke viewers:get
 contract.invoke voice:cancel
 contract.invoke voice:capabilities
@@ -487,6 +490,7 @@ contract.type ElectronAPI.backupOpenFolder = backupOpenFolder: Invoke<'backup:op
 contract.type ElectronAPI.backupRestore = backupRestore: Invoke<'backup:restore'>
 contract.type ElectronAPI.beginRelay = beginRelay: Invoke<'relay:begin'>
 contract.type ElectronAPI.callPluginBridge = callPluginBridge: Invoke<'plugins:bridge'>
+contract.type ElectronAPI.canMembersOpen = canMembersOpen: Invoke<'viewers:canOpen'>
 contract.type ElectronAPI.cancelBrowserPlan = cancelBrowserPlan: Invoke<'browserPlans:cancel'>
 contract.type ElectronAPI.cancelBrowserWrite = cancelBrowserWrite: Invoke<'browserLines:cancelWrite'>
 contract.type ElectronAPI.cancelClaudeSignIn = cancelClaudeSignIn: Invoke<'claudeSignIn:cancel'>
@@ -770,6 +774,7 @@ contract.type ElectronAPI.selectDirectory = selectDirectory: Invoke<'dialog:sele
 contract.type ElectronAPI.sendBackApproval = sendBackApproval: Invoke<'approvals:sendBack'>
 contract.type ElectronAPI.sendBrowserRecording = sendBrowserRecording: Invoke<'browserRecording:send'>
 contract.type ElectronAPI.sendJobFeedback = sendJobFeedback: Invoke<'jobs:feedback'>
+contract.type ElectronAPI.sendNudge = sendNudge: Invoke<'notifications:nudge'>
 contract.type ElectronAPI.sendOutboundMail = sendOutboundMail: Invoke<'outboundMail:send'>
 contract.type ElectronAPI.setAgentEnvPassthrough = setAgentEnvPassthrough: Invoke<'config:setAgentEnvPassthrough'>
 contract.type ElectronAPI.setApiKey = setApiKey: Invoke<'config:setApiKey'>
@@ -819,6 +824,7 @@ contract.type ElectronAPI.submitJobProposal = submitJobProposal: Invoke<'jobProp
 contract.type ElectronAPI.suggestTaskTags = suggestTaskTags: Invoke<'tasks:suggestTags'>
 contract.type ElectronAPI.toggleSkillNurturing = toggleSkillNurturing: Invoke<'skills:toggleNurturing'>
 contract.type ElectronAPI.tomariCardAnswered = tomariCardAnswered: Invoke<'tomari:cardAnswered'>
+contract.type ElectronAPI.tomariClearAsked = tomariClearAsked: Invoke<'tomari:clearAsked'>
 contract.type ElectronAPI.undoContactFinish = undoContactFinish: Invoke<'inbox:undoContact'>
 contract.type ElectronAPI.undoPluginOperation = undoPluginOperation: Invoke<'pluginOperations:undo'>
 contract.type ElectronAPI.undoTaskAction = undoTaskAction: Invoke<'tasks:undo'>
@@ -1192,6 +1198,7 @@ contract.type IpcInvokeChannels.'minutes:skip' = 'minutes:skip': { args: [compan
 contract.type IpcInvokeChannels.'minutes:skipReading' = 'minutes:skipReading': { args: [companyId: string, meetingId: string, expectedVersion: number]; result: MeetingPressResult }
 contract.type IpcInvokeChannels.'minutes:watch' = 'minutes:watch': { args: [companyId: string | null]; result: void }
 contract.type IpcInvokeChannels.'notifications:markRead' = 'notifications:markRead': { args: [companyId: string, ids: string[] | 'all']; result: NoticesActionResult }
+contract.type IpcInvokeChannels.'notifications:nudge' = 'notifications:nudge': { args: [companyId: string, recordId: string, to: string]; result: NudgeOutcome }
 contract.type IpcInvokeChannels.'notifications:refresh' = 'notifications:refresh': { args: [companyId: string]; result: NoticesState }
 contract.type IpcInvokeChannels.'notifications:setSetting' = 'notifications:setSetting': { args: [companyId: string, kind: string, on: boolean]; result: NoticesActionResult }
 contract.type IpcInvokeChannels.'notifications:settings' = 'notifications:settings': { args: [companyId: string]; result: { success: true; kinds: Record<string, boolean> } | { success: false; error: string } }
@@ -1282,6 +1289,7 @@ contract.type IpcInvokeChannels.'threads:get' = 'threads:get': { args: [companyI
 contract.type IpcInvokeChannels.'tomari:answer' = 'tomari:answer': { args: [companyId: string, requestId: string, words: string, markId: string]; result: TomariAnswerResult }
 contract.type IpcInvokeChannels.'tomari:asked' = 'tomari:asked': { args: [companyId: string]; result: TomariAskedView | null }
 contract.type IpcInvokeChannels.'tomari:cardAnswered' = 'tomari:cardAnswered': { args: [companyId: string, cardId: string]; result: boolean }
+contract.type IpcInvokeChannels.'tomari:clearAsked' = 'tomari:clearAsked': { args: [companyId: string, requestId: string]; result: boolean }
 contract.type IpcInvokeChannels.'tomari:continue' = 'tomari:continue': { args: [companyId: string, conversationId: string]; result: boolean }
 contract.type IpcInvokeChannels.'tomari:forgetAll' = 'tomari:forgetAll': { args: [companyId: string, conversationId: string]; result: TomariScreenView | null }
 contract.type IpcInvokeChannels.'tomari:forgetMemoLine' = 'tomari:forgetMemoLine': { args: [companyId: string, lineId: string]; result: TomariScreenView | null }
@@ -1301,6 +1309,7 @@ contract.type IpcInvokeChannels.'tomari:view' = 'tomari:view': { args: [companyI
 contract.type IpcInvokeChannels.'tool-approval-response' = 'tool-approval-response': { args: [toolUseId: string, approved: boolean]; result: boolean }
 contract.type IpcInvokeChannels.'tools:start' = 'tools:start': { args: [toolPath: string, startCommand?: string, companyId?: string]; result: StartToolResult }
 contract.type IpcInvokeChannels.'tools:stop' = 'tools:stop': { args: [toolPath: string]; result: StopToolResult }
+contract.type IpcInvokeChannels.'viewers:canOpen' = 'viewers:canOpen': { args: [companyId: string, companyPath: string, userIds: string[]]; result: CanOpenResult }
 contract.type IpcInvokeChannels.'viewers:get' = 'viewers:get': { args: [companyId: string, query: ViewersQuery]; result: ViewersResult }
 contract.type IpcInvokeChannels.'voice:cancel' = 'voice:cancel': { args: [requestId: string]; result: void }
 contract.type IpcInvokeChannels.'voice:capabilities' = 'voice:capabilities': { args: []; result: VoiceCapabilities }
@@ -1615,6 +1624,7 @@ main.handle minutes:skip @ features/minutes/ipc.ts (companyId, minutesId)
 main.handle minutes:skipReading @ features/minutes/ipc.ts (companyId, meetingId, expectedVersion)
 main.handle minutes:watch @ features/minutes/ipc.ts (companyId)
 main.handle notifications:markRead @ features/notifications/ipc.ts (companyId, ids)
+main.handle notifications:nudge @ features/notifications/ipc.ts (companyId, recordId, to)
 main.handle notifications:refresh @ features/notifications/ipc.ts (companyId)
 main.handle notifications:setSetting @ features/notifications/ipc.ts (companyId, kind, on)
 main.handle notifications:settings @ features/notifications/ipc.ts (companyId)
@@ -1705,6 +1715,7 @@ main.handle threads:get @ features/threads/ipc.ts (companyId, recordId)
 main.handle tomari:answer @ features/tomari/asked-ipc.ts (companyId, requestId, words, markId)
 main.handle tomari:asked @ features/tomari/asked-ipc.ts (companyId)
 main.handle tomari:cardAnswered @ features/tomari/asked-ipc.ts (companyId, cardId)
+main.handle tomari:clearAsked @ features/tomari/asked-ipc.ts (companyId, requestId)
 main.handle tomari:continue @ features/tomari/conversation-ipc.ts (companyId, conversationId)
 main.handle tomari:forgetAll @ features/tomari/conversation-ipc.ts (companyId, conversationId)
 main.handle tomari:forgetMemoLine @ features/tomari/conversation-ipc.ts (companyId, lineId)
@@ -1724,6 +1735,7 @@ main.handle tomari:view @ features/tomari/conversation-ipc.ts (companyId)
 main.handle tool-approval-response @ features/agent-interactions/ipc.ts (toolUseId: string, approved: boolean)
 main.handle tools:start @ features/tools/ipc.ts (unsafeToolPath: string, startCommand: string = 'dev', companyId?: string)
 main.handle tools:stop @ features/tools/ipc.ts (toolPath: string)
+main.handle viewers:canOpen @ features/viewers/ipc.ts (companyId, companyPath, userIds)
 main.handle viewers:get @ features/viewers/ipc.ts (companyId, query)
 main.handle voice:cancel @ voice-input.ts (id: string)
 main.handle voice:capabilities @ voice-input.ts (<capabilities>)
@@ -1806,6 +1818,8 @@ preload beginRelay -> invoke relay:begin($0, $1, $2)
 preload beginRelay : (relayId: string, companyId: string, sessionId: string) => Promise<{ ok: boolean; wait?: true | undefined; }>
 preload callPluginBridge -> invoke plugins:bridge($0, $1, $2, $3)
 preload callPluginBridge : (companyId: string, plugin: PluginPackageRef, op: string, args: unknown) => Promise<PluginBridgeAnswer>
+preload canMembersOpen -> invoke viewers:canOpen($0, $1, $2)
+preload canMembersOpen : (companyId: string, companyPath: string, userIds: string[]) => Promise<CanOpenResult>
 preload cancelBrowserPlan -> invoke browserPlans:cancel($0, $1)
 preload cancelBrowserPlan : (companyId: string, planId: string) => Promise<BrowserPlanActAnswer>
 preload cancelBrowserWrite -> invoke browserLines:cancelWrite($0, $1)
@@ -2372,6 +2386,8 @@ preload sendBrowserRecording -> invoke browserRecording:send($0)
 preload sendBrowserRecording : (companyId: string) => Promise<BrowserRecordingResult>
 preload sendJobFeedback -> invoke jobs:feedback($0, $1, $2)
 preload sendJobFeedback : (companyId: string, occurrenceId: string, kind: string) => Promise<JobFeedbackResult>
+preload sendNudge -> invoke notifications:nudge($0, $1, $2)
+preload sendNudge : (companyId: string, recordId: string, to: string) => Promise<NudgeOutcome>
 preload sendOutboundMail -> invoke outboundMail:send($0, $1, $2, $3, $4, $5)
 preload sendOutboundMail : (companyId: string, messageId: string, hash: string, awaitReply?: MailAwaitReply | null | undefined, attachmentsShown?: string[] | null | undefined, resendReason?: string | null | undefined) => Promise<OutboundMailResult>
 preload setAgentEnvPassthrough -> invoke config:setAgentEnvPassthrough($0)
@@ -2470,6 +2486,8 @@ preload toggleSkillNurturing -> invoke skills:toggleNurturing($0, $1)
 preload toggleSkillNurturing : (skillMdPath: string, makeNurturing: boolean) => Promise<FileOpResult>
 preload tomariCardAnswered -> invoke tomari:cardAnswered($0, $1)
 preload tomariCardAnswered : (companyId: string, cardId: string) => Promise<boolean>
+preload tomariClearAsked -> invoke tomari:clearAsked($0, $1)
+preload tomariClearAsked : (companyId: string, requestId: string) => Promise<boolean>
 preload undoContactFinish -> invoke inbox:undoContact($0, $1, $2)
 preload undoContactFinish : (companyId: string, interactionId: string, input: ContactUndoRequest) => Promise<ContactUndoAnswer>
 preload undoPluginOperation -> invoke pluginOperations:undo($0, $1, $2, $3)

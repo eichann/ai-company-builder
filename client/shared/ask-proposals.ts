@@ -13,6 +13,10 @@
  * - The press reads again first, with the member's session: the record it was proposed from (`basis`) must still be at
  *   the version the AI read, else nothing is created; and an open やること of the same title the member already asked of
  *   someone else means it was asked already (a second press, a card shown again after a restart): nothing again.
+ * - 「人に見てもらう」 (とまり design N19, piece U5): the member's own card after a review, carrying the document
+ *   (`material`, a company path). Offered only for people the server says could open it (`viewers:canOpen`), and the
+ *   press asks again first — someone who cannot open it now, or a document a やること may not link, creates nothing;
+ *   the やること links the document (`links.files`).
  * Pure: main, the renderer and tests use it.
  */
 import { appCardKind } from './app-card'
@@ -39,6 +43,11 @@ export interface AskProposalCardRef {
   place: AskPlace
   /** The record the proposal was made from and the version the AI read (null: none). The press checks it again. */
   basis: { recordId: string; version: number } | null
+  /**
+   * The document to look at (U5, a company path the やること links), or absent: none. Only the member's own
+   * 「人に見てもらう」 makes one, in memory; a stored or streamed card never carries one (`readAskProposalCard` drops it).
+   */
+  material?: string
   at: string
 }
 
@@ -123,4 +132,4 @@ export const ASK_PROPOSAL_WORDS = {
 } as const
 
 /** 「頼む案」. The app's card kind (app-card.ts): it waits for the member's ［頼む］ or ［やめる］. */
-export const ASK_PROPOSAL_CARD = appCardKind({ partType: ASK_PROPOSAL_PART_TYPE, idPrefix: 'ask-proposal', field: 'askProposals', read: readAskProposalCard, awaitsAnswer: true })
+export const ASK_PROPOSAL_CARD = appCardKind({ partType: ASK_PROPOSAL_PART_TYPE, idPrefix: 'ask-proposal', field: 'askProposals', read: readAskProposalCard, awaitsAnswer: true, askedName: '頼む案' })

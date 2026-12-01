@@ -1,7 +1,7 @@
 // The ways to call とまり (とまり design §2-1, §2-2, piece T11) on chat-header-ui.html?tomari=1&talk=1 — the real slot, the
 // real chat panel with とまり pinned, a stand-in for 受け箱's top, the real ⌘K palette. Pins: the inbox's box sends on
 // ⌘Enter only (Enter a new line, nothing while a word is composed) as the person's own words (T4's mark) into とまり's
-// conversation without showing it, the short answer under the box with ［会話を開く］; the call key opens the strip from
+// conversation, which comes to the front (the caret stays where it was), the short answer under the box with ［会話を開く］; the call key opens the strip from
 // anywhere but never takes a press a field kept or a composing key; ⌘K finds 「とまりに話しかける」 with とまり's face; T10's
 // gate hides all of it. SCREENSHOTS=<dir> shoots the box with its answer, the strip and the ⌘K row.
 import { test, expect, type Page } from '@playwright/test'
@@ -49,8 +49,13 @@ test('the inbox box: Enter is a new line, ⌘Enter sends the words as the member
   expect((await chatBodies(page))[0].ownWordsMarks).toEqual(['mark:サンプル商事の見積もり\nどうなってる？'])
   await expect(inboxField(page)).toHaveValue('')
   await expect(inboxBox(page).locator('[data-tomari-answer="waiting"]')).toContainText('とまりが考えています')
-  // とまり's conversation got it without being brought to the front.
-  await expect(page.locator('[data-pinned-conversation]')).toBeHidden()
+  // とまり's conversation comes to the front with the words and its thinking state (owner FB 2026-12-01: the member
+  // saw no answer appear anywhere), and the caret stays in the box: nothing is taken from what the member does.
+  const shown = page.locator('[data-pinned-conversation]')
+  await expect(shown).toBeVisible()
+  await expect(shown.getByText('どうなってる？')).toBeVisible()
+  await expect(shown.getByText('応答中...')).toBeVisible()
+  await expect(inboxField(page)).toBeFocused()
 
   await turnStarted(page)
   await reply(page, '「サンプル商事の見積もり」の件ですね。\n\n- 11/26 に見積もりを送りました\n- 返事の見込みは 12/2 です')
@@ -96,6 +101,9 @@ test('the call key opens the strip from anywhere, sends from it on ⌘Enter, and
   await page.keyboard.press('ControlOrMeta+Enter')
   await expect.poll(async () => (await chatBodies(page)).length).toBe(1)
   expect((await chatBodies(page))[0].ownWordsMarks).toEqual(['mark:研修資料の件、中村さんに催促しておいて'])
+  // As from the inbox's box: とまり's conversation shows behind the strip, the caret stays in the strip.
+  await expect(page.locator('[data-pinned-conversation]').getByText('研修資料の件、中村さんに催促しておいて')).toBeVisible()
+  await expect(strip(page).getByRole('textbox', { name: 'とまりに話しかける' })).toBeFocused()
 
   await page.keyboard.press('Escape')
   await expect(strip(page)).toBeHidden()

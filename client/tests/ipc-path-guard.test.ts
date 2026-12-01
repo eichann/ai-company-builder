@@ -110,6 +110,7 @@ const GUARDED: Record<string, { args: unknown[]; paths: number[]; fromChatWindow
 
 /** Parameters named like a path that are not a local path to check (channel → parameter → why). */
 const EXEMPT: Record<string, Record<string, string>> = {
+  'viewers:canOpen': { companyPath: 'a company path sent to the server (fileLinkPath-checked); nothing on this PC is read or written' },
   'fs:registerAllowedRoot': { dirPath: 'adds a root (the company folder the member chose); nothing is read or written' },
   'fs:copyFromExternal': { sourcePath: 'a Finder drop comes from outside by design; it is only read (copied), and checked against the drop rule' },
   'tools:stop': { toolPath: 'only a key into the tools tools:start started (after validating); nothing on disk is touched' },

@@ -49,11 +49,12 @@ import type { JobRepeatAskSetting } from './job-repeat-asks'
 import type { QueuedJobTurn } from './ai-turn-steps/job'
 import type { QueuedOutsideWork } from './ai-turn-steps/outside-work'
 import type { WorkSwitch, WorkSwitchesResult } from './work-switches'
-import type { ViewersQuery, ViewersResult } from './viewers'
+import type { CanOpenResult, ViewersQuery, ViewersResult } from './viewers'
 import type { InviteSet, MeetingArrivalsResult, MeetingAutoReadResult, MeetingBundleQuestionResult, MeetingCardStateResult, MeetingInviteChoicesResult, MeetingInviteResult, MeetingPressResult, MinutesActionResult, MinutesNoticesResult } from './minutes-app'
 import type { MeetingAutoReadMode } from '../../shared/core/minutes'
 import type { JobCandidateInput } from '../../shared/core/job-proposals'
 import type { NoticesActionResult, NoticesState } from './notifications-app'
+import type { NudgeOutcome } from './nudge-proposals'
 import type { FindHomeResult, FindResult, MakePrivatePlanResult, RecordCardResult, RecordListResult } from './record-views'
 import type { RecordsTablePage, RecordsTableQuery } from './records-table'
 import type { AfterMeetingChange, AfterMeetingNoteResult, AfterMeetingRead } from './after-meeting'
@@ -693,6 +694,7 @@ export interface IpcInvokeChannels {
   'workSwitches:set': { args: [companyId: string, which: WorkSwitch, on: boolean]; result: WorkSwitchesResult }
   // 見られる人 for the lists: the phrase per record id / company path, with the member's session.
   'viewers:get': { args: [companyId: string, query: ViewersQuery]; result: ViewersResult }
+  'viewers:canOpen': { args: [companyId: string, companyPath: string, userIds: string[]]; result: CanOpenResult }
   /** 「もう一度作る」 for a create the outside system did not show (a person only); without `confirm` the server answers its warning. */
   'pluginOperations:recreate': { args: [companyId: string, pluginId: string, operationId: string, confirm: boolean, conversationId?: string]; result: PluginOperationResult }
   // 「今日の予定」 (calendar.md): the member's own meetings today, read by the server now (nothing stored).
@@ -798,6 +800,8 @@ export interface IpcInvokeChannels {
   'notifications:markRead': { args: [companyId: string, ids: string[] | 'all']; result: NoticesActionResult }
   'notifications:settings': { args: [companyId: string]; result: { success: true; kinds: Record<string, boolean> } | { success: false; error: string } }
   'notifications:setSetting': { args: [companyId: string, kind: string, on: boolean]; result: NoticesActionResult }
+  // 「知らせる案」's ［知らせる］ (nudge-proposals.ts, notifications.md "A colleague's nudge"): the member's own press, session only.
+  'notifications:nudge': { args: [companyId: string, recordId: string, to: string]; result: NudgeOutcome }
   // What the app shows of records (record-views.ts), read with the session in main.
   'recordViews:search': { args: [companyId: string, text: string]; result: RecordListResult }
   'recordViews:find': { args: [companyId: string, text: string, today: string]; result: FindResult }
@@ -1028,6 +1032,8 @@ export interface IpcInvokeChannels {
   'tomari:answer': { args: [companyId: string, requestId: string, words: string, markId: string]; result: TomariAnswerResult }
   /** A settle card in とまり's conversation was pressed or declined (its 「まだ押していないカード」 is no more). */
   'tomari:cardAnswered': { args: [companyId: string, cardId: string]; result: boolean }
+  /** A 済みました 「頼んだこと」 the member put away (［確認した］, or opened it): it leaves the list (false: not 済みました now). */
+  'tomari:clearAsked': { args: [companyId: string, requestId: string]; result: boolean }
   // ③ The choice after ［レビュー完了］ (tomari-review.ts, features/tomari/review-ipc.ts): main window only; null = とまり not shown.
   'tomari:reviewTarget': { args: [companyId: string, document: string]; result: TomariReviewTarget | null }
   /** 「AI に直してもらう」: exactly these words, with the press's mark made in とまり's conversation for them. */
@@ -1394,6 +1400,7 @@ export interface ElectronAPI {
   setWorkSwitch: Invoke<'workSwitches:set'>
   // 見られる人 for the lists.
   getViewers: Invoke<'viewers:get'>
+  canMembersOpen: Invoke<'viewers:canOpen'>
   recreatePluginOperation: Invoke<'pluginOperations:recreate'>
   // 「今日の予定」 for the task list (provider-neutral; no attendee address ever).
   getCalendarToday: Invoke<'calendar:today'>
@@ -1454,6 +1461,7 @@ export interface ElectronAPI {
   markNotificationsRead: Invoke<'notifications:markRead'>
   getNotificationSettings: Invoke<'notifications:settings'>
   setNotificationSetting: Invoke<'notifications:setSetting'>
+  sendNudge: Invoke<'notifications:nudge'>
   onNotificationsChanged: Subscribe<'notifications:changed'>
   onNotificationsOpenTasks: Subscribe<'notifications:openTasks'>
   onRecordsChanged: Subscribe<'records:changed'>
@@ -1599,6 +1607,7 @@ export interface ElectronAPI {
   getTomariAsked: Invoke<'tomari:asked'>
   answerTomariAsked: Invoke<'tomari:answer'>
   tomariCardAnswered: Invoke<'tomari:cardAnswered'>
+  tomariClearAsked: Invoke<'tomari:clearAsked'>
   getTomariReviewTarget: Invoke<'tomari:reviewTarget'>
   handTomariReview: Invoke<'tomari:reviewHandOff'>
   // lane B ▲

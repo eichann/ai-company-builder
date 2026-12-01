@@ -476,8 +476,15 @@ useTomariAsked.tsx`, `components/TomariAskedPanel.tsx`, drawn by AppShell under 
 - **States are T1's**: nothing here decides one; every write goes through `putRequest` (facts only). The store tells the
   screen (`stateChanged` → `tomari:changed`) after each change of the state file.
 - **Rows in fixed words** (`tomariAskedRows`): T1's order (the longest waiting 「あなたの番です」 first, ②), three shown and
-  the rest under 「ほかに N 件」, 済みました gone after a day; a name is the handed consultation's title or a linked record's
-  title read now with the member's permission (`readAskedRecordTitles` → `recordViews:topics`), never an unreadable one;
+  the rest under 「ほかに N 件」, 済みました gone after a day — or earlier once the member put it away: ［確認した］ on the row, or
+  opening it (`tomari:clearAsked`, gate, main window → the store's `clearDone`: the file's `clearedAt`, an optional key
+  that counts only while the request is still the 済みました that began at `since`, kept across a later `putRequest`; a
+  request that moves again shows again) —; a name is the handed consultation's title or a linked record's
+  title read now with the member's permission (`readAskedRecordTitles` → `recordViews:topics`), never an unreadable one,
+  else the card kind's fixed `askedName` (「まとめて片づける案」「頼む案」「渡す案」「知らせる案」, `app-card.ts`; main finds the kind
+  from the request's message in とまり's conversation, `awaitingCardName`), else a fixed word for what it is
+  (「とまりが渡した相談」「とまりの会話で頼んだこと」) — never the heading's 「頼んだこと」 (owner report on 0.5.0, 2026-12-01: every
+  card row read 「頼んだこと」);
   ② 「2時間待ち」 on 「あなたの番です」; ⑤ 「30分 動きがありません」 a note on 進めています only (T7's `lastMoveAt`), never a state;
   ⌘K 「次のあなたの番へ」 (T11's seam: the slot's `calls.palette` rows, `AppDialogs` `tomariActions`, each with its own
   `run`) opens the longest waiting one's consultation, shown only while one waits.
@@ -508,8 +515,11 @@ useTomariAsked.tsx`, `components/TomariAskedPanel.tsx`, drawn by AppShell under 
   `asked.conversationSaved`) becomes one request `card-<card id>` with `unpressedCards: 1` (once); the card's press or ［やめる］ calls the pinned
   conversation's `KeptConversation.onCardAnswered` (`CardAnsweredContext`, chat's own) → `tomari:cardAnswered` (gate, main
   window) → 0 — also when the answer came before the save that brings the card (remembered for this run). Rows with no
-  consultation (a card, a request not handed yet) open とまり's conversation (`tomariAskedOpens`; `chat.openConsultation`
-  of the pinned id shows it). Only
+  consultation (a card, a request not handed yet) open とまり's conversation (`tomariAskedOpen`; `chat.openConsultation`
+  of the pinned id shows it) at the card's message when known (`messageId`: the request `revealMessage`, which brings it
+  into view and rings it for a moment — also when とまり is in front already, where ［開く］ looked like nothing before); a
+  handed consultation no longer in this PC's history (`consultationFound` false) opens nothing and the row says
+  「この相談はもう見つかりません…」, and ⌘K 「次のあなたの番へ」 skips it. Only
   bookkeeping: the card still settles only by the member's press with their session.
 - Tests: `client/tests/tomari-asked.test.ts` (order, folding, ②, ⑤, ① only on a question / check and only the pressed
   words to the file's consultation, the mark used up, ④ never counting or naming an unreadable record, ⑥ no placeholder,
@@ -757,7 +767,10 @@ repeats (PR D)").
 - **Sending is the composer's send**: the slot hands the pinned conversation a `pressedSend` request (`ChatPanel`
   `pinned.request`, taken whether or not とまり is shown); `ChatConversation` sends it with `ownWords: 'press'`, so main's
   mark (T4) is asked at once for exactly those words — main gives one only at a real ⌘Enter / click on the main window.
-  The composer is not touched. Busy (anything of とまり's runs or waits) or not taken within 4 s (the chat not ready):
+  The composer is not touched. **A send shows where the answer comes** (owner FB 2026-12-01: the member saw no answer
+  appear): from the box and the strip alike (⌘K's row opens the strip) the slot's `onOpenConversation` runs at the send —
+  the chat pane shown if hidden, `chat.openConsultation` putting とまり in front with the words and 「応答中...」 — and the
+  focus stays where it was (the box, or the strip over it). Busy (anything of とまり's runs or waits) or not taken within 4 s (the chat not ready):
   refused, and the words go back to the box they came from; one turn at a time from the boxes.
 - **The short answer**: the reply's plain words (`plainPreviewText`, the list's rule) cut at 200 characters, three
   lines; cards never show there; ［会話を開く］ runs `chat.openConsultation` with とまり's id, which `ChatPanel` shows
@@ -769,8 +782,14 @@ repeats (PR D)").
   (`role="dialog"`, the palette's veil) has the same box; Esc, the veil or ✕ close it and the focus goes back to what
   had it.
 - **⌘K**: 「とまりに話しかける」 (kind とまり, とまり's face) runs `tomari.talk`, which opens the strip.
+- **気づき's character is 「とまりに話しかける」** (とまり design D15, piece U6: it replaces the orchestrator plan's stage-2
+  「ACB に聞く」, which opened a new consultation at each press): where とまり is shown, the character in 気づき's head row is
+  a button (`useInsightsSlot` `characterPress`, from the slot's `calls.talkFromCharacter`, composed by AppShell) whose press
+  puts the caret in the box under it (`TomariTalkBox` `handle`) — nothing is sent, opened or started. Without とまり (the
+  gate, 「とまりを使う」 off) the character is no button. Test: `tests/ui/insights-panel.spec.ts` 「the character talks to
+  とまり…」 (both frames; mutation-checked: the focus).
 - Tests: `src/features/tomari/model.test.ts` (send key, call key guards, short answer), `tests/ui/tomari-talk.spec.ts`
-  (`chat-header-ui.html?tomari=1&talk=1`: Enter vs ⌘Enter with T4's mark, IME, the key from a field / not from a field
+  (`chat-header-ui.html?tomari=1&talk=1`: Enter vs ⌘Enter with T4's mark, a send from the box or the strip showing とまり's conversation with the focus kept, IME, the key from a field / not from a field
   that keeps it or while composing, the chosen key, ⌘K's row, the gate hiding everything) — each guard mutation-checked.
 
 ## The person's own words (「本人の頼み」, とまり T4, 2026-11-30)
@@ -918,19 +937,63 @@ modules**, types too (`architecture-boundaries.test.ts`; a general module takes 
   `askedOfOthers` items, `askedAlready`; up to the list's 200 open requests: a second press
   or a card shown again after a restart creates nothing again), then the app's `tasks:create` as the task list's 「頼む」
   (acceptance, place and who may be asked are the server's). Two windows pressing the same card at the same moment can both
-  pass the look-up (no server-side key yet). An ordinary consultation is unchanged (it still creates for others; U4 is stage 2).
+  pass the look-up (no server-side key yet). **Every other consultation the member is in** (U4, D7) gets the same tool:
+  `records/tool-providers.ts` adds `askProposalProvider` when the turn brings no reads of its own (a narrowed turn's carry
+  theirs) and can show cards, and not on a token bound to a run (「AI の番」, a job, a step: nobody presses there). Its
+  `records_create` keeps its placement and still goes to the server, which refuses another person
+  (`AI_ASKS_BY_CARD`, `records.md` "Where the AI puts a request"); the tool's words say so (`PLACEMENT_WORDS`). Test:
+  `client/tests/tomari-ask-proposals.test.ts` 「…an ordinary one too」, 「no card tool where nobody presses it…」.
   **「ひとこと（あなたが貼る）」** (D8 stage 1, `client/shared/nudge-texts.ts`, `features/tomari/nudge-tool.ts`): とまり's
   `nudge_text_draft { text, person?, recordId? }` draws a card the member edits and copies (［コピーする］, the clipboard
-  only); ACB sends nothing (the in-ACB notice is U2). Test: `client/tests/tomari-ask-proposals.test.ts` (each guard
+  only); ACB sends nothing (the in-ACB notice is 「知らせる案」 below). Test: `client/tests/tomari-ask-proposals.test.ts` (each guard
   mutation-checked).
+  **「知らせる案」** (場面1 段2, N9, U2; `client/shared/nudge-proposals.ts`, `features/tomari/nudge-proposal-tool.ts`): とまり's
+  turn only (not a handed consultation) gets `nudge_propose { recordId, person }`, which **sends nothing**: it reads the
+  やること with the turn's token (missing / unreadable → `NOT_FOUND`), checks it waits for that person now — its
+  `next_actor`, else its `assignee`, and it has a state (`NOT_WAITING` otherwise; the server decides again) — and draws the
+  card (`data-nudge-proposal`, stored as `nudgeProposals`, `awaitsAnswer`): the やること's title as read, the person's name
+  read when shown (not a member now or not read → ［知らせる］ disabled), the app's words only (no words of the AI reach the
+  colleague; the server stores none). ［知らせる］ is the member's own `notifications:nudge` → `POST /nudges { recordId, to }`
+  with their session (`notifications.md` "A colleague's nudge"); the answer is read strictly (`nudgeOutcomeOf`: only
+  `{ success: true, data: { sent: true } }` is sent; `NUDGE_ALREADY_TODAY`, `NUDGE_NOT_WAITING`, `NUDGE_RECIPIENT_CANNOT_READ`,
+  `NUDGE_RECORD_NOT_FOUND`, `FEATURE_OFF` each a plain sentence that ends the card; an older server's 404 says it does not
+  know it yet). A second press or a card shown again after a restart is the server's once-a-day refusal. Tests:
+  `client/tests/tomari-nudge-proposals.test.ts`, `tests/ui/nudge-proposal-card.spec.ts` (mutation-checked: the waiting
+  check, the strict answer, the member-id check before sending).
 - An agent without `dropsOwnTools` (Codex, the API key) refuses a narrowed `read` turn (とまり's:
   `TOMARI_AGENT_REFUSAL`, also `tomariAgentRefusal` for the screen, which also needs `recordsMcp`), and refuses a request with `ownTools: 'read'` itself: a restriction that is
   not in force is never believed to be. Codex's とまり (design §5-3) waits until its turn can go without them.
 - Still offered (owner's call): the agent's file reads (Read / Glob / Grep, the company-file tools; design §4-3 wants
   none), connector plugins' reads and update cards, mail drafts (sent only by the member's press), job proposals,
-  「部署に出す案」, 「もう一方の AI に聞く」 when the member names it, app commands, `request_review`. The server does not yet
-  refuse an AI-made record for someone else (U4). Test: `client/tests/tomari-tools.test.ts` (each guard
+  「部署に出す案」, 「もう一方の AI に聞く」 when the member names it, app commands, `request_review`. The server refuses the AI's
+  create naming someone else in every consultation (U4, `records.md` "Where the AI puts a request"), and its actions that
+  hand a record to someone else (担当を替える, 見てもらう, 確かめる人・責任者: `AI_HANDS_BY_CARD`, owner decision 2026-12-01) —
+  the 「渡す案」 card below. Test: `client/tests/tomari-tools.test.ts` (each guard
   mutation-checked; that chat-server uses `config.createConnection` is pinned by `chat-standing-instructions.test.ts`).
+
+## 「渡す案」: handing a record to someone else (owner decision 2026-12-01, the U4 follow-up)
+
+`client/shared/hand-proposals.ts` (the kind, `handArgOf`), `hand-proposal-words.ts` (its words, loaded with the card),
+`records/hand-proposal-tool.ts` (`records_propose_hand`), `src/features/chat/api/handProposal.ts` (the press),
+`components/HandProposalCard.tsx` (lazy, `appCardViews.tsx`).
+
+- **Offered only in a turn the member started** (their own words: `memberTurn`, an act token not bound to a run) that can
+  show a card, in every consultation (とまり's too; `records/tool-providers.ts`). It **writes nothing**: the record and the
+  types are read with the turn's token; only an action whose one argument is a person the engine does not fill
+  (`handArgOf`: 担当を替える, 見てもらう, 確かめる人を決める, 責任者を替える, a company's own such action) is carried
+  (`NOT_HANDABLE` otherwise); a note the type asks for is required (`NOTE_NEEDED`). The card (`data-hand-proposal`, stored as
+  `handProposals`, `awaitsAnswer`) holds ids, the action and its label from the type's definition (the app's words), the
+  person's id, the note (editable in place), `noteRequired` and the version read — never a title (read with the member's
+  session when shown, a plain read).
+- **［渡す］** (`pressHandProposal`, session only): the record read again (`recordViews:topics`; another version or gone →
+  nothing), the member themself refused (`self`), an empty required note refused, then `tasks:act` at exactly the card's
+  version with exactly the card's person and the note as shown; `VERSION_CONFLICT` reads as changed. The server decides
+  as for the record's own buttons. ［やめる］ changes nothing.
+- The AI is told in the tool's words and `AI_ASKED_INSTRUCTIONS` (naming the member themself stays the AI's at request).
+- Tests: `client/tests/hand-proposals.test.ts` (each guard mutation-checked: the turn's gate, the card gate, one person,
+  the note, the strict read, the press's version / gone / self / note / conflict), `tests/ui/hand-proposal-card.spec.ts`
+  (`hand-proposal-card-ui.html`: nothing until ［渡す］, the exact action with the note as edited, a changed record and
+  ［やめる］ act on nothing), `app-cards.test.ts` (its released names).
 
 ## The app's cards (とまり structure check 2, 2026-11-30)
 
@@ -1152,7 +1215,23 @@ Files, research, Skills and browser work go from とまり to an ordinary consul
 
 - **Only where とまり is shown**: after ［レビュー完了］ the renderer asks `tomari:reviewTarget` (T10's gate; null → no
   box, the review ends as before). The box: 「AI に直してもらう」／「このまま（あとで）」; stage 1 asks every time (D23).
-  「人に見てもらう…」 (U5) is one more button there later. **Nothing starts until a press.**
+  「人に見てもらう…」 (U5) is the third button. **Nothing starts until a press.**
+- **「人に見てもらう…」** (とまり design N19, piece U5; `components/ShowToPerson.tsx`, `api/showToPerson.ts`
+  `readDocumentOpeners`, `client/shared/show-to-person.ts`): its press asks, with the member's session, the member list
+  (`absences:get`) and the server which of the others could open the document (`viewers:canOpen`, `records.md` "Who can
+  see it": answered only for a file the member reads, ids only, never a place; ≤ 200 ids a call, so a larger company is
+  asked in batches and combined — any batch failing offers nobody). **Only those are offered** — never the
+  member, never anyone the server did not name, nobody when either read fails, and nobody when a やること may not link the
+  document (a private folder's: 「…資料を開ける人に、直接知らせてください」). Choosing one draws T8's 「頼む案」 card
+  (`AskProposalCard`, heading 「見てもらう案」; `material` = the document, title 「『<name>』を見る」, seen by the document's
+  department — `showPlaceOf` — or the whole company for a file at the top). Its ［頼む］ (`pressAskProposal`,
+  `src/features/chat/api/askProposal.ts`) asks the server again for that person and `linkable` before `tasks:create` with
+  `files: [document]`: someone who lost access meanwhile → 「この人はいま、この資料を開けません。何も作っていません。」, nothing
+  created. Not remembered: each review end asks again (D23). The whole box (`TomariReviewChoice`) loads lazily from
+  `app/editorReviewFrame.ts` (the startup bundle). Tests: `tests/ui/doc-review.spec.ts` 「「人に見てもらう…」…」 (only who can
+  open it, the member and a non-opener never; ［頼む］ asks again and links it; lost access meanwhile and a document that
+  cannot be linked create nothing), `src/features/tomari/api/showToPerson.test.ts`, `tests/tomari-ask-proposals.test.ts`
+  「「人に見てもらう」…」, `tests/tasks-list.test.ts` 「「人に見てもらう」 (U5)…」 — mutation-checked.
 - **What goes**: the member's own comments of the review just completed (not resolved, written under the reviewer's own
   name), each body verbatim and the words it is about quoted as an outside title — listed in the box before any press.
   Other people's completed reviews' comments, a comment someone else put into the member's file, and every reply

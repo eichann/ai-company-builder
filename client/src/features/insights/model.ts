@@ -70,6 +70,17 @@ export const INSIGHTS_NEVER_SEEN = 'ACB の外（Gmail から直接など）で�
 /** What the watch looks at in stage 1 (design §2-4). */
 export const INSIGHTS_WATCHED = ['返事のお願いと、返事待ちのやること', '頼んだやること'] as const
 
+/**
+ * Where the AI consultations' state is (とまり design D15, §9 段2-2, piece U6): never in 気づき — the stage-2 「このパソコンの相談
+ * の気づき」 was replaced, so a consultation's state shows in one place only. Where とまり is shown, what it handed on is in
+ * 「頼んだこと」 and the rest in 「AIへの相談」; without とまり, all of them in 「AIへの相談」.
+ */
+export function insightsConsultationsLine(tomariShown: boolean): string {
+  return tomariShown
+    ? 'AI への相談の様子は、ここには出しません。とまりに頼んだものは「頼んだこと」に、ほかの相談は「AIへの相談」の一覧に出ます'
+    : 'AI への相談の様子は、ここには出しません。「AIへの相談」の一覧に出ます'
+}
+
 /** A card's buttons, by kind (design §2-2 / §2-3). `nameOf` gives a member's name (the asked person), as data. */
 export function insightButtons(item: InsightItem, nameOf: (memberId: string) => string | null = () => null): { primary: InsightButton; others: InsightButton[] } {
   const open: InsightButton = { label: 'やることを開く', press: { kind: 'openRecord', recordId: item.recordId }, acted: 'openRecord' }

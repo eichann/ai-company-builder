@@ -9,6 +9,11 @@
  *   today's consultation status already shows in 「AIへの相談」 for a question or a 「確認をお願いします」 — cut short.
  * - Records are named only by a title read now with the member's permission (`titles`); a record the member cannot
  *   read now gives no title, and in 「昨日から」 a request that links one is neither counted nor named (§4-5, §6-1 #21).
+ * - A row always has a name: the handed consultation's title, a readable record's, else the card kind's fixed name
+ *   (「まとめて片づける案」), else a fixed word for what it is (`TOMARI_ASKED_WORDS.unnamed`) — never the heading's word.
+ * - ［開く］ always does something: the consultation, or とまり's conversation at the card's message; a handed
+ *   consultation no longer on this PC says so (`gone`) instead of opening an empty one.
+ * - 済みました leaves after a day, or once the member put it away (［確認した］ or opening it: the file's `clearedAt`).
  * - ［答える］ (①) is offered only when the handed consultation asks a question or for a check — never while it waits for
  *   a permission: what is answered goes as words to its next turn (the relay mouth) and can grant nothing.
  */
@@ -34,6 +39,14 @@ export interface TomariAskedItem {
   unpressedCards: number
   /** The handed consultation's title in 「AIへの相談」 on this PC (null: none, or gone). */
   consultationTitle: string | null
+  /** The handed consultation is in this PC's history (false: gone — deleted, or another PC's). True when there is none. */
+  consultationFound: boolean
+  /** The message in とまり's conversation it came from (a card's reply), if known. */
+  messageId: string | null
+  /** A card's kind as the app names it (「まとめて片づける案」): fixed words, never the card's contents. */
+  cardName: string | null
+  /** The member put this 済みました away (its row leaves before its day is over). */
+  cleared: boolean
 }
 
 /** `tomari:asked`: the member's 「頼んだこと」 in this company (null from main: とまり is not shown, or its file did not read). */
@@ -53,12 +66,26 @@ export function tomariHandedSession(handoff: { sessionId: string; status: Tomari
   return handoff && handoff.status !== 'queued' && handoff.status !== 'notStarted' ? handoff.sessionId : null
 }
 
-/** Main's answer from とまり's file: every request with its facts by id, and the handed consultation's own title. */
-export function tomariAskedItems(state: Pick<TomariState, 'requests' | 'relays'>, consultationTitle: (sessionId: string) => string | null): TomariAskedItem[] {
+/**
+ * Main's answer from とまり's file: every request with its facts by id, the handed consultation's own title (null from
+ * `consultationTitle`: not in this PC's history) and a card's kind name (`cardName`, by the request's message).
+ */
+export function tomariAskedItems(
+  state: Pick<TomariState, 'requests' | 'relays'>,
+  consultationTitle: (sessionId: string) => string | null,
+  cardName: (request: { id: string; messageId: string | null }) => string | null = () => null,
+): TomariAskedItem[] {
   return state.requests.map(r => {
     const sessionId = tomariHandedSession(r.handoff)
     let title: string | null = null
-    try { title = sessionId ? consultationTitle(sessionId) : null } catch { title = null }
+    // A read that failed is not "gone": only a clear answer that it is not there says so.
+    let found = true
+    try {
+      title = sessionId ? consultationTitle(sessionId) : null
+      found = !sessionId || title !== null
+    } catch { title = null }
+    let card: string | null = null
+    try { card = cardName({ id: r.id, messageId: r.messageId }) } catch { card = null }
     return {
       id: r.id, state: r.state, since: r.since, askedAt: r.askedAt,
       handoff: r.handoff ? { sessionId, status: r.handoff.status, lastMoveAt: r.handoff.lastMoveAt } : null,
@@ -66,6 +93,10 @@ export function tomariAskedItems(state: Pick<TomariState, 'requests' | 'relays'>
       relays: state.relays.filter(x => x.requestId === r.id).map(x => x.delivery),
       unpressedCards: r.unpressedCards,
       consultationTitle: title,
+      consultationFound: found,
+      messageId: r.messageId,
+      cardName: card,
+      cleared: r.state === 'done' && r.clearedAt !== undefined && r.clearedAt >= r.since,
     }
   })
 }
@@ -81,7 +112,11 @@ export const TOMARI_ASKED_WORDS = Object.freeze({
   empty: 'いま頼んでいることはありません',
   more: (n: number) => `ほかに ${n} 件`,
   fold: 'たたむ',
-  unnamed: '頼んだこと',
+  /** A row whose real name cannot be known: what it is, never the heading's 「頼んだこと」. */
+  unnamed: { handed: 'とまりが渡した相談', asked: 'とまりの会話で頼んだこと' },
+  clear: '確認した',
+  clearLabel: (name: string) => `「${name}」を確認しました（一覧から外す）`,
+  gone: 'この相談はもう見つかりません（消されたか、このパソコンにありません）。',
   answer: '答える',
   question: (name: string) => `「${name}」の質問：`,
   answerPlaceholder: '答えを書く（書いたまま伝えます）',
@@ -120,12 +155,15 @@ export type TomariLiveStatus = Pick<ChatWindowStatus, 'state' | 'kind' | 'line'>
 /** Titles of linked records as the member reads them now: a title, null (cannot read it now), absent (not read yet). */
 export type TomariRecordTitles = Readonly<Record<string, string | null>> | undefined
 
+/** What a row's ［開く］／［見る］ does: show a consultation (とまり's at the card's message), or say it is gone. */
+export type TomariAskedOpen = { kind: 'consultation'; sessionId: string; messageId: string | null } | { kind: 'gone' }
+
 export interface TomariAskedRow {
   id: string
   state: TomariRequestState
   stateWords: string
-  /** The handed consultation's title, else a linked record's title readable now, else null. */
-  name: string | null
+  /** The handed consultation's title, else a linked record's readable now, else the card's kind, else a fixed word. */
+  name: string
   detail: string | null
   /** ② 「2時間待ち」 on 「あなたの番です」. */
   waited: string | null
@@ -135,9 +173,11 @@ export interface TomariAskedRow {
   question: string | null
   /** ① ［答える］ on the row (`tomariAnswerOffered`); otherwise the question shows with ［開く］. */
   answerable: boolean
-  /** The consultation ［開く］／［見る］ opens (null: none to open). */
-  open: string | null
+  /** What ［開く］／［見る］ does (null: nothing to open). */
+  open: TomariAskedOpen | null
   openWord: '開く' | '見る'
+  /** 済みました: ［確認した］ puts it away. */
+  clearable: boolean
 }
 
 /** The handed consultation asks the member something on its row's terms: a question card, or a check after its turn. */
@@ -161,14 +201,22 @@ const quoted = (line: string) => {
   return [...one].length > TOMARI_QUESTION_CHARS ? `${[...one].slice(0, TOMARI_QUESTION_CHARS).join('')}…` : one
 }
 
-/** The name a row may show: the member's own consultation, else a record they can read now; never an unreadable one. */
-export function tomariAskedName(item: Pick<TomariAskedItem, 'consultationTitle' | 'recordIds'>, titles: TomariRecordTitles): string | null {
+/**
+ * The name a row may show: the member's own consultation, else a record they can read now (never an unreadable one),
+ * else the card kind's fixed name; null when none is known.
+ */
+export function tomariAskedName(item: Pick<TomariAskedItem, 'consultationTitle' | 'recordIds'> & Partial<Pick<TomariAskedItem, 'cardName'>>, titles: TomariRecordTitles): string | null {
   if (item.consultationTitle) return item.consultationTitle
   for (const id of item.recordIds) {
     const t = titles?.[id]
     if (typeof t === 'string' && t.trim()) return t
   }
-  return null
+  return item.cardName || null
+}
+
+/** A row's name: `tomariAskedName`, else a fixed word for what it is (a handed consultation, or something asked of とまり). */
+export function tomariAskedRowName(item: Pick<TomariAskedItem, 'consultationTitle' | 'recordIds' | 'cardName' | 'handoff'>, titles: TomariRecordTitles): string {
+  return tomariAskedName(item, titles) ?? (item.handoff ? TOMARI_ASKED_WORDS.unnamed.handed : TOMARI_ASKED_WORDS.unnamed.asked)
 }
 
 function detailOf(item: TomariAskedItem, still: string | null): string | null {
@@ -190,24 +238,25 @@ function detailOf(item: TomariAskedItem, still: string | null): string | null {
 }
 
 /**
- * The rows (design §2-3, §3-3): listed ones only (済みました leaves after a day), in T1's order — by state, 「あなたの番です」
+ * The rows (design §2-3, §3-3): listed ones only (済みました leaves after a day, or once put away), in T1's order — by state, 「あなたの番です」
  * the longest waiting first (②) —, three shown and the rest folded.
  */
 export function tomariAskedRows(items: readonly TomariAskedItem[], input: { now: number; live: (sessionId: string) => TomariLiveStatus | undefined; titles: TomariRecordTitles; home: string | null }): { shown: TomariAskedRow[]; more: TomariAskedRow[] } {
-  const rows = tomariRequestOrder(items.filter(i => tomariRequestListed(i, input.now))).map((item): TomariAskedRow => {
+  const rows = tomariRequestOrder(items.filter(i => tomariRequestListed(i, input.now) && !i.cleared)).map((item): TomariAskedRow => {
     const sessionId = item.handoff?.sessionId ?? null
     const live = sessionId ? input.live(sessionId) : undefined
     const stillMs = tomariStillFor(item.state, item.handoff?.lastMoveAt ?? null, input.now)
     const still = stillMs === null ? null : tomariStillWords(stillMs)
     return {
       id: item.id, state: item.state, stateWords: TOMARI_REQUEST_STATE_WORDS[item.state],
-      name: tomariAskedName(item, input.titles),
+      name: tomariAskedRowName(item, input.titles),
       detail: detailOf(item, still),
       waited: item.state === 'yourTurn' && input.now >= item.since ? tomariWaitedWords(input.now - item.since) : null,
       still,
       question: asksOnRow(item, live) && live?.line ? quoted(live.line) : null,
       answerable: tomariAnswerOffered(item, live),
-      open: tomariAskedOpens(item, input.home), openWord: item.state === 'result' ? '見る' : '開く',
+      open: tomariAskedOpen(item, input.home), openWord: item.state === 'result' ? '見る' : '開く',
+      clearable: item.state === 'done',
     }
   })
   return { shown: rows.slice(0, TOMARI_ASKED_SHOWN), more: rows.slice(TOMARI_ASKED_SHOWN) }
@@ -215,10 +264,19 @@ export function tomariAskedRows(items: readonly TomariAskedItem[], input: { now:
 
 /**
  * Where a row's ［開く］ goes: the consultation it was handed to, else とまり's own conversation (`home`) — a card there to
- * press, a request not handed yet.
+ * press, a request not handed yet; null for a handed consultation no longer on this PC (`tomariAskedOpen` says so).
  */
-export function tomariAskedOpens(item: Pick<TomariAskedItem, 'handoff'>, home: string | null): string | null {
-  return item.handoff?.sessionId ?? home
+export function tomariAskedOpens(item: Pick<TomariAskedItem, 'handoff' | 'consultationFound'>, home: string | null): string | null {
+  if (item.handoff?.sessionId) return item.consultationFound ? item.handoff.sessionId : null
+  return home
+}
+
+/** What a row's ［開く］ does: the consultation, とまり's at the request's message (its card), or 「もう見つかりません」. */
+export function tomariAskedOpen(item: Pick<TomariAskedItem, 'handoff' | 'consultationFound' | 'messageId'>, home: string | null): TomariAskedOpen | null {
+  if (item.handoff?.sessionId && !item.consultationFound) return { kind: 'gone' }
+  const sessionId = tomariAskedOpens(item, home)
+  if (!sessionId) return null
+  return { kind: 'consultation', sessionId, messageId: item.handoff?.sessionId ? null : item.messageId }
 }
 
 /** At most this many states make the pinned row's line (the most pressing first): it fits without being cut. */

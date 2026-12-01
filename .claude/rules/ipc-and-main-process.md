@@ -65,7 +65,7 @@ Full text: `docs/architecture/main-process-and-ipc.md` (internal).
   `chat-ui-and-history.md` "Rich replies: ［大きく見る］…"),
   `records-table` (recordsTable:page: 「記録の一覧」, one page of one kind through `/records/query`;
   `tasks-ui.md` "The records table (B4)"),
-  `notifications` (notifications:watch / state / refresh / markRead / settings / setSetting and the event
+  `notifications` (notifications:watch / state / refresh / markRead / settings / setSetting, notifications:nudge (「知らせる案」's ［知らせる］, `POST /nudges` with the session) and the event
   `notifications:changed`: the inbox and the title bar's ［受け箱］, `notifications.md`), `insights`
   (insights:state / refresh / mark and the event `insights:changed`: 気づき read with the session for the company the
   title bar watches, `notifications.md` "気づき in the app"), `absences`

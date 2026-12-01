@@ -5,6 +5,7 @@
 //   notifications:markRead    notices read (their ids, or 'all')
 //   notifications:settings    the kinds the member turned on / off
 //   notifications:setSetting  turn one kind on or off
+//   notifications:nudge       「知らせる案」's ［知らせる］: a colleague's nudge (POST /nudges), the member's own press
 // Everything goes with the member's session, which stays in main.
 
 import type { IpcRegistrar } from '../../ipc/registrar'
@@ -25,4 +26,6 @@ export function registerNotificationsIpc(ipc: IpcRegistrar, watcher: Notificatio
   ipc.handle('notifications:settings', (_event, companyId) => (str(companyId) ? watcher.settings(companyId) : invalid))
   ipc.handle('notifications:setSetting', (_event, companyId, kind, on) =>
     (str(companyId) && str(kind) ? watcher.setSetting(companyId, kind, on) : invalid))
+  ipc.handle('notifications:nudge', (_event, companyId, recordId, to) =>
+    (str(companyId) && str(recordId) && str(to) ? watcher.nudge(companyId, recordId, to) : { kind: 'error', text: invalid.error }))
 }

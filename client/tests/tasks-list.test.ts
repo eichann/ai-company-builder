@@ -247,6 +247,25 @@ test('「やることを足す」 on a meeting: the meeting\'s task (never owner
   assert.equal(h.requests.length, before)
 })
 
+test('「人に見てもらう」 (U5): the asked やること links the document; a path off the company folder is never sent', async () => {
+  const h = harness({ '/api/me': { status: 200, body: { data: { id: ME } } } })
+  const api = createTasksApi({
+    baseUrl: () => 'https://acb.test', cookies: () => ['session=abc'], log: { warn: () => {} },
+    fetch: (async (url: string, init: RequestInit) => {
+      h.requests.push({ url, method: String(init.method), body: init.body ? JSON.parse(String(init.body)) : undefined })
+      const a = url.endsWith('/api/me') ? { status: 200, body: { data: { id: ME } } } : { status: 201, body: { data: { record: { id: 'task-new004', state: 'awaiting_acceptance' } } } }
+      return new Response(JSON.stringify(a.body), { status: a.status })
+    }) as unknown as typeof fetch,
+  })
+  assert.equal((await api.create('co1', { title: '「提案.md」を見る', assignee: 'u-tanaka', folder: '営業部', files: ['営業部/提案.md'] })).success, true)
+  assert.deepEqual(h.requests.at(-1)?.body?.links, { files: ['営業部/提案.md'] })
+  const before = h.requests.length
+  for (const files of [['/Users/me/x.md'], ['../x.md'], 'x.md', Array.from({ length: 11 }, (_, i) => `営業部/${i}.md`)]) {
+    assert.equal((await api.create('co1', { title: 'x', assignee: 'u-tanaka', folder: '営業部', files } as never)).success, false, JSON.stringify(files))
+  }
+  assert.equal(h.requests.length, before)
+})
+
 test('［まとめる］ puts the new task away by an action its state allows (取り消す brings it back); a finished one is not offered', () => {
   const task = coreTypeDefinitions().find(d => d.name === 'task')
   assert.ok(task)

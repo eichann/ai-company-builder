@@ -21,7 +21,7 @@ import { linkAllowed, type RecordReader } from '../record-access'
 import type { EngineContext } from './context'
 import { evidenceToWrite, refId } from './evidence'
 import { linkLedgerValue, MAX_LINK_TARGETS, withLinkTargets } from './links'
-import { ASSIGNEE_CANNOT_READ, MATERIAL_NOT_USABLE, OWNER_CANNOT_READ, REVIEWER_CANNOT_READ, bad, conflict, fileLinksUnavailable, OK_BY_CANNOT_READ, featureOffRefusal, runFenceRefusal, serviceStateOnly, STATE_CHANGED_BY_SERVICE } from './refusals'
+import { AI_HANDS_BY_CARD, ASSIGNEE_CANNOT_READ, MATERIAL_NOT_USABLE, OWNER_CANNOT_READ, REVIEWER_CANNOT_READ, bad, conflict, fileLinksUnavailable, OK_BY_CANNOT_READ, featureOffRefusal, runFenceRefusal, serviceStateOnly, STATE_CHANGED_BY_SERVICE } from './refusals'
 import { callVia, type ActorInput } from './types'
 import { checkValue, NOTE_MAX, OK_REQUIRED, parseMaterials, parseOkStatement, provenance, REF_RE } from './values'
 
@@ -374,6 +374,17 @@ export function acting(ctx: EngineContext) {
         return refuse('forbidden', actor.kind === 'ai' && !action.who.includes('ai')
           ? 'この操作は AI からはできません。本人が画面から行ってください'
           : 'この操作をする権限がありません', { code: 'NOT_ALLOWED' })
+      }
+      // The member's AI never hands a record to another member (owner decision 2026-12-01, the U4 follow-up; records.md
+      // "Where the AI puts a request"): a person argument holding someone else — 担当を替える, 見てもらう, 確かめる人・責任者を
+      // 決める, also at the member's request — is the member's own press on the 「渡す案」 card. Checked after who may act, before
+      // anything is read from the body's values or written; the member themself stays allowed; an argument the engine fills with the
+      // person acting (`isActorArg`) keeps its own answer below (BAD_VALUE), not this one.
+      if (actor.kind === 'ai' && typeof b.args === 'object' && b.args !== null && !Array.isArray(b.args)) {
+        const said = b.args as Record<string, unknown>
+        const handsOn = Object.entries(action.args).some(([name, kind]) => kind === 'person' && !isActorArg(row.type, actionName, name)
+          && typeof said[name] === 'string' && said[name] !== member.userId)
+        if (handsOn) return refuse('forbidden', AI_HANDS_BY_CARD.error, { code: AI_HANDS_BY_CARD.code })
       }
       if (action.note === 'required' && note.trim() === '') return bad('この操作にはひとことのメモが要ります', 'NOTE_REQUIRED')
       let okStatement: { by: string | null; note: string | null } | null = null

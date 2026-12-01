@@ -44,6 +44,16 @@ test('a task topic is the task, with its 案件; a 案件 topic is the 案件; u
   assert.deepEqual(h.requests.filter(r => r.method !== 'GET' || r.path.endsWith('/opened')), [])
 })
 
+test('a record\'s answer says whether it is settled — one of its type\'s final states — and nothing when the type does not say (FB #54)', () => {
+  const defs = new Map([['interaction', { label: '連絡', implements: [], final: ['handled', 'excluded'] }], ['deal', BUNDLE_DEF]])
+  const read = (state: string, type = 'interaction') => consultationTopicOf({ record: { ...summary('interaction-0000aa', type, '見積'), state }, links: [] } as never, defs as never)
+  assert.equal(read('handled').own?.final, true)
+  assert.equal(read('excluded').own?.final, true)
+  assert.equal(read('received').own?.final, false)
+  assert.equal(read('unsure').own?.final, false)
+  assert.equal(read('handled', 'task').own?.final, undefined)
+})
+
 test('a record that could not be asked is left out (asked again later), not taken as unreadable', async () => {
   const h = harness({ 'task-0000aa': { status: 200, body: { data: TASK } }, 'task-0000dd': 'down' })
   const answer = await h.api.topics('co1', ['task-0000aa', 'task-0000dd'])

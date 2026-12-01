@@ -22,6 +22,8 @@ import { MAIL_DRAFT_CARD } from './outbound-mail'
 import { DRIVE_OVERWRITE_CARD } from './drive-overwrite'
 import { ASK_PROPOSAL_CARD } from './ask-proposals'
 import { NUDGE_TEXT_CARD } from './nudge-texts'
+import { NUDGE_PROPOSAL_CARD } from './nudge-proposals'
+import { HAND_PROPOSAL_CARD } from './hand-proposals'
 
 export const APP_CARD_KINDS = [
   PLUGIN_OPERATION_CARD,
@@ -38,6 +40,8 @@ export const APP_CARD_KINDS = [
   DRIVE_OVERWRITE_CARD,
   ASK_PROPOSAL_CARD,
   NUDGE_TEXT_CARD,
+  NUDGE_PROPOSAL_CARD,
+  HAND_PROPOSAL_CARD,
 ] as const
 
 type Kind = typeof APP_CARD_KINDS[number]
@@ -105,4 +109,14 @@ export function storedCardsAwaitingAnswer(message: StoredAppCards): AppCard[] {
     }
   }
   return out
+}
+
+/** The fixed name of the kind of a card waiting for an answer in a stored reply (`askedName`), found by the card's id; null: none. */
+export function awaitingCardName(message: StoredAppCards, cardId: string): string | null {
+  for (const kind of APP_CARD_KINDS as readonly AppCardKind[]) {
+    if (!kind.awaitsAnswer) continue
+    const stored = (message as Record<string, unknown>)[kind.field]
+    if (Array.isArray(stored) && stored.some(raw => kind.read(raw)?.id === cardId)) return kind.askedName ?? null
+  }
+  return null
 }

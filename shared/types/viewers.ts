@@ -24,3 +24,10 @@ export interface ViewersAnswer {
   /** With `linked`: company path (as sent) → how many who see the record cannot open it (> 0 only). */
   cannotOpen?: Record<string, number>
 }
+
+export interface CanOpenAnswer {
+  /** The asked member ids that could open the file (the order asked). */
+  canOpen: string[]
+  /** Whether a やること may link the file (not inside a private folder: records.md "Linking files later"). */
+  linkable: boolean
+}

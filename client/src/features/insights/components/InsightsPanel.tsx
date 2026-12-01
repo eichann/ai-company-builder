@@ -4,7 +4,7 @@ import { Button } from '../../../shared/ui/primitives'
 import { MoreMenu } from '../../../shared/ui/MoreMenu'
 import { useDismiss } from '../../../shared/hooks/useDismiss'
 import type { WatchState } from '../../../../shared/watch-character'
-import { DISMISS_REASONS, INSIGHTS_NAME, INSIGHTS_NEVER_SEEN, INSIGHTS_WATCHED, SNOOZE_CHOICES, type InsightButton, type InsightCard, type InsightsPanelView } from '../model'
+import { DISMISS_REASONS, INSIGHTS_NAME, INSIGHTS_NEVER_SEEN, INSIGHTS_WATCHED, insightsConsultationsLine, SNOOZE_CHOICES, type InsightButton, type InsightCard, type InsightsPanelView } from '../model'
 import type { InsightDismissReason, InsightSnooze } from '../../../../shared/insights'
 
 export interface InsightsPanelProps {
@@ -22,6 +22,11 @@ export interface InsightsPanelProps {
   status: string | null
   /** The watch's character in its state, composed by the app (features/watch); absent = a quiet round mark. */
   character?: (state: WatchState) => ReactNode
+  /**
+   * The character's press (とまり design D15): 「とまりに話しかける」 where とまり is shown — the caret into its box, nothing
+   * opened or sent. Absent: the character is not a button.
+   */
+  characterPress?: { label: string; run: () => void }
   /** Under the head row, before the cards (design §2-3 row 2): 「とまりに話しかける」, composed by the app. */
   talk?: ReactNode
   /** Under the head row, before the cards (design §2-3 rows 2–3): とまり's 「昨日から」 and 「頼んだこと」, composed by the app. */
@@ -35,7 +40,7 @@ export interface InsightsPanelProps {
  * §2-4: silence is never read as 「何も止まっていない」). Without its part the character is a round mark: it says nothing
  * by itself, the words carry everything.
  */
-export function InsightsPanel({ view, onPress, onSnooze, onDismiss, reasonFor, onReason, onReasonClose, error, status, character, talk, asked }: InsightsPanelProps) {
+export function InsightsPanel({ view, onPress, onSnooze, onDismiss, reasonFor, onReason, onReasonClose, error, status, character, characterPress, talk, asked }: InsightsPanelProps) {
   const [foldedOpen, setFoldedOpen] = useState(false)
   // The switch off: no panel, only the optional reason after 「要らない」 (or a refusal) until answered or closed.
   if (!view) {
@@ -45,17 +50,21 @@ export function InsightsPanel({ view, onPress, onSnooze, onDismiss, reasonFor, o
         </section>
       : null
   }
+  const face = character ? character(view.character) : <span aria-hidden className="flex size-tap items-center justify-center rounded-full border border-ai-border bg-ai-bg text-ai-icon"><Eye size={14} /></span>
   const pressLines = <PressLines reasonFor={reasonFor} onReason={onReason} onReasonClose={onReasonClose} error={error} status={status} />
   return (
     <section aria-label={INSIGHTS_NAME} data-insights data-insights-quiet={view.quiet || undefined} className="border-b border-[color:var(--color-border)] bg-bg">
       <div className="flex flex-wrap items-center gap-x-2 gap-y-1 px-3 pt-2.5 pb-1.5">
-        <span data-insights-character={view.character} className="flex size-tap flex-shrink-0 items-center justify-center">
-          {character ? character(view.character) : <span aria-hidden className="flex size-tap items-center justify-center rounded-full border border-ai-border bg-ai-bg text-ai-icon"><Eye size={14} /></span>}
-        </span>
+        {characterPress
+          ? <button type="button" aria-label={characterPress.label} title={characterPress.label} onClick={characterPress.run} data-insights-character={view.character}
+              className="flex size-tap flex-shrink-0 items-center justify-center rounded-full hover:bg-surface-sunken focus-visible:outline-none focus-visible:ring-focus focus-visible:ring-focus-ring">
+              {face}
+            </button>
+          : <span data-insights-character={view.character} className="flex size-tap flex-shrink-0 items-center justify-center">{face}</span>}
         <h3 aria-live="polite" className="text-small font-strong text-text">{view.headline}</h3>
         {view.checked && <span data-insights-checked className="text-caption font-normal text-text-subtle">{view.checked}</span>}
         <span className="flex-1" />
-        <Watched view={view} />
+        <Watched view={view} tomariShown={!!characterPress} />
       </div>
       {view.unchecked.map(line => (
         <p key={line} data-insights-unchecked className="px-3 pb-1 text-small text-warning-text">{line}</p>
@@ -117,7 +126,7 @@ function Card({ card, offline, onPress, onSnooze, onDismiss }: { card: InsightCa
 }
 
 /** ［見張っているもの］ (design §2-4): what is watched, when the server checked, and what could not be checked. */
-function Watched({ view }: { view: InsightsPanelView }) {
+function Watched({ view, tomariShown }: { view: InsightsPanelView; tomariShown: boolean }) {
   const [open, setOpen] = useState(false)
   const ref = useRef<HTMLDivElement>(null)
   useDismiss(ref.current, open, () => setOpen(false))
@@ -130,6 +139,7 @@ function Watched({ view }: { view: InsightsPanelView }) {
           className="absolute right-0 top-full z-menu mt-1 w-72 rounded-card border border-[color:var(--color-border)] bg-surface-raised p-3 text-small text-text shadow-pop">
           <p className="font-strong">見張っているもの</p>
           <ul className="mt-1 list-disc pl-4 text-text-muted">{INSIGHTS_WATCHED.map(w => <li key={w}>{w}</li>)}</ul>
+          <p data-insights-consultations className="mt-1 text-text-muted">{insightsConsultationsLine(tomariShown)}</p>
           {view.checked && <p className="mt-2 text-text-muted">サーバーで {view.checked}</p>}
           <p className="mt-2 font-strong">確かめられていないもの</p>
           <ul className="mt-1 list-disc pl-4 text-text-muted">

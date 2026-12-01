@@ -239,3 +239,30 @@ test('the switch on, never checked yet: 「まだ確かめられていません�
   await expect(panel(page).getByRole('button', { name: '見張っているもの' })).toBeVisible()
   expectNoPageErrors(state)
 })
+
+// とまり design D15 (piece U6): stage 2's 「ACB に聞く」 — the character opening a new consultation each time — became とまり.
+// Where とまり is shown the character is 「とまりに話しかける」: its press puts the caret in とまり's box above the cards and
+// opens nothing; the consultations' state is said to live in 「頼んだこと」 / 「AIへの相談」, never in 気づき. Without とまり
+// the character is no button at all, and 「頼んだこと」 (which is not there) is not named.
+for (const frame of FRAMES) {
+  test(`${frame} frame: the character talks to とまり (never a new consultation); consultations are pointed to, not shown`, async ({ page }) => {
+    const state = await openPreview(page, 'skill-layout', { frame, inbox: '1', insights: '1', tomari: '1' })
+    await inboxButton(page).click()
+    const press = panel(page).getByRole('button', { name: 'とまりに話しかける' })
+    await expect(press).toHaveAttribute('data-insights-character', 'noticed')
+    await press.click()
+    await expect(panel(page).getByRole('textbox', { name: 'とまりに話しかける' })).toBeFocused()
+    await expect(page.getByRole('dialog', { name: 'とまりの入力の帯' })).toHaveCount(0)
+    await panel(page).getByRole('button', { name: '見張っているもの' }).click()
+    await expect(page.locator('[data-insights-consultations]')).toHaveText('AI への相談の様子は、ここには出しません。とまりに頼んだものは「頼んだこと」に、ほかの相談は「AIへの相談」の一覧に出ます')
+    expectNoPageErrors(state)
+
+    const without = await openPreview(page, 'skill-layout', { frame, inbox: '1', insights: '1' })
+    await inboxButton(page).click()
+    await expect(panel(page).locator('[data-insights-character]')).toBeVisible()
+    await expect(panel(page).getByRole('button', { name: 'とまりに話しかける' })).toHaveCount(0)
+    await panel(page).getByRole('button', { name: '見張っているもの' }).click()
+    await expect(page.locator('[data-insights-consultations]')).toHaveText('AI への相談の様子は、ここには出しません。「AIへの相談」の一覧に出ます')
+    expectNoPageErrors(without)
+  })
+}

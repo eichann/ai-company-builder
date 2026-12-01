@@ -86,11 +86,12 @@ const act = (who: string, id: string, action: string, args: Record<string, unkno
   engine.act(m(who), actor, id, action, { expectedVersion: versionOf(id), args })
 
 describe('a new まとまり gets a 責任者', () => {
-  it('the AI gives none → the member it acts for; the AI names one → kept', () => {
+  it('the AI gives none → the member it acts for; the AI naming someone else is refused (U4), a person naming one → kept', () => {
     const made = ok(engine.createByAi(m('u-alice'), AI, { type: 'project', title: '採用の見直し' })).record
     expect(made.fields.owner).toBe('u-alice')
     expect(fieldsOf(made.id).owner).toBe('u-alice')
-    const named = ok(engine.createByAi(m('u-alice'), AI, { type: 'project', title: '展示会', fields: { owner: 'u-carol' } })).record
+    expect(code(engine.createByAi(m('u-alice'), AI, { type: 'project', title: '展示会', fields: { owner: 'u-carol' } }))).toBe('AI_ASKS_BY_CARD')
+    const named = ok(engine.create(m('u-alice'), HUMAN, { type: 'project', title: '展示会', folder: '営業部', fields: { owner: 'u-carol' } })).record
     expect(named.fields.owner).toBe('u-carol')
     // owner: null is "none given" too.
     expect(ok(engine.createByAi(m('u-carol'), AI, { type: 'project', title: '研修', fields: { owner: null } })).record.fields.owner).toBe('u-carol')
@@ -98,7 +99,7 @@ describe('a new まとまり gets a 責任者', () => {
 
   it('a person gives none → themselves; someone who is not a member here is still refused', () => {
     expect(ok(engine.create(m('u-carol'), HUMAN, { type: 'project', title: '棚卸し', folder: '営業部' })).record.fields.owner).toBe('u-carol')
-    expect(code(engine.createByAi(m('u-alice'), AI, { type: 'project', title: 'x', fields: { owner: 'u-stranger' } }))).toBe('BAD_VALUE')
+    expect(code(engine.createByAi(m('u-alice'), AI, { type: 'project', title: 'x', fields: { owner: 'u-stranger' } }))).toBe('AI_ASKS_BY_CARD')
     expect(code(engine.create(m('u-alice'), HUMAN, { type: 'project', title: 'x', fields: { owner: 'u-stranger' } }))).toBe('BAD_VALUE')
   })
 

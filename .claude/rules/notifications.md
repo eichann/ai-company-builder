@@ -236,7 +236,7 @@ a plugin can never draw a notice (§2-2).
   can no longer read (rules changed, private folder) or that was removed drops out of the list
   and of `unread`; nothing of it is shown. Records off → `{ available: false }` (no inbox, unless the company's own notices).
 - **A colleague's nudge** (`nudged`, 催促; とまり design N9 / D8 stage 2, U1; on by default): 「Aliceさんから「…」の催促が
-  届きました」 — a member's own press (`POST /nudges { recordId, to }`, `notifications.nudge`; the card that sends it is U2).
+  届きました」 — a member's own press (`POST /nudges { recordId, to }`, `notifications.nudge`; the card that sends it is とまり's 「知らせる案」, `chat-and-agents.md`, through `notifications:nudge`).
   **Session only**: the route is `companyMember`, and the AI's routes (`/api/records-ai`, record tokens) have no nudge, so an
   AI never sends one. Sent only when, at the press: the sender reads the record (else 404 `NUDGE_RECORD_NOT_FOUND`, the same
   answer as a record that exists nowhere — also for another company's id), it waits for `to` now — its `next_actor`, else its `assignee` (as
@@ -880,7 +880,14 @@ the server's; the app draws the answer.
   record (`consultAbout`), nothing sent. Each press also sends `acted` with what it opened (counted by the server only).
 - **What is open waits** (design §2-1): an insight about the record open in the middle (`activeRecordId`) or the inbox's
   card shown now (`top`'s `shownCardId`: a draft's id matches `evidence.draftId`) is not drawn meanwhile. The consultation
-  shown in the chat is not known to AppShell yet: its insights still show (stage 2, with the consultations' watch).
+  shown in the chat is not known to AppShell: its insights still show.
+- **No consultation's state in 気づき** (とまり design D15 / §9 段2-2, piece U6: the planned 「このパソコンの相談の気づき」 was
+  replaced, so a consultation's state shows in one place only): what とまり handed on is in 「頼んだこと」, every other
+  consultation in 「AIへの相談」 (the list's own statuses). ［見張っているもの］ says so (`insightsConsultationsLine`: with とまり
+  shown it names 「頼んだこと」, without it only 「AIへの相談」), and a stall of a record 「頼んだこと」 waits on is raised here
+  only (`tomari-requests.ts`: the request stays 「待っています」). The character is 「とまりに話しかける」 where とまり is shown
+  (`chat-and-agents.md` "Calling とまり"; the old 「ACB に聞く」 is never built). Test: `tests/ui/insights-panel.spec.ts`
+  「the character talks to とまり…」.
 - **Nothing at all only while the member's switch is off** (`available: false`, the default). **While it is on the panel
   always shows** (design §2-4, owner report 2026-11-30: silence must never read as 「何も止まっていない」 — no notice is not
   safe): with no card to show (none, or only ones about what is open now) it is the compact head row alone (`quiet`, no

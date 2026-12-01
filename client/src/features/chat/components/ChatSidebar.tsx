@@ -1,4 +1,5 @@
-import { useEffect, useId, useMemo, useRef, useState, type ReactNode } from 'react'
+import { useCallback, useEffect, useId, useMemo, useRef, useState, type ReactNode } from 'react'
+import { useInView } from '../../../shared/hooks/useInView'
 import { AppWindow, ArrowSquareOut, CaretDown, ChatCircleDots, CheckCircle, CircleNotch, Eye, LinkSimple, MagnifyingGlass, Plus, PushPin, PencilSimple, ShieldWarning, Sparkle, Trash, WarningOctagon, X } from '@phosphor-icons/react'
 import type { ChatSessionSummary } from '../../../../shared/chat-history'
 import { ConfirmDialog } from '../../../shared/ui/ConfirmDialog'
@@ -43,8 +44,11 @@ interface Props {
    */
   onlyViewed: boolean
   onOnlyViewedChange: (on: boolean) => void
-  /** Drawn first in the list, above everything (a pinned conversation's row: とまり, composed by the app). */
-  top?: ReactNode
+  /**
+   * Drawn first in the list, above everything, and kept at the top while the list scrolls (a pinned conversation's row:
+   * とまり, composed by the app); `stuck`: the list is scrolled under it, so it draws one line.
+   */
+  top?: (stuck: boolean) => ReactNode
   /** Consultations the pinned conversation started, each row tagged (とまり's 「とまりから」, composed by the app). */
   started?: PinnedStarted
 }
@@ -53,6 +57,8 @@ interface Props {
 export interface PinnedStarted { ids: ReadonlySet<string>; tag: ReactNode }
 
 const NO_WINDOWS: ReadonlyMap<string, ChatWindowStatus> = new Map()
+/** What sticks at the top of the list: opaque (the list's own background), so rows never show through. */
+const STUCK = 'sticky z-10 bg-gray-50 dark:bg-zinc-900'
 const SEARCH_DELAY_MS = 200
 /** Why 「いま見ているものの相談だけ」 cannot be pressed while nothing is open in the middle. */
 const NOTHING_VIEWED_REASON = 'やることや案件を開くと、その相談だけに絞れます'
@@ -86,10 +92,10 @@ const LINE_TONE: Record<string, string> = {
 
 /** A group's heading: a fold toggle with its count (「あなたの番」 never folds); a folded group still shows 新着.
  *  Sticky within its section, so the heading of the group being scrolled stays at the top until the next one takes over. */
-function GroupHeading({ group, first, count, folded, unread, onToggle }: { group: { key: ConversationGroupKey; label: string }; first: boolean; count: number; folded: boolean; unread: boolean; onToggle: (key: ConversationGroupKey) => void }) {
+function GroupHeading({ group, first, count, folded, unread, onToggle, below }: { group: { key: ConversationGroupKey; label: string }; first: boolean; count: number; folded: boolean; unread: boolean; onToggle: (key: ConversationGroupKey) => void; below: number }) {
   const foldable = canCollapse(group.key)
   // The sticky wrapper is opaque (the sidebar's own background) so rows never show through the tinted heading.
-  const sticky = `sticky top-0 z-10 bg-gray-50 dark:bg-zinc-900 ${first ? 'mt-1' : 'mt-3'} mb-1`
+  const sticky = `${STUCK} ${first ? 'mt-1' : 'mt-3'} mb-1`
   const tone = `flex w-full items-center justify-between rounded-md border-l-2 px-2 py-1.5 text-caption font-semibold ${group.key === 'needs-you'
     ? 'border-amber-500/60 bg-amber-500/15 text-amber-800 dark:text-amber-300'
     : 'border-selected-border bg-gray-200/70 dark:bg-zinc-800 text-gray-600 dark:text-zinc-300'}`
@@ -101,8 +107,10 @@ function GroupHeading({ group, first, count, folded, unread, onToggle }: { group
     </span>
     {count > 0 && <span className="font-normal tabular-nums text-gray-500 dark:text-zinc-400">{count}件</span>}
   </>
-  if (!foldable) return <h3 className={sticky}><div className={tone}>{content}</div></h3>
-  return <h3 className={sticky}>
+  // Stuck under the pinned row while one is stuck at the top (`below`: its height).
+  const at = { top: below }
+  if (!foldable) return <h3 className={sticky} style={at}><div className={tone}>{content}</div></h3>
+  return <h3 className={sticky} style={at}>
     <button type="button" onClick={() => onToggle(group.key)} aria-expanded={!folded} aria-controls={`conversation-group-${group.key}`}
       className={`${tone} text-left hover:brightness-95 focus-visible:outline-focus-ring`}>{content}</button>
   </h3>
@@ -136,6 +144,20 @@ export function ChatSidebar({ companyId, tabs, activeTabId, onSelectTab, onOpenS
   const [deleting, setDeleting] = useState<ChatSessionSummary | null>(null)
   const busy = useRef(false)
   const refreshRef = useRef<() => void>(() => {})
+  // The pinned row stays at the top of the scrolled list (owner FB 2026-12-01 #56): stuck once the line above it scrolled
+  // away, then one line; the group headings stick under it.
+  const [stuck, setStuck] = useState(false)
+  const topEdgeRef = useInView<HTMLDivElement>(inView => setStuck(!inView))
+  const [pinnedHeight, setPinnedHeight] = useState(0)
+  const pinnedObserver = useRef<ResizeObserver | null>(null)
+  const pinnedRef = useCallback((element: HTMLDivElement | null) => {
+    pinnedObserver.current?.disconnect()
+    pinnedObserver.current = null
+    if (!element) { setPinnedHeight(0); return }
+    const observer = new ResizeObserver(([entry]) => setPinnedHeight(Math.round(entry.borderBoxSize?.[0]?.blockSize ?? entry.target.getBoundingClientRect().height)))
+    observer.observe(element)
+    pinnedObserver.current = observer
+  }, [])
 
   useEffect(() => {
     let alive = true
@@ -341,7 +363,10 @@ export function ChatSidebar({ companyId, tabs, activeTabId, onSelectTab, onOpenS
     </div>
     {error && <div role="alert" className="px-3 pb-2 text-xs text-red-600">{error}<button onClick={() => refreshRef.current()} className="block underline mt-1">再読み込み</button></div>}
     <div className="flex-1 min-h-0 overflow-y-auto px-2 pb-3">
-      {top}
+      {top && <>
+        <div ref={topEdgeRef} aria-hidden className="h-px" />
+        <div ref={pinnedRef} data-pinned-row-place data-stuck={stuck ? 'true' : undefined} className={`${STUCK} top-0 ${stuck ? 'pb-1 pt-1' : ''}`}>{top(stuck)}</div>
+      </>}
       {about && !loading && (about.length
         ? <section aria-label="この件の相談" className="mt-1 mb-2 rounded-control border border-selected-border bg-surface-raised p-1">
           <h3 className="flex items-center gap-1 px-1 pb-1 text-caption text-selected-text">
@@ -356,7 +381,7 @@ export function ChatSidebar({ companyId, tabs, activeTabId, onSelectTab, onOpenS
         </p>)}
       {!loading && !rows.length && <p className="p-3 text-xs text-gray-500">{query ? '一致する相談がありません。' : narrowed ? 'いま見ているものの相談はありません。' : 'まだ相談はありません。'}</p>}
       {groups.map((group, groupIndex) => <section key={group.key} aria-label={group.label}>
-        <GroupHeading group={group} first={groupIndex === 0} count={groupCounts.get(group.key) ?? 0}
+        <GroupHeading group={group} first={groupIndex === 0} count={groupCounts.get(group.key) ?? 0} below={top && stuck ? pinnedHeight : 0}
           folded={collapsed.has(group.key)} onToggle={toggleGroup}
           unread={collapsed.has(group.key) && group.rows.some(row => row.tab && statuses.get(row.tab.id)?.state === 'unseen')} />
         <div id={`conversation-group-${group.key}`} hidden={collapsed.has(group.key)}>

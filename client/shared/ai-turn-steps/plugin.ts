@@ -10,6 +10,7 @@
  * The run is named `<pluginId>__<step>` (the server's C4 gate allows its tokens only that
  * plugin's operations the step declares, and the connector roles it declares).
  */
+import { AI_TURN_START_LINE } from '../automatic-start'
 import { PLUGIN_ID_RE } from '../../../shared/core/plugin-declaration'
 import { STEP_FILE_RE } from '../../../shared/core/plugin-flow-declaration'
 import { ONTOLOGY_NAME_RE as STEP_NAME_RE } from '../../../shared/core/record-types'
@@ -163,7 +164,7 @@ export function pluginStepFirstMessage(input: {
   deliverableFolder?: string; auto?: boolean
 }): string {
   return [
-    '（アプリが AI の番として自動で始めた相談です。私はいま画面を見ていません。）',
+    AI_TURN_START_LINE,
     '',
     `手順「${input.label}」を、記録 ${input.recordId} について進めてください。`,
     ...(input.version !== null ? [`この記録のいまの version は ${input.version} です。記録の操作の expectedVersion にはこれを使ってください。`] : []),

@@ -3,12 +3,13 @@
 // ① ［答える］ only on a question (not on a permission), sending the member's words as written, marked in とまり's
 // conversation; ④ 「昨日から」 under the inbox box and at the head of the conversation, never counting or naming a
 // record the member cannot read; ⑥ 「とまりから」 on the consultations とまり started only; the settle card's answer taking
-// its 「あなたの番です」 off. SCREENSHOTS=<dir> shoots the panel, the open answer and the list.
+// its 「あなたの番です」 off; every row named (a card by its kind, never 「頼んだこと」), ［開く］ on a card going to its message in
+// とまり's conversation, a deleted consultation said plainly, 済みました put away by ［確認した］ or by opening it. SCREENSHOTS=<dir> shoots the panel, the open answer and the list.
 import { test, expect, type Page } from '@playwright/test'
 import { expectNoPageErrors, openPreview } from './helpers'
 
 const SCREENSHOTS = process.env.SCREENSHOTS
-type Seen = { answers: Array<{ requestId: string; words: string; mark: string }>; marks: Array<{ conversationId: string; text: string }>; cardsAnswered: string[]; observed: Array<{ sessionId: string; state: string; kind?: string }> }
+type Seen = { answers: Array<{ requestId: string; words: string; mark: string }>; marks: Array<{ conversationId: string; text: string }>; cardsAnswered: string[]; observed: Array<{ sessionId: string; state: string; kind?: string }>; cleared: string[] }
 const seen = (page: Page) => page.evaluate(() => (window as unknown as { __acbAsked: Seen }).__acbAsked)
 const inbox = (page: Page) => page.getByRole('region', { name: '受け箱' })
 const asked = (page: Page) => inbox(page).getByRole('region', { name: '頼んだこと' })
@@ -23,10 +24,10 @@ test('three rows in their order, the rest folded; ② the wait and ⌘K; ⑤ the
   await expect(rows(page).nth(1)).toContainText('提案書のたたき台')
   await expect(rows(page).nth(1).locator('[data-asked-waited]')).toHaveText('2時間待ち')
   await expect(rows(page).nth(2)).toContainText('ファイルの整理')
-  const more = asked(page).getByRole('button', { name: 'ほかに 5 件' })
+  const more = asked(page).getByRole('button', { name: 'ほかに 7 件' })
   await expect(more).toHaveAttribute('aria-expanded', 'false')
   await more.click()
-  await expect(rows(page)).toHaveCount(8)
+  await expect(rows(page)).toHaveCount(10)
   // ⑤ A note on 進めています, the state unchanged.
   const meeting = rows(page).filter({ hasText: '会議の準備' })
   await expect(meeting).toContainText('進めています')
@@ -52,7 +53,7 @@ test('① a check is answered on its row with the member\'s own words; a questio
   await expect(files.getByRole('button', { name: '［答える］' })).toHaveCount(0)
   await expect(files).toContainText('［開く］')
   await expect(files.locator('[data-asked-question]')).toHaveCount(0)
-  await asked(page).getByRole('button', { name: 'ほかに 5 件' }).click()
+  await asked(page).getByRole('button', { name: 'ほかに 7 件' }).click()
   const cases = rows(page).filter({ hasText: '事例の選び直し' })
   await expect(cases.locator('[data-asked-question]')).toHaveText('どの事例を使いますか？')
   await expect(cases.getByRole('button', { name: '［答える］' })).toHaveCount(0)
@@ -110,12 +111,45 @@ test('⑥ 「とまりから」 on the consultations とまり started, and none
 
 test('the settle card\'s answer takes its 「あなたの番です」 off 「頼んだこと」', async ({ page }) => {
   const state = await openPreview(page, 'tomari-asked')
-  await asked(page).getByRole('button', { name: 'ほかに 5 件' }).click()
+  await asked(page).getByRole('button', { name: 'ほかに 7 件' }).click()
   const card = rows(page).filter({ hasText: 'カードを確かめて押す' })
   await expect(card).toContainText('あなたの番です')
   await page.getByRole('group', { name: 'まとめて片づける案（1件）' }).getByRole('button', { name: 'やめる' }).click()
   await expect.poll(async () => (await seen(page)).cardsAnswered).toEqual(['c1'])
   await expect(rows(page).filter({ hasText: 'カードを確かめて押す' })).toHaveCount(0)
-  await expect(rows(page).filter({ hasText: '済みました' })).toHaveCount(1)
+  await expect(rows(page).filter({ hasText: '済みました' }).filter({ hasText: 'まとめて片づける案' })).toHaveCount(1)
+  expectNoPageErrors(state)
+})
+
+test('every row has a real name; ［開く］ always does something; 済みました goes by ［確認した］ or by opening it', async ({ page }) => {
+  const state = await openPreview(page, 'tomari-asked')
+  await asked(page).getByRole('button', { name: 'ほかに 7 件' }).click()
+  // Never the heading's own word as a row's name.
+  const names = await asked(page).locator('[data-asked-name]').allInnerTexts()
+  expect(names).toHaveLength(10)
+  expect(names).not.toContain('頼んだこと')
+  // A card: named by its kind; ［開く］ shows とまり's conversation at the card's message.
+  const card = rows(page).filter({ hasText: 'カードを確かめて押す' })
+  await expect(card).toContainText('まとめて片づける案')
+  await card.getByRole('button', { name: /［開く］/ }).click()
+  await expect(page.locator('#opened')).toHaveText('tomari-preview0000000000000000000000#m-card')
+  // A handed consultation no longer on this PC: said plainly, nothing opened.
+  const gone = rows(page).filter({ hasText: 'とまりが渡した相談' })
+  await gone.getByRole('button', { name: /［開く］/ }).click()
+  await expect(gone.getByRole('alert')).toHaveText('この相談はもう見つかりません（消されたか、このパソコンにありません）。')
+  await expect(page.locator('#opened')).toHaveText('tomari-preview0000000000000000000000#m-card')
+  // ［確認した］ puts a 済みました away.
+  await gone.getByRole('button', { name: '「とまりが渡した相談」を確認しました（一覧から外す）' }).click()
+  await expect.poll(async () => (await seen(page)).cleared).toEqual(['q-gone'])
+  await expect(rows(page).filter({ hasText: 'とまりが渡した相談' })).toHaveCount(0)
+  // Opening a 済みました is looking at it: it goes too.
+  const asked0 = rows(page).filter({ hasText: '頼む案' })
+  await expect(asked0).toContainText('済みました')
+  await asked0.getByRole('button', { name: /［開く］/ }).click()
+  await expect(page.locator('#opened')).toHaveText('tomari-preview0000000000000000000000#m-card,tomari-preview0000000000000000000000#m-card0')
+  await expect.poll(async () => (await seen(page)).cleared).toEqual(['q-gone', 'card-c0'])
+  await expect(rows(page).filter({ hasText: '頼む案' })).toHaveCount(0)
+  // Rows not 済みました offer no ［確認した］.
+  await expect(card.locator('[data-asked-clear]')).toHaveCount(0)
   expectNoPageErrors(state)
 })

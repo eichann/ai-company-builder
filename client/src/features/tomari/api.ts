@@ -79,7 +79,7 @@ export async function continueTomari(companyId: string, conversationId: string, 
 
 // 「頼んだこと」 above the inbox (piece T12, features/tomari/asked-ipc.ts): main window only, where とまり is shown.
 export type TomariAskedReads = ElectronPort<'getTomariAsked' | 'onTomariChanged' | 'getConsultationTopics' | 'getHandedConsultations'>
-export type TomariAskedWrites = ElectronPort<'markOwnWords' | 'answerTomariAsked' | 'tomariCardAnswered' | 'observeTomariHandoff'>
+export type TomariAskedWrites = ElectronPort<'markOwnWords' | 'answerTomariAsked' | 'tomariCardAnswered' | 'tomariClearAsked' | 'observeTomariHandoff'>
 
 /** The member's 「頼んだこと」 in this company (null: とまり not shown, or not readable now). */
 export async function getTomariAsked(companyId: string, reads: TomariAskedReads = window.electronAPI): Promise<TomariAskedView | null> {
@@ -149,4 +149,9 @@ export async function handTomariReview(companyId: string, conversationId: string
 /** A settle card in とまり's conversation was pressed or declined (bookkeeping: its 「まだ押していないカード」). */
 export async function tomariCardAnswered(companyId: string, cardId: string, writes: TomariAskedWrites = window.electronAPI): Promise<void> {
   try { await writes.tomariCardAnswered(companyId, cardId) } catch { /* the count catches up with the next answer */ }
+}
+
+/** A 済みました 「頼んだこと」 put away (［確認した］, or opened): false when main did not take it (the row then stays). */
+export async function clearTomariAsked(companyId: string, requestId: string, writes: TomariAskedWrites = window.electronAPI): Promise<boolean> {
+  try { return await writes.tomariClearAsked(companyId, requestId) } catch { return false }
 }

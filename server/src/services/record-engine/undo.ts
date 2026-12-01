@@ -17,7 +17,7 @@ import type { EngineContext } from './context'
 import { followLinkName, followWords, linkedParents, placeWithin, WIDER_THAN_BUNDLE } from './bundle-place'
 import { isPlaceOrLinkChange, linkLedgerValue, linkTargetsOf, withLinkTargets } from './links'
 import { personalPathsSeen, scrubLedger } from './personal-links'
-import { bad, conflict, featureOffRefusal, serviceStateOnly, STATE_CHANGED_BY_SERVICE } from './refusals'
+import { AI_HANDS_BY_CARD, bad, conflict, featureOffRefusal, serviceStateOnly, STATE_CHANGED_BY_SERVICE } from './refusals'
 import { callVia, type ActorInput } from './types'
 import { NOTE_MAX, provenance } from './values'
 
@@ -194,6 +194,13 @@ export function undoing(ctx: EngineContext) {
           // A file brought back is the one who took it off's (only its maker could see it to take it off).
           nextLinks = withLinkTargets(row.id, nextLinks ?? currentLinks, l.name, l.target, targets, target.actorId)
         } else nextFields[c.field] = c.after
+      }
+      // The member's AI never hands a record to someone else by taking a change back either (independent review of the
+      // U4 follow-up: an undo of the member's own 担当を替える put it back on the former assignee, who was told): a person
+      // field the undo would set to another member than now, not the member themself, is the member's press on screen.
+      if (actor.kind === 'ai' && changes.some(c => def?.fields[c.field]?.kind === 'person' && typeof c.after === 'string'
+        && c.after !== member.userId && c.after !== now.fields[c.field])) {
+        return refuse('forbidden', AI_HANDS_BY_CARD.error, { code: AI_HANDS_BY_CARD.code })
       }
       // A parent the record follows (`place_follows`) brought back by an undo: only when the record is within it
       // now (it may have been shared wider meanwhile) — never wider than its parent, as when linking (record-links).

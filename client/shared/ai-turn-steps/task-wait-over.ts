@@ -8,6 +8,7 @@
  * (`onlyWaitOver`) and claimable (the server's `enteredByWaitOver`): a task a consultation created
  * in 準備中 is that consultation's to prepare.
  */
+import { AI_TURN_START_LINE } from '../automatic-start'
 import { TASK_WAIT_OVER_STEP } from '../../../shared/core/core-types'
 import { OUTSIDE_TITLE_NOTE, outsideTitle } from '../../../shared/core/outside-text'
 import type { AiTurnStepDefinition } from './types'
@@ -16,7 +17,7 @@ const TITLE_MAX = 40
 
 export function taskWaitOverFirstMessage(c: { id: string; title: string }, version: number | null): string {
   return [
-    '（アプリが AI の番として自動で始めた相談です。私はいま画面を見ていません。）',
+    AI_TURN_START_LINE,
     '',
     `タスク${outsideTitle(c.title)}（${c.id}）の、返事・届く見込みの日時が過ぎました。追いかけの用意をしてください。`,
     OUTSIDE_TITLE_NOTE,

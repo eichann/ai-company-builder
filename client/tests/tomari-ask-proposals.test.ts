@@ -6,7 +6,9 @@
  * - the press is the member's: the record it came from is read again and a changed version creates nothing; an open
  *   やること of the same title (pressed before, the card shown again) creates nothing again; only then `tasks:create`;
  * - とまり's turn and a consultation とまり handed work to refuse a records_create naming another person and get the card
- *   instead — decided in とまり's one wrapping place; an ordinary consultation still creates for others (11/3);
+ *   instead — decided in とまり's one wrapping place; an ordinary consultation the member is in gets the card too (U4,
+ *   D7) while its create still goes to the server, which decides (`AI_ASKS_BY_CARD`); a run (「AI の番」, a job, a step)
+ *   and a turn that cannot show a card get no card tool;
  * - "handed" is read from とまり's file of the member signed in now, in any of their companies; an unreadable answer
  *   narrows; the nudge card writes nothing and survives the history like every card.
  */
@@ -24,12 +26,13 @@ import { createTomariStore } from '../electron/features/tomari/store'
 import { createChatServerConfig, type ChatServerConfigDeps } from '../electron/features/chat/server-config'
 import { turnToolsOf } from '../electron/features/chat/narrowed-turn'
 import { ASK_PROPOSAL_PART_TYPE, readAskProposalCard, type AskProposalCardRef } from '../shared/ask-proposals'
+import { showPlaceOf } from '../shared/show-to-person'
 import { NUDGE_TEXT_PART_TYPE, type NudgeTextCardRef } from '../shared/nudge-texts'
 import { appCardPartsOf, storedAppCardsOf } from '../shared/app-card-kinds'
 import type { AppCardPart } from '../shared/app-card'
 import { CONSULTATION_TOOLS } from '../shared/turn-tools'
 import { TOMARI_HANDED_TOOLS } from '../shared/tomari-tools'
-import { pressAskProposal, type AskProposalPort } from '../src/features/chat/api'
+import { pressAskProposal, type AskProposalPort } from '../src/features/chat/api/askProposal'
 
 const roots: string[] = []
 after(() => { for (const r of roots) removeTempDir(r) })
@@ -100,7 +103,7 @@ const CARD: AskProposalCardRef = {
   place: { folder: '営業部' }, basis: { recordId: BASIS, version: 7 }, at: '2026-11-30T10:00:00.000Z',
 }
 
-function fakePort(opts: { version?: number; notFound?: boolean; found?: Array<{ id: string; title: string; askedOfOthers?: true }>; searchFails?: boolean; me?: string } = {}) {
+function fakePort(opts: { version?: number; notFound?: boolean; found?: Array<{ id: string; title: string; askedOfOthers?: true }>; searchFails?: boolean; me?: string; openers?: string[]; linkable?: boolean; openFails?: boolean } = {}) {
   const created: unknown[] = []
   const read: string[] = []
   const port = {
@@ -112,6 +115,8 @@ function fakePort(opts: { version?: number; notFound?: boolean; found?: Array<{ 
     // The card read: it would tell the server the member opened the record — never used by the press.
     getRecordCard: async () => { throw new Error('the press must not open the record') },
     createTask: async (_c: string, input: unknown) => { created.push(input); return { success: true, recordId: 'task-made000001' } },
+    canMembersOpen: async (_c: string, _path: string, ids: string[]) => opts.openFails ? { success: false, offline: true, code: null, error: 'オフライン' }
+      : { success: true, canOpen: ids.filter(id => (opts.openers ?? ['user_ito']).includes(id)), linkable: opts.linkable ?? true },
   } as unknown as AskProposalPort
   return { port, created, read }
 }
@@ -149,6 +154,32 @@ test('an open やること of the same title is not asked again (a second press,
   assert.equal((await pressAskProposal(CARD, CARD.title, g.port)).kind, 'done')
 })
 
+// 「人に見てもらう」 (U5, N19): the card carries the document; the press asks the server again and links it.
+const SHOW: AskProposalCardRef = { ...CARD, basis: null, due: null, title: '「提案.md」を見る', material: '営業部/提案.md' }
+
+test('「人に見てもらう」: the press asks again whether the person can open the document; only then the やること links it', async () => {
+  const ok = fakePort()
+  assert.equal((await pressAskProposal(SHOW, SHOW.title, ok.port)).kind, 'done')
+  assert.deepEqual(ok.created, [{ title: SHOW.title, assignee: 'user_ito', due: null, folder: '営業部', files: ['営業部/提案.md'] }])
+  for (const [opts, kind] of [[{ openers: [] }, 'cannot-open'], [{ linkable: false }, 'not-linkable'], [{ openFails: true }, 'error']] as const) {
+    const f = fakePort(opts)
+    assert.equal((await pressAskProposal(SHOW, SHOW.title, f.port)).kind, kind)
+    assert.deepEqual(f.created, [], kind)
+  }
+  // A card the AI drew carries no document and asks nothing about one.
+  const plain = fakePort({ openers: [] })
+  assert.equal((await pressAskProposal(CARD, CARD.title, plain.port)).kind, 'done')
+  assert.equal(JSON.stringify(plain.created).includes('files'), false)
+})
+
+test('「人に見てもらう」: a stored card never brings a document back; where it is seen comes from its department', () => {
+  const stored = readAskProposalCard(SHOW)
+  assert.equal(stored?.title, SHOW.title)
+  assert.equal(stored && "material" in stored, false)
+  assert.deepEqual(showPlaceOf('営業部/資料/提案.md'), { folder: '営業部' })
+  assert.deepEqual(showPlaceOf('全体メモ.md'), { wholeCompany: true })
+})
+
 test('the card is read strictly and survives the history (a save and a restart)', () => {
   const part = { type: ASK_PROPOSAL_PART_TYPE, data: CARD }
   const { fields } = storedAppCardsOf([part])
@@ -166,17 +197,18 @@ function narrowingWith(isHanded: (id: string) => boolean) {
   return tomariTurnNarrowing({ isTomari: id => id === TOMARI, reads: () => [], isHanded })
 }
 
-async function recordToolsOf(narrowing: ReturnType<typeof narrowingWith>, conversationId: string) {
+async function recordToolsOf(narrowing: ReturnType<typeof narrowingWith>, conversationId: string, opts: { boundToRun?: boolean; noCard?: boolean } = {}) {
   const { access, calls } = fakeAccess()
+  if (opts.boundToRun) access.boundToRun = true
   const deps = {
     narrowing, records: { openTurnFor: async () => ({ access }) }, history: { get: () => undefined }, privateFolders: { readable: () => [] }, claudeCli: {}, shellEnv: {},
   } as unknown as ChatServerConfigDeps
-  const made = await createChatServerConfig(deps).createRecordTools!({ companyId: 'co', conversationId, agent: 'claude-code', actions: true, memberTurn: true, onAppCard: () => {} })
+  const made = await createChatServerConfig(deps).createRecordTools!({ companyId: 'co', conversationId, agent: 'claude-code', actions: true, memberTurn: true, ...(opts.noCard ? {} : { onAppCard: () => {} }) })
   assert.ok(made && !('unavailable' in made))
   return { tools: made, calls }
 }
 
-test('とまり and a consultation it handed work to refuse a create naming another person and get the card; an ordinary one does not', async () => {
+test('とまり and a consultation it handed work to refuse a create naming another person and get the card; an ordinary one too', async () => {
   const narrowing = narrowingWith(id => id === HANDED)
   for (const id of [TOMARI, HANDED]) {
     const { tools, calls } = await recordToolsOf(narrowing, id)
@@ -190,12 +222,20 @@ test('とまり and a consultation it handed work to refuse a create naming anot
   // The handed one keeps the rest of an ordinary consultation's tools.
   assert.deepEqual(turnToolsOf(narrowing, HANDED), TOMARI_HANDED_TOOLS)
   assert.equal(TOMARI_HANDED_TOOLS.webResearch && TOMARI_HANDED_TOOLS.browser && TOMARI_HANDED_TOOLS.actionsAtRequest && TOMARI_HANDED_TOOLS.ownTools === 'all', true)
-  // An ordinary consultation: as on 11/3 (a create for someone else goes to the server; no card tool).
+  // An ordinary consultation (U4, D7): the card too; its create keeps placement and goes to the server, which decides.
   const { tools, calls } = await recordToolsOf(narrowing, 'ordinary')
-  assert.ok(!tools.specs.some(s => s.name === 'records_propose_ask'))
+  assert.ok(tools.specs.some(s => s.name === 'records_propose_ask'))
   await tools.execute('records_create', { type: 'task', title: '見積を頼む', fields: { assignee: 'user_ito' } })
   assert.ok(calls.some(c => c.path === '/item' && c.method === 'POST'))
   assert.deepEqual(turnToolsOf(narrowing, 'ordinary'), CONSULTATION_TOOLS)
+  // Once only: とまり's own reads carry it, and the ordinary one is not added again.
+  assert.equal((await recordToolsOf(narrowing, TOMARI)).tools.specs.filter(s => s.name === 'records_propose_ask').length, 1)
+})
+
+test('no card tool where nobody presses it: a run-bound token (「AI の番」, a job, a step) or a turn that cannot show cards', async () => {
+  const narrowing = narrowingWith(() => false)
+  assert.ok(!(await recordToolsOf(narrowing, 'ordinary', { boundToRun: true })).tools.specs.some(s => s.name === 'records_propose_ask'))
+  assert.ok(!(await recordToolsOf(narrowing, 'ordinary', { noCard: true })).tools.specs.some(s => s.name === 'records_propose_ask'))
 })
 
 test('a handed answer that cannot be read narrows (never wider); とまり gets the nudge card, a handed consultation does not', async () => {

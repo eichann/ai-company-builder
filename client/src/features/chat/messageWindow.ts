@@ -27,3 +27,10 @@ export function windowStart(messages: ReadonlyArray<{ id: string }>, anchorId: s
 export function earlierAnchor(messages: ReadonlyArray<{ id: string }>, start: number, size = MESSAGE_WINDOW): string | null {
   return messages[Math.max(0, start - size)]?.id ?? null
 }
+
+/** `windowStart`, widened back to `showId` when that message is before it (a message asked to be shown: a card). */
+export function windowStartShowing(messages: ReadonlyArray<{ id: string }>, anchorId: string | null, showId: string | null): number {
+  const start = windowStart(messages, anchorId)
+  const at = showId === null ? -1 : messages.findIndex(message => message.id === showId)
+  return at >= 0 && at < start ? at : start
+}

@@ -1,13 +1,16 @@
 // ③ The small box after ［レビュー完了］ (とまり design §2-4 場面2, piece T13): 「AI に直してもらう」 or 「このまま（あとで）」.
 // Nothing starts until the member presses; other people's comments go only after their own ［伝える］ press, as outside
-// text. Shown only for a review main answered for (`reviewEnd.ts`: とまり shown). 「人に見てもらう…」 is stage 2 (U5):
-// it becomes one more button in `choose`, beside the two here.
+// text. Shown only for a review main answered for (`reviewEnd.ts`: とまり shown). 「人に見てもらう…」 (stage 2, U5, N19): the
+// members the server says could open the document, then the 「頼む案」 card (T8's) carrying it — created only on ［頼む］.
 import { useState } from 'react'
 import { Button, Callout } from '../../../shared/ui/primitives'
 import { TOMARI_REVIEW_MAX_CHARS, tomariReviewWords } from '../../../../shared/tomari-review'
 import type { TomariReviewResult } from '../../../../shared/tomari-review'
 import { handTomariReview } from '../api'
 import { closeReviewEnd, useReviewEnd, type ReviewEnd } from '../reviewEnd'
+import { readDocumentOpeners, type DocumentOpeners } from '../api/showToPerson'
+import { ShowToPerson } from './ShowToPerson'
+
 
 export function TomariReviewChoice({ filePath }: { filePath: string }) {
   const end = useReviewEnd(filePath)
@@ -15,7 +18,7 @@ export function TomariReviewChoice({ filePath }: { filePath: string }) {
   return end ? <ChoiceBox key={end.seq} end={end} /> : null
 }
 
-type Step = 'choose' | 'others' | 'sending' | 'later' | { done: TomariReviewResult }
+type Step = 'choose' | 'others' | 'sending' | 'later' | 'show' | { done: TomariReviewResult }
 
 const FAILED: Record<Exclude<TomariReviewResult, { ok: true }>['reason'], string> = {
   'not-shown': 'いまは AI に渡せません。',
@@ -34,6 +37,13 @@ function doneWords(result: Extract<TomariReviewResult, { ok: true }>, title: str
 
 function ChoiceBox({ end }: { end: ReviewEnd }) {
   const [step, setStep] = useState<Step>('choose')
+  const [openers, setOpeners] = useState<DocumentOpeners | null>(null)
+  // 「人に見てもらう…」: who could open the document is asked at the press.
+  const show = () => {
+    setStep('show')
+    setOpeners(null)
+    void readDocumentOpeners(end.companyId, end.document, end.userId).then(setOpeners, () => setOpeners({ kind: 'failed' }))
+  }
   const { own, others } = end.parts
   const close = () => closeReviewEnd(end.seq)
 
@@ -58,6 +68,7 @@ function ChoiceBox({ end }: { end: ReviewEnd }) {
         )}
         <div className="flex flex-wrap gap-1.5">
           <Button size="sm" variant="primary" onClick={() => (others.length > 0 ? setStep('others') : void send(false))}>AI に直してもらう</Button>
+          <Button size="sm" onClick={show}>人に見てもらう…</Button>
           <Button size="sm" variant="ghost" onClick={() => setStep('later')}>このまま（あとで）</Button>
         </div>
         <p className="mt-2 text-caption text-text-subtle">
@@ -77,6 +88,7 @@ function ChoiceBox({ end }: { end: ReviewEnd }) {
           <Button size="sm" variant="ghost" onClick={() => setStep('choose')}>戻る</Button>
         </div>
       </div>}
+      {step === 'show' && <ShowToPerson end={end} openers={openers} back={() => setStep('choose')} />}
       {step === 'sending' && <p className="text-text-muted" aria-live="polite">渡しています…</p>}
       {step === 'later' && <p className="text-text-muted">何も始めていません。レビューは「レビュー履歴」に残っています。<button type="button" className="ml-1 text-link" onClick={close}>閉じる</button></p>}
       {typeof step === 'object' && (step.done.ok

@@ -1,13 +1,13 @@
 import { useCallback, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from 'react'
 import {
   TOMARI_ASKED_WORDS, tomariAskedRows, tomariAskedSummary, tomariNextYourTurnSession, tomariSinceLines, tomariSinceShown,
-  type TomariAnswerResult, type TomariAskedView, type TomariLiveStatus,
+  type TomariAnswerResult, type TomariAskedRow, type TomariAskedView, type TomariLiveStatus,
 } from '../../../../shared/tomari-asked'
 import { useInterval } from '../../../shared/hooks/useInterval'
 import { useIpcEvent } from '../../../shared/hooks/useIpcEvent'
 import { useLatestRef } from '../../../shared/hooks/useLatestRef'
 import {
-  answerTomariAsked, getHandedConsultations, getTomariAsked, observeTomariHandoff, readAskedRecordTitles, subscribeTomari, tomariCardAnswered, type TomariAskedReads, type TomariAskedWrites,
+  answerTomariAsked, clearTomariAsked, getHandedConsultations, getTomariAsked, observeTomariHandoff, readAskedRecordTitles, subscribeTomari, tomariCardAnswered, type TomariAskedReads, type TomariAskedWrites,
 } from '../api'
 import { TomariAskedPanel, TomariSinceLines } from '../components/TomariAskedPanel'
 
@@ -19,8 +19,8 @@ interface Input {
   shown: boolean
   /** Today's status of each open consultation, by its id (the chat's, composed by the app). */
   live?: TomariLivePort
-  /** Opens a consultation in the chat (the app's). */
-  openConsultation?: (sessionId: string) => void
+  /** Opens a consultation in the chat (the app's); `messageId`: とまり's conversation shown at that message (a card's reply). */
+  openConsultation?: (sessionId: string, messageId?: string) => void
   ports?: { reads?: TomariAskedReads; writes?: TomariAskedWrites }
   /** The tag on a consultation とまり started (⑥). */
   tag: ReactNode
@@ -144,7 +144,15 @@ export function useTomariAsked({ companyId, scope, shown, live, openConsultation
     return outcomeWords(await answerTomariAsked(companyId, view.conversationId, requestId, words, writes))
   }, [companyId, view, writes])
 
-  const panel = view ? <TomariAskedPanel shown={rows.shown} more={rows.more} onOpen={openConsultation ?? noOpen} onAnswer={onAnswer} /> : null
+  const onClear = useCallback((requestId: string) => { if (companyId) void clearTomariAsked(companyId, requestId, writes) }, [companyId, writes])
+  // Opening a 済みました is looking at it: it is put away too (design: 済みました is told once, then leaves).
+  const onOpen = useCallback((row: TomariAskedRow) => {
+    if (row.open?.kind !== 'consultation') return
+    ;(openConsultation ?? noOpen)(row.open.sessionId, row.open.messageId ?? undefined)
+    if (row.clearable) onClear(row.id)
+  }, [openConsultation, onClear])
+
+  const panel = view ? <TomariAskedPanel shown={rows.shown} more={rows.more} onOpen={onOpen} onClear={onClear} onAnswer={onAnswer} /> : null
 
   const lastClosedAt = view?.lastClosedAt ?? null
   const sinceLines = useMemo(() => (lastClosedAt !== null && tomariSinceShown(lastClosedAt, now) ? tomariSinceLines(items, lastClosedAt, titles) : []),

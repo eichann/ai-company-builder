@@ -17,6 +17,8 @@ import { DRIVE_OVERWRITE_CARD } from '../../shared/drive-overwrite'
 import { appCardPart, type AppCardSink } from '../../shared/app-card'
 import type { WritingStyleKey } from '../../../shared/types/writing-style'
 import type { TurnTools } from '../../shared/turn-tools'
+import { askProposalProvider } from './ask-proposal-tool'
+import { handProposalProvider } from './hand-proposal-tool'
 
 export interface RecordToolProviderDeps {
   /** Google Drive (google-drive.md): only where the app can show Google Picker. */
@@ -112,8 +114,19 @@ export function recordToolProviders(deps: RecordToolProviderDeps, turn: RecordTo
   // A task's wait that is over (ai-turns.md): the wait-over step's one read of its task.
   providers.push((access, signal) => createTaskWaitTools(access, signal))
   // lane C ▲
-  // The turn's own reads, handed in with its narrowing (features/chat/narrowed-turn.ts).
+  // The turn's own reads, handed in with its narrowing (features/chat/narrowed-turn.ts: とまり's and a handed consultation's
+  // carry their 「頼む案」).
   if (turn.reads) providers.push(...turn.reads)
+  // Any other consultation the member is in asks another person through the 「頼む案」 card too (とまり design D7, piece U4:
+  // the server refuses the AI's create naming someone else, `AI_ASKS_BY_CARD`). Not in a run (「AI の番」, a job, a step):
+  // nobody is there to press it.
+  else if (turn.onAppCard) {
+    const ask = askProposalProvider(turn.companyId, { conversationId: turn.conversationId ?? null, onAppCard: turn.onAppCard })
+    providers.push((access, signal, t) => (access.boundToRun === true ? Promise.resolve(null) : ask(access, signal, t)))
+  }
+  // Handing a record to another member (担当を替える, 見てもらう …) is the member's press on the 「渡す案」 card (owner decision
+  // 2026-12-01: the server refuses the AI's, `AI_HANDS_BY_CARD`); offered only in a turn the member started (the provider asks).
+  if (turn.onAppCard) providers.push(handProposalProvider(turn.companyId, { conversationId: turn.conversationId ?? null, onAppCard: turn.onAppCard }))
   // A scheduled job's run (jobs.md): its one report, only in the consultation main holds the run for.
   const report = turn.conversationId ? deps.jobReport?.(turn.conversationId) ?? null : null
   if (report) providers.push(() => Promise.resolve(createJobReportTools(report)))

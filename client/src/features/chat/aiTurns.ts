@@ -385,6 +385,8 @@ export interface ConsultationHold {
   lastReplyAsks?: boolean
   /** Every user message of the conversation (the app's first one of an automatic run included). */
   userMessageIds: readonly string[]
+  /** Every user message is the app's automatic start (automatic-start.ts) — none is the member's; absent = unknown (no). */
+  onlyAutomatic?: boolean
   /** It is the tab shown in front. */
   shown: boolean
 }

@@ -12,7 +12,11 @@
  * - ⑥ only consultations とまり really started (not a waiting placeholder) are tagged;
  * - the settle card (T9) is one 「頼んだこと」 with one card to press; the member's answer takes the count to 0 (済みました),
  *   and another card id creates nothing;
- * - main hands nothing where the gate does not show とまり, and closing the app notes the time for ④.
+ * - main hands nothing where the gate does not show とまり, and closing the app notes the time for ④;
+ * - every row is named by what it is — a consultation's or a readable record's title, a card by its kind's fixed name, else
+ *   a fixed word for what it is — never the heading's 「頼んだこと」; a card row opens とまり's conversation at its message; a
+ *   handed consultation gone from this PC opens nothing and says so; 済みました leaves after a day or once put away
+ *   (［確認した］ / opened), kept across a later put, and shows again if the request moves.
  */
 import { test, after } from 'node:test'
 import assert from 'node:assert/strict'
@@ -38,7 +42,8 @@ const MIN = 60_000
 const NOW = 1_800_000_000_000
 
 const item = (over: Partial<TomariAskedItem> & Pick<TomariAskedItem, 'id' | 'state'>): TomariAskedItem => ({
-  since: NOW - MIN, askedAt: NOW - 60 * MIN, handoff: null, recordIds: [], recordStates: [], relays: [], unpressedCards: 0, consultationTitle: null, ...over,
+  since: NOW - MIN, askedAt: NOW - 60 * MIN, handoff: null, recordIds: [], recordStates: [], relays: [], unpressedCards: 0, consultationTitle: null,
+  consultationFound: true, messageId: null, cardName: null, cleared: false, ...over,
 })
 const asking = (sessionId: string, kind: TomariLiveStatus['kind'], line = '') => new Map<string, TomariLiveStatus>([[sessionId, { state: 'needs-you', kind, line }]])
 const rowsOf = (items: TomariAskedItem[], live = new Map<string, TomariLiveStatus>(), titles: Record<string, string | null> | undefined = {}, now = NOW) =>
@@ -64,7 +69,7 @@ test('rows follow T1\'s order — the longest waiting あなたの番です firs
     item({ id: 'b', state: 'yourTurn', since: NOW - 50 * MIN, handoff: { sessionId: 's-b', status: 'needsYou', lastMoveAt: null } }),
   ], null), 's-b', '⌘K opens the one waiting longest')
   // A card in とまり's own conversation opens there (nothing to take the member to otherwise).
-  assert.equal(shown[1].open, 'tomari-home')
+  assert.deepEqual(shown[1].open, { kind: 'consultation', sessionId: 'tomari-home', messageId: null })
   assert.equal(tomariNextYourTurnSession([item({ id: 'c', state: 'yourTurn', since: NOW - 5 * MIN, unpressedCards: 1 })], 'tomari-home'), 'tomari-home')
 })
 
@@ -110,7 +115,7 @@ test('a row and 「昨日から」 never name a record the member cannot read no
   assert.deepEqual(tomariSinceLines([{ ...readable, since: closedAt - 1 }], closedAt, titles), [])
   // A row: the readable title, never the unreadable one.
   const rows = rowsOf([readable, unreadable], new Map(), titles)
-  assert.deepEqual([...rows.shown].sort((x, y) => x.id.localeCompare(y.id)).map(r => r.name), ['見積もりの件', null])
+  assert.deepEqual([...rows.shown].sort((x, y) => x.id.localeCompare(y.id)).map(r => r.name), ['見積もりの件', 'とまりの会話で頼んだこと'])
   // Shown three hours after closing, or on another day; not before.
   assert.equal(tomariSinceShown(NOW - TOMARI_SINCE_GAP_MS, NOW), true)
   assert.equal(tomariSinceShown(null, NOW), false)
@@ -266,7 +271,7 @@ test('main hands nothing where the gate does not show とまり, ids only otherw
   assert.equal(await w.call('tomari:asked', { sender: { id: 9 } }, 'co1'), null, 'main window only')
   const view = (await w.call('tomari:asked', w.main, 'co1')) as { conversationId: string; items: TomariAskedItem[] }
   assert.equal(view.conversationId, TOMARI)
-  assert.deepEqual(Object.keys(view.items[0]).sort(), ['askedAt', 'consultationTitle', 'handoff', 'id', 'recordIds', 'recordStates', 'relays', 'since', 'state', 'unpressedCards'])
+  assert.deepEqual(Object.keys(view.items[0]).sort(), ['askedAt', 'cardName', 'cleared', 'consultationFound', 'consultationTitle', 'handoff', 'id', 'messageId', 'recordIds', 'recordStates', 'relays', 'since', 'state', 'unpressedCards'])
   w.tick(MIN)
   // Another account signed in since: its file is not stamped with what the first one was shown.
   w.signInAs('user_b')
@@ -347,4 +352,89 @@ test('the pinned row\'s line: what waits by state and count in T1\'s order and w
   assert.equal(tomariAskedSummary(items, NOW), 'あなたの番 1件・進めています 2件')
   // More kinds than fit: the most pressing two, the rest counted (never a phrase cut in the middle).
   assert.equal(tomariAskedSummary([...items, item({ id: 's', state: 'stopped' }), item({ id: 'r', state: 'result' })], NOW), '止まりました 1件・あなたの番 1件・ほか 3件')
+})
+
+// ---- names, ［開く］ and putting 済みました away (owner report on 0.5.0, 2026-12-01) ----
+
+test('every row is named by what it is, never the heading\'s 「頼んだこと」', () => {
+  const rows = rowsOf([
+    item({ id: 'card-a', state: 'done', messageId: 'm2', cardName: 'まとめて片づける案' }),
+    item({ id: 'h', state: 'waiting', handoff: { sessionId: null, status: 'queued', lastMoveAt: null } }),
+    item({ id: 'x', state: 'done' }),
+    item({ id: 'named', state: 'working', handoff: { sessionId: 's-1', status: 'working', lastMoveAt: NOW }, consultationTitle: '会議の準備', cardName: 'まとめて片づける案' }),
+  ])
+  const names = Object.fromEntries([...rows.shown, ...rows.more].map(r => [r.id, r.name]))
+  assert.deepEqual(names, { 'card-a': 'まとめて片づける案', h: 'とまりが渡した相談', x: 'とまりの会話で頼んだこと', named: '会議の準備' })
+  // 「昨日から」 names a card by its kind too.
+  assert.deepEqual(tomariSinceLines([item({ id: 'card-b', state: 'yourTurn', since: NOW, cardName: '頼む案' })], NOW - MIN, {}).map(l => l.names), [['頼む案']])
+})
+
+test('［開く］: a card opens とまり\'s conversation at its message; a handed consultation gone from this PC opens nothing and says so', () => {
+  const [card] = rowsOf([item({ id: 'card-a', state: 'yourTurn', unpressedCards: 1, messageId: 'm2', cardName: '頼む案' })]).shown
+  assert.deepEqual(card.open, { kind: 'consultation', sessionId: 'tomari-home', messageId: 'm2' })
+  const handed = { sessionId: 's-gone', status: 'needsYou' as const, lastMoveAt: null }
+  const [gone] = rowsOf([item({ id: 'g', state: 'yourTurn', handoff: handed, consultationFound: false })]).shown
+  assert.deepEqual(gone.open, { kind: 'gone' })
+  // ⌘K never takes the member to a consultation that is not there.
+  assert.equal(tomariNextYourTurnSession([item({ id: 'g', state: 'yourTurn', handoff: handed, consultationFound: false })], 'tomari-home'), null)
+  // Main: a handed consultation missing from this PC's history is not found; a read that failed is not called gone.
+  const entry = (id: string, sessionId: string) => ({ id, askedAt: 1, messageId: null, handoff: { sessionId, status: 'finished' as const, resultSeen: true, startedAt: 1, lastMoveAt: 1 }, recordIds: [], recordStates: [], unpressedCards: 0, state: 'done' as const, since: 1 })
+  const items = tomariAskedItems({ requests: [entry('a', 'there'), entry('b', 'deleted'), entry('c', 'throws')], relays: [] }, id => {
+    if (id === 'throws') throw new Error('history unreadable')
+    return id === 'there' ? '' : null
+  })
+  assert.deepEqual(items.map(i => i.consultationFound), [true, false, true])
+})
+
+test('済みました leaves after a day or once put away; a put keeps it away; it shows again when the request moves', async () => {
+  const w = world()
+  const finished = () => assert.equal(w.handle().putRequest({
+    id: 'q1', askedAt: NOW - 60 * MIN, messageId: null, records: [], unpressedCards: 0,
+    handoff: { sessionId: 's-prop', status: 'finished', resultSeen: true, startedAt: NOW - 60 * MIN, lastMoveAt: NOW },
+  }), true)
+  const rowsNow = async (at = NOW) => {
+    const view = (await w.call('tomari:asked', w.main, 'co1')) as { items: TomariAskedItem[] }
+    return rowsOf(view.items, undefined, {}, at).shown.map(r => [r.id, r.state])
+  }
+  // Put away only while 済みました, from the main window, where とまり is shown.
+  w.yourTurn('q1')
+  assert.equal(await w.call('tomari:clearAsked', w.main, 'co1', 'q1'), false, 'not 済みました')
+  finished()
+  assert.deepEqual(await rowsNow(), [['q1', 'done']])
+  // Never forever: a 済みました nobody put away leaves after its day.
+  assert.deepEqual(await rowsNow(NOW + TOMARI_DONE_SHOWN_MS), [])
+  assert.equal(await w.call('tomari:clearAsked', { sender: { id: 9 } }, 'co1', 'q1'), false, 'main window only')
+  w.gate(false)
+  assert.equal(await w.call('tomari:clearAsked', w.main, 'co1', 'q1'), false, 'とまり not shown')
+  w.gate(true)
+  w.tick(MIN)
+  assert.equal(await w.call('tomari:clearAsked', w.main, 'co1', 'q1'), true)
+  assert.deepEqual(await rowsNow(), [], 'put away before its day is over')
+  // Its owner puts the same facts again (a status seen again): still away.
+  finished()
+  assert.deepEqual(await rowsNow(), [])
+  // The request moves again (its consultation asks something), then is done again: it shows again.
+  w.tick(MIN)
+  w.yourTurn('q1')
+  assert.deepEqual(await rowsNow(), [['q1', 'yourTurn']])
+  w.tick(MIN)
+  finished()
+  assert.deepEqual(await rowsNow(), [['q1', 'done']], 'a new 済みました is told again')
+})
+
+test('a card 「頼んだこと」 from main is named by its kind and opens at the card\'s message', async () => {
+  const w = world()
+  const card = { id: 'card1', companyId: 'co1', conversationId: TOMARI, items: [{ recordId: 'task-aaaaaa', action: 'complete', label: '完了にする', version: 3 }], at: new Date(NOW).toISOString() }
+  const messages: TomariMessage[] = [
+    { id: 'm1', role: 'user', content: '3件とも終わりにして', timestamp: new Date(NOW).toISOString() },
+    { id: 'm2', role: 'assistant', content: 'カードから片づけられます', timestamp: new Date(NOW).toISOString(), settleProposals: [card] },
+  ]
+  // As T10's save does: the conversation is stored, then its cards become 「頼んだこと」.
+  assert.equal(w.handle().saveConversation({ messages, draft: '', agentSession: null }), true)
+  w.asked.conversationSaved(w.handle(), messages)
+  const view = (await w.call('tomari:asked', w.main, 'co1')) as { conversationId: string; items: TomariAskedItem[] }
+  assert.deepEqual(view.items.map(i => [i.id, i.cardName, i.messageId]), [['card-card1', 'まとめて片づける案', 'm2']])
+  const [row] = tomariAskedRows(view.items, { now: NOW, live: () => undefined, titles: {}, home: view.conversationId }).shown
+  assert.equal(row.name, 'まとめて片づける案')
+  assert.deepEqual(row.open, { kind: 'consultation', sessionId: TOMARI, messageId: 'm2' })
 })

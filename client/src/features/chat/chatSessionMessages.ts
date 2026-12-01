@@ -9,6 +9,7 @@ import { restoreTextWithChoices, storedChoiceFromPart, storedSteerFromPart, type
 import { RESTORED_TOOL_PART_TYPE, TOOL_MARKER_RE, restoredToolLine, storedToolLine, type StoredToolLine } from '../../../shared/tool-display'
 import { toolRowOf } from './toolRows'
 import { appInstructionOf, appSentOf, readAppInstruction } from '../../../shared/app-instruction'
+import { isAutomaticStartText } from '../../../shared/automatic-start'
 import { appLineOf } from '../../../shared/own-words'
 import { droppedRecordsOf, readDroppedRecords } from '../../../shared/record-drop'
 import { relayMarkOf } from '../../../shared/relay'
@@ -193,6 +194,11 @@ export function messageText(msg: UIMessage): string {
     if (part.type === 'text') text += part.text
   }
   return text
+}
+
+/** The app's automatic first message (automatic-start.ts): its instructions to the AI, never the member's words. */
+export function isAutomaticStartMessage(msg: UIMessage): boolean {
+  return msg.role === 'user' && appSentOf(msg) && isAutomaticStartText(messageText(msg))
 }
 
 /** A new conversation's first message: the assistant's greeting (id '1'). */

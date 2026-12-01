@@ -21,6 +21,7 @@ import type { ChatWindowsChange, HiddenStartRequest } from '../shared/chat-windo
 import type { RelayOffer } from '../shared/relay'
 import type { RelayCardStatus } from '../shared/relay-card'
 import { emitter, installElectronAPI } from './ui/fixtures/electron-api'
+import { inboxTriageFirstMessage } from '../shared/ai-turn-steps/inbox-triage'
 import { commands, runCommand } from '../src/shared/commands/commands'
 import { TaskListPanel } from '../src/features/tasks/components/TaskListPanel'
 import { useTaskList } from '../src/features/tasks/hooks/useTaskList'
@@ -62,6 +63,9 @@ import { useTabArrangement } from '../src/features/editor/hooks/useTabArrangemen
 //                  the full list below. task-0000aa has two consultations, task-0000cc none; no ?focus = no record open.
 //                  &links=1 adds links besides the main topics (RECORD_LINKS).
 //                  「AIに相談する」 then starts a consultation with the record's chip above the input (× takes it off).
+//   ?history=automatic  enough consultations that the list scrolls, with four open ones the app started about a 来た連絡
+//                  and the member never wrote in (「AI が自動で進めた相談」); auto-0's 来た連絡 is settled, so its consultation
+//                  goes to 終わったもの at the first check; opening one shows 「アプリが自動で始めた相談です」, not the instructions
 //   ?tomari=1      とまり's conversation pinned at the top of the list (tests/tomari-preview-ui.tsx; __acbTomari records the presses)
 //   ?talk=1        with ?tomari=1: T11's ways to call とまり beside the chat (the inbox's box, other fields, ⌘K, the strip);
 //                  ?shown=no: T10's gate says no; ?callkey=<json>: the member's chosen key
@@ -84,6 +88,22 @@ const editHistory = params.get('history') === 'edit'
 // Enough closed conversations that the 「AIへの相談」 list scrolls (sticky group headings).
 const manyHistory = params.get('history') === 'many'
 const topicOn = params.get('topic') === '1'
+const automaticHistory = params.get('history') === 'automatic'
+// history=automatic: the app's own first message (the inbox step's, as the runner sends it) and which 来た連絡 are settled.
+const AUTO_TITLES = ['見積のお願い', '打ち合わせ日程のご相談', '請求書送付のお知らせ', 'セミナーのご案内']
+const AUTO_SETTLED = new Set(['interaction-auto0000'])
+const autoStart = (i: number) => inboxTriageFirstMessage({ id: `interaction-auto${i}000`, title: AUTO_TITLES[i] }, 2)
+function autoSummary(i: number) {
+  const at = new Date(now - (i + 1) * 600_000).toISOString()
+  return { id: `auto-${i}`, companyId: 'preview-company', title: `来た連絡「${AUTO_TITLES[i]}」の判断`, messageCount: 2, sent: true, preview: '返事のお願いにしました。', createdAt: at, updatedAt: at, aiOnly: true as const, automaticRecordId: `interaction-auto${i}000` }
+}
+function autoSession(i: number) {
+  const summary = autoSummary(i)
+  return { ...summary, revision: 1, messages: [
+    { id: `auto-${i}-u`, role: 'user', content: autoStart(i), timestamp: summary.updatedAt, appSent: true },
+    { id: `auto-${i}-a`, role: 'assistant', content: '返事のお願いにしました。', timestamp: summary.updatedAt },
+  ] }
+}
 const recordHistory = params.get('history') === 'record'
 // history=many: 終わった相談 4 is about a やること (in a 案件), 6 about one the member cannot read, 7 about a 案件.
 const MANY_TOPICS: Record<number, string> = { 3: 'task-0000aa', 5: 'task-0000ff', 6: 'deal-0000bb' }
@@ -160,6 +180,10 @@ function manySession(i: number) {
     { id: `mu${i}`, role: 'user', content: 'まとめて', timestamp: at },
     { id: `ma${i}`, role: 'assistant', content: '以上です。', timestamp: at },
   ] }
+}
+if (automaticHistory) {
+  const tabs = [{ title: '見積書の相談', sessionId: 'closed-0' }, ...AUTO_TITLES.map((_, i) => ({ title: `来た連絡「${AUTO_TITLES[i]}」の判断`, sessionId: `auto-${i}` }))]
+  try { localStorage.setItem('chatTabs:preview-company', JSON.stringify({ tabs, activeIndex: 0 })) } catch { /* preview only */ }
 }
 if (editHistory) {
   try { localStorage.setItem('chatTabs:preview-company', JSON.stringify({ tabs: [{ title: '見積書の相談', sessionId: 'edit-history' }], activeIndex: 0 })) } catch { /* preview only */ }
@@ -369,17 +393,21 @@ installElectronAPI({
   getAuthMode: async () => agent,
   hasApiKey: async () => false,
   getCodexStatus: async () => ({ available: true, authenticated: true, models: [{ id: 'gpt-5.5-codex', label: 'GPT-5.5-Codex', efforts: ['low', 'medium', 'high'], defaultEffort: 'medium', isDefault: true }] }) as CodexStatus,
-  getChatSessionSummaries: async () => manyHistory ? Array.from({ length: 30 }, (_, i) => ({ id: `closed-${i}`, companyId: 'preview-company', title: `終わった相談 ${i + 1}`, ...(MANY_TOPICS[i] ? { topicRecordId: MANY_TOPICS[i] } : {}), messageCount: 2, sent: true, preview: '以上です。', createdAt: new Date(now - (i + 1) * 3_600_000).toISOString(), updatedAt: new Date(now - (i + 1) * 3_600_000).toISOString() })) as never
+  getChatSessionSummaries: async () => automaticHistory ? [...AUTO_TITLES.map((_, i) => autoSummary(i)), ...Array.from({ length: 30 }, (_, i) => ({ id: `closed-${i}`, companyId: 'preview-company', title: `終わった相談 ${i + 1}`, messageCount: 2, sent: true, preview: '以上です。', createdAt: new Date(now - (i + 10) * 3_600_000).toISOString(), updatedAt: new Date(now - (i + 10) * 3_600_000).toISOString() }))] as never
+    : manyHistory ? Array.from({ length: 30 }, (_, i) => ({ id: `closed-${i}`, companyId: 'preview-company', title: `終わった相談 ${i + 1}`, ...(MANY_TOPICS[i] ? { topicRecordId: MANY_TOPICS[i] } : {}), messageCount: 2, sent: true, preview: '以上です。', createdAt: new Date(now - (i + 1) * 3_600_000).toISOString(), updatedAt: new Date(now - (i + 1) * 3_600_000).toISOString() })) as never
     : recordHistory ? [...RECORD_HISTORY.map(recordSummary), ...savedHere.values()] as never
     : longHistory ? [{ id: 'long-history', companyId: 'preview-company', title: '長い相談（240件）', messageCount: 240, preview: '以上です。', createdAt: new Date(now).toISOString(), updatedAt: new Date(now).toISOString() }] as never
     : editHistory ? [{ id: 'edit-history', companyId: 'preview-company', title: '見積書の相談', topicRecordId: topicOn ? 'task-0000aa' : 'task-0000ed', messageCount: 4, preview: '単価を10月版にしました。', createdAt: new Date(now).toISOString(), updatedAt: new Date(now).toISOString() }] as never : [],
   searchChatSessions: async () => [],
   // What the company server lets this member read of those topics: task-0000ff is not readable.
   getConsultationTopics: async (_company, ids) => ({ success: true, topics: Object.fromEntries(ids.map(id => {
+    if (automaticHistory && id.startsWith('interaction-auto')) return [id, { own: { id, title: '来た連絡', thing: 'task' as const, typeLabel: null, kindName: '連絡', final: AUTO_SETTLED.has(id) }, bundle: null }]
     const r = settleRecords.get(id)
     return [id, r ? { own: { id, title: r.title, thing: 'task' as const, typeLabel: null, kindName: 'やること', stateLabel: r.stateLabel }, bundle: null } : TOPICS[id] ?? null]
   })) }),
-  getChatSession: async (_company: string, id: string) => longHistory && id === 'long-history' ? longSession() as ChatSession
+  getChatSession: async (_company: string, id: string) => automaticHistory && /^auto-\d$/.test(id) ? autoSession(Number(id.slice(5))) as ChatSession
+    : automaticHistory && /^closed-\d+$/.test(id) ? manySession(Number(id.slice(7))) as ChatSession
+    : longHistory && id === 'long-history' ? longSession() as ChatSession
     : editHistory && id === 'edit-history' ? editSession() as ChatSession
       : manyHistory && /^closed-\d+$/.test(id) ? manySession(Number(id.slice(7))) as ChatSession
         : recordHistory ? (restoredDraft && id === 'rec-draft' ? restoredDraftSession() : recordSession(id)) as ChatSession | null : null,
