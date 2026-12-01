@@ -25,7 +25,8 @@
 import { canReadPrivateScope, findPrivateScope, FULL_ACCESS_ROLES, isSameOrAncestorPath, normalizeScopePath, type ScopeWithRules } from '../../shared/core/permissions'
 import { pathKey } from '../../shared/core/paths'
 import { VIEWERS_LIMITS, viewersLabel, type ViewersLabel } from '../../shared/core/viewers'
-import type { ViewersAnswer } from '../../shared/types/viewers'
+import type { CanOpenAnswer, ViewersAnswer } from '../../shared/types/viewers'
+import { fileLinkPath, isPersonalPath } from '../../shared/core/records'
 import type { AccountDirectory } from '../ports/accounts'
 import type { CompanyDataSource } from '../ports/company-data'
 import type { MembershipRepository } from '../ports/memberships'
@@ -38,7 +39,12 @@ export interface ViewersDeps {
   companyData: CompanyDataSource
   memberships: MembershipRepository
   accounts: AccountDirectory
+  /** Whether the company has the shared folder (server.md "Companies without a shared folder"); absent = it has. */
+  hasCompanyFolder?: (companyId: string) => boolean
 }
+
+/** The one answer for every path that is not answered (owner decision B: nothing tells them apart). */
+const NOBODY: CanOpenAnswer = Object.freeze({ canOpen: [], linkable: false }) as CanOpenAnswer
 
 const isObject = (v: unknown): v is Record<string, unknown> => !!v && typeof v === 'object' && !Array.isArray(v)
 const stringList = (v: unknown, max: number): string[] | null | 'too-many' => {
@@ -183,6 +189,35 @@ export function createViewersService(deps: ViewersDeps) {
         }
       }
       return ok(out)
+    },
+
+    /**
+     * POST …/viewers/can-open { path, userIds } (とまり design N19, piece U5: 「人に見てもらう」): which of the asked members
+     * could open a file the caller reads — told to the caller alone, ids only (names come from the member list the caller
+     * already has). Every path the caller does not read (a private folder they are not in, a place denied, one that is
+     * not there), a `.personal/` one (on the caller's Mac only) and a company without the shared folder (a path on one
+     * PC) answer exactly `NOBODY`, so the answer never tells them apart nor names a place. Readers are `recordReader`
+     * over every folder — the caller reads every private folder above the path, so nothing hidden from them is used.
+     * `linkable`: a やること may link it (never a file inside a private folder: records.md "Linking files later").
+     */
+    canOpen(member: Member, body: unknown): Outcome<CanOpenAnswer> {
+      if (!isObject(body) || typeof body.path !== 'string' || body.path.length === 0 || body.path.length > 1000) {
+        return refuse('bad-request', 'Body must be { path: string, userIds: string[] }')
+      }
+      const userIds = stringList(body.userIds, VIEWERS_LIMITS.people)
+      if (userIds === null) return refuse('bad-request', 'Body must be { path: string, userIds: string[] }')
+      if (userIds === 'too-many') return refuse('bad-request', `At most ${VIEWERS_LIMITS.people} people at once`)
+      const path = fileLinkPath(body.path)
+      if (path === null || isPersonalPath(path)) return ok(NOBODY)
+      if (deps.hasCompanyFolder && !deps.hasCompanyFolder(member.companyId)) return ok(NOBODY)
+      const all = deps.companyData.forCompany(member.companyId).scopes.listWithRules()
+      if (!recordReader(member, all).file(path)) return ok(NOBODY)
+      const roles = new Map(deps.memberships.listByCompany(member.companyId).map(m => [m.user_id, m.role]))
+      const canOpen = userIds.filter(userId => {
+        const role = roles.get(userId)
+        return role !== undefined && recordReader({ companyId: member.companyId, userId, role }, all).file(path)
+      })
+      return ok({ canOpen, linkable: findPrivateScope(all, path) === null })
     },
   }
 }

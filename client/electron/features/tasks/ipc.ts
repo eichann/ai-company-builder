@@ -753,6 +753,9 @@ export function createTasksApi(deps: TasksDeps) {
       if (input.whenDone != null && input.whenDone !== 'notify' && input.whenDone !== 'check') return BAD_INPUT
       if (input.bundleId != null && (typeof input.bundleId !== 'string' || !RECORD_ID_RE.test(input.bundleId))) return BAD_INPUT
       if (input.meetingId != null && (typeof input.meetingId !== 'string' || !RECORD_ID_RE.test(input.meetingId))) return BAD_INPUT
+      // Linked documents (U5): company paths only — the server still decides who may link what.
+      const files = input.files == null ? [] : Array.isArray(input.files) && input.files.length <= 10 ? input.files.map(f => (typeof f === 'string' ? fileLinkPath(f) : null)) : [null]
+      if (files.some(f => f === null)) return BAD_INPUT
       const folder = input.folder == null || input.folder === '' ? null : typeof input.folder === 'string' ? fileLinkPath(input.folder) : null
       if (input.folder != null && input.folder !== '' && !folder) return BAD_INPUT
       const id = await myId()
@@ -767,7 +770,7 @@ export function createTasksApi(deps: TasksDeps) {
         if (input.whenDone === 'check') fields.reviewer = id
       }
       const meetingId = input.meetingId ?? null
-      const links = { ...(input.bundleId ? { bundle: input.bundleId } : {}), ...(meetingId ? { meeting: meetingId } : {}) }
+      const links = { ...(input.bundleId ? { bundle: input.bundleId } : {}), ...(meetingId ? { meeting: meetingId } : {}), ...(files.length > 0 ? { files: files as string[] } : {}) }
       const body = {
         type: 'task', title, fields,
         // For a 案件・プロジェクト the server gives it that 案件's 見える範囲 (records.md "A task and its

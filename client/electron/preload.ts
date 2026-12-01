@@ -245,6 +245,7 @@ const api: ElectronAPI = {
   getWorkSwitches: (companyId: string) => invoke('workSwitches:get', companyId),
   setWorkSwitch: (companyId: string, which: WorkSwitch, on: boolean) => invoke('workSwitches:set', companyId, which, on),
   getViewers: (companyId: string, query: ViewersQuery) => invoke('viewers:get', companyId, query),
+  canMembersOpen: (companyId: string, companyPath: string, userIds: string[]) => invoke('viewers:canOpen', companyId, companyPath, userIds),
   recreatePluginOperation: (companyId: string, pluginId: string, operationId: string, confirm: boolean, conversationId?: string) =>
     invoke('pluginOperations:recreate', companyId, pluginId, operationId, confirm, conversationId),
   getCalendarToday: (companyId: string, options?: CalendarTodayOptions) => invoke('calendar:today', companyId, options),

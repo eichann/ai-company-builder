@@ -79,4 +79,4 @@ export function viewersLabel(input: ViewersInput): ViewersLabel {
 }
 
 /** At most this many records and this many files in one request. */
-export const VIEWERS_LIMITS = Object.freeze({ records: 200, files: 200 })
+export const VIEWERS_LIMITS = Object.freeze({ records: 200, files: 200, people: 200 })

@@ -1175,7 +1175,22 @@ Files, research, Skills and browser work go from とまり to an ordinary consul
 
 - **Only where とまり is shown**: after ［レビュー完了］ the renderer asks `tomari:reviewTarget` (T10's gate; null → no
   box, the review ends as before). The box: 「AI に直してもらう」／「このまま（あとで）」; stage 1 asks every time (D23).
-  「人に見てもらう…」 (U5) is one more button there later. **Nothing starts until a press.**
+  「人に見てもらう…」 (U5) is the third button. **Nothing starts until a press.**
+- **「人に見てもらう…」** (とまり design N19, piece U5; `components/ShowToPerson.tsx`, `api/showToPerson.ts`
+  `readDocumentOpeners`, `client/shared/show-to-person.ts`): its press asks, with the member's session, the member list
+  (`absences:get`) and the server which of the others could open the document (`viewers:canOpen`, `records.md` "Who can
+  see it": answered only for a file the member reads, ids only, never a place). **Only those are offered** — never the
+  member, never anyone the server did not name, nobody when either read fails, and nobody when a やること may not link the
+  document (a private folder's: 「…資料を開ける人に、直接知らせてください」). Choosing one draws T8's 「頼む案」 card
+  (`AskProposalCard`, heading 「見てもらう案」; `material` = the document, title 「『<name>』を見る」, seen by the document's
+  department — `showPlaceOf` — or the whole company for a file at the top). Its ［頼む］ (`pressAskProposal`,
+  `src/features/chat/api/askProposal.ts`) asks the server again for that person and `linkable` before `tasks:create` with
+  `files: [document]`: someone who lost access meanwhile → 「この人はいま、この資料を開けません。何も作っていません。」, nothing
+  created. Not remembered: each review end asks again (D23). The whole box (`TomariReviewChoice`) loads lazily from
+  `app/editorReviewFrame.ts` (the startup bundle). Tests: `tests/ui/doc-review.spec.ts` 「「人に見てもらう…」…」 (only who can
+  open it, the member and a non-opener never; ［頼む］ asks again and links it; lost access meanwhile and a document that
+  cannot be linked create nothing), `src/features/tomari/api/showToPerson.test.ts`, `tests/tomari-ask-proposals.test.ts`
+  「「人に見てもらう」…」, `tests/tasks-list.test.ts` 「「人に見てもらう」 (U5)…」 — mutation-checked.
 - **What goes**: the member's own comments of the review just completed (not resolved, written under the reviewer's own
   name), each body verbatim and the words it is about quoted as an outside title — listed in the box before any press.
   Other people's completed reviews' comments, a comment someone else put into the member's file, and every reply

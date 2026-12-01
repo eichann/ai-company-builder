@@ -296,7 +296,7 @@ test('switching documents while the previous one still loads shows only the curr
 })
 
 // ③ とまり's choice after ［レビュー完了］ (piece T13, `features/tomari/components/TomariReviewChoice.tsx`).
-type TomariSeen = { targets: string[]; marks: Array<{ conversationId: string; text: string }>; handed: Array<{ document: string; words: string; mark: string }> }
+type TomariSeen = { targets: string[]; marks: Array<{ conversationId: string; text: string }>; handed: Array<{ document: string; words: string; mark: string }>; canOpenAsked: Array<{ document: string; ids: string[] }>; created: unknown[] }
 const tomariSeen = (page: Page) => page.evaluate(() => (window as unknown as { __acbTomari: TomariSeen }).__acbTomari)
 const choice = (page: Page) => page.getByRole('region', { name: 'レビューが終わりました' })
 
@@ -397,4 +397,51 @@ test('「ほかの人のコメントも伝える」 puts them in the outside-tex
   expect(words.indexOf('根拠となる数字を添えてください')).toBeGreaterThan(block)
   expect(words.indexOf('【ほかの人のコメントと返信ここまで】')).toBeGreaterThan(words.indexOf('根拠となる数字を添えてください'))
   expectNoPageErrors(state)
+})
+
+// 「人に見てもらう…」 (とまり design N19, piece U5): only the people the server says could open the document are offered;
+// nothing is created before ［頼む］, which asks the server again and links the document.
+test('「人に見てもらう…」 offers only who could open the document; ［頼む］ asks again and links it', async ({ page }) => {
+  const state = await openPreview(page, 'doc-review', { tomari: 'maker' })
+  const completed = await reviewAndComplete(page)
+  await choice(page).getByRole('button', { name: '人に見てもらう…' }).click()
+  // 伊藤 cannot open it: not offered. The member themself is never asked about.
+  await expect(choice(page).getByRole('button', { name: '佐藤さん' })).toBeVisible()
+  await expect(choice(page).getByRole('button', { name: '伊藤さん' })).toHaveCount(0)
+  await expect(choice(page).getByRole('button', { name: '山田さん' })).toHaveCount(0)
+  let seen = await tomariSeen(page)
+  expect(seen.canOpenAsked).toEqual([{ document: '営業部/提案書.md', ids: ['u-sato', 'u-ito'] }])
+  await choice(page).getByRole('button', { name: '佐藤さん' }).click()
+  const card = choice(page).getByRole('group', { name: '見てもらう案' })
+  await expect(card).toContainText('営業部/提案書.md')
+  await expect(card).toContainText('「提案書.md」を見る')
+  expect((await tomariSeen(page)).created).toEqual([])
+  await card.getByRole('button', { name: '頼む' }).click()
+  await expect(card).toContainText('佐藤さんに頼みました')
+  seen = await tomariSeen(page)
+  expect(seen.created).toEqual([{ title: '「提案書.md」を見る', assignee: 'u-sato', due: null, folder: '営業部', files: ['営業部/提案書.md'] }])
+  expect(seen.canOpenAsked).toHaveLength(2)
+  expect(await disk(page)).toEqual(completed)
+  expectNoPageErrors(state)
+})
+
+test('「人に見てもらう…」: someone who lost access before the press gets nothing; a document a やること cannot link offers nobody', async ({ page }) => {
+  const state = await openPreview(page, 'doc-review', { tomari: 'maker' })
+  await reviewAndComplete(page)
+  await choice(page).getByRole('button', { name: '人に見てもらう…' }).click()
+  await choice(page).getByRole('button', { name: '佐藤さん' }).click()
+  await page.evaluate(() => (window as unknown as { __acbOpeners: (ids: string[]) => void }).__acbOpeners([]))
+  const card = choice(page).getByRole('group', { name: '見てもらう案' })
+  await card.getByRole('button', { name: '頼む' }).click()
+  await expect(card).toContainText('この人はいま、この資料を開けません')
+  expect((await tomariSeen(page)).created).toEqual([])
+
+  const other = await page.context().newPage()
+  const state2 = await openPreview(other, 'doc-review', { tomari: 'maker', linkable: '0' })
+  await reviewAndComplete(other)
+  await choice(other).getByRole('button', { name: '人に見てもらう…' }).click()
+  await expect(choice(other)).toContainText('やることにつなげられない場所')
+  await expect(choice(other).getByRole('button', { name: '佐藤さん' })).toHaveCount(0)
+  expectNoPageErrors(state)
+  expectNoPageErrors(state2)
 })

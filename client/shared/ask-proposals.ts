@@ -13,10 +13,14 @@
  * - The press reads again first, with the member's session: the record it was proposed from (`basis`) must still be at
  *   the version the AI read, else nothing is created; and an open やること of the same title the member already asked of
  *   someone else means it was asked already (a second press, a card shown again after a restart): nothing again.
+ * - 「人に見てもらう」 (とまり design N19, piece U5): the member's own card after a review, carrying the document
+ *   (`material`, a company path). Offered only for people the server says could open it (`viewers:canOpen`), and the
+ *   press asks again first — someone who cannot open it now, or a document a やること may not link, creates nothing;
+ *   the やること links the document (`links.files`).
  * Pure: main, the renderer and tests use it.
  */
 import { appCardKind } from './app-card'
-import { RECORD_ID_RE } from '../../shared/core/records'
+import { fileLinkPath, isPersonalPath, RECORD_ID_RE } from '../../shared/core/records'
 import { isDateValue, normalizeRecordTitle } from '../../shared/core/record-types'
 import { shareFolderOf } from './share-proposals'
 
@@ -39,7 +43,18 @@ export interface AskProposalCardRef {
   place: AskPlace
   /** The record the proposal was made from and the version the AI read (null: none). The press checks it again. */
   basis: { recordId: string; version: number } | null
+  /**
+   * The document to look at (U5, a company path the やること links), or absent / null: none. Only the member's own
+   * 「人に見てもらう」 makes one; a card the AI drew has none.
+   */
+  material?: string | null
   at: string
+}
+
+/** A document a 「人に見てもらう」 card may carry: a company path, never `.personal/` (on one Mac only). */
+export function askMaterialOf(v: unknown): string | null {
+  const p = typeof v === 'string' ? fileLinkPath(v) : null
+  return p !== null && !isPersonalPath(p) ? p : null
 }
 
 export const MEMBER_ID_RE = /^[A-Za-z0-9_-]{1,100}$/
@@ -77,9 +92,11 @@ export function readAskProposalCard(data: unknown): AskProposalCardRef | undefin
     if (!b || typeof b !== 'object' || typeof b.recordId !== 'string' || !RECORD_ID_RE.test(b.recordId) || !Number.isInteger(b.version) || (b.version as number) < 0) return undefined
     basis = { recordId: b.recordId, version: b.version as number }
   }
+  const material = d.material === undefined || d.material === null ? null : askMaterialOf(d.material)
+  if (material === null && d.material !== undefined && d.material !== null) return undefined
   return {
     id: d.id, companyId: d.companyId, conversationId: typeof d.conversationId === 'string' && d.conversationId.length <= 200 ? d.conversationId : null,
-    title, assignee: d.assignee, due: d.due as string | null, place, basis, at: d.at,
+    title, assignee: d.assignee, due: d.due as string | null, place, basis, ...(material ? { material } : {}), at: d.at,
   }
 }
 
