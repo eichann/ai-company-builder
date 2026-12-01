@@ -8,6 +8,10 @@ import type { SetWatchChoice } from '../../../shared/job-proposals'
 export type JobsReads = ElectronPort<'getMyJobs'>
 /** Their occurrences this PC may run now (the AI turn runner's queue; main remembers them for the claim). */
 export type JobTurnReads = ElectronPort<'listJobTurns'>
+/** The member's event-started outside works this PC may run now (server outside-works.md; main remembers them for the claim). */
+export type OutsideWorkTurnReads = ElectronPort<'listOutsideWorkTurns'>
+/** The member's outside works and their 「片付け」 (server outside-works.md). */
+export type OutsideWorksPort = ElectronPort<'getMyOutsideWorks' | 'closeOutsideWork'>
 /** The member's own acts on them: accepting, pausing, resuming (kept on the server). */
 export type JobsWrites = ElectronPort<'acceptJob' | 'pauseJob' | 'resumeJob' | 'rewatchJob'>
 /** The event occurrences this PC's AI ran for the member (stage 4b-2, D11). */
@@ -26,6 +30,11 @@ export function getMyJobs(companyId: string, reads: JobsReads = window.electronA
 export function listJobTurns(companyId: string, reads: JobTurnReads = window.electronAPI) {
   // A window without it (a preview page, an older preload) runs no jobs.
   return reads.listJobTurns?.(companyId) ?? Promise.resolve([])
+}
+
+export function listOutsideWorkTurns(companyId: string, reads: OutsideWorkTurnReads = window.electronAPI) {
+  // A window without it (a preview page, an older preload) runs no outside works.
+  return reads.listOutsideWorkTurns?.(companyId) ?? Promise.resolve([])
 }
 
 export function acceptJob(companyId: string, jobId: string, version: number, fingerprint: string, writes: JobsWrites = window.electronAPI) {
@@ -96,4 +105,13 @@ export function submitSetWatchCandidate(companyId: string, candidateId: string, 
 
 export function discardSetWatchCandidate(companyId: string, candidateId: string, port: SetWatchAddPort = window.electronAPI) {
   return port.discardJobCandidate(companyId, candidateId)
+}
+
+export function getMyOutsideWorks(companyId: string, port: OutsideWorksPort = window.electronAPI) {
+  // A window without it (a preview page, an older preload): none.
+  return port.getMyOutsideWorks?.(companyId) ?? Promise.resolve({ success: true as const, works: [] })
+}
+
+export function closeOutsideWork(companyId: string, workId: string, port: OutsideWorksPort = window.electronAPI) {
+  return port.closeOutsideWork(companyId, workId)
 }

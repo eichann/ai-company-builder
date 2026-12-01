@@ -38,8 +38,14 @@ export type AiRunState = typeof AI_RUN_STATES[number]
  * (the record's 「AI の番」, record tokens, the route scope, the minutes' read-back); every other kind
  * is refused there (`.claude/rules/ai-turns.md` "Execution runs on the server").
  */
-export const AI_RUN_SUBJECT_KINDS = ['record', 'occurrence'] as const
+export const AI_RUN_SUBJECT_KINDS = ['record', 'occurrence', 'outside-work'] as const
 export type AiRunSubjectKind = typeof AI_RUN_SUBJECT_KINDS[number]
+
+/**
+ * The step of an outside work's run on its responsible member's PC (outside-works.md "The responsible member's PC"):
+ * subject kind `outside-work`, id the work's. It reaches the work's own read and write only.
+ */
+export const OUTSIDE_WORK_RUN_STEP = 'outside-work'
 
 /**
  * A run's state changes, kept per run in order (`ai_run_events`): the run's row is overwritten, so

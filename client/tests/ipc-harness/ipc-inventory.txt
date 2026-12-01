@@ -36,6 +36,7 @@ contract.invoke agent-interaction:list
 contract.invoke agent-interaction:respond
 contract.invoke aiTurns:claim
 contract.invoke aiTurns:jobTurns
+contract.invoke aiTurns:outsideWorkTurns
 contract.invoke aiTurns:pluginTurns
 contract.invoke aiTurns:retry
 contract.invoke aiTurns:settings
@@ -215,9 +216,11 @@ contract.invoke jobProposals:withdraw
 contract.invoke jobRepeatAsks:get
 contract.invoke jobRepeatAsks:set
 contract.invoke jobs:accept
+contract.invoke jobs:closeOutsideWork
 contract.invoke jobs:feedback
 contract.invoke jobs:mine
 contract.invoke jobs:occurrences
+contract.invoke jobs:outsideWorks
 contract.invoke jobs:pause
 contract.invoke jobs:reconcileOccurrence
 contract.invoke jobs:resume
@@ -493,6 +496,7 @@ contract.type ElectronAPI.claimHiddenStart = claimHiddenStart: Invoke<'chat:hidd
 contract.type ElectronAPI.clearBrowserLogin = clearBrowserLogin: Invoke<'browser:clearLogin'>
 contract.type ElectronAPI.closeChatWindows = closeChatWindows: Invoke<'chatWindow:closeAll'>
 contract.type ElectronAPI.closeDocView = closeDocView: Invoke<'docView:close'>
+contract.type ElectronAPI.closeOutsideWork = closeOutsideWork: Invoke<'jobs:closeOutsideWork'>
 contract.type ElectronAPI.completeHandoffTurn = completeHandoffTurn: Invoke<'handoff:complete'>
 contract.type ElectronAPI.confirmBrowserExecution = confirmBrowserExecution: Invoke<'browserPlans:confirm'>
 contract.type ElectronAPI.confirmBrowserWrite = confirmBrowserWrite: Invoke<'browserLines:confirmWrite'>
@@ -589,6 +593,7 @@ contract.type ElectronAPI.getMyDepartments = getMyDepartments: Invoke<'companySe
 contract.type ElectronAPI.getMyJobOccurrences = getMyJobOccurrences: Invoke<'jobs:occurrences'>
 contract.type ElectronAPI.getMyJobProposals = getMyJobProposals: Invoke<'jobProposals:mine'>
 contract.type ElectronAPI.getMyJobs = getMyJobs: Invoke<'jobs:mine'>
+contract.type ElectronAPI.getMyOutsideWorks = getMyOutsideWorks: Invoke<'jobs:outsideWorks'>
 contract.type ElectronAPI.getMyPrivateFolders = getMyPrivateFolders: Invoke<'privateFolders:mine'>
 contract.type ElectronAPI.getNotificationSettings = getNotificationSettings: Invoke<'notifications:settings'>
 contract.type ElectronAPI.getNotificationsState = getNotificationsState: Invoke<'notifications:state'>
@@ -648,6 +653,7 @@ contract.type ElectronAPI.linkRecordToRecord = linkRecordToRecord: Invoke<'tasks
 contract.type ElectronAPI.listBrowserPlans = listBrowserPlans: Invoke<'browserPlans:list'>
 contract.type ElectronAPI.listChatWindows = listChatWindows: Invoke<'chatWindow:list'>
 contract.type ElectronAPI.listJobTurns = listJobTurns: Invoke<'aiTurns:jobTurns'>
+contract.type ElectronAPI.listOutsideWorkTurns = listOutsideWorkTurns: Invoke<'aiTurns:outsideWorkTurns'>
 contract.type ElectronAPI.listOwnBrokerKeys = listOwnBrokerKeys: Invoke<'brokerKeys:list'>
 contract.type ElectronAPI.listPersonSteps = listPersonSteps: Invoke<'pluginSteps:onRecord'>
 contract.type ElectronAPI.listPluginStepTurns = listPluginStepTurns: Invoke<'aiTurns:pluginTurns'>
@@ -976,6 +982,7 @@ contract.type IpcInvokeChannels.'agent-interaction:list' = 'agent-interaction:li
 contract.type IpcInvokeChannels.'agent-interaction:respond' = 'agent-interaction:respond': { args: [id: string, response: AgentInteractionResponse]; result: boolean }
 contract.type IpcInvokeChannels.'aiTurns:claim' = 'aiTurns:claim': { args: [companyId: string, recordId: string, expectedVersion: number, conversationId: string, companyRoot?: string]; result: AiTurnClaimResult }
 contract.type IpcInvokeChannels.'aiTurns:jobTurns' = 'aiTurns:jobTurns': { args: [companyId: string]; result: QueuedJobTurn[] }
+contract.type IpcInvokeChannels.'aiTurns:outsideWorkTurns' = 'aiTurns:outsideWorkTurns': { args: [companyId: string]; result: QueuedOutsideWork[] }
 contract.type IpcInvokeChannels.'aiTurns:pluginTurns' = 'aiTurns:pluginTurns': { args: [companyId: string]; result: QueuedPluginStep[] }
 contract.type IpcInvokeChannels.'aiTurns:retry' = 'aiTurns:retry': { args: [companyId: string, recordId: string]; result: { ok: boolean } }
 contract.type IpcInvokeChannels.'aiTurns:settings' = 'aiTurns:settings': { args: [companyId: string]; result: AutoTurnSettings }
@@ -1155,9 +1162,11 @@ contract.type IpcInvokeChannels.'jobProposals:withdraw' = 'jobProposals:withdraw
 contract.type IpcInvokeChannels.'jobRepeatAsks:get' = 'jobRepeatAsks:get': { args: [companyId: string]; result: JobRepeatAskSetting }
 contract.type IpcInvokeChannels.'jobRepeatAsks:set' = 'jobRepeatAsks:set': { args: [companyId: string, on: boolean]; result: JobRepeatAskSetting }
 contract.type IpcInvokeChannels.'jobs:accept' = 'jobs:accept': { args: [companyId: string, jobId: string, version: number, fingerprint: string]; result: JobActionResult }
+contract.type IpcInvokeChannels.'jobs:closeOutsideWork' = 'jobs:closeOutsideWork': { args: [companyId: string, workId: string]; result: JobActionResult }
 contract.type IpcInvokeChannels.'jobs:feedback' = 'jobs:feedback': { args: [companyId: string, occurrenceId: string, kind: string]; result: JobFeedbackResult }
 contract.type IpcInvokeChannels.'jobs:mine' = 'jobs:mine': { args: [companyId: string]; result: MyJobsResult }
 contract.type IpcInvokeChannels.'jobs:occurrences' = 'jobs:occurrences': { args: [companyId: string]; result: MyJobOccurrencesResult }
+contract.type IpcInvokeChannels.'jobs:outsideWorks' = 'jobs:outsideWorks': { args: [companyId: string]; result: MyOutsideWorksResult }
 contract.type IpcInvokeChannels.'jobs:pause' = 'jobs:pause': { args: [companyId: string, jobId: string]; result: JobActionResult }
 contract.type IpcInvokeChannels.'jobs:reconcileOccurrence' = 'jobs:reconcileOccurrence': { args: [companyId: string, jobId: string, occurrenceId: string, key: string, done: boolean]; result: JobActionResult }
 contract.type IpcInvokeChannels.'jobs:resume' = 'jobs:resume': { args: [companyId: string, jobId: string]; result: JobActionResult }
@@ -1396,6 +1405,7 @@ main.handle agent-interaction:list @ features/agent-interactions/ipc.ts ()
 main.handle agent-interaction:respond @ features/agent-interactions/ipc.ts (id: string, response: AgentInteractionResponse)
 main.handle aiTurns:claim @ features/ai-turns/ipc.ts (companyId, recordId, expectedVersion, conversationId, companyRoot)
 main.handle aiTurns:jobTurns @ features/ai-turns/ipc.ts (companyId)
+main.handle aiTurns:outsideWorkTurns @ features/ai-turns/ipc.ts (companyId)
 main.handle aiTurns:pluginTurns @ features/ai-turns/ipc.ts (companyId)
 main.handle aiTurns:retry @ features/ai-turns/ipc.ts (companyId, recordId)
 main.handle aiTurns:settings @ features/ai-turns/ipc.ts (companyId)
@@ -1575,9 +1585,11 @@ main.handle jobProposals:withdraw @ features/jobs/proposals.ts (companyId, propo
 main.handle jobRepeatAsks:get @ features/jobs/repeat-asks.ts (companyId)
 main.handle jobRepeatAsks:set @ features/jobs/repeat-asks.ts (companyId, on)
 main.handle jobs:accept @ features/jobs/ipc.ts (companyId, jobId, version, fingerprint)
+main.handle jobs:closeOutsideWork @ features/jobs/ipc.ts (companyId, workId)
 main.handle jobs:feedback @ features/jobs/ipc.ts (companyId, occurrenceId, kind)
 main.handle jobs:mine @ features/jobs/ipc.ts (companyId)
 main.handle jobs:occurrences @ features/jobs/ipc.ts (companyId)
+main.handle jobs:outsideWorks @ features/jobs/ipc.ts (companyId)
 main.handle jobs:pause @ features/jobs/ipc.ts (companyId, jobId)
 main.handle jobs:reconcileOccurrence @ features/jobs/ipc.ts (companyId, jobId, occurrenceId, key, done)
 main.handle jobs:resume @ features/jobs/ipc.ts (companyId, jobId)
@@ -1812,6 +1824,8 @@ preload closeChatWindows -> invoke chatWindow:closeAll()
 preload closeChatWindows : () => Promise<void>
 preload closeDocView -> invoke docView:close($0, $1)
 preload closeDocView : (viewId: number, keepPlace?: boolean | undefined) => Promise<void>
+preload closeOutsideWork -> invoke jobs:closeOutsideWork($0, $1)
+preload closeOutsideWork : (companyId: string, workId: string) => Promise<JobActionResult>
 preload completeHandoffTurn -> invoke handoff:complete($0, $1, $2)
 preload completeHandoffTurn : (company: string, id: string, receipt: HandoffCompletion) => Promise<void>
 preload confirmBrowserExecution -> invoke browserPlans:confirm($0, $1, $2)
@@ -2004,6 +2018,8 @@ preload getMyJobProposals -> invoke jobProposals:mine($0)
 preload getMyJobProposals : (companyId: string) => Promise<MyJobProposalsResult>
 preload getMyJobs -> invoke jobs:mine($0)
 preload getMyJobs : (companyId: string) => Promise<MyJobsResult>
+preload getMyOutsideWorks -> invoke jobs:outsideWorks($0)
+preload getMyOutsideWorks : (companyId: string) => Promise<MyOutsideWorksResult>
 preload getMyPrivateFolders -> invoke privateFolders:mine($0)
 preload getMyPrivateFolders : (companyId: string) => Promise<{ success: true; folders: MyPrivateFolder[]; } | PrivateFoldersFailure>
 preload getNotificationSettings -> invoke notifications:settings($0)
@@ -2122,6 +2138,8 @@ preload listChatWindows -> invoke chatWindow:list()
 preload listChatWindows : () => Promise<ChatWindowInfo[]>
 preload listJobTurns -> invoke aiTurns:jobTurns($0)
 preload listJobTurns : (companyId: string) => Promise<QueuedJobTurn[]>
+preload listOutsideWorkTurns -> invoke aiTurns:outsideWorkTurns($0)
+preload listOutsideWorkTurns : (companyId: string) => Promise<QueuedOutsideWork[]>
 preload listOwnBrokerKeys -> invoke brokerKeys:list($0)
 preload listOwnBrokerKeys : (companyId: string) => Promise<OwnKeysResult>
 preload listPersonSteps -> invoke pluginSteps:onRecord($0, $1)

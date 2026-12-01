@@ -429,6 +429,9 @@ describe('from an event to a work', () => {
     expect(works().list(other, 'mine').value.works).toEqual([])
     expect(works().list(other, 'all').kind).toBe('forbidden')
     expect(works().list(owner, 'all').value.works.length).toBeGreaterThanOrEqual(2)
+    // A person cannot start a second work by hand on a thread an event already opened one for: pointed to it.
+    const dup = await works().create(holder, BUSINESS, { work: 'reply', subject: 'T-r2' })
+    expect(dup.body).toMatchObject({ code: 'WORK_ALREADY_OPEN', workId: made[1].id })
     // The work it made is worked like any other: read, then one draft.
     thread('T-r1')
     await works().read(holder, AI, made[0].id)
@@ -540,5 +543,99 @@ describe('from an event to a work', () => {
     expect((await works().close(owner, open.id)).value).toMatchObject({ state: 'closed', closedBy: 'ow-owner', status: '人が片付けました' })
     services.webhooks.expire(CO)
     expect(countFor(open.id)).toBe(0)
+  })
+})
+
+describe("the responsible member's PC runs an event's work", () => {
+  let k = 0
+  async function eventWork(subject: string): Promise<string> {
+    await works().setRoute(owner, BUSINESS, 'reply', { responsibleUserId: 'ow-holder', enabled: true })
+    const id = `ev-pc-${++k}`
+    const at = new Date(Date.now() + 1000).toISOString()
+    const conn = (db.prepare("SELECT connection_id FROM plugin_installs WHERE company_id = ? AND plugin_id = 'sample-inbox'").get(CO) as Json).connection_id
+    db.prepare(`INSERT INTO outside_events (id, company_id, plugin_id, plugin_version, plugin_fingerprint, connection_id, endpoint_id, external_id,
+      envelope_version, type, occurred_at, received_at, fields) VALUES (?, ?, 'sample-inbox', '1.0.0', 'f', ?, NULL, ?, 1, 'mail_arrived', ?, ?, ?)`)
+      .run(id, CO, conn, id, at, at, JSON.stringify({ thread_ref: subject }))
+    vi.setSystemTime(Date.now() + 10_000)
+    await works().routeEvents(CO)
+    thread(subject)
+    return (db.prepare('SELECT id FROM outside_works WHERE company_id = ? AND event_id = ?').get(CO, id) as Json).id as string
+  }
+  const claim = (member: Json, workId: string, device = 'device-pc-1') =>
+    services.aiRuns.claimOutsideWork(member, { workId, deviceId: device, conversationId: `conv-${workId}` }, null)
+  const runActor = (runId: string) => ({ kind: 'ai' as const, source: 'claude-code', conversationId: 'conv-run', runId })
+  const turnIds = async (member: Json) => (await works().turns(member)).value.turns.map((t: Json) => t.id)
+  const workRow = (id: string) => db.prepare('SELECT state, stop_code FROM outside_works WHERE company_id = ? AND id = ?').get(CO, id) as Json
+
+  it('listed for its responsible member only, claimed once, and its run reads and drafts that work alone', async () => {
+    const id = await eventWork('T-pc-a')
+    const byHand = await start('T-pc-hand')
+    expect(await turnIds(holder)).toContain(id)
+    // A work a person started is the person's consultation's, never the PC's by itself.
+    expect(await turnIds(holder)).not.toContain(byHand)
+    expect(await turnIds(other)).toEqual([])
+    expect((await claim(other, id)).body.code).toBe('WORK_NOT_FOUND')
+    expect((await claim(holder, byHand)).body.code).toBe('WORK_NOT_FOUND')
+    const claimed = await claim(holder, id)
+    expect(claimed.ok, JSON.stringify(claimed)).toBe(true)
+    const runId = claimed.value.run.id
+    // Held: not listed again, and another PC cannot take it.
+    expect(await turnIds(holder)).not.toContain(id)
+    expect((await claim(holder, id, 'device-pc-2')).body.code).toBe('RUN_CLAIMED')
+    // The run's token reaches the turn start's reads and this work's read / write only.
+    expect(services.aiRuns.routeRefusal(holder, runId, 'GET /types', {}, null)).toBeNull()
+    expect(services.aiRuns.routeRefusal(holder, runId, 'POST /outside-works/:workId/read', { workId: id }, null)).toBeNull()
+    expect(services.aiRuns.routeRefusal(holder, runId, 'POST /outside-works/:workId/read', { workId: byHand }, null)?.body.code).toBe('NOT_IN_STEP')
+    expect(services.aiRuns.routeRefusal(holder, runId, 'POST /item', {}, null)?.body.code).toBe('NOT_IN_STEP')
+    expect(services.aiRuns.routeRefusal(holder, runId, 'POST /plugins/:pluginId/calls/:call', { pluginId: BUSINESS, call: 'read_thread' }, null)?.body.code).toBe('NOT_IN_STEP')
+    // Its run reads and drafts; the same run on another work is refused by the calls' gate.
+    expect((await works().read(holder, runActor(runId), byHand)).body.code).toBe('NOT_IN_STEP')
+    expect((await works().read(holder, runActor(runId), id)).ok).toBe(true)
+    expect((await works().write(holder, runActor(runId), id, { input: { body: 'A' } })).value.outcome).toBe('drafted')
+    const done = services.aiRuns.finish(holder, runId, { generation: claimed.value.run.generation, outcome: 'done' })
+    expect(done.ok, JSON.stringify(done)).toBe(true)
+    expect(workRow(id)).toMatchObject({ state: 'drafted' })
+    // The run-level 「もう一度」 / reconcile are not the work's.
+    expect(services.aiRuns.retry(holder, runId).body.code).toBe('RUN_NOT_FOUND')
+  })
+
+  it('a run that ends with nothing drafted hands the work to a person; it is never run again by itself', async () => {
+    const id = await eventWork('T-pc-b')
+    const claimed = await claim(holder, id)
+    services.aiRuns.finish(holder, claimed.value.run.id, { generation: 1, outcome: 'done' })
+    expect(workRow(id)).toEqual({ state: 'needs_person', stop_code: 'AI_LEFT_IT' })
+    expect(await turnIds(holder)).not.toContain(id)
+    expect((await claim(holder, id)).body.code).toBe('WORK_NOT_OPEN')
+    // A temporary failure waits and comes back, the work still open.
+    const id2 = await eventWork('T-pc-c')
+    const c2 = await claim(holder, id2)
+    services.aiRuns.finish(holder, c2.value.run.id, { generation: 1, outcome: 'failed', failure: { class: 'temporary', code: 'UNFINISHED' } })
+    expect(workRow(id2).state).toBe('open')
+    expect(await turnIds(holder)).not.toContain(id2)
+    vi.setSystemTime(Date.now() + 60 * 60_000)
+    expect(await turnIds(holder)).toContain(id2)
+    // Sent to a person: the work too.
+    const c3 = await claim(holder, id2)
+    services.aiRuns.finish(holder, c3.value.run.id, { generation: c3.value.run.generation, outcome: 'failed', failure: { class: 'bad-input', code: 'X' } })
+    expect(workRow(id2)).toEqual({ state: 'needs_person', stop_code: 'AI_RUN_STOPPED' })
+  })
+
+  it('a work closed by a person while its run holds it: the renew is refused (the app stops its AI) and nothing more goes through', async () => {
+    const id = await eventWork('T-pc-d')
+    const claimed = await claim(holder, id)
+    const runId = claimed.value.run.id
+    db.prepare("UPDATE outside_works SET state = 'needs_person', stop_code = 'X' WHERE company_id = ? AND id = ?").run(CO, id)
+    expect((await works().close(holder, id)).ok).toBe(true)
+    expect(services.aiRuns.renew(holder, runId, { generation: 1 }).body.code).toBe('WORK_NOT_OPEN')
+    expect((await works().read(holder, runActor(runId), id)).body.code).toBe('WORK_NOT_OPEN')
+    // The PC closed (lease over) leaves an open work listed again, visible as open.
+    const id2 = await eventWork('T-pc-e')
+    const held = await claim(holder, id2)
+    expect(await turnIds(holder)).not.toContain(id2)
+    vi.setSystemTime(Date.now() + 10 * 60_000)
+    expect(await turnIds(holder)).toContain(id2)
+    // Its lease run out: the run reaches the connector no more (another PC may claim it now).
+    expect((await works().read(holder, runActor(held.value.run.id), id2)).body.code).toBe('NOT_IN_STEP')
+    expect(works().list(holder, 'mine').value.works.find((w: Json) => w.id === id2)).toMatchObject({ state: 'open' })
   })
 })

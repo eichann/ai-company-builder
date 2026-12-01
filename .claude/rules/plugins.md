@@ -481,7 +481,11 @@ GET  /api/companies/:companyId/plugins/:pluginId/access-log    owner / admin
 - **"AI 単独では読めません"** (§6; `callStepRefusal`, owner rule): **no execution run reads** — a core step's
   (auto-read minutes running as a role holder), a `start: ai_turn` step's, any token bound to a run, and a token
   issued without `run` for the conversation of an open run of the member (`inRunConversation`,
-  `ai_runs.conversation_id`) → the one answer `NOT_IN_STEP`, and `aiTools` lists no call for either. A member's own consultation reads as `who`
+  `ai_runs.conversation_id`) → the one answer `NOT_IN_STEP`, and `aiTools` lists no call for either. **One exception
+  (owner decision, outside works)**: the run of an event-started outside work on its responsible member's PC reads that
+  work's own subject and writes its one draft through the work's routes (`outside-works.md` "The responsible member's
+  PC": `ownRun` — that work's own run, running, its lease live — and the run's token scoped to those two routes); no other
+  call, work or run. A member's own consultation reads as `who`
   allows; a consultation of a business plugin's step only when the step is `start: person`, has
   `plugin_operations` and its plugin declared the call (`stepAllowsCall`, which the tool list asks too).
   Narrower than an operation's gate on purpose.

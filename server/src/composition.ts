@@ -767,7 +767,7 @@ export function createServices(conn: Database.Database, brokerCipher: BrokerCiph
     },
   })
   const aiRuns = createAiRunService({
-    ...shared, tokenDigest: sha256TokenDigest, subjects: runSubjectsByKind({ record: runSubjects, occurrence: jobRuns.subjects }),
+    ...shared, tokenDigest: sha256TokenDigest, subjects: runSubjectsByKind({ record: runSubjects, occurrence: jobRuns.subjects, outsideWork: outsideWorks.runSubjects }),
     // The emergency stop: no run with nobody present starts while stopped; a renew is not refused (agent-stop.md).
     aiStops: member => agentStops.policyFor(member),
   })

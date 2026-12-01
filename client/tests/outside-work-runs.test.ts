@@ -1,0 +1,117 @@
+// An outside work run on this PC (server outside-works.md "The responsible member's PC"): the list parsed strictly, the claim
+// held like a job's (fails closed) and confirmed before the AI starts, only the work's two tools for that consultation, and
+// settle finishing the run it holds.
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import { createOutsideWorkRuns, parseOutsideWorkTurns } from '../electron/features/ai-turns/outside-work-runs'
+import { createOutsideWorkTools } from '../electron/features/ai-turns/outside-work-tools'
+import { aiTurnQueue } from '../shared/ai-turn-steps/registry'
+import { OUTSIDE_WORK_TOOLS, outsideWorkCandidate } from '../shared/ai-turn-steps/outside-work'
+import type { RecordTurnAccess } from '../electron/records/api'
+
+const CO = 'co-1'
+const TURN = { id: 'w1', pluginId: 'sample-desk', label: '返事の下書き', subject: 'T-1', state: 'open' }
+
+function world(answers: Partial<Record<string, { status: number; data: unknown }>> = {}, confirmed = true) {
+  const calls: Array<{ method: string; path: string; body?: unknown }> = []
+  const finished: Array<{ key: string; failure: unknown }> = []
+  const stopped: string[] = []
+  const holds = new Map<string, object>()
+  let lost: (() => void) | null = null
+  const runs = createOutsideWorkRuns({
+    deviceId: 'device-test-1',
+    session: async (_c, method, path, body) => {
+      calls.push({ method, path, body })
+      const a = answers[`${method} ${path}`]
+      if (a) return a
+      if (path === '/me/outside-work-turns') return { status: 200, data: { turns: [TURN] } }
+      if (path === '/outside-work-claims') return { status: 201, data: { run: { id: 'run-1', generation: 1 } } }
+      return null
+    },
+    hold: (_c, key, _conv, _run, onLost) => { const h = {}; holds.set(key, h); lost = onLost; return h },
+    confirm: async () => confirmed,
+    holds: (_c, key, h) => holds.get(key) === h,
+    clockStamp: () => ({ mono: 0, wall: 0 }),
+    finishRun: async (_c, key, failure) => { finished.push({ key, failure }); holds.delete(key); return { status: 200 } },
+    stopTurn: c => stopped.push(c),
+  })
+  return { runs, calls, finished, stopped, holds, lose: () => lost?.() }
+}
+
+test('the list is parsed strictly: a malformed work is left out, never guessed', () => {
+  assert.deepEqual(parseOutsideWorkTurns({ turns: [TURN, { ...TURN, id: '../x' }, { ...TURN, state: 'drafted' }, { ...TURN, subject: 'a b' }] }),
+    [{ workId: 'w1', pluginId: 'sample-desk', label: '返事の下書き', subject: 'T-1' }])
+  assert.equal(parseOutsideWorkTurns({}), null)
+})
+
+test('queued like a job (after the records), with its own step and an id no record or occurrence has', () => {
+  const q = aiTurnQueue({ minutes: [], tasks: [], outsideWorks: [{ workId: 'w1', pluginId: 'p', label: 'L', subject: 'S' }] })
+  assert.deepEqual(q, [outsideWorkCandidate({ workId: 'w1', pluginId: 'p', label: 'L', subject: 'S' })])
+  assert.equal(q[0].id, 'ow:w1')
+  assert.equal(q[0].job, true)
+  assert.equal(q[0].outsideWork, true)
+})
+
+test('a claim only of a listed work; confirmed before the AI starts; only its two tools, for that consultation', async () => {
+  const w = world()
+  assert.deepEqual(await w.runs.claim(CO, 'ow:w1', 'conv-1'), { claimed: false, reason: 'not-allowed' })
+  await w.runs.turns(CO)
+  assert.equal(w.runs.isWork(CO, 'ow:w1'), true)
+  assert.equal(w.runs.isWork(CO, 'ow:other'), false)
+  const claimed = await w.runs.claim(CO, 'ow:w1', 'conv-1')
+  assert.equal(claimed.claimed, true)
+  assert.match(claimed.claimed ? claimed.message ?? '' : '', /outside_work_read/)
+  assert.deepEqual(w.calls.find(c => c.path === '/outside-work-claims')?.body, { workId: 'w1', deviceId: 'device-test-1', conversationId: 'conv-1' })
+  const tools = w.runs.toolsOf('conv-1', 'outside-work')
+  assert.ok(tools)
+  assert.deepEqual(OUTSIDE_WORK_TOOLS.map(n => tools.allowsRecordTool(n)), [true, true])
+  assert.equal(tools.allowsRecordTool('records_create'), false)
+  assert.deepEqual(tools.builtinTools, [])
+  assert.equal(w.runs.toolsOf('conv-1', 'job-procedure'), null)
+  assert.equal(w.runs.toolsOf('conv-2', 'outside-work'), null)
+  assert.deepEqual(w.runs.workOf('conv-1'), { companyId: CO, workId: 'w1' })
+  // Lost (a renew refused, not confirmed in time): its AI stops and its tools are gone.
+  w.holds.clear()
+  w.lose()
+  assert.deepEqual(w.stopped, ['conv-1'])
+  assert.equal(w.runs.toolsOf('conv-1', 'outside-work'), null)
+})
+
+test('not confirmed right before the AI starts: nothing starts, the run is given back', async () => {
+  const w = world({}, false)
+  await w.runs.turns(CO)
+  assert.deepEqual(await w.runs.claim(CO, 'ow:w1', 'conv-1'), { claimed: false, reason: 'unavailable' })
+  assert.deepEqual(w.finished, [{ key: 'ow:w1', failure: { class: 'temporary', code: 'NOT_CONFIRMED' } }])
+  assert.equal(w.runs.toolsOf('conv-1', 'outside-work'), null)
+})
+
+test('settle: a draft left is done; anything else done too (the server hands it to a person); unreadable → temporary', async () => {
+  for (const [state, outcome] of [['drafted', 'done'], ['open', 'failed']] as const) {
+    const w = world({ 'GET /outside-works/w1': { status: 200, data: { state, readyToWrite: true } } })
+    await w.runs.turns(CO)
+    await w.runs.claim(CO, 'ow:w1', 'conv-1')
+    assert.deepEqual(await w.runs.settle(CO, 'ow:w1'), { outcome })
+    assert.deepEqual(w.finished, [{ key: 'ow:w1', failure: null }])
+  }
+  const w = world()
+  await w.runs.turns(CO)
+  await w.runs.claim(CO, 'ow:w1', 'conv-1')
+  assert.deepEqual(await w.runs.settle(CO, 'ow:w1'), { outcome: 'unknown' })
+  assert.deepEqual(w.finished, [{ key: 'ow:w1', failure: { class: 'temporary', code: 'NOT_READABLE' } }])
+  // Never read (the turn did not really run: a usage limit, an error, a stop): tried again, never handed to a person.
+  const n = world({ 'GET /outside-works/w1': { status: 200, data: { state: 'open', readyToWrite: false } } })
+  await n.runs.turns(CO)
+  await n.runs.claim(CO, 'ow:w1', 'conv-1')
+  assert.deepEqual(await n.runs.settle(CO, 'ow:w1'), { outcome: 'unknown' })
+  assert.deepEqual(n.finished, [{ key: 'ow:w1', failure: { class: 'temporary', code: 'NOT_STARTED' } }])
+})
+
+test('the tools reach only the work held: no id from the AI', async () => {
+  const paths: string[] = []
+  const access = { scope: 'act', boundToRun: true, memberTurn: false, call: async (_m: string, path: string) => { paths.push(path); return { ok: true } }, close: () => {} } as unknown as RecordTurnAccess
+  const tools = createOutsideWorkTools(access, 'w1')
+  await tools.execute('outside_work_read', {})
+  await tools.execute('outside_work_write', { input: { body: 'こんにちは' } })
+  assert.equal(JSON.parse(await tools.execute('outside_work_read', { workId: 'w2' })).error, '入力が正しくありません。')
+  assert.deepEqual(paths, ['/outside-works/w1/read', '/outside-works/w1/write'])
+})

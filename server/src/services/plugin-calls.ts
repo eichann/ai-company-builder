@@ -216,8 +216,9 @@ export function createPluginCalls(deps: PluginCallDeps) {
      * `inWork`: asked by an outside work (services/outside-works.ts), which pins `{id}` to its own subject. A call that is
      * a work's read is refused anywhere else, so the generic call routes never read another subject with it.
      */
-    async read(member: Member, actor: CallActor, pluginId: string, name: string, body: unknown, inWork = false): Promise<Outcome<PluginCallAnswer>> {
-      const stepRefusal = await gate.callStepRefusal(member, actor, pluginId, name)
+    async read(member: Member, actor: CallActor, pluginId: string, name: string, body: unknown, inWork = false, workRun = false): Promise<Outcome<PluginCallAnswer>> {
+      // `workRun`: the caller (outside-works.ts) checked the actor's run is this very work's own (its route scope did too).
+      const stepRefusal = workRun ? null : await gate.callStepRefusal(member, actor, pluginId, name)
       if (stepRefusal) return stepRefusal
       const handle = companyData.forCompany(member.companyId)
       if (!handle.records.settings().enabled) return refuse('not-found', RECORDS_DISABLED.error, { code: RECORDS_DISABLED.code })
@@ -317,8 +318,8 @@ export function createPluginCalls(deps: PluginCallDeps) {
      * `idempotencyKey` (decided and stored by the caller before it is sent; never retried here). Only its caller
      * builds the inputs: a work pins the subject (services/outside-works.ts). Logged like a read.
      */
-    async act(member: Member, actor: CallActor, pluginId: string, name: string, input: Record<string, unknown>, idempotencyKey: string): Promise<Outcome<CallActAnswer>> {
-      const stepRefusal = await gate.callStepRefusal(member, actor, pluginId, name)
+    async act(member: Member, actor: CallActor, pluginId: string, name: string, input: Record<string, unknown>, idempotencyKey: string, workRun = false): Promise<Outcome<CallActAnswer>> {
+      const stepRefusal = workRun ? null : await gate.callStepRefusal(member, actor, pluginId, name)
       if (stepRefusal) return stepRefusal
       const handle = companyData.forCompany(member.companyId)
       if (!handle.records.settings().enabled) return refuse('not-found', RECORDS_DISABLED.error, { code: RECORDS_DISABLED.code })

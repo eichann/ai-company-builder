@@ -20,13 +20,17 @@
  */
 import { EXTERNAL_ID_RE, type PluginManifest, type PluginWork } from '../../shared/core/plugin-declaration'
 import { canonicalJson } from '../../shared/core/fixed-content'
+import { OUTSIDE_WORK_RUN_STEP } from '../../shared/core/ai-runs'
+import { AI_TURN_BASE_ROUTES } from '../../shared/core/ai-turn-routes'
 import type { PluginCallAnswer } from '../../shared/types/plugins'
 import type { Clock, IdGenerator } from '../ports/clock'
 import type { CompanyDataSource } from '../ports/company-data'
 import type { OutsideWorkRow, OutsideWorkState, OutsideWriteState } from '../ports/outside-works'
+import type { RunSubjects } from '../ports/run-subjects'
 import type { Transactions } from '../ports/transactions'
 import { hasFullAccess, type Member } from './access'
-import { ok, refuse, type Outcome } from './outcome'
+import { notInStep } from './not-in-step'
+import { ok, refuse, type Outcome, type Refusal } from './outcome'
 import type { CallActor, CallActAnswer, PluginCallService } from './plugin-calls'
 import { notActive, type OperationActor } from './plugin-operation-common'
 import type { PluginOperationService } from './plugin-operations'
@@ -191,6 +195,92 @@ export function createOutsideWorks(deps: OutsideWorkDeps) {
     return kind && responsibleAllowed(companyId, pluginId, active.plugin.manifest, kind, route.responsibleUserId) ? null : 'responsible-not-allowed'
   }
 
+  /**
+   * The AI's run is this work's own run on its responsible member's PC (outside-works.md "The responsible member's PC"): only
+   * then may a run-bound call reach the connector (any other run is refused by the calls' step gate, as before).
+   */
+  function ownRun(member: Member, actor: CallActor, workId: string): boolean {
+    const run = actor.kind === 'ai' && actor.runId ? companyData.forCompany(member.companyId).aiRuns.byId(actor.runId) : null
+    return !!run && run.userId === member.userId && run.subject.kind === 'outside-work' && run.subject.id === workId
+      && run.step === OUTSIDE_WORK_RUN_STEP && run.state === 'running' && run.claimExpiresAt !== null && Date.parse(run.claimExpiresAt) > clock.nowMs()
+  }
+
+  /** A work its responsible member's PC may run now: started by an event, open, theirs, on the connection, the read allowed. */
+  async function runnable(member: Member, workId: string): Promise<{ ok: true; w: OutsideWorkRow; kind: PluginWork } | { ok: false; refusal: ReturnType<typeof refuse> }> {
+    const found = await workFor(member, workId)
+    if (!found.ok) return found
+    const { w, kind } = found
+    if (w.eventId === null) return { ok: false, refusal: refuse('not-found', NOT_FOUND.error, { code: NOT_FOUND.code }) }
+    if (w.state !== 'open') return { ok: false, refusal: refuse('conflict', statusOf(w), { code: 'WORK_NOT_OPEN', state: w.state }) }
+    const active = await plugins.active(member.companyId, w.pluginId)
+    if (!active.ok || !responsibleAllowed(member.companyId, w.pluginId, active.plugin.manifest, kind, member.userId)) {
+      return { ok: false, refusal: refuse('forbidden', 'この仕事を進める権限がありません', { code: 'NOT_ALLOWED' }) }
+    }
+    return found
+  }
+
+  /** Whether a run of the work may be claimed now (none, or one left: lease over, its retry time come). */
+  function claimableNow(companyId: string, workId: string): boolean {
+    const nowMs = clock.nowMs()
+    for (const r of companyData.forCompany(companyId).aiRuns.runsOf({ kind: 'outside-work', id: workId })) {
+      if (r.closedAt !== null) return false
+      if (r.state === 'running' && r.claimExpiresAt !== null && Date.parse(r.claimExpiresAt) > nowMs) return false
+      if (r.state === 'retry_later' && r.retryAt !== null && Date.parse(r.retryAt) > nowMs) return false
+      if (r.state === 'waiting_setup' || r.state === 'waiting_person' || r.state === 'waiting_reconcile') return false
+    }
+    return true
+  }
+
+  /** A run's end that leaves the work open hands it to a person (never run again by itself). */
+  const RUN_ENDS: readonly string[] = ['done', 'waiting_setup', 'waiting_person', 'waiting_reconcile']
+  const WORK_GONE = () => refuse('conflict', 'この仕事はもう進められません', { code: 'WORK_NOT_OPEN' })
+
+  const runSubjects: RunSubjects<Refusal> = {
+    async resolve(member, subject, step) {
+      if (subject.kind !== 'outside-work' || step !== OUTSIDE_WORK_RUN_STEP) return refuse('not-found', NOT_FOUND.error, { code: NOT_FOUND.code })
+      const found = await runnable(member as Member, subject.id)
+      return found.ok ? ok({ pin: null }) : found.refusal
+    },
+    claimed(member, run) {
+      // In the claim's transaction: still open and theirs (closed by a person, or drafted, meanwhile → the claim rolls back).
+      const handle = companyData.forCompany(member.companyId)
+      const w = handle.outsideWorks.work(run.subject.id)
+      // A work one run already ended is a person's now (never run again by itself), whatever its state says.
+      const ended = handle.aiRuns.runsOf({ kind: 'outside-work', id: run.subject.id }).some(r => r.id !== run.id && r.closedAt !== null)
+      return w && w.state === 'open' && w.responsibleUserId === member.userId && !ended ? null : WORK_GONE()
+    },
+    finishing(member, run) {
+      // A run that ended with the work still open (nothing drafted, or stopped): a person looks; it never runs again by itself.
+      if (!RUN_ENDS.includes(run.state)) return null
+      const store = companyData.forCompany(member.companyId).outsideWorks
+      const w = store.work(run.subject.id)
+      if (w && w.state === 'open') {
+        store.changeWork(w.id, { state: 'open', attempt: w.attempt }, { state: 'needs_person', stopCode: run.state === 'done' ? 'AI_LEFT_IT' : 'AI_RUN_STOPPED' }, clock.now())
+      }
+      return null
+    },
+    routeRefusal(member, run, route, params) {
+      if (run.step !== OUTSIDE_WORK_RUN_STEP) return notInStep()
+      if ((AI_TURN_BASE_ROUTES as readonly string[]).includes(route)) return null
+      const own = (route === 'POST /outside-works/:workId/read' || route === 'POST /outside-works/:workId/write') && params.workId === run.subject.id
+      if (!own) return notInStep()
+      const w = companyData.forCompany(member.companyId).outsideWorks.work(run.subject.id)
+      return w && w.responsibleUserId === member.userId ? null : notInStep()
+    },
+    renewRefusal(member, run) {
+      // Closed or stopped by a person meanwhile: the app stops its AI.
+      const w = companyData.forCompany(member.companyId).outsideWorks.work(run.subject.id)
+      return w && w.responsibleUserId === member.userId && (w.state === 'open' || w.state === 'drafted') ? null : WORK_GONE()
+    },
+    hides(member, run) {
+      const w = companyData.forCompany(member.companyId).outsideWorks.work(run.subject.id)
+      return !w || w.responsibleUserId !== member.userId
+    },
+    bindsTokens(run) { return run.subject.kind === 'outside-work' && run.step === OUTSIDE_WORK_RUN_STEP },
+    afterDone() { /* the work's state moved in the finish (`finishing`) */ },
+    afterFailed() { /* the work's state moved in the finish (`finishing`) */ },
+  }
+
   /** Writes being sent by this process now (a pending write not in here was left by a stopped server). */
   const inFlight = new Set<string>()
 
@@ -209,6 +299,11 @@ export function createOutsideWorks(deps: OutsideWorkDeps) {
       const person: OperationActor = { kind: 'human' }
       if (!read || !gate.mayRunAt(member, person, read.who, {}, '', { pluginId, recordId: null })) {
         return refuse('forbidden', 'この仕事を始める権限がありません', { code: 'NOT_ALLOWED' })
+      }
+      // A thread an event already opened a work for is that work's (no second draft for one thread).
+      const opened = companyData.forCompany(member.companyId).outsideWorks.openEventWorkAbout(pluginId, body.work, body.subject, active.plugin.connectionId)
+      if (opened) {
+        return refuse('conflict', 'この問い合わせには、届いた知らせから始まった仕事がもうあります。そちらで進めてください', { code: 'WORK_ALREADY_OPEN', workId: opened.id })
       }
       const at = clock.now()
       const row: OutsideWorkRow = {
@@ -232,7 +327,7 @@ export function createOutsideWorks(deps: OutsideWorkDeps) {
       if (!found.ok) return found.refusal
       const { w, kind } = found
       if (w.state !== 'open') return refuse('conflict', statusOf(w), { code: 'WORK_NOT_OPEN', state: w.state })
-      const read = await calls.read(member, actor, w.pluginId, kind.read, { input: { id: w.subject } }, true)
+      const read = await calls.read(member, actor, w.pluginId, kind.read, { input: { id: w.subject } }, true, ownRun(member, actor, w.id))
       if (!read.ok) return read
       const version = read.value.outcome === 'ok' && isObj(read.value.data) ? read.value.data[kind.version] : undefined
       if (typeof version === 'string' && EXTERNAL_ID_RE.test(version)) {
@@ -285,7 +380,7 @@ export function createOutsideWorks(deps: OutsideWorkDeps) {
 
       inFlight.add(key)
       try {
-        const sent = await calls.act(member, actor, w.pluginId, kind.write, input, key)
+        const sent = await calls.act(member, actor, w.pluginId, kind.write, input, key, ownRun(member, actor, w.id))
         if (!sent.ok) {
           // Refused before anything left ACB (the gate, a stop, the pace): the stored write goes, the work stays open.
           store.dropUnsent(key)
@@ -452,6 +547,24 @@ export function createOutsideWorks(deps: OutsideWorkDeps) {
         }
       }
       return made
+    },
+
+    /** The runs of works on their responsible member's PC (ai-runs.ts's subject kind `outside-work`). */
+    runSubjects,
+
+    /**
+     * `GET /me/outside-work-turns`: the member's works their PC may run now (started by an event, open, theirs; no live or
+     * waiting run). Operational facts only, never a body.
+     */
+    async turns(member: Member): Promise<Outcome<{ turns: OutsideWorkView[] }>> {
+      const rows = companyData.forCompany(member.companyId).outsideWorks.works({ responsibleUserId: member.userId, states: ['open'], startedByEvent: true }, LIST_LIMIT)
+      const out: OutsideWorkView[] = []
+      for (const w of rows) {
+        if (w.eventId === null || !claimableNow(member.companyId, w.id)) continue
+        const found = await runnable(member, w.id)
+        if (found.ok) out.push(viewOf(found.w, labelOf(found.kind)))
+      }
+      return ok({ turns: out })
     },
 
     /** A person (the responsible member or an owner / admin) asks again whether a lost write was applied. */

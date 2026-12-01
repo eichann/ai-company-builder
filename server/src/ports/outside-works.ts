@@ -80,6 +80,8 @@ export interface OutsideWorkRepository {
   unroutedEvents(connectorId: string, connectionId: string, types: readonly string[], since: string, limit: number): UnroutedEvent[]
   /** The open work of a kind about a subject on this connection, if any (a second event about it goes to that one). */
   openWorkAbout(pluginId: string, work: string, subject: string, connectionId: string, responsibleUserId: string): OutsideWorkRow | null
+  /** The open work an event started of a kind about a subject on this connection, whoever is responsible. */
+  openEventWorkAbout(pluginId: string, work: string, subject: string, connectionId: string): OutsideWorkRow | null
   /**
    * In the caller's transaction: mark the event routed to `workId` — only while it is still `received` (a
    * compare-and-set: false when another tick took it).
@@ -88,7 +90,7 @@ export interface OutsideWorkRepository {
   /** Mark an event that cannot start a work (no usable subject): never looked at again. */
   markUnroutable(eventId: string): void
   /** The works of the company (owners / admins) or of one responsible member, newest first. */
-  works(filter: { responsibleUserId?: string; states?: readonly string[] }, limit: number): OutsideWorkRow[]
+  works(filter: { responsibleUserId?: string; states?: readonly string[]; startedByEvent?: boolean }, limit: number): OutsideWorkRow[]
   /** Close a stopped or person-waiting work (「片付け」), only from the state the caller saw. */
   close(id: string, from: { state: string; attempt: number }, by: string, at: string): boolean
 }

@@ -10,6 +10,8 @@
  *     GET  /outside-works?scope=mine|all                        the member's own works (as responsible) / every work (owners / admins)
  *     GET  /outside-work-routes                                 owners / admins: who each kind's events go to
  *     PUT  /plugins/:pluginId/works/:work/route { responsibleUserId, enabled }   owners / admins
+ *     GET  /me/outside-work-turns                               the member's event-started works their PC may run now
+ *     POST /outside-work-claims { workId, deviceId, conversationId }   their app claims one (the run core, subject `outside-work`)
  *     POST /outside-works/:workId/close                         「片付け」 a stopped work (its responsible member or an owner / admin)
  *   recordsAiOutsideWorksRoute (record token, /api/records-ai/outside-works): the responsible member's AI
  *     POST /:workId/read     (a read token is enough) the work's own subject; the server fills `{id}`
@@ -23,7 +25,7 @@ import { aiActs, aiReads, companyMember, serviceBody, type CompanyEnv, type Reco
 import { aiActor } from './record-ai-auth'
 import { refusal } from './respond'
 
-const { outsideWorks, outsidePolls } = services
+const { outsideWorks, outsidePolls, aiRuns } = services
 
 function answer<T>(c: Context, result: Outcome<T>) {
   c.header('Cache-Control', 'no-store')
@@ -38,6 +40,16 @@ outsideWorksRoute.post('/plugins/:pluginId/outside-works', companyMember, servic
 
 outsideWorksRoute.post('/plugins/:pluginId/polls/:poll/run', companyMember, async (c) =>
   answer(c, await outsidePolls.run(c.var.member, c.req.param('pluginId'), c.req.param('poll'))))
+
+// The responsible member's app (outside-works.md "The responsible member's PC"): its works to run, and the claim of one.
+outsideWorksRoute.get('/me/outside-work-turns', companyMember, async (c) => answer(c, await outsideWorks.turns(c.var.member)))
+
+outsideWorksRoute.post('/outside-work-claims', companyMember, serviceBody, async (c) => {
+  const result = await aiRuns.claimOutsideWork(c.var.member, c.var.body, c.req.header('X-ACB-Client-Version') ?? null)
+  c.header('Cache-Control', 'no-store')
+  if (!result.ok) return refusal(c, result)
+  return c.json({ success: true, data: result.value }, result.value.created ? 201 : 200)
+})
 
 outsideWorksRoute.get('/outside-works', companyMember, (c) => answer(c, outsideWorks.list(c.var.member, c.req.query('scope'))))
 
