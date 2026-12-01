@@ -38,6 +38,8 @@
 // request is on the startup JS too. next/tomari-stage-2 measured 3,521,930 bytes at start (3.36 MiB; the one lazy
 // chunk, the plugin slots, 9,862 bytes) → budget 3.38 MiB, ~22 KB of room, so the ratchet stays tight: lazy-load a new
 // screen, or raise the budget with a reason. Self-test: tests/check-bundle-size.test.ts.
+// 2026-12-01: 3.38 → 3.5 MiB (3,670,016 bytes; owner approved 2026-12-01; new screens should still lazy-load by default).
+// next/tomari-stage-2 stood 33 bytes over 3.38 MiB after #1061 (3,544,220), and #1062 (「AIへの相談」 FB 54–56) adds ~3 KB.
 //
 // Usage: node scripts/check-bundle-size.mjs [distDir] [--budget-mib N] [--base baseDistDir] [--max-growth-kb N]
 import fs from 'node:fs'
@@ -50,7 +52,7 @@ for (let i = 0; i < args.length; i++) {
   if (args[i].startsWith('--')) options.set(args[i], args[++i])
   else positional.push(args[i])
 }
-const budgetMiB = options.has('--budget-mib') ? Number(options.get('--budget-mib')) : 3.38
+const budgetMiB = options.has('--budget-mib') ? Number(options.get('--budget-mib')) : 3.5
 const maxGrowthKb = options.has('--max-growth-kb') ? Number(options.get('--max-growth-kb')) : 50
 // One lazily loaded chunk (a screen loaded on first use). Looser than the startup budget: it costs only whoever opens
 // that screen, but a chunk this big is a new dependency, which goes to the owner (as dist/vendor/ below).
