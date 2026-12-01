@@ -9,10 +9,12 @@
  *
  * `receive`'s order (each step answers before anything after it runs; nothing is written before the signature):
  * the ids' shape (401) → the size (413) → the vault on (503: server-wide, says nothing of the company) → the intake in
- * that company only, its connector installed with the very package on the shelf, a contract-3 connector declaring a
- * signature (else the same empty 401) → the signature with the intake's own secret within the declared window (401)
- * → the switches: the intake on, the connector on, the operator's stop (503) → the envelope against the declared
- * events (400) → in one transaction: a second delivery (200 duplicate), the limits (429), kept (200).
+ * that company only, its connector installed with the very package on the shelf, a contract-3 connector declaring the
+ * scheme, still on the connection the secret was made for (else the same empty 401) → the signature with the intake's
+ * own secret within the declared window (401) → the switches: the intake on, the connector on, the operator's stop
+ * (503) → the envelope against the declared events (400) → after the last await, in one synchronous stretch: what was
+ * decided on is read again (intake on, same secret, same install — a stop or a new secret made meanwhile wins), then
+ * one transaction: a second delivery (200 duplicate), the limits (429), kept (200).
  */
 import { outsideName } from './outside-words'
 import {
@@ -24,12 +26,14 @@ import type { OutsideEventView, OutsideIntakeCreated, OutsideIntakeProblem, Outs
 import type { Clock, IdGenerator } from '../ports/clock'
 import type { CompanyDataSource } from '../ports/company-data'
 import type { OutsideIntakeRow } from '../ports/outside-intake'
+import type { SealedSecret } from '../ports/secret-cipher'
 import type { PluginInstallRow } from '../ports/plugins'
 import type { HmacSigner } from '../ports/slack'
 import { requireFullAccess, type Member } from './access'
 import type { BrokerVault, ConnectorSecretContext } from './broker-vault'
 import { ok, refuse, type Outcome } from './outcome'
 import type { PluginShelf } from './plugin-shelf'
+import { CALL_SIGNATURE_SCHEMES } from '../../shared/core/plugin-declaration'
 
 /** Events one intake takes in a minute. */
 export const OUTSIDE_PER_MINUTE = 120
@@ -74,14 +78,18 @@ export function createOutsideIntake(deps: OutsideIntakeDeps) {
   const log = deps.log ?? console
 
   /** The connector the intake reads, as installed now: its declaration, whatever its switches say. */
-  function connectorOf(companyId: string, pluginId: string): { ok: true; c: Connector } | { ok: false; problem: OutsideIntakeProblem } {
+  function connectorOf(companyId: string, pluginId: string, boundTo: string | null): { ok: true; c: Connector } | { ok: false; problem: OutsideIntakeProblem } {
     const install = companyData.forCompany(companyId).plugins.install(pluginId)
     if (!install) return { ok: false, problem: 'connector-missing' }
     const found = shelf.find(companyId, pluginId, install.version)
     if (!found || found.pkg.manifest.role !== 'connector') return { ok: false, problem: 'connector-missing' }
     if (found.fingerprint !== install.fingerprint) return { ok: false, problem: 'package-changed' }
     const manifest = found.pkg.manifest
-    if (!manifest.calling?.signature || outsideWindowSeconds(manifest.calling.signature.maxAge) === null) return { ok: false, problem: 'no-signature' }
+    const signature = manifest.calling?.signature
+    // The one scheme this build verifies; a scheme added later is verified only by code written for it.
+    if (!signature || signature.scheme !== CALL_SIGNATURE_SCHEMES[0] || outsideWindowSeconds(signature.maxAge) === null) return { ok: false, problem: 'no-signature' }
+    // The secret was made for one outside account: after a new connection it authenticates nothing until renewed.
+    if (boundTo !== null && install.connectionId !== boundTo) return { ok: false, problem: 'connection-changed' }
     return { ok: true, c: { install, manifest: manifest as Connector['manifest'] } }
   }
 
@@ -95,9 +103,28 @@ export function createOutsideIntake(deps: OutsideIntakeDeps) {
 
   async function problemOf(companyId: string, row: OutsideIntakeRow): Promise<OutsideIntakeProblem | null> {
     if (!vault.status().enabled) return 'vault-off'
-    const c = connectorOf(companyId, row.pluginId)
+    const c = connectorOf(companyId, row.pluginId, row.connectionId)
     if (!c.ok) return c.problem
+    if (await openSecret(companyId, row.id) === null) return 'secret-unreadable'
     return stopped(row, c.c)
+  }
+
+  /** The intake's sealed secret as stored now; null when missing or unreadable. */
+  function sealedOf(companyId: string, intakeId: string): SealedSecret | null {
+    try {
+      return companyData.forCompany(companyId).outsideIntake.sealedSecret(intakeId)
+    } catch {
+      return null
+    }
+  }
+
+  /** The intake's secret, opened from the vault; null when the row or its seal is unreadable. Never logged. */
+  async function openSecret(companyId: string, intakeId: string, sealed = sealedOf(companyId, intakeId)): Promise<string | null> {
+    try {
+      return sealed ? await vault.openConnector(sealContext(companyId, intakeId), sealed) : null
+    } catch {
+      return null
+    }
   }
 
   const urlOf = (companyId: string, intakeId: string) =>
@@ -129,26 +156,19 @@ export function createOutsideIntake(deps: OutsideIntakeDeps) {
 
       const store = companyData.forCompany(companyId).outsideIntake
       const row = store.intake(intakeId)
-      const sealed = row ? store.sealedSecret(row.id) : null
-      if (!row || !sealed) return { status: 401 }
-      const found = connectorOf(companyId, row.pluginId)
-      if (!found.ok) {
-        log.warn(`[outside-intake] refused (${found.problem}) company=${companyId} intake=${row.id}`)
-        return { status: 401 }
-      }
+      if (!row) return { status: 401 }
+      // Not logged: an unsigned caller could fill the log. The admin's list shows the problem.
+      const found = connectorOf(companyId, row.pluginId, row.connectionId)
+      if (!found.ok) return { status: 401 }
       const { c } = found
       const signature = c.manifest.calling.signature
       const timestamp = header(signature.timestampHeader)
       const given = header(signature.header)
       const windowSeconds = outsideWindowSeconds(signature.maxAge) as number
       if (!outsideSignatureHeadersOk(timestamp, given) || !outsideTimestampFresh(timestamp as string, clock.nowMs(), windowSeconds)) return { status: 401 }
-      let secret: string
-      try {
-        secret = await vault.openConnector(sealContext(companyId, row.id), sealed)
-      } catch {
-        log.warn(`[outside-intake] secret could not be opened company=${companyId} intake=${row.id}`)
-        return { status: 401 }
-      }
+      const sealedSeen = sealedOf(companyId, row.id)
+      const secret = await openSecret(companyId, row.id, sealedSeen)
+      if (secret === null || sealedSeen === null) return { status: 401 }
       const expected = `${OUTSIDE_SIGNATURE_PREFIX}${hmac.sha256Hex(secret, outsideSignedText(timestamp as string, rawBody))}`
       if (!hmac.same(expected, given as string)) return { status: 401 }
 
@@ -163,10 +183,18 @@ export function createOutsideIntake(deps: OutsideIntakeDeps) {
       const read = readOutsideEnvelope(parsed, declared)
       if (!read.ok) return { status: 400, json: { error: read.error } }
 
+      // After the last await: read again what was decided on, in the same synchronous stretch as the write, so a stop
+      // or a new secret made while this delivery waited wins (server.md: a stop always wins).
+      const rowNow = store.intake(row.id)
+      if (!rowNow || sealedOf(companyId, row.id)?.ciphertext !== sealedSeen.ciphertext || rowNow.connectionId !== row.connectionId) return { status: 401 }
+      const installNow = companyData.forCompany(companyId).plugins.install(c.install.pluginId)
+      if (!rowNow.enabled || !installNow || !installNow.enabled || installNow.version !== c.install.version
+        || installNow.fingerprint !== c.install.fingerprint || installNow.connectionId !== row.connectionId) return stop()
+
       const nowMs = clock.nowMs()
       const iso = (ms: number) => new Date(ms).toISOString()
       const taken = store.take({
-        id: ids.newId(), pluginId: c.install.pluginId, connectionId: c.install.connectionId, intakeId: row.id,
+        id: ids.newId(), pluginId: c.install.pluginId, connectionId: row.connectionId, intakeId: row.id,
         externalId: read.event.externalId, type: read.event.type, occurredAt: read.event.occurredAt, receivedAt: iso(nowMs),
         fields: JSON.stringify(read.event.fields),
       }, {
@@ -203,13 +231,13 @@ export function createOutsideIntake(deps: OutsideIntakeDeps) {
       }
       const pluginId = body.pluginId
       if (!vault.status().enabled) return refuse('unavailable', '鍵の金庫が使えないため、受け口を作れません', { code: 'BROKER_OFF' })
-      const c = connectorOf(member.companyId, pluginId)
+      const c = connectorOf(member.companyId, pluginId, null)
       if (!c.ok) return refuse('conflict', 'このつなぎ先は、外からの知らせを受け取れません（署名のやり方が宣言されていません）', { code: 'INTAKE_NOT_POSSIBLE', problem: c.problem })
       const store = companyData.forCompany(member.companyId).outsideIntake
       if (store.byPlugin(pluginId)) return refuse('conflict', 'このつなぎ先の受け口は、もうあります', { code: 'INTAKE_EXISTS' })
       const at = clock.now()
       const row: OutsideIntakeRow = {
-        id: ids.newId(), pluginId, enabled: true, createdAt: at, createdBy: member.userId,
+        id: ids.newId(), pluginId, connectionId: c.c.install.connectionId, enabled: true, createdAt: at, createdBy: member.userId,
         secretSetAt: at, secretSetBy: member.userId, updatedAt: at, updatedBy: member.userId,
       }
       const secret = ids.newToken()
@@ -229,7 +257,9 @@ export function createOutsideIntake(deps: OutsideIntakeDeps) {
       const secret = ids.newToken()
       const sealed = await vault.sealConnector(sealContext(member.companyId, row.id), secret)
       const at = clock.now()
-      if (!store.replaceSecret(row.id, sealed, at, member.userId)) return refuse('not-found', NOT_FOUND.error, { code: NOT_FOUND.code })
+      // The new secret is for the connector's connection of now (after a new connection, the explicit renewal).
+      const connectionId = companyData.forCompany(member.companyId).plugins.install(row.pluginId)?.connectionId ?? row.connectionId
+      if (!store.replaceSecret(row.id, sealed, connectionId, at, member.userId)) return refuse('not-found', NOT_FOUND.error, { code: NOT_FOUND.code })
       return ok({ intake: await viewOf(member.companyId, store.intake(row.id) as OutsideIntakeRow), secret })
     },
 

@@ -32,7 +32,14 @@ outsideEventsRoute.post('/:companyId/:intakeId',
   bodyLimit({ maxSize: OUTSIDE_EVENT_MAX_BYTES, onError: c => c.body(null, 413) }),
   async (c) => {
     c.header('Cache-Control', 'no-store')
-    const raw = await c.req.text()
+    // The exact bytes as text: strict UTF-8 with a BOM kept, so the HMAC over the text covers exactly the bytes sent
+    // (bytes that are not UTF-8 could not have been signed as this standard says: the same empty 401).
+    let raw: string
+    try {
+      raw = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(await c.req.arrayBuffer())
+    } catch {
+      return c.body(null, 401)
+    }
     // The company in the URL only picks where the intake is looked up; its secret decides the rest.
     // eslint-disable-next-line no-restricted-syntax
     const answer = await outsideIntake.receive(c.req.param('companyId'), c.req.param('intakeId'), name => c.req.header(name), raw)

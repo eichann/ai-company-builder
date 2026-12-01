@@ -1435,8 +1435,8 @@ async function seed(): Promise<World> {
       .run(company, `holding-item-${suffix}`, 'b'.repeat(64))
   }
   // An outside intake of the other company, on (rows as adapters/sqlite/outside-intake.ts writes them; the sealed secret is a placeholder).
-  db.prepare(`INSERT INTO outside_intakes (id, company_id, plugin_id, secret_sealed, secret_set_at, secret_set_by, enabled, created_at, created_by, updated_at, updated_by)
-    VALUES ('outside-intake-other-1', ?, 'other-portal', '{}', ?, ?, 1, ?, ?, ?, ?)`).run(other, expires, otherMember, expires, otherMember, expires, otherMember)
+  db.prepare(`INSERT INTO outside_intakes (id, company_id, plugin_id, connection_id, secret_sealed, secret_set_at, secret_set_by, enabled, created_at, created_by, updated_at, updated_by)
+    VALUES ('outside-intake-other-1', ?, 'other-portal', 'conn-other-1', '{}', ?, ?, 1, ?, ?, ?, ?)`).run(other, expires, otherMember, expires, otherMember, expires, otherMember)
   // A pending request to publish a Skill on the other company's shelf (rows as adapters/sqlite/skill-shelf.ts writes them).
   db.prepare(`INSERT INTO shelf_requests (id, company_id, department_id, name, requested_by, requested_at, version, files, file_count, total_bytes, autorun, state)
     VALUES ('shelf-request-other-1', ?, NULL, 'other-request', ?, ?, ?, '[]', 0, 0, 0, 'pending')`).run(other, otherMember, expires, 'a'.repeat(64))

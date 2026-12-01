@@ -46,20 +46,31 @@ PR 1 (this state): events are checked, kept once and shown to owners / admins. *
 
 ## The order of a delivery (`services/outside-intake.ts` `receive`)
 
-ids' shape → size → vault on → the intake **inside the URL's company only** (`forCompany(...).outsideIntake`) and
-its connector: installed, the very package on the shelf (fingerprint), `role: connector`, a readable `signature` →
+The route reads the body as **strict UTF-8 with a BOM kept** (`TextDecoder` fatal, `ignoreBOM`), so the HMAC over
+the text covers exactly the bytes sent; bytes that are not UTF-8 → the same 401. Then: ids' shape → size → vault on
+→ the intake **inside the URL's company only** (`forCompany(...).outsideIntake`) and its connector: installed, the
+very package on the shelf (fingerprint), `role: connector`, the declared scheme the one this build verifies, and
+**still on the connection the secret was made for** (`outside_intakes.connection_id`; after `connection/renew` the
+intake takes nothing — `problem: connection-changed` — until a new secret binds it to the new connection) →
 headers' shape, window, HMAC with the intake's own secret (opened from the vault just before, bound to company + row)
 → switches: the intake's `enabled`, the connector install's `enabled`, the operator's stop file (`shelf.isStopped`)
-→ envelope → one transaction (`take`): forget events received over 30 days ago, a second delivery (same plugin,
-connection, outside id) → `duplicate`, the limits (`OUTSIDE_PER_MINUTE` 120 per intake, `OUTSIDE_PER_DAY` 5 000 per
-company in 24 h) → `over-limit`, else kept. Logs: `[outside-intake] <reason> company= intake=` only (never a body,
-header or secret); unknown intakes are not logged.
+→ envelope → **after the last await, in one synchronous stretch**: the intake, its sealed secret and the install are
+read again (a stop or a new secret made while the delivery waited wins: 503 / 401) → one transaction (`take`):
+forget events received over 30 days ago, a second delivery (same plugin, connection, outside id) → `duplicate`, the
+limits (`OUTSIDE_PER_MINUTE` 120 per intake, `OUTSIDE_PER_DAY` 5 000 per company in 24 h, all intakes together —
+one noisy intake can use the company's day) → `over-limit`, else kept. Logs: only `over the limit` after a signature
+(never a body, header or secret); nothing before the signature is logged, so an unsigned caller cannot fill the log.
+**Not yet**: a limit on unsigned requests before the lookup (each costs a body read up to 64 KiB, a few indexed
+reads and, with fresh headers, one local unseal + HMAC) — the reverse proxy's limit for now, a token bucket in PR 7;
+timing can tell an existing intake id from an unknown one (ids are random UUIDs).
 
 ## Storage (`db/schema/outside-intake.ts`, behind the company handle `outsideIntake`; hard to undo — kept minimal)
 
 - `outside_intakes`: one per company and connector plugin (`UNIQUE(company_id, plugin_id)`); the id is in the URL
   (not a secret); `secret_sealed` by `vault.sealConnector` with purpose `acb-outside-intake` (`broker-vault.ts`;
-  like the Slack app's secrets it is not in `rewrapAll` yet); who / when created, secret set, changed. No history
+  like the Slack app's secrets it is not in `rewrapAll` yet — an unreadable secret shows as `problem:
+  secret-unreadable`, fixed by a new secret); `connection_id` (the connection the secret was made for); who / when
+  created, secret set, changed. No history
   table yet (design E10).
 - `outside_events`: plugin, `connection_id` (the install's; a new outside account is a new connection), `intake_id`
   (NULL = not through an intake: the polling of a later PR), outside id, type, times, `fields` (JSON of declared fields
@@ -73,15 +84,16 @@ header or secret); unknown intakes are not logged.
 `GET /outside-intakes` (intakes with `url`, `problem`, the declared `eventTypes`; the newest 50 events), `POST
 /outside-intakes { pluginId }` (needs the vault and a connector with a signature: 409 `INTAKE_NOT_POSSIBLE` with
 `problem`; one per connector: 409 `INTAKE_EXISTS`), `POST /outside-intakes/:intakeId/secret` (a new secret; the old
-one stops at once — no grace yet, design E4), `PUT /outside-intakes/:intakeId/enabled { enabled }`. Owners / admins
+one stops at once — no grace yet, design E4; it binds the intake to the connector's connection of now), `PUT /outside-intakes/:intakeId/enabled { enabled }`. Owners / admins
 (members 403, others 404; permission matrix rows + `CROSS`). **The secret** (`IdGenerator.newToken`, 256 bits hex) is
 answered only by create and rotate, never listed, logged or stored in plain text.
 
 ## Tests
 
 `tests/integration/outside-intake.test.ts` (each guard mutation-checked: HMAC, window either side, the intake's /
-connector's / operator's stops after the signature, the package fingerprint, a second delivery kept once and still
-`duplicate` at the limit, the limit, owners/admins only; layered on purpose, each alone enough: the pre-check and
+connector's / operator's stops after the signature, the package fingerprint, the connection binding, an unreadable
+secret, the re-read before the write (a stop, a connector switched off and a new secret during the wait), a second
+delivery kept once and still `duplicate` at the limit, both limits, retention, owners/admins only; layered on purpose, each alone enough: the pre-check and
 `UNIQUE` for one intake per connector, the duplicate check and `ON CONFLICT`, the body limit and the service's size
 check), `tests/unit/outside-events.test.ts` (the standard, the published vector), the permission matrix,
 `auth-guards.test.ts`, `company-scoped-sql.test.ts`.

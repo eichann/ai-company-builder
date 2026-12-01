@@ -7,6 +7,8 @@ import type { SealedSecret } from './secret-cipher'
 export interface OutsideIntakeRow {
   id: string
   pluginId: string
+  /** The connector's connection the secret was made for (a new secret binds the connection of that moment). */
+  connectionId: string
   enabled: boolean
   createdAt: string
   createdBy: string
@@ -47,12 +49,12 @@ export interface OutsideIntakeRepository {
   intakes(): OutsideIntakeRow[]
   intake(id: string): OutsideIntakeRow | null
   byPlugin(pluginId: string): OutsideIntakeRow | null
-  /** The sealed signing secret, for the service to open right before checking a signature. */
+  /** The sealed signing secret, for the service to open right before checking a signature. Throws on a corrupt row. */
   sealedSecret(id: string): SealedSecret | null
   /** A new intake; false when the plugin already has one (nothing written). */
   add(row: OutsideIntakeRow, secret: SealedSecret): boolean
-  /** Replace the secret (the old one no longer opens anything). False: no such intake. */
-  replaceSecret(id: string, secret: SealedSecret, at: string, by: string): boolean
+  /** Replace the secret (the old one no longer opens anything) and bind the intake to `connectionId`. False: no such intake. */
+  replaceSecret(id: string, secret: SealedSecret, connectionId: string, at: string, by: string): boolean
   /** Turn on / off. False: no such intake. */
   setEnabled(id: string, enabled: boolean, at: string, by: string): boolean
   /**

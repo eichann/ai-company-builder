@@ -9,10 +9,13 @@
 export const outsideIntakeSchema = `
     -- A mouth an outside service sends its events to: one per company and connector plugin. The id is in the URL
     -- (not a secret); the signing secret is sealed by the key broker's vault, bound to the company and this row.
+    -- connection_id: the connector's connection (outside account) the secret was made for; another connection takes
+    -- nothing until an owner / admin makes a new secret (which binds the intake to the connection of that moment).
     CREATE TABLE IF NOT EXISTS outside_intakes (
       id TEXT PRIMARY KEY,
       company_id TEXT NOT NULL REFERENCES companies(id) ON DELETE CASCADE,
       plugin_id TEXT NOT NULL,
+      connection_id TEXT NOT NULL,
       secret_sealed TEXT NOT NULL,
       secret_set_at TEXT NOT NULL,
       secret_set_by TEXT NOT NULL,

@@ -228,6 +228,7 @@ describe('the public mouth', () => {
 
     expect((await services.plugins.setEnabled(owner(CO), 'sample-portal', { enabled: false })).ok).toBe(true)
     await expectStopped()
+    expect((await call(`${CO}-owner`, 'GET', '/outside-intakes')).body.data.intakes[0].problem).toBe('connector-off')
     expect((await services.plugins.setEnabled(owner(CO), 'sample-portal', { enabled: true })).ok).toBe(true)
 
     writeFileSync(join(shelfDir, 'stopped'), 'sample-portal\n')
@@ -246,6 +247,53 @@ describe('the public mouth', () => {
     } finally {
       db.prepare("UPDATE plugin_installs SET fingerprint = ? WHERE company_id = ? AND plugin_id = 'sample-portal'").run(was, CO)
     }
+    expect(events()).toHaveLength(0)
+  })
+
+  it('a stop or a new secret made while a delivery waits wins over it (read again before the write)', async () => {
+    clearEvents()
+    const spy = vi.spyOn(services.pluginShelf, 'isStopped')
+    try {
+      spy.mockImplementationOnce(async () => { db.prepare('UPDATE outside_intakes SET enabled = 0 WHERE id = ?').run(intake.id); return false })
+      expect((await send()).status).toBe(503)
+      db.prepare('UPDATE outside_intakes SET enabled = 1 WHERE id = ?').run(intake.id)
+      spy.mockImplementationOnce(async () => { db.prepare("UPDATE plugin_installs SET enabled = 0 WHERE company_id = ? AND plugin_id = 'sample-portal'").run(CO); return false })
+      expect((await send()).status).toBe(503)
+      db.prepare("UPDATE plugin_installs SET enabled = 1 WHERE company_id = ? AND plugin_id = 'sample-portal'").run(CO)
+      let fresh = ''
+      spy.mockImplementationOnce(async () => { fresh = (await services.outsideIntake.rotateSecret(owner(CO), intake.id)).value.secret; return false })
+      expect((await send()).status).toBe(401)
+      intake.secret = fresh
+    } finally { spy.mockRestore() }
+    expect(events()).toHaveLength(0)
+    expect((await send()).status).toBe(200)
+  })
+
+  it('a secret made for one outside account authenticates nothing after the connector moved to another, until renewed', async () => {
+    clearEvents()
+    const conn = (db.prepare("SELECT connection_id FROM plugin_installs WHERE company_id = ? AND plugin_id = 'sample-portal'").get(CO) as Json).connection_id
+    db.prepare("UPDATE plugin_installs SET connection_id = 'conn-new' WHERE company_id = ? AND plugin_id = 'sample-portal'").run(CO)
+    try {
+      expect(await send()).toEqual({ status: 401, body: null, retryAfter: null })
+      expect((await call(`${CO}-owner`, 'GET', '/outside-intakes')).body.data.intakes[0].problem).toBe('connection-changed')
+      intake.secret = (await call(`${CO}-owner`, 'POST', `/outside-intakes/${intake.id}/secret`)).body.data.secret
+      expect((await send()).status).toBe(200)
+      expect(events().map((e: Json) => e.connection_id)).toEqual(['conn-new'])
+    } finally {
+      db.prepare("UPDATE plugin_installs SET connection_id = ? WHERE company_id = ? AND plugin_id = 'sample-portal'").run(conn, CO)
+      intake.secret = (await call(`${CO}-owner`, 'POST', `/outside-intakes/${intake.id}/secret`)).body.data.secret
+    }
+    expect((await send()).status).toBe(200)
+  })
+
+  it('a secret that no longer opens shows as a problem and takes nothing', async () => {
+    clearEvents()
+    const was = (db.prepare('SELECT secret_sealed FROM outside_intakes WHERE id = ?').get(intake.id) as Json).secret_sealed
+    db.prepare('UPDATE outside_intakes SET secret_sealed = ? WHERE id = ?').run(JSON.stringify({ ...JSON.parse(was), tag: 'AAAAAAAAAAAAAAAAAAAAAA==' }), intake.id)
+    try {
+      expect((await send()).status).toBe(401)
+      expect((await call(`${CO}-owner`, 'GET', '/outside-intakes')).body.data.intakes[0].problem).toBe('secret-unreadable')
+    } finally { db.prepare('UPDATE outside_intakes SET secret_sealed = ? WHERE id = ?').run(was, intake.id) }
     expect(events()).toHaveLength(0)
   })
 
@@ -275,6 +323,25 @@ describe('the public mouth', () => {
       .run((db.prepare("SELECT connection_id FROM plugin_installs WHERE company_id = ? AND plugin_id = 'sample-portal'").get(CO) as Json).connection_id, CO)
     expect((await send({ body: envelope({ id: 'fill-0' }) })).body).toEqual({ ok: true, duplicate: true })
     clearEvents()
+
+    // The company's day counts every intake (and the server's own polling later: intake_id NULL).
+    for (let i = 0; i < 5000; i++) add.run(`day-${i}`, CO, null, `day-${i}`, at, at)
+    expect(await send({ body: envelope({ id: 'evt_day' }) })).toMatchObject({ status: 429, body: { error: 'OVER_LIMIT' } })
+    clearEvents()
+    // What was received over 30 days ago is forgotten when the next event is taken.
+    const old = new Date(Date.now() - 31 * 24 * 3_600_000).toISOString()
+    add.run('old-1', CO, intake.id, 'old-1', old, old)
+    expect((await send()).status).toBe(200)
+    expect(events().some((e: Json) => e.external_id === 'old-1')).toBe(false)
+    clearEvents()
+
+    // Bytes that are not UTF-8 were not signed as the standard says.
+    const bad = Buffer.concat([Buffer.from('{"id":"evt_x","type":"recovered","occurred_at":"2026-12-01T09:00:00Z","data":{"kind":"'), Buffer.from([0xff, 0xfe]), Buffer.from('"}}')])
+    const t = String(nowSec())
+    const sig = `sha256=${createHmac('sha256', intake.secret).update(Buffer.concat([Buffer.from(`${t}.`), bad])).digest('hex')}`
+    const res: Response = await app.request(`/api/outside-events/${CO}/${intake.id}`, { method: 'POST', headers: { 'Content-Type': 'application/json', [TS]: t, [SIG]: sig }, body: bad })
+    expect(res.status).toBe(401)
+    expect(events()).toHaveLength(0)
 
     const big = envelope({ data: { person_ref: 'P-1', kind: 'x'.repeat(70 * 1024) } })
     expect((await send({ body: big })).status).toBe(413)

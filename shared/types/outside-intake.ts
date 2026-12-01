@@ -5,7 +5,8 @@
  *
  *   GET  /api/companies/:id/outside-intakes                        → OutsideIntakesAnswer
  *   POST /api/companies/:id/outside-intakes        { pluginId }    → OutsideIntakeCreated (the secret, this once)
- *   POST /api/companies/:id/outside-intakes/:intakeId/secret       → OutsideIntakeCreated (a new secret; the old one stops at once)
+ *   POST /api/companies/:id/outside-intakes/:intakeId/secret       → OutsideIntakeCreated (a new secret; the old one stops at once;
+ *                                                                     binds the intake to the connector's connection of now)
  *   PUT  /api/companies/:id/outside-intakes/:intakeId/enabled { enabled } → OutsideIntakeView
  *
  * Owners and admins only (members 403, non-members 404). No answer but the two above ever carries a secret.
@@ -19,6 +20,10 @@ export type OutsideIntakeProblem =
   | 'connector-stopped'
   | 'package-changed'
   | 'no-signature'
+  /** The connector now talks to another outside account than the secret was made for: make a new secret. */
+  | 'connection-changed'
+  /** The stored secret no longer opens (e.g. the vault's key changed): make a new secret. */
+  | 'secret-unreadable'
   | 'vault-off'
 
 export interface OutsideIntakeView {

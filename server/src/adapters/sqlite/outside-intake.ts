@@ -7,7 +7,7 @@ import type { OutsideEventRow, OutsideIntakeRepository, OutsideIntakeRow } from 
 import type { SealedSecret } from '../../ports/secret-cipher'
 
 interface IntakeDbRow {
-  id: string; plugin_id: string; enabled: number; created_at: string; created_by: string
+  id: string; plugin_id: string; connection_id: string; enabled: number; created_at: string; created_by: string
   secret_set_at: string; secret_set_by: string; updated_at: string; updated_by: string
 }
 interface EventDbRow {
@@ -15,9 +15,9 @@ interface EventDbRow {
   type: string; occurred_at: string; received_at: string; fields: string
 }
 
-const INTAKE_COLUMNS = 'id, plugin_id, enabled, created_at, created_by, secret_set_at, secret_set_by, updated_at, updated_by'
+const INTAKE_COLUMNS = 'id, plugin_id, connection_id, enabled, created_at, created_by, secret_set_at, secret_set_by, updated_at, updated_by'
 const intakeOf = (r: IntakeDbRow): OutsideIntakeRow => ({
-  id: r.id, pluginId: r.plugin_id, enabled: r.enabled === 1, createdAt: r.created_at, createdBy: r.created_by,
+  id: r.id, pluginId: r.plugin_id, connectionId: r.connection_id, enabled: r.enabled === 1, createdAt: r.created_at, createdBy: r.created_by,
   secretSetAt: r.secret_set_at, secretSetBy: r.secret_set_by, updatedAt: r.updated_at, updatedBy: r.updated_by,
 })
 const eventOf = (r: EventDbRow): OutsideEventRow => ({
@@ -44,14 +44,14 @@ export function sqliteOutsideIntakeRepository(conn: Database.Database, companyId
       return r ? JSON.parse(r.secret_sealed) as SealedSecret : null
     },
     add(row, secret) {
-      return conn.prepare(`INSERT INTO outside_intakes (id, company_id, plugin_id, secret_sealed, secret_set_at, secret_set_by, enabled,
-          created_at, created_by, updated_at, updated_by) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT DO NOTHING`)
-        .run(row.id, companyId, row.pluginId, JSON.stringify(secret), row.secretSetAt, row.secretSetBy, row.enabled ? 1 : 0,
+      return conn.prepare(`INSERT INTO outside_intakes (id, company_id, plugin_id, connection_id, secret_sealed, secret_set_at, secret_set_by, enabled,
+          created_at, created_by, updated_at, updated_by) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT DO NOTHING`)
+        .run(row.id, companyId, row.pluginId, row.connectionId, JSON.stringify(secret), row.secretSetAt, row.secretSetBy, row.enabled ? 1 : 0,
           row.createdAt, row.createdBy, row.updatedAt, row.updatedBy).changes === 1
     },
-    replaceSecret(id, secret, at, by) {
-      return conn.prepare(`UPDATE outside_intakes SET secret_sealed = ?, secret_set_at = ?, secret_set_by = ?, updated_at = ?, updated_by = ?
-          WHERE company_id = ? AND id = ?`).run(JSON.stringify(secret), at, by, at, by, companyId, id).changes === 1
+    replaceSecret(id, secret, connectionId, at, by) {
+      return conn.prepare(`UPDATE outside_intakes SET secret_sealed = ?, connection_id = ?, secret_set_at = ?, secret_set_by = ?, updated_at = ?, updated_by = ?
+          WHERE company_id = ? AND id = ?`).run(JSON.stringify(secret), connectionId, at, by, at, by, companyId, id).changes === 1
     },
     setEnabled(id, enabled, at, by) {
       return conn.prepare('UPDATE outside_intakes SET enabled = ?, updated_at = ?, updated_by = ? WHERE company_id = ? AND id = ?')
