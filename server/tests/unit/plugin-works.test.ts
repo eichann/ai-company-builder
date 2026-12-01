@@ -22,12 +22,13 @@ function combine(business = BUSINESS, connector = CONNECTOR) {
 const errorsOf = (business: string, connector = CONNECTOR) => { const r = combine(business, connector); return r.ok ? [] : r.errors }
 
 describe('works', () => {
-  it('the fixture combines into one kind of work', () => {
+  it('the fixture combines into its kinds of work', () => {
     const r = combine()
-    expect(r.ok && r.value.manifest.works).toEqual({ reply: {
+    expect(Object.keys((r.ok && r.value.manifest.works) || {})).toEqual(['reply', 'follow_up'])
+    expect(r.ok && r.value.manifest.works?.reply).toEqual({
       label: '返事の下書き', subject: 'thread_ref', read: 'read_thread', version: 'thread_version', write: 'create_draft',
       versionInput: 'based_on_version', stale: { regenerate: ['THREAD_CHANGED'], stop: ['THREAD_REPLIED', 'THREAD_CLOSED'] }, startOn: ['mail_arrived'],
-    } })
+    })
   })
 
   it('refuses a work whose parts do not fit the connector', () => {

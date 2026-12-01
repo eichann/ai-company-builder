@@ -659,6 +659,7 @@ export function createServices(conn: Database.Database, brokerCipher: BrokerCiph
   const outsideWorks = createOutsideWorks({
     ...shared, plugins, calls: pluginCalls, gate: pluginOperations.gate, sha256: text => sha256TokenDigest.digest(text),
     roleOf: (companyId, userId) => access.memberOf(companyId, userId)?.role ?? null,
+    log: (message, err, context) => logError('outside-works', message, err, context),
   })
   // The connector's events list, read by the server into the same receipts as the webhook endpoint's (outside-works.md).
   const outsidePolls = createOutsidePolls({ ...shared, plugins, shelf: pluginShelf, connector: pluginConnector })

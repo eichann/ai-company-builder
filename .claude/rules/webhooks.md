@@ -156,7 +156,7 @@ never brings a revoked secret back; nothing calls `rewrapAll` in production yet)
   This is the receipt only: work made from an event will be its own rows with their own once-only key, and **the
   retention here must never remove an event whose work is not settled** (a later PR's rule).
 - Retention: the **server clock** (`expireWebhookEvents` → `webhooks.expire`) removes events received over 30 days ago,
-  every company, whether new ones arrive or not — **except an event whose work is `open` or `needs_person`** (`outside-works.md`). 30 days is for the admin's delivery check and for a correctly
+  every company, whether new ones arrive or not — **except an event whose work is `open`, `stopped` or `needs_person`** (`outside-works.md`). 30 days is for the admin's delivery check and for a correctly
   re-signed late re-send of the same id to still be a duplicate — not only the 5-minute window.
 - Triggers: no row moves to another company (an event not to another endpoint either); an event's endpoint is of its
   own company.

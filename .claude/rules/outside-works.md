@@ -78,25 +78,32 @@ an irreversible write**), has `{id}` in its path, or takes any `kind: id` input 
 
 - **Who is responsible** (owners / admins, `PUT /plugins/:pluginId/works/:work/route { responsibleUserId, enabled }`;
   `GET /outside-work-routes` with each kind's `problem`: `not-set` / `off` / `plugin-not-running` /
-  `responsible-not-allowed`): one member per kind of work, who must pass the kind's read `who` (as a person) — checked
-  when set and again on every tick. Turning on sets `enabled_at`: **only events received after it start works** (no
-  backlog floods anyone). Each change is a `plugin_history` line (`work-route`).
+  `responsible-not-allowed`; a stored route of a plugin that does not run stays listed): one member per kind of work,
+  who must pass the kind's read `who` **as a person and as their AI** (their AI works it) — checked when set and again
+  on every tick. Turning on from off sets `enabled_at`: **only events received after it start works** (no backlog
+  floods anyone); events received while it was on but held (plugin not running, member not allowed) wait and come
+  later, 50 a tick, unless the 30-day cleanup took them. Turning off never checks anything (its member may be gone).
+  **An event starts one work**: turning on a kind is refused (409 `START_ON_TAKEN`) while another kind on the same
+  connector with one of its `start_on` events is on. Each change is a `plugin_history` line (`work-route`).
 - **The routing** (the server clock, every company, **no AI**): each enabled route's events of its `start_on` types, on
   the business plugin's connector and current connection, state `received`, after `enabled_at`, oldest first,
   `ROUTE_EVENTS_PER_TICK` (50) a tick. The subject is the event's field named `subject` (a plain id; otherwise the event
   is marked `unroutable`, never looked at again). **In one transaction**: the work is made for the responsible member
-  (`created_by` `event`, `event_id`) — or, when a work of that kind about that subject is still open, the event goes to
-  it (no second draft for one thread) — **and the event is marked `routed` with `routed_work_id`**, a compare-and-set
+  (`created_by` `event`, `event_id`) — or, when a work of that kind about that subject is still open on the same
+  connection with the route's current member, the event goes to it (no second draft for one thread) — **and the event is marked `routed` with `routed_work_id`**, a compare-and-set
   on its state (a second tick rolls back). An event starts a kind of work once: the unique index on
   `(company_id, event_id, plugin_id, work)`. Nothing while the business plugin does not run or the responsible member
-  may not read: the events wait, the route shows why.
-- **Retention** (`webhooks.md`): the 30-day cleanup never removes an event whose work is `open` or `needs_person`.
+  may not read: the events wait, the route shows why. An event whose transaction fails otherwise is logged (ids only)
+  and marked `unroutable`, never holding up the company's clock.
+- **Retention** (`webhooks.md`): the 30-day cleanup never removes an event whose work is `open`, `stopped` or
+  `needs_person`.
 - **Who sees what** (design §9): `GET /outside-works?scope=mine` — the member's own works (as responsible);
   `scope=all` — owners / admins. Operational facts only (subject id, state, status, attempt, who started it, times):
   never a body (none is stored); the thread itself is read only through the work, by its responsible member's AI.
 - **「片付け」** (`POST /outside-works/:workId/close`, the responsible member or an owner / admin): a work that is
   `stopped` or `needs_person` becomes `closed` with who and when (`closed_by`, `closed_at`), after a person looked at
-  the outside side; never an open work, never while its write is being sent (409). Its events may then go.
+  the outside side. An `open` work only by an owner / admin (one its member can no longer work: they left, another
+  account); never while its write is being sent (409). Its events may then go.
 
 ## Reading the events list (`services/outside-polls.ts`, cursor in `outside_poll_cursors` behind the handle `webhooks`)
 

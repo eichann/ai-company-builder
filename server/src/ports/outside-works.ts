@@ -78,13 +78,13 @@ export interface OutsideWorkRepository {
   setRoute(row: OutsideWorkRouteRow): void
   /** Events of the connector (its plugin id and connection) of these types, received after `since`, not routed yet, oldest first. */
   unroutedEvents(connectorId: string, connectionId: string, types: readonly string[], since: string, limit: number): UnroutedEvent[]
-  /** The open work of a kind about a subject, if any (a second event about it goes to that one). */
-  openWorkAbout(pluginId: string, work: string, subject: string): OutsideWorkRow | null
+  /** The open work of a kind about a subject on this connection, if any (a second event about it goes to that one). */
+  openWorkAbout(pluginId: string, work: string, subject: string, connectionId: string, responsibleUserId: string): OutsideWorkRow | null
   /**
    * In the caller's transaction: mark the event routed to `workId` — only while it is still `received` (a
    * compare-and-set: false when another tick took it).
    */
-  markRouted(eventId: string, workId: string, at: string): boolean
+  markRouted(eventId: string, workId: string): boolean
   /** Mark an event that cannot start a work (no usable subject): never looked at again. */
   markUnroutable(eventId: string): void
   /** The works of the company (owners / admins) or of one responsible member, newest first. */

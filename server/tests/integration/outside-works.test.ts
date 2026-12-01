@@ -394,13 +394,17 @@ describe('from an event to a work', () => {
     expect((await works().setRoute(holder, BUSINESS, 'reply', { responsibleUserId: 'ow-holder', enabled: true })).kind).toBe('forbidden')
     expect((await works().setRoute(owner, BUSINESS, 'reply', { responsibleUserId: 'ow-other', enabled: true })).body.code).toBe('RESPONSIBLE_NOT_ALLOWED')
     expect((await works().setRoute(owner, BUSINESS, 'nothing', { responsibleUserId: 'ow-holder', enabled: true })).body.code).toBe('WORK_KIND_NOT_FOUND')
-    expect((await works().routes(owner)).value.routes).toMatchObject([{ pluginId: BUSINESS, work: 'reply', startOn: ['mail_arrived'], problem: 'not-set' }])
+    expect((await works().routes(owner)).value.routes).toMatchObject([
+      { pluginId: BUSINESS, work: 'reply', startOn: ['mail_arrived'], problem: 'not-set' }, { work: 'follow_up', problem: 'not-set' },
+    ])
   })
 
   it('an event of a start_on type becomes one work for the responsible member, with its routed mark, once', async () => {
     event('ev-before', { thread_ref: 'T-before' }, { at: -60_000 })
     const set = await works().setRoute(owner, BUSINESS, 'reply', { responsibleUserId: 'ow-holder', enabled: true })
     expect(set.value.routes[0]).toMatchObject({ responsibleUserId: 'ow-holder', enabled: true, problem: null })
+    // An event starts one work: a second kind on the same event is refused while this one is on.
+    expect((await works().setRoute(owner, BUSINESS, 'follow_up', { responsibleUserId: 'ow-holder', enabled: true })).body.code).toBe('START_ON_TAKEN')
     event('ev-1', { thread_ref: 'T-r1' })
     event('ev-2', { thread_ref: 'T-r1' }, { at: 2000 })
     event('ev-3', { thread_ref: 'T-r2' }, { at: 3000 })
@@ -449,6 +453,9 @@ describe('from an event to a work', () => {
       expect(await works().routeEvents(CO)).toBe(0)
       expect(eventRow('ev-norole').state).toBe('received')
       expect((await works().routes(owner)).value.routes[0].problem).toBe('responsible-not-allowed')
+      // Turning it off needs nothing checked (its member may be gone).
+      expect((await works().setRoute(owner, BUSINESS, 'reply', { responsibleUserId: 'ow-holder', enabled: false })).value.routes[0].problem).toBe('off')
+      db.prepare("UPDATE outside_work_routes SET enabled = 1 WHERE company_id = ? AND plugin_id = ? AND work = 'reply'").run(CO, BUSINESS)
     } finally {
       for (const a of assignments) {
         const cols = Object.keys(a)
@@ -456,6 +463,53 @@ describe('from an event to a work', () => {
       }
     }
     expect(await works().routeEvents(CO)).toBe(1)
+    // A member whose AI may not read cannot be made responsible: their AI is who works it.
+    const spy = vi.spyOn(services.pluginOperations.gate, 'mayRunAt').mockImplementation((_m, actor) => actor.kind !== 'ai')
+    try {
+      expect((await works().routes(owner)).value.routes[0].problem).toBe('responsible-not-allowed')
+    } finally {
+      spy.mockRestore()
+    }
+    // The route moves to another member: an event about a subject the old member's work holds starts a new work for the new one.
+    const held = byEvent().find((w: Json) => w.state === 'open')!
+    vi.spyOn(services.pluginOperations.gate, 'mayRunAt').mockReturnValue(true)
+    try {
+      await works().setRoute(owner, BUSINESS, 'reply', { responsibleUserId: 'ow-other', enabled: true })
+      event('ev-moved', { thread_ref: held.subject })
+      vi.setSystemTime(Date.now() + 10_000)
+      expect(await works().routeEvents(CO)).toBe(1)
+      expect(byEvent().find((w: Json) => w.event_id === 'ev-moved')).toMatchObject({ responsible_user_id: 'ow-other', subject: held.subject })
+      await works().setRoute(owner, BUSINESS, 'reply', { responsibleUserId: 'ow-holder', enabled: true })
+    } finally {
+      vi.restoreAllMocks()
+    }
+    // The business plugin stops running: its route stays listed, saying so.
+    db.prepare('UPDATE plugin_installs SET enabled = 0 WHERE company_id = ? AND plugin_id = ?').run(CO, BUSINESS)
+    try {
+      expect((await works().routes(owner)).value.routes).toMatchObject([{ pluginId: BUSINESS, work: 'reply', problem: 'plugin-not-running' }])
+      // Turned off while the plugin does not run.
+      expect((await works().setRoute(owner, BUSINESS, 'reply', { responsibleUserId: 'ow-holder', enabled: false })).value.routes[0].problem).toBe('off')
+      db.prepare("UPDATE outside_work_routes SET enabled = 1 WHERE company_id = ? AND plugin_id = ? AND work = 'reply'").run(CO, BUSINESS)
+    } finally {
+      db.prepare('UPDATE plugin_installs SET enabled = 1 WHERE company_id = ? AND plugin_id = ?').run(CO, BUSINESS)
+    }
+  })
+
+  it('after a new connection, an event about the same id starts a new work, never joins the old account\'s', async () => {
+    const old = byEvent().find((w: Json) => w.subject === 'T-r2' && w.state === 'open')!
+    const was = (db.prepare("SELECT connection_id FROM plugin_installs WHERE company_id = ? AND plugin_id = 'sample-inbox'").get(CO) as Json).connection_id
+    db.prepare("UPDATE plugin_installs SET connection_id = 'conn-new' WHERE company_id = ? AND plugin_id = 'sample-inbox'").run(CO)
+    try {
+      event('ev-newconn', { thread_ref: 'T-r2' })
+      vi.setSystemTime(Date.now() + 10_000)
+      expect(await works().routeEvents(CO)).toBe(1)
+      expect(eventRow('ev-newconn').routed_work_id).not.toBe(old.id)
+      // The old account's work cannot be worked any more: an owner / admin closes it (its member cannot while it is open).
+      expect((await works().close(holder, old.id)).body.code).toBe('WORK_NOT_STOPPED')
+      expect((await works().close(owner, old.id)).value.state).toBe('closed')
+    } finally {
+      db.prepare("UPDATE plugin_installs SET connection_id = ? WHERE company_id = ? AND plugin_id = 'sample-inbox'").run(was, CO)
+    }
   })
 
   it('a tick takes events in batches, and the next tick goes on past those already routed', async () => {
@@ -477,9 +531,11 @@ describe('from an event to a work', () => {
     expect(eventRow('ev-before')).toBeUndefined()
     // 片付け: only a stopped work, by its responsible member or an owner / admin.
     expect((await works().close(holder, open.id)).body.code).toBe('WORK_NOT_STOPPED')
-    db.prepare("UPDATE outside_works SET state = 'needs_person', stop_code = 'X' WHERE company_id = ? AND id = ?").run(CO, open.id)
-    services.webhooks.expire(CO)
-    expect(countFor(open.id)).toBeGreaterThan(0)
+    for (const state of ['stopped', 'needs_person']) {
+      db.prepare("UPDATE outside_works SET state = ?, stop_code = 'X' WHERE company_id = ? AND id = ?").run(state, CO, open.id)
+      services.webhooks.expire(CO)
+      expect(countFor(open.id)).toBeGreaterThan(0)
+    }
     expect((await works().close(other, open.id)).body.code).toBe('WORK_NOT_FOUND')
     expect((await works().close(owner, open.id)).value).toMatchObject({ state: 'closed', closedBy: 'ow-owner', status: '人が片付けました' })
     services.webhooks.expire(CO)

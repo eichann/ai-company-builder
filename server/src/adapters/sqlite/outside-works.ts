@@ -90,13 +90,12 @@ export function sqliteOutsideWorkRepository(conn: Database.Database, companyId: 
           WHERE company_id = ? AND plugin_id = ? AND connection_id = ? AND state = 'received' AND received_at > ? AND type IN (SELECT value FROM json_each(?))
           ORDER BY received_at, id LIMIT ?`).all(companyId, connectorId, connectionId, since, JSON.stringify(types), limit) as UnroutedEvent[]
     },
-    openWorkAbout(pluginId, work, subject) {
-      const r = conn.prepare(`SELECT ${WORK_COLUMNS} FROM outside_works WHERE company_id = ? AND plugin_id = ? AND work = ? AND subject = ? AND state = 'open'
-          ORDER BY created_at DESC LIMIT 1`).get(companyId, pluginId, work, subject) as WorkDbRow | undefined
+    openWorkAbout(pluginId, work, subject, connectionId, responsibleUserId) {
+      const r = conn.prepare(`SELECT ${WORK_COLUMNS} FROM outside_works WHERE company_id = ? AND plugin_id = ? AND work = ? AND subject = ? AND connection_id = ?
+          AND responsible_user_id = ? AND state = 'open' ORDER BY created_at DESC LIMIT 1`).get(companyId, pluginId, work, subject, connectionId, responsibleUserId) as WorkDbRow | undefined
       return r ? workOf(r) : null
     },
-    markRouted(eventId, workId, at) {
-      void at
+    markRouted(eventId, workId) {
       return conn.prepare(`UPDATE outside_events SET state = 'routed', routed_work_id = ? WHERE company_id = ? AND id = ? AND state = 'received'`)
         .run(workId, companyId, eventId).changes === 1
     },

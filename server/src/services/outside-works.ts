@@ -93,6 +93,8 @@ export interface OutsideWorkDeps {
   gate: Pick<PluginOperationService['gate'], 'mayRunAt'>
   /** A member's role in the company now (null: not a member). */
   roleOf: (companyId: string, userId: string) => string | null
+  /** Logs an event the routing could not take (ids only). */
+  log?: (message: string, err: unknown, context: Record<string, string>) => void
 }
 
 const isObj = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v)
@@ -119,7 +121,7 @@ function statusOf(w: OutsideWorkRow): string {
 }
 
 export function createOutsideWorks(deps: OutsideWorkDeps) {
-  const { companyData, clock, ids, transactions, sha256, plugins, calls, gate, roleOf } = deps
+  const { companyData, clock, ids, transactions, sha256, plugins, calls, gate, roleOf, log } = deps
 
   const viewOf = (w: OutsideWorkRow, label: string): OutsideWorkView => ({
     id: w.id, pluginId: w.pluginId, work: w.work, label, subject: w.subject, responsibleUserId: w.responsibleUserId,
@@ -174,7 +176,10 @@ export function createOutsideWorks(deps: OutsideWorkDeps) {
     const role = roleOf(companyId, userId)
     const read = own(manifest.calls, kind.read)
     if (role === null || !read) return false
-    return gate.mayRunAt({ companyId, userId, role }, { kind: 'human' }, read.who, {}, '', { pluginId, recordId: null })
+    // The member reads it and their AI works it: both must be allowed.
+    const member = { companyId, userId, role }
+    return gate.mayRunAt(member, { kind: 'human' }, read.who, {}, '', { pluginId, recordId: null })
+      && gate.mayRunAt(member, { kind: 'ai' }, read.who, {}, '', { pluginId, recordId: null })
   }
 
   async function routeProblem(companyId: string, pluginId: string, work: string, route: { enabled: boolean; responsibleUserId: string } | null): Promise<OutsideWorkRouteView['problem']> {
@@ -300,7 +305,9 @@ export function createOutsideWorks(deps: OutsideWorkDeps) {
       const store = companyData.forCompany(member.companyId).outsideWorks
       const w = typeof workId === 'string' && ID_RE.test(workId) ? store.work(workId) : null
       if (!w || !(w.responsibleUserId === member.userId || hasFullAccess(member.role))) return refuse('not-found', NOT_FOUND.error, { code: NOT_FOUND.code })
-      if (w.state !== 'needs_person' && w.state !== 'stopped') return refuse('conflict', '止まっている仕事だけ片付けられます', { code: 'WORK_NOT_STOPPED', state: w.state })
+      // An open work too, by an owner / admin only: one its member can no longer work (left, another account) must not stay forever.
+      const closable = w.state === 'needs_person' || w.state === 'stopped' || (w.state === 'open' && hasFullAccess(member.role))
+      if (!closable) return refuse('conflict', '止まっている仕事だけ片付けられます', { code: 'WORK_NOT_STOPPED', state: w.state })
       const last = store.latestWrite(w.id)
       if (last?.state === 'pending' && inFlight.has(last.id)) return refuse('conflict', '下書きを送っているところです', { code: 'WORK_WRITE_IN_FLIGHT' })
       if (!store.close(w.id, { state: w.state, attempt: w.attempt }, member.userId, clock.now())) return refuse('conflict', 'ほかの人が先に変えました。読み直してください', { code: 'WORK_CHANGED' })
@@ -319,10 +326,20 @@ export function createOutsideWorks(deps: OutsideWorkDeps) {
     async routes(member: Member): Promise<Outcome<{ routes: OutsideWorkRouteView[] }>> {
       if (!hasFullAccess(member.role)) return refuse('forbidden', '仕事の行き先を見るのは、持ち主と管理者だけです')
       const store = companyData.forCompany(member.companyId).outsideWorks
+      const stored = store.routes()
       const out: OutsideWorkRouteView[] = []
       for (const install of companyData.forCompany(member.companyId).plugins.installs()) {
         const active = await plugins.active(member.companyId, install.pluginId)
-        if (!active.ok) continue
+        if (!active.ok) {
+          // Its routes stay listed, with why nothing comes.
+          for (const route of stored.filter(r => r.pluginId === install.pluginId)) {
+            out.push({
+              pluginId: route.pluginId, work: route.work, label: route.work, startOn: [], responsibleUserId: route.responsibleUserId,
+              enabled: route.enabled, enabledAt: route.enabled ? route.enabledAt : null, problem: route.enabled ? 'plugin-not-running' : 'off',
+            })
+          }
+          continue
+        }
         for (const [name, kind] of Object.entries(active.plugin.manifest.works ?? {})) {
           if (kind.startOn.length === 0) continue
           const route = store.route(install.pluginId, name)
@@ -343,6 +360,20 @@ export function createOutsideWorks(deps: OutsideWorkDeps) {
     async setRoute(member: Member, pluginId: string, work: string, body: unknown): Promise<Outcome<{ routes: OutsideWorkRouteView[] }>> {
       if (!hasFullAccess(member.role)) return refuse('forbidden', '仕事の行き先を決めるのは、持ち主と管理者だけです')
       if (!isObj(body) || typeof body.responsibleUserId !== 'string' || typeof body.enabled !== 'boolean') return refuse('bad-request', 'Body: { responsibleUserId, enabled }')
+      const store = companyData.forCompany(member.companyId).outsideWorks
+      const before = typeof pluginId === 'string' && typeof work === 'string' ? store.route(pluginId, work) : null
+      // Turning a stored route off always works (its member left, the plugin stopped): nothing to check.
+      if (!body.enabled && before) {
+        const at = clock.now()
+        transactions.run(() => {
+          store.setRoute({ ...before, enabled: false, updatedAt: at, updatedBy: member.userId })
+          companyData.forCompany(member.companyId).plugins.addHistory({
+            id: ids.newId(), pluginId, action: 'work-route', at, by: member.userId,
+            change: JSON.stringify({ work, responsibleUserId: before.responsibleUserId, enabled: false, before: { responsibleUserId: before.responsibleUserId, enabled: before.enabled } }),
+          })
+        })
+        return this.routes(member)
+      }
       const active = await plugins.active(member.companyId, pluginId)
       if (!active.ok) return notActive(active.problem, plugins.outsideWordsFor(member.companyId, pluginId))
       const kind = typeof work === 'string' ? own(active.plugin.manifest.works, work) : undefined
@@ -350,8 +381,16 @@ export function createOutsideWorks(deps: OutsideWorkDeps) {
       if (!responsibleAllowed(member.companyId, pluginId, active.plugin.manifest, kind, body.responsibleUserId)) {
         return refuse('bad-request', 'この人は、この仕事の問い合わせを読めません（役割を割り当ててください）', { code: 'RESPONSIBLE_NOT_ALLOWED' })
       }
-      const store = companyData.forCompany(member.companyId).outsideWorks
-      const before = store.route(pluginId, work)
+      // An event starts one work: another kind already on for one of these events of the same connector is refused.
+      if (body.enabled) {
+        for (const other of store.routes()) {
+          if (!other.enabled || (other.pluginId === pluginId && other.work === work)) continue
+          const o = await plugins.active(member.companyId, other.pluginId)
+          const otherKind = o.ok && o.plugin.connectorId === active.plugin.connectorId ? own(o.plugin.manifest.works, other.work) : undefined
+          const shared = otherKind?.startOn.filter(t => kind.startOn.includes(t)) ?? []
+          if (shared.length > 0) return refuse('conflict', `同じ知らせ（${shared.join(', ')}）から始まる仕事が、ほかにもう動いています`, { code: 'START_ON_TAKEN', pluginId: other.pluginId, work: other.work })
+        }
+      }
       const at = clock.now()
       const enabledAt = body.enabled && before?.enabled ? before.enabledAt : at
       transactions.run(() => {
@@ -390,7 +429,9 @@ export function createOutsideWorks(deps: OutsideWorkDeps) {
           const at = clock.now()
           try {
             transactions.run(() => {
-              const open = store.openWorkAbout(route.pluginId, route.work, subject)
+              // Only a work on the same connection (another outside account's same id names something else) and of the
+              // route's responsible member now (a work left with someone else is never fed more).
+              const open = store.openWorkAbout(route.pluginId, route.work, subject, plugin.connectionId, route.responsibleUserId)
               const workId = open?.id ?? ids.newId()
               if (!open) {
                 store.add({
@@ -399,11 +440,14 @@ export function createOutsideWorks(deps: OutsideWorkDeps) {
                 })
               }
               // Another tick took it first: roll the work back with it.
-              if (!store.markRouted(e.id, workId, at)) throw new RouteRaced()
+              if (!store.markRouted(e.id, workId)) throw new RouteRaced()
               if (!open) made++
             })
           } catch (err) {
-            if (!(err instanceof RouteRaced)) throw err
+            if (err instanceof RouteRaced) continue
+            // One event that cannot be taken never holds up the rest of the company's clock: set aside, never retried.
+            log?.('Outside work routing: an event could not be taken', err, { company: companyId, event: e.id })
+            store.markUnroutable(e.id)
           }
         }
       }
