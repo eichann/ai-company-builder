@@ -39,7 +39,7 @@ interface TalkInput {
   face: (size: 16 | 24) => ReactNode
   /** The app's voice input for a box (absent: no microphone). */
   mic?: (editor: TalkEditor, place: Place) => ReactNode
-  /** Shows とまり's conversation in the chat (AppShell: the chat pane shown, the pinned conversation in front). */
+  /** Shows とまり's conversation in the chat (AppShell: the chat pane shown, the pinned conversation in front), at each send too. */
   onOpenConversation?: () => void
   /** Read again when it changes (AppShell: the settings opened or closed, where the key is chosen). */
   keyEpoch?: unknown
@@ -119,6 +119,8 @@ export function useTomariTalk({ scope, shown, face, mic, onOpenConversation, key
     }, TAKE_WITHIN_MS)
     setAnswer(s, { state: 'waiting' })
     setRequest({ scope: s, value })
+    // The member sees where the answer comes (owner FB 2026-12-01): the panel shows とまり; the focus stays where it is.
+    onOpenConversation?.()
   }
   /** The chat took the request (it answers through `answer`). */
   const takeRequest = useCallback(() => {
