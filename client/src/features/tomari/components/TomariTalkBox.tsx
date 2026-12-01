@@ -1,4 +1,4 @@
-import { useCallback, useMemo, useRef, type ReactNode } from 'react'
+import { useCallback, useImperativeHandle, useMemo, useRef, type ReactNode, type Ref } from 'react'
 import { ChatCircleText, PaperPlaneRight } from '@phosphor-icons/react'
 import { useLatestRef } from '../../../shared/hooks/useLatestRef'
 import { isTalkSendKey, TOMARI_TALK_LABEL, TOMARI_TALK_WAITING } from '../model'
@@ -33,6 +33,8 @@ interface Props {
   mic?: (editor: TalkEditor) => ReactNode
   hint?: ReactNode
   autoFocus?: boolean
+  /** The box's editor for its owner (the inbox box: 気づき's character puts the caret here, D15). */
+  handle?: Ref<TalkEditor>
 }
 
 const MAX_LINES = 8
@@ -52,7 +54,7 @@ function grow(el: HTMLTextAreaElement | null) {
  * word is being composed), the microphone and the send button inside; under it the short answer (2–3 lines) with
  * ［会話を開く］. Cards are never drawn here: the conversation is where they are pressed.
  */
-export function TomariTalkBox({ place, draft, onDraft, onSend, answer, turn, onOpenConversation, face, mic, hint, autoFocus }: Props) {
+export function TomariTalkBox({ place, draft, onDraft, onSend, answer, turn, onOpenConversation, face, mic, hint, autoFocus, handle }: Props) {
   const area = useRef<HTMLTextAreaElement | null>(null)
   const draftRef = useLatestRef(draft)
   const send = () => {
@@ -76,6 +78,7 @@ export function TomariTalkBox({ place, draft, onDraft, onSend, answer, turn, onO
       }
     },
   }), [draftRef, onDraft])
+  useImperativeHandle(handle, () => editor, [editor])
 
   return (
     <div data-tomari-talk={place}>

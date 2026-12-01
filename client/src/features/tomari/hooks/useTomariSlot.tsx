@@ -45,6 +45,11 @@ export interface TomariCalls {
   /** The strip the member's key opens (drawn over the screen). */
   strip: ReactNode
   /**
+   * 「とまりに話しかける」 from 気づき's character (とまり design D15: it replaces stage 2's 「ACB に聞く」, which opened a new
+   * consultation each time): its name, and the press — the caret into the box above, nothing sent or opened.
+   */
+  talkFromCharacter: { label: string; run: () => void }
+  /**
    * ⌘K's rows with とまり's face: 「とまりに話しかける」 (runs `tomari.talk`) and, while a 「頼んだこと」 waits for the member,
    * 「次のあなたの番へ」 (T12: opens the one waiting longest).
    */
@@ -174,11 +179,12 @@ export function useTomariSlot({ companyId: company, userId, character, ports, mi
   const nextYourTurn = asked.nextYourTurn
   const calls = useMemo<TomariCalls | null>(() => (talk.box ? {
     box: talk.box, strip: talk.strip,
+    talkFromCharacter: { label: TOMARI_TALK_LABEL, run: talk.focusBox },
     palette: [
       { action: TALK_PALETTE_ACTION, icon: face(16), run: () => { void runCommand('tomari.talk').catch(() => {}) } },
       ...(nextYourTurn ? [{ action: TOMARI_NEXT_YOUR_TURN_ACTION, icon: face(16), run: nextYourTurn }] : []),
     ],
-  } : null), [talk.box, talk.strip, face, nextYourTurn])
+  } : null), [talk.box, talk.strip, talk.focusBox, face, nextYourTurn])
 
   const rows = useMemo(() => memoRows(view, titles), [view, titles])
   const overlay = useMemo(() => memoryOpen && companyId && conversationId && key ? (

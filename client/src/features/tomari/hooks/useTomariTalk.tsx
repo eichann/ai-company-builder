@@ -142,9 +142,12 @@ export function useTomariTalk({ scope, shown, face, mic, onOpenConversation, key
   const turn: TalkTurnLine | null = null
   const boxProps = { answer: shownAnswer, turn, onOpenConversation: openConversation }
 
+  // 気づき's character (D15: 「ACB に聞く」 became とまり): the caret goes into this box, nothing else happens.
+  const inboxEditor = useRef<TalkEditor | null>(null)
+  const focusBox = useCallback(() => { inboxEditor.current?.focus?.() }, [])
   const box = live ? (
     <div data-tomari-inbox className="px-3 pb-2 pt-1">
-      <TomariTalkBox place="inbox" draft={shownDrafts.inbox} onDraft={setInbox} onSend={text => send('inbox', text)} face={face(16)}
+      <TomariTalkBox place="inbox" handle={inboxEditor} draft={shownDrafts.inbox} onDraft={setInbox} onSend={text => send('inbox', text)} face={face(16)}
         mic={mic ? editor => mic(editor, 'inbox') : undefined} {...boxProps} />
     </div>
   ) : null
@@ -161,5 +164,6 @@ export function useTomariTalk({ scope, shown, face, mic, onOpenConversation, key
     takeRequest,
     box,
     strip,
+    focusBox,
   }
 }

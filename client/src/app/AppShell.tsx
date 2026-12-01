@@ -652,6 +652,8 @@ export function AppShell({ bottomPanel, inboxNewsSince }: AppShellProps = {}) {
     character: state => signedInUserId ? <WatchCharacter memberId={signedInUserId} rerolls={0} size={24} state={state} /> : null,
     // とまり's box (T11), then 「昨日から」 and 「頼んだこと」 (T12), under 気づき's head row.
     talk: tomari.calls?.box,
+    // D15: the character is 「とまりに話しかける」 where とまり is shown (never a new consultation, the old 「ACB に聞く」).
+    characterPress: tomari.calls?.talkFromCharacter,
     asked: tomari.asked.panel ? <>{tomari.asked.since}{tomari.asked.panel}</> : null,
   })
   const inbox = useInboxSlot({
