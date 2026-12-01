@@ -504,17 +504,18 @@ function fileLinkTools(typeNames: string[]): RecordToolSpec[] {
 
 /**
  * Where a request the AI makes goes (owner decision 2026-11-03; the server applies it,
- * `createByAi`): about the member alone → only they see it, assigned to them; another person or
- * a department asked for → the department the consultation was in. The AI tells the member where.
+ * `createByAi`): about the member alone → only they see it, assigned to them; a department asked for → the
+ * department the consultation was in. Another person is never named (the server refuses it, `AI_ASKS_BY_CARD`, U4):
+ * the 「頼む案」 card asks them. The AI tells the member where.
  */
 const PLACEMENT_WORDS = 'やること（依頼）の置き場所：メンバー本人だけのこと（ほかの人の名前が出ない、部署に置くよう言われていない）なら、personal も assignee も folder も省く（本人だけに見える自分用になり、担当は本人）。' +
-  'ほかの人に頼む・担当にするときは assignee にその人の id（部署は相談を始めた部署になる）。「部署のやることにして」と言われたら personal: false（担当を言われなければ本人）。ほかの部署を名指しされたときだけ folder。' +
-  '案件・プロジェクト（links.bundle）のやることは、その案件と同じ人たちに見える場所に入る（folder は省く。案件より多くの人に見える場所は断られる）。新しい案件・プロジェクトは、folder を省くとメンバーの所属する部署に入る。責任者（fields.owner）はメンバー本人の id にする（ほかの人を責任者にと言われたときだけその人。省いても本人になる）。' +
+  '担当・確かめる人・責任者など人の欄に、ほかの人の id は入れない（断られる：AI_ASKS_BY_CARD。会議から作る宿題 links.meeting だけは例外）。ほかの人に頼むときは records_propose_ask で「頼む案」のカードを出し、メンバーが押すのを待つ（「頼みました」とは言わない）。「部署のやることにして」と言われたら personal: false（担当は本人）。ほかの部署を名指しされたときだけ folder。' +
+  '案件・プロジェクト（links.bundle）のやることは、その案件と同じ人たちに見える場所に入る（folder は省く。案件より多くの人に見える場所は断られる）。新しい案件・プロジェクトは、folder を省くとメンバーの所属する部署に入る。責任者（fields.owner）は省く（本人になる。ほかの人に替えるのはメンバーがカードから）。' +
   'やること以外の記録も、置き場所（folder / personal / place）を言わず、ほかの人の名前も出ないときは、本人だけに見える自分用になる。会社のみんなに見せるのは、メンバーが会社全体・全社と言ったときだけ place: "company"。置き場所が決まらず断られたら（PLACE_REQUIRED）、どこに置くかメンバーに聞く。' +
   '作ったあとは、どこに入れたかを必ずメンバーに伝える（答えの placed と tellMember）。\n'
 const PLACEMENT_WORDS_EN = ' Placement of a request (task): about the member alone (no other person named, no department asked for) → leave personal, assignee and folder out (it becomes owner-only, assigned to the member). ' +
-  'Someone else as assignee → their id in fields.assignee (it goes to the department the consultation is in). "Make it the department\'s" → personal: false. folder only when the member names another department. ' +
-  'A task for a 案件・プロジェクト (links.bundle) goes where that 案件 is seen (leave folder out; a place seen by more people is refused). A new 案件・プロジェクト without folder goes to the member\'s own department; its 責任者 (fields.owner) is the member\'s id unless they name someone else (left out, it is the member). ' +
+  'Never put another member\'s id in a person field (assignee, reviewer, owner…): refused with AI_ASKS_BY_CARD (a meeting\'s homework with links.meeting is the one exception). To ask someone else, draw the 「頼む案」 card with records_propose_ask and wait for the member\'s press. "Make it the department\'s" → personal: false (assigned to the member). folder only when the member names another department. ' +
+  'A task for a 案件・プロジェクト (links.bundle) goes where that 案件 is seen (leave folder out; a place seen by more people is refused). A new 案件・プロジェクト without folder goes to the member\'s own department; leave its 責任者 (fields.owner) out (it is the member; the member changes it on the card). ' +
   'Any other record made without a place (folder / personal / place) and naming nobody else becomes owner-only too. place: "company" (the whole company) only when the member asks for the whole company. Refused with PLACE_REQUIRED → ask the member where it goes. ' +
   'Afterwards always tell the member where it went (the answer\'s placed / tellMember).'
 

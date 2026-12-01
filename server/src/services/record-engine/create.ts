@@ -16,7 +16,7 @@ import { DEFAULT_TASK_SETTINGS, replyTarget } from '../../../shared/core/task-se
 import { applyAcceptance } from './acceptance'
 import type { EngineContext } from './context'
 import { interfaceLinkMisses, interfaceLinkRefusal } from './links'
-import { ASSIGNEE_CANNOT_READ, OWNER_CANNOT_READ, REVIEWER_CANNOT_READ, bad, FILE_NOT_LINKABLE, fileLinksUnavailable, FOLDER_NOT_PLACEABLE, featureOffRefusal, LINK_TARGET_NOT_FOUND, PLACE_REQUIRED, AI_PLACE_REQUIRED, runFenceRefusal, TYPE_CREATED_BY_SERVICE } from './refusals'
+import { AI_ASKS_BY_CARD, ASSIGNEE_CANNOT_READ, OWNER_CANNOT_READ, REVIEWER_CANNOT_READ, bad, FILE_NOT_LINKABLE, fileLinksUnavailable, FOLDER_NOT_PLACEABLE, featureOffRefusal, LINK_TARGET_NOT_FOUND, PLACE_REQUIRED, AI_PLACE_REQUIRED, runFenceRefusal, TYPE_CREATED_BY_SERVICE } from './refusals'
 import type { ActorInput } from './types'
 import { checkValue, provenance } from './values'
 import { MEETING_OUTPUT_KEY_MAX } from '../../../shared/core/meeting-outputs'
@@ -108,6 +108,41 @@ export function creating(ctx: EngineContext) {
   }
 
   /**
+   * The member's AI names nobody else (とまり design D7, piece U4; records.md "Where the AI puts a request"): a person
+   * field (担当・確かめる人・頼んだ人・責任者…) holding another member would make the record reach them with nobody having
+   * pressed anything, so it is refused before the engine checks or writes anything (403 `AI_ASKS_BY_CARD`); the member asks
+   * through the 「頼む案」 card or the task list, with their own session (`create`, untouched). One exception: a meeting's
+   * homework (minutes.md "Reading", "The AI's proposals") — a type with a proposal rule (`proposalOf`: task), its origin
+   * link (`meeting`) naming a live meeting the member reads, starting where the proposal rule decides (no state, the
+   * initial one or the proposal one — never `preparing`, which the AI could then hand on itself): it follows the company's
+   * 「会議から AI が作るやること」 (a proposal nobody is told of until a person adds it, by default). A meeting not read, a
+   * missing or removed one, and any other link count as none, so the answer tells nothing about them.
+   */
+  function othersNamedRefusal(member: Member, body: unknown) {
+    if (typeof body !== 'object' || body === null || Array.isArray(body)) return null
+    const b = body as Record<string, unknown>
+    const opened = open(member)
+    const def = opened && typeof b.type === 'string' ? currentTypes(opened.records).get(b.type)?.definition : undefined
+    if (!opened || !def) return null
+    const fields = b.fields
+    if (typeof fields !== 'object' || fields === null || Array.isArray(fields)) return null
+    const namesOthers = Object.entries(fields as Record<string, unknown>)
+      .some(([name, value]) => def.fields[name]?.kind === 'person' && typeof value === 'string' && value !== member.userId)
+    if (!namesOthers) return null
+    const refusal = refuse('forbidden', AI_ASKS_BY_CARD.error, { code: AI_ASKS_BY_CARD.code })
+    const proposal = proposalOf(def.name)
+    const state = b.state
+    const startsAsDecided = state === undefined || state === null || state === def.initial || state === proposal?.state
+    if (!proposal || !startsAsDecided || def.links[proposal.origin]?.target !== 'meeting') return refusal
+    const links = b.links
+    const said = typeof links === 'object' && links !== null && !Array.isArray(links) ? (links as Record<string, unknown>)[proposal.origin] : undefined
+    const meetingIds = (Array.isArray(said) ? said : [said]).filter((v): v is string => typeof v === 'string' && RECORD_ID_RE.test(v))
+    const fromMeeting = meetingIds.length > 0 && opened.records.byIds(meetingIds)
+      .some(r => r.type === 'meeting' && r.removedAt === null && opened.reader.record(r))
+    return fromMeeting ? null : refusal
+  }
+
+  /**
    * A request the AI makes from a message that came in (an origin link to an interaction: a task's
    * もとの連絡; inbox.md "A task from a message", owner FB #13) never lands without a due: the
    * deadline the AI read in the message (`fields.due`, kept), else the company's reply 目安 from
@@ -174,6 +209,8 @@ export function creating(ctx: EngineContext) {
     createByAi(member: Member, actor: ActorInput, body: unknown) {
       const outsideStep = builtInStepRefusal(member, actor, body)
       if (outsideStep) return outsideStep
+      const others = othersNamedRefusal(member, body)
+      if (others) return others
       return api.create(member, actor, messageDue(member, aiPlacement(member, body)))
     },
 

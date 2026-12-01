@@ -916,7 +916,12 @@ modules**, types too (`architecture-boundaries.test.ts`; a general module takes 
   `askedOfOthers` items, `askedAlready`; up to the list's 200 open requests: a second press
   or a card shown again after a restart creates nothing again), then the app's `tasks:create` as the task list's 「頼む」
   (acceptance, place and who may be asked are the server's). Two windows pressing the same card at the same moment can both
-  pass the look-up (no server-side key yet). An ordinary consultation is unchanged (it still creates for others; U4 is stage 2).
+  pass the look-up (no server-side key yet). **Every other consultation the member is in** (U4, D7) gets the same tool:
+  `records/tool-providers.ts` adds `askProposalProvider` when the turn brings no reads of its own (a narrowed turn's carry
+  theirs) and can show cards, and not on a token bound to a run (「AI の番」, a job, a step: nobody presses there). Its
+  `records_create` keeps its placement and still goes to the server, which refuses another person
+  (`AI_ASKS_BY_CARD`, `records.md` "Where the AI puts a request"); the tool's words say so (`PLACEMENT_WORDS`). Test:
+  `client/tests/tomari-ask-proposals.test.ts` 「…an ordinary one too」, 「no card tool where nobody presses it…」.
   **「ひとこと（あなたが貼る）」** (D8 stage 1, `client/shared/nudge-texts.ts`, `features/tomari/nudge-tool.ts`): とまり's
   `nudge_text_draft { text, person?, recordId? }` draws a card the member edits and copies (［コピーする］, the clipboard
   only); ACB sends nothing (the in-ACB notice is U2). Test: `client/tests/tomari-ask-proposals.test.ts` (each guard
@@ -926,8 +931,9 @@ modules**, types too (`architecture-boundaries.test.ts`; a general module takes 
   not in force is never believed to be. Codex's とまり (design §5-3) waits until its turn can go without them.
 - Still offered (owner's call): the agent's file reads (Read / Glob / Grep, the company-file tools; design §4-3 wants
   none), connector plugins' reads and update cards, mail drafts (sent only by the member's press), job proposals,
-  「部署に出す案」, 「もう一方の AI に聞く」 when the member names it, app commands, `request_review`. The server does not yet
-  refuse an AI-made record for someone else (U4). Test: `client/tests/tomari-tools.test.ts` (each guard
+  「部署に出す案」, 「もう一方の AI に聞く」 when the member names it, app commands, `request_review`. The server refuses the AI's
+  create naming someone else in every consultation (U4, `records.md` "Where the AI puts a request"); the AI's actions that
+  hand a record on (担当を替える, 見てもらう) are not covered yet (an open owner decision there). Test: `client/tests/tomari-tools.test.ts` (each guard
   mutation-checked; that chat-server uses `config.createConnection` is pinned by `chat-standing-instructions.test.ts`).
 
 ## The app's cards (とまり structure check 2, 2026-11-30)

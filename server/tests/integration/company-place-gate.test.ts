@@ -131,19 +131,30 @@ describe('a person’s create with nothing given', () => {
 })
 
 describe('the AI of a released app on its 全社 tab (no screen said)', () => {
-  it('someone else named: the whole company until the gate, then refused; 全社 said still works', async () => {
+  it('a department asked for (`personal: false`): the whole company until the gate, then refused; 全社 said still works', async () => {
     setExplicitPlaceClientCutoffForTests(null)
     const token = (await person('pg-alice', 'POST', '/me/record-tokens', { conversationId: 'conv-pg', agent: 'claude-code', scope: 'act' })).body.data.token
-    const open = await ai(token, 'POST', '/item', nothing)
+    const asked = { type: 'task', title: '全員で棚卸し', personal: false }
+    const open = await ai(token, 'POST', '/item', asked)
     expect(open.status, JSON.stringify(open.body)).toBe(201)
     expect(open.body.data.placed).toEqual({ personal: false, folder: null })
     setExplicitPlaceClientCutoffForTests(CUTOFF)
     using('pg-alice', NEW)
     using('pg-owner', NEW)
     using('pg-bob', NEW)
-    const shut = await ai(token, 'POST', '/item', nothing)
+    const shut = await ai(token, 'POST', '/item', asked)
     expect(shut.status).toBe(400)
     expect(shut.body).toMatchObject({ code: 'PLACE_REQUIRED' })
-    expect((await ai(token, 'POST', '/item', { ...nothing, defaultPlace: 'company' })).status).toBe(201)
+    expect((await ai(token, 'POST', '/item', { ...asked, defaultPlace: 'company' })).status).toBe(201)
+  })
+
+  it('someone else named: 403 `AI_ASKS_BY_CARD` through the route (U4), whatever the gate says', async () => {
+    setExplicitPlaceClientCutoffForTests(null)
+    const token = (await person('pg-alice', 'POST', '/me/record-tokens', { conversationId: 'conv-pg2', agent: 'claude-code', scope: 'act' })).body.data.token
+    for (const body of [nothing, { ...nothing, defaultPlace: 'company' }, { ...nothing, place: 'company', personal: false }]) {
+      const r = await ai(token, 'POST', '/item', body)
+      expect(r.status).toBe(403)
+      expect(r.body).toMatchObject({ code: 'AI_ASKS_BY_CARD' })
+    }
   })
 })

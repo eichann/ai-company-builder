@@ -77,6 +77,15 @@ export const PLACE_REQUIRED = {
   error: '見せる範囲が決まっていません。部署を選ぶか、会社全体にするかを選んでください。',
   code: 'PLACE_REQUIRED',
 } as const
+/**
+ * The member's AI never makes a record that names another member in a person field (担当・確かめる人・頼んだ人・責任者…):
+ * it would reach that person at once with nobody having pressed anything (とまり design D7, piece U4; records.md "Where
+ * the AI puts a request"). The member asks through the 「頼む案」 card, or the task list's ［頼む］. Names no one.
+ */
+export const AI_ASKS_BY_CARD = {
+  error: 'AI はほかの人を担当などにした記録を作れません。ほかの人に頼むときは「頼む案」のカード（records_propose_ask）を出してメンバーに押してもらうか、メンバーにやることの一覧の［頼む］から頼んでもらってください。',
+  code: 'AI_ASKS_BY_CARD',
+} as const
 export const AI_PLACE_REQUIRED = {
   error: 'どこに置くかが決まっていません。ほかの人に頼むときや、部署・会社全体のものにするときは、folder（部署のフォルダ）か place: "company"（会社全体）を指定してください。どちらか分からなければ、メンバーに聞いてください。',
   code: 'PLACE_REQUIRED',
