@@ -95,6 +95,11 @@ export function sqliteOutsideWorkRepository(conn: Database.Database, companyId: 
           AND responsible_user_id = ? AND state = 'open' ORDER BY created_at DESC LIMIT 1`).get(companyId, pluginId, work, subject, connectionId, responsibleUserId) as WorkDbRow | undefined
       return r ? workOf(r) : null
     },
+    openEventWorkAbout(pluginId, work, subject, connectionId) {
+      const r = conn.prepare(`SELECT ${WORK_COLUMNS} FROM outside_works WHERE company_id = ? AND plugin_id = ? AND work = ? AND subject = ? AND connection_id = ?
+          AND event_id IS NOT NULL AND state = 'open' ORDER BY created_at DESC LIMIT 1`).get(companyId, pluginId, work, subject, connectionId) as WorkDbRow | undefined
+      return r ? workOf(r) : null
+    },
     markRouted(eventId, workId) {
       return conn.prepare(`UPDATE outside_events SET state = 'routed', routed_work_id = ? WHERE company_id = ? AND id = ? AND state = 'received'`)
         .run(workId, companyId, eventId).changes === 1

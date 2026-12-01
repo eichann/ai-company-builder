@@ -47,6 +47,8 @@ an irreversible write**), has `{id}` in its path, or takes any `kind: id` input 
   reconciled (409 `WORK_CONNECTION_CHANGED`) — the same ids may name something else there. Only they and their AI read or write it;
   anyone else (another member, another member's AI) gets the same 404 `WORK_NOT_FOUND` as a work that does not
   exist. Owners / admins may `GET` it and reconcile it.
+  A person cannot start one on a thread an event already opened a work of that kind for on the same connection
+  (409 `WORK_ALREADY_OPEN` with that work's id: no second draft for one thread).
 - **A work's read is used only inside a work**: `plugin-calls.ts` `read` refuses a call that is any work's `read`
   (403 `CALL_IN_A_WORK`) unless asked by `outside-works.ts` (`inWork`), so the generic call routes
   (`/plugins/:pluginId/calls/:call`, the AI's too) cannot point it at another subject.

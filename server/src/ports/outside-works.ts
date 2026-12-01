@@ -80,6 +80,8 @@ export interface OutsideWorkRepository {
   unroutedEvents(connectorId: string, connectionId: string, types: readonly string[], since: string, limit: number): UnroutedEvent[]
   /** The open work of a kind about a subject on this connection, if any (a second event about it goes to that one). */
   openWorkAbout(pluginId: string, work: string, subject: string, connectionId: string, responsibleUserId: string): OutsideWorkRow | null
+  /** The open work an event started of a kind about a subject on this connection, whoever is responsible. */
+  openEventWorkAbout(pluginId: string, work: string, subject: string, connectionId: string): OutsideWorkRow | null
   /**
    * In the caller's transaction: mark the event routed to `workId` — only while it is still `received` (a
    * compare-and-set: false when another tick took it).

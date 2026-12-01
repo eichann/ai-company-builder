@@ -210,6 +210,11 @@ export function createOutsideWorks(deps: OutsideWorkDeps) {
       if (!read || !gate.mayRunAt(member, person, read.who, {}, '', { pluginId, recordId: null })) {
         return refuse('forbidden', 'この仕事を始める権限がありません', { code: 'NOT_ALLOWED' })
       }
+      // A thread an event already opened a work for is that work's (no second draft for one thread).
+      const opened = companyData.forCompany(member.companyId).outsideWorks.openEventWorkAbout(pluginId, body.work, body.subject, active.plugin.connectionId)
+      if (opened) {
+        return refuse('conflict', 'この問い合わせには、届いた知らせから始まった仕事がもうあります。そちらで進めてください', { code: 'WORK_ALREADY_OPEN', workId: opened.id })
+      }
       const at = clock.now()
       const row: OutsideWorkRow = {
         id: ids.newId(), pluginId, work: body.work, subject: body.subject, responsibleUserId: member.userId, connectionId: active.plugin.connectionId, state: 'open', stopCode: null,

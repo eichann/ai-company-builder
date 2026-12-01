@@ -429,6 +429,9 @@ describe('from an event to a work', () => {
     expect(works().list(other, 'mine').value.works).toEqual([])
     expect(works().list(other, 'all').kind).toBe('forbidden')
     expect(works().list(owner, 'all').value.works.length).toBeGreaterThanOrEqual(2)
+    // A person cannot start a second work by hand on a thread an event already opened one for: pointed to it.
+    const dup = await works().create(holder, BUSINESS, { work: 'reply', subject: 'T-r2' })
+    expect(dup.body).toMatchObject({ code: 'WORK_ALREADY_OPEN', workId: made[1].id })
     // The work it made is worked like any other: read, then one draft.
     thread('T-r1')
     await works().read(holder, AI, made[0].id)
