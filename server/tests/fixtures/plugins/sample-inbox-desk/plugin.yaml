@@ -22,3 +22,4 @@ works:
     write: create_draft
     version_input: based_on_version
     stale: { regenerate: [THREAD_CHANGED], stop: [THREAD_REPLIED, THREAD_CLOSED] }
+    start_on: [mail_arrived]

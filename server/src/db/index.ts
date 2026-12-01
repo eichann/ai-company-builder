@@ -48,7 +48,7 @@ import { browserSkillDraftSchema } from './schema/browser-skill-drafts'
 import { browserSkillSchema } from './schema/browser-skills'
 import { browserRunSchema, migrateBrowserRunBudget, migrateBrowserRunPreviewBudget, migrateBrowserRunWriteSiteRefused } from './schema/browser-runs'
 import { browserFrameSchema, migrateBrowserFramePromise, migrateBrowserFrameQuery, migrateBrowserFrameWriteRefused } from './schema/browser-frames'
-import { outsideWorkSchema } from './schema/outside-works'
+import { migrateOutsideWorkEvents, outsideWorkSchema } from './schema/outside-works'
 // lane C ▲
 // The migrations tests run on their own against older databases.
 export { migrateCompanyFolderKind, migrateInvitationClaims } from './schema/company'
@@ -264,6 +264,8 @@ export function initDatabase(conn: Database.Database = sqlite) {
   migrateRecordViewerSets(conn)
   // A step's request closed by a scheduled job's approval (jobs.md "The set watch (schema 5)").
   migratePluginStepRequestCloser(conn)
+  // An event's work and a stopped work's closing (outside-works.md "From an event to a work").
+  migrateOutsideWorkEvents(conn)
   // lane C ▲
   // Each member's own switches (自分の設定); after the connector migrations (it reads their grants).
   migrateMemberWorkSwitches(conn)

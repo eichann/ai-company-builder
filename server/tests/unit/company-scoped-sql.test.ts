@@ -173,7 +173,7 @@ const HANDLE_TABLES: Record<string, string[]> = {
   connector_role_choices: ['adapters/sqlite/connectors.ts'],
   // Webhooks (webhooks.md).
   webhook_endpoints: ['adapters/sqlite/webhooks.ts'],
-  outside_events: ['adapters/sqlite/webhooks.ts'],
+  outside_events: ['adapters/sqlite/webhooks.ts', 'adapters/sqlite/outside-works.ts'],
   // lane A ▲
   // lane B ▼
   // Matching people and companies (identity.md).
@@ -236,6 +236,7 @@ const HANDLE_TABLES: Record<string, string[]> = {
   outside_works: ['adapters/sqlite/outside-works.ts'],
   outside_poll_cursors: ['adapters/sqlite/webhooks.ts'],
   outside_work_writes: ['adapters/sqlite/outside-works.ts'],
+  outside_work_routes: ['adapters/sqlite/outside-works.ts'],
   // lane C ▲
 }
 /** Handle repository factories (each bound to one company): only the handle source builds them. */

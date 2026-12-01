@@ -415,6 +415,7 @@ export interface ConnectorUse {
  *     write: create_draft            # an act call the plugin uses (idempotency: header); the connector declares `result`
  *     version_input: based_on_version   # the write's input carrying the version the draft was made from
  *     stale: { regenerate: [THREAD_CHANGED], stop: [THREAD_REPLIED, THREAD_CLOSED] }   # the write's error codes
+ *     start_on: [mail_arrived]       # the connector's events that start one (each with the subject as a required id field)
  * ```
  */
 export interface WorkUse {
@@ -426,6 +427,11 @@ export interface WorkUse {
   versionInput: string
   /** The write's refusal codes meaning the subject moved: read again and write once more, or stop and show. */
   stale: { regenerate: string[]; stop: string[] }
+  /**
+   * The connector's events that start such a work (outside-works.md "From an event to a work"): each carries the
+   * subject as a required `id` field of the same name. Empty: only a person starts one.
+   */
+  startOn: string[]
 }
 
 export interface OperationUse {

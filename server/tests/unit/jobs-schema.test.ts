@@ -115,6 +115,7 @@ const LATER_TABLES = [
   'outside_poll_cursors',
   'outside_works',
   'outside_work_writes',
+  'outside_work_routes',
 ]
 /** Indexes later builds add on a table that was there before. */
 const LATER_INDEXES = [
