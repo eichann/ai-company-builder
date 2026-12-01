@@ -296,10 +296,16 @@ describe('the requester\'s and the 責任者\'s settings at their request (task 
     await setOwn('u-bob', true)
     expect((await ai(t, 'POST', `/item/${id}/actions/set_when_done`, { expectedVersion: v, args: { when_done: 'check' } })).status).toBe(200)
     v = (await record(id)).version
-    expect((await ai(t, 'POST', `/item/${id}/actions/set_reviewer`, { expectedVersion: v, args: { reviewer: 'u-owner' } })).status).toBe(200)
+    // Naming someone else is the member's press on the 「渡す案」 card (owner decision 2026-12-01): never his AI, even asked.
+    expect(await ai(t, 'POST', `/item/${id}/actions/set_reviewer`, { expectedVersion: v, args: { reviewer: 'u-owner' } })).toMatchObject({ status: 403, body: { code: 'AI_HANDS_BY_CARD' } })
+    expect((await record(id)).version).toBe(v)
+    // Himself, at his request: as before.
+    expect((await ai(t, 'POST', `/item/${id}/actions/set_reviewer`, { expectedVersion: v, args: { reviewer: 'u-bob' } })).status).toBe(200)
+    expect((await history('u-bob', id)).at(-1)).toMatchObject({ action: 'set_reviewer', actorKind: 'ai', askedBy: 'u-bob' })
+    v = (await record(id)).version
+    expect((await session('u-bob', 'POST', `/records/item/${id}/actions/set_reviewer`, { expectedVersion: v, args: { reviewer: 'u-owner' } })).status).toBe(200)
     const after = (await session('u-bob', 'GET', `/records/item/${id}`)).body.data.record
     expect(after.fields).toMatchObject({ when_done: 'check', reviewer: 'u-owner' })
-    expect((await history('u-bob', id)).at(-1)).toMatchObject({ action: 'set_reviewer', actorKind: 'ai', askedBy: 'u-bob' })
     // Carol (the assignee) is no requester: her AI never.
     await setOwn('u-carol', true)
     const carols = await token('u-carol')
@@ -308,9 +314,11 @@ describe('the requester\'s and the 責任者\'s settings at their request (task 
     // A plain token never.
     const plain = await token('u-bob', {})
     expect(await ai(plain.token, 'POST', `/item/${id}/actions/set_when_done`, { expectedVersion: v, args: { when_done: 'notify' } })).toMatchObject({ status: 403, body: { code: 'NOT_ALLOWED' } })
-    // An owner-only task of his: a 確かめる人 who cannot read it is refused (the engine's own rule, unchanged).
+    // An owner-only task of his: a 確かめる人 who cannot read it is refused (the engine's own rule, unchanged) — his AI never gets
+    // that far (another person), his press is refused by the rule.
     const own = (await session('u-bob', 'POST', '/records/item', { type: 'task', title: '自分だけ', personal: true, fields: { assignee: 'u-bob' } })).body.data.record.id
-    expect(await ai(t, 'POST', `/item/${own}/actions/set_reviewer`, { expectedVersion: 1, args: { reviewer: 'u-carol' } })).toMatchObject({ status: 400, body: { code: 'REVIEWER_CANNOT_READ' } })
+    expect(await ai(t, 'POST', `/item/${own}/actions/set_reviewer`, { expectedVersion: 1, args: { reviewer: 'u-carol' } })).toMatchObject({ status: 403, body: { code: 'AI_HANDS_BY_CARD' } })
+    expect(await session('u-bob', 'POST', `/records/item/${own}/actions/set_reviewer`, { expectedVersion: 1, args: { reviewer: 'u-carol' } })).toMatchObject({ status: 400, body: { code: 'REVIEWER_CANNOT_READ' } })
   })
 
   it('a プロジェクト\'s なんのため (no setting: words)・期限・責任者 (setting) by its 責任者\'s own AI only; never 終える; once handed over, no more', async () => {
@@ -325,8 +333,10 @@ describe('the requester\'s and the 責任者\'s settings at their request (task 
     await setOwn('u-carol', true)
     const carols = await token('u-carol')
     expect(await ai(carols.token, 'POST', `/item/${p}/actions/set_due`, { expectedVersion: 3, args: { due: '2026-12-31' } })).toMatchObject({ status: 403, body: { code: 'NOT_ALLOWED' } })
-    expect((await ai(t, 'POST', `/item/${p}/actions/set_owner`, { expectedVersion: 3, args: { owner: 'u-carol' } })).status).toBe(200)
-    expect((await history('u-bob', p)).at(-1)).toMatchObject({ action: 'set_owner', actorKind: 'ai', askedBy: 'u-bob' })
+    // Handing the 責任者 to Carol: never his AI (owner decision 2026-12-01), his own press on the 「渡す案」 card.
+    expect(await ai(t, 'POST', `/item/${p}/actions/set_owner`, { expectedVersion: 3, args: { owner: 'u-carol' } })).toMatchObject({ status: 403, body: { code: 'AI_HANDS_BY_CARD' } })
+    expect((await session('u-bob', 'POST', `/records/item/${p}/actions/set_owner`, { expectedVersion: 3, args: { owner: 'u-carol' } })).status).toBe(200)
+    expect((await history('u-bob', p)).at(-1)).toMatchObject({ action: 'set_owner', actorKind: 'human' })
     // No longer the 責任者: his AI may not change it any more; he takes his own change back on screen.
     expect(await ai(t, 'POST', `/item/${p}/actions/set_due`, { expectedVersion: 4, args: { due: '2026-12-31' } })).toMatchObject({ status: 403, body: { code: 'NOT_ALLOWED' } })
     expect((await session('u-bob', 'POST', `/records/item/${p}/undo`, { version: 4, expectedVersion: 4 })).status).toBe(200)
@@ -340,13 +350,30 @@ describe('the requester\'s and the 責任者\'s settings at their request (task 
     const own = (await session('u-bob', 'POST', '/records/item', { type: 'project', title: 'ボブだけの', personal: true, fields: { owner: 'u-bob' } })).body.data.record.id
     expect(await session('u-bob', 'POST', `/records/item/${own}/actions/set_owner`, { expectedVersion: 1, args: { owner: 'u-carol' } })).toMatchObject({ status: 400, body: { code: 'OWNER_CANNOT_READ' } })
     const { token: t } = await token('u-bob')
-    expect(await ai(t, 'POST', `/item/${own}/actions/set_owner`, { expectedVersion: 1, args: { owner: 'u-carol' } })).toMatchObject({ status: 400, body: { code: 'OWNER_CANNOT_READ' } })
+    // His AI never names someone else (owner decision 2026-12-01): refused before the rule is even asked.
+    expect(await ai(t, 'POST', `/item/${own}/actions/set_owner`, { expectedVersion: 1, args: { owner: 'u-carol' } })).toMatchObject({ status: 403, body: { code: 'AI_HANDS_BY_CARD' } })
     expect((await session('u-bob', 'GET', `/records/item/${own}`)).body.data.record.version).toBe(1)
-    // One everyone sees: handed to Carol by his AI, and Carol is told.
+    // One everyone sees: handed to Carol by his own press (the card's), and Carol is told.
     const p = (await session('u-bob', 'POST', '/records/item', { type: 'project', title: 'みんなの', fields: { owner: 'u-bob' }, place: 'company' })).body.data.record.id
-    expect((await ai(t, 'POST', `/item/${p}/actions/set_owner`, { expectedVersion: 1, args: { owner: 'u-carol' } })).status).toBe(200)
+    expect(await ai(t, 'POST', `/item/${p}/actions/set_owner`, { expectedVersion: 1, args: { owner: 'u-carol' } })).toMatchObject({ status: 403, body: { code: 'AI_HANDS_BY_CARD' } })
+    expect((await session('u-bob', 'POST', `/records/item/${p}/actions/set_owner`, { expectedVersion: 1, args: { owner: 'u-carol' } })).status).toBe(200)
     const told = db.prepare('SELECT user_id FROM notifications WHERE company_id = ? AND record_id = ? AND record_version = 2').all(CO, p) as Array<{ user_id: string }>
     expect(told.map(r => r.user_id)).toContain('u-carol')
+  })
+
+  it('an undo never hands it to someone else either (owner decision 2026-12-01): his AI cannot put back a former assignee; his press can', async () => {
+    await setOwn('u-bob', true)
+    const id = await task('u-bob', '担当を替えた', { assignee: 'u-carol' })
+    expect((await session('u-bob', 'POST', `/records/item/${id}/actions/assign`, { expectedVersion: 1, args: { assignee: 'u-owner' }, note: '替わって' })).status).toBe(200)
+    const { token: t } = await token('u-bob')
+    expect(await ai(t, 'POST', `/item/${id}/undo`, { version: 2, expectedVersion: 2 })).toMatchObject({ status: 403, body: { code: 'AI_HANDS_BY_CARD' } })
+    expect((await record(id)).version).toBe(2)
+    expect((await session('u-bob', 'POST', `/records/item/${id}/undo`, { version: 2, expectedVersion: 2 })).status).toBe(200)
+    // Back to himself: his AI may take that back (nobody else is named).
+    const mine = await task('u-bob', '自分に戻す', { assignee: 'u-carol' })
+    expect((await session('u-bob', 'POST', `/records/item/${mine}/actions/assign`, { expectedVersion: 1, args: { assignee: 'u-bob' }, note: '自分で' })).status).toBe(200)
+    expect((await session('u-bob', 'POST', `/records/item/${mine}/actions/assign`, { expectedVersion: 2, args: { assignee: 'u-carol' }, note: 'やっぱり' })).status).toBe(200)
+    expect((await ai(t, 'POST', `/item/${mine}/undo`, { version: 3, expectedVersion: 3 })).status).toBe(200)
   })
 
   it('nobody else\'s AI through a role or the fallback: an owner / admin or a 部署の管理役 who is not the 責任者, a reader of one with no 責任者', async () => {

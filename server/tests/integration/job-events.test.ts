@@ -1261,10 +1261,11 @@ describe('(8) runs never make events; the person\'s own consultation AI does', (
   })
 
   it('alice\'s own AI in her consultation (no run) asking for review: an event', async () => {
+    // Herself as the reviewer: handing it to someone else is never the AI's (owner decision 2026-12-01, AI_HANDS_BY_CARD).
     const start = task('相談の AI が進めた')
     const job = await runnableJob(chain(start, {}, { to: 'review' }))
     ok(await services.recordEngine.act(alice(), { kind: 'ai', source: 'claude-code', conversationId: 'conv-1' }, start, 'request_review',
-      { expectedVersion: versionOf(start), args: { reviewer: 'u-bob' } }))
+      { expectedVersion: versionOf(start), args: { reviewer: 'u-alice' } }))
     expect(tick()).toBe(1)
     expect(occurrencesOf(job)).toEqual([expect.objectContaining({ state: 'done' })])
   })

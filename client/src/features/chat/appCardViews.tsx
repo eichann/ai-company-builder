@@ -16,6 +16,7 @@ import { DRIVE_OVERWRITE_CARD } from '../../../shared/drive-overwrite'
 import { ASK_PROPOSAL_CARD, type AskProposalCardRef } from '../../../shared/ask-proposals'
 import { NUDGE_TEXT_CARD, type NudgeTextCardRef } from '../../../shared/nudge-texts'
 import { NUDGE_PROPOSAL_CARD, type NudgeProposalCardRef } from '../../../shared/nudge-proposals'
+import { HAND_PROPOSAL_CARD, type HandProposalCardRef } from '../../../shared/hand-proposals'
 import { PluginOperationCard } from './components/PluginOperationCard'
 import { ShareProposalCard } from './components/ShareProposalCard'
 import { SettleProposalCard } from './components/SettleProposalCard'
@@ -33,7 +34,7 @@ import { ApprovalCardView, BrowserInspectionCardView, BrowserPlanCardView, JobPr
 interface AppCardView { kind: AppCardKind; View: ComponentType<{ card: AppCard }> }
 
 /**
- * A card not needed at start (とまり's 「頼む案」, 「ひとこと」 and 「知らせる案」: only its turns draw them) loads with its first card, keeping
+ * A card not needed at start (「頼む案」, 「ひとこと」, 「知らせる案」 and 「渡す案」: drawn only by the turns that make them) loads with its first card, keeping
  * the renderer's start-up JavaScript within its budget (scripts/check-bundle-size.mjs).
  */
 function lazyCard<Card extends AppCard>(load: () => Promise<ComponentType<{ card: Card }>>): ComponentType<{ card: Card }> {
@@ -46,6 +47,7 @@ function lazyCard<Card extends AppCard>(load: () => Promise<ComponentType<{ card
 const AskProposalCard = lazyCard<AskProposalCardRef>(() => import('./components/AskProposalCard').then(m => m.AskProposalCard))
 const NudgeTextCard = lazyCard<NudgeTextCardRef>(() => import('./components/NudgeTextCard').then(m => m.NudgeTextCard))
 const NudgeProposalCard = lazyCard<NudgeProposalCardRef>(() => import('./components/NudgeProposalCard').then(m => m.NudgeProposalCard))
+const HandProposalCard = lazyCard<HandProposalCardRef>(() => import('./components/HandProposalCard').then(m => m.HandProposalCard))
 
 function view<Card extends AppCard>(kind: AppCardKind<Card>, View: ComponentType<{ card: Card }>): AppCardView {
   return { kind: kind as unknown as AppCardKind, View: View as unknown as ComponentType<{ card: AppCard }> }
@@ -67,6 +69,7 @@ export const APP_CARD_VIEWS: readonly AppCardView[] = [
   view(ASK_PROPOSAL_CARD, AskProposalCard),
   view(NUDGE_TEXT_CARD, NudgeTextCard),
   view(NUDGE_PROPOSAL_CARD, NudgeProposalCard),
+  view(HAND_PROPOSAL_CARD, HandProposalCard),
 ]
 
 const byPartType: ReadonlyMap<string, AppCardView> = new Map(APP_CARD_VIEWS.map(v => [v.kind.partType, v]))
