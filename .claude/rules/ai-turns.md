@@ -114,7 +114,7 @@ turns").
   `tests/automatic-start.test.ts` holds every step's first message to it) and whether the member never wrote in it
   (`aiOnly`). Each chat pane checks its open tabs of such consultations 10 s after it opens (the backlog of earlier
   versions) and every 3 minutes (`useSettledConsultationsClose`): their records are read with the member's session
-  (`recordViews:topics`, which now answers `final`: the record is in one of its type's final states, additive), and a tab
+  (`recordViews:topics`, ≤ 200 records a pass, in turns: `nextBatch`; it now answers `final`: the record is in one of its type's final states, additive), and a tab
   closes (a member's close: history kept, 終わったもの) when `closesWhenRecordSettled`
   (`src/features/chat/settledConsultations.ts`) holds — record final, the tab's user messages all the app's automatic
   start (`ConsultationHold.onlyAutomatic`), no draft, nothing unsent or busy, not shown, not the run the runner holds

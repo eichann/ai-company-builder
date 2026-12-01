@@ -6,7 +6,7 @@ import assert from 'node:assert/strict'
 import type { ChatSessionSummary } from '../../../shared/chat-history'
 import type { ConsultationTopic } from '../../../shared/consultation-topics'
 import type { ConsultationHold } from './aiTurns'
-import { closesWhenRecordSettled, settledCandidates } from './settledConsultations'
+import { closesWhenRecordSettled, nextBatch, settledCandidates } from './settledConsultations'
 
 const summary = (id: string, extra: Partial<ChatSessionSummary> = {}): ChatSessionSummary => ({ id, companyId: 'c', title: id, messageCount: 2, preview: '', createdAt: '2026-12-01', updatedAt: '2026-12-01', ...extra })
 
@@ -46,4 +46,18 @@ test('never one the member wrote in, keeps a draft or anything unsent in, is rea
   assert.equal(closesWhenRecordSettled(hold({ userMessageIds: [] }), 's1', settled, false), false)
   assert.equal(closesWhenRecordSettled(undefined, 's1', settled, false), false)
   assert.equal(closesWhenRecordSettled(hold(), 's1', settled, true), false)
+})
+
+test('more records than one read takes are read in turns, so none after the first batch is left unread for good', () => {
+  const ids = Array.from({ length: 5 }, (_, i) => `interaction-0000000${i}`)
+  assert.deepEqual(nextBatch(ids, 7, 10), { ids, cursor: 0 })
+  const seen = new Set<string>()
+  let cursor = 0
+  for (let pass = 0; pass < 3; pass++) {
+    const batch = nextBatch(ids, cursor, 2)
+    assert.equal(batch.ids.length, 2)
+    batch.ids.forEach(id => seen.add(id))
+    cursor = batch.cursor
+  }
+  assert.equal(seen.size, 5)
 })

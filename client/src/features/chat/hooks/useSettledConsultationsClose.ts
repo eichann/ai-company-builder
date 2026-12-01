@@ -4,7 +4,7 @@ import { useLatestRef } from '../../../shared/hooks/useLatestRef'
 import { MAX_TOPIC_IDS } from '../../../../shared/consultation-topics'
 import { getChatSessionSummaries, getConsultationTopics } from '../api'
 import { consultationHoldOf, forgetAutomaticConsultations } from '../automaticConsultationsStore'
-import { closesWhenRecordSettled, settledCandidates, SETTLED_CHECK_MS, SETTLED_FIRST_CHECK_MS } from '../settledConsultations'
+import { closesWhenRecordSettled, nextBatch, settledCandidates, SETTLED_CHECK_MS, SETTLED_FIRST_CHECK_MS } from '../settledConsultations'
 
 interface Options {
   companyId: string
@@ -24,6 +24,7 @@ export function useSettledConsultationsClose(options: Options): void {
   const latest = useLatestRef(options)
   const [first, setFirst] = useState(true)
   const checking = useRef(false)
+  const cursor = useRef(0)
   useInterval(() => {
     setFirst(false)
     if (checking.current || !latest.current.companyId) return
@@ -32,11 +33,13 @@ export function useSettledConsultationsClose(options: Options): void {
       const { companyId } = latest.current
       const candidates = settledCandidates(latest.current.tabs, await getChatSessionSummaries(companyId))
       if (candidates.length === 0) return
-      const ids = [...new Set(candidates.map(c => c.recordId))].slice(0, MAX_TOPIC_IDS)
+      const batch = nextBatch([...new Set(candidates.map(c => c.recordId))], cursor.current, MAX_TOPIC_IDS)
+      cursor.current = batch.cursor
+      const ids = batch.ids
       const answer = await getConsultationTopics(companyId, ids)
       const o = latest.current
       if (!answer.success || o.companyId !== companyId) return
-      const closing = candidates.filter(c => o.tabs.some(tab => tab.id === c.tabId && tab.sessionId === c.sessionId)
+      const closing = candidates.filter(c => ids.includes(c.recordId) && o.tabs.some(tab => tab.id === c.tabId && tab.sessionId === c.sessionId)
         && closesWhenRecordSettled(consultationHoldOf(c.tabId), c.sessionId, answer.topics[c.recordId], o.heldTabId() === c.tabId))
       for (const c of closing) o.closeTab(c.tabId)
       forgetAutomaticConsultations(companyId, o.userId, closing.map(c => c.sessionId))

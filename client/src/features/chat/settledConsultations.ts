@@ -24,6 +24,17 @@ export function settledCandidates(tabs: ReadonlyArray<{ id: string; sessionId: s
 }
 
 /**
+ * The records one pass reads (at most `max`, the topics call's limit) and where the next pass starts: in turns, so a
+ * backlog of more than `max` records still pending never keeps the ones after them from ever being read (Codex review).
+ */
+export function nextBatch(recordIds: readonly string[], cursor: number, max: number): { ids: string[]; cursor: number } {
+  if (recordIds.length <= max) return { ids: [...recordIds], cursor: 0 }
+  const start = cursor % recordIds.length
+  const ids = [...recordIds.slice(start), ...recordIds.slice(0, start)].slice(0, max)
+  return { ids, cursor: (start + ids.length) % recordIds.length }
+}
+
+/**
  * Whether a candidate closes now: its record is in a final state (read from the server; not readable or not known → no),
  * and the tab holds nothing of the member's — still the same conversation, history read, no user message but the app's
  * automatic start (`onlyAutomatic`), no draft or anything unsent, nothing running — and it is neither the tab in front
