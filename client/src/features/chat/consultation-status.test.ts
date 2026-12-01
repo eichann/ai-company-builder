@@ -69,6 +69,25 @@ test('groups: あなたの番 › ピン留め › 止まりました › 作業
   ])
 })
 
+test('an open consultation the member never wrote in waits under 「AI が自動で進めた相談」, not 開いている相談 — unless it needs them, failed, works or is pinned (FB #54)', () => {
+  const sessions = [session('mine'), session('judged', { aiOnly: true }), session('new-result', { aiOnly: true }), session('asks', { aiOnly: true }), session('broke', { aiOnly: true }), session('kept', { aiOnly: true, pinned: true }), session('closed', { aiOnly: true })]
+  const tabs = ['mine', 'judged', 'new-result', 'asks', 'broke', 'kept'].map(id => ({ id: `tab-${id}`, title: id, sessionId: id }))
+  const status: Record<string, ConsultationStatus> = {
+    'tab-new-result': { state: 'unseen', line: '' },
+    'tab-asks': { state: 'needs-you', kind: 'review', line: '確認をお願いします：返事の下書き' },
+    'tab-broke': { state: 'failed', line: '' },
+  }
+  const groups = groupConversationRows(buildConversationRows(sessions, tabs, ''), id => status[id])
+  assert.deepEqual(groups.map(g => [g.label, g.rows.map(r => r.key)]), [
+    ['あなたの番', ['tab-asks']],
+    ['ピン留め', ['tab-kept']],
+    ['止まりました', ['tab-broke']],
+    ['開いている相談', ['tab-mine']],
+    ['AI が自動で進めた相談', ['tab-new-result', 'tab-judged']],
+    ['終わったもの', ['closed']],
+  ])
+})
+
 test('new and read conversations stay 開いている相談 until closed; an empty closed one leaves no history row', () => {
   const sessions = [session('draft', { messageCount: 1, sent: false, draftInput: '見積の' }), session('empty', { messageCount: 1, sent: false }), session('sent', { sent: true })]
   const tabs = [{ id: 'tab-blank', title: '新しい会話', sessionId: null }, { id: 'tab-draft', title: 'draft', sessionId: 'draft' }]

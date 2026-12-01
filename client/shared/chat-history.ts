@@ -166,6 +166,13 @@ export interface ChatSessionSummary {
   topicRecordId?: string
   /** What it is linked to (known kinds only), the main topic marked `main`. */
   links?: ConsultationLinkRef[]
+  /**
+   * The app started it by itself (an automatic 「AI の番」 or a job: automatic-start.ts) and the member never wrote in it:
+   * every user message is the app's automatic start and nothing was steered. Absent: the member wrote, or not automatic.
+   */
+  aiOnly?: true
+  /** The record an automatic 「AI の番」 was started about (from its first message), when it is one. */
+  automaticRecordId?: string
 }
 
 export interface ChatHistoryChange {

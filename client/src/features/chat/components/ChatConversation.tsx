@@ -57,6 +57,7 @@ import { CardAnsweredContext } from '../cardAnswered'
 import { useKeptAppLines } from '../hooks/useKeptAppLines'
 import { markOwnWords, patchChatSession, replyPageStillThere, saveReplyPage } from '../api'
 import { appInstructionOf, type AppInstruction } from '../../../../shared/app-instruction'
+import { isAutomaticStartMessage } from '../chatSessionMessages'
 import { inlineFixTurnAnswer, type InlineFixReply } from '../../../../shared/inline-fix'
 import { chatErrorText } from '../chatErrorText'
 import { replyAsksTheMember } from '../aiTurns'
@@ -544,6 +545,7 @@ export const ChatPanelChat = memo(function ChatPanelChat({ tabId, isShown, depar
     // Not the hand-off receipt: every turn leaves one (its memo update goes on after a close).
     busy: tabBusy(),
     userMessageIds: messagesRef.current.filter(message => message.role === 'user').map(message => message.id),
+    onlyAutomatic: messagesRef.current.every(message => message.role !== 'user' || isAutomaticStartMessage(message)),
     shown: isShown,
     lastReplyAsks: replyAsksTheMember(messagesRef.current),
   })

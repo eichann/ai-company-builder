@@ -30,6 +30,7 @@ import type { AiTurnItemsView } from '../../../../shared/ai-turns'
 import { consultationAbout, taskConsultFirstMessage, taskConsultPurposeTitle, taskConsultTitle } from '../../../../shared/task-consult'
 import { agentCan } from '../../../../shared/agents/registry'
 import { inlineFixMessage, type InlineFixReply } from '../../../../shared/inline-fix'
+import { useSettledConsultationsClose } from '../hooks/useSettledConsultationsClose'
 import { useAiTurnRunner } from '../hooks/useAiTurnRunner'
 import { useBehindRequests } from '../hooks/useBehindRequests'
 import { automaticConsultationsFor, consultationHoldOf, forgetAutomaticConsultations, rememberAutomaticConsultation } from '../automaticConsultationsStore'
@@ -79,8 +80,8 @@ interface ChatPanelProps {
 
 export interface PinnedConversation {
   conversationId: string
-  /** Its row at the top of the list (`active`: it is the one shown). */
-  row: (p: { active: boolean; onOpen: () => void }) => ReactNode
+  /** Its row at the top of the list (`active`: it is the one shown; `compact`: one line, stuck while the list scrolls). */
+  row: (p: { active: boolean; onOpen: () => void; compact?: boolean }) => ReactNode
   kept: KeptConversation
   /** Changes when the conversation was replaced underneath it (「全部忘れる」): its tab starts again from its store. */
   generation: number
@@ -326,6 +327,8 @@ function CompanyChatPanel({ userId, departmentPath, activeDepartment, slashComma
     onItems: onAiTurnItems,
     features,
   })
+  // The consultations the app started about a record move to 「終わったもの」 once that record is settled (FB #54).
+  useSettledConsultationsClose({ companyId: currentCompany?.id ?? '', userId, tabs, closeTab, heldTabId: aiTurns.heldTabId })
   const aiTurnNotice = aiTurns.notice && <AiTurnNotice text={aiTurns.notice} canResume={aiTurns.canResume} onResume={aiTurns.resume} />
 
   const openSettings = useCallback(() => setShowSettings(true), [])
@@ -391,7 +394,7 @@ function CompanyChatPanel({ userId, departmentPath, activeDepartment, slashComma
             onOpenSession={id => { openOrFocus(id); if (compact) setSidebarOpen(false) }}
             onCloseTab={closeTab} onNew={() => { startNew(); if (compact) setSidebarOpen(false) }}
             onHide={() => setSidebarOpen(false)}
-            top={pinned?.row({ active: showPinned, onOpen: () => { setPinnedShown(true); if (compact) setSidebarOpen(false) } })}
+            top={pinned ? stuck => pinned.row({ active: showPinned, compact: stuck, onOpen: () => { setPinnedShown(true); if (compact) setSidebarOpen(false) } }) : undefined}
             started={pinned?.started} />
         </div>
       </>}

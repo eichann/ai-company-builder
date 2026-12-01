@@ -9,6 +9,7 @@
  * The run's step is `job-procedure` (`JOB_PC_STEP`): the server scopes its token to the grant at every call.
  */
 import type { OUTSIDE_WORK_RUN_STEP } from '../../../shared/core/ai-runs'
+import { JOB_START_LINE } from '../automatic-start'
 import {
   JOB_PC_STEP, JOB_SET_CHECK_KIND, JOB_SET_WATCH_OPENED, JOB_SET_WATCH_SCHEMA, OCCURRENCE_ID_RE, jobDeliveryFileId, jobDeliveryHowTo, jobDeliveryTools, jobDeliveryUpdateHowTo, jobRunRouteAllowed, parseJobAcceptedPlace, parseJobDefinition,
   type JobCheck, type JobDeliveryPlace, type JobGrant, type JobProcedure,
@@ -284,7 +285,7 @@ export function jobFirstMessage(input: { name: string; found: JobFound; procedur
       OUTSIDE_TITLE_NOTE,
     ]
   return [
-    '（アプリが定期の仕事として自動で始めた相談です。私はいま画面を見ていません。）',
+    JOB_START_LINE,
     '',
     `定期の仕事「${input.name}」を、次の手順書どおりに進めてください。`,
     '',

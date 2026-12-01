@@ -7,6 +7,7 @@
  * own thread (`mail_draft_create { interactionId }`, outbound-mail.md "Replies"), linked as the
  * request's `prepared`; the member checks and sends it from the card. It never sends anything.
  */
+import { AI_TURN_START_LINE } from '../automatic-start'
 import { replyDraftSteps } from './inbox-triage'
 import { OUTSIDE_TITLE_NOTE, outsideTitle } from '../../../shared/core/outside-text'
 import type { AiTurnStepDefinition } from './types'
@@ -15,7 +16,7 @@ const TITLE_MAX = 40
 
 export function followUpFirstMessage(c: { id: string; title: string }, version: number | null): string {
   return [
-    '（アプリが AI の番として自動で始めた相談です。私はいま画面を見ていません。）',
+    AI_TURN_START_LINE,
     '',
     `返事のお願い${outsideTitle(c.title)}（${c.id}）の番です。`,
     OUTSIDE_TITLE_NOTE,

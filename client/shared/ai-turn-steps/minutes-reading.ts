@@ -2,6 +2,7 @@
  * Reading a meeting's minutes (`meeting`: received → reading → read, `minutes.md`): the first
  * kind of 「AI の番」 (`.claude/rules/ai-turns.md`).
  */
+import { AI_TURN_START_LINE } from '../automatic-start'
 import { minutesConsultationTitle, minutesFirstMessage } from '../minutes-app'
 import type { AiTurnStepDefinition } from './types'
 
@@ -12,7 +13,7 @@ import type { AiTurnStepDefinition } from './types'
  */
 export function autoMinutesFirstMessage(base: string, version: number | null): string {
   return [
-    '（アプリが AI の番として自動で始めた相談です。私はいま画面を見ていません。）',
+    AI_TURN_START_LINE,
     '',
     base,
     '',

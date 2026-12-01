@@ -21,6 +21,8 @@ export interface TopicRecordLook {
   stateLabel?: string | null
   /** Its version now (a card's re-read compares it: 「頼む案」; additive: an older main sends none). */
   version?: number
+  /** It is in one of its type's final states (settled: 済んだ・返した・読んだ…); absent = not known. */
+  final?: boolean
 }
 
 /**
@@ -43,12 +45,12 @@ export type ConsultationTopicsResult =
 /** At most this many records are asked for in one call. */
 export const MAX_TOPIC_IDS = 200
 
-type Defs = ReadonlyMap<string, Pick<TypeDefinition, 'label' | 'implements'> & Partial<Pick<TypeDefinition, 'stateLabels'>>>
+type Defs = ReadonlyMap<string, Pick<TypeDefinition, 'label' | 'implements'> & Partial<Pick<TypeDefinition, 'stateLabels' | 'final'>>>
 
 function lookOf(r: RecordDetail['record'], defs: Defs): TopicRecordLook {
   const def = defs.get(r.type)
   const thing = { type: r.type, typeLabel: def?.label ?? null, implements: def?.implements, state: r.state }
-  return { id: r.id, title: r.title || '（名前なし）', thing: thingKindOf(thing), typeLabel: def?.label ?? null, kindName: thingName(thing), stateLabel: stateWord(r.state, r.type, def?.stateLabels), version: r.version }
+  return { id: r.id, title: r.title || '（名前なし）', thing: thingKindOf(thing), typeLabel: def?.label ?? null, kindName: thingName(thing), stateLabel: stateWord(r.state, r.type, def?.stateLabels), version: r.version, ...(def?.final ? { final: r.state !== null && def.final.includes(r.state) } : {}) }
 }
 
 /** The record's own title in a topics answer (a 案件 answers as its bundle look); null when the member cannot read it. */
