@@ -377,6 +377,17 @@ describe('rotating the secret', () => {
       spy.mockImplementationOnce(async () => { setInstall('enabled', 0); return false })
       expect((await send()).status).toBe(503)
       setInstall('enabled', 1)
+      // The connector's package or its outside account changed while it waited.
+      const was = install()
+      spy.mockImplementationOnce(async () => { setInstall('fingerprint', 'changed'); return false })
+      expect((await send()).status).toBe(503)
+      setInstall('fingerprint', was.fingerprint)
+      spy.mockImplementationOnce(async () => { setInstall('connection_id', 'conn-moved'); return false })
+      expect((await send()).status).toBe(503)
+      setInstall('connection_id', was.connection_id)
+      spy.mockImplementationOnce(async () => { db.prepare("UPDATE webhook_endpoints SET connection_id = 'conn-moved' WHERE id = ?").run(endpoint.id); return false })
+      expect((await send()).status).toBe(401)
+      db.prepare('UPDATE webhook_endpoints SET connection_id = ? WHERE id = ?').run(was.connection_id, endpoint.id)
       let next = ''
       spy.mockImplementationOnce(async () => { next = (await services.webhooks.rotateSecret(owner(CO), endpoint.id, { secretVersion: endpoint.version })).value.secret; endpoint.version++; return false })
       expect((await send()).status).toBe(200)
@@ -423,7 +434,7 @@ describe('limits and retention', () => {
     const old = new Date(Date.now() - 31 * 24 * 3_600_000).toISOString()
     add.run('old-1', CO, PLUGIN, endpoint.id, 'old-1', old, old)
     for (let i = 0; i < 55; i++) { const at = new Date(Date.now() - i * 1000).toISOString(); add.run(`p-${String(i).padStart(2, '0')}`, CO, PLUGIN, endpoint.id, `p-${i}`, at, at) }
-    expect(services.webhooks.expire(CO)).toBe(1)
+    await services.serverClock.runOnce()
     expect(events().some((e: Json) => e.external_id === 'old-1')).toBe(false)
     const first = (await call(`${CO}-owner`, 'GET', '/webhook-endpoints')).body.data
     expect(first.events).toHaveLength(50)

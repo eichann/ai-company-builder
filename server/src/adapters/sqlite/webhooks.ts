@@ -132,11 +132,11 @@ export function sqliteWebhookSecretRewrap(conn: Database.Database): WebhookSecre
         ...(r.previous_secret_sealed ? [{ companyId: r.company_id, endpointId: r.id, which: 'previous' as const, sealed: JSON.parse(r.previous_secret_sealed) as SealedSecret }] : []),
       ])
     },
-    save(companyId, endpointId, which, sealed) {
+    save(companyId, endpointId, which, before, sealed) {
       const sql = which === 'current'
-        ? 'UPDATE webhook_endpoints SET secret_sealed = ? WHERE company_id = ? AND id = ?'
-        : 'UPDATE webhook_endpoints SET previous_secret_sealed = ? WHERE company_id = ? AND id = ?'
-      conn.prepare(sql).run(sealedText(sealed), companyId, endpointId)
+        ? 'UPDATE webhook_endpoints SET secret_sealed = ? WHERE company_id = ? AND id = ? AND secret_sealed = ?'
+        : 'UPDATE webhook_endpoints SET previous_secret_sealed = ? WHERE company_id = ? AND id = ? AND previous_secret_sealed = ?'
+      return conn.prepare(sql).run(sealedText(sealed), companyId, endpointId, sealedText(before)).changes === 1
     },
   }
 }

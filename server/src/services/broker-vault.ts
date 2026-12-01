@@ -125,8 +125,8 @@ export function createBrokerVault(deps: BrokerVaultDeps) {
         if (s.sealed.kekId === c.kekId) { current++; continue }
         try {
           const next = await c.rewrap(s.sealed, connectorSecretContext({ purpose: 'acb-webhook-endpoint', companyId: s.companyId, id: s.endpointId }))
-          deps.webhookSecrets?.save(s.companyId, s.endpointId, s.which, next)
-          rewrapped++
+          // Changed meanwhile (rotated / revoked): the newer secret stays; nothing to re-wrap here.
+          if (deps.webhookSecrets?.save(s.companyId, s.endpointId, s.which, s.sealed, next)) rewrapped++
         } catch {
           failed++
         }

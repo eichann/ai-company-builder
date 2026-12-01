@@ -116,7 +116,11 @@ export interface WebhookEndpointDirectory {
 /** Every sealed webhook secret, across companies, for the operator's re-wrap under a new KEK (control plane). */
 export interface WebhookSecretRewrap {
   all(): Array<{ companyId: string; endpointId: string; which: 'current' | 'previous'; sealed: SealedSecret }>
-  save(companyId: string, endpointId: string, which: 'current' | 'previous', sealed: SealedSecret): void
+  /**
+   * Write the re-wrapped secret only while the row still holds the one read (`before`): a rotation or revocation made
+   * meanwhile wins (false, nothing written) — a re-wrap never brings a revoked secret back.
+   */
+  save(companyId: string, endpointId: string, which: 'current' | 'previous', before: SealedSecret, sealed: SealedSecret): boolean
 }
 
 /** HMAC-SHA256 as Standard Webhooks uses it (an adapter: Node's crypto). */

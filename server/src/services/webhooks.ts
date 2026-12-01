@@ -51,6 +51,9 @@ export const OUTSIDE_KEEP_DAYS = 30
 /** After a normal rotation the secret before keeps signing this long (the sender switches meanwhile). */
 export const WEBHOOK_ROTATION_GRACE_HOURS = 24
 const PAGE = 50
+/** Opened secrets kept in memory (per endpoint and ciphertext): how long, and how many at most. */
+const OPENED_KEEP_MS = 5 * 60_000
+const OPENED_MAX = 1000
 /** An endpoint id: `wh_` + 256 random bits in base64url — the whole address, so it must not be guessable. */
 const ENDPOINT_ID_RE = /^wh_[A-Za-z0-9_-]{43}$/
 /** A key no endpoint has: an unknown endpoint still costs one HMAC, so the time taken tells less. */
@@ -133,9 +136,19 @@ export function createWebhooks(deps: WebhookDeps) {
     return null
   }
 
+  // Opened secrets, kept in memory a few minutes by endpoint and the whole sealed value (a new secret is a new sealed value, so a
+  // rotation or revocation is never served from here): an unsigned flood does not unseal (a KMS call later) each time.
+  const opened = new Map<string, { secret: string; until: number }>()
   async function open(companyId: string, endpointId: string, sealed: SealedSecret | null): Promise<string | null> {
+    if (!sealed) return null
+    const key = `${companyId}\u0000${endpointId}\u0000${JSON.stringify(sealed)}`
+    const hit = opened.get(key)
+    if (hit && hit.until > clock.nowMs()) return hit.secret
     try {
-      return sealed ? await vault.openConnector(sealContext(companyId, endpointId), sealed) : null
+      const secret = await vault.openConnector(sealContext(companyId, endpointId), sealed)
+      if (opened.size >= OPENED_MAX) opened.clear()
+      opened.set(key, { secret, until: clock.nowMs() + OPENED_KEEP_MS })
+      return secret
     } catch {
       return null
     }

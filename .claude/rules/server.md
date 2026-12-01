@@ -235,7 +235,8 @@ construction, not by remembering a check (owner plan 0.13–0.14).
   company's handle) and a key-broker token by hash. A member's holding tickets are found by their own user id across companies
   (`HoldingTicketLookup`: a person who left the company has no membership to find it by; `private-folders.md` "Holding:
   the member's upload"). A Google Picker pick ticket is found the same way, by its
-  sha256 (`sqlitePickTicketDirectory`, `google-drive.md`). The OAuth `state` names its company and is
+  sha256 (`sqlitePickTicketDirectory`, `google-drive.md`). A webhook delivery's company is found by its endpoint id
+  (`WebhookEndpointDirectory`, `webhooks.md`: the id is 256 random bits; everything after goes through that company's handle). The OAuth `state` names its company and is
   looked up only inside it by the sha256 of the whole value (`member-oauth.md`).
 - Do not add a repository method that reads or writes a company's rows without its company
   (`findById(id)`, `delete(id)`…); "the service checked first" is the old pattern this replaces.

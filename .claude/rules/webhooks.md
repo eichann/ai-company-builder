@@ -73,13 +73,19 @@ one synchronous stretch**: the endpoint, its sealed secrets and the install are 
 new connection or a connector switched off while the delivery waited wins: 503 / 401; a normal rotation does not,
 the matched secret still signs) → one transaction (`take`): a second delivery (same plugin, connection, outside id) →
 `duplicate`, the limits (`OUTSIDE_PER_MINUTE` 120 per endpoint, `OUTSIDE_PER_DAY` 5 000 per company in 24 h, all
-endpoints together — one noisy endpoint can use the company's day) → `over-limit`, else kept. Every refusal before the
-signature is the same empty 401 after one HMAC over the body (an unknown endpoint too), so the answer tells nothing;
-the time can still hint that an id exists (an existing one also costs a few reads and an unseal). Logs: only `over
-the limit` after a signature (never a body, header or secret); nothing before the signature is logged.
+endpoints together — one noisy endpoint can use the company's day) → `over-limit`, else kept. A second delivery of a
+kept id with a different body is still `duplicate`: the first one kept stands (a counterpart repairs only what ACB
+refused). Every refusal before the signature is the same empty 401 (an unknown endpoint after one HMAC over the body
+too), so the answer tells nothing; **the time is not uniform** — an existing endpoint also costs a few reads, up to
+two unseals and up to three HMACs, and shows whether a grace secret exists — so it can hint that an id exists to
+someone who already holds the 256-bit id. Opened secrets are kept in memory 5 minutes per endpoint and sealed value
+(≤ 1 000; a new or revoked secret is a new sealed value, never served from there), so unsigned requests do not unseal
+each time. Logs: only `over the limit` after a signature (never a body, header or secret); nothing before the
+signature is logged.
 
 **Not yet**: a limit on unsigned requests before the lookup (each costs a body read up to 64 KiB, a few indexed reads
-and, with fresh headers, one HMAC) — the reverse proxy's limit for now, a token bucket later. **One server process**:
+and, with fresh headers, up to three HMACs over the body; an unseal only on a cold cache) — the reverse proxy's limit
+for now, a token bucket later (needed before a KMS makes an unseal a paid call). **One server process**:
 the `UNIQUE` key holds for every writer of the same database; the read-again before the write is exact within one
 process — a second process (or a second database) would need the stop and the write decided in the database together.
 
@@ -87,7 +93,9 @@ process — a second process (or a second database) would need the stop and the 
 
 - `webhook_endpoints`: one per company and connector plugin (`UNIQUE(company_id, plugin_id)`); `secret_sealed` and,
   during a rotation's grace, `previous_secret_sealed` + `previous_valid_until` (vault purpose `acb-webhook-endpoint`,
-  bound to company + endpoint; **re-wrapped with the broker's keys by `rewrapAll`**, `WebhookSecretRewrap`);
+  bound to company + endpoint; **re-wrapped with the broker's keys by `rewrapAll`**, `WebhookSecretRewrap`, whose write
+is a compare-and-set on the sealed value read — a rotation or revocation made during the re-wrap wins, so a re-wrap
+never brings a revoked secret back; nothing calls `rewrapAll` in production yet);
   `secret_version` (+ 1 per rotation / revocation, the compare-and-set key); `connection_id`; who / when created,
   secret set, changed.
 - `outside_events`: plugin, **the package it came under** (`plugin_version`, `plugin_fingerprint`), `connection_id`,
@@ -109,7 +117,8 @@ process — a second process (or a second database) would need the stop and the 
 or `?eventId=` for one outside id), `POST /webhook-endpoints { pluginId }` (409 `WEBHOOK_NOT_POSSIBLE` + `problem`;
 one per connector: 409 `WEBHOOK_ENDPOINT_EXISTS`), `POST /webhook-endpoints/:endpointId/secret { secretVersion }`
 (**normal rotation**: a new secret; the one before keeps signing `WEBHOOK_ROTATION_GRACE_HOURS` = 24 h, so the sender
-can send both signatures meanwhile), `POST /webhook-endpoints/:endpointId/revoke { secretVersion }` (**emergency**: a
+can send both signatures meanwhile; a second rotation within the grace keeps only the secret it replaces, the older
+one stops), `POST /webhook-endpoints/:endpointId/revoke { secretVersion }` (**emergency**: a
 new secret, the one before stops at once), `PUT /webhook-endpoints/:endpointId/enabled { enabled }`. A
 `secretVersion` that is not the current one → 409 `WEBHOOK_SECRET_CHANGED` with the current version (checked first and
 again in the `UPDATE … WHERE secret_version = ?`: two at once, one wins). A new secret binds the connector's
@@ -125,10 +134,13 @@ change is its `connection` line.
 `tests/integration/webhooks.test.ts` (each guard mutation-checked: the signature, the window either side, the signed
 id = the envelope id, the endpoint's / connector's / operator's stops after the signature, the package fingerprint,
 Standard Webhooks and typed fields each required alone, the connection binding and no grace across it, an unreadable
-secret, the grace and its end, the revocation, the stale version (and two at once), the read-again before the write,
-the history lines, both limits, a re-delivery at the limit still `duplicate`, retention without arrivals, paging,
+secret, the grace and its end, the revocation, the stale version (and two at once), the read-again before the write
+(the endpoint switched off, the connector switched off, its package or outside account changed, the endpoint's
+connection changed, a revocation — and a normal rotation that does not stop it — each made while the delivery waits on
+the operator's stop file), the history lines, both limits, a re-delivery at the limit still `duplicate`, retention
+through the server clock without arrivals, paging,
 owners/admins only; layered on purpose, each alone enough: the pre-check and `UNIQUE` for one endpoint per connector,
 the stale-version pre-check and the compare-and-set, the grace check at matching and at the read-again, the
 duplicate check and `ON CONFLICT`, the body limit and the service's size check), `tests/unit/outside-events.test.ts`
 (the standard, the published vector, the declaration's `standard_webhooks` and typed fields), `tests/unit/broker-vault.test.ts`
-(the re-wrap of webhook secrets), the permission matrix, `auth-guards.test.ts`, `company-scoped-sql.test.ts`.
+(the re-wrap of webhook secrets and its compare-and-set), the permission matrix, `auth-guards.test.ts`, `company-scoped-sql.test.ts`.
