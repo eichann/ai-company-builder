@@ -239,10 +239,16 @@ export function combineUse(business: PluginPackage, connector: PluginManifest): 
     const version = own(read.returns, w.version)
     if (!version || 'each' in version || version.dataClass !== 'normal' || version.keep !== 'pointer') { errors.push(`${where}の version は、read が返す1つの値（class: normal, keep: pointer）です`); continue }
     if (!write || write.kind !== 'act') { errors.push(`${where}の write は、この業務が使う「書く呼び出し（act）」です`); continue }
+    // A work writes a draft: nothing that reaches people, moves money or cannot be undone, and no decision to give.
+    if (write.nature !== 'internal' || write.decision) { errors.push(`${where}の write は、外の人に届かない書き込み（nature: internal、decision なし）だけです`); continue }
+    if (write.path.includes('{id}')) { errors.push(`${where}の write の道に {id} は書けません（対象は subject で渡します）`); continue }
     const subject = own(write.inputs, w.subject)
     const versionInput = own(write.inputs, w.versionInput)
     if (!subject || subject.kind !== 'id' || !subject.required || subject.dataClass !== 'normal') { errors.push(`${where}の subject は、write の必須の入力（kind: id, class: normal）です`); continue }
     if (!versionInput || versionInput.kind !== 'id' || !versionInput.required || w.versionInput === w.subject) { errors.push(`${where}の version_input は、write の必須の入力（kind: id）です`); continue }
+    // Every id the write takes is pinned by the server: no other id input could point the draft elsewhere.
+    const freeIds = Object.entries(write.inputs).filter(([n, i]) => i.kind === 'id' && n !== w.subject && n !== w.versionInput).map(([n]) => n)
+    if (freeIds.length > 0) { errors.push(`${where}の write に、subject と version_input のほかの番号の入力（${freeIds.join(', ')}）は書けません`); continue }
     if (!connector.calling?.result) { errors.push(`${where}: 書き込みの結果を番号で確かめる道（つなぎ先の result）が要ります`); continue }
     works[name] = { ...w, stale: { regenerate: [...w.stale.regenerate], stop: [...w.stale.stop] } }
   }

@@ -9,7 +9,8 @@
  */
 export const outsideWorkSchema = `
     -- One work: the business plugin's kind of work (its declaration's \`works\`), the subject it is pinned to, the member
-    -- responsible (whose AI may read and write it). state: open | drafted | stopped | needs_person.
+    -- responsible (whose AI may read and write it), the connector's connection (outside account) it was started on —
+    -- another connection never reads or writes it. state: open | drafted | stopped | needs_person.
     -- seen_version: the subject's version the last read saw (the next write is made from it); attempt: 0, or 1 after
     -- the one automatic regeneration.
     CREATE TABLE IF NOT EXISTS outside_works (
@@ -19,6 +20,7 @@ export const outsideWorkSchema = `
       work TEXT NOT NULL,
       subject TEXT NOT NULL,
       responsible_user_id TEXT NOT NULL,
+      connection_id TEXT NOT NULL,
       state TEXT NOT NULL DEFAULT 'open',
       stop_code TEXT,
       seen_version TEXT,
@@ -46,7 +48,7 @@ export const outsideWorkSchema = `
       UNIQUE (company_id, work_id, attempt)
     );
 
-    CREATE TRIGGER IF NOT EXISTS outside_works_fixed BEFORE UPDATE OF company_id, plugin_id, work, subject, responsible_user_id ON outside_works
+    CREATE TRIGGER IF NOT EXISTS outside_works_fixed BEFORE UPDATE OF company_id, plugin_id, work, subject, responsible_user_id, connection_id ON outside_works
     BEGIN SELECT RAISE(ABORT, 'an outside work never changes its company, plugin, kind, subject or responsible member'); END;
     CREATE TRIGGER IF NOT EXISTS outside_work_writes_fixed BEFORE UPDATE OF company_id, work_id, attempt, version, body_hash ON outside_work_writes
     BEGIN SELECT RAISE(ABORT, 'a write never changes what it was'); END;

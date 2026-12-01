@@ -32,14 +32,22 @@ works:
     stale: { regenerate: [THREAD_CHANGED], stop: [THREAD_REPLIED, THREAD_CLOSED] }   # the write's refusal codes
 ```
 
-Closed choices and plain names only (owner rule §8-1). Combined into the manifest's `works`.
+Closed choices and plain names only (owner rule §8-1). Combined into the manifest's `works`. `combineUse` also refuses a
+work whose write is not `nature: internal` or carries `decision: true` (**a work writes a draft — never a send, money or
+an irreversible write**), has `{id}` in its path, or takes any `kind: id` input besides `subject` and `version_input`
+(every id it sends is pinned by the server).
 
 ## A work (`services/outside-works.ts`, tables `outside_works`, `outside_work_writes` behind the handle `outsideWorks`)
 
 - **Started** by a person who passes the read call's `who` (`POST /plugins/:pluginId/outside-works { work, subject }`;
-  the subject an `EXTERNAL_ID_RE`); they are its **responsible member**. Only they and their AI read or write it;
+  the subject an `EXTERNAL_ID_RE`); they are its **responsible member**. It is bound to the connector's connection
+  of that moment (`connection_id`): after a new connection (another outside account) it is never read, written or
+  reconciled (409 `WORK_CONNECTION_CHANGED`) — the same ids may name something else there. Only they and their AI read or write it;
   anyone else (another member, another member's AI) gets the same 404 `WORK_NOT_FOUND` as a work that does not
   exist. Owners / admins may `GET` it and reconcile it.
+- **A work's read is used only inside a work**: `plugin-calls.ts` `read` refuses a call that is any work's `read`
+  (403 `CALL_IN_A_WORK`) unless asked by `outside-works.ts` (`inWork`), so the generic call routes
+  (`/plugins/:pluginId/calls/:call`, the AI's too) cannot point it at another subject.
 - **Pinned**: the read goes through the calls' gate (`plugin-calls.ts` `read`: step, records switch, `active()`, AI
   stops, `who`, pace, account, access log) **with `{id}` = the work's subject**; the write's subject and
   version inputs are **filled by the server** — a caller naming either gets 400 `WORK_INPUT_PINNED`. The version
@@ -47,9 +55,12 @@ Closed choices and plain names only (owner rule §8-1). Combined into the manife
   (409 `WORK_READ_FIRST`).
 - **The write** (`plugin-calls.ts` `act`: the same gate, then one POST, never retried there): its idempotency key is
   `acbw_` + sha256(`<work>.<version>.<attempt>`)[:48], **stored with the hash of the inputs before it is sent**
-  (`UNIQUE(company_id, work_id, attempt)`). The same attempt again: other inputs → 409 `WORK_WRITE_EXISTS` (never
-  sent); the very same inputs only after a 429 (`rate_limited`, the same key); a write still pending → 409
-  `WORK_WRITE_IN_FLIGHT`. Refused before anything left ACB (the gate, a stop): the stored write goes.
+  (`UNIQUE(company_id, work_id, attempt)`). The same attempt again: other inputs → 409 `WORK_RETRY_SAME_INPUT`
+  (never sent under that key); the very same inputs only after a 429 (`rate_limited`, the same key — **an attempt with a write keeps that
+  write's version**: a later read does not move `seen_version`, and the write is rebuilt from the stored version); a
+  write being sent by this process → 409 `WORK_WRITE_IN_FLIGHT`; a write left `pending` by a stopped server (not in
+  this process's in-flight set) is **looked up**, by the next write or by reconcile, never re-sent (one server
+  process: a second process would need the in-flight mark in the database). Refused before anything left ACB (the gate, a stop): the stored write goes.
 - **Outcomes**: applied → `drafted`. A lost answer or a 5xx → looked up by the key (the connector's `result`, `{id}` =
   the key, as `system`): `applied` → drafted; anything else → `needs_person` (`unknown-result`) — **never a blind
   re-send**; `POST /outside-works/:workId/reconcile` asks again. A `stale.regenerate` code at attempt 0 → the work
@@ -85,5 +96,7 @@ mutation-checked: who starts, who acts, the read's pinned `{id}`, the pinned inp
 stored, other inputs refused, the in-flight refusal (two at once), the 429 resend of the same inputs only, the lookup
 of a lost answer and the stop, reconcile, one regeneration with a new key, the second stale → stopped, a stop code,
 only an act is written, the connector's write sends the key and is not retried; the poll's owners/admins check, the
-cursor kept over a limit and on an expired cursor, skipped and malformed entries counted). Layered: the pinned inputs
-are refused and also placed after what the caller gave.
+cursor kept over a limit and on an expired cursor, skipped and malformed entries counted). Layered: `{id}` in the write's path is also
+refused through its required `id` input (an unpinned id); the pinned inputs
+are refused and also placed after what the caller gave; an attempt's version is fixed both by `setSeenVersion`'s
+condition and by rebuilding from the stored write.

@@ -1457,8 +1457,8 @@ async function seed(): Promise<World> {
   db.prepare(`INSERT INTO webhook_endpoints (id, company_id, plugin_id, connection_id, secret_sealed, secret_set_at, secret_set_by, enabled, created_at, created_by, updated_at, updated_by)
     VALUES ('wh_otherCompanyEndpoint00000000000000000000001', ?, 'other-portal', 'conn-other-1', '{}', ?, ?, 1, ?, ?, ?, ?)`).run(other, expires, otherMember, expires, otherMember, expires, otherMember)
   // An outside work of the other company's member (rows as adapters/sqlite/outside-works.ts writes them).
-  db.prepare(`INSERT INTO outside_works (id, company_id, plugin_id, work, subject, responsible_user_id, state, attempt, created_at, created_by, updated_at)
-    VALUES ('outside-work-other-1', ?, 'other-sales', 'reply', 'T-1', ?, 'needs_person', 0, ?, ?, ?)`).run(other, otherMember, expires, otherMember, expires)
+  db.prepare(`INSERT INTO outside_works (id, company_id, plugin_id, work, subject, responsible_user_id, connection_id, state, attempt, created_at, created_by, updated_at)
+    VALUES ('outside-work-other-1', ?, 'other-sales', 'reply', 'T-1', ?, 'conn-other-1', 'needs_person', 0, ?, ?, ?)`).run(other, otherMember, expires, otherMember, expires)
   // A pending request to publish a Skill on the other company's shelf (rows as adapters/sqlite/skill-shelf.ts writes them).
   db.prepare(`INSERT INTO shelf_requests (id, company_id, department_id, name, requested_by, requested_at, version, files, file_count, total_bytes, autorun, state)
     VALUES ('shelf-request-other-1', ?, NULL, 'other-request', ?, ?, ?, '[]', 0, 0, 0, 'pending')`).run(other, otherMember, expires, 'a'.repeat(64))

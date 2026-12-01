@@ -113,6 +113,8 @@ export function createOutsideWorks(deps: OutsideWorkDeps) {
     if (!active.ok) return { ok: false, refusal: notActive(active.problem, plugins.outsideWordsFor(member.companyId, w.pluginId)) }
     const kind = own(active.plugin.manifest.works, w.work)
     if (!kind) return { ok: false, refusal: refuse('conflict', 'この仕事の種類は、いまの業務の版にありません', { code: 'WORK_KIND_GONE' }) }
+    // Started on one outside account: after a new connection the same ids may name something else there.
+    if (active.plugin.connectionId !== w.connectionId) return { ok: false, refusal: refuse('conflict', 'つなぎ先が新しくなったため、この仕事は続けられません', { code: 'WORK_CONNECTION_CHANGED' }) }
     return { ok: true, w, kind }
   }
 
@@ -142,6 +144,9 @@ export function createOutsideWorks(deps: OutsideWorkDeps) {
     return 'unknown'
   }
 
+  /** Writes being sent by this process now (a pending write not in here was left by a stopped server). */
+  const inFlight = new Set<string>()
+
   const fresh = (companyId: string, id: string) => companyData.forCompany(companyId).outsideWorks.work(id) as OutsideWorkRow
 
   return {
@@ -160,7 +165,7 @@ export function createOutsideWorks(deps: OutsideWorkDeps) {
       }
       const at = clock.now()
       const row: OutsideWorkRow = {
-        id: ids.newId(), pluginId, work: body.work, subject: body.subject, responsibleUserId: member.userId, state: 'open', stopCode: null,
+        id: ids.newId(), pluginId, work: body.work, subject: body.subject, responsibleUserId: member.userId, connectionId: active.plugin.connectionId, state: 'open', stopCode: null,
         seenVersion: null, attempt: 0, createdAt: at, createdBy: member.userId, updatedAt: at,
       }
       companyData.forCompany(member.companyId).outsideWorks.add(row)
@@ -180,7 +185,7 @@ export function createOutsideWorks(deps: OutsideWorkDeps) {
       if (!found.ok) return found.refusal
       const { w, kind } = found
       if (w.state !== 'open') return refuse('conflict', statusOf(w), { code: 'WORK_NOT_OPEN', state: w.state })
-      const read = await calls.read(member, actor, w.pluginId, kind.read, { input: { id: w.subject } })
+      const read = await calls.read(member, actor, w.pluginId, kind.read, { input: { id: w.subject } }, true)
       if (!read.ok) return read
       const version = read.value.outcome === 'ok' && isObj(read.value.data) ? read.value.data[kind.version] : undefined
       if (typeof version === 'string' && EXTERNAL_ID_RE.test(version)) {
@@ -205,29 +210,44 @@ export function createOutsideWorks(deps: OutsideWorkDeps) {
       if (own(given, kind.subject) !== undefined || own(given, kind.versionInput) !== undefined) {
         return refuse('bad-request', `「${kind.subject}」と「${kind.versionInput}」はサーバーが入れます`, { code: 'WORK_INPUT_PINNED' })
       }
-      const input = { ...given, [kind.subject]: w.subject, [kind.versionInput]: w.seenVersion }
-      const key = keyOf(w.id, w.seenVersion, w.attempt)
+      // An attempt that already has a write keeps that write's version (a later read does not move it).
+      const existing = store.writeOf(w.id, w.attempt)
+      const version = existing?.version ?? w.seenVersion
+      const input = { ...given, [kind.subject]: w.subject, [kind.versionInput]: version }
+      const key = keyOf(w.id, version, w.attempt)
       const bodyHash = sha256(canonicalJson(input))
       const at = clock.now()
 
       // One write per attempt, stored before it is sent. The same attempt again: only the very same inputs, and only
-      // when nothing could have been applied (a 429); everything else answers what is known.
-      const existing = store.writeOf(w.id, w.attempt)
+      // when nothing could have been applied (a 429); a pending write no request of this process is sending (the
+      // server stopped half-way) is looked up, never re-sent; everything else answers what is known.
       if (existing) {
-        if (existing.id !== key || existing.bodyHash !== bodyHash) return refuse('conflict', 'この回の下書きは、もう別の中身で送っています', { code: 'WORK_WRITE_EXISTS' })
+        if (existing.id !== key) return refuse('conflict', 'この回の下書きは、もう送っています', { code: 'WORK_WRITE_EXISTS' })
+        // The key stands for the inputs it was first sent with: after a 429, only the very same inputs go again.
+        if (existing.bodyHash !== bodyHash) return refuse('conflict', '回数の上限で止まった下書きは、同じ中身でもう一度送ってください', { code: 'WORK_RETRY_SAME_INPUT', state: existing.state })
+        if (existing.state === 'pending' && !inFlight.has(existing.id)) {
+          const settled = await settleUnknown(member, w, existing.id)
+          const view = viewOf(fresh(member.companyId, w.id), labelOf(kind))
+          return ok(settled === 'applied' ? { outcome: 'drafted', work: view } : { outcome: 'unknown', work: view })
+        }
         if (existing.state !== 'rate_limited') return refuse('conflict', '下書きは送ったところです。結果を待ってください', { code: 'WORK_WRITE_IN_FLIGHT', state: existing.state })
         store.settleWrite(key, 'pending', null, at)
-      } else if (!store.addWrite({ id: key, workId: w.id, attempt: w.attempt, version: w.seenVersion, bodyHash, state: 'pending', code: null, createdAt: at, settledAt: null })) {
+      } else if (!store.addWrite({ id: key, workId: w.id, attempt: w.attempt, version, bodyHash, state: 'pending', code: null, createdAt: at, settledAt: null })) {
         return refuse('conflict', 'この回の下書きは、もう送っています', { code: 'WORK_WRITE_EXISTS' })
       }
 
-      const sent = await calls.act(member, actor, w.pluginId, kind.write, input, key)
-      if (!sent.ok) {
-        // Refused before anything left ACB (the gate, a stop, the pace): the stored write goes, the work stays open.
-        store.dropUnsent(key)
-        return sent
+      inFlight.add(key)
+      try {
+        const sent = await calls.act(member, actor, w.pluginId, kind.write, input, key)
+        if (!sent.ok) {
+          // Refused before anything left ACB (the gate, a stop, the pace): the stored write goes, the work stays open.
+          store.dropUnsent(key)
+          return sent
+        }
+        return ok(await settle(member, w, kind, key, sent.value))
+      } finally {
+        inFlight.delete(key)
       }
-      return ok(await settle(member, w, kind, key, sent.value))
     },
 
     /** A person (the responsible member or an owner / admin) asks again whether a lost write was applied. */
@@ -236,7 +256,9 @@ export function createOutsideWorks(deps: OutsideWorkDeps) {
       if (!found.ok) return found.refusal
       const { w, kind } = found
       const last = companyData.forCompany(member.companyId).outsideWorks.latestWrite(w.id)
-      if (!last || last.state !== 'unknown' || w.state !== 'needs_person') return refuse('conflict', '確かめる書き込みはありません', { code: 'WORK_NOTHING_TO_RECONCILE' })
+      // A lost answer, or a write left pending by a stopped server (no request of this process is sending it).
+      const abandoned = last?.state === 'pending' && !inFlight.has(last.id) && w.state === 'open'
+      if (!last || !(abandoned || (last.state === 'unknown' && w.state === 'needs_person'))) return refuse('conflict', '確かめる書き込みはありません', { code: 'WORK_NOTHING_TO_RECONCILE' })
       await settleUnknown(member, w, last.id)
       return ok(viewOf(fresh(member.companyId, w.id), labelOf(kind)))
     },

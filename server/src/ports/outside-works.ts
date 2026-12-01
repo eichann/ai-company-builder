@@ -12,6 +12,8 @@ export interface OutsideWorkRow {
   work: string
   subject: string
   responsibleUserId: string
+  /** The connector's connection the work was started on: another connection (outside account) never touches it. */
+  connectionId: string
   state: string
   stopCode: string | null
   seenVersion: string | null
@@ -37,7 +39,7 @@ export interface OutsideWriteRow {
 export interface OutsideWorkRepository {
   add(row: OutsideWorkRow): void
   work(id: string): OutsideWorkRow | null
-  /** The version the read saw, only while the work is open at `attempt` (a compare-and-set). */
+  /** The version the read saw, only while the work is open at `attempt` and that attempt has no write yet (its version is then fixed). */
   setSeenVersion(id: string, attempt: number, version: string, at: string): boolean
   /** Move the work on, only from the state and attempt the caller decided on (a compare-and-set). */
   changeWork(id: string, from: { state: string; attempt: number }, to: { state: OutsideWorkState; attempt?: number; stopCode?: string | null; seenVersion?: string | null }, at: string): boolean

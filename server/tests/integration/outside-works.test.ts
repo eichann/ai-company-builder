@@ -174,6 +174,10 @@ describe('a work pinned to its subject', () => {
     expect((await works().get(owner, id)).ok).toBe(true)
     expect((await works().get(other, id)).body.code).toBe('WORK_NOT_FOUND')
     expect(fake.reads).toEqual([])
+    // A work's read is used only inside a work: the generic call routes cannot point it at another subject.
+    expect((await services.pluginCalls.read(holder, AI, BUSINESS, 'read_thread', { input: { id: 'T-a' } })).body.code).toBe('CALL_IN_A_WORK')
+    expect((await services.pluginCalls.read(holder, HUMAN, BUSINESS, 'read_thread', { input: { id: 'T-a' } })).body.code).toBe('CALL_IN_A_WORK')
+    expect(fake.reads).toEqual([])
   })
 
   it('the read goes to the work\'s own subject; the write carries it and the version read, with a key stored first', async () => {
@@ -203,7 +207,7 @@ describe('writing safely', () => {
     await works().read(holder, AI, id)
     fake.mode = '429'
     expect((await works().write(holder, AI, id, { input: { body: 'A' } })).value.outcome).toBe('rate-limited')
-    expect((await works().write(holder, AI, id, { input: { body: 'B' } })).body.code).toBe('WORK_WRITE_EXISTS')
+    expect((await works().write(holder, AI, id, { input: { body: 'B' } })).body.code).toBe('WORK_RETRY_SAME_INPUT')
     expect((await works().write(holder, AI, id, { input: { body: 'A' } })).value.outcome).toBe('drafted')
     expect(fake.posts.map(p => p.key)).toEqual([keyOf(id, 'v1', 0), keyOf(id, 'v1', 0)])
     expect(fake.posts.every(p => p.body.body === 'A')).toBe(true)
@@ -218,6 +222,51 @@ describe('writing safely', () => {
     expect(fake.posts).toHaveLength(1)
     // Only a declared act is ever written: a read call is not one.
     expect((await services.pluginCalls.act(holder, AI, BUSINESS, 'read_thread', { id: 'T-1' }, 'acbw_x')).body.code).toBe('CALL_NOT_FOUND')
+  })
+
+  it('after a 429 the attempt keeps its version: a newer read does not change the key, the same inputs go again', async () => {
+    const id = await start()
+    const t = fake.threads.get(`T-${n}`)!
+    await works().read(holder, AI, id)
+    fake.mode = '429'
+    expect((await works().write(holder, AI, id, { input: { body: 'A' } })).value.outcome).toBe('rate-limited')
+    t.version = 'v2'
+    await works().read(holder, AI, id)
+    t.version = 'v1'
+    expect((await works().write(holder, AI, id, { input: { body: 'A' } })).value.outcome).toBe('drafted')
+    expect(fake.posts.map(p => [p.key, p.body.based_on_version])).toEqual([[keyOf(id, 'v1', 0), 'v1'], [keyOf(id, 'v1', 0), 'v1']])
+  })
+
+  it('a write left pending by a stopped server is looked up, never re-sent (by the next write or by reconcile)', async () => {
+    const leftPending = async () => {
+      const id = await start()
+      await works().read(holder, AI, id)
+      const at = new Date().toISOString()
+      db.prepare(`INSERT INTO outside_work_writes (id, company_id, work_id, attempt, version, body_hash, state, created_at) VALUES (?, ?, ?, 0, 'v1', ?, 'pending', ?)`)
+        .run(keyOf(id, 'v1', 0), CO, id, createHash('sha256').update(JSON.stringify({ based_on_version: 'v1', body: 'A', thread_ref: `T-${n}` })).digest('hex'), at)
+      return id
+    }
+    const a = await leftPending()
+    fake.drafts.set(keyOf(a, 'v1', 0), { hash: 'x', ref: 'D-7' })
+    expect((await works().reconcile(holder, a)).value.state).toBe('drafted')
+    const b = await leftPending()
+    expect((await works().write(holder, AI, b, { input: { body: 'A' } })).value).toMatchObject({ outcome: 'unknown', work: { state: 'needs_person' } })
+    expect(fake.posts).toHaveLength(0)
+  })
+
+  it('a work started on one outside account is never read or written on another', async () => {
+    const id = await start()
+    await works().read(holder, AI, id)
+    const was = (db.prepare("SELECT connection_id FROM plugin_installs WHERE company_id = ? AND plugin_id = 'sample-inbox'").get(CO) as Json).connection_id
+    db.prepare("UPDATE plugin_installs SET connection_id = 'conn-new' WHERE company_id = ? AND plugin_id = 'sample-inbox'").run(CO)
+    try {
+      expect((await works().read(holder, AI, id)).body.code).toBe('WORK_CONNECTION_CHANGED')
+      expect((await works().write(holder, AI, id, { input: { body: 'A' } })).body.code).toBe('WORK_CONNECTION_CHANGED')
+      expect((await works().reconcile(owner, id)).body.code).toBe('WORK_CONNECTION_CHANGED')
+    } finally {
+      db.prepare("UPDATE plugin_installs SET connection_id = ? WHERE company_id = ? AND plugin_id = 'sample-inbox'").run(was, CO)
+    }
+    expect(fake.posts).toHaveLength(0)
   })
 
   it('a lost answer is looked up by the key: applied → drafted, never sent again', async () => {

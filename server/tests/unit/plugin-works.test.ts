@@ -37,6 +37,12 @@ describe('works', () => {
     expect(errorsOf(BUSINESS.replace('subject: thread_ref', 'subject: body')).join()).toMatch(/subject は/)
     expect(errorsOf(BUSINESS.replace('version_input: based_on_version', 'version_input: thread_ref')).join()).toMatch(/version_input は/)
     expect(errorsOf(BUSINESS, CONNECTOR.replace(/^result: .*\n/m, '')).join()).toMatch(/result/)
+    // A work writes a draft only: never a write that reaches people, moves money or cannot be undone, nor a decision.
+    expect(errorsOf(BUSINESS, CONNECTOR.replace('    nature: internal\n    path: /drafts', '    nature: people\n    path: /drafts')).join()).toMatch(/nature: internal/)
+    expect(errorsOf(BUSINESS.replace('create_draft: { who: ["role:support", ai] }', 'create_draft: { who: ["role:support", ai], decision: true }')).join()).toMatch(/nature: internal/)
+    // Every id the write takes is pinned; no {id} in its path.
+    expect(errorsOf(BUSINESS, CONNECTOR.replace('      body: { kind: text, class: personal }\n', '      body: { kind: text, class: personal }\n      reply_to: { kind: id, class: normal, required: false }\n')).join()).toMatch(/reply_to/)
+    expect(errorsOf(BUSINESS, CONNECTOR.replace('    path: /drafts\n', '    path: "/drafts/{id}"\n')).length).toBeGreaterThan(0)
     // A call the business plugin does not use is not its to pin.
     expect(errorsOf(BUSINESS.replace('  create_draft: { who: ["role:support", ai] }\n', '')).join()).toMatch(/write は/)
   })

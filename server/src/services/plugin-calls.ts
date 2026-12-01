@@ -212,7 +212,11 @@ export function createPluginCalls(deps: PluginCallDeps) {
 
   return {
     /** POST …/plugins/:pluginId/calls/:call { part?, input?, cursor? } — a person (session) or their AI (record token). */
-    async read(member: Member, actor: CallActor, pluginId: string, name: string, body: unknown): Promise<Outcome<PluginCallAnswer>> {
+    /**
+     * `inWork`: asked by an outside work (services/outside-works.ts), which pins `{id}` to its own subject. A call that is
+     * a work's read is refused anywhere else, so the generic call routes never read another subject with it.
+     */
+    async read(member: Member, actor: CallActor, pluginId: string, name: string, body: unknown, inWork = false): Promise<Outcome<PluginCallAnswer>> {
       const stepRefusal = await gate.callStepRefusal(member, actor, pluginId, name)
       if (stepRefusal) return stepRefusal
       const handle = companyData.forCompany(member.companyId)
@@ -223,6 +227,9 @@ export function createPluginCalls(deps: PluginCallDeps) {
       const plugin = active.plugin
       const call = own(plugin.manifest.calls, name)
       if (!call) return refuse('not-found', 'この呼び出しはありません', { code: 'CALL_NOT_FOUND' })
+      if (!inWork && Object.values(plugin.manifest.works ?? {}).some(w => w.read === name)) {
+        return refuse('forbidden', 'この呼び出しは、仕事の中でだけ使えます', { code: 'CALL_IN_A_WORK' })
+      }
       if (!gate.mayRunAt(member, actor, call.who, {}, '', { pluginId, recordId: null })) {
         return refuse('forbidden', actor.kind === 'ai' && !call.who.includes('ai') ? 'この呼び出しは AI からはできません' : 'この呼び出しをする権限がありません', { code: 'NOT_ALLOWED' })
       }
