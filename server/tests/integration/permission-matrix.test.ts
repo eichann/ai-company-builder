@@ -716,7 +716,8 @@ const MATRIX: Row[] = [
   // Webhooks (webhooks.md): owners and admins manage it; the mouth itself is public, its secret the proof.
   r('GET /api/companies/:companyId/webhook-endpoints', w => ({ path: `${C(w)}/webhook-endpoints` }), [200, 200, 403, 403, 404, 401]),
   r('POST /api/companies/:companyId/webhook-endpoints', w => ({ path: `${C(w)}/webhook-endpoints`, body: {} }), [400, 400, 403, 403, 404, 401]),
-  r('POST /api/companies/:companyId/webhook-endpoints/:endpointId/secret', w => ({ path: `${C(w)}/webhook-endpoints/nosuch/secret` }), [404, 404, 403, 403, 404, 401]),
+  r('POST /api/companies/:companyId/webhook-endpoints/:endpointId/secret', w => ({ path: `${C(w)}/webhook-endpoints/nosuch/secret`, body: { secretVersion: 1 } }), [404, 404, 403, 403, 404, 401]),
+  r('POST /api/companies/:companyId/webhook-endpoints/:endpointId/revoke', w => ({ path: `${C(w)}/webhook-endpoints/nosuch/revoke`, body: { secretVersion: 1 } }), [404, 404, 403, 403, 404, 401]),
   r('PUT /api/companies/:companyId/webhook-endpoints/:endpointId/enabled', w => ({ path: `${C(w)}/webhook-endpoints/nosuch/enabled`, body: {} }), [400, 400, 403, 403, 404, 401]),
   r('POST /api/webhooks/:endpointId', () => ({ path: `/api/webhooks/wh_${'0'.repeat(43)}`, body: {} }), [401, 401, 401, 401, 401, 401], 'public: the endpoint\'s own secret signs the body; unsigned → 401'),
   // lane A ▲
@@ -1017,7 +1018,8 @@ const CROSS: CrossRow[] = [
   // Another company's record is missing here (an unreadable / owner-only one: tests/integration/threads.test.ts).
   x('GET /api/companies/:companyId/threads/:recordId', (w, id) => ({ path: `${C(w)}/threads/${id}` }), w => w.other.record, 'interaction-nosuch01'),
   // Another company's endpoint is missing here: not renewed, not switched, not a mouth of this company.
-  x('POST /api/companies/:companyId/webhook-endpoints/:endpointId/secret', (w, id) => ({ path: `${C(w)}/webhook-endpoints/${id}/secret` }), w => w.other.webhookEndpoint),
+  x('POST /api/companies/:companyId/webhook-endpoints/:endpointId/secret', (w, id) => ({ path: `${C(w)}/webhook-endpoints/${id}/secret`, body: { secretVersion: 1 } }), w => w.other.webhookEndpoint),
+  x('POST /api/companies/:companyId/webhook-endpoints/:endpointId/revoke', (w, id) => ({ path: `${C(w)}/webhook-endpoints/${id}/revoke`, body: { secretVersion: 1 } }), w => w.other.webhookEndpoint),
   x('PUT /api/companies/:companyId/webhook-endpoints/:endpointId/enabled', (w, id) => ({ path: `${C(w)}/webhook-endpoints/${id}/enabled`, body: { enabled: false } }), w => w.other.webhookEndpoint),
   // lane A ▲
   // lane B ▼

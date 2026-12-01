@@ -16,10 +16,13 @@
 import type { BrokerCipherState, BrokerKeyRepository, BrokerStatusReason } from '../ports/key-broker'
 import type { SealedSecret, SecretContext } from '../ports/secret-cipher'
 import type { ConnectorProvider } from '../ports/connectors'
+import type { WebhookSecretRewrap } from '../ports/webhooks'
 
 export interface BrokerVaultDeps {
   brokerKeys: BrokerKeyRepository
   brokerCipher: BrokerCipherState
+  /** Webhook endpoints' signing secrets (webhooks.md), re-wrapped with the keys by `rewrapAll`. */
+  webhookSecrets?: WebhookSecretRewrap
 }
 
 export class BrokerDisabledError extends Error {
@@ -112,6 +115,17 @@ export function createBrokerVault(deps: BrokerVaultDeps) {
         try {
           const next = await c.rewrap(sealed, brokerSecretContext(companyId, keyId))
           brokerKeys.rewrap(companyId, keyId, next.wrappedKey, next.kekId)
+          rewrapped++
+        } catch {
+          failed++
+        }
+      }
+      // Webhook endpoints' signing secrets, current and previous, bound to their company and endpoint like a key.
+      for (const s of deps.webhookSecrets?.all() ?? []) {
+        if (s.sealed.kekId === c.kekId) { current++; continue }
+        try {
+          const next = await c.rewrap(s.sealed, connectorSecretContext({ purpose: 'acb-webhook-endpoint', companyId: s.companyId, id: s.endpointId }))
+          deps.webhookSecrets?.save(s.companyId, s.endpointId, s.which, next)
           rewrapped++
         } catch {
           failed++

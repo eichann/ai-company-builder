@@ -430,10 +430,10 @@ GET  /api/config                                  setup state (no auth)
                               POST …/attachments, GET|DELETE …/attachments/:sha256,
                               POST …/send, POST …/resolve, POST …/discard  outbound-mail.ts
                                                                 (送るもの: outbound-mail.md)
-/api/webhooks                 POST /:endpointId — public: an outside service's event, signed with its endpoint's
-                              secret (webhooks.md)                       outside-events.ts
-/api/companies/:companyId     GET|POST /webhook-endpoints, POST /webhook-endpoints/:endpointId/secret,
-                              PUT /webhook-endpoints/:endpointId/enabled (owner/admin)   outside-events.ts
+/api/webhooks                 POST /:endpointId — public: an outside service's event, Standard Webhooks with its endpoint's
+                              secret (webhooks.md)                       webhooks.ts
+/api/companies/:companyId     GET|POST /webhook-endpoints, POST /webhook-endpoints/:endpointId/secret | revoke,
+                              PUT /webhook-endpoints/:endpointId/enabled (owner/admin)   webhooks.ts
 /api/oauth                    GET /google/callback — public: Google sends the browser back;
                               the state finds the company (google-connector.md)  oauth.ts
                               GET|PUT /google/minutes-folder, POST /me/minutes/check,

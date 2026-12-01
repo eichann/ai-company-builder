@@ -30,7 +30,7 @@
  */
 import {
   CALL_ACTORS, CALL_AUTH_FORMATS, CALL_AUTH_SLOTS, CALL_FAILURE_KINDS, CALL_IDEMPOTENCY_STYLES, CALL_INPUT_KINDS, CALL_NATURES, CALL_RESULT_STATES,
-  CALL_SIGNATURE_SCHEMES, DATA_CLASSES, KEEP_RULES, ROLE_WHO_PREFIX,
+  CALL_SIGNATURE_SCHEMES, DATA_CLASSES, EVENT_FIELD_KINDS, KEEP_RULES, ROLE_WHO_PREFIX, STANDARD_WEBHOOK_HEADERS,
   type CallUse, type EventUse, type PluginCall, type PluginCallInput, type PluginCallListing, type PluginCallRequest, type PluginCalling, type PluginCursor,
   type PluginDataField, type PluginEvent, type PluginManifest, type PluginPoll, type PluginReturn,
 } from './plugin-declaration'
@@ -72,14 +72,32 @@ function callPathProblem(path: YamlValue | undefined): string | null {
 
 function parseDataField(where: string, v: YamlValue, err: Err, eventOnly: boolean): PluginDataField | null {
   if (!isYamlMap(v)) { err(`${where}は { class, keep } の形で書いてください`); return null }
-  unknownKeys(`${where}: `, v, ['class', 'keep', 'outside'], err)
+  unknownKeys(`${where}: `, v, eventOnly ? ['class', 'keep', 'outside', 'kind', 'values', 'required'] : ['class', 'keep', 'outside'], err)
   const { class: dataClass, keep } = v
   const outside = v.outside ?? false
   if (!inList(dataClass, DATA_CLASSES)) { err(`${where}の class は ${DATA_CLASSES.join(' / ')} です`); return null }
   if (!inList(keep, KEEP_RULES)) { err(`${where}の keep は ${KEEP_RULES.join(' / ')} です`); return null }
   if (typeof outside !== 'boolean') { err(`${where}の outside は true か false です`); return null }
   if (eventOnly && dataClass !== 'normal' && keep !== 'pointer') { err(`${where}: 外から届く知らせに書けるのは class: normal か keep: pointer の項目だけです（中身は読みに行きます）`); return null }
-  return { dataClass, keep, outside }
+  const field: PluginDataField = { dataClass, keep, outside }
+  if (!eventOnly) return field
+  // An event's field may say the shape of its value (webhooks.md "Typed fields"); only what is written is kept.
+  if (v.kind !== undefined) {
+    if (!inList(v.kind, EVENT_FIELD_KINDS)) { err(`${where}の kind は ${EVENT_FIELD_KINDS.join(' / ')} です`); return null }
+    field.kind = v.kind
+  }
+  if (v.values !== undefined) {
+    const values = strList(v.values)
+    if (field.kind !== 'code' || !values || values.length === 0 || values.length > 50 || values.some(x => !/^[a-z0-9][a-z0-9_.-]{0,63}$/.test(x))) {
+      err(`${where}の values は kind: code の項目に、英小文字・数字の決まった値の一覧で書きます`); return null
+    }
+    field.values = values
+  } else if (field.kind === 'code') { err(`${where}: kind: code には values（決まった値の一覧）が要ります`); return null }
+  if (v.required !== undefined) {
+    if (typeof v.required !== 'boolean') { err(`${where}の required は true か false です`); return null }
+    field.required = v.required
+  }
+  return field
 }
 
 /**
@@ -309,6 +327,13 @@ function parseSignature(v: YamlValue | undefined, taken: string[], err: Err): Pl
   if (!isYamlMap(v)) { err('signature は { scheme, header, timestamp_header, max_age } の形で書いてください'); return null }
   unknownKeys('signature: ', v, ['scheme', 'header', 'timestamp_header', 'max_age'], err)
   if (!inList(v.scheme, CALL_SIGNATURE_SCHEMES)) { err(`signature の scheme は ${CALL_SIGNATURE_SCHEMES.join(' / ')} です`); return null }
+  if (v.scheme === 'standard_webhooks') {
+    // The standard fixes its headers: a declaration writes only the window.
+    if (v.header !== undefined || v.timestamp_header !== undefined) { err('signature: standard_webhooks のヘッダーは決まっています（webhook-id / webhook-timestamp / webhook-signature）。header と timestamp_header は書きません'); return null }
+    const minutes = settingDurationMinutes(v.max_age)
+    if (minutes === null || minutes > SIGNATURE_MAX_AGE_MINUTES) { err(`signature の max_age は 5m のような時間です（${SIGNATURE_MAX_AGE_MINUTES} 分まで）`); return null }
+    return { scheme: v.scheme, header: STANDARD_WEBHOOK_HEADERS.signature, timestampHeader: STANDARD_WEBHOOK_HEADERS.timestamp, maxAge: v.max_age as string }
+  }
   const header = headerProblem(v.header, taken)
   if (header) { err(`signature の header: ${header}`); return null }
   const timestamp = headerProblem(v.timestamp_header, [...taken, (v.header as string).toLowerCase()])

@@ -8,9 +8,10 @@
  * here logs or keeps it.
  *
  * `webhookEndpointsRoute`, mounted at /api/companies/:companyId (owners and admins; members 403, non-members 404):
- *   GET  /webhook-endpoints                               endpoints + newest events
+ *   GET  /webhook-endpoints[?eventId=|?before=]            endpoints + events (newest, one outside id, or a page)
  *   POST /webhook-endpoints                  { pluginId } a new endpoint (its secret answered this once)
- *   POST /webhook-endpoints/:endpointId/secret              a new secret (answered this once; the old one stops)
+ *   POST /webhook-endpoints/:endpointId/secret { secretVersion }  a normal rotation (the old secret signs 24 h more)
+ *   POST /webhook-endpoints/:endpointId/revoke { secretVersion }  an emergency (the old secret stops at once)
  *   PUT  /webhook-endpoints/:endpointId/enabled { enabled }  the endpoint's switch
  */
 import { Hono } from 'hono'
@@ -56,12 +57,16 @@ function answer<T>(c: Context, result: Outcome<T>) {
   return c.json({ success: true, data: result.value })
 }
 
-webhookEndpointsRoute.get('/webhook-endpoints', companyMember, async (c) => answer(c, await webhooks.list(c.var.member)))
+webhookEndpointsRoute.get('/webhook-endpoints', companyMember, async (c) =>
+  answer(c, await webhooks.list(c.var.member, { eventId: c.req.query('eventId'), before: c.req.query('before') })))
 
 webhookEndpointsRoute.post('/webhook-endpoints', companyMember, serviceBody, async (c) => answer(c, await webhooks.create(c.var.member, c.var.body)))
 
-webhookEndpointsRoute.post('/webhook-endpoints/:endpointId/secret', companyMember, async (c) =>
-  answer(c, await webhooks.rotateSecret(c.var.member, c.req.param('endpointId'))))
+webhookEndpointsRoute.post('/webhook-endpoints/:endpointId/secret', companyMember, serviceBody, async (c) =>
+  answer(c, await webhooks.rotateSecret(c.var.member, c.req.param('endpointId'), c.var.body)))
+
+webhookEndpointsRoute.post('/webhook-endpoints/:endpointId/revoke', companyMember, serviceBody, async (c) =>
+  answer(c, await webhooks.revokeSecret(c.var.member, c.req.param('endpointId'), c.var.body)))
 
 webhookEndpointsRoute.put('/webhook-endpoints/:endpointId/enabled', companyMember, serviceBody, async (c) =>
   answer(c, await webhooks.setEnabled(c.var.member, c.req.param('endpointId'), c.var.body)))

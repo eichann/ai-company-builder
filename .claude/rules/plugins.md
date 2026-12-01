@@ -367,7 +367,10 @@ sends any kind it does not know to its update tool (`combineUse` keeps them apar
 `operations` is refused); calls have their own list, `PluginAiTools.calls`. **`read`, `search` and
 `document` run** ("Reading through a call" below); **a connector's `signature` and `events` are read by the
 webhook endpoint** (`webhooks.md`: an outside service's signed events are checked and kept; nothing runs on them
-yet); `act`, `polls` and a business plugin's `events` stay declarations. Only keys present are parsed into the manifest (`calling`, `calls`, `events`, `polls`, all
+yet) — only a connector declaring `signature: { scheme: standard_webhooks, max_age }` (the standard fixes the headers;
+`hmac_sha256_ts_body` stays declarable but no endpoint verifies it) whose every event field says its shape (`kind: id |
+code | number | boolean | date`, `values` for a code, `required`; event fields only, `EVENT_FIELD_KINDS`); `act`,
+`polls` and a business plugin's `events` stay declarations. Only keys present are parsed into the manifest (`calling`, `calls`, `events`, `polls`, all
 optional), so older packages read exactly as before.
 
 ```yaml

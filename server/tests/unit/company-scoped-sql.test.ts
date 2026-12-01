@@ -281,6 +281,7 @@ const UNSCOPED: Record<string, Array<[sql: string, reason: string]>> = {
   ],
   'adapters/sqlite/webhooks.ts': [
     ['SELECT company_id FROM webhook_endpoints WHERE id = ?', 'a webhook delivery brings only its endpoint id (unguessable, `wh_` + 256 bits): this lookup is what finds the company (control plane, webhooks.md)'],
+    ['SELECT company_id, id, secret_sealed, previous_secret_sealed FROM webhook_endpoints', 'the operator\'s KEK re-wrap (broker-vault.ts rewrapAll): every sealed webhook secret, as every broker key (control plane)'],
   ],
   'adapters/sqlite/browser-plans.ts': [
     ['SELECT company_id, id FROM browser_executions WHERE secret_hash = ?', 'a browser execution\'s report brings only its secret: this lookup by the secret\'s hash is what finds the company (control plane)'],

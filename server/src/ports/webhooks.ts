@@ -1,6 +1,6 @@
 /**
- * Webhooks's storage (`.claude/rules/webhooks.md`), behind the company handle (`webhooks`):
- * every method is limited to the handle's company. The signing secret goes in and out only sealed.
+ * Webhooks' storage (`.claude/rules/webhooks.md`), behind the company handle (`webhooks`): every method is limited
+ * to the handle's company. Signing secrets go in and out only sealed.
  */
 import type { SealedSecret } from './secret-cipher'
 
@@ -10,6 +10,10 @@ export interface WebhookEndpointRow {
   /** The connector's connection the secret was made for (a new secret binds the connection of that moment). */
   connectionId: string
   enabled: boolean
+  /** + 1 at each rotation or revocation. */
+  secretVersion: number
+  /** Until when the secret before the last rotation still signs (null: none — none made, revoked, or a new connection). */
+  previousValidUntil: string | null
   createdAt: string
   createdBy: string
   secretSetAt: string
@@ -21,9 +25,13 @@ export interface WebhookEndpointRow {
 export interface OutsideEventRow {
   id: string
   pluginId: string
+  /** The package the event was received under (its declaration decided what was kept). */
+  pluginVersion: string
+  pluginFingerprint: string
   connectionId: string
   endpointId: string | null
   externalId: string
+  envelopeVersion: number
   type: string
   occurredAt: string
   receivedAt: string
@@ -41,29 +49,59 @@ export interface OutsideTakeLimits {
   /** …and the company's since `dayFrom` under `perDay`. */
   dayFrom: string
   perDay: number
-  /** Events received before this are forgotten (in the same transaction). */
-  keepFrom: string
+}
+
+/** The two secrets that may sign now, sealed. */
+export interface WebhookSecrets {
+  current: SealedSecret
+  previous: SealedSecret | null
+  previousValidUntil: string | null
+  version: number
+}
+
+/** A change of the secret, made only if the endpoint is still at `expectedVersion` (a compare-and-set). */
+export interface WebhookSecretChange {
+  expectedVersion: number
+  current: SealedSecret
+  /** The secret that keeps signing until `previousValidUntil` (normal rotation); null: none (revocation, new connection). */
+  previous: SealedSecret | null
+  previousValidUntil: string | null
+  connectionId: string
+  at: string
+  by: string
+}
+
+export interface OutsideEventPage {
+  /** Only this outside id (the lookup of one event). */
+  externalId?: string
+  /** Events received before this point (`<receivedAt>~<id>`), for the next page. */
+  before?: { receivedAt: string; id: string }
+  limit: number
 }
 
 export interface WebhookRepository {
   endpoints(): WebhookEndpointRow[]
   endpoint(id: string): WebhookEndpointRow | null
   byPlugin(pluginId: string): WebhookEndpointRow | null
-  /** The sealed signing secret, for the service to open right before checking a signature. Throws on a corrupt row. */
-  sealedSecret(id: string): SealedSecret | null
+  /** The sealed secrets, for the service to open right before checking a signature. Throws on a corrupt row. */
+  secrets(id: string): WebhookSecrets | null
   /** A new endpoint; false when the plugin already has one (nothing written). */
   add(row: WebhookEndpointRow, secret: SealedSecret): boolean
-  /** Replace the secret (the old one no longer opens anything) and bind the endpoint to `connectionId`. False: no such endpoint. */
-  replaceSecret(id: string, secret: SealedSecret, connectionId: string, at: string, by: string): boolean
+  /** Replace the secrets if still at the expected version (+ 1). False: not found, or another change came first. */
+  changeSecret(id: string, change: WebhookSecretChange): boolean
   /** Turn on / off. False: no such endpoint. */
   setEnabled(id: string, enabled: boolean, at: string, by: string): boolean
   /**
-   * In one transaction: forget what is older than `keepFrom`; an event already kept (same plugin, connection and
-   * outside id) → `duplicate`; over a limit → `over-limit` (nothing written); else it is kept → `taken`.
+   * In one transaction: an event already kept (same plugin, connection and outside id) → `duplicate`; over a limit →
+   * `over-limit` (nothing written); else it is kept → `taken`.
    */
   take(event: OutsideEventRow, limits: OutsideTakeLimits): OutsideTakeResult
-  /** The newest events, newest first. */
-  recentEvents(limit: number): OutsideEventRow[]
+  /** Forget events received before `before` (the server clock's retention); the number removed. */
+  expire(before: string): number
+  /** Events newest first: a page, or one outside id. */
+  events(page: OutsideEventPage): OutsideEventRow[]
+  /** When each endpoint last took an event. */
+  lastReceived(): Record<string, string>
 }
 
 /**
@@ -73,4 +111,20 @@ export interface WebhookRepository {
  */
 export interface WebhookEndpointDirectory {
   companyOf(endpointId: string): string | null
+}
+
+/** Every sealed webhook secret, across companies, for the operator's re-wrap under a new KEK (control plane). */
+export interface WebhookSecretRewrap {
+  all(): Array<{ companyId: string; endpointId: string; which: 'current' | 'previous'; sealed: SealedSecret }>
+  save(companyId: string, endpointId: string, which: 'current' | 'previous', sealed: SealedSecret): void
+}
+
+/** HMAC-SHA256 as Standard Webhooks uses it (an adapter: Node's crypto). */
+export interface WebhookSigner {
+  /** Base64 of HMAC-SHA256 with the key given as base64 (the bytes of a `whsec_` secret). */
+  sha256Base64(keyBase64: string, message: string): string
+  /** Constant-time comparison of two strings. */
+  same(a: string, b: string): boolean
+  /** A new secret's random part: base64 of 32 random bytes. */
+  newSecretKey(): string
 }

@@ -1,29 +1,37 @@
 /**
- * SQLite storage of webhooks (ports/webhooks.ts, db/schema/webhooks.ts), limited to one
- * company: every statement binds `company_id = ?`.
+ * SQLite storage of webhooks (ports/webhooks.ts, db/schema/webhooks.ts). The repository is limited to one company:
+ * every statement binds `company_id = ?`. Two control-plane pieces stand apart: the endpoint → company lookup (the
+ * request names no company) and the operator's KEK re-wrap of every sealed secret.
  */
 import type Database from 'better-sqlite3'
-import type { OutsideEventRow, WebhookEndpointDirectory, WebhookRepository, WebhookEndpointRow } from '../../ports/webhooks'
+import type {
+  OutsideEventRow, WebhookEndpointDirectory, WebhookEndpointRow, WebhookRepository, WebhookSecretRewrap,
+} from '../../ports/webhooks'
 import type { SealedSecret } from '../../ports/secret-cipher'
 
 interface EndpointDbRow {
-  id: string; plugin_id: string; connection_id: string; enabled: number; created_at: string; created_by: string
-  secret_set_at: string; secret_set_by: string; updated_at: string; updated_by: string
+  id: string; plugin_id: string; connection_id: string; enabled: number; secret_version: number; previous_valid_until: string | null
+  created_at: string; created_by: string; secret_set_at: string; secret_set_by: string; updated_at: string; updated_by: string
 }
 interface EventDbRow {
-  id: string; plugin_id: string; connection_id: string; endpoint_id: string | null; external_id: string
-  type: string; occurred_at: string; received_at: string; fields: string
+  id: string; plugin_id: string; plugin_version: string; plugin_fingerprint: string; connection_id: string; endpoint_id: string | null
+  external_id: string; envelope_version: number; type: string; occurred_at: string; received_at: string; fields: string
 }
 
-const ENDPOINT_COLUMNS = 'id, plugin_id, connection_id, enabled, created_at, created_by, secret_set_at, secret_set_by, updated_at, updated_by'
+const ENDPOINT_COLUMNS = 'id, plugin_id, connection_id, enabled, secret_version, previous_valid_until, created_at, created_by, secret_set_at, secret_set_by, updated_at, updated_by'
+const EVENT_COLUMNS = 'id, plugin_id, plugin_version, plugin_fingerprint, connection_id, endpoint_id, external_id, envelope_version, type, occurred_at, received_at, fields'
 const endpointOf = (r: EndpointDbRow): WebhookEndpointRow => ({
-  id: r.id, pluginId: r.plugin_id, connectionId: r.connection_id, enabled: r.enabled === 1, createdAt: r.created_at, createdBy: r.created_by,
+  id: r.id, pluginId: r.plugin_id, connectionId: r.connection_id, enabled: r.enabled === 1, secretVersion: r.secret_version,
+  previousValidUntil: r.previous_valid_until, createdAt: r.created_at, createdBy: r.created_by,
   secretSetAt: r.secret_set_at, secretSetBy: r.secret_set_by, updatedAt: r.updated_at, updatedBy: r.updated_by,
 })
 const eventOf = (r: EventDbRow): OutsideEventRow => ({
-  id: r.id, pluginId: r.plugin_id, connectionId: r.connection_id, endpointId: r.endpoint_id, externalId: r.external_id,
-  type: r.type, occurredAt: r.occurred_at, receivedAt: r.received_at, fields: r.fields,
+  id: r.id, pluginId: r.plugin_id, pluginVersion: r.plugin_version, pluginFingerprint: r.plugin_fingerprint, connectionId: r.connection_id,
+  endpointId: r.endpoint_id, externalId: r.external_id, envelopeVersion: r.envelope_version, type: r.type, occurredAt: r.occurred_at,
+  receivedAt: r.received_at, fields: r.fields,
 })
+const sealedText = (s: SealedSecret) => JSON.stringify(s)
+const sealedOf = (s: string | null): SealedSecret | null => (s === null ? null : JSON.parse(s) as SealedSecret)
 
 export function sqliteWebhookRepository(conn: Database.Database, companyId: string): WebhookRepository {
   return {
@@ -39,19 +47,25 @@ export function sqliteWebhookRepository(conn: Database.Database, companyId: stri
       const r = conn.prepare(`SELECT ${ENDPOINT_COLUMNS} FROM webhook_endpoints WHERE company_id = ? AND plugin_id = ?`).get(companyId, pluginId) as EndpointDbRow | undefined
       return r ? endpointOf(r) : null
     },
-    sealedSecret(id) {
-      const r = conn.prepare('SELECT secret_sealed FROM webhook_endpoints WHERE company_id = ? AND id = ?').get(companyId, id) as { secret_sealed: string } | undefined
-      return r ? JSON.parse(r.secret_sealed) as SealedSecret : null
+    secrets(id) {
+      const r = conn.prepare(`SELECT secret_sealed, previous_secret_sealed, previous_valid_until, secret_version FROM webhook_endpoints
+          WHERE company_id = ? AND id = ?`).get(companyId, id) as
+        { secret_sealed: string; previous_secret_sealed: string | null; previous_valid_until: string | null; secret_version: number } | undefined
+      if (!r) return null
+      return { current: JSON.parse(r.secret_sealed) as SealedSecret, previous: sealedOf(r.previous_secret_sealed), previousValidUntil: r.previous_valid_until, version: r.secret_version }
     },
     add(row, secret) {
-      return conn.prepare(`INSERT INTO webhook_endpoints (id, company_id, plugin_id, connection_id, secret_sealed, secret_set_at, secret_set_by, enabled,
-          created_at, created_by, updated_at, updated_by) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT DO NOTHING`)
-        .run(row.id, companyId, row.pluginId, row.connectionId, JSON.stringify(secret), row.secretSetAt, row.secretSetBy, row.enabled ? 1 : 0,
-          row.createdAt, row.createdBy, row.updatedAt, row.updatedBy).changes === 1
+      return conn.prepare(`INSERT INTO webhook_endpoints (id, company_id, plugin_id, connection_id, secret_sealed, secret_version, secret_set_at, secret_set_by,
+          enabled, created_at, created_by, updated_at, updated_by) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT DO NOTHING`)
+        .run(row.id, companyId, row.pluginId, row.connectionId, sealedText(secret), row.secretVersion, row.secretSetAt, row.secretSetBy,
+          row.enabled ? 1 : 0, row.createdAt, row.createdBy, row.updatedAt, row.updatedBy).changes === 1
     },
-    replaceSecret(id, secret, connectionId, at, by) {
-      return conn.prepare(`UPDATE webhook_endpoints SET secret_sealed = ?, connection_id = ?, secret_set_at = ?, secret_set_by = ?, updated_at = ?, updated_by = ?
-          WHERE company_id = ? AND id = ?`).run(JSON.stringify(secret), connectionId, at, by, at, by, companyId, id).changes === 1
+    changeSecret(id, c) {
+      return conn.prepare(`UPDATE webhook_endpoints SET secret_sealed = ?, previous_secret_sealed = ?, previous_valid_until = ?, connection_id = ?,
+          secret_version = secret_version + 1, secret_set_at = ?, secret_set_by = ?, updated_at = ?, updated_by = ?
+          WHERE company_id = ? AND id = ? AND secret_version = ?`)
+        .run(sealedText(c.current), c.previous ? sealedText(c.previous) : null, c.previous ? c.previousValidUntil : null, c.connectionId,
+          c.at, c.by, c.at, c.by, companyId, id, c.expectedVersion).changes === 1
     },
     setEnabled(id, enabled, at, by) {
       return conn.prepare('UPDATE webhook_endpoints SET enabled = ?, updated_at = ?, updated_by = ? WHERE company_id = ? AND id = ?')
@@ -59,7 +73,6 @@ export function sqliteWebhookRepository(conn: Database.Database, companyId: stri
     },
     take(event, limits) {
       return conn.transaction(() => {
-        conn.prepare('DELETE FROM outside_events WHERE company_id = ? AND received_at < ?').run(companyId, limits.keepFrom)
         const seen = conn.prepare(`SELECT 1 FROM outside_events WHERE company_id = ? AND plugin_id = ? AND connection_id = ? AND external_id = ?`)
           .get(companyId, event.pluginId, event.connectionId, event.externalId)
         if (seen) return 'duplicate' as const
@@ -68,16 +81,32 @@ export function sqliteWebhookRepository(conn: Database.Database, companyId: stri
         const day = (conn.prepare('SELECT COUNT(*) AS n FROM outside_events WHERE company_id = ? AND received_at >= ?')
           .get(companyId, limits.dayFrom) as { n: number }).n
         if (minute >= limits.perMinute || day >= limits.perDay) return 'over-limit' as const
-        const changes = conn.prepare(`INSERT INTO outside_events (id, company_id, plugin_id, connection_id, endpoint_id, external_id, type,
-            occurred_at, received_at, fields, state) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'received') ON CONFLICT DO NOTHING`)
-          .run(event.id, companyId, event.pluginId, event.connectionId, event.endpointId, event.externalId, event.type,
-            event.occurredAt, event.receivedAt, event.fields).changes
+        const changes = conn.prepare(`INSERT INTO outside_events (id, company_id, plugin_id, plugin_version, plugin_fingerprint, connection_id, endpoint_id,
+            external_id, envelope_version, type, occurred_at, received_at, fields, state) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'received') ON CONFLICT DO NOTHING`)
+          .run(event.id, companyId, event.pluginId, event.pluginVersion, event.pluginFingerprint, event.connectionId, event.endpointId,
+            event.externalId, event.envelopeVersion, event.type, event.occurredAt, event.receivedAt, event.fields).changes
         return changes === 1 ? 'taken' as const : 'duplicate' as const
       })()
     },
-    recentEvents(limit) {
-      return (conn.prepare(`SELECT id, plugin_id, connection_id, endpoint_id, external_id, type, occurred_at, received_at, fields
-          FROM outside_events WHERE company_id = ? ORDER BY received_at DESC, id DESC LIMIT ?`).all(companyId, limit) as EventDbRow[]).map(eventOf)
+    expire(before) {
+      return conn.prepare('DELETE FROM outside_events WHERE company_id = ? AND received_at < ?').run(companyId, before).changes
+    },
+    events(page) {
+      if (page.externalId !== undefined) {
+        return (conn.prepare(`SELECT ${EVENT_COLUMNS} FROM outside_events WHERE company_id = ? AND external_id = ? ORDER BY received_at DESC, id DESC LIMIT ?`)
+          .all(companyId, page.externalId, page.limit) as EventDbRow[]).map(eventOf)
+      }
+      if (page.before) {
+        return (conn.prepare(`SELECT ${EVENT_COLUMNS} FROM outside_events WHERE company_id = ? AND (received_at < ? OR (received_at = ? AND id < ?))
+            ORDER BY received_at DESC, id DESC LIMIT ?`).all(companyId, page.before.receivedAt, page.before.receivedAt, page.before.id, page.limit) as EventDbRow[]).map(eventOf)
+      }
+      return (conn.prepare(`SELECT ${EVENT_COLUMNS} FROM outside_events WHERE company_id = ? ORDER BY received_at DESC, id DESC LIMIT ?`)
+        .all(companyId, page.limit) as EventDbRow[]).map(eventOf)
+    },
+    lastReceived() {
+      const rows = conn.prepare(`SELECT endpoint_id, MAX(received_at) AS at FROM outside_events WHERE company_id = ? AND endpoint_id IS NOT NULL GROUP BY endpoint_id`)
+        .all(companyId) as Array<{ endpoint_id: string; at: string }>
+      return Object.fromEntries(rows.map(r => [r.endpoint_id, r.at]))
     },
   }
 }
@@ -88,6 +117,26 @@ export function sqliteWebhookEndpointDirectory(conn: Database.Database): Webhook
     companyOf(endpointId) {
       const r = conn.prepare('SELECT company_id FROM webhook_endpoints WHERE id = ?').get(endpointId) as { company_id: string } | undefined
       return r?.company_id ?? null
+    },
+  }
+}
+
+/** Every sealed webhook secret, for the operator's re-wrap under a new KEK (the control plane, like broker keys'). */
+export function sqliteWebhookSecretRewrap(conn: Database.Database): WebhookSecretRewrap {
+  return {
+    all() {
+      const rows = conn.prepare('SELECT company_id, id, secret_sealed, previous_secret_sealed FROM webhook_endpoints')
+        .all() as Array<{ company_id: string; id: string; secret_sealed: string; previous_secret_sealed: string | null }>
+      return rows.flatMap(r => [
+        { companyId: r.company_id, endpointId: r.id, which: 'current' as const, sealed: JSON.parse(r.secret_sealed) as SealedSecret },
+        ...(r.previous_secret_sealed ? [{ companyId: r.company_id, endpointId: r.id, which: 'previous' as const, sealed: JSON.parse(r.previous_secret_sealed) as SealedSecret }] : []),
+      ])
+    },
+    save(companyId, endpointId, which, sealed) {
+      const sql = which === 'current'
+        ? 'UPDATE webhook_endpoints SET secret_sealed = ? WHERE company_id = ? AND id = ?'
+        : 'UPDATE webhook_endpoints SET previous_secret_sealed = ? WHERE company_id = ? AND id = ?'
+      conn.prepare(sql).run(sealedText(sealed), companyId, endpointId)
     },
   }
 }

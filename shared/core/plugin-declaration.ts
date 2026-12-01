@@ -224,7 +224,20 @@ export const CALL_RESULT_STATES = ['applied', 'pending', 'failed', 'not_found'] 
 export type CallResultState = typeof CALL_RESULT_STATES[number]
 export const CALL_AUTH_FORMATS = ['bearer', 'plain'] as const
 export const CALL_AUTH_SLOTS = ['read', 'act'] as const
-export const CALL_SIGNATURE_SCHEMES = ['hmac_sha256_ts_body'] as const
+/**
+ * How the outside signs what it sends. `standard_webhooks` (owner decision 2026-12-01: the webhooks' wire standard,
+ * webhooks.md) fixes its headers (`webhook-id`, `webhook-timestamp`, `webhook-signature`) — a declaration writes only
+ * its window; it is the one scheme the webhook endpoint verifies. `hmac_sha256_ts_body` stays declarable (older packages).
+ */
+export const CALL_SIGNATURE_SCHEMES = ['hmac_sha256_ts_body', 'standard_webhooks'] as const
+/** The Standard Webhooks headers (lower case). */
+export const STANDARD_WEBHOOK_HEADERS = Object.freeze({ id: 'webhook-id', timestamp: 'webhook-timestamp', signature: 'webhook-signature' })
+/**
+ * The shape an event field's value must have (webhooks.md "Typed fields"): an outside id, one of the declared codes,
+ * a number, a truth value, a date or time. There is no free text: what arrives by itself is never a body.
+ */
+export const EVENT_FIELD_KINDS = ['id', 'code', 'number', 'boolean', 'date'] as const
+export type EventFieldKind = typeof EVENT_FIELD_KINDS[number]
 export const CALL_IDEMPOTENCY_STYLES = ['header'] as const
 /** What the member header says on a run with no member. Fixed: the service conforms. */
 export const ACTOR_SYSTEM = 'system'
@@ -237,6 +250,10 @@ export interface PluginDataField {
   keep: KeepRule
   /** Text someone outside wrote: handed on wrapped as outside text, never as an instruction. A personal or sensitive string is wrapped whatever this says. */
   outside: boolean
+  /** An event's field only, when declared: the shape its value must have, its codes (`kind: code`), and whether every event carries it. */
+  kind?: EventFieldKind
+  values?: string[]
+  required?: boolean
 }
 
 export interface PluginCallInput {
