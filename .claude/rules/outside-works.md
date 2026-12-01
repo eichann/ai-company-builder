@@ -16,7 +16,7 @@ Design memo 「外の出来事を受け取る口の設計（案）」 第3版 §
 The first job is a CS reply draft: read the customer's thread, write **a draft** back; a person sends it (the
 connector declares no send). **No service name in this code** (D13): the subject, the calls and the stale codes are
 the business plugin's declaration (`works`), the shapes the connector's (`calls`, `result`, `polls`). Not here yet:
-the server clock running the poll (design §11 step 6), the admin screen for endpoints and routes (design §11 step 5).
+the server clock running the poll (design §11 step 6).
 
 ## The declaration (`works`, contract 3 business plugin; `parseWorkUses`, checked by `combineUse`)
 
@@ -96,6 +96,12 @@ an irreversible write**), has `{id}` in its path, or takes any `kind: id` input 
   `(company_id, event_id, plugin_id, work)`. Nothing while the business plugin does not run or the responsible member
   may not read: the events wait, the route shows why. An event whose transaction fails otherwise is logged (ids only)
   and marked `unroutable`, never holding up the company's clock.
+- **The day's cap** (`outside_work_routes.daily_cap`, default `OUTSIDE_WORK_DAILY_CAP_DEFAULT` 50, owners / admins set
+  1–`OUTSIDE_WORK_DAILY_CAP_MAX` (1000) with the route, `dailyCap`; else 400 `DAILY_CAP_INVALID`): works a kind's events
+  start per company day (`DEFAULT_COMPANY_TIME_ZONE`, from 00:00), counted inside the write's transaction. Over it the
+  event and the ones after it **wait** (`received`, in order; never dropped) until the next day or a higher cap; an event
+  that joins an open work does not count. The route view says `dailyCap`, `madeToday`, `waiting` (events not taken yet)
+  and `problem: 'daily-cap-reached'`.
 - **Retention** (`webhooks.md`): the 30-day cleanup never removes an event whose work is `open`, `stopped` or
   `needs_person`.
 - **Who sees what** (design §9): `GET /outside-works?scope=mine` — the member's own works (as responsible);
@@ -142,12 +148,27 @@ the emergency stop are the run core's.
 - **The finish** (`finishing`, in its transaction): a run that ends (`done` or a person's state) with the work still
   `open` makes it `needs_person` (`AI_LEFT_IT` / `AI_RUN_STOPPED`) — never run again by itself; a draft left keeps it
   `drafted`; a temporary failure leaves it open and listed again after its wait.
+- **The run's time** (`OUTSIDE_WORK_RUN_LIMIT_MS`, 15 minutes from the run's first claim, like a job's approved
+  minutes; retries included): after it every call of the token is refused (`NOT_IN_STEP`), the renew answers 409
+  `WORK_TIME_LIMIT` and a re-claim the same, and the work goes to a person (`needs_person` `TIME_LIMIT`, 「AI の時間（15分）が
+  来たため止めました」) — also by the server clock for a run nobody renews (`routeEvents`' sweep). A finish with
+  `TIME_LIMIT` (the app's stop) is that too. The app stops its AI a minute before, counted on the server's clock
+  (`createdAt` read through the claim's `updatedAt`), and starts nothing with less left.
 - **Who sees it**: the list (`GET /outside-works?scope=mine`) as before; the app's Settings → 「定期の仕事」 shows 「外から届いた仕事」
   with the server's words and 「片付ける」 for a stopped one (`OutsideWorks.tsx`, lazy-loaded).
 - Tests: `tests/integration/outside-works.test.ts` "the responsible member's PC runs an event's work" (listed only to the
   member, a person's work never; held once; the token's routes; another work refused through the step gate; a finish
   with nothing drafted → `needs_person`; a temporary failure listed again; a person's close refuses the renew and the
   read; a lease run out lists it again) — mutation-checked; permission matrix rows + `CROSS` (`xBody`).
+
+## The admin console (「外から届く知らせ」, `admin/src/components/outside/`, `/companies/:id/outside`, owners / admins)
+
+The endpoints (create one per installed plugin, the URL and the secret shown once — `SecretOnce`, gone when closed —,
+「秘密を作り直す」 = the normal rotation, 「今すぐ秘密を無効にする」 = the emergency revocation, asked first, on / off), each kind
+of work an event starts (its responsible member, on / off, the day's cap, today's count and the waiting events, why it
+does not run), the received events (type, state, time, the outside id) and the works (label, subject id, status,
+time, responsible member) — ids, states and times only, never a field's value or a body. Only shows and asks: every rule
+is the server's. Test: `admin/tests/outside.test.tsx`; contract `server/tests/integration/admin-contract.test.ts`.
 
 ## Routes (`routes/outside-works.ts`)
 

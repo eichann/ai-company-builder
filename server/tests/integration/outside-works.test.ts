@@ -612,7 +612,7 @@ describe("the responsible member's PC runs an event's work", () => {
     services.aiRuns.finish(holder, c2.value.run.id, { generation: 1, outcome: 'failed', failure: { class: 'temporary', code: 'UNFINISHED' } })
     expect(workRow(id2).state).toBe('open')
     expect(await turnIds(holder)).not.toContain(id2)
-    vi.setSystemTime(Date.now() + 60 * 60_000)
+    vi.setSystemTime(Date.now() + 6 * 60_000)
     expect(await turnIds(holder)).toContain(id2)
     // Sent to a person: the work too.
     const c3 = await claim(holder, id2)
@@ -637,5 +637,80 @@ describe("the responsible member's PC runs an event's work", () => {
     // Its lease run out: the run reaches the connector no more (another PC may claim it now).
     expect((await works().read(holder, runActor(held.value.run.id), id2)).body.code).toBe('NOT_IN_STEP')
     expect(works().list(holder, 'mine').value.works.find((w: Json) => w.id === id2)).toMatchObject({ state: 'open' })
+  })
+})
+
+describe("an outside work's limits: the day's cap and the run's time", () => {
+  let k = 0
+  const conn = () => (db.prepare("SELECT connection_id FROM plugin_installs WHERE company_id = ? AND plugin_id = 'sample-inbox'").get(CO) as Json).connection_id
+  const event = (subject: string) => {
+    const id = `ev-cap-${++k}`
+    const at = new Date(Date.now() + 1000).toISOString()
+    db.prepare(`INSERT INTO outside_events (id, company_id, plugin_id, plugin_version, plugin_fingerprint, connection_id, endpoint_id, external_id,
+      envelope_version, type, occurred_at, received_at, fields) VALUES (?, ?, 'sample-inbox', '1.0.0', 'f', ?, NULL, ?, 1, 'mail_arrived', ?, ?, ?)`)
+      .run(id, CO, conn(), id, at, at, JSON.stringify({ thread_ref: subject }))
+    return id
+  }
+  const state = (id: string) => (db.prepare('SELECT state FROM outside_events WHERE company_id = ? AND id = ?').get(CO, id) as Json).state
+  const routeView = async () => (await works().routes(owner)).value.routes.find((r: Json) => r.work === 'reply')
+
+  it('over the day\'s cap the events wait, in order and visibly; a bigger cap lets them in; only owners / admins change it', async () => {
+    const already = (await routeView()).madeToday as number
+    // A work a person starts by hand is not an event's: it never counts toward the cap.
+    await start('T-cap-person')
+    expect((await routeView()).madeToday).toBe(already)
+    expect((await works().setRoute(owner, BUSINESS, 'reply', { responsibleUserId: 'ow-holder', enabled: true, dailyCap: 0 })).body.code).toBe('DAILY_CAP_INVALID')
+    expect((await works().setRoute(owner, BUSINESS, 'reply', { responsibleUserId: 'ow-holder', enabled: true, dailyCap: 1001 })).body.code).toBe('DAILY_CAP_INVALID')
+    expect((await works().setRoute(holder, BUSINESS, 'reply', { responsibleUserId: 'ow-holder', enabled: true, dailyCap: 9 })).kind).toBe('forbidden')
+    await works().setRoute(owner, BUSINESS, 'reply', { responsibleUserId: 'ow-holder', enabled: true, dailyCap: already + 1 })
+    const a = event('T-cap-a'); const b = event('T-cap-b'); const c = event('T-cap-c')
+    vi.setSystemTime(Date.now() + 10_000)
+    expect(await works().routeEvents(CO)).toBe(1)
+    expect([state(a), state(b), state(c)]).toEqual(['routed', 'received', 'received'])
+    expect(await routeView()).toMatchObject({ dailyCap: already + 1, madeToday: already + 1, waiting: 2, problem: 'daily-cap-reached' })
+    expect(await works().routeEvents(CO)).toBe(0)
+    await works().setRoute(owner, BUSINESS, 'reply', { responsibleUserId: 'ow-holder', enabled: true, dailyCap: already + 5 })
+    expect(await works().routeEvents(CO)).toBe(2)
+    expect([state(b), state(c)]).toEqual(['routed', 'routed'])
+    expect(await routeView()).toMatchObject({ waiting: 0, problem: null })
+  })
+
+  it('a run is a hard 15 minutes from its first claim: calls and the renew refused, the work goes to a person (the clock too)', async () => {
+    await works().setRoute(owner, BUSINESS, 'reply', { responsibleUserId: 'ow-holder', enabled: true, dailyCap: 1000 })
+    const ev = event('T-time-a')
+    vi.setSystemTime(Date.now() + 10_000)
+    await works().routeEvents(CO)
+    thread('T-time-a')
+    const id = (db.prepare('SELECT id FROM outside_works WHERE company_id = ? AND event_id = ?').get(CO, ev) as Json).id
+    const claimed = await services.aiRuns.claimOutsideWork(holder, { workId: id, deviceId: 'device-time-1', conversationId: 'conv-time' }, null)
+    const runId = claimed.value.run.id
+    for (let i = 0; i < 3; i++) {
+      vi.setSystemTime(Date.now() + 4 * 60_000)
+      expect(services.aiRuns.renew(holder, runId, { generation: 1 }).ok).toBe(true)
+    }
+    vi.setSystemTime(Date.now() + 4 * 60_000)
+    expect(services.aiRuns.routeRefusal(holder, runId, 'POST /outside-works/:workId/read', { workId: id }, null)?.body.code).toBe('NOT_IN_STEP')
+    expect(services.aiRuns.renew(holder, runId, { generation: 1 }).body.code).toBe('WORK_TIME_LIMIT')
+    const row = db.prepare('SELECT state, stop_code FROM outside_works WHERE company_id = ? AND id = ?').get(CO, id) as Json
+    expect(row).toEqual({ state: 'needs_person', stop_code: 'TIME_LIMIT' })
+    expect(works().list(holder, 'mine').value.works.find((w: Json) => w.id === id).status).toMatch(/15分/)
+    // A run left past its time with nobody renewing it: the clock hands the work to a person.
+    const ev2 = event('T-time-b')
+    vi.setSystemTime(Date.now() + 10_000)
+    await works().routeEvents(CO)
+    const id2 = (db.prepare('SELECT id FROM outside_works WHERE company_id = ? AND event_id = ?').get(CO, ev2) as Json).id
+    await services.aiRuns.claimOutsideWork(holder, { workId: id2, deviceId: 'device-time-1', conversationId: 'conv-time-2' }, null)
+    vi.setSystemTime(Date.now() + 16 * 60_000)
+    await works().routeEvents(CO)
+    expect(db.prepare('SELECT state, stop_code FROM outside_works WHERE company_id = ? AND id = ?').get(CO, id2)).toEqual({ state: 'needs_person', stop_code: 'TIME_LIMIT' })
+    // Claimed again past its time (another PC, before the clock looked): refused, and the work goes to a person.
+    const ev3 = event('T-time-c')
+    vi.setSystemTime(Date.now() + 10_000)
+    await works().routeEvents(CO)
+    const id3 = (db.prepare('SELECT id FROM outside_works WHERE company_id = ? AND event_id = ?').get(CO, ev3) as Json).id
+    await services.aiRuns.claimOutsideWork(holder, { workId: id3, deviceId: 'device-time-1', conversationId: 'conv-time-3' }, null)
+    vi.setSystemTime(Date.now() + 16 * 60_000)
+    expect((await services.aiRuns.claimOutsideWork(holder, { workId: id3, deviceId: 'device-time-2', conversationId: 'conv-time-4' }, null)).body.code).toBe('WORK_TIME_LIMIT')
+    expect(db.prepare('SELECT state, stop_code FROM outside_works WHERE company_id = ? AND id = ?').get(CO, id3)).toEqual({ state: 'needs_person', stop_code: 'TIME_LIMIT' })
   })
 })

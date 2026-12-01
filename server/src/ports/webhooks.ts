@@ -41,6 +41,9 @@ export interface OutsideEventRow {
   receivedAt: string
   /** JSON of the declared fields. */
   fields: string
+  /** `received`, `routed` (to a work), `unroutable`. */
+  state: string
+  routedWorkId: string | null
 }
 
 /** What `take` did with one event. */
@@ -101,7 +104,7 @@ export interface WebhookRepository {
    * In one transaction: an event already kept (same plugin, connection and outside id) → `duplicate`; over a limit →
    * `over-limit` (nothing written); else it is kept → `taken`.
    */
-  take(event: OutsideEventRow, limits: OutsideTakeLimits): OutsideTakeResult
+  take(event: Omit<OutsideEventRow, 'state' | 'routedWorkId'>, limits: OutsideTakeLimits): OutsideTakeResult
   /** Forget events received before `before` (the server clock's retention); the number removed. */
   expire(before: string): number
   /** Events newest first: a page, or one outside id. */

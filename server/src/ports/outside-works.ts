@@ -36,6 +36,8 @@ export interface OutsideWorkRouteRow {
   enabled: boolean
   /** Only events received after this start a work. */
   enabledAt: string
+  /** Works its events start per company day at most (the rest wait). */
+  dailyCap: number
   updatedAt: string
   updatedBy: string
 }
@@ -89,6 +91,12 @@ export interface OutsideWorkRepository {
   markRouted(eventId: string, workId: string): boolean
   /** Mark an event that cannot start a work (no usable subject): never looked at again. */
   markUnroutable(eventId: string): void
+  /** Works of a kind its events started since `since` (the company day's start). */
+  eventWorksSince(pluginId: string, work: string, since: string): number
+  /** Events waiting to start a kind's works (as `unroutedEvents` counts them, without a limit). */
+  waitingEvents(connectorId: string, connectionId: string, types: readonly string[], since: string): number
+  /** Open works an event started (the clock looks at their runs' time limit). */
+  openEventWorks(limit: number): OutsideWorkRow[]
   /** The works of the company (owners / admins) or of one responsible member, newest first. */
   works(filter: { responsibleUserId?: string; states?: readonly string[]; startedByEvent?: boolean }, limit: number): OutsideWorkRow[]
   /** Close a stopped or person-waiting work (「片付け」), only from the state the caller saw. */

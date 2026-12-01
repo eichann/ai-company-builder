@@ -17,10 +17,11 @@ interface EndpointDbRow {
 interface EventDbRow {
   id: string; plugin_id: string; plugin_version: string; plugin_fingerprint: string; connection_id: string; endpoint_id: string | null
   external_id: string; envelope_version: number; type: string; occurred_at: string; received_at: string; fields: string
+  state: string; routed_work_id: string | null
 }
 
 const ENDPOINT_COLUMNS = 'id, plugin_id, connection_id, enabled, secret_version, previous_valid_until, ignored_count, ignored_last_type, ignored_last_at, created_at, created_by, secret_set_at, secret_set_by, updated_at, updated_by'
-const EVENT_COLUMNS = 'id, plugin_id, plugin_version, plugin_fingerprint, connection_id, endpoint_id, external_id, envelope_version, type, occurred_at, received_at, fields'
+const EVENT_COLUMNS = 'id, plugin_id, plugin_version, plugin_fingerprint, connection_id, endpoint_id, external_id, envelope_version, type, occurred_at, received_at, fields, state, routed_work_id'
 const endpointOf = (r: EndpointDbRow): WebhookEndpointRow => ({
   id: r.id, pluginId: r.plugin_id, connectionId: r.connection_id, enabled: r.enabled === 1, secretVersion: r.secret_version,
   previousValidUntil: r.previous_valid_until, ignoredCount: r.ignored_count, ignoredLastType: r.ignored_last_type, ignoredLastAt: r.ignored_last_at,
@@ -30,7 +31,7 @@ const endpointOf = (r: EndpointDbRow): WebhookEndpointRow => ({
 const eventOf = (r: EventDbRow): OutsideEventRow => ({
   id: r.id, pluginId: r.plugin_id, pluginVersion: r.plugin_version, pluginFingerprint: r.plugin_fingerprint, connectionId: r.connection_id,
   endpointId: r.endpoint_id, externalId: r.external_id, envelopeVersion: r.envelope_version, type: r.type, occurredAt: r.occurred_at,
-  receivedAt: r.received_at, fields: r.fields,
+  receivedAt: r.received_at, fields: r.fields, state: r.state, routedWorkId: r.routed_work_id,
 })
 const sealedText = (s: SealedSecret) => JSON.stringify(s)
 const sealedOf = (s: string | null): SealedSecret | null => (s === null ? null : JSON.parse(s) as SealedSecret)

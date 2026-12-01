@@ -10,7 +10,7 @@ interface WorkDbRow {
   seen_version: string | null; attempt: number; created_at: string; created_by: string; updated_at: string
   event_id: string | null; closed_by: string | null; closed_at: string | null
 }
-interface RouteDbRow { plugin_id: string; work: string; responsible_user_id: string; enabled: number; enabled_at: string; updated_at: string; updated_by: string }
+interface RouteDbRow { plugin_id: string; work: string; responsible_user_id: string; enabled: number; enabled_at: string; daily_cap: number; updated_at: string; updated_by: string }
 interface WriteDbRow {
   id: string; work_id: string; attempt: number; version: string; body_hash: string; state: string; code: string | null; created_at: string; settled_at: string | null
 }
@@ -22,7 +22,8 @@ const workOf = (r: WorkDbRow): OutsideWorkRow => ({
   eventId: r.event_id, closedBy: r.closed_by, closedAt: r.closed_at,
 })
 const routeOf = (r: RouteDbRow): OutsideWorkRouteRow => ({
-  pluginId: r.plugin_id, work: r.work, responsibleUserId: r.responsible_user_id, enabled: r.enabled === 1, enabledAt: r.enabled_at, updatedAt: r.updated_at, updatedBy: r.updated_by,
+  pluginId: r.plugin_id, work: r.work, responsibleUserId: r.responsible_user_id, enabled: r.enabled === 1, enabledAt: r.enabled_at, dailyCap: r.daily_cap,
+  updatedAt: r.updated_at, updatedBy: r.updated_by,
 })
 const writeOf = (r: WriteDbRow): OutsideWriteRow => ({
   id: r.id, workId: r.work_id, attempt: r.attempt, version: r.version, bodyHash: r.body_hash, state: r.state, code: r.code, createdAt: r.created_at, settledAt: r.settled_at,
@@ -70,19 +71,20 @@ export function sqliteOutsideWorkRepository(conn: Database.Database, companyId: 
       conn.prepare(`DELETE FROM outside_work_writes WHERE company_id = ? AND id = ? AND state = 'pending'`).run(companyId, id)
     },
     routes() {
-      return (conn.prepare('SELECT plugin_id, work, responsible_user_id, enabled, enabled_at, updated_at, updated_by FROM outside_work_routes WHERE company_id = ? ORDER BY plugin_id, work')
+      return (conn.prepare('SELECT plugin_id, work, responsible_user_id, enabled, enabled_at, daily_cap, updated_at, updated_by FROM outside_work_routes WHERE company_id = ? ORDER BY plugin_id, work')
         .all(companyId) as RouteDbRow[]).map(routeOf)
     },
     route(pluginId, work) {
-      const r = conn.prepare('SELECT plugin_id, work, responsible_user_id, enabled, enabled_at, updated_at, updated_by FROM outside_work_routes WHERE company_id = ? AND plugin_id = ? AND work = ?')
+      const r = conn.prepare('SELECT plugin_id, work, responsible_user_id, enabled, enabled_at, daily_cap, updated_at, updated_by FROM outside_work_routes WHERE company_id = ? AND plugin_id = ? AND work = ?')
         .get(companyId, pluginId, work) as RouteDbRow | undefined
       return r ? routeOf(r) : null
     },
     setRoute(row) {
-      conn.prepare(`INSERT INTO outside_work_routes (company_id, plugin_id, work, responsible_user_id, enabled, enabled_at, updated_at, updated_by) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+      conn.prepare(`INSERT INTO outside_work_routes (company_id, plugin_id, work, responsible_user_id, enabled, enabled_at, daily_cap, updated_at, updated_by)
+          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
           ON CONFLICT(company_id, plugin_id, work) DO UPDATE SET responsible_user_id = excluded.responsible_user_id, enabled = excluded.enabled,
-          enabled_at = excluded.enabled_at, updated_at = excluded.updated_at, updated_by = excluded.updated_by`)
-        .run(companyId, row.pluginId, row.work, row.responsibleUserId, row.enabled ? 1 : 0, row.enabledAt, row.updatedAt, row.updatedBy)
+          enabled_at = excluded.enabled_at, daily_cap = excluded.daily_cap, updated_at = excluded.updated_at, updated_by = excluded.updated_by`)
+        .run(companyId, row.pluginId, row.work, row.responsibleUserId, row.enabled ? 1 : 0, row.enabledAt, row.dailyCap, row.updatedAt, row.updatedBy)
     },
     unroutedEvents(connectorId, connectionId, types, since, limit) {
       if (types.length === 0) return []
@@ -103,6 +105,19 @@ export function sqliteOutsideWorkRepository(conn: Database.Database, companyId: 
     markRouted(eventId, workId) {
       return conn.prepare(`UPDATE outside_events SET state = 'routed', routed_work_id = ? WHERE company_id = ? AND id = ? AND state = 'received'`)
         .run(workId, companyId, eventId).changes === 1
+    },
+    eventWorksSince(pluginId, work, since) {
+      return (conn.prepare(`SELECT COUNT(*) AS n FROM outside_works WHERE company_id = ? AND plugin_id = ? AND work = ? AND event_id IS NOT NULL AND created_at >= ?`)
+        .get(companyId, pluginId, work, since) as { n: number }).n
+    },
+    waitingEvents(connectorId, connectionId, types, since) {
+      if (types.length === 0) return 0
+      return (conn.prepare(`SELECT COUNT(*) AS n FROM outside_events WHERE company_id = ? AND plugin_id = ? AND connection_id = ? AND state = 'received' AND received_at > ?
+          AND type IN (SELECT value FROM json_each(?))`).get(companyId, connectorId, connectionId, since, JSON.stringify(types)) as { n: number }).n
+    },
+    openEventWorks(limit) {
+      return (conn.prepare(`SELECT ${WORK_COLUMNS} FROM outside_works WHERE company_id = ? AND state = 'open' AND event_id IS NOT NULL ORDER BY created_at LIMIT ?`)
+        .all(companyId, limit) as WorkDbRow[]).map(workOf)
     },
     markUnroutable(eventId) {
       conn.prepare(`UPDATE outside_events SET state = 'unroutable' WHERE company_id = ? AND id = ? AND state = 'received'`).run(companyId, eventId)

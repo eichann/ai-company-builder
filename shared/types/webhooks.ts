@@ -75,6 +75,10 @@ export interface OutsideEventView {
   receivedAt: string
   /** The declared fields only, each of its declared shape (ids, codes, numbers, dates; never a body). */
   fields: Record<string, string | number | boolean | null>
+  /** `received` (waiting), `routed` (to a work), `unroutable` (additive: absent from an older server). */
+  state?: string
+  /** The work it went to, when routed. */
+  routedWorkId?: string | null
 }
 
 export interface WebhookEndpointsAnswer {

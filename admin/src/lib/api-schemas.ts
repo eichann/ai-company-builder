@@ -32,6 +32,8 @@ import type { FeaturesView } from '../../../shared/types/features'
 import type { CoreConnectorsView } from '../../../shared/types/core-connectors'
 import type { GoogleAdminView, GoogleRelayAdminView } from '../../../shared/types/google'
 import type { MemberGroup, MemberGroupsView } from '../../../shared/types/groups'
+import type { OutsideWorkRouteView, OutsideWorkView } from '../../../shared/types/outside-works'
+import type { WebhookEndpointCreated, WebhookEndpointView, WebhookEndpointsAnswer } from '../../../shared/types/webhooks'
 import type { InboxSettingsView } from '../../../shared/types/inbox'
 import type { JobList, JobOccurrenceView, JobRetryResult, JobView } from '../../../shared/types/jobs'
 import type { JobProposalView } from '../../../shared/types/job-proposals'
@@ -416,6 +418,15 @@ export const absenceRemovedSchema = topLevel<{ removed: true }>({ removed: bool 
 // 見える人のまとまり (groups)
 export const memberGroupSchema = topLevel<MemberGroup>({ id: str, name: str, memberIds: list, usedIn: list, createdAt: str })
 export const memberGroupsSchema = topLevel<MemberGroupsView>({ groups: list })
+// 外から届く知らせ (webhooks.md, outside-works.md): endpoints, events, who a kind of work goes to, the works.
+export const webhookEndpointsSchema = topLevel<WebhookEndpointsAnswer>({ endpoints: list, events: list, nextBefore: nullableStr })
+export const webhookEndpointSchema = topLevel<WebhookEndpointView>({
+  id: str, pluginId: str, label: str, url: str, enabled: bool, problem: nullableStr, eventTypes: list, secretVersion: num, previousValidUntil: nullableStr,
+  lastReceivedAt: nullableStr, ignored: z.nullable(obj), createdAt: str, createdBy: str, secretSetAt: str, secretSetBy: str, updatedAt: str, updatedBy: str,
+})
+export const webhookCreatedSchema = topLevel<WebhookEndpointCreated>({ endpoint: obj, secret: str })
+export const outsideWorkRoutesSchema = topLevel<{ routes: OutsideWorkRouteView[] }>({ routes: list })
+export const outsideWorksSchema = topLevel<{ works: OutsideWorkView[] }>({ works: list })
 export const groupDeletedSchema = topLevel<{ deleted: true }>({ deleted: bool })
 
 // 定期の仕事 (shared/types/jobs.ts)

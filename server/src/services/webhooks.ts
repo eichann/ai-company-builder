@@ -340,6 +340,7 @@ export function createWebhooks(deps: WebhookDeps) {
         id: e.id, pluginId: e.pluginId, endpointId: e.endpointId, externalId: e.externalId, type: e.type, test: e.type === 'acb.test',
         envelopeVersion: e.envelopeVersion, pluginVersion: e.pluginVersion,
         occurredAt: e.occurredAt, receivedAt: e.receivedAt, fields: JSON.parse(e.fields) as OutsideEventView['fields'],
+        state: e.state, routedWorkId: e.routedWorkId,
       }))
       const tail = rows.at(-1)
       return ok({ endpoints, events, nextBefore: query.eventId === undefined && rows.length === PAGE && tail ? `${tail.receivedAt}~${tail.id}` : null })

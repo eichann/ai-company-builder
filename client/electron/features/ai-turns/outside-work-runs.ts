@@ -11,6 +11,7 @@
 import { OUTSIDE_TITLE_NOTE, outsideTitle } from '../../../../shared/core/outside-text'
 import { OUTSIDE_WORK_READ_TOOL, OUTSIDE_WORK_TOOLS, OUTSIDE_WORK_WRITE_TOOL, WORK_ID_RE, isOutsideWorkCandidate, outsideWorkIdOf, OUTSIDE_WORK_RUN_STEP, type QueuedOutsideWork } from '../../../shared/ai-turn-steps/outside-work'
 import type { AiTurnClaimResult, AiTurnSettleResult } from '../../../shared/ai-turns'
+import { OUTSIDE_WORK_RUN_LIMIT_MS } from '../../../../shared/core/ai-runs'
 import type { ClockStamp, HoldHandle } from './job-runs'
 
 /** The subject is an outside id (shared/core/plugin-declaration.ts `EXTERNAL_ID_RE`'s shape, kept short here). */
@@ -60,9 +61,17 @@ export interface OutsideWorkRunDeps {
   deviceId: string
   /** Stops the consultation's AI turn (main's chat turns' abort, reason `job-ended`). */
   stopTurn: (conversationId: string) => void
+  /** Now on this PC (ms; default Date.now) and a timer (default setTimeout): the run's time limit is counted with them. */
+  now?: () => number
+  schedule?: (fn: () => void, ms: number) => void
 }
 
+/** The AI is stopped this long before the run's hard limit. */
+export const STOP_BEFORE_MS = 60_000
+
 export function createOutsideWorkRuns(deps: OutsideWorkRunDeps) {
+  const now = deps.now ?? Date.now
+  const schedule = deps.schedule ?? ((fn: () => void, ms: number) => { setTimeout(fn, ms).unref?.() })
   /** What the last list said, per company: the claim takes a work only from it. */
   const listed = new Map<string, Map<string, QueuedOutsideWork>>()
   /** The consultations this app holds a work's run for (conversation → the candidate id and its hold). */
@@ -91,14 +100,32 @@ export function createOutsideWorkRuns(deps: OutsideWorkRunDeps) {
       const sent = deps.clockStamp()
       const r = await deps.session(companyId, 'POST', '/outside-work-claims', { workId, deviceId: deps.deviceId, conversationId })
       if (!r || r.status >= 500) return { claimed: false, reason: 'unavailable' }
-      const run = r.status < 300 ? (r.data as { run?: { id?: unknown; generation?: unknown } } | undefined)?.run : undefined
+      const arrived = now()
+      const run = r.status < 300 ? (r.data as { run?: { id?: unknown; generation?: unknown; createdAt?: unknown; updatedAt?: unknown } } | undefined)?.run : undefined
       if (!run || typeof run.id !== 'string' || typeof run.generation !== 'number') return { claimed: false, reason: 'taken' }
+      // The hard limit counts from the run's first claim on the server's clock (createdAt), read through the claim's own
+      // time (updatedAt) so this PC's clock never moves it; the AI stops a minute before (the server refuses after it).
+      const createdMs = typeof run.createdAt === 'string' ? Date.parse(run.createdAt) : NaN
+      const serverMs = typeof run.updatedAt === 'string' ? Date.parse(run.updatedAt) : NaN
+      const left = Number.isFinite(createdMs) && Number.isFinite(serverMs) ? createdMs + OUTSIDE_WORK_RUN_LIMIT_MS - serverMs - STOP_BEFORE_MS : -1
       const entry = { companyId, key, hold: null as unknown as HoldHandle }
       entry.hold = deps.hold(companyId, key, conversationId, { id: run.id, generation: run.generation }, () => {
         // Lost (taken away, refused, not confirmed in time): its AI stops; nothing more is answered for it.
         if (byConversation.get(conversationId) === entry) { byConversation.delete(conversationId); deps.stopTurn(conversationId) }
       }, { confirmedAt: sent })
       byConversation.set(conversationId, entry)
+      if (left <= 0) {
+        // Too little time left (or no time to count from): nothing starts, the work goes to a person.
+        byConversation.delete(conversationId)
+        await deps.finishRun(companyId, key, { class: 'bad-input', code: 'TIME_LIMIT' })
+        return { claimed: false, reason: 'unavailable' }
+      }
+      schedule(() => {
+        if (byConversation.get(conversationId) !== entry || !deps.holds(companyId, key, entry.hold)) return
+        byConversation.delete(conversationId)
+        deps.stopTurn(conversationId)
+        void deps.finishRun(companyId, key, { class: 'bad-input', code: 'TIME_LIMIT' })
+      }, Math.max(0, arrived + left - now()))
       // The last check right before the AI starts: the server confirms this very hold (a closed work refuses it).
       if (!(await deps.confirm(companyId, key, entry.hold))) {
         if (byConversation.get(conversationId) === entry) byConversation.delete(conversationId)

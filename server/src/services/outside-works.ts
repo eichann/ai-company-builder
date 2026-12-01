@@ -20,7 +20,8 @@
  */
 import { EXTERNAL_ID_RE, type PluginManifest, type PluginWork } from '../../shared/core/plugin-declaration'
 import { canonicalJson } from '../../shared/core/fixed-content'
-import { OUTSIDE_WORK_RUN_STEP } from '../../shared/core/ai-runs'
+import { OUTSIDE_WORK_DAILY_CAP_DEFAULT, OUTSIDE_WORK_DAILY_CAP_MAX, OUTSIDE_WORK_RUN_LIMIT_MS, OUTSIDE_WORK_RUN_STEP } from '../../shared/core/ai-runs'
+import { DEFAULT_COMPANY_TIME_ZONE, companyNow, companyTimeMs } from '../../shared/core/calendar'
 import { AI_TURN_BASE_ROUTES } from '../../shared/core/ai-turn-routes'
 import type { PluginCallAnswer } from '../../shared/types/plugins'
 import type { Clock, IdGenerator } from '../ports/clock'
@@ -41,41 +42,8 @@ const ID_RE = /^[A-Za-z0-9_-]{1,64}$/
 const KEY_PREFIX = 'acbw_'
 
 /** What a person or the AI sees of a work. Never a body. */
-export interface OutsideWorkView {
-  id: string
-  pluginId: string
-  work: string
-  label: string
-  subject: string
-  responsibleUserId: string
-  state: string
-  /** Why it stopped: the outside's refusal code, `moved-again` after the one regeneration, `unknown-result`. */
-  stopCode: string | null
-  /** The sentence for people. */
-  status: string
-  attempt: number
-  /** Read since the work (or its regeneration) began: a write may be made now. */
-  readyToWrite: boolean
-  createdAt: string
-  updatedAt: string
-  /** An event started it, or a person. */
-  startedBy: 'event' | 'person'
-  closedBy: string | null
-  closedAt: string | null
-}
-
-/** Who the works of a kind's events go to, as an owner / admin sees it. */
-export interface OutsideWorkRouteView {
-  pluginId: string
-  work: string
-  label: string
-  startOn: string[]
-  responsibleUserId: string | null
-  enabled: boolean
-  enabledAt: string | null
-  /** Why events do not become works now (null: they do). */
-  problem: 'not-set' | 'off' | 'plugin-not-running' | 'responsible-not-allowed' | null
-}
+export type { OutsideWorkRouteView, OutsideWorkView } from '../../shared/types/outside-works'
+import type { OutsideWorkRouteView, OutsideWorkView } from '../../shared/types/outside-works'
 
 export type OutsideWriteAnswer =
   | { outcome: 'drafted'; work: OutsideWorkView }
@@ -118,7 +86,10 @@ function statusOf(w: OutsideWorkRow): string {
         : `相手の側で問い合わせが動いたため止めました（${w.stopCode ?? '理由不明'}）`
     case 'needs_person': return w.stopCode === 'unknown-result'
       ? '下書きが作れたか分かりません。相手の側で確かめてから「確かめる」を押してください'
-      : `相手に断られました（${w.stopCode ?? '理由不明'}）。人が確かめてください`
+      : w.stopCode === 'TIME_LIMIT' ? 'AI の時間（15分）が来たため止めました。人が確かめてください'
+        : w.stopCode === 'AI_LEFT_IT' ? 'AI は下書きを残しませんでした。人が確かめてください'
+          : w.stopCode === 'AI_RUN_STOPPED' ? 'AI が途中で止まりました。人が確かめてください'
+            : `相手に断られました（${w.stopCode ?? '理由不明'}）。人が確かめてください`
     case 'closed': return '人が片付けました'
     default: return '止まっています'
   }
@@ -186,14 +157,38 @@ export function createOutsideWorks(deps: OutsideWorkDeps) {
       && gate.mayRunAt(member, { kind: 'ai' }, read.who, {}, '', { pluginId, recordId: null })
   }
 
-  async function routeProblem(companyId: string, pluginId: string, work: string, route: { enabled: boolean; responsibleUserId: string } | null): Promise<OutsideWorkRouteView['problem']> {
+  async function routeProblem(companyId: string, pluginId: string, work: string, route: { enabled: boolean; responsibleUserId: string; dailyCap: number } | null): Promise<OutsideWorkRouteView['problem']> {
     if (!route) return 'not-set'
     if (!route.enabled) return 'off'
     const active = await plugins.active(companyId, pluginId)
     if (!active.ok) return 'plugin-not-running'
     const kind = own(active.plugin.manifest.works, work)
-    return kind && responsibleAllowed(companyId, pluginId, active.plugin.manifest, kind, route.responsibleUserId) ? null : 'responsible-not-allowed'
+    if (!kind || !responsibleAllowed(companyId, pluginId, active.plugin.manifest, kind, route.responsibleUserId)) return 'responsible-not-allowed'
+    return capReached(companyId, pluginId, work, route) ? 'daily-cap-reached' : null
   }
+
+  /** Where the company day began (company time), as an instant: the day's cap counts from there. */
+  function dayStart(): string {
+    const day = companyNow(clock.nowMs(), DEFAULT_COMPANY_TIME_ZONE).slice(0, 10)
+    return new Date(companyTimeMs(`${day}T00:00`, DEFAULT_COMPANY_TIME_ZONE)).toISOString()
+  }
+  const madeToday = (companyId: string, pluginId: string, work: string) => companyData.forCompany(companyId).outsideWorks.eventWorksSince(pluginId, work, dayStart())
+  function capReached(companyId: string, pluginId: string, work: string, route: { dailyCap?: number }): boolean {
+    return madeToday(companyId, pluginId, work) >= (route.dailyCap ?? OUTSIDE_WORK_DAILY_CAP_DEFAULT)
+  }
+
+  /** A run past its hard limit (first claim + `OUTSIDE_WORK_RUN_LIMIT_MS`). */
+  function overdue(companyId: string, runId: string): boolean {
+    const run = companyData.forCompany(companyId).aiRuns.byId(runId)
+    return !!run && Date.parse(run.createdAt) + OUTSIDE_WORK_RUN_LIMIT_MS <= clock.nowMs()
+  }
+  /** The time limit ended it: the work waits for a person (`TIME_LIMIT`), from open only (a draft left stays drafted). */
+  function endForTime(companyId: string, workId: string): void {
+    const store = companyData.forCompany(companyId).outsideWorks
+    const w = store.work(workId)
+    if (w && w.state === 'open') store.changeWork(w.id, { state: 'open', attempt: w.attempt }, { state: 'needs_person', stopCode: 'TIME_LIMIT' }, clock.now())
+  }
+  const TIME_LIMIT = () => refuse('conflict', 'AI の時間（15分）が来たため止めました', { code: 'WORK_TIME_LIMIT' })
 
   /**
    * The AI's run is this work's own run on its responsible member's PC (outside-works.md "The responsible member's PC"): only
@@ -239,7 +234,14 @@ export function createOutsideWorks(deps: OutsideWorkDeps) {
     async resolve(member, subject, step) {
       if (subject.kind !== 'outside-work' || step !== OUTSIDE_WORK_RUN_STEP) return refuse('not-found', NOT_FOUND.error, { code: NOT_FOUND.code })
       const found = await runnable(member as Member, subject.id)
-      return found.ok ? ok({ pin: null }) : found.refusal
+      if (!found.ok) return found.refusal
+      // Its run left past the time limit (the PC closed in the middle): the work goes to a person, never run again.
+      const left = companyData.forCompany(member.companyId).aiRuns.runsOf({ kind: 'outside-work', id: subject.id }).find(r => r.closedAt === null)
+      if (left && overdue(member.companyId, left.id)) {
+        endForTime(member.companyId, subject.id)
+        return TIME_LIMIT()
+      }
+      return ok({ pin: null })
     },
     claimed(member, run) {
       // In the claim's transaction: still open and theirs (closed by a person, or drafted, meanwhile → the claim rolls back).
@@ -255,12 +257,18 @@ export function createOutsideWorks(deps: OutsideWorkDeps) {
       const store = companyData.forCompany(member.companyId).outsideWorks
       const w = store.work(run.subject.id)
       if (w && w.state === 'open') {
-        store.changeWork(w.id, { state: 'open', attempt: w.attempt }, { state: 'needs_person', stopCode: run.state === 'done' ? 'AI_LEFT_IT' : 'AI_RUN_STOPPED' }, clock.now())
+        const code = companyData.forCompany(member.companyId).aiRuns.byId(run.id)?.failureCode === 'TIME_LIMIT' || overdue(member.companyId, run.id) ? 'TIME_LIMIT'
+          : run.state === 'done' ? 'AI_LEFT_IT' : 'AI_RUN_STOPPED'
+        store.changeWork(w.id, { state: 'open', attempt: w.attempt }, { state: 'needs_person', stopCode: code }, clock.now())
       }
       return null
     },
     routeRefusal(member, run, route, params) {
       if (run.step !== OUTSIDE_WORK_RUN_STEP) return notInStep()
+      if (overdue(member.companyId, run.id)) {
+        endForTime(member.companyId, run.subject.id)
+        return notInStep()
+      }
       if ((AI_TURN_BASE_ROUTES as readonly string[]).includes(route)) return null
       const own = (route === 'POST /outside-works/:workId/read' || route === 'POST /outside-works/:workId/write') && params.workId === run.subject.id
       if (!own) return notInStep()
@@ -268,6 +276,10 @@ export function createOutsideWorks(deps: OutsideWorkDeps) {
       return w && w.responsibleUserId === member.userId ? null : notInStep()
     },
     renewRefusal(member, run) {
+      if (overdue(member.companyId, run.id)) {
+        endForTime(member.companyId, run.subject.id)
+        return TIME_LIMIT()
+      }
       // Closed or stopped by a person meanwhile: the app stops its AI.
       const w = companyData.forCompany(member.companyId).outsideWorks.work(run.subject.id)
       return w && w.responsibleUserId === member.userId && (w.state === 'open' || w.state === 'drafted') ? null : WORK_GONE()
@@ -430,7 +442,8 @@ export function createOutsideWorks(deps: OutsideWorkDeps) {
           for (const route of stored.filter(r => r.pluginId === install.pluginId)) {
             out.push({
               pluginId: route.pluginId, work: route.work, label: route.work, startOn: [], responsibleUserId: route.responsibleUserId,
-              enabled: route.enabled, enabledAt: route.enabled ? route.enabledAt : null, problem: route.enabled ? 'plugin-not-running' : 'off',
+              enabled: route.enabled, enabledAt: route.enabled ? route.enabledAt : null, dailyCap: route.dailyCap,
+              madeToday: madeToday(member.companyId, route.pluginId, route.work), waiting: 0, problem: route.enabled ? 'plugin-not-running' : 'off',
             })
           }
           continue
@@ -441,6 +454,8 @@ export function createOutsideWorks(deps: OutsideWorkDeps) {
           out.push({
             pluginId: install.pluginId, work: name, label: kind.label, startOn: [...kind.startOn],
             responsibleUserId: route?.responsibleUserId ?? null, enabled: route?.enabled ?? false, enabledAt: route?.enabled ? route.enabledAt : null,
+            dailyCap: route?.dailyCap ?? OUTSIDE_WORK_DAILY_CAP_DEFAULT, madeToday: madeToday(member.companyId, install.pluginId, name),
+            waiting: route?.enabled ? store.waitingEvents(active.plugin.connectorId, active.plugin.connectionId, kind.startOn, route.enabledAt) : 0,
             problem: await routeProblem(member.companyId, install.pluginId, name, route),
           })
         }
@@ -454,14 +469,17 @@ export function createOutsideWorks(deps: OutsideWorkDeps) {
      */
     async setRoute(member: Member, pluginId: string, work: string, body: unknown): Promise<Outcome<{ routes: OutsideWorkRouteView[] }>> {
       if (!hasFullAccess(member.role)) return refuse('forbidden', '仕事の行き先を決めるのは、持ち主と管理者だけです')
-      if (!isObj(body) || typeof body.responsibleUserId !== 'string' || typeof body.enabled !== 'boolean') return refuse('bad-request', 'Body: { responsibleUserId, enabled }')
+      if (!isObj(body) || typeof body.responsibleUserId !== 'string' || typeof body.enabled !== 'boolean') return refuse('bad-request', 'Body: { responsibleUserId, enabled, dailyCap? }')
+      if (body.dailyCap !== undefined && !(Number.isInteger(body.dailyCap) && (body.dailyCap as number) >= 1 && (body.dailyCap as number) <= OUTSIDE_WORK_DAILY_CAP_MAX)) {
+        return refuse('bad-request', `1日の上限は 1〜${OUTSIDE_WORK_DAILY_CAP_MAX} の整数です`, { code: 'DAILY_CAP_INVALID' })
+      }
       const store = companyData.forCompany(member.companyId).outsideWorks
       const before = typeof pluginId === 'string' && typeof work === 'string' ? store.route(pluginId, work) : null
       // Turning a stored route off always works (its member left, the plugin stopped): nothing to check.
       if (!body.enabled && before) {
         const at = clock.now()
         transactions.run(() => {
-          store.setRoute({ ...before, enabled: false, updatedAt: at, updatedBy: member.userId })
+          store.setRoute({ ...before, enabled: false, dailyCap: (body.dailyCap as number | undefined) ?? before.dailyCap, updatedAt: at, updatedBy: member.userId })
           companyData.forCompany(member.companyId).plugins.addHistory({
             id: ids.newId(), pluginId, action: 'work-route', at, by: member.userId,
             change: JSON.stringify({ work, responsibleUserId: before.responsibleUserId, enabled: false, before: { responsibleUserId: before.responsibleUserId, enabled: before.enabled } }),
@@ -489,10 +507,14 @@ export function createOutsideWorks(deps: OutsideWorkDeps) {
       const at = clock.now()
       const enabledAt = body.enabled && before?.enabled ? before.enabledAt : at
       transactions.run(() => {
-        store.setRoute({ pluginId, work, responsibleUserId: body.responsibleUserId as string, enabled: body.enabled as boolean, enabledAt, updatedAt: at, updatedBy: member.userId })
+        const dailyCap = (body.dailyCap as number | undefined) ?? before?.dailyCap ?? OUTSIDE_WORK_DAILY_CAP_DEFAULT
+        store.setRoute({ pluginId, work, responsibleUserId: body.responsibleUserId as string, enabled: body.enabled as boolean, enabledAt, dailyCap, updatedAt: at, updatedBy: member.userId })
         companyData.forCompany(member.companyId).plugins.addHistory({
           id: ids.newId(), pluginId, action: 'work-route', at, by: member.userId,
-          change: JSON.stringify({ work, responsibleUserId: body.responsibleUserId, enabled: body.enabled, before: before ? { responsibleUserId: before.responsibleUserId, enabled: before.enabled } : null }),
+          change: JSON.stringify({
+            work, responsibleUserId: body.responsibleUserId, enabled: body.enabled, dailyCap,
+            before: before ? { responsibleUserId: before.responsibleUserId, enabled: before.enabled, dailyCap: before.dailyCap } : null,
+          }),
         })
       })
       return this.routes(member)
@@ -508,6 +530,11 @@ export function createOutsideWorks(deps: OutsideWorkDeps) {
      */
     async routeEvents(companyId: string): Promise<number> {
       const store = companyData.forCompany(companyId).outsideWorks
+      // A run past its time limit that nobody ended (its app gone): its work waits for a person.
+      for (const w of store.openEventWorks(LIST_LIMIT)) {
+        const live = companyData.forCompany(companyId).aiRuns.runsOf({ kind: 'outside-work', id: w.id }).find(r => r.closedAt === null)
+        if (live && overdue(companyId, live.id)) endForTime(companyId, w.id)
+      }
       let made = 0
       for (const route of store.routes()) {
         if (!route.enabled) continue
@@ -527,6 +554,8 @@ export function createOutsideWorks(deps: OutsideWorkDeps) {
               // Only a work on the same connection (another outside account's same id names something else) and of the
               // route's responsible member now (a work left with someone else is never fed more).
               const open = store.openWorkAbout(route.pluginId, route.work, subject, plugin.connectionId, route.responsibleUserId)
+              // The day's cap (counted in the write's transaction): over it this event and the ones after it wait, in order.
+              if (!open && store.eventWorksSince(route.pluginId, route.work, dayStart()) >= route.dailyCap) throw new CapReached()
               const workId = open?.id ?? ids.newId()
               if (!open) {
                 store.add({
@@ -539,6 +568,7 @@ export function createOutsideWorks(deps: OutsideWorkDeps) {
               if (!open) made++
             })
           } catch (err) {
+            if (err instanceof CapReached) break
             if (err instanceof RouteRaced) continue
             // One event that cannot be taken never holds up the rest of the company's clock: set aside, never retried.
             log?.('Outside work routing: an event could not be taken', err, { company: companyId, event: e.id })
@@ -624,6 +654,10 @@ export function createOutsideWorks(deps: OutsideWorkDeps) {
     done('refused', code, { state: 'needs_person', stopCode: code ?? `status-${a.status ?? 'unknown'}` })
     return { outcome: 'refused', code, work: view() }
   }
+}
+
+class CapReached extends Error {
+  constructor() { super('daily cap reached'); this.name = 'CapReached' }
 }
 
 class RouteRaced extends Error {
