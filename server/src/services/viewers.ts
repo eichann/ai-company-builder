@@ -46,6 +46,15 @@ export interface ViewersDeps {
 /** The one answer for every path that is not answered (owner decision B: nothing tells them apart). */
 const NOBODY: CanOpenAnswer = Object.freeze({ canOpen: [], linkable: false }) as CanOpenAnswer
 
+/**
+ * The folders a member can see: a private folder they cannot read (and every rule inside it) is not there, so a path
+ * inside one is judged exactly like a path that does not exist — asking cannot tell it is private, nor name it.
+ */
+function visibleScopes(member: Member, all: ScopeWithRules[]): ScopeWithRules[] {
+  const hidden = all.filter(s => s.repoId !== null && !canReadPrivateScope(s, member.userId, member.role))
+  return all.filter(s => !hidden.some(h => isSameOrAncestorPath(h.path, s.path)))
+}
+
 const isObject = (v: unknown): v is Record<string, unknown> => !!v && typeof v === 'object' && !Array.isArray(v)
 const stringList = (v: unknown, max: number): string[] | null | 'too-many' => {
   if (v === undefined) return []
@@ -81,8 +90,7 @@ export function createViewersService(deps: ViewersDeps) {
       const handle = deps.companyData.forCompany(member.companyId)
       const all = handle.scopes.listWithRules()
       // The folders the caller can see: an unreadable private folder (and every rule inside it) is not there.
-      const hidden = all.filter(s => s.repoId !== null && !canReadPrivateScope(s, member.userId, member.role))
-      const scopes = all.filter(s => !hidden.some(h => isSameOrAncestorPath(h.path, s.path)))
+      const scopes = visibleScopes(member, all)
 
       const members = deps.memberships.listByCompany(member.companyId)
       const readers: Array<{ userId: string; reader: RecordReader }> = members.map(m => ({
@@ -194,10 +202,12 @@ export function createViewersService(deps: ViewersDeps) {
     /**
      * POST …/viewers/can-open { path, userIds } (とまり design N19, piece U5: 「人に見てもらう」): which of the asked members
      * could open a file the caller reads — told to the caller alone, ids only (names come from the member list the caller
-     * already has). Every path the caller does not read (a private folder they are not in, a place denied, one that is
-     * not there), a `.personal/` one (on the caller's Mac only) and a company without the shared folder (a path on one
-     * PC) answer exactly `NOBODY`, so the answer never tells them apart nor names a place. Readers are `recordReader`
-     * over every folder — the caller reads every private folder above the path, so nothing hidden from them is used.
+     * already has). Judged, like `labels`' files, **over the folders the caller can see** (`visibleScopes`): a path inside
+     * a private folder the caller does not read is answered exactly as the same path would be if that folder did not
+     * exist — the place around it decides — so neither `canOpen` nor `linkable` tells it is private (Codex review: judged
+     * over every folder, a hidden one answered nobody while a missing path beside it answered its department).
+     * A path the caller does not read otherwise (a place denied: as `labels` leaves it out), a `.personal/` one (on the
+     * caller's Mac only) and a company without the shared folder (a path on one PC) answer `NOBODY`.
      * `linkable`: a やること may link it (never a file inside a private folder: records.md "Linking files later").
      */
     canOpen(member: Member, body: unknown): Outcome<CanOpenAnswer> {
@@ -210,14 +220,14 @@ export function createViewersService(deps: ViewersDeps) {
       const path = fileLinkPath(body.path)
       if (path === null || isPersonalPath(path)) return ok(NOBODY)
       if (deps.hasCompanyFolder && !deps.hasCompanyFolder(member.companyId)) return ok(NOBODY)
-      const all = deps.companyData.forCompany(member.companyId).scopes.listWithRules()
-      if (!recordReader(member, all).file(path)) return ok(NOBODY)
+      const scopes = visibleScopes(member, deps.companyData.forCompany(member.companyId).scopes.listWithRules())
+      if (!recordReader(member, scopes).file(path)) return ok(NOBODY)
       const roles = new Map(deps.memberships.listByCompany(member.companyId).map(m => [m.user_id, m.role]))
       const canOpen = userIds.filter(userId => {
         const role = roles.get(userId)
-        return role !== undefined && recordReader({ companyId: member.companyId, userId, role }, all).file(path)
+        return role !== undefined && recordReader({ companyId: member.companyId, userId, role }, scopes).file(path)
       })
-      return ok({ canOpen, linkable: findPrivateScope(all, path) === null })
+      return ok({ canOpen, linkable: findPrivateScope(scopes, path) === null })
     },
   }
 }

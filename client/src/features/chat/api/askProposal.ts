@@ -39,7 +39,7 @@ export async function pressAskProposal(card: AskProposalCardRef, title: string, 
   if (made) return { kind: 'already', recordId: made }
   // 「人に見てもらう」 (U5): the person must still be able to open the document, and a やること must be able to link it —
   // asked again now (the server's answer, never the card's), so a change since the card was drawn creates nothing.
-  const material = card.material ?? null
+  const material = card.material ?? null // only the member's own 「人に見てもらう」 card has one (in memory)
   if (material !== null) {
     let open
     try { open = await port.canMembersOpen(card.companyId, material, [card.assignee]) } catch { open = null }

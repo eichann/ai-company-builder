@@ -172,11 +172,10 @@ test('「人に見てもらう」: the press asks again whether the person can o
   assert.equal(JSON.stringify(plain.created).includes('files'), false)
 })
 
-test('「人に見てもらう」: the document is a company path, never `.personal/` or outside; where it is seen comes from its department', () => {
-  assert.deepEqual(readAskProposalCard(SHOW), SHOW)
-  for (const material of ['営業部/.personal/下書き.md', '/Users/me/x.md', '../x.md', 3]) {
-    assert.equal(readAskProposalCard({ ...SHOW, material }), undefined, String(material))
-  }
+test('「人に見てもらう」: a stored card never brings a document back; where it is seen comes from its department', () => {
+  const stored = readAskProposalCard(SHOW)
+  assert.equal(stored?.title, SHOW.title)
+  assert.equal(stored && "material" in stored, false)
   assert.deepEqual(showPlaceOf('営業部/資料/提案.md'), { folder: '営業部' })
   assert.deepEqual(showPlaceOf('全体メモ.md'), { wholeCompany: true })
 })

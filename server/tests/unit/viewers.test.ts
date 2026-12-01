@@ -195,12 +195,16 @@ describe('which members could open a file (canOpen, U5)', () => {
     expect(can('abe', '人事/面談/メモ.md')).toEqual({ canOpen: ['owner', 'abe'], linkable: false })
   })
 
-  it('a path the caller does not read answers exactly what a bad path answers — and names nothing', () => {
-    const inside = viewers.canOpen(m('tanaka'), { path: '営業部/顧客A/見積.md', userIds: PEOPLE })
-    const bad = viewers.canOpen(m('tanaka'), { path: '../etc/passwd', userIds: PEOPLE })
-    expect(inside).toEqual(bad)
-    expect(inside).toEqual({ ok: true, value: { canOpen: [], linkable: false } })
-    expect(JSON.stringify(inside)).not.toContain('顧客A')
+  it('a private folder the caller does not read answers exactly what a missing path beside it answers — and names nothing', () => {
+    for (const ids of [PEOPLE, [], ['abe'], ['tanaka']]) {
+      const inside = viewers.canOpen(m('tanaka'), { path: '営業部/顧客A/見積.md', userIds: ids })
+      const missing = viewers.canOpen(m('tanaka'), { path: '営業部/まだない/見積.md', userIds: ids })
+      expect(inside).toEqual(missing)
+      expect(JSON.stringify(inside)).not.toContain('顧客A')
+    }
+    // The same path asked by a reader of the folder is answered as it is.
+    expect(can('sato', '営業部/顧客A/見積.md')).toEqual({ canOpen: ['owner', 'abe', 'sato'], linkable: false })
+    expect(viewers.canOpen(m('tanaka'), { path: '../etc/passwd', userIds: PEOPLE })).toEqual({ ok: true, value: { canOpen: [], linkable: false } })
   })
 
   it('a `.personal/` file (on the caller’s Mac only) and a company without the shared folder: nobody', () => {
@@ -218,6 +222,8 @@ describe('which members could open a file (canOpen, U5)', () => {
     conn.prepare("INSERT INTO scope_rules (company_id, id, scope_id, subject_type, subject_id, can_read, can_write, created_at) VALUES (?, 'c-e', 's-closed', 'everyone', NULL, 1, 1, ?)").run(CO, TS)
     conn.prepare("INSERT INTO scope_rules (company_id, id, scope_id, subject_type, subject_id, can_read, can_write, created_at) VALUES (?, 'c-t', 's-closed', 'user', 'tanaka', 0, 0, ?)").run(CO, TS)
     expect(can('sato', '人事/規程/就業.md').canOpen).toEqual(['owner', 'abe', 'sato', 'suzuki'])
+    // The member denied it learns nothing about who reads it (as 見られる人 leaves such a file out).
+    expect(can('tanaka', '人事/規程/就業.md')).toEqual({ canOpen: [], linkable: false })
     expect(viewers.canOpen(m('sato'), { path: '営業部/a.md', userIds: Array.from({ length: 201 }, (_, i) => `u${i}`) })).toMatchObject({ ok: false, kind: 'bad-request' })
     expect(viewers.canOpen(m('sato'), { path: '営業部/a.md' })).toEqual({ ok: true, value: { canOpen: [], linkable: true } })
     expect(viewers.canOpen(m('sato'), { userIds: [] })).toMatchObject({ ok: false, kind: 'bad-request' })

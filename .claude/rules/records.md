@@ -1614,13 +1614,17 @@ server build reads every new row the same way. What changes is what a **create**
 - **Which members could open a file** (とまり design N19, piece U5: 「人に見てもらう…」 after a review offers only them):
   `POST /api/companies/:id/viewers/can-open { path, userIds }` (any member, session; ≤ 200 ids, 400 beyond) →
   `CanOpenAnswer { canOpen, linkable }` (`shared/types/viewers.ts`, `viewers.canOpen`): the asked ids whose
-  `recordReader` (over every folder) reads the file — answered **only for a file the caller reads**. A path the caller
-  does not read (a private folder they are not in, a place denied, a path that is not there), a bad path, a `.personal/`
-  one (on the caller's Mac only) and a company without the shared folder all answer exactly `{ canOpen: [], linkable:
-  false }`, so nothing tells them apart and no place is named (owner decision B); a non-member is never in it; ids only
-  (names come from the member list the caller already has). `linkable`: a やること may link it (not inside a private
+  `recordReader` reads the file, judged — like 見られる人's files — **over the folders the caller can see** (`visibleScopes`):
+  a private folder the caller does not read is not there, so a path inside it is answered exactly as a path that does not
+  exist at that spot (its department decides; Codex and independent review: judged over every folder, a hidden folder's
+  path answered nobody / not linkable while a missing sibling answered its department — a way to confirm a private folder
+  by guessing its name). Answered only for a file the caller reads so judged: a place denied to the caller, a bad path, a
+  `.personal/` one (on the caller's Mac only) and a company without the shared folder answer `{ canOpen: [], linkable:
+  false }`; no place is ever named (owner decision B); a non-member is never in it; ids only (names come from the member
+  list the caller already has). `linkable`: a やること may link it (not inside a private
   folder, "Linking files later"). Told to the asking member alone; nothing is stored or notified. Tests:
-  `server/tests/unit/viewers.test.ts` 「which members could open a file (canOpen, U5)」 (each guard mutation-checked),
+  `server/tests/unit/viewers.test.ts` 「which members could open a file (canOpen, U5)」 (a hidden private folder's path equals
+  a missing sibling's for any ids asked; each guard mutation-checked),
   the permission matrix row.
 - App: IPC `viewers:get(companyId, { records?, files? })` → `ViewersResult`; `viewers:canOpen(companyId, companyPath,
   userIds)` → `CanOpenResult` (a company path only — `fileLinkPath` — never sent otherwise; only ids that were asked and
