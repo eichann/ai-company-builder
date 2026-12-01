@@ -28,7 +28,7 @@ import { services } from '../../src/composition'
 import { createJobService, type JobService } from '../../src/services/jobs'
 import { createJobOccurrences, type JobOccurrences } from '../../src/services/job-occurrences'
 import { createRestorePause, RESTORE_ACTOR } from '../../src/services/restore-pause'
-import { COMPANY_RESTORED_TEXT } from '../../src/services/notifications'
+import { companyRestoredText } from '../../src/services/outside-words'
 import { createServiceRecordWriter } from '../../src/services/record-engine'
 import { sqliteCompanyData } from '../../src/adapters/sqlite/company-data'
 import { sqliteMembershipRepository } from '../../src/adapters/sqlite/memberships'
@@ -37,6 +37,8 @@ import { sqliteTransactions } from '../../src/adapters/sqlite/transactions'
 import { randomIds } from '../../src/adapters/system'
 
 const CO = 'restored-co'
+// The company has no connector: the notice names 「つなぎ先」 (restore-notice-names.test.ts names them).
+const COMPANY_RESTORED_TEXT = companyRestoredText([])
 const TS = '2026-11-01T00:00:00.000Z'
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type Json = any

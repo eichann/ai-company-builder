@@ -32,6 +32,7 @@ paths:
   - "server/src/ports/connector-wire.ts"
   - "server/src/adapters/crm-hubspot.ts"
   - "server/src/services/outside-words.ts"
+  - "shared/core/outside-words.ts"
   - "shared/testing/service-names.ts"
   - "server/src/services/plugin-import.ts"
   - "server/tests/unit/plugin-connector.test.ts"
@@ -1150,7 +1151,7 @@ company never reaches any of it: the store knows a company only from
 - **`auto` needs a recorded acknowledgement** (owner, 2026-10-31): saving (or restoring) a
   mapping in which a field would write automatically needs `acknowledgeAuto: [field…]` — the
   admin confirms 「この欄の変更をきっかけに動く HubSpot のワークフローがないか確かめました」
-  (`outsideWords(…).autoAcknowledgement`, `services/outside-words.ts`); else 400 `AUTO_NEEDS_ACKNOWLEDGEMENT` with the fields. Stored per field
+  (`outsideWords(…).autoAcknowledgement`, `shared/core/outside-words.ts`); else 400 `AUTO_NEEDS_ACKNOWLEDGEMENT` with the fields. Stored per field
   and outside property with who and when (`plugin_policy_acks`, history `acknowledge`); a field
   moved to another property needs a new one. A plugin whose automatic field lacks one does not
   run (`auto-not-acknowledged`; e.g. the package's recommended defaults right after install).
@@ -1476,7 +1477,7 @@ speaks goes in its declaration, or, when a declaration cannot say it, in one ada
 (`ports/connector-wire.ts` ← `adapters/crm-hubspot.ts`); a feature asks a capability ("a connector
 that can provide contacts"); a member reads the service's **display name**.
 
-- **The display name** (`services/outside-words.ts` `outsideName`): the key broker's label of a
+- **The display name** (`shared/core/outside-words.ts` `outsideName`, re-exported by `services/outside-words.ts`; one copy for the server and the app): the key broker's label of a
   built-in service (`builtinBrokerService(service).label`: 「HubSpot」), else the connector
   declaration's `label`. `plugins.outsideLabel(companyId, pluginId)` finds it for a connector or a
   business plugin's connector — from the installed versions on the shelf, else the newest the company
@@ -1487,7 +1488,16 @@ that can provide contacts"); a member reads the service's **display name**.
   and writes that failed, a stale approval, the auto acknowledgement — and `notAConnectorText`.
   For 「HubSpot」 each reads word for word as the hard-coded text it replaced (test
   `tests/unit/outside-words.test.ts`); a contract-3 connector's 「いまは … とつながっていません」 now
-  names its own service (it said HubSpot before).
+  names its own service (it said HubSpot before). The app's chat card says the server's undo
+  notice from its own `systemLabel` (`client/shared/plugin-operations.ts` `appliedNotice`, 「つなぎ先」 when it has none).
+- **A restore's sentences** (owner decision after D13, 2026-12-01; deployment.md "After a restore"): the bell's
+  `company_restored` and the emergency stop's reason name the company's installed connectors by display name
+  (`companyRestoredText` / `restoreStopReason`, `plugins.connectorNames`, bound as `connectorNamesOf` in
+  composition.ts), 「つなぎ先」 when there are none; with the built-in HubSpot connector word for word as before
+  (`tests/integration/restore-notice-names.test.ts`, mutation-checked: each binding).
+- **「会議のあと」 (4b-4, removable)** keeps the stored write target `hubspot` (its files on members' PCs) and its one
+  display name in one place each (`SET_WATCH_OUTSIDE_TARGET`, `SET_WATCH_OUTSIDE_LABEL`, `client/shared/ai-turn-steps/set-watch.ts`):
+  the screen is not told the connector's label yet.
 - **The guard**: `server/tests/unit/no-service-names.test.ts` (services, routes, ports, lib,
   `shared/core`, `shared/types`) and `client/tests/no-service-names.test.ts` (the app, tests not scanned) fail on any
   mention of a name in `SERVICE_NAMES` (`shared/testing/service-names.ts`: `hubspot`, `lstep`,

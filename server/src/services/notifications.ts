@@ -53,12 +53,8 @@ import { recordReader } from './record-access'
 import type { RecordChange } from './record-engine'
 import { currentTypes } from './record-index'
 import { waitingFor } from './records'
+import { companyRestoredText } from './outside-words'
 
-/**
- * `company_restored` (deployment.md "After a restore"): what an owner / admin reads after the company's data was
- * put back from a backup. Plain words: what was stopped, what to check, how to resume.
- */
-export const COMPANY_RESTORED_TEXT = '会社のデータをバックアップから戻したため、定期の仕事と AI を止めました。戻す前にもう済んでいた仕事（送ったメール・Google Drive に置いたファイル・HubSpot への書き込みなど）がないか確かめてから、管理画面で「定期の仕事」と「AI の緊急停止」を元に戻してください'
 
 /**
  * The mark (`action`) of a stop notice brought back once because its chain stayed stopped (`job_chain_stopped`, jobs.md
@@ -121,6 +117,11 @@ export interface NotificationServiceDeps {
   timeZoneOf?: (companyId: string) => string
   /** The company's own days off (`YYYY-MM-DD`, task settings): an overdue notice waits for a business morning. */
   holidaysOf?: (companyId: string) => string[]
+  /**
+   * The display names of the company's connectors (`outsideName`): `company_restored` names them as the work outside
+   * to check (`companyRestoredText`, deployment.md "After a restore"). Absent or none → 「つなぎ先」.
+   */
+  connectorNamesOf?: (companyId: string) => string[]
   /**
    * Stage 3 (E-26): Slack DMs for important notices plug in here
    * (services/slack-notices.ts, wired in composition.ts) — called with the
@@ -410,11 +411,14 @@ export const AI_CHANGES_NAMED = 3
 export function createNotificationService(deps: NotificationServiceDeps) {
   const { companyData, clock } = deps
 
-  /** `company_restored` as the bell shows it (also while records are off); a Mac notification while unread. */
-  function restoredItem(r: NotificationRow): NotificationItem {
+  /**
+   * `company_restored` as the bell shows it (also while records are off); a Mac notification while unread. Built when
+   * read (deployment.md "After a restore"): what was stopped, what to check — the company's connectors by name —, how to resume.
+   */
+  function restoredItem(r: NotificationRow, companyId: string): NotificationItem {
     const read = r.readAt !== null
     return {
-      id: r.id, kind: 'company_restored', recordId: '', recordType: '', recordTitle: '', version: 0, text: COMPANY_RESTORED_TEXT, createdAt: r.createdAt, read,
+      id: r.id, kind: 'company_restored', recordId: '', recordType: '', recordTitle: '', version: 0, text: companyRestoredText(deps.connectorNamesOf?.(companyId) ?? []), createdAt: r.createdAt, read,
       ...(read ? {} : { desktop: { title: '会社のデータをバックアップから戻しました', body: '定期の仕事と AI を止めています。確かめてから元に戻してください' } }),
     }
   }
@@ -966,7 +970,7 @@ export function createNotificationService(deps: NotificationServiceDeps) {
         const kinds = kindsOf(handle, member.userId)
         const rows = handle.notifications.list(member.userId, ROWS_READ)
           .filter(r => isNotificationKind(r.kind) && kinds[r.kind] && r.kind === 'company_restored' && r.recordId === '' && hasFullAccess(member.role))
-        const items = rows.slice(0, NOTIFICATION_LIST_MAX).map(r => restoredItem(r))
+        const items = rows.slice(0, NOTIFICATION_LIST_MAX).map(r => restoredItem(r, member.companyId))
         return ok({ available: false, unread: rows.filter(r => r.readAt === null).length, items })
       }
       const reader = recordReader(member, handle.scopes.listWithRules())
@@ -1073,7 +1077,7 @@ export function createNotificationService(deps: NotificationServiceDeps) {
           const why = job.reason === 'OWNER_LEFT' ? '責任者が会社を離れました。新しい責任者を決めてください' : '責任者の権限が変わり、仕事の範囲に足りなくなりました'
           return { id: r.id, kind: r.kind, recordId: '', recordType: '', recordTitle: '', version: 0, text: `定期の仕事「${job.name}」を止めました：${why}`, createdAt: r.createdAt, read, ...settledMark(r, { jobState: job.state }) }
         }
-        if (r.kind === 'company_restored') return restoredItem(r)
+        if (r.kind === 'company_restored') return restoredItem(r, member.companyId)
         if (r.kind === 'job_chain_stopped') {
           const job = chainStopped(r) as { name: string; why: string }
           // Brought back once because it stayed stopped: since when (the stop's day, from its key), in company time.

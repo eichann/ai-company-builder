@@ -1,4 +1,5 @@
 import { appCardKind } from './app-card'
+import { OUTSIDE_FALLBACK, outsideWords } from '../../shared/core/outside-words'
 import type { PluginFieldValue, PluginOperationRecordView } from '../../shared/types/plugins'
 
 /**
@@ -15,7 +16,7 @@ import type { PluginFieldValue, PluginOperationRecordView } from '../../shared/t
  *
  * Milestone 4 adds creates (`corporate-sales__log_meeting`, `corporate-sales__create_deal`):
  * the card (`kind: 'create'`) shows what was made (title, time); a create
- * whose answer was lost is never re-sent — 「HubSpot で確かめてください」 and
+ * whose answer was lost is never re-sent — 「<the outside system> で確かめてください」 and
  * 「もう一度確かめる」 (the server looks it up by ACB's correlation value); one
  * that needs approval says nothing was made yet.
  */
@@ -55,7 +56,7 @@ export interface PluginOperationCard {
   companyId: string
   conversationId: string | null
   pluginId: string
-  /** The outside system's name (HubSpot). */
+  /** The outside system's display name (the connector's label, from the server). */
   systemLabel: string
   recordId: string
   recordTitle: string | null
@@ -79,11 +80,16 @@ export interface PluginOperationCard {
   needsApproval?: boolean
 }
 
-/** What the card always says next to an applied write (the server's UNDO_NOTICE, review §5.4). */
-export const UNDO_NOTICE_FALLBACK = 'HubSpot のワークフローや通知など、変更のあとに HubSpot 側で起きたことは元に戻りません。'
+/**
+ * What the card always says next to an applied write (review §5.4): the server's own sentence
+ * (`shared/core/outside-words.ts`, `undoNotice` / next to a create `createUndoNotice`), naming the card's
+ * outside system — 「つなぎ先」 when the card has no name.
+ */
+export function appliedNotice(card: Pick<PluginOperationCard, 'systemLabel' | 'kind'>): string {
+  const words = outsideWords(card.systemLabel || OUTSIDE_FALLBACK)
+  return card.kind === 'create' ? words.createUndoNotice : words.undoNotice
+}
 export const UNDO_BUTTON_LABEL = '変更前の値を書き戻す'
-/** Next to a create ACB made (the server's CREATE_UNDO_NOTICE). */
-export const CREATE_UNDO_NOTICE_FALLBACK = 'HubSpot のごみ箱に移します。作ったあとに HubSpot 側で起きたこと（ワークフローや通知など）は元に戻りません。'
 export const CREATE_UNDO_BUTTON_LABEL = '作ったものを取り消す'
 /** The labels of a create's content (ACB words of `log_meeting`'s slots). */
 export const CREATE_CONTENT_LABELS: Record<string, string> = { title: '件名', at: '日時', body: '内容', outcome: '結果' }

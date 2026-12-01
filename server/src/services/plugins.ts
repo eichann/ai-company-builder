@@ -493,6 +493,17 @@ export function createPluginService(deps: PluginServiceDeps) {
     /** A business plugin asked for a connector's settings (409 NOT_A_CONNECTOR). */
     notAConnector,
     /**
+     * The display names of the company's installed connectors (`outsideName`), on or off: the outside systems a
+     * restore's notice names as work that may already have been done (deployment.md "After a restore").
+     */
+    connectorNames(companyId: string): string[] {
+      const names = companyData.forCompany(companyId).plugins.installs().flatMap(i => {
+        const m = shelf.find(companyId, i.pluginId, i.version)?.pkg.manifest ?? shelf.packagesFor(companyId).filter(p => p.pkg.manifest.id === i.pluginId).at(-1)?.pkg.manifest
+        return m && m.role === 'connector' ? [outsideName(m)] : []
+      })
+      return [...new Set(names)]
+    },
+    /**
      * The display names of the company's installed connectors that can provide a record's contacts
      * (they declare the `contact` object with a `get`): what outbound mail calls the source, asked by
      * that capability (outbound-mail.md "Verified recipients"). Whether one reads now is decided per call.

@@ -17,7 +17,7 @@ import {
   type AfterMeetingChange, type AfterMeetingMark, type AfterMeetingNoteResult, type AfterMeetingRead, type AfterMeetingRun, type DealChoice, type ResultItem,
   type SetUpdateItem,
 } from '../../../shared/after-meeting'
-import { SET_WATCH_UPDATES_FILE } from '../../../shared/ai-turn-steps/set-watch'
+import { SET_WATCH_OUTSIDE_TARGET, SET_WATCH_UPDATES_FILE } from '../../../shared/ai-turn-steps/set-watch'
 import type { IpcRegistrar } from '../../ipc/registrar'
 
 export interface AfterMeetingDeps {
@@ -170,7 +170,7 @@ export function createAfterMeetingApi(deps: AfterMeetingDeps) {
 
   const dealsKept = new Map<string, { at: number; deals: DealChoice[] | null; meetingBundle: string | null }>()
   async function dealsOf(companyId: string, meetingId: string | null, items: readonly SetUpdateItem[]): Promise<{ deals: DealChoice[] | null; meetingBundle: string | null }> {
-    const named = [...new Set(items.filter(i => i.書き先 === 'hubspot').map(i => i.取引))]
+    const named = [...new Set(items.filter(i => i.書き先 === SET_WATCH_OUTSIDE_TARGET).map(i => i.取引))]
     if (named.length === 0) return { deals: null, meetingBundle: null }
     const key = `${companyId}\n${meetingId ?? ''}\n${named.join('\n')}`
     const kept = dealsKept.get(key)
@@ -186,7 +186,7 @@ export function createAfterMeetingApi(deps: AfterMeetingDeps) {
   }
 
   /**
-   * The 案件 a HubSpot 取引 may go to (owner FB #43), from what the server answers the member (it leaves out what they cannot
+   * The 案件 an outside 取引 may go to (owner FB #43), from what the server answers the member (it leaves out what they cannot
    * read): the meeting's own 案件, a 案件 the file names by id, the 案件 of the meeting's 相手, and those whose name holds a
    * 新規 取引's company name; open ones only. `deals: null` when no type of 案件 (a まとまり with 確度) is there; null when the
    * server is not reached.
