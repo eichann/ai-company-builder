@@ -670,6 +670,15 @@ describe("an outside work's limits: the day's cap and the run's time", () => {
     expect([state(a), state(b), state(c)]).toEqual(['routed', 'received', 'received'])
     expect(await routeView()).toMatchObject({ dailyCap: already + 1, madeToday: already + 1, waiting: 2, problem: 'daily-cap-reached' })
     expect(await works().routeEvents(CO)).toBe(0)
+    // Waiting is never dropped: the 30-day cleanup keeps an event still waiting for an enabled route.
+    const enabledAt = (db.prepare("SELECT enabled_at FROM outside_work_routes WHERE company_id = ? AND work = 'reply'").get(CO) as Json).enabled_at
+    db.prepare("UPDATE outside_work_routes SET enabled_at = ? WHERE company_id = ? AND work = 'reply'").run(new Date(Date.now() - 60 * 86_400_000).toISOString(), CO)
+    const receivedC = (db.prepare('SELECT received_at FROM outside_events WHERE company_id = ? AND id = ?').get(CO, c) as Json).received_at
+    db.prepare('UPDATE outside_events SET received_at = ? WHERE company_id = ? AND id = ?').run(new Date(Date.now() - 31 * 86_400_000).toISOString(), CO, c)
+    services.webhooks.expire(CO)
+    expect(state(c)).toBe('received')
+    db.prepare('UPDATE outside_events SET received_at = ? WHERE company_id = ? AND id = ?').run(receivedC, CO, c)
+    db.prepare("UPDATE outside_work_routes SET enabled_at = ? WHERE company_id = ? AND work = 'reply'").run(enabledAt, CO)
     await works().setRoute(owner, BUSINESS, 'reply', { responsibleUserId: 'ow-holder', enabled: true, dailyCap: already + 5 })
     expect(await works().routeEvents(CO)).toBe(2)
     expect([state(b), state(c)]).toEqual(['routed', 'routed'])

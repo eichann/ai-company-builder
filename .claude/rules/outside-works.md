@@ -102,7 +102,9 @@ an irreversible write**), has `{id}` in its path, or takes any `kind: id` input 
   event and the ones after it **wait** (`received`, in order; never dropped) until the next day or a higher cap; an event
   that joins an open work does not count. The route view says `dailyCap`, `madeToday`, `waiting` (events not taken yet)
   and `problem: 'daily-cap-reached'`.
-- **Retention** (`webhooks.md`): the 30-day cleanup never removes an event whose work is `open`, `stopped` or
+- **Retention** (`webhooks.md`): the 30-day cleanup never removes an event still waiting for an enabled route (state
+  `received`, of the route's `start_on` and connector as last set — `outside_work_routes.start_on` / `connector_id` —,
+  after its `enabled_at`), nor one whose work is `open`, `stopped` or
   `needs_person`.
 - **Who sees what** (design §9): `GET /outside-works?scope=mine` — the member's own works (as responsible);
   `scope=all` — owners / admins. Operational facts only (subject id, state, status, attempt, who started it, times):
@@ -152,7 +154,7 @@ the emergency stop are the run core's.
   minutes; retries included): after it every call of the token is refused (`NOT_IN_STEP`), the renew answers 409
   `WORK_TIME_LIMIT` and a re-claim the same, and the work goes to a person (`needs_person` `TIME_LIMIT`, 「AI の時間（15分）が
   来たため止めました」) — also by the server clock for a run nobody renews (`routeEvents`' sweep). A finish with
-  `TIME_LIMIT` (the app's stop) is that too. The app stops its AI a minute before, counted on the server's clock
+  `TIME_LIMIT` (the app's stop) is that too. Never while its draft is being sent (a `pending` write settles the work). The app stops its AI a minute before, counted on the server's clock
   (`createdAt` read through the claim's `updatedAt`), and starts nothing with less left.
 - **Who sees it**: the list (`GET /outside-works?scope=mine`) as before; the app's Settings → 「定期の仕事」 shows 「外から届いた仕事」
   with the server's words and 「片付ける」 for a stopped one (`OutsideWorks.tsx`, lazy-loaded).

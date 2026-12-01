@@ -186,7 +186,9 @@ export function createOutsideWorks(deps: OutsideWorkDeps) {
   function endForTime(companyId: string, workId: string): void {
     const store = companyData.forCompany(companyId).outsideWorks
     const w = store.work(workId)
-    if (w && w.state === 'open') store.changeWork(w.id, { state: 'open', attempt: w.attempt }, { state: 'needs_person', stopCode: 'TIME_LIMIT' }, clock.now())
+    // Never while its draft is being sent: that write settles the work itself (drafted, or a person reconciles).
+    if (!w || w.state !== 'open' || store.latestWrite(w.id)?.state === 'pending') return
+    store.changeWork(w.id, { state: 'open', attempt: w.attempt }, { state: 'needs_person', stopCode: 'TIME_LIMIT' }, clock.now())
   }
   const TIME_LIMIT = () => refuse('conflict', 'AI の時間（15分）が来たため止めました', { code: 'WORK_TIME_LIMIT' })
 
@@ -515,7 +517,10 @@ export function createOutsideWorks(deps: OutsideWorkDeps) {
       const enabledAt = body.enabled && before?.enabled ? before.enabledAt : at
       transactions.run(() => {
         const dailyCap = (body.dailyCap as number | undefined) ?? before?.dailyCap ?? OUTSIDE_WORK_DAILY_CAP_DEFAULT
-        store.setRoute({ pluginId, work, responsibleUserId: body.responsibleUserId as string, enabled: body.enabled as boolean, enabledAt, dailyCap, updatedAt: at, updatedBy: member.userId })
+        store.setRoute({
+          pluginId, work, responsibleUserId: body.responsibleUserId as string, enabled: body.enabled as boolean, enabledAt, dailyCap,
+          startOn: [...kind.startOn], connectorId: active.plugin.connectorId, updatedAt: at, updatedBy: member.userId,
+        })
         companyData.forCompany(member.companyId).plugins.addHistory({
           id: ids.newId(), pluginId, action: 'work-route', at, by: member.userId,
           change: JSON.stringify({

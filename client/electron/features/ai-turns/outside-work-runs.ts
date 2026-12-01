@@ -98,9 +98,10 @@ export function createOutsideWorkRuns(deps: OutsideWorkRunDeps) {
       const turn = workId ? listed.get(companyId)?.get(workId) ?? null : null
       if (!workId || !turn) return { claimed: false, reason: 'not-allowed' }
       const sent = deps.clockStamp()
+      // Counted from the send (never later by the answer's travel time), as a job's.
+      const sentAt = now()
       const r = await deps.session(companyId, 'POST', '/outside-work-claims', { workId, deviceId: deps.deviceId, conversationId })
       if (!r || r.status >= 500) return { claimed: false, reason: 'unavailable' }
-      const arrived = now()
       const run = r.status < 300 ? (r.data as { run?: { id?: unknown; generation?: unknown; createdAt?: unknown; updatedAt?: unknown } } | undefined)?.run : undefined
       if (!run || typeof run.id !== 'string' || typeof run.generation !== 'number') return { claimed: false, reason: 'taken' }
       // The hard limit counts from the run's first claim on the server's clock (createdAt), read through the claim's own
@@ -125,13 +126,15 @@ export function createOutsideWorkRuns(deps: OutsideWorkRunDeps) {
         byConversation.delete(conversationId)
         deps.stopTurn(conversationId)
         void deps.finishRun(companyId, key, { class: 'bad-input', code: 'TIME_LIMIT' })
-      }, Math.max(0, arrived + left - now()))
+      }, Math.max(0, sentAt + left - now()))
       // The last check right before the AI starts: the server confirms this very hold (a closed work refuses it).
       if (!(await deps.confirm(companyId, key, entry.hold))) {
         if (byConversation.get(conversationId) === entry) byConversation.delete(conversationId)
         if (deps.holds(companyId, key, entry.hold)) await deps.finishRun(companyId, key, { class: 'temporary', code: 'NOT_CONFIRMED' })
         return { claimed: false, reason: 'unavailable' }
       }
+      // Its time came while the last check was out (the timer gave it back): nothing starts.
+      if (byConversation.get(conversationId) !== entry) return { claimed: false, reason: 'unavailable' }
       return { claimed: true, version: null, message: outsideWorkFirstMessage(turn) }
     },
 

@@ -97,9 +97,12 @@ export function sqliteWebhookRepository(conn: Database.Database, companyId: stri
     },
     expire(before) {
       // Never an event whose work is not settled (outside-works.md): it stays while its work is open, stopped or waits for a person.
+      // Nor one still waiting for an enabled route (the day's cap, outside-works.md): waiting is never dropped.
       return conn.prepare(`DELETE FROM outside_events WHERE company_id = ? AND received_at < ? AND NOT (routed_work_id IS NOT NULL AND EXISTS (
-          SELECT 1 FROM outside_works w WHERE w.company_id = ? AND w.id = outside_events.routed_work_id AND w.state IN ('open', 'stopped', 'needs_person')))`)
-        .run(companyId, before, companyId).changes
+          SELECT 1 FROM outside_works w WHERE w.company_id = ? AND w.id = outside_events.routed_work_id AND w.state IN ('open', 'stopped', 'needs_person')))
+          AND NOT (state = 'received' AND EXISTS (SELECT 1 FROM outside_work_routes r WHERE r.company_id = ? AND r.enabled = 1 AND r.connector_id = outside_events.plugin_id
+            AND r.enabled_at < outside_events.received_at AND outside_events.type IN (SELECT value FROM json_each(r.start_on))))`)
+        .run(companyId, before, companyId, companyId).changes
     },
     events(page) {
       if (page.externalId !== undefined) {

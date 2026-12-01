@@ -38,6 +38,9 @@ export interface OutsideWorkRouteRow {
   enabledAt: string
   /** Works its events start per company day at most (the rest wait). */
   dailyCap: number
+  /** The kind's `start_on` and its connector when last set: the 30-day cleanup keeps what waits for it. */
+  startOn: string[]
+  connectorId: string
   updatedAt: string
   updatedBy: string
 }

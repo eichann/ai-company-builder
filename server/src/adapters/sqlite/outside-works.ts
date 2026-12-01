@@ -10,7 +10,7 @@ interface WorkDbRow {
   seen_version: string | null; attempt: number; created_at: string; created_by: string; updated_at: string
   event_id: string | null; closed_by: string | null; closed_at: string | null
 }
-interface RouteDbRow { plugin_id: string; work: string; responsible_user_id: string; enabled: number; enabled_at: string; daily_cap: number; updated_at: string; updated_by: string }
+interface RouteDbRow { plugin_id: string; work: string; responsible_user_id: string; enabled: number; enabled_at: string; daily_cap: number; start_on: string; connector_id: string; updated_at: string; updated_by: string }
 interface WriteDbRow {
   id: string; work_id: string; attempt: number; version: string; body_hash: string; state: string; code: string | null; created_at: string; settled_at: string | null
 }
@@ -23,6 +23,8 @@ const workOf = (r: WorkDbRow): OutsideWorkRow => ({
 })
 const routeOf = (r: RouteDbRow): OutsideWorkRouteRow => ({
   pluginId: r.plugin_id, work: r.work, responsibleUserId: r.responsible_user_id, enabled: r.enabled === 1, enabledAt: r.enabled_at, dailyCap: r.daily_cap,
+  startOn: (() => { try { const v = JSON.parse(r.start_on) as unknown; return Array.isArray(v) ? v.filter((x): x is string => typeof x === 'string') : [] } catch { return [] } })(),
+  connectorId: r.connector_id,
   updatedAt: r.updated_at, updatedBy: r.updated_by,
 })
 const writeOf = (r: WriteDbRow): OutsideWriteRow => ({
@@ -71,20 +73,22 @@ export function sqliteOutsideWorkRepository(conn: Database.Database, companyId: 
       conn.prepare(`DELETE FROM outside_work_writes WHERE company_id = ? AND id = ? AND state = 'pending'`).run(companyId, id)
     },
     routes() {
-      return (conn.prepare('SELECT plugin_id, work, responsible_user_id, enabled, enabled_at, daily_cap, updated_at, updated_by FROM outside_work_routes WHERE company_id = ? ORDER BY plugin_id, work')
+      return (conn.prepare('SELECT plugin_id, work, responsible_user_id, enabled, enabled_at, daily_cap, start_on, connector_id, updated_at, updated_by FROM outside_work_routes WHERE company_id = ? ORDER BY plugin_id, work')
         .all(companyId) as RouteDbRow[]).map(routeOf)
     },
     route(pluginId, work) {
-      const r = conn.prepare('SELECT plugin_id, work, responsible_user_id, enabled, enabled_at, daily_cap, updated_at, updated_by FROM outside_work_routes WHERE company_id = ? AND plugin_id = ? AND work = ?')
+      const r = conn.prepare('SELECT plugin_id, work, responsible_user_id, enabled, enabled_at, daily_cap, start_on, connector_id, updated_at, updated_by FROM outside_work_routes WHERE company_id = ? AND plugin_id = ? AND work = ?')
         .get(companyId, pluginId, work) as RouteDbRow | undefined
       return r ? routeOf(r) : null
     },
     setRoute(row) {
-      conn.prepare(`INSERT INTO outside_work_routes (company_id, plugin_id, work, responsible_user_id, enabled, enabled_at, daily_cap, updated_at, updated_by)
-          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+      conn.prepare(`INSERT INTO outside_work_routes (company_id, plugin_id, work, responsible_user_id, enabled, enabled_at, daily_cap, start_on, connector_id, updated_at, updated_by)
+          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
           ON CONFLICT(company_id, plugin_id, work) DO UPDATE SET responsible_user_id = excluded.responsible_user_id, enabled = excluded.enabled,
-          enabled_at = excluded.enabled_at, daily_cap = excluded.daily_cap, updated_at = excluded.updated_at, updated_by = excluded.updated_by`)
-        .run(companyId, row.pluginId, row.work, row.responsibleUserId, row.enabled ? 1 : 0, row.enabledAt, row.dailyCap, row.updatedAt, row.updatedBy)
+          enabled_at = excluded.enabled_at, daily_cap = excluded.daily_cap, start_on = excluded.start_on, connector_id = excluded.connector_id,
+          updated_at = excluded.updated_at, updated_by = excluded.updated_by`)
+        .run(companyId, row.pluginId, row.work, row.responsibleUserId, row.enabled ? 1 : 0, row.enabledAt, row.dailyCap, JSON.stringify(row.startOn), row.connectorId,
+          row.updatedAt, row.updatedBy)
     },
     unroutedEvents(connectorId, connectionId, types, since, limit) {
       if (types.length === 0) return []

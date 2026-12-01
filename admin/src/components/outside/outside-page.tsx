@@ -57,7 +57,7 @@ export function OutsidePage() {
       if ('secret' in answer) setSecret({ url: answer.endpoint.url, secret: answer.secret })
       view.reload()
     } catch (err) {
-      toast.error(`${what}できませんでした`, { description: describeError(err) })
+      toast.error(what, { description: describeError(err) })
     }
   }
 
@@ -73,7 +73,7 @@ export function OutsidePage() {
         {installed.length > 0 && (
           <div className="flex flex-wrap gap-2">
             {installed.map(p => (
-              <Button key={p.id} variant="outline" onClick={() => void run('受け口を作れ', () => outsideApi.createEndpoint(companyId, p.id))}>
+              <Button key={p.id} variant="outline" onClick={() => void run('受け口を作れませんでした', () => outsideApi.createEndpoint(companyId, p.id))}>
                 「{p.versions.at(-1)?.label ?? p.id}」の受け口を作る
               </Button>
             ))}
@@ -146,7 +146,7 @@ function EndpointRow({ endpoint: e, run }: {
         <span className="ml-auto flex items-center gap-2 text-small">
           受け取る
           <Switch checked={e.enabled} aria-label={`「${e.label}」の受け口を使う`}
-            onClick={() => void run(e.enabled ? '止められませんでした。' : '使えるようにできませんでした。', () => outsideApi.setEndpointEnabled(companyId, e.id, !e.enabled))} />
+            onClick={() => void run(e.enabled ? '止められませんでした' : '使えるようにできませんでした', () => outsideApi.setEndpointEnabled(companyId, e.id, !e.enabled))} />
         </span>
       </div>
       <div className="font-mono text-small break-all">{e.url}</div>
@@ -155,12 +155,12 @@ function EndpointRow({ endpoint: e, run }: {
         {e.previousValidUntil && `・前の秘密は ${formatDateTime(e.previousValidUntil)} まで使えます`}
       </div>
       <div className="flex flex-wrap gap-2">
-        <Button variant="outline" size="sm" onClick={() => void run('秘密を作り直せ', () => outsideApi.rotateSecret(companyId, e.id, e.secretVersion))}>秘密を作り直す（前の秘密もしばらく使えます）</Button>
+        <Button variant="outline" size="sm" onClick={() => void run('秘密を作り直せませんでした', () => outsideApi.rotateSecret(companyId, e.id, e.secretVersion))}>秘密を作り直す（前の秘密もしばらく使えます）</Button>
         <Button variant="destructive" size="sm" onClick={() => setRevoking(true)}>今すぐ秘密を無効にする</Button>
       </div>
       <ConfirmDialog open={revoking} onOpenChange={setRevoking} title="今の秘密を今すぐ無効にしますか？"
         description="漏れたかもしれないときに使います。新しい秘密を作り、今の秘密はすぐに使えなくなります。外のサービスに新しい秘密を入れるまで、知らせは届きません。"
-        confirmLabel="今すぐ無効にする" onConfirm={() => run('無効にでき', () => outsideApi.revokeSecret(companyId, e.id, e.secretVersion))} />
+        confirmLabel="今すぐ無効にする" onConfirm={() => run('無効にできませんでした', () => outsideApi.revokeSecret(companyId, e.id, e.secretVersion))} />
     </Card>
   )
 }
