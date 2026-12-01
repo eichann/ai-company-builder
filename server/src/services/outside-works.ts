@@ -478,11 +478,18 @@ export function createOutsideWorks(deps: OutsideWorkDeps) {
       // Turning a stored route off always works (its member left, the plugin stopped): nothing to check.
       if (!body.enabled && before) {
         const at = clock.now()
+        // A member named while it is off must be one now (the read is checked again when it is turned on and every tick).
+        if (body.responsibleUserId !== before.responsibleUserId && roleOf(member.companyId, body.responsibleUserId) === null) {
+          return refuse('bad-request', 'この人はこの会社のメンバーではありません', { code: 'RESPONSIBLE_NOT_MEMBER' })
+        }
         transactions.run(() => {
-          store.setRoute({ ...before, enabled: false, dailyCap: (body.dailyCap as number | undefined) ?? before.dailyCap, updatedAt: at, updatedBy: member.userId })
+          store.setRoute({
+            ...before, responsibleUserId: body.responsibleUserId as string, enabled: false,
+            dailyCap: (body.dailyCap as number | undefined) ?? before.dailyCap, updatedAt: at, updatedBy: member.userId,
+          })
           companyData.forCompany(member.companyId).plugins.addHistory({
             id: ids.newId(), pluginId, action: 'work-route', at, by: member.userId,
-            change: JSON.stringify({ work, responsibleUserId: before.responsibleUserId, enabled: false, before: { responsibleUserId: before.responsibleUserId, enabled: before.enabled } }),
+            change: JSON.stringify({ work, responsibleUserId: body.responsibleUserId, enabled: false, before: { responsibleUserId: before.responsibleUserId, enabled: before.enabled } }),
           })
         })
         return this.routes(member)
@@ -531,10 +538,8 @@ export function createOutsideWorks(deps: OutsideWorkDeps) {
     async routeEvents(companyId: string): Promise<number> {
       const store = companyData.forCompany(companyId).outsideWorks
       // A run past its time limit that nobody ended (its app gone): its work waits for a person.
-      for (const w of store.openEventWorks(LIST_LIMIT)) {
-        const live = companyData.forCompany(companyId).aiRuns.runsOf({ kind: 'outside-work', id: w.id }).find(r => r.closedAt === null)
-        if (live && overdue(companyId, live.id)) endForTime(companyId, w.id)
-      }
+      // Asked of the runs themselves (never the oldest open works first: unclaimed ones would hide a later overdue run).
+      for (const w of store.overdueRunWorks(new Date(clock.nowMs() - OUTSIDE_WORK_RUN_LIMIT_MS).toISOString(), LIST_LIMIT)) endForTime(companyId, w.id)
       let made = 0
       for (const route of store.routes()) {
         if (!route.enabled) continue

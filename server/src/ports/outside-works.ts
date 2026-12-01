@@ -95,8 +95,8 @@ export interface OutsideWorkRepository {
   eventWorksSince(pluginId: string, work: string, since: string): number
   /** Events waiting to start a kind's works (as `unroutedEvents` counts them, without a limit). */
   waitingEvents(connectorId: string, connectionId: string, types: readonly string[], since: string): number
-  /** Open works an event started (the clock looks at their runs' time limit). */
-  openEventWorks(limit: number): OutsideWorkRow[]
+  /** Open event works whose live run began at or before `cutoff` (past the run's time limit). */
+  overdueRunWorks(cutoff: string, limit: number): OutsideWorkRow[]
   /** The works of the company (owners / admins) or of one responsible member, newest first. */
   works(filter: { responsibleUserId?: string; states?: readonly string[]; startedByEvent?: boolean }, limit: number): OutsideWorkRow[]
   /** Close a stopped or person-waiting work (「片付け」), only from the state the caller saw. */

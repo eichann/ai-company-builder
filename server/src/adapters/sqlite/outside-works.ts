@@ -115,9 +115,10 @@ export function sqliteOutsideWorkRepository(conn: Database.Database, companyId: 
       return (conn.prepare(`SELECT COUNT(*) AS n FROM outside_events WHERE company_id = ? AND plugin_id = ? AND connection_id = ? AND state = 'received' AND received_at > ?
           AND type IN (SELECT value FROM json_each(?))`).get(companyId, connectorId, connectionId, since, JSON.stringify(types)) as { n: number }).n
     },
-    openEventWorks(limit) {
-      return (conn.prepare(`SELECT ${WORK_COLUMNS} FROM outside_works WHERE company_id = ? AND state = 'open' AND event_id IS NOT NULL ORDER BY created_at LIMIT ?`)
-        .all(companyId, limit) as WorkDbRow[]).map(workOf)
+    overdueRunWorks(cutoff, limit) {
+      return (conn.prepare(`SELECT ${WORK_COLUMNS} FROM outside_works w WHERE w.company_id = ? AND w.state = 'open' AND w.event_id IS NOT NULL
+          AND EXISTS (SELECT 1 FROM ai_runs r WHERE r.company_id = ? AND r.subject_kind = 'outside-work' AND r.record_id = w.id AND r.closed_at IS NULL AND r.created_at <= ?)
+          ORDER BY w.created_at LIMIT ?`).all(companyId, companyId, cutoff, limit) as WorkDbRow[]).map(workOf)
     },
     markUnroutable(eventId) {
       conn.prepare(`UPDATE outside_events SET state = 'unroutable' WHERE company_id = ? AND id = ? AND state = 'received'`).run(companyId, eventId)

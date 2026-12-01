@@ -456,7 +456,8 @@ describe('from an event to a work', () => {
       expect(await works().routeEvents(CO)).toBe(0)
       expect(eventRow('ev-norole').state).toBe('received')
       expect((await works().routes(owner)).value.routes[0].problem).toBe('responsible-not-allowed')
-      // Turning it off needs nothing checked (its member may be gone).
+      // Turning it off needs nothing checked (its member may be gone); a member named while off is kept (a member now only).
+    expect((await works().setRoute(owner, BUSINESS, 'reply', { responsibleUserId: 'nobody-here', enabled: false })).body.code).toBe('RESPONSIBLE_NOT_MEMBER')
       expect((await works().setRoute(owner, BUSINESS, 'reply', { responsibleUserId: 'ow-holder', enabled: false })).value.routes[0].problem).toBe('off')
       db.prepare("UPDATE outside_work_routes SET enabled = 1 WHERE company_id = ? AND plugin_id = ? AND work = 'reply'").run(CO, BUSINESS)
     } finally {
