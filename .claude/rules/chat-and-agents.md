@@ -767,7 +767,10 @@ repeats (PR D)").
 - **Sending is the composer's send**: the slot hands the pinned conversation a `pressedSend` request (`ChatPanel`
   `pinned.request`, taken whether or not とまり is shown); `ChatConversation` sends it with `ownWords: 'press'`, so main's
   mark (T4) is asked at once for exactly those words — main gives one only at a real ⌘Enter / click on the main window.
-  The composer is not touched. Busy (anything of とまり's runs or waits) or not taken within 4 s (the chat not ready):
+  The composer is not touched. **A send shows where the answer comes** (owner FB 2026-12-01: the member saw no answer
+  appear): from the box and the strip alike (⌘K's row opens the strip) the slot's `onOpenConversation` runs at the send —
+  the chat pane shown if hidden, `chat.openConsultation` putting とまり in front with the words and 「応答中...」 — and the
+  focus stays where it was (the box, or the strip over it). Busy (anything of とまり's runs or waits) or not taken within 4 s (the chat not ready):
   refused, and the words go back to the box they came from; one turn at a time from the boxes.
 - **The short answer**: the reply's plain words (`plainPreviewText`, the list's rule) cut at 200 characters, three
   lines; cards never show there; ［会話を開く］ runs `chat.openConsultation` with とまり's id, which `ChatPanel` shows
@@ -786,7 +789,7 @@ repeats (PR D)").
   gate, 「とまりを使う」 off) the character is no button. Test: `tests/ui/insights-panel.spec.ts` 「the character talks to
   とまり…」 (both frames; mutation-checked: the focus).
 - Tests: `src/features/tomari/model.test.ts` (send key, call key guards, short answer), `tests/ui/tomari-talk.spec.ts`
-  (`chat-header-ui.html?tomari=1&talk=1`: Enter vs ⌘Enter with T4's mark, IME, the key from a field / not from a field
+  (`chat-header-ui.html?tomari=1&talk=1`: Enter vs ⌘Enter with T4's mark, a send from the box or the strip showing とまり's conversation with the focus kept, IME, the key from a field / not from a field
   that keeps it or while composing, the chosen key, ⌘K's row, the gate hiding everything) — each guard mutation-checked.
 
 ## The person's own words (「本人の頼み」, とまり T4, 2026-11-30)
