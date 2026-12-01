@@ -476,8 +476,15 @@ useTomariAsked.tsx`, `components/TomariAskedPanel.tsx`, drawn by AppShell under 
 - **States are T1's**: nothing here decides one; every write goes through `putRequest` (facts only). The store tells the
   screen (`stateChanged` → `tomari:changed`) after each change of the state file.
 - **Rows in fixed words** (`tomariAskedRows`): T1's order (the longest waiting 「あなたの番です」 first, ②), three shown and
-  the rest under 「ほかに N 件」, 済みました gone after a day; a name is the handed consultation's title or a linked record's
-  title read now with the member's permission (`readAskedRecordTitles` → `recordViews:topics`), never an unreadable one;
+  the rest under 「ほかに N 件」, 済みました gone after a day — or earlier once the member put it away: ［確認した］ on the row, or
+  opening it (`tomari:clearAsked`, gate, main window → the store's `clearDone`: the file's `clearedAt`, an optional key
+  that counts only while the request is still the 済みました that began at `since`, kept across a later `putRequest`; a
+  request that moves again shows again) —; a name is the handed consultation's title or a linked record's
+  title read now with the member's permission (`readAskedRecordTitles` → `recordViews:topics`), never an unreadable one,
+  else the card kind's fixed `askedName` (「まとめて片づける案」「頼む案」「渡す案」「知らせる案」, `app-card.ts`; main finds the kind
+  from the request's message in とまり's conversation, `awaitingCardName`), else a fixed word for what it is
+  (「とまりが渡した相談」「とまりの会話で頼んだこと」) — never the heading's 「頼んだこと」 (owner report on 0.5.0, 2026-12-01: every
+  card row read 「頼んだこと」);
   ② 「2時間待ち」 on 「あなたの番です」; ⑤ 「30分 動きがありません」 a note on 進めています only (T7's `lastMoveAt`), never a state;
   ⌘K 「次のあなたの番へ」 (T11's seam: the slot's `calls.palette` rows, `AppDialogs` `tomariActions`, each with its own
   `run`) opens the longest waiting one's consultation, shown only while one waits.
@@ -508,8 +515,11 @@ useTomariAsked.tsx`, `components/TomariAskedPanel.tsx`, drawn by AppShell under 
   `asked.conversationSaved`) becomes one request `card-<card id>` with `unpressedCards: 1` (once); the card's press or ［やめる］ calls the pinned
   conversation's `KeptConversation.onCardAnswered` (`CardAnsweredContext`, chat's own) → `tomari:cardAnswered` (gate, main
   window) → 0 — also when the answer came before the save that brings the card (remembered for this run). Rows with no
-  consultation (a card, a request not handed yet) open とまり's conversation (`tomariAskedOpens`; `chat.openConsultation`
-  of the pinned id shows it). Only
+  consultation (a card, a request not handed yet) open とまり's conversation (`tomariAskedOpen`; `chat.openConsultation`
+  of the pinned id shows it) at the card's message when known (`messageId`: the request `revealMessage`, which brings it
+  into view and rings it for a moment — also when とまり is in front already, where ［開く］ looked like nothing before); a
+  handed consultation no longer in this PC's history (`consultationFound` false) opens nothing and the row says
+  「この相談はもう見つかりません…」, and ⌘K 「次のあなたの番へ」 skips it. Only
   bookkeeping: the card still settles only by the member's press with their session.
 - Tests: `client/tests/tomari-asked.test.ts` (order, folding, ②, ⑤, ① only on a question / check and only the pressed
   words to the file's consultation, the mark used up, ④ never counting or naming an unreadable record, ⑥ no placeholder,

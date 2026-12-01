@@ -27,12 +27,13 @@ const TOMARI = 'tomari-preview0000000000000000000000'
 const MIN = 60_000
 const now = Date.now()
 
-const seen = { answers: [] as Array<{ requestId: string; words: string; mark: string }>, marks: [] as Array<{ conversationId: string; text: string }>, cardsAnswered: [] as string[], observed: [] as Array<{ sessionId: string; state: string; kind?: string }> }
+const seen = { answers: [] as Array<{ requestId: string; words: string; mark: string }>, marks: [] as Array<{ conversationId: string; text: string }>, cardsAnswered: [] as string[], observed: [] as Array<{ sessionId: string; state: string; kind?: string }>, cleared: [] as string[] }
 ;(window as unknown as { __acbAsked: typeof seen }).__acbAsked = seen
 
 const handoff = (sessionId: string, status: NonNullable<TomariAskedItem['handoff']>['status'], lastMoveAt: number | null = null) => ({ sessionId, status, lastMoveAt })
 const item = (over: Partial<TomariAskedItem> & Pick<TomariAskedItem, 'id' | 'state'>): TomariAskedItem => ({
-  since: now - 5 * MIN, askedAt: now - 3 * 60 * MIN, handoff: null, recordIds: [], recordStates: [], relays: [], unpressedCards: 0, consultationTitle: null, ...over,
+  since: now - 5 * MIN, askedAt: now - 3 * 60 * MIN, handoff: null, recordIds: [], recordStates: [], relays: [], unpressedCards: 0, consultationTitle: null,
+  consultationFound: true, messageId: null, cardName: null, cleared: false, ...over,
 })
 
 let items: TomariAskedItem[] = [
@@ -40,11 +41,14 @@ let items: TomariAskedItem[] = [
   item({ id: 'q-prop', state: 'yourTurn', since: now - 125 * MIN, handoff: handoff('s-prop', 'needsYou'), consultationTitle: '提案書のたたき台' }),
   item({ id: 'q-files', state: 'yourTurn', since: now - 12 * MIN, handoff: handoff('s-files', 'needsYou'), consultationTitle: 'ファイルの整理' }),
   item({ id: 'q-cases', state: 'yourTurn', since: now - 8 * MIN, handoff: handoff('s-research2', 'needsYou'), consultationTitle: '事例の選び直し' }),
-  item({ id: 'card-c1', state: 'yourTurn', since: now - 3 * MIN, unpressedCards: 1 }),
+  item({ id: 'card-c1', state: 'yourTurn', since: now - 3 * MIN, unpressedCards: 1, messageId: 'm-card', cardName: 'まとめて片づける案' }),
   item({ id: 'q-meeting', state: 'working', handoff: handoff('s-meeting', 'working', now - 45 * MIN), consultationTitle: '会議の準備' }),
   // A result linked to a record the member cannot read now: neither named nor counted in 「昨日から」.
   item({ id: 'q-hidden', state: 'result', since: now - 60 * MIN, recordIds: ['task-0000ff'], recordStates: ['othersTurn'] }),
   item({ id: 'q-minutes', state: 'result', since: now - 30 * MIN, handoff: handoff('s-minutes', 'finished'), consultationTitle: '議事録のまとめ' }),
+  // 済みました: a card answered earlier (named by its kind), and a handed consultation deleted from this PC since.
+  item({ id: 'card-c0', state: 'done', since: now - 20 * MIN, messageId: 'm-card0', cardName: '頼む案' }),
+  item({ id: 'q-gone', state: 'done', since: now - 40 * MIN, handoff: handoff('s-gone', 'finished'), consultationFound: false }),
 ]
 const view = (): TomariAskedView => ({ conversationId: TOMARI, items, lastClosedAt: now - 14 * 60 * MIN })
 const changed = emitter<{ companyId: string }>()
@@ -73,6 +77,12 @@ installElectronAPI({
     changed.emit({ companyId: COMPANY })
     return true
   },
+  tomariClearAsked: async (_c, requestId) => {
+    seen.cleared.push(requestId)
+    items = items.map(i => (i.id === requestId && i.state === 'done' ? { ...i, cleared: true } : i))
+    changed.emit({ companyId: COMPANY })
+    return true
+  },
   getChatSessionSummaries: async () => [summary('s-prop', '提案書のたたき台'), summary('s-meeting', '会議の準備'), summary('s-mine', '自分で始めた相談')],
   searchChatSessions: async () => [],
 })
@@ -90,7 +100,7 @@ const opened: string[] = []
 function Preview() {
   const { pinned, asked, calls } = useTomariSlot({
     companyId: COMPANY, userId: 'preview-user', live: LIVE,
-    openConsultation: id => { opened.push(id); document.getElementById('opened')!.textContent = opened.join(',') },
+    openConsultation: (id, messageId) => { opened.push(messageId ? `${id}#${messageId}` : id); document.getElementById('opened')!.textContent = opened.join(',') },
     character: (state, size) => <WatchCharacter memberId="preview-user" rerolls={0} size={size} state={state} />,
   })
   return (

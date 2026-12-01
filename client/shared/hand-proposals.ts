@@ -68,4 +68,4 @@ export function readHandProposalCard(data: unknown): HandProposalCardRef | undef
 }
 
 /** 「渡す案」. The app's card kind (app-card.ts): it waits for the member's ［渡す］ or ［やめる］. */
-export const HAND_PROPOSAL_CARD = appCardKind({ partType: HAND_PROPOSAL_PART_TYPE, idPrefix: 'hand-proposal', field: 'handProposals', read: readHandProposalCard, awaitsAnswer: true })
+export const HAND_PROPOSAL_CARD = appCardKind({ partType: HAND_PROPOSAL_PART_TYPE, idPrefix: 'hand-proposal', field: 'handProposals', read: readHandProposalCard, awaitsAnswer: true, askedName: '渡す案' })

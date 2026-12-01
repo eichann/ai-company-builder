@@ -334,6 +334,7 @@ contract.invoke threads:get
 contract.invoke tomari:answer
 contract.invoke tomari:asked
 contract.invoke tomari:cardAnswered
+contract.invoke tomari:clearAsked
 contract.invoke tomari:continue
 contract.invoke tomari:forgetAll
 contract.invoke tomari:forgetMemoLine
@@ -817,6 +818,7 @@ contract.type ElectronAPI.submitJobProposal = submitJobProposal: Invoke<'jobProp
 contract.type ElectronAPI.suggestTaskTags = suggestTaskTags: Invoke<'tasks:suggestTags'>
 contract.type ElectronAPI.toggleSkillNurturing = toggleSkillNurturing: Invoke<'skills:toggleNurturing'>
 contract.type ElectronAPI.tomariCardAnswered = tomariCardAnswered: Invoke<'tomari:cardAnswered'>
+contract.type ElectronAPI.tomariClearAsked = tomariClearAsked: Invoke<'tomari:clearAsked'>
 contract.type ElectronAPI.undoContactFinish = undoContactFinish: Invoke<'inbox:undoContact'>
 contract.type ElectronAPI.undoPluginOperation = undoPluginOperation: Invoke<'pluginOperations:undo'>
 contract.type ElectronAPI.undoTaskAction = undoTaskAction: Invoke<'tasks:undo'>
@@ -1278,6 +1280,7 @@ contract.type IpcInvokeChannels.'threads:get' = 'threads:get': { args: [companyI
 contract.type IpcInvokeChannels.'tomari:answer' = 'tomari:answer': { args: [companyId: string, requestId: string, words: string, markId: string]; result: TomariAnswerResult }
 contract.type IpcInvokeChannels.'tomari:asked' = 'tomari:asked': { args: [companyId: string]; result: TomariAskedView | null }
 contract.type IpcInvokeChannels.'tomari:cardAnswered' = 'tomari:cardAnswered': { args: [companyId: string, cardId: string]; result: boolean }
+contract.type IpcInvokeChannels.'tomari:clearAsked' = 'tomari:clearAsked': { args: [companyId: string, requestId: string]; result: boolean }
 contract.type IpcInvokeChannels.'tomari:continue' = 'tomari:continue': { args: [companyId: string, conversationId: string]; result: boolean }
 contract.type IpcInvokeChannels.'tomari:forgetAll' = 'tomari:forgetAll': { args: [companyId: string, conversationId: string]; result: TomariScreenView | null }
 contract.type IpcInvokeChannels.'tomari:forgetMemoLine' = 'tomari:forgetMemoLine': { args: [companyId: string, lineId: string]; result: TomariScreenView | null }
@@ -1700,6 +1703,7 @@ main.handle threads:get @ features/threads/ipc.ts (companyId, recordId)
 main.handle tomari:answer @ features/tomari/asked-ipc.ts (companyId, requestId, words, markId)
 main.handle tomari:asked @ features/tomari/asked-ipc.ts (companyId)
 main.handle tomari:cardAnswered @ features/tomari/asked-ipc.ts (companyId, cardId)
+main.handle tomari:clearAsked @ features/tomari/asked-ipc.ts (companyId, requestId)
 main.handle tomari:continue @ features/tomari/conversation-ipc.ts (companyId, conversationId)
 main.handle tomari:forgetAll @ features/tomari/conversation-ipc.ts (companyId, conversationId)
 main.handle tomari:forgetMemoLine @ features/tomari/conversation-ipc.ts (companyId, lineId)
@@ -2464,6 +2468,8 @@ preload toggleSkillNurturing -> invoke skills:toggleNurturing($0, $1)
 preload toggleSkillNurturing : (skillMdPath: string, makeNurturing: boolean) => Promise<FileOpResult>
 preload tomariCardAnswered -> invoke tomari:cardAnswered($0, $1)
 preload tomariCardAnswered : (companyId: string, cardId: string) => Promise<boolean>
+preload tomariClearAsked -> invoke tomari:clearAsked($0, $1)
+preload tomariClearAsked : (companyId: string, requestId: string) => Promise<boolean>
 preload undoContactFinish -> invoke inbox:undoContact($0, $1, $2)
 preload undoContactFinish : (companyId: string, interactionId: string, input: ContactUndoRequest) => Promise<ContactUndoAnswer>
 preload undoPluginOperation -> invoke pluginOperations:undo($0, $1, $2, $3)

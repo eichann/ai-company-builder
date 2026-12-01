@@ -72,6 +72,7 @@ export const COMMANDS = defineCommands([
     args: z.object({
       sessionId: z.string().min(1).describe('The consultation (conversation id)'),
       pane: z.string().optional().describe('The chat pane; the one used last when left out'),
+      messageId: z.string().min(1).max(200).optional().describe('A message of it to bring into view (a card in とまり\'s conversation)'),
     }),
     target: { arg: 'pane', area: 'chat' },
   },

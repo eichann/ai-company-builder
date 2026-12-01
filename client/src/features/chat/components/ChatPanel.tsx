@@ -99,7 +99,7 @@ export interface PinnedConversation {
 }
 
 /** What a pinned conversation takes while it is shown; anything else is for an ordinary tab (it never starts a new chat). */
-const PINNED_TAKES: ReadonlySet<ChatInputRequest['kind']> = new Set(['insertText', 'focusInput'])
+const PINNED_TAKES: ReadonlySet<ChatInputRequest['kind']> = new Set(['insertText', 'focusInput', 'revealMessage'])
 
 export interface ConsultationListView {
   placement: 'beside' | 'over'
@@ -273,8 +273,13 @@ function CompanyChatPanel({ userId, departmentPath, activeDepartment, slashComma
     setInputRequest({ kind: 'focusInput' })
   }, { target: paneId })
   // The pinned conversation opens in its own place (it is never a tab).
-  useCommandHandler('chat.openConsultation', ({ sessionId }) => {
-    if (pinned && sessionId === pinned.conversationId) { setPinnedShown(true); return }
+  // With a message (a card 「頼んだこと」 opened), the pinned conversation brings it into view: in front already, it still moves.
+  useCommandHandler('chat.openConsultation', ({ sessionId, messageId }) => {
+    if (pinned && sessionId === pinned.conversationId) {
+      setPinnedShown(true)
+      if (messageId) setInputRequest({ kind: 'revealMessage', messageId })
+      return
+    }
     openOrFocus(sessionId)
   }, { target: paneId })
   const consumeInputRequest = useCallback(() => setInputRequest(null), [setInputRequest])

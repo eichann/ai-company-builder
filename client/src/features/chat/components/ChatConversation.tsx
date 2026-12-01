@@ -150,6 +150,8 @@ export type ChatInputRequest =
   | { kind: 'insertText'; text: string }
   /** chat.openAbout: the composer takes the focus (nothing is sent). */
   | { kind: 'focusInput' }
+  /** chat.openConsultation with a message: that message is brought into view (a card 「頼んだこと」 opened). */
+  | { kind: 'revealMessage'; messageId: string }
   /** 「AI に直してもらう」: `message` sent into this tab's consultation (kept, `appSent`); `answer` gets the reply when that turn ends. */
   | { kind: 'inlineFix'; message: string; answer: (reply: InlineFixReply) => void }
   /**
@@ -181,6 +183,8 @@ export const ChatPanelChat = memo(function ChatPanelChat({ tabId, isShown, depar
   const models = useAgentModelSelection(authMode, codexStatus)
   // The consultation's name for the header; the tab (the list, a window's title) is told as before.
   const [title, setTitle] = useState('')
+  // A message asked to be brought into view (a card 「頼んだこと」 opened from the inbox); each ask has its own seq.
+  const [reveal, setReveal] = useState<{ messageId: string; seq: number } | null>(null)
   const reportTitleRef = useLatestRef(reportTitle)
   const onTitleChange = useCallback((next: string) => { setTitle(next); reportTitleRef.current?.(next) }, [reportTitleRef])
   const handoffRef = useRef<HandoffControlHandle>(null)
@@ -641,6 +645,13 @@ export const ChatPanelChat = memo(function ChatPanelChat({ tabId, isShown, depar
       chatInputApiRef.current?.focus()
       return
     }
+    if (inputRequest?.kind === 'revealMessage') {
+      if (!isShown || !historyReadyRef.current) return
+      onInputRequestConsumed?.()
+      const { messageId } = inputRequest
+      setReveal(r => ({ messageId, seq: (r?.seq ?? 0) + 1 }))
+      return
+    }
     if (isShown && inputRequest?.kind === 'insertText') {
       if (inputRequest.text && chatInputApiRef.current?.replaceText(inputRequest.text)) onInputRequestConsumed?.()
       return
@@ -781,6 +792,7 @@ export const ChatPanelChat = memo(function ChatPanelChat({ tabId, isShown, depar
         onEditingChange={handleEditingChange}
         assistant={kept?.assistant}
         linesAfter={kept?.linesAfter}
+        reveal={reveal}
         {...(kept?.emptyHint ? { emptyHint: kept.emptyHint } : {})}
       />
       </ChatFollowContext.Provider>

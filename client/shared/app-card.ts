@@ -34,6 +34,11 @@ export interface AppCardKind<Card extends AppCard = AppCard, Field extends strin
    * given one. A conversation that keeps count of cards not answered yet (とまり's 「頼んだこと」) counts these.
    */
   awaitsAnswer?: true
+  /**
+   * What a card of this kind is called where it is counted as one 「頼んだこと」 (とまり's list above the inbox): the app's
+   * fixed words for the kind (「頼む案」), never anything the card carries. Only with `awaitsAnswer`.
+   */
+  askedName?: string
 }
 
 /** Declares a kind (keeps the field's literal name, so the history's type is made from the list). */

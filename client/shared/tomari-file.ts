@@ -83,6 +83,12 @@ export interface TomariRequestEntry {
    */
   state: TomariRequestState
   since: number
+  /**
+   * When the member put this 「済みました」 away (［確認した］, or opening it): its row leaves the list above the inbox before
+   * its day is over. Counts only while the request is still the 済みました that began at `since` or before it (a request
+   * that moves again shows again). Absent: not put away. Not a fact of the state (T1 never reads it).
+   */
+  clearedAt?: number
 }
 
 /** Words とまり passed on (or is passing on) to another consultation of this member on this PC. */
@@ -197,6 +203,7 @@ export function readTomariRequest(v: unknown): TomariRequestEntry | null {
   return {
     id: v.id, askedAt: v.askedAt, messageId, handoff: h, recordIds: ids, recordStates: [...states] as TomariLinkedRecordStatus[],
     unpressedCards: v.unpressedCards as number, state: v.state as TomariRequestState, since: v.since,
+    ...(isTime(v.clearedAt) ? { clearedAt: v.clearedAt } : {}),
   }
 }
 

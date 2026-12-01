@@ -60,4 +60,4 @@ export type NudgeOutcome =
   | { kind: 'error'; text: string }
 
 /** 「知らせる案」. The app's card kind (app-card.ts): it waits for the member's ［知らせる］ or ［やめる］. */
-export const NUDGE_PROPOSAL_CARD = appCardKind({ partType: NUDGE_PROPOSAL_PART_TYPE, idPrefix: 'nudge-proposal', field: 'nudgeProposals', read: readNudgeProposalCard, awaitsAnswer: true })
+export const NUDGE_PROPOSAL_CARD = appCardKind({ partType: NUDGE_PROPOSAL_PART_TYPE, idPrefix: 'nudge-proposal', field: 'nudgeProposals', read: readNudgeProposalCard, awaitsAnswer: true, askedName: '知らせる案' })

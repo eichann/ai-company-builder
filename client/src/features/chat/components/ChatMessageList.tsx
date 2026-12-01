@@ -5,7 +5,7 @@ import type { UIMessage } from 'ai'
 import { Sparkle, CaretUp, File, PencilSimple, ArrowCounterClockwise, ListChecks } from '@phosphor-icons/react'
 import { useAppStore } from '../../../stores/appStore'
 import { AssistantMessageParts } from './MessageParts'
-import { earlierAnchor, windowStart } from '../messageWindow'
+import { earlierAnchor, windowStartShowing } from '../messageWindow'
 import { appInstructionOf } from '../../../../shared/app-instruction'
 import { appLineOf } from '../../../../shared/own-words'
 import { droppedRecordsOf } from '../../../../shared/record-drop'
@@ -222,6 +222,8 @@ interface MessageItemProps {
   deferOffscreen?: boolean
   /** Who answers, in place of 「アシスタント」 and the sparkle (a kept conversation's own name and face). */
   assistant?: AssistantLook
+  /** Brought into view just now (a card 「頼んだこと」 opened): ringed for a moment. */
+  marked?: boolean
 }
 
 /** A conversation's own answerer: its name and face over each reply. */
@@ -238,7 +240,7 @@ function AppLine({ message }: { message: UIMessage }) {
   )
 }
 
-const MessageItem = memo(function MessageItem({ message, isStreaming, timestamp, images, referenceFiles, isLastAssistant, canRegenerate, onRegenerate, canEdit, onEditSubmit, onEditingChange, deferOffscreen, assistant }: MessageItemProps) {
+const MessageItem = memo(function MessageItem({ message, isStreaming, timestamp, images, referenceFiles, isLastAssistant, canRegenerate, onRegenerate, canEdit, onEditSubmit, onEditingChange, deferOffscreen, assistant, marked }: MessageItemProps) {
   const { t } = useTranslation()
   const isUser = message.role === 'user'
   const relayMark = isUser ? relayMarkOf(message) : null
@@ -252,7 +254,7 @@ const MessageItem = memo(function MessageItem({ message, isStreaming, timestamp,
     // paint (their last rendered height is remembered). The latest ones never
     // do: opening a conversation scrolls to the bottom, and estimated heights
     // there would leave it short of the end.
-    <div className={`animate-slide-up ${deferOffscreen ? '[content-visibility:auto] [contain-intrinsic-size:auto_160px]' : ''} ${isUser ? 'flex justify-end' : ''}`}>
+    <div data-message-marked={marked ? '' : undefined} className={`animate-slide-up ${deferOffscreen ? '[content-visibility:auto] [contain-intrinsic-size:auto_160px]' : ''} ${isUser ? 'flex justify-end' : ''} ${marked ? 'rounded-card ring-2 ring-focus-ring' : ''}`}>
       {/* Assistant replies use the full row (the list's px-4 gutter on both
           sides); only the member's own bubbles stay narrower, aligned right. */}
       <div className={isUser ? 'max-w-[85%] ml-auto' : 'min-w-0'}>
@@ -319,6 +321,8 @@ interface MessageListProps {
   linesAfter?: ReadonlyMap<string, string>
   /** What an empty conversation says instead of `EMPTY_CONVERSATION_HINT`. */
   emptyHint?: string
+  /** A message to bring into view and mark for a moment (a card 「頼んだこと」 opened); a new `seq` asks again. */
+  reveal?: { messageId: string; seq: number } | null
 }
 
 /** Who answers: the sparkle and 「アシスタント」, or the conversation's own answerer. */
@@ -348,6 +352,9 @@ function DividerLine({ text }: { text: string }) {
  */
 export const EMPTY_CONVERSATION_HINT = `聞きたいことを下に書いてください。話した内容は「${THING_NAMES.consultation}」として残り、一覧からいつでも続きを開けます。`
 
+/** How long a message brought into view stays marked. */
+const REVEAL_MARK_MS = 2_500
+
 /** The latest messages are always laid out (see MessageItem's content-visibility). */
 const ALWAYS_RENDERED_MESSAGES = 20
 
@@ -365,6 +372,7 @@ export const MessageList = memo(function MessageList({
   assistant,
   linesAfter,
   emptyHint = EMPTY_CONVERSATION_HINT,
+  reveal = null,
 }: MessageListProps) {
   const { t } = useTranslation()
 
@@ -381,7 +389,7 @@ export const MessageList = memo(function MessageList({
 
   // Only the latest messages are rendered (messageWindow.ts).
   const [anchorId, setAnchorId] = useState<string | null>(null)
-  const start = windowStart(messages, anchorId)
+  const start = windowStartShowing(messages, anchorId, reveal?.messageId ?? null)
   // Anchor the window on its first message's id (adjusted while rendering), so streaming appends.
   const startId = messages[start]?.id ?? null
   if (startId !== anchorId) setAnchorId(startId)
@@ -394,6 +402,17 @@ export const MessageList = memo(function MessageList({
     scrollRestoreRef.current = null
     container.scrollTop = restore.top + (container.scrollHeight - restore.height)
   }, [start, containerRef])
+  // A message asked to be shown: scrolled to (the window already reaches it) and marked until it fades.
+  const [marked, setMarked] = useState<string | null>(null)
+  useLayoutEffect(() => {
+    if (!reveal) return
+    const target = containerRef.current?.querySelector(`[data-revealed-message="${CSS.escape(reveal.messageId)}"]`)
+    if (!target) return
+    target.scrollIntoView({ block: 'start' })
+    setMarked(reveal.messageId)
+    const fade = window.setTimeout(() => setMarked(null), REVEAL_MARK_MS)
+    return () => window.clearTimeout(fade)
+  }, [reveal, containerRef])
   const showEarlier = () => {
     const container = containerRef.current
     if (container) scrollRestoreRef.current = { height: container.scrollHeight, top: container.scrollTop }
@@ -422,6 +441,7 @@ export const MessageList = memo(function MessageList({
         const after = linesAfter?.get(message.id)
         return (
         <Fragment key={message.id}>
+        {reveal?.messageId === message.id && <span data-revealed-message={message.id} aria-hidden className="block h-0" />}
         <MessageItem
           message={message}
           isStreaming={
@@ -440,6 +460,7 @@ export const MessageList = memo(function MessageList({
           onEditingChange={onEditingChange}
           deferOffscreen={index < messages.length - ALWAYS_RENDERED_MESSAGES}
           assistant={assistant}
+          marked={marked === message.id}
         />
         {after && <DividerLine text={after} />}
         </Fragment>

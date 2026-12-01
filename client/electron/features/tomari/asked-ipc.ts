@@ -3,6 +3,7 @@
 //   tomari:answer(companyId, requestId, words, markId)   ① ［伝える］ on a row: the words to the handed consultation's next turn,
 //                                                        with the press's mark (`chat:markOwnWords` in とまり's conversation)
 //   tomari:cardAnswered(companyId, cardId)               a settle card in とまり's conversation was pressed or declined
+//   tomari:clearAsked(companyId, requestId)              a 済みました row put away (［確認した］, or opened)
 import type { IpcRegistrar } from '../../ipc/registrar'
 import type { OwnWords } from '../../../shared/own-words'
 import type { TomariAsked } from './asked'
@@ -13,7 +14,7 @@ const str = (v: unknown, max = 200): v is string => typeof v === 'string' && v.l
 const REFUSED: TomariAnswerResult = { ok: false, reason: 'not-shown' }
 
 export function registerTomariAskedIpc(ipc: IpcRegistrar, deps: {
-  asked: Pick<TomariAsked, 'view' | 'cardAnswered'>
+  asked: Pick<TomariAsked, 'view' | 'cardAnswered' | 'clear'>
   relay: Pick<TomariRelay, 'answer'>
   /** The press's mark (own-words.ts `redeem`): used up, and counts only for exactly this company, conversation and text. */
   redeem: (markIds: unknown, target: { companyId: string; conversationId: string; text: string }) => OwnWords | null
@@ -36,4 +37,5 @@ export function registerTomariAskedIpc(ipc: IpcRegistrar, deps: {
     }
   })
   ipc.handle('tomari:cardAnswered', (event, companyId, cardId) => main(event) && str(companyId) && str(cardId) ? deps.asked.cardAnswered(companyId, cardId) : false)
+  ipc.handle('tomari:clearAsked', (event, companyId, requestId) => main(event) && str(companyId) && str(requestId) ? deps.asked.clear(companyId, requestId) : false)
 }

@@ -12,7 +12,10 @@ const BADGE: Readonly<Record<TomariRequestState, StatusBadgeVariant>> = {
 interface Props {
   shown: TomariAskedRow[]
   more: TomariAskedRow[]
-  onOpen: (sessionId: string) => void
+  /** ［開く］／［見る］ on a row that has something to open (a consultation, とまり's at its card). */
+  onOpen: (row: TomariAskedRow) => void
+  /** ［確認した］ on a 済みました row: it leaves the list. */
+  onClear: (requestId: string) => void
   /** ① The member's own words to the row's consultation: the line to show after (the words of the outcome). */
   onAnswer: (requestId: string, words: string) => Promise<{ text: string; ok: boolean }>
 }
@@ -23,12 +26,19 @@ interface Props {
  * answer in place — the member's words go to that consultation's next turn as they are. A question card in the middle of
  * a turn, permissions and sending are answered in the consultation (［開く］).
  */
-export function TomariAskedPanel({ shown, more, onOpen, onAnswer }: Props) {
+export function TomariAskedPanel({ shown, more, onOpen, onClear, onAnswer }: Props) {
   const [folded, setFolded] = useState(true)
   const [answering, setAnswering] = useState<string | null>(null)
   const [draft, setDraft] = useState('')
   const [busy, setBusy] = useState(false)
   const [said, setSaid] = useState<{ id: string; text: string; ok: boolean } | null>(null)
+  const open = (r: TomariAskedRow) => {
+    if (!r.open) return
+    // Nothing to open any more: said plainly, never an empty consultation.
+    if (r.open.kind === 'gone') { setSaid({ id: r.id, text: W.gone, ok: false }); return }
+    setSaid(null)
+    onOpen(r)
+  }
   const composing = useRef(false)
 
   const send = async (row: TomariAskedRow) => {
@@ -45,16 +55,20 @@ export function TomariAskedPanel({ shown, more, onOpen, onAnswer }: Props) {
   const row = (r: TomariAskedRow) => (
     <li key={r.id} data-asked-row={r.state}>
       <div className="flex w-full min-w-0 items-center gap-1 rounded-control hover:bg-surface-sunken">
-        <button type="button" disabled={!r.open} onClick={() => { if (r.open) onOpen(r.open) }}
+        <button type="button" disabled={!r.open} onClick={() => open(r)}
           className="flex min-w-0 flex-1 items-center gap-2 px-2 py-1.5 text-left disabled:cursor-default">
           <StatusBadge variant={BADGE[r.state]}>{r.stateWords}</StatusBadge>
           <span className="min-w-0 flex-1 truncate text-small text-text">
-            {r.name ?? W.unnamed}
+            <span data-asked-name>{r.name}</span>
             {r.detail && <span data-asked-detail className={r.still ? 'text-warning-text' : 'text-text-muted'}>（{r.detail}）</span>}
           </span>
           {r.waited && <span data-asked-waited className="shrink-0 text-caption font-normal text-text-subtle">{r.waited}</span>}
           {r.open && !r.answerable && <span className="shrink-0 text-small text-link">［{r.openWord}］</span>}
         </button>
+        {r.clearable && (
+          <button type="button" data-asked-clear aria-label={W.clearLabel(r.name)} onClick={() => onClear(r.id)}
+            className="mr-1 shrink-0 rounded-control px-1.5 py-0.5 text-small text-link hover:bg-surface-raised">［{W.clear}］</button>
+        )}
         {r.answerable && (
           <button type="button" data-asked-answer aria-expanded={answering === r.id}
             onClick={() => { setAnswering(answering === r.id ? null : r.id); setDraft(''); setSaid(null) }}
@@ -62,11 +76,11 @@ export function TomariAskedPanel({ shown, more, onOpen, onAnswer }: Props) {
         )}
       </div>
       {r.question && !r.answerable && (
-        <p data-asked-asks className="mb-1 ml-2 truncate text-caption font-normal text-text-muted">{W.question(r.name ?? W.unnamed)}<span data-asked-question>{r.question}</span></p>
+        <p data-asked-asks className="mb-1 ml-2 truncate text-caption font-normal text-text-muted">{W.question(r.name)}<span data-asked-question>{r.question}</span></p>
       )}
       {r.answerable && answering === r.id && (
         <div data-asked-answer-box className="mb-1.5 ml-2 mr-1 rounded-control border border-[color:var(--color-border)] bg-surface-raised p-2">
-          <p className="mb-1 text-small text-text">{W.question(r.name ?? W.unnamed)}<span data-asked-question>{r.question}</span></p>
+          <p className="mb-1 text-small text-text">{W.question(r.name)}<span data-asked-question>{r.question}</span></p>
           <div className="flex items-end gap-1.5">
             <textarea aria-label={W.answer} autoFocus rows={2} value={draft} placeholder={W.answerPlaceholder}
               onChange={e => setDraft(e.target.value)}

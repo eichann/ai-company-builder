@@ -31,7 +31,7 @@ import {
   emptyTomariConversation, emptyTomariState, readTomariConversation, readTomariMemoLine, readTomariRelay, readTomariRequest, readTomariState,
   TOMARI_ID_RE, TOMARI_LIMITS, tomariConversationJson, tomariStateDerived, tomariStateJson,
   type TomariCompaction, type TomariConversation, type TomariHandoffEntry, type TomariMemoLine, type TomariMessage, type TomariRead,
-  type TomariRelayEntry, type TomariState,
+  type TomariRelayEntry, type TomariRequestEntry, type TomariState,
 } from '../../../shared/tomari-file'
 import type { AgentSession } from '../../../shared/agent'
 import { tomariAfterRestart, type TomariLinkedRecordStatus } from '../../../shared/tomari-requests'
@@ -364,8 +364,22 @@ export function createTomariStore(deps: TomariStoreDeps) {
             state: 'unknown', since: 0,
           })
           if (!entry) return false
-          const requests = st.requests.some(r => r.id === entry.id) ? st.requests.map(r => r.id === entry.id ? entry : r) : [...st.requests, entry]
+          // The member's 「確認した」 is theirs, not a fact the owner puts: it stays (it counts only while still 済みました).
+          const keep = (r: TomariRequestEntry) => (r.clearedAt !== undefined ? { ...entry, clearedAt: r.clearedAt } : entry)
+          const requests = st.requests.some(r => r.id === entry.id) ? st.requests.map(r => r.id === entry.id ? keep(r) : r) : [...st.requests, entry]
           setState(at, e, { ...st, requests })
+          return true
+        })
+      },
+
+      /** The member put a 「済みました」 away (［確認した］, or opened it): false when it is not 済みました now. */
+      clearDone(requestId: string): boolean {
+        return change(at, 'state', e => {
+          const st = e.state.value
+          const entry = st.requests.find(r => r.id === requestId)
+          if (!entry || entry.state !== 'done') return false
+          if (entry.clearedAt !== undefined && entry.clearedAt >= entry.since) return true
+          setState(at, e, { ...st, requests: st.requests.map(r => r.id === requestId ? { ...r, clearedAt: Math.max(now(), r.since) } : r) })
           return true
         })
       },

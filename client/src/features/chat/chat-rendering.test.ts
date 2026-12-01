@@ -5,7 +5,7 @@ import { renderToStaticMarkup } from 'react-dom/server'
 import Markdown from 'react-markdown'
 import { chatMarkdownSafety } from './chatMarkdownSafety'
 import { splitMarkdownBlocks } from './markdownBlocks'
-import { MESSAGE_WINDOW, earlierAnchor, windowStart } from './messageWindow'
+import { MESSAGE_WINDOW, earlierAnchor, windowStart, windowStartShowing } from './messageWindow'
 import { thumbnailSize } from './historyThumbnail'
 
 // --- markdown blocks ---------------------------------------------------------
@@ -75,6 +75,14 @@ test('a long conversation opens with the latest messages only', () => {
   const messages = ids(564)
   assert.equal(windowStart(messages, null), 564 - MESSAGE_WINDOW)
   assert.equal(windowStart(ids(10), null), 0)
+})
+
+test('a message asked to be shown (a card 「頼んだこと」 opened) is inside the window, however old', () => {
+  const messages = ids(564)
+  assert.equal(windowStartShowing(messages, null, 'm10'), 10)
+  // Already in the window, or not in the conversation: the window is as it was.
+  assert.equal(windowStartShowing(messages, null, 'm560'), 564 - MESSAGE_WINDOW)
+  assert.equal(windowStartShowing(messages, null, 'gone'), 564 - MESSAGE_WINDOW)
 })
 
 test('new messages are added to the window; nothing disappears at the top', () => {
