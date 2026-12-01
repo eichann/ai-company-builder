@@ -672,7 +672,7 @@ export async function startChatServer(config: ChatServerConfig) {
       }
     }
     // A scheduled job's run whose run is gone (taken away just now): no turn at all.
-    if (requestedStep === JOB_PC_STEP && !allRecords) {
+    if ((requestedStep === JOB_PC_STEP || requestedStep === OUTSIDE_WORK_RUN_STEP) && !allRecords) {
       return c.json({ error: 'この AI では AI の番を自動で進められません。', code: 'AI_TURN_NOT_SUPPORTED' }, 400)
     }
     // An unattended step sees only the record tools it declares, and cannot call any other.

@@ -87,7 +87,7 @@ test('not confirmed right before the AI starts: nothing starts, the run is given
 
 test('settle: a draft left is done; anything else done too (the server hands it to a person); unreadable → temporary', async () => {
   for (const [state, outcome] of [['drafted', 'done'], ['open', 'failed']] as const) {
-    const w = world({ 'GET /outside-works/w1': { status: 200, data: { state } } })
+    const w = world({ 'GET /outside-works/w1': { status: 200, data: { state, readyToWrite: true } } })
     await w.runs.turns(CO)
     await w.runs.claim(CO, 'ow:w1', 'conv-1')
     assert.deepEqual(await w.runs.settle(CO, 'ow:w1'), { outcome })
@@ -98,6 +98,12 @@ test('settle: a draft left is done; anything else done too (the server hands it 
   await w.runs.claim(CO, 'ow:w1', 'conv-1')
   assert.deepEqual(await w.runs.settle(CO, 'ow:w1'), { outcome: 'unknown' })
   assert.deepEqual(w.finished, [{ key: 'ow:w1', failure: { class: 'temporary', code: 'NOT_READABLE' } }])
+  // Never read (the turn did not really run: a usage limit, an error, a stop): tried again, never handed to a person.
+  const n = world({ 'GET /outside-works/w1': { status: 200, data: { state: 'open', readyToWrite: false } } })
+  await n.runs.turns(CO)
+  await n.runs.claim(CO, 'ow:w1', 'conv-1')
+  assert.deepEqual(await n.runs.settle(CO, 'ow:w1'), { outcome: 'unknown' })
+  assert.deepEqual(n.finished, [{ key: 'ow:w1', failure: { class: 'temporary', code: 'NOT_STARTED' } }])
 })
 
 test('the tools reach only the work held: no id from the AI', async () => {

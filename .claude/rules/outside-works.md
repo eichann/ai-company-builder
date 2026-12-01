@@ -129,12 +129,13 @@ the emergency stop are the run core's.
   (lease live) or waiting (`retry_later` before its time, `waiting_*`), and none closed — anything else is left out of the
   list and the claim answers the work's own refusal (`WORK_NOT_FOUND` for anyone else's or a person's work,
   `WORK_NOT_OPEN`, `NOT_ALLOWED`) or the run core's (`RUN_CLAIMED`). In the claim's transaction the work must still be
-  open and theirs (`claimed`), else the claim rolls back. **PC closed**: the lease runs out, the work stays `open`, shown
+  open and theirs, with no run of it ended before (`claimed`), else the claim rolls back. **PC closed**: the lease runs out, the work stays `open`, shown
   in the member's list, and is listed again for the next claim.
 - **Every call of the run's token** (`routeRefusal`, whatever build calls): only `AI_TURN_BASE_ROUTES` and `POST
   /outside-works/:workId/read | write` **of that very work**; everything else 403 `NOT_IN_STEP`. The calls' step gate
   (`callStepRefusal`, which refuses every run-bound AI call) is passed only when the service checked the actor's run is
-  that work's own running run (`ownRun` → `calls.read` / `act`'s `workRun`); any other run gets `NOT_IN_STEP`.
+  that work's own running run with its lease live (`ownRun` → `calls.read` / `act`'s `workRun`); any other run gets
+  `NOT_IN_STEP`.
 - **Renew**: refused (409 `WORK_NOT_OPEN`, the app stops its AI) once the work is no longer `open` / `drafted` or theirs
   (a person closed it). Run-level 「もう一度」 and reconcile: 404 `RUN_NOT_FOUND` (the work's reconcile and 「片付け」 are the
   work's).

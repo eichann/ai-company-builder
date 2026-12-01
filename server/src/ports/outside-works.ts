@@ -90,7 +90,7 @@ export interface OutsideWorkRepository {
   /** Mark an event that cannot start a work (no usable subject): never looked at again. */
   markUnroutable(eventId: string): void
   /** The works of the company (owners / admins) or of one responsible member, newest first. */
-  works(filter: { responsibleUserId?: string; states?: readonly string[] }, limit: number): OutsideWorkRow[]
+  works(filter: { responsibleUserId?: string; states?: readonly string[]; startedByEvent?: boolean }, limit: number): OutsideWorkRow[]
   /** Close a stopped or person-waiting work (「片付け」), only from the state the caller saw. */
   close(id: string, from: { state: string; attempt: number }, by: string, at: string): boolean
 }

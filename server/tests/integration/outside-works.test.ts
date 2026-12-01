@@ -630,10 +630,12 @@ describe("the responsible member's PC runs an event's work", () => {
     expect((await works().read(holder, runActor(runId), id)).body.code).toBe('WORK_NOT_OPEN')
     // The PC closed (lease over) leaves an open work listed again, visible as open.
     const id2 = await eventWork('T-pc-e')
-    await claim(holder, id2)
+    const held = await claim(holder, id2)
     expect(await turnIds(holder)).not.toContain(id2)
     vi.setSystemTime(Date.now() + 10 * 60_000)
     expect(await turnIds(holder)).toContain(id2)
+    // Its lease run out: the run reaches the connector no more (another PC may claim it now).
+    expect((await works().read(holder, runActor(held.value.run.id), id2)).body.code).toBe('NOT_IN_STEP')
     expect(works().list(holder, 'mine').value.works.find((w: Json) => w.id === id2)).toMatchObject({ state: 'open' })
   })
 })

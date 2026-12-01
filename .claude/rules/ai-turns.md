@@ -562,7 +562,9 @@ refusals as a job (main window, emergency stop, `recordActions`, the stop policy
 /outside-work-claims`, held with a job's fail-closed guard, one confirmation before the AI starts. Only the work's two
 tools (`outside_work_read`, `outside_work_write`, `outside-work-tools.ts`, bound to the work held — the AI names no id),
 no built-in tool, no Drive, writes nowhere on the PC; its token only with the run (`requireRun`). Settle: read the work;
-drafted → done, anything else done too (the server hands it to a person), unreadable → `temporary`. Test:
+drafted → done; still open and never read (the turn did not really run) → `temporary` `NOT_STARTED`; read but no draft,
+or stopped → done (the server hands it to a person); unreadable → `temporary`. A turn without its record token is refused
+(as a job's). Test:
 `client/tests/outside-work-runs.test.ts`.
 
 ## Not yet

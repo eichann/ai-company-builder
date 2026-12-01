@@ -202,7 +202,7 @@ export function createOutsideWorks(deps: OutsideWorkDeps) {
   function ownRun(member: Member, actor: CallActor, workId: string): boolean {
     const run = actor.kind === 'ai' && actor.runId ? companyData.forCompany(member.companyId).aiRuns.byId(actor.runId) : null
     return !!run && run.userId === member.userId && run.subject.kind === 'outside-work' && run.subject.id === workId
-      && run.step === OUTSIDE_WORK_RUN_STEP && run.state === 'running'
+      && run.step === OUTSIDE_WORK_RUN_STEP && run.state === 'running' && run.claimExpiresAt !== null && Date.parse(run.claimExpiresAt) > clock.nowMs()
   }
 
   /** A work its responsible member's PC may run now: started by an event, open, theirs, on the connection, the read allowed. */
@@ -243,8 +243,11 @@ export function createOutsideWorks(deps: OutsideWorkDeps) {
     },
     claimed(member, run) {
       // In the claim's transaction: still open and theirs (closed by a person, or drafted, meanwhile → the claim rolls back).
-      const w = companyData.forCompany(member.companyId).outsideWorks.work(run.subject.id)
-      return w && w.state === 'open' && w.responsibleUserId === member.userId ? null : WORK_GONE()
+      const handle = companyData.forCompany(member.companyId)
+      const w = handle.outsideWorks.work(run.subject.id)
+      // A work one run already ended is a person's now (never run again by itself), whatever its state says.
+      const ended = handle.aiRuns.runsOf({ kind: 'outside-work', id: run.subject.id }).some(r => r.id !== run.id && r.closedAt !== null)
+      return w && w.state === 'open' && w.responsibleUserId === member.userId && !ended ? null : WORK_GONE()
     },
     finishing(member, run) {
       // A run that ended with the work still open (nothing drafted, or stopped): a person looks; it never runs again by itself.
@@ -554,7 +557,7 @@ export function createOutsideWorks(deps: OutsideWorkDeps) {
      * waiting run). Operational facts only, never a body.
      */
     async turns(member: Member): Promise<Outcome<{ turns: OutsideWorkView[] }>> {
-      const rows = companyData.forCompany(member.companyId).outsideWorks.works({ responsibleUserId: member.userId, states: ['open'] }, LIST_LIMIT)
+      const rows = companyData.forCompany(member.companyId).outsideWorks.works({ responsibleUserId: member.userId, states: ['open'], startedByEvent: true }, LIST_LIMIT)
       const out: OutsideWorkView[] = []
       for (const w of rows) {
         if (w.eventId === null || !claimableNow(member.companyId, w.id)) continue

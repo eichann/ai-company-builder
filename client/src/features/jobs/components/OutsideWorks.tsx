@@ -25,7 +25,8 @@ export default function OutsideWorks({ companyId }: { companyId: string }) {
     setBusy(id)
     const r = await closeOutsideWork(companyId, id).catch(() => null)
     setBusy(null)
-    if (!r || !r.success) setError(r && !r.success ? r.error : '片付けられませんでした。')
+    // A refusal stays on screen (the list is read again only after it worked).
+    if (!r || !r.success) { setError(r && !r.success ? r.error : '片付けられませんでした。'); return }
     await load()
   }
 

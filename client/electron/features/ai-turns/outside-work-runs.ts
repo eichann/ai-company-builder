@@ -127,7 +127,13 @@ export function createOutsideWorkRuns(deps: OutsideWorkRunDeps) {
       const workId = outsideWorkIdOf(key)
       if (!workId) return { outcome: 'unknown' }
       const r = await deps.session(companyId, 'GET', `/outside-works/${encodeURIComponent(workId)}`)
-      const state = r?.status === 200 ? (r.data as { state?: unknown } | undefined)?.state : undefined
+      const view = r?.status === 200 ? r.data as { state?: unknown; readyToWrite?: unknown } | undefined : undefined
+      const state = view?.state
+      // Still open and never read (the turn did not really run: a usage limit, an error, a stop): tried again later.
+      if (state === 'open' && view?.readyToWrite !== true) {
+        await deps.finishRun(companyId, key, { class: 'temporary', code: 'NOT_STARTED' })
+        return { outcome: 'unknown' }
+      }
       if (state === undefined) {
         // Not readable now: tried again later (the server sends it to a person after a few).
         await deps.finishRun(companyId, key, { class: 'temporary', code: 'NOT_READABLE' })

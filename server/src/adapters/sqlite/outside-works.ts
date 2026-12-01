@@ -110,8 +110,8 @@ export function sqliteOutsideWorkRepository(conn: Database.Database, companyId: 
     works(filter, limit) {
       const states = filter.states ? JSON.stringify(filter.states) : null
       return (conn.prepare(`SELECT ${WORK_COLUMNS} FROM outside_works WHERE company_id = ? AND (? IS NULL OR responsible_user_id = ?)
-          AND (? IS NULL OR state IN (SELECT value FROM json_each(?))) ORDER BY updated_at DESC, id DESC LIMIT ?`)
-        .all(companyId, filter.responsibleUserId ?? null, filter.responsibleUserId ?? null, states, states, limit) as WorkDbRow[]).map(workOf)
+          AND (? IS NULL OR state IN (SELECT value FROM json_each(?))) AND (? = 0 OR event_id IS NOT NULL) ORDER BY updated_at DESC, id DESC LIMIT ?`)
+        .all(companyId, filter.responsibleUserId ?? null, filter.responsibleUserId ?? null, states, states, filter.startedByEvent ? 1 : 0, limit) as WorkDbRow[]).map(workOf)
     },
     close(id, from, by, at) {
       return conn.prepare(`UPDATE outside_works SET state = 'closed', closed_by = ?, closed_at = ?, updated_at = ? WHERE company_id = ? AND id = ? AND state = ? AND attempt = ?`)
