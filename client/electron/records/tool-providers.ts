@@ -6,6 +6,7 @@ import { createDriveTools, type DrivePicking } from '../features/google/drive'
 import { createInboxTools } from '../features/inbox/tools'
 import { createTaskWaitTools } from '../features/ai-turns/task-wait-tools'
 import { createJobReportTools } from '../features/ai-turns/job-report-tool'
+import { createOutsideWorkTools } from '../features/ai-turns/outside-work-tools'
 import type { PathGuard } from '../features/ports'
 import type { PrivateFolderGuards } from '../features/private-folders/guards'
 import { notDownloadedFolders } from '../sync/not-downloaded'
@@ -35,6 +36,8 @@ export interface RecordToolProviderDeps {
    * the consultation is not a job run's.
    */
   jobDelivery?: (conversationId: string) => { connector: string | null } | null
+  /** An outside work's run held for this consultation (outside-works.md): the work its two tools reach; null otherwise. */
+  outsideWork?: (conversationId: string) => { companyId: string; workId: string } | null
   /** Whether this consultation's record token is bound to an execution run (then drive_put reads only a job's area, else nothing). */
   runBound?: (companyId: string, conversationId: string) => boolean
   /**
@@ -75,7 +78,9 @@ export function recordToolProviders(deps: RecordToolProviderDeps, turn: RecordTo
   // `NOT_IN_STEP`, and that refusal ends the run (jobs.md "Fail closed"; staging 2026-11-25: every set watch's turn was
   // stopped `job-ended` right as it started).
   const job = turn.conversationId ? deps.jobDelivery?.(turn.conversationId) ?? null : null
-  const jobAsksDrive = job === null || job.connector === 'google'
+  // An outside work's run reaches its work's two routes only: no Drive (its status would be refused and end the run).
+  const work = turn.conversationId ? deps.outsideWork?.(turn.conversationId) ?? null : null
+  const jobAsksDrive = work === null && (job === null || job.connector === 'google')
   // Google Drive's tools (google-drive.md); each turn asks the server whether Drive is set up for the company.
   // A narrowed turn: no Drive (file work goes to an ordinary consultation).
   if (drivePicking && paths && jobAsksDrive && turn.tools?.drive !== false) {
@@ -128,5 +133,7 @@ export function recordToolProviders(deps: RecordToolProviderDeps, turn: RecordTo
   // A set watch's run (4b-4 PR5): its folder and its judgement, only in the consultation main holds that run for.
   const setTools = turn.conversationId ? deps.jobSetTools?.(turn.conversationId) ?? null : null
   if (setTools) providers.push(() => Promise.resolve(setTools))
+  // An outside work's run: its read and its one draft, bound to the work main holds for this consultation.
+  if (work && work.companyId === turn.companyId) providers.push((access, signal) => Promise.resolve(createOutsideWorkTools(access, work.workId, signal)))
   return providers
 }

@@ -25,6 +25,8 @@ services:
       - PORT=3001
       - AUTH_SECRET=${AUTH_SECRET:?run the kit's setup first}
       - PUBLIC_URL=${PUBLIC_URL:?run the kit's setup first}
+      # The front door (Caddy) on the compose network forwards the client (webhooks.md "The address limit").
+      - TRUSTED_PROXIES=127.0.0.1,::1,172.16.0.0/12,192.168.0.0/16
       - SERVER_HOST=localhost
       - SERVER_USER=deploy
       - HOST_REPOS_DIR=/app/data/repos

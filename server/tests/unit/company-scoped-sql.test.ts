@@ -171,6 +171,9 @@ const HANDLE_TABLES: Record<string, string[]> = {
   connector_setup_seen: ['adapters/sqlite/connectors.ts'],
   // The admin's choice of a core connector per role (connector-roles.md).
   connector_role_choices: ['adapters/sqlite/connectors.ts'],
+  // Webhooks (webhooks.md).
+  webhook_endpoints: ['adapters/sqlite/webhooks.ts'],
+  outside_events: ['adapters/sqlite/webhooks.ts', 'adapters/sqlite/outside-works.ts'],
   // lane A ▲
   // lane B ▼
   // Matching people and companies (identity.md).
@@ -229,6 +232,11 @@ const HANDLE_TABLES: Record<string, string[]> = {
   browser_frame_writes: ['adapters/sqlite/browser-frames.ts'],
   // The write ledger across requests (agent-browser.md "The write ledger across requests").
   browser_write_ledger: ['adapters/sqlite/browser-frames.ts'],
+  // Outside works (outside-works.md).
+  outside_works: ['adapters/sqlite/outside-works.ts'],
+  outside_poll_cursors: ['adapters/sqlite/webhooks.ts'],
+  outside_work_writes: ['adapters/sqlite/outside-works.ts'],
+  outside_work_routes: ['adapters/sqlite/outside-works.ts'],
   // lane C ▲
 }
 /** Handle repository factories (each bound to one company): only the handle source builds them. */
@@ -244,6 +252,7 @@ const HANDLE_FACTORIES = [
   'sqliteTomariCountRepository',
   // Lanes (server.md "Lane markers"): add only right under your lane's ▼.
   // lane A ▼
+  'sqliteWebhookRepository',
   // lane A ▲
   // lane B ▼
   'sqliteIdentityRepository',
@@ -260,6 +269,7 @@ const HANDLE_FACTORIES = [
   'sqliteBrowserSkillApprovalRepository',
   'sqliteBrowserRunRepository',
   'sqliteBrowserFrameRepository',
+  'sqliteOutsideWorkRepository',
   // lane C ▲
 ]
 const HANDLE_SOURCE = 'adapters/sqlite/company-data.ts'
@@ -274,6 +284,10 @@ const UNSCOPED: Record<string, Array<[sql: string, reason: string]>> = {
     ['SELECT ${COLUMNS} FROM agent_events WHERE ${w.sql}${cursor} ORDER BY at DESC, seq DESC LIMIT ?', BUILT_WHERE],
     ["SELECT strftime('%Y-%m-%d', at, ?) AS day, user_id, category, ${denied} AS denied, COUNT(*) AS n FROM agent_events WHERE ${w.sql} GROUP BY day, user_id, category, denied ORDER BY day ASC, user_id ASC, category ASC", BUILT_WHERE],
     ['SELECT DISTINCT company_id FROM agent_events', 'the retention job lists the companies it then prunes one at a time (ids only)'],
+  ],
+  'adapters/sqlite/webhooks.ts': [
+    ['SELECT company_id FROM webhook_endpoints WHERE id = ?', 'a webhook delivery brings only its endpoint id (unguessable, `wh_` + 256 bits): this lookup is what finds the company (control plane, webhooks.md)'],
+    ['SELECT company_id, id, secret_sealed, previous_secret_sealed FROM webhook_endpoints', 'the operator\'s KEK re-wrap (broker-vault.ts rewrapAll): every sealed webhook secret, as every broker key (control plane)'],
   ],
   'adapters/sqlite/browser-plans.ts': [
     ['SELECT company_id, id FROM browser_executions WHERE secret_hash = ?', 'a browser execution\'s report brings only its secret: this lookup by the secret\'s hash is what finds the company (control plane)'],

@@ -55,7 +55,8 @@ function embeddedIpv4(ipv6: string): string | null {
   return null
 }
 
-function expandIpv6(ipv6: string): number[] | null {
+/** The eight 16-bit groups of an IPv6 address (a dotted IPv4 tail folded in), or null when it is not one. */
+export function expandIpv6(ipv6: string): number[] | null {
   let text = ipv6.toLowerCase().split('%')[0]
   const dotted = /(\d+\.\d+\.\d+\.\d+)$/.exec(text)
   if (dotted) {

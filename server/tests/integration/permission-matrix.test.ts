@@ -151,6 +151,10 @@ interface World {
     holdingItem: string
     /** A received (waiting) item of the other company's private folder (private-folders.md "Holding: review"). */
     holdingWaiting: string
+    /** A webhook endpoint of the other company (webhooks.md). */
+    webhookEndpoint: string
+    /** An outside work of the other company (outside-works.md). */
+    outsideWork: string
   }
 }
 
@@ -712,6 +716,13 @@ const MATRIX: Row[] = [
   // 「返事の下書きを、わたしの書き方に合わせる」: the member's own sent messages, only through a connector serving a role now.
   r('GET /api/companies/:companyId/me/writing-sources', w => ({ path: `${C(w)}/me/writing-sources` }), MEMBERS, 'the member\'s own sources (none while nothing is connected)'),
   r('GET /api/companies/:companyId/me/writing-sources/:connectorId/samples', w => ({ path: `${C(w)}/me/writing-sources/nosuch/samples` }), [404, 404, 404, 404, 404, 401], 'no connector serves a role with the capability in this company'),
+  // Webhooks (webhooks.md): owners and admins manage it; the mouth itself is public, its secret the proof.
+  r('GET /api/companies/:companyId/webhook-endpoints', w => ({ path: `${C(w)}/webhook-endpoints` }), [200, 200, 403, 403, 404, 401]),
+  r('POST /api/companies/:companyId/webhook-endpoints', w => ({ path: `${C(w)}/webhook-endpoints`, body: {} }), [400, 400, 403, 403, 404, 401]),
+  r('POST /api/companies/:companyId/webhook-endpoints/:endpointId/secret', w => ({ path: `${C(w)}/webhook-endpoints/nosuch/secret`, body: { secretVersion: 1 } }), [404, 404, 403, 403, 404, 401]),
+  r('POST /api/companies/:companyId/webhook-endpoints/:endpointId/revoke', w => ({ path: `${C(w)}/webhook-endpoints/nosuch/revoke`, body: { secretVersion: 1 } }), [404, 404, 403, 403, 404, 401]),
+  r('PUT /api/companies/:companyId/webhook-endpoints/:endpointId/enabled', w => ({ path: `${C(w)}/webhook-endpoints/nosuch/enabled`, body: {} }), [400, 400, 403, 403, 404, 401]),
+  r('POST /api/webhooks/:endpointId', () => ({ path: `/api/webhooks/wh_${'0'.repeat(43)}`, body: {} }), [401, 401, 401, 401, 401, 401], 'public: the endpoint\'s own secret signs the body; unsigned → 401'),
   // lane A ▲
   // lane B ▼
   // Matching people and companies (名寄せ, identity.md): any member, only records they can read;
@@ -840,6 +851,20 @@ const MATRIX: Row[] = [
   r('POST /api/companies/:companyId/browser-frame-runs/:runId/report', w => ({ path: `${C(w)}/browser-frame-runs/${NO_SUCH_FRAME_RUN}/report`, body: {} }), [404, 404, 404, 404, 404, 401]),
   r('POST /api/companies/:companyId/browser-frame-runs/:runId/confirm', w => ({ path: `${C(w)}/browser-frame-runs/${NO_SUCH_FRAME_RUN}/confirm`, body: {} }), [404, 404, 404, 404, 404, 401]),
   r('POST /api/companies/:companyId/browser-frame-runs/:runId/end', w => ({ path: `${C(w)}/browser-frame-runs/${NO_SUCH_FRAME_RUN}/end` }), [404, 404, 404, 404, 404, 401]),
+  // Outside works (outside-works.md): a person starts one (body first), its responsible member or an owner / admin looks;
+  // the AI's read / write take a record token; reading the events list is owners' / admins'.
+  r('POST /api/companies/:companyId/plugins/:pluginId/outside-works', w => ({ path: `${C(w)}/plugins/no-such-plugin/outside-works`, body: {} }), [400, 400, 400, 400, 404, 401]),
+  r('POST /api/companies/:companyId/plugins/:pluginId/polls/:poll/run', w => ({ path: `${C(w)}/plugins/no-such-plugin/polls/events/run` }), [409, 409, 403, 403, 404, 401]),
+  r('GET /api/companies/:companyId/outside-works/:workId', w => ({ path: `${C(w)}/outside-works/nosuch` }), [404, 404, 404, 404, 404, 401]),
+  r('GET /api/companies/:companyId/outside-works', w => ({ path: `${C(w)}/outside-works` }), [400, 400, 400, 400, 404, 401], 'scope is required: mine (any member) or all (owners / admins)'),
+  r('GET /api/companies/:companyId/me/outside-work-turns', w => ({ path: `${C(w)}/me/outside-work-turns` }), [200, 200, 200, 200, 404, 401], 'the member\'s own works only'),
+  r('POST /api/companies/:companyId/outside-work-claims', w => ({ path: `${C(w)}/outside-work-claims`, body: {} }), [400, 400, 400, 400, 404, 401]),
+  r('GET /api/companies/:companyId/outside-work-routes', w => ({ path: `${C(w)}/outside-work-routes` }), [200, 200, 403, 403, 404, 401]),
+  r('PUT /api/companies/:companyId/plugins/:pluginId/works/:work/route', w => ({ path: `${C(w)}/plugins/no-such-plugin/works/reply/route`, body: {} }), [400, 400, 403, 403, 404, 401]),
+  r('POST /api/companies/:companyId/outside-works/:workId/close', w => ({ path: `${C(w)}/outside-works/nosuch/close` }), [404, 404, 404, 404, 404, 401]),
+  r('POST /api/companies/:companyId/outside-works/:workId/reconcile', w => ({ path: `${C(w)}/outside-works/nosuch/reconcile` }), [404, 404, 404, 404, 404, 401]),
+  r('POST /api/records-ai/outside-works/:workId/read', () => ({ path: '/api/records-ai/outside-works/nosuch/read' }), [401, 401, 401, 401, 401, 401], 'a session is not a record token'),
+  r('POST /api/records-ai/outside-works/:workId/write', () => ({ path: '/api/records-ai/outside-works/nosuch/write', body: {} }), [401, 401, 401, 401, 401, 401], 'a session is not a record token'),
   // lane C ▲
 ]
 
@@ -1009,6 +1034,10 @@ const CROSS: CrossRow[] = [
   x('DELETE /api/companies/:companyId/slack/grants/:userId', (w, id) => ({ path: `${C(w)}/slack/grants/${id}` }), w => w.other.googleGrant, 'pm-nobody'),
   // Another company's record is missing here (an unreadable / owner-only one: tests/integration/threads.test.ts).
   x('GET /api/companies/:companyId/threads/:recordId', (w, id) => ({ path: `${C(w)}/threads/${id}` }), w => w.other.record, 'interaction-nosuch01'),
+  // Another company's endpoint is missing here: not renewed, not switched, not a mouth of this company.
+  x('POST /api/companies/:companyId/webhook-endpoints/:endpointId/secret', (w, id) => ({ path: `${C(w)}/webhook-endpoints/${id}/secret`, body: { secretVersion: 1 } }), w => w.other.webhookEndpoint),
+  x('POST /api/companies/:companyId/webhook-endpoints/:endpointId/revoke', (w, id) => ({ path: `${C(w)}/webhook-endpoints/${id}/revoke`, body: { secretVersion: 1 } }), w => w.other.webhookEndpoint),
+  x('PUT /api/companies/:companyId/webhook-endpoints/:endpointId/enabled', (w, id) => ({ path: `${C(w)}/webhook-endpoints/${id}/enabled`, body: { enabled: false } }), w => w.other.webhookEndpoint),
   // lane A ▲
   // lane B ▼
   x('GET /api/companies/:companyId/identities/records/:recordId', (w, id) => ({ path: `${C(w)}/identities/records/${id}` }), w => w.other.record, 'deal-nosuch01'),
@@ -1078,6 +1107,14 @@ const CROSS: CrossRow[] = [
   x('POST /api/companies/:companyId/browser-runs/:runId/continue', (w, id) => ({ path: `${C(w)}/browser-runs/${id}/continue` }), w => w.other.browserRun, NO_SUCH_RUN),
   x('POST /api/companies/:companyId/browser-runs/:runId/finish', (w, id) => ({ path: `${C(w)}/browser-runs/${id}/finish`, body: { outcome: 'done', steps: [] } }), w => w.other.browserRun, NO_SUCH_RUN),
   x('PUT /api/companies/:companyId/browser-type-grants/:userId', (w, id) => ({ path: `${C(w)}/browser-type-grants/${id}`, body: { connector: 'lstep', operation: 'reminder_step_add_template', declarationHash: `sha256:${'a'.repeat(64)}`, allowed: true } }), w => w.other.member, 'pm-nobody'),
+  // Another company's outside work, and another company's business plugin, are missing here (outside-works.md).
+  x('GET /api/companies/:companyId/outside-works/:workId', (w, id) => ({ path: `${C(w)}/outside-works/${id}` }), w => w.other.outsideWork),
+  x('POST /api/companies/:companyId/outside-works/:workId/reconcile', (w, id) => ({ path: `${C(w)}/outside-works/${id}/reconcile` }), w => w.other.outsideWork),
+  xBody('POST /api/companies/:companyId/outside-work-claims', (w, id) => ({ path: `${C(w)}/outside-work-claims`, body: { workId: id, deviceId: 'device-cross-1', conversationId: 'conv-cross' } }), w => w.other.outsideWork),
+  x('POST /api/companies/:companyId/outside-works/:workId/close', (w, id) => ({ path: `${C(w)}/outside-works/${id}/close` }), w => w.other.outsideWork),
+  x('PUT /api/companies/:companyId/plugins/:pluginId/works/:work/route', (w, id) => ({ path: `${C(w)}/plugins/${id}/works/reply/route`, body: { responsibleUserId: 'x', enabled: true } }), w => w.other.plugin, 'no-such-plugin'),
+  x('POST /api/companies/:companyId/plugins/:pluginId/outside-works', (w, id) => ({ path: `${C(w)}/plugins/${id}/outside-works`, body: { work: 'reply', subject: 'T-1' } }), w => w.other.plugin, 'no-such-plugin'),
+  x('POST /api/companies/:companyId/plugins/:pluginId/polls/:poll/run', (w, id) => ({ path: `${C(w)}/plugins/${id}/polls/events/run` }), w => w.other.plugin, 'no-such-plugin'),
   // lane C ▲
 ]
 
@@ -1127,6 +1164,7 @@ const NOT_OBJECT_IDS: Record<string, string> = {
   // lane A ▼
   'PUT /api/companies/:companyId/connector-roles/:role': 'a role name (connector-roles.ts): sets this company\'s own choice for it',
   'PUT /api/companies/:companyId/connectors/:connectorId/enabled': 'a built-in connector name (builtin-connectors.ts): switches this company\'s own connection',
+  'POST /api/webhooks/:endpointId': 'the endpoint id is the whole address (no company in the URL): the server finds its company from the endpoint row; anything unsigned by that endpoint\'s own secret is the same empty 401 (tests/integration/webhooks.test.ts)',
   'GET /api/records-ai/threads/:recordId': 'the AI\'s routes: the company comes from the record token, never from the URL (tests/integration/threads.test.ts)',
   // lane A ▲
   // lane B ▼
@@ -1136,6 +1174,8 @@ const NOT_OBJECT_IDS: Record<string, string> = {
   'POST /api/records-ai/inbox/items/:recordId/reply-check': 'the AI\'s routes: the company comes from the record token, never from the URL (tests/unit/inbox.test.ts)',
   // lane B ▲
   // lane C ▼
+  'POST /api/records-ai/outside-works/:workId/read': 'the AI\'s routes: the company comes from the record token, never from the URL (outside-works.test.ts: another member\'s or company\'s work is not found)',
+  'POST /api/records-ai/outside-works/:workId/write': 'the AI\'s routes: the company comes from the record token, never from the URL (outside-works.test.ts)',
   // lane C ▲
 }
 
@@ -1423,6 +1463,12 @@ async function seed(): Promise<World> {
     db.prepare(`INSERT INTO holding_files (company_id, item_id, idx, path, kind, size, sha256, stored) VALUES (?, ?, 0, 'a.md', 'changed', 1, ?, 1)`)
       .run(company, `holding-item-${suffix}`, 'b'.repeat(64))
   }
+  // A webhook endpoint of the other company, on (rows as adapters/sqlite/webhooks.ts writes them; the sealed secret is a placeholder).
+  db.prepare(`INSERT INTO webhook_endpoints (id, company_id, plugin_id, connection_id, secret_sealed, secret_set_at, secret_set_by, enabled, created_at, created_by, updated_at, updated_by)
+    VALUES ('wh_otherCompanyEndpoint00000000000000000000001', ?, 'other-portal', 'conn-other-1', '{}', ?, ?, 1, ?, ?, ?, ?)`).run(other, expires, otherMember, expires, otherMember, expires, otherMember)
+  // An outside work of the other company's member (rows as adapters/sqlite/outside-works.ts writes them).
+  db.prepare(`INSERT INTO outside_works (id, company_id, plugin_id, work, subject, responsible_user_id, connection_id, state, attempt, created_at, created_by, updated_at)
+    VALUES ('outside-work-other-1', ?, 'other-sales', 'reply', 'T-1', ?, 'conn-other-1', 'needs_person', 0, ?, ?, ?)`).run(other, otherMember, expires, otherMember, expires)
   // A pending request to publish a Skill on the other company's shelf (rows as adapters/sqlite/skill-shelf.ts writes them).
   db.prepare(`INSERT INTO shelf_requests (id, company_id, department_id, name, requested_by, requested_at, version, files, file_count, total_bytes, autorun, state)
     VALUES ('shelf-request-other-1', ?, NULL, 'other-request', ?, ?, ?, '[]', 0, 0, 0, 'pending')`).run(other, otherMember, expires, 'a'.repeat(64))
@@ -1478,7 +1524,8 @@ async function seed(): Promise<World> {
       browserRecording: OTHER_RECORDING,
       browserSkillDraft: OTHER_DRAFT,
       browserRun: OTHER_RUN,
-
+      webhookEndpoint: 'wh_otherCompanyEndpoint00000000000000000000001',
+      outsideWork: 'outside-work-other-1',
     },
   }
 }

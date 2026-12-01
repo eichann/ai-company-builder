@@ -16,10 +16,13 @@
 import type { BrokerCipherState, BrokerKeyRepository, BrokerStatusReason } from '../ports/key-broker'
 import type { SealedSecret, SecretContext } from '../ports/secret-cipher'
 import type { ConnectorProvider } from '../ports/connectors'
+import type { WebhookSecretRewrap } from '../ports/webhooks'
 
 export interface BrokerVaultDeps {
   brokerKeys: BrokerKeyRepository
   brokerCipher: BrokerCipherState
+  /** Webhook endpoints' signing secrets (webhooks.md), re-wrapped with the keys by `rewrapAll`. */
+  webhookSecrets?: WebhookSecretRewrap
 }
 
 export class BrokerDisabledError extends Error {
@@ -40,6 +43,8 @@ export interface ConnectorSecretContext {
   purpose: 'acb-google-client' | `acb-${ConnectorProvider}-grant` | 'acb-oauth-pending'
     /** The company's Slack app: client secret, signing secret, bot token (slack-connector.md). */
     | 'acb-slack-app'
+    /** A webhook endpoint's signing secret (webhooks.md): the row is the endpoint's id. */
+    | 'acb-webhook-endpoint'
   companyId: string
   /** The row: `google-client`, the grant id, the state hash. */
   id: string
@@ -111,6 +116,17 @@ export function createBrokerVault(deps: BrokerVaultDeps) {
           const next = await c.rewrap(sealed, brokerSecretContext(companyId, keyId))
           brokerKeys.rewrap(companyId, keyId, next.wrappedKey, next.kekId)
           rewrapped++
+        } catch {
+          failed++
+        }
+      }
+      // Webhook endpoints' signing secrets, current and previous, bound to their company and endpoint like a key.
+      for (const s of deps.webhookSecrets?.all() ?? []) {
+        if (s.sealed.kekId === c.kekId) { current++; continue }
+        try {
+          const next = await c.rewrap(s.sealed, connectorSecretContext({ purpose: 'acb-webhook-endpoint', companyId: s.companyId, id: s.endpointId }))
+          // Changed meanwhile (rotated / revoked): the newer secret stays; nothing to re-wrap here.
+          if (deps.webhookSecrets?.save(s.companyId, s.endpointId, s.which, s.sealed, next)) rewrapped++
         } catch {
           failed++
         }

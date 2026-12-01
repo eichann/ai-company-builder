@@ -43,10 +43,11 @@ import type { GoogleConnectResult, GoogleFeature, GoogleStatusResult } from './g
 import type { PluginOperationResult } from './plugin-operations'
 import type { ApprovalResult } from './approvals'
 import type { AbsenceAddInput, AbsenceAddResult, AbsenceRemoveResult, AbsencesResult } from './absences'
-import type { JobActionResult, JobFeedbackResult, MyJobOccurrencesResult, MyJobsResult, WatchChoicesResult } from './jobs'
+import type { JobActionResult, JobFeedbackResult, MyJobOccurrencesResult, MyJobsResult, MyOutsideWorksResult, WatchChoicesResult } from './jobs'
 import type { JobCandidateDiscardResult, JobCandidateResult, JobCandidateReviseResult, JobProposalResult, MyJobProposalsResult, SetWatchCandidateResult, SetWatchChoice, SetWatchSkillsResult } from './job-proposals'
 import type { JobRepeatAskSetting } from './job-repeat-asks'
 import type { QueuedJobTurn } from './ai-turn-steps/job'
+import type { QueuedOutsideWork } from './ai-turn-steps/outside-work'
 import type { WorkSwitch, WorkSwitchesResult } from './work-switches'
 import type { CanOpenResult, ViewersQuery, ViewersResult } from './viewers'
 import type { InviteSet, MeetingArrivalsResult, MeetingAutoReadResult, MeetingBundleQuestionResult, MeetingCardStateResult, MeetingInviteChoicesResult, MeetingInviteResult, MeetingPressResult, MinutesActionResult, MinutesNoticesResult } from './minutes-app'
@@ -625,7 +626,7 @@ export interface IpcInvokeChannels {
   'google:connect': { args: [companyId: string, features: GoogleFeature[]]; result: GoogleConnectResult }
   /** 「許可をやめる」 (revoked at Google too). */
   'google:disconnect': { args: [companyId: string]; result: GoogleStatusResult }
-  // The chat card of an outside system's write (HubSpot): the person's own actions, with their session.
+  // The chat card of an outside system's write (a connector's): the person's own actions, with their session.
   /** 「変更前の値を書き戻す」 (a person's action; the consultation is informational provenance). */
   'pluginOperations:undo': { args: [companyId: string, pluginId: string, operationId: string, conversationId?: string]; result: PluginOperationResult }
   'pluginOperations:reconcile': { args: [companyId: string, pluginId: string, operationId: string]; result: PluginOperationResult }
@@ -647,6 +648,7 @@ export interface IpcInvokeChannels {
   'jobs:mine': { args: [companyId: string]; result: MyJobsResult }
   /** The member's scheduled jobs' occurrences this app can run now (B PR 5a-2, jobs.md); main remembers them for the claim. Main window only. */
   'aiTurns:jobTurns': { args: [companyId: string]; result: QueuedJobTurn[] }
+  'aiTurns:outsideWorkTurns': { args: [companyId: string]; result: QueuedOutsideWork[] }
   /** Accept the version shown (its fingerprint: the server refuses another). */
   'jobs:accept': { args: [companyId: string, jobId: string, version: number, fingerprint: string]; result: JobActionResult }
   'jobs:pause': { args: [companyId: string, jobId: string]; result: JobActionResult }
@@ -657,6 +659,8 @@ export interface IpcInvokeChannels {
   'jobs:rewatch': { args: [companyId: string, jobId: string, version: number, recordId: string]; result: JobActionResult }
   /** Stage 4b-2 (D11): the event occurrences this PC's AI ran for the member, with what their rights let them press. */
   'jobs:occurrences': { args: [companyId: string]; result: MyJobOccurrencesResult }
+  'jobs:outsideWorks': { args: [companyId: string]; result: MyOutsideWorksResult }
+  'jobs:closeOutsideWork': { args: [companyId: string, workId: string]; result: JobActionResult }
   /** 「もう一度」 on one of them (the server decides). */
   'jobs:retryOccurrence': { args: [companyId: string, jobId: string, occurrenceId: string]; result: JobActionResult }
   /** 「後始末」: whether its run's outside operation was made (never starts it again). */
@@ -691,7 +695,7 @@ export interface IpcInvokeChannels {
   // 見られる人 for the lists: the phrase per record id / company path, with the member's session.
   'viewers:get': { args: [companyId: string, query: ViewersQuery]; result: ViewersResult }
   'viewers:canOpen': { args: [companyId: string, companyPath: string, userIds: string[]]; result: CanOpenResult }
-  /** 「もう一度作る」 for a create HubSpot did not show (a person only); without `confirm` the server answers its warning. */
+  /** 「もう一度作る」 for a create the outside system did not show (a person only); without `confirm` the server answers its warning. */
   'pluginOperations:recreate': { args: [companyId: string, pluginId: string, operationId: string, confirm: boolean, conversationId?: string]; result: PluginOperationResult }
   // 「今日の予定」 (calendar.md): the member's own meetings today, read by the server now (nothing stored).
   /** Not being able to read the calendar is an empty list with a reason (`data.reason`), not a failure. */
@@ -754,7 +758,7 @@ export interface IpcInvokeChannels {
   'minutes:notices': { args: [companyId: string]; result: MinutesNoticesResult }
   /** 「今は読まない」. */
   'minutes:skip': { args: [companyId: string, minutesId: string]; result: MinutesActionResult }
-  /** 「どの案件の議事録ですか？」: link the chosen deal (nothing is written to HubSpot). */
+  /** 「どの案件の議事録ですか？」: link the chosen deal (nothing is written to the outside system). */
   'minutes:linkBundle': { args: [companyId: string, minutesId: string, bundleId: string]; result: MinutesActionResult }
   /** 「まとまりはない（社内の会議など）」: the question closed for good (the person's choice, no AI turn). */
   'minutes:noBundle': { args: [companyId: string, minutesId: string]; result: MinutesActionResult }
@@ -1367,12 +1371,15 @@ export interface ElectronAPI {
   removeAbsence: Invoke<'absences:remove'>
   getMyJobs: Invoke<'jobs:mine'>
   listJobTurns: Invoke<'aiTurns:jobTurns'>
+  listOutsideWorkTurns: Invoke<'aiTurns:outsideWorkTurns'>
   acceptJob: Invoke<'jobs:accept'>
   pauseJob: Invoke<'jobs:pause'>
   resumeJob: Invoke<'jobs:resume'>
   getWatchChoices: Invoke<'jobs:watchChoices'>
   rewatchJob: Invoke<'jobs:rewatch'>
   getMyJobOccurrences: Invoke<'jobs:occurrences'>
+  getMyOutsideWorks: Invoke<'jobs:outsideWorks'>
+  closeOutsideWork: Invoke<'jobs:closeOutsideWork'>
   retryJobOccurrence: Invoke<'jobs:retryOccurrence'>
   reconcileJobOccurrence: Invoke<'jobs:reconcileOccurrence'>
   sendJobFeedback: Invoke<'jobs:feedback'>

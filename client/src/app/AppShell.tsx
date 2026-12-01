@@ -83,7 +83,7 @@ import { WatchCharacter } from '../features/watch/components/WatchCharacter'
 import { useTaskList } from '../features/tasks/hooks/useTaskList'
 import { useSeenTasks } from '../features/tasks/hooks/useSeenTasks'
 import { usePluginStepTurns } from '../features/plugin-steps/hooks/usePluginStepTurns'
-import { useJobTurns } from '../features/jobs/hooks/useJobTurns'
+import { useJobTurns, useOutsideWorkTurns } from '../features/jobs/hooks/useJobTurns'
 import { JobTaskPanel } from '../features/jobs/components/JobTaskPanel'
 import { AfterMeetingPart } from '../features/after-meeting/entry'
 import { OCCURRENCE_TASK_ID_RE } from '../../shared/jobs'
@@ -183,6 +183,7 @@ export function AppShell({ bottomPanel, inboxNewsSince }: AppShellProps = {}) {
   const pluginTurns = usePluginStepTurns(currentCompany?.id)
   // 定期の仕事 that run on this PC (jobs.md "The app's runner"): the server lists the member's occurrences to claim.
   const jobTurns = useJobTurns(currentCompany?.id)
+  const outsideWorkTurns = useOutsideWorkTurns(currentCompany?.id)
   const { isReadOnly } = useWriteAccess()
   // 「やることにつなぐ…」 from the file tree: the file chosen (as the company names it), while its chooser is open.
   const [linkingFile, setLinkingFile] = useState<string | null>(null)
@@ -498,8 +499,8 @@ export function AppShell({ bottomPanel, inboxNewsSince }: AppShellProps = {}) {
     tasksShown, bundleWord, linkBundle: linkMeetingBundle, openRecord: id => openTab(recordTabKey(id)), recordsOn: taskList.data?.available !== false, showMeetingTable: () => showRecordsTable('meeting') })
   // What the chat's runner starts by itself: every waiting kind that has a step (ai-turn-steps/registry.ts).
   const aiTurns = useMemo(
-    () => aiTurnQueue({ minutes: meetings.aiTurnMinutes, tasks: taskList.data?.items ?? [], plugins: pluginTurns, jobs: jobTurns, asked: meetings.askedMeetings }),
-    [meetings.aiTurnMinutes, taskList.data, pluginTurns, jobTurns, meetings.askedMeetings],
+    () => aiTurnQueue({ minutes: meetings.aiTurnMinutes, tasks: taskList.data?.items ?? [], plugins: pluginTurns, jobs: jobTurns, outsideWorks: outsideWorkTurns, asked: meetings.askedMeetings }),
+    [meetings.aiTurnMinutes, taskList.data, pluginTurns, jobTurns, outsideWorkTurns, meetings.askedMeetings],
   )
   // A linked folder left out on this computer is marked on the cards (download-choices.md).
   const notDownloadedFolderOf = sparseCheckout.enabled ? sparseCheckout.notDownloadedFolderOf : undefined

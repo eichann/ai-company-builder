@@ -1,0 +1,90 @@
+/**
+ * Outside works (`.claude/rules/outside-works.md`): a piece of work about one outside subject (a thread), and its
+ * writes. Part of the one schema run by db/index.ts initDatabase. Additive only. Behind the company handle
+ * (`ports/outside-works.ts`). **No body**: a write keeps its idempotency key, the version it was made from and the
+ * hash of what was sent — never the text.
+ *
+ * `state` columns have no CHECK (SQLite cannot change one without rebuilding the table): the service is the one place
+ * that changes them, and treats a value it does not know as stopped.
+ */
+import type Database from 'better-sqlite3'
+
+export const outsideWorkSchema = `
+    -- One work: the business plugin's kind of work (its declaration's \`works\`), the subject it is pinned to, the member
+    -- responsible (whose AI may read and write it), the connector's connection (outside account) it was started on —
+    -- another connection never reads or writes it. state: open | drafted | stopped | needs_person.
+    -- seen_version: the subject's version the last read saw (the next write is made from it); attempt: 0, or 1 after
+    -- the one automatic regeneration.
+    CREATE TABLE IF NOT EXISTS outside_works (
+      id TEXT PRIMARY KEY,
+      company_id TEXT NOT NULL REFERENCES companies(id) ON DELETE CASCADE,
+      plugin_id TEXT NOT NULL,
+      work TEXT NOT NULL,
+      subject TEXT NOT NULL,
+      responsible_user_id TEXT NOT NULL,
+      connection_id TEXT NOT NULL,
+      state TEXT NOT NULL DEFAULT 'open',
+      stop_code TEXT,
+      seen_version TEXT,
+      attempt INTEGER NOT NULL DEFAULT 0,
+      created_at TEXT NOT NULL,
+      created_by TEXT NOT NULL,
+      updated_at TEXT NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS idx_outside_works_responsible ON outside_works(company_id, responsible_user_id, state);
+
+    -- One write of a work per attempt (UNIQUE): its idempotency key is decided and stored here before the first send,
+    -- with the version it was made from and the hash of the inputs sent. state: pending | applied | refused | stale |
+    -- rate_limited | unknown.
+    CREATE TABLE IF NOT EXISTS outside_work_writes (
+      id TEXT PRIMARY KEY,
+      company_id TEXT NOT NULL REFERENCES companies(id) ON DELETE CASCADE,
+      work_id TEXT NOT NULL,
+      attempt INTEGER NOT NULL,
+      version TEXT NOT NULL,
+      body_hash TEXT NOT NULL,
+      state TEXT NOT NULL DEFAULT 'pending',
+      code TEXT,
+      created_at TEXT NOT NULL,
+      settled_at TEXT,
+      UNIQUE (company_id, work_id, attempt)
+    );
+
+    CREATE TRIGGER IF NOT EXISTS outside_works_fixed BEFORE UPDATE OF company_id, plugin_id, work, subject, responsible_user_id, connection_id ON outside_works
+    BEGIN SELECT RAISE(ABORT, 'an outside work never changes its company, plugin, kind, subject or responsible member'); END;
+    CREATE TRIGGER IF NOT EXISTS outside_work_writes_fixed BEFORE UPDATE OF company_id, work_id, attempt, version, body_hash ON outside_work_writes
+    BEGIN SELECT RAISE(ABORT, 'a write never changes what it was'); END;
+    CREATE TRIGGER IF NOT EXISTS outside_work_writes_company BEFORE INSERT ON outside_work_writes
+    WHEN (SELECT company_id FROM outside_works WHERE id = NEW.work_id) IS NOT NEW.company_id
+    BEGIN SELECT RAISE(ABORT, 'a write belongs to a work of its own company'); END;
+
+    -- From an event to a work (outside-works.md): per company, business plugin and kind of work, who is responsible for
+    -- the works events start, and since when (only events received after enabled_at start one). One row per kind.
+    CREATE TABLE IF NOT EXISTS outside_work_routes (
+      company_id TEXT NOT NULL REFERENCES companies(id) ON DELETE CASCADE,
+      plugin_id TEXT NOT NULL,
+      work TEXT NOT NULL,
+      responsible_user_id TEXT NOT NULL,
+      enabled INTEGER NOT NULL DEFAULT 1,
+      enabled_at TEXT NOT NULL,
+      updated_at TEXT NOT NULL,
+      updated_by TEXT NOT NULL,
+      PRIMARY KEY (company_id, plugin_id, work)
+    );
+`
+
+/**
+ * Additive, every startup, idempotent (outside-works.md "From an event to a work"): a work started by an event names it
+ * (`event_id`: an event starts a given kind of work once — the unique index), and a person who closes a stopped work
+ * is kept (`closed_by`, `closed_at`); an event names the work it went to (`outside_events.routed_work_id`).
+ */
+export function migrateOutsideWorkEvents(conn: Database.Database): void {
+  const cols = (t: string) => new Set((conn.prepare(`PRAGMA table_info(${t})`).all() as Array<{ name: string }>).map(c => c.name))
+  const works = cols('outside_works')
+  if (!works.has('event_id')) conn.exec('ALTER TABLE outside_works ADD COLUMN event_id TEXT')
+  if (!works.has('closed_by')) conn.exec('ALTER TABLE outside_works ADD COLUMN closed_by TEXT')
+  if (!works.has('closed_at')) conn.exec('ALTER TABLE outside_works ADD COLUMN closed_at TEXT')
+  conn.exec('CREATE UNIQUE INDEX IF NOT EXISTS idx_outside_works_event ON outside_works(company_id, event_id, plugin_id, work) WHERE event_id IS NOT NULL')
+  conn.exec('CREATE INDEX IF NOT EXISTS idx_outside_works_subject ON outside_works(company_id, plugin_id, work, subject, state)')
+  if (!cols('outside_events').has('routed_work_id')) conn.exec('ALTER TABLE outside_events ADD COLUMN routed_work_id TEXT')
+}

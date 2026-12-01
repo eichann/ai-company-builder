@@ -30,6 +30,8 @@ export const AI_ROUTES = [
   // PDFs on a draft (outbound-mail.md "Attachments"): a consultation's tools only — no built-in step grants them.
   'POST /outbound/:messageId/attachments', 'DELETE /outbound/:messageId/attachments/:sha256',
   'GET /threads/:recordId',
+  // An outside work's read and its one draft (outside-works.md): a consultation's tools only — no built-in step grants them.
+  'POST /outside-works/:workId/read', 'POST /outside-works/:workId/write',
   'GET /identities/records/:recordId', 'POST /identities/proposals',
   'GET /inbox/items/:recordId', 'POST /inbox/items/:recordId/judgement', 'POST /inbox/items/:recordId/reply-check',
   'GET /google/drive/status', 'POST /google/drive/read', 'POST /google/drive/put', 'GET /google/drive/puts/:putId',

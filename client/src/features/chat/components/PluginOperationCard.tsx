@@ -2,8 +2,8 @@ import { memo, useState } from 'react'
 import { ArrowCounterClockwise, ArrowRight, CheckCircle, Question, Robot, Warning, XCircle } from '@phosphor-icons/react'
 import { STATE_BOX } from '../../../shared/ui/stateStyles'
 import {
-  CREATE_UNDO_BUTTON_LABEL, CREATE_UNDO_NOTICE_FALLBACK, RECREATE_BUTTON_LABEL, RECREATE_NEEDS_CONFIRMATION, UNDO_BUTTON_LABEL, UNDO_NOTICE_FALLBACK,
-  reconcileResultView, recreateResultView, shownValue, undoResultView,
+  CREATE_UNDO_BUTTON_LABEL, RECREATE_BUTTON_LABEL, RECREATE_NEEDS_CONFIRMATION, UNDO_BUTTON_LABEL,
+  appliedNotice, reconcileResultView, recreateResultView, shownValue, undoResultView,
   type CardActionView, type PluginCardField, type PluginCardOutcome, type PluginOperationCard as Card,
 } from '../../../../shared/plugin-operations'
 import { reconcilePluginOperation, recreatePluginOperation, undoPluginOperation } from '../api'
@@ -109,7 +109,7 @@ export const PluginOperationCard = memo(function PluginOperationCard({ card }: {
       </ul>}
       <p className="mt-2 text-xs text-gray-700 dark:text-zinc-300">{card.message}</p>
       {card.reason && <p className="mt-1 text-xs text-gray-500 dark:text-zinc-400">理由：{card.reason}</p>}
-      {card.outcome === 'applied' && <p className="mt-1 text-caption font-normal text-gray-500 dark:text-zinc-400">{created ? CREATE_UNDO_NOTICE_FALLBACK : UNDO_NOTICE_FALLBACK}</p>}
+      {card.outcome === 'applied' && <p className="mt-1 text-caption font-normal text-gray-500 dark:text-zinc-400">{appliedNotice(card)}</p>}
       {action && <div role="status" className={`mt-2 rounded-control border px-2 py-1.5 text-xs ${TONE_CLASS[action.tone]}`}>
         {action.message}
         {action.current && action.current.length > 0 && <ul className="mt-1">

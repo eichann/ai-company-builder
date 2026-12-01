@@ -61,6 +61,9 @@ import { coreConnectorsRoute } from './routes/core-connectors'
 import { slackEventsRoute, slackRoute } from './routes/slack-connection'
 import { recordsAiThreadsRoute, threadsRoute } from './routes/threads'
 import { writingSamplesRoute } from './routes/writing-samples'
+import { webhookRoute, webhookEndpointsRoute, webhookFailureScope } from './routes/webhooks'
+import { addressLimit } from './lib/address-limit'
+import { webhookAddressLimits } from './lib/config'
 // lane A ▲
 // lane B ▼
 import { identitiesRoute } from './routes/identities'
@@ -79,6 +82,7 @@ import { browserRecordingsRoute } from './routes/browser-recordings'
 import { browserSkillDraftsRoute } from './routes/browser-skill-drafts'
 import { browserSkillsRoute } from './routes/browser-skills'
 import { browserFramesRoute } from './routes/browser-frames'
+import { outsideWorksRoute, recordsAiOutsideWorksRoute } from './routes/outside-works'
 // lane C ▲
 import { requestLog } from './lib/request-log'
 import { appDownloadUrl } from './lib/config'
@@ -256,6 +260,11 @@ app.route('/api/companies/:companyId', threadsRoute)
 app.route('/api/records-ai/threads', recordsAiThreadsRoute)
 // 「返事の下書きを、わたしの書き方に合わせる」: the member's own sent messages, handed to their PC (nothing kept).
 app.route('/api/companies/:companyId', writingSamplesRoute)
+// Webhooks (webhooks.md): events an outside service signs with its endpoint's secret; owners / admins manage the endpoints.
+// Before the body is read or anything looked up: a per-client-address limit (webhooks.md "The address limit").
+app.use('/api/webhooks/*', addressLimit({ ...webhookAddressLimits(), failureScope: webhookFailureScope }))
+app.route('/api/webhooks', webhookRoute)
+app.route('/api/companies/:companyId', webhookEndpointsRoute)
 // lane A ▲
 // lane B ▼
 // Matching people and companies (名寄せ, identity.md): members decide, the AI only proposes.
@@ -279,4 +288,7 @@ app.route('/api/companies/:companyId', browserSkillsRoute)
 app.route('/api', browserLineReportRoute)
 app.route('/api/companies/:companyId', browserRunsRoute)
 app.route('/api/companies/:companyId', browserFramesRoute)
+// Outside works (outside-works.md): a read and one draft pinned to one outside subject.
+app.route('/api/companies/:companyId', outsideWorksRoute)
+app.route('/api/records-ai/outside-works', recordsAiOutsideWorksRoute)
 // lane C ▲

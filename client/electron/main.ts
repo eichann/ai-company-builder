@@ -75,6 +75,7 @@ import { registerGoogleIpc } from './features/google/ipc'
 import { createDrivePicking } from './features/google/drive'
 import { driveFolderSharingText, drivePickRefusedText } from '../../shared/core/google-drive'
 import { createCalendarApi, registerCalendarIpc } from './features/calendar/ipc'
+import { calendarUpcomingProvider } from './features/calendar/tool'
 import { registerTasksIpc } from './features/tasks/ipc'
 import { registerPluginOperationsIpc } from './features/plugin-operations/ipc'
 import { createRecordViewsApi, registerRecordViewsIpc } from './features/record-views/ipc'
@@ -539,7 +540,8 @@ const drivePlayers = createDrivePlayers({
 lifecycle.beforeQuit(() => drivePlayers.closeAll())
 // 「今日の予定」 (features/calendar): the member's own meetings today, read by the server with the session here.
 // Asked once when the task list and 「確かめること」 ask at the same moment.
-const calendarToday = createCalendarTodayReads({ reads: inFlightReads, read: createCalendarApi({ baseUrl: getServerApiUrl, cookies: session.cookies }).today })
+const calendarApi = createCalendarApi({ baseUrl: getServerApiUrl, cookies: session.cookies })
+const calendarToday = createCalendarTodayReads({ reads: inFlightReads, read: calendarApi.today })
 registerCalendarIpc(ipc, { baseUrl: getServerApiUrl, cookies: session.cookies, today: calendarToday.today })
 // The task list (features/tasks): read and changed with the session here; the server decides who may.
 registerTasksIpc(ipc, {
@@ -901,6 +903,8 @@ const tomariNarrowing = tomariTurnNarrowing({
   reads: companyId => [
     insightsListProvider({ insights: c => insights.refreshNow(c) })(companyId),
     tomariRequestsProvider({ store: tomariStore, consultationTitle })(companyId),
+    // U3 (N10): the member's own calendar, ≤ 14 days, with the session; never `/me/calendar/today`.
+    calendarUpcomingProvider({ upcoming: calendarApi.upcoming, account: session.userId })(companyId),
   ],
   relay: { relay: tomariRelay, store: tomariStore, consultationTitle },
   handoff: { store: tomariStore, handoffs: tomariHandoffs, shown: c => tomariGate.shown(c) },
@@ -1282,6 +1286,8 @@ app.whenReady().then(async () => {
       runAppCommand: appCommands.run,
       // A scheduled job's run reports its one やること here (jobs.md).
       jobReport: conversationId => aiTurnClaims.jobReporter(conversationId),
+      // An outside work's run: the work its two tools reach (outside-works.md).
+      outsideWork: conversationId => aiTurnClaims.outsideWorkOf(conversationId),
       // …and the only place its drive_put may read a file from (its deliverable area).
       jobWriteArea: conversationId => aiTurnClaims.jobWriteArea(conversationId),
       // …a set watch's run folder and judgement (4b-4 PR5), and the minutes its quotes are checked against.
@@ -1300,7 +1306,8 @@ app.whenReady().then(async () => {
       ...serverConfig,
       // 「本人の頼み」: a turn's own words only through a mark main issued at the person's press, used once.
       redeemOwnWords: (markIds, target) => ownWordsMarks.redeem(markIds, target),
-      pluginStepTools: (conversationId, step) => aiTurnClaims.pluginStepTools(conversationId, step) ?? aiTurnClaims.jobTools(conversationId, step),
+      pluginStepTools: (conversationId, step) => aiTurnClaims.pluginStepTools(conversationId, step) ?? aiTurnClaims.jobTools(conversationId, step)
+        ?? aiTurnClaims.outsideWorkTools(conversationId, step),
       // A person step's consultation: its AI's plugin power is that step's (plugin-steps.md).
       bindPluginStep: async (companyId, conversationId, step) => {
         const bound = await bindPersonStep(companyId, conversationId, step)
@@ -1311,6 +1318,8 @@ app.whenReady().then(async () => {
       // A scheduled job's run writes only where its grant says, or nowhere (jobs.md).
       stepWriteArea: (companyId, conversationId) => {
         const job = aiTurnClaims.jobWriteArea(conversationId)
+        // An outside work's run writes nowhere on this PC (its one draft goes through the work's route).
+        if (!job && aiTurnClaims.outsideWorkOf(conversationId)) return Promise.resolve({ nowhere: true as const, reads: [] })
         return job ? Promise.resolve(job) : stepWriteAreas.areaOf(companyId, conversationId)
       },
     })

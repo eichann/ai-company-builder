@@ -6,7 +6,7 @@
  * field policies. It never talks to the outside on its own.
  */
 import { CORE_TYPE_FILES } from './core-types'
-import { parseCallUses, parseEventUses } from './plugin-call-declaration'
+import { parseCallUses, parseEventUses, parseWorkUses } from './plugin-call-declaration'
 import {
   FIELD_POLICIES, PLUGIN_ACTORS, PLUGIN_CONTRACT_V2, PLUGIN_CONTRACT_V3, PLUGIN_ID_RE, ROLE_WHO_PREFIX, noFlow, PLUGIN_VERSION_RE, SIMILAR_BY,
   type CommonPart, type ConnectorUse, type FieldPolicy, type OperationUse, type PluginManifest, type SimilarBy,
@@ -104,7 +104,8 @@ export function parseBusiness(raw: { [k: string]: YamlValue }, err: (m: string) 
     const atV3 = common.contract >= PLUGIN_CONTRACT_V3
     const calls = atV3 ? parseCallUses(raw.calls, err) : {}
     const events = atV3 ? parseEventUses(raw.events, err) : {}
-    const v3 = { ...(Object.keys(calls).length > 0 ? { calls } : {}), ...(Object.keys(events).length > 0 ? { events } : {}) }
+    const works = atV3 ? parseWorkUses(raw.works, err) : {}
+    const v3 = { ...(Object.keys(calls).length > 0 ? { calls } : {}), ...(Object.keys(events).length > 0 ? { events } : {}), ...(Object.keys(works).length > 0 ? { works } : {}) }
     if (Object.keys(operations).length === 0 && Object.keys(objects).length === 0 && Object.keys(v3).length === 0) err('connector を書いたら、使う objects か operations を書いてください')
     if (connector) uses = { connector, objects, operations, ...v3 }
   }

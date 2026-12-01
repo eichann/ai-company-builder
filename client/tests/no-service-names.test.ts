@@ -29,23 +29,18 @@ const ALLOWED: Record<string, string> = {
  * went down must be lowered here, so it cannot grow back.
  */
 const KNOWN: Record<string, number> = {
-  // 商談のあと (after-meeting) and the set watch: the write target `hubspot` is a value of the AI turn's
-  // stored answer and the card's words; moving it to the connector's label is a later change.
-  'client/electron/features/after-meeting/ipc.ts': 2,
-  'client/shared/after-meeting.ts': 18,
-  'client/shared/ai-turn-steps/set-watch.ts': 16,
-  'client/src/features/after-meeting/api.ts': 4,
-  'client/src/features/after-meeting/components/UpdateProposalCard.tsx': 32,
-  'client/src/features/after-meeting/model.ts': 29,
-  // The plugin operation card's fallbacks for an older server, and comments.
-  'client/shared/plugin-operations.ts': 6,
-  'client/shared/ipc-contract.ts': 3,
+  // 「会議のあと」 (4b-4, removable): the stored write target `hubspot` (更新案.json, result.json and the card's mark on
+  // members' PCs: a stored value, so it stays) and the card's one display name, both in one place
+  // (`SET_WATCH_OUTSIDE_TARGET`, `SET_WATCH_OUTSIDE_LABEL`); the screen is not told the connector's label yet.
+  'client/shared/ai-turn-steps/set-watch.ts': 2,
+  // The AI's tool descriptions and messages giving the first connector as an example: changing them changes what the AI is told.
   'client/electron/records/tools.ts': 4,
-  'client/electron/features/outbound-mail/ipc.ts': 1,
-  'client/src/features/chat/api.ts': 2,
+  // Member-facing sentences naming the first connector as an example (「外のシステム（HubSpot など）」) or where to check;
+  // these screens are not told the connector's label: changing them is a wording change for the owner.
   'client/src/features/chat/components/MinutesBundleChoiceCard.tsx': 1,
-  'client/src/features/notifications/api.ts': 2,
+  'client/src/features/notifications/api.ts': 1,
   'client/src/features/tasks/components/BundleChooser.tsx': 1,
+  // A script writing a site's opened lines (agent-browser.md).
   'client/scripts/browser-opened.ts': 1,
 }
 

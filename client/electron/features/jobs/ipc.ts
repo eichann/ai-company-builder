@@ -13,7 +13,7 @@
 
 import {
   APP_JOB_SCHEMAS, JOBS_OFFLINE_TEXT, JOBS_SERVER_TOO_OLD_TEXT, appReadsJobDefinition,
-  type JobActionResult, type JobFeedbackResult, type JobsFailure, type MyJob, type MyJobOccurrence, type MyJobOccurrencesResult, type MyJobsResult, type WatchChoicesResult,
+  type JobActionResult, type JobFeedbackResult, type JobsFailure, type MyJob, type MyJobOccurrence, type MyJobOccurrencesResult, type MyJobsResult, type MyOutsideWork, type MyOutsideWorksResult, type WatchChoicesResult,
 } from '../../../shared/jobs'
 import {
   JOB_ACCEPT_HEADER, JOB_ACCEPT_SEPARATE, JOB_OCCURRENCE_STATES, JOB_RETRY_BLOCKS, JOB_SET_FEEDBACK_KINDS, JOB_SET_UNCONFIRMED, JOB_SET_UPDATES_MAX, JOB_SCHEMAS_HEADER, isJobId, isOccurrenceId,
@@ -39,6 +39,8 @@ export interface JobsDeps {
 /** A company id that goes into the server URL: no separators, dots or encoded characters. */
 const COMPANY_ID = /^[A-Za-z0-9_-]{1,100}$/
 const FINGERPRINT = /^sha256:[0-9a-f]{64}$/
+/** An outside work's id as the server makes it (it goes into a path). */
+const WORK_ID = /^[A-Za-z0-9_-]{1,64}$/
 const BAD_INPUT: JobsFailure = { success: false, offline: false, code: 'BAD_REQUEST', error: '入力が正しくありません。' }
 const OFFLINE: JobsFailure = { success: false, offline: true, code: null, error: JOBS_OFFLINE_TEXT }
 /** At most this many jobs waiting for the member's acceptance are read in detail per look (a handful in practice). */
@@ -302,6 +304,32 @@ export function createJobsApi(deps: JobsDeps) {
       if (!isOccurrenceId(occurrenceId) || typeof key !== 'string' || !OPERATION_KEY.test(key) || typeof done !== 'boolean') return BAD_INPUT
       return act('reconcile occurrence', companyId, jobId, id => `/jobs/${id}/occurrences/${occurrenceId}/operations/${encodeURIComponent(key)}/reconcile`, { done })
     },
+    /** The member's outside works (server outside-works.md): ids, states and the server's words only, at most 100. */
+    async outsideWorks(companyId: unknown): Promise<MyOutsideWorksResult> {
+      if (typeof companyId !== 'string' || !COMPANY_ID.test(companyId)) return BAD_INPUT
+      const r = await call(`${company(companyId)}/outside-works?scope=mine`, 'GET')
+      // A server before outside works: none, never an error.
+      if (r?.status === 404) return { success: true, works: [] }
+      if (!ok(r)) return failure('outside works', r)
+      const list = Array.isArray((r.json?.data as { works?: unknown }).works) ? (r.json?.data as { works: unknown[] }).works.slice(0, 100) : []
+      const works: MyOutsideWork[] = []
+      for (const w of list) {
+        const x = (typeof w === 'object' && w !== null ? w : {}) as Record<string, unknown>
+        if (typeof x.id !== 'string' || !WORK_ID.test(x.id) || typeof x.state !== 'string' || typeof x.status !== 'string') continue
+        works.push({
+          id: x.id, label: typeof x.label === 'string' ? x.label.slice(0, 100) : '外の仕事', subject: typeof x.subject === 'string' ? x.subject.slice(0, 200) : '',
+          state: x.state, status: x.status.slice(0, 200), startedBy: x.startedBy === 'event' ? 'event' : 'person',
+          updatedAt: typeof x.updatedAt === 'string' ? x.updatedAt : '', closable: x.state === 'stopped' || x.state === 'needs_person',
+        })
+      }
+      return { success: true, works }
+    },
+    /** 「片付け」 of a stopped work (the server decides who may and when). */
+    async closeOutsideWork(companyId: unknown, workId: unknown): Promise<JobActionResult> {
+      if (typeof companyId !== 'string' || !COMPANY_ID.test(companyId) || typeof workId !== 'string' || !WORK_ID.test(workId)) return BAD_INPUT
+      const r = await call(`${company(companyId)}/outside-works/${encodeURIComponent(workId)}/close`, 'POST')
+      return ok(r) ? { success: true } : failure('close outside work', r)
+    },
     pause: (companyId: unknown, jobId: unknown) => act('pause', companyId, jobId, id => `/jobs/${id}/pause`),
     resume: (companyId: unknown, jobId: unknown) => act('resume', companyId, jobId, id => `/jobs/${id}/resume`),
   }
@@ -316,6 +344,8 @@ export function registerJobsIpc(ipc: IpcRegistrar, deps: JobsDeps) {
   ipc.handle('jobs:watchChoices', (_event, companyId, text) => api.watchChoices(companyId, text))
   ipc.handle('jobs:rewatch', (_event, companyId, jobId, version, recordId) => api.rewatch(companyId, jobId, version, recordId))
   ipc.handle('jobs:occurrences', (_event, companyId) => api.occurrences(companyId))
+  ipc.handle('jobs:outsideWorks', (_event, companyId) => api.outsideWorks(companyId))
+  ipc.handle('jobs:closeOutsideWork', (_event, companyId, workId) => api.closeOutsideWork(companyId, workId))
   ipc.handle('jobs:retryOccurrence', (_event, companyId, jobId, occurrenceId) => api.retryOccurrence(companyId, jobId, occurrenceId))
   ipc.handle('jobs:feedback', (_event, companyId, occurrenceId, kind) => api.feedback(companyId, occurrenceId, kind))
   ipc.handle('jobs:reconcileOccurrence', (_event, companyId, jobId, occurrenceId, key, done) => api.reconcileOccurrence(companyId, jobId, occurrenceId, key, done))

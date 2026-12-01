@@ -8,6 +8,7 @@
  *
  * The run's step is `job-procedure` (`JOB_PC_STEP`): the server scopes its token to the grant at every call.
  */
+import type { OUTSIDE_WORK_RUN_STEP } from '../../../shared/core/ai-runs'
 import {
   JOB_PC_STEP, JOB_SET_CHECK_KIND, JOB_SET_WATCH_OPENED, JOB_SET_WATCH_SCHEMA, OCCURRENCE_ID_RE, jobDeliveryFileId, jobDeliveryHowTo, jobDeliveryTools, jobDeliveryUpdateHowTo, jobRunRouteAllowed, parseJobAcceptedPlace, parseJobDefinition,
   type JobCheck, type JobDeliveryPlace, type JobGrant, type JobProcedure,
@@ -20,7 +21,8 @@ import { PROPOSAL_FOLDER_TOOL } from './set-watch'
 
 export { JOB_PC_STEP }
 /** The run step a job's automatic send carries (`aiTurnStep`): the chat server asks main for its ceiling. */
-export type JobRunStep = typeof JOB_PC_STEP
+/** A run main holds for a hidden consultation that is not a record's: a job's, or an outside work's (`outside-work.ts`). */
+export type JobRunStep = typeof JOB_PC_STEP | typeof OUTSIDE_WORK_RUN_STEP
 
 /** One occurrence the member may claim now, as the runner's queue and main's claim keep it. */
 export interface QueuedJobTurn {

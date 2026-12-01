@@ -67,6 +67,11 @@ export interface DeclaredCall {
   actor: { member: string; email: string | null }
   /** Told right before each attempt goes out: what the access log needs (a call refused before this reached nobody). */
   onSend?: () => void
+  /**
+   * A write (a declared `act`): sent once, never retried here (a lost answer is `unknown`), with this key in
+   * `Idempotency-Key` — decided and stored by the caller before the first send.
+   */
+  idempotencyKey?: string
 }
 
 export type ConnectorResult =
@@ -288,10 +293,12 @@ export function createPluginConnector(deps: PluginConnectorDeps) {
       const { auth, actor, limits } = plugin.manifest.calling ?? {}
       if (!auth || !actor) return { ok: false, kind: 'not-sent', reason: 'no-credential' }
       if (!EXTERNAL_ID_RE.test(call.actor.member)) return { ok: false, kind: 'not-sent', reason: 'bad-actor' }
+      if (call.idempotencyKey !== undefined && (call.method !== 'POST' || !EXTERNAL_ID_RE.test(call.idempotencyKey))) return { ok: false, kind: 'not-sent', reason: 'bad-idempotency-key' }
       const headers: Record<string, string> = { [actor.memberHeader.toLowerCase()]: call.actor.member }
+      if (call.idempotencyKey !== undefined) headers['idempotency-key'] = call.idempotencyKey
       if (actor.emailHeader && call.actor.email) headers[actor.emailHeader.toLowerCase()] = call.actor.email
       return attempts(companyId, plugin, {
-        method: call.method, path, isRead: true, isSearch: false, perMinute: limits?.perMinute ?? null, body: call.body,
+        method: call.method, path, isRead: call.idempotencyKey === undefined, isSearch: false, perMinute: limits?.perMinute ?? null, body: call.body,
         credential: { header: auth.header.toLowerCase(), value: key => (auth.format === 'bearer' ? `Bearer ${key}` : key) }, headers, errorCodes: true, onSend: call.onSend,
       }, precheck)
     },

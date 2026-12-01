@@ -13,7 +13,7 @@
  * passed `who`; a sensitive field only comes through a call declaring it, so its
  * `who` is what guards it.
  */
-import { CALL_CURSOR_RE, keepDeclared, citeLink, pointersOf, type KeptEntry, type PluginCall, type PluginCallRequest, type PluginCallListing, type PluginCalling } from '../../shared/core/plugins'
+import { CALL_CURSOR_RE, keepDeclared, citeLink, pointersOf, type CallResultState, type KeptEntry, type PluginCall, type PluginCallRequest, type PluginCallListing, type PluginCalling } from '../../shared/core/plugins'
 import type { AiRunFailureClass } from '../../shared/core/ai-runs'
 import type { AgentStopPolicy, AgentStopToolKind } from '../../shared/types/agent-stop'
 import type { PluginAccessLogEntry, PluginCallAnswer, PluginCallFailureDetails, PluginPacedCount } from '../../shared/types/plugins'
@@ -49,6 +49,12 @@ const STOPPED_BY: readonly AgentStopToolKind[] = ['mcp-external', 'web']
 
 type Part = 'page' | 'list' | 'search' | null
 export type CallActor = OperationActor
+/** What one `act` did: applied (with what its `returns` keep), refused by the service (its code), not sent, or unknown. */
+export type CallActAnswer =
+  | { outcome: 'applied'; data: KeptEntry | null }
+  | { outcome: 'refused'; failure: AiRunFailureClass; code?: string; status?: number; rateLimited: boolean }
+  | { outcome: 'not-sent'; reason: string }
+  | { outcome: 'unknown' }
 
 export interface PluginCallDeps {
   companyData: CompanyDataSource
@@ -206,8 +212,13 @@ export function createPluginCalls(deps: PluginCallDeps) {
 
   return {
     /** POST …/plugins/:pluginId/calls/:call { part?, input?, cursor? } — a person (session) or their AI (record token). */
-    async read(member: Member, actor: CallActor, pluginId: string, name: string, body: unknown): Promise<Outcome<PluginCallAnswer>> {
-      const stepRefusal = await gate.callStepRefusal(member, actor, pluginId, name)
+    /**
+     * `inWork`: asked by an outside work (services/outside-works.ts), which pins `{id}` to its own subject. A call that is
+     * a work's read is refused anywhere else, so the generic call routes never read another subject with it.
+     */
+    async read(member: Member, actor: CallActor, pluginId: string, name: string, body: unknown, inWork = false, workRun = false): Promise<Outcome<PluginCallAnswer>> {
+      // `workRun`: the caller (outside-works.ts) checked the actor's run is this very work's own (its route scope did too).
+      const stepRefusal = workRun ? null : await gate.callStepRefusal(member, actor, pluginId, name)
       if (stepRefusal) return stepRefusal
       const handle = companyData.forCompany(member.companyId)
       if (!handle.records.settings().enabled) return refuse('not-found', RECORDS_DISABLED.error, { code: RECORDS_DISABLED.code })
@@ -217,6 +228,9 @@ export function createPluginCalls(deps: PluginCallDeps) {
       const plugin = active.plugin
       const call = own(plugin.manifest.calls, name)
       if (!call) return refuse('not-found', 'この呼び出しはありません', { code: 'CALL_NOT_FOUND' })
+      if (!inWork && Object.values(plugin.manifest.works ?? {}).some(w => w.read === name)) {
+        return refuse('forbidden', 'この呼び出しは、仕事の中でだけ使えます', { code: 'CALL_IN_A_WORK' })
+      }
       if (!gate.mayRunAt(member, actor, call.who, {}, '', { pluginId, recordId: null })) {
         return refuse('forbidden', actor.kind === 'ai' && !call.who.includes('ai') ? 'この呼び出しは AI からはできません' : 'この呼び出しをする権限がありません', { code: 'NOT_ALLOWED' })
       }
@@ -296,6 +310,83 @@ export function createPluginCalls(deps: PluginCallDeps) {
         })
       }
       return stopped ? stoppedRefusal(stopped) : ok(answer)
+    },
+
+    /**
+     * A contract-3 `act` (outside-works.md): the same gate as a read (a person or their AI in a consultation, the
+     * records switch, `active()`, the AI's stops, `who`, the inputs, the pace, the account), then **one** POST with
+     * `idempotencyKey` (decided and stored by the caller before it is sent; never retried here). Only its caller
+     * builds the inputs: a work pins the subject (services/outside-works.ts). Logged like a read.
+     */
+    async act(member: Member, actor: CallActor, pluginId: string, name: string, input: Record<string, unknown>, idempotencyKey: string, workRun = false): Promise<Outcome<CallActAnswer>> {
+      const stepRefusal = workRun ? null : await gate.callStepRefusal(member, actor, pluginId, name)
+      if (stepRefusal) return stepRefusal
+      const handle = companyData.forCompany(member.companyId)
+      if (!handle.records.settings().enabled) return refuse('not-found', RECORDS_DISABLED.error, { code: RECORDS_DISABLED.code })
+      const active = await plugins.active(member.companyId, pluginId)
+      if (!active.ok) return notActive(active.problem, plugins.outsideWordsFor(member.companyId, pluginId))
+      if (aiStop(member, actor)) return refuse('forbidden', '管理者が AI の利用を一時停止しています。', { code: 'ACB_STOPPED' })
+      const plugin = active.plugin
+      const call = own(plugin.manifest.calls, name)
+      if (!call || call.kind !== 'act') return refuse('not-found', 'この呼び出しはありません', { code: 'CALL_NOT_FOUND' })
+      if (!gate.mayRunAt(member, actor, call.who, {}, '', { pluginId, recordId: null })) {
+        return refuse('forbidden', actor.kind === 'ai' && !call.who.includes('ai') ? 'この呼び出しは AI からはできません' : 'この呼び出しをする権限がありません', { code: 'NOT_ALLOWED' })
+      }
+      const problem = inputProblem(call, input)
+      if (problem) return badInput(problem)
+      if (overMemberShare(member, plugin)) {
+        handle.plugins.countPaced(pluginId, member.userId, clock.now().slice(0, 13))
+        return refuse('rate-limited', '回数が多すぎます。少し待ってから、もう一度お試しください', { code: 'CALL_PACED' })
+      }
+      const repeated = gate.precheckFor(member, actor, plugin, call.who, null, '', () => true)
+      let stopped: string | null = null
+      const precheck = async () => { stopped = aiStop(member, actor) ?? await repeated(); return stopped }
+      const account = await accountRefusal(member, plugin, precheck)
+      if (account) return stopped ? refuse('conflict', 'いまは書けません', { code: 'CALL_STOPPED', reason: stopped }) : account
+
+      const out = { sent: false }
+      const r = await connector.callDeclared(member.companyId, plugin, {
+        method: 'POST', path: call.path, body: Object.fromEntries(Object.entries(input).filter(([, v]) => v !== undefined && v !== null)),
+        actor: { member: `${ACTOR_PREFIX}${member.userId}`, email: verifiedEmail(member) }, onSend: () => { out.sent = true }, idempotencyKey,
+      }, precheck)
+      let answer: CallActAnswer
+      if (r.ok) {
+        const kept = keepDeclared(r.body, call.returns, null)
+        answer = { outcome: 'applied', data: kept.data as KeptEntry | null }
+      } else if (r.kind === 'not-sent') {
+        answer = { outcome: 'not-sent', reason: r.reason }
+      } else if (r.kind === 'unknown' || r.kind === 'server-error') {
+        // A write whose answer did not arrive, or a 5xx: it may have been applied. Never re-sent here.
+        answer = { outcome: 'unknown' }
+      } else {
+        answer = { outcome: 'refused', failure: failureOf(r, plugin.manifest.calling?.errors ?? null), ...(r.code ? { code: r.code } : {}), ...(r.status !== undefined ? { status: r.status } : {}), rateLimited: r.kind === 'rate-limited' }
+      }
+      if (!r.ok) logFailure(member.companyId, pluginId, failureDetails('call', r))
+      if (out.sent) {
+        handle.plugins.addAccessLog({
+          id: deps.ids.newId(), pluginId, call: name, userId: member.userId, actorKind: actor.kind === 'ai' ? 'ai' : 'human',
+          conversationId: actor.kind === 'ai' ? actor.conversationId ?? null : null, runId: actor.kind === 'ai' ? actor.runId ?? null : null,
+          refs: JSON.stringify({ input: loggedInputs(call, input), returned: [], more: 0 }),
+          status: answer.outcome === 'applied' ? 'ok' : answer.outcome === 'refused' ? answer.failure : answer.outcome === 'unknown' ? 'unknown-result' : 'stopped',
+          dropped: 0, at: clock.now(),
+        })
+      }
+      return ok(answer)
+    },
+
+    /**
+     * The outcome of a write, asked by its idempotency key (the connector's `result`: `{id}` = the key), as `system`.
+     * `not_found` only when the service says so (its mapped status, or a 404); anything else is `unreadable`.
+     */
+    async lookup(companyId: string, pluginId: string, idempotencyKey: string): Promise<CallResultState | 'unreadable'> {
+      const active = await plugins.active(companyId, pluginId, { collectingFacts: true })
+      if (!active.ok) return 'unreadable'
+      const result = active.plugin.manifest.calling?.result
+      if (!result) return 'unreadable'
+      const r = await connector.callDeclared(companyId, active.plugin, { method: 'GET', path: result.path, id: idempotencyKey, actor: { member: 'system', email: null } }, async () => null)
+      if (!r.ok) return r.kind === 'refused' && r.status === 404 ? 'not_found' : 'unreadable'
+      const status = isObj(r.body) ? r.body[result.statusField] : undefined
+      return typeof status === 'string' && own(result.map, status) ? result.map[status] : 'unreadable'
     },
 
     /**
