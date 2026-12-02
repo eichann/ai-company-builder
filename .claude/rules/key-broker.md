@@ -47,7 +47,7 @@ paths:
   - "client/src/features/settings/components/OwnKeysSection.tsx"
   - "client/src/features/settings/components/MoveEnvKeysCard.tsx"
   - "client/src/features/settings/hooks/useEnvKeyMove.ts"
-  - "client/src/features/chat/brokerKeyNeeds*"
+  - "client/src/features/chat/relayNeeds*"
   - "client/src/features/chat/components/BrokerKeyNeededCard.tsx"
   - "client/src/features/chat/hooks/useOwnKeyService.ts"
   - "client/tests/broker-key-card-ui.*"
@@ -598,7 +598,7 @@ row says how the server's check went (`KEY_CHECK_TEXT`; `KEY_REJECTED` → 「�
 this computer) is now 「API キー・環境変数（この PC）」 under the folded 「詳しい設定」.
 
 **「自分の鍵」 is the one place for keys (owner, 2026-10-31).**
-- **From the chat**: when a reply has ended, `features/chat/brokerKeyNeeds.ts` finds the relay's
+- **From the chat**: when a reply has ended, `features/chat/relayNeeds.ts` (`brokerKeyNeedsOf`) finds the relay's
   `[ACB_NO_KEY:<service>]` markers in tool outputs / errors and the AI's text (service names only,
   ≤ 256 KB per part searched) and `features/chat/components/MessageParts.tsx` shows one
   `features/chat/components/BrokerKeyNeededCard.tsx` per service: 「<サービス> の鍵がありません」,
@@ -609,7 +609,7 @@ this computer) is now 「API キー・環境変数（この PC）」 under the f
   「管理者に…してもらってください」, no button (a real request to the admin comes with the push
   channel); a consultation's own window (no handler) → 「メインの画面の「設定 → 自分の鍵」から」. The
   card never shows what was printed around the marker. Tests:
-  `src/features/chat/brokerKeyNeeds.test.ts`, `tests/ui/broker-key-card.spec.ts`.
+  `src/features/chat/relayNeeds.test.ts`, `tests/ui/broker-key-card.spec.ts`.
 - **The page** 「API キー・環境変数（この PC）」 (詳しい設定; the former 「APIキー（このPC）」 and 「環境変数（.env）」
   as one since UX stage 3) says it is for older app versions and special cases, recommending 「Claude・Gemini などの鍵」 (`features/settings/components/MoveEnvKeysCard.tsx`
   `LegacyKeysNote`), and offer 「この鍵をサーバーに移す」 for a built-in service's key in the `.env`

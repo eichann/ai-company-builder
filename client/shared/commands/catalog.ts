@@ -146,6 +146,11 @@ export const COMMANDS = defineCommands([
     args: z.object({ service: z.string().regex(/^[a-z0-9][a-z0-9_-]{0,39}$/).optional().describe('The service to show first (gemini, openai, …)') }),
   },
   {
+    // Settings → Google (B3: a script hit 「Google の許可が要ります」): the member presses ［許可する］ there themselves.
+    id: 'settings.openGoogle', title: '「Google」の設定を開く', class: 'view',
+    args: z.object({}),
+  },
+  {
     // Shows a record's card in the editor area (files tab), as a place ← → can return to.
     id: 'record.open', title: '記録のカードを開く', class: 'view',
     args: z.object({ recordId: z.string().regex(/^[a-z][a-z0-9_]{0,39}-[0-9a-z]{6,32}$/) }),

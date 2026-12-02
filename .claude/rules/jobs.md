@@ -1155,6 +1155,8 @@ acts), `jobs.ts` (save, approve, accept, what each viewer sees).
 - **Paused / stopped** (③): `holdDue` opens a gap (`ai_job_event_gaps`, from the delivery number then; `job_key` '' =
   the company's stop, also after a restore) and `holdPassedSlot` closes it; several per job. The scan looks at nothing
   while paused or stopped; afterwards rows inside a gap never run, rows before the pause that were not looked at yet do.
+  The member's screen says so before and after a pause (`job-words.ts` `jobPausedText`, B2: a set watch 「止めている間に条件を
+  満たした会議は、再開してもあとから動きません。」; a time job by its slot, an event by its event), never 「あとで動く」.
   **A gap still open while the job runs** was lifted by an older build (a round trip: paused here, resumed there): on a
   job whose stamps differ it ends now and nothing from it runs; on a job made since (its stamps match: it began looking
   after the lift) the company's stale gap ends where that job began, so its own events run (review of #700).

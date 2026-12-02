@@ -35,6 +35,7 @@ import { agentBrokerReservedServices } from '../../../shared/agents/registry'
 import type { ShellEnvironment } from '../../services/shell-env'
 import { notDownloadedFolders } from '../../sync/not-downloaded'
 import { readLocalPrivateSkills } from '../../sync/local-ignores'
+import { departmentSkillFolders } from './department-skill-folders'
 import type { WriteAccessStore } from '../../write-access-store'
 import type { ToolApprovals } from '../agent-interactions/ipc'
 import type { ChatHistoryEvents } from '../chat-history/ipc'
@@ -193,6 +194,7 @@ export function createChatServerConfig(deps: ChatServerConfigDeps): ChatServerCo
         getPrivateSkills: () => readLocalPrivateSkills(root),
       }
     },
+    departmentSkillFolders: input => departmentSkillFolders(input),
     shelfTurn: (companyId, root, departmentFolder) => (deps.workingFolders?.has(root) ? deps.skillShelf?.turn(companyId, root, departmentFolder) : undefined),
     getBrokerEnv: async ({ agent, companyId, conversationId, department }) =>
       deps.brokerTokens ? deps.brokerTokens.envFor({ companyId, conversationId, department, reservedServices: agentBrokerReservedServices(agent) }) : {},

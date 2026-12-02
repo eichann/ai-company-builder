@@ -79,6 +79,13 @@ export interface AgentConnection {
      */
     standingInstructions?: string
     workingDirectory?: string
+    /**
+     * Department folders inside the working folder whose Skills the agent may list (plugins.md "Department Skills in a
+     * consultation"; main checked each: a real folder in the company, reached through no link). Only an ordinary
+     * consultation's turn carries it; an agent that has no such notion ignores it (today Codex), and an unattended step or
+     * a read-only conversation (とまり) never uses it.
+     */
+    skillFolders?: readonly string[]
     appSessionId?: string
     modelId?: string
     effort?: string

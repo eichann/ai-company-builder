@@ -314,6 +314,8 @@ describe('Google relay: every switch refuses before anything leaves ACB', () => 
     const r = await script(token!, 'GET', values(PRACTICE, '案件!A1'))
     expect(r.status).toBe(403)
     expect(r.body.error.code).toBe('ACB_GOOGLE_NOT_ALLOWED')
+    // B3: the one refusal the member fixes themselves ends with the marker the chat turns into 「設定を開く」.
+    expect(r.body.error.message).toMatch(/ \[ACB_GOOGLE_GRANT:sheets\]$/)
     expect(sent()).toBe(before)
   })
 
@@ -322,7 +324,9 @@ describe('Google relay: every switch refuses before anything leaves ACB', () => 
     expect((await call('r-sato', 'PUT', `${C()}/me/google/features`, { feature: 'sheets', on: false })).status).toBe(200)
     expect((await call('r-sato', 'GET', `${C()}/me/google/relay`)).body.data.services[0]).toMatchObject({ allowed: false, turnedOff: true })
     const before = sent()
-    expect((await script(token!, 'GET', values(PRACTICE, '案件!A1'))).body.error.code).toBe('ACB_GOOGLE_NOT_ALLOWED')
+    const off = (await script(token!, 'GET', values(PRACTICE, '案件!A1'))).body.error
+    expect(off.code).toBe('ACB_GOOGLE_NOT_ALLOWED')
+    expect(off.message).toContain('[ACB_GOOGLE_GRANT:sheets]')
     expect(sent()).toBe(before)
     expect((await call('r-sato', 'PUT', `${C()}/me/google/features`, { feature: 'sheets', on: true })).status).toBe(200)
     expect((await script(token!, 'GET', values(PRACTICE, '案件!A1'))).status).toBe(200)
@@ -332,7 +336,10 @@ describe('Google relay: every switch refuses before anything leaves ACB', () => 
     const { token } = await tokenFor('r-sato')
     expect((await call('r-owner', 'PUT', `${C()}/google/relay`, { services: { sheets: false } })).status).toBe(200)
     const before = sent()
-    expect((await script(token!, 'GET', values(PRACTICE, '案件!A1'))).body.error.code).toBe('ACB_GOOGLE_OFF')
+    const companyOff = (await script(token!, 'GET', values(PRACTICE, '案件!A1'))).body.error
+    expect(companyOff.code).toBe('ACB_GOOGLE_OFF')
+    // Only the admin can fix it: no 「設定を開く」 marker for the member.
+    expect(companyOff.message).not.toContain('ACB_GOOGLE_GRANT')
     expect(sent()).toBe(before)
     expect((await tokenFor('r-sato')).services).not.toContain('google')
     expect((await call('r-owner', 'PUT', `${C()}/google/relay`, { services: { sheets: true } })).status).toBe(200)
@@ -595,6 +602,7 @@ describe('Google relay: writes only into sheets owned inside the company (B-H1)'
     expect(write.status).toBe(403)
     expect(write.body.error.code).toBe('ACB_GOOGLE_NOT_ALLOWED')
     expect(write.body.error.message).toContain('会社のものか確かめる許可')
+    expect(write.body.error.message).toContain('[ACB_GOOGLE_GRANT:sheets]')
     expect(sent()).toBe(before)
     // The member's own view says it needs allowing again (the app then shows ［許可する］), the admin's too.
     const mine = (await call('r-sato', 'GET', `${C()}/me/google/relay`)).body.data

@@ -4,6 +4,7 @@ import type { PluginPersonStep, PluginRunStep } from '../../../shared/ai-turn-st
 import type { JobRunStep } from '../../../shared/ai-turn-steps/job'
 import type { AiTurnStep } from '../../../shared/ai-turn-steps/registry'
 import type { ReplyStyle } from '../../../shared/reply-style'
+import { skillDepartmentsFor } from '../../../shared/department-skills'
 
 type Ref<T> = { current: T }
 
@@ -17,6 +18,8 @@ export interface ChatRequestSources {
   activeDepartment: Ref<{ name: string; folder: string } | undefined>
   /** The member's 今日のフォルダ, asked at request time (main uses it only in a consultation about a task only they see). */
   todayFolder?: Ref<(() => string | null) | undefined>
+  /** The member's own (所属) department folders, asked at request time: with the shown one, the departments whose Skills are listed. */
+  ownDepartments?: Ref<(() => readonly string[]) | undefined>
   modelId: Ref<string | undefined>
   effort: Ref<string>
   /** 「返事の形」 of this consultation (ModelMenu): only a rich one is sent. */
@@ -60,6 +63,8 @@ export function buildChatRequestBody(s: ChatRequestSources): ChatRequestOptions 
   }
   const todayFolder = s.todayFolder?.current?.()
   if (todayFolder) body.todayFolder = todayFolder
+  const skillDepartments = skillDepartmentsFor(body.activeDepartment?.folder, s.ownDepartments?.current?.() ?? [])
+  if (skillDepartments.length > 0) body.skillDepartments = skillDepartments
   if (s.replyStyle?.current === 'rich') body.replyStyle = 'rich'
   // Ensure app session ID exists (eagerly create on first request)
   if (!s.appSessionId.current) {

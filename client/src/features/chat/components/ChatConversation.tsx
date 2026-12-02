@@ -114,6 +114,8 @@ export interface ChatPanelChatProps {
   standalone?: boolean
   /** The member's 今日のフォルダ now (company path), sent with each request; absent = none. */
   todayFolder?: () => string | null
+  /** The member's own (所属) department folders now: with the shown one, the departments whose Skills the AI lists. */
+  ownDepartments?: () => readonly string[]
   /** A conversation kept elsewhere and pinned (`KeptConversation`); absent = an ordinary consultation. */
   kept?: KeptConversation
 }
@@ -176,7 +178,7 @@ export type ChatInputRequest =
 
 // Memoised: every tab stays mounted, and the parent re-renders on any tab's
 // title change or tab switch. Its props are stable (see CompanyChatPanel).
-export const ChatPanelChat = memo(function ChatPanelChat({ tabId, isShown, departmentPath, activeDepartment, chatServer, authMode, codexStatus, slashCommands, onShowSettings, onTitleChange: reportTitle, onNewTab, onToggleSidebar, sidebarOpen, initialSessionId, initialTopicRecordId, onSessionIdChange, onLeftBlank, inputRequest, onInputRequestConsumed, onOpenInWindow: openInWindowProp, standalone, paneId = 'chat', todayFolder, kept }: ChatPanelChatProps) {
+export const ChatPanelChat = memo(function ChatPanelChat({ tabId, isShown, departmentPath, activeDepartment, chatServer, authMode, codexStatus, slashCommands, onShowSettings, onTitleChange: reportTitle, onNewTab, onToggleSidebar, sidebarOpen, initialSessionId, initialTopicRecordId, onSessionIdChange, onLeftBlank, inputRequest, onInputRequestConsumed, onOpenInWindow: openInWindowProp, standalone, paneId = 'chat', todayFolder, ownDepartments, kept }: ChatPanelChatProps) {
   // A kept conversation never moves to a window of its own (it is pinned in this one).
   const onOpenInWindow = kept ? undefined : openInWindowProp
   const { t } = useTranslation()
@@ -201,7 +203,7 @@ export const ChatPanelChat = memo(function ChatPanelChat({ tabId, isShown, depar
   const { currentInteraction, respondToInteraction } = useAgentInteractions(appSessionIdRef)
 
   // What each request carries (refs: the transport reads them per request).
-  const { authModeRef, workingDirRef, activeDepartmentRef, modelIdRef: aiModelRef, effortRef: aiEffortRef, companyIdRef, companyRootRef, todayFolderRef } = useChatRequestContext({
+  const { authModeRef, workingDirRef, activeDepartmentRef, modelIdRef: aiModelRef, effortRef: aiEffortRef, companyIdRef, companyRootRef, todayFolderRef, ownDepartmentsRef } = useChatRequestContext({
     authMode,
     workingDirectory: departmentPath || currentCompany?.rootPath,
     activeDepartment,
@@ -210,6 +212,7 @@ export const ChatPanelChat = memo(function ChatPanelChat({ tabId, isShown, depar
     modelId: models.selectedModel,
     effort: models.selectedEffort,
     todayFolder,
+    ownDepartments,
   })
 
   const attachments = useMessageAttachments()
@@ -243,6 +246,7 @@ export const ChatPanelChat = memo(function ChatPanelChat({ tabId, isShown, depar
     companyRootPath: companyRootRef,
     activeDepartment: activeDepartmentRef,
     todayFolder: todayFolderRef,
+    ownDepartments: ownDepartmentsRef,
     modelId: aiModelRef,
     effort: aiEffortRef,
     replyStyle: replyStyleRef,

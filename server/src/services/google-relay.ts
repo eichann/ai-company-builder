@@ -27,7 +27,7 @@ import { DRIVE_OWNER_FIELDS, GOOGLE_API_HOSTS, GOOGLE_SCOPE, googleCompanyFeatur
 import {
   GOOGLE_RELAY_CAP, GOOGLE_RELAY_OPERATIONS, GOOGLE_RELAY_REFUSALS_PER_DAY, GOOGLE_RELAY_SERVICES, GOOGLE_RELAY_SERVICE_FEATURE, RELAY_SHARED_DRIVES_MAX, RELAY_SHARED_DRIVE_NAME_MAX,
   checkDocsBatchUpdate, checkSheetsBatchUpdate, docsPathParts, docsQuery, fileOwnership, isDocsDeletionKind, isGoogleRelayCap, isGoogleRelayService, parseDocsCall, parseSharedDriveInput, parseSheetsCall,
-  sheetsPathParts, sheetsQuery, type GoogleRelayOperation, type GoogleRelayService,
+  googleGrantMessage, sheetsPathParts, sheetsQuery, type GoogleRelayOperation, type GoogleRelayService,
 } from '../../shared/core/google-relay'
 import type { GoogleChangeAction, GoogleRelayAdminView, GoogleRelayMember, GoogleRelayRecord, GoogleRelaySharedDrive, GoogleUnavailableReason, MyGoogleRelay } from '../../shared/types/google'
 import type { AccountDirectory } from '../ports/accounts'
@@ -120,6 +120,14 @@ async function readBody(body: AsyncIterable<Uint8Array>, limit: number): Promise
   return out
 }
 
+/**
+ * The member's own permission is missing or stopped: the only refusal the member can fix themselves, so its words end with
+ * the marker the chat turns into 「設定を開く」 (B3, `googleGrantMessage`). Status and code stay as they were.
+ */
+function notAllowed(service: GoogleRelayService, message: string): { status: number; code: RelayErrorCode; message: string } {
+  return { status: 403, code: 'ACB_GOOGLE_NOT_ALLOWED', message: googleGrantMessage(message, service) }
+}
+
 /** A not-sent reason of the Google client → the relay's refusal (nothing left ACB). */
 function notSentRefusal(reason: string, service: GoogleRelayService): { status: number; code: RelayErrorCode; message: string } {
   const w = SERVICE_WORDS[service]
@@ -129,11 +137,11 @@ function notSentRefusal(reason: string, service: GoogleRelayService): { status: 
     case 'off': return { status: 403, code: 'ACB_GOOGLE_OFF', message: `管理者が Google（または${w.name}の中継）を止めています。` }
     case 'vault-off': return { status: 503, code: 'ACB_BROKER_OFF', message: 'サーバーの準備ができていないため、Google の中継を使えません。管理者に確かめてください。' }
     case 'not-member': return { status: 403, code: 'ACB_NOT_MEMBER', message: 'この会社のメンバーではないため、中継できません。' }
-    case 'feature-off': return { status: 403, code: 'ACB_GOOGLE_NOT_ALLOWED', message: `あなたが「${w.feature}」をやめています。使うときは、アプリの「設定 → Google」で［許可する］を押してください。` }
+    case 'feature-off': return notAllowed(service, `あなたが「${w.feature}」をやめています。使うときは、アプリの「設定 → Google」で［許可する］を押してください。`)
     case 'no-grant':
     case 'grant-revoked':
     case 'grant-stopped':
-    case 'scope-not-granted': return { status: 403, code: 'ACB_GOOGLE_NOT_ALLOWED', message: `この作業には、あなたの Google の許可が必要です。アプリの「設定 → Google」で「${w.feature}」の［許可する］を押してください。` }
+    case 'scope-not-granted': return notAllowed(service, `この作業には、あなたの Google の許可が必要です。アプリの「設定 → Google」で「${w.feature}」の［許可する］を押してください。`)
     case 'timeout': return { status: 504, code: 'ACB_UPSTREAM_TIMEOUT', message: 'Google からの返事が時間内に来ませんでした。' }
     case 'call-not-allowed': return { status: 403, code: 'ACB_NOT_RELAYED', message: 'この操作は、ACB の中継では通しません。' }
     default: return { status: 502, code: 'ACB_UPSTREAM_UNREACHABLE', message: 'Google につながりませんでした。時間をおいてもう一度お試しください。' }
@@ -281,7 +289,8 @@ export function createGoogleRelay(deps: GoogleRelayDeps) {
     if (!looked.ok) {
       if (looked.kind === 'not-sent') {
         if (looked.reason === 'scope-not-granted') {
-          return out(403, 'ACB_GOOGLE_NOT_ALLOWED', `${w.thing}に書き込む前に、その${w.thing}が会社のものか確かめる許可が必要になりました。アプリの「設定 → Google」で「${w.feature}」の［許可する］を押してください（読むことはいまのままできます）。`, meta)
+          const r = notAllowed(service, `${w.thing}に書き込む前に、その${w.thing}が会社のものか確かめる許可が必要になりました。アプリの「設定 → Google」で「${w.feature}」の［許可する］を押してください（読むことはいまのままできます）。`)
+          return out(r.status, r.code, r.message, meta)
         }
         const r = notSentRefusal(looked.reason, service)
         return out(r.status, r.code, r.message, meta)

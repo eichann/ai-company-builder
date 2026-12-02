@@ -595,9 +595,10 @@ request / status shapes and their checks, `closeStopsTheAI`), the window registr
   rust, java, kotlin, swift, c/cpp/csharp, ruby, php, powershell, toml, ini, docker, graphql);
   others render plain. This keeps the renderer bundle under its budget (2.48 MB → 1.97 MB).
 - A finished reply is searched once (not per streamed chunk) for the key broker's "no key" marker
-  (`features/chat/brokerKeyNeeds.ts`); each service found gets a 「<サービス> の鍵がありません」
+  (`features/chat/relayNeeds.ts`); each service found gets a 「<サービス> の鍵がありません」
   card after the parts (`features/chat/components/BrokerKeyNeededCard.tsx`, `key-broker.md`
-  「自分の鍵」 is the one place for keys). Tool outputs are not stored in history, so a restored
+  「自分の鍵」 is the one place for keys), and each Google relay service whose permission of the member's own is
+  missing a 「Google の…許可が要ります」 card (`GoogleGrantNeededCard.tsx`, `google-connector.md` B3). Tool outputs are not stored in history, so a restored
   conversation shows the card only when the AI's text kept the marker.
 - **Tool rows** are plain Japanese for non-engineers (owner, 2026-11-02): never a raw tool id
   (`mcp__acb_records__…`), not even in brackets. `client/shared/tool-display.ts` (pure):

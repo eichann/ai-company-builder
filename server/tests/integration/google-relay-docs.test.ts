@@ -411,6 +411,7 @@ describe('docs: every switch refuses before anything leaves ACB', () => {
     const r = await script(token!, 'GET', `/v1/documents/${READ_ONLY}`)
     expect(r.status).toBe(403)
     expect(r.body.error.code).toBe('ACB_GOOGLE_NOT_ALLOWED')
+    expect(r.body.error.message).toContain('[ACB_GOOGLE_GRANT:docs]')
     expect(r.body.error.message).toContain('ドキュメントを中継で使う')
     expect(sent()).toBe(before)
   })

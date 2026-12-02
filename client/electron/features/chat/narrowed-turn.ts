@@ -77,7 +77,9 @@ export function narrowedConnection(connection: AgentConnection, agent: AgentId, 
       const refused = agentCanNarrowTo(turn.tools, can) ? turn.refusedFor(can) : (turn.refusedFor(can) ?? NARROWED_TURN_REFUSAL)
       if (refused) throw new Error(refused)
       const { tools } = turn
-      const { webResearch, browserRequest, browserInspect, secondOpinion, ...rest } = request
+      // A narrowed conversation (とまり) never lists department Skills: it does not run them (plugins.md "Department Skills in a consultation").
+      const { webResearch, browserRequest, browserInspect, secondOpinion, skillFolders: _skillFolders, ...rest } = request
+      void _skillFolders
       const narrowed = {
         ...rest,
         ...(tools.secondOpinion && secondOpinion ? { secondOpinion } : {}),

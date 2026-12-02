@@ -42,6 +42,8 @@ export interface ChatRequestOptions {
   activeDepartment?: { name: string; folder: string }
   /** The member's 今日のフォルダ now (today-folder.ts; only an app-built path is used): where a task only they see keeps new files. */
   todayFolder?: string
+  /** The departments whose Skills the consultation lists (the shown one first, then 所属; department-skills.ts). Main checks each. */
+  skillDepartments?: string[]
   /**
    * Records the member dropped on the input since the last message (record-drop.ts): main reads each
    * once, with the member's record token, and gives the AI their summary with this message only.

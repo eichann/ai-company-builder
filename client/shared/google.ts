@@ -4,7 +4,7 @@
 // client) and the renderer. Nothing here ever holds a token: the app has none.
 import { GOOGLE_AUTHORIZE_HOST, GOOGLE_AUTHORIZE_PATH, type GoogleFeature } from '../../shared/core/google'
 import type { GoogleGrantStatus, GoogleUnavailableReason, MyGoogle, MyGoogleRelay } from '../../shared/types/google'
-import type { GoogleRelayService } from '../../shared/core/google-relay'
+import { GOOGLE_RELAY_SERVICE_FEATURE, type GoogleRelayService } from '../../shared/core/google-relay'
 
 export type { GoogleFeature } from '../../shared/core/google'
 export type { GoogleGrantStatus, GoogleRelayRecord, GoogleUnavailableReason, MyGoogle, MyGoogleRelay } from '../../shared/types/google'
@@ -212,4 +212,21 @@ export function googleRelayCardView(r: MyGoogleRelay, service: GoogleRelayServic
     : r.stopped === 'company' ? `管理者が、いま全員の Google の中継を止めています。スクリプトは${thing}に届きません（許可はそのまま残っています）。`
       : r.stopped === 'member' ? `管理者が、いまあなたの Google の中継を止めています。スクリプトは${thing}に届きません（許可はそのまま残っています）。` : null
   return { state, usage: `今日 ${r.usedToday}回 ／ 上限 ${r.capPerDay}回`, notice }
+}
+
+/**
+ * The chat's card when a script hit 「Google の許可が要ります」 (B3, `[ACB_GOOGLE_GRANT:<service>]`): what to say and whether
+ * Settings → Google is worth offering, from the member's relay view now (the marker is only a hint: the permission may have been
+ * given since, or only an admin can help). `null` view = the server could not be asked: offer the settings anyway.
+ */
+export function googleGrantCardWords(r: MyGoogleRelay | null, service: GoogleRelayService): { title: string; text: string; offer: boolean } {
+  const label = GOOGLE_FEATURE_LABEL[GOOGLE_RELAY_SERVICE_FEATURE[service]]
+  const title = `Google の「${label}」の許可が要ります`
+  const ask = 'AI にもう一度頼んでください。'
+  if (!r) return { title, text: `設定 → Google で「${label}」の［許可する］を押してから、${ask}`, offer: true }
+  const view = googleRelayCardView(r, service)
+  if (!view) return { title, text: r.reason ? GOOGLE_UNAVAILABLE_TEXT[r.reason] : '今はこの会社で Google を使えません。管理者に確かめてください。', offer: false }
+  if (view.state === 'companyOff' || view.notice) return { title, text: view.notice ?? GOOGLE_RELAY_COMPANY_OFF_TEXT, offer: false }
+  if (view.state === 'allowed') return { title: `「${label}」は許可済みです`, text: ask, offer: true }
+  return { title, text: `設定 → Google で「${label}」の［許可する］を押してから、${ask}`, offer: true }
 }

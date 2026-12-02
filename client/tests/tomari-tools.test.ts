@@ -140,16 +140,19 @@ const builtTools = {
 test('とまり\'s requests go without its own tools, 「Web で調べる」, 「ブラウザ操作」 and 「もう一方の AI に聞く」 even when a caller built them', () => {
   const { connection, seen } = fakeConnection()
   const narrowed = narrowedConnection(connection, 'claude-code', narrowing)
-  narrowed.createChatModel({ appSessionId: TOMARI, ...builtTools })
+  narrowed.createChatModel({ appSessionId: TOMARI, ...builtTools, skillFolders: ['/c/営業部'] })
   assert.equal(seen[0].ownTools, 'read')
+  // Department Skills (plugins.md "Department Skills in a consultation"): とまり does not run Skills, so none are listed.
+  assert.equal(seen[0].skillFolders, undefined)
   assert.equal(seen[0].webResearch, undefined)
   assert.equal(seen[0].browserRequest, undefined)
   assert.equal(seen[0].browserInspect, undefined)
   // 「もう一方の AI に聞く」: after ［忘れて］ its material could carry forgotten words to the other vendor's AI (owner 2026-11-30).
   assert.equal(seen[0].secondOpinion, undefined)
   // Another consultation: exactly as given.
-  narrowed.createChatModel({ appSessionId: 'other', ...builtTools })
+  narrowed.createChatModel({ appSessionId: 'other', ...builtTools, skillFolders: ['/c/営業部'] })
   assert.equal(seen[1].ownTools, undefined)
+  assert.deepEqual(seen[1].skillFolders, ['/c/営業部'])
   assert.ok(seen[1].webResearch && seen[1].browserRequest && seen[1].browserInspect && seen[1].secondOpinion)
 })
 

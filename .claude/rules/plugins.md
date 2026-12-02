@@ -2,6 +2,8 @@
 paths:
   - "client/electron/features/skill-shelf/**"
   - "client/shared/skill-shelf.ts"
+  - "client/shared/department-skills.ts"
+  - "client/electron/features/chat/department-skill-folders.ts"
   - "shared/core/plugins.ts"
   - "shared/core/plugin-*.ts"
   - "shared/core/upstream-path.ts"
@@ -948,6 +950,29 @@ company never reaches any of it: the store knows a company only from
   writes `.agents/.acb-root` (`SHELF_ROOT_MARKER`) and the chat starts Codex with
   `-c project_root_markers=[…]` for a working folder that has one (`projectRootMarker`). A thread's
   `config` moves AGENTS.md but not `skills/list`: it has to be the process's `-c`.
+
+### Department Skills in a consultation (B1, 2026-12-02)
+
+An ordinary consultation works at the company root (so any department tab reaches every folder alike), and Claude Code
+lists only the Skills at or above its working folder: a department's `.claude/skills` would be listed only from inside it.
+So the consultation hands the agent its departments as `--add-dir` folders (Claude Code 2.1.334 checked: they list the
+folder's Skills, commands and subagents, and of its `.claude/settings.json` only `enabledPlugins` /
+`extraKnownMarketplaces`; never its permissions, hooks or MCP — all of these are company-reviewed files, `skill-files.ts` /
+`agent-config.ts`). Reading and writing do not change: the folders are inside the working folder already.
+- **Which**: the department shown and the member's own (所属, `useTodayFolder`'s `myDepartmentIds`, read once per company),
+  shown first, each once, at most `SKILL_DEPARTMENTS_MAX` (8) — never every department they read: look-alike Skills of other
+  teams would line up (`client/shared/department-skills.ts`, the one rule; the request's `skillDepartments`, built by
+  `chatRequestBody.ts`). A consultation's own window sends none (as `todayFolder`).
+- **Main trusts none of it** (`features/chat/department-skill-folders.ts`, injected as `departmentSkillFolders`): a valid
+  department folder name, a consultation whose working folder is the company root itself, and `<root>/<department>/.claude/skills`
+  a real folder reached through no link at all (its real path, NFC, exactly where it is named); anything else is left out
+  without a word and the consultation goes on.
+- **Never**: an unattended step (its read places only, `unattended.readDirs`), a narrowed conversation (とまり:
+  `narrowed-turn.ts` drops `skillFolders`; Claude also ignores it for `ownTools: 'read'`). Codex ignores the field today.
+- An added folder's CLAUDE.md / rules would load only with `CLAUDE_CODE_ADDITIONAL_DIRECTORIES_CLAUDE_MD`: Claude's turn never
+  takes it from the member's shell.
+- Tests: `client/tests/department-skills.test.ts` (names, links on the way, another working folder, the body, Claude's
+  `additionalDirectories` and env), `client/tests/tomari-tools.test.ts` (とまり) — mutation-checked.
 - **Instruction texts never become files**: `turn()` gives the company's and the shown department's
   text to `chat-server.ts`, which adds it to the system prompt (`withShelfInstructions`) for every
   agent, but not to an unattended step (which loads no project instructions either), under a line

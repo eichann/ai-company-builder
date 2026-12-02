@@ -166,6 +166,11 @@ export interface ChatServerConfig extends AgentHost {
   getAuthMode: () => AuthMode
   buildSystemPrompt: (workingDirectory?: string) => string
   /** A working folder's turn: the delivered instruction texts and where Codex's project root is (features/skill-shelf/store.ts `turn`). */
+  /**
+   * The department folders whose Skills an ordinary consultation's agent may list (plugins.md "Department Skills in a
+   * consultation"; `features/chat/department-skill-folders.ts`): main checks the requested names against the disk.
+   */
+  departmentSkillFolders?: (input: { companyRoot: string; workingDirectory: string; departments: unknown }) => Promise<string[]>
   shelfTurn?: (companyId: string, root: string, departmentFolder: string | undefined) => { instructions: string; ruleInstructions: string; rootMarker?: string } | undefined
   /**
    * The write guard for a chat in this company (write-guard.ts): refreshes the
@@ -416,6 +421,7 @@ export async function startChatServer(config: ChatServerConfig) {
       aiTurnStep: requestedStep,
       pluginStep: requestedPluginStep,
       todayFolder: requestedTodayFolder,
+      skillDepartments: requestedSkillDepartments,
       droppedRecordIds: requestedDroppedRecords,
       replyStyle,
       ownWordsMarks,
@@ -783,11 +789,16 @@ export async function startChatServer(config: ChatServerConfig) {
     const turnEnv = !aiTurnStep && companyId && appSessionId
       ? await Promise.resolve(config.getBrokerEnv?.({ agent: authMode, companyId, conversationId: appSessionId, department: activeDepartment?.folder ?? null })).catch(() => undefined)
       : undefined
+    // Department Skills (plugins.md "Department Skills in a consultation"): an ordinary consultation only — an unattended
+    // step keeps its own read places alone. A failed look hands none (the consultation goes on with the company's Skills).
+    const skillFolders = !aiTurnStep && companyRootPath && workingDirectory && requestedSkillDepartments !== undefined
+      ? await Promise.resolve(config.departmentSkillFolders?.({ companyRoot: companyRootPath, workingDirectory, departments: requestedSkillDepartments })).catch(() => undefined)
+      : undefined
     // The conversation's standing instructions go to the agent's own instructions slot; an unattended step (no member,
     // settings off) and the API key keep everything in the system message as before.
     const standingSlot = connection.ownsConversation && !aiTurnStep
     const turnSystem = standingSlot ? turnPrompt.trim() : `${finalSystemPrompt || ''}${turnPrompt}`
-    const modelRequest = { ...(standingSlot && finalSystemPrompt ? { standingInstructions: finalSystemPrompt } : {}), workingDirectory, appSessionId, modelId, effort, resumeId: existingCliSessionId, references, companyFiles: companyFiles?.tools, review, appCommands, records, webResearch: webResearch?.tools, browserRequest, browserInspect, secondOpinion, writeGuard, privateReads, askUser, onEvent, steering: turn?.steering, onPromptSuggestion: turn?.onPromptSuggestion, toolEventContext, sandbox, turnEnv, toolStop: turnStop?.toolStopped, ...(shelf?.rootMarker ? { projectRootMarker: shelf.rootMarker } : {}), ...(aiTurnStep ? { unattended: { builtinTools: aiTurnStep.builtinTools, ...(stepArea && typeof stepArea === 'object' && stepArea.readOutside ? { readDirs: [stepArea.readOutside] } : {}) } } : {}) }
+    const modelRequest = { ...(standingSlot && finalSystemPrompt ? { standingInstructions: finalSystemPrompt } : {}), workingDirectory, appSessionId, modelId, effort, resumeId: existingCliSessionId, references, companyFiles: companyFiles?.tools, review, appCommands, records, webResearch: webResearch?.tools, browserRequest, browserInspect, secondOpinion, writeGuard, privateReads, askUser, onEvent, steering: turn?.steering, onPromptSuggestion: turn?.onPromptSuggestion, toolEventContext, sandbox, turnEnv, toolStop: turnStop?.toolStopped, ...(skillFolders?.length ? { skillFolders } : {}), ...(shelf?.rootMarker ? { projectRootMarker: shelf.rootMarker } : {}), ...(aiTurnStep ? { unattended: { builtinTools: aiTurnStep.builtinTools, ...(stepArea && typeof stepArea === 'object' && stepArea.readOutside ? { readDirs: [stepArea.readOutside] } : {}) } } : {}) }
     let usedMemo = false
     const recoveryEvent = (status: HandoffRecovery['status']) => {
       if (companyId && appSessionId) config.onRecovery?.(companyId, appSessionId, { status, usedMemo, at: new Date().toISOString() })

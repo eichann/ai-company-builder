@@ -8,7 +8,7 @@ import { JobOccurrences } from './JobOccurrences'
 import { JobProposals } from './JobProposals'
 import { RewatchPicker } from './RewatchPicker'
 import { SetWatchAdd } from './SetWatchAdd'
-import { JOB_CHAIN_STOPPED_ASK, JOB_GOOGLE_ADDRESS_NOTE, jobRunsText, jobSlotText, jobTriggerText } from '../../../../../shared/core/job-words'
+import { JOB_CHAIN_STOPPED_ASK, JOB_GOOGLE_ADDRESS_NOTE, jobPausedText, jobRunsText, jobSlotText, jobTriggerText } from '../../../../../shared/core/job-words'
 import { isSetTrigger } from '../../../../../shared/core/jobs'
 import { useMyJobs } from '../hooks/useMyJobs'
 import { hasSetWatch, placeLine } from '../model'
@@ -73,6 +73,8 @@ export function JobsSection({ companyId }: { companyId: string }) {
                     {/* A set watch has no slot: it runs when a matching record comes (its occurrences are seen only by attendees). */}
                     {isSetTrigger(job.trigger) && job.waiting === null && <span className="text-text-muted">次は、条件に合う会議が来たとき</span>}
                     {placeLine(job) && <span className="w-full text-small text-zinc-500">{placeLine(job)}</span>}
+                    {/* Said before resuming too: what came while paused never runs afterwards (jobs.md "Paused / stopped"). */}
+                    {job.state === 'paused' && <span data-paused-note className="w-full text-small text-text-muted">{jobPausedText(job.trigger)}</span>}
                     {job.chainStopped && (
                       <span role="status" className="w-full text-small text-red-600 dark:text-red-400">{job.chainStopped.why}。{JOB_CHAIN_STOPPED_ASK}</span>
                     )}
