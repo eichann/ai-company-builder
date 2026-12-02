@@ -4,6 +4,7 @@
 import type { CalendarEvent } from '../../../shared/calendar'
 import type { TaskListData, TaskListItem } from '../../../shared/tasks'
 import type { TaskCardResult } from '../../../shared/task-card'
+import type { RowMark } from '../../../shared/decide-inbox'
 import { DEFAULT_COMPANY_TIME_ZONE } from '../../../../shared/core/calendar'
 import { weekEndOf } from '../../../../shared/core/turn-timing'
 import { isBusinessDay, nextBusinessDay } from '../../../../shared/core/business-days'
@@ -138,6 +139,39 @@ export interface ListSection {
   bundle?: { id: string; title: string; typeLabel?: string }
   /** 番ごと's 期限切れ: one line with 「まとめて直す…」, its rows only inside it. */
   overdue?: true
+  /** The new 受け箱's 番ごと (`turnSectionsForNewInbox`): the part of the list it belongs to, drawn under that part's heading. */
+  group?: ListGroup
+}
+
+/** The new 受け箱's やること (tasks-ui.md "The list with the new 受け箱"): 自分の番, 待っている, 終わった. */
+export type ListGroup = 'mine' | 'waiting' | 'done'
+
+/**
+ * 番ごと while the new 受け箱 is on (owner-approved demo 第3.1版): committed work only — what is not decided yet is the
+ * 受け箱's 決めること, so 引き受け待ち is not here (③ there). 自分の番: 期限切れ (one line with まとめて直す, as before),
+ * 今日 (a row with a mark first, then today's dues, today's meetings to come mixed in), このあと (every other due),
+ * いつか (no due); 待っている: the AI's turn and someone else's; 終わった: finished today (folded). Empty ones are left out.
+ */
+export function turnSectionsForNewInbox(items: readonly TaskListItem[], events: readonly ListEvent[], now: CompanyNow, marks: ReadonlyMap<string, RowMark>): ListSection[] {
+  const open = items.filter(i => i.turn !== 'done')
+  const done = items.filter(i => i.turn === 'done').sort((a, b) => (b.finishedAt ?? '').localeCompare(a.finishedAt ?? ''))
+  const sorted = (list: TaskListItem[]) => [...list].sort(byDue)
+  const mine = open.filter(i => i.turn === 'mine')
+  const back = mine.filter(i => marks.has(i.id))
+  const rest = mine.filter(i => !marks.has(i.id))
+  const overdue = rest.filter(i => dueWhen(i.due, now) === 'overdue')
+  const today = rest.filter(i => dueWhen(i.due, now) === 'today')
+  const someday = rest.filter(i => i.due === null)
+  const next = rest.filter(i => !overdue.includes(i) && !today.includes(i) && !someday.includes(i))
+  const sections: ListSection[] = [
+    { key: 'overdue', title: '期限切れ', items: sorted(overdue), events: [], foldable: false, overdue: true, group: 'mine' },
+    { key: 'today', title: '今日', items: [...sorted(back), ...sorted(today)], events: events.filter(e => !e.past), foldable: false, group: 'mine' },
+    { key: 'next', title: 'このあと', items: sorted(next), events: [], foldable: false, group: 'mine' },
+    { key: 'someday', title: 'いつか', items: sorted(someday), events: [], foldable: false, group: 'mine' },
+    { key: 'waiting', title: '待っている', items: sorted(open.filter(i => i.turn === 'ai' || i.turn === 'others')), events: [], foldable: false, group: 'waiting' },
+    { key: 'done', title: '終わった', items: done, events: events.filter(e => e.past), foldable: true, group: 'done' },
+  ]
+  return sections.filter(s => s.items.length + s.events.length > 0)
 }
 
 /** The kinds whose type lets the member move its due (`set_due`: a task's requester or assignee, a 返事のお願い's assignee). */

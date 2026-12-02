@@ -252,6 +252,23 @@ meetings), `notifications.md` (「あなたの番」 in the inbox and the title 
   (width, case, katakana / hiragana) is offered as that one (`similarTag`); once typing pauses
   the title's 「タグの候補」 are offered too ("Tag suggestions" below).
 
+## The list with the new 受け箱 (owner-approved demo 第3.1版, 2026-12-02; `notifications.md` "The new 受け箱")
+
+While the new 受け箱 is on (its switch, destination frame only; AppShell hands `TaskListPanel` `newInbox` together with the 受け箱's 決めること, never before it), **番ごと** is
+committed work only, in one-line rows; 〇〇ごと and 日付ごと are unchanged, and with the switch off nothing here changes.
+
+- **Parts** (`turnSectionsForNewInbox`, `model.ts`): **自分の番** — 期限切れ (the same 「まとめて直す…」 line), 今日 (a row with a mark
+  first, then today's dues, today's meetings to come mixed in), このあと (every other due, the far future included), いつか (no
+  due) —, **待っている** (the AI's turn and someone else's, one part), **終わった** (finished today, folded). **No 引き受け待ち**:
+  it is the 受け箱's ③ 「頼まれごと」.
+- **A row** (`TaskRow` `line`): status icon (or the ☑ circle on the member's own row), title, 「あなただけ」, the next step in a
+  few words (the row's own words — whose turn, the AI's state, 「〇〇さんの代わり」 — else its one step 確かめて送る / 確かめる),
+  もう一度 / 人に渡す / the meeting's buttons where they apply, the due at the right. Drag and drop as before.
+- **⑦'s mark** (`RowMark`, `client/shared/decide-inbox.ts`): handed in by record id from the server's 決めること (never a field
+  of the record); `back` blue, `stopped` red; its words replace the next step.
+- Tests: `model.test.ts` (「the new 受け箱's やること…」: no 引き受け待ち, the marked row first, the parts), `tests/ui/tasks-list.spec.ts`
+  (「with the new 受け箱…」, `tasks-list-ui.html?newInbox=1`).
+
 ## Working through a list (UX 点検 14, owner decision 2026-11-28, 案A)
 
 The list stays beside the item it shows, and the member goes through it one item after another. One set of
