@@ -3,6 +3,7 @@ import { useCallback, useRef, useState } from 'react'
 import type { JobActionResult, MyJob } from '../../../../shared/jobs'
 import { acceptJob, getMyJobs, pauseJob, resumeJob, rewatchJob } from '../api'
 import { acceptedText, runsLine } from '../model'
+import { jobPausedText } from '../../../../../shared/core/job-words'
 
 export function useMyJobs(companyId: string) {
   const [jobs, setJobs] = useState<MyJob[] | null>(null)
@@ -44,7 +45,7 @@ export function useMyJobs(companyId: string) {
     if (!v?.fingerprint) return Promise.resolve()
     return run(job.id, () => acceptJob(companyId, job.id, v.version, v.fingerprint as string), acceptedText)
   }, [companyId, run])
-  const pause = useCallback((job: MyJob) => run(job.id, () => pauseJob(companyId, job.id), () => '止めました。止めている間の回は動きません。'), [companyId, run])
+  const pause = useCallback((job: MyJob) => run(job.id, () => pauseJob(companyId, job.id), () => `止めました。${jobPausedText(job.trigger)}`), [companyId, run])
   const resume = useCallback((job: MyJob) => run(job.id, () => resumeJob(companyId, job.id), after => `再開しました。${after ? runsLine(after) : ''}`), [companyId, run])
 
   /** Stage 4a ①: watch this やること next (the member's own press). */

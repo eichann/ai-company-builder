@@ -289,6 +289,18 @@ grant** — never a key, never a service account — so every switch above appli
   message, never Google's text); ACB's own refusals in the broker's error shape
   (`ACB_DELETE_REFUSED`, `ACB_NOT_RELAYED`, `ACB_GOOGLE_NOT_ALLOWED` — 「設定 → Google で…［許可する］」,
   `ACB_OUTSIDE_SHEET`, `ACB_OUTSIDE_DOCUMENT`, `ACB_GOOGLE_OFF`, `ACB_STOPPED`, `ACB_OVER_CAP`). A write is never retried; a lost answer → 504.
+- **「Google の許可が要ります」 in the chat** (B3, 2026-12-02): `ACB_GOOGLE_NOT_ALLOWED` — the one refusal the member fixes
+  themselves (no grant, revoked, stopped, the scope missing, 「やめる」, the owner-lookup scope) — ends its message with
+  ` [ACB_GOOGLE_GRANT:<sheets|docs>]` (`shared/core/google-relay.ts` `googleGrantMessage`, one helper `notAllowed` in
+  `services/google-relay.ts`); status, code and the JSON shape are unchanged, only the message's words gained the marker
+  (no released app or script compares them). The chat finds it like the key broker's (`features/chat/relayNeeds.ts`
+  `googleGrantNeedsOf`: the closed service names only, never the bare code, which a Skill's notes may name) and shows
+  `GoogleGrantNeededCard.tsx`: its words from the member's relay view now (`client/shared/google.ts` `googleGrantCardWords`
+  over `googleRelayCardView`) — ［Google の設定を開く］ (`settings.openGoogle`) only where pressing ［許可する］ helps (not
+  allowed / turned off / unknown; allowed → 「もう一度頼んでください」 with the button still there: the owner-lookup permission
+  may be what is missing), none when the company has not turned it on, an admin
+  stopped it or Google is unusable. Tests: `google-relay.test.ts` / `google-relay-docs.test.ts` (the marker on each
+  not-allowed path, none on `ACB_GOOGLE_OFF`), `client/src/features/chat/relayNeeds.test.ts`, `client/tests/google-relay-card.test.ts`.
 - **Records**: one AI-action-log line per call, filed by the broker relay (tool `broker:google`,
   target `{ kind: 'broker', service: 'google', host: 'sheets.googleapis.com', path: <decoded path,
   spreadsheet id and range>, operation, status, bytesIn, bytesOut }`, the conversation and

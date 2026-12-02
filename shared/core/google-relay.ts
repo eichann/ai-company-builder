@@ -48,6 +48,25 @@ export function isGoogleRelayService(v: unknown): v is GoogleRelayService {
   return typeof v === 'string' && (GOOGLE_RELAY_SERVICES as readonly string[]).includes(v)
 }
 
+/**
+ * 「Google の許可が要ります」 (B3, google-connector.md "The relay"): the relay's refusal for a missing or stopped permission of
+ * the member's own ends with this marker, so the chat can offer Settings → Google (like the key broker's `[ACB_NO_KEY:…]`).
+ * Only the closed service names; the code alone (`ACB_GOOGLE_NOT_ALLOWED`) is not looked for, since a Skill's own notes
+ * may name it. The marker is a hint to show a card, never proof: the card asks the member's relay state itself.
+ */
+const GRANT_MARKER = new RegExp(`\\[ACB_GOOGLE_GRANT:(${GOOGLE_RELAY_SERVICES.join('|')})\\]`, 'g')
+
+export function googleGrantMessage(message: string, service: GoogleRelayService): string {
+  return `${message} [ACB_GOOGLE_GRANT:${service}]`
+}
+
+/** Relay services named by grant markers in a text (first seen first, each once). */
+export function findGoogleGrantServices(text: string): GoogleRelayService[] {
+  const out: GoogleRelayService[] = []
+  for (const m of text.matchAll(GRANT_MARKER)) if (isGoogleRelayService(m[1]) && !out.includes(m[1])) out.push(m[1])
+  return out
+}
+
 /** The member's daily calls (all relay services together): default 500, the admin may set 1–10000. */
 export const GOOGLE_RELAY_CAP = { default: 500, min: 1, max: 10_000 } as const
 

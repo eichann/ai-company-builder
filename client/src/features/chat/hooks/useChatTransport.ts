@@ -16,6 +16,8 @@ export interface ChatRequestContextValues {
   effort: string
   /** The member's 今日のフォルダ at request time (today-folder.ts); absent in a consultation's own window. */
   todayFolder?: () => string | null
+  /** The member's own (所属) department folders at request time; absent in a consultation's own window. */
+  ownDepartments?: () => readonly string[]
 }
 
 /**
@@ -35,8 +37,9 @@ export function useChatRequestContext(v: ChatRequestContextValues) {
   const companyIdRef = useLatestRef(v.companyId)
   const companyRootRef = useLatestRef(v.companyRootPath)
   const todayFolderRef = useLatestRef(v.todayFolder)
+  const ownDepartmentsRef = useLatestRef(v.ownDepartments)
 
-  return { authModeRef, workingDirRef, activeDepartmentRef, modelIdRef, effortRef, companyIdRef, companyRootRef, todayFolderRef }
+  return { authModeRef, workingDirRef, activeDepartmentRef, modelIdRef, effortRef, companyIdRef, companyRootRef, todayFolderRef, ownDepartmentsRef }
 }
 
 /** useChat's transport: posts to the chat server with the body built from refs at request time. */

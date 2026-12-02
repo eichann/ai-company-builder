@@ -60,6 +60,8 @@ interface ChatPanelProps {
   focus?: { recordId: string; title: string } | null
   /** The member's 今日のフォルダ now (company path; today-folder.ts), sent with each request. */
   todayFolder?: () => string | null
+  /** The member's own (所属) department folders now (department-skills.ts). */
+  ownDepartments?: () => readonly string[]
   /**
    * The list of consultations shown from the start. The app leaves it closed (owner FB 2026-11-27: open at
    * the start, it hid the conversation in a narrow pane); preview pages that test the list open it.
@@ -117,7 +119,7 @@ export function ChatPanel(props: ChatPanelProps) {
   return <CompanyChatPanel key={`${userId}:${companyId}`} userId={userId} {...props} />
 }
 
-function CompanyChatPanel({ userId, departmentPath, activeDepartment, slashCommands, paneId = 'chat', aiTurnQueue = NO_AI_TURNS, onAiTurnItems, features, focus, todayFolder, listOpenAtStart = false, consultationList, pinned }: ChatPanelProps & { userId: string }) {
+function CompanyChatPanel({ userId, departmentPath, activeDepartment, slashCommands, paneId = 'chat', aiTurnQueue = NO_AI_TURNS, onAiTurnItems, features, focus, todayFolder, ownDepartments, listOpenAtStart = false, consultationList, pinned }: ChatPanelProps & { userId: string }) {
   const { t } = useTranslation()
   const chatServer = useChatServer()
   const currentCompany = useAppStore((s) => s.currentCompany)
@@ -442,6 +444,7 @@ function CompanyChatPanel({ userId, departmentPath, activeDepartment, slashComma
                 departmentPath={departmentPath}
                 activeDepartment={stableDepartment}
                 todayFolder={todayFolder}
+                ownDepartments={ownDepartments}
                 chatServer={chatServer}
                 authMode={authMode}
                 codexStatus={codexStatus}
@@ -475,6 +478,7 @@ function CompanyChatPanel({ userId, departmentPath, activeDepartment, slashComma
                 departmentPath={departmentPath}
                 activeDepartment={stableDepartment}
                 todayFolder={todayFolder}
+                ownDepartments={ownDepartments}
                 chatServer={chatServer}
                 authMode={authMode}
                 codexStatus={codexStatus}

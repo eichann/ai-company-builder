@@ -446,6 +446,13 @@ export function listOwnBrokerKeys(companyId: string, reads: OwnKeyStatusReads = 
   return reads.listOwnBrokerKeys(companyId)
 }
 
+/** The member's Google relay view (allowed / offered per service): the chat's 「Google の許可が要ります」 card. */
+export type GoogleRelayReads = ElectronPort<'getGoogleRelay'>
+
+export function getMyGoogleRelay(companyId: string, reads: GoogleRelayReads = window.electronAPI) {
+  return reads.getGoogleRelay(companyId)
+}
+
 /** The company's 「自動で進める」 and its limits (AI turns run automatically: ai-turns.md). */
 export type AutoTurnSettingsReads = ElectronPort<'getAutoTurnSettings'>
 /**

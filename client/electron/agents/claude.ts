@@ -206,7 +206,7 @@ export function createClaudeConnection(config: ClaudeConnectionConfig, createMod
       const text = value?.data?.stderr || value?.message || ''
       return text.split('\n').some(line => line.trim() === `No conversation found with session ID: ${sessionId}`)
     },
-    createChatModel({ workingDirectory, appSessionId, modelId, effort, resumeId: existingCliSessionId, references: givenReferences, companyFiles: givenCompanyFiles, review: givenReview, appCommands: givenAppCommands, records, webResearch: givenWebResearch, browserRequest: givenBrowserRequest, browserInspect: givenBrowserInspect, secondOpinion: givenSecondOpinion, writeGuard, privateReads, askUser: givenAskUser, onEvent, steering: givenSteering, onPromptSuggestion: givenSuggestion, toolEventContext, sandbox, turnEnv, toolStop, unattended, standingInstructions, contextCompaction: givenCompaction, ownTools }) {
+    createChatModel({ workingDirectory, appSessionId, modelId, effort, resumeId: existingCliSessionId, references: givenReferences, companyFiles: givenCompanyFiles, review: givenReview, appCommands: givenAppCommands, records, webResearch: givenWebResearch, browserRequest: givenBrowserRequest, browserInspect: givenBrowserInspect, secondOpinion: givenSecondOpinion, writeGuard, privateReads, askUser: givenAskUser, onEvent, steering: givenSteering, onPromptSuggestion: givenSuggestion, toolEventContext, sandbox, turnEnv, toolStop, unattended, standingInstructions, contextCompaction: givenCompaction, ownTools, skillFolders }) {
       // An unattended step (ai-turns.md) gets only its record tools: nothing else the app adds, nobody to ask.
       const references = unattended ? undefined : givenReferences
       const companyFiles = unattended ? undefined : givenCompanyFiles
@@ -545,6 +545,14 @@ export function createClaudeConnection(config: ClaudeConnectionConfig, createMod
         const withPreset = !!standingInstructions && !unattended
         const readOnly = ownTools === 'read'
         const ownDenied = readOnly ? CLAUDE_READ_ONLY_DENIED : []
+        // `--add-dir` folders: an unattended step's read places only; an ordinary consultation's department folders, whose
+        // Skills (and commands, subagents) Claude Code then lists (plugins.md "Department Skills in a consultation"); a
+        // read-only conversation (とまり) none.
+        const addedFolders = unattended ? [...(unattended.readDirs ?? [])] : readOnly ? [] : [...(skillFolders ?? [])]
+        // An added folder's CLAUDE.md / rules load only with this variable: never from the member's shell (the company's
+        // instructions reach the AI through the app, chat-and-agents.md "What ACB tells the AI").
+        const { CLAUDE_CODE_ADDITIONAL_DIRECTORIES_CLAUDE_MD: _addedInstructions, ...shellEnv } = withoutBrokerEnv(config.getShellEnv())
+        void _addedInstructions
         const model = createModel(resolvedModel, {
           pathToClaudeCodeExecutable: claudePath,
           permissionMode: mode,
@@ -554,7 +562,7 @@ export function createClaudeConnection(config: ClaudeConnectionConfig, createMod
           // (status `allowed_warning`), which heavy members hit most days.
           // The key broker's variables for this consultation (turnEnv) replace any of the same names.
           env: {
-            ...withoutBrokerEnv(config.getShellEnv()),
+            ...shellEnv,
             ...turnEnv,
             ...(onPromptSuggestion ? { CLAUDE_CODE_ENABLE_PROMPT_SUGGESTION: 'true' } : {}),
             // No auto memory: the CLI's own notes would sit outside the company folder, where a private folder's
@@ -575,7 +583,7 @@ export function createClaudeConnection(config: ClaudeConnectionConfig, createMod
           ...(readOnly && !unattended ? { strictMcpConfig: true, tools: [...CLAUDE_READ_ONLY_TOOLS] } : {}),
           // A set watch's pinned Skill copy lives outside the company folder: its reads are allowed there (the write guard's
           // `readOutside` still checks each one, links followed).
-          ...(unattended?.readDirs?.length ? { additionalDirectories: [...unattended.readDirs] } : {}),
+          ...(addedFolders.length > 0 ? { additionalDirectories: addedFolders } : {}),
           // With the app's web research, the CLI's own web tools are off for the
           // whole session, subagents included (a deny beats any allow, in every
           // permission mode; WebFetch / WebSearch also bypass the sandbox's

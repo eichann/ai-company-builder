@@ -1,6 +1,6 @@
 // The chat's 「<サービス> の鍵がありません」 card (tests/broker-key-card-ui.tsx): a tool
 // hit the key broker's "no key" answer. Which services are found is pinned by
-// src/features/chat/brokerKeyNeeds.test.ts; here: one card per service, the button
+// src/features/chat/relayNeeds.test.ts; here: one card per service, the button
 // that opens 「自分の鍵」 for that service where the member may register, the
 // ask-the-admin text where they may not, and nothing printed around the marker shown.
 import { test, expect } from '@playwright/test'

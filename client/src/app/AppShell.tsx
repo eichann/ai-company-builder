@@ -251,7 +251,7 @@ export function AppShell({ bottomPanel, inboxNewsSince }: AppShellProps = {}) {
   const [showFileSearch, setShowFileSearch] = useState(false)
   const [showSettings, setShowSettings] = useState(false)
   // Settings opened on 「自分の鍵」 for one service (the chat's "no key" card); null = the usual first page.
-  const [settingsFocus, setSettingsFocus] = useState<{ service?: string; tab?: 'ownkeys' | 'jobs'; at: number } | null>(null)
+  const [settingsFocus, setSettingsFocus] = useState<{ service?: string; tab?: 'ownkeys' | 'jobs' | 'google'; at: number } | null>(null)
   const [showBackupHistory, setShowBackupHistory] = useState(false)
 
   // ← → over the files and records the middle showed (design §7-4): both are tabs.
@@ -366,6 +366,12 @@ export function AppShell({ bottomPanel, inboxNewsSince }: AppShellProps = {}) {
     setSettingsFocus({ service, at: Date.now() })
     setShowSettings(true)
   })
+  useCommandHandler('settings.openGoogle', () => {
+    // Already open: stay where the member is, as 「自分の鍵」.
+    if (showSettings) return
+    setSettingsFocus({ tab: 'google', at: Date.now() })
+    setShowSettings(true)
+  })
 
   const handleSelectDept = (id: string) => {
     selectDepartment(id)
@@ -377,6 +383,12 @@ export function AppShell({ bottomPanel, inboxNewsSince }: AppShellProps = {}) {
   const { enabled: sparseEnabled, isCheckedOut } = sparseCheckout
   const isDownloaded = useCallback((folder: string) => !sparseEnabled || isCheckedOut(folder), [sparseEnabled, isCheckedOut])
   const today = useTodayFolder(currentCompany?.id, rootPath, departments, isDownloaded)
+  // 所属's folders, asked by each chat request: with the shown department, whose Skills the AI lists (department-skills.ts).
+  const myDepartmentIds = today.myDepartmentIds
+  const ownDepartments = useCallback(
+    () => departments.filter(d => d.folder && myDepartmentIds?.includes(d.id)).map(d => d.folder),
+    [departments, myDepartmentIds],
+  )
   const treeControls = useRef<FileTreeControls>(null)
   const openToday = async () => {
     const made = await today.ensure()
@@ -959,6 +971,7 @@ export function AppShell({ bottomPanel, inboxNewsSince }: AppShellProps = {}) {
       features={features}
       focus={activeRecordId ? { recordId: activeRecordId, title: recordLooks[activeRecordId]?.title ?? '' } : null}
       todayFolder={today.folderNow}
+      ownDepartments={ownDepartments}
       consultationList={paneId === 'chat' ? consultationList : undefined}
       pinned={paneId === 'chat' ? tomari.pinned : undefined}
     />

@@ -5,7 +5,7 @@
 // member who allowed it. The records' words say why ACB refused.
 import { describe, it } from 'node:test'
 import assert from 'node:assert/strict'
-import { googleRelayCardView, googleRelayRecordWords, type MyGoogleRelay } from '../shared/google'
+import { googleGrantCardWords, googleRelayCardView, googleRelayRecordWords, type MyGoogleRelay } from '../shared/google'
 
 const base: MyGoogleRelay = {
   available: true, reason: null,
@@ -65,5 +65,24 @@ describe('the relay card', () => {
     assert.equal(googleRelayRecordWords({ operation: null, range: null, result: 'refused', reason: 'deletion' }).action, '消す操作')
     assert.equal(googleRelayRecordWords({ operation: 'values.append', range: 'A:E', result: 'google-refused', reason: null }).result, 'Google が断りました')
     assert.equal(googleRelayRecordWords({ operation: 'values.append', range: 'A:E', result: 'ok', reason: null }).note, null)
+  })
+})
+
+// B3: the chat's card after a script hit 「Google の許可が要ります」. The marker is only a hint: the card offers Settings → Google
+// only where pressing ［許可する］ there helps, and says who can help otherwise.
+describe('the chat\'s 「Google の許可が要ります」 card', () => {
+  it('offers the settings for a member who has not allowed it (or turned it off), and when the server cannot be asked', () => {
+    assert.equal(googleGrantCardWords(withSheets({}), 'sheets').offer, true)
+    assert.equal(googleGrantCardWords(withSheets({ turnedOff: true }), 'sheets').offer, true)
+    assert.equal(googleGrantCardWords(null, 'sheets').offer, true)
+    // Allowed already: ask again — and still offer the settings (the owner-lookup permission may be what is missing).
+    assert.match(googleGrantCardWords(withSheets({ allowed: true }), 'sheets').text, /もう一度頼んで/)
+    assert.equal(googleGrantCardWords(withSheets({ allowed: true }), 'sheets').offer, true)
+  })
+  it('offers nothing a member cannot fix: the company has not turned it on, an admin stopped it, Google unusable', () => {
+    assert.equal(googleGrantCardWords(withSheets({ offered: false }), 'sheets').offer, false)
+    assert.equal(googleGrantCardWords(withSheets({ allowed: true }, { stopped: 'company' }), 'sheets').offer, false)
+    assert.equal(googleGrantCardWords(withSheets({ allowed: true }, { stopped: 'member' }), 'sheets').offer, false)
+    assert.equal(googleGrantCardWords({ ...base, available: false, reason: 'off' }, 'sheets').offer, false)
   })
 })

@@ -72,6 +72,18 @@ export function jobTriggerText(trigger: JobTrigger): string {
   return `毎月${day} ${trigger.at}${moved}`
 }
 
+/**
+ * What a pause means for what came meanwhile (jobs.md "Paused / stopped": a slot or an event inside the gap never runs, also
+ * after resuming). A set watch counts by when a meeting met its condition, not when it arrived; an unknown trigger gets the
+ * general words.
+ */
+export function jobPausedText(trigger: JobTrigger | null): string {
+  if (trigger && isSetTrigger(trigger)) return '止めている間に条件を満たした会議は、再開してもあとから動きません。'
+  if (trigger && isRecordTrigger(trigger)) return '止めている間の出来事は、再開してもあとから動きません。'
+  if (trigger) return '止めている間に時刻を迎えた回は、再開してもあとから動きません。'
+  return '止めている間の回は、再開してもあとから動きません。'
+}
+
 /** What runs, in one sentence. */
 export function jobRunText(run: JobRun): string {
   if (run.kind === 'operation') {
