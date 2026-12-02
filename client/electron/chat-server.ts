@@ -150,7 +150,7 @@ export interface ChatServerConfig extends AgentHost {
   secondOpinionOffered?: (conversationId: string) => boolean
   /**
    * 「ブラウザ操作」's request (browser-request/tools.ts; agent-browser.md "The card, the IPC and the request
-   * tool"): undefined while the switch is off (no opt-in on this PC) — then the tool does not exist. `onPlan` puts the
+   * tool"): undefined while the switch is off (this PC not registered and enabled) — then the tool does not exist. `onPlan` puts the
    * plan's card into the reply (a reference; the card reads the server).
    */
   createBrowserRequest?: (input: { companyId: string; conversationId: string | null; signal: AbortSignal; onPlan: (planId: string) => void }) => BrowserRequestTools | undefined

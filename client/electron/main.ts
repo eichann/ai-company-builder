@@ -157,13 +157,12 @@ import { removeLeftoverBrowserPartitions } from './features/browser/leftovers'
 import { isMainFrameSender, registerBrowserIpc } from './features/browser/ipc'
 import { bundledAssetHosts, bundledLoginHelpers, wireBrowserPlans } from './features/browser/wire'
 import { developerAssetHostsOn } from '../shared/browser-operation'
-import { createRegisteredPcSwitch, createThisPcSwitch } from './features/browser/ai-switch'
+import { createRegisteredPcSwitch } from './features/browser/ai-switch'
 import { createBrowserDevice, createBrowserDeviceKey } from './features/browser/device'
 import { registerBrowserDeviceIpc } from './features/browser/device-ipc'
 import { createBrowserRecordings, createBrowserRecordingsHttp } from './features/browser/recording'
 import { createBrowserSkillDraftsHttp } from './features/browser/skill-drafts'
 import { registerBrowserRecordingIpc } from './features/browser/recording-ipc'
-import { BROWSER_AI_OPT_IN_FILE } from '../shared/browser-ai'
 import { lstepConnector } from '../connectors/lstep'
 import { lstepReadLines } from '../connector-maps/lstep'
 import { LINES as LSTEP_LINES } from '../browser-lines/lstep'
@@ -980,11 +979,8 @@ const browserDeviceKey = createBrowserDeviceKey({ box: secretBox, dir: userDataD
 const browserDevice = createBrowserDevice({ key: browserDeviceKey, baseUrl: getServerApiUrl, cookies: session.cookies, userId: session.userId, computerName: () => os.hostname() })
 registerBrowserDeviceIpc(ipc, { device: browserDevice, fromMainWindow: event => isMainFrameSender(event, id => mainWindowHost.isWindow(id)) })
 agentControl.policy.onPolicy(companyId => browserDevice.refresh(companyId))
-// On when this PC is registered and enabled — or, during the transition (D5 removes it), this PC's hand-placed opt-in.
-const browserAiSwitch = createRegisteredPcSwitch({
-  optIn: createThisPcSwitch({ file: () => path.join(userDataDir(), BROWSER_AI_OPT_IN_FILE), server: getServerApiUrl, userId: session.userId }),
-  registered: () => browserDevice.enabledHere(),
-})
+// On only while this PC is registered and enabled for the signed-in member (D5: nothing on this PC turns it on by itself).
+const browserAiSwitch = createRegisteredPcSwitch({ registered: () => browserDevice.enabledHere() })
 // 「記録する」 (agent-browser.md "Recording"): the member records the work once in the site's window and sends it to the
 // company. In main's memory only; it needs this PC allowed (the switch above) and the site in the policy; this PC's key
 // goes only on the send.

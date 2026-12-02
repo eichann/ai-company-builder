@@ -886,8 +886,7 @@ login helpers") — and those replace the declaration's for that domain. Everyth
   the write gate still decides every write) — the admin page says so next to the tick.
 - **Who may use a site** (plan B's 「使える人」): not in this step (since the redesign's step ①: "Who may use a site" for
   the new path). The server's per-member type grant of the old path (`PUT /browser-type-grants/:userId`) has no admin page. Since "This PC's registration" (D2) the server
-  asks for a registered PC at every gated step, so a grant to a member no longer turns them on wherever they
-  write the opt-in file; the admin page 「使える人」 (PR A, new path only) is "The admin pages: PCs and people".
+  asks for a registered PC at every gated step (every role since D5), so a grant alone turns nobody on; the admin page 「使える人」 (PR A, new path only) is "The admin pages: PCs and people".
 
 Tests: `client/tests/browser-asset-hosts.test.ts` (the window's site: the declaration's hosts, the company's
 list only for a development build, exact / not the operated host / once; only an unpackaged build with
@@ -1841,13 +1840,13 @@ Each guard mutation-checked; kept on purpose: the address check
 after building (the description check already refuses what it would), the notices' rebuild beyond the merge (the core's
 notices hold only those fields) and `later` → unreadable in the result (a read-only line has no after word).
 
-## The inspection in the chat (generalization PR 5b: wired, behind this PC's opt-in)
+## The inspection in the chat (generalization PR 5b: wired, behind the switch)
 
 Owner decisions on #823 (the marker page, the folder in the map, a route in no folder 「読み取れませんでした」, 404 / 500 no
 shape notice, every list page read, only judged runs reported) and the PC-registration memo v2 (an inspection needs no
 ［任せる］; it runs only while the member has that consultation open; the AI gets only ✓ / ✗ words, never a site value — the
-values are on the member's card alone; PC registration itself is a later PR: this PC's opt-in stays the switch, the build
-constant stays off). **The old path is unchanged** (`browser_request`, the plan card, `runner.ts`, `lstep@0.6.x`).
+values are on the member's card alone; PC registration was a later PR — today the switch is this PC's enabled
+registration, "This PC's registration" —, the build constant stays off). **The old path is unchanged** (`browser_request`, the plan card, `runner.ts`, `lstep@0.6.x`).
 
 - **The tool** `browser_inspect` (`electron/browser-request/inspect-tool.ts`, `mcp__acb_browser__browser_inspect`, on the
   same in-process server as `browser_request`, `alwaysLoad`, auto-allowed, category `web` — the emergency stop's `web`
@@ -1907,7 +1906,7 @@ importers unchanged). Each guard mutation-checked (the switch, the row's status,
 card, the turn signal, no value in the AI's words); kept on purpose: the runner's own `turn.aborted` check (the context
 capture with the signal already sees it).
 
-## Writing on the new path (generalization PR 5c: the write executor, behind this PC's opt-in; no line can write yet)
+## Writing on the new path (generalization PR 5c: the write executor, behind the switch; no line can write yet)
 
 Design memo 「ブラウザ操作の汎用化」 §4, §9, §15 C1–C4 / C11 / C15, §16-3, §16-4; the state table ("Executions with several
 writes") and `model/browser-plan/StepsLife.tla` (the runner's steps name its App* actions; the model cites the runner, the
@@ -2185,9 +2184,9 @@ is the member's own **Claude Code with the Team login**; the company's managed s
 Anthropic's server pushes are trusted as the company's own; the most closed start and the init checks on
 every start stay. 6b connects every path but ships **off**; 6c turns it on for the owner's PC.
 
-- **The switch** (`client/shared/browser-ai.ts` `BROWSER_AI_BUILD_SWITCH = false`; main hands in
-  `features/browser/ai-switch.ts` `createThisPcSwitch` = that constant or this PC's opt-in, "This PC's
-  opt-in" below): the first line of the preview (`runBrowserPreview`)
+- **The switch** (`client/shared/browser-ai.ts` `BROWSER_AI_BUILD_SWITCH = false`, the switch of an entry handed none;
+  main hands in `features/browser/ai-switch.ts` `createRegisteredPcSwitch` = this PC's enabled registration, "This PC's
+  registration" below): the first line of the preview (`runBrowserPreview`)
   and of the runner (`run` → `refused: off`) — off = nothing asked, no page read, no CLI resolved or
   started, nothing sent. Clean-up paths (cancel, report, confirm, the waiting list, the card) never ask
   it. `browser-preview.test.ts` fails while the constant is anything but `false`.
@@ -2439,7 +2438,7 @@ before the permit — are read by main through the checker, never taken from the
   リマインダです。…」 always and the count as 「読み取れませんでした」; a value read is still held to its
   shape, and unknown → known at the re-read is a change. Nothing beyond the reminder page is read when the
   step is not there. So 0.6.1 **can** make a plan from the real site's shapes (any step whose timing
-  text the site gives, text templates in any folder, a step with or without templates already — §41), behind the switch (this PC's opt-in) and the `approved` row. Safety it leans on (the owner:
+  text the site gives, text templates in any folder, a step with or without templates already — §41), behind the switch (this PC's enabled registration) and the `approved` row. Safety it leans on (the owner:
   let plans be made where safety holds): `delivers: scheduled`, a template removable before the step's
   time (§39), the card's approval and the re-read before the permit.
 - **Connector refusals reviewed** (0.6.1, owner: lean toward letting plans be made while safety holds):
@@ -2503,7 +2502,7 @@ paths and never ask the switch.
 - **The context** (`context.ts`): one generation, advanced by sign-out, a sign-in, a failed policy
   refresh, a change of a company's browser setting (the same setting again does not) and quitting; a
   capture also reads the signed-in member, for a request the turn's signal, and **the switch, asked again
-  on every check** (this PC's opt-in removed mid-run = a changed context, up to the runner's last check
+  on every check** (this PC's registration stopped mid-run = a changed context, up to the runner's last check
   before the request leaves). The runner's
   `context()` and the registration's reads use it.
 - **This build's combination** (`combination.ts`): `shared/browser-connectors/carried.json`, written by
@@ -2614,68 +2613,18 @@ confirm opening by itself on a fake clock; the plain results; no jargon), `src/f
 layer kept on purpose: the registration's context check before each read (the check after each answer
 catches the same change).
 
-## This PC's opt-in (6c: on for the owner's PC only; since D2 the transition's exception)
+## This PC's opt-in (history: 6c to D5)
 
-Owner decision 2026-11-22: the AI's browser operation is turned on **only on the owner's PC** for the
-real-machine check (design memo §33 1-6) and the first real run; everyone else stays off, also members
-running the very same build. Design memo §33.3 prescribes the server's PC registration for 6c; for one
-PC whose person is the company's owner, this PR uses the smallest mechanism that keeps the build off for
-everyone else, and leaves that registration as the condition before anyone else is turned on ("Not yet").
-
-**Since D2 ("This PC's registration") this file is the transition's exception** (design memo
-「ブラウザ操作を担当者の PC で使う」 v2 §10): the server now asks every gated step for a registered PC, and lets a
-request **without** the PC's key header through for an owner only (`BROWSER_DEVICE_OWNER_TRANSITION`) — exactly
-what this file does today, so the owner's PC keeps working on it until the app that sends the header (D4) is
-everywhere. A member or an admin with the file is refused by the server (`BROWSER_DEVICE_NOT_REGISTERED`), so the
-weakness below no longer reaches them. D5 removes the file and the exception together, after D4 has reached every PC
-and the owner's PC is registered.
-
-- **The build constant stays `false`** (`BROWSER_AI_BUILD_SWITCH`): no build is on for everyone. main
-  composes `createThisPcSwitch({ file: <userData>/browser-ai-this-pc.json, server, userId })`
-  (`features/browser/ai-switch.ts`) and, since D4, folds it into `createRegisteredPcSwitch` (on when the opt-in **or**
-  this PC's enabled registration says so: "This PC's registration", the app's half) — the switch every wiring gets.
-- **The opt-in** is a file the person writes **by hand** in the app's userData folder (never a company
-  folder), exactly `{ "browserAi": "this-pc", "server": "<origin>", "userId": "<id>", "until": "<ISO
-  time with zone>" }` (`browserAiOptInOn`, `client/shared/browser-ai.ts`, pure): on only while `server`
-  is the app's server (origin compared), `userId` the signed-in member, and `until` in the future and at
-  most 14 days ahead (`BROWSER_AI_OPT_IN_MAX_DAYS`: a forgotten opt-in ends by itself). Any other key,
-  value or shape, more than 4 KB, a link (`O_NOFOLLOW`), a folder, a pipe (`O_NONBLOCK`, so main's thread
-  never waits) or a file that cannot be read = off. No setting, IPC or screen writes it: nothing in the
-  app can turn itself on.
-- **Read on every ask** (no cache): removing the file, `until` passing, signing in as another member or
-  to another server turns everything off at once — the request tool, the inbox's list, ［任せる］, the
-  card's readiness — and, through the context (`context.ts` asks the switch on every check), **a run or a
-  registration in progress**: the next check stops it (before the permit: the plan given back; at the
-  last check before the request leaves: `failed`, never sent).
-- **Everything else still decides** (unchanged): the company's setting 「使う」 with the site listed in the
-  admin console and the member's override (`browserOperationsAllowed`, app and server), the AI stop,
-  the member's **type grant** (`PUT /browser-type-grants/:userId`, owner / admin, per declaration hash —
-  no admin page yet: the 6c notes give the call), the approved combination (`approved.json` `approved`
-  with its `minAppVersion`; `lstep@0.6.1` approved in this PR, `lstep@0.6.2` since "Login helpers", `lstep@0.6.3` since "Asset hosts"), the card's approval
-  and the re-read before the permit. Turning off: delete the file, or the company's setting 「使わない」 /
-  the site removed (the context moves, the server's permit refuses), or the emergency stop.
-- **Weakness (said)**: **the per-PC file is not access control — the server's type grant is.** The file
-  is the person's own; an AI turn outside the sandbox (`record-only`, the API key's agent) could write it
-  as it could read §33.3's device file. It only narrows where it is on; the grant and the person's
-  approval on the card are the guards. Before D2, **granting a second member turned them on wherever
-  they wrote the file**; since D2 the server refuses a member's or an admin's step without a registered PC,
-  so the file only ever reaches the owner (the transition's exception above).
-- **The operator's init check, accepted as built in** (owner decision 2026-11-22, "Checked on every
-  start"): built-in plugins are matched by **pattern** (`path: 'builtin'`, `source: '<name>@builtin'`), not
-  pinned by name — a later CLI's new built-in plugin passes (consistent with "what Anthropic ships is
-  trusted"); the agents are an **exact list** — a member's agent with one of those names cannot be told
-  apart, but the operator's flags load no member agents and with `--tools ''` none can be started. `BROWSER_NOT_YET_NOTE` in the
-  admin page stays (true for every PC but the owner's).
-
-Tests: `client/tests/browser-ai-opt-in.test.ts` (an opt-in only for its server, member and until its end,
-14 days at most, exactly its shape; the file read on every ask — removed = off at once, a link, a folder,
-a pipe, an unworkable path = off; the same build without the opt-in — the company's setting on, the site
-listed, an opt-in for another member — reaches no site, operator or server and offers no tool; with it on,
-the tool exists and the inbox asks the server, and the opt-in removed while the approval is on its way
-stops the run before the claim), `browser-plans-app.test.ts` (a capture reads false once the switch is
-off), `browser-execute.test.ts` (the opt-in removed between the permit and the send, with the switch and
-context composed as main does: the last check refuses, failed, nothing reaches the site). Each guard mutation-checked; second layer kept on purpose: the regular-file check after
-`O_NOFOLLOW` / `O_NONBLOCK` (a folder or a pipe already fails to read).
+From 6c (owner decision 2026-11-22) until D5 (owner decision 2026-12-01/02: the first member, a クロチャレ担当, uses
+browser operation before plugin signing), the AI's browser operation was on only on the owner's PC through a file the
+owner wrote by hand (`<userData>/browser-ai-this-pc.json`: server, member, an end at most 14 days ahead), and since D2 the
+server let a request without the PC's key header through for an owner only (`BROWSER_DEVICE_OWNER_TRANSITION`). **D5
+removed both**: the app no longer reads that file (an old one left on disk has no effect), and the server refuses a
+request without the header for every role, the owner included. The switch is now this PC's enabled registration alone
+("This PC's registration"). Still true from that time: **the operator's init check is accepted as built in** (owner
+decision 2026-11-22, "Checked on every start"): built-in plugins are matched by **pattern** (`path: 'builtin'`,
+`source: '<name>@builtin'`), not pinned by name; the agents are an **exact list** (a member's agent with one of those
+names cannot be told apart, but the operator's flags load no member agents and with `--tools ''` none can be started).
 
 ## This PC's registration (D2: the server's half; D4: the app's half)
 
@@ -2690,8 +2639,8 @@ the guards they were.
   `parseBrowserDeviceKey` — exactly `v1.` + 32 bytes in unpadded base64url, the last character's unused bits zero so a key
   has one spelling —, the states `pending` / `enabled` / `revoked` and their moves, the revoke reasons `admin` / `self` /
   `left`, `normalizeBrowserDeviceLabel` (NFC, trimmed, 1–60, no control or direction character), the refusal words
-  `BROWSER_DEVICE_WORDS` (plain Japanese, 「PC」 never 「デバイス」), `BROWSER_DEVICE_OWNER_TRANSITION` and the gate's one rule
-  `browserDeviceDecision`); `shared/types/browser-devices.ts`; server `routes/browser-devices.ts` →
+  `BROWSER_DEVICE_WORDS` (plain Japanese, 「PC」 never 「デバイス」) and the gate's one rule `browserDeviceDecision` — which
+  takes no role: no role passes without this PC's enabled registration); `shared/types/browser-devices.ts`; server `routes/browser-devices.ts` →
   `services/browser-devices.ts` → the handle's `browserDevices` (`ports/browser-devices.ts`,
   `adapters/sqlite/browser-devices.ts`, tables in `db/schema/browser-devices.ts`). The plan services get the gate
   injected (`BrowserDeviceGate`: `check`, `bind`; composed in `composition.ts`), never a row or a hash.
@@ -2702,7 +2651,8 @@ the guards they were.
   revoked final; CHECKs tie who / when to the state; no DELETE while its company exists), `browser_device_history` (append-only: which registration, whose,
   who acted, `request` / `enable` / `revoke`, the reason, when), `browser_plan_devices` (company × path `type` | `line` ×
   plan → the registration that made it; written once with the plan, in its transaction; never changed or removed while
-  its company exists; no row = made under the owner's exception or before D2).
+  its company exists; no row = made under the owner's former exception or before D2: such a plan goes on nowhere, only
+  「やめる」).
 - **Routes** (`/api/companies/:companyId`, a person's session): `POST /browser-devices { label }` + the header (this
   member registers this PC: `pending`, 201; asked again for a registration not stopped → that one, 200; at most
   `BROWSER_DEVICE_LIMITS.livePerMember` (10) not stopped → `BROWSER_DEVICE_LIMIT`), `GET /browser-devices-me` + the
@@ -2717,12 +2667,12 @@ the guards they were.
   level on the site allows the line's effect: "Who may use a site") — ref, label, `writes` — for the app's 「この PC」 and
   the request tool (D4, L1).
 - **The gate** (`devices.check`, the **first** check of the old path's `gate` and the new path's `gate` — so register /
-  approve / claim / permit and create / approve / claim / every permit; the route passes the header): no header → only
-  an **owner** passes, with no registration (the transition's exception: "This PC's opt-in"); a header that is not one
-  key → `BROWSER_DEVICE_NOT_REGISTERED` (never the exception); this member's registration of that key in this company:
+  approve / claim / permit and create / approve / claim / every permit; the route passes the header): no header or a
+  header that is not one key → `BROWSER_DEVICE_NOT_REGISTERED` **for every role, the owner included** (D5 ended the
+  owner's transition exception: "This PC's opt-in"); this member's registration of that key in this company:
   none → `BROWSER_DEVICE_NOT_REGISTERED`, `pending` → `BROWSER_DEVICE_PENDING`, `revoked` → `BROWSER_DEVICE_REVOKED`
-  (each 403), `enabled` → passes; then for a step of an existing plan **its registration must be this one** (none for
-  none) → else 409 `BROWSER_DEVICE_ELSEWHERE` (another PC of the member, or this PC registered again: a new
+  (each 403), `enabled` → passes; then for a step of an existing plan **its registration must be this one** (a plan
+  bound to none matches no PC) → else 409 `BROWSER_DEVICE_ELSEWHERE` (another PC of the member, or this PC registered again: a new
   registration, so an old plan never moves again). A step that passes the PC check notes `last_used_at` at most once a day (before the rest of the gate: it says the PC asked, not that the step went through). The check at a plan's creation runs before the plan's insert transaction; a PC stopped in between leaves a plan bound to a stopped registration, which every later step refuses. A
   refusal at a permit ends the execution as any gate refusal (old path `void` reason `device`; new path `void` /
   `partial` with the code). **Not asked** (clean-up never stops): cancel (so another PC can only 「やめる」), reports,
@@ -2756,12 +2706,14 @@ the guards they were.
   gate asks: old path register / approve / claim / permit (`plans-api.ts`), new path a plan's creation (inspection or
   writes) / approve / claim / every permit (`lines-api.ts`) — never on get, the lists, cancel, confirm, a result, a
   notice or a report, and **never on any other request main makes** (no global fetch wrapper: the server's
-  `routes/broker-relay.ts` forwards request headers to outside services). A PC without a key sends none, so the owner's
-  hand-placed opt-in keeps working through the server's exception; **once this PC has a key it always sends it** (a
-  pending or stopped registration is then refused by the server even for the owner — the stricter reading of §10).
-  The switch (`createRegisteredPcSwitch`): the opt-in file (until D5) **or** "this PC is `enabled` for the signed-in member
-  on this server" in some company (synchronous, from the remembered state; another company's steps are still the server's
-  to refuse). IPC `browserDevice:get` / `register` / `withdraw` (`device-ipc.ts`, main window's main frame only) answer a
+  `routes/broker-relay.ts` forwards request headers to outside services). A PC without a key sends none, and the server
+  refuses that for every role; **once this PC has a key it always sends it** (a pending or stopped registration is
+  refused by the server for every role too).
+  The switch (`createRegisteredPcSwitch`, the one main hands every wiring since D5): "this PC is `enabled` for the
+  signed-in member on this server" in some company (synchronous, from the remembered state, read on every ask; a throw is
+  off; another company's steps are still the server's to refuse). **Nothing in the app can turn itself on**: no file, IPC
+  or setting writes the remembered state — only the server's answer — and the build constant `BROWSER_AI_BUILD_SWITCH`
+  stays `false` (the switch of an entry handed none, `buildAiSwitch`). IPC `browserDevice:get` / `register` / `withdraw` (`device-ipc.ts`, main window's main frame only) answer a
   `BrowserPcView` (`client/shared/browser-device.ts`): the state (`none` / `pending` / `enabled` / `revoked` /
   `unavailable` / `unknown`), the PC's name, a suggested name (this computer's), the combinations' labels and whether they
   write — **never the key, its hash or the registration's id**. Settings › 「ブラウザ操作」 › 「この PC」
@@ -2773,16 +2725,18 @@ the guards they were.
   item does (the company's setting on with a site). No confirmation number, expiry or extra check (§14-3).
 
 Tests: `server/tests/unit/browser-device-core.test.ts` (the key's one spelling, the name, the moves, the gate's rule as
-a table: every state × role × plan binding, the exception for an owner only and none once it ends),
+a table: every state × plan binding, no header refused whatever else is known),
 `server/tests/unit/browser-devices.test.ts` (the real device and opened-lines services: registering twice, after a stop,
 the name and the limit; enable / revoke owner / admin only, an admin's own PC, from pending only, revoked final and the
 trigger, another company's id the same 404; the list without any key or hash; no key material in any table; the new
 path's gate — none, pending, enabled, stopped, another member's or company's registration of the same PC, a malformed
-key, the owner's exception and nobody else's, a demoted owner, the PC first —; last used once a day; the plan bound to
-its PC — another PC, the same PC registered again, the owner's plan without a PC, a permit from another PC voiding the
+key, no header for every role, the owner included, the owner passing only with an enabled registration, the PC first —;
+last used once a day; the plan bound to its PC (the owner's too) — another PC, the same PC registered again, a plan bound
+to none going on nowhere but 「やめる」, a permit from another PC voiding the
 execution, cancel from another PC —; leaving; `browser-lines-mine`), `server/tests/integration/browser-plans.test.ts`
-(over HTTP with the real composition: members register and are enabled, an admin without a PC refused and the owner's
-exception, a plan bound to its PC, a revoked PC voiding the claimed execution (`device`), the second PC cancelling,
+(over HTTP with the real composition: members register and are enabled, an admin and the owner without a PC refused, the
+owner refused at register / approve / claim / permit without the header even with an enabled PC (the permit's refusal
+voiding the execution) and going through with it, a plan bound to its PC, a revoked PC voiding the claimed execution (`device`), the second PC cancelling,
 `browser-devices-me` uncached and own only, the real member removal stopping the PC), the old and new paths' own tests
 (with a stand-in PC check, `tests/helpers/browser-devices.ts`), permission matrix rows + `CROSS`,
 `company-scoped-sql.test.ts`, `jobs-schema.test.ts`. Each guard mutation-checked (32 mutations; one survivor kept on purpose: enable's own
@@ -2794,7 +2748,12 @@ remembered; a refusal forgets 使える, no answer keeps it; only `device.ts` an
 only main.ts and the plan wirings hand the key on (a source scan); no keychain: nothing made or sent, the plain sentence; registering sends the key in the header
 and the name alone in the body, the answers never hold the key or the id, the usable list asked without it; a refusal's
 sentence, no answer `unknown`; the refresh once a minute and only with a key; the old and new plan clients carry it on
-exactly the gated steps; no key → no header and the opt-in alone turns the switch on), `client/tests/ipc-browser-device.test.ts`
+exactly the gated steps; no key → no header; the switch on only with an enabled registration),
+`client/tests/browser-ai-switch.test.ts` (D5: an old opt-in file on disk with the registration none / pending / revoked →
+the wiring reaches no site, operator or server and offers no tool; once enabled it is on, the file playing no part; a
+registration check that throws is off; the registration stopped while the approval is on its way stops the run before
+the claim), `browser-execute.test.ts` (the registration stopped between the permit and the send, with the switch and
+context composed as main does: failed, nothing reaches the site), `client/tests/ipc-browser-device.test.ts`
 (the real main.ts: every request main made carries the key only on the PC routes, never in an answer, a log, an address,
 a body or on disk in the clear; another window refused; no keychain refused), `client/tests/ui/browser-settings.spec.ts`
 (「この PC」 on `download-folders-ui.html?tab=browser&browser=1&pc=…`: the states, the combinations, register with the name,
@@ -2972,7 +2931,7 @@ routes below, where an owner / admin reads everyone's.
   window closed end the recording (`ended('closed' | 'lost')`).
 - **In main** (`features/browser/recording.ts`, no Electron): one recording per member × company, **in memory only**; starting
   needs the site in the member's current policy (`recordWindow`, the controller) and this PC allowed (`mayRecord` = the same
-  switch as the AI's: an enabled registration, or the owner's opt-in) — the server decides again on ［送る］. A start that
+  switch as the AI's: this PC's enabled registration) — the server decides again on ［送る］. A start that
   fails, the window closing, the connection lost, ［捨てる］ and sign-out **discard** it (nothing kept, nothing sent; one
   discarded or stopped while still starting lets the window go once the start finishes); stopping stops observing; before
   sending the person **［消す］ a line** (every reference to it cleared, `browserRecordingWithout`), **［伏せる］ a word everywhere**
@@ -2995,7 +2954,7 @@ routes below, where an owner / admin reads everyone's.
   `db/schema/browser-recordings.ts`, **new table only**: company, `br_` + 32 hex, sender, domain, lines, the content as JSON,
   `created_at`, `delete_at` = +30 days; a trigger refuses any change; shapes `shared/types/browser-recordings.ts`):
   `POST /browser-recordings { domain, content }` + this PC's key header — this PC first (`devices.check`, the same first
-  check as every plan step: an enabled registration, or the owner's transition exception), then the body, the member's
+  check as every plan step: an enabled registration, for every role), then the body, the member's
   setting 「使う」 with that domain registered (`BROWSER_NOT_ALLOWED`), and **the content exactly as the core writes it**
   (`browserRecordingProblem`: format 1 — an app from before — or 2, whose every send carries `bareQuery`, true only beside
   a query; every object exactly its keys, ids increasing, references only to earlier steps of the right
@@ -3223,7 +3182,7 @@ Owner-approved design memo 「ブラウザ操作：記録から自動化へ／�
 I10, §6-1 steps 1–2, §7-1 (the operator, the lock), §9 bug 3, §12 row ④, D6, D10. Inside a domain the company registered,
 the operator AI may move through pages freely **reading only**, without per-site code: the consultation AI hands it an
 instruction in words (「この一覧の受付の終わりを並べて」); writes stay refused by the window's gate (step ⑤ adds them). Behind the
-same switch as everything else (`BROWSER_AI_BUILD_SWITCH` / this PC's registration or opt-in).
+same switch as everything else (this PC's enabled registration; `BROWSER_AI_BUILD_SWITCH` stays off).
 
 - **Pieces.** `client/shared/browser-browse.ts` (pure: the limits `BROWSER_BROWSE_LIMITS` — the `standard` budget's 20 steps and 5 minutes ("Room for a Skill run"), 90 s each
   in all, a page's text ≤ 30 000 characters, ≤ 400 elements, in priority order ("The operator sees the screen") —, the snapshot `BrowserPageSnapshot` and its check
@@ -5102,10 +5061,10 @@ are built (6b-1, "The operator and the preview", switched off) and the facts rea
 "The facts a checker reads": the unconfirmed ones read as unknown until the owner's next login) and
 the execution (6b-2c, "Executing a plan": claim → re-read → permit → send → report) and the registration,
 the card, its IPC and the request tool (6b-2d, "The card, the IPC and the request tool"), all switched
-off, and the inbox's rows (switched off too); **6c** — on for the owner's PC only through "This PC's
-opt-in" (built, `lstep@0.6.3` approved: "Login helpers" lets the person log in, "Asset hosts" draws the page), and **the server's PC
-registration** (the server's half, the app's half and the admin pages are built: "This PC's registration", "The admin pages: PCs and people"; still to come:
-the end of the transition, D5) before it is on for anyone else;
+off, and the inbox's rows (switched off too); **6c** — on for the owner's PC only (built, `lstep@0.6.3` approved:
+"Login helpers" lets the person log in, "Asset hosts" draws the page), then **the PC registration** (the server's half,
+the app's half, the admin pages and D5, the end of the transition, are built: "This PC's registration", "The admin
+pages: PCs and people") — on for any member whose PC an owner / admin enabled;
 `irreversible` types and more than one write (refused by the first version's rule today); **the method override and the swap** (design memo §24: a write may
 declare `method: DELETE` / `PATCH` with `override: form_field`, sent as POST with `_method=<method>` in the
 body; `matchDeclaredWrite` would then match the effective method and the declared `_method` pair, still
@@ -5119,9 +5078,7 @@ the package's `signature.yaml` verified first), landing routes (the read-only in
 plans and results: "The first map and the inspection line", "Plans of opened lines on the server"; the inspection is read in the
 app and shown on its card since PR 5b, "The inspection in the chat"; creating routes is a later line), JSON writes, types with more than one write (their state table and model are in
 "Executions with several writes"; the server's half is PR 4, unreachable until a line can write; the app's is PR 5), the shelf handing out browser connectors. WSS to the operated host stays refused (no type declares
-one). Until the AI operates, the admin page says next to the mode choice what 「使う」 does today
-(`BROWSER_NOT_YET_NOTE`); the PR that lets the AI operate removes that note (and its assertion in
-`admin/tests/agent-browser.test.tsx`).
+one). The admin page's "not yet" note next to the mode choice was removed with D5 (the AI operates on a registered PC).
 
 Tests: `server/tests/integration/agent-browser.test.ts` (owner/admin only, refusals of a
 wildcard / duplicate / operated host as a parts host (the developer setting) / unknown level, no row = off, an unchanged

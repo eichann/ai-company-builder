@@ -236,7 +236,7 @@ export function createBrowserPlanService(deps: BrowserPlanDeps) {
    * version's rule, the company's setting, the AI stop, the member's grant, the member's level on the site.
    */
   function gate(member: Member, key: Parsed['connector'] & { declarationHash: string; checkerHash: string; factsVersion: number }, operationName: string, appVersion: string | undefined,
-    device: { key: string | undefined; planId: string | null }): Outcome<{ combination: Combination; operation: BrowserOperation; deviceId: string | null }> {
+    device: { key: string | undefined; planId: string | null }): Outcome<{ combination: Combination; operation: BrowserOperation; deviceId: string }> {
     const pc = deps.devices.check(member, device.key, device.planId === null ? null : { path: 'type', planId: device.planId })
     if (!pc.ok) return pc
     const combination = findCombination(key)

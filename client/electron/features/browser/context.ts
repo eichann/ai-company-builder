@@ -1,7 +1,7 @@
 // The context a browser run or a plan's registration holds (agent-browser.md "The card, the IPC and the
 // request tool"; design 6b-2 §5-4): one generation, advanced by the shell's events — sign-out, a sign-in
 // (also as another account), a change of the company's browser setting, the app quitting — and the switch
-// itself, asked again on every check (this PC's opt-in removed or run out mid-run). Every async
+// itself, asked again on every check (this PC's registration stopped mid-run). Every async
 // step captures it and asks "still the same?" after each answer (`BrowserRunnerDeps.context`): an answer
 // that arrives after the context moved is dropped (no permit used, nothing sent).
 

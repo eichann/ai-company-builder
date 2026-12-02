@@ -418,7 +418,7 @@ test('a capture reads false after a sign-in change, a changed browser setting, a
   assert.equal(ctx.capture({ companyId: COMPANY })(), false)
   user = null
   assert.equal(createBrowserContext({ userId: () => user, aiSwitch: () => true }).capture({ companyId: COMPANY })(), false, 'signed out')
-  // The switch is asked on every check: this PC's opt-in removed mid-run is a changed context.
+  // The switch is asked on every check: this PC's registration stopped mid-run is a changed context.
   user = 'u1'
   const e = createBrowserContext({ userId: () => user, aiSwitch: () => on }).capture({ companyId: COMPANY })
   assert.equal(e(), true)

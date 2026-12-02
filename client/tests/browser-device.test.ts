@@ -3,7 +3,7 @@
  * 使う」 v2 §3-2, §8-2): the PC's key is made once, kept only encrypted by the OS keychain and sent only in
  * `X-ACB-Browser-Device` — by the PC routes and by the plan clients on the steps the server's gate asks, never on any
  * other request; the screen gets a state, a name and the combinations, never the key; without a keychain nothing is
- * registered; the switch is on for an enabled PC, and the hand-placed opt-in still turns the owner's PC on (transition).
+ * registered; the switch is on only for an enabled PC (D5: no opt-in, no owner exception).
  */
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
@@ -360,17 +360,16 @@ test('the new path: the key rides only on a plan\'s creation, approve, claim and
   assert.equal(server.seen.length, 14)
 })
 
-test('the transition: a PC without a key sends no header (the owner\'s opt-in still works through the server\'s exception), and the opt-in alone turns the switch on', async () => {
+test('a PC without a key sends no header (the server refuses that for every role); the switch is on only with an enabled registration', async () => {
   const server = fakeServer()
   const http = createBrowserPlansHttp({ baseUrl: () => SERVER, cookies: () => ['s=1'], deviceKey: () => null, fetch: server.fetch })
   await http.claim(CO, PLAN)
   assert.equal(server.seen[0].headers.has(BROWSER_DEVICE_HEADER), false)
-  let optIn = true
   let registered = false
-  const sw = createRegisteredPcSwitch({ optIn: () => optIn, registered: () => registered })
-  assert.equal(sw(), true, 'the hand-placed opt-in (owner\'s PC) still turns it on')
-  optIn = false
-  assert.equal(sw(), false, 'neither: off')
+  const sw = createRegisteredPcSwitch({ registered: () => registered })
+  assert.equal(sw(), false, 'not enabled: off')
   registered = true
   assert.equal(sw(), true, 'an enabled registration turns it on')
+  registered = false
+  assert.equal(sw(), false, 'stopped: off at once')
 })
