@@ -243,7 +243,7 @@ function incomingOpen(sourceRef: unknown): OpenLink | null {
 }
 
 function withAppLink(open: OpenLink | null, f: RecordSummary['fields'], spaces: Readonly<Record<string, string>>): OpenLink | null {
-  const appUrl = open ? connectorAppLinkFor(f.source_ref, f.thread_ref, spaces) : null
+  const appUrl = open ? connectorAppLinkFor(f, spaces) : null
   return open && appUrl ? { ...open, appUrl } : open
 }
 

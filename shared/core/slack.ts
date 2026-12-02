@@ -52,8 +52,9 @@ export function isPracticeSlackSecret(value: string): boolean {
 export const SLACK_TEAM_ID = /^T[A-Z0-9]{2,30}$/
 const SLACK_CONVERSATION_ID = /^[A-Z0-9]{6,20}$/
 const SLACK_TS = /^\d{9,11}\.\d{1,6}$/
+const SLACK_USER_ID = /^[UW][A-Z0-9]{6,20}$/
 /** Exactly what `slackAppLink` makes: nothing else of the `slack:` scheme is ever handed to the OS. */
-const SLACK_APP_LINK = /^slack:\/\/channel\?team=T[A-Z0-9]{2,30}&id=[A-Z0-9]{6,20}$/
+const SLACK_APP_LINK = /^slack:\/\/(channel\?team=T[A-Z0-9]{2,30}&id=[A-Z0-9]{6,20}|user\?team=T[A-Z0-9]{2,30}&id=[UW][A-Z0-9]{6,20})$/
 
 /** The pointer prefix of a message the inbox took in from Slack (`slack:<channel>:<ts>`, server composition/inbox.ts). */
 export const SLACK_POINTER_PREFIX = 'slack:'
@@ -65,18 +66,21 @@ function slackPointer(ref: string | null): { channel: string; ts: string } | nul
 
 /**
  * 「Slack で開く」 straight in the Slack desktop app, without the browser first (owner FB 2026-12-02): the app's
- * link to the conversation (DM or channel) of the message `sourceRef`, in workspace `team`. Slack documents only
- * `slack://channel?team=<TEAM_ID>&id=<CHANNEL_ID>` for a conversation (docs.slack.dev "Deep linking into Slack");
- * no documented form names one message, so a reply inside a thread — which the conversation alone does not show —
- * gets null here and keeps the web link (`threadRef` is `slack:<channel>:<thread ts>`). null too for a malformed
- * pointer or workspace id.
+ * link to the conversation of the message `sourceRef`, in workspace `team`, in Slack's documented forms only
+ * (docs.slack.dev "Deep linking into Slack"): a DM (`D…`) as `slack://user?team=&id=<the sender>` ("a direct message
+ * with a user"; the sender from `from`, `slack:<U…>`), any other conversation as `slack://channel?team=&id=`. No
+ * documented form names one message, so a reply inside a thread — which the conversation alone does not show — gets
+ * null and keeps the web link (`threadRef` is `slack:<channel>:<thread ts>`); null too for a malformed pointer or
+ * workspace id, and for a DM whose sender is not known.
  */
-export function slackAppLink(sourceRef: string, threadRef: string | null, team: string): string | null {
-  const message = slackPointer(sourceRef)
-  if (!message || !SLACK_TEAM_ID.test(team)) return null
-  const thread = threadRef === null ? null : slackPointer(threadRef)
-  if (threadRef !== null && (!thread || thread.channel !== message.channel || thread.ts !== message.ts)) return null
-  return `slack://channel?team=${team}&id=${message.channel}`
+export function slackAppLink(message: { sourceRef: string; threadRef: string | null; from: string | null }, team: string): string | null {
+  const at = slackPointer(message.sourceRef)
+  if (!at || !SLACK_TEAM_ID.test(team)) return null
+  const thread = message.threadRef === null ? null : slackPointer(message.threadRef)
+  if (message.threadRef !== null && (!thread || thread.channel !== at.channel || thread.ts !== at.ts)) return null
+  if (!at.channel.startsWith('D')) return `slack://channel?team=${team}&id=${at.channel}`
+  const sender = message.from?.match(/^slack:(.+)$/)?.[1]
+  return sender && SLACK_USER_ID.test(sender) ? `slack://user?team=${team}&id=${sender}` : null
 }
 
 export const isSlackAppLink = (url: string): boolean => SLACK_APP_LINK.test(url)

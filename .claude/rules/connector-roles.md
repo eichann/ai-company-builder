@@ -55,7 +55,7 @@ link** (`appLink`, owner FB 2026-12-02; null when none): the app's scheme, its m
 workspace id is read (`space: { path, field }` under `/api/companies/:id`), `forMessage` (the app link for a 来た連絡's
 `source_ref` / `thread_ref`, or null → the web link) and `isAppLink` (exactly those links). The core asks it
 (`appLinkConnectorOf`, `connectorAppLinkFor`, `isConnectorAppLink`), never a service by name; the external-open guard
-lets through only such a link (`ipc-and-main-process.md`). Slack: `slack://channel?team=&id=` (`slack-connector.md`
+lets through only such a link (`ipc-and-main-process.md`). Slack: `slack://user?team=&id=` (a DM) / `slack://channel?team=&id=` (`slack-connector.md`
 "Opening a message in the Slack app"). The core answers
 a place through `composition.ts` `deliveryPlaces` (the connector's own check of the chosen ref), never by importing
 the connector. They are not packages in

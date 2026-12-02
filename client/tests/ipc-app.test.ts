@@ -471,23 +471,26 @@ test('shell:openExternal opens web pages and mail links only', async () => {
 test('shell:openExternal opens a connector\'s app link in its exact shape only, and only when an app takes it', async () => {
   const refused = { success: false, error: 'このリンクは開けません（http / https / mailto のみ開けます）。' }
   const link = 'slack://channel?team=T0DIV123&id=C0123ABCD'
+  const dm = 'slack://user?team=T0DIV123&id=U0SENDER1'
   h.fake.openedExternal.length = 0
   h.fake.appSchemes.splice(0, Infinity, 'slack:', 'zoommtg:', 'vscode:')
   try {
     assert.deepEqual(await h.invoke('shell:openExternal', link), { success: true })
+    assert.deepEqual(await h.invoke('shell:openExternal', dm), { success: true })
     for (const url of [
-      'slack://open', 'slack://open?team=T0DIV123', 'slack://file?team=T0DIV123&id=F0123ABCD', 'slack://user?team=T0DIV123&id=U0123ABCD',
+      'slack://open', 'slack://open?team=T0DIV123', 'slack://file?team=T0DIV123&id=F0123ABCD',
       'slack://channel?team=T0DIV123&id=C0123ABCD&message=1730800000.123456', 'slack://channel?id=C0123ABCD&team=T0DIV123',
       'slack://channel?team=t0div123&id=C0123ABCD', 'slack://channel?team=T0DIV123&id=C01/../x', 'slack://channel?team=T0DIV123&id=C0123ABCD#x',
-      'slack://user@channel?team=T0DIV123&id=C0123ABCD', 'SLACK://channel?team=T0DIV123&id=C0123ABCD', ` ${link}`,
+      'slack://user@channel?team=T0DIV123&id=C0123ABCD', 'SLACK://channel?team=T0DIV123&id=C0123ABCD', ` ${link}`, `${link}\n`, `${link}\r`,
+      'slack://user?team=T0DIV123&id=C0123ABCD', 'slack://user?team=T0DIV123&id=U0SENDER1&x=1',
       'zoommtg://zoom.us/join?confno=1', 'vscode://file/etc/passwd',
     ]) assert.deepEqual(await h.invoke('shell:openExternal', url), refused, url)
-    assert.deepEqual(h.fake.openedExternal, [link])
+    assert.deepEqual(h.fake.openedExternal, [link, dm])
     // No app on this computer takes it: refused, so the screen opens the web page instead (nothing handed to the OS).
     h.fake.appSchemes.length = 0
     const none = await h.invoke('shell:openExternal', link) as { success: boolean }
     assert.equal(none.success, false)
-    assert.deepEqual(h.fake.openedExternal, [link])
+    assert.deepEqual(h.fake.openedExternal, [link, dm])
   } finally {
     h.fake.appSchemes.length = 0
   }

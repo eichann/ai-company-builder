@@ -201,8 +201,9 @@ switches"), or no longer members. Taking broadcasts in for every member later ne
 
 「Slack で開く」 on a 来た連絡 went to the browser, which then handed over to the app. The declaration
 `BUILTIN_CONNECTORS.slack.appLink` (`shared/core/slack.ts` `slackAppLink` / `isSlackAppLink`) makes
-`slack://channel?team=<T…>&id=<channel>` — Slack documents only the conversation (docs.slack.dev "Deep linking into
-Slack"; no documented form names a message), so a **thread reply** (`thread_ref` ts ≠ `source_ref` ts) keeps the web
+`slack://user?team=<T…>&id=<sender U…>` for a DM (`D…`; "a direct message with a user", the sender from
+`from_address` — unknown → the web link) and `slack://channel?team=<T…>&id=<channel>` for any other conversation —
+Slack documents only conversations (docs.slack.dev "Deep linking into Slack"; no documented form names a message), so a **thread reply** (`thread_ref` ts ≠ `source_ref` ts) keeps the web
 permalink, whose page lands on the message. The workspace is `MySlack.teamId` (`GET /me/slack`: the company app's
 `team_id` while set up, else null; not a secret), read by main's record card (`record-views` `appLinkSpaces`). The
 screen tries the app link first and opens the web page when main refuses it (no Slack app here, `ipc-and-main-process.md`)

@@ -39,23 +39,26 @@ test('a 来た連絡 opens the original in Slack or Gmail only from a well-forme
 })
 
 // Owner FB 2026-12-02: 「Slack で開く」 went through the browser first. With the member's workspace id the message's
-// conversation opens in the desktop app (Slack's documented link names no message); the web link always stays as the
-// fallback; a thread reply, which the conversation alone does not show, an unknown or malformed workspace, or a
-// connector without an app link get no app link.
+// conversation opens in the desktop app in Slack's documented forms (a DM as the sender's DM, a channel as the
+// channel; none names a message); the web link always stays as the fallback; a thread reply, which the conversation
+// alone does not show, a DM whose sender is unknown, an unknown or malformed workspace, or a connector without an app
+// link get no app link.
 test('a 来た連絡 offers its service\'s app link only with a well-formed workspace and never for a thread reply', () => {
   const incoming = (fields: Record<string, unknown>, spaces: Record<string, string>) => {
     const d = recordDetailOf({ type: 'interaction', summary: '', fields }, people, null, undefined, spaces)
     return d?.kind === 'incoming' ? d.open : null
   }
-  const top = { channel: 'chat', source_ref: 'slack:D0123ABCD:1730800000.123456', thread_ref: 'slack:D0123ABCD:1730800000.123456' }
+  const top = { channel: 'chat', source_ref: 'slack:D0123ABCD:1730800000.123456', thread_ref: 'slack:D0123ABCD:1730800000.123456', from_address: 'slack:U0SENDER1' }
   assert.deepEqual(incoming(top, { slack: 'T0DIV123' }), {
-    kind: 'slack', label: 'Slack で開く', url: 'https://slack.com/archives/D0123ABCD/p1730800000123456', appUrl: 'slack://channel?team=T0DIV123&id=D0123ABCD',
+    kind: 'slack', label: 'Slack で開く', url: 'https://slack.com/archives/D0123ABCD/p1730800000123456', appUrl: 'slack://user?team=T0DIV123&id=U0SENDER1',
   })
-  assert.equal(incoming({ channel: 'chat', source_ref: top.source_ref }, { slack: 'T0DIV123' })?.appUrl, 'slack://channel?team=T0DIV123&id=D0123ABCD')
+  const mention = { channel: 'chat', source_ref: 'slack:C0123ABCD:1730800000.123456', from_address: 'slack:U0SENDER1' }
+  assert.equal(incoming(mention, { slack: 'T0DIV123' })?.appUrl, 'slack://channel?team=T0DIV123&id=C0123ABCD')
   const reply = { ...top, source_ref: 'slack:D0123ABCD:1730800099.000100' }
   for (const [fields, spaces] of [
     [top, {}], [top, { slack: 't0div' }], [top, { slack: 'T0DIV&id=C9' }], [top, { google: 'T0DIV123' }],
     [reply, { slack: 'T0DIV123' }], [{ ...top, thread_ref: 'slack:C9999999:1730800000.123456' }, { slack: 'T0DIV123' }],
+    [{ ...top, from_address: 'slack:unknown' }, { slack: 'T0DIV123' }], [{ ...top, from_address: null }, { slack: 'T0DIV123' }],
   ] as Array<[Record<string, unknown>, Record<string, string>]>) {
     const open = incoming(fields, spaces)
     assert.ok(open?.url.startsWith('https://slack.com/archives/'), JSON.stringify([fields, spaces]))

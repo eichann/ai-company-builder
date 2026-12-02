@@ -58,8 +58,8 @@ export interface ConnectorAppLink {
   pointerPrefix: string
   /** Where the member's workspace id is read: `GET /api/companies/:id<path>`, the answer's `data[field]` (absent → the web link). */
   space: { path: string; field: string }
-  /** The app's link to message `sourceRef` (its `thread_ref`, if any) in workspace `space`; null → the web link. */
-  forMessage(sourceRef: string, threadRef: string | null, space: string): string | null
+  /** The app's link to a message (its `source_ref`, `thread_ref` and `from_address`) in workspace `space`; null → the web link. */
+  forMessage(message: { sourceRef: string; threadRef: string | null; from: string | null }, space: string): string | null
   /** Exactly the links `forMessage` makes (fixed shape, id characters only). */
   isAppLink(url: string): boolean
 }
@@ -116,7 +116,7 @@ export const BUILTIN_CONNECTORS = {
     ],
     capabilities: [],
     deliveryPlaces: [],
-    // Documented deep links only (docs.slack.dev "Deep linking into Slack"): the conversation, never one message.
+    // Documented deep links only (docs.slack.dev "Deep linking into Slack"): a DM as the sender's DM, else the channel; never one message.
     appLink: { scheme: 'slack:', pointerPrefix: SLACK_POINTER_PREFIX, space: { path: '/me/slack', field: 'teamId' }, forMessage: slackAppLink, isAppLink: isSlackAppLink },
   },
 } as const satisfies Record<string, BuiltinConnector>
@@ -141,12 +141,13 @@ export function appLinkConnectorOf(sourceRef: unknown): { id: BuiltinConnectorId
   return null
 }
 
-/** The app link for a message pointer, given the member's workspace ids by connector (`spaces`); null → the web link. */
-export function connectorAppLinkFor(sourceRef: unknown, threadRef: unknown, spaces: Readonly<Record<string, string>>): string | null {
-  const c = appLinkConnectorOf(sourceRef)
+/** The app link for a message (a 来た連絡's fields), given the member's workspace ids by connector (`spaces`); null → the web link. */
+export function connectorAppLinkFor(fields: { source_ref?: unknown; thread_ref?: unknown; from_address?: unknown }, spaces: Readonly<Record<string, string>>): string | null {
+  const c = appLinkConnectorOf(fields.source_ref)
   const space = c ? spaces[c.id] : undefined
   if (!c || typeof space !== 'string') return null
-  const link = c.appLink.forMessage(sourceRef as string, typeof threadRef === 'string' ? threadRef : null, space)
+  const text = (v: unknown) => (typeof v === 'string' ? v : null)
+  const link = c.appLink.forMessage({ sourceRef: fields.source_ref as string, threadRef: text(fields.thread_ref), from: text(fields.from_address) }, space)
   return link !== null && isConnectorAppLink(link) ? link : null
 }
 
