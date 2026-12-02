@@ -264,6 +264,10 @@ export function comeBackOf(f: DecideFacts): ComeBackVerdict | null {
  * former link's record.
  */
 export function decisionKindOf(f: DecideFacts): DecideVerdict | null {
+  // Waiting for their reply (a task's `waiting`, a reply request's `waiting_reply`) is 「待っている」, never a decision
+  // of any kind — also a minutes review with proposals, or a return from before the wait (Codex review of slice 2).
+  const wait = Object.prototype.hasOwnProperty.call(WAIT_OVER, f.type) ? WAIT_OVER[f.type] : undefined
+  if (wait && f.state === wait.from) return null
   // turnHolder is null in a final state, the AI's turn and a proposal: none of those is anyone's decision.
   const mine = turnHolder(f.def, f.state, f.fields) === turnOwner(f)
   const arrivedAt = () => {
@@ -279,7 +283,7 @@ export function decisionKindOf(f: DecideFacts): DecideVerdict | null {
     if (f.state === INTAKE_UNSURE_STATE && mine) return { kind: 'unsorted', at: arrivedAt() }
     if (f.state === UNCLAIMED_STATE && f.department === true) return { kind: 'unsorted', detail: 'department', at: f.updatedAt }
   }
-  if (f.type === REPLY_REQUEST_TYPE && mine && f.state !== WAIT_OVER[REPLY_REQUEST_TYPE].from) {
+  if (f.type === REPLY_REQUEST_TYPE && mine) {
     return { kind: 'reply_needed', at: arrivedAt() }
   }
   const acceptance = acceptanceOf(f.type)

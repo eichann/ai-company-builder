@@ -85,6 +85,11 @@ describe('decisionKindOf: the phase-1 kinds', () => {
 
   it('a task waiting for their reply is never a decision (it is 「待っている」)', () => {
     expect(decisionKindOf(facts('task', 'waiting', { assignee: ME }))).toBeNull()
+    // …nor a minutes review with proposals, nor a return from before the wait (Codex review of slice 2).
+    expect(decisionKindOf(facts('task', 'waiting', { assignee: ME, task_kind: 'minutes_review' }, { openProposals: 3 }))).toBeNull()
+    const waited = preparedTask([entry(4, { action: 'wait', fromState: 'todo', toState: 'waiting', actorKind: 'ai', actorId: ME, turnChanges: [{ field: 'state', before: 'todo', after: 'waiting' }] })])
+    expect(decisionKindOf({ ...waited, state: 'waiting' })).toBeNull()
+    expect(decisionKindOf(facts('reply_request', 'waiting_reply', { assignee: ME }))).toBeNull()
   })
 
   it('⑤ the minutes review task only with open proposals; none → an ordinary to-do', () => {
