@@ -43,15 +43,15 @@ export async function getAiDone(companyId: string, reads: AiDoneReads = window.e
 /**
  * 「決めることに戻す」: the type's own person action the server listed for the row (`take_up` 「やることにする」), at the
  * version it listed — the server decides (who, the state, the version); after it the AI may not set it aside again.
- * Then 決めること is read again (main's look for the watched company).
+ * 決めること is read again on main's own moments (the records signal the write brings): never `watchDecide` from here,
+ * which would make a company watched again after a company change or the switch going off while the press ran (Codex).
  */
-export type AiDonePutBack = ElectronPort<'actOnTask' | 'watchDecide'>
+export type AiDonePutBack = ElectronPort<'actOnTask'>
 
 export async function putBackAiDone(companyId: string, item: AiDoneItemView, writes: AiDonePutBack = window.electronAPI): Promise<string | null> {
   if (!item.putBack) return 'この連絡は戻せません。'
   try {
     const r = await writes.actOnTask(companyId, item.recordId, { action: item.putBack, expectedVersion: item.version })
-    void Promise.resolve(writes.watchDecide(companyId)).catch(() => {})
     return r.success ? null : r.offline ? 'サーバーとつながっていません。もう一度お試しください。' : r.error
   } catch {
     return '戻せませんでした。もう一度お試しください。'

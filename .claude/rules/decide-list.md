@@ -128,7 +128,7 @@ type, state, field or column.
   `none`, and an older server's 404 is `none` (the entry hidden). The renderer reads it again each time main read
   決めること (`inbox:decideChanged`; no clock), and draws 「AI が済ませたもの n件」 at the bottom of 決めること
   (`AiDoneList`, closed at first; demo 第3.1版 F7): a row opens the contact's card (`card.open`), 「決めることに戻す」 sends
-  `tasks:act` with the listed action and version (`putBackAiDone`). Tests: `client/tests/decide-inbox.test.ts`,
+  `tasks:act` with the listed action and version (`putBackAiDone`; 決めること is read again on main's own moments — never `watchDecide` from the press, which would watch a company again after a switch, Codex). Tests: `client/tests/decide-inbox.test.ts`,
   `decide-watch.test.ts` (the IPC gate, mutation-checked), `src/features/decide/api.test.ts`, `tests/ui/decide-inbox.spec.ts`.
 
 ## Still to settle in slice 3 (「見た。あとでやる」; Codex review 2)

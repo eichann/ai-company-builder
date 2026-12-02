@@ -11,7 +11,6 @@ function port(answer: Awaited<ReturnType<AiDonePutBack['actOnTask']>>) {
   const sent: unknown[] = []
   const writes = {
     actOnTask: async (...args: unknown[]) => { sent.push(args); return answer },
-    watchDecide: async () => {},
   } as unknown as AiDonePutBack
   return { sent, writes }
 }
