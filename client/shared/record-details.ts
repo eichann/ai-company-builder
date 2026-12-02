@@ -3,12 +3,19 @@
 // message body. Links out go to Google / Slack, where the member's own permission decides. Pure.
 import type { RecordSummary } from '../../shared/types/records'
 import { actionWho, type TypeDefinition } from '../../shared/core/record-types'
+import { connectorAppLinkFor } from '../../shared/core/builtin-connectors'
 import type { ViewersLabel } from '../../shared/types/viewers'
 import { personInWhoOrFallback, recordActionChoices } from './record-actions'
 
 export interface OpenLink {
   label: string
+  /** The web page: always there, and what opens when the app link cannot. */
   url: string
+  /**
+   * The service's own desktop app for the same thing (`BuiltinConnector.appLink`, owner FB 2026-12-02): tried first;
+   * when no app takes it, `url` opens instead. Absent when the connector has no app link or the workspace is unknown.
+   */
+  appUrl?: string
   kind: 'transcript' | 'notes' | 'calendar' | 'gmail' | 'slack'
 }
 
@@ -235,6 +242,11 @@ function incomingOpen(sourceRef: unknown): OpenLink | null {
   return null
 }
 
+function withAppLink(open: OpenLink | null, f: RecordSummary['fields'], spaces: Readonly<Record<string, string>>): OpenLink | null {
+  const appUrl = open ? connectorAppLinkFor(f, spaces) : null
+  return open && appUrl ? { ...open, appUrl } : open
+}
+
 /** A field that keeps member ids as a JSON array (a meeting's `attendees`); anything else reads as none. */
 export function memberIds(raw: unknown): string[] {
   try {
@@ -296,8 +308,11 @@ export function replyRequestMay(action: 'close' | 'replied_elsewhere', state: st
   return !!me && !!state && f.assignee === me && !!a && a.who.includes('assignee') && (a.from ?? []).includes(state)
 }
 
-/** `me`: the member reading it (a 来た連絡's ［済んだ］ is its assignee's); unknown → nothing to press. */
-export function recordDetailOf(r: Pick<RecordSummary, 'type' | 'fields' | 'summary'> & { state?: string | null }, people: Record<string, string>, me: string | null = null, def?: Pick<TypeDefinition, 'actions'>): RecordDetailView | null {
+/**
+ * `me`: the member reading it (a 来た連絡's ［済んだ］ is its assignee's); unknown → nothing to press. `spaces`: the
+ * member's workspace id per connector, for a 来た連絡's app link (read by main: record-views `appLinkSpaces`); none → the web link only.
+ */
+export function recordDetailOf(r: Pick<RecordSummary, 'type' | 'fields' | 'summary'> & { state?: string | null }, people: Record<string, string>, me: string | null = null, def?: Pick<TypeDefinition, 'actions'>, spaces: Readonly<Record<string, string>> = {}): RecordDetailView | null {
   const f = r.fields
   if (r.type === 'reply_request') {
     const may = (action: 'close' | 'replied_elsewhere') => replyRequestMay(action, r.state ?? null, f, me, def)
@@ -322,7 +337,7 @@ export function recordDetailOf(r: Pick<RecordSummary, 'type' | 'fields' | 'summa
     return {
       kind: 'incoming', channel, at: str(f.occurred_at), from: str(f.counterpart_text) ?? (str(f.from_address)?.includes('@') ? str(f.from_address) : null),
       summary: r.summary, needsReply: f.needs_reply === true || f.needs_reply === 'true',
-      open: incomingOpen(f.source_ref),
+      open: withAppLink(incomingOpen(f.source_ref), f, spaces),
       close: incomingClose(r.state ?? null, f, me),
     }
   }

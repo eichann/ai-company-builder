@@ -422,7 +422,11 @@ the `local-file` protocol; a fake server sits behind global `fetch` (`main-harne
   never a link —, the kind from the bytes, `wx`); `skills:publish` / `makePrivate` refuse a multi-line entry (`makePrivate` also a skill already
   shared); `fs:createFile` / `rename` / `move` / `copyFromExternal` / `copy` never replace an
   existing target (`files-and-editor.md`); `skills:toggleNurturing` only a
-  `SKILL.md`; `shell:openExternal` only `http:` / `https:` / `mailto:` (`electron/external-url.ts`).
+  `SKILL.md`; `shell:openExternal` only `http:` / `https:` / `mailto:` — and a built-in connector's desktop-app link in
+  exactly the shape its declaration allows (`isConnectorAppLink`, `shared/core/builtin-connectors.ts` `appLink`; no other
+  scheme, no other shape of the declared one), which the shell opens only when an app on this computer takes it
+  (`electron-adapter.ts` `openExternal`: `app.getApplicationNameForProtocol`, else refused so the screen opens the web
+  page) (`electron/external-url.ts`; test `ipc-app.test.ts` 「…a connector's app link in its exact shape only…」).
 - A commit the renderer names reaches git only as a hex object id (`commitIdArg`,
   `/^[0-9a-f]{4,64}$/i`, `git-search.ts`; `showCommitArgs` / `commitFileDiffArgs`), and paths
   always follow `--`. Other renderer-supplied git arguments are after `--`, behind `-e`, or

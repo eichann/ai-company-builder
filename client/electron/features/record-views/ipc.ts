@@ -23,6 +23,7 @@ import {
 } from '../../../shared/record-views'
 import { bundleActionsOf, bundleDetailOf, DETAIL_FIELDS, recordDetailOf } from '../../../shared/record-details'
 import { linkedDriveFileOf } from '../../../shared/drive-links'
+import { appLinkConnectorOf } from '../../../../shared/core/builtin-connectors'
 import { PRIVATE_SCOPE_ID_RE, type MyPrivateFolder, type PrivateFolderMember } from '../../../shared/private-folder-ui'
 import type { AiRunView } from '../../../../shared/types/ai-runs'
 import type { ViewersAnswer, ViewersLabel } from '../../../../shared/types/viewers'
@@ -77,6 +78,18 @@ export function createRecordViewsApi(deps: RecordViewsDeps) {
     const data = a?.status === 200 ? (a.json?.data as { types?: RecordTypeView[]; features?: unknown } | undefined) : undefined
     return { defs: new Map((data?.types ?? []).map(t => [t.definition.name, t.definition])), features: featuresFrom(data?.features) }
   }
+  /**
+   * The member's workspace id for a 来た連絡 whose connector opens messages in its own desktop app (the connector's
+   * declaration says where to read it); none — another record, an older server, a failure — leaves the web link.
+   */
+  async function appLinkSpaces(companyId: string, record: RecordDetail['record']): Promise<Record<string, string>> {
+    const c = record.type === 'interaction' ? appLinkConnectorOf(record.fields.source_ref) : null
+    if (!c) return {}
+    const a = await call(companyId, 'GET', c.appLink.space.path)
+    const v = a?.status === 200 ? (a.json?.data as Record<string, unknown> | undefined)?.[c.appLink.space.field] : undefined
+    return typeof v === 'string' ? { [c.id]: v } : {}
+  }
+
   async function types(companyId: string): Promise<Map<string, TypeDefinition>> {
     return (await typesAnswer(companyId)).defs
   }
@@ -196,7 +209,7 @@ export function createRecordViewsApi(deps: RecordViewsDeps) {
       const bundleActions = isBundle ? bundleActionsOf(def, detail.record.state, detail.record.fields, me, members) : null
       const view = isBundle
         ? { ...bundleDetailOf(detail.record, detail.links.flatMap(l => (l.record ? [l.record] : [])), me, members), ...(bundleActions ? { actions: bundleActions } : {}) }
-        : recordDetailOf(detail.record, members, me, def)
+        : recordDetailOf(detail.record, members, me, def, await appLinkSpaces(companyId, detail.record))
       const shownElsewhere = DETAIL_FIELDS[isBundle ? 'bundle' : detail.record.type]
       const runList = runs?.status === 200 ? (runs.json?.data as { runs?: AiRunView[] } | undefined)?.runs ?? [] : []
       const rest = shownElsewhere ? { ...detail.record, fields: Object.fromEntries(Object.entries(detail.record.fields).filter(([k]) => !shownElsewhere.has(k))) } : detail.record

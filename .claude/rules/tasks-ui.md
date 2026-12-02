@@ -505,7 +505,7 @@ no calendar id to build the event's own link). **A meeting's order** (owner 2026
 `minutes.md` "In the app" has the card): title, when, people (+ 見られる人) → 要約 → 決めたこと・やることの案 →
 the actions and the 案件 → 「つながっているもの」, 経緯 (`bottomLast`: also when narrow). A 来た連絡: who and where it came from,
 返事が要る, 「要約（本文は Slack にあります）」 — ACB keeps no body — 「Slack で開く」 / 「Gmail で開く」
-(only from a well-formed `slack:<channel>:<ts>` / `gmail:<id>` pointer), and the screen's thread slot
+(only from a well-formed `slack:<channel>:<ts>` / `gmail:<id>` pointer; a connector's desktop app first when it declares one and the workspace is known, else the web page: `slack-connector.md` "Opening a message in the Slack app"), and the screen's thread slot
 (`renderSource`: the thread around it and the reply draft). Beside its title, where a task has 完了
 (owner FB #20, `IncomingActions` in `RecordDetails.tsx`, `IncomingDetailView.close` decided in main
 for the member): on a 確認待ち message that is theirs the main button **［済んだ］** (`settle`) and in

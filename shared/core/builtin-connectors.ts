@@ -17,6 +17,7 @@
  */
 import type { RoleServing } from './connector-roles'
 import { isDriveId } from './google-drive'
+import { isSlackAppLink, SLACK_POINTER_PREFIX, slackAppLink } from './slack'
 
 export interface BuiltinConnector {
   /** The connector's id: the role resolver's connector id and the operator stop file's name. */
@@ -38,6 +39,29 @@ export interface BuiltinConnector {
    * of the connector. The connector's own route checks the run puts only into the chosen place.
    */
   deliveryPlaces: readonly DeliveryPlaceKind[]
+  /**
+   * Opening a message it brought in (a 来た連絡's `source_ref`) in the service's own desktop app instead of the
+   * browser (owner FB 2026-12-02); null when it has none. The core never names the service: it asks this.
+   */
+  appLink: ConnectorAppLink | null
+}
+
+/**
+ * A connector's desktop-app links (`BuiltinConnector.appLink`). Its links are the only ones of a scheme other than
+ * http(s) / mailto the app hands the OS (`isConnectorAppLink`, client/electron/external-url.ts), and only in the
+ * exact shape `isAppLink` accepts; the web link stays the fallback (no app on this computer, no workspace id).
+ */
+export interface ConnectorAppLink {
+  /** The scheme its desktop app registers, as `URL.protocol` (with the colon). Never a web, file or script scheme. */
+  scheme: string
+  /** The prefix of the message pointers (`source_ref`) that are its own. */
+  pointerPrefix: string
+  /** Where the member's workspace id is read: `GET /api/companies/:id<path>`, the answer's `data[field]` (absent → the web link). */
+  space: { path: string; field: string }
+  /** The app's link to a message (its `source_ref`, `thread_ref` and `from_address`) in workspace `space`; null → the web link. */
+  forMessage(message: { sourceRef: string; threadRef: string | null; from: string | null }, space: string): string | null
+  /** Exactly the links `forMessage` makes (fixed shape, id characters only). */
+  isAppLink(url: string): boolean
 }
 
 /** A kind of place a connector offers for a scheduled job's deliverables (`BuiltinConnector.deliveryPlaces`). */
@@ -81,6 +105,7 @@ export const BUILTIN_CONNECTORS = {
       howToUpdateMadeBefore: '上の Google Drive のファイル（fileId つき）は、前回この仕事がこのフォルダに置いたものです。手順書が「更新する」「前のものを直す」などと言うときは、新しいファイルを作らずに、drive_put の updateFileId にその fileId を渡して同じファイルを上書きしてください（drive_picked にも出ています）。上書きが断られたとき（Drive で人が変えていた、など）は上書きせず、新しいファイルとして置いて、そのことを job_report の summary に書いてください。',
       isFileId: isDriveId,
     }],
+    appLink: null,
   },
   slack: {
     id: 'slack',
@@ -91,6 +116,8 @@ export const BUILTIN_CONNECTORS = {
     ],
     capabilities: [],
     deliveryPlaces: [],
+    // Documented deep links only (docs.slack.dev "Deep linking into Slack"): a DM as the sender's DM, else the channel; never one message.
+    appLink: { scheme: 'slack:', pointerPrefix: SLACK_POINTER_PREFIX, space: { path: '/me/slack', field: 'teamId' }, forMessage: slackAppLink, isAppLink: isSlackAppLink },
   },
 } as const satisfies Record<string, BuiltinConnector>
 
@@ -100,3 +127,38 @@ export const BUILTIN_CONNECTOR_IDS = Object.keys(BUILTIN_CONNECTORS) as BuiltinC
 
 export const isBuiltinConnectorId = (v: unknown): v is BuiltinConnectorId =>
   typeof v === 'string' && Object.prototype.hasOwnProperty.call(BUILTIN_CONNECTORS, v)
+
+/** Schemes no connector may declare for its app: the web, mail, files and scripts are never an app link. */
+const NOT_APP_SCHEMES = new Set(['http:', 'https:', 'mailto:', 'file:', 'javascript:', 'data:', 'blob:', 'about:'])
+
+/** The connector whose message pointer this is, when it opens messages in its own app. */
+export function appLinkConnectorOf(sourceRef: unknown): { id: BuiltinConnectorId; appLink: ConnectorAppLink } | null {
+  if (typeof sourceRef !== 'string') return null
+  for (const id of BUILTIN_CONNECTOR_IDS) {
+    const appLink: ConnectorAppLink | null = BUILTIN_CONNECTORS[id].appLink
+    if (appLink && sourceRef.startsWith(appLink.pointerPrefix)) return { id, appLink }
+  }
+  return null
+}
+
+/** The app link for a message (a 来た連絡's fields), given the member's workspace ids by connector (`spaces`); null → the web link. */
+export function connectorAppLinkFor(fields: { source_ref?: unknown; thread_ref?: unknown; from_address?: unknown }, spaces: Readonly<Record<string, string>>): string | null {
+  const c = appLinkConnectorOf(fields.source_ref)
+  const space = c ? spaces[c.id] : undefined
+  if (!c || typeof space !== 'string') return null
+  const text = (v: unknown) => (typeof v === 'string' ? v : null)
+  const link = c.appLink.forMessage({ sourceRef: fields.source_ref as string, threadRef: text(fields.thread_ref), from: text(fields.from_address) }, space)
+  return link !== null && isConnectorAppLink(link) ? link : null
+}
+
+/** Whether a URL is a desktop-app link a built-in connector declares, in exactly its shape. */
+export function isConnectorAppLink(url: unknown): url is string {
+  if (typeof url !== 'string') return false
+  let protocol: string
+  try { protocol = new URL(url).protocol } catch { return false }
+  if (NOT_APP_SCHEMES.has(protocol)) return false
+  return BUILTIN_CONNECTOR_IDS.some(id => {
+    const appLink: ConnectorAppLink | null = BUILTIN_CONNECTORS[id].appLink
+    return !!appLink && appLink.scheme === protocol && appLink.isAppLink(url)
+  })
+}

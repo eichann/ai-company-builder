@@ -1,14 +1,18 @@
 // shell:openExternal hands a URL to the operating system, which opens
 // file:// paths, runs javascript: in a browser and launches whatever app
 // registered a custom scheme. The app only ever opens web pages (a tool's
-// http://localhost page, a confirmed remote image) and mail links.
+// http://localhost page, a confirmed remote image), mail links, and a built-in
+// connector's desktop-app link in exactly the shape its declaration allows
+// (a 来た連絡 opened in its service's app: shared/core/builtin-connectors.ts `appLink`).
+
+import { isConnectorAppLink } from '../../shared/core/builtin-connectors'
 
 const ALLOWED_PROTOCOLS = new Set(['http:', 'https:', 'mailto:'])
 
 export function isExternalUrlAllowed(url: unknown): boolean {
   if (typeof url !== 'string') return false
   try {
-    return ALLOWED_PROTOCOLS.has(new URL(url).protocol)
+    return ALLOWED_PROTOCOLS.has(new URL(url).protocol) || isConnectorAppLink(url)
   } catch {
     return false
   }

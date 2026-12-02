@@ -466,6 +466,36 @@ test('shell:openExternal opens web pages and mail links only', async () => {
   assert.deepEqual(h.fake.openedExternal, ['http://localhost:3100', 'https://example.com/a?b=1', 'mailto:someone@example.com'])
 })
 
+// Owner FB 2026-12-02: a 来た連絡 opens in its service's desktop app. Only a declared connector's app link, in exactly
+// its shape, reaches the OS — no other app scheme, no other shape of the declared one; and only when an app takes it.
+test('shell:openExternal opens a connector\'s app link in its exact shape only, and only when an app takes it', async () => {
+  const refused = { success: false, error: 'このリンクは開けません（http / https / mailto のみ開けます）。' }
+  const link = 'slack://channel?team=T0DIV123&id=C0123ABCD'
+  const dm = 'slack://user?team=T0DIV123&id=U0SENDER1'
+  h.fake.openedExternal.length = 0
+  h.fake.appSchemes.splice(0, Infinity, 'slack:', 'zoommtg:', 'vscode:')
+  try {
+    assert.deepEqual(await h.invoke('shell:openExternal', link), { success: true })
+    assert.deepEqual(await h.invoke('shell:openExternal', dm), { success: true })
+    for (const url of [
+      'slack://open', 'slack://open?team=T0DIV123', 'slack://file?team=T0DIV123&id=F0123ABCD',
+      'slack://channel?team=T0DIV123&id=C0123ABCD&message=1730800000.123456', 'slack://channel?id=C0123ABCD&team=T0DIV123',
+      'slack://channel?team=t0div123&id=C0123ABCD', 'slack://channel?team=T0DIV123&id=C01/../x', 'slack://channel?team=T0DIV123&id=C0123ABCD#x',
+      'slack://user@channel?team=T0DIV123&id=C0123ABCD', 'SLACK://channel?team=T0DIV123&id=C0123ABCD', ` ${link}`, `${link}\n`, `${link}\r`,
+      'slack://user?team=T0DIV123&id=C0123ABCD', 'slack://user?team=T0DIV123&id=U0SENDER1&x=1',
+      'zoommtg://zoom.us/join?confno=1', 'vscode://file/etc/passwd',
+    ]) assert.deepEqual(await h.invoke('shell:openExternal', url), refused, url)
+    assert.deepEqual(h.fake.openedExternal, [link, dm])
+    // No app on this computer takes it: refused, so the screen opens the web page instead (nothing handed to the OS).
+    h.fake.appSchemes.length = 0
+    const none = await h.invoke('shell:openExternal', link) as { success: boolean }
+    assert.equal(none.success, false)
+    assert.deepEqual(h.fake.openedExternal, [link, dm])
+  } finally {
+    h.fake.appSchemes.length = 0
+  }
+})
+
 test('private folders and write access: malformed arguments never reach the server; create forwards only known fields', async () => {
   const before = h.server.requests.length
   const invalid = { success: false, offline: false, error: 'Invalid arguments' }

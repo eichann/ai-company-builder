@@ -205,6 +205,14 @@ describe('a member\'s 「Slack で許可」', () => {
     expect(await connector.my(member('c1', 'u1'))).toMatchObject({ ok: true, value: { seen: [] } })
     expect(await connector.my(member('c2', 'u2'))).toMatchObject({ ok: true, value: { seen: [] } })
   })
+
+  // 「Slack で開く」 in the desktop app (owner FB 2026-12-02) names the workspace: always the member's own company's.
+  it('a member\'s own view names their company\'s workspace, never another company\'s', async () => {
+    const [one, two] = [fake.seed.apps[0].teamId, fake.seed.apps[1].teamId]
+    expect(one).not.toBe(two)
+    expect(await connector.my(member('c1', 'u2'))).toMatchObject({ ok: true, value: { teamId: one } })
+    expect(await connector.my(member('c2', 'u2'))).toMatchObject({ ok: true, value: { teamId: two } })
+  })
 })
 
 describe('the chat role', () => {
