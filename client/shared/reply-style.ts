@@ -34,14 +34,29 @@ export const RICH_HTML_PIECES: readonly (readonly [what: string, markup: string]
 ]
 
 /**
- * The rich-reply line (owner decision 2026-11-28; English, as the demo's draft for the AI): when to write HTML, what
- * the app removes, and the pieces. Short on purpose: the cleaning and the closed frame, not these words, keep a reply safe.
+ * Three small replies drawn with the pieces (memo 63: told only "you may", the AI almost never drew one): a comparison
+ * with its conclusion, a flow, numbers. Short labels, no figures to copy; layout by inline style the cleaning keeps
+ * (flex, gap). Each is drawn whole and in its shape by the frame (`tests/ui/chat-rich-reply.spec.ts`).
  */
-export const RICH_HTML_INSTRUCTION = 'When a table, comparison, steps or a small figure would make the answer easier to read, you may write that part'
-  + ' as HTML in a ```acb-html code block (one 16:9 slide, 1280×720: ```acb-slide), the rest in Markdown; the app draws it in'
-  + ' the chat\'s look. Scripts, forms, outside images, fonts and url() are removed; pictures: inline <svg>; colours: the pieces'
-  + ' below or var(--color-text) and the like (they follow light / dark). Pieces: '
-  + RICH_HTML_PIECES.map(([what, markup]) => `${what}: ${markup}`).join('; ') + '.'
+export const RICH_HTML_EXAMPLES: readonly string[] = [
+  '<table class="acb-compare"><tr><th></th><th>A</th><th class="best">B</th></tr><tr><td>費用</td><td><span class="acb-no">×</span> 高い</td><td class="best"><span class="acb-yes">○</span> 安い</td></tr></table><div class="acb-key">B がおすすめ：…</div>',
+  '<div style="display: flex; flex-wrap: wrap; align-items: center; gap: 8px"><div class="acb-note">受付</div>→<div class="acb-note">確認</div>→<div class="acb-ok">完了</div></div>',
+  '<p>4月 120件</p><div class="acb-bar"><span style="width: 60%"></span></div><p>5月 180件</p><div class="acb-bar"><span style="width: 90%"></span></div>',
+]
+
+/**
+ * The rich-reply line (owner decision 2026-11-28; English, as the demo's draft for the AI): figures are the default for an
+ * answer with a shape (memo 63), what the app removes, the pieces and the examples. Short on purpose (it rides with every
+ * rich turn): the cleaning and the closed frame, not these words, keep a reply safe. Diagrams go inside the block, since a
+ * ```mermaid block in a reply that has one stays code (chat-ui-and-history.md "Rich replies").
+ */
+export const RICH_HTML_INSTRUCTION = 'The member chose rich replies: when the answer has a shape (options to compare, steps or a flow,'
+  + ' numbers or a trend, a schedule, a structure), draw it: put at least one ```acb-html code block (HTML; a 16:9 slide,'
+  + ' 1280×720: ```acb-slide) in the reply, the rest in Markdown, and draw diagrams inside it as inline <svg>, not as'
+  + ' ```mermaid. A greeting, a one-line answer or plain prose needs none. The app draws it in the chat\'s look. Scripts,'
+  + ' forms, outside images, fonts and url() are removed; colours: the pieces below or var(--color-text) and the like (they'
+  + ' follow light / dark). Pieces: ' + RICH_HTML_PIECES.map(([what, markup]) => `${what}: ${markup}`).join('; ')
+  + '. Examples: ' + RICH_HTML_EXAMPLES.join(' | ')
 
 /**
  * Where a rich reply's pages go, inside the member's 今日のフォルダ (`<department>/.personal/inbox/日付別/…`):
