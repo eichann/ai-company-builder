@@ -56,7 +56,7 @@ Full text: `docs/architecture/main-process-and-ipc.md` (internal).
   received minutes checked with the session in main, `minutes.md` "The app"; minutes:arrivals /
   meeting / requestReading / skipReading / autoSeries / invite: meetings for their attendees,
   `features/minutes/meetings.ts`, `minutes.md` "In the app"), `record-views`
-  (recordViews:search / find / findHome / card / forFile / topics: ⌘K and 探す hits, the record card, a file's
+  (recordViews:search / find / findHome / card / forFile / topics / lineage: ⌘K and 探す hits, the record card, a file's
   「つながっているもの」 and the やること / 案件 of the member's consultations, read with the session;
   `records.md` "The app's views"),
   `after-meeting` (afterMeeting:read / note: 「会議のあと」's card, the run's files on this PC and the card's mark; removable,

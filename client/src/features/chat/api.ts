@@ -12,6 +12,8 @@ import { SETTLE_PROPOSAL_NOTE, type SettleItemNow, type SettleOutcome, type Sett
 export type ChatHistoryReads = ElectronPort<'getChatSessionSummaries' | 'getChatSession' | 'searchChatSessions' | 'onChatHistoryChanged'>
 /** Reading from the company server the やること / 案件 consultations are about (only what the member may read). */
 export type ConsultationTopicReads = ElectronPort<'getConsultationTopics'>
+/** 「同じ件」 of a record (memo 62): read with the member's session in main, ids only. */
+export type SameMatterReads = ElectronPort<'getRecordLineage'>
 /** Writing the chat history on this computer: save, rename / pin, delete. */
 export type ChatHistoryWrites = ElectronPort<'saveChatSession' | 'flushChatSession' | 'patchChatSession' | 'deleteChatSession'>
 /** Reading a conversation's hand-off memo (this computer). */
@@ -69,6 +71,22 @@ export function searchChatSessions(companyId: string, query: string, reads: Chat
 
 export function getConsultationTopics(companyId: string, recordIds: string[], reads: ConsultationTopicReads = window.electronAPI) {
   return reads.getConsultationTopics(companyId, recordIds)
+}
+
+/** How long a press waits for 「同じ件」 before it goes on with the record alone (as before memo 62). */
+export const SAME_MATTER_WAIT_MS = 3_000
+
+/**
+ * The records of the same 件 as `recordId` (its origin lineage, the member's reads now), for ［この件を相談する］ /
+ * 「相談する」 to find that 件's consultation. Offline, slow, an older server or app: none (the record alone counts).
+ */
+export async function readSameMatter(companyId: string, recordId: string, reads: SameMatterReads = window.electronAPI, waitMs = SAME_MATTER_WAIT_MS): Promise<string[]> {
+  let timer: ReturnType<typeof setTimeout> | undefined
+  const late = new Promise<null>(resolve => { timer = setTimeout(() => resolve(null), waitMs) })
+  try {
+    const answer = await Promise.race([Promise.resolve().then(() => reads.getRecordLineage(companyId, recordId)).catch(() => null), late])
+    return Array.isArray(answer?.ids) ? answer.ids.filter((id): id is string => typeof id === 'string') : []
+  } catch { return [] } finally { clearTimeout(timer) }
 }
 
 /** Saves, patches and deletes from any tab; returns the unsubscribe. */

@@ -1,0 +1,125 @@
+// 「あの件どうなった？」 for とまり (memo 62, owner decision 2026-12-02): `tomari_consultations_about`
+// (`electron/features/tomari/consultations-tool.ts`). Guards: it answers only from this company's consultations on this PC
+// (the list it is handed for that company — never another company's); it finds the 件's consultation through the origin
+// lineage read with the turn's token; a record the member cannot read now answers as nothing found; it only reads; the
+// chat draws its first answer as the link that opens the consultation. Also the hand-off about a 件 (`tomari_hand_off`
+// with `recordId`): its consultation is reused, else the new one is about that record, carried to the tab.
+import { test, after } from 'node:test'
+import assert from 'node:assert/strict'
+import path from 'node:path'
+import { makeTempDir, removeTempDir } from '../../shared/testing/temp-dirs'
+import { createTomariConsultationsTool } from '../electron/features/tomari/consultations-tool'
+import { createTomariHandoffTool } from '../electron/features/tomari/handoff-tool'
+import { createTomariHandoffs } from '../electron/features/tomari/handoff'
+import { createTomariStore } from '../electron/features/tomari/store'
+import { registerHiddenStarts, type HiddenStartOwner } from '../electron/features/chat/hidden-starts'
+import { referenceFromTool } from '../shared/consultation-reference'
+import type { ChatSessionSummary } from '../shared/chat-history'
+
+const s = (id: string, companyId: string, topicRecordId: string, updatedAt: string): ChatSessionSummary =>
+  ({ id, companyId, title: `${id} の相談`, createdAt: updatedAt, updatedAt, messageCount: 2, preview: '', topicRecordId })
+
+const HISTORY: Record<string, ChatSessionSummary[]> = {
+  co1: [s('contact-talk', 'co1', 'interaction-0000c1', '2026-12-01T00:00:00.000Z'), s('other', 'co1', 'task-0000t9', '2026-12-02T00:00:00.000Z')],
+  co2: [s('elsewhere', 'co2', 'task-0000t1', '2026-12-03T00:00:00.000Z')],
+}
+const detail = (id: string, links: unknown[] = []) => ({ record: { id, type: id.split('-')[0], title: id }, links })
+/** What the member may read now (anything else answers like a missing record). */
+const RECORDS: Record<string, unknown> = {
+  'task-0000t1': detail('task-0000t1', [{ name: 'interaction', direction: 'out', origin: true, record: { id: 'interaction-0000c1' } }]),
+  'interaction-0000c1': detail('interaction-0000c1', [{ name: 'interaction', direction: 'in', origin: true, record: { id: 'task-0000t1' } }]),
+  'task-0000t8': detail('task-0000t8'),
+}
+
+function turnAccess() {
+  const calls: string[] = []
+  const access = {
+    scope: 'read' as const, revoke: async () => {},
+    call: async (method: string, p: string) => {
+      calls.push(`${method} ${p}`)
+      const id = decodeURIComponent(p.split('/')[2])
+      if (!RECORDS[id]) throw new Error('404')
+      return RECORDS[id]
+    },
+  }
+  return { calls, access: access as never }
+}
+
+function tool(companyId: string) {
+  const { calls, access } = turnAccess()
+  return { calls, t: createTomariConsultationsTool({ summaries: c => HISTORY[c] ?? [] }, companyId, access) }
+}
+
+test('finds the 件\'s consultation of this company only, through the origin lineage, with reads only', async () => {
+  const { t, calls } = tool('co1')
+  const out = JSON.parse(await t.execute('tomari_consultations_about', { recordId: 'task-0000t1' }))
+  assert.deepEqual(out.consultations.map((c: { id: string }) => c.id), ['contact-talk'])
+  assert.equal(out.consultations[0].about, 'same-matter')
+  assert.deepEqual(out.consultations[0].title, { outside: 'contact-talk の相談' })
+  assert.ok(calls.length > 0 && calls.every(c => c.startsWith('GET /item/')))
+  // co2's consultation about the same id is never offered in co1, and co1's never in co2.
+  assert.ok(!JSON.stringify(out).includes('elsewhere'))
+  const co2 = JSON.parse(await tool('co2').t.execute('tomari_consultations_about', { recordId: 'task-0000t1' }))
+  assert.deepEqual(co2.consultations.map((c: { id: string }) => c.id), ['elsewhere'])
+})
+
+test('a record the member cannot read now answers as nothing found; a bad id is refused', async () => {
+  const { t } = tool('co1')
+  // task-0000t9 has a consultation on this PC, but the member cannot read it now: nothing.
+  assert.deepEqual(JSON.parse(await t.execute('tomari_consultations_about', { recordId: 'task-0000t9' })).consultations, [])
+  assert.match(await t.execute('tomari_consultations_about', { recordId: '../x' }), /error/)
+})
+
+test('the chat draws the answer as the link that opens the consultation', async () => {
+  const out = await tool('co1').t.execute('tomari_consultations_about', { recordId: 'task-0000t1' })
+  assert.deepEqual(referenceFromTool('mcp__acb_records__tomari_consultations_about', out), { id: 'contact-talk', title: 'contact-talk の相談' })
+  assert.equal(referenceFromTool('mcp__acb_records__tomari_consultations_about', JSON.stringify({ consultations: [] })), undefined)
+  assert.equal(referenceFromTool('mcp__acb_records__other_tool', out), undefined)
+})
+
+const roots: string[] = []
+after(() => { for (const r of roots) removeTempDir(r) })
+
+function handoffWorld() {
+  const root = makeTempDir('acb-tomari-consultations-')
+  roots.push(root)
+  const session = ['cookie-user_a']
+  const store = createTomariStore({ dir: () => path.join(root, 'tomari'), userId: () => 'user_a', session: () => session, now: () => 1_000_000, log: { warn: () => {} } })
+  const offered: HiddenStartOwner[] = []
+  const starts = { start(owner: HiddenStartOwner) { offered.push(owner); return `start${offered.length}` }, cancel() {}, forget() {}, windowStatus() {}, windowClosed() {}, mainWindowClosed() {} }
+  let ids = 0
+  const handoffs = createTomariHandoffs({ store, starts, now: () => 1_000_000, newId: () => `sess-${++ids}`, log: { warn: () => {} } })
+  return { store, handoffs, offered }
+}
+
+test('a hand-off about a 件 reuses its consultation (nothing started), else the new one is about that record', async () => {
+  const w = handoffWorld()
+  const OWN = { ownWords: { kind: 'own-words' as const, texts: ['返事を作って'] } }
+  const make = (n: string) => createTomariHandoffTool({ store: w.store, handoffs: w.handoffs, shown: async () => true, summaries: c => HISTORY[c] ?? [], newId: () => n }, 'co1', OWN, turnAccess().access)
+
+  const reused = JSON.parse(await make('turn-1').execute('tomari_hand_off', { title: '返事', message: '返事を作って', folder: null, recordId: 'task-0000t1' }))
+  assert.equal(reused.handed, false)
+  assert.equal(reused.consultations[0].id, 'contact-talk')
+  assert.equal(w.offered.length, 0)
+  assert.equal(w.store.read('co1')?.state.requests.length ?? 0, 0)
+  assert.deepEqual(referenceFromTool('mcp__acb_records__tomari_hand_off', JSON.stringify(reused)), { id: 'contact-talk', title: 'contact-talk の相談' })
+
+  const handed = JSON.parse(await make('turn-2').execute('tomari_hand_off', { title: '資料', message: '資料を作って', folder: null, recordId: 'task-0000t8' }))
+  assert.equal(handed.handed, true)
+  assert.equal(w.offered.at(-1)?.topicRecordId, 'task-0000t8')
+  // Not readable now: handed on as before, about nothing.
+  await make('turn-3').execute('tomari_hand_off', { title: '別', message: '別のを', folder: null, recordId: 'task-0000zz' })
+  assert.equal(w.offered.at(-1)?.topicRecordId, undefined)
+})
+
+test('the hidden start hands the tab the topic it was started about, only a record id', () => {
+  const handlers = new Map<string, (...args: unknown[]) => unknown>()
+  const ipc = { handle: (channel: string, fn: (...args: unknown[]) => unknown) => { handlers.set(channel, fn) }, on: () => {} }
+  let n = 0
+  const starts = registerHiddenStarts(ipc as never, { send: () => true, fromMainWindow: () => true, inOwnWindow: () => false, newId: () => `s${++n}` })
+  const owner = (topicRecordId?: string): HiddenStartOwner => ({ companyId: 'co1', title: 't', ...(topicRecordId ? { topicRecordId } : {}), claim: () => 'go', status: () => {}, closed: () => {} })
+  const claim = handlers.get('chat:hiddenClaim')!
+  assert.deepEqual(claim({}, starts.start(owner('task-0000t9')), 'conv-1'), { message: 'go', topicRecordId: 'task-0000t9' })
+  assert.deepEqual(claim({}, starts.start(owner('../x')), 'conv-2'), { message: 'go' })
+  assert.deepEqual(claim({}, starts.start(owner()), 'conv-3'), { message: 'go' })
+})

@@ -51,6 +51,8 @@ export interface TomariHandOff {
   message: string
   /** The folder the work writes in (`tomariHandoffFolder`), null when it writes no files. */
   folder: string | null
+  /** The record (件) the work is about, read by the member now: the consultation's main topic (memo 62). */
+  topicRecordId?: string
 }
 
 export type TomariHandOffResult = { ok: true; waiting: boolean } | { ok: false; error: string }
@@ -62,6 +64,7 @@ interface Job {
   /** Until the claim: the words to send (memory only). */
   message: string | null
   folder: string | null
+  topicRecordId?: string
   queuedAt: number
   phase: 'waiting' | 'offered' | 'open'
   startId: string | null
@@ -159,6 +162,7 @@ export function createTomariHandoffs(deps: TomariHandoffsDeps) {
     return {
       companyId: job.handle.companyId,
       title: job.title,
+      ...(job.topicRecordId ? { topicRecordId: job.topicRecordId } : {}),
       claim(conversationId) {
         if (jobs.get(keyOf(job.handle, job.requestId)) !== job || job.phase !== 'offered' || job.message === null) return null
         const working: TomariHandoffFacts = { status: 'working', resultSeen: false }
@@ -253,6 +257,7 @@ export function createTomariHandoffs(deps: TomariHandoffsDeps) {
       if (!written) return { ok: false, error: NOT_WRITTEN }
       const job: Job = {
         requestId: input.requestId, handle, title: input.title, message: input.message, folder: input.folder,
+        ...(input.topicRecordId ? { topicRecordId: input.topicRecordId } : {}),
         queuedAt: t, phase: 'waiting', startId: null, offeredAt: 0, openedAt: 0, live: null, lastWriteAt: t,
       }
       jobs.set(keyOf(handle, input.requestId), job)

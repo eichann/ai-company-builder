@@ -308,6 +308,12 @@ export interface RecordLinkView {
    * `file-links/remove`).
    */
   fixed?: true
+  /**
+   * A record link that says where a record came from (`origin: true` on the source type's link: もとの会議・もとの連絡・
+   * AI が用意したもの・もとのタスク), on both sides. The app finds 「同じ件」 through these only (`record-lineage.ts`).
+   * Absent = a filing link (まとまり・相手・…) or an older server.
+   */
+  origin?: true
 }
 
 /** A Drive link as `RecordLinkView.drive` answers it. */

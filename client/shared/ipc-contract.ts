@@ -59,6 +59,7 @@ import type { FindHomeResult, FindResult, MakePrivatePlanResult, RecordCardResul
 import type { RecordsTablePage, RecordsTableQuery } from './records-table'
 import type { AfterMeetingChange, AfterMeetingNoteResult, AfterMeetingRead } from './after-meeting'
 import type { ConsultationTopicsResult } from './consultation-topics'
+import type { RecordLineage } from './record-lineage'
 import type { CalendarTodayOptions, CalendarTodayResult } from './calendar'
 import type { ArchiveCursor, ArchivedTasksResult, BundleChoicesResult, BundleCreateInput, BundleKindsAnswer, RecordLinkInput, TaskActInput, TaskCreateInput, TaskDriveChoice, TaskDriveLinkOptions, TaskDriveLinkResult, TaskListOptions, TaskListResult, TaskProposalsResult, TaskWriteResult, TypedFileTarget } from './tasks'
 import type { DroppedThing, DropLinkResult } from './link-drop'
@@ -812,6 +813,7 @@ export interface IpcInvokeChannels {
   'recordViews:forFile': { args: [companyId: string, companyPath: string]; result: RecordListResult }
   /** The やること / 案件 of the member's AI consultations (topic record ids); unreadable → null. */
   'recordViews:topics': { args: [companyId: string, recordIds: string[]]; result: ConsultationTopicsResult }
+  'recordViews:lineage': { args: [companyId: string, recordId: string]; result: RecordLineage }
   /** 「記録の一覧」: one page of one kind (records-table.ts; the server answers only what the member reads). */
   'recordsTable:page': { args: [companyId: string, query: RecordsTableQuery]; result: RecordsTablePage }
   /** 「会議のあと」 (4b-4 PR6-A, after-meeting.ts): the run's files on this PC and the card's own mark. */
@@ -933,7 +935,7 @@ export interface IpcInvokeChannels {
   'relay:withdraw': { args: [relayId: string, companyId: string, sourceSessionId: string]; result: RelayCardAnswer }
   // A consultation main asked the main window to start behind the shown one (features/chat/hidden-starts.ts): its tab
   // claims once with its conversation id (the first message, or null), then reports its status until it is closed.
-  'chat:hiddenClaim': { args: [startId: string, conversationId: string]; result: { message: string } | null }
+  'chat:hiddenClaim': { args: [startId: string, conversationId: string]; result: { message: string; topicRecordId?: string } | null }
   'chat:hiddenStatus': { args: [startId: string, status: ChatWindowStatus | 'closed']; result: boolean }
   // 「別ウィンドウで開く」 (shared/chat-windows.ts): open / focus / list / closeAll from the main
   // window only; getContext / reportStatus / openFile from a consultation's own window only.
@@ -1477,6 +1479,7 @@ export interface ElectronAPI {
   getRecordCard: Invoke<'recordViews:card'>
   getRecordsForFile: Invoke<'recordViews:forFile'>
   getConsultationTopics: Invoke<'recordViews:topics'>
+  getRecordLineage: Invoke<'recordViews:lineage'>
   getRecordsTablePage: Invoke<'recordsTable:page'>
   readAfterMeeting: Invoke<'afterMeeting:read'>
   noteAfterMeeting: Invoke<'afterMeeting:note'>

@@ -1,0 +1,74 @@
+/**
+ * 「同じ件」 (owner decision 2026-12-02, memo 62): a record's origin lineage — the records it came from and the records that
+ * came from it, through links whose type says `origin: true` only (もとの連絡・もとの会議・AI が用意したもの・もとのタスク;
+ * the server marks them `origin` in the detail). Filing links (まとまり・相手・files) are never followed.
+ *
+ * Invariants:
+ * - Up and down only, never sideways: a record reached going up (an ancestor) is followed further up only, one reached going
+ *   down (a descendant) further down only — two やること made from the same meeting or 連絡 are not each other's lineage.
+ * - Only what the member may read: `read` is the member's own read (session or the turn's token); the server leaves records
+ *   the member cannot read out of `links`, and a record whose read fails or answers nothing is not part of it.
+ * - Bounded: `LINEAGE_LIMITS` (depth per direction, reads, ids); a lineage cut by them is `complete: false`.
+ * Pure: the main process (the app's press, とまり's tool) hands in the read.
+ */
+import { RECORD_ID_RE } from '../../shared/core/records'
+import type { RecordDetail } from '../../shared/types/records'
+
+export const LINEAGE_LIMITS = Object.freeze({ depth: 3, reads: 12, ids: 16 })
+
+export interface RecordLineage {
+  /** The start first, then ancestors and descendants as found; empty when the start could not be read. */
+  ids: string[]
+  /** False when a read failed or a limit cut the walk (some of the lineage may be missing). */
+  complete: boolean
+}
+
+type Step = 'up' | 'down'
+
+export async function originLineage(startId: string, read: (id: string) => Promise<RecordDetail | null>, limits = LINEAGE_LIMITS): Promise<RecordLineage> {
+  if (!RECORD_ID_RE.test(startId)) return { ids: [], complete: true }
+  let reads = 0
+  let complete = true
+  const readOne = async (id: string): Promise<RecordDetail | null> => {
+    reads++
+    try {
+      const detail = await read(id)
+      return detail && detail.record?.id === id ? detail : null
+    } catch { complete = false; return null }
+  }
+  const start = await readOne(startId)
+  if (!start) return { ids: [], complete }
+  const found = new Set<string>([startId])
+  // Each round reads the records found in the round before, one direction each.
+  let frontier: Array<{ detail: RecordDetail; step: Step | 'both'; depth: number }> = [{ detail: start, step: 'both', depth: 0 }]
+  while (frontier.length > 0) {
+    const next: Array<{ id: string; step: Step; depth: number }> = []
+    for (const { detail, step, depth } of frontier) {
+      if (depth >= limits.depth) { if (nextOf(detail, step).length > 0) complete = false; continue }
+      for (const n of nextOf(detail, step)) {
+        if (found.has(n.id)) continue
+        if (found.size >= limits.ids) { complete = false; break }
+        found.add(n.id)
+        next.push({ id: n.id, step: n.step, depth: depth + 1 })
+      }
+    }
+    const room = Math.max(0, limits.reads - reads)
+    if (next.length > room) complete = false
+    const toRead = next.slice(0, room)
+    const details = await Promise.all(toRead.map(n => readOne(n.id)))
+    frontier = toRead.flatMap((n, i) => (details[i] ? [{ detail: details[i]!, step: n.step, depth: n.depth }] : []))
+  }
+  return { ids: [...found], complete }
+}
+
+/** The origin links to follow from a record: out = where it came from (up), in = what came from it (down). */
+function nextOf(detail: RecordDetail, step: Step | 'both'): Array<{ id: string; step: Step }> {
+  const out: Array<{ id: string; step: Step }> = []
+  for (const link of detail.links ?? []) {
+    const id = link.record?.id
+    if (!link.origin || !id || !RECORD_ID_RE.test(id)) continue
+    const dir: Step = link.direction === 'out' ? 'up' : 'down'
+    if (step === 'both' || step === dir) out.push({ id, step: dir })
+  }
+  return out
+}
