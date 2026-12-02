@@ -1722,6 +1722,23 @@ describe('返事が要る', () => {
     expect(['返信済み', '古い版', '外した'].flatMap(s => requestsOf(idOf(s)))).toEqual([])
   })
 
+  it('work made from it that only someone else reads blocks a second one without being hinted at (not ALREADY_MADE)', () => {
+    settings({ sharedAddresses: [{ address: 'info@acme.example', folder: '営業部' }] })
+    inbox.receive('a', 'u-alice', mail({ subject: '部署の連絡', to: [{ address: 'info@acme.example' }] }))
+    const dept = idOf('部署の連絡')
+    ok(inbox.claim(m('u-alice'), dept, { expectedVersion: 1 }))
+    const bobs = engine.create(m('u-bob'), person('u-bob'), { type: 'task', title: 'ボブのメモ', personal: true, fields: { assignee: 'u-bob' }, links: { interaction: [dept] } })
+    if (!bobs.ok) throw new Error('task not made')
+    expect(canRead('u-alice', bobs.value.record.id)).toBe(false)
+    judge(dept, 'no_reply')
+    // Her list cannot see Bob's task, so it offers the button; the press makes nothing and says only the general answer.
+    expect(aiDone('u-alice').items.map(i => [i.recordId, i.putBack])).toEqual([[dept, 'needs_reply']])
+    const r = press(dept)
+    expect(r).toMatchObject({ ok: false, body: { code: 'NOT_AI_NO_REPLY' } })
+    expect(JSON.stringify(r)).not.toContain(bobs.value.record.id)
+    expect(requestsOf(dept).filter(id => id.startsWith('reply_request-'))).toEqual([])
+  })
+
   it('a message she closed herself (済んだ) is not the AI\'s doing', async () => {
     inbox.receive('a', 'u-alice', mail({ subject: '自分で' }))
     const own = idOf('自分で')

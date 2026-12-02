@@ -281,7 +281,10 @@ test('「AI が済ませたもの」: 返事が要る makes a 返事のお願い
   expect((await calls(page)).filter(c => c.name === 'markNeedsReply').map(c => c.args)).toEqual([['demo', 'interaction-ad0002', 2]])
   await expect(said.locator('[data-ai-done-open-contact]')).toBeVisible()
   await said.locator('[data-ai-done-undo]').click()
+  // While the undo runs, no other row can be pressed (its answer must not land on another press's line).
+  await expect(list.locator('[data-ai-done-row="interaction-ad0003"] [data-ai-done-put-back]')).toBeDisabled()
   await expect(said).toContainText('返事のお願いを取り消しました')
+  await expect(list.locator('[data-ai-done-row="interaction-ad0003"] [data-ai-done-put-back]')).toBeEnabled()
   await expect(said.locator('[data-ai-done-undo]')).toHaveCount(0)
   const acts = (await calls(page)).filter(c => c.name === 'actOnTask')
   expect(acts.map(c => c.args)).toEqual([['demo', 'reply_request-ad0002', { action: 'drop', expectedVersion: 1, note: '返事が要るを取り消しました' }]])

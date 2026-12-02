@@ -40,11 +40,13 @@ export function AiDoneList({ state, onOpen, onPutBack, onUndo }: Props) {
   const [said, setSaid] = useState<Said | null>(null)
   const undo = async () => {
     if (said?.kind !== 'put' || said.done.kind !== 'needs_reply' || said.undo?.busy || said.undo?.undone) return
-    const { replyRequestId, version } = said.done
+    const { done } = said
     setSaid({ ...said, undo: { busy: true } })
-    const words = await onUndo({ replyRequestId, version })
-    setSaid({ ...said, undo: words === null ? { busy: false, undone: true } : { busy: false, words } })
+    const words = await onUndo({ replyRequestId: done.replyRequestId, version: done.version })
+    // Only the line of this very press: another press answered meanwhile keeps its own line (Codex).
+    setSaid(cur => (cur?.kind === 'put' && cur.done === done ? { ...cur, undo: words === null ? { busy: false, undone: true } : { busy: false, words } } : cur))
   }
+  const undoing = said?.kind === 'put' && said.undo?.busy === true
   const line = said?.kind === 'put' ? (
     <p role="status" data-ai-done-said className="mt-1 flex flex-wrap items-center gap-x-2 text-small text-text-muted">
       {said.done.kind === 'take_up' ? <span>決めることに戻しました。AI がもう一度見ます（やることにしない、にはしません）。</span>
@@ -66,7 +68,7 @@ export function AiDoneList({ state, onOpen, onPutBack, onUndo }: Props) {
   }
   const { items, total, days } = state.answer
   const press = async (item: AiDoneItemView) => {
-    if (busy) return
+    if (busy || undoing) return
     setBusy(item.recordId)
     const done = await onPutBack(item)
     setBusy(null)
@@ -92,7 +94,7 @@ export function AiDoneList({ state, onOpen, onPutBack, onUndo }: Props) {
                   <span className="min-w-0 flex-1 truncate text-caption text-text-muted">{AI_DONE_WORDS[item.why]}・{shortWhen(item.at)}</span>
                 </button>
                 {item.putBack && (
-                  <button type="button" data-ai-done-put-back={item.putBack} disabled={busy !== null} onClick={() => void press(item)}
+                  <button type="button" data-ai-done-put-back={item.putBack} disabled={busy !== null || undoing} onClick={() => void press(item)}
                     className={`shrink-0 ${LINK}`}>
                     {busy === item.recordId ? (item.putBack === 'needs_reply' ? 'しています…' : '戻しています…') : AI_DONE_PUT_BACK_LABELS[item.putBack]}
                   </button>

@@ -740,7 +740,12 @@ if (params.get('decide')) {
       return { success: true as const, result: { interactionId: recordId, replyRequestId: NEEDS_REPLY_MADE, state: 'preparing' as const, version: 1 } }
     },
     actOnTask: async (companyId: string, recordId: string, input: Parameters<ElectronAPI['actOnTask']>[2]) => {
-      if (recordId === NEEDS_REPLY_MADE) { record('actOnTask', [companyId, recordId, input]); return { success: true as const, recordId } }
+      if (recordId === NEEDS_REPLY_MADE) {
+        record('actOnTask', [companyId, recordId, input])
+        // The undo takes a moment: the list's other buttons wait for it.
+        await new Promise(r => setTimeout(r, 400))
+        return { success: true as const, recordId }
+      }
       const i = aiDoneItems.findIndex(x => x.recordId === recordId)
       if (i < 0) return actOnTask ? actOnTask(companyId, recordId, input) : { success: false as const, offline: false, code: null, error: 'preview' }
       record('actOnTask', [companyId, recordId, input])

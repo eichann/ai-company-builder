@@ -425,7 +425,8 @@ kind human, note 「返事が要るとしました」 `NEEDS_REPLY_NOTE`) is the
   `transactions.run`** (`InboxDeps.transactions`): not the member's (`assignee`; a department reader who did not take it)
   → 409 `NOT_AI_NO_REPLY`; another version → 409 `VERSION_CONFLICT` with `version`; **anything made from it** — every live
   `task` / `reply_request` linking it by `interaction`, any state (dropped included), whoever reads it, never capped
-  (`linksTo`) — → 409 `ALREADY_MADE`, with `replyRequestId` only when it is a 返事のお願い the member reads; not closed by the
+  (`linksTo`) — → 409 `ALREADY_MADE` when the member reads some of it (with `replyRequestId` only when one is a 返事のお願い
+  they read), else the general 409 `NOT_AI_NO_REPLY` (work only others read is never hinted at — Codex); not closed by the
   AI as 「返事は要らない」 by itself (`aiClosedAsNoReply`, `shared/core/interaction-closure.ts`, the same function
   `aiDoneOf` uses — the route never reads the list; the full ledger; **our reply re-read from `inbox_messages` here**: a reply
   that reached the thread since the list does not move the message's version) → 409 `NOT_AI_NO_REPLY`. Then the create.
@@ -448,11 +449,11 @@ kind human, note 「返事が要るとしました」 `NEEDS_REPLY_NOTE`) is the
   card keeps 「やり直す」 (`reopen`).
 - **The app**: IPC `inbox:needsReply(companyId, recordId, expectedVersion)` (`contact-ipc.ts`, the session; only those
   fields leave the PC; the refusal keeps `code`, and `replyRequestId` only on `ALREADY_MADE`); the list's words and
-  ［取り消す］: `decide-list.md`.
+  ［取り消す］ (while an undo runs no other row of the list can be pressed): `decide-list.md`.
 - Tests: `server/tests/unit/inbox.test.ts` 「返事が要る」 (made in 準備中 / 対応中, placed like the message — owner-only and a
   department's —, due its 目安, made by her, told to nobody, the message unchanged; twice and after the undo-drop
   `ALREADY_MADE`; another member / owner / admin 404, a department reader 409; a task / reply judgement, a set-aside one,
-  her own 済んだ, our reply arrived after the list, a stale version; `ai_close` refused in the first 準備中, allowed after her
+  her own 済んだ, our reply arrived after the list, a stale version; work only someone else reads (no `ALREADY_MADE`, nothing made); `ai_close` refused in the first 準備中, allowed after her
   reply and after the clock's wait-over, and for one the judgement made; `hand_over` allowed — each guard mutation-checked:
   the reader, the assignee, the rule, made work, the in-transaction reply, the place, the create-only state, the history
   rule's two conditions), the permission matrix, `client/tests/contact-ipc.test.ts`, `decide-inbox.test.ts`,

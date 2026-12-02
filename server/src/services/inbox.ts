@@ -1344,8 +1344,12 @@ export function createInboxService(deps: InboxDeps) {
         const made = handle.records.byIds([...new Set(madeLinks.map(l => l.sourceId))])
           .filter(r => r.removedAt === null && WORK_FROM_MESSAGE_TYPES.includes(r.type))
         if (made.length > 0) {
+          // Said as ALREADY_MADE only when the member reads some of it; work only others read is never hinted at (the
+          // answer of any message the AI did not close alone).
           const reader = recordReader(member, handle.scopes.listWithRules())
-          const own = made.find(r => r.type === 'reply_request' && reader.record(r))
+          const seen = made.filter(r => reader.record(r))
+          if (seen.length === 0) return refuse('conflict', NOT_AI_NO_REPLY.error, { code: NOT_AI_NO_REPLY.code })
+          const own = seen.find(r => r.type === 'reply_request')
           return refuse('conflict', ALREADY_MADE.error, { code: ALREADY_MADE.code, ...(own ? { replyRequestId: own.id } : {}) })
         }
         const closed = aiClosedAsNoReply({
