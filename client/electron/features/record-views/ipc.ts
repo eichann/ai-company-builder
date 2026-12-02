@@ -44,8 +44,8 @@ export interface RecordViewsDeps {
 }
 
 /**
- * How long a member's workspace id for a connector's app links is kept (owner FB 2026-12-02 follow-up: not one
- * `GET /me/slack` per 来た連絡 opened). Bounded staleness, chosen: for up to this long after an admin turns the
+ * How long a member's workspace id for a connector's app links is kept (owner FB 2026-12-02 follow-up: not one read
+ * of the declared place per 来た連絡 opened). Bounded staleness, chosen: for up to this long after an admin turns the
  * connector off or registers another workspace, a card may still offer the app link — opening the app only, with
  * 「ブラウザで開く」 beside it — never another company's (the key is the company and the session).
  */
