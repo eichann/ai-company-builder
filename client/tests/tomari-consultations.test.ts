@@ -116,6 +116,12 @@ test('a hand-off about a 件 reuses its consultation (nothing started), else the
   const handed = JSON.parse(await make('turn-2').execute('tomari_hand_off', { title: '資料', message: '資料を作って', folder: null, recordId: 'task-0000t8' }))
   assert.equal(handed.handed, true)
   assert.equal(w.offered.at(-1)?.topicRecordId, 'task-0000t8')
+  // Asked again about the same 件 in a later turn, before its consultation is in the history: not handed on twice.
+  const offeredNow = w.offered.length
+  const again = JSON.parse(await make('turn-2b').execute('tomari_hand_off', { title: '資料', message: 'もう一度', folder: null, recordId: 'task-0000t8' }))
+  assert.equal(again.handed, false)
+  assert.equal(again.requestId, 'turn-2')
+  assert.equal(w.offered.length, offeredNow)
   // Not readable now: handed on as before, about nothing.
   await make('turn-3').execute('tomari_hand_off', { title: '別', message: '別のを', folder: null, recordId: 'task-0000zz' })
   assert.equal(w.offered.at(-1)?.topicRecordId, undefined)

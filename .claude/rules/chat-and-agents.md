@@ -1220,7 +1220,8 @@ Files, research, Skills and browser work go from とまり to an ordinary consul
   (additive; only a record id) → the tab's `setTopic` before its first save — so a task's topic instructions and the
   AI's new-file links apply to it, and the next ［この件を相談する］ finds it. A record not readable now is as none given; when
   the 件 could not be checked (a read failed and nothing was found) nothing is started (「いまは調べられません…」), never a
-  second consultation tied to nothing.
+  second consultation tied to nothing. A hand-off about the same 件 this run still follows (waiting for a slot, or started but not in the history yet:
+  `TomariHandoffs.followingAbout`) is not handed on again (`handed: false` with its request id; Codex review of #1080).
   Test: `client/tests/tomari-consultations.test.ts`.
 
 ## After a review: 「AI に直してもらう」 (とまり design §2-4 場面2, §5-5, §6-1 #20, N15, piece T13)

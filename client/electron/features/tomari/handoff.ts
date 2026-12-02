@@ -239,6 +239,18 @@ export function createTomariHandoffs(deps: TomariHandoffsDeps) {
 
   return {
     /**
+     * A hand-off this run still follows for the person `handle` was taken for, about one of `recordIds` (memo 62): waiting,
+     * offered or started — before the consultation's history has it, a second hand-off about the same 件 must not start
+     * another one. Its request id, or null.
+     */
+    followingAbout(handle: TomariMemberStore, recordIds: readonly string[]): string | null {
+      const ids = new Set(recordIds)
+      for (const job of jobs.values()) {
+        if (personOf(job.handle) === personOf(handle) && job.handle.companyId === handle.companyId && job.topicRecordId && ids.has(job.topicRecordId)) return job.requestId
+      }
+      return null
+    },
+    /**
      * Hands a request to a new consultation for the person `handle` was taken for. Written as waiting first; started now
      * when a slot is free. The same request again gives the one it already has.
      */

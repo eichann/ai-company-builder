@@ -30,7 +30,7 @@ export const TOMARI_HAND_OFF_TOOL = 'tomari_hand_off'
 
 export interface TomariHandoffToolDeps {
   store: Pick<TomariStore, 'forSignedIn'>
-  handoffs: Pick<TomariHandoffs, 'handOff'>
+  handoffs: Pick<TomariHandoffs, 'handOff' | 'followingAbout'>
   /** とまり is shown to the member in this company (T10's gate): nothing is handed off otherwise. */
   shown: (companyId: string) => Promise<boolean>
   /** This company's consultations on this PC (memo 62: a 件's consultation is used, not a second one). Absent: none known. */
@@ -46,9 +46,12 @@ export function createTomariHandoffTool(deps: TomariHandoffToolDeps, companyId: 
   let answered: string | null = null
   // The 件's consultations, the record read with the turn's token (null: not readable now, or no list to look in).
   // `unknown`: a read failed and nothing was found — the 件 could not be checked.
-  async function matterOf(recordId: string, turnAccess: RecordTurnAccess): Promise<{ found: ChatSessionSummary[] } | 'unknown' | null> {
+  async function matterOf(recordId: string, turnAccess: RecordTurnAccess): Promise<{ found: ChatSessionSummary[]; handed?: string } | 'unknown' | null> {
     const lineage = await originLineage(recordId, id => readForLineage(turnAccess, id, signal))
     if (lineage.ids.length === 0) return lineage.failed ? 'unknown' : null
+    // Handed on already and not in the history yet (waiting for a slot, just started): that one.
+    const handed = handle ? deps.handoffs.followingAbout(handle, lineage.ids) : null
+    if (handed) return { found: [], handed }
     let summaries: readonly ChatSessionSummary[]
     try { summaries = deps.summaries?.(companyId) ?? [] } catch { return 'unknown' }
     const found = consultationsOfMatter(summaries, recordId, lineage.ids)
@@ -88,6 +91,10 @@ export function createTomariHandoffTool(deps: TomariHandoffToolDeps, companyId: 
       if (answered) return answered
       // Not known whether the 件 has a consultation: nothing is started rather than one tied to nothing (a second one).
       if (matter === 'unknown') return json({ error: TOMARI_CANNOT_LOOK_NOW })
+      if (matter?.handed) {
+        answered = json({ handed: false, requestId: matter.handed, reason: 'この件はもう相談に渡してあります（始まるのを待っているか、始めたところです）。新しく渡しません。' })
+        return answered
+      }
       if (matter && matter.found.length > 0) {
         answered = json({
           handed: false, outsideNote: OUTSIDE_VALUE_NOTE,
