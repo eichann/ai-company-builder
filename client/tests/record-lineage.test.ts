@@ -79,6 +79,10 @@ test('a record the member cannot read is not part of the 件, nor what lies behi
   assert.equal(consultationAbout([summary('hidden', '2026-12-01T01:00:00.000Z', 'interaction-0000c1')], 'task-0000t1', await ids('task-0000t1', w)), null)
   // The start itself unreadable: nothing at all.
   assert.deepEqual((await originLineage('interaction-0000c1', w.read)).ids, [])
+  // A record still linked but no longer readable when read (a permission changed): not part of it.
+  const changed = world([origin('task-0000t1', 'interaction-0000c1')])
+  const gone = await originLineage('task-0000t1', async id => (id === 'interaction-0000c1' ? null : changed.read(id)))
+  assert.deepEqual(gone.ids, ['task-0000t1'])
   // A read that fails is no part of it either, and the walk says it may be missing something.
   const failing = await originLineage('task-0000t1', async id => { if (id !== 'task-0000t1') throw new Error('offline'); return w.read(id) })
   assert.deepEqual(failing.ids, ['task-0000t1'])

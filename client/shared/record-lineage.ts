@@ -38,7 +38,9 @@ export async function originLineage(startId: string, read: (id: string) => Promi
   }
   const start = await readOne(startId)
   if (!start) return { ids: [], complete }
-  const found = new Set<string>([startId])
+  // Asked for (never twice) apart from what was read: only a record read now is part of the lineage.
+  const asked = new Set<string>([startId])
+  const readNow = [startId]
   // Each round reads the records found in the round before, one direction each.
   let frontier: Array<{ detail: RecordDetail; step: Step | 'both'; depth: number }> = [{ detail: start, step: 'both', depth: 0 }]
   while (frontier.length > 0) {
@@ -46,9 +48,9 @@ export async function originLineage(startId: string, read: (id: string) => Promi
     for (const { detail, step, depth } of frontier) {
       if (depth >= limits.depth) { if (nextOf(detail, step).length > 0) complete = false; continue }
       for (const n of nextOf(detail, step)) {
-        if (found.has(n.id)) continue
-        if (found.size >= limits.ids) { complete = false; break }
-        found.add(n.id)
+        if (asked.has(n.id)) continue
+        if (asked.size >= limits.ids) { complete = false; break }
+        asked.add(n.id)
         next.push({ id: n.id, step: n.step, depth: depth + 1 })
       }
     }
@@ -57,8 +59,9 @@ export async function originLineage(startId: string, read: (id: string) => Promi
     const toRead = next.slice(0, room)
     const details = await Promise.all(toRead.map(n => readOne(n.id)))
     frontier = toRead.flatMap((n, i) => (details[i] ? [{ detail: details[i]!, step: n.step, depth: n.depth }] : []))
+    readNow.push(...frontier.map(f => f.detail.record.id))
   }
-  return { ids: [...found], complete }
+  return { ids: readNow, complete }
 }
 
 /** The origin links to follow from a record: out = where it came from (up), in = what came from it (down). */
