@@ -75,7 +75,9 @@ describe('the chat\'s 「Google の許可が要ります」 card', () => {
     assert.equal(googleGrantCardWords(withSheets({}), 'sheets').offer, true)
     assert.equal(googleGrantCardWords(withSheets({ turnedOff: true }), 'sheets').offer, true)
     assert.equal(googleGrantCardWords(null, 'sheets').offer, true)
+    // Allowed already: ask again — and still offer the settings (the owner-lookup permission may be what is missing).
     assert.match(googleGrantCardWords(withSheets({ allowed: true }), 'sheets').text, /もう一度頼んで/)
+    assert.equal(googleGrantCardWords(withSheets({ allowed: true }), 'sheets').offer, true)
   })
   it('offers nothing a member cannot fix: the company has not turned it on, an admin stopped it, Google unusable', () => {
     assert.equal(googleGrantCardWords(withSheets({ offered: false }), 'sheets').offer, false)

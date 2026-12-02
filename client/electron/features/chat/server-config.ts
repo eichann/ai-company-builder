@@ -194,7 +194,7 @@ export function createChatServerConfig(deps: ChatServerConfigDeps): ChatServerCo
         getPrivateSkills: () => readLocalPrivateSkills(root),
       }
     },
-    departmentSkillFolders: input => departmentSkillFolders(input),
+    departmentSkillFolders: input => departmentSkillFolders({ ...input, notDownloaded: notDownloadedFolders(input.companyRoot) }),
     shelfTurn: (companyId, root, departmentFolder) => (deps.workingFolders?.has(root) ? deps.skillShelf?.turn(companyId, root, departmentFolder) : undefined),
     getBrokerEnv: async ({ agent, companyId, conversationId, department }) =>
       deps.brokerTokens ? deps.brokerTokens.envFor({ companyId, conversationId, department, reservedServices: agentBrokerReservedServices(agent) }) : {},

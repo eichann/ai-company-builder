@@ -165,12 +165,12 @@ export interface ChatServerConfig extends AgentHost {
   onChatActivity?: (token: string, active: boolean) => void
   getAuthMode: () => AuthMode
   buildSystemPrompt: (workingDirectory?: string) => string
-  /** A working folder's turn: the delivered instruction texts and where Codex's project root is (features/skill-shelf/store.ts `turn`). */
   /**
    * The department folders whose Skills an ordinary consultation's agent may list (plugins.md "Department Skills in a
    * consultation"; `features/chat/department-skill-folders.ts`): main checks the requested names against the disk.
    */
   departmentSkillFolders?: (input: { companyRoot: string; workingDirectory: string; departments: unknown }) => Promise<string[]>
+  /** A working folder's turn: the delivered instruction texts and where Codex's project root is (features/skill-shelf/store.ts `turn`). */
   shelfTurn?: (companyId: string, root: string, departmentFolder: string | undefined) => { instructions: string; ruleInstructions: string; rootMarker?: string } | undefined
   /**
    * The write guard for a chat in this company (write-guard.ts): refreshes the

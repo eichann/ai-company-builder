@@ -962,11 +962,13 @@ folder's Skills, commands and subagents, and of its `.claude/settings.json` only
 - **Which**: the department shown and the member's own (所属, `useTodayFolder`'s `myDepartmentIds`, read once per company),
   shown first, each once, at most `SKILL_DEPARTMENTS_MAX` (8) — never every department they read: look-alike Skills of other
   teams would line up (`client/shared/department-skills.ts`, the one rule; the request's `skillDepartments`, built by
-  `chatRequestBody.ts`). A consultation's own window sends none (as `todayFolder`).
+  `chatRequestBody.ts`). A consultation's own window sends only its shown department (it has no 所属, as no `todayFolder`).
 - **Main trusts none of it** (`features/chat/department-skill-folders.ts`, injected as `departmentSkillFolders`): a valid
   department folder name, a consultation whose working folder is the company root itself, and `<root>/<department>/.claude/skills`
-  a real folder reached through no link at all (its real path, NFC, exactly where it is named); anything else is left out
-  without a word and the consultation goes on.
+  a real folder reached through no link at all (its real path, NFC, exactly where it is named), never a department this PC
+  left out (`notDownloadedFolders`: an ignored file still on disk there does not count); anything else is left out
+  without a word and the consultation goes on. Since this, a department's `enabledPlugins` / `extraKnownMarketplaces` reach
+  its members' consultations at the company root too (owner/admin-only files, `agent-config.ts`).
 - **Never**: an unattended step (its read places only, `unattended.readDirs`), a narrowed conversation (とまり:
   `narrowed-turn.ts` drops `skillFolders`; Claude also ignores it for `ownTools: 'read'`). Codex ignores the field today.
 - An added folder's CLAUDE.md / rules would load only with `CLAUDE_CODE_ADDITIONAL_DIRECTORIES_CLAUDE_MD`: Claude's turn never

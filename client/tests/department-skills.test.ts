@@ -27,6 +27,9 @@ function world() {
   const skills = (dir: string) => fs.mkdirSync(path.join(dir, '.claude', 'skills', 'x'), { recursive: true })
   skills(path.join(root, '営業部'))
   fs.mkdirSync(path.join(root, '総務'), { recursive: true }) // no Skills
+  fs.mkdirSync(path.join(root, 'ファイル', '.claude'), { recursive: true })
+  fs.writeFileSync(path.join(root, 'ファイル', '.claude', 'skills'), '') // a file, not a folder
+  skills(path.join(root, '外した部署')) // left out on this PC, a member's own ignored Skill still on disk
   skills(outside)
   fs.symlinkSync(outside, path.join(root, '外へのリンク'))
   fs.mkdirSync(path.join(root, '途中がリンク'), { recursive: true })
@@ -39,8 +42,8 @@ function world() {
 test('main hands only real department folders inside the company, reached through no link', async () => {
   const w = world()
   try {
-    const departments = ['営業部', '総務', '外へのリンク', '途中がリンク', 'Skillsがリンク', 'まだ無い部署']
-    assert.deepEqual(await departmentSkillFolders({ companyRoot: w.root, workingDirectory: w.root, departments }), [path.join(w.root, '営業部')])
+    const departments = ['営業部', '総務', 'ファイル', '外へのリンク', '途中がリンク', 'Skillsがリンク', 'まだ無い部署', '外した部署']
+    assert.deepEqual(await departmentSkillFolders({ companyRoot: w.root, workingDirectory: w.root, departments, notDownloaded: ['外した部署'] }), [path.join(w.root, '営業部')])
     // A consultation working anywhere but the company root itself gets none.
     assert.deepEqual(await departmentSkillFolders({ companyRoot: w.root, workingDirectory: path.join(w.root, '営業部'), departments }), [])
     assert.deepEqual(await departmentSkillFolders({ companyRoot: w.root, workingDirectory: w.base, departments }), [])

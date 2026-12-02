@@ -297,7 +297,8 @@ grant** — never a key, never a service account — so every switch above appli
   `googleGrantNeedsOf`: the closed service names only, never the bare code, which a Skill's notes may name) and shows
   `GoogleGrantNeededCard.tsx`: its words from the member's relay view now (`client/shared/google.ts` `googleGrantCardWords`
   over `googleRelayCardView`) — ［Google の設定を開く］ (`settings.openGoogle`) only where pressing ［許可する］ helps (not
-  allowed / turned off / unknown; allowed → 「もう一度頼んでください」), none when the company has not turned it on, an admin
+  allowed / turned off / unknown; allowed → 「もう一度頼んでください」 with the button still there: the owner-lookup permission
+  may be what is missing), none when the company has not turned it on, an admin
   stopped it or Google is unusable. Tests: `google-relay.test.ts` / `google-relay-docs.test.ts` (the marker on each
   not-allowed path, none on `ACB_GOOGLE_OFF`), `client/src/features/chat/relayNeeds.test.ts`, `client/tests/google-relay-card.test.ts`.
 - **Records**: one AI-action-log line per call, filed by the broker relay (tool `broker:google`,

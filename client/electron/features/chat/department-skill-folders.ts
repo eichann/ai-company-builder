@@ -6,17 +6,23 @@
 import * as path from 'path'
 import { promises as nodeFs } from 'fs'
 import { skillDepartmentsOf } from '../../../shared/department-skills'
+import { pathKey } from '../../../../shared/core/paths'
 
 export interface SkillFolderFs {
   realpath(p: string): Promise<string>
   stat(p: string): Promise<{ isDirectory(): boolean }>
 }
 
+/**
+ * `notDownloaded`: the departments this PC left out (sparse checkout): never handed, even when files git does not remove (a
+ * member's own ignored Skill) are still on disk there — a folder not downloaded is as if it were not here.
+ */
 export async function departmentSkillFolders(
-  input: { companyRoot: string; workingDirectory: string; departments: unknown },
+  input: { companyRoot: string; workingDirectory: string; departments: unknown; notDownloaded?: readonly string[] },
   fs: SkillFolderFs = nodeFs,
 ): Promise<string[]> {
-  const departments = skillDepartmentsOf(input.departments)
+  const left = new Set((input.notDownloaded ?? []).map(pathKey))
+  const departments = skillDepartmentsOf(input.departments).filter(d => !left.has(pathKey(d)))
   if (departments.length === 0) return []
   // Compared as NFC: a Japanese department name may sit on disk in another normalization than the request spells it.
   const real = async (p: string) => fs.realpath(p).then(r => r.normalize('NFC'), () => null)
