@@ -14,7 +14,10 @@
  *   method name only).
  * - `reply`: `chat.postMessage` with `thread_ts`, as the member — only while
  *   返事を送る (`reply`) is granted and not turned off. Never retried: a
- *   lost answer is `unknown`.
+ *   lost answer is `unknown`. A `@name` the member approved becomes Slack's
+ *   mention `<@U…>` only when it is exactly the name of one person of that
+ *   thread (`slackMentionsOf`; the reading side's `@name` turned back), else
+ *   it stays text.
  */
 import type { ChatMessage, ChatReader, ChatReplierAccount, ChatSender, ChatSendResult, ChatThreadRef } from '../ports/chat'
 import type { CompanyDataSource } from '../ports/company-data'
@@ -37,6 +40,10 @@ const MENTION_RE = /<@([UW][A-Z0-9]{2,30})(?:\|([^>]*))?>/g
 /** Slack's own word for a person not looked up (more than the per-thread lookups, or Slack would not say). */
 const UNKNOWN_PERSON = 'Slack の人'
 const TRUNCATED = '\n【長いため、ここから先は省きました】'
+/** A reply's `@name`s are looked up for at most this long (then it goes as text; far below the send's cut-off). */
+export const SLACK_MENTION_LOOKUP_MS = 5_000
+/** More people than this in the thread (or one of them without a name): who `@name` is cannot be told, it stays text. */
+const MENTION_PEOPLE_MAX = 30
 
 const isObj = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v)
 
@@ -74,6 +81,108 @@ export function slackPlainText(text: string, names: ReadonlyMap<string, string |
       return label || target.replace(/^mailto:/, '')
     })
     .replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&amp;/g, '&')
+}
+
+/** The Slack users of these messages: their authors first, then the people they mention (each once). */
+function peopleIn(messages: readonly Record<string, unknown>[]): string[] {
+  const people: string[] = []
+  for (const m of messages) {
+    const u = typeof m.user === 'string' && USER_RE.test(m.user) ? m.user : null
+    if (u && !people.includes(u)) people.push(u)
+  }
+  for (const m of messages) {
+    for (const [, u] of (m.text as string).matchAll(MENTION_RE)) if (!people.includes(u)) people.push(u)
+  }
+  return people
+}
+
+/** Left as written: code blocks and spans, Slack markup typed as is (`<…>`), links and addresses. */
+const UNTOUCHED_RE = /```[\s\S]*?```|`[^`\n]*`|<[^<>\n]*>|(?:https?|mailto):[^\s<>]*/g
+/** A character before `@` that makes it part of a word, an address or a link, not a mention. */
+const GLUED_BEFORE_RE = /[A-Za-z0-9_.+\-/@:%=&?#~]/
+/** After the name, these continue a word (`@ando` in `@ando_koki`), unless what follows is not a letter or number. */
+const WORDISH_RE = /[\p{L}\p{N}\p{M}]/u
+const JOINERS = new Set(['_', '.', '-', "'"])
+/**
+ * Japanese honorifics written right after a name (`@佐藤さん`), followed by the end, a space, a mark
+ * or hiragana (`@佐藤さんに`) — never by more of a name (`@佐藤君子`: 君 starts another name).
+ */
+const HONORIFICS = ['さん', 'さま', '様', 'くん', '君', 'ちゃん', '氏', '殿']
+const NAME_GOES_ON_RE = /^(?!\p{Script=Hiragana})[\p{L}\p{N}\p{M}]/u
+/**
+ * After a space, the rest of a longer name of someone else (`@Ken Tanaka` for Ken, `@佐藤 花子さん`
+ * for 佐藤): a capitalised word, or a word with an honorific right after it.
+ */
+const NAME_CONTINUES_RE = /^[\s\u3000]+(?:[A-Z][a-z]|[\p{L}\p{N}\p{M}]+(?:さん|さま|様|くん|君|ちゃん|氏|殿))/u
+const BROADCASTS = new Set(['channel', 'here', 'everyone'])
+
+/**
+ * A reply's text with each `@<name>` that is exactly the name of one person in `people` turned into
+ * Slack's mention `<@U…>` — the reading side's `slackPlainText` turned back, never a guess:
+ * - the longest name written there is taken; held by two people → left as text (a shorter name
+ *   never stands in for it: `@Ken Sato` is not `@Ken`);
+ * - the name must end there: followed by the end, a space, a punctuation mark or a Japanese
+ *   honorific (`@佐藤さん`), not by more of a word (`@佐藤次郎`, `@佐藤君子`, `@ando_koki` for `ando`);
+ * - not when the next word looks like the rest of someone else's name (`@Ken Tanaka`, `@佐藤 花子さん`);
+ * - not inside code, Slack markup, a link or an address, nor glued to a word before it; nothing at
+ *   all when a `<` or `>` is left outside those (a mention must never close the member's markup);
+ * - never `@channel` / `@here` / `@everyone`.
+ * `people`: every person of the thread with the name Slack shows for them (as `slackUserName` makes it).
+ */
+export function slackMentionsOf(text: string, people: readonly { id: string; name: string }[]): string {
+  const idsOf = new Map<string, Set<string>>()
+  for (const p of people) {
+    if (p.name === '' || BROADCASTS.has(p.name.toLowerCase())) continue
+    const ids = idsOf.get(p.name) ?? new Set<string>()
+    ids.add(p.id)
+    idsOf.set(p.name, ids)
+  }
+  if (idsOf.size === 0 || !text.includes('@')) return text
+  const names = [...idsOf.keys()].sort((a, b) => b.length - a.length)
+
+  const ends = (rest: string): boolean => {
+    if (rest === '') return true
+    if (NAME_CONTINUES_RE.test(rest)) return false
+    const honorific = HONORIFICS.find(h => rest.startsWith(h))
+    if (honorific) return !NAME_GOES_ON_RE.test(rest.slice(honorific.length))
+    const c = rest[0]
+    if (WORDISH_RE.test(c)) return false
+    if (JOINERS.has(c) && rest.length > 1 && WORDISH_RE.test(rest[1])) return false
+    return true
+  }
+  const convert = (part: string, before: string): string => {
+    let out = ''
+    let i = 0
+    while (i < part.length) {
+      const at = part.indexOf('@', i)
+      if (at === -1) break
+      out += part.slice(i, at)
+      const prev = at > 0 ? part[at - 1] : before
+      const name = prev !== '' && GLUED_BEFORE_RE.test(prev) ? undefined : names.find(n => part.startsWith(n, at + 1))
+      const ids = name ? idsOf.get(name)! : null
+      if (name && ids && ids.size === 1 && ends(part.slice(at + 1 + name.length))) {
+        out += `<@${[...ids][0]}>`
+        i = at + 1 + name.length
+      } else {
+        out += '@'
+        i = at + 1
+      }
+    }
+    return out + part.slice(i)
+  }
+
+  const parts: { free: string; before: string; kept: string }[] = []
+  let last = 0
+  for (const m of text.matchAll(UNTOUCHED_RE)) {
+    const start = m.index ?? 0
+    parts.push({ free: text.slice(last, start), before: last > 0 ? text[last - 1] : '', kept: m[0] })
+    last = start + m[0].length
+  }
+  parts.push({ free: text.slice(last), before: last > 0 ? text[last - 1] : '', kept: '' })
+  // An unclosed `<` (or a stray `>`) outside the kept parts: a mention's `>` could close Slack markup
+  // the member approved as inert text (`<!channel|@佐藤` → `<!channel|<@U…>`), so nothing is converted.
+  if (parts.some(p => /[<>]/.test(p.free))) return text
+  return parts.map(p => convert(p.free, p.before) + p.kept).join('')
 }
 
 const TEAM_RE = /^[TE][A-Z0-9]{2,30}$/
@@ -118,6 +227,42 @@ export function createSlackChat(deps: SlackChatDeps): ChatReader & ChatSender {
     return 'unavailable' as const
   }
 
+  /**
+   * Everyone of the thread with the name Slack shows for them, for the reply's `@name`s — or null
+   * when that cannot be told for sure: 読む not allowed or off, the thread not readable, longer than
+   * one read (`has_more`), more than `MENTION_PEOPLE_MAX` people, or anyone's name unknown (a
+   * person left out could have the same name).
+   */
+  async function everyoneOf(companyId: string, userId: string, ref: ChatThreadRef): Promise<{ id: string; name: string }[] | null> {
+    if (!featureState(companyId, userId, 'read').ok) return null
+    const r = await deps.slack.userCall(companyId, userId, {
+      method: 'conversations.replies', params: { channel: ref.channelId, ts: ref.threadTs, limit: '200' },
+      write: false, operation: 'conversations.replies.mentions', scope: historyScope(ref.channelId),
+    })
+    if (!r.ok || r.json.has_more === true || !Array.isArray(r.json.messages)) return null
+    const people = peopleIn(r.json.messages.filter(isObj).filter(m => typeof m.text === 'string'))
+    if (people.length > MENTION_PEOPLE_MAX) return null
+    const named = await Promise.all(people.map(async id => ({ id, name: await deps.names.nameOf(companyId, id, userId) })))
+    return named.every((p): p is { id: string; name: string } => p.name !== null) ? named : null
+  }
+
+  /** The approved text with its `@name`s as Slack mentions where sure, waited for at most `SLACK_MENTION_LOOKUP_MS`; else as written. */
+  async function withMentions(companyId: string, userId: string, ref: ChatThreadRef, text: string): Promise<string> {
+    if (!text.includes('@')) return text
+    let timer: ReturnType<typeof setTimeout> | undefined
+    try {
+      const people = await Promise.race([
+        everyoneOf(companyId, userId, ref),
+        new Promise<null>(resolve => { timer = setTimeout(() => resolve(null), SLACK_MENTION_LOOKUP_MS) }),
+      ])
+      return people ? slackMentionsOf(text, people) : text
+    } catch {
+      return text
+    } finally {
+      clearTimeout(timer)
+    }
+  }
+
   return {
     async thread(companyId, userId, ref) {
       if (!isSlackThreadRef(ref)) return { ok: false, reason: 'not-found' }
@@ -137,14 +282,7 @@ export function createSlackChat(deps: SlackChatDeps): ChatReader & ChatSender {
       const kept = raw.slice(-SLACK_THREAD_MESSAGES_MAX)
       // Names of the senders, then of the people mentioned (a few per thread; an unknown one stays
       // null: the app says 「Slack の人」 for a sender, the text 「@Slack の人」 for a mention).
-      const people: string[] = []
-      for (const m of kept) {
-        const u = typeof m.user === 'string' && USER_RE.test(m.user) ? m.user : null
-        if (u && !people.includes(u)) people.push(u)
-      }
-      for (const m of kept) {
-        for (const [, u] of (m.text as string).matchAll(MENTION_RE)) if (!people.includes(u)) people.push(u)
-      }
+      const people = peopleIn(kept)
       const names = new Map<string, string | null>()
       for (const u of people.slice(0, NAMES_MAX)) names.set(u, await deps.names.nameOf(companyId, u, userId))
       const messages: ChatMessage[] = kept.map(m => {
@@ -175,7 +313,7 @@ export function createSlackChat(deps: SlackChatDeps): ChatReader & ChatSender {
       if (!allowed.ok) return { ok: false, kind: 'not-sent', reason: allowed.reason === 'turned-off' ? 'feature-off' : 'no-grant' }
       if (text.trim() === '' || text.length > SLACK_REPLY_MAX) return { ok: false, kind: 'not-sent', reason: 'bad-text' }
       const r = await deps.slack.userCall(companyId, userId, {
-        method: 'chat.postMessage', params: { channel: ref.channelId, thread_ts: ref.threadTs, text },
+        method: 'chat.postMessage', params: { channel: ref.channelId, thread_ts: ref.threadTs, text: await withMentions(companyId, userId, ref, text) },
         write: true, operation: 'chat.postMessage.reply', scope: SLACK_FEATURE_SCOPES.reply[0],
       })
       if (r.ok) return { ok: true, ts: typeof r.json.ts === 'string' && SLACK_TS_RE.test(r.json.ts) ? r.json.ts : null }
