@@ -570,6 +570,7 @@ const api: ElectronAPI = {
   watchDecide: (companyId: string | null) => invoke('inbox:decideWatch', companyId),
   getDecideState: (companyId: string) => invoke('inbox:decide', companyId),
   getDecideAiDone: (companyId: string) => invoke('inbox:decideAiDone', companyId),
+  markNeedsReply: (companyId: string, recordId: string, expectedVersion: number) => invoke('inbox:needsReply', companyId, recordId, expectedVersion),
   onDecideChanged: callback => subscribe('inbox:decideChanged', callback),
   // lane B ▲
   // lane C ▼

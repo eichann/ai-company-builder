@@ -41,7 +41,7 @@
 //   decide    (with inbox=1, frame=destinations) the new 受け箱 switched on for the company (notifications.md "The new 受け箱"):
 //             1 = 決めること with an approval (④), a request to accept (③) and A社 提案書を仕上げる of tasks=1 come back with a
 //             draft (⑦); empty = nothing to decide; old = an older server without 決めること (404 NOT_FOUND: today's 受け箱);
-//             with 「AI が済ませたもの」 3 (set aside, no reply, bulk; 「決めることに戻す」 recorded as actOnTask); aidone=old = a
+//             with 「AI が済ませたもの」 4 (set aside, no reply, bulk, an unknown put-back; presses recorded as actOnTask / markNeedsReply); aidone=old = a
 //             server with 決めること but without 「AI が済ませたもの」 (its 404 hides the entry);
 //             offline = read once, then off line (what was shown stays, with its time); window.__acbLayout.goOffline();
 //             notice = 1 plus 見積書の確認, the record of inbox=1's notice
@@ -716,9 +716,13 @@ if (params.get('decide')) {
   // 「AI が済ませたもの」 (decide-list.md): ?aidone=old = a server that has 決めること but not it yet (404 NOT_FOUND).
   const aiDoneItems = [
     { key: 'record:interaction-ad0001', recordId: 'interaction-ad0001', title: '年末のお知らせ', why: 'set_aside', at, version: 2, putBack: 'take_up' },
-    { key: 'record:interaction-ad0002', recordId: 'interaction-ad0002', title: 'ご注文ありがとうございました', why: 'no_reply', at, version: 2 },
+    { key: 'record:interaction-ad0002', recordId: 'interaction-ad0002', title: 'ご注文ありがとうございました', why: 'no_reply', at, version: 2, putBack: 'needs_reply' },
     { key: 'record:interaction-ad0003', recordId: 'interaction-ad0003', title: 'ノートPC 比較ナビ', why: 'bulk', at, version: 1, putBack: 'take_up' },
+    // A put-back this app does not know (a newer server's): the row shows without a button.
+    { key: 'record:interaction-ad0004', recordId: 'interaction-ad0004', title: 'セミナーのご案内', why: 'no_reply', at, version: 3, putBack: 'something_newer' },
   ]
+  // 「返事が要る」 made: the 返事のお願い its ［取り消す］ drops.
+  const NEEDS_REPLY_MADE = 'reply_request-ad0002'
   const aiDoneRead = () => aiDoneStateOf(params.get('aidone') === 'old' || mode === 'old'
     ? { status: 404, json: { code: 'NOT_FOUND' } }
     : { status: 200, json: { data: { available: true, items: aiDoneItems, total: aiDoneItems.length, days: 7, checkedAt: at } } })
@@ -728,7 +732,15 @@ if (params.get('decide')) {
     getDecideState: async () => { if (holding) await new Promise<void>(r => held.push(r)); return state },
     onDecideChanged: changed.subscribe,
     getDecideAiDone: async (companyId: string) => { record('getDecideAiDone', [companyId]); return aiDoneRead() },
+    markNeedsReply: async (companyId: string, recordId: string, expectedVersion: number) => {
+      record('markNeedsReply', [companyId, recordId, expectedVersion])
+      const i = aiDoneItems.findIndex(x => x.recordId === recordId)
+      if (i < 0) return { success: false as const, offline: false, code: 'ALREADY_MADE', error: 'もうできています', replyRequestId: NEEDS_REPLY_MADE }
+      aiDoneItems.splice(i, 1)
+      return { success: true as const, result: { interactionId: recordId, replyRequestId: NEEDS_REPLY_MADE, state: 'preparing' as const, version: 1 } }
+    },
     actOnTask: async (companyId: string, recordId: string, input: Parameters<ElectronAPI['actOnTask']>[2]) => {
+      if (recordId === NEEDS_REPLY_MADE) { record('actOnTask', [companyId, recordId, input]); return { success: true as const, recordId } }
       const i = aiDoneItems.findIndex(x => x.recordId === recordId)
       if (i < 0) return actOnTask ? actOnTask(companyId, recordId, input) : { success: false as const, offline: false, code: null, error: 'preview' }
       record('actOnTask', [companyId, recordId, input])

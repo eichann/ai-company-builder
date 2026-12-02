@@ -45,10 +45,11 @@ export interface AiDoneItemView {
   version: number
   /**
    * The type's own person action that puts it back, when one exists: `take_up` 「やることにする」 from やることにしなかった
-   * (back to 届いた, judged again; the AI may not set it aside again: inbox.md `PERSON_DECIDED`). Absent: the type has no
-   * such action (a message the AI marked 対応済み).
+   * (back to 届いた, judged again; the AI may not set it aside again: inbox.md `PERSON_DECIDED`), or `needs_reply`
+   * 「返事が要る」 for a message the AI judged 「返事は要らない」 (`POST …/inbox/items/:id/needs-reply`: a 返事のお願い for it; the
+   * message is not moved). Added only: an app that does not know a value drops it and shows the row without a button.
    */
-  putBack?: 'take_up'
+  putBack?: 'take_up' | 'needs_reply'
 }
 
 export interface DecideListAnswer {

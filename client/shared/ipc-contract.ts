@@ -92,7 +92,7 @@ import type { InsightMarkInput, InsightMarkResult, InsightsState } from './insig
 import type { TomariOpenResult, TomariScreenView } from './tomari-screen'
 import type { TomariAnswerResult, TomariAskedView } from './tomari-asked'
 import type { TomariReviewResult, TomariReviewTarget } from './tomari-review'
-import type { AiDoneState, DecideState } from './decide-inbox'
+import type { AiDoneState, DecideState, NeedsReplyAnswer } from './decide-inbox'
 // lane B ▲
 // lane C ▼
 import type { BrowserActionResult, BrowserSitesResult } from './browser-operation'
@@ -1046,6 +1046,8 @@ export interface IpcInvokeChannels {
   'inbox:decide': { args: [companyId: string]; result: DecideState }
   /** 「AI が済ませたもの」 of the company whose switch is on, read now (`none` hides it). */
   'inbox:decideAiDone': { args: [companyId: string]; result: AiDoneState }
+  /** 「返事が要る」 on a row of 「AI が済ませたもの」: a 返事のお願い for that message, at the version listed (the server decides). */
+  'inbox:needsReply': { args: [companyId: string, recordId: string, expectedVersion: number]; result: NeedsReplyAnswer }
   // lane B ▲
   // lane C ▼
   /** 「ブラウザ操作」: the member's sites now (empty when off, unknown or unreadable; main window only). */
@@ -1624,6 +1626,7 @@ export interface ElectronAPI {
   watchDecide: Invoke<'inbox:decideWatch'>
   getDecideState: Invoke<'inbox:decide'>
   getDecideAiDone: Invoke<'inbox:decideAiDone'>
+  markNeedsReply: Invoke<'inbox:needsReply'>
   onDecideChanged: Subscribe<'inbox:decideChanged'>
   // lane B ▲
   // lane C ▼

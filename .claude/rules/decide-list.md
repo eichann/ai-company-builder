@@ -118,10 +118,11 @@ type, state, field or column.
   then; every page), each through the same `reads` as 決めること (reader, 「使う機能」, old connection) before its ledger
   (`turnEntries`, `AI_DONE_ENTRIES` 20 rows, no note), links, messages or fields are read; the cap (`AI_DONE_MAX` 100)
   and the order (newest first) last, `total` exact. Records or the inbox off → `available: false`. The item: title,
-  `why`, `at`, `version`, and `putBack: 'take_up'` only in `excluded` — the type's own 「やることにする」 (`who: [assignee]`, back
-  to 届いた: the AI judges it again and may not set it aside again, inbox.md `PERSON_DECIDED`). A message the AI marked
-  対応済み has **no person action that reopens it** (none exists in `interaction`): listed without the button (owner to
-  decide whether to add one). **Measured** (2026-12-02, this Mac, `vitest`, median of 15; 80 % bulk, 20 % no-reply):
+  `why`, `at`, `version`, and `putBack`: `take_up` in `excluded` — the type's own 「やることにする」 (`who: [assignee]`, back
+  to 届いた: the AI judges it again and may not set it aside again, inbox.md `PERSON_DECIDED`) —, `needs_reply` for
+  `no_reply` — 「返事が要る」 (owner decision 2026-12-03, `inbox.md` "返事が要る": a 返事のお願い for the message through
+  `POST …/inbox/items/:id/needs-reply`, checked by the same core rule `aiClosedAsNoReply`, `interaction-closure.ts`; the
+  message is not moved). An app that does not know a value drops it (no button). **Measured** (2026-12-02, this Mac, `vitest`, median of 15; 80 % bulk, 20 % no-reply):
   300 closed in the window — 8.5 ms (+ 10,000 closed before it: 18.8 ms); 2,000 in the window — 43 ms (+ 10,000 before:
   41 ms). The ledger's `finishedSince` filter took 5–6 s for 2,000 + 10,000 (an EXISTS per row and page), hence
   `changedSince`. Next levers if needed: one statement for every record's ledger rows, or the count only until opened.
@@ -135,7 +136,11 @@ type, state, field or column.
   `none`, and an older server's 404 is `none` (the entry hidden). The renderer reads it again each time main read
   決めること (`inbox:decideChanged`; no clock), and draws 「AI が済ませたもの n件」 at the bottom of 決めること
   (`AiDoneList`, closed at first; demo 第3.1版 F7): a row opens the contact's card (`card.open`), 「決めることに戻す」 sends
-  `tasks:act` with the listed action and version (`putBackAiDone`; 決めること is read again on main's own moments — never `watchDecide` from the press, which would watch a company again after a switch, Codex). Tests: `client/tests/decide-inbox.test.ts`,
+  `tasks:act` with the listed action and version, 「返事が要る」 the IPC `inbox:needsReply` with the listed version — its line
+  「返事のお願いにしました。AI が下書きを用意します」 (自動で進める off: 「…決めることから返事を書けます」) with ［連絡を開く］ and
+  ［取り消す］ = the 返事のお願い's `drop` with the note 「返事が要るを取り消しました」 at the version the press answered (then
+  「返事のお願いを取り消しました」; the row does not come back: work was made from it) — `ALREADY_MADE` says 「もう返事のお願いに
+  なっています」 with no ［取り消す］ (`putBackAiDone`, `undoNeedsReply`; 決めること is read again on main's own moments — never `watchDecide` from the press, which would watch a company again after a switch, Codex). Tests: `client/tests/decide-inbox.test.ts`,
   `decide-watch.test.ts` (the IPC gate, mutation-checked), `src/features/decide/api.test.ts`, `tests/ui/decide-inbox.spec.ts`.
 
 ## Still to settle in slice 3 (「見た。あとでやる」; Codex review 2)

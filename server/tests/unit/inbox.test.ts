@@ -51,7 +51,7 @@ import type { InboxSource } from '../../src/ports/inbox'
 import { ensureCoreTypes } from '../../src/services/record-index'
 import { createServiceRecordWriter, type RecordChange, type ServiceActor } from '../../src/services/record-engine'
 import { createIdentityService } from '../../src/services/identities'
-import { createInboxService, type InboxService } from '../../src/services/inbox'
+import { createInboxService, NEEDS_REPLY_NOTE, type InboxService } from '../../src/services/inbox'
 import { createRecordEngine, type RecordEngine } from '../../src/services/record-engine'
 import { createServerClock } from '../../src/services/server-clock'
 import { createDecideListService } from '../../src/services/decide-list'
@@ -191,7 +191,7 @@ beforeEach(() => {
   })
   roles.register({ id: 'fakemail', servings: [{ role: 'mail', operations: ['read', 'send'], capabilities: [] }], usable: async () => true })
   inbox = createInboxService({
-    companyData: source, clock, ids, writer,
+    companyData: source, clock, ids, writer, transactions: sqliteTransactions(conn),
     resolveAddress: (member, address) => identities.resolveAddress(member, address),
     roleOf,
     memberAddresses: () => MEMBERS.map(u => ({ userId: u, email: EMAILS[u] })),
@@ -631,7 +631,7 @@ describe('polling through the role, reconnecting', () => {
 
   it('no connector serving the mail role: nothing is read and the window stays', async () => {
     const lone = createInboxService({
-      companyData: source, clock: { now: () => new Date(nowMs).toISOString(), nowMs: () => nowMs }, ids: { newId: () => 'x', newToken: () => 'x' },
+      companyData: source, clock: { now: () => new Date(nowMs).toISOString(), nowMs: () => nowMs }, ids: { newId: () => 'x', newToken: () => 'x' }, transactions: sqliteTransactions(conn),
       writer: { create: () => { throw new Error('no') }, transition: () => { throw new Error('no') }, retitle: () => { throw new Error('no') } },
       resolveAddress: () => ({ ok: true, value: { person: [], company: [] } }), roleOf: () => 'member', memberAddresses: () => [], taskSettings: () => defaultTaskSettings(),
     })
@@ -1578,7 +1578,7 @@ describe('「AI が済ませたもの」 over the real inbox', () => {
 
     const a = aiDone('u-alice')
     expect(a.items.map(i => [i.title, i.why, i.putBack ?? null])).toEqual([
-      ['お礼', 'no_reply', null], ['宣伝', 'set_aside', 'take_up'], ['自動', 'automated', 'take_up'], ['メルマガ', 'bulk', 'take_up'],
+      ['お礼', 'no_reply', 'needs_reply'], ['宣伝', 'set_aside', 'take_up'], ['自動', 'automated', 'take_up'], ['メルマガ', 'bulk', 'take_up'],
     ])
     expect(a).toMatchObject({ available: true, total: 4, days: 7 })
     // Her own messages are hers alone: owner, admin and Bob see none of them.
@@ -1604,5 +1604,176 @@ describe('「AI が済ませたもの」 over the real inbox', () => {
     inbox.receive('a', 'u-alice', mail({ bulk: true }))
     inboxOff.add('a')
     expect(aiDone('u-alice')).toMatchObject({ available: false, items: [], total: 0 })
+  })
+})
+
+// 「返事が要る」 (inbox.md "返事が要る", owner decision 2026-12-03): on a message the AI closed as 「返事は要らない」 by itself, the
+// member's press makes a 返事のお願い for it (the message is not moved) — only theirs, only after that judgement, only once;
+// and the AI drafts it without ever ending it in that first 準備中.
+describe('返事が要る', () => {
+  const person = (u: string) => ({ id: u, kind: 'human' as const, source: null })
+  const aiDone = (userId: string) => createDecideListService({
+    companyData: source, clock: { now: () => new Date(nowMs).toISOString(), nowMs: () => nowMs },
+    actsFor: () => [], typeOff: () => false,
+  }).aiDone(m(userId))
+  const idOf = (subject: string) => interactions().find(r => handle().records.byIds([r.id])[0].title === subject)!.id
+  const judge = (id: string, outcome: string, who = 'u-alice', extra: Record<string, unknown> = {}) =>
+    ok(inbox.judge(m(who), AI(who), id, { expectedVersion: stateOf(id).version, outcome, reason: 'わけ', ...extra }))
+  const press = (id: string, who = 'u-alice', version = stateOf(id).version) => inbox.needsReply(m(who), id, { expectedVersion: version })
+  const requestsOf = (id: string) => handle().records.linksTo([id]).filter(l => l.name === 'interaction').map(l => l.sourceId)
+
+  it('makes her 返事のお願い in 準備中, placed like the message, due its 目安, made by her and told to nobody; the message stays', () => {
+    inbox.receive('a', 'u-alice', mail({ subject: 'お礼のご連絡', occurredAt: '2026-11-02T01:00:00.000Z' }))
+    const id = idOf('お礼のご連絡')
+    judge(id, 'no_reply')
+    const [item] = aiDone('u-alice').items
+    expect(item).toMatchObject({ recordId: id, why: 'no_reply', putBack: 'needs_reply' })
+    const before = stateOf(id)
+    told = []
+    const made = ok(inbox.needsReply(m('u-alice'), id, { expectedVersion: item.version }))
+    expect(made).toMatchObject({ interactionId: id, state: 'preparing', version: 1 })
+    const rr = made.replyRequestId
+    expect(stateOf(rr).state).toBe('preparing')
+    expect(handle().records.byIds([rr])[0].personalOwner).toBe('u-alice')
+    for (const u of ['u-bob', 'u-owner', 'u-admin']) expect(canRead(u, rr)).toBe(false)
+    const guideline = replyTarget('2026-11-02T01:00:00.000Z', defaultTaskSettings().reply, []).date
+    expect(fieldsOf(rr)).toMatchObject({ assignee: 'u-alice', next_actor: 'u-alice', due: guideline, guideline_due: guideline })
+    expect(handle().records.linksFrom([rr]).filter(l => l.name === 'interaction').map(l => l.targetId)).toEqual([id])
+    const [created] = handle().records.ledger(rr)
+    expect(created).toMatchObject({ action: 'create', actorId: 'u-alice', actorKind: 'human', note: NEEDS_REPLY_NOTE })
+    expect(notices()).toEqual([])
+    // The message itself: not moved, its judgement kept.
+    expect(stateOf(id)).toEqual(before)
+    // Work made from it: no longer something the AI dealt with alone.
+    expect(aiDone('u-alice').items).toEqual([])
+  })
+
+  it('her 自動で進める off: 対応中 at once (her turn; a create-only state)', () => {
+    autoRunOff.add('u-alice')
+    inbox.receive('a', 'u-alice', mail({ subject: 'ご案内' }))
+    const id = idOf('ご案内')
+    judge(id, 'no_reply')
+    const made = ok(press(id))
+    expect(made.state).toBe('open')
+    expect(stateOf(made.replyRequestId).state).toBe('open')
+    expect(fieldsOf(made.replyRequestId)).toMatchObject({ next_actor: 'u-alice' })
+  })
+
+  it('only once: a second press, or one after she took it back, answers ALREADY_MADE with the one she reads', async () => {
+    inbox.receive('a', 'u-alice', mail({ subject: '二度押し' }))
+    const id = idOf('二度押し')
+    judge(id, 'no_reply')
+    const made = ok(press(id))
+    expect(press(id)).toMatchObject({ ok: false, body: { code: 'ALREADY_MADE', replyRequestId: made.replyRequestId } })
+    // ［取り消す］: her 返事をしない at the version the press answered.
+    ok(await engine.act(m('u-alice'), person('u-alice'), made.replyRequestId, 'drop', { expectedVersion: made.version, note: '返事が要るを取り消しました' }))
+    expect(stateOf(made.replyRequestId).state).toBe('dropped')
+    expect(press(id)).toMatchObject({ ok: false, body: { code: 'ALREADY_MADE', replyRequestId: made.replyRequestId } })
+    expect(requestsOf(id)).toEqual([made.replyRequestId])
+  })
+
+  it('nobody else: another member, the owner, an admin get the missing answer; a department reader not its assignee is refused', () => {
+    inbox.receive('a', 'u-alice', mail({ subject: '本人だけ' }))
+    const id = idOf('本人だけ')
+    judge(id, 'no_reply')
+    const missing = inbox.needsReply(m('u-bob'), 'interaction-0000000000000000', { expectedVersion: 1 })
+    expect(missing).toMatchObject({ ok: false, body: { code: 'RECORD_NOT_FOUND' } })
+    for (const u of ['u-bob', 'u-owner', 'u-admin']) expect(press(id, u)).toEqual(missing)
+    // A department's message Bob took: Alice reads it (営業部) but it is not hers.
+    settings({ sharedAddresses: [{ address: 'info@acme.example', folder: '営業部' }] })
+    inbox.receive('a', 'u-alice', mail({ subject: '部署あて', to: [{ address: 'info@acme.example' }] }))
+    const dept = idOf('部署あて')
+    ok(inbox.claim(m('u-bob'), dept, { expectedVersion: 1 }))
+    judge(dept, 'no_reply', 'u-bob')
+    expect(press(dept, 'u-alice')).toMatchObject({ ok: false, body: { code: 'NOT_AI_NO_REPLY' } })
+    expect(press(dept, 'u-carol')).toEqual(missing)
+    // Bob's own: made in the department's place (Carol, who cannot read 営業部, cannot read it either).
+    const made = ok(press(dept, 'u-bob'))
+    const row = handle().records.byIds([made.replyRequestId])[0]
+    expect([row.folder, row.personalOwner]).toEqual(['営業部', null])
+    expect(canRead('u-carol', made.replyRequestId)).toBe(false)
+    expect(requestsOf(id)).toEqual([])
+  })
+
+  it('only after the AI\'s own 「返事は要らない」: never a task / reply judgement, a set-aside one, a thread we answered, a stale version', () => {
+    for (const s of ['タスク', '返事', '外した', '返信済み', '古い版']) inbox.receive('a', 'u-alice', mail({ subject: s }))
+    const task = engine.create(m('u-alice'), { id: 'u-alice', kind: 'ai', source: 'claude-code', conversationId: 'conv-1' },
+      { type: 'task', title: '見積を作る', personal: true, fields: { assignee: 'u-alice' }, links: { interaction: [idOf('タスク')] } })
+    if (!task.ok) throw new Error('task not made')
+    judge(idOf('タスク'), 'task', 'u-alice', { taskId: task.value.record.id })
+    expect(press(idOf('タスク'))).toMatchObject({ ok: false, body: { code: 'ALREADY_MADE' } })
+    judge(idOf('返事'), 'reply')
+    expect(press(idOf('返事'))).toMatchObject({ ok: false, body: { code: 'ALREADY_MADE' } })
+    judge(idOf('外した'), 'set_aside')
+    expect(press(idOf('外した'))).toMatchObject({ ok: false, body: { code: 'NOT_AI_NO_REPLY' } })
+    // Our reply reached the thread after the list was read (the message's version does not move): seen at the press.
+    const answered = idOf('返信済み')
+    judge(answered, 'no_reply')
+    const listed = stateOf(answered).version
+    handle().inbox.insertMessage({
+      channel: 'email', messageId: '<our-reply@acme.example>', interactionId: answered, direction: 'out',
+      occurredAt: new Date(nowMs).toISOString(), seenAt: new Date(nowMs).toISOString(), sourceRef: null, reporterId: 'u-alice',
+    })
+    expect(stateOf(answered).version).toBe(listed)
+    expect(press(answered, 'u-alice', listed)).toMatchObject({ ok: false, body: { code: 'NOT_AI_NO_REPLY' } })
+    const stale = idOf('古い版')
+    judge(stale, 'no_reply')
+    expect(press(stale, 'u-alice', stateOf(stale).version - 1)).toMatchObject({ ok: false, body: { code: 'VERSION_CONFLICT', version: stateOf(stale).version } })
+    expect(['返信済み', '古い版', '外した'].flatMap(s => requestsOf(idOf(s)))).toEqual([])
+  })
+
+  it('a message she closed herself (済んだ) is not the AI\'s doing', async () => {
+    inbox.receive('a', 'u-alice', mail({ subject: '自分で' }))
+    const own = idOf('自分で')
+    judge(own, 'unsure')
+    ok(await engine.act(m('u-alice'), person('u-alice'), own, 'settle', { expectedVersion: stateOf(own).version }))
+    expect(stateOf(own).state).toBe('handled')
+    expect(press(own)).toMatchObject({ ok: false, body: { code: 'NOT_AI_NO_REPLY' } })
+  })
+
+  it('the AI drafts it but never ends it in that first 準備中; after her reply (確かめ中) it may, as for any 返事のお願い', async () => {
+    const first = mail({ subject: '要る' })
+    inbox.receive('a', 'u-alice', first)
+    const id = idOf('要る')
+    judge(id, 'no_reply')
+    const rr = ok(press(id)).replyRequestId
+    const end = () => engine.act(m('u-alice'), AI('u-alice'), rr, 'ai_close', { expectedVersion: stateOf(rr).version, args: { close_reason: '要らない' } })
+    expect(await end()).toMatchObject({ ok: false, body: { code: 'ACTION_NOT_ALLOWED_IN_STATE' } })
+    expect(stateOf(rr).state).toBe('preparing')
+    // Her own reply in the thread: the AI checks it against the end condition, and may end it now.
+    inbox.receive('a', 'u-alice', mail({ references: [first.messageId], from: { address: 'alice@acme.example' }, to: [{ address: 'tanaka@client.example' }], outgoing: true }))
+    expect(stateOf(rr).state).toBe('checking')
+    ok(await end())
+    expect(stateOf(rr).state).toBe('closed')
+    // One the AI's judgement made is unchanged: the AI may end it in 準備中.
+    inbox.receive('a', 'u-alice', mail({ subject: 'AI が作った' }))
+    const byAi = judge(idOf('AI が作った'), 'reply').replyRequestId!
+    ok(await engine.act(m('u-alice'), AI('u-alice'), byAi, 'ai_close', { expectedVersion: stateOf(byAi).version, args: { close_reason: '済んでいた' } }))
+  })
+
+  it('the AI may hand it over early in its first 準備中', async () => {
+    inbox.receive('a', 'u-alice', mail({ subject: '先に渡す' }))
+    const id = idOf('先に渡す')
+    judge(id, 'no_reply')
+    const rr = ok(press(id)).replyRequestId
+    ok(await engine.act(m('u-alice'), AI('u-alice'), rr, 'hand_over', { expectedVersion: 1, note: '下書きは作れませんでした' }))
+    expect(stateOf(rr).state).toBe('open')
+  })
+
+  it('after the clock\'s 返事の見込み put it back in 準備中 (a nudge), it is any 返事のお願い: the AI may end it', async () => {
+    inbox.receive('a', 'u-alice', mail({ subject: '待つ' }))
+    const id = idOf('待つ')
+    judge(id, 'no_reply')
+    const rr = ok(press(id)).replyRequestId
+    ok(await engine.act(m('u-alice'), person('u-alice'), rr, 'take_over', { expectedVersion: stateOf(rr).version }))
+    ok(await engine.act(m('u-alice'), person('u-alice'), rr, 'await_reply', { expectedVersion: stateOf(rr).version, args: { waiting_on: '田中さんの返事' } }))
+    ok(await engine.act(m('u-alice'), person('u-alice'), rr, 'set_wait_until', { expectedVersion: stateOf(rr).version, args: { wait_until: '2026-11-05' } }))
+    nowMs = Date.parse('2026-11-06T00:01:00.000Z')
+    await createServerClock({
+      companyIds: () => ['a'], companyData: source, clock: { now: () => new Date(nowMs).toISOString(), nowMs: () => nowMs }, writer: serviceWriter,
+      notifications: { sweep: () => 0 }, autoRunFor: () => true, timeZoneOf: () => 'Asia/Tokyo', yieldNow: async () => {}, log: () => {},
+    }).runOnce()
+    expect(stateOf(rr).state).toBe('preparing')
+    ok(await engine.act(m('u-alice'), AI('u-alice'), rr, 'ai_close', { expectedVersion: stateOf(rr).version, args: { close_reason: '返事が来ていた' } }))
   })
 })

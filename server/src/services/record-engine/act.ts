@@ -15,6 +15,7 @@ import { currentTypes } from '../record-index'
 import { RECORD_NOT_FOUND, RECORDS_DISABLED } from '../records'
 import { acceptanceOf, argDefaultOf, argDefaultValue, isActorArg } from '../../../shared/core/core-types'
 import { DEFAULT_COMPANY_TIME_ZONE } from '../../../shared/core/calendar'
+import { actionRefusedByHistory } from '../../../shared/core/interaction-closure'
 import { applyAcceptance } from './acceptance'
 import { followLinkName, followWords, placeWithin, WIDER_THAN_BUNDLE } from './bundle-place'
 import { linkAllowed, type RecordReader } from '../record-access'
@@ -353,7 +354,10 @@ export function acting(ctx: EngineContext) {
 
       const current = stateOf(records, row, def)
       // Duty 1: from the current state?
-      if (action.from && (current.state === null || !action.from.includes(current.state))) {
+      // …and what the core says of the record's history (interaction-closure.ts: the AI never ends a person's 「返事が要る」
+      // in its first 準備中) — answered as a wrong state. Not asked in `whoMay`: the one rule is about an AI-only action.
+      if ((action.from && (current.state === null || !action.from.includes(current.state)))
+        || actionRefusedByHistory(row.type, actionName, current.state, () => records.ledger(row.id))) {
         return conflict('いまの状態ではこの操作はできません', 'ACTION_NOT_ALLOWED_IN_STATE', { state: current.state })
       }
       // Duty 2: who?

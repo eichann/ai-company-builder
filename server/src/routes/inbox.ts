@@ -11,6 +11,8 @@
  *   GET  /inbox/set-aside                     「やることにしなかった一覧」 (own)
  *   GET  /inbox/department                    部署の番: shared-address messages the member reads, untaken
  *   POST /inbox/items/:recordId/claim         { expectedVersion } 引き受ける
+ *   POST /inbox/items/:recordId/needs-reply   { expectedVersion } 返事が要る: a 返事のお願い for a message the AI closed
+ *                                             as 「返事は要らない」 (inbox.md "返事が要る")
  *   GET  /inbox/items/:recordId/contact       「連絡」1枚: the contact, its 返事のお願い and やること as the member reads them
  *   POST /inbox/items/:recordId/finish        { interaction, replyRequest } the 返事のお願い's end + 「済んだ」, both or neither
  *   POST /inbox/items/:recordId/finish/undo   { interaction?, replyRequest } that finish taken back, both or neither
@@ -67,6 +69,11 @@ inboxRoute.get('/inbox/department', companyMember, async (c) => {
 inboxRoute.post('/inbox/items/:recordId/claim', companyMember, serviceBody, async (c) => {
   const m = c.var.member
   return answer(c, inbox.claim(m, c.req.param('recordId'), c.var.body))
+})
+
+inboxRoute.post('/inbox/items/:recordId/needs-reply', companyMember, serviceBody, async (c) => {
+  const m = c.var.member
+  return answer(c, inbox.needsReply(m, c.req.param('recordId'), c.var.body))
 })
 
 inboxRoute.get('/inbox/items/:recordId/contact', companyMember, async (c) => {

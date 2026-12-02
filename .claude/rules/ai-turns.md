@@ -142,7 +142,8 @@ turns").
   title and first message (`minutesId` link or not; it gets the company's 「使う機能」 and asks
   nothing of a feature that is off, `records.md` "Features on and off"), and its `tools`. Today: `minutes-reading.ts`,
   `inbox-triage.ts` (lane B, B4: an `interaction` in 届いた, `inbox.md`), `follow-up.ts` (lane B,
-  B5: a `reply_request` in 準備中 / 確かめ中; `claim.from` may list several states only without a
+  B5: a `reply_request` in 準備中 / 確かめ中 — one a person made with 「返事が要る」 (`inbox.md`) too: in its first
+  準備中 the engine refuses `ai_close` (`actionRefusedByHistory`), the run drafts it or hands it over; `claim.from` may list several states only without a
   start mark, `claimStates`), `reply-check.ts` (lane B, owner FB #19: an `interaction` in
   「返事のあとを確かめる」 after the member's own reply — `inbox_read` and `inbox_reply_check` only,
   `inbox.md`), `task-wait-over.ts` (lane C: a task the clock's 「見込みの日時が過ぎた」 put in 準備中, below). A type with no start mark

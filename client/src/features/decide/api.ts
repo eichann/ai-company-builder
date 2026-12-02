@@ -1,7 +1,7 @@
 // The new 受け箱's access to the main process (src/shared/ipc/electron-api.ts): one small read port. Main reads
 // 「決めること」 with the member's session on the title bar's watcher's moments, only while the switch is on here.
 import type { ElectronPort } from '../../shared/ipc/electron-api'
-import { AI_DONE_NONE, DECIDE_NONE, type AiDoneState, type DecideState } from '../../../shared/decide-inbox'
+import { AI_DONE_NONE, DECIDE_NONE, NEEDS_REPLY_UNDO_NOTE, type AiDoneState, type DecideState } from '../../../shared/decide-inbox'
 import type { AiDoneItemView } from '../../../../shared/types/decide-list'
 
 export type DecideReads = ElectronPort<'watchDecide' | 'getDecideState' | 'onDecideChanged'>
@@ -41,19 +41,50 @@ export async function getAiDone(companyId: string, reads: AiDoneReads = window.e
 }
 
 /**
- * 「決めることに戻す」: the type's own person action the server listed for the row (`take_up` 「やることにする」), at the
- * version it listed — the server decides (who, the state, the version); after it the AI may not set it aside again.
- * 決めること is read again on main's own moments (the records signal the write brings): never `watchDecide` from here,
- * which would make a company watched again after a company change or the switch going off while the press ran (Codex).
+ * A row's press, by what the server listed (`putBack`): `take_up` 「決めることに戻す」 is the type's own 「やることにする」 at
+ * the listed version (back to 届いた; after it the AI may not set it aside again); `needs_reply` 「返事が要る」 makes a 返事のお願い
+ * for that message (`inbox:needsReply`; the message is not moved, the AI does not judge the need again). The server decides
+ * every press. 決めること is read again on main's own moments (the records signal the write brings): never `watchDecide` from
+ * here, which would make a company watched again after a company change or the switch going off while the press ran (Codex).
  */
-export type AiDonePutBack = ElectronPort<'actOnTask'>
+export type AiDonePutBack = ElectronPort<'actOnTask' | 'markNeedsReply'>
 
-export async function putBackAiDone(companyId: string, item: AiDoneItemView, writes: AiDonePutBack = window.electronAPI): Promise<string | null> {
-  if (!item.putBack) return 'この連絡は戻せません。'
+/** What a press did: put back, a 返事のお願い made (with what its ［取り消す］ needs), or the words why not. */
+export type PutBackDone =
+  | { ok: true; kind: 'take_up' }
+  | { ok: true; kind: 'needs_reply'; replyRequestId: string; version: number; state: 'preparing' | 'open' }
+  | { ok: false; words: string }
+
+const OFFLINE_WORDS = 'サーバーとつながっていません。もう一度お試しください。'
+
+export async function putBackAiDone(companyId: string, item: AiDoneItemView, writes: AiDonePutBack = window.electronAPI): Promise<PutBackDone> {
+  if (!item.putBack) return { ok: false, words: 'この連絡は戻せません。' }
   try {
+    if (item.putBack === 'needs_reply') {
+      const r = await writes.markNeedsReply(companyId, item.recordId, item.version)
+      if (r.success) return { ok: true, kind: 'needs_reply', replyRequestId: r.result.replyRequestId, version: r.result.version, state: r.result.state }
+      if (r.offline) return { ok: false, words: OFFLINE_WORDS }
+      if (r.code === 'ALREADY_MADE') return { ok: false, words: r.replyRequestId ? 'もう返事のお願いになっています。' : r.error }
+      if (r.code === 'VERSION_CONFLICT') return { ok: false, words: 'ほかで変わりました。もう一度開いてください。' }
+      return { ok: false, words: r.error }
+    }
     const r = await writes.actOnTask(companyId, item.recordId, { action: item.putBack, expectedVersion: item.version })
-    return r.success ? null : r.offline ? 'サーバーとつながっていません。もう一度お試しください。' : r.error
+    return r.success ? { ok: true, kind: 'take_up' } : { ok: false, words: r.offline ? OFFLINE_WORDS : r.error }
   } catch {
-    return '戻せませんでした。もう一度お試しください。'
+    return { ok: false, words: '戻せませんでした。もう一度お試しください。' }
+  }
+}
+
+/**
+ * ［取り消す］ after 「返事が要る」: the 返事のお願い's own 返事をしない (`drop`, its note required) at the version the press answered
+ * — never a later one, so whatever the AI or another PC did to it since is not undone (the server refuses). The row does
+ * not come back (work was made from it); the 返事のお願い's card keeps 「やり直す」. Null when done, else the words.
+ */
+export async function undoNeedsReply(companyId: string, done: { replyRequestId: string; version: number }, writes: Pick<AiDonePutBack, 'actOnTask'> = window.electronAPI): Promise<string | null> {
+  try {
+    const r = await writes.actOnTask(companyId, done.replyRequestId, { action: 'drop', expectedVersion: done.version, note: NEEDS_REPLY_UNDO_NOTE })
+    return r.success ? null : r.offline ? OFFLINE_WORDS : r.error
+  } catch {
+    return '取り消せませんでした。もう一度お試しください。'
   }
 }

@@ -33,6 +33,7 @@ import {
 } from '../../shared/core/intake-settings'
 import { normalizeEmail } from '../../shared/core/mail'
 import { BUILTIN_NOTIFICATION_SENDERS, notificationServiceOf, type ConnectedNotifier } from '../../shared/core/notification-senders'
+import { aiClosedAsNoReply, WORK_FROM_MESSAGE_TYPES } from '../../shared/core/interaction-closure'
 import { findPrivateScope } from '../../shared/core/permissions'
 import type { LedgerValue } from '../../shared/core/record-ledger'
 import { isDateValue } from '../../shared/core/record-types'
@@ -40,13 +41,14 @@ import { RECORD_ID_RE } from '../../shared/core/records'
 import { replyTarget, type TaskSettings } from '../../shared/core/task-settings'
 import {
   INBOX_AI_TITLE_MAX, INBOX_CHANNELS, INBOX_NO_SUBJECT, type IncomingMessage, type IncomingParty, type InboxChannel, type InboxItemView, type InboxJudgementResult,
-  type InboxReplyCheckResult,
+  type InboxNeedsReplyResult, type InboxReplyCheckResult,
   type InboxSettingsView, type InboxStatus, type IntakeOutcome, type SetAsideItem, type SetAsideList,
 } from '../../shared/types/inbox'
 import type { RecordSummary } from '../../shared/types/records'
 import type { Clock, IdGenerator } from '../ports/clock'
 import type { CompanyData, CompanyDataSource } from '../ports/company-data'
 import type { InboxSource } from '../ports/inbox'
+import type { Transactions } from '../ports/transactions'
 import type { RecordRow } from '../ports/records'
 import { hasFullAccess, type Member } from './access'
 import { ok, refuse, type Outcome } from './outcome'
@@ -64,6 +66,12 @@ export const NOT_UNCLAIMED = { error: 'この連絡はもう誰かが引き受�
 export const NOT_FROM_THIS_REPLY = { error: 'この連絡から作った、あなたが担当でまだ終わっていないタスクだけを扱えます', code: 'NOT_FROM_THIS_REPLY' }
 export const NEEDS_CHECK = { error: '「確かめてから」のタスクは、確かめる人の OK で完了します。open にしてください', code: 'NEEDS_CHECK' }
 const VERSION_CONFLICT = { error: 'ほかの人が先に変えました。最新の状態を見てからもう一度お試しください', code: 'VERSION_CONFLICT' }
+/** 「返事が要る」 on a message that is not one the AI closed as 「返事は要らない」 by itself, or not the member's own. */
+export const NOT_AI_NO_REPLY = { error: 'この連絡は、AI が「返事は要らない」とした、あなたの連絡ではありません', code: 'NOT_AI_NO_REPLY' }
+/** 「返事が要る」 on a message something was already made from (a 返事のお願い, a task). */
+export const ALREADY_MADE = { error: 'この連絡からは、もう返事のお願いかタスクができています', code: 'ALREADY_MADE' }
+/** The 返事のお願い's first entry when the member made it with 「返事が要る」. */
+export const NEEDS_REPLY_NOTE = '返事が要るとしました'
 
 /** Limits of what the inbox keeps from a message (no body is ever kept). */
 export const INBOX_LIMITS = {
@@ -128,6 +136,8 @@ export interface InboxDeps {
   enabled?: (companyId: string) => boolean
   clock: Clock
   ids: IdGenerator
+  /** 「返事が要る」 checks and creates in one transaction (inbox.md "返事が要る"). */
+  transactions: Transactions
   writer: Pick<ServiceRecordWriter, 'create' | 'transition' | 'retitle'>
   /** 名寄せ (identity.md): the 相手 an address is, as that member may see it. */
   resolveAddress: (member: Member, address: string) => Outcome<{ person: string[]; company: string[] }>
@@ -293,6 +303,21 @@ export function createInboxService(deps: InboxDeps) {
     return handle.records.candidates({ types: ['reply_request'], link: { name: 'interaction', id: interactionId } }, 50)
       .map(r => ({ id: r.id, ...fieldsOf(handle, r.id) }))
       .filter(r => r.state !== 'closed' && r.state !== 'dropped')
+  }
+
+  /**
+   * What every 返事のお願い made for this message starts with, whoever makes it (the AI's judgement, the member's 「返事が要る」):
+   * the message's place (never wider), when it came, the company's 目安 for it, and its links — the message, its まとまり,
+   * the 相手 (名寄せ again: a 相手 made since the message came is found now, identity.md resolveAddress).
+   */
+  function replyRequestBase(member: Member, handle: CompanyData, row: RecordRow, fields: Record<string, LedgerValue>) {
+    const settings = deps.taskSettings(member.companyId)
+    const occurred = str(fields.occurred_at) ?? clock.now()
+    const guideline = replyTarget(occurred, settings.reply, settings.companyHolidays.map(h => h.date)).date
+    const links = handle.records.linksFrom([row.id])
+    const linked = (name: string) => links.filter(l => l.name === name && l.targetId).map(l => l.targetId as string).slice(0, 1)
+    const counterpart = linked('counterpart').length > 0 ? linked('counterpart') : counterpartOf(member, str(fields.from_address))
+    return { place: placeOfRow(row), occurred, guideline, links: { interaction: [row.id], counterpart, bundle: linked('bundle') } }
   }
 
   /** The assignee of the task a 返事のお願い came from (its `task` link: a mail we sent first from a task), if any. */
@@ -1256,21 +1281,15 @@ export function createInboxService(deps: InboxDeps) {
         if (existing) {
           replyRequestId = existing.id
         } else {
-          const settings = deps.taskSettings(member.companyId)
-          const occurred = str(cur.fields.occurred_at) ?? clock.now()
-          const guideline = replyTarget(occurred, settings.reply, settings.companyHolidays.map(h => h.date)).date
-          const links = handle.records.linksFrom([recordId])
-          const linked = (name: string) => links.filter(l => l.name === name && l.targetId).map(l => l.targetId as string).slice(0, 1)
-          // 名寄せ again: a 相手 made since the message came is found now (identity.md resolveAddress).
-          const counterpart = linked('counterpart').length > 0 ? linked('counterpart') : counterpartOf(member, str(cur.fields.from_address))
+          const base = replyRequestBase(member, handle, found.row, cur.fields)
           const made = deps.writer.create(member.companyId, {
             type: 'reply_request', title: title || found.row.title,
-            ...placeOfRow(found.row),
+            ...base.place,
             fields: {
-              assignee: member.userId, occurred_at: occurred, end_condition: endCondition || null,
-              due: typeof body.deadline === 'string' ? body.deadline : guideline, guideline_due: guideline, due_note: deadlineNote || null,
+              assignee: member.userId, occurred_at: base.occurred, end_condition: endCondition || null,
+              due: typeof body.deadline === 'string' ? body.deadline : base.guideline, guideline_due: base.guideline, due_note: deadlineNote || null,
             },
-            links: { interaction: [recordId], counterpart, bundle: linked('bundle') },
+            links: base.links,
             actor, note: reason,
             // 「準備中」 is the AI's turn (the reply's draft): the person hears of it when it is handed over.
             quiet: true,
@@ -1294,6 +1313,59 @@ export function createInboxService(deps: InboxDeps) {
         deps.writer.retitle(member.companyId, recordId, SUBJECT_NONE, aiTitle)
       }
       return ok({ interactionId: recordId, state: to, replyRequestId, taskId, ...(alreadyReplied ? { alreadyReplied: true } : {}) })
+    },
+
+    /**
+     * 「返事が要る」 (owner decision 2026-12-03, inbox.md "返事が要る"): on a message of 「AI が済ませたもの」 the AI closed as
+     * 「返事は要らない」, the member decides a reply is needed — a 返事のお願い for it, made by the member (actor human, note
+     * 「返事が要るとしました」, told to nobody), placed like the message, 目安 as its due; in 準備中 when their 自動で進める is
+     * on (the AI drafts it, never judging the need again: interaction-closure.ts `actionRefusedByHistory`), else 対応中
+     * (their turn at once). The message itself is not moved. Unreadable → the missing record's 404; readable but not
+     * the assignee's, or not closed so by the AI (`aiClosedAsNoReply`, the list's own rule) → 409 NOT_AI_NO_REPLY; another
+     * version → 409 VERSION_CONFLICT; anything already made from it → 409 ALREADY_MADE (with the 返事のお願い's id only when
+     * the member reads it). Checked and made in one transaction: two presses never make two, and a reply of ours that
+     * reached the thread since the list (the message's version does not move) is seen.
+     */
+    needsReply(member: Member, recordId: string, body: unknown): Outcome<InboxNeedsReplyResult> {
+      const handle = handleOf(member.companyId)
+      if (!handle.records.settings().enabled) return disabled()
+      if (!featureOn(member.companyId)) return featureOff()
+      const state = (deps.autoRunFor?.(member.companyId, member.userId) ?? true) ? 'preparing' : 'open'
+      return deps.transactions.run((): Outcome<InboxNeedsReplyResult> => {
+        const found = readable(member, recordId, 'interaction')
+        if (!found) return notFound()
+        const expected = isObject(body) ? body.expectedVersion : undefined
+        if (typeof expected !== 'number' || !Number.isInteger(expected)) return refuse('bad-request', 'expectedVersion が要ります', { code: 'BAD_REQUEST' })
+        const cur = fieldsOf(handle, recordId)
+        if (cur.fields.assignee !== member.userId) return refuse('conflict', NOT_AI_NO_REPLY.error, { code: NOT_AI_NO_REPLY.code })
+        if (cur.version !== expected) return refuse('conflict', VERSION_CONFLICT.error, { code: VERSION_CONFLICT.code, version: cur.version })
+        // Everything made from it, whoever reads it and in any state (never capped): one 返事のお願い per message.
+        const madeLinks = handle.records.linksTo([recordId]).filter(l => l.name === 'interaction' && l.targetId === recordId)
+        const made = handle.records.byIds([...new Set(madeLinks.map(l => l.sourceId))])
+          .filter(r => r.removedAt === null && WORK_FROM_MESSAGE_TYPES.includes(r.type))
+        if (made.length > 0) {
+          const reader = recordReader(member, handle.scopes.listWithRules())
+          const own = made.find(r => r.type === 'reply_request' && reader.record(r))
+          return refuse('conflict', ALREADY_MADE.error, { code: ALREADY_MADE.code, ...(own ? { replyRequestId: own.id } : {}) })
+        }
+        const closed = aiClosedAsNoReply({
+          state: cur.state, entries: handle.records.ledger(recordId), assignee: member.userId, madeWork: false,
+          repliedInThread: () => handle.inbox.messagesOf(recordId).some(m => m.direction === 'out'),
+        })
+        if (!closed) return refuse('conflict', NOT_AI_NO_REPLY.error, { code: NOT_AI_NO_REPLY.code })
+        const base = replyRequestBase(member, handle, found.row, cur.fields)
+        const created = deps.writer.create(member.companyId, {
+          type: 'reply_request', title: found.row.title,
+          ...base.place,
+          fields: { assignee: member.userId, occurred_at: base.occurred, due: base.guideline, guideline_due: base.guideline },
+          links: base.links,
+          actor: { id: member.userId, kind: 'human', source: null }, note: NEEDS_REPLY_NOTE, state,
+          // The member pressed it: nobody else to tell (準備中 is the AI's turn; 対応中 is theirs, on their screen now).
+          quiet: true,
+        })
+        if (!created.ok) return refuse('conflict', '返事のお願いを作れませんでした', { code: 'NOT_CREATED', reason: created.reason })
+        return ok({ interactionId: recordId, replyRequestId: created.record.id, state, version: created.entry.version })
+      })
     },
 
     /**

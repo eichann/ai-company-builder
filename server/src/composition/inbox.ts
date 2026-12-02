@@ -107,6 +107,7 @@ export function wireInboxLane(deps: InboxLaneDeps) {
     companyData: deps.companyData,
     clock: deps.clock,
     ids: deps.ids,
+    transactions: deps.transactions,
     writer: deps.serviceRecords,
     resolveAddress: (member, address) => identities.resolveAddress(member, address),
     roleOf: deps.roleOf,
