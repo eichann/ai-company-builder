@@ -77,6 +77,7 @@ import type { AiTurnItemsView } from '../../shared/ai-turns'
 import { DETACH_FAILED, detachOutcome } from '../../shared/consultation-links'
 import { useNotices, useOpenTasksRequest } from '../features/notifications/hooks/useNotices'
 import { useInboxSlot } from '../features/inbox/hooks/useInboxSlot'
+import { useDecideSlot } from '../features/decide/hooks/useDecideSlot'
 import { useInsightsSlot } from '../features/insights/hooks/useInsightsSlot'
 import { useTomariSlot } from '../features/tomari/hooks/useTomariSlot'
 import { WatchCharacter } from '../features/watch/components/WatchCharacter'
@@ -657,6 +658,9 @@ export function AppShell({ bottomPanel, inboxNewsSince }: AppShellProps = {}) {
     characterPress: tomari.calls?.talkFromCharacter,
     asked: tomari.asked.panel ? <>{tomari.asked.since}{tomari.asked.panel}</> : null,
   })
+  // The new 受け箱 (features/decide; notifications.md "The new 受け箱"): this PC's switch per company, drawn in the destination
+  // frame only. Off = today's screens exactly.
+  const decide = useDecideSlot({ companyId: currentCompany?.id, destinationFrame: frame === 'destinations', store: localStore() })
   const inbox = useInboxSlot({
     // From a department not downloaded here (its prompt hides the middle and the list), 全社 shows what was opened.
     companyId: currentCompany?.id, notices, features,
@@ -781,6 +785,7 @@ export function AppShell({ bottomPanel, inboxNewsSince }: AppShellProps = {}) {
           showCalendar={features.meetings}
           meetingActions={meetings.taskListActions}
           onShowTable={() => showRecordsTable('task')}
+          newInbox={decide.taskList}
         />
         </div>
         </div>
@@ -873,6 +878,7 @@ export function AppShell({ bottomPanel, inboxNewsSince }: AppShellProps = {}) {
       ) : undefined}
       onResetLayout={resetLayout}
       frameSwitch={{ ...frameSwitch(frame), onSwitch: chooseFrame }}
+      newInboxSwitch={decide.menu}
       layoutControls={<LayoutControls leftShown={!hidden.has('fileTree')} chatShown={!hidden.has('chat')}
         onToggleLeft={toggleLeft} onToggleChat={toggleChat} />}
       inbox={inbox?.titleBarButton}

@@ -5,7 +5,8 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import type { TaskListItem } from '../../../shared/tasks'
-import { askedByOthers, bundleListWord, bundlePlacesOf, companyNow, mayMakePrivateBundle, privateBundleFolderNames, companyPathOf, dueText, dueWhen, listEvents, listRows, listSections, listShownFor, keptTaskTabFacts, taskTabShown, filterByTag, linkCandidates, meetingRowText, nextCard, nextMondayDue, overdueFixes, postponeChoices, workOrder } from './model'
+import { askedByOthers, bundleListWord, bundlePlacesOf, companyNow, mayMakePrivateBundle, privateBundleFolderNames, companyPathOf, dueText, dueWhen, listEvents, listRows, listSections, listShownFor, keptTaskTabFacts, taskTabShown, filterByTag, linkCandidates, meetingRowText, nextCard, nextMondayDue, overdueFixes, postponeChoices, turnSectionsForNewInbox, workOrder } from './model'
+import type { RowMark } from '../../../shared/decide-inbox'
 import type { TaskCardData, TaskCardResult } from '../../../shared/task-card'
 
 // The card is no longer remounted per version (tasks-ui.md), so two reads can race: an older answer
@@ -259,4 +260,24 @@ test('the work order is the rows on screen top to bottom: folded parts only once
   assert.deepEqual(closed, ['acc', 'today', 'soon', 'ai'])
   const opened = new Set(['someday', 'group:g'])
   assert.deepEqual(workOrder(sections, key => opened.has(key)), ['acc', 'today', 'soon', 'm1', 'm2', 'ai', 'someday'])
+})
+
+// The new 受け箱 (tasks-ui.md "The list with the new 受け箱"): 引き受け待ち is the 受け箱's ③, never a row here; a row with a
+// mark (⑦, handed in by record id) comes first in 今日 whatever its due; the rest by when; 待っている holds the AI's and others'.
+test('the new 受け箱\'s やること: no 引き受け待ち, the marked row first in 今日, 自分の番 / 待っている / 終わった', () => {
+  const marks = new Map<string, RowMark>([['back-late', { tone: 'back', words: '案ができました' }]])
+  const sections = turnSectionsForNewInbox([
+    item('acc', 'acceptance', null), item('back-late', 'mine', '2026-11-20'), item('due-today', 'mine', '2026-11-05'),
+    item('late', 'mine', '2026-11-03'), item('soon', 'mine', '2026-11-06'), { ...item('far', 'mine', '2026-12-10'), resting: true },
+    item('someday', 'mine', null), item('ai', 'ai', null), item('other', 'others', '2026-11-07'), item('done', 'done', null),
+  ], [], NOW, marks)
+  const where = Object.fromEntries(sections.map(s => [s.key, s.items.map(i => i.id)]))
+  assert.deepEqual(where, {
+    overdue: ['late'], today: ['back-late', 'due-today'], next: ['soon', 'far'], someday: ['someday'], waiting: ['other', 'ai'], done: ['done'],
+  })
+  assert.deepEqual(sections.map(s => s.group), ['mine', 'mine', 'mine', 'mine', 'waiting', 'done'])
+  assert.equal(sections.find(s => s.key === 'done')?.foldable, true)
+  // Without a mark the same row goes by its due (the mark is the only thing that lifts it).
+  const plain = turnSectionsForNewInbox([item('back-late', 'mine', '2026-11-20')], [], NOW, new Map())
+  assert.deepEqual(plain.map(s => s.key), ['next'])
 })

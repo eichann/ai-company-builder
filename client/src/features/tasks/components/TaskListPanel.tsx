@@ -1,6 +1,6 @@
 // Over ~300 lines on purpose: every press of the list (☑, 引き受ける, まとまり, 期限切れ's まとめて直す) shares its busy and
 // message state and the list's reload; split, each would need them handed back.
-import { Fragment, useMemo, useState } from 'react'
+import { Fragment, useMemo, useState, type ReactNode } from 'react'
 import { CaretDown, CaretRight, Briefcase, Table } from '@phosphor-icons/react'
 import type { AiTurnItemsView } from '../../../../shared/ai-turns'
 import { meetingBundleWords, type TaskActInput, type TaskCreateInput, type TaskListData, type TaskListItem } from '../../../../shared/tasks'
@@ -9,7 +9,8 @@ import { actOnTask, createTask, declineMeetingBundle, linkMeetingBundle, undoTas
 import { useLinkDrop } from '../../../shared/hooks/useLinkDrop'
 import { LinkDropNotice } from '../../../shared/ui/LinkDropNotice'
 import { useCalendarToday } from '../hooks/useCalendarToday'
-import { bundleListWord, companyNow, departmentBundleKind, dueText, filterByTag, listEvents, listRows, listSections, nextMondayDue, tagCounts, workOrder, type ListMode, type ListRow, type ListSection } from '../model'
+import { bundleListWord, companyNow, departmentBundleKind, dueText, filterByTag, listEvents, listRows, listSections, nextMondayDue, tagCounts, turnSectionsForNewInbox, workOrder, type ListGroup, type ListMode, type ListRow, type ListSection } from '../model'
+import type { RowMark } from '../../../../shared/decide-inbox'
 import { commandArea } from '../../../shared/commands/commands'
 import { workListRef } from '../../../shared/lib/workThrough'
 import { WorkThroughNotice } from '../../../shared/ui/WorkThrough'
@@ -59,10 +60,18 @@ interface Props {
   localFiles?: boolean
   /** ［表で見る］: 「記録の一覧」 in the middle (AppShell; absent = no button). */
   onShowTable?: () => void
+  /**
+   * The new 受け箱 is on (AppShell; tasks-ui.md "The list with the new 受け箱"): 番ごと is 自分の番 / 待っている / 終わった in
+   * one-line rows, without 引き受け待ち; `marks` are ⑦'s, by record id. Absent = today's list exactly.
+   */
+  newInbox?: { marks: ReadonlyMap<string, RowMark> }
 }
 
+const GROUP_TITLE: Record<ListGroup, string> = { mine: '自分の番', waiting: '待っている', done: '終わった' }
+const GROUP_HEAD = 'flex w-full items-center gap-1.5 px-2.5 pb-0.5 text-small font-semibold text-text'
+
 /** The task list tab (やること): the list; an item opens in a tab in the middle (records and files share the tabs). */
-export function TaskListPanel({ companyId, rootPath, list, aiTurns, activeRecordId = null, onOpen, meetingActions, onConsult, askFolder = null, onCompleted, showCalendar = true, localFiles = false, onShowTable }: Props) {
+export function TaskListPanel({ companyId, rootPath, list, aiTurns, activeRecordId = null, onOpen, meetingActions, onConsult, askFolder = null, onCompleted, showCalendar = true, localFiles = false, onShowTable, newInbox }: Props) {
   const [choosing, setChoosing] = useState<TaskListItem | null>(null)
   const [mode, setMode] = useState<ListMode>('turn')
   const [tag, setTag] = useState<string | null>(null)
@@ -86,7 +95,11 @@ export function TaskListPanel({ companyId, rootPath, list, aiTurns, activeRecord
   const meetingWords = meetingBundleWords(deptKind?.name ?? 'プロジェクト')
   // 「〇〇ごと」: the kinds in the member's list; with none linked, the department on screen's kind.
   const bundleWord = useMemo(() => bundleListWord(items, deptKind?.name ?? kinds?.core.name), [items, deptKind, kinds])
-  const sections = useMemo(() => listSections(filterByTag(items, shownTag), events, mode, now, deptKind?.name ?? kinds?.core.name), [items, events, mode, now, shownTag, deptKind, kinds])
+  const marks = newInbox?.marks
+  const lines = !!newInbox && mode === 'turn'
+  const sections = useMemo(() => (lines && marks
+    ? turnSectionsForNewInbox(filterByTag(items, shownTag), events, now, marks)
+    : listSections(filterByTag(items, shownTag), events, mode, now, deptKind?.name ?? kinds?.core.name)), [lines, marks, items, events, mode, now, shownTag, deptKind, kinds])
   // What ↑ ↓ go over and 「3 / 11」 counts: the rows on screen (tasks-ui.md "Working through a list").
   const order = useMemo(() => workOrder(sections, key => unfolded[key] === true), [sections, unfolded])
   const aiOf = (id: string) => aiTurns?.items.find(i => i.recordId === id) ?? null
@@ -244,6 +257,7 @@ export function TaskListPanel({ companyId, rootPath, list, aiTurns, activeRecord
         onDrop={i.type === 'task' && i.turn !== 'done' ? e => { setMessage(null); return linkDrop.drop(i.id, e) } : null}
         onConsult={i.type === 'task' && onConsult ? () => onConsult({ id: i.id, title: i.title }) : null}
         extra={extra}
+        line={lines ? { mark: marks?.get(i.id) } : undefined}
       />
       {dropNotice(i.id)}
       </Fragment>
@@ -287,6 +301,33 @@ export function TaskListPanel({ companyId, rootPath, list, aiTurns, activeRecord
         {open && <div className="space-y-0.5">{s.events.map(e => <EventRow key={e.event.id} e={e} />)}{listRows(s.items).map(listRow)}</div>}
       </section>
     )
+  }
+
+  // The new 受け箱's 番ごと: each part's heading over its sections; 終わった folded under its own heading.
+  const grouped = (): ReactNode[] => {
+    const out: ReactNode[] = []
+    let last: ListGroup | undefined
+    for (const s of sections) {
+      const g = s.group ?? 'mine'
+      if (g !== last) {
+        last = g
+        const count = sections.filter(x => (x.group ?? 'mine') === g).reduce((n, x) => n + x.items.length + x.events.length, 0)
+        const rule = out.length > 0 ? 'border-t border-[color:var(--color-border)] pt-2' : 'pt-1'
+        if (g === 'done') {
+          const open = unfolded[s.key] === true
+          out.push(<button key="group-done" type="button" data-list-group="done" aria-expanded={open} onClick={() => setUnfolded(u => ({ ...u, [s.key]: !open }))}
+            className={`${GROUP_HEAD} ${rule} text-text-muted`}>{open ? <CaretDown size={10} /> : <CaretRight size={10} />}{GROUP_TITLE.done}<span className="font-normal">{count}</span></button>)
+          if (open) out.push(<div key="done-rows" className="space-y-0.5">{s.events.map(e => <EventRow key={e.event.id} e={e} />)}{listRows(s.items).map(listRow)}</div>)
+          continue
+        }
+        out.push(<h3 key={`group-${g}`} data-list-group={g} className={`${GROUP_HEAD} ${rule}`}>{GROUP_TITLE[g]}<span className="font-normal text-text-muted">{count}</span></h3>)
+      }
+      // 待っている is one part: its rows right under its heading.
+      if (g === 'waiting') { out.push(<div key="waiting-rows" className="space-y-0.5">{listRows(s.items).map(listRow)}</div>); continue }
+      out.push(section(s))
+    }
+    if (sections.length > 0 && !sections.some(s => s.group === 'mine')) out.unshift(<p key="mine-empty" className="px-2.5 py-2 text-small text-text-muted">自分の番のやることはありません</p>)
+    return out
   }
 
   const listPane = (
@@ -352,7 +393,7 @@ export function TaskListPanel({ companyId, rootPath, list, aiTurns, activeRecord
               {overdueDone.undo && <button type="button" disabled={busy !== null} onClick={overdueDone.undo} className="text-small text-link hover:text-link-hover">元に戻す</button>}
             </p>
           )}
-          {sections.map(section)}
+          {lines ? grouped() : sections.map(section)}
           {list.data?.available && <ArchiveSection companyId={companyId} activeRecordId={activeRecordId} onOpen={onOpen} />}
           {calendar?.reason === 'not-connected' && shownTag === null && (
             <p className="px-2.5 text-caption font-normal text-gray-400">設定で Google の予定を読む許可をすると、今日の予定もここに並びます。</p>

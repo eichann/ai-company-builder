@@ -16,6 +16,8 @@ paths:
   - "client/tests/title-bar-notices-ui.*"
   - "client/tests/ui/title-bar-notices.spec.ts"
   - "client/src/features/inbox/**"
+  - "client/src/features/decide/**"
+  - "client/shared/decide-inbox.ts"
   - "client/tests/inbox-ui.*"
   - "client/tests/ui/inbox.spec.ts"
   - "client/tests/ui/contact-card.spec.ts"
@@ -644,6 +646,19 @@ The classic frame is unchanged (the bottom panel, the card beside the list). In 
   request approved elsewhere leaves, the bulk never reaches あなた待ち, offline, the plans), `tests/ui/meetings.spec.ts` (the
   meetings' rows), `skill-layout-state.spec.ts` (the button and ⌘J one panel, ⌘K, the Mac notification),
   `status-colours.spec.ts` (the two counts' tokens, the rows' dots `unread`) — mutation-checked.
+
+## The new 受け箱 (owner-approved 2026-12-02: 「新しい受け箱 A と B の設計」, demo 第3.1版; app slices 4–5)
+
+**Behind one switch, beside today's screens.** `client/src/features/decide/` — reached only through its slot
+`hooks/useDecideSlot.tsx` (`APP_SHELL_SLOTS`), and **only `src/app/` imports it** (`architecture-boundaries.test.ts` 「only
+src/app/ imports the new 受け箱…」): it uses today's parts as AppShell hands them in, none of them knows it, so it comes off in
+one piece.
+
+- **The switch** (`newInboxSwitch.ts`): per company, **on this PC only** (localStorage `newInbox:<company id>` = `on`; anything
+  else, unreadable storage = off), one item in あなたの丸 → 「表示・言語」 「新しい受け箱 使う／使わない」, offered in the destination
+  frame only. Off (the default), or the classic frame: today's screens exactly. Nothing goes to the server.
+- **やること while on**: `tasks-ui.md` "The list with the new 受け箱".
+- Tests: `src/features/decide/newInboxSwitch.test.ts`, the boundary test above.
 
 ## 気づき, the watch (orchestrator design 2026-11-28; stage 0 PR 0-2: server only, no screen yet)
 

@@ -10,6 +10,7 @@ import { TaskListPanel } from '../src/features/tasks/components/TaskListPanel'
 import { useTaskList } from '../src/features/tasks/hooks/useTaskList'
 import { addDays, companyNow } from '../src/features/tasks/model'
 import type { TaskListData, TaskListItem } from '../shared/tasks'
+import type { RowMark } from '../shared/decide-inbox'
 import { emitter, installElectronAPI } from './ui/fixtures/electron-api'
 import { fakeDropLink } from './ui/fixtures/link-drop'
 
@@ -76,6 +77,11 @@ if (params.get('overdue')) data = { ...data, items: [...data.items,
   it({ id: 'task-late01', title: '経費の精算をする', turn: 'mine', due: day(-3), own: true, personal: true, check: { action: 'complete' } }),
   ...(params.get('overdue') === 'own' ? [] : [it({ id: 'task-late02', title: '研修の感想を送る', turn: 'mine', due: day(-10), check: { action: 'complete' } })]),
 ] }
+// `?newInbox=1`: the new 受け箱 is on (tasks-ui.md "The list with the new 受け箱"): one-line rows, 自分の番 / 待っている / 終わった,
+// no 引き受け待ち; 「見積書を作り直す」 came back with a draft (⑦), 「提案書の数字を直す」 stopped.
+const newInbox = params.get('newInbox') === '1'
+  ? { marks: new Map<string, RowMark>([['task-mine02', { tone: 'back', words: '案ができました' }], ['task-chk001', { tone: 'stopped', words: '止まりました：許可がない' }]]) }
+  : undefined
 // `?manual=1`: what the automatic 「AI の番」 says about its two rows (one working, one stopped after its tries).
 const manualAiTurns = {
   items: [
@@ -183,7 +189,7 @@ function Preview() {
       <div className="flex min-h-0 flex-1">
         <TaskListPanel companyId="co-preview" rootPath="/Users/me/company" askFolder="営業部" list={list} aiTurns={MANUAL ? manualAiTurns : null} activeRecordId={opened} onOpen={setOpened}
           onConsult={t => { acted.push(`consult ${t.id}`); document.getElementById('acted')!.textContent = acted.join(',') }}
-          onShowTable={() => { acted.push('show table'); document.getElementById('acted')!.textContent = acted.join(',') }} />
+          onShowTable={() => { acted.push('show table'); document.getElementById('acted')!.textContent = acted.join(',') }} newInbox={newInbox} />
         {opened && <div data-testid="card">カード：{opened}</div>}
       </div>
     </main>

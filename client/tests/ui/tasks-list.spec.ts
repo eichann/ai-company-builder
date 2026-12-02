@@ -332,3 +332,28 @@ test('「アーカイブ」 at the bottom: folded until opened, 20 newest first,
   await expect(page.getByTestId('card')).toHaveText('カード：task-arc044')
   expectNoPageErrors(state)
 })
+
+// The new 受け箱 on (tasks-ui.md "The list with the new 受け箱"): committed work only, in one-line rows. 引き受け待ち is the
+// 受け箱's (③), never here; a row that came back (⑦, handed in by record id) is first in 今日 with its words.
+test('with the new 受け箱: 自分の番 / 待っている / 終わった, no 引き受け待ち, the marked rows first with their words', async ({ page }) => {
+  await openPreview(page, 'tasks-list', { newInbox: '1' })
+  const list = page.getByRole('region', { name: 'やることの一覧' })
+  await expect(list.locator('[data-list-group="mine"]')).toContainText('自分の番')
+  await expect(list.locator('[data-list-group="waiting"]')).toContainText('待っている')
+  await expect(list).not.toContainText('セキュリティのチェックシート')
+  await expect(page.getByRole('region', { name: '引き受け待ち', exact: true })).toHaveCount(0)
+  const today = page.getByRole('region', { name: '今日', exact: true })
+  const rows = today.getByTestId('task-row')
+  await expect(rows.nth(0)).toContainText('見積書を作り直す')
+  await expect(rows.nth(0).locator('[data-next-step]')).toHaveText('案ができました')
+  await expect(page.locator('[data-row-line="stopped"]')).toContainText('止まりました：許可がない')
+  // Others' turn and the AI's are 待っている; finished ones are folded under 終わった.
+  await expect(list).toContainText('阿部さんの番')
+  await expect(list).not.toContainText('経費の申請')
+  await list.locator('[data-list-group="done"]').click()
+  await expect(list).toContainText('経費の申請')
+  if (process.env.SCREENSHOTS) await list.screenshot({ path: `${process.env.SCREENSHOTS}/new-inbox-tasks.png` })
+  // The other views are unchanged.
+  await page.getByRole('button', { name: '日付ごと' }).click()
+  await expect(list).not.toContainText('自分の番')
+})
