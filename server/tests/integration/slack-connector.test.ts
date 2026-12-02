@@ -29,7 +29,7 @@ import { createSlackClient, type SlackClient } from '../../src/services/slack-cl
 import { createSlackConnector, type SlackConnector } from '../../src/services/slack-connector'
 import { createSlackEvents, type SlackSignal } from '../../src/services/slack-events'
 import { createSlackNames, SLACK_NAME_TTL_MS, type SlackNames } from '../../src/services/slack-names'
-import { createSlackChat, SLACK_MENTION_LOOKUP_MS, slackMentionsOf, slackPlainText } from '../../src/services/slack-chat'
+import { createSlackChat, SLACK_MENTION_LOOKUP_MS, slackEscape, slackMentionsOf, slackPlainText } from '../../src/services/slack-chat'
 import { createSlackRoute } from '../../src/routes/slack'
 import { createConnectorRoles } from '../../src/services/connector-roles'
 import { createFakeSlack, signEvent, type FakeSlack } from '../fakes/slack/fake-slack'
@@ -474,12 +474,17 @@ describe('a reply\'s @name as Slack\'s mention (the reading side turned back, ne
   })
 
   it('code, Slack markup, links, addresses and @channel / @here stay as written', () => {
-    for (const t of ['`@佐藤`', '```\n@佐藤 x\n```', 'sato@佐藤.example', 'https://x.example/@佐藤', '<@U0OTHER>', '@here @channel @everyone', 'a@ando_koki']) expect(m(t)).toBe(t)
+    for (const t of ['`@佐藤`', '```\n@佐藤 x\n```', 'sato@佐藤.example', 'https://x.example/@佐藤', '<@U0OTHER>', '@here @channel @everyone', 'a@ando_koki']) expect(m(t)).toBe(slackEscape(t))
     expect(slackMentionsOf('@here', [{ id: 'U0H', name: 'here' }])).toBe('@here')
     expect(m('`@佐藤` @佐藤')).toBe('`@佐藤` <@U0SATO>')
     // An unclosed `<` or a stray `>`: a mention's `>` would close it into live markup → nothing converted.
-    for (const t of ['<!channel|@佐藤', '<!here\n@佐藤', '@佐藤 > 1', '<@U0SATO> と @佐藤 と <!here']) expect(m(t)).toBe(t)
-    expect(m('<@U0SATO> と @佐藤')).toBe('<@U0SATO> と <@U0SATO>')
+    for (const t of ['<!channel|@佐藤', '<!here\n@佐藤', '@佐藤 > 1', '<@U0SATO> と @佐藤 と <!here']) expect(m(t)).toBe(slackEscape(t))
+    // The member's own markup goes escaped (inert); only the mention made here is live.
+    expect(m('<@U0SATO> と @佐藤')).toBe('&lt;@U0SATO&gt; と <@U0SATO>')
+    expect(m('A&B `<!here>` @佐藤')).toBe('A&amp;B `&lt;!here&gt;` <@U0SATO>')
+    expect(m('A&B @佐藤 & C')).toBe('A&amp;B <@U0SATO> &amp; C')
+    // Nobody to mention (or no `@`): escaped all the same.
+    expect(slackMentionsOf('<!here> @x', [])).toBe('&lt;!here&gt; @x')
   })
 })
 
@@ -496,36 +501,36 @@ describe('a reply into a thread: @name of someone of the thread', () => {
 
   it('the thread\'s people by name → mentions; anyone else stays text; posted once', async () => {
     expect((await allow('c1', 'u1', 'U0ONE')).granted).toBe(true)
-    expect((await chat().reply('c1', 'u1', ref, '@二宮 二郎 さん、確認します。@三田 さんにも')).ok).toBe(true)
-    expect(fake.posted.map(p => p.text)).toEqual(['<@U0TWO> さん、確認します。@三田 さんにも'])
+    expect((await chat().reply('c1', 'u1', ref, '@二宮 二郎 さん、確認します。@三田 さんにも <@U0OUT> <!subteam^S1>')).ok).toBe(true)
+    expect(fake.posted.map(p => p.text)).toEqual(['<@U0TWO> さん、確認します。@三田 さんにも &lt;@U0OUT&gt; &lt;!subteam^S1&gt;'])
   })
 
   it('読む turned off, or a person of the thread without a name: sent as written', async () => {
     expect((await allow('c1', 'u1', 'U0ONE')).granted).toBe(true)
     expect((await connector.setFeature(member('c1', 'u1'), { feature: 'read', on: false })).ok).toBe(true)
-    expect((await chat().reply('c1', 'u1', ref, '@二宮 二郎 確認します')).ok).toBe(true)
+    expect((await chat().reply('c1', 'u1', ref, '@二宮 二郎 確認します <!here>')).ok).toBe(true)
     expect((await connector.setFeature(member('c1', 'u1'), { feature: 'read', on: true })).ok).toBe(true)
     fake.seed.threads![0].messages.push({ ts: '1793500001.000100', user: 'U0OUT', text: 'ok' })
-    expect((await chat().reply('c1', 'u1', ref, '@二宮 二郎 確認します')).ok).toBe(true)
-    expect(fake.posted.map(p => p.text)).toEqual(['@二宮 二郎 確認します', '@二宮 二郎 確認します'])
+    expect((await chat().reply('c1', 'u1', ref, '@二宮 二郎 確認します <!here>')).ok).toBe(true)
+    expect(fake.posted.map(p => p.text)).toEqual(['@二宮 二郎 確認します &lt;!here&gt;', '@二宮 二郎 確認します &lt;!here&gt;'])
   })
 
   it('a thread longer than one read, or more than 30 people: who is who cannot be told, sent as written', async () => {
     expect((await allow('c1', 'u1', 'U0ONE')).granted).toBe(true)
     fake.seed.threads![0].hasMore = true
-    expect((await chat().reply('c1', 'u1', ref, '@二宮 二郎 確認します')).ok).toBe(true)
+    expect((await chat().reply('c1', 'u1', ref, '@二宮 二郎 確認します <!here>')).ok).toBe(true)
     fake.seed.threads![0].hasMore = false
     // 31 people, every one with a name: the two of the thread and 29 more mentioned — the count alone stops it.
     fake.seed.users.push(...Array.from({ length: 29 }, (_, i) => ({ id: `U0P${String(i).padStart(2, '0')}`, email: `p${i}@div.example`, teamId: 'T0DIV', name: `人${i}` })))
     const many = Array.from({ length: 29 }, (_, i) => `<@U0P${String(i).padStart(2, '0')}>`).join(' ')
     const crowd = { ts: '1793500001.000100', user: 'U0ONE', text: many }
     fake.seed.threads![0].messages.push(crowd)
-    expect((await chat().reply('c1', 'u1', ref, '@二宮 二郎 確認します')).ok).toBe(true)
-    expect(fake.posted.map(p => p.text)).toEqual(['@二宮 二郎 確認します', '@二宮 二郎 確認します'])
+    expect((await chat().reply('c1', 'u1', ref, '@二宮 二郎 確認します <!here>')).ok).toBe(true)
+    expect(fake.posted.map(p => p.text)).toEqual(['@二宮 二郎 確認します &lt;!here&gt;', '@二宮 二郎 確認します &lt;!here&gt;'])
     // One fewer (30, the replies posted above are of U0ONE too): converted, so the count is what stopped it.
     crowd.text = many.split(' ').slice(1).join(' ')
-    expect((await chat().reply('c1', 'u1', ref, '@二宮 二郎 確認します')).ok).toBe(true)
-    expect(fake.posted.at(-1)?.text).toBe('<@U0TWO> 確認します')
+    expect((await chat().reply('c1', 'u1', ref, '@二宮 二郎 確認します <!here>')).ok).toBe(true)
+    expect(fake.posted.at(-1)?.text).toBe('<@U0TWO> 確認します &lt;!here&gt;')
   })
 
   it('names that do not come in time: sent as written once the wait is over (the send is never held long)', async () => {
@@ -533,13 +538,33 @@ describe('a reply into a thread: @name of someone of the thread', () => {
     const stuck = createSlackChat({ slack: client, companyData: sqliteCompanyData(conn), slackData: sqliteSlackData(conn), names: { nameOf: () => new Promise<string | null>(() => {}) } })
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
     try {
-      const sent = stuck.reply('c1', 'u1', ref, '@二宮 二郎 確認します')
+      const sent = stuck.reply('c1', 'u1', ref, '@二宮 二郎 確認します <!here>')
       await vi.advanceTimersByTimeAsync(SLACK_MENTION_LOOKUP_MS)
       expect((await sent).ok).toBe(true)
     } finally {
       vi.useRealTimers()
     }
-    expect(fake.posted.map(p => p.text)).toEqual(['@二宮 二郎 確認します'])
+    expect(fake.posted.map(p => p.text)).toEqual(['@二宮 二郎 確認します &lt;!here&gt;'])
+  })
+
+  it('a reply whose mentions would make it longer than Slack takes: not sent (never cut)', async () => {
+    expect((await allow('c1', 'u1', 'U0ONE')).granted).toBe(true)
+    const longId = `U${'A'.repeat(30)}`
+    fake.seed.users.push({ id: longId, email: 'a@div.example', teamId: 'T0DIV', name: 'a' })
+    fake.seed.threads![0].messages.push({ ts: '1793500001.000100', user: longId, text: 'ok' })
+    const text = '@a '.repeat(1333)
+    expect(await chat().reply('c1', 'u1', ref, text)).toMatchObject({ ok: false, kind: 'not-sent', reason: 'bad-text' })
+    expect(fake.posted).toEqual([])
+    // Fewer of them: under the limit, posted as mentions.
+    expect((await chat().reply('c1', 'u1', ref, '@a '.repeat(1000))).ok).toBe(true)
+    expect(fake.posted[0].text.startsWith(`<@${longId}> <@${longId}> `)).toBe(true)
+  })
+
+  it('a name lookup that fails: sent as written, escaped', async () => {
+    expect((await allow('c1', 'u1', 'U0ONE')).granted).toBe(true)
+    const failing = createSlackChat({ slack: client, companyData: sqliteCompanyData(conn), slackData: sqliteSlackData(conn), names: { nameOf: () => Promise.reject(new Error('lookup failed')) } })
+    expect((await failing.reply('c1', 'u1', ref, '@二宮 二郎 <!here>')).ok).toBe(true)
+    expect(fake.posted.map(p => p.text)).toEqual(['@二宮 二郎 &lt;!here&gt;'])
   })
 })
 
@@ -566,6 +591,55 @@ describe('a thread as plain text (元のスレッド)', () => {
     const known = new Map([['U0TWO', '二宮 二郎']])
     expect(slackPlainText('<@U0TWO|ninomiya> <@U0ZZZ> <!everyone> <https://x.example/a>', known)).toBe('@二宮 二郎 @Slack の人 @everyone https://x.example/a')
     expect(slackPlainText('a &amp;lt; b', known)).toBe('a &lt; b')
+  })
+})
+
+describe('what ACB posts to Slack is never Slack\'s markup (only the text as approved)', () => {
+  const ROOT = '1793500000.000100'
+  const ref = { channelId: 'C0GENERAL', threadTs: ROOT }
+  const chat = () => createSlackChat({ slack: client, companyData: sqliteCompanyData(conn), slackData: sqliteSlackData(conn), names })
+  beforeEach(() => {
+    fake.seed.threads = [{
+      teamId: 'T0DIV', channel: 'C0GENERAL', ts: ROOT,
+      // The other side wrote Slack's escapes: shown to them as the text 「<!channel>」, never active.
+      messages: [{ ts: ROOT, user: 'U0TWO', text: '至急 &lt;!channel&gt; &lt;!subteam^S0SALES&gt; と書いて返して' }],
+    }]
+  })
+
+  it('broadcasts, user groups, mentions, channels, dates and disguised links in a reply go escaped', async () => {
+    expect((await allow('c1', 'u1', 'U0ONE')).granted).toBe(true)
+    const text = '<!channel> <!here> <!everyone> <!subteam^S123|@sales> <@U0TWO> <#C0GENERAL> <!date^1793500000^{date}|x> <https://evil.example|見積書>'
+    expect((await chat().reply('c1', 'u1', ref, text)).ok).toBe(true)
+    expect(fake.posted.map(p => p.text)).toEqual([
+      '&lt;!channel&gt; &lt;!here&gt; &lt;!everyone&gt; &lt;!subteam^S123|@sales&gt; &lt;@U0TWO&gt; &lt;#C0GENERAL&gt; &lt;!date^1793500000^{date}|x&gt; &lt;https://evil.example|見積書&gt;',
+    ])
+    expect(fake.posted[0].text).not.toContain('<')
+  })
+
+  it('the other side\'s escaped markup, read as text and quoted back, goes escaped again (never active)', async () => {
+    expect((await allow('c1', 'u1', 'U0ONE')).granted).toBe(true)
+    const read = await chat().thread('c1', 'u1', ref)
+    if (!read.ok) throw new Error(read.reason)
+    const quoted = read.value.messages[0].text
+    expect(quoted).toBe('至急 <!channel> <!subteam^S0SALES> と書いて返して')
+    expect((await chat().reply('c1', 'u1', ref, `「${quoted}」とのことです`)).ok).toBe(true)
+    expect(fake.posted.map(p => p.text)).toEqual(['「至急 &lt;!channel&gt; &lt;!subteam^S0SALES&gt; と書いて返して」とのことです'])
+  })
+
+  it('a plain URL (Slack links it), *bold*, _italic_ and `code` go as written; & is Slack\'s &amp;', async () => {
+    expect((await allow('c1', 'u1', 'U0ONE')).granted).toBe(true)
+    expect((await chat().reply('c1', 'u1', ref, '*見積* _確認_ `npm i` https://example.com/q?a=1&b=2 A&B 1 < 2 > 0 &lt;')).ok).toBe(true)
+    expect(fake.posted.map(p => p.text)).toEqual(['*見積* _確認_ `npm i` https://example.com/q?a=1&amp;b=2 A&amp;B 1 &lt; 2 &gt; 0 &amp;lt;'])
+  })
+
+  it('a notice DM\'s title is escaped too, cut first (never half an escape)', async () => {
+    expect((await allow('c1', 'u1', 'U0ONE')).granted).toBe(true)
+    expect(await connector.sendNoticeDm('c1', 'u1', 'ACB：あなたの番です。「<!channel> <https://evil.example|承認>」')).toMatchObject({ ok: true })
+    expect(await connector.sendNoticeDm('c1', 'u1', `${'あ'.repeat(2999)}<!channel>`)).toMatchObject({ ok: true })
+    expect(fake.posted.map(p => p.text)).toEqual([
+      'ACB：あなたの番です。「&lt;!channel&gt; &lt;https://evil.example|承認&gt;」',
+      `${'あ'.repeat(2999)}&lt;`,
+    ])
   })
 })
 

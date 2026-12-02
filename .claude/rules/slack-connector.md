@@ -128,9 +128,22 @@ of a name; not `@佐藤次郎` or `@佐藤君子` for 佐藤, not `@ando_koki` f
 shorter one) and the next word is not the rest of someone else's name (`@Ken Tanaka`, `@佐藤 花子さん`:
 a capitalised word, or a word with an honorific); never inside code, `<…>` markup, links or
 addresses, never `@channel` / `@here` / `@everyone`; **nothing at all** when a `<` or `>` is left
-outside those (a mention's `>` must never close markup the member approved as text, `<!channel|@佐藤`). Waited for at most `SLACK_MENTION_LOOKUP_MS` (5 s), else the text goes as written.
+outside those (a mention's `>` must never close markup the member approved as text, `<!channel|@佐藤`). Waited for at most `SLACK_MENTION_LOOKUP_MS` (5 s), else the text goes as written (escaped).
 The draft's canonical text and hash stay what the member approved (the conversion is a
 deterministic encoding of it at send time; Slack shows `<@U…>` as `@<name>`); nothing is stored.
+
+**What ACB posts is never Slack's markup** (independent review 2026-12-02): the approved text goes
+through `slackEscape` (`&` → `&amp;`, `<` → `&lt;`, `>` → `&gt;`), so no `<…>` of it is active —
+`<!channel>` / `<!here>` / `<!everyone>`, `<!subteam^…>`, `<@U…>`, `<#C…>`, `<!date^…>`,
+`<url|label>` show as typed. It is the inverse of `slackPlainText`'s last step: the other side's
+`&lt;!channel&gt;` read as `<!channel>` and quoted goes back escaped. Plain URLs stay linked by
+Slack and `*bold*` / `_italic_` / `` `code` `` drawn (none of the three characters); `link_names` and
+`parse` are not sent (a plain `@channel` stays text). The length check and the draft's hash are on
+the approved text; the escape is applied at the post only (and the text posted, escaped and with
+mentions, over Slack's 40,000 is not sent: `bad-text`, never cut by Slack). The notice DM (`sendNoticeDm`) escapes
+its text the same way, after the cut. The mentions above are decided on the approved text and
+`slackMentionsOf` escapes every other part of it: a reply's only markup is the `<@U…>` ACB made
+(with the escape, the "nothing when a `<` or `>` is left" rule is a second guard, kept).
 
 ## The member's own messages (`services/slack-writing.ts`, `writing-style.md`)
 
@@ -255,6 +268,10 @@ the text), the names' day (renamed after a day, never across companies), the thr
 partial / honorific / the rest of another name / code / links / broadcasts / an unclosed `<`, 読む off,
 a nameless person, `has_more`, more than 30 people, the lookup's wait — each mutation-checked). `tests/integration/threads.test.ts`: a mention by name through `createServices`;
 a sent reply's `@name` posted as a mention while the draft's body and hash stay as approved.
+What is posted is escaped (a reply: broadcasts, user groups, disguised links, the other side's
+`&lt;!channel&gt;` quoted back, the member's own `<@U…>` beside a made mention, every fallback of the
+mention lookup (nobody to mention, a lookup that fails or times out), a posted text over 40,000; URLs and `*bold*` kept; a notice DM's title, cut then escaped — mutation-checked at
+each escape).
 `server/tests/integration/slack-notices.test.ts` (real engine, notices and connector): a DM only
 when the record now waits for the member, title only, not for results / final states / an AI turn,
 the member's `notices` switch, no grant, Slack off — mutation-checked (the turn check, the final /
