@@ -266,11 +266,14 @@ a plugin can never draw a notice (§2-2).
   / ［読まない］; never `arrived` or `failed`, which waits for a person again; a meeting put back to `arrived` counts again;
   the records' states, one batch); `job_failed` / `job_expired` — that occurrence ran afterwards
   (`done` / `nothing`, only reached through 「もう一度」; `jobs.occurrenceNotice`'s `state`); `job_paused` — the job is
-  `active` again (`jobs.noticeJob`'s `state`; retired or paused again stays). Every other kind (what a requester is told:
-  `overdue`, `acceptance_waiting`, `ai_turn_stuck`, `request_returned`…, and any kind not known) and a state that could not
+  `active` again (`jobs.noticeJob`'s `state`; retired or paused again stays); `due_tomorrow` / `overdue` (owner decision
+  2026-12-02, memo 59 「済んだ連絡に明日が期限」) — the record is in a final state of its type now (`recordFinal`: done,
+  cancelled, a 返事のお願い closed…; the records' states, the batch the due words already read; not read → never). Every other
+  kind (what a requester is told: `acceptance_waiting`, `ai_turn_stuck`, `request_returned`…, and any kind not known) and a state that could not
   be read never settle (the safe side). Judged only on notices already visible to the member: settling never shows nor hides
   one. An app released before it ignores the field (counted as before). Tests: `tests/unit/notification-settle.test.ts`
   (the table, each kind's condition, unread and the rows unchanged, a read notice never marked),
+  `notifications.test.ts` 「「明日が期限」 and 「期限を過ぎています」 settle once the thing is finished」 (a cancelled task's due notices),
   `job-occurrences.test.ts` 「past its expiry…」 and `jobs.test.ts` 「removing the member pauses…」 (the jobs' real states) —
   mutation-checked.
 

@@ -6,7 +6,8 @@
  * `jobs.noticeJob` / `jobs.occurrenceNotice` answer).
  *
  * Guards (each fails when its check is removed):
- * - only the four clear kinds settle, each by its own condition; an unknown kind and an unknown state never do;
+ * - only the clear kinds settle (the four of D4 and, since 2026-12-02, a due of something finished), each by its own
+ *   condition; an unknown kind and an unknown state never do;
  * - a settled notice is not read and nothing is written: the unread count and the stored rows stay as they were;
  * - a read notice is never marked.
  */
@@ -89,9 +90,9 @@ const settledKinds = (userId: string) => listOf(userId).items.filter(i => i.sett
 const stored = () => conn.prepare('SELECT id, kind, read_at, dedupe_key, action, created_at FROM notifications ORDER BY id').all()
 
 describe('the table (shared/core/notification-settle.ts)', () => {
-  it('only the four clear kinds settle; every other kind of today never does, whatever is known', () => {
-    expect(Object.keys(NOTICE_SETTLE_RULES).sort()).toEqual(['job_expired', 'job_failed', 'job_paused', 'minutes_arrived'])
-    const everything = { meetingState: 'read', occurrenceState: 'done', jobState: 'active' }
+  it('only the clear kinds settle; every other kind of today never does, whatever is known', () => {
+    expect(Object.keys(NOTICE_SETTLE_RULES).sort()).toEqual(['due_tomorrow', 'job_expired', 'job_failed', 'job_paused', 'minutes_arrived', 'overdue'])
+    const everything = { meetingState: 'read', occurrenceState: 'done', jobState: 'active', recordFinal: true }
     for (const kind of [...NOTIFICATION_KINDS, 'a_kind_of_a_later_build']) {
       expect(noticeSettled(kind, everything)).toBe(kind in NOTICE_SETTLE_RULES)
     }
@@ -111,6 +112,12 @@ describe('the table (shared/core/notification-settle.ts)', () => {
     expect(noticeSettled('job_paused', { jobState: 'active' })).toBe(true)
     for (const s of ['paused', 'retired', 'draft', null]) expect(noticeSettled('job_paused', { jobState: s })).toBe(false)
     expect(noticeSettled('job_paused', { occurrenceState: 'done', meetingState: 'read' })).toBe(false)
+    // A due (memo 59): only once the record is in a final state of its type; not finished or not read stays.
+    for (const kind of ['due_tomorrow', 'overdue']) {
+      expect(noticeSettled(kind, { recordFinal: true })).toBe(true)
+      for (const f of [false, null, undefined]) expect(noticeSettled(kind, { recordFinal: f })).toBe(false)
+      expect(noticeSettled(kind, { meetingState: 'read', occurrenceState: 'done', jobState: 'active' })).toBe(false)
+    }
   })
 })
 

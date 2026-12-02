@@ -1055,11 +1055,16 @@ export function createNotificationService(deps: NotificationServiceDeps) {
       const countsNow = () => (counts ??= turnCounts(member.companyId, handle, member.userId, (_, rec) => reader.record(rec), today))
       let aiToCheck: ReturnType<typeof aiChangesToCheck> | null = null
       const aiNow = () => (aiToCheck ??= aiChangesToCheck(member.companyId, handle, member.userId, (_, rec) => reader.record(rec), today))
-      const dueStates = new Map(handle.records.states(shown.filter(r => r.kind === 'due_tomorrow').map(r => r.recordId)).map(st => [st.recordId, st]))
+      const dueStates = new Map(handle.records.states(shown.filter(r => r.kind === 'due_tomorrow' || r.kind === 'overdue').map(r => r.recordId)).map(st => [st.recordId, st]))
       // Settled (片付いた, shared/core/notification-settle.ts): only an unread notice of a settling kind, from the current
       // state of what it tells of (one read of the meetings' states; the jobs' answers above) — no ledger read, nothing
       // stored, the notice not marked read. Only items already visible get here: settling never shows or hides one.
       const meetingStates = new Map(handle.records.states(shown.filter(r => r.kind === 'minutes_arrived').map(r => r.recordId)).map(st => [st.recordId, st.state]))
+      // A due's record in a final state of its type now (`due_tomorrow` / `overdue` settle then); null = not read.
+      const finalNow = (recordId: string, final: readonly string[] | undefined): boolean | null => {
+        const st = dueStates.get(recordId)
+        return st && st.state !== null && final ? final.includes(st.state) : null
+      }
       const settledMark = (r: NotificationRow, now: NoticeSubjectNow) =>
         (r.readAt === null && noticeSettled(r.kind, now) ? { settled: true as const } : {})
       const items: NotificationItem[] = shown.map(r => {
@@ -1168,7 +1173,7 @@ export function createNotificationService(deps: NotificationServiceDeps) {
         return {
           id: r.id, kind: r.kind as NotificationKind, recordId: rec.id, recordType: rec.type, recordTitle: rec.title,
           version: r.recordVersion, text, createdAt: r.createdAt, read, ...(r.forUserId ? { forUserId: r.forUserId } : {}), ...(desktop ? { desktop } : {}),
-          ...(aiChange ? { aiChange } : {}), ...settledMark(r, { meetingState: meetingStates.get(rec.id) ?? null }),
+          ...(aiChange ? { aiChange } : {}), ...settledMark(r, { meetingState: meetingStates.get(rec.id) ?? null, recordFinal: finalNow(rec.id, def?.final) }),
         }
       })
       return ok({ available: true, unread: visible.filter(r => r.readAt === null).length, items })
