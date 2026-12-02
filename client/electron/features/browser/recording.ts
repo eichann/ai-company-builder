@@ -9,7 +9,7 @@
 //   becomes a symbol through a keyed hash whose key is made fresh for this recording (`newDigest`), so symbols of two
 //   recordings have nothing to do with each other and no value is held.
 // - Starting needs what the server will ask when it is sent: the site in the member's current policy (the controller) and
-//   this PC allowed to use 「ブラウザ操作」 (`mayRecord`: an enabled registration, or the owner's opt-in) — the server
+//   this PC allowed to use 「ブラウザ操作」 (`mayRecord`: this PC's enabled registration) — the server
 //   decides again on ［送る］. A recording and the AI's operation never run together: the window's debugger owner refuses
 //   to start one while the other holds it (browser-window.ts).
 // - This PC's key goes only on the send (`X-ACB-Browser-Device`, the server's gate), never on the other calls.
@@ -113,7 +113,7 @@ export interface BrowserRecordingsDeps {
     recordWindow(companyId: string, host: string): BrowserRecordSurface | null
   }
   userId: () => string | null
-  /** This PC may use 「ブラウザ操作」 (an enabled registration, or the owner's opt-in): main composes the switch. */
+  /** This PC may use 「ブラウザ操作」 (this PC's enabled registration): main composes the switch. */
   mayRecord: () => boolean
   api: Pick<BrowserRecordingsHttp, 'send'>
   /** A keyed hash with a fresh random key (one per recording). */

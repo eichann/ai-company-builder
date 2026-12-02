@@ -29,7 +29,7 @@ import type { BrowserSkillContent, BrowserSkillSource } from '../../src/ports/br
 import type { BrowserOperationSettings } from '../../../shared/core/browser-operation'
 import type { BrowserFramePermitRequest, BrowserFrameRunStart, BrowserFrameRunView } from '../../../shared/types/browser-frames'
 import type { Member } from '../../src/services/access'
-import type { Outcome, Refusal } from '../../src/services/outcome'
+import { refuse, type Outcome, type Refusal } from '../../src/services/outcome'
 
 const T0 = Date.parse('2026-11-25T00:00:00.000Z')
 const CO = 'co-1'
@@ -132,8 +132,12 @@ function makeFrames(extra: Partial<Parameters<typeof createBrowserFrameService>[
     monotonic: { bootId: 'boot-1', monoMs: () => now - monoBase },
     browserPolicy: () => policy,
     aiStops: () => ({ all: stopped, tools: [] }),
-    // This PC: the key names the registration (absent = the owner transition, here for anyone: no registration).
-    devices: { check: (_m, key) => ({ ok: true, value: { deviceId: key === undefined ? null : `bd_${key}` } }) },
+    // This PC: the key names the registration; no key is refused for everyone, as the real gate does since D5.
+    devices: {
+      check: (_m, key) => key === undefined
+        ? refuse('forbidden', 'no PC', { code: 'BROWSER_DEVICE_NOT_REGISTERED' })
+        : { ok: true, value: { deviceId: `bd_${key}` } },
+    },
     siteGrants: { allows: (m, host, effect) => host === DOMAIN && (effect === 'read' ? level[m.userId] !== 'none' : level[m.userId] === 'write') },
     skills: {
       resolve: (m, s) => skills.resolve(m, s),
@@ -235,7 +239,7 @@ describe('frames: a run of free operation', () => {
     const run = await openAdhoc()
     value(await permit(run.runId, 1))
     expect(code(report(run.runId, 1, 'not_sent', alice, 'pc-2'))).toBe('BROWSER_DEVICE_ELSEWHERE')
-    expect(code(frames.report(alice, run.runId, { write: 1, result: 'done' }, undefined))).toBe('BROWSER_DEVICE_ELSEWHERE')
+    expect(code(frames.report(alice, run.runId, { write: 1, result: 'done' }, undefined))).toBe('BROWSER_DEVICE_NOT_REGISTERED')
     expect(value(frames.get(alice, run.runId)).writes[0].state).toBe('permitted')
     expect(value(report(run.runId, 1, 'unknown', alice, 'pc-2')).run.state).toBe('locked')
   })

@@ -83,7 +83,7 @@ export interface BrowserWriteRunInput {
 }
 
 export interface BrowserWriteRunnerDeps {
-  /** The switch (this PC's opt-in; default: the build's, off): off = refused at once, nothing asked, read or sent. */
+  /** The switch (this PC's enabled registration; default: the build's, off): off = refused at once, nothing asked, read or sent. */
   aiSwitch?: BrowserAiSwitch
   api: BrowserLineWritesApi
   /** The read runner's `run` (read-line-runner.ts), through the member's window's page-less read session. */

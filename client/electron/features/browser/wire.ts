@@ -2,7 +2,7 @@
 // server's HTTP client, the context, this build's combination, the runner (6b-2c) behind the card's
 // ［任せる］, the card's IPC and the request tool's factory. No Electron: main.ts hands in the window
 // controller, the policy store's reads, the session and the bundled connectors. Everything that reads
-// a site, starts the operator or sends asks the switch first (off unless this PC's opt-in, ai-switch.ts);
+// a site, starts the operator or sends asks the switch first (off unless this PC is registered and enabled, ai-switch.ts);
 // the card's reads, ［やめる］ and the confirm do not (clean-up paths).
 import { browserOperationCatalog } from '../../../shared/browser-tool-catalog'
 import path from 'node:path'
@@ -72,7 +72,7 @@ export function bundledAssetHosts(declarations: readonly string[]): (host: strin
 export function wireBrowserPlans<E extends IpcInvokeEvent>(ipc: IpcRegistrar<E, IpcMessageEvent>, deps: BrowserPlansWireDeps<E>) {
   const aiSwitch = deps.aiSwitch ?? buildAiSwitch
   const http = createBrowserPlansHttp({ baseUrl: deps.baseUrl, cookies: deps.cookies, deviceKey: deps.deviceKey, fetch: deps.fetch })
-  // "Still the same?" also asks the switch: this PC's opt-in removed mid-run stops the run or the registration.
+  // "Still the same?" also asks the switch: this PC's registration stopped mid-run stops the run.
   const context = createBrowserContext({ userId: deps.userId, aiSwitch })
   const connector = createBrowserConnectors(deps.connectors.declarations)
   const combination = createCarriedCombinations(carried, deps.connectors.declarations)

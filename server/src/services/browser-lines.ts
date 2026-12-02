@@ -304,7 +304,7 @@ export function createBrowserLineService(deps: BrowserLineDeps) {
    * registration of the member, the plan's own registration — `devices.check`), the line, the setting, the stop, the person's level on the site.
    */
   function gate(member: Member, ref: BrowserLineRef, effect: BrowserOperationEffect, device: { key: string | undefined; planId: string | null }):
-    Outcome<LoadedLine & { deviceId: string | null }> {
+    Outcome<LoadedLine & { deviceId: string }> {
     const pc = deps.devices.check(member, device.key, device.planId === null ? null : { path: 'line', planId: device.planId })
     if (!pc.ok) return pc
     const line = findLine(ref)

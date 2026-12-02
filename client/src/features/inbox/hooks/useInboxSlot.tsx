@@ -62,7 +62,7 @@ interface InboxSlotInput {
   renderContactDraft?: (draftId: string, onSent: () => void) => ReactNode
   /**
    * 「ブラウザ操作」's plans, composed by AppShell with a company open; main's list answers empty while the switch is
-   * off on this PC (agent-browser.md "This PC's opt-in"). Absent = no plan row and nothing read. A row opens the plan's own card (`browser-plans`); only the card acts.
+   * off on this PC (agent-browser.md "This PC's registration"). Absent = no plan row and nothing read. A row opens the plan's own card (`browser-plans`); only the card acts.
    */
   browserPlans?: { list: InboxBrowserPlanList; renderCard: (planId: string, onDone: () => void) => ReactNode; planStates: InboxPlanStates }
   /** The first day (`INBOX_NEWS_SINCE`); only a preview on a fixed clock before it hands another. */

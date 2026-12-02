@@ -346,7 +346,7 @@ export function createBrowserFrameService(deps: BrowserFrameDeps) {
    * The gate of start, approve and every permit, in this order: this PC (and the run's own registration), the company's
    * mode with the member's and the site's level allowing writes, the AI stop, the person's own level (変えてよい).
    */
-  function gate(member: Member, host: string, deviceKey: string | undefined, run: FrameRunRow | null): Outcome<{ deviceId: string | null }> {
+  function gate(member: Member, host: string, deviceKey: string | undefined, run: FrameRunRow | null): Outcome<{ deviceId: string }> {
     const pc = deps.devices.check(member, deviceKey, null)
     if (!pc.ok) return pc
     if (run && run.deviceId !== pc.value.deviceId) {

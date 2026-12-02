@@ -820,10 +820,10 @@ const MATRIX: Row[] = [
   r('GET /api/companies/:companyId/browser-devices', w => ({ path: `${C(w)}/browser-devices` }), [200, 200, 403, 403, 404, 401]),
   r('POST /api/companies/:companyId/browser-devices/:deviceId/enable', w => ({ path: `${C(w)}/browser-devices/${NO_SUCH_DEVICE}/enable` }), [404, 404, 403, 403, 404, 401]),
   r('POST /api/companies/:companyId/browser-devices/:deviceId/revoke', w => ({ path: `${C(w)}/browser-devices/${NO_SUCH_DEVICE}/revoke` }), [404, 404, 403, 403, 404, 401]),
-  // 「ブラウザ操作」 recordings (agent-browser.md "Recording"): any member sends (a body that is no recording → 400; the
-  // owner passes the PC check by the transition exception, the others are refused it first: 403) and lists their own;
+  // 「ブラウザ操作」 recordings (agent-browser.md "Recording"): any member sends (the PC check comes first: no caller here
+  // has a registered PC, so everyone, the owner included since D5, is refused it: 403) and lists their own;
   // a recording is read or deleted by its sender or an owner / admin (none here → 404 for everyone).
-  r('POST /api/companies/:companyId/browser-recordings', w => ({ path: `${C(w)}/browser-recordings`, body: { x: 1 } }), [400, 403, 403, 403, 404, 401]),
+  r('POST /api/companies/:companyId/browser-recordings', w => ({ path: `${C(w)}/browser-recordings`, body: { x: 1 } }), [403, 403, 403, 403, 404, 401]),
   r('GET /api/companies/:companyId/browser-recordings', w => ({ path: `${C(w)}/browser-recordings` }), MEMBERS),
   r('GET /api/companies/:companyId/browser-recordings/:recordingId', w => ({ path: `${C(w)}/browser-recordings/${NO_SUCH_RECORDING}` }), [404, 404, 404, 404, 404, 401]),
   r('DELETE /api/companies/:companyId/browser-recordings/:recordingId', w => ({ path: `${C(w)}/browser-recordings/${NO_SUCH_RECORDING}` }), [404, 404, 404, 404, 404, 401]),

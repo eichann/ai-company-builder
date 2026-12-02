@@ -701,7 +701,7 @@ export function AppShell({ bottomPanel, inboxNewsSince }: AppShellProps = {}) {
     // never kept, and the AI's draft as the reply box under it (its ［送る］ the card's main press).
     renderContactMessage: id => currentCompany ? <ContactMessage key={id} companyId={currentCompany.id} interactionId={id} /> : null,
     renderContactDraft: (id, onSent) => currentCompany ? <PreparedMailCard key={id} companyId={currentCompany.id} messageId={id} onDone={onSent} replyBox /> : null,
-    // 「ブラウザ操作」's plans: main decides (the switch is per PC, agent-browser.md "This PC's opt-in"); switched off,
+    // 「ブラウザ操作」's plans: main decides (the switch is per PC, agent-browser.md "This PC's registration"); switched off,
     // `browserPlans:list` answers empty and asks the server nothing, so there is no row.
     browserPlans: currentCompany ? { list: listBrowserPlans, renderCard: (id, onDone) => <BrowserPlanCard key={id} companyId={currentCompany.id} planId={id} onDone={onDone} />, planStates: PLAN_STATES } : undefined,
     // 「連絡」1枚's 「田中さんが返します」: the names the task list already read (none yet → 「ほかの人」).

@@ -513,11 +513,20 @@ describe('admin API types (admin/src/lib/api.ts) match the server', () => {
 
   it('「ブラウザ操作の記録」', async () => {
     await expectShape('AgentBrowser', USERS.owner, 'PUT', `${base}/agent-browser`, { mode: 'on', sites: [{ host: 'shop.example.test', level: 'read', assetHosts: [] }] })
-    // The owner sends one the way the app does (no PC key yet: the owner's transition exception).
+    // The owner sends one the way the app does: from a registered and enabled PC, its key in the header.
+    const ownerPc = `v1.${'B'.repeat(42)}A`
+    currentUser.id = USERS.owner
+    const registered = await app.request(`${base}/browser-devices`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'X-ACB-Browser-Device': ownerPc },
+      body: JSON.stringify({ label: 'オーナーの PC' }),
+    })
+    expect(registered.status).toBe(201)
+    await expectShape('BrowserPc', USERS.admin, 'POST', `${base}/browser-devices/${((await registered.json()) as Loose).data.id as string}/enable`)
     currentUser.id = USERS.owner
     const sent = await app.request(`${base}/browser-recordings`, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: { 'Content-Type': 'application/json', 'X-ACB-Browser-Device': ownerPc },
       body: JSON.stringify({ domain: 'shop.example.test', content: { format: 1, domain: 'shop.example.test', steps: [{ id: 1, kind: 'page', address: '/orders/{n}' }], hosts: [] } }),
     })
     expect(sent.status).toBe(201)
