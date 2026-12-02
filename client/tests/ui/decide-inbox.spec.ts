@@ -95,3 +95,15 @@ test('nothing to decide says so; off line keeps the rows with the time they were
   await expect(decideList(page).locator('[data-decide-stale]')).toContainText('確かめたときのもの')
   await expect(decideList(page).locator('[data-decide-row]')).toHaveCount(3)
 })
+
+test('a record 決めること shows is left out of お知らせ, and opening it from 決めること reads its notices there too', async ({ page }) => {
+  await openPreview(page, 'skill-layout', { frame: 'destinations', inbox: '1', decide: 'notice' })
+  await inboxPlace(page).click()
+  const list = decideList(page)
+  await list.getByRole('tab', { name: /お知らせ/ }).click()
+  await expect(list.locator('[data-inbox-row="record:task-done0001"]')).toHaveCount(0)
+  await list.getByRole('tab', { name: /決めること/ }).click()
+  await list.locator('[data-decide-row="record:task-done0001"] button').click()
+  await expect.poll(() => page.evaluate(() => (window as unknown as { __acbLayout: { calls: Array<{ name: string }> } }).__acbLayout.calls
+    .filter(c => c.name === 'markNotificationsRead').length)).toBe(1)
+})

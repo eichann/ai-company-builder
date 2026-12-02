@@ -676,7 +676,9 @@ one piece.
     lost by the switch) — **without what 決めること shows** (owner: one thing in one place): `decideRecordIds` (each item's
     record and its `contactId`) goes to the inbox slot as `shownElsewhere`, and `inboxView` leaves out a `record:<id>` or
     `contact:<id>` row of them, rows and counts alike (so 「すべて確認した」 marks only what is shown there). No answer to show
-    (a fallback, a refusal, nothing read yet): nothing is left out. 連絡 (the same list narrowed) leaves them out too.
+    (a fallback, a refusal, nothing read yet): nothing is left out. 連絡 (the same list narrowed) leaves them out too. Left out of
+    the rows only: opening an item from 決めること still reads its notices here (`card.open` looks in every row; a record's card
+    asks `InboxSlot.seeRecord`, a stop's notices excepted), so they never come back as 新着 later (Codex review).
   - The title bar's ［受け箱］ keeps today's two counts (they are 「お知らせ」's, with the same rows left out).
 - **Main** (`client/electron/features/inbox/decide-watch.ts`, `decide-ipc.ts`; the role reader `electron/services/decide-reads.ts`
   over the shared `InFlightReads`, key `decide`): **no clock of its own** — read on the title bar's watcher's moments
@@ -705,7 +707,7 @@ one piece.
   `src/features/inbox/model.test.ts` 「what 決めること shows is left out of today's 受け箱…」 (mutation-checked), `client/tests/decide-watch.test.ts` (nothing asked
   with the switch off; the watcher's moments read it for that company only; another company / sign-out: a late answer shown
   and told to nobody — mutation-checked), `tests/ui/decide-inbox.spec.ts` (`skill-layout-ui.html?frame=destinations&inbox=1&decide=…`:
-  the tabs, an approval's card, お知らせ without the approval 決めること shows (an older server: with it), ⑦'s mark on やること, the switch off in the menu, an older server,
+  the tabs, an approval's card, お知らせ without the approval 決めること shows (an older server: with it), a record opened from 決めること reads its notices (`decide=notice`), ⑦'s mark on やること, the switch off in the menu, an older server,
   nothing to decide, off line).
 
 ## 気づき, the watch (orchestrator design 2026-11-28; stage 0 PR 0-2: server only, no screen yet)

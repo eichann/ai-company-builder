@@ -665,7 +665,8 @@ export function AppShell({ bottomPanel, inboxNewsSince }: AppShellProps = {}) {
   // today's screens exactly.
   const decide = useDecideSlot({
     companyId: currentCompany?.id, destinationFrame: frame === 'destinations', store: localStore(),
-    onOpenRecord: openRecordFromInbox, activeRecordId,
+    // Opened from 決めること: today's 受け箱 reads that record's notices too (it leaves the row out of お知らせ meanwhile).
+    onOpenRecord: id => { seenInInbox(id); openRecordFromInbox(id) }, activeRecordId,
   })
   const inbox = useInboxSlot({
     shownElsewhere: decide.shownHere,
@@ -697,6 +698,8 @@ export function AppShell({ bottomPanel, inboxNewsSince }: AppShellProps = {}) {
       },
     } : undefined,
   })
+  /** A record opened from 決めること: today's 受け箱 reads its notices (hoisted: the decide slot is made before the inbox's). */
+  function seenInInbox(recordId: string) { inbox?.seeRecord(recordId) }
   const panel: BottomPanelContent | undefined = frame === 'classic' ? bottomPanel ?? inbox : undefined
   const hasBottom = frame === 'classic' ? panel !== undefined : inbox !== undefined
   // ⌘J: the classic frame opens or closes the bottom panel; the destination frame chooses 受け箱 (decision 6).

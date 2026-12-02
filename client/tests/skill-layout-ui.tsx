@@ -41,7 +41,8 @@
 //   decide    (with inbox=1, frame=destinations) the new 受け箱 switched on for the company (notifications.md "The new 受け箱"):
 //             1 = 決めること with an approval (④), a request to accept (③) and A社 提案書を仕上げる of tasks=1 come back with a
 //             draft (⑦); empty = nothing to decide; old = an older server without 決めること (404 NOT_FOUND: today's 受け箱);
-//             offline = read once, then off line (what was shown stays, with its time); window.__acbLayout.goOffline()
+//             offline = read once, then off line (what was shown stays, with its time); window.__acbLayout.goOffline();
+//             notice = 1 plus 見積書の確認, the record of inbox=1's notice
 //   manual    1 = the user manual's fictional company (client/tests/manual/scenes.ts): 検証A社 (other: 検証B社),
 //             山田 太郎 in 営業部 (訪問メモ, 提案書, 下書き), 総務部 not downloaded, three Skills, and one
 //             consultation (お礼メールの下書き) in 「AIへの相談」 with a chat server faked for reading it
@@ -673,6 +674,8 @@ if (params.get('decide')) {
     { key: 'record:approval-0000aa', kind: 'approval', recordId: 'approval-0000aa', recordType: 'approval', title: '金額の変更', at, due: null },
     { key: `record:${RECORD_TASK.id}`, kind: 'came_back', back: 'draft_ready', recordId: RECORD_TASK.id, recordType: 'task', title: RECORD_TASK.title, at, due: null, returnKey: 'v:3' },
     { key: 'record:task-accept01', kind: 'asked', recordId: 'task-accept01', recordType: 'task', title: 'セキュリティのチェックシート', at, due: null },
+    // `notice`: also the task inbox=1's notice is about, so お知らせ leaves that row out and opening it here reads it.
+    ...(mode === 'notice' ? [{ key: 'record:task-done0001', kind: 'asked', detail: 'review', recordId: 'task-done0001', recordType: 'task', title: '見積書の確認', at, due: null }] : []),
   ]
   let state = nextDecideState(DECIDE_NONE, mode === 'old'
     ? { status: 404, json: { code: 'NOT_FOUND' } }
