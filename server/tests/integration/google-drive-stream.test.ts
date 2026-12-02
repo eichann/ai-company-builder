@@ -465,6 +465,20 @@ describe('caps (video only; nothing asked of Google when over one)', () => {
     await ok.arrayBuffer()
   })
 
+  it('Google\'s usage limit answered as 403 userRateLimitExceeded is "try again" (503), never "no access"; another 403 is', async () => {
+    process.env.ACB_DRIVE_VIEW_SESSION_IDLE_MS = '60000'
+    // The session's metadata is read once; then Google answers the bytes' call.
+    await (await view('m-sato', VIDEO, 'bytes=0-9')).arrayBuffer()
+    google.faults.failOn(`/drive/v3/files/${VIDEO}`, 1, 403, 'userRateLimitExceeded')
+    const busy = await json(await view('m-sato', VIDEO, 'bytes=10-19'))
+    expect(busy.status).toBe(503)
+    expect(busy.body.code).toBe('DRIVE_VIEW_UPSTREAM')
+    google.faults.failOn(`/drive/v3/files/${VIDEO}`, 1, 403, 'insufficientFilePermissions')
+    const refused = await json(await view('m-sato', VIDEO, 'bytes=10-19'))
+    expect(refused.status).toBe(403)
+    expect(refused.body.code).toBe('DRIVE_VIEW_NO_ACCESS')
+  })
+
   it('requests per minute per member: then 429 with Retry-After, Google not asked', async () => {
     process.env.ACB_DRIVE_VIEW_MEMBER_PER_MINUTE = '3'
     // The owner's own view pick (its minute holds at most the one refused request of an earlier test).

@@ -145,6 +145,18 @@ const STOPPED = 'この会社では、いま Google につなげません（止�
 const PICKER_NOT_CONFIGURED = '管理者が Google Drive のファイル選び（Picker）をまだ設定していません。管理者に「つなぎ先」→「Google」の設定を頼んでください。'
 const FEATURE_OFF = '「Drive で選んだものを読む・置く」をオフにしています。アプリの「設定」→「Google」の「Drive で選んだものを読む・置く」で［オンにする］を押してください。'
 const GOOGLE_UNAVAILABLE_TEXT = 'Google Drive とやりとりできませんでした。少し待ってからもう一度お試しください。'
+/**
+ * A put's checks before anything is sent, when Google was busy (rate-limited, or 5xx after the read retries): said as
+ * temporary — never 「本人が置いてください」 — and as a 4xx, because the app turns every 5xx into a generic sentence. Nothing is
+ * put; the guard behind each stays (the sharing still unread → the AI does not put).
+ */
+const BUSY_FOLDER_SHARING = refuse('conflict', 'Google が混み合っていて、フォルダを見られる人を確かめられませんでした。少し待ってからもう一度置いてください。', { code: 'DRIVE_FOLDER_SHARING_BUSY' })
+const BUSY_FILE_SHARING = refuse('conflict', 'Google が混み合っていて、このファイルを見られる人を確かめられませんでした。少し待ってからもう一度上書きしてください。', { code: 'DRIVE_FILE_SHARING_BUSY' })
+const BUSY_DRIVE = refuse('conflict', 'Google が混み合っていて、Google Drive を確かめられませんでした。少し待ってからもう一度置いてください。', { code: 'DRIVE_GOOGLE_BUSY' })
+/** Google answered "slow down" or failed on its side, after the retries a read gets: worth asking again soon. */
+function googleBusy(r: GoogleResult | DrivePermissionLike[] | null): boolean {
+  return r !== null && !Array.isArray(r) && !r.ok && (r.kind === 'rate-limited' || r.kind === 'server-error')
+}
 const APP_UPDATE_NEEDED = 'Google Drive のファイル選びは、新しいアプリで使えます（ブラウザで選ぶ形になりました）。アプリを新しくしてから、もう一度お試しください。'
 /** A ticket a page can no longer use (unknown, another company's, expired, used, closed): one answer for all. */
 const TICKET_GONE = refuse('gone', 'この画面は、もう使えません。アプリに戻って、もう一度 Google Drive から選び始めてください。', { code: 'PICK_TICKET_GONE' })
@@ -319,7 +331,7 @@ const DOC_NEEDS_READ = 'このファイルは、前に置いたあとに Google 
 const DOC_NO_BASELINE_NEEDS_READ = 'このファイルは前に置いたときの控えがなく、Google Drive で直されていないか確かめられないため、このままでは上書きしません。drive_read で今の中身を読み、直しがあれば取り込んでから、もう一度 updateFileId で上書きしてください（新しいファイルにはしないでください）。'
 const DOC_READ_AGAIN = '読んだあとにも Google Drive で直されています。もう一度 drive_read で今の中身を読み、直しを取り込んでから上書きしてください。'
 /** A press refused for one of these may be pressed again; any other refusal closes the confirmation. */
-const PRESS_AGAIN = new Set(['GOOGLE_UNAVAILABLE', 'GOOGLE_CONSENT_NEEDED', 'GOOGLE_STOPPED', 'GOOGLE_FEATURE_OFF', 'DRIVE_PUT_IN_PROGRESS'])
+const PRESS_AGAIN = new Set(['GOOGLE_UNAVAILABLE', 'GOOGLE_CONSENT_NEEDED', 'GOOGLE_STOPPED', 'GOOGLE_FEATURE_OFF', 'DRIVE_PUT_IN_PROGRESS', 'DRIVE_FOLDER_SHARING_BUSY', 'DRIVE_FILE_SHARING_BUSY', 'DRIVE_GOOGLE_BUSY'])
 /** An expired confirmation's content goes at once; its row stays this long (so a late press hears 「時間がたった」). */
 const CONFIRMATIONS_KEPT_AFTER_MS = 7 * 24 * 60 * 60 * 1000
 /**
@@ -1384,7 +1396,7 @@ export function createGoogleDriveService(deps: GoogleDriveDeps) {
       let pendingAsk: AudienceAsk | null = null
       const refusedBefore = await (async (): Promise<Outcome<never> | null> => {
         const m = await meta(member.companyId, member.userId, row.folderId)
-        if (!m.ok) return googleRefusal(m, 'この置き場所を Google Drive で開けませんでした（消されたか、見られなくなった可能性があります）。')
+        if (!m.ok) return googleBusy(m) ? BUSY_DRIVE : googleRefusal(m, 'この置き場所を Google Drive で開けませんでした（消されたか、見られなくなった可能性があります）。')
         const f = isObj(m.json) ? m.json : {}
         if (f.mimeType !== DRIVE_FOLDER_MIME || f.trashed === true || !(isObj(f.capabilities) && f.capabilities.canAddChildren === true)) {
           return refuse('forbidden', 'この置き場所には置けません（フォルダでないか、追加できる権限がありません）。', { code: 'DRIVE_FOLDER_REFUSED' })
@@ -1394,6 +1406,7 @@ export function createGoogleDriveService(deps: GoogleDriveDeps) {
         let audience: DriveAudience | null = null
         if (actor.kind === 'ai') {
           const perms = await folderPermissions(member.companyId, member.userId, row.folderId)
+          if (googleBusy(perms)) return BUSY_FOLDER_SHARING
           if (perms === null || !Array.isArray(perms)) {
             return refuse('forbidden', 'このフォルダを誰が見られるか確かめられないため、AI からは置けません。メンバー本人が Google Drive に置いてください。', { code: 'DRIVE_FOLDER_SHARING_UNKNOWN' })
           }
@@ -1412,7 +1425,7 @@ export function createGoogleDriveService(deps: GoogleDriveDeps) {
           query: { fields: 'id,mimeType,trashed,parents,headRevisionId,version,capabilities(canEdit)', supportsAllDrives: 'true' },
           operation: 'drive.files.get',
         })
-        if (!t.ok) return googleRefusal(t, fileRefused)
+        if (!t.ok) return googleBusy(t) ? BUSY_DRIVE : googleRefusal(t, fileRefused)
         const tf = isObj(t.json) ? t.json : {}
         const parents = Array.isArray(tf.parents) ? tf.parents : []
         if (tf.id !== targetId || tf.trashed === true || tf.mimeType !== form.driveMime || !parents.includes(row.folderId) || !(isObj(tf.capabilities) && tf.capabilities.canEdit === true)) {
@@ -1425,6 +1438,7 @@ export function createGoogleDriveService(deps: GoogleDriveDeps) {
         let filePerms: DrivePermissionLike[] | null = null
         if (actor.kind === 'ai') {
           const perms = await folderPermissions(member.companyId, member.userId, targetId)
+          if (googleBusy(perms)) return BUSY_FILE_SHARING
           if (perms === null || !Array.isArray(perms)) {
             return refuse('forbidden', 'このファイルを誰が見られるか確かめられないため、AI からは上書きできません。', { code: 'DRIVE_FILE_SHARING_UNKNOWN' })
           }
