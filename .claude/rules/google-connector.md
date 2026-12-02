@@ -468,7 +468,13 @@ granted (`scope-not-granted`) → the scope's feature not turned off by the memb
 the company's 受信を読む → `off` and the member's own → `feature-off`, `readIncoming` dep) → access token (refresh; `invalid_grant` → the grant becomes
 `revoked` `invalid_grant`, only if it is still that grant). A 401 drops the access token and
 retries once. Reads (GET) retry 429 / 5xx / failures before sending (1 s, 2 s, Retry-After ≤
-10 s; 2 retries); **writes are never retried** — an answer lost after sending is `unknown`
+10 s; 2 retries); **a 403 whose Google reason is exactly `userRateLimitExceeded` or `rateLimitExceeded`
+is a rate limit too** (`GOOGLE_RATE_LIMIT_REASONS`: Google answers its short-term usage limits so as
+well as 429 — production 2026-12-02, a folder's `permissions.list`): `kind: 'rate-limited'`, the same
+retries for a read, also in `streamMedia` (which retries nothing but a 401); `dailyLimitExceeded`,
+Calendar's `quotaExceeded`, `sharingRateLimitExceeded` and every other 403 stay `refused` (test
+`google-drive-audience.test.ts` 「Google's usage limits answered as 403」, `google-drive-stream.test.ts`).
+Beyond the one 401 refresh, **writes are never retried** — an answer lost after sending is `unknown`
 (never re-send a mail blindly). Every sent call touches `last_used_at` and records one AI-action-
 log line (`agent_events`: category `broker`, agent `script`, tool `google:<operation>`, target
 `{ kind: 'broker', service: 'google', host, path: <operation>, status }` — no content). The AI

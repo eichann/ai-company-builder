@@ -196,10 +196,13 @@ export interface FakeGoogleRequestLog {
 export interface FakeGoogleFaults {
   /** Delay every answer by this many milliseconds (0 = none). */
   delayMs: number
-  /** The next `count` API / token requests answer `status` (500 or 429 shapes) without doing anything. */
-  failNext(count?: number, status?: number): void
+  /**
+   * The next `count` API / token requests answer `status` (500 or 429 shapes) without doing anything. `reason`: Google's
+   * short reason instead of the status's own (a 403 `userRateLimitExceeded` is how Drive often answers its usage limits).
+   */
+  failNext(count?: number, status?: number, reason?: string): void
   /** Like `failNext`, only for requests whose path starts with `prefix` (others are answered). */
-  failOn(prefix: string, count?: number, status?: number): void
+  failOn(prefix: string, count?: number, status?: number, reason?: string): void
   /**
    * Someone edits the next Google document exported just before the export (new text, a later `modifiedTime`, a new
    * revision made by `by` — default another person, `SOMEONE_ELSE`). Called again before that export: the edits are
@@ -451,6 +454,7 @@ export function createFakeGoogle(options: FakeGoogleOptions = {}): FakeGoogle {
   let failCount = 0
   let failStatus = 500
   let failPrefix: string | null = null
+  let failReason: string | null = null
   const exportRefused = new Map<string, string>()
   const docsRefused = new Map<string, string>()
   /** The relay's Docs (U2'): text, revision and the request kinds applied. */
@@ -478,8 +482,8 @@ export function createFakeGoogle(options: FakeGoogleOptions = {}): FakeGoogle {
   const held = new Set<() => void>()
   const faults: FakeGoogleFaults = {
     delayMs: 0,
-    failNext(count = 1, status = 500) { failCount = count; failStatus = status; failPrefix = null },
-    failOn(prefix, count = 1, status = 500) { failCount = count; failStatus = status; failPrefix = prefix },
+    failNext(count = 1, status = 500, reason) { failCount = count; failStatus = status; failPrefix = null; failReason = reason ?? null },
+    failOn(prefix, count = 1, status = 500, reason) { failCount = count; failStatus = status; failPrefix = prefix; failReason = reason ?? null },
     dropAnswerAfterSend(count = 1) { dropCount = count },
     editBeforeNextExport(content, by = SOMEONE_ELSE, omittedFromRevisions = false) { editBeforeExport.push({ content, by, omitted: omittedFromRevisions }) },
     failNextFileGets(count) { fileGetFailures = count },
@@ -498,7 +502,7 @@ export function createFakeGoogle(options: FakeGoogleOptions = {}): FakeGoogle {
     refuseExport(docId, reason = 'appNotAuthorizedToFile') { exportRefused.set(docId, reason) },
     refuseDocs(docId, reason = 'PERMISSION_DENIED') { docsRefused.set(docId, reason) },
     blockCopy(docId) { copyBlocked.add(docId) },
-    reset() { faults.delayMs = 0; failCount = 0; failPrefix = null; dropCount = 0; editBeforeExport = []; importTimeMove = null; pendingMoves = []; fileSettles = { count: 0, ms: 0 }; importEdits = []; revisionSettles = { count: 0, ms: 0 }; importReshape = null; revisionListFailures = 0; revisionListFailAfter = 0; revisionPageSize = 0; fileGetFailures = 0; newestAuthorHidden = false; exportFailures = 0; staleExport = null; searchFailures = 0; faults.ignoreRefreshScope = false; exportRefused.clear(); docsRefused.clear(); copyBlocked.clear() },
+    reset() { faults.delayMs = 0; failCount = 0; failPrefix = null; failReason = null; dropCount = 0; editBeforeExport = []; importTimeMove = null; pendingMoves = []; fileSettles = { count: 0, ms: 0 }; importEdits = []; revisionSettles = { count: 0, ms: 0 }; importReshape = null; revisionListFailures = 0; revisionListFailAfter = 0; revisionPageSize = 0; fileGetFailures = 0; newestAuthorHidden = false; exportFailures = 0; staleExport = null; searchFailures = 0; faults.ignoreRefreshScope = false; exportRefused.clear(); docsRefused.clear(); copyBlocked.clear() },
   }
 
   const app = new Hono()
@@ -515,7 +519,7 @@ export function createFakeGoogle(options: FakeGoogleOptions = {}): FakeGoogle {
     if (!control && c.req.path !== '/o/oauth2/v2/auth' && failCount > 0 && (failPrefix === null || c.req.path.startsWith(failPrefix))) {
       failCount--
       const message = failStatus === 429 ? 'Resource has been exhausted (e.g. check quota).' : 'Internal error encountered.'
-      const err = apiError(failStatus, message, failStatus === 429 ? 'rateLimitExceeded' : 'backendError')
+      const err = apiError(failStatus, message, failReason ?? (failStatus === 429 ? 'rateLimitExceeded' : 'backendError'))
       const res = c.json(err.body as object, failStatus as 500)
       requests.push({ method: c.req.method, path: c.req.path, status: failStatus, ...seen(c) })
       return res

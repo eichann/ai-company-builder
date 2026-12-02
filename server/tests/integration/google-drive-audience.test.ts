@@ -377,3 +377,102 @@ describe('a private folder\'s file (google-drive.md "Asking before a put")', () 
     expect(repo.trustedFolders('m-gone')).toEqual([])
   })
 })
+
+// Production 2026-12-02: Google answered the folder's permissions.list with 403 userRateLimitExceeded (a usage limit, as
+// Drive documents it besides 429) and the put told the member to place the file by hand. google-connector.md
+// "google-client.ts": such a 403 is a rate limit — a read retries it; a put still unread after the retries says it was
+// temporary (google-drive.md "The AI's routes"); every other 403 stays a refusal.
+describe('Google\'s usage limits answered as 403 (userRateLimitExceeded / rateLimitExceeded)', () => {
+  const insideBody = (name: string, over: Record<string, unknown> = {}) => pdfBody(name, { folderId: GOOGLE_SEED.proposalsFolder, ...over })
+  const asked = (path: string, method = 'GET') => google.requests.filter(r => r.method === method && r.path === path).length
+  const folderPerms = `/drive/v3/files/${GOOGLE_SEED.proposalsFolder}/permissions`
+
+  it('a read answered 403 userRateLimitExceeded is tried again and the put goes on', async () => {
+    const token = await tokenFor('m-sato')
+    const before = asked(folderPerms)
+    google.faults.failOn(folderPerms, 1, 403, 'userRateLimitExceeded')
+    const r = await ai(token, 'POST', '/put', insideBody('混雑のあと.pdf'))
+    expect(r.body.data?.drivePut.state, r.text).toBe('done')
+    expect(asked(folderPerms)).toBe(before + 2)
+    google.faults.failOn(folderPerms, 1, 403, 'rateLimitExceeded')
+    expect((await ai(token, 'POST', '/put', insideBody('混雑のあと2.pdf'))).body.data?.drivePut.state).toBe('done')
+  })
+
+  it('still busy after the retries: a temporary refusal with its own code and sentence, nothing put', async () => {
+    const token = await tokenFor('m-sato')
+    const before = asked(folderPerms)
+    const up = uploads()
+    google.faults.failOn(folderPerms, 3, 403, 'userRateLimitExceeded')
+    const r = await ai(token, 'POST', '/put', insideBody('混雑中.pdf'))
+    expect(r.status, r.text).toBe(409)
+    expect(r.body.code).toBe('DRIVE_FOLDER_SHARING_BUSY')
+    expect(r.body.error).toBe('Google が混み合っていて、フォルダを見られる人を確かめられませんでした。少し待ってからもう一度置いてください。')
+    expect(asked(folderPerms)).toBe(before + 3)
+    expect(uploads()).toBe(up)
+    // A 5xx after the retries is temporary too.
+    google.faults.failOn(folderPerms, 3, 503)
+    expect((await ai(token, 'POST', '/put', insideBody('混雑中2.pdf'))).body.code).toBe('DRIVE_FOLDER_SHARING_BUSY')
+    // The folder itself unreadable for the same reason (its files.get comes first): temporary too, never "no access".
+    google.faults.failOn(`/drive/v3/files/${GOOGLE_SEED.proposalsFolder}`, 3, 403, 'userRateLimitExceeded')
+    const meta = await ai(token, 'POST', '/put', insideBody('混雑中3.pdf'))
+    expect(meta.status, meta.text).toBe(409)
+    expect(meta.body.code).toBe('DRIVE_GOOGLE_BUSY')
+    expect(uploads()).toBe(up)
+  })
+
+  it('any other 403 is a refusal: asked once, and the guard still refuses the AI (sharing unknown), nothing put', async () => {
+    const token = await tokenFor('m-sato')
+    const up = uploads()
+    for (const reason of ['insufficientFilePermissions', 'forbidden', 'dailyLimitExceeded', 'sharingRateLimitExceeded', 'quotaExceeded']) {
+      const before = asked(folderPerms)
+      google.faults.failOn(folderPerms, 1, 403, reason)
+      const r = await ai(token, 'POST', '/put', insideBody(`${reason}.pdf`))
+      expect(r.body.code, `${reason}: ${r.text}`).toBe('DRIVE_FOLDER_SHARING_UNKNOWN')
+      expect(asked(folderPerms), reason).toBe(before + 1)
+    }
+    expect(uploads()).toBe(up)
+  })
+
+  it('a write answered 403 userRateLimitExceeded is never tried again (nothing uploaded, the next put works)', async () => {
+    const token = await tokenFor('m-sato')
+    const upload = '/upload/drive/v3/files'
+    const before = asked(upload, 'POST')
+    const up = uploads()
+    google.faults.failOn(upload, 1, 403, 'userRateLimitExceeded')
+    const r = await ai(token, 'POST', '/put', insideBody('書き込みの混雑.pdf'))
+    expect(r.status, r.text).toBeGreaterThanOrEqual(400)
+    expect(asked(upload, 'POST')).toBe(before + 1)
+    expect(uploads()).toBe(up)
+    expect((await ai(token, 'POST', '/put', insideBody('書き込みの混雑.pdf'))).body.data?.drivePut.state).toBe('done')
+  })
+
+  it('an overwrite whose file\'s sharing stays busy: DRIVE_FILE_SHARING_BUSY, the file unchanged', async () => {
+    const token = await tokenFor('m-sato')
+    const made = (await ai(token, 'POST', '/put', insideBody('上書き先.pdf'))).body.data.drivePut
+    const content = google.driveFile(made.fileId)!.content.toString('base64')
+    const filePerms = `/drive/v3/files/${made.fileId}/permissions`
+    google.faults.failOn(filePerms, 3, 403, 'userRateLimitExceeded')
+    const r = await ai(token, 'POST', '/put', insideBody('上書き先.pdf', { updateFileId: made.fileId }))
+    expect(r.body.code, r.text).toBe('DRIVE_FILE_SHARING_BUSY')
+    expect(r.body.error).toContain('Google が混み合っていて')
+    // The file itself unreadable for the same reason: temporary, never 「上書きできません」.
+    google.faults.failOn(`/drive/v3/files/${made.fileId}`, 3, 403, 'userRateLimitExceeded')
+    const meta = await ai(token, 'POST', '/put', insideBody('上書き先.pdf', { updateFileId: made.fileId }))
+    expect(meta.body.code, meta.text).toBe('DRIVE_GOOGLE_BUSY')
+    expect(google.driveFile(made.fileId)!.content.toString('base64')).toBe(content)
+  })
+
+  it('the member\'s press refused while Google is busy keeps the card open; pressed again it writes once', async () => {
+    google.setDrivePermissions(GOOGLE_SEED.sharedOutsideFolder, [owner(GOOGLE_SEED.member), { type: 'user', role: 'writer', emailAddress: OUTSIDE }])
+    const token = await tokenFor('m-sato')
+    const c = (await ai(token, 'POST', '/put', pdfBody('押す前に混雑.pdf'))).body.confirmation
+    const up = uploads()
+    google.faults.failOn(`/drive/v3/files/${GOOGLE_SEED.sharedOutsideFolder}/permissions`, 3, 403, 'userRateLimitExceeded')
+    const busy = await press('m-sato', c.id, 'confirm')
+    expect(busy.body.code, busy.text).toBe('DRIVE_FOLDER_SHARING_BUSY')
+    expect(ROW(c.id).state).toBe('open')
+    expect(uploads()).toBe(up)
+    expect((await press('m-sato', c.id, 'confirm')).body.data.state).toBe('written')
+    expect(uploads()).toBe(up + 1)
+  })
+})

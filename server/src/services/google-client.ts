@@ -50,6 +50,17 @@ const MEDIA_DEADLINE_MS = 120_000
 const MEDIA_ERROR_BYTES = 64 * 1024
 const MAX_READ_RETRIES = 2
 const RETRY_AFTER_CAP_MS = 10_000
+/**
+ * Google answers its short-term usage limits as 403 with these reasons as well as 429 (Drive's, Gmail's and Calendar's
+ * "Resolve errors": back off and try again). Only these: `dailyLimitExceeded` (a day's quota), Calendar's `quotaExceeded`
+ * and `sharingRateLimitExceeded` are not helped by a retry within seconds, and every other 403 is a refusal.
+ */
+const GOOGLE_RATE_LIMIT_REASONS: readonly string[] = ['userRateLimitExceeded', 'rateLimitExceeded']
+
+/** Google asks to slow down: 429, or a 403 whose reason is a short-term usage limit (never another 403). */
+function isRateLimited(status: number, googleReason: string | undefined): boolean {
+  return status === 429 || (status === 403 && googleReason !== undefined && GOOGLE_RATE_LIMIT_REASONS.includes(googleReason))
+}
 /** Drive's export limit is 10 MB; a little room for JSON around it. */
 const MAX_ANSWER_BYTES = 12 * 1024 * 1024
 /** An access token is kept at most this long (and never past Google's expiry minus a minute). */
@@ -134,7 +145,7 @@ export type GoogleResult =
     /**
      * not-sent: nothing left ACB (a switch is off, no grant, …);
      * refused: Google answered 4xx (`status`, `googleReason`);
-     * rate-limited / server-error: 429 / 5xx after the retries a read gets;
+     * rate-limited / server-error: 429 (or a 403 usage limit, `GOOGLE_RATE_LIMIT_REASONS`) / 5xx after the retries a read gets;
      * unknown: a write whose answer was lost — it may have been applied (never re-send blindly).
      */
     kind: 'not-sent' | 'refused' | 'rate-limited' | 'server-error' | 'unknown'
@@ -602,7 +613,7 @@ export function createGoogleClient(deps: GoogleClientDeps) {
         const googleReason = googleReasonOf(parseJson(bytes))
         logError('google', 'call refused', undefined, { companyId, operation: req.operation, status, reason: googleReason ?? 'none' })
         const why = googleReason ? { googleReason } : {}
-        if (status === 429) return { ok: false, kind: 'rate-limited', reason: 'rate-limited', status, ...why }
+        if (isRateLimited(status, googleReason)) return { ok: false, kind: 'rate-limited', reason: 'rate-limited', status, ...why }
         if (status >= 500) return { ok: false, kind: 'server-error', reason: 'server-error', status, ...why }
         return { ok: false, kind: 'refused', reason: 'refused', status, ...why }
       }
@@ -686,7 +697,7 @@ export function createGoogleClient(deps: GoogleClientDeps) {
           // Google's short code is the only way to see in production why a call was refused: the action
           // log keeps the operation and status, the message is never kept (it can quote a file's name).
           logError('google', 'call refused', undefined, { companyId, operation: req.operation, status, reason: googleReason ?? 'none' })
-          if (status === 429) {
+          if (isRateLimited(status, googleReason)) {
             failure = { ok: false, kind: 'rate-limited', reason: 'rate-limited', status, ...(googleReason ? { googleReason } : {}) }
             const ra = Number(sent.response.headers.find(([n]) => n === 'retry-after')?.[1])
             if (Number.isFinite(ra) && ra >= 0) retryAfterMs = Math.min(ra * 1000, RETRY_AFTER_CAP_MS)

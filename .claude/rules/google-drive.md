@@ -478,7 +478,10 @@ same PR**.
   update's file (below) → **receipt first** (`claimPut`, unique per member + requestKey; same key with
   other content 409 `DRIVE_PUT_KEY_REUSED`; done / unknown → answered as is, `existing: true`,
   nothing sent) → folder still a folder the member can add to → **for the AI, who sees the folder** (`permissions.list`
-  → `driveAudience`; unreadable → 403 `DRIVE_FOLDER_SHARING_UNKNOWN`): nobody outside the company's domain → on;
+  → `driveAudience`; unreadable → 403 `DRIVE_FOLDER_SHARING_UNKNOWN`; still rate-limited or 5xx after the read's retries →
+  409 `DRIVE_FOLDER_SHARING_BUSY` 「Google が混み合っていて…少し待ってからもう一度置いてください。」 — temporary, never 「本人が置いて」;
+  the folder's or the file's own `files.get` likewise → 409 `DRIVE_GOOGLE_BUSY`; a 4xx so the app's records API hands the
+  sentence on (it turns every 5xx into a generic one); a press of the member's card refused so stays open (`PRESS_AGAIN`)): nobody outside the company's domain → on;
   someone outside (an anyone-link, another domain, an outside person/group) → the member is asked first, or refused 403
   `DRIVE_FOLDER_SHARED_OUTSIDE` ("Asking before a put") → multipart upload with
   `appProperties.acbPutId = <put id>`, **never retried**. 2xx → `done` with `fileId`,
@@ -569,7 +572,7 @@ same PR**.
   (`id,mimeType,trashed,parents,capabilities(canEdit)`): still there, still in that folder, still that kind, editable
   (else 403 `DRIVE_FILE_REFUSED`); **for the AI, the file's own sharing too** (a file can be shared outside by itself,
   whatever its folder says: asked with the folder's people ("Asking before a put"), else `DRIVE_FILE_SHARED_OUTSIDE`;
-  unreadable `DRIVE_FILE_SHARING_UNKNOWN`). Then `PATCH
+  unreadable `DRIVE_FILE_SHARING_UNKNOWN`; busy after the retries 409 `DRIVE_FILE_SHARING_BUSY`). Then `PATCH
   /upload/drive/v3/files/<id>?uploadType=multipart` with only `appProperties.acbPutId` (the lookup after a lost answer
   finds the update by it) and the content; the name is not changed (the receipt keeps the file's). The receipt says
   `updatedFileId` (`google_drive_puts.updated_file_id`, additive `migrateDrivePutUpdates`); the same request key with
