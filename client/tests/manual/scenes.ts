@@ -1440,15 +1440,14 @@ export const scenes: Scene[] = [
   },
   {
     id: 'reply-request-card',
-    about: 'A 返事のお願い: ［終わりにする］, and ［もう返した］ in 「…」.',
+    about: 'A 返事のお願い: ［終わりにする］, and ［もう返した］ beside it.',
     page: 'record-card',
     query: { record: 'reply', manual: '1' },
     viewport: { width: 1100, height: 700 },
-    steps: [{ click: CARD_MORE }, { waitFor: 'role=menu' }],
     crop: { region: { x: 0, y: 0, width: 830, height: 170 } },
     annotations: [
       { box: 'role=button[name="終わりにする"]' },
-      { box: 'role=menuitem[name=/^もう返した/]' },
+      { box: 'role=button[name="もう返した"]' },
     ],
   },
   {

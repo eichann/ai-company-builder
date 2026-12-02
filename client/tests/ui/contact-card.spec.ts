@@ -41,17 +41,41 @@ test('only the buttons the server allows: ［返した］ to reply, ［済んだ
   await expect(card(page).getByRole('button', { name: 'その他の操作' })).toHaveCount(0)
 })
 
-test('with a draft the main button checks and sends it; ［返した（下書きは送らない）］ is in 「…」', async ({ page }) => {
+test('with a draft the main button checks and sends it; ［ほかで返した］ is beside it and ends both in one press, no dialog (small-fix memo 52)', async ({ page }) => {
   await openPreview(page, 'inbox', { contact: 'draft' })
   await openCard(page)
   await expect(card(page).getByRole('button', { name: '返した', exact: true })).toHaveCount(0)
-  await card(page).getByRole('button', { name: 'その他の操作' }).click()
-  await expect(card(page).getByRole('menuitem', { name: /返した（下書きは送らない）/ })).toContainText('下書きは送らずに片づけます（取り消すと戻ります）')
-  await card(page).getByRole('button', { name: 'その他の操作' }).click()
   await card(page).getByRole('button', { name: '下書きを確かめて送る' }).click()
   // The draft's own card (only it sends); nothing was finished.
   await expect(page.getByRole('region', { name: '送るメールの下書き', exact: true })).toBeVisible()
   await expect(page.locator('#acted')).toHaveText('')
+
+  await openPreview(page, 'inbox', { contact: 'draft' })
+  await openCard(page)
+  await card(page).getByRole('button', { name: 'ほかで返した', exact: true }).click()
+  await expect(page.getByRole('dialog')).toHaveCount(0)
+  await expect(page.locator('#acted')).toHaveText('finish {"interaction":{"expectedVersion":7},"replyRequest":{"id":"reply_request-prev01a","expectedVersion":4,"action":"replied_elsewhere"}}')
+  await expect(notice(page)).toContainText('「A社 見積のご相談」を片づけました。次の件です')
+})
+
+test('［返事は要らなくなった］ is one press with no dialog (the app writes 「返事は要らない」); ［わけを書いて返事をしない］ sends the reason written (small-fix memo 52)', async ({ page }) => {
+  const state = await openPreview(page, 'inbox', { contact: 'own' })
+  await openCard(page)
+  await card(page).getByRole('button', { name: 'その他の操作' }).click()
+  await card(page).getByRole('menuitem', { name: /^返事は要らなくなった/ }).click()
+  await expect(page.getByRole('dialog')).toHaveCount(0)
+  await expect(page.locator('#acted')).toHaveText('finish {"interaction":{"expectedVersion":7},"replyRequest":{"id":"reply_request-prev01a","expectedVersion":4,"action":"drop","note":"返事は要らない"}}')
+  await expect(notice(page)).toContainText('「A社 見積のご相談」を片づけました。次の件です')
+  expectNoPageErrors(state)
+
+  await openPreview(page, 'inbox', { contact: 'own' })
+  await openCard(page)
+  await card(page).getByRole('button', { name: 'その他の操作' }).click()
+  await card(page).getByRole('menuitem', { name: /^わけを書いて返事をしない/ }).click()
+  const dialog = page.getByRole('dialog')
+  await dialog.getByRole('textbox', { name: '返事をしないわけ' }).fill('電話で話がつきました')
+  await dialog.getByRole('button', { name: '返事をしない' }).click()
+  await expect(page.locator('#acted')).toHaveText('finish {"interaction":{"expectedVersion":7},"replyRequest":{"id":"reply_request-prev01a","expectedVersion":4,"action":"drop","note":"電話で話がつきました"}}')
 })
 
 test('Esc that closes the card’s 「…」 menu stops there: the focus stays on 「…」 and only the next Esc goes back to the row (2nd Codex review of stage 5)', async ({ page }) => {

@@ -21,9 +21,19 @@ const mayAny = (r: ContactReplyView) => r.may.replied_elsewhere || r.may.close |
 /** The badge of the card and of its inbox row. */
 export type ContactTone = 'info' | 'ai' | 'neutral' | 'success'
 
-/** A button of the card. `finish` ends the 返事のお願い (and the 連絡's 「済んだ」 where the server adds it) in one press. */
+/**
+ * The note ［返事は要らなくなった］ sends on its own (small-fix memo 52 / records critique #17: 「返事は要らない」 is one press,
+ * no reason asked). The type's `drop` requires a note — the server keeps that rule — so the app supplies these words;
+ * someone who wants to say why uses ［わけを書いて返事をしない］.
+ */
+export const NO_REPLY_NOTE = '返事は要らない'
+
+/**
+ * A button of the card. `finish` ends the 返事のお願い (and the 連絡's 「済んだ」 where the server adds it) in one press;
+ * `note`: the words the app sends with it, `asksReason`: the member writes them first (the optional path only).
+ */
 export type ContactButton =
-  | { kind: 'finish'; replyId: string; end: ContactReplyEnd; label: string; hint?: string; asksReason?: true }
+  | { kind: 'finish'; replyId: string; end: ContactReplyEnd; label: string; hint?: string; note?: string; asksReason?: true }
   | { kind: 'checkDraft'; draftId: string; label: string; hint?: string }
 
 export interface ContactLook {
@@ -33,6 +43,8 @@ export interface ContactLook {
   /** Open 返事のお願い of someone else: who answers and by when, read only (no button). */
   others: string[]
   main: ContactButton | null
+  /** A second one-press button shown beside the main one (with a draft: ［ほかで返した］), not hidden in 「…」. */
+  aside: ContactButton | null
   menu: ContactButton[]
   tasks: Array<{ id: string; title: string; state: string; open: boolean }>
   openTasks: number
@@ -73,16 +85,20 @@ function statusOf(view: ContactView, mine: ContactReplyView | null, others: Cont
   return { word: stateWord(view.interaction.state, 'interaction') ?? '来た連絡', tone: 'neutral' }
 }
 
-function buttonsOf(r: ContactReplyView): { main: ContactButton | null; menu: ContactButton[] } {
+function buttonsOf(r: ContactReplyView): { main: ContactButton | null; aside: ContactButton | null; menu: ContactButton[] } {
   const finish = (end: ContactReplyEnd, label: string, hint?: string): ContactButton => ({ kind: 'finish', replyId: r.id, end, label, ...(hint ? { hint } : {}) })
+  // 「返事は要らない」 is one press (the app's note); writing a reason is offered beside it, never required.
   const drop: ContactButton[] = r.may.drop
-    ? [{ kind: 'finish', replyId: r.id, end: 'drop', label: NEXT_STEP.noReplyNeeded, hint: '返事はしないことにします。わけを書いてください', asksReason: true }]
+    ? [
+        { kind: 'finish', replyId: r.id, end: 'drop', label: NEXT_STEP.noReplyNeeded, hint: '返事はしないことにします（取り消すと戻ります）', note: NO_REPLY_NOTE },
+        { kind: 'finish', replyId: r.id, end: 'drop', label: NEXT_STEP.noReplyNeededWithReason, hint: '経緯にわけを残したいとき', asksReason: true },
+      ]
     : []
   const candidates: ContactButton[] = []
   const drafting = r.state === 'open' || r.state === 'preparing'
   if (drafting && r.drafts.length > 0) {
     candidates.push({ kind: 'checkDraft', draftId: r.drafts[0].id, label: NEXT_STEP.checkDraftAndSend, hint: '宛先と中身を確かめてから送ります' })
-    if (r.may.replied_elsewhere) candidates.push(finish('replied_elsewhere', NEXT_STEP.repliedWithoutDraft, '下書きは送らずに片づけます（取り消すと戻ります）'))
+    if (r.may.replied_elsewhere) candidates.push(finish('replied_elsewhere', NEXT_STEP.repliedWithoutDraft, '電話やチャットなどで、もう返したとき。下書きは送らずに片づけます（取り消すと戻ります）'))
   } else if (drafting) {
     if (r.may.replied_elsewhere) candidates.push(finish('replied_elsewhere', NEXT_STEP.replied, '電話やほかの経路で返したとき。連絡も済んだにします'))
   } else if (r.state === 'waiting_reply') {
@@ -90,8 +106,8 @@ function buttonsOf(r: ContactReplyView): { main: ContactButton | null; menu: Con
   } else if (r.state === 'checking') {
     if (r.may.close) candidates.push(finish('close', NEXT_STEP.doneChecking, 'AI が確かめている途中でも終えられます'))
   }
-  const [main = null, ...rest] = candidates
-  return { main, menu: [...rest, ...drop] }
+  const [main = null, aside = null] = candidates
+  return { main, aside, menu: drop }
 }
 
 /** The card from the server's view. `nameOf`: a member's name (the task list's), null when not known. */
@@ -101,7 +117,7 @@ export function contactLook(view: ContactView, nameOf: (id: string) => string | 
   const others = open.filter(r => r !== mine && !mayAny(r))
   const tasks = view.tasks.map(t => ({ id: t.id, title: t.title, state: stateWord(t.state, 'task') ?? '', open: isOpenTask(t) }))
   const openTasks = tasks.filter(t => t.open).length
-  const { main, menu } = mine ? buttonsOf(mine) : { main: null, menu: [] }
+  const { main, aside, menu } = mine ? buttonsOf(mine) : { main: null, aside: null, menu: [] }
   const lines = mine ? [
     dueLine(mine),
     mine.state === 'waiting_reply' && mine.waitUntil ? `追いかけの日 ${shortDue(mine.waitUntil)}` : null,
@@ -111,7 +127,7 @@ export function contactLook(view: ContactView, nameOf: (id: string) => string | 
     status: statusOf(view, mine, others, openTasks, nameOf),
     reply: mine ? { id: mine.id, lines } : null,
     others: others.map(r => othersLine(r, nameOf)),
-    main, menu, tasks, openTasks,
+    main, aside, menu, tasks, openTasks,
     leftWork: open.length === 0 && view.replyRequests.length > 0 && openTasks > 0 ? leftWorkLine(openTasks) : null,
     truncated: view.truncated === true,
   }
@@ -128,7 +144,7 @@ export function contactPlace(view: ContactView): 'seen' | null {
 export function finishRequestOf(view: ContactView, button: Extract<ContactButton, { kind: 'finish' }>, note?: string): ContactFinishRequest | null {
   const reply = view.replyRequests.find(r => r.id === button.replyId)
   if (!reply) return null
-  const n = note?.trim()
+  const n = (note ?? button.note)?.trim()
   return {
     interaction: { expectedVersion: view.interaction.version },
     replyRequest: { id: reply.id, expectedVersion: reply.version, action: button.end, ...(n ? { note: n } : {}) },
