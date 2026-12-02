@@ -672,9 +672,9 @@ one piece.
     (the server's table comes later). **「AI が済ませたもの」 is not here**: 「やることにしなかった一覧」 has no screen in the app to reuse
     (`inbox.md` "Not yet").
   - **「お知らせ」**: today's 受け箱 (`useInboxSlot`'s place, handed in by AppShell, its input `asNotices`: 新着, 確認したもの,
-    meetings, drafts, browser plans, their cards and keys), its two counts on the tab (Codex review 2 #10: nothing today's 受け箱
-    shows is lost by the switch). **One plain list** (owner FB 2026-12-02 「入れ子で散らかって見える」): no heading of its own,
-    only ［新着］［確認したもの N］ (+ 「すべて確認した」, 知らせの設定) — no ［あなた待ち］ chip, no kind chips, no あなた待ち heading
+    meetings, drafts, browser plans, their cards and keys), a dot on the tab (memo 60, below; Codex review 2 #10: nothing today's 受け箱
+    shows is lost by the switch, but the due coming up — below). **One plain list** (owner FB 2026-12-02 「入れ子で散らかって見える」): no heading of its own,
+    only ［新着］［確認したもの N］ (+ 知らせの設定) — no ［あなた待ち］ chip, no kind chips, no あなた待ち heading
     and no 案2 line (やること is in the strip). What still waits here and 決めること does not show (a stop with its ［済んだ］, a mail
     or browser plan to check, a meeting stopped) is not lost: it heads 新着's rows with its badge (`InboxList` `plain`; a look
     chosen as あなた待ち under 連絡 shows 新着 here). 連絡 and the classic frame keep today's look. **とまり's area once above
@@ -687,7 +687,24 @@ one piece.
     (a fallback, a refusal, nothing read yet): nothing is left out. 連絡 (the same list narrowed) leaves them out too. Left out of
     the rows only: opening an item from 決めること still reads its notices here (`card.open` looks in every row; a record's card
     asks `InboxSlot.seeRecord`, a stop's notices excepted), so they never come back as 新着 later (Codex review).
-  - The title bar's ［受け箱］ keeps today's two counts (they are 「お知らせ」's, with the same rows left out).
+  - **「お知らせ」 = a stream of what happened** (owner decisions 2026-12-02, memo 58–60; Linear / Asana style, the name stays
+    受け箱): `inboxView(…, asNotices)` (the switch on, either place) leaves out `NOTICES_HIDDEN_KINDS` — `due_tomorrow` and
+    `morning_summary` (やること's 今日 / このあと already holds the dues); `from_message`, `acceptance_waiting` and every other kind
+    stay. A notice the server **settled** ("Settled notices", since memo 59 also a due of something finished) counts as looked
+    at — it leaves 新着 (a stop あなた待ち) by itself for 確認したもの, and is not marked read. **One line a row** (`NoticeLine`:
+    the dot, the icon, title, what happened, the time; the line's words in its tooltip): pressing it opens its home as before
+    (`InboxAction`: the record's card, the approval / 連絡 / mail / plan card, 定期の仕事; `acceptance_waiting` / `overdue` open
+    the record, whose card has the nudge). Nothing to act on beside it but what exists nowhere else: a stop's ［済んだ］ and
+    ［元に戻す］ — no ［確認した］, no open button, no meeting buttons (the meeting's card has them). **Shown is seen**: a 新着 row
+    that comes on screen (`useWhenVisible`) while 「お知らせ」 is drawn is read on the server like opening it, and stays in its
+    place with its dot until the next look (`freshHere`, `withLingering`; another chip, 受け箱 left or the tab chosen again).
+    A stop is never seen by being shown. **No 「すべて確認した」** (nothing is left to clear by hand); 確認したもの stays as history.
+    Today's 受け箱 (the switch off, an older server, the classic frame) is unchanged: the due shown, 「片付きました」 as news,
+    ［確認した］ and 「すべて確認した」.
+  - **One count** (memo 60): the title bar's ［受け箱］ shows 決めること's total (`DecideSlot.count` → the inbox slot's
+    `decideCount`; `data-inbox-decide`, name 「受け箱：決めること N 件 (⌘J)」) — the same number as the strip's 受け箱 and the
+    決めること tab. 「お知らせ」 carries no number, only a dot (`NoticesDot`, `data-testid="notices-dot"`) while something there is
+    新着 or still waits. Off / fallback: today's two counts.
 - **Main** (`client/electron/features/inbox/decide-watch.ts`, `decide-ipc.ts`; the role reader `electron/services/decide-reads.ts`
   over the shared `InFlightReads`, key `decide`): **no clock of its own** — read on the title bar's watcher's moments
   (`NotificationsWatcherDeps.onLook`: its first look, the 5-minute check, a push signal, the member's own write) and only
@@ -718,7 +735,10 @@ one piece.
   the tabs, an approval's card, お知らせ without the approval 決めること shows (an older server: with it), a record opened from 決めること reads its notices (`decide=notice`), ⑦'s mark on やること, the switch off in the menu, an older server,
   nothing to decide, off line; とまり once above both tabs and kept mounted across them; お知らせ one plain list with a stop
   決めること does not show still reachable (`stop=1`); an older server or the switch off keep today's heading, あなた待ち, kinds
-  and とまり inside — mutation-checked).
+  and とまり inside; one count on the title bar, the strip and the tab, a dot on お知らせ; shown is seen without a press;
+  お知らせ one line a row, no due coming up, a settled notice gone by itself, a row opening its record (`more=1`), the switch
+  off showing the due — mutation-checked), `src/features/inbox/model.test.ts` 「the new 受け箱's お知らせ (asNotices)…」 and
+  「as お知らせ, a notice the server settled…」.
 
 ## 気づき, the watch (orchestrator design 2026-11-28; stage 0 PR 0-2: server only, no screen yet)
 

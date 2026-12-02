@@ -30,6 +30,11 @@ export interface DecideSlot {
   on: boolean
   /** The member's menu's one item (あなたの丸 → 「表示・言語」); absent where it does nothing (no company, classic frame). */
   menu?: { on: boolean; toggle: () => void }
+  /**
+   * While on: 受け箱's one count, 決めること's total (memo 60) — the strip's mark, the 決めること tab and the title bar's ［受け箱］
+   * (AppShell hands it to the inbox slot) all show this number.
+   */
+  count?: number
   /** For the やること list while on: ⑦'s marks by record id (引き受け待ち is 決めること's ③ then). */
   taskList?: { marks: ReadonlyMap<string, RowMark> }
   /**
@@ -91,7 +96,7 @@ export function useDecideSlot({ companyId, destinationFrame, store, onOpenRecord
   if (!on) return { on: false, menu }
   const count = state.status === 'ready' ? state.answer.total : 0
   return {
-    on, menu,
+    on, menu, count,
     taskList: { marks },
     shownHere,
     placeFor: today => ({

@@ -672,6 +672,8 @@ export function AppShell({ bottomPanel, inboxNewsSince }: AppShellProps = {}) {
     shownElsewhere: decide.shownHere,
     // While the new 受け箱 is on, 受け箱 is its 「お知らせ」 and とまり's area sits above both of its tabs.
     asNotices: decide.on,
+    // …and its one count (決めること's) is the title bar's too (memo 60).
+    decideCount: decide.count,
     // From a department not downloaded here (its prompt hides the middle and the list), 全社 shows what was opened.
     companyId: currentCompany?.id, notices, features,
     // The meetings (the banner on やること before 2026-11-26) are its rows, each with the minutes feature's buttons.

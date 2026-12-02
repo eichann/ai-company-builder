@@ -2,13 +2,13 @@
 // classic bottom panel with the card beside the list; the destination frame's two places with the card as a tab). Over
 // ~300 lines on purpose: what opening a row does (read, kept in place, the card, the next after a card's press) is one
 // sequence that reads the same state, and splitting it would pass that state around.
-import { useMemo, useState, type ReactNode } from 'react'
+import { useCallback, useMemo, useState, type ReactNode } from 'react'
 import { flushSync } from 'react-dom'
 import { NOTICES_OFFLINE_TEXT, type MeetingNewsRow, type NoticesState } from '../../../../shared/notifications-app'
 import { DEFAULT_FEATURES, type CompanyFeatures } from '../../../../../shared/core/features'
 import { getNoticeSettings, markNoticesRead, refreshNotices, setNoticeSetting, undoNoticedAiChange, undoNoticedChange } from '../../notifications/api'
 import { InboxChips, InboxList, KindChips, type InboxRowButton } from '../components/InboxList'
-import { InboxButton, InboxCounts } from '../components/InboxButton'
+import { InboxButton, InboxCounts, NoticesDot } from '../components/InboxButton'
 import { CONTACT_DESTINATION, INBOX_DESTINATION } from '../destinations'
 import type { Destination } from '../../../shared/frame/destinations'
 import { NoticeSettingsDialog } from '../components/NoticeSettingsDialog'
@@ -86,6 +86,11 @@ interface InboxSlotInput {
    * list draws it once above its tabs. 連絡 and the classic frame stay as they are. Absent: today's 受け箱.
    */
   asNotices?: boolean
+  /**
+   * With `asNotices`: the wider 受け箱's one count (決めること's, memo 60) — the title bar's ［受け箱］ shows it instead of 新着
+   * and あなた待ち, so the title bar, the strip and the 決めること tab say the same number; 「お知らせ」 has a dot only.
+   */
+  decideCount?: number
 }
 
 /** What the destination frame tells the inbox and lets it do. */
@@ -156,7 +161,7 @@ const NOTICE_FILTERS: readonly InboxFilter[] = ['new', 'seen']
  * records are off and it has no notices (no panel, no button, ⌘J declined: never an empty frame). The chosen chip lives
  * here, so moving the panel keeps it.
  */
-export function useInboxSlot({ companyId, notices, meetings = NO_MEETINGS, onMeetingSeen, meetingNote, features = DEFAULT_FEATURES, open: panelOpen, onToggle, onOpenRecord, onOpenTasks, onOpenJobs, renderApprovalCard, renderMailDraft, browserPlans, newsSince, memberName, contactPorts, destinations, top, shownElsewhere, asNotices = false }: InboxSlotInput):
+export function useInboxSlot({ companyId, notices, meetings = NO_MEETINGS, onMeetingSeen, meetingNote, features = DEFAULT_FEATURES, open: panelOpen, onToggle, onOpenRecord, onOpenTasks, onOpenJobs, renderApprovalCard, renderMailDraft, browserPlans, newsSince, memberName, contactPorts, destinations, top, shownElsewhere, asNotices = false, decideCount }: InboxSlotInput):
   InboxSlot | undefined {
   // The destination frame: which of the inbox's places is chosen (none: another destination), and whether its list shows.
   const ownPlace = destinations && (destinations.selectedId === INBOX_DESTINATION.id || destinations.selectedId === CONTACT_DESTINATION.id) ? destinations.selectedId : null
@@ -164,11 +169,15 @@ export function useInboxSlot({ companyId, notices, meetings = NO_MEETINGS, onMee
   const shown = destinations ? ownPlace !== null && destinations.listShown : panelOpen
   // 受け箱 drawn as the new 受け箱's 「お知らせ」 (連絡 and the classic frame never are).
   const noticesOnly = !!destinations && asNotices && place === 'inbox'
+  // The new 受け箱 is on (either place): no due coming up, and what the server settled is looked at (memo 58–59).
+  const noticesLook = !!destinations && asNotices
   const [filter, setFilter] = useState<InboxFilter>('new')
   const [kind, setKind] = useState<InboxKind>('all')
   const [limit, setLimit] = useState(INBOX_PAGE)
   // 新着 opened in this look, kept in their place until the chips change or the panel opens again (decision 11番-3).
   const [lingering, setLingering] = useState<ReadonlySet<string>>(new Set())
+  // As 「お知らせ」: rows seen on screen in this look (read on the server already) keep their dot until the next look.
+  const [freshHere, setFreshHere] = useState<ReadonlySet<string>>(new Set())
   const [beside, setBeside] = useState<Beside | null>(null)
   // The row opened last (beside or in the middle): where ↑ ↓ go on from.
   const [shownKey, setShownKey] = useState<string | null>(null)
@@ -192,12 +201,12 @@ export function useInboxSlot({ companyId, notices, meetings = NO_MEETINGS, onMee
   useEventListener(window, 'online', () => setContactsAgain(k => k + 1))
   const contactsShown = useContacts(contacts, companyId, useMemo(() => contactsToRead(notices, CONTACT_ROW_READS), [notices]), contactsAgain)
   // Rebuilt from every answer main hands over (nothing of its own is kept but the contacts' last answers).
-  const fullView = useMemo(() => inboxView(notices, meetings, plans.inbox, newsSince, id => rowContact(contactsShown.get(id))),
-    [notices, meetings, plans.inbox, newsSince, contactsShown])
+  const fullView = useMemo(() => inboxView(notices, meetings, plans.inbox, newsSince, id => rowContact(contactsShown.get(id)), undefined, noticesLook),
+    [notices, meetings, plans.inbox, newsSince, contactsShown, noticesLook])
   // What another list on screen shows is left out of the rows and counts only: opening it there still reads its notices
   // (`card.open` and `seeRecord` look in every row).
-  const view = useMemo(() => (shownElsewhere ? inboxView(notices, meetings, plans.inbox, newsSince, id => rowContact(contactsShown.get(id)), shownElsewhere) : fullView),
-    [fullView, notices, meetings, plans.inbox, newsSince, contactsShown, shownElsewhere])
+  const view = useMemo(() => (shownElsewhere ? inboxView(notices, meetings, plans.inbox, newsSince, id => rowContact(contactsShown.get(id)), shownElsewhere, noticesLook) : fullView),
+    [fullView, notices, meetings, plans.inbox, newsSince, contactsShown, shownElsewhere, noticesLook])
   const available = !!companyId && notices.available
 
   // What this look shows: the chip's sections with the opened 新着 kept, narrowed to the kind, the first `limit` rows drawn.
@@ -236,7 +245,9 @@ export function useInboxSlot({ companyId, notices, meetings = NO_MEETINGS, onMee
   function closeBeside() { putBeside(null); setPlanReadKey(k => k + 1) }
 
   /** A new look (another chip or kind, the panel opened again): the opened 新着 go where they belong, 15 rows again. */
-  const newLook = () => { setLingering(new Set()); setLimit(INBOX_PAGE) }
+  const newLook = () => { setLingering(new Set()); setFreshHere(new Set()); setLimit(INBOX_PAGE) }
+  // 「お知らせ」 drawn again (its tab chosen again, 受け箱 opened again): the rows seen last time are in 確認したもの now.
+  const noticesShown = useCallback((element: HTMLDivElement | null) => { if (!element) { setLingering(new Set()); setFreshHere(new Set()) } }, [])
   // The undo line is about what was just pressed: gone once the panel closes or opens again.
   // Beside the list the card goes with the panel; as a tab it stays until that tab closes.
   if (wasShown !== shown) { setWasShown(shown); setStatus(null); newLook(); if (!destinations) setBeside(null); if (shown) { setPlanReadKey(k => k + 1); setContactsAgain(k => k + 1) } }
@@ -251,6 +262,17 @@ export function useInboxSlot({ companyId, notices, meetings = NO_MEETINGS, onMee
   const seeRow = (item: InboxItem) => {
     markRead(item.unreadNoticeIds)
     if (item.meetingNews && item.meetingId) onMeetingSeen?.(item.meetingId)
+  }
+  /**
+   * As 「お知らせ」 (memo 58, no ［確認した］ to press): a 新着 row on screen is seen — read on the server like opening it, kept
+   * in its place with its dot until the next look. A stop is never seen by being shown (only ［済んだ］ or the server settling it).
+   */
+  const shownOnScreen = (item: InboxItem) => {
+    if (!noticesOnly || item.stop || item.section !== 'new' || item.seenHere) return
+    if (item.unreadNoticeIds.length === 0 && !item.meetingNews) return
+    seeRow(item)
+    setLingering(m => (m.has(item.key) ? m : new Set(m).add(item.key)))
+    setFreshHere(m => (m.has(item.key) ? m : new Set(m).add(item.key)))
   }
   // Opening marks a 新着 row seen (as the bell did) and keeps it where it is; a stop of あなた待ち stays until ［済んだ］ or
   // the server settles it. A card opens beside the list; anything else where it lives (the middle, the settings).
@@ -367,8 +389,8 @@ export function useInboxSlot({ companyId, notices, meetings = NO_MEETINGS, onMee
 
   const dialog = settings && <NoticeSettingsDialog kinds={settings.kinds} error={settings.error} features={features} fullAccess={settings.fullAccess ?? null} onSwitch={(k, on) => { void switchKind(k, on) }} onClose={() => setSettings(null)} />
   const heading = noticesOnly
-    ? <InboxChips filter={lookFilter} seenCount={view.counts.seen} onFilter={chooseFilter} onSettings={() => { void openSettings() }} only={NOTICE_FILTERS}
-        action={lookFilter === 'new' && totals.news > 0 ? <button type="button" className="flex-shrink-0 text-small text-link hover:text-link-hover" onClick={allSeen}>すべて確認した</button> : undefined} />
+    // No 「すべて確認した」 (memo 58): what is shown is seen, so there is nothing to clear by hand.
+    ? <InboxChips filter={lookFilter} seenCount={view.counts.seen} onFilter={chooseFilter} onSettings={() => { void openSettings() }} only={NOTICE_FILTERS} />
     : <InboxChips filter={filter} seenCount={view.counts.seen} onFilter={chooseFilter} onSettings={() => { void openSettings() }} />
   // The list itself, one copy for both frames: the kind chips (not under 連絡, which is one kind) and the rows.
   const listPane = <>
@@ -381,14 +403,15 @@ export function useInboxSlot({ companyId, notices, meetings = NO_MEETINGS, onMee
         work={{ listKey: INBOX_WORK_KEY, order, currentKey: card?.rowKey ?? null }} notice={<WorkThroughNotice listKey={INBOX_WORK_KEY} />}
         meetingButtons={meetingButtons} onOpen={item => work.show(item.key)} onSeen={item => { setError(null); seeRow(item) }} onButton={pressButton}
         onUndo={item => { void undo(item) }} undone={undone} onAllSeen={allSeen} meetingNote={meetingNote} error={error} status={status}
-        empty={place === 'inbox' && !noticesOnly && !showsKindChips(kind, sections)} />
+        empty={place === 'inbox' && !noticesOnly && !showsKindChips(kind, sections)}
+        {...(noticesOnly ? { onShown: shownOnScreen, freshKeys: freshHere } : {})} />
     </div>
   </>
   const placeTitle = (place === 'contact' ? CONTACT_DESTINATION : INBOX_DESTINATION).title()
   // The destination frame's list column: the place's name, the chips (知らせの設定 with them), the list.
   const list = noticesOnly ? (
     // Inside the wider list's tab, which has the place's name: the chips and the rows only.
-    <div data-inbox-notices className="flex min-h-0 min-w-0 flex-1 flex-col">
+    <div ref={noticesShown} data-inbox-notices className="flex min-h-0 min-w-0 flex-1 flex-col">
       <div className="flex-shrink-0 border-b border-[color:var(--color-border)] bg-bg px-3 py-1.5">{heading}</div>
       {listPane}
     </div>
@@ -413,9 +436,11 @@ export function useInboxSlot({ companyId, notices, meetings = NO_MEETINGS, onMee
       </div>
     ),
     dialog,
-    titleBarButton: <InboxButton news={view.counts.news} waiting={view.counts.waiting} open={destinations ? ownPlace === INBOX_DESTINATION.id : shown} onToggle={destinations ? show : onToggle} />,
+    titleBarButton: <InboxButton news={view.counts.news} waiting={view.counts.waiting} open={destinations ? ownPlace === INBOX_DESTINATION.id : shown} onToggle={destinations ? show : onToggle}
+      decide={noticesLook ? decideCount ?? 0 : undefined} />,
     places: [
-      { destination: INBOX_DESTINATION, mark: <InboxCounts news={view.counts.news} waiting={view.counts.waiting} />, render: () => (ownPlace === INBOX_DESTINATION.id ? list : null),
+      // As 「お知らせ」 (the wider 受け箱 draws it beside its tab): a dot, never a number (memo 60).
+      { destination: INBOX_DESTINATION, mark: noticesLook ? <NoticesDot news={view.counts.news} waiting={view.counts.waiting} /> : <InboxCounts news={view.counts.news} waiting={view.counts.waiting} />, render: () => (ownPlace === INBOX_DESTINATION.id ? list : null),
         top: destinations && asNotices ? () => top?.(besideShown?.id ?? null) : undefined },
       { destination: CONTACT_DESTINATION, render: () => (ownPlace === CONTACT_DESTINATION.id ? list : null) },
     ],
