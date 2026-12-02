@@ -67,6 +67,11 @@ export function sqliteAiRunRepository(conn: Database.Database, companyId: string
       return (conn.prepare(`SELECT ${RUN_COLUMNS} FROM ai_runs WHERE company_id = ? AND user_id = ? AND closed_at IS NULL ORDER BY created_at DESC, id LIMIT 500`)
         .all(companyId, userId) as RunDbRow[]).map(toRun)
     },
+    openRecordRunsPage(userId, states, afterId, limit) {
+      return (conn.prepare(`SELECT ${RUN_COLUMNS} FROM ai_runs WHERE company_id = ? AND user_id = ? AND subject_kind = 'record' AND closed_at IS NULL
+          AND state IN (SELECT value FROM json_each(?)) AND id > ? ORDER BY id LIMIT ?`)
+        .all(companyId, userId, JSON.stringify(states), afterId ?? '', limit) as RunDbRow[]).map(toRun)
+    },
     insert(row) {
       conn.prepare(`INSERT INTO ai_runs (company_id, ${RUN_COLUMNS}) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
         .run(companyId, row.id, ...runValues(row))

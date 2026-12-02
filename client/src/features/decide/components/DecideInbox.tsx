@@ -1,0 +1,113 @@
+// The new 受け箱's list column (owner-approved demo 第3.1版): two tabs, 「決めること」 (the server's list, one line a row) and
+// 「お知らせ」 (today's 受け箱 as it is, handed in — nothing of it is lost or redrawn). Presentational: the slot decides what
+// a row opens and hands the rows in order.
+import type { ReactNode } from 'react'
+import { Check, WarningOctagon } from '@phosphor-icons/react'
+import type { DecideItemView } from '../../../../../shared/types/decide-list'
+import { decideLine, type DecideState } from '../../../../shared/decide-inbox'
+import type { ThingKind } from '../../../../shared/thing-words'
+import { ThingIcon } from '../../../shared/ui/ThingIcon'
+import { commandArea } from '../../../shared/commands/commands'
+import { workListRef } from '../../../shared/lib/workThrough'
+
+export type DecideTab = 'decide' | 'notices'
+
+const THING: Record<DecideItemView['kind'], ThingKind> = {
+  reply_needed: 'reply_request', unsorted: 'incoming', asked: 'task', approval: 'approval', minutes_proposals: 'minutes_check', came_back: 'task',
+}
+
+const CHIP = 'inline-flex h-control-sm items-center gap-1 rounded-full border px-control-sm-x text-small'
+const chipLook = (on: boolean) => (on ? 'border-selected-border bg-selected-bg text-selected-text' : 'border-border-control text-text-muted hover:bg-surface-sunken hover:text-text')
+
+/** 「9:08」 today, else 「12/1」 (this PC's clock: it only says when). */
+function shortWhen(iso: string): string {
+  const d = new Date(iso)
+  if (Number.isNaN(d.getTime())) return ''
+  return d.toDateString() === new Date().toDateString() ? `${d.getHours()}:${String(d.getMinutes()).padStart(2, '0')}` : `${d.getMonth() + 1}/${d.getDate()}`
+}
+
+interface Props {
+  title: string
+  tab: DecideTab
+  onTab: (tab: DecideTab) => void
+  state: DecideState
+  /** Today's 受け箱's two counts (新着・あなた待ち), beside 「お知らせ」. */
+  noticesMark?: ReactNode
+  /** Today's 受け箱, drawn as it is under 「お知らせ」. */
+  notices: () => ReactNode
+  listKey: string
+  currentKey: string | null
+  onOpen: (item: DecideItemView) => void
+}
+
+function Row({ item, current, onOpen }: { item: DecideItemView; current: boolean; onOpen: () => void }) {
+  const stopped = item.kind === 'came_back' && item.back === 'stopped'
+  return (
+    <li data-decide-row={item.key} className={`border-b border-[color:var(--color-border)] ${current ? 'bg-selected-bg' : ''}`}>
+      <button type="button" data-work-row={item.key} aria-current={current ? 'true' : undefined} onClick={onOpen}
+        className="flex w-full min-w-0 items-center gap-2 px-3 py-2 text-left hover:bg-surface-sunken focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus-ring">
+        <span className="flex shrink-0 text-text-subtle">
+          {stopped ? <WarningOctagon size={14} weight="fill" className="text-failed-icon" aria-label="止まりました" /> : <ThingIcon kind={THING[item.kind]} size={14} />}
+        </span>
+        <span className="min-w-0 shrink truncate text-body text-text">{item.title}</span>
+        <span className={`min-w-0 flex-1 truncate text-small ${stopped ? 'text-failed-text' : item.kind === 'came_back' ? 'text-link' : 'text-text-muted'}`}>{decideLine(item)}</span>
+        {item.kind === 'came_back' && <span className="shrink-0 rounded-small bg-surface-sunken px-1 text-caption text-text-muted">やること</span>}
+        <span className="w-9 shrink-0 text-right text-caption tabular-nums text-text-subtle">{shortWhen(item.at)}</span>
+      </button>
+    </li>
+  )
+}
+
+/** What the 決めること tab shows for each state (the list, or one plain line). */
+function DecideBody({ state, listKey, currentKey, onOpen }: Pick<Props, 'state' | 'listKey' | 'currentKey' | 'onOpen'>) {
+  if (state.status === 'none') return <p className="px-3 py-4 text-small text-text-muted">読み込んでいます…</p>
+  if (state.status === 'unreachable') return <p className="px-3 py-4 text-small text-text-muted">まだ読めていません。サーバーとつながると表示します。</p>
+  if (state.status === 'denied') return <p role="status" className="px-3 py-4 text-small text-text-muted">この会社の決めることを読めませんでした。</p>
+  if (state.status !== 'ready') return null
+  const { items, total, coverage } = state.answer
+  const checked = state.failed && (
+    <p role="status" data-decide-stale className="border-b border-[color:var(--color-border)] bg-surface-sunken px-3 py-1.5 text-small text-text-muted">
+      サーバーとつながっていません。{shortWhen(state.checkedAt)} に確かめたときのものです。
+    </p>
+  )
+  if (items.length === 0) return (
+    <>
+      {checked}
+      <div data-decide-empty className="flex flex-col items-center gap-2 px-6 py-12 text-center">
+        <span className="flex size-10 items-center justify-center rounded-full bg-success-bg text-success-icon"><Check size={20} weight="bold" aria-hidden /></span>
+        <p className="text-title font-strong text-text">決めることはありません</p>
+      </div>
+    </>
+  )
+  return (
+    <>
+      {checked}
+      <ul ref={workListRef(listKey, items.map(i => i.key))} data-work-list={listKey} {...commandArea('list', listKey)}>
+        {items.map(i => <Row key={i.key} item={i} current={currentKey === i.key} onOpen={() => onOpen(i)} />)}
+      </ul>
+      {coverage.includes('items_cap') && <p className="px-3 py-2 text-small text-text-muted">多いため {items.length} 件まで出しています（全部で {total} 件）。</p>}
+    </>
+  )
+}
+
+export function DecideInbox({ title, tab, onTab, state, noticesMark, notices, listKey, currentKey, onOpen }: Props) {
+  const count = state.status === 'ready' ? state.answer.total : 0
+  return (
+    <section aria-label={title} data-inbox-place="decide" className="flex h-full min-h-0 min-w-0 flex-1 flex-col">
+      <div className="flex flex-shrink-0 items-center gap-3 border-b border-[color:var(--color-border)] bg-bg px-3 py-1.5">
+        <h2 className="text-small font-semibold text-text">{title}</h2>
+        <div role="tablist" aria-label={title} className="flex items-center gap-1.5">
+          <button type="button" role="tab" aria-selected={tab === 'decide'} data-decide-tab="decide" onClick={() => onTab('decide')} className={`${CHIP} ${chipLook(tab === 'decide')}`}>
+            決めること{count > 0 && <span className="tabular-nums">{count > 99 ? '99+' : count}</span>}
+          </button>
+          <button type="button" role="tab" aria-selected={tab === 'notices'} data-decide-tab="notices" onClick={() => onTab('notices')} className={`${CHIP} ${chipLook(tab === 'notices')}`}>
+            お知らせ{noticesMark}
+          </button>
+        </div>
+      </div>
+      {tab === 'decide'
+        ? <div role="tabpanel" aria-label="決めること" className="min-h-0 flex-1 overflow-auto"><DecideBody state={state} listKey={listKey} currentKey={currentKey} onOpen={onOpen} /></div>
+        : <div role="tabpanel" aria-label="お知らせ" className="flex min-h-0 flex-1 flex-col">{notices()}</div>}
+    </section>
+  )
+}

@@ -77,6 +77,7 @@ import type { AiTurnItemsView } from '../../shared/ai-turns'
 import { DETACH_FAILED, detachOutcome } from '../../shared/consultation-links'
 import { useNotices, useOpenTasksRequest } from '../features/notifications/hooks/useNotices'
 import { useInboxSlot } from '../features/inbox/hooks/useInboxSlot'
+import { useDecideSlot } from '../features/decide/hooks/useDecideSlot'
 import { useInsightsSlot } from '../features/insights/hooks/useInsightsSlot'
 import { useTomariSlot } from '../features/tomari/hooks/useTomariSlot'
 import { WatchCharacter } from '../features/watch/components/WatchCharacter'
@@ -137,6 +138,8 @@ const INBOX_TAB_ICON = <Tray size={14} className="flex-shrink-0" aria-hidden />
 // The main screen: composes the features (state lives in their hooks) into its parts; a frame
 // (frames/ClassicFrame.tsx, or frames/DestinationFrame.tsx by this PC's choice: frameChoice.ts) lays them out.
 
+/** 受け箱's place id (features/inbox/destinations.ts), which the new 受け箱 takes over while it is on. */
+const INBOX_DESTINATION_ID = 'inbox'
 const localStore = () => { try { return typeof localStorage === 'undefined' ? undefined : localStorage } catch { return undefined } }
 
 // navigator.platform: the one platform hint the renderer has (Electron reports 'MacIntel' on every Mac).
@@ -657,7 +660,16 @@ export function AppShell({ bottomPanel, inboxNewsSince }: AppShellProps = {}) {
     characterPress: tomari.calls?.talkFromCharacter,
     asked: tomari.asked.panel ? <>{tomari.asked.since}{tomari.asked.panel}</> : null,
   })
+  // The new 受け箱 (features/decide; notifications.md "The new 受け箱"): this PC's switch per company, drawn in the destination
+  // frame only, today's 受け箱 under its 「お知らせ」 tab without what 決めること shows. Off, or a server without 決めること =
+  // today's screens exactly.
+  const decide = useDecideSlot({
+    companyId: currentCompany?.id, destinationFrame: frame === 'destinations', store: localStore(),
+    // Opened from 決めること: today's 受け箱 reads that record's notices too (it leaves the row out of お知らせ meanwhile).
+    onOpenRecord: id => { seenInInbox(id); openRecordFromInbox(id) }, activeRecordId,
+  })
   const inbox = useInboxSlot({
+    shownElsewhere: decide.shownHere,
     // From a department not downloaded here (its prompt hides the middle and the list), 全社 shows what was opened.
     companyId: currentCompany?.id, notices, features,
     // The meetings (the banner on やること before 2026-11-26) are its rows, each with the minutes feature's buttons.
@@ -686,6 +698,8 @@ export function AppShell({ bottomPanel, inboxNewsSince }: AppShellProps = {}) {
       },
     } : undefined,
   })
+  /** A record opened from 決めること: today's 受け箱 reads its notices (hoisted: the decide slot is made before the inbox's). */
+  function seenInInbox(recordId: string) { inbox?.seeRecord(recordId) }
   const panel: BottomPanelContent | undefined = frame === 'classic' ? bottomPanel ?? inbox : undefined
   const hasBottom = frame === 'classic' ? panel !== undefined : inbox !== undefined
   // ⌘J: the classic frame opens or closes the bottom panel; the destination frame chooses 受け箱 (decision 6).
@@ -781,6 +795,7 @@ export function AppShell({ bottomPanel, inboxNewsSince }: AppShellProps = {}) {
           showCalendar={features.meetings}
           meetingActions={meetings.taskListActions}
           onShowTable={() => showRecordsTable('task')}
+          newInbox={decide.taskList}
         />
         </div>
         </div>
@@ -810,7 +825,8 @@ export function AppShell({ bottomPanel, inboxNewsSince }: AppShellProps = {}) {
         onOpenFile={(path, line) => { if (line !== undefined) setGotoLine({ path, line }); openTab(path) }} />,
     }),
     // 受け箱 and 連絡: the destination frame's only (the classic frame keeps the bottom panel).
-    ...(inbox?.places ?? []).map(place => leftPanel(place.destination, {
+    ...(inbox?.places ?? []).map(place => (decide.placeFor && place.destination.id === INBOX_DESTINATION_ID
+      ? { ...place, ...decide.placeFor({ title: place.destination.title(), mark: place.mark, render: place.render }) } : place)).map(place => leftPanel(place.destination, {
       visible: frame === 'destinations', mark: place.mark, render: place.render, companyWide: true, className: 'flex',
     })),
     ...plugins.tabs,
@@ -873,6 +889,7 @@ export function AppShell({ bottomPanel, inboxNewsSince }: AppShellProps = {}) {
       ) : undefined}
       onResetLayout={resetLayout}
       frameSwitch={{ ...frameSwitch(frame), onSwitch: chooseFrame }}
+      newInboxSwitch={decide.menu}
       layoutControls={<LayoutControls leftShown={!hidden.has('fileTree')} chatShown={!hidden.has('chat')}
         onToggleLeft={toggleLeft} onToggleChat={toggleChat} />}
       inbox={inbox?.titleBarButton}

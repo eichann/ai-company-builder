@@ -1,0 +1,18 @@
+// The new 受け箱's 「決めること」 (notifications.md "The new 受け箱"), additive channels:
+//   inbox:decideWatch   the company whose switch is on in the window (null: off) — read now and on the watcher's moments
+//   inbox:decide        what main holds for it (DecideState: no session, never another company's)
+// and the event inbox:decideChanged (main.ts sends it). The read itself is `decide-watch.ts`.
+
+import type { IpcRegistrar } from '../../ipc/registrar'
+import type { DecideWatch } from './decide-watch'
+import { DECIDE_NONE } from '../../../shared/decide-inbox'
+
+const str = (v: unknown): v is string => typeof v === 'string' && v.length > 0 && v.length <= 200
+
+export function registerDecideIpc(ipc: IpcRegistrar, watch: DecideWatch): void {
+  ipc.handle('inbox:decideWatch', async (_event, companyId) => {
+    if (companyId !== null && !str(companyId)) return
+    await watch.watch(companyId)
+  })
+  ipc.handle('inbox:decide', (_event, companyId) => (str(companyId) ? watch.state(companyId) : DECIDE_NONE))
+}

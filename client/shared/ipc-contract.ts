@@ -91,6 +91,7 @@ import type { InsightMarkInput, InsightMarkResult, InsightsState } from './insig
 import type { TomariOpenResult, TomariScreenView } from './tomari-screen'
 import type { TomariAnswerResult, TomariAskedView } from './tomari-asked'
 import type { TomariReviewResult, TomariReviewTarget } from './tomari-review'
+import type { DecideState } from './decide-inbox'
 // lane B ▲
 // lane C ▼
 import type { BrowserActionResult, BrowserSitesResult } from './browser-operation'
@@ -1038,6 +1039,9 @@ export interface IpcInvokeChannels {
   'tomari:reviewTarget': { args: [companyId: string, document: string]; result: TomariReviewTarget | null }
   /** 「AI に直してもらう」: exactly these words, with the press's mark made in とまり's conversation for them. */
   'tomari:reviewHandOff': { args: [companyId: string, document: string, words: string, markId: string]; result: TomariReviewResult }
+  // The new 受け箱's 「決めること」 (notifications.md "The new 受け箱"): the company whose switch is on (null: off), and what main holds.
+  'inbox:decideWatch': { args: [companyId: string | null]; result: void }
+  'inbox:decide': { args: [companyId: string]; result: DecideState }
   // lane B ▲
   // lane C ▼
   /** 「ブラウザ操作」: the member's sites now (empty when off, unknown or unreadable; main window only). */
@@ -1167,6 +1171,8 @@ export interface IpcEventChannels {
   'insights:changed': [data: { companyId: string }]
   /** とまり of this company changed outside the screen (「ここで覚え直しました」, a 「頼んだこと」): re-read it (`tomari:view`, `tomari:asked`). */
   'tomari:changed': [data: { companyId: string }]
+  /** 「決めること」 of this company may have changed: re-read it (`inbox:decide`). */
+  'inbox:decideChanged': [data: { companyId: string }]
   // lane B ▲
   // lane C ▼
   /** The member's 「ブラウザ操作」 sites of a company may have changed: ask `browser:sites` again. */
@@ -1610,6 +1616,9 @@ export interface ElectronAPI {
   tomariClearAsked: Invoke<'tomari:clearAsked'>
   getTomariReviewTarget: Invoke<'tomari:reviewTarget'>
   handTomariReview: Invoke<'tomari:reviewHandOff'>
+  watchDecide: Invoke<'inbox:decideWatch'>
+  getDecideState: Invoke<'inbox:decide'>
+  onDecideChanged: Subscribe<'inbox:decideChanged'>
   // lane B ▲
   // lane C ▼
   getBrowserSites: Invoke<'browser:sites'>

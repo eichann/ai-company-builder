@@ -1,0 +1,111 @@
+// The new 受け箱's 「決めること」 in main (features/inbox/decide-watch.ts with the real shared reads, the real title-bar watcher
+// and a fake server; notifications.md "The new 受け箱"). Guards:
+// - nothing is asked while the switch is off, and the watcher's own moments (its first look, a push signal) read it only for
+//   the company whose switch is on — no clock of its own;
+// - another company, the switch off or a sign-out forgets what was read, and an answer asked before is never shown;
+// - an older server (404 NOT_FOUND) is said as `unsupported` (today's 受け箱), a failure keeps the last answer with its time.
+import { test } from 'node:test'
+import assert from 'node:assert/strict'
+import { createInFlightReads } from '../electron/services/in-flight-reads'
+import { createDecideReads } from '../electron/services/decide-reads'
+import { createDecideWatch } from '../electron/features/inbox/decide-watch'
+import { createNotificationsWatcher } from '../electron/features/notifications/watcher'
+
+const BASE = 'https://acb.example.jp'
+const tick = async (n = 6) => { for (let i = 0; i < n; i++) await new Promise(r => setImmediate(r)) }
+const quiet = { warn: () => {}, log: () => {} }
+const answer = (title: string) => ({ available: true, items: [{ key: 'record:task-aaa111', kind: 'asked', recordId: 'task-aaa111', recordType: 'task', title, at: '2026-12-02T01:00:00.000Z', due: null }], total: 1, coverage: [], checkedAt: '2026-12-02T01:00:00.000Z' })
+
+function world() {
+  const asked: string[] = []
+  const held: Array<() => void> = []
+  let hold = false
+  let decide: { status: number; body: unknown } | 'offline' = { status: 200, body: { data: answer('見積を出すか') } }
+  let cookies = ['s=1']
+  const fetch = (async (input: string) => {
+    const path = new URL(input).pathname.replace(/^\/api\/companies\/[^/]+/, '')
+    const company = new URL(input).pathname.split('/')[3]
+    asked.push(`${company}${path}`)
+    if (path === '/me/decide') {
+      const now = decide
+      if (hold) await new Promise<void>(r => held.push(r))
+      if (now === 'offline') throw new Error('offline')
+      return new Response(JSON.stringify(now.body), { status: now.status })
+    }
+    if (path === '/records/my-turn') return new Response(JSON.stringify({ data: { records: [], total: 0 } }))
+    if (path === '/me/notifications') return new Response(JSON.stringify({ data: { available: true, unread: 0, items: [] } }))
+    return new Response('null', { status: 404 })
+  }) as typeof globalThis.fetch
+  const reads = createInFlightReads(() => `${BASE}\n${cookies.join('; ')}`)
+  const changed: string[] = []
+  const decideWatch = createDecideWatch({ reads: createDecideReads({ baseUrl: () => BASE, cookies: () => cookies, reads, fetch }), onChanged: c => changed.push(c), now: () => new Date('2026-12-02T01:30:00.000Z') })
+  const notices = createNotificationsWatcher({ baseUrl: () => BASE, cookies: () => cookies, onChanged: () => {}, onLook: c => { void decideWatch.look(c) }, fetch, log: quiet, setInterval: () => 0, clearInterval: () => {} })
+  return {
+    asked, changed, decideWatch, notices, reads,
+    decides: () => asked.filter(a => a.endsWith('/me/decide')),
+    set: (v: typeof decide) => { decide = v },
+    hold: (on: boolean) => { hold = on; if (!on) held.splice(0).forEach(r => r()) },
+    signOut: () => { cookies = []; decideWatch.stop() },
+  }
+}
+
+test('nothing is asked while the switch is off; on, the watcher\'s own moments read it for that company only', async () => {
+  const w = world()
+  await w.notices.watch('co')
+  await tick()
+  assert.deepEqual(w.decides(), [], 'the switch off: the watcher\'s look never asks 決めること')
+  await w.decideWatch.watch('co')
+  assert.deepEqual(w.decides(), ['co/me/decide'])
+  assert.equal(w.decideWatch.state('co').status, 'ready')
+  w.reads.changed('co')
+  w.notices.signal('co')
+  await tick()
+  assert.deepEqual(w.decides(), ['co/me/decide', 'co/me/decide'], 'a push signal reads it again')
+  w.notices.signal('other')
+  await tick()
+  assert.equal(w.decides().length, 2, 'another company\'s signal reads nothing')
+  assert.equal(w.decideWatch.state('other').status, 'none', 'and another company is never answered')
+})
+
+test('another company or a sign-out forgets what was read, and an answer asked before it is never shown', async () => {
+  const w = world()
+  await w.decideWatch.watch('co')
+  assert.equal(w.decideWatch.state('co').status, 'ready')
+  // A read on its way when the member switches company: its answer is dropped.
+  w.hold(true)
+  const late = w.decideWatch.look('co')
+  await tick()
+  void w.decideWatch.watch('co2')
+  w.set({ status: 200, body: { data: answer('別の会社の件') } })
+  w.hold(false)
+  await late
+  await tick()
+  assert.equal(w.decideWatch.state('co').status, 'none', 'co\'s answer is forgotten once co2 is watched')
+  assert.equal(w.changed.filter(c => c === 'co').length, 1, 'and the late answer for co tells the window nothing')
+  // A read on its way at sign-out: nothing is shown afterwards.
+  w.hold(true)
+  const atSignOut = w.decideWatch.look('co2')
+  await tick()
+  w.signOut()
+  w.hold(false)
+  await atSignOut
+  await tick()
+  assert.equal(w.decideWatch.state('co2').status, 'none')
+})
+
+test('an older server is unsupported (today\'s 受け箱); off line keeps the last answer with the time it was read', async () => {
+  const w = world()
+  await w.decideWatch.watch('co')
+  const first = w.decideWatch.state('co')
+  assert.equal(first.status, 'ready')
+  w.set('offline')
+  await w.decideWatch.look('co')
+  const kept = w.decideWatch.state('co')
+  assert.equal(kept.status, 'ready')
+  assert.equal(kept.status === 'ready' && kept.failed, true)
+  assert.equal(kept.status === 'ready' && first.status === 'ready' && kept.checkedAt === first.checkedAt, true)
+  w.set({ status: 404, body: { error: 'Not found', code: 'NOT_FOUND' } })
+  await w.decideWatch.look('co')
+  assert.equal(w.decideWatch.state('co').status, 'unsupported')
+  assert.ok(w.changed.length >= 2)
+})

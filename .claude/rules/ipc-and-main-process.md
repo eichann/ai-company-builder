@@ -66,7 +66,8 @@ Full text: `docs/architecture/main-process-and-ipc.md` (internal).
   `records-table` (recordsTable:page: 「記録の一覧」, one page of one kind through `/records/query`;
   `tasks-ui.md` "The records table (B4)"),
   `notifications` (notifications:watch / state / refresh / markRead / settings / setSetting, notifications:nudge (「知らせる案」's ［知らせる］, `POST /nudges` with the session) and the event
-  `notifications:changed`: the inbox and the title bar's ［受け箱］, `notifications.md`), `insights`
+  `notifications:changed`: the inbox and the title bar's ［受け箱］, `notifications.md`; and `inbox/decide-ipc.ts` inbox:decideWatch /
+  decide and the event `inbox:decideChanged`: the new 受け箱's 決めること, `notifications.md` "The new 受け箱"), `insights`
   (insights:state / refresh / mark and the event `insights:changed`: 気づき read with the session for the company the
   title bar watches, `notifications.md` "気づき in the app"), `absences`
   (absences:get / add / remove: the member's own absences and delegate, with the session;
@@ -150,7 +151,8 @@ Full text: `docs/architecture/main-process-and-ipc.md` (internal).
     and `records:changed`; notifications alone: the title bar's look only. The stop policy has its
     own path (agent-control) and is never delayed; the member's own actions do not go through it.
   - Role readers handed only to who needs them: `turn-reads.ts` (`MyTurnReads`: the task list and
-    the title bar's watcher; `AiTurnReads`: the task list and the received minutes) and
+    the title bar's watcher; `AiTurnReads`: the task list and the received minutes), `decide-reads.ts` (`DecideReads`: the
+    new 受け箱's 決めること, read on the title bar's watcher's moments — `onLook` —, `notifications.md` "The new 受け箱") and
     `calendar-today-reads.ts` (`CalendarTodayReads`: the task list and 「確かめること」, around the
     calendar feature's own read). The features keep their own request when none is given.
   - **After the member's own write the read is fresh**: `tasks` and the minutes checker call

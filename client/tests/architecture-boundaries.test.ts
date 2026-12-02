@@ -459,6 +459,7 @@ const APP_SHELL_SLOTS: Record<string, string> = {
   inbox: 'src/features/inbox/hooks/useInboxSlot',
   insights: 'src/features/insights/hooks/useInsightsSlot',
   tomari: 'src/features/tomari/hooks/useTomariSlot',
+  decide: 'src/features/decide/hooks/useDecideSlot',
 }
 
 /** AppShell's imports of a slot feature other than its slot file. */
@@ -476,6 +477,21 @@ test('AppShell reaches the minutes feature only through its slot (useMinutesSlot
   for (const slot of Object.values(APP_SHELL_SLOTS)) assert.ok(imported.includes(slot), `AppShell no longer uses ${slot}: update APP_SHELL_SLOTS`)
   assert.deepEqual(shellSlotViolations(['src/features/minutes/api', 'src/features/minutes/hooks/useMinutesSlots', 'src/features/tasks/api']),
     ['src/features/minutes/api'], 'the check sees a minutes import beside the slot (self-test)')
+})
+
+/**
+ * The new 受け箱 (features/decide, notifications.md "The new 受け箱") sits beside today's screens behind one switch and must
+ * come off in one piece: it may use today's parts (handed in by AppShell), never the other way. Only src/app/ reaches it —
+ * no feature, no src/shared/ file, no store, nothing of main.
+ */
+const reachesDecide = (file: string, imported: string) => imported.startsWith('src/features/decide/') && !file.startsWith('src/features/decide/') && !file.startsWith('src/app/')
+
+test('only src/app/ imports the new 受け箱 (features/decide): today\'s screens never depend on it', () => {
+  const files = [...sourceFiles(join(CLIENT, 'src'), { tests: true }), ...sourceFiles(join(CLIENT, 'electron'), { tests: true }), ...sourceFiles(join(CLIENT, 'shared'), { tests: true })]
+  const found = files.flatMap(f => importsOf(f).map(s => [rel(f), target(f, s)] as const)).filter(([f, t]) => reachesDecide(f, t)).map(([f, t]) => `${f}: ${t}`)
+  assert.deepEqual(found, [], 'hand what the new 受け箱 needs from AppShell instead of importing it')
+  assert.equal(reachesDecide('src/features/inbox/hooks/useInboxSlot.tsx', 'src/features/decide/hooks/useDecideSlot'), true, 'self-test: an existing feature importing it is caught')
+  assert.equal(reachesDecide('src/app/AppShell.tsx', 'src/features/decide/hooks/useDecideSlot'), false)
 })
 
 // ---- The frame and the destinations (renderer-structure.md "Destinations") ----

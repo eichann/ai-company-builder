@@ -34,6 +34,11 @@ export interface NotificationsWatcherDeps {
   onTurnChanged?: (companyId: string) => void
   /** `GET /records/my-turn` shared with the task list (main.ts); absent → asked here. */
   myTurn?: MyTurnReads
+  /**
+   * A look of the company starts (its first, the 5-minute check, a push signal, the member's own write): what reads on the
+   * same moments without a clock of its own (the new 受け箱's 決めること, main.ts) reads now.
+   */
+  onLook?: (companyId: string) => void
   /** Keep the company's push channel open, so its signals arrive. */
   watchSignals?: (companyId: string) => void
   /** The company on screen changed (null: none) — 気づき follows the same company (main.ts). */
@@ -199,6 +204,7 @@ export function createNotificationsWatcher(deps: NotificationsWatcherDeps) {
       do {
         state.again = false
         const lookId = ++looksStarted
+        deps.onLook?.(companyId)
         const untold = state.untold
         state.untold = false
         const [turn, notices] = await Promise.all([myTurn(companyId), call(companyId, 'GET', '/me/notifications')])

@@ -316,8 +316,13 @@ export interface InboxView {
  * (`MeetingNews`) and the member's browser plans. One thing is one row: an unread notice about a record that has a row is
  * that row's news, never a second row. `newsSince`: the first day (`INBOX_NEWS_SINCE`).
  */
+/**
+ * `shownElsewhere`: records another list on screen already shows (the new 受け箱's 決めること, notifications.md "The new
+ * 受け箱"): a row about one of them (`record:<id>`, or a contact `contact:<id>`) is left out here — rows and counts alike —
+ * so one thing is never in two places. Absent: every row, as before.
+ */
 export function inboxView(source: NoticesState, meetings: readonly MeetingNews[] = [], browser?: BrowserInboxPlans, newsSince: string = INBOX_NEWS_SINCE,
-  contacts?: ContactsOfRows): InboxView {
+  contacts?: ContactsOfRows, shownElsewhere?: ReadonlySet<string>): InboxView {
   const turn = source.available ? source.myTurn : { total: 0, items: [] as TurnItem[] }
   const rows = new Map<string, InboxItem>()
   const elsewhereIds: string[] = []
@@ -381,7 +386,12 @@ export function inboxView(source: NoticesState, meetings: readonly MeetingNews[]
     if (finished) row.meetingNews = true
   }
 
-  const all = [...rows.values(), ...(browser ? browserRows(browser) : [])]
+  const elsewhereShown = (key: string) => {
+    if (!shownElsewhere) return false
+    const id = key.startsWith('record:') ? key.slice('record:'.length) : key.startsWith('contact:') ? key.slice('contact:'.length) : null
+    return id !== null && shownElsewhere.has(id)
+  }
+  const all = [...rows.values(), ...(browser ? browserRows(browser) : [])].filter(r => !elsewhereShown(r.key))
   const pick = (s: InboxSection) => all.filter(r => r.section === s)
   const waiting = pick('waiting').sort(byNeed)
   // A task of the turn that a stop made a row of あなた待ち is that row (red), never also told beside it.

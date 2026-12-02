@@ -386,6 +386,8 @@ GET  /api/config                                  setup state (no auth)
                               5 members, only days no report can change)      tomari.ts
                                                                 (とまりの数: notifications.md "とまりの数")
                                                                 (気づき: notifications.md "気づき")
+                              GET /me/decide (session only, the member's own; writes nothing)   decide.ts
+                                                                (決めること: decide-list.md)
                               GET|PUT /records/settings, GET /records/problems,
                               POST /records/reindex, GET /records/types,
                               POST /records/query, GET /records/item/:recordId,

@@ -107,6 +107,7 @@ import { createJobRuns } from './services/job-runs'
 import { setDeclinedNotice } from './services/job-set-watch'
 import { createSkillUseService } from './services/skill-uses'
 import { createInsightService } from './services/insights'
+import { createDecideListService } from './services/decide-list'
 import { createTomariCountService } from './services/tomari-counts'
 import { createGroupService } from './services/groups'
 import { createServerClock } from './services/server-clock'
@@ -1062,6 +1063,8 @@ export function createServices(conn: Database.Database, brokerCipher: BrokerCiph
       typeOff,
       namesOf: (member, ids) => peopleNames.namesIn(member, ids),
     }),
+    // 「決めること」 of the new inbox (decide-list.md): read only, the member's own.
+    decideList: createDecideListService({ ...shared, actsFor, typeOff }),
     // とまりの数 (notifications.md "とまりの数"): per-metric day totals only; とまり comes with the member's 「気づき」.
     tomariCounts: createTomariCountService({
       ...shared,

@@ -1,10 +1,11 @@
 import { useState, type DragEvent } from 'react'
-import { ArrowBendUpRight, ChatCircleDots, Check, CircleNotch, Clock, Eye, Robot, User, VideoCamera, Warning, WarningOctagon } from '@phosphor-icons/react'
+import { ArrowBendUpRight, ChatCircleDots, Check, CheckCircle, Circle, CircleNotch, Clock, Eye, HourglassMedium, RadioButton, Robot, User, VideoCamera, Warning, WarningOctagon } from '@phosphor-icons/react'
 import { NEXT_STEP, ONLY_YOU, thingKindOf, type ThingKind } from '../../../../shared/thing-words'
 import { SeenBy, ThingIcon } from '../../../shared/ui/ThingIcon'
 import type { AiTurnItemState, AiTurnItemView } from '../../../../shared/ai-turns'
 import type { TaskListItem } from '../../../../shared/tasks'
 import { dueText, dueWhen, meetingRowText, type CompanyNow, type ListEvent } from '../model'
+import type { RowMark } from '../../../../shared/decide-inbox'
 import { isFileTreeDrag, isLinkableDrag, startRecordDrag } from '../../../shared/lib/dragTypes'
 import { PRIMARY_ACTION } from '../../../shared/ui/buttonStyles'
 import { STOP_ICON } from '../../../shared/ui/stateStyles'
@@ -44,6 +45,11 @@ interface RowProps {
   onConsult?: (() => void) | null
   /** More buttons for this item (「まとまりを選ぶ」, a meeting's 「自分で読み取る」 / 「今は読まない」). */
   extra?: Array<{ label: string; run: () => void }>
+  /**
+   * The new 受け箱's one-line row (tasks-ui.md "The list with the new 受け箱"): status, title, the next step in a few words,
+   * the due. `mark`: ⑦ 「戻ってきた仕事」 from the server's 決めること (AppShell), said instead of the next step.
+   */
+  line?: { mark?: RowMark }
 }
 
 /** The one button a row of the member's turn shows for a kind that is not finished with ☑ (言葉の決まり 3b). */
@@ -56,7 +62,7 @@ const ROW_STEP: Partial<Record<ThingKind, string>> = {
  * the due, which 案件 / プロジェクト it belongs to (context, not a state). State words stay on the
  * opened record; a finished one is struck through.
  */
-export function TaskRow({ item, now, active, ai, busy, onOpen, onFinish, onAccept, onRetry, onHand, onDrop, onConsult = null, extra = [] }: RowProps) {
+export function TaskRow({ item, now, active, ai, busy, onOpen, onFinish, onAccept, onRetry, onHand, onDrop, onConsult = null, extra = [], line }: RowProps) {
   const [over, setOver] = useState(false)
   const done = item.turn === 'done'
   const when = dueWhen(item.due, now)
@@ -74,22 +80,56 @@ export function TaskRow({ item, now, active, ai, busy, onOpen, onFinish, onAccep
   else if (item.turn === 'ai' && ai) sub.push(ai.reason ? `${AI_STATE_WORDS[ai.state]}：${ai.reason}` : AI_STATE_WORDS[ai.state])
   else if (item.turn === 'ai') sub.push('AI の番')
   if (item.actingFor) sub.push(`${item.actingFor}さんの代わり`)
+  // The row itself can be dragged onto a record's 「つながっているもの」 (or another row) to link it.
+  const drag = {
+    draggable: true,
+    onDragStart: (e: DragEvent) => startRecordDrag(e.dataTransfer, { id: item.id, title: item.title, word: item.typeLabel }),
+    onDragOver: onDrop ? (e: DragEvent) => {
+      if (!isLinkableDrag(e.dataTransfer)) return
+      e.preventDefault()
+      // The file tree allows link and move; a record or consultation only link.
+      e.dataTransfer.dropEffect = isFileTreeDrag(e.dataTransfer) ? 'move' : 'link'
+      setOver(true)
+    } : undefined,
+    onDragLeave: onDrop ? () => setOver(false) : undefined,
+    onDrop: onDrop ? (e: DragEvent) => { setOver(false); if (onDrop(e)) e.preventDefault() } : undefined,
+  }
+  if (line) {
+    const mark = line.mark
+    // The next step in a few words: the mark (⑦), else what the row would say under its title, else its one button.
+    const next = done ? null : mark?.words ?? (sub.length > 0 ? sub.join('・') : step ?? null)
+    const status = done ? <CheckCircle size={16} weight="fill" className="text-success-icon" aria-label="終わった" />
+      : mark?.tone === 'stopped' ? <WarningOctagon size={16} weight="fill" className="text-failed-icon" aria-label="止まっています" />
+      : mark ? <RadioButton size={16} weight="fill" className="text-selected-icon" aria-label="あなたの番に戻りました" />
+      : item.turn === 'ai' ? (ai?.state === 'running' ? <CircleNotch size={16} className="animate-spin text-ai-icon" aria-label="AI が進めています" />
+        : ai?.state === 'failed' ? <WarningOctagon size={16} weight="fill" className={STOP_ICON[AI_STOP.failed]} aria-label="AI が止まりました" />
+        : ai?.state === 'not-allowed' ? <Warning size={16} className={STOP_ICON[AI_STOP['not-allowed']]} aria-label={AI_STATE_WORDS['not-allowed']} />
+        : <Robot size={16} className="text-ai-icon" aria-label="AI の番" />)
+      : item.turn === 'others' ? <HourglassMedium size={16} className="text-text-subtle" aria-label="ほかの人の番" />
+      : <ThingIcon kind={kind} typeLabel={item.typeLabel} size={16} />
+    const buttons = [...(onRetry ? [{ label: 'もう一度', run: onRetry }] : []), ...(onHand ? [{ label: '人に渡す', run: onHand }] : []), ...extra]
+    return (
+      <div data-testid="task-row" data-row-line={mark ? mark.tone : ''} {...drag}
+        className={`group flex items-center gap-2 rounded-control px-2.5 py-1.5 ${over ? 'outline-dashed outline-2 outline-primary' : ''} ${active ? 'bg-selected-bg' : 'hover:bg-surface-sunken'}`}>
+        {onFinish && !mark && item.turn === 'mine'
+          ? <button type="button" disabled={busy} onClick={onFinish} title={boxWord} aria-label={`「${item.title}」を${boxWord}`} className="flex shrink-0 text-text-subtle hover:text-success-icon disabled:opacity-disabled"><Circle size={16} /></button>
+          : <span className="flex shrink-0">{status}</span>}
+        <button type="button" data-work-row={item.id} aria-current={active ? 'true' : undefined} onClick={() => onOpen(item.id)}
+          className="flex min-w-0 flex-1 items-baseline gap-2 rounded-small text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus-ring">
+          <span className={`min-w-0 truncate text-body ${done ? 'text-text-subtle line-through' : 'text-text'}`}>{item.title}</span>
+          {item.personal && <SeenBy who={ONLY_YOU} small />}
+          {next && <span data-next-step className={`min-w-0 shrink truncate text-small ${mark?.tone === 'stopped' ? 'text-failed-text' : mark ? 'text-link' : 'text-text-muted'}`}>{next}</span>}
+        </button>
+        {buttons.map(b => <button key={b.label} type="button" disabled={busy} onClick={b.run} className="shrink-0 rounded-small border border-border-control px-1.5 text-caption text-text hover:bg-surface-sunken disabled:opacity-disabled">{b.label}</button>)}
+        {item.due && !done && <span className={`shrink-0 text-caption tabular-nums ${when === 'overdue' ? 'text-danger-text' : when === 'today' ? 'text-link' : 'text-text-subtle'}`}>{dueText(item.due, now)}</span>}
+      </div>
+    )
+  }
   return (
     <div
       data-testid="task-row"
       className={`group flex items-start gap-2 rounded-control px-2.5 py-1.5 ${over ? 'outline-dashed outline-2 outline-primary' : ''} ${active ? 'bg-selected-bg' : 'hover:bg-gray-100 dark:hover:bg-zinc-800'}`}
-      // The row itself can be dragged onto a record's 「つながっているもの」 (or another row) to link it.
-      draggable
-      onDragStart={e => startRecordDrag(e.dataTransfer, { id: item.id, title: item.title, word: item.typeLabel })}
-      onDragOver={onDrop ? e => {
-        if (!isLinkableDrag(e.dataTransfer)) return
-        e.preventDefault()
-        // The file tree allows link and move; a record or consultation only link.
-        e.dataTransfer.dropEffect = isFileTreeDrag(e.dataTransfer) ? 'move' : 'link'
-        setOver(true)
-      } : undefined}
-      onDragLeave={onDrop ? () => setOver(false) : undefined}
-      onDrop={onDrop ? e => { setOver(false); if (onDrop(e)) e.preventDefault() } : undefined}
+      {...drag}
     >
       <span className="mt-[2px] shrink-0">
         {item.turn === 'ai' && !done ? (ai?.state === 'running' ? <CircleNotch size={15} className="animate-spin text-ai-icon" aria-label="AI が進めています" />

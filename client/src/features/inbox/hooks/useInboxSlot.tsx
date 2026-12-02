@@ -74,6 +74,11 @@ interface InboxSlotInput {
    * draft, an approval, a 連絡), whose matter is being dealt with. Absent = nothing above the list.
    */
   top?: (shownCardId: string | null) => ReactNode
+  /**
+   * Records another list on screen already shows (the new 受け箱's 決めること, handed in by AppShell): their rows are left out
+   * of this list and its counts (`inboxView`'s `shownElsewhere`). Absent: every row, as before.
+   */
+  shownElsewhere?: ReadonlySet<string>
 }
 
 /** What the destination frame tells the inbox and lets it do. */
@@ -118,6 +123,11 @@ export interface InboxSlot {
   closeContent: () => void
   /** Show the inbox: the destination frame chooses its place (the classic frame opens its panel itself). */
   show: () => void
+  /**
+   * A record was opened from another list (the new 受け箱's 決めること): its row's unread notices are read, as opening the row
+   * here would (a stop's are not: looking is not dealing with it), so they never come back as 新着 later.
+   */
+  seeRecord: (recordId: string) => void
 }
 
 const BESIDE_WORDS: Record<BesideCard['kind'], { title: string; note: string }> = {
@@ -135,7 +145,7 @@ const NO_MEETINGS: readonly MeetingNewsRow[] = []
  * records are off and it has no notices (no panel, no button, ⌘J declined: never an empty frame). The chosen chip lives
  * here, so moving the panel keeps it.
  */
-export function useInboxSlot({ companyId, notices, meetings = NO_MEETINGS, onMeetingSeen, meetingNote, features = DEFAULT_FEATURES, open: panelOpen, onToggle, onOpenRecord, onOpenTasks, onOpenJobs, renderApprovalCard, renderMailDraft, browserPlans, newsSince, memberName, contactPorts, destinations, top }: InboxSlotInput):
+export function useInboxSlot({ companyId, notices, meetings = NO_MEETINGS, onMeetingSeen, meetingNote, features = DEFAULT_FEATURES, open: panelOpen, onToggle, onOpenRecord, onOpenTasks, onOpenJobs, renderApprovalCard, renderMailDraft, browserPlans, newsSince, memberName, contactPorts, destinations, top, shownElsewhere }: InboxSlotInput):
   InboxSlot | undefined {
   // The destination frame: which of the inbox's places is chosen (none: another destination), and whether its list shows.
   const ownPlace = destinations && (destinations.selectedId === INBOX_DESTINATION.id || destinations.selectedId === CONTACT_DESTINATION.id) ? destinations.selectedId : null
@@ -169,8 +179,12 @@ export function useInboxSlot({ companyId, notices, meetings = NO_MEETINGS, onMee
   useEventListener(window, 'online', () => setContactsAgain(k => k + 1))
   const contactsShown = useContacts(contacts, companyId, useMemo(() => contactsToRead(notices, CONTACT_ROW_READS), [notices]), contactsAgain)
   // Rebuilt from every answer main hands over (nothing of its own is kept but the contacts' last answers).
-  const view = useMemo(() => inboxView(notices, meetings, plans.inbox, newsSince, id => rowContact(contactsShown.get(id))),
+  const fullView = useMemo(() => inboxView(notices, meetings, plans.inbox, newsSince, id => rowContact(contactsShown.get(id))),
     [notices, meetings, plans.inbox, newsSince, contactsShown])
+  // What another list on screen shows is left out of the rows and counts only: opening it there still reads its notices
+  // (`card.open` and `seeRecord` look in every row).
+  const view = useMemo(() => (shownElsewhere ? inboxView(notices, meetings, plans.inbox, newsSince, id => rowContact(contactsShown.get(id)), shownElsewhere) : fullView),
+    [fullView, notices, meetings, plans.inbox, newsSince, contactsShown, shownElsewhere])
   const available = !!companyId && notices.available
 
   // What this look shows: the chip's sections with the opened 新着 kept, narrowed to the kind, the first `limit` rows drawn.
@@ -253,7 +267,7 @@ export function useInboxSlot({ companyId, notices, meetings = NO_MEETINGS, onMee
   // `card.open` (気づき's ［下書きを確かめて送る…］): the card where this frame shows the inbox's cards, as a row's would open.
   // A row of it in the list is the one shown, so working through goes on from there; else the card stands alone.
   useCommandHandler('card.open', ({ kind: cardKind, id }) => {
-    const row = [...view.waiting, ...view.news].find(i => { const c = besideCardOf(i); return c?.kind === cardKind && c.id === id })
+    const row = [...fullView.waiting, ...fullView.news].find(i => { const c = besideCardOf(i); return c?.kind === cardKind && c.id === id })
     if (row) { openItem(row); return }
     setError(null)
     setStatus(null)
@@ -384,6 +398,10 @@ export function useInboxSlot({ companyId, notices, meetings = NO_MEETINGS, onMee
     content: besidePane || null,
     contentTitle: words?.title ?? INBOX_DESTINATION.title(),
     closeContent: () => { setBeside(null); setPlanReadKey(k => k + 1) },
+    seeRecord: recordId => {
+      const row = [...fullView.waiting, ...fullView.news].find(i => i.key === `record:${recordId}` || i.key === `contact:${recordId}`)
+      if (row && !row.stop) seeRow(row)
+    },
     show,
   }
 }
