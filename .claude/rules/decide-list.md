@@ -119,9 +119,11 @@ type, state, field or column.
   (`turnEntries`, `AI_DONE_ENTRIES` 20 rows, no note), links, messages or fields are read; the cap (`AI_DONE_MAX` 100)
   and the order (newest first) last, `total` exact. Records or the inbox off → `available: false`. The item: title,
   `why`, `at`, `version`, and `putBack: 'take_up'` only in `excluded` — the type's own 「やることにする」 (`who: [assignee]`, back
-  to 届いた: the AI judges it again and may not set it aside again, inbox.md `PERSON_DECIDED`). A message the AI marked
-  対応済み has **no person action that reopens it** (none exists in `interaction`): listed without the button (owner to
-  decide whether to add one). **Measured** (2026-12-02, this Mac, `vitest`, median of 15; 80 % bulk, 20 % no-reply):
+  to 届いた: the AI judges it again and may not set it aside again, inbox.md `PERSON_DECIDED`), and `putBack:
+  'reopen_for_reply'` on a `no_reply` row — 「返事が要る」 (interaction 10, owner decision 2026-12-02; inbox.md "Core
+  types"): to 確認待ち, ② in 決めること, and the AI may not judge it 「返事は要らない」 again — only when the type in force has
+  that action; the engine checks the rest when pressed. The app keeps only a `putBack` it knows (`AI_DONE_PUT_BACKS`), so
+  an older app shows such a row without the button; the words after a press are per action (`AI_DONE_PUT_BACK_SAID`). **Measured** (2026-12-02, this Mac, `vitest`, median of 15; 80 % bulk, 20 % no-reply):
   300 closed in the window — 8.5 ms (+ 10,000 closed before it: 18.8 ms); 2,000 in the window — 43 ms (+ 10,000 before:
   41 ms). The ledger's `finishedSince` filter took 5–6 s for 2,000 + 10,000 (an EXISTS per row and page), hence
   `changedSince`. Next levers if needed: one statement for every record's ledger rows, or the count only until opened.

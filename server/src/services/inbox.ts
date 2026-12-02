@@ -24,7 +24,7 @@
  * read gets exactly the missing record's answer. Lists answer only the
  * caller's own.
  */
-import { INBOX_ACTIONS, INBOX_ACTOR, WAIT_OVER_ACTION } from '../../shared/core/core-types'
+import { actionHistoryRule, INBOX_ACTIONS, INBOX_ACTOR, MESSAGE_TYPE, PERSON_SAID_REPLY, personSaidReplyNeeded, REOPEN_FOR_REPLY_ACTION, WAIT_OVER_ACTION } from '../../shared/core/core-types'
 import { FEATURE_OFF } from '../../shared/core/features'
 import type { ConnectorRole, RoleResolution } from '../../shared/core/connector-roles'
 import {
@@ -59,7 +59,6 @@ export const INBOX_POLL_OVERLAP_MS = 10 * 60_000
 export const INBOX_SETTINGS_FORBIDDEN = 'Only owners and admins can change the intake settings'
 export const INBOX_NOT_CONNECTED = { error: 'まだつないでいません。設定から「つなぐ」を押してください', code: 'INBOX_NOT_CONNECTED' }
 export const NOT_AI_TURN = { error: 'この連絡はいま AI の番ではありません', code: 'NOT_AI_TURN' }
-export const PERSON_DECIDED = { error: '人が「やることにする」と決めた連絡です。AI はやることにしないにはできません', code: 'PERSON_DECIDED' }
 export const NOT_UNCLAIMED = { error: 'この連絡はもう誰かが引き受けました', code: 'NOT_UNCLAIMED' }
 export const NOT_FROM_THIS_REPLY = { error: 'この連絡から作った、あなたが担当でまだ終わっていないタスクだけを扱えます', code: 'NOT_FROM_THIS_REPLY' }
 export const NEEDS_CHECK = { error: '「確かめてから」のタスクは、確かめる人の OK で完了します。open にしてください', code: 'NEEDS_CHECK' }
@@ -751,6 +750,12 @@ export function createInboxService(deps: InboxDeps) {
     return ledger.some(e => e.action === 'undo' && e.at >= since && ledger.find(x => x.version === e.reversesVersion)?.action === action)
   }
 
+  /** The member pressed 「返事が要る」 since the thread's newest message. */
+  function pulledBackSince(handle: CompanyData, id: string): boolean {
+    const since = lastSeenOf(handle, id)
+    return handle.records.ledger(id).some(e => e.action === REOPEN_FOR_REPLY_ACTION && e.actorKind === 'human' && e.at >= since)
+  }
+
   /**
    * Gmail → ACB: the member's mail left their mailbox inbox (archived, trashed, deleted there). Nothing
    * was made from it → closed (`left_inbox`, as the inbox — never the member; `settled_by` untouched)
@@ -775,6 +780,9 @@ export function createInboxService(deps: InboxDeps) {
     if (!LEFT_CLOSES_FROM.includes(mine.state ?? '')) return 'none'
     // The member took a close like this back: it stays open until the thread goes on.
     if (undoneSince(handle, row.id, INBOX_ACTIONS.leftInbox)) return 'none'
+    // The member said it needs a reply (「返事が要る」, interaction 10) since the thread's newest message: their word, not
+    // the mailbox's earlier archive, decides — it stays 確認待ち until they close it or the thread goes on.
+    if (pulledBackSince(handle, row.id)) return 'none'
     const r = deps.writer.transition(companyId, {
       recordId: row.id, action: INBOX_ACTIONS.leftInbox, expectedVersion: mine.version, to: 'handled', actor: INBOX_ACTOR, note,
       // Its owner hears it, with ［元に戻す］ (the undo of this entry, UNDO_BY_ASSIGNEE).
@@ -1241,10 +1249,15 @@ export function createInboxService(deps: InboxDeps) {
         }
         taskId = task.row.id
       }
-      if (outcome === 'set_aside') {
-        // A person's 「やることにする」 / 「自分の担当にする」 wins over the AI (the latest move into 届いた).
-        const into = [...handle.records.ledger(recordId)].reverse().find(e => e.toState === 'received' && e.fromState !== 'received')
-        if (into && into.actorKind === 'human' && into.action !== INBOX_ACTIONS.claimed) return refuse('conflict', PERSON_DECIDED.error, { code: PERSON_DECIDED.code })
+      if (outcome === 'set_aside' || outcome === 'no_reply') {
+        // A person's word wins over the AI: 「やることにする」 / 「自分の担当にする」 (the latest move into 届いた) against
+        // やることにしない — the same rule the engine applies to the generic action (`ACTION_HISTORY_RULES`) — and a
+        // 「返事が要る」 that still stands against 「返事は要らない」 (interaction 10; the AI has no other way into 対応済み).
+        const ledger = handle.records.ledger(recordId)
+        const said = outcome === 'set_aside'
+          ? actionHistoryRule(MESSAGE_TYPE, 'set_aside')?.(ledger, cur.fields) ?? null
+          : personSaidReplyNeeded(ledger) ? PERSON_SAID_REPLY : null
+        if (said) return refuse('conflict', said.error, { code: said.code })
       }
 
       // The member already answered in the thread (the newest message is ours): no 返事のお願い.

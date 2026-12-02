@@ -268,7 +268,7 @@ ACB に最初からある「依頼」の形。記録はサーバーだけが持�
 `,
   interaction: `---
 label: やりとり
-version: 9
+version: 10
 implements: [outside_event, request]
 storage: server
 fields:
@@ -307,12 +307,14 @@ actions:
   finish_reply_check: { label: 返事のあとを確かめた, from: [replied], to: handled, who: [ai], note: optional }
   check_myself: { label: 自分で確かめる, from: [replied], to: handled, who: [assignee], note: optional }
   left_inbox:   { label: 受信トレイから外れた（自動）, from: [received, unsure], to: handled, who: [system], note: optional }
+  reopen_for_reply: { label: 返事が要る, from: [handled], to: unsure, who: [assignee], note: optional, hand_to: assignee }
 ---
 # やりとり
 
 外から来たもの（メール・Slack など）の受付票。本文は持たず、要約と元への目印だけを持ちます。
 来た連絡（メール・チャット）は、宛先（To）の人の「持ち主だけ」の記録になります（CC の人には出しません）。「届いた」は AI の番で、AI が返事が要るかを判断して「返事のお願い」を作るか、「やることにしない」にします。決めきれないものは「確認待ち」で担当の人の番、共有の受付アドレスに来たものは「部署の番」で、誰かが引き受けます。
 確認待ちの連絡は、話がもう決着していれば担当が「済んだ」で終わりにでき（今日終わったことに出て、すぐなら取り消せます）、取り込まないなら「やることにしない（自分で決める）」でやることにしなかった一覧に移します。
+AI が「返事は要らない」と判断して対応済みにした連絡は、担当が「返事が要る」で確認待ちに戻せます。そのあと AI がもう一度「返事は要らない」にすることはありません（スレッドが続いて新しい連絡が来たときは、AI がまた判断します）。
 担当がスマホや Slack・Gmail で自分で返事をしたとき、この連絡から作ったタスクが残っていれば「返事のあとを確かめる」（AI の番）になります。AI が返事でタスクが済んだかを見て、済んでいれば完了にして知らせ（取り消せます）、まだなら「返事は済み」と書き残します。
 `,
   meeting: `---
@@ -705,9 +707,10 @@ export const REPLY_REQUEST_VERSION = 6
 
 /**
  * The interaction version every 来た連絡 is moved to at startup (the `TASK_VERSION` mechanism). Version 9 only adds
- * `ai_on_request` to `settle` (records.md "The AI at the member's request").
+ * `ai_on_request` to `settle` (records.md "The AI at the member's request"); version 10 only adds 「返事が要る」
+ * (`reopen_for_reply`, inbox.md "Core types").
  */
-export const INTERACTION_VERSION = 9
+export const INTERACTION_VERSION = 10
 
 /**
  * The project version every core プロジェクト is moved to at startup (the `TASK_VERSION` mechanism). Version 3 only adds
@@ -818,6 +821,76 @@ export const UNDO_BY_ASSIGNEE: Readonly<Record<string, readonly string[]>> = {
   interaction: [INBOX_ACTIONS_LEFT, INBOX_ACTIONS_ARCHIVED],
 }
 
+/** 「返事が要る」 (interaction 10): the assignee pulls back a message the AI's judgement closed as no-reply. */
+export const REOPEN_FOR_REPLY_ACTION = 'reopen_for_reply'
+
+/** The ledger rows a history rule reads (oldest → newest, as `RecordRepository.ledger` answers). */
+export type HistoryEntry = { action: string; fromState: string | null; toState: string | null; actorKind: string }
+
+/** A person put the message back (「やることにする」 / 「自分の担当にする」): the AI may not set it aside (inbox.md `PERSON_DECIDED`). */
+export const PERSON_DECIDED = { error: '人が「やることにする」と決めた連絡です。AI はやることにしないにはできません', code: 'PERSON_DECIDED' } as const
+/** A person said it needs a reply (「返事が要る」): the AI may not judge it 「返事は要らない」 until the thread goes on. */
+export const PERSON_SAID_REPLY = { error: '人が「返事が要る」とした連絡です。AI は「返事は要らない」にはできません。返事のお願い・タスク・確認待ちのどれかにしてください', code: 'PERSON_DECIDED' } as const
+/** The words of a history rule that does not hold for a person's press: the same as a wrong state (nothing more is told). */
+export const NOT_FROM_HERE = { error: 'いまの状態ではこの操作はできません', code: 'ACTION_NOT_ALLOWED_IN_STATE' } as const
+
+/** The newest entry that changed the state (a field-only entry or a note keeps it). */
+function newestMove<E extends Pick<HistoryEntry, 'fromState' | 'toState'>>(ledger: readonly E[]): E | undefined {
+  for (let i = ledger.length - 1; i >= 0; i--) {
+    const e = ledger[i]
+    if (e.toState !== null && e.toState !== e.fromState) return e
+  }
+  return undefined
+}
+
+/** The latest move into 届いた was a person's put-back (not a department's mail taken: 引き受ける is no decision about it). */
+export function personPutBack(ledger: readonly HistoryEntry[]): boolean {
+  const into = [...ledger].reverse().find(e => e.toState === 'received' && e.fromState !== 'received')
+  return !!into && into.actorKind === 'human' && into.action !== INBOX_ACTIONS.claimed
+}
+
+/**
+ * A person's 「返事が要る」 still stands: the thread has not gone on since (`continued`, out of 対応済み — a new message after
+ * it was dealt with is a new question the AI judges afresh). While the message is 確認待ち or 届いた, a message coming in
+ * does not end it: the member's word covers the thread as it is. (An undone press leaves it 対応済み, from where only
+ * `continued` reaches the AI again: nothing more to check.)
+ */
+export function personSaidReplyNeeded(ledger: readonly HistoryEntry[]): boolean {
+  for (let i = ledger.length - 1; i >= 0; i--) {
+    const e = ledger[i]
+    if (e.action === INBOX_ACTIONS.continued) return false
+    if (e.action === REOPEN_FOR_REPLY_ACTION && e.actorKind === 'human') return true
+  }
+  return false
+}
+
+/**
+ * Rules about a core action that the type format cannot say because they read the record's history (records.md "The
+ * state engine"): checked by the engine with `from` — on every call, by hand or by the AI, and in `whoMay` so no screen
+ * shows a button that would be refused — and by the inbox's own judgement route where it moves the same way. Null =
+ * allowed; else the refusal (409). Pure; core rules only.
+ * - `interaction.reopen_for_reply` 「返事が要る」: only a message whose newest move is the AI's judgement into 対応済み that
+ *   asked for no reply (`needs_reply` not true: a `reply` judgement made a 返事のお願い, which is where that goes on). The
+ *   member's own closes have their own way back (the entry's ［元に戻す］).
+ * - `interaction.set_aside`: never over a person's put-back (`PERSON_DECIDED`), also through the generic action.
+ */
+export const ACTION_HISTORY_RULES: Readonly<Record<string, Readonly<Record<string, (ledger: readonly HistoryEntry[], fields: Readonly<Record<string, unknown>>) => { error: string; code: string } | null>>>> = {
+  interaction: {
+    [REOPEN_FOR_REPLY_ACTION]: (ledger, fields) => {
+      const into = newestMove(ledger)
+      const byJudgement = !!into && into.toState === 'handled' && into.action === INBOX_ACTIONS.judged && into.actorKind === 'ai'
+      return byJudgement && fields.needs_reply !== true ? null : NOT_FROM_HERE
+    },
+    set_aside: ledger => (personPutBack(ledger) ? PERSON_DECIDED : null),
+  },
+}
+
+/** The history rule of `type`'s `action`, if the core has one. */
+export function actionHistoryRule(type: string, action: string) {
+  const rules = Object.prototype.hasOwnProperty.call(ACTION_HISTORY_RULES, type) ? ACTION_HISTORY_RULES[type] : undefined
+  return rules && Object.prototype.hasOwnProperty.call(rules, action) ? rules[action] : undefined
+}
+
 /** The inbox as a ledger actor (kind `external`, an `acb:` id → cause `system`). */
 export const INBOX_ACTOR = Object.freeze({ id: 'acb:inbox', kind: 'external' as const, source: 'ACB の受付' })
 
@@ -853,12 +926,8 @@ export const CLOCK_ACTOR = Object.freeze({ id: 'acb:clock', kind: 'external' as 
  * created in 準備中 is that consultation's to prepare, never this step's.
  */
 export function enteredByWaitOver(ledger: ReadonlyArray<{ action: string; actorId: string; fromState: string | null; toState: string | null }>): boolean {
-  for (let i = ledger.length - 1; i >= 0; i--) {
-    const e = ledger[i]
-    if (e.toState === null || e.toState === e.fromState) continue
-    return e.action === WAIT_OVER_ACTION && e.actorId === CLOCK_ACTOR.id
-  }
-  return false
+  const e = newestMove(ledger)
+  return !!e && e.action === WAIT_OVER_ACTION && e.actorId === CLOCK_ACTOR.id
 }
 
 /**

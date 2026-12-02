@@ -284,7 +284,8 @@ judging member's own (`personal_owner`; a department's message keeps its title).
 writer's `retitle` compares-and-sets the title (receipt types only; version and ledger unchanged).
 The triage prompt asks for it when the title is 「（件名なし）」; `reply` also names the 返事のお願い by it. `no_reply` → `handled`; `set_aside` → `excluded` — refused (409
 `PERSON_DECIDED`) when a person's 「やることにする」 / 「自分の担当にする」 put it back into
-`received`; `unsure` → 確認待ち. `GET /items/:recordId` (read) answers — for an interaction, or a
+`received` (also as the generic action: `ACTION_HISTORY_RULES`); `no_reply` refused the same way while the member's
+「返事が要る」 stands (interaction 10, "Core types"); `unsure` → 確認待ち. `GET /items/:recordId` (read) answers — for an interaction, or a
 返事のお願い and its interaction — the pointers (channel, `thread_ref`, `source_ref`, the message
 ids; never a body), its state and version, the tasks and open reply requests made for it and its 相手 (only what the
 member reads), and for a 返事のお願い `request` (its state, version and `purpose`, B5). `task` (B4) → `handled`: `taskId` must be a task the member reads whose
@@ -620,6 +621,25 @@ pressing each record's own action.
   `ai_on_request: [assignee]` — the member's own AI in their turn, with their setting on, `settled_by` still the member
   (`records.md` "The AI at the member's request"); never `drop`. `INTERACTION_VERSION` moves the records at startup.
   Tests: `intake-core.test.ts`, `record-types.test.ts`, `inbox.test.ts` 「her own AI in her own turn (interaction 9)」.
+- `interaction` v10 (additive over 9; owner decision 2026-12-02, after 「AI が済ませたもの」 #1074): **「返事が要る」**
+  (`reopen_for_reply`, 対応済み → 確認待ち, `who: [assignee]`, `hand_to: assignee`; never the AI, no `ai_on_request`): the
+  member pulls back a message the AI closed as no-reply. It lands in 確認待ち, so 決めること lists it as ② `unsorted`.
+  **Only after the AI's own no-reply judgement** — a rule the type format cannot say, so a core table:
+  `ACTION_HISTORY_RULES` (`core-types.ts`, pure), checked by the engine after who may act, on every call, and by
+  `whoMay` (no button that would be refused): the newest state change is the AI's `judge` into 対応済み and `needs_reply`
+  is not true (a `reply` judgement's 返事のお願い is where that goes on); else 409 `ACTION_NOT_ALLOWED_IN_STATE`. The
+  member's own closes keep their own way back (the entry's ［元に戻す］). The same table holds `set_aside`'s
+  `PERSON_DECIDED` (`personPutBack`), so the AI's generic action is refused like its judgement. **The AI may not judge it
+  「返事は要らない」 again** (`judge`: 409 `PERSON_DECIDED`, 「人が「返事が要る」とした連絡です…」) while the press stands
+  (`personSaidReplyNeeded`: a person's `reopen_for_reply` with no `continued` after it — once 対応済み again, a new
+  message in the thread is a new question the AI judges afresh; while 確認待ち / 届いた a message coming in does not end
+  it). `reply`, `task`, `unsure` stay allowed; after 自分の担当にする, `set_aside` is the existing `PERSON_DECIDED`. **The
+  mailbox does not undo it**: `mailLeftInbox` closes nothing the member pulled back since the thread's newest message
+  (`pulledBackSince`). Released apps: they list every action in their command palette and may show 「返事が要る」 there —
+  it works or is refused by the server as above; their 「AI が済ませたもの」 drops a `putBack` they do not know (no
+  button). Tests: `inbox.test.ts` 「AI が済ませたもの」 (the press, 決めること ②, who, only from the AI's no-reply judgement,
+  `whoMay`, `PERSON_DECIDED` on the judgement and the generic `set_aside`, after `continued`), `inbox-archive.test.ts`
+  (the mailbox), `intake-core.test.ts` (10 additive over 9) — mutation-checked.
 - `reply_request` v1 (返事のお願い): implements `request`, `prepared`, `outside_event`; states
   preparing → open → waiting_reply ↔ checking → closed / dropped. v2 (B4, additive): the
   assignee's 「もう返した」 (`replied_elsewhere`, from every open state → closed). The AI ends one only here

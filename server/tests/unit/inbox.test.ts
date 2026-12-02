@@ -1578,7 +1578,7 @@ describe('「AI が済ませたもの」 over the real inbox', () => {
 
     const a = aiDone('u-alice')
     expect(a.items.map(i => [i.title, i.why, i.putBack ?? null])).toEqual([
-      ['お礼', 'no_reply', null], ['宣伝', 'set_aside', 'take_up'], ['自動', 'automated', 'take_up'], ['メルマガ', 'bulk', 'take_up'],
+      ['お礼', 'no_reply', 'reopen_for_reply'], ['宣伝', 'set_aside', 'take_up'], ['自動', 'automated', 'take_up'], ['メルマガ', 'bulk', 'take_up'],
     ])
     expect(a).toMatchObject({ available: true, total: 4, days: 7 })
     // Her own messages are hers alone: owner, admin and Bob see none of them.
@@ -1598,6 +1598,85 @@ describe('「AI が済ませたもの」 over the real inbox', () => {
     expect(aiDone('u-alice').items).toEqual([])
     const again = inbox.judge(m('u-alice'), AI('u-alice'), id, { expectedVersion: stateOf(id).version, outcome: 'set_aside', reason: 'メルマガ' })
     expect(again).toMatchObject({ ok: false, body: { code: 'PERSON_DECIDED' } })
+  })
+
+  // 「返事が要る」 (interaction 10): the member pulls back a message the AI judged 「返事は要らない」.
+  const decide = (userId: string) => createDecideListService({
+    companyData: source, clock: { now: () => new Date(nowMs).toISOString(), nowMs: () => nowMs },
+    actsFor: () => [], typeOff: () => false,
+  }).list(m(userId))
+  const press = (id: string, userId = 'u-alice', actor: Parameters<RecordEngine['act']>[1] = person(userId)) =>
+    engine.act(m(userId), actor, id, 'reopen_for_reply', { expectedVersion: stateOf(id).version })
+
+  it('「決めることに戻す」 on a no-reply row is her 「返事が要る」: 確認待ち, in 決めること, and the AI may not say 「返事は要らない」 again', async () => {
+    inbox.receive('a', 'u-alice', mail({ subject: 'お礼' }))
+    const id = idOf('お礼')
+    judge(id, 'no_reply')
+    const [item] = aiDone('u-alice').items
+    expect(item).toMatchObject({ recordId: id, why: 'no_reply', putBack: 'reopen_for_reply' })
+    ok(await engine.act(m('u-alice'), person('u-alice'), id, item.putBack!, { expectedVersion: item.version }))
+    expect(stateOf(id).state).toBe('unsure')
+    expect(fieldsOf(id).next_actor).toBe('u-alice')
+    expect(aiDone('u-alice').items).toEqual([])
+    expect(decide('u-alice').items.map(i => [i.recordId, i.kind])).toEqual([[id, 'unsorted']])
+    // Her own press tells nobody (not even her: she is the actor).
+    expect(told.flatMap(t => t.change?.entry.action === 'reopen_for_reply' ? t.userIds : [])).toEqual([])
+    // 自分の担当にする → 届いた, the AI's turn: 「返事は要らない」 and やることにしない are refused, a 返事のお願い is not.
+    ok(await engine.act(m('u-alice'), person('u-alice'), id, 'confirm', { expectedVersion: stateOf(id).version }))
+    const noReply = inbox.judge(m('u-alice'), AI('u-alice'), id, { expectedVersion: stateOf(id).version, outcome: 'no_reply', reason: 'お礼だけ' })
+    expect(noReply).toMatchObject({ ok: false, body: { code: 'PERSON_DECIDED' } })
+    const aside = inbox.judge(m('u-alice'), AI('u-alice'), id, { expectedVersion: stateOf(id).version, outcome: 'set_aside', reason: 'お礼だけ' })
+    expect(aside).toMatchObject({ ok: false, body: { code: 'PERSON_DECIDED' } })
+    // Nor through the generic action (the AI's own やることにしない).
+    const generic = await engine.act(m('u-alice'), AI('u-alice'), id, 'set_aside', { expectedVersion: stateOf(id).version, note: 'お礼だけ' })
+    expect(generic).toMatchObject({ ok: false, body: { code: 'PERSON_DECIDED' } })
+    expect(stateOf(id).state).toBe('received')
+    expect(judge(id, 'reply')).toMatchObject({ state: 'handled' })
+  })
+
+  it('「返事が要る」: only the assignee, never the AI, only after the AI\'s no-reply judgement; whoMay agrees', async () => {
+    for (const s of ['お礼', '依頼', '自分で済んだ', '見積']) inbox.receive('a', 'u-alice', mail({ subject: s }))
+    judge(idOf('お礼'), 'no_reply')
+    judge(idOf('依頼'), 'reply')
+    judge(idOf('自分で済んだ'), 'unsure')
+    ok(await engine.act(m('u-alice'), person('u-alice'), idOf('自分で済んだ'), 'settle', { expectedVersion: stateOf(idOf('自分で済んだ')).version }))
+    const id = idOf('お礼')
+    // Nobody else reads her message: the missing record's answer. Her AI: not its action.
+    for (const u of ['u-bob', 'u-owner', 'u-admin']) expect(await press(id, u)).toMatchObject({ ok: false, body: { code: 'RECORD_NOT_FOUND' } })
+    expect(await press(id, 'u-alice', AI('u-alice'))).toMatchObject({ ok: false, body: { code: 'NOT_ALLOWED' } })
+    // Her own 済んだ (its ［元に戻す］ is the way back) and the AI's 「返事が要る」 judgement (a 返事のお願い goes on): not from here.
+    for (const other of ['自分で済んだ', '依頼']) {
+      expect(stateOf(idOf(other)).state).toBe('handled')
+      expect(await press(idOf(other))).toMatchObject({ ok: false, body: { code: 'ACTION_NOT_ALLOWED_IN_STATE' } })
+      expect(engine.whoMay(m('u-alice'), idOf(other), ['reopen_for_reply'])?.may.reopen_for_reply).toBe(false)
+    }
+    expect(engine.whoMay(m('u-alice'), id, ['reopen_for_reply'])?.may.reopen_for_reply).toBe(true)
+    // A stale version: nothing changes.
+    expect(await engine.act(m('u-alice'), person('u-alice'), id, 'reopen_for_reply', { expectedVersion: stateOf(id).version - 1 })).toMatchObject({ ok: false })
+    expect(stateOf(id).state).toBe('handled')
+    ok(await press(id))
+    // Pressed again (another PC): no longer 対応済み.
+    expect(await press(id)).toMatchObject({ ok: false, body: { code: 'ACTION_NOT_ALLOWED_IN_STATE' } })
+  })
+
+  it('「返事が要る」 undone stands no more; the thread going on after it is 対応済み again lets the AI judge afresh', async () => {
+    const first = mail({ subject: 'お礼' })
+    inbox.receive('a', 'u-alice', first)
+    const id = idOf('お礼')
+    judge(id, 'no_reply')
+    const pressed = ok(await press(id))
+    // Undone: back to 対応済み (and not offered again: her undo is the newest move).
+    ok(await engine.undo(m('u-alice'), person('u-alice'), id, { version: pressed.entry!.version, expectedVersion: stateOf(id).version }))
+    expect(stateOf(id).state).toBe('handled')
+    expect(aiDone('u-alice').items).toEqual([])
+    // The thread goes on (continued → 届いた): the undone word does not bind the AI.
+    expect(inbox.receive('a', 'u-alice', mail({ references: [first.messageId] }))).toBe('continued')
+    expect(judge(id, 'no_reply')).toMatchObject({ state: 'handled' })
+    // Pulled back again, settled by her, then the thread goes on: a new question, the AI may say 「返事は要らない」.
+    ok(await press(id))
+    ok(await engine.act(m('u-alice'), person('u-alice'), id, 'settle', { expectedVersion: stateOf(id).version }))
+    expect(inbox.receive('a', 'u-alice', mail({ references: [first.messageId] }))).toBe('continued')
+    expect(judge(id, 'no_reply')).toMatchObject({ state: 'handled' })
   })
 
   it('the inbox turned off: not available', () => {

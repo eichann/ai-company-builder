@@ -233,6 +233,15 @@ describe('Gmail → ACB: the mail left its owner\'s inbox', () => {
     expect(stateOf(b.id).state).toBe('unsure')
   })
 
+  it('her 「返事が要る」 (interaction 10) is not undone by the mailbox: a message she pulled back stays 確認待ち however archived', async () => {
+    const a = await aliceMail()
+    ok(inbox.judge(m('u-alice'), AI('u-alice'), a.id, { expectedVersion: stateOf(a.id).version, outcome: 'no_reply', reason: 'お礼だけ' }))
+    ok(await engine.act(m('u-alice'), person('u-alice'), a.id, 'reopen_for_reply', { expectedVersion: stateOf(a.id).version }))
+    await archivedInMailbox('u-alice', a.msg.threadRef!)
+    expect(stateOf(a.id).state).toBe('unsure')
+    expect(ledger(a.id).some(e => e.action === 'left_inbox')).toBe(false)
+  })
+
   it('nobody runs the type\'s 「受信トレイから外れた」: not its owner, an admin, nor her AI', async () => {
     const { id } = await aliceMail()
     unsure(id)

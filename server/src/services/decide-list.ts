@@ -24,7 +24,7 @@ import {
   decisionKindOf, needsOlderRows, DECIDE_MAX, TURN_ENTRIES_MAX, TURN_FIELDS, UNCLAIMED_STATE, type DecideFacts, type DecideRun, type DecideVerdict, type TurnEntry, type TurnField,
 } from '../../shared/core/decide-list'
 import { AI_RUN_PERSON_STATES } from '../../shared/core/ai-runs'
-import { MESSAGE_TYPE, MINUTES_REVIEW_KIND, PROPOSALS, TASK_KIND_FIELD } from '../../shared/core/core-types'
+import { MESSAGE_TYPE, MINUTES_REVIEW_KIND, PROPOSALS, REOPEN_FOR_REPLY_ACTION, TASK_KIND_FIELD } from '../../shared/core/core-types'
 import { turnHolder } from '../../shared/core/record-turns'
 import { aiTurnStates, noTurnStates, type TypeDefinition } from '../../shared/core/record-types'
 import type { AiDoneAnswer, AiDoneItemView, DecideItemView, DecideListAnswer } from '../../shared/types/decide-list'
@@ -267,6 +267,7 @@ export function createDecideListService(deps: DecideListDeps) {
         return !!s && !!message && WORK_TYPES.has(s.type) && linkAllowed(s, message) && reads(s)
       }).map(l => l.targetId))
 
+      const reopens = Object.prototype.hasOwnProperty.call(types.get(MESSAGE_TYPE)?.definition.actions ?? {}, REOPEN_FOR_REPLY_ACTION)
       const found: Array<Omit<AiDoneItemView, 'title'>> = []
       for (const id of ids) {
         const f = facts.get(id)
@@ -281,6 +282,8 @@ export function createDecideListService(deps: DecideListDeps) {
         found.push({
           key: `record:${id}`, recordId: id, why: verdict.why, at: verdict.at, version: f.version,
           ...(f.state === 'excluded' ? { putBack: 'take_up' as const } : {}),
+          // 「返事が要る」 (interaction 10) where the type in force has it; the engine checks the rest when pressed.
+          ...(verdict.why === 'no_reply' && reopens ? { putBack: REOPEN_FOR_REPLY_ACTION } : {}),
         })
       }
       found.sort((a, b) => (a.at !== b.at ? (a.at < b.at ? 1 : -1) : a.recordId < b.recordId ? -1 : a.recordId > b.recordId ? 1 : 0))

@@ -237,8 +237,9 @@ test('without 決めること (an older server) or with the switch off, 受け�
 })
 
 // 「AI が済ませたもの」 (decide-list.md "What the AI dealt with by itself"): a quiet entry under 決めること with the count; open,
-// one line a row with why; 「決めることに戻す」 sends the type's own 「やることにする」 at the listed version and the row goes;
-// a row without such an action has no button; a server without it (404) shows no entry at all.
+// one line a row with why; 「決めることに戻す」 sends the type's own action the server listed (「やることにする」, interaction 10's
+// 「返事が要る」 for a no-reply row) at the listed version and the row goes; a row whose action this app does not know has no
+// button; a server without it (404) shows no entry at all.
 const calls = (page: Page) => page.evaluate(() => (window as unknown as { __acbLayout: { calls: Array<{ name: string; args: unknown[] }> } }).__acbLayout.calls)
 
 test('「AI が済ませたもの」: the entry under 決めること opens the rows; 決めることに戻す sends やることにする at the listed version', async ({ page }) => {
@@ -246,23 +247,32 @@ test('「AI が済ませたもの」: the entry under 決めること opens the 
   await inboxPlace(page).click()
   const list = decideList(page)
   const entry = list.locator('[data-ai-done-entry]')
-  await expect(entry).toHaveText(/AI が済ませたもの\s*3件/)
+  await expect(entry).toHaveText(/AI が済ませたもの\s*4件/)
   await expect(list.locator('[data-ai-done-row]')).toHaveCount(0)
   await entry.click()
-  await expect(list.locator('[data-ai-done-row]')).toHaveCount(3)
+  await expect(list.locator('[data-ai-done-row]')).toHaveCount(4)
   await expect(list.locator('[data-ai-done-row="interaction-ad0001"]')).toContainText('やることにしないと判断')
   await expect(list.locator('[data-ai-done-row="interaction-ad0002"]')).toContainText('返事は要らないと判断')
   await expect(list.locator('[data-ai-done-row="interaction-ad0003"]')).toContainText('メルマガ・一斉送信')
-  // 対応済み has no person action that puts it back: no button.
-  await expect(list.locator('[data-ai-done-row="interaction-ad0002"] [data-ai-done-put-back]')).toHaveCount(0)
+  // An action this app does not know (or none, from a server before interaction 10): no button.
+  await expect(list.locator('[data-ai-done-row="interaction-ad0004"] [data-ai-done-put-back]')).toHaveCount(0)
+  await expect(list.locator('[data-ai-done-row="interaction-ad0002"] [data-ai-done-put-back]')).toHaveCount(1)
   if (process.env.SCREENSHOTS) await page.screenshot({ path: `${process.env.SCREENSHOTS}/decide-ai-done.png` })
 
   await list.locator('[data-ai-done-row="interaction-ad0001"] [data-ai-done-put-back]').click()
   await expect(list.locator('[data-ai-done-said]')).toContainText('決めることに戻しました')
   await expect(list.locator('[data-ai-done-row="interaction-ad0001"]')).toHaveCount(0)
+  await expect(entry).toHaveText(/3件/)
+  // A no-reply row: 「返事が要る」, back to 確認待ち — its own words.
+  await list.locator('[data-ai-done-row="interaction-ad0002"] [data-ai-done-put-back]').click()
+  await expect(list.locator('[data-ai-done-said]')).toContainText('確認待ちとして決めることに出ます')
+  await expect(list.locator('[data-ai-done-row="interaction-ad0002"]')).toHaveCount(0)
   await expect(entry).toHaveText(/2件/)
   const acts = (await calls(page)).filter(c => c.name === 'actOnTask')
-  expect(acts.map(c => c.args)).toEqual([['demo', 'interaction-ad0001', { action: 'take_up', expectedVersion: 2 }]])
+  expect(acts.map(c => c.args)).toEqual([
+    ['demo', 'interaction-ad0001', { action: 'take_up', expectedVersion: 2 }],
+    ['demo', 'interaction-ad0002', { action: 'reopen_for_reply', expectedVersion: 2 }],
+  ])
   expectNoPageErrors(state)
 })
 

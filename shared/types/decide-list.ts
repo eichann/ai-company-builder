@@ -32,6 +32,9 @@ export interface AiDoneAnswer {
   checkedAt: string
 }
 
+/** The actions 「決めることに戻す」 may send (each the `interaction` type's own person action). */
+export type AiDonePutBackAction = 'take_up' | 'reopen_for_reply'
+
 export interface AiDoneItemView {
   /** `record:<id>`. */
   key: string
@@ -45,10 +48,12 @@ export interface AiDoneItemView {
   version: number
   /**
    * The type's own person action that puts it back, when one exists: `take_up` 「やることにする」 from やることにしなかった
-   * (back to 届いた, judged again; the AI may not set it aside again: inbox.md `PERSON_DECIDED`). Absent: the type has no
-   * such action (a message the AI marked 対応済み).
+   * (back to 届いた, judged again; the AI may not set it aside again: inbox.md `PERSON_DECIDED`), or — interaction 10 —
+   * `reopen_for_reply` 「返事が要る」 for a message the AI judged 「返事は要らない」 (to 確認待ち, the member's turn in 決めること;
+   * the AI may not judge it 「返事は要らない」 again). Added only: an app that does not know a value drops it and shows the
+   * row without the button.
    */
-  putBack?: 'take_up'
+  putBack?: AiDonePutBackAction
 }
 
 export interface DecideListAnswer {

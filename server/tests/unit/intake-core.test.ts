@@ -111,6 +111,15 @@ describe('the core types the inbox writes', () => {
     expect(def('task').links.interaction.target).toBe('interaction')
   })
 
+  it('interaction 10 only adds 「返事が要る」: the assignee\'s, from 対応済み to 確認待ち, never the AI\'s', () => {
+    const v9 = CORE_TYPE_FILES.interaction.replace(/^ {2}reopen_for_reply: .*\n/m, '').replace(/^version: \d+$/m, 'version: 9')
+    const change = compareTypeDefinitions(parsed('interaction', v9), def('interaction'))
+    expect(change).toMatchObject({ changed: true, breaking: [], versionProblem: null })
+    expect(def('interaction').version).toBeGreaterThanOrEqual(10)
+    expect(def('interaction').actions.reopen_for_reply).toMatchObject({ from: ['handled'], to: 'unsure', who: ['assignee'], handTo: 'assignee' })
+    expect(def('interaction').actions.reopen_for_reply.aiOnRequest).toBeUndefined()
+  })
+
   it('a 返事のお願い: made by the inbox only, a request with end conditions, and the one type whose AI may end it', () => {
     const rr = def('reply_request')
     // Version 2 (B4) only adds 「もう返した」 (a reply ACB cannot see: the phone, another channel).

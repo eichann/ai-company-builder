@@ -41,8 +41,9 @@ export async function getAiDone(companyId: string, reads: AiDoneReads = window.e
 }
 
 /**
- * 「決めることに戻す」: the type's own person action the server listed for the row (`take_up` 「やることにする」), at the
- * version it listed — the server decides (who, the state, the version); after it the AI may not set it aside again.
+ * 「決めることに戻す」: the type's own person action the server listed for the row (`take_up` 「やることにする」, `reopen_for_reply`
+ * 「返事が要る」), at the version it listed — the server decides (who, the state, the history, the version); after it the AI may
+ * not set it aside / judge it 「返事は要らない」 again.
  * 決めること is read again on main's own moments (the records signal the write brings): never `watchDecide` from here,
  * which would make a company watched again after a company change or the switch going off while the press ran (Codex).
  */

@@ -1,7 +1,7 @@
 // The new 受け箱 (notifications.md "The new 受け箱"): the app's own types and pure rules around the server's 決めること
 // (`shared/types/decide-list.ts`), used by main (the read), the 受け箱 (features/decide) and the やること list (⑦'s mark).
 import { AI_DONE_DAYS, AI_DONE_MAX, AI_DONE_WHYS, COME_BACKS, DECIDE_DETAILS, DECIDE_KINDS, DECIDE_MAX, type AiDoneWhy, type ComeBack } from '../../shared/core/decide-list'
-import type { AiDoneAnswer, AiDoneItemView, DecideItemView, DecideListAnswer } from '../../shared/types/decide-list'
+import type { AiDoneAnswer, AiDoneItemView, AiDonePutBackAction, DecideItemView, DecideListAnswer } from '../../shared/types/decide-list'
 
 /**
  * A mark on a row of the member's やること, handed in from outside the task list (AppShell: ⑦ 「戻ってきた仕事」, read from
@@ -162,7 +162,9 @@ function aiDoneItemOf(raw: unknown): AiDoneItemView | null {
   const version = typeof x.version === 'number' && Number.isInteger(x.version) && x.version > 0 ? x.version : null
   if (!recordId || !why || !title || !at || version === null || x.key !== `record:${recordId}`) return null
   const out: AiDoneItemView = { key: `record:${recordId}`, recordId, title, why, at, version }
-  if (x.putBack === 'take_up') out.putBack = 'take_up'
+  // Only an action this app knows (a newer server may add one: the row then shows without the button).
+  const putBack = oneOf(AI_DONE_PUT_BACKS, x.putBack)
+  if (putBack) out.putBack = putBack
   return out
 }
 
@@ -180,6 +182,15 @@ export function aiDoneStateOf(read: DecideRead): AiDoneState {
   if (!read || read.status !== 200) return AI_DONE_NONE
   const answer = aiDoneAnswerOf(read.json?.data)
   return answer && answer.available ? { status: 'ready', answer } : AI_DONE_NONE
+}
+
+/** The actions 「決めることに戻す」 may send. */
+const AI_DONE_PUT_BACKS = ['take_up', 'reopen_for_reply'] as const satisfies readonly AiDonePutBackAction[]
+
+/** What the list says after a put-back, per action. */
+export const AI_DONE_PUT_BACK_SAID: Record<AiDonePutBackAction, string> = {
+  take_up: '決めることに戻しました。AI がもう一度見ます（やることにしない、にはしません）。',
+  reopen_for_reply: '決めることに戻しました。確認待ちとして決めることに出ます（AI が「返事は要らない」にすることはありません）。',
 }
 
 /** Why, in the member's words (one short line on the row). */

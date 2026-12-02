@@ -41,7 +41,7 @@
 //   decide    (with inbox=1, frame=destinations) the new 受け箱 switched on for the company (notifications.md "The new 受け箱"):
 //             1 = 決めること with an approval (④), a request to accept (③) and A社 提案書を仕上げる of tasks=1 come back with a
 //             draft (⑦); empty = nothing to decide; old = an older server without 決めること (404 NOT_FOUND: today's 受け箱);
-//             with 「AI が済ませたもの」 3 (set aside, no reply, bulk; 「決めることに戻す」 recorded as actOnTask); aidone=old = a
+//             with 「AI が済ませたもの」 4 (set aside, no reply, bulk, no reply with an action this app does not know; 「決めることに戻す」 recorded as actOnTask); aidone=old = a
 //             server with 決めること but without 「AI が済ませたもの」 (its 404 hides the entry);
 //             offline = read once, then off line (what was shown stays, with its time); window.__acbLayout.goOffline();
 //             notice = 1 plus 見積書の確認, the record of inbox=1's notice
@@ -716,8 +716,10 @@ if (params.get('decide')) {
   // 「AI が済ませたもの」 (decide-list.md): ?aidone=old = a server that has 決めること but not it yet (404 NOT_FOUND).
   const aiDoneItems = [
     { key: 'record:interaction-ad0001', recordId: 'interaction-ad0001', title: '年末のお知らせ', why: 'set_aside', at, version: 2, putBack: 'take_up' },
-    { key: 'record:interaction-ad0002', recordId: 'interaction-ad0002', title: 'ご注文ありがとうございました', why: 'no_reply', at, version: 2 },
+    { key: 'record:interaction-ad0002', recordId: 'interaction-ad0002', title: 'ご注文ありがとうございました', why: 'no_reply', at, version: 2, putBack: 'reopen_for_reply' },
     { key: 'record:interaction-ad0003', recordId: 'interaction-ad0003', title: 'ノートPC 比較ナビ', why: 'bulk', at, version: 1, putBack: 'take_up' },
+    // A server before interaction 10 lists a no-reply row without an action (and a newer one might name an action this app does not know).
+    { key: 'record:interaction-ad0004', recordId: 'interaction-ad0004', title: '受付のお知らせ', why: 'no_reply', at, version: 3, putBack: 'some_later_action' },
   ]
   const aiDoneRead = () => aiDoneStateOf(params.get('aidone') === 'old' || mode === 'old'
     ? { status: 404, json: { code: 'NOT_FOUND' } }

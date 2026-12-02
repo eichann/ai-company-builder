@@ -879,7 +879,7 @@ Additive over version 8 (who / from / notify / labels widened, one field, two ac
   the action's `fromState`). The requester completing it does not.
 - **Migration** (`migrateTaskVersion` in `db/index.ts` → `adapters/sqlite/records.ts`
   `migrateCompanyTaskVersion`, `TASK_VERSION` = the core task version, 18 since "The requester's and the 責任者's settings" (17: "The daily operations", 16: "Task version
-  16", 15: "The AI at the member's request"); `REPLY_REQUEST_VERSION` 6 and `INTERACTION_VERSION` 9 the same way for
+  16", 15: "The AI at the member's request"); `REPLY_REQUEST_VERSION` 6 and `INTERACTION_VERSION` 10 the same way for
   返事のお願い and 来た連絡): at startup, every company whose map has the task type stores that core version when
   nothing as new is stored, then every task's index row says it (`type_version`). No value changes, so no ledger entry. Idempotent.
 - Test: `server/tests/unit/record-task-v9.test.ts` (from 未着手 with no start made up, requester
@@ -1998,6 +1998,11 @@ arguments are copied into the server fields of the same name, `hand_to` copies o
 `next_actor`; no expressions, cascades, timers or outside sends (time-based moves are the server
 clock's, a separate service writing through the service writer: `notifications.md`).
 
+- **History rules of core actions** (`ACTION_HISTORY_RULES`, `shared/core/core-types.ts`, interaction 10): what the
+  type format cannot say because it reads the record's ledger — 「返事が要る」 only after the AI's no-reply judgement, the
+  AI's やることにしない never over a person's put-back (inbox.md "Core types"). Core only, like `ACTOR_ARGS`; the engine
+  reads the ledger only for an action the table names, after who may act (409 with the rule's code), and `whoMay` applies
+  it too. The inbox's judgement route applies the same rule where it moves the same way.
 - **Who**: a person field of the record whose value is the member, `admin` (owner/admin role),
   `dept_manager` (manages the department holding the record's path or folder), `anyone`; `system`
   (2026-11-05) — only the server's own services move it through the service writer: the engine

@@ -13,7 +13,7 @@ import type { Member } from '../access'
 import { ok, refuse, type Outcome, type Refusal } from '../outcome'
 import { currentTypes } from '../record-index'
 import { RECORD_NOT_FOUND, RECORDS_DISABLED } from '../records'
-import { acceptanceOf, argDefaultOf, argDefaultValue, isActorArg } from '../../../shared/core/core-types'
+import { acceptanceOf, actionHistoryRule, argDefaultOf, argDefaultValue, isActorArg } from '../../../shared/core/core-types'
 import { DEFAULT_COMPANY_TIME_ZONE } from '../../../shared/core/calendar'
 import { applyAcceptance } from './acceptance'
 import { followLinkName, followWords, placeWithin, WIDER_THAN_BUNDLE } from './bundle-place'
@@ -229,6 +229,12 @@ export function acting(ctx: EngineContext) {
     return { byWho: false, onBehalfOf: null, own }
   }
 
+  /** A core history rule of the action that does not hold now (the ledger is read only for an action that has one). */
+  function historyRefusal(records: RecordRepository, row: RecordRow, actionName: string, fields: Record<string, LedgerValue>) {
+    const rule = actionHistoryRule(row.type, actionName)
+    return rule ? rule(records.ledger(row.id), fields) : null
+  }
+
   return {
     /**
      * Which of `actions` the member (a person, by hand) may run on the record now, from its current
@@ -258,6 +264,7 @@ export function acting(ctx: EngineContext) {
         decided.own.readers.forEach(id => responsible.add(id))
         decided.own.cannotRead.forEach(id => cannotRead.add(id))
         may[name] = decided.byWho && (!action.from || (current.state !== null && action.from.includes(current.state))) && viaOf(action).includes('screen')
+          && historyRefusal(records, row, name, current.fields) === null
       }
       return { may, responsible: [...responsible], cannotRead: [...cannotRead] }
     },
@@ -375,6 +382,10 @@ export function acting(ctx: EngineContext) {
           ? 'この操作は AI からはできません。本人が画面から行ってください'
           : 'この操作をする権限がありません', { code: 'NOT_ALLOWED' })
       }
+      // What the core says about its history (`ACTION_HISTORY_RULES`: 「返事が要る」 only after the AI's no-reply
+      // judgement; the AI's やることにしない never over a person's put-back), on every call — by hand or by the AI.
+      const history = historyRefusal(records, row, actionName, current.fields)
+      if (history) return conflict(history.error, history.code)
       // The member's AI never hands a record to another member (owner decision 2026-12-01, the U4 follow-up; records.md
       // "Where the AI puts a request"): a person argument holding someone else — 担当を替える, 見てもらう, 確かめる人・責任者を
       // 決める, also at the member's request — is the member's own press on the 「渡す案」 card. Checked after who may act, before
