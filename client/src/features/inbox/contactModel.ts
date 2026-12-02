@@ -43,6 +43,11 @@ export interface ContactLook {
   /** Open 返事のお願い of someone else: who answers and by when, read only (no button). */
   others: string[]
   main: ContactButton | null
+  /**
+   * With the drafts shown in the card (`draftsInline`): the draft drawn as the reply box under the message, whose own
+   * ［送る］ is the main press — so `main` is null and ［ほかで返した］ stays beside it as `aside`. Null otherwise.
+   */
+  draft: string | null
   /** A second one-press button shown beside the main one (with a draft: ［ほかで返した］), not hidden in 「…」. */
   aside: ContactButton | null
   menu: ContactButton[]
@@ -85,7 +90,7 @@ function statusOf(view: ContactView, mine: ContactReplyView | null, others: Cont
   return { word: stateWord(view.interaction.state, 'interaction') ?? '来た連絡', tone: 'neutral' }
 }
 
-function buttonsOf(r: ContactReplyView): { main: ContactButton | null; aside: ContactButton | null; menu: ContactButton[] } {
+function buttonsOf(r: ContactReplyView, draftsInline: boolean): { main: ContactButton | null; aside: ContactButton | null; menu: ContactButton[] } {
   const finish = (end: ContactReplyEnd, label: string, hint?: string): ContactButton => ({ kind: 'finish', replyId: r.id, end, label, ...(hint ? { hint } : {}) })
   // 「返事は要らない」 is one press (the app's note); writing a reason is offered beside it, never required.
   const drop: ContactButton[] = r.may.drop
@@ -96,7 +101,10 @@ function buttonsOf(r: ContactReplyView): { main: ContactButton | null; aside: Co
     : []
   const candidates: ContactButton[] = []
   const drafting = r.state === 'open' || r.state === 'preparing'
-  if (drafting && r.drafts.length > 0) {
+  if (drafting && r.drafts.length > 0 && draftsInline) {
+    const elsewhere = r.may.replied_elsewhere ? finish('replied_elsewhere', NEXT_STEP.repliedWithoutDraft, '電話やチャットなどで、もう返したとき。下書きは送らずに片づけます（取り消すと戻ります）') : null
+    return { main: null, aside: elsewhere, menu: drop }
+  } else if (drafting && r.drafts.length > 0) {
     candidates.push({ kind: 'checkDraft', draftId: r.drafts[0].id, label: NEXT_STEP.checkDraftAndSend, hint: '宛先と中身を確かめてから送ります' })
     if (r.may.replied_elsewhere) candidates.push(finish('replied_elsewhere', NEXT_STEP.repliedWithoutDraft, '電話やチャットなどで、もう返したとき。下書きは送らずに片づけます（取り消すと戻ります）'))
   } else if (drafting) {
@@ -110,24 +118,30 @@ function buttonsOf(r: ContactReplyView): { main: ContactButton | null; aside: Co
   return { main, aside, menu: drop }
 }
 
-/** The card from the server's view. `nameOf`: a member's name (the task list's), null when not known. */
-export function contactLook(view: ContactView, nameOf: (id: string) => string | null = () => null): ContactLook {
+/**
+ * The card from the server's view. `nameOf`: a member's name (the task list's), null when not known. `draftsInline`: the
+ * card draws the draft itself as its reply box (small-fix memo 51) instead of a button that opens the draft's own card.
+ */
+export function contactLook(view: ContactView, nameOf: (id: string) => string | null = () => null, draftsInline = false): ContactLook {
   const open = view.replyRequests.filter(isOpenReply)
   const mine = open.find(mayAny) ?? null
   const others = open.filter(r => r !== mine && !mayAny(r))
   const tasks = view.tasks.map(t => ({ id: t.id, title: t.title, state: stateWord(t.state, 'task') ?? '', open: isOpenTask(t) }))
   const openTasks = tasks.filter(t => t.open).length
-  const { main, aside, menu } = mine ? buttonsOf(mine) : { main: null, aside: null, menu: [] }
+  const { main, aside, menu } = mine ? buttonsOf(mine, draftsInline) : { main: null, aside: null, menu: [] }
+  const drafting = !!mine && (mine.state === 'open' || mine.state === 'preparing')
+  const draft = draftsInline && drafting && mine.drafts.length > 0 ? mine.drafts[0].id : null
   const lines = mine ? [
     dueLine(mine),
     mine.state === 'waiting_reply' && mine.waitUntil ? `追いかけの日 ${shortDue(mine.waitUntil)}` : null,
-    mine.drafts.length > 0 ? `AI の下書き ${mine.drafts.length} 件` : null,
+    // Shown as the reply box: only more than the one shown is worth a line.
+    mine.drafts.length > (draft ? 1 : 0) ? (draft ? `ほかにも下書きが ${mine.drafts.length - 1} 件あります` : `AI の下書き ${mine.drafts.length} 件`) : null,
   ].filter((l): l is string => l !== null) : []
   return {
     status: statusOf(view, mine, others, openTasks, nameOf),
     reply: mine ? { id: mine.id, lines } : null,
     others: others.map(r => othersLine(r, nameOf)),
-    main, aside, menu, tasks, openTasks,
+    main, draft, aside, menu, tasks, openTasks,
     leftWork: open.length === 0 && view.replyRequests.length > 0 && openTasks > 0 ? leftWorkLine(openTasks) : null,
     truncated: view.truncated === true,
   }

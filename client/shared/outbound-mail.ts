@@ -34,6 +34,11 @@ export const MAIL_WORDS = {
   slackWhere: '元の Slack のスレッドに、あなたとして返します。',
   slackSent: 'Slack に返事を送りました。',
   sendButton: '確かめて送る',
+  /** The reply box under a 連絡 (its text is edited in place, so ［送る］ is the one press). */
+  sendNow: '送る',
+  replyBoxLabel: '返事（ここで直せます。送るのは、この文です）',
+  replyBoxName: '返事の本文',
+  editRecipients: '宛先・件名を直す',
   confirmTitle: '送る前に、もう一度確かめてください',
   confirmNote: '中身が変わっていないことを確かめて送ります。送ったメールは取り消せません。',
   confirmSend: 'この内容で送る',

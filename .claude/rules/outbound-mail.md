@@ -331,6 +331,11 @@ the card without the server keeping it.
   (「元の Slack のスレッドに、あなたとして返します。」; editing changes the body only; no recipients
   or subject). The AI's `mail_recipients` / `mail_draft_create` take `interactionId` (`toRefs`
   and `subject` only for a mail).
+- **The 連絡's card** (`inbox.md` "The message and the reply on the card", small-fix memo 51) reads the same
+  `threads:get` for the message at its top and draws the reply draft with `PreparedMailCard replyBox`: the body is edited
+  in place and ［送る］ saves a changed body as a new version (`outboundMail:update`, body only) and sends with that
+  version's hash — one press, since recipients, subject, files and the text are all on the card; 「返事を待つ」 and an
+  earlier send on the same source still use the confirm step. Test: `client/tests/ui/contact-card.spec.ts`.
 - **The member's AI** reads the same thread with its record token: `GET /api/records-ai/threads/:recordId`
   (`aiReads`; a read token is enough), the same rules (the member reads the record and its 連絡; the
   same 404). Inside a business plugin step's run the role is asked first (`connectorRoleRefusal`:

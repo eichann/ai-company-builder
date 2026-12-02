@@ -96,3 +96,19 @@ export function chatTextRuns(text: string): ChatTextRun[] {
   if (at < text.length) runs.push({ text: text.slice(at), bold: false })
   return runs
 }
+
+/**
+ * The message a 連絡's card shows at its top (small-fix memo 51): the newest one the other side wrote — never the
+ * member's own reply, which would read as if they had written to themselves —, else the newest of all. Null for none.
+ */
+export function incomingMessageOf(messages: readonly ThreadMessageView[]): ThreadMessageView | null {
+  for (let i = messages.length - 1; i >= 0; i--) if (!messages[i].mine) return messages[i]
+  return messages.at(-1) ?? null
+}
+
+/** A message's time on the card (「12/1 10:30」), empty when unknown. */
+export function threadTimeLabel(at: string | null): string {
+  if (!at) return ''
+  const d = new Date(at)
+  return Number.isNaN(d.getTime()) ? '' : d.toLocaleString('ja-JP', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' })
+}

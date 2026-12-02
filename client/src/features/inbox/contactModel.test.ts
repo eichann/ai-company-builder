@@ -62,6 +62,24 @@ test('with a draft, ［下書きを確かめて送る］ is the main button and 
   assert.equal(look.status.word, '下書きがあります（期限 12/2）')
 })
 
+// Small-fix memo 51: the card draws the draft itself as its reply box, so its ［送る］ is the one main press — a second
+// main button ［下書きを確かめて送る］ beside it would be two ways to send; ［ほかで返した］ and the menu stay as they are (#1071).
+test('drafts shown in the card: the first draft is the reply box, no ［下書きを確かめて送る］, ［ほかで返した］ and the menu unchanged', () => {
+  const two = [{ id: 'outbound_message-ccc333', version: 2 }, { id: 'outbound_message-ddd444', version: 1 }]
+  const look = contactLook(contact([reply({ drafts: two })]), undefined, true)
+  assert.equal(look.draft, 'outbound_message-ccc333')
+  assert.equal(look.main, null)
+  assert.deepEqual([look.aside?.label, (look.aside as Extract<ContactButton, { kind: 'finish' }>).end], ['ほかで返した', 'replied_elsewhere'])
+  assert.deepEqual(labels(look.menu), ['返事は要らなくなった', 'わけを書いて返事をしない'])
+  assert.deepEqual(look.reply?.lines, ['期限 12/2', 'ほかにも下書きが 1 件あります'])
+  // Not the member's to answer, waiting for their answer, or no draft: no reply box.
+  assert.equal(contactLook(contact([reply({ drafts: two, assignee: 'u-tanaka', may: NONE })]), undefined, true).draft, null)
+  assert.equal(contactLook(contact([reply({ drafts: two, state: 'waiting_reply' })]), undefined, true).draft, null)
+  assert.equal(contactLook(contact([reply()]), undefined, true).draft, null)
+  // The inbox's rows (no card) keep the draft's own button.
+  assert.equal(contactLook(contact([reply({ drafts: two })])).draft, null)
+})
+
 test('one press sends both parts at the versions the card read; ［取り消す］ sends both entries back', () => {
   const view = contact([reply()])
   const main = contactLook(view).main as Extract<ContactButton, { kind: 'finish' }>
