@@ -7,6 +7,7 @@ import assert from 'node:assert/strict'
 import os from 'node:os'
 import { MockLanguageModelV3 } from 'ai/test'
 import { simulateReadableStream } from 'ai'
+import { RICH_HTML_EXAMPLES } from '../shared/reply-style'
 
 const usage = { inputTokens: { total: 1, noCache: 1, cacheRead: 0, cacheWrite: 0 }, outputTokens: { total: 1, text: 1, reasoning: 0 } }
 
@@ -67,12 +68,15 @@ test('「返事の形」: the plain reply adds nothing, a rich one adds the diag
   assert.doesNotMatch(apiKey.system + apiKey.standing, /mermaid/)
 })
 
-// The rich-reply line (```acb-html / ```acb-slide and the ready-made pieces) rides with リッチ only: ふつう still draws
-// such a block (the chat does not ask the setting) but the AI is not told to write one; nor through the API key.
-test('「返事の形：リッチ」 tells this turn about ```acb-html and the ready-made pieces; ふつう, another value and the API key do not', async () => {
+// The rich-reply line (```acb-html / ```acb-slide, the ready-made pieces and examples) rides with リッチ only: ふつう still
+// draws such a block (the chat does not ask the setting) but the AI is not told to write one; nor through the API key.
+// Memo 63: told only "you may", the AI almost never drew one, so an answer with a shape is told to carry one.
+test('「返事の形：リッチ」 tells this turn to draw an answer with a shape in ```acb-html, with the pieces and examples; ふつう, another value and the API key do not', async () => {
   const rich = await turnOf({ replyStyle: 'rich' })
-  assert.match(rich.system, /```acb-html code block/)
+  assert.match(rich.system, /at least one ```acb-html code block/)
+  assert.match(rich.system, /A greeting, a one-line answer or plain prose needs none/)
   assert.match(rich.system, /```acb-slide/)
+  for (const example of RICH_HTML_EXAMPLES) assert.ok(rich.system.includes(example), example)
   for (const piece of ['acb-key', 'acb-warn', 'acb-steps', 'acb-compare', 'acb-tabs', 'acb-tip', 'acb-bar']) assert.ok(rich.system.includes(piece), piece)
   assert.doesNotMatch(rich.standing, /acb-/)
   for (const body of [{}, { replyStyle: 'plain' }, { replyStyle: 'fancy' }, { replyStyle: 'rich', authMode: 'api-key' }]) {

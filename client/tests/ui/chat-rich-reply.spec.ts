@@ -5,7 +5,7 @@
 import { test, expect, type BrowserContext, type Page } from '@playwright/test'
 import { expectNoPageErrors, openPreview } from './helpers'
 import { ALL_TRAPS, GOOD_REPLY } from './fixtures/reply-html-traps'
-import { RICH_HTML_PIECES } from '../../shared/reply-style'
+import { RICH_HTML_EXAMPLES, RICH_HTML_PIECES } from '../../shared/reply-style'
 
 type Control = { open(): boolean; send(chunk: unknown): void; text(id: string, delta: string): void; finish(): void; toggleTheme(): void
   viewed: string[]; opened: string[]; pagesOnDisk: Set<string>; pagesSaved: Array<{ rootPath: string; todayFolder: string; consultation: { companyId: string; sessionId: string }; html: string }> }
@@ -355,6 +355,36 @@ test.describe('in the chat', () => {
       for (const [name, ratio] of Object.entries(seen.contrast)) expect(ratio, `${theme}: ${name}`).toBeGreaterThanOrEqual(4.5)
     }
   })
+
+  // The examples the AI is told to follow (reply-style.ts RICH_HTML_EXAMPLES, memo 63) come out in their shape: the
+  // comparison's recommended column and conclusion, the flow side by side (wrapping, never wider than the reply, when
+  // narrow), the bars in proportion — an example the cleaning flattened would teach the AI markup that draws nothing.
+  for (const width of [1200, 420]) {
+    test(`the examples the AI is told to follow are drawn in their shape (${width} px)`, async ({ page }) => {
+      await page.setViewportSize({ width, height: 900 })
+      await openPreview(page, 'chat-header', { turn: 'manual' })
+      await send(page, '見本で')
+      await reply(page, fence('acb-html', RICH_HTML_EXAMPLES.join('\n')))
+      await finish(page)
+      const inside = page.frameLocator('iframe[data-rich-reply-frame] >> nth=-1')
+      await expect(inside.locator('table.acb-compare td.best .acb-yes')).toHaveCount(1)
+      await expect(inside.locator('.acb-key')).toHaveCount(1)
+      const shape = await inside.locator('html').evaluate(() => {
+        const boxes = Array.from(document.querySelectorAll('.acb-note, .acb-ok')).map(el => el.getBoundingClientRect())
+        const bars = Array.from(document.querySelectorAll('.acb-bar > span')).map(el => el.getBoundingClientRect().width)
+        return {
+          boxes: boxes.length,
+          sideBySide: boxes.length > 1 && boxes[1].left > boxes[0].right && Math.abs(boxes[1].top - boxes[0].top) < 2,
+          fits: document.documentElement.scrollWidth <= document.documentElement.clientWidth,
+          ratio: bars.length === 2 && bars[1] > 0 ? bars[0] / bars[1] : 0,
+        }
+      })
+      expect(shape.boxes).toBe(3)
+      expect(shape.sideBySide, 'the flow reads across').toBe(true)
+      expect(shape.fits, 'never wider than the reply').toBe(true)
+      expect(shape.ratio, 'bars in proportion').toBeCloseTo(60 / 90, 1)
+    })
+  }
 
   test('a 16:9 slide is scaled to the chat\'s width, whole', async ({ page }) => {
     await page.setViewportSize({ width: 900, height: 800 })

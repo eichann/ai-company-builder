@@ -765,11 +765,15 @@ request / status shapes and their checks, `closeStopsTheAI`), the window registr
     into the frame, then a few resets and the ready-made boxes (`acb-key`, `acb-note`, `acb-warn`, `acb-ok`,
     `acb-steps`, `acb-compare`, `acb-tabs`, `acb-tip`, `acb-bar`, `acb-muted`: tokens only). **The AI is told about
     them** (PR3) only with 「返事の形：リッチ」 (`reply-style.ts` `RICH_HTML_INSTRUCTION`, its markup in `RICH_HTML_PIECES`,
-    `chat-and-agents.md` "What ACB tells the AI"); ふつう and the API key add nothing, and such a block is drawn
-    either way. Nothing was added to the cleaning for them: `class` is kept on any element, and only the frame's own
+    `chat-and-agents.md` "What ACB tells the AI"): an answer with a shape is told to carry such a block (memo 63), with
+    three small examples (`RICH_HTML_EXAMPLES`: a comparison and its conclusion, a flow, bars); ふつう and the API key
+    add nothing, and such a block is drawn either way. Nothing was added to the cleaning for them: `class` is kept on any element, and only the frame's own
     CSS gives these names a look. Test: `tests/ui/chat-rich-reply.spec.ts` 「the ready-made pieces the AI is told
     about…」 (every piece kept by the cleaning, each class has a frame rule, the boxes have their own background, and
-    boxes and marks reach a contrast of 4.5 in light and dark), `tests/chat-standing-instructions.test.ts`. The reply's CSS sits in a
+    boxes and marks reach a contrast of 4.5 in light and dark), 「the examples the AI is told to follow are drawn in
+    their shape」 (the flow side by side and never wider than the reply at 1200 and 420 px, the bars in proportion, the
+    recommended column and the conclusion; mutation-checked with the flow's layout taken out),
+    `tests/chat-standing-instructions.test.ts`. The reply's CSS sits in a
     `<style>` of its own after the frame's. **Light / dark** follows the app, not the computer: the frame's `<html>`
     gets `dark`, and the reply's own `prefers-color-scheme` queries are rewritten to always / never hold
     (`cssForTheme`); a switch loads the next frame the same way (no empty moment). A slide is scaled to the reply's
