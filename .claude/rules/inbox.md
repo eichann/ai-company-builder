@@ -624,22 +624,31 @@ pressing each record's own action.
 - `interaction` v10 (additive over 9; owner decision 2026-12-02, after 「AI が済ませたもの」 #1074): **「返事が要る」**
   (`reopen_for_reply`, 対応済み → 確認待ち, `who: [assignee]`, `hand_to: assignee`; never the AI, no `ai_on_request`): the
   member pulls back a message the AI closed as no-reply. It lands in 確認待ち, so 決めること lists it as ② `unsorted`.
-  **Only after the AI's own no-reply judgement** — a rule the type format cannot say, so a core table:
-  `ACTION_HISTORY_RULES` (`core-types.ts`, pure), checked by the engine after who may act, on every call, and by
-  `whoMay` (no button that would be refused): the newest state change is the AI's `judge` into 対応済み and `needs_reply`
-  is not true (a `reply` judgement's 返事のお願い is where that goes on); else 409 `ACTION_NOT_ALLOWED_IN_STATE`. The
-  member's own closes keep their own way back (the entry's ［元に戻す］). The same table holds `set_aside`'s
+  **Only on what 「AI が済ませたもの」 lists as `no_reply`** (independent review of #1087) — a rule the type format cannot
+  say, so a core module: `shared/core/action-history-rules.ts` (pure), checked by the engine after who may act, on every
+  call, and by `whoMay` (no button that would be refused; one set of facts per call, the ledger read once). It asks
+  `aiDoneOf` itself: the AI's own `judge` into 対応済み, not at the member's request, with nothing made from it (a live
+  task / 返事のお願い linking it that the member reads, through a link they may follow: `madeWorkFrom`) and no reply of ours in
+  the thread (engine dep `ourReplyInThread`, composition: the inbox's `out` rows); else 409 `ACTION_NOT_ALLOWED_IN_STATE`
+  — so never after a `task` or `reply` judgement, nor a `reply` made nothing because she had already replied. The
+  member's own closes keep their own way back (the entry's ［元に戻す］). The same module holds `set_aside`'s
   `PERSON_DECIDED` (`personPutBack`), so the AI's generic action is refused like its judgement. **The AI may not judge it
   「返事は要らない」 again** (`judge`: 409 `PERSON_DECIDED`, 「人が「返事が要る」とした連絡です…」) while the press stands
   (`personSaidReplyNeeded`: a person's `reopen_for_reply` not undone, with no `continued` after it — once 対応済み again, a new
   message in the thread is a new question the AI judges afresh; while 確認待ち / 届いた a message coming in does not end
   it). `reply`, `task`, `unsure` stay allowed; after 自分の担当にする, `set_aside` is the existing `PERSON_DECIDED`. **The
-  mailbox does not undo it**: `mailLeftInbox` closes nothing the member pulled back since the thread's newest message
-  (`pulledBackSince`). Released apps: they list every action in their command palette and may show 「返事が要る」 there —
+  mailbox does not undo it**: `mailLeftInbox` closes nothing the member pulled back since the thread's newest message and
+  did not take back (`pulledBackSince` over `standingReplyNeeded`, the helper `personSaidReplyNeeded` uses too). **Her
+  mailbox follows it** (owner decision 2026-12-02, the Gmail ↔ ACB tidy-up rule): when ACB had archived the thread there
+  (the newest 「Gmail でもアーカイブしました」 not taken back), her press puts exactly those messages back in the inbox —
+  `unarchiveThere`, the same call and refs as that entry's ［元に戻す］ (`inbox_archived`; `addLabelIds: ['INBOX']` only);
+  a failure is the quiet note 「…の受信トレイに戻せませんでした」. Nothing is put back when ACB archived nothing; taking the
+  press back archives nothing again (the AI's judgement never archives). Released apps: they list every action in their command palette and may show 「返事が要る」 there —
   it works or is refused by the server as above; their 「AI が済ませたもの」 drops a `putBack` they do not know (no
   button). Tests: `inbox.test.ts` 「AI が済ませたもの」 (the press, 決めること ②, who, only from the AI's no-reply judgement,
-  `whoMay`, `PERSON_DECIDED` on the judgement and the generic `set_aside`, after `continued`), `inbox-archive.test.ts`
-  (the mailbox), `intake-core.test.ts` (10 additive over 9) — mutation-checked.
+  `whoMay`, `PERSON_DECIDED` on the judgement and the generic `set_aside`, after `continued`; never after a `task`
+  judgement or her own reply), `inbox-archive.test.ts` (the mailbox keeps it open; taken back, the archive closes it;
+  ACB's archive put back, nothing when none or taken back), `intake-core.test.ts` (10 additive over 9) — mutation-checked.
 - `reply_request` v1 (返事のお願い): implements `request`, `prepared`, `outside_event`; states
   preparing → open → waiting_reply ↔ checking → closed / dropped. v2 (B4, additive): the
   assignee's 「もう返した」 (`replied_elsewhere`, from every open state → closed). The AI ends one only here

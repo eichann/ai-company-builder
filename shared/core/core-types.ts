@@ -824,8 +824,8 @@ export const UNDO_BY_ASSIGNEE: Readonly<Record<string, readonly string[]>> = {
 /** 「返事が要る」 (interaction 10): the assignee pulls back a message the AI's judgement closed as no-reply. */
 export const REOPEN_FOR_REPLY_ACTION = 'reopen_for_reply'
 
-/** The ledger rows a history rule reads (oldest → newest, as `RecordRepository.ledger` answers). */
-export type HistoryEntry = { version: number; action: string; fromState: string | null; toState: string | null; actorKind: string; reversesVersion?: number | null }
+/** The ledger rows these rules read (oldest → newest, as `RecordRepository.ledger` answers). */
+export type HistoryEntry = { version: number; action: string; fromState: string | null; toState: string | null; actorKind: string; at: string; reversesVersion?: number | null }
 
 /** A person put the message back (「やることにする」 / 「自分の担当にする」): the AI may not set it aside (inbox.md `PERSON_DECIDED`). */
 export const PERSON_DECIDED = { error: '人が「やることにする」と決めた連絡です。AI はやることにしないにはできません', code: 'PERSON_DECIDED' } as const
@@ -835,7 +835,7 @@ export const PERSON_SAID_REPLY = { error: '人が「返事が要る」とした�
 export const NOT_FROM_HERE = { error: 'いまの状態ではこの操作はできません', code: 'ACTION_NOT_ALLOWED_IN_STATE' } as const
 
 /** The newest entry that changed the state (a field-only entry or a note keeps it). */
-function newestMove<E extends Pick<HistoryEntry, 'fromState' | 'toState'>>(ledger: readonly E[]): E | undefined {
+function newestMove<E extends { fromState: string | null; toState: string | null }>(ledger: readonly E[]): E | undefined {
   for (let i = ledger.length - 1; i >= 0; i--) {
     const e = ledger[i]
     if (e.toState !== null && e.toState !== e.fromState) return e
@@ -844,52 +844,28 @@ function newestMove<E extends Pick<HistoryEntry, 'fromState' | 'toState'>>(ledge
 }
 
 /** The latest move into 届いた was a person's put-back (not a department's mail taken: 引き受ける is no decision about it). */
-export function personPutBack(ledger: readonly HistoryEntry[]): boolean {
+export function personPutBack(ledger: readonly Pick<HistoryEntry, 'action' | 'fromState' | 'toState' | 'actorKind'>[]): boolean {
   const into = [...ledger].reverse().find(e => e.toState === 'received' && e.fromState !== 'received')
   return !!into && into.actorKind === 'human' && into.action !== INBOX_ACTIONS.claimed
 }
 
+/** A person's 「返事が要る」 presses not taken back (no later `undo` reverses them), oldest first. */
+export function standingReplyNeeded<E extends Pick<HistoryEntry, 'version' | 'action' | 'actorKind' | 'reversesVersion'>>(ledger: readonly E[]): E[] {
+  const undone = new Set(ledger.filter(e => e.action === 'undo').map(e => e.reversesVersion))
+  return ledger.filter(e => e.action === REOPEN_FOR_REPLY_ACTION && e.actorKind === 'human' && !undone.has(e.version))
+}
+
 /**
- * A person's 「返事が要る」 still stands: not taken back (an `undo` reversing it — then undoing the AI's judgement too brings
- * the message back to 届いた with no `continued`: Codex review), and the thread has not gone on since (`continued`, out of
- * 対応済み — a new message after it was dealt with is a new question the AI judges afresh). While the message is 確認待ち or
- * 届いた, a message coming in does not end it: the member's word covers the thread as it is.
+ * A person's 「返事が要る」 still stands: one not taken back (`standingReplyNeeded` — undoing it, then the AI's judgement too,
+ * brings the message back to 届いた with no `continued`: Codex review), and the thread has not gone on since (`continued`,
+ * out of 対応済み — a new message after it was dealt with is a new question the AI judges afresh). While the message is
+ * 確認待ち or 届いた, a message coming in does not end it: the member's word covers the thread as it is.
  */
 export function personSaidReplyNeeded(ledger: readonly HistoryEntry[]): boolean {
-  const undone = new Set(ledger.filter(e => e.action === 'undo').map(e => e.reversesVersion))
-  for (let i = ledger.length - 1; i >= 0; i--) {
-    const e = ledger[i]
-    if (e.action === INBOX_ACTIONS.continued) return false
-    if (e.action === REOPEN_FOR_REPLY_ACTION && e.actorKind === 'human' && !undone.has(e.version)) return true
-  }
-  return false
-}
-
-/**
- * Rules about a core action that the type format cannot say because they read the record's history (records.md "The
- * state engine"): checked by the engine with `from` — on every call, by hand or by the AI, and in `whoMay` so no screen
- * shows a button that would be refused — and by the inbox's own judgement route where it moves the same way. Null =
- * allowed; else the refusal (409). Pure; core rules only.
- * - `interaction.reopen_for_reply` 「返事が要る」: only a message whose newest move is the AI's judgement into 対応済み that
- *   asked for no reply (`needs_reply` not true: a `reply` judgement made a 返事のお願い, which is where that goes on). The
- *   member's own closes have their own way back (the entry's ［元に戻す］).
- * - `interaction.set_aside`: never over a person's put-back (`PERSON_DECIDED`), also through the generic action.
- */
-export const ACTION_HISTORY_RULES: Readonly<Record<string, Readonly<Record<string, (ledger: readonly HistoryEntry[], fields: Readonly<Record<string, unknown>>) => { error: string; code: string } | null>>>> = {
-  interaction: {
-    [REOPEN_FOR_REPLY_ACTION]: (ledger, fields) => {
-      const into = newestMove(ledger)
-      const byJudgement = !!into && into.toState === 'handled' && into.action === INBOX_ACTIONS.judged && into.actorKind === 'ai'
-      return byJudgement && fields.needs_reply !== true ? null : NOT_FROM_HERE
-    },
-    set_aside: ledger => (personPutBack(ledger) ? PERSON_DECIDED : null),
-  },
-}
-
-/** The history rule of `type`'s `action`, if the core has one. */
-export function actionHistoryRule(type: string, action: string) {
-  const rules = Object.prototype.hasOwnProperty.call(ACTION_HISTORY_RULES, type) ? ACTION_HISTORY_RULES[type] : undefined
-  return rules && Object.prototype.hasOwnProperty.call(rules, action) ? rules[action] : undefined
+  const all = standingReplyNeeded(ledger)
+  const standing = all[all.length - 1]
+  if (!standing) return false
+  return !ledger.some(e => e.action === INBOX_ACTIONS.continued && e.version > standing.version)
 }
 
 /** The inbox as a ledger actor (kind `external`, an `acb:` id → cause `system`). */

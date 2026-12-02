@@ -13,7 +13,8 @@ import type { Member } from '../access'
 import { ok, refuse, type Outcome, type Refusal } from '../outcome'
 import { currentTypes } from '../record-index'
 import { RECORD_NOT_FOUND, RECORDS_DISABLED } from '../records'
-import { acceptanceOf, actionHistoryRule, argDefaultOf, argDefaultValue, isActorArg } from '../../../shared/core/core-types'
+import { acceptanceOf, argDefaultOf, argDefaultValue, isActorArg } from '../../../shared/core/core-types'
+import { actionHistoryRule, type ActionHistoryFacts } from '../../../shared/core/action-history-rules'
 import { DEFAULT_COMPANY_TIME_ZONE } from '../../../shared/core/calendar'
 import { applyAcceptance } from './acceptance'
 import { followLinkName, followWords, placeWithin, WIDER_THAN_BUNDLE } from './bundle-place'
@@ -229,10 +230,36 @@ export function acting(ctx: EngineContext) {
     return { byWho: false, onBehalfOf: null, own }
   }
 
-  /** A core history rule of the action that does not hold now (the ledger is read only for an action that has one). */
-  function historyRefusal(records: RecordRepository, row: RecordRow, actionName: string, fields: Record<string, LedgerValue>) {
-    const rule = actionHistoryRule(row.type, actionName)
-    return rule ? rule(records.ledger(row.id), fields) : null
+  /**
+   * What a core history rule reads of the record (`shared/core/action-history-rules.ts`), each part read once and only when
+   * a rule asks: the ledger, the live records linking to it that the member reads through a link they may follow, and
+   * whether its thread holds a reply of ours (`deps.ourReplyInThread`; absent = none known).
+   */
+  function historyFacts(member: Member, records: RecordRepository, reader: RecordReader, row: RecordRow, state: string | null, fields: Record<string, LedgerValue>): ActionHistoryFacts {
+    let ledger: ActionHistoryFacts['ledger'] | null = null
+    let linked: Array<{ type: string; name: string }> | null = null
+    let replied: boolean | null = null
+    return {
+      state, fields,
+      get ledger() { return (ledger ??= records.ledger(row.id)) },
+      linkedFrom: () => {
+        if (linked) return linked
+        const links = records.linksTo([row.id]).filter(l => l.targetId === row.id)
+        const sources = new Map(records.byIds([...new Set(links.map(l => l.sourceId))]).map(r => [r.id, r]))
+        linked = links.flatMap(l => {
+          const s = sources.get(l.sourceId)
+          return s && s.removedAt === null && reader.record(s) && linkAllowed(s, row) ? [{ type: s.type, name: l.name }] : []
+        })
+        return linked
+      },
+      ourReplyInThread: () => (replied ??= deps.ourReplyInThread?.(member.companyId, row.id) === true),
+    }
+  }
+
+  /** A core history rule of the action that does not hold now (nothing is read for an action without one). */
+  function historyRefusal(facts: () => ActionHistoryFacts, actionName: string, type: string) {
+    const rule = actionHistoryRule(type, actionName)
+    return rule ? rule(facts()) : null
   }
 
   return {
@@ -257,6 +284,9 @@ export function acting(ctx: EngineContext) {
       const may: Record<string, boolean> = {}
       const responsible = new Set<string>()
       const cannotRead = new Set<string>()
+      // One set of facts for every action asked (the ledger read once).
+      let facts: ActionHistoryFacts | null = null
+      const factsOnce = () => (facts ??= historyFacts(member, records, reader, row, current.state, current.fields))
       for (const name of actions) {
         const action = Object.prototype.hasOwnProperty.call(def.actions, name) ? def.actions[name] : undefined
         if (!action) { may[name] = false; continue }
@@ -264,7 +294,7 @@ export function acting(ctx: EngineContext) {
         decided.own.readers.forEach(id => responsible.add(id))
         decided.own.cannotRead.forEach(id => cannotRead.add(id))
         may[name] = decided.byWho && (!action.from || (current.state !== null && action.from.includes(current.state))) && viaOf(action).includes('screen')
-          && historyRefusal(records, row, name, current.fields) === null
+          && historyRefusal(factsOnce, name, row.type) === null
       }
       return { may, responsible: [...responsible], cannotRead: [...cannotRead] }
     },
@@ -384,7 +414,7 @@ export function acting(ctx: EngineContext) {
       }
       // What the core says about its history (`ACTION_HISTORY_RULES`: 「返事が要る」 only after the AI's no-reply
       // judgement; the AI's やることにしない never over a person's put-back), on every call — by hand or by the AI.
-      const history = historyRefusal(records, row, actionName, current.fields)
+      const history = historyRefusal(() => historyFacts(member, records, reader, row, current.state, current.fields), actionName, row.type)
       if (history) return conflict(history.error, history.code)
       // The member's AI never hands a record to another member (owner decision 2026-12-01, the U4 follow-up; records.md
       // "Where the AI puts a request"): a person argument holding someone else — 担当を替える, 見てもらう, 確かめる人・責任者を

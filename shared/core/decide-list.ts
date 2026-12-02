@@ -322,6 +322,16 @@ export const AI_DONE_ENTRIES = 20
 export const AI_DONE_STATES = ['excluded', 'handled'] as const
 const INTAKE_AUTOMATED = 'automated'
 
+/** What made from a message means the AI did not close it alone: a task or a 返事のお願い naming it as もとの連絡. */
+export const AI_DONE_WORK_TYPES: readonly string[] = ['task', 'reply_request']
+/**
+ * Whether work was made from a message, from the records linking to it (each already checked by the caller: live, read by
+ * the member, a link it may follow): one of `AI_DONE_WORK_TYPES` through its `interaction` link.
+ */
+export function madeWorkFrom(linkedFrom: ReadonlyArray<{ type: string; name: string }>): boolean {
+  return linkedFrom.some(l => l.name === MESSAGE_TYPE && AI_DONE_WORK_TYPES.includes(l.type))
+}
+
 export interface AiDoneFacts {
   /** The message's state now. */
   state: string | null

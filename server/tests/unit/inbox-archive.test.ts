@@ -145,6 +145,7 @@ beforeEach(() => {
     notify: (_companyId, userIds, change) => { told.push({ userIds, change }) },
     afterAct: (co, change) => inbox.afterAct(co, change),
     aiAskedOn: () => true,
+    ourReplyInThread: (co, id) => source.forCompany(co).inbox.messagesOf(id).some(x => x.direction === 'out'),
   })
   const fake: InboxSource = {
     label: 'Gmail',
@@ -242,6 +243,20 @@ describe('Gmail → ACB: the mail left its owner\'s inbox', () => {
     expect(ledger(a.id).some(e => e.action === 'left_inbox')).toBe(false)
   })
 
+  it('「返事が要る」 taken back: the mailbox\'s archive closes it again (取り消したあとは Gmail のアーカイブで閉じる)', async () => {
+    const a = await aliceMail()
+    ok(inbox.judge(m('u-alice'), AI('u-alice'), a.id, { expectedVersion: stateOf(a.id).version, outcome: 'no_reply', reason: 'お礼だけ' }))
+    const pressed = ok(await engine.act(m('u-alice'), person('u-alice'), a.id, 'reopen_for_reply', { expectedVersion: stateOf(a.id).version }))
+    // Undone, then the AI's judgement undone too: 届いた again, nothing of her word left standing.
+    ok(await engine.undo(m('u-alice'), person('u-alice'), a.id, { version: pressed.entry!.version, expectedVersion: stateOf(a.id).version }))
+    const judged = ledger(a.id).filter(e => e.action === 'judge').at(-1)!
+    ok(await engine.undo(m('u-alice'), person('u-alice'), a.id, { version: judged.version, expectedVersion: stateOf(a.id).version }))
+    expect(stateOf(a.id).state).toBe('received')
+    await archivedInMailbox('u-alice', a.msg.threadRef!)
+    expect(stateOf(a.id).state).toBe('handled')
+    expect(ledger(a.id).at(-1)).toMatchObject({ action: 'left_inbox' })
+  })
+
   it('nobody runs the type\'s 「受信トレイから外れた」: not its owner, an admin, nor her AI', async () => {
     const { id } = await aliceMail()
     unsure(id)
@@ -332,6 +347,52 @@ describe('ACB → Gmail: the owner closed it here (opt-in)', () => {
     ok(await engine.act(m('u-alice'), person('u-alice'), d.id, 'drop', { expectedVersion: stateOf(d.id).version }))
     await inbox.whenIdle()
     expect(archiveCalls.at(-1)).toEqual({ userId: 'u-alice', refs: [d.msg.sourceRef], back: false })
+  })
+
+  it('「返事が要る」 puts back in her mailbox inbox what ACB archived there (the same refs as its ［元に戻す］)', async () => {
+    archiveAllowed.add('u-alice')
+    const s = await aliceMail()
+    unsure(s.id)
+    ok(await engine.act(m('u-alice'), person('u-alice'), s.id, 'settle', { expectedVersion: stateOf(s.id).version }))
+    await inbox.whenIdle()
+    expect(archiveCalls).toEqual([{ userId: 'u-alice', refs: [s.msg.sourceRef], back: false }])
+    // The thread goes on; the AI judges the new message 「返事は要らない」; she pulls it back.
+    nowMs += 60_000
+    mailbox['u-alice'] = [mail({ references: [s.msg.messageId], threadRef: s.msg.threadRef })]
+    await inbox.poll('a', 'u-alice')
+    expect(stateOf(s.id).state).toBe('received')
+    ok(inbox.judge(m('u-alice'), AI('u-alice'), s.id, { expectedVersion: stateOf(s.id).version, outcome: 'no_reply', reason: 'お礼だけ' }))
+    await inbox.whenIdle()
+    expect(archiveCalls).toHaveLength(1)
+    ok(await engine.act(m('u-alice'), person('u-alice'), s.id, 'reopen_for_reply', { expectedVersion: stateOf(s.id).version }))
+    await inbox.whenIdle()
+    expect(archiveCalls.at(-1)).toEqual({ userId: 'u-alice', refs: [s.msg.sourceRef], back: true })
+    expect(archiveCalls).toHaveLength(2)
+  })
+
+  it('「返事が要る」 puts nothing back when ACB archived nothing, or its archive was taken back already', async () => {
+    archiveAllowed.add('u-alice')
+    const a = await aliceMail()
+    ok(inbox.judge(m('u-alice'), AI('u-alice'), a.id, { expectedVersion: stateOf(a.id).version, outcome: 'no_reply', reason: 'お礼だけ' }))
+    ok(await engine.act(m('u-alice'), person('u-alice'), a.id, 'reopen_for_reply', { expectedVersion: stateOf(a.id).version }))
+    await inbox.whenIdle()
+    expect(archiveCalls).toEqual([])
+    // Archived by her 済んだ, put back by its ［元に戻す］, then the thread goes on and she pulls back the AI's no-reply.
+    const s = await aliceMail()
+    unsure(s.id)
+    ok(await engine.act(m('u-alice'), person('u-alice'), s.id, 'settle', { expectedVersion: stateOf(s.id).version }))
+    await inbox.whenIdle()
+    const archived = ledger(s.id).at(-1)!
+    ok(await engine.undo(m('u-alice'), person('u-alice'), s.id, { version: archived.version, expectedVersion: archived.version }))
+    await inbox.whenIdle()
+    expect(archiveCalls).toHaveLength(2)
+    nowMs += 60_000
+    mailbox['u-alice'] = [mail({ references: [s.msg.messageId], threadRef: s.msg.threadRef })]
+    await inbox.poll('a', 'u-alice')
+    ok(inbox.judge(m('u-alice'), AI('u-alice'), s.id, { expectedVersion: stateOf(s.id).version, outcome: 'no_reply', reason: 'お礼だけ' }))
+    ok(await engine.act(m('u-alice'), person('u-alice'), s.id, 'reopen_for_reply', { expectedVersion: stateOf(s.id).version }))
+    await inbox.whenIdle()
+    expect(archiveCalls).toHaveLength(2)
   })
 
   it('not allowed: nothing is archived and nothing is written', async () => {

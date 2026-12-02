@@ -210,6 +210,7 @@ beforeEach(() => {
     // As composition.ts: the company's reply 目安 with its own holidays.
     replyGuideline: (_co, at) => replyTarget(at, defaultTaskSettings().reply, companyHolidays).date,
     aiAskedOn: (_co, u) => askedOn.has(u),
+    ourReplyInThread: (co, id) => source.forCompany(co).inbox.messagesOf(id).some(x => x.direction === 'out'),
   })
   const fake: InboxSource = {
     async listSince(_co, userId, since) {
@@ -1657,6 +1658,28 @@ describe('「AI が済ませたもの」 over the real inbox', () => {
     ok(await press(id))
     // Pressed again (another PC): no longer 対応済み.
     expect(await press(id)).toMatchObject({ ok: false, body: { code: 'ACTION_NOT_ALLOWED_IN_STATE' } })
+  })
+
+  it('「返事が要る」 only on what 「AI が済ませたもの」 lists (aiDoneOf): not after a task judgement nor her own reply in the thread', async () => {
+    for (const s of ['見積', 'もう返した', 'お礼']) inbox.receive('a', 'u-alice', mail({ subject: s }))
+    const task = engine.create(m('u-alice'), { id: 'u-alice', kind: 'ai', source: 'claude-code', conversationId: 'conv-1' },
+      { type: 'task', title: '見積を作る', personal: true, fields: { assignee: 'u-alice' }, links: { interaction: [idOf('見積')] } })
+    if (!task.ok) throw new Error('task not made')
+    judge(idOf('見積'), 'task', { taskId: task.value.record.id })
+    // Her own reply already in the thread: the AI's `reply` makes nothing (needs_reply false) — she dealt with it.
+    handle().inbox.insertMessage({
+      channel: 'email', messageId: '<own-reply-2@acme.example>', interactionId: idOf('もう返した'), direction: 'out',
+      occurredAt: new Date(nowMs).toISOString(), seenAt: new Date(nowMs).toISOString(), sourceRef: null, reporterId: 'u-alice',
+    })
+    expect(judge(idOf('もう返した'), 'reply')).toMatchObject({ state: 'handled', replyRequestId: null })
+    judge(idOf('お礼'), 'no_reply')
+    expect(aiDone('u-alice').items.map(i => i.title)).toEqual(['お礼'])
+    for (const s of ['見積', 'もう返した']) {
+      expect(stateOf(idOf(s)).state).toBe('handled')
+      expect(await press(idOf(s))).toMatchObject({ ok: false, body: { code: 'ACTION_NOT_ALLOWED_IN_STATE' } })
+      expect(engine.whoMay(m('u-alice'), idOf(s), ['reopen_for_reply'])?.may.reopen_for_reply).toBe(false)
+    }
+    ok(await press(idOf('お礼')))
   })
 
   it('「返事が要る」 undone stands no more; the thread going on after it is 対応済み again lets the AI judge afresh', async () => {

@@ -104,6 +104,12 @@ export interface RecordEngineDeps {
    */
   featureOff?: (companyId: string, type: string) => boolean
   /**
+   * Whether a record's thread holds a reply of ours (a message the company sent: the inbox's `out` rows), for a core
+   * history rule that asks (`shared/core/action-history-rules.ts`: 「返事が要る」 only on what 「AI が済ませたもの」 lists).
+   * Absent → none known.
+   */
+  ourReplyInThread?: (companyId: string, recordId: string) => boolean
+  /**
    * 「AI に完了を頼めるようにする」 (records.md "The AI at the member's request"): is the member's own setting
    * on now (services/work-switches.ts `isOn(…, 'aiCompletes')`)? Asked before the write and again inside its
    * transaction. Absent → off (the AI is refused, fails closed).

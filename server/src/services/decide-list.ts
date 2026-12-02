@@ -20,7 +20,7 @@
  *   the items answered.
  */
 import {
-  aiDoneOf, AI_DONE_DAYS, AI_DONE_ENTRIES, AI_DONE_MAX, AI_DONE_STATES,
+  aiDoneOf, AI_DONE_DAYS, AI_DONE_WORK_TYPES, AI_DONE_ENTRIES, AI_DONE_MAX, AI_DONE_STATES,
   decisionKindOf, needsOlderRows, DECIDE_MAX, TURN_ENTRIES_MAX, TURN_FIELDS, UNCLAIMED_STATE, type DecideFacts, type DecideRun, type DecideVerdict, type TurnEntry, type TurnField,
 } from '../../shared/core/decide-list'
 import { AI_RUN_PERSON_STATES } from '../../shared/core/ai-runs'
@@ -297,7 +297,7 @@ export function createDecideListService(deps: DecideListDeps) {
 /** The short fields 「AI が済ませたもの」 reads of a message (no content field). */
 const AI_DONE_FIELDS = ['intake_reason'] as const
 /** What made from a message means the AI did not close it alone: a task or a 返事のお願い naming it as もとの連絡. */
-const WORK_TYPES = new Set([TASK_TYPE, REPLY_REQUEST_TYPE])
+const WORK_TYPES = new Set(AI_DONE_WORK_TYPES)
 
 /**
  * The minutes review tasks (of `tasks`) whose meeting has at least one proposal the member reads (`reads`: the reader,

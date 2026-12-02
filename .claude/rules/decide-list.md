@@ -122,7 +122,9 @@ type, state, field or column.
   to 届いた: the AI judges it again and may not set it aside again, inbox.md `PERSON_DECIDED`), and `putBack:
   'reopen_for_reply'` on a `no_reply` row — 「返事が要る」 (interaction 10, owner decision 2026-12-02; inbox.md "Core
   types"): to 確認待ち, ② in 決めること, and the AI may not judge it 「返事は要らない」 again — only when the type in force has
-  that action; the engine checks the rest when pressed. The app keeps only a `putBack` it knows (`AI_DONE_PUT_BACKS`), so
+  that action; the engine checks the rest when pressed — by the same `aiDoneOf` (`shared/core/action-history-rules.ts`),
+  so a press succeeds exactly on what the list shows (but its 7-day window); `madeWorkFrom` / `AI_DONE_WORK_TYPES` are the
+  one definition of 「work made from it」 for both. The app keeps only a `putBack` it knows (`AI_DONE_PUT_BACKS`), so
   an older app shows such a row without the button; the words after a press are per action (`AI_DONE_PUT_BACK_SAID`). **Measured** (2026-12-02, this Mac, `vitest`, median of 15; 80 % bulk, 20 % no-reply):
   300 closed in the window — 8.5 ms (+ 10,000 closed before it: 18.8 ms); 2,000 in the window — 43 ms (+ 10,000 before:
   41 ms). The ledger's `finishedSince` filter took 5–6 s for 2,000 + 10,000 (an EXISTS per row and page), hence

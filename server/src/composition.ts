@@ -548,6 +548,8 @@ export function createServices(conn: Database.Database, brokerCipher: BrokerCiph
       return replyTarget(receivedAt, s.reply, s.companyHolidays.map(h => h.date)).date
     },
     featureOff: typeOff,
+    // 「返事が要る」 only on what 「AI が済ませたもの」 lists: a thread with a reply of ours is not (decide-list.md).
+    ourReplyInThread: (companyId, recordId) => shared.companyData.forCompany(companyId).inbox.messagesOf(recordId).some(m => m.direction === 'out'),
     // 「AI に完了を頼めるようにする」: the member's own switch (records.md "The AI at the member's request").
     aiAskedOn: (companyId, userId) => workSwitches.isOn(companyId, userId, 'aiCompletes'),
     // The execution run's fence at the write (records.md "Execution runs"; built below, called only after construction).

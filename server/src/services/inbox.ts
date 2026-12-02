@@ -24,7 +24,7 @@
  * read gets exactly the missing record's answer. Lists answer only the
  * caller's own.
  */
-import { actionHistoryRule, INBOX_ACTIONS, INBOX_ACTOR, MESSAGE_TYPE, PERSON_SAID_REPLY, personSaidReplyNeeded, REOPEN_FOR_REPLY_ACTION, WAIT_OVER_ACTION } from '../../shared/core/core-types'
+import { INBOX_ACTIONS, INBOX_ACTOR, PERSON_DECIDED, PERSON_SAID_REPLY, personPutBack, personSaidReplyNeeded, REOPEN_FOR_REPLY_ACTION, standingReplyNeeded, WAIT_OVER_ACTION } from '../../shared/core/core-types'
 import { FEATURE_OFF } from '../../shared/core/features'
 import type { ConnectorRole, RoleResolution } from '../../shared/core/connector-roles'
 import {
@@ -750,10 +750,10 @@ export function createInboxService(deps: InboxDeps) {
     return ledger.some(e => e.action === 'undo' && e.at >= since && ledger.find(x => x.version === e.reversesVersion)?.action === action)
   }
 
-  /** The member pressed 「返事が要る」 since the thread's newest message. */
+  /** The member pressed 「返事が要る」 since the thread's newest message, and has not taken it back. */
   function pulledBackSince(handle: CompanyData, id: string): boolean {
     const since = lastSeenOf(handle, id)
-    return handle.records.ledger(id).some(e => e.action === REOPEN_FOR_REPLY_ACTION && e.actorKind === 'human' && e.at >= since)
+    return standingReplyNeeded(handle.records.ledger(id)).some(e => e.at >= since)
   }
 
   /**
@@ -931,6 +931,13 @@ export function createInboxService(deps: InboxDeps) {
     if (back.changed.length < r.changed.length) console.warn(`[inbox] putting back an archive with no entry stopped: ${back.changed.length} of ${r.changed.length}`)
   }
 
+  /** The newest 「Gmail でもアーカイブしました」 not taken back by an undo (its version), or null. */
+  function archivedStill(ledger: ReadonlyArray<{ version: number; action: string; reversesVersion?: number | null }>): number | null {
+    const undone = new Set(ledger.filter(e => e.action === 'undo').map(e => e.reversesVersion))
+    const last = [...ledger].reverse().find(e => e.action === INBOX_ACTIONS.archivedThere)
+    return last && !undone.has(last.version) ? last.version : null
+  }
+
   /** ［元に戻す］ of 「Gmail でもアーカイブしました」: exactly the messages that entry took out go back in the inbox. */
   async function unarchiveThere(companyId: string, interactionId: string, entryVersion: number): Promise<void> {
     const handle = handleOf(companyId)
@@ -969,6 +976,13 @@ export function createInboxService(deps: InboxDeps) {
       if (entry.action === 'undo') {
         const reversed = handle.records.ledger(entry.recordId).find(e => e.version === entry.reversesVersion)
         if (reversed?.action === INBOX_ACTIONS.archivedThere) track(unarchiveThere(companyId, entry.recordId, reversed.version))
+        return
+      }
+      // 「返事が要る」 (interaction 10; owner decision 2026-12-02, the Gmail ↔ ACB tidy-up rule): what ACB took out of her
+      // mailbox inbox goes back there, exactly as that archive's ［元に戻す］ would (the same permitted call, its own refs).
+      if (entry.action === REOPEN_FOR_REPLY_ACTION && entry.actorKind === 'human') {
+        const archived = archivedStill(handle.records.ledger(entry.recordId))
+        if (archived !== null) track(unarchiveThere(companyId, entry.recordId, archived))
         return
       }
       const row = handle.records.byIds([entry.recordId])[0]
@@ -1251,11 +1265,11 @@ export function createInboxService(deps: InboxDeps) {
       }
       if (outcome === 'set_aside' || outcome === 'no_reply') {
         // A person's word wins over the AI: 「やることにする」 / 「自分の担当にする」 (the latest move into 届いた) against
-        // やることにしない — the same rule the engine applies to the generic action (`ACTION_HISTORY_RULES`) — and a
+        // やることにしない — the same rule the engine applies to the generic action (`action-history-rules.ts`) — and a
         // 「返事が要る」 that still stands against 「返事は要らない」 (interaction 10; the AI has no other way into 対応済み).
         const ledger = handle.records.ledger(recordId)
         const said = outcome === 'set_aside'
-          ? actionHistoryRule(MESSAGE_TYPE, 'set_aside')?.(ledger, cur.fields) ?? null
+          ? personPutBack(ledger) ? PERSON_DECIDED : null
           : personSaidReplyNeeded(ledger) ? PERSON_SAID_REPLY : null
         if (said) return refuse('conflict', said.error, { code: said.code })
       }

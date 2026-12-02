@@ -1998,11 +1998,13 @@ arguments are copied into the server fields of the same name, `hand_to` copies o
 `next_actor`; no expressions, cascades, timers or outside sends (time-based moves are the server
 clock's, a separate service writing through the service writer: `notifications.md`).
 
-- **History rules of core actions** (`ACTION_HISTORY_RULES`, `shared/core/core-types.ts`, interaction 10): what the
-  type format cannot say because it reads the record's ledger — 「返事が要る」 only after the AI's no-reply judgement, the
-  AI's やることにしない never over a person's put-back (inbox.md "Core types"). Core only, like `ACTOR_ARGS`; the engine
-  reads the ledger only for an action the table names, after who may act (409 with the rule's code), and `whoMay` applies
-  it too. The inbox's judgement route applies the same rule where it moves the same way.
+- **History rules of core actions** (`shared/core/action-history-rules.ts`, interaction 10): what the type format cannot
+  say because it reads the record's history — 「返事が要る」 only on what 「AI が済ませたもの」 lists as no-reply (`aiDoneOf`),
+  the AI's やることにしない never over a person's put-back (inbox.md "Core types"). Core only, like `ACTOR_ARGS`; the engine
+  hands a rule lazy facts (`ActionHistoryFacts`: the ledger, the live records linking to it that the member reads through
+  a link they may follow, whether its thread holds a reply of ours — dep `ourReplyInThread`) only for an action that has
+  one, after who may act (409 with the rule's code), and `whoMay` applies it too (one set of facts per call). The inbox's
+  judgement route applies the same put-back rule (`personPutBack`) where it moves the same way.
 - **Who**: a person field of the record whose value is the member, `admin` (owner/admin role),
   `dept_manager` (manages the department holding the record's path or folder), `anyone`; `system`
   (2026-11-05) — only the server's own services move it through the service writer: the engine
