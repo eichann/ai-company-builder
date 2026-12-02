@@ -495,6 +495,8 @@ replaced I1's ① 「the number = あなた待ち = this week's turn」 and ③ 
   (`inbox.md` "A contact gone is no row at all"). AppShell is keyed by company and `useNotices` drops another company's answer; a contact's read or press
   answered after a company change shows nothing (the company era). **Nothing is stored** (`inboxView` rebuilds every
   answer; no new server table; the contact IPC of `inbox.md` is the only addition).
+- **The new inbox's 「決めること」** (design 「新しい受け箱 A と B」 第2版, being built behind a switch; until its screens ship
+  this inbox is unchanged): the rule, the answer and the server's read are `decide-list.md`.
 - **Nothing irreversible from a row**: `InboxAction` has no approve or send — ［承認する…］ / ［開く…］ open the approval card
   (`ApprovalCard`), ［確かめて送る…］ the mail draft card, a plan's ［承認する…］ / ［確かめる…］ its card, beside the list
   ("Working through the inbox" below).
