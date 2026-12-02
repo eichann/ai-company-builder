@@ -1,0 +1,88 @@
+// 「決めること」 of the new 受け箱 (notifications.md "The new 受け箱"), read in main with the session through the shared
+// `DecideReads`. No clock of its own: it is read on the title bar's watcher's own moments (`look`: the 5-minute check, a
+// push signal, the member's own write) — and only for the company whose switch the renderer turned on (`watch`). What
+// the screen gets is `DecideState` (`client/shared/decide-inbox.ts`): never a session, never another company's answer.
+//
+// - Another company, the switch off, sign-out (`stop`): everything read before is forgotten, and an answer to a read asked
+//   before it is dropped (the era). A read whose session changed meanwhile comes back `discarded` and is dropped too.
+// - Reads of one company run one after another (`again`): a look asked while one runs runs once more after it.
+// - The answer's meaning (an older server, a refusal, a failure) is `nextDecideState`'s.
+
+import { DECIDE_NONE, nextDecideState, type DecideState } from '../../../shared/decide-inbox'
+import type { DecideReads } from '../../services/decide-reads'
+
+export interface DecideWatchDeps {
+  reads: DecideReads
+  /** The company's state changed: main tells the window (`inbox:decideChanged`). */
+  onChanged: (companyId: string) => void
+  /** This PC's clock (tests): the time a read answered, said as 「最後に確かめた時刻」. */
+  now?: () => Date
+}
+
+const COMPANY = /^[A-Za-z0-9_-]{1,100}$/
+
+export function createDecideWatch(deps: DecideWatchDeps) {
+  const now = deps.now ?? (() => new Date())
+  let watching: string | null = null
+  let era = 0
+  const known = new Map<string, DecideState>()
+  const running = new Map<string, { again: boolean; done: Promise<void> }>()
+
+  function publish(companyId: string, next: DecideState) {
+    const before = known.get(companyId) ?? DECIDE_NONE
+    known.set(companyId, next)
+    if (JSON.stringify(before) !== JSON.stringify(next)) deps.onChanged(companyId)
+  }
+
+  async function loop(companyId: string, state: { again: boolean }): Promise<void> {
+    try {
+      do {
+        state.again = false
+        const asked = era
+        const shared = await deps.reads.decide(companyId)
+        // Another company, the switch off or a sign-out since it was asked: this answer is nobody's now.
+        if (asked !== era || watching !== companyId || shared.discarded) continue
+        publish(companyId, nextDecideState(known.get(companyId) ?? DECIDE_NONE, shared.value, now().toISOString()))
+      } while (state.again && watching === companyId)
+    } finally {
+      running.delete(companyId)
+    }
+  }
+
+  /** Read the watched company again (one of the watcher's moments); any other company: nothing. */
+  function look(companyId: string): Promise<void> {
+    if (companyId !== watching) return Promise.resolve()
+    const run = running.get(companyId)
+    if (run) { run.again = true; return run.done }
+    const state = { again: false, done: Promise.resolve() }
+    state.done = loop(companyId, state)
+    running.set(companyId, state)
+    return state.done
+  }
+
+  return {
+    /** The company whose switch is on in the window (null: off). Another one forgets what was read. */
+    watch(companyId: string | null): Promise<void> {
+      if (companyId !== null && !COMPANY.test(companyId)) return Promise.resolve()
+      if (companyId === watching) return look(companyId ?? '')
+      watching = companyId
+      era++
+      known.clear()
+      if (companyId === null) return Promise.resolve()
+      return look(companyId)
+    },
+    look,
+    /** What the screen shows for this company (another company than the watched one: nothing read). */
+    state(companyId: string): DecideState {
+      return companyId === watching ? known.get(companyId) ?? DECIDE_NONE : DECIDE_NONE
+    },
+    /** Sign-out / quit: forget everything; answers on their way are dropped. */
+    stop(): void {
+      watching = null
+      era++
+      known.clear()
+    },
+  }
+}
+
+export type DecideWatch = ReturnType<typeof createDecideWatch>

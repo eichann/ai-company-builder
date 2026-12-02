@@ -97,6 +97,8 @@ import { createSetWatchFs } from './features/ai-turns/set-watch-run'
 import { createRunRegistry } from './records/runs'
 import { registerAiTurnsIpc } from './features/ai-turns/ipc'
 import { createNotificationsWatcher } from './features/notifications/watcher'
+import { createDecideWatch } from './features/inbox/decide-watch'
+import { createDecideReads } from './services/decide-reads'
 import { registerNotificationsIpc } from './features/notifications/ipc'
 import { fileShownStore } from './features/notifications/shown-store'
 import { registerOutboundMailIpc } from './features/outbound-mail/ipc'
@@ -121,6 +123,7 @@ import { registerWritingStyleIpc } from './features/writing-style/ipc'
 import { createTomariSettings } from './features/tomari/settings'
 import { registerTomariIpc } from './features/tomari/ipc'
 import { registerContactIpc } from './features/inbox/contact-ipc'
+import { registerDecideIpc } from './features/inbox/decide-ipc'
 import { registerInsightsIpc } from './features/insights/ipc'
 import { createInsightsWatch } from './features/insights/watch'
 import { createInsightsDesktop, fileInsightsNotifiedStore } from './features/insights/desktop'
@@ -465,9 +468,17 @@ onMainWindowFocus = () => insights.focus()
 lifecycle.beforeQuit(() => insights.stop())
 // The title bar's 「あなたの番」 and bell (features/notifications): read with the session here; a Mac
 // notification only for an approval request, a new item in あなたの番 or a fresh notice the server marks (E-27).
+// 「決めること」 of the new 受け箱 (notifications.md "The new 受け箱"): read through the shared reads, on the notices watcher's
+// own moments (`onLook` below) for the company whose switch is on; no clock of its own.
+const decideWatch = createDecideWatch({
+  reads: createDecideReads({ baseUrl: getServerApiUrl, cookies: session.cookies, reads: inFlightReads }),
+  onChanged: companyId => appWindow.send('inbox:decideChanged', { companyId }),
+})
+lifecycle.beforeQuit(() => decideWatch.stop())
 const notices = createNotificationsWatcher({
   baseUrl: getServerApiUrl,
   cookies: session.cookies,
+  onLook: companyId => { void decideWatch.look(companyId) },
   onChanged: companyId => appWindow.send('notifications:changed', { companyId }),
   // 「あなたの番」 changed and no records signal had told the task list: it hears it once (records:changed).
   onTurnChanged: companyId => appWindow.send('records:changed', { companyId }),
@@ -773,6 +784,8 @@ registerWritingStyleIpc(ipc, writingStyles)
 // とまり's settings on this PC, per account (T14); T10's session reads `tomariSettings` for its turns.
 const tomariSettings = createTomariSettings({ config, userId: session.userId })
 registerContactIpc(ipc, { baseUrl: getServerApiUrl, cookies: session.cookies, changed: companyId => inFlightReads.changed(companyId) })
+// The new 受け箱's 「決めること」 (features/inbox/decide-watch.ts): read on the title bar's watcher's moments, only while the switch is on.
+registerDecideIpc(ipc, decideWatch)
 registerInsightsIpc(ipc, insights)
 // とまり (features/tomari): its own file per account × company on this PC (T2), and its one conversation in the chat (T10).
 // Who sees とまり (owner decision 2026-11-30: every member of the company, with their own 「とまりを使う」 on — 「気づき」
@@ -1112,6 +1125,7 @@ registerAuthIpc(ipc, {
     companyFilesApi.clear()
     minutes.stop()
     notices.stop()
+    decideWatch.stop()
     insights.stop()
     // Signals still waiting were the previous account's.
     pushSignals.stop()

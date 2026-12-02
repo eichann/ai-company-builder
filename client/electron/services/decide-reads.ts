@@ -1,0 +1,38 @@
+// 「決めること」 (`GET /me/decide`, the new 受け箱: notifications.md "The new 受け箱") asked once for everyone in the app that
+// needs it at the same moment (`ipc-and-main-process.md` "Shared reads"): one small role reader over the shared
+// `InFlightReads` — per server × session × company, numbered, an answer whose scope changed meanwhile `discarded`. The
+// session stays here (Cookie header); nothing is kept once a read has settled.
+
+import type { InFlightReads, SharedRead } from './in-flight-reads'
+import type { DecideRead } from '../../shared/decide-inbox'
+
+export interface DecideReads {
+  /** `GET /me/decide` of the company, shared with whoever asks it at the same time (null value: no answer at all). */
+  decide(companyId: string): Promise<SharedRead<DecideRead>>
+}
+
+export interface DecideReadsDeps {
+  baseUrl: () => string
+  cookies: () => string[]
+  reads: InFlightReads
+  fetch?: typeof fetch
+  timeoutMs?: number
+}
+
+export function createDecideReads(deps: DecideReadsDeps): DecideReads {
+  async function get(companyId: string): Promise<DecideRead> {
+    const base = deps.baseUrl().replace(/\/+$/, '')
+    const cookies = deps.cookies()
+    if (!base || cookies.length === 0) return null
+    try {
+      const res = await (deps.fetch ?? fetch)(`${base}/api/companies/${encodeURIComponent(companyId)}/me/decide`, {
+        method: 'GET', redirect: 'error', signal: AbortSignal.timeout(deps.timeoutMs ?? 20_000),
+        headers: { Cookie: cookies.join('; ') },
+      })
+      return { status: res.status, json: await res.json().catch(() => null) as NonNullable<DecideRead>['json'] }
+    } catch {
+      return null
+    }
+  }
+  return { decide: companyId => deps.reads.read(companyId, 'decide', () => get(companyId)) }
+}

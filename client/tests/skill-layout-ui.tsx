@@ -38,6 +38,10 @@
 //             line since 14:05 (only opening offered), one = that one on line, title = as 1 with the nudge's record readable
 //             (getRecordCard, recorded), off = the switch off, empty = on with nothing to show, empty-offline = that
 //             off line since 14:05, unchecked = on but never checked yet; the presses are recorded (markInsight)
+//   decide    (with inbox=1, frame=destinations) the new 受け箱 switched on for the company (notifications.md "The new 受け箱"):
+//             1 = 決めること with an approval (④), a request to accept (③) and A社 提案書を仕上げる of tasks=1 come back with a
+//             draft (⑦); empty = nothing to decide; old = an older server without 決めること (404 NOT_FOUND: today's 受け箱);
+//             offline = read once, then off line (what was shown stays, with its time); window.__acbLayout.goOffline()
 //   manual    1 = the user manual's fictional company (client/tests/manual/scenes.ts): 検証A社 (other: 検証B社),
 //             山田 太郎 in 営業部 (訪問メモ, 提案書, 下書き), 総務部 not downloaded, three Skills, and one
 //             consultation (お礼メールの下書き) in 「AIへの相談」 with a chat server faked for reading it
@@ -93,6 +97,7 @@ import { MANUAL_JOB_CANDIDATE, MANUAL_JOB_DEFINITION, MANUAL_JOB_FINGERPRINT } f
 import { builtinToolDisplay } from '../shared/tool-display'
 import { NO_INSIGHTS, type InsightItem, type InsightMarkInput, type InsightsState } from '../shared/insights'
 import { insightWords } from '../../shared/core/insight-words'
+import { DECIDE_NONE, nextDecideState } from '../shared/decide-inbox'
 
 const params = new URLSearchParams(location.search)
 // A sample for the bottom panel's frame (B2) in place of the inbox (I1), which needs records on (?inbox=1).
@@ -109,6 +114,7 @@ try {
   // classic one, which the older specs were written for (the manual's scenes pass ?frame=destinations); ?keep=1 keeps what was switched.
   const frame = params.get('frame')
   if (frame) localStorage.setItem('appFrame', frame)
+  if (params.get('decide')) localStorage.setItem('newInbox:demo', 'on')
   else if (params.get('keep') !== '1' && localStorage.getItem('appFrame') === null) localStorage.setItem('appFrame', 'classic')
 } catch { /* preview only */ }
 // The one-time AI action log notice only with ?notice=1 (it would cover the chat in the other specs).
@@ -655,6 +661,27 @@ if (params.get('inbox') === '1' || params.get('inbox') === 'work') {
       setTimeout(() => notices.emit({ companyId }), 0)
       return { success: true }
     },
+  } satisfies Partial<ElectronAPI>)
+}
+// ?decide=…: what main holds of 「決めること」 (notifications.md "The new 受け箱"), through the app's own reading of an answer.
+const decideHooks: { goOffline?: () => void } = {}
+if (params.get('decide')) {
+  const mode = params.get('decide')
+  const changed = emitter<{ companyId: string }>()
+  const at = new Date().toISOString()
+  const items = mode === 'empty' ? [] : [
+    { key: 'record:approval-0000aa', kind: 'approval', recordId: 'approval-0000aa', recordType: 'approval', title: '金額の変更', at, due: null },
+    { key: `record:${RECORD_TASK.id}`, kind: 'came_back', back: 'draft_ready', recordId: RECORD_TASK.id, recordType: 'task', title: RECORD_TASK.title, at, due: null, returnKey: 'v:3' },
+    { key: 'record:task-accept01', kind: 'asked', recordId: 'task-accept01', recordType: 'task', title: 'セキュリティのチェックシート', at, due: null },
+  ]
+  let state = nextDecideState(DECIDE_NONE, mode === 'old'
+    ? { status: 404, json: { code: 'NOT_FOUND' } }
+    : { status: 200, json: { data: { available: true, items, total: items.length, coverage: [], checkedAt: at } } }, at)
+  decideHooks.goOffline = () => { state = nextDecideState(state, null, new Date().toISOString()); changed.emit({ companyId: COMPANY }) }
+  Object.assign(api, {
+    watchDecide: async (companyId: string | null) => { record('watchDecide', [companyId]) },
+    getDecideState: async () => state,
+    onDecideChanged: changed.subscribe,
   } satisfies Partial<ElectronAPI>)
 }
 // ?insights=…: what main holds of 気づき (notifications.md "気づき in the app"), words built by the server's own copy.
@@ -1262,6 +1289,8 @@ new MutationObserver(records => {
 
 Object.assign((window as unknown as { __acbLayout: object }).__acbLayout, {
   editorWasEmpty: () => editorWasEmpty,
+  /** ?decide=…: main's next read of 決めること got no answer (off line). */
+  goOffline: () => decideHooks.goOffline?.(),
   /** After ログアウト: is anyone signed in, is a company open? */
   session: () => ({ user: useAuthStore.getState().user?.id ?? null, company: useAppStore.getState().currentCompany?.id ?? null }),
   /** ?sync=manual: the running sync ends. */

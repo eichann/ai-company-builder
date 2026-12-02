@@ -1,0 +1,79 @@
+// The new 受け箱's answer as the app reads it (client/shared/decide-inbox.ts; notifications.md "The new 受け箱"). Guards:
+// an older server (404 NOT_FOUND) falls back to today's 受け箱 without a word, a refused member keeps nothing, a failure keeps
+// what was shown with when it was read (never a switch back); ⑦'s mark comes from the answer by record id only; a kind or
+// a come-back this app does not know is never drawn; a contact id the server did not give never opens a card.
+import { test } from 'node:test'
+import assert from 'node:assert/strict'
+import { decideAnswerOf, decideOpenOf, fallsBackToToday, nextDecideState, rowMarksOf, DECIDE_NONE, type DecideState } from '../shared/decide-inbox'
+
+const item = (over: Record<string, unknown>) => ({ key: 'record:task-aaa111', kind: 'came_back', back: 'draft_ready', recordId: 'task-aaa111', recordType: 'task', title: '見積を作る', at: '2026-12-02T01:00:00.000Z', due: null, returnKey: 'v:7', ...over })
+const answer = (items: unknown[], over: Record<string, unknown> = {}) => ({ available: true, items, total: items.length, coverage: [], checkedAt: '2026-12-02T01:00:00.000Z', ...over })
+const ok = (data: unknown) => ({ status: 200, json: { data } })
+const NOW = '2026-12-02T10:00:00+09:00'
+
+test('an older server without 決めること (404 NOT_FOUND) and records off fall back to today\'s 受け箱; a failure never does', () => {
+  const ready = nextDecideState(DECIDE_NONE, ok(answer([item({})])), NOW)
+  assert.equal(ready.status, 'ready')
+  const old = nextDecideState(ready, { status: 404, json: { code: 'NOT_FOUND' } }, NOW)
+  assert.equal(old.status, 'unsupported')
+  assert.equal(fallsBackToToday(old), true)
+  assert.equal(fallsBackToToday(nextDecideState(ready, { status: 404, json: { code: 'RECORDS_DISABLED' } }, NOW)), true)
+  assert.equal(fallsBackToToday(nextDecideState(DECIDE_NONE, ok(answer([], { available: false })), NOW)), true)
+  for (const failure of [null, { status: 500, json: null }, { status: 502, json: { code: 'NOT_FOUND' } }, ok({ nonsense: true })]) {
+    assert.equal(fallsBackToToday(nextDecideState(ready, failure, NOW)), false)
+  }
+})
+
+test('a refused member (401, 403, not a member\'s 404) keeps nothing of the last answer', () => {
+  const ready = nextDecideState(DECIDE_NONE, ok(answer([item({})])), NOW)
+  for (const r of [{ status: 401, json: null }, { status: 403, json: {} }, { status: 404, json: { error: 'この会社のメンバーではありません' } }]) {
+    const next = nextDecideState(ready, r, NOW)
+    assert.deepEqual(next, { status: 'denied' })
+    assert.equal(rowMarksOf(next).size, 0)
+  }
+})
+
+test('off line or a failing server: what was shown stays with the time it was read, marked failed; before any answer it says so', () => {
+  const ready = nextDecideState(DECIDE_NONE, ok(answer([item({})])), NOW) as Extract<DecideState, { status: 'ready' }>
+  const later = nextDecideState(ready, null, '2026-12-02T10:05:00+09:00')
+  assert.equal(later.status, 'ready')
+  assert.equal((later as typeof ready).checkedAt, NOW)
+  assert.equal((later as typeof ready).failed, true)
+  assert.deepEqual((later as typeof ready).answer, ready.answer)
+  assert.deepEqual(nextDecideState(DECIDE_NONE, null, NOW), { status: 'unreachable' })
+  // The next answer clears the mark.
+  const again = nextDecideState(later, ok(answer([])), '2026-12-02T10:10:00+09:00') as typeof ready
+  assert.equal(again.failed, undefined)
+  assert.equal(again.answer.items.length, 0)
+})
+
+test('⑦\'s marks come from the answer by record id, red only when stopped; nothing else marks a row', () => {
+  const s = nextDecideState(DECIDE_NONE, ok(answer([
+    item({}),
+    item({ key: 'record:task-bbb222', recordId: 'task-bbb222', back: 'stopped', returnKey: 'run:r1:2' }),
+    item({ key: 'record:task-ccc333', recordId: 'task-ccc333', kind: 'asked', back: undefined }),
+  ])), NOW)
+  const marks = rowMarksOf(s)
+  assert.deepEqual([...marks.keys()], ['task-aaa111', 'task-bbb222'])
+  assert.equal(marks.get('task-aaa111')?.tone, 'back')
+  assert.equal(marks.get('task-bbb222')?.tone, 'stopped')
+})
+
+test('a kind or come-back this app does not know, a malformed id or a key that is not its record\'s is dropped', () => {
+  const a = decideAnswerOf(answer([
+    item({ kind: 'reply_promise' }), item({ back: 'reply_came' }), item({ recordId: '../x', key: 'record:../x' }),
+    item({ key: 'contact:interaction-aaa111' }), item({ key: 'record:task-ddd444', recordId: 'task-ddd444', kind: 'approval', back: undefined }),
+  ], { total: 5 }))
+  assert.deepEqual(a?.items.map(i => i.recordId), ['task-ddd444'])
+  assert.equal(a?.total, 5)
+})
+
+test('a row opens the inbox\'s own card for an approval and a contact the server named, else the record\'s card', () => {
+  const view = (over: Record<string, unknown>) => decideAnswerOf(answer([item(over)]))!.items[0]
+  assert.deepEqual(decideOpenOf(view({ kind: 'approval', back: undefined, key: 'record:approval-aaa111', recordId: 'approval-aaa111', recordType: 'approval' })), { card: 'approval', id: 'approval-aaa111' })
+  assert.deepEqual(decideOpenOf(view({ kind: 'reply_needed', back: undefined, key: 'record:reply_request-aaa111', recordId: 'reply_request-aaa111', recordType: 'reply_request', contactId: 'interaction-bbb222' })), { card: 'contact', id: 'interaction-bbb222' })
+  // No contact named (the member does not read it): the reply request's own card, never a guessed contact.
+  assert.deepEqual(decideOpenOf(view({ kind: 'reply_needed', back: undefined, key: 'record:reply_request-aaa111', recordId: 'reply_request-aaa111', recordType: 'reply_request', contactId: 'bad id' })), { record: 'reply_request-aaa111' })
+  assert.deepEqual(decideOpenOf(view({ kind: 'unsorted', back: undefined, key: 'record:interaction-ccc333', recordId: 'interaction-ccc333', recordType: 'interaction' })), { card: 'contact', id: 'interaction-ccc333' })
+  assert.deepEqual(decideOpenOf(view({})), { record: 'task-aaa111' })
+})
