@@ -1,6 +1,6 @@
 // The new 受け箱's list column (owner-approved demo 第3.1版): two tabs, 「決めること」 (the server's list, one line a row) and
-// 「お知らせ」 (today's 受け箱 as it is, handed in — nothing of it is lost or redrawn). Presentational: the slot decides what
-// a row opens and hands the rows in order.
+// 「お知らせ」 (today's 受け箱's news, handed in — nothing of it is lost or redrawn), and とまり's area (気づき, the box, 頼んだこと)
+// once under the tabs, the same in both. Presentational: the slot decides what a row opens and hands the rows in order.
 import type { ReactNode } from 'react'
 import { Check, WarningOctagon } from '@phosphor-icons/react'
 import type { DecideItemView } from '../../../../../shared/types/decide-list'
@@ -35,6 +35,8 @@ interface Props {
   noticesMark?: ReactNode
   /** Today's 受け箱, drawn as it is under 「お知らせ」. */
   notices: () => ReactNode
+  /** とまり's area (気づき, 「とまりに話しかける」, 頼んだこと), handed in by today's 受け箱: drawn once, above whichever tab. */
+  top?: ReactNode
   listKey: string
   currentKey: string | null
   onOpen: (item: DecideItemView) => void
@@ -90,7 +92,7 @@ function DecideBody({ state, listKey, currentKey, onOpen }: Pick<Props, 'state' 
   )
 }
 
-export function DecideInbox({ title, tab, onTab, state, noticesMark, notices, listKey, currentKey, onOpen }: Props) {
+export function DecideInbox({ title, tab, onTab, state, noticesMark, notices, top, listKey, currentKey, onOpen }: Props) {
   const count = state.status === 'ready' ? state.answer.total : 0
   return (
     <section aria-label={title} data-inbox-place="decide" className="flex h-full min-h-0 min-w-0 flex-1 flex-col">
@@ -105,6 +107,9 @@ export function DecideInbox({ title, tab, onTab, state, noticesMark, notices, li
           </button>
         </div>
       </div>
+      {/* とまり scrolls on its own past 45 % of the column, so the tab's list always keeps the rest of it. */}
+      {/* design-lint-allow arbitrary-value -- a share of the column, no size token fits it */}
+      {top && <div data-decide-top className="max-h-[45%] flex-shrink-0 overflow-auto border-b border-[color:var(--color-border)]">{top}</div>}
       {tab === 'decide'
         ? <div role="tabpanel" aria-label="決めること" className="min-h-0 flex-1 overflow-auto"><DecideBody state={state} listKey={listKey} currentKey={currentKey} onOpen={onOpen} /></div>
         : <div role="tabpanel" aria-label="お知らせ" className="flex min-h-0 flex-1 flex-col">{notices()}</div>}

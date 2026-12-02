@@ -79,6 +79,13 @@ interface InboxSlotInput {
    * of this list and its counts (`inboxView`'s `shownElsewhere`). Absent: every row, as before.
    */
   shownElsewhere?: ReadonlySet<string>
+  /**
+   * 受け箱's list is drawn as the 「お知らせ」 of a wider 受け箱 (the new 受け箱, handed in by AppShell while it is on; the
+   * destination frame only): no heading of its own, no あなた待ち heading or 案2 line (what waits for a decision is the other
+   * list's), 新着 ⇄ 確認したもの and 知らせの設定 only, no kind chips, and `top` handed out apart (`InboxPlace.top`) so the wider
+   * list draws it once above its tabs. 連絡 and the classic frame stay as they are. Absent: today's 受け箱.
+   */
+  asNotices?: boolean
 }
 
 /** What the destination frame tells the inbox and lets it do. */
@@ -103,6 +110,8 @@ export interface InboxPlace {
   mark?: ReactNode
   /** The list column; nothing while another place is chosen (one list on screen publishes the order ↑ ↓ go over). */
   render: () => ReactNode
+  /** With `asNotices`: what is drawn at the top of 受け箱 (気づき, とまり), for the wider list to draw once. */
+  top?: () => ReactNode
 }
 
 /** What the slot hands AppShell: the classic panel's parts and the destination frame's, from one look. */
@@ -138,6 +147,8 @@ const BESIDE_WORDS: Record<BesideCard['kind'], { title: string; note: string }> 
 }
 
 const NO_MEETINGS: readonly MeetingNewsRow[] = []
+/** The chips of 受け箱 as the new 受け箱's 「お知らせ」 (`asNotices`). */
+const NOTICE_FILTERS: readonly InboxFilter[] = ['new', 'seen']
 
 /**
  * The inbox (受け箱) as the bottom panel's content — its name, the chips, the list worked through (↑ ↓ Enter Esc, 15 rows
@@ -145,12 +156,14 @@ const NO_MEETINGS: readonly MeetingNewsRow[] = []
  * records are off and it has no notices (no panel, no button, ⌘J declined: never an empty frame). The chosen chip lives
  * here, so moving the panel keeps it.
  */
-export function useInboxSlot({ companyId, notices, meetings = NO_MEETINGS, onMeetingSeen, meetingNote, features = DEFAULT_FEATURES, open: panelOpen, onToggle, onOpenRecord, onOpenTasks, onOpenJobs, renderApprovalCard, renderMailDraft, browserPlans, newsSince, memberName, contactPorts, destinations, top, shownElsewhere }: InboxSlotInput):
+export function useInboxSlot({ companyId, notices, meetings = NO_MEETINGS, onMeetingSeen, meetingNote, features = DEFAULT_FEATURES, open: panelOpen, onToggle, onOpenRecord, onOpenTasks, onOpenJobs, renderApprovalCard, renderMailDraft, browserPlans, newsSince, memberName, contactPorts, destinations, top, shownElsewhere, asNotices = false }: InboxSlotInput):
   InboxSlot | undefined {
   // The destination frame: which of the inbox's places is chosen (none: another destination), and whether its list shows.
   const ownPlace = destinations && (destinations.selectedId === INBOX_DESTINATION.id || destinations.selectedId === CONTACT_DESTINATION.id) ? destinations.selectedId : null
   const place: 'inbox' | 'contact' = ownPlace === CONTACT_DESTINATION.id ? 'contact' : 'inbox'
   const shown = destinations ? ownPlace !== null && destinations.listShown : panelOpen
+  // 受け箱 drawn as the new 受け箱's 「お知らせ」 (連絡 and the classic frame never are).
+  const noticesOnly = !!destinations && asNotices && place === 'inbox'
   const [filter, setFilter] = useState<InboxFilter>('new')
   const [kind, setKind] = useState<InboxKind>('all')
   const [limit, setLimit] = useState(INBOX_PAGE)
@@ -189,8 +202,10 @@ export function useInboxSlot({ companyId, notices, meetings = NO_MEETINGS, onMee
 
   // What this look shows: the chip's sections with the opened 新着 kept, narrowed to the kind, the first `limit` rows drawn.
   // 連絡 is the same list narrowed to 連絡・メール (the kind chip of that name stays in the whole inbox).
-  const lookKind: InboxKind = place === 'contact' ? 'contact' : kind
-  const sections = sectionsOf(view, filter, lingering)
+  const lookKind: InboxKind = place === 'contact' ? 'contact' : noticesOnly ? 'all' : kind
+  // As 「お知らせ」 there is no あなた待ち chip: a look chosen under 連絡 shows 新着 here.
+  const lookFilter: InboxFilter = noticesOnly && filter === 'waiting' ? 'new' : filter
+  const sections = sectionsOf(view, lookFilter, lingering)
   const kindCount = kindCounts(sections)
   const rows = narrowed(sections, lookKind)
   const order = orderOf(rows)
@@ -351,24 +366,33 @@ export function useInboxSlot({ companyId, notices, meetings = NO_MEETINGS, onMee
   )
 
   const dialog = settings && <NoticeSettingsDialog kinds={settings.kinds} error={settings.error} features={features} fullAccess={settings.fullAccess ?? null} onSwitch={(k, on) => { void switchKind(k, on) }} onClose={() => setSettings(null)} />
-  const heading = <InboxChips filter={filter} seenCount={view.counts.seen} onFilter={chooseFilter} onSettings={() => { void openSettings() }} />
+  const heading = noticesOnly
+    ? <InboxChips filter={lookFilter} seenCount={view.counts.seen} onFilter={chooseFilter} onSettings={() => { void openSettings() }} only={NOTICE_FILTERS}
+        action={lookFilter === 'new' && totals.news > 0 ? <button type="button" className="flex-shrink-0 text-small text-link hover:text-link-hover" onClick={allSeen}>すべて確認した</button> : undefined} />
+    : <InboxChips filter={filter} seenCount={view.counts.seen} onFilter={chooseFilter} onSettings={() => { void openSettings() }} />
   // The list itself, one copy for both frames: the kind chips (not under 連絡, which is one kind) and the rows.
   const listPane = <>
-    {place === 'inbox' && showsKindChips(kind, sections) && <div className="flex-shrink-0 border-b border-[color:var(--color-border)] bg-bg"><KindChips kind={kind} counts={kindCount} onKind={chooseKind} /></div>}
+    {place === 'inbox' && !noticesOnly && showsKindChips(kind, sections) && <div className="flex-shrink-0 border-b border-[color:var(--color-border)] bg-bg"><KindChips kind={kind} counts={kindCount} onKind={chooseKind} /></div>}
     <div className="min-h-0 flex-1 overflow-auto">
-      {place === 'inbox' && top?.(besideShown?.id ?? null)}
-      <InboxList sections={drawn.sections} totals={totals} redCount={lookKind === 'all'} filter={filter} elsewhere={view.counts.elsewhere} onOpenTasks={onOpenTasks}
+      {place === 'inbox' && !noticesOnly && top?.(besideShown?.id ?? null)}
+      <InboxList sections={drawn.sections} totals={totals} redCount={lookKind === 'all'} filter={lookFilter} plain={noticesOnly} elsewhere={view.counts.elsewhere} onOpenTasks={onOpenTasks}
         turnNotListed={view.turnNotListed} unreadNotListed={view.unreadNotListed}
         more={{ left: drawn.left, onMore: () => setLimit(l => l + INBOX_PAGE) }}
         work={{ listKey: INBOX_WORK_KEY, order, currentKey: card?.rowKey ?? null }} notice={<WorkThroughNotice listKey={INBOX_WORK_KEY} />}
         meetingButtons={meetingButtons} onOpen={item => work.show(item.key)} onSeen={item => { setError(null); seeRow(item) }} onButton={pressButton}
         onUndo={item => { void undo(item) }} undone={undone} onAllSeen={allSeen} meetingNote={meetingNote} error={error} status={status}
-        empty={place === 'inbox' && !showsKindChips(kind, sections)} />
+        empty={place === 'inbox' && !noticesOnly && !showsKindChips(kind, sections)} />
     </div>
   </>
   const placeTitle = (place === 'contact' ? CONTACT_DESTINATION : INBOX_DESTINATION).title()
   // The destination frame's list column: the place's name, the chips (知らせの設定 with them), the list.
-  const list = (
+  const list = noticesOnly ? (
+    // Inside the wider list's tab, which has the place's name: the chips and the rows only.
+    <div data-inbox-notices className="flex min-h-0 min-w-0 flex-1 flex-col">
+      <div className="flex-shrink-0 border-b border-[color:var(--color-border)] bg-bg px-3 py-1.5">{heading}</div>
+      {listPane}
+    </div>
+  ) : (
     <section aria-label={placeTitle} data-inbox-place={place} className="flex h-full min-h-0 min-w-0 flex-1 flex-col">
       <div className="flex-shrink-0 border-b border-[color:var(--color-border)] bg-bg px-3 py-1.5">
         <h2 className="mb-1 text-small font-semibold text-text">{placeTitle}</h2>
@@ -391,7 +415,8 @@ export function useInboxSlot({ companyId, notices, meetings = NO_MEETINGS, onMee
     dialog,
     titleBarButton: <InboxButton news={view.counts.news} waiting={view.counts.waiting} open={destinations ? ownPlace === INBOX_DESTINATION.id : shown} onToggle={destinations ? show : onToggle} />,
     places: [
-      { destination: INBOX_DESTINATION, mark: <InboxCounts news={view.counts.news} waiting={view.counts.waiting} />, render: () => (ownPlace === INBOX_DESTINATION.id ? list : null) },
+      { destination: INBOX_DESTINATION, mark: <InboxCounts news={view.counts.news} waiting={view.counts.waiting} />, render: () => (ownPlace === INBOX_DESTINATION.id ? list : null),
+        top: destinations && asNotices ? () => top?.(besideShown?.id ?? null) : undefined },
       { destination: CONTACT_DESTINATION, render: () => (ownPlace === CONTACT_DESTINATION.id ? list : null) },
     ],
     list: ownPlace ? list : null,

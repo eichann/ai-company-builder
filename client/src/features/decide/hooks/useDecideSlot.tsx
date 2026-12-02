@@ -39,13 +39,19 @@ export interface DecideSlot {
   shownHere?: ReadonlySet<string>
   /**
    * 受け箱's list column and its mark in the strip while on, around today's 受け箱 place (the inbox slot's): drawn under
-   * 「お知らせ」, its two counts beside the tab. Absent: today's place as it is.
+   * 「お知らせ」, its two counts beside the tab, its top (気づき, とまり) once above both tabs. Absent: today's place as it is.
    */
   placeFor?: (today: TodayPlace) => { mark?: ReactNode; render: () => ReactNode }
 }
 
 /** Today's 受け箱 place as the inbox slot hands it. */
-export interface TodayPlace { title: string; mark?: ReactNode; render: () => ReactNode }
+export interface TodayPlace {
+  title: string
+  mark?: ReactNode
+  render: () => ReactNode
+  /** What sits at the top of today's 受け箱 (気づき and とまり), drawn once above both tabs so it is the same in each. */
+  top?: () => ReactNode
+}
 
 const COUNT = 'rounded-full bg-selected-bg px-1.5 text-caption font-strong tabular-nums text-selected-text'
 
@@ -91,7 +97,7 @@ export function useDecideSlot({ companyId, destinationFrame, store, onOpenRecord
     placeFor: today => ({
       mark: count > 0 ? <span data-decide-count className={COUNT}>{count > 99 ? '99+' : count}</span> : undefined,
       render: () => (
-        <DecideInbox title={today.title} tab={tab} onTab={setTab} state={state} noticesMark={today.mark} notices={today.render}
+        <DecideInbox title={today.title} tab={tab} onTab={setTab} state={state} noticesMark={today.mark} notices={today.render} top={today.top?.()}
           listKey={DECIDE_WORK_KEY} currentKey={currentKey} onOpen={(item: DecideItemView) => work.show(item.key)} />
       ),
     }),

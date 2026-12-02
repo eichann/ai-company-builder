@@ -671,9 +671,17 @@ one piece.
     「決めることはありません」; more than the server's 200: one line with the total. **No 「見た。あとでやる」 and no 「あとで」 yet**
     (the server's table comes later). **「AI が済ませたもの」 is not here**: 「やることにしなかった一覧」 has no screen in the app to reuse
     (`inbox.md` "Not yet").
-  - **「お知らせ」**: today's 受け箱 (`useInboxSlot`'s place, handed in by AppShell: あなた待ち, 新着, 確認したもの, meetings,
-    drafts, browser plans, their cards and keys), its two counts on the tab (Codex review 2 #10: nothing today's 受け箱 shows is
-    lost by the switch) — **without what 決めること shows** (owner: one thing in one place): `decideRecordIds` (each item's
+  - **「お知らせ」**: today's 受け箱 (`useInboxSlot`'s place, handed in by AppShell, its input `asNotices`: 新着, 確認したもの,
+    meetings, drafts, browser plans, their cards and keys), its two counts on the tab (Codex review 2 #10: nothing today's 受け箱
+    shows is lost by the switch). **One plain list** (owner FB 2026-12-02 「入れ子で散らかって見える」): no heading of its own,
+    only ［新着］［確認したもの N］ (+ 「すべて確認した」, 知らせの設定) — no ［あなた待ち］ chip, no kind chips, no あなた待ち heading
+    and no 案2 line (やること is in the strip). What still waits here and 決めること does not show (a stop with its ［済んだ］, a mail
+    or browser plan to check, a meeting stopped) is not lost: it heads 新着's rows with its badge (`InboxList` `plain`; a look
+    chosen as あなた待ち under 連絡 shows 新着 here). 連絡 and the classic frame keep today's look. **とまり's area once above
+    both tabs**: what today's 受け箱 draws at its top (気づき, 「とまりに話しかける」, 頼んだこと — the inbox slot's `top`) is handed
+    out apart (`InboxPlace.top` → `TodayPlace.top`) and drawn by `DecideInbox` under the tab bar (`data-decide-top`, scrolling on
+    its own past 45 % of the column so the tab's list keeps the rest), one mounted part whichever tab is chosen; the inbox does
+    not draw it inside then. Fallback (an older server, records off, the switch off): today's 受け箱 whole, とまり inside — **without what 決めること shows** (owner: one thing in one place): `decideRecordIds` (each item's
     record and its `contactId`) goes to the inbox slot as `shownElsewhere`, and `inboxView` leaves out a `record:<id>` or
     `contact:<id>` row of them, rows and counts alike (so 「すべて確認した」 marks only what is shown there). No answer to show
     (a fallback, a refusal, nothing read yet): nothing is left out. 連絡 (the same list narrowed) leaves them out too. Left out of
@@ -708,7 +716,9 @@ one piece.
   with the switch off; the watcher's moments read it for that company only; another company / sign-out: a late answer shown
   and told to nobody — mutation-checked), `tests/ui/decide-inbox.spec.ts` (`skill-layout-ui.html?frame=destinations&inbox=1&decide=…`:
   the tabs, an approval's card, お知らせ without the approval 決めること shows (an older server: with it), a record opened from 決めること reads its notices (`decide=notice`), ⑦'s mark on やること, the switch off in the menu, an older server,
-  nothing to decide, off line).
+  nothing to decide, off line; とまり once above both tabs and kept mounted across them; お知らせ one plain list with a stop
+  決めること does not show still reachable (`stop=1`); an older server or the switch off keep today's heading, あなた待ち, kinds
+  and とまり inside — mutation-checked).
 
 ## 気づき, the watch (orchestrator design 2026-11-28; stage 0 PR 0-2: server only, no screen yet)
 
@@ -918,7 +928,8 @@ the server's; the app draws the answer.
 - **The panel** (stage 1 PR 1-2, design §2-1–§2-4): `src/features/insights` — `model.ts` (`insightsPanelView`,
   `insightButtons`, pure), `components/InsightsPanel.tsx`, `hooks/useInsightsSlot.tsx` (its slot, `APP_SHELL_SLOTS`).
   **Placed at the top of 受け箱's list in both frames** through the inbox's slot (`useInboxSlot` input `top`, drawn above
-  the rows in the classic bottom panel and in the destination frame's 受け箱 column; not under 連絡): AppShell hands the
+  the rows in the classic bottom panel and in the destination frame's 受け箱 column; not under 連絡; with the new 受け箱 on, once
+  above its two tabs: "The new 受け箱"): AppShell hands the
   insights slot's `panel(openIds)` in, neither feature imports the other. Head row: the member's own character (`features/watch`
   `WatchCharacter`, composed by AppShell and handed to the slot as `character(state)`: the insights feature imports no
   other feature; seed = the signed-in account id, `rerolls` 0 until choosing another is stored; its only name is
