@@ -1,9 +1,9 @@
 // The mail card keeps its view / edit / confirm steps in one component: they share the draft
 // shown and the hash the send carries, and splitting them would pass that state around.
-import { memo, useState, type ReactNode } from 'react'
+import { memo, useRef, useState, type ReactNode } from 'react'
 import { CheckCircle, EnvelopeSimple, FilePdf, LinkSimple, Robot, Warning } from '@phosphor-icons/react'
 import {
-  MAIL_STATE_LABELS, MAIL_WORDS, awaitDayLabel, fileSizeLabel, recipientLine, type MailDraftCard as Card, type OutboundMailResult,
+  MAIL_STATE_LABELS, MAIL_WORDS, awaitDayLabel, fileSizeLabel, recipientLine, replyNeedsConfirm, type MailDraftCard as Card, type OutboundMailResult,
 } from '../../../../shared/outbound-mail'
 import { RESEND_REASON_MAX } from '../../../../../shared/core/mail'
 
@@ -154,19 +154,20 @@ export const MailDraftCard = memo(function MailDraftCard({ card, outbound = mail
   // An earlier send on the same source (the server's 409): shown above the send, with a reason box.
   const [earlier, setEarlier] = useState<MailAlreadySent | null>(null)
   const [resendReason, setResendReason] = useState('')
-  // The reply box: the saved body its text started from, so a change of the member's is told from one made elsewhere.
-  const [boxFrom, setBoxFrom] = useState(draft.body ?? '')
+  // The reply box: the saved body its text started from, so a change of the member's is told from one made elsewhere. A
+  // ref, as a press reads it again after its own awaits.
+  const boxFrom = useRef(draft.body ?? '')
 
-  const failed = (r: Extract<OutboundMailResult, { success: false }>) => {
+  /** `box`: what the reply box held when ［送る］ was pressed and the saved body it started from (else as drawn now). */
+  const failed = (r: Extract<OutboundMailResult, { success: false }>, box: { typed: string; from: string } = { typed: body, from: boxFrom.current }) => {
     if (r.draft) setDraft(r.draft)
     // The draft changed elsewhere (the AI, another window; Codex review): an untouched box shows the new text, so a second
     // press never sends the old one unseen; the member's own edit is kept and they are told what ［送る］ will send.
-    const changedElsewhere = replyBox && r.draft && (r.draft.body ?? '') !== boxFrom
-    if (changedElsewhere && r.draft) {
+    if (replyBox && r.draft && (r.draft.body ?? '') !== box.from) {
       const fresh = r.draft.body ?? ''
-      const kept = body !== boxFrom
+      const kept = box.typed !== box.from
       if (!kept) setBody(fresh)
-      setBoxFrom(fresh)
+      boxFrom.current = fresh
       if (kept) { setNotice({ tone: 'warn', text: MAIL_WORDS.replyBoxChangedKept }); return }
     }
     if (r.needsGoogleConsent === 'mail') setNeedsConsent(true)
@@ -210,7 +211,7 @@ export const MailDraftCard = memo(function MailDraftCard({ card, outbound = mail
   const edit = slack ? { expectedVersion: draft.version, body } : { expectedVersion: draft.version, toRefs: to, ccRefs: cc, subject, body }
   const save = () => run(() => outbound.updateOutboundMail(card.companyId, draft.id, edit, card.conversationId ?? undefined), r => {
     setDraft(r.draft)
-    setBoxFrom(r.draft.body ?? '')
+    boxFrom.current = r.draft.body ?? ''
     setStep('view')
     setNotice({ tone: 'ok', text: '下書きを保存しました。' })
   })
@@ -241,25 +242,37 @@ export const MailDraftCard = memo(function MailDraftCard({ card, outbound = mail
     if (busy) return
     setBusy(true)
     setNotice(null)
+    const box = { typed: body, from: boxFrom.current }
+    // The server answers a stale version (VERSION_CONFLICT) without the draft: the card reads the draft as it is now, so
+    // a change made elsewhere is shown (independent review of #1077); an unreadable one leaves the refusal as it is.
+    const refused = async (r: Extract<OutboundMailResult, { success: false }>) => {
+      if (r.code === 'VERSION_CONFLICT' && !r.draft) {
+        const now = await outbound.getOutboundMail(card.companyId, draft.id)
+        if (now.success) { failed({ ...r, draft: now.draft }, box); return }
+      }
+      failed(r, box)
+    }
     try {
+      const before = draft
       let shown = draft
-      if (body !== boxFrom || body !== (draft.body ?? '')) {
-        const saved = await outbound.updateOutboundMail(card.companyId, draft.id, { expectedVersion: draft.version, body }, card.conversationId ?? undefined)
-        if (!saved.success) { failed(saved); return }
+      if (box.typed !== box.from || box.typed !== (draft.body ?? '')) {
+        const saved = await outbound.updateOutboundMail(card.companyId, draft.id, { expectedVersion: draft.version, body: box.typed }, card.conversationId ?? undefined)
+        if (!saved.success) { await refused(saved); return }
         shown = saved.draft
         setDraft(shown)
-        setBoxFrom(shown.body ?? '')
+        boxFrom.current = shown.body ?? ''
       }
-      // A new mail that may wait for an answer is chosen in the confirm step (only a new mail is offered it: outbound-mail.md).
-      if (shown.awaitReply) {
-        setAwaitOn(shown.awaitReply.expected)
-        setAwaitDay(shown.awaitReply.defaultUntil >= today ? shown.awaitReply.defaultUntil : '')
+      // What the confirm step warns of goes through it (independent review of #1077): a new mail that may wait for an answer,
+      // more links than before, files, an address written to for the first time. Otherwise one press.
+      if (replyNeedsConfirm(before, shown)) {
+        setAwaitOn(shown.awaitReply?.expected === true)
+        setAwaitDay(shown.awaitReply && shown.awaitReply.defaultUntil >= today ? shown.awaitReply.defaultUntil : '')
         setStep('confirm')
         return
       }
       const r = await outbound.sendOutboundMail(card.companyId, shown.id, shown.hash, null, (shown.attachments ?? []).map(f => f.sha256), null)
       if (r.success) sent(r)
-      else failed(r)
+      else await refused(r)
     } finally {
       setBusy(false)
     }
@@ -358,6 +371,7 @@ export const MailDraftCard = memo(function MailDraftCard({ card, outbound = mail
           <button type="button" className={PRIMARY} disabled={busy} onClick={() => void consent()}>{MAIL_WORDS.consent}</button>
         </>}
         {replyBox && draft.state === 'draft' && step === 'view' && <>
+          <span className="w-full text-caption text-text-muted">{draft.channel === 'email' ? MAIL_WORDS.replyBoxNoUndoMail : MAIL_WORDS.replyBoxNoUndo}</span>
           <button type="button" className={PRIMARY} disabled={busy || draft.body === null || body.trim() === ''} onClick={() => void sendBox()}>{busy ? '送っています…' : MAIL_WORDS.sendNow}</button>
           {draft.channel === 'email' && <button type="button" className={BUTTON} disabled={busy} onClick={() => void startEdit()}>{MAIL_WORDS.editRecipients}</button>}
           <button type="button" className={BUTTON} disabled={busy} onClick={() => void discard()}>{MAIL_WORDS.discard}</button>

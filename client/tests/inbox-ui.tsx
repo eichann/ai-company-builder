@@ -181,11 +181,24 @@ const contactThread: ThreadView = {
   ],
 }
 const CONTACT_DRAFT_ID = 'outbound_message-prev01a'
+// `&risky=first|files`: the reply goes to an address never written to before, or carries a file (the confirm step).
+const RISKY = params.get('risky')
 const contactDraft: OutboundMailView = {
   id: CONTACT_DRAFT_ID, state: 'draft', version: 2, hash: `sha256:${'c4'.repeat(32)}`, channel: 'email', interactionId: IID, from: 'me@div.example',
   to: [{ ref: `r${'9'.repeat(24)}`, email: 'suzuki@a-corp.example', name: '鈴木 一郎', source: 'thread', firstTime: false }], cc: [],
   subject: 'Re: 見積のご相談', body: '鈴木様\n\nお問い合わせありがとうございます。\n20名分の見積を、金曜日までにお送りします。\n\n阿部',
   bodyDeleted: false, linkCount: 0, meetingId: null, bundleId: null, sentAt: null, providerMessageId: null, lastChangedBy: 'ai', updatedAt: '2026-12-01T02:00:00Z',
+  ...(RISKY === 'files' ? { attachments: [{ name: '見積書.pdf', size: 52_000, sha256: 'a'.repeat(64), bytesDeleted: false }] } : {}),
+}
+if (RISKY === 'first') contactDraft.to = [{ ...contactDraft.to[0], firstTime: true }]
+/** The draft as the fake server holds it now. */
+let draftOnServer = contactDraft
+// `&changed=1`: the AI rewrites the draft (version 3) as soon as the member presses something on the card.
+let rewritten = false
+function aiRewrites() {
+  if (params.get('changed') !== '1' || rewritten) return
+  rewritten = true
+  draftOnServer = { ...contactDraft, version: 3, hash: `sha256:${'e6'.repeat(32)}`, body: '鈴木様\n\n見積は明日お送りします。\n\n阿部' }
 }
 // `&firstread=offline`: the contact's reads fail (not reached) until `window.__acbInbox.reconnect()` (then an `online` event).
 let contactOffline = params.get('firstread') === 'offline'
@@ -283,25 +296,27 @@ function Preview() {
       return { success: true, approval: { ...view, id, state: 'approved', viewerMayApprove: false, outcome: { at: FIXED(1), by: 'u-me', onBehalfOf: null, note: '承認します', resultOperationId: 'op-2' } } } as never
     },
     getOutboundMail: async (_companyId, id) => (CONTACT && id === CONTACT_DRAFT_ID
-      ? { success: true, draft: contactDraft }
+      ? { success: true, draft: draftOnServer }
       : { success: false, offline: false, code: null, error: '（見本）下書きは、このページでは読み込みません。' }),
-    // The contact's reply box: an edit is a new version (a new hash); the send says which hash it carried.
+    // The contact's reply box, answered as the server does: an edit on the version it holds is a new version (a new
+    // hash), a stale one is refused WITHOUT the draft (VERSION_CONFLICT); a send of another hash is refused with the
+    // current draft (CONTENT_CHANGED). What reached main shows in `#acted`.
     updateOutboundMail: async (_companyId, id, edit) => {
+      aiRewrites()
       setActed(a => [a, `edit ${JSON.stringify(edit)}`].filter(Boolean).join('|'))
-      if (params.get('changed') === '1' && edit.expectedVersion === contactDraft.version) {
-        return { success: false, offline: false, code: 'VERSION_CONFLICT', error: 'ほかの所で変わりました。', draft: { ...contactDraft, version: 3, hash: `sha256:${'e6'.repeat(32)}`, body: '鈴木様\n\n見積は明日お送りします。\n\n阿部' } }
+      if (edit.expectedVersion !== draftOnServer.version) {
+        return { success: false, offline: false, code: 'VERSION_CONFLICT', error: 'ほかの変更が先にありました。もう一度読み込んでください。' }
       }
-      return { success: true, draft: { ...contactDraft, id, version: edit.expectedVersion + 1, body: edit.body ?? contactDraft.body, hash: `sha256:${'d5'.repeat(32)}` } }
+      const body = edit.body ?? draftOnServer.body ?? ''
+      draftOnServer = { ...draftOnServer, id, version: edit.expectedVersion + 1, body, hash: `sha256:${'d5'.repeat(32)}`, linkCount: (body.match(/https?:\/\//g) ?? []).length, lastChangedBy: 'human' }
+      return { success: true, draft: draftOnServer }
     },
     sendOutboundMail: async (_companyId, id, hash) => {
       if (id !== CONTACT_DRAFT_ID) { setActed('send'); return { success: false, offline: true, error: '（見本）' } as never }
-      // `&changed=1`: the AI rewrote the draft while the card was open — the first send is refused with the new version.
-      if (params.get('changed') === '1' && hash === contactDraft.hash) {
-        setActed(x => [x, `send ${hash}`].filter(Boolean).join('|'))
-        return { success: false, offline: false, code: 'CONTENT_CHANGED', error: '内容が変わりました。もう一度確かめてください。', draft: { ...contactDraft, version: 3, hash: `sha256:${'e6'.repeat(32)}`, body: '鈴木様\n\n見積は明日お送りします。\n\n阿部' } }
-      }
+      aiRewrites()
       setActed(a => [a, `send ${hash}`].filter(Boolean).join('|'))
-      return { success: true, outcome: 'sent', draft: { ...contactDraft, state: 'sent', sentAt: '2026-12-01T02:10:00Z', providerMessageId: 'gm-2' } }
+      if (hash !== draftOnServer.hash) return { success: false, offline: false, code: 'CONTENT_CHANGED', error: '内容が変わりました。もう一度確かめてください。', draft: draftOnServer }
+      return { success: true, outcome: 'sent', draft: { ...draftOnServer, state: 'sent', sentAt: '2026-12-01T02:10:00Z', providerMessageId: 'gm-2' } }
     },
     getRecordThread: async (_companyId, recordId) => {
       if (params.get('reader') === 'no' || recordId !== IID) return { success: false, none: true }

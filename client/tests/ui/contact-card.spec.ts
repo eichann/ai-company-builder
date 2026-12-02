@@ -80,7 +80,7 @@ test('what the member wrote in the reply box is what is sent: the edit is saved 
   await expect(page.locator('#acted')).toHaveText(`send sha256:${'c4'.repeat(32)}`)
 })
 
-test('a draft changed elsewhere while the card is open: an untouched box shows the new text and the next ［送る］ sends that version as it is; an edited box is kept and the member is told (Codex review)', async ({ page }) => {
+test('a draft changed elsewhere while the card is open: an untouched box shows the new text and the next ［送る］ sends that version as it is; an edited box meets the server\'s refusal without the draft, reads it again, keeps the member\'s text and says so (Codex review, independent review of #1077)', async ({ page }) => {
   const state = await openPreview(page, 'inbox', { contact: 'draft', changed: '1' })
   await openCard(page)
   const box = card(page).getByRole('textbox', { name: '返事の本文' })
@@ -93,14 +93,37 @@ test('a draft changed elsewhere while the card is open: an untouched box shows t
 
   await openPreview(page, 'inbox', { contact: 'draft', changed: '1' })
   await openCard(page)
-  // The member's own edit meets the newer version: kept in the box, told, and only the next press sends it (as an edit on
-  // the version now shown).
   await box.fill('鈴木様\n\n見積は木曜日にお送りします。')
   await card(page).getByRole('button', { name: '送る', exact: true }).click()
+  // Refused as stale (the server sends no draft): read again, the member's words kept and the change said.
   await expect(card(page).getByRole('status')).toContainText('箱には、あなたが直した文を残しています')
   await expect(box).toHaveValue(/木曜日/)
+  // The next press is an edit on the version now held, then the send of that version.
   await card(page).getByRole('button', { name: '送る', exact: true }).click()
   await expect(page.locator('#acted')).toHaveText(`edit {"expectedVersion":2,"body":"鈴木様\\n\\n見積は木曜日にお送りします。"}|edit {"expectedVersion":3,"body":"鈴木様\\n\\n見積は木曜日にお送りします。"}|send sha256:${'d5'.repeat(32)}`)
+})
+
+test('what the confirm step warns of still goes through it: a link added, a file attached, an address written to for the first time; nothing of these → one press (independent review of #1077)', async ({ page }) => {
+  const state = await openPreview(page, 'inbox', { contact: 'draft' })
+  await openCard(page)
+  await expect(card(page)).toContainText('送ったメールは取り消せません。')
+  await card(page).getByRole('textbox', { name: '返事の本文' }).fill('鈴木様\n\n資料: https://example.com/doc')
+  await card(page).getByRole('button', { name: '送る', exact: true }).click()
+  // Saved, not sent: the confirm step shows the mail again with its link warning.
+  await expect(card(page)).toContainText('送る前に、もう一度確かめてください')
+  await expect(card(page)).toContainText('本文にリンクが 1 つあります')
+  await expect(page.locator('#acted')).toHaveText('edit {"expectedVersion":2,"body":"鈴木様\\n\\n資料: https://example.com/doc"}')
+  await card(page).getByRole('button', { name: 'この内容で送る' }).click()
+  await expect(page.locator('#acted')).toHaveText(`edit {"expectedVersion":2,"body":"鈴木様\\n\\n資料: https://example.com/doc"}|send sha256:${'d5'.repeat(32)}`)
+  expectNoPageErrors(state)
+
+  for (const risky of ['first', 'files']) {
+    await openPreview(page, 'inbox', { contact: 'draft', risky })
+    await openCard(page)
+    await card(page).getByRole('button', { name: '送る', exact: true }).click()
+    await expect(card(page).getByRole('button', { name: 'この内容で送る' })).toBeVisible()
+    await expect(page.locator('#acted')).toHaveText('')
+  }
 })
 
 test('the message is shown only to someone who may read the 連絡: the server\'s 404 draws nothing, a reading turned off says why (small-fix memo 51)', async ({ page }) => {
