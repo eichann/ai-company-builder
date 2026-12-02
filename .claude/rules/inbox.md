@@ -631,7 +631,7 @@ pressing each record's own action.
   member's own closes keep their own way back (the entry's ［元に戻す］). The same table holds `set_aside`'s
   `PERSON_DECIDED` (`personPutBack`), so the AI's generic action is refused like its judgement. **The AI may not judge it
   「返事は要らない」 again** (`judge`: 409 `PERSON_DECIDED`, 「人が「返事が要る」とした連絡です…」) while the press stands
-  (`personSaidReplyNeeded`: a person's `reopen_for_reply` with no `continued` after it — once 対応済み again, a new
+  (`personSaidReplyNeeded`: a person's `reopen_for_reply` not undone, with no `continued` after it — once 対応済み again, a new
   message in the thread is a new question the AI judges afresh; while 確認待ち / 届いた a message coming in does not end
   it). `reply`, `task`, `unsure` stay allowed; after 自分の担当にする, `set_aside` is the existing `PERSON_DECIDED`. **The
   mailbox does not undo it**: `mailLeftInbox` closes nothing the member pulled back since the thread's newest message

@@ -1672,6 +1672,14 @@ describe('「AI が済ませたもの」 over the real inbox', () => {
     // The thread goes on (continued → 届いた): the undone word does not bind the AI.
     expect(inbox.receive('a', 'u-alice', mail({ references: [first.messageId] }))).toBe('continued')
     expect(judge(id, 'no_reply')).toMatchObject({ state: 'handled' })
+    // Pulled back, that press undone, then the AI's judgement undone too: 届いた again with no `continued` — the press she
+    // took back binds nothing (Codex review).
+    const again = ok(await press(id))
+    ok(await engine.undo(m('u-alice'), person('u-alice'), id, { version: again.entry!.version, expectedVersion: stateOf(id).version }))
+    const judged = handle().records.ledger(id).filter(e => e.action === 'judge').at(-1)!
+    ok(await engine.undo(m('u-alice'), person('u-alice'), id, { version: judged.version, expectedVersion: stateOf(id).version }))
+    expect(stateOf(id).state).toBe('received')
+    expect(judge(id, 'no_reply')).toMatchObject({ state: 'handled' })
     // Pulled back again, settled by her, then the thread goes on: a new question, the AI may say 「返事は要らない」.
     ok(await press(id))
     ok(await engine.act(m('u-alice'), person('u-alice'), id, 'settle', { expectedVersion: stateOf(id).version }))

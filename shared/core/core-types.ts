@@ -825,7 +825,7 @@ export const UNDO_BY_ASSIGNEE: Readonly<Record<string, readonly string[]>> = {
 export const REOPEN_FOR_REPLY_ACTION = 'reopen_for_reply'
 
 /** The ledger rows a history rule reads (oldest → newest, as `RecordRepository.ledger` answers). */
-export type HistoryEntry = { action: string; fromState: string | null; toState: string | null; actorKind: string }
+export type HistoryEntry = { version: number; action: string; fromState: string | null; toState: string | null; actorKind: string; reversesVersion?: number | null }
 
 /** A person put the message back (「やることにする」 / 「自分の担当にする」): the AI may not set it aside (inbox.md `PERSON_DECIDED`). */
 export const PERSON_DECIDED = { error: '人が「やることにする」と決めた連絡です。AI はやることにしないにはできません', code: 'PERSON_DECIDED' } as const
@@ -850,16 +850,17 @@ export function personPutBack(ledger: readonly HistoryEntry[]): boolean {
 }
 
 /**
- * A person's 「返事が要る」 still stands: the thread has not gone on since (`continued`, out of 対応済み — a new message after
- * it was dealt with is a new question the AI judges afresh). While the message is 確認待ち or 届いた, a message coming in
- * does not end it: the member's word covers the thread as it is. (An undone press leaves it 対応済み, from where only
- * `continued` reaches the AI again: nothing more to check.)
+ * A person's 「返事が要る」 still stands: not taken back (an `undo` reversing it — then undoing the AI's judgement too brings
+ * the message back to 届いた with no `continued`: Codex review), and the thread has not gone on since (`continued`, out of
+ * 対応済み — a new message after it was dealt with is a new question the AI judges afresh). While the message is 確認待ち or
+ * 届いた, a message coming in does not end it: the member's word covers the thread as it is.
  */
 export function personSaidReplyNeeded(ledger: readonly HistoryEntry[]): boolean {
+  const undone = new Set(ledger.filter(e => e.action === 'undo').map(e => e.reversesVersion))
   for (let i = ledger.length - 1; i >= 0; i--) {
     const e = ledger[i]
     if (e.action === INBOX_ACTIONS.continued) return false
-    if (e.action === REOPEN_FOR_REPLY_ACTION && e.actorKind === 'human') return true
+    if (e.action === REOPEN_FOR_REPLY_ACTION && e.actorKind === 'human' && !undone.has(e.version)) return true
   }
   return false
 }
