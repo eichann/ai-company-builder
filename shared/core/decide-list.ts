@@ -1,0 +1,256 @@
+/**
+ * 「決めること」 of the new inbox (design 「新しい受け箱 A と B の設計（案）第2版」 2026-12-02, owner-approved §6;
+ * `.claude/rules/decide-list.md`): which of the member's records is something only they can decide now, and which
+ * piece of work came back to them (B, 「戻ってきた仕事」). Chosen afresh from the records on every read — no new
+ * record type, state or field; nothing here stores anything.
+ *
+ * The one rule lives here, pure (imports only sibling core modules: server/tests/unit/core-purity.test.ts). The
+ * caller (the server's `services/decide-list.ts`) hands in only what it has already checked the member reads;
+ * this function never decides visibility. It never looks at a title or any other text either.
+ *
+ * Phase 1 kinds, first match wins (design A-2):
+ *
+ * | order | kind | when |
+ * |---|---|---|
+ * | 1 | `approval` ④ | an `approval` whose turn is `me`: `pending`, or `sent_back` (`detail: sent_back`) |
+ * | 2 | `unsorted` ② | an `interaction` in `unsure` whose turn is `me`; or `unclaimed` for the department (`detail: department`) |
+ * | 3 | `reply_needed` ① | a `reply_request` whose turn is `me`, not waiting for their reply (`WAIT_OVER` `from`) |
+ * | 4 | `asked` ③ | waiting for `me` to accept (`ACCEPTANCE`), or a `task` in `review` whose turn is `me` (`detail: review`) |
+ * | 5 | `minutes_proposals` ⑤ | a `task` of kind `minutes_review` whose turn is `me`, with open proposals the caller counted |
+ * | 6 | `came_back` ⑦ | `comeBackOf` (below) |
+ *
+ * 「見た。あとでやる」 is NOT applied here: the server compares the returned `returnKey` with its mark afterwards
+ * (design B-3), so a resent press compares with the return as it was before the mark.
+ *
+ * The list of kinds is closed and only grows (the app reads the names: never rename one).
+ */
+import { AI_RUN_PERSON_STATES, type AiRunState } from './ai-runs'
+import { acceptanceOf, INTAKE_UNSURE_STATE, MESSAGE_TYPE, MINUTES_REVIEW_KIND, TASK_KIND_FIELD, WAIT_OVER } from './core-types'
+import type { ActorKind, LedgerValue } from './record-ledger'
+import { turnHolder } from './record-turns'
+import { aiTurnStates, type TypeDefinition } from './record-types'
+
+/** Phase 1's kinds. Later: `reply_promise` (⑥) is added — added only, never renamed (the app reads these). */
+export const DECIDE_KINDS = ['reply_needed', 'unsorted', 'asked', 'approval', 'minutes_proposals', 'came_back'] as const
+export type DecideKind = (typeof DECIDE_KINDS)[number]
+
+/** How a piece of work came back (⑦). Later: `reply_came`. Added only. */
+export const COME_BACKS = ['draft_ready', 'from_person', 'stopped'] as const
+export type ComeBack = (typeof COME_BACKS)[number]
+
+/** The small marks a row carries. Added only. */
+export const DECIDE_DETAILS = ['sent_back', 'review', 'department'] as const
+export type DecideDetail = (typeof DECIDE_DETAILS)[number]
+
+/** Why the list may be short: the member reads more than `DECIDE_MAX` items. */
+export type DecideCoverage = 'items_cap'
+
+/** The most items one answer carries (the app pages them by 15, as the inbox does). */
+export const DECIDE_MAX = 200
+/** Ledger rows read per record for ⑦, newest first (design A-4): a return older than this is not shown. */
+export const TURN_ENTRIES_MAX = 50
+
+/** The record types of each kind (core types the core already names; no outside service). */
+const APPROVAL_TYPE = 'approval'
+const REPLY_REQUEST_TYPE = 'reply_request'
+const TASK_TYPE = 'task'
+/** An `interaction` for the department, not yet taken by anyone (inbox.md "Routing"). */
+export const UNCLAIMED_STATE = 'unclaimed'
+/** A `task` handed to its reviewer (`request_review`): 「確かめてください」. */
+const REVIEW_STATE = 'review'
+const APPROVAL_PENDING = 'pending'
+const APPROVAL_SENT_BACK = 'sent_back'
+
+/** The ledger fields that decide whose turn it is (`turnHolder`). */
+export const TURN_FIELDS = ['state', 'assignee', 'next_actor'] as const
+export type TurnField = (typeof TURN_FIELDS)[number]
+
+/** One ledger row, only the columns ⑦ needs (no note, no body: design A-4). */
+export interface TurnEntry {
+  version: number
+  action: string
+  fromState: string | null
+  toState: string | null
+  actorId: string
+  actorKind: ActorKind
+  askedBy: string | null
+  onBehalfOf: string | null
+  at: string
+  /** Only the changes of `state` / `assignee` / `next_actor` (before / after). */
+  turnChanges: ReadonlyArray<{ field: TurnField; before: string | null; after: string | null }>
+}
+
+/**
+ * An open execution run on this record (`ai_runs`, not closed). A record may have more than one (one per step):
+ * the caller hands every open one of the viewer's on it.
+ */
+export interface DecideRun {
+  id: string
+  state: AiRunState | string
+  generation: number
+  updatedAt: string
+}
+
+export interface DecideFacts {
+  /** The signed-in member who reads the list (whose writes deal with a return). */
+  me: string
+  /**
+   * The absent member `me` stands in for today (代わりの人, `delegation` of shared/core/absences.ts), when this
+   * record is looked at as theirs: the turn is checked against them, and a write by either of the two (in person,
+   * their AI at their request, or anyone on their behalf) deals with a return. Absent = the viewer's own turn.
+   */
+  actingFor?: string | null
+  type: string
+  def: TypeDefinition
+  state: string | null
+  /** The record's current values (record_state); only `assignee`, `next_actor` and `task_kind` are looked at. */
+  fields: Readonly<Record<string, LedgerValue | undefined>>
+  /** When the record last changed (its index row): the item's time when no turn change is in `recentEntries`. */
+  updatedAt: string
+  /** ⑦: the same record's newest ledger rows, at most `TURN_ENTRIES_MAX`, any order (sorted here). */
+  recentEntries?: readonly TurnEntry[]
+  /** ⑤: proposals of the same meeting this member reads, counted through the link rule (design A-3). */
+  openProposals?: number
+  /** ⑦ stopped: the viewer's open runs on this record (any number, any order). */
+  runs?: readonly DecideRun[]
+  /** ②: an `unclaimed` interaction of a department the member reads (the server's routing check). */
+  department?: boolean
+}
+
+export interface DecideVerdict {
+  kind: DecideKind
+  back?: ComeBack
+  detail?: DecideDetail
+  at: string
+  /** ⑦ only: `v:<version>` or `run:<run id>:<generation>` (design B-3). */
+  returnKey?: string
+}
+
+export interface ComeBackVerdict {
+  back: ComeBack
+  returnKey: string
+  at: string
+}
+
+/** Whether `who` wrote this entry: in person, through their own AI at their request, or someone on their behalf. */
+function writtenBy(e: TurnEntry, who: string): boolean {
+  return (e.actorKind === 'human' && e.actorId === who) || e.askedBy === who || e.onBehalfOf === who
+}
+
+/** Whose turn the record is checked against: the absent member the viewer covers, else the viewer. */
+const turnOwner = (f: DecideFacts) => f.actingFor ?? f.me
+
+/** The viewer, or the absent member they cover, wrote it: the return is dealt with. */
+const dealtWith = (f: DecideFacts, e: TurnEntry) => writtenBy(e, f.me) || (!!f.actingFor && writtenBy(e, f.actingFor))
+
+/**
+ * The one stopped run shown when several open runs of the record wait for a person: the latest change first, then
+ * the id — the same choice on every read, so its return key is stable.
+ */
+function stoppedRun(runs: readonly DecideRun[]): DecideRun | null {
+  const waiting = runs.filter(r => (AI_RUN_PERSON_STATES as readonly string[]).includes(r.state))
+  waiting.sort((a, b) => (a.updatedAt === b.updatedAt ? (a.id < b.id ? -1 : a.id > b.id ? 1 : 0) : a.updatedAt < b.updatedAt ? 1 : -1))
+  return waiting[0] ?? null
+}
+
+interface Arrival {
+  /** The entry that made the turn `me`'s (E). */
+  entry: TurnEntry
+  /** Whose turn it was just before E (null: nobody's — the AI's turn, a proposal, or not yet created). */
+  before: string | null
+  /** `me` wrote an entry after E (the return is dealt with). */
+  touchedSince: boolean
+}
+
+/**
+ * The newest entry that made the turn `me`'s, walking back from the current values: each entry's turn changes
+ * are undone with their `before` (the idea of `turnsOf`, without the whole ledger). Null when the turn is not
+ * `me`'s now or became so before the rows read.
+ */
+function turnArrival(f: DecideFacts): Arrival | null {
+  const entries = [...(f.recentEntries ?? [])].sort((a, b) => b.version - a.version)
+  let state: string | null = f.state
+  const values: Record<string, LedgerValue | undefined> = { assignee: f.fields.assignee, next_actor: f.fields.next_actor }
+  const whose = turnOwner(f)
+  let after = turnHolder(f.def, state, values)
+  if (after !== whose) return null
+  let touchedSince = false
+  for (const e of entries) {
+    for (const c of e.turnChanges) {
+      if (c.field === 'state') state = c.before
+      else values[c.field] = c.before
+    }
+    const before = turnHolder(f.def, state, values)
+    if (after === whose && before !== whose) return { entry: e, before, touchedSince }
+    if (dealtWith(f, e)) touchedSince = true
+    after = before
+  }
+  return null
+}
+
+/**
+ * ⑦ 「戻ってきた仕事」 (design B-1, B-2): only from the same record's ledger and its run.
+ *
+ * - `stopped`: an open run of the viewer's on the record waits for a person (`AI_RUN_PERSON_STATES`) while the record,
+ *   of a type implementing `request`, is still in the AI's turn. Pressing anything on the record does not clear it;
+ *   leaving the waiting state (「もう一度」, a reconcile) or the AI's turn (「自分で進める」, 「中止する」) does. Its key
+ *   names the run and its claim generation: claimed again after 「もう一度」 and stopped again is a new key.
+ * - `draft_ready`: the turn became `me`'s from nobody's, out of an AI-turn state, written by the AI.
+ * - `from_person`: the turn became `me`'s from another person's, not written by `me`.
+ *
+ * Either of the last two is gone once the viewer (or the absent member they cover) writes any entry after it
+ * (version order of the same record; no clock), or once the turn leaves them.
+ */
+export function comeBackOf(f: DecideFacts): ComeBackVerdict | null {
+  if (!f.def.implements.includes('request')) return null
+  if (f.state !== null && aiTurnStates(f.def).has(f.state)) {
+    const run = stoppedRun(f.runs ?? [])
+    return run ? { back: 'stopped', returnKey: `run:${run.id}:${run.generation}`, at: run.updatedAt } : null
+  }
+  const arrival = turnArrival(f)
+  if (!arrival || arrival.touchedSince) return null
+  const e = arrival.entry
+  if (dealtWith(f, e)) return null
+  const returnKey = `v:${e.version}`
+  if (arrival.before === null) {
+    if (e.actorKind === 'ai' && e.fromState !== null && aiTurnStates(f.def).has(e.fromState)) return { back: 'draft_ready', returnKey, at: e.at }
+    return null
+  }
+  return { back: 'from_person', returnKey, at: e.at }
+}
+
+/**
+ * Which kind of 「決めること」 one record is for `me`, or null (design A-2; first match wins). The caller has
+ * already checked the member reads the record, that its type's feature is not view-only and that it is not a
+ * former link's record.
+ */
+export function decisionKindOf(f: DecideFacts): DecideVerdict | null {
+  // turnHolder is null in a final state, the AI's turn and a proposal: none of those is anyone's decision.
+  const mine = turnHolder(f.def, f.state, f.fields) === turnOwner(f)
+  const arrivedAt = () => {
+    const a = mine ? turnArrival(f) : null
+    return a ? a.entry.at : f.updatedAt
+  }
+
+  if (f.type === APPROVAL_TYPE && mine) {
+    if (f.state === APPROVAL_PENDING) return { kind: 'approval', at: arrivedAt() }
+    if (f.state === APPROVAL_SENT_BACK) return { kind: 'approval', detail: 'sent_back', at: arrivedAt() }
+  }
+  if (f.type === MESSAGE_TYPE) {
+    if (f.state === INTAKE_UNSURE_STATE && mine) return { kind: 'unsorted', at: arrivedAt() }
+    if (f.state === UNCLAIMED_STATE && f.department === true) return { kind: 'unsorted', detail: 'department', at: f.updatedAt }
+  }
+  if (f.type === REPLY_REQUEST_TYPE && mine && f.state !== WAIT_OVER[REPLY_REQUEST_TYPE].from) {
+    return { kind: 'reply_needed', at: arrivedAt() }
+  }
+  const acceptance = acceptanceOf(f.type)
+  if (mine && acceptance && f.state === acceptance.state) return { kind: 'asked', at: arrivedAt() }
+  // Before ⑦: 「確かめてください」 is asked even when the requester is the reviewer, never 「人から戻ってきた」.
+  if (f.type === TASK_TYPE && mine && f.state === REVIEW_STATE) return { kind: 'asked', detail: 'review', at: arrivedAt() }
+  if (f.type === TASK_TYPE && mine && f.fields[TASK_KIND_FIELD] === MINUTES_REVIEW_KIND && (f.openProposals ?? 0) > 0) {
+    return { kind: 'minutes_proposals', at: arrivedAt() }
+  }
+  const back = comeBackOf(f)
+  if (back) return { kind: 'came_back', back: back.back, at: back.at, returnKey: back.returnKey }
+  return null
+}
