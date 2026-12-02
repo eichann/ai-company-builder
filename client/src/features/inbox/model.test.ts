@@ -320,3 +320,33 @@ test('what 決めること shows is left out of today\'s 受け箱 (rows and cou
   // Undefined (決めること unavailable: an older server, records off): today's 受け箱 whole.
   assert.deepEqual(keys(inboxView(s, [], undefined, INBOX_NEWS_SINCE, contacts, undefined)), keys(all))
 })
+
+test('the new 受け箱\'s お知らせ (asNotices): no due coming up — 明日が期限 and the morning summary are no row there — but やることができた and 引き受け待ち are; off, today\'s 受け箱 shows the due', () => {
+  const due = notice('due_tomorrow', 'task-due')
+  const made = notice('from_message', 'task-made')
+  const accept = notice('acceptance_waiting', 'task-acc')
+  const s = state([], [due, made, accept, notice('morning_summary', '')])
+  const on = inboxView(s, [], undefined, INBOX_NEWS_SINCE, undefined, undefined, true)
+  assert.deepEqual(on.news.map(i => i.key).sort(), ['record:task-acc', 'record:task-made'])
+  assert.equal(on.counts.news, 2)
+  assert.ok(![...on.seen, ...on.waiting].some(i => i.key === 'record:task-due'))
+  // The switch off: today's 受け箱 exactly — the due is 新着.
+  const off = inboxView(s)
+  assert.deepEqual(off.news.map(i => i.key).sort(), ['record:task-acc', 'record:task-due', 'record:task-made'])
+})
+
+test('as お知らせ, a notice the server settled leaves 新着 (and a stop あなた待ち) by itself for 確認したもの; it is not marked read; off, it is 新着 「片付きました」', () => {
+  const settledNotice = notice('overdue', 'task-over', AFTER, false, { settled: true })
+  const settledStop = notice('job_failed', '', AFTER, false, { settled: true })
+  const open = notice('request_done', 'task-done')
+  const s = state([], [settledNotice, settledStop, open])
+  const on = inboxView(s, [], undefined, INBOX_NEWS_SINCE, undefined, undefined, true)
+  assert.deepEqual(on.news.map(i => i.key), ['record:task-done'])
+  assert.equal(on.counts.waiting, 0)
+  assert.deepEqual(on.seen.map(i => i.key).sort(), [`notice:${settledStop.id}`, 'record:task-over'].sort())
+  // Nothing of them is asked to be read (no unread id on any row, the server's count untouched).
+  assert.ok(on.seen.every(i => i.unreadNoticeIds.length === 0))
+  assert.ok(!on.newsNoticeIds.includes(settledNotice.id))
+  const off = inboxView(s)
+  assert.equal(off.news.find(i => i.key === 'record:task-over')?.badge.word, '片付きました')
+})

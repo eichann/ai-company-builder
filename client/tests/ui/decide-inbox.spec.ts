@@ -26,11 +26,33 @@ test('switch on: 決めること one line a row, an approval opens its card, お
   await list.locator('[data-decide-row="record:approval-0000aa"] button').click()
   await expect(page.getByRole('region', { name: '承認のお願い' })).toBeVisible()
 
+  // One count everywhere (memo 60): the title bar's ［受け箱］ = the strip's 受け箱 = the 決めること tab; お知らせ has a dot, no number.
+  const button = page.locator('[data-inbox-button]')
+  await expect(button.locator('[data-inbox-decide]')).toHaveText('3')
+  await expect(button).toHaveAccessibleName('受け箱：決めること 3 件 (⌘J)')
+  await expect(button.locator('[data-inbox-news], [data-inbox-waiting]')).toHaveCount(0)
+  await expect(list.getByRole('tab', { name: /決めること/ })).toHaveText('決めること3')
+  const noticesTab = list.getByRole('tab', { name: /お知らせ/ })
+  await expect(noticesTab.getByTestId('notices-dot')).toBeVisible()
+  await expect(noticesTab).toHaveText('お知らせ')
+  await expect(noticesTab.locator('[data-inbox-news], [data-inbox-waiting]')).toHaveCount(0)
+
   // お知らせ: today's 受け箱 without what 決めること shows — the approval is only in 決めること; the notice stays here.
   await list.getByRole('tab', { name: /お知らせ/ }).click()
   await expect(list.locator('[data-inbox-row="record:task-done0001"]')).toBeVisible()
   await expect(list.locator('[data-inbox-row="record:approval-0000aa"]')).toHaveCount(0)
-  await expect(list.getByRole('tab', { name: /お知らせ/ }).locator('[data-inbox-waiting]')).toHaveCount(0)
+  // Shown is seen (no ［確認した］): read on the server without a press, the dot of the tab gone; the row keeps its own dot
+  // in this look.
+  await expect.poll(() => page.evaluate(() => (window as unknown as { __acbLayout: { calls: Array<{ name: string; args: unknown[] }> } }).__acbLayout.calls
+    .filter(c => c.name === 'markNotificationsRead').map(c => c.args[1]))).toEqual([['n-1']])
+  await expect(noticesTab.getByTestId('notices-dot')).toHaveCount(0)
+  await expect(list.locator('[data-inbox-row="record:task-done0001"] [data-new-dot]')).toBeVisible()
+  await expect(button.locator('[data-inbox-decide]')).toHaveText('3')
+  // Another notice about that row while it is on screen is seen too (Codex review): no press, no dot left on the tab.
+  await page.evaluate(() => (window as unknown as { __acbLayout: { noticeAgain: () => void } }).__acbLayout.noticeAgain())
+  await expect.poll(() => page.evaluate(() => (window as unknown as { __acbLayout: { calls: Array<{ name: string; args: unknown[] }> } }).__acbLayout.calls
+    .filter(c => c.name === 'markNotificationsRead').map(c => c.args[1]))).toEqual([['n-1'], ['n-1b']])
+  await expect(noticesTab.getByTestId('notices-dot')).toHaveCount(0)
   if (process.env.SCREENSHOTS) await page.screenshot({ path: `${process.env.SCREENSHOTS}/decide-notices.png` })
 
   // やること: committed work in one line a row; the come-back is marked from 決めること by its record id.
@@ -153,9 +175,50 @@ test('お知らせ is one plain list: no second heading, no あなた待ち, no 
   // 確認したもの: what was looked at, as today.
   await chips.getByRole('button', { name: /^確認したもの/ }).click()
   await expect(panel.locator('[data-inbox-row="notice:n-stop"]')).toBeVisible()
+  // The notice was seen on screen (no press): it is history too, and 新着 is empty — no 「すべて確認した」 to press.
+  await expect(panel.locator('[data-inbox-row="record:task-done0001"]')).toBeVisible()
   await chips.getByRole('button', { name: '新着' }).click()
-  await panel.getByRole('button', { name: 'すべて確認した' }).click()
-  await expect(panel.getByText('新着はありません。全部確認しました。')).toBeVisible()
+  await expect(panel.getByText('新しいお知らせはありません。')).toBeVisible()
+  await expect(panel.getByRole('button', { name: 'すべて確認した' })).toHaveCount(0)
+  await expect(panel.getByRole('button', { name: '確認した', exact: true })).toHaveCount(0)
+})
+
+test('お知らせ is what happened, one line each: no due coming up, a settled notice gone by itself, a row opens its home; the switch off shows today\'s', async ({ page }) => {
+  const state = await openPreview(page, 'skill-layout', { frame: 'destinations', inbox: '1', decide: '1', more: '1' })
+  await inboxPlace(page).click()
+  const list = decideList(page)
+  await list.getByRole('tab', { name: /お知らせ/ }).click()
+  const panel = list.getByRole('tabpanel', { name: 'お知らせ' })
+  // やることができた stays; 明日が期限 is やること's (no row); the overdue of something finished is not 新着.
+  await expect(panel.locator('[data-inbox-row="record:task-made0001"]')).toBeVisible()
+  await expect(panel.locator('[data-inbox-row="record:task-done0001"]')).toBeVisible()
+  await expect(panel.locator('[data-inbox-row="record:task-due0001"]')).toHaveCount(0)
+  await expect(panel.locator('[data-inbox-row="record:task-over0001"]')).toHaveCount(0)
+  // One line: what happened and when; nothing to press but the row itself.
+  const made = panel.locator('[data-inbox-row="record:task-made0001"]')
+  await expect(made).toHaveAttribute('data-inbox-line', 'true')
+  await expect(made.getByRole('button')).toHaveCount(1)
+  const box = await made.boundingBox()
+  expect(box!.height).toBeLessThan(48)
+  if (process.env.SCREENSHOTS) await page.screenshot({ path: `${process.env.SCREENSHOTS}/notices-stream.png` })
+  // Its home: the やること's card in the middle.
+  await made.getByRole('button').click()
+  await expect(page.locator('[data-tab="record:task-made0001"]')).toBeVisible()
+  // The settled one is history, never asked to be read.
+  await panel.getByRole('group', { name: '受け箱の絞り込み' }).getByRole('button', { name: /^確認したもの/ }).click()
+  await expect(panel.locator('[data-inbox-row="record:task-over0001"]')).toBeVisible()
+  const read = await page.evaluate(() => (window as unknown as { __acbLayout: { calls: Array<{ name: string; args: unknown[] }> } }).__acbLayout.calls
+    .filter(c => c.name === 'markNotificationsRead').flatMap(c => c.args[1] as string[]))
+  expect(read).not.toContain('n-settled')
+  expect(read).not.toContain('n-due')
+  expectNoPageErrors(state)
+
+  // The switch off: today's 受け箱 exactly, 明日が期限 included, its two counts on the title bar.
+  await openPreview(page, 'skill-layout', { frame: 'destinations', inbox: '1', more: '1' })
+  await inboxPlace(page).click()
+  await expect(page.locator('[data-inbox-place="inbox"] [data-inbox-row="record:task-due0001"]')).toBeVisible()
+  await expect(page.locator('[data-inbox-button] [data-inbox-news]')).toBeVisible()
+  await expect(page.locator('[data-inbox-button] [data-inbox-decide]')).toHaveCount(0)
 })
 
 test('without 決めること (an older server) or with the switch off, 受け箱 keeps today\'s heading, あなた待ち, kinds and とまり inside', async ({ page }) => {

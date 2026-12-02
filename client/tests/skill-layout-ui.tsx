@@ -624,6 +624,8 @@ if (MANUAL && params.get('tasks') === 'manual') {
 // ?inbox=1: the real inbox (I1) from a turn and a notice main read (records on, no task list here).
 // ?inbox=work: two approvals to work through, the real approval card (its 「承認する」 lands: the request leaves the turn).
 // &stop=1: also a scheduled job that stopped (a stop of あなた待ち, which 決めること does not show).
+// &more=1: also 「明日が期限」, 「やることができました」 and an overdue notice the server settled (memo 58–59).
+const inboxHooks: { noticeAgain?: () => void } = {}
 if (params.get('inbox') === '1' || params.get('inbox') === 'work') {
   const notices = emitter<{ companyId: string }>()
   let read = false
@@ -636,6 +638,17 @@ if (params.get('inbox') === '1' || params.get('inbox') === 'work') {
     ? [{ id: 'n-stop', kind: 'job_failed' as const, recordId: '', recordType: '', recordTitle: '', version: 0, text: '定期の仕事「週報のまとめ」で、やることを作れませんでした', createdAt: new Date().toISOString() }]
     : []
   let stopRead = false
+  const more = params.get('more') === '1'
+    ? [
+        { id: 'n-due', kind: 'due_tomorrow' as const, recordId: 'task-due0001', recordType: 'task', recordTitle: '請求書を送る', version: 2, text: '「請求書を送る」は明日（12月3日）が期限です', createdAt: new Date().toISOString() },
+        { id: 'n-made', kind: 'from_message' as const, recordId: 'task-made0001', recordType: 'task', recordTitle: '日程の返事をする', version: 1, text: '来た連絡から、やることを作りました：「日程の返事をする」', createdAt: new Date().toISOString() },
+        { id: 'n-settled', kind: 'overdue' as const, recordId: 'task-over0001', recordType: 'task', recordTitle: '資料のまとめ', version: 4, text: '「資料のまとめ」が期限（12月1日）を過ぎています', createdAt: new Date().toISOString(), settled: true as const },
+      ]
+    : []
+  const moreRead = new Set<string>()
+  // `__acbLayout.noticeAgain()`: another notice about 見積書の確認 (unread) comes while its row is on screen.
+  let again: { id: string; read: boolean } | null = null
+  inboxHooks.noticeAgain = () => { again = { id: 'n-1b', read: false }; notices.emit({ companyId: COMPANY }) }
   const approvalView = (id: string) => ({
     id, state: pending.includes(id) ? 'pending' : 'approved', recordVersion: 1, pluginId: 'hubspot', operation: 'update_deal',
     operationLabel: '案件の欄を HubSpot に書き戻す', systemLabel: 'HubSpot', recordId: 'deal-preview01', recordTitle: approvals.find(a => a.id === id)?.title ?? '',
@@ -660,15 +673,19 @@ if (params.get('inbox') === '1' || params.get('inbox') === 'work') {
     getNotificationsState: async () => ({
       available: true,
       myTurn: { total: pending.length, items: approvals.filter(a => pending.includes(a.id)).map(a => ({ id: a.id, type: 'approval', title: a.title, state: 'pending', due: null })) },
-      notices: { available: true, unread: (read ? 0 : 1) + (stopRead ? 0 : stops.length), items: [
+      notices: { available: true, unread: (read ? 0 : 1) + (stopRead ? 0 : stops.length) + more.filter(n => !moreRead.has(n.id)).length, items: [
         { id: 'n-1', kind: 'request_done', recordId: 'task-done0001', recordType: 'task', recordTitle: '見積書の確認', version: 2, text: '佐藤さんが「見積書の確認」を完了にしました', createdAt: new Date().toISOString(), read },
         ...stops.map(n => ({ ...n, read: stopRead })),
+        ...more.map(n => ({ ...n, read: moreRead.has(n.id) })),
+        ...(again ? [{ id: again.id, kind: 'due_changed' as const, recordId: 'task-done0001', recordType: 'task', recordTitle: '見積書の確認', version: 3, text: '「見積書の確認」の期限が変わりました', createdAt: new Date().toISOString(), read: again.read }] : []),
       ] },
     }),
     markNotificationsRead: async (companyId: string, ids: string[] | 'all') => {
-      if (ids === 'all' || ids.some(id => id !== 'n-stop')) read = true
+      if (ids === 'all' || ids.includes('n-1')) read = true
+      if (again && (ids === 'all' || ids.includes(again.id))) again.read = true
       if (ids === 'all' || ids.includes('n-stop')) stopRead = true
-      record('markNotificationsRead', [companyId])
+      for (const n of more) if (ids === 'all' || ids.includes(n.id)) moreRead.add(n.id)
+      record('markNotificationsRead', [companyId, ids])
       setTimeout(() => notices.emit({ companyId }), 0)
       return { success: true }
     },
@@ -1309,6 +1326,8 @@ Object.assign((window as unknown as { __acbLayout: object }).__acbLayout, {
   goOffline: () => decideHooks.goOffline?.(),
   /** ?decide=…: main's answers to 「決めること」 wait until released (false). */
   holdDecideReads: (on: boolean) => decideHooks.holdReads?.(on),
+  /** ?inbox=1: another notice about 見積書の確認 comes (its row may be on screen). */
+  noticeAgain: () => inboxHooks.noticeAgain?.(),
   /** After ログアウト: is anyone signed in, is a company open? */
   session: () => ({ user: useAuthStore.getState().user?.id ?? null, company: useAppStore.getState().currentCompany?.id ?? null }),
   /** ?sync=manual: the running sync ends. */

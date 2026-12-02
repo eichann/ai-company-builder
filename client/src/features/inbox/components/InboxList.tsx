@@ -145,6 +145,60 @@ export function InboxRow({ item, buttons = [], current, onOpen, onSeen, onButton
   )
 }
 
+/** 「9:08」 today, else 「12/1」 (this PC's clock: it only says when). */
+function shortWhen(iso: string): string {
+  const d = new Date(iso)
+  if (Number.isNaN(d.getTime())) return ''
+  return d.toDateString() === new Date().toDateString() ? `${d.getHours()}:${String(d.getMinutes()).padStart(2, '0')}` : `${d.getMonth() + 1}/${d.getDate()}`
+}
+
+interface LineProps {
+  item: InboxItem
+  current?: boolean
+  /** Its 新着 dot: new, or new when this look began (seen on screen now, kept until the next look). */
+  fresh: boolean
+  onOpen: (item: InboxItem) => void
+  /** ［済んだ］ of a stop (the one place it is dealt with: 決めること does not show it). */
+  onSeen: (item: InboxItem) => void
+  /** Came on screen (the new 受け箱's 「お知らせ」: being shown is being seen). */
+  onShown?: (item: InboxItem) => void
+  onUndo?: (item: InboxItem) => void
+  undone?: boolean
+}
+
+/**
+ * One notice as one line (the new 受け箱's 「お知らせ」, owner decision 2026-12-02, memo 58): what happened and when; pressing
+ * it opens where the thing lives (its card, the record, 定期の仕事). Acting happens there: no ［確認した］, no open button,
+ * no meeting buttons. Only what exists nowhere else stays beside it: a stop's ［済んだ］ and ［元に戻す］ of what the AI did.
+ */
+export function NoticeLine({ item, current, fresh, onOpen, onSeen, onShown, onUndo, undone }: LineProps) {
+  const seen = useWhenVisible<HTMLLIElement>(() => onShown?.(item))
+  const opens = !(item.stop && item.action.kind === 'none')
+  const dim = item.section === 'seen' || item.section === 'moving'
+  return (
+    <li ref={seen} data-inbox-row={item.key} data-inbox-line data-inbox-current={current ? '' : undefined}
+      className={`flex min-w-0 items-center border-b border-[color:var(--color-border)] ${current ? 'bg-selected-bg' : ''}`}>
+      <button type="button" data-work-row={item.key} aria-current={current ? 'true' : undefined} onClick={() => { if (opens) onOpen(item) }} title={item.line}
+        className="flex min-w-0 flex-1 items-center gap-2 px-3 py-2 text-left hover:bg-surface-sunken focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus-ring">
+        <span className="flex w-2 shrink-0 justify-center">{fresh ? <NewDot label="新着" /> : null}</span>
+        <span className="flex shrink-0 text-text-subtle">{item.thing === 'notice' ? <Bell size={14} aria-hidden /> : <ThingIcon kind={item.thing} size={14} />}</span>
+        <span className={`min-w-0 shrink truncate text-body ${dim ? 'text-text-muted' : 'text-text'}`}>{item.title}</span>
+        {item.stop && <StatusBadge variant={toneVariant(item.badge.tone)}>{item.badge.word}</StatusBadge>}
+        <span className="min-w-0 flex-1 truncate text-small text-text-muted">{item.line}</span>
+        <span className="shrink-0 text-right text-caption tabular-nums text-text-subtle">{item.at ? shortWhen(item.at) : ''}</span>
+      </button>
+      {(item.stop || (item.undo && onUndo)) && (
+        <span className="flex shrink-0 items-center gap-1.5 pr-3">
+          {item.undo && onUndo && (undone
+            ? <span className="text-small text-text-muted">元に戻しました</span>
+            : <Button size="sm" variant="ghost" onClick={() => onUndo(item)}>元に戻す</Button>)}
+          {item.stop && <Button size="sm" variant="secondary" onClick={() => onSeen(item)}><Check size={12} aria-hidden />済んだ</Button>}
+        </span>
+      )}
+    </li>
+  )
+}
+
 interface ListProps {
   /** What this look draws (the chip's sections, narrowed to the kind and paged): `workModel.ts`. */
   sections: InboxSections
@@ -187,6 +241,10 @@ interface ListProps {
    * waits for a decision): what still waits here (a stop, a mail to check…) first with its badge, then 新着. No 案2 line.
    */
   plain?: boolean
+  /** With `plain`: a row came on screen (being shown in 「お知らせ」 is being seen, memo 58). */
+  onShown?: (item: InboxItem) => void
+  /** With `plain`: rows seen on screen in this look that keep their 新着 dot until the next look. */
+  freshKeys?: ReadonlySet<string>
 }
 
 const Heading = ({ label, count, danger, children, action }: { label: string; count: number; danger?: boolean; children?: ReactNode; action?: ReactNode }) => (
@@ -213,9 +271,14 @@ function MoreRows({ left, onMore }: { left: number; onMore: () => void }) {
 }
 
 /** The inbox's rows: あなた待ち and 新着 (the 「新着」 chip), or one of them, or 確認したもの. */
-export function InboxList({ sections, totals, redCount = true, filter, elsewhere = 0, onOpenTasks, turnNotListed, unreadNotListed = 0, more, work, notice, meetingButtons, onOpen, onSeen, onButton, onUndo, undone, onAllSeen, meetingNote, error, status, empty = false, plain = false }: ListProps) {
-  const row = (item: InboxItem) => <InboxRow key={item.key} item={item} buttons={item.meetingId ? meetingButtons?.(item.meetingId) : undefined} current={work?.currentKey === item.key}
-    onOpen={onOpen} onSeen={onSeen} onButton={onButton} onUndo={onUndo} undone={!!item.undo && undone.has(item.undo.noticeId)} />
+export function InboxList({ sections, totals, redCount = true, filter, elsewhere = 0, onOpenTasks, turnNotListed, unreadNotListed = 0, more, work, notice, meetingButtons, onOpen, onSeen, onButton, onUndo, undone, onAllSeen, meetingNote, error, status, empty = false, plain = false, onShown, freshKeys }: ListProps) {
+  const row = (item: InboxItem) => plain
+    // Keyed by its unread notices too: a new notice about a row already on screen is a new element, so being on screen is
+    // told again and it is seen like the first (Codex review).
+    ? <NoticeLine key={`${item.key}:${item.unreadNoticeIds.join(',')}`} item={item} current={work?.currentKey === item.key} fresh={item.section === 'new' && (!item.seenHere || !!freshKeys?.has(item.key))}
+        onOpen={onOpen} onSeen={onSeen} onShown={item.section === 'new' ? onShown : undefined} onUndo={onUndo} undone={!!item.undo && undone.has(item.undo.noticeId)} />
+    : <InboxRow key={item.key} item={item} buttons={item.meetingId ? meetingButtons?.(item.meetingId) : undefined} current={work?.currentKey === item.key}
+        onOpen={onOpen} onSeen={onSeen} onButton={onButton} onUndo={onUndo} undone={!!item.undo && undone.has(item.undo.noticeId)} />
   const hasMeetings = [...sections.news, ...sections.moving].some(i => i.meetingId)
   const listAttrs = work ? { ref: workListRef(work.listKey, work.order), 'data-work-list': work.listKey, ...commandArea('list', work.listKey) } : {}
   return (
@@ -233,7 +296,7 @@ export function InboxList({ sections, totals, redCount = true, filter, elsewhere
               {hasMeetings && meetingNote}
               {sections.news.length > 0 && <ul>{sections.news.map(row)}</ul>}
               {sections.moving.length > 0 && <ul aria-label="進んでいるもの">{sections.moving.map(row)}</ul>}
-              {totals.waiting === 0 && totals.news === 0 && sections.moving.length === 0 && <Empty>新着はありません。全部確認しました。</Empty>}
+              {totals.waiting === 0 && sections.news.length === 0 && sections.moving.length === 0 && <Empty>新しいお知らせはありません。</Empty>}
             </>}
           </section>
         )}

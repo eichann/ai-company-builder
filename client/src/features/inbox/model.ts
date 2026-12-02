@@ -142,6 +142,12 @@ const SETTLED_WORDS = { tone: 'success' as const, word: '片付きました' }
 /** Notices that are no row at all: the morning summary only counts the left list. */
 const NO_ROW_NOTICES: ReadonlySet<NotificationKind> = new Set(['morning_summary'])
 
+/**
+ * Notices the new 受け箱's 「お知らせ」 never shows (owner decision 2026-12-02, memo 58): a due coming up — やること's 今日 /
+ * このあと already holds every due — so お知らせ is only what happened. Today's 受け箱 (the switch off) shows them as before.
+ */
+export const NOTICES_HIDDEN_KINDS: ReadonlySet<NotificationKind> = new Set(['due_tomorrow', 'morning_summary'])
+
 /** Is this notice a stop that still waits for the member (あなた待ち)? A settled one is news that it is over. */
 export const isWaitingStop = (n: Pick<NotificationItem, 'kind' | 'settled' | 'read'>) => !n.read && n.settled !== true && STOP_NOTICES[n.kind] !== undefined
 
@@ -320,9 +326,13 @@ export interface InboxView {
  * `shownElsewhere`: records another list on screen already shows (the new 受け箱's 決めること, notifications.md "The new
  * 受け箱"): a row about one of them (`record:<id>`, or a contact `contact:<id>`) is left out here — rows and counts alike —
  * so one thing is never in two places. Absent: every row, as before.
+ *
+ * `asNotices`: the new 受け箱 is on (its 「お知らせ」 is a stream of what happened, owner decision 2026-12-02, memo 58–59):
+ * `NOTICES_HIDDEN_KINDS` are no row, and a notice the server settled (its matter is over) counts as looked at — it leaves
+ * 新着 by itself for 確認したもの, a settled stop leaves あなた待ち the same way. False: today's 受け箱 exactly.
  */
 export function inboxView(source: NoticesState, meetings: readonly MeetingNews[] = [], browser?: BrowserInboxPlans, newsSince: string = INBOX_NEWS_SINCE,
-  contacts?: ContactsOfRows, shownElsewhere?: ReadonlySet<string>): InboxView {
+  contacts?: ContactsOfRows, shownElsewhere?: ReadonlySet<string>, asNotices = false): InboxView {
   const turn = source.available ? source.myTurn : { total: 0, items: [] as TurnItem[] }
   const rows = new Map<string, InboxItem>()
   const elsewhereIds: string[] = []
@@ -337,6 +347,9 @@ export function inboxView(source: NoticesState, meetings: readonly MeetingNews[]
 
   // With records off, main still hands the company's own notices (`bellOnly`): those are rows too.
   const notices = (source.available ? [...source.notices.items] : []).filter(n => !NO_ROW_NOTICES.has(n.kind))
+    .filter(n => !asNotices || !NOTICES_HIDDEN_KINDS.has(n.kind))
+    // A settled notice is over: as 「お知らせ」 it is looked at already (never 新着, never a stop); it is not marked read.
+    .map(n => (asNotices && n.settled === true && !n.read ? { ...n, read: true } : n))
     .sort((a, b) => b.createdAt.localeCompare(a.createdAt))
   // Unread first (newest first), so a row's line is its newest unread notice; read ones only find a row of their own.
   for (const n of [...notices.filter(x => !x.read), ...notices.filter(x => x.read)]) {
@@ -412,6 +425,8 @@ export function inboxView(source: NoticesState, meetings: readonly MeetingNews[]
 
 /** The title bar button's name (aria-label and tooltip alike): both counts in words, and the shortcut. */
 export const inboxButtonName = (news: number, waiting: number) => `受け箱：新着 ${news} 件・あなた待ち ${waiting} 件 (⌘J)`
+/** The same while the new 受け箱 is on: its one count, 決めること's (memo 60). */
+export const decideButtonName = (count: number) => `受け箱：決めること ${count} 件 (⌘J)`
 
 /** 99 at most, then 「99+」. */
 export const countText = (n: number) => (n > 99 ? '99+' : String(n))
