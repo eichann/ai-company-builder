@@ -2,7 +2,7 @@
 // AppShell reaches this feature only here; the feature uses today's parts (the inbox's list, the cards, the task list)
 // through what AppShell hands in, and none of them knows this one (architecture-boundaries.test.ts).
 import { useMemo, useState, type ReactNode } from 'react'
-import { decideOpenOf, fallsBackToToday, rowMarksOf, type RowMark } from '../../../../shared/decide-inbox'
+import { decideOpenOf, decideRecordIds, fallsBackToToday, rowMarksOf, type RowMark } from '../../../../shared/decide-inbox'
 import type { DecideItemView } from '../../../../../shared/types/decide-list'
 import { runCommand } from '../../../shared/commands/commands'
 import { useWorkThrough } from '../../../shared/hooks/useWorkThrough'
@@ -19,8 +19,6 @@ interface DecideSlotInput {
   destinationFrame: boolean
   /** This PC's storage (absent in a preview that keeps nothing). */
   store?: Storage
-  /** Today's 受け箱 place (the inbox slot's): drawn as it is under 「お知らせ」, its two counts beside the tab. */
-  today?: { title: string; mark?: ReactNode; render: () => ReactNode }
   /** A record's card in the middle (a やること, a 返事のお願い…), as the inbox opens one. */
   onOpenRecord: (recordId: string) => void
   /** The record shown in the middle now (its row is marked). */
@@ -34,13 +32,24 @@ export interface DecideSlot {
   menu?: { on: boolean; toggle: () => void }
   /** For the やること list while on: ⑦'s marks by record id (引き受け待ち is 決めること's ③ then). */
   taskList?: { marks: ReadonlyMap<string, RowMark> }
-  /** 受け箱's list column and its mark in the strip while on (today's place otherwise). */
-  place?: { mark?: ReactNode; render: () => ReactNode }
+  /**
+   * The records 決めること shows (and the contacts its rows open), while on: today's 受け箱 under 「お知らせ」 leaves them out
+   * (AppShell hands them to the inbox slot), so one thing is in one place. Absent: today's 受け箱 whole.
+   */
+  shownHere?: ReadonlySet<string>
+  /**
+   * 受け箱's list column and its mark in the strip while on, around today's 受け箱 place (the inbox slot's): drawn under
+   * 「お知らせ」, its two counts beside the tab. Absent: today's place as it is.
+   */
+  placeFor?: (today: TodayPlace) => { mark?: ReactNode; render: () => ReactNode }
 }
+
+/** Today's 受け箱 place as the inbox slot hands it. */
+export interface TodayPlace { title: string; mark?: ReactNode; render: () => ReactNode }
 
 const COUNT = 'rounded-full bg-selected-bg px-1.5 text-caption font-strong tabular-nums text-selected-text'
 
-export function useDecideSlot({ companyId, destinationFrame, store, today, onOpenRecord, activeRecordId }: DecideSlotInput): DecideSlot {
+export function useDecideSlot({ companyId, destinationFrame, store, onOpenRecord, activeRecordId }: DecideSlotInput): DecideSlot {
   // AppShell is keyed by company: the switch is read once for the company on screen.
   const [switchOn, setSwitchOn] = useState(() => readNewInbox(store, companyId))
   const [tab, setTab] = useState<DecideTab>('decide')
@@ -50,6 +59,7 @@ export function useDecideSlot({ companyId, destinationFrame, store, today, onOpe
   // An older server, or no 決めること for the member here: today's 受け箱 and やること, without a word.
   const on = reading && !fallsBackToToday(state)
   const marks = useMemo(() => rowMarksOf(state), [state])
+  const shownHere = useMemo(() => decideRecordIds(state), [state])
   const items = state.status === 'ready' ? state.answer.items : []
   const itemOf = (key: string) => items.find(i => i.key === key)
 
@@ -72,17 +82,18 @@ export function useDecideSlot({ companyId, destinationFrame, store, today, onOpe
     on: switchOn,
     toggle: () => { writeNewInbox(store, companyId, !switchOn); setSwitchOn(!switchOn) },
   } : undefined
-  if (!on || !today) return { on: false, menu }
+  if (!on) return { on: false, menu }
   const count = state.status === 'ready' ? state.answer.total : 0
   return {
     on, menu,
     taskList: { marks },
-    place: {
+    shownHere,
+    placeFor: today => ({
       mark: count > 0 ? <span data-decide-count className={COUNT}>{count > 99 ? '99+' : count}</span> : undefined,
       render: () => (
         <DecideInbox title={today.title} tab={tab} onTab={setTab} state={state} noticesMark={today.mark} notices={today.render}
           listKey={DECIDE_WORK_KEY} currentKey={currentKey} onOpen={(item: DecideItemView) => work.show(item.key)} />
       ),
-    },
+    }),
   }
 }

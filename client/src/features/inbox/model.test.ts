@@ -301,3 +301,22 @@ test('「返事が来ました」 (reply_arrived) is never あなた待ち — a
     assert.equal(v.news[0].stop, undefined)
   }
 })
+
+// The new 受け箱 (notifications.md "The new 受け箱"): today's 受け箱 under 「お知らせ」 leaves out what 決めること shows — one
+// thing in one place — by record id, and a contact by its id; rows and counts alike. Without the set (a fallback), every row.
+test('what 決めること shows is left out of today\'s 受け箱 (rows and counts), a contact by its id; without the set, everything', () => {
+  const s = state([turn('approval-1', 'approval', 'pending'), turn('approval-2', 'approval', 'pending')], [
+    notice('asked', 'task-a'), notice('due_changed', 'task-b'),
+    notice('reply_arrived', 'reply_request-def456', LATER),
+  ])
+  const contacts = contactsOf(contactView('checking'))
+  const keys = (v: ReturnType<typeof inboxView>) => [...v.waiting, ...v.news, ...v.moving, ...v.seen].map(r => r.key).sort()
+  const all = inboxView(s, [], undefined, INBOX_NEWS_SINCE, contacts)
+  assert.deepEqual(keys(all), ['contact:interaction-abc123', 'record:approval-1', 'record:approval-2', 'record:task-a', 'record:task-b'])
+  const deduped = inboxView(s, [], undefined, INBOX_NEWS_SINCE, contacts, new Set(['approval-1', 'task-a', 'interaction-abc123']))
+  assert.deepEqual(keys(deduped), ['record:approval-2', 'record:task-b'])
+  assert.deepEqual(deduped.counts, { ...all.counts, waiting: all.counts.waiting - 1, news: all.counts.news - 2 })
+  assert.equal(deduped.newsNoticeIds.length, 1, '「すべて確認した」 marks only what is shown here')
+  // Undefined (決めること unavailable: an older server, records off): today's 受け箱 whole.
+  assert.deepEqual(keys(inboxView(s, [], undefined, INBOX_NEWS_SINCE, contacts, undefined)), keys(all))
+})
