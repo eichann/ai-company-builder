@@ -105,6 +105,7 @@ import { LinkToTaskDialog } from '../features/tasks/components/LinkToTaskDialog'
 import { linkFileToTask, linkMeetingBundle, makeExistingBundlePrivate } from '../features/tasks/api'
 import { TaskCard } from '../features/tasks/components/TaskCard'
 import { PreparedMailCard } from '../features/chat/components/PreparedMailCard'
+import { ContactMessage } from '../features/threads/components/ContactMessage'
 import { VoiceInputControl } from '../features/chat/components/VoiceInputControl'
 import { ApprovalCard } from '../features/chat/components/ApprovalCard'
 import { BrowserPlanCard } from '../features/browser-plans/components/BrowserPlanCard'
@@ -684,6 +685,10 @@ export function AppShell({ bottomPanel, inboxNewsSince }: AppShellProps = {}) {
     onOpenJobs: () => { if (!showSettings) setSettingsFocus({ tab: 'jobs', at: Date.now() }); setShowSettings(true) },
     renderApprovalCard: (id, onDone) => approvalCard(id, '', onDone),
     renderMailDraft: (id, onDone) => currentCompany ? <PreparedMailCard key={id} companyId={currentCompany.id} messageId={id} onDone={onDone} /> : null,
+    // 「連絡」1枚 (small-fix memo 51): the message that came at its top, read now with the member's own connection and
+    // never kept, and the AI's draft as the reply box under it (its ［送る］ the card's main press).
+    renderContactMessage: id => currentCompany ? <ContactMessage key={id} companyId={currentCompany.id} interactionId={id} /> : null,
+    renderContactDraft: (id, onSent) => currentCompany ? <PreparedMailCard key={id} companyId={currentCompany.id} messageId={id} onDone={onSent} replyBox /> : null,
     // 「ブラウザ操作」's plans: main decides (the switch is per PC, agent-browser.md "This PC's opt-in"); switched off,
     // `browserPlans:list` answers empty and asks the server nothing, so there is no row.
     browserPlans: currentCompany ? { list: listBrowserPlans, renderCard: (id, onDone) => <BrowserPlanCard key={id} companyId={currentCompany.id} planId={id} onDone={onDone} />, planStates: PLAN_STATES } : undefined,

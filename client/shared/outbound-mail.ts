@@ -34,6 +34,14 @@ export const MAIL_WORDS = {
   slackWhere: '元の Slack のスレッドに、あなたとして返します。',
   slackSent: 'Slack に返事を送りました。',
   sendButton: '確かめて送る',
+  /** The reply box under a 連絡 (its text is edited in place, so ［送る］ is the one press). */
+  sendNow: '送る',
+  replyBoxLabel: '返事（ここで直せます。送るのは、この文です）',
+  replyBoxName: '返事の本文',
+  editRecipients: '宛先・件名を直す',
+  replyBoxNoUndoMail: '送ったメールは取り消せません。',
+  replyBoxNoUndo: '送った返事は取り消せません。',
+  replyBoxChangedKept: '下書きがほかの所（AI など）で変わりました。箱には、あなたが直した文を残しています。このまま［送る］と、箱の文で送ります。',
   confirmTitle: '送る前に、もう一度確かめてください',
   confirmNote: '中身が変わっていないことを確かめて送ります。送ったメールは取り消せません。',
   confirmSend: 'この内容で送る',
@@ -67,6 +75,16 @@ export const MAIL_WORDS = {
   resendButton: 'それでも送る',
   dontSend: '送らない',
 } as const
+
+/**
+ * Whether the reply box's ［送る］ goes through the confirm step instead of sending at once (independent review of #1077):
+ * whatever that step warns of — 「返事を待つ」 offered, more links than the version the box started from, files attached,
+ * an address the company has not written to before. `before`: the draft as shown when ［送る］ was pressed.
+ */
+export function replyNeedsConfirm(before: OutboundMailView, shown: OutboundMailView): boolean {
+  return !!shown.awaitReply || shown.linkCount > before.linkCount || (shown.attachments?.length ?? 0) > 0
+    || [...shown.to, ...shown.cc].some(r => r.firstTime)
+}
 
 /** `1234567` → 「1.2 MB」 (the card's size of a file). */
 export function fileSizeLabel(bytes: number): string {

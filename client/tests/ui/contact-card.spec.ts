@@ -41,21 +41,102 @@ test('only the buttons the server allows: ［返した］ to reply, ［済んだ
   await expect(card(page).getByRole('button', { name: 'その他の操作' })).toHaveCount(0)
 })
 
-test('with a draft the main button checks and sends it; ［ほかで返した］ is beside it and ends both in one press, no dialog (small-fix memo 52)', async ({ page }) => {
-  await openPreview(page, 'inbox', { contact: 'draft' })
+test('with a draft the card shows the message that came and the AI\'s draft in a reply box whose ［送る］ is the main button; ［ほかで返した］ is beside it and ends both in one press, no dialog (small-fix memo 51, 52)', async ({ page }) => {
+  const state = await openPreview(page, 'inbox', { contact: 'draft' })
   await openCard(page)
-  await expect(card(page).getByRole('button', { name: '返した', exact: true })).toHaveCount(0)
-  await card(page).getByRole('button', { name: '下書きを確かめて送る' }).click()
-  // The draft's own card (only it sends); nothing was finished.
-  await expect(page.getByRole('region', { name: '送るメールの下書き', exact: true })).toBeVisible()
+  // The message itself, read now: who, and its words (small-fix memo 51: the card was nearly empty).
+  const message = card(page).getByRole('region', { name: '来た連絡' })
+  await expect(message).toContainText('鈴木 一郎 <suzuki@a-corp.example>')
+  await expect(message).toContainText('件名：見積のご相談')
+  await expect(message.getByLabel('来た連絡の本文')).toContainText('20名分の見積をいただけますでしょうか')
+  // The draft right under it, editable where it is; ［送る］ is the one primary press — no second way to the draft.
+  await expect(card(page).getByRole('textbox', { name: '返事の本文' })).toHaveValue(/金曜日までにお送りします/)
+  await expect(card(page).getByRole('button', { name: '送る', exact: true })).toBeEnabled()
+  for (const name of ['下書きを確かめて送る', '返した', '確かめて送る']) await expect(card(page).getByRole('button', { name, exact: true })).toHaveCount(0)
+  await expect(card(page).getByRole('button', { name: '経緯を見る' })).toBeVisible()
   await expect(page.locator('#acted')).toHaveText('')
 
-  await openPreview(page, 'inbox', { contact: 'draft' })
-  await openCard(page)
   await card(page).getByRole('button', { name: 'ほかで返した', exact: true }).click()
   await expect(page.getByRole('dialog')).toHaveCount(0)
   await expect(page.locator('#acted')).toHaveText('finish {"interaction":{"expectedVersion":7},"replyRequest":{"id":"reply_request-prev01a","expectedVersion":4,"action":"replied_elsewhere"}}')
   await expect(notice(page)).toContainText('「A社 見積のご相談」を片づけました。次の件です')
+  expectNoPageErrors(state)
+})
+
+test('what the member wrote in the reply box is what is sent: the edit is saved as a new version and the send carries that version\'s hash; then the next row comes (small-fix memo 51)', async ({ page }) => {
+  const state = await openPreview(page, 'inbox', { contact: 'draft' })
+  await openCard(page)
+  await card(page).getByRole('textbox', { name: '返事の本文' }).fill('鈴木様\n\n見積は木曜日にお送りします。\n\n阿部')
+  await card(page).getByRole('button', { name: '送る', exact: true }).click()
+  await expect(page.locator('#acted')).toHaveText(`edit {"expectedVersion":2,"body":"鈴木様\\n\\n見積は木曜日にお送りします。\\n\\n阿部"}|send sha256:${'d5'.repeat(32)}`)
+  await expect(notice(page)).toContainText('「A社 見積のご相談」を片づけました。次の件です')
+  await expect(page.locator('#opened')).toHaveText('record task-asked0001')
+  expectNoPageErrors(state)
+
+  // Not changed: sent as it is, with the hash of the version shown (no new version).
+  await openPreview(page, 'inbox', { contact: 'draft' })
+  await openCard(page)
+  await card(page).getByRole('button', { name: '送る', exact: true }).click()
+  await expect(page.locator('#acted')).toHaveText(`send sha256:${'c4'.repeat(32)}`)
+})
+
+test('a draft changed elsewhere while the card is open: an untouched box shows the new text and the next ［送る］ sends that version as it is; an edited box meets the server\'s refusal without the draft, reads it again, keeps the member\'s text and says so (Codex review, independent review of #1077)', async ({ page }) => {
+  const state = await openPreview(page, 'inbox', { contact: 'draft', changed: '1' })
+  await openCard(page)
+  const box = card(page).getByRole('textbox', { name: '返事の本文' })
+  await card(page).getByRole('button', { name: '送る', exact: true }).click()
+  await expect(box).toHaveValue(/見積は明日お送りします/)
+  await card(page).getByRole('button', { name: '送る', exact: true }).click()
+  // No edit of the old text over the new version: the new version is sent as it is.
+  await expect(page.locator('#acted')).toHaveText(`send sha256:${'c4'.repeat(32)}|send sha256:${'e6'.repeat(32)}`)
+  expectNoPageErrors(state)
+
+  await openPreview(page, 'inbox', { contact: 'draft', changed: '1' })
+  await openCard(page)
+  await box.fill('鈴木様\n\n見積は木曜日にお送りします。')
+  await card(page).getByRole('button', { name: '送る', exact: true }).click()
+  // Refused as stale (the server sends no draft): read again, the member's words kept and the change said.
+  await expect(card(page).getByRole('status')).toContainText('箱には、あなたが直した文を残しています')
+  await expect(box).toHaveValue(/木曜日/)
+  // The next press is an edit on the version now held, then the send of that version.
+  await card(page).getByRole('button', { name: '送る', exact: true }).click()
+  await expect(page.locator('#acted')).toHaveText(`edit {"expectedVersion":2,"body":"鈴木様\\n\\n見積は木曜日にお送りします。"}|edit {"expectedVersion":3,"body":"鈴木様\\n\\n見積は木曜日にお送りします。"}|send sha256:${'d5'.repeat(32)}`)
+})
+
+test('what the confirm step warns of still goes through it: a link added, a file attached, an address written to for the first time; nothing of these → one press (independent review of #1077)', async ({ page }) => {
+  const state = await openPreview(page, 'inbox', { contact: 'draft' })
+  await openCard(page)
+  await expect(card(page)).toContainText('送ったメールは取り消せません。')
+  await card(page).getByRole('textbox', { name: '返事の本文' }).fill('鈴木様\n\n資料: https://example.com/doc')
+  await card(page).getByRole('button', { name: '送る', exact: true }).click()
+  // Saved, not sent: the confirm step shows the mail again with its link warning.
+  await expect(card(page)).toContainText('送る前に、もう一度確かめてください')
+  await expect(card(page)).toContainText('本文にリンクが 1 つあります')
+  await expect(page.locator('#acted')).toHaveText('edit {"expectedVersion":2,"body":"鈴木様\\n\\n資料: https://example.com/doc"}')
+  await card(page).getByRole('button', { name: 'この内容で送る' }).click()
+  await expect(page.locator('#acted')).toHaveText(`edit {"expectedVersion":2,"body":"鈴木様\\n\\n資料: https://example.com/doc"}|send sha256:${'d5'.repeat(32)}`)
+  expectNoPageErrors(state)
+
+  for (const risky of ['first', 'files']) {
+    await openPreview(page, 'inbox', { contact: 'draft', risky })
+    await openCard(page)
+    await card(page).getByRole('button', { name: '送る', exact: true }).click()
+    await expect(card(page).getByRole('button', { name: 'この内容で送る' })).toBeVisible()
+    await expect(page.locator('#acted')).toHaveText('')
+  }
+})
+
+test('the message is shown only to someone who may read the 連絡: the server\'s 404 draws nothing, a reading turned off says why (small-fix memo 51)', async ({ page }) => {
+  const state = await openPreview(page, 'inbox', { contact: 'draft', reader: 'no' })
+  await openCard(page)
+  await expect(card(page).getByRole('textbox', { name: '返事の本文' })).toBeVisible()
+  await expect(card(page).getByRole('region', { name: '来た連絡' })).toHaveCount(0)
+  await expect(card(page)).not.toContainText('見積をいただけますでしょうか')
+  expectNoPageErrors(state)
+
+  await openPreview(page, 'inbox', { contact: 'draft', thread: 'off' })
+  await openCard(page)
+  await expect(card(page).getByRole('region', { name: '来た連絡' })).toContainText('受信を読む がオフのため、元のメールを読めません。')
 })
 
 test('［返事は要らなくなった］ is one press with no dialog (the app writes 「返事は要らない」); ［わけを書いて返事をしない］ sends the reason written (small-fix memo 52)', async ({ page }) => {
@@ -92,19 +173,6 @@ test('Esc that closes the card’s 「…」 menu stops there: the focus stays o
   // The next Esc is the card's: back to its row.
   await page.keyboard.press('Escape')
   await expect(row(page).locator('[data-work-row]')).toBeFocused()
-  expectNoPageErrors(state)
-})
-
-test('the draft opened from a contact keeps its place in the list: 「4 / 8」 and ［次の件］ stay, and once sent the next row comes (Codex review)', async ({ page }) => {
-  const state = await openPreview(page, 'inbox', { contact: 'draft' })
-  await openCard(page)
-  await card(page).getByRole('button', { name: '下書きを確かめて送る' }).click()
-  const draft = page.getByRole('region', { name: '送るメールの下書き', exact: true })
-  await expect(draft.getByRole('group', { name: '一覧の何件目か' })).toContainText(/^\d+ \/ \d+/)
-  await expect(draft.getByRole('button', { name: '次の件' })).toBeEnabled()
-  await draft.getByRole('button', { name: '（見本）送った' }).click()
-  await expect(notice(page)).toContainText('「A社 見積のご相談」を片づけました。次の件です')
-  await expect(page.locator('#opened')).toHaveText('record task-asked0001')
   expectNoPageErrors(state)
 })
 

@@ -494,7 +494,7 @@ pressing each record's own action.
   the 返事のお願い kept showing it; `contactStore.test.ts`); `contactPress.ts` (a press and its undo, era-bound:
   an answer after a company change or a sign-out says nothing and reads nothing); `hooks/useContacts.ts` (the reads
   start from the subscription, no effect); `components/ContactCard.tsx` (props in: the store, the ports, `nameOf`,
-  `onOpenTask` / `onCheckDraft` / `onOpenRecord` — it knows no frame; `useInboxSlot` puts it beside the inbox's list in
+  `onOpenTask` / `onCheckDraft` / `onOpenRecord`, and `renderMessage` / `renderDraft` composed by AppShell — it knows no frame; `useInboxSlot` puts it beside the inbox's list in
   the classic frame and in the middle's inbox tab in the destination frame, region 「連絡」, `notifications.md` "Working
   through the inbox"). **「連絡」 is no feature of its own** (owner decision 2026-11-28): the inbox feature declares two
   destinations (`features/inbox/destinations.ts`, `INBOX_DESTINATION` / `CONTACT_DESTINATION`), and 連絡 is the same list
@@ -503,7 +503,8 @@ pressing each record's own action.
   versions, `pressUndo`, era-bound) and the next row takes the card's place; the list's ［取り消す］ says the undo's words
   (the Gmail line included) and shows the contact again. Without it the card says what happened and offers ［取り消す］ itself.
 - **Buttons follow `may` only** (owner decision 11/28): 返事が要る / AI が下書き中 ［返した］ (`replied_elsewhere`); a draft →
-  ［下書きを確かめて送る］ (opens the mail draft's own card, which alone sends; in the inbox it keeps the contact's row — 「4 / 8」,
+  the draft drawn **in the card as its reply box** (small-fix memo 51, below; `contactLook(…, draftsInline)`: no
+  ［下書きを確かめて送る］ then, the box's ［送る］ is the main press; without `renderDraft` the older button opens the mail draft's own card, which alone sends; in the inbox it keeps the contact's row — 「4 / 8」,
   ［前の件］［次の件］ — and once sent or thrown away the next row comes, `contact-card.spec.ts` 「the draft opened from a contact…」) with ［ほかで返した］ beside it (one press, the draft not sent; small-fix memo 52: not hidden in 「…」);
   返事待ち ［済んだ（もう待たない）］ and 確かめ中 ［済んだ］ (`close`); 「…」 ［返事は要らなくなった］ (`drop`) is **one press with no
   dialog**: the app sends the note 「返事は要らない」 (`NO_REPLY_NOTE`; the type still requires a note on `drop` and the server
@@ -527,8 +528,22 @@ pressing each record's own action.
   `inbox:contactArchived(companyId, interactionId, afterVersion)` reads `GET /records/item/:id/history` with the session and
   `archiveStays` (`client/shared/contact-card.ts`) looks for an `archived_there` by `INBOX_ACTOR` after the finish's own entry
   and not taken back; asked only when the contact's part was in the undo; not known → no line. Tests:
-  `contact-ipc.test.ts`, `contactPress.test.ts`, `contact-card.spec.ts` (`?contact=archived`). ［詳しく見る］ opens the 来た連絡's record card. A contact with no
+  `contact-ipc.test.ts`, `contactPress.test.ts`, `contact-card.spec.ts` (`?contact=archived`). ［経緯を見る］ (was ［詳しく見る］) opens the 来た連絡's record card, where its 経緯 is. A contact with no
   返事のお願い has no button here (its ［済んだ］ / ［取り込まない］ stay on the record card).
+- **The message and the reply on the card** (small-fix memo 51, owner 2026-12-01: the card showed only a title and a
+  button): top to bottom the title, **the message that came** (`features/threads/components/ContactMessage.tsx`, composed
+  by AppShell as `renderContactMessage` → `ContactCard` `renderMessage`: `threads:get` of the 連絡 — the same read as the
+  record card's 元のスレッド, `outbound-mail.md` "Replies": read now with the member's own connection, the server's 404 for
+  anyone who may not read the 連絡 draws nothing, not readable now → the server's sentence why; the other side's newest
+  message (`incomingMessageOf`, never the member's own reply) with sender, time, subject and text, the rest of the thread
+  opened in place; **nothing stored, nothing logged**, no new route or column), then 返事 with **the draft as an editable
+  reply box** (`renderContactDraft` → `PreparedMailCard replyBox`: the body edited where it is shown, ［送る］ the one
+  primary button — a changed body is saved as a new version first and the send carries that version's hash, so what the
+  box holds is what goes; the server's send checks are unchanged; a draft changed elsewhere meanwhile (the AI) → an untouched box shows the new text, an edited one is kept and the member told, never the old text sent unseen — the server refuses a stale edit (`VERSION_CONFLICT`) without the draft, so the card reads it again (`outboundMail:get`); ［宛先・件名を直す］ and ［捨てる］ beside it, 「送ったメールは取り消せません。」 under them; what the confirm step warns of still goes through it (`replyNeedsConfirm`: 「返事を待つ」 offered, more links than before, a file, an address written to for the first time), as does an earlier send on the same source), ［ほかで返した］
+  and 「…」 as before, then the やること and ［経緯を見る］. Sent (known result) or thrown away → the contact is read again and
+  the next row comes (`onFinished(null)`: nothing to take back). Tests: `contactModel.test.ts` 「drafts shown in the
+  card…」, `tests/contact-message.test.ts`, `contact-card.spec.ts` (the message and the box, the edited text is what is
+  sent with the new version's hash, the 404 draws no message, a reading turned off says why) — mutation-checked.
 - **One row** (`model.ts`): a notice about an `interaction` or a `reply_request` whose contact the store has read becomes
   the row `contact:<interaction id>` (`asContact`: source 「連絡」, the contact's title, `openContact`); its badge is the
   card's status; a contact whose reply is over with a やること open is put in 「確認したもの」. The contacts read are the

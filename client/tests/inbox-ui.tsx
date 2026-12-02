@@ -27,6 +27,9 @@ import { useInboxSlot } from '../src/features/inbox/hooks/useInboxSlot'
 import { BottomPanel } from '../src/features/workspace/components/BottomPanel'
 import { ApprovalCard } from '../src/features/chat/components/ApprovalCard'
 import { PreparedMailCard } from '../src/features/chat/components/PreparedMailCard'
+import { ContactMessage } from '../src/features/threads/components/ContactMessage'
+import type { ThreadView } from '../shared/threads'
+import type { OutboundMailView } from '../../shared/types/outbound-mail'
 import { BrowserPlanCard } from '../src/features/browser-plans/components/BrowserPlanCard'
 import { listBrowserPlans } from '../src/features/browser-plans/api'
 import { planStatesVersion, subscribePlanStates } from '../src/features/browser-plans/planStore'
@@ -167,6 +170,36 @@ function sceneContact(scene: string): ContactView {
   return { interaction, replyRequests: [reply], tasks: [] }
 }
 let contactNow: ContactView | null = CONTACT ? sceneContact(CONTACT) : null
+// The message that came, read now through the member's own connection (small-fix memo 51; outbound-mail.md "Replies"):
+// `&reader=no` — the server answers the thread as missing (someone else's owner-only 連絡): nothing is drawn;
+// `&thread=off` — the member's mail reading is off: the server's sentence why. Synthetic data only.
+const contactThread: ThreadView = {
+  recordId: IID, interactionId: IID, channel: 'email', more: false, unavailable: null, replies: [],
+  messages: [
+    { id: 'gm-1', fromName: '鈴木 一郎', fromAddress: 'suzuki@a-corp.example', to: ['me@div.example'], cc: [], at: '2026-12-01T01:30:00Z', subject: '見積のご相談',
+      text: '阿部様\n\nいつもお世話になっております。\n来月の研修について、20名分の見積をいただけますでしょうか。\n今週中にいただけると助かります。\n\n鈴木', truncated: false, mine: false },
+  ],
+}
+const CONTACT_DRAFT_ID = 'outbound_message-prev01a'
+// `&risky=first|files`: the reply goes to an address never written to before, or carries a file (the confirm step).
+const RISKY = params.get('risky')
+const contactDraft: OutboundMailView = {
+  id: CONTACT_DRAFT_ID, state: 'draft', version: 2, hash: `sha256:${'c4'.repeat(32)}`, channel: 'email', interactionId: IID, from: 'me@div.example',
+  to: [{ ref: `r${'9'.repeat(24)}`, email: 'suzuki@a-corp.example', name: '鈴木 一郎', source: 'thread', firstTime: false }], cc: [],
+  subject: 'Re: 見積のご相談', body: '鈴木様\n\nお問い合わせありがとうございます。\n20名分の見積を、金曜日までにお送りします。\n\n阿部',
+  bodyDeleted: false, linkCount: 0, meetingId: null, bundleId: null, sentAt: null, providerMessageId: null, lastChangedBy: 'ai', updatedAt: '2026-12-01T02:00:00Z',
+  ...(RISKY === 'files' ? { attachments: [{ name: '見積書.pdf', size: 52_000, sha256: 'a'.repeat(64), bytesDeleted: false }] } : {}),
+}
+if (RISKY === 'first') contactDraft.to = [{ ...contactDraft.to[0], firstTime: true }]
+/** The draft as the fake server holds it now. */
+let draftOnServer = contactDraft
+// `&changed=1`: the AI rewrites the draft (version 3) as soon as the member presses something on the card.
+let rewritten = false
+function aiRewrites() {
+  if (params.get('changed') !== '1' || rewritten) return
+  rewritten = true
+  draftOnServer = { ...contactDraft, version: 3, hash: `sha256:${'e6'.repeat(32)}`, body: '鈴木様\n\n見積は明日お送りします。\n\n阿部' }
+}
 // `&firstread=offline`: the contact's reads fail (not reached) until `window.__acbInbox.reconnect()` (then an `online` event).
 let contactOffline = params.get('firstread') === 'offline'
 let contactBefore: ContactView | null = null
@@ -262,8 +295,34 @@ function Preview() {
       setTimeout(() => changed.emit({ companyId }), 0)
       return { success: true, approval: { ...view, id, state: 'approved', viewerMayApprove: false, outcome: { at: FIXED(1), by: 'u-me', onBehalfOf: null, note: '承認します', resultOperationId: 'op-2' } } } as never
     },
-    getOutboundMail: async () => ({ success: false, offline: false, code: null, error: '（見本）下書きは、このページでは読み込みません。' }),
-    sendOutboundMail: async () => { setActed('send'); return { success: false, offline: true, error: '（見本）' } as never },
+    getOutboundMail: async (_companyId, id) => (CONTACT && id === CONTACT_DRAFT_ID
+      ? { success: true, draft: draftOnServer }
+      : { success: false, offline: false, code: null, error: '（見本）下書きは、このページでは読み込みません。' }),
+    // The contact's reply box, answered as the server does: an edit on the version it holds is a new version (a new
+    // hash), a stale one is refused WITHOUT the draft (VERSION_CONFLICT); a send of another hash is refused with the
+    // current draft (CONTENT_CHANGED). What reached main shows in `#acted`.
+    updateOutboundMail: async (_companyId, id, edit) => {
+      aiRewrites()
+      setActed(a => [a, `edit ${JSON.stringify(edit)}`].filter(Boolean).join('|'))
+      if (edit.expectedVersion !== draftOnServer.version) {
+        return { success: false, offline: false, code: 'VERSION_CONFLICT', error: 'ほかの変更が先にありました。もう一度読み込んでください。' }
+      }
+      const body = edit.body ?? draftOnServer.body ?? ''
+      draftOnServer = { ...draftOnServer, id, version: edit.expectedVersion + 1, body, hash: `sha256:${'d5'.repeat(32)}`, linkCount: (body.match(/https?:\/\//g) ?? []).length, lastChangedBy: 'human' }
+      return { success: true, draft: draftOnServer }
+    },
+    sendOutboundMail: async (_companyId, id, hash) => {
+      if (id !== CONTACT_DRAFT_ID) { setActed('send'); return { success: false, offline: true, error: '（見本）' } as never }
+      aiRewrites()
+      setActed(a => [a, `send ${hash}`].filter(Boolean).join('|'))
+      if (hash !== draftOnServer.hash) return { success: false, offline: false, code: 'CONTENT_CHANGED', error: '内容が変わりました。もう一度確かめてください。', draft: draftOnServer }
+      return { success: true, outcome: 'sent', draft: { ...draftOnServer, state: 'sent', sentAt: '2026-12-01T02:10:00Z', providerMessageId: 'gm-2' } }
+    },
+    getRecordThread: async (_companyId, recordId) => {
+      if (params.get('reader') === 'no' || recordId !== IID) return { success: false, none: true }
+      if (params.get('thread') === 'off') return { success: true, thread: { ...contactThread, messages: [], unavailable: { reason: 'turned-off', text: '受信を読む がオフのため、元のメールを読めません。設定の「AI に任せること」でオンにできます。', allow: null } } }
+      return { success: true, thread: contactThread }
+    },
     getContact: async (_companyId, id) => {
       if (contactOffline) return { success: false, gone: false, offline: true, error: 'サーバーにつながりません' }
       return contactNow && (id === IID || id === RID) ? { success: true, contact: contactNow } : { success: false, gone: true }
@@ -286,6 +345,9 @@ function Preview() {
     renderMailDraft: (id, onDone) => CONTACT === 'draft'
       ? <button type="button" onClick={onDone}>（見本）送った</button>
       : <PreparedMailCard key={id} companyId="co-preview" messageId={id} onDone={onDone} />,
+    // As AppShell composes 「連絡」1枚: the message that came on top, the draft as the reply box.
+    renderContactMessage: id => <ContactMessage key={id} companyId="co-preview" interactionId={id} />,
+    renderContactDraft: (id, onSent) => <PreparedMailCard key={id} companyId="co-preview" messageId={id} onDone={onSent} replyBox />,
     browserPlans: params.get('plans') === '1' ? { list: listBrowserPlans, renderCard: (id, onDone) => <BrowserPlanCard key={id} companyId="co-preview" planId={id} onDone={onDone} />, planStates: PLAN_STATES } : undefined,
     memberName: id => (id === 'u-tanaka' ? '田中' : null),
   })

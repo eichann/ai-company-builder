@@ -1,4 +1,4 @@
-import { useRef, useState } from 'react'
+import { useRef, useState, type ReactNode } from 'react'
 import { ArrowCounterClockwise, CheckSquare, Square } from '@phosphor-icons/react'
 import { Button, StatusBadge, type StatusBadgeVariant } from '../../../shared/ui/primitives'
 import { MoreMenu } from '../../../shared/ui/MoreMenu'
@@ -28,8 +28,18 @@ interface Props {
   onOpenTask: (taskId: string) => void
   /** ［下書きを確かめて送る］: the draft's own card (only it sends). */
   onCheckDraft: (draftId: string) => void
-  /** ［詳しく見る］: the 来た連絡's record card (who, where, 経緯). */
+  /** ［経緯を見る］: the 来た連絡's record card, where its 経緯 is (the message and the reply are on this card). */
   onOpenRecord: (recordId: string) => void
+  /**
+   * The message that came, read now through the member's own connection and never kept (small-fix memo 51), drawn at the
+   * top — composed by AppShell (features/threads), as this feature imports no other. Absent: not drawn.
+   */
+  renderMessage?: (interactionId: string) => ReactNode
+  /**
+   * The reply draft as an editable reply box whose ［送る］ sends it (the mail card, features/chat), under the message.
+   * `onSent`: sent with a known result, or thrown away. Absent: ［下書きを確かめて送る］ opens the draft's own card instead.
+   */
+  renderDraft?: (draftId: string, onSent: () => void) => ReactNode
   era?: EraPort
   /**
    * A finish here was written (both parts, or the one there was): where the card is worked through a list, the next one —
@@ -43,11 +53,12 @@ const TONE: Record<ContactTone, StatusBadgeVariant> = { info: 'info', ai: 'ai', 
 
 /**
  * 「連絡」1枚 (inbox.md "One contact", owner decision 2026-11-28 「5番」): a 来た連絡 and its 返事のお願い as one card — the state
- * in one line, the reply (who, by when, the draft), the やること made from it, and one main button that ends the reply and
- * the contact together (both or neither: the server's). Only the buttons the server says the member may press are shown.
+ * in one line, the message that came, the reply (who, by when, the draft as an editable reply box whose ［送る］ is the main
+ * press: small-fix memo 51), the やること made from it, and the buttons that end the reply and the contact together (both or
+ * neither: the server's). Only the buttons the server says the member may press are shown.
  * Knows no frame: it is drawn wherever it is placed (the inbox's card window today, the 連絡 destination later).
  */
-export function ContactCard({ companyId, contactId, store, readKey, writes, reads, nameOf, onOpenTask, onCheckDraft, onOpenRecord, era, onFinished }: Props) {
+export function ContactCard({ companyId, contactId, store, readKey, writes, reads, nameOf, onOpenTask, onCheckDraft, onOpenRecord, renderMessage, renderDraft, era, onFinished }: Props) {
   const entry = useContacts(store, companyId, [`${contactId}@${readKey}`]).get(contactId)
   const [busy, setBusy] = useState(false)
   const [said, setSaid] = useState<ContactSaid | null>(null)
@@ -59,7 +70,7 @@ export function ContactCard({ companyId, contactId, store, readKey, writes, read
   if (entry.kind === 'gone') return <p className="text-small text-text-muted">この連絡は見つからないか、見られなくなりました。</p>
   if (entry.kind === 'failed') return <p role="alert" className="text-small text-danger-text">{entry.error}</p>
   const view = entry.view
-  const look = contactLook(view, nameOf)
+  const look = contactLook(view, nameOf, !!renderDraft)
   const reread = () => store.refresh(companyId, contactId)
 
   const run = async (work: () => Promise<void>) => {
@@ -103,6 +114,12 @@ export function ContactCard({ companyId, contactId, store, readKey, writes, read
       era, say: setSaid, reread, stillArchived: after => contactMailStaysArchived(companyId, view.interaction.id, after, reads),
     })
   })
+  // The reply box's send (or its draft thrown away): the 返事のお願い moves on the server; where the card is worked through
+  // a list the next row comes, as after the draft's own card (nothing to take back: a send cannot be).
+  const draftDone = () => {
+    reread()
+    if (onFinished) onFinished(null)
+  }
   const press = (b: ContactButton) => {
     if (b.kind === 'checkDraft') onCheckDraft(b.draftId)
     else if (b.asksReason) setAsking(b)
@@ -116,11 +133,14 @@ export function ContactCard({ companyId, contactId, store, readKey, writes, read
         <StatusBadge variant={TONE[look.status.tone]}>{look.status.word}</StatusBadge>
       </div>
 
+      {renderMessage?.(view.interaction.id)}
+
       {(look.reply || look.others.length > 0) && (
         <section aria-label="返事" className="flex flex-col gap-1">
           <h4 className="text-small font-strong text-text-muted">返事</h4>
           {look.reply && look.reply.lines.length > 0 && <p className="text-small text-text">{look.reply.lines.join('・')}</p>}
           {look.others.map(line => <p key={line} className="text-small text-text-muted">{line}</p>)}
+          {look.draft && renderDraft?.(look.draft, draftDone)}
         </section>
       )}
 
@@ -158,7 +178,7 @@ export function ContactCard({ companyId, contactId, store, readKey, writes, read
       {look.truncated && <p className="text-caption text-text-subtle">つながっている記録が多いため、一部だけを表示しています。</p>}
 
       <div>
-        <Button size="sm" variant="ghost" onClick={() => onOpenRecord(view.interaction.id)}>詳しく見る</Button>
+        <Button size="sm" variant="ghost" title="これまでの経緯（いつ・だれが・何をしたか）を、来た連絡のページで見ます" onClick={() => onOpenRecord(view.interaction.id)}>経緯を見る</Button>
       </div>
 
       {/* Only from ［わけを書いて返事をしない］: ［返事は要らなくなった］ itself asks nothing (small-fix memo 52). */}
