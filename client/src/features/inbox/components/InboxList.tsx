@@ -33,17 +33,18 @@ const chipLook = (on: boolean) => (on
   ? 'border-selected-border bg-selected-bg text-selected-text'
   : 'border-[color:var(--color-border)] text-text-muted hover:bg-surface-sunken hover:text-text')
 
-/** The chips in the panel's heading, and 「知らせの設定」 at the right. */
-export function InboxChips({ filter, seenCount, onFilter, onSettings }: { filter: InboxFilter; seenCount: number; onFilter: (f: InboxFilter) => void; onSettings?: () => void }) {
+/** The chips in the panel's heading, and 「知らせの設定」 at the right. `only`: the chips offered (all three by default). */
+export function InboxChips({ filter, seenCount, onFilter, onSettings, only, action }: { filter: InboxFilter; seenCount: number; onFilter: (f: InboxFilter) => void; onSettings?: () => void; only?: readonly InboxFilter[]; action?: ReactNode }) {
   return (
     <div className="flex min-w-0 items-center gap-2">
       <div role="group" aria-label="受け箱の絞り込み" className="flex min-w-0 flex-1 flex-wrap items-center gap-1.5">
-        {FILTERS.map(f => (
+        {FILTERS.filter(f => !only || only.includes(f.id)).map(f => (
           <button key={f.id} type="button" aria-pressed={filter === f.id} onClick={() => onFilter(f.id)} className={`${CHIP} ${chipLook(filter === f.id)}`}>
             {f.label}{f.id === 'seen' && <> <b className="tabular-nums">{countText(seenCount)}</b></>}
           </button>
         ))}
       </div>
+      {action}
       {onSettings && (
         <button type="button" onClick={onSettings} className="flex flex-shrink-0 items-center gap-1 rounded-control px-1.5 py-1 text-small text-text-muted hover:bg-surface-sunken hover:text-text">
           <GearSix size={12} aria-hidden /> 知らせの設定
@@ -181,6 +182,11 @@ interface ListProps {
   status?: string | null
   /** Nothing at all in this look (a first day): under 「新着」 (あなた待ち and 新着 together), one line on what comes here (`INBOX_PURPOSE`). */
   empty?: boolean
+  /**
+   * One list without section headings (the new 受け箱's 「お知らせ」: the chips above say which list it is, 決めること holds what
+   * waits for a decision): what still waits here (a stop, a mail to check…) first with its badge, then 新着. No 案2 line.
+   */
+  plain?: boolean
 }
 
 const Heading = ({ label, count, danger, children, action }: { label: string; count: number; danger?: boolean; children?: ReactNode; action?: ReactNode }) => (
@@ -207,7 +213,7 @@ function MoreRows({ left, onMore }: { left: number; onMore: () => void }) {
 }
 
 /** The inbox's rows: あなた待ち and 新着 (the 「新着」 chip), or one of them, or 確認したもの. */
-export function InboxList({ sections, totals, redCount = true, filter, elsewhere = 0, onOpenTasks, turnNotListed, unreadNotListed = 0, more, work, notice, meetingButtons, onOpen, onSeen, onButton, onUndo, undone, onAllSeen, meetingNote, error, status, empty = false }: ListProps) {
+export function InboxList({ sections, totals, redCount = true, filter, elsewhere = 0, onOpenTasks, turnNotListed, unreadNotListed = 0, more, work, notice, meetingButtons, onOpen, onSeen, onButton, onUndo, undone, onAllSeen, meetingNote, error, status, empty = false, plain = false }: ListProps) {
   const row = (item: InboxItem) => <InboxRow key={item.key} item={item} buttons={item.meetingId ? meetingButtons?.(item.meetingId) : undefined} current={work?.currentKey === item.key}
     onOpen={onOpen} onSeen={onSeen} onButton={onButton} onUndo={onUndo} undone={!!item.undo && undone.has(item.undo.noticeId)} />
   const hasMeetings = [...sections.news, ...sections.moving].some(i => i.meetingId)
@@ -217,9 +223,27 @@ export function InboxList({ sections, totals, redCount = true, filter, elsewhere
       {error && <p role="alert" className="px-3 py-2 text-small text-danger-text">{error}</p>}
       {status && !error && <p role="status" className="px-3 py-2 text-small text-success-text">{status}</p>}
       {notice}
-      {empty && filter === 'new' && <p data-inbox-purpose className="px-3 pt-3 text-small text-text-muted">{INBOX_PURPOSE}</p>}
+      {!plain && empty && filter === 'new' && <p data-inbox-purpose className="px-3 pt-3 text-small text-text-muted">{INBOX_PURPOSE}</p>}
       <div {...listAttrs}>
-        {(filter === 'new' || filter === 'waiting') && (
+        {plain && filter !== 'seen' && (
+          <section aria-label="新着">
+            {sections.waiting.length > 0 && <ul data-inbox-still>{sections.waiting.map(row)}</ul>}
+            {turnNotListed && <p className="px-3 py-1.5 text-caption text-text-subtle">あなたの番が多いため、ここにまだ出ていない送る前の確認があるかもしれません。</p>}
+            {sections.waiting.length === totals.waiting && <>
+              {hasMeetings && meetingNote}
+              {sections.news.length > 0 && <ul>{sections.news.map(row)}</ul>}
+              {sections.moving.length > 0 && <ul aria-label="進んでいるもの">{sections.moving.map(row)}</ul>}
+              {totals.waiting === 0 && totals.news === 0 && sections.moving.length === 0 && <Empty>新着はありません。全部確認しました。</Empty>}
+            </>}
+          </section>
+        )}
+        {plain && filter === 'seen' && (
+          <section aria-label="確認したもの">
+            {sections.seen.length > 0 ? <ul>{sections.seen.map(row)}</ul> : <Empty>まだありません。</Empty>}
+            {unreadNotListed > 0 && <p data-inbox-unlisted className="px-3 py-2 text-small text-text-muted">ほかに未読 {unreadNotListed} 件（古いもの）</p>}
+          </section>
+        )}
+        {!plain && (filter === 'new' || filter === 'waiting') && (
           <section aria-label="あなた待ち">
             <Heading label="あなた待ち（止まった仕事・承認・送る前の確認）" count={totals.waiting} danger={redCount && totals.waiting > 0}>
               {/* 案2 (owner decision 2026-11-28): the red count stays what is stopped; the rest of the turn is said here once. */}
@@ -233,7 +257,7 @@ export function InboxList({ sections, totals, redCount = true, filter, elsewhere
             {turnNotListed && <p className="px-3 py-1.5 text-caption text-text-subtle">あなたの番が多いため、ここにまだ出ていない承認や送る前の確認があるかもしれません。</p>}
           </section>
         )}
-        {filter === 'new' && (sections.waiting.length === totals.waiting) && (
+        {!plain && filter === 'new' && (sections.waiting.length === totals.waiting) && (
           <section aria-label="新着">
             <Heading label="新着" count={totals.news}
               action={totals.news > 0 ? <button type="button" className="text-small text-link hover:text-link-hover" onClick={onAllSeen}>すべて確認した</button> : undefined} />
@@ -242,7 +266,7 @@ export function InboxList({ sections, totals, redCount = true, filter, elsewhere
             {sections.moving.length > 0 && <ul aria-label="進んでいるもの">{sections.moving.map(row)}</ul>}
           </section>
         )}
-        {filter === 'seen' && (
+        {!plain && filter === 'seen' && (
           <section aria-label="確認したもの">
             <Heading label="確認したもの" count={totals.seen} />
             {sections.seen.length > 0 ? <ul>{sections.seen.map(row)}</ul> : <Empty>まだありません。</Empty>}

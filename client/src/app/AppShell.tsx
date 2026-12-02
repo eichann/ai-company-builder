@@ -670,6 +670,8 @@ export function AppShell({ bottomPanel, inboxNewsSince }: AppShellProps = {}) {
   })
   const inbox = useInboxSlot({
     shownElsewhere: decide.shownHere,
+    // While the new 受け箱 is on, 受け箱 is its 「お知らせ」 and とまり's area sits above both of its tabs.
+    asNotices: decide.on,
     // From a department not downloaded here (its prompt hides the middle and the list), 全社 shows what was opened.
     companyId: currentCompany?.id, notices, features,
     // The meetings (the banner on やること before 2026-11-26) are its rows, each with the minutes feature's buttons.
@@ -826,7 +828,7 @@ export function AppShell({ bottomPanel, inboxNewsSince }: AppShellProps = {}) {
     }),
     // 受け箱 and 連絡: the destination frame's only (the classic frame keeps the bottom panel).
     ...(inbox?.places ?? []).map(place => (decide.placeFor && place.destination.id === INBOX_DESTINATION_ID
-      ? { ...place, ...decide.placeFor({ title: place.destination.title(), mark: place.mark, render: place.render }) } : place)).map(place => leftPanel(place.destination, {
+      ? { ...place, ...decide.placeFor({ title: place.destination.title(), mark: place.mark, render: place.render, top: place.top }) } : place)).map(place => leftPanel(place.destination, {
       visible: frame === 'destinations', mark: place.mark, render: place.render, companyWide: true, className: 'flex',
     })),
     ...plugins.tabs,

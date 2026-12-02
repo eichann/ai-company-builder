@@ -623,6 +623,7 @@ if (MANUAL && params.get('tasks') === 'manual') {
 }
 // ?inbox=1: the real inbox (I1) from a turn and a notice main read (records on, no task list here).
 // ?inbox=work: two approvals to work through, the real approval card (its 「承認する」 lands: the request leaves the turn).
+// &stop=1: also a scheduled job that stopped (a stop of あなた待ち, which 決めること does not show).
 if (params.get('inbox') === '1' || params.get('inbox') === 'work') {
   const notices = emitter<{ companyId: string }>()
   let read = false
@@ -630,6 +631,11 @@ if (params.get('inbox') === '1' || params.get('inbox') === 'work') {
     ? [{ id: 'approval-0000aa', title: '金額の変更' }, { id: 'approval-0000bb', title: '値引きの承認' }]
     : [{ id: 'approval-0000aa', title: '金額の変更' }]
   let pending = approvals.map(a => a.id)
+  // `&stop=1`: also a scheduled job that stopped (あなた待ち; 決めること never shows it), done by its ［済んだ］.
+  const stops = params.get('stop') === '1'
+    ? [{ id: 'n-stop', kind: 'job_failed' as const, recordId: '', recordType: '', recordTitle: '', version: 0, text: '定期の仕事「週報のまとめ」で、やることを作れませんでした', createdAt: new Date().toISOString() }]
+    : []
+  let stopRead = false
   const approvalView = (id: string) => ({
     id, state: pending.includes(id) ? 'pending' : 'approved', recordVersion: 1, pluginId: 'hubspot', operation: 'update_deal',
     operationLabel: '案件の欄を HubSpot に書き戻す', systemLabel: 'HubSpot', recordId: 'deal-preview01', recordTitle: approvals.find(a => a.id === id)?.title ?? '',
@@ -654,10 +660,14 @@ if (params.get('inbox') === '1' || params.get('inbox') === 'work') {
     getNotificationsState: async () => ({
       available: true,
       myTurn: { total: pending.length, items: approvals.filter(a => pending.includes(a.id)).map(a => ({ id: a.id, type: 'approval', title: a.title, state: 'pending', due: null })) },
-      notices: { available: true, unread: read ? 0 : 1, items: [{ id: 'n-1', kind: 'request_done', recordId: 'task-done0001', recordType: 'task', recordTitle: '見積書の確認', version: 2, text: '佐藤さんが「見積書の確認」を完了にしました', createdAt: new Date().toISOString(), read }] },
+      notices: { available: true, unread: (read ? 0 : 1) + (stopRead ? 0 : stops.length), items: [
+        { id: 'n-1', kind: 'request_done', recordId: 'task-done0001', recordType: 'task', recordTitle: '見積書の確認', version: 2, text: '佐藤さんが「見積書の確認」を完了にしました', createdAt: new Date().toISOString(), read },
+        ...stops.map(n => ({ ...n, read: stopRead })),
+      ] },
     }),
-    markNotificationsRead: async (companyId: string) => {
-      read = true
+    markNotificationsRead: async (companyId: string, ids: string[] | 'all') => {
+      if (ids === 'all' || ids.some(id => id !== 'n-stop')) read = true
+      if (ids === 'all' || ids.includes('n-stop')) stopRead = true
       record('markNotificationsRead', [companyId])
       setTimeout(() => notices.emit({ companyId }), 0)
       return { success: true }
