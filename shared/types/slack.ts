@@ -70,7 +70,7 @@ export interface MySlack {
   /** Shown to the member on 「仕事の道具をつなぐ」 already (connected, declined or 「あとで」). */
   seen: SlackFeature[]
   /**
-   * The company's workspace (`T…`) while its app is set up, else null: the app opens a message in the Slack
+   * The company's workspace (`T…`) while the connector can be used (`available`), else null: the app opens a message in the Slack
    * desktop app with it (`BUILTIN_CONNECTORS.slack.appLink`). Not a secret (every Slack link carries it).
    * Absent from an older server (the app then opens the web link).
    */

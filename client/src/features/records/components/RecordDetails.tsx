@@ -19,8 +19,20 @@ function when(at: string | null): string | null {
   return Number.isNaN(d.getTime()) ? at : d.toLocaleString('ja-JP', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' })
 }
 
+/**
+ * 「〜で開く」. When it opens the service's desktop app (`appUrl`), its 「…」 offers 「ブラウザで開く」, the web page alone
+ * (owner decision 2026-12-02): the way out when the app opens another workspace or is not signed in. Words name no service.
+ */
 export function OpenButton({ link }: { link: OpenLink }) {
-  return <button type="button" onClick={() => void openOutside(link)} className={SMALL_BUTTON}>{OPEN_ICON[link.kind]}{link.label}</button>
+  const button = <button type="button" onClick={() => void openOutside(link)} className={SMALL_BUTTON}>{OPEN_ICON[link.kind]}{link.label}</button>
+  if (!link.appUrl) return button
+  return <>
+    {button}
+    <MoreMenu compact label="ほかの開き方" items={[{
+      label: 'ブラウザで開く', hint: 'アプリで違う画面が開くときや、アプリにログインしていないときに',
+      onClick: () => { void openOutside({ url: link.url }) },
+    }]} />
+  </>
 }
 
 function Section({ kind, title, children }: { kind?: 'decision' | 'task'; title: string; children: ReactNode }) {
