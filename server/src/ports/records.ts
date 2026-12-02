@@ -128,6 +128,35 @@ export interface RecordCandidateFilter {
   finishedSince?: { since: string; finals: Array<{ type: string; state: string }> }
   /** An outgoing record link `name` holds `id`. */
   link?: { name: string; id: string }
+  /**
+   * Leave out owner-only records of anyone but this member (never readable to them: records.md "Owner-only
+   * records"). Only narrows what the read check would refuse anyway; the caller still applies its reader.
+   */
+  notOwnerOnlyOfOthers?: string
+}
+
+/** `stateFields`: a record's state and some short fields (null when absent or not a string / number). */
+export interface RecordStateFieldsRow {
+  recordId: string
+  state: string | null
+  version: number
+  updatedAt: string
+  values: Record<string, string | number | null>
+}
+
+/** `turnEntries`: one ledger row, only what a turn needs. */
+export interface RecordTurnEntryRow {
+  recordId: string
+  version: number
+  action: string
+  fromState: string | null
+  toState: string | null
+  actorId: string
+  actorKind: LedgerEntry['actorKind']
+  askedBy: string | null
+  onBehalfOf: string | null
+  at: string
+  changes: Array<{ field: string; before: string | null; after: string | null }>
 }
 
 /** The columns read access is decided from. */
@@ -312,6 +341,16 @@ export interface RecordRepository {
 
   /** Live records matching the filter, with only the access columns (bounded by `limit`). */
   candidates(filter: RecordCandidateFilter, limit: number): RecordAccessRow[]
+  /**
+   * One page of live records matching the filter, ordered by id after `afterId` (null = from the start), access
+   * columns only. Reading every page (「決めること」, `.claude/rules/decide-list.md`) means a cap is applied only after
+   * the read check: records the member cannot read never push readable ones out.
+   */
+  candidatePage(filter: RecordCandidateFilter, afterId: string | null, limit: number): RecordAccessRow[]
+  /** State, version, last change and the named short server fields (person / date / choice, never a content field) of these records. */
+  stateFields(ids: string[], names: string[]): RecordStateFieldsRow[]
+  /** The newest `perRecord` ledger rows of each record, without note or content, with only the changes of `fields`. */
+  turnEntries(ids: string[], perRecord: number, fields: readonly string[]): RecordTurnEntryRow[]
   /** Full rows of live records, any order. */
   byIds(ids: string[]): RecordRow[]
 

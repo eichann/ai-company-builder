@@ -78,6 +78,11 @@ export interface AiRunRepository {
   runsOf(subject: RunSubject): AiRunRow[]
   /** Runs of the member not closed yet, newest first — of every subject kind (callers choose what to show). */
   openOf(userId: string): AiRunRow[]
+  /**
+   * One page (by id, after `afterId`) of the member's open runs on records in one of `states` — no cap before the
+   * caller's read check (「決めること」's stopped work, `.claude/rules/decide-list.md`).
+   */
+  openRecordRunsPage(userId: string, states: readonly string[], afterId: string | null, limit: number): AiRunRow[]
   insert(row: AiRunRow): void
   /**
    * Replace the run's row if its generation and state are still the ones read

@@ -1,0 +1,347 @@
+/**
+ * 「決めること」 on the server (`services/decide-list.ts`, design 「新しい受け箱 A と B」 第2版 A-3 / A-5;
+ * `.claude/rules/decide-list.md`), over the real schema, handle and tables.
+ *
+ * Guards (each fails when its check is removed or inverted — mutation-checked):
+ * - unreadable records don't change items / total / coverage / order: someone's owner-only record, a members-only
+ *   record without the member, a closed private folder, 600 unclaimed messages of a department they cannot read, a
+ *   record of theirs made unreadable, their own stopped run on an unreadable record and a run of another subject
+ *   kind — compared whole, also around the cap (199 / 200 / 201 readable items);
+ * - owner-only: never to anyone else, owners and admins included; members-only: only to the listed;
+ * - links: a proposal across a private folder (`linkAllowed` false) does not count, even for someone who reads
+ *   both; a reply request's contact id only for a live, allowed, readable contact;
+ * - the answer's keys are exactly the contract's; GET changes no table at all;
+ * - a type whose feature is off, records off (`available: false`), another company's records;
+ * - the delegate's items carry `actingFor`; a stop is the member's own run; the order.
+ */
+import { beforeEach, describe, expect, it } from 'vitest'
+import Database from 'better-sqlite3'
+import { initDatabase } from '../../src/db'
+import { sqliteCompanyData } from '../../src/adapters/sqlite/company-data'
+import type { CompanyDataSource } from '../../src/ports/company-data'
+import { ensureCoreTypes } from '../../src/services/record-index'
+import { createDecideListService, DECIDE_PAGE } from '../../src/services/decide-list'
+import type { Member } from '../../src/services/access'
+import { DECIDE_MAX } from '../../../shared/core/decide-list'
+import type { DecideListAnswer } from '../../../shared/types/decide-list'
+
+const TS = '2026-12-01T00:00:00.000Z'
+const ROLES: Record<string, Record<string, string>> = {
+  a: { 'u-owner': 'owner', 'u-admin': 'admin', 'u-alice': 'member', 'u-bob': 'member', 'u-carol': 'member' },
+  b: { 'u-zed': 'owner', 'u-alice': 'member' },
+}
+const m = (userId: string, companyId = 'a'): Member => ({ companyId, userId, role: ROLES[companyId][userId] })
+
+let conn: Database.Database
+let source: CompanyDataSource
+let offTypes: Set<string>
+let covers: Record<string, string[]>
+let service: ReturnType<typeof createDecideListService>
+let seq = 0
+
+beforeEach(() => {
+  seq = 0
+  offTypes = new Set()
+  covers = {}
+  conn = new Database(':memory:')
+  initDatabase(conn)
+  source = sqliteCompanyData(conn)
+  for (const co of ['a', 'b']) {
+    conn.prepare('INSERT INTO companies (id, name, slug, owner_id, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?)').run(co, co, co, Object.keys(ROLES[co])[0], TS, TS)
+    conn.prepare("INSERT INTO scopes (id, company_id, path, kind, created_at) VALUES (?, ?, '', 'company', ?)").run(`${co}-root`, co, TS)
+    conn.prepare("INSERT INTO scope_rules (company_id, id, scope_id, subject_type, subject_id, can_read, can_write, created_at) VALUES (?, ?, ?, 'everyone', NULL, 1, 1, ?)").run(co, `${co}-root-r`, `${co}-root`, TS)
+    for (const [u, role] of Object.entries(ROLES[co])) {
+      conn.prepare('INSERT INTO memberships (id, user_id, company_id, role, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?)').run(`m-${co}-${u}`, u, co, role, TS, TS)
+    }
+    const r = source.forCompany(co).records
+    r.setEnabled(true, 'u-owner', TS)
+    ensureCoreTypes(r, TS)
+  }
+  // 人事/秘密: a private folder only Bob reads (and, for the link test, Alice when added).
+  conn.prepare("INSERT INTO scope_repos (id, company_id, scope_id, created_at) VALUES ('r-hr', 'a', 'hr', ?)").run(TS)
+  conn.prepare("INSERT INTO scopes (id, company_id, path, kind, repo_id, created_at) VALUES ('hr', 'a', '人事/秘密', 'folder', 'r-hr', ?)").run(TS)
+  conn.prepare("INSERT INTO scope_rules (company_id, id, scope_id, subject_type, subject_id, can_read, can_write, created_at) VALUES ('a', 'hr-all', 'hr', 'everyone', NULL, 0, 0, ?)").run(TS)
+  conn.prepare("INSERT INTO scope_rules (company_id, id, scope_id, subject_type, subject_id, can_read, can_write, created_at) VALUES ('a', 'hr-bob', 'hr', 'user', 'u-bob', 1, 1, ?)").run(TS)
+  service = createDecideListService({
+    companyData: source,
+    clock: { now: () => '2026-12-02T01:00:00.000Z', nowMs: () => Date.parse('2026-12-02T01:00:00.000Z') },
+    actsFor: (_co, userId) => covers[userId] ?? [],
+    typeOff: (_co, type) => offTypes.has(type),
+  })
+})
+
+interface Place { owner?: string; members?: string[]; scope?: 'hr'; folder?: string }
+interface Entry { v: number; action: string; from?: string | null; to?: string | null; actor?: string; kind?: 'human' | 'ai' | 'external'; changes?: Array<[string, string | null, string | null]>; at?: string }
+
+/** A record as the engine would leave it (index row, state, ledger rows). */
+function put(type: string, state: string, fields: Record<string, string>, opts: { id?: string; co?: string; place?: Place; title?: string; entries?: Entry[]; at?: string; hidden?: boolean } = {}): string {
+  const co = opts.co ?? 'a'
+  // Unreadable ones sort before the readable ones (`h` < `r`), so a page cut before the read check would lose readable ones.
+  const id = opts.id ?? `${type}-${opts.hidden ? 'h' : 'r'}${String(++seq).padStart(6, '0')}`
+  const p = opts.place ?? {}
+  const at = opts.at ?? TS
+  const path = p.scope === 'hr' ? `人事/秘密/${id}.md` : null
+  conn.prepare('INSERT INTO records (company_id, id, type, scope_id, path, folder, personal_owner, title, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)')
+    .run(co, id, type, p.scope ?? null, path, p.folder ?? null, p.members ? '@members' : p.owner ?? null, opts.title ?? `件名 ${id}`, at, at)
+  for (const u of p.members ?? []) conn.prepare('INSERT INTO record_viewers (company_id, record_id, user_id, added_at, added_by) VALUES (?, ?, ?, ?, ?)').run(co, id, u, at, u)
+  const entries = opts.entries ?? [{ v: 1, action: 'create', to: state }]
+  conn.prepare('INSERT INTO record_state (company_id, record_id, state, fields, version, updated_at) VALUES (?, ?, ?, ?, ?, ?)')
+    .run(co, id, state, JSON.stringify(fields), Math.max(...entries.map(e => e.v)), at)
+  for (const e of entries) {
+    conn.prepare('INSERT INTO record_ledger (company_id, record_id, version, action, from_state, to_state, actor_id, actor_kind, at, changes) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)')
+      .run(co, id, e.v, e.action, e.from ?? null, e.to ?? null, e.actor ?? 'u-carol', e.kind ?? 'human', e.at ?? at,
+        JSON.stringify((e.changes ?? []).map(([field, before, after]) => ({ field, before, after }))))
+  }
+  return id
+}
+const link = (source: string, name: string, target: string, co = 'a') =>
+  conn.prepare('INSERT INTO record_links (company_id, source_id, name, position, target_id) VALUES (?, ?, ?, 0, ?)').run(co, source, name, target)
+const run = (id: string, recordId: string, state: string, userId = 'u-alice', opts: { kind?: string; gen?: number; at?: string; step?: string } = {}) =>
+  conn.prepare('INSERT INTO ai_runs (company_id, id, subject_kind, record_id, step, user_id, state, generation, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)')
+    .run('a', id, opts.kind ?? 'record', recordId, opts.step ?? 'prep', userId, state, opts.gen ?? 1, opts.at ?? TS, opts.at ?? TS)
+
+const list = (userId: string, co = 'a') => service.list(m(userId, co))
+const strip = (a: DecideListAnswer) => ({ ...a, checkedAt: '' })
+function snapshot(): string {
+  const tables = (conn.prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%' ORDER BY name").all() as Array<{ name: string }>).map(t => t.name)
+  return JSON.stringify(tables.map(t => [t, conn.prepare(`SELECT * FROM "${t}"`).all()]))
+}
+
+/** One readable item of each kind for Alice. */
+function everyKind() {
+  const ids = {
+    approval: put('approval', 'pending', { assignee: 'u-alice', next_actor: 'u-alice', requested_by: 'u-bob' }),
+    sentBack: put('approval', 'sent_back', { assignee: 'u-bob', next_actor: 'u-alice', requested_by: 'u-alice' }),
+    // A member's own mail is her owner-only record (inbox.md).
+    unsure: put('interaction', 'unsure', { assignee: 'u-alice' }, { place: { owner: 'u-alice' } }),
+    department: put('interaction', 'unclaimed', {}, { place: { folder: '営業' } }),
+    reply: put('reply_request', 'open', { assignee: 'u-alice', due: '2026-12-03' }),
+    accept: put('task', 'awaiting_acceptance', { assignee: 'u-alice', requested_by: 'u-bob' }),
+    review: put('task', 'review', { assignee: 'u-bob', requested_by: 'u-alice', reviewer: 'u-alice', next_actor: 'u-alice' }, {
+      entries: [{ v: 4, action: 'request_review', from: 'in_progress', to: 'review', actor: 'u-bob', changes: [['state', 'in_progress', 'review'], ['next_actor', null, 'u-alice']] }],
+    }),
+    prepared: put('task', 'todo', { assignee: 'u-alice', requested_by: 'u-alice' }, {
+      entries: [{ v: 3, action: 'finish_prep', from: 'preparing', to: 'todo', actor: 'u-alice', kind: 'ai', changes: [['state', 'preparing', 'todo']], at: '2026-12-01T03:00:00.000Z' }],
+    }),
+    stopped: put('task', 'preparing', { assignee: 'u-alice' }),
+  }
+  run('run-stop1', ids.stopped, 'waiting_person')
+  const meeting = put('meeting', 'read', { assignee: 'u-alice' })
+  const minutes = put('task', 'todo', { assignee: 'u-alice', requested_by: 'u-alice', task_kind: 'minutes_review' })
+  link(minutes, 'meeting', meeting)
+  const proposal = put('task', 'proposed', { assignee: 'u-bob' })
+  link(proposal, 'meeting', meeting)
+  return { ...ids, minutes }
+}
+
+describe('the kinds from the records', () => {
+  it('each phase-1 kind once, in order (stopped first, then due, then newest); the keys are exactly the contract\'s', () => {
+    const ids = everyKind()
+    // Plain to-dos, a task waiting for their reply, someone else's turn: none.
+    put('task', 'todo', { assignee: 'u-alice' })
+    put('task', 'waiting', { assignee: 'u-alice' })
+    put('task', 'awaiting_acceptance', { assignee: 'u-bob' })
+    const a = list('u-alice')
+    expect(a).toMatchObject({ available: true, coverage: [], checkedAt: '2026-12-02T01:00:00.000Z' })
+    const got = Object.fromEntries(a.items.map(i => [i.recordId, [i.kind, i.back ?? null, i.detail ?? null]]))
+    expect(got).toEqual({
+      [ids.approval]: ['approval', null, null], [ids.sentBack]: ['approval', null, 'sent_back'],
+      [ids.unsure]: ['unsorted', null, null], [ids.department]: ['unsorted', null, 'department'],
+      [ids.reply]: ['reply_needed', null, null], [ids.accept]: ['asked', null, null], [ids.review]: ['asked', null, 'review'],
+      [ids.prepared]: ['came_back', 'draft_ready', null], [ids.stopped]: ['came_back', 'stopped', null],
+      [ids.minutes]: ['minutes_proposals', null, null],
+    })
+    expect(a.total).toBe(10)
+    expect(a.items[0].recordId).toBe(ids.stopped)
+    expect(a.items[1].recordId).toBe(ids.reply)
+    expect(a.items.find(i => i.recordId === ids.stopped)?.returnKey).toBe('run:run-stop1:1')
+    expect(a.items.find(i => i.recordId === ids.prepared)?.returnKey).toBe('v:3')
+    for (const i of a.items) {
+      expect(i.key).toBe(`record:${i.recordId}`)
+      expect(Object.keys(i).every(k => ['key', 'kind', 'back', 'detail', 'recordId', 'recordType', 'title', 'at', 'due', 'returnKey', 'contactId', 'actingFor'].includes(k))).toBe(true)
+      expect(i.title).toBe(`件名 ${i.recordId}`)
+    }
+    expect(Object.keys(a).sort()).toEqual(['available', 'checkedAt', 'coverage', 'items', 'total'])
+  })
+
+  it('a stop is the member\'s own open run on a record in the AI\'s turn; another\'s, a closed or a running one is not', () => {
+    const mine = put('task', 'preparing', { assignee: 'u-alice' })
+    run('run-a', mine, 'running')
+    const bobs = put('task', 'preparing', { assignee: 'u-alice' })
+    run('run-b', bobs, 'waiting_person', 'u-bob')
+    expect(list('u-alice').items).toEqual([])
+    conn.prepare("UPDATE ai_runs SET state = 'waiting_setup' WHERE id = 'run-a'").run()
+    expect(list('u-alice').items.map(i => i.recordId)).toEqual([mine])
+    conn.prepare("UPDATE ai_runs SET closed_at = ? WHERE id = 'run-a'").run(TS)
+    expect(list('u-alice').items).toEqual([])
+  })
+
+  it('the delegate sees the absent member\'s turn marked actingFor; not once the absence is over', () => {
+    const id = put('task', 'awaiting_acceptance', { assignee: 'u-bob', requested_by: 'u-carol' })
+    expect(list('u-alice').items).toEqual([])
+    covers['u-alice'] = ['u-bob']
+    expect(list('u-alice').items).toMatchObject([{ recordId: id, kind: 'asked', actingFor: 'u-bob' }])
+    expect(list('u-bob').items[0].actingFor).toBeUndefined()
+    covers['u-alice'] = []
+    expect(list('u-alice').items).toEqual([])
+  })
+
+  it('a return is found within the newest 50 ledger rows only', () => {
+    const tags = (n: number): Entry[] => Array.from({ length: n }, (_, i) => ({ v: 4 + i, action: 'set_tags', actor: 'u-bob' }))
+    const handOver: Entry = { v: 3, action: 'finish_prep', from: 'preparing', to: 'todo', actor: 'u-alice', kind: 'ai', changes: [['state', 'preparing', 'todo']] }
+    const within = put('task', 'todo', { assignee: 'u-alice' }, { entries: [handOver, ...tags(49)] })
+    put('task', 'todo', { assignee: 'u-alice' }, { entries: [handOver, ...tags(50)] })
+    expect(list('u-alice').items.map(i => [i.recordId, i.back])).toEqual([[within, 'draft_ready']])
+  })
+
+  it('a minutes review without a readable proposal is an ordinary to-do', () => {
+    const meeting = put('meeting', 'read', { assignee: 'u-alice' })
+    const minutes = put('task', 'todo', { assignee: 'u-alice', requested_by: 'u-alice', task_kind: 'minutes_review' })
+    link(minutes, 'meeting', meeting)
+    expect(list('u-alice').items).toEqual([])
+    // Many unreadable proposals are still none (never "many links ⇒ some"): Codex review 2 #2.
+    for (let i = 0; i < DECIDE_PAGE + 5; i++) link(put('task', 'proposed', { assignee: 'u-bob' }, { place: { owner: 'u-bob' } }), 'meeting', meeting)
+    expect(list('u-alice').items).toEqual([])
+    link(put('task', 'proposed', { assignee: 'u-bob' }), 'meeting', meeting)
+    expect(list('u-alice').items.map(i => [i.recordId, i.kind])).toEqual([[minutes, 'minutes_proposals']])
+  })
+})
+
+describe('only what the member reads', () => {
+  /** Records Alice is the turn of but cannot read, and other noise that must change nothing. */
+  function addUnreadable() {
+    put('task', 'awaiting_acceptance', { assignee: 'u-alice' }, { place: { owner: 'u-bob' }, hidden: true })
+    put('approval', 'pending', { assignee: 'u-alice', next_actor: 'u-alice' }, { place: { members: ['u-bob', 'u-carol'] }, hidden: true })
+    put('reply_request', 'open', { assignee: 'u-alice', due: '2026-01-01' }, { place: { scope: 'hr' }, hidden: true })
+    for (let i = 0; i < 600; i++) put('interaction', 'unclaimed', {}, { place: { scope: 'hr' }, hidden: true })
+    const hidden = put('task', 'preparing', { assignee: 'u-alice' }, { place: { owner: 'u-carol' }, hidden: true })
+    for (let i = 0; i < DECIDE_PAGE + 5; i++) run(`run-0hidden${String(i).padStart(4, '0')}`, i === 0 ? hidden : `task-h-gone${i}`, 'waiting_person')
+    run('run-job', 'occ.0001', 'waiting_person', 'u-alice', { kind: 'job_occurrence' })
+    // The unreadable proposal of a readable meeting.
+    const meeting = put('meeting', 'read', { assignee: 'u-alice' })
+    const minutes = put('task', 'todo', { assignee: 'u-alice', requested_by: 'u-alice', task_kind: 'minutes_review' })
+    link(minutes, 'meeting', meeting)
+    link(put('task', 'proposed', { assignee: 'u-bob' }, { place: { scope: 'hr' }, hidden: true }), 'meeting', meeting)
+    // The member's turn in more records they cannot read than a page holds.
+    for (let i = 0; i < DECIDE_PAGE + 5; i++) put('task', 'awaiting_acceptance', { assignee: 'u-alice' }, { place: { owner: 'u-bob' }, hidden: true })
+    // Another company's.
+    put('task', 'awaiting_acceptance', { assignee: 'u-alice' }, { co: 'b' })
+  }
+
+  it('unreadable records don\'t change items / total / coverage / order', () => {
+    everyKind()
+    const before = strip(list('u-alice'))
+    addUnreadable()
+    expect(strip(list('u-alice'))).toEqual(before)
+  })
+
+  it('…also around the cap: 199, 200 and 201 readable items', () => {
+    for (const n of [DECIDE_MAX - 1, DECIDE_MAX, DECIDE_MAX + 1]) {
+      conn.prepare("DELETE FROM records WHERE company_id = 'a'").run()
+      conn.prepare("DELETE FROM record_state WHERE company_id = 'a'").run()
+      conn.prepare("DELETE FROM record_ledger WHERE company_id = 'a'").run()
+      conn.prepare("DELETE FROM record_links WHERE company_id = 'a'").run()
+      conn.prepare("DELETE FROM record_viewers WHERE company_id = 'a'").run()
+      conn.prepare("DELETE FROM ai_runs WHERE company_id = 'a'").run()
+      for (let i = 0; i < n; i++) put('task', 'awaiting_acceptance', { assignee: 'u-alice', due: `2026-12-${String(1 + (i % 28)).padStart(2, '0')}` })
+      const before = strip(list('u-alice'))
+      expect(before.total).toBe(n)
+      expect(before.items.length).toBe(Math.min(n, DECIDE_MAX))
+      expect(before.coverage).toEqual(n > DECIDE_MAX ? ['items_cap'] : [])
+      addUnreadable()
+      expect(strip(list('u-alice'))).toEqual(before)
+    }
+  })
+
+  it('a record of the member\'s turn made unreadable leaves the list', () => {
+    const id = put('task', 'awaiting_acceptance', { assignee: 'u-alice' })
+    expect(list('u-alice').total).toBe(1)
+    source.forCompany('a').records.setPlace(id, { folder: null, personalOwner: 'u-bob' }, TS)
+    expect(list('u-alice')).toMatchObject({ total: 0, items: [] })
+  })
+
+  it('owner-only never appears to anyone else, owners and admins included', () => {
+    const id = put('task', 'awaiting_acceptance', { assignee: 'u-owner', next_actor: 'u-admin' }, { place: { owner: 'u-carol' } })
+    for (const u of ['u-owner', 'u-admin', 'u-alice']) expect(JSON.stringify(list(u))).not.toContain(id)
+    covers['u-admin'] = ['u-carol']
+    expect(JSON.stringify(list('u-admin'))).not.toContain(id)
+  })
+
+  it('members-only: only the listed', () => {
+    const id = put('approval', 'pending', { assignee: 'u-alice', next_actor: 'u-alice' }, { place: { members: ['u-alice'] } })
+    expect(list('u-alice').items.map(i => i.recordId)).toEqual([id])
+    const other = put('approval', 'pending', { assignee: 'u-admin', next_actor: 'u-admin' }, { place: { members: ['u-alice'] } })
+    expect(JSON.stringify(list('u-admin'))).not.toContain(other)
+    expect(JSON.stringify(list('u-owner'))).not.toContain(other)
+  })
+
+  it('a proposal across a private folder (linkAllowed false) is not counted, even for someone who reads both', () => {
+    conn.prepare("INSERT INTO scope_rules (company_id, id, scope_id, subject_type, subject_id, can_read, can_write, created_at) VALUES ('a', 'hr-alice', 'hr', 'user', 'u-alice', 1, 1, ?)").run(TS)
+    const meeting = put('meeting', 'read', { assignee: 'u-alice' }, { place: { scope: 'hr' } })
+    const minutes = put('task', 'todo', { assignee: 'u-alice', requested_by: 'u-alice', task_kind: 'minutes_review' }, { place: { scope: 'hr' } })
+    link(minutes, 'meeting', meeting)
+    // Outside the folder, linking in: shown or followed for nobody.
+    link(put('task', 'proposed', { assignee: 'u-alice' }), 'meeting', meeting)
+    expect(list('u-alice').items).toEqual([])
+    link(put('task', 'proposed', { assignee: 'u-alice' }, { place: { scope: 'hr' } }), 'meeting', meeting)
+    expect(list('u-alice').items.map(i => i.kind)).toEqual(['minutes_proposals'])
+  })
+
+  it('the minutes review\'s meeting counts only when the member reads it and the link is allowed', () => {
+    const hiddenMeeting = put('meeting', 'read', {}, { place: { owner: 'u-carol' } })
+    const m1 = put('task', 'todo', { assignee: 'u-alice', requested_by: 'u-alice', task_kind: 'minutes_review' })
+    link(m1, 'meeting', hiddenMeeting)
+    link(put('task', 'proposed', { assignee: 'u-alice' }), 'meeting', hiddenMeeting)
+    conn.prepare("INSERT INTO scope_rules (company_id, id, scope_id, subject_type, subject_id, can_read, can_write, created_at) VALUES ('a', 'hr-alice', 'hr', 'user', 'u-alice', 1, 1, ?)").run(TS)
+    const privateMeeting = put('meeting', 'read', { assignee: 'u-alice' }, { place: { scope: 'hr' } })
+    const m2 = put('task', 'todo', { assignee: 'u-alice', requested_by: 'u-alice', task_kind: 'minutes_review' })
+    link(m2, 'meeting', privateMeeting)
+    link(put('task', 'proposed', { assignee: 'u-alice' }, { place: { scope: 'hr' } }), 'meeting', privateMeeting)
+    expect(list('u-alice').items).toEqual([])
+  })
+
+  it('a reply request\'s contact: its id only when the member reads it; the key stays record:<reply request>', () => {
+    const readable = put('interaction', 'handled', { assignee: 'u-alice' })
+    const r1 = put('reply_request', 'open', { assignee: 'u-alice' })
+    link(r1, 'interaction', readable)
+    const hidden = put('interaction', 'handled', {}, { place: { owner: 'u-carol' } })
+    const r2 = put('reply_request', 'open', { assignee: 'u-alice' })
+    link(r2, 'interaction', hidden)
+    const gone = put('interaction', 'handled', { assignee: 'u-alice' })
+    const r3 = put('reply_request', 'open', { assignee: 'u-alice' })
+    link(r3, 'interaction', gone)
+    source.forCompany('a').records.markRemoved(gone, TS)
+    const a = list('u-alice')
+    const by = Object.fromEntries(a.items.map(i => [i.recordId, i]))
+    expect(by[r1]).toMatchObject({ key: `record:${r1}`, contactId: readable })
+    expect(by[r2].key).toBe(`record:${r2}`)
+    expect(by[r2].contactId).toBeUndefined()
+    expect(by[r3].contactId).toBeUndefined()
+    expect(JSON.stringify(a)).not.toContain(hidden)
+  })
+})
+
+describe('switches, companies, writes', () => {
+  it('GET changes no table at all', () => {
+    everyKind()
+    const before = snapshot()
+    list('u-alice')
+    list('u-owner')
+    expect(snapshot()).toBe(before)
+  })
+
+  it('a type whose feature is off is no decision; records off → available: false and nothing else', () => {
+    const ids = everyKind()
+    offTypes.add('task')
+    expect(list('u-alice').items.map(i => i.recordId)).not.toContain(ids.accept)
+    expect(list('u-alice').items.every(i => i.recordType !== 'task')).toBe(true)
+    source.forCompany('a').records.setEnabled(false, 'u-owner', TS)
+    expect(list('u-alice')).toEqual({ available: false, items: [], total: 0, coverage: [], checkedAt: '2026-12-02T01:00:00.000Z' })
+  })
+
+  it('another company\'s records are its own members\' only', () => {
+    const inB = put('task', 'awaiting_acceptance', { assignee: 'u-alice' }, { co: 'b' })
+    expect(JSON.stringify(list('u-alice'))).not.toContain(inB)
+    expect(list('u-alice', 'b').items.map(i => i.recordId)).toEqual([inB])
+  })
+})

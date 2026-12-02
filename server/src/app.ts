@@ -39,6 +39,7 @@ import { recordsRoute } from './routes/records'
 import { aiRunsRoute } from './routes/ai-runs'
 import { skillUsesRoute } from './routes/skill-uses'
 import { insightsRoute } from './routes/insights'
+import { decideRoute } from './routes/decide'
 import { tomariRoute } from './routes/tomari'
 import { skillShelfRoute } from './routes/skill-shelf'
 import { recordsAiRoute } from './routes/records-ai'
@@ -220,6 +221,8 @@ app.route('/api/companies/:companyId', skillUsesRoute)
 // 気づき, the watch (notifications.md "気づき"): the member's own, session only.
 app.route('/api/companies/:companyId', insightsRoute)
 app.route('/api/companies/:companyId', tomariRoute)
+// 「決めること」 of the new inbox (decide-list.md): the member's own, session only.
+app.route('/api/companies/:companyId', decideRoute)
 app.route('/api/companies/:companyId', skillShelfRoute)
 app.route('/api/companies/:companyId', outboundMailRoute)
 app.route('/api/companies/:companyId', pluginsRoute)
