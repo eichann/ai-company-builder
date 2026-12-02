@@ -17,7 +17,10 @@
  *   lost answer is `unknown`. A `@name` the member approved becomes Slack's
  *   mention `<@U…>` only when it is exactly the name of one person of that
  *   thread (`slackMentionsOf`; the reading side's `@name` turned back), else
- *   it stays text.
+ *   it stays text. Everything else of the approved text is escaped
+ *   (`slackEscape`): nothing in it can become Slack's markup (`<!channel>`,
+ *   `<!subteam^…>`, `<@U…>`, `<url|label>`); the mentions are the only
+ *   markup of a reply, and ACB's own.
  */
 import type { ChatMessage, ChatReader, ChatReplierAccount, ChatSender, ChatSendResult, ChatThreadRef } from '../ports/chat'
 import type { CompanyDataSource } from '../ports/company-data'
@@ -83,6 +86,19 @@ export function slackPlainText(text: string, names: ReadonlyMap<string, string |
     .replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&amp;/g, '&')
 }
 
+/**
+ * Text ACB posts to Slack, made inert (https://docs.slack.dev/messaging/formatting-message-text):
+ * Slack's three control characters as its escapes (`&` → `&amp;`, `<` → `&lt;`, `>` → `&gt;`), so
+ * no `<…>` of the text is ever markup — `<!channel>` / `<!here>` / `<!everyone>` (a broadcast),
+ * `<!subteam^…>` (a user group), `<@U…>`, `<#C…>`, `<!date^…>`, `<url|a label that hides it>` —
+ * while Slack shows exactly these characters. Plain URLs are still linked by Slack and `*bold*`,
+ * `_italic_`, `` `code` `` still drawn (they use none of the three). The inverse of the escapes
+ * `slackPlainText` undoes: a `&lt;!channel&gt;` read from a thread and quoted goes back escaped.
+ */
+export function slackEscape(text: string): string {
+  return text.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
+}
+
 /** The Slack users of these messages: their authors first, then the people they mention (each once). */
 function peopleIn(messages: readonly Record<string, unknown>[]): string[] {
   const people: string[] = []
@@ -127,6 +143,8 @@ const BROADCASTS = new Set(['channel', 'here', 'everyone'])
  * - not inside code, Slack markup, a link or an address, nor glued to a word before it; nothing at
  *   all when a `<` or `>` is left outside those (a mention must never close the member's markup);
  * - never `@channel` / `@here` / `@everyone`.
+ * The result is the text Slack is sent: every part of `text` escaped (`slackEscape`, decided on the
+ * text as approved), the `<@U…>` made here the only markup in it.
  * `people`: every person of the thread with the name Slack shows for them (as `slackUserName` makes it).
  */
 export function slackMentionsOf(text: string, people: readonly { id: string; name: string }[]): string {
@@ -137,7 +155,7 @@ export function slackMentionsOf(text: string, people: readonly { id: string; nam
     ids.add(p.id)
     idsOf.set(p.name, ids)
   }
-  if (idsOf.size === 0 || !text.includes('@')) return text
+  if (idsOf.size === 0 || !text.includes('@')) return slackEscape(text)
   const names = [...idsOf.keys()].sort((a, b) => b.length - a.length)
 
   const ends = (rest: string): boolean => {
@@ -156,7 +174,7 @@ export function slackMentionsOf(text: string, people: readonly { id: string; nam
     while (i < part.length) {
       const at = part.indexOf('@', i)
       if (at === -1) break
-      out += part.slice(i, at)
+      out += slackEscape(part.slice(i, at))
       const prev = at > 0 ? part[at - 1] : before
       const name = prev !== '' && GLUED_BEFORE_RE.test(prev) ? undefined : names.find(n => part.startsWith(n, at + 1))
       const ids = name ? idsOf.get(name)! : null
@@ -168,7 +186,7 @@ export function slackMentionsOf(text: string, people: readonly { id: string; nam
         i = at + 1
       }
     }
-    return out + part.slice(i)
+    return out + slackEscape(part.slice(i))
   }
 
   const parts: { free: string; before: string; kept: string }[] = []
@@ -181,8 +199,8 @@ export function slackMentionsOf(text: string, people: readonly { id: string; nam
   parts.push({ free: text.slice(last), before: last > 0 ? text[last - 1] : '', kept: '' })
   // An unclosed `<` (or a stray `>`) outside the kept parts: a mention's `>` could close Slack markup
   // the member approved as inert text (`<!channel|@佐藤` → `<!channel|<@U…>`), so nothing is converted.
-  if (parts.some(p => /[<>]/.test(p.free))) return text
-  return parts.map(p => convert(p.free, p.before) + p.kept).join('')
+  if (parts.some(p => /[<>]/.test(p.free))) return slackEscape(text)
+  return parts.map(p => convert(p.free, p.before) + slackEscape(p.kept)).join('')
 }
 
 const TEAM_RE = /^[TE][A-Z0-9]{2,30}$/
@@ -246,18 +264,21 @@ export function createSlackChat(deps: SlackChatDeps): ChatReader & ChatSender {
     return named.every((p): p is { id: string; name: string } => p.name !== null) ? named : null
   }
 
-  /** The approved text with its `@name`s as Slack mentions where sure, waited for at most `SLACK_MENTION_LOOKUP_MS`; else as written. */
-  async function withMentions(companyId: string, userId: string, ref: ChatThreadRef, text: string): Promise<string> {
-    if (!text.includes('@')) return text
+  /**
+   * The text Slack is sent for the approved text: escaped (`slackEscape`), its `@name`s as Slack
+   * mentions where sure, waited for at most `SLACK_MENTION_LOOKUP_MS`; else escaped as written.
+   */
+  async function postedText(companyId: string, userId: string, ref: ChatThreadRef, text: string): Promise<string> {
+    if (!text.includes('@')) return slackEscape(text)
     let timer: ReturnType<typeof setTimeout> | undefined
     try {
       const people = await Promise.race([
         everyoneOf(companyId, userId, ref),
         new Promise<null>(resolve => { timer = setTimeout(() => resolve(null), SLACK_MENTION_LOOKUP_MS) }),
       ])
-      return people ? slackMentionsOf(text, people) : text
+      return people ? slackMentionsOf(text, people) : slackEscape(text)
     } catch {
-      return text
+      return slackEscape(text)
     } finally {
       clearTimeout(timer)
     }
@@ -312,8 +333,9 @@ export function createSlackChat(deps: SlackChatDeps): ChatReader & ChatSender {
       const allowed = featureState(companyId, userId, 'reply')
       if (!allowed.ok) return { ok: false, kind: 'not-sent', reason: allowed.reason === 'turned-off' ? 'feature-off' : 'no-grant' }
       if (text.trim() === '' || text.length > SLACK_REPLY_MAX) return { ok: false, kind: 'not-sent', reason: 'bad-text' }
+      // Escaped as approved (at most 5× longer: far below Slack's 40,000), with ACB's own mentions.
       const r = await deps.slack.userCall(companyId, userId, {
-        method: 'chat.postMessage', params: { channel: ref.channelId, thread_ts: ref.threadTs, text: await withMentions(companyId, userId, ref, text) },
+        method: 'chat.postMessage', params: { channel: ref.channelId, thread_ts: ref.threadTs, text: await postedText(companyId, userId, ref, text) },
         write: true, operation: 'chat.postMessage.reply', scope: SLACK_FEATURE_SCOPES.reply[0],
       })
       if (r.ok) return { ok: true, ts: typeof r.json.ts === 'string' && SLACK_TS_RE.test(r.json.ts) ? r.json.ts : null }

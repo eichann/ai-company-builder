@@ -26,6 +26,7 @@ import type { SlackChangeRow, SlackDataSource } from '../ports/slack'
 import { requireFullAccess, type Member } from './access'
 import type { BrokerVault } from './broker-vault'
 import type { MemberOAuth } from './member-oauth'
+import { slackEscape } from './slack-chat'
 import { ok, refuse, type Outcome } from './outcome'
 import {
   isSlackFeature, normalizeSlackScopes, slackAppSealContext, slackFeaturesOf, slackScopesFor, SLACK_FEATURES,
@@ -350,7 +351,8 @@ export function createSlackConnector(deps: SlackConnectorDeps) {
       const channel = isObject(opened.json.channel) && typeof opened.json.channel.id === 'string' ? opened.json.channel.id : null
       if (!channel) return { ok: false, kind: 'refused', reason: 'refused' }
       return slack.botCall(companyId, userId, {
-        method: 'chat.postMessage', params: { channel, text: text.slice(0, NOTICE_MAX) }, write: true, operation: 'chat.postMessage.notice',
+        // Cut, then escaped (`slackEscape`): a title can never become Slack's markup (a link, a mention).
+        method: 'chat.postMessage', params: { channel, text: slackEscape(text.slice(0, NOTICE_MAX)) }, write: true, operation: 'chat.postMessage.notice',
       })
     },
   }
