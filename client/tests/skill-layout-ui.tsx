@@ -625,6 +625,7 @@ if (MANUAL && params.get('tasks') === 'manual') {
 // ?inbox=work: two approvals to work through, the real approval card (its 「承認する」 lands: the request leaves the turn).
 // &stop=1: also a scheduled job that stopped (a stop of あなた待ち, which 決めること does not show).
 // &more=1: also 「明日が期限」, 「やることができました」 and an overdue notice the server settled (memo 58–59).
+const inboxHooks: { noticeAgain?: () => void } = {}
 if (params.get('inbox') === '1' || params.get('inbox') === 'work') {
   const notices = emitter<{ companyId: string }>()
   let read = false
@@ -645,6 +646,9 @@ if (params.get('inbox') === '1' || params.get('inbox') === 'work') {
       ]
     : []
   const moreRead = new Set<string>()
+  // `__acbLayout.noticeAgain()`: another notice about 見積書の確認 (unread) comes while its row is on screen.
+  let again: { id: string; read: boolean } | null = null
+  inboxHooks.noticeAgain = () => { again = { id: 'n-1b', read: false }; notices.emit({ companyId: COMPANY }) }
   const approvalView = (id: string) => ({
     id, state: pending.includes(id) ? 'pending' : 'approved', recordVersion: 1, pluginId: 'hubspot', operation: 'update_deal',
     operationLabel: '案件の欄を HubSpot に書き戻す', systemLabel: 'HubSpot', recordId: 'deal-preview01', recordTitle: approvals.find(a => a.id === id)?.title ?? '',
@@ -673,10 +677,12 @@ if (params.get('inbox') === '1' || params.get('inbox') === 'work') {
         { id: 'n-1', kind: 'request_done', recordId: 'task-done0001', recordType: 'task', recordTitle: '見積書の確認', version: 2, text: '佐藤さんが「見積書の確認」を完了にしました', createdAt: new Date().toISOString(), read },
         ...stops.map(n => ({ ...n, read: stopRead })),
         ...more.map(n => ({ ...n, read: moreRead.has(n.id) })),
+        ...(again ? [{ id: again.id, kind: 'due_changed' as const, recordId: 'task-done0001', recordType: 'task', recordTitle: '見積書の確認', version: 3, text: '「見積書の確認」の期限が変わりました', createdAt: new Date().toISOString(), read: again.read }] : []),
       ] },
     }),
     markNotificationsRead: async (companyId: string, ids: string[] | 'all') => {
       if (ids === 'all' || ids.includes('n-1')) read = true
+      if (again && (ids === 'all' || ids.includes(again.id))) again.read = true
       if (ids === 'all' || ids.includes('n-stop')) stopRead = true
       for (const n of more) if (ids === 'all' || ids.includes(n.id)) moreRead.add(n.id)
       record('markNotificationsRead', [companyId, ids])
@@ -1320,6 +1326,8 @@ Object.assign((window as unknown as { __acbLayout: object }).__acbLayout, {
   goOffline: () => decideHooks.goOffline?.(),
   /** ?decide=…: main's answers to 「決めること」 wait until released (false). */
   holdDecideReads: (on: boolean) => decideHooks.holdReads?.(on),
+  /** ?inbox=1: another notice about 見積書の確認 comes (its row may be on screen). */
+  noticeAgain: () => inboxHooks.noticeAgain?.(),
   /** After ログアウト: is anyone signed in, is a company open? */
   session: () => ({ user: useAuthStore.getState().user?.id ?? null, company: useAppStore.getState().currentCompany?.id ?? null }),
   /** ?sync=manual: the running sync ends. */

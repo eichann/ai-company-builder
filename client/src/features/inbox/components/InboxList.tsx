@@ -273,7 +273,9 @@ function MoreRows({ left, onMore }: { left: number; onMore: () => void }) {
 /** The inbox's rows: あなた待ち and 新着 (the 「新着」 chip), or one of them, or 確認したもの. */
 export function InboxList({ sections, totals, redCount = true, filter, elsewhere = 0, onOpenTasks, turnNotListed, unreadNotListed = 0, more, work, notice, meetingButtons, onOpen, onSeen, onButton, onUndo, undone, onAllSeen, meetingNote, error, status, empty = false, plain = false, onShown, freshKeys }: ListProps) {
   const row = (item: InboxItem) => plain
-    ? <NoticeLine key={item.key} item={item} current={work?.currentKey === item.key} fresh={item.section === 'new' && (!item.seenHere || !!freshKeys?.has(item.key))}
+    // Keyed by its unread notices too: a new notice about a row already on screen is a new element, so being on screen is
+    // told again and it is seen like the first (Codex review).
+    ? <NoticeLine key={`${item.key}:${item.unreadNoticeIds.join(',')}`} item={item} current={work?.currentKey === item.key} fresh={item.section === 'new' && (!item.seenHere || !!freshKeys?.has(item.key))}
         onOpen={onOpen} onSeen={onSeen} onShown={item.section === 'new' ? onShown : undefined} onUndo={onUndo} undone={!!item.undo && undone.has(item.undo.noticeId)} />
     : <InboxRow key={item.key} item={item} buttons={item.meetingId ? meetingButtons?.(item.meetingId) : undefined} current={work?.currentKey === item.key}
         onOpen={onOpen} onSeen={onSeen} onButton={onButton} onUndo={onUndo} undone={!!item.undo && undone.has(item.undo.noticeId)} />

@@ -48,6 +48,11 @@ test('switch on: 決めること one line a row, an approval opens its card, お
   await expect(noticesTab.getByTestId('notices-dot')).toHaveCount(0)
   await expect(list.locator('[data-inbox-row="record:task-done0001"] [data-new-dot]')).toBeVisible()
   await expect(button.locator('[data-inbox-decide]')).toHaveText('3')
+  // Another notice about that row while it is on screen is seen too (Codex review): no press, no dot left on the tab.
+  await page.evaluate(() => (window as unknown as { __acbLayout: { noticeAgain: () => void } }).__acbLayout.noticeAgain())
+  await expect.poll(() => page.evaluate(() => (window as unknown as { __acbLayout: { calls: Array<{ name: string; args: unknown[] }> } }).__acbLayout.calls
+    .filter(c => c.name === 'markNotificationsRead').map(c => c.args[1]))).toEqual([['n-1'], ['n-1b']])
+  await expect(noticesTab.getByTestId('notices-dot')).toHaveCount(0)
   if (process.env.SCREENSHOTS) await page.screenshot({ path: `${process.env.SCREENSHOTS}/decide-notices.png` })
 
   // やること: committed work in one line a row; the come-back is marked from 決めること by its record id.
