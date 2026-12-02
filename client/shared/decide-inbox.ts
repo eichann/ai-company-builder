@@ -95,6 +95,20 @@ export function nextDecideState(prev: DecideState, read: DecideRead, now: string
   return keep()
 }
 
+/**
+ * The records 決めること shows now — each item's record and the contact it opens — for today's 受け箱 under 「お知らせ」 to
+ * leave out (one thing in one place). Undefined unless there is an answer to show: a fallback shows today's 受け箱 whole.
+ */
+export function decideRecordIds(state: DecideState): ReadonlySet<string> | undefined {
+  if (state.status !== 'ready') return undefined
+  const ids = new Set<string>()
+  for (const i of state.answer.items) {
+    ids.add(i.recordId)
+    if (i.contactId) ids.add(i.contactId)
+  }
+  return ids
+}
+
 /** ⑦'s words on a row (the 受け箱's line, the やること row's mark). */
 export const COME_BACK_WORDS: Record<ComeBack, string> = {
   draft_ready: '案ができました',

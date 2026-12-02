@@ -671,10 +671,13 @@ one piece.
     「決めることはありません」; more than the server's 200: one line with the total. **No 「見た。あとでやる」 and no 「あとで」 yet**
     (the server's table comes later). **「AI が済ませたもの」 is not here**: 「やることにしなかった一覧」 has no screen in the app to reuse
     (`inbox.md` "Not yet").
-  - **「お知らせ」**: today's 受け箱 exactly (`useInboxSlot`'s place, handed in by AppShell: あなた待ち, 新着, 確認したもの, meetings,
+  - **「お知らせ」**: today's 受け箱 (`useInboxSlot`'s place, handed in by AppShell: あなた待ち, 新着, 確認したもの, meetings,
     drafts, browser plans, their cards and keys), its two counts on the tab (Codex review 2 #10: nothing today's 受け箱 shows is
-    lost or hidden by the switch). An approval can therefore show in both tabs; each opens the same card.
-  - The title bar's ［受け箱］ keeps today's two counts (they are 「お知らせ」's).
+    lost by the switch) — **without what 決めること shows** (owner: one thing in one place): `decideRecordIds` (each item's
+    record and its `contactId`) goes to the inbox slot as `shownElsewhere`, and `inboxView` leaves out a `record:<id>` or
+    `contact:<id>` row of them, rows and counts alike (so 「すべて確認した」 marks only what is shown there). No answer to show
+    (a fallback, a refusal, nothing read yet): nothing is left out. 連絡 (the same list narrowed) leaves them out too.
+  - The title bar's ［受け箱］ keeps today's two counts (they are 「お知らせ」's, with the same rows left out).
 - **Main** (`client/electron/features/inbox/decide-watch.ts`, `decide-ipc.ts`; the role reader `electron/services/decide-reads.ts`
   over the shared `InFlightReads`, key `decide`): **no clock of its own** — read on the title bar's watcher's moments
   (`NotificationsWatcherDeps.onLook`: its first look, the 5-minute check, a push signal, the member's own write) and only
@@ -698,10 +701,11 @@ one piece.
   the watcher's `onLook`), regenerate `ipc-inventory.txt`, the tests below.
 - Tests: `src/features/decide/newInboxSwitch.test.ts`, the boundary test above, `client/tests/decide-inbox.test.ts` (an older
   server and records off fall back, a failure never does; a refusal keeps nothing; off line keeps the rows with their time;
-  ⑦'s marks by record id only; unknown kinds dropped; where a row opens), `client/tests/decide-watch.test.ts` (nothing asked
+  ⑦'s marks by record id only; unknown kinds dropped; where a row opens; what お知らせ leaves out, nothing on a fallback),
+  `src/features/inbox/model.test.ts` 「what 決めること shows is left out of today's 受け箱…」 (mutation-checked), `client/tests/decide-watch.test.ts` (nothing asked
   with the switch off; the watcher's moments read it for that company only; another company / sign-out: a late answer shown
   and told to nobody — mutation-checked), `tests/ui/decide-inbox.spec.ts` (`skill-layout-ui.html?frame=destinations&inbox=1&decide=…`:
-  the tabs, an approval's card, お知らせ = today's 受け箱, ⑦'s mark on やること, the switch off in the menu, an older server,
+  the tabs, an approval's card, お知らせ without the approval 決めること shows (an older server: with it), ⑦'s mark on やること, the switch off in the menu, an older server,
   nothing to decide, off line).
 
 ## 気づき, the watch (orchestrator design 2026-11-28; stage 0 PR 0-2: server only, no screen yet)

@@ -660,7 +660,15 @@ export function AppShell({ bottomPanel, inboxNewsSince }: AppShellProps = {}) {
     characterPress: tomari.calls?.talkFromCharacter,
     asked: tomari.asked.panel ? <>{tomari.asked.since}{tomari.asked.panel}</> : null,
   })
+  // The new 受け箱 (features/decide; notifications.md "The new 受け箱"): this PC's switch per company, drawn in the destination
+  // frame only, today's 受け箱 under its 「お知らせ」 tab without what 決めること shows. Off, or a server without 決めること =
+  // today's screens exactly.
+  const decide = useDecideSlot({
+    companyId: currentCompany?.id, destinationFrame: frame === 'destinations', store: localStore(),
+    onOpenRecord: openRecordFromInbox, activeRecordId,
+  })
   const inbox = useInboxSlot({
+    shownElsewhere: decide.shownHere,
     // From a department not downloaded here (its prompt hides the middle and the list), 全社 shows what was opened.
     companyId: currentCompany?.id, notices, features,
     // The meetings (the banner on やること before 2026-11-26) are its rows, each with the minutes feature's buttons.
@@ -688,14 +696,6 @@ export function AppShell({ bottomPanel, inboxNewsSince }: AppShellProps = {}) {
         close: () => closeTabs([INBOX_TAB]),
       },
     } : undefined,
-  })
-  // The new 受け箱 (features/decide; notifications.md "The new 受け箱"): this PC's switch per company, drawn in the destination
-  // frame only, today's 受け箱 under its 「お知らせ」 tab. Off, or a server without 決めること = today's screens exactly.
-  const todayInbox = inbox?.places.find(p => p.destination.id === INBOX_DESTINATION_ID)
-  const decide = useDecideSlot({
-    companyId: currentCompany?.id, destinationFrame: frame === 'destinations', store: localStore(),
-    today: todayInbox && { title: todayInbox.destination.title(), mark: todayInbox.mark, render: todayInbox.render },
-    onOpenRecord: openRecordFromInbox, activeRecordId,
   })
   const panel: BottomPanelContent | undefined = frame === 'classic' ? bottomPanel ?? inbox : undefined
   const hasBottom = frame === 'classic' ? panel !== undefined : inbox !== undefined
@@ -822,7 +822,8 @@ export function AppShell({ bottomPanel, inboxNewsSince }: AppShellProps = {}) {
         onOpenFile={(path, line) => { if (line !== undefined) setGotoLine({ path, line }); openTab(path) }} />,
     }),
     // 受け箱 and 連絡: the destination frame's only (the classic frame keeps the bottom panel).
-    ...(inbox?.places ?? []).map(place => (decide.place && place.destination.id === INBOX_DESTINATION_ID ? { ...place, ...decide.place } : place)).map(place => leftPanel(place.destination, {
+    ...(inbox?.places ?? []).map(place => (decide.placeFor && place.destination.id === INBOX_DESTINATION_ID
+      ? { ...place, ...decide.placeFor({ title: place.destination.title(), mark: place.mark, render: place.render }) } : place)).map(place => leftPanel(place.destination, {
       visible: frame === 'destinations', mark: place.mark, render: place.render, companyWide: true, className: 'flex',
     })),
     ...plugins.tabs,

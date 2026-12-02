@@ -74,6 +74,11 @@ interface InboxSlotInput {
    * draft, an approval, a 連絡), whose matter is being dealt with. Absent = nothing above the list.
    */
   top?: (shownCardId: string | null) => ReactNode
+  /**
+   * Records another list on screen already shows (the new 受け箱's 決めること, handed in by AppShell): their rows are left out
+   * of this list and its counts (`inboxView`'s `shownElsewhere`). Absent: every row, as before.
+   */
+  shownElsewhere?: ReadonlySet<string>
 }
 
 /** What the destination frame tells the inbox and lets it do. */
@@ -135,7 +140,7 @@ const NO_MEETINGS: readonly MeetingNewsRow[] = []
  * records are off and it has no notices (no panel, no button, ⌘J declined: never an empty frame). The chosen chip lives
  * here, so moving the panel keeps it.
  */
-export function useInboxSlot({ companyId, notices, meetings = NO_MEETINGS, onMeetingSeen, meetingNote, features = DEFAULT_FEATURES, open: panelOpen, onToggle, onOpenRecord, onOpenTasks, onOpenJobs, renderApprovalCard, renderMailDraft, browserPlans, newsSince, memberName, contactPorts, destinations, top }: InboxSlotInput):
+export function useInboxSlot({ companyId, notices, meetings = NO_MEETINGS, onMeetingSeen, meetingNote, features = DEFAULT_FEATURES, open: panelOpen, onToggle, onOpenRecord, onOpenTasks, onOpenJobs, renderApprovalCard, renderMailDraft, browserPlans, newsSince, memberName, contactPorts, destinations, top, shownElsewhere }: InboxSlotInput):
   InboxSlot | undefined {
   // The destination frame: which of the inbox's places is chosen (none: another destination), and whether its list shows.
   const ownPlace = destinations && (destinations.selectedId === INBOX_DESTINATION.id || destinations.selectedId === CONTACT_DESTINATION.id) ? destinations.selectedId : null
@@ -169,8 +174,8 @@ export function useInboxSlot({ companyId, notices, meetings = NO_MEETINGS, onMee
   useEventListener(window, 'online', () => setContactsAgain(k => k + 1))
   const contactsShown = useContacts(contacts, companyId, useMemo(() => contactsToRead(notices, CONTACT_ROW_READS), [notices]), contactsAgain)
   // Rebuilt from every answer main hands over (nothing of its own is kept but the contacts' last answers).
-  const view = useMemo(() => inboxView(notices, meetings, plans.inbox, newsSince, id => rowContact(contactsShown.get(id))),
-    [notices, meetings, plans.inbox, newsSince, contactsShown])
+  const view = useMemo(() => inboxView(notices, meetings, plans.inbox, newsSince, id => rowContact(contactsShown.get(id)), shownElsewhere),
+    [notices, meetings, plans.inbox, newsSince, contactsShown, shownElsewhere])
   const available = !!companyId && notices.available
 
   // What this look shows: the chip's sections with the opened 新着 kept, narrowed to the kind, the first `limit` rows drawn.

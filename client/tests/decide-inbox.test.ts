@@ -4,7 +4,7 @@
 // a come-back this app does not know is never drawn; a contact id the server did not give never opens a card.
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { decideAnswerOf, decideOpenOf, fallsBackToToday, nextDecideState, rowMarksOf, DECIDE_NONE, type DecideState } from '../shared/decide-inbox'
+import { decideAnswerOf, decideOpenOf, decideRecordIds, fallsBackToToday, nextDecideState, rowMarksOf, DECIDE_NONE, type DecideState } from '../shared/decide-inbox'
 
 const item = (over: Record<string, unknown>) => ({ key: 'record:task-aaa111', kind: 'came_back', back: 'draft_ready', recordId: 'task-aaa111', recordType: 'task', title: '見積を作る', at: '2026-12-02T01:00:00.000Z', due: null, returnKey: 'v:7', ...over })
 const answer = (items: unknown[], over: Record<string, unknown> = {}) => ({ available: true, items, total: items.length, coverage: [], checkedAt: '2026-12-02T01:00:00.000Z', ...over })
@@ -76,4 +76,15 @@ test('a row opens the inbox\'s own card for an approval and a contact the server
   assert.deepEqual(decideOpenOf(view({ kind: 'reply_needed', back: undefined, key: 'record:reply_request-aaa111', recordId: 'reply_request-aaa111', recordType: 'reply_request', contactId: 'bad id' })), { record: 'reply_request-aaa111' })
   assert.deepEqual(decideOpenOf(view({ kind: 'unsorted', back: undefined, key: 'record:interaction-ccc333', recordId: 'interaction-ccc333', recordType: 'interaction' })), { card: 'contact', id: 'interaction-ccc333' })
   assert.deepEqual(decideOpenOf(view({})), { record: 'task-aaa111' })
+})
+
+test('お知らせ leaves out exactly what 決めること shows (records and the contacts they open); a fallback leaves out nothing', () => {
+  const ready = nextDecideState(DECIDE_NONE, ok(answer([
+    item({}),
+    item({ key: 'record:reply_request-aaa111', recordId: 'reply_request-aaa111', recordType: 'reply_request', kind: 'reply_needed', back: undefined, contactId: 'interaction-bbb222' }),
+  ])), NOW)
+  assert.deepEqual([...decideRecordIds(ready)!].sort(), ['interaction-bbb222', 'reply_request-aaa111', 'task-aaa111'])
+  for (const s of [DECIDE_NONE, nextDecideState(ready, { status: 404, json: { code: 'NOT_FOUND' } }, NOW), nextDecideState(ready, { status: 403, json: null }, NOW)]) {
+    assert.equal(decideRecordIds(s), undefined)
+  }
 })

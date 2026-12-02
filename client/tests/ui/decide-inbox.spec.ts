@@ -26,10 +26,11 @@ test('switch on: 決めること one line a row, an approval opens its card, お
   await list.locator('[data-decide-row="record:approval-0000aa"] button').click()
   await expect(page.getByRole('region', { name: '承認のお願い' })).toBeVisible()
 
-  // お知らせ: today's 受け箱 exactly — its approval and its notice are still there (nothing hidden by the switch).
+  // お知らせ: today's 受け箱 without what 決めること shows — the approval is only in 決めること; the notice stays here.
   await list.getByRole('tab', { name: /お知らせ/ }).click()
-  await expect(list.locator('[data-inbox-row="record:approval-0000aa"]')).toBeVisible()
   await expect(list.locator('[data-inbox-row="record:task-done0001"]')).toBeVisible()
+  await expect(list.locator('[data-inbox-row="record:approval-0000aa"]')).toHaveCount(0)
+  await expect(list.getByRole('tab', { name: /お知らせ/ }).locator('[data-inbox-waiting]')).toHaveCount(0)
   if (process.env.SCREENSHOTS) await page.screenshot({ path: `${process.env.SCREENSHOTS}/decide-notices.png` })
 
   // やること: committed work in one line a row; the come-back is marked from 決めること by its record id.
@@ -75,6 +76,8 @@ test('an older server without 決めること: today\'s 受け箱 and やるこ�
   await expect(page.locator('[data-inbox-place="inbox"]')).toBeVisible()
   await expect(decideList(page)).toHaveCount(0)
   await expect(inboxPlace(page).locator('[data-inbox-news]')).toHaveText('1')
+  // Nothing of today's 受け箱 is left out without 決めること: the approval is its row again.
+  await expect(page.locator('[data-inbox-row="record:approval-0000aa"]')).toBeVisible()
   await strip(page).locator('[data-destination="tasks"]').click()
   await expect(page.locator('[data-list-group]')).toHaveCount(0)
   expectNoPageErrors(state)
