@@ -56,6 +56,17 @@ test('the switch turned off in the member\'s menu gives today\'s screens back at
   expect(await page.evaluate(() => localStorage.getItem('newInbox:demo'))).toBeNull()
   await strip(page).locator('[data-destination="tasks"]').click()
   await expect(page.locator('[data-list-group]')).toHaveCount(0)
+
+  // On again: it starts from nothing — the rows read before the switch went off never come back as if fresh.
+  await page.evaluate(() => (window as unknown as { __acbLayout: { holdDecideReads: (on: boolean) => void } }).__acbLayout.holdDecideReads(true))
+  await page.getByRole('button', { name: 'あなたのメニュー' }).click()
+  await page.getByRole('menuitemcheckbox', { name: /新しい受け箱/ }).click()
+  await page.keyboard.press('Escape')
+  await inboxPlace(page).click()
+  await expect(decideList(page)).toContainText('読み込んでいます')
+  await expect(decideList(page).locator('[data-decide-row]')).toHaveCount(0)
+  await page.evaluate(() => (window as unknown as { __acbLayout: { holdDecideReads: (on: boolean) => void } }).__acbLayout.holdDecideReads(false))
+  await expect(decideList(page).locator('[data-decide-row]')).toHaveCount(3)
 })
 
 test('an older server without 決めること: today\'s 受け箱 and やること, without a word', async ({ page }) => {

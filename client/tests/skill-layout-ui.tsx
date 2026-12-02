@@ -664,7 +664,7 @@ if (params.get('inbox') === '1' || params.get('inbox') === 'work') {
   } satisfies Partial<ElectronAPI>)
 }
 // ?decide=…: what main holds of 「決めること」 (notifications.md "The new 受け箱"), through the app's own reading of an answer.
-const decideHooks: { goOffline?: () => void } = {}
+const decideHooks: { goOffline?: () => void; holdReads?: (on: boolean) => void } = {}
 if (params.get('decide')) {
   const mode = params.get('decide')
   const changed = emitter<{ companyId: string }>()
@@ -677,10 +677,13 @@ if (params.get('decide')) {
   let state = nextDecideState(DECIDE_NONE, mode === 'old'
     ? { status: 404, json: { code: 'NOT_FOUND' } }
     : { status: 200, json: { data: { available: true, items, total: items.length, coverage: [], checkedAt: at } } }, at)
+  let holding = false
+  const held: Array<() => void> = []
+  decideHooks.holdReads = on => { holding = on; if (!on) held.splice(0).forEach(r => r()) }
   decideHooks.goOffline = () => { state = nextDecideState(state, null, new Date().toISOString()); changed.emit({ companyId: COMPANY }) }
   Object.assign(api, {
     watchDecide: async (companyId: string | null) => { record('watchDecide', [companyId]) },
-    getDecideState: async () => state,
+    getDecideState: async () => { if (holding) await new Promise<void>(r => held.push(r)); return state },
     onDecideChanged: changed.subscribe,
   } satisfies Partial<ElectronAPI>)
 }
@@ -1291,6 +1294,8 @@ Object.assign((window as unknown as { __acbLayout: object }).__acbLayout, {
   editorWasEmpty: () => editorWasEmpty,
   /** ?decide=…: main's next read of 決めること got no answer (off line). */
   goOffline: () => decideHooks.goOffline?.(),
+  /** ?decide=…: main's answers to 「決めること」 wait until released (false). */
+  holdDecideReads: (on: boolean) => decideHooks.holdReads?.(on),
   /** After ログアウト: is anyone signed in, is a company open? */
   session: () => ({ user: useAuthStore.getState().user?.id ?? null, company: useAppStore.getState().currentCompany?.id ?? null }),
   /** ?sync=manual: the running sync ends. */
