@@ -188,7 +188,7 @@ export function bundleActionsOf(def: Pick<TypeDefinition, 'actions' | 'fields' |
 export interface ReplyRequestDetailView {
   kind: 'reply'
   close: boolean
-  /** ［もう返した］ (`replied_elsewhere`, in 「…」): a reply ACB cannot see; its drafts are dropped. */
+  /** ［もう返した］ (`replied_elsewhere`, beside ［終わりにする］): a reply ACB cannot see; its drafts are dropped. */
   repliedElsewhere: boolean
 }
 

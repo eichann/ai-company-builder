@@ -4,7 +4,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import type { ContactReplyView, ContactView } from '../../../shared/contact-card'
-import { contactLook, contactPlace, finishRequestOf, refusalWords, undoRequestOf, type ContactButton } from './contactModel'
+import { contactLook, contactPlace, finishRequestOf, NO_REPLY_NOTE, refusalWords, undoRequestOf, type ContactButton } from './contactModel'
 
 const NONE = { replied_elsewhere: false, close: false, drop: false }
 const ALL = { replied_elsewhere: true, close: true, drop: true }
@@ -40,7 +40,7 @@ test('only the buttons the server says the member may press are shown: none for 
   // May end it but not 「もう返した」: the state's main button is not offered, the drop alone stays in 「…」.
   const onlyDrop = contactLook(contact([reply({ may: { replied_elsewhere: false, close: false, drop: true } })]))
   assert.equal(onlyDrop.main, null)
-  assert.deepEqual(labels(onlyDrop.menu), ['返事は要らなくなった'])
+  assert.deepEqual(labels(onlyDrop.menu), ['返事は要らなくなった', 'わけを書いて返事をしない'])
   // 返事待ち without `close` allowed: no ［済んだ（もう待たない）］.
   const noClose = contactLook(contact([reply({ state: 'waiting_reply', may: { replied_elsewhere: true, close: false, drop: false } })]))
   assert.equal(noClose.main, null)
@@ -49,11 +49,16 @@ test('only the buttons the server says the member may press are shown: none for 
   assert.equal(contactLook(contact([reply({ state: 'closed', may: NONE })])).main, null)
 })
 
-test('with a draft, ［下書きを確かめて送る］ is the main button and ［返した（下書きは送らない）］ waits in 「…」', () => {
+// Small-fix memo 52: 「ほかで返した」 is one press beside the main button, not hidden in 「…」.
+test('with a draft, ［下書きを確かめて送る］ is the main button and ［ほかで返した］ is shown beside it (one press, no reason)', () => {
   const look = contactLook(contact([reply({ drafts: [{ id: 'outbound_message-ccc333', version: 2 }] })]))
   assert.deepEqual(look.main, { kind: 'checkDraft', draftId: 'outbound_message-ccc333', label: '下書きを確かめて送る', hint: '宛先と中身を確かめてから送ります' })
-  assert.deepEqual(labels(look.menu), ['返した（下書きは送らない）', '返事は要らなくなった'])
-  assert.match(look.menu[0].hint ?? '', /下書きは送らずに片づけます（取り消すと戻ります）/)
+  const aside = look.aside as Extract<ContactButton, { kind: 'finish' }>
+  assert.deepEqual([aside.label, aside.end, aside.asksReason], ['ほかで返した', 'replied_elsewhere', undefined])
+  assert.match(aside.hint ?? '', /下書きは送らずに片づけます（取り消すと戻ります）/)
+  assert.deepEqual(labels(look.menu), ['返事は要らなくなった', 'わけを書いて返事をしない'])
+  // Without a draft there is one button only (［返した］ is the main one).
+  assert.equal(contactLook(contact([reply()])).aside, null)
   assert.equal(look.status.word, '下書きがあります（期限 12/2）')
 })
 
@@ -64,9 +69,14 @@ test('one press sends both parts at the versions the card read; ［取り消す�
     interaction: { expectedVersion: 7 },
     replyRequest: { id: 'reply_request-aaa111', expectedVersion: 4, action: 'replied_elsewhere' },
   })
-  const drop = contactLook(view).menu.find(b => b.kind === 'finish' && b.end === 'drop') as Extract<ContactButton, { kind: 'finish' }>
-  assert.equal(drop.asksReason, true)
-  assert.equal(finishRequestOf(view, drop, '  電話で話がつきました ')?.replyRequest.note, '電話で話がつきました')
+  // Small-fix memo 52: ［返事は要らなくなった］ asks nothing and sends the app's note (the type's `drop` needs one);
+  // ［わけを書いて返事をしない］ sends what the member wrote instead.
+  const [drop, dropWithReason] = contactLook(view).menu as Array<Extract<ContactButton, { kind: 'finish' }>>
+  assert.deepEqual([drop.end, drop.asksReason], ['drop', undefined])
+  assert.equal(NO_REPLY_NOTE, '返事は要らない')
+  assert.deepEqual(finishRequestOf(view, drop)?.replyRequest, { id: 'reply_request-aaa111', expectedVersion: 4, action: 'drop', note: '返事は要らない' })
+  assert.deepEqual([dropWithReason.end, dropWithReason.asksReason], ['drop', true])
+  assert.equal(finishRequestOf(view, dropWithReason, '  電話で話がつきました ')?.replyRequest.note, '電話で話がつきました')
   // Both parts written: both entries taken back, each at the record's version now.
   assert.deepEqual(undoRequestOf({
     interaction: { recordId: 'interaction-bbb222', outcome: 'done', state: 'handled', recordVersion: 8, version: 8 },

@@ -170,16 +170,18 @@ export const NEXT_STEP = {
   repliedElsewhere: 'もう返した',
   /** 「連絡」1枚 (owner decision 2026-11-28 「5番」): the reply is needed — the 返事のお願い and the 連絡 end together. */
   replied: '返した',
-  /** …while a draft waits: the same end, the draft not sent (in 「…」). */
-  repliedWithoutDraft: '返した（下書きは送らない）',
+  /** …while a draft waits: answered elsewhere (a chat, the phone), the draft not sent — beside the main button. */
+  repliedWithoutDraft: 'ほかで返した',
   /** …a draft the AI prepared: the main button opens it to check and send. */
   checkDraftAndSend: '下書きを確かめて送る',
   /** …waiting for their answer: stop waiting. */
   doneWaiting: '済んだ（もう待たない）',
   /** …their answer came and is being checked. */
   doneChecking: '済んだ',
-  /** …no reply after all (返事をしない, a reason asked). */
+  /** …no reply after all (返事をしない): one press, the app's note 「返事は要らない」 (no reason asked). */
   noReplyNeeded: '返事は要らなくなった',
+  /** …the same, for a member who wants to write why (optional, in 「…」). */
+  noReplyNeededWithReason: 'わけを書いて返事をしない',
   /** Taking 「返した」/「済んだ」 back, both records together. */
   undoFinish: '取り消す',
 } as const

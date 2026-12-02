@@ -504,9 +504,12 @@ pressing each record's own action.
   (the Gmail line included) and shows the contact again. Without it the card says what happened and offers ［取り消す］ itself.
 - **Buttons follow `may` only** (owner decision 11/28): 返事が要る / AI が下書き中 ［返した］ (`replied_elsewhere`); a draft →
   ［下書きを確かめて送る］ (opens the mail draft's own card, which alone sends; in the inbox it keeps the contact's row — 「4 / 8」,
-  ［前の件］［次の件］ — and once sent or thrown away the next row comes, `contact-card.spec.ts` 「the draft opened from a contact…」) with ［返した（下書きは送らない）］ in 「…」;
-  返事待ち ［済んだ（もう待たない）］ and 確かめ中 ［済んだ］ (`close`); 「…」 ［返事は要らなくなった］ (`drop`, the reason asked in
-  a dialog). A button whose action the server did not allow is not drawn; someone else's open 返事のお願い is one read-only
+  ［前の件］［次の件］ — and once sent or thrown away the next row comes, `contact-card.spec.ts` 「the draft opened from a contact…」) with ［ほかで返した］ beside it (one press, the draft not sent; small-fix memo 52: not hidden in 「…」);
+  返事待ち ［済んだ（もう待たない）］ and 確かめ中 ［済んだ］ (`close`); 「…」 ［返事は要らなくなった］ (`drop`) is **one press with no
+  dialog**: the app sends the note 「返事は要らない」 (`NO_REPLY_NOTE`; the type still requires a note on `drop` and the server
+  keeps refusing one without), and ［わけを書いて返事をしない］ beside it in 「…」 asks for the reason for whoever wants to write
+  one (small-fix memo 52 / records critique #17: never ask why by default). The record card's 返事のお願い has ［もう返した］ as
+  its own button beside ［終わりにする］ (`RecordDetails.tsx` `ReplyRequestActions`). A button whose action the server did not allow is not drawn; someone else's open 返事のお願い is one read-only
   line (「田中さんが返します（期限 12/2）」, the name from the task list's members through AppShell, else 「ほかの人」). The card
   acts on the first open 返事のお願い the member may finish. ［取り消す］ after a press sends both entries
   (`undoRequestOf`: the contact's only when its part was written) at **the versions the finish answered**, never ones read

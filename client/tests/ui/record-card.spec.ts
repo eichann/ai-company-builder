@@ -88,7 +88,7 @@ test('a 来た連絡 to confirm: ［済んだ］ closes it (「済んだ」, ［
 })
 
 // Owner report 2026-11-05: a 返事のお願い sat in 「AI が確かめている」 after the member's reply, with nothing to press.
-test('a 返事のお願い in the AI\'s turn: its person\'s ［終わりにする］ ends it (「終わった」), 取り消す gives it back; 「…」 ［もう返した］', async ({ page }) => {
+test('a 返事のお願い in the AI\'s turn: its person\'s ［終わりにする］ ends it (「終わった」), 取り消す gives it back; ［もう返した］ beside it', async ({ page }) => {
   const state = await openPreview(page, 'record-card', { record: 'reply' })
   const card = page.getByTestId('record-card')
   await expect(card).toContainText('AI が確かめている')
@@ -99,8 +99,9 @@ test('a 返事のお願い in the AI\'s turn: its person\'s ［終わりにす�
   await card.getByRole('status').getByRole('button', { name: '取り消す' }).click()
   await expect(page.locator('#opened')).toContainText('undo reply_request-0000c1 4@4')
   await expect(card).toContainText('AI が確かめている')
-  await card.getByRole('button', { name: 'その他の操作' }).click()
-  await expect(page.getByRole('menuitem', { name: /もう返した/ })).toBeVisible()
+  // Small-fix memo 52: ［もう返した］ is a button of its own (the 来た連絡's note names it), one press.
+  await card.getByRole('button', { name: 'もう返した', exact: true }).click()
+  await expect(page.locator('#opened')).toContainText('act reply_request-0000c1 replied_elsewhere@')
   expectNoPageErrors(state)
 
   // An older server's type (close only from 返事をする / 返事待ち): no button it would refuse.

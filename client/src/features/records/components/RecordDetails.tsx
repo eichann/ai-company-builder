@@ -108,7 +108,8 @@ export function IncomingBody({ m }: { m: IncomingDetailView }) {
 /**
  * A 返事のお願い's actions (owner report 2026-11-05: one sat in 「AI が確かめている」 after the member's
  * reply, with nothing to press): ［終わりにする］ as the main button whenever its person may end it —
- * the AI's turn included — and ［もう返した］ in 「…」. Each at the card's version; 取り消す follows.
+ * the AI's turn included — and ［もう返した］ beside it, one press (small-fix memo 52: not hidden in 「…」; the 来た連絡's
+ * note names it). Each at the card's version; 取り消す follows.
  */
 export function ReplyRequestActions({ m, busy, onAct }: {
   m: ReplyRequestDetailView
@@ -118,10 +119,10 @@ export function ReplyRequestActions({ m, busy, onAct }: {
   if (!m.close && !m.repliedElsewhere) return null
   return <>
     {m.close && <button type="button" disabled={busy} onClick={() => onAct('close')} className={MAIN_BUTTON}><CheckCircle size={13} weight="fill" />{NEXT_STEP.endReply}</button>}
-    {m.repliedElsewhere && <MoreMenu compact items={[{
-      label: NEXT_STEP.repliedElsewhere, hint: '電話やほかの経路で返したとき。終わりにして、AI の下書きは送らずに片づけます',
-      onClick: () => { if (!busy) onAct('replied_elsewhere') },
-    }]} />}
+    {m.repliedElsewhere && (
+      <button type="button" disabled={busy} onClick={() => onAct('replied_elsewhere')} className={SMALL_BUTTON}
+        title="電話やチャットなどで返したとき。終わりにして、AI の下書きは送らずに片づけます">{NEXT_STEP.repliedElsewhere}</button>
+    )}
   </>
 }
 

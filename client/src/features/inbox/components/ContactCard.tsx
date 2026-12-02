@@ -124,9 +124,10 @@ export function ContactCard({ companyId, contactId, store, readKey, writes, read
         </section>
       )}
 
-      {(look.main || look.menu.length > 0 || said) && (
+      {(look.main || look.aside || look.menu.length > 0 || said) && (
         <div className="flex flex-wrap items-center gap-2">
           {look.main && <Button variant="primary" disabled={busy} title={look.main.hint} onClick={() => press(look.main!)}>{look.main.label}</Button>}
+          {look.aside && <Button variant="secondary" disabled={busy} title={look.aside.hint} onClick={() => press(look.aside!)}>{look.aside.label}</Button>}
           {look.menu.length > 0 && <MoreMenu items={look.menu.map(b => ({ label: b.label, hint: b.hint, onClick: () => { if (!busy) press(b) } }))} />}
           {said?.undo && (
             <Button variant="secondary" disabled={busy} onClick={() => { void undo() }}><ArrowCounterClockwise size={12} aria-hidden />{NEXT_STEP.undoFinish}</Button>
@@ -160,6 +161,7 @@ export function ContactCard({ companyId, contactId, store, readKey, writes, read
         <Button size="sm" variant="ghost" onClick={() => onOpenRecord(view.interaction.id)}>詳しく見る</Button>
       </div>
 
+      {/* Only from ［わけを書いて返事をしない］: ［返事は要らなくなった］ itself asks nothing (small-fix memo 52). */}
       <InputDialog isOpen={asking !== null} title="返事をしないわけ" placeholder="例：電話で話がつきました" confirmText="返事をしない"
         onCancel={() => setAsking(null)}
         onConfirm={async note => { const b = asking; setAsking(null); if (b) await finish(b, note) }} />
