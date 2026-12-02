@@ -1,7 +1,7 @@
 # Design lint baseline (shared/design-tokens/design-lint.mjs): findings per file and rule on
 # 2026-11-21. It only shrinks: fix a file, then run `node shared/design-tokens/design-lint.mjs
 # --update` and commit the lower counts. Never raise a count to get a change through.
-admin/src/app/companies/[id]/advanced/ai-safety/browser/page.tsx arbitrary-value=1 shadow-scale=1 type-scale=13 z-index=1
+admin/src/app/companies/[id]/advanced/ai-safety/browser/page.tsx arbitrary-value=1 shadow-scale=1 type-scale=12 z-index=1
 admin/src/app/companies/[id]/advanced/ai-safety/events/page.tsx arbitrary-value=1 color-opacity=1 type-scale=2
 admin/src/app/companies/[id]/advanced/ai-safety/keys/page.tsx arbitrary-value=3 radius-scale=4 type-scale=29
 admin/src/app/companies/[id]/advanced/ai-safety/page.tsx arbitrary-value=1 color-opacity=2 type-scale=2
