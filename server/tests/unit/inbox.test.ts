@@ -54,6 +54,7 @@ import { createIdentityService } from '../../src/services/identities'
 import { createInboxService, type InboxService } from '../../src/services/inbox'
 import { createRecordEngine, type RecordEngine } from '../../src/services/record-engine'
 import { createServerClock } from '../../src/services/server-clock'
+import { createDecideListService } from '../../src/services/decide-list'
 import { canonicalTypeJson, parseTypeFile } from '../../../shared/core/record-types'
 
 const CUSTOMER_TYPE = '---\nlabel: 顧客\nversion: 1\nstorage: server\nimplements: [counterpart]\nfields:\n  counterpart_kind: { label: 会社か人か, kind: choice, options: [company, person], source: server }\n  domain: { label: ドメイン, kind: text, source: server }\n  email: { label: メール, kind: text, source: server }\nstates: [active]\n---\n'
@@ -1535,5 +1536,74 @@ describe('owner FB #19: a reply sent elsewhere (the phone, Gmail / Slack itself)
       expect(stateOf(t).state).toBe('todo')
       expect(handle().records.ledger(t).at(-1)).toMatchObject({ action: 'reply_noted', note: '返事は済み（メールで返信済み）', actorId: 'acb:inbox' })
     }
+  })
+})
+
+// 「AI が済ませたもの」 (decide-list.md "What the AI dealt with by itself") over the real intake, judgement and engine:
+// what the AI or intake closed alone is listed, what a person or work made from it closed is not, and 「決めることに戻す」
+// is the type's own 「やることにする」, after which the AI may not set it aside again (PERSON_DECIDED).
+describe('「AI が済ませたもの」 over the real inbox', () => {
+  const person = (u: string) => ({ id: u, kind: 'human' as const, source: null })
+  const aiDone = (userId: string) => createDecideListService({
+    companyData: source, clock: { now: () => new Date(nowMs).toISOString(), nowMs: () => nowMs },
+    actsFor: () => [], typeOff: (co, type) => inboxOff.has(co) && type === 'interaction',
+  }).aiDone(m(userId))
+  const idOf = (subject: string) => interactions().find(r => r.id && handle().records.byIds([r.id])[0].title === subject)!.id
+  const judge = (id: string, outcome: string, extra: Record<string, unknown> = {}) =>
+    ok(inbox.judge(m('u-alice'), AI('u-alice'), id, { expectedVersion: stateOf(id).version, outcome, reason: 'わけ', ...extra }))
+
+  it('lists the bulk, automatic, set aside and no-reply ones, newest first; never what she or work made from it closed', async () => {
+    inbox.receive('a', 'u-alice', mail({ subject: 'メルマガ', bulk: true }))
+    nowMs += 60_000
+    inbox.receive('a', 'u-alice', mail({ subject: '自動', automated: true }))
+    for (const s of ['宣伝', 'お礼', '依頼', '見積', '自分で外す', 'もう返した']) inbox.receive('a', 'u-alice', mail({ subject: s }))
+    inbox.receive('a', 'u-bob', mail({ subject: 'ボブあて', to: [{ address: 'bob@acme.example' }] }))
+    nowMs += 60_000
+    judge(idOf('宣伝'), 'set_aside')
+    nowMs += 60_000
+    judge(idOf('お礼'), 'no_reply')
+    judge(idOf('依頼'), 'reply')
+    const task = engine.create(m('u-alice'), { id: 'u-alice', kind: 'ai', source: 'claude-code', conversationId: 'conv-1' },
+      { type: 'task', title: '見積を作る', personal: true, fields: { assignee: 'u-alice' }, links: { interaction: [idOf('見積')] } })
+    if (!task.ok) throw new Error('task not made')
+    judge(idOf('見積'), 'task', { taskId: task.value.record.id })
+    judge(idOf('自分で外す'), 'unsure')
+    ok(await engine.act(m('u-alice'), person('u-alice'), idOf('自分で外す'), 'drop', { expectedVersion: stateOf(idOf('自分で外す')).version }))
+    // Her own reply already in the thread when the AI judged (`alreadyReplied`): she dealt with it, not the AI.
+    handle().inbox.insertMessage({
+      channel: 'email', messageId: '<own-reply@acme.example>', interactionId: idOf('もう返した'), direction: 'out',
+      occurredAt: new Date(nowMs).toISOString(), seenAt: new Date(nowMs).toISOString(), sourceRef: null, reporterId: 'u-alice',
+    })
+    expect(judge(idOf('もう返した'), 'reply')).toMatchObject({ state: 'handled', replyRequestId: null })
+
+    const a = aiDone('u-alice')
+    expect(a.items.map(i => [i.title, i.why, i.putBack ?? null])).toEqual([
+      ['お礼', 'no_reply', null], ['宣伝', 'set_aside', 'take_up'], ['自動', 'automated', 'take_up'], ['メルマガ', 'bulk', 'take_up'],
+    ])
+    expect(a).toMatchObject({ available: true, total: 4, days: 7 })
+    expect(a.items[0].from).toBe('田中 <tanaka@client.example>')
+    // Her own messages are hers alone: owner, admin and Bob see none of them.
+    for (const u of ['u-owner', 'u-admin', 'u-bob']) expect(aiDone(u).items.map(i => i.title)).not.toContain('お礼')
+    // Older than the window: gone.
+    nowMs += 8 * 24 * 60 * 60 * 1000
+    expect(aiDone('u-alice').total).toBe(0)
+  })
+
+  it('「決めることに戻す」 is her 「やることにする」 at the listed version: it leaves the list and the AI may not set it aside again', async () => {
+    inbox.receive('a', 'u-alice', mail({ subject: '総務のお知らせ' }))
+    const id = idOf('総務のお知らせ')
+    judge(id, 'set_aside')
+    const [item] = aiDone('u-alice').items
+    expect(item).toMatchObject({ recordId: id, why: 'set_aside', putBack: 'take_up' })
+    ok(await engine.act(m('u-alice'), person('u-alice'), id, item.putBack!, { expectedVersion: item.version }))
+    expect(aiDone('u-alice').items).toEqual([])
+    const again = inbox.judge(m('u-alice'), AI('u-alice'), id, { expectedVersion: stateOf(id).version, outcome: 'set_aside', reason: 'メルマガ' })
+    expect(again).toMatchObject({ ok: false, body: { code: 'PERSON_DECIDED' } })
+  })
+
+  it('the inbox turned off: not available', () => {
+    inbox.receive('a', 'u-alice', mail({ bulk: true }))
+    inboxOff.add('a')
+    expect(aiDone('u-alice')).toMatchObject({ available: false, items: [], total: 0 })
   })
 })

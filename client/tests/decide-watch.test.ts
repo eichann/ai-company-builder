@@ -9,6 +9,7 @@ import assert from 'node:assert/strict'
 import { createInFlightReads } from '../electron/services/in-flight-reads'
 import { createDecideReads } from '../electron/services/decide-reads'
 import { createDecideWatch } from '../electron/features/inbox/decide-watch'
+import { registerDecideIpc } from '../electron/features/inbox/decide-ipc'
 import { createNotificationsWatcher } from '../electron/features/notifications/watcher'
 
 const BASE = 'https://acb.example.jp'
@@ -108,4 +109,36 @@ test('an older server is unsupported (today\'s 受け箱); off line keeps the la
   await w.decideWatch.look('co')
   assert.equal(w.decideWatch.state('co').status, 'unsupported')
   assert.ok(w.changed.length >= 2)
+})
+
+// 「AI が済ませたもの」 in main (features/inbox/decide-ipc.ts): read only for the company whose switch is on and whose 決めること
+// has an answer; nothing at all is asked otherwise (the switch off, another company), and an older server's 404 is `none`.
+test('「AI が済ませたもの」 is read only for the watched company with 決めること on; a server without it answers none', async () => {
+  const handlers = new Map<string, (event: unknown, ...args: unknown[]) => unknown>()
+  const ipc = { handle: (c: string, h: (event: unknown, ...args: unknown[]) => unknown) => { handlers.set(c, h) }, on: () => {} }
+  let aiDone: { status: number; body: unknown } = { status: 200, body: { data: { available: true, items: [], total: 0, days: 7, checkedAt: '2026-12-02T01:00:00.000Z' } } }
+  const asked: string[] = []
+  const fetch = (async (input: string) => {
+    const path = new URL(input).pathname
+    asked.push(path)
+    if (path.endsWith('/me/decide/ai-done')) return new Response(JSON.stringify(aiDone.body), { status: aiDone.status })
+    if (path.endsWith('/me/decide')) return new Response(JSON.stringify({ data: answer('見積を出すか') }))
+    return new Response('null', { status: 404 })
+  }) as typeof globalThis.fetch
+  const reads = createDecideReads({ baseUrl: () => BASE, cookies: () => ['s=1'], reads: createInFlightReads(() => BASE), fetch })
+  const watch = createDecideWatch({ reads, onChanged: () => {} })
+  registerDecideIpc(ipc as never, watch, reads)
+  const ask = (companyId: unknown) => handlers.get('inbox:decideAiDone')!({}, companyId) as Promise<{ status: string }>
+
+  assert.deepEqual(await ask('c1'), { status: 'none' })
+  assert.equal(asked.length, 0, 'nothing asked while the switch is off')
+  await watch.watch('c1')
+  assert.equal((await ask('c1')).status, 'ready')
+  asked.length = 0
+  assert.deepEqual(await ask('c2'), { status: 'none' })
+  assert.equal(asked.length, 0, 'never another company')
+  aiDone = { status: 404, body: { code: 'NOT_FOUND' } }
+  assert.deepEqual(await ask('c1'), { status: 'none' })
+  await watch.watch(null)
+  assert.deepEqual(await ask('c1'), { status: 'none' })
 })

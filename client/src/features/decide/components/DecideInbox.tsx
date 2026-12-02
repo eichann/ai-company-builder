@@ -40,6 +40,8 @@ interface Props {
   listKey: string
   currentKey: string | null
   onOpen: (item: DecideItemView) => void
+  /** 「AI が済ませたもの」 at the bottom of 決めること (absent: not shown). */
+  aiDone?: ReactNode
 }
 
 function Row({ item, current, onOpen }: { item: DecideItemView; current: boolean; onOpen: () => void }) {
@@ -92,7 +94,7 @@ function DecideBody({ state, listKey, currentKey, onOpen }: Pick<Props, 'state' 
   )
 }
 
-export function DecideInbox({ title, tab, onTab, state, noticesMark, notices, top, listKey, currentKey, onOpen }: Props) {
+export function DecideInbox({ title, tab, onTab, state, noticesMark, notices, top, listKey, currentKey, onOpen, aiDone }: Props) {
   const count = state.status === 'ready' ? state.answer.total : 0
   return (
     <section aria-label={title} data-inbox-place="decide" className="flex h-full min-h-0 min-w-0 flex-1 flex-col">
@@ -111,7 +113,7 @@ export function DecideInbox({ title, tab, onTab, state, noticesMark, notices, to
       {/* design-lint-allow arbitrary-value -- a share of the column, no size token fits it */}
       {top && <div data-decide-top className="max-h-[45%] flex-shrink-0 overflow-auto border-b border-[color:var(--color-border)]">{top}</div>}
       {tab === 'decide'
-        ? <div role="tabpanel" aria-label="決めること" className="min-h-0 flex-1 overflow-auto"><DecideBody state={state} listKey={listKey} currentKey={currentKey} onOpen={onOpen} /></div>
+        ? <div role="tabpanel" aria-label="決めること" className="min-h-0 flex-1 overflow-auto"><DecideBody state={state} listKey={listKey} currentKey={currentKey} onOpen={onOpen} />{aiDone}</div>
         : <div role="tabpanel" aria-label="お知らせ" className="flex min-h-0 flex-1 flex-col">{notices()}</div>}
     </section>
   )

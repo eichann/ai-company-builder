@@ -471,8 +471,9 @@ lifecycle.beforeQuit(() => insights.stop())
 // notification only for an approval request, a new item in あなたの番 or a fresh notice the server marks (E-27).
 // 「決めること」 of the new 受け箱 (notifications.md "The new 受け箱"): read through the shared reads, on the notices watcher's
 // own moments (`onLook` below) for the company whose switch is on; no clock of its own.
+const decideReads = createDecideReads({ baseUrl: getServerApiUrl, cookies: session.cookies, reads: inFlightReads })
 const decideWatch = createDecideWatch({
-  reads: createDecideReads({ baseUrl: getServerApiUrl, cookies: session.cookies, reads: inFlightReads }),
+  reads: decideReads,
   onChanged: companyId => appWindow.send('inbox:decideChanged', { companyId }),
 })
 lifecycle.beforeQuit(() => decideWatch.stop())
@@ -786,7 +787,7 @@ registerWritingStyleIpc(ipc, writingStyles)
 const tomariSettings = createTomariSettings({ config, userId: session.userId })
 registerContactIpc(ipc, { baseUrl: getServerApiUrl, cookies: session.cookies, changed: companyId => inFlightReads.changed(companyId) })
 // The new 受け箱's 「決めること」 (features/inbox/decide-watch.ts): read on the title bar's watcher's moments, only while the switch is on.
-registerDecideIpc(ipc, decideWatch)
+registerDecideIpc(ipc, decideWatch, decideReads)
 registerInsightsIpc(ipc, insights)
 // とまり (features/tomari): its own file per account × company on this PC (T2), and its one conversation in the chat (T10).
 // Who sees とまり (owner decision 2026-11-30: every member of the company, with their own 「とまりを使う」 on — 「気づき」

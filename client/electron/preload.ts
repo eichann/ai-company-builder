@@ -569,6 +569,7 @@ const api: ElectronAPI = {
   handTomariReview: (companyId: string, document: string, words: string, markId: string) => invoke('tomari:reviewHandOff', companyId, document, words, markId),
   watchDecide: (companyId: string | null) => invoke('inbox:decideWatch', companyId),
   getDecideState: (companyId: string) => invoke('inbox:decide', companyId),
+  getDecideAiDone: (companyId: string) => invoke('inbox:decideAiDone', companyId),
   onDecideChanged: callback => subscribe('inbox:decideChanged', callback),
   // lane B ▲
   // lane C ▼

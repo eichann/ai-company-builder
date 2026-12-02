@@ -20,13 +20,14 @@
  *   the items answered.
  */
 import {
+  aiDoneOf, AI_DONE_DAYS, AI_DONE_ENTRIES, AI_DONE_MAX, AI_DONE_STATES,
   decisionKindOf, needsOlderRows, DECIDE_MAX, TURN_ENTRIES_MAX, TURN_FIELDS, UNCLAIMED_STATE, type DecideFacts, type DecideRun, type DecideVerdict, type TurnEntry, type TurnField,
 } from '../../shared/core/decide-list'
 import { AI_RUN_PERSON_STATES } from '../../shared/core/ai-runs'
 import { MESSAGE_TYPE, MINUTES_REVIEW_KIND, PROPOSALS, TASK_KIND_FIELD } from '../../shared/core/core-types'
 import { turnHolder } from '../../shared/core/record-turns'
 import { aiTurnStates, noTurnStates, type TypeDefinition } from '../../shared/core/record-types'
-import type { DecideItemView, DecideListAnswer } from '../../shared/types/decide-list'
+import type { AiDoneAnswer, AiDoneItemView, DecideItemView, DecideListAnswer } from '../../shared/types/decide-list'
 import type { Clock } from '../ports/clock'
 import type { CompanyDataSource } from '../ports/company-data'
 import type { RecordAccessRow, RecordCandidateFilter, RecordRepository } from '../ports/records'
@@ -218,8 +219,75 @@ export function createDecideListService(deps: DecideListDeps) {
       }))
       return { available: true, items, total: verdicts.length, coverage: verdicts.length > DECIDE_MAX ? ['items_cap'] : [], checkedAt }
     },
+
+    /**
+     * 「AI が済ませたもの」 (`decide-list.md` "What the AI dealt with by itself"): the member's own messages the AI (or
+     * intake) closed within `AI_DONE_DAYS` without asking them, newest first. The same order of work as `list`: every
+     * candidate page is read and passes the read check before anything else about it (ledger, links, messages,
+     * fields) is looked at; the rule is `aiDoneOf`; the cap comes last. Writes nothing.
+     */
+    aiDone(member: Member): AiDoneAnswer {
+      const checkedAt = deps.clock.now()
+      const none: AiDoneAnswer = { available: false, items: [], total: 0, days: AI_DONE_DAYS, checkedAt }
+      const handle = deps.companyData.forCompany(member.companyId)
+      const records = handle.records
+      if (!records.settings().enabled) return none
+      const types = currentTypes(records)
+      if (!types.has(MESSAGE_TYPE) || deps.typeOff(member.companyId, MESSAGE_TYPE)) return none
+      const reader = recordReader(member, handle.scopes.listWithRules())
+      const old = new Set(handle.plugins.oldConnectionRecordIds())
+      const reads = (r: RecordAccessRow) => !old.has(r.id) && !deps.typeOff(member.companyId, r.type) && reader.record(r)
+      const since = new Date(deps.clock.nowMs() - AI_DONE_DAYS * 24 * 60 * 60 * 1000).toISOString()
+
+      // The member's own messages, closed (entered a final state) within the window, every page, each read-checked.
+      const rows = readAll(records, {
+        types: [MESSAGE_TYPE], states: [...AI_DONE_STATES], fields: [{ name: 'assignee', values: [member.userId] }],
+        finishedSince: { since, finals: AI_DONE_STATES.map(state => ({ type: MESSAGE_TYPE, state })) },
+        notOwnerOnlyOfOthers: member.userId,
+      }, reads)
+      const ids = rows.map(r => r.id)
+      const facts = new Map(records.stateFields(ids, [...AI_DONE_FIELDS]).map(f => [f.recordId, f]))
+      const entries = new Map<string, TurnEntry[]>(ids.map(id => [id, []]))
+      for (const e of records.turnEntries(ids, AI_DONE_ENTRIES, [])) {
+        entries.get(e.recordId)?.push({ ...e, turnChanges: [] })
+      }
+      // Work made from a message counts only when the member reads it (an unreadable record never changes the answer).
+      const sources = records.linksTo(ids).filter(l => l.name === MESSAGE_TYPE)
+      const sourceRows = new Map(records.byIds([...new Set(sources.map(l => l.sourceId))]).map(r => [r.id, r]))
+      const made = new Set(sources.filter(l => {
+        const s = sourceRows.get(l.sourceId)
+        return !!s && WORK_TYPES.has(s.type) && reads(s)
+      }).map(l => l.targetId))
+
+      const found: Array<Omit<AiDoneItemView, 'title'>> = []
+      for (const id of ids) {
+        const f = facts.get(id)
+        if (!f) continue
+        const verdict = aiDoneOf({
+          state: f.state, intakeReason: typeof f.values.intake_reason === 'string' ? f.values.intake_reason : null,
+          entries: entries.get(id) ?? [], madeWork: made.has(id),
+          repliedByMember: f.state === 'handled' && handle.inbox.messagesOf(id).some(m => m.direction === 'out'),
+        })
+        if (!verdict || verdict.at < since) continue
+        const from = f.values.counterpart_text
+        found.push({
+          key: `record:${id}`, recordId: id, why: verdict.why, at: verdict.at, version: f.version,
+          from: typeof from === 'string' && from !== '' ? from.slice(0, 200) : null,
+          ...(f.state === 'excluded' ? { putBack: 'take_up' as const } : {}),
+        })
+      }
+      found.sort((a, b) => (a.at !== b.at ? (a.at < b.at ? 1 : -1) : a.recordId < b.recordId ? -1 : a.recordId > b.recordId ? 1 : 0))
+      const shown = found.slice(0, AI_DONE_MAX)
+      const titles = new Map(records.byIds(shown.map(s => s.recordId)).map(r => [r.id, r.title]))
+      return { available: true, items: shown.map(s => ({ ...s, title: titles.get(s.recordId) ?? '' })), total: found.length, days: AI_DONE_DAYS, checkedAt }
+    },
   }
 }
+
+/** The short fields 「AI が済ませたもの」 reads of a message (no content field). */
+const AI_DONE_FIELDS = ['intake_reason', 'counterpart_text'] as const
+/** What made from a message means the AI did not close it alone: a task or a 返事のお願い naming it as もとの連絡. */
+const WORK_TYPES = new Set([TASK_TYPE, REPLY_REQUEST_TYPE])
 
 /**
  * The minutes review tasks (of `tasks`) whose meeting has at least one proposal the member reads (`reads`: the reader,
