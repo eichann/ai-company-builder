@@ -103,8 +103,12 @@ const GLUED_BEFORE_RE = /[A-Za-z0-9_.+\-/@:%=&?#~]/
 /** After the name, these continue a word (`@ando` in `@ando_koki`), unless what follows is not a letter or number. */
 const WORDISH_RE = /[\p{L}\p{N}\p{M}]/u
 const JOINERS = new Set(['_', '.', '-', "'"])
-/** Japanese honorifics written right after a name (`@佐藤さん`). */
+/**
+ * Japanese honorifics written right after a name (`@佐藤さん`), followed by the end, a space, a mark
+ * or hiragana (`@佐藤さんに`) — never by more of a name (`@佐藤君子`: 君 starts another name).
+ */
 const HONORIFICS = ['さん', 'さま', '様', 'くん', '君', 'ちゃん', '氏', '殿']
+const NAME_GOES_ON_RE = /^(?!\p{Script=Hiragana})[\p{L}\p{N}\p{M}]/u
 const BROADCASTS = new Set(['channel', 'here', 'everyone'])
 
 /**
@@ -113,7 +117,7 @@ const BROADCASTS = new Set(['channel', 'here', 'everyone'])
  * - the longest name written there is taken; held by two people → left as text (a shorter name
  *   never stands in for it: `@Ken Sato` is not `@Ken`);
  * - the name must end there: followed by the end, a space, a punctuation mark or a Japanese
- *   honorific (`@佐藤さん`), not by more of a word (`@佐藤次郎`, `@ando_koki` for `ando`);
+ *   honorific (`@佐藤さん`), not by more of a word (`@佐藤次郎`, `@佐藤君子`, `@ando_koki` for `ando`);
  * - not inside code, Slack markup, a link or an address, nor glued to a word before it;
  * - never `@channel` / `@here` / `@everyone`.
  * `people`: every person of the thread with the name Slack shows for them (as `slackUserName` makes it).
@@ -131,7 +135,8 @@ export function slackMentionsOf(text: string, people: readonly { id: string; nam
 
   const ends = (rest: string): boolean => {
     if (rest === '') return true
-    if (HONORIFICS.some(h => rest.startsWith(h))) return true
+    const honorific = HONORIFICS.find(h => rest.startsWith(h))
+    if (honorific) return !NAME_GOES_ON_RE.test(rest.slice(honorific.length))
     const c = rest[0]
     if (WORDISH_RE.test(c)) return false
     if (JOINERS.has(c) && rest.length > 1 && WORDISH_RE.test(rest[1])) return false

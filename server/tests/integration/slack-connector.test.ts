@@ -461,11 +461,12 @@ describe('a reply\'s @name as Slack\'s mention (the reading side turned back, ne
     expect(m('@ando_koki 確認しました')).toBe('<@U0AND> 確認しました')
     expect(m('@一ノ瀬 一 さん、@二宮 二郎。')).toBe('<@U0ONE> さん、<@U0TWO>。')
     expect(m('@佐藤さん お願いします\n@Ken')).toBe('<@U0SATO>さん お願いします\n<@U0KEN>')
+    expect(m('@佐藤様にも、@佐藤君')).toBe('<@U0SATO>様にも、<@U0SATO>君')
     expect(m('（@佐藤）')).toBe('（<@U0SATO>）')
   })
 
   it('unknown, ambiguous or partial names stay text; a shorter name never stands in for an ambiguous longer one', () => {
-    for (const t of ['@安藤 お願いします', '@ando_kokix', '@ando_koki_2', '@佐藤次郎さん', '@Kenji', '@Ken Sato 了解', '@Ken Satoh']) expect(m(t)).toBe(t)
+    for (const t of ['@安藤 お願いします', '@ando_kokix', '@ando_koki_2', '@佐藤次郎さん', '@佐藤君子さん', '@佐藤氏家', '@佐藤さんX', '@Kenji', '@Ken Sato 了解', '@Ken Satoh']) expect(m(t)).toBe(t)
     expect(m('@Ken, @Ken Sato')).toBe('<@U0KEN>, @Ken Sato')
   })
 

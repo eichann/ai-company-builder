@@ -123,8 +123,8 @@ and Slack showed it as plain text). Right before the post, `reply` turns the app
 and on), everyone in it (authors, then the people mentioned: `peopleIn`, the reading side's set)
 named through "Names"; a thread longer than one read, more than 30 people or anyone without a name
 → nothing converted. A name converts only when it is the longest name written there, held by one
-person, and ends there (end, space, punctuation or a Japanese honorific さん / 様 / …; not
-`@佐藤次郎` for 佐藤, not `@ando_koki` for ando; an ambiguous longer name is never replaced by a
+person, and ends there (end, space, punctuation or a Japanese honorific さん / 様 / … then no more
+of a name; not `@佐藤次郎` or `@佐藤君子` for 佐藤, not `@ando_koki` for ando; an ambiguous longer name is never replaced by a
 shorter one); never inside code, `<…>` markup, links or addresses, never `@channel` / `@here` /
 `@everyone`. Waited for at most `SLACK_MENTION_LOOKUP_MS` (5 s), else the text goes as written.
 The draft's canonical text and hash stay what the member approved (the conversion is a
