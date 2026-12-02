@@ -566,6 +566,9 @@ const api: ElectronAPI = {
   tomariClearAsked: (companyId: string, requestId: string) => invoke('tomari:clearAsked', companyId, requestId),
   getTomariReviewTarget: (companyId: string, document: string) => invoke('tomari:reviewTarget', companyId, document),
   handTomariReview: (companyId: string, document: string, words: string, markId: string) => invoke('tomari:reviewHandOff', companyId, document, words, markId),
+  watchDecide: (companyId: string | null) => invoke('inbox:decideWatch', companyId),
+  getDecideState: (companyId: string) => invoke('inbox:decide', companyId),
+  onDecideChanged: callback => subscribe('inbox:decideChanged', callback),
   // lane B ▲
   // lane C ▼
   getBrowserSites: (companyId: string) => invoke('browser:sites', companyId),

@@ -11,6 +11,7 @@ contract.events chatWindow:fileRequested
 contract.events docView:event
 contract.events fs:changes
 contract.events handoff:changed
+contract.events inbox:decideChanged
 contract.events insights:changed
 contract.events minutes:changed
 contract.events notifications:changed
@@ -200,6 +201,8 @@ contract.invoke handoff:get
 contract.invoke handoff:update
 contract.invoke inbox:contact
 contract.invoke inbox:contactArchived
+contract.invoke inbox:decide
+contract.invoke inbox:decideWatch
 contract.invoke inbox:finishContact
 contract.invoke inbox:undoContact
 contract.invoke insights:mark
@@ -576,6 +579,7 @@ contract.type ElectronAPI.getCompanies = getCompanies: Invoke<'api:getCompanies'
 contract.type ElectronAPI.getConsultationTopics = getConsultationTopics: Invoke<'recordViews:topics'>
 contract.type ElectronAPI.getContact = getContact: Invoke<'inbox:contact'>
 contract.type ElectronAPI.getContactArchived = getContactArchived: Invoke<'inbox:contactArchived'>
+contract.type ElectronAPI.getDecideState = getDecideState: Invoke<'inbox:decide'>
 contract.type ElectronAPI.getDefaultParentFolder = getDefaultParentFolder: Invoke<'companySetup:defaultParentFolder'>
 contract.type ElectronAPI.getDepartments = getDepartments: Invoke<'api:getDepartments'>
 contract.type ElectronAPI.getDriveTrustedFolders = getDriveTrustedFolders: Invoke<'google:driveTrustedFolders'>
@@ -682,6 +686,7 @@ contract.type ElectronAPI.onChatHistoryChanged = onChatHistoryChanged: Subscribe
 contract.type ElectronAPI.onChatServerInfo = onChatServerInfo: Subscribe<'chat-server:info'>
 contract.type ElectronAPI.onChatWindowsChanged = onChatWindowsChanged: Subscribe<'chatWindow:changed'>
 contract.type ElectronAPI.onCloseRequested = onCloseRequested: Subscribe<'app:closeRequested'>
+contract.type ElectronAPI.onDecideChanged = onDecideChanged: Subscribe<'inbox:decideChanged'>
 contract.type ElectronAPI.onDocViewEvent = onDocViewEvent: Subscribe<'docView:event'>
 contract.type ElectronAPI.onFileChange = onFileChange: (callback: (data: FileChangeEvent) => void) => () => void
 contract.type ElectronAPI.onFileChanges = onFileChanges: Subscribe<'fs:changes'>
@@ -840,6 +845,7 @@ contract.type ElectronAPI.updateWritingStyle = updateWritingStyle: Invoke<'writi
 contract.type ElectronAPI.validateServerUrl = validateServerUrl: Invoke<'config:validateServerUrl'>
 contract.type ElectronAPI.voiceInput = voiceInput: VoiceInputAPI
 contract.type ElectronAPI.watchCompany = watchCompany: Invoke<'fs:watch'>
+contract.type ElectronAPI.watchDecide = watchDecide: Invoke<'inbox:decideWatch'>
 contract.type ElectronAPI.watchMinutes = watchMinutes: Invoke<'minutes:watch'>
 contract.type ElectronAPI.watchNotifications = watchNotifications: Invoke<'notifications:watch'>
 contract.type ElectronAPI.withdrawApproval = withdrawApproval: Invoke<'approvals:withdraw'>
@@ -962,6 +968,7 @@ contract.type IpcEventChannels.'chatWindow:fileRequested' = 'chatWindow:fileRequ
 contract.type IpcEventChannels.'docView:event' = 'docView:event': [event: DocViewEvent]
 contract.type IpcEventChannels.'fs:changes' = 'fs:changes': [changes: FileChangeEvent[]]
 contract.type IpcEventChannels.'handoff:changed' = 'handoff:changed': [scope: { companyId: string; sessionId: string }]
+contract.type IpcEventChannels.'inbox:decideChanged' = 'inbox:decideChanged': [data: { companyId: string }]
 contract.type IpcEventChannels.'insights:changed' = 'insights:changed': [data: { companyId: string }]
 contract.type IpcEventChannels.'minutes:changed' = 'minutes:changed': [data: { companyId: string }]
 contract.type IpcEventChannels.'notifications:changed' = 'notifications:changed': [data: { companyId: string }]
@@ -1152,6 +1159,8 @@ contract.type IpcInvokeChannels.'handoff:get' = 'handoff:get': { args: [company:
 contract.type IpcInvokeChannels.'handoff:update' = 'handoff:update': { args: [company: string, id: string]; result: void }
 contract.type IpcInvokeChannels.'inbox:contact' = 'inbox:contact': { args: [companyId: string, recordId: string]; result: ContactReadResult }
 contract.type IpcInvokeChannels.'inbox:contactArchived' = 'inbox:contactArchived': { args: [companyId: string, interactionId: string, afterVersion: number]; result: ContactArchivedResult }
+contract.type IpcInvokeChannels.'inbox:decide' = 'inbox:decide': { args: [companyId: string]; result: DecideState }
+contract.type IpcInvokeChannels.'inbox:decideWatch' = 'inbox:decideWatch': { args: [companyId: string | null]; result: void }
 contract.type IpcInvokeChannels.'inbox:finishContact' = 'inbox:finishContact': { args: [companyId: string, interactionId: string, input: ContactFinishRequest]; result: ContactFinishAnswer }
 contract.type IpcInvokeChannels.'inbox:undoContact' = 'inbox:undoContact': { args: [companyId: string, interactionId: string, input: ContactUndoRequest]; result: ContactUndoAnswer }
 contract.type IpcInvokeChannels.'insights:mark' = 'insights:mark': { args: [companyId: string, key: string, input: InsightMarkInput]; result: InsightMarkResult }
@@ -1578,6 +1587,8 @@ main.handle handoff:get @ features/chat-history/ipc.ts (company: string, id: str
 main.handle handoff:update @ features/chat-history/ipc.ts (company: string, id: string)
 main.handle inbox:contact @ features/inbox/contact-ipc.ts (companyId, id)
 main.handle inbox:contactArchived @ features/inbox/contact-ipc.ts (companyId, interactionId, afterVersion)
+main.handle inbox:decide @ features/inbox/decide-ipc.ts (companyId)
+main.handle inbox:decideWatch @ features/inbox/decide-ipc.ts (companyId)
 main.handle inbox:finishContact @ features/inbox/contact-ipc.ts (companyId, interactionId, input)
 main.handle inbox:undoContact @ features/inbox/contact-ipc.ts (companyId, interactionId, input)
 main.handle insights:mark @ features/insights/ipc.ts (companyId, key, input)
@@ -1768,6 +1779,7 @@ main.send chatWindow:fileRequested @ features/chat-windows/ipc.ts
 main.send docView:event @ main.ts
 main.send fs:changes @ features/fs/ipc.ts
 main.send handoff:changed @ main.ts
+main.send inbox:decideChanged @ main.ts
 main.send insights:changed @ main.ts
 main.send minutes:changed @ main.ts
 main.send notifications:changed @ main.ts
@@ -1990,6 +2002,8 @@ preload getContact -> invoke inbox:contact($0, $1)
 preload getContact : (companyId: string, recordId: string) => Promise<ContactReadResult>
 preload getContactArchived -> invoke inbox:contactArchived($0, $1, $2)
 preload getContactArchived : (companyId: string, interactionId: string, afterVersion: number) => Promise<ContactArchivedResult>
+preload getDecideState -> invoke inbox:decide($0)
+preload getDecideState : (companyId: string) => Promise<DecideState>
 preload getDefaultParentFolder -> invoke companySetup:defaultParentFolder()
 preload getDefaultParentFolder : () => Promise<{ success: boolean; folder?: string | undefined; }>
 preload getDepartments -> invoke api:getDepartments($0)
@@ -2202,6 +2216,8 @@ preload onChatWindowsChanged -> on chatWindow:changed(<fn>) ; removeListener cha
 preload onChatWindowsChanged : (callback: (change: ChatWindowsChange) => void) => () => void
 preload onCloseRequested -> on app:closeRequested(<fn>) ; removeListener app:closeRequested(<fn>)
 preload onCloseRequested : (callback: () => void) => () => void
+preload onDecideChanged -> on inbox:decideChanged(<fn>) ; removeListener inbox:decideChanged(<fn>)
+preload onDecideChanged : (callback: (data: { companyId: string; }) => void) => () => void
 preload onDocViewEvent -> on docView:event(<fn>) ; removeListener docView:event(<fn>)
 preload onDocViewEvent : (callback: (event: DocViewEvent) => void) => () => void
 preload onFileChange -> on fs:changes(<fn>) ; removeListener fs:changes(<fn>)
@@ -2534,6 +2550,8 @@ preload voiceInput.stop -> invoke voice:stop($0)
 preload voiceInput.stop : (requestId: string) => Promise<void>
 preload watchCompany -> invoke fs:watch($0)
 preload watchCompany : (rootPath: string) => Promise<SimpleResult>
+preload watchDecide -> invoke inbox:decideWatch($0)
+preload watchDecide : (companyId: string | null) => Promise<void>
 preload watchMinutes -> invoke minutes:watch($0)
 preload watchMinutes : (companyId: string | null) => Promise<void>
 preload watchNotifications -> invoke notifications:watch($0)

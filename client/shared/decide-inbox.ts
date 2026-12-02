@@ -1,5 +1,7 @@
 // The new 受け箱 (notifications.md "The new 受け箱"): the app's own types and pure rules around the server's 決めること
 // (`shared/types/decide-list.ts`), used by main (the read), the 受け箱 (features/decide) and the やること list (⑦'s mark).
+import { COME_BACKS, DECIDE_DETAILS, DECIDE_KINDS, DECIDE_MAX, type ComeBack } from '../../shared/core/decide-list'
+import type { DecideItemView, DecideListAnswer } from '../../shared/types/decide-list'
 
 /**
  * A mark on a row of the member's やること, handed in from outside the task list (AppShell: ⑦ 「戻ってきた仕事」, read from
@@ -9,4 +11,129 @@ export interface RowMark {
   tone: 'back' | 'stopped'
   /** The one short line said after the title (「案ができました」). */
   words: string
+}
+
+/**
+ * What main holds of the company's 決めること for the screen (never a session or a path).
+ * - `none`: nothing read yet (the switch just came on). `unreachable`: no answer yet — off line, the server failing.
+ * - `ready`: the last answer the server gave, with this PC's time it came (`checkedAt`); `failed` = the reads after it did
+ *   not answer, so what is shown is kept and said to be from then.
+ * - `denied`: the server refused the member (signed out, not a member any more): nothing is shown.
+ * - `off`: the company keeps no records, or the list is not read for the member. `unsupported`: the server has no 決めること
+ *   (an older server). Both: today's 受け箱 instead, without a word.
+ */
+export type DecideState =
+  | { status: 'none' | 'unreachable' | 'denied' | 'off' | 'unsupported' }
+  | { status: 'ready'; answer: DecideListAnswer; checkedAt: string; failed?: true }
+
+export const DECIDE_NONE: DecideState = { status: 'none' }
+
+/** Today's 受け箱 stands in for the new one: the server has no 決めること, or none for this member here. */
+export const fallsBackToToday = (s: DecideState): boolean => s.status === 'off' || s.status === 'unsupported'
+
+const RECORD_ID = /^[a-z][a-z0-9_]{0,39}-[0-9a-z]{6,32}$/
+const RETURN_KEY = /^(v:[1-9][0-9]{0,15}|run:[A-Za-z0-9_-]{1,100}:[1-9][0-9]{0,15})$/
+const text = (v: unknown, max: number): string | null => (typeof v === 'string' && v.length > 0 ? v.slice(0, max) : null)
+const oneOf = <T extends string>(list: readonly T[], v: unknown): T | undefined => (list as readonly unknown[]).includes(v) ? v as T : undefined
+
+/** One item as the server answered it, kept only when every part is well formed; a kind this app does not know is dropped. */
+function itemOf(raw: unknown): DecideItemView | null {
+  const x = raw as Record<string, unknown> | null
+  if (!x || typeof x !== 'object') return null
+  const kind = oneOf(DECIDE_KINDS, x.kind)
+  const recordId = typeof x.recordId === 'string' && RECORD_ID.test(x.recordId) ? x.recordId : null
+  const title = text(x.title, 200)
+  const at = text(x.at, 40)
+  const recordType = text(x.recordType, 40)
+  if (!kind || !recordId || !title || !at || !recordType || typeof x.key !== 'string' || x.key !== `record:${recordId}`) return null
+  const back = oneOf(COME_BACKS, x.back)
+  // ⑦ without a known come-back is not drawn (an app shows nothing for a value it does not know).
+  if (kind === 'came_back' && !back) return null
+  const detail = oneOf(DECIDE_DETAILS, x.detail)
+  const out: DecideItemView = { key: x.key, kind, recordId, recordType, title, at, due: typeof x.due === 'string' ? x.due.slice(0, 40) : null }
+  if (back) out.back = back
+  if (detail) out.detail = detail
+  if (typeof x.returnKey === 'string' && RETURN_KEY.test(x.returnKey)) out.returnKey = x.returnKey
+  if (typeof x.contactId === 'string' && RECORD_ID.test(x.contactId)) out.contactId = x.contactId
+  const actingFor = text(x.actingFor, 100)
+  if (actingFor) out.actingFor = actingFor
+  return out
+}
+
+/** The server's answer read strictly (null: not the shape of an answer at all). */
+export function decideAnswerOf(data: unknown): DecideListAnswer | null {
+  const x = data as Record<string, unknown> | null
+  if (!x || typeof x !== 'object' || typeof x.available !== 'boolean' || !Array.isArray(x.items) || typeof x.total !== 'number' || typeof x.checkedAt !== 'string') return null
+  const items = x.items.slice(0, DECIDE_MAX).map(itemOf).filter((i): i is DecideItemView => i !== null)
+  const coverage = Array.isArray(x.coverage) && x.coverage.includes('items_cap') ? ['items_cap' as const] : []
+  return { available: x.available, items, total: Math.max(items.length, Math.floor(x.total)), coverage, checkedAt: x.checkedAt.slice(0, 40) }
+}
+
+/** What one read gave (null: no answer at all — off line, no session, a time-out). */
+export type DecideRead = { status: number; json: { data?: unknown; code?: unknown } | null } | null
+
+/**
+ * The state after one read, from the one before (Codex review 2 #8: each answer by its status and code).
+ * - 200 with an answer → `ready` (`available: false` → `off`).
+ * - 404 `NOT_FOUND` (the server's answer for a path it does not have) → `unsupported`; 404 `RECORDS_DISABLED` → `off`.
+ * - 401, 403, any other 404 (not a member: no code) → `denied`: nothing of the last answer is kept.
+ * - No answer, 5xx, another status or a body that is no answer → what was shown stays, marked `failed` (before any answer:
+ *   `unreachable`). A failure never switches to today's 受け箱.
+ */
+export function nextDecideState(prev: DecideState, read: DecideRead, now: string): DecideState {
+  const keep = (): DecideState => prev.status === 'ready' ? { ...prev, failed: true } : prev.status === 'none' || prev.status === 'unreachable' ? { status: 'unreachable' } : prev
+  if (!read) return keep()
+  const code = read.json?.code
+  if (read.status === 200) {
+    const answer = decideAnswerOf(read.json?.data)
+    if (!answer) return keep()
+    return answer.available ? { status: 'ready', answer, checkedAt: now } : { status: 'off' }
+  }
+  if (read.status === 404 && code === 'NOT_FOUND') return { status: 'unsupported' }
+  if (read.status === 404 && code === 'RECORDS_DISABLED') return { status: 'off' }
+  if (read.status === 401 || read.status === 403 || read.status === 404) return { status: 'denied' }
+  return keep()
+}
+
+/** ⑦'s words on a row (the 受け箱's line, the やること row's mark). */
+export const COME_BACK_WORDS: Record<ComeBack, string> = {
+  draft_ready: '案ができました',
+  from_person: 'あなたの番に戻ってきました',
+  stopped: '止まりました',
+}
+
+/** ⑦'s marks on the やること list, by record id — only from the server's answer, never from the record's own fields. */
+export function rowMarksOf(state: DecideState): Map<string, RowMark> {
+  const out = new Map<string, RowMark>()
+  if (state.status !== 'ready') return out
+  for (const i of state.answer.items) {
+    if (i.kind !== 'came_back' || !i.back) continue
+    out.set(i.recordId, { tone: i.back === 'stopped' ? 'stopped' : 'back', words: COME_BACK_WORDS[i.back] })
+  }
+  return out
+}
+
+/** The 決めること line of a row: what to decide, in the member's words. */
+export function decideLine(i: DecideItemView): string {
+  const base = (() => {
+    switch (i.kind) {
+      case 'reply_needed': return '返事が要ります'
+      case 'unsorted': return i.detail === 'department' ? '部署あての連絡です。まだだれも引き受けていません' : '仕分けできませんでした。確かめてください'
+      case 'asked': return i.detail === 'review' ? '確かめてください' : '引き受けるか決めてください'
+      case 'approval': return i.detail === 'sent_back' ? '差し戻されました' : '承認のお願いです'
+      case 'minutes_proposals': return '議事録の宿題の案があります'
+      case 'came_back': return i.back ? COME_BACK_WORDS[i.back] : ''
+    }
+  })()
+  return i.actingFor ? `${base}（${i.actingFor}さんの代わり）` : base
+}
+
+/** Where a row opens: the inbox's own card (an approval, a 連絡) or the record's card in the middle. */
+export type DecideOpen = { card: 'approval' | 'contact'; id: string } | { record: string }
+
+export function decideOpenOf(i: DecideItemView): DecideOpen {
+  if (i.kind === 'approval') return { card: 'approval', id: i.recordId }
+  if (i.kind === 'reply_needed' && i.contactId) return { card: 'contact', id: i.contactId }
+  if (i.kind === 'unsorted' && i.recordType === 'interaction') return { card: 'contact', id: i.recordId }
+  return { record: i.recordId }
 }

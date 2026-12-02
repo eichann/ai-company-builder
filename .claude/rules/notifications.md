@@ -659,8 +659,50 @@ one piece.
 - **The switch** (`newInboxSwitch.ts`): per company, **on this PC only** (localStorage `newInbox:<company id>` = `on`; anything
   else, unreadable storage = off), one item in あなたの丸 → 「表示・言語」 「新しい受け箱 使う／使わない」, offered in the destination
   frame only. Off (the default), or the classic frame: today's screens exactly. Nothing goes to the server.
-- **やること while on**: `tasks-ui.md` "The list with the new 受け箱".
-- Tests: `src/features/decide/newInboxSwitch.test.ts`, the boundary test above.
+- **On** = the switch, the destination frame, and a server that has 決めること for the member (`DecideSlot.on`). Then 受け箱's
+  place (its mark: 決めること's count) draws `components/DecideInbox.tsx`, two tabs:
+  - **「決めること」**: the server's `GET /me/decide` (`decide-list.md`), one line a row — the kind's icon (⑦ stopped: red),
+    the record's title, what to decide (`decideLine`: 承認のお願いです・差し戻されました・返事が要ります・仕分けできませんでした・部署あての
+    連絡です・引き受けるか決めてください・確かめてください・議事録の宿題の案があります・案ができました・あなたの番に戻ってきました・止まりました,
+    「〇〇さんの代わり」), a small 「やること」 on ⑦, the time — in the server's order. **A row opens the card today's screens
+    open** (`decideOpenOf`): an approval → `card.open` approval (the inbox's card tab), a 返事が要る with the server's
+    `contactId` or a 来た連絡 → `card.open` contact (「連絡」1枚), anything else → the record's card in the middle (TaskCard /
+    RecordCard). Nothing is decided from a row. ↑ ↓ over the rows (`useWorkThrough`, list key `decide`). Nothing left:
+    「決めることはありません」; more than the server's 200: one line with the total. **No 「見た。あとでやる」 and no 「あとで」 yet**
+    (the server's table comes later). **「AI が済ませたもの」 is not here**: 「やることにしなかった一覧」 has no screen in the app to reuse
+    (`inbox.md` "Not yet").
+  - **「お知らせ」**: today's 受け箱 exactly (`useInboxSlot`'s place, handed in by AppShell: あなた待ち, 新着, 確認したもの, meetings,
+    drafts, browser plans, their cards and keys), its two counts on the tab (Codex review 2 #10: nothing today's 受け箱 shows is
+    lost or hidden by the switch). An approval can therefore show in both tabs; each opens the same card.
+  - The title bar's ［受け箱］ keeps today's two counts (they are 「お知らせ」's).
+- **Main** (`client/electron/features/inbox/decide-watch.ts`, `decide-ipc.ts`; the role reader `electron/services/decide-reads.ts`
+  over the shared `InFlightReads`, key `decide`): **no clock of its own** — read on the title bar's watcher's moments
+  (`NotificationsWatcherDeps.onLook`: its first look, the 5-minute check, a push signal, the member's own write) and only
+  for the company the window watches with the switch on (`inbox:decideWatch(companyId | null)`); additive IPC
+  `inbox:decideWatch`, `inbox:decide` (→ `DecideState`, `client/shared/decide-inbox.ts`) and the event `inbox:decideChanged`.
+  Another company, the switch off or a sign-out forgets what was read, and an answer asked before is dropped (an era; the
+  shared read's `discarded` for a session change). Reads of one company run one after another (`again`).
+- **What an answer means** (`nextDecideState`, Codex review 2 #8): 200 → `ready` (this PC's time it came = 「最後に確かめた時刻」;
+  `available: false` → `off`); 404 `NOT_FOUND` (the server's answer for a path it does not have: **an older server**) →
+  `unsupported`; 404 `RECORDS_DISABLED` → `off`; both **fall back to today's 受け箱 and やること without a word**. 401, 403, any
+  other 404 (not a member) → `denied`: nothing of the last answer is kept, 「この会社の決めることを読めませんでした。」. No answer, 5xx,
+  another status or a body that is no answer → **what was shown stays** (`failed`), with 「サーバーとつながっていません。HH:MM
+  に確かめたときのものです。」; before any answer 「まだ読めていません…」. A failure never switches screens. Items are read strictly
+  (`decideAnswerOf`): a kind or come-back this app does not know, a malformed id, a key that is not `record:<its id>` is
+  dropped; a `contactId` is used only when well formed.
+- **やること while on**: `tasks-ui.md` "The list with the new 受け箱"; ⑦'s marks from the same answer by record id
+  (`rowMarksOf`), never from a field of the record.
+- **How to take it out**: the switch off is today's screens. To remove it: `src/features/decide/`, `client/shared/decide-inbox.ts`,
+  the slot's lines in AppShell / TitleBar, `TaskListPanel`'s `newInbox` and `TaskRow`'s `line` with `turnSectionsForNewInbox`,
+  the three channels (contract, preload, `decide-ipc.ts`, `decide-watch.ts`, `services/decide-reads.ts`, main.ts's lines,
+  the watcher's `onLook`), regenerate `ipc-inventory.txt`, the tests below.
+- Tests: `src/features/decide/newInboxSwitch.test.ts`, the boundary test above, `client/tests/decide-inbox.test.ts` (an older
+  server and records off fall back, a failure never does; a refusal keeps nothing; off line keeps the rows with their time;
+  ⑦'s marks by record id only; unknown kinds dropped; where a row opens), `client/tests/decide-watch.test.ts` (nothing asked
+  with the switch off; the watcher's moments read it for that company only; another company / sign-out: a late answer shown
+  and told to nobody — mutation-checked), `tests/ui/decide-inbox.spec.ts` (`skill-layout-ui.html?frame=destinations&inbox=1&decide=…`:
+  the tabs, an approval's card, お知らせ = today's 受け箱, ⑦'s mark on やること, the switch off in the menu, an older server,
+  nothing to decide, off line).
 
 ## 気づき, the watch (orchestrator design 2026-11-28; stage 0 PR 0-2: server only, no screen yet)
 

@@ -1,9 +1,17 @@
 // The new 受け箱's slot (notifications.md "The new 受け箱"): its one switch, and what the screen draws while it is on.
-// AppShell reaches this feature only here; the feature uses today's parts (the inbox, the task list, the cards) through
-// what AppShell hands in, and none of them knows this one (architecture-boundaries.test.ts).
-import { useState } from 'react'
-import type { RowMark } from '../../../../shared/decide-inbox'
+// AppShell reaches this feature only here; the feature uses today's parts (the inbox's list, the cards, the task list)
+// through what AppShell hands in, and none of them knows this one (architecture-boundaries.test.ts).
+import { useMemo, useState, type ReactNode } from 'react'
+import { decideOpenOf, fallsBackToToday, rowMarksOf, type RowMark } from '../../../../shared/decide-inbox'
+import type { DecideItemView } from '../../../../../shared/types/decide-list'
+import { runCommand } from '../../../shared/commands/commands'
+import { useWorkThrough } from '../../../shared/hooks/useWorkThrough'
+import { DecideInbox, type DecideTab } from '../components/DecideInbox'
+import { useDecideState } from './useDecideState'
 import { readNewInbox, writeNewInbox } from '../newInboxSwitch'
+
+/** ↑ ↓ over 決めること (shared/lib/workThrough.ts). */
+export const DECIDE_WORK_KEY = 'decide'
 
 interface DecideSlotInput {
   companyId: string | undefined
@@ -11,27 +19,70 @@ interface DecideSlotInput {
   destinationFrame: boolean
   /** This PC's storage (absent in a preview that keeps nothing). */
   store?: Storage
+  /** Today's 受け箱 place (the inbox slot's): drawn as it is under 「お知らせ」, its two counts beside the tab. */
+  today?: { title: string; mark?: ReactNode; render: () => ReactNode }
+  /** A record's card in the middle (a やること, a 返事のお願い…), as the inbox opens one. */
+  onOpenRecord: (recordId: string) => void
+  /** The record shown in the middle now (its row is marked). */
+  activeRecordId: string | null
 }
 
 export interface DecideSlot {
-  /** The new screens are drawn now (the switch on, the destination frame). Off: today's screens exactly. */
+  /** The new screens are drawn now: the switch on, the destination frame, and a server that has 決めること for the member. */
   on: boolean
   /** The member's menu's one item (あなたの丸 → 「表示・言語」); absent where it does nothing (no company, classic frame). */
   menu?: { on: boolean; toggle: () => void }
-  /**
-   * For the やること list while on: ⑦'s marks by record id. Handed only together with the 受け箱's 決めること (next slice), which
-   * lists 引き受け待ち as ③: before that the list keeps today's sections, so nothing asked of the member goes out of sight.
-   */
+  /** For the やること list while on: ⑦'s marks by record id (引き受け待ち is 決めること's ③ then). */
   taskList?: { marks: ReadonlyMap<string, RowMark> }
+  /** 受け箱's list column and its mark in the strip while on (today's place otherwise). */
+  place?: { mark?: ReactNode; render: () => ReactNode }
 }
 
-export function useDecideSlot({ companyId, destinationFrame, store }: DecideSlotInput): DecideSlot {
+const COUNT = 'rounded-full bg-selected-bg px-1.5 text-caption font-strong tabular-nums text-selected-text'
+
+export function useDecideSlot({ companyId, destinationFrame, store, today, onOpenRecord, activeRecordId }: DecideSlotInput): DecideSlot {
   // AppShell is keyed by company: the switch is read once for the company on screen.
   const [switchOn, setSwitchOn] = useState(() => readNewInbox(store, companyId))
-  const on = switchOn && destinationFrame && !!companyId
+  const [tab, setTab] = useState<DecideTab>('decide')
+  const [shownKey, setShownKey] = useState<string | null>(null)
+  const reading = switchOn && destinationFrame && !!companyId
+  const state = useDecideState(companyId, reading)
+  // An older server, or no 決めること for the member here: today's 受け箱 and やること, without a word.
+  const on = reading && !fallsBackToToday(state)
+  const marks = useMemo(() => rowMarksOf(state), [state])
+  const items = state.status === 'ready' ? state.answer.items : []
+  const itemOf = (key: string) => items.find(i => i.key === key)
+
+  // A row opens the card today's screens open for it: an approval or a 連絡 in the inbox's card tab, else the record's
+  // card in the middle (records.md: the server decides every press there).
+  const open = (key: string) => {
+    const item = itemOf(key)
+    if (!item) return
+    setShownKey(key)
+    const where = decideOpenOf(item)
+    if ('card' in where) void runCommand('card.open', { kind: where.card, id: where.id }).catch(() => {})
+    else onOpenRecord(where.record)
+  }
+  const shownItem = shownKey ? itemOf(shownKey) : undefined
+  // The row shown: the one opened last while its record is still the one in the middle (or its card was opened).
+  const currentKey = shownItem && ('card' in decideOpenOf(shownItem) ||shownItem.recordId === activeRecordId) ? shownItem.key : null
+  const work = useWorkThrough({ listKey: DECIDE_WORK_KEY, shownId: currentKey, open })
+
   const menu = companyId && destinationFrame ? {
     on: switchOn,
     toggle: () => { writeNewInbox(store, companyId, !switchOn); setSwitchOn(!switchOn) },
   } : undefined
-  return { on, menu }
+  if (!on || !today) return { on: false, menu }
+  const count = state.status === 'ready' ? state.answer.total : 0
+  return {
+    on, menu,
+    taskList: { marks },
+    place: {
+      mark: count > 0 ? <span data-decide-count className={COUNT}>{count > 99 ? '99+' : count}</span> : undefined,
+      render: () => (
+        <DecideInbox title={today.title} tab={tab} onTab={setTab} state={state} noticesMark={today.mark} notices={today.render}
+          listKey={DECIDE_WORK_KEY} currentKey={currentKey} onOpen={(item: DecideItemView) => work.show(item.key)} />
+      ),
+    },
+  }
 }
