@@ -262,7 +262,25 @@ one place an added agent brings its own controls; everything else asks the regis
   - **A record's 「つながっているもの」** (`recordConsultationsStore` `consultationsByRecord`) lists the consultations linking
     it otherwise too, after the main-topic ones; only a main one (`LinkedConsultation.main`) offers
     「このやることから外す」 (it takes the topic off; another link is not that card's topic). 「相談する」 continues the one whose
-    main topic it is, else one linking it otherwise (`consultationAbout`, S7 below).
+    main topic it is, else one linking it otherwise (`consultationAbout`, S7 below), else the 件's ("One consultation per 件").
+- **One consultation per 件** (memo 62, owner decision 2026-12-02). ［この件を相談する］ (`chat.openAbout`) and 「相談する」
+  (`chat.consultAbout`, not `fresh`, not a `purpose`) open the existing consultation of the record's 件 before making one:
+  the record's own (main topic, then another link), else the most recent whose **main topic** is a record of its origin
+  lineage (`consultationAbout`'s `sameMatter`). The lineage is `client/shared/record-lineage.ts` `originLineage`: links the
+  server marks `origin` only (もとの連絡・もとの会議・AI が用意したもの・もとのタスク), up to what it came from and down to what
+  came from it, never sideways (two やること of one meeting are not each other's), down only through a record exactly one
+  record came from (a meeting with two or more やること opens only its own consultation, never one of theirs: independent
+  review of #1080), never a まとまり / 相手 / file link, the
+  member's reads only, bounded (`LINEAGE_LIMITS`: depth 3 each way, 12 reads, 16 ids). Main reads it with the session
+  (`recordViews:lineage`, plain reads), and only when the record has no consultation of its own (that one opens at once);
+  the chat asks it through `readSameMatter` (`features/chat/api.ts`, 3 s; offline, an
+  older server or app → the record alone, as before). A lineage record counts only as a main topic, so a sibling's
+  consultation that also links the shared origin is never taken; an origin's own consultation (the 連絡's, the meeting's)
+  is (owner: 来た連絡 → やること, 議事録の案 → やること). A second ［この件を相談する］ before the member sent anything shows the
+  tab the first opened (the pane's start topics; presses run one at a time per pane); a draft restored after a restart
+  is not looked for (known gap). Nothing stored changes. Tests: `client/tests/record-lineage.test.ts`,
+  `tests/ui/chat-panel.spec.ts` 「［この件を相談する］ twice opens the same consultation…」 (also: no lineage asked for a record
+  with its own consultation) (both mutation-checked).
   - **Linking later** (UX stage 5 S7, decisions 1・4・13): a stored consultation's row has 「…」 (「つながりの操作」,
     `features/chat/viewedLink.ts` `viewedLinkMenu`) with 「いま見ているものにもつなぐ」 (`patch { addLink }`: never the main topic,
     never a switch of the conversation on screen) — disabled, its hint saying why, when nothing is viewed, the viewed

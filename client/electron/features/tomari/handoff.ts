@@ -51,6 +51,8 @@ export interface TomariHandOff {
   message: string
   /** The folder the work writes in (`tomariHandoffFolder`), null when it writes no files. */
   folder: string | null
+  /** The record (件) the work is about, read by the member now: the consultation's main topic (memo 62). */
+  topicRecordId?: string
 }
 
 export type TomariHandOffResult = { ok: true; waiting: boolean } | { ok: false; error: string }
@@ -62,6 +64,7 @@ interface Job {
   /** Until the claim: the words to send (memory only). */
   message: string | null
   folder: string | null
+  topicRecordId?: string
   queuedAt: number
   phase: 'waiting' | 'offered' | 'open'
   startId: string | null
@@ -159,6 +162,7 @@ export function createTomariHandoffs(deps: TomariHandoffsDeps) {
     return {
       companyId: job.handle.companyId,
       title: job.title,
+      ...(job.topicRecordId ? { topicRecordId: job.topicRecordId } : {}),
       claim(conversationId) {
         if (jobs.get(keyOf(job.handle, job.requestId)) !== job || job.phase !== 'offered' || job.message === null) return null
         const working: TomariHandoffFacts = { status: 'working', resultSeen: false }
@@ -235,6 +239,18 @@ export function createTomariHandoffs(deps: TomariHandoffsDeps) {
 
   return {
     /**
+     * A hand-off this run still follows for the person `handle` was taken for, about one of `recordIds` (memo 62): waiting,
+     * offered or started — before the consultation's history has it, a second hand-off about the same 件 must not start
+     * another one. Its request id, or null.
+     */
+    followingAbout(handle: TomariMemberStore, recordIds: readonly string[]): string | null {
+      const ids = new Set(recordIds)
+      for (const job of jobs.values()) {
+        if (personOf(job.handle) === personOf(handle) && job.handle.companyId === handle.companyId && job.topicRecordId && ids.has(job.topicRecordId)) return job.requestId
+      }
+      return null
+    },
+    /**
      * Hands a request to a new consultation for the person `handle` was taken for. Written as waiting first; started now
      * when a slot is free. The same request again gives the one it already has.
      */
@@ -253,6 +269,7 @@ export function createTomariHandoffs(deps: TomariHandoffsDeps) {
       if (!written) return { ok: false, error: NOT_WRITTEN }
       const job: Job = {
         requestId: input.requestId, handle, title: input.title, message: input.message, folder: input.folder,
+        ...(input.topicRecordId ? { topicRecordId: input.topicRecordId } : {}),
         queuedAt: t, phase: 'waiting', startId: null, offeredAt: 0, openedAt: 0, live: null, lastWriteAt: t,
       }
       jobs.set(keyOf(handle, input.requestId), job)

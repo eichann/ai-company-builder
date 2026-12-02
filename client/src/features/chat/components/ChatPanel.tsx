@@ -13,7 +13,7 @@ import { AgentLogNotice } from './AgentLogNotice'
 import { useChatServer } from '../hooks/useChatServer'
 import { useChatTabs } from '../hooks/useChatTabs'
 import { useAgentAuth } from '../hooks/useAgentAuth'
-import { getChatSession, getChatSessionSummaries, onRelayOffer, settleRelay } from '../api'
+import { getChatSession, getChatSessionSummaries, onRelayOffer, readSameMatter, settleRelay } from '../api'
 import { useIpcEvent } from '../../../shared/hooks/useIpcEvent'
 import { readRelayOffer, type RelayMark, type RelaySource } from '../../../../shared/relay'
 import { OpenRelaySourceContext } from '../relay-source-context'
@@ -247,10 +247,22 @@ function CompanyChatPanel({ userId, departmentPath, activeDepartment, slashComma
       }
     })
   }
+  // The consultation of a record's 件 (memo 62): the record's own first, else one about a record of its origin lineage.
+  // The record's own one opens at once: the lineage is read (through the server) only when it has none.
+  const matterOf = async (recordId: string) => {
+    if (!companyId) return { existing: null, summaries: [] }
+    const summaries = await getChatSessionSummaries(companyId).catch(() => [])
+    const own = consultationAbout(summaries, recordId)
+    if (own) return { existing: own, summaries }
+    return { existing: consultationAbout(summaries, recordId, await readSameMatter(companyId, recordId)), summaries }
+  }
+  const consultationOfMatter = async (recordId: string) => (await matterOf(recordId)).existing
+  const openAboutChain = useRef<Promise<void>>(Promise.resolve())
+  const startTopicsRef = useLatestRef(startTopics)
   // 「相談する」 on a record: the member's most recent consultation about it, else a new one with it as the main topic.
   useCommandHandler('chat.consultAbout', async ({ recordId, title, fresh, purpose, madeAt, detail }) => {
     // A purpose (［催促の下書きを作る］, 「この作業をする」) always starts its own consultation.
-    const existing = fresh || purpose ? null : consultationAbout(companyId ? await getChatSessionSummaries(companyId).catch(() => []) : [], recordId)
+    const existing = fresh || purpose ? null : await consultationOfMatter(recordId)
     if (existing) { openOrFocus(existing); return }
     setInputRequest({
       kind: 'newConsultation', title: purpose ? taskConsultPurposeTitle(title, purpose) : taskConsultTitle(title), topicRecordId: recordId,
@@ -263,15 +275,27 @@ function CompanyChatPanel({ userId, departmentPath, activeDepartment, slashComma
   }, { target: paneId })
   // ［この件を相談する］: the consultation linked to the record, else a new one about it (its topic chip by the input, linked
   // when the first message is sent); the input is focused and nothing is sent — the member writes first (decision 8).
-  useCommandHandler('chat.openAbout', async ({ recordId }) => {
-    const existing = consultationAbout(companyId ? await getChatSessionSummaries(companyId).catch(() => []) : [], recordId)
-    if (existing) {
-      if (!openOrFocus(existing)) return
-    } else {
-      const tabId = createNewTab()
-      setStartTopics(map => ({ ...map, [tabId]: recordId }))
-    }
-    setInputRequest({ kind: 'focusInput' })
+  useCommandHandler('chat.openAbout', ({ recordId }) => {
+    // One press at a time per pane: a second press while the first still looks would otherwise open a second new one.
+    const run = openAboutChain.current.then(async () => {
+      const { existing, summaries } = await matterOf(recordId)
+      if (existing) {
+        if (!openOrFocus(existing)) return
+      } else {
+        // The new one this pane opened for the same record, while the member has not sent anything in it: that one again.
+        const stored = (id: string | null | undefined) => (id ? summaries.find(x => x.id === id) : undefined)
+        const unsent = (id: string | null | undefined) => { const st = stored(id); return !st || (!st.topicRecordId && st.sent === false) }
+        const waiting = tabsRef.current.find(tab => startTopicsRef.current[tab.id] === recordId && unsent(tab.sessionId))
+        if (waiting) setActiveTabId(waiting.id)
+        else {
+          const tabId = createNewTab()
+          setStartTopics(map => ({ ...map, [tabId]: recordId }))
+        }
+      }
+      setInputRequest({ kind: 'focusInput' })
+    })
+    openAboutChain.current = run.catch(() => {})
+    return run
   }, { target: paneId })
   // The pinned conversation opens in its own place (it is never a tab).
   // With a message (a card 「頼んだこと」 opened), the pinned conversation brings it into view: in front already, it still moves.

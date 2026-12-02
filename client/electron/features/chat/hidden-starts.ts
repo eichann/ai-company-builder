@@ -2,7 +2,7 @@
 // it names no special conversation. It borrows 「AI の番」's opener (ai-turns.md): the main pane opens a background tab
 // and hands it a request whose `claim(conversationId)` asks main for the first message; only an answered claim sends.
 //   event  chat:hiddenStart  { startId, companyId, title }        → the main window (its main chat pane takes it)
-//   invoke chat:hiddenClaim(startId, conversationId)              → { message } | null   (once per start)
+//   invoke chat:hiddenClaim(startId, conversationId)              → { message, topicRecordId? } | null   (once per start)
 //   invoke chat:hiddenStatus(startId, status | 'closed')          → whether it was taken
 // Both invokes come only from the main window's main frame (chat-windows `showsConsultation` with no consultation).
 // After the claim, the consultation's status reaches its owner from wherever it is shown: the tab (`chat:hiddenStatus`)
@@ -10,6 +10,7 @@
 // (`closed`): its tab closed while no window shows it, its window closed, or the main window closed.
 import { randomUUID } from 'crypto'
 import { parseWindowStatus, validSessionId, type ChatWindowStatus } from '../../../shared/chat-windows'
+import { TOPIC_RECORD_RE } from '../../../shared/task-consult'
 import type { IpcInvokeEvent, IpcMessageEvent, IpcRegistrar } from '../../ipc/registrar'
 import type { ConsultationSenderEvent } from '../chat-windows/ipc'
 
@@ -17,6 +18,8 @@ import type { ConsultationSenderEvent } from '../chat-windows/ipc'
 export interface HiddenStartOwner {
   companyId: string
   title: string
+  /** The record the consultation is about (its main topic from the start), when the owner names one. */
+  topicRecordId?: string
   /** The tab's conversation id: the first message to send, or null (refused: the tab is discarded). */
   claim(conversationId: string): string | null
   /** Its status as today's rule derives it (sent on each change of state or kind). */
@@ -84,7 +87,8 @@ export function registerHiddenStarts<E extends SenderEvent>(ipc: IpcRegistrar<E,
     const message = entry.owner.claim(conversationId)
     if (message === null) { entries.delete(startId as string); return null }
     entry.sessionId = conversationId
-    return { message }
+    const topic = entry.owner.topicRecordId
+    return { message, ...(topic && TOPIC_RECORD_RE.test(topic) ? { topicRecordId: topic } : {}) }
   })
 
   ipc.handle('chat:hiddenStatus', (event, startId: unknown, status: unknown) => {

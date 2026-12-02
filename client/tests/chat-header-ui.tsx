@@ -399,6 +399,13 @@ installElectronAPI({
     : longHistory ? [{ id: 'long-history', companyId: 'preview-company', title: '長い相談（240件）', messageCount: 240, preview: '以上です。', createdAt: new Date(now).toISOString(), updatedAt: new Date(now).toISOString() }] as never
     : editHistory ? [{ id: 'edit-history', companyId: 'preview-company', title: '見積書の相談', topicRecordId: topicOn ? 'task-0000aa' : 'task-0000ed', messageCount: 4, preview: '単価を10月版にしました。', createdAt: new Date(now).toISOString(), updatedAt: new Date(now).toISOString() }] as never : [],
   searchChatSessions: async () => [],
+  // 「同じ件」 (memo 62): task-0000ee was made from task-0000aa's 件 (its origin lineage); every other record is alone.
+  // Each ask is counted (`window.__acbLineageAsks`): a record with its own consultation is never walked.
+  getRecordLineage: async (_company: string, id: string) => {
+    const w = window as unknown as { __acbLineageAsks?: string[] }
+    ;(w.__acbLineageAsks ??= []).push(id)
+    return { ids: id === 'task-0000ee' ? ['task-0000ee', 'task-0000aa'] : [id], complete: true }
+  },
   // What the company server lets this member read of those topics: task-0000ff is not readable.
   getConsultationTopics: async (_company, ids) => ({ success: true, topics: Object.fromEntries(ids.map(id => {
     if (automaticHistory && id.startsWith('interaction-auto')) return [id, { own: { id, title: '来た連絡', thing: 'task' as const, typeLabel: null, kindName: '連絡', final: AUTO_SETTLED.has(id) }, bundle: null }]

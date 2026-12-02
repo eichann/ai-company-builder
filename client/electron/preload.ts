@@ -315,6 +315,7 @@ const api: ElectronAPI = {
   findRecordsHome: (companyId: string, today: string, from: string, to: string) => invoke('recordViews:findHome', companyId, today, from, to),
   getRecordCard: (companyId: string, recordId: string) => invoke('recordViews:card', companyId, recordId),
   getConsultationTopics: (companyId: string, recordIds: string[]) => invoke('recordViews:topics', companyId, recordIds),
+  getRecordLineage: (companyId: string, recordId: string) => invoke('recordViews:lineage', companyId, recordId),
   getRecordsTablePage: (companyId: string, query: RecordsTableQuery) => invoke('recordsTable:page', companyId, query),
   readAfterMeeting: (companyId: string, rootPath: string, occurrenceId: string) => invoke('afterMeeting:read', companyId, rootPath, occurrenceId),
   noteAfterMeeting: (companyId: string, rootPath: string, occurrenceId: string, change: AfterMeetingChange) => invoke('afterMeeting:note', companyId, rootPath, occurrenceId, change),

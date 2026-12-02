@@ -172,7 +172,7 @@ export type ChatInputRequest =
    * A consultation main asked to start behind the shown one (main's hidden-starts.ts; とまり's hand-offs), for a fresh
    * tab: claim with this tab's conversation id; only an answer is sent, as the app's words (never the member's).
    */
-  | { kind: 'hiddenStart'; title: string; claim: (conversationId: string) => Promise<{ message: string } | null> }
+  | { kind: 'hiddenStart'; title: string; claim: (conversationId: string) => Promise<{ message: string; topicRecordId?: string } | null> }
 
 // Memoised: every tab stays mounted, and the parent re-renders on any tab's
 // title change or tab switch. Its props are stable (see CompanyChatPanel).
@@ -689,6 +689,8 @@ export const ChatPanelChat = memo(function ChatPanelChat({ tabId, isShown, depar
         customTitleRef.current = { title, auto: false }
         titleGenerationDoneRef.current = true
         onTitleChange?.(title)
+        // The 件 it was handed for (memo 62): its main topic, so 「この件を相談する」 finds it later.
+        if (claimed.topicRecordId) setTopic(claimed.topicRecordId)
         void sendTurn(claimed.message, undefined, undefined, undefined, undefined, undefined, true)
       })
       return

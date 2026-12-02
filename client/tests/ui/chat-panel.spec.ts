@@ -1255,6 +1255,37 @@ test('［この件を相談する］ (chat.openAbout) sends nothing: a new consu
   expect(await chatBodies()).toBe(1)
 })
 
+// One consultation per 件 (memo 62, owner decision 2026-12-02): a second press opens the one the first press opened (its
+// unsent words still there), and a record made from another's 件 (its origin lineage) opens that 件's consultation.
+test('［この件を相談する］ twice opens the same consultation, and a record of the same 件 opens that 件\'s consultation', async ({ page }) => {
+  await page.goto('/tests/chat-header-ui.html?list=open&history=record&focus=task-0000cc&turn=manual')
+  const run = (id: string, args: Record<string, unknown>) =>
+    page.evaluate(([id, args]) => (window as unknown as { __acbCommands: { run: (id: string, args: unknown) => Promise<unknown> } }).__acbCommands.run(id, args), [id, args] as const)
+  await expect(page.getByText('議題を3つにまとめました。').and(page.locator('p:not(.truncate)'))).toBeVisible({ timeout: 15_000 })
+
+  await run('chat.openAbout', { recordId: 'task-0000cc' })
+  const chip = page.locator('[data-topic-chip="composer"]').locator('visible=true')
+  await expect(chip).toHaveText('このやること：備品の発注をまとめる')
+  await page.keyboard.insertText('発注先を')
+  // Pressed again (twice at once, too) before anything was sent: the same new consultation, the words still there.
+  await Promise.all([run('chat.openAbout', { recordId: 'task-0000cc' }), run('chat.openAbout', { recordId: 'task-0000cc' })])
+  await expect(chip).toHaveText('このやること：備品の発注をまとめる')
+  await expect(input(page)).toContainText('発注先を')
+  await expect(input(page)).toBeFocused()
+
+  // task-0000ee came from task-0000aa's 件: its latest consultation opens, no new one.
+  const asks = () => page.evaluate(() => (window as unknown as { __acbLineageAsks?: string[] }).__acbLineageAsks ?? [])
+  await run('chat.openAbout', { recordId: 'task-0000ee' })
+  await expect(page.getByText('10月版の単価で計算し直しました。').and(page.locator('p:not(.truncate)'))).toBeVisible()
+  await expect(page.locator('[data-topic-chip="composer"]').locator('visible=true')).toHaveCount(0)
+  expect(await asks()).toContain('task-0000ee')
+  // A record with its own consultation opens it without waiting for the 件 to be read (speed: no lineage asked).
+  const before = (await asks()).length
+  await run('chat.openAbout', { recordId: 'task-0000aa' })
+  await expect(page.getByText('10月版の単価で計算し直しました。').and(page.locator('p:not(.truncate)'))).toBeVisible()
+  expect((await asks()).slice(before)).toEqual([])
+})
+
 // The starting topic waits for the first message (decision 8); the history answering a pin of the saved draft has no topic
 // yet, which is not a take-off: the chip stays and the first message still links the consultation (Codex review of S7).
 test('a saved draft of a new consultation about a record keeps its starting topic when pinned, and is linked with the first message', async ({ page }) => {

@@ -789,7 +789,10 @@ Additive over version 10 (two states, one field, three actions, a wider `dismiss
 - The detail (`GET /records/item/:recordId`) marks each link that cannot be removed by hand with
   `fixed: true` — an origin link, a link of a `SERVICE_STATE_TYPES` record or of a file record —
   on both sides (the meeting's view of a task's `meeting` link too), so the screen offers
-  「…」→「つながりを外す」 only where it works.
+  「…」→「つながりを外す」 only where it works. It also marks each **origin** record link `origin: true` (the source
+  type's definition says so; both sides; additive, an older server sends none): the app's 「同じ件」 walks only these
+  (`client/shared/record-lineage.ts`, `chat-ui-and-history.md` "One consultation per 件"). Test:
+  `record-record-links.test.ts` 「the detail says which record links are origins…」.
 - Test: `server/tests/unit/record-record-links.test.ts` (removing and undoing, the other record
   untouched; a `one` link replaced; stale version; origin refused both ways with nothing written;
   `fixed` on both sides; which core links are origins; one answer for unseen targets both ways) —

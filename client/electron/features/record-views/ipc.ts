@@ -8,6 +8,8 @@
 //   recordViews:forFile  「つながっているもの」 of an open file
 //   recordViews:topics   the やること / 案件 the member's AI consultations are about (title and kind
 //                        only, for 「AIへの相談」); a plain read — never tells the server it was opened
+//   recordViews:lineage  「同じ件」: the record's origin lineage (record-lineage.ts), each read a plain read — for
+//                        ［この件を相談する］ finding the consultation of the 件
 //   recordViews:find     探す: records found by words, with department, mine, 案件 and summaries
 //   recordViews:findHome 探す with nothing typed: the member's unfinished 案件, this week's meetings
 // The server answers only what the member may read (counts included); nothing is added here.
@@ -28,6 +30,7 @@ import { PRIVATE_SCOPE_ID_RE, type MyPrivateFolder, type PrivateFolderMember } f
 import type { AiRunView } from '../../../../shared/types/ai-runs'
 import type { ViewersAnswer, ViewersLabel } from '../../../../shared/types/viewers'
 import type { IpcRegistrar } from '../../ipc/registrar'
+import { originLineage, type RecordLineage } from '../../../shared/record-lineage'
 import { consultationTopicOf, MAX_TOPIC_IDS, type ConsultationTopic, type ConsultationTopicsResult } from '../../../shared/consultation-topics'
 
 export interface RecordViewsDeps {
@@ -157,6 +160,17 @@ export function createRecordViewsApi(deps: RecordViewsDeps) {
       }
       if (unreachable !== undefined && Object.keys(topics).length === 0) return failure(unreachable)
       return { success: true, topics }
+    },
+
+    /** 「同じ件」 (memo 62): the origin lineage as the member may read it now; an unreadable start → no ids. */
+    async lineage(companyId: string, recordId: string): Promise<RecordLineage> {
+      if (!COMPANY.test(companyId) || typeof recordId !== 'string' || !RECORD_ID_RE.test(recordId)) return { ids: [], complete: true }
+      return originLineage(recordId, async id => {
+        const a = await call(companyId, 'GET', `/records/item/${encodeURIComponent(id)}`)
+        if (a?.status === 200) return a.json?.data as RecordDetail
+        if (a && (a.status === 404 || a.status === 403)) return null
+        throw new Error('unreachable')
+      })
     },
 
     async card(companyId: string, recordId: string): Promise<RecordCardResult> {
@@ -312,4 +326,5 @@ export function registerRecordViewsIpc(ipc: IpcRegistrar, deps: RecordViewsDeps)
   ipc.handle('recordViews:findHome', (_event, companyId, today, from, to) => api.findHome(companyId, today, from, to))
   ipc.handle('recordViews:forFile', (_event, companyId, companyPath) => api.forFile(companyId, companyPath))
   ipc.handle('recordViews:topics', (_event, companyId, recordIds) => api.topics(companyId, recordIds))
+  ipc.handle('recordViews:lineage', (_event, companyId, recordId) => api.lineage(companyId, recordId))
 }

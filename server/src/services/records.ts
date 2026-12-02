@@ -655,12 +655,13 @@ export function createRecordService(deps: RecordServiceDeps) {
       const otherIds = [...new Set([...out.flatMap(l => (l.targetId ? [l.targetId] : [])), ...inn.map(l => l.sourceId)])].slice(0, MAX_NEIGHBOURS)
       const others = new Map(records.byIds(otherIds).map(r => [r.id, r]))
       const shown = new Map<string, RecordRow>()
-      const links: Array<{ name: string; direction: 'out' | 'in'; id?: string; path?: string; typed?: Pick<RecordLinkView, 'local' | 'drive'>; fixed: boolean }> = []
+      const links: Array<{ name: string; direction: 'out' | 'in'; id?: string; path?: string; typed?: Pick<RecordLinkView, 'local' | 'drive'>; fixed: boolean; origin?: boolean }> = []
       // Whether a link of `source` cannot be removed by hand (records.md "Linking records later"):
       // an origin link (出どころ), a record whose links only its service changes, a file record's text.
       const types = currentTypes(records)
+      const isOrigin = (source: RecordRow, name: string) => types.get(source.type)?.definition.links[name]?.origin === true
       const fixed = (source: RecordRow, name: string) =>
-        types.get(source.type)?.definition.links[name]?.origin === true || SERVICE_STATE_TYPES.includes(source.type) || source.path !== null
+        isOrigin(source, name) || SERVICE_STATE_TYPES.includes(source.type) || source.path !== null
       for (const l of out) {
         if (l.targetPath !== null) {
           const kind = fileLinkKind(l.targetPath)
@@ -671,11 +672,11 @@ export function createRecordService(deps: RecordServiceDeps) {
           continue
         }
         const t = others.get(l.targetId as string)
-        if (t && linkAllowed(row, t) && reader.record(t)) { shown.set(t.id, t); links.push({ name: l.name, direction: 'out', id: t.id, fixed: fixed(row, l.name) }) }
+        if (t && linkAllowed(row, t) && reader.record(t)) { shown.set(t.id, t); links.push({ name: l.name, direction: 'out', id: t.id, fixed: fixed(row, l.name), origin: isOrigin(row, l.name) }) }
       }
       for (const l of inn) {
         const s = others.get(l.sourceId)
-        if (s && linkAllowed(s, row) && reader.record(s)) { shown.set(s.id, s); links.push({ name: l.name, direction: 'in', id: s.id, fixed: fixed(s, l.name) }) }
+        if (s && linkAllowed(s, row) && reader.record(s)) { shown.set(s.id, s); links.push({ name: l.name, direction: 'in', id: s.id, fixed: fixed(s, l.name), origin: isOrigin(s, l.name) }) }
       }
       const sums = recordSummaries(records, [row, ...shown.values()], oldConnectionIds(member))
       // Only paths already shown to this reader are looked up.
@@ -712,6 +713,8 @@ export function createRecordService(deps: RecordServiceDeps) {
               ? { name: l.name, direction: l.direction, ...l.typed }
               : { name: l.name, direction: l.direction, path: l.path!, ...(files?.known.has(l.path!) ? { broken: files.missing.has(l.path!) } : {}), ...(files?.folders.has(l.path!) ? { folder: true as const } : {}) }),
           ...(l.fixed ? { fixed: true as const } : {}),
+          // Where the record came from (an origin link of the source's type): the app's 「同じ件」 walks only these.
+          ...(l.origin ? { origin: true as const } : {}),
         })),
       })
     },

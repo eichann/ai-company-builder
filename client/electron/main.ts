@@ -133,6 +133,7 @@ import { registerTomariConversationIpc } from './features/tomari/conversation-ip
 import { tomariTurnNarrowing } from './features/tomari/turn'
 import { companyRoleFromServer, createTomariGate } from './features/tomari/gate'
 import { tomariRequestsProvider } from './features/tomari/tools'
+import { tomariConsultationsProvider } from './features/tomari/consultations-tool'
 import { createTomariAsked } from './features/tomari/asked'
 import { registerTomariAskedIpc } from './features/tomari/asked-ipc'
 import { createTomariMemos } from './features/tomari/memo'
@@ -916,11 +917,13 @@ const tomariNarrowing = tomariTurnNarrowing({
   reads: companyId => [
     insightsListProvider({ insights: c => insights.refreshNow(c) })(companyId),
     tomariRequestsProvider({ store: tomariStore, consultationTitle })(companyId),
+    // 「あの件どうなった？」 (memo 62): the 件's consultation, found on demand (とまり follows only what it handed on).
+    tomariConsultationsProvider({ summaries: c => chatHistory.history.summaries(c) })(companyId),
     // U3 (N10): the member's own calendar, ≤ 14 days, with the session; never `/me/calendar/today`.
     calendarUpcomingProvider({ upcoming: calendarApi.upcoming, account: session.userId })(companyId),
   ],
   relay: { relay: tomariRelay, store: tomariStore, consultationTitle },
-  handoff: { store: tomariStore, handoffs: tomariHandoffs, shown: c => tomariGate.shown(c) },
+  handoff: { store: tomariStore, handoffs: tomariHandoffs, shown: c => tomariGate.shown(c), summaries: c => chatHistory.history.summaries(c) },
   prepare: (request, agent) => tomariSession.prepare(request, agent),
   inputMessages: (conversationId, messages) => tomariSession.inputMessages(conversationId, messages),
 })

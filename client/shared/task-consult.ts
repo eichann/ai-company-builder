@@ -13,22 +13,28 @@ import { DEFAULT_COMPANY_TIME_ZONE } from '../../shared/core/calendar'
 export const TOPIC_RECORD_RE = /^[a-z][a-z0-9_]{0,39}-[0-9a-z]{6,32}$/
 
 /**
- * Which consultation ［この件を相談する］ / 「相談する」 continues (UX stage 5 S7, decision 8 of 2026-11-28): the member's most
- * recent one whose main topic is `recordId`; else the most recent one linked to it otherwise (`links`, never as its topic);
- * else null (a new one starts with it as the main topic). Only links to the record itself count: a 案件's consultation is
- * not its やること's, nor the other way round, so with both the viewed thing's own continues.
+ * Which consultation ［この件を相談する］ / 「相談する」 continues (UX stage 5 S7, decision 8 of 2026-11-28; memo 62 of 2026-12-02):
+ * the member's most recent one whose main topic is `recordId`; else the most recent one linked to it otherwise (`links`,
+ * never as its topic); else — with `sameMatter`, the record's origin lineage (`record-lineage.ts`, read by the caller) — the
+ * most recent one whose MAIN topic is another record of that lineage; else null (a new one starts with it as the main
+ * topic). A lineage record counts only as a main topic: a consultation about a sibling that merely links the shared
+ * origin is that sibling's, never this record's. A 案件's consultation is not its やること's (a まとまり is no origin).
  */
-export function consultationAbout(summaries: readonly ChatSessionSummary[], recordId: string): string | null {
+export function consultationAbout(summaries: readonly ChatSessionSummary[], recordId: string, sameMatter: readonly string[] = []): string | null {
   let main: ChatSessionSummary | null = null
   let linked: ChatSessionSummary | null = null
+  let lineage: ChatSessionSummary | null = null
+  const others = new Set(sameMatter.filter(id => id !== recordId))
   for (const s of summaries) {
     if (s.topicRecordId === recordId) {
       if (!main || s.updatedAt > main.updatedAt) main = s
     } else if (s.links?.some(link => link.kind === 'record' && link.id === recordId && !link.main)) {
       if (!linked || s.updatedAt > linked.updatedAt) linked = s
+    } else if (s.topicRecordId && others.has(s.topicRecordId)) {
+      if (!lineage || s.updatedAt > lineage.updatedAt) lineage = s
     }
   }
-  return (main ?? linked)?.id ?? null
+  return (main ?? linked ?? lineage)?.id ?? null
 }
 
 /** The new consultation's title: the task's own title (not generated). */

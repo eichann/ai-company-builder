@@ -284,6 +284,7 @@ contract.invoke recordViews:card
 contract.invoke recordViews:find
 contract.invoke recordViews:findHome
 contract.invoke recordViews:forFile
+contract.invoke recordViews:lineage
 contract.invoke recordViews:search
 contract.invoke recordViews:topics
 contract.invoke recordsTable:page
@@ -613,6 +614,7 @@ contract.type ElectronAPI.getPluginScreens = getPluginScreens: Invoke<'plugins:s
 contract.type ElectronAPI.getPrivateFolderCreateContext = getPrivateFolderCreateContext: Invoke<'privateFolders:createContext'>
 contract.type ElectronAPI.getPrivateFolderMembers = getPrivateFolderMembers: Invoke<'privateFolders:members'>
 contract.type ElectronAPI.getRecordCard = getRecordCard: Invoke<'recordViews:card'>
+contract.type ElectronAPI.getRecordLineage = getRecordLineage: Invoke<'recordViews:lineage'>
 contract.type ElectronAPI.getRecordThread = getRecordThread: Invoke<'threads:get'>
 contract.type ElectronAPI.getRecordsForFile = getRecordsForFile: Invoke<'recordViews:forFile'>
 contract.type ElectronAPI.getRecordsTablePage = getRecordsTablePage: Invoke<'recordsTable:page'>
@@ -1052,7 +1054,7 @@ contract.type IpcInvokeChannels.'browserRecording:start' = 'browserRecording:sta
 contract.type IpcInvokeChannels.'browserRecording:stop' = 'browserRecording:stop': { args: [companyId: string]; result: BrowserRecordingResult }
 contract.type IpcInvokeChannels.'calendar:today' = 'calendar:today': { args: [companyId: string, options?: CalendarTodayOptions]; result: CalendarTodayResult }
 contract.type IpcInvokeChannels.'chat-server:getInfo' = 'chat-server:getInfo': { args: []; result: ChatServerInfo | null }
-contract.type IpcInvokeChannels.'chat:hiddenClaim' = 'chat:hiddenClaim': { args: [startId: string, conversationId: string]; result: { message: string } | null }
+contract.type IpcInvokeChannels.'chat:hiddenClaim' = 'chat:hiddenClaim': { args: [startId: string, conversationId: string]; result: { message: string; topicRecordId?: string } | null }
 contract.type IpcInvokeChannels.'chat:hiddenStatus' = 'chat:hiddenStatus': { args: [startId: string, status: ChatWindowStatus | 'closed']; result: boolean }
 contract.type IpcInvokeChannels.'chat:markOwnWords' = 'chat:markOwnWords': { args: [companyId: string, conversationId: string, text: string]; result: { mark: string | null } }
 contract.type IpcInvokeChannels.'chatHistory:deleteSession' = 'chatHistory:deleteSession': { args: [companyId: string, sessionId: string]; result: boolean }
@@ -1242,6 +1244,7 @@ contract.type IpcInvokeChannels.'recordViews:card' = 'recordViews:card': { args:
 contract.type IpcInvokeChannels.'recordViews:find' = 'recordViews:find': { args: [companyId: string, text: string, today: string]; result: FindResult }
 contract.type IpcInvokeChannels.'recordViews:findHome' = 'recordViews:findHome': { args: [companyId: string, today: string, from: string, to: string]; result: FindHomeResult }
 contract.type IpcInvokeChannels.'recordViews:forFile' = 'recordViews:forFile': { args: [companyId: string, companyPath: string]; result: RecordListResult }
+contract.type IpcInvokeChannels.'recordViews:lineage' = 'recordViews:lineage': { args: [companyId: string, recordId: string]; result: RecordLineage }
 contract.type IpcInvokeChannels.'recordViews:search' = 'recordViews:search': { args: [companyId: string, text: string]; result: RecordListResult }
 contract.type IpcInvokeChannels.'recordViews:topics' = 'recordViews:topics': { args: [companyId: string, recordIds: string[]]; result: ConsultationTopicsResult }
 contract.type IpcInvokeChannels.'recordsTable:page' = 'recordsTable:page': { args: [companyId: string, query: RecordsTableQuery]; result: RecordsTablePage }
@@ -1670,6 +1673,7 @@ main.handle recordViews:card @ features/record-views/ipc.ts (companyId, recordId
 main.handle recordViews:find @ features/record-views/ipc.ts (companyId, text, today)
 main.handle recordViews:findHome @ features/record-views/ipc.ts (companyId, today, from, to)
 main.handle recordViews:forFile @ features/record-views/ipc.ts (companyId, companyPath)
+main.handle recordViews:lineage @ features/record-views/ipc.ts (companyId, recordId)
 main.handle recordViews:search @ features/record-views/ipc.ts (companyId, text)
 main.handle recordViews:topics @ features/record-views/ipc.ts (companyId, recordIds)
 main.handle recordsTable:page @ features/records-table/ipc.ts (companyId, query)
@@ -1843,7 +1847,7 @@ preload checkMinutes : (companyId: string) => Promise<MinutesActionResult>
 preload claimAiTurn -> invoke aiTurns:claim($0, $1, $2, $3, $4)
 preload claimAiTurn : (companyId: string, recordId: string, expectedVersion: number, conversationId: string, companyRoot?: string | undefined) => Promise<AiTurnClaimResult>
 preload claimHiddenStart -> invoke chat:hiddenClaim($0, $1)
-preload claimHiddenStart : (startId: string, conversationId: string) => Promise<{ message: string; } | null>
+preload claimHiddenStart : (startId: string, conversationId: string) => Promise<{ message: string; topicRecordId?: string | undefined; } | null>
 preload clearBrowserLogin -> invoke browser:clearLogin($0, $1)
 preload clearBrowserLogin : (companyId: string, host: string) => Promise<BrowserActionResult>
 preload closeChatWindows -> invoke chatWindow:closeAll()
@@ -2070,6 +2074,8 @@ preload getPrivateFolderMembers -> invoke privateFolders:members($0, $1)
 preload getPrivateFolderMembers : (companyId: string, scopeId: string) => Promise<PrivateFolderMembersResult>
 preload getRecordCard -> invoke recordViews:card($0, $1)
 preload getRecordCard : (companyId: string, recordId: string) => Promise<RecordCardResult>
+preload getRecordLineage -> invoke recordViews:lineage($0, $1)
+preload getRecordLineage : (companyId: string, recordId: string) => Promise<RecordLineage>
 preload getRecordThread -> invoke threads:get($0, $1)
 preload getRecordThread : (companyId: string, recordId: string) => Promise<RecordThreadResult>
 preload getRecordsForFile -> invoke recordViews:forFile($0, $1)

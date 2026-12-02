@@ -895,6 +895,14 @@ modules**, types too (`architecture-boundaries.test.ts`; a general module takes 
   `calendar_upcoming` (`features/calendar/tool.ts`, U3): the member's own calendar up to 14 days, read with the
   session, a private event's time only (`calendar.md` "とまり's tool"). And one tool that passes
   words on, `tomari_relay_tell` ("Passing words to another consultation" → 「とまり's 「伝える」 tool and card」).
+  **「あの件どうなった？」** (memo 62, owner decision 2026-12-02: とまり follows only what it handed on, never every
+  consultation): `tomari_consultations_about { recordId }` (`features/tomari/consultations-tool.ts`, read only) finds the
+  member's consultations of that 件 on this PC — the origin lineage read with the turn's token (`record-lineage.ts`; a record
+  the server answers not there — `RECORD_NOT_FOUND` / `RECORDS_DISABLED` / 403 / 404, `readForLineage` — answers as none;
+  offline or a server error is not "none": the start unread → `{ error: 「いまは調べられません…」 }`), the company's chat history summaries handed in by main.ts, ordered by
+  `consultationAbout` (`chat-ui-and-history.md` "One consultation per 件"); titles are outside values. The chat draws its
+  first answer as the link that opens the consultation (`consultation-reference.ts` `referenceFromTool`, as
+  `read_consultation`'s). Test: `client/tests/tomari-consultations.test.ts`.
 - **「まとめて片づける案」** (T9, N12, D19; `client/shared/settle-proposals.ts`, `records/settle-proposal-tool.ts`): a turn
   without the actions at request (`actionsAtRequest: false`, general — today とまり's) that the member started gets
   `records_propose_settle { items: [{ id, action }] }` (≤ 20) instead. It **writes nothing**: each record read with the
@@ -1209,6 +1217,16 @@ Files, research, Skills and browser work go from とまり to an ordinary consul
   own words (`ownWords`: an app line, a resume or a re-delivery hands nothing on); one per turn — a second call answers as
   the first. Test: `client/tests/tomari-handoff.test.ts`, `tests/ui/hidden-starts.spec.ts`
   (each guard mutation-checked).
+- **About a 件** (memo 62): `recordId` (optional) names the record the work is about. When its 件 already has a consultation
+  on this PC (the same lookup as `tomari_consultations_about`) nothing is started: the answer `handed: false` names it (the
+  chat draws the link; the words go there through 「伝える」). Otherwise the new consultation takes that record as its main
+  topic: `TomariHandOff.topicRecordId` → the hidden start's owner → `chat:hiddenClaim`'s answer `{ message, topicRecordId? }`
+  (additive; only a record id) → the tab's `setTopic` before its first save — so a task's topic instructions and the
+  AI's new-file links apply to it, and the next ［この件を相談する］ finds it. A record not readable now is as none given; when
+  the 件 could not be checked (a read failed and nothing was found) nothing is started (「いまは調べられません…」), never a
+  second consultation tied to nothing. A hand-off about the same 件 this run still follows (waiting for a slot, or started but not in the history yet:
+  `TomariHandoffs.followingAbout`) is not handed on again (`handed: false` with its request id; Codex review of #1080).
+  Test: `client/tests/tomari-consultations.test.ts`.
 
 ## After a review: 「AI に直してもらう」 (とまり design §2-4 場面2, §5-5, §6-1 #20, N15, piece T13)
 

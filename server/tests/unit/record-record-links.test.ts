@@ -158,6 +158,17 @@ describe('an origin link (出どころ) stays', () => {
     expect(fromMeeting.find(l => l.record?.id === t.id)?.fixed).toBe(true)
   })
 
+  it('the detail says which record links are origins, on both sides — never a filing link (the app\'s 「同じ件」)', async () => {
+    const mt = meeting()
+    const p = effort('A社')
+    const t = task({ meeting: mt.id, bundle: p.id })
+    const fromTask = ok(await service.get(m('u-alice'), t.id)).links
+    expect(fromTask.find(l => l.name === 'meeting')?.origin).toBe(true)
+    expect(fromTask.find(l => l.name === 'bundle')?.origin).toBeUndefined()
+    expect(ok(await service.get(m('u-alice'), mt.id)).links.find(l => l.record?.id === t.id)?.origin).toBe(true)
+    expect(ok(await service.get(m('u-alice'), p.id)).links.find(l => l.record?.id === t.id)?.origin).toBeUndefined()
+  })
+
   it('the core marks where tasks, decisions and replies came from — and nothing else', () => {
     const origins = Object.fromEntries(coreTypeDefinitions().map(d => [d.name, Object.entries(d.links).filter(([, l]) => l.origin).map(([n]) => n).sort()]))
     expect(origins.task).toEqual(['interaction', 'meeting', 'prepared'])
