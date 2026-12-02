@@ -9,9 +9,47 @@
  * (「見た。あとでやる」 — `POST …/me/decide-seen` / `decide-seen-undo` with `{ subjectId, returnKey }` — comes in a
  * later slice; `returnKey` is already in the answer for it.)
  */
-import type { ComeBack, DecideCoverage, DecideDetail, DecideKind } from '../core/decide-list'
+import type { AiDoneWhy, ComeBack, DecideCoverage, DecideDetail, DecideKind } from '../core/decide-list'
 
-export type { ComeBack, DecideCoverage, DecideDetail, DecideKind }
+export type { AiDoneWhy, ComeBack, DecideCoverage, DecideDetail, DecideKind }
+
+/**
+ * 「AI が済ませたもの」: the member's own incoming messages the AI closed without asking them, the last `AI_DONE_DAYS`
+ * days, newest first (`decide-list.md` "What the AI dealt with by itself").
+ *
+ *   GET /api/companies/:id/me/decide/ai-done → AiDoneAnswer (writes nothing; an older server: 404 NOT_FOUND)
+ */
+export interface AiDoneAnswer {
+  /** False → the company keeps no records, or the inbox is off for it; everything else is empty. */
+  available: boolean
+  /** Newest first, at most `AI_DONE_MAX` (100). Only messages the member reads. */
+  items: AiDoneItemView[]
+  /** How many in all (only messages the member reads). */
+  total: number
+  /** The window, in days. */
+  days: number
+  /** The server's time of the read (ISO instant). */
+  checkedAt: string
+}
+
+export interface AiDoneItemView {
+  /** `record:<id>`. */
+  key: string
+  recordId: string
+  /** The message's title (its subject, or the AI's name for it). */
+  title: string
+  why: AiDoneWhy
+  /** When the AI (or intake) closed it (ISO instant). */
+  at: string
+  /** The record's version now (the action below is sent at it). */
+  version: number
+  /**
+   * The type's own person action that puts it back, when one exists: `take_up` 「やることにする」 from やることにしなかった
+   * (back to 届いた, judged again; the AI may not set it aside again: inbox.md `PERSON_DECIDED`). Absent: the type has no
+   * such action (a message the AI marked 対応済み).
+   */
+  putBack?: 'take_up'
+}
 
 export interface DecideListAnswer {
   /** The list is read for this member now (the company keeps records). False → everything else is empty. */

@@ -723,6 +723,8 @@ one piece.
   に確かめたときのものです。」; before any answer 「まだ読めていません…」. A failure never switches screens. Items are read strictly
   (`decideAnswerOf`): a kind or come-back this app does not know, a malformed id, a key that is not `record:<its id>` is
   dropped; a `contactId` is used only when well formed.
+- **「AI が済ませたもの」** at the bottom of 決めること (the member's own messages the AI closed without asking, 「決めることに戻す」):
+  `decide-list.md` "What the AI dealt with by itself"; IPC `inbox:decideAiDone`, read again on each `inbox:decideChanged`.
 - **やること while on**: `tasks-ui.md` "The list with the new 受け箱"; ⑦'s marks from the same answer by record id
   (`rowMarksOf`), never from a field of the record.
 - **How to take it out**: the switch off is today's screens. To remove it: `src/features/decide/`, `client/shared/decide-inbox.ts`,

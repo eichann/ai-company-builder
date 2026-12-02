@@ -202,6 +202,7 @@ contract.invoke handoff:update
 contract.invoke inbox:contact
 contract.invoke inbox:contactArchived
 contract.invoke inbox:decide
+contract.invoke inbox:decideAiDone
 contract.invoke inbox:decideWatch
 contract.invoke inbox:finishContact
 contract.invoke inbox:undoContact
@@ -580,6 +581,7 @@ contract.type ElectronAPI.getCompanies = getCompanies: Invoke<'api:getCompanies'
 contract.type ElectronAPI.getConsultationTopics = getConsultationTopics: Invoke<'recordViews:topics'>
 contract.type ElectronAPI.getContact = getContact: Invoke<'inbox:contact'>
 contract.type ElectronAPI.getContactArchived = getContactArchived: Invoke<'inbox:contactArchived'>
+contract.type ElectronAPI.getDecideAiDone = getDecideAiDone: Invoke<'inbox:decideAiDone'>
 contract.type ElectronAPI.getDecideState = getDecideState: Invoke<'inbox:decide'>
 contract.type ElectronAPI.getDefaultParentFolder = getDefaultParentFolder: Invoke<'companySetup:defaultParentFolder'>
 contract.type ElectronAPI.getDepartments = getDepartments: Invoke<'api:getDepartments'>
@@ -1162,6 +1164,7 @@ contract.type IpcInvokeChannels.'handoff:update' = 'handoff:update': { args: [co
 contract.type IpcInvokeChannels.'inbox:contact' = 'inbox:contact': { args: [companyId: string, recordId: string]; result: ContactReadResult }
 contract.type IpcInvokeChannels.'inbox:contactArchived' = 'inbox:contactArchived': { args: [companyId: string, interactionId: string, afterVersion: number]; result: ContactArchivedResult }
 contract.type IpcInvokeChannels.'inbox:decide' = 'inbox:decide': { args: [companyId: string]; result: DecideState }
+contract.type IpcInvokeChannels.'inbox:decideAiDone' = 'inbox:decideAiDone': { args: [companyId: string]; result: AiDoneState }
 contract.type IpcInvokeChannels.'inbox:decideWatch' = 'inbox:decideWatch': { args: [companyId: string | null]; result: void }
 contract.type IpcInvokeChannels.'inbox:finishContact' = 'inbox:finishContact': { args: [companyId: string, interactionId: string, input: ContactFinishRequest]; result: ContactFinishAnswer }
 contract.type IpcInvokeChannels.'inbox:undoContact' = 'inbox:undoContact': { args: [companyId: string, interactionId: string, input: ContactUndoRequest]; result: ContactUndoAnswer }
@@ -1591,6 +1594,7 @@ main.handle handoff:update @ features/chat-history/ipc.ts (company: string, id: 
 main.handle inbox:contact @ features/inbox/contact-ipc.ts (companyId, id)
 main.handle inbox:contactArchived @ features/inbox/contact-ipc.ts (companyId, interactionId, afterVersion)
 main.handle inbox:decide @ features/inbox/decide-ipc.ts (companyId)
+main.handle inbox:decideAiDone @ features/inbox/decide-ipc.ts (companyId)
 main.handle inbox:decideWatch @ features/inbox/decide-ipc.ts (companyId)
 main.handle inbox:finishContact @ features/inbox/contact-ipc.ts (companyId, interactionId, input)
 main.handle inbox:undoContact @ features/inbox/contact-ipc.ts (companyId, interactionId, input)
@@ -2006,6 +2010,8 @@ preload getContact -> invoke inbox:contact($0, $1)
 preload getContact : (companyId: string, recordId: string) => Promise<ContactReadResult>
 preload getContactArchived -> invoke inbox:contactArchived($0, $1, $2)
 preload getContactArchived : (companyId: string, interactionId: string, afterVersion: number) => Promise<ContactArchivedResult>
+preload getDecideAiDone -> invoke inbox:decideAiDone($0)
+preload getDecideAiDone : (companyId: string) => Promise<AiDoneState>
 preload getDecideState -> invoke inbox:decide($0)
 preload getDecideState : (companyId: string) => Promise<DecideState>
 preload getDefaultParentFolder -> invoke companySetup:defaultParentFolder()

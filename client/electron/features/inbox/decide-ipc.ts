@@ -3,16 +3,28 @@
 //   inbox:decide        what main holds for it (DecideState: no session, never another company's)
 // and the event inbox:decideChanged (main.ts sends it). The read itself is `decide-watch.ts`.
 
+//   inbox:decideAiDone  「AI が済ませたもの」 of that company read now (GET /me/decide/ai-done; AiDoneState: never a session),
+//                       only while its switch is on and 決めること has an answer — anything else, an older server's 404
+//                       included, is `none` (the entry stays hidden)
+
 import type { IpcRegistrar } from '../../ipc/registrar'
 import type { DecideWatch } from './decide-watch'
-import { DECIDE_NONE } from '../../../shared/decide-inbox'
+import type { DecideReads } from '../../services/decide-reads'
+import { AI_DONE_NONE, aiDoneStateOf, DECIDE_NONE } from '../../../shared/decide-inbox'
 
 const str = (v: unknown): v is string => typeof v === 'string' && v.length > 0 && v.length <= 200
 
-export function registerDecideIpc(ipc: IpcRegistrar, watch: DecideWatch): void {
+export function registerDecideIpc(ipc: IpcRegistrar, watch: DecideWatch, reads: Pick<DecideReads, 'aiDone'>): void {
   ipc.handle('inbox:decideWatch', async (_event, companyId) => {
     if (companyId !== null && !str(companyId)) return
     await watch.watch(companyId)
   })
   ipc.handle('inbox:decide', (_event, companyId) => (str(companyId) ? watch.state(companyId) : DECIDE_NONE))
+  ipc.handle('inbox:decideAiDone', async (_event, companyId) => {
+    if (!str(companyId) || watch.state(companyId).status !== 'ready') return AI_DONE_NONE
+    const shared = await reads.aiDone(companyId)
+    // The switch turned off or another company since it was asked: nothing of it is shown.
+    if (shared.discarded || watch.state(companyId).status !== 'ready') return AI_DONE_NONE
+    return aiDoneStateOf(shared.value)
+  })
 }

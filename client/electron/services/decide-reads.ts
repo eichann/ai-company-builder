@@ -9,6 +9,8 @@ import type { DecideRead } from '../../shared/decide-inbox'
 export interface DecideReads {
   /** `GET /me/decide` of the company, shared with whoever asks it at the same time (null value: no answer at all). */
   decide(companyId: string): Promise<SharedRead<DecideRead>>
+  /** `GET /me/decide/ai-done` (「AI が済ませたもの」), shared the same way. */
+  aiDone(companyId: string): Promise<SharedRead<DecideRead>>
 }
 
 export interface DecideReadsDeps {
@@ -20,12 +22,12 @@ export interface DecideReadsDeps {
 }
 
 export function createDecideReads(deps: DecideReadsDeps): DecideReads {
-  async function get(companyId: string): Promise<DecideRead> {
+  async function get(companyId: string, path = '/me/decide'): Promise<DecideRead> {
     const base = deps.baseUrl().replace(/\/+$/, '')
     const cookies = deps.cookies()
     if (!base || cookies.length === 0) return null
     try {
-      const res = await (deps.fetch ?? fetch)(`${base}/api/companies/${encodeURIComponent(companyId)}/me/decide`, {
+      const res = await (deps.fetch ?? fetch)(`${base}/api/companies/${encodeURIComponent(companyId)}${path}`, {
         method: 'GET', redirect: 'error', signal: AbortSignal.timeout(deps.timeoutMs ?? 20_000),
         headers: { Cookie: cookies.join('; ') },
       })
@@ -34,5 +36,8 @@ export function createDecideReads(deps: DecideReadsDeps): DecideReads {
       return null
     }
   }
-  return { decide: companyId => deps.reads.read(companyId, 'decide', () => get(companyId)) }
+  return {
+    decide: companyId => deps.reads.read(companyId, 'decide', () => get(companyId)),
+    aiDone: companyId => deps.reads.read(companyId, 'decideAiDone', () => get(companyId, '/me/decide/ai-done')),
+  }
 }

@@ -1,7 +1,7 @@
 // The new 受け箱 (notifications.md "The new 受け箱"): the app's own types and pure rules around the server's 決めること
 // (`shared/types/decide-list.ts`), used by main (the read), the 受け箱 (features/decide) and the やること list (⑦'s mark).
-import { COME_BACKS, DECIDE_DETAILS, DECIDE_KINDS, DECIDE_MAX, type ComeBack } from '../../shared/core/decide-list'
-import type { DecideItemView, DecideListAnswer } from '../../shared/types/decide-list'
+import { AI_DONE_DAYS, AI_DONE_MAX, AI_DONE_WHYS, COME_BACKS, DECIDE_DETAILS, DECIDE_KINDS, DECIDE_MAX, type AiDoneWhy, type ComeBack } from '../../shared/core/decide-list'
+import type { AiDoneAnswer, AiDoneItemView, DecideItemView, DecideListAnswer } from '../../shared/types/decide-list'
 
 /**
  * A mark on a row of the member's やること, handed in from outside the task list (AppShell: ⑦ 「戻ってきた仕事」, read from
@@ -140,6 +140,54 @@ export function decideLine(i: DecideItemView): string {
     }
   })()
   return i.actingFor ? `${base}（${i.actingFor}さんの代わり）` : base
+}
+
+// ── 「AI が済ませたもの」 (`GET /me/decide/ai-done`; decide-list.md "What the AI dealt with by itself") ─────────────
+
+/**
+ * What main read of 「AI が済ませたもの」: `ready` with the answer, or `none` — not read, off line, refused, an older server
+ * (404), records or the inbox off. `none` hides the entry: nothing about it is ever shown from a failure.
+ */
+export type AiDoneState = { status: 'none' } | { status: 'ready'; answer: AiDoneAnswer }
+export const AI_DONE_NONE: AiDoneState = { status: 'none' }
+
+/** One item as the server answered it, kept only when every part is well formed; a reason this app does not know is dropped. */
+function aiDoneItemOf(raw: unknown): AiDoneItemView | null {
+  const x = raw as Record<string, unknown> | null
+  if (!x || typeof x !== 'object') return null
+  const recordId = typeof x.recordId === 'string' && RECORD_ID.test(x.recordId) ? x.recordId : null
+  const why = oneOf(AI_DONE_WHYS, x.why)
+  const title = text(x.title, 200)
+  const at = text(x.at, 40)
+  const version = typeof x.version === 'number' && Number.isInteger(x.version) && x.version > 0 ? x.version : null
+  if (!recordId || !why || !title || !at || version === null || x.key !== `record:${recordId}`) return null
+  const out: AiDoneItemView = { key: `record:${recordId}`, recordId, title, why, at, version }
+  if (x.putBack === 'take_up') out.putBack = 'take_up'
+  return out
+}
+
+/** The server's answer read strictly (null: not the shape of an answer at all). */
+export function aiDoneAnswerOf(data: unknown): AiDoneAnswer | null {
+  const x = data as Record<string, unknown> | null
+  if (!x || typeof x !== 'object' || typeof x.available !== 'boolean' || !Array.isArray(x.items) || typeof x.total !== 'number' || typeof x.checkedAt !== 'string') return null
+  const items = x.items.slice(0, AI_DONE_MAX).map(aiDoneItemOf).filter((i): i is AiDoneItemView => i !== null)
+  const days = typeof x.days === 'number' && Number.isInteger(x.days) && x.days > 0 ? x.days : AI_DONE_DAYS
+  return { available: x.available, items, total: Math.max(items.length, Math.floor(x.total)), days, checkedAt: x.checkedAt.slice(0, 40) }
+}
+
+/** The state after one read: only a 200 with an available answer shows anything (an older server's 404 hides the entry). */
+export function aiDoneStateOf(read: DecideRead): AiDoneState {
+  if (!read || read.status !== 200) return AI_DONE_NONE
+  const answer = aiDoneAnswerOf(read.json?.data)
+  return answer && answer.available ? { status: 'ready', answer } : AI_DONE_NONE
+}
+
+/** Why, in the member's words (one short line on the row). */
+export const AI_DONE_WORDS: Record<AiDoneWhy, string> = {
+  bulk: 'メルマガ・一斉送信',
+  automated: '自動で送られたもの',
+  set_aside: 'やることにしないと判断',
+  no_reply: '返事は要らないと判断',
 }
 
 /** Where a row opens: the inbox's own card (an approval, a 連絡) or the record's card in the middle. */

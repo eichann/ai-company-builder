@@ -8,6 +8,9 @@ import { runCommand } from '../../../shared/commands/commands'
 import { useWorkThrough } from '../../../shared/hooks/useWorkThrough'
 import { DecideInbox, type DecideTab } from '../components/DecideInbox'
 import { useDecideState } from './useDecideState'
+import { useAiDone } from './useAiDone'
+import { AiDoneList } from '../components/AiDoneList'
+import { putBackAiDone } from '../api'
 import { readNewInbox, writeNewInbox } from '../newInboxSwitch'
 
 /** ↑ ↓ over 決めること (shared/lib/workThrough.ts). */
@@ -69,6 +72,7 @@ export function useDecideSlot({ companyId, destinationFrame, store, onOpenRecord
   const state = useDecideState(companyId, reading)
   // An older server, or no 決めること for the member here: today's 受け箱 and やること, without a word.
   const on = reading && !fallsBackToToday(state)
+  const aiDone = useAiDone(companyId, on)
   const marks = useMemo(() => rowMarksOf(state), [state])
   const shownHere = useMemo(() => decideRecordIds(state), [state])
   const items = state.status === 'ready' ? state.answer.items : []
@@ -103,7 +107,15 @@ export function useDecideSlot({ companyId, destinationFrame, store, onOpenRecord
       mark: count > 0 ? <span data-decide-count className={COUNT}>{count > 99 ? '99+' : count}</span> : undefined,
       render: () => (
         <DecideInbox title={today.title} tab={tab} onTab={setTab} state={state} noticesMark={today.mark} notices={today.render} top={today.top?.()}
-          listKey={DECIDE_WORK_KEY} currentKey={currentKey} onOpen={(item: DecideItemView) => work.show(item.key)} />
+          listKey={DECIDE_WORK_KEY} currentKey={currentKey} onOpen={(item: DecideItemView) => work.show(item.key)}
+          aiDone={<AiDoneList state={aiDone.state}
+            onOpen={item => { void runCommand('card.open', { kind: 'contact', id: item.recordId }).catch(() => {}) }}
+            onPutBack={async item => {
+              if (!companyId) return '戻せませんでした。'
+              const r = await putBackAiDone(companyId, item)
+              aiDone.reload()
+              return r
+            }} />} />
       ),
     }),
   }

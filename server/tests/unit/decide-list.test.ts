@@ -22,7 +22,7 @@ import type { CompanyDataSource } from '../../src/ports/company-data'
 import { ensureCoreTypes } from '../../src/services/record-index'
 import { createDecideListService, DECIDE_PAGE } from '../../src/services/decide-list'
 import type { Member } from '../../src/services/access'
-import { DECIDE_MAX } from '../../../shared/core/decide-list'
+import { AI_DONE_MAX, DECIDE_MAX } from '../../../shared/core/decide-list'
 import type { DecideListAnswer } from '../../../shared/types/decide-list'
 
 const TS = '2026-12-01T00:00:00.000Z'
@@ -343,5 +343,112 @@ describe('switches, companies, writes', () => {
     const inB = put('task', 'awaiting_acceptance', { assignee: 'u-alice' }, { co: 'b' })
     expect(JSON.stringify(list('u-alice'))).not.toContain(inB)
     expect(list('u-alice', 'b').items.map(i => i.recordId)).toEqual([inB])
+  })
+})
+
+/**
+ * 「AI が済ませたもの」 (`aiDone`): the same order of work as 決めること — every candidate read and checked before anything
+ * about it is looked at, the cap last. (Its kinds over the real intake and engine: inbox.test.ts 「AI が済ませたもの」.)
+ */
+describe('「AI が済ませたもの」: only what the member reads', () => {
+  const aiDone = (userId: string, co = 'a') => service.aiDone(m(userId, co))
+  const stripDone = (a: ReturnType<typeof aiDone>) => ({ ...a, checkedAt: '' })
+  const recent = (minute: number) => `2026-12-01T10:${String(minute % 60).padStart(2, '0')}:00.000Z`
+  /** A message intake left out (bulk), at `at`. */
+  const bulk = (place: Place, at: string, opts: { hidden?: boolean; co?: string } = {}) =>
+    put('interaction', 'excluded', { assignee: 'u-alice', intake_reason: 'bulk' }, { place, at, ...opts, entries: [{ v: 1, action: 'create', to: 'excluded', actor: 'acb:inbox', kind: 'external', at }] })
+  /** A message the AI judged 返事は要らない, at `at`. */
+  const noReply = (place: Place, at: string, opts: { hidden?: boolean } = {}) =>
+    put('interaction', 'handled', { assignee: 'u-alice' }, { place, at, ...opts, entries: [
+      { v: 1, action: 'create', to: 'received', actor: 'acb:inbox', kind: 'external', at },
+      { v: 2, action: 'judge', from: 'received', to: 'handled', actor: 'u-alice', kind: 'ai', at },
+    ] })
+
+  /** Her messages she cannot read (someone's owner-only, a list without her, a private folder, another company), and work she cannot read. */
+  function addUnreadable(readableNoReply: string) {
+    for (let i = 0; i < DECIDE_PAGE + 5; i++) bulk({ owner: 'u-bob' }, recent(i), { hidden: true })
+    bulk({ members: ['u-bob', 'u-carol'] }, recent(1), { hidden: true })
+    noReply({ scope: 'hr' }, recent(2), { hidden: true })
+    bulk({ owner: 'u-alice' }, recent(3), { co: 'b' })
+    // Someone's task she cannot read, made from her message: it does not take the message off her list.
+    link(put('task', 'todo', { assignee: 'u-bob' }, { place: { owner: 'u-bob' }, hidden: true }), 'interaction', readableNoReply)
+  }
+
+  it('unreadable messages and work don\'t change items / total / order', () => {
+    const own = noReply({ owner: 'u-alice' }, recent(5))
+    bulk({ owner: 'u-alice' }, recent(4))
+    bulk({ members: ['u-alice', 'u-bob'] }, recent(6))
+    const before = stripDone(aiDone('u-alice'))
+    expect(before.total).toBe(3)
+    expect(before.items.map(i => i.why)).toEqual(['bulk', 'no_reply', 'bulk'])
+    addUnreadable(own)
+    expect(stripDone(aiDone('u-alice'))).toEqual(before)
+  })
+
+  it('…also around the cap: 99, 100 and 101 readable items', () => {
+    for (const n of [AI_DONE_MAX - 1, AI_DONE_MAX, AI_DONE_MAX + 1]) {
+      for (const t of ['records', 'record_state', 'record_ledger', 'record_links', 'record_viewers']) conn.prepare(`DELETE FROM ${t} WHERE company_id IN ('a', 'b')`).run()
+      let first = ''
+      for (let i = 0; i < n; i++) {
+        const id = bulk({ owner: 'u-alice' }, `2026-12-01T${String(Math.floor(i / 60)).padStart(2, '0')}:${String(i % 60).padStart(2, '0')}:00.000Z`)
+        if (i === 0) first = id
+      }
+      const before = stripDone(aiDone('u-alice'))
+      expect(before.total).toBe(n)
+      expect(before.items.length).toBe(Math.min(n, AI_DONE_MAX))
+      addUnreadable(first)
+      expect(stripDone(aiDone('u-alice'))).toEqual(before)
+    }
+  })
+
+  it('owner-only never to anyone else, owners and admins included; a record made unreadable leaves', () => {
+    const id = bulk({ owner: 'u-alice' }, recent(1))
+    for (const u of ['u-owner', 'u-admin', 'u-bob']) expect(JSON.stringify(aiDone(u))).not.toContain(id)
+    expect(aiDone('u-alice').total).toBe(1)
+    source.forCompany('a').records.setPlace(id, { folder: null, personalOwner: 'u-bob' }, TS)
+    expect(aiDone('u-alice')).toMatchObject({ total: 0, items: [] })
+  })
+
+  it('her own 「やることにしない」 is not the AI\'s; closed before the window is not listed', () => {
+    put('interaction', 'excluded', { assignee: 'u-alice' }, { place: { owner: 'u-alice' }, entries: [
+      { v: 1, action: 'create', to: 'unsure', actor: 'acb:inbox', kind: 'external' }, { v: 2, action: 'drop', from: 'unsure', to: 'excluded', actor: 'u-alice' },
+    ] })
+    bulk({ owner: 'u-alice' }, '2026-11-24T00:00:00.000Z')
+    expect(aiDone('u-alice').total).toBe(0)
+  })
+
+  it('only the inbox\'s own actor counts as intake; her own AI at her request is not 「without asking her」', () => {
+    // Another outside actor creating a message directly in やることにしなかった is not intake's newsletter rule.
+    put('interaction', 'excluded', { assignee: 'u-alice', intake_reason: 'bulk' }, { place: { owner: 'u-alice' }, entries: [
+      { v: 1, action: 'create', to: 'excluded', actor: 'plugin:other', kind: 'external', at: recent(1) },
+    ] })
+    const asked = noReply({ owner: 'u-alice' }, recent(2))
+    const setAside = put('interaction', 'excluded', { assignee: 'u-alice' }, { place: { owner: 'u-alice' }, entries: [
+      { v: 1, action: 'create', to: 'received', actor: 'acb:inbox', kind: 'external', at: recent(3) },
+      { v: 2, action: 'judge', from: 'received', to: 'excluded', actor: 'u-alice', kind: 'ai', at: recent(3) },
+    ] })
+    expect(aiDone('u-alice').items.map(i => i.recordId).sort()).toEqual([asked, setAside].sort())
+    conn.prepare("UPDATE record_ledger SET asked_by = 'u-alice' WHERE company_id = 'a' AND record_id IN (?, ?) AND version = 2").run(asked, setAside)
+    expect(aiDone('u-alice')).toMatchObject({ total: 0, items: [] })
+  })
+
+  it('work made from a message counts only through an allowed link (linkAllowed), as 決めること\'s contacts', () => {
+    conn.prepare("INSERT INTO scope_rules (company_id, id, scope_id, subject_type, subject_id, can_read, can_write, created_at) VALUES ('a', 'hr-alice', 'hr', 'user', 'u-alice', 1, 1, ?)").run(TS)
+    const inHr = noReply({ scope: 'hr' }, recent(1))
+    // A task outside the private folder linking in: shown or followed for nobody, so it does not take the message off.
+    link(put('task', 'todo', { assignee: 'u-alice' }), 'interaction', inHr)
+    expect(aiDone('u-alice').items.map(i => i.recordId)).toEqual([inHr])
+    link(put('task', 'todo', { assignee: 'u-alice' }, { place: { scope: 'hr' } }), 'interaction', inHr)
+    expect(aiDone('u-alice').total).toBe(0)
+  })
+
+  it('GET changes no table at all; records off → available: false', () => {
+    noReply({ owner: 'u-alice' }, recent(1))
+    const before = snapshot()
+    aiDone('u-alice')
+    aiDone('u-owner')
+    expect(snapshot()).toBe(before)
+    source.forCompany('a').records.setEnabled(false, 'u-owner', TS)
+    expect(aiDone('u-alice')).toEqual({ available: false, items: [], total: 0, days: 7, checkedAt: '2026-12-02T01:00:00.000Z' })
   })
 })

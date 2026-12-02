@@ -3,7 +3,8 @@
  * session only — a record token or a run token is no session (401). Rules: services/decide-list.ts; contract
  * shared/types/decide-list.ts.
  *
- *   GET /me/decide → DecideListAnswer (the member's own, built now; writes nothing)
+ *   GET /me/decide         → DecideListAnswer (the member's own, built now; writes nothing)
+ *   GET /me/decide/ai-done → AiDoneAnswer (「AI が済ませたもの」: the member's own messages the AI closed; writes nothing)
  */
 import { Hono } from 'hono'
 import { services } from '../composition'
@@ -15,4 +16,9 @@ const { decideList } = services
 decideRoute.get('/me/decide', companyMember, (c) => {
   c.header('Cache-Control', 'no-store')
   return c.json({ success: true, data: decideList.list(c.var.member) }, 200)
+})
+
+decideRoute.get('/me/decide/ai-done', companyMember, (c) => {
+  c.header('Cache-Control', 'no-store')
+  return c.json({ success: true, data: decideList.aiDone(c.var.member) }, 200)
 })

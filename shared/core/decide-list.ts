@@ -25,7 +25,7 @@
  * The list of kinds is closed and only grows (the app reads the names: never rename one).
  */
 import { AI_RUN_PERSON_STATES, type AiRunState } from './ai-runs'
-import { acceptanceOf, INTAKE_UNSURE_STATE, MESSAGE_TYPE, MINUTES_REVIEW_KIND, TASK_KIND_FIELD, WAIT_OVER } from './core-types'
+import { acceptanceOf, INBOX_ACTIONS, INBOX_ACTOR, INTAKE_UNSURE_STATE, MESSAGE_TYPE, MINUTES_REVIEW_KIND, TASK_KIND_FIELD, WAIT_OVER } from './core-types'
 import type { ActorKind, LedgerValue } from './record-ledger'
 import { turnHolder } from './record-turns'
 import { aiTurnStates, type TypeDefinition } from './record-types'
@@ -295,5 +295,68 @@ export function decisionKindOf(f: DecideFacts): DecideVerdict | null {
   }
   const back = comeBackOf(f)
   if (back) return { kind: 'came_back', back: back.back, at: back.at, returnKey: back.returnKey }
+  return null
+}
+
+// ── 「AI が済ませたもの」 (decide-list.md "What the AI dealt with by itself") ─────────────────────────────────────
+
+/**
+ * Why the AI closed one of the member's incoming messages without asking them. Added only (the app reads the names).
+ * - `bulk` / `automated`: intake left it out as a newsletter or automatic mail (`excludeBulk`, 「やることにしなかった一覧」).
+ * - `set_aside`: the AI's judgement 「やることにしない」.
+ * - `no_reply`: the AI's judgement 「返事は要らない」 (対応済み, nothing made from it, no reply of the member's).
+ */
+export const AI_DONE_WHYS = ['bulk', 'automated', 'set_aside', 'no_reply'] as const
+export type AiDoneWhy = (typeof AI_DONE_WHYS)[number]
+
+/**
+ * How far back the list looks: closed within the last 7 days — the span of 「過去7日を見直す」 (`BACKFILL_DAYS`): a week
+ * is what a member still remembers and can check; anything older is in the mailbox itself.
+ */
+export const AI_DONE_DAYS = 7
+/** The most items one answer carries. */
+export const AI_DONE_MAX = 100
+/** Ledger rows read per record to find the entry that closed it (only notes and retitles come after it). */
+export const AI_DONE_ENTRIES = 20
+/** The message's final states the list looks at (core `interaction`). */
+export const AI_DONE_STATES = ['excluded', 'handled'] as const
+const INTAKE_AUTOMATED = 'automated'
+
+export interface AiDoneFacts {
+  /** The message's state now. */
+  state: string | null
+  /** The message's `intake_reason` (why intake took it the way it did). */
+  intakeReason: string | null
+  /** The record's newest ledger rows (any order; sorted here). */
+  entries: ReadonlyArray<Pick<TurnEntry, 'version' | 'action' | 'fromState' | 'toState' | 'actorId' | 'actorKind' | 'askedBy' | 'at'>>
+  /** The member whose list it is: their own AI acting at their request (`askedBy`) is not 「without asking them」. */
+  me: string
+  /** A task or 返事のお願い the member reads was made from it (then the AI did not close it alone). */
+  madeWork: boolean
+  /**
+   * Any reply of ours is in the thread (then someone of ours dealt with it). Asked only for a message the AI's judgement
+   * closed (a read of the thread's messages per record: lazy, so 7 days of newsletters cost nothing).
+   */
+  repliedInThread: () => boolean
+}
+
+/**
+ * Whether the AI (or intake) closed this message by itself, why and when; null when it was not their doing — the
+ * member's own 「やることにしない」 or their AI at their request, a reply request or task made from it, a reply of ours in the
+ * thread, the mailbox's archive… Pure: the caller hands only messages it has already checked the member reads.
+ */
+export function aiDoneOf(f: AiDoneFacts): { why: AiDoneWhy; at: string } | null {
+  if (f.state !== 'excluded' && f.state !== 'handled') return null
+  const into = [...f.entries].sort((a, b) => b.version - a.version).find(e => e.toState === f.state && e.fromState !== f.state)
+  if (!into || into.askedBy === f.me) return null
+  if (f.state === 'excluded') {
+    if (into.actorKind === 'ai') return { why: 'set_aside', at: into.at }
+    // Made directly in やることにしなかった by intake: the inbox's own actor, never a person or another service.
+    if (into.actorId === INBOX_ACTOR.id && into.actorKind === INBOX_ACTOR.kind && into.fromState === null) {
+      return { why: f.intakeReason === INTAKE_AUTOMATED ? 'automated' : 'bulk', at: into.at }
+    }
+    return null
+  }
+  if (into.actorKind === 'ai' && into.action === INBOX_ACTIONS.judged && !f.madeWork && !f.repliedInThread()) return { why: 'no_reply', at: into.at }
   return null
 }

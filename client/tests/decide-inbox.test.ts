@@ -4,7 +4,7 @@
 // a come-back this app does not know is never drawn; a contact id the server did not give never opens a card.
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { decideAnswerOf, decideOpenOf, decideRecordIds, fallsBackToToday, nextDecideState, rowMarksOf, DECIDE_NONE, type DecideState } from '../shared/decide-inbox'
+import { aiDoneStateOf, AI_DONE_NONE, decideAnswerOf, decideOpenOf, decideRecordIds, fallsBackToToday, nextDecideState, rowMarksOf, DECIDE_NONE, type DecideState } from '../shared/decide-inbox'
 
 const item = (over: Record<string, unknown>) => ({ key: 'record:task-aaa111', kind: 'came_back', back: 'draft_ready', recordId: 'task-aaa111', recordType: 'task', title: '見積を作る', at: '2026-12-02T01:00:00.000Z', due: null, returnKey: 'v:7', ...over })
 const answer = (items: unknown[], over: Record<string, unknown> = {}) => ({ available: true, items, total: items.length, coverage: [], checkedAt: '2026-12-02T01:00:00.000Z', ...over })
@@ -87,4 +87,24 @@ test('お知らせ leaves out exactly what 決めること shows (records and th
   for (const s of [DECIDE_NONE, nextDecideState(ready, { status: 404, json: { code: 'NOT_FOUND' } }, NOW), nextDecideState(ready, { status: 403, json: null }, NOW)]) {
     assert.equal(decideRecordIds(s), undefined)
   }
+})
+
+// 「AI が済ませたもの」 (decide-list.md "What the AI dealt with by itself"): only a 200 with an available answer shows the entry
+// (an older server's 404 hides it, a failure never shows anything of it); a reason this app does not know, a malformed id or
+// version is dropped; 「決めることに戻す」 is offered only where the server named the type's own action.
+test('「AI が済ませたもの」: shown only from a 200 answer; a server without it (404) hides the entry; unknown or malformed rows are dropped', () => {
+  const row = (over: Record<string, unknown>) => ({ key: 'record:interaction-aaa111', recordId: 'interaction-aaa111', title: 'お知らせ', why: 'set_aside', at: '2026-12-02T01:00:00.000Z', version: 2, putBack: 'take_up', ...over })
+  const done = (items: unknown[], over: Record<string, unknown> = {}) => ({ status: 200, json: { data: { available: true, items, total: items.length, days: 7, checkedAt: '2026-12-02T01:00:00.000Z', ...over } } })
+  for (const r of [null, { status: 404, json: { code: 'NOT_FOUND' } }, { status: 500, json: null }, { status: 401, json: null }, done([], { available: false }), { status: 200, json: { data: { nonsense: 1 } } }]) {
+    assert.deepEqual(aiDoneStateOf(r), AI_DONE_NONE)
+  }
+  const s = aiDoneStateOf(done([
+    row({}), row({ recordId: 'interaction-bbb222', key: 'record:interaction-bbb222', why: 'no_reply', putBack: 'something_else' }),
+    row({ recordId: 'interaction-ccc333', key: 'record:interaction-ccc333', why: 'later_reason' }),
+    row({ recordId: '../x', key: 'record:../x' }), row({ recordId: 'interaction-ddd444', key: 'record:interaction-ddd444', version: 0 }),
+  ], { total: 5 }))
+  assert.equal(s.status, 'ready')
+  if (s.status !== 'ready') return
+  assert.deepEqual(s.answer.items.map(i => [i.recordId, i.why, i.putBack ?? null]), [['interaction-aaa111', 'set_aside', 'take_up'], ['interaction-bbb222', 'no_reply', null]])
+  assert.equal(s.answer.total, 5)
 })
