@@ -240,8 +240,9 @@ and company (another sign-in clears it; a failed read is not kept; an older read
 open is not one more request — chosen staleness: for up to 10 minutes after the admin turns Slack off a card may still
 offer the app link. The screen tries the app link first and opens the web page when main refuses it (no Slack app here,
 `ipc-and-main-process.md`) — never both. **「ブラウザで開く」** (owner decision 2026-12-02): when the button opens the
-app, its 「…」 (「ほかの開き方」) opens the web permalink alone — for an app that opens another workspace or is not signed
-in (`RecordDetails.tsx` `OpenButton`; generic words, no service name). An older server (no `teamId`) or a malformed id →
+app, the card's one 「…」 (その他の操作, beside ［取り込まない］; shown alone once settled) opens the web permalink alone — for an
+app that opens another workspace or is not signed in (`RecordDetails.tsx` `IncomingActions`; generic words, no service
+name; a card of a feature turned off, 見るだけ, has no 「…」 and so no such item). An older server (no `teamId`) or a malformed id →
 the web link only. Tests: `client/tests/record-details.test.ts` (「…app link only with a well-formed workspace…」),
 `src/features/records/openOutside.test.ts`, `ipc-app.test.ts`, `connector-app-links.test.ts` (every declaration: no
 web scheme, no near variant of its links), `record-card-app-link.test.ts` (the kept workspace id), `tests/ui/record-card.spec.ts`

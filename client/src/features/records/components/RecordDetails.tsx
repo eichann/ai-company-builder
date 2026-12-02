@@ -7,7 +7,7 @@ import type { IncomingDetailView, MeetingDetailView, OpenLink, ReplyRequestDetai
 import type { RecordViewSummary } from '../../../../shared/record-views'
 import { runCommand } from '../../../shared/commands/commands'
 import { DECISION_PROPOSAL_NAME, NEXT_STEP } from '../../../../shared/thing-words'
-import { MoreMenu } from '../../../shared/ui/MoreMenu'
+import { MoreMenu, type MoreMenuItem } from '../../../shared/ui/MoreMenu'
 import { Chip, MAIN_BUTTON, SMALL_BUTTON } from '../../../shared/ui/RecordPage'
 import { SourceIcon, ThingIcon } from '../../../shared/ui/ThingIcon'
 import { openOutside } from '../api'
@@ -19,20 +19,8 @@ function when(at: string | null): string | null {
   return Number.isNaN(d.getTime()) ? at : d.toLocaleString('ja-JP', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' })
 }
 
-/**
- * 「〜で開く」. When it opens the service's desktop app (`appUrl`), its 「…」 offers 「ブラウザで開く」, the web page alone
- * (owner decision 2026-12-02): the way out when the app opens another workspace or is not signed in. Words name no service.
- */
 export function OpenButton({ link }: { link: OpenLink }) {
-  const button = <button type="button" onClick={() => void openOutside(link)} className={SMALL_BUTTON}>{OPEN_ICON[link.kind]}{link.label}</button>
-  if (!link.appUrl) return button
-  return <>
-    {button}
-    <MoreMenu compact label="ほかの開き方" items={[{
-      label: 'ブラウザで開く', hint: 'アプリで違う画面が開くときや、アプリにログインしていないときに',
-      onClick: () => { void openOutside({ url: link.url }) },
-    }]} />
-  </>
+  return <button type="button" onClick={() => void openOutside(link)} className={SMALL_BUTTON}>{OPEN_ICON[link.kind]}{link.label}</button>
 }
 
 function Section({ kind, title, children }: { kind?: 'decision' | 'task'; title: string; children: ReactNode }) {
@@ -151,19 +139,28 @@ export function IncomingActions({ m, busy, openReplies, onAct, onUndo }: {
   onAct: (action: 'settle' | 'drop') => void
   onUndo: () => void
 }) {
+  // 「ブラウザで開く」 (owner decision 2026-12-02): when 「〜で開く」 opens the service's desktop app, the web page alone —
+  // the way out when the app opens another workspace or is not signed in. In this one 「…」, never a second one; words
+  // name no service.
+  const open = m.open
+  const inBrowser: MoreMenuItem[] = open?.appUrl
+    ? [{ label: 'ブラウザで開く', hint: 'アプリで違う画面が開くときや、アプリにログインしていないときに', onClick: () => { void openOutside({ url: open.url }) } }]
+    : []
+  const menu = (items: MoreMenuItem[]) => items.length > 0 && <MoreMenu compact items={items} />
   if (m.close === 'settled') {
     return <>
       <Chip tone="green"><CheckCircle size={11} weight="fill" />{NEXT_STEP.settle}</Chip>
       <button type="button" disabled={busy} onClick={onUndo} className={SMALL_BUTTON}>{NEXT_STEP.unsettle}</button>
+      {menu(inBrowser)}
     </>
   }
-  if (m.close !== 'settle') return null
+  if (m.close !== 'settle') return menu(inBrowser) || null
   return <>
     <button type="button" disabled={busy} onClick={() => onAct('settle')} className={MAIN_BUTTON}><CheckCircle size={13} weight="fill" />{NEXT_STEP.settle}</button>
-    <MoreMenu compact items={[{
+    {menu([{
       label: NEXT_STEP.dropMessage, hint: 'やることにしなかった一覧に移します。消しません',
       onClick: () => { if (!busy) onAct('drop') },
-    }]} />
+    }, ...inBrowser])}
     {openReplies > 0 && (
       <p role="note" className="basis-full text-small text-amber-700 dark:text-amber-300">
         この連絡の返事のお願いが残っています。返事が済んでいれば、そちらで［もう返した］を押してください。
