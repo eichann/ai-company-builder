@@ -38,8 +38,6 @@ export interface AiDoneItemView {
   recordId: string
   /** The message's title (its subject, or the AI's name for it). */
   title: string
-  /** Who sent it, as the message says (「name <address>」 or a chat name); null when unknown. */
-  from: string | null
   why: AiDoneWhy
   /** When the AI (or intake) closed it (ISO instant). */
   at: string

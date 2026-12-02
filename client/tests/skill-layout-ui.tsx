@@ -715,9 +715,9 @@ if (params.get('decide')) {
   decideHooks.goOffline = () => { state = nextDecideState(state, null, new Date().toISOString()); changed.emit({ companyId: COMPANY }) }
   // 「AI が済ませたもの」 (decide-list.md): ?aidone=old = a server that has 決めること but not it yet (404 NOT_FOUND).
   const aiDoneItems = [
-    { key: 'record:interaction-ad0001', recordId: 'interaction-ad0001', title: '年末のお知らせ', from: '総務 <soumu@example.com>', why: 'set_aside', at, version: 2, putBack: 'take_up' },
-    { key: 'record:interaction-ad0002', recordId: 'interaction-ad0002', title: 'ご注文ありがとうございました', from: null, why: 'no_reply', at, version: 2 },
-    { key: 'record:interaction-ad0003', recordId: 'interaction-ad0003', title: 'ノートPC 比較ナビ', from: null, why: 'bulk', at, version: 1, putBack: 'take_up' },
+    { key: 'record:interaction-ad0001', recordId: 'interaction-ad0001', title: '年末のお知らせ', why: 'set_aside', at, version: 2, putBack: 'take_up' },
+    { key: 'record:interaction-ad0002', recordId: 'interaction-ad0002', title: 'ご注文ありがとうございました', why: 'no_reply', at, version: 2 },
+    { key: 'record:interaction-ad0003', recordId: 'interaction-ad0003', title: 'ノートPC 比較ナビ', why: 'bulk', at, version: 1, putBack: 'take_up' },
   ]
   const aiDoneRead = () => aiDoneStateOf(params.get('aidone') === 'old' || mode === 'old'
     ? { status: 404, json: { code: 'NOT_FOUND' } }

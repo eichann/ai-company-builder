@@ -30,7 +30,7 @@ import { aiTurnStates, noTurnStates, type TypeDefinition } from '../../shared/co
 import type { AiDoneAnswer, AiDoneItemView, DecideItemView, DecideListAnswer } from '../../shared/types/decide-list'
 import type { Clock } from '../ports/clock'
 import type { CompanyDataSource } from '../ports/company-data'
-import type { RecordAccessRow, RecordCandidateFilter, RecordRepository } from '../ports/records'
+import type { RecordAccessRow, RecordCandidateFilter, RecordRepository, RecordStateFieldsRow } from '../ports/records'
 import type { Member } from './access'
 import { linkAllowed, recordReader } from './record-access'
 import { currentTypes } from './record-index'
@@ -239,24 +239,32 @@ export function createDecideListService(deps: DecideListDeps) {
       const reads = (r: RecordAccessRow) => !old.has(r.id) && !deps.typeOff(member.companyId, r.type) && reader.record(r)
       const since = new Date(deps.clock.nowMs() - AI_DONE_DAYS * 24 * 60 * 60 * 1000).toISOString()
 
-      // The member's own messages, closed (entered a final state) within the window, every page, each read-checked.
+      // The member's own closed messages changed within the window (a close inside it changed the record then, so its
+      // state's time ≥ the close: `changedSince`), every page, each read-checked. The ledger's `finishedSince` filter was
+      // measured at 5 s for 12,000 closed messages (an EXISTS per row and page): this reads the state row only.
       const rows = readAll(records, {
         types: [MESSAGE_TYPE], states: [...AI_DONE_STATES], fields: [{ name: 'assignee', values: [member.userId] }],
-        finishedSince: { since, finals: AI_DONE_STATES.map(state => ({ type: MESSAGE_TYPE, state })) },
-        notOwnerOnlyOfOthers: member.userId,
+        changedSince: since, notOwnerOnlyOfOthers: member.userId,
       }, reads)
       const ids = rows.map(r => r.id)
-      const facts = new Map(records.stateFields(ids, [...AI_DONE_FIELDS]).map(f => [f.recordId, f]))
+      const facts = new Map<string, RecordStateFieldsRow>()
+      for (let i = 0; i < ids.length; i += DECIDE_PAGE) {
+        for (const f of records.stateFields(ids.slice(i, i + DECIDE_PAGE), [...AI_DONE_FIELDS])) facts.set(f.recordId, f)
+      }
       const entries = new Map<string, TurnEntry[]>(ids.map(id => [id, []]))
       for (const e of records.turnEntries(ids, AI_DONE_ENTRIES, [])) {
         entries.get(e.recordId)?.push({ ...e, turnChanges: [] })
       }
-      // Work made from a message counts only when the member reads it (an unreadable record never changes the answer).
-      const sources = records.linksTo(ids).filter(l => l.name === MESSAGE_TYPE)
+      // Work made from a message counts only when it is live, allowed to link it (`linkAllowed`, as 決めること's contacts)
+      // and read by the member: an unreadable record never changes the answer. Only handled messages can have any.
+      const byId = new Map(rows.map(r => [r.id, r]))
+      const handledIds = ids.filter(id => facts.get(id)?.state === 'handled')
+      const sources = records.linksTo(handledIds).filter(l => l.name === MESSAGE_TYPE)
       const sourceRows = new Map(records.byIds([...new Set(sources.map(l => l.sourceId))]).map(r => [r.id, r]))
       const made = new Set(sources.filter(l => {
         const s = sourceRows.get(l.sourceId)
-        return !!s && WORK_TYPES.has(s.type) && reads(s)
+        const message = l.targetId ? byId.get(l.targetId) : undefined
+        return !!s && !!message && WORK_TYPES.has(s.type) && linkAllowed(s, message) && reads(s)
       }).map(l => l.targetId))
 
       const found: Array<Omit<AiDoneItemView, 'title'>> = []
@@ -265,14 +273,13 @@ export function createDecideListService(deps: DecideListDeps) {
         if (!f) continue
         const verdict = aiDoneOf({
           state: f.state, intakeReason: typeof f.values.intake_reason === 'string' ? f.values.intake_reason : null,
-          entries: entries.get(id) ?? [], madeWork: made.has(id),
-          repliedByMember: f.state === 'handled' && handle.inbox.messagesOf(id).some(m => m.direction === 'out'),
+          entries: entries.get(id) ?? [], me: member.userId, madeWork: made.has(id),
+          // Read only for a message the AI's judgement closed (the rule asks it last).
+          repliedInThread: () => handle.inbox.messagesOf(id).some(m => m.direction === 'out'),
         })
         if (!verdict || verdict.at < since) continue
-        const from = f.values.counterpart_text
         found.push({
           key: `record:${id}`, recordId: id, why: verdict.why, at: verdict.at, version: f.version,
-          from: typeof from === 'string' && from !== '' ? from.slice(0, 200) : null,
           ...(f.state === 'excluded' ? { putBack: 'take_up' as const } : {}),
         })
       }
@@ -285,7 +292,7 @@ export function createDecideListService(deps: DecideListDeps) {
 }
 
 /** The short fields 「AI が済ませたもの」 reads of a message (no content field). */
-const AI_DONE_FIELDS = ['intake_reason', 'counterpart_text'] as const
+const AI_DONE_FIELDS = ['intake_reason'] as const
 /** What made from a message means the AI did not close it alone: a task or a 返事のお願い naming it as もとの連絡. */
 const WORK_TYPES = new Set([TASK_TYPE, REPLY_REQUEST_TYPE])
 

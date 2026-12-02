@@ -126,6 +126,8 @@ export interface RecordCandidateFilter {
   sort?: { field: string; order: 'asc' | 'desc' }
   /** In one of these (type, state) pairs, entered (a ledger entry into it from another state) at or after `since`. */
   finishedSince?: { since: string; finals: Array<{ type: string; state: string }> }
+  /** Its state last changed at or after this instant (`record_state.updated_at`, compared as stored). */
+  changedSince?: string
   /** An outgoing record link `name` holds `id`. */
   link?: { name: string; id: string }
   /**

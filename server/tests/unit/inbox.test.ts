@@ -1581,7 +1581,6 @@ describe('「AI が済ませたもの」 over the real inbox', () => {
       ['お礼', 'no_reply', null], ['宣伝', 'set_aside', 'take_up'], ['自動', 'automated', 'take_up'], ['メルマガ', 'bulk', 'take_up'],
     ])
     expect(a).toMatchObject({ available: true, total: 4, days: 7 })
-    expect(a.items[0].from).toBe('田中 <tanaka@client.example>')
     // Her own messages are hers alone: owner, admin and Bob see none of them.
     for (const u of ['u-owner', 'u-admin', 'u-bob']) expect(aiDone(u).items.map(i => i.title)).not.toContain('お礼')
     // Older than the window: gone.

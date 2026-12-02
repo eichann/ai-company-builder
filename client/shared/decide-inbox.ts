@@ -161,7 +161,7 @@ function aiDoneItemOf(raw: unknown): AiDoneItemView | null {
   const at = text(x.at, 40)
   const version = typeof x.version === 'number' && Number.isInteger(x.version) && x.version > 0 ? x.version : null
   if (!recordId || !why || !title || !at || version === null || x.key !== `record:${recordId}`) return null
-  const out: AiDoneItemView = { key: `record:${recordId}`, recordId, title, from: text(x.from, 200), why, at, version }
+  const out: AiDoneItemView = { key: `record:${recordId}`, recordId, title, why, at, version }
   if (x.putBack === 'take_up') out.putBack = 'take_up'
   return out
 }

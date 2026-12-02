@@ -5,7 +5,7 @@ import assert from 'node:assert/strict'
 import { putBackAiDone, type AiDonePutBack } from './api'
 import type { AiDoneItemView } from '../../../../shared/types/decide-list'
 
-const item = (over: Partial<AiDoneItemView> = {}): AiDoneItemView => ({ key: 'record:interaction-aaa111', recordId: 'interaction-aaa111', title: 'お知らせ', from: null, why: 'set_aside', at: '2026-12-02T01:00:00.000Z', version: 4, putBack: 'take_up', ...over })
+const item = (over: Partial<AiDoneItemView> = {}): AiDoneItemView => ({ key: 'record:interaction-aaa111', recordId: 'interaction-aaa111', title: 'お知らせ', why: 'set_aside', at: '2026-12-02T01:00:00.000Z', version: 4, putBack: 'take_up', ...over })
 
 function port(answer: Awaited<ReturnType<AiDonePutBack['actOnTask']>>) {
   const sent: unknown[] = []

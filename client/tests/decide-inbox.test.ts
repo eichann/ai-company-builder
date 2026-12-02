@@ -93,7 +93,7 @@ test('お知らせ leaves out exactly what 決めること shows (records and th
 // (an older server's 404 hides it, a failure never shows anything of it); a reason this app does not know, a malformed id or
 // version is dropped; 「決めることに戻す」 is offered only where the server named the type's own action.
 test('「AI が済ませたもの」: shown only from a 200 answer; a server without it (404) hides the entry; unknown or malformed rows are dropped', () => {
-  const row = (over: Record<string, unknown>) => ({ key: 'record:interaction-aaa111', recordId: 'interaction-aaa111', title: 'お知らせ', from: null, why: 'set_aside', at: '2026-12-02T01:00:00.000Z', version: 2, putBack: 'take_up', ...over })
+  const row = (over: Record<string, unknown>) => ({ key: 'record:interaction-aaa111', recordId: 'interaction-aaa111', title: 'お知らせ', why: 'set_aside', at: '2026-12-02T01:00:00.000Z', version: 2, putBack: 'take_up', ...over })
   const done = (items: unknown[], over: Record<string, unknown> = {}) => ({ status: 200, json: { data: { available: true, items, total: items.length, days: 7, checkedAt: '2026-12-02T01:00:00.000Z', ...over } } })
   for (const r of [null, { status: 404, json: { code: 'NOT_FOUND' } }, { status: 500, json: null }, { status: 401, json: null }, done([], { available: false }), { status: 200, json: { data: { nonsense: 1 } } }]) {
     assert.deepEqual(aiDoneStateOf(r), AI_DONE_NONE)

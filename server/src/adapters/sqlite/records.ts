@@ -343,6 +343,7 @@ export function sqliteRecordRepository(conn: Database.Database, companyId: strin
       if (r.gte !== undefined) { where.push('json_extract(s.fields, ?) >= ?'); params.push(`$.${r.name}`, r.gte) }
       if (r.lt !== undefined) { where.push('json_extract(s.fields, ?) < ?'); params.push(`$.${r.name}`, r.lt) }
     }
+    if (filter.changedSince !== undefined) { where.push('s.updated_at >= ?'); params.push(filter.changedSince) }
     if (filter.finishedSince) {
       // Now in a final state of its type, entered (from another state) at or after `since`.
       where.push(`r.type || ' ' || s.state IN (SELECT json_extract(value, '$.type') || ' ' || json_extract(value, '$.state') FROM json_each(?))`)

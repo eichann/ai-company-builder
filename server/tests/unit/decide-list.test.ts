@@ -417,6 +417,31 @@ describe('「AI が済ませたもの」: only what the member reads', () => {
     expect(aiDone('u-alice').total).toBe(0)
   })
 
+  it('only the inbox\'s own actor counts as intake; her own AI at her request is not 「without asking her」', () => {
+    // Another outside actor creating a message directly in やることにしなかった is not intake's newsletter rule.
+    put('interaction', 'excluded', { assignee: 'u-alice', intake_reason: 'bulk' }, { place: { owner: 'u-alice' }, entries: [
+      { v: 1, action: 'create', to: 'excluded', actor: 'plugin:other', kind: 'external', at: recent(1) },
+    ] })
+    const asked = noReply({ owner: 'u-alice' }, recent(2))
+    const setAside = put('interaction', 'excluded', { assignee: 'u-alice' }, { place: { owner: 'u-alice' }, entries: [
+      { v: 1, action: 'create', to: 'received', actor: 'acb:inbox', kind: 'external', at: recent(3) },
+      { v: 2, action: 'judge', from: 'received', to: 'excluded', actor: 'u-alice', kind: 'ai', at: recent(3) },
+    ] })
+    expect(aiDone('u-alice').items.map(i => i.recordId).sort()).toEqual([asked, setAside].sort())
+    conn.prepare("UPDATE record_ledger SET asked_by = 'u-alice' WHERE company_id = 'a' AND record_id IN (?, ?) AND version = 2").run(asked, setAside)
+    expect(aiDone('u-alice')).toMatchObject({ total: 0, items: [] })
+  })
+
+  it('work made from a message counts only through an allowed link (linkAllowed), as 決めること\'s contacts', () => {
+    conn.prepare("INSERT INTO scope_rules (company_id, id, scope_id, subject_type, subject_id, can_read, can_write, created_at) VALUES ('a', 'hr-alice', 'hr', 'user', 'u-alice', 1, 1, ?)").run(TS)
+    const inHr = noReply({ scope: 'hr' }, recent(1))
+    // A task outside the private folder linking in: shown or followed for nobody, so it does not take the message off.
+    link(put('task', 'todo', { assignee: 'u-alice' }), 'interaction', inHr)
+    expect(aiDone('u-alice').items.map(i => i.recordId)).toEqual([inHr])
+    link(put('task', 'todo', { assignee: 'u-alice' }, { place: { scope: 'hr' } }), 'interaction', inHr)
+    expect(aiDone('u-alice').total).toBe(0)
+  })
+
   it('GET changes no table at all; records off → available: false', () => {
     noReply({ owner: 'u-alice' }, recent(1))
     const before = snapshot()

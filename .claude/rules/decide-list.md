@@ -106,21 +106,28 @@ type, state, field or column.
 
 - **What counts** (`aiDoneOf`, `shared/core/decide-list.ts`, pure): the member's own `interaction`s (`assignee` = the
   member; no delegate) whose entry into their final state, within `AI_DONE_DAYS` (7, the span of 「過去7日を見直す」), was
-  intake's (`excluded` made directly by `INBOX_ACTOR`, external, no `from`: `bulk` / `automated` by `intake_reason`), the
-  AI's `set_aside` (`excluded` by an `ai` actor) or the AI's `judge` into `handled` with nothing made from it (no readable
-  `task` / `reply_request` linking it by `interaction`) and no reply of ours in the thread (`inbox_messages` `out`:
-  `alreadyReplied`). Never the member's own `drop`, a reply request or task made from it, the mailbox's `left_inbox`, a
-  reply check.
+  intake's (`excluded` made directly — no `from` — by the actor `INBOX_ACTOR` itself, id and kind: `bulk` / `automated`
+  by `intake_reason`), the AI's `set_aside` (`excluded` by an `ai` actor) or the AI's `judge` into `handled` with nothing
+  made from it (no live `task` / `reply_request` linking it by `interaction` that the member reads, through an allowed
+  link — `linkAllowed`, as 決めること's contacts) and **a thread with any reply of ours is left out** (an `out` row in
+  `inbox_messages`; read lazily, only for a message the AI's judgement closed). The entry's `askedBy` being the member
+  (their own AI at their request) is not 「without asking them」: left out. Never the member's own `drop`, a reply request
+  or task made from it, the mailbox's `left_inbox`, a reply check.
 - **The read** (`decideList.aiDone`, `GET /me/decide/ai-done`, session, `no-store`, writes nothing): candidates through
-  `candidatePage` with `finishedSince` (every page), each through the same `reads` as 決めること (reader, 「使う機能」,
-  old connection) before its ledger (`turnEntries`, `AI_DONE_ENTRIES` 20 rows, no note), links, messages or fields are
-  read; work made from it counts only when the member reads it; the cap (`AI_DONE_MAX` 100) and the order (newest first)
-  last, `total` exact. Records or the inbox off → `available: false`. The item: title, `from` (`counterpart_text`), `why`,
-  `at`, `version`, and `putBack: 'take_up'` only in `excluded` — the type's own 「やることにする」 (`who: [assignee]`, back
+  `candidatePage` with `changedSince` (the state row's time ≥ the window's start: a close inside the window changed it
+  then; every page), each through the same `reads` as 決めること (reader, 「使う機能」, old connection) before its ledger
+  (`turnEntries`, `AI_DONE_ENTRIES` 20 rows, no note), links, messages or fields are read; the cap (`AI_DONE_MAX` 100)
+  and the order (newest first) last, `total` exact. Records or the inbox off → `available: false`. The item: title,
+  `why`, `at`, `version`, and `putBack: 'take_up'` only in `excluded` — the type's own 「やることにする」 (`who: [assignee]`, back
   to 届いた: the AI judges it again and may not set it aside again, inbox.md `PERSON_DECIDED`). A message the AI marked
   対応済み has **no person action that reopens it** (none exists in `interaction`): listed without the button (owner to
-  decide whether to add one). Tests: `decide-list.test.ts` 「AI が済ませたもの」 (unreadable messages and work change
-  nothing, also around the cap; owner-only; her own drop; the window; GET writes nothing — mutation-checked),
+  decide whether to add one). **Measured** (2026-12-02, this Mac, `vitest`, median of 15; 80 % bulk, 20 % no-reply):
+  300 closed in the window — 8.5 ms (+ 10,000 closed before it: 18.8 ms); 2,000 in the window — 43 ms (+ 10,000 before:
+  41 ms). The ledger's `finishedSince` filter took 5–6 s for 2,000 + 10,000 (an EXISTS per row and page), hence
+  `changedSince`. Next levers if needed: one statement for every record's ledger rows, or the count only until opened.
+  Tests: `decide-list.test.ts` 「AI が済ませたもの」 (unreadable messages and work change nothing, also around the cap;
+  owner-only; her own drop; the window; only `INBOX_ACTOR` as intake; her own AI at her request; work only through an
+  allowed link; GET writes nothing — mutation-checked),
   `inbox.test.ts` 「AI が済ませたもの」 over the real intake / judgement / engine (each reason, what is not listed, take_up at
   the listed version then `PERSON_DECIDED`).
 - **The app** (behind the new 受け箱's switch): main reads it with the session through the shared reads
