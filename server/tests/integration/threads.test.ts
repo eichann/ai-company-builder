@@ -376,13 +376,22 @@ describe('a mail reply into the member\'s own conversation', () => {
 
 describe('a Slack reply into the thread', () => {
   let draftId: string
+  let replyRequestId: string
   it('a reply has a body only: recipients are refused; the thread is fixed with the draft', async () => {
+    // Her AI judged it 「返事が要る」 and has not drafted yet (preparing): she writes the reply herself on the 連絡's card.
+    const sato = { companyId: CO, userId: 'th-sato', role: 'member' as const }
+    const judged = services.inbox.judge(sato, { id: 'th-sato', kind: 'ai', source: 'claude-code', conversationId: 'conv-1', runId: null }, chatInteraction, { expectedVersion: 1, outcome: 'reply', reason: '返事が要る' })
+    expect(judged.ok, JSON.stringify(judged)).toBe(true)
+    replyRequestId = (judged as { ok: true; value: { replyRequestId: string } }).value.replyRequestId
     const withTo = await person('th-sato', 'POST', '/outbound', { interactionId: chatInteraction, toRefs: ['r000000000000000000000000'], body: 'x' })
     expect(withTo.status).toBe(400)
     const made = await person('th-sato', 'POST', '/outbound', { interactionId: chatInteraction, body: '@一ノ瀬 一 さん、確認して返します。' })
     expect(made.status, made.text).toBe(201)
     expect(made.body.data.draft).toMatchObject({ channel: 'slack', interactionId: chatInteraction, to: [], cc: [], subject: '' })
     draftId = made.body.data.draft.id
+    // The 連絡's card lists the draft she made as its reply (contact view, inbox.md "One contact").
+    const contact = services.contactThreads.view(sato, chatInteraction)
+    expect(contact.ok && contact.value.replyRequests.find(r => r.id === replyRequestId)?.drafts.map(d => d.id)).toEqual([draftId])
     const file = await person('th-sato', 'POST', `/outbound/${draftId}/attachments`, { expectedVersion: 1, name: '提案書.pdf', contentBase64: Buffer.from('%PDF-1.7 x').toString('base64') })
     expect([file.status, file.body.code]).toEqual([400, 'ATTACHMENT_NOT_HERE'])
   })
@@ -410,6 +419,11 @@ describe('a Slack reply into the thread', () => {
     // The member's own reply now shows in the thread, marked as theirs.
     const t = await person('th-sato', 'GET', `/threads/${chatInteraction}`)
     expect(t.body.data.thread.messages.at(-1)).toMatchObject({ mine: true, text: '@一ノ瀬 一 さん、確認して返します。' })
+    // A reply she wrote herself moves the 返事のお願い exactly as an AI draft's send does: our reply heard in the thread, the
+    // AI's turn to check it (memberReply ai_checks, inbox.md "The thread went on").
+    const rr = db.prepare('SELECT state, fields FROM record_state WHERE company_id = ? AND record_id = ?').get(CO, replyRequestId) as Json
+    expect(rr.state).toBe('checking')
+    expect(JSON.parse(rr.fields as string).trigger_kind).toBe('our_reply')
   })
 })
 

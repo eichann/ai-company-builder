@@ -23,21 +23,23 @@ test('a 来た連絡 and its 返事のお願い are one row 「連絡」 in the 
   expectNoPageErrors(state)
 })
 
-test('only the buttons the server allows: ［返した］ to reply, ［済んだ（もう待たない）］ while waiting, none for someone else\'s', async ({ page }) => {
+test('only the buttons the server allows: a reply box and ［ほかで返した］ to reply, ［済んだ（もう待たない）］ while waiting, none for someone else\'s', async ({ page }) => {
   await openPreview(page, 'inbox', { contact: 'own' })
   await openCard(page)
-  await expect(card(page).getByRole('button', { name: '返した', exact: true })).toBeVisible()
+  await expect(card(page).getByRole('button', { name: 'ほかで返した', exact: true })).toBeVisible()
 
   await openPreview(page, 'inbox', { contact: 'waiting' })
   await openCard(page)
   await expect(card(page).getByRole('button', { name: '済んだ（もう待たない）' })).toBeVisible()
-  await expect(card(page).getByRole('button', { name: '返した', exact: true })).toHaveCount(0)
+  await expect(card(page).getByRole('button', { name: 'ほかで返した', exact: true })).toHaveCount(0)
+  await expect(card(page).getByRole('textbox', { name: '返事の本文' })).toHaveCount(0)
   await expect(card(page)).toContainText('追いかけの日 12/5')
 
   await openPreview(page, 'inbox', { contact: 'other' })
   await openCard(page)
   await expect(card(page)).toContainText('田中さんが返します（期限 12/2）')
-  for (const name of ['返した', '済んだ', '済んだ（もう待たない）', '下書きを確かめて送る']) await expect(card(page).getByRole('button', { name, exact: true })).toHaveCount(0)
+  for (const name of ['返した', 'ほかで返した', '送る', '済んだ', '済んだ（もう待たない）', '下書きを確かめて送る']) await expect(card(page).getByRole('button', { name, exact: true })).toHaveCount(0)
+  await expect(card(page).getByRole('textbox', { name: '返事の本文' })).toHaveCount(0)
   await expect(card(page).getByRole('button', { name: 'その他の操作' })).toHaveCount(0)
 })
 
@@ -191,7 +193,7 @@ test('［取り消す］ of a contact ACB archived in Gmail says the mail stays 
   for (const [scene, stays] of [['archived', true], ['own', false]] as const) {
     await openPreview(page, 'inbox', { contact: scene })
     await openCard(page)
-    await card(page).getByRole('button', { name: '返した', exact: true }).click()
+    await card(page).getByRole('button', { name: 'ほかで返した', exact: true }).click()
     await notice(page).getByRole('button', { name: '取り消す' }).click()
     await expect(notice(page)).toContainText('元に戻しました（返事のお願いも連絡も）')
     if (stays) await expect(notice(page)).toContainText('メールは Gmail でアーカイブされたままです')
@@ -199,10 +201,10 @@ test('［取り消す］ of a contact ACB archived in Gmail says the mail stays 
   }
 })
 
-test('one press of ［返した］ ends both records and the next row takes its place; the list\'s ［取り消す］ brings both back and the contact again', async ({ page }) => {
+test('one press of ［ほかで返した］ ends both records and the next row takes its place; the list\'s ［取り消す］ brings both back and the contact again', async ({ page }) => {
   const state = await openPreview(page, 'inbox', { contact: 'own' })
   await openCard(page)
-  await card(page).getByRole('button', { name: '返した', exact: true }).click()
+  await card(page).getByRole('button', { name: 'ほかで返した', exact: true }).click()
   await expect(page.locator('#acted')).toHaveText('finish {"interaction":{"expectedVersion":7},"replyRequest":{"id":"reply_request-prev01a","expectedVersion":4,"action":"replied_elsewhere"}}')
   // The next row of 新着 (a task: it opens in the middle) and the line with ［取り消す］.
   await expect(notice(page)).toContainText('「A社 見積のご相談」を片づけました。次の件です')
@@ -213,23 +215,23 @@ test('one press of ［返した］ ends both records and the next row takes its 
   await expect(page.locator('#acted')).toHaveText('undo {"interaction":{"version":8,"expectedVersion":8},"replyRequest":{"id":"reply_request-prev01a","version":5,"expectedVersion":5}}')
   await expect(notice(page)).toContainText('元に戻しました（返事のお願いも連絡も）')
   await expect(card(page).getByText('返事が要る（期限 12/2）')).toBeVisible()
-  await expect(card(page).getByRole('button', { name: '返した', exact: true })).toBeVisible()
+  await expect(card(page).getByRole('button', { name: 'ほかで返した', exact: true })).toBeVisible()
   expectNoPageErrors(state)
 })
 
 test('refused because someone changed it first: says neither was changed, and offers no ［取り消す］', async ({ page }) => {
   await openPreview(page, 'inbox', { contact: 'conflict' })
   await openCard(page)
-  await card(page).getByRole('button', { name: '返した', exact: true }).click()
+  await card(page).getByRole('button', { name: 'ほかで返した', exact: true }).click()
   await expect(card(page).getByRole('alert')).toContainText('ほかの人か AI が先に変えたため、どちらも変えていません')
   await expect(card(page).getByRole('button', { name: '取り消す' })).toHaveCount(0)
-  await expect(card(page).getByRole('button', { name: '返した', exact: true })).toBeVisible()
+  await expect(card(page).getByRole('button', { name: 'ほかで返した', exact: true })).toBeVisible()
 })
 
 test('［取り消す］ after someone else changed the contact is refused: it sends the versions the finish answered, never the ones read later', async ({ page }) => {
   await openPreview(page, 'inbox', { contact: 'changed' })
   await openCard(page)
-  await card(page).getByRole('button', { name: '返した', exact: true }).click()
+  await card(page).getByRole('button', { name: 'ほかで返した', exact: true }).click()
   await expect(notice(page)).toContainText('を片づけました')
   // The contact was read again (version 9 now); the undo still names 8, so the change in between is not taken back.
   await notice(page).getByRole('button', { name: '取り消す' }).click()
@@ -265,4 +267,106 @@ test('taken off the contact\'s 「この人たちだけ」: once a read answers 
   await expect(page.locator('[data-inbox-row]').filter({ hasText: 'A社 見積のご相談' })).toHaveCount(0)
   for (const key of ['contact:interaction-prev01a', 'record:interaction-prev01a', 'record:reply_request-prev01a']) await expect(page.locator(`[data-inbox-row="${key}"]`)).toHaveCount(0)
   expectNoPageErrors(state)
+})
+
+// Owner 2026-12-02 (0.7.2): a 返事が要る card with no AI draft showed only ［返した］ and 「…」 — no way to reply from it. The
+// card now has an empty reply box; ［送る］ makes the member's own draft (the route the AI's drafts take) and sends it.
+const sendButton = (page: Page) => card(page).getByRole('button', { name: '送る', exact: true })
+const box = (page: Page) => card(page).getByRole('textbox', { name: '返事の本文' })
+const MINE_HASH = `sha256:${'f7'.repeat(32)}`
+
+test('no draft yet: the card shows an empty reply box with where it goes; what the member typed is the draft made and the hash sent; then the next row comes', async ({ page }) => {
+  const state = await openPreview(page, 'inbox', { contact: 'own' })
+  await openCard(page)
+  await expect(card(page).getByRole('region', { name: '来た連絡' })).toContainText('20名分の見積をいただけますでしょうか')
+  // A reply, not a reply to all: the sender of the message ticked, the rest of the thread offered; the thread's subject.
+  const to = card(page).getByRole('group', { name: '宛先' })
+  await expect(to.getByRole('checkbox', { name: /suzuki@a-corp\.example/ })).toBeChecked()
+  await expect(to.getByRole('checkbox', { name: /boss@a-corp\.example/ })).not.toBeChecked()
+  await expect(card(page)).toContainText('件名：Re: 見積のご相談')
+  await expect(card(page)).toContainText('送ったメールは取り消せません。')
+  await expect(box(page)).toHaveValue('')
+  await expect(sendButton(page)).toBeDisabled()
+  await expect(card(page).getByRole('button', { name: 'ほかで返した', exact: true })).toBeVisible()
+  for (const name of ['返した', '下書きを確かめて送る']) await expect(card(page).getByRole('button', { name, exact: true })).toHaveCount(0)
+
+  await box(page).fill('鈴木様\n\n見積は金曜日にお送りします。\n\n阿部')
+  await sendButton(page).click()
+  // One press: the draft made with exactly the text typed, then that draft's hash sent — no other text, no edit.
+  await expect(page.locator('#acted')).toHaveText(`create {"interactionId":"interaction-prev01a","body":"鈴木様\\n\\n見積は金曜日にお送りします。\\n\\n阿部","toRefs":["r${'9'.repeat(24)}"],"subject":"Re: 見積のご相談"}|send ${MINE_HASH}`)
+  await expect(notice(page)).toContainText('「A社 見積のご相談」を片づけました。次の件です')
+  expectNoPageErrors(state)
+})
+
+test('a Slack 連絡 with no draft: the box replies in its thread, the body only; the 返事のお願い moves as for an AI draft', async ({ page }) => {
+  const state = await openPreview(page, 'inbox', { contact: 'own', channel: 'slack' })
+  await openCard(page)
+  await expect(card(page)).toContainText('元の Slack のスレッドに、あなたとして返します。')
+  await expect(card(page)).toContainText('送った返事は取り消せません。')
+  await expect(card(page).getByRole('group', { name: '宛先' })).toHaveCount(0)
+  await box(page).fill('確認して、今日中に返します。')
+  await sendButton(page).click()
+  await expect(page.locator('#acted')).toHaveText(`create {"interactionId":"interaction-prev01a","body":"確認して、今日中に返します。"}|send ${MINE_HASH}`)
+  await expect(notice(page)).toContainText('を片づけました')
+  // Read again, the 返事のお願い is the AI's to check (確かめ中), as after any reply of ours in the thread: no box any more.
+  await row(page).getByRole('button', { name: '開く', exact: true }).click()
+  await expect(card(page).locator('[data-contact-card]')).toBeVisible()
+  await expect(box(page)).toHaveCount(0)
+  expectNoPageErrors(state)
+})
+
+test('a reply written on the card goes through the same confirm step: a link typed in, an address written to for the first time; nothing sent until confirmed', async ({ page }) => {
+  for (const [risky, text, warn] of [[null, '資料: https://example.com/doc', '本文にリンクが 1 つあります'], ['first', 'お世話になっております。', 'この宛先に送るのは初めてです']] as const) {
+    await openPreview(page, 'inbox', { contact: 'own', ...(risky ? { risky } : {}) })
+    await openCard(page)
+    await box(page).fill(text)
+    await sendButton(page).click()
+    await expect(card(page)).toContainText('送る前に、もう一度確かめてください')
+    await expect(card(page)).toContainText(warn)
+    await expect(page.locator('#acted')).not.toContainText('send')
+    await card(page).getByRole('button', { name: 'この内容で送る' }).click()
+    await expect(page.locator('#acted')).toContainText(`|send ${MINE_HASH}`)
+  }
+})
+
+test('the AI still preparing: the empty box says so; a draft arriving while the member writes keeps their text and lets them choose', async ({ page }) => {
+  const state = await openPreview(page, 'inbox', { contact: 'preparing' })
+  await openCard(page)
+  await expect(card(page)).toContainText('AI が返事の下書きを作っています。待たずに、ここに書いて送ることもできます。')
+  await box(page).fill('鈴木様\n\n承知しました。')
+  await page.evaluate(() => (window as unknown as { __acbInbox: { aiDraftArrives(): void } }).__acbInbox.aiDraftArrives())
+  await expect(card(page).getByRole('status').filter({ hasText: 'AI の返事の下書きが届きました' })).toBeVisible()
+  await expect(box(page)).toHaveValue('鈴木様\n\n承知しました。')
+  // ［送る］ sends the member's own words, never the AI's unseen.
+  await sendButton(page).click()
+  await expect(page.locator('#acted')).toHaveText(`create {"interactionId":"interaction-prev01a","body":"鈴木様\\n\\n承知しました。","toRefs":["r${'9'.repeat(24)}"],"subject":"Re: 見積のご相談"}|send ${MINE_HASH}`)
+  expectNoPageErrors(state)
+
+  // Or the AI's draft instead: the box becomes the draft's (#1077's box), its text shown before anything is sent.
+  await openPreview(page, 'inbox', { contact: 'preparing' })
+  await openCard(page)
+  await box(page).fill('自分の文')
+  await page.evaluate(() => (window as unknown as { __acbInbox: { aiDraftArrives(): void } }).__acbInbox.aiDraftArrives())
+  await card(page).getByRole('button', { name: /AI の下書きを使う/ }).click()
+  await expect(box(page)).toHaveValue(/金曜日までにお送りします/)
+  await expect(page.locator('#acted')).toHaveText('')
+})
+
+test('a reply that did not reach the server: the member\'s text stays and nothing is sent; ［AI に相談する］ opens the consultation about the 連絡', async ({ page }) => {
+  await openPreview(page, 'inbox', { contact: 'own', create: 'offline' })
+  await openCard(page)
+  await box(page).fill('鈴木様')
+  await sendButton(page).click()
+  await expect(card(page).getByRole('alert')).toContainText('サーバーに接続できない')
+  await expect(box(page)).toHaveValue('鈴木様')
+  await expect(page.locator('#acted')).not.toContainText('send')
+  await card(page).getByRole('button', { name: 'AI に相談する' }).click()
+  await expect(page.locator('#opened')).toHaveText('ask interaction-prev01a')
+})
+
+test('a mail 連絡 whose thread\'s people cannot be read: no box to send from, the server\'s sentence instead', async ({ page }) => {
+  await openPreview(page, 'inbox', { contact: 'own', people: 'off' })
+  await openCard(page)
+  await expect(card(page)).toContainText('いまはスレッドを読めません。')
+  await expect(box(page)).toHaveCount(0)
 })
