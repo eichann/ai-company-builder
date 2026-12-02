@@ -31,7 +31,7 @@ import type { Clock } from '../ports/clock'
 import type { CompanyDataSource } from '../ports/company-data'
 import type { RecordAccessRow, RecordCandidateFilter, RecordRepository } from '../ports/records'
 import type { Member } from './access'
-import { linkAllowed, recordReader, type RecordReader } from './record-access'
+import { linkAllowed, recordReader } from './record-access'
 import { currentTypes } from './record-index'
 
 /** Ledger rows read first per record; the newest `TURN_ENTRIES_MAX` only where they could change the answer. */
@@ -144,10 +144,10 @@ export function createDecideListService(deps: DecideListDeps) {
 
       const ids = [...candidates.keys()]
       const facts = new Map(records.stateFields(ids, [...FIELDS]).map(f => [f.recordId, f]))
-      const proposals = openProposalsOf(records, reader, ids.filter(id => {
+      const proposals = openProposalsOf(records, reads, ids.filter(id => {
         const c = candidates.get(id)!
         return c.row.type === TASK_TYPE && facts.get(id)?.values[TASK_KIND_FIELD] === MINUTES_REVIEW_KIND
-      }).map(id => candidates.get(id)!.row), usable)
+      }).map(id => candidates.get(id)!.row))
 
       const inputs = new Map<string, DecideFacts>()
       for (const id of ids) {
@@ -211,7 +211,7 @@ export function createDecideListService(deps: DecideListDeps) {
       const shown = verdicts.slice(0, DECIDE_MAX)
       // Titles and contacts only for what is answered (they change no item, total or order).
       const titles = new Map(records.byIds(shown.map(s => s.view.recordId)).map(r => [r.id, r.title]))
-      const contacts = contactsOf(records, reader, shown.filter(s => s.view.kind === 'reply_needed' && s.row.type === REPLY_REQUEST_TYPE).map(s => s.row), usable)
+      const contacts = contactsOf(records, reads, shown.filter(s => s.view.kind === 'reply_needed' && s.row.type === REPLY_REQUEST_TYPE).map(s => s.row))
       const items = shown.map(s => ({
         ...s.view, title: titles.get(s.view.recordId) ?? '',
         ...(contacts.has(s.view.recordId) ? { contactId: contacts.get(s.view.recordId)! } : {}),
@@ -222,12 +222,13 @@ export function createDecideListService(deps: DecideListDeps) {
 }
 
 /**
- * The minutes review tasks (of `tasks`) whose meeting has at least one proposal the member reads (design A-3's link
+ * The minutes review tasks (of `tasks`) whose meeting has at least one proposal the member reads (`reads`: the reader,
+ * the type's feature and not an earlier connection's — the same check as every candidate) (design A-3's link
  * rule; Codex review 2 #2): the meeting live, linked allowed from the task and read; a proposal live, `proposed`,
  * linked allowed to the meeting and read. Proposals are paged until the first such one — none found is none,
  * however many links there are.
  */
-function openProposalsOf(records: RecordRepository, reader: RecordReader, tasks: RecordAccessRow[], usable: (type: string) => boolean): Set<string> {
+function openProposalsOf(records: RecordRepository, reads: (r: RecordAccessRow) => boolean, tasks: RecordAccessRow[]): Set<string> {
   const out = new Set<string>()
   const proposal = PROPOSALS[TASK_TYPE]
   if (tasks.length === 0 || !proposal) return out
@@ -236,20 +237,20 @@ function openProposalsOf(records: RecordRepository, reader: RecordReader, tasks:
   for (const task of tasks) {
     const link = links.find(l => l.sourceId === task.id)
     const meeting = link ? meetings.get(link.targetId as string) : undefined
-    if (!meeting || !linkAllowed(task, meeting) || !reader.record(meeting)) continue
+    if (!meeting || !linkAllowed(task, meeting) || !reads(meeting)) continue
     // The meeting's incoming links of the proposal's name (ids only, however many), then those sources a page at a
     // time by id, each through the checks, until the first one that counts.
     const sources = [...new Set(records.linksTo([meeting.id]).filter(l => l.name === proposal.origin).map(l => l.sourceId))].sort()
     for (let i = 0; i < sources.length; i += DECIDE_PAGE) {
       const page = records.candidatePage({ ids: sources.slice(i, i + DECIDE_PAGE), types: [TASK_TYPE], states: [proposal.state] }, null, DECIDE_PAGE)
-      if (page.some(p => usable(p.type) && linkAllowed(p, meeting) && reader.record(p))) { out.add(task.id); break }
+      if (page.some(p => linkAllowed(p, meeting) && reads(p))) { out.add(task.id); break }
     }
   }
   return out
 }
 
 /** Each reply request's contact (its `interaction` origin link) when live, allowed and read by the member. */
-function contactsOf(records: RecordRepository, reader: RecordReader, requests: RecordAccessRow[], usable: (type: string) => boolean): Map<string, string> {
+function contactsOf(records: RecordRepository, reads: (r: RecordAccessRow) => boolean, requests: RecordAccessRow[]): Map<string, string> {
   const out = new Map<string, string>()
   if (requests.length === 0) return out
   const links = records.linksFrom(requests.map(r => r.id)).filter(l => l.name === CONTACT_LINK && l.targetId !== null)
@@ -257,7 +258,7 @@ function contactsOf(records: RecordRepository, reader: RecordReader, requests: R
   for (const r of requests) {
     const link = links.find(l => l.sourceId === r.id)
     const t = link ? targets.get(link.targetId as string) : undefined
-    if (t && t.type === MESSAGE_TYPE && usable(t.type) && linkAllowed(r, t) && reader.record(t)) out.set(r.id, t.id)
+    if (t && t.type === MESSAGE_TYPE && linkAllowed(r, t) && reads(t)) out.set(r.id, t.id)
   }
   return out
 }
