@@ -39,7 +39,17 @@ export interface RecordViewsDeps {
   fetch?: typeof fetch
   log?: Pick<Console, 'warn'>
   timeoutMs?: number
+  /** The clock of the workspace ids kept for app links (tests move it). */
+  now?: () => number
 }
+
+/**
+ * How long a member's workspace id for a connector's app links is kept (owner FB 2026-12-02 follow-up: not one read
+ * of the declared place per 来た連絡 opened). Bounded staleness, chosen: for up to this long after an admin turns the
+ * connector off or registers another workspace, a card may still offer the app link — opening the app only, with
+ * 「ブラウザで開く」 beside it — never another company's (the key is the company and the session).
+ */
+export const APP_LINK_SPACE_TTL_MS = 10 * 60_000
 
 const COMPANY = /^[A-Za-z0-9_-]{1,100}$/
 const DAY = /^\d{4}-\d{2}-\d{2}$/
@@ -51,6 +61,11 @@ export function createRecordViewsApi(deps: RecordViewsDeps) {
   const doFetch = deps.fetch ?? fetch
   const log = deps.log ?? console
   let me: { cookies: string; id: string } | null = null
+  // The workspace ids read for app links: one server and session at a time (another sign-in clears them), per
+  // company and declared place; only a 200 answer is kept, and an older read never replaces a newer one.
+  let spaceScope = ''
+  let spaceReads = 0
+  const spaces = new Map<string, { at: number; read: number; value: string | null }>()
 
   async function call(companyId: string, method: 'GET' | 'POST', path: string, body?: unknown): Promise<Answer> {
     const base = deps.baseUrl().replace(/\/+$/, '')
@@ -88,9 +103,20 @@ export function createRecordViewsApi(deps: RecordViewsDeps) {
   async function appLinkSpaces(companyId: string, record: RecordDetail['record']): Promise<Record<string, string>> {
     const c = record.type === 'interaction' ? appLinkConnectorOf(record.fields.source_ref) : null
     if (!c) return {}
+    const scopeNow = () => `${deps.baseUrl()}\n${deps.cookies().join('; ')}`
+    const scope = scopeNow()
+    if (scope !== spaceScope) { spaces.clear(); spaceScope = scope }
+    const key = `${companyId}\n${c.appLink.space.path}\n${c.appLink.space.field}`
+    const at = (deps.now ?? Date.now)()
+    const kept = spaces.get(key)
+    if (kept && at - kept.at >= 0 && at - kept.at < APP_LINK_SPACE_TTL_MS) return kept.value === null ? {} : { [c.id]: kept.value }
+    const read = ++spaceReads
     const a = await call(companyId, 'GET', c.appLink.space.path)
     const v = a?.status === 200 ? (a.json?.data as Record<string, unknown> | undefined)?.[c.appLink.space.field] : undefined
-    return typeof v === 'string' ? { [c.id]: v } : {}
+    const value = typeof v === 'string' ? v : null
+    // Kept only while the same session asks, and only over an older read (a late answer never undoes a newer one).
+    if (a?.status === 200 && scopeNow() === spaceScope && spaceScope === scope && (spaces.get(key)?.read ?? 0) < read) spaces.set(key, { at, read, value })
+    return value === null ? {} : { [c.id]: value }
   }
 
   async function types(companyId: string): Promise<Map<string, TypeDefinition>> {

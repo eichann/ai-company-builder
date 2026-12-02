@@ -9,7 +9,7 @@ import fs from 'fs'
 import net from 'net'
 import path from 'path'
 import { promisify } from 'util'
-import { isExternalUrlAllowed } from '../../external-url'
+import { EXTERNAL_LINK_REFUSED, isExternalUrlAllowed } from '../../external-url'
 import type { IpcRegistrar } from '../../ipc/registrar'
 import type { ShellEnvironment } from '../../services/shell-env'
 import type { DesktopShell, PathGuard } from '../ports'
@@ -255,9 +255,9 @@ export function registerToolsIpc(ipc: IpcRegistrar, { paths, shellEnv, shell, br
   // Open URL in external browser
   ipc.handle('shell:openExternal', async (_, url: string) => {
     try {
-      // Web pages and mail only: file:, javascript: or an app's own scheme
-      // would open local files or launch other programs.
-      if (!isExternalUrlAllowed(url)) return { success: false, error: 'このリンクは開けません（http / https / mailto のみ開けます）。' }
+      // Web pages, mail and a built-in connector's desktop-app link in its declared shape only
+      // (external-url.ts): file:, javascript: or another app's scheme would open local files or launch other programs.
+      if (!isExternalUrlAllowed(url)) return { success: false, error: EXTERNAL_LINK_REFUSED }
       await shell.openExternal(url)
       return { success: true }
     } catch (error) {

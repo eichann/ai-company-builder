@@ -212,6 +212,10 @@ describe('a member\'s 「Slack で許可」', () => {
     expect(one).not.toBe(two)
     expect(await connector.my(member('c1', 'u2'))).toMatchObject({ ok: true, value: { teamId: one } })
     expect(await connector.my(member('c2', 'u2'))).toMatchObject({ ok: true, value: { teamId: two } })
+    // Turned off: no workspace, so the app opens the web page (the connector is not usable then).
+    await connector.setEnabled(member('c1', 'a1'), { enabled: false })
+    expect(await connector.my(member('c1', 'u2'))).toMatchObject({ ok: true, value: { available: false, teamId: null } })
+    expect(await connector.my(member('c2', 'u2'))).toMatchObject({ ok: true, value: { teamId: two } })
   })
 })
 

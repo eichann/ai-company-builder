@@ -456,7 +456,7 @@ test('tools:start runs npm only in a skill tool folder inside a company, with a 
 })
 
 test('shell:openExternal opens web pages and mail links only', async () => {
-  const refused = { success: false, error: 'このリンクは開けません（http / https / mailto のみ開けます）。' }
+  const refused = { success: false, error: 'このリンクは開けません（開けるのは Web ページ・メール・つなぎ先のアプリのリンクだけです）。' }
   for (const url of ['http://localhost:3100', 'https://example.com/a?b=1', 'mailto:someone@example.com']) {
     assert.deepEqual(await h.invoke('shell:openExternal', url), { success: true }, url)
   }
@@ -469,7 +469,7 @@ test('shell:openExternal opens web pages and mail links only', async () => {
 // Owner FB 2026-12-02: a 来た連絡 opens in its service's desktop app. Only a declared connector's app link, in exactly
 // its shape, reaches the OS — no other app scheme, no other shape of the declared one; and only when an app takes it.
 test('shell:openExternal opens a connector\'s app link in its exact shape only, and only when an app takes it', async () => {
-  const refused = { success: false, error: 'このリンクは開けません（http / https / mailto のみ開けます）。' }
+  const refused = { success: false, error: 'このリンクは開けません（開けるのは Web ページ・メール・つなぎ先のアプリのリンクだけです）。' }
   const link = 'slack://channel?team=T0DIV123&id=C0123ABCD'
   const dm = 'slack://user?team=T0DIV123&id=U0SENDER1'
   h.fake.openedExternal.length = 0

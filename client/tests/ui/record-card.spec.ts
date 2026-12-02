@@ -51,6 +51,26 @@ test('a 来た連絡 from Slack: its summary (the body stays in Slack), 「Slack
   await expect(page.getByTestId('thread')).toHaveText('スレッドの前後と返事の下書き：資料送付のお願い')
   await card.getByRole('button', { name: /Slack で開く/ }).click()
   await expect(page.locator('#opened')).toHaveText('https://slack.com/archives/C0123ABCD/p1730800000123456')
+  // Only the web page here: 「…」 offers no other way to open it.
+  await card.getByRole('button', { name: 'その他の操作' }).click()
+  await expect(page.getByRole('menuitem', { name: /取り込まない/ })).toBeVisible()
+  await expect(page.getByRole('menuitem', { name: /ブラウザで開く/ })).toHaveCount(0)
+  expectNoPageErrors(state)
+})
+
+// Owner decision 2026-12-02: with the desktop app's link, the card's one 「…」 offers 「ブラウザで開く」, the web page alone
+// (the app opened another workspace, or is not signed in). Catches the item missing, a second 「…」, or opening the app
+// link again.
+test('a 来た連絡 opened in the app: its 「…」 「ブラウザで開く」 opens only the web page', async ({ page }) => {
+  const state = await openPreview(page, 'record-card', { record: 'slack', app: '1' })
+  const card = page.getByTestId('record-card')
+  await card.getByRole('button', { name: /Slack で開く/ }).click()
+  await expect(page.locator('#opened')).toHaveText('slack://channel?team=T0DIV123&id=C0123ABCD')
+  await expect(card.locator('[data-more]')).toHaveCount(1)
+  await card.getByRole('button', { name: 'その他の操作' }).click()
+  await expect(page.getByRole('menuitem', { name: /取り込まない/ })).toBeVisible()
+  await page.getByRole('menuitem', { name: /ブラウザで開く/ }).click()
+  await expect(page.locator('#opened')).toHaveText('slack://channel?team=T0DIV123&id=C0123ABCD\nhttps://slack.com/archives/C0123ABCD/p1730800000123456')
   expectNoPageErrors(state)
 })
 

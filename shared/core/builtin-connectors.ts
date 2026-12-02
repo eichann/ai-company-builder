@@ -128,8 +128,11 @@ export const BUILTIN_CONNECTOR_IDS = Object.keys(BUILTIN_CONNECTORS) as BuiltinC
 export const isBuiltinConnectorId = (v: unknown): v is BuiltinConnectorId =>
   typeof v === 'string' && Object.prototype.hasOwnProperty.call(BUILTIN_CONNECTORS, v)
 
-/** Schemes no connector may declare for its app: the web, mail, files and scripts are never an app link. */
-const NOT_APP_SCHEMES = new Set(['http:', 'https:', 'mailto:', 'file:', 'javascript:', 'data:', 'blob:', 'about:'])
+/**
+ * Schemes no connector may declare for its app: the web, mail, files and scripts are never an app link. Exported
+ * read-only for the declaration test (`client/tests/connector-app-links.test.ts`: no declared scheme is one of them).
+ */
+export const NOT_APP_SCHEMES: ReadonlySet<string> = new Set(['http:', 'https:', 'mailto:', 'file:', 'javascript:', 'data:', 'blob:', 'about:'])
 
 /** The connector whose message pointer this is, when it opens messages in its own app. */
 export function appLinkConnectorOf(sourceRef: unknown): { id: BuiltinConnectorId; appLink: ConnectorAppLink } | null {
