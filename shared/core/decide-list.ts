@@ -162,18 +162,38 @@ interface Arrival {
   touchedSince: boolean
 }
 
+/** The walk back through the rows read: the arrival found (or null), and whether a write dealing with it was seen. */
+interface Walk {
+  /** The turn is theirs now (else nothing is looked for). */
+  mine: boolean
+  arrival: Arrival | null
+  /** A write by the viewer (or whom they cover) among the rows walked. */
+  touched: boolean
+}
+
 /**
- * The newest entry that made the turn `me`'s, walking back from the current values: each entry's turn changes
- * are undone with their `before` (the idea of `turnsOf`, without the whole ledger). Null when the turn is not
- * `me`'s now or became so before the rows read.
+ * Walking back from the current values: each entry's turn changes are undone with their `before` (the idea of
+ * `turnsOf`, without the whole ledger), until the newest entry that made the turn theirs.
  */
-function turnArrival(f: DecideFacts): Arrival | null {
+function walkBack(f: DecideFacts): Walk {
+  // The same facts are walked by several questions of one read (`decisionKindOf` twice, `needsOlderRows`): once is enough.
+  const kept = walks.get(f)
+  const key = [f.me, f.def, f.state, f.fields, f.actingFor, f.recentEntries] as const
+  if (kept && kept.key.every((v, i) => v === key[i])) return kept.walk
+  const walk = walkBackOnce(f)
+  walks.set(f, { key, walk })
+  return walk
+}
+/** A walk kept for the facts object it was made from, while what it read is the same (by identity). */
+const walks = new WeakMap<DecideFacts, { key: readonly unknown[]; walk: Walk }>()
+
+function walkBackOnce(f: DecideFacts): Walk {
   const entries = [...(f.recentEntries ?? [])].sort((a, b) => b.version - a.version)
   let state: string | null = f.state
   const values: Record<string, LedgerValue | undefined> = { assignee: f.fields.assignee, next_actor: f.fields.next_actor }
   const whose = turnOwner(f)
   let after = turnHolder(f.def, state, values)
-  if (after !== whose) return null
+  if (after !== whose) return { mine: false, arrival: null, touched: false }
   let touchedSince = false
   for (const e of entries) {
     for (const c of e.turnChanges) {
@@ -181,11 +201,30 @@ function turnArrival(f: DecideFacts): Arrival | null {
       else values[c.field] = c.before
     }
     const before = turnHolder(f.def, state, values)
-    if (after === whose && before !== whose) return { entry: e, before, touchedSince }
+    if (after === whose && before !== whose) return { mine: true, arrival: { entry: e, before, touchedSince }, touched: touchedSince }
     if (dealtWith(f, e)) touchedSince = true
     after = before
   }
-  return null
+  return { mine: true, arrival: null, touched: touchedSince }
+}
+
+/** The newest entry that made the turn theirs; null when it is not theirs now or became so before the rows read. */
+function turnArrival(f: DecideFacts): Arrival | null {
+  return walkBack(f).arrival
+}
+
+/**
+ * Whether ledger rows older than those in `recentEntries` could change `decisionKindOf(f)` — the server reads a few
+ * rows first and more only for these. No when the turn is not theirs, the arrival is among the rows, or — for a
+ * record that is no kind of ①–⑤ — a write of theirs is (any older arrival is dealt with). The caller knows when
+ * the rows are the whole ledger.
+ */
+export function needsOlderRows(f: DecideFacts): boolean {
+  const w = walkBack(f)
+  if (!w.mine || w.arrival) return false
+  const v = decisionKindOf(f)
+  // ①–⑤ take their time from the arrival; else only ⑦ could still come, unless a write of theirs dealt with it.
+  return v !== null && v.kind !== 'came_back' ? true : !w.touched
 }
 
 /**

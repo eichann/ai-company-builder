@@ -315,6 +315,66 @@ export function sqliteRecordRepository(conn: Database.Database, companyId: strin
     return r ? { eventKey: r.event_key, recordId: r.record_id, private: r.private === 1, tries: r.tries, nextAt: r.next_at } : null
   }
 
+  /** The WHERE parts of a candidate query (after `r.company_id = ?`, whose value is the first parameter). */
+  function candidateWhere(filter: RecordCandidateFilter): { where: string[]; params: unknown[] } {
+    const where: string[] = []
+    const params: unknown[] = [companyId]
+    if (filter.types) { where.push('r.type IN (SELECT value FROM json_each(?))'); params.push(JSON.stringify(filter.types)) }
+    if (filter.ids) { where.push('r.id IN (SELECT value FROM json_each(?))'); params.push(JSON.stringify(filter.ids)) }
+    if (filter.states) { where.push('s.state IN (SELECT value FROM json_each(?))'); params.push(JSON.stringify(filter.states)) }
+    for (const f of filter.fields ?? []) {
+      const values = f.values.filter(v => v !== null)
+      const parts: string[] = []
+      if (values.length > 0) {
+        parts.push('json_extract(s.fields, ?) IN (SELECT value FROM json_each(?))')
+        params.push(`$.${f.name}`, JSON.stringify(values))
+      }
+      if (f.values.includes(null)) { parts.push('json_extract(s.fields, ?) IS NULL'); params.push(`$.${f.name}`) }
+      where.push(parts.length > 0 ? `(${parts.join(' OR ')})` : '0')
+    }
+    for (const c of filter.contains ?? []) {
+      // A tags value is the JSON text of an array of strings; anything else holds no tag.
+      where.push(`EXISTS (SELECT 1 FROM json_each(CASE WHEN json_valid(json_extract(s.fields, ?)) AND json_type(json_extract(s.fields, ?)) = 'array'
+        THEN json_extract(s.fields, ?) ELSE '[]' END) t WHERE t.type = 'text' AND t.value = ?)`)
+      const at = `$.${c.name}`
+      params.push(at, at, at, c.tag)
+    }
+    for (const r of filter.ranges ?? []) {
+      if (r.gte !== undefined) { where.push('json_extract(s.fields, ?) >= ?'); params.push(`$.${r.name}`, r.gte) }
+      if (r.lt !== undefined) { where.push('json_extract(s.fields, ?) < ?'); params.push(`$.${r.name}`, r.lt) }
+    }
+    if (filter.finishedSince) {
+      // Now in a final state of its type, entered (from another state) at or after `since`.
+      where.push(`r.type || ' ' || s.state IN (SELECT json_extract(value, '$.type') || ' ' || json_extract(value, '$.state') FROM json_each(?))`)
+      params.push(JSON.stringify(filter.finishedSince.finals))
+      where.push(`EXISTS (SELECT 1 FROM record_ledger l WHERE l.company_id = r.company_id AND l.record_id = r.id AND l.to_state = s.state
+        AND (l.from_state IS NULL OR l.from_state <> l.to_state) AND l.at >= ?)`)
+      params.push(filter.finishedSince.since)
+    }
+    if (filter.link) {
+      where.push('EXISTS (SELECT 1 FROM record_links k WHERE k.company_id = r.company_id AND k.source_id = r.id AND k.name = ? AND k.target_id = ?)')
+      params.push(filter.link.name, filter.link.id)
+    }
+    if (filter.notOwnerOnlyOfOthers !== undefined) {
+      // An owner-only record of anyone else is never readable to this member (`@members` marks a list: kept for the reader).
+      where.push(`(r.personal_owner IS NULL OR r.personal_owner = ? OR r.personal_owner = '${MEMBERS_ONLY}')`)
+      params.push(filter.notOwnerOnlyOfOthers)
+    }
+    if (filter.text) {
+      // Title and summary are in the content store (an erased one matches nothing); a row
+      // written before the store (or by an older build) still holds its text.
+      where.push(`(EXISTS (SELECT 1 FROM record_contents c WHERE c.company_id = r.company_id AND c.record_id = r.id AND c.text IS NOT NULL
+          AND c.id IN (substr(r.title, ${CONTENT_ID_AT}, 32), substr(r.summary, ${CONTENT_ID_AT}, 32)) AND c.text LIKE ? ESCAPE '\\')
+        OR (r.title NOT LIKE '${CONTENT_REF_PREFIX}%' AND r.title LIKE ? ESCAPE '\\')
+        OR (r.summary NOT LIKE '${CONTENT_REF_PREFIX}%' AND r.summary LIKE ? ESCAPE '\\'))`)
+      params.push(likeAnywhere(filter.text), likeAnywhere(filter.text), likeAnywhere(filter.text))
+    }
+    return { where, params }
+  }
+
+  const accessRow = (r: { id: string; type: string; scope_id: string | null; path: string | null; folder: string | null; personal_owner: string | null; members_json: string | null; sets_json: string | null }): RecordAccessRow =>
+    ({ id: r.id, type: r.type, scopeId: r.scope_id, path: r.path, folder: r.folder, personalOwner: ownerOf(r.personal_owner), members: membersOf(r.members_json), ...withSets(r.sets_json) })
+
   return {
     settings() {
       const r = conn.prepare('SELECT enabled, updated_at, updated_by FROM record_settings WHERE company_id = ?').get(companyId) as
@@ -607,53 +667,7 @@ export function sqliteRecordRepository(conn: Database.Database, companyId: strin
     },
 
     candidates(filter: RecordCandidateFilter, limit: number): RecordAccessRow[] {
-      const where: string[] = []
-      const params: unknown[] = [companyId]
-      if (filter.types) { where.push('r.type IN (SELECT value FROM json_each(?))'); params.push(JSON.stringify(filter.types)) }
-      if (filter.ids) { where.push('r.id IN (SELECT value FROM json_each(?))'); params.push(JSON.stringify(filter.ids)) }
-      if (filter.states) { where.push('s.state IN (SELECT value FROM json_each(?))'); params.push(JSON.stringify(filter.states)) }
-      for (const f of filter.fields ?? []) {
-        const values = f.values.filter(v => v !== null)
-        const parts: string[] = []
-        if (values.length > 0) {
-          parts.push('json_extract(s.fields, ?) IN (SELECT value FROM json_each(?))')
-          params.push(`$.${f.name}`, JSON.stringify(values))
-        }
-        if (f.values.includes(null)) { parts.push('json_extract(s.fields, ?) IS NULL'); params.push(`$.${f.name}`) }
-        where.push(parts.length > 0 ? `(${parts.join(' OR ')})` : '0')
-      }
-      for (const c of filter.contains ?? []) {
-        // A tags value is the JSON text of an array of strings; anything else holds no tag.
-        where.push(`EXISTS (SELECT 1 FROM json_each(CASE WHEN json_valid(json_extract(s.fields, ?)) AND json_type(json_extract(s.fields, ?)) = 'array'
-          THEN json_extract(s.fields, ?) ELSE '[]' END) t WHERE t.type = 'text' AND t.value = ?)`)
-        const at = `$.${c.name}`
-        params.push(at, at, at, c.tag)
-      }
-      for (const r of filter.ranges ?? []) {
-        if (r.gte !== undefined) { where.push('json_extract(s.fields, ?) >= ?'); params.push(`$.${r.name}`, r.gte) }
-        if (r.lt !== undefined) { where.push('json_extract(s.fields, ?) < ?'); params.push(`$.${r.name}`, r.lt) }
-      }
-      if (filter.finishedSince) {
-        // Now in a final state of its type, entered (from another state) at or after `since`.
-        where.push(`r.type || ' ' || s.state IN (SELECT json_extract(value, '$.type') || ' ' || json_extract(value, '$.state') FROM json_each(?))`)
-        params.push(JSON.stringify(filter.finishedSince.finals))
-        where.push(`EXISTS (SELECT 1 FROM record_ledger l WHERE l.company_id = r.company_id AND l.record_id = r.id AND l.to_state = s.state
-          AND (l.from_state IS NULL OR l.from_state <> l.to_state) AND l.at >= ?)`)
-        params.push(filter.finishedSince.since)
-      }
-      if (filter.link) {
-        where.push('EXISTS (SELECT 1 FROM record_links k WHERE k.company_id = r.company_id AND k.source_id = r.id AND k.name = ? AND k.target_id = ?)')
-        params.push(filter.link.name, filter.link.id)
-      }
-      if (filter.text) {
-        // Title and summary are in the content store (an erased one matches nothing); a row
-        // written before the store (or by an older build) still holds its text.
-        where.push(`(EXISTS (SELECT 1 FROM record_contents c WHERE c.company_id = r.company_id AND c.record_id = r.id AND c.text IS NOT NULL
-            AND c.id IN (substr(r.title, ${CONTENT_ID_AT}, 32), substr(r.summary, ${CONTENT_ID_AT}, 32)) AND c.text LIKE ? ESCAPE '\\')
-          OR (r.title NOT LIKE '${CONTENT_REF_PREFIX}%' AND r.title LIKE ? ESCAPE '\\')
-          OR (r.summary NOT LIKE '${CONTENT_REF_PREFIX}%' AND r.summary LIKE ? ESCAPE '\\'))`)
-        params.push(likeAnywhere(filter.text), likeAnywhere(filter.text), likeAnywhere(filter.text))
-      }
+      const { where, params } = candidateWhere(filter)
       // Most recently changed first: an action moves only record_state, so its time counts too
       // (the summary's updatedAt is the later of the two; an archived task sorts by when it was archived).
       let order = 'max(r.updated_at, coalesce(s.updated_at, r.updated_at)) DESC, r.id'
@@ -672,6 +686,56 @@ export function sqliteRecordRepository(conn: Database.Database, companyId: strin
         ORDER BY ${order} LIMIT ?
       `).all(...params) as Array<{ id: string; type: string; scope_id: string | null; path: string | null; folder: string | null; personal_owner: string | null; members_json: string | null; sets_json: string | null }>)
         .map(r => ({ id: r.id, type: r.type, scopeId: r.scope_id, path: r.path, folder: r.folder, personalOwner: ownerOf(r.personal_owner), members: membersOf(r.members_json), ...withSets(r.sets_json) }))
+    },
+    candidatePage(filter, afterId, limit) {
+      // Keyset by id (no OFFSET): the caller reads every page, so the read check comes before any cap.
+      const { where, params } = candidateWhere(filter)
+      if (afterId !== null) { where.push('r.id > ?'); params.push(afterId) }
+      params.push(limit)
+      const extra = where.map(w => ` AND ${w}`).join('')
+      return (conn.prepare(`
+        SELECT r.id, r.type, r.scope_id, r.path, r.folder, r.personal_owner, ${membersColumn('r')}, ${memberSetsColumn('r')} FROM records r
+        LEFT JOIN record_state s ON s.company_id = r.company_id AND s.record_id = r.id
+        WHERE r.company_id = ? AND r.removed_at IS NULL${extra}
+        ORDER BY r.id LIMIT ?
+      `).all(...params) as Parameters<typeof accessRow>[0][]).map(accessRow)
+    },
+    stateFields(ids, names) {
+      if (ids.length === 0) return []
+      // Only named short fields (person / date / choice: never a content field), straight from the row; no content read.
+      const cols = names.map((_, i) => `json_extract(s.fields, ?) AS f${i}`).join(', ')
+      const rows = conn.prepare(`SELECT s.record_id, s.state, s.version, s.updated_at${cols ? `, ${cols}` : ''} FROM record_state s
+          WHERE s.company_id = ? AND s.record_id IN (SELECT value FROM json_each(?))`)
+        .all(...names.map(n => `$.${n}`), companyId, JSON.stringify(ids)) as Array<Record<string, unknown>>
+      return rows.map(r => ({
+        recordId: r.record_id as string, state: r.state as string | null, version: r.version as number, updatedAt: r.updated_at as string,
+        values: Object.fromEntries(names.map((n, i) => {
+          const v = r[`f${i}`]
+          return [n, typeof v === 'string' || typeof v === 'number' ? v : null]
+        })),
+      }))
+    },
+    turnEntries(ids, perRecord, fields) {
+      if (ids.length === 0) return []
+      // The newest `perRecord` rows of each record, only the columns a turn needs (no note, no content resolved): one
+      // indexed read per record (the primary key's order), so older rows are never touched.
+      const newest = conn.prepare(`SELECT record_id, version, action, from_state, to_state, actor_id, actor_kind, asked_by, on_behalf_of, at, changes
+          FROM record_ledger WHERE company_id = ? AND record_id = ? ORDER BY version DESC LIMIT ?`)
+      const rows = ids.flatMap(id => newest.all(companyId, id, perRecord) as Array<{
+          record_id: string; version: number; action: string; from_state: string | null; to_state: string | null; actor_id: string
+          actor_kind: LedgerEntry['actorKind']; asked_by: string | null; on_behalf_of: string | null; at: string; changes: string
+        }>)
+      const wanted = new Set(fields)
+      return rows.map(r => {
+        let changes: Array<{ field: string; before: unknown; after: unknown }> = []
+        try { const c = JSON.parse(r.changes) as unknown; if (Array.isArray(c)) changes = c } catch { /* none */ }
+        const str = (v: unknown) => (typeof v === 'string' ? v : null)
+        return {
+          recordId: r.record_id, version: r.version, action: r.action, fromState: r.from_state, toState: r.to_state, actorId: r.actor_id,
+          actorKind: r.actor_kind, askedBy: r.asked_by, onBehalfOf: r.on_behalf_of, at: r.at,
+          changes: changes.filter(c => c && wanted.has(c.field)).map(c => ({ field: c.field, before: str(c.before), after: str(c.after) })),
+        }
+      })
     },
     byIds(ids) {
       if (ids.length === 0) return []

@@ -1,0 +1,18 @@
+/**
+ * 「決めること」 of the new inbox (`.claude/rules/decide-list.md`). Mounted at /api/companies/:companyId; the member's
+ * session only — a record token or a run token is no session (401). Rules: services/decide-list.ts; contract
+ * shared/types/decide-list.ts.
+ *
+ *   GET /me/decide → DecideListAnswer (the member's own, built now; writes nothing)
+ */
+import { Hono } from 'hono'
+import { services } from '../composition'
+import { companyMember } from './guards'
+
+export const decideRoute = new Hono()
+const { decideList } = services
+
+decideRoute.get('/me/decide', companyMember, (c) => {
+  c.header('Cache-Control', 'no-store')
+  return c.json({ success: true, data: decideList.list(c.var.member) }, 200)
+})

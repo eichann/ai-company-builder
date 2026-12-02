@@ -14,7 +14,7 @@
  */
 import { describe, expect, it } from 'vitest'
 import { coreTypeDefinitions } from '../../../shared/core/core-types'
-import { comeBackOf, decisionKindOf, type DecideFacts, type TurnEntry } from '../../../shared/core/decide-list'
+import { comeBackOf, decisionKindOf, needsOlderRows, type DecideFacts, type TurnEntry } from '../../../shared/core/decide-list'
 import type { TypeDefinition } from '../../../shared/core/record-types'
 
 const DEFS = new Map<string, TypeDefinition>(coreTypeDefinitions().map(d => [d.name, d]))
@@ -249,5 +249,70 @@ describe('⑦ stopped', () => {
 
   it('only types implementing request: a meeting\'s stop is the meeting row\'s, not this list\'s', () => {
     expect(comeBackOf(facts('meeting', 'reading', { assignee: ME }, { runs: [run('waiting_person')] }))).toBeNull()
+  })
+})
+
+describe('needsOlderRows: reading a few rows first gives the same answer', () => {
+  /** A seeded life of a task: tags, hand-overs, reassignments, the AI's turn and back, by several people. */
+  function lifeOf(seed: number, length: number, open: string): { entries: TurnEntry[]; state: string; fields: Record<string, string | null> } {
+    let x = seed
+    const rnd = (k: number) => { x = (x * 1103515245 + 12345) % 2147483648; return Math.floor(x / 65536) % k }
+    // The member writes seldom, so returns stay open past the first rows.
+    const people = [ME, BOB, 'u-carol', BOB, 'u-carol', BOB, 'u-carol', BOB]
+    let state = open
+    let assignee: string | null = ME
+    let nextActor: string | null = null
+    const entries: TurnEntry[] = []
+    for (let v = 1; v <= length; v++) {
+      const actor = people[rnd(people.length)]
+      const kind = rnd(6)
+      const base = {
+        version: v, fromState: state, toState: state, actorId: actor, actorKind: 'human' as const, askedBy: null, onBehalfOf: null,
+        at: `2026-12-01T00:${String(v % 60).padStart(2, '0')}:00.000Z`,
+      }
+      if (kind === 0 && state === open) {
+        entries.push({ ...base, action: 'back_to_ai', toState: 'preparing', turnChanges: [{ field: 'state', before: open, after: 'preparing' }] })
+        state = 'preparing'
+      } else if (kind === 1 && state === 'preparing') {
+        entries.push({ ...base, action: 'finish_prep', toState: open, actorKind: 'ai', actorId: ME, turnChanges: [{ field: 'state', before: 'preparing', after: open }] })
+        state = open
+      } else if (kind === 2) {
+        const to = people[rnd(3)]
+        entries.push({ ...base, action: 'assign', turnChanges: [{ field: 'assignee', before: assignee, after: to }] })
+        assignee = to
+      } else if (kind === 3) {
+        const to = rnd(2) === 0 ? null : people[rnd(3)]
+        entries.push({ ...base, action: 'hand', turnChanges: [{ field: 'next_actor', before: nextActor, after: to }] })
+        nextActor = to
+      } else {
+        entries.push({ ...base, action: 'set_tags', turnChanges: [] })
+      }
+    }
+    return { entries, state, fields: { assignee, next_actor: nextActor } }
+  }
+
+  it('whenever it says no, the first rows decide exactly as all of them (2000 seeded lives, also when covering someone)', () => {
+    let decided = 0
+    let differ = 0
+    for (let seed = 1; seed <= 2000; seed++) {
+      // A task (⑦ only) and a reply request (① takes its time from the arrival).
+      for (const [type, open] of [['task', 'todo'], ['reply_request', 'open']] as const) {
+      const life = lifeOf(seed, 5 + (seed % 40), open)
+      for (const actingFor of [null, BOB]) {
+        const all = facts(type, life.state, life.fields, { recentEntries: life.entries, actingFor })
+        const first = { ...all, recentEntries: [...life.entries].sort((a, b) => b.version - a.version).slice(0, 5) }
+        const same = JSON.stringify(decisionKindOf(first)) === JSON.stringify(decisionKindOf(all))
+        if (!same) differ++
+        if (!needsOlderRows(first)) {
+          decided++
+          expect(decisionKindOf(first)).toEqual(decisionKindOf(all))
+        }
+      }
+      }
+    }
+    // The lives do hold answers the first rows alone get wrong (so the check above means something)…
+    expect(differ).toBeGreaterThan(100)
+    // …and most are decided by their first rows (the point of reading a few first).
+    expect(decided).toBeGreaterThan(2000)
   })
 })
