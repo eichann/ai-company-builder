@@ -116,6 +116,20 @@ injection attempt). The AI reads the same plain text. `reply`: only with `reply`
 `chat.postMessage { channel, thread_ts, text }` (≤ 4,000), a write: never re-sent. Nothing stored
 or logged (`outbound-mail.md` "Replies").
 
+**`@name` in a reply becomes a mention** (owner FB 2026-12-02: the AI writes `@name` as it reads it,
+and Slack showed it as plain text). Right before the post, `reply` turns the approved text's
+`@<name>` into `<@U…>` (`slackMentionsOf`) only when sure: the thread read again
+(`conversations.replies`, operation `conversations.replies.mentions`, only while `read` is granted
+and on), everyone in it (authors, then the people mentioned: `peopleIn`, the reading side's set)
+named through "Names"; a thread longer than one read, more than 30 people or anyone without a name
+→ nothing converted. A name converts only when it is the longest name written there, held by one
+person, and ends there (end, space, punctuation or a Japanese honorific さん / 様 / …; not
+`@佐藤次郎` for 佐藤, not `@ando_koki` for ando; an ambiguous longer name is never replaced by a
+shorter one); never inside code, `<…>` markup, links or addresses, never `@channel` / `@here` /
+`@everyone`. Waited for at most `SLACK_MENTION_LOOKUP_MS` (5 s), else the text goes as written.
+The draft's canonical text and hash stay what the member approved (the conversion is a
+deterministic encoding of it at send time; Slack shows `<@U…>` as `@<name>`); nothing is stored.
+
 ## The member's own messages (`services/slack-writing.ts`, `writing-style.md`)
 
 The `chat` serving declares `sent_samples`: for 「わたしの書き方に合わせる」 the member's own newest Slack messages are read,
@@ -235,8 +249,10 @@ signature, freshness, workspace check (events and sign-in), event-once, grant st
 feature, sender skip, bot skip, switches, membership, scope, rotation refusal, bot workspace,
 admin role; broadcasts dropped while mentions / DMs stay, the sender's name on the signal (never
 the text), the names' day (renamed after a day, never across companies), the thread's plain text
-(mentions by name, labels, escapes undone). `tests/integration/threads.test.ts`: a mention by
-name through `createServices`.
+(mentions by name, labels, escapes undone), a reply's `@name` → `<@U…>` (exact / unknown / ambiguous /
+partial / honorific / code / links / broadcasts, 読む off, a nameless person, the lookup's wait —
+mutation-checked). `tests/integration/threads.test.ts`: a mention by name through `createServices`;
+a sent reply's `@name` posted as a mention while the draft's body and hash stay as approved.
 `server/tests/integration/slack-notices.test.ts` (real engine, notices and connector): a DM only
 when the record now waits for the member, title only, not for results / final states / an AI turn,
 the member's `notices` switch, no grant, Slack off — mutation-checked (the turn check, the final /

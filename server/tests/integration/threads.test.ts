@@ -379,7 +379,7 @@ describe('a Slack reply into the thread', () => {
   it('a reply has a body only: recipients are refused; the thread is fixed with the draft', async () => {
     const withTo = await person('th-sato', 'POST', '/outbound', { interactionId: chatInteraction, toRefs: ['r000000000000000000000000'], body: 'x' })
     expect(withTo.status).toBe(400)
-    const made = await person('th-sato', 'POST', '/outbound', { interactionId: chatInteraction, body: '確認して返します。' })
+    const made = await person('th-sato', 'POST', '/outbound', { interactionId: chatInteraction, body: '@一ノ瀬 一 さん、確認して返します。' })
     expect(made.status, made.text).toBe(201)
     expect(made.body.data.draft).toMatchObject({ channel: 'slack', interactionId: chatInteraction, to: [], cc: [], subject: '' })
     draftId = made.body.data.draft.id
@@ -387,7 +387,7 @@ describe('a Slack reply into the thread', () => {
     expect([file.status, file.body.code]).toEqual([400, 'ATTACHMENT_NOT_HERE'])
   })
 
-  it('返事を送る off: nothing posted; on: posted once into the thread as the member', async () => {
+  it('返事を送る off: nothing posted; on: posted once into the thread as the member, @name of the thread as a mention', async () => {
     const draft = (await person('th-sato', 'GET', `/outbound/${draftId}`)).body.data.draft
     const before = slack.posted.length
     const member = { companyId: CO, userId: 'th-sato', role: 'member' }
@@ -400,13 +400,16 @@ describe('a Slack reply into the thread', () => {
 
     const sent = await person('th-sato', 'POST', `/outbound/${draftId}/send`, { hash: draft.hash })
     expect(sent.status, sent.text).toBe(200)
-    expect(slack.posted.slice(before)).toEqual([{ teamId: 'T0DIV', by: 'U0SATO', channel: SLACK_CHANNEL, text: '確認して返します。', threadTs: SLACK_ROOT }])
+    // The approved text went, its @name of the thread's author as Slack's mention; the draft as approved stays.
+    expect(slack.posted.slice(before)).toEqual([{ teamId: 'T0DIV', by: 'U0SATO', channel: SLACK_CHANNEL, text: '<@U0ONE> さん、確認して返します。', threadTs: SLACK_ROOT }])
+    const after = (await person('th-sato', 'GET', `/outbound/${draftId}`)).body.data.draft
+    expect([after.body, after.hash]).toEqual(['@一ノ瀬 一 さん、確認して返します。', draft.hash])
     const again = await person('th-sato', 'POST', `/outbound/${draftId}/send`, { hash: draft.hash })
     expect(again.body.code).toBe('NOT_DRAFT')
     expect(slack.posted.length).toBe(before + 1)
     // The member's own reply now shows in the thread, marked as theirs.
     const t = await person('th-sato', 'GET', `/threads/${chatInteraction}`)
-    expect(t.body.data.thread.messages.at(-1)).toMatchObject({ mine: true, text: '確認して返します。' })
+    expect(t.body.data.thread.messages.at(-1)).toMatchObject({ mine: true, text: '@一ノ瀬 一 さん、確認して返します。' })
   })
 })
 

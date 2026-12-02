@@ -29,7 +29,7 @@ import { createSlackClient, type SlackClient } from '../../src/services/slack-cl
 import { createSlackConnector, type SlackConnector } from '../../src/services/slack-connector'
 import { createSlackEvents, type SlackSignal } from '../../src/services/slack-events'
 import { createSlackNames, SLACK_NAME_TTL_MS, type SlackNames } from '../../src/services/slack-names'
-import { createSlackChat, slackPlainText } from '../../src/services/slack-chat'
+import { createSlackChat, SLACK_MENTION_LOOKUP_MS, slackMentionsOf, slackPlainText } from '../../src/services/slack-chat'
 import { createSlackRoute } from '../../src/routes/slack'
 import { createConnectorRoles } from '../../src/services/connector-roles'
 import { createFakeSlack, signEvent, type FakeSlack } from '../fakes/slack/fake-slack'
@@ -447,6 +447,74 @@ describe('Slack users\' names', () => {
     expect(await names.nameOf('c2', 'U0TWO', null)).toBeNull()
     clockMs += 2000
     expect(await names.nameOf('c1', 'U0TWO', 'u1')).toBe('二宮 次郎')
+  })
+})
+
+describe('a reply\'s @name as Slack\'s mention (the reading side turned back, never a guess)', () => {
+  const people = [
+    { id: 'U0ONE', name: '一ノ瀬 一' }, { id: 'U0TWO', name: '二宮 二郎' }, { id: 'U0AND', name: 'ando_koki' },
+    { id: 'U0SATO', name: '佐藤' }, { id: 'U0KEN', name: 'Ken' }, { id: 'U0KS1', name: 'Ken Sato' }, { id: 'U0KS2', name: 'Ken Sato' },
+  ]
+  const m = (text: string) => slackMentionsOf(text, people)
+
+  it('exactly one person\'s name → <@U…>, names with spaces and Japanese, a Japanese honorific after it', () => {
+    expect(m('@ando_koki 確認しました')).toBe('<@U0AND> 確認しました')
+    expect(m('@一ノ瀬 一 さん、@二宮 二郎。')).toBe('<@U0ONE> さん、<@U0TWO>。')
+    expect(m('@佐藤さん お願いします\n@Ken')).toBe('<@U0SATO>さん お願いします\n<@U0KEN>')
+    expect(m('（@佐藤）')).toBe('（<@U0SATO>）')
+  })
+
+  it('unknown, ambiguous or partial names stay text; a shorter name never stands in for an ambiguous longer one', () => {
+    for (const t of ['@安藤 お願いします', '@ando_kokix', '@ando_koki_2', '@佐藤次郎さん', '@Kenji', '@Ken Sato 了解', '@Ken Satoh']) expect(m(t)).toBe(t)
+    expect(m('@Ken, @Ken Sato')).toBe('<@U0KEN>, @Ken Sato')
+  })
+
+  it('code, Slack markup, links, addresses and @channel / @here stay as written', () => {
+    for (const t of ['`@佐藤`', '```\n@佐藤 x\n```', 'sato@佐藤.example', 'https://x.example/@佐藤', '<@U0OTHER>', '@here @channel @everyone', 'a@ando_koki']) expect(m(t)).toBe(t)
+    expect(slackMentionsOf('@here', [{ id: 'U0H', name: 'here' }])).toBe('@here')
+    expect(m('`@佐藤` @佐藤')).toBe('`@佐藤` <@U0SATO>')
+  })
+})
+
+describe('a reply into a thread: @name of someone of the thread', () => {
+  const ROOT = '1793500000.000100'
+  beforeEach(() => {
+    fake.seed.threads = [{
+      teamId: 'T0DIV', channel: 'C0GENERAL', ts: ROOT,
+      messages: [{ ts: ROOT, user: 'U0TWO', text: '<@U0ONE> 見積を見てください' }],
+    }]
+  })
+  const chat = () => createSlackChat({ slack: client, companyData: sqliteCompanyData(conn), slackData: sqliteSlackData(conn), names })
+  const ref = { channelId: 'C0GENERAL', threadTs: ROOT }
+
+  it('the thread\'s people by name → mentions; anyone else stays text; posted once', async () => {
+    expect((await allow('c1', 'u1', 'U0ONE')).granted).toBe(true)
+    expect((await chat().reply('c1', 'u1', ref, '@二宮 二郎 さん、確認します。@三田 さんにも')).ok).toBe(true)
+    expect(fake.posted.map(p => p.text)).toEqual(['<@U0TWO> さん、確認します。@三田 さんにも'])
+  })
+
+  it('読む turned off, or a person of the thread without a name: sent as written', async () => {
+    expect((await allow('c1', 'u1', 'U0ONE')).granted).toBe(true)
+    expect((await connector.setFeature(member('c1', 'u1'), { feature: 'read', on: false })).ok).toBe(true)
+    expect((await chat().reply('c1', 'u1', ref, '@二宮 二郎 確認します')).ok).toBe(true)
+    expect((await connector.setFeature(member('c1', 'u1'), { feature: 'read', on: true })).ok).toBe(true)
+    fake.seed.threads![0].messages.push({ ts: '1793500001.000100', user: 'U0OUT', text: 'ok' })
+    expect((await chat().reply('c1', 'u1', ref, '@二宮 二郎 確認します')).ok).toBe(true)
+    expect(fake.posted.map(p => p.text)).toEqual(['@二宮 二郎 確認します', '@二宮 二郎 確認します'])
+  })
+
+  it('names that do not come in time: sent as written once the wait is over (the send is never held long)', async () => {
+    expect((await allow('c1', 'u1', 'U0ONE')).granted).toBe(true)
+    const stuck = createSlackChat({ slack: client, companyData: sqliteCompanyData(conn), slackData: sqliteSlackData(conn), names: { nameOf: () => new Promise<string | null>(() => {}) } })
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    try {
+      const sent = stuck.reply('c1', 'u1', ref, '@二宮 二郎 確認します')
+      await vi.advanceTimersByTimeAsync(SLACK_MENTION_LOOKUP_MS)
+      expect((await sent).ok).toBe(true)
+    } finally {
+      vi.useRealTimers()
+    }
+    expect(fake.posted.map(p => p.text)).toEqual(['@二宮 二郎 確認します'])
   })
 })
 
