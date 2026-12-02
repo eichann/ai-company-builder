@@ -14,6 +14,7 @@ import { createTomariHandoffs } from '../electron/features/tomari/handoff'
 import { createTomariStore } from '../electron/features/tomari/store'
 import { registerHiddenStarts, type HiddenStartOwner } from '../electron/features/chat/hidden-starts'
 import { referenceFromTool } from '../shared/consultation-reference'
+import { RecordsApiError } from '../electron/records/api'
 import type { ChatSessionSummary } from '../shared/chat-history'
 
 const s = (id: string, companyId: string, topicRecordId: string, updatedAt: string): ChatSessionSummary =>
@@ -31,22 +32,24 @@ const RECORDS: Record<string, unknown> = {
   'task-0000t8': detail('task-0000t8'),
 }
 
-function turnAccess() {
+/** The turn's record token: a record not there is the server's 404 (`RECORD_NOT_FOUND`); `offline` = the server cannot be reached. */
+function turnAccess(offline = false) {
   const calls: string[] = []
   const access = {
     scope: 'read' as const, revoke: async () => {},
     call: async (method: string, p: string) => {
       calls.push(`${method} ${p}`)
+      if (offline) throw new RecordsApiError('OFFLINE', 'オフライン')
       const id = decodeURIComponent(p.split('/')[2])
-      if (!RECORDS[id]) throw new Error('404')
+      if (!RECORDS[id]) throw new RecordsApiError('RECORD_NOT_FOUND', '記録が見つかりません')
       return RECORDS[id]
     },
   }
   return { calls, access: access as never }
 }
 
-function tool(companyId: string) {
-  const { calls, access } = turnAccess()
+function tool(companyId: string, offline = false) {
+  const { calls, access } = turnAccess(offline)
   return { calls, t: createTomariConsultationsTool({ summaries: c => HISTORY[c] ?? [] }, companyId, access) }
 }
 
@@ -68,6 +71,12 @@ test('a record the member cannot read now answers as nothing found; a bad id is 
   // task-0000t9 has a consultation on this PC, but the member cannot read it now: nothing.
   assert.deepEqual(JSON.parse(await t.execute('tomari_consultations_about', { recordId: 'task-0000t9' })).consultations, [])
   assert.match(await t.execute('tomari_consultations_about', { recordId: '../x' }), /error/)
+})
+
+test('offline is not "nothing there": とまり says it cannot look now', async () => {
+  const out = JSON.parse(await tool('co1', true).t.execute('tomari_consultations_about', { recordId: 'task-0000t1' }))
+  assert.match(out.error, /いまは調べられません/)
+  assert.equal(out.consultations, undefined)
 })
 
 test('the chat draws the answer as the link that opens the consultation', async () => {
@@ -110,6 +119,11 @@ test('a hand-off about a 件 reuses its consultation (nothing started), else the
   // Not readable now: handed on as before, about nothing.
   await make('turn-3').execute('tomari_hand_off', { title: '別', message: '別のを', folder: null, recordId: 'task-0000zz' })
   assert.equal(w.offered.at(-1)?.topicRecordId, undefined)
+  // Offline: whether the 件 has a consultation is not known — nothing is started (never a second, untied one).
+  const count = w.offered.length
+  const offline = createTomariHandoffTool({ store: w.store, handoffs: w.handoffs, shown: async () => true, summaries: c => HISTORY[c] ?? [], newId: () => 'turn-4' }, 'co1', OWN, turnAccess(true).access)
+  assert.match(JSON.parse(await offline.execute('tomari_hand_off', { title: '資料', message: '資料を作って', folder: null, recordId: 'task-0000t8' })).error, /いまは調べられません/)
+  assert.equal(w.offered.length, count)
 })
 
 test('the hidden start hands the tab the topic it was started about, only a record id', () => {

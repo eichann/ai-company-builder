@@ -47,9 +47,10 @@ test('a やること made from a 連絡 reuses the 連絡\'s consultation, and t
   assert.deepEqual(lineage, ['interaction-0000c1', 'task-0000t1'])
   const list = [summary('contact-talk', '2026-12-01T01:00:00.000Z', 'interaction-0000c1')]
   assert.equal(consultationAbout(list, 'task-0000t1', lineage), 'contact-talk')
-  // From the 連絡, everything that came from it.
-  assert.deepEqual(await ids('interaction-0000c1', w), ['interaction-0000c1', 'reply_request-0000r1', 'task-0000t1'])
-  assert.equal(consultationAbout([summary('task-talk', '2026-12-01T01:00:00.000Z', 'task-0000t1')], 'interaction-0000c1', await ids('interaction-0000c1', w)), 'task-talk')
+  // From a 連絡 that one やること came from: that やること's consultation.
+  const single = world([origin('task-0000t1', 'interaction-0000c1')])
+  assert.deepEqual(await ids('interaction-0000c1', single), ['interaction-0000c1', 'task-0000t1'])
+  assert.equal(consultationAbout([summary('task-talk', '2026-12-01T01:00:00.000Z', 'task-0000t1')], 'interaction-0000c1', await ids('interaction-0000c1', single)), 'task-talk')
   // The record's own consultation still comes first.
   const both = [...list, summary('own', '2026-11-01T01:00:00.000Z', 'task-0000t1')]
   assert.equal(consultationAbout(both, 'task-0000t1', lineage), 'own')
@@ -73,6 +74,21 @@ test('two やること made from one meeting are not each other\'s 件; a siblin
   assert.equal(consultationAbout([summary('meeting-talk', '2026-12-01T01:00:00.000Z', 'meeting-0000m1')], 'task-0000a1', lineage), 'meeting-talk')
 })
 
+test('子が2つの会議からは子の相談を開かない: a record two records came from is not followed down; one child still is', async () => {
+  const w = world([origin('task-0000a1', 'meeting-0000m1', 'meeting'), origin('task-0000b1', 'meeting-0000m1', 'meeting')])
+  const lineage = await originLineage('meeting-0000m1', w.read)
+  assert.deepEqual(lineage.ids, ['meeting-0000m1'])
+  assert.equal(lineage.complete, true)
+  const list = [summary('a-talk', '2026-12-01T01:00:00.000Z', 'task-0000a1'), summary('b-talk', '2026-12-01T02:00:00.000Z', 'task-0000b1')]
+  assert.equal(consultationAbout(list, 'meeting-0000m1', lineage.ids), null)
+  // The same below the start: a descendant with two children is not followed further down.
+  const deeper = world([origin('task-0000t1', 'interaction-0000c1'), origin('reply_request-0000r1', 'task-0000t1', 'task'), origin('reply_request-0000r2', 'task-0000t1', 'task')])
+  assert.deepEqual(await ids('interaction-0000c1', deeper), ['interaction-0000c1', 'task-0000t1'])
+  // One child: still the same 件.
+  const one = world([origin('task-0000a1', 'meeting-0000m1', 'meeting')])
+  assert.equal(consultationAbout([summary('a-talk', '2026-12-01T01:00:00.000Z', 'task-0000a1')], 'meeting-0000m1', await ids('meeting-0000m1', one)), 'a-talk')
+})
+
 test('a record the member cannot read is not part of the 件, nor what lies behind it', async () => {
   const w = world([origin('task-0000t1', 'interaction-0000c1'), origin('interaction-0000c1', 'interaction-0000c0', 'prepared')], ['interaction-0000c1'])
   assert.deepEqual(await ids('task-0000t1', w), ['task-0000t1'])
@@ -84,8 +100,11 @@ test('a record the member cannot read is not part of the 件, nor what lies behi
   const gone = await originLineage('task-0000t1', async id => (id === 'interaction-0000c1' ? null : changed.read(id)))
   assert.deepEqual(gone.ids, ['task-0000t1'])
   // A read that fails is no part of it either, and the walk says it may be missing something.
-  const failing = await originLineage('task-0000t1', async id => { if (id !== 'task-0000t1') throw new Error('offline'); return w.read(id) })
+  const failing = await originLineage('task-0000t1', async id => { if (id !== 'task-0000t1') throw new Error('offline'); return changed.read(id) })
   assert.deepEqual(failing.ids, ['task-0000t1'])
+  assert.equal(failing.complete, false)
+  assert.equal(failing.failed, true)
+  assert.equal(gone.failed, undefined)
 })
 
 test('the walk is bounded and says so; a record id that is not one is never read', async () => {
@@ -95,8 +114,9 @@ test('the walk is bounded and says so; a record id that is not one is never read
   assert.equal(r.ids.length, LINEAGE_LIMITS.depth + 1)
   assert.equal(r.complete, false)
   assert.ok(w.reads.length <= LINEAGE_LIMITS.reads)
-  const wide = world(Array.from({ length: 30 }, (_, i) => origin(`task-1000${String(i).padStart(2, '0')}`, 'meeting-0000m1', 'meeting')))
-  const many = await originLineage('meeting-0000m1', wide.read)
+  // Many ancestors of one record (a company's own type may mark many links origin): cut at the limits.
+  const wide = world(Array.from({ length: 30 }, (_, i) => origin('task-0000t1', `meeting-1000${String(i).padStart(2, '0')}`, 'meeting')))
+  const many = await originLineage('task-0000t1', wide.read)
   assert.ok(many.ids.length <= LINEAGE_LIMITS.ids)
   assert.ok(wide.reads.length <= LINEAGE_LIMITS.reads)
   assert.equal(many.complete, false)

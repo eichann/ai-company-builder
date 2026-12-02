@@ -894,7 +894,8 @@ modules**, types too (`architecture-boundaries.test.ts`; a general module takes 
   **「あの件どうなった？」** (memo 62, owner decision 2026-12-02: とまり follows only what it handed on, never every
   consultation): `tomari_consultations_about { recordId }` (`features/tomari/consultations-tool.ts`, read only) finds the
   member's consultations of that 件 on this PC — the origin lineage read with the turn's token (`record-lineage.ts`; a record
-  not readable now answers as none), the company's chat history summaries handed in by main.ts, ordered by
+  the server answers not there — `RECORD_NOT_FOUND` / `RECORDS_DISABLED` / 403 / 404, `readForLineage` — answers as none;
+  offline or a server error is not "none": the start unread → `{ error: 「いまは調べられません…」 }`), the company's chat history summaries handed in by main.ts, ordered by
   `consultationAbout` (`chat-ui-and-history.md` "One consultation per 件"); titles are outside values. The chat draws its
   first answer as the link that opens the consultation (`consultation-reference.ts` `referenceFromTool`, as
   `read_consultation`'s). Test: `client/tests/tomari-consultations.test.ts`.
@@ -1217,7 +1218,9 @@ Files, research, Skills and browser work go from とまり to an ordinary consul
   chat draws the link; the words go there through 「伝える」). Otherwise the new consultation takes that record as its main
   topic: `TomariHandOff.topicRecordId` → the hidden start's owner → `chat:hiddenClaim`'s answer `{ message, topicRecordId? }`
   (additive; only a record id) → the tab's `setTopic` before its first save — so a task's topic instructions and the
-  AI's new-file links apply to it, and the next ［この件を相談する］ finds it. A record not readable now is as none given.
+  AI's new-file links apply to it, and the next ［この件を相談する］ finds it. A record not readable now is as none given; when
+  the 件 could not be checked (a read failed and nothing was found) nothing is started (「いまは調べられません…」), never a
+  second consultation tied to nothing.
   Test: `client/tests/tomari-consultations.test.ts`.
 
 ## After a review: 「AI に直してもらう」 (とまり design §2-4 場面2, §5-5, §6-1 #20, N15, piece T13)

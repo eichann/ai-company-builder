@@ -1274,9 +1274,16 @@ test('［この件を相談する］ twice opens the same consultation, and a re
   await expect(input(page)).toBeFocused()
 
   // task-0000ee came from task-0000aa's 件: its latest consultation opens, no new one.
+  const asks = () => page.evaluate(() => (window as unknown as { __acbLineageAsks?: string[] }).__acbLineageAsks ?? [])
   await run('chat.openAbout', { recordId: 'task-0000ee' })
   await expect(page.getByText('10月版の単価で計算し直しました。').and(page.locator('p:not(.truncate)'))).toBeVisible()
   await expect(page.locator('[data-topic-chip="composer"]').locator('visible=true')).toHaveCount(0)
+  expect(await asks()).toContain('task-0000ee')
+  // A record with its own consultation opens it without waiting for the 件 to be read (speed: no lineage asked).
+  const before = (await asks()).length
+  await run('chat.openAbout', { recordId: 'task-0000aa' })
+  await expect(page.getByText('10月版の単価で計算し直しました。').and(page.locator('p:not(.truncate)'))).toBeVisible()
+  expect((await asks()).slice(before)).toEqual([])
 })
 
 // The starting topic waits for the first message (decision 8); the history answering a pin of the saved draft has no topic

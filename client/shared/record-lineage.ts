@@ -6,6 +6,9 @@
  * Invariants:
  * - Up and down only, never sideways: a record reached going up (an ancestor) is followed further up only, one reached going
  *   down (a descendant) further down only — two やること made from the same meeting or 連絡 are not each other's lineage.
+ * - Down only through one child (independent review of #1080): a record with two or more records that came from it (a meeting
+ *   with its 10 やること, and any hub a company's own type marks `origin`) is not followed down at all — pressing on the meeting
+ *   opens the meeting's own consultation, never one of its やること's. With exactly one, that one is the same 件.
  * - Only what the member may read: `read` is the member's own read (session or the turn's token); the server leaves records
  *   the member cannot read out of `links`, and a record whose read fails or answers nothing is not part of it.
  * - Bounded: `LINEAGE_LIMITS` (depth per direction, reads, ids); a lineage cut by them is `complete: false`.
@@ -21,6 +24,8 @@ export interface RecordLineage {
   ids: string[]
   /** False when a read failed or a limit cut the walk (some of the lineage may be missing). */
   complete: boolean
+  /** A read failed (offline, the server's error): not knowing is not the same as nothing there. */
+  failed?: true
 }
 
 type Step = 'up' | 'down'
@@ -29,15 +34,16 @@ export async function originLineage(startId: string, read: (id: string) => Promi
   if (!RECORD_ID_RE.test(startId)) return { ids: [], complete: true }
   let reads = 0
   let complete = true
+  let failed = false
   const readOne = async (id: string): Promise<RecordDetail | null> => {
     reads++
     try {
       const detail = await read(id)
       return detail && detail.record?.id === id ? detail : null
-    } catch { complete = false; return null }
+    } catch { complete = false; failed = true; return null }
   }
   const start = await readOne(startId)
-  if (!start) return { ids: [], complete }
+  if (!start) return { ids: [], complete, ...(failed ? { failed: true as const } : {}) }
   // Asked for (never twice) apart from what was read: only a record read now is part of the lineage.
   const asked = new Set<string>([startId])
   const readNow = [startId]
@@ -61,17 +67,18 @@ export async function originLineage(startId: string, read: (id: string) => Promi
     frontier = toRead.flatMap((n, i) => (details[i] ? [{ detail: details[i]!, step: n.step, depth: n.depth }] : []))
     readNow.push(...frontier.map(f => f.detail.record.id))
   }
-  return { ids: readNow, complete }
+  return { ids: readNow, complete, ...(failed ? { failed: true as const } : {}) }
 }
 
 /** The origin links to follow from a record: out = where it came from (up), in = what came from it (down). */
 function nextOf(detail: RecordDetail, step: Step | 'both'): Array<{ id: string; step: Step }> {
-  const out: Array<{ id: string; step: Step }> = []
+  const up: Array<{ id: string; step: Step }> = []
+  const down: Array<{ id: string; step: Step }> = []
   for (const link of detail.links ?? []) {
     const id = link.record?.id
     if (!link.origin || !id || !RECORD_ID_RE.test(id)) continue
-    const dir: Step = link.direction === 'out' ? 'up' : 'down'
-    if (step === 'both' || step === dir) out.push({ id, step: dir })
+    if (link.direction === 'out') up.push({ id, step: 'up' })
+    else if (!down.some(d => d.id === id)) down.push({ id, step: 'down' })
   }
-  return out
+  return [...(step === 'down' ? [] : up), ...(step !== 'up' && down.length === 1 ? down : [])]
 }

@@ -16,12 +16,11 @@ import { randomUUID } from 'crypto'
 import { z } from 'zod'
 import { OUTSIDE_VALUE_NOTE, outsideValue } from '../../../../shared/core/outside-text'
 import { RECORD_ID_RE } from '../../../../shared/core/records'
-import type { RecordDetail } from '../../../../shared/types/records'
 import type { ChatSessionSummary } from '../../../shared/chat-history'
 import { originLineage } from '../../../shared/record-lineage'
 import type { RecordTurnAccess } from '../../records/api'
 import type { ExtraRecordTools, RecordToolDescriptor, RecordToolProvider } from '../../records/tools'
-import { consultationsOfMatter } from './consultations-tool'
+import { consultationsOfMatter, readForLineage, TOMARI_CANNOT_LOOK_NOW } from './consultations-tool'
 import type { NarrowedTurnContext } from '../chat/narrowed-turn'
 import { TOMARI_HANDOFF_LIMITS, tomariHandoffFolder } from '../../../shared/tomari-handoff'
 import type { TomariHandoffs } from './handoff'
@@ -46,13 +45,14 @@ export function createTomariHandoffTool(deps: TomariHandoffToolDeps, companyId: 
   const handle = deps.store.forSignedIn(companyId)
   let answered: string | null = null
   // The 件's consultations, the record read with the turn's token (null: not readable now, or no list to look in).
-  async function matterOf(recordId: string, turnAccess: RecordTurnAccess): Promise<{ found: ChatSessionSummary[] } | null> {
-    const lineage = await originLineage(recordId, async id =>
-      ((await turnAccess.call('GET', `/item/${encodeURIComponent(id)}`, undefined, signal).catch(() => undefined)) as RecordDetail | undefined) ?? null)
-    if (lineage.ids.length === 0) return null
-    let summaries: readonly ChatSessionSummary[] = []
-    try { summaries = deps.summaries?.(companyId) ?? [] } catch { summaries = [] }
-    return { found: consultationsOfMatter(summaries, recordId, lineage.ids) }
+  // `unknown`: a read failed and nothing was found — the 件 could not be checked.
+  async function matterOf(recordId: string, turnAccess: RecordTurnAccess): Promise<{ found: ChatSessionSummary[] } | 'unknown' | null> {
+    const lineage = await originLineage(recordId, id => readForLineage(turnAccess, id, signal))
+    if (lineage.ids.length === 0) return lineage.failed ? 'unknown' : null
+    let summaries: readonly ChatSessionSummary[]
+    try { summaries = deps.summaries?.(companyId) ?? [] } catch { return 'unknown' }
+    const found = consultationsOfMatter(summaries, recordId, lineage.ids)
+    return found.length === 0 && lineage.failed ? 'unknown' : { found }
   }
   const schema = z.object({
     title: z.string().trim().min(1).max(TOMARI_HANDOFF_LIMITS.titleChars).describe('新しい相談の名前 / the new consultation\'s title'),
@@ -86,6 +86,8 @@ export function createTomariHandoffTool(deps: TomariHandoffToolDeps, companyId: 
       if (answered) return answered
       const matter = parsed.data.recordId && access ? await matterOf(parsed.data.recordId, access) : null
       if (answered) return answered
+      // Not known whether the 件 has a consultation: nothing is started rather than one tied to nothing (a second one).
+      if (matter === 'unknown') return json({ error: TOMARI_CANNOT_LOOK_NOW })
       if (matter && matter.found.length > 0) {
         answered = json({
           handed: false, outsideNote: OUTSIDE_VALUE_NOTE,

@@ -15,7 +15,7 @@ import type { RecordDetail } from '../../../../shared/types/records'
 import type { ChatSessionSummary } from '../../../shared/chat-history'
 import { originLineage } from '../../../shared/record-lineage'
 import { consultationAbout } from '../../../shared/task-consult'
-import type { RecordTurnAccess } from '../../records/api'
+import { RecordsApiError, type RecordTurnAccess } from '../../records/api'
 import type { ExtraRecordTools, RecordToolDescriptor, RecordToolProvider } from '../../records/tools'
 
 export const TOMARI_CONSULTATIONS_TOOL = 'tomari_consultations_about'
@@ -28,6 +28,23 @@ export interface TomariConsultationsDeps {
 }
 
 const json = (v: unknown) => JSON.stringify(v)
+
+/** The server's answers that mean "no such record for this member" (missing, not allowed, records off): nothing there. */
+const NOT_THERE = new Set(['RECORD_NOT_FOUND', 'RECORDS_DISABLED', 'HTTP_404', 'HTTP_403'])
+export const TOMARI_CANNOT_LOOK_NOW = 'いまは調べられません。少し待ってから、もう一度ためしてください。'
+
+/**
+ * One record read with the turn's token for 「同じ件」: null only when the server says it is not there for this member;
+ * anything else (offline, a server error, the turn ended) throws, so the lineage says it does not know (`failed`).
+ */
+export async function readForLineage(access: RecordTurnAccess, id: string, signal?: AbortSignal): Promise<RecordDetail | null> {
+  try {
+    return ((await access.call('GET', `/item/${encodeURIComponent(id)}`, undefined, signal)) as RecordDetail | undefined) ?? null
+  } catch (error) {
+    if (error instanceof RecordsApiError && NOT_THERE.has(error.code)) return null
+    throw error
+  }
+}
 
 /** The 件's consultations, the one 「この件を相談する」 would open first, then the others about the same 件 (newest first). */
 export function consultationsOfMatter(summaries: readonly ChatSessionSummary[], recordId: string, sameMatter: readonly string[]): ChatSessionSummary[] {
@@ -59,10 +76,9 @@ export function createTomariConsultationsTool(deps: TomariConsultationsDeps, com
       const parsed = schema.safeParse(input ?? {})
       if (!parsed.success) return json({ error: '入力が正しくありません。' })
       const recordId = parsed.data.recordId
-      const lineage = await originLineage(recordId, async id => {
-        const answer = await access.call('GET', `/item/${encodeURIComponent(id)}`, undefined, signal).catch(() => undefined)
-        return (answer as RecordDetail | undefined) ?? null
-      })
+      const lineage = await originLineage(recordId, id => readForLineage(access, id, signal))
+      // Could not ask (offline, the server's error): said so, never taken for "nothing there".
+      if (lineage.ids.length === 0 && lineage.failed) return json({ error: TOMARI_CANNOT_LOOK_NOW })
       // Not readable now: the same answer as nothing found.
       if (lineage.ids.length === 0) return json({ outsideNote: OUTSIDE_VALUE_NOTE, consultations: [] })
       let summaries: readonly ChatSessionSummary[] = []

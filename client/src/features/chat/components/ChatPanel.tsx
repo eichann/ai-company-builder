@@ -248,10 +248,13 @@ function CompanyChatPanel({ userId, departmentPath, activeDepartment, slashComma
     })
   }
   // The consultation of a record's 件 (memo 62): the record's own first, else one about a record of its origin lineage.
+  // The record's own one opens at once: the lineage is read (through the server) only when it has none.
   const matterOf = async (recordId: string) => {
     if (!companyId) return { existing: null, summaries: [] }
-    const [summaries, sameMatter] = await Promise.all([getChatSessionSummaries(companyId).catch(() => []), readSameMatter(companyId, recordId)])
-    return { existing: consultationAbout(summaries, recordId, sameMatter), summaries }
+    const summaries = await getChatSessionSummaries(companyId).catch(() => [])
+    const own = consultationAbout(summaries, recordId)
+    if (own) return { existing: own, summaries }
+    return { existing: consultationAbout(summaries, recordId, await readSameMatter(companyId, recordId)), summaries }
   }
   const consultationOfMatter = async (recordId: string) => (await matterOf(recordId)).existing
   const openAboutChain = useRef<Promise<void>>(Promise.resolve())
