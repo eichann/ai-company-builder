@@ -139,7 +139,8 @@ through `slackEscape` (`&` → `&amp;`, `<` → `&lt;`, `>` → `&gt;`), so no `
 `&lt;!channel&gt;` read as `<!channel>` and quoted goes back escaped. Plain URLs stay linked by
 Slack and `*bold*` / `_italic_` / `` `code` `` drawn (none of the three characters); `link_names` and
 `parse` are not sent (a plain `@channel` stays text). The length check and the draft's hash are on
-the approved text; the escape is applied at the post only. The notice DM (`sendNoticeDm`) escapes
+the approved text; the escape is applied at the post only (and the text posted, escaped and with
+mentions, over Slack's 40,000 is not sent: `bad-text`, never cut by Slack). The notice DM (`sendNoticeDm`) escapes
 its text the same way, after the cut. The mentions above are decided on the approved text and
 `slackMentionsOf` escapes every other part of it: a reply's only markup is the `<@U…>` ACB made
 (with the escape, the "nothing when a `<` or `>` is left" rule is a second guard, kept).
@@ -269,7 +270,7 @@ a nameless person, `has_more`, more than 30 people, the lookup's wait — each m
 a sent reply's `@name` posted as a mention while the draft's body and hash stay as approved.
 What is posted is escaped (a reply: broadcasts, user groups, disguised links, the other side's
 `&lt;!channel&gt;` quoted back, the member's own `<@U…>` beside a made mention, every fallback of the
-mention lookup; URLs and `*bold*` kept; a notice DM's title, cut then escaped — mutation-checked at
+mention lookup (nobody to mention, a lookup that fails or times out), a posted text over 40,000; URLs and `*bold*` kept; a notice DM's title, cut then escaped — mutation-checked at
 each escape).
 `server/tests/integration/slack-notices.test.ts` (real engine, notices and connector): a DM only
 when the record now waits for the member, title only, not for results / final states / an AI turn,

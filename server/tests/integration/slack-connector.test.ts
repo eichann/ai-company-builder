@@ -483,6 +483,8 @@ describe('a reply\'s @name as Slack\'s mention (the reading side turned back, ne
     expect(m('<@U0SATO> と @佐藤')).toBe('&lt;@U0SATO&gt; と <@U0SATO>')
     expect(m('A&B `<!here>` @佐藤')).toBe('A&amp;B `&lt;!here&gt;` <@U0SATO>')
     expect(m('A&B @佐藤 & C')).toBe('A&amp;B <@U0SATO> &amp; C')
+    // Nobody to mention (or no `@`): escaped all the same.
+    expect(slackMentionsOf('<!here> @x', [])).toBe('&lt;!here&gt; @x')
   })
 })
 
@@ -543,6 +545,26 @@ describe('a reply into a thread: @name of someone of the thread', () => {
       vi.useRealTimers()
     }
     expect(fake.posted.map(p => p.text)).toEqual(['@二宮 二郎 確認します &lt;!here&gt;'])
+  })
+
+  it('a reply whose mentions would make it longer than Slack takes: not sent (never cut)', async () => {
+    expect((await allow('c1', 'u1', 'U0ONE')).granted).toBe(true)
+    const longId = `U${'A'.repeat(30)}`
+    fake.seed.users.push({ id: longId, email: 'a@div.example', teamId: 'T0DIV', name: 'a' })
+    fake.seed.threads![0].messages.push({ ts: '1793500001.000100', user: longId, text: 'ok' })
+    const text = '@a '.repeat(1333)
+    expect(await chat().reply('c1', 'u1', ref, text)).toMatchObject({ ok: false, kind: 'not-sent', reason: 'bad-text' })
+    expect(fake.posted).toEqual([])
+    // Fewer of them: under the limit, posted as mentions.
+    expect((await chat().reply('c1', 'u1', ref, '@a '.repeat(1000))).ok).toBe(true)
+    expect(fake.posted[0].text.startsWith(`<@${longId}> <@${longId}> `)).toBe(true)
+  })
+
+  it('a name lookup that fails: sent as written, escaped', async () => {
+    expect((await allow('c1', 'u1', 'U0ONE')).granted).toBe(true)
+    const failing = createSlackChat({ slack: client, companyData: sqliteCompanyData(conn), slackData: sqliteSlackData(conn), names: { nameOf: () => Promise.reject(new Error('lookup failed')) } })
+    expect((await failing.reply('c1', 'u1', ref, '@二宮 二郎 <!here>')).ok).toBe(true)
+    expect(fake.posted.map(p => p.text)).toEqual(['@二宮 二郎 &lt;!here&gt;'])
   })
 })
 

@@ -35,6 +35,8 @@ export const SLACK_THREAD_TEXT_MAX = 8_000
 const NAMES_MAX = 10
 /** Slack's own limit is 40,000; a reply from ACB is a short message. */
 export const SLACK_REPLY_MAX = 4_000
+/** Slack's own limit on a message's text (it would cut a longer one): what is posted, escaped, never goes over. */
+const SLACK_POST_MAX = 40_000
 
 export const SLACK_CHANNEL_RE = /^[CDG][A-Z0-9]{2,30}$/
 export const SLACK_TS_RE = /^\d{9,11}\.\d{1,6}$/
@@ -333,9 +335,13 @@ export function createSlackChat(deps: SlackChatDeps): ChatReader & ChatSender {
       const allowed = featureState(companyId, userId, 'reply')
       if (!allowed.ok) return { ok: false, kind: 'not-sent', reason: allowed.reason === 'turned-off' ? 'feature-off' : 'no-grant' }
       if (text.trim() === '' || text.length > SLACK_REPLY_MAX) return { ok: false, kind: 'not-sent', reason: 'bad-text' }
-      // Escaped as approved (at most 5× longer: far below Slack's 40,000), with ACB's own mentions.
+      // Escaped as approved, with ACB's own mentions. The escape alone is at most 5× longer (≤ 20,000);
+      // a mention can be longer than its `@name`; with Slack's real id lengths it stays well under
+      // Slack's 40,000, and a text over it is not sent (never cut by Slack).
+      const posted = await postedText(companyId, userId, ref, text)
+      if (posted.length > SLACK_POST_MAX) return { ok: false, kind: 'not-sent', reason: 'bad-text' }
       const r = await deps.slack.userCall(companyId, userId, {
-        method: 'chat.postMessage', params: { channel: ref.channelId, thread_ts: ref.threadTs, text: await postedText(companyId, userId, ref, text) },
+        method: 'chat.postMessage', params: { channel: ref.channelId, thread_ts: ref.threadTs, text: posted },
         write: true, operation: 'chat.postMessage.reply', scope: SLACK_FEATURE_SCOPES.reply[0],
       })
       if (r.ok) return { ok: true, ts: typeof r.json.ts === 'string' && SLACK_TS_RE.test(r.json.ts) ? r.json.ts : null }
