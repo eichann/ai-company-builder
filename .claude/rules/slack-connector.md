@@ -197,6 +197,19 @@ switches"), or no longer members. Taking broadcasts in for every member later ne
   and never answered; lookalike hosts / other schemes / paths never opened; refusals as
   sentences from codes; the switch sends `{ feature, on }` to the member's own permission).
 
+## Opening a message in the Slack app (owner FB 2026-12-02)
+
+「Slack で開く」 on a 来た連絡 went to the browser, which then handed over to the app. The declaration
+`BUILTIN_CONNECTORS.slack.appLink` (`shared/core/slack.ts` `slackAppLink` / `isSlackAppLink`) makes
+`slack://channel?team=<T…>&id=<channel>` — Slack documents only the conversation (docs.slack.dev "Deep linking into
+Slack"; no documented form names a message), so a **thread reply** (`thread_ref` ts ≠ `source_ref` ts) keeps the web
+permalink, whose page lands on the message. The workspace is `MySlack.teamId` (`GET /me/slack`: the company app's
+`team_id` while set up, else null; not a secret), read by main's record card (`record-views` `appLinkSpaces`). The
+screen tries the app link first and opens the web page when main refuses it (no Slack app here, `ipc-and-main-process.md`)
+— never both. An older server (no `teamId`) or a malformed id → the web link only. Tests: `client/tests/record-details.test.ts`
+(「…app link only with a well-formed workspace…」), `src/features/records/openOutside.test.ts`, `ipc-app.test.ts`,
+`slack-connector.test.ts` (each company's own workspace).
+
 ## Practice Slack (staging)
 
 `ACB_FAKE_SLACK_URL` (`lib/config.ts` `practiceUpstreamsFrom`, same gates as `ACB_FAKE_GOOGLE_URL`;

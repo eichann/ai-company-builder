@@ -50,7 +50,13 @@ label, a sentence for the admin, the roles it serves (`RoleServing`) and its **o
 (not roles; Google: `drive`, which only a business plugin uses by name), and the **places a scheduled job's
 deliverables may go** (`deliveryPlaces`, owner decision 2026-11-11: a job names `{ connector, kind, ref }`, never a
 service's own field — Google: `drive_folder`, chosen by the responsible person; with its words, the AI routes and app
-tools a run may use for it, and one sentence for the run; `jobs.md` "A deliverable place outside"). The core answers
+tools a run may use for it, and one sentence for the run; `jobs.md` "A deliverable place outside"), and its **desktop-app
+link** (`appLink`, owner FB 2026-12-02; null when none): the app's scheme, its message pointers' prefix, where the member's
+workspace id is read (`space: { path, field }` under `/api/companies/:id`), `forMessage` (the app link for a 来た連絡's
+`source_ref` / `thread_ref`, or null → the web link) and `isAppLink` (exactly those links). The core asks it
+(`appLinkConnectorOf`, `connectorAppLinkFor`, `isConnectorAppLink`), never a service by name; the external-open guard
+lets through only such a link (`ipc-and-main-process.md`). Slack: `slack://channel?team=&id=` (`slack-connector.md`
+"Opening a message in the Slack app"). The core answers
 a place through `composition.ts` `deliveryPlaces` (the connector's own check of the chosen ref), never by importing
 the connector. They are not packages in
 `PLUGINS_DIR`, but are put in and taken out like one, through the connector's existing switches:

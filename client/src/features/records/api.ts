@@ -4,6 +4,7 @@
 import type { ElectronPort } from '../../shared/ipc/electron-api'
 import type { RemovableLink } from '../../../shared/record-views'
 import type { ShareTarget } from '../../../shared/share-wider'
+import type { OpenLink } from '../../../shared/record-details'
 
 /** A record's card, and the records linked to a file (both read from the company server). */
 export type RecordReads = ElectronPort<'getRecordCard' | 'getRecordsForFile'>
@@ -12,11 +13,19 @@ export function getRecordCard(companyId: string, recordId: string, reads: Record
   return reads.getRecordCard(companyId, recordId)
 }
 
-/** Opening the original in the member's browser (Google, Slack): their own permission decides there. */
+/** Opening the original outside ACB: their own permission decides there. */
 export type OutsideLinks = ElectronPort<'openExternal'>
 
-export function openOutside(url: string, links: OutsideLinks = window.electronAPI) {
-  return links.openExternal(url)
+/**
+ * The service's own desktop app first when the link has one (owner FB 2026-12-02: not the browser that then hands
+ * over); main refuses it when no app on this computer takes it, and the web page opens instead.
+ */
+export async function openOutside(link: Pick<OpenLink, 'url' | 'appUrl'>, links: OutsideLinks = window.electronAPI) {
+  if (link.appUrl) {
+    const inApp = await links.openExternal(link.appUrl).catch(() => null)
+    if (inApp?.success) return inApp
+  }
+  return links.openExternal(link.url)
 }
 
 /** `companyPath`: the file's path inside the company folder (`営業部/見積.md`). */

@@ -28,7 +28,12 @@ const liveNotifications = new Set<Notification>()
 
 export const desktopShell: DesktopShell = {
   openPath: (target) => shell.openPath(target),
-  openExternal: (url) => shell.openExternal(url),
+  async openExternal(url) {
+    // Another app's own link (a connector's app link, external-url.ts): refused when no app on this computer takes
+    // it, so the caller opens the web page instead — the OS would otherwise show its "find an app" prompt.
+    if (!/^(https?|mailto):/i.test(url) && !app.getApplicationNameForProtocol(url)) throw new Error('No app opens this link')
+    await shell.openExternal(url)
+  },
   async selectDirectory() {
     const result = await dialog.showOpenDialog({
       properties: ['openDirectory', 'createDirectory'],

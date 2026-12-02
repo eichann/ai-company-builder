@@ -47,3 +47,36 @@ export function isPracticeSlackSecret(value: string): boolean {
   const v = value.trim().replace(/^Bearer\s+/i, '')
   return PRACTICE_SLACK_PREFIXES.some(p => v.startsWith(p))
 }
+
+/** A workspace id as the admin registers it (`T…`; the server's `saveApp` takes only this shape). */
+export const SLACK_TEAM_ID = /^T[A-Z0-9]{2,30}$/
+const SLACK_CONVERSATION_ID = /^[A-Z0-9]{6,20}$/
+const SLACK_TS = /^\d{9,11}\.\d{1,6}$/
+/** Exactly what `slackAppLink` makes: nothing else of the `slack:` scheme is ever handed to the OS. */
+const SLACK_APP_LINK = /^slack:\/\/channel\?team=T[A-Z0-9]{2,30}&id=[A-Z0-9]{6,20}$/
+
+/** The pointer prefix of a message the inbox took in from Slack (`slack:<channel>:<ts>`, server composition/inbox.ts). */
+export const SLACK_POINTER_PREFIX = 'slack:'
+
+function slackPointer(ref: string | null): { channel: string; ts: string } | null {
+  const m = ref?.match(/^slack:([^:]+):([^:]+)$/)
+  return m && SLACK_CONVERSATION_ID.test(m[1]) && SLACK_TS.test(m[2]) ? { channel: m[1], ts: m[2] } : null
+}
+
+/**
+ * 「Slack で開く」 straight in the Slack desktop app, without the browser first (owner FB 2026-12-02): the app's
+ * link to the conversation (DM or channel) of the message `sourceRef`, in workspace `team`. Slack documents only
+ * `slack://channel?team=<TEAM_ID>&id=<CHANNEL_ID>` for a conversation (docs.slack.dev "Deep linking into Slack");
+ * no documented form names one message, so a reply inside a thread — which the conversation alone does not show —
+ * gets null here and keeps the web link (`threadRef` is `slack:<channel>:<thread ts>`). null too for a malformed
+ * pointer or workspace id.
+ */
+export function slackAppLink(sourceRef: string, threadRef: string | null, team: string): string | null {
+  const message = slackPointer(sourceRef)
+  if (!message || !SLACK_TEAM_ID.test(team)) return null
+  const thread = threadRef === null ? null : slackPointer(threadRef)
+  if (threadRef !== null && (!thread || thread.channel !== message.channel || thread.ts !== message.ts)) return null
+  return `slack://channel?team=${team}&id=${message.channel}`
+}
+
+export const isSlackAppLink = (url: string): boolean => SLACK_APP_LINK.test(url)

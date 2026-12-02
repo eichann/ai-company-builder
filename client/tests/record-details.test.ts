@@ -38,6 +38,33 @@ test('a 来た連絡 opens the original in Slack or Gmail only from a well-forme
   }
 })
 
+// Owner FB 2026-12-02: 「Slack で開く」 went through the browser first. With the member's workspace id the message's
+// conversation opens in the desktop app (Slack's documented link names no message); the web link always stays as the
+// fallback; a thread reply, which the conversation alone does not show, an unknown or malformed workspace, or a
+// connector without an app link get no app link.
+test('a 来た連絡 offers its service\'s app link only with a well-formed workspace and never for a thread reply', () => {
+  const incoming = (fields: Record<string, unknown>, spaces: Record<string, string>) => {
+    const d = recordDetailOf({ type: 'interaction', summary: '', fields }, people, null, undefined, spaces)
+    return d?.kind === 'incoming' ? d.open : null
+  }
+  const top = { channel: 'chat', source_ref: 'slack:D0123ABCD:1730800000.123456', thread_ref: 'slack:D0123ABCD:1730800000.123456' }
+  assert.deepEqual(incoming(top, { slack: 'T0DIV123' }), {
+    kind: 'slack', label: 'Slack で開く', url: 'https://slack.com/archives/D0123ABCD/p1730800000123456', appUrl: 'slack://channel?team=T0DIV123&id=D0123ABCD',
+  })
+  assert.equal(incoming({ channel: 'chat', source_ref: top.source_ref }, { slack: 'T0DIV123' })?.appUrl, 'slack://channel?team=T0DIV123&id=D0123ABCD')
+  const reply = { ...top, source_ref: 'slack:D0123ABCD:1730800099.000100' }
+  for (const [fields, spaces] of [
+    [top, {}], [top, { slack: 't0div' }], [top, { slack: 'T0DIV&id=C9' }], [top, { google: 'T0DIV123' }],
+    [reply, { slack: 'T0DIV123' }], [{ ...top, thread_ref: 'slack:C9999999:1730800000.123456' }, { slack: 'T0DIV123' }],
+  ] as Array<[Record<string, unknown>, Record<string, string>]>) {
+    const open = incoming(fields, spaces)
+    assert.ok(open?.url.startsWith('https://slack.com/archives/'), JSON.stringify([fields, spaces]))
+    assert.equal(open?.appUrl, undefined, JSON.stringify([fields, spaces]))
+  }
+  const gmail = incoming({ channel: 'email', source_ref: 'gmail:18c2f0a1b2c3d4e5' }, { slack: 'T0DIV123', google: 'x' })
+  assert.equal(gmail?.appUrl, undefined)
+})
+
 test('a bundle\'s やること by whose turn: 「あなたの番」 only for the member, the checker\'s turn while checked, finished apart', () => {
   const t = (id: string, state: string, fields: Record<string, string>) =>
     ({ id, type: 'task', typeVersion: 9, title: id, summary: '', path: null, state, fields, version: 1, updatedAt: '' })

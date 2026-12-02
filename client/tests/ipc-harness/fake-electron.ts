@@ -107,6 +107,8 @@ export const fake = {
   messageBoxResponses: [] as number[],
   openedPaths: [] as string[],
   openedExternal: [] as string[],
+  /** The schemes (`slack:`) an app on this fake computer takes: app.getApplicationNameForProtocol. */
+  appSchemes: [] as string[],
   paths: {} as Record<string, string>,
   /** safeStorage.isEncryptionAvailable(); tests switch it off to see the refusal. */
   encryptionAvailable: true,
@@ -148,6 +150,7 @@ export const app = {
     return p
   },
   getAppPath: () => fake.paths.appPath ?? process.cwd(),
+  getApplicationNameForProtocol: (url: string) => (fake.appSchemes.some(s => url.startsWith(s)) ? 'Fake App' : ''),
 }
 
 export const dialog = {

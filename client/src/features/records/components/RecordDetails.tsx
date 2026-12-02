@@ -20,7 +20,7 @@ function when(at: string | null): string | null {
 }
 
 export function OpenButton({ link }: { link: OpenLink }) {
-  return <button type="button" onClick={() => void openOutside(link.url)} className={SMALL_BUTTON}>{OPEN_ICON[link.kind]}{link.label}</button>
+  return <button type="button" onClick={() => void openOutside(link)} className={SMALL_BUTTON}>{OPEN_ICON[link.kind]}{link.label}</button>
 }
 
 function Section({ kind, title, children }: { kind?: 'decision' | 'task'; title: string; children: ReactNode }) {

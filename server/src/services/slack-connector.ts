@@ -133,6 +133,8 @@ export function createSlackConnector(deps: SlackConnectorDeps) {
       featuresOff: grant?.status === 'active' ? slackFeaturesOf(grant.scopes).filter(f => grant.featuresOff.includes(f)) : [],
       practice: deps.practiceSlack === true,
       seen: SLACK_FEATURES.filter(f => companyData.forCompany(member.companyId).connectors.setupSeen('slack', member.userId).includes(f)),
+      // 「Slack で開く」 in the desktop app (owner FB 2026-12-02): only the company's own workspace, only while set up.
+      teamId: slackData.forCompany(member.companyId).app()?.teamId ?? null,
     }
   }
 

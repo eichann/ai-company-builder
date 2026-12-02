@@ -21,7 +21,7 @@ export const OPEN_ICON: Record<OpenLink['kind'], ReactNode> = {
 
 /** A meeting's documents and calendar day, as one group of 「つながっているもの」. */
 export function meetingOpenRows(m: MeetingDetailView): LinkedRow[] {
-  return m.opens.map(l => ({ key: `open:${l.kind}`, name: 'Google で開く', kind: 'other', icon: OPEN_ICON[l.kind], label: l.label, onOpen: () => void openOutside(l.url) }))
+  return m.opens.map(l => ({ key: `open:${l.kind}`, name: 'Google で開く', kind: 'other', icon: OPEN_ICON[l.kind], label: l.label, onOpen: () => void openOutside(l) }))
 }
 
 export function recordRow(record: RecordViewSummary, linkLabel?: string): LinkedRow {
