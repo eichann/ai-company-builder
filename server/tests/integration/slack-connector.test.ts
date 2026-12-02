@@ -468,12 +468,18 @@ describe('a reply\'s @name as Slack\'s mention (the reading side turned back, ne
   it('unknown, ambiguous or partial names stay text; a shorter name never stands in for an ambiguous longer one', () => {
     for (const t of ['@安藤 お願いします', '@ando_kokix', '@ando_koki_2', '@佐藤次郎さん', '@佐藤君子さん', '@佐藤氏家', '@佐藤さんX', '@Kenji', '@Ken Sato 了解', '@Ken Satoh']) expect(m(t)).toBe(t)
     expect(m('@Ken, @Ken Sato')).toBe('<@U0KEN>, @Ken Sato')
+    // The next word is the rest of someone else's name: not a thread member's mention.
+    for (const t of ['@Ken Tanaka', '@佐藤 花子さん', '@佐藤 花子様にも']) expect(m(t)).toBe(t)
+    expect(m('@佐藤 さん、@Ken please')).toBe('<@U0SATO> さん、<@U0KEN> please')
   })
 
   it('code, Slack markup, links, addresses and @channel / @here stay as written', () => {
     for (const t of ['`@佐藤`', '```\n@佐藤 x\n```', 'sato@佐藤.example', 'https://x.example/@佐藤', '<@U0OTHER>', '@here @channel @everyone', 'a@ando_koki']) expect(m(t)).toBe(t)
     expect(slackMentionsOf('@here', [{ id: 'U0H', name: 'here' }])).toBe('@here')
     expect(m('`@佐藤` @佐藤')).toBe('`@佐藤` <@U0SATO>')
+    // An unclosed `<` or a stray `>`: a mention's `>` would close it into live markup → nothing converted.
+    for (const t of ['<!channel|@佐藤', '<!here\n@佐藤', '@佐藤 > 1', '<@U0SATO> と @佐藤 と <!here']) expect(m(t)).toBe(t)
+    expect(m('<@U0SATO> と @佐藤')).toBe('<@U0SATO> と <@U0SATO>')
   })
 })
 
@@ -502,6 +508,24 @@ describe('a reply into a thread: @name of someone of the thread', () => {
     fake.seed.threads![0].messages.push({ ts: '1793500001.000100', user: 'U0OUT', text: 'ok' })
     expect((await chat().reply('c1', 'u1', ref, '@二宮 二郎 確認します')).ok).toBe(true)
     expect(fake.posted.map(p => p.text)).toEqual(['@二宮 二郎 確認します', '@二宮 二郎 確認します'])
+  })
+
+  it('a thread longer than one read, or more than 30 people: who is who cannot be told, sent as written', async () => {
+    expect((await allow('c1', 'u1', 'U0ONE')).granted).toBe(true)
+    fake.seed.threads![0].hasMore = true
+    expect((await chat().reply('c1', 'u1', ref, '@二宮 二郎 確認します')).ok).toBe(true)
+    fake.seed.threads![0].hasMore = false
+    // 31 people, every one with a name: the two of the thread and 29 more mentioned — the count alone stops it.
+    fake.seed.users.push(...Array.from({ length: 29 }, (_, i) => ({ id: `U0P${String(i).padStart(2, '0')}`, email: `p${i}@div.example`, teamId: 'T0DIV', name: `人${i}` })))
+    const many = Array.from({ length: 29 }, (_, i) => `<@U0P${String(i).padStart(2, '0')}>`).join(' ')
+    const crowd = { ts: '1793500001.000100', user: 'U0ONE', text: many }
+    fake.seed.threads![0].messages.push(crowd)
+    expect((await chat().reply('c1', 'u1', ref, '@二宮 二郎 確認します')).ok).toBe(true)
+    expect(fake.posted.map(p => p.text)).toEqual(['@二宮 二郎 確認します', '@二宮 二郎 確認します'])
+    // One fewer (30, the replies posted above are of U0ONE too): converted, so the count is what stopped it.
+    crowd.text = many.split(' ').slice(1).join(' ')
+    expect((await chat().reply('c1', 'u1', ref, '@二宮 二郎 確認します')).ok).toBe(true)
+    expect(fake.posted.at(-1)?.text).toBe('<@U0TWO> 確認します')
   })
 
   it('names that do not come in time: sent as written once the wait is over (the send is never held long)', async () => {

@@ -30,7 +30,8 @@ export interface FakeSlackApp { clientId: string; clientSecret: string; signingS
 
 /** A thread's messages in a channel of a workspace (conversations.replies); the root is the one whose ts is the thread's. */
 export interface FakeSlackMessage { ts: string; user: string; text: string; subtype?: string; bot_id?: string }
-export interface FakeSlackThread { teamId: string; channel: string; ts: string; messages: FakeSlackMessage[] }
+/** `hasMore`: Slack says there are more messages than it answered. */
+export interface FakeSlackThread { teamId: string; channel: string; ts: string; messages: FakeSlackMessage[]; hasMore?: boolean }
 /** A channel's own messages (conversations.history), e.g. a DM; `teamId` is the workspace that reads it. */
 export interface FakeSlackChannel { teamId: string; channel: string; messages: FakeSlackMessage[] }
 export interface FakeSlackSeed { users: FakeSlackUser[]; apps: FakeSlackApp[]; threads?: FakeSlackThread[]; channels?: FakeSlackChannel[] }
@@ -200,7 +201,7 @@ export function createFakeSlack(seed: FakeSlackSeed = defaultSlackSeed()) {
     const thread = (seed.threads ?? []).find(t => t.teamId === team && t.channel === f.channel && (t.ts === f.ts || t.messages.some(m => m.ts === f.ts)))
     // A thread nobody seeded reads as empty (the connector's switch tests only need the call to pass).
     if (!thread) return c.json({ ok: true, messages: [] })
-    return c.json({ ok: true, messages: thread.messages.map(m => ({ type: 'message', ...withTeam(m), thread_ts: thread.ts })), has_more: false })
+    return c.json({ ok: true, messages: thread.messages.map(m => ({ type: 'message', ...withTeam(m), thread_ts: thread.ts })), has_more: thread.hasMore === true })
   })
 
   app.post('/api/conversations.history', async c => {

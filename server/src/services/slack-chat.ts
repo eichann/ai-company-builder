@@ -109,6 +109,11 @@ const JOINERS = new Set(['_', '.', '-', "'"])
  */
 const HONORIFICS = ['さん', 'さま', '様', 'くん', '君', 'ちゃん', '氏', '殿']
 const NAME_GOES_ON_RE = /^(?!\p{Script=Hiragana})[\p{L}\p{N}\p{M}]/u
+/**
+ * After a space, the rest of a longer name of someone else (`@Ken Tanaka` for Ken, `@佐藤 花子さん`
+ * for 佐藤): a capitalised word, or a word with an honorific right after it.
+ */
+const NAME_CONTINUES_RE = /^[\s\u3000]+(?:[A-Z][a-z]|[\p{L}\p{N}\p{M}]+(?:さん|さま|様|くん|君|ちゃん|氏|殿))/u
 const BROADCASTS = new Set(['channel', 'here', 'everyone'])
 
 /**
@@ -118,7 +123,9 @@ const BROADCASTS = new Set(['channel', 'here', 'everyone'])
  *   never stands in for it: `@Ken Sato` is not `@Ken`);
  * - the name must end there: followed by the end, a space, a punctuation mark or a Japanese
  *   honorific (`@佐藤さん`), not by more of a word (`@佐藤次郎`, `@佐藤君子`, `@ando_koki` for `ando`);
- * - not inside code, Slack markup, a link or an address, nor glued to a word before it;
+ * - not when the next word looks like the rest of someone else's name (`@Ken Tanaka`, `@佐藤 花子さん`);
+ * - not inside code, Slack markup, a link or an address, nor glued to a word before it; nothing at
+ *   all when a `<` or `>` is left outside those (a mention must never close the member's markup);
  * - never `@channel` / `@here` / `@everyone`.
  * `people`: every person of the thread with the name Slack shows for them (as `slackUserName` makes it).
  */
@@ -135,6 +142,7 @@ export function slackMentionsOf(text: string, people: readonly { id: string; nam
 
   const ends = (rest: string): boolean => {
     if (rest === '') return true
+    if (NAME_CONTINUES_RE.test(rest)) return false
     const honorific = HONORIFICS.find(h => rest.startsWith(h))
     if (honorific) return !NAME_GOES_ON_RE.test(rest.slice(honorific.length))
     const c = rest[0]
@@ -163,14 +171,18 @@ export function slackMentionsOf(text: string, people: readonly { id: string; nam
     return out + part.slice(i)
   }
 
-  let out = ''
+  const parts: { free: string; before: string; kept: string }[] = []
   let last = 0
   for (const m of text.matchAll(UNTOUCHED_RE)) {
     const start = m.index ?? 0
-    out += convert(text.slice(last, start), last > 0 ? text[last - 1] : '') + m[0]
+    parts.push({ free: text.slice(last, start), before: last > 0 ? text[last - 1] : '', kept: m[0] })
     last = start + m[0].length
   }
-  return out + convert(text.slice(last), last > 0 ? text[last - 1] : '')
+  parts.push({ free: text.slice(last), before: last > 0 ? text[last - 1] : '', kept: '' })
+  // An unclosed `<` (or a stray `>`) outside the kept parts: a mention's `>` could close Slack markup
+  // the member approved as inert text (`<!channel|@佐藤` → `<!channel|<@U…>`), so nothing is converted.
+  if (parts.some(p => /[<>]/.test(p.free))) return text
+  return parts.map(p => convert(p.free, p.before) + p.kept).join('')
 }
 
 const TEAM_RE = /^[TE][A-Z0-9]{2,30}$/
