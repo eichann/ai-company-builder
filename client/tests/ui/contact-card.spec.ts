@@ -80,6 +80,29 @@ test('what the member wrote in the reply box is what is sent: the edit is saved 
   await expect(page.locator('#acted')).toHaveText(`send sha256:${'c4'.repeat(32)}`)
 })
 
+test('a draft changed elsewhere while the card is open: an untouched box shows the new text and the next ［送る］ sends that version as it is; an edited box is kept and the member is told (Codex review)', async ({ page }) => {
+  const state = await openPreview(page, 'inbox', { contact: 'draft', changed: '1' })
+  await openCard(page)
+  const box = card(page).getByRole('textbox', { name: '返事の本文' })
+  await card(page).getByRole('button', { name: '送る', exact: true }).click()
+  await expect(box).toHaveValue(/見積は明日お送りします/)
+  await card(page).getByRole('button', { name: '送る', exact: true }).click()
+  // No edit of the old text over the new version: the new version is sent as it is.
+  await expect(page.locator('#acted')).toHaveText(`send sha256:${'c4'.repeat(32)}|send sha256:${'e6'.repeat(32)}`)
+  expectNoPageErrors(state)
+
+  await openPreview(page, 'inbox', { contact: 'draft', changed: '1' })
+  await openCard(page)
+  // The member's own edit meets the newer version: kept in the box, told, and only the next press sends it (as an edit on
+  // the version now shown).
+  await box.fill('鈴木様\n\n見積は木曜日にお送りします。')
+  await card(page).getByRole('button', { name: '送る', exact: true }).click()
+  await expect(card(page).getByRole('status')).toContainText('箱には、あなたが直した文を残しています')
+  await expect(box).toHaveValue(/木曜日/)
+  await card(page).getByRole('button', { name: '送る', exact: true }).click()
+  await expect(page.locator('#acted')).toHaveText(`edit {"expectedVersion":2,"body":"鈴木様\\n\\n見積は木曜日にお送りします。"}|edit {"expectedVersion":3,"body":"鈴木様\\n\\n見積は木曜日にお送りします。"}|send sha256:${'d5'.repeat(32)}`)
+})
+
 test('the message is shown only to someone who may read the 連絡: the server\'s 404 draws nothing, a reading turned off says why (small-fix memo 51)', async ({ page }) => {
   const state = await openPreview(page, 'inbox', { contact: 'draft', reader: 'no' })
   await openCard(page)

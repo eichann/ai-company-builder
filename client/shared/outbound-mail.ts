@@ -39,6 +39,7 @@ export const MAIL_WORDS = {
   replyBoxLabel: '返事（ここで直せます。送るのは、この文です）',
   replyBoxName: '返事の本文',
   editRecipients: '宛先・件名を直す',
+  replyBoxChangedKept: '下書きがほかの所（AI など）で変わりました。箱には、あなたが直した文を残しています。このまま［送る］と、箱の文で送ります。',
   confirmTitle: '送る前に、もう一度確かめてください',
   confirmNote: '中身が変わっていないことを確かめて送ります。送ったメールは取り消せません。',
   confirmSend: 'この内容で送る',

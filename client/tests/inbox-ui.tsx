@@ -288,10 +288,18 @@ function Preview() {
     // The contact's reply box: an edit is a new version (a new hash); the send says which hash it carried.
     updateOutboundMail: async (_companyId, id, edit) => {
       setActed(a => [a, `edit ${JSON.stringify(edit)}`].filter(Boolean).join('|'))
+      if (params.get('changed') === '1' && edit.expectedVersion === contactDraft.version) {
+        return { success: false, offline: false, code: 'VERSION_CONFLICT', error: 'ほかの所で変わりました。', draft: { ...contactDraft, version: 3, hash: `sha256:${'e6'.repeat(32)}`, body: '鈴木様\n\n見積は明日お送りします。\n\n阿部' } }
+      }
       return { success: true, draft: { ...contactDraft, id, version: edit.expectedVersion + 1, body: edit.body ?? contactDraft.body, hash: `sha256:${'d5'.repeat(32)}` } }
     },
     sendOutboundMail: async (_companyId, id, hash) => {
       if (id !== CONTACT_DRAFT_ID) { setActed('send'); return { success: false, offline: true, error: '（見本）' } as never }
+      // `&changed=1`: the AI rewrote the draft while the card was open — the first send is refused with the new version.
+      if (params.get('changed') === '1' && hash === contactDraft.hash) {
+        setActed(x => [x, `send ${hash}`].filter(Boolean).join('|'))
+        return { success: false, offline: false, code: 'CONTENT_CHANGED', error: '内容が変わりました。もう一度確かめてください。', draft: { ...contactDraft, version: 3, hash: `sha256:${'e6'.repeat(32)}`, body: '鈴木様\n\n見積は明日お送りします。\n\n阿部' } }
+      }
       setActed(a => [a, `send ${hash}`].filter(Boolean).join('|'))
       return { success: true, outcome: 'sent', draft: { ...contactDraft, state: 'sent', sentAt: '2026-12-01T02:10:00Z', providerMessageId: 'gm-2' } }
     },

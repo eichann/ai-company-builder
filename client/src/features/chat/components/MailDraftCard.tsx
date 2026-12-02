@@ -154,9 +154,21 @@ export const MailDraftCard = memo(function MailDraftCard({ card, outbound = mail
   // An earlier send on the same source (the server's 409): shown above the send, with a reason box.
   const [earlier, setEarlier] = useState<MailAlreadySent | null>(null)
   const [resendReason, setResendReason] = useState('')
+  // The reply box: the saved body its text started from, so a change of the member's is told from one made elsewhere.
+  const [boxFrom, setBoxFrom] = useState(draft.body ?? '')
 
   const failed = (r: Extract<OutboundMailResult, { success: false }>) => {
     if (r.draft) setDraft(r.draft)
+    // The draft changed elsewhere (the AI, another window; Codex review): an untouched box shows the new text, so a second
+    // press never sends the old one unseen; the member's own edit is kept and they are told what ［送る］ will send.
+    const changedElsewhere = replyBox && r.draft && (r.draft.body ?? '') !== boxFrom
+    if (changedElsewhere && r.draft) {
+      const fresh = r.draft.body ?? ''
+      const kept = body !== boxFrom
+      if (!kept) setBody(fresh)
+      setBoxFrom(fresh)
+      if (kept) { setNotice({ tone: 'warn', text: MAIL_WORDS.replyBoxChangedKept }); return }
+    }
     if (r.needsGoogleConsent === 'mail') setNeedsConsent(true)
     if (r.code === 'CONTENT_CHANGED') setStep('view')
     // The reply box has no confirm step of its own: the earlier send and its reason box are shown in that step.
@@ -198,6 +210,7 @@ export const MailDraftCard = memo(function MailDraftCard({ card, outbound = mail
   const edit = slack ? { expectedVersion: draft.version, body } : { expectedVersion: draft.version, toRefs: to, ccRefs: cc, subject, body }
   const save = () => run(() => outbound.updateOutboundMail(card.companyId, draft.id, edit, card.conversationId ?? undefined), r => {
     setDraft(r.draft)
+    setBoxFrom(r.draft.body ?? '')
     setStep('view')
     setNotice({ tone: 'ok', text: '下書きを保存しました。' })
   })
@@ -230,11 +243,12 @@ export const MailDraftCard = memo(function MailDraftCard({ card, outbound = mail
     setNotice(null)
     try {
       let shown = draft
-      if (body !== (draft.body ?? '')) {
+      if (body !== boxFrom || body !== (draft.body ?? '')) {
         const saved = await outbound.updateOutboundMail(card.companyId, draft.id, { expectedVersion: draft.version, body }, card.conversationId ?? undefined)
         if (!saved.success) { failed(saved); return }
         shown = saved.draft
         setDraft(shown)
+        setBoxFrom(shown.body ?? '')
       }
       // A new mail that may wait for an answer is chosen in the confirm step (only a new mail is offered it: outbound-mail.md).
       if (shown.awaitReply) {

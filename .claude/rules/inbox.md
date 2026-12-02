@@ -539,7 +539,7 @@ pressing each record's own action.
   opened in place; **nothing stored, nothing logged**, no new route or column), then 返事 with **the draft as an editable
   reply box** (`renderContactDraft` → `PreparedMailCard replyBox`: the body edited where it is shown, ［送る］ the one
   primary button — a changed body is saved as a new version first and the send carries that version's hash, so what the
-  box holds is what goes; the server's send checks are unchanged; ［宛先・件名を直す］ and ［捨てる］ beside it; a new mail
+  box holds is what goes; the server's send checks are unchanged; a draft changed elsewhere meanwhile (the AI) → an untouched box shows the new text, an edited one is kept and the member told, never the old text sent unseen; ［宛先・件名を直す］ and ［捨てる］ beside it; a new mail
   that may wait for an answer, or an earlier send on the same source, still goes through the confirm step), ［ほかで返した］
   and 「…」 as before, then the やること and ［経緯を見る］. Sent (known result) or thrown away → the contact is read again and
   the next row comes (`onFinished(null)`: nothing to take back). Tests: `contactModel.test.ts` 「drafts shown in the
