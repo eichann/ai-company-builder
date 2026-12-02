@@ -4,7 +4,7 @@
  * never the ledger, never stored. A settled notice leaves the inbox's あなた待ち (and the title bar's number) and shows
  * under できた・未確認; it is not marked read, and nothing changes on the server (`notifications.md` "Settled notices").
  *
- * One table, only the clear kinds. Any other kind — one asking the requester for something, a kind this build does not
+ * One table, only the clear kinds (a due of something finished joined them on 2026-12-02, memo 59). Any other kind — one asking the requester for something, a kind this build does not
  * know — never settles (the safe side), and a state that could not be read never settles either.
  */
 /** What the server read now about the thing a notice tells of. Absent or null = not known. */
@@ -15,6 +15,11 @@ export interface NoticeSubjectNow {
   occurrenceState?: string | null
   /** `job_paused`: the job's state now. */
   jobState?: string | null
+  /**
+   * `due_tomorrow` / `overdue`: whether the record is in a final state of its type now (done, cancelled, a 連絡 closed…).
+   * null = its state could not be read.
+   */
+  recordFinal?: boolean | null
 }
 
 /** A meeting someone already took up (minutes.md): every state but `arrived` and `failed`. */
@@ -33,6 +38,10 @@ export const NOTICE_SETTLE_RULES = {
   job_expired: (now: NoticeSubjectNow) => ranAfterwards(now.occurrenceState),
   // 「止めました」: the job runs again. A job retired, or paused again for another reason, stays (the safe side).
   job_paused: (now: NoticeSubjectNow) => now.jobState === 'active',
+  // 「明日が期限」 / 「期限を過ぎています」 (owner decision 2026-12-02, memo 59): the thing reached a final state of its type
+  // (done, cancelled, a 返事のお願い closed…) — a due of something finished asks nothing. Not finished, or not read: stays.
+  due_tomorrow: (now: NoticeSubjectNow) => now.recordFinal === true,
+  overdue: (now: NoticeSubjectNow) => now.recordFinal === true,
 } as const
 
 export type SettlingNoticeKind = keyof typeof NOTICE_SETTLE_RULES

@@ -428,6 +428,31 @@ describe('noticing one’s own turn without Slack (owner decision 2026-11-03)', 
     expect(ofKind('u-bob', 'due_tomorrow')).toEqual([])
   })
 
+  it('「明日が期限」 and 「期限を過ぎています」 settle once the thing is finished (memo 59), never read or rewritten', async () => {
+    nowMs = jst('2026-11-02T10:00')
+    const t = await startedTask({ title: '見積書', due: '2026-11-05' })
+    nowMs = jst('2026-11-04T09:00')
+    notices.sweep('a', 500)
+    expect(ofKind('u-bob', 'due_tomorrow')).toMatchObject([{ recordId: t.id, read: false }])
+    expect(ofKind('u-bob', 'due_tomorrow')[0].settled).toBeUndefined()
+    // The next business morning after the due: the requester's 「期限を過ぎています」, not settled while open.
+    nowMs = jst('2026-11-06T09:00')
+    expect(ofKind('u-alice', 'overdue')).toMatchObject([{ recordId: t.id, read: false }])
+    expect(ofKind('u-alice', 'overdue')[0].settled).toBeUndefined()
+    const unread = { bob: list('u-bob').unread, alice: list('u-alice').unread }
+    const before = conn.prepare('SELECT id, kind, read_at, dedupe_key FROM notifications ORDER BY id').all()
+    // Finished (cancelled, a final state of the task): both settle — not read, nothing written.
+    ok(await engine.act(m('u-alice'), HUMAN, t.id, 'cancel', { expectedVersion: 2, note: '不要になりました' }))
+    const after = conn.prepare('SELECT id, kind, read_at, dedupe_key FROM notifications ORDER BY id').all() as Array<{ kind: string }>
+    expect(ofKind('u-bob', 'due_tomorrow')).toMatchObject([{ read: false, settled: true }])
+    expect(ofKind('u-alice', 'overdue')).toMatchObject([{ read: false, settled: true }])
+    // The cancel wrote its own notices; the due ones were not touched (same rows, still unread).
+    expect(after.filter(r => r.kind === 'due_tomorrow' || r.kind === 'overdue'))
+      .toEqual((before as Array<{ kind: string }>).filter(r => r.kind === 'due_tomorrow' || r.kind === 'overdue'))
+    expect(list('u-bob').unread).toBeGreaterThanOrEqual(unread.bob)
+    expect(list('u-alice').unread).toBeGreaterThanOrEqual(unread.alice)
+  })
+
   it('being asked: once per assignment — by a person, by someone’s AI, and when the own AI hands over', async () => {
     const bobPc = subscribe('a', 'u-bob')
     // A person asks.
