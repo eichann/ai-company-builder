@@ -115,6 +115,12 @@ export interface WebhookRepository {
   pollCursor(pluginId: string, connectionId: string, poll: string): string | null
   /** Move the cursor (after the page's events were saved). */
   setPollCursor(pluginId: string, connectionId: string, poll: string, cursor: string, at: string): void
+  /** A declared poll's last run, whatever its end (null: never run). */
+  pollRun(pluginId: string, connectionId: string, poll: string): { polledAt: string; ended: string } | null
+  /** Keep a run's time and end. */
+  setPollRun(pluginId: string, connectionId: string, poll: string, at: string, ended: string): void
+  /** Whether a declared poll of the connector's connection last ended in a failure (the service refused, an expired cursor). */
+  pollFailing(pluginId: string, connectionId: string): boolean
 }
 
 /**

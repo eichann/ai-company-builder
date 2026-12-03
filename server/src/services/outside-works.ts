@@ -187,6 +187,8 @@ export function createOutsideWorks(deps: OutsideWorkDeps) {
     if (!active.ok) return 'plugin-not-running'
     const kind = own(active.plugin.manifest.works, work)
     if (!kind || !responsibleAllowed(companyId, pluginId, active.plugin.manifest, kind, route.responsibleUserId)) return 'responsible-not-allowed'
+    // The connector's events list could not be read last time (nothing new comes in until it can).
+    if (companyData.forCompany(companyId).webhooks.pollFailing(active.plugin.connectorId, active.plugin.connectionId)) return 'poll-failed'
     return capReached(companyId, pluginId, work, route) ? 'daily-cap-reached' : null
   }
 
@@ -618,10 +620,16 @@ export function createOutsideWorks(deps: OutsideWorkDeps) {
       // Asked of the runs themselves (never the oldest open works first: unclaimed ones would hide a later overdue run).
       for (const w of store.overdueRunWorks(new Date(clock.nowMs() - OUTSIDE_WORK_RUN_LIMIT_MS).toISOString(), LIST_LIMIT)) endForTime(companyId, w.id)
       let made = 0
-      for (const route of store.routes()) {
-        if (!route.enabled) continue
-        const active = await plugins.active(companyId, route.pluginId)
+      for (const listed of store.routes()) {
+        if (!listed.enabled) continue
+        const active = await plugins.active(companyId, listed.pluginId)
         if (!active.ok) continue
+        // Read again after the await (a person may have turned it off and on meanwhile): from here to the last event
+        // it is one synchronous stretch. Events that happened outside before it was turned on never start a work,
+        // however many pages of them a poll brings in later (owner decision 2026-12-03: 途中から).
+        const route = store.route(listed.pluginId, listed.work)
+        if (!route?.enabled) continue
+        store.markBeforeStart(route.connectorId, route.startOn, route.enabledAt)
         const kind = own(active.plugin.manifest.works, route.work)
         if (!kind || kind.startOn.length === 0 || !responsibleAllowed(companyId, route.pluginId, active.plugin.manifest, kind, route.responsibleUserId)) continue
         const plugin = active.plugin

@@ -121,6 +121,20 @@ export function sqliteWebhookRepository(conn: Database.Database, companyId: stri
         .get(companyId, pluginId, connectionId, poll) as { cursor: string } | undefined
       return r?.cursor ?? null
     },
+    pollRun(pluginId, connectionId, poll) {
+      const r = conn.prepare('SELECT polled_at AS polledAt, ended FROM outside_poll_runs WHERE company_id = ? AND plugin_id = ? AND connection_id = ? AND poll = ?')
+        .get(companyId, pluginId, connectionId, poll) as { polledAt: string; ended: string } | undefined
+      return r ?? null
+    },
+    pollFailing(pluginId, connectionId) {
+      return conn.prepare(`SELECT 1 FROM outside_poll_runs WHERE company_id = ? AND plugin_id = ? AND connection_id = ? AND ended IN ('failed', 'cursor-expired') LIMIT 1`)
+        .get(companyId, pluginId, connectionId) !== undefined
+    },
+    setPollRun(pluginId, connectionId, poll, at, ended) {
+      conn.prepare(`INSERT INTO outside_poll_runs (company_id, plugin_id, connection_id, poll, polled_at, ended) VALUES (?, ?, ?, ?, ?, ?)
+          ON CONFLICT(company_id, plugin_id, connection_id, poll) DO UPDATE SET polled_at = excluded.polled_at, ended = excluded.ended`)
+        .run(companyId, pluginId, connectionId, poll, at, ended)
+    },
     setPollCursor(pluginId, connectionId, poll, cursor, at) {
       conn.prepare(`INSERT INTO outside_poll_cursors (company_id, plugin_id, connection_id, poll, cursor, updated_at) VALUES (?, ?, ?, ?, ?, ?)
           ON CONFLICT(company_id, plugin_id, connection_id, poll) DO UPDATE SET cursor = excluded.cursor, updated_at = excluded.updated_at`)

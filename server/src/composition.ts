@@ -974,6 +974,8 @@ export function createServices(conn: Database.Database, brokerCipher: BrokerCiph
       // Received webhook events past their 30 days (webhooks.md), whether new ones arrive or not: every company.
       expireWebhookEvents: companyId => connectorsLane.webhooks.expire(companyId),
       // Received events of a kind of work's `start_on` become works for its responsible member (outside-works.md): no AI.
+      // A connector's declared events list, read when due (outside-works.md "Reading the events list"): no AI.
+      pollOutsideEvents: companyId => outsidePolls.runDue(companyId),
       routeOutsideEvents: companyId => outsideWorks.routeEvents(companyId),
       // The holding place's retention (private-folders.md "Holding: the member's upload"): every company.
       // First a take-in a stopped process left halfway is settled (private-folders.md "Holding: review").

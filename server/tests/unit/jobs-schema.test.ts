@@ -113,6 +113,7 @@ const LATER_TABLES = [
   'outside_events',
   // outside-works.md: the server's cursor of a connector's events list; outside works and their writes.
   'outside_poll_cursors',
+  'outside_poll_runs',
   'outside_works',
   'outside_work_writes',
   'outside_work_routes',
