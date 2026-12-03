@@ -42,6 +42,8 @@ const INPUT_NAME_RE = /^[a-z][a-z0-9_]{0,63}$/
 const INPUT_KINDS: readonly string[] = ['text', 'number', 'boolean', 'date']
 /** More inputs than any draft needs: a longer list is not a write this app builds a tool for. */
 export const WRITE_INPUTS_MAX = 100
+/** The most of an input's label given to the AI as its description. */
+const LABEL_SHOWN_MAX = 200
 
 /**
  * The write's inputs from the claim's answer (`write.inputs`), strictly: anything malformed and the whole shape is
@@ -58,9 +60,11 @@ export function parseOutsideWorkWriteShape(data: unknown): OutsideWorkWriteInput
     if (typeof raw !== 'object' || raw === null) return null
     const { name, label, kind, required, choices, min, max } = raw as Record<string, unknown>
     if (typeof name !== 'string' || !INPUT_NAME_RE.test(name) || seen.has(name)) return null
-    if (label !== null && (typeof label !== 'string' || label.length === 0 || label.length > 100)) return null
+    if (label !== null && typeof label !== 'string') return null
     if (typeof kind !== 'string' || !INPUT_KINDS.includes(kind) || typeof required !== 'boolean') return null
-    const input: OutsideWorkWriteInput = { name, label, kind: kind as OutsideWorkWriteInput['kind'], required }
+    // The label only describes the input to the AI: a long one is cut (the declaration bounds it nowhere), never refused.
+    const shown = typeof label === 'string' && label.trim() !== '' ? label.slice(0, LABEL_SHOWN_MAX) : null
+    const input: OutsideWorkWriteInput = { name, label: shown, kind: kind as OutsideWorkWriteInput['kind'], required }
     if (choices !== undefined) {
       if (kind !== 'text' || !Array.isArray(choices) || choices.length === 0 || choices.length > CALL_INPUT_CHOICES_MAX) return null
       if (!choices.every(c => typeof c === 'string' && c.length > 0 && c.length <= CALL_INPUT_CHOICE_LENGTH_MAX)) return null

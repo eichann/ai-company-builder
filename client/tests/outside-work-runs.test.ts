@@ -6,7 +6,7 @@ import assert from 'node:assert/strict'
 import { createOutsideWorkRuns, parseOutsideWorkTurns } from '../electron/features/ai-turns/outside-work-runs'
 import { createOutsideWorkTools } from '../electron/features/ai-turns/outside-work-tools'
 import { aiTurnQueue } from '../shared/ai-turn-steps/registry'
-import { OUTSIDE_WORK_TOOLS, outsideWorkCandidate } from '../shared/ai-turn-steps/outside-work'
+import { OUTSIDE_WORK_TOOLS, outsideWorkCandidate, parseOutsideWorkWriteShape } from '../shared/ai-turn-steps/outside-work'
 import type { RecordTurnAccess } from '../electron/records/api'
 
 const CO = 'co-1'
@@ -143,6 +143,11 @@ test("the AI is stopped a minute before the run's 15 minutes (counted on the ser
   await late.runs.turns(CO)
   assert.deepEqual(await late.runs.claim(CO, 'ow:w1', 'conv-2'), { claimed: false, reason: 'unavailable' })
   assert.deepEqual(late.finished, [{ key: 'ow:w1', failure: { class: 'bad-input', code: 'TIME_LIMIT' } }])
+})
+
+test("a write input's long label is cut for the AI's description, never a reason to start nothing", () => {
+  const parsed = parseOutsideWorkWriteShape({ write: { inputs: [{ name: 'body', label: 'あ'.repeat(500), kind: 'text', required: true }] } })
+  assert.equal(parsed?.[0].label?.length, 200)
 })
 
 test("no write shape in the claim's answer (an older server, a malformed one): nothing starts, the run is given back", async () => {
