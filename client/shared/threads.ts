@@ -21,6 +21,8 @@ export const THREAD_WORDS = {
   more: 'これより前のメッセージは省いています。',
   mine: 'あなた',
   someone: 'Slack の人',
+  /** After the sender's name: the server judged them outside the company (`ThreadMessageView.external`). */
+  outsider: '（社外）',
   truncated: '（長いため、途中まで）',
   replies: '返事の下書き',
 } as const
@@ -38,7 +40,14 @@ function readMessage(x: unknown): ThreadMessageView | null {
   return {
     id, text, fromName: str(m.fromName, 200), fromAddress: str(m.fromAddress, 320), to: strList(m.to), cc: strList(m.cc),
     at: str(m.at, 40), subject: str(m.subject, 1000), truncated: m.truncated === true, mine: m.mine === true,
+    // Additive: an older server sends none (no mark). Only a strict boolean is kept.
+    ...(typeof m.external === 'boolean' ? { external: m.external } : {}),
   }
+}
+
+/** Show 「（社外）」 after the sender: the server said the sender is outside the company (never the member's own). */
+export function isOutsider(m: ThreadMessageView): boolean {
+  return !m.mine && m.external === true
 }
 
 /** A thread from the server, validated (null when malformed). */

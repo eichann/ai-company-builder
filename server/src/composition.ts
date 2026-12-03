@@ -793,6 +793,7 @@ export function createServices(conn: Database.Database, brokerCipher: BrokerCiph
     readsIncoming: readIncoming.on,
     // The inbox (lane B) is built below: called only after construction.
     internalDomains: companyId => inboxLane.inbox.internalDomains(companyId),
+    insideAddress: (companyId, address) => inboxLane.inbox.insideAddress(companyId, address),
     recordCall: (companyId, userId, e) => {
       try {
         agentEvents.recordServerEvent(companyId, userId ?? 'acb:slack-bot', {

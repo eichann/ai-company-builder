@@ -12,7 +12,9 @@
  *   References from the thread, recipients only from the thread (source `thread`), the member
  *   left out; the draft is owner-only like its 連絡; no new やりとり, the inbox hears it;
  * - a Slack reply goes into the thread (thread_ts) as the member, body only (no recipients),
- *   only with 返事を送る on, once; the AI cannot send either (no route).
+ *   only with 返事を送る on, once; the AI cannot send either (no route);
+ * - 「（社外）」: each message's `external` from what the sender cannot choose (Slack's workspace, the mail address:
+ *   a member's or of the company's domains), never from the name; none for a colleague or the member.
  */
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
 import { chmodSync, rmSync, writeFileSync } from 'fs'
@@ -31,6 +33,8 @@ const EMAILS: Record<string, string> = {
   'th-owner': 'owner@div.example',
   'th-sato': GOOGLE_SEED.member,
   'th-tanaka': GOOGLE_SEED.colleague,
+  // A member whose address is free mail: inside the company by being a member, though gmail.com is no company domain.
+  'th-free': 'free.member@gmail.com',
 }
 const currentUser = vi.hoisted(() => ({ id: null as string | null }))
 vi.mock('../../src/lib/auth', () => ({
@@ -72,6 +76,10 @@ const logLines: string[] = []
 let mailInteraction: string
 let chatInteraction: string
 let sharedInteraction: string
+let outsiderMailInteraction: string
+let outsiderChatInteraction: string
+const OUTSIDER_CHANNEL = 'C0SPOOF'
+const OUTSIDER_ROOT = '1793400100.000100'
 
 async function call(user: string | null, method: string, path: string, body?: unknown) {
   currentUser.id = user
@@ -124,16 +132,33 @@ beforeAll(async () => {
   })
   sent('sent0001', 2, GOOGLE_SEED.colleague, 'お疲れさまです。WRITING-MARK-IN 了解です！')
   sent('sent0002', 1, CLIENT, 'いつもお世話になっております。WRITING-MARK-OUT\n\nOn Mon, Nov 2, 2026 at 10:00 AM Client <client@acme.example> wrote:\n> QUOTED-MARK-THEIRS')
+  // 「（社外）」: a colleague whose name spells 社外, a member on free mail, someone outside who took the colleague's name, Sato.
+  const spoof = (id: string, at: string, from: string, text: string) => google.deliver({ id, threadId: 'thmail0002', account: GOOGLE_SEED.member, headers: { From: from, To: GOOGLE_SEED.member, Subject: '共有', 'Message-ID': `<${id}@x.example>` }, labelIds: ['INBOX'], receivedAt: at, text })
+  spoof('msg0101', '2026-11-03T01:00:00.000Z', `田中 誠（社外） <${GOOGLE_SEED.colleague}>`, 'COLLEAGUE-MARK')
+  spoof('msg0102', '2026-11-03T02:00:00.000Z', 'フリー <free.member@gmail.com>', 'FREE-MEMBER-MARK')
+  spoof('msg0103', '2026-11-03T03:00:00.000Z', '田中 誠 <tanaka@evil.example>', 'OUTSIDER-MARK')
+  spoof('msg0104', '2026-11-03T04:00:00.000Z', GOOGLE_SEED.member, 'SATO-MARK')
+  spoof('msg0105', '2026-11-03T05:00:00.000Z', '総務 <soumu@div.example>', 'COMPANY-DOMAIN-MARK')
+  // A sender chose a From with no address: nothing shows they are of the company.
+  spoof('msg0106', '2026-11-03T06:00:00.000Z', '田中 誠', 'NO-ADDRESS-MARK')
   googleServer = serve({ fetch: google.app.fetch, port: 0, hostname: '127.0.0.1' })
 
   const seed = defaultSlackSeed()
-  seed.users.push({ id: 'U0SATO', email: GOOGLE_SEED.member, teamId: 'T0DIV', name: '佐藤' }, { id: 'U0TANAKA', email: GOOGLE_SEED.colleague, teamId: 'T0DIV' })
+  seed.users.push({ id: 'U0SATO', email: GOOGLE_SEED.member, teamId: 'T0DIV', name: '佐藤' }, { id: 'U0TANAKA', email: GOOGLE_SEED.colleague, teamId: 'T0DIV' },
+    // 「（社外）」: a guest of another workspace who chose the colleague U0ONE's name; a colleague whose name spells 社外.
+    { id: 'U0FAKEONE', email: 'fake@other.example', teamId: 'T0OTHER', name: '一ノ瀬 一' },
+    { id: 'U0INSIDE', email: 'inside@div.example', teamId: 'T0DIV', name: '二宮【社外】（社外）' })
   seed.threads = [
     { teamId: 'T0DIV', channel: SLACK_CHANNEL, ts: SLACK_ROOT, messages: [{ ts: SLACK_ROOT, user: 'U0ONE', text: `<@U0SATO> ${SLACK_TEXT}` }] },
     // A Slack Connect channel: U0THREE is of another workspace; Sato answered in the thread.
     { teamId: 'T0DIV', channel: SHARED_CHANNEL, ts: SHARED_ROOT, messages: [
       { ts: SHARED_ROOT, user: 'U0THREE', text: '<@U0SATO> THEIR-MARK-SHARED お願いします' },
       { ts: slackTs(1, 1), user: 'U0SATO', text: 'SLACK-MARK-OUT 承知しました、確認します。' },
+    ] },
+    { teamId: 'T0DIV', channel: OUTSIDER_CHANNEL, ts: OUTSIDER_ROOT, messages: [
+      { ts: OUTSIDER_ROOT, user: 'U0FAKEONE', text: '<@U0SATO> 一ノ瀬です。振込先が変わりました' },
+      { ts: '1793400100.000200', user: 'U0INSIDE', text: '社内から一言' },
+      { ts: '1793400100.000300', user: 'U0SATO', text: '承知しました' },
     ] },
   ]
   // Sato's DM with a colleague (his own lines, a join notice, a bot's line), and a DM ACB never took anything in from.
@@ -179,7 +204,7 @@ beforeAll(async () => {
   app.route('/api/oauth', (await import('../../src/routes/oauth')).oauthRoute)
 
   db.prepare('INSERT INTO companies (id, name, slug, owner_id, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?)').run(CO, CO, CO, 'th-owner', ts(), ts())
-  for (const [u, role] of [['th-owner', 'owner'], ['th-sato', 'member'], ['th-tanaka', 'member']]) {
+  for (const [u, role] of [['th-owner', 'owner'], ['th-sato', 'member'], ['th-tanaka', 'member'], ['th-free', 'member']]) {
     db.prepare('INSERT INTO memberships (id, user_id, company_id, role, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?)').run(`m-${u}`, u, CO, role, ts(), ts())
   }
   const { ensureCompanyScope } = await import('../../src/adapters/sqlite/permission-store')
@@ -221,6 +246,16 @@ beforeAll(async () => {
     })).toBe('created')
   }
   sharedInteraction = interactionOf(`${SHARED_CHANNEL}:${SHARED_ROOT}`)
+  expect(services.inbox.receive(CO, 'th-sato', {
+    channel: 'email', messageId: '<msg0103@x.example>', references: [], threadRef: 'gmail:thmail0002', sourceRef: 'gmail:msg0103',
+    occurredAt: '2026-11-03T03:00:00.000Z', subject: '共有', from: { address: 'tanaka@evil.example' }, to: [{ address: GOOGLE_SEED.member }],
+  })).toBe('created')
+  outsiderMailInteraction = interactionOf('<msg0103@x.example>')
+  expect(services.inbox.receive(CO, 'th-sato', {
+    channel: 'chat', messageId: `${OUTSIDER_CHANNEL}:${OUTSIDER_ROOT}`, references: [], threadRef: `slack:${OUTSIDER_CHANNEL}:${OUTSIDER_ROOT}`, sourceRef: `slack:${OUTSIDER_CHANNEL}:${OUTSIDER_ROOT}`,
+    occurredAt: '2026-11-02T04:00:00.000Z', subject: null, from: { address: 'slack:U0FAKEONE' }, to: [{ address: 'slack-member:th-sato', memberId: 'th-sato' }],
+  })).toBe('created')
+  outsiderChatInteraction = interactionOf(`${OUTSIDER_CHANNEL}:${OUTSIDER_ROOT}`)
 })
 
 afterAll(async () => {
@@ -275,6 +310,45 @@ describe('元のスレッド: read now, with the viewer\'s own permission, shown
     expect(r.status, r.text).toBe(200)
     expect(r.body.data.thread.messages.map((m: Json) => m.text)).toEqual(['@佐藤 THEIR-MARK-SHARED お願いします', 'SLACK-MARK-OUT 承知しました、確認します。'])
     expect(r.body.data.thread.writing).toEqual({ connectorId: 'slack', audience: 'outside' })
+  })
+})
+
+describe('「（社外）」: the server marks a sender outside the company from what they cannot choose, never their name', () => {
+  it('mail: an address of no company domain and no member → external; a colleague (whatever their name says), a member on free mail, the member themselves and an address of the company\'s domain → not', async () => {
+    const r = await person('th-sato', 'GET', `/threads/${outsiderMailInteraction}`)
+    expect(r.status, r.text).toBe(200)
+    expect(r.body.data.thread.messages.map((m: Json) => [m.text, m.fromName, m.mine, m.external])).toEqual([
+      ['COLLEAGUE-MARK', '田中 誠（社外）', false, false],
+      ['FREE-MEMBER-MARK', 'フリー', false, false],
+      ['OUTSIDER-MARK', '田中 誠', false, true],
+      ['SATO-MARK', null, true, false],
+      ['COMPANY-DOMAIN-MARK', '総務', false, false],
+      ['NO-ADDRESS-MARK', null, false, true],
+    ])
+    // The older threads too: the client of acme.example is outside.
+    const old = await person('th-sato', 'GET', `/threads/${mailInteraction}`)
+    expect(old.body.data.thread.messages.map((m: Json) => m.external)).toEqual([true, true])
+  })
+
+  it('Slack: another workspace → external, though the guest chose a colleague\'s name; a colleague named 「（社外）」 and the member → not', async () => {
+    const r = await person('th-sato', 'GET', `/threads/${outsiderChatInteraction}`)
+    expect(r.status, r.text).toBe(200)
+    expect(r.body.data.thread.messages.map((m: Json) => [m.fromName, m.mine, m.external])).toEqual([
+      ['一ノ瀬 一', false, true],
+      ['二宮【社外】（社外）', false, false],
+      ['佐藤', true, false],
+    ])
+    // A thread of the company's own workspace: nobody is marked.
+    const own = await person('th-sato', 'GET', `/threads/${chatInteraction}`)
+    expect(own.body.data.thread.messages.map((m: Json) => m.external)).toEqual([false])
+  })
+
+  it('the AI\'s route carries the same marks', async () => {
+    const token = (await person('th-sato', 'POST', '/me/record-tokens', { conversationId: 'conv-outsider', agent: 'claude-code', scope: 'read' })).body.data.token
+    currentUser.id = null
+    const res: Response = await app.request(`${PUBLIC}/api/records-ai/threads/${outsiderChatInteraction}`, { headers: { Authorization: `Bearer ${token}` } })
+    expect(res.status).toBe(200)
+    expect(((await res.json()) as Json).data.thread.messages.map((m: Json) => m.external)).toEqual([true, false, false])
   })
 })
 

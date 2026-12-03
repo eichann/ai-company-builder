@@ -1,6 +1,6 @@
 import type { ReactNode } from 'react'
 import { ChatCircleText, CircleNotch, EnvelopeSimple } from '@phosphor-icons/react'
-import { authorLine, chatTextRuns, threadTimeLabel, THREAD_WORDS, type ThreadMessageView } from '../../../../shared/threads'
+import { authorLine, isOutsider, chatTextRuns, threadTimeLabel, THREAD_WORDS, type ThreadMessageView } from '../../../../shared/threads'
 import { useRecordThread } from '../hooks/useRecordThread'
 import type { ThreadReads } from '../api'
 
@@ -9,11 +9,20 @@ export function ChatText({ text }: { text: string }) {
   return <>{chatTextRuns(text).map((r, i) => (r.bold ? <strong key={i} className="font-semibold">{r.text}</strong> : <span key={i}>{r.text}</span>))}</>
 }
 
+/**
+ * 「（社外）」 after the sender's name when the server judged them outside the company (from their workspace or
+ * address, never their name): someone outside may have chosen a colleague's name. Its own element, so a name that
+ * spells 「（社外）」 is never mistaken for it (`data-outsider` only here).
+ */
+export function OutsiderMark({ m }: { m: ThreadMessageView }) {
+  return isOutsider(m) ? <span data-outsider className="ml-0.5 font-strong text-warning-text">{THREAD_WORDS.outsider}</span> : null
+}
+
 export function Message({ m, chat }: { m: ThreadMessageView; chat: boolean }) {
   return (
     <li className={`rounded-control p-2 text-xs ${m.mine ? 'bg-blue-50 dark:bg-blue-950/30' : 'bg-gray-50 dark:bg-zinc-900'}`}>
       <div className="flex flex-wrap items-baseline gap-x-2 text-caption font-normal text-gray-500 dark:text-zinc-400">
-        <span className="font-medium text-gray-800 dark:text-zinc-200">{authorLine(m)}</span>
+        <span className="font-medium text-gray-800 dark:text-zinc-200">{authorLine(m)}<OutsiderMark m={m} /></span>
         <span>{threadTimeLabel(m.at)}</span>
       </div>
       {m.subject && <p className="mt-0.5 text-caption font-normal text-gray-600 dark:text-zinc-300">件名：{m.subject}</p>}

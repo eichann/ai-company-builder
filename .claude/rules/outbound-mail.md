@@ -299,6 +299,19 @@ the card without the server keeping it.
   `*bold*` bold). Not readable → `unavailable { reason, text, allow }` (`not-connected` /
   `turned-off` say where to allow it). Also lists the member's own reply drafts to the 連絡.
   **Nothing of a thread is stored or logged** (test: marked texts in no table, no log line).
+- **「（社外）」** (owner decision 2026-12-03: since a Slack Connect guest's self-chosen name is shown, someone outside
+  could take a colleague's name): each message carries `external?: boolean` (additive: an older app ignores it, an
+  older server sends none and nothing is marked), decided by the server **from what the sender cannot choose, never the
+  name**: chat — the author's workspace is not the company's (`ChatMessage.external`, Slack's `team`; Slack not saying →
+  absent); mail — the From address is neither a member's own (free mail too) nor of the company's domains
+  (`inbox.insideAddress`: `companyDomains` of the intake settings and members, `inbox.md`), and a From without an
+  address is outside. (A forged From of a company address is the mail system's matter — SPF / DMARC —, not ACB's.)
+  The app draws 「（社外）」 after the sender's name as its own element (`OutsiderMark`, `data-outsider`; never on the
+  member's own message) on 元のスレッド and the 連絡's card; the AI reads `・社外の人` on the message's own `---` line
+  inside the thread block (ACB's framing: the other side's `---` lines are quoted and names stay on one `From:` line)
+  and, after the block, one sentence of what the mark means (`THREAD_OUTSIDER_NOTE`, `inbox.md`). Tests:
+  `threads.test.ts` 「（社外）」, `client/tests/outside-text-entry-points.test.ts`, `threads-ipc.test.ts`,
+  `ui/record-thread.spec.ts`, `ui/contact-card.spec.ts` — each guard mutation-checked.
 - **A reply draft**: `POST /outbound { interactionId, … }` (session or the AI's token). The
   interaction must be readable; its まとまり is taken along; link `interaction`. Place: an
   owner-only / members-only 連絡's (or まとまり's) reply keeps that place (as every draft, above), else
@@ -326,7 +339,7 @@ the card without the server keeping it.
   `RecordThreadPanel` (`src/features/threads/`) for an `interaction`, `reply_request` or `task`:
   `threads:get` (main, `electron/features/threads/ipc.ts`: the session stays in main; anything
   but a record id never leaves; the server's 404 → `none`, the panel draws nothing) — the thread
-  (who wrote what, the member's own marked 「あなた」) or why it cannot be read, then each reply
+  (who wrote what, the member's own marked 「あなた」, someone outside the company 「（社外）」) or why it cannot be read, then each reply
   draft through the mail card (`PreparedMailCard`). The card draws a Slack draft as body only
   (「元の Slack のスレッドに、あなたとして返します。」; editing changes the body only; no recipients
   or subject). On an `interaction` / `reply_request` card the 「連絡」1枚 reply box follows the thread when that card would

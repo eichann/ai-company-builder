@@ -133,6 +133,8 @@ export interface ConnectorsLaneDeps {
   readsIncoming(companyId: string, userId: string): boolean
   /** The company's own mail domains (the inbox's, lane B; called after construction only): 身内 by mail. */
   internalDomains(companyId: string): readonly string[]
+  /** A member's address or one of the company's domains (the inbox's, lane B; called after construction only). */
+  insideAddress(companyId: string, address: string): boolean
   transactions: Transactions
   /** The plugin shelf: webhooks reads a connector's declaration (`events`, `signature`) and its stops. */
   shelf: Pick<PluginShelf, 'find' | 'isStopped'>
@@ -225,6 +227,7 @@ export function wireConnectorsLane(deps: ConnectorsLaneDeps) {
     chatReader: deps.core.roleProviders.chatReader,
     emailOf,
     writingKeyOf: (member, role, thread) => writingSamples.keyForThread(member, role, thread),
+    insideAddress: (companyId, address) => deps.insideAddress(companyId, address),
   })
 
   // Webhooks (webhooks.md): mouths outside services send events to, by their connector's declaration.

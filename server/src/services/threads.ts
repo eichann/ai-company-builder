@@ -105,6 +105,11 @@ export interface ThreadServiceDeps {
    * the role judges the other side. Absent: none (the answer's `writing` is null).
    */
   writingKeyOf?: (member: Member, role: 'mail' | 'chat', thread: readonly ThreadParty[]) => Promise<WritingStyleKey | null>
+  /**
+   * Is this mail address someone of the company: a member's own address or one of the company's domains (the inbox's
+   * `internalDomains`, `inbox.md`)? Decides a mail message's `external`. Absent: not known (no mark).
+   */
+  insideAddress?: (companyId: string, address: string) => boolean
 }
 
 export function createThreadService(deps: ThreadServiceDeps) {
@@ -177,8 +182,10 @@ export function createThreadService(deps: ThreadServiceDeps) {
       if (pointer.kind === 'chat') {
         const r = await deps.chatReader.thread(member.companyId, member.userId, { channelId: pointer.channelId, threadTs: pointer.threadTs })
         if (!r.ok) return unavailable(r.reason as ChatReadFailure)
+        // Outside the company: the chat service's workspace of the author (a shared channel's guest), never the name; not known → no mark.
         const messages: ThreadMessageView[] = r.value.messages.map(m => ({
           id: m.ts, fromName: m.authorName, fromAddress: null, to: [], cc: [], at: m.at, subject: null, text: m.text, truncated: m.truncated, mine: m.mine,
+          ...(m.external !== undefined ? { external: m.external } : {}),
         }))
         const writing = await writingOf(member, 'chat', r.value.messages.map(m => ({ mine: m.mine, fromAddress: null, to: [], cc: [], ...(m.external !== undefined ? { external: m.external } : {}) })))
         return ok({ thread: { ...base, messages, more: r.value.more, unavailable: null, writing } })
@@ -189,11 +196,19 @@ export function createThreadService(deps: ThreadServiceDeps) {
       const r = await deps.mailReader.getThread(member.companyId, member.userId, id.threadId)
       if (!r.ok) return unavailable(r.reason)
       const me = deps.emailOf(member.companyId, member.userId)
-      const messages: ThreadMessageView[] = r.value.messages.map(m => ({
-        id: m.id, fromName: m.from?.name || null, fromAddress: m.from?.email ?? null,
-        to: m.to.map(a => a.email), cc: m.cc.map(a => a.email), at: m.receivedAt, subject: m.subject,
-        text: m.text, truncated: m.truncated, mine: me !== null && m.from?.email === me,
-      }))
+      // Outside the company: the sender's address is neither a member's nor of the company's domains, never the name (the
+      // member's own address is a member's). A message without a readable address is outside too (its sender chose the
+      // header; nothing shows it is ours).
+      const inside = deps.insideAddress
+      const messages: ThreadMessageView[] = r.value.messages.map(m => {
+        const mine = me !== null && m.from?.email === me
+        return {
+          id: m.id, fromName: m.from?.name || null, fromAddress: m.from?.email ?? null,
+          to: m.to.map(a => a.email), cc: m.cc.map(a => a.email), at: m.receivedAt, subject: m.subject,
+          text: m.text, truncated: m.truncated, mine,
+          ...(inside ? { external: !(m.from?.email && inside(member.companyId, m.from.email)) } : {}),
+        }
+      })
       const writing = await writingOf(member, 'mail', messages.map(m => ({ mine: m.mine, fromAddress: m.fromAddress, to: m.to, cc: m.cc })))
       return ok({ thread: { ...base, messages, more: r.value.more, unavailable: null, writing } })
     },
