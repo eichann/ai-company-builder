@@ -31,6 +31,27 @@ export interface OutsideWorkView {
   closedAt: string | null
 }
 
+/**
+ * One input of a work's write as its AI may fill it, from the business plugin installed when the run was claimed
+ * (never from an outside answer). The subject and version inputs are left out: the server fills them. An input that
+ * is not `required` may be left out (a `null` counts as left out); a text is 1–`CALL_TEXT_INPUT_MAX` characters.
+ */
+export interface OutsideWorkWriteInput {
+  name: string
+  /** The plugin's label for it; null when the declaration has none. */
+  label: string | null
+  kind: 'text' | 'number' | 'boolean' | 'date'
+  required: boolean
+  /** Text only: the values it may take. */
+  choices?: string[]
+  /** Numbers only: the bounds, inclusive. */
+  min?: number
+  max?: number
+}
+
+/** The write's inputs, in the claim's answer: the app builds the AI's write tool from them. */
+export interface OutsideWorkWriteShape { inputs: OutsideWorkWriteInput[] }
+
 /** Who the works of a kind's events go to, as an owner / admin sees it. */
 export interface OutsideWorkRouteView {
   pluginId: string

@@ -438,6 +438,12 @@ events:
   personal / sensitive. `keep`: none / pointer / summary. `errors.map` targets: the core's failure classes (`CALL_FAILURE_KINDS` =
   `AI_RUN_FAILURE_CLASSES`: temporary / permission / bad-input / unknown-result). `result.map` targets: `CALL_RESULT_STATES` (applied / pending /
   failed / not_found). Input `kind`: id / text / number / boolean / date. `undo`: none only.
+- **An input's closed values and bounds** (2026-12-03): `choices: [a, b]` on a `kind: text` input (1–50 distinct
+  values, each ≤ 100 characters), `min` / `max` on a `kind: number` input (finite, `min ≤ max`); on any other kind,
+  or written wrong, the package is refused (`parseInputBounds`). Optional on the stored manifest (parsed before
+  2026-12-03: absent = any value). The calls' gate checks them (`plugin-calls.ts` `inputProblem`) with the kinds: a
+  text is 1–`CALL_TEXT_INPUT_MAX` (2000) characters. Test: `tests/unit/plugin-works.test.ts`,
+  `tests/integration/outside-works.test.ts` "the write's inputs" (mutation-checked).
 - **Paths**: the fixed calls' rule, unchanged (`checkPluginPathTemplate`): `{id}` the only placeholder, at
   most once (`result`: exactly once; a poll: none); what a call is about is fixed in the path. `{id}` is
   filled by the required input `id`, of `kind: id`: a plain outside id, `EXTERNAL_ID_RE` (no `:` or `/`).

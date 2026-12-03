@@ -216,6 +216,11 @@ export const EXTERNAL_ID_RE = /^[A-Za-z0-9_-]{1,100}$/
 /** What a call's input is; an input filling a path placeholder is an `id` (a plain outside id). */
 export const CALL_INPUT_KINDS = ['id', 'text', 'number', 'boolean', 'date'] as const
 export type CallInputKind = typeof CALL_INPUT_KINDS[number]
+/** The longest text input a call takes (characters; the server refuses more, a work's tool offers no more). */
+export const CALL_TEXT_INPUT_MAX = 2000
+/** A text input's closed list of values (`choices`): at most this many, each this long at most. */
+export const CALL_INPUT_CHOICES_MAX = 50
+export const CALL_INPUT_CHOICE_LENGTH_MAX = 100
 /** What an outside error code means to ACB (`errors.map`): the core's own failure classes, each with its place to go (`failureDestination`). */
 export const CALL_FAILURE_KINDS = AI_RUN_FAILURE_CLASSES
 export type CallFailureKind = AiRunFailureClass
@@ -261,6 +266,11 @@ export interface PluginCallInput {
   dataClass: DataClass
   required: boolean
   label: string | null
+  /** `kind: text` only: the values it may take (absent: any text). Optional: manifests parsed before it lack it. */
+  choices?: readonly string[]
+  /** `kind: number` only: the smallest and largest value (absent: no bound). */
+  min?: number
+  max?: number
 }
 
 /** A list of entries with fixed fields, one level deep (`each`). */

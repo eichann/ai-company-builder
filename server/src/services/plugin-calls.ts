@@ -13,7 +13,7 @@
  * passed `who`; a sensitive field only comes through a call declaring it, so its
  * `who` is what guards it.
  */
-import { CALL_CURSOR_RE, keepDeclared, citeLink, pointersOf, type CallResultState, type KeptEntry, type PluginCall, type PluginCallRequest, type PluginCallListing, type PluginCalling } from '../../shared/core/plugins'
+import { CALL_CURSOR_RE, CALL_TEXT_INPUT_MAX, keepDeclared, citeLink, pointersOf, type CallResultState, type KeptEntry, type PluginCall, type PluginCallRequest, type PluginCallListing, type PluginCalling } from '../../shared/core/plugins'
 import type { AiRunFailureClass } from '../../shared/core/ai-runs'
 import type { AgentStopPolicy, AgentStopToolKind } from '../../shared/types/agent-stop'
 import type { PluginAccessLogEntry, PluginCallAnswer, PluginCallFailureDetails, PluginPacedCount } from '../../shared/types/plugins'
@@ -34,7 +34,6 @@ const ACCESS_LOG_LIMIT = 200
 /** How far back the access log's view shows the paced counts. */
 const PACED_SHOWN_DAYS = 30
 const ACCESS_LOG_CURSOR_RE = /^\d{4}-\d{2}-\d{2}T[0-9:.]{1,20}Z~[A-Za-z0-9-]{1,64}$/
-const TEXT_INPUT_MAX = 2000
 const DATE_RE = /^\d{4}-\d{2}-\d{2}(?:T[0-9:.+Z-]{1,30})?$/
 const EMAIL_RE = /^[^\s@]{1,100}@[^\s@]{1,200}$/
 /** How long a checked account stands: a service's limit is small, and every read asking it too would halve it. */
@@ -93,8 +92,8 @@ function inputProblem(request: PluginCallRequest, input: Record<string, unknown>
     const v = input[name]
     if (v === undefined || v === null) { if (rule.required) return `入力「${name}」が要ります`; continue }
     const fits = rule.kind === 'id' ? typeof v === 'string' && EXTERNAL_ID_RE.test(v)
-      : rule.kind === 'text' ? typeof v === 'string' && v !== '' && v.length <= TEXT_INPUT_MAX
-        : rule.kind === 'number' ? typeof v === 'number' && Number.isFinite(v)
+      : rule.kind === 'text' ? typeof v === 'string' && v !== '' && v.length <= CALL_TEXT_INPUT_MAX && (!rule.choices || rule.choices.includes(v))
+        : rule.kind === 'number' ? typeof v === 'number' && Number.isFinite(v) && !(rule.min !== undefined && v < rule.min) && !(rule.max !== undefined && v > rule.max)
           : rule.kind === 'boolean' ? typeof v === 'boolean'
             : typeof v === 'string' && DATE_RE.test(v)
     if (!fits) return `入力「${name}」の形が違います`

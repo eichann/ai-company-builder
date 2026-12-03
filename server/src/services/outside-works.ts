@@ -24,6 +24,7 @@ import { OUTSIDE_WORK_DAILY_CAP_DEFAULT, OUTSIDE_WORK_DAILY_CAP_MAX, OUTSIDE_WOR
 import { DEFAULT_COMPANY_TIME_ZONE, companyNow, companyTimeMs } from '../../shared/core/calendar'
 import { AI_TURN_BASE_ROUTES } from '../../shared/core/ai-turn-routes'
 import type { PluginCallAnswer } from '../../shared/types/plugins'
+import type { AiRunView } from '../../shared/types/ai-runs'
 import type { Clock, IdGenerator } from '../ports/clock'
 import type { CompanyDataSource } from '../ports/company-data'
 import type { OutsideWorkRow, OutsideWorkState, OutsideWriteState } from '../ports/outside-works'
@@ -42,8 +43,8 @@ const ID_RE = /^[A-Za-z0-9_-]{1,64}$/
 const KEY_PREFIX = 'acbw_'
 
 /** What a person or the AI sees of a work. Never a body. */
-export type { OutsideWorkRouteView, OutsideWorkView } from '../../shared/types/outside-works'
-import type { OutsideWorkRouteView, OutsideWorkView } from '../../shared/types/outside-works'
+export type { OutsideWorkRouteView, OutsideWorkView, OutsideWorkWriteShape } from '../../shared/types/outside-works'
+import type { OutsideWorkRouteView, OutsideWorkView, OutsideWorkWriteInput, OutsideWorkWriteShape } from '../../shared/types/outside-works'
 
 export type OutsideWriteAnswer =
   | { outcome: 'drafted'; work: OutsideWorkView }
@@ -67,6 +68,8 @@ export interface OutsideWorkDeps {
   roleOf: (companyId: string, userId: string) => string | null
   /** Logs an event the routing could not take (ids only). */
   log?: (message: string, err: unknown, context: Record<string, string>) => void
+  /** The run core's claim of a work (`aiRuns.claimOutsideWork`; built after this service, so a closure called later). */
+  claimRun: (member: Member, body: unknown, appBuild: string | null) => Promise<Outcome<{ run: AiRunView; created: boolean }>>
 }
 
 const isObj = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v)
@@ -336,6 +339,42 @@ export function createOutsideWorks(deps: OutsideWorkDeps) {
     },
 
     /** Read the work's own subject (the server fills `{id}`), and keep the version it returns for the next write. */
+    /**
+     * `POST /outside-work-claims`: the run core's claim, answered with the write's inputs the app builds the AI's tool
+     * from. Left out when they cannot be read now: the app then starts nothing and gives the run back for later.
+     */
+    async claim(member: Member, body: unknown, appBuild: string | null): Promise<Outcome<{ run: AiRunView; created: boolean; write?: OutsideWorkWriteShape }>> {
+      const claimed = await deps.claimRun(member, body, appBuild)
+      if (!claimed.ok) return claimed
+      const shape = await this.writeShape(member, (body as { workId: string }).workId)
+      return ok({ ...claimed.value, ...(shape.ok ? { write: shape.value } : {}) })
+    },
+
+    /**
+     * The write's inputs as the work's AI may fill them (the claim's answer, outside-works.md "The responsible member's
+     * PC"): from the business plugin installed now, without the subject and version inputs the server fills. A later
+     * change of the declaration is the write's to refuse (it checks against the plugin installed then).
+     */
+    async writeShape(member: Member, workId: string): Promise<Outcome<OutsideWorkWriteShape>> {
+      const found = await workFor(member, workId)
+      if (!found.ok) return found.refusal
+      const active = await plugins.active(member.companyId, found.w.pluginId)
+      const call = active.ok ? own(active.plugin.manifest.calls, found.kind.write) : undefined
+      if (!call || call.kind !== 'act') return refuse('conflict', 'この仕事の書き込みは、いまの業務の版にありません', { code: 'WORK_KIND_GONE' })
+      const inputs: OutsideWorkWriteInput[] = []
+      for (const [name, rule] of Object.entries(call.inputs)) {
+        // `combineUse` allows no other id input than these two; an id left here would be one the AI could aim.
+        if (name === found.kind.subject || name === found.kind.versionInput || rule.kind === 'id') continue
+        inputs.push({
+          name, label: rule.label, kind: rule.kind, required: rule.required,
+          ...(rule.kind === 'text' && rule.choices ? { choices: [...rule.choices] } : {}),
+          ...(rule.kind === 'number' && rule.min !== undefined ? { min: rule.min } : {}),
+          ...(rule.kind === 'number' && rule.max !== undefined ? { max: rule.max } : {}),
+        })
+      }
+      return ok({ inputs })
+    },
+
     async read(member: Member, actor: CallActor, workId: string): Promise<Outcome<{ answer: PluginCallAnswer; work: OutsideWorkView }>> {
       const found = await workFor(member, workId)
       if (!found.ok) return found.refusal

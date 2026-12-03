@@ -80,7 +80,7 @@ export {
   PLUGIN_SETTING_KINDS, PLUGIN_STEP_STARTS, SIMILAR_BY, noFlow,
   type PluginSearch, type SimilarBy, type SimilarRule,
   type FlowPart, type PluginSetting,
-  ACTOR_SYSTEM, CALL_ACTORS, EXTERNAL_ID_RE, CALL_FAILURE_KINDS, CALL_NATURES, CALL_RESULT_STATES, DATA_CLASSES, KEEP_RULES,
+  ACTOR_SYSTEM, CALL_ACTORS, CALL_TEXT_INPUT_MAX, EXTERNAL_ID_RE, CALL_FAILURE_KINDS, CALL_NATURES, CALL_RESULT_STATES, DATA_CLASSES, KEEP_RULES,
   type CallFailureKind, type CallNature, type CallResultState, type CallUse, type DataClass, type EventUse, type KeepRule,
   type PluginActCall, type PluginCall, type PluginCallInput, type PluginCallListing, type PluginCallRequest, type PluginCalling, type PluginCursor, type PluginDataField,
   type PluginDocumentCall, type PluginEvent, type PluginPoll, type PluginReadCall, type PluginReturn, type PluginReturnList, type PluginSearchCall, type PluginWork, type WorkUse,

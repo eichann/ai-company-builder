@@ -42,8 +42,18 @@ describe('works', () => {
     expect(errorsOf(BUSINESS, CONNECTOR.replace('    nature: internal\n    path: /drafts', '    nature: people\n    path: /drafts')).join()).toMatch(/nature: internal/)
     expect(errorsOf(BUSINESS.replace('create_draft: { who: ["role:support", ai] }', 'create_draft: { who: ["role:support", ai], decision: true }')).join()).toMatch(/nature: internal/)
     // Every id the write takes is pinned; no {id} in its path.
-    expect(errorsOf(BUSINESS, CONNECTOR.replace('      body: { kind: text, class: personal }\n', '      body: { kind: text, class: personal }\n      reply_to: { kind: id, class: normal, required: false }\n')).join()).toMatch(/reply_to/)
+    expect(errorsOf(BUSINESS, CONNECTOR.replace('      body: { kind: text, class: personal, label: 本文 }\n', '      body: { kind: text, class: personal, label: 本文 }\n      reply_to: { kind: id, class: normal, required: false }\n')).join()).toMatch(/reply_to/)
     expect(errorsOf(BUSINESS, CONNECTOR.replace('    path: /drafts\n', '    path: "/drafts/{id}"\n')).length).toBeGreaterThan(0)
+    // An input's closed values are a text's, its bounds a number's; written wrong, the package is refused.
+    const CHOICES = 'reply_kind: { kind: text, class: normal, required: false, choices: [question, complaint] }'
+    const BOUNDS = 'confidence: { kind: number, class: normal, required: false, min: 0, max: 1 }'
+    expect(errorsOf(BUSINESS, CONNECTOR)).toEqual([])
+    expect(errorsOf(BUSINESS, CONNECTOR.replace(CHOICES, 'reply_kind: { kind: number, class: normal, choices: [a] }')).join()).toMatch(/choices は kind: text/)
+    expect(errorsOf(BUSINESS, CONNECTOR.replace(CHOICES, 'reply_kind: { kind: text, class: normal, choices: [] }')).join()).toMatch(/choices は/)
+    expect(errorsOf(BUSINESS, CONNECTOR.replace(CHOICES, 'reply_kind: { kind: text, class: normal, choices: [a, a] }')).join()).toMatch(/choices は/)
+    expect(errorsOf(BUSINESS, CONNECTOR.replace(BOUNDS, 'confidence: { kind: text, class: normal, min: 0 }')).join()).toMatch(/min は kind: number/)
+    expect(errorsOf(BUSINESS, CONNECTOR.replace(BOUNDS, 'confidence: { kind: number, class: normal, min: 2, max: 1 }')).join()).toMatch(/min は max 以下/)
+    expect(errorsOf(BUSINESS, CONNECTOR.replace(BOUNDS, 'confidence: { kind: number, class: normal, max: high }')).join()).toMatch(/max は数/)
     // An event that starts a work carries its subject as a required id field.
     expect(errorsOf(BUSINESS.replace('start_on: [mail_arrived]', 'start_on: [thread_closed, nothing]')).join()).toMatch(/start_on/)
     expect(errorsOf(BUSINESS, CONNECTOR.replace('thread_ref: { class: normal, keep: pointer, kind: id, required: true }\n      message_ref', 'thread_ref: { class: normal, keep: pointer, kind: id }\n      message_ref')).join()).toMatch(/start_on/)

@@ -202,6 +202,30 @@ describe('a work pinned to its subject', () => {
   })
 })
 
+describe("the write's inputs", () => {
+  it("are the plugin's declaration without the two the server fills; closed values and bounds are refused before anything is sent", async () => {
+    const id = await start('T-shape')
+    const shape = await works().writeShape(holder, id)
+    expect(shape.ok, JSON.stringify(shape)).toBe(true)
+    expect(shape.value.inputs).toEqual([
+      { name: 'body', label: '本文', kind: 'text', required: true },
+      { name: 'reply_kind', label: null, kind: 'text', required: false, choices: ['question', 'complaint'] },
+      { name: 'confidence', label: null, kind: 'number', required: false, min: 0, max: 1 },
+      { name: 'is_spam', label: null, kind: 'boolean', required: false },
+    ])
+    expect((await works().writeShape(other, id)).body.code).toBe('WORK_NOT_FOUND')
+    await works().read(holder, AI, id)
+    for (const bad of [{ reply_kind: 'praise' }, { confidence: 1.5 }, { confidence: -0.1 }, { is_spam: 'no' }]) {
+      const r = await works().write(holder, AI, id, { input: { body: 'x', ...bad } })
+      expect(r.ok, JSON.stringify(bad)).toBe(false)
+    }
+    expect(fake.posts).toEqual([])
+    const wrote = await works().write(holder, AI, id, { input: { body: '本文', reply_kind: 'question', confidence: 0.8, is_spam: false } })
+    expect(wrote.value?.outcome, JSON.stringify(wrote)).toBe('drafted')
+    expect(fake.posts.at(-1)?.body).toMatchObject({ reply_kind: 'question', confidence: 0.8, is_spam: false })
+  })
+})
+
 describe('writing safely', () => {
   it('a 429 lets only the very same inputs go again with the same key; other inputs are refused', async () => {
     const id = await start()
@@ -563,7 +587,7 @@ describe("the responsible member's PC runs an event's work", () => {
     return (db.prepare('SELECT id FROM outside_works WHERE company_id = ? AND event_id = ?').get(CO, id) as Json).id as string
   }
   const claim = (member: Json, workId: string, device = 'device-pc-1') =>
-    services.aiRuns.claimOutsideWork(member, { workId, deviceId: device, conversationId: `conv-${workId}` }, null)
+    works().claim(member, { workId, deviceId: device, conversationId: `conv-${workId}` }, null)
   const runActor = (runId: string) => ({ kind: 'ai' as const, source: 'claude-code', conversationId: 'conv-run', runId })
   const turnIds = async (member: Json) => (await works().turns(member)).value.turns.map((t: Json) => t.id)
   const workRow = (id: string) => db.prepare('SELECT state, stop_code FROM outside_works WHERE company_id = ? AND id = ?').get(CO, id) as Json
@@ -579,6 +603,8 @@ describe("the responsible member's PC runs an event's work", () => {
     expect((await claim(holder, byHand)).body.code).toBe('WORK_NOT_FOUND')
     const claimed = await claim(holder, id)
     expect(claimed.ok, JSON.stringify(claimed)).toBe(true)
+    // The claim answers the write's inputs the app builds the AI's tool from (never the two the server fills).
+    expect(claimed.value.write.inputs.map((i: Json) => i.name)).toEqual(['body', 'reply_kind', 'confidence', 'is_spam'])
     const runId = claimed.value.run.id
     // Held: not listed again, and another PC cannot take it.
     expect(await turnIds(holder)).not.toContain(id)

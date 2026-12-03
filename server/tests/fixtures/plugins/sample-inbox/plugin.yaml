@@ -41,7 +41,10 @@ calls:
     inputs:
       thread_ref: { kind: id, class: normal }
       based_on_version: { kind: id, class: normal }
-      body: { kind: text, class: personal }
+      body: { kind: text, class: personal, label: 本文 }
+      reply_kind: { kind: text, class: normal, required: false, choices: [question, complaint] }
+      confidence: { kind: number, class: normal, required: false, min: 0, max: 1 }
+      is_spam: { kind: boolean, class: normal, required: false }
     returns:
       draft_ref: { class: normal, keep: pointer }
     idempotency: { style: header }

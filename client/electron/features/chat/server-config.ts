@@ -47,6 +47,7 @@ import { taskTopicOf, topicAfterTaskMade } from '../../../shared/consultation-ta
 import { browserRequestForTurn, type BrowserRequestPlans } from '../../browser-request/tools'
 import { browserInspectForTurn, type BrowserBrowsePlans, type BrowserInspectPlans, type BrowserWorkPlans, type BrowserWritePlans } from '../../browser-request/inspect-tool'
 import type { BrowserSkillDraftPlans } from '../../browser-request/skill-draft-tool'
+import type { OutsideWorkWriteInput } from '../../../../shared/types/outside-works'
 import { narrowedConnection, turnToolsOf, type TurnNarrowing } from './narrowed-turn'
 
 export interface ChatServerConfigDeps {
@@ -102,7 +103,7 @@ export interface ChatServerConfigDeps {
   /** A scheduled job's run held for a consultation: its `job_report` (features/ai-turns/job-runs.ts); null otherwise. */
   jobReport?: (conversationId: string) => ((result: unknown) => Promise<string | null>) | null
   /** An outside work's run held for a consultation (outside-work-runs.ts): the work its two tools reach; null otherwise. */
-  outsideWork?: (conversationId: string) => { companyId: string; workId: string } | null
+  outsideWork?: (conversationId: string) => { companyId: string; workId: string; inputs: OutsideWorkWriteInput[] } | null
   /** A scheduled job's run held for a consultation: where it may write (its deliverable area); null otherwise. */
   jobWriteArea?: (conversationId: string) => JobWriteArea | null
   /** A set watch's run held for a consultation (4b-4 PR5): its `proposal_folder` and `job_report`; null otherwise. */
