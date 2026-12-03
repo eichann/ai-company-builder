@@ -58,10 +58,8 @@ import { currentTypes } from './record-index'
 
 export const PLUGIN_STEP_NOT_FOUND = { error: 'この手順はありません', code: 'PLUGIN_STEP_NOT_FOUND' } as const
 export const NOT_AT_STEP = { error: 'この記録はいま、この手順の状態ではありません', code: 'NOT_AT_STEP' } as const
-export const PROCEDURE_STOPPED = { error: 'この手順は運用担当者が止めています', code: 'PROCEDURE_STOPPED' } as const
-export const PROCEDURE_UNAVAILABLE = {
-  error: 'この仕事が使う手順の版がもう使えません。運用担当者に確かめてもらってください', code: 'PROCEDURE_UNAVAILABLE',
-} as const
+import { PROCEDURE_STOPPED, PROCEDURE_UNAVAILABLE } from './procedure-refusals'
+export { PROCEDURE_STOPPED, PROCEDURE_UNAVAILABLE }
 export const STEP_SKILL_MISSING = {
   error: '会社のスキルが見つかりません。.claude/skills/ に置いて同期してから、もう一度ためしてください', code: 'STEP_SKILL_MISSING',
 } as const

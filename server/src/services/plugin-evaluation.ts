@@ -42,7 +42,7 @@ function autoFields(pkg: PluginPackage, mapping: PluginMapping): Array<{ field: 
 export const activeOf = (business: PluginInstallRow, connector: PluginInstallRow, use: PluginPackage, mapping: PluginMapping): ActivePlugin => ({
   pluginId: business.pluginId, version: business.version, connectorId: connector.pluginId, connectorVersion: connector.version,
   manifest: use.manifest, types: use.types, mapping, mappingVersion: business.mappingVersion, keyId: connector.keyId as string,
-  fingerprint: `${business.fingerprint}+${connector.fingerprint}`, connectionId: connector.connectionId, accountId: connector.accountId,
+  fingerprint: `${business.fingerprint}+${connector.fingerprint}`, businessFingerprint: business.fingerprint, connectionId: connector.connectionId, accountId: connector.accountId,
 })
 
 export function createPluginEvaluation(deps: Pick<PluginServiceDeps, 'companyData' | 'shelf' | 'companyKey' | 'isMember'>) {

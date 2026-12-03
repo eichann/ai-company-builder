@@ -675,6 +675,19 @@ describe("the responsible member's PC runs an event's work", () => {
     expect(c.ok, JSON.stringify(c)).toBe(true)
     expect(c.value.run.procedure.pin).toBeUndefined()
     expect(c.value.procedureFile).toBeUndefined()
+    // A run first claimed with a procedure, its kind declaring none now (an upgrade took it away): refused, never run
+    // with the fixed lines only. A run first claimed on another version without one: refused the same.
+    const setStored = (runId: string, change: (p: Json) => Json) => {
+      const p = JSON.parse((db.prepare('SELECT procedure FROM ai_runs WHERE company_id = ? AND id = ?').get(CO, runId) as Json).procedure)
+      db.prepare('UPDATE ai_runs SET procedure = ? WHERE company_id = ? AND id = ?').run(JSON.stringify(change(p)), CO, runId)
+    }
+    setStored(c.value.run.id, p => ({ ...p, pin: { ...first.value.run.procedure.pin, version: '0.9.0' } }))
+    vi.setSystemTime(Date.now() + 6 * 60_000)
+    expect((await claim(holder, plain, 'device-pc-2')).body.code).toBe('PROCEDURE_UNAVAILABLE')
+    setStored(c.value.run.id, p => ({ ...p, pin: undefined, plugins: p.plugins.map((x: Json) => (x.id === BUSINESS ? { ...x, version: '0.9.0' } : x)) }))
+    expect((await claim(holder, plain, 'device-pc-2')).body.code).toBe('PROCEDURE_UNAVAILABLE')
+    setStored(c.value.run.id, p => ({ ...p, plugins: p.plugins.map((x: Json) => (x.id === BUSINESS ? { ...x, version: '1.0.0' } : x)) }))
+    expect((await claim(holder, plain, 'device-pc-2')).ok).toBe(true)
   })
 
   it('a work closed by a person while its run holds it: the renew is refused (the app stops its AI) and nothing more goes through', async () => {

@@ -145,6 +145,8 @@ export interface ActivePlugin {
   keyId: string
   /** Both packages' fingerprints (`<business>+<connector>`, kept on every ledger receipt): either changing makes an approval stale. */
   fingerprint: string
+  /** The business plugin's own package fingerprint (the shelf's; what a procedure pin names). */
+  businessFingerprint: string
   connectionId: string
   /** The outside account, once the connector has bound the connection to it. */
   accountId: string | null
