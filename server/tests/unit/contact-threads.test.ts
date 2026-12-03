@@ -125,7 +125,7 @@ beforeEach(() => {
   })
   const identities = createIdentityService({ companyData: source, transactions: sqliteTransactions(conn), clock, ids })
   inbox = createInboxService({
-    companyData: source, clock, ids, writer,
+    companyData: source, clock, ids, writer, transactions: sqliteTransactions(conn),
     resolveAddress: (member, address) => identities.resolveAddress(member, address),
     roleOf,
     memberAddresses: () => MEMBERS.map(u => ({ userId: u, email: EMAILS[u] })),

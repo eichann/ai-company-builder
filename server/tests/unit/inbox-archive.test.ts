@@ -129,7 +129,7 @@ beforeEach(() => {
   const roles = createConnectorRoles({ choices: { choice: () => null, setChoice: () => {} }, clock })
   roles.register({ id: 'fakemail', servings: [{ role: 'mail', operations: ['read', 'send'], capabilities: [] }], usable: async () => true })
   inbox = createInboxService({
-    companyData: source, clock, ids,
+    companyData: source, clock, ids, transactions: sqliteTransactions(conn),
     // The entry 「Gmail でもアーカイブしました」 can be refused (a lost race) when a test asks.
     writer: { ...writer, transition: (co, input) => (refuseArchivedEntry && input.action === 'archived_there' ? { ok: false as const, reason: 'stale' as const } : writer.transition(co, input)) },
     resolveAddress: (member, address) => identities.resolveAddress(member, address),

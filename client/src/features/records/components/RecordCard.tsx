@@ -4,7 +4,7 @@ import { useState, type ReactNode } from 'react'
 import { CircleNotch } from '@phosphor-icons/react'
 import type { MakePrivateOffer, RecordCardView, RecordViewSummary, RemovableLink } from '../../../../shared/record-views'
 import { CALM, ONLY_YOU } from '../../../../shared/thing-words'
-import { bundleDoneWords, meetingSeenWords, type BundleAction } from '../../../../shared/record-details'
+import { bundleDoneWords, incomingNeedsReply, meetingSeenWords, type BundleAction } from '../../../../shared/record-details'
 import { consultationLinks, type ConsultPress, type LinkedConsultation } from '../../../shared/ui/consultationLinks'
 import { LinkedColumn, type LinkedDrop } from '../../../shared/ui/LinkedColumn'
 import { LinkDropNotice } from '../../../shared/ui/LinkDropNotice'
@@ -363,7 +363,7 @@ function CardBody({ card, rootPath, incoming, renderMeeting, onReload, sections,
   const linked = card.links.flatMap(l => (l.record ? [l.record] : []))
   const chips = <>
     {record.stateLabel && <Chip tone="accent">{record.stateLabel}</Chip>}
-    {detail?.kind === 'incoming' && detail.needsReply && <Chip tone="amber">返事が要る</Chip>}
+    {detail?.kind === 'incoming' && incomingNeedsReply(detail.needsReply, linked) && <Chip tone="amber">返事が要る</Chip>}
     <RecordMarks record={record} personal={false} />
   </>
   let from: ReactNode = null

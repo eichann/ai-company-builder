@@ -33,6 +33,7 @@ import type { CompanyDataSource } from '../ports/company-data'
 import type { RecordAccessRow, RecordCandidateFilter, RecordRepository, RecordStateFieldsRow } from '../ports/records'
 import type { Member } from './access'
 import { linkAllowed, recordReader } from './record-access'
+import { memberReads, seenWorkFrom } from './message-work'
 import { currentTypes } from './record-index'
 
 /** Ledger rows read first per record; the newest `TURN_ENTRIES_MAX` only where they could change the answer. */
@@ -234,9 +235,7 @@ export function createDecideListService(deps: DecideListDeps) {
       if (!records.settings().enabled) return none
       const types = currentTypes(records)
       if (!types.has(MESSAGE_TYPE) || deps.typeOff(member.companyId, MESSAGE_TYPE)) return none
-      const reader = recordReader(member, handle.scopes.listWithRules())
-      const old = new Set(handle.plugins.oldConnectionRecordIds())
-      const reads = (r: RecordAccessRow) => !old.has(r.id) && !deps.typeOff(member.companyId, r.type) && reader.record(r)
+      const reads = memberReads(member, handle, deps.typeOff)
       const since = new Date(deps.clock.nowMs() - AI_DONE_DAYS * 24 * 60 * 60 * 1000).toISOString()
 
       // The member's own closed messages changed within the window (a close inside it changed the record then, so its
@@ -255,17 +254,9 @@ export function createDecideListService(deps: DecideListDeps) {
       for (const e of records.turnEntries(ids, AI_DONE_ENTRIES, [])) {
         entries.get(e.recordId)?.push({ ...e, turnChanges: [] })
       }
-      // Work made from a message counts only when it is live, allowed to link it (`linkAllowed`, as 決めること's contacts)
-      // and read by the member: an unreadable record never changes the answer. Only handled messages can have any.
-      const byId = new Map(rows.map(r => [r.id, r]))
-      const handledIds = ids.filter(id => facts.get(id)?.state === 'handled')
-      const sources = records.linksTo(handledIds).filter(l => l.name === MESSAGE_TYPE)
-      const sourceRows = new Map(records.byIds([...new Set(sources.map(l => l.sourceId))]).map(r => [r.id, r]))
-      const made = new Set(sources.filter(l => {
-        const s = sourceRows.get(l.sourceId)
-        const message = l.targetId ? byId.get(l.targetId) : undefined
-        return !!s && !!message && WORK_TYPES.has(s.type) && linkAllowed(s, message) && reads(s)
-      }).map(l => l.targetId))
+      // Work made from a message as the member sees it (message-work.ts, the one judgement 「返事が要る」 uses too): an
+      // unreadable record never changes the answer. Only handled messages can have any.
+      const made = seenWorkFrom(handle, rows.filter(r => facts.get(r.id)?.state === 'handled'), reads)
 
       const found: Array<Omit<AiDoneItemView, 'title'>> = []
       for (const id of ids) {
@@ -280,7 +271,8 @@ export function createDecideListService(deps: DecideListDeps) {
         if (!verdict || verdict.at < since) continue
         found.push({
           key: `record:${id}`, recordId: id, why: verdict.why, at: verdict.at, version: f.version,
-          ...(f.state === 'excluded' ? { putBack: 'take_up' as const } : {}),
+          // 「やることにする」 for what was set aside; 「返事が要る」 (inbox.needsReply, the same core rule) for 「返事は要らない」.
+          ...(f.state === 'excluded' ? { putBack: 'take_up' as const } : verdict.why === 'no_reply' ? { putBack: 'needs_reply' as const } : {}),
         })
       }
       found.sort((a, b) => (a.at !== b.at ? (a.at < b.at ? 1 : -1) : a.recordId < b.recordId ? -1 : a.recordId > b.recordId ? 1 : 0))
@@ -293,8 +285,6 @@ export function createDecideListService(deps: DecideListDeps) {
 
 /** The short fields 「AI が済ませたもの」 reads of a message (no content field). */
 const AI_DONE_FIELDS = ['intake_reason'] as const
-/** What made from a message means the AI did not close it alone: a task or a 返事のお願い naming it as もとの連絡. */
-const WORK_TYPES = new Set([TASK_TYPE, REPLY_REQUEST_TYPE])
 
 /**
  * The minutes review tasks (of `tasks`) whose meeting has at least one proposal the member reads (`reads`: the reader,

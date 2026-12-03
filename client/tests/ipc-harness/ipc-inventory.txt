@@ -205,6 +205,7 @@ contract.invoke inbox:decide
 contract.invoke inbox:decideAiDone
 contract.invoke inbox:decideWatch
 contract.invoke inbox:finishContact
+contract.invoke inbox:needsReply
 contract.invoke inbox:undoContact
 contract.invoke insights:mark
 contract.invoke insights:refresh
@@ -675,6 +676,7 @@ contract.type ElectronAPI.makeBundlePrivatePlan = makeBundlePrivatePlan: Invoke<
 contract.type ElectronAPI.makeSkillPrivate = makeSkillPrivate: Invoke<'skills:makePrivate'>
 contract.type ElectronAPI.markGoogleSeen = markGoogleSeen: Invoke<'google:markSeen'>
 contract.type ElectronAPI.markInsight = markInsight: Invoke<'insights:mark'>
+contract.type ElectronAPI.markNeedsReply = markNeedsReply: Invoke<'inbox:needsReply'>
 contract.type ElectronAPI.markNotificationsRead = markNotificationsRead: Invoke<'notifications:markRead'>
 contract.type ElectronAPI.markOwnWords = markOwnWords: Invoke<'chat:markOwnWords'>
 contract.type ElectronAPI.markSlackSeen = markSlackSeen: Invoke<'slack:markSeen'>
@@ -1167,6 +1169,7 @@ contract.type IpcInvokeChannels.'inbox:decide' = 'inbox:decide': { args: [compan
 contract.type IpcInvokeChannels.'inbox:decideAiDone' = 'inbox:decideAiDone': { args: [companyId: string]; result: AiDoneState }
 contract.type IpcInvokeChannels.'inbox:decideWatch' = 'inbox:decideWatch': { args: [companyId: string | null]; result: void }
 contract.type IpcInvokeChannels.'inbox:finishContact' = 'inbox:finishContact': { args: [companyId: string, interactionId: string, input: ContactFinishRequest]; result: ContactFinishAnswer }
+contract.type IpcInvokeChannels.'inbox:needsReply' = 'inbox:needsReply': { args: [companyId: string, recordId: string, expectedVersion: number]; result: NeedsReplyAnswer }
 contract.type IpcInvokeChannels.'inbox:undoContact' = 'inbox:undoContact': { args: [companyId: string, interactionId: string, input: ContactUndoRequest]; result: ContactUndoAnswer }
 contract.type IpcInvokeChannels.'insights:mark' = 'insights:mark': { args: [companyId: string, key: string, input: InsightMarkInput]; result: InsightMarkResult }
 contract.type IpcInvokeChannels.'insights:refresh' = 'insights:refresh': { args: [companyId: string]; result: InsightsState }
@@ -1597,6 +1600,7 @@ main.handle inbox:decide @ features/inbox/decide-ipc.ts (companyId)
 main.handle inbox:decideAiDone @ features/inbox/decide-ipc.ts (companyId)
 main.handle inbox:decideWatch @ features/inbox/decide-ipc.ts (companyId)
 main.handle inbox:finishContact @ features/inbox/contact-ipc.ts (companyId, interactionId, input)
+main.handle inbox:needsReply @ features/inbox/contact-ipc.ts (companyId, interactionId, expectedVersion)
 main.handle inbox:undoContact @ features/inbox/contact-ipc.ts (companyId, interactionId, input)
 main.handle insights:mark @ features/insights/ipc.ts (companyId, key, input)
 main.handle insights:refresh @ features/insights/ipc.ts (companyId)
@@ -2198,6 +2202,8 @@ preload markGoogleSeen -> invoke google:markSeen($0)
 preload markGoogleSeen : (companyId: string) => Promise<GoogleStatusResult>
 preload markInsight -> invoke insights:mark($0, $1, $2)
 preload markInsight : (companyId: string, key: string, input: InsightMarkInput) => Promise<InsightMarkResult>
+preload markNeedsReply -> invoke inbox:needsReply($0, $1, $2)
+preload markNeedsReply : (companyId: string, recordId: string, expectedVersion: number) => Promise<NeedsReplyAnswer>
 preload markNotificationsRead -> invoke notifications:markRead($0, $1)
 preload markNotificationsRead : (companyId: string, ids: string[] | "all") => Promise<NoticesActionResult>
 preload markOwnWords -> invoke chat:markOwnWords($0, $1, $2)

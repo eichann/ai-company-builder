@@ -10,7 +10,7 @@ import { DecideInbox, type DecideTab } from '../components/DecideInbox'
 import { useDecideState } from './useDecideState'
 import { useAiDone } from './useAiDone'
 import { AiDoneList } from '../components/AiDoneList'
-import { putBackAiDone } from '../api'
+import { putBackAiDone, undoNeedsReply } from '../api'
 import { readNewInbox, writeNewInbox } from '../newInboxSwitch'
 
 /** ↑ ↓ over 決めること (shared/lib/workThrough.ts). */
@@ -111,11 +111,12 @@ export function useDecideSlot({ companyId, destinationFrame, store, onOpenRecord
           aiDone={<AiDoneList state={aiDone.state}
             onOpen={item => { void runCommand('card.open', { kind: 'contact', id: item.recordId }).catch(() => {}) }}
             onPutBack={async item => {
-              if (!companyId) return '戻せませんでした。'
+              if (!companyId) return { ok: false, words: '戻せませんでした。' }
               const r = await putBackAiDone(companyId, item)
               aiDone.reload()
               return r
-            }} />} />
+            }}
+            onUndo={async done => (companyId ? undoNeedsReply(companyId, done) : '取り消せませんでした。')} />} />
       ),
     }),
   }

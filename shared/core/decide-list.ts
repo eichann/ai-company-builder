@@ -25,7 +25,8 @@
  * The list of kinds is closed and only grows (the app reads the names: never rename one).
  */
 import { AI_RUN_PERSON_STATES, type AiRunState } from './ai-runs'
-import { acceptanceOf, INBOX_ACTIONS, INBOX_ACTOR, INTAKE_UNSURE_STATE, MESSAGE_TYPE, MINUTES_REVIEW_KIND, TASK_KIND_FIELD, WAIT_OVER } from './core-types'
+import { aiClosedAsNoReply } from './interaction-closure'
+import { acceptanceOf, INBOX_ACTOR, INTAKE_UNSURE_STATE, MESSAGE_TYPE, MINUTES_REVIEW_KIND, TASK_KIND_FIELD, WAIT_OVER } from './core-types'
 import type { ActorKind, LedgerValue } from './record-ledger'
 import { turnHolder } from './record-turns'
 import { aiTurnStates, type TypeDefinition } from './record-types'
@@ -357,6 +358,7 @@ export function aiDoneOf(f: AiDoneFacts): { why: AiDoneWhy; at: string } | null 
     }
     return null
   }
-  if (into.actorKind === 'ai' && into.action === INBOX_ACTIONS.judged && !f.madeWork && !f.repliedInThread()) return { why: 'no_reply', at: into.at }
-  return null
+  // 対応済み: the one rule 「返事が要る」 checks too (interaction-closure.ts).
+  const closed = aiClosedAsNoReply({ state: f.state, entries: f.entries, assignee: f.me, madeWork: f.madeWork, repliedInThread: f.repliedInThread })
+  return closed ? { why: 'no_reply', at: closed.at } : null
 }

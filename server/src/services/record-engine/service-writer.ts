@@ -1,4 +1,4 @@
-import { SERVICE_MADE_TYPES, SERVICE_OWNED_TYPES, SERVICE_RECEIPT_TYPES, SERVICE_TRANSITIONS, serviceTransitionAllowed } from '../../../shared/core/core-types'
+import { SERVICE_MADE_TYPES, SERVICE_OWNED_TYPES, SERVICE_RECEIPT_TYPES, SERVICE_TRANSITIONS, serviceCreateStateAllowed, serviceTransitionAllowed } from '../../../shared/core/core-types'
 import { findPrivateScope, type ScopeWithRules } from '../../../shared/core/permissions'
 import { normalizeRepoPath } from '../../../shared/core/paths'
 import { normalizeRecordTitle, titleOnOneLine, type TypeDefinition } from '../../../shared/core/record-types'
@@ -68,9 +68,12 @@ interface ServiceCreateFields {
   /**
    * Start in this state instead of the type's initial one: only a state the
    * initial one may move to along `SERVICE_TRANSITIONS` (as if created, then
-   * moved) — the inbox's 確認待ち / 部署の番 / やることにしなかった.
+   * moved) — the inbox's 確認待ち / 部署の番 / やることにしなかった — or one
+   * `SERVICE_CREATE_STATES` lists for a create only (返事が要る's `open`), with `createOnlyState`.
    */
   state?: string
+  /** `state` may be one of `SERVICE_CREATE_STATES` (only 「返事が要る」 asks: inbox.md); absent → only the usual states. */
+  createOnlyState?: true
   /** Tell nobody (signal the app only): a record made in the AI's turn waits for the AI, not a person. */
   quiet?: boolean
   /** Also tell these members (besides the assignee and next actor): a meeting's attendees (minutes.md). */
@@ -281,7 +284,7 @@ export function createServiceRecordWriter(deps: Pick<RecordEngineDeps, 'companyD
       if (folder !== null || personalOwner !== null || members.length > MEMBERS_MAX || !members.every(m => deps.isMember(companyId, m))) return fail('bad-place')
     }
     const state = input.state ?? def.initial
-    if (input.state !== undefined && input.state !== def.initial && (!def.states.includes(input.state) || !serviceTransitionAllowed(def.name, def.initial, input.state))) {
+    if (input.state !== undefined && input.state !== def.initial && (!def.states.includes(input.state) || !serviceCreateStateAllowed(def.name, def.initial, input.state, input.createOnlyState === true))) {
       return fail('transition-not-allowed')
     }
     const checked = checkFields(companyId, def, input.fields)

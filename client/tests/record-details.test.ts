@@ -9,7 +9,7 @@ import type { AiRunView } from '../../shared/types/ai-runs'
 import { aiOnRecord } from '../electron/features/record-views/ipc'
 import { coreTypeDefinitions } from '../../shared/core/core-types'
 import { parseTypeFile } from '../../shared/core/record-types'
-import { BUNDLE_TILE_FIELDS, bundleActionsOf, bundleDetailOf, bundleMenuActions, bundleTileAction, DETAIL_FIELDS, recordDetailOf } from '../shared/record-details'
+import { BUNDLE_TILE_FIELDS, bundleActionsOf, bundleDetailOf, bundleMenuActions, bundleTileAction, DETAIL_FIELDS, incomingNeedsReply, recordDetailOf } from '../shared/record-details'
 
 const people = { 'u-sato': '佐藤', 'u-abe': '阿部' }
 
@@ -203,4 +203,13 @@ test('a プロジェクト\'s tiles: なんのため・責任者・期限 correc
   assert.deepEqual(bundleMenuActions(withNote).map(a => a.title), ['やめる', '期限を変える'])
   assert.equal(bundleDetailOf({ fields }, [], 'u-sato', people).due, '2026-12-01T17:00')
   assert.ok(DETAIL_FIELDS.bundle.has('due'))
+})
+
+// 「返事が要る」 (inbox.md): the member's press makes a 返事のお願い and leaves the AI's judgement on the message as it was, so the
+// card says 返事が要る while an open 返事のお願い links it — not for a finished one, nor for other work.
+test('a 来た連絡 says 返事が要る when the AI judged so or an open 返事のお願い links it', () => {
+  assert.equal(incomingNeedsReply(true, []), true)
+  assert.equal(incomingNeedsReply(false, []), false)
+  assert.equal(incomingNeedsReply(false, [{ type: 'reply_request' }]), true)
+  assert.equal(incomingNeedsReply(false, [{ type: 'reply_request', finished: true }, { type: 'task' }]), false)
 })

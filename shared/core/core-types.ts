@@ -966,6 +966,27 @@ export const BUNDLE_PART_ENDED_ACTION = 'end_bundle_part'
 /** The server's own migration as a ledger actor (kind `external`, an `acb:` id → cause `system`). */
 export const MIGRATION_ACTOR = Object.freeze({ id: 'acb:migration', kind: 'external' as const, source: 'ACB' })
 
+/**
+ * The states the service writer may **create** a record of `type` in, besides its initial one and the states the
+ * initial one may move to (`SERVICE_TRANSITIONS`): read by the writer's create only, and only when the create says so
+ * (`createOnlyState: true`, which only 「返事が要る」 passes — inbox.md), so no other create starts there and no service
+ * may move a record there later through it. `reply_request` `open`: 「返事が要る」 with the member's 自動で進める off — the
+ * member's turn at once, nothing would draft it.
+ */
+export const SERVICE_CREATE_STATES: Readonly<Record<string, readonly string[]>> = {
+  reply_request: ['open'],
+}
+
+/**
+ * May the service writer create a record of `type` straight in `state`: its initial one, one the initial one may move
+ * to (`SERVICE_TRANSITIONS`), or — only when the create asked for it (`createOnly`) — one `SERVICE_CREATE_STATES` lists.
+ */
+export function serviceCreateStateAllowed(type: string, initial: string | null, state: string, createOnly = false): boolean {
+  if (state === initial) return true
+  const listed = createOnly && Object.prototype.hasOwnProperty.call(SERVICE_CREATE_STATES, type) ? SERVICE_CREATE_STATES[type] : []
+  return listed.includes(state) || serviceTransitionAllowed(type, initial, state)
+}
+
 /** May the service writer move a record of `type` from `from` to `to`? */
 export function serviceTransitionAllowed(type: string, from: string | null, to: string): boolean {
   const table = Object.prototype.hasOwnProperty.call(SERVICE_TRANSITIONS, type) ? SERVICE_TRANSITIONS[type] : undefined

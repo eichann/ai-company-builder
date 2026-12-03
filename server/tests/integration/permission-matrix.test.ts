@@ -748,6 +748,8 @@ const MATRIX: Row[] = [
   r('GET /api/companies/:companyId/inbox/set-aside', w => ({ path: `${C(w)}/inbox/set-aside` }), MEMBERS),
   r('GET /api/companies/:companyId/inbox/department', w => ({ path: `${C(w)}/inbox/department` }), MEMBERS),
   r('POST /api/companies/:companyId/inbox/items/:recordId/claim', w => ({ path: `${C(w)}/inbox/items/interaction-nosuch01/claim`, body: {} }), [404, 404, 404, 404, 404, 401]),
+  // 返事が要る (inbox.md "返事が要る"): a message the caller does not read is the missing record's 404, before the body.
+  r('POST /api/companies/:companyId/inbox/items/:recordId/needs-reply', w => ({ path: `${C(w)}/inbox/items/interaction-nosuch01/needs-reply`, body: {} }), [404, 404, 404, 404, 404, 401]),
   // 「連絡」1枚 (inbox.md "One contact"): a contact the caller does not read is the missing record's 404, before the body.
   r('GET /api/companies/:companyId/inbox/items/:recordId/contact', w => ({ path: `${C(w)}/inbox/items/interaction-nosuch01/contact` }), [404, 404, 404, 404, 404, 401]),
   r('POST /api/companies/:companyId/inbox/items/:recordId/finish', w => ({ path: `${C(w)}/inbox/items/interaction-nosuch01/finish`, body: {} }), [404, 404, 404, 404, 404, 401]),
@@ -1052,6 +1054,7 @@ const CROSS: CrossRow[] = [
   x('POST /api/companies/:companyId/identities/proposals/:proposalId/reject', (w, id) => ({ path: `${C(w)}/identities/proposals/${id}/reject` }), () => 'identity-proposal-other'),
   // Another company's record is missing here (its own interactions: tests/unit/inbox.test.ts "companies apart").
   x('POST /api/companies/:companyId/inbox/items/:recordId/claim', (w, id) => ({ path: `${C(w)}/inbox/items/${id}/claim`, body: { expectedVersion: 1 } }), w => w.other.record, 'interaction-nosuch01'),
+  x('POST /api/companies/:companyId/inbox/items/:recordId/needs-reply', (w, id) => ({ path: `${C(w)}/inbox/items/${id}/needs-reply`, body: { expectedVersion: 1 } }), w => w.other.record, 'interaction-nosuch01'),
   x('GET /api/companies/:companyId/inbox/items/:recordId/contact', (w, id) => ({ path: `${C(w)}/inbox/items/${id}/contact` }), w => w.other.record, 'interaction-nosuch01'),
   x('POST /api/companies/:companyId/inbox/items/:recordId/finish', (w, id) => ({ path: `${C(w)}/inbox/items/${id}/finish`, body: { interaction: { expectedVersion: 1 }, replyRequest: { id: 'reply_request-nosuch01', expectedVersion: 1, action: 'close' } } }), w => w.other.record, 'interaction-nosuch01'),
   x('POST /api/companies/:companyId/inbox/items/:recordId/finish/undo', (w, id) => ({ path: `${C(w)}/inbox/items/${id}/finish/undo`, body: { replyRequest: { id: 'reply_request-nosuch01', version: 2, expectedVersion: 2 } } }), w => w.other.record, 'interaction-nosuch01'),

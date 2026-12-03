@@ -90,3 +90,24 @@ test('after ［取り消す］ the mail is said to stay archived only when the c
   assert.deepEqual(await contact.archived('co-1', 'interaction-ccc333', 8), { success: false })
   assert.deepEqual(await contact.archived('co-1', '../x', 8), { success: false })
 })
+
+// 「返事が要る」 (inbox.md "返事が要る"): only the message and the version listed leave this PC, to the message's own route; a
+// malformed press reaches nothing; an answer of the wrong shape is no success; ALREADY_MADE keeps the 返事のお願い's id only
+// when the server gave one (it gives it only to a reader of it).
+test('返事が要る sends only the version listed; refusals keep their code; only a well-formed answer is a success', async () => {
+  const made = { interactionId: 'interaction-bbb222', replyRequestId: 'reply_request-ccc333', state: 'open', version: 1 }
+  const versionOf = (s: Sent) => (s.body as { expectedVersion?: number } | undefined)?.expectedVersion
+  const { contact, sent } = api(s => (versionOf(s) === 7 ? { status: 200, json: { success: true, data: made } }
+    : versionOf(s) === 8 ? { status: 409, json: { success: false, error: 'もうできています', code: 'ALREADY_MADE', replyRequestId: 'reply_request-ccc333' } }
+    : { status: 200, json: { success: true, data: { ...made, state: 'closed' } } }))
+  assert.deepEqual(await contact.needsReply('co-1', 'interaction-bbb222', 7), { success: true, result: made })
+  assert.equal(sent[0].url, 'https://acb.example/api/companies/co-1/inbox/items/interaction-bbb222/needs-reply')
+  assert.deepEqual(sent[0].body, { expectedVersion: 7 })
+  assert.deepEqual(await contact.needsReply('co-1', 'interaction-bbb222', 8), { success: false, offline: false, code: 'ALREADY_MADE', error: 'もうできています', replyRequestId: 'reply_request-ccc333' })
+  assert.equal((await contact.needsReply('co-1', 'interaction-bbb222', 9)).success, false)
+  const before = sent.length
+  for (const [id, v] of [['../x', 7], ['interaction-bbb222', -1], ['interaction-bbb222', '7']] as const) {
+    assert.equal((await contact.needsReply('co-1', id, v)).success, false)
+  }
+  assert.equal(sent.length, before)
+})

@@ -407,9 +407,66 @@ private folder → 400, the folder never named), `GET /inbox/status`, `POST /inb
 `GET /inbox/set-aside` (the member's own excluded interactions, newest first, why and by whom),
 `GET /inbox/department` (unclaimed messages the member reads), `POST /inbox/items/:recordId/claim
 { expectedVersion }` (引き受ける: a reader of it; unreadable → the missing 404 before 409
-`NOT_UNCLAIMED`), and 「連絡」1枚's `GET /inbox/items/:recordId/contact`, `POST /inbox/items/:recordId/finish`,
+`NOT_UNCLAIMED`), `POST /inbox/items/:recordId/needs-reply { expectedVersion }` (返事が要る, below), and 「連絡」1枚's
+`GET /inbox/items/:recordId/contact`, `POST /inbox/items/:recordId/finish`,
 `POST /inbox/items/:recordId/finish/undo` ("One contact" below). Admin: 「来た連絡」 card on the やることの一覧 page
 (`admin/src/components/advanced/intake-settings.tsx`, page 「詳しい設定 › 来た連絡の決まり」 `/advanced/inbox`).
+
+## 返事が要る (owner decision 2026-12-03; design v2 after Codex's review)
+
+On a row of 「AI が済ませたもの」 whose `why` is `no_reply` (`decide-list.md`), the member decides a reply is needed: one press,
+no dialog, **a 返事のお願い for that message**. The AI does not judge 要る／要らない again; the message is **not moved** (stays
+対応済み, `needs_reply` as the AI judged — the history), and gets no entry: the 返事のお願い's create entry (actor the member,
+kind human, note 「返事が要るとしました」 `NEEDS_REPLY_NOTE`) is the record of the decision.
+
+- **Route** `POST /inbox/items/:recordId/needs-reply { expectedVersion }` (session, `companyMember`; `inbox.needsReply`):
+  records off → the 404 of records off; the inbox off → 409 `FEATURE_OFF`; a message the member does not read → the missing
+  record's 404 (owners and admins alike; another company's id the same: permission matrix + `CROSS`); body; then, **in one
+  `transactions.run`** (`InboxDeps.transactions`): not the member's (`assignee`; a department reader who did not take it)
+  → 409 `NOT_AI_NO_REPLY`; another version → 409 `VERSION_CONFLICT` with `version`; **work made from it as the member sees it** — the one judgement
+  「AI が済ませたもの」 uses too (`services/message-work.ts` `seenWorkFrom` / `memberReads`): every live `task` /
+  `reply_request` linking it by `interaction`, any state (dropped included), through an allowed link (`linkAllowed`), that
+  the member reads now (their reader, the type's 「使う機能」 on — `InboxDeps.typeOff` —, not a stopped connection's record),
+  never capped — → 409 `ALREADY_MADE` (with `replyRequestId` when one is a 返事のお願い). Work only others read, or of a
+  feature that is off, counts nowhere: the list offers the button and the press makes one (independent review: success
+  vs refusal must not hint at a hidden record, and a button must work). The member's own 返事のお願い is always theirs to
+  read, so a second press never makes a second one; not closed by the
+  AI as 「返事は要らない」 by itself (`aiClosedAsNoReply`, `shared/core/interaction-closure.ts`, the same function
+  `aiDoneOf` uses — the route never reads the list; the full ledger; **our reply re-read from `inbox_messages` here**: a reply
+  that reached the thread since the list does not move the message's version) → 409 `NOT_AI_NO_REPLY`. Then the create.
+  Answer `{ interactionId, replyRequestId, state, version }`. Two presses: the second sees the first's 返事のお願い
+  (`ALREADY_MADE`), at the same time one waits for the other's transaction — never two.
+- **The 返事のお願い**: made through the service writer with what `judge` gives one (`replyRequestBase`, one copy: the message's
+  place — `placeOfRow`, never wider —, `occurred_at`, `due` = `guideline_due` = the company's 目安, links `interaction`,
+  `counterpart` (名寄せ again), `bundle`); no end condition, no deadline read; `quiet` (the member pressed it). State: the
+  member's 自動で進める on (`autoRunFor`) → `preparing` (the `follow-up` step drafts it); off → `open` at once, the member's
+  turn (決めること ①) — a create-only state (`SERVICE_CREATE_STATES`, `core-types.ts`), never a transition, and only
+  for a create that passes `createOnlyState: true` (only this route does; another create asking for `open` is refused
+  `transition-not-allowed`). `judge`'s own
+  creation is unchanged (its deadline, reason as note, end condition, `preparing`).
+- **The AI never undoes the decision** (`actionRefusedByHistory`, consulted by the engine's `prepare`, answered like a
+  wrong state `ACTION_NOT_ALLOWED_IN_STATE`): `ai_close` is refused while the 返事のお願い is in its **first** 準備中 (no
+  clock `wait_over` yet) and its create entry's actor is a human — only 返事が要る makes such a one (the judgement's actor is
+  the AI; a mail we sent first starts in 返事待ち). `hand_over` / `finish_prep` stay; after a reply in the thread (確かめ中) or a
+  nudge's 準備中 it is any 返事のお願い. Not asked in `whoMay`: `ai_close` is `who: [ai]`, never a person's button.
+- **Undo**: a create is not undoable (`undo.ts`); the app's ［取り消す］ is the 返事のお願い's own `drop` with the note
+  「返事が要るを取り消しました」 at the version the press answered (anything the AI did since refuses it). The row does not come
+  back to 「AI が済ませたもの」 (work was made from it, dropped included) and the route makes no second one; the 返事のお願い's
+  card keeps 「やり直す」 (`reopen`).
+- **The record card** of the message says 返事が要る while an open 返事のお願い the member reads links it
+  (`incomingNeedsReply`, `client/shared/record-details.ts`), though `needs_reply` keeps the AI's judgement.
+- **The app**: IPC `inbox:needsReply(companyId, recordId, expectedVersion)` (`contact-ipc.ts`, the session; only those
+  fields leave the PC; the refusal keeps `code`, and `replyRequestId` only on `ALREADY_MADE`); the list's words and
+  ［取り消す］ (while an undo runs no other row of the list can be pressed): `decide-list.md`.
+- Tests: `server/tests/unit/inbox.test.ts` 「返事が要る」 (made in 準備中 / 対応中, placed like the message — owner-only and a
+  department's —, due its 目安, made by her, told to nobody, the message unchanged; twice and after the undo-drop
+  `ALREADY_MADE`; another member / owner / admin 404, a department reader 409; a task / reply judgement, a set-aside one,
+  her own 済んだ, our reply arrived after the list, a stale version; work only someone else reads, or of a feature that is off,
+  answered as the list (made), a reply draft is no work; only this route's create may start in 対応中; `ai_close` refused in the first 準備中, allowed after her
+  reply and after the clock's wait-over, and for one the judgement made; `hand_over` allowed — each guard mutation-checked:
+  the reader, the assignee, the rule, made work, the in-transaction reply, the place, the create-only state, the history
+  rule's two conditions), the permission matrix, `client/tests/contact-ipc.test.ts`, `decide-inbox.test.ts`,
+  `src/features/decide/api.test.ts`, `tests/ui/decide-inbox.spec.ts`.
 
 ## One contact (「連絡」1枚, owner decision 2026-11-28 「5番」, UX stage 2)
 

@@ -100,11 +100,14 @@ test('「AI が済ませたもの」: shown only from a 200 answer; a server wit
   }
   const s = aiDoneStateOf(done([
     row({}), row({ recordId: 'interaction-bbb222', key: 'record:interaction-bbb222', why: 'no_reply', putBack: 'something_else' }),
+    row({ recordId: 'interaction-eee555', key: 'record:interaction-eee555', why: 'no_reply', putBack: 'needs_reply' }),
     row({ recordId: 'interaction-ccc333', key: 'record:interaction-ccc333', why: 'later_reason' }),
     row({ recordId: '../x', key: 'record:../x' }), row({ recordId: 'interaction-ddd444', key: 'record:interaction-ddd444', version: 0 }),
-  ], { total: 5 }))
+  ], { total: 6 }))
   assert.equal(s.status, 'ready')
   if (s.status !== 'ready') return
-  assert.deepEqual(s.answer.items.map(i => [i.recordId, i.why, i.putBack ?? null]), [['interaction-aaa111', 'set_aside', 'take_up'], ['interaction-bbb222', 'no_reply', null]])
-  assert.equal(s.answer.total, 5)
+  assert.deepEqual(s.answer.items.map(i => [i.recordId, i.why, i.putBack ?? null]), [
+    ['interaction-aaa111', 'set_aside', 'take_up'], ['interaction-bbb222', 'no_reply', null], ['interaction-eee555', 'no_reply', 'needs_reply'],
+  ])
+  assert.equal(s.answer.total, 6)
 })

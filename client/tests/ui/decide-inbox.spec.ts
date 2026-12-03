@@ -237,8 +237,10 @@ test('without 決めること (an older server) or with the switch off, 受け�
 })
 
 // 「AI が済ませたもの」 (decide-list.md "What the AI dealt with by itself"): a quiet entry under 決めること with the count; open,
-// one line a row with why; 「決めることに戻す」 sends the type's own 「やることにする」 at the listed version and the row goes;
-// a row without such an action has no button; a server without it (404) shows no entry at all.
+// one line a row with why; each row's button is what the server listed — 「決めることに戻す」 sends the type's own 「やることにする」
+// at the listed version, 「返事が要る」 (inbox.md "返事が要る") asks for a 返事のお願い at the listed version, and its line offers
+// ［連絡を開く］ and ［取り消す］ (the 返事のお願い's 返事をしない at the version the press answered); a row whose action this app does
+// not know has no button; a server without it (404) shows no entry at all.
 const calls = (page: Page) => page.evaluate(() => (window as unknown as { __acbLayout: { calls: Array<{ name: string; args: unknown[] }> } }).__acbLayout.calls)
 
 test('「AI が済ませたもの」: the entry under 決めること opens the rows; 決めることに戻す sends やることにする at the listed version', async ({ page }) => {
@@ -246,23 +248,46 @@ test('「AI が済ませたもの」: the entry under 決めること opens the 
   await inboxPlace(page).click()
   const list = decideList(page)
   const entry = list.locator('[data-ai-done-entry]')
-  await expect(entry).toHaveText(/AI が済ませたもの\s*3件/)
+  await expect(entry).toHaveText(/AI が済ませたもの\s*4件/)
   await expect(list.locator('[data-ai-done-row]')).toHaveCount(0)
   await entry.click()
-  await expect(list.locator('[data-ai-done-row]')).toHaveCount(3)
+  await expect(list.locator('[data-ai-done-row]')).toHaveCount(4)
   await expect(list.locator('[data-ai-done-row="interaction-ad0001"]')).toContainText('やることにしないと判断')
   await expect(list.locator('[data-ai-done-row="interaction-ad0002"]')).toContainText('返事は要らないと判断')
   await expect(list.locator('[data-ai-done-row="interaction-ad0003"]')).toContainText('メルマガ・一斉送信')
-  // 対応済み has no person action that puts it back: no button.
-  await expect(list.locator('[data-ai-done-row="interaction-ad0002"] [data-ai-done-put-back]')).toHaveCount(0)
+  await expect(list.locator('[data-ai-done-row="interaction-ad0002"] [data-ai-done-put-back]')).toHaveText('返事が要る')
+  // A put-back this app does not know: no button.
+  await expect(list.locator('[data-ai-done-row="interaction-ad0004"] [data-ai-done-put-back]')).toHaveCount(0)
   if (process.env.SCREENSHOTS) await page.screenshot({ path: `${process.env.SCREENSHOTS}/decide-ai-done.png` })
 
   await list.locator('[data-ai-done-row="interaction-ad0001"] [data-ai-done-put-back]').click()
   await expect(list.locator('[data-ai-done-said]')).toContainText('決めることに戻しました')
   await expect(list.locator('[data-ai-done-row="interaction-ad0001"]')).toHaveCount(0)
-  await expect(entry).toHaveText(/2件/)
+  await expect(entry).toHaveText(/3件/)
   const acts = (await calls(page)).filter(c => c.name === 'actOnTask')
   expect(acts.map(c => c.args)).toEqual([['demo', 'interaction-ad0001', { action: 'take_up', expectedVersion: 2 }]])
+  expectNoPageErrors(state)
+})
+
+test('「AI が済ませたもの」: 返事が要る makes a 返事のお願い at the listed version; its line offers the contact and takes it back', async ({ page }) => {
+  const state = await openPreview(page, 'skill-layout', { frame: 'destinations', inbox: '1', decide: '1' })
+  await inboxPlace(page).click()
+  const list = decideList(page)
+  await list.locator('[data-ai-done-entry]').click()
+  await list.locator('[data-ai-done-row="interaction-ad0002"] [data-ai-done-put-back]').click()
+  const said = list.locator('[data-ai-done-said]')
+  await expect(said).toContainText('返事のお願いにしました。AI が下書きを用意します')
+  await expect(list.locator('[data-ai-done-row="interaction-ad0002"]')).toHaveCount(0)
+  expect((await calls(page)).filter(c => c.name === 'markNeedsReply').map(c => c.args)).toEqual([['demo', 'interaction-ad0002', 2]])
+  await expect(said.locator('[data-ai-done-open-contact]')).toBeVisible()
+  await said.locator('[data-ai-done-undo]').click()
+  // While the undo runs, no other row can be pressed (its answer must not land on another press's line).
+  await expect(list.locator('[data-ai-done-row="interaction-ad0003"] [data-ai-done-put-back]')).toBeDisabled()
+  await expect(said).toContainText('返事のお願いを取り消しました')
+  await expect(list.locator('[data-ai-done-row="interaction-ad0003"] [data-ai-done-put-back]')).toBeEnabled()
+  await expect(said.locator('[data-ai-done-undo]')).toHaveCount(0)
+  const acts = (await calls(page)).filter(c => c.name === 'actOnTask')
+  expect(acts.map(c => c.args)).toEqual([['demo', 'reply_request-ad0002', { action: 'drop', expectedVersion: 1, note: '返事が要るを取り消しました' }]])
   expectNoPageErrors(state)
 })
 

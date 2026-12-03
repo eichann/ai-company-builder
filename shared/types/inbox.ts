@@ -155,6 +155,20 @@ export interface InboxJudgementResult {
 }
 
 /**
+ * `POST /api/companies/:companyId/inbox/items/:recordId/needs-reply` { expectedVersion } (「返事が要る」, inbox.md): the
+ * 返事のお願い the member made for a message the AI closed as 「返事は要らない」. Refusals: 404 (not a message they read),
+ * 409 `NOT_AI_NO_REPLY`, `VERSION_CONFLICT` (+ `version`), `ALREADY_MADE` (+ `replyRequestId` only when they read it).
+ */
+export interface InboxNeedsReplyResult {
+  interactionId: string
+  replyRequestId: string
+  /** `preparing`: the AI drafts it (自動で進める on); `open`: the member's turn at once. */
+  state: 'preparing' | 'open'
+  /** The 返事のお願い's version (its ［取り消す］ = 返事をしない at it). */
+  version: number
+}
+
+/**
  * `GET /api/records-ai/inbox/items/:recordId` (an interaction, or a 返事のお願い and its interaction):
  * what the AI judges by — pointers, state, what was made for it; never a body (the thread itself is
  * A4's `GET /api/records-ai/threads/:recordId`, shared/types/threads.ts).
