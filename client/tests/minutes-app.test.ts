@@ -17,7 +17,10 @@
  */
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { createMinutesChecker, MINUTES_CHECK_INTERVAL_MS } from '../electron/features/minutes/checker'
+import { createMinutesChecker, MINUTES_CHECK_INTERVAL_MS, type MinutesChecker } from '../electron/features/minutes/checker'
+import { registerMinutesIpc } from '../electron/features/minutes/ipc'
+import type { IpcRegistrar } from '../electron/ipc/registrar'
+import type { MeetingsApi } from '../electron/features/minutes/meetings'
 import { createRecordsApi } from '../electron/records/api'
 import { createRecordTools } from '../electron/records/tools'
 import { coreTypeDefinitions } from '../../shared/core/core-types'
@@ -121,16 +124,42 @@ test('「今は読まない」 runs skip at the notice\'s version, and the ま�
   assert.equal((await checker.linkBundle('co', '../x', 'deal-8f3a2c01')).success, false)
 })
 
-test('a まとまり chosen from a list shown earlier never replaces one linked meanwhile: linked only while the server says it may be chosen, at that version', async () => {
+test('the card\'s choice (a list shown earlier) never replaces a まとまり linked meanwhile: linked only while the server says it may be chosen, at that version', async () => {
+  const card = { onlyWhileUnlinked: true } as const
   // The server says it may be chosen at version 7: the link is sent at exactly that version.
   const open = fakeServer({ grant: true, bundleQuestion: { canChoose: true, version: 7 } })
-  assert.deepEqual(await open.checker.linkBundle('co', MINUTES_ID, 'deal-8f3a2c01'), { success: true })
+  assert.deepEqual(await open.checker.linkBundle('co', MINUTES_ID, 'deal-8f3a2c01', card), { success: true })
   const sent = open.seen.filter(s => s.method === 'POST' && s.url.endsWith('/bundle'))
   assert.deepEqual(sent.map(s => JSON.parse(s.body!)), [{ bundleId: 'deal-8f3a2c01', expectedVersion: 7 }])
   // Linked meanwhile (or no longer the member's to choose): nothing is sent, the member is told.
   const taken = fakeServer({ grant: true, bundleQuestion: { canChoose: false, version: 8 } })
-  assert.deepEqual(await taken.checker.linkBundle('co', MINUTES_ID, 'deal-8f3a2c01'), { success: false, error: MEETING_BUNDLE_NOT_CHOOSABLE_TEXT })
+  assert.deepEqual(await taken.checker.linkBundle('co', MINUTES_ID, 'deal-8f3a2c01', card), { success: false, error: MEETING_BUNDLE_NOT_CHOOSABLE_TEXT })
   assert.equal(taken.seen.filter(s => s.method === 'POST').length, 0)
+  // The check gives no clear answer (here the fake answers no question): nothing is sent either.
+  const unclear = fakeServer({ grant: true })
+  assert.equal((await unclear.checker.linkBundle('co', MINUTES_ID, 'deal-8f3a2c01', card)).success, false)
+  assert.equal(unclear.seen.filter(s => s.method === 'POST').length, 0)
+  // Without the option (the meeting card's field, which may change a linked one on purpose): no check, as before.
+  const field = fakeServer({ grant: true, bundleQuestion: { canChoose: false, version: 8 } })
+  assert.deepEqual(await field.checker.linkBundle('co', MINUTES_ID, 'deal-8f3a2c01'), { success: true })
+  assert.deepEqual(field.seen.map(s => `${s.method} ${s.url.replace('https://acb.example.jp/api/companies/co', '')}`), [`POST /me/minutes/item/${MINUTES_ID}/bundle`])
+})
+
+test('minutes:linkBundle hands main the card\'s 「only while none is linked」 and nothing else', async () => {
+  const handlers = new Map<string, (...args: unknown[]) => unknown>()
+  const ipc = { handle: (channel: string, fn: (...args: unknown[]) => unknown) => { handlers.set(channel, fn) }, on: () => {} } as unknown as IpcRegistrar
+  const calls: unknown[][] = []
+  const checker = { linkBundle: async (...args: unknown[]) => { calls.push(args); return { success: true } } } as unknown as MinutesChecker
+  registerMinutesIpc(ipc, checker, {} as MeetingsApi)
+  const link = handlers.get('minutes:linkBundle')!
+  await link({}, 'co', MINUTES_ID, 'deal-8f3a2c01', { onlyWhileUnlinked: true })
+  await link({}, 'co', MINUTES_ID, 'deal-8f3a2c01')
+  await link({}, 'co', MINUTES_ID, 'deal-8f3a2c01', { onlyWhileUnlinked: 'yes', other: 1 })
+  assert.deepEqual(calls, [
+    ['co', MINUTES_ID, 'deal-8f3a2c01', { onlyWhileUnlinked: true }],
+    ['co', MINUTES_ID, 'deal-8f3a2c01', undefined],
+    ['co', MINUTES_ID, 'deal-8f3a2c01', undefined],
+  ])
 })
 
 test('the first message names the minutes by id and carries no minutes text; the title and the notice read as designed', () => {

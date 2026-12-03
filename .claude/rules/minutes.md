@@ -861,21 +861,27 @@ Records off → 404 `RECORDS_DISABLED`. The AI's emergency stop ends record toke
     with `records_query` (`implements: bundle`), ask 「『〇〇』の会議ですか？」 and link with
     `minutes_link_bundle` **only after the member says yes** (never silently), reading the meeting again
     for its version; on `MINUTES_HAS_BUNDLE` / `VERSION_CONFLICT` not to retry; with nothing that fits, to
-    ask the member. **In an unattended run** (no `memberTurn`) it is told to link nothing and ask nobody.
+    ask the member. **In an unattended run** (no `memberTurn`) it is told to link nothing and ask nobody —
+    also when an older server's token answer carries no `memberTurn` (the safe side: the AI then leaves it
+    to the member on screen).
     That the AI asks first rests on these words (tests pin them); the server only stops it replacing a
     link (below).
-  - **A list shown earlier never replaces a link made meanwhile**: main's `linkBundle` (every chooser:
-    this card, `BundleChooser`, the meeting card's field) first asks `…/bundle-question`; `canChoose:
-    false` (a まとまり is linked now, or the member may not choose) → nothing is sent,
-    `MEETING_BUNDLE_NOT_CHOOSABLE_TEXT`; else it links at that `version` (`expectedVersion`), so a change
-    in between answers `VERSION_CONFLICT`. An older server without the route → linked as before.
+  - **The card's list never replaces a link made meanwhile**: the card calls `minutes:linkBundle` with
+    `{ onlyWhileUnlinked: true }` (`LinkBundleOptions`, its optional fourth argument); main then first asks
+    `…/bundle-question`: `canChoose: false` (a まとまり is linked now, or the member may not choose) →
+    nothing is sent, `MEETING_BUNDLE_NOT_CHOOSABLE_TEXT`; any unclear answer (offline, an error, no version)
+    → nothing is sent either; else it links at that `version` (`expectedVersion`), so a change in between
+    answers `VERSION_CONFLICT`. Without the option (the meeting card's field, which may change a linked
+    まとまり on purpose; `BundleChooser`) it links as before (Codex and independent review).
   - **The AI never replaces a linked まとまり** (server, `linkBundle`): the AI's `POST /records-ai/minutes/:id/bundle`
     on a meeting with a `bundle` link → 409 `MINUTES_HAS_BUNDLE`, nothing written — it may not read the
     linked one (its link is not shown to it) and changing a person's choice is the person's act. A person
     may still change it.
   Tests: `client/tests/minutes-app.test.ts` (kind and words for each case, the unattended run, the
-  order and bound, `linkBundle` only while choosable at that version — mutation-checked),
-  `client/tests/ui/minutes.spec.ts` (no candidate: own first, 8, linked; the list unreadable),
+  order and bound, `linkBundle` with the option only while choosable at that version and never on an unclear
+  answer, without it unchanged, the IPC handler passing the option and nothing else — mutation-checked),
+  `client/tests/ui/minutes.spec.ts` (no candidate: own first, 8, linked; the list unreadable; the card's
+  links carry the option),
   `server/tests/integration/minutes.test.ts` 「read without a まとまり…」 (the AI refused on a linked meeting).
 - The consultation's other cards are the core-drawn ones (operation, approval, mail); they render
   in the order the tools produced them, also after a restart (`cardOrder`, `chat-ui-and-history.md`).

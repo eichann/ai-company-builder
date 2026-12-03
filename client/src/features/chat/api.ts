@@ -406,7 +406,8 @@ export function recreatePluginOperation(companyId: string, pluginId: string, ope
 export type MinutesBundleWrites = ElectronPort<'linkMinutesBundle' | 'declineMinutesBundle'>
 
 export function linkMinutesBundle(companyId: string, minutesId: string, bundleId: string, writes: MinutesBundleWrites = window.electronAPI) {
-  return writes.linkMinutesBundle(companyId, minutesId, bundleId)
+  // The card's list was shown earlier: never replace a まとまり linked meanwhile (minutes.md "The card in a consultation").
+  return writes.linkMinutesBundle(companyId, minutesId, bundleId, { onlyWhileUnlinked: true })
 }
 
 /** The member's open 案件・プロジェクト for the card when the server found no candidate (main's `tasks:bundles`: only what they read). */

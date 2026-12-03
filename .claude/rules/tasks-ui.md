@@ -1145,7 +1145,7 @@ Since 2026-11-26 the meetings of the server's arrivals are rows of the inbox (th
   closed) and each becomes `needsBundle` (「どの〇〇の会議か選んでください」) with its
   `bundleGroup`, offering 「〇〇を選ぶ」 — `BundleChooser` lists the unfinished bundles the member
   reads (`tasks:bundles`, final states of each type left out) and links the chosen one
-  (`minutes:linkBundle`, only while the server still says it may be chosen, at that version: minutes.md "The card in a consultation"; nothing goes outside) — and 「〇〇はない」 (`minutes:noBundle`, also in
+  (`minutes:linkBundle`; nothing goes outside) — and 「〇〇はない」 (`minutes:noBundle`, also in
   the chooser). Two or more of one group are one row 「〇〇を選ぶ会議 n件」 that opens (`listRows`,
   `model.ts`). Tests: `tasks-list.spec.ts` (案件 in 営業部, no 「まとまり」), `notifications.test.ts`,
   `minutes.spec.ts`.

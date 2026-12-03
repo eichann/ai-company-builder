@@ -44,6 +44,13 @@ export type MeetingBundleQuestionResult =
   | { success: true; title: string; canChoose: boolean; noBundle: boolean; suggested: { id: string; title: string } | null }
   | { success: false; error: string }
 
+/**
+ * `minutes:linkBundle`'s optional fourth argument: `onlyWhileUnlinked` — the consultation's card, whose list was
+ * shown earlier — links only while the server still says one may be chosen, at that version. Without it (the
+ * meeting card's field, which may change a linked one on purpose) as before.
+ */
+export interface LinkBundleOptions { onlyWhileUnlinked?: true }
+
 /** A chooser pressed after the meeting got a まとまり meanwhile (or the member may no longer choose): nothing is linked. */
 export const MEETING_BUNDLE_NOT_CHOOSABLE_TEXT = 'この会議は、もう案件・プロジェクトにつながっているか、いまは選べません。会議のカードで今の状態を見てください。'
 

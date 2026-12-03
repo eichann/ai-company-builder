@@ -50,7 +50,7 @@ import type { QueuedJobTurn } from './ai-turn-steps/job'
 import type { QueuedOutsideWork } from './ai-turn-steps/outside-work'
 import type { WorkSwitch, WorkSwitchesResult } from './work-switches'
 import type { CanOpenResult, ViewersQuery, ViewersResult } from './viewers'
-import type { InviteSet, MeetingArrivalsResult, MeetingAutoReadResult, MeetingBundleQuestionResult, MeetingCardStateResult, MeetingInviteChoicesResult, MeetingInviteResult, MeetingPressResult, MinutesActionResult, MinutesNoticesResult } from './minutes-app'
+import type { InviteSet, MeetingArrivalsResult, MeetingAutoReadResult, MeetingBundleQuestionResult, MeetingCardStateResult, MeetingInviteChoicesResult, MeetingInviteResult, MeetingPressResult, MinutesActionResult, MinutesNoticesResult, LinkBundleOptions } from './minutes-app'
 import type { MeetingAutoReadMode } from '../../shared/core/minutes'
 import type { JobCandidateInput } from '../../shared/core/job-proposals'
 import type { NoticesActionResult, NoticesState } from './notifications-app'
@@ -761,7 +761,7 @@ export interface IpcInvokeChannels {
   /** 「今は読まない」. */
   'minutes:skip': { args: [companyId: string, minutesId: string]; result: MinutesActionResult }
   /** 「どの案件の議事録ですか？」: link the chosen deal (nothing is written to the outside system). */
-  'minutes:linkBundle': { args: [companyId: string, minutesId: string, bundleId: string]; result: MinutesActionResult }
+  'minutes:linkBundle': { args: [companyId: string, minutesId: string, bundleId: string, opts?: LinkBundleOptions]; result: MinutesActionResult }
   /** 「まとまりはない（社内の会議など）」: the question closed for good (the person's choice, no AI turn). */
   'minutes:noBundle': { args: [companyId: string, minutesId: string]; result: MinutesActionResult }
   /** The meeting card's question: may a まとまり be chosen, was 「まとまりはない」 chosen. */
