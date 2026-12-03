@@ -23,7 +23,7 @@ import { createRecordTools } from '../electron/records/tools'
 import { coreTypeDefinitions } from '../../shared/core/core-types'
 import { sessionMessageToUIMessage, uiMessageToSessionMessage } from '../src/features/chat/chatSessionMessages'
 import { PLUGIN_OPERATION_PART_TYPE } from '../shared/plugin-operations'
-import { MINUTES_BUNDLE_CHOICE_PART_TYPE, bundleChoiceFor, minutesConsultationTitle, minutesFirstMessage, minutesNoticeText, type MinutesBundleChoiceCard } from '../shared/minutes-app'
+import { MEETING_BUNDLE_NOT_CHOOSABLE_TEXT, MINUTES_BUNDLE_CHOICE_PART_TYPE, OPEN_BUNDLES_SHOWN, bundleChoiceFor, bundleChoiceKind, bundleChoiceToldToAi, openBundlesForCard, minutesConsultationTitle, minutesFirstMessage, minutesNoticeText, type MinutesBundleChoiceCard } from '../shared/minutes-app'
 
 const SESSION = 'better-auth.session_token=SECRET.sig'
 const MINUTES_ID = 'meeting-0a1b2c3d4e5f60718293a4b5'
@@ -35,7 +35,7 @@ const minutesRecord = (over: Record<string, unknown> = {}) => ({
   fields: { meeting_at: '2026-11-05T06:00:00.000Z', assignee: 'usr-7c1e' }, version: 1, updatedAt: 't', ...over,
 })
 
-function fakeServer(opts: { grant: boolean; stale?: string[] }) {
+function fakeServer(opts: { grant: boolean; stale?: string[]; bundleQuestion?: { canChoose: boolean; version: number } }) {
   const seen: Seen[] = []
   const fetch = (async (url: string, init: RequestInit) => {
     seen.push({ url, method: init.method ?? 'GET', headers: init.headers as Record<string, string>, body: init.body as string | undefined })
@@ -43,6 +43,7 @@ function fakeServer(opts: { grant: boolean; stale?: string[] }) {
     if (url.endsWith('/me/google')) return json({ available: true, reason: null, connected: opts.grant, status: opts.grant ? 'active' : null, googleEmail: null, features: opts.grant ? ['minutes'] : [], domain: null, practice: false })
     if (url.endsWith('/me/minutes/check')) return json({ checked: true, meetings: 1, internalOnly: 0, created: [MINUTES_ID], existing: 0, waiting: 0, stale: opts.stale ?? [] })
     if (url.endsWith('/records/ai-turn')) return json({ total: 2, records: [minutesRecord(), { ...minutesRecord({ id: 'task-0a1b2c3d', type: 'task', state: 'todo' }) }] })
+    if (opts.bundleQuestion && url.endsWith('/bundle-question')) return json({ recordId: MINUTES_ID, title: 'A社 商談', noBundle: false, suggested: null, ...opts.bundleQuestion })
     if (url.includes('/records/item/minutes-stuck0001') && (init.method ?? 'GET') === 'GET') return json({ record: minutesRecord({ id: 'minutes-stuck0001', state: 'reading', version: 4 }), links: [] })
     return json({ ok: true })
   }) as unknown as typeof globalThis.fetch
@@ -120,6 +121,18 @@ test('「今は読まない」 runs skip at the notice\'s version, and the ま�
   assert.equal((await checker.linkBundle('co', '../x', 'deal-8f3a2c01')).success, false)
 })
 
+test('a まとまり chosen from a list shown earlier never replaces one linked meanwhile: linked only while the server says it may be chosen, at that version', async () => {
+  // The server says it may be chosen at version 7: the link is sent at exactly that version.
+  const open = fakeServer({ grant: true, bundleQuestion: { canChoose: true, version: 7 } })
+  assert.deepEqual(await open.checker.linkBundle('co', MINUTES_ID, 'deal-8f3a2c01'), { success: true })
+  const sent = open.seen.filter(s => s.method === 'POST' && s.url.endsWith('/bundle'))
+  assert.deepEqual(sent.map(s => JSON.parse(s.body!)), [{ bundleId: 'deal-8f3a2c01', expectedVersion: 7 }])
+  // Linked meanwhile (or no longer the member's to choose): nothing is sent, the member is told.
+  const taken = fakeServer({ grant: true, bundleQuestion: { canChoose: false, version: 8 } })
+  assert.deepEqual(await taken.checker.linkBundle('co', MINUTES_ID, 'deal-8f3a2c01'), { success: false, error: MEETING_BUNDLE_NOT_CHOOSABLE_TEXT })
+  assert.equal(taken.seen.filter(s => s.method === 'POST').length, 0)
+})
+
 test('the first message names the minutes by id and carries no minutes text; the title and the notice read as designed', () => {
   // As if a caller held the minutes' text: it must never reach the message.
   const held = { id: MINUTES_ID, title: 'A社 商談', meetingAt: '2026-11-05T06:00:00.000Z', text: '見積書を150万円で作り直す' }
@@ -174,6 +187,64 @@ test('reading minutes with two candidates puts the card in the reply (the app\'s
   assert.equal(cards.length, 1)
   assert.deepEqual(cards[0].candidates.map(c => c.id), ['deal-aaaaaa01', 'deal-bbbbbb02'])
   assert.match(out, /どのまとまりの会議ですか/)
+})
+
+/** minutes_read's answer as the AI gets it, with the server's candidates; `memberTurn`: a person started the turn. */
+async function readWith(candidates: Array<{ id: string; title: string }>, memberTurn: boolean) {
+  const TOKEN = 'acb_rec_co.' + 'a'.repeat(64)
+  const fetch = (async (url: string) => {
+    const json = (data: unknown, status = 200) => new Response(JSON.stringify({ success: true, data }), { status })
+    if (url.endsWith('/me/record-tokens')) return json({ token: TOKEN, tokenId: 'tok-1', scope: 'act', memberTurn, expiresAt: 'x' }, 201)
+    if (url.endsWith('/api/records-ai/types')) return json({ types: coreTypeDefinitions().filter(t => t.name === 'meeting').map(definition => ({ definition })) })
+    if (url.endsWith('/api/records-ai/plugins')) return json({ plugins: [] })
+    if (url.includes(`/api/records-ai/minutes/${MINUTES_ID}/text`)) {
+      return json({
+        recordId: MINUTES_ID, header: '【ここから】', text: '本文', footer: '【ここまで】', truncated: false, docVersion: 'notes:1',
+        meeting: { title: 'A社 商談', at: null }, attendees: [], externalAttendees: 1, bundle: null, candidates, instructionLike: [],
+      })
+    }
+    return json({ ok: true })
+  }) as unknown as typeof globalThis.fetch
+  const access = await createRecordsApi({ baseUrl: () => 'https://acb.example.jp', cookies: () => [SESSION], fetch }).openTurn('co', { conversationId: 'conv-1', agent: 'claude-code', scope: 'act', memberTurn })
+  const cards: MinutesBundleChoiceCard[] = []
+  const tools = await createRecordTools(access!, undefined, { companyId: 'co', conversationId: 'conv-1', onAppCard: p => { if (p.type === MINUTES_BUNDLE_CHOICE_PART_TYPE) cards.push(p.data as MinutesBundleChoiceCard) }, newId: () => 'card-1' })
+  return { out: await tools!.execute('minutes_read', { id: MINUTES_ID }), cards }
+}
+
+test('no candidate: the card lists the member\'s open まとまり and the AI is told to search and ask before linking — never to wait for the card; an unattended run links nothing', async () => {
+  // One rule: the card's kind and the AI's words come from the same card.
+  assert.equal(bundleChoiceKind({ candidates: [] }), 'open-bundles')
+  assert.equal(bundleChoiceKind({ candidates: [{ id: 'deal-aaaaaa01', title: '研修導入' }, { id: 'deal-bbbbbb02', title: '追加' }] }), 'candidates')
+
+  const present = await readWith([], true)
+  assert.equal(present.cards.length, 1)
+  assert.equal(bundleChoiceKind(present.cards[0]), 'open-bundles')
+  assert.ok(present.out.includes(bundleChoiceToldToAi(present.cards[0], { memberPresent: true })))
+  assert.match(present.out, /records_query/)
+  assert.match(present.out, /はいと答えたときだけ minutes_link_bundle/)
+  assert.match(present.out, /黙ってつながない/)
+  assert.doesNotMatch(present.out, /メンバーが選ぶまで/)
+
+  // Nobody to ask (an automatic run): link nothing, ask nobody, go on with the rest.
+  const alone = await readWith([], false)
+  assert.ok(alone.out.includes(bundleChoiceToldToAi(alone.cards[0], { memberPresent: false })))
+  assert.match(alone.out, /つながず、聞かずに/)
+  assert.doesNotMatch(alone.out, /records_query/)
+
+  // Two or more candidates: the member chooses on the card, as before; the AI goes on with the rest.
+  const two = await readWith([{ id: 'deal-aaaaaa01', title: '研修導入' }, { id: 'deal-bbbbbb02', title: '追加導入' }], true)
+  assert.match(two.out, /メンバーが候補から選びます/)
+  assert.doesNotMatch(two.out, /records_query/)
+})
+
+test('the card\'s open まとまり: the member\'s own (責任者) first, then as the server ordered them, at most a few', () => {
+  const b = (n: number, mine = false) => ({ id: `deal-${String(n).padStart(6, '0')}`, title: `案件${n}`, typeLabel: '案件', ...(mine ? { mine: true as const } : {}) })
+  const list = [b(1), b(2), b(3, true), b(4), b(5), b(6), b(7), b(8), b(9, true), b(10)]
+  const { shown, more } = openBundlesForCard(list)
+  assert.deepEqual(shown.map(x => x.title), ['案件3', '案件9', '案件1', '案件2', '案件4', '案件5', '案件6', '案件7'])
+  assert.equal(shown.length, OPEN_BUNDLES_SHOWN)
+  assert.equal(more, true)
+  assert.deepEqual(openBundlesForCard(list.slice(0, 3)), { shown: [b(3, true), b(1), b(2)], more: false })
 })
 
 test('the cards come back after a restart in the order the tools produced them', () => {

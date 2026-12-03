@@ -322,6 +322,9 @@ installElectronAPI({
     return { ok: true }
   },
   linkMinutesBundle: async (companyId, minutesId, bundleId) => { minutesLinks.push([companyId, minutesId, bundleId]); return { success: true } },
+  // The member's open 案件・プロジェクト for a card with no candidate: 10, the member's own (mine) among them; `?bundles=none|fail`.
+  getBundleChoices: async () => params.get('bundles') === 'fail' ? { success: false, offline: true, error: 'x' }
+    : { success: true, bundles: params.get('bundles') === 'none' ? [] : Array.from({ length: 10 }, (_, i) => ({ id: `project-0000${String(i).padStart(2, '0')}`, title: `プロジェクト${i + 1}`, typeLabel: 'プロジェクト', ...(i === 8 ? { mine: true as const } : {}) })) },
   getRecordCard: async (_companyId, recordId) => {
     const r = settleRecords.get(recordId)
     return r ? { success: true, card: { version: r.version, record: { id: recordId, title: r.title, stateLabel: r.stateLabel } } } as never

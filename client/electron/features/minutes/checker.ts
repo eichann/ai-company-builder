@@ -10,7 +10,7 @@
 // module ask the server again for the member's received minutes.
 
 import type { MeetingBundleQuestionResult, MinutesActionResult, MinutesNotice, MinutesNoticesResult } from '../../../shared/minutes-app'
-import { MINUTES_OFFLINE_TEXT } from '../../../shared/minutes-app'
+import { MEETING_BUNDLE_NOT_CHOOSABLE_TEXT, MINUTES_OFFLINE_TEXT } from '../../../shared/minutes-app'
 import type { AiTurnReads } from '../../services/turn-reads'
 
 export interface MinutesCheckerDeps {
@@ -255,7 +255,13 @@ export function createMinutesChecker(deps: MinutesCheckerDeps) {
     /** 「どのまとまりの会議ですか？」: link the chosen まとまり (nothing is written to the outside system). */
     async linkBundle(companyId: string, minutesId: string, bundleId: string): Promise<MinutesActionResult> {
       if (!COMPANY.test(companyId) || !MINUTES.test(minutesId) || !RECORD.test(bundleId)) return { success: false, error: '入力が正しくありません。' }
-      const r = await call(companyId, 'POST', `/me/minutes/item/${encodeURIComponent(minutesId)}/bundle`, { bundleId })
+      // Every chooser offers this only while none is linked: a list shown earlier never replaces a
+      // まとまり someone (or their AI) linked meanwhile. Asked, then linked at that version.
+      const q = await call(companyId, 'GET', `/me/minutes/item/${encodeURIComponent(minutesId)}/bundle-question`)
+      const now = q?.status === 200 ? q.body?.data as { canChoose?: unknown; version?: unknown } | undefined : undefined
+      if (now?.canChoose === false) return { success: false, error: MEETING_BUNDLE_NOT_CHOOSABLE_TEXT }
+      const at = now?.canChoose === true && typeof now.version === 'number' && Number.isInteger(now.version) ? { expectedVersion: now.version } : {}
+      const r = await call(companyId, 'POST', `/me/minutes/item/${encodeURIComponent(minutesId)}/bundle`, { bundleId, ...at })
       if (!r) return { success: false, error: MINUTES_OFFLINE_TEXT }
       if (r.status >= 300) {
         log.warn(`[minutes] bundle: answered ${r.status}`)

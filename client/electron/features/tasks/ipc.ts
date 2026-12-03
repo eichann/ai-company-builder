@@ -326,7 +326,7 @@ export function createTasksApi(deps: TasksDeps) {
 
     async bundles(companyId: string): Promise<BundleChoicesResult> {
       if (!COMPANY.test(companyId)) return { success: false, offline: false, error: '入力が正しくありません。' }
-      const [a, defs] = await Promise.all([call(companyId, 'POST', '/records/query', { implements: 'bundle', limit: 200 }), typeDefs(companyId)])
+      const [a, defs, me] = await Promise.all([call(companyId, 'POST', '/records/query', { implements: 'bundle', limit: 200 }), typeDefs(companyId), myId()])
       const list = records(a)
       if (!list) {
         const f = failure('bundles', a)
@@ -336,7 +336,8 @@ export function createTasksApi(deps: TasksDeps) {
         success: true,
         bundles: list
           .filter(r => !(defs.get(r.type)?.final ?? []).includes(r.state ?? ''))
-          .map(r => ({ id: r.id, title: r.title || '（名前なし）', typeLabel: defs.get(r.type)?.label ?? r.type })),
+          // `mine`: the member is its 責任者 (the まとまり's `owner`), so a chooser can put it first.
+          .map(r => ({ id: r.id, title: r.title || '（名前なし）', typeLabel: defs.get(r.type)?.label ?? r.type, ...(me !== null && r.fields?.owner === me ? { mine: true as const } : {}) })),
       }
     },
 
