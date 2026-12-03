@@ -767,6 +767,15 @@ describe("the responsible member's PC runs an event's work", () => {
     expect(workRow(applied)).toMatchObject({ state: 'drafted' })
     expect(workRow(unknown)).toEqual({ state: 'needs_person', stop_code: 'unknown-result' })
     expect(fake.posts).toHaveLength(posts)
+    // Sent on an account the connector is no longer connected to: never asked on the new one, a person looks.
+    const moved = await eventWork('T-pend-m')
+    pendingWrite(moved, 'T-pend-m')
+    fake.drafts.set(keyOf(moved, 'v1', 0), { hash: 'x', ref: 'D-10' })
+    db.prepare('UPDATE outside_works SET connection_id = ? WHERE company_id = ? AND id = ?').run('an-old-connection', CO, moved)
+    vi.setSystemTime(Date.now() + 31 * MIN)
+    await works().routeEvents(CO)
+    expect(workRow(moved)).toEqual({ state: 'needs_person', stop_code: 'unknown-result' })
+    expect((db.prepare('SELECT state, code FROM outside_work_writes WHERE company_id = ? AND work_id = ?').get(CO, moved) as Json)).toEqual({ state: 'unknown', code: 'connection-changed' })
   })
 
   it('a work closed by a person while its run holds it: the renew is refused (the app stops its AI) and nothing more goes through', async () => {

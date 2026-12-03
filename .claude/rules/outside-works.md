@@ -205,7 +205,8 @@ the emergency stop are the run core's.
   as before). **Never while its draft is being sent** (`giveUp` and the run's `finishing` leave a `pending` write to settle
   the work); one left `pending` by a stopped server is, past the wait, looked up by its key by the sweep
   (`lateEventWorks` with a pending write, not in this process's in-flight set) — applied → drafted, anything else →
-  `unknown-result` — and never sent again. A person's own work has no wait. A run still holding it is stopped by its next
+  `unknown-result` — and never sent again; only on the connection it was sent on (another one: not asked, the write
+  `unknown` with `connection-changed`, the work `unknown-result`; the plugin not running: next tick). A person's own work has no wait. A run still holding it is stopped by its next
   renew (409 `WORK_NOT_OPEN`). Test: "a draft that does not come within 30 minutes…", "a draft left being sent by a
   stopped server, past the wait…" (mutation-checked).
 - **Who sees it**: the list (`GET /outside-works?scope=mine`) as before; the app's Settings → 「定期の仕事」 shows 「外から届いた仕事」

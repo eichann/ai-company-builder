@@ -656,6 +656,18 @@ export function createOutsideWorks(deps: OutsideWorkDeps) {
       for (const w of store.lateEventWorks(waitedSince, true, LIST_LIMIT)) {
         const last = store.latestWrite(w.id)
         if (!last || last.state !== 'pending' || inFlight.has(last.id)) continue
+        // Only on the account it was sent to (the same rule as a person's reconcile): the plugin not running now →
+        // next tick; another connection → never asked there (the same ids may name something else), a person looks.
+        const active = await plugins.active(companyId, w.pluginId)
+        if (!active.ok) continue
+        if (active.plugin.connectionId !== w.connectionId) {
+          const at = clock.now()
+          transactions.run(() => {
+            store.settleWrite(last.id, 'unknown', 'connection-changed', at)
+            store.changeWork(w.id, { state: w.state, attempt: w.attempt }, { state: 'needs_person', stopCode: 'unknown-result' }, at)
+          })
+          continue
+        }
         try { await settleUnknown(companyId, w, last.id) } catch (err) { log?.('Outside work: a late pending write could not be looked up', err, { company: companyId, work: w.id }) }
       }
       let made = 0
