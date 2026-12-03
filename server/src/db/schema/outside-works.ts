@@ -127,6 +127,11 @@ function migrateOutsideWorkHandover(conn: Database.Database, cols: (t: string) =
         AND NEW.taken_rank IS (SELECT CAST(key AS INTEGER) + 1 FROM json_each(OLD.candidates) WHERE value = NEW.responsible_user_id)
       ), 0)
       BEGIN SELECT RAISE(ABORT, 'an outside work never changes its company, plugin, kind, subject or responsible member'); END;
+      DROP TRIGGER IF EXISTS outside_works_made_untaken;
+      CREATE TRIGGER outside_works_made_untaken BEFORE INSERT ON outside_works
+      WHEN NEW.taken_at IS NOT NULL OR NEW.taken_rank IS NOT NULL
+        OR (NEW.candidates IS NOT NULL AND NEW.responsible_user_id IS NOT (SELECT value FROM json_each(NEW.candidates) WHERE key = 0))
+      BEGIN SELECT RAISE(ABORT, 'an outside work is made untaken, under its first candidate'); END;
     `)
   })()
 }

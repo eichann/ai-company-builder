@@ -1092,7 +1092,18 @@ describe('the handover: an ordered list, the next one may take an untaken work a
     // Left out (an older admin page): kept as they are.
     const older = await works().setRoute(owner, BUSINESS, 'reply', { responsibleUserId: 'ow-holder', enabled: true })
     expect(older.value.routes.find((r: Json) => r.work === 'reply')).toMatchObject({ backupUserIds: ['ow-b', 'ow-c'], handoverMinutes: 5 })
-    // An older page naming a backup as the responsible member: refused, never trimmed without a word.
+    // Another owner / admin's change while this save waited for the plugin: refused, never overwritten without a word.
+    const realActive = services.plugins.active
+    const spy = vi.spyOn(services.plugins, 'active').mockImplementationOnce(async (...a: Parameters<typeof realActive>) => {
+      vi.setSystemTime(Date.now() + 1000)
+      expect((await works().setRoute(owner, BUSINESS, 'reply', { responsibleUserId: 'ow-holder', backupUserIds: ['ow-c'], enabled: true })).ok).toBe(true)
+      return realActive.apply(services.plugins, a)
+    })
+    expect((await route()).body.code).toBe('ROUTE_CHANGED')
+    spy.mockRestore()
+    expect((await works().routes(owner)).value.routes.find((r: Json) => r.work === 'reply').backupUserIds).toEqual(['ow-c'])
+    expect((await route()).ok).toBe(true)
+        // An older page naming a backup as the responsible member: refused, never trimmed without a word.
     expect((await works().setRoute(owner, BUSINESS, 'reply', { responsibleUserId: 'ow-b', enabled: true })).body.code).toBe('BACKUPS_INVALID')
   })
 
@@ -1104,6 +1115,8 @@ describe('the handover: an ordered list, the next one may take an untaken work a
     vi.setSystemTime(Date.now() + 5 * MIN)
     expect(await turnIds(B)).toContain(id)
     expect(await turnIds(C)).not.toContain(id)
+    // The backup's list names no other candidate.
+    expect(JSON.stringify((await works().turns(B)).value.turns.find((x: Json) => x.id === id))).not.toContain('ow-holder')
     const taken = await claim(B, id)
     expect(taken.ok, JSON.stringify(taken)).toBe(true)
     expect(row(id)).toMatchObject({ who: 'ow-b', rank: 2, state: 'open' })
@@ -1191,6 +1204,13 @@ describe('the handover: an ordered list, the next one may take an untaken work a
     expect(update('UPDATE outside_works SET responsible_user_id = ?, taken_at = ?, taken_rank = 2 WHERE company_id = ? AND id = ?', 'ow-b', ts(), CO, id)).not.toThrow()
     expect(update('UPDATE outside_works SET responsible_user_id = ?, taken_at = ?, taken_rank = 3 WHERE company_id = ? AND id = ?', 'ow-c', ts(), CO, id)).toThrow()
     expect(update('UPDATE outside_works SET taken_at = NULL, taken_rank = NULL WHERE company_id = ? AND id = ?', CO, id)).toThrow()
+    // A work is made untaken, under its first candidate.
+    const insert = (who: string, taken: string | null) => () => db.prepare(`INSERT INTO outside_works (id, company_id, plugin_id, work, subject, responsible_user_id, connection_id, state,
+      attempt, created_at, created_by, updated_at, event_id, candidates, handover_minutes, taken_at, taken_rank) VALUES (?, ?, ?, 'reply', 'T-ins', ?, 'c', 'open', 0, ?, 'event', ?, NULL, ?, 5, ?, ?)`)
+      .run(`ow-ins-${who}-${taken ?? 'n'}`, CO, BUSINESS, who, ts(), ts(), '["ow-holder","ow-b"]', taken, taken ? 1 : null)
+    expect(insert('ow-b', null)).toThrow()
+    expect(insert('ow-holder', ts())).toThrow()
+    expect(insert('ow-holder', null)).not.toThrow()
     // A work with one member (no candidates) never changes its responsible member.
     await works().setRoute(owner, BUSINESS, 'reply', { responsibleUserId: 'ow-holder', backupUserIds: [], enabled: true })
     const single = await listed('T-ho-single').catch(() => null)

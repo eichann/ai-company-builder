@@ -678,6 +678,7 @@ export function createOutsideWorks(deps: OutsideWorkDeps) {
             return refuse('bad-request', 'この人はこの会社のメンバーではありません', { code: 'RESPONSIBLE_NOT_MEMBER' })
           }
         }
+        // No await since `before` was read: nothing can have changed it in between.
         transactions.run(() => {
           store.setRoute({
             ...before, responsibleUserId: body.responsibleUserId as string, enabled: false, ...handover,
@@ -841,7 +842,8 @@ export function createOutsideWorks(deps: OutsideWorkDeps) {
       for (const w of rows) {
         if (w.eventId === null || !claimableNow(member.companyId, w.id)) continue
         const found = await takeable(member, w.id)
-        if (found.ok) out.push(viewOf(found.w, labelOf(found.kind)))
+        // The member is the one who would run it: never another candidate's id (an untaken work still names its first).
+        if (found.ok) out.push({ ...viewOf(found.w, labelOf(found.kind)), responsibleUserId: member.userId })
       }
       return ok({ turns: out })
     },
