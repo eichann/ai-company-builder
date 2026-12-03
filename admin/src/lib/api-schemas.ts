@@ -32,7 +32,7 @@ import type { FeaturesView } from '../../../shared/types/features'
 import type { CoreConnectorsView } from '../../../shared/types/core-connectors'
 import type { GoogleAdminView, GoogleRelayAdminView } from '../../../shared/types/google'
 import type { MemberGroup, MemberGroupsView } from '../../../shared/types/groups'
-import type { OutsideWorkRouteView, OutsideWorkView } from '../../../shared/types/outside-works'
+import type { OutsideWorkCountsView, OutsideWorkRouteView, OutsideWorkView } from '../../../shared/types/outside-works'
 import type { WebhookEndpointCreated, WebhookEndpointView, WebhookEndpointsAnswer } from '../../../shared/types/webhooks'
 import type { InboxSettingsView } from '../../../shared/types/inbox'
 import type { JobList, JobOccurrenceView, JobRetryResult, JobView } from '../../../shared/types/jobs'
@@ -427,6 +427,7 @@ export const webhookEndpointSchema = topLevel<WebhookEndpointView>({
 export const webhookCreatedSchema = topLevel<WebhookEndpointCreated>({ endpoint: obj, secret: str })
 export const outsideWorkRoutesSchema = topLevel<{ routes: OutsideWorkRouteView[] }>({ routes: list })
 export const outsideWorksSchema = topLevel<{ works: OutsideWorkView[] }>({ works: list })
+export const outsideWorkCountsSchema = topLevel<OutsideWorkCountsView>({ days: list, kinds: list })
 export const groupDeletedSchema = topLevel<{ deleted: true }>({ deleted: bool })
 
 // 定期の仕事 (shared/types/jobs.ts)

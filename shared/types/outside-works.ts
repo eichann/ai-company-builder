@@ -69,3 +69,15 @@ export interface OutsideWorkRouteView {
   problem: 'not-set' | 'off' | 'plugin-not-running' | 'responsible-not-allowed' | 'poll-failed' | 'daily-cap-reached' | null
 }
 
+
+/**
+ * `GET /api/companies/:id/outside-work-counts?days=` (owners / admins): how the event-started works made on each company
+ * day ended **as they stand now** (a later change moves an earlier day's count). Per kind of work; never a person, a
+ * subject or a body. Outcome → reason → count (`shared/core/outside-work-outcomes.ts`).
+ */
+export type OutsideWorkOutcomeCounts = Record<string, Record<string, number>>
+export interface OutsideWorkCountsView {
+  /** The company days covered, oldest first (YYYY-MM-DD). */
+  days: string[]
+  kinds: Array<{ pluginId: string; work: string; label: string; total: OutsideWorkOutcomeCounts; byDay: Record<string, OutsideWorkOutcomeCounts> }>
+}

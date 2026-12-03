@@ -991,3 +991,56 @@ describe('the server clock reads the events list', () => {
     expect((db.prepare("SELECT COUNT(*) AS n FROM outside_works WHERE company_id = ? AND subject = 'T-mid-race'").get(CO) as Json).n).toBe(0)
   })
 })
+
+describe('the outcome counts', () => {
+  it('counts the event-started works made each company day as they stand now, per kind; never a person; owners / admins only', async () => {
+    db.prepare('DELETE FROM outside_work_writes').run()
+    db.prepare('DELETE FROM outside_works').run()
+    const conn = (db.prepare("SELECT connection_id FROM plugin_installs WHERE company_id = ? AND plugin_id = 'sample-inbox'").get(CO) as Json).connection_id
+    let k = 0
+    const work = (state: string, stopCode: string | null, createdAt: number, opts: { event?: boolean; claimed?: boolean; kind?: string } = {}) => {
+      const id = `ow-count-${++k}`
+      db.prepare(`INSERT INTO outside_works (id, company_id, plugin_id, work, subject, responsible_user_id, connection_id, state, stop_code, seen_version, attempt,
+        created_at, created_by, updated_at, event_id, closed_by, closed_at) VALUES (?, ?, ?, ?, ?, 'ow-holder', ?, ?, ?, NULL, 0, ?, ?, ?, ?, NULL, NULL)`)
+        .run(id, CO, BUSINESS, opts.kind ?? 'reply', `T-count-${k}`, conn, state, stopCode, new Date(createdAt).toISOString(), opts.event === false ? 'person' : 'event',
+          new Date(createdAt).toISOString(), opts.event === false ? null : `ev-count-${k}`)
+      if (opts.claimed) {
+        db.prepare(`INSERT INTO ai_runs (id, company_id, record_id, subject_kind, step, user_id, state, generation, attempts, created_at, updated_at, closed_at)
+          VALUES (?, ?, ?, 'outside-work', 'outside-work', 'ow-holder', 'done', 1, 0, ?, ?, ?)`).run(`run-count-${k}`, CO, id, new Date(createdAt).toISOString(), new Date(createdAt).toISOString(), new Date(createdAt).toISOString())
+      }
+      return id
+    }
+    // Company days in Japan time: 2026-12-10 and 2026-12-11.
+    vi.setSystemTime(Date.UTC(2026, 11, 11, 3, 0, 0))
+    const dayBefore = Date.UTC(2026, 11, 10, 1, 0, 0)
+    const today = Date.UTC(2026, 11, 11, 1, 0, 0)
+    work('drafted', null, dayBefore, { claimed: true })
+    work('needs_person', 'DRAFT_WAIT_OVER', dayBefore)
+    work('needs_person', 'DRAFT_WAIT_OVER', dayBefore, { claimed: true })
+    work('closed', 'THREAD_REPLIED', today)
+    work('closed', null, today)
+    work('open', null, today)
+    work('needs_person', 'INVALID_INPUT', today, { claimed: true, kind: 'follow_up' })
+    // A person's own work is not one that came from outside: not counted.
+    work('drafted', null, today, { event: false })
+    // Before the window: not counted.
+    work('drafted', null, Date.UTC(2026, 10, 20, 1, 0, 0))
+
+    const r = await services.outsideWorkCounts.counts(owner, '2')
+    expect(r.ok, JSON.stringify(r)).toBe(true)
+    expect(r.value.days).toEqual(['2026-12-10', '2026-12-11'])
+    const reply = r.value.kinds.find((x: Json) => x.work === 'reply')
+    expect(reply.label).toBe('返事の下書き')
+    expect(reply.total).toEqual({
+      done: { drafted: 1 }, to_person: { not_taken: 1, no_draft_in_time: 1, no_reason: 1 }, stopped: { handled_outside: 1 }, waiting: { open: 1 },
+    })
+    expect(reply.byDay['2026-12-10']).toEqual({ done: { drafted: 1 }, to_person: { not_taken: 1, no_draft_in_time: 1 } })
+    expect(r.value.kinds.find((x: Json) => x.work === 'follow_up').total).toEqual({ to_person: { refused: 1 } })
+    // Nothing about a person or a subject in the answer.
+    expect(JSON.stringify(r.value)).not.toMatch(/ow-holder|T-count/)
+    // Owners / admins only; days a whole number 1–31.
+    expect((await services.outsideWorkCounts.counts(holder, '2')).kind).toBe('forbidden')
+    for (const bad of ['0', '32', '1.5', 'x', '-1']) expect((await services.outsideWorkCounts.counts(owner, bad)).kind).toBe('bad-request')
+    expect((await services.outsideWorkCounts.counts(owner, undefined)).value.days).toHaveLength(14)
+  })
+})

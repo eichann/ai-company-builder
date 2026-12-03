@@ -35,6 +35,7 @@ const routes = (over: Record<string, unknown> = {}) => ({
   [`GET ${base}/outside-work-routes`]: { body: ok({ routes: [route()] }) },
   [`GET ${base}/outside-works?scope=all`]: { body: ok({ works: [] }) },
   [`GET ${base}/plugins`]: { body: ok({ plugins: [] }) },
+  [`GET ${base}/outside-work-counts?days=14`]: { body: ok({ days: [], kinds: [] }) },
   ...over,
 })
 
@@ -83,5 +84,20 @@ describe('外から届く知らせ', () => {
     await userEvent.type(cap, '80')
     await userEvent.click(screen.getByRole('button', { name: '保存' }))
     await waitFor(() => expect(calls.find((c) => c.method === 'PUT')?.body).toEqual({ responsibleUserId: 'u_member', enabled: true, dailyCap: 80 }))
+  })
+
+  it('the last two weeks: per kind, how the works ended in plain words — counts only, never a person', async () => {
+    mockApi(routes({
+      [`GET ${base}/outside-work-counts?days=14`]: { body: ok({ days: ['2026-12-10'], kinds: [{
+        pluginId: 'sample-inbox-desk', work: 'reply', label: '返事の下書き',
+        total: { done: { drafted: 7 }, to_person: { not_taken: 2, refused: 1 }, waiting: { open: 1 } }, byDay: {},
+      }] }) },
+    }))
+    renderInCompany(<OutsidePage />)
+    expect(await screen.findByText('下書きを置いた：7 件')).toBeInTheDocument()
+    expect(screen.getByText('人に戻った：3 件')).toBeInTheDocument()
+    expect(screen.getByText(/担当の PC で受け取られなかった 2、相手に断られた（手順の文を直す手がかり） 1/)).toBeInTheDocument()
+    expect(screen.getByText(/人の評価には使いません/)).toBeInTheDocument()
+    expect(screen.queryByText(/止めた/)).toBeNull()
   })
 })

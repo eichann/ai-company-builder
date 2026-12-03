@@ -45,6 +45,9 @@ export interface OutsideWorkRouteRow {
   updatedBy: string
 }
 
+/** One work's facts for the outcome counts. */
+export interface OutsideWorkOutcomeRow { pluginId: string; work: string; createdAt: string; state: string; stopCode: string | null; claimed: boolean }
+
 /** An event waiting to become a work: its id, type, the subject field's value, when it came. */
 export interface UnroutedEvent { id: string; type: string; fields: string; receivedAt: string }
 
@@ -112,6 +115,11 @@ export interface OutsideWorkRepository {
    * hides the other behind the limit.
    */
   lateEventWorks(createdBefore: string, pending: boolean, limit: number): OutsideWorkRow[]
+  /**
+   * The event-started works made since `createdSince`, newest `perKind` of each kind at most: only what their outcome
+   * needs (outside-work-outcomes.ts) — no subject, no member, no body.
+   */
+  outcomeFacts(createdSince: string, perKind: number): OutsideWorkOutcomeRow[]
   /** The works of the company (owners / admins) or of one responsible member, newest first. */
   works(filter: { responsibleUserId?: string; states?: readonly string[]; startedByEvent?: boolean }, limit: number): OutsideWorkRow[]
   /** Close a stopped or person-waiting work (「片付け」), only from the state the caller saw. */

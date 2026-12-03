@@ -145,6 +145,7 @@ const TYPES: Record<string, string> = {
   WebhookEndpoints: 'WebhookEndpointsAnswer',
   OutsideRoutes: '{ routes: OutsideWorkRouteView[] }',
   OutsideWorks: '{ works: OutsideWorkView[] }',
+  OutsideCounts: 'OutsideWorkCountsView',
 }
 
 /** Known, reported differences: `<call>: <field path>` of a ShapeReport error. */
@@ -732,6 +733,7 @@ describe('admin API types (admin/src/lib/api.ts) match the server', () => {
     await expectShape('WebhookEndpoints', USERS.owner, 'GET', `${base}/webhook-endpoints`)
     await expectShape('OutsideRoutes', USERS.owner, 'GET', `${base}/outside-work-routes`)
     await expectShape('OutsideWorks', USERS.owner, 'GET', `${base}/outside-works?scope=all`)
+    await expectShape('OutsideCounts', USERS.owner, 'GET', `${base}/outside-work-counts?days=14`)
   })
 
   it('no field the admin reads is missing or of another type', () => {

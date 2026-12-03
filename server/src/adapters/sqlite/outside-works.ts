@@ -3,7 +3,7 @@
  * every statement binds `company_id = ?`.
  */
 import type Database from 'better-sqlite3'
-import type { OutsideWorkRepository, OutsideWorkRouteRow, OutsideWorkRow, OutsideWriteRow, UnroutedEvent } from '../../ports/outside-works'
+import type { OutsideWorkOutcomeRow, OutsideWorkRepository, OutsideWorkRouteRow, OutsideWorkRow, OutsideWriteRow, UnroutedEvent } from '../../ports/outside-works'
 
 interface WorkDbRow {
   id: string; plugin_id: string; work: string; subject: string; responsible_user_id: string; connection_id: string; state: string; stop_code: string | null
@@ -128,6 +128,15 @@ export function sqliteOutsideWorkRepository(conn: Database.Database, companyId: 
       return (conn.prepare(`SELECT ${WORK_COLUMNS} FROM outside_works w WHERE w.company_id = ? AND w.state = 'open' AND w.event_id IS NOT NULL
           AND w.created_at <= ? AND ${pending ? '' : 'NOT '}EXISTS (SELECT 1 FROM outside_work_writes x WHERE x.company_id = ? AND x.work_id = w.id AND x.state = 'pending')
           ORDER BY w.created_at, w.id LIMIT ?`).all(companyId, createdBefore, companyId, limit) as WorkDbRow[]).map(workOf)
+    },
+    outcomeFacts(createdSince, perKind) {
+      const rows = conn.prepare(`SELECT plugin_id AS pluginId, work, created_at AS createdAt, state, stop_code AS stopCode, claimed FROM (
+          SELECT w.plugin_id, w.work, w.created_at, w.state, w.stop_code,
+            EXISTS (SELECT 1 FROM ai_runs r WHERE r.company_id = ? AND r.subject_kind = 'outside-work' AND r.record_id = w.id) AS claimed,
+            ROW_NUMBER() OVER (PARTITION BY w.plugin_id, w.work ORDER BY w.created_at DESC, w.id DESC) AS n
+          FROM outside_works w WHERE w.company_id = ? AND w.event_id IS NOT NULL AND w.created_at >= ?
+        ) WHERE n <= ? ORDER BY created_at`).all(companyId, companyId, createdSince, perKind) as Array<Omit<OutsideWorkOutcomeRow, 'claimed'> & { claimed: number }>
+      return rows.map(r => ({ ...r, claimed: r.claimed === 1 }))
     },
     markBeforeStart(connectorId, types, enabledAt) {
       if (types.length === 0) return 0
