@@ -434,6 +434,26 @@ export function getOutboundMail(companyId: string, messageId: string, reads: Mai
   return reads.getOutboundMail(companyId, messageId)
 }
 
+/**
+ * A reply written on a 連絡's card where no draft exists (inbox.md "The message and the reply on the card"): the 連絡's
+ * thread and its people are read (nothing changes), and ［送る］ makes the member's own draft, which the mail card then
+ * sends (`MailOutbound`). Reaches outside the company only through that send.
+ */
+export type ReplyTargetReads = ElectronPort<'getRecordThread' | 'getReplyRecipients'>
+export type ReplyWrites = ElectronPort<'createReplyDraft'>
+
+export function readReplyThread(companyId: string, interactionId: string, reads: ReplyTargetReads = window.electronAPI) {
+  return reads.getRecordThread(companyId, interactionId)
+}
+
+export function readReplyRecipients(companyId: string, interactionId: string, reads: ReplyTargetReads = window.electronAPI) {
+  return reads.getReplyRecipients(companyId, interactionId)
+}
+
+export function createReplyDraft(companyId: string, interactionId: string, reply: Args<'createReplyDraft'>[2], writes: ReplyWrites = window.electronAPI) {
+  return writes.createReplyDraft(companyId, interactionId, reply)
+}
+
 /** The port the mail card uses (preview pages pass their own). */
 export function mailOutbound(): MailOutbound {
   return window.electronAPI

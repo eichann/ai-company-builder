@@ -36,10 +36,11 @@ interface Props {
    */
   renderMessage?: (interactionId: string) => ReactNode
   /**
-   * The reply draft as an editable reply box whose ［送る］ sends it (the mail card, features/chat), under the message.
-   * `onSent`: sent with a known result, or thrown away. Absent: ［下書きを確かめて送る］ opens the draft's own card instead.
+   * The reply box under the message (features/chat): the draft as an editable box whose ［送る］ sends it, or, with no
+   * draft, an empty box the member writes the reply in. `onSent`: sent with a known result, or thrown away. Absent:
+   * ［下書きを確かめて送る］ opens the draft's own card instead.
    */
-  renderDraft?: (draftId: string, onSent: () => void) => ReactNode
+  renderReply?: (interactionId: string, box: { draftId: string | null; preparing: boolean; title: string }, onSent: () => void) => ReactNode
   era?: EraPort
   /**
    * A finish here was written (both parts, or the one there was): where the card is worked through a list, the next one —
@@ -58,7 +59,7 @@ const TONE: Record<ContactTone, StatusBadgeVariant> = { info: 'info', ai: 'ai', 
  * neither: the server's). Only the buttons the server says the member may press are shown.
  * Knows no frame: it is drawn wherever it is placed (the inbox's card window today, the 連絡 destination later).
  */
-export function ContactCard({ companyId, contactId, store, readKey, writes, reads, nameOf, onOpenTask, onCheckDraft, onOpenRecord, renderMessage, renderDraft, era, onFinished }: Props) {
+export function ContactCard({ companyId, contactId, store, readKey, writes, reads, nameOf, onOpenTask, onCheckDraft, onOpenRecord, renderMessage, renderReply, era, onFinished }: Props) {
   const entry = useContacts(store, companyId, [`${contactId}@${readKey}`]).get(contactId)
   const [busy, setBusy] = useState(false)
   const [said, setSaid] = useState<ContactSaid | null>(null)
@@ -70,7 +71,7 @@ export function ContactCard({ companyId, contactId, store, readKey, writes, read
   if (entry.kind === 'gone') return <p className="text-small text-text-muted">この連絡は見つからないか、見られなくなりました。</p>
   if (entry.kind === 'failed') return <p role="alert" className="text-small text-danger-text">{entry.error}</p>
   const view = entry.view
-  const look = contactLook(view, nameOf, !!renderDraft)
+  const look = contactLook(view, nameOf, !!renderReply)
   const reread = () => store.refresh(companyId, contactId)
 
   const run = async (work: () => Promise<void>) => {
@@ -140,7 +141,7 @@ export function ContactCard({ companyId, contactId, store, readKey, writes, read
           <h4 className="text-small font-strong text-text-muted">返事</h4>
           {look.reply && look.reply.lines.length > 0 && <p className="text-small text-text">{look.reply.lines.join('・')}</p>}
           {look.others.map(line => <p key={line} className="text-small text-text-muted">{line}</p>)}
-          {look.draft && renderDraft?.(look.draft, draftDone)}
+          {look.replyBox && renderReply?.(view.interaction.id, { ...look.replyBox, title: view.interaction.title }, draftDone)}
         </section>
       )}
 

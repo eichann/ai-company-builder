@@ -551,7 +551,7 @@ pressing each record's own action.
   the 返事のお願い kept showing it; `contactStore.test.ts`); `contactPress.ts` (a press and its undo, era-bound:
   an answer after a company change or a sign-out says nothing and reads nothing); `hooks/useContacts.ts` (the reads
   start from the subscription, no effect); `components/ContactCard.tsx` (props in: the store, the ports, `nameOf`,
-  `onOpenTask` / `onCheckDraft` / `onOpenRecord`, and `renderMessage` / `renderDraft` composed by AppShell — it knows no frame; `useInboxSlot` puts it beside the inbox's list in
+  `onOpenTask` / `onCheckDraft` / `onOpenRecord`, and `renderMessage` / `renderReply` composed by AppShell — it knows no frame; `useInboxSlot` puts it beside the inbox's list in
   the classic frame and in the middle's inbox tab in the destination frame, region 「連絡」, `notifications.md` "Working
   through the inbox"). **「連絡」 is no feature of its own** (owner decision 2026-11-28): the inbox feature declares two
   destinations (`features/inbox/destinations.ts`, `INBOX_DESTINATION` / `CONTACT_DESTINATION`), and 連絡 is the same list
@@ -559,9 +559,10 @@ pressing each record's own action.
   With `onFinished` (the inbox) a finish that was written hands the list an undo of exactly that finish (the same
   versions, `pressUndo`, era-bound) and the next row takes the card's place; the list's ［取り消す］ says the undo's words
   (the Gmail line included) and shows the contact again. Without it the card says what happened and offers ［取り消す］ itself.
-- **Buttons follow `may` only** (owner decision 11/28): 返事が要る / AI が下書き中 ［返した］ (`replied_elsewhere`); a draft →
-  the draft drawn **in the card as its reply box** (small-fix memo 51, below; `contactLook(…, draftsInline)`: no
-  ［下書きを確かめて送る］ then, the box's ［送る］ is the main press; without `renderDraft` the older button opens the mail draft's own card, which alone sends; in the inbox it keeps the contact's row — 「4 / 8」,
+- **Buttons follow `may` only** (owner decision 11/28): 返事が要る / AI が下書き中 → **the reply box in the card** (small-fix
+  memo 51, below; `contactLook(…, draftsInline)` → `replyBox`) — the first draft as the box, or an empty box when there is
+  no draft (owner 2026-12-02) —, whose ［送る］ is the main press, with ［ほかで返した］ (`replied_elsewhere`) beside it; in the
+  inbox's rows (no card) ［返した］ without a draft; a draft → no ［下書きを確かめて送る］ in the card; without `renderReply` the older button opens the mail draft's own card, which alone sends; in the inbox it keeps the contact's row — 「4 / 8」,
   ［前の件］［次の件］ — and once sent or thrown away the next row comes, `contact-card.spec.ts` 「the draft opened from a contact…」) with ［ほかで返した］ beside it (one press, the draft not sent; small-fix memo 52: not hidden in 「…」);
   返事待ち ［済んだ（もう待たない）］ and 確かめ中 ［済んだ］ (`close`); 「…」 ［返事は要らなくなった］ (`drop`) is **one press with no
   dialog**: the app sends the note 「返事は要らない」 (`NO_REPLY_NOTE`; the type still requires a note on `drop` and the server
@@ -593,14 +594,40 @@ pressing each record's own action.
   record card's 元のスレッド, `outbound-mail.md` "Replies": read now with the member's own connection, the server's 404 for
   anyone who may not read the 連絡 draws nothing, not readable now → the server's sentence why; the other side's newest
   message (`incomingMessageOf`, never the member's own reply) with sender, time, subject and text, the rest of the thread
-  opened in place; **nothing stored, nothing logged**, no new route or column), then 返事 with **the draft as an editable
-  reply box** (`renderContactDraft` → `PreparedMailCard replyBox`: the body edited where it is shown, ［送る］ the one
+  opened in place; **nothing stored, nothing logged**, no new route or column), then 返事 with **the reply box**
+  (`renderContactReply` → `ContactCard` `renderReply` → `features/chat/components/ContactReply.tsx`, keyed by the 連絡's id).
+  With a draft, **the draft as an editable reply box** (`PreparedMailCard replyBox`: the body edited where it is shown, ［送る］ the one
   primary button — a changed body is saved as a new version first and the send carries that version's hash, so what the
   box holds is what goes; the server's send checks are unchanged; a draft changed elsewhere meanwhile (the AI) → an untouched box shows the new text, an edited one is kept and the member told, never the old text sent unseen — the server refuses a stale edit (`VERSION_CONFLICT`) without the draft, so the card reads it again (`outboundMail:get`); ［宛先・件名を直す］ and ［捨てる］ beside it, 「送ったメールは取り消せません。」 under them; what the confirm step warns of still goes through it (`replyNeedsConfirm`: 「返事を待つ」 offered, more links than before, a file, an address written to for the first time), as does an earlier send on the same source), ［ほかで返した］
-  and 「…」 as before, then the やること and ［経緯を見る］. Sent (known result) or thrown away → the contact is read again and
-  the next row comes (`onFinished(null)`: nothing to take back). Tests: `contactModel.test.ts` 「drafts shown in the
-  card…」, `tests/contact-message.test.ts`, `contact-card.spec.ts` (the message and the box, the edited text is what is
-  sent with the new version's hash, the 404 draws no message, a reading turned off says why) — mutation-checked.
+  and 「…」 as before, then the やること and ［経緯を見る］. **With no draft** (返事が要る, or AI が下書き中 — the AI still
+  preparing, failed or never asked; owner 2026-12-02: the card had only ［返した］ and 「…」) **an empty box the member writes
+  in**: where it goes first — Slack 「元の Slack のスレッドに、あなたとして返します。」; mail 「宛先」 checkboxes of the thread's
+  people (IPC `outboundMail:replyRecipients` → `POST /outbound-recipients { interactionId }`, source `thread` only) with
+  **only the sender of the other side's newest message ticked** (a reply, not a reply to all; matched by address from
+  `threads:get`, nothing ticked when not found; `replyDefaults`, `client/shared/outbound-mail.ts`) and 「件名：Re: …」
+  (`replySubject`); the people not readable → the server's sentence and no box —, 「AI が返事の下書きを作っています。…」 while
+  `preparing`, the textarea, ［送る］ (disabled while empty, busy, or a mail with no 宛先), the 「取り消せません」 line and a quiet
+  ［AI に相談する］ (［この件を相談する］'s `chat.openAbout`: the consultation about the 連絡 opens, else a new one waits for
+  the member's words — never 「相談する」's first message, Codex review; nothing is sent). **Typing writes nothing to the server.** ［送る］
+  makes the member's own draft with exactly the typed text (IPC `outboundMail:createReply` → the session route
+  `POST /outbound { interactionId, body, toRefs?, subject? }`, the one the AI's drafts take; main lets only those fields
+  leave, `outbound-mail.md` "Replies") and **the same press sends that draft through the mail card** (`MailDraftCard`'s
+  `ReplyBoxHandle`: only the draft named by id and hash, a synchronous latch against a second press; a new reply counts
+  its links from 0, so a link typed in, a first-time address, an earlier send go through the confirm step) — no new send
+  path, every send guard is the draft's. A create refused or not reached keeps the text in the box with the server's
+  sentence; a send refused stays on the made draft (a second ［送る］ there sends it, no second create). **An AI draft
+  arriving while the member types never replaces their text**: the box keeps it and says 「この連絡の返事の下書きがあります」
+  (neutral: the view does not say who made it — it may be the member's own after a lost create answer), ［送る］ sends
+  their words, and ［下書きを使う（いま書いた文は消えます）］ switches to the draft's box (its text shown before any send). Two drafts may
+  then exist; the server's `onReplySent` moves the 返事のお願い exactly as for an AI draft's send. Sent (known result) or
+  thrown away → the contact is read again and the next row comes (`onFinished(null)`: nothing to take back). Tests:
+  `contactModel.test.ts` 「drafts shown in the card…」 and 「no draft yet…」, `tests/contact-message.test.ts` (the message;
+  only the newest sender ticked), `tests/outbound-mail-tools.test.ts` 「a reply written on the card…」 (session, only body /
+  refs / subject leave), `server/tests/integration/threads.test.ts` (a Slack reply the member wrote listed as the contact's
+  draft and moving the 返事のお願い), `contact-card.spec.ts` (the message and the box, the edited text is what is sent with
+  the new version's hash, the 404 draws no message, a reading turned off says why; no draft: the typed text is the draft
+  made and its hash sent, Slack body only, the confirm step for a link / first-time address, an AI draft arriving keeps
+  the text, a create not reached keeps it, people not readable → no box) — mutation-checked.
 - **One row** (`model.ts`): a notice about an `interaction` or a `reply_request` whose contact the store has read becomes
   the row `contact:<interaction id>` (`asContact`: source 「連絡」, the contact's title, `openContact`); its badge is the
   card's status; a contact whose reply is over with a やること open is put in 「確認したもの」. The contacts read are the
@@ -637,8 +664,9 @@ pressing each record's own action.
   one request and both entries in the undo, the refusals' words, the place), `contactPress.test.ts` (a press, an undo
   and a read answered after a company change show nothing; the newest read wins), `contactStore.test.ts` (one id's 404 takes the whole contact's
   views with it, also against a read on its way), `model.test.ts` (one row, 確認したもの,
-  what is read), `tests/ui/contact-card.spec.ts` on `tests/inbox-ui.html?contact=own|draft|waiting|other|made|conflict`
-  (one row, only the allowed buttons, the draft, one press ends both and ［取り消す］ brings both back, the refusal,
+  what is read), `tests/ui/contact-card.spec.ts` on `tests/inbox-ui.html?contact=own|draft|preparing|waiting|other|made|conflict`
+  (`&channel=slack`, `&risky=first`, `&create=offline`, `&people=off` for the box with no draft;
+  one row, only the allowed buttons, the draft, the box with no draft, one press ends both and ［取り消す］ brings both back, the refusal,
   確認したもの) — mutation-checked.
 
 ## Core types (`shared/core/core-types.ts`, reserved versions)

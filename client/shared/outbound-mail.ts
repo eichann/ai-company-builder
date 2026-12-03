@@ -1,9 +1,11 @@
 import { appCardKind } from './app-card'
 import { CONTENT_HASH_RE } from '../../shared/core/fixed-content'
-import { ATTACHMENT_LIMITS, RECIPIENT_SOURCE_LABELS, RECIPIENT_SOURCES, RESEND_REASON_MAX, resendReasonOf, sanitizeAttachmentName, SHA256_HEX_RE, type RecipientSource } from '../../shared/core/mail'
+import { ATTACHMENT_LIMITS, RECIPIENT_SOURCE_LABELS, RECIPIENT_SOURCES, RESEND_REASON_MAX, replySubject, resendReasonOf, sanitizeAttachmentName, SHA256_HEX_RE, type RecipientSource } from '../../shared/core/mail'
 import { SOURCE_KINDS }
  from '../../shared/core/source-slots'
 import type { MailAlreadySent, MailAttachmentView, MailRecipientsView, MailRecipientView, OutboundMailState, OutboundMailView } from '../../shared/types/outbound-mail'
+import type { ThreadView } from '../../shared/types/threads'
+import { incomingMessageOf } from './threads'
 
 /**
  * The chat's mail card (milestone 4 G8, `.claude/rules/outbound-mail.md`): when
@@ -37,6 +39,19 @@ export const MAIL_WORDS = {
   /** The reply box under a 連絡 (its text is edited in place, so ［送る］ is the one press). */
   sendNow: '送る',
   replyBoxLabel: '返事（ここで直せます。送るのは、この文です）',
+  /** The reply box with no draft (inbox.md "The message and the reply on the card"): the member writes the reply. */
+  replyWriteLabel: '返事（ここに書いて［送る］を押すと、この文で送ります）',
+  replyWritePlaceholder: '返事を書いてください',
+  replyPreparing: 'AI が返事の下書きを作っています。待たずに、ここに書いて送ることもできます。',
+  replyTo: '宛先',
+  replyPickTo: '宛先を 1 人以上選んでください。',
+  replyNoRecipients: 'このスレッドの相手を読めないため、ここからはメールで返せません。',
+  replyLoading: '返事の宛先を読み込んでいます…',
+  // The contact view does not say who made a draft: it may be the AI's, or the member's own whose create answer was lost.
+  draftExists: 'この連絡の返事の下書きがあります。箱には、あなたが書いた文を残しています。このまま［送る］と、あなたの文で送ります。',
+  useDraft: '下書きを使う（いま書いた文は消えます）',
+  askAi: 'AI に相談する',
+  askAiHint: 'この連絡について AI に相談します（下書きを頼むこともできます）。何も送りません',
   replyBoxName: '返事の本文',
   editRecipients: '宛先・件名を直す',
   replyBoxNoUndoMail: '送ったメールは取り消せません。',
@@ -81,9 +96,22 @@ export const MAIL_WORDS = {
  * whatever that step warns of — 「返事を待つ」 offered, more links than the version the box started from, files attached,
  * an address the company has not written to before. `before`: the draft as shown when ［送る］ was pressed.
  */
-export function replyNeedsConfirm(before: OutboundMailView, shown: OutboundMailView): boolean {
+export function replyNeedsConfirm(before: Pick<OutboundMailView, 'linkCount'>, shown: OutboundMailView): boolean {
   return !!shown.awaitReply || shown.linkCount > before.linkCount || (shown.attachments?.length ?? 0) > 0
     || [...shown.to, ...shown.cc].some(r => r.firstTime)
+}
+
+/**
+ * Where a reply written on a 連絡's card goes, before any draft exists (inbox.md "The message and the reply on the card"):
+ * mail — the thread's people as the server offers them (source `thread`), the sender of the other side's newest message
+ * ticked (a reply, not a reply to all: the member ticks more), and the reply's subject; Slack — nothing to choose.
+ */
+export function replyDefaults(thread: ThreadView, offered: MailRecipientsView | null): { subject: string; choices: MailRecipientView[]; to: string[] } {
+  const incoming = incomingMessageOf(thread.messages)
+  const choices = (offered?.recipients ?? []).filter(r => r.source === 'thread')
+  const sender = incoming && !incoming.mine && incoming.fromAddress ? incoming.fromAddress.toLowerCase() : null
+  const to = sender ? choices.filter(r => r.email.toLowerCase() === sender).map(r => r.ref).slice(0, 1) : []
+  return { subject: replySubject(incoming?.subject ?? ''), choices, to }
 }
 
 /** `1234567` → 「1.2 MB」 (the card's size of a file). */
@@ -214,6 +242,16 @@ export interface MailDraftEdit {
   subject?: string
   body?: string
 }
+
+/**
+ * A reply the member writes on a 連絡's card where no draft was made (inbox.md "The message and the reply on the card"):
+ * made as their own draft by the server's `POST /outbound { interactionId }`, then sent like any draft. Mail: `toRefs`
+ * from the thread's people and the reply's `subject`; Slack: the body only.
+ */
+export interface MailReplyInput { body: string; toRefs?: string[]; subject?: string }
+
+/** A 来た連絡's id as main lets it leave (the record id rule of shared/core/records.ts, for `interaction` only). */
+export const INTERACTION_ID_RE = /^interaction-[0-9a-z]{6,32}$/
 
 /** 「返事を待つ」 ticked at 確かめて送る: the day to notice silence (`YYYY-MM-DD`; the server checks the range). */
 export interface MailAwaitReply { until: string }

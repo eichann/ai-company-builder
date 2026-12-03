@@ -66,7 +66,7 @@ import type { DroppedThing, DropLinkResult } from './link-drop'
 import type { TagSuggestions } from './tag-suggest'
 import type { TaskCardResult } from './task-card'
 import type { AiTurnClaimResult, AiTurnSettleResult, AutoTurnSettings } from './ai-turns'
-import type { MailAttachmentOpenResult, MailAwaitReply, MailDraftEdit, OutboundMailResult } from './outbound-mail'
+import type { MailAttachmentOpenResult, MailAwaitReply, MailDraftEdit, MailReplyInput, OutboundMailResult } from './outbound-mail'
 import type { AppCommandAnswer, AppCommandRequest } from './app-commands'
 import type { CompanyFolderKind } from './company-folder'
 import type { DocViewBounds, DocViewEvent, DocViewOpenResult } from './doc-frame'
@@ -830,6 +830,9 @@ export interface IpcInvokeChannels {
   'outboundMail:removeAttachment': { args: [companyId: string, messageId: string, sha256: string, expectedVersion: number]; result: OutboundMailResult }
   'outboundMail:resolve': { args: [companyId: string, messageId: string, sent: boolean]; result: OutboundMailResult }
   'outboundMail:discard': { args: [companyId: string, messageId: string]; result: OutboundMailResult }
+  /** A 連絡's card (inbox.md "The message and the reply on the card"): the thread's people, and a reply the member wrote. */
+  'outboundMail:replyRecipients': { args: [companyId: string, interactionId: string]; result: OutboundMailResult }
+  'outboundMail:createReply': { args: [companyId: string, interactionId: string, reply: MailReplyInput]; result: OutboundMailResult }
   'git:preview': { args: [repoPath: string]; result: GitPreviewResult }
   'git:generateSummary': { args: [repoPath: string]; result: { success: boolean; summary: string | null } }
   'git:revertFile': { args: [repoPath: string, filePath: string, fileStatus: GitFileStatus]; result: SimpleResult }
@@ -1496,6 +1499,8 @@ export interface ElectronAPI {
   discardOutboundMail: Invoke<'outboundMail:discard'>
   openOutboundMailAttachment: Invoke<'outboundMail:openAttachment'>
   removeOutboundMailAttachment: Invoke<'outboundMail:removeAttachment'>
+  getReplyRecipients: Invoke<'outboundMail:replyRecipients'>
+  createReplyDraft: Invoke<'outboundMail:createReply'>
   gitPreview: Invoke<'git:preview'>
   gitGenerateSummary: Invoke<'git:generateSummary'>
   gitRevertFile: Invoke<'git:revertFile'>

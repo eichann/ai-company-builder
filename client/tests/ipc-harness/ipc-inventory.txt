@@ -258,11 +258,13 @@ contract.invoke notifications:settings
 contract.invoke notifications:state
 contract.invoke notifications:watch
 contract.invoke outboundMail:addRecipient
+contract.invoke outboundMail:createReply
 contract.invoke outboundMail:discard
 contract.invoke outboundMail:get
 contract.invoke outboundMail:openAttachment
 contract.invoke outboundMail:recipients
 contract.invoke outboundMail:removeAttachment
+contract.invoke outboundMail:replyRecipients
 contract.invoke outboundMail:resolve
 contract.invoke outboundMail:send
 contract.invoke outboundMail:update
@@ -523,6 +525,7 @@ contract.type ElectronAPI.createCompany = createCompany: Invoke<'api:createCompa
 contract.type ElectronAPI.createDirectory = createDirectory: Invoke<'fs:createDirectory'>
 contract.type ElectronAPI.createFile = createFile: Invoke<'fs:createFile'>
 contract.type ElectronAPI.createPrivateFolder = createPrivateFolder: Invoke<'privateFolders:create'>
+contract.type ElectronAPI.createReplyDraft = createReplyDraft: Invoke<'outboundMail:createReply'>
 contract.type ElectronAPI.createSetWatchCandidate = createSetWatchCandidate: Invoke<'jobProposals:createSetWatch'>
 contract.type ElectronAPI.createTask = createTask: Invoke<'tasks:create'>
 contract.type ElectronAPI.decideBrowserStop = decideBrowserStop: Invoke<'browserLines:decide'>
@@ -622,6 +625,7 @@ contract.type ElectronAPI.getRecordThread = getRecordThread: Invoke<'threads:get
 contract.type ElectronAPI.getRecordsForFile = getRecordsForFile: Invoke<'recordViews:forFile'>
 contract.type ElectronAPI.getRecordsTablePage = getRecordsTablePage: Invoke<'recordsTable:page'>
 contract.type ElectronAPI.getRelayCards = getRelayCards: Invoke<'relay:cards'>
+contract.type ElectronAPI.getReplyRecipients = getReplyRecipients: Invoke<'outboundMail:replyRecipients'>
 contract.type ElectronAPI.getServerUrl = getServerUrl: Invoke<'config:getServerUrl'>
 contract.type ElectronAPI.getSession = getSession: Invoke<'auth:getSession'>
 contract.type ElectronAPI.getSetWatchSkills = getSetWatchSkills: Invoke<'jobProposals:setWatchSkills'>
@@ -1222,11 +1226,13 @@ contract.type IpcInvokeChannels.'notifications:settings' = 'notifications:settin
 contract.type IpcInvokeChannels.'notifications:state' = 'notifications:state': { args: [companyId: string]; result: NoticesState }
 contract.type IpcInvokeChannels.'notifications:watch' = 'notifications:watch': { args: [companyId: string | null]; result: void }
 contract.type IpcInvokeChannels.'outboundMail:addRecipient' = 'outboundMail:addRecipient': { args: [companyId: string, messageId: string, email: string, name?: string]; result: OutboundMailResult }
+contract.type IpcInvokeChannels.'outboundMail:createReply' = 'outboundMail:createReply': { args: [companyId: string, interactionId: string, reply: MailReplyInput]; result: OutboundMailResult }
 contract.type IpcInvokeChannels.'outboundMail:discard' = 'outboundMail:discard': { args: [companyId: string, messageId: string]; result: OutboundMailResult }
 contract.type IpcInvokeChannels.'outboundMail:get' = 'outboundMail:get': { args: [companyId: string, messageId: string]; result: OutboundMailResult }
 contract.type IpcInvokeChannels.'outboundMail:openAttachment' = 'outboundMail:openAttachment': { args: [companyId: string, messageId: string, sha256: string]; result: MailAttachmentOpenResult }
 contract.type IpcInvokeChannels.'outboundMail:recipients' = 'outboundMail:recipients': { args: [companyId: string, messageId: string]; result: OutboundMailResult }
 contract.type IpcInvokeChannels.'outboundMail:removeAttachment' = 'outboundMail:removeAttachment': { args: [companyId: string, messageId: string, sha256: string, expectedVersion: number]; result: OutboundMailResult }
+contract.type IpcInvokeChannels.'outboundMail:replyRecipients' = 'outboundMail:replyRecipients': { args: [companyId: string, interactionId: string]; result: OutboundMailResult }
 contract.type IpcInvokeChannels.'outboundMail:resolve' = 'outboundMail:resolve': { args: [companyId: string, messageId: string, sent: boolean]; result: OutboundMailResult }
 contract.type IpcInvokeChannels.'outboundMail:send' = 'outboundMail:send': { args: [companyId: string, messageId: string, hash: string, awaitReply?: MailAwaitReply | null, attachmentsShown?: string[] | null, resendReason?: string | null]; result: OutboundMailResult }
 contract.type IpcInvokeChannels.'outboundMail:update' = 'outboundMail:update': { args: [companyId: string, messageId: string, edit: MailDraftEdit, conversationId?: string]; result: OutboundMailResult }
@@ -1653,11 +1659,13 @@ main.handle notifications:settings @ features/notifications/ipc.ts (companyId)
 main.handle notifications:state @ features/notifications/ipc.ts (companyId)
 main.handle notifications:watch @ features/notifications/ipc.ts (companyId)
 main.handle outboundMail:addRecipient @ features/outbound-mail/ipc.ts (companyId, messageId, email, name)
+main.handle outboundMail:createReply @ features/outbound-mail/ipc.ts (companyId, interactionId, reply)
 main.handle outboundMail:discard @ features/outbound-mail/ipc.ts (companyId, messageId)
 main.handle outboundMail:get @ features/outbound-mail/ipc.ts (companyId, messageId)
 main.handle outboundMail:openAttachment @ features/outbound-mail/ipc.ts (companyId, messageId, sha256)
 main.handle outboundMail:recipients @ features/outbound-mail/ipc.ts (companyId, messageId)
 main.handle outboundMail:removeAttachment @ features/outbound-mail/ipc.ts (companyId, messageId, sha256, expectedVersion)
+main.handle outboundMail:replyRecipients @ features/outbound-mail/ipc.ts (companyId, interactionId)
 main.handle outboundMail:resolve @ features/outbound-mail/ipc.ts (companyId, messageId, sent)
 main.handle outboundMail:send @ features/outbound-mail/ipc.ts (companyId, messageId, hash, awaitReply, attachmentsShown, resendReason)
 main.handle outboundMail:update @ features/outbound-mail/ipc.ts (companyId, messageId, edit, conversationId)
@@ -1896,6 +1904,8 @@ preload createFile -> invoke fs:createFile($0, $1)
 preload createFile : (path: string, content: string) => Promise<FileOpResult>
 preload createPrivateFolder -> invoke privateFolders:create($0, $1)
 preload createPrivateFolder : (companyId: string, input: CreatePrivateFolderRequest) => Promise<CreatePrivateFolderResult>
+preload createReplyDraft -> invoke outboundMail:createReply($0, $1, $2)
+preload createReplyDraft : (companyId: string, interactionId: string, reply: MailReplyInput) => Promise<OutboundMailResult>
 preload createSetWatchCandidate -> invoke jobProposals:createSetWatch($0, $1)
 preload createSetWatchCandidate : (companyId: string, choice: SetWatchChoice) => Promise<SetWatchCandidateResult>
 preload createTask -> invoke tasks:create($0, $1)
@@ -2094,6 +2104,8 @@ preload getRecordsTablePage -> invoke recordsTable:page($0, $1)
 preload getRecordsTablePage : (companyId: string, query: RecordsTableQuery) => Promise<RecordsTablePage>
 preload getRelayCards -> invoke relay:cards($0, $1, $2)
 preload getRelayCards : (companyId: string, sourceSessionId: string, relayIds: string[]) => Promise<Record<string, RelayCardStatus> | null>
+preload getReplyRecipients -> invoke outboundMail:replyRecipients($0, $1)
+preload getReplyRecipients : (companyId: string, interactionId: string) => Promise<OutboundMailResult>
 preload getServerUrl -> invoke config:getServerUrl()
 preload getServerUrl : () => Promise<string | null>
 preload getSession -> invoke auth:getSession()

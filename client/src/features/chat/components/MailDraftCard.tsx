@@ -1,6 +1,6 @@
 // The mail card keeps its view / edit / confirm steps in one component: they share the draft
 // shown and the hash the send carries, and splitting them would pass that state around.
-import { memo, useRef, useState, type ReactNode } from 'react'
+import { memo, useImperativeHandle, useRef, useState, type MutableRefObject, type ReactNode } from 'react'
 import { CheckCircle, EnvelopeSimple, FilePdf, LinkSimple, Robot, Warning } from '@phosphor-icons/react'
 import {
   MAIL_STATE_LABELS, MAIL_WORDS, awaitDayLabel, fileSizeLabel, recipientLine, replyNeedsConfirm, type MailDraftCard as Card, type OutboundMailResult,
@@ -120,12 +120,21 @@ function localDay(): string {
 }
 
 /**
+ * The reply box's ［送る］, pressed for the card from outside: a reply the member wrote on a 連絡's card is made a draft
+ * first (`ContactReply`), and that same press sends it through this card — the draft named by id and hash, or nothing.
+ * `linksBefore`: the links the member saw before (a new reply: none, so a link typed in goes through the confirm step).
+ */
+export interface ReplyBoxHandle { send(intent: { draftId: string; hash: string; linksBefore: number }): Promise<void> }
+
+/**
  * A mail draft the member's AI made (client/shared/outbound-mail.ts), drawn by the app. Every
  * button is the person's own, sent with their session; 「確かめて送る」 shows everything once more
  * and sends the hash of exactly what was shown, so a changed draft is never sent unseen.
  */
-export const MailDraftCard = memo(function MailDraftCard({ card, outbound = mailOutbound(), onDone, replyBox = false }: {
+export const MailDraftCard = memo(function MailDraftCard({ card, outbound = mailOutbound(), onDone, replyBox = false, handle }: {
   card: Card
+  /** The reply box pressed from outside (`ReplyBoxHandle`); only with `replyBox`. */
+  handle?: MutableRefObject<ReplyBoxHandle | null>
   outbound?: MailOutbound
   /**
    * The reply box under a 連絡 (small-fix memo 51; outbound-mail.md "Replies"): the body is edited where it is shown and
@@ -238,8 +247,11 @@ export const MailDraftCard = memo(function MailDraftCard({ card, outbound = mail
   const send = () => run(() => outbound.sendOutboundMail(card.companyId, draft.id, draft.hash, waitChoice, files.map(f => f.sha256), earlier ? resendReason.trim() : null), sent)
   // The reply box's ［送る］: what the box holds is what goes — a changed body is saved first (a new version, on the version
   // shown), and that version's hash is what the send carries; the server refuses anything else (CONTENT_CHANGED).
-  const sendBox = async () => {
-    if (busy) return
+  // Two presses before the next draw are one (a send cannot be taken back; `busy` is the draw's).
+  const pressing = useRef(false)
+  const sendBox = async (linksBefore?: number) => {
+    if (busy || pressing.current) return
+    pressing.current = true
     setBusy(true)
     setNotice(null)
     const box = { typed: body, from: boxFrom.current }
@@ -264,7 +276,7 @@ export const MailDraftCard = memo(function MailDraftCard({ card, outbound = mail
       }
       // What the confirm step warns of goes through it (independent review of #1077): a new mail that may wait for an answer,
       // more links than before, files, an address written to for the first time. Otherwise one press.
-      if (replyNeedsConfirm(before, shown)) {
+      if (replyNeedsConfirm(linksBefore === undefined ? before : { linkCount: linksBefore }, shown)) {
         setAwaitOn(shown.awaitReply?.expected === true)
         setAwaitDay(shown.awaitReply && shown.awaitReply.defaultUntil >= today ? shown.awaitReply.defaultUntil : '')
         setStep('confirm')
@@ -274,9 +286,13 @@ export const MailDraftCard = memo(function MailDraftCard({ card, outbound = mail
       if (r.success) sent(r)
       else await refused(r)
     } finally {
+      pressing.current = false
       setBusy(false)
     }
   }
+  useImperativeHandle(replyBox ? handle : undefined, () => ({
+    send: intent => (intent.draftId === draft.id && intent.hash === draft.hash ? sendBox(intent.linksBefore) : Promise.resolve()),
+  }))
   const resolve = (sent: boolean) => run(() => outbound.resolveOutboundMail(card.companyId, draft.id, sent), r => {
     setDraft(r.draft)
     setNotice(sent ? { tone: 'ok', text: '送られていたと記録しました。' } : { tone: 'ok', text: '下書きに戻しました。送るときは、もう一度「確かめて送る」を押してください。' })

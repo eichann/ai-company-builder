@@ -44,10 +44,12 @@ export interface ContactLook {
   others: string[]
   main: ContactButton | null
   /**
-   * With the drafts shown in the card (`draftsInline`): the draft drawn as the reply box under the message, whose own
-   * ［送る］ is the main press — so `main` is null and ［ほかで返した］ stays beside it as `aside`. Null otherwise.
+   * With the reply drawn in the card (`draftsInline`) and the member's 返事のお願い still to answer (返事が要る / AI が下書き中):
+   * the reply box under the message — the first draft as the editable box, or an empty box the member writes in when
+   * there is none (the AI preparing, failed or never asked; owner 2026-12-02). Its own ［送る］ is the main press, so
+   * `main` is null and ［ほかで返した］ stays beside it as `aside`. Null otherwise.
    */
-  draft: string | null
+  replyBox: { draftId: string | null; preparing: boolean } | null
   /** A second one-press button shown beside the main one (with a draft: ［ほかで返した］), not hidden in 「…」. */
   aside: ContactButton | null
   menu: ContactButton[]
@@ -101,8 +103,10 @@ function buttonsOf(r: ContactReplyView, draftsInline: boolean): { main: ContactB
     : []
   const candidates: ContactButton[] = []
   const drafting = r.state === 'open' || r.state === 'preparing'
-  if (drafting && r.drafts.length > 0 && draftsInline) {
-    const elsewhere = r.may.replied_elsewhere ? finish('replied_elsewhere', NEXT_STEP.repliedWithoutDraft, '電話やチャットなどで、もう返したとき。下書きは送らずに片づけます（取り消すと戻ります）') : null
+  if (drafting && draftsInline) {
+    // No draft yet (an empty box): there is no draft to leave unsent, so the hint says only what the press does.
+    const hint = r.drafts.length > 0 ? '電話やチャットなどで、もう返したとき。下書きは送らずに片づけます（取り消すと戻ります）' : '電話やチャットなどで、もう返したとき。連絡も済んだにします（取り消すと戻ります）'
+    const elsewhere = r.may.replied_elsewhere ? finish('replied_elsewhere', NEXT_STEP.repliedWithoutDraft, hint) : null
     return { main: null, aside: elsewhere, menu: drop }
   } else if (drafting && r.drafts.length > 0) {
     candidates.push({ kind: 'checkDraft', draftId: r.drafts[0].id, label: NEXT_STEP.checkDraftAndSend, hint: '宛先と中身を確かめてから送ります' })
@@ -120,7 +124,7 @@ function buttonsOf(r: ContactReplyView, draftsInline: boolean): { main: ContactB
 
 /**
  * The card from the server's view. `nameOf`: a member's name (the task list's), null when not known. `draftsInline`: the
- * card draws the draft itself as its reply box (small-fix memo 51) instead of a button that opens the draft's own card.
+ * card draws the reply box itself (small-fix memo 51) instead of a button that opens the draft's own card.
  */
 export function contactLook(view: ContactView, nameOf: (id: string) => string | null = () => null, draftsInline = false): ContactLook {
   const open = view.replyRequests.filter(isOpenReply)
@@ -130,7 +134,8 @@ export function contactLook(view: ContactView, nameOf: (id: string) => string | 
   const openTasks = tasks.filter(t => t.open).length
   const { main, aside, menu } = mine ? buttonsOf(mine, draftsInline) : { main: null, aside: null, menu: [] }
   const drafting = !!mine && (mine.state === 'open' || mine.state === 'preparing')
-  const draft = draftsInline && drafting && mine.drafts.length > 0 ? mine.drafts[0].id : null
+  const replyBox = draftsInline && drafting ? { draftId: mine.drafts[0]?.id ?? null, preparing: mine.state === 'preparing' } : null
+  const draft = replyBox?.draftId ?? null
   const lines = mine ? [
     dueLine(mine),
     mine.state === 'waiting_reply' && mine.waitUntil ? `追いかけの日 ${shortDue(mine.waitUntil)}` : null,
@@ -141,7 +146,7 @@ export function contactLook(view: ContactView, nameOf: (id: string) => string | 
     status: statusOf(view, mine, others, openTasks, nameOf),
     reply: mine ? { id: mine.id, lines } : null,
     others: others.map(r => othersLine(r, nameOf)),
-    main, draft, aside, menu, tasks, openTasks,
+    main, replyBox, aside, menu, tasks, openTasks,
     leftWork: open.length === 0 && view.replyRequests.length > 0 && openTasks > 0 ? leftWorkLine(openTasks) : null,
     truncated: view.truncated === true,
   }

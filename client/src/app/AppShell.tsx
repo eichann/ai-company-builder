@@ -105,6 +105,7 @@ import { LinkToTaskDialog } from '../features/tasks/components/LinkToTaskDialog'
 import { linkFileToTask, linkMeetingBundle, makeExistingBundlePrivate } from '../features/tasks/api'
 import { TaskCard } from '../features/tasks/components/TaskCard'
 import { PreparedMailCard } from '../features/chat/components/PreparedMailCard'
+import { ContactReply } from '../features/chat/components/ContactReply'
 import { ContactMessage } from '../features/threads/components/ContactMessage'
 import { VoiceInputControl } from '../features/chat/components/VoiceInputControl'
 import { ApprovalCard } from '../features/chat/components/ApprovalCard'
@@ -698,9 +699,13 @@ export function AppShell({ bottomPanel, inboxNewsSince }: AppShellProps = {}) {
     renderApprovalCard: (id, onDone) => approvalCard(id, '', onDone),
     renderMailDraft: (id, onDone) => currentCompany ? <PreparedMailCard key={id} companyId={currentCompany.id} messageId={id} onDone={onDone} /> : null,
     // 「連絡」1枚 (small-fix memo 51): the message that came at its top, read now with the member's own connection and
-    // never kept, and the AI's draft as the reply box under it (its ［送る］ the card's main press).
+    // never kept, and the reply box under it (its ［送る］ the card's main press): the AI's draft, or an empty box the member
+    // writes in (owner 2026-12-02), keyed by the 連絡 so text typed survives a draft arriving. ［AI に相談する］ is ［この件を相談する］'s
+    // `chat.openAbout` (Codex review: 「相談する」's 'start' would send a first message the member never saw; nothing is sent).
     renderContactMessage: id => currentCompany ? <ContactMessage key={id} companyId={currentCompany.id} interactionId={id} /> : null,
-    renderContactDraft: (id, onSent) => currentCompany ? <PreparedMailCard key={id} companyId={currentCompany.id} messageId={id} onDone={onSent} replyBox /> : null,
+    renderContactReply: (id, box, onSent) => currentCompany
+      ? <ContactReply key={id} companyId={currentCompany.id} interactionId={id} draftId={box.draftId} preparing={box.preparing} onDone={onSent} onAskAi={() => consultAbout({ id, title: box.title }, 'ask')} />
+      : null,
     // 「ブラウザ操作」's plans: main decides (the switch is per PC, agent-browser.md "This PC's opt-in"); switched off,
     // `browserPlans:list` answers empty and asks the server nothing, so there is no row.
     browserPlans: currentCompany ? { list: listBrowserPlans, renderCard: (id, onDone) => <BrowserPlanCard key={id} companyId={currentCompany.id} planId={id} onDone={onDone} />, planStates: PLAN_STATES } : undefined,

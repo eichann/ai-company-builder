@@ -337,7 +337,13 @@ the card without the server keeping it.
   version's hash — one press, since recipients, subject and the text are all on the card. The confirm step still comes
   for what it warns of (`replyNeedsConfirm`, `client/shared/outbound-mail.ts`: 「返事を待つ」, more links than before, files,
   an address written to for the first time) and for an earlier send on the same source. A stale edit's
-  `VERSION_CONFLICT` carries no draft: the card reads it again (`outboundMail:get`) and shows the change before any send. Test: `client/tests/ui/contact-card.spec.ts`.
+  `VERSION_CONFLICT` carries no draft: the card reads it again (`outboundMail:get`) and shows the change before any send.
+  **With no draft** the card has an empty box the member writes in (`ContactReply`): IPC `outboundMail:replyRecipients`
+  (`POST /outbound-recipients { interactionId }`) and `outboundMail:createReply` (`POST /outbound { interactionId, body,
+  toRefs?, subject? }`) — additive channels, the session in main; a malformed 連絡 id, ref or length never leaves, and
+  nothing but those fields does (no address, meeting, まとまり, task or 「返事を待つ」). ［送る］ makes the draft with exactly the
+  typed text and the same press sends it through `MailDraftCard` (its id and hash; links counted from 0, so the confirm
+  step still comes for what it warns of). Tests: `client/tests/ui/contact-card.spec.ts`, `client/tests/outbound-mail-tools.test.ts`.
 - **The member's AI** reads the same thread with its record token: `GET /api/records-ai/threads/:recordId`
   (`aiReads`; a read token is enough), the same rules (the member reads the record and its 連絡; the
   same 404). Inside a business plugin step's run the role is asked first (`connectorRoleRefusal`:

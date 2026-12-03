@@ -15,15 +15,17 @@
 //                               temporary folder and opened with the OS viewer (the bytes never reach
 //                               the renderer; the session never leaves main)
 //   outboundMail:removeAttachment 「外す」: a new version without that file
+//   outboundMail:replyRecipients the people of a 連絡's thread (a reply written on its card)
+//   outboundMail:createReply    that reply made as the member's own draft (sent like any draft, above)
 
 import { createHash, randomBytes } from 'crypto'
 import fs from 'fs'
 import os from 'os'
 import path from 'path'
-import { looksLikePdf, sanitizeAttachmentName } from '../../../../shared/core/mail'
+import { MAIL_LIMITS, looksLikePdf, sanitizeAttachmentName } from '../../../../shared/core/mail'
 import {
-  MESSAGE_ID_RE, OUTBOUND_MAIL_OFFLINE_TEXT, isAttachmentId, isAwaitReply, isContentHash, isResendReason, isShownAttachments, readAlreadySent,
-  type MailAttachmentOpenResult, type MailAwaitReply, type MailDraftEdit, type OutboundMailResult,
+  INTERACTION_ID_RE, MESSAGE_ID_RE, OUTBOUND_MAIL_OFFLINE_TEXT, isAttachmentId, isAwaitReply, isContentHash, isResendReason, isShownAttachments, readAlreadySent,
+  type MailAttachmentOpenResult, type MailAwaitReply, type MailDraftEdit, type MailReplyInput, type OutboundMailResult,
 } from '../../../shared/outbound-mail'
 import type { MailRecipientsView, MailRecipientView, OutboundMailView } from '../../../../shared/types/outbound-mail'
 import type { IpcRegistrar } from '../../ipc/registrar'
@@ -117,19 +119,25 @@ export function createOutboundMailApi(deps: OutboundMailDeps) {
 
   async function request(companyId: string, messageId: string, method: 'GET' | 'POST' | 'PUT' | 'DELETE', suffix: string, body?: unknown, needsDraft = true): Promise<OutboundMailResult> {
     if (!COMPANY.test(companyId) || !MESSAGE_ID_RE.test(messageId)) return BAD
+    return call(companyId, `/outbound/${messageId}${suffix}`, method, suffix || 'draft', body, needsDraft)
+  }
+
+  /** `path` below the company, built here from checked ids only; `label` names it in the log (no id, no content). */
+  async function call(companyId: string, path: string, method: 'GET' | 'POST' | 'PUT' | 'DELETE', label: string, body?: unknown, needsDraft = true): Promise<OutboundMailResult> {
+    if (!COMPANY.test(companyId)) return BAD
     const base = deps.baseUrl().replace(/\/+$/, '')
     const cookies = deps.cookies()
     if (!base || cookies.length === 0) return { success: false, offline: true, code: null, error: OUTBOUND_MAIL_OFFLINE_TEXT }
     let res: Response
     try {
-      res = await doFetch(`${base}/api/companies/${encodeURIComponent(companyId)}/outbound/${messageId}${suffix}`, {
+      res = await doFetch(`${base}/api/companies/${encodeURIComponent(companyId)}${path}`, {
         method, redirect: 'error', signal: AbortSignal.timeout(deps.timeoutMs ?? 60_000),
         headers: { Cookie: cookies.join('; '), ...(body !== undefined ? { 'Content-Type': 'application/json' } : {}) },
         ...(body !== undefined ? { body: JSON.stringify(body) } : {}),
       })
     } catch {
       // A send whose answer is lost is not known to have failed: the card says so and asks the server again.
-      log.warn(`[outbound-mail] ${suffix || 'draft'}: the server could not be reached`)
+      log.warn(`[outbound-mail] ${label}: the server could not be reached`)
       return { success: false, offline: true, code: null, error: OUTBOUND_MAIL_OFFLINE_TEXT }
     }
     const json = (await res.json().catch(() => null)) as { data?: Data; error?: unknown; code?: unknown; needsGoogleConsent?: unknown; draft?: OutboundMailView; alreadySent?: unknown } | null
@@ -143,7 +151,7 @@ export function createOutboundMailApi(deps: OutboundMailDeps) {
       }
     }
     const code = typeof json?.code === 'string' ? json.code : null
-    log.warn(`[outbound-mail] ${suffix || 'draft'}: answered ${res.status}${code ? ` ${code}` : ''}`)
+    log.warn(`[outbound-mail] ${label}: answered ${res.status}${code ? ` ${code}` : ''}`)
     return {
       success: false, offline: res.status >= 500 && !SAID_BY_SERVER.has(code ?? ''), code,
       error: typeof json?.error === 'string' && (res.status < 500 || SAID_BY_SERVER.has(code ?? '')) ? json.error : `サーバーでエラーが起きました（HTTP ${res.status}）。`,
@@ -195,6 +203,25 @@ export function createOutboundMailApi(deps: OutboundMailDeps) {
       return request(companyId, messageId, 'POST', '/resolve', { sent })
     },
     discard: (companyId: string, messageId: string) => request(companyId, messageId, 'POST', '/discard', {}),
+    /** The people of a 連絡's thread (source `thread`), read now by the server with the member's own mailbox. */
+    replyRecipients(companyId: string, interactionId: string) {
+      if (typeof interactionId !== 'string' || !INTERACTION_ID_RE.test(interactionId)) return Promise.resolve(BAD)
+      return call(companyId, '/outbound-recipients', 'POST', 'reply recipients', { interactionId }, false)
+    },
+    /**
+     * A reply the member wrote on the 連絡's card, made as their own draft (`POST /outbound { interactionId }`, the route
+     * the AI's drafts take too): only the reply's body, the thread's refs and a subject leave — never an address, a
+     * meeting, a まとまり, a task or 「返事を待つ」. The text goes exactly as typed (the server checks it again).
+     */
+    createReply(companyId: string, interactionId: string, reply: MailReplyInput) {
+      if (typeof interactionId !== 'string' || !INTERACTION_ID_RE.test(interactionId) || !reply || typeof reply !== 'object') return Promise.resolve(BAD)
+      if (typeof reply.body !== 'string' || reply.body.length === 0 || reply.body.length > MAIL_LIMITS.body || !refs(reply.toRefs)) return Promise.resolve(BAD)
+      if (reply.subject !== undefined && (typeof reply.subject !== 'string' || reply.subject.length > MAIL_LIMITS.subject)) return Promise.resolve(BAD)
+      return call(companyId, '/outbound', 'POST', 'reply', {
+        interactionId, body: reply.body, ...(reply.toRefs && reply.toRefs.length > 0 ? { toRefs: [...reply.toRefs] } : {}),
+        ...(reply.subject !== undefined ? { subject: reply.subject } : {}),
+      })
+    },
   }
 }
 
@@ -217,4 +244,6 @@ export function registerOutboundMailIpc(ipc: IpcRegistrar, deps: OutboundMailDep
   ipc.handle('outboundMail:removeAttachment', (_event, companyId, messageId, sha256, expectedVersion) => api.removeAttachment(companyId, messageId, sha256, expectedVersion))
   ipc.handle('outboundMail:resolve', (_event, companyId, messageId, sent) => api.resolve(companyId, messageId, sent))
   ipc.handle('outboundMail:discard', (_event, companyId, messageId) => api.discard(companyId, messageId))
+  ipc.handle('outboundMail:replyRecipients', (_event, companyId, interactionId) => api.replyRecipients(companyId, interactionId))
+  ipc.handle('outboundMail:createReply', (_event, companyId, interactionId, reply) => api.createReply(companyId, interactionId, reply))
 }

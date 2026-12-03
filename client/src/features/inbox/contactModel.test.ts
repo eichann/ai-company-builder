@@ -67,17 +67,37 @@ test('with a draft, ［下書きを確かめて送る］ is the main button and 
 test('drafts shown in the card: the first draft is the reply box, no ［下書きを確かめて送る］, ［ほかで返した］ and the menu unchanged', () => {
   const two = [{ id: 'outbound_message-ccc333', version: 2 }, { id: 'outbound_message-ddd444', version: 1 }]
   const look = contactLook(contact([reply({ drafts: two })]), undefined, true)
-  assert.equal(look.draft, 'outbound_message-ccc333')
+  assert.deepEqual(look.replyBox, { draftId: 'outbound_message-ccc333', preparing: false })
   assert.equal(look.main, null)
   assert.deepEqual([look.aside?.label, (look.aside as Extract<ContactButton, { kind: 'finish' }>).end], ['ほかで返した', 'replied_elsewhere'])
   assert.deepEqual(labels(look.menu), ['返事は要らなくなった', 'わけを書いて返事をしない'])
   assert.deepEqual(look.reply?.lines, ['期限 12/2', 'ほかにも下書きが 1 件あります'])
-  // Not the member's to answer, waiting for their answer, or no draft: no reply box.
-  assert.equal(contactLook(contact([reply({ drafts: two, assignee: 'u-tanaka', may: NONE })]), undefined, true).draft, null)
-  assert.equal(contactLook(contact([reply({ drafts: two, state: 'waiting_reply' })]), undefined, true).draft, null)
-  assert.equal(contactLook(contact([reply()]), undefined, true).draft, null)
+  // Not the member's to answer, or waiting for their answer: no reply box.
+  assert.equal(contactLook(contact([reply({ drafts: two, assignee: 'u-tanaka', may: NONE })]), undefined, true).replyBox, null)
+  assert.equal(contactLook(contact([reply({ drafts: two, state: 'waiting_reply' })]), undefined, true).replyBox, null)
   // The inbox's rows (no card) keep the draft's own button.
-  assert.equal(contactLook(contact([reply({ drafts: two })])).draft, null)
+  assert.equal(contactLook(contact([reply({ drafts: two })])).replyBox, null)
+})
+
+// Owner 2026-12-02 (0.7.2): a 返事が要る card with no AI draft showed only ［返した］ and 「…」 — no way to reply from it.
+test('no draft yet: the card still has a reply box to write in, ［ほかで返した］ beside it, the menu unchanged', () => {
+  for (const state of ['open', 'preparing'] as const) {
+    const look = contactLook(contact([reply({ state })]), undefined, true)
+    assert.deepEqual(look.replyBox, { draftId: null, preparing: state === 'preparing' })
+    // The box's ［送る］ is the main press: ［返した］ is not a second main button, it stays beside it as ［ほかで返した］.
+    assert.equal(look.main, null)
+    assert.deepEqual([look.aside?.label, (look.aside as Extract<ContactButton, { kind: 'finish' }>).end], ['ほかで返した', 'replied_elsewhere'])
+    // No draft exists, so its hint does not speak of one left unsent.
+    assert.doesNotMatch(look.aside?.hint ?? '', /下書き/)
+    assert.deepEqual(labels(look.menu), ['返事は要らなくなった', 'わけを書いて返事をしない'])
+  }
+  // Someone else's, 返事待ち, 確かめ中 and finished ones: no box (nothing is the member's to write now).
+  assert.equal(contactLook(contact([reply({ assignee: 'u-tanaka', may: NONE })]), undefined, true).replyBox, null)
+  for (const state of ['waiting_reply', 'checking', 'closed'] as const) {
+    assert.equal(contactLook(contact([reply({ state, ...(state === 'closed' ? { may: NONE } : {}) })]), undefined, true).replyBox, null)
+  }
+  // Without the box drawn (the inbox's rows) ［返した］ stays the main button.
+  assert.equal((contactLook(contact([reply()])).main as Extract<ContactButton, { kind: 'finish' }>).label, '返した')
 })
 
 test('one press sends both parts at the versions the card read; ［取り消す］ sends both entries back', () => {

@@ -28,6 +28,7 @@ import { BottomPanel } from '../src/features/workspace/components/BottomPanel'
 import { ApprovalCard } from '../src/features/chat/components/ApprovalCard'
 import { PreparedMailCard } from '../src/features/chat/components/PreparedMailCard'
 import { ContactMessage } from '../src/features/threads/components/ContactMessage'
+import { ContactReply } from '../src/features/chat/components/ContactReply'
 import type { ThreadView } from '../shared/threads'
 import type { OutboundMailView } from '../../shared/types/outbound-mail'
 import { BrowserPlanCard } from '../src/features/browser-plans/components/BrowserPlanCard'
@@ -159,6 +160,8 @@ function sceneContact(scene: string): ContactView {
   const interaction: ContactView['interaction'] = { id: IID, title: 'A社 見積のご相談', state: 'unsure', version: 7, assignee: 'u-me', maySettle: true }
   switch (scene) {
     case 'draft': return { interaction, replyRequests: [{ ...reply, drafts: [{ id: 'outbound_message-prev01a', version: 2 }] }], tasks: [] }
+    // The AI is still writing the reply's draft (none yet): the card's box is empty and says so.
+    case 'preparing': return { interaction, replyRequests: [{ ...reply, state: 'preparing' }], tasks: [] }
     case 'waiting': return { interaction: { ...interaction, state: 'handled', maySettle: false }, replyRequests: [{ ...reply, state: 'waiting_reply', waitUntil: '2026-12-05' }], tasks: [] }
     case 'other': return { interaction: { ...interaction, state: 'handled', assignee: 'u-tanaka', maySettle: false }, replyRequests: [{ ...reply, assignee: 'u-tanaka', may: { replied_elsewhere: false, close: false, drop: false } }], tasks: [] }
     case 'made': return {
@@ -173,8 +176,10 @@ let contactNow: ContactView | null = CONTACT ? sceneContact(CONTACT) : null
 // The message that came, read now through the member's own connection (small-fix memo 51; outbound-mail.md "Replies"):
 // `&reader=no` — the server answers the thread as missing (someone else's owner-only 連絡): nothing is drawn;
 // `&thread=off` — the member's mail reading is off: the server's sentence why. Synthetic data only.
+// `&channel=slack`: the 連絡 came in a Slack thread (its reply is the body only).
+const SLACK = params.get('channel') === 'slack'
 const contactThread: ThreadView = {
-  recordId: IID, interactionId: IID, channel: 'email', more: false, unavailable: null, replies: [],
+  recordId: IID, interactionId: IID, channel: SLACK ? 'chat' : 'email', more: false, unavailable: null, replies: [],
   messages: [
     { id: 'gm-1', fromName: '鈴木 一郎', fromAddress: 'suzuki@a-corp.example', to: ['me@div.example'], cc: [], at: '2026-12-01T01:30:00Z', subject: '見積のご相談',
       text: '阿部様\n\nいつもお世話になっております。\n来月の研修について、20名分の見積をいただけますでしょうか。\n今週中にいただけると助かります。\n\n鈴木', truncated: false, mine: false },
@@ -193,6 +198,25 @@ const contactDraft: OutboundMailView = {
 if (RISKY === 'first') contactDraft.to = [{ ...contactDraft.to[0], firstTime: true }]
 /** The draft as the fake server holds it now. */
 let draftOnServer = contactDraft
+// The thread's people as the server offers them for a reply written on the card (source `thread`; the member left out).
+const SUZUKI = contactDraft.to[0]
+const BOSS = { ref: `r${'8'.repeat(24)}`, email: 'boss@a-corp.example', name: '山本 部長', source: 'thread' as const, firstTime: false }
+/**
+ * `POST /outbound { interactionId, … }` as the server answers a person's reply (outbound-mail.md "Replies"): a new draft of
+ * the member's own, its text canonical (NFC, `\n`), recipients only from the refs it offered, linked to the 連絡 — so the
+ * contact view lists it among the 返事のお願い's drafts. Slack: the body only.
+ */
+function createOnServer(reply: { body: string; toRefs?: string[]; subject?: string }): OutboundMailView {
+  const body = reply.body.normalize('NFC').replace(/\r\n?/g, '\n')
+  const offered = [SUZUKI, BOSS]
+  draftOnServer = {
+    ...contactDraft, id: MINE_ID, version: 1, hash: `sha256:${'f7'.repeat(32)}`, body, lastChangedBy: 'human', linkCount: (body.match(/https?:\/\//g) ?? []).length,
+    channel: SLACK ? 'slack' : 'email', to: SLACK ? [] : offered.filter(r => reply.toRefs?.includes(r.ref)), subject: SLACK ? '' : reply.subject ?? '', attachments: [],
+  }
+  if (contactNow) contactNow = { ...contactNow, replyRequests: contactNow.replyRequests.map(r => ({ ...r, drafts: [...r.drafts, { id: MINE_ID, version: 1 }] })) }
+  return draftOnServer
+}
+const MINE_ID = 'outbound_message-mine01a'
 // `&changed=1`: the AI rewrites the draft (version 3) as soon as the member presses something on the card.
 let rewritten = false
 function aiRewrites() {
@@ -295,8 +319,8 @@ function Preview() {
       setTimeout(() => changed.emit({ companyId }), 0)
       return { success: true, approval: { ...view, id, state: 'approved', viewerMayApprove: false, outcome: { at: FIXED(1), by: 'u-me', onBehalfOf: null, note: '承認します', resultOperationId: 'op-2' } } } as never
     },
-    getOutboundMail: async (_companyId, id) => (CONTACT && id === CONTACT_DRAFT_ID
-      ? { success: true, draft: draftOnServer }
+    getOutboundMail: async (_companyId, id) => (CONTACT && (id === CONTACT_DRAFT_ID || id === draftOnServer.id)
+      ? { success: true, draft: id === draftOnServer.id ? draftOnServer : contactDraft }
       : { success: false, offline: false, code: null, error: '（見本）下書きは、このページでは読み込みません。' }),
     // The contact's reply box, answered as the server does: an edit on the version it holds is a new version (a new
     // hash), a stale one is refused WITHOUT the draft (VERSION_CONFLICT); a send of another hash is refused with the
@@ -312,11 +336,23 @@ function Preview() {
       return { success: true, draft: draftOnServer }
     },
     sendOutboundMail: async (_companyId, id, hash) => {
-      if (id !== CONTACT_DRAFT_ID) { setActed('send'); return { success: false, offline: true, error: '（見本）' } as never }
+      if (id !== draftOnServer.id) { setActed('send'); return { success: false, offline: true, error: '（見本）' } as never }
       aiRewrites()
       setActed(a => [a, `send ${hash}`].filter(Boolean).join('|'))
       if (hash !== draftOnServer.hash) return { success: false, offline: false, code: 'CONTENT_CHANGED', error: '内容が変わりました。もう一度確かめてください。', draft: draftOnServer }
+      // As the server's inbox hears our reply in the thread (inbox.md "The thread went on", memberReply ai_checks): the
+      // 返事のお願い goes to 確かめ中 and its drafts still unsent are discarded — whoever wrote the one that went.
+      if (contactNow) contactNow = { ...contactNow, replyRequests: contactNow.replyRequests.map(r => (r.state === 'open' || r.state === 'preparing' ? { ...r, state: 'checking', version: r.version + 1, drafts: [] } : r)) }
       return { success: true, outcome: 'sent', draft: { ...draftOnServer, state: 'sent', sentAt: '2026-12-01T02:10:00Z', providerMessageId: 'gm-2' } }
+    },
+    getReplyRecipients: async () => {
+      if (params.get('people') === 'off') return { success: false, offline: false, code: 'THREAD_UNREADABLE', error: 'いまはスレッドを読めません。' }
+      return { success: true, draft: undefined as never, recipients: { recipients: [SUZUKI, BOSS], unreadable: [] } }
+    },
+    createReplyDraft: async (_companyId, interactionId, reply) => {
+      setActed(a => [a, `create ${JSON.stringify({ interactionId, ...reply })}`].filter(Boolean).join('|'))
+      if (params.get('create') === 'offline') return { success: false, offline: true, code: null, error: 'サーバーに接続できないため、いまは操作できません（オフラインの可能性があります）。' }
+      return { success: true, draft: createOnServer(reply) }
     },
     getRecordThread: async (_companyId, recordId) => {
       if (params.get('reader') === 'no' || recordId !== IID) return { success: false, none: true }
@@ -347,7 +383,8 @@ function Preview() {
       : <PreparedMailCard key={id} companyId="co-preview" messageId={id} onDone={onDone} />,
     // As AppShell composes 「連絡」1枚: the message that came on top, the draft as the reply box.
     renderContactMessage: id => <ContactMessage key={id} companyId="co-preview" interactionId={id} />,
-    renderContactDraft: (id, onSent) => <PreparedMailCard key={id} companyId="co-preview" messageId={id} onDone={onSent} replyBox />,
+    renderContactReply: (id, box, onSent) => <ContactReply key={id} companyId="co-preview" interactionId={id} draftId={box.draftId} preparing={box.preparing} onDone={onSent}
+      onAskAi={() => setOpened(`ask ${id}`)} />,
     browserPlans: params.get('plans') === '1' ? { list: listBrowserPlans, renderCard: (id, onDone) => <BrowserPlanCard key={id} companyId="co-preview" planId={id} onDone={onDone} />, planStates: PLAN_STATES } : undefined,
     memberName: id => (id === 'u-tanaka' ? '田中' : null),
   })
@@ -382,6 +419,14 @@ Object.assign(window, {
     /** The browser plan's draft was approved on another PC: the next read of the plans no longer lists it. */
     planApprovedElsewhere() {
       browserInbox = { ...browserInbox, plans: [] }
+    },
+    /** The AI finished the reply's draft (`?contact=preparing`): the contact lists it and a newer notice makes the inbox read it again. */
+    aiDraftArrives() {
+      if (!contactNow) return
+      contactNow = { ...contactNow, replyRequests: contactNow.replyRequests.map(r => ({ ...r, state: 'open', version: r.version + 1, drafts: [{ id: CONTACT_DRAFT_ID, version: 2 }, ...r.drafts] })) }
+      const items = [{ ...note('n-ready', 'others', RID, 'reply_request', 'A社 見積のご相談への返事', '返事の下書きができました', at(0, 11)), version: 5 }, ...state.notices.items]
+      state = { ...state, notices: { ...state.notices, items, unread: items.filter(i => !i.read).length } }
+      changed.emit({ companyId: 'co-preview' })
     },
     /** Taken off the contact's 「この人たちだけ」: the server answers its reads as missing (the notices on screen stay). */
     takenOff() {

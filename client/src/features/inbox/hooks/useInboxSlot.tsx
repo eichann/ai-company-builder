@@ -55,11 +55,12 @@ interface InboxSlotInput {
   renderMailDraft: (messageId: string, onDone: () => void) => ReactNode
   /**
    * 「連絡」1枚's top and its reply box (small-fix memo 51), composed by AppShell: the message that came, read now and never
-   * kept (features/threads), and the draft as an editable box whose ［送る］ sends it (features/chat). Absent: the card
-   * draws neither and ［下書きを確かめて送る］ opens the draft's card beside the list, as before.
+   * kept (features/threads), and the reply box (features/chat) — the draft as an editable box whose ［送る］ sends it, or an
+   * empty box the member writes in when there is no draft. Absent: the card draws neither and ［下書きを確かめて送る］ opens
+   * the draft's card beside the list, as before.
    */
   renderContactMessage?: (interactionId: string) => ReactNode
-  renderContactDraft?: (draftId: string, onSent: () => void) => ReactNode
+  renderContactReply?: (interactionId: string, box: { draftId: string | null; preparing: boolean; title: string }, onSent: () => void) => ReactNode
   /**
    * 「ブラウザ操作」's plans, composed by AppShell with a company open; main's list answers empty while the switch is
    * off on this PC (agent-browser.md "This PC's opt-in"). Absent = no plan row and nothing read. A row opens the plan's own card (`browser-plans`); only the card acts.
@@ -168,7 +169,7 @@ const NOTICE_FILTERS: readonly InboxFilter[] = ['new', 'seen']
  * records are off and it has no notices (no panel, no button, ⌘J declined: never an empty frame). The chosen chip lives
  * here, so moving the panel keeps it.
  */
-export function useInboxSlot({ companyId, notices, meetings = NO_MEETINGS, onMeetingSeen, meetingNote, features = DEFAULT_FEATURES, open: panelOpen, onToggle, onOpenRecord, onOpenTasks, onOpenJobs, renderApprovalCard, renderMailDraft, renderContactMessage, renderContactDraft, browserPlans, newsSince, memberName, contactPorts, destinations, top, shownElsewhere, asNotices = false, decideCount }: InboxSlotInput):
+export function useInboxSlot({ companyId, notices, meetings = NO_MEETINGS, onMeetingSeen, meetingNote, features = DEFAULT_FEATURES, open: panelOpen, onToggle, onOpenRecord, onOpenTasks, onOpenJobs, renderApprovalCard, renderMailDraft, renderContactMessage, renderContactReply, browserPlans, newsSince, memberName, contactPorts, destinations, top, shownElsewhere, asNotices = false, decideCount }: InboxSlotInput):
   InboxSlot | undefined {
   // The destination frame: which of the inbox's places is chosen (none: another destination), and whether its list shows.
   const ownPlace = destinations && (destinations.selectedId === INBOX_DESTINATION.id || destinations.selectedId === CONTACT_DESTINATION.id) ? destinations.selectedId : null
@@ -379,7 +380,7 @@ export function useInboxSlot({ companyId, notices, meetings = NO_MEETINGS, onMee
     : card.kind === 'contact'
     ? <ContactCard key={card.id} companyId={companyId} contactId={card.id} store={contacts} readKey={card.readKey} writes={contactPorts?.writes} reads={contactPorts?.reads} nameOf={memberName}
         onOpenTask={id => { putBeside(null); onOpenRecord(id) }} onOpenRecord={id => { putBeside(null); onOpenRecord(id) }}
-        onCheckDraft={id => setBeside({ ...card, kind: 'mail', id })} renderMessage={renderContactMessage} renderDraft={renderContactDraft}
+        onCheckDraft={id => setBeside({ ...card, kind: 'mail', id })} renderMessage={renderContactMessage} renderReply={renderContactReply}
         onFinished={u => onDone(u ?? undefined)} />
     : renderMailDraft(card.id, () => onDone()))
   const words = card ? BESIDE_WORDS[card.kind] : null
