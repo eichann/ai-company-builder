@@ -11,7 +11,7 @@ import path from 'path'
 import { atomicWrite } from '../../chat-history-store'
 import {
   audiencesToSummarize, chooseWritingStyle, isWritingAudience, isWritingConnectorId, parseWritingStyle, parseWritingStyleSet,
-  writingStyleStale, WRITING_AUDIENCES, type WritingAudience, type WritingSample, type WritingStyle, type WritingStyleSet,
+  writingStyleStale, WRITING_AUDIENCES, WRITING_STYLE_METHOD, type WritingAudience, type WritingSample, type WritingStyle, type WritingStyleSet,
 } from '../../../../shared/core/writing-style'
 import type { WritingSamplesView, WritingSourcesView, WritingStyleKey } from '../../../../shared/types/writing-style'
 import { writingStyleForAi, type WritingStyleStatus } from '../../../shared/writing-style'
@@ -161,7 +161,7 @@ export function createWritingStyles(deps: WritingStylesDeps) {
           let style: WritingStyle | null = null
           try { style = await deps.summarize(mine, controller.signal) } catch { style = null }
           if (!style) { failed = true; keepOld.add(`${source.connectorId}:${audience}`); continue }
-          ;(styles[source.connectorId] ??= {})[audience] = { style, madeAt: new Date(now()).toISOString(), sampleCount: mine.length, edited: false }
+          ;(styles[source.connectorId] ??= {})[audience] = { style, madeAt: new Date(now()).toISOString(), sampleCount: mine.length, edited: false, method: WRITING_STYLE_METHOD }
           made++
         }
       }

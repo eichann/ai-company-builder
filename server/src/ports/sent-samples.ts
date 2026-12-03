@@ -27,6 +27,23 @@ export interface ThreadParty {
   external?: boolean
 }
 
+/**
+ * One message ACB itself sent as the member through a role (a reply or a mail confirmed with 「確かめて送る」), or may
+ * have sent (`sending`, `unknown`, or `sent` settled by the person without the provider's id): it is never a sample —
+ * AI text would become "the member's style". Pointers only, never content.
+ */
+export interface AcbSend {
+  /** The provider's id of the message (a mail's or a chat message's own id); null when not known. */
+  id: string | null
+  /** The conversation it went into (a mail thread, a chat channel); null when not known. */
+  place: string | null
+  /** When the send started (ISO 8601). */
+  startedAt: string
+}
+
+/** Every send ACB made as the member through `role` that started at or after `sinceMs` (oldest first). */
+export type AcbSendsOf = (companyId: string, userId: string, sinceMs: number) => AcbSend[]
+
 export interface SentSamplesReader {
   /** Whether the member's own permission lets this read now (decided locally where possible). */
   readable(companyId: string, userId: string): Promise<boolean>

@@ -43,6 +43,7 @@ import { createSlackNotices } from '../services/slack-notices'
 import { createThreadService } from '../services/threads'
 import { createGoogleSentSamples } from '../services/google-writing'
 import { createSlackSentSamples } from '../services/slack-writing'
+import { createAcbSends } from '../services/acb-sends'
 import { createWritingSamples } from '../services/writing-samples'
 import type { ReplySent } from '../services/outbound-mail'
 import type { ConnectorRoleChoiceRepository } from '../ports/connector-roles'
@@ -205,6 +206,8 @@ export function wireConnectorsLane(deps: ConnectorsLaneDeps) {
 
   // 「返事の下書きを、わたしの書き方に合わせる」 (shared/core/writing-style.ts): the role capability 本人が送った文を読む.
   // Each connector registers its own reader under its id; the core asks the role, never a service by name.
+  // What ACB sent as the member is never one of their samples (writing-style.md "ACB's own sends").
+  const acbSends = createAcbSends({ companyData })
   const writingSamples = createWritingSamples({
     roles: deps.core.connectorRoles,
     labelOf: id => Object.values(BUILTIN_CONNECTORS).find(c => c.id === id)?.label ?? id,
@@ -214,10 +217,11 @@ export function wireConnectorsLane(deps: ConnectorsLaneDeps) {
     ready: async (companyId, userId) => (await deps.core.inboxSources[BUILTIN_CONNECTORS.google.id].ready?.(companyId, userId)) === true,
     internalDomains: companyId => deps.internalDomains(companyId),
     emailOf,
+    acbSends: acbSends('mail'),
     nowMs: () => clock.nowMs(),
   }))
   writingSamples.register(BUILTIN_CONNECTORS.slack.id, createSlackSentSamples({
-    slack: slackClient, companyData, slackData, readsIncoming: deps.readsIncoming, nowMs: () => clock.nowMs(),
+    slack: slackClient, companyData, slackData, readsIncoming: deps.readsIncoming, acbSends: acbSends('chat'), nowMs: () => clock.nowMs(),
   }))
 
   // The card's 元のスレッド (outbound-mail.md "Replies"): read now through the roles, with the viewer's own permission.

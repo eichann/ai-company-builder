@@ -3,7 +3,7 @@
 // process applies (`parseWritingStyle`), so a field that would be dropped is refused with words instead of vanishing.
 // Pure: the screen and its tests use it. No tool is named here: the tools' names are the labels the server answered.
 import {
-  parseWritingStyle, WRITING_EMOJI, WRITING_LENGTHS, WRITING_POLITENESS, WRITING_STYLE_WORDS, WRITING_SAMPLES_MAX,
+  parseWritingStyle, writingPhraseProblem, WRITING_EMOJI, WRITING_LENGTHS, WRITING_PHRASE_MAX, WRITING_POLITENESS, WRITING_STYLE_WORDS, WRITING_SAMPLES_MAX,
   type WritingAudience, type WritingStyle,
 } from '../../../../shared/core/writing-style'
 import type { WritingStyleEntry, WritingStyleStatus } from '../../../shared/writing-style'
@@ -46,6 +46,10 @@ export function writingFieldText(style: WritingStyle, field: WritingTextField): 
 }
 
 export const WRITING_DROPPED_TEXT = '名前・連絡先・住所やお金の話、指示のような文は、まとめに入れられません。'
+/** A phrase longer than the rule allows (it would be dropped, never cut). */
+export const WRITING_PHRASE_TOO_LONG_TEXT = `言い回しは1つ${WRITING_PHRASE_MAX}文字までです。`
+/** A phrase carrying a task's content (a digit, a quoted value, a column like AD列). */
+export const WRITING_PHRASE_CONTENT_TEXT = '数字や「」『』、表の列のような言葉は、言い回しに入れられません。'
 
 /**
  * The summary with one text field changed as the member typed it, checked like the AI's answer: `problem` when the
@@ -56,6 +60,11 @@ export function withWritingText(style: WritingStyle, field: WritingTextField, ty
   const raw = field === 'phrases'
     ? { ...style, phrases: text === '' ? [] : text.split(/[／/、,]/).map(p => p.trim()).filter(p => p !== '') }
     : { ...style, [field]: text }
+  if (field === 'phrases') {
+    const problems = (raw.phrases as string[]).map(p => writingPhraseProblem(p.normalize('NFC')))
+    if (problems.includes('too-long')) return { problem: WRITING_PHRASE_TOO_LONG_TEXT }
+    if (problems.includes('content')) return { problem: WRITING_PHRASE_CONTENT_TEXT }
+  }
   const checked = parseWritingStyle(raw)
   if (!checked) return { problem: WRITING_DROPPED_TEXT }
   const asked = field === 'phrases' ? raw.phrases as string[] : [text]

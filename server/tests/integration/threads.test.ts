@@ -125,10 +125,11 @@ beforeAll(async () => {
   const mail = (id: string, at: string, headers: Record<string, string>, text: string) => google.deliver({ id, threadId: 'thmail0001', account: GOOGLE_SEED.member, headers, labelIds: ['INBOX'], receivedAt: at, text })
   mail('msg0001', '2026-11-02T01:00:00.000Z', { From: `取引先 <${CLIENT}>`, To: GOOGLE_SEED.member, Cc: BOSS, Subject: '見積について', 'Message-ID': '<m1@acme.example>' }, MAIL_TEXT_1)
   mail('msg0002', '2026-11-02T02:00:00.000Z', { From: CLIENT, To: GOOGLE_SEED.member, Subject: 'Re: 見積について', 'Message-ID': '<m2@acme.example>', 'In-Reply-To': '<m1@acme.example>' }, MAIL_TEXT_2)
-  // Sato's own sent mail (「わたしの書き方に合わせる」): one to a colleague, one outside with the quoted conversation below.
-  const sent = (id: string, daysAgo: number, to: string, text: string) => google.deliver({
+  // Sato's own sent mail (「わたしの書き方に合わせる」): two replies — one to a colleague, one outside with the quoted
+  // conversation below — and a new mail (a script's report: not a reply, never a sample).
+  const sent = (id: string, daysAgo: number, to: string, text: string, reply = true) => google.deliver({
     id, threadId: `thsent${id}`, account: GOOGLE_SEED.member, labelIds: ['SENT'], receivedAt: new Date(Date.now() - daysAgo * 86_400_000).toISOString(),
-    headers: { From: GOOGLE_SEED.member, To: to, Subject: '件名', 'Message-ID': `<${id}@div.example>` }, text,
+    headers: { From: GOOGLE_SEED.member, To: to, Subject: '件名', 'Message-ID': `<${id}@div.example>`, ...(reply ? { 'In-Reply-To': `<before-${id}@div.example>` } : {}) }, text,
   })
   sent('sent0001', 2, GOOGLE_SEED.colleague, 'お疲れさまです。WRITING-MARK-IN 了解です！')
   sent('sent0002', 1, CLIENT, 'いつもお世話になっております。WRITING-MARK-OUT\n\nOn Mon, Nov 2, 2026 at 10:00 AM Client <client@acme.example> wrote:\n> QUOTED-MARK-THEIRS')
@@ -141,6 +142,7 @@ beforeAll(async () => {
   spoof('msg0105', '2026-11-03T05:00:00.000Z', '総務 <soumu@div.example>', 'COMPANY-DOMAIN-MARK')
   // A sender chose a From with no address: nothing shows they are of the company.
   spoof('msg0106', '2026-11-03T06:00:00.000Z', '田中 誠', 'NO-ADDRESS-MARK')
+  sent('sent0003', 1, GOOGLE_SEED.colleague, '■週次レポート NEW-MAIL-MARK 自動で送っています', false)
   googleServer = serve({ fetch: google.app.fetch, port: 0, hostname: '127.0.0.1' })
 
   const seed = defaultSlackSeed()
@@ -505,8 +507,16 @@ describe('「わたしの書き方に合わせる」: the member\'s own sent mai
   it('only with their own 受信を読む: their own words, 身内 / よそ by the company\'s domain, the quoted part cut off', async () => {
     const sources = await person('th-sato', 'GET', '/me/writing-sources')
     expect(sources.body.data.sources).toEqual([{ connectorId: 'google', label: 'Google Workspace', readable: true }, { connectorId: 'slack', label: 'Slack', readable: true }])
+    // The reply ACB sent for her (「確かめて送る」 above) sits in her Sent label like her own: never a sample.
+    const acbSent = google.sent.find(m => m.threadId === 'thmail0001')!
+    google.deliver({
+      id: acbSent.id, threadId: 'thmail0001', account: GOOGLE_SEED.member, labelIds: ['SENT'], receivedAt: new Date(Date.now() - 3_600_000).toISOString(),
+      headers: { From: GOOGLE_SEED.member, To: CLIENT, Subject: 'Re: 見積について', 'Message-ID': '<gmail-made@mail.gmail.com>', 'In-Reply-To': '<m2@acme.example>' }, text: 'ACB-SENT-MARK AI の下書きです',
+    })
     const r = await person('th-sato', 'GET', '/me/writing-sources/google/samples')
     expect(r.status, r.text).toBe(200)
+    expect(r.text).not.toContain('ACB-SENT-MARK')
+    expect(r.text).not.toContain('NEW-MAIL-MARK')
     expect(r.body.data.samples.map((x: Json) => [x.audience, x.text])).toEqual([
       ['outside', 'いつもお世話になっております。WRITING-MARK-OUT'],
       ['inside', 'お疲れさまです。WRITING-MARK-IN 了解です！'],
@@ -537,6 +547,8 @@ describe('「わたしの書き方に合わせる」: the member\'s own sent mai
     expect(samples).toContainEqual(['outside', 'SLACK-MARK-OUT 承知しました、確認します。'])
     // A mention becomes 「@Slack の人」: no name is looked up for a sample.
     expect(samples).toContainEqual(['inside', 'SLACK-MARK-IN りょうかいです〜 @Slack の人 にも共有します'])
+    // The reply ACB posted for her into that thread (「確かめて送る」 above) is the AI's draft: never a sample.
+    expect(r.text).not.toContain('確認して返します')
     // Never another's words, a join notice, a bot's line, or a DM ACB never took anything in from.
     for (const mark of ['THEIR-MARK', 'SLACK-MARK-JOIN', 'SLACK-MARK-BOT', 'SLACK-MARK-NEVER', 'THREAD-MARK-SLACK']) expect(r.text).not.toContain(mark)
     expect(slack.reads).not.toContain('conversations.history:D0NEVER')

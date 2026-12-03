@@ -127,6 +127,12 @@ export interface OutboundMailRepository {
    * applies the reader). A send settled 「送られていなかった」 (`not-sent`) is not among them.
    */
   sendsForSource(sourceKey: string): OutboundSendRow[]
+  /**
+   * A member's own sends that went out, are going out or may have gone out (`sending`, `sent`, `unknown`) started at
+   * or after `since`, oldest first, at most `limit`: what 「わたしの書き方に合わせる」 leaves out of the member's samples
+   * (writing-style.md "ACB's own sends"). Pointers only.
+   */
+  sendsBy(userId: string, since: string, limit: number): OutboundSendRow[]
   /** Lower-case domains of every recipient of a send that went out (sent). */
   sentDomains(): string[]
 }

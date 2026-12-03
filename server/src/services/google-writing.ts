@@ -1,6 +1,8 @@
 /**
  * Gmail's 本人が送った文を読む (`sent_samples` of the role メールを読む・送る; ports/sent-samples.ts): the
- * member's newest mails from their Sent label, each as the text they wrote (the quoted conversation and
+ * member's newest **replies** from their Sent label (a mail with `In-Reply-To`: a new mail is often a script's
+ * report or an announcement, not how the member answers people), never one ACB sent for them (acb-sends.ts), each as
+ * the text they wrote (the quoted conversation and
  * the forwarded part cut off) with whom it went to, and whether a mail thread's other side is inside the
  * company. Only with the member's own 受信を読む permission (`gmail.readonly`, the `inbox` feature, and both
  * switches of 受信を読む: google-client.ts refuses the call before anything leaves otherwise) — no new
@@ -13,12 +15,23 @@
 import { normalizeEmail } from '../../shared/core/mail'
 import { WRITING_SAMPLE_TEXT_MAX, type WritingAudience, type WritingSample } from '../../shared/core/writing-style'
 import type { MailReader } from '../ports/mail'
-import type { SentSamplesReader, ThreadParty } from '../ports/sent-samples'
+import type { AcbSendsOf, SentSamplesReader, ThreadParty } from '../ports/sent-samples'
+import { sentByAcb } from './acb-sends'
 
 /** How far back the Sent label is read (a year: someone who rarely writes still has 20). */
 export const SENT_SAMPLES_LOOKBACK_MS = 365 * 24 * 60 * 60 * 1000
-/** At most this many of the newest sent mails are looked at to find `max` usable ones. */
-const LISTED_MAX = 40
+/**
+ * At most this many of the newest sent mails are listed to find `max` usable ones (two pages of 50: most sent mail is
+ * skipped now that only replies count), and at most `SENT_SAMPLES_FULL_READS_MAX` of them read in full (a body that
+ * turns out empty costs a read too). Per making: <= 2 lists + <= 100 metadata reads + <= 30 full reads, `gmail.readonly`.
+ */
+export const SENT_SAMPLES_LISTED_MAX = 100
+export const SENT_SAMPLES_FULL_READS_MAX = 30
+const LIST_PAGE = 50
+/** ACB's own Message-ID (outbound-mail.ts `ourMessageId`): a second guard beside the recorded Gmail id. */
+const ACB_MESSAGE_ID = /^<acb\./i
+/** ACB's sends are read from a day before the look-back (a send started just before it may have arrived inside). */
+const ACB_LOOKBACK_MARGIN_MS = 24 * 60 * 60 * 1000
 
 export interface GoogleWritingDeps {
   mail: Pick<MailReader, 'listMessages' | 'getMessage'>
@@ -28,6 +41,8 @@ export interface GoogleWritingDeps {
   internalDomains(companyId: string): readonly string[]
   /** The member's ACB email (lower case) or null. */
   emailOf(companyId: string, userId: string): string | null
+  /** What ACB sent as the member through the mail role (pointers only). */
+  acbSends: AcbSendsOf
   nowMs(): number
 }
 
@@ -76,27 +91,45 @@ export function createGoogleSentSamples(deps: GoogleWritingDeps): SentSamplesRea
     readable: (companyId, userId) => deps.ready(companyId, userId),
 
     async recentSent(companyId, userId, max) {
-      const listed = await deps.mail.listMessages(companyId, userId, {
-        afterMs: deps.nowMs() - SENT_SAMPLES_LOOKBACK_MS, max: LISTED_MAX, label: 'sent',
-      })
-      if (!listed.ok) return { ok: false, reason: listed.reason === 'unavailable' || listed.reason === 'not-found' ? 'unavailable' : 'not-allowed' }
+      const afterMs = deps.nowMs() - SENT_SAMPLES_LOOKBACK_MS
       const me = deps.emailOf(companyId, userId)
       const domains = deps.internalDomains(companyId)
       const samples: WritingSample[] = []
-      for (const m of listed.value.messages) {
-        if (samples.length >= max) break
-        // A machine's mail (an auto-reply, a list) is not how the member writes.
-        if (m.automated || m.bulk) continue
-        const audience = audienceOfAddresses([...m.to, ...m.cc].map(a => a.email), me, domains)
-        if (!audience) continue
-        const full = await deps.mail.getMessage(companyId, userId, m.id)
-        if (!full.ok) {
-          if (full.reason === 'not-found') continue
-          return { ok: false, reason: full.reason === 'unavailable' ? 'unavailable' : 'not-allowed' }
+      let listed = 0
+      let fullReads = 0
+      let pageToken: string | undefined
+      while (listed < SENT_SAMPLES_LISTED_MAX && samples.length < max && fullReads < SENT_SAMPLES_FULL_READS_MAX) {
+        const page = await deps.mail.listMessages(companyId, userId, {
+          afterMs, max: Math.min(LIST_PAGE, SENT_SAMPLES_LISTED_MAX - listed), label: 'sent', ...(pageToken ? { pageToken } : {}),
+        })
+        if (!page.ok) return { ok: false, reason: page.reason === 'unavailable' || page.reason === 'not-found' ? 'unavailable' : 'not-allowed' }
+        listed += page.value.messages.length
+        // Read after the list: a mail ACB sends meanwhile is either not listed or already recorded.
+        const acb = deps.acbSends(companyId, userId, afterMs - ACB_LOOKBACK_MARGIN_MS)
+        for (const m of page.value.messages) {
+          if (samples.length >= max || fullReads >= SENT_SAMPLES_FULL_READS_MAX) break
+          // Only a reply: a new mail (a script's weekly report, an announcement) is not how the member answers people.
+          if (m.inReplyTo === null) continue
+          // A machine's mail (an auto-reply, a list) is not how the member writes.
+          if (m.automated || m.bulk) continue
+          // What ACB sent for the member is the AI's draft, not their words.
+          if (m.messageIdHeader !== null && ACB_MESSAGE_ID.test(m.messageIdHeader)) continue
+          const at = m.receivedAt === null ? NaN : Date.parse(m.receivedAt)
+          if (sentByAcb(acb, { id: m.id, place: m.threadId, atMs: Number.isFinite(at) ? at : null })) continue
+          const audience = audienceOfAddresses([...m.to, ...m.cc].map(a => a.email), me, domains)
+          if (!audience) continue
+          fullReads++
+          const full = await deps.mail.getMessage(companyId, userId, m.id)
+          if (!full.ok) {
+            if (full.reason === 'not-found') continue
+            return { ok: false, reason: full.reason === 'unavailable' ? 'unavailable' : 'not-allowed' }
+          }
+          const text = ownWords(full.value.text)
+          if (Array.from(text).length < 2) continue
+          samples.push({ text, at: m.receivedAt, audience })
         }
-        const text = ownWords(full.value.text)
-        if (Array.from(text).length < 2) continue
-        samples.push({ text, at: m.receivedAt, audience })
+        pageToken = page.value.nextPageToken ?? undefined
+        if (!pageToken || page.value.messages.length === 0) break
       }
       return { ok: true, samples }
     },
