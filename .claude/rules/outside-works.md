@@ -196,6 +196,19 @@ the emergency stop are the run core's.
   来たため止めました」) — also by the server clock for a run nobody renews (`routeEvents`' sweep). A finish with
   `TIME_LIMIT` (the app's stop) is that too. Never while its draft is being sent (a `pending` write settles the work). The app stops its AI a minute before, counted on the server's clock
   (`createdAt` read through the claim's `updatedAt`), and starts nothing with less left.
+- **The draft's wait** (owner decision 2026-12-03, the safe side: the question stays in the outside's own inbox, a person
+  writes it): an event-started work whose draft has not come `OUTSIDE_WORK_DRAFT_WAIT_MS` (30 minutes) after it was made
+  goes to a person (`needs_person` `DRAFT_WAIT_OVER`, 「届いてから30分のうちに下書きができなかったため、人に回しました」) —
+  whether no PC took it (closed) or its run is still going (the run's own 15 minutes still apply; whichever comes first).
+  Checked by the clock's sweep (`routeEvents`, `lateEventWorks` without a pending write), by the claim (409
+  `WORK_DRAFT_WAIT_OVER`) and by a new write (the same 409, nothing sent; a write already stored for the attempt settles
+  as before). **Never while its draft is being sent** (`giveUp` and the run's `finishing` leave a `pending` write to settle
+  the work); one left `pending` by a stopped server is, past the wait, looked up by its key by the sweep
+  (`lateEventWorks` with a pending write, not in this process's in-flight set) — applied → drafted, anything else →
+  `unknown-result` — and never sent again; only on the connection it was sent on (another one: not asked, the write
+  `unknown` with `connection-changed`, the work `unknown-result`; the plugin not running: next tick). A person's own work has no wait. A run still holding it is stopped by its next
+  renew (409 `WORK_NOT_OPEN`). Test: "a draft that does not come within 30 minutes…", "a draft left being sent by a
+  stopped server, past the wait…" (mutation-checked).
 - **Who sees it**: the list (`GET /outside-works?scope=mine`) as before; the app's Settings → 「定期の仕事」 shows 「外から届いた仕事」
   with the server's words and 「片付ける」 for a stopped one (`OutsideWorks.tsx`, lazy-loaded).
 - Tests: `tests/integration/outside-works.test.ts` "the responsible member's PC runs an event's work" (listed only to the

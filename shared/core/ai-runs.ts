@@ -51,6 +51,11 @@ export const OUTSIDE_WORK_RUN_STEP = 'outside-work'
  * call goes through, the renew is refused and the work waits for a person (`TIME_LIMIT`). The app stops its AI a minute before.
  */
 export const OUTSIDE_WORK_RUN_LIMIT_MS = 15 * 60_000
+/**
+ * How long an event-started outside work waits for its draft, from when it was made (owner decision 2026-12-03: the
+ * safe side is the outside's own inbox — past this a person writes it, and the work goes to a person).
+ */
+export const OUTSIDE_WORK_DRAFT_WAIT_MS = 30 * 60_000
 /** Works a kind of work's events start per company day by default (owners / admins change it, 1–`OUTSIDE_WORK_DAILY_CAP_MAX`). */
 export const OUTSIDE_WORK_DAILY_CAP_DEFAULT = 50
 export const OUTSIDE_WORK_DAILY_CAP_MAX = 1000

@@ -694,6 +694,94 @@ describe("the responsible member's PC runs an event's work", () => {
     expect((await claim(holder, plain, 'device-pc-2')).ok).toBe(true)
   })
 
+  it("a draft that does not come within 30 minutes of the work's making: the work goes to a person — swept, claimed, written or held", async () => {
+    const MIN = 60_000
+    const state = (id: string) => workRow(id)
+    // Swept: untouched at 29 minutes, a person's at 31 (with its words); a drafted work and a person's own work never.
+    const a = await eventWork('T-wait-a')
+    const drafted = await eventWork('T-wait-drafted')
+    db.prepare("UPDATE outside_works SET state = 'drafted' WHERE company_id = ? AND id = ?").run(CO, drafted)
+    const byHand = await start('T-wait-hand')
+    const made = Date.now()
+    vi.setSystemTime(made + 29 * MIN)
+    await works().routeEvents(CO)
+    expect(state(a)).toMatchObject({ state: 'open' })
+    vi.setSystemTime(made + 31 * MIN)
+    await works().routeEvents(CO)
+    expect(state(a)).toEqual({ state: 'needs_person', stop_code: 'DRAFT_WAIT_OVER' })
+    expect(works().list(holder, 'mine').value.works.find((w: Json) => w.id === a).status).toMatch(/30分のうちに下書きができなかった/)
+    expect(state(drafted)).toMatchObject({ state: 'drafted' })
+    expect(state(byHand)).toMatchObject({ state: 'open' })
+    // A person's own work has no wait: they read and write it whenever.
+    expect((await works().read(holder, AI, byHand)).ok).toBe(true)
+    expect((await works().write(holder, AI, byHand, { input: { body: 'あとで' } })).value?.outcome).toBe('drafted')
+
+    // Claimed after it (the sweep has not run yet): refused, and the work is a person's.
+    const b = await eventWork('T-wait-b')
+    vi.setSystemTime(Date.now() + 31 * MIN)
+    expect((await claim(holder, b)).body.code).toBe('WORK_DRAFT_WAIT_OVER')
+    expect(state(b)).toMatchObject({ state: 'needs_person', stop_code: 'DRAFT_WAIT_OVER' })
+
+    // Held by a run claimed late (20 minutes in): at 31 minutes a new draft is not sent, nothing reaches the service.
+    const c = await eventWork('T-wait-c')
+    vi.setSystemTime(Date.now() + 20 * MIN)
+    const held = await claim(holder, c)
+    expect(held.ok, JSON.stringify(held)).toBe(true)
+    expect((await works().read(holder, runActor(held.value.run.id), c)).ok).toBe(true)
+    // The app renews its hold every few minutes, as it does.
+    for (const step of [4, 4, 3]) {
+      vi.setSystemTime(Date.now() + step * MIN)
+      if (step !== 3) expect(services.aiRuns.renew(holder, held.value.run.id, { generation: held.value.run.generation }).ok).toBe(true)
+    }
+    const posts = fake.posts.length
+    expect((await works().write(holder, runActor(held.value.run.id), c, { input: { body: 'おそい' } })).body.code).toBe('WORK_DRAFT_WAIT_OVER')
+    expect(fake.posts).toHaveLength(posts)
+    expect(state(c)).toMatchObject({ state: 'needs_person', stop_code: 'DRAFT_WAIT_OVER' })
+    // Its run's renew is refused now: the app stops its AI.
+    expect(services.aiRuns.renew(holder, held.value.run.id, { generation: held.value.run.generation }).body.code).toBe('WORK_NOT_OPEN')
+  })
+
+  it('a draft left being sent by a stopped server, past the wait: looked up by its key, never sent again; a run ending meanwhile leaves it', async () => {
+    const MIN = 60_000
+    const pendingWrite = (id: string, subject: string) => db.prepare(`INSERT INTO outside_work_writes (id, company_id, work_id, attempt, version, body_hash, state, created_at)
+      VALUES (?, ?, ?, 0, 'v1', 'h', 'pending', ?)`).run(keyOf(id, 'v1', 0), CO, id, new Date().toISOString()) && subject
+    const applied = await eventWork('T-pend-a')
+    const unknown = await eventWork('T-pend-u')
+    pendingWrite(applied, 'T-pend-a')
+    pendingWrite(unknown, 'T-pend-u')
+    fake.drafts.set(keyOf(applied, 'v1', 0), { hash: 'x', ref: 'D-9' })
+    // A run of a work with a write being sent ends: the work is left for that write to settle.
+    const held = await claim(holder, unknown)
+    expect(held.ok, JSON.stringify(held)).toBe(true)
+    expect(services.aiRuns.finish(holder, held.value.run.id, { generation: held.value.run.generation, outcome: 'done' }).ok).toBe(true)
+    expect(workRow(unknown)).toMatchObject({ state: 'open' })
+    // Before the wait: nothing looked up.
+    await works().routeEvents(CO)
+    expect([workRow(applied).state, workRow(unknown).state]).toEqual(['open', 'open'])
+    vi.setSystemTime(Date.now() + 31 * MIN)
+    // A claim past the wait is refused, but the work whose draft is being sent stays for that write to settle.
+    expect((await claim(holder, applied, 'device-pc-9')).body.code).toBe('WORK_DRAFT_WAIT_OVER')
+    expect(workRow(applied)).toMatchObject({ state: 'open' })
+    const posts = fake.posts.length
+    await works().routeEvents(CO)
+    expect(workRow(applied)).toMatchObject({ state: 'drafted' })
+    expect(workRow(unknown)).toEqual({ state: 'needs_person', stop_code: 'unknown-result' })
+    expect(fake.posts).toHaveLength(posts)
+    // Sent on an account the connector is no longer connected to: never asked on the new one, a person looks.
+    const like = db.prepare('SELECT * FROM outside_works WHERE company_id = ? AND id = ?').get(CO, applied) as Json
+    const moved = 'ow-old-account'
+    const row = { ...like, id: moved, subject: 'T-pend-m', connection_id: 'an-old-connection', state: 'open', stop_code: null, event_id: null, created_at: new Date().toISOString() }
+    db.prepare(`INSERT INTO outside_works (${Object.keys(row).join(', ')}) VALUES (${Object.keys(row).map(() => '?').join(', ')})`).run(...Object.values(row))
+    // Made by an event (the wait applies): its event id is set apart from the other works'.
+    db.prepare("UPDATE outside_works SET event_id = 'ev-old-account' WHERE company_id = ? AND id = ?").run(CO, moved)
+    pendingWrite(moved, 'T-pend-m')
+    fake.drafts.set(keyOf(moved, 'v1', 0), { hash: 'x', ref: 'D-10' })
+    vi.setSystemTime(Date.now() + 31 * MIN)
+    await works().routeEvents(CO)
+    expect(workRow(moved)).toEqual({ state: 'needs_person', stop_code: 'unknown-result' })
+    expect((db.prepare('SELECT state, code FROM outside_work_writes WHERE company_id = ? AND work_id = ?').get(CO, moved) as Json)).toEqual({ state: 'unknown', code: 'connection-changed' })
+  })
+
   it('a work closed by a person while its run holds it: the renew is refused (the app stops its AI) and nothing more goes through', async () => {
     const id = await eventWork('T-pc-d')
     const claimed = await claim(holder, id)
