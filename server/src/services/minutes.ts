@@ -171,6 +171,15 @@ export const MINUTES_NOT_YOURS = {
   error: 'この議事録は、担当の人か会議に出た人だけが読めます。',
   code: 'MINUTES_NOT_YOURS',
 }
+
+/**
+ * The AI's `POST /records-ai/minutes/:id/bundle` (a released app's `minutes_link_bundle`): never linked by a token —
+ * the member presses a card (the consultation's, the meeting card's field, あなたの番). Names no meeting or まとまり.
+ */
+export const AI_LINKS_BY_CARD = {
+  error: '会議を案件・プロジェクトにつなぐのは、メンバーが画面で押したときだけです（つなぐと、会議の内容の一部がその案件を見られる人に見えるため）。AI はつなげません。メンバーに、相談のカードか会議のカードの「どの案件・プロジェクトの会議ですか？」から選んでもらってください。',
+  code: 'AI_LINKS_BY_CARD',
+} as const
 /** ［AI に読ませる］ tries this much of the text: enough to prove reading works, nothing is kept. */
 const READ_PROBE_CHARS = 200
 /**
@@ -1153,14 +1162,18 @@ export function createMinutesService(deps: MinutesServiceDeps) {
     },
 
     /**
-     * POST …/minutes/item/:recordId/bundle { bundleId, expectedVersion? } — the assignee, an admin,
-     * or their AI: which まとまり (any type implementing `bundle`) the meeting belongs to.
+     * POST …/minutes/item/:recordId/bundle { bundleId, expectedVersion? } — the assignee or an admin, by their own
+     * press: which まとまり (any type implementing `bundle`) the meeting belongs to. Their AI never: 403 `AI_LINKS_BY_CARD`.
      */
     async linkBundle(member: Member, actor: Omit<ServiceActor, 'id'> & { kind: 'human' | 'ai' }, recordId: string, body: unknown): Promise<Outcome<MinutesLinkBundleResult>> {
       const handle = companyData.forCompany(member.companyId)
       const records = handle.records
       if (!records.settings().enabled) return disabled()
       if (!featureOn(member.companyId)) return featureOff()
+      // Linking shows part of the meeting to the まとまり's readers: only a person's own press does it (owner decision
+      // 2026-12-03, minutes.md "The card in a consultation"). The AI proposes on a card; its token never links —
+      // whatever the meeting, the same answer before anything is read, so it tells nothing.
+      if (actor.kind === 'ai') return refuse('forbidden', AI_LINKS_BY_CARD.error, { code: AI_LINKS_BY_CARD.code })
       const reader = recordReader(member, handle.scopes.listWithRules())
       const row = readableMeeting(handle, reader, recordId)
       if (!row) return notFound()
@@ -1181,11 +1194,6 @@ export function createMinutesService(deps: MinutesServiceDeps) {
         ? records.byIds([b.bundleId]).find(r => r.removedAt === null && bundles.has(r.type) && reader.record(r))
         : undefined
       if (!bundleRow) return refuse('bad-request', 'bundleId: a まとまり (bundle) record you can read', { code: 'BAD_LINK' })
-      // The AI only links a meeting that has none: it cannot see a link to a まとまり its member does
-      // not read, and changing a person's choice is the person's own act (minutes.md "The まとまり").
-      if (actor.kind === 'ai' && hasBundleLink(handle, row.id)) {
-        return refuse('conflict', 'この会議には、もうまとまりがつながっています。', { code: 'MINUTES_HAS_BUNDLE', version: now.version })
-      }
       const counterpart = counterpartOf(handle, reader, bundleRow.id)
       const expected = typeof b.expectedVersion === 'number' ? b.expectedVersion : now.version
       // Read without a まとまり: the meeting stays read (no AI run of its own); the まとまり moves to the

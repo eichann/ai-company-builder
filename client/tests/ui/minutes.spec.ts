@@ -87,6 +87,42 @@ test('no candidate and the list cannot be read: the card says to tell the AI and
   await chat(page, c => c.finish())
 })
 
+test('a proposal 「『〇〇』の会議ですか？」: ［つなぐ］ is the member\'s own link (only while none is linked), ［つながない］ sends nothing, a refusal is said', async ({ page }) => {
+  await openPreview(page, 'chat-header', { list: 'open', turn: 'manual', minutes: '1' })
+  await page.getByRole('region', { name: 'AI の番' }).getByRole('button', { name: '自分で読み取る' }).click()
+  await expect.poll(() => chat(page, c => c.open())).toBe(true)
+  const proposal = async (id: string, bundle: { id: string; title: string; typeLabel: string }) => {
+    const chunk = {
+      type: 'data-minutes-deal-choice', id: `minutes-deal-${id}`,
+      data: { id, companyId: 'preview-company', minutesId: 'minutes-0a1b2c3d4e5f60718293a4b5', meetingTitle: 'A社 商談', candidates: [bundle], proposed: bundle },
+    }
+    await (await page.evaluateHandle(() => (window as unknown as { __acbChat: Control }).__acbChat)).evaluate((c, part) => c.send(part), chunk)
+  }
+  await proposal('p-1', { id: 'deal-aaaaaa01', title: '研修導入', typeLabel: '案件' })
+  const card = page.getByRole('group', { name: '『研修導入』の会議ですか？' })
+  // The meeting, the まとまり and what linking shows, before any press; no list, no 「ない」.
+  await expect(card).toContainText('会議「A社 商談」を、案件「研修導入」につなぐ案です')
+  await expect(card).toContainText('この会議の内容の一部')
+  await expect(card.getByRole('radio')).toHaveCount(0)
+  await card.getByRole('button', { name: 'つなぐ' }).click()
+  await expect(card.getByRole('status')).toContainText('「研修導入」につなぎました')
+  expect(await chat(page, c => c.minutesLinks)).toEqual([['preview-company', MINUTES_ID, 'deal-aaaaaa01']])
+
+  await proposal('p-2', { id: 'deal-bbbbbb02', title: '追加導入', typeLabel: '案件' })
+  const declined = page.getByRole('group', { name: '『追加導入』の会議ですか？' })
+  await declined.getByRole('button', { name: 'つながない' }).click()
+  await expect(declined.getByRole('status')).toContainText('つなぎませんでした')
+  expect(await chat(page, c => c.minutesLinks)).toHaveLength(1)
+
+  await proposal('p-3', { id: 'deal-taken01', title: '別件', typeLabel: '案件' })
+  const taken = page.getByRole('group', { name: '『別件』の会議ですか？' })
+  await taken.getByRole('button', { name: 'つなぐ' }).click()
+  await expect(taken.getByRole('alert')).toContainText('もう案件・プロジェクトにつながっているか')
+  await expect(taken.getByRole('button', { name: 'つなぐ' })).toBeVisible()
+  expect(await chat(page, c => c.minutesLinks)).toHaveLength(1)
+  await chat(page, c => c.finish())
+})
+
 test('with Codex, 「読み取る」 says it is done in a Claude Code consultation and starts nothing', async ({ page }) => {
   await openPreview(page, 'chat-header', { list: 'open', turn: 'manual', minutes: '1', agent: 'codex' })
   await expect(page.locator('.cm-content[role="textbox"]').locator('visible=true')).toBeVisible()

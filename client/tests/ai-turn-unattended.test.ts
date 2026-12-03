@@ -8,6 +8,7 @@ import type { claudeCode } from 'ai-sdk-provider-claude-code'
 import { createClaudeConnection, type ClaudeConnectionConfig } from '../electron/agents/claude'
 import { createCodexConnection } from '../electron/agents/codex'
 import { aiTurnStepAllowsRecordTool, aiTurnStepDefinition } from '../shared/ai-turn-steps/registry'
+import { aiTurnRouteAllowed } from '../../shared/core/ai-turn-routes'
 import { coreTypeDefinitions } from '../../shared/core/core-types'
 import { createRecordsApi } from '../electron/records/api'
 import { createRecordTools } from '../electron/records/tools'
@@ -84,12 +85,14 @@ test('an agent that cannot honour an unattended step refuses it instead of runni
 })
 
 test('minutes reading declares only its record tools', () => {
-  for (const name of ['minutes_read', 'minutes_link_bundle', 'meeting__start_reading', 'meeting__finish_reading', 'meeting__fail_reading', 'records_create',
+  for (const name of ['minutes_read', 'meeting__start_reading', 'meeting__finish_reading', 'meeting__fail_reading', 'records_create',
     'decisions_record', 'mail_draft_create', 'mail_draft_update', 'mail_draft_show', 'mail_recipients']) {
     assert.ok(aiTurnStepAllowsRecordTool('minutes-reading', name), name)
   }
   // No business plugin's operation (the まとまり's part is the plugin's own step, plugin-steps.md).
-  for (const name of ['records_query', 'records_link_file', 'records_my_turn', 'approvals_list', 'task__complete', '__update_deal', 'corporate-sales__update_deal', 'corporate-sales__log_meeting', 'corporate-sales__create_deal', 'minutes__start_reading', 'meeting__skip']) {
+  // Never a link of the meeting to a まとまり: nobody is there to press the card (minutes.md "The card in a consultation").
+  assert.ok(!aiTurnRouteAllowed('minutes-reading', 'POST /minutes/:recordId/bundle'), 'the run\'s token is not granted the link route either')
+  for (const name of ['minutes_link_bundle', 'minutes_propose_bundle', 'records_query', 'records_link_file', 'records_my_turn', 'approvals_list', 'task__complete', '__update_deal', 'corporate-sales__update_deal', 'corporate-sales__log_meeting', 'corporate-sales__create_deal', 'minutes__start_reading', 'meeting__skip']) {
     assert.ok(!aiTurnStepAllowsRecordTool('minutes-reading', name), name)
   }
 })

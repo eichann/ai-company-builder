@@ -244,11 +244,11 @@ test('minutes_read hands the minutes over as outside text: the header above, the
     return json(200, { plugins: [] })
   }) as unknown as typeof globalThis.fetch
   const api = createRecordsApi({ baseUrl: () => 'https://acb.example.jp', cookies: () => ['s=1'], fetch })
-  // A read token (Codex) reads minutes too; choosing the deal needs act.
+  // A read token (Codex) reads minutes too; proposing the deal needs act (and nobody's AI links it).
   const access = await api.openTurn('co', { conversationId: 'c1', agent: 'codex', scope: 'read' })
   const tools = await createRecordTools(access!)
   assert.ok(tools!.specs.some(s => s.name === 'minutes_read'))
-  assert.ok(!tools!.specs.some(s => s.name === 'minutes_link_bundle'))
+  assert.ok(!tools!.specs.some(s => s.name === 'minutes_propose_bundle' || s.name === 'minutes_link_bundle'))
   const out = await tools!.execute('minutes_read', { id: 'minutes-abcdef123456' })
   assert.ok(out.startsWith(`${MINUTES_TEXT_HEADER}\n会議メモ`), out.slice(0, 80))
   const footerAt = out.indexOf(MINUTES_TEXT_FOOTER)

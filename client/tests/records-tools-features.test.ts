@@ -4,7 +4,7 @@
  * not whether a type exists — otherwise the AI keeps making records nobody can act on.
  *
  * Guards:
- * - a feature turned off takes its own tools away (minutes_read / minutes_link_bundle with 会議,
+ * - a feature turned off takes its own tools away (minutes_read / minutes_propose_bundle with 会議,
  *   decisions_record with 決めたこと, the inbox's tools with 受信) and every action tool and create of
  *   its 「見るだけ」 types (meeting, decision, interaction, reply_request, project);
  * - 決めたこと off: the instructions, minutes_read's description and the minutes first message (the
@@ -38,7 +38,8 @@ async function toolsWith(features: Partial<CompanyFeatures> | undefined) {
   const api = createRecordsApi({ baseUrl: () => 'https://acb.example.jp', cookies: () => ['s=1'], fetch })
   const access = (await api.openTurn('co', { conversationId: 'c', agent: 'claude-code', scope: 'act' }))!
   const toolProviders = recordToolProviders({ privateFolders: { readable: () => [] } } as never, { companyId: 'co', companyRoot: null })
-  return (await createRecordTools(access, undefined, { toolProviders }))!
+  // A card sink and the company: the 「『〇〇』の会議ですか？」 proposal is offered (a consultation the member sees).
+  return (await createRecordTools(access, undefined, { toolProviders, companyId: 'co', onAppCard: () => {} }))!
 }
 
 const names = (t: Awaited<ReturnType<typeof toolsWith>>) => t.specs.map(s => s.name)
@@ -49,7 +50,7 @@ const createTypes = (t: Awaited<ReturnType<typeof toolsWith>>) => {
 
 test('an older server without features keeps every feature\'s tools', async () => {
   const t = await toolsWith(undefined)
-  for (const name of ['minutes_read', 'minutes_link_bundle', 'decisions_record', 'inbox_read', 'inbox_judge', 'meeting__start_reading', 'decision__confirm', 'reply_request__close']) {
+  for (const name of ['minutes_read', 'minutes_propose_bundle', 'decisions_record', 'inbox_read', 'inbox_judge', 'meeting__start_reading', 'decision__confirm', 'reply_request__close']) {
     assert.ok(names(t).includes(name), name)
   }
   assert.deepEqual(createTypes(t), ['task', 'project', 'interaction'])
@@ -59,7 +60,7 @@ test('an older server without features keeps every feature\'s tools', async () =
 test('features turned off take their tools and their view-only types\' actions and creates away', async () => {
   const t = await toolsWith(ALL_OFF)
   const all = names(t)
-  for (const name of ['minutes_read', 'minutes_link_bundle', 'decisions_record', 'inbox_read', 'inbox_judge', 'inbox_reply_check']) assert.ok(!all.includes(name), name)
+  for (const name of ['minutes_read', 'minutes_propose_bundle', 'decisions_record', 'inbox_read', 'inbox_judge', 'inbox_reply_check']) assert.ok(!all.includes(name), name)
   for (const prefix of ['meeting__', 'decision__', 'reply_request__', 'interaction__', 'project__']) {
     assert.deepEqual(all.filter(n => n.startsWith(prefix)), [], prefix)
   }

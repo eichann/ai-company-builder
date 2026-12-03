@@ -101,9 +101,9 @@ access itself: `google-connector.md` (G3).
    reverse) if any. With no domain match, title matches only. **Never linked at intake** (since
    2026-11-04: linking shows part of the meeting to the まとまり's department — an attendee's choice,
    design §2/§5); the outside participants' company (名寄せ, with the finder's reading) is still its
-   `counterpart`. `candidates` (with each one's `typeLabel`) in the text answer; a person or their AI chooses with
-   `POST …/minutes/…/bundle { bundleId, expectedVersion? }` (assignee or owner/admin; their AI only
-   while none is linked — 409 `MINUTES_HAS_BUNDLE`, "The card in a consultation"; only a
+   `counterpart`. `candidates` (with each one's `typeLabel`) in the text answer; a person chooses with
+   `POST …/minutes/…/bundle { bundleId, expectedVersion? }` (assignee or owner/admin; **never their AI**: the
+   AI's route answers 403 `AI_LINKS_BY_CARD`, "The card in a consultation"; only a
    まとまり the member reads — anything else, missing or unreadable, one 400 `BAD_LINK`; the service
    writer's `links`, ledger `link_bundle`). The まとまり's 相手 is linked too (and answered as
    `counterpartId`) only when the member reads it — else none, as if it had none. Nothing is written to the outside system by this.
@@ -126,7 +126,7 @@ meeting becomes `read` (`finish_reading`) the server moves its まとまり to t
 `ai_turn` step for it (`plugin-steps.md` "After a meeting is read", e.g. 「会議を案件に反映する」:
 the deal's fields and the meeting log), which runs as its own AI turn.
 
-Read without a まとまり, the AI leaves the まとまり's part. When a person (or their AI) then chooses
+Read without a まとまり, the AI leaves the まとまり's part. When a person then chooses
 one — by hand, the one-click suggestion, or an approval's 「同じ」 — `POST …/minutes/…/bundle` on a
 `read` meeting that had **no** `bundle` link only links it (ledger `link_bundle`,
 `MEETING_BUNDLE_LINKED_ACTION`): **the meeting stays `read` and no AI run is made** (FB 20: version
@@ -843,46 +843,72 @@ Records off → 404 `RECORDS_DISABLED`. The AI's emergency stop ends record toke
   and the meeting log alone and finish the rest when none is linked, so an automatic run never waits
   for a card nobody sees.
 - **The card in a consultation** (`MinutesBundleChoiceCard.tsx`): when `minutes_read` answers no
-  linked まとまり and 0 or ≥ 2 candidates, the record tool (main) puts the app's card into the reply
+  linked まとまり (and 「ない」 was not chosen), the record tool (main) puts the app's card into the reply
   (data part `data-minutes-deal-choice` and the stored key `minutesDealChoices`, kept as named
   before for saved consultations; `bundleChoiceFor`). Choosing calls `minutes:linkBundle` →
   `POST /me/minutes/item/:id/bundle { bundleId }` with the session; nothing goes to the outside system.
-  **The card and the AI follow one rule** (`client/shared/minutes-app.ts` `bundleChoiceKind`, staging
-  2026-12-03: the card said 「AI に伝えて」 while the AI waited for the card, and a consultation stopped):
-  - **≥ 2 candidates**: the card lists them; the AI is told the member chooses there and to go on with
-    the rest (homework, decisions, mail draft, `finish_reading`) without writing to a まとまり.
+  **The AI never links a meeting to a まとまり** (owner decision 2026-12-03, #1093's "Decisions for the owner" 1–2:
+  linking shows part of the meeting to the まとまり's readers, so only the member's own press does it — guarded by the
+  server, not by words). **The card and the AI follow one rule** (`client/shared/minutes-app.ts` `bundleChoiceKind` /
+  `bundleChoiceToldToAi`, staging 2026-12-03: the card said 「AI に伝えて」 while the AI waited for the card):
+  - **Exactly one candidate** → **the proposal** 「『〇〇』の会議ですか？」 (the card's optional `proposed`, always also its one
+    candidate so an older app shows it as a list of one; a stored card whose `proposed` is not exactly that candidate is no
+    card): the meeting's title, the まとまり's title, `meetingLinkSentence`, ［つなぐ］ (the press below) and ［つながない］
+    (writes nothing; not 「〇〇はない」; not stored — a restored consultation offers it again, the press checks anyway).
+    Before 2026-12-03 the AI linked the one candidate itself.
+  - **≥ 2 candidates**: the card lists them.
   - **No candidate**: the card lists **the member's open 案件・プロジェクト** — main's `tasks:bundles` (the
     server's query: only what the member reads; final states left out; the 200 most recently changed),
     read when the card shows (`useOpenBundles`, never stored with the card: a restored consultation reads
     again), the member's own (`mine`: they are its 責任者) first, at most `OPEN_BUNDLES_SHOWN` (8,
     `openBundlesForCard`, then 「ほかにもあります…」) — with 「候補が見つかりませんでした。下から選ぶか、〇〇の
     名前を AI に伝えてください。」, `meetingLinkSentence` before 「これにする」, and 「〇〇はない」; none or
-    unreadable → 「…名前を AI に伝えてください」 and 「ない」 only. The AI (`bundleChoiceToldToAi`) is told to look
-    with `records_query` (`implements: bundle`), ask 「『〇〇』の会議ですか？」 and link with
-    `minutes_link_bundle` **only after the member says yes** (never silently), reading the meeting again
-    for its version; on `MINUTES_HAS_BUNDLE` / `VERSION_CONFLICT` not to retry; with nothing that fits, to
-    ask the member. **In an unattended run** (no `memberTurn`) it is told to link nothing and ask nobody —
-    also when an older server's token answer carries no `memberTurn` (the safe side: the AI then leaves it
-    to the member on screen).
-    That the AI asks first rests on these words (tests pin them); the server only stops it replacing a
-    link (below).
-  - **The card's list never replaces a link made meanwhile**: the card calls `minutes:linkBundle` with
+    unreadable → 「…名前を AI に伝えてください」 and 「ない」 only. Where the AI may propose (below) it is told to look
+    with `records_query` (`implements: bundle`) and, when one fits, draw the proposal with `minutes_propose_bundle`;
+    with nothing that fits, to ask the member which one.
+  - In every case the AI is told it cannot link, never to say it linked, not to write to a まとまり **because of the
+    reading alone** (what the member asked separately in the consultation — 4b-4's ［反映する］ — goes as asked; Codex
+    design review), and to go on with the rest (homework, decisions, mail draft, `finish_reading`) without waiting.
+  - **`minutes_propose_bundle { id, bundleId }`** (`client/electron/records/bundle-proposal-tool.ts`) writes nothing:
+    it reads the meeting and the まとまり with the turn's token (only what the member reads; a record that is missing,
+    unreadable or of a type not implementing `bundle` → one `BAD_LINK`; a meeting whose まとまり the member reads is linked
+    → `MINUTES_HAS_BUNDLE`, no card) and draws the proposal card with **the names those reads answered** (never the AI's
+    input). Offered — and the no-candidate words name it — only where a person can press the card
+    (`offersBundleProposal`: an `act` token not bound to a run, with a card sink and the company): a consultation the
+    member sees, also one started by the app's own message (「自分で読み取る」, 4b-4's ［反映する］) — not tied to
+    `memberTurn`, since the card writes nothing. **An unattended run** (「AI の番」, a plugin step's or a job's run: bound
+    to it) gets no proposal tool and is told to link nothing and ask nobody; the minutes-reading step's tools and the
+    server's grant for its run (`ai-turn-routes.ts`) no longer name the link. The member chooses later on あなたの番 or the
+    meeting card. A meeting linked to a まとまり the member cannot read still gets a proposal (its link is not shown to
+    them); the press then finds it not choosable and sends nothing (Codex design review: accepted, no new route).
+  - **The press never replaces a link made meanwhile**: every card here calls `minutes:linkBundle` with
     `{ onlyWhileUnlinked: true }` (`LinkBundleOptions`, its optional fourth argument); main then first asks
     `…/bundle-question`: `canChoose: false` (a まとまり is linked now, or the member may not choose) →
     nothing is sent, `MEETING_BUNDLE_NOT_CHOOSABLE_TEXT`; any unclear answer (offline, an error, no version)
     → nothing is sent either; else it links at that `version` (`expectedVersion`), so a change in between
     answers `VERSION_CONFLICT`. Without the option (the meeting card's field, which may change a linked
-    まとまり on purpose; `BundleChooser`) it links as before (Codex and independent review).
-  - **The AI never replaces a linked まとまり** (server, `linkBundle`): the AI's `POST /records-ai/minutes/:id/bundle`
-    on a meeting with a `bundle` link → 409 `MINUTES_HAS_BUNDLE`, nothing written — it may not read the
-    linked one (its link is not shown to it) and changing a person's choice is the person's act. A person
-    may still change it.
-  Tests: `client/tests/minutes-app.test.ts` (kind and words for each case, the unattended run, the
-  order and bound, `linkBundle` with the option only while choosable at that version and never on an unclear
-  answer, without it unchanged, the IPC handler passing the option and nothing else — mutation-checked),
-  `client/tests/ui/minutes.spec.ts` (no candidate: own first, 8, linked; the list unreadable; the card's
-  links carry the option),
-  `server/tests/integration/minutes.test.ts` 「read without a まとまり…」 (the AI refused on a linked meeting).
+    まとまり on purpose; `BundleChooser`) it links as before.
+  - **The AI's token never links** (server, `linkBundle`): the AI's `POST /records-ai/minutes/:id/bundle` → 403
+    `AI_LINKS_BY_CARD` (`services/minutes.ts`), for every meeting alike and before anything is read, nothing written; a
+    read token or a run outside its step is refused earlier by the token guard (`READ_ONLY_TOKEN`, `NOT_IN_STEP`). The
+    route stays for released apps, whose `minutes_link_bundle` now gets that sentence (「…メンバーに、相談のカードか会議の
+    カードの…から選んでもらってください」); their cards (0 / ≥ 2) and あなたの番 / the meeting card still link by a press, and
+    their 4b-4 ask's 「つなげなかったときは、理由を私に伝えてから書いてください」 keeps the write going. Like `share` (session
+    only) and `AI_HANDS_BY_CARD`: a press is the session; no token carries "the member pressed".
+  - **What a name on a stored card means** (Codex design review): a card shows the titles read when it was drawn, as
+    every card of a consultation does; a member who lost access since still sees them in their own history, and the
+    press is refused by the server (`BAD_LINK` / not choosable).
+  Tests: `client/tests/minutes-app.test.ts` (kind and words for each case — one candidate a proposal, the AI never told to
+  link; the proposal tool only where a card can be pressed, none in an unattended run; a stored proposal that is not its
+  candidate refused; the order and bound; `linkBundle` with the option only while choosable at that version and never on
+  an unclear answer, without it unchanged, the IPC handler passing the option and nothing else),
+  `client/tests/bundle-proposal-tool.test.ts` (reads only, names from the reads, one `BAD_LINK` for unreadable / not a
+  まとまり / missing, none on a linked meeting, `offersBundleProposal`), `client/tests/ai-turn-unattended.test.ts` (the
+  reading step has neither tool), `src/features/after-meeting/model.test.ts` (4b-4 proposes, never links),
+  `client/tests/ui/minutes.spec.ts` (no candidate: own first, 8, linked; the list unreadable; the card's links carry the
+  option; the proposal: ［つなぐ］ links with the option, ［つながない］ sends nothing, a refusal shown),
+  `server/tests/integration/minutes.test.ts` 「read without a まとまり…」 (the AI refused alike on a linked, an unlinked
+  and a missing meeting, nothing written; a person's press links) — each guard mutation-checked.
 - The consultation's other cards are the core-drawn ones (operation, approval, mail); they render
   in the order the tools produced them, also after a restart (`cardOrder`, `chat-ui-and-history.md`).
 - Not yet: the consultation does not move to the minutes folder's department (the record's folder
@@ -915,7 +941,7 @@ below the text), `client/tests/web-research.test.ts` (the addressed-to-AI flag).
 `client/tests/minutes-app.test.ts` (no minutes call without the grant — start, tick, signal; the
 check's session calls and stale `retry`; a records signal only re-asks, for the watched company;
 skip / まとまり link with the session; the first message names the id and carries no text; the まとまり
-choice card only for 0 / ≥ 2 candidates; cards restored in order), `client/tests/ui/minutes.spec.ts`
+choice card for any count, one candidate a proposal; cards restored in order), `client/tests/ui/minutes.spec.ts`
 (「読み取る」 starts the titled consultation with `minutesId`; the card links the chosen まとまり;
 Codex starts nothing), `client/tests/plugin-tools.test.ts` (「もう一度作る」 with the session, the
 server's warning before `confirm`). Permission

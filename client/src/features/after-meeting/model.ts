@@ -9,6 +9,7 @@ import {
 } from '../../../shared/after-meeting'
 import { outsideTitle, OUTSIDE_TITLE_NOTE } from '../../../../shared/core/outside-text'
 import { SET_WATCH_CLOSE_DATE, SET_WATCH_OUTSIDE_ITEMS, SET_WATCH_OUTSIDE_LABEL, SET_WATCH_OUTSIDE_TARGET, isDayValue } from '../../../shared/ai-turn-steps/set-watch'
+import { BUNDLE_PROPOSAL_TOOL_NAME } from '../../../shared/minutes-app'
 /** The outside system's stored write target and its name on this card (set-watch.ts: one place each). */
 export { SET_WATCH_OUTSIDE_LABEL, SET_WATCH_OUTSIDE_TARGET }
 import { SET_WATCH_UNSURE_BELOW } from '../../../../shared/core/job-words'
@@ -211,7 +212,8 @@ function dealAskLines(meetingId: string | null, meetingBundle: string | null, pi
     out.push(`- 取引「${p.取引}」は、私がカードで選んだ今ある案件 ${d.id}（${outsideTitle(d.title)}）です。${SET_WATCH_OUTSIDE_LABEL} の項目はこの案件 ${d.id} に書いてください。探し直したり、取引を作ったりしないでください。`)
     if (meetingId && meetingBundle === d.id) out.push(`  会議（${meetingId}）は、もうこの案件 ${d.id} につながっています。`)
     else if (meetingId && meetingBundle) out.push(`  会議（${meetingId}）は、もう別の案件につながっています。つなぎ直さずに、どうするか私に聞いてください。`)
-    else if (meetingId && existing.size === 1) out.push(`  書く前に、minutes_link_bundle で会議（${meetingId}）をこの案件 ${d.id} につないでください。minutes_read の答えで会議がもう別の案件につながっていれば、つなぎ直さずに私に聞いてください（つなげなかったときは、理由を私に伝えてから書いてください）。`)
+    // The AI never links a meeting (the server refuses its token): it proposes, and the member presses the card.
+    else if (meetingId && existing.size === 1) out.push(`  会議（${meetingId}）がまだどの案件にもつながっていなければ、${BUNDLE_PROPOSAL_TOOL_NAME} で会議をこの案件 ${d.id} につなぐ案のカードを出してください（つなぐかどうかは私がカードで決めます。AI はつなげません）。カードの答えは待たずに、下の項目を書いてください。minutes_read の答えで会議がもう別の案件につながっていれば、案は出さずに私に聞いてください。`)
     else if (meetingId) out.push(`  この相談では会議（${meetingId}）を案件につながないでください（案件が2つ以上あります。どれにつなぐかは私に聞いてください）。`)
   }
   if (picked.length > 0) {

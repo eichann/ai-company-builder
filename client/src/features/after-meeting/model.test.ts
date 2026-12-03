@@ -158,7 +158,7 @@ test('the 案件 chosen at first: an earlier press\'s, the one named, the meetin
   assert.equal(defaultPick('新規:株式会社サンプル', [other], undefined), null, 'another company\'s 案件 found by its name is never chosen')
 })
 
-test('an existing 案件 chosen: the ask names its id and links the meeting first, and 「取引を作る」 is not handed on', () => {
+test('an existing 案件 chosen: the ask names its id and has the AI propose the meeting\'s link (never link it), and 「取引を作る」 is not handed on', () => {
   const deal = '新規:株式会社サンプル'
   const drafts = draftsFrom([
     { 書き先: 'hubspot', 取引: deal, 項目: '確度', 値: 'B（中）' },
@@ -168,12 +168,15 @@ test('an existing 案件 chosen: the ask names its id and links the meeting firs
   assert.deepEqual(chosen.map(d => d.項目), ['確度'])
   const ask = applyAsk({ pressId: 'a-0123456789abcdef', folder: 'a/.personal/b/c', meetingId: 'meeting-abc123', minutesDocVersion: null, items: chosen, deals: [{ 取引: deal, deal: SAMPLE }], meetingBundle: null })
   assert.match(ask, /案件 deal-sample01 に書いてください/)
-  assert.match(ask, /minutes_link_bundle で会議（meeting-abc123）をこの案件 deal-sample01 につないで/)
+  assert.match(ask, /minutes_propose_bundle で会議をこの案件 deal-sample01 につなぐ案のカード/)
+  assert.match(ask, /AI はつなげません/)
+  assert.match(ask, /カードの答えは待たずに/)
+  assert.doesNotMatch(ask, /minutes_link_bundle/, 'the AI is never told to link a meeting itself')
   assert.match(ask, /"案件"\?: 書いた案件の番号/)
   const linkedElsewhere = applyAsk({ pressId: 'a-0123456789abcdef', folder: 'a/.personal/b/c', meetingId: 'meeting-abc123', minutesDocVersion: null, items: chosen, deals: [{ 取引: deal, deal: SAMPLE }], meetingBundle: 'deal-linked01' })
-  assert.doesNotMatch(linkedElsewhere, /minutes_link_bundle/, 'a meeting already linked to another 案件 is never linked again without asking')
+  assert.doesNotMatch(linkedElsewhere, /minutes_propose_bundle/, 'a meeting already linked to another 案件 is never proposed again without asking')
   const two = applyAsk({ pressId: 'a-0123456789abcdef', folder: 'a/.personal/b/c', meetingId: 'meeting-abc123', minutesDocVersion: null, items: [...chosen, { ...chosen[0], key: 'x', 取引: 'x' }], deals: [{ 取引: deal, deal: SAMPLE }, { 取引: 'x', deal: LINKED }], meetingBundle: null })
-  assert.doesNotMatch(two, /minutes_link_bundle/, 'a meeting is linked only when one 案件 is written to (a second link would replace the first)')
+  assert.doesNotMatch(two, /minutes_propose_bundle/, 'a link is proposed only when one 案件 is written to (a second link would replace the first)')
   // 「新しく作る」: today's path, 取引を作る handed on.
   assert.equal(itemsToApply(drafts, statusOf(EMPTY_MARK)).filter(d => !createSkipped(d, { [deal]: null })).length, 2)
   assert.match(applyAsk({ pressId: 'a-0123456789abcdef', folder: 'a/.personal/b/c', meetingId: 'meeting-abc123', minutesDocVersion: null, items: drafts, deals: [{ 取引: deal, deal: null }] }), /「新しく作る」を選びました/)

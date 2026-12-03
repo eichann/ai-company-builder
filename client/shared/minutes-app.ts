@@ -11,7 +11,7 @@
  */
 
 import { appCardKind } from './app-card'
-import { outsideTitle } from '../../shared/core/outside-text'
+import { OUTSIDE_TITLE_NOTE, outsideTitle } from '../../shared/core/outside-text'
 import { DEFAULT_FEATURES, type CompanyFeatures } from '../../shared/core/features'
 import type { MeetingAutoReadMode } from '../../shared/core/minutes'
 import type { MeetingArrival, MeetingAutoReadSetting } from '../../shared/types/minutes'
@@ -221,9 +221,10 @@ export function minutesFirstMessage(notice: Pick<MinutesNotice, 'id' | 'title' |
 
 // ---------------------------------------------------------------------------
 // 「どのまとまりの会議ですか？」 — the core-drawn card when minutes_read finds no
-// linked まとまり (any type implementing `bundle`: a 案件, a 企画…) and not exactly
-// one candidate (design §1-8). Choosing calls the link route with the member's
-// session; nothing is written to the outside system.
+// linked まとまり (any type implementing `bundle`: a 案件, a 企画…), or when the AI
+// proposes one (`minutes_propose_bundle`). The AI never links (owner decision
+// 2026-12-03): choosing — or ［つなぐ］ on a proposal — calls the link route with the
+// member's session; nothing is written to the outside system.
 
 /** The data part's type; also the key cards are stored under (`minutesDealChoices`): kept as named before for saved consultations. */
 export const MINUTES_BUNDLE_CHOICE_PART_TYPE = 'data-minutes-deal-choice'
@@ -237,6 +238,12 @@ export interface MinutesBundleChoiceCard {
   meetingTitle: string
   /** Unfinished まとまり the member may read (the server's candidates), with their type's label (案件…) when known. */
   candidates: Array<{ id: string; title: string; typeLabel?: string }>
+  /**
+   * 「『〇〇』の会議ですか？」 — one まとまり proposed (the server's only candidate, or the AI's proposal read with the
+   * member's token): ［つなぐ］［つながない］. Always also the card's one candidate, so an app without this key shows it
+   * as a list of one (still the member's press).
+   */
+  proposed?: { id: string; title: string; typeLabel?: string }
 }
 
 /** Any record id (`<type>-<6–32 [0-9a-z]>`): a まとまり may be of any type. */
@@ -255,12 +262,23 @@ export function readMinutesBundleChoiceCard(data: unknown): MinutesBundleChoiceC
     if (!x || typeof x.id !== 'string' || !RECORD_ID_RE.test(x.id) || !text(x.title, 300)) return undefined
     candidates.push({ id: x.id, title: x.title, ...(text(x.typeLabel, 40) ? { typeLabel: x.typeLabel } : {}) })
   }
-  return { id: d.id, companyId: d.companyId, minutesId: d.minutesId, meetingTitle: d.meetingTitle, candidates }
+  if (d.proposed === undefined) return { id: d.id, companyId: d.companyId, minutesId: d.minutesId, meetingTitle: d.meetingTitle, candidates }
+  // A proposal is exactly the card's one candidate: never a second まとまり beside a list.
+  const p = d.proposed as Record<string, unknown> | null
+  if (!p || candidates.length !== 1 || p.id !== candidates[0].id || p.title !== candidates[0].title) return undefined
+  return { id: d.id, companyId: d.companyId, minutesId: d.minutesId, meetingTitle: d.meetingTitle, candidates, proposed: candidates[0] }
+}
+
+/** The proposal card for one まとまり (`proposed`), validated (undefined when malformed). */
+export function bundleProposalCard(input: { id: string; companyId: string; minutesId: string; meetingTitle: string; bundle: { id: string; title: string; typeLabel?: string } }): MinutesBundleChoiceCard | undefined {
+  const one = { id: input.bundle.id, title: input.bundle.title, ...(input.bundle.typeLabel ? { typeLabel: input.bundle.typeLabel } : {}) }
+  return readMinutesBundleChoiceCard({ id: input.id, companyId: input.companyId, minutesId: input.minutesId, meetingTitle: input.meetingTitle, candidates: [one], proposed: one })
 }
 
 /**
- * The card for a minutes_read answer, or null when none is needed (a まとまり
- * is linked, or exactly one candidate — the server links that one itself).
+ * The card for a minutes_read answer, or null when none is needed (a まとまり is linked, or 「ない」 was chosen):
+ * exactly one candidate → the proposal 「『〇〇』の会議ですか？」, else the list (the candidates, or with none the
+ * member's open まとまり). Never linked here: the member presses.
  */
 export function bundleChoiceFor(
   answer: { recordId?: unknown; bundle?: unknown; candidates?: unknown; noBundle?: unknown; meeting?: { title?: unknown } },
@@ -269,11 +287,11 @@ export function bundleChoiceFor(
   // A person said 「まとまりはない（社内の会議など）」: never asked again.
   if (answer.bundle || answer.noBundle === true) return null
   const candidates = Array.isArray(answer.candidates) ? answer.candidates : []
-  if (candidates.length === 1) return null
-  return readMinutesBundleChoiceCard({
+  const card = {
     id: ctx.id, companyId: ctx.companyId, minutesId: answer.recordId,
     meetingTitle: typeof answer.meeting?.title === 'string' && answer.meeting.title ? answer.meeting.title : '会議', candidates: candidates.slice(0, 20),
-  }) ?? null
+  }
+  return readMinutesBundleChoiceCard(candidates.length === 1 ? { ...card, proposed: candidates[0] } : card) ?? null
 }
 
 /**
@@ -282,8 +300,9 @@ export function bundleChoiceFor(
  * before linking. One rule for both (staging 2026-12-03: the card said 「AI に伝えて」 while the AI
  * waited for the card).
  */
-export type BundleChoiceKind = 'candidates' | 'open-bundles'
-export function bundleChoiceKind(card: Pick<MinutesBundleChoiceCard, 'candidates'>): BundleChoiceKind {
+export type BundleChoiceKind = 'proposal' | 'candidates' | 'open-bundles'
+export function bundleChoiceKind(card: Pick<MinutesBundleChoiceCard, 'candidates' | 'proposed'>): BundleChoiceKind {
+  if (card.proposed) return 'proposal'
   return card.candidates.length === 0 ? 'open-bundles' : 'candidates'
 }
 
@@ -296,25 +315,32 @@ export function openBundlesForCard<T extends { mine?: boolean }>(bundles: readon
   return { shown: ordered.slice(0, max), more: ordered.length > max }
 }
 
+/** The AI's tool that draws the proposal card (`client/electron/records/bundle-proposal-tool.ts`); it never links. */
+export const BUNDLE_PROPOSAL_TOOL_NAME = 'minutes_propose_bundle'
+
 /**
- * The words added to `minutes_read`'s answer when the card is shown. `memberPresent`: a person is in
- * the consultation (a turn they started); an unattended run has nobody to ask, so it links nothing.
+ * The words added to `minutes_read`'s answer when the card is shown. `canPropose`: this turn has the proposal tool —
+ * a consultation the member sees (`offersBundleProposal`); an unattended run has nobody to ask and links nothing.
+ * In every case the AI links nothing itself (the server refuses its token: `AI_LINKS_BY_CARD`).
  */
-export function bundleChoiceToldToAi(card: Pick<MinutesBundleChoiceCard, 'candidates'>, opts: { memberPresent: boolean }): string {
-  const rest = 'つながるまで、案件などの欄や商談の記録には書き込まないでください（つながったあとの反映は、その案件の業務の手順が受け持ちます）。宿題・決めたこと・お礼メールの下書きと meeting__finish_reading は、答えを待たずに進めてください。'
-  const restEn = 'Do not write to a bundle until one is linked (its own business step does that afterwards). Go on with the tasks, decisions, the mail draft and meeting__finish_reading without waiting.'
-  if (bundleChoiceKind(card) === 'candidates') {
+export function bundleChoiceToldToAi(card: Pick<MinutesBundleChoiceCard, 'candidates' | 'proposed'>, opts: { canPropose: boolean }): string {
+  const rest = 'AI は会議を案件などにつなげません（つなぐのはメンバーがカードで押したときだけ）。「つなぎました」とは言わないでください。この議事録の読み取りだけを理由に、案件などの欄や商談の記録には書き込まないでください（つながったあとの反映は、その案件の業務の手順が受け持ちます。メンバーがこの相談で別に頼んだ反映は、その頼みのとおりに進めてください）。宿題・決めたこと・お礼メールの下書きと meeting__finish_reading は、答えを待たずに進めてください。'
+  const restEn = 'You cannot link the meeting (only the member\'s press on a card does); never say it was linked. Do not write to a bundle because of this reading alone (its own business step does that once linked; what the member asked for separately in this consultation goes as asked). Go on with the tasks, decisions, the mail draft and meeting__finish_reading without waiting.'
+  const kind = bundleChoiceKind(card)
+  if (kind === 'proposal') {
+    return `画面に、候補の ${outsideTitle(card.proposed!.title)} の会議かどうかを聞くカードを出しました（${OUTSIDE_TITLE_NOTE}）。つなぐかどうかはメンバーがカードで決めます。${rest} / A card asks the member whether this meeting belongs to the one candidate; the member decides there. ${restEn}`
+  }
+  if (kind === 'candidates') {
     return `画面に「どのまとまりの会議ですか？」のカードを出しました。メンバーが候補から選びます。${rest} / A card asks the member which of the candidates (a deal…) this meeting belongs to. ${restEn}`
   }
-  if (!opts.memberPresent) {
+  if (!opts.canPropose) {
     return `まとまり（案件・プロジェクト）の候補は見つかりませんでした。いまはメンバーがいないので、つながず、聞かずにそのままにしてください（メンバーがあとで画面で選びます）。${rest} / No bundle candidate was found. Nobody is here to ask: link nothing and leave it (the member chooses on screen later). ${restEn}`
   }
   return 'まとまり（案件・プロジェクト）の候補は見つかりませんでした。画面のカードには、メンバーが見られる進行中の案件・プロジェクトを出しています（メンバーがそこで選ぶこともあります）。次のようにしてください。' +
     '(1) records_query（implements: "bundle"、text に相手の会社名や会議の件名の言葉）で、この会議に合いそうな案件・プロジェクトを探す。終わったもの（その型の定義で終わりの状態のもの）は除く。' +
-    '(2) 合いそうなものがあれば、メンバーに「『〇〇』の会議ですか？（つなぐと、この会議の内容の一部が、その〇〇を見られる人に見えます）」と聞き、はいと答えたときだけ minutes_link_bundle でつなぐ。黙ってつながない。つなぐ前に minutes_read の答えの version は使わず、records_get で会議を読み直したその version を expectedVersion にする。' +
-    'MINUTES_HAS_BUNDLE（もうつながっている）や VERSION_CONFLICT で断られたら、つなぎ直さず、メンバーに画面の会議のカードで確かめてもらう。' +
-    '(3) 見つからない、または1つに決められないときは、どの案件・プロジェクトの会議かをメンバーに聞く（「ない」もありうる。そのときは画面のカードの「〇〇はない」を押してもらう）。' +
-    `${rest} / No bundle candidate was found; the card lists the member's open bundles. (1) Search with records_query (implements: "bundle", text from the counterpart or the meeting title), leaving out finished ones. (2) If one fits, ask the member 「『〇〇』の会議ですか？」 (linking shows part of this meeting to that bundle's readers) and link with minutes_link_bundle only after they say yes — never silently; read the meeting again with records_get and pass that version. If refused (MINUTES_HAS_BUNDLE, VERSION_CONFLICT), do not retry: ask the member to check the meeting card. (3) If none fits or you cannot tell, ask the member which one (or none: the card's button). ${restEn}`
+    `(2) 合いそうなものが1つあれば、${BUNDLE_PROPOSAL_TOOL_NAME} でその案件・プロジェクトにつなぐ案のカードを出し、「カードから、つなぐかどうかを選べます」とだけ伝える。` +
+    '(3) 見つからない、または1つに決められないときは、どの案件・プロジェクトの会議かをメンバーに聞く（「ない」もありうる。そのときは画面のカードの「〇〇はない」を押してもらう）。名前を言われたら、探して (2) の案を出す。' +
+    `${rest} / No bundle candidate was found; the card lists the member's open bundles. (1) Search with records_query (implements: "bundle", text from the counterpart or the meeting title), leaving out finished ones. (2) If one fits, draw the proposal card with ${BUNDLE_PROPOSAL_TOOL_NAME} and only say the member can choose on it. (3) If none fits or you cannot tell, ask the member which one (or none: the card's button); when they name one, search and propose it. ${restEn}`
 }
 
 /**

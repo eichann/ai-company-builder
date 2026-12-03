@@ -17,7 +17,7 @@
  *   GET  /minutes/:recordId/text[?paged=1] the minutes as outside text (tool minutes_read; G7, minutes.md):
  *                                         the assignee or an attendee, read now from Google with
  *                                         the member's own permission; never stored or logged
- *   POST /minutes/:recordId/bundle        (act) { bundleId, expectedVersion? } — the assignee / an admin's AI
+ *   POST /minutes/:recordId/bundle        (act) refused for every token: 403 AI_LINKS_BY_CARD (kept for released apps; minutes.md)
  *
  *   GET  /plugins                         the running plugins' operations this AI may call (tools, P7)
  *   POST /plugins/:pluginId/records/:recordId/operations/:operation   a plugin's typed operation

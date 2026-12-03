@@ -130,7 +130,7 @@ missing or not a boolean is its default —, `TYPE_FEATURE`, `FEATURE_TOOLS`, `F
 | feature | id | its types (「見るだけ」 while off) | what stops |
 |---|---|---|---|
 | やることの一覧 | `taskList` | — (`task` is the core's) | the app's やること tab (`tasks-ui.md` "Features on and off") |
-| 会議と議事録 | `meetings` | `meeting` | discovery (clock + `POST /me/minutes/check`), arrivals, reading / まとまり / skip / auto-series routes, `minutes_arrived`, the AI's `minutes_read` / `minutes_link_bundle`, 「今日の予定」 in the app (`minutes.md` "Switches") |
+| 会議と議事録 | `meetings` | `meeting` | discovery (clock + `POST /me/minutes/check`), arrivals, reading / まとまり / skip / auto-series routes, `minutes_arrived`, the AI's `minutes_read` / `minutes_propose_bundle`, 「今日の予定」 in the app (`minutes.md` "Switches") |
 | 受信の振り分け・返事のお願い | `inbox` | `interaction`, `reply_request` | the mail poll, Slack's signals, our replies into threads, 「返事を待つ」 (`offersAwait`), the AI's judgement / reply check, 引き受ける, 受信を読む (off for everyone, as the company's own switch), the inbox's notices and tools (`inbox.md`) |
 | 決めたこと | `decisions` | `decision` | `POST /records/decisions` (person and AI: 409 `FEATURE_OFF`), the approval's 「〇〇を承認」 decision (skipped, the approval stands), `decisions_record` and its instructions |
 | プロジェクト | `projects` | `project` | creating a `project` (person and AI), 「どの〇〇の会議ですか？」 where no business kind exists, `GET /records/bundle-kinds` says `coreOff: true` |

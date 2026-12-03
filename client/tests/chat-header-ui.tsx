@@ -322,7 +322,11 @@ installElectronAPI({
     return { ok: true }
   },
   // The card's list was shown earlier: it must ask to link only while none is linked (a link without it is marked).
-  linkMinutesBundle: async (companyId, minutesId, bundleId, opts) => { minutesLinks.push([companyId, minutesId, opts?.onlyWhileUnlinked ? bundleId : `${bundleId} (unchecked)`]); return { success: true } },
+  // `deal-taken01`: main found the meeting linked meanwhile (the press sends nothing; minutes.md "The card in a consultation").
+  linkMinutesBundle: async (companyId, minutesId, bundleId, opts) => {
+    if (bundleId === 'deal-taken01') return { success: false, error: 'この会議は、もう案件・プロジェクトにつながっているか、いまは選べません。会議のカードで今の状態を見てください。' }
+    minutesLinks.push([companyId, minutesId, opts?.onlyWhileUnlinked ? bundleId : `${bundleId} (unchecked)`]); return { success: true }
+  },
   // The member's open 案件・プロジェクト for a card with no candidate: 10, the member's own (mine) among them; `?bundles=none|fail`.
   getBundleChoices: async () => params.get('bundles') === 'fail' ? { success: false, offline: true, error: 'x' }
     : { success: true, bundles: params.get('bundles') === 'none' ? [] : Array.from({ length: 10 }, (_, i) => ({ id: `project-0000${String(i).padStart(2, '0')}`, title: `プロジェクト${i + 1}`, typeLabel: 'プロジェクト', ...(i === 8 ? { mine: true as const } : {}) })) },

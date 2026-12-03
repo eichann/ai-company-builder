@@ -58,13 +58,13 @@ turns").
   member's own later messages in that consultation are normal turns). The chat server then gives
   no references, company files, review, web research, choice prompts, steering or suggestions,
   and only the record tools the step declares (its `tools` in `client/shared/ai-turn-steps/<step>.ts`:
-  minutes reading = `minutes_read`, `minutes_link_bundle`, the three `meeting__…_reading` actions,
+  minutes reading = `minutes_read`, the three `meeting__…_reading` actions (never a link of the meeting to a まとまり: `minutes.md` "The card in a consultation"),
   `records_create`, `decisions_record`, `mail_recipients`, `mail_draft_create` / `update` /
   `show` (long minutes come in parts of one tool, `minutes.md` "Long minutes") — no business plugin's operation: what a まとまり gets from the meeting is the plugin's
   own step, `plugin-steps.md` "After a meeting is read"; anything else is filtered out and refused
   if called). There is deliberately **no `records_get`** (least privilege: the run
   reads only its meeting): the version it acts at comes from the first message, `minutes_read`'s
-  answer (`version`), `minutes_link_bundle`'s answer, and a `VERSION_CONFLICT` refusal, which
+  answer (`version`) and a `VERSION_CONFLICT` refusal, which
   carries the record's version now (`refusalForAi`, `records/tools.ts`, for every record tool). Claude Code runs it with `settingSources: []` and
   `strictMcpConfig: true` (none of the member's settings, MCP servers, hooks or plugins, like the
   hand-off agent), `tools: <the step's builtinTools>` (minutes reading: `[]`), a flag-settings deny
