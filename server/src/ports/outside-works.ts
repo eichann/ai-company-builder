@@ -26,6 +26,15 @@ export interface OutsideWorkRow {
   /** Who closed it after it stopped (「片付け」), and when. */
   closedBy: string | null
   closedAt: string | null
+  /**
+   * The handover (outside-works.md "The handover"): the route's list copied when it was made (the responsible member
+   * first; null: one member only, the work is theirs from the start), its copied wait, and who took it — once.
+   * Optional on rows made before 2026-12-04's columns (absent = null).
+   */
+  candidates?: string[] | null
+  handoverMinutes?: number | null
+  takenAt?: string | null
+  takenRank?: number | null
 }
 
 /** Who is responsible for the works a kind's events start (outside_work_routes). */
@@ -43,6 +52,9 @@ export interface OutsideWorkRouteRow {
   connectorId: string
   updatedAt: string
   updatedBy: string
+  /** The handover: up to two backups after the responsible member, and the wait before the next may take a work. */
+  backupUserIds: string[]
+  handoverMinutes: number
 }
 
 /** One work's facts for the outcome counts. */
@@ -122,6 +134,13 @@ export interface OutsideWorkRepository {
   outcomeFacts(createdSince: string, perKind: number): OutsideWorkOutcomeRow[]
   /** The works of the company (owners / admins) or of one responsible member, newest first. */
   works(filter: { responsibleUserId?: string; states?: readonly string[]; startedByEvent?: boolean }, limit: number): OutsideWorkRow[]
+  /** Open event works not taken yet whose candidates name the member (the handover's turns). */
+  untakenFor(userId: string, limit: number): OutsideWorkRow[]
+  /**
+   * The handover's one change of a responsible member: the member takes an open, untaken work with candidates, at
+   * their rank (a compare-and-set on `taken_at IS NULL`; the table's trigger refuses any other change). True when taken.
+   */
+  take(workId: string, userId: string, rank: number, at: string): boolean
   /** Close a stopped or person-waiting work (「片付け」), only from the state the caller saw. */
   close(id: string, from: { state: string; attempt: number }, by: string, at: string): boolean
 }

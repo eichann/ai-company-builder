@@ -76,6 +76,49 @@ an irreversible write**), has `{id}` in its path, or takes any `kind: id` input 
 - Triggers: a work never changes its company, plugin, kind, subject or responsible member; a write never changes what
   it was; a write belongs to a work of its own company.
 
+## The handover (2026-12-04; design memo 「外から届いた仕事を優先順で引き継ぐ」, owner decisions: 5 minutes, at most 3, the day's cap for the whole list, absences skipped)
+
+A kind's events may go to an **ordered list**: the responsible member and up to two backups
+(`outside_work_routes.backup_user_ids`), with a wait (`handover_minutes`, 1–10, default 5). No PC is watched: time alone
+widens the list, and a member absent today or no longer allowed is skipped at once.
+
+- **The route** (`setRoute`): `backupUserIds` / `handoverMinutes` left out keep what is stored (an older admin page), the
+  defaults for a new route; a list naming the responsible member again is refused (400 `BACKUPS_INVALID`, never trimmed),
+  a wait out of range 400 `HANDOVER_MINUTES_INVALID`. Turning on checks **every** member of the list against the read's
+  `who` as a person and as their AI (400 `BACKUP_NOT_ALLOWED` with the `userId`); the route view says
+  `backup-not-allowed` when one no longer passes. The route is read again in the save's transaction (409
+  `ROUTE_CHANGED` when someone changed it meanwhile). Each change is a `work-route` history line with the list and wait.
+- **A work copies the list and the wait** when it is made (`outside_works.candidates`, `handover_minutes`; null: one
+  member, the work is theirs from the start — nothing changes for such works). Its `responsible_user_id` is the first
+  candidate until someone takes it.
+- **Who may take it now** (`shared/core/outside-work-handover.ts` `mayTakeOutsideWork`, through the service's
+  `takeAsk`): among the candidates that count — not absent today (「代わりの人」: `delegation(...).coverOf(u) !== null`,
+  a stopped cover too; the company day of now) and still allowed the read as a person and as their AI — the k-th may take
+  it from `(k − 1) × wait` after the work was made. An absent member may not take it themselves; their delegate gets
+  nothing (they may not be allowed the read).
+- **Taking it, once** (the claim, `services/ai-runs.ts` `claimSubject`): the run core first asks the subject's
+  `claiming` hook **before any run is looked at or changed** — a work another member took meanwhile, or one not open, or
+  past the draft's wait, is refused there (`WORK_NOT_FOUND`: the loser learns nothing of the winner's run and nothing is
+  changed); then, with the run, `claimed` takes it: `outsideWorks.take` sets `responsible_user_id`, `taken_at`,
+  `taken_rank` (the rank in the copied list) by a compare-and-set on `taken_at IS NULL`. After that only the one who took
+  it may claim it again. `GET /me/outside-work-turns` lists, beside the member's own works, the untaken works naming them
+  that they may take now (`untakenFor`, `takeable`); never a body, never another candidate.
+- **The table holds it** (`migrateOutsideWorkHandover`, the triggers replaced explicitly on every start): company,
+  plugin, kind, subject, connection, candidates and the copied wait never change; `responsible_user_id` / `taken_at` /
+  `taken_rank` change only once, on a work with candidates, open and untaken, to a candidate at their rank, with
+  `taken_at` set — never back (`outside_works_taken`, null-safe).
+- **Read and write**: a work with candidates is read and written only through the live run of whoever took it — never
+  by hand, never before it is taken (`handedRefusal` → 403 `NOT_IN_STEP`).
+- **Unchanged**: the 15-minute run limit (from the run's first claim) and the 30-minute draft wait (from the work's
+  making) — a handover never extends either; an untaken work past its wait goes to a person under its first candidate.
+  A later event about the same subject joins the open work of the kind whoever took it (`openEventWorkAbout`). The day's
+  cap counts the kind's works, the whole list together.
+- **Personal data**: the customer's question and the student's status may pass through the PC of any candidate (the
+  one who takes it); the admin console says so where the list is set.
+- Tests: integration "the handover: …" (the route, time widening the list, the race — the loser gets the bare
+  `WORK_NOT_FOUND` and no run —, read / write only by the taker's run, absences and lost permissions skipped, joining and
+  the 30-minute wait, the trigger) — each guard mutation-checked.
+
 ## From an event to a work (`routeEvents`, the server clock; table `outside_work_routes`)
 
 - **Who is responsible** (owners / admins, `PUT /plugins/:pluginId/works/:work/route { responsibleUserId, enabled }`;

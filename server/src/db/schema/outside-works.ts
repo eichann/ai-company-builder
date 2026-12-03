@@ -94,4 +94,39 @@ export function migrateOutsideWorkEvents(conn: Database.Database): void {
   // What a route waits for (its start_on and connector): the cleanup never removes an event still waiting for it.
   if (!cols('outside_work_routes').has('start_on')) conn.exec("ALTER TABLE outside_work_routes ADD COLUMN start_on TEXT NOT NULL DEFAULT '[]'")
   if (!cols('outside_work_routes').has('connector_id')) conn.exec("ALTER TABLE outside_work_routes ADD COLUMN connector_id TEXT NOT NULL DEFAULT ''")
+  migrateOutsideWorkHandover(conn, cols)
+}
+
+/**
+ * The handover (2026-12-04, outside-works.md "The handover"): a route's backups and wait, and a work's candidates
+ * (copied when made), its copied wait and who took it, when, at which rank. A work with candidates is taken once by the
+ * first of them to claim it: the one change of its responsible member there is. The triggers are replaced explicitly
+ * on every start (CREATE … IF NOT EXISTS never replaces one), in one transaction.
+ */
+function migrateOutsideWorkHandover(conn: Database.Database, cols: (t: string) => Set<string>): void {
+  const routes = cols('outside_work_routes')
+  if (!routes.has('backup_user_ids')) conn.exec("ALTER TABLE outside_work_routes ADD COLUMN backup_user_ids TEXT NOT NULL DEFAULT '[]'")
+  if (!routes.has('handover_minutes')) conn.exec('ALTER TABLE outside_work_routes ADD COLUMN handover_minutes INTEGER NOT NULL DEFAULT 5')
+  const works = cols('outside_works')
+  if (!works.has('candidates')) conn.exec('ALTER TABLE outside_works ADD COLUMN candidates TEXT')
+  if (!works.has('handover_minutes')) conn.exec('ALTER TABLE outside_works ADD COLUMN handover_minutes INTEGER')
+  if (!works.has('taken_at')) conn.exec('ALTER TABLE outside_works ADD COLUMN taken_at TEXT')
+  if (!works.has('taken_rank')) conn.exec('ALTER TABLE outside_works ADD COLUMN taken_rank INTEGER')
+  conn.transaction(() => {
+    conn.exec(`
+      DROP TRIGGER IF EXISTS outside_works_fixed;
+      CREATE TRIGGER outside_works_fixed BEFORE UPDATE OF company_id, plugin_id, work, subject, connection_id, candidates, handover_minutes ON outside_works
+      BEGIN SELECT RAISE(ABORT, 'an outside work never changes its company, plugin, kind, subject or responsible member'); END;
+      DROP TRIGGER IF EXISTS outside_works_taken;
+      CREATE TRIGGER outside_works_taken BEFORE UPDATE OF responsible_user_id, taken_at, taken_rank ON outside_works
+      WHEN NOT (
+        NEW.responsible_user_id IS OLD.responsible_user_id AND NEW.taken_at IS OLD.taken_at AND NEW.taken_rank IS OLD.taken_rank
+      ) AND NOT COALESCE((
+        OLD.candidates IS NOT NULL AND OLD.taken_at IS NULL AND OLD.state = 'open'
+        AND NEW.taken_at IS NOT NULL AND NEW.taken_rank IS NOT NULL
+        AND NEW.taken_rank IS (SELECT CAST(key AS INTEGER) + 1 FROM json_each(OLD.candidates) WHERE value = NEW.responsible_user_id)
+      ), 0)
+      BEGIN SELECT RAISE(ABORT, 'an outside work never changes its company, plugin, kind, subject or responsible member'); END;
+    `)
+  })()
 }

@@ -287,6 +287,10 @@ export function createAiRunService(deps: AiRunDeps) {
       if (refused) throw new SubjectRefused(refused)
     }
     return subjectRefusal(() => transactions.run((): Outcome<{ run: AiRunView; created: boolean }> => {
+      // The subject's own check first, before any run is looked at or changed (outside-works.md "The handover": a member
+      // who lost the race to take a work learns nothing of the winner's run and changes nothing).
+      const before = subjects.claiming?.(member, subject) ?? null
+      if (before) return before as Outcome<{ run: AiRunView; created: boolean }>
       // One run per record (ai-turns.md "One claim per record"): another step's live claim on the same
       // record — a core step and a business plugin's, say — refuses this one. The answer names neither
       // that run nor its step (it may be another member's).
