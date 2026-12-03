@@ -1,5 +1,6 @@
 // The card's 元のスレッド (tests/record-thread-ui.tsx, outbound-mail.md "Replies"). Protects: the
-// thread is shown on the card with who wrote what (the member's own marked); a Slack reply draft
+// thread is shown on the card with who wrote what (the member's own marked, 「（社外）」 after a sender the
+// server judged outside the company, never from a name); a Slack reply draft
 // is a body only — no recipients or subject to choose — and its 「確かめて送る」 confirms first and
 // sends exactly the hash shown; a record whose 連絡 the member cannot see shows nothing at all.
 import { test, expect, type Page } from '@playwright/test'
@@ -13,6 +14,11 @@ test('the Slack thread and its reply: body only, confirmed, sent with the hash s
   await expect(panel).toContainText('鈴木 一郎')
   await expect(panel).toContainText('見積をいただけますか？')
   await expect(panel).toContainText('あなた')
+  // 「（社外）」 only after the sender the server judged outside, as its own mark (a name spelling it is not one).
+  const marks = panel.locator('[data-outsider]')
+  await expect(marks).toHaveCount(1)
+  await expect(marks).toHaveText('（社外）')
+  await expect(panel.getByRole('listitem').filter({ hasText: '見積をいただけますか？' }).locator('[data-outsider]')).toHaveCount(1)
 
   const card = panel.getByRole('group', { name: 'Slack の返事の下書き' })
   await expect(card).toContainText('元の Slack のスレッドに、あなたとして返します。')

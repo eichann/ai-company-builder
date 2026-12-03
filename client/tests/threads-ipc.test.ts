@@ -44,3 +44,11 @@ test('an answer that is not a thread is not drawn; a lost server is said as such
   const r = await down.threads.get('co', 'interaction-0123456789ab')
   assert.deepEqual(r, { success: false, none: false, offline: true, error: 'サーバーにつながらないため、元の連絡を読めません。' })
 })
+
+test('「（社外）」 reaches the card only as the server\'s boolean; an older server\'s answer has none', async () => {
+  const msg = thread.messages[0]
+  const withFlags = { ...thread, messages: [{ ...msg, id: 'a', external: true }, { ...msg, id: 'b', external: false }, { ...msg, id: 'c', external: 'yes' }, { ...msg, id: 'd' }] }
+  const r = await api({ status: 200, body: { data: { thread: withFlags } } }).threads.get('co', 'interaction-0123456789ab')
+  assert.ok(r.success)
+  assert.deepEqual(r.thread.messages.map(m => [m.id, m.external]), [['a', true], ['b', false], ['c', undefined], ['d', undefined]])
+})

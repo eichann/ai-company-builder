@@ -31,7 +31,7 @@ import {
   companyDomains, defaultIntakeSettings, parseIntakeSettings, pollWindow, routeIncoming, BACKFILL_DAYS,
   type IntakeSettings, type RoutedParty,
 } from '../../shared/core/intake-settings'
-import { normalizeEmail } from '../../shared/core/mail'
+import { emailDomain, normalizeEmail } from '../../shared/core/mail'
 import { BUILTIN_NOTIFICATION_SENDERS, notificationServiceOf, type ConnectedNotifier } from '../../shared/core/notification-senders'
 import { aiClosedAsNoReply } from '../../shared/core/interaction-closure'
 import { findPrivateScope } from '../../shared/core/permissions'
@@ -1093,6 +1093,18 @@ export function createInboxService(deps: InboxDeps) {
     /** The company's own mail domains (the settings' and the members' own, never free mail): who is 身内 by mail. */
     internalDomains(companyId: string): string[] {
       return companyDomains(settingsOf(companyId), deps.memberAddresses(companyId).map(m => m.email))
+    },
+
+    /**
+     * Someone of the company by mail: a member's own address (free mail too), or an address of the company's domains.
+     * The thread's 「（社外）」 mark (outbound-mail.md "Replies"); an address only, never a name.
+     */
+    insideAddress(companyId: string, address: string): boolean {
+      const e = normalizeEmail(address)
+      if (!e) return false
+      const members = deps.memberAddresses(companyId)
+      if (members.some(m => normalizeEmail(m.email) === e)) return true
+      return companyDomains(settingsOf(companyId), members.map(m => m.email)).includes(emailDomain(e))
     },
 
     /** A core connector that serves the `mail` role's `read` registers how to list a member's messages. */

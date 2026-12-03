@@ -30,8 +30,11 @@ const reply: OutboundMailView = {
 const thread: ThreadView = {
   recordId: 'interaction-0123456789ab', interactionId: 'interaction-0123456789ab', channel: 'chat', more: false, unavailable: null,
   messages: [
-    { id: '1793400000.000100', fromName: '鈴木 一郎', fromAddress: null, to: [], cc: [], at: '2026-11-02T03:00:00Z', subject: null, text: '見積をいただけますか？', truncated: false, mine: false },
-    { id: '1793400100.000100', fromName: null, fromAddress: null, to: [], cc: [], at: '2026-11-02T03:05:00Z', subject: null, text: '確認します', truncated: false, mine: true },
+    // A colleague whose name spells 「（社外）」: the server says inside, so no mark of the app's own.
+    { id: '1793399900.000100', fromName: '田中（社外）', fromAddress: null, to: [], cc: [], at: '2026-11-02T02:55:00Z', subject: null, text: '鈴木さんから連絡が来ます', truncated: false, mine: false, external: false },
+    // Someone of another workspace (the server's judgement): 「（社外）」 after the name.
+    { id: '1793400000.000100', fromName: '鈴木 一郎', fromAddress: null, to: [], cc: [], at: '2026-11-02T03:00:00Z', subject: null, text: '見積をいただけますか？', truncated: false, mine: false, external: true },
+    { id: '1793400100.000100', fromName: null, fromAddress: null, to: [], cc: [], at: '2026-11-02T03:05:00Z', subject: null, text: '確認します', truncated: false, mine: true, external: true }, // never marked, even if a server said so
   ],
   replies: [{ id: reply.id, state: 'draft', channel: 'slack' }],
 }

@@ -53,8 +53,8 @@ on the member's PC**, never on the server, never handed to anyone else's AI or t
   mentions as 「@Slack の人」 (no name looked up). 身内 / よそ = everyone else's workspace (`user_team` / `team`) is the
   company's Slack workspace or not (a Slack Connect guest is よそ; an Enterprise Grid colleague of another workspace too);
   a place where no one else's workspace shows, or someone's is not given, is left out (never guessed as 身内).
-  A thread's other side: `slack-chat.ts` marks each message `external` from its team (`ChatMessage.external`, not on the
-  wire), `audienceOf` says よそ when anyone is external, 身内 only when everyone is known to be of the workspace. A member
+  A thread's other side: `slack-chat.ts` marks each message `external` from its team (`ChatMessage.external`; on the
+  wire too since 2026-12-03 as the thread's 「（社外）」 mark, `outbound-mail.md` "Replies"), `audienceOf` says よそ when anyone is external, 身内 only when everyone is known to be of the workspace. A member
   who just connected has no pointers yet: Slack's summaries come once Slack's DMs and mentions have arrived.
 - Test `client/tests/writing-style-boundary.test.ts`: the core files name no tool and import no connector module
   (self-tested).

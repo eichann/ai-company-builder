@@ -182,7 +182,7 @@ const contactThread: ThreadView = {
   recordId: IID, interactionId: IID, channel: SLACK ? 'chat' : 'email', more: false, unavailable: null, replies: [],
   messages: [
     { id: 'gm-1', fromName: '鈴木 一郎', fromAddress: 'suzuki@a-corp.example', to: ['me@div.example'], cc: [], at: '2026-12-01T01:30:00Z', subject: '見積のご相談',
-      text: '阿部様\n\nいつもお世話になっております。\n来月の研修について、20名分の見積をいただけますでしょうか。\n今週中にいただけると助かります。\n\n鈴木', truncated: false, mine: false },
+      text: '阿部様\n\nいつもお世話になっております。\n来月の研修について、20名分の見積をいただけますでしょうか。\n今週中にいただけると助かります。\n\n鈴木', truncated: false, mine: false, external: true },
   ],
 }
 const CONTACT_DRAFT_ID = 'outbound_message-prev01a'

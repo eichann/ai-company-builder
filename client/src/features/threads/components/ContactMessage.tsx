@@ -3,7 +3,7 @@ import { ChatCircleText, CircleNotch, EnvelopeSimple } from '@phosphor-icons/rea
 import { authorLine, incomingMessageOf, threadTimeLabel, THREAD_WORDS } from '../../../../shared/threads'
 import { useRecordThread } from '../hooks/useRecordThread'
 import type { ThreadReads } from '../api'
-import { ChatText, Message } from './RecordThreadPanel'
+import { ChatText, Message, OutsiderMark } from './RecordThreadPanel'
 
 /**
  * The top of a 連絡's card (small-fix memo 51): the message that came — who, when, its subject and text — read now
@@ -34,7 +34,7 @@ export function ContactMessage({ companyId, interactionId, reads }: { companyId:
         </> : (
           <div className="rounded-control bg-surface-sunken p-2">
             <div className="flex flex-wrap items-baseline gap-x-2 text-caption text-text-muted">
-              <span className="font-strong text-text">{authorLine(m)}</span>
+              <span className="font-strong text-text">{authorLine(m)}<OutsiderMark m={m} /></span>
               <span>{threadTimeLabel(m.at)}</span>
             </div>
             {m.subject && <p className="mt-0.5 text-caption text-text-muted">件名：{m.subject}</p>}

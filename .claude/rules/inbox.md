@@ -338,7 +338,9 @@ The block follows `shared/core/outside-text.ts` (`wrapOutsideText`): every field
 — names, addresses, subject, text — is inside it with `【】` → `〔〕`, so no message closes it
 (`wrapper-spoof` flagged); header values are one line, and a message line starting `---` is
 quoted (`> ---`), so the other side cannot pass text off as the member's own reply (`--- N（こちらから）`,
-which `reply-check` decides on). The item JSON after the footer is ACB's own view (its `title` may
+which `reply-check` decides on). A message the server judged outside the company (`external`, `outbound-mail.md`
+"Replies") has `・社外の人` on its own `---` line (the other side cannot write or remove it), and after the footer
+`THREAD_OUTSIDER_NOTE` says it is ACB's mark and that such a sender is outside even under a colleague's name. The item JSON after the footer is ACB's own view (its `title` may
 be the subject, JSON-encoded). Test: `client/tests/outside-text-entry-points.test.ts`. After the block (never inside it),
 while the member's 「わたしの書き方に合わせる」 is on, their own writing-style summary for the thread's `writing` key
 (`writing-style.md`).

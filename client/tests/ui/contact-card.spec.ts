@@ -49,6 +49,8 @@ test('with a draft the card shows the message that came and the AI\'s draft in a
   // The message itself, read now: who, and its words (small-fix memo 51: the card was nearly empty).
   const message = card(page).getByRole('region', { name: '来た連絡' })
   await expect(message).toContainText('鈴木 一郎 <suzuki@a-corp.example>')
+  // The server judged the sender outside the company (their address): 「（社外）」 after the name.
+  await expect(message.locator('[data-outsider]')).toHaveText('（社外）')
   await expect(message).toContainText('件名：見積のご相談')
   await expect(message.getByLabel('来た連絡の本文')).toContainText('20名分の見積をいただけますでしょうか')
   // The draft right under it, editable where it is; ［送る］ is the one primary press — no second way to the draft.
