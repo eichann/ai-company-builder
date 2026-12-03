@@ -124,6 +124,12 @@ export function sqliteOutsideWorkRepository(conn: Database.Database, companyId: 
           AND EXISTS (SELECT 1 FROM ai_runs r WHERE r.company_id = ? AND r.subject_kind = 'outside-work' AND r.record_id = w.id AND r.closed_at IS NULL AND r.created_at <= ?)
           ORDER BY w.created_at LIMIT ?`).all(companyId, companyId, cutoff, limit) as WorkDbRow[]).map(workOf)
     },
+    markBeforeStart(connectorId, types, enabledAt) {
+      if (types.length === 0) return 0
+      return conn.prepare(`UPDATE outside_events SET state = 'before-start' WHERE company_id = ? AND plugin_id = ? AND state = 'received'
+          AND received_at > ? AND occurred_at < ? AND type IN (SELECT value FROM json_each(?))`)
+        .run(companyId, connectorId, enabledAt, enabledAt, JSON.stringify(types)).changes
+    },
     markUnroutable(eventId) {
       conn.prepare(`UPDATE outside_events SET state = 'unroutable' WHERE company_id = ? AND id = ? AND state = 'received'`).run(companyId, eventId)
     },

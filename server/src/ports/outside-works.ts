@@ -94,6 +94,12 @@ export interface OutsideWorkRepository {
   markRouted(eventId: string, workId: string): boolean
   /** Mark an event that cannot start a work (no usable subject): never looked at again. */
   markUnroutable(eventId: string): void
+  /**
+   * Events of these types on the connector that came after `enabledAt` but happened outside before it (the outside's
+   * `occurred_at`): marked `before-start`, never looked at again (outside-works.md "From an event to a work": a kind
+   * starts from when it was turned on). A compare-and-set on `received`; the number marked.
+   */
+  markBeforeStart(connectorId: string, types: readonly string[], enabledAt: string): number
   /** Works of a kind its events started since `since` (the company day's start). */
   eventWorksSince(pluginId: string, work: string, since: string): number
   /** Events waiting to start a kind's works (as `unroutedEvents` counts them, without a limit). */

@@ -235,6 +235,7 @@ const HANDLE_TABLES: Record<string, string[]> = {
   // Outside works (outside-works.md).
   outside_works: ['adapters/sqlite/outside-works.ts'],
   outside_poll_cursors: ['adapters/sqlite/webhooks.ts'],
+  outside_poll_runs: ['adapters/sqlite/webhooks.ts'],
   outside_work_writes: ['adapters/sqlite/outside-works.ts'],
   outside_work_routes: ['adapters/sqlite/outside-works.ts'],
   // lane C ▲

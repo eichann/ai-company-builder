@@ -15,8 +15,8 @@ paths:
 Design memo 「外の出来事を受け取る口の設計（案）」 第3版 §4-2 – §4-4, §5, §8, §11 step 3 (owner-approved 2026-12-01).
 The first job is a CS reply draft: read the customer's thread, write **a draft** back; a person sends it (the
 connector declares no send). **No service name in this code** (D13): the subject, the calls and the stale codes are
-the business plugin's declaration (`works`), the shapes the connector's (`calls`, `result`, `polls`). Not here yet:
-the server clock running the poll (design §11 step 6).
+the business plugin's declaration (`works`), the shapes the connector's (`calls`, `result`, `polls`). The server clock
+runs the poll (design §11 step 6, 2026-12-03: "Reading the events list").
 
 ## The declaration (`works`, contract 3 business plugin; `parseWorkUses`, checked by `combineUse`)
 
@@ -82,12 +82,18 @@ an irreversible write**), has `{id}` in its path, or takes any `kind: id` input 
   `GET /outside-work-routes` with each kind's `problem`: `not-set` / `off` / `plugin-not-running` /
   `responsible-not-allowed`; a stored route of a plugin that does not run stays listed): one member per kind of work,
   who must pass the kind's read `who` **as a person and as their AI** (their AI works it) — checked when set and again
-  on every tick. Turning on from off sets `enabled_at`: **only events received after it start works** (no backlog
-  floods anyone); events received while it was on but held (plugin not running, member not allowed) wait and come
+  on every tick. Turning on from off sets `enabled_at`: **only events received after it, and that happened outside at or
+  after it (`occurred_at`), start works** (owner decision 2026-12-03, 途中から: no backlog floods anyone, however many
+  pages of old events a poll brings in later; events that happened while it was off are never picked up). An event
+  received after it that happened before it is marked `before-start` by the routing (`markBeforeStart`, a
+  compare-and-set on `received`) and never looked at again — this trusts the outside's clock: a service running slow
+  leaves the first minutes' events to a person, which is the safe side; events received while it was on but held (plugin not running, member not allowed) wait and come
   later, 50 a tick, unless the 30-day cleanup took them. Turning off never checks anything (its member may be gone).
   **An event starts one work**: turning on a kind is refused (409 `START_ON_TAKEN`) while another kind on the same
   connector with one of its `start_on` events is on. Each change is a `plugin_history` line (`work-route`).
-- **The routing** (the server clock, every company, **no AI**): each enabled route's events of its `start_on` types, on
+- **The routing** (the server clock, every company, **no AI**): each enabled route — **read again after the plugin's
+  `active()` await** (a person may have turned it off and on meanwhile), from there one synchronous stretch: the
+  `before-start` marking, then its events of its `start_on` types, on
   the business plugin's connector and current connection, state `received`, after `enabled_at`, oldest first,
   `ROUTE_EVENTS_PER_TICK` (50) a tick. The subject is the event's field named `subject` (a plain id; otherwise the event
   is marked `unroutable`, never looked at again). **In one transaction**: the work is made for the responsible member
@@ -123,7 +129,19 @@ declared poll (`GET <path>?<cursor param>=`) answering **the same envelopes as t
 (`endpoint_id` NULL: an event that also came by webhook is a duplicate); an undeclared type or a test is skipped and
 counted, a malformed entry counted. **The cursor moves only after the page was saved**; over a limit it stays. Ends at
 the list's end, `POLL_MAX_PAGES` (10), a refusal, or 410 `CURSOR_EXPIRED` (told, nothing reset). One run per company
-at a time (in memory). Read as `system`; every page asks `active()` again.
+at a time (in memory; one server process). Read as `system`; every page asks `active()` again.
+
+- **The server clock** (`runDue`, wired as the clock's `pollOutsideEvents`, before the routing on the same tick; no
+  AI): the declared polls of the connectors that an enabled kind of work's business plugin uses, each when its `every`
+  has passed since its last run, whatever that run's end (`outside_poll_runs`: `polled_at`, `ended`, kept by every run —
+  the admin's too — in a `finally`; a run that throws is kept as `failed`). At most `POLLS_PER_TICK` (2) polls a company
+  a tick, `CLOCK_POLL_PAGES` (3) pages each (the admin's run: `POLL_MAX_PAGES`): the clock awaits companies one after
+  another. Which ones (`pickDuePolls`): never-run first, then the longest waiting — the cap defers a poll, never starves
+  it (`tests/unit/outside-poll-schedule.test.ts`). Nothing while the company's run
+  is going (the same lock). Two business plugins on one connector read its poll once.
+- **A failure is shown, never reset**: a run that ended `failed` or `cursor-expired` gives the route `problem:
+  'poll-failed'` (the admin's 「外から届く知らせ」 says so) until a run ends otherwise; the clock tries again at the next
+  `every`, the cursor stays.
 
 ## The responsible member's PC (run subject `outside-work`, `services/outside-works.ts` `runSubjects` / `turns`)
 
@@ -210,7 +228,10 @@ mutation-checked: who starts, who acts, the read's pinned `{id}`, the pinned inp
 stored, other inputs refused, the in-flight refusal (two at once), the 429 resend of the same inputs only, the lookup
 of a lost answer and the stop, reconcile, one regeneration with a new key, the second stale → stopped, a stop code,
 only an act is written, the connector's write sends the key and is not retried; the poll's owners/admins check, the
-cursor kept over a limit and on an expired cursor, skipped and malformed entries counted). Layered: `{id}` in the write's path is also
+cursor kept over a limit and on an expired cursor, skipped and malformed entries counted; the clock: a due poll a few
+pages a tick, not again before its `every`, a failure shown until a good run, the admin's run counted, two ticks at once
+read once, nothing without a kind on; 途中から: an event that happened before it was turned on, came in later or while
+it was off, never starts a work, also when a person turns it off and on while the routing waits — mutation-checked). Layered: `{id}` in the write's path is also
 refused through its required `id` input (an unpinned id); the pinned inputs
 are refused and also placed after what the caller gave; an attempt's version is fixed both by `setSeenVersion`'s
 condition and by rebuilding from the stored write.

@@ -93,6 +93,8 @@ export interface ServerClockDeps {
   expireBrowserSkillDrafts?: (companyId: string) => number
   /** Received webhook events past their retention (webhooks.md): the number removed. Every company. */
   expireWebhookEvents?: (companyId: string) => number
+  /** The declared polls that are due (outside-works.md "Reading the events list"), before the routing: the polls run. Every company. */
+  pollOutsideEvents?: (companyId: string) => Promise<number>
   /** Received events that start works (outside-works.md "From an event to a work"): the works made. Every company. */
   routeOutsideEvents?: (companyId: string) => Promise<number>
   /** The holding place's retention (private-folders.md "Holding: the member's upload"): items expired or removed. Every company. */
@@ -184,6 +186,7 @@ export function createServerClock(deps: ServerClockDeps) {
     if (deps.expireBrowserRecordings) run.recordingsDeleted += deps.expireBrowserRecordings(companyId)
     if (deps.expireBrowserSkillDrafts) run.draftsDeleted += deps.expireBrowserSkillDrafts(companyId)
     if (deps.expireWebhookEvents) deps.expireWebhookEvents(companyId)
+    if (deps.pollOutsideEvents) await deps.pollOutsideEvents(companyId)
     if (deps.routeOutsideEvents) await deps.routeOutsideEvents(companyId)
     if (deps.securitySweep) run.alerts += await deps.securitySweep(companyId)
     deps.driveSweep?.(companyId)

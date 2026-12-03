@@ -23,6 +23,7 @@ import { Hono } from 'hono'
 import { PLUGIN_FIXTURES } from '../helpers/plugin-packages'
 import { makeTempDir } from '../../shared/testing/temp-dirs'
 import { ROUTE_EVENTS_PER_TICK } from '../../src/services/outside-works'
+import { CLOCK_POLL_PAGES } from '../../src/services/outside-polls'
 
 vi.setConfig({ testTimeout: 60_000, hookTimeout: 60_000 })
 vi.mock('../../src/lib/auth', () => ({
@@ -396,6 +397,9 @@ describe('reading the events list', () => {
     fake.expired = true
     expect((await services.outsidePolls.run(owner, BUSINESS, 'events')).value.ended).toBe('cursor-expired')
     expect(cursor()).toBe('c_5')
+    // The failed run is kept (the route would say so: "the server clock reads the events list"); not for the tests after.
+    expect((db.prepare('SELECT ended FROM outside_poll_runs WHERE company_id = ?').get(CO) as Json).ended).toBe('cursor-expired')
+    db.prepare('DELETE FROM outside_poll_runs').run()
     // Owners and admins only.
     expect((await services.outsidePolls.run(holder, BUSINESS, 'events')).kind).toBe('forbidden')
     expect((await services.outsidePolls.run(owner, BUSINESS, 'nothing')).body.code).toBe('POLL_NOT_FOUND')
@@ -791,5 +795,111 @@ describe("an outside work's limits: the day's cap and the run's time", () => {
     vi.setSystemTime(Date.now() + 16 * 60_000)
     expect((await services.aiRuns.claimOutsideWork(holder, { workId: id3, deviceId: 'device-time-2', conversationId: 'conv-time-4' }, null)).body.code).toBe('WORK_TIME_LIMIT')
     expect(db.prepare('SELECT state, stop_code FROM outside_works WHERE company_id = ? AND id = ?').get(CO, id3)).toEqual({ state: 'needs_person', stop_code: 'TIME_LIMIT' })
+  })
+})
+
+describe('the server clock reads the events list', () => {
+  const env = (id: string) => ({ id, version: 1, type: 'mail_arrived', occurred_at: new Date(Date.now() + 60_000).toISOString(), data: { thread_ref: `T-clock-${id}` } })
+  const kept = () => (db.prepare("SELECT COUNT(*) AS n FROM outside_events WHERE company_id = ? AND external_id LIKE 'clk-%'").get(CO) as Json).n
+  const problem = async () => (await works().routes(owner)).value.routes.find((r: Json) => r.work === 'reply')?.problem
+
+  it('reads a due poll a few pages a tick, never again before its every; a failure shows on the route until a run ends well; nothing without a kind on', async () => {
+    for (const t of ['outside_events', 'outside_poll_cursors', 'outside_poll_runs']) db.prepare(`DELETE FROM ${t}`).run()
+    await works().setRoute(owner, BUSINESS, 'follow_up', { responsibleUserId: 'ow-holder', enabled: false })
+    await works().setRoute(owner, BUSINESS, 'reply', { responsibleUserId: 'ow-holder', enabled: false })
+    expect(await services.outsidePolls.runDue(CO)).toBe(0)
+    await works().setRoute(owner, BUSINESS, 'reply', { responsibleUserId: 'ow-holder', enabled: true })
+    fake.events = Array.from({ length: 8 }, (_, i) => env(`clk-${i}`))
+    expect(await services.outsidePolls.runDue(CO)).toBe(1)
+    // A few pages a tick (the fake answers 2 a page): the rest next time.
+    expect(kept()).toBe(2 * CLOCK_POLL_PAGES)
+    // Not due again before the poll's `every` (15 minutes), whatever the run's end.
+    expect(await services.outsidePolls.runDue(CO)).toBe(0)
+    vi.setSystemTime(Date.now() + 14 * 60_000)
+    expect(await services.outsidePolls.runDue(CO)).toBe(0)
+    vi.setSystemTime(Date.now() + 61_000)
+    expect(await services.outsidePolls.runDue(CO)).toBe(1)
+    expect(kept()).toBe(8)
+    expect(await problem()).toBeNull()
+    // The service refuses (an expired cursor): told on the route, tried again at the next `every`, nothing reset.
+    fake.expired = true
+    vi.setSystemTime(Date.now() + 15 * 60_000 + 1000)
+    expect(await services.outsidePolls.runDue(CO)).toBe(1)
+    expect(await problem()).toBe('poll-failed')
+    fake.expired = false
+    vi.setSystemTime(Date.now() + 15 * 60_000 + 1000)
+    expect(await services.outsidePolls.runDue(CO)).toBe(1)
+    expect(await problem()).toBeNull()
+    // An admin's run counts as the last run too.
+    expect((await services.outsidePolls.run(owner, BUSINESS, 'events')).ok).toBe(true)
+    vi.setSystemTime(Date.now() + 60_000)
+    expect(await services.outsidePolls.runDue(CO)).toBe(0)
+    // Thrown half-way (here: the plugin check before a page): recorded as a failed run, shown, the error goes on.
+    vi.setSystemTime(Date.now() + 15 * 60_000 + 1000)
+    const realActive = services.plugins.active
+    const spy = vi.spyOn(services.plugins, 'active')
+      .mockImplementationOnce((...a: Parameters<typeof realActive>) => realActive.apply(services.plugins, a))
+      .mockImplementationOnce(async () => { throw new Error('store went away') })
+    await expect(services.outsidePolls.runDue(CO)).rejects.toThrow('store went away')
+    spy.mockRestore()
+    expect(await problem()).toBe('poll-failed')
+    vi.setSystemTime(Date.now() + 15 * 60_000 + 1000)
+    expect(await services.outsidePolls.runDue(CO)).toBe(1)
+    expect(await problem()).toBeNull()
+    // Two at once (a slow tick and the next): one reads, the other does nothing.
+    vi.setSystemTime(Date.now() + 15 * 60_000 + 1000)
+    const both = await Promise.all([services.outsidePolls.runDue(CO), services.outsidePolls.runDue(CO)])
+    expect(both.sort()).toEqual([0, 1])
+  })
+
+  it("途中から: an event that happened before the kind was turned on never starts a work, however late it comes in", async () => {
+    db.prepare('DELETE FROM outside_events').run()
+    await works().setRoute(owner, BUSINESS, 'follow_up', { responsibleUserId: 'ow-holder', enabled: false })
+    await works().setRoute(owner, BUSINESS, 'reply', { responsibleUserId: 'ow-holder', enabled: false })
+    const conn = (db.prepare("SELECT connection_id FROM plugin_installs WHERE company_id = ? AND plugin_id = 'sample-inbox'").get(CO) as Json).connection_id
+    const add = (id: string, occurred: number, received: number) => db.prepare(`INSERT INTO outside_events (id, company_id, plugin_id, plugin_version, plugin_fingerprint,
+      connection_id, endpoint_id, external_id, envelope_version, type, occurred_at, received_at, fields) VALUES (?, ?, 'sample-inbox', '1.0.0', 'f', ?, NULL, ?, 1, 'mail_arrived', ?, ?, ?)`)
+      .run(id, CO, conn, id, new Date(occurred).toISOString(), new Date(received).toISOString(), JSON.stringify({ thread_ref: `T-${id}` }))
+    const on = Date.now()
+    await works().setRoute(owner, BUSINESS, 'reply', { responsibleUserId: 'ow-holder', enabled: true })
+    // Received before it was turned on: never looked at (as before).
+    add('mid-early', on - 3_600_000, on - 60_000)
+    // Received after (a poll's later page), but it happened outside before: set aside.
+    add('mid-old', on - 3_600_000, on + 5_000)
+    // Happened after it was turned on: a work.
+    add('mid-new', on + 1_000, on + 5_000)
+    vi.setSystemTime(on + 10_000)
+    await works().routeEvents(CO)
+    const state = (id: string) => (db.prepare('SELECT state FROM outside_events WHERE company_id = ? AND id = ?').get(CO, id) as Json).state
+    expect([state('mid-early'), state('mid-old'), state('mid-new')]).toEqual(['received', 'before-start', 'routed'])
+    expect((db.prepare("SELECT COUNT(*) AS n FROM outside_works WHERE company_id = ? AND subject IN ('T-mid-old', 'T-mid-early')").get(CO) as Json).n).toBe(0)
+    // Turned off and on again: what happened while it was off is set aside the same way.
+    await works().setRoute(owner, BUSINESS, 'reply', { responsibleUserId: 'ow-holder', enabled: false })
+    const off = Date.now()
+    vi.setSystemTime(off + 60_000)
+    await works().setRoute(owner, BUSINESS, 'reply', { responsibleUserId: 'ow-holder', enabled: true })
+    add('mid-while-off', off + 30_000, off + 70_000)
+    vi.setSystemTime(off + 80_000)
+    await works().routeEvents(CO)
+    expect(state('mid-while-off')).toBe('before-start')
+    // Turned off and on while the routing waited for the plugin: that tick leaves the kind alone (its time to start
+    // from is no longer the one it read), so nothing that happened before the new time becomes a work.
+    const t = Date.now()
+    add('mid-race', t + 1_000, t + 2_000)
+    vi.setSystemTime(t + 3_000)
+    const realActive = services.plugins.active
+    const spy = vi.spyOn(services.plugins, 'active').mockImplementationOnce(async (...a: Parameters<typeof realActive>) => {
+      await works().setRoute(owner, BUSINESS, 'reply', { responsibleUserId: 'ow-holder', enabled: false })
+      vi.setSystemTime(t + 10_000)
+      await works().setRoute(owner, BUSINESS, 'reply', { responsibleUserId: 'ow-holder', enabled: true })
+      return realActive.apply(services.plugins, a)
+    })
+    await works().routeEvents(CO)
+    spy.mockRestore()
+    expect(state('mid-race')).toBe('received')
+    // The next tick: received before the new time, so never looked at (as `mid-early`); no work either way.
+    await works().routeEvents(CO)
+    expect(state('mid-race')).toBe('received')
+    expect((db.prepare("SELECT COUNT(*) AS n FROM outside_works WHERE company_id = ? AND subject = 'T-mid-race'").get(CO) as Json).n).toBe(0)
   })
 })

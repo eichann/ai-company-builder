@@ -33,8 +33,11 @@ export const ROUTE_PROBLEM_TEXT: Record<string, string> = {
   'not-set': '担当者が決まっていません', off: '止めています', 'plugin-not-running': '業務のプラグインが動いていません',
   'responsible-not-allowed': '担当者がこの仕事の問い合わせを読めません（役割を割り当ててください）',
   'daily-cap-reached': '今日の上限に達しました。残りの知らせは明日まで待ちます（上限を上げると、すぐに仕事になります）',
+  'poll-failed': 'つなぎ先の知らせの一覧を読めませんでした。つなぎ先の様子を確かめてください（読めるようになると、自動で続きから読みます）',
 }
-export const EVENT_STATE_TEXT: Record<string, string> = { received: '待っています', routed: '仕事になりました', unroutable: '仕事にできませんでした' }
+export const EVENT_STATE_TEXT: Record<string, string> = {
+  received: '待っています', routed: '仕事になりました', unroutable: '仕事にできませんでした', 'before-start': '始める前に起きた知らせです（仕事にしません）',
+}
 
 export function OutsidePage() {
   const { companyId, isAdmin } = useCompany()

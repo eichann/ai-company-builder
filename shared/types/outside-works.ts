@@ -66,6 +66,6 @@ export interface OutsideWorkRouteView {
   madeToday: number
   waiting: number
   /** Why events do not become works now (null: they do). */
-  problem: 'not-set' | 'off' | 'plugin-not-running' | 'responsible-not-allowed' | 'daily-cap-reached' | null
+  problem: 'not-set' | 'off' | 'plugin-not-running' | 'responsible-not-allowed' | 'poll-failed' | 'daily-cap-reached' | null
 }
 
