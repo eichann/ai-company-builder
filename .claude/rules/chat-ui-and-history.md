@@ -646,8 +646,24 @@ request / status shapes and their checks, `closeStopsTheAI`), the window registr
   unchanged. Tests: `src/features/chat/tool-approval.test.ts`, `tests/dangerous-command-hook.test.ts`
   (one example per entry through the real hook asks; the list's length pinned at 20; the description).
 - Per-turn tool payload cap (`electron/ui-stream-limits.ts` `turnBudget`): after 2 MB of tool
-  inputs/outputs in one turn (api-key mode 8 MB), later payloads are cut to 1 KB and input deltas
-  stop; rows, states, errors, answer text and data parts are untouched.
+  inputs/outputs/error texts in one turn (api-key mode 8 MB), later payloads are cut to 1 KB and input deltas
+  stop; rows, states, answer text and data parts are untouched.
+- **A long string keeps its head and its end** (staging 2026-12-03: a script's traceback ended with the Google relay's
+  `[ACB_GOOGLE_GRANT:sheets]`, the end was cut and 「Google の許可が要ります」 never showed; the key broker's
+  `[ACB_NO_KEY:…]` likewise): `clip` keeps about 2/3 of the string's allowance from the head and 1/3 from the end, with
+  `…[truncated N chars]…` between, never splitting a surrogate pair at either cut. The allowance (`maxString`, the
+  marker on top as before), `maxTotal` and the turn budget are unchanged; inputs are clipped the same way (one rule; what
+  reads an input — `toolLineOf`, `documentLink` — reads short fields that are never clipped). `ui-stream-limits` knows no
+  marker or service. Only a single string's end is kept: an array's or object's later items past the budget still go
+  whole. Two cuts before it: ai-sdk-provider-claude-code keeps only the head of a result past `maxToolResultSize`, set to
+  32,000 for chat turns (`agents/claude.ts` `CLAUDE_TOOL_RESULT_CHARS`, the CLI's 30,000 for a command's output; not more,
+  the AI SDK holds a turn's results until it ends); and a **failed call** (a command that exited with an error) reached
+  the renderer as the chat server's connection words — `streamText`'s `experimental_transform: toolFailuresAsText` now
+  marks a provider-executed failure whose error is plain text (`ToolFailureText`), `limitedUIMessageStreamResponse` shows
+  that text and `limitToolPayloads` bounds `errorText` like an output; every other error (a broken connection, an
+  object such as Codex's failed item) keeps the caller's words. Tests: `tests/ui-stream-limits.test.ts`,
+  `tests/tool-failure-text.test.ts` (the real chat server: the failed command's marker reaches `relayNeeds`; a broken
+  connection still shows only its words), `tests/agent-connection.test.ts` — mutation-checked.
 - **Diagrams in a reply** (owner decision 2026-11-28, step ① of 「図とページで返す」; ② is "Page cards in a reply"
   below). A closed ```` ```mermaid ```` block, or a ```` ```svg ```` / ```` ```xml ```` / unlabelled block that is one
   whole `<svg>` (`diagrams.ts` `diagramOf`; ```` ```html ```` stays code; over 60,000 characters — mermaid 20,000 — stays code), is drawn as a

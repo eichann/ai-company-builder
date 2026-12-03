@@ -600,7 +600,8 @@ this computer) is now 「API キー・環境変数（この PC）」 under the f
 **「自分の鍵」 is the one place for keys (owner, 2026-10-31).**
 - **From the chat**: when a reply has ended, `features/chat/relayNeeds.ts` (`brokerKeyNeedsOf`) finds the relay's
   `[ACB_NO_KEY:<service>]` markers in tool outputs / errors and the AI's text (service names only,
-  ≤ 256 KB per part searched) and `features/chat/components/MessageParts.tsx` shows one
+  ≤ 256 KB per part searched; a long output or a failed command's text reaches the renderer with its end kept,
+  `chat-ui-and-history.md` "A long string keeps its head and its end") and `features/chat/components/MessageParts.tsx` shows one
   `features/chat/components/BrokerKeyNeededCard.tsx` per service: 「<サービス> の鍵がありません」,
   the member's state read from `GET /me/broker-keys` (`hooks/useOwnKeyService.ts`, port
   `OwnKeyStatusReads` in `features/chat/api.ts`) — may register → 「自分の鍵を登録する」 runs the

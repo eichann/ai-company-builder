@@ -294,7 +294,9 @@ grant** — never a key, never a service account — so every switch above appli
   ` [ACB_GOOGLE_GRANT:<sheets|docs>]` (`shared/core/google-relay.ts` `googleGrantMessage`, one helper `notAllowed` in
   `services/google-relay.ts`); status, code and the JSON shape are unchanged, only the message's words gained the marker
   (no released app or script compares them). The chat finds it like the key broker's (`features/chat/relayNeeds.ts`
-  `googleGrantNeedsOf`: the closed service names only, never the bare code, which a Skill's notes may name) and shows
+  `googleGrantNeedsOf`: the closed service names only, never the bare code, which a Skill's notes may name; a script's long
+  traceback or failed command reaches the renderer with its end kept, `chat-ui-and-history.md` "A long string keeps its head
+  and its end") and shows
   `GoogleGrantNeededCard.tsx`: its words from the member's relay view now (`client/shared/google.ts` `googleGrantCardWords`
   over `googleRelayCardView`) — ［Google の設定を開く］ (`settings.openGoogle`) only where pressing ［許可する］ helps (not
   allowed / turned off / unknown; allowed → 「もう一度頼んでください」 with the button still there: the owner-lookup permission

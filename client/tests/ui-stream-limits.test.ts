@@ -12,6 +12,9 @@ import {
   summarizeToolPayload,
 } from '../electron/ui-stream-limits'
 import { referenceFromTool } from '../shared/consultation-reference'
+import { brokerKeyNeedsOf, googleGrantNeedsOf } from '../src/features/chat/relayNeeds'
+import { googleGrantMessage } from '../../shared/core/google-relay'
+import { brokerNoKeyMessage } from '../../shared/core/key-broker'
 
 const BASE64_CHARS = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/'
 function fakeBase64(bytes: number): string {
@@ -66,15 +69,67 @@ test('summarizer: image blocks nested at different depths are all replaced', () 
   assert.equal(summarizeToolPayload(new Uint8Array(2048)), '[binary: 2KB]')
 })
 
-test('summarizer: long strings are clipped with a marker; short ones untouched', () => {
-  const long = 'あ'.repeat(10_000)
+test('summarizer: long strings keep their head and their end around a marker; short ones untouched', () => {
+  const long = 'あ'.repeat(5_000) + 'い'.repeat(5_000)
   const clipped = summarizeToolPayload(long) as string
-  assert.ok(clipped.startsWith('あ'.repeat(AGENT_OUTPUT_LIMITS.maxString)))
-  assert.ok(clipped.endsWith(`…[truncated ${10_000 - AGENT_OUTPUT_LIMITS.maxString} chars]`))
+  const tail = Math.floor(AGENT_OUTPUT_LIMITS.maxString / 3)
+  const head = AGENT_OUTPUT_LIMITS.maxString - tail
+  // Compared as a boolean: a failing diff of two 4,000-character strings takes minutes.
+  assert.ok(clipped === `${'あ'.repeat(head)}…[truncated ${10_000 - AGENT_OUTPUT_LIMITS.maxString} chars]…${'い'.repeat(tail)}`, clipped.slice(-80))
   assert.equal(summarizeToolPayload('short output'), 'short output')
-  // Does not split a surrogate pair at the cut.
-  const emoji = summarizeToolPayload('😀'.repeat(3000), { maxString: 101, maxTotal: 1000 }) as string
-  assert.ok(emoji.startsWith('😀'.repeat(50) + '…'))
+})
+
+/** A lone half of a surrogate pair anywhere in the text. */
+const LONE_SURROGATE = /[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/
+const CLIP_MARKER = /…\[truncated (\d+) chars\]…/
+
+// Neither cut may split an emoji: a lone half renders as 「�」 and breaks JSON consumers that re-encode it.
+test('summarizer: neither the head cut nor the tail cut splits a surrogate pair', () => {
+  for (let maxString = 2; maxString <= 40; maxString++) {
+    for (const prefix of ['', 'a']) {
+      for (const suffix of ['', 'b']) {
+        const text = prefix + '😀'.repeat(3_000) + suffix
+        const clipped = summarizeToolPayload(text, { maxString, maxTotal: 1_000 }) as string
+        const label = `maxString ${maxString}, ${JSON.stringify(prefix + suffix)}`
+        assert.doesNotMatch(clipped, LONE_SURROGATE, label)
+        const dropped = Number(CLIP_MARKER.exec(clipped)?.[1])
+        const kept = clipped.replace(CLIP_MARKER, '')
+        assert.ok(kept.length <= maxString, `${label}: kept ${kept.length}`)
+        assert.equal(dropped + kept.length, text.length, label)
+      }
+    }
+  }
+})
+
+// What the chat finds after a reply (relayNeeds) is searched in what the renderer received: the key broker's and the
+// Google relay's markers end a failure's text, so a 20,000-character output that ends with one must still carry it.
+test('summarizer: a marker at the very end of a long tool output still reaches the chat\'s card search', () => {
+  const traceback = 'Traceback (most recent call last):\n' + '  File "/work/script.py", line 12, in <module>\n'.repeat(400)
+  const grant = traceback.padEnd(20_000, '.') + '\nRuntimeError: ' + googleGrantMessage('Google の許可が要ります。', 'sheets')
+  const noKey = traceback.padEnd(20_000, '.') + '\n' + brokerNoKeyMessage('Google Gemini', 'gemini')
+  for (const limits of [AGENT_OUTPUT_LIMITS, OVER_BUDGET_LIMITS]) {
+    const grantOut = summarizeToolPayload(grant, limits)
+    assert.deepEqual(googleGrantNeedsOf([{ type: 'tool-Bash', output: grantOut }]), ['sheets'])
+    assert.deepEqual(brokerKeyNeedsOf([{ type: 'tool-Bash', output: summarizeToolPayload(noKey, limits) }]), ['gemini'])
+  }
+  // Inside a structured result too (MCP content).
+  const nested = summarizeToolPayload({ content: [{ type: 'text', text: grant }] })
+  assert.deepEqual(googleGrantNeedsOf([{ type: 'tool-mcp', output: nested }]), ['sheets'])
+})
+
+// Keeping the end must not loosen any bound: the text kept per string, the JSON of the whole payload.
+test('summarizer: keeping the end stays within maxString and maxTotal', () => {
+  for (const limits of [AGENT_OUTPUT_LIMITS, OVER_BUDGET_LIMITS, API_KEY_OUTPUT_LIMITS, { maxString: 7, maxTotal: 64 }]) {
+    for (const length of [limits.maxString + 1, limits.maxString * 3, 200_000]) {
+      for (const text of ['x'.repeat(length), '"\n'.repeat(length), 'é😀'.repeat(length)]) {
+        const one = summarizeToolPayload(text, limits)
+        assert.ok(json(one).length <= limits.maxTotal, `json ${json(one).length} > ${limits.maxTotal}`)
+        if (typeof one === 'string' && CLIP_MARKER.test(one)) assert.ok(one.replace(CLIP_MARKER, '').length <= limits.maxString, `kept ${one.replace(CLIP_MARKER, '').length}`)
+        const many = summarizeToolPayload({ stdout: text, stderr: text, lines: [text, text] }, limits)
+        assert.ok(json(many).length <= limits.maxTotal, `json ${json(many).length} > ${limits.maxTotal}`)
+      }
+    }
+  }
 })
 
 test('summarizer: mixed arrays and objects stay within the total budget', () => {
@@ -185,6 +240,23 @@ test('transform: a turn with ~1,000 tool calls stays bounded as a whole; the ans
   assert.ok(json(firstOutput.output).length > OVER_BUDGET_LIMITS.maxTotal, `first output ${json(firstOutput.output).length}`)
   // The visible answer is never shortened.
   assert.equal((out.find(c => c.type === 'text-delta') as { delta: string }).delta, answer)
+})
+
+// A failed call's own text (a traceback, toolFailuresAsText) is bounded like an output and keeps its end.
+test('transform: a long errorText is bounded, keeps its end and counts toward the turn budget', async () => {
+  const errorText = 'Exit code 1\n' + 'x'.repeat(50_000) + '\nRuntimeError: [ACB_GOOGLE_GRANT:sheets]'
+  const out = await collect([{ type: 'tool-output-error', toolCallId: 'e', errorText, providerExecuted: true, dynamic: true }])
+  const limited = (out[0] as Extract<UIMessageChunk, { type: 'tool-output-error' }>).errorText
+  // Every assertion carries its message: without one, node:assert reads the test's source to make one, which stalls under tsx.
+  assert.ok(json(limited).length <= AGENT_OUTPUT_LIMITS.maxTotal, `errorText ${json(limited).length}`)
+  assert.ok(limited.startsWith('Exit code 1\n'), limited.slice(0, 40))
+  assert.ok(limited.endsWith('RuntimeError: [ACB_GOOGLE_GRANT:sheets]'), limited.slice(-60))
+  const spent = await collect([
+    { type: 'tool-output-error', toolCallId: 'a', errorText: 'y '.repeat(2_500), providerExecuted: true, dynamic: true },
+    { type: 'tool-output-available', toolCallId: 'b', output: 'z '.repeat(2_500), providerExecuted: true, dynamic: true },
+  ], { ...AGENT_STREAM_LIMITS, turnBudget: 1_000 })
+  const after = json((spent[1] as Extract<UIMessageChunk, { type: 'tool-output-available' }>).output).length
+  assert.ok(after <= OVER_BUDGET_LIMITS.maxTotal, `output after the budget ${after}`)
 })
 
 test('transform: consultation reference outputs stay parseable by referenceFromTool', async () => {

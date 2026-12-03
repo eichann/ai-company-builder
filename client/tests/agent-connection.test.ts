@@ -38,6 +38,14 @@ test('resume, effort and spawn are confined to Claude connection; title has no r
   assert.equal(typeof chat.options.spawnClaudeCodeProcess, 'function')
 })
 
+// The provider keeps only the head of a longer tool result (its default is 10,000): a failed command's last line — a
+// traceback's, a relay's `[ACB_GOOGLE_GRANT:…]` — was gone before the app's own limits, which keep the end (ui-stream-limits.ts).
+test('a chat turn lets the provider hand on tool results up to what the CLI shows the AI', () => {
+  const { connection, read } = capture()
+  connection.createChatModel({ workingDirectory: '/project' })
+  assert.equal(read().options.maxToolResultSize, 32_000)
+})
+
 test('progress summaries and the SDK message tap are on only when the chat server listens', async () => {
   const { connection, read } = capture()
   connection.createChatModel({ workingDirectory: '/project' })

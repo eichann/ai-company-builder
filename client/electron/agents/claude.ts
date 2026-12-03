@@ -193,6 +193,9 @@ export function watchClaudeCompaction(query: unknown, requestedTokens: number, c
   }).finally(() => clearTimeout(timer))
 }
 
+/** Longest tool result string the provider hands on whole (chat turns). */
+export const CLAUDE_TOOL_RESULT_CHARS = 32_000
+
 export function createClaudeConnection(config: ClaudeConnectionConfig, createModel = claudeCode): AgentConnection {
   return {
     id: 'claude-code',
@@ -616,6 +619,11 @@ export function createClaudeConnection(config: ClaudeConnectionConfig, createMod
           // start it stops, and the app follows the company's onUnavailable.
           ...(sandboxed && enforced ? { sandbox: enforced.sandbox } : {}),
           streamingInput: 'always',
+          // The provider keeps only the head of a tool result past this (default 10,000), so a failed command's last
+          // line — where a traceback or a relay's marker sits — was gone before the app's own limits, which keep the end
+          // too (ui-stream-limits.ts). The CLI shows the AI up to 30,000 characters of a command's output by default.
+          // Not higher: the AI SDK holds every result of a turn until it ends.
+          maxToolResultSize: CLAUDE_TOOL_RESULT_CHARS,
           // One-line progress for running subagents (task_progress.summary),
           // shown in the subagent row; see shared/agent-progress.ts.
           ...(onEvent ? { agentProgressSummaries: true } : {}),

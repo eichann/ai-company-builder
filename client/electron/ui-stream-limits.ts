@@ -1,4 +1,4 @@
-import { createUIMessageStreamResponse, type UIMessageChunk, type UIMessageStreamOptions, type UIMessage } from 'ai'
+import { createUIMessageStreamResponse, type TextStreamPart, type ToolSet, type UIMessageChunk, type UIMessageStreamOptions, type UIMessage } from 'ai'
 
 /**
  * Bounds the tool payloads (outputs, inputs, provider metadata) that leave the
@@ -15,7 +15,7 @@ import { createUIMessageStreamResponse, type UIMessageChunk, type UIMessageStrea
  *
  * The UI only ever shows tool output as text/JSON when a row is expanded, so
  * nothing visible is lost: binary content becomes a short descriptor, strings
- * are clipped with a marker, and nested structures are summarised within a
+ * keep their head and their end with a marker between, and nested structures are summarised within a
  * total budget — recursively, which is exactly what the provider does not do.
  *
  * Pure module (no Electron imports) so it can be unit tested.
@@ -132,14 +132,25 @@ function describeBinaryObject(obj: object): string | undefined {
   return undefined
 }
 
+function isHighSurrogate(code: number): boolean { return code >= 0xd800 && code <= 0xdbff }
+function isLowSurrogate(code: number): boolean { return code >= 0xdc00 && code <= 0xdfff }
+
+/** Share of a clipped string's kept characters taken from its end. */
+const TAIL_SHARE = 1 / 3
+
+/**
+ * Keeps `keep` characters of `value` (at most): its head and its end, with a marker in between.
+ * Errors put what matters last (a traceback's last line, a CLI's message), so the end survives.
+ * Neither cut splits a surrogate pair.
+ */
 function clip(value: string, keep: number): string {
-  let end = Math.max(0, keep)
-  // Do not split a surrogate pair.
-  if (end > 0 && end < value.length) {
-    const code = value.charCodeAt(end - 1)
-    if (code >= 0xd800 && code <= 0xdbff) end--
-  }
-  return `${value.slice(0, end)}…[truncated ${value.length - end} chars]`
+  const total = Math.max(0, keep)
+  let tail = Math.floor(total * TAIL_SHARE)
+  let head = total - tail
+  if (head > 0 && isHighSurrogate(value.charCodeAt(head - 1))) head--
+  if (tail > 0 && isLowSurrogate(value.charCodeAt(value.length - tail))) tail--
+  const tailText = tail > 0 ? value.slice(value.length - tail) : ''
+  return `${value.slice(0, head)}…[truncated ${value.length - head - tail} chars]…${tailText}`
 }
 
 /**
@@ -302,8 +313,9 @@ function outputLimitsFor(toolName: string | undefined, limits: StreamLimits, ove
 
 /**
  * Transform for a UI message stream that bounds every tool payload before it
- * reaches the renderer. `toolCallId`, `toolName`, state transitions,
- * `errorText`, and `parentToolCallId` in provider metadata pass through.
+ * reaches the renderer: inputs, outputs, a failed call's `errorText` and provider
+ * metadata. `toolCallId`, `toolName`, state transitions and `parentToolCallId`
+ * in provider metadata pass through.
  */
 export function limitToolPayloads(limits: StreamLimits = AGENT_STREAM_LIMITS): TransformStream<UIMessageChunk, UIMessageChunk> {
   const toolNames = new Map<string, string>()
@@ -347,6 +359,14 @@ export function limitToolPayloads(limits: StreamLimits = AGENT_STREAM_LIMITS): T
           controller.enqueue({ ...chunk, output })
           return
         }
+        case 'tool-output-error': {
+          // A failed call's own text (toolFailuresAsText) is as long as its output would have been.
+          const summary = summarizeToolPayload(chunk.errorText, overBudget() ? limits.overBudget : limits.output)
+          const errorText = typeof summary === 'string' ? summary : chunk.errorText
+          spend(errorText)
+          controller.enqueue({ ...chunk, errorText })
+          return
+        }
         default:
           controller.enqueue(chunk)
       }
@@ -355,15 +375,51 @@ export function limitToolPayloads(limits: StreamLimits = AGENT_STREAM_LIMITS): T
 }
 
 /**
+ * The text of a tool call that failed on the agent's side (a Claude Code command
+ * that exited with an error: its output, a traceback's last line included). The
+ * AI SDK hands a failed call's `error` to the same `onError` as a broken
+ * connection, so the chat server's `onError` cannot tell them apart; this marks
+ * the tool's own text so {@link limitedUIMessageStreamResponse} shows it (bounded
+ * like an output) while every other error keeps the caller's words.
+ */
+export class ToolFailureText extends Error {
+  constructor(readonly text: string) {
+    // Not the text: an `onError` that shows any Error's message must not show it unbounded or by accident.
+    super('A tool call failed')
+    this.name = 'ToolFailureText'
+  }
+}
+
+/**
+ * `streamText`'s `experimental_transform`: a provider-executed call's failure
+ * whose error is plain text becomes a {@link ToolFailureText}. Anything else (an
+ * object — Codex's failed item —, an `Error` from the app's own tools, a stream
+ * error) passes unchanged.
+ */
+export function toolFailuresAsText<TOOLS extends ToolSet>(): TransformStream<TextStreamPart<TOOLS>, TextStreamPart<TOOLS>> {
+  return new TransformStream<TextStreamPart<TOOLS>, TextStreamPart<TOOLS>>({
+    transform(part, controller) {
+      if (part.type === 'tool-error' && part.providerExecuted === true && typeof part.error === 'string') {
+        controller.enqueue({ ...part, error: new ToolFailureText(part.error) })
+        return
+      }
+      controller.enqueue(part)
+    },
+  })
+}
+
+/**
  * The chat server's response: `result.toUIMessageStream(...)` piped through
  * {@link limitToolPayloads}. Equivalent to `toUIMessageStreamResponse` apart
- * from the bounded tool payloads.
+ * from the bounded tool payloads and a failed call's own text
+ * ({@link toolFailuresAsText}, installed on the `streamText` call).
  */
 export function limitedUIMessageStreamResponse(
   result: { toUIMessageStream(options?: UIMessageStreamOptions<UIMessage>): ReadableStream<UIMessageChunk> },
   options: { ownsConversation: boolean; onError: (error: unknown) => string; inject?: ChunkInjector; label?: TransformStream<UIMessageChunk, UIMessageChunk> },
 ): Response {
-  const limited = result.toUIMessageStream({ sendReasoning: true, onError: options.onError })
+  const onError = (error: unknown) => error instanceof ToolFailureText ? error.text : options.onError(error)
+  const limited = result.toUIMessageStream({ sendReasoning: true, onError })
     .pipeThrough(limitToolPayloads(options.ownsConversation ? AGENT_STREAM_LIMITS : API_KEY_STREAM_LIMITS))
   // After the limits, so a call's plain-Japanese line (tool-display-stream.ts) is never clipped.
   const stream = options.label ? limited.pipeThrough(options.label) : limited
