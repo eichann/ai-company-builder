@@ -108,6 +108,10 @@ export function createOutsidePolls(deps: OutsidePollDeps) {
         }
         store.setPollCursor(plugin.connectorId, plugin.connectionId, poll, next, clock.now())
       }
+    } catch (err) {
+      // Thrown half-way (a store or the connector): a failed run, shown and tried again at the next `every`.
+      report.ended = 'failed'
+      throw err
     } finally {
       // Kept whatever the end (an empty page, a failure, a throw): the clock's next turn is counted from it, and the
       // admin sees a failure until a run ends well.
@@ -158,6 +162,8 @@ export function createOutsidePolls(deps: OutsidePollDeps) {
       running.add(companyId)
       let ran = 0
       try {
+        // Every due poll first, then the ones waiting longest (never run first): the cap defers, never starves one.
+        const due: Array<DuePoll & { plugin: ActivePlugin; found: Exclude<ReturnType<typeof pollOf>, string> }> = []
         const seen = new Set<string>()
         for (const pluginId of pluginIds) {
           const active = await plugins.active(companyId, pluginId)
@@ -167,18 +173,19 @@ export function createOutsidePolls(deps: OutsidePollDeps) {
           for (const poll of Object.keys(connectorManifest?.polls ?? {}).sort()) {
             // Two business plugins on one connector share its polls: each read once.
             const key = `${plugin.connectorId}\u0000${plugin.connectionId}\u0000${poll}`
-            if (seen.has(key) || ran >= POLLS_PER_TICK) continue
+            if (seen.has(key)) continue
             seen.add(key)
             const found = pollOf(companyId, plugin, poll)
             if (typeof found === 'string') continue
-            const every = settingDurationMinutes(found.declared.every)
-            if (every === null) continue
-            // Asked again under the lock (a restart or the admin's run in between): due only `every` after the last run.
+            const everyMinutes = settingDurationMinutes(found.declared.every)
+            if (everyMinutes === null) continue
             const last = handle.webhooks.pollRun(plugin.connectorId, plugin.connectionId, poll)
-            if (last && clock.nowMs() - Date.parse(last.polledAt) < every * 60_000) continue
-            await readPages(companyId, plugin, poll, found.declared, found.rules, CLOCK_POLL_PAGES)
-            ran++
+            due.push({ key, lastPolledAt: last?.polledAt ?? null, everyMinutes, plugin, found, poll })
           }
+        }
+        for (const d of pickDuePolls(due, clock.nowMs(), POLLS_PER_TICK)) {
+          await readPages(companyId, d.plugin, d.poll, d.found.declared, d.found.rules, CLOCK_POLL_PAGES)
+          ran++
         }
       } finally {
         running.delete(companyId)
@@ -189,3 +196,18 @@ export function createOutsidePolls(deps: OutsidePollDeps) {
 }
 
 export type OutsidePolls = ReturnType<typeof createOutsidePolls>
+
+/** A declared poll the clock may run: when it last ran (null: never) and its `every`. */
+export interface DuePoll { key: string; poll: string; lastPolledAt: string | null; everyMinutes: number }
+
+/**
+ * Which polls the clock runs now: those whose `every` has passed since their last run (any end), never-run first, then
+ * the longest waiting, at most `limit` — so a tick's cap defers a poll to the next tick and never starves it.
+ */
+export function pickDuePolls<T extends DuePoll>(polls: readonly T[], nowMs: number, limit: number): T[] {
+  const waited = (p: DuePoll) => (p.lastPolledAt === null ? Number.POSITIVE_INFINITY : nowMs - Date.parse(p.lastPolledAt))
+  return polls
+    .filter(p => p.lastPolledAt === null || waited(p) >= p.everyMinutes * 60_000)
+    .sort((a, b) => waited(b) - waited(a) || (a.key < b.key ? -1 : a.key > b.key ? 1 : 0))
+    .slice(0, limit)
+}

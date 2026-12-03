@@ -834,6 +834,18 @@ describe('the server clock reads the events list', () => {
     expect((await services.outsidePolls.run(owner, BUSINESS, 'events')).ok).toBe(true)
     vi.setSystemTime(Date.now() + 60_000)
     expect(await services.outsidePolls.runDue(CO)).toBe(0)
+    // Thrown half-way (here: the plugin check before a page): recorded as a failed run, shown, the error goes on.
+    vi.setSystemTime(Date.now() + 15 * 60_000 + 1000)
+    const realActive = services.plugins.active
+    const spy = vi.spyOn(services.plugins, 'active')
+      .mockImplementationOnce((...a: Parameters<typeof realActive>) => realActive.apply(services.plugins, a))
+      .mockImplementationOnce(async () => { throw new Error('store went away') })
+    await expect(services.outsidePolls.runDue(CO)).rejects.toThrow('store went away')
+    spy.mockRestore()
+    expect(await problem()).toBe('poll-failed')
+    vi.setSystemTime(Date.now() + 15 * 60_000 + 1000)
+    expect(await services.outsidePolls.runDue(CO)).toBe(1)
+    expect(await problem()).toBeNull()
     // Two at once (a slow tick and the next): one reads, the other does nothing.
     vi.setSystemTime(Date.now() + 15 * 60_000 + 1000)
     const both = await Promise.all([services.outsidePolls.runDue(CO), services.outsidePolls.runDue(CO)])

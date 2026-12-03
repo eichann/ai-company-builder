@@ -134,8 +134,10 @@ at a time (in memory; one server process). Read as `system`; every page asks `ac
 - **The server clock** (`runDue`, wired as the clock's `pollOutsideEvents`, before the routing on the same tick; no
   AI): the declared polls of the connectors that an enabled kind of work's business plugin uses, each when its `every`
   has passed since its last run, whatever that run's end (`outside_poll_runs`: `polled_at`, `ended`, kept by every run —
-  the admin's too — in a `finally`). At most `POLLS_PER_TICK` (2) polls a company a tick, `CLOCK_POLL_PAGES` (3) pages
-  each (the admin's run: `POLL_MAX_PAGES`): the clock awaits companies one after another. Nothing while the company's run
+  the admin's too — in a `finally`; a run that throws is kept as `failed`). At most `POLLS_PER_TICK` (2) polls a company
+  a tick, `CLOCK_POLL_PAGES` (3) pages each (the admin's run: `POLL_MAX_PAGES`): the clock awaits companies one after
+  another. Which ones (`pickDuePolls`): never-run first, then the longest waiting — the cap defers a poll, never starves
+  it (`tests/unit/outside-poll-schedule.test.ts`). Nothing while the company's run
   is going (the same lock). Two business plugins on one connector read its poll once.
 - **A failure is shown, never reset**: a run that ended `failed` or `cursor-expired` gives the route `problem:
   'poll-failed'` (the admin's 「外から届く知らせ」 says so) until a run ends otherwise; the clock tries again at the next
