@@ -4,8 +4,10 @@
  * a signal arrives (the sender's name goes on the 来た連絡, like a mail
  * sender's name) and when a thread is read (authors and `<@U…>` mentions).
  *
- * Only the names are kept (display name, real name, handle) — never a message
- * text, an address or anything else of the profile — and only in this process
+ * Only the names are kept (display name, real name, handle), with the user's
+ * workspace and whether it is a bot (`factsOf`: 「わたしの書き方に合わせる」 tells a
+ * DM's other side) — never a message text, an address or anything else of the
+ * profile — and only in this process
  * (a restart forgets it). Looked up
  * with the member's own token (`users:read` comes with every Slack grant),
  * else the company's bot. A failed lookup is not cached (asked again next time).
@@ -60,23 +62,30 @@ export interface SlackNamesDeps {
 
 export function createSlackNames(deps: SlackNamesDeps) {
   /** `names`: every name Slack holds for the user, the shown one first (never empty). */
-  const cache = new Map<string, { names: string[]; at: number }>()
+  const cache = new Map<string, { names: string[]; team: string | null; isBot: boolean; at: number }>()
 
   /** The user's names in this company's workspace (empty when Slack would not say). */
-  async function lookUp(companyId: string, slackUserId: string, asMember: string | null): Promise<string[]> {
-    if (!USER_RE.test(slackUserId)) return []
+  async function entryOf(companyId: string, slackUserId: string, asMember: string | null): Promise<{ names: string[]; team: string | null; isBot: boolean } | null> {
+    if (!USER_RE.test(slackUserId)) return null
     const key = `${companyId}\n${slackUserId}`
     const now = deps.clock.nowMs()
     const hit = cache.get(key)
-    if (hit && now - hit.at < SLACK_NAME_TTL_MS) return hit.names
+    if (hit && now - hit.at < SLACK_NAME_TTL_MS) return hit
     const req = { method: 'users.info', params: { user: slackUserId }, write: false, operation: 'users.info' }
-    let names = asMember ? namesOfAnswer(await deps.slack.userCall(companyId, asMember, { ...req, scope: 'users:read' })) : []
-    if (names.length === 0) names = namesOfAnswer(await deps.slack.botCall(companyId, asMember, req))
-    if (names.length === 0) return []
+    let answer = asMember ? await deps.slack.userCall(companyId, asMember, { ...req, scope: 'users:read' }) : null
+    let names = answer ? namesOfAnswer(answer) : []
+    if (names.length === 0) { answer = await deps.slack.botCall(companyId, asMember, req); names = namesOfAnswer(answer) }
+    if (names.length === 0 || !answer?.ok || !isObj(answer.json.user)) return null
+    const user = answer.json.user
+    const entry = { names, team: typeof user.team_id === 'string' && /^T[A-Z0-9]{2,30}$/.test(user.team_id) ? user.team_id : null, isBot: user.is_bot === true, at: now }
     cache.delete(key)
-    cache.set(key, { names, at: now })
+    cache.set(key, entry)
     if (cache.size > CACHE_MAX) cache.delete(cache.keys().next().value as string)
-    return names
+    return entry
+  }
+
+  async function lookUp(companyId: string, slackUserId: string, asMember: string | null): Promise<string[]> {
+    return (await entryOf(companyId, slackUserId, asMember))?.names ?? []
   }
 
   return {
@@ -99,6 +108,19 @@ export function createSlackNames(deps: SlackNamesDeps) {
      * for a reply's `@name` (`slack-chat.ts`). Empty when Slack would not say.
      */
     namesOf: lookUp,
+
+    /**
+     * The user's workspace and whether Slack says it is a bot (null: Slack would not say). `cachedFacts` answers
+     * without asking (so a caller can count its new lookups).
+     */
+    async factsOf(companyId: string, slackUserId: string, asMember: string | null): Promise<{ team: string | null; isBot: boolean } | null> {
+      const e = await entryOf(companyId, slackUserId, asMember)
+      return e ? { team: e.team, isBot: e.isBot } : null
+    },
+    cachedFacts(companyId: string, slackUserId: string): { team: string | null; isBot: boolean } | null {
+      const hit = cache.get(`${companyId}\n${slackUserId}`)
+      return hit && deps.clock.nowMs() - hit.at < SLACK_NAME_TTL_MS ? { team: hit.team, isBot: hit.isBot } : null
+    },
   }
 }
 

@@ -87,7 +87,7 @@ async function call(user: string | null, method: string, path: string, body?: un
   const text = await res.text()
   let json: Json = null
   try { json = JSON.parse(text) } catch { /* a page */ }
-  return { status: res.status, body: json, text }
+  return { status: res.status, body: json, text, headers: res.headers }
 }
 const person = (user: string, method: string, path: string, body?: unknown) => call(user, method, `/api/companies/${CO}${path}`, body)
 
@@ -173,6 +173,8 @@ beforeAll(async () => {
     ] },
     { teamId: 'T0DIV', channel: 'D0NEVER', messages: [{ ts: slackTs(1), user: 'U0SATO', text: 'SLACK-MARK-NEVER' }] },
   ]
+  // How Slack's search describes the Slack Connect channel (its own DMs and channels: not shared).
+  seed.channelInfo = { [SHARED_CHANNEL]: { isExtShared: true } }
   slack = createFakeSlack(seed)
   slackServer = serve({ fetch: slack.app.fetch, port: 0, hostname: '127.0.0.1' })
   await new Promise(r => setTimeout(r, 50))
@@ -506,7 +508,8 @@ describe('a Slack reply into the thread', () => {
 describe('「わたしの書き方に合わせる」: the member\'s own sent mail, handed to their PC', () => {
   it('only with their own 受信を読む: their own words, 身内 / よそ by the company\'s domain, the quoted part cut off', async () => {
     const sources = await person('th-sato', 'GET', '/me/writing-sources')
-    expect(sources.body.data.sources).toEqual([{ connectorId: 'google', label: 'Google Workspace', readable: true }, { connectorId: 'slack', label: 'Slack', readable: true }])
+    // Slack could also read her own messages of the last months once she adds that permission (not granted yet).
+    expect(sources.body.data.sources).toEqual([{ connectorId: 'google', label: 'Google Workspace', readable: true }, { connectorId: 'slack', label: 'Slack', readable: true, history: 'not-granted' }])
     // The reply ACB sent for her (「確かめて送る」 above) sits in her Sent label like her own: never a sample.
     const acbSent = google.sent.find(m => m.threadId === 'thmail0001')!
     google.deliver({
@@ -572,6 +575,61 @@ describe('「わたしの書き方に合わせる」: the member\'s own sent mai
       await on()
     }
     expect((await person('th-sato', 'GET', '/me/writing-sources/slack/samples')).status).toBe(200)
+  })
+})
+
+describe('「わたしの書き方に合わせる」: Slack\'s history read (自分が送ったメッセージを探す)', () => {
+  const after = new Date(Date.now() - 30 * 86_400_000).toISOString().slice(0, 10)
+  const history = (page = '1') => person('th-sato', 'GET', `/me/writing-sources/slack/history?after=${after}&page=${page}`)
+
+  it('not granted: the route says only the history is off and nothing is searched', async () => {
+    slack.searches.length = 0
+    const r = await history()
+    expect([r.status, r.body.code]).toEqual([409, 'WRITING_HISTORY_OFF'])
+    expect(slack.searches).toEqual([])
+  })
+
+  it('granted: one fixed search of her own messages; hers only, no name of a person or channel, ACB\'s reply never, no-store', async () => {
+    await allowSlack('th-sato', 'U0SATO', ['read', 'reply', 'own_history'])
+    const sources = await person('th-sato', 'GET', '/me/writing-sources')
+    expect(sources.body.data.sources.find((s: Json) => s.connectorId === 'slack').history).toBe('on')
+    slack.searches.length = 0
+    const r = await history()
+    expect(r.status, r.text).toBe(200)
+    expect(r.headers.get('cache-control')).toBe('no-store')
+    expect(slack.searches).toEqual([{ query: `from:<@U0SATO> after:${after}`, sort: 'timestamp', sort_dir: 'desc', count: '100', page: '1' }])
+    const samples = r.body.data.samples.map((x: Json) => [x.audience, x.text])
+    expect(samples).toContainEqual(['outside', 'SLACK-MARK-OUT 承知しました、確認します。'])
+    expect(samples).toContainEqual(['inside', 'SLACK-MARK-IN りょうかいです〜 @Slack の人 にも共有します'])
+    for (const mark of ['THEIR-MARK', 'SLACK-MARK-JOIN', 'SLACK-MARK-BOT', '確認して返します', '二宮']) expect(r.text).not.toContain(mark)
+    // A conversation's key, never its id.
+    for (const s of r.body.data.samples) expect(s.place).toMatch(/^[0-9a-f]{16}$/)
+    expect(r.text).not.toContain(SATO_DM)
+    expect(r.body.data).toMatchObject({ connectorId: 'slack', next: null })
+  })
+
+  it('turned off for her account: refused with nothing searched, and on again', async () => {
+    const off = await person('th-sato', 'PUT', '/me/writing-history', { on: false })
+    expect(off.status, off.text).toBe(200)
+    expect(off.body.data.sources.find((s: Json) => s.connectorId === 'slack').history).toBe('off')
+    slack.searches.length = 0
+    expect((await history()).body.code).toBe('WRITING_HISTORY_OFF')
+    expect(slack.searches).toEqual([])
+    expect((await person('th-sato', 'PUT', '/me/writing-history', { on: true })).status).toBe(200)
+    expect((await history()).status).toBe(200)
+  })
+
+  it('Slack busy: 429 with how long to wait, never shorter than Slack said; bad input 400 before Slack is asked', async () => {
+    slack.faults.searchRateLimited = 1
+    slack.faults.retryAfter = 40
+    const r = await history()
+    expect([r.status, r.body.code, r.body.retryAfterSeconds]).toEqual([429, 'WRITING_SOURCE_BUSY', 40])
+    expect(r.headers.get('retry-after')).toBe('40')
+    slack.searches.length = 0
+    for (const q of ['?after=yesterday&page=1', `?after=${after}&page=0`, `?after=${after}`]) {
+      expect((await person('th-sato', 'GET', `/me/writing-sources/slack/history${q}`)).body.code).toBe('WRITING_HISTORY_BAD')
+    }
+    expect(slack.searches).toEqual([])
   })
 })
 

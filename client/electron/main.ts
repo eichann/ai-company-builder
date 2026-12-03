@@ -1149,9 +1149,12 @@ registerAuthIpc(ipc, {
     drivePlayers.closeAll()
     // …nor be shown とまり on this one's role.
     tomariGate.forget()
+    // A writing-style making still reading this account's messages (or summarizing them) stops at once.
+    writingStyles.signedOut()
   },
   onSignedIn: userId => {
     tomariGate.forget()
+    writingStyles.signedOut()
     agentControl.eventSender.sessionStarted()
     browser.signedIn(userId)
     browserPlans.context.advance()

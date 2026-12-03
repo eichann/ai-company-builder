@@ -13,7 +13,7 @@
 import { describe, expect, it } from 'vitest'
 import {
   audiencesToSummarize, chooseWritingStyle, looksPersonal, parseKeptWritingStyle, parseWritingStyle, parseWritingStyleSet, writingPhraseProblem,
-  writingStyleStale, WRITING_STYLE_METHOD, WRITING_STYLE_MIN_SAMPLES, type KeptWritingStyle, type WritingSample, type WritingStyle,
+  writingStyleStale, WRITING_STYLE_METHOD, WRITING_STYLE_MIN_SAMPLES, pickWritingSamples, writingFacts, WRITING_PICK_CHARS, WRITING_PICK_MAX, WRITING_PICK_TEXT_MAX, type KeptWritingStyle, type WritingSample, type WritingStyle,
 } from '../../shared/core/writing-style'
 
 const style = (over: Partial<WritingStyle> = {}): WritingStyle => ({
@@ -108,5 +108,40 @@ describe('which summary', () => {
     // The method survives the file; an older app that rewrites it without the field makes it old again (safe).
     expect(parseKeptWritingStyle(JSON.parse(JSON.stringify(kept({}, '2026-12-01T00:00:00Z'))))?.method).toBe(WRITING_STYLE_METHOD)
     expect(parseKeptWritingStyle({ ...kept({}, '2026-12-01T00:00:00Z'), method: 'x' })?.method).toBeUndefined()
+  })
+})
+
+describe('choosing what the AI reads (pickWritingSamples) and the counts over all (writingFacts)', () => {
+  const at = (i: number) => new Date(Date.parse('2026-10-01T00:00:00Z') + i * 3_600_000).toISOString()
+  const s = (text: string, i: number, place?: string): WritingSample => ({ text, at: at(i), audience: 'inside', ...(place ? { place } : {}) })
+
+  it('the same text at most twice; at most 5 from one conversation, the newest kept', () => {
+    const repeated = Array.from({ length: 50 }, (_, i) => s('了解です！', i))
+    expect(pickWritingSamples(repeated).map(x => x.text)).toEqual(['了解です！', '了解です！'])
+    const busy = Array.from({ length: 30 }, (_, i) => s(`返事 ${i}`, i, 'busy'))
+    const picked = pickWritingSamples([...busy, s('別の場所', 1, 'quiet')])
+    expect(picked.filter(x => x.place === 'busy').map(x => x.text)).toEqual(['返事 25', '返事 26', '返事 27', '返事 28', '返事 29'])
+    expect(picked.map(x => x.text)).toContain('別の場所')
+  })
+
+  it('every length is represented, spread over time, at most 40 and 16,000 characters, each cut at 600', () => {
+    const pool = [
+      ...Array.from({ length: 300 }, (_, i) => s(`短い ${i}`, i)),
+      s('中くらいの長さの返事です。'.repeat(4), 400),
+      s('長'.repeat(1000), 500),
+    ]
+    const picked = pickWritingSamples(pool)
+    expect(picked.length).toBeLessThanOrEqual(WRITING_PICK_MAX)
+    expect(picked.some(x => Array.from(x.text).length >= 30 && Array.from(x.text).length <= 150)).toBe(true)
+    expect(picked.find(x => x.text.startsWith('長'))?.text).toHaveLength(WRITING_PICK_TEXT_MAX)
+    // Spread over time: the oldest and the newest short ones are both read.
+    expect(picked.map(x => x.text)).toEqual(expect.arrayContaining(['短い 0', '短い 299']))
+    const huge = Array.from({ length: 60 }, (_, i) => s(`${'あ'.repeat(590)}${i}`, i))
+    expect(pickWritingSamples(huge).reduce((n, x) => n + Array.from(x.text).length, 0)).toBeLessThanOrEqual(WRITING_PICK_CHARS)
+  })
+
+  it('counts over the whole pool, numbers only', () => {
+    const f = writingFacts([s('了解です。', 1), s('ありがとう！🙏', 2), s('明日\nよろしく', 3), s(':pray: 助かります', 4)])
+    expect(f).toEqual({ count: 4, medianLength: 7, withEmoji: 0.5, withExclamation: 0.25, withLineBreak: 0.25, endsWithPeriod: 0.25 })
   })
 })

@@ -2,7 +2,7 @@
 // after it (the browser does the rest; asked again every 3 s for up to 2 min), and 「あとで」.
 import { useCallback, useRef, useState } from 'react'
 import { GOOGLE_OPENED_TEXT, type GoogleFeature, type MyGoogle } from '../../../../shared/google'
-import { SLACK_OPENED_TEXT, type MySlack } from '../../../../shared/slack'
+import { SLACK_HISTORY_OPENED_TEXT, SLACK_OPENED_TEXT, type MySlack } from '../../../../shared/slack'
 import { SLACK_SETUP_FEATURES } from '../../../../../shared/core/slack'
 import { useInterval } from '../../../shared/hooks/useInterval'
 import { googlePermissionKey as googleKey } from '../../../shared/lib/googlePermission'
@@ -16,7 +16,7 @@ type Waiting =
   | { service: 'google'; asked: GoogleFeature[]; before: string; until: number }
   | { service: 'slack'; before: string; until: number }
 
-const slackKey = (s: MySlack | null) => (s ? `${s.connected}|${s.status}|${s.features.join()}` : '')
+const slackKey = (s: MySlack | null) => (s ? `${s.connected}|${s.status}|${s.features.join()}|${s.ownHistory?.granted ?? ''}` : '')
 
 /** `onConnected`: a connection just changed after the browser (the writing-style check makes its summaries again). */
 export function useConnectTools(companyId: string, onConnected?: () => void) {
@@ -91,6 +91,22 @@ export function useConnectTools(companyId: string, onConnected?: () => void) {
     }
   }, [companyId, slack])
 
+  /**
+   * 「Slack で許可を足す」 for 「わたしの書き方に合わせる」: only 自分が送ったメッセージを探す (the server adds what is already
+   * allowed). Declined or refused by Slack (its app not set up for it yet): nothing changes and today's way goes on.
+   */
+  const addSlackHistory = useCallback(async () => {
+    setBusy(true)
+    try {
+      const r = await connectSlack(companyId, ['own_history'])
+      if (!r.success) { setMessage(r.error); return }
+      setMessage(SLACK_HISTORY_OPENED_TEXT)
+      setWaiting({ service: 'slack', before: slackKey(slack), until: Date.now() + WAIT_MS })
+    } finally {
+      setBusy(false)
+    }
+  }, [companyId, slack])
+
   /** 「あとで」 / closing the first-run screen: what is offered now is not offered by itself again. */
   const later = useCallback(async () => {
     await Promise.all([
@@ -99,5 +115,5 @@ export function useConnectTools(companyId: string, onConnected?: () => void) {
     ])
   }, [companyId, google, slack])
 
-  return { loadRef, loaded, google, slack, message, busy, waiting: waiting !== null, connectGoogle, connectSlack: connectSlackNow, later }
+  return { loadRef, loaded, google, slack, message, busy, waiting: waiting !== null, connectGoogle, connectSlack: connectSlackNow, addSlackHistory, later }
 }

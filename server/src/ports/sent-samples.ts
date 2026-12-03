@@ -44,9 +44,34 @@ export interface AcbSend {
 /** Every send ACB made as the member through `role` that started at or after `sinceMs` (oldest first). */
 export type AcbSendsOf = (companyId: string, userId: string, sinceMs: number) => AcbSend[]
 
+/** A history read's one page (the connector's own messages of the member, newest first, already filtered). */
+export type SentHistoryRead =
+  | { ok: true; samples: WritingSample[]; next: number | null; total: number | null }
+  | {
+    ok: false
+    /**
+     * not-allowed: the reading itself is not allowed (its summaries go); history-off: only the history's own
+     * permission is missing or turned off (the PC reads the newest as before); busy: try again after `retryAfterSeconds`.
+     */
+    reason: 'not-allowed' | 'history-off' | 'unavailable' | 'busy'
+    retryAfterSeconds?: number
+  }
+
+/** The history read's own permission, for a member who can read now: granted and on, granted and off, not granted. */
+export type SentHistoryState = 'on' | 'off' | 'not-granted'
+
 export interface SentSamplesReader {
   /** Whether the member's own permission lets this read now (decided locally where possible). */
   readable(companyId: string, userId: string): Promise<boolean>
+  /**
+   * Optional: the member's own messages of the last months, one page at a time (a connector that can search them).
+   * `afterDay` (YYYY-MM-DD) is clamped by the connector to its own limit; `page` 1….
+   */
+  history?(companyId: string, userId: string, q: { afterDay: string; page: number }): Promise<SentHistoryRead>
+  /** Optional, with `history`: the state of its permission (null: the member cannot read through this connector now). */
+  historyState?(companyId: string, userId: string): Promise<SentHistoryState | null>
+  /** Optional, with `history`: the member turns its permission on / off for their account (false: not granted). */
+  setHistory?(companyId: string, userId: string, on: boolean): Promise<boolean>
   /** The member's newest sent messages (newest first, at most `max`), each with whom it went to. */
   recentSent(companyId: string, userId: string, max: number): Promise<SentSamplesRead>
   /** Whether the other side of a thread is all inside the company; null when it cannot tell. */

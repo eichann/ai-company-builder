@@ -1885,7 +1885,7 @@ preload connectGoogle : (companyId: string, features: ("minutes" | "mail" | "dri
 preload connectGoogleAll -> invoke google:connectAll($0)
 preload connectGoogleAll : (companyId: string) => Promise<GoogleConnectResult>
 preload connectSlack -> invoke slack:connect($0, $1)
-preload connectSlack : (companyId: string, features: ("read" | "reply" | "notices")[]) => Promise<SlackConnectResult>
+preload connectSlack : (companyId: string, features: ("read" | "reply" | "notices" | "own_history")[]) => Promise<SlackConnectResult>
 preload continueStep -> invoke pluginSteps:continue($0, $1, $2)
 preload continueStep : (companyId: string, recordId: string, companyRoot?: string | undefined) => Promise<PluginStepContinueResult>
 preload continueTomari -> invoke tomari:continue($0, $1)
@@ -2471,7 +2471,7 @@ preload setPrivateFolderMembers : (companyId: string, scopeId: string, input: Se
 preload setServerUrl -> invoke config:setServerUrl($0)
 preload setServerUrl : (url: string) => Promise<boolean>
 preload setSlackFeature -> invoke slack:setFeature($0, $1, $2)
-preload setSlackFeature : (companyId: string, feature: "read" | "reply" | "notices", on: boolean) => Promise<SlackStatusResult>
+preload setSlackFeature : (companyId: string, feature: "read" | "reply" | "notices" | "own_history", on: boolean) => Promise<SlackStatusResult>
 preload setTomariMemoLine -> invoke tomari:setMemoLine($0, $1, $2)
 preload setTomariMemoLine : (companyId: string, lineId: string, text: string) => Promise<TomariScreenView | null>
 preload setTomariOnScreen -> invoke tomari:onScreen($0)

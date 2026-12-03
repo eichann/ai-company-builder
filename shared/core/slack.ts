@@ -15,9 +15,19 @@
  * - `notices` 大事な知らせを Slack の DM で受け取る (sent by the company's bot;
  *             needs no scope beyond knowing who the member is, so it is on with
  *             any grant until the member turns it off)
+ * - `own_history` 自分が送ったメッセージを探す（書き方のため） (`search:read`, 2026-12-03): asked only of a member
+ *             who turned 「返事の下書きを、わたしの書き方に合わせる」 on; used for one fixed search only — the member's
+ *             own messages of the last 3 months (writing-style.md "Slack's history read")
  */
-export const SLACK_FEATURES = ['read', 'reply', 'notices'] as const
+export const SLACK_FEATURES = ['read', 'reply', 'notices', 'own_history'] as const
 export type SlackFeature = typeof SLACK_FEATURES[number]
+
+/**
+ * The features released apps know (`MySlack.features` / `featuresOff` list only these): an older app prints every
+ * listed feature by its own label table and would show 「undefined」 for a new one. A later feature is answered in a
+ * field of its own (`MySlack.ownHistory`).
+ */
+export const SLACK_LISTED_FEATURES: readonly SlackFeature[] = ['read', 'reply', 'notices']
 
 /**
  * What 「Slack でつなぐ」 on 「仕事の道具をつなぐ」 asks for (and the settings'

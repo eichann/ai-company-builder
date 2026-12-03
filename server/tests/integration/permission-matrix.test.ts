@@ -719,6 +719,8 @@ const MATRIX: Row[] = [
   r('GET /api/records-ai/threads/:recordId', () => ({ path: '/api/records-ai/threads/interaction-nosuch01' }), [401, 401, 401, 401, 401, 401], 'a session is not a record token'),
   // 「返事の下書きを、わたしの書き方に合わせる」: the member's own sent messages, only through a connector serving a role now.
   r('GET /api/companies/:companyId/me/writing-sources', w => ({ path: `${C(w)}/me/writing-sources` }), MEMBERS, 'the member\'s own sources (none while nothing is connected)'),
+  r('GET /api/companies/:companyId/me/writing-sources/:connectorId/history', w => ({ path: `${C(w)}/me/writing-sources/nosuch/history?after=2026-11-01&page=1` }), [404, 404, 404, 404, 404, 401], 'no connector serves a role with the capability in this company'),
+  r('PUT /api/companies/:companyId/me/writing-history', w => ({ path: `${C(w)}/me/writing-history`, body: {} }), [400, 400, 400, 400, 404, 401], 'the member\'s own history permission: on must be given'),
   r('GET /api/companies/:companyId/me/writing-sources/:connectorId/samples', w => ({ path: `${C(w)}/me/writing-sources/nosuch/samples` }), [404, 404, 404, 404, 404, 401], 'no connector serves a role with the capability in this company'),
   // Webhooks (webhooks.md): owners and admins manage it; the mouth itself is public, its secret the proof.
   r('GET /api/companies/:companyId/webhook-endpoints', w => ({ path: `${C(w)}/webhook-endpoints` }), [200, 200, 403, 403, 404, 401]),
@@ -1130,6 +1132,7 @@ const CROSS: CrossRow[] = [
  * other route with a parameter beyond the company must have a CROSS row.
  */
 const NOT_OBJECT_IDS: Record<string, string> = {
+  'GET /api/companies/:companyId/me/writing-sources/:connectorId/history': 'a connector name: only the connector serving a role in this company now, read with the caller\'s own permission (writing-samples.test.ts)',
   'GET /api/companies/:companyId/me/writing-sources/:connectorId/samples': 'a connector name: only the connector serving a role in this company now, read with the caller\'s own permission (writing-samples.test.ts)',
   'GET /api/companies/:companyId/me/plugin-steps/consultations/:conversationId': "the caller's own consultation id, looked up only among their own bindings in this company; anyone else's is null (plugin-steps.test.ts)",
   'GET /api/oauth/:provider/callback': 'a provider name, not an object: the company comes from the state, found only inside it (member-oauth.test.ts)',

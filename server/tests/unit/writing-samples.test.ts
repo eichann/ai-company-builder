@@ -20,7 +20,7 @@ import { describe, expect, it, vi } from 'vitest'
 import { resolveRole, type RoleCandidate, type RoleServing } from '../../shared/core/connector-roles'
 import { audienceOfAddresses, createGoogleSentSamples, ownWords } from '../../src/services/google-writing'
 import { createWritingSamples } from '../../src/services/writing-samples'
-import { createSlackSentSamples, parseSlackRef } from '../../src/services/slack-writing'
+import { createSlackSentSamples, notASample, parseSlackRef, slackSampleText } from '../../src/services/slack-writing'
 import { createAcbSends, sentByAcb } from '../../src/services/acb-sends'
 import type { AcbSend } from '../../src/ports/sent-samples'
 import type { MailMessage, MailReader, MailSummary } from '../../src/ports/mail'
@@ -100,6 +100,18 @@ describe('the core asks the role, never a tool', () => {
     const r = await ws.samples(member(), 'mailco')
     expect(r.ok ? null : [r.kind, r.body.code]).toEqual(['conflict', 'WRITING_SOURCE_NOT_READABLE'])
     expect(mail.sent).not.toHaveBeenCalled()
+  })
+
+  it('the history turned off reaches a connector not serving now (turned off by an admin meanwhile); on only the serving ones', async () => {
+    const roles = rolesOf({ 'co-a': [{ connectorId: 'chatco', servings: [{ role: 'chat', operations: ['receive', 'reply'], capabilities: ['sent_samples'] }], usable: false }] })
+    const ws = createWritingSamples({ roles, labelOf: id => id })
+    const set = vi.fn(async () => true)
+    ws.register('chatco', reader({ setHistory: set }))
+    expect((await ws.setHistory(member(), { on: true })).ok).toBe(true)
+    expect(set).not.toHaveBeenCalled()
+    expect((await ws.setHistory(member(), { on: false })).ok).toBe(true)
+    expect(set).toHaveBeenCalledWith('co-a', 'u-sato', false)
+    expect(await ws.setHistory(member(), { on: 'yes' })).toMatchObject({ ok: false, kind: 'bad-request' })
   })
 
   it('a thread\'s key is the serving connector and its judgement; none without one', async () => {
@@ -395,5 +407,113 @@ describe('what ACB sent as the member, from the real repository (acb-sends.ts)',
     expect(sentByAcb(sends, { id: 'anything', place: 'th-x', atMs: Date.parse(TS) + 3_600_000 })).toBe(true)
     expect(sentByAcb(sends, { id: 'anything', place: 'th-x', atMs: Date.parse(TS) + 25 * 3_600_000 })).toBe(false)
     expect(sentByAcb(sends, { id: 'anything', place: 'th-x', atMs: Date.parse(TS) - 2 * 60_000 })).toBe(false)
+  })
+})
+
+describe('Slack\'s history read (自分が送ったメッセージを探す)', () => {
+  const NOW = Date.parse('2026-12-03T00:00:00Z')
+  const ts = (minutesAgo: number) => `${Math.floor(NOW / 1000) - minutesAgo * 60}.000100`
+  const SCOPES = ['im:history', 'mpim:history', 'channels:history', 'groups:history', 'users:read', 'users:read.email', 'search:read']
+  type Match = Record<string, unknown>
+  function historyReader(opts: { matches?: Match[]; pages?: number; scopes?: string[]; off?: string[]; reads?: boolean; acb?: AcbSend[]; facts?: Record<string, { team: string | null; isBot: boolean } | null> } = {}) {
+    const calls: Array<{ method: string; params: Record<string, string>; scope: string }> = []
+    const userCall = vi.fn(async (_c: string, _u: string, req: { method: string; params: Record<string, string>; scope: string }) => {
+      calls.push(req)
+      return { ok: true as const, json: { messages: { matches: opts.matches ?? [], paging: { page: Number(req.params.page), pages: opts.pages ?? 1, total: (opts.matches ?? []).length } } } }
+    })
+    const looked: string[] = []
+    const grant = { status: 'active', scopes: opts.scopes ?? SCOPES, featuresOff: opts.off ?? [], accountEmail: 'sato@div.example' }
+    const r = createSlackSentSamples({
+      slack: { userCall } as never,
+      companyData: { forCompany: () => ({ connectors: { grant: () => grant }, inbox: { recentSourceRefs: () => [] } }) } as never,
+      slackData: { forCompany: () => ({ app: () => ({ teamId: 'T0DIV', enabled: true }), slackUserOfEmail: () => 'U0SATO' }) } as never,
+      readsIncoming: () => opts.reads ?? true,
+      acbSends: () => opts.acb ?? [],
+      nowMs: () => NOW,
+      names: {
+        cachedFacts: () => null,
+        factsOf: async (_c: string, id: string) => { looked.push(id); return opts.facts?.[id] ?? null },
+      },
+      placeOf: ch => `place-of-${ch}`,
+      setOwnHistory: () => true,
+    })
+    return { r, calls, looked }
+  }
+  const channel = (id: string, over: Match = {}): Match => ({ id, is_im: false, is_ext_shared: false, is_org_shared: false, name: `name-${id}`, ...over })
+  const match = (text: string, ch: Match, over: Match = {}): Match => ({ type: 'message', user: 'U0SATO', ts: ts(5), text, channel: ch, ...over })
+
+  it('asks Slack exactly one search — her own messages after a day within 92 days — and keeps only what she posted', async () => {
+    const { r, calls } = historyReader({ matches: [match('了解です！', channel('C0GEN')), match('他人の発言', channel('C0GEN'), { user: 'U0TWO' }), match('ボットです', channel('C0GEN'), { bot_id: 'B1' })] })
+    const page = await r.history!('co', 'u', { afterDay: '2020-01-01', page: 1 })
+    expect(calls).toEqual([expect.objectContaining({
+      method: 'search.messages', scope: 'search:read',
+      params: { query: 'from:<@U0SATO> after:2026-09-02', sort: 'timestamp', sort_dir: 'desc', count: '100', page: '1' },
+    })])
+    expect(page).toEqual({ ok: true, samples: [{ text: '了解です！', at: new Date(Number(ts(5)) * 1000).toISOString(), audience: 'inside', place: 'place-of-C0GEN' }], next: null, total: 3 })
+    // A later day is kept as asked.
+    await r.history!('co', 'u', { afterDay: '2026-11-01', page: 2 })
+    expect(calls[1].params.query).toBe('from:<@U0SATO> after:2026-11-01')
+  })
+
+  it('身内 / よそ by the conversation; a shared one of another kind, a missing flag, a bot or an unknown DM partner left out', async () => {
+    const { r, looked } = historyReader({
+      matches: [
+        match('CHANNEL inside', channel('C0IN')),
+        match('CONNECT outside', channel('C0EXT', { is_ext_shared: true })),
+        match('GRID left out', channel('C0ORG', { is_org_shared: true })),
+        match('NOFLAG left out', { id: 'C0NOFLAG', is_im: false }),
+        match('DM colleague', { id: 'D0A', is_im: true, user: 'U0TWO' }),
+        match('DM guest', { id: 'D0B', is_im: true, user: 'U0GUEST' }),
+        match('DM bot', { id: 'D0C', is_im: true, user: 'U0BOT' }),
+        match('DM slackbot', { id: 'D0D', is_im: true, user: 'USLACKBOT' }),
+        match('DM unknown', { id: 'D0E', is_im: true, user: 'U0WHO' }),
+        // An Enterprise Grid shared DM: left out even with a colleague of the workspace on the other side.
+        match('GRID DM left out', { id: 'D0F', is_im: true, user: 'U0TWO', is_org_shared: true }),
+      ],
+      facts: { U0TWO: { team: 'T0DIV', isBot: false }, U0GUEST: { team: 'T0OTHER', isBot: false }, U0BOT: { team: 'T0DIV', isBot: true }, U0WHO: null },
+    })
+    const page = await r.history!('co', 'u', { afterDay: '2026-11-01', page: 1 })
+    expect(page.ok && page.samples.map(s => [s.text, s.audience])).toEqual([
+      ['CHANNEL inside', 'inside'], ['CONNECT outside', 'outside'], ['DM colleague', 'inside'], ['DM guest', 'outside'],
+    ])
+    expect(looked).not.toContain('USLACKBOT')
+  })
+
+  it('a reply ACB posted for her, and around a send whose ts is not known, is never a sample', async () => {
+    const { r } = historyReader({
+      matches: [match('ACB POSTED', channel('C0A'), { ts: ts(1) }), match('IN WINDOW', channel('C0B'), { ts: ts(10) }), match('HERS', channel('C0C'), { ts: ts(10) })],
+      acb: [{ id: ts(1), place: 'C0A', startedAt: new Date(NOW).toISOString() }, { id: null, place: 'C0B', startedAt: new Date(NOW - 30 * 60_000).toISOString() }],
+    })
+    const page = await r.history!('co', 'u', { afterDay: '2026-11-01', page: 1 })
+    expect(page.ok && page.samples.map(s => s.text)).toEqual(['HERS'])
+  })
+
+  it('no name of a person or a channel in a sample; a command, links only or mostly code is not one', () => {
+    expect(slackSampleText('<@U0TWO|田中> さん <#C0SECRET|極秘案件> の件、<https://x.example/deal/9|見積書> を見ました &amp; OK')).toBe('@Slack の人 さん #チャンネル の件、（リンク） を見ました & OK')
+    expect(slackSampleText('<!here> <!subteam^S1|@営業部> どうぞ')).toBe('@here  どうぞ')
+    expect(notASample('/remind me 9am')).toBe(true)
+    expect(notASample('@Slack の人 （リンク）')).toBe(true)
+    expect(notASample('```\nconst a = 1\nconst b = 2\n```\nok')).toBe(true)
+    expect(notASample('了解です')).toBe(false)
+  })
+
+  it('without the permission, with it off, or without 読む: nothing searched', async () => {
+    for (const [opts, reason] of [[{ scopes: SCOPES.filter(s => s !== 'search:read') }, 'history-off'], [{ off: ['own_history'] }, 'history-off'], [{ reads: false }, 'not-allowed'], [{ off: ['read'] }, 'not-allowed']] as const) {
+      const { r, calls } = historyReader(opts)
+      expect(await r.history!('co', 'u', { afterDay: '2026-11-01', page: 1 }), JSON.stringify(opts)).toEqual({ ok: false, reason })
+      expect(calls).toEqual([])
+    }
+    expect(await historyReader({ off: ['own_history'] }).r.historyState!('co', 'u')).toBe('off')
+    expect(await historyReader({ scopes: SCOPES.filter(s => s !== 'search:read') }).r.historyState!('co', 'u')).toBe('not-granted')
+    expect(await historyReader({ reads: false }).r.historyState!('co', 'u')).toBeNull()
+  })
+
+  it('pages up to 20; a page beyond is never asked', async () => {
+    const { r, calls } = historyReader({ pages: 50 })
+    expect(await r.history!('co', 'u', { afterDay: '2026-11-01', page: 19 })).toMatchObject({ ok: true, next: 20 })
+    expect(await r.history!('co', 'u', { afterDay: '2026-11-01', page: 20 })).toMatchObject({ ok: true, next: null })
+    expect(await r.history!('co', 'u', { afterDay: '2026-11-01', page: 21 })).toEqual({ ok: false, reason: 'unavailable' })
+    expect(calls).toHaveLength(2)
+    expect(await historyReader({ pages: 3 }).r.history!('co', 'u', { afterDay: '2026-11-01', page: 3 })).toMatchObject({ ok: true, next: null })
   })
 })

@@ -71,8 +71,20 @@ does not expire and is what the vault keeps in the refresh token's place; an ans
 Features (`shared/core/slack.ts` `SLACK_FEATURES`) → user scopes (always with `users:read`,
 `users:read.email`): `read` 自分あての DM とメンションを読む = `im:history`, `mpim:history`,
 `channels:history`, `groups:history`; `reply` 返事を送る = `chat:write`; `notices` 大事な知らせを DM で
-受け取る = none more (the bot sends; on with any grant until the member turns it off). A feature
-counts only when all its scopes are granted (`slackFeaturesOf`).
+受け取る = none more (the bot sends; on with any grant until the member turns it off); `own_history`
+自分が送ったメッセージを探す（書き方のため） = `search:read` (2026-12-03, `writing-style.md` "Slack's history read": asked
+only from the writing check, never at the first connection). A feature counts only when all its scopes are granted
+(`slackFeaturesOf`). **`MySlack.features` / `featuresOff` / `seen` list only `SLACK_LISTED_FEATURES`** (read, reply,
+notices): a released app prints each listed feature by its own table and would show 「undefined」; `own_history` is
+`MySlack.ownHistory { granted, on }` (additive).
+
+**What a member's token may call is decided by the method** (`USER_METHODS`: `conversations.history` /
+`conversations.replies` → the `read` scopes, `chat.postMessage` → `chat:write`, `users.info` → `users:read`,
+`search.messages` → `search:read`): the scope the caller names must be one of its method's, else `bad-method` and nothing
+is sent (the token carries every scope granted; a caller could otherwise label a search `users:read` — Codex design
+review 2026-12-03). `search.messages` also needs `own_history` not off (`feature-off`) and passes `ownSearchProblem`
+(`bad-search`), and is paced (`SEARCH_LIMITS`; Slack's 429 `Retry-After` is kept for the workspace). A 429 result carries
+`retryAfterSeconds`.
 
 ## `slack-connector.ts`
 
@@ -155,8 +167,8 @@ its text the same way, after the cut. The mentions above are decided on the appr
 ## The member's own messages (`services/slack-writing.ts`, `writing-style.md`)
 
 The `chat` serving declares `sent_samples`: for 「わたしの書き方に合わせる」 the member's own newest Slack messages are read,
-with the `read` scopes only (no `search:read`, no `*:read`), from the DMs and threads the inbox took in for them, and
-handed to their PC; 身内 / よそ by the authors' workspace; a reply ACB posted for them (its `(channel, ts)`, or around a
+with the `read` scopes (no `*:read`), from the DMs and threads the inbox took in for them, and handed to their PC — or, with
+`own_history`, one fixed search of their own messages of the last 92 days (`history`, `writing-style.md`); 身内 / よそ by the authors' workspace; a reply ACB posted for them (its `(channel, ts)`, or around a
 send whose ts is not known: `services/acb-sends.ts`) is never one. Nothing stored or logged. The thread read marks each message
 `external` (another workspace than the app's `team_id`) for the summary key.
 
@@ -164,7 +176,8 @@ send whose ts is not known: `services/acb-sends.ts`) is never one. Nothing store
 
 `nameOf(companyId, slackUserId, asMember)`: `users.info` with the member's token (`users:read`
 comes with every grant), else the company's bot; the display name, else the real name, else the
-handle (≤ 100, one line). `namesOf`: all three (the shown one first), for a reply's `@name`.
+handle (≤ 100, one line). `factsOf` / `cachedFacts`: the same answer's `team_id` and `is_bot` (a DM's
+other side for the writing style's history read), kept with the names. `namesOf`: all three (the shown one first), for a reply's `@name`.
 **Kept in memory only, a day per company + Slack user** (≤ 5,000 users, oldest out; a failed lookup
 is not kept): only the names, never a text, address or anything else of the profile. A thread's
 author whom `users.info` does not answer (a Slack Connect guest) is shown by the `user_profile` on

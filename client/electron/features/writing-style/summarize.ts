@@ -10,7 +10,7 @@ import { oneShotUnavailable, runOneShotText, type OneShotTextRequest } from '../
 import {
   phrasesSeenTwice, readWritingStyleAnswer, WRITING_STYLE_DEVELOPER_INSTRUCTIONS, WRITING_STYLE_SYSTEM_PROMPT, writingStyleInput,
 } from '../../../shared/writing-style'
-import type { WritingSample, WritingStyle } from '../../../../shared/core/writing-style'
+import type { WritingFacts, WritingSample, WritingStyle } from '../../../../shared/core/writing-style'
 
 export const WRITING_STYLE_TIMEOUT_MS = 120_000
 
@@ -33,7 +33,7 @@ const CLI_MESSAGES = {
 export function createWritingSummarizer(deps: WritingSummarizerDeps) {
   const adapter = deps.adapter ?? runOneShotText
   const log = deps.log ?? console
-  return async (samples: readonly WritingSample[], signal: AbortSignal): Promise<WritingStyle | null> => {
+  return async (samples: readonly WritingSample[], signal: AbortSignal, facts?: WritingFacts): Promise<WritingStyle | null> => {
     const { authMode, apiKey } = deps.settings()
     // A stored value the app does not know runs Claude Code, as it always did.
     const agent: AgentId = isAgentId(authMode) ? authMode : 'claude-code'
@@ -47,7 +47,7 @@ export function createWritingSummarizer(deps: WritingSummarizerDeps) {
     const timer = setTimeout(stop, WRITING_STYLE_TIMEOUT_MS)
     try {
       const raw = await adapter(agent, {
-        job: 'writingStyle', system: WRITING_STYLE_SYSTEM_PROMPT, input: writingStyleInput(samples), signal: controller.signal, host,
+        job: 'writingStyle', system: WRITING_STYLE_SYSTEM_PROMPT, input: writingStyleInput(samples, facts), signal: controller.signal, host,
         timeoutMs: WRITING_STYLE_TIMEOUT_MS, maxOutputTokens: 1200, cliMessages: CLI_MESSAGES, instructions: WRITING_STYLE_DEVELOPER_INSTRUCTIONS,
       })
       const style = readWritingStyleAnswer(raw)
