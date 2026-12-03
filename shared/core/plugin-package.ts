@@ -135,6 +135,12 @@ function flowProblems(manifest: PluginManifest, owned: Record<string, TypeDefini
     named.add(step.procedure.default)
     if (step.tools.includes('plugin_operations') && !manifest.uses) errors.push(`手順「${name}」: plugin_operations は、つなぎ先を使う業務のプラグイン（connector のあるもの）だけの道具です`)
   }
+  // A kind of work's procedure (outside-works.md "The procedure") is a step file of the package too.
+  for (const [name, work] of Object.entries(manifest.uses?.works ?? {})) {
+    if (work.procedure === undefined) continue
+    if (!stepFiles.includes(work.procedure)) errors.push(`仕事「${name}」の手順書 ${work.procedure} が包みにありません`)
+    named.add(work.procedure)
+  }
   for (const f of stepFiles) if (!named.has(f)) errors.push(`${f} はどの手順（steps）からも使われていません`)
   for (const [i, p] of (manifest.upgrade?.at ?? []).entries()) point(`upgrade の at の ${i + 1} 番目`, p)
   const ui = manifest.ui

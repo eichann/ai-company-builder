@@ -31,6 +31,7 @@ works:
     version_input: based_on_version  # the write's required `kind: id` input carrying the version the draft was made from
     stale: { regenerate: [THREAD_CHANGED], stop: [THREAD_REPLIED, THREAD_CLOSED] }   # the write's refusal codes
     start_on: [mail_arrived]         # optional: the connector's events that start one (each with `subject` as a required id field)
+    procedure: steps/reply.md        # optional: the AI's procedure, a step file of the package ("The procedure")
 ```
 
 Closed choices and plain names only (owner rule §8-1). Combined into the manifest's `works`. `combineUse` also refuses a
@@ -140,6 +141,18 @@ the emergency stop are the run core's.
   true / false as they are, a text 1–2000 characters. The server still checks every value against the plugin
   installed at the write (a declaration changed after the claim: refused there → `needs_person`). Tests: the
   integration test "the write's inputs" and "listed for its responsible member…", `client/tests/outside-work-runs.test.ts`.
+- **The procedure** (2026-12-03): a kind may name `procedure: steps/<name>.md` (`WorkUse.procedure`, a step file of the
+  business plugin's package — the package is refused when it is missing; `plugin-package.ts`). The run is pinned to it
+  at its first claim (`runSubjects.resolve` → `ai_runs.procedure.pin`, `{ source: 'plugin', pluginId, version,
+  fingerprint }` of the business plugin installed then); a claim again of the same run keeps it, and is refused (409
+  `PROCEDURE_UNAVAILABLE`) once the pin is not the installed version — a work is short, so no older version is kept on
+  the shelf for it (the operator's stop already refuses through `active()`). The claim answers `procedureFile`; the app
+  reads that file of the pinned version from the package it keeps (`procedures.ts`) and puts it after the fixed lines
+  of the first message (it adds no tool and turns no outside text into instructions). Declared but not readable here
+  → nothing starts, `PROCEDURE_NOT_HERE` (temporary). A kind without one: the fixed lines only. Not yet: a company's
+  Skill in its place (owner decision 2026-12-03: the plugin's only, first). Tests: the integration test "its run is
+  pinned to the plugin's procedure…", `tests/unit/plugin-works.test.ts` "a kind of work's procedure",
+  `client/tests/outside-work-runs.test.ts` (mutation-checked).
 - **Listed and claimed** (`GET /me/outside-work-turns`, `POST /outside-work-claims { workId, deviceId, conversationId }`):
   only a work **an event started** (a person's work is their consultation's), `open`, the caller its responsible member,
   on the current connection, its kind still declared, the member (person and AI) allowed its read; no run held now

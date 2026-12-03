@@ -442,6 +442,11 @@ export interface WorkUse {
    * subject as a required `id` field of the same name. Empty: only a person starts one.
    */
   startOn: string[]
+  /**
+   * The AI's procedure for such a work: a `steps/<name>.md` of the package (2026-12-03, outside-works.md "The
+   * procedure"). Absent: the app's fixed first message only. Optional: manifests parsed before it lack it.
+   */
+  procedure?: string
 }
 
 export interface OperationUse {

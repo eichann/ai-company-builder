@@ -11,15 +11,16 @@ import { PLUGIN_FIXTURES } from '../helpers/plugin-packages'
 const CONNECTOR = readFileSync(join(PLUGIN_FIXTURES, 'sample-inbox', 'plugin.yaml'), 'utf8')
 const BUSINESS = readFileSync(join(PLUGIN_FIXTURES, 'sample-inbox-desk', 'plugin.yaml'), 'utf8')
 const TYPES = { inquiry: readFileSync(join(PLUGIN_FIXTURES, 'sample-inbox-desk', 'types', 'inquiry.md'), 'utf8') }
+const STEPS = { 'steps/reply.md': readFileSync(join(PLUGIN_FIXTURES, 'sample-inbox-desk', 'steps', 'reply.md'), 'utf8') }
 
-function combine(business = BUSINESS, connector = CONNECTOR) {
+function combine(business = BUSINESS, connector = CONNECTOR, steps: Record<string, string> = STEPS) {
   const c = parsePluginManifest(connector)
-  const b = validatePluginPackage({ manifest: business, types: TYPES })
+  const b = validatePluginPackage({ manifest: business, types: TYPES, steps })
   if (!c.ok) return { ok: false as const, errors: c.errors }
   if (!b.ok) return { ok: false as const, errors: b.errors }
   return combineUse(b.value, c.value)
 }
-const errorsOf = (business: string, connector = CONNECTOR) => { const r = combine(business, connector); return r.ok ? [] : r.errors }
+const errorsOf = (business: string, connector = CONNECTOR, steps: Record<string, string> = STEPS) => { const r = combine(business, connector, steps); return r.ok ? [] : r.errors }
 
 describe('works', () => {
   it('the fixture combines into its kinds of work', () => {
@@ -28,6 +29,7 @@ describe('works', () => {
     expect(r.ok && r.value.manifest.works?.reply).toEqual({
       label: '返事の下書き', subject: 'thread_ref', read: 'read_thread', version: 'thread_version', write: 'create_draft',
       versionInput: 'based_on_version', stale: { regenerate: ['THREAD_CHANGED'], stop: ['THREAD_REPLIED', 'THREAD_CLOSED'] }, startOn: ['mail_arrived'],
+      procedure: 'steps/reply.md',
     })
   })
 
@@ -65,5 +67,22 @@ describe('works', () => {
     expect(errorsOf(BUSINESS.replace('stop: [THREAD_REPLIED, THREAD_CLOSED]', 'stop: [THREAD_CHANGED]')).join()).toMatch(/重ねない/)
     expect(errorsOf(BUSINESS.replace('    label: 返事の下書き\n', '    label: 返事の下書き\n    when: urgent\n')).length).toBeGreaterThan(0)
     expect(errorsOf(BUSINESS.replace('contract: 3', 'contract: 2')).join()).toMatch(/works/)
+  })
+})
+
+describe("a kind of work's procedure", () => {
+  it('is a steps/<name>.md the package carries; without one the work has none; an unused step file is still refused', () => {
+    expect(errorsOf(BUSINESS)).toEqual([])
+    // The file the procedure names must be in the package.
+    expect(errorsOf(BUSINESS, CONNECTOR, {}).join()).toMatch(/仕事「reply」の手順書 steps\/reply.md が包みにありません/)
+    // Only a step file's name: no other folder, no path out of it.
+    expect(errorsOf(BUSINESS.replace('procedure: steps/reply.md', 'procedure: ../reply.md')).join()).toMatch(/procedure は/)
+    expect(errorsOf(BUSINESS.replace('procedure: steps/reply.md', 'procedure: docs/reply.md')).join()).toMatch(/procedure は/)
+    // Without the key: no procedure, and the file it named is then a step file nothing uses.
+    const without = BUSINESS.replace('    procedure: steps/reply.md\n', '')
+    expect(errorsOf(without, CONNECTOR, {})).toEqual([])
+    expect(errorsOf(without).join()).toMatch(/steps\/reply.md はどの手順/)
+    const r = combine(without, CONNECTOR, {})
+    expect(r.ok && r.value.manifest.works?.reply.procedure).toBeUndefined()
   })
 })
