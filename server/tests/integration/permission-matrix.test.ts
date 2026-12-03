@@ -868,6 +868,7 @@ const MATRIX: Row[] = [
   r('GET /api/companies/:companyId/me/outside-work-turns', w => ({ path: `${C(w)}/me/outside-work-turns` }), [200, 200, 200, 200, 404, 401], 'the member\'s own works only'),
   r('POST /api/companies/:companyId/outside-work-claims', w => ({ path: `${C(w)}/outside-work-claims`, body: {} }), [400, 400, 400, 400, 404, 401]),
   r('GET /api/companies/:companyId/outside-work-routes', w => ({ path: `${C(w)}/outside-work-routes` }), [200, 200, 403, 403, 404, 401]),
+  r('GET /api/companies/:companyId/outside-work-counts', w => ({ path: `${C(w)}/outside-work-counts` }), [200, 200, 403, 403, 404, 401]),
   r('PUT /api/companies/:companyId/plugins/:pluginId/works/:work/route', w => ({ path: `${C(w)}/plugins/no-such-plugin/works/reply/route`, body: {} }), [400, 400, 403, 403, 404, 401]),
   r('POST /api/companies/:companyId/outside-works/:workId/close', w => ({ path: `${C(w)}/outside-works/nosuch/close` }), [404, 404, 404, 404, 404, 401]),
   r('POST /api/companies/:companyId/outside-works/:workId/reconcile', w => ({ path: `${C(w)}/outside-works/nosuch/reconcile` }), [404, 404, 404, 404, 404, 401]),

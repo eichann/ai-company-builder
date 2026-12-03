@@ -125,6 +125,7 @@ import { createPluginService } from './services/plugins'
 import { createPluginCalls } from './services/plugin-calls'
 import { createOutsideWorks } from './services/outside-works'
 import { createOutsidePolls } from './services/outside-polls'
+import { createOutsideWorkCounts } from './services/outside-work-counts'
 import { createPluginConnector } from './services/plugin-connector'
 import { hubspotWire } from './adapters/crm-hubspot'
 import { createPluginImportService } from './services/plugin-import'
@@ -663,6 +664,8 @@ export function createServices(conn: Database.Database, brokerCipher: BrokerCiph
     log: (message, err, context) => logError('outside-works', message, err, context),
     claimRun: (member, body, appBuild) => aiRuns.claimOutsideWork(member, body, appBuild),
   })
+  // How the outside works ended, per kind and day (outside-works.md "The outcome counts"): read only.
+  const outsideWorkCounts = createOutsideWorkCounts({ ...shared, plugins })
   // The connector's events list, read by the server into the same receipts as the webhook endpoint's (outside-works.md).
   const outsidePolls = createOutsidePolls({
     ...shared, plugins, shelf: pluginShelf, connector: pluginConnector, pluginsListening: companyId => outsideWorks.pluginsListening(companyId),
@@ -909,6 +912,7 @@ export function createServices(conn: Database.Database, brokerCipher: BrokerCiph
     pluginOperations,
     pluginCalls,
     outsideWorks,
+    outsideWorkCounts,
     outsidePolls,
     pluginMappingCheck,
     approvals,

@@ -22,6 +22,7 @@ import { describeError } from '@/lib/errors'
 import { formatDateTime } from '@/lib/format'
 import { useQuery } from '@/lib/use-query'
 import { OUTSIDE_WORK_DAILY_CAP_MAX } from '../../../../shared/core/ai-runs'
+import { OutcomeCounts } from './outcome-counts'
 import { SecretOnce } from './secret-once'
 
 export const ENDPOINT_PROBLEM_TEXT: Record<string, string> = {
@@ -92,6 +93,11 @@ export function OutsidePage() {
               <RouteRow key={`${r.pluginId}:${r.work}:${r.responsibleUserId}:${r.enabled}:${r.dailyCap}`} route={r} members={members.data ?? []}
                 onSaved={(next) => routes.setData(() => next)} />
             ))}
+      </section>
+
+      <section className="space-y-2" aria-label="仕事の結末">
+        <h2 className="text-title">この2週間の結末</h2>
+        <OutcomeCounts companyId={companyId} />
       </section>
 
       <section className="space-y-2" aria-label="届いた知らせ">

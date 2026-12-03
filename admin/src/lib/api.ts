@@ -77,6 +77,7 @@ import {
   webhookEndpointsSchema,
   webhookEndpointSchema,
   webhookCreatedSchema,
+  outsideWorkCountsSchema,
   outsideWorkRoutesSchema,
   outsideWorksSchema,
   privateFolderSchema,
@@ -1712,7 +1713,7 @@ const JOB_READS = { headers: { [JOB_SCHEMAS_HEADER]: ADMIN_JOB_SCHEMAS.join(',')
 // 外から届く知らせ (owners / admins; webhooks.md, outside-works.md)
 // ---------------------------------------------------------------------------
 
-export type { OutsideWorkRouteView, OutsideWorkView } from '../../../shared/types/outside-works'
+export type { OutsideWorkCountsView, OutsideWorkRouteView, OutsideWorkView } from '../../../shared/types/outside-works'
 export type { OutsideEventView, WebhookEndpointCreated, WebhookEndpointView, WebhookEndpointsAnswer } from '../../../shared/types/webhooks'
 
 const outsideBase = (companyId: string) => `/api/companies/${enc(companyId)}`
@@ -1736,6 +1737,8 @@ export const outsideApi = {
   setRoute: (companyId: string, pluginId: string, work: string, body: { responsibleUserId: string; enabled: boolean; dailyCap?: number }) =>
     getData(`${outsideBase(companyId)}/plugins/${enc(pluginId)}/works/${enc(work)}/route`, outsideWorkRoutesSchema, { method: 'PUT', body }),
   works: (companyId: string) => getData(`${outsideBase(companyId)}/outside-works?scope=all`, outsideWorksSchema),
+  /** How each kind's works ended, per company day, as they stand now (never a person). */
+  counts: (companyId: string, days = 14) => getData(`${outsideBase(companyId)}/outside-work-counts?days=${days}`, outsideWorkCountsSchema),
 }
 
 export const jobsApi = {

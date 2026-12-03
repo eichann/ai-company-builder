@@ -9,6 +9,7 @@
  *     POST /plugins/:pluginId/polls/:poll/run                   owners / admins: read the connector's events list now
  *     GET  /outside-works?scope=mine|all                        the member's own works (as responsible) / every work (owners / admins)
  *     GET  /outside-work-routes                                 owners / admins: who each kind's events go to
+ *     GET  /outside-work-counts?days=                           owners / admins: how each kind's works ended, per day (outside-work-counts.ts)
  *     PUT  /plugins/:pluginId/works/:work/route { responsibleUserId, enabled }   owners / admins
  *     GET  /me/outside-work-turns                               the member's event-started works their PC may run now
  *     POST /outside-work-claims { workId, deviceId, conversationId }   their app claims one (the run core, subject `outside-work`)
@@ -25,7 +26,7 @@ import { aiActs, aiReads, companyMember, serviceBody, type CompanyEnv, type Reco
 import { aiActor } from './record-ai-auth'
 import { refusal } from './respond'
 
-const { outsideWorks, outsidePolls } = services
+const { outsideWorks, outsideWorkCounts, outsidePolls } = services
 
 function answer<T>(c: Context, result: Outcome<T>) {
   c.header('Cache-Control', 'no-store')
@@ -54,6 +55,9 @@ outsideWorksRoute.post('/outside-work-claims', companyMember, serviceBody, async
 outsideWorksRoute.get('/outside-works', companyMember, (c) => answer(c, outsideWorks.list(c.var.member, c.req.query('scope'))))
 
 outsideWorksRoute.get('/outside-work-routes', companyMember, async (c) => answer(c, await outsideWorks.routes(c.var.member)))
+
+// How the event-started works ended, per kind and company day, as they stand now (owners / admins; never a person).
+outsideWorksRoute.get('/outside-work-counts', companyMember, async (c) => answer(c, await outsideWorkCounts.counts(c.var.member, c.req.query('days'))))
 
 outsideWorksRoute.put('/plugins/:pluginId/works/:work/route', companyMember, serviceBody, async (c) =>
   answer(c, await outsideWorks.setRoute(c.var.member, c.req.param('pluginId'), c.req.param('work'), c.var.body)))

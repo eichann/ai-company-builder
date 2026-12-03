@@ -216,6 +216,26 @@ the emergency stop are the run core's.
   with nothing drafted → `needs_person`; a temporary failure listed again; a person's close refuses the renew and the
   read; a lease run out lists it again) — mutation-checked; permission matrix rows + `CROSS` (`xBody`).
 
+## The outcome counts (`services/outside-work-counts.ts`, `GET /outside-work-counts?days=`, owners / admins)
+
+How the event-started works made on each company day ended **as they stand now** (a later change moves an earlier
+day's count; the page says so), per kind of work, for 1–31 days (default 14; else 400). Read only, `no-store`; a
+member 403. Rows from `outsideWorks.outcomeFacts` (event works only, the newest `days × OUTSIDE_WORK_DAILY_CAP_MAX` of
+each kind; whether a run was ever claimed by an `EXISTS` bound to the company and the work) → the one classifier
+`shared/core/outside-work-outcomes.ts` `outsideWorkOutcome`: outcomes `done` / `to_person` / `stopped` / `waiting`
+(the part later lanes may share) and **observed** reasons — `not_taken` (the wait passed with no run claimed),
+`no_draft_in_time`, `run_ended_without_draft`, `refused` (an outside code), `result_unknown`, `handled_outside` (a
+declared `stale.stop` code), `kept_moving`, and `no_reason` (no record of why — never counted as a refusal). A closed
+work counts by the state it was closed from (`closed_from`, kept by 「片付け」 since 2026-12-03; an open one an owner /
+admin closed: `to_person` / `no_reason`), so turning a plugin off or changing its declaration never changes how an old
+work is counted; one closed before that falls back to the kind's declaration as known now, and to `no_reason` when the
+plugin does not run. Never a person, a subject or a body in the answer. **Not under the small-group floor**
+(owner decision 2026-12-03): each kind has one responsible member, but an owner / admin already sees every work with
+its responsible member in 「外から届く知らせ」, so a count adds nothing about a person; the page says the numbers are for
+changing the system (keeping the PC open, the procedure), never for judging a person. Tests:
+`tests/unit/outside-work-outcomes.test.ts`, the integration test "the outcome counts" (mutation-checked), the permission
+matrix row, `admin-contract.test.ts` (`OutsideCounts`), `admin/tests/outside.test.tsx`.
+
 ## The admin console (「外から届く知らせ」, `admin/src/components/outside/`, `/companies/:id/outside`, owners / admins)
 
 The endpoints (create one per installed plugin, the URL and the secret shown once — `SecretOnce`, gone when closed —,
