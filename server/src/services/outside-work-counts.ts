@@ -47,7 +47,7 @@ export function createOutsideWorkCounts(deps: OutsideWorkCountsDeps) {
       const dayList = Array.from({ length: days }, (_, i) => companyNow(todayStart - (days - 1 - i) * DAY_MS + DAY_MS / 2, DEFAULT_COMPANY_TIME_ZONE).slice(0, 10))
       const since = new Date(companyTimeMs(`${dayList[0]}T00:00`, DEFAULT_COMPANY_TIME_ZONE)).toISOString()
       const rows = companyData.forCompany(member.companyId).outsideWorks.outcomeFacts(since, days * OUTSIDE_WORK_DAILY_CAP_MAX)
-      const kinds = new Map<string, OutsideWorkCountsView['kinds'][number] & { stopCodes: readonly string[] }>()
+      const kinds = new Map<string, OutsideWorkCountsView['kinds'][number] & { stopCodes: readonly string[] | null }>()
       for (const r of rows) {
         const key = `${r.pluginId}\u0000${r.work}`
         let kind = kinds.get(key)
@@ -55,7 +55,7 @@ export function createOutsideWorkCounts(deps: OutsideWorkCountsDeps) {
           // Its label and declared stop codes from the plugin as it runs now (a plugin not running: its name, no stop codes).
           const active = await plugins.active(member.companyId, r.pluginId)
           const declared = active.ok ? own(active.plugin.manifest.works, r.work) : undefined
-          kind = { pluginId: r.pluginId, work: r.work, label: declared?.label ?? r.work, total: {}, byDay: {}, stopCodes: declared?.stale.stop ?? [] }
+          kind = { pluginId: r.pluginId, work: r.work, label: declared?.label ?? r.work, total: {}, byDay: {}, stopCodes: declared ? declared.stale.stop : null }
           kinds.set(key, kind)
         }
         const { outcome, reason } = outsideWorkOutcome(r, kind.stopCodes)

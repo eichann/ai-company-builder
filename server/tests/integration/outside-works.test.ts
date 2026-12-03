@@ -1036,6 +1036,12 @@ describe('the outcome counts', () => {
     })
     expect(reply.byDay['2026-12-10']).toEqual({ done: { drafted: 1 }, to_person: { not_taken: 1, no_draft_in_time: 1 } })
     expect(r.value.kinds.find((x: Json) => x.work === 'follow_up').total).toEqual({ to_person: { refused: 1 } })
+    // 「片付け」 keeps the state it closed from: a stop stays a stop even once the declaration is no longer known.
+    const stoppedThen = work('stopped', 'THREAD_CLOSED', today, { claimed: true })
+    expect((await works().close(owner, stoppedThen)).ok).toBe(true)
+    expect((db.prepare('SELECT closed_from FROM outside_works WHERE company_id = ? AND id = ?').get(CO, stoppedThen) as Json).closed_from).toBe('stopped')
+    const after = await services.outsideWorkCounts.counts(owner, '2')
+    expect(after.value.kinds.find((x: Json) => x.work === 'reply').total.stopped).toEqual({ handled_outside: 2 })
     // Nothing about a person or a subject in the answer.
     expect(JSON.stringify(r.value)).not.toMatch(/ow-holder|T-count/)
     // Owners / admins only; days a whole number 1–31.

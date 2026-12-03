@@ -41,4 +41,17 @@ describe('outsideWorkOutcome', () => {
     // A state this build does not know (shown as stopped elsewhere).
     expect(of('archived', 'X')).toEqual({ outcome: 'stopped', reason: 'no_reason' })
   })
+
+  it('a closed work counts by the state it was closed from, whatever the plugin declares now or whether it runs', () => {
+    const closed = (closedFrom: string, stopCode: string | null, stops: readonly string[] | null) => outsideWorkOutcome({ state: 'closed', stopCode, claimed: true, closedFrom }, stops)
+    // Stopped on the outside's side, then the plugin was turned off (its declaration not known now): still a stop.
+    expect(closed('stopped', 'INQUIRY_REPLIED', null)).toEqual({ outcome: 'stopped', reason: 'handled_outside' })
+    expect(closed('stopped', 'INQUIRY_REPLIED', [])).toEqual({ outcome: 'stopped', reason: 'handled_outside' })
+    expect(closed('needs_person', 'INVALID_INPUT', null)).toEqual({ outcome: 'to_person', reason: 'refused' })
+    expect(closed('needs_person', 'DRAFT_WAIT_OVER', null)).toEqual({ outcome: 'to_person', reason: 'no_draft_in_time' })
+    // An open work an owner / admin closed: a person has it, no reason.
+    expect(closed('open', null, STOPS)).toEqual({ outcome: 'to_person', reason: 'no_reason' })
+    // Closed before the state was kept, the declaration not known: no reason, never a refusal.
+    expect(outsideWorkOutcome({ state: 'closed', stopCode: 'INQUIRY_REPLIED', claimed: false, closedFrom: null }, null)).toEqual({ outcome: 'to_person', reason: 'no_reason' })
+  })
 })

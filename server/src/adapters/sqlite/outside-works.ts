@@ -130,8 +130,8 @@ export function sqliteOutsideWorkRepository(conn: Database.Database, companyId: 
           ORDER BY w.created_at, w.id LIMIT ?`).all(companyId, createdBefore, companyId, limit) as WorkDbRow[]).map(workOf)
     },
     outcomeFacts(createdSince, perKind) {
-      const rows = conn.prepare(`SELECT plugin_id AS pluginId, work, created_at AS createdAt, state, stop_code AS stopCode, claimed FROM (
-          SELECT w.plugin_id, w.work, w.created_at, w.state, w.stop_code,
+      const rows = conn.prepare(`SELECT plugin_id AS pluginId, work, created_at AS createdAt, state, stop_code AS stopCode, closed_from AS closedFrom, claimed FROM (
+          SELECT w.plugin_id, w.work, w.created_at, w.state, w.stop_code, w.closed_from,
             EXISTS (SELECT 1 FROM ai_runs r WHERE r.company_id = ? AND r.subject_kind = 'outside-work' AND r.record_id = w.id) AS claimed,
             ROW_NUMBER() OVER (PARTITION BY w.plugin_id, w.work ORDER BY w.created_at DESC, w.id DESC) AS n
           FROM outside_works w WHERE w.company_id = ? AND w.event_id IS NOT NULL AND w.created_at >= ?
@@ -154,7 +154,7 @@ export function sqliteOutsideWorkRepository(conn: Database.Database, companyId: 
         .all(companyId, filter.responsibleUserId ?? null, filter.responsibleUserId ?? null, states, states, filter.startedByEvent ? 1 : 0, limit) as WorkDbRow[]).map(workOf)
     },
     close(id, from, by, at) {
-      return conn.prepare(`UPDATE outside_works SET state = 'closed', closed_by = ?, closed_at = ?, updated_at = ? WHERE company_id = ? AND id = ? AND state = ? AND attempt = ?`)
+      return conn.prepare(`UPDATE outside_works SET state = 'closed', closed_from = state, closed_by = ?, closed_at = ?, updated_at = ? WHERE company_id = ? AND id = ? AND state = ? AND attempt = ?`)
         .run(by, at, at, companyId, id, from.state, from.attempt).changes === 1
     },
     settleWrite(id, state, code, at) {

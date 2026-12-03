@@ -84,6 +84,8 @@ export function migrateOutsideWorkEvents(conn: Database.Database): void {
   if (!works.has('event_id')) conn.exec('ALTER TABLE outside_works ADD COLUMN event_id TEXT')
   if (!works.has('closed_by')) conn.exec('ALTER TABLE outside_works ADD COLUMN closed_by TEXT')
   if (!works.has('closed_at')) conn.exec('ALTER TABLE outside_works ADD COLUMN closed_at TEXT')
+  // The state a work was closed from (2026-12-03, the outcome counts): a closed work keeps how it had ended.
+  if (!works.has('closed_from')) conn.exec('ALTER TABLE outside_works ADD COLUMN closed_from TEXT')
   conn.exec('CREATE UNIQUE INDEX IF NOT EXISTS idx_outside_works_event ON outside_works(company_id, event_id, plugin_id, work) WHERE event_id IS NOT NULL')
   conn.exec('CREATE INDEX IF NOT EXISTS idx_outside_works_subject ON outside_works(company_id, plugin_id, work, subject, state)')
   if (!cols('outside_events').has('routed_work_id')) conn.exec('ALTER TABLE outside_events ADD COLUMN routed_work_id TEXT')

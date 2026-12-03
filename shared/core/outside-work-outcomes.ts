@@ -25,21 +25,28 @@ export interface OutsideWorkFacts {
   stopCode: string | null
   /** A run of it was ever claimed by a PC. */
   claimed: boolean
+  /** A closed work: the state it was closed from (null: closed before that was kept, 2026-12-03). */
+  closedFrom?: string | null
 }
 
 /** The stop codes the core itself writes (outside-works.ts); any other code on a work a person has is the outside's refusal. */
 const CORE_CODES = { waitOver: 'DRAFT_WAIT_OVER', timeLimit: 'TIME_LIMIT', aiLeft: 'AI_LEFT_IT', runStopped: 'AI_RUN_STOPPED', unknown: 'unknown-result', movedAgain: 'moved-again' } as const
 
 /**
- * One work's outcome. `stopCodes` is its kind's declared `stale.stop` (a closed work kept its code, not its state: a
- * code declared there was a stop, any other code a person's work).
+ * One work's outcome. A closed work counts by the state it was closed from (an open one closed by an owner / admin went
+ * to a person, with no reason). Closed before that was kept: `stopCodes`, its kind's declared `stale.stop` as known now
+ * (null: not known — the plugin not running), tells a stop from a person's work; not known → no reason, never a refusal.
  */
-export function outsideWorkOutcome(f: OutsideWorkFacts, stopCodes: readonly string[]): { outcome: OutsideWorkOutcome; reason: OutsideWorkReason } {
+export function outsideWorkOutcome(f: OutsideWorkFacts, stopCodes: readonly string[] | null): { outcome: OutsideWorkOutcome; reason: OutsideWorkReason } {
+  if (f.state === 'closed' && f.closedFrom) {
+    if (f.closedFrom === 'open') return { outcome: 'to_person', reason: 'no_reason' }
+    return outsideWorkOutcome({ ...f, state: f.closedFrom, closedFrom: null }, stopCodes)
+  }
   if (f.state === 'open') return { outcome: 'waiting', reason: 'open' }
   if (f.state === 'drafted') return { outcome: 'done', reason: 'drafted' }
   const code = f.stopCode
   if (code === CORE_CODES.movedAgain) return { outcome: 'stopped', reason: 'kept_moving' }
-  if (f.state === 'stopped' || (code !== null && stopCodes.includes(code))) return { outcome: 'stopped', reason: code === null ? 'no_reason' : 'handled_outside' }
+  if (f.state === 'stopped' || (code !== null && stopCodes !== null && stopCodes.includes(code))) return { outcome: 'stopped', reason: code === null ? 'no_reason' : 'handled_outside' }
   if (f.state !== 'needs_person' && f.state !== 'closed') return { outcome: 'stopped', reason: 'no_reason' }
   switch (code) {
     case null: return { outcome: 'to_person', reason: 'no_reason' }
@@ -48,6 +55,7 @@ export function outsideWorkOutcome(f: OutsideWorkFacts, stopCodes: readonly stri
     case CORE_CODES.aiLeft:
     case CORE_CODES.runStopped: return { outcome: 'to_person', reason: 'run_ended_without_draft' }
     case CORE_CODES.unknown: return { outcome: 'to_person', reason: 'result_unknown' }
-    default: return { outcome: 'to_person', reason: 'refused' }
+    // An outside code on a work a person has: refused — unless closed with nothing kept and the declaration not known.
+    default: return { outcome: 'to_person', reason: f.state === 'closed' && stopCodes === null ? 'no_reason' : 'refused' }
   }
 }

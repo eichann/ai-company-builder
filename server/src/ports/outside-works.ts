@@ -46,7 +46,7 @@ export interface OutsideWorkRouteRow {
 }
 
 /** One work's facts for the outcome counts. */
-export interface OutsideWorkOutcomeRow { pluginId: string; work: string; createdAt: string; state: string; stopCode: string | null; claimed: boolean }
+export interface OutsideWorkOutcomeRow { pluginId: string; work: string; createdAt: string; state: string; stopCode: string | null; closedFrom: string | null; claimed: boolean }
 
 /** An event waiting to become a work: its id, type, the subject field's value, when it came. */
 export interface UnroutedEvent { id: string; type: string; fields: string; receivedAt: string }
