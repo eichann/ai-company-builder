@@ -98,7 +98,7 @@ import type { ConsultPress } from '../shared/ui/consultationLinks'
 import { CorePressPanel } from '../features/tasks/components/CorePressPanel'
 import { featuresFrom } from '../../../shared/core/features'
 import { renderRecordBundleField } from './recordBundleField'
-import { renderRecordSource } from './recordSource'
+import { renderRecordSource, type RenderContactReply } from './recordSource'
 import { aiTurnQueue } from '../../shared/ai-turn-steps/registry'
 import { bundlePlacesOf, companyPathOf, departmentBundleKind, tagCounts, taskTabShown } from '../features/tasks/model'
 import { LinkToTaskDialog } from '../features/tasks/components/LinkToTaskDialog'
@@ -540,6 +540,13 @@ export function AppShell({ bottomPanel, inboxNewsSince }: AppShellProps = {}) {
     closeTabs([recordTabKey(recordId)])
     void runCommand('chat.closeRecordConsultations', { recordId }).catch(() => {})
   }
+  // 「連絡」1枚's reply box (its ［送る］ the card's main press): the AI's draft, or an empty box the member writes in (owner
+  // 2026-12-02), keyed by the 連絡 so text typed survives a draft arriving. ［AI に相談する］ is ［この件を相談する］'s
+  // `chat.openAbout` (Codex review: 「相談する」's 'start' would send a first message the member never saw; nothing is sent).
+  // The inbox's card and a 来た連絡's / 返事のお願い's record card (under 元のスレッド) draw this same box.
+  const renderContactReply: RenderContactReply = (id, box, onSent) => currentCompany
+    ? <ContactReply key={id} companyId={currentCompany.id} interactionId={id} draftId={box.draftId} preparing={box.preparing} onDone={onSent} onAskAi={() => consultAbout({ id, title: box.title }, 'ask')} />
+    : null
   // `ended`: what finishing it here does (the middle's tab: `recordEnded`; beside a 案件: the next やること there).
   const recordCard = (recordId: string, ended: (recordId: string, undo?: () => Promise<string | null>) => void = recordEnded): ReactNode => {
     if (!currentCompany || !rootPath) return null
@@ -561,7 +568,7 @@ export function AppShell({ bottomPanel, inboxNewsSince }: AppShellProps = {}) {
     }
     // A business plugin's `start: person` steps at the record's state (plugin-steps.md) sit above its card.
     // A まとまり chosen from the list or the title bar: a meeting's open card reads again (its key).
-    const readOnly = <div key={meetings.cardKey(recordId)}><PersonStepButtons companyId={currentCompany.id} rootPath={rootPath} recordId={recordId} /><ContinueStepButton companyId={currentCompany.id} rootPath={rootPath} recordId={recordId} /><StepDeliverables companyId={currentCompany.id} recordId={recordId} renderPrepared={renderPrepared} renderFile={f => <FileLinkRow rootPath={rootPath} path={f.path} broken={f.broken} />} /><RecordCard companyId={currentCompany.id} rootPath={rootPath} recordId={recordId} shareFolders={shareFolders} renderSections={plugins.renderSections} renderSource={record => renderRecordSource(currentCompany.id, record)} renderApproval={id => approvalCard(id, '')} consultations={recordConsultations.get(recordId)} onConsult={consultAbout} onEnded={ended} notDownloadedFolderOf={notDownloadedFolderOf}
+    const readOnly = <div key={meetings.cardKey(recordId)}><PersonStepButtons companyId={currentCompany.id} rootPath={rootPath} recordId={recordId} /><ContinueStepButton companyId={currentCompany.id} rootPath={rootPath} recordId={recordId} /><StepDeliverables companyId={currentCompany.id} recordId={recordId} renderPrepared={renderPrepared} renderFile={f => <FileLinkRow rootPath={rootPath} path={f.path} broken={f.broken} />} /><RecordCard companyId={currentCompany.id} rootPath={rootPath} recordId={recordId} shareFolders={shareFolders} renderSections={plugins.renderSections} renderSource={record => renderRecordSource(currentCompany.id, record, renderContactReply)} renderApproval={id => approvalCard(id, '')} consultations={recordConsultations.get(recordId)} onConsult={consultAbout} onEnded={ended} notDownloadedFolderOf={notDownloadedFolderOf}
       // A 案件's やること worked through beside it: its own card, and finishing it there closes its automatic consultations too.
       renderPeek={(taskId, peekEnded) => recordCard(taskId, (id, undo) => {
         peekEnded(id, undo)
@@ -699,13 +706,9 @@ export function AppShell({ bottomPanel, inboxNewsSince }: AppShellProps = {}) {
     renderApprovalCard: (id, onDone) => approvalCard(id, '', onDone),
     renderMailDraft: (id, onDone) => currentCompany ? <PreparedMailCard key={id} companyId={currentCompany.id} messageId={id} onDone={onDone} /> : null,
     // 「連絡」1枚 (small-fix memo 51): the message that came at its top, read now with the member's own connection and
-    // never kept, and the reply box under it (its ［送る］ the card's main press): the AI's draft, or an empty box the member
-    // writes in (owner 2026-12-02), keyed by the 連絡 so text typed survives a draft arriving. ［AI に相談する］ is ［この件を相談する］'s
-    // `chat.openAbout` (Codex review: 「相談する」's 'start' would send a first message the member never saw; nothing is sent).
+    // never kept, and the reply box under it (`renderContactReply`, above).
     renderContactMessage: id => currentCompany ? <ContactMessage key={id} companyId={currentCompany.id} interactionId={id} /> : null,
-    renderContactReply: (id, box, onSent) => currentCompany
-      ? <ContactReply key={id} companyId={currentCompany.id} interactionId={id} draftId={box.draftId} preparing={box.preparing} onDone={onSent} onAskAi={() => consultAbout({ id, title: box.title }, 'ask')} />
-      : null,
+    renderContactReply,
     // 「ブラウザ操作」's plans: main decides (the switch is per PC, agent-browser.md "This PC's opt-in"); switched off,
     // `browserPlans:list` answers empty and asks the server nothing, so there is no row.
     browserPlans: currentCompany ? { list: listBrowserPlans, renderCard: (id, onDone) => <BrowserPlanCard key={id} companyId={currentCompany.id} planId={id} onDone={onDone} />, planStates: PLAN_STATES } : undefined,

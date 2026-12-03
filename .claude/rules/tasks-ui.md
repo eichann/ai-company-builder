@@ -522,7 +522,8 @@ included; an older server's type (返事をする / 返事待ち only) shows it 
 ［取り消す］ after 終わりにする (not after もう返した, whose drafts were put away). Tasks-list rows have no menu
 for it. Test: `record-card.spec.ts` (「a 返事のお願い in the AI's turn …」, `?record=reply`, `&type=v4`). The inbox shows the
 two as one card 「連絡」 whose ［返した］/［済んだ］ ends both in one press and whose ［取り消す］ brings both back, drafts included
-(`inbox.md` "One contact in the app"); this record card is unchanged.
+(`inbox.md` "One contact in the app"); this record card keeps its buttons, and under 元のスレッド it shows that card's
+reply box when the member's own 返事のお願い of the 連絡 is still to answer (`inbox.md` "The same reply box on the record card").
 A **案件・プロジェクト** (any type implementing `bundle`, `bundleDetailOf`): なんのため (`purpose`), 責任者
 (`owner`, else `assignee`), 進み具合 (its やること done of all), its approval requests still waiting as
 the approval card (`renderApproval`, AppShell's `ApprovalCard`), and **みんなのやること** by whose turn —

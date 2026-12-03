@@ -2,7 +2,7 @@
 // thread is shown on the card with who wrote what (the member's own marked); a Slack reply draft
 // is a body only — no recipients or subject to choose — and its 「確かめて送る」 confirms first and
 // sends exactly the hash shown; a record whose 連絡 the member cannot see shows nothing at all.
-import { test, expect } from '@playwright/test'
+import { test, expect, type Page } from '@playwright/test'
 import { expectNoPageErrors, openPreview } from './helpers'
 
 const SHOWN_HASH = `sha256:${'b2'.repeat(32)}`
@@ -38,3 +38,53 @@ test('the Slack thread and its reply: body only, confirmed, sent with the hash s
   await expect(hidden).toHaveText('ここまで')
   expectNoPageErrors(state)
 })
+
+// The record card of a 来た連絡 / 返事のお願い (inbox.md "The message and the reply on the card"): 「連絡」1枚's reply box under
+// 元のスレッド, exactly when that card would show it — the member's own 返事のお願い still to answer — and nowhere else.
+const replyBox = (page: Page) => page.getByRole('region', { name: '連絡のカード' }).getByRole('region', { name: '返事', exact: true })
+const MINE_HASH = `sha256:${'f7'.repeat(32)}`
+/** The contact has been read and the answer drawn (absence checked before that would prove nothing). */
+async function contactRead(page: Page) {
+  await expect(page.locator('body')).toHaveAttribute('data-contact-reads', /^[1-9]/)
+  await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => setTimeout(resolve, 50))))
+}
+
+for (const record of ['interaction', 'reply'] as const) {
+  test(`the member's own open 返事のお願い: the ${record === 'reply' ? '返事のお願い' : '来た連絡'}'s card has the empty reply box under 元のスレッド; ［送る］ makes the typed draft and sends its hash, as on 「連絡」1枚`, async ({ page }) => {
+    const state = await openPreview(page, 'record-thread', { box: 'open', ...(record === 'reply' ? { record: 'reply' } : {}) })
+    const card = page.getByRole('region', { name: '連絡のカード' })
+    await expect(card.getByRole('region', { name: '元のスレッド' })).toContainText('見積をいただけますか？')
+    const box = replyBox(page)
+    await expect(box).toContainText('元の Slack のスレッドに、あなたとして返します。')
+    const send = box.getByRole('button', { name: '送る', exact: true })
+    await expect(send).toBeDisabled()
+    await box.getByRole('textbox', { name: '返事の本文' }).fill('確認して、今日中に返します。')
+    await send.click()
+    // The contact card's path: the member's own draft with exactly the typed text, then that draft's hash — nothing else.
+    await expect(page.getByRole('list', { name: 'メインが受け取ったもの' }).getByRole('listitem'))
+      .toHaveText(['create {"interactionId":"interaction-0123456789ab","body":"確認して、今日中に返します。"}', `send ${MINE_HASH}`, 'sent'])
+    // A task's card never has it.
+    await expect(page.getByRole('region', { name: '見えない連絡のタスク' })).toHaveText('ここまで')
+    expectNoPageErrors(state)
+  })
+}
+
+test('with the AI\'s draft: the box is that draft, editable, and the thread does not list it a second time; nothing is sent until ［送る］', async ({ page }) => {
+  const state = await openPreview(page, 'record-thread', { box: 'draft' })
+  await expect(replyBox(page).getByRole('textbox', { name: '返事の本文' })).toHaveValue('承知しました。明日までにお送りします。')
+  await contactRead(page)
+  await expect(page.getByRole('region', { name: '連絡のカード' }).getByRole('button', { name: '確かめて送る' })).toHaveCount(0)
+  await expect(page.getByRole('list', { name: 'メインが受け取ったもの' }).getByRole('listitem')).toHaveCount(0)
+  expectNoPageErrors(state)
+})
+
+for (const box of ['other', 'none', 'waiting'] as const) {
+  test(`no reply box when the 返事のお願い is ${box === 'other' ? 'someone else\'s' : box === 'none' ? 'not there' : 'waiting for their answer'}: the thread alone`, async ({ page }) => {
+    const state = await openPreview(page, 'record-thread', { box })
+    await expect(page.getByRole('region', { name: '連絡のカード' }).getByRole('region', { name: '元のスレッド' })).toContainText('見積をいただけますか？')
+    await contactRead(page)
+    await expect(replyBox(page)).toHaveCount(0)
+    await expect(page.getByRole('textbox', { name: '返事の本文' })).toHaveCount(0)
+    expectNoPageErrors(state)
+  })
+}
