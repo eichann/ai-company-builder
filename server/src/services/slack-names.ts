@@ -4,8 +4,9 @@
  * a signal arrives (the sender's name goes on the 来た連絡, like a mail
  * sender's name) and when a thread is read (authors and `<@U…>` mentions).
  *
- * Only the name is kept — never a message text, an address or anything else
- * of the profile — and only in this process (a restart forgets it). Looked up
+ * Only the names are kept (display name, real name, handle) — never a message
+ * text, an address or anything else of the profile — and only in this process
+ * (a restart forgets it). Looked up
  * with the member's own token (`users:read` comes with every Slack grant),
  * else the company's bot. A failed lookup is not cached (asked again next time).
  */
@@ -20,15 +21,36 @@ const USER_RE = /^[UW][A-Z0-9]{2,30}$/
 
 const isObj = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v)
 
+/** One name as ACB keeps it: NFC, one line, at most `NAME_MAX`; null when empty. */
+export function cleanSlackName(n: unknown): string | null {
+  if (typeof n !== 'string') return null
+  // eslint-disable-next-line no-control-regex
+  const name = n.normalize('NFC').replace(/[\u0000-\u001f\u007f]/g, ' ').trim().slice(0, NAME_MAX)
+  return name === '' ? null : name
+}
+
+/**
+ * Every name Slack holds for a user, the one Slack shows first: display name, real name, handle
+ * (each once). `user`: a `users.info` user, or a message's `user_profile` (the same fields, flat).
+ */
+export function slackNamesOfUser(user: Record<string, unknown>): string[] {
+  const profile = isObj(user.profile) ? user.profile : {}
+  const names: string[] = []
+  for (const n of [profile.display_name, user.display_name, profile.real_name, user.real_name, user.name]) {
+    const name = cleanSlackName(n)
+    if (name !== null && !names.includes(name)) names.push(name)
+  }
+  return names
+}
+
+/** The names of a `users.info` answer (empty when Slack would not say). */
+function namesOfAnswer(r: SlackResult): string[] {
+  return r.ok && isObj(r.json.user) ? slackNamesOfUser(r.json.user) : []
+}
+
 /** The name Slack shows for a user: display name, else real name, else the handle. */
 export function slackUserName(r: SlackResult): string | null {
-  const user = r.ok && isObj(r.json.user) ? r.json.user : null
-  if (!user) return null
-  const profile = isObj(user.profile) ? user.profile : {}
-  const name = [profile.display_name, profile.real_name, user.real_name, user.name]
-    .find(n => typeof n === 'string' && n.trim() !== '') as string | undefined
-  // eslint-disable-next-line no-control-regex
-  return name ? name.normalize('NFC').replace(/[\u0000-\u001f\u007f]/g, ' ').trim().slice(0, NAME_MAX) : null
+  return namesOfAnswer(r)[0] ?? null
 }
 
 export interface SlackNamesDeps {
@@ -37,13 +59,31 @@ export interface SlackNamesDeps {
 }
 
 export function createSlackNames(deps: SlackNamesDeps) {
-  const cache = new Map<string, { name: string; at: number }>()
+  /** `names`: every name Slack holds for the user, the shown one first (never empty). */
+  const cache = new Map<string, { names: string[]; at: number }>()
+
+  /** The user's names in this company's workspace (empty when Slack would not say). */
+  async function lookUp(companyId: string, slackUserId: string, asMember: string | null): Promise<string[]> {
+    if (!USER_RE.test(slackUserId)) return []
+    const key = `${companyId}\n${slackUserId}`
+    const now = deps.clock.nowMs()
+    const hit = cache.get(key)
+    if (hit && now - hit.at < SLACK_NAME_TTL_MS) return hit.names
+    const req = { method: 'users.info', params: { user: slackUserId }, write: false, operation: 'users.info' }
+    let names = asMember ? namesOfAnswer(await deps.slack.userCall(companyId, asMember, { ...req, scope: 'users:read' })) : []
+    if (names.length === 0) names = namesOfAnswer(await deps.slack.botCall(companyId, asMember, req))
+    if (names.length === 0) return []
+    cache.delete(key)
+    cache.set(key, { names, at: now })
+    if (cache.size > CACHE_MAX) cache.delete(cache.keys().next().value as string)
+    return names
+  }
 
   return {
     /** The cached name, without asking Slack (null: not known now). */
     cached(companyId: string, slackUserId: string): string | null {
       const hit = cache.get(`${companyId}\n${slackUserId}`)
-      return hit && deps.clock.nowMs() - hit.at < SLACK_NAME_TTL_MS ? hit.name : null
+      return hit && deps.clock.nowMs() - hit.at < SLACK_NAME_TTL_MS ? hit.names[0] : null
     },
 
     /**
@@ -51,20 +91,14 @@ export function createSlackNames(deps: SlackNamesDeps) {
      * (else, or when theirs cannot, the company's bot). Null when Slack would not say.
      */
     async nameOf(companyId: string, slackUserId: string, asMember: string | null): Promise<string | null> {
-      if (!USER_RE.test(slackUserId)) return null
-      const key = `${companyId}\n${slackUserId}`
-      const now = deps.clock.nowMs()
-      const hit = cache.get(key)
-      if (hit && now - hit.at < SLACK_NAME_TTL_MS) return hit.name
-      const req = { method: 'users.info', params: { user: slackUserId }, write: false, operation: 'users.info' }
-      let name = asMember ? slackUserName(await deps.slack.userCall(companyId, asMember, { ...req, scope: 'users:read' })) : null
-      if (name === null) name = slackUserName(await deps.slack.botCall(companyId, asMember, req))
-      if (name === null) return null
-      cache.delete(key)
-      cache.set(key, { name, at: now })
-      if (cache.size > CACHE_MAX) cache.delete(cache.keys().next().value as string)
-      return name
+      return (await lookUp(companyId, slackUserId, asMember))[0] ?? null
     },
+
+    /**
+     * Every name Slack holds for the user (display name, real name, handle; the shown one first),
+     * for a reply's `@name` (`slack-chat.ts`). Empty when Slack would not say.
+     */
+    namesOf: lookUp,
   }
 }
 
