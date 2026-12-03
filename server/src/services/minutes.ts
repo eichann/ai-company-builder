@@ -1162,8 +1162,8 @@ export function createMinutesService(deps: MinutesServiceDeps) {
     },
 
     /**
-     * POST …/minutes/item/:recordId/bundle { bundleId, expectedVersion? } — the assignee, an admin,
-     * or their AI: which まとまり (any type implementing `bundle`) the meeting belongs to.
+     * POST …/minutes/item/:recordId/bundle { bundleId, expectedVersion? } — the assignee or an admin, by their own
+     * press: which まとまり (any type implementing `bundle`) the meeting belongs to. Their AI never: 403 `AI_LINKS_BY_CARD`.
      */
     async linkBundle(member: Member, actor: Omit<ServiceActor, 'id'> & { kind: 'human' | 'ai' }, recordId: string, body: unknown): Promise<Outcome<MinutesLinkBundleResult>> {
       const handle = companyData.forCompany(member.companyId)
