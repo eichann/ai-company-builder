@@ -47,7 +47,7 @@ is in `chat-and-agents.md`. Full text: `docs/architecture/chat-and-agents.md`, `
 consultation's name, its state while a turn runs, stop, ＋ and 「…」 — nothing else; 「…」 holds
 引き継ぎメモ, the Markdown display, 「別ウィンドウで開く」 and the settings; the name truncates first, so
 the buttons stay inside the pane down to 280 px), `ModelMenu.tsx` (the one switch of the model,
-「考える強さ」 and 「返事の形」 (ふつう／リッチ, per consultation, "Diagrams in a reply"), per agent, beside the input; never clipped), the usage meter (in the input's row; its details on `document.body`, fixed, kept in the window: `src/shared/ui/HoverTooltip.tsx`, `tests/ui/chat-usage-popover.spec.ts`), `ChatMessageList.tsx`
+「考える強さ」 and 「返事の形」 (ふつう／リッチ, per consultation; a new one starts リッチ, "Diagrams in a reply"), per agent, beside the input; never clipped), the usage meter (in the input's row; its details on `document.body`, fixed, kept in the window: `src/shared/ui/HoverTooltip.tsx`, `tests/ui/chat-usage-popover.spec.ts`), `ChatMessageList.tsx`
 (`MessageList`, `MessageItem`, `UserMessageBubble`), `ChatComposer.tsx` (`ChatInput`: voice input,
 dropped files and images in `ComposerAttachments.tsx`, and the text input
 `CodeMirrorChatInput.tsx` — its editor setup in `chatInputEditor.ts` — or the debug
@@ -684,7 +684,7 @@ request / status shapes and their checks, `closeStopsTheAI`), the window registr
   **mermaid is not in the renderer bundle**: `@mermaid-js/tiny` (~2.8 MB, one file) goes to `dist/vendor/` (`vite.config.ts`
   `assetFileNames`) and is loaded (into that frame) only when the first mermaid diagram is drawn; `scripts/check-bundle-size.mjs`
   measures it against its own budget and fails on any other file there (`testing.md` "Performance baselines").
-  「返事の形」 is stored with the consultation (`replyStyle: 'rich'`, absent = ふつう; saved by the renderer with the
+  「返事の形」 is stored with the consultation (`replyStyle: 'rich'`, absent = ふつう; a new consultation starts リッチ, `NEW_CONSULTATION_REPLY_STYLE`; saved by the renderer with the
   draft, `useChatHistory`), read by each request through a ref (`chatRequestBody.ts`), offered only to an agent with
   `capabilities.richReplies` (Claude Code, Codex), and may change while a turn runs (it is for the next message).
   Tests: `src/features/chat/diagrams.test.ts` (which blocks are diagrams; directives removed),
