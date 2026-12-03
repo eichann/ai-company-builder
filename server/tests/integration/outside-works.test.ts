@@ -768,10 +768,14 @@ describe("the responsible member's PC runs an event's work", () => {
     expect(workRow(unknown)).toEqual({ state: 'needs_person', stop_code: 'unknown-result' })
     expect(fake.posts).toHaveLength(posts)
     // Sent on an account the connector is no longer connected to: never asked on the new one, a person looks.
-    const moved = await eventWork('T-pend-m')
+    const like = db.prepare('SELECT * FROM outside_works WHERE company_id = ? AND id = ?').get(CO, applied) as Json
+    const moved = 'ow-old-account'
+    const row = { ...like, id: moved, subject: 'T-pend-m', connection_id: 'an-old-connection', state: 'open', stop_code: null, event_id: null, created_at: new Date().toISOString() }
+    db.prepare(`INSERT INTO outside_works (${Object.keys(row).join(', ')}) VALUES (${Object.keys(row).map(() => '?').join(', ')})`).run(...Object.values(row))
+    // Made by an event (the wait applies): its event id is set apart from the other works'.
+    db.prepare("UPDATE outside_works SET event_id = 'ev-old-account' WHERE company_id = ? AND id = ?").run(CO, moved)
     pendingWrite(moved, 'T-pend-m')
     fake.drafts.set(keyOf(moved, 'v1', 0), { hash: 'x', ref: 'D-10' })
-    db.prepare('UPDATE outside_works SET connection_id = ? WHERE company_id = ? AND id = ?').run('an-old-connection', CO, moved)
     vi.setSystemTime(Date.now() + 31 * MIN)
     await works().routeEvents(CO)
     expect(workRow(moved)).toEqual({ state: 'needs_person', stop_code: 'unknown-result' })
