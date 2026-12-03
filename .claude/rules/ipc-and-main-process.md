@@ -356,10 +356,12 @@ the `local-file` protocol; a fake server sits behind global `fetch` (`main-harne
   lines come from its own members and those of every interface it extends, recorded under the
   composite's name, so moving a member into an area file changes only the heading lines (the
   composite's `extends …` and the area interface's own heading). A composite extending anything
-  else (an outside type, a type alias) stops the generator. Each other exported interface keeps its
-  own `<Name>.<member>` lines. Preload lines still come from calling the exposed object.
+  else (an outside type, a type alias) stops the generator, and so does one type name exported by
+  two of the contract's files (its lines would hide one of them). Each other exported interface keeps
+  its own `<Name>.<member>` lines. Preload lines still come from calling the exposed object.
 - `ipc-contract-members.test.ts`: a channel or `ElectronAPI` key declared in two interfaces of one
-  composite (its own and an area's, or two areas') fails, whatever its quoting. TypeScript accepts
+  composite (its own and an area's, or two areas') fails, whatever its quoting (`foo`, `'foo'`,
+  `['foo']`, a constant holding it; another computed name stops the check). TypeScript accepts
   the same member in two bases when the types are equal, so nothing else catches it; overloads in
   one interface count once.
 - `preload-adapters.test.ts`: the preload functions that do more than forward —

@@ -173,12 +173,20 @@ export function compositeDeclarations(files: string[] = contractPaths()): Map<st
   return out
 }
 
-/** A member's name as the compiler keys it (`foo`, `'foo'` and `"foo"` are one name). */
-function memberKey(member: ts.TypeElement): string | null {
+/**
+ * A member's name as the compiler keys it: `foo`, `'foo'`, `"foo"` and
+ * `['foo']` (or a constant holding 'foo') are one name. A computed name that
+ * is not one string or number literal type throws: it cannot be compared.
+ */
+function memberKey(checker: ts.TypeChecker, member: ts.TypeElement): string | null {
   const name = member.name
   if (!name) return null
-  if (ts.isIdentifier(name) || ts.isStringLiteral(name) || ts.isNumericLiteral(name) || ts.isNoSubstitutionTemplateLiteral(name)) return name.text
-  return squash(name.getText())
+  if (ts.isComputedPropertyName(name)) {
+    const type = checker.getTypeAtLocation(name.expression)
+    if (type.isStringLiteral() || type.isNumberLiteral()) return String(type.value)
+    throw new Error(`Cannot tell the name of member ${name.getText()} (${path.relative(CLIENT, member.getSourceFile().fileName)}): use a literal name`)
+  }
+  return name.text
 }
 
 /**
@@ -190,13 +198,14 @@ function memberKey(member: ts.TypeElement): string | null {
  */
 export function duplicateContractMembers(files: string[] = contractPaths()): string[] {
   const out: string[] = []
+  const checker = contractProgram(files).getTypeChecker()
   for (const [composite, family] of compositeDeclarations(files)) {
     const owners = new Map<string, Set<string>>()
     for (const declaration of family) {
       const source = declaration.getSourceFile()
       const label = `${declaration.name.text} (${path.relative(CLIENT, source.fileName)}:${source.getLineAndCharacterOfPosition(declaration.getStart()).line + 1})`
       for (const member of declaration.members) {
-        const key = memberKey(member)
+        const key = memberKey(checker, member)
         if (key === null) continue
         const set = owners.get(key) ?? new Set<string>()
         set.add(label)
@@ -214,8 +223,7 @@ export function duplicateContractMembers(files: string[] = contractPaths()): str
  * extends — are recorded under the composite's name; every exported
  * interface or type alias of the contract's files gets its own heading line.
  */
-export function contractFromSource(): Inventory['contract'] {
-  const files = contractPaths()
+export function contractFromSource(files: string[] = contractPaths()): Inventory['contract'] {
   const program = contractProgram(files)
   const families = compositeDeclarations(files)
   const partOfComposite = new Set([...families.values()].flat())
@@ -227,6 +235,9 @@ export function contractFromSource(): Inventory['contract'] {
       types[`${name}.${member.name ? squash(member.name.getText()) : text}`] = text
     }
   }
+  // A type name exported by two of the contract's files would share its lines (the later one's
+  // text would hide the earlier one's): refused, like a second definition anywhere in the app.
+  const declaredIn = new Map<string, string>()
   for (const file of files) {
     const source = program.getSourceFile(file)
     if (!source) throw new Error(`Cannot read ${file}`)
@@ -234,6 +245,9 @@ export function contractFromSource(): Inventory['contract'] {
       if (!ts.isInterfaceDeclaration(statement) && !ts.isTypeAliasDeclaration(statement)) continue
       if (!isExported(statement)) continue
       const name = statement.name.text
+      const first = declaredIn.get(name) ?? file
+      if (first !== file) throw new Error(`${name} is exported by both ${path.relative(CLIENT, first)} and ${path.relative(CLIENT, file)}`)
+      declaredIn.set(name, file)
       if (ts.isInterfaceDeclaration(statement)) {
         // The heading (`export interface X extends Y {`); the members on their own (below for a composite's).
         types[name] = `${squash(withoutComments(source.text.slice(statement.getStart(), statement.members.pos)))} }`
