@@ -36,7 +36,7 @@ import {
   stepCountIs,
   type UIMessage,
 } from 'ai'
-import { createChunkInjector, limitedUIMessageStreamResponse, type ChunkInjector } from './ui-stream-limits'
+import { createChunkInjector, limitedUIMessageStreamResponse, toolFailuresAsText, type ChunkInjector } from './ui-stream-limits'
 import { acbToolDisplays, toolDisplayTransform } from './tool-display-stream'
 import type { AgentConnection, AgentEvent, AgentHostConfig, AskUser, TurnSandbox } from './agents/connection'
 import { SANDBOX_INSTRUCTIONS, SANDBOX_MESSAGES, decideTurnSandbox, sandboxPlatform, type ResolvedSandbox, type SandboxHost } from '../shared/agents/sandbox-policy'
@@ -932,6 +932,8 @@ export async function startChatServer(config: ChatServerConfig) {
       ...(turnSystem ? { system: turnSystem } : {}),
       messages: finalMessages,
       ...(tools ? { tools, stopWhen: stepCountIs(10) } : {}),
+      // A command that failed shows its own text (bounded), not the connection's error words (ui-stream-limits.ts).
+      experimental_transform: toolFailuresAsText,
       onStepFinish: ({ finishReason, usage, toolCalls, providerMetadata }) => {
         console.log(`[chat-server] Step finished: reason=${finishReason}, tokens=${usage.totalTokens}, tools=${toolCalls.length}`)
         if (!connection.ownsConversation && appSessionId) agentSessionMap.set(appSessionId, { providerId: authMode, id: appSessionId, modelId })

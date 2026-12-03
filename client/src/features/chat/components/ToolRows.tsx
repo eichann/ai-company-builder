@@ -74,7 +74,7 @@ function ToolOutputDetail({ row }: { row: ToolRow }) {
         <div className="mb-1 text-text-muted">{t('chat.toolTechnicalName', { name: row.line.technical })}</div>
       )}
       {row.state === 'output-error' && row.errorText && (
-        <div className="p-2 rounded-control bg-danger-bg border border-danger-border text-danger-text font-mono whitespace-pre-wrap">
+        <div className="p-2 rounded-control bg-danger-bg border border-danger-border text-danger-text font-mono whitespace-pre-wrap max-h-48 overflow-auto">
           {row.errorText}
         </div>
       )}
