@@ -106,6 +106,12 @@ export interface OutsideWorkRepository {
   waitingEvents(connectorId: string, connectionId: string, types: readonly string[], since: string): number
   /** Open event works whose live run began at or before `cutoff` (past the run's time limit). */
   overdueRunWorks(cutoff: string, limit: number): OutsideWorkRow[]
+  /**
+   * Open works an event made at or before `createdBefore` (the draft's wait over), oldest first. `pending`: only those
+   * whose latest write is pending (a send whose answer is not known), or only those without one — so neither kind
+   * hides the other behind the limit.
+   */
+  lateEventWorks(createdBefore: string, pending: boolean, limit: number): OutsideWorkRow[]
   /** The works of the company (owners / admins) or of one responsible member, newest first. */
   works(filter: { responsibleUserId?: string; states?: readonly string[]; startedByEvent?: boolean }, limit: number): OutsideWorkRow[]
   /** Close a stopped or person-waiting work (「片付け」), only from the state the caller saw. */

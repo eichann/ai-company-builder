@@ -20,7 +20,7 @@
  */
 import { EXTERNAL_ID_RE, type PluginManifest, type PluginStepProcedurePin, type PluginWork } from '../../shared/core/plugin-declaration'
 import { canonicalJson } from '../../shared/core/fixed-content'
-import { OUTSIDE_WORK_DAILY_CAP_DEFAULT, OUTSIDE_WORK_DAILY_CAP_MAX, OUTSIDE_WORK_RUN_LIMIT_MS, OUTSIDE_WORK_RUN_STEP, parseAiRunProcedure } from '../../shared/core/ai-runs'
+import { OUTSIDE_WORK_DAILY_CAP_DEFAULT, OUTSIDE_WORK_DAILY_CAP_MAX, OUTSIDE_WORK_DRAFT_WAIT_MS, OUTSIDE_WORK_RUN_LIMIT_MS, OUTSIDE_WORK_RUN_STEP, parseAiRunProcedure } from '../../shared/core/ai-runs'
 import { DEFAULT_COMPANY_TIME_ZONE, companyNow, companyTimeMs } from '../../shared/core/calendar'
 import { AI_TURN_BASE_ROUTES } from '../../shared/core/ai-turn-routes'
 import type { PluginCallAnswer } from '../../shared/types/plugins'
@@ -81,6 +81,8 @@ const KNOWN_STATES: readonly string[] = ['open', 'drafted', 'stopped', 'needs_pe
 export const ROUTE_EVENTS_PER_TICK = 50
 /** Works answered per list. */
 const LIST_LIMIT = 100
+/** The stop code of a work whose draft did not come in time (`OUTSIDE_WORK_DRAFT_WAIT_MS`). */
+const DRAFT_WAIT_CODE = 'DRAFT_WAIT_OVER'
 
 function statusOf(w: OutsideWorkRow): string {
   switch (w.state) {
@@ -92,6 +94,7 @@ function statusOf(w: OutsideWorkRow): string {
     case 'needs_person': return w.stopCode === 'unknown-result'
       ? '下書きが作れたか分かりません。相手の側で確かめてから「確かめる」を押してください'
       : w.stopCode === 'TIME_LIMIT' ? 'AI の時間（15分）が来たため止めました。人が確かめてください'
+        : w.stopCode === DRAFT_WAIT_CODE ? '届いてから30分のうちに下書きができなかったため、人に回しました。人が返事を書いてください'
         : w.stopCode === 'AI_LEFT_IT' ? 'AI は下書きを残しませんでした。人が確かめてください'
           : w.stopCode === 'AI_RUN_STOPPED' ? 'AI が途中で止まりました。人が確かめてください'
             : `相手に断られました（${w.stopCode ?? '理由不明'}）。人が確かめてください`
@@ -151,9 +154,9 @@ export function createOutsideWorks(deps: OutsideWorkDeps) {
   }
 
   /** Settle a write whose answer was lost: applied only when the service says so; otherwise the work waits for a person. */
-  async function settleUnknown(member: Member, w: OutsideWorkRow, key: string): Promise<'applied' | 'unknown'> {
-    const store = companyData.forCompany(member.companyId).outsideWorks
-    const found = await calls.lookup(member.companyId, w.pluginId, key)
+  async function settleUnknown(companyId: string, w: OutsideWorkRow, key: string): Promise<'applied' | 'unknown'> {
+    const store = companyData.forCompany(companyId).outsideWorks
+    const found = await calls.lookup(companyId, w.pluginId, key)
     const at = clock.now()
     if (found === 'applied') {
       transactions.run(() => {
@@ -216,6 +219,20 @@ export function createOutsideWorks(deps: OutsideWorkDeps) {
     store.changeWork(w.id, { state: 'open', attempt: w.attempt }, { state: 'needs_person', stopCode: 'TIME_LIMIT' }, clock.now())
   }
   const TIME_LIMIT = () => refuse('conflict', 'AI の時間（15分）が来たため止めました', { code: 'WORK_TIME_LIMIT' })
+
+  /** An event's work whose draft's wait is over (made `OUTSIDE_WORK_DRAFT_WAIT_MS` ago or more). A person's work never. */
+  const draftWaitOver = (w: OutsideWorkRow) => w.eventId !== null && clock.nowMs() - Date.parse(w.createdAt) >= OUTSIDE_WORK_DRAFT_WAIT_MS
+  /**
+   * Its draft did not come in time: the work goes to a person (a compare-and-set on `open`), never while its draft is
+   * being sent — that write settles the work itself. A run still holding it is stopped by its next renew (not open).
+   */
+  function giveUp(companyId: string, workId: string): boolean {
+    const store = companyData.forCompany(companyId).outsideWorks
+    const w = store.work(workId)
+    if (!w || w.state !== 'open' || store.latestWrite(w.id)?.state === 'pending') return false
+    return store.changeWork(w.id, { state: 'open', attempt: w.attempt }, { state: 'needs_person', stopCode: DRAFT_WAIT_CODE }, clock.now())
+  }
+  const DRAFT_WAIT = () => refuse('conflict', '届いてから30分のうちに下書きができなかったため、人に回しました', { code: 'WORK_DRAFT_WAIT_OVER' })
 
   /**
    * The AI's run is this work's own run on its responsible member's PC (outside-works.md "The responsible member's PC"): only
@@ -284,6 +301,11 @@ export function createOutsideWorks(deps: OutsideWorkDeps) {
       const found = await runnable(member as Member, subject.id)
       if (!found.ok) return found.refusal
       // Its run left past the time limit (the PC closed in the middle): the work goes to a person, never run again.
+      // Past the draft's wait: no run starts (the sweep would hand it to a person anyway; a claim right after must not slip in).
+      if (draftWaitOver(found.w)) {
+        giveUp(member.companyId, subject.id)
+        return DRAFT_WAIT()
+      }
       const left = companyData.forCompany(member.companyId).aiRuns.runsOf({ kind: 'outside-work', id: subject.id }).find(r => r.closedAt === null)
       if (left && overdue(member.companyId, left.id)) {
         endForTime(member.companyId, subject.id)
@@ -305,7 +327,8 @@ export function createOutsideWorks(deps: OutsideWorkDeps) {
       if (!RUN_ENDS.includes(run.state)) return null
       const store = companyData.forCompany(member.companyId).outsideWorks
       const w = store.work(run.subject.id)
-      if (w && w.state === 'open') {
+      // Never while its draft is being sent: that write settles the work itself (drafted, or a person reconciles).
+      if (w && w.state === 'open' && store.latestWrite(w.id)?.state !== 'pending') {
         const code = companyData.forCompany(member.companyId).aiRuns.byId(run.id)?.failureCode === 'TIME_LIMIT' || overdue(member.companyId, run.id) ? 'TIME_LIMIT'
           : run.state === 'done' ? 'AI_LEFT_IT' : 'AI_RUN_STOPPED'
         store.changeWork(w.id, { state: 'open', attempt: w.attempt }, { state: 'needs_person', stopCode: code }, clock.now())
@@ -442,6 +465,12 @@ export function createOutsideWorks(deps: OutsideWorkDeps) {
       }
       // An attempt that already has a write keeps that write's version (a later read does not move it).
       const existing = store.writeOf(w.id, w.attempt)
+      // Past the draft's wait, a new draft is not sent (a person may be writing it now); a write already stored for this
+      // attempt is settled as before (looked up, or the very same inputs after a 429), never left half-way.
+      if (!existing && draftWaitOver(w)) {
+        giveUp(member.companyId, w.id)
+        return DRAFT_WAIT()
+      }
       const version = existing?.version ?? w.seenVersion
       const input = { ...given, [kind.subject]: w.subject, [kind.versionInput]: version }
       const key = keyOf(w.id, version, w.attempt)
@@ -456,7 +485,7 @@ export function createOutsideWorks(deps: OutsideWorkDeps) {
         // The key stands for the inputs it was first sent with: after a 429, only the very same inputs go again.
         if (existing.bodyHash !== bodyHash) return refuse('conflict', '回数の上限で止まった下書きは、同じ中身でもう一度送ってください', { code: 'WORK_RETRY_SAME_INPUT', state: existing.state })
         if (existing.state === 'pending' && !inFlight.has(existing.id)) {
-          const settled = await settleUnknown(member, w, existing.id)
+          const settled = await settleUnknown(member.companyId, w, existing.id)
           const view = viewOf(fresh(member.companyId, w.id), labelOf(kind))
           return ok(settled === 'applied' ? { outcome: 'drafted', work: view } : { outcome: 'unknown', work: view })
         }
@@ -619,6 +648,16 @@ export function createOutsideWorks(deps: OutsideWorkDeps) {
       // A run past its time limit that nobody ended (its app gone): its work waits for a person.
       // Asked of the runs themselves (never the oldest open works first: unclaimed ones would hide a later overdue run).
       for (const w of store.overdueRunWorks(new Date(clock.nowMs() - OUTSIDE_WORK_RUN_LIMIT_MS).toISOString(), LIST_LIMIT)) endForTime(companyId, w.id)
+      // A work whose draft's wait is over goes to a person (owner decision 2026-12-03: 30 minutes, the safe side).
+      const waitedSince = new Date(clock.nowMs() - OUTSIDE_WORK_DRAFT_WAIT_MS).toISOString()
+      for (const w of store.lateEventWorks(waitedSince, false, LIST_LIMIT)) giveUp(companyId, w.id)
+      // One whose draft was being sent when a server stopped (no request of this process sends it): looked up by its
+      // key, never sent again — applied → drafted, anything else → a person (`unknown-result`).
+      for (const w of store.lateEventWorks(waitedSince, true, LIST_LIMIT)) {
+        const last = store.latestWrite(w.id)
+        if (!last || last.state !== 'pending' || inFlight.has(last.id)) continue
+        try { await settleUnknown(companyId, w, last.id) } catch (err) { log?.('Outside work: a late pending write could not be looked up', err, { company: companyId, work: w.id }) }
+      }
       let made = 0
       for (const listed of store.routes()) {
         if (!listed.enabled) continue
@@ -701,7 +740,7 @@ export function createOutsideWorks(deps: OutsideWorkDeps) {
       // A lost answer, or a write left pending by a stopped server (no request of this process is sending it).
       const abandoned = last?.state === 'pending' && !inFlight.has(last.id) && w.state === 'open'
       if (!last || !(abandoned || (last.state === 'unknown' && w.state === 'needs_person'))) return refuse('conflict', '確かめる書き込みはありません', { code: 'WORK_NOTHING_TO_RECONCILE' })
-      await settleUnknown(member, w, last.id)
+      await settleUnknown(member.companyId, w, last.id)
       return ok(viewOf(fresh(member.companyId, w.id), labelOf(kind)))
     },
   }
@@ -720,7 +759,7 @@ export function createOutsideWorks(deps: OutsideWorkDeps) {
       return { outcome: 'drafted', work: view() }
     }
     if (a.outcome === 'unknown') {
-      const settled = await settleUnknown(member, w, key)
+      const settled = await settleUnknown(member.companyId, w, key)
       return settled === 'applied' ? { outcome: 'drafted', work: view() } : { outcome: 'unknown', work: view() }
     }
     if (a.outcome === 'not-sent') {

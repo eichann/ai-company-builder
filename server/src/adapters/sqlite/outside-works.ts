@@ -124,6 +124,11 @@ export function sqliteOutsideWorkRepository(conn: Database.Database, companyId: 
           AND EXISTS (SELECT 1 FROM ai_runs r WHERE r.company_id = ? AND r.subject_kind = 'outside-work' AND r.record_id = w.id AND r.closed_at IS NULL AND r.created_at <= ?)
           ORDER BY w.created_at LIMIT ?`).all(companyId, companyId, cutoff, limit) as WorkDbRow[]).map(workOf)
     },
+    lateEventWorks(createdBefore, pending, limit) {
+      return (conn.prepare(`SELECT ${WORK_COLUMNS} FROM outside_works w WHERE w.company_id = ? AND w.state = 'open' AND w.event_id IS NOT NULL
+          AND w.created_at <= ? AND ${pending ? '' : 'NOT '}EXISTS (SELECT 1 FROM outside_work_writes x WHERE x.company_id = ? AND x.work_id = w.id AND x.state = 'pending')
+          ORDER BY w.created_at, w.id LIMIT ?`).all(companyId, createdBefore, companyId, limit) as WorkDbRow[]).map(workOf)
+    },
     markBeforeStart(connectorId, types, enabledAt) {
       if (types.length === 0) return 0
       return conn.prepare(`UPDATE outside_events SET state = 'before-start' WHERE company_id = ? AND plugin_id = ? AND state = 'received'
