@@ -6,6 +6,7 @@
 // `?box=open|draft|other|none|waiting` (default `waiting`): the contact as the server's `inbox:contact` reads it — the member's
 // 返事のお願い open with no draft / with the thread's draft, someone else's, none at all, or 返事待ち — so 「連絡」1枚's reply box
 // shows under 元のスレッド only when that card would show it. `&record=reply`: the 返事のお願い's card instead of the 連絡's.
+// `&late=1`: the contact answers only when the spec says so.
 import { useState } from 'react'
 import { createRoot } from 'react-dom/client'
 import '../src/i18n'
@@ -55,12 +56,18 @@ const contact: ContactView = { interaction: { id: IID, title: '見積のご相�
 // Without a draft of the member's 返事のお願い, the thread lists none (the server's thread view and the contact agree).
 if (BOX === 'open') thread.replies = []
 const MINE_HASH = `sha256:${'f7'.repeat(32)}`
+// `&late=1`: the contact's answer waits for `window.__answerContact()` (the thread answers at once).
+const late = params.get('late') === '1'
+const contactAnswered = new Promise<void>(resolve => { (window as unknown as { __answerContact: () => void }).__answerContact = resolve })
 let current: OutboundMailView = reply
 
 let report: (line: string) => void = () => {}
 installElectronAPI({
   getRecordThread: async (_companyId, recordId) => (recordId === thread.recordId || recordId === RID ? { success: true, thread } : { success: false, none: true }),
   getContact: async (_companyId, id) => {
+    // A やること's card is no 連絡's: it must not even ask (the spec reads every line main received).
+    if (id.startsWith('task-')) report(`contact read for ${id}`)
+    if (late && !id.startsWith('task-')) await contactAnswered
     // Counted after this answer is handed back (the spec checks an absence only once the answer was drawn).
     if (id === IID || id === RID) setTimeout(() => { document.body.dataset.contactReads = String(Number(document.body.dataset.contactReads ?? 0) + 1) }, 0)
     return id === IID || id === RID ? { success: true, contact } : { success: false, gone: true }

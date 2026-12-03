@@ -78,6 +78,19 @@ test('with the AI\'s draft: the box is that draft, editable, and the thread does
   expectNoPageErrors(state)
 })
 
+test('the thread waits for the contact: the AI\'s draft is never editable in the thread\'s list first and then moved into the box (edits lost; Codex review)', async ({ page }) => {
+  const state = await openPreview(page, 'record-thread', { box: 'draft', late: '1' })
+  const card = page.getByRole('region', { name: '連絡のカード' })
+  await page.evaluate(() => new Promise(resolve => setTimeout(resolve, 300)))
+  await expect(card.getByRole('region', { name: '元のスレッド' })).toHaveCount(0)
+  await expect(card.getByRole('button', { name: '確かめて送る' })).toHaveCount(0)
+  await page.evaluate(() => (window as unknown as { __answerContact: () => void }).__answerContact())
+  await expect(replyBox(page).getByRole('textbox', { name: '返事の本文' })).toHaveValue('承知しました。明日までにお送りします。')
+  await expect(card.getByRole('region', { name: '元のスレッド' })).toContainText('見積をいただけますか？')
+  await expect(card.getByRole('button', { name: '確かめて送る' })).toHaveCount(0)
+  expectNoPageErrors(state)
+})
+
 for (const box of ['other', 'none', 'waiting'] as const) {
   test(`no reply box when the 返事のお願い is ${box === 'other' ? 'someone else\'s' : box === 'none' ? 'not there' : 'waiting for their answer'}: the thread alone`, async ({ page }) => {
     const state = await openPreview(page, 'record-thread', { box })

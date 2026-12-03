@@ -11,7 +11,8 @@ export type RenderContactReply = (interactionId: string, box: { draftId: string 
  * The record card's 元のスレッド of a 来た連絡 or a 返事のお願い with 「連絡」1枚's reply box under it (inbox.md "The message and
  * the reply on the card"): the contact is read as the card reads it and the box is shown exactly when the card would show
  * it (`contactLook(…, draftsInline)`'s `replyBox`: the member's own 返事のお願い still to answer). `renderThread` gets the
- * draft the box shows, so the thread does not list it a second time. Not read yet, gone, failed: the thread alone.
+ * draft the box shows, so the thread does not list it a second time. Gone or failed: the thread alone. Not read yet:
+ * nothing, so a draft is never editable in the thread's list and then moved into the box, edits lost (Codex review).
  * `stamp`: read again when it changes (the record card read a newer record).
  */
 export function RecordContactReply({ companyId, recordId, stamp, renderThread, renderReply, reads }: {
@@ -23,7 +24,9 @@ export function RecordContactReply({ companyId, recordId, stamp, renderThread, r
   reads?: ContactReads
 }) {
   const [store] = useState(() => createContactStore((c, id) => readContact(c, id, reads)))
-  const view = shownView(useContacts(store, companyId, [`${recordId}@${stamp}`]).get(recordId))
+  const entry = useContacts(store, companyId, [`${recordId}@${stamp}`]).get(recordId)
+  if (!entry) return null
+  const view = shownView(entry)
   const box = view ? contactLook(view, undefined, true).replyBox : null
   return <>
     {renderThread(box?.draftId ?? null)}

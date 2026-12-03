@@ -633,12 +633,14 @@ pressing each record's own action.
   card shows, and only when it would show it — `features/inbox/components/RecordContactReply.tsx` reads the contact
   (`inbox:contact`, its own store, read again when the record card reads a newer record) and draws the box when
   `contactLook(…, draftsInline)` gives `replyBox` (the member's own 返事のお願い in 返事が要る / AI が下書き中); someone else's,
-  none, 返事待ち and later, or a contact not read / gone / failed → the thread alone. AppShell's one `renderContactReply`
+  none, 返事待ち and later, or a contact gone / failed → the thread alone; until the contact's first answer nothing is
+  drawn, so a draft is never editable in the thread's list and then moved into the box (edits lost; Codex review). AppShell's one `renderContactReply`
   is handed to both (`src/app/recordSource.tsx` `renderRecordSource`, which composes the inbox's part with the threads'
   `RecordThreadPanel`; no feature imports another); ［送る］ is the same path (the member's own draft, then that draft's
   hash). The draft the box shows is not listed again in the thread's 返事の下書き (`RecordThreadPanel` `inBox`). Not on a
-  やること's card. Test: `record-thread.spec.ts` (the box on both cards and its send, the AI's draft not twice, no box for
-  someone else's / none / 返事待ち — mutation-checked).
+  やること's card (its contact is not even read). Test: `record-thread.spec.ts` (the box on both cards and its send, the AI's
+  draft not twice, the thread waiting for the contact, no box for someone else's / none / 返事待ち, no read for a やること —
+  mutation-checked).
 - **One row** (`model.ts`): a notice about an `interaction` or a `reply_request` whose contact the store has read becomes
   the row `contact:<interaction id>` (`asContact`: source 「連絡」, the contact's title, `openContact`); its badge is the
   card's status; a contact whose reply is over with a やること open is put in 「確認したもの」. The contacts read are the
