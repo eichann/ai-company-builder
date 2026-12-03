@@ -26,7 +26,7 @@ import { createRecordTools } from '../electron/records/tools'
 import { coreTypeDefinitions } from '../../shared/core/core-types'
 import { sessionMessageToUIMessage, uiMessageToSessionMessage } from '../src/features/chat/chatSessionMessages'
 import { PLUGIN_OPERATION_PART_TYPE } from '../shared/plugin-operations'
-import { MEETING_BUNDLE_NOT_CHOOSABLE_TEXT, MINUTES_BUNDLE_CHOICE_PART_TYPE, OPEN_BUNDLES_SHOWN, bundleChoiceFor, bundleChoiceKind, bundleChoiceToldToAi, openBundlesForCard, minutesConsultationTitle, minutesFirstMessage, minutesNoticeText, type MinutesBundleChoiceCard } from '../shared/minutes-app'
+import { MEETING_BUNDLE_NOT_CHOOSABLE_TEXT, MINUTES_BUNDLE_CHOICE_PART_TYPE, readMinutesBundleChoiceCard, OPEN_BUNDLES_SHOWN, bundleChoiceFor, bundleChoiceKind, bundleChoiceToldToAi, openBundlesForCard, minutesConsultationTitle, minutesFirstMessage, minutesNoticeText, type MinutesBundleChoiceCard } from '../shared/minutes-app'
 
 const SESSION = 'better-auth.session_token=SECRET.sig'
 const MINUTES_ID = 'meeting-0a1b2c3d4e5f60718293a4b5'
@@ -180,14 +180,21 @@ test('the first message names the minutes by id and carries no minutes text; the
   assert.throws(() => minutesFirstMessage({ ...held, id: 'task-0a1b2c3d' }))
 })
 
-test('the まとまり choice card: only with no linked まとまり and not exactly one candidate', () => {
+test('the まとまり choice card: only with no linked まとまり; exactly one candidate is a proposal the member answers, never linked', () => {
   const ctx = { id: 'card-1', companyId: 'co' }
   const base = { recordId: MINUTES_ID, meeting: { title: 'A社 商談' }, bundle: null }
   // A まとまり may be of any type: a 案件 and a 企画 alike.
   const two = [{ id: 'deal-aaaaaa01', title: '研修導入', typeLabel: '案件' }, { id: 'plan-bbbbbb02', title: '秋の特番', typeLabel: '企画' }]
   assert.deepEqual(bundleChoiceFor({ ...base, candidates: two }, ctx), { id: 'card-1', companyId: 'co', minutesId: MINUTES_ID, meetingTitle: 'A社 商談', candidates: two })
   assert.deepEqual(bundleChoiceFor({ ...base, candidates: [] }, ctx)?.candidates, [])
-  assert.equal(bundleChoiceFor({ ...base, candidates: [two[0]] }, ctx), null)
+  // One candidate: the card proposes it (the AI never links it); still the card's one candidate for an older app.
+  const one = bundleChoiceFor({ ...base, candidates: [two[0]] }, ctx)
+  assert.deepEqual(one, { id: 'card-1', companyId: 'co', minutesId: MINUTES_ID, meetingTitle: 'A社 商談', candidates: [two[0]], proposed: two[0] })
+  assert.equal(bundleChoiceKind(one!), 'proposal')
+  // A stored proposal is exactly the card's one candidate: anything else is not a card.
+  assert.equal(readMinutesBundleChoiceCard({ ...one, proposed: two[1] }), undefined)
+  assert.equal(readMinutesBundleChoiceCard({ ...one, candidates: two }), undefined)
+  assert.equal(readMinutesBundleChoiceCard({ ...one, proposed: { ...two[0], title: '別の名前' } }), undefined)
   assert.equal(bundleChoiceFor({ ...base, bundle: { id: 'deal-aaaaaa01' }, candidates: two }, ctx), null)
   // 「まとまりはない」 was chosen for this meeting: never asked again.
   assert.equal(bundleChoiceFor({ ...base, candidates: two, noBundle: true }, ctx), null)
@@ -218,12 +225,12 @@ test('reading minutes with two candidates puts the card in the reply (the app\'s
   assert.match(out, /どのまとまりの会議ですか/)
 })
 
-/** minutes_read's answer as the AI gets it, with the server's candidates; `memberTurn`: a person started the turn. */
-async function readWith(candidates: Array<{ id: string; title: string }>, memberTurn: boolean) {
+/** minutes_read's answer as the AI gets it, with the server's candidates; `bound`: an unattended run (a token bound to it). */
+async function readWith(candidates: Array<{ id: string; title: string }>, bound: boolean) {
   const TOKEN = 'acb_rec_co.' + 'a'.repeat(64)
   const fetch = (async (url: string) => {
     const json = (data: unknown, status = 200) => new Response(JSON.stringify({ success: true, data }), { status })
-    if (url.endsWith('/me/record-tokens')) return json({ token: TOKEN, tokenId: 'tok-1', scope: 'act', memberTurn, expiresAt: 'x' }, 201)
+    if (url.endsWith('/me/record-tokens')) return json({ token: TOKEN, tokenId: 'tok-1', scope: 'act', expiresAt: 'x' }, 201)
     if (url.endsWith('/api/records-ai/types')) return json({ types: coreTypeDefinitions().filter(t => t.name === 'meeting').map(definition => ({ definition })) })
     if (url.endsWith('/api/records-ai/plugins')) return json({ plugins: [] })
     if (url.includes(`/api/records-ai/minutes/${MINUTES_ID}/text`)) {
@@ -234,35 +241,50 @@ async function readWith(candidates: Array<{ id: string; title: string }>, member
     }
     return json({ ok: true })
   }) as unknown as typeof globalThis.fetch
-  const access = await createRecordsApi({ baseUrl: () => 'https://acb.example.jp', cookies: () => [SESSION], fetch }).openTurn('co', { conversationId: 'conv-1', agent: 'claude-code', scope: 'act', memberTurn })
+  const runOf = () => (bound ? { id: 'run-1', generation: 1 } : null)
+  const access = await createRecordsApi({ baseUrl: () => 'https://acb.example.jp', cookies: () => [SESSION], fetch, runOf }).openTurn('co', { conversationId: 'conv-1', agent: 'claude-code', scope: 'act' })
   const cards: MinutesBundleChoiceCard[] = []
   const tools = await createRecordTools(access!, undefined, { companyId: 'co', conversationId: 'conv-1', onAppCard: p => { if (p.type === MINUTES_BUNDLE_CHOICE_PART_TYPE) cards.push(p.data as MinutesBundleChoiceCard) }, newId: () => 'card-1' })
-  return { out: await tools!.execute('minutes_read', { id: MINUTES_ID }), cards }
+  return { out: await tools!.execute('minutes_read', { id: MINUTES_ID }), cards, names: tools!.specs.map(t => t.name) }
 }
 
-test('no candidate: the card lists the member\'s open まとまり and the AI is told to search and ask before linking — never to wait for the card; an unattended run links nothing', async () => {
+test('the AI never links a meeting: it has no tool for it, is told the member presses the card (0, 1 or 2+ candidates), and may only propose where the member sees the card', async () => {
   // One rule: the card's kind and the AI's words come from the same card.
   assert.equal(bundleChoiceKind({ candidates: [] }), 'open-bundles')
   assert.equal(bundleChoiceKind({ candidates: [{ id: 'deal-aaaaaa01', title: '研修導入' }, { id: 'deal-bbbbbb02', title: '追加' }] }), 'candidates')
 
-  const present = await readWith([], true)
+  // A consultation the member sees (not a run): the proposal tool, never one that links.
+  const present = await readWith([], false)
+  assert.ok(present.names.includes('minutes_propose_bundle'))
+  assert.ok(!present.names.includes('minutes_link_bundle'))
   assert.equal(present.cards.length, 1)
   assert.equal(bundleChoiceKind(present.cards[0]), 'open-bundles')
-  assert.ok(present.out.includes(bundleChoiceToldToAi(present.cards[0], { memberPresent: true })))
+  assert.ok(present.out.includes(bundleChoiceToldToAi(present.cards[0], { canPropose: true })))
   assert.match(present.out, /records_query/)
-  assert.match(present.out, /はいと答えたときだけ minutes_link_bundle/)
-  assert.match(present.out, /黙ってつながない/)
-  assert.doesNotMatch(present.out, /メンバーが選ぶまで/)
+  assert.match(present.out, /minutes_propose_bundle でその案件・プロジェクトにつなぐ案のカード/)
+  assert.match(present.out, /AI は会議を案件などにつなげません/)
+  assert.doesNotMatch(present.out, /minutes_link_bundle/)
 
-  // Nobody to ask (an automatic run): link nothing, ask nobody, go on with the rest.
-  const alone = await readWith([], false)
-  assert.ok(alone.out.includes(bundleChoiceToldToAi(alone.cards[0], { memberPresent: false })))
+  // Nobody to press a card (an unattended run, its token bound to the run): no proposal, link nothing, ask nobody.
+  const alone = await readWith([], true)
+  assert.ok(!alone.names.includes('minutes_propose_bundle'))
+  assert.ok(!alone.names.includes('minutes_link_bundle'))
+  assert.ok(alone.out.includes(bundleChoiceToldToAi(alone.cards[0], { canPropose: false })))
   assert.match(alone.out, /つながず、聞かずに/)
-  assert.doesNotMatch(alone.out, /records_query/)
+  assert.doesNotMatch(alone.out, /records_query|minutes_propose_bundle/)
 
-  // Two or more candidates: the member chooses on the card, as before; the AI goes on with the rest.
-  const two = await readWith([{ id: 'deal-aaaaaa01', title: '研修導入' }, { id: 'deal-bbbbbb02', title: '追加導入' }], true)
+  // One candidate: the app's own proposal card, the AI told the member decides there — never to link it.
+  const one = await readWith([{ id: 'deal-aaaaaa01', title: '研修導入' }], false)
+  assert.equal(one.cards.length, 1)
+  assert.deepEqual(one.cards[0].proposed, { id: 'deal-aaaaaa01', title: '研修導入' })
+  assert.match(one.out, /つなぐかどうかはメンバーがカードで決めます/)
+  assert.match(one.out, /AI は会議を案件などにつなげません/)
+  assert.doesNotMatch(one.out, /minutes_link_bundle/)
+
+  // Two or more candidates: the member chooses on the card; the AI goes on with the rest.
+  const two = await readWith([{ id: 'deal-aaaaaa01', title: '研修導入' }, { id: 'deal-bbbbbb02', title: '追加導入' }], false)
   assert.match(two.out, /メンバーが候補から選びます/)
+  assert.match(two.out, /AI は会議を案件などにつなげません/)
   assert.doesNotMatch(two.out, /records_query/)
 })
 

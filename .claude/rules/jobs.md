@@ -1994,8 +1994,10 @@ not make jobs members' apps cannot run).
     only with none found (another 取引 is never moved to a guess: nothing chosen, the ask as before); the defaults are fixed when
     the last check opens (the card reads again every 15 s). With an
     existing 案件 chosen, 「取引を作る」 is not handed on (`createSkipped`); the ask names the 案件's id and tells the AI to link the
-    meeting to it first with `minutes_link_bundle` — only when the press writes to exactly one existing 案件 (a link replaces) and
-    never over another 案件 the meeting is linked to (the AI asks; also when `minutes_read` shows one the card could not read), to keep
+    meeting to it **by proposing** with `minutes_propose_bundle` (the member presses ［つなぐ］ on the card; the AI never links,
+    `minutes.md` "The card in a consultation"; the write does not wait for it) — only when the press writes to exactly one
+    existing 案件 (a link replaces) and never over another 案件 the meeting is linked to (the AI asks; also when `minutes_read`
+    shows one the card could not read), to keep
     `取引` as in the file and to write the 案件 written to as `案件` in `result.json`; 「新しく作る」 tells it to create without
     searching again. The press keeps the choice (`ApplyEntry.deals`); **a 取引 never moves to another 案件** once an earlier press's
     item of it is written, waiting for an approval, on its way or stopped — the 案件 a result says it wrote to first (also after a

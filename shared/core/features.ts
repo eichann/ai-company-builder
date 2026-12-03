@@ -92,7 +92,7 @@ export function typeIsViewOnly(type: string, features: CompanyFeatures): boolean
  */
 export const FEATURE_TOOLS: Readonly<Record<FeatureId, readonly string[]>> = Object.freeze({
   taskList: Object.freeze([]),
-  meetings: Object.freeze(['minutes_read', 'minutes_link_bundle']),
+  meetings: Object.freeze(['minutes_read', 'minutes_propose_bundle']),
   inbox: Object.freeze(['inbox_read', 'inbox_judge', 'inbox_reply_check']),
   decisions: Object.freeze(['decisions_record']),
   projects: Object.freeze([]),

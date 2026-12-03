@@ -69,7 +69,8 @@ const actions = (...names: string[]): RouteGrant => ({ route: 'POST /item/:recor
  */
 export const AI_TURN_STEP_ROUTES: Readonly<Record<string, readonly RouteGrant[]>> = {
   'minutes-reading': [
-    'GET /minutes/:recordId/text', 'POST /minutes/:recordId/bundle',
+    // No 'POST /minutes/:recordId/bundle': the AI never links a meeting to a まとまり (minutes.md "The card in a consultation").
+    'GET /minutes/:recordId/text',
     actions('meeting__start_reading', 'meeting__finish_reading', 'meeting__fail_reading'),
     'POST /item', 'POST /decisions', 'GET /item/:recordId',
     'POST /outbound-recipients', 'POST /outbound', 'PUT /outbound/:messageId', 'GET /outbound/:messageId',

@@ -575,17 +575,22 @@ describe('stuck reading and the switches', () => {
     expect((await call('mn-sato', 'POST', `${C()}/me/minutes/item/${salesId}/bundle`, { bundleId: other })).status).toBe(200)
     expect(minutesRows().find(r => r.id === salesId).state).toBe('read')
 
-    // The AI never replaces a まとまり already linked (it may not see it, and it was a person's choice):
-    // refused at the current version, nothing written; a person still may.
+    // The AI never links (owner decision 2026-12-03): a linked meeting, an unlinked one and one that does not exist get
+    // the same refusal and nothing is written; only a person's press links (minutes.md "The card in a consultation").
     const versionBefore = await versionOf()
     const byAi = await call(null, 'POST', `/api/records-ai/minutes/${salesId}/bundle`, { bundleId: deal, expectedVersion: versionBefore }, token)
-    expect([byAi.status, byAi.body.code, byAi.body.version]).toEqual([409, 'MINUTES_HAS_BUNDLE', versionBefore])
+    expect([byAi.status, byAi.body.code]).toEqual([403, 'AI_LINKS_BY_CARD'])
     expect(linkOf(salesId, 'bundle')).toBe(other)
     expect(await versionOf()).toBe(versionBefore)
-    // With none linked, the AI's link goes through as before.
     db.prepare("DELETE FROM record_links WHERE company_id = ? AND source_id = ? AND name IN ('bundle', 'counterpart')").run(CO, salesId)
-    const first = await call(null, 'POST', `/api/records-ai/minutes/${salesId}/bundle`, { bundleId: deal, expectedVersion: await versionOf() }, token)
-    expect(first.status, first.text).toBe(200)
+    const unlinked = await call(null, 'POST', `/api/records-ai/minutes/${salesId}/bundle`, { bundleId: deal, expectedVersion: await versionOf() }, token)
+    expect([unlinked.status, unlinked.body]).toEqual([403, byAi.body])
+    expect(linkOf(salesId, 'bundle')).toBeNull()
+    expect(await versionOf()).toBe(versionBefore)
+    const missing = await call(null, 'POST', '/api/records-ai/minutes/meeting-nosuch01/bundle', { bundleId: deal }, token)
+    expect([missing.status, missing.body]).toEqual([403, byAi.body])
+    // The person's own press still links it.
+    expect((await call('mn-sato', 'POST', `${C()}/me/minutes/item/${salesId}/bundle`, { bundleId: deal })).status).toBe(200)
     expect(linkOf(salesId, 'bundle')).toBe(deal)
   })
 
