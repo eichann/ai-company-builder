@@ -329,7 +329,8 @@ the card without the server keeping it.
   (who wrote what, the member's own marked 「あなた」) or why it cannot be read, then each reply
   draft through the mail card (`PreparedMailCard`). The card draws a Slack draft as body only
   (「元の Slack のスレッドに、あなたとして返します。」; editing changes the body only; no recipients
-  or subject). The AI's `mail_recipients` / `mail_draft_create` take `interactionId` (`toRefs`
+  or subject). On an `interaction` / `reply_request` card the 「連絡」1枚 reply box follows the thread when that card would
+  show it, and the draft it shows is not listed twice (`inbox.md` "The same reply box on the record card"). The AI's `mail_recipients` / `mail_draft_create` take `interactionId` (`toRefs`
   and `subject` only for a mail).
 - **The 連絡's card** (`inbox.md` "The message and the reply on the card", small-fix memo 51) reads the same
   `threads:get` for the message at its top and draws the reply draft with `PreparedMailCard replyBox`: the body is edited

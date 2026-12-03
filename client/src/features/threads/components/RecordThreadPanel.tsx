@@ -27,17 +27,20 @@ export function Message({ m, chat }: { m: ThreadMessageView; chat: boolean }) {
  * The card's 元のスレッド: the original mail or Slack thread of a record that came from outside,
  * read now (the server keeps none of it), and the member's reply drafts drawn by `renderReply`
  * (the mail card: 「確かめて送る」). Nothing for a record without an original 連絡 the member sees.
+ * `inBox`: the draft 「連絡」1枚's reply box under the thread shows (`app/recordSource.tsx`): not listed here a second time.
  */
-export function RecordThreadPanel({ companyId, recordId, renderReply, reads }: {
+export function RecordThreadPanel({ companyId, recordId, renderReply, reads, inBox = null }: {
   companyId: string
   recordId: string
   renderReply: (draftId: string) => ReactNode
   reads?: ThreadReads
+  inBox?: string | null
 }) {
   const result = useRecordThread(companyId, recordId, reads)
   if (result === null) return <p className="flex items-center gap-1.5 text-caption font-normal text-gray-400"><CircleNotch size={12} className="animate-spin" />元の連絡を読み込んでいます...</p>
   if (!result.success) return result.none ? null : <p role="alert" className="text-caption font-normal text-gray-500">{result.error}</p>
   const t = result.thread
+  const replies = t.replies.filter(r => r.id !== inBox)
   return (
     <section aria-label={THREAD_WORDS.title[t.channel]} className="mt-2">
       <h4 className="flex items-center gap-1.5 text-xs font-medium text-gray-700 dark:text-zinc-300">
@@ -50,9 +53,9 @@ export function RecordThreadPanel({ companyId, recordId, renderReply, reads }: {
           {t.more && <p className="mt-1 text-caption font-normal text-gray-500">{THREAD_WORDS.more}</p>}
           <ol className="mt-1 space-y-1.5">{t.messages.map(m => <Message key={m.id} m={m} chat={t.channel === 'chat'} />)}</ol>
         </>}
-      {t.replies.length > 0 && <div className="mt-2">
+      {replies.length > 0 && <div className="mt-2">
         <h4 className="text-xs font-medium text-gray-700 dark:text-zinc-300">{THREAD_WORDS.replies}</h4>
-        {t.replies.map(r => <div key={r.id}>{renderReply(r.id)}</div>)}
+        {replies.map(r => <div key={r.id}>{renderReply(r.id)}</div>)}
       </div>}
     </section>
   )
