@@ -121,9 +121,16 @@ and Slack showed it as plain text). Right before the post, `reply` turns the app
 `@<name>` into `<@U…>` (`slackMentionsOf`) only when sure: the thread read again
 (`conversations.replies`, operation `conversations.replies.mentions`, only while `read` is granted
 and on), everyone in it (authors, then the people mentioned: `peopleIn`, the reading side's set)
-named through "Names"; a thread longer than one read, more than 30 people or anyone without a name
-→ nothing converted. A name converts only when it is the longest name written there, held by one
-person, and ends there (end, space, punctuation or a Japanese honorific さん / 様 / … then no more
+with **every name Slack holds for them** — display name, real name and handle (`namesOf`, "Names")
+plus the `user_profile` Slack puts on each author's messages (`profileNamesIn`; Slack's data, not the
+sender's text — a mention's label `<@U…|name>` is written by the sender and never names anyone:
+Codex review 2026-12-03) (owner report 2026-12-03: in a Slack Connect channel the guests of the other workspace
+had no name from `users.info`, so nothing at all was converted and `@name` went as text). A thread
+longer than one read, more than 30 people or anyone still without a name → nothing converted. A
+name converts only when it is the longest name written there, held by one person (across all the
+names of everyone: a handle that is someone else's display name is ambiguous, stays text), no
+shorter name of someone else also ends there (`@佐藤さん` with a colleague 佐藤 and a guest named
+「佐藤さん」, or 「佐藤 (営業)」: either could be meant → text; independent review 2026-12-03), and ends there (end, space, punctuation or a Japanese honorific さん / 様 / … then no more
 of a name; not `@佐藤次郎` or `@佐藤君子` for 佐藤, not `@ando_koki` for ando; an ambiguous longer name is never replaced by a
 shorter one) and the next word is not the rest of someone else's name (`@Ken Tanaka`, `@佐藤 花子さん`:
 a capitalised word, or a word with an honorific); never inside code, `<…>` markup, links or
@@ -156,9 +163,11 @@ handed to their PC; 身内 / よそ by the authors' workspace. Nothing stored or
 
 `nameOf(companyId, slackUserId, asMember)`: `users.info` with the member's token (`users:read`
 comes with every grant), else the company's bot; the display name, else the real name, else the
-handle (≤ 100, one line). **Kept in memory only, a day per company + Slack user** (≤ 5,000 names,
-oldest out; a failed lookup is not kept): only the name, never a text, address or anything else of
-the profile. Built once in `wireConnectorsLane` and shared by the events and `slack-chat.ts`.
+handle (≤ 100, one line). `namesOf`: all three (the shown one first), for a reply's `@name`.
+**Kept in memory only, a day per company + Slack user** (≤ 5,000 users, oldest out; a failed lookup
+is not kept): only the names, never a text, address or anything else of the profile. A thread's
+author whom `users.info` does not answer (a Slack Connect guest) is shown by the `user_profile` on
+their message (`slack-chat.ts`). Built once in `wireConnectorsLane` and shared by the events and `slack-chat.ts`.
 
 ## Notice DMs (大事な知らせを Slack の DM で, E-26; `services/slack-notices.ts`)
 
@@ -274,7 +283,9 @@ admin role; broadcasts dropped while mentions / DMs stay, the sender's name on t
 the text), the names' day (renamed after a day, never across companies), the thread's plain text
 (mentions by name, labels, escapes undone), a reply's `@name` → `<@U…>` (exact / unknown / ambiguous /
 partial / honorific / the rest of another name / code / links / broadcasts / an unclosed `<`, 読む off,
-a nameless person, `has_more`, more than 30 people, the lookup's wait — each mutation-checked). `tests/integration/threads.test.ts`: a mention by name through `createServices`;
+a nameless person, `has_more`, more than 30 people, the lookup's wait; a Slack Connect thread whose
+guests `users.info` does not answer, by display name, real name or handle, a guest's name held by two,
+a mention's label never a name, a guest's 「佐藤さん」 beside a colleague 佐藤 — each mutation-checked). `tests/integration/threads.test.ts`: a mention by name through `createServices`;
 a sent reply's `@name` posted as a mention while the draft's body and hash stay as approved.
 What is posted is escaped (a reply: broadcasts, user groups, disguised links, the other side's
 `&lt;!channel&gt;` quoted back, the member's own `<@U…>` beside a made mention, every fallback of the

@@ -472,6 +472,10 @@ describe('a reply\'s @name as Slack\'s mention (the reading side turned back, ne
   it('unknown, ambiguous or partial names stay text; a shorter name never stands in for an ambiguous longer one', () => {
     for (const t of ['@安藤 お願いします', '@ando_kokix', '@ando_koki_2', '@佐藤次郎さん', '@佐藤君子さん', '@佐藤氏家', '@佐藤さんX', '@Kenji', '@Ken Sato 了解', '@Ken Satoh']) expect(m(t)).toBe(t)
     expect(m('@Ken, @Ken Sato')).toBe('<@U0KEN>, @Ken Sato')
+    // A longer name and someone else's shorter one both end there: either could be meant.
+    expect(slackMentionsOf('@佐藤さん @佐藤', [{ id: 'U0IN', name: '佐藤' }, { id: 'U0EX', name: '佐藤さん' }])).toBe('@佐藤さん <@U0IN>')
+    // Both names of one person: that person.
+    expect(slackMentionsOf('@佐藤さん', [{ id: 'U0IN', name: '佐藤' }, { id: 'U0IN', name: '佐藤さん' }])).toBe('<@U0IN>')
     // The next word is the rest of someone else's name: not a thread member's mention.
     for (const t of ['@Ken Tanaka', '@佐藤 花子さん', '@佐藤 花子様にも']) expect(m(t)).toBe(t)
     expect(m('@佐藤 さん、@Ken please')).toBe('<@U0SATO> さん、<@U0KEN> please')
@@ -539,7 +543,7 @@ describe('a reply into a thread: @name of someone of the thread', () => {
 
   it('names that do not come in time: sent as written once the wait is over (the send is never held long)', async () => {
     expect((await allow('c1', 'u1', 'U0ONE')).granted).toBe(true)
-    const stuck = createSlackChat({ slack: client, companyData: sqliteCompanyData(conn), slackData: sqliteSlackData(conn), names: { nameOf: () => new Promise<string | null>(() => {}) } })
+    const stuck = createSlackChat({ slack: client, companyData: sqliteCompanyData(conn), slackData: sqliteSlackData(conn), names: { nameOf: () => new Promise<string | null>(() => {}), namesOf: () => new Promise<string[]>(() => {}) } })
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
     try {
       const sent = stuck.reply('c1', 'u1', ref, '@二宮 二郎 確認します <!here>')
@@ -564,9 +568,63 @@ describe('a reply into a thread: @name of someone of the thread', () => {
     expect(fake.posted[0].text.startsWith(`<@${longId}> <@${longId}> `)).toBe(true)
   })
 
+  it('a Slack Connect thread: guests by the names on their own messages, a colleague by users.info (display, real name or handle); anyone else stays text', async () => {
+    expect((await allow('c1', 'u1', 'U0ONE')).granted).toBe(true)
+    // Guests of another workspace: this workspace's users.info does not answer them (user_not_found).
+    fake.seed.users.push(
+      { id: 'U0GSTA', email: 'a@guest.example', teamId: 'T0GUEST', realName: '田中 太郎', handle: 'tanaka_taro' },
+      { id: 'U0GSTB', email: 'b@guest.example', teamId: 'T0GUEST', name: 'Hana', handle: 'suzuki_hana' },
+    )
+    fake.seed.users.find(u => u.id === 'U0TWO')!.handle = 'nino_jiro'
+    fake.seed.threads![0].messages.push(
+      { ts: '1793500001.000100', user: 'U0GSTA', text: 'よろしくお願いします' },
+      { ts: '1793500002.000100', user: 'U0GSTB', text: '<@U0TWO> 了解です' },
+    )
+    expect((await chat().reply('c1', 'u1', ref, '@tanaka_taro @suzuki_hana @Hana @田中 太郎 さん @nino_jiro @二宮 二郎 @nobody_here <!here>')).ok).toBe(true)
+    expect(fake.posted.map(p => p.text)).toEqual(['<@U0GSTA> <@U0GSTB> <@U0GSTB> <@U0GSTA> さん <@U0TWO> <@U0TWO> @nobody_here &lt;!here&gt;'])
+    // The reading side shows the guests by the same names (元のスレッド).
+    const read = await chat().thread('c1', 'u1', ref)
+    expect(read.ok && read.value.messages.map(m => m.authorName)).toEqual(['二宮 二郎', '田中 太郎', 'Hana', '一ノ瀬 一'])
+  })
+
+  it('a guest\'s name held by two people stays text; a mention\'s label (the sender\'s own words) never names anyone', async () => {
+    expect((await allow('c1', 'u1', 'U0ONE')).granted).toBe(true)
+    fake.seed.users.push(
+      { id: 'U0GSTB', email: 'b@guest.example', teamId: 'T0GUEST', name: 'Hana', handle: 'suzuki_hana' },
+      { id: 'U0GSTC', email: 'c@guest.example', teamId: 'T0GUEST', name: 'Hana', handle: 'sato_hana' },
+    )
+    fake.seed.threads![0].messages.push(
+      { ts: '1793500001.000100', user: 'U0GSTB', text: 'はい' },
+      { ts: '1793500002.000100', user: 'U0GSTC', text: 'はい' },
+      // A label written by the sender never adds a name to someone Slack names.
+      { ts: '1793500003.000100', user: 'U0GSTC', text: '<@U0TWO|someone_else>' },
+    )
+    expect((await chat().reply('c1', 'u1', ref, '@Hana @sato_hana @someone_else')).ok).toBe(true)
+    // A stranger mentioned only by a label has no name Slack gives: who is who cannot be told, all text.
+    fake.seed.threads![0].messages.push({ ts: '1793500004.000100', user: 'U0GSTC', text: '<@U0GSTD|@guest_d>' })
+    expect((await chat().reply('c1', 'u1', ref, '@sato_hana @guest_d')).ok).toBe(true)
+    expect(fake.posted.map(p => p.text)).toEqual(['@Hana <@U0GSTC> @someone_else', '@sato_hana @guest_d'])
+  })
+
+  it('a guest named 「佐藤さん」 beside a colleague 佐藤: @佐藤さん could be either, stays text', async () => {
+    expect((await allow('c1', 'u1', 'U0ONE')).granted).toBe(true)
+    fake.seed.users.push(
+      { id: 'U0SATO', email: 'sato@div.example', teamId: 'T0DIV', name: '佐藤' },
+      { id: 'U0GSTS', email: 's@guest.example', teamId: 'T0GUEST', name: '佐藤さん' },
+      { id: 'U0GSTE', email: 'e@guest.example', teamId: 'T0GUEST', name: '佐藤 (営業)' },
+    )
+    fake.seed.threads![0].messages.push(
+      { ts: '1793500001.000100', user: 'U0SATO', text: '確認中です' },
+      { ts: '1793500002.000100', user: 'U0GSTS', text: 'お願いします' },
+      { ts: '1793500003.000100', user: 'U0GSTE', text: 'お願いします' },
+    )
+    expect((await chat().reply('c1', 'u1', ref, '@佐藤さん 確認します。@佐藤 (営業) も')).ok).toBe(true)
+    expect(fake.posted.map(p => p.text)).toEqual(['@佐藤さん 確認します。@佐藤 (営業) も'])
+  })
+
   it('a name lookup that fails: sent as written, escaped', async () => {
     expect((await allow('c1', 'u1', 'U0ONE')).granted).toBe(true)
-    const failing = createSlackChat({ slack: client, companyData: sqliteCompanyData(conn), slackData: sqliteSlackData(conn), names: { nameOf: () => Promise.reject(new Error('lookup failed')) } })
+    const failing = createSlackChat({ slack: client, companyData: sqliteCompanyData(conn), slackData: sqliteSlackData(conn), names: { nameOf: () => Promise.reject(new Error('lookup failed')), namesOf: () => Promise.reject(new Error('lookup failed')) } })
     expect((await failing.reply('c1', 'u1', ref, '@二宮 二郎 <!here>')).ok).toBe(true)
     expect(fake.posted.map(p => p.text)).toEqual(['@二宮 二郎 &lt;!here&gt;'])
   })

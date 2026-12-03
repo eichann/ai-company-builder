@@ -14,7 +14,9 @@
  *              POST /api/auth.test, /api/users.info, /api/auth.revoke
  *              POST /api/conversations.open, /api/chat.postMessage, /api/conversations.replies (a root's or a reply's ts),
  *                   /api/conversations.history (a channel's messages, newest first, from `oldest`)
- *   Each message answered carries `team`: its author's workspace (a Slack Connect guest's is another one).
+ *   Each message answered carries `team`: its author's workspace (a Slack Connect guest's is another one),
+ *   and `user_profile`: its author's names, as Slack puts them on messages (also for a guest, whom
+ *   `users.info` here does not answer: the fake's users.info knows only its own workspace's users).
  *
  * Practice values only: client secrets `fake-slack-secret-…`, signing secrets
  * `fake-slack-signing-…`, user tokens `xoxp-fake-…`, bot tokens `xoxb-fake-…`,
@@ -24,8 +26,11 @@
 import { createHmac } from 'crypto'
 import { Hono, type Context } from 'hono'
 
-/** `name`: the display name `users.info` answers (none: an empty profile, like a user who set none). */
-export interface FakeSlackUser { id: string; email: string; teamId: string; name?: string }
+/**
+ * `name`: the display name `users.info` answers (none: an empty profile, like a user who set none);
+ * `realName`, `handle`: the real name and the handle (`user.name`), answered when set.
+ */
+export interface FakeSlackUser { id: string; email: string; teamId: string; name?: string; realName?: string; handle?: string }
 export interface FakeSlackApp { clientId: string; clientSecret: string; signingSecret: string; teamId: string; botToken: string; botUserId: string; rotation?: boolean }
 
 /** A thread's messages in a channel of a workspace (conversations.replies); the root is the one whose ts is the thread's. */
@@ -73,7 +78,12 @@ export function createFakeSlack(seed: FakeSlackSeed = defaultSlackSeed()) {
   /** A message as Slack answers it: with its author's workspace. */
   const withTeam = (m: FakeSlackMessage) => {
     const author = seed.users.find(u => u.id === m.user)
-    return author ? { ...m, team: author.teamId, user_team: author.teamId } : m
+    if (!author) return m
+    const user_profile = {
+      ...(author.name ? { display_name: author.name } : {}), ...(author.realName ? { real_name: author.realName } : {}),
+      ...(author.handle ? { name: author.handle } : {}), team: author.teamId,
+    }
+    return { ...m, team: author.teamId, user_team: author.teamId, user_profile }
   }
 
   const appByClient = (clientId: string) => seed.apps.find(a => a.clientId === clientId)
@@ -153,7 +163,8 @@ export function createFakeSlack(seed: FakeSlackSeed = defaultSlackSeed()) {
     const u = userById(f.user ?? '')
     if (!u || u.teamId !== team) return fail(c, 'user_not_found')
     const showEmail = who.kind === 'bot' || who.t.scopes.includes('users:read.email')
-    return c.json({ ok: true, user: { id: u.id, profile: { ...(showEmail ? { email: u.email } : {}), ...(u.name ? { display_name: u.name } : {}) } } })
+    const profile = { ...(showEmail ? { email: u.email } : {}), ...(u.name ? { display_name: u.name } : {}), ...(u.realName ? { real_name: u.realName } : {}) }
+    return c.json({ ok: true, user: { id: u.id, ...(u.handle ? { name: u.handle } : {}), profile } })
   })
 
   app.post('/api/auth.revoke', c => {
