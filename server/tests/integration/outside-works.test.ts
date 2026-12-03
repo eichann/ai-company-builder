@@ -1050,3 +1050,174 @@ describe('the outcome counts', () => {
     expect((await services.outsideWorkCounts.counts(owner, undefined)).value.days).toHaveLength(14)
   })
 })
+
+describe('the handover: an ordered list, the next one may take an untaken work after a wait', () => {
+  const B = { companyId: CO, userId: 'ow-b', role: 'member' }
+  const C = { companyId: CO, userId: 'ow-c', role: 'member' }
+  const MIN = 60_000
+  let k = 0
+  beforeAll(async () => {
+    for (const u of ['ow-b', 'ow-c']) db.prepare('INSERT OR IGNORE INTO memberships (id, user_id, company_id, role, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?)').run(`m-${u}`, u, CO, 'member', ts(), ts())
+    expect((await services.pluginRoles.assign(owner, BUSINESS, 'support', { userIds: ['ow-holder', 'ow-b', 'ow-c'] })).ok).toBe(true)
+  })
+  const route = (over: Json = {}) => works().setRoute(owner, BUSINESS, 'reply', { responsibleUserId: 'ow-holder', backupUserIds: ['ow-b', 'ow-c'], handoverMinutes: 5, enabled: true, ...over })
+  async function listed(subject: string): Promise<string> {
+    await works().setRoute(owner, BUSINESS, 'follow_up', { responsibleUserId: 'ow-holder', enabled: false })
+    expect((await route()).ok).toBe(true)
+    const id = `ev-ho-${++k}`
+    const at = new Date(Date.now() + 1000).toISOString()
+    const conn = (db.prepare("SELECT connection_id FROM plugin_installs WHERE company_id = ? AND plugin_id = 'sample-inbox'").get(CO) as Json).connection_id
+    db.prepare(`INSERT INTO outside_events (id, company_id, plugin_id, plugin_version, plugin_fingerprint, connection_id, endpoint_id, external_id,
+      envelope_version, type, occurred_at, received_at, fields) VALUES (?, ?, 'sample-inbox', '1.0.0', 'f', ?, NULL, ?, 1, 'mail_arrived', ?, ?, ?)`)
+      .run(id, CO, conn, id, at, at, JSON.stringify({ thread_ref: subject }))
+    vi.setSystemTime(Date.now() + 10_000)
+    await works().routeEvents(CO)
+    thread(subject)
+    // The work the event went to (a new one, or the open one it joined).
+    return (db.prepare('SELECT routed_work_id FROM outside_events WHERE company_id = ? AND id = ?').get(CO, id) as Json).routed_work_id as string
+  }
+  const claim = (member: Json, workId: string, device = `dev-${member.userId}`) => works().claim(member, { workId, deviceId: device, conversationId: `conv-${member.userId}-${workId}` }, null)
+  const turnIds = async (member: Json) => (await works().turns(member)).value.turns.map((t: Json) => t.id)
+  const row = (id: string) => db.prepare('SELECT responsible_user_id AS who, taken_rank AS rank, taken_at AS at, state, stop_code FROM outside_works WHERE company_id = ? AND id = ?').get(CO, id) as Json
+  const runActor = (runId: string) => ({ kind: 'ai' as const, source: 'claude-code', conversationId: 'conv-run', runId })
+
+  it('the route keeps up to two backups and a wait of 1–10 minutes; every one of them must be allowed the read', async () => {
+    expect((await route({ backupUserIds: ['ow-holder'] })).body.code).toBe('BACKUPS_INVALID')
+    expect((await route({ backupUserIds: ['ow-b', 'ow-b'] })).body.code).toBe('BACKUPS_INVALID')
+    expect((await route({ backupUserIds: ['ow-b', 'ow-c', 'ow-other'] })).body.code).toBe('BACKUPS_INVALID')
+    for (const m of [0, 11, 2.5]) expect((await route({ handoverMinutes: m })).body.code).toBe('HANDOVER_MINUTES_INVALID')
+    expect((await route({ backupUserIds: ['ow-b', 'ow-other'] })).body.code).toBe('BACKUP_NOT_ALLOWED')
+    const saved = await route()
+    expect(saved.value.routes.find((r: Json) => r.work === 'reply')).toMatchObject({ backupUserIds: ['ow-b', 'ow-c'], handoverMinutes: 5, problem: null })
+    // Left out (an older admin page): kept as they are.
+    const older = await works().setRoute(owner, BUSINESS, 'reply', { responsibleUserId: 'ow-holder', enabled: true })
+    expect(older.value.routes.find((r: Json) => r.work === 'reply')).toMatchObject({ backupUserIds: ['ow-b', 'ow-c'], handoverMinutes: 5 })
+    // Another owner / admin's change while this save waited for the plugin: refused, never overwritten without a word.
+    const realActive = services.plugins.active
+    const spy = vi.spyOn(services.plugins, 'active').mockImplementationOnce(async (...a: Parameters<typeof realActive>) => {
+      vi.setSystemTime(Date.now() + 1000)
+      expect((await works().setRoute(owner, BUSINESS, 'reply', { responsibleUserId: 'ow-holder', backupUserIds: ['ow-c'], enabled: true })).ok).toBe(true)
+      return realActive.apply(services.plugins, a)
+    })
+    expect((await route()).body.code).toBe('ROUTE_CHANGED')
+    spy.mockRestore()
+    expect((await works().routes(owner)).value.routes.find((r: Json) => r.work === 'reply').backupUserIds).toEqual(['ow-c'])
+    expect((await route()).ok).toBe(true)
+        // An older page naming a backup as the responsible member: refused, never trimmed without a word.
+    expect((await works().setRoute(owner, BUSINESS, 'reply', { responsibleUserId: 'ow-b', enabled: true })).body.code).toBe('BACKUPS_INVALID')
+  })
+
+  it('time alone widens the list: the first at once, the second after the wait, the third after two; the first to claim takes it, once', async () => {
+    const id = await listed('T-ho-a')
+    expect(await turnIds(holder)).toContain(id)
+    expect(await turnIds(B)).not.toContain(id)
+    expect((await claim(B, id)).body.code).toBe('WORK_NOT_FOUND')
+    vi.setSystemTime(Date.now() + 5 * MIN)
+    expect(await turnIds(B)).toContain(id)
+    expect(await turnIds(C)).not.toContain(id)
+    // The backup's list names no other candidate.
+    expect(JSON.stringify((await works().turns(B)).value.turns.find((x: Json) => x.id === id))).not.toContain('ow-holder')
+    const taken = await claim(B, id)
+    expect(taken.ok, JSON.stringify(taken)).toBe(true)
+    expect(row(id)).toMatchObject({ who: 'ow-b', rank: 2, state: 'open' })
+    // Taken: it is B's now. The first and the third learn nothing of B's run and change nothing.
+    for (const m of [holder, C]) {
+      const r = await claim(m, id)
+      expect(r.body).toEqual({ error: expect.any(String), code: 'WORK_NOT_FOUND' })
+    }
+    expect(await turnIds(holder)).not.toContain(id)
+    vi.setSystemTime(Date.now() + 5 * MIN)
+    expect(await turnIds(C)).not.toContain(id)
+    // The view says who took it (the rank) and when.
+    expect(works().list(owner, 'all').value.works.find((w: Json) => w.id === id)).toMatchObject({ handover: true, takenRank: 2 })
+  })
+
+  it('two candidates at once: the one who loses learns nothing of the winner\'s run and changes nothing', async () => {
+    const id = await listed('T-ho-race')
+    vi.setSystemTime(Date.now() + 5 * MIN)
+    const realActive = services.plugins.active
+    let won: Json = null
+    // While B's claim waits for the plugin (after its own checks), the first candidate claims and takes the work.
+    const spy = vi.spyOn(services.plugins, 'active').mockImplementationOnce(async (...a: Parameters<typeof realActive>) => {
+      won = await claim(holder, id)
+      return realActive.apply(services.plugins, a)
+    })
+    const lost = await claim(B, id)
+    spy.mockRestore()
+    expect(won.ok, JSON.stringify(won)).toBe(true)
+    expect(lost.body).toEqual({ error: expect.any(String), code: 'WORK_NOT_FOUND' })
+    expect(row(id)).toMatchObject({ who: 'ow-holder', rank: 1 })
+    const runs = db.prepare("SELECT user_id, state, generation FROM ai_runs WHERE company_id = ? AND subject_kind = 'outside-work' AND record_id = ?").all(CO, id) as Json[]
+    expect(runs).toEqual([{ user_id: 'ow-holder', state: 'running', generation: 1 }])
+  })
+
+  it('before it is taken no one reads or writes it by hand; after, only the one who took it, through their own run', async () => {
+    const id = await listed('T-ho-rw')
+    // The first candidate is its responsible member until someone takes it, but has not taken it.
+    expect((await works().read(holder, HUMAN, id)).body.code).toBe('NOT_IN_STEP')
+    expect((await works().read(holder, AI, id)).body.code).toBe('NOT_IN_STEP')
+    const taken = await claim(holder, id)
+    expect(taken.ok).toBe(true)
+    expect((await works().read(holder, HUMAN, id)).body.code).toBe('NOT_IN_STEP')
+    expect((await works().read(holder, runActor(taken.value.run.id), id)).ok).toBe(true)
+    expect((await works().write(holder, runActor(taken.value.run.id), id, { input: { body: '下書き' } })).value.outcome).toBe('drafted')
+    expect(row(id)).toMatchObject({ who: 'ow-holder', rank: 1, state: 'drafted' })
+  })
+
+  it('a member absent today (「代わりの人」) is skipped at once; one no longer allowed the read is skipped too', async () => {
+    const today = new Date(Date.now() + 9 * 3_600_000).toISOString().slice(0, 10)
+    db.prepare(`INSERT INTO member_absences (company_id, id, user_id, from_day, until_day, delegate_id, set_by, set_at) VALUES (?, 'abs-ho', 'ow-holder', ?, ?, 'ow-other', 'ow-owner', ?)`)
+      .run(CO, today, today, new Date().toISOString())
+    const id = await listed('T-ho-away')
+    // The first is away: the second may take it from the start; the absent one may not.
+    expect(await turnIds(B)).toContain(id)
+    expect((await claim(holder, id)).body.code).toBe('WORK_NOT_FOUND')
+    db.prepare("DELETE FROM member_absences WHERE company_id = ? AND id = 'abs-ho'").run(CO)
+    // The second no longer allowed the read: the third moves up to the second's place (after one wait).
+    const id2 = await listed('T-ho-role')
+    expect((await services.pluginRoles.assign(owner, BUSINESS, 'support', { userIds: ['ow-holder', 'ow-c'] })).ok).toBe(true)
+    vi.setSystemTime(Date.now() + 5 * MIN)
+    expect(await turnIds(C)).toContain(id2)
+    expect((await claim(B, id2)).body.code).toBe('WORK_NOT_FOUND')
+    expect((await services.pluginRoles.assign(owner, BUSINESS, 'support', { userIds: ['ow-holder', 'ow-b', 'ow-c'] })).ok).toBe(true)
+  })
+
+  it('a later event about the same inquiry joins the work whoever took it; past the 30-minute wait no one takes it and it stays with the first', async () => {
+    const id = await listed('T-ho-join')
+    vi.setSystemTime(Date.now() + 5 * MIN)
+    expect((await claim(B, id)).ok).toBe(true)
+    const again = await listed('T-ho-join')
+    expect(again).toBe(id)
+    const late = await listed('T-ho-late')
+    vi.setSystemTime(Date.now() + 31 * MIN)
+    expect((await claim(C, late)).body.code).toBe('WORK_DRAFT_WAIT_OVER')
+    await works().routeEvents(CO)
+    expect(row(late)).toMatchObject({ who: 'ow-holder', rank: null, state: 'needs_person', stop_code: 'DRAFT_WAIT_OVER' })
+  })
+
+  it('the table refuses any other change of who is responsible: a taken work, a work with one member, a wrong rank', async () => {
+    const id = await listed('T-ho-trig')
+    const update = (sql: string, ...args: unknown[]) => () => db.prepare(sql).run(...args)
+    expect(update('UPDATE outside_works SET responsible_user_id = ?, taken_at = ?, taken_rank = 1 WHERE company_id = ? AND id = ?', 'ow-b', ts(), CO, id)).toThrow()
+    expect(update('UPDATE outside_works SET responsible_user_id = ?, taken_at = ?, taken_rank = 2 WHERE company_id = ? AND id = ?', 'ow-other', ts(), CO, id)).toThrow()
+    expect(update('UPDATE outside_works SET candidates = ? WHERE company_id = ? AND id = ?', '["ow-other"]', CO, id)).toThrow()
+    expect(update('UPDATE outside_works SET responsible_user_id = ?, taken_at = ?, taken_rank = 2 WHERE company_id = ? AND id = ?', 'ow-b', ts(), CO, id)).not.toThrow()
+    expect(update('UPDATE outside_works SET responsible_user_id = ?, taken_at = ?, taken_rank = 3 WHERE company_id = ? AND id = ?', 'ow-c', ts(), CO, id)).toThrow()
+    expect(update('UPDATE outside_works SET taken_at = NULL, taken_rank = NULL WHERE company_id = ? AND id = ?', CO, id)).toThrow()
+    // A work is made untaken, under its first candidate.
+    const insert = (who: string, taken: string | null, rankToo = true) => () => db.prepare(`INSERT INTO outside_works (id, company_id, plugin_id, work, subject, responsible_user_id, connection_id, state,
+      attempt, created_at, created_by, updated_at, event_id, candidates, handover_minutes, taken_at, taken_rank) VALUES (?, ?, ?, 'reply', 'T-ins', ?, 'c', 'open', 0, ?, 'event', ?, NULL, ?, 5, ?, ?)`)
+      .run(`ow-ins-${who}-${taken ?? 'n'}-${rankToo}`, CO, BUSINESS, who, ts(), ts(), '["ow-holder","ow-b"]', taken, taken && rankToo ? 1 : null)
+    expect(insert('ow-b', null)).toThrow()
+    expect(insert('ow-holder', ts())).toThrow()
+    expect(insert('ow-holder', ts(), false)).toThrow()
+    expect(insert('ow-holder', null)).not.toThrow()
+    // A work with one member (no candidates) never changes its responsible member.
+    await works().setRoute(owner, BUSINESS, 'reply', { responsibleUserId: 'ow-holder', backupUserIds: [], enabled: true })
+    const single = await listed('T-ho-single').catch(() => null)
+    void single
+    const one = db.prepare("SELECT id FROM outside_works WHERE company_id = ? AND candidates IS NULL AND state = 'open' LIMIT 1").get(CO) as Json | undefined
+    if (one) expect(update('UPDATE outside_works SET responsible_user_id = ?, taken_at = ?, taken_rank = 1 WHERE company_id = ? AND id = ?', 'ow-b', ts(), CO, one.id)).toThrow()
+  })
+})
+

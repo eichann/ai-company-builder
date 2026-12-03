@@ -20,8 +20,10 @@
  */
 import { EXTERNAL_ID_RE, type PluginManifest, type PluginStepProcedurePin, type PluginWork } from '../../shared/core/plugin-declaration'
 import { canonicalJson } from '../../shared/core/fixed-content'
+import { OUTSIDE_WORK_CANDIDATES_MAX, OUTSIDE_WORK_HANDOVER_DEFAULT_MINUTES, OUTSIDE_WORK_HANDOVER_MAX_MINUTES, OUTSIDE_WORK_HANDOVER_MIN_MINUTES, mayTakeOutsideWork, readBackups } from '../../shared/core/outside-work-handover'
 import { OUTSIDE_WORK_DAILY_CAP_DEFAULT, OUTSIDE_WORK_DAILY_CAP_MAX, OUTSIDE_WORK_DRAFT_WAIT_MS, OUTSIDE_WORK_RUN_LIMIT_MS, OUTSIDE_WORK_RUN_STEP, parseAiRunProcedure } from '../../shared/core/ai-runs'
 import { DEFAULT_COMPANY_TIME_ZONE, companyNow, companyTimeMs } from '../../shared/core/calendar'
+import { delegation } from '../../shared/core/absences'
 import { AI_TURN_BASE_ROUTES } from '../../shared/core/ai-turn-routes'
 import type { PluginCallAnswer } from '../../shared/types/plugins'
 import type { AiRunView } from '../../shared/types/ai-runs'
@@ -111,6 +113,7 @@ export function createOutsideWorks(deps: OutsideWorkDeps) {
     state: KNOWN_STATES.includes(w.state) ? w.state : 'stopped', stopCode: w.stopCode, status: statusOf(w), attempt: w.attempt,
     readyToWrite: w.state === 'open' && w.seenVersion !== null, createdAt: w.createdAt, updatedAt: w.updatedAt,
     startedBy: w.eventId ? 'event' : 'person', closedBy: w.closedBy, closedAt: w.closedAt,
+    ...(w.candidates ? { handover: true, takenRank: w.takenRank ?? null, takenAt: w.takenAt ?? null } : {}),
   })
 
   /** The work and its declared kind, if this member may act on it (its responsible member, or their AI). */
@@ -190,13 +193,14 @@ export function createOutsideWorks(deps: OutsideWorkDeps) {
       && gate.mayRunAt(member, { kind: 'ai' }, read.who, {}, '', { pluginId, recordId: null })
   }
 
-  async function routeProblem(companyId: string, pluginId: string, work: string, route: { enabled: boolean; responsibleUserId: string; dailyCap: number } | null): Promise<OutsideWorkRouteView['problem']> {
+  async function routeProblem(companyId: string, pluginId: string, work: string, route: { enabled: boolean; responsibleUserId: string; dailyCap: number; backupUserIds?: string[] } | null): Promise<OutsideWorkRouteView['problem']> {
     if (!route) return 'not-set'
     if (!route.enabled) return 'off'
     const active = await plugins.active(companyId, pluginId)
     if (!active.ok) return 'plugin-not-running'
     const kind = own(active.plugin.manifest.works, work)
     if (!kind || !responsibleAllowed(companyId, pluginId, active.plugin.manifest, kind, route.responsibleUserId)) return 'responsible-not-allowed'
+    if ((route.backupUserIds ?? []).some(b => !responsibleAllowed(companyId, pluginId, active.plugin.manifest, kind, b))) return 'backup-not-allowed'
     // The connector's events list could not be read last time (nothing new comes in until it can).
     if (companyData.forCompany(companyId).webhooks.pollFailing(active.plugin.connectorId, active.plugin.connectionId)) return 'poll-failed'
     return capReached(companyId, pluginId, work, route) ? 'daily-cap-reached' : null
@@ -282,6 +286,53 @@ export function createOutsideWorks(deps: OutsideWorkDeps) {
     return ok(kind.procedure === undefined ? null : installed)
   }
 
+  /**
+   * A work of the handover is read and written only by whoever took it, through their own live run: never before it is
+   * taken (its first candidate is its responsible member until then, but has not taken it), never by hand.
+   */
+  function handedRefusal(member: Member, actor: CallActor, w: OutsideWorkRow): Refusal | null {
+    if (!w.candidates) return null
+    // A run of it exists only once it was taken (the take is in the claim's transaction), so its own live run is enough.
+    return ownRun(member, actor, w.id) ? null : notInStep()
+  }
+
+  /** A work with candidates no one has taken yet (the handover): only the claim may take it, once. */
+  const untaken = (w: OutsideWorkRow) => Array.isArray(w.candidates) && w.candidates.length > 0 && !w.takenAt
+
+  /**
+   * Whether `me` may take an untaken work now and at which rank (outside-works.md "The handover"): the candidates that
+   * count are those not absent today (「代わりの人」, the company day of now — `coverOf` of anyone, a stopped cover too)
+   * and still allowed the kind's read as a person and as their AI. `shared/core/outside-work-handover.ts` decides.
+   */
+  function takeAsk(companyId: string, w: OutsideWorkRow, me: string, manifest: PluginManifest, kind: PluginWork): { may: boolean; rank: number | null } {
+    const today = companyNow(clock.nowMs(), DEFAULT_COMPANY_TIME_ZONE).slice(0, 10)
+    const away = delegation(companyData.forCompany(companyId).tasks.absencesFrom(today), today)
+    return mayTakeOutsideWork({
+      candidates: w.candidates ?? [], createdAtMs: Date.parse(w.createdAt), handoverMinutes: w.handoverMinutes ?? OUTSIDE_WORK_HANDOVER_DEFAULT_MINUTES,
+      eligible: u => away.coverOf(u) === null && responsibleAllowed(companyId, w.pluginId, manifest, kind, u), me, nowMs: clock.nowMs(),
+    })
+  }
+
+  /**
+   * A work this member's PC may run now: their own (`runnable`), or an untaken one of the handover they may take now —
+   * checked here for the turns list and the claim only; reading and writing stay with whoever took it.
+   */
+  async function takeable(member: Member, workId: string): Promise<{ ok: true; w: OutsideWorkRow; kind: PluginWork; plugin: ActivePlugin } | { ok: false; refusal: ReturnType<typeof refuse> }> {
+    const w = typeof workId === 'string' && ID_RE.test(workId) ? companyData.forCompany(member.companyId).outsideWorks.work(workId) : null
+    if (!w || !untaken(w)) return runnable(member, workId)
+    const missing = { ok: false as const, refusal: refuse('not-found', NOT_FOUND.error, { code: NOT_FOUND.code }) }
+    if (w.eventId === null || !(w.candidates ?? []).includes(member.userId)) return missing
+    if (w.state !== 'open') return { ok: false, refusal: refuse('conflict', statusOf(w), { code: 'WORK_NOT_OPEN', state: w.state }) }
+    const active = await plugins.active(member.companyId, w.pluginId)
+    if (!active.ok) return { ok: false, refusal: notActive(active.problem, plugins.outsideWordsFor(member.companyId, w.pluginId)) }
+    const kind = own(active.plugin.manifest.works, w.work)
+    if (!kind) return { ok: false, refusal: refuse('conflict', 'この仕事の種類は、いまの業務の版にありません', { code: 'WORK_KIND_GONE' }) }
+    if (active.plugin.connectionId !== w.connectionId) return { ok: false, refusal: refuse('conflict', 'つなぎ先が新しくなったため、この仕事は続けられません', { code: 'WORK_CONNECTION_CHANGED' }) }
+    // Not yet theirs to take (an earlier candidate may still): the same answer as a work that is not theirs.
+    if (!takeAsk(member.companyId, w, member.userId, active.plugin.manifest, kind).may) return missing
+    return { ok: true, w, kind, plugin: active.plugin }
+  }
+
   /** Whether a run of the work may be claimed now (none, or one left: lease over, its retry time come). */
   function claimableNow(companyId: string, workId: string): boolean {
     const nowMs = clock.nowMs()
@@ -301,7 +352,7 @@ export function createOutsideWorks(deps: OutsideWorkDeps) {
   const runSubjects: RunSubjects<Refusal> = {
     async resolve(member, subject, step) {
       if (subject.kind !== 'outside-work' || step !== OUTSIDE_WORK_RUN_STEP) return refuse('not-found', NOT_FOUND.error, { code: NOT_FOUND.code })
-      const found = await runnable(member as Member, subject.id)
+      const found = await takeable(member as Member, subject.id)
       if (!found.ok) return found.refusal
       // Its run left past the time limit (the PC closed in the middle): the work goes to a person, never run again.
       // Past the draft's wait: no run starts (the sweep would hand it to a person anyway; a claim right after must not slip in).
@@ -317,9 +368,27 @@ export function createOutsideWorks(deps: OutsideWorkDeps) {
       const pin = procedurePin(member.companyId, subject.id, found.kind, found.plugin)
       return pin.ok ? ok({ pin: pin.value }) : pin
     },
+    claiming(member, subject) {
+      // First in the claim's transaction (the handover): a work another member took meanwhile is not theirs — the same
+      // answer as a work that does not exist, before any run is looked at; past the draft's wait no run starts.
+      if (subject.kind !== 'outside-work') return null
+      const w = companyData.forCompany(member.companyId).outsideWorks.work(subject.id)
+      if (!w || !w.candidates) return null
+      if (w.takenAt ? w.responsibleUserId !== member.userId : !w.candidates.includes(member.userId)) return refuse('not-found', NOT_FOUND.error, { code: NOT_FOUND.code })
+      if (w.state !== 'open') return WORK_GONE()
+      if (draftWaitOver(w)) return DRAFT_WAIT()
+      return null
+    },
     claimed(member, run) {
       // In the claim's transaction: still open and theirs (closed by a person, or drafted, meanwhile → the claim rolls back).
       const handle = companyData.forCompany(member.companyId)
+      // The handover: the first candidate to claim takes the work, once, at their rank — with the run, in one
+      // transaction (a compare-and-set on taken_at IS NULL; the table's trigger refuses any other change).
+      const before = handle.outsideWorks.work(run.subject.id)
+      if (before && untaken(before)) {
+        const rank = (before.candidates ?? []).indexOf(member.userId) + 1
+        if (rank === 0 || !handle.outsideWorks.take(before.id, member.userId, rank, clock.now())) return refuse('not-found', NOT_FOUND.error, { code: NOT_FOUND.code })
+      }
       const w = handle.outsideWorks.work(run.subject.id)
       // A work one run already ended is a person's now (never run again by itself), whatever its state says.
       const ended = handle.aiRuns.runsOf({ kind: 'outside-work', id: run.subject.id }).some(r => r.id !== run.id && r.closedAt !== null)
@@ -440,6 +509,8 @@ export function createOutsideWorks(deps: OutsideWorkDeps) {
       const found = await workFor(member, workId)
       if (!found.ok) return found.refusal
       const { w, kind } = found
+      const handed = handedRefusal(member, actor, w)
+      if (handed) return handed
       if (w.state !== 'open') return refuse('conflict', statusOf(w), { code: 'WORK_NOT_OPEN', state: w.state })
       const read = await calls.read(member, actor, w.pluginId, kind.read, { input: { id: w.subject } }, true, ownRun(member, actor, w.id))
       if (!read.ok) return read
@@ -458,6 +529,8 @@ export function createOutsideWorks(deps: OutsideWorkDeps) {
       const found = await workFor(member, workId)
       if (!found.ok) return found.refusal
       const { w, kind } = found
+      const handed = handedRefusal(member, actor, w)
+      if (handed) return handed
       const store = companyData.forCompany(member.companyId).outsideWorks
       if (w.state !== 'open') return refuse('conflict', statusOf(w), { code: 'WORK_NOT_OPEN', state: w.state })
       if (!w.seenVersion) return refuse('conflict', '先に問い合わせを読んでください', { code: 'WORK_READ_FIRST' })
@@ -552,6 +625,7 @@ export function createOutsideWorks(deps: OutsideWorkDeps) {
               pluginId: route.pluginId, work: route.work, label: route.work, startOn: [], responsibleUserId: route.responsibleUserId,
               enabled: route.enabled, enabledAt: route.enabled ? route.enabledAt : null, dailyCap: route.dailyCap,
               madeToday: madeToday(member.companyId, route.pluginId, route.work), waiting: 0, problem: route.enabled ? 'plugin-not-running' : 'off',
+              backupUserIds: [...route.backupUserIds], handoverMinutes: route.handoverMinutes,
             })
           }
           continue
@@ -565,6 +639,7 @@ export function createOutsideWorks(deps: OutsideWorkDeps) {
             dailyCap: route?.dailyCap ?? OUTSIDE_WORK_DAILY_CAP_DEFAULT, madeToday: madeToday(member.companyId, install.pluginId, name),
             waiting: route?.enabled ? store.waitingEvents(active.plugin.connectorId, active.plugin.connectionId, kind.startOn, route.enabledAt) : 0,
             problem: await routeProblem(member.companyId, install.pluginId, name, route),
+            backupUserIds: [...(route?.backupUserIds ?? [])], handoverMinutes: route?.handoverMinutes ?? OUTSIDE_WORK_HANDOVER_DEFAULT_MINUTES,
           })
         }
       }
@@ -583,21 +658,35 @@ export function createOutsideWorks(deps: OutsideWorkDeps) {
       }
       const store = companyData.forCompany(member.companyId).outsideWorks
       const before = typeof pluginId === 'string' && typeof work === 'string' ? store.route(pluginId, work) : null
+      // The handover's list and wait: left out → kept as they are (an older admin page), the defaults for a new route.
+      // A list that names the responsible member again is refused, never trimmed without a word.
+      const backups = body.backupUserIds === undefined ? before?.backupUserIds ?? [] : readBackups(body.backupUserIds, body.responsibleUserId)
+      if (!backups || backups.includes(body.responsibleUserId)) {
+        return refuse('bad-request', `予備の担当者は、担当者と違う人を ${OUTSIDE_WORK_CANDIDATES_MAX - 1} 人まで（重ねずに）`, { code: 'BACKUPS_INVALID' })
+      }
+      const handoverMinutes = body.handoverMinutes === undefined ? before?.handoverMinutes ?? OUTSIDE_WORK_HANDOVER_DEFAULT_MINUTES : body.handoverMinutes
+      if (!Number.isInteger(handoverMinutes) || (handoverMinutes as number) < OUTSIDE_WORK_HANDOVER_MIN_MINUTES || (handoverMinutes as number) > OUTSIDE_WORK_HANDOVER_MAX_MINUTES) {
+        return refuse('bad-request', `次の人に回すまでの待ち時間は ${OUTSIDE_WORK_HANDOVER_MIN_MINUTES}〜${OUTSIDE_WORK_HANDOVER_MAX_MINUTES} 分の整数です`, { code: 'HANDOVER_MINUTES_INVALID' })
+      }
+      const handover = { backupUserIds: backups, handoverMinutes: handoverMinutes as number }
       // Turning a stored route off always works (its member left, the plugin stopped): nothing to check.
       if (!body.enabled && before) {
         const at = clock.now()
         // A member named while it is off must be one now (the read is checked again when it is turned on and every tick).
-        if (body.responsibleUserId !== before.responsibleUserId && roleOf(member.companyId, body.responsibleUserId) === null) {
-          return refuse('bad-request', 'この人はこの会社のメンバーではありません', { code: 'RESPONSIBLE_NOT_MEMBER' })
+        for (const named of [body.responsibleUserId, ...backups]) {
+          if (named !== before.responsibleUserId && !before.backupUserIds.includes(named) && roleOf(member.companyId, named) === null) {
+            return refuse('bad-request', 'この人はこの会社のメンバーではありません', { code: 'RESPONSIBLE_NOT_MEMBER' })
+          }
         }
+        // No await since `before` was read: nothing can have changed it in between.
         transactions.run(() => {
           store.setRoute({
-            ...before, responsibleUserId: body.responsibleUserId as string, enabled: false,
+            ...before, responsibleUserId: body.responsibleUserId as string, enabled: false, ...handover,
             dailyCap: (body.dailyCap as number | undefined) ?? before.dailyCap, updatedAt: at, updatedBy: member.userId,
           })
           companyData.forCompany(member.companyId).plugins.addHistory({
             id: ids.newId(), pluginId, action: 'work-route', at, by: member.userId,
-            change: JSON.stringify({ work, responsibleUserId: body.responsibleUserId, enabled: false, before: { responsibleUserId: before.responsibleUserId, enabled: before.enabled } }),
+            change: JSON.stringify({ work, responsibleUserId: body.responsibleUserId, enabled: false, ...handover, before: { responsibleUserId: before.responsibleUserId, enabled: before.enabled } }),
           })
         })
         return this.routes(member)
@@ -608,6 +697,11 @@ export function createOutsideWorks(deps: OutsideWorkDeps) {
       if (!kind || kind.startOn.length === 0) return refuse('not-found', '出来事から始まる仕事の種類ではありません', { code: 'WORK_KIND_NOT_FOUND' })
       if (!responsibleAllowed(member.companyId, pluginId, active.plugin.manifest, kind, body.responsibleUserId)) {
         return refuse('bad-request', 'この人は、この仕事の問い合わせを読めません（役割を割り当ててください）', { code: 'RESPONSIBLE_NOT_ALLOWED' })
+      }
+      // Every backup too: each may take the works, so each must be allowed the read as a person and as their AI.
+      const notAllowed = backups.find(b => !responsibleAllowed(member.companyId, pluginId, active.plugin.manifest, kind, b))
+      if (notAllowed) {
+        return refuse('bad-request', '予備の担当者に、この仕事の問い合わせを読めない人がいます（役割を割り当ててください）', { code: 'BACKUP_NOT_ALLOWED', userId: notAllowed })
       }
       // An event starts one work: another kind already on for one of these events of the same connector is refused.
       if (body.enabled) {
@@ -621,20 +715,24 @@ export function createOutsideWorks(deps: OutsideWorkDeps) {
       }
       const at = clock.now()
       const enabledAt = body.enabled && before?.enabled ? before.enabledAt : at
-      transactions.run(() => {
+      const changed = transactions.run(() => {
+        // Read again after the awaits: another owner / admin's change in between is never overwritten without a word.
+        if ((store.route(pluginId, work)?.updatedAt ?? null) !== (before?.updatedAt ?? null)) return true
         const dailyCap = (body.dailyCap as number | undefined) ?? before?.dailyCap ?? OUTSIDE_WORK_DAILY_CAP_DEFAULT
         store.setRoute({
           pluginId, work, responsibleUserId: body.responsibleUserId as string, enabled: body.enabled as boolean, enabledAt, dailyCap,
-          startOn: [...kind.startOn], connectorId: active.plugin.connectorId, updatedAt: at, updatedBy: member.userId,
+          startOn: [...kind.startOn], connectorId: active.plugin.connectorId, updatedAt: at, updatedBy: member.userId, ...handover,
         })
         companyData.forCompany(member.companyId).plugins.addHistory({
           id: ids.newId(), pluginId, action: 'work-route', at, by: member.userId,
           change: JSON.stringify({
-            work, responsibleUserId: body.responsibleUserId, enabled: body.enabled, dailyCap,
-            before: before ? { responsibleUserId: before.responsibleUserId, enabled: before.enabled, dailyCap: before.dailyCap } : null,
+            work, responsibleUserId: body.responsibleUserId, enabled: body.enabled, dailyCap, ...handover,
+            before: before ? { responsibleUserId: before.responsibleUserId, enabled: before.enabled, dailyCap: before.dailyCap, backupUserIds: before.backupUserIds, handoverMinutes: before.handoverMinutes } : null,
           }),
         })
+        return false
       })
+      if (changed) return refuse('conflict', 'ほかの人が先に変えました。読み直してください', { code: 'ROUTE_CHANGED' })
       return this.routes(member)
     },
 
@@ -689,15 +787,22 @@ export function createOutsideWorks(deps: OutsideWorkDeps) {
           try {
             transactions.run(() => {
               // Only a work on the same connection (another outside account's same id names something else) and of the
-              // route's responsible member now (a work left with someone else is never fed more).
+              // route's responsible member now (a work left with someone else is never fed more) — or, for a work with
+              // candidates (the handover), whoever of them took it: it is still this kind's one work about the subject.
+              const handed = store.openEventWorkAbout(route.pluginId, route.work, subject, plugin.connectionId)
               const open = store.openWorkAbout(route.pluginId, route.work, subject, plugin.connectionId, route.responsibleUserId)
+                ?? (handed?.candidates ? handed : null)
               // The day's cap (counted in the write's transaction): over it this event and the ones after it wait, in order.
               if (!open && store.eventWorksSince(route.pluginId, route.work, dayStart()) >= route.dailyCap) throw new CapReached()
               const workId = open?.id ?? ids.newId()
               if (!open) {
+                // With backups, the list and the wait are copied onto the work: a later change of the route never moves
+                // who may take a work already made (outside-works.md "The handover").
+                const candidates = route.backupUserIds.length > 0 ? [route.responsibleUserId, ...route.backupUserIds] : null
                 store.add({
                   id: workId, pluginId: route.pluginId, work: route.work, subject, responsibleUserId: route.responsibleUserId, connectionId: plugin.connectionId,
                   state: 'open', stopCode: null, seenVersion: null, attempt: 0, createdAt: at, createdBy: 'event', updatedAt: at, eventId: e.id, closedBy: null, closedAt: null,
+                  candidates, handoverMinutes: candidates ? route.handoverMinutes : null,
                 })
               }
               // Another tick took it first: roll the work back with it.
@@ -729,12 +834,16 @@ export function createOutsideWorks(deps: OutsideWorkDeps) {
      * waiting run). Operational facts only, never a body.
      */
     async turns(member: Member): Promise<Outcome<{ turns: OutsideWorkView[] }>> {
-      const rows = companyData.forCompany(member.companyId).outsideWorks.works({ responsibleUserId: member.userId, states: ['open'], startedByEvent: true }, LIST_LIMIT)
+      const store = companyData.forCompany(member.companyId).outsideWorks
+      const mine = store.works({ responsibleUserId: member.userId, states: ['open'], startedByEvent: true }, LIST_LIMIT)
+      // The handover: untaken works naming the member among their candidates, listed once they may take them.
+      const rows = [...mine, ...store.untakenFor(member.userId, LIST_LIMIT).filter(w => !mine.some(o => o.id === w.id))]
       const out: OutsideWorkView[] = []
       for (const w of rows) {
         if (w.eventId === null || !claimableNow(member.companyId, w.id)) continue
-        const found = await runnable(member, w.id)
-        if (found.ok) out.push(viewOf(found.w, labelOf(found.kind)))
+        const found = await takeable(member, w.id)
+        // The member is the one who would run it: never another candidate's id (an untaken work still names its first).
+        if (found.ok) out.push({ ...viewOf(found.w, labelOf(found.kind)), responsibleUserId: member.userId })
       }
       return ok({ turns: out })
     },

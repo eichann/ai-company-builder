@@ -99,6 +99,11 @@ export interface RunSubjects<Refused> {
    */
   claimed?(member: RunSubjectMember, run: RunSubjectLiveRun, asked?: RunSubject): Refused | null
   /**
+   * In the claim's transaction, **before any run of the subject is looked at or changed**: the subject's refusal, if
+   * any (an outside work another member took meanwhile: outside-works.md "The handover"). Synchronous, reads only.
+   */
+  claiming?(member: RunSubjectMember, subject: RunSubject): Refused | null
+  /**
    * In the finish's transaction, after the run's next state was written: what the subject does with it
    * (a job's occurrence ends `done` / `nothing` with its one やること, or `needs_person`). `body` is the
    * finish's request. A refusal rolls the finish back. Absent: nothing (records: `afterDone` / `afterFailed`).

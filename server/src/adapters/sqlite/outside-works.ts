@@ -9,23 +9,35 @@ interface WorkDbRow {
   id: string; plugin_id: string; work: string; subject: string; responsible_user_id: string; connection_id: string; state: string; stop_code: string | null
   seen_version: string | null; attempt: number; created_at: string; created_by: string; updated_at: string
   event_id: string | null; closed_by: string | null; closed_at: string | null
+  candidates: string | null; handover_minutes: number | null; taken_at: string | null; taken_rank: number | null
 }
-interface RouteDbRow { plugin_id: string; work: string; responsible_user_id: string; enabled: number; enabled_at: string; daily_cap: number; start_on: string; connector_id: string; updated_at: string; updated_by: string }
+interface RouteDbRow {
+  plugin_id: string; work: string; responsible_user_id: string; enabled: number; enabled_at: string; daily_cap: number; start_on: string; connector_id: string; updated_at: string; updated_by: string
+  backup_user_ids: string; handover_minutes: number
+}
+const ROUTE_COLUMNS = 'plugin_id, work, responsible_user_id, enabled, enabled_at, daily_cap, start_on, connector_id, updated_at, updated_by, backup_user_ids, handover_minutes'
+/** A stored JSON list of strings (anything else: none). */
+const strings = (raw: string | null): string[] | null => {
+  if (raw === null) return null
+  try { const v = JSON.parse(raw) as unknown; return Array.isArray(v) ? v.filter((x): x is string => typeof x === 'string') : [] } catch { return [] }
+}
 interface WriteDbRow {
   id: string; work_id: string; attempt: number; version: string; body_hash: string; state: string; code: string | null; created_at: string; settled_at: string | null
 }
-const WORK_COLUMNS = 'id, plugin_id, work, subject, responsible_user_id, connection_id, state, stop_code, seen_version, attempt, created_at, created_by, updated_at, event_id, closed_by, closed_at'
+const WORK_COLUMNS = 'id, plugin_id, work, subject, responsible_user_id, connection_id, state, stop_code, seen_version, attempt, created_at, created_by, updated_at, event_id, closed_by, closed_at, candidates, handover_minutes, taken_at, taken_rank'
 const WRITE_COLUMNS = 'id, work_id, attempt, version, body_hash, state, code, created_at, settled_at'
 const workOf = (r: WorkDbRow): OutsideWorkRow => ({
   id: r.id, pluginId: r.plugin_id, work: r.work, subject: r.subject, responsibleUserId: r.responsible_user_id, connectionId: r.connection_id, state: r.state, stopCode: r.stop_code,
   seenVersion: r.seen_version, attempt: r.attempt, createdAt: r.created_at, createdBy: r.created_by, updatedAt: r.updated_at,
   eventId: r.event_id, closedBy: r.closed_by, closedAt: r.closed_at,
+  candidates: strings(r.candidates), handoverMinutes: r.handover_minutes, takenAt: r.taken_at, takenRank: r.taken_rank,
 })
 const routeOf = (r: RouteDbRow): OutsideWorkRouteRow => ({
   pluginId: r.plugin_id, work: r.work, responsibleUserId: r.responsible_user_id, enabled: r.enabled === 1, enabledAt: r.enabled_at, dailyCap: r.daily_cap,
-  startOn: (() => { try { const v = JSON.parse(r.start_on) as unknown; return Array.isArray(v) ? v.filter((x): x is string => typeof x === 'string') : [] } catch { return [] } })(),
+  startOn: strings(r.start_on) ?? [],
   connectorId: r.connector_id,
   updatedAt: r.updated_at, updatedBy: r.updated_by,
+  backupUserIds: strings(r.backup_user_ids) ?? [], handoverMinutes: r.handover_minutes,
 })
 const writeOf = (r: WriteDbRow): OutsideWriteRow => ({
   id: r.id, workId: r.work_id, attempt: r.attempt, version: r.version, bodyHash: r.body_hash, state: r.state, code: r.code, createdAt: r.created_at, settledAt: r.settled_at,
@@ -35,9 +47,9 @@ export function sqliteOutsideWorkRepository(conn: Database.Database, companyId: 
   return {
     add(row) {
       conn.prepare(`INSERT INTO outside_works (id, company_id, plugin_id, work, subject, responsible_user_id, connection_id, state, stop_code, seen_version, attempt,
-          created_at, created_by, updated_at, event_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
+          created_at, created_by, updated_at, event_id, candidates, handover_minutes) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
         .run(row.id, companyId, row.pluginId, row.work, row.subject, row.responsibleUserId, row.connectionId, row.state, row.stopCode, row.seenVersion, row.attempt,
-          row.createdAt, row.createdBy, row.updatedAt, row.eventId)
+          row.createdAt, row.createdBy, row.updatedAt, row.eventId, row.candidates ? JSON.stringify(row.candidates) : null, row.candidates ? row.handoverMinutes ?? null : null)
     },
     work(id) {
       const r = conn.prepare(`SELECT ${WORK_COLUMNS} FROM outside_works WHERE company_id = ? AND id = ?`).get(companyId, id) as WorkDbRow | undefined
@@ -73,22 +85,23 @@ export function sqliteOutsideWorkRepository(conn: Database.Database, companyId: 
       conn.prepare(`DELETE FROM outside_work_writes WHERE company_id = ? AND id = ? AND state = 'pending'`).run(companyId, id)
     },
     routes() {
-      return (conn.prepare('SELECT plugin_id, work, responsible_user_id, enabled, enabled_at, daily_cap, start_on, connector_id, updated_at, updated_by FROM outside_work_routes WHERE company_id = ? ORDER BY plugin_id, work')
+      return (conn.prepare(`SELECT ${ROUTE_COLUMNS} FROM outside_work_routes WHERE company_id = ? ORDER BY plugin_id, work`)
         .all(companyId) as RouteDbRow[]).map(routeOf)
     },
     route(pluginId, work) {
-      const r = conn.prepare('SELECT plugin_id, work, responsible_user_id, enabled, enabled_at, daily_cap, start_on, connector_id, updated_at, updated_by FROM outside_work_routes WHERE company_id = ? AND plugin_id = ? AND work = ?')
+      const r = conn.prepare(`SELECT ${ROUTE_COLUMNS} FROM outside_work_routes WHERE company_id = ? AND plugin_id = ? AND work = ?`)
         .get(companyId, pluginId, work) as RouteDbRow | undefined
       return r ? routeOf(r) : null
     },
     setRoute(row) {
-      conn.prepare(`INSERT INTO outside_work_routes (company_id, plugin_id, work, responsible_user_id, enabled, enabled_at, daily_cap, start_on, connector_id, updated_at, updated_by)
-          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      conn.prepare(`INSERT INTO outside_work_routes (company_id, plugin_id, work, responsible_user_id, enabled, enabled_at, daily_cap, start_on, connector_id, updated_at, updated_by,
+          backup_user_ids, handover_minutes)
+          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
           ON CONFLICT(company_id, plugin_id, work) DO UPDATE SET responsible_user_id = excluded.responsible_user_id, enabled = excluded.enabled,
           enabled_at = excluded.enabled_at, daily_cap = excluded.daily_cap, start_on = excluded.start_on, connector_id = excluded.connector_id,
-          updated_at = excluded.updated_at, updated_by = excluded.updated_by`)
+          updated_at = excluded.updated_at, updated_by = excluded.updated_by, backup_user_ids = excluded.backup_user_ids, handover_minutes = excluded.handover_minutes`)
         .run(companyId, row.pluginId, row.work, row.responsibleUserId, row.enabled ? 1 : 0, row.enabledAt, row.dailyCap, JSON.stringify(row.startOn), row.connectorId,
-          row.updatedAt, row.updatedBy)
+          row.updatedAt, row.updatedBy, JSON.stringify(row.backupUserIds), row.handoverMinutes)
     },
     unroutedEvents(connectorId, connectionId, types, since, limit) {
       if (types.length === 0) return []
@@ -152,6 +165,16 @@ export function sqliteOutsideWorkRepository(conn: Database.Database, companyId: 
       return (conn.prepare(`SELECT ${WORK_COLUMNS} FROM outside_works WHERE company_id = ? AND (? IS NULL OR responsible_user_id = ?)
           AND (? IS NULL OR state IN (SELECT value FROM json_each(?))) AND (? = 0 OR event_id IS NOT NULL) ORDER BY updated_at DESC, id DESC LIMIT ?`)
         .all(companyId, filter.responsibleUserId ?? null, filter.responsibleUserId ?? null, states, states, filter.startedByEvent ? 1 : 0, limit) as WorkDbRow[]).map(workOf)
+    },
+    untakenFor(userId, limit) {
+      return (conn.prepare(`SELECT ${WORK_COLUMNS} FROM outside_works WHERE company_id = ? AND state = 'open' AND event_id IS NOT NULL AND candidates IS NOT NULL
+          AND taken_at IS NULL AND EXISTS (SELECT 1 FROM json_each(candidates) WHERE value = ?) ORDER BY created_at, id LIMIT ?`)
+        .all(companyId, userId, limit) as WorkDbRow[]).map(workOf)
+    },
+    take(workId, userId, rank, at) {
+      return conn.prepare(`UPDATE outside_works SET responsible_user_id = ?, taken_at = ?, taken_rank = ?, updated_at = ?
+          WHERE company_id = ? AND id = ? AND state = 'open' AND candidates IS NOT NULL AND taken_at IS NULL`)
+        .run(userId, at, rank, at, companyId, workId).changes === 1
     },
     close(id, from, by, at) {
       return conn.prepare(`UPDATE outside_works SET state = 'closed', closed_from = state, closed_by = ?, closed_at = ?, updated_at = ? WHERE company_id = ? AND id = ? AND state = ? AND attempt = ?`)

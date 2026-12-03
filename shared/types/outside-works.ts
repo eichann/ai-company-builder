@@ -29,6 +29,13 @@ export interface OutsideWorkView {
   startedBy: 'event' | 'person'
   closedBy: string | null
   closedAt: string | null
+  /**
+   * The handover: true when the work has candidates. `takenRank` / `takenAt`: who took it (their rank in the list) and
+   * when; null while no one has (it is then shown under the first candidate, its responsible member so far).
+   */
+  handover?: boolean
+  takenRank?: number | null
+  takenAt?: string | null
 }
 
 /**
@@ -65,8 +72,11 @@ export interface OutsideWorkRouteView {
   dailyCap: number
   madeToday: number
   waiting: number
-  /** Why events do not become works now (null: they do). */
-  problem: 'not-set' | 'off' | 'plugin-not-running' | 'responsible-not-allowed' | 'poll-failed' | 'daily-cap-reached' | null
+  /** Why events do not become works now (null: they do). `backup-not-allowed`: a backup is skipped (they cannot read). */
+  problem: 'not-set' | 'off' | 'plugin-not-running' | 'responsible-not-allowed' | 'backup-not-allowed' | 'poll-failed' | 'daily-cap-reached' | null
+  /** The handover (outside-works.md "The handover"): up to two backups after the responsible member, the wait in minutes. */
+  backupUserIds?: string[]
+  handoverMinutes?: number
 }
 
 
