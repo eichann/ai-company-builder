@@ -165,11 +165,18 @@ export function createOutsideWorks(deps: OutsideWorkDeps) {
       })
       return 'applied'
     }
+    settleAsUnknown(companyId, w, key, found === 'not_found' ? 'not-found' : found)
+    return 'unknown'
+  }
+
+  /** A write whose result is not known goes to a person (`unknown-result`), with why; never sent again. */
+  function settleAsUnknown(companyId: string, w: OutsideWorkRow, key: string, code: string | null): void {
+    const store = companyData.forCompany(companyId).outsideWorks
+    const at = clock.now()
     transactions.run(() => {
-      store.settleWrite(key, 'unknown', found === 'not_found' ? 'not-found' : found, at)
+      store.settleWrite(key, 'unknown', code, at)
       store.changeWork(w.id, { state: w.state, attempt: w.attempt }, { state: 'needs_person', stopCode: 'unknown-result' }, at)
     })
-    return 'unknown'
   }
 
   /** The member may be responsible for a kind's works: a member now, allowed the kind's read (its `who`, as a person). */
@@ -211,27 +218,23 @@ export function createOutsideWorks(deps: OutsideWorkDeps) {
     return !!run && Date.parse(run.createdAt) + OUTSIDE_WORK_RUN_LIMIT_MS <= clock.nowMs()
   }
   /** The time limit ended it: the work waits for a person (`TIME_LIMIT`), from open only (a draft left stays drafted). */
-  function endForTime(companyId: string, workId: string): void {
+  /**
+   * An open work goes to a person with why (a compare-and-set on `open`) — never while its draft is being sent: that
+   * write settles the work itself (drafted, or a person reconciles). A run still holding it is stopped by its next renew.
+   */
+  function toPerson(companyId: string, workId: string, stopCode: string): boolean {
     const store = companyData.forCompany(companyId).outsideWorks
     const w = store.work(workId)
-    // Never while its draft is being sent: that write settles the work itself (drafted, or a person reconciles).
-    if (!w || w.state !== 'open' || store.latestWrite(w.id)?.state === 'pending') return
-    store.changeWork(w.id, { state: 'open', attempt: w.attempt }, { state: 'needs_person', stopCode: 'TIME_LIMIT' }, clock.now())
+    if (!w || w.state !== 'open' || store.latestWrite(w.id)?.state === 'pending') return false
+    return store.changeWork(w.id, { state: 'open', attempt: w.attempt }, { state: 'needs_person', stopCode }, clock.now())
   }
+  const endForTime = (companyId: string, workId: string) => { toPerson(companyId, workId, 'TIME_LIMIT') }
   const TIME_LIMIT = () => refuse('conflict', 'AI の時間（15分）が来たため止めました', { code: 'WORK_TIME_LIMIT' })
 
   /** An event's work whose draft's wait is over (made `OUTSIDE_WORK_DRAFT_WAIT_MS` ago or more). A person's work never. */
   const draftWaitOver = (w: OutsideWorkRow) => w.eventId !== null && clock.nowMs() - Date.parse(w.createdAt) >= OUTSIDE_WORK_DRAFT_WAIT_MS
-  /**
-   * Its draft did not come in time: the work goes to a person (a compare-and-set on `open`), never while its draft is
-   * being sent — that write settles the work itself. A run still holding it is stopped by its next renew (not open).
-   */
-  function giveUp(companyId: string, workId: string): boolean {
-    const store = companyData.forCompany(companyId).outsideWorks
-    const w = store.work(workId)
-    if (!w || w.state !== 'open' || store.latestWrite(w.id)?.state === 'pending') return false
-    return store.changeWork(w.id, { state: 'open', attempt: w.attempt }, { state: 'needs_person', stopCode: DRAFT_WAIT_CODE }, clock.now())
-  }
+  /** Its draft did not come in time. */
+  const giveUp = (companyId: string, workId: string) => toPerson(companyId, workId, DRAFT_WAIT_CODE)
   const DRAFT_WAIT = () => refuse('conflict', '届いてから30分のうちに下書きができなかったため、人に回しました', { code: 'WORK_DRAFT_WAIT_OVER' })
 
   /**
@@ -660,14 +663,7 @@ export function createOutsideWorks(deps: OutsideWorkDeps) {
         // next tick; another connection → never asked there (the same ids may name something else), a person looks.
         const active = await plugins.active(companyId, w.pluginId)
         if (!active.ok) continue
-        if (active.plugin.connectionId !== w.connectionId) {
-          const at = clock.now()
-          transactions.run(() => {
-            store.settleWrite(last.id, 'unknown', 'connection-changed', at)
-            store.changeWork(w.id, { state: w.state, attempt: w.attempt }, { state: 'needs_person', stopCode: 'unknown-result' }, at)
-          })
-          continue
-        }
+        if (active.plugin.connectionId !== w.connectionId) { settleAsUnknown(companyId, w, last.id, 'connection-changed'); continue }
         try { await settleUnknown(companyId, w, last.id) } catch (err) { log?.('Outside work: a late pending write could not be looked up', err, { company: companyId, work: w.id }) }
       }
       let made = 0
