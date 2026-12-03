@@ -3,7 +3,7 @@ import type { UIMessage } from 'ai'
 import type { ChatSaveReceipt, ChatSession, ChatSessionSummary } from '../../../../shared/chat-history'
 import { linksOf, summaryLinks } from '../../../../shared/consultation-links'
 import { linkedRecordIds } from '../conversationRows'
-import { replyStyleOf, type ReplyStyle } from '../../../../shared/reply-style'
+import { NEW_CONSULTATION_REPLY_STYLE, replyStyleOf, type ReplyStyle } from '../../../../shared/reply-style'
 import type { ChatServerClient } from '../chatServerClient'
 import { AUTOSAVE_INTERVAL_MS, greetingMessages, messageText, sameSaveInputs, sessionMessageFor, sessionMessageToUIMessage } from '../chatSessionMessages'
 import type { ChatInputApi } from './useChatDraft'
@@ -357,7 +357,7 @@ export function useChatHistory(o: ChatHistoryOptions) {
     setTopic(null)
     setRestoredStartTopic(null)
     setOtherLinkIds(NO_LINKS)
-    setReplyStyle('plain')
+    setReplyStyle(NEW_CONSULTATION_REPLY_STYLE)
     return true
   }
 

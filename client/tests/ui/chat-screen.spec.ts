@@ -102,7 +102,7 @@ for (const width of [280, 320, 360, 420, 520, 720]) {
     const state = await openPreview(page, 'chat-header', { width: String(width) })
     expectInsideWithoutOverlap(await headerControls(page))
     await expectWhole(page)
-    await expect(modelSwitch(page)).toHaveAccessibleName('モデルと考える強さ：Opus 5.5・Medium')
+    await expect(modelSwitch(page)).toHaveAccessibleName('モデルと考える強さ：Opus 5.5・Medium・リッチ')
     // A running turn adds its state and stop: still nothing overlaps.
     await composer(page).locator('.cm-content[role="textbox"]').click()
     await page.keyboard.insertText('見積書を作って')
@@ -121,7 +121,7 @@ test('the model and 考える強さ are changed from the one switch beside the i
   await expect(menu.getByRole('menuitemradio', { name: 'Medium' })).toHaveAttribute('aria-checked', 'true')
   await menu.getByRole('menuitemradio', { name: 'High', exact: true }).click()
   await expect(menu).toHaveCount(0)
-  await expect(modelSwitch(page)).toHaveAccessibleName('モデルと考える強さ：Opus 5.5・High')
+  await expect(modelSwitch(page)).toHaveAccessibleName('モデルと考える強さ：Opus 5.5・High・リッチ')
   await expectWhole(page)
   // Keys: ↓ moves through the choices, Esc closes.
   await modelSwitch(page).click()

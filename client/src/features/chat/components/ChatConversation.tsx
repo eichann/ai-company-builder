@@ -42,7 +42,7 @@ import { useAgentModelSelection } from '../hooks/useAgentModelSelection'
 import { useRateLimitsRefresh, useStreamingChat } from '../hooks/useStreamingChat'
 import { ChatHeader } from './ChatHeader'
 import { ModelMenu } from './ModelMenu'
-import type { ReplyStyle } from '../../../../shared/reply-style'
+import { NEW_CONSULTATION_REPLY_STYLE, type ReplyStyle } from '../../../../shared/reply-style'
 import { RateLimitMeter } from './RateLimitMeter'
 import { hasRateLimits } from '../../../../shared/rate-limits'
 import { MessageList, type AssistantLook } from './ChatMessageList'
@@ -237,7 +237,7 @@ export const ChatPanelChat = memo(function ChatPanelChat({ tabId, isShown, depar
   // 「本人の頼み」's marks for the next request's message (shared/own-words.ts), consumed by it.
   const pendingOwnWordsMarksRef = useRef<string[]>([])
   // 「返事の形」 (reply-style.ts): read by each request, restored and stored with the conversation (useChatHistory).
-  const replyStyleRef = useRef<ReplyStyle>('plain')
+  const replyStyleRef = useRef<ReplyStyle>(NEW_CONSULTATION_REPLY_STYLE)
   const transport = useChatTransport(chatServer, {
     authMode: authModeRef,
     agentSession: agentSessionRef,

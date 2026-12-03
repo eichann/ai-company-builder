@@ -11,6 +11,12 @@ import { isTodayFolderPath } from './today-folder'
 
 export type ReplyStyle = 'plain' | 'rich'
 
+/**
+ * A new consultation starts rich (owner 2026-12-03). A stored one keeps what it was saved with: absent = ふつう, so
+ * consultations from before stay as they were and one switched to ふつう stays ふつう after a restart.
+ */
+export const NEW_CONSULTATION_REPLY_STYLE: ReplyStyle = 'rich'
+
 /** Anything other than exactly 'rich' (an older app's conversation, a bad value) is the plain reply. */
 export function replyStyleOf(value: unknown): ReplyStyle {
   return value === 'rich' ? 'rich' : 'plain'
