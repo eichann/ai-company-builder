@@ -10,7 +10,8 @@
  * (`recentRefs`, newest first; pointers only). Each place is read once, at most `READS_MAX` calls per making:
  *   - a DM (`D…`): `conversations.history`, a year back, the newest `HISTORY_LIMIT`;
  *   - any other place: that message's thread (`conversations.replies`).
- * Of what is read only the member's own messages are kept (not a bot's, not an edit or join notice); the others' are
+ * Of what is read only the member's own messages are kept (not a bot's, not an edit or join notice, never a reply ACB
+ * posted for them: acb-sends.ts — the recorded (channel, ts), and around a send whose ts is not known); the others' are
  * looked at in memory only for their workspace (`user_team` / `team`). A place where no one else's workspace shows is
  * left out (neither 身内 nor よそ can be told).
  *
@@ -18,8 +19,9 @@
  */
 import { WRITING_SAMPLE_TEXT_MAX, type WritingAudience, type WritingSample } from '../../shared/core/writing-style'
 import type { CompanyDataSource } from '../ports/company-data'
-import type { SentSamplesReader, SentSamplesRead, ThreadParty } from '../ports/sent-samples'
+import type { AcbSendsOf, SentSamplesReader, SentSamplesRead, ThreadParty } from '../ports/sent-samples'
 import type { SlackDataSource } from '../ports/slack'
+import { sentByAcb } from './acb-sends'
 import type { SlackClient, SlackResult } from './slack-client'
 import { slackFeaturesOf } from './slack-client'
 import { historyScope, SLACK_CHANNEL_RE, SLACK_TS_RE, slackPlainText, slackTeamOf } from './slack-chat'
@@ -42,6 +44,8 @@ export interface SlackWritingDeps {
   slackData: SlackDataSource
   /** The member's own 受信を読む within the company's (services/work-switches.ts). */
   readsIncoming(companyId: string, userId: string): boolean
+  /** What ACB posted as the member through the chat role (pointers only). */
+  acbSends: AcbSendsOf
   nowMs(): number
 }
 
@@ -92,7 +96,10 @@ export function createSlackSentSamples(deps: SlackWritingDeps): SentSamplesReade
     async recentSent(companyId, userId, max) {
       const who = reading(companyId, userId)
       if (!who) return { ok: false, reason: 'not-allowed' }
-      const oldest = String(Math.floor((deps.nowMs() - SLACK_SAMPLES_LOOKBACK_MS) / 1000))
+      const oldestMs = deps.nowMs() - SLACK_SAMPLES_LOOKBACK_MS
+      const oldest = String(Math.floor(oldestMs / 1000))
+      // Read again after each Slack read: a reply ACB posts meanwhile is among what that read brought.
+      const acbNow = () => deps.acbSends(companyId, userId, oldestMs - 24 * 60 * 60 * 1000)
       const refs = deps.companyData.forCompany(companyId).inbox.recentSourceRefs(userId, 'chat', SLACK_SAMPLES_REFS_MAX)
       const readChannels = new Set<string>()
       const seenTs = new Set<string>()
@@ -115,6 +122,7 @@ export function createSlackSentSamples(deps: SlackWritingDeps): SentSamplesReade
           if (f === 'skip') continue
           return { ok: false, reason: f }
         }
+        const acb = acbNow()
         const messages = (Array.isArray(r.json.messages) ? r.json.messages : []).filter(isObj)
           .filter(m => typeof m.ts === 'string' && SLACK_TS_RE.test(m.ts))
         for (const m of messages) seenTs.add(`${ref.channel}:${m.ts as string}`)
@@ -130,6 +138,8 @@ export function createSlackSentSamples(deps: SlackWritingDeps): SentSamplesReade
           const text = Array.from(slackPlainText(m.text, new Map()).replace(/\r\n?/g, '\n').normalize('NFC').trim()).slice(0, WRITING_SAMPLE_TEXT_MAX).join('')
           if (Array.from(text).length < 2) continue
           const seconds = Number(m.ts)
+          // A reply ACB posted for the member is the AI's draft, not their words.
+          if (sentByAcb(acb, { id: m.ts as string, place: ref.channel, atMs: Math.floor(seconds * 1000) })) continue
           if (taken.has(`${ref.channel}:${m.ts as string}`)) continue
           taken.add(`${ref.channel}:${m.ts as string}`)
           found.push({ text, at: new Date(Math.floor(seconds * 1000)).toISOString(), audience, ts: seconds })

@@ -62,9 +62,21 @@ export interface WritingStyle {
 }
 
 export const WRITING_LINE_MAX = 60
-export const WRITING_PHRASE_MAX = 40
+/**
+ * A phrase is a short set expression (お疲れさまです／承知しました), so one longer than this is **dropped**, never cut: a
+ * task's sentence cut short would still read as a habit (owner FB 2026-12-03, 「〜を修正してAD列を『反映する』にしてください」).
+ * Counted in code points.
+ */
+export const WRITING_PHRASE_MAX = 15
 export const WRITING_PHRASES_MAX = 8
 export const WRITING_NOTES_MAX = 200
+
+/**
+ * How summaries are made now (2: replies only, ACB's own sends left out, short phrases seen in two messages —
+ * 2026-12-03). An automatic summary made another way (none = before) is made again once (owner decision D3); one the
+ * member corrected is kept.
+ */
+export const WRITING_STYLE_METHOD = 2
 
 /** A kept summary on this PC. */
 export interface KeptWritingStyle {
@@ -75,6 +87,8 @@ export interface KeptWritingStyle {
   sampleCount: number
   /** The member changed it by hand since. */
   edited: boolean
+  /** `WRITING_STYLE_METHOD` when made that way; absent for summaries made before (and after an older app rewrote it). */
+  method?: number
 }
 
 /** Every kept summary of one member in one company: connector id → audience → summary. */
@@ -128,6 +142,18 @@ function safe(v: unknown, max: number): string {
   return s && !looksPersonal(s) && !NOT_A_HABIT.test(s) && findInstructionLikeText(s).length === 0 ? s : ''
 }
 
+/**
+ * Why a phrase cannot be one (null: it can): longer than `WRITING_PHRASE_MAX` (`too-long`), or carrying a task's
+ * content (`content`) — a digit (a count, a date, an amount), a quoted value (「」『』: 『反映する』) or a column-like token
+ * (ASCII capitals before a kanji: `AD列`, `A列`). Mechanical on purpose (owner decision D5); 「〜してください」 alone is never
+ * a reason (owner).
+ */
+export function writingPhraseProblem(phrase: string): 'too-long' | 'content' | null {
+  if (Array.from(phrase).length > WRITING_PHRASE_MAX) return 'too-long'
+  if (/[0-9０-９]|[「」『』]|[A-ZＡ-Ｚ]{2,}\p{Script=Han}|[A-ZＡ-Ｚ]列/u.test(phrase)) return 'content'
+  return null
+}
+
 const oneOf = <T extends string>(list: readonly T[], v: unknown, fallback: T): T => (list as readonly unknown[]).includes(v) ? v as T : fallback
 
 /**
@@ -142,7 +168,10 @@ export function parseWritingStyle(raw: unknown): WritingStyle | null {
   if (!(WRITING_EMOJI as readonly unknown[]).includes(r.emoji)) return null
   const phrases: string[] = []
   for (const p of Array.isArray(r.phrases) ? r.phrases : []) {
-    const s = safe(p, WRITING_PHRASE_MAX)
+    // Whole, never cut (a cut sentence would still read as a habit); then the usual personal / instruction drops.
+    const whole = line(p, WRITING_LINE_MAX + 1)
+    if (!whole || writingPhraseProblem(whole) !== null) continue
+    const s = safe(whole, WRITING_PHRASE_MAX)
     if (s && !phrases.includes(s)) phrases.push(s)
     if (phrases.length >= WRITING_PHRASES_MAX) break
   }
@@ -164,7 +193,7 @@ export function parseKeptWritingStyle(raw: unknown): KeptWritingStyle | null {
   const style = parseWritingStyle(r.style)
   if (!style || typeof r.madeAt !== 'string' || !Number.isFinite(Date.parse(r.madeAt))) return null
   const count = typeof r.sampleCount === 'number' && Number.isInteger(r.sampleCount) && r.sampleCount >= 0 ? r.sampleCount : 0
-  return { style, madeAt: r.madeAt, sampleCount: count, edited: r.edited === true }
+  return { style, madeAt: r.madeAt, sampleCount: count, edited: r.edited === true, ...(r.method === WRITING_STYLE_METHOD ? { method: WRITING_STYLE_METHOD } : {}) }
 }
 
 /** Every kept summary of a set from untrusted JSON; unknown connectors, audiences and bad entries left out. */
@@ -202,9 +231,13 @@ export function chooseWritingStyle(set: WritingStyleSet, connectorId: string, au
   return near ? { style: near.style, audience: other, standIn: true } : null
 }
 
-/** Whether a kept summary should be made again (older than a month, unless the member edited it). */
+/**
+ * Whether a kept summary should be made again: older than a month, or made another way than now
+ * (`WRITING_STYLE_METHOD`, owner decision D3) — unless the member edited it.
+ */
 export function writingStyleStale(kept: KeptWritingStyle, nowMs: number): boolean {
   if (kept.edited) return false
+  if (kept.method !== WRITING_STYLE_METHOD) return true
   const made = Date.parse(kept.madeAt)
   return !Number.isFinite(made) || nowMs - made >= WRITING_STYLE_REFRESH_MS
 }

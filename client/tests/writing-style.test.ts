@@ -9,7 +9,9 @@
 //   audience of the same connector standing in), after the thread block — never inside it;
 // - the member's correction is checked like the AI's; 「消す」 removes the file; a month-old summary is made again;
 // - a tool allowed after the check was turned on gets its summary from the next thread read through it, making only
-//   that one (a fresh summary is never made twice), at most every few hours.
+//   that one (a fresh summary is never made twice), at most every few hours;
+// - an AI-made phrase stays only when it is seen in two different messages; a summary made before the current method
+//   is made again by the next thread read (owner decision D3), one the member corrected is kept.
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import fs from 'fs'
@@ -19,7 +21,7 @@ import { OUTSIDE_TEXT_FOOTER } from '../../shared/core/outside-text'
 import { THREAD_TEXT_FOOTER } from '../../shared/core/intake-settings'
 import type { WritingSample, WritingStyle } from '../../shared/core/writing-style'
 import type { WritingSamplesView, WritingSourcesView } from '../../shared/types/writing-style'
-import { readWritingStyleAnswer, writingStyleInput } from '../shared/writing-style'
+import { phrasesSeenTwice, readWritingStyleAnswer, writingStyleInput } from '../shared/writing-style'
 import { createWritingStyles, type WritingSourcesPort } from '../electron/features/writing-style/service'
 import { createWritingSummarizer } from '../electron/features/writing-style/summarize'
 import { threadForAi } from '../electron/features/inbox/tools'
@@ -76,9 +78,12 @@ test('the member\'s own agent, as a one-shot of its own job, with the messages a
     settings: () => ({ authMode: 'api-key', apiKey: 'sk-test' }), claudeReady: () => true, getCli: () => 'claude', getEnv: () => ({}), cwd: () => path.join(dir, 'work'), log: quiet,
     adapter: async (agent, request) => { calls.push({ agent, job: request.job, input: request.input }); return `<writing_style>${JSON.stringify(STYLE)}</writing_style>` },
   })
-  assert.deepEqual(await summarize(samples(5, 0), new AbortController().signal), STYLE)
+  // 「承知しました」 is in none of the messages: not kept as a phrase (seen in two at least).
+  assert.deepEqual(await summarize(samples(5, 0), new AbortController().signal), { ...STYLE, phrases: [] })
   assert.deepEqual(calls.map(c => [c.agent, c.job]), [['api-key', 'writingStyle']])
   assert.match(JSON.stringify(calls[0].input), /外から来た文/)
+  const seen = [...samples(3, 0), { text: '承知しました！', at: null, audience: 'inside' as const }, { text: '承知 しました。資料は明日', at: null, audience: 'inside' as const }]
+  assert.deepEqual(await summarize(seen, new AbortController().signal), STYLE)
   const failing = createWritingSummarizer({
     settings: () => ({ authMode: 'api-key', apiKey: 'sk-test' }), claudeReady: () => true, getCli: () => 'claude', getEnv: () => ({}), cwd: () => path.join(dir, 'work'), log: quiet,
     adapter: async () => { throw new Error('boom') },
@@ -134,6 +139,33 @@ test('a sign-in during a build writes nothing under the new account', async () =
   const sato = JSON.parse(fs.readFileSync(path.join(w.dir, 'u-sato', 'co-a.json'), 'utf8'))
   assert.deepEqual(sato.styles, {})
   assert.equal(fs.existsSync(path.join(w.dir, 'u-tanaka', 'co-a.json')), false)
+})
+
+test('an AI-made phrase stays only when seen in two different messages (the same text twice counts once)', () => {
+  const s = (text: string): WritingSample => ({ text, at: null, audience: 'inside' })
+  const style = { ...STYLE, phrases: ['承知しました', '取り急ぎ', 'AD列を確認'] }
+  assert.deepEqual(phrasesSeenTwice(style, [s('承知しました。'), s('はい、承知しました！'), s('取り急ぎ'), s('AD列を確認してください')]).phrases, ['承知しました'])
+  assert.deepEqual(phrasesSeenTwice(style, [s('取り急ぎ'), s('取り急ぎ')]).phrases, [])
+  assert.deepEqual(phrasesSeenTwice(style, [s('取り急ぎ、'), s('取り急ぎ ご連絡まで')]).phrases, ['取り急ぎ'])
+})
+
+test('a summary made before the current method is made again by the next thread read; one the member corrected stays', async () => {
+  const w = world()
+  await w.styles.setEnabled('co-a', true)
+  await w.styles.whenIdle()
+  await w.styles.update('co-a', 'mailco', 'inside', { ...STYLE, closing: 'では！' })
+  // As made before 2026-12-03 (no method), still within the month.
+  const file = path.join(w.dir, 'u-sato', 'co-a.json')
+  const kept = JSON.parse(fs.readFileSync(file, 'utf8'))
+  for (const a of ['inside', 'outside']) delete kept.styles.mailco[a].method
+  fs.writeFileSync(file, JSON.stringify(kept))
+  const before = w.summarized.length
+  w.styles.forTurn('co-a')?.({ connectorId: 'mailco', audience: 'outside' })
+  await w.styles.whenIdle()
+  assert.equal(w.summarized.length, before + 1, 'only the automatic one is made again')
+  const after = (await w.styles.status('co-a'))!.styles
+  assert.deepEqual(after.map(s => [s.audience, s.kept.method ?? null, s.kept.edited]).sort(), [['inside', null, true], ['outside', 2, false]])
+  assert.equal(after.find(s => s.audience === 'inside')!.kept.style.closing, 'では！')
 })
 
 test('the member corrects (checked like the AI\'s) and deletes; a month later it is made again unless edited', async () => {

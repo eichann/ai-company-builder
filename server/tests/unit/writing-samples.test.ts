@@ -5,9 +5,12 @@
  *   and only when it declares the capability `sent_samples` — another registered connector, one serving another
  *   company, or one without the capability hands nothing;
  * - nothing is read without the member's own permission (`readable` false → refused, `recentSent` never called);
- * - Gmail's reader: only the member's own words (the quoted conversation, a forwarded part, `>` lines cut off),
- *   machine mail and mail to nobody else left out, 身内 = every other address of the company's domains, at most
- *   the asked number, a refusal of the read → not allowed;
+ * - Gmail's reader: only replies (`In-Reply-To`), only the member's own words (the quoted conversation, a forwarded
+ *   part, `>` lines cut off), machine mail and mail to nobody else left out, 身内 = every other address of the company's
+ *   domains, at most the asked number, at most 100 listed and 30 read in full, a refusal of the read → not allowed;
+ * - what ACB sent as the member is never a sample (acb-sends.ts): its recorded id, ACB's own Message-ID, and around a
+ *   send whose id is not known (its place, else any place, from a minute before to a day after) — Gmail and Slack;
+ *   only the member's own send rows count, read from the real repository;
  * - the summary key for a thread: the serving connector's id and its judgement of the other side;
  * - Slack's reader (end to end in tests/integration/threads.test.ts): a place where no one else's workspace shows is
  *   left out (neither 身内 nor よそ), a thread is よそ when anyone of another workspace is in it and unknown when
@@ -18,6 +21,8 @@ import { resolveRole, type RoleCandidate, type RoleServing } from '../../shared/
 import { audienceOfAddresses, createGoogleSentSamples, ownWords } from '../../src/services/google-writing'
 import { createWritingSamples } from '../../src/services/writing-samples'
 import { createSlackSentSamples, parseSlackRef } from '../../src/services/slack-writing'
+import { createAcbSends, sentByAcb } from '../../src/services/acb-sends'
+import type { AcbSend } from '../../src/ports/sent-samples'
 import type { MailMessage, MailReader, MailSummary } from '../../src/ports/mail'
 import type { SentSamplesReader } from '../../src/ports/sent-samples'
 
@@ -108,7 +113,7 @@ describe('the core asks the role, never a tool', () => {
 
 const summary = (id: string, to: string[], over: Partial<MailSummary> = {}): MailSummary => ({
   id, threadId: `t-${id}`, from: { email: 'sato@div.example', name: '' }, to: to.map(email => ({ email, name: '' })), cc: [],
-  subject: 's', receivedAt: '2026-11-20T00:00:00Z', messageIdHeader: null, inReplyTo: null, bulk: false, automated: false, ...over,
+  subject: 's', receivedAt: '2026-11-20T00:00:00Z', messageIdHeader: null, inReplyTo: '<before@x.example>', bulk: false, automated: false, ...over,
 })
 
 function gmail(list: MailSummary[], texts: Record<string, string>, over: Partial<MailReader> = {}) {
@@ -121,8 +126,8 @@ function gmail(list: MailSummary[], texts: Record<string, string>, over: Partial
 }
 
 describe('Gmail\'s reader of the member\'s own sent mail', () => {
-  const deps = (mail: Pick<MailReader, 'listMessages' | 'getMessage'>, ready = true) => ({
-    mail, ready: async () => ready, internalDomains: () => ['div.example'], emailOf: () => 'sato@div.example', nowMs: () => Date.parse('2026-11-28T00:00:00Z'),
+  const deps = (mail: Pick<MailReader, 'listMessages' | 'getMessage'>, ready = true, acb: AcbSend[] = []) => ({
+    mail, ready: async () => ready, internalDomains: () => ['div.example'], emailOf: () => 'sato@div.example', acbSends: () => acb, nowMs: () => Date.parse('2026-11-28T00:00:00Z'),
   })
 
   it('only the member\'s own words: quoted and forwarded parts cut off', () => {
@@ -166,6 +171,51 @@ describe('Gmail\'s reader of the member\'s own sent mail', () => {
     expect((await createGoogleSentSamples(deps(gmail(list, { m1: 'お疲れさまです。', m2: 'はい' }))).recentSent('co-a', 'u-sato', 1) as { samples: unknown[] }).samples).toHaveLength(1)
   })
 
+  it('only a reply is a sample: a new mail (a script\'s report, an announcement) is not', async () => {
+    const list = [summary('m1', ['a@div.example'], { inReplyTo: null }), summary('m2', ['a@div.example'])]
+    const mail = gmail(list, { m1: '■週次レポート', m2: '了解です' })
+    const r = await createGoogleSentSamples(deps(mail)).recentSent('co-a', 'u-sato', 20)
+    expect(r).toEqual({ ok: true, samples: [{ text: '了解です', at: '2026-11-20T00:00:00Z', audience: 'inside' }] })
+    expect(mail.getMessage.mock.calls.map(c => c[2])).toEqual(['m2'])
+  })
+
+  it('never a mail ACB sent for the member: its Gmail id, ACB\'s Message-ID, or around a send whose id is not known', async () => {
+    const at = (h: number) => new Date(Date.parse('2026-11-20T00:00:00Z') + h * 3_600_000).toISOString()
+    const list = [
+      summary('acb1', ['b@a-corp.example']),
+      summary('acb2', ['b@a-corp.example'], { messageIdHeader: '<acb.s123@div.example>' }),
+      summary('t1', ['b@a-corp.example'], { threadId: 'th-unknown', receivedAt: at(3) }),
+      summary('t2', ['b@a-corp.example'], { threadId: 'th-unknown', receivedAt: at(30) }),
+      summary('t3', ['b@a-corp.example'], { threadId: 'th-other', receivedAt: at(3) }),
+      summary('own', ['b@a-corp.example']),
+    ]
+    const texts = { acb1: 'ACB1', acb2: 'ACB2', t1: 'T1 window', t2: 'T2 later', t3: 'T3 other thread', own: 'OWN mail' }
+    const acb: AcbSend[] = [{ id: 'acb1', place: null, startedAt: at(0) }, { id: null, place: 'th-unknown', startedAt: at(0) }]
+    const r = await createGoogleSentSamples(deps(gmail(list, texts), true, acb)).recentSent('co-a', 'u-sato', 20)
+    expect(r.ok && r.samples.map(s => s.text)).toEqual(['T2 later', 'T3 other thread', 'OWN mail'])
+    // An id-less send whose thread is not known either: every mail in its window.
+    const wide = await createGoogleSentSamples(deps(gmail(list, texts), true, [{ id: null, place: null, startedAt: at(0) }])).recentSent('co-a', 'u-sato', 20)
+    expect(wide.ok && wide.samples.map(s => s.text)).toEqual(['T2 later'])
+  })
+
+  it('lists at most 100 (two pages) and reads at most 30 in full', async () => {
+    const page = (from: number, n: number) => Array.from({ length: n }, (_, i) => summary(`p${from + i}`, ['a@div.example']))
+    const listMessages = vi.fn(async (_c: string, _u: string, q: { pageToken?: string; max?: number }) => ({
+      ok: true as const, value: q.pageToken ? { messages: page(50, q.max!), nextPageToken: 'tok3' } : { messages: page(0, q.max!), nextPageToken: 'tok2' },
+    }))
+    // Every body is empty after the member's own words: each costs a full read and none is kept.
+    const getMessage = vi.fn(async (_c: string, _u: string, id: string) => ({ ok: true as const, value: { ...summary(id, ['a@div.example']), text: '> quoted only', truncated: false } as MailMessage }))
+    const r = await createGoogleSentSamples(deps({ listMessages, getMessage } as never)).recentSent('co-a', 'u-sato', 20)
+    expect(r).toEqual({ ok: true, samples: [] })
+    expect(getMessage).toHaveBeenCalledTimes(30)
+    // Replies are few: only new mails listed — two pages, 100 in all, then it stops.
+    const news = vi.fn(async (_c: string, _u: string, q: { pageToken?: string; max?: number }) => ({
+      ok: true as const, value: { messages: page(0, q.max!).map(m => ({ ...m, inReplyTo: null })), nextPageToken: 'more' },
+    }))
+    await createGoogleSentSamples(deps({ listMessages: news, getMessage } as never)).recentSent('co-a', 'u-sato', 20)
+    expect(news.mock.calls.map(c => [c[2].max, c[2].pageToken ?? null])).toEqual([[50, null], [50, 'more']])
+  })
+
   it('a refused read is not allowed; readable follows the member\'s 受信を読む', async () => {
     const mail = gmail([], {}, { listMessages: vi.fn(async () => ({ ok: false as const, reason: 'turned-off' as const })) })
     const g = createGoogleSentSamples(deps(mail, false))
@@ -185,7 +235,7 @@ describe('Gmail\'s reader of the member\'s own sent mail', () => {
 describe('Slack\'s reader of the member\'s own messages', () => {
   const NOW = Date.parse('2026-11-28T00:00:00Z')
   const ts = (n: number) => `${Math.floor(NOW / 1000) - n * 60}.000100`
-  function slackReader(answers: (method: string, channel: string) => Record<string, unknown> | 'refused', refs: string[]) {
+  function slackReader(answers: (method: string, channel: string) => Record<string, unknown> | 'refused', refs: string[], acb: AcbSend[] = []) {
     const calls: string[] = []
     const userCall = vi.fn(async (_c: string, _u: string, req: { method: string; params: Record<string, string> }) => {
       calls.push(`${req.method}:${req.params.channel}`)
@@ -198,6 +248,7 @@ describe('Slack\'s reader of the member\'s own messages', () => {
       companyData: { forCompany: () => ({ connectors: { grant: () => grant }, inbox: { recentSourceRefs: () => refs } }) } as never,
       slackData: { forCompany: () => ({ app: () => ({ teamId: 'T0DIV', enabled: true }), slackUserOfEmail: () => 'U0SATO' }) } as never,
       readsIncoming: () => true,
+      acbSends: () => acb,
       nowMs: () => NOW,
     })
     return { r, calls }
@@ -214,6 +265,41 @@ describe('Slack\'s reader of the member\'s own messages', () => {
     expect(await unknown.r.recentSent('co', 'u', 20)).toEqual({ ok: true, samples: [] })
     const guest = slackReader(() => ({ messages: [mine, { ts: ts(3), user: 'U0X', text: 'y' }, { ts: ts(4), user: 'U0G', user_team: 'T0GUEST', text: 'z' }] }), ['slack:D0A:' + ts(1)])
     expect(await guest.r.recentSent('co', 'u', 20)).toMatchObject({ ok: true, samples: [{ audience: 'outside' }] })
+  })
+
+  it('never a reply ACB posted for the member: its (channel, ts), or around a send whose ts is not known', async () => {
+    const colleague = { ts: ts(500), user: 'U0TWO', team: 'T0DIV', text: 'x' }
+    const messages = [
+      { ts: ts(1), user: 'U0SATO', text: 'ACB POSTED' },
+      { ts: ts(2), user: 'U0SATO', text: 'SAME TS ELSEWHERE' },
+      { ts: ts(10), user: 'U0SATO', text: 'IN WINDOW' },
+      { ts: ts(3000), user: 'U0SATO', text: 'DAYS BEFORE' },
+      colleague,
+    ]
+    const at = (minutesAgo: number) => new Date(NOW - minutesAgo * 60_000).toISOString()
+    const read = (acb: AcbSend[]) => slackReader(() => ({ messages }), ['slack:D0A:' + ts(1)], acb).r.recentSent('co', 'u', 20)
+    const texts = async (acb: AcbSend[]) => { const r = await read(acb); return r.ok ? r.samples.map(s => s.text) : r }
+    expect(await texts([])).toEqual(['ACB POSTED', 'SAME TS ELSEWHERE', 'IN WINDOW', 'DAYS BEFORE'])
+    // The recorded ts in this channel; the same ts in another channel is someone else's message.
+    expect(await texts([{ id: ts(1), place: 'D0A', startedAt: at(1) }, { id: ts(2), place: 'C0OTHER', startedAt: at(2) }])).toEqual(['SAME TS ELSEWHERE', 'IN WINDOW', 'DAYS BEFORE'])
+    // A send whose ts is not known: its channel from a minute before to a day after.
+    expect(await texts([{ id: null, place: 'D0A', startedAt: at(20) }])).toEqual(['DAYS BEFORE'])
+    expect(await texts([{ id: null, place: 'C0OTHER', startedAt: at(20) }])).toEqual(['ACB POSTED', 'SAME TS ELSEWHERE', 'IN WINDOW', 'DAYS BEFORE'])
+  })
+
+  it('a reply ACB posts while the samples are being read is left out too (the sends are read after each read)', async () => {
+    let posted = false
+    const userCall = vi.fn(async () => { posted = true; return { ok: true as const, json: { messages: [{ ts: ts(1), user: 'U0SATO', text: 'ACB JUST POSTED' }, { ts: ts(2), user: 'U0TWO', team: 'T0DIV', text: 'x' }] } } })
+    const grant = { status: 'active', scopes: ['im:history', 'mpim:history', 'channels:history', 'groups:history', 'users:read', 'users:read.email'], featuresOff: [], accountEmail: 'sato@div.example' }
+    const r = createSlackSentSamples({
+      slack: { userCall } as never,
+      companyData: { forCompany: () => ({ connectors: { grant: () => grant }, inbox: { recentSourceRefs: () => ['slack:D0A:' + ts(1)] } }) } as never,
+      slackData: { forCompany: () => ({ app: () => ({ teamId: 'T0DIV', enabled: true }), slackUserOfEmail: () => 'U0SATO' }) } as never,
+      readsIncoming: () => true,
+      acbSends: () => (posted ? [{ id: ts(1), place: 'D0A', startedAt: new Date(NOW).toISOString() }] : []),
+      nowMs: () => NOW,
+    })
+    expect(await r.recentSent('co', 'u', 20)).toEqual({ ok: true, samples: [] })
   })
 
   it('reads each DM once and stops at its limit; a refused permission ends the making', async () => {
@@ -238,5 +324,76 @@ describe('Slack\'s reader of the member\'s own messages', () => {
   it('takes only the inbox\'s Slack pointers', () => {
     expect(parseSlackRef('slack:D0AB:1793400000.000100')).toEqual({ channel: 'D0AB', ts: '1793400000.000100' })
     for (const bad of ['gmail:abc', 'slack:../x:1.1', 'slack:D0AB:1793400000.000100:x', 'slack:d0ab:1793400000.000100']) expect(parseSlackRef(bad)).toBeNull()
+  })
+})
+
+describe('what ACB sent as the member, from the real repository (acb-sends.ts)', () => {
+  const TS = '2026-11-20T00:00:00.000Z'
+  const HASH = `sha256:${'0'.repeat(64)}`
+  async function world() {
+    const Database = (await import('better-sqlite3')).default
+    const { initDatabase } = await import('../../src/db')
+    const { sqliteCompanyData } = await import('../../src/adapters/sqlite/company-data')
+    const conn = new Database(':memory:')
+    initDatabase(conn)
+    for (const id of ['co-a', 'co-b']) conn.prepare('INSERT INTO companies (id, name, slug, owner_id, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?)').run(id, id, id, 'u-owner', TS, TS)
+    const companyData = sqliteCompanyData(conn)
+    let n = 0
+    /** One draft of `by` with one send row that ends `outcome` (its provider id `id`). */
+    const send = (companyId: string, by: string, fields: Record<string, unknown>, outcome: 'sent' | 'unknown' | 'not-sent' | 'refused' | 'sending', id: string | null, canonical?: string) => {
+      const h = companyData.forCompany(companyId)
+      const messageId = `outbound_message-${String(++n).padStart(4, '0')}`
+      h.outbound.insertMail({ messageId, authorId: by, fromEmail: 'x@div.example', meetingId: null, bundleId: null, createdAt: TS, finishedAt: null, bodyDeletedAt: null })
+      conn.prepare('INSERT INTO record_state (company_id, record_id, state, fields, version, updated_at) VALUES (?, ?, ?, ?, 1, ?)').run(companyId, messageId, 'sent', JSON.stringify(fields), TS)
+      if (canonical) h.fixedPayloads.insert({ ownerKind: 'outbound_message', ownerId: messageId, version: 1, canonical, hash: HASH, createdAt: TS })
+      const sendId = `send-${n}`
+      expect(h.outbound.startSend({ id: sendId, messageId, version: 1, hash: HASH, by, startedAt: TS, outcome: 'sending', reason: null, providerMessageId: null, finishedAt: null })).toBe(true)
+      if (outcome !== 'sending') h.outbound.finishSend(sendId, outcome, null, id, TS)
+    }
+    return { companyData, send }
+  }
+
+  it('every send of the member that went, is going or may have gone; never another member\'s or company\'s, never one not sent', async () => {
+    const { companyData, send } = await world()
+    send('co-a', 'u-sato', { channel: 'email' }, 'sent', 'gm-1', JSON.stringify({ reply: { threadId: 'th-1' } }))
+    send('co-a', 'u-sato', { channel: 'email' }, 'unknown', null)
+    send('co-a', 'u-sato', { channel: 'email' }, 'sending', null)
+    send('co-a', 'u-sato', { channel: 'email' }, 'not-sent', null)
+    send('co-a', 'u-sato', { channel: 'email' }, 'refused', null)
+    send('co-a', 'u-tanaka', { channel: 'email' }, 'sent', 'gm-tanaka')
+    send('co-b', 'u-sato', { channel: 'email' }, 'sent', 'gm-other-company')
+    send('co-a', 'u-sato', { channel: 'slack', slack_thread: 'C0SALES:1793400000.000100' }, 'sent', '1793400100.000200')
+    send('co-a', 'u-sato', { channel: 'slack', slack_thread: 'D0DM:1793400000.000100' }, 'unknown', null)
+    const of = createAcbSends({ companyData })
+    const since = Date.parse('2026-11-01T00:00:00Z')
+    expect(of('mail')('co-a', 'u-sato', since)).toEqual([
+      { id: 'gm-1', place: 'th-1', startedAt: TS },
+      { id: null, place: null, startedAt: TS },
+      { id: null, place: null, startedAt: TS },
+    ])
+    expect(of('chat')('co-a', 'u-sato', since)).toEqual([
+      { id: '1793400100.000200', place: 'C0SALES', startedAt: TS },
+      { id: null, place: 'D0DM', startedAt: TS },
+    ])
+    // Sends that started before the look-back are not read.
+    expect(of('mail')('co-a', 'u-sato', Date.parse('2026-11-21T00:00:00Z'))).toEqual([])
+  })
+
+  it('more sends than it reads: every message is left out (none missed)', () => {
+    const rows = (limit: number) => Array.from({ length: limit }, (_, i) => ({ id: `s${i}`, messageId: `outbound_message-${i}`, version: 1, hash: HASH, by: 'u-sato', startedAt: TS, outcome: 'sent', reason: null, providerMessageId: `gm-${i}`, finishedAt: TS }))
+    const companyData = { forCompany: () => ({ outbound: { sendsBy: (_u: string, _s: string, limit: number) => rows(limit) }, records: { states: () => [] }, fixedPayloads: { latestOf: () => [] } }) } as never
+    const sends = createAcbSends({ companyData })('chat')('co-a', 'u-sato', 0)
+    expect(sentByAcb(sends, { id: 'any', place: 'C0ANY', atMs: Date.parse('2020-01-01T00:00:00Z') })).toBe(true)
+  })
+
+  it('「送られていた」 settled by the person keeps no Gmail id: excluded around its start', async () => {
+    const { companyData, send } = await world()
+    send('co-a', 'u-sato', { channel: 'email' }, 'unknown', null)
+    companyData.forCompany('co-a').outbound.resolveSend('send-1', 'sent', TS)
+    const sends = createAcbSends({ companyData })('mail')('co-a', 'u-sato', 0)
+    expect(sends).toEqual([{ id: null, place: null, startedAt: TS }])
+    expect(sentByAcb(sends, { id: 'anything', place: 'th-x', atMs: Date.parse(TS) + 3_600_000 })).toBe(true)
+    expect(sentByAcb(sends, { id: 'anything', place: 'th-x', atMs: Date.parse(TS) + 25 * 3_600_000 })).toBe(false)
+    expect(sentByAcb(sends, { id: 'anything', place: 'th-x', atMs: Date.parse(TS) - 2 * 60_000 })).toBe(false)
   })
 })

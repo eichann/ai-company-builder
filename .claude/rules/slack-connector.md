@@ -156,7 +156,8 @@ its text the same way, after the cut. The mentions above are decided on the appr
 
 The `chat` serving declares `sent_samples`: for 「わたしの書き方に合わせる」 the member's own newest Slack messages are read,
 with the `read` scopes only (no `search:read`, no `*:read`), from the DMs and threads the inbox took in for them, and
-handed to their PC; 身内 / よそ by the authors' workspace. Nothing stored or logged. The thread read marks each message
+handed to their PC; 身内 / よそ by the authors' workspace; a reply ACB posted for them (its `(channel, ts)`, or around a
+send whose ts is not known: `services/acb-sends.ts`) is never one. Nothing stored or logged. The thread read marks each message
 `external` (another workspace than the app's `team_id`) for the summary key.
 
 ## Names (`services/slack-names.ts`)

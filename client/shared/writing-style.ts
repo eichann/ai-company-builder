@@ -17,7 +17,27 @@ export const WRITING_STYLE_SYSTEM_PROMPT = `あなたは、ある人の文章の
 次の形の JSON を1つだけ、<writing_style> と </writing_style> で囲んで出力してください。前置きや説明は書かないでください。
 <writing_style>
 {"greeting":"よくある書き出し（なければ空）","closing":"よくある締め（なければ空）","sentenceLength":"short|medium|long","politeness":"casual|polite|formal","phrases":["よく使う言い回し（8個まで）"],"emoji":"none|sometimes|often","notes":"そのほかの癖を1〜2文（改行の多さ、箇条書き、「！」の使い方など。なければ空）"}
-</writing_style>`
+</writing_style>
+
+phrases：どんな用件にも使う、短い決まった言い回しだけ（例：お疲れさまです／承知しました／取り急ぎ／よろしくお願いします）。1つ15文字まで。特定の作業・ファイル・列・数字・品名を含む文や、1回しか出てこない依頼の文は入れない。2通以上で使われているものだけ。
+notes にも、特定の作業や用件の中身は書かないでください。`
+
+/** A text compared for 「seen in a message」: NFC, without spaces and punctuation. */
+const seenKey = (s: string) => s.normalize('NFC').replace(/[\s\p{P}]+/gu, '')
+
+/**
+ * The AI's phrases kept only when each occurs in at least two **different** messages of the samples it was made from
+ * (identical texts count once): a sentence written once for one task is no habit (2026-12-03). Only for the AI's
+ * answer — a phrase the member typed is theirs.
+ */
+export function phrasesSeenTwice(style: WritingStyle, samples: readonly WritingSample[]): WritingStyle {
+  const texts = [...new Set(samples.map(s => seenKey(s.text)))]
+  const phrases = style.phrases.filter(p => {
+    const key = seenKey(p)
+    return key !== '' && texts.filter(t => t.includes(key)).length >= 2
+  })
+  return { ...style, phrases }
+}
 
 /** For agents with tools of their own (Codex): do only this. */
 export const WRITING_STYLE_DEVELOPER_INSTRUCTIONS = '書き方のまとめだけを行い、ツールや Skill を使用しないでください。'

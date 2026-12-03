@@ -8,7 +8,7 @@ import type { AuthMode } from '../../../shared/agent'
 import { isAgentId, type AgentId } from '../../../shared/agents/registry'
 import { oneShotUnavailable, runOneShotText, type OneShotTextRequest } from '../../agents/registry'
 import {
-  readWritingStyleAnswer, WRITING_STYLE_DEVELOPER_INSTRUCTIONS, WRITING_STYLE_SYSTEM_PROMPT, writingStyleInput,
+  phrasesSeenTwice, readWritingStyleAnswer, WRITING_STYLE_DEVELOPER_INSTRUCTIONS, WRITING_STYLE_SYSTEM_PROMPT, writingStyleInput,
 } from '../../../shared/writing-style'
 import type { WritingSample, WritingStyle } from '../../../../shared/core/writing-style'
 
@@ -52,7 +52,8 @@ export function createWritingSummarizer(deps: WritingSummarizerDeps) {
       })
       const style = readWritingStyleAnswer(raw)
       if (!style) log.warn(`[writing-style] ${agent}: no usable summary`)
-      return style
+      // A phrase must be seen in two of the messages it was made from (not one task's sentence).
+      return style ? phrasesSeenTwice(style, samples) : null
     } catch {
       log.warn(`[writing-style] ${agent}: the summary failed`)
       return null
