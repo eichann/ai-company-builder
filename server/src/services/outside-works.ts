@@ -669,6 +669,11 @@ export function createOutsideWorks(deps: OutsideWorkDeps) {
       return made
     },
 
+    /** The business plugins with a kind of work turned on: whose connectors' events lists the clock reads. */
+    pluginsListening(companyId: string): string[] {
+      return companyData.forCompany(companyId).outsideWorks.routes().filter(r => r.enabled).map(r => r.pluginId)
+    },
+
     /** The runs of works on their responsible member's PC (ai-runs.ts's subject kind `outside-work`). */
     runSubjects,
 

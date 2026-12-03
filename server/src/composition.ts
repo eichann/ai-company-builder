@@ -664,7 +664,9 @@ export function createServices(conn: Database.Database, brokerCipher: BrokerCiph
     claimRun: (member, body, appBuild) => aiRuns.claimOutsideWork(member, body, appBuild),
   })
   // The connector's events list, read by the server into the same receipts as the webhook endpoint's (outside-works.md).
-  const outsidePolls = createOutsidePolls({ ...shared, plugins, shelf: pluginShelf, connector: pluginConnector })
+  const outsidePolls = createOutsidePolls({
+    ...shared, plugins, shelf: pluginShelf, connector: pluginConnector, pluginsListening: companyId => outsideWorks.pluginsListening(companyId),
+  })
 
   // Approval requests with fixed content (milestone 4 G6, approvals.md): the service writer and the
   // operations' approval seam are handed to it only; its routes take a session (no AI route approves).

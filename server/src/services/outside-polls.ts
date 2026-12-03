@@ -53,6 +53,11 @@ export interface OutsidePollDeps {
   plugins: Pick<PluginService, 'active' | 'outsideWordsFor'>
   shelf: Pick<PluginShelf, 'find'>
   connector: Pick<PluginConnector, 'callDeclared'>
+  /**
+   * The business plugins with a kind of work turned on (outside-works.ts owns that rule): only their connectors' polls
+   * are read by the clock. Injected so this reader knows nothing of how works are routed.
+   */
+  pluginsListening: (companyId: string) => string[]
 }
 
 const isObj = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v)
@@ -157,7 +162,7 @@ export function createOutsidePolls(deps: OutsidePollDeps) {
     async runDue(companyId: string): Promise<number> {
       if (running.has(companyId)) return 0
       const handle = companyData.forCompany(companyId)
-      const pluginIds = [...new Set(handle.outsideWorks.routes().filter(r => r.enabled).map(r => r.pluginId))].sort()
+      const pluginIds = [...new Set(deps.pluginsListening(companyId))].sort()
       if (pluginIds.length === 0) return 0
       running.add(companyId)
       let ran = 0
