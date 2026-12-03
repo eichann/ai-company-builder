@@ -1209,7 +1209,7 @@ contract.type IpcInvokeChannels.'minutes:bundleQuestion' = 'minutes:bundleQuesti
 contract.type IpcInvokeChannels.'minutes:check' = 'minutes:check': { args: [companyId: string]; result: MinutesActionResult }
 contract.type IpcInvokeChannels.'minutes:invite' = 'minutes:invite': { args: [companyId: string, recordId: string, memberIds: string[], expectedVersion: number, sets?: InviteSet[]]; result: MeetingInviteResult }
 contract.type IpcInvokeChannels.'minutes:inviteChoices' = 'minutes:inviteChoices': { args: [companyId: string, recordId: string]; result: MeetingInviteChoicesResult }
-contract.type IpcInvokeChannels.'minutes:linkBundle' = 'minutes:linkBundle': { args: [companyId: string, minutesId: string, bundleId: string]; result: MinutesActionResult }
+contract.type IpcInvokeChannels.'minutes:linkBundle' = 'minutes:linkBundle': { args: [companyId: string, minutesId: string, bundleId: string, opts?: LinkBundleOptions]; result: MinutesActionResult }
 contract.type IpcInvokeChannels.'minutes:meeting' = 'minutes:meeting': { args: [companyId: string, meetingId: string]; result: MeetingCardStateResult }
 contract.type IpcInvokeChannels.'minutes:noBundle' = 'minutes:noBundle': { args: [companyId: string, minutesId: string]; result: MinutesActionResult }
 contract.type IpcInvokeChannels.'minutes:notices' = 'minutes:notices': { args: [companyId: string]; result: MinutesNoticesResult }
@@ -1642,7 +1642,7 @@ main.handle minutes:bundleQuestion @ features/minutes/ipc.ts (companyId, minutes
 main.handle minutes:check @ features/minutes/ipc.ts (companyId)
 main.handle minutes:invite @ features/minutes/ipc.ts (companyId, recordId, memberIds, expectedVersion, sets)
 main.handle minutes:inviteChoices @ features/minutes/ipc.ts (companyId, recordId)
-main.handle minutes:linkBundle @ features/minutes/ipc.ts (companyId, minutesId, bundleId)
+main.handle minutes:linkBundle @ features/minutes/ipc.ts (companyId, minutesId, bundleId, opts)
 main.handle minutes:meeting @ features/minutes/ipc.ts (companyId, meetingId)
 main.handle minutes:noBundle @ features/minutes/ipc.ts (companyId, minutesId)
 main.handle minutes:notices @ features/minutes/ipc.ts (companyId)
@@ -2184,8 +2184,8 @@ preload linkDriveFilesToTask -> invoke tasks:linkDriveFiles($0, $1, $2, $3)
 preload linkDriveFilesToTask : (companyId: string, recordId: string, expectedVersion: number, options?: TaskDriveLinkOptions | undefined) => Promise<TaskDriveLinkResult>
 preload linkFileToTask -> invoke tasks:linkFile($0, $1, $2, $3)
 preload linkFileToTask : (companyId: string, recordId: string, companyPath: string, expectedVersion: number) => Promise<TaskWriteResult>
-preload linkMinutesBundle -> invoke minutes:linkBundle($0, $1, $2)
-preload linkMinutesBundle : (companyId: string, minutesId: string, bundleId: string) => Promise<MinutesActionResult>
+preload linkMinutesBundle -> invoke minutes:linkBundle($0, $1, $2, $3)
+preload linkMinutesBundle : (companyId: string, minutesId: string, bundleId: string, opts?: LinkBundleOptions | undefined) => Promise<MinutesActionResult>
 preload linkRecordToRecord -> invoke tasks:linkRecord($0, $1, $2)
 preload linkRecordToRecord : (companyId: string, recordId: string, input: RecordLinkInput) => Promise<TaskWriteResult>
 preload listBrowserPlans -> invoke browserPlans:list($0)

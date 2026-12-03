@@ -3,6 +3,7 @@
 // its port as the last parameter, defaulting to window.electronAPI.
 import type { ElectronAPI, ElectronPort } from '../../shared/ipc/electron-api'
 import type { ShareProposalCardRef } from '../../../shared/share-proposals'
+import type { BundleChoicesResult } from '../../../shared/tasks'
 import type { NudgeOutcome, NudgeProposalCardRef } from '../../../shared/nudge-proposals'
 import type { RelayCardAnswer, RelayCardRef, RelayCardStatus } from '../../../shared/relay-card'
 import { AI_ASKED_UNDO_STALE_CODES } from '../../../shared/ai-asked'
@@ -405,7 +406,15 @@ export function recreatePluginOperation(companyId: string, pluginId: string, ope
 export type MinutesBundleWrites = ElectronPort<'linkMinutesBundle' | 'declineMinutesBundle'>
 
 export function linkMinutesBundle(companyId: string, minutesId: string, bundleId: string, writes: MinutesBundleWrites = window.electronAPI) {
-  return writes.linkMinutesBundle(companyId, minutesId, bundleId)
+  // The card's list was shown earlier: never replace a まとまり linked meanwhile (minutes.md "The card in a consultation").
+  return writes.linkMinutesBundle(companyId, minutesId, bundleId, { onlyWhileUnlinked: true })
+}
+
+/** The member's open 案件・プロジェクト for the card when the server found no candidate (main's `tasks:bundles`: only what they read). */
+export type MinutesBundleReads = ElectronPort<'getBundleChoices'>
+
+export function readOpenBundles(companyId: string, reads: MinutesBundleReads = window.electronAPI): Promise<BundleChoicesResult> {
+  return reads.getBundleChoices(companyId)
 }
 
 /** 「上書きする」 / 「やめる」 on the card for a Google document someone else edited: the person's press, with their session. */

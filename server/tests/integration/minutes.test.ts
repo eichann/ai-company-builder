@@ -574,6 +574,19 @@ describe('stuck reading and the switches', () => {
     const other = dealIdOf('生成AI研修 2期（株式会社サンプル）')
     expect((await call('mn-sato', 'POST', `${C()}/me/minutes/item/${salesId}/bundle`, { bundleId: other })).status).toBe(200)
     expect(minutesRows().find(r => r.id === salesId).state).toBe('read')
+
+    // The AI never replaces a まとまり already linked (it may not see it, and it was a person's choice):
+    // refused at the current version, nothing written; a person still may.
+    const versionBefore = await versionOf()
+    const byAi = await call(null, 'POST', `/api/records-ai/minutes/${salesId}/bundle`, { bundleId: deal, expectedVersion: versionBefore }, token)
+    expect([byAi.status, byAi.body.code, byAi.body.version]).toEqual([409, 'MINUTES_HAS_BUNDLE', versionBefore])
+    expect(linkOf(salesId, 'bundle')).toBe(other)
+    expect(await versionOf()).toBe(versionBefore)
+    // With none linked, the AI's link goes through as before.
+    db.prepare("DELETE FROM record_links WHERE company_id = ? AND source_id = ? AND name IN ('bundle', 'counterpart')").run(CO, salesId)
+    const first = await call(null, 'POST', `/api/records-ai/minutes/${salesId}/bundle`, { bundleId: deal, expectedVersion: await versionOf() }, token)
+    expect(first.status, first.text).toBe(200)
+    expect(linkOf(salesId, 'bundle')).toBe(deal)
   })
 
   it('Google stopped for the company: discovery and the text refuse from the next call; no permission → not connected', async () => {

@@ -44,6 +44,16 @@ export type MeetingBundleQuestionResult =
   | { success: true; title: string; canChoose: boolean; noBundle: boolean; suggested: { id: string; title: string } | null }
   | { success: false; error: string }
 
+/**
+ * `minutes:linkBundle`'s optional fourth argument: `onlyWhileUnlinked` — the consultation's card, whose list was
+ * shown earlier — links only while the server still says one may be chosen, at that version. Without it (the
+ * meeting card's field, which may change a linked one on purpose) as before.
+ */
+export interface LinkBundleOptions { onlyWhileUnlinked?: true }
+
+/** A chooser pressed after the meeting got a まとまり meanwhile (or the member may no longer choose): nothing is linked. */
+export const MEETING_BUNDLE_NOT_CHOOSABLE_TEXT = 'この会議は、もう案件・プロジェクトにつながっているか、いまは選べません。会議のカードで今の状態を見てください。'
+
 export const MINUTES_OFFLINE_TEXT = 'サーバーに接続できないため、いまは議事録を確かめられません（オフラインの可能性があります）。'
 /** The consultation's agent cannot run the minutes' actions (registry `recordActions` false: Codex). */
 export const MINUTES_NEEDS_CLAUDE_TEXT = '議事録の読み取りは Claude Code の相談でできます。'
@@ -264,6 +274,47 @@ export function bundleChoiceFor(
     id: ctx.id, companyId: ctx.companyId, minutesId: answer.recordId,
     meetingTitle: typeof answer.meeting?.title === 'string' && answer.meeting.title ? answer.meeting.title : '会議', candidates: candidates.slice(0, 20),
   }) ?? null
+}
+
+/**
+ * What the card offers, and so what the AI is told: the server's candidates to choose from, or —
+ * when it found none — the member's own open まとまり (the card) and a search by the AI that asks
+ * before linking. One rule for both (staging 2026-12-03: the card said 「AI に伝えて」 while the AI
+ * waited for the card).
+ */
+export type BundleChoiceKind = 'candidates' | 'open-bundles'
+export function bundleChoiceKind(card: Pick<MinutesBundleChoiceCard, 'candidates'>): BundleChoiceKind {
+  return card.candidates.length === 0 ? 'open-bundles' : 'candidates'
+}
+
+/** How many of the member's open まとまり the card lists when the server found no candidate. */
+export const OPEN_BUNDLES_SHOWN = 8
+
+/** The member's open まとまり for the card: those they are 責任者 of first, then as given, at most `max`. */
+export function openBundlesForCard<T extends { mine?: boolean }>(bundles: readonly T[], max = OPEN_BUNDLES_SHOWN): { shown: T[]; more: boolean } {
+  const ordered = [...bundles.filter(b => b.mine === true), ...bundles.filter(b => b.mine !== true)]
+  return { shown: ordered.slice(0, max), more: ordered.length > max }
+}
+
+/**
+ * The words added to `minutes_read`'s answer when the card is shown. `memberPresent`: a person is in
+ * the consultation (a turn they started); an unattended run has nobody to ask, so it links nothing.
+ */
+export function bundleChoiceToldToAi(card: Pick<MinutesBundleChoiceCard, 'candidates'>, opts: { memberPresent: boolean }): string {
+  const rest = 'つながるまで、案件などの欄や商談の記録には書き込まないでください（つながったあとの反映は、その案件の業務の手順が受け持ちます）。宿題・決めたこと・お礼メールの下書きと meeting__finish_reading は、答えを待たずに進めてください。'
+  const restEn = 'Do not write to a bundle until one is linked (its own business step does that afterwards). Go on with the tasks, decisions, the mail draft and meeting__finish_reading without waiting.'
+  if (bundleChoiceKind(card) === 'candidates') {
+    return `画面に「どのまとまりの会議ですか？」のカードを出しました。メンバーが候補から選びます。${rest} / A card asks the member which of the candidates (a deal…) this meeting belongs to. ${restEn}`
+  }
+  if (!opts.memberPresent) {
+    return `まとまり（案件・プロジェクト）の候補は見つかりませんでした。いまはメンバーがいないので、つながず、聞かずにそのままにしてください（メンバーがあとで画面で選びます）。${rest} / No bundle candidate was found. Nobody is here to ask: link nothing and leave it (the member chooses on screen later). ${restEn}`
+  }
+  return 'まとまり（案件・プロジェクト）の候補は見つかりませんでした。画面のカードには、メンバーが見られる進行中の案件・プロジェクトを出しています（メンバーがそこで選ぶこともあります）。次のようにしてください。' +
+    '(1) records_query（implements: "bundle"、text に相手の会社名や会議の件名の言葉）で、この会議に合いそうな案件・プロジェクトを探す。終わったもの（その型の定義で終わりの状態のもの）は除く。' +
+    '(2) 合いそうなものがあれば、メンバーに「『〇〇』の会議ですか？（つなぐと、この会議の内容の一部が、その〇〇を見られる人に見えます）」と聞き、はいと答えたときだけ minutes_link_bundle でつなぐ。黙ってつながない。つなぐ前に minutes_read の答えの version は使わず、records_get で会議を読み直したその version を expectedVersion にする。' +
+    'MINUTES_HAS_BUNDLE（もうつながっている）や VERSION_CONFLICT で断られたら、つなぎ直さず、メンバーに画面の会議のカードで確かめてもらう。' +
+    '(3) 見つからない、または1つに決められないときは、どの案件・プロジェクトの会議かをメンバーに聞く（「ない」もありうる。そのときは画面のカードの「〇〇はない」を押してもらう）。' +
+    `${rest} / No bundle candidate was found; the card lists the member's open bundles. (1) Search with records_query (implements: "bundle", text from the counterpart or the meeting title), leaving out finished ones. (2) If one fits, ask the member 「『〇〇』の会議ですか？」 (linking shows part of this meeting to that bundle's readers) and link with minutes_link_bundle only after they say yes — never silently; read the meeting again with records_get and pass that version. If refused (MINUTES_HAS_BUNDLE, VERSION_CONFLICT), do not retry: ask the member to check the meeting card. (3) If none fits or you cannot tell, ask the member which one (or none: the card's button). ${restEn}`
 }
 
 /**

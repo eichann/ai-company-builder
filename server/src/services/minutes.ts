@@ -1181,6 +1181,11 @@ export function createMinutesService(deps: MinutesServiceDeps) {
         ? records.byIds([b.bundleId]).find(r => r.removedAt === null && bundles.has(r.type) && reader.record(r))
         : undefined
       if (!bundleRow) return refuse('bad-request', 'bundleId: a まとまり (bundle) record you can read', { code: 'BAD_LINK' })
+      // The AI only links a meeting that has none: it cannot see a link to a まとまり its member does
+      // not read, and changing a person's choice is the person's own act (minutes.md "The まとまり").
+      if (actor.kind === 'ai' && hasBundleLink(handle, row.id)) {
+        return refuse('conflict', 'この会議には、もうまとまりがつながっています。', { code: 'MINUTES_HAS_BUNDLE', version: now.version })
+      }
       const counterpart = counterpartOf(handle, reader, bundleRow.id)
       const expected = typeof b.expectedVersion === 'number' ? b.expectedVersion : now.version
       // Read without a まとまり: the meeting stays read (no AI run of its own); the まとまり moves to the

@@ -28,7 +28,7 @@ import type { DocViewBounds } from '../shared/doc-frame'
 import type { DocViewReview } from '../shared/doc-review-frame'
 import type { WorkSwitch } from '../shared/work-switches'
 import type { ViewersQuery } from '../shared/viewers'
-import type { InviteSet } from '../shared/minutes-app'
+import type { InviteSet, LinkBundleOptions } from '../shared/minutes-app'
 import type { MeetingAutoReadMode } from '../../shared/core/minutes'
 import type { ArchiveCursor, BundleCreateInput, RecordLinkInput, TaskActInput, TaskCreateInput, TaskDriveLinkOptions, TaskListOptions, TypedFileTarget } from '../shared/tasks'
 import type { DroppedThing } from '../shared/link-drop'
@@ -282,7 +282,7 @@ const api: ElectronAPI = {
   checkMinutes: (companyId: string) => invoke('minutes:check', companyId),
   getMinutesNotices: (companyId: string) => invoke('minutes:notices', companyId),
   skipMinutes: (companyId: string, minutesId: string) => invoke('minutes:skip', companyId, minutesId),
-  linkMinutesBundle: (companyId: string, minutesId: string, bundleId: string) => invoke('minutes:linkBundle', companyId, minutesId, bundleId),
+  linkMinutesBundle: (companyId: string, minutesId: string, bundleId: string, opts?: LinkBundleOptions) => invoke('minutes:linkBundle', companyId, minutesId, bundleId, opts),
   declineMinutesBundle: (companyId: string, minutesId: string) => invoke('minutes:noBundle', companyId, minutesId),
   getMeetingBundleQuestion: (companyId: string, minutesId: string) => invoke('minutes:bundleQuestion', companyId, minutesId),
   getMeetingArrivals: (companyId: string) => invoke('minutes:arrivals', companyId),

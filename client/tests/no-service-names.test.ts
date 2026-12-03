@@ -34,7 +34,7 @@ const KNOWN: Record<string, number> = {
   // (`SET_WATCH_OUTSIDE_TARGET`, `SET_WATCH_OUTSIDE_LABEL`); the screen is not told the connector's label yet.
   'client/shared/ai-turn-steps/set-watch.ts': 2,
   // The AI's tool descriptions and messages giving the first connector as an example: changing them changes what the AI is told.
-  'client/electron/records/tools.ts': 4,
+  'client/electron/records/tools.ts': 3,
   // Member-facing sentences naming the first connector as an example (「外のシステム（HubSpot など）」) or where to check;
   // these screens are not told the connector's label: changing them is a wording change for the owner.
   'client/src/features/chat/components/MinutesBundleChoiceCard.tsx': 1,

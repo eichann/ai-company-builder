@@ -149,6 +149,8 @@ export interface BundleChoice {
   title: string
   /** Its type's own label (案件, 企画, 取り組み…). */
   typeLabel: string
+  /** The member is its 責任者 (`owner`): shown first where a list is cut (an older main sends none). */
+  mine?: true
 }
 
 /** `tasks:bundleKinds`: what each department makes as its 束ねるもの, and the names (records.md "Bundle kinds"). */

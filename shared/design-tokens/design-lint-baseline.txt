@@ -120,7 +120,7 @@ client/src/features/chat/components/LegacyTextareaChatInput.tsx arbitrary-value=
 client/src/features/chat/components/MailDraftCard.tsx opacity-scale=1 palette-color=102 type-scale=19
 client/src/features/chat/components/MarkdownMessage.tsx arbitrary-value=1 opacity-scale=1 palette-color=4
 client/src/features/chat/components/MessageParts.tsx arbitrary-value=1 palette-color=11 radius-scale=1 type-scale=2
-client/src/features/chat/components/MinutesBundleChoiceCard.tsx opacity-scale=3 palette-color=37 type-scale=11
+client/src/features/chat/components/MinutesBundleChoiceCard.tsx palette-color=5 type-scale=1
 client/src/features/chat/components/PluginOperationCard.tsx opacity-scale=5 palette-color=48 type-scale=12
 client/src/features/chat/components/PreparedMailCard.tsx palette-color=2
 client/src/features/chat/components/QueuedSendList.tsx palette-color=6 type-scale=1
