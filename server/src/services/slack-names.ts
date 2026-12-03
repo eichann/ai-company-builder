@@ -22,7 +22,7 @@ const USER_RE = /^[UW][A-Z0-9]{2,30}$/
 const isObj = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v)
 
 /** One name as ACB keeps it: NFC, one line, at most `NAME_MAX`; null when empty. */
-export function cleanSlackName(n: unknown): string | null {
+function cleanSlackName(n: unknown): string | null {
   if (typeof n !== 'string') return null
   // eslint-disable-next-line no-control-regex
   const name = n.normalize('NFC').replace(/[\u0000-\u001f\u007f]/g, ' ').trim().slice(0, NAME_MAX)

@@ -29,7 +29,7 @@ import type { SlackDataSource } from '../ports/slack'
 import type { SlackClient, SlackFeature, SlackResult } from './slack-client'
 import { SLACK_FEATURE_SCOPES, slackFeaturesOf } from './slack-client'
 import type { SlackNames } from './slack-names'
-import { cleanSlackName, slackNamesOfUser } from './slack-names'
+import { slackNamesOfUser } from './slack-names'
 
 /** At most this many of a thread's newest messages, each at most this long, names for this many senders. */
 export const SLACK_THREAD_MESSAGES_MAX = 30
@@ -117,29 +117,20 @@ function peopleIn(messages: readonly Record<string, unknown>[]): string[] {
 }
 
 /**
- * The names the thread itself gives its people, for those `users.info` does not answer (a Slack
- * Connect guest of another workspace, whose profile Slack may withhold). `profiles`: the
- * `user_profile` Slack puts on an author's messages (display name, real name, handle; Slack's own
- * data, not the sender's text). `labels`: a mention's own label (`<@U…|name>`, written by whoever
- * posted it), used only for someone with no other name — as the reading side shows it. Each name
- * belongs to exactly that user id: nothing is matched by name across people.
+ * The names the thread itself gives its authors, for those `users.info` does not answer (a Slack
+ * Connect guest of another workspace, whose profile Slack may withhold): the `user_profile` Slack
+ * puts on an author's messages (display name, real name, handle) — Slack's own data, not the
+ * sender's text. A mention's label (`<@U…|name>`) is never one: whoever posted it wrote it.
  */
-function namesInThread(messages: readonly Record<string, unknown>[]): { profiles: Map<string, string[]>; labels: Map<string, string> } {
+function profileNamesIn(messages: readonly Record<string, unknown>[]): Map<string, string[]> {
   const profiles = new Map<string, string[]>()
-  const labels = new Map<string, string>()
   for (const m of messages) {
     if (typeof m.user !== 'string' || !USER_RE.test(m.user) || !isObj(m.user_profile)) continue
     const list = profiles.get(m.user) ?? []
     for (const n of slackNamesOfUser(m.user_profile)) if (!list.includes(n)) list.push(n)
     if (list.length > 0) profiles.set(m.user, list)
   }
-  for (const m of messages) {
-    for (const [, u, label] of (m.text as string).matchAll(MENTION_RE)) {
-      const name = cleanSlackName(label?.replace(/^@/, ''))
-      if (name !== null && !labels.has(u)) labels.set(u, name)
-    }
-  }
-  return { profiles, labels }
+  return profiles
 }
 
 /** Left as written: code blocks and spans, Slack markup typed as is (`<…>`), links and addresses. */
@@ -277,7 +268,7 @@ export function createSlackChat(deps: SlackChatDeps): ChatReader & ChatSender {
 
   /**
    * Everyone of the thread with every name Slack holds for them (`users.info`: display name, real
-   * name, handle; else what the thread itself says of them: `namesInThread`, e.g. a Slack Connect
+   * name, handle; and the `user_profile` on their messages: `profileNamesIn`, e.g. a Slack Connect
    * guest), one entry per name, for the reply's `@name`s — or null when that cannot be told for
    * sure: 読む not allowed or off, the thread not readable, longer than one read (`has_more`), more
    * than `MENTION_PEOPLE_MAX` people, or anyone without any name (a person left out could have the
@@ -293,12 +284,10 @@ export function createSlackChat(deps: SlackChatDeps): ChatReader & ChatSender {
     const messages = r.json.messages.filter(isObj).filter(m => typeof m.text === 'string')
     const people = peopleIn(messages)
     if (people.length > MENTION_PEOPLE_MAX) return null
-    const own = namesInThread(messages)
-    const named = await Promise.all(people.map(async id => {
-      const known = [...new Set([...await deps.names.namesOf(companyId, id, userId), ...(own.profiles.get(id) ?? [])])]
-      const label = own.labels.get(id)
-      return { id, names: known.length > 0 ? known : label !== undefined ? [label] : [] }
-    }))
+    const profiles = profileNamesIn(messages)
+    const named = await Promise.all(people.map(async id => (
+      { id, names: [...new Set([...await deps.names.namesOf(companyId, id, userId), ...(profiles.get(id) ?? [])])] }
+    )))
     if (named.some(p => p.names.length === 0)) return null
     return named.flatMap(p => p.names.map(name => ({ id: p.id, name })))
   }
@@ -343,11 +332,11 @@ export function createSlackChat(deps: SlackChatDeps): ChatReader & ChatSender {
       // Names of the senders, then of the people mentioned (a few per thread; an unknown one stays
       // null: the app says 「Slack の人」 for a sender, the text 「@Slack の人」 for a mention).
       const people = peopleIn(kept)
-      const own = namesInThread(kept)
+      const profiles = profileNamesIn(kept)
       const names = new Map<string, string | null>()
-      // Slack's own data only (users.info, else the author's user_profile); a mention's label stays
-      // what `slackPlainText` falls back to.
-      for (const u of people.slice(0, NAMES_MAX)) names.set(u, await deps.names.nameOf(companyId, u, userId) ?? own.profiles.get(u)?.[0] ?? null)
+      // Slack's own data (users.info, else the author's user_profile); a mention's label stays only
+      // what `slackPlainText` falls back to for display.
+      for (const u of people.slice(0, NAMES_MAX)) names.set(u, await deps.names.nameOf(companyId, u, userId) ?? profiles.get(u)?.[0] ?? null)
       const messages: ChatMessage[] = kept.map(m => {
         const authorId = typeof m.user === 'string' && USER_RE.test(m.user) ? m.user : null
         const seconds = Number(m.ts)

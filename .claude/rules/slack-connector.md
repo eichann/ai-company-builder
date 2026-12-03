@@ -122,9 +122,9 @@ and Slack showed it as plain text). Right before the post, `reply` turns the app
 (`conversations.replies`, operation `conversations.replies.mentions`, only while `read` is granted
 and on), everyone in it (authors, then the people mentioned: `peopleIn`, the reading side's set)
 with **every name Slack holds for them** — display name, real name and handle (`namesOf`, "Names")
-plus the `user_profile` Slack puts on each author's messages (`namesInThread`); someone with neither
-gets their mention's label (`<@U…|name>`, as the reading side shows them), never added to a person
-Slack names (owner report 2026-12-03: in a Slack Connect channel the guests of the other workspace
+plus the `user_profile` Slack puts on each author's messages (`profileNamesIn`; Slack's data, not the
+sender's text — a mention's label `<@U…|name>` is written by the sender and never names anyone:
+Codex review 2026-12-03) (owner report 2026-12-03: in a Slack Connect channel the guests of the other workspace
 had no name from `users.info`, so nothing at all was converted and `@name` went as text). A thread
 longer than one read, more than 30 people or anyone still without a name → nothing converted. A
 name converts only when it is the longest name written there, held by one person (across all the
@@ -283,7 +283,7 @@ the text), the names' day (renamed after a day, never across companies), the thr
 partial / honorific / the rest of another name / code / links / broadcasts / an unclosed `<`, 読む off,
 a nameless person, `has_more`, more than 30 people, the lookup's wait; a Slack Connect thread whose
 guests `users.info` does not answer, by display name, real name or handle, a guest's name held by two,
-a label only for someone Slack names nowhere — each mutation-checked). `tests/integration/threads.test.ts`: a mention by name through `createServices`;
+a mention's label never a name — each mutation-checked). `tests/integration/threads.test.ts`: a mention by name through `createServices`;
 a sent reply's `@name` posted as a mention while the draft's body and hash stay as approved.
 What is posted is escaped (a reply: broadcasts, user groups, disguised links, the other side's
 `&lt;!channel&gt;` quoted back, the member's own `<@U…>` beside a made mention, every fallback of the

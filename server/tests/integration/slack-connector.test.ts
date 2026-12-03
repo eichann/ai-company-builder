@@ -583,7 +583,7 @@ describe('a reply into a thread: @name of someone of the thread', () => {
     expect(read.ok && read.value.messages.map(m => m.authorName)).toEqual(['二宮 二郎', '田中 太郎', 'Hana', '一ノ瀬 一'])
   })
 
-  it('a guest\'s name held by two people stays text; a mention\'s label names only someone Slack gives no name', async () => {
+  it('a guest\'s name held by two people stays text; a mention\'s label (the sender\'s own words) never names anyone', async () => {
     expect((await allow('c1', 'u1', 'U0ONE')).granted).toBe(true)
     fake.seed.users.push(
       { id: 'U0GSTB', email: 'b@guest.example', teamId: 'T0GUEST', name: 'Hana', handle: 'suzuki_hana' },
@@ -592,11 +592,14 @@ describe('a reply into a thread: @name of someone of the thread', () => {
     fake.seed.threads![0].messages.push(
       { ts: '1793500001.000100', user: 'U0GSTB', text: 'はい' },
       { ts: '1793500002.000100', user: 'U0GSTC', text: 'はい' },
-      // A label written by the sender: names a stranger with no other name; never renames someone Slack names.
-      { ts: '1793500003.000100', user: 'U0GSTC', text: '<@U0GSTD|@guest_d> <@U0TWO|someone_else>' },
+      // A label written by the sender never adds a name to someone Slack names.
+      { ts: '1793500003.000100', user: 'U0GSTC', text: '<@U0TWO|someone_else>' },
     )
-    expect((await chat().reply('c1', 'u1', ref, '@Hana @sato_hana @guest_d @someone_else')).ok).toBe(true)
-    expect(fake.posted.map(p => p.text)).toEqual(['@Hana <@U0GSTC> <@U0GSTD> @someone_else'])
+    expect((await chat().reply('c1', 'u1', ref, '@Hana @sato_hana @someone_else')).ok).toBe(true)
+    // A stranger mentioned only by a label has no name Slack gives: who is who cannot be told, all text.
+    fake.seed.threads![0].messages.push({ ts: '1793500004.000100', user: 'U0GSTC', text: '<@U0GSTD|@guest_d>' })
+    expect((await chat().reply('c1', 'u1', ref, '@sato_hana @guest_d')).ok).toBe(true)
+    expect(fake.posted.map(p => p.text)).toEqual(['@Hana <@U0GSTC> @someone_else', '@sato_hana @guest_d'])
   })
 
   it('a name lookup that fails: sent as written, escaped', async () => {
