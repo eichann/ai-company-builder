@@ -10,11 +10,28 @@ import type { WritingStyleEntry, WritingStyleStatus } from '../../../shared/writ
 
 export const WRITING_CHECK_LABEL = '返事の下書きを、わたしの書き方に合わせる'
 
-/** The check's one line under it: what is read, what is made, where it stays. */
+/**
+ * The check's one line under it: what is read, what is made, where it stays (owner decision D6: the texts are handed to
+ * the member's own AI to make the summary; ACB keeps no text).
+ */
 export function writingCheckHint(status: WritingStyleStatus): string {
   const labels = [...new Set(status.sources.map(s => s.label))]
   const from = labels.length > 0 ? `${labels.join('・')}で送ったメッセージ` : '送ったメッセージ'
-  return `${from}の直近${WRITING_SAMPLES_MAX}件から、あいさつ・締め・よく使う言い回しなどの書き方を AI がまとめ、返事の下書きに使います。まとめはこの PC だけに置き、ほかの人には渡しません。`
+  return `${from}の直近${WRITING_SAMPLES_MAX}件（許可を足した道具は過去3か月分）を、あなたが使っている AI に渡して、あいさつ・締め・よく使う言い回しなどの書き方をまとめ、返事の下書きに使います。読んだ文は ACB のファイルにもサーバーにも残さず、まとめはこの PC だけに置き、ほかの人には渡しません。`
+}
+
+/**
+ * A tool that could read the member's own messages of the last 3 months once they add its permission: offered only
+ * while the check is on (owner: asked only of members who turned it on). Words from the label the server answered.
+ */
+export function writingHistoryOffers(status: WritingStyleStatus): Array<{ connectorId: string; line: string; button: string; promise: string }> {
+  if (!status.enabled) return []
+  return status.sources.filter(s => s.readable && s.history === 'not-granted').map(s => ({
+    connectorId: s.connectorId,
+    line: `${s.label} の過去3か月分から書き方を読むには、${s.label} の許可を1つ足します。`,
+    button: `${s.label} で許可を足す`,
+    promise: `ACB がこの許可で行うのは「あなたが送ったメッセージを探す」ことだけです。読んだ文は、あなたが使っている AI に渡して書き方のまとめを作り、ACB はファイルにもサーバーにも残しません。`,
+  }))
 }
 
 /** Shown when the check is on but nothing can be read yet (the member has not allowed reading what arrives). */
@@ -102,6 +119,10 @@ export function writingEntriesView(entries: readonly WritingStyleEntry[]): Writi
 /** What the section says under the check (null: nothing). */
 export function writingStatusLine(status: WritingStyleStatus): string | null {
   if (!status.enabled) return null
+  if (status.building && status.progress) {
+    const p = status.progress
+    return `${p.label} のメッセージを読んでいます（${p.read.toLocaleString('ja-JP')}${p.total !== null ? ` / 約 ${p.total.toLocaleString('ja-JP')}` : ''} 件）`
+  }
   if (status.building) return '書き方をまとめています…（少しかかります）'
   if (!status.available) return WRITING_NOT_READABLE_TEXT
   if (status.note) return status.note

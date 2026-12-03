@@ -10,7 +10,10 @@
  * - a member whose own 受信を読む is off gets no signal (work-switches.ts);
  * - an @channel / @here / @everyone alone is not taken in; a signal carries the sender's name only;
  * - a thread reads as plain text: mentions by name, links by label, nothing of Slack's markup;
- * - no secret and no message text is ever in a table, an answer or a log line.
+ * - no secret and no message text is ever in a table, an answer or a log line;
+ * - a member's token calls only what each method may rely on (never a scope the caller names), and the search
+ *   permission (`own_history`) is used for one search only: the member's own messages of the last 92 days, paced for
+ *   the workspace and the member, Slack's own wait honoured; released apps never see the new feature in the list.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import Database from 'better-sqlite3'
@@ -82,8 +85,10 @@ beforeEach(async () => {
     companyData, brokerVault, accounts, clock: systemClock, ids: randomIds, tokenDigest: sha256TokenDigest, isMember,
     redirectUri: p => `https://acb.example/api/oauth/${p}/callback`, log: { warn: m => warnings.push(m) },
   })
+  clientShiftMs = 0
+  const clientClock = { nowMs: () => Date.now() + clientShiftMs, now: () => new Date(Date.now() + clientShiftMs).toISOString() }
   client = createSlackClient({
-    companyData, slackData, brokerVault, upstream: fakeUpstream(fake.app), hmac: nodeHmacSigner, clock: systemClock, isMember,
+    companyData, slackData, brokerVault, upstream: fakeUpstream(fake.app), hmac: nodeHmacSigner, clock: clientClock, isMember,
     operatorStopped, record: () => {}, authorizeOrigin: 'https://slack.com',
   })
   connector = createSlackConnector({
@@ -120,6 +125,9 @@ async function allow(companyId: string, userId: string, as: string, features: st
   const code = fake.issueCode({ clientId: url.searchParams.get('client_id')!, userId: as, scopes: url.searchParams.get('user_scope')!.split(','), redirectUri: url.searchParams.get('redirect_uri')! })
   return (await oauth.callback('slack', { state: url.searchParams.get('state')!, code }))!
 }
+
+/** The Slack client's clock runs this far ahead of the real one (the search's daily pace). */
+let clientShiftMs = 0
 
 const grantOf = (companyId: string, userId: string) => sqliteCompanyData(conn).forCompany(companyId).connectors.grant('slack', userId)
 const read = (companyId: string, userId: string) => client.userCall(companyId, userId, {
@@ -216,6 +224,117 @@ describe('a member\'s 「Slack で許可」', () => {
     await connector.setEnabled(member('c1', 'a1'), { enabled: false })
     expect(await connector.my(member('c1', 'u2'))).toMatchObject({ ok: true, value: { available: false, teamId: null } })
     expect(await connector.my(member('c2', 'u2'))).toMatchObject({ ok: true, value: { teamId: two } })
+  })
+})
+
+describe('the search permission (自分が送ったメッセージを探す, `search:read`): one fixed search only', () => {
+  const day = (daysAgo: number) => new Date(Date.now() - daysAgo * 86_400_000).toISOString().slice(0, 10)
+  const own = (params: Partial<Record<string, string>> = {}, scope = 'search:read', method = 'search.messages', userId = 'u1') => client.userCall('c1', userId, {
+    method, write: false, operation: 'search.messages.own', scope,
+    params: Object.fromEntries(Object.entries({ query: `from:<@U0ONE> after:${day(30)}`, sort: 'timestamp', sort_dir: 'desc', count: '100', page: '1', ...params }).filter(([, v]) => v !== undefined)) as Record<string, string>,
+  })
+
+  it('asked only when the member adds it; released apps never see it in the feature list; a re-consent keeps it', async () => {
+    const plain = await connector.connect(member('c1', 'u1'), { features: ['read'] })
+    expect(new URL(plain.ok ? plain.value.authorizeUrl : '').searchParams.get('user_scope')!.split(',')).not.toContain('search:read')
+    expect((await allow('c1', 'u1', 'U0ONE', ['read', 'own_history'])).granted).toBe(true)
+    const my = await connector.my(member('c1', 'u1'))
+    expect(my).toMatchObject({ ok: true, value: { features: ['read', 'notices'], featuresOff: [], ownHistory: { granted: true, on: true } } })
+    // An older app's re-consent (read and reply) asks for what was granted too.
+    const again = await connector.connect(member('c1', 'u1'), { features: ['reply'] })
+    expect(new URL(again.ok ? again.value.authorizeUrl : '').searchParams.get('user_scope')!.split(',')).toContain('search:read')
+    // Turned off for the account: still never listed.
+    expect((await connector.setFeature(member('c1', 'u1'), { feature: 'own_history', on: false }))).toMatchObject({ ok: true, value: { featuresOff: [], ownHistory: { granted: true, on: false } } })
+    expect(await connector.my(member('c1', 'u2'))).toMatchObject({ ok: true, value: { ownHistory: { granted: false, on: false } } })
+  })
+
+  it('the member\'s own messages after a day within 92 days go; anything else is refused with nothing sent', async () => {
+    await allow('c1', 'u1', 'U0ONE', ['read', 'own_history'])
+    expect(await own()).toMatchObject({ ok: true })
+    expect(fake.searches).toHaveLength(1)
+    for (const bad of [
+      { query: `from:<@U0TWO> after:${day(30)}` },              // someone else's
+      { query: `from:<@U0ONE> after:${day(93)}` },              // older than 92 days
+      { query: `from:<@U0ONE> after:${day(-2)}` },              // a day to come
+      { query: `from:<@U0ONE> after:${day(30)} in:#general` },  // more than the one search
+      { query: `契約 from:<@U0ONE> after:${day(30)}` },
+      { query: 'from:<@U0ONE> after:2026-02-30' },
+      { query: undefined },
+      { highlight: 'true' },                                     // a parameter not allowed
+      { sort: 'score' }, { sort_dir: 'asc' }, { count: '1000' }, { page: '21' }, { page: '0' },
+    ]) {
+      expect(await own(bad), JSON.stringify(bad)).toMatchObject({ ok: false, kind: 'not-sent', reason: 'bad-search' })
+    }
+    expect(fake.searches).toHaveLength(1)
+  })
+
+  it('the method decides the scope: a search labelled with another granted scope, another search method or an unknown method never goes', async () => {
+    await allow('c1', 'u1', 'U0ONE', ['read', 'reply', 'own_history'])
+    for (const scope of ['users:read', 'channels:history', 'chat:write', 'im:history']) {
+      expect(await own({}, scope), scope).toMatchObject({ ok: false, kind: 'not-sent', reason: 'bad-method' })
+    }
+    for (const method of ['search.all', 'search.files', 'conversations.list', 'users.list']) {
+      expect(await own({}, 'search:read', method), method).toMatchObject({ ok: false, kind: 'not-sent', reason: 'bad-method' })
+      expect(await own({}, 'channels:history', method), method).toMatchObject({ ok: false, kind: 'not-sent', reason: 'bad-method' })
+    }
+    // users.info may not rely on a history scope either.
+    expect(await client.userCall('c1', 'u1', { method: 'users.info', params: { user: 'U0TWO' }, write: false, operation: 'users.info', scope: 'channels:history' }))
+      .toMatchObject({ ok: false, reason: 'bad-method' })
+    expect(fake.searches).toHaveLength(0)
+  })
+
+  it('without the permission, or with it turned off, nothing is searched', async () => {
+    await allow('c1', 'u1', 'U0ONE', ['read'])
+    expect(await own()).toMatchObject({ ok: false, kind: 'not-sent', reason: 'scope-not-granted' })
+    await allow('c1', 'u1', 'U0ONE', ['read', 'own_history'])
+    expect((await connector.setFeature(member('c1', 'u1'), { feature: 'own_history', on: false })).ok).toBe(true)
+    expect(await own()).toMatchObject({ ok: false, kind: 'not-sent', reason: 'feature-off' })
+    expect(fake.searches).toHaveLength(0)
+  })
+
+  it('paced for the whole workspace and per member; Slack\'s own wait holds for everyone, never shortened', async () => {
+    await allow('c1', 'u1', 'U0ONE', ['read', 'own_history'])
+    await allow('c1', 'u2', 'U0TWO', ['read', 'own_history'])
+    const two = () => own({ query: `from:<@U0TWO> after:${day(30)}` }, 'search:read', 'search.messages', 'u2')
+    for (let i = 0; i < 6; i++) { expect((await own()).ok).toBe(true); expect((await two()).ok).toBe(true) }
+    // The 13th in the minute, whoever asks: refused before Slack is asked.
+    const over = await two()
+    expect(over).toMatchObject({ ok: false, kind: 'rate-limited' })
+    expect((over as { retryAfterSeconds?: number }).retryAfterSeconds).toBeGreaterThan(0)
+    expect(fake.searches).toHaveLength(12)
+    // Slack's 429: its Retry-After for every member of the workspace.
+    clientShiftMs += 61_000
+    fake.faults.searchRateLimited = 1
+    fake.faults.retryAfter = 45
+    expect(await own()).toMatchObject({ ok: false, kind: 'rate-limited', retryAfterSeconds: 45 })
+    const blocked = await two()
+    expect(blocked).toMatchObject({ ok: false, kind: 'rate-limited' })
+    expect((blocked as { retryAfterSeconds: number }).retryAfterSeconds).toBeGreaterThan(40)
+    expect(fake.searches).toHaveLength(13)
+    // A member's day: 40 searches at most.
+    clientShiftMs += 46_000
+    let sent = 7
+    for (let minute = 0; sent < 40; minute++) {
+      clientShiftMs += 61_000
+      for (let i = 0; i < 12 && sent < 40; i++, sent++) expect((await own()).ok).toBe(true)
+    }
+    clientShiftMs += 61_000
+    expect(await own()).toMatchObject({ ok: false, kind: 'rate-limited' })
+    expect((await two()).ok).toBe(true)
+  })
+
+  it('two answers at once: the longer wait holds, a shorter one never ends it early', async () => {
+    await allow('c1', 'u1', 'U0ONE', ['read', 'own_history'])
+    await allow('c1', 'u2', 'U0TWO', ['read', 'own_history'])
+    fake.faults.searchRateLimited = 2
+    fake.faults.retryAfters = [120, 30]
+    const [a, b] = await Promise.all([own(), own({ query: `from:<@U0TWO> after:${day(30)}` }, 'search:read', 'search.messages', 'u2')])
+    expect([a, b].map(r => (r as { retryAfterSeconds?: number }).retryAfterSeconds).sort()).toEqual([120, 30])
+    clientShiftMs += 31_000
+    const later = await own()
+    expect(later).toMatchObject({ ok: false, kind: 'rate-limited' })
+    expect((later as { retryAfterSeconds: number }).retryAfterSeconds).toBeGreaterThan(80)
+    expect(fake.searches).toHaveLength(2)
   })
 })
 

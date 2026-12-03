@@ -31,6 +31,7 @@ export const SLACK_FEATURE_TEXT: Record<SlackFeature, string> = {
   read: '自分あての DM とメンションを受け取る',
   reply: '返事を送る',
   notices: '大事な知らせを DM で受け取る',
+  own_history: '自分が送ったメッセージを探す（書き方のため）',
 }
 
 const GRANT_STATUS_TEXT: Record<SlackGrantSummary['status'], string> = {

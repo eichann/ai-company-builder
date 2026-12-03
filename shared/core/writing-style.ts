@@ -37,6 +37,11 @@ export interface WritingSample {
   at: string | null
   /** Whom it went to: everyone inside the company (身内) or anyone outside (よそ). */
   audience: WritingAudience
+  /**
+   * An opaque key of the conversation it was in, only for spreading the choice (`pickWritingSamples`: one busy
+   * conversation must not decide the style); absent when not known. Never a channel id or a name.
+   */
+  place?: string
 }
 
 export const WRITING_LENGTHS = ['short', 'medium', 'long'] as const
@@ -249,3 +254,102 @@ export const WRITING_STYLE_WORDS = {
   politeness: { casual: 'くだけた言い方', polite: 'です・ます', formal: 'ていねい（敬語が多め）' } as Record<WritingPoliteness, string>,
   emoji: { none: '使わない', sometimes: 'ときどき使う', often: 'よく使う' } as Record<WritingEmoji, string>,
 } as const
+
+// ── Choosing what the AI reads (2026-12-03, writing-style.md "Choosing what the AI reads") ─────────────────────────
+
+/** At most this many messages of one audience go to the summarizing AI… */
+export const WRITING_PICK_MAX = 40
+/** …at most this many characters in all… */
+export const WRITING_PICK_CHARS = 16_000
+/** …each cut here. */
+export const WRITING_PICK_TEXT_MAX = 600
+/** The same text (spaces folded) counts at most this often: a repeated 「了解です！」 is a habit, 50 copies are noise. */
+const PICK_COPIES_MAX = 2
+/** At most this many from one conversation: one busy channel must not decide the style. */
+const PICK_PER_PLACE_MAX = 5
+
+const sameTextKey = (t: string) => t.normalize('NFC').replace(/\s+/g, ' ').trim()
+const atOf = (s: WritingSample) => (s.at === null ? 0 : Date.parse(s.at) || 0)
+const lengthOf = (t: string) => Array.from(t).length
+
+/**
+ * The messages of one audience the summarizing AI reads, chosen without randomness: the same text at most twice, at
+ * most 5 from one conversation (newest kept), then short (< 30) / medium (30–150) / long (> 150) messages in
+ * proportion to the whole (at least one of each kind there is), evenly spread over time within each; at most
+ * `WRITING_PICK_MAX` and `WRITING_PICK_CHARS`, each cut at `WRITING_PICK_TEXT_MAX`. Oldest first.
+ */
+export function pickWritingSamples(pool: readonly WritingSample[]): WritingSample[] {
+  const newestFirst = [...pool].sort((a, b) => atOf(b) - atOf(a))
+  const copies = new Map<string, number>()
+  const perPlace = new Map<string, number>()
+  const kept: WritingSample[] = []
+  for (const s of newestFirst) {
+    const key = sameTextKey(s.text)
+    if ((copies.get(key) ?? 0) >= PICK_COPIES_MAX) continue
+    if (s.place !== undefined && (perPlace.get(s.place) ?? 0) >= PICK_PER_PLACE_MAX) continue
+    copies.set(key, (copies.get(key) ?? 0) + 1)
+    if (s.place !== undefined) perPlace.set(s.place, (perPlace.get(s.place) ?? 0) + 1)
+    kept.push(s)
+  }
+  const buckets = [
+    kept.filter(s => lengthOf(s.text) < 30),
+    kept.filter(s => lengthOf(s.text) >= 30 && lengthOf(s.text) <= 150),
+    kept.filter(s => lengthOf(s.text) > 150),
+  ]
+  const room = Math.min(WRITING_PICK_MAX, kept.length)
+  const quota = buckets.map(b => (b.length === 0 ? 0 : Math.max(1, Math.floor((b.length * room) / Math.max(kept.length, 1)))))
+  // Rounding left room: the biggest kinds take it, never past their size or the limit.
+  for (let i = 0; quota.reduce((a, b) => a + b, 0) < room && i < 3 * room; i++) {
+    const order = [0, 1, 2].filter(k => quota[k] < buckets[k].length).sort((a, b) => buckets[b].length - quota[b] - (buckets[a].length - quota[a]))
+    if (order.length === 0) break
+    quota[order[0]]++
+  }
+  while (quota.reduce((a, b) => a + b, 0) > room) {
+    const k = [0, 1, 2].filter(i => quota[i] > 1).sort((a, b) => quota[b] - quota[a])[0]
+    if (k === undefined) break
+    quota[k]--
+  }
+  const chosen = buckets.flatMap((b, k) => {
+    const oldestFirst = [...b].sort((x, y) => atOf(x) - atOf(y))
+    const n = quota[k]
+    if (n >= oldestFirst.length) return oldestFirst
+    return Array.from({ length: n }, (_, i) => oldestFirst[n === 1 ? oldestFirst.length - 1 : Math.round((i * (oldestFirst.length - 1)) / (n - 1))])
+  }).sort((a, b) => atOf(a) - atOf(b))
+  const out: WritingSample[] = []
+  let chars = 0
+  for (const s of chosen) {
+    const text = Array.from(s.text).slice(0, WRITING_PICK_TEXT_MAX).join('')
+    if (chars + lengthOf(text) > WRITING_PICK_CHARS) break
+    chars += lengthOf(text)
+    out.push({ ...s, text })
+  }
+  return out
+}
+
+/** Counts over every message of an audience (not only the ones the AI reads): the AI bases length and emoji on them. */
+export interface WritingFacts {
+  count: number
+  medianLength: number
+  /** Shares 0–1, two decimals. */
+  withEmoji: number
+  withExclamation: number
+  withLineBreak: number
+  endsWithPeriod: number
+}
+
+const EMOJI = /\p{Extended_Pictographic}|:[a-z0-9_+-]{2,40}:/u
+
+export function writingFacts(pool: readonly WritingSample[]): WritingFacts {
+  const n = pool.length
+  const share = (test: (t: string) => boolean) => (n === 0 ? 0 : Math.round((pool.filter(s => test(s.text)).length / n) * 100) / 100)
+  const lengths = pool.map(s => lengthOf(s.text)).sort((a, b) => a - b)
+  const median = n === 0 ? 0 : n % 2 === 1 ? lengths[(n - 1) / 2] : Math.round((lengths[n / 2 - 1] + lengths[n / 2]) / 2)
+  return {
+    count: n,
+    medianLength: median,
+    withEmoji: share(t => EMOJI.test(t)),
+    withExclamation: share(t => /[!！]/.test(t)),
+    withLineBreak: share(t => t.includes('\n')),
+    endsWithPeriod: share(t => /。\s*$/.test(t)),
+  }
+}

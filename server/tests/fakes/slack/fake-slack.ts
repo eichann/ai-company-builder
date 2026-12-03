@@ -14,6 +14,10 @@
  *              POST /api/auth.test, /api/users.info, /api/auth.revoke
  *              POST /api/conversations.open, /api/chat.postMessage, /api/conversations.replies (a root's or a reply's ts),
  *                   /api/conversations.history (a channel's messages, newest first, from `oldest`)
+ *              POST /api/search.messages (`search:read`; only `from:<@U…> after:YYYY-MM-DD` is understood: that user's
+ *                   messages in every seeded thread and channel of the workspace, newest first, paged by `count` /
+ *                   `page`; each match with its `channel` object — `is_im` and the other member's id for a DM, the
+ *                   shared flags from `channelInfo` (a channel not described answers both false))
  *   Each message answered carries `team`: its author's workspace (a Slack Connect guest's is another one),
  *   and `user_profile`: its author's names, as Slack puts them on messages (also for a guest, whom
  *   `users.info` here does not answer: the fake's users.info knows only its own workspace's users).
@@ -30,7 +34,7 @@ import { Hono, type Context } from 'hono'
  * `name`: the display name `users.info` answers (none: an empty profile, like a user who set none);
  * `realName`, `handle`: the real name and the handle (`user.name`), answered when set.
  */
-export interface FakeSlackUser { id: string; email: string; teamId: string; name?: string; realName?: string; handle?: string }
+export interface FakeSlackUser { id: string; email: string; teamId: string; name?: string; realName?: string; handle?: string; isBot?: boolean }
 export interface FakeSlackApp { clientId: string; clientSecret: string; signingSecret: string; teamId: string; botToken: string; botUserId: string; rotation?: boolean }
 
 /** A thread's messages in a channel of a workspace (conversations.replies); the root is the one whose ts is the thread's. */
@@ -39,7 +43,12 @@ export interface FakeSlackMessage { ts: string; user: string; text: string; subt
 export interface FakeSlackThread { teamId: string; channel: string; ts: string; messages: FakeSlackMessage[]; hasMore?: boolean }
 /** A channel's own messages (conversations.history), e.g. a DM; `teamId` is the workspace that reads it. */
 export interface FakeSlackChannel { teamId: string; channel: string; messages: FakeSlackMessage[] }
-export interface FakeSlackSeed { users: FakeSlackUser[]; apps: FakeSlackApp[]; threads?: FakeSlackThread[]; channels?: FakeSlackChannel[] }
+/** How search describes a conversation (`channelInfo`): a DM's other member, the shared flags (`null`: left out). */
+export interface FakeSlackChannelInfo { im?: { user: string }; isExtShared?: boolean | null; isOrgShared?: boolean | null }
+export interface FakeSlackSeed {
+  users: FakeSlackUser[]; apps: FakeSlackApp[]; threads?: FakeSlackThread[]; channels?: FakeSlackChannel[]
+  channelInfo?: Record<string, FakeSlackChannelInfo>
+}
 
 export function defaultSlackSeed(): FakeSlackSeed {
   return {
@@ -75,6 +84,10 @@ export function createFakeSlack(seed: FakeSlackSeed = defaultSlackSeed()) {
   const revokedTokens: string[] = []
   /** Every read of messages, `<method>:<channel>` (test assertions only). */
   const reads: string[] = []
+  /** Every search's form as sent (test assertions only). */
+  const searches: Array<Record<string, string>> = []
+  /** Faults: the next searches answer 429 with this Retry-After (seconds). */
+  const faults = { searchRateLimited: 0, retryAfter: 30, retryAfters: [] as number[] }
   /** A message as Slack answers it: with its author's workspace. */
   const withTeam = (m: FakeSlackMessage) => {
     const author = seed.users.find(u => u.id === m.user)
@@ -164,7 +177,7 @@ export function createFakeSlack(seed: FakeSlackSeed = defaultSlackSeed()) {
     if (!u || u.teamId !== team) return fail(c, 'user_not_found')
     const showEmail = who.kind === 'bot' || who.t.scopes.includes('users:read.email')
     const profile = { ...(showEmail ? { email: u.email } : {}), ...(u.name ? { display_name: u.name } : {}), ...(u.realName ? { real_name: u.realName } : {}) }
-    return c.json({ ok: true, user: { id: u.id, ...(u.handle ? { name: u.handle } : {}), profile } })
+    return c.json({ ok: true, user: { id: u.id, team_id: u.teamId, is_bot: u.isBot === true, ...(u.handle ? { name: u.handle } : {}), profile } })
   })
 
   app.post('/api/auth.revoke', c => {
@@ -231,7 +244,48 @@ export function createFakeSlack(seed: FakeSlackSeed = defaultSlackSeed()) {
     return c.json({ ok: true, messages: messages.map(m => ({ type: 'message', ...withTeam(m) })), has_more: false })
   })
 
-  return { app, seed, issueCode, posted, revokedTokens, tokens, reads }
+  app.post('/api/search.messages', async c => {
+    const who = caller(c)
+    if ('error' in who) return fail(c, who.error)
+    if (who.kind === 'bot') return fail(c, 'not_allowed_token_type')
+    if (!who.t.scopes.includes('search:read')) return fail(c, 'missing_scope')
+    const f = await form(c)
+    searches.push(f)
+    if (faults.searchRateLimited > 0) {
+      faults.searchRateLimited--
+      return c.json({ ok: false, error: 'ratelimited' }, 429, { 'Retry-After': String(faults.retryAfters.shift() ?? faults.retryAfter) })
+    }
+    const m = /^from:<@([UW][A-Z0-9]+)> after:(\d{4}-\d{2}-\d{2})$/.exec(f.query ?? '')
+    if (!m) return fail(c, 'invalid_query')
+    const after = Date.parse(`${m[2]}T00:00:00Z`) / 1000
+    const team = who.t.teamId
+    const places = [
+      ...(seed.threads ?? []).filter(t => t.teamId === team).map(t => ({ channel: t.channel, messages: t.messages })),
+      ...(seed.channels ?? []).filter(ch => ch.teamId === team).map(ch => ({ channel: ch.channel, messages: ch.messages })),
+    ]
+    const seen = new Set<string>()
+    const all = places.flatMap(p => p.messages.filter(x => x.user === m[1] && Number(x.ts) >= after).map(x => ({ p, x })))
+      .filter(({ p, x }) => !seen.has(`${p.channel}:${x.ts}`) && seen.add(`${p.channel}:${x.ts}`))
+      .sort((a, b) => Number(b.x.ts) - Number(a.x.ts))
+    const count = Math.min(Number(f.count ?? '20') || 20, 100)
+    const page = Math.max(Number(f.page ?? '1') || 1, 1)
+    const pages = Math.max(1, Math.ceil(all.length / count))
+    const channelOf = (p: { channel: string; messages: FakeSlackMessage[] }) => {
+      const info = seed.channelInfo?.[p.channel]
+      if (p.channel.startsWith('D')) {
+        const other = info?.im?.user ?? p.messages.find(x => x.user !== m[1])?.user ?? ''
+        return { id: p.channel, is_im: true, name: other, user: other }
+      }
+      const flag = (v: boolean | null | undefined) => (v === null ? {} : { v: v ?? false })
+      const ext = flag(info?.isExtShared)
+      const org = flag(info?.isOrgShared)
+      return { id: p.channel, is_im: false, name: `name-${p.channel}`, ...('v' in ext ? { is_ext_shared: ext.v } : {}), ...('v' in org ? { is_org_shared: org.v } : {}) }
+    }
+    const matches = all.slice((page - 1) * count, page * count).map(({ p, x }) => ({ type: 'message', ...withTeam(x), channel: channelOf(p) }))
+    return c.json({ ok: true, query: f.query, messages: { total: all.length, matches, paging: { count, total: all.length, page, pages } } })
+  })
+
+  return { app, seed, issueCode, posted, revokedTokens, tokens, reads, searches, faults }
 }
 
 export type FakeSlack = ReturnType<typeof createFakeSlack>

@@ -33,7 +33,7 @@ import type { UpstreamClient } from '../ports/upstream'
 import type { BrokerVault } from '../services/broker-vault'
 import type { MemberOAuth } from '../services/member-oauth'
 import { createSlackChat } from '../services/slack-chat'
-import { createSlackClient } from '../services/slack-client'
+import { createSlackClient, slackFeaturesOf } from '../services/slack-client'
 import { createSlackConnector } from '../services/slack-connector'
 import { createSlackEvents, type SlackSignal } from '../services/slack-events'
 import { createWebhooks } from '../services/webhooks'
@@ -220,8 +220,19 @@ export function wireConnectorsLane(deps: ConnectorsLaneDeps) {
     acbSends: acbSends('mail'),
     nowMs: () => clock.nowMs(),
   }))
+  // A conversation's key for spreading the choice of samples: an HMAC with a key new at each start, kept in memory
+  // only (not a secret, just not a channel id).
+  const placeKey = `${ids.newId()}${ids.newId()}`
   writingSamples.register(BUILTIN_CONNECTORS.slack.id, createSlackSentSamples({
     slack: slackClient, companyData, slackData, readsIncoming: deps.readsIncoming, acbSends: acbSends('chat'), nowMs: () => clock.nowMs(),
+    names: slackNames,
+    placeOf: channel => nodeHmacSigner.sha256Hex(placeKey, channel).slice(0, 16),
+    // 自分が送ったメッセージを探す on / off for the member's account (only when granted).
+    setOwnHistory: (companyId, userId, on) => {
+      const grant = companyData.forCompany(companyId).connectors.grant('slack', userId)
+      if (!grant || grant.status !== 'active' || !slackFeaturesOf(grant.scopes).includes('own_history')) return false
+      return memberOAuth.setFeatureOff('slack', { companyId, userId, role: 'member' }, 'own_history', !on).ok
+    },
   }))
 
   // The card's 元のスレッド (outbound-mail.md "Replies"): read now through the roles, with the viewer's own permission.

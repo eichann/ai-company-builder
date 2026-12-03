@@ -16,7 +16,7 @@
  */
 import { BUILTIN_CONNECTORS } from '../../shared/core/builtin-connectors'
 import { sameEmail } from '../../shared/core/google'
-import { isPracticeSlackSecret, PRACTICE_SLACK_CLIENT_SECRET_PREFIX, PRACTICE_SLACK_SIGNING_SECRET_PREFIX, SLACK_SETUP_FEATURES } from '../../shared/core/slack'
+import { isPracticeSlackSecret, PRACTICE_SLACK_CLIENT_SECRET_PREFIX, PRACTICE_SLACK_SIGNING_SECRET_PREFIX, SLACK_LISTED_FEATURES, SLACK_SETUP_FEATURES } from '../../shared/core/slack'
 import type { MySlack, SlackAdminView, SlackUnavailableReason } from '../../shared/types/slack'
 import type { AccountDirectory } from '../ports/accounts'
 import type { Clock, IdGenerator } from '../ports/clock'
@@ -125,15 +125,19 @@ export function createSlackConnector(deps: SlackConnectorDeps) {
   async function myView(member: Member): Promise<MySlack> {
     const grant = companyData.forCompany(member.companyId).connectors.grant('slack', member.userId)
     const reason = await unavailableReason(member.companyId)
+    const granted = grant?.status === 'active' ? slackFeaturesOf(grant.scopes) : []
+    // Only the features released apps know are listed (an older app would print a new one as 「undefined」).
+    const listed = granted.filter(f => SLACK_LISTED_FEATURES.includes(f))
     return {
       available: reason === null,
       reason,
       connected: grant?.status === 'active',
       status: grant?.status ?? null,
-      features: grant?.status === 'active' ? slackFeaturesOf(grant.scopes) : [],
-      featuresOff: grant?.status === 'active' ? slackFeaturesOf(grant.scopes).filter(f => grant.featuresOff.includes(f)) : [],
+      features: listed,
+      featuresOff: listed.filter(f => grant!.featuresOff.includes(f)),
       practice: deps.practiceSlack === true,
-      seen: SLACK_FEATURES.filter(f => companyData.forCompany(member.companyId).connectors.setupSeen('slack', member.userId).includes(f)),
+      seen: SLACK_LISTED_FEATURES.filter(f => companyData.forCompany(member.companyId).connectors.setupSeen('slack', member.userId).includes(f)),
+      ownHistory: { granted: granted.includes('own_history'), on: granted.includes('own_history') && !grant!.featuresOff.includes('own_history') },
       // 「Slack で開く」 in the desktop app (owner FB 2026-12-02): only the company's own workspace, and only while the
       // connector can be used (an app turned off, stopped or without the vault offers the web page alone).
       teamId: reason === null ? slackData.forCompany(member.companyId).app()?.teamId ?? null : null,

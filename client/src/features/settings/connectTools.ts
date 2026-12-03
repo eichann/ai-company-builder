@@ -20,6 +20,7 @@ export const TOOL_SLACK_TEXT: Record<SlackFeature, string> = {
   read: '自分あての Slack の DM やメンションを確かめられます',
   reply: 'Slack に返事を送れます',
   notices: '大事な知らせが Slack の DM で届きます',
+  own_history: '過去3か月に自分が送ったメッセージを探して、書き方のまとめに使えます',
 }
 
 export type ToolState = 'connected' | 'not-connected'

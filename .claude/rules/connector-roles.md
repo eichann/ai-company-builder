@@ -25,7 +25,9 @@ place, `shared/core/connector-roles.ts` (`CONNECTOR_ROLES`): `calendar` 予定�
 `mail` メールを読む・送る (read, send; optional `sent_samples`), `meetings` 会議の記録を読む (read; optional `transcript`,
 `attendees`), `chat` チャットの連絡を受け取る・返す (receive, reply; optional `sent_samples`). `sent_samples`
 (本人が送った文を読む) is the member's own newest sent messages and a thread's 身内 / よそ for 「わたしの書き方に合わせる」
-(`writing-style.md`: `ports/sent-samples.ts`, registered per connector id in `services/writing-samples.ts`). Drive is not a role: it is a
+(`writing-style.md`: `ports/sent-samples.ts`, registered per connector id in `services/writing-samples.ts`); a reader may
+also offer the optional `history` / `historyState` / `setHistory` (the member's own messages of the last months, with a
+permission of its own: Slack's `own_history`). Drive is not a role: it is a
 Google-specific capability a business plugin uses by name. A connector declares what it serves
 (`RoleServing`; `roleServingProblems` refuses unknown roles, operations, capabilities, a role
 twice); `services/connector-roles.ts` registers connectors (`RoleConnector`: id, servings,

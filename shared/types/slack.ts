@@ -70,6 +70,12 @@ export interface MySlack {
   /** Shown to the member on 「仕事の道具をつなぐ」 already (connected, declined or 「あとで」). */
   seen: SlackFeature[]
   /**
+   * 自分が送ったメッセージを探す（書き方のため） (`own_history`, `search:read`, 2026-12-03): granted, and turned on.
+   * Never listed in `features` / `featuresOff` (an older app would print it as 「undefined」); absent from an older
+   * server (the app then never offers it).
+   */
+  ownHistory?: { granted: boolean; on: boolean }
+  /**
    * The company's workspace (`T…`) while the connector can be used (`available`), else null: the app opens a message in the Slack
    * desktop app with it (`BUILTIN_CONNECTORS.slack.appLink`). Not a secret (every Slack link carries it).
    * Absent from an older server (the app then opens the web link).
