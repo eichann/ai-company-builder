@@ -19,7 +19,8 @@ const WRITE = { inputs: [
   { name: 'is_spam', label: null, kind: 'boolean', required: false },
 ] }
 
-function world(answers: Partial<Record<string, { status: number; data: unknown }>> = {}, confirmed = true) {
+function world(answers: Partial<Record<string, { status: number; data: unknown }>> = {}, confirmed = true, procedures: Record<string, string> = {}) {
+  const procedureReads: Array<{ version: string; file: string }> = []
   const calls: Array<{ method: string; path: string; body?: unknown }> = []
   const finished: Array<{ key: string; failure: unknown }> = []
   const stopped: string[] = []
@@ -43,11 +44,12 @@ function world(answers: Partial<Record<string, { status: number; data: unknown }
     clockStamp: () => ({ mono: 0, wall: 0 }),
     finishRun: async (_c, key, failure) => { finished.push({ key, failure }); holds.delete(key); return { status: 200 } },
     stopTurn: c => stopped.push(c),
+    readProcedure: async (_c, pin, file) => { procedureReads.push({ version: pin.source === 'plugin' ? pin.version : '', file }); return procedures[file] ?? null },
     now: () => clockMs,
     schedule: (fn, ms) => { timers.push({ fn, at: clockMs + ms }) },
   })
   const advance = (ms: number) => { clockMs += ms; for (const t of timers.splice(0)) if (t.at <= clockMs) t.fn(); else timers.push(t) }
-  return { runs, calls, finished, stopped, holds, lose: () => lost?.(), advance }
+  return { runs, calls, finished, stopped, holds, lose: () => lost?.(), advance, procedureReads }
 }
 
 test('the list is parsed strictly: a malformed work is left out, never guessed', () => {
@@ -177,4 +179,33 @@ test('the write tool takes exactly the declared inputs: their kinds, closed valu
   assert.deepEqual(sent, [])
   await tools.execute('outside_work_write', { input: { body_text: 'x', inquiry_kind: 'refund', confidence: 0.5, is_spam: false } })
   assert.deepEqual(sent, [{ input: { body_text: 'x', inquiry_kind: 'refund', confidence: 0.5, is_spam: false } }])
+})
+
+const PIN = { source: 'plugin', pluginId: 'sample-desk', version: '1.2.0', fingerprint: 'a'.repeat(64) }
+const claimWith = (extra: Record<string, unknown>) => ({ status: 201, data: {
+  run: { id: 'run-1', generation: 1, createdAt: '2026-12-01T00:00:00.000Z', updatedAt: '2026-12-01T00:00:00.000Z', procedure: { step: 'outside-work', app: null, plugins: [], pin: PIN } },
+  write: WRITE, ...extra,
+} })
+
+test("the plugin's procedure of the pinned version follows the fixed lines in the first message; it changes none of them", async () => {
+  const w = world({ 'POST /outside-work-claims': claimWith({ procedureFile: 'steps/reply.md' }) }, true, { 'steps/reply.md': '宛名と署名は書かない。' })
+  await w.runs.turns(CO)
+  const claimed = await w.runs.claim(CO, 'ow:w1', 'conv-1')
+  assert.equal(claimed.claimed, true)
+  const message = claimed.claimed ? claimed.message ?? '' : ''
+  assert.deepEqual(w.procedureReads, [{ version: '1.2.0', file: 'steps/reply.md' }])
+  assert.ok(message.indexOf('ほかのことはしないでください。') < message.indexOf('宛名と署名は書かない。'))
+  assert.match(message, /使える道具も増えません/)
+})
+
+test('a procedure declared but not readable on this PC (not fetched yet, no file named): nothing starts, the run is given back', async () => {
+  for (const extra of [{ procedureFile: 'steps/reply.md' }, {}, { procedureFile: '../plugin.yaml' }]) {
+    // The reader would answer a file outside steps/: the app never asks for one.
+    const w = world({ 'POST /outside-work-claims': claimWith(extra) }, true, { '../plugin.yaml': 'id: x' })
+    await w.runs.turns(CO)
+    assert.deepEqual(await w.runs.claim(CO, 'ow:w1', 'conv-1'), { claimed: false, reason: 'unavailable' })
+    assert.deepEqual(w.finished, [{ key: 'ow:w1', failure: { class: 'temporary', code: 'PROCEDURE_NOT_HERE' } }])
+    assert.equal(w.procedureReads.some(r => r.file === '../plugin.yaml'), false)
+    assert.equal(w.runs.toolsOf('conv-1', 'outside-work'), null)
+  }
 })

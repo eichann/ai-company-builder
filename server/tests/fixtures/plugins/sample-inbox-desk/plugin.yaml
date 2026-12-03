@@ -23,6 +23,7 @@ works:
     version_input: based_on_version
     stale: { regenerate: [THREAD_CHANGED], stop: [THREAD_REPLIED, THREAD_CLOSED] }
     start_on: [mail_arrived]
+    procedure: steps/reply.md
   follow_up:
     label: 追いかけの下書き
     subject: thread_ref

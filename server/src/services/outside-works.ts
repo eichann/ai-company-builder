@@ -18,9 +18,9 @@
  * and their AI read or write it (anyone else: the same 404 as a work that does not exist); owners / admins may look at
  * it and reconcile it. Nothing here names a service.
  */
-import { EXTERNAL_ID_RE, type PluginManifest, type PluginWork } from '../../shared/core/plugin-declaration'
+import { EXTERNAL_ID_RE, type PluginManifest, type PluginStepProcedurePin, type PluginWork } from '../../shared/core/plugin-declaration'
 import { canonicalJson } from '../../shared/core/fixed-content'
-import { OUTSIDE_WORK_DAILY_CAP_DEFAULT, OUTSIDE_WORK_DAILY_CAP_MAX, OUTSIDE_WORK_RUN_LIMIT_MS, OUTSIDE_WORK_RUN_STEP } from '../../shared/core/ai-runs'
+import { OUTSIDE_WORK_DAILY_CAP_DEFAULT, OUTSIDE_WORK_DAILY_CAP_MAX, OUTSIDE_WORK_RUN_LIMIT_MS, OUTSIDE_WORK_RUN_STEP, parseAiRunProcedure } from '../../shared/core/ai-runs'
 import { DEFAULT_COMPANY_TIME_ZONE, companyNow, companyTimeMs } from '../../shared/core/calendar'
 import { AI_TURN_BASE_ROUTES } from '../../shared/core/ai-turn-routes'
 import type { PluginCallAnswer } from '../../shared/types/plugins'
@@ -37,6 +37,8 @@ import type { CallActor, CallActAnswer, PluginCallService } from './plugin-calls
 import { notActive, type OperationActor } from './plugin-operation-common'
 import type { PluginOperationService } from './plugin-operations'
 import type { PluginService } from './plugins'
+import type { ActivePlugin } from './plugin-service-common'
+import { PROCEDURE_UNAVAILABLE } from './procedure-refusals'
 
 const NOT_FOUND = { error: 'この仕事はありません', code: 'WORK_NOT_FOUND' }
 const ID_RE = /^[A-Za-z0-9_-]{1,64}$/
@@ -109,8 +111,26 @@ export function createOutsideWorks(deps: OutsideWorkDeps) {
   })
 
   /** The work and its declared kind, if this member may act on it (its responsible member, or their AI). */
+  /** The write's inputs as the work's AI may fill them, from the combined declaration (null: no such act call). */
+  function writeShapeOf(kind: PluginWork, manifest: PluginManifest): OutsideWorkWriteShape | null {
+    const call = own(manifest.calls, kind.write)
+    if (!call || call.kind !== 'act') return null
+    const inputs: OutsideWorkWriteInput[] = []
+    for (const [name, rule] of Object.entries(call.inputs)) {
+      // `combineUse` allows no other id input than these two; an id left here would be one the AI could aim.
+      if (name === kind.subject || name === kind.versionInput || rule.kind === 'id') continue
+      inputs.push({
+        name, label: rule.label, kind: rule.kind, required: rule.required,
+        ...(rule.kind === 'text' && rule.choices ? { choices: [...rule.choices] } : {}),
+        ...(rule.kind === 'number' && rule.min !== undefined ? { min: rule.min } : {}),
+        ...(rule.kind === 'number' && rule.max !== undefined ? { max: rule.max } : {}),
+      })
+    }
+    return { inputs }
+  }
+
   async function workFor(member: Member, workId: string, mayLook = false):
-    Promise<{ ok: true; w: OutsideWorkRow; kind: PluginWork } | { ok: false; refusal: ReturnType<typeof refuse> }> {
+    Promise<{ ok: true; w: OutsideWorkRow; kind: PluginWork; plugin: ActivePlugin } | { ok: false; refusal: ReturnType<typeof refuse> }> {
     const w = typeof workId === 'string' && ID_RE.test(workId) ? companyData.forCompany(member.companyId).outsideWorks.work(workId) : null
     const allowed = w && (w.responsibleUserId === member.userId || (mayLook && hasFullAccess(member.role)))
     if (!w || !allowed) return { ok: false, refusal: refuse('not-found', NOT_FOUND.error, { code: NOT_FOUND.code }) }
@@ -120,7 +140,7 @@ export function createOutsideWorks(deps: OutsideWorkDeps) {
     if (!kind) return { ok: false, refusal: refuse('conflict', 'この仕事の種類は、いまの業務の版にありません', { code: 'WORK_KIND_GONE' }) }
     // Started on one outside account: after a new connection the same ids may name something else there.
     if (active.plugin.connectionId !== w.connectionId) return { ok: false, refusal: refuse('conflict', 'つなぎ先が新しくなったため、この仕事は続けられません', { code: 'WORK_CONNECTION_CHANGED' }) }
-    return { ok: true, w, kind }
+    return { ok: true, w, kind, plugin: active.plugin }
   }
 
   const labelOf = (kind: PluginWork) => kind.label
@@ -206,17 +226,38 @@ export function createOutsideWorks(deps: OutsideWorkDeps) {
   }
 
   /** A work its responsible member's PC may run now: started by an event, open, theirs, on the connection, the read allowed. */
-  async function runnable(member: Member, workId: string): Promise<{ ok: true; w: OutsideWorkRow; kind: PluginWork } | { ok: false; refusal: ReturnType<typeof refuse> }> {
+  async function runnable(member: Member, workId: string): Promise<{ ok: true; w: OutsideWorkRow; kind: PluginWork; plugin: ActivePlugin } | { ok: false; refusal: ReturnType<typeof refuse> }> {
     const found = await workFor(member, workId)
     if (!found.ok) return found
     const { w, kind } = found
     if (w.eventId === null) return { ok: false, refusal: refuse('not-found', NOT_FOUND.error, { code: NOT_FOUND.code }) }
     if (w.state !== 'open') return { ok: false, refusal: refuse('conflict', statusOf(w), { code: 'WORK_NOT_OPEN', state: w.state }) }
-    const active = await plugins.active(member.companyId, w.pluginId)
-    if (!active.ok || !responsibleAllowed(member.companyId, w.pluginId, active.plugin.manifest, kind, member.userId)) {
+    if (!responsibleAllowed(member.companyId, w.pluginId, found.plugin.manifest, kind, member.userId)) {
       return { ok: false, refusal: refuse('forbidden', 'この仕事を進める権限がありません', { code: 'NOT_ALLOWED' }) }
     }
     return found
+  }
+
+  /**
+   * The procedure a run of the work is pinned to (outside-works.md "The procedure"): the business plugin installed at
+   * its first claim. A later claim of the same run keeps that pin, and runs only while it is still the installed
+   * version: a work is short, so an older version is never kept for it — it waits for a person instead.
+   */
+  function procedurePin(companyId: string, workId: string, kind: PluginWork, plugin: ActivePlugin): Outcome<PluginStepProcedurePin | null> {
+    const installed: PluginStepProcedurePin = { source: 'plugin', pluginId: plugin.pluginId, version: plugin.version, fingerprint: plugin.businessFingerprint }
+    // A claim again of a run that already ran: only on the very version it first ran on (with its procedure or
+    // without), whatever the installed version declares now — checked before anything else.
+    const open = companyData.forCompany(companyId).aiRuns.runsOf({ kind: 'outside-work', id: workId }).find(r => r.closedAt === null)
+    const before = open ? parseAiRunProcedure(open.procedure) : null
+    if (before) {
+      const kept = before.pin ?? null
+      const ranOn = before.plugins.find(p => p.id === plugin.pluginId)?.version
+      const moved = kept
+        ? kept.source !== 'plugin' || kept.pluginId !== installed.pluginId || kept.version !== installed.version || kept.fingerprint !== installed.fingerprint
+        : ranOn !== plugin.version || kind.procedure !== undefined
+      if (moved) return refuse('conflict', PROCEDURE_UNAVAILABLE.error, { code: PROCEDURE_UNAVAILABLE.code })
+    }
+    return ok(kind.procedure === undefined ? null : installed)
   }
 
   /** Whether a run of the work may be claimed now (none, or one left: lease over, its retry time come). */
@@ -246,7 +287,8 @@ export function createOutsideWorks(deps: OutsideWorkDeps) {
         endForTime(member.companyId, subject.id)
         return TIME_LIMIT()
       }
-      return ok({ pin: null })
+      const pin = procedurePin(member.companyId, subject.id, found.kind, found.plugin)
+      return pin.ok ? ok({ pin: pin.value }) : pin
     },
     claimed(member, run) {
       // In the claim's transaction: still open and theirs (closed by a person, or drafted, meanwhile → the claim rolls back).
@@ -343,11 +385,15 @@ export function createOutsideWorks(deps: OutsideWorkDeps) {
      * `POST /outside-work-claims`: the run core's claim, answered with the write's inputs the app builds the AI's tool
      * from. Left out when they cannot be read now: the app then starts nothing and gives the run back for later.
      */
-    async claim(member: Member, body: unknown, appBuild: string | null): Promise<Outcome<{ run: AiRunView; created: boolean; write?: OutsideWorkWriteShape }>> {
+    async claim(member: Member, body: unknown, appBuild: string | null): Promise<Outcome<{ run: AiRunView; created: boolean; write?: OutsideWorkWriteShape; procedureFile?: string }>> {
       const claimed = await deps.claimRun(member, body, appBuild)
       if (!claimed.ok) return claimed
-      const shape = await this.writeShape(member, (body as { workId: string }).workId)
-      return ok({ ...claimed.value, ...(shape.ok ? { write: shape.value } : {}) })
+      const found = await workFor(member, (body as { workId: string }).workId)
+      if (!found.ok) return ok(claimed.value)
+      const shape = writeShapeOf(found.kind, found.plugin.manifest)
+      // The procedure's file of the version the run is pinned to (the installed one: a pin of another is refused).
+      const procedureFile = claimed.value.run.procedure?.pin ? found.kind.procedure : undefined
+      return ok({ ...claimed.value, ...(shape ? { write: shape } : {}), ...(procedureFile ? { procedureFile } : {}) })
     },
 
     /**
@@ -358,21 +404,8 @@ export function createOutsideWorks(deps: OutsideWorkDeps) {
     async writeShape(member: Member, workId: string): Promise<Outcome<OutsideWorkWriteShape>> {
       const found = await workFor(member, workId)
       if (!found.ok) return found.refusal
-      const active = await plugins.active(member.companyId, found.w.pluginId)
-      const call = active.ok ? own(active.plugin.manifest.calls, found.kind.write) : undefined
-      if (!call || call.kind !== 'act') return refuse('conflict', 'この仕事の書き込みは、いまの業務の版にありません', { code: 'WORK_KIND_GONE' })
-      const inputs: OutsideWorkWriteInput[] = []
-      for (const [name, rule] of Object.entries(call.inputs)) {
-        // `combineUse` allows no other id input than these two; an id left here would be one the AI could aim.
-        if (name === found.kind.subject || name === found.kind.versionInput || rule.kind === 'id') continue
-        inputs.push({
-          name, label: rule.label, kind: rule.kind, required: rule.required,
-          ...(rule.kind === 'text' && rule.choices ? { choices: [...rule.choices] } : {}),
-          ...(rule.kind === 'number' && rule.min !== undefined ? { min: rule.min } : {}),
-          ...(rule.kind === 'number' && rule.max !== undefined ? { max: rule.max } : {}),
-        })
-      }
-      return ok({ inputs })
+      const shape = writeShapeOf(found.kind, found.plugin.manifest)
+      return shape ? ok(shape) : refuse('conflict', 'この仕事の書き込みは、いまの業務の版にありません', { code: 'WORK_KIND_GONE' })
     },
 
     async read(member: Member, actor: CallActor, workId: string): Promise<Outcome<{ answer: PluginCallAnswer; work: OutsideWorkView }>> {

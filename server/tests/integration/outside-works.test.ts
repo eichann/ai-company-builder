@@ -573,8 +573,11 @@ describe('from an event to a work', () => {
 
 describe("the responsible member's PC runs an event's work", () => {
   let k = 0
-  async function eventWork(subject: string): Promise<string> {
-    await works().setRoute(owner, BUSINESS, 'reply', { responsibleUserId: 'ow-holder', enabled: true })
+  async function eventWork(subject: string): Promise<string> { return eventWorkOf('reply', subject) }
+  /** One kind on at a time (an event starts one work): the other is turned off first. */
+  async function eventWorkOf(kind: 'reply' | 'follow_up', subject: string): Promise<string> {
+    await works().setRoute(owner, BUSINESS, kind === 'reply' ? 'follow_up' : 'reply', { responsibleUserId: 'ow-holder', enabled: false })
+    await works().setRoute(owner, BUSINESS, kind, { responsibleUserId: 'ow-holder', enabled: true })
     const id = `ev-pc-${++k}`
     const at = new Date(Date.now() + 1000).toISOString()
     const conn = (db.prepare("SELECT connection_id FROM plugin_installs WHERE company_id = ? AND plugin_id = 'sample-inbox'").get(CO) as Json).connection_id
@@ -645,6 +648,46 @@ describe("the responsible member's PC runs an event's work", () => {
     const c3 = await claim(holder, id2)
     services.aiRuns.finish(holder, c3.value.run.id, { generation: c3.value.run.generation, outcome: 'failed', failure: { class: 'bad-input', code: 'X' } })
     expect(workRow(id2)).toEqual({ state: 'needs_person', stop_code: 'AI_RUN_STOPPED' })
+  })
+
+  it("its run is pinned to the plugin's procedure at the first claim; a claim again keeps it, and refuses once it is not the installed version", async () => {
+    const id = await eventWork('T-pc-proc')
+    const first = await claim(holder, id)
+    expect(first.ok, JSON.stringify(first)).toBe(true)
+    const fp = (db.prepare("SELECT fingerprint FROM plugin_installs WHERE company_id = ? AND plugin_id = ?").get(CO, BUSINESS) as Json).fingerprint
+    expect(first.value.run.procedure.pin).toEqual({ source: 'plugin', pluginId: BUSINESS, version: '1.0.0', fingerprint: fp })
+    expect(first.value.procedureFile).toBe('steps/reply.md')
+    // The PC closed: the same run is claimed again on another PC, with the same pin.
+    vi.setSystemTime(Date.now() + 6 * 60_000)
+    const again = await claim(holder, id, 'device-pc-2')
+    expect(again.ok, JSON.stringify(again)).toBe(true)
+    expect(again.value.run.id).toBe(first.value.run.id)
+    expect(again.value.run.procedure.pin).toEqual(first.value.run.procedure.pin)
+    // Pinned to a version that is no longer the installed one: never run on another version — a person looks instead.
+    const stored = JSON.parse((db.prepare('SELECT procedure FROM ai_runs WHERE company_id = ? AND id = ?').get(CO, first.value.run.id) as Json).procedure)
+    db.prepare('UPDATE ai_runs SET procedure = ? WHERE company_id = ? AND id = ?')
+      .run(JSON.stringify({ ...stored, pin: { ...stored.pin, version: '0.9.0' } }), CO, first.value.run.id)
+    vi.setSystemTime(Date.now() + 6 * 60_000)
+    expect((await claim(holder, id, 'device-pc-3')).body.code).toBe('PROCEDURE_UNAVAILABLE')
+    // A kind with no procedure: no pin, no file.
+    const plain = await eventWorkOf('follow_up', 'T-pc-plain')
+    const c = await claim(holder, plain)
+    expect(c.ok, JSON.stringify(c)).toBe(true)
+    expect(c.value.run.procedure.pin).toBeUndefined()
+    expect(c.value.procedureFile).toBeUndefined()
+    // A run first claimed with a procedure, its kind declaring none now (an upgrade took it away): refused, never run
+    // with the fixed lines only. A run first claimed on another version without one: refused the same.
+    const setStored = (runId: string, change: (p: Json) => Json) => {
+      const p = JSON.parse((db.prepare('SELECT procedure FROM ai_runs WHERE company_id = ? AND id = ?').get(CO, runId) as Json).procedure)
+      db.prepare('UPDATE ai_runs SET procedure = ? WHERE company_id = ? AND id = ?').run(JSON.stringify(change(p)), CO, runId)
+    }
+    setStored(c.value.run.id, p => ({ ...p, pin: { ...first.value.run.procedure.pin, version: '0.9.0' } }))
+    vi.setSystemTime(Date.now() + 6 * 60_000)
+    expect((await claim(holder, plain, 'device-pc-2')).body.code).toBe('PROCEDURE_UNAVAILABLE')
+    setStored(c.value.run.id, p => ({ ...p, pin: undefined, plugins: p.plugins.map((x: Json) => (x.id === BUSINESS ? { ...x, version: '0.9.0' } : x)) }))
+    expect((await claim(holder, plain, 'device-pc-2')).body.code).toBe('PROCEDURE_UNAVAILABLE')
+    setStored(c.value.run.id, p => ({ ...p, plugins: p.plugins.map((x: Json) => (x.id === BUSINESS ? { ...x, version: '1.0.0' } : x)) }))
+    expect((await claim(holder, plain, 'device-pc-2')).ok).toBe(true)
   })
 
   it('a work closed by a person while its run holds it: the renew is refused (the app stops its AI) and nothing more goes through', async () => {

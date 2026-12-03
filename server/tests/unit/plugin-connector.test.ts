@@ -22,7 +22,7 @@ const manifest = (() => {
 })()
 const plugin: ActivePlugin = {
   pluginId: 'sample-sales', version: '0.1.0', connectorId: 'sample-hub', connectorVersion: '0.1.0', manifest, types: {}, mapping: { objects: {}, people: {}, policy: {} }, mappingVersion: 1,
-  keyId: 'k1', fingerprint: 'f', connectionId: 'c1', accountId: '1',
+  keyId: 'k1', fingerprint: 'f', businessFingerprint: 'f', connectionId: 'c1', accountId: '1',
 }
 
 type Scripted = { status: number; headers?: Array<[string, string]>; body?: string } | { fail: 'timeout' | 'connect' | 'dns' }
