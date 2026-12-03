@@ -1205,11 +1205,12 @@ describe('the handover: an ordered list, the next one may take an untaken work a
     expect(update('UPDATE outside_works SET responsible_user_id = ?, taken_at = ?, taken_rank = 3 WHERE company_id = ? AND id = ?', 'ow-c', ts(), CO, id)).toThrow()
     expect(update('UPDATE outside_works SET taken_at = NULL, taken_rank = NULL WHERE company_id = ? AND id = ?', CO, id)).toThrow()
     // A work is made untaken, under its first candidate.
-    const insert = (who: string, taken: string | null) => () => db.prepare(`INSERT INTO outside_works (id, company_id, plugin_id, work, subject, responsible_user_id, connection_id, state,
+    const insert = (who: string, taken: string | null, rankToo = true) => () => db.prepare(`INSERT INTO outside_works (id, company_id, plugin_id, work, subject, responsible_user_id, connection_id, state,
       attempt, created_at, created_by, updated_at, event_id, candidates, handover_minutes, taken_at, taken_rank) VALUES (?, ?, ?, 'reply', 'T-ins', ?, 'c', 'open', 0, ?, 'event', ?, NULL, ?, 5, ?, ?)`)
-      .run(`ow-ins-${who}-${taken ?? 'n'}`, CO, BUSINESS, who, ts(), ts(), '["ow-holder","ow-b"]', taken, taken ? 1 : null)
+      .run(`ow-ins-${who}-${taken ?? 'n'}-${rankToo}`, CO, BUSINESS, who, ts(), ts(), '["ow-holder","ow-b"]', taken, taken && rankToo ? 1 : null)
     expect(insert('ow-b', null)).toThrow()
     expect(insert('ow-holder', ts())).toThrow()
+    expect(insert('ow-holder', ts(), false)).toThrow()
     expect(insert('ow-holder', null)).not.toThrow()
     // A work with one member (no candidates) never changes its responsible member.
     await works().setRoute(owner, BUSINESS, 'reply', { responsibleUserId: 'ow-holder', backupUserIds: [], enabled: true })
