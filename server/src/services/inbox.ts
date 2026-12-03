@@ -33,7 +33,7 @@ import {
 } from '../../shared/core/intake-settings'
 import { normalizeEmail } from '../../shared/core/mail'
 import { BUILTIN_NOTIFICATION_SENDERS, notificationServiceOf, type ConnectedNotifier } from '../../shared/core/notification-senders'
-import { aiClosedAsNoReply, WORK_FROM_MESSAGE_TYPES } from '../../shared/core/interaction-closure'
+import { aiClosedAsNoReply } from '../../shared/core/interaction-closure'
 import { findPrivateScope } from '../../shared/core/permissions'
 import type { LedgerValue } from '../../shared/core/record-ledger'
 import { isDateValue } from '../../shared/core/record-types'
@@ -53,6 +53,7 @@ import type { RecordRow } from '../ports/records'
 import { hasFullAccess, type Member } from './access'
 import { ok, refuse, type Outcome } from './outcome'
 import { onList, recordReader } from './record-access'
+import { memberReads, seenWorkFrom } from './message-work'
 import { placeOfRow, type ServiceActor, type ServiceRecordWriter, type ServiceWriteResult } from './record-engine'
 import { recordSummaries, RECORD_NOT_FOUND, RECORDS_DISABLED } from './records'
 
@@ -161,6 +162,11 @@ export interface InboxDeps {
    * Absent: on (the company default).
    */
   autoRunFor?: (companyId: string, userId: string) => boolean
+  /**
+   * Whether a type's 「使う機能」 is off for the company (records.md "Features on and off"): work made from a message counts
+   * for 「返事が要る」 only while its type is on, as 「AI が済ませたもの」 counts it (message-work.ts). Absent: never off.
+   */
+  typeOff?: (companyId: string, type: string) => boolean
 }
 
 /** A message we sent first and wait an answer to (outbound-mail.md "Waiting for their answer"). */
@@ -1339,17 +1345,11 @@ export function createInboxService(deps: InboxDeps) {
         const cur = fieldsOf(handle, recordId)
         if (cur.fields.assignee !== member.userId) return refuse('conflict', NOT_AI_NO_REPLY.error, { code: NOT_AI_NO_REPLY.code })
         if (cur.version !== expected) return refuse('conflict', VERSION_CONFLICT.error, { code: VERSION_CONFLICT.code, version: cur.version })
-        // Everything made from it, whoever reads it and in any state (never capped): one 返事のお願い per message.
-        const madeLinks = handle.records.linksTo([recordId]).filter(l => l.name === 'interaction' && l.targetId === recordId)
-        const made = handle.records.byIds([...new Set(madeLinks.map(l => l.sourceId))])
-          .filter(r => r.removedAt === null && WORK_FROM_MESSAGE_TYPES.includes(r.type))
+        // Work made from it as the member sees it — the list's own judgement (message-work.ts), any state, never capped:
+        // her 返事のお願い is always hers to read, so one press never makes a second; work only others read changes nothing.
+        const made = seenWorkFrom(handle, [found.row], memberReads(member, handle, deps.typeOff ?? (() => false))).get(recordId) ?? []
         if (made.length > 0) {
-          // Said as ALREADY_MADE only when the member reads some of it; work only others read is never hinted at (the
-          // answer of any message the AI did not close alone).
-          const reader = recordReader(member, handle.scopes.listWithRules())
-          const seen = made.filter(r => reader.record(r))
-          if (seen.length === 0) return refuse('conflict', NOT_AI_NO_REPLY.error, { code: NOT_AI_NO_REPLY.code })
-          const own = seen.find(r => r.type === 'reply_request')
+          const own = made.find(r => r.type === 'reply_request')
           return refuse('conflict', ALREADY_MADE.error, { code: ALREADY_MADE.code, ...(own ? { replyRequestId: own.id } : {}) })
         }
         const closed = aiClosedAsNoReply({
@@ -1363,7 +1363,7 @@ export function createInboxService(deps: InboxDeps) {
           ...base.place,
           fields: { assignee: member.userId, occurred_at: base.occurred, due: base.guideline, guideline_due: base.guideline },
           links: base.links,
-          actor: { id: member.userId, kind: 'human', source: null }, note: NEEDS_REPLY_NOTE, state,
+          actor: { id: member.userId, kind: 'human', source: null }, note: NEEDS_REPLY_NOTE, state, createOnlyState: true,
           // The member pressed it: nobody else to tell (準備中 is the AI's turn; 対応中 is theirs, on their screen now).
           quiet: true,
         })

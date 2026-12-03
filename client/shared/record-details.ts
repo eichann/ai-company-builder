@@ -345,6 +345,14 @@ export function recordDetailOf(r: Pick<RecordSummary, 'type' | 'fields' | 'summa
 }
 
 /**
+ * Whether a 来た連絡's card says 「返事が要る」: the AI judged so (`needs_reply`), or an open 返事のお願い the member reads links
+ * it — the member's own 「返事が要る」 (inbox.md) makes one without rewriting the AI's judgement on the message.
+ */
+export function incomingNeedsReply(judged: boolean, linked: ReadonlyArray<{ type: string; finished?: boolean }>): boolean {
+  return judged || linked.some(r => r.type === 'reply_request' && !r.finished)
+}
+
+/**
  * A members-only meeting's 見られる人 (design §3): the attendees ACB could match to a member — not
  * everyone who attended, so it says so — and who was invited besides (the server's count minus
  * them). A meeting seen another way (one made before 2026-11-04, in a folder; shared to a

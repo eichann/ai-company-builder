@@ -103,6 +103,8 @@ let autoRunOff = new Set<string>()
 let inboxOff = new Set<string>()
 /** Members whose own 「AI に完了を頼めるようにする」 is on (the composition's `aiAskedOn`). */
 let askedOn = new Set<string>()
+/** Types whose 「使う機能」 is off (the composition's `typeOff`). */
+let typesOff = new Set<string>()
 
 const m = (userId: string, co = 'a'): Member => ({ companyId: co, userId, role: ROLES[userId] ?? 'member' })
 const AI = (userId: string): ServiceActor => ({ id: userId, kind: 'ai', source: 'claude-code', conversationId: 'conv-1', runId: null })
@@ -164,6 +166,7 @@ beforeEach(() => {
   autoRunOff = new Set()
   inboxOff = new Set()
   askedOn = new Set()
+  typesOff = new Set()
   told = []
   mailbox = {}
   ready = new Set()
@@ -201,6 +204,7 @@ beforeEach(() => {
     pluginNotifiers: async () => pluginNotifiers,
     autoRunFor: (_co, userId) => !autoRunOff.has(userId),
     enabled: co => !inboxOff.has(co),
+    typeOff: (_co, type) => typesOff.has(type),
   })
   engine = createRecordEngine({
     companyData: source, transactions: sqliteTransactions(conn), clock, ids,
@@ -1614,7 +1618,7 @@ describe('返事が要る', () => {
   const person = (u: string) => ({ id: u, kind: 'human' as const, source: null })
   const aiDone = (userId: string) => createDecideListService({
     companyData: source, clock: { now: () => new Date(nowMs).toISOString(), nowMs: () => nowMs },
-    actsFor: () => [], typeOff: () => false,
+    actsFor: () => [], typeOff: (_co, type) => typesOff.has(type),
   }).aiDone(m(userId))
   const idOf = (subject: string) => interactions().find(r => handle().records.byIds([r.id])[0].title === subject)!.id
   const judge = (id: string, outcome: string, who = 'u-alice', extra: Record<string, unknown> = {}) =>
@@ -1657,6 +1661,18 @@ describe('返事が要る', () => {
     expect(made.state).toBe('open')
     expect(stateOf(made.replyRequestId).state).toBe('open')
     expect(fieldsOf(made.replyRequestId)).toMatchObject({ next_actor: 'u-alice' })
+  })
+
+  it('only 返事が要る may create a 返事のお願い straight in 対応中: another create asking for it is refused', () => {
+    inbox.receive('a', 'u-alice', mail({ subject: 'ほかの作り方' }))
+    const id = idOf('ほかの作り方')
+    const input = {
+      type: 'reply_request', title: 'ほかの作り方', personalOwner: 'u-alice', fields: { assignee: 'u-alice' }, links: { interaction: [id] },
+      actor: { id: 'u-alice', kind: 'human' as const, source: null }, state: 'open', quiet: true,
+    }
+    expect(serviceWriter.create('a', input)).toMatchObject({ ok: false, reason: 'transition-not-allowed' })
+    expect(requestsOf(id)).toEqual([])
+    expect(serviceWriter.create('a', { ...input, createOnlyState: true })).toMatchObject({ ok: true })
   })
 
   it('only once: a second press, or one after she took it back, answers ALREADY_MADE with the one she reads', async () => {
@@ -1722,7 +1738,7 @@ describe('返事が要る', () => {
     expect(['返信済み', '古い版', '外した'].flatMap(s => requestsOf(idOf(s)))).toEqual([])
   })
 
-  it('work made from it that only someone else reads blocks a second one without being hinted at (not ALREADY_MADE)', () => {
+  it('work made from it counts as the list counts it: what only someone else reads, or of a feature that is off, changes nothing', () => {
     settings({ sharedAddresses: [{ address: 'info@acme.example', folder: '営業部' }] })
     inbox.receive('a', 'u-alice', mail({ subject: '部署の連絡', to: [{ address: 'info@acme.example' }] }))
     const dept = idOf('部署の連絡')
@@ -1731,12 +1747,34 @@ describe('返事が要る', () => {
     if (!bobs.ok) throw new Error('task not made')
     expect(canRead('u-alice', bobs.value.record.id)).toBe(false)
     judge(dept, 'no_reply')
-    // Her list cannot see Bob's task, so it offers the button; the press makes nothing and says only the general answer.
+    // Her list cannot see Bob's task, so it offers the button; the press answers as the list did: made.
     expect(aiDone('u-alice').items.map(i => [i.recordId, i.putBack])).toEqual([[dept, 'needs_reply']])
-    const r = press(dept)
-    expect(r).toMatchObject({ ok: false, body: { code: 'NOT_AI_NO_REPLY' } })
-    expect(JSON.stringify(r)).not.toContain(bobs.value.record.id)
-    expect(requestsOf(dept).filter(id => id.startsWith('reply_request-'))).toEqual([])
+    const made = ok(press(dept))
+    expect(JSON.stringify(made)).not.toContain(bobs.value.record.id)
+    // Her own task, with やること turned off for the company: neither the list nor the press counts it.
+    inbox.receive('a', 'u-alice', mail({ subject: '機能オフ' }))
+    const off = idOf('機能オフ')
+    const hers = engine.create(m('u-alice'), person('u-alice'), { type: 'task', title: '自分のメモ', personal: true, fields: { assignee: 'u-alice' }, links: { interaction: [off] } })
+    if (!hers.ok) throw new Error('task not made')
+    judge(off, 'no_reply')
+    expect(aiDone('u-alice').items.map(i => i.recordId)).not.toContain(off)
+    expect(press(off)).toMatchObject({ ok: false, body: { code: 'ALREADY_MADE' } })
+    typesOff.add('task')
+    expect(aiDone('u-alice').items.map(i => [i.recordId, i.putBack])).toContainEqual([off, 'needs_reply'])
+    ok(press(off))
+  })
+
+  it('a reply draft to the message is no work made from it (only a task or a 返事のお願い is)', () => {
+    inbox.receive('a', 'u-alice', mail({ subject: '下書きだけ' }))
+    const id = idOf('下書きだけ')
+    judge(id, 'no_reply')
+    const draft = serviceWriter.create('a', {
+      type: 'outbound_message', title: 'Re: 下書きだけ', personalOwner: 'u-alice', fields: { assignee: 'u-alice', requested_by: 'u-alice', channel: 'email' },
+      links: { interaction: [id] }, actor: { id: 'u-alice', kind: 'ai', source: 'claude-code', conversationId: 'conv-1', runId: null }, note: '', quiet: true,
+    })
+    if (!draft.ok) throw new Error(draft.reason)
+    expect(aiDone('u-alice').items.map(i => i.recordId)).toContain(id)
+    ok(press(id))
   })
 
   it('a message she closed herself (済んだ) is not the AI\'s doing', async () => {

@@ -828,6 +828,7 @@ export function createServices(conn: Database.Database, brokerCipher: BrokerCiph
       connectorId === BUILTIN_CONNECTORS.slack.id && readingConnected(companyId, userId).chat && readIncoming.on(companyId, userId),
     // After the member's own reply, tasks from that message are their AI's check only with 自動で進める on (inbox.md).
     autoRunFor: (companyId, userId) => workSwitches.isOn(companyId, userId, 'autoRun'),
+    typeOff,
     pluginShelf,
     bridge: {
       // Lane C's list (built below; called only after construction): what the company's apps may keep now.

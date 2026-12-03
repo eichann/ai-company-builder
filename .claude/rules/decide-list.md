@@ -121,7 +121,8 @@ type, state, field or column.
   `why`, `at`, `version`, and `putBack`: `take_up` in `excluded` — the type's own 「やることにする」 (`who: [assignee]`, back
   to 届いた: the AI judges it again and may not set it aside again, inbox.md `PERSON_DECIDED`) —, `needs_reply` for
   `no_reply` — 「返事が要る」 (owner decision 2026-12-03, `inbox.md` "返事が要る": a 返事のお願い for the message through
-  `POST …/inbox/items/:id/needs-reply`, checked by the same core rule `aiClosedAsNoReply`, `interaction-closure.ts`; the
+  `POST …/inbox/items/:id/needs-reply`, checked by the same core rule `aiClosedAsNoReply`, `interaction-closure.ts`, and the
+  same judgement of work made from it, `services/message-work.ts` `seenWorkFrom` — so the button the list offers works; the
   message is not moved). An app that does not know a value drops it (no button). **Measured** (2026-12-02, this Mac, `vitest`, median of 15; 80 % bulk, 20 % no-reply):
   300 closed in the window — 8.5 ms (+ 10,000 closed before it: 18.8 ms); 2,000 in the window — 43 ms (+ 10,000 before:
   41 ms). The ledger's `finishedSince` filter took 5–6 s for 2,000 + 10,000 (an EXISTS per row and page), hence

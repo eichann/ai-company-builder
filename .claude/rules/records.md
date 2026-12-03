@@ -1968,8 +1968,9 @@ records"); `check(companyId, input)` is the same validation without writing (ask
 outside work, e.g. the minutes intake). `transition(companyId, { recordId, action, expectedVersion, to | null, fields?, links?,
 actor, note?, decisionReason?, notify? })` — the state only along `SERVICE_TRANSITIONS` (next to
 the types; `serviceTransitionAllowed`); a create's `state` is the initial one, one the initial one may move to along
-`SERVICE_TRANSITIONS`, or one `SERVICE_CREATE_STATES` lists for a create only (`serviceCreateStateAllowed`; today
-`reply_request` `open`, 「返事が要る」 with 自動で進める off: `inbox.md`) — that list is never a transition, `to: null` changes fields only; `links` replaces the named
+`SERVICE_TRANSITIONS`, or — only when the create passes `createOnlyState: true` — one `SERVICE_CREATE_STATES` lists
+(`serviceCreateStateAllowed`; today `reply_request` `open`, only 「返事が要る」 asks, with 自動で進める off: `inbox.md`) — that list
+is never a transition, `to: null` changes fields only; `links` replaces the named
 links (ledger change `links.<name>`, ids before / after — the minutes' deal, `minutes.md`). Both: values checked by kind,
 every person field set must be able to read the record (`assignee-cannot-read`, never naming the
 place), state + ledger in one transaction with a compare-and-set (`stale`), the ledger actor is

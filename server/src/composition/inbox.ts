@@ -56,6 +56,8 @@ export interface InboxLaneDeps {
   connectorReadsFor?: InboxDeps['connectorReadsFor']
   /** The member's own 自動で進める (after their own reply: their AI checks the tasks from that message). */
   autoRunFor?: InboxDeps['autoRunFor']
+  /** A type's 「使う機能」 off (返事が要る counts work made from a message as 「AI が済ませたもの」 does). */
+  typeOff: NonNullable<InboxDeps['typeOff']>
   /** The shelf: an installed connector plugin's declared `notification_senders` (inbox.md). */
   pluginShelf?: Pick<PluginShelf, 'find' | 'isStopped'>
 }
@@ -124,6 +126,7 @@ export function wireInboxLane(deps: InboxLaneDeps) {
     roles: deps.roles,
     connectorReadsFor: deps.connectorReadsFor,
     autoRunFor: deps.autoRunFor,
+    typeOff: deps.typeOff,
     pluginNotifiers: deps.pluginShelf ? pluginNotifiersOf(deps.companyData, deps.pluginShelf) : undefined,
   })
   for (const [connectorId, source] of Object.entries(deps.inboxSources ?? {})) inbox.registerSource(connectorId, source)

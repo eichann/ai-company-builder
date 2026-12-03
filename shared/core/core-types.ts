@@ -968,18 +968,22 @@ export const MIGRATION_ACTOR = Object.freeze({ id: 'acb:migration', kind: 'exter
 
 /**
  * The states the service writer may **create** a record of `type` in, besides its initial one and the states the
- * initial one may move to (`SERVICE_TRANSITIONS`): read by the writer's create only, so no service may move a record
- * there later through it. `reply_request` `open`: 「返事が要る」 (inbox.md) with the member's 自動で進める off — the
+ * initial one may move to (`SERVICE_TRANSITIONS`): read by the writer's create only, and only when the create says so
+ * (`createOnlyState: true`, which only 「返事が要る」 passes — inbox.md), so no other create starts there and no service
+ * may move a record there later through it. `reply_request` `open`: 「返事が要る」 with the member's 自動で進める off — the
  * member's turn at once, nothing would draft it.
  */
 export const SERVICE_CREATE_STATES: Readonly<Record<string, readonly string[]>> = {
   reply_request: ['open'],
 }
 
-/** May the service writer create a record of `type` straight in `state` (its initial one, or as `SERVICE_CREATE_STATES` / `SERVICE_TRANSITIONS` allow)? */
-export function serviceCreateStateAllowed(type: string, initial: string | null, state: string): boolean {
+/**
+ * May the service writer create a record of `type` straight in `state`: its initial one, one the initial one may move
+ * to (`SERVICE_TRANSITIONS`), or — only when the create asked for it (`createOnly`) — one `SERVICE_CREATE_STATES` lists.
+ */
+export function serviceCreateStateAllowed(type: string, initial: string | null, state: string, createOnly = false): boolean {
   if (state === initial) return true
-  const listed = Object.prototype.hasOwnProperty.call(SERVICE_CREATE_STATES, type) ? SERVICE_CREATE_STATES[type] : []
+  const listed = createOnly && Object.prototype.hasOwnProperty.call(SERVICE_CREATE_STATES, type) ? SERVICE_CREATE_STATES[type] : []
   return listed.includes(state) || serviceTransitionAllowed(type, initial, state)
 }
 
