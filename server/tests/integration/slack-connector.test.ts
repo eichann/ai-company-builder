@@ -472,6 +472,10 @@ describe('a reply\'s @name as Slack\'s mention (the reading side turned back, ne
   it('unknown, ambiguous or partial names stay text; a shorter name never stands in for an ambiguous longer one', () => {
     for (const t of ['@安藤 お願いします', '@ando_kokix', '@ando_koki_2', '@佐藤次郎さん', '@佐藤君子さん', '@佐藤氏家', '@佐藤さんX', '@Kenji', '@Ken Sato 了解', '@Ken Satoh']) expect(m(t)).toBe(t)
     expect(m('@Ken, @Ken Sato')).toBe('<@U0KEN>, @Ken Sato')
+    // A longer name and someone else's shorter one both end there: either could be meant.
+    expect(slackMentionsOf('@佐藤さん @佐藤', [{ id: 'U0IN', name: '佐藤' }, { id: 'U0EX', name: '佐藤さん' }])).toBe('@佐藤さん <@U0IN>')
+    // Both names of one person: that person.
+    expect(slackMentionsOf('@佐藤さん', [{ id: 'U0IN', name: '佐藤' }, { id: 'U0IN', name: '佐藤さん' }])).toBe('<@U0IN>')
     // The next word is the rest of someone else's name: not a thread member's mention.
     for (const t of ['@Ken Tanaka', '@佐藤 花子さん', '@佐藤 花子様にも']) expect(m(t)).toBe(t)
     expect(m('@佐藤 さん、@Ken please')).toBe('<@U0SATO> さん、<@U0KEN> please')
@@ -600,6 +604,22 @@ describe('a reply into a thread: @name of someone of the thread', () => {
     fake.seed.threads![0].messages.push({ ts: '1793500004.000100', user: 'U0GSTC', text: '<@U0GSTD|@guest_d>' })
     expect((await chat().reply('c1', 'u1', ref, '@sato_hana @guest_d')).ok).toBe(true)
     expect(fake.posted.map(p => p.text)).toEqual(['@Hana <@U0GSTC> @someone_else', '@sato_hana @guest_d'])
+  })
+
+  it('a guest named 「佐藤さん」 beside a colleague 佐藤: @佐藤さん could be either, stays text', async () => {
+    expect((await allow('c1', 'u1', 'U0ONE')).granted).toBe(true)
+    fake.seed.users.push(
+      { id: 'U0SATO', email: 'sato@div.example', teamId: 'T0DIV', name: '佐藤' },
+      { id: 'U0GSTS', email: 's@guest.example', teamId: 'T0GUEST', name: '佐藤さん' },
+      { id: 'U0GSTE', email: 'e@guest.example', teamId: 'T0GUEST', name: '佐藤 (営業)' },
+    )
+    fake.seed.threads![0].messages.push(
+      { ts: '1793500001.000100', user: 'U0SATO', text: '確認中です' },
+      { ts: '1793500002.000100', user: 'U0GSTS', text: 'お願いします' },
+      { ts: '1793500003.000100', user: 'U0GSTE', text: 'お願いします' },
+    )
+    expect((await chat().reply('c1', 'u1', ref, '@佐藤さん 確認します。@佐藤 (営業) も')).ok).toBe(true)
+    expect(fake.posted.map(p => p.text)).toEqual(['@佐藤さん 確認します。@佐藤 (営業) も'])
   })
 
   it('a name lookup that fails: sent as written, escaped', async () => {

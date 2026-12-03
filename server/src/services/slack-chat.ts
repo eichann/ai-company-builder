@@ -157,7 +157,8 @@ const BROADCASTS = new Set(['channel', 'here', 'everyone'])
  * A reply's text with each `@<name>` that is exactly the name of one person in `people` turned into
  * Slack's mention `<@U…>` — the reading side's `slackPlainText` turned back, never a guess:
  * - the longest name written there is taken; held by two people → left as text (a shorter name
- *   never stands in for it: `@Ken Sato` is not `@Ken`);
+ *   never stands in for it: `@Ken Sato` is not `@Ken`); nor when a shorter name of someone else
+ *   also ends there (`@佐藤さん`: 佐藤 with an honorific, or a person named 「佐藤さん」 → text);
  * - the name must end there: followed by the end, a space, a punctuation mark or a Japanese
  *   honorific (`@佐藤さん`), not by more of a word (`@佐藤次郎`, `@佐藤君子`, `@ando_koki` for `ando`);
  * - not when the next word looks like the rest of someone else's name (`@Ken Tanaka`, `@佐藤 花子さん`);
@@ -198,8 +199,12 @@ export function slackMentionsOf(text: string, people: readonly { id: string; nam
       out += slackEscape(part.slice(i, at))
       const prev = at > 0 ? part[at - 1] : before
       const name = prev !== '' && GLUED_BEFORE_RE.test(prev) ? undefined : names.find(n => part.startsWith(n, at + 1))
-      const ids = name ? idsOf.get(name)! : null
-      if (name && ids && ids.size === 1 && ends(part.slice(at + 1 + name.length))) {
+      // Everyone a name written here could be: each name that starts here and ends where it stops
+      // (`@佐藤さん` is 佐藤 with an honorific and also someone named 「佐藤さん」) — two people → text.
+      const ids = name && ends(part.slice(at + 1 + name.length))
+        ? new Set(names.filter(n => part.startsWith(n, at + 1) && ends(part.slice(at + 1 + n.length))).flatMap(n => [...idsOf.get(n)!]))
+        : null
+      if (name && ids && ids.size === 1) {
         out += `<@${[...ids][0]}>`
         i = at + 1 + name.length
       } else {

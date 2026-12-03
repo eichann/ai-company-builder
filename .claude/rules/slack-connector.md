@@ -128,7 +128,9 @@ Codex review 2026-12-03) (owner report 2026-12-03: in a Slack Connect channel th
 had no name from `users.info`, so nothing at all was converted and `@name` went as text). A thread
 longer than one read, more than 30 people or anyone still without a name → nothing converted. A
 name converts only when it is the longest name written there, held by one person (across all the
-names of everyone: a handle that is someone else's display name is ambiguous, stays text), and ends there (end, space, punctuation or a Japanese honorific さん / 様 / … then no more
+names of everyone: a handle that is someone else's display name is ambiguous, stays text), no
+shorter name of someone else also ends there (`@佐藤さん` with a colleague 佐藤 and a guest named
+「佐藤さん」, or 「佐藤 (営業)」: either could be meant → text; independent review 2026-12-03), and ends there (end, space, punctuation or a Japanese honorific さん / 様 / … then no more
 of a name; not `@佐藤次郎` or `@佐藤君子` for 佐藤, not `@ando_koki` for ando; an ambiguous longer name is never replaced by a
 shorter one) and the next word is not the rest of someone else's name (`@Ken Tanaka`, `@佐藤 花子さん`:
 a capitalised word, or a word with an honorific); never inside code, `<…>` markup, links or
@@ -283,7 +285,7 @@ the text), the names' day (renamed after a day, never across companies), the thr
 partial / honorific / the rest of another name / code / links / broadcasts / an unclosed `<`, 読む off,
 a nameless person, `has_more`, more than 30 people, the lookup's wait; a Slack Connect thread whose
 guests `users.info` does not answer, by display name, real name or handle, a guest's name held by two,
-a mention's label never a name — each mutation-checked). `tests/integration/threads.test.ts`: a mention by name through `createServices`;
+a mention's label never a name, a guest's 「佐藤さん」 beside a colleague 佐藤 — each mutation-checked). `tests/integration/threads.test.ts`: a mention by name through `createServices`;
 a sent reply's `@name` posted as a mention while the draft's body and hash stay as approved.
 What is posted is escaped (a reply: broadcasts, user groups, disguised links, the other side's
 `&lt;!channel&gt;` quoted back, the member's own `<@U…>` beside a made mention, every fallback of the
