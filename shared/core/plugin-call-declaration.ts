@@ -29,9 +29,9 @@
  * calls; an error answer has `code` at its top level; `returns` names fixed fields.
  */
 import {
-  CALL_ACTORS, CALL_AUTH_FORMATS, CALL_AUTH_SLOTS, CALL_FAILURE_KINDS, CALL_IDEMPOTENCY_STYLES, CALL_INPUT_KINDS, CALL_NATURES, CALL_RESULT_STATES,
+  CALL_ACTORS, CALL_AUTH_FORMATS, CALL_AUTH_SLOTS, CALL_FAILURE_KINDS, CALL_IDEMPOTENCY_STYLES, CALL_INPUT_CHOICES_MAX, CALL_INPUT_CHOICE_LENGTH_MAX, CALL_INPUT_KINDS, CALL_NATURES, CALL_RESULT_STATES,
   CALL_SIGNATURE_SCHEMES, DATA_CLASSES, EVENT_FIELD_KINDS, KEEP_RULES, ROLE_WHO_PREFIX, STANDARD_WEBHOOK_HEADERS,
-  type CallUse, type EventUse, type WorkUse, type PluginCall, type PluginCallInput, type PluginCallListing, type PluginCallRequest, type PluginCalling, type PluginCursor,
+  type CallInputKind, type CallUse, type EventUse, type WorkUse, type PluginCall, type PluginCallInput, type PluginCallListing, type PluginCallRequest, type PluginCalling, type PluginCursor,
   type PluginDataField, type PluginEvent, type PluginManifest, type PluginPoll, type PluginReturn,
 } from './plugin-declaration'
 import { EXTERNAL_NAME_RE, checkPluginPathTemplate, isStr, strList, unknownKeys } from './plugin-declaration-rules'
@@ -144,6 +144,30 @@ function parseEventFields(where: string, v: YamlValue | undefined, err: Err): Re
   return out
 }
 
+/** An input's closed values (`choices`, text only) and range (`min` / `max`, numbers only); null when written wrong. */
+function parseInputBounds(at: string, kind: CallInputKind, input: { [k: string]: YamlValue }, err: Err): Pick<PluginCallInput, 'choices' | 'min' | 'max'> | null {
+  const out: Pick<PluginCallInput, 'choices' | 'min' | 'max'> = {}
+  if (input.choices !== undefined) {
+    const list = input.choices
+    if (kind !== 'text') { err(`${at}: choices は kind: text の入力だけに書けます`); return null }
+    if (!Array.isArray(list) || list.length === 0 || list.length > CALL_INPUT_CHOICES_MAX
+      || !list.every(c => isStr(c) && c.length <= CALL_INPUT_CHOICE_LENGTH_MAX) || new Set(list).size !== list.length) {
+      err(`${at}の choices は、重ならない文字（${CALL_INPUT_CHOICE_LENGTH_MAX} 文字まで）を 1〜${CALL_INPUT_CHOICES_MAX} 個並べてください`)
+      return null
+    }
+    out.choices = list as string[]
+  }
+  for (const side of ['min', 'max'] as const) {
+    const v = input[side]
+    if (v === undefined) continue
+    if (kind !== 'number') { err(`${at}: ${side} は kind: number の入力だけに書けます`); return null }
+    if (typeof v !== 'number' || !Number.isFinite(v)) { err(`${at}の ${side} は数で書いてください`); return null }
+    out[side] = v
+  }
+  if (out.min !== undefined && out.max !== undefined && out.min > out.max) { err(`${at}: min は max 以下にしてください`); return null }
+  return out
+}
+
 function parseInputs(where: string, v: YamlValue | undefined, err: Err): Record<string, PluginCallInput> {
   const out: Record<string, PluginCallInput> = {}
   if (v === undefined) return out
@@ -152,13 +176,15 @@ function parseInputs(where: string, v: YamlValue | undefined, err: Err): Record<
     const at = `${where}の入力「${name}」`
     if (!ONTOLOGY_NAME_RE.test(name)) { err(`${at}: 名前は英小文字・数字・_ で書いてください`); continue }
     if (!isYamlMap(input)) { err(`${at}は { kind, class } の形で書いてください`); continue }
-    unknownKeys(`${at}: `, input, ['kind', 'class', 'required', 'label'], err)
+    unknownKeys(`${at}: `, input, ['kind', 'class', 'required', 'label', 'choices', 'min', 'max'], err)
     const required = input.required ?? true
     if (!inList(input.kind, CALL_INPUT_KINDS)) { err(`${at}の kind は ${CALL_INPUT_KINDS.join(' / ')} です`); continue }
     if (!inList(input.class, DATA_CLASSES)) { err(`${at}の class は ${DATA_CLASSES.join(' / ')} です`); continue }
     if (typeof required !== 'boolean') { err(`${at}の required は true か false です`); continue }
     if (input.label !== undefined && !isStr(input.label)) { err(`${at}の label は文字で書いてください`); continue }
-    out[name] = { kind: input.kind, dataClass: input.class, required, label: isStr(input.label) ? input.label : null }
+    const bounds = parseInputBounds(at, input.kind, input, err)
+    if (!bounds) continue
+    out[name] = { kind: input.kind, dataClass: input.class, required, label: isStr(input.label) ? input.label : null, ...bounds }
   }
   return out
 }

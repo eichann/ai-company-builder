@@ -131,6 +131,15 @@ core (`services/ai-runs.ts`, `ai-turns.md` "Execution runs on the server"): subj
 step `outside-work` (`OUTSIDE_WORK_RUN_STEP`, `shared/core/ai-runs.ts`). Generations, the lease and renew, fencing and
 the emergency stop are the run core's.
 
+- **The write's inputs** (2026-12-03): the claim (`outsideWorks.claim` → the run core's `claimOutsideWork`, a
+  closure) answers `write: { inputs }` (`OutsideWorkWriteShape`, `shared/types/outside-works.ts`): the write call's
+  declared inputs of the business plugin installed then — name, label, kind, required, `choices` / `min` / `max` —
+  **without the subject and version inputs** (and any `kind: id`). Left out when it cannot be read; the app then
+  starts nothing and gives the run back (`WRITE_SHAPE_UNREADABLE`, temporary). The app builds the AI's
+  `outside_work_write` input from it, closed (`outside-work-tools.ts` `writeInputSchema`): no other name, numbers and
+  true / false as they are, a text 1–2000 characters. The server still checks every value against the plugin
+  installed at the write (a declaration changed after the claim: refused there → `needs_person`). Tests: the
+  integration test "the write's inputs" and "listed for its responsible member…", `client/tests/outside-work-runs.test.ts`.
 - **Listed and claimed** (`GET /me/outside-work-turns`, `POST /outside-work-claims { workId, deviceId, conversationId }`):
   only a work **an event started** (a person's work is their consultation's), `open`, the caller its responsible member,
   on the current connection, its kind still declared, the member (person and AI) allowed its read; no run held now

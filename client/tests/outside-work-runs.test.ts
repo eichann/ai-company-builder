@@ -11,6 +11,13 @@ import type { RecordTurnAccess } from '../electron/records/api'
 
 const CO = 'co-1'
 const TURN = { id: 'w1', pluginId: 'sample-desk', label: '返事の下書き', subject: 'T-1', state: 'open' }
+/** The write's inputs as the claim answers them (the plugin's declaration, without the two the server fills). */
+const WRITE = { inputs: [
+  { name: 'body_text', label: '本文', kind: 'text', required: true },
+  { name: 'inquiry_kind', label: '種類', kind: 'text', required: true, choices: ['payment', 'refund'] },
+  { name: 'confidence', label: null, kind: 'number', required: false, min: 0, max: 1 },
+  { name: 'is_spam', label: null, kind: 'boolean', required: false },
+] }
 
 function world(answers: Partial<Record<string, { status: number; data: unknown }>> = {}, confirmed = true) {
   const calls: Array<{ method: string; path: string; body?: unknown }> = []
@@ -27,7 +34,7 @@ function world(answers: Partial<Record<string, { status: number; data: unknown }
       const a = answers[`${method} ${path}`]
       if (a) return a
       if (path === '/me/outside-work-turns') return { status: 200, data: { turns: [TURN] } }
-      if (path === '/outside-work-claims') return { status: 201, data: { run: { id: 'run-1', generation: 1, createdAt: '2026-12-01T00:00:00.000Z', updatedAt: '2026-12-01T00:00:00.000Z' } } }
+      if (path === '/outside-work-claims') return { status: 201, data: { run: { id: 'run-1', generation: 1, createdAt: '2026-12-01T00:00:00.000Z', updatedAt: '2026-12-01T00:00:00.000Z' }, write: WRITE } }
       return null
     },
     hold: (_c, key, _conv, _run, onLost) => { const h = {}; holds.set(key, h); lost = onLost; return h },
@@ -74,7 +81,7 @@ test('a claim only of a listed work; confirmed before the AI starts; only its tw
   assert.deepEqual(tools.builtinTools, [])
   assert.equal(w.runs.toolsOf('conv-1', 'job-procedure'), null)
   assert.equal(w.runs.toolsOf('conv-2', 'outside-work'), null)
-  assert.deepEqual(w.runs.workOf('conv-1'), { companyId: CO, workId: 'w1' })
+  assert.deepEqual(w.runs.workOf('conv-1'), { companyId: CO, workId: 'w1', inputs: WRITE.inputs })
   // Lost (a renew refused, not confirmed in time): its AI stops and its tools are gone.
   w.holds.clear()
   w.lose()
@@ -114,9 +121,9 @@ test('settle: a draft left is done; anything else done too (the server hands it 
 test('the tools reach only the work held: no id from the AI', async () => {
   const paths: string[] = []
   const access = { scope: 'act', boundToRun: true, memberTurn: false, call: async (_m: string, path: string) => { paths.push(path); return { ok: true } }, close: () => {} } as unknown as RecordTurnAccess
-  const tools = createOutsideWorkTools(access, 'w1')
+  const tools = createOutsideWorkTools(access, 'w1', WRITE.inputs as never)
   await tools.execute('outside_work_read', {})
-  await tools.execute('outside_work_write', { input: { body: 'こんにちは' } })
+  await tools.execute('outside_work_write', { input: { body_text: 'こんにちは', inquiry_kind: 'payment' } })
   assert.equal(JSON.parse(await tools.execute('outside_work_read', { workId: 'w2' })).error, '入力が正しくありません。')
   assert.deepEqual(paths, ['/outside-works/w1/read', '/outside-works/w1/write'])
 })
@@ -132,8 +139,37 @@ test("the AI is stopped a minute before the run's 15 minutes (counted on the ser
   assert.deepEqual(w.finished.at(-1), { key: 'ow:w1', failure: { class: 'bad-input', code: 'TIME_LIMIT' } })
   assert.equal(w.runs.toolsOf('conv-1', 'outside-work'), null)
   // A re-claim of a run first claimed 14.5 minutes ago (the server's own times): nothing starts.
-  const late = world({ 'POST /outside-work-claims': { status: 200, data: { run: { id: 'run-1', generation: 2, createdAt: '2026-12-01T00:00:00.000Z', updatedAt: '2026-12-01T00:14:30.000Z' } } } })
+  const late = world({ 'POST /outside-work-claims': { status: 200, data: { run: { id: 'run-1', generation: 2, createdAt: '2026-12-01T00:00:00.000Z', updatedAt: '2026-12-01T00:14:30.000Z' }, write: WRITE } } })
   await late.runs.turns(CO)
   assert.deepEqual(await late.runs.claim(CO, 'ow:w1', 'conv-2'), { claimed: false, reason: 'unavailable' })
   assert.deepEqual(late.finished, [{ key: 'ow:w1', failure: { class: 'bad-input', code: 'TIME_LIMIT' } }])
+})
+
+test("no write shape in the claim's answer (an older server, a malformed one): nothing starts, the run is given back", async () => {
+  for (const data of [
+    { run: { id: 'run-1', generation: 1, createdAt: '2026-12-01T00:00:00.000Z', updatedAt: '2026-12-01T00:00:00.000Z' } },
+    { run: { id: 'run-1', generation: 1, createdAt: '2026-12-01T00:00:00.000Z', updatedAt: '2026-12-01T00:00:00.000Z' }, write: { inputs: [{ name: 'Body', kind: 'text', required: true, label: null }] } },
+    { run: { id: 'run-1', generation: 1, createdAt: '2026-12-01T00:00:00.000Z', updatedAt: '2026-12-01T00:00:00.000Z' }, write: { inputs: [{ name: 'n', kind: 'id', required: true, label: null }] } },
+  ]) {
+    const w = world({ 'POST /outside-work-claims': { status: 201, data } })
+    await w.runs.turns(CO)
+    assert.deepEqual(await w.runs.claim(CO, 'ow:w1', 'conv-1'), { claimed: false, reason: 'unavailable' })
+    assert.deepEqual(w.finished, [{ key: 'ow:w1', failure: { class: 'temporary', code: 'WRITE_SHAPE_UNREADABLE' } }])
+    assert.equal(w.runs.toolsOf('conv-1', 'outside-work'), null)
+  }
+})
+
+test('the write tool takes exactly the declared inputs: their kinds, closed values and bounds; numbers and true / false go as they are', async () => {
+  const sent: unknown[] = []
+  const access = { scope: 'act', boundToRun: true, memberTurn: false, call: async (_m: string, _p: string, body: unknown) => { sent.push(body); return { ok: true } }, close: () => {} } as unknown as RecordTurnAccess
+  const tools = createOutsideWorkTools(access, 'w1', WRITE.inputs as never)
+  const refused = async (input: unknown) => JSON.parse(await tools.execute('outside_work_write', { input })).error
+  assert.equal(await refused({ body_text: 'x', inquiry_kind: 'other' }), '入力が正しくありません。')
+  assert.equal(await refused({ body_text: 'x', inquiry_kind: 'payment', confidence: 2 }), '入力が正しくありません。')
+  assert.equal(await refused({ body_text: 'x', inquiry_kind: 'payment', thread_ref: 'T-2' }), '入力が正しくありません。')
+  assert.equal(await refused({ inquiry_kind: 'payment' }), '入力が正しくありません。')
+  assert.equal(await refused({ body_text: 'x'.repeat(2001), inquiry_kind: 'payment' }), '入力が正しくありません。')
+  assert.deepEqual(sent, [])
+  await tools.execute('outside_work_write', { input: { body_text: 'x', inquiry_kind: 'refund', confidence: 0.5, is_spam: false } })
+  assert.deepEqual(sent, [{ input: { body_text: 'x', inquiry_kind: 'refund', confidence: 0.5, is_spam: false } }])
 })

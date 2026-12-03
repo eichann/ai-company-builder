@@ -25,7 +25,7 @@ import { aiActs, aiReads, companyMember, serviceBody, type CompanyEnv, type Reco
 import { aiActor } from './record-ai-auth'
 import { refusal } from './respond'
 
-const { outsideWorks, outsidePolls, aiRuns } = services
+const { outsideWorks, outsidePolls } = services
 
 function answer<T>(c: Context, result: Outcome<T>) {
   c.header('Cache-Control', 'no-store')
@@ -45,7 +45,7 @@ outsideWorksRoute.post('/plugins/:pluginId/polls/:poll/run', companyMember, asyn
 outsideWorksRoute.get('/me/outside-work-turns', companyMember, async (c) => answer(c, await outsideWorks.turns(c.var.member)))
 
 outsideWorksRoute.post('/outside-work-claims', companyMember, serviceBody, async (c) => {
-  const result = await aiRuns.claimOutsideWork(c.var.member, c.var.body, c.req.header('X-ACB-Client-Version') ?? null)
+  const result = await outsideWorks.claim(c.var.member, c.var.body, c.req.header('X-ACB-Client-Version') ?? null)
   c.header('Cache-Control', 'no-store')
   if (!result.ok) return refusal(c, result)
   return c.json({ success: true, data: result.value }, result.value.created ? 201 : 200)

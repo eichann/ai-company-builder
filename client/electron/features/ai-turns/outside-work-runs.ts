@@ -9,7 +9,8 @@
 //   - settle: a draft left → done; anything else → done too, and the server hands the still-open work to a person (it is
 //     never run again by itself); a run this app could not finish (lost, no answer) → a temporary failure, tried later.
 import { OUTSIDE_TITLE_NOTE, outsideTitle } from '../../../../shared/core/outside-text'
-import { OUTSIDE_WORK_READ_TOOL, OUTSIDE_WORK_TOOLS, OUTSIDE_WORK_WRITE_TOOL, WORK_ID_RE, isOutsideWorkCandidate, outsideWorkIdOf, OUTSIDE_WORK_RUN_STEP, type QueuedOutsideWork } from '../../../shared/ai-turn-steps/outside-work'
+import { OUTSIDE_WORK_READ_TOOL, OUTSIDE_WORK_TOOLS, OUTSIDE_WORK_WRITE_TOOL, WORK_ID_RE, isOutsideWorkCandidate, outsideWorkIdOf, OUTSIDE_WORK_RUN_STEP, parseOutsideWorkWriteShape, type QueuedOutsideWork } from '../../../shared/ai-turn-steps/outside-work'
+import type { OutsideWorkWriteInput } from '../../../../shared/types/outside-works'
 import type { AiTurnClaimResult, AiTurnSettleResult } from '../../../shared/ai-turns'
 import { OUTSIDE_WORK_RUN_LIMIT_MS } from '../../../../shared/core/ai-runs'
 import type { ClockStamp, HoldHandle } from './job-runs'
@@ -75,7 +76,7 @@ export function createOutsideWorkRuns(deps: OutsideWorkRunDeps) {
   /** What the last list said, per company: the claim takes a work only from it. */
   const listed = new Map<string, Map<string, QueuedOutsideWork>>()
   /** The consultations this app holds a work's run for (conversation → the candidate id and its hold). */
-  const byConversation = new Map<string, { companyId: string; key: string; hold: HoldHandle }>()
+  const byConversation = new Map<string, { companyId: string; key: string; hold: HoldHandle; inputs: OutsideWorkWriteInput[] }>()
 
   return {
     /** The member's works this app can run now; offline or an older server (404): the last list, none at first. */
@@ -109,12 +110,20 @@ export function createOutsideWorkRuns(deps: OutsideWorkRunDeps) {
       const createdMs = typeof run.createdAt === 'string' ? Date.parse(run.createdAt) : NaN
       const serverMs = typeof run.updatedAt === 'string' ? Date.parse(run.updatedAt) : NaN
       const left = Number.isFinite(createdMs) && Number.isFinite(serverMs) ? createdMs + OUTSIDE_WORK_RUN_LIMIT_MS - serverMs - STOP_BEFORE_MS : -1
-      const entry = { companyId, key, hold: null as unknown as HoldHandle }
+      // The write's inputs the AI's tool is built from (the server's declaration at the claim); unreadable — an older
+      // server, a malformed answer — and nothing starts: the run goes back for later, never a tool with guessed names.
+      const inputs = parseOutsideWorkWriteShape(r.data)
+      const entry = { companyId, key, hold: null as unknown as HoldHandle, inputs: inputs ?? [] }
       entry.hold = deps.hold(companyId, key, conversationId, { id: run.id, generation: run.generation }, () => {
         // Lost (taken away, refused, not confirmed in time): its AI stops; nothing more is answered for it.
         if (byConversation.get(conversationId) === entry) { byConversation.delete(conversationId); deps.stopTurn(conversationId) }
       }, { confirmedAt: sent })
       byConversation.set(conversationId, entry)
+      if (inputs === null) {
+        byConversation.delete(conversationId)
+        await deps.finishRun(companyId, key, { class: 'temporary', code: 'WRITE_SHAPE_UNREADABLE' })
+        return { claimed: false, reason: 'unavailable' }
+      }
       if (left <= 0) {
         // Too little time left (or no time to count from): nothing starts, the work goes to a person.
         byConversation.delete(conversationId)
@@ -145,10 +154,10 @@ export function createOutsideWorkRuns(deps: OutsideWorkRunDeps) {
     },
 
     /** The work a consultation's run holds (its tools reach only that one); null for any other consultation. */
-    workOf(conversationId: string): { companyId: string; workId: string } | null {
+    workOf(conversationId: string): { companyId: string; workId: string; inputs: OutsideWorkWriteInput[] } | null {
       const entry = byConversation.get(conversationId)
       const workId = entry && deps.holds(entry.companyId, entry.key, entry.hold) ? outsideWorkIdOf(entry.key) : null
-      return entry && workId ? { companyId: entry.companyId, workId } : null
+      return entry && workId ? { companyId: entry.companyId, workId, inputs: entry.inputs } : null
     },
 
     /** After the turn: the server places the work; this app only finishes the run it still holds. */

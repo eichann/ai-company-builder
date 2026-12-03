@@ -3,6 +3,8 @@
 // work's one thread and leaves one draft through the work's own routes, and nothing else. The server lists, keeps the run
 // and checks every call. What the renderer needs is here (ids, the queue's candidate); main's part is outside-work-runs.ts.
 import { OUTSIDE_WORK_RUN_STEP } from '../../../shared/core/ai-runs'
+import { CALL_INPUT_CHOICES_MAX, CALL_INPUT_CHOICE_LENGTH_MAX } from '../../../shared/core/plugin-declaration'
+import type { OutsideWorkWriteInput } from '../../../shared/types/outside-works'
 import type { AiTurnCandidate } from './types'
 
 export { OUTSIDE_WORK_RUN_STEP }
@@ -34,3 +36,44 @@ export function outsideWorkCandidate(t: QueuedOutsideWork): AiTurnCandidate {
   return { id: `${CANDIDATE_PREFIX}${t.workId}`, title: t.label, version: 1, state: 'open', job: true, outsideWork: true, notUrgent: true }
 }
 
+
+/** A write input's name: what the server's declarations allow (lower-case letters, digits, `_`). */
+const INPUT_NAME_RE = /^[a-z][a-z0-9_]{0,63}$/
+const INPUT_KINDS: readonly string[] = ['text', 'number', 'boolean', 'date']
+/** More inputs than any draft needs: a longer list is not a write this app builds a tool for. */
+export const WRITE_INPUTS_MAX = 100
+
+/**
+ * The write's inputs from the claim's answer (`write.inputs`), strictly: anything malformed and the whole shape is
+ * unreadable (null) — the app then starts nothing rather than guess the names. An empty list is a write with no inputs
+ * of the AI's own.
+ */
+export function parseOutsideWorkWriteShape(data: unknown): OutsideWorkWriteInput[] | null {
+  const write = typeof data === 'object' && data !== null ? (data as { write?: unknown }).write : undefined
+  const inputs = typeof write === 'object' && write !== null ? (write as { inputs?: unknown }).inputs : undefined
+  if (!Array.isArray(inputs) || inputs.length > WRITE_INPUTS_MAX) return null
+  const out: OutsideWorkWriteInput[] = []
+  const seen = new Set<string>()
+  for (const raw of inputs) {
+    if (typeof raw !== 'object' || raw === null) return null
+    const { name, label, kind, required, choices, min, max } = raw as Record<string, unknown>
+    if (typeof name !== 'string' || !INPUT_NAME_RE.test(name) || seen.has(name)) return null
+    if (label !== null && (typeof label !== 'string' || label.length === 0 || label.length > 100)) return null
+    if (typeof kind !== 'string' || !INPUT_KINDS.includes(kind) || typeof required !== 'boolean') return null
+    const input: OutsideWorkWriteInput = { name, label, kind: kind as OutsideWorkWriteInput['kind'], required }
+    if (choices !== undefined) {
+      if (kind !== 'text' || !Array.isArray(choices) || choices.length === 0 || choices.length > CALL_INPUT_CHOICES_MAX) return null
+      if (!choices.every(c => typeof c === 'string' && c.length > 0 && c.length <= CALL_INPUT_CHOICE_LENGTH_MAX)) return null
+      input.choices = [...choices as string[]]
+    }
+    for (const [side, v] of [['min', min], ['max', max]] as const) {
+      if (v === undefined) continue
+      if (kind !== 'number' || typeof v !== 'number' || !Number.isFinite(v)) return null
+      input[side] = v
+    }
+    if (input.min !== undefined && input.max !== undefined && input.min > input.max) return null
+    seen.add(name)
+    out.push(input)
+  }
+  return out
+}
