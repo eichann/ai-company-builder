@@ -335,7 +335,7 @@ test('the AI still preparing: the empty box says so; a draft arriving while the 
   await expect(card(page)).toContainText('AI が返事の下書きを作っています。待たずに、ここに書いて送ることもできます。')
   await box(page).fill('鈴木様\n\n承知しました。')
   await page.evaluate(() => (window as unknown as { __acbInbox: { aiDraftArrives(): void } }).__acbInbox.aiDraftArrives())
-  await expect(card(page).getByRole('status').filter({ hasText: 'AI の返事の下書きが届きました' })).toBeVisible()
+  await expect(card(page).getByRole('status').filter({ hasText: 'この連絡の返事の下書きがあります' })).toBeVisible()
   await expect(box(page)).toHaveValue('鈴木様\n\n承知しました。')
   // ［送る］ sends the member's own words, never the AI's unseen.
   await sendButton(page).click()
@@ -347,7 +347,7 @@ test('the AI still preparing: the empty box says so; a draft arriving while the 
   await openCard(page)
   await box(page).fill('自分の文')
   await page.evaluate(() => (window as unknown as { __acbInbox: { aiDraftArrives(): void } }).__acbInbox.aiDraftArrives())
-  await card(page).getByRole('button', { name: /AI の下書きを使う/ }).click()
+  await card(page).getByRole('button', { name: /^下書きを使う/ }).click()
   await expect(box(page)).toHaveValue(/金曜日までにお送りします/)
   await expect(page.locator('#acted')).toHaveText('')
 })

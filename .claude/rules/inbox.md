@@ -559,8 +559,9 @@ pressing each record's own action.
   its links from 0, so a link typed in, a first-time address, an earlier send go through the confirm step) — no new send
   path, every send guard is the draft's. A create refused or not reached keeps the text in the box with the server's
   sentence; a send refused stays on the made draft (a second ［送る］ there sends it, no second create). **An AI draft
-  arriving while the member types never replaces their text**: the box keeps it and says so, ［送る］ sends their words, and
-  ［AI の下書きを使う（いま書いた文は消えます）］ switches to the draft's box (its text shown before any send). Two drafts may
+  arriving while the member types never replaces their text**: the box keeps it and says 「この連絡の返事の下書きがあります」
+  (neutral: the view does not say who made it — it may be the member's own after a lost create answer), ［送る］ sends
+  their words, and ［下書きを使う（いま書いた文は消えます）］ switches to the draft's box (its text shown before any send). Two drafts may
   then exist; the server's `onReplySent` moves the 返事のお願い exactly as for an AI draft's send. Sent (known result) or
   thrown away → the contact is read again and the next row comes (`onFinished(null)`: nothing to take back). Tests:
   `contactModel.test.ts` 「drafts shown in the card…」 and 「no draft yet…」, `tests/contact-message.test.ts` (the message;

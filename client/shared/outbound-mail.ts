@@ -47,8 +47,9 @@ export const MAIL_WORDS = {
   replyPickTo: '宛先を 1 人以上選んでください。',
   replyNoRecipients: 'このスレッドの相手を読めないため、ここからはメールで返せません。',
   replyLoading: '返事の宛先を読み込んでいます…',
-  aiDraftArrived: 'AI の返事の下書きが届きました。箱には、あなたが書いた文を残しています。このまま［送る］と、あなたの文で送ります。',
-  useAiDraft: 'AI の下書きを使う（いま書いた文は消えます）',
+  // The contact view does not say who made a draft: it may be the AI's, or the member's own whose create answer was lost.
+  draftExists: 'この連絡の返事の下書きがあります。箱には、あなたが書いた文を残しています。このまま［送る］と、あなたの文で送ります。',
+  useDraft: '下書きを使う（いま書いた文は消えます）',
   askAi: 'AI に相談する',
   askAiHint: 'この連絡について AI に相談します（下書きを頼むこともできます）。何も送りません',
   replyBoxName: '返事の本文',

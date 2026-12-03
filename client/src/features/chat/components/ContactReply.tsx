@@ -95,8 +95,8 @@ function ReplyComposer({ companyId, interactionId, preparing, onAskAi, typed, se
     <div role="group" aria-label={MAIL_WORDS.replyWriteLabel} data-reply-composer className="flex flex-col gap-1.5">
       {preparing && !draftArrived && <p className="text-small text-text-muted">{MAIL_WORDS.replyPreparing}</p>}
       {draftArrived && <div role="status" className={`flex flex-wrap items-center gap-2 rounded-control border px-2 py-1.5 text-small ${STATE_BOX.warn}`}>
-        <span className="w-full">{MAIL_WORDS.aiDraftArrived}</span>
-        <Button size="sm" variant="secondary" disabled={busy} onClick={onUseDraft}>{MAIL_WORDS.useAiDraft}</Button>
+        <span className="w-full">{MAIL_WORDS.draftExists}</span>
+        <Button size="sm" variant="secondary" disabled={busy} onClick={onUseDraft}>{MAIL_WORDS.useDraft}</Button>
       </div>}
       {slack ? <p className="text-small text-text-muted">{MAIL_WORDS.slackWhere}</p> : mail && <>
         <fieldset className="text-small">
