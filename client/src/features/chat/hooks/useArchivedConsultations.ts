@@ -1,6 +1,6 @@
-import { useCallback, useSyncExternalStore } from 'react'
-import type { ArchivedSearchResult, ChatHistoryChange, ChatSessionSummary } from '../../../../shared/chat-history'
-import { getArchivedChatSessionsAbout, onChatHistoryChanged, searchArchivedChatSessions } from '../api'
+import { useCallback, useRef, useSyncExternalStore } from 'react'
+import type { ArchivedList, ArchivedSearchResult, ChatHistoryChange, ChatSessionSummary } from '../../../../shared/chat-history'
+import { getArchivedChatSessions, getArchivedChatSessionsAbout, getPreviousChatVersions, onChatHistoryChanged, searchArchivedChatSessions } from '../api'
 
 // The consultations put away (「しまったもの」, chat-ui-and-history.md "The archive"), as the list shows them: those about
 // the record viewed now (「この件の相談」) and those a search finds. Main reads them from the archive on demand; a change
@@ -8,6 +8,9 @@ import { getArchivedChatSessionsAbout, onChatHistoryChanged, searchArchivedChatS
 // External stores (no effect): the answer is kept by key, read while a screen subscribes.
 
 const ARCHIVE_SEARCH_WAIT_MS = 200
+// 「しまったもの（N件）」 is asked a moment after the list shows: reading the archive's index is never on the startup path.
+const ARCHIVE_LIST_WAIT_MS = 1_500
+const ARCHIVE_LINKED_WAIT_MS = 5_000
 const NONE: readonly ChatSessionSummary[] = []
 const KEPT_ANSWERS = 20
 
@@ -83,4 +86,37 @@ export function useArchivedSearch(companyId: string, query: string): ArchivedSea
   const key = `${companyId}\u0000${trimmed}`
   const subscribe = useCallback((listener: () => void) => (trimmed ? found.subscribe(companyId, trimmed, key, listener) : () => {}), [companyId, trimmed, key])
   return useSyncExternalStore(subscribe, () => (trimmed ? found.get(companyId, key) ?? null : null))
+}
+
+// The newest put away and how many (`<limit>` or `linked`), and the copies kept aside.
+const lists = archiveReadStore<ArchivedList>((companyId, arg) => getArchivedChatSessions(companyId, { limit: Number(arg) || 0 }), ARCHIVE_LIST_WAIT_MS)
+// A record's 「つながっているもの」 is mounted with the app: its archive read waits well past startup.
+const linkedLists = archiveReadStore<ArchivedList>(companyId => getArchivedChatSessions(companyId, { limit: 2_000, linked: true }), ARCHIVE_LINKED_WAIT_MS)
+const previous = archiveReadStore<ReadonlyArray<{ key: string; summary: ChatSessionSummary }>>(companyId => getPreviousChatVersions(companyId).catch(() => []), 0)
+
+/** 「しまったもの」: the newest `limit` put away, how many, and the last sweep (null while unread or on failure). */
+export function useArchivedList(companyId: string, limit: number): ArchivedList | null {
+  const arg = String(limit)
+  const key = `${companyId}\u0000list:${arg}`
+  const subscribe = useCallback((listener: () => void) => (companyId ? lists.subscribe(companyId, arg, key, listener) : () => {}), [companyId, arg, key])
+  const answer = useSyncExternalStore(subscribe, () => (companyId ? lists.get(companyId, key) ?? null : null))
+  // The count alone (no rows) stays while it is read again after a change: the row at the bottom does not blink.
+  const last = useRef<{ key: string; answer: ArchivedList } | null>(null)
+  if (answer) last.current = { key, answer }
+  return answer ?? (limit === 0 && last.current?.key === key ? last.current.answer : null)
+}
+
+/** Every consultation put away that is linked to a record (a record's 「つながっているもの」 lists them too). */
+export function subscribeArchivedLinked(companyId: string, listener: (list: ArchivedList) => void): () => void {
+  const key = `${companyId}\u0000list:linked`
+  return linkedLists.subscribe(companyId, 'linked', key, () => { const answer = linkedLists.get(companyId, key); if (answer) listener(answer) })
+}
+
+const NO_PREVIOUS: ReadonlyArray<{ key: string; summary: ChatSessionSummary }> = []
+
+/** The copies kept aside (「（前の版）」), while `enabled` (the 「しまったもの」 screen shows). */
+export function usePreviousVersions(companyId: string, enabled: boolean): ReadonlyArray<{ key: string; summary: ChatSessionSummary }> {
+  const key = `${companyId}\u0000previous`
+  const subscribe = useCallback((listener: () => void) => (enabled && companyId ? previous.subscribe(companyId, '', key, listener) : () => {}), [companyId, enabled, key])
+  return useSyncExternalStore(subscribe, () => (enabled ? previous.get(companyId, key) ?? NO_PREVIOUS : NO_PREVIOUS))
 }

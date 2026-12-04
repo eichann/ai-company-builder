@@ -4,6 +4,8 @@ paths:
   - "client/electron/chat-history-store.ts"
   - "client/electron/chat-history-archive.ts"
   - "client/tests/chat-history-archive.test.ts"
+  - "client/tests/auto-archive.test.ts"
+  - "client/electron/features/tomari/archive-use.ts"
   - "client/electron/features/chat-history/**"
   - "client/electron/ui-stream-limits.ts"
   - "client/shared/chat-history*.ts"
@@ -628,8 +630,37 @@ request / status shapes and their checks, `closeStopsTheAI`), the window registr
     `search_consultations` includes archived ones by title only; 「伝える」 targets the live list only (`list()`),
     its delivered check reads the archive (`get()`); titles go through `titleOf` (the index, no body read).
   - The list: ［しまう］ on a row that is not open and not pinned; a search shows 「しまったもの（N）」 under the live
-    matches (opening one brings it back). Automatic archiving, 「しまったもの（N件）」 at the bottom and the record
-    card's 「つながっているもの」 from the archive are stage B.
+    matches (opening one brings it back).
+  - **Putting away by itself (stage B)**: `electron/features/chat-history/auto-archive.ts` is **the one decision**
+    (`keptBecause`; the store asks it again right before each move through `mayArchive(companyId, session)`, for
+    ［しまう］ too). Kept live: pinned or a draft (`keepsItselfLive`, chat-history-archive.ts), held by a tab of the main
+    window (each pane reports its tabs on `chatHistory:holding` with a page id — a reload's old panes hold nothing; a
+    destroyed sender holds nothing), shown in a consultation window (the window registry), an AI turn / run in it
+    (`aiTurnClaims`), a chat request preparing or running (`chatTurns.isBusy`), とまり's hand-off to it queued / working /
+    needs-you (`features/tomari/archive-use.ts`; unreadable → kept), 「伝える」's words waiting for it
+    (`relayMouth.waitsFor`). Until main has wired these, everything counts as in use. When: an **app-started** one
+    (`isAppStarted` in `chat-history-summary.ts` — every user message `appSent`, the first the app's automatic start,
+    no steer, no draft — or one とまり handed; unsure → the member's rule) **10 s after no tab holds it**; the member's
+    (a Skill's ［実行］ included, owner decision 2) **14 days after `updatedAt`** (owner decision 6; a time in the
+    future never counts). The **sweep** runs a minute after start and every 6 hours, only for companies a pane has
+    reported on (what their tabs hold is known), 200 at a time with 5 s between, waiting while a turn runs; stopping
+    anywhere loses nothing (each move is whole) and the next sweep goes on. **One `chatHistory:changed { kind:
+    'archive' }` per batch** (the list re-reads once: chatSummariesStore), never one per consultation.
+  - **「しまったもの（N件）」** at the bottom of the list (`chatHistory:archivedList`, asked 1.5 s after the list shows,
+    never on the startup path) opens `components/ArchivedConsultations.tsx` in the list's place: the search box first
+    (focused), the newest 50 and 「もっと見る」, ［戻す］ (`chatHistory:restore`, not opened), a row opens it (and it comes
+    back), and 「前の版」 — copies kept aside in `displaced/` (`chatHistory:previousVersions`): pressing one brings it
+    back as **a consultation of its own** (new id, 「…（前の版）」, no topic or links: the live one keeps the 件;
+    `chatHistory:restorePrevious`, the kept copy removed once the live write is on disk). The last sweep's one line
+    「終わった相談 N 件をしまいました（検索で出ます）」 shows under the count until closed (remembered per company in
+    localStorage). A record's 「つながっているもの」 lists the archived ones linked to it too (`archivedList { linked }`,
+    5 s after mount; 「しまったもの・<date>」; a deleted one leaves at once).
+  - **A blank tab left behind** (`useDiscardBlankOnLeave`) asks main `chatHistory:deleteIfBlank`: main deletes only a
+    blank **live** copy (`isEmptyConversation`, now in `chat-history-summary.ts`); one put away is never deleted
+    there (memo P5).
+  Tests: `client/tests/auto-archive.test.ts` (each exclusion, the 14-day boundary, 10 s, reload, recheck at the move,
+  sweep twice / cut off / quiet, notices per batch, ［戻す］, 前の版, deleteIfBlank; mutation-checked),
+  `tests/perf/auto-archive.perf.test.ts` (905 consultations), `tests/ui/chat-archive.spec.ts`.
   Tests: `client/tests/chat-history-archive.test.ts` (mutation-checked), `tests/consultation-reference.test.ts`
   「a consultation put away…」, `tests/tomari-consultations.test.ts` 「consultations put away…」.
 - Autosave every 4 s (unload and leaving a tab still flush synchronously); it skips building the

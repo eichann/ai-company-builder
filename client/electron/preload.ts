@@ -473,6 +473,18 @@ const api: ElectronAPI = {
     invoke('chatHistory:searchArchived', companyId, query),
   getArchivedChatSessionsAbout: (companyId: string, recordIds: string[]) =>
     invoke('chatHistory:archivedAbout', companyId, recordIds),
+  getArchivedChatSessions: (companyId: string, options: { limit: number; linked?: boolean }) =>
+    invoke('chatHistory:archivedList', companyId, options),
+  restoreChatSession: (companyId: string, sessionId: string) =>
+    invoke('chatHistory:restore', companyId, sessionId),
+  getPreviousChatVersions: (companyId: string) =>
+    invoke('chatHistory:previousVersions', companyId),
+  restorePreviousChatVersion: (companyId: string, key: string) =>
+    invoke('chatHistory:restorePrevious', companyId, key),
+  deleteChatSessionIfBlank: (companyId: string, sessionId: string) =>
+    invoke('chatHistory:deleteIfBlank', companyId, sessionId),
+  reportHeldChatSessions: (companyId: string, page: string, pane: string, sessionIds: string[]) =>
+    send('chatHistory:holding', companyId, page, pane, sessionIds),
   // Subscribe to chat history change broadcasts (multi-tab sync). Returns unsubscribe.
   onChatHistoryChanged: callback => subscribe('chatHistory:changed', callback),
 

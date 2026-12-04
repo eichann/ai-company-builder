@@ -81,7 +81,7 @@ test('an older app (downgrade) sees only the live ones, loses none, and the arch
 
 test('pinned, drafted or running consultations are not put away (checked right before the move)', async t => {
   let running = 'c'
-  const { store } = fixture(t, { mayArchive: (_c, id) => id !== running })
+  const { store } = fixture(t, { mayArchive: (_c, s) => s.id !== running })
   store.save(company, session('a', undefined, { draftInput: '書きかけ' }))
   store.save(company, session('b'))
   store.patch(company, 'b', { pinned: true })

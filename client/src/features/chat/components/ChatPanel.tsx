@@ -31,6 +31,7 @@ import { consultationAbout, taskConsultFirstMessage, taskConsultPurposeTitle, ta
 import { agentCan } from '../../../../shared/agents/registry'
 import { inlineFixMessage, type InlineFixReply } from '../../../../shared/inline-fix'
 import { useSettledConsultationsClose } from '../hooks/useSettledConsultationsClose'
+import { reportHeldConsultations } from '../heldConsultations'
 import { useAiTurnRunner } from '../hooks/useAiTurnRunner'
 import { useBehindRequests } from '../hooks/useBehindRequests'
 import { automaticConsultationsFor, consultationHoldOf, forgetAutomaticConsultations, rememberAutomaticConsultation } from '../automaticConsultationsStore'
@@ -203,7 +204,13 @@ function CompanyChatPanel({ userId, departmentPath, activeDepartment, slashComma
     const recordId = focusRef.current?.recordId
     if (recordId) setStartTopics(map => ({ ...map, [tabId]: recordId }))
   }, [createNewTab, focusRef])
-  useEffect(() => publishChatPane(paneId, tabs.flatMap(tab => tab.sessionId ? [tab.sessionId] : []), id => showHere.current(id)), [paneId, tabs, showHere])
+  // …and main, which never puts one a tab holds away (features/chat-history/auto-archive.ts).
+  useEffect(() => {
+    const held = tabs.flatMap(tab => tab.sessionId ? [tab.sessionId] : [])
+    const unpublish = publishChatPane(paneId, held, id => showHere.current(id))
+    const unreport = reportHeldConsultations(companyId, paneId, held)
+    return () => { unpublish(); unreport() }
+  }, [companyId, paneId, tabs, showHere])
 
   // chat.newConsultation / chat.insertText for this pane wait here until the active tab can take them.
   const [inputRequest, setWaitingRequest] = useState<ChatInputRequest | null>(null)

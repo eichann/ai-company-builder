@@ -96,6 +96,12 @@ installElectronAPI({
   searchArchivedChatSessions: async () => ({ hits: [], total: 0, complete: true }),
   getArchivedChatSessionsAbout: async () => [],
   archiveChatSessions: async () => [],
+  getArchivedChatSessions: async () => ({ items: [], total: 0, lastSweep: null }),
+  getPreviousChatVersions: async () => [],
+  restoreChatSession: async () => 'missing' as const,
+  restorePreviousChatVersion: async () => null,
+  deleteChatSessionIfBlank: async () => 'absent' as const,
+  reportHeldChatSessions: () => {},
 })
 
 // As AppShell hands them: today's status of the open consultations (the chat's own rule).
