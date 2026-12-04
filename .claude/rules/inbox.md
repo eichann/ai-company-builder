@@ -588,8 +588,15 @@ pressing each record's own action.
   `inbox:contactArchived(companyId, interactionId, afterVersion)` reads `GET /records/item/:id/history` with the session and
   `archiveStays` (`client/shared/contact-card.ts`) looks for an `archived_there` by `INBOX_ACTOR` after the finish's own entry
   and not taken back; asked only when the contact's part was in the undo; not known → no line. Tests:
-  `contact-ipc.test.ts`, `contactPress.test.ts`, `contact-card.spec.ts` (`?contact=archived`). ［経緯を見る］ (was ［詳しく見る］) opens the 来た連絡's record card, where its 経緯 is. A contact with no
-  返事のお願い has no button here (its ［済んだ］ / ［取り込まない］ stay on the record card).
+  `contact-ipc.test.ts`, `contactPress.test.ts`, `contact-card.spec.ts` (`?contact=archived`). ［経緯を見る］ (was ［詳しく見る］) opens the 来た連絡's record card, where its 経緯 is. **A 確認待ち contact with no 返事のお願い of
+  the member's** (owner decision 2026-12-04: it could not be dealt with in place) shows ［済んだ］ (`settle`) as the main
+  button and ［やることにしない］ (`drop`) beside it, both gated by the view's `interaction.maySettle` (the server's `whoMay`;
+  the type's `drop` has the same `from: [unsure]` and `who: [assignee]`) — `unsureButtons` in `contactModel.ts`. They go
+  through **the record page's channels** (`tasks:act` at the version the card read, `tasks:undo` of the entry it made —
+  `entryVersion`, else the read version + 1; `actOnContact` / `undoContactAct` in `api.ts`, `pressAct` / `pressActUndo`
+  in `contactPress.ts`, era-bound), not `finish`: the server's words on a refusal, ［取り消す］ after, the next row through
+  `onFinished` with that undo. No server change. Test: `contactModel.test.ts` 「a 確認待ち contact…」. Any other contact
+  with no 返事のお願い has no button here (the record card keeps its own).
 - **The message and the reply on the card** (small-fix memo 51, owner 2026-12-01: the card showed only a title and a
   button): top to bottom the title, **the message that came** (`features/threads/components/ContactMessage.tsx`, composed
   by AppShell as `renderContactMessage` → `ContactCard` `renderMessage`: `threads:get` of the 連絡 — the same read as the
