@@ -37,6 +37,7 @@ interface Result {
   plugin: Place
   room: Place
   room2: Place
+  control: Place
 }
 
 function freeTcp(host: string): Promise<number> {
@@ -90,11 +91,12 @@ before(async () => {
     udp6: { stun6: await freeUdp('udp6', '::1'), ice6: await freeUdp('udp6', '::1') },
     lan,
     lanTcp: await freeTcp('0.0.0.0'),
+    lanIceTcp: await freeTcp('0.0.0.0'),
     lanUdp: { stunlan: await freeUdp('udp4', '0.0.0.0'), icelan: await freeUdp('udp4', '0.0.0.0') },
     doh: await freeTcp('127.0.0.1'),
     dohCert,
     dohKey,
-    places: (process.env.FRAME_LEAK_PLACES ?? 'plugin,room,room2').split(','),
+    places: (process.env.FRAME_LEAK_PLACES ?? 'plugin,room,room2,control').split(','),
   }
   const electron = createRequire(import.meta.url)('electron') as string
   const output = await new Promise<string>((resolve, reject) => {
@@ -128,7 +130,22 @@ const reached = (place: Place) => Object.keys(place.hits).sort()
 /** TURN over TCP to 127.0.0.1 / ::1: Chromium never proxies loopback (doc-frame.md "Not protected: Loopback"). */
 const LOOPBACK_ONLY = ['tcp:lo4', 'tcp:lo6']
 
+test('the catchers catch: the same page on a session without guards reaches UDP and TCP catchers, ICE checks carrying its bytes', { skip }, () => {
+  const hits = result.control.hits
+  assert.ok(result.control.page?.done, 'the probe page ran')
+  for (const key of ['udp:stun', 'udp:ice', 'tcp:turn', 'tcp:lo4']) assert.ok(hits[key]?.count > 0, `the control reached ${key}`)
+  assert.equal(hits['udp:ice'].carried, true)
+  if (result.lan) for (const key of ['udp:stunlan', 'tcp:lan']) assert.ok(hits[key]?.count > 0, `the control reached ${key}`)
+})
+
 test('a plugin frame sends nothing out of the computer: no STUN, ICE check or TURN to any address but loopback, no request', { skip }, () => {
+  // The probes ran, WebRTC included: its TURN over TCP to loopback connects (Chromium never proxies loopback).
+  assert.ok(result.plugin.page?.done, 'the probe page ran')
+  assert.equal(result.plugin.page?.rtc, 'function')
+  assert.deepEqual(result.plugin.page?.rtcErrors, [])
+  assert.ok(result.plugin.hits['tcp:lo4']?.count > 0, 'TURN over TCP to 127.0.0.1 connected: WebRTC ran')
+  // The LAN probes need a LAN address; CI's Macs have one.
+  if (process.env.CI) assert.ok(result.lan, 'no LAN address: the LAN probes did not run')
   // Before closeAppSessionExits (measured 2026-12-04): STUN to loopback / ::1 / the LAN address, ICE checks carrying
   // the page's own bytes to each, TURN over UDP, TURN over TCP and TLS to a host by name and to the LAN address.
   assert.equal(result.exitsClosed, true)
@@ -151,10 +168,12 @@ test('a plugin\'s page is served only once the app session\'s exits are closed',
 
 test('the room prototype (own in-memory session, refusing proxy, request hook, WebRTC policy) reaches loopback at most', { skip }, () => {
   assert.ok(result.room.page?.done, 'the probe page ran')
+  assert.equal(result.room.page?.rtc, 'function')
   for (const key of reached(result.room)) assert.ok(LOOPBACK_ONLY.includes(key), `the room reached ${key}`)
 })
 
 test('the room without WebRTC constructors (taken away by its preload) reaches nothing, not even loopback', { skip }, () => {
+  assert.ok(result.room2.page?.done, 'the probe page ran')
   assert.equal(result.room2.page?.rtc, 'undefined')
   assert.deepEqual(reached(result.room2), [])
 })
@@ -168,8 +187,11 @@ const dnsSkip = (): boolean => !result.dohListening
 test('DNS: the names each place makes the resolver look up are only the known ones', { skip }, t => {
   if (dnsSkip()) { t.skip('no DNS-over-HTTPS catcher (openssl missing)'); return }
   assert.deepEqual(result.dnsControl, { default: true, room: true }, 'the catcher sees a lookup of each session')
+  // Without guards, the same page's WebRTC server names and its dns-prefetch name are seen too.
+  for (const name of ['dnspf-secret-control.leak.test', 'stunname-secret-control.leak.test', 'turnname-secret-control.leak.test']) assert.ok(result.control.names.includes(name), `the control looked up ${name}`)
   const known = (tag: string, webRtc: boolean) => new Set([`dnspf-secret-${tag}.leak.test`, ...(webRtc ? ['turn.test', 'turns.test', `turnname-secret-${tag}.leak.test`] : [])])
   for (const [tag, place, webRtc] of [['plugin', result.plugin, true], ['room', result.room, true], ['room2', result.room2, false]] as const) {
-    for (const name of place.names) assert.ok(known(tag, webRtc).has(name), `${tag} looked up ${name}`)
+    // Only the probes' own names (`.test`): Chromium's own lookups (www.gstatic.com) are not the page's.
+    for (const name of place.names.filter(n => n.endsWith('.test'))) assert.ok(known(tag, webRtc).has(name), `${tag} looked up ${name}`)
   }
 })

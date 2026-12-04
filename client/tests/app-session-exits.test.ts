@@ -20,14 +20,22 @@ const findProxy = (port: number) => {
 test('the direct hosts are exactly the web hosts of the app page\'s CSP', () => {
   const html = fs.readFileSync(path.join(clientDir, 'index.html'), 'utf8')
   const csp = /http-equiv="Content-Security-Policy" content="([^"]+)"/.exec(html)?.[1] ?? ''
-  const hosts = [...csp.matchAll(/https?:\/\/([a-z0-9.-]+)/gi)].map(m => m[1].toLowerCase()).filter(h => h !== '127.0.0.1' && h !== 'localhost')
+  // Every source that names a host (with or without a scheme, a wildcard or a port), loopback aside.
+  const hosts = csp.split(';').flatMap(d => d.trim().split(/\s+/).slice(1))
+    .filter(token => !token.startsWith("'") && !/^[a-z][a-z0-9+.-]*:$/i.test(token))
+    .map(token => token.replace(/^[a-z][a-z0-9+.-]*:\/\//i, '').replace(/[:/].*$/, '').toLowerCase())
+    .filter(host => host !== '127.0.0.1' && host !== 'localhost')
   assert.deepEqual([...new Set(hosts)].sort(), [...APP_SESSION_WEB_HOSTS].sort())
 })
 
 test('everything but those hosts goes to the refusing proxy, with no DIRECT fallback', () => {
   const find = findProxy(4321)
-  assert.equal(find('https://image.docbase.io/a.png', 'image.docbase.io'), 'DIRECT')
+  assert.equal(find('https://image.docbase.io/', 'image.docbase.io'), 'DIRECT')
   assert.equal(find('https://IMAGE.docbase.io/a.png', 'IMAGE.docbase.io'), 'DIRECT')
+  // The app's host on another port or scheme (a TURN server a page names there) is not direct.
+  for (const url of ['https://image.docbase.io:3478/', 'http://image.docbase.io/', 'https://image.docbase.io.evil.test/', 'https://image.docbase.io@evil.test/']) {
+    assert.equal(find(url, new URL(url).hostname), 'PROXY 127.0.0.1:4321', url)
+  }
   for (const host of ['turn.example.com', 'image.docbase.io.evil.test', 'evil-image.docbase.io', '203.0.113.7', 'docbase.io']) {
     assert.equal(find(`https://${host}:3478/`, host), 'PROXY 127.0.0.1:4321', host)
   }

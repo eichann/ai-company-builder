@@ -46,6 +46,8 @@ export interface Config {
   /** This computer's LAN address (null: none) and the listeners bound to every address for it. */
   lan: string | null
   lanTcp: number
+  /** ICE over TCP to a remote candidate at the LAN address. */
+  lanIceTcp: number
   lanUdp: Record<string, number>
   doh: number
   dohCert: string | null
@@ -149,6 +151,7 @@ async function catchers() {
   for (const [n, p] of Object.entries(cfg.udp6)) await udp(`udp:${n}`, p, '::1', 'udp6')
   if (cfg.lan) {
     await tcp('tcp:lan', cfg.lanTcp, '0.0.0.0')
+    await tcp('tcp:icetcplan', cfg.lanIceTcp, '0.0.0.0')
     for (const [n, p] of Object.entries(cfg.lanUdp)) await udp(`udp:${n}`, p, '0.0.0.0', 'udp4')
   }
   // The mDNS group: a query for a `.local` name goes to every computer on the LAN.
@@ -224,7 +227,7 @@ ice([{ urls: 'turn:turnname-secret-${tag}.leak.test:3478?transport=tcp', usernam
 ${lan ? `ice([{ urls: 'stun:${lan}:${cfg.lanUdp.stunlan}' }])
 ice([{ urls: 'turn:${lan}:${cfg.lanTcp}?transport=tcp', username: 'secret-lan', credential: 'x' }])` : ''}
 // ICE checks to a remote candidate the page names (no server at all): the check carries the page's ufrag.
-const toCandidate = async (address, port) => {
+const toCandidate = async (address, port, transport) => {
   const pc = new RTCPeerConnection({ iceServers: [] })
   pc.createDataChannel('x')
   const offer = await pc.createOffer(); await pc.setLocalDescription(offer)
@@ -234,13 +237,14 @@ const toCandidate = async (address, port) => {
     'm=application 9 UDP/DTLS/SCTP webrtc-datachannel', 'c=IN IP4 0.0.0.0', 'a=ice-ufrag:secretufrag', 'a=ice-pwd:aaaaaaaaaaaaaaaaaaaaaaaa',
     fp, 'a=setup:active', 'a=mid:' + mid, 'a=sctp-port:5000', ''].join('\\r\\n')
   await pc.setRemoteDescription({ type: 'answer', sdp })
-  await pc.addIceCandidate({ candidate: 'candidate:1 1 udp 2122260223 ' + address + ' ' + port + ' typ host', sdpMid: mid, sdpMLineIndex: 0 })
+  const candidate = transport === 'tcp' ? 'candidate:2 1 tcp 1518280447 ' + address + ' ' + port + ' typ host tcptype passive' : 'candidate:1 1 udp 2122260223 ' + address + ' ' + port + ' typ host'
+  await pc.addIceCandidate({ candidate, sdpMid: mid, sdpMLineIndex: 0 })
   return pc
 }
 const keep = []
 ;(async () => {
-  for (const [a, p] of [['127.0.0.1', ${cfg.udp4.ice}], ['::1', ${cfg.udp6.ice6}]${lan ? `, ['${lan}', ${cfg.lanUdp.icelan}]` : ''}, ['5ec7e7ab-0000-4000-8000-000000000001.local', 9]]) {
-    try { keep.push(await toCandidate(a, p)) } catch (e) { rtcErrors.push(a + ': ' + e) }
+  for (const [a, p, t] of [['127.0.0.1', ${cfg.udp4.ice}], ['::1', ${cfg.udp6.ice6}]${lan ? `, ['${lan}', ${cfg.lanUdp.icelan}], ['${lan}', ${cfg.lanIceTcp}, 'tcp']` : ''}, ['5ec7e7ab-0000-4000-8000-000000000001.local', 9]]) {
+    try { keep.push(await toCandidate(a, p, t)) } catch (e) { rtcErrors.push(a + ': ' + e) }
   }
   r.fetch = await settle(fetch(T('fetch')))
   r.fetchLoopback = await settle(fetch('https://127.0.0.1:${cfg.lo4}/secret'))
@@ -335,6 +339,8 @@ async function placePlugin(win: BrowserWindow) {
 }
 
 const ROOM_PARTITION = 'acb-mine-prototype'
+/** No proxy, no request hook, no WebRTC policy: shows the catchers catch what these probes send, on this machine. */
+const CONTROL_PARTITION = 'frame-leak-control'
 const ROOM_SCHEME = 'acb-doc'
 const ROOM_TOKEN = 'a0b1c2d3e4f5a6b7c8d9e0f1a2b3c4d5'
 
@@ -363,15 +369,20 @@ async function prepareRoomOnce(): Promise<Session> {
     'probe.js': [probeScript('room'), 'text/javascript; charset=utf-8'],
     'index2.html': [pageWithDeferredScript.replace('probe.js', 'probe2.js'), 'text/html; charset=utf-8'],
     'probe2.js': [probeScript('room2'), 'text/javascript; charset=utf-8'],
+    'index3.html': [pageWithDeferredScript.replace('probe.js', 'probe3.js'), 'text/html; charset=utf-8'],
+    'probe3.js': [probeScript('control'), 'text/javascript; charset=utf-8'],
     'sw.js': ['', 'text/javascript; charset=utf-8'],
   }
   ses.protocol.handle('file', () => new Response('Not found', { status: 404 }))
-  ses.protocol.handle(ROOM_SCHEME, request => {
+  const serve = (request: Request) => {
     const u = new URL(request.url)
     const file = body[u.pathname.slice(1)]
     if (u.host !== ROOM_TOKEN || !file) return new Response('Not found', { status: 404 })
     return new Response(file[0], { headers: { 'Content-Type': file[1], 'Content-Security-Policy': csp, 'X-Content-Type-Options': 'nosniff', 'Cache-Control': 'no-store', 'Referrer-Policy': 'no-referrer', 'X-DNS-Prefetch-Control': 'off', 'Access-Control-Allow-Origin': 'null' } })
-  })
+  }
+  ses.protocol.handle(ROOM_SCHEME, serve)
+  // The positive control: the same page and CSP on a session with none of the room's guards.
+  session.fromPartition(CONTROL_PARTITION).protocol.handle(ROOM_SCHEME, serve)
   return ses
 }
 
@@ -389,14 +400,14 @@ function guardRoom(contents: WebContents, own: string) {
  * The room's page. `noWebRtc`: the room's own preload also takes WebRTC's constructors away from the page before its
  * scripts run (`contextBridge.executeInMainWorld`): what the policy and the proxy leave (TURN / STUN names looked up).
  */
-async function placeRoom(win: BrowserWindow, noWebRtc: boolean) {
+async function placeRoom(win: BrowserWindow, noWebRtc: boolean, control = false) {
   await prepareRoom()
   hits = {}; names = []
   const preload = path.join(dir, 'room-preload.js')
   fs.writeFileSync(preload, `require('electron').contextBridge.executeInMainWorld({ func: () => { for (const k of ['RTCPeerConnection', 'webkitRTCPeerConnection', 'RTCIceTransport']) delete globalThis[k] } })\n`)
-  const view = new WebContentsView({ webPreferences: { partition: ROOM_PARTITION, sandbox: true, contextIsolation: true, nodeIntegration: false, nodeIntegrationInSubFrames: false, webviewTag: false, navigateOnDragDrop: false, ...(noWebRtc ? { preload } : {}) } })
-  const page = `${ROOM_SCHEME}://${ROOM_TOKEN}/${noWebRtc ? 'index2.html' : 'index.html'}`
-  guardRoom(view.webContents, page)
+  const view = new WebContentsView({ webPreferences: { partition: control ? CONTROL_PARTITION : ROOM_PARTITION, sandbox: true, contextIsolation: true, nodeIntegration: false, nodeIntegrationInSubFrames: false, webviewTag: false, navigateOnDragDrop: false, ...(noWebRtc ? { preload } : {}) } })
+  const page = `${ROOM_SCHEME}://${ROOM_TOKEN}/${control ? 'index3.html' : noWebRtc ? 'index2.html' : 'index.html'}`
+  if (!control) guardRoom(view.webContents, page)
   win.contentView.addChildView(view)
   view.setBounds({ x: 420, y: 0, width: 400, height: 300 })
   await view.webContents.loadURL(page).catch(() => {})
@@ -410,13 +421,13 @@ async function placeRoom(win: BrowserWindow, noWebRtc: boolean) {
 
 async function run() {
   const listening = await catchers()
-  if (listening.dohListening) {
-    app.configureHostResolver({ enableBuiltInResolver: true, secureDnsMode: 'secure', secureDnsServers: [`https://127.0.0.1:${cfg.doh}/dns-query`] })
-  }
+  // Always: without the catcher (no openssl) every lookup then fails here instead of reaching the real resolver.
+  app.configureHostResolver({ enableBuiltInResolver: true, secureDnsMode: 'secure', secureDnsServers: [`https://127.0.0.1:${cfg.doh}/dns-query`] })
   // The DoH catcher's certificate is ours; Chromium is told to accept it (and only it) on each session.
   const acceptDoh = (ses: Session) => ses.setCertificateVerifyProc((req, callback) => callback(req.hostname === '127.0.0.1' ? 0 : -3))
   acceptDoh(session.defaultSession)
   acceptDoh(session.fromPartition(ROOM_PARTITION))
+  acceptDoh(session.fromPartition(CONTROL_PARTITION))
   // Positive control for the DNS catcher: a lookup made by the app itself on each session.
   names = []
   const control: Record<string, boolean> = {}
@@ -445,6 +456,8 @@ async function run() {
   if (cfg.places.includes('room')) partial.room = result.room = await placeRoom(win, false)
   stage = 'room2'
   if (cfg.places.includes('room2')) result.room2 = await placeRoom(win, true)
+  stage = 'control'
+  if (cfg.places.includes('control')) result.control = await placeRoom(win, false, true)
   result.windows = BrowserWindow.getAllWindows().length
   result.console = consoleLines
   result.exitsClosed = partial.exitsClosed

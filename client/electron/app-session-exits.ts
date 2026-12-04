@@ -13,9 +13,14 @@
 /** The web hosts the app's own page loads from: the https hosts of `client/index.html`'s CSP (a test keeps them equal). */
 export const APP_SESSION_WEB_HOSTS: readonly string[] = ['image.docbase.io']
 
-/** The PAC script of the app's session: the app's web hosts direct, every other connection to the refusing proxy, no fallback. */
+/**
+ * The PAC script of the app's session: https to the app's web hosts on the default port direct (a TURN server named
+ * by a page on such a host with another port is not), every other connection to the refusing proxy. Kept to a fixed
+ * string with no branch that can throw: Chromium goes DIRECT when a PAC script fails, and Electron has no
+ * "mandatory PAC".
+ */
 export function appSessionProxyScript(refusePort: number): string {
   if (!Number.isInteger(refusePort) || refusePort <= 0 || refusePort > 65535) throw new Error('bad refusing proxy port')
-  const direct = JSON.stringify(APP_SESSION_WEB_HOSTS)
-  return `function FindProxyForURL(url, host) { var h = String(host).toLowerCase(); if (${direct}.indexOf(h) >= 0) return 'DIRECT'; return 'PROXY 127.0.0.1:${refusePort}'; }`
+  const direct = JSON.stringify(APP_SESSION_WEB_HOSTS.map(host => `https://${host}/`))
+  return `function FindProxyForURL(url, host) { var u = String(url).toLowerCase(); for (var i = 0; i < ${direct}.length; i++) { if (u.indexOf(${direct}[i]) === 0) return 'DIRECT'; } return 'PROXY 127.0.0.1:${refusePort}'; }`
 }

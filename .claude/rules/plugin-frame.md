@@ -65,9 +65,10 @@ TLS to a host by name (a public host in real use) and to the LAN address; the na
 window):
 
 - every page on the default session gets WebRTC `disable_non_proxied_udp` (`web-contents-created`): no UDP;
-- the default session's proxy is a PAC script: the https hosts of the app page's CSP (`client/index.html`,
-  `APP_SESSION_WEB_HOSTS`, kept equal by `app-session-exits.test.ts`) direct, **every other connection to the
-  shell's refusing proxy**, no fallback (loopback is never proxied: the dev server and the chat server stay
+- the default session's proxy is a PAC script: https on the default port to the hosts of the app page's CSP
+  (`client/index.html`, `APP_SESSION_WEB_HOSTS`, kept equal by `app-session-exits.test.ts`; another port — a TURN
+  server a page names there — is not) direct, **every other connection to the shell's refusing proxy**, no
+  fallback (keep the script a fixed string that cannot throw: Chromium goes DIRECT when a PAC script fails) (loopback is never proxied: the dev server and the chat server stay
   direct). Adding a web host to the app page's CSP means adding it here too — the app's own page reaches
   nothing else on the web from its session (main's server calls use Node's fetch, not this session);
 - `servePluginFiles` answers 404 until the proxy is set, and for the whole run if it could not be.
@@ -75,7 +76,8 @@ window):
 After the guard: no connection or datagram leaves the computer; the CSP still holds fetch, XHR, WebSocket,
 EventSource, beacon, image, script, style, font, media, preload, prefetch; the sandbox and the navigation lock hold
 popups, forms, top and own navigation; service workers throw. `<link rel=preconnect>` never connects in Electron
-(its network hints handler only emits the session's `preconnect` event).
+(its network hints handler only emits the session's `preconnect` event). Not observed even without any guard (the
+positive control): ICE over TCP to a page-named candidate, and an mDNS query for a page-named `.local` candidate.
 
 **Not protected (honestly), measured**: (1) **DNS** — a `<link rel=dns-prefetch>` name and the TURN / STUN server
 names of an `RTCPeerConnection` are looked up by Chromium's resolver (the proxy and the WebRTC policy apply after
@@ -91,7 +93,8 @@ Tests: `client/tests/frame-leak-electron.test.ts` (real Electron, `tests/frame-l
 `acb-plugin://` server and CSP in an iframe as `PluginFrame` makes it, the app's web preferences and window guards;
 catchers by name through `host-rules`, by loopback and LAN address, UDP, the mDNS group, and a DNS-over-HTTPS
 server the resolver is pointed at, with a positive control per session; macOS half of CI) — each part
-mutation-checked: without the WebRTC policy, UDP to every address; without the proxy, TURN over TCP by name;
+mutation-checked, with a positive control (the same page on a session without guards reaches the UDP and TCP
+catchers and the resolver): without the WebRTC policy, UDP to every address; without the proxy, TURN over TCP by name;
 without the wait, the page served before the proxy. The same file measures the room prototype (see
 「自分専用の画面」): loopback at most, the same DNS names; without WebRTC constructors, only the dns-prefetch name.
 
