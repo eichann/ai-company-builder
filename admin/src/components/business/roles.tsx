@@ -27,8 +27,8 @@ export function RolesSection({ pluginId, members, nameOf }: {
   if (!view || view.roles.length === 0) return null
   return (
     <section className="space-y-3" aria-label="役割">
-      <h3 className="flex items-center gap-2 text-sm font-medium"><IdentificationBadge size={14} />役割</h3>
-      <p className="text-xs text-muted-foreground">
+      <h3 className="flex items-center gap-2 text-body font-medium"><IdentificationBadge size={14} />役割</h3>
+      <p className="text-small text-muted-foreground">
         この業務で決まった仕事をする人（承認する人など）を、役割ごとに選びます。案件ごとに別の人にしたいときは、アプリの案件から変えられます。
         誰も選ばないと、その役割の承認は管理者にお願いが届きます。本人・部署の管理役・管理者は最初から決まっています。
       </p>
@@ -38,8 +38,8 @@ export function RolesSection({ pluginId, members, nameOf }: {
       ))}
       {view.overrides.length > 0 && (
         <div className="space-y-1">
-          <h4 className="text-xs text-muted-foreground">案件ごとに変えているもの</h4>
-          <ul className="space-y-0.5 text-sm">
+          <h4 className="text-small text-muted-foreground">案件ごとに変えているもの</h4>
+          <ul className="space-y-0.5 text-body">
             {view.overrides.map((o) => (
               <li key={`${o.role}:${o.bundleId}`}>
                 {o.title ?? '（見られない案件）'}：{labelOf(view, o.role)} = {o.userIds.map(nameOf).join('、') || '（なし）'}
@@ -49,7 +49,7 @@ export function RolesSection({ pluginId, members, nameOf }: {
         </div>
       )}
       {view.history.length > 0 && (
-        <details className="text-xs text-muted-foreground">
+        <details className="text-small text-muted-foreground">
           <summary>変えた記録</summary>
           <ul className="mt-1 space-y-0.5">
             {view.history.map((h, i) => (
@@ -89,13 +89,13 @@ function RoleHolders({ pluginId, role, members, onSaved }: {
     }
   }
   return (
-    <fieldset className="space-y-1 rounded-md border p-3" aria-label={role.label}>
-      <legend className="px-1 text-sm">{role.label}</legend>
-      {role.description && <p className="text-xs text-muted-foreground">{role.description}</p>}
-      {role.userIds.length === 0 && <p role="status" className="text-xs text-warning">まだ誰も選ばれていません。</p>}
+    <fieldset className="space-y-1 rounded-control border p-3" aria-label={role.label}>
+      <legend className="px-1 text-body">{role.label}</legend>
+      {role.description && <p className="text-small text-muted-foreground">{role.description}</p>}
+      {role.userIds.length === 0 && <p role="status" className="text-small text-warning">まだ誰も選ばれていません。</p>}
       <div className="grid gap-1 sm:grid-cols-2">
         {members.map((m) => (
-          <label key={m.userId} className="flex items-center gap-2 text-sm">
+          <label key={m.userId} className="flex items-center gap-2 text-body">
             <input type="checkbox" checked={userIds.includes(m.userId)}
               onChange={(e) => setUserIds(e.target.checked ? [...userIds, m.userId] : userIds.filter((x) => x !== m.userId))} />
             {m.name || m.email || '（メンバー）'}

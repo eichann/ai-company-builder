@@ -26,8 +26,8 @@ export function StepRunsSection({ pluginId }: { pluginId: string }) {
   if (steps.length === 0) return null
   return (
     <section className="space-y-3" aria-label="手順の始め方と置き場所">
-      <h3 className="flex items-center gap-2 text-sm font-medium"><Play size={14} />手順の始め方と置き場所</h3>
-      <p className="text-xs text-muted-foreground">
+      <h3 className="flex items-center gap-2 text-body font-medium"><Play size={14} />手順の始め方と置き場所</h3>
+      <p className="text-small text-muted-foreground">
         「自動で始める」にすると、商談の議事録を読んだあと、担当者の PC の AI がこの手順を始めます（1日の自動の上限に数えます）。
         自動で始めたときは、外に送る道具やネットで調べる道具は使いません。メールは下書きまでで、送るのは担当者です。
         AI が作ったものは、担当者だけのフォルダ（部署のフォルダの中の .personal）の、下のフォルダに置きます。ほかの場所には保存しません。
@@ -60,20 +60,20 @@ function StepRun({ pluginId, step, onSaved }: { pluginId: string; step: Step; on
     }
   }
   return (
-    <fieldset className="space-y-2 rounded-md border p-3" aria-label={step.label}>
-      <legend className="px-1 text-sm">{step.label}</legend>
+    <fieldset className="space-y-2 rounded-control border p-3" aria-label={step.label}>
+      <legend className="px-1 text-body">{step.label}</legend>
       {step.start === 'person' ? (
-        <label className="flex items-center gap-2 text-sm">
+        <label className="flex items-center gap-2 text-body">
           始め方
           <select aria-label={`${step.label}の始め方`} disabled={busy} value={step.autoStart ? 'auto' : 'button'}
             onChange={(e) => void save({ autoStart: e.target.value === 'auto' }, '始め方')}
-            className="rounded-md border bg-background px-2 py-1 text-sm">
+            className="rounded-control border bg-background px-2 py-1 text-body">
             <option value="button">ボタンで始める</option>
             <option value="auto">自動で始める</option>
           </select>
         </label>
       ) : (
-        <p className="text-xs text-muted-foreground">この手順は、もともと自動で始まります。</p>
+        <p className="text-small text-muted-foreground">この手順は、もともと自動で始まります。</p>
       )}
       <div className="flex items-center gap-2">
         <Input aria-label={`${step.label}の置き場所`} placeholder={step.deliverableFolder ?? ''} value={folder}
@@ -81,8 +81,8 @@ function StepRun({ pluginId, step, onSaved }: { pluginId: string; step: Step; on
         <Button size="sm" disabled={busy || !valid || trimmed === (step.deliverableFolderChosen ?? '')}
           onClick={() => void save({ deliverableFolder: trimmed === '' ? null : trimmed }, '置き場所')}>保存</Button>
       </div>
-      <p className="text-xs text-muted-foreground">いまの置き場所：（部署のフォルダ）/.personal/{step.deliverableFolder}/</p>
-      {!valid && <p role="alert" className="text-xs text-destructive">フォルダの名前は1つだけ書きます（/ や空白は使えません。. で始めることもできません）。</p>}
+      <p className="text-small text-muted-foreground">いまの置き場所：（部署のフォルダ）/.personal/{step.deliverableFolder}/</p>
+      {!valid && <p role="alert" className="text-small text-destructive">フォルダの名前は1つだけ書きます（/ や空白は使えません。. で始めることもできません）。</p>}
     </fieldset>
   )
 }
