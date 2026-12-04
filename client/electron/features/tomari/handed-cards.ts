@@ -8,7 +8,7 @@
 import { storedMirroredCards, type StoredAppCards } from '../../../shared/app-card-kinds'
 import type { ChatSession } from '../../../shared/chat-history'
 import { tomariHandedSession } from '../../../shared/tomari-asked'
-import { TOMARI_HANDED_CARDS_MESSAGES, type TomariHandedCards } from '../../../shared/tomari-handed-cards'
+import { TOMARI_HANDED_CARDS_MESSAGES, TOMARI_HANDED_CARDS_REQUESTS, type TomariHandedCards } from '../../../shared/tomari-handed-cards'
 import type { TomariStore } from './store'
 
 export interface TomariHandedCardsDeps {
@@ -26,7 +26,9 @@ export function createTomariHandedCards(deps: TomariHandedCardsDeps) {
       const view = deps.store.read(companyId)
       if (!view) return {}
       const out: Record<string, TomariHandedCards> = {}
-      for (const request of view.state.requests) {
+      // Only requests not over yet (済みました is the member's done): a list of hundreds never means hundreds of reads.
+      const open = view.state.requests.filter(r => r.state !== 'done').slice(-TOMARI_HANDED_CARDS_REQUESTS)
+      for (const request of open) {
         const sessionId = tomariHandedSession(request.handoff)
         if (!sessionId || request.handoff?.status === 'gone') continue
         let session: ChatSession | null = null

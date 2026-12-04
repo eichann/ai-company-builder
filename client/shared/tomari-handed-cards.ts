@@ -26,6 +26,8 @@ export interface TomariHandedCards {
 
 /** How far back in a handed consultation the cards are looked for (its latest replies). */
 export const TOMARI_HANDED_CARDS_MESSAGES = 20
+/** At most this many requests not over yet are looked at, the latest first (each is one history read). */
+export const TOMARI_HANDED_CARDS_REQUESTS = 30
 
 export const TOMARI_HANDED_CARDS_WORDS = Object.freeze({
   others: (n: number) => `ほかに確かめてほしいカードが${n}件あります。相談を開いて押してください。`,

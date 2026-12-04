@@ -12,6 +12,7 @@ import {
 import { TomariAskedPanel, TomariSinceLines } from '../components/TomariAskedPanel'
 import { TomariLineAbout } from '../components/TomariLineAbout'
 import { TOMARI_HANDED_CARDS_WORDS, type TomariHandedCards } from '../../../../shared/tomari-handed-cards'
+import { appCardKindOf } from '../../../../shared/app-card-kinds'
 import { tomariLineRef, tomariSummaryText } from '../../../../shared/tomari-handoff'
 
 interface Input {
@@ -185,7 +186,8 @@ export function useTomariAsked({ companyId, scope, shown, live, openConsultation
     if (!found || !drawCard) return null
     return (
       <div data-tomari-cards={requestId} className="mb-1.5 ml-2 mr-1 flex flex-col gap-1.5">
-        {found.parts.map(part => drawCard(part, part.id))}
+        {/* Main hands only mirrorable kinds; checked here too, so nothing else is ever drawn outside its consultation. */}
+        {found.parts.filter(part => appCardKindOf(part.type)?.mirrorable).map(part => drawCard(part, part.id))}
         {found.others > 0 && (
           <p data-tomari-cards-others className="flex items-center gap-2 text-caption font-normal text-text-muted">
             {TOMARI_HANDED_CARDS_WORDS.others(found.others)}

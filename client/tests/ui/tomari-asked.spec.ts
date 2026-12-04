@@ -193,6 +193,8 @@ test('a handed consultation\'s mirrorable card is drawn under its row by the cha
   await asked(page).getByRole('button', { name: 'ほかに 7 件' }).click()
   const meeting = rows(page).filter({ hasText: '会議の準備' })
   await expect(meeting.locator('[data-drawn-card="data-approval"]')).toHaveCount(1)
+  // A part of a kind not mirrorable is never drawn here, whatever main handed.
+  await expect(meeting.locator('[data-drawn-card]')).toHaveCount(1)
   await expect(meeting.locator('[data-tomari-cards-others]')).toContainText('ほかに確かめてほしいカードが1件あります')
   await meeting.locator('[data-tomari-cards-others]').getByRole('button', { name: '［開く］' }).click()
   await expect(page.locator('#opened')).toHaveText('s-meeting#m-cards')

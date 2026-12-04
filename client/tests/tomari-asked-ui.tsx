@@ -63,7 +63,7 @@ installElectronAPI({
   getTomariAsked: async () => view(),
   getHandedConsultations: async () => items.flatMap(i => (i.handoff?.sessionId ? [i.handoff.sessionId] : [])),
   // Stage 2c: 会議の準備's consultation shows an approval card (mirrorable) and one other card waiting in its latest reply.
-  getTomariHandedCards: async () => ({ 'q-meeting': { sessionId: 's-meeting', messageId: 'm-cards', parts: [{ type: 'data-approval', id: 'approval-a1', data: { id: 'a1' } }], others: 1 } }),
+  getTomariHandedCards: async () => ({ 'q-meeting': { sessionId: 's-meeting', messageId: 'm-cards', parts: [{ type: 'data-approval', id: 'approval-a1', data: { id: 'a1' } }, { type: 'data-settle-proposal', id: 'settle-proposal-x', data: { id: 'x' } }], others: 1 } }),
   onTomariChanged: changed.subscribe,
   // task-0000ff: not readable for the member now. task-0000aa: the settle card's record.
   getConsultationTopics: async (_c, ids) => ({ success: true, topics: Object.fromEntries(ids.map(id => [id, id === 'task-0000aa' ? { own: { id, title: '見積書を送る', thing: 'task', typeLabel: null, kindName: 'やること' }, bundle: null } : null])) }) as never,
