@@ -222,3 +222,19 @@ test('a memo line fixed in place goes to the session that goes on, once', async 
   assert.match(first.text, /金曜の朝に見直す/)
   assert.doesNotMatch(w.turn('S1', 'm3').text, /金曜の朝/)
 })
+
+test('「返事の形」 starts リッチ (also for a conversation from before, which kept no choice), and ふつう chosen stays after a restart', async () => {
+  const w = await world()
+  assert.equal(w.session.session('co1', w.id)!.replyStyle, 'rich')
+  w.save([['m1', 'user', 'こんにちは']])
+  assert.equal(w.session.session('co1', w.id)!.replyStyle, 'rich')
+  const current = w.session.session('co1', w.id)!
+  const { replyStyle: _rich, ...plain } = current
+  void _rich
+  assert.equal(w.session.save('co1', plain).status, 'saved')
+  assert.equal(w.session.session('co1', w.id)!.replyStyle, undefined)
+  assert.equal(w.save([['m1', 'user', 'こんにちは'], ['m2', 'user', 'まだふつう']]).status, 'saved')
+  assert.equal(w.session.session('co1', w.id)!.replyStyle, undefined)
+  assert.equal(w.session.save('co1', { ...w.session.session('co1', w.id)!, replyStyle: 'rich' }).status, 'saved')
+  assert.equal(w.session.session('co1', w.id)!.replyStyle, 'rich')
+})

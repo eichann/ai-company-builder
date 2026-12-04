@@ -409,7 +409,7 @@ export function createTomariStore(deps: TomariStoreDeps) {
        * messages and the draft as given; a retired session is never stored again (null instead). The compactions and the
        * retired sessions are this store's own and stay.
        */
-      saveConversation(next: { messages: readonly TomariMessage[]; draft: string; agentSession: AgentSession | null }): boolean {
+      saveConversation(next: { messages: readonly TomariMessage[]; draft: string; agentSession: AgentSession | null; plainReplies?: boolean }): boolean {
         return change(at, 'conversation', e => {
           const c = e.conversation.value
           const agentSession = next.agentSession && !c.retiredSessions.includes(next.agentSession.id) ? next.agentSession : null
@@ -417,7 +417,9 @@ export function createTomariStore(deps: TomariStoreDeps) {
           const shown = new Set(next.messages.map(m => m.id))
           const linesAdded = c.messages.filter(m => m.appLine === true && !shown.has(m.id))
           const messages = linesAdded.length ? [...next.messages, ...linesAdded] : next.messages
-          const read = readTomariConversation({ ...c, version: 1, messages, draft: next.draft, agentSession })
+          const { plainReplies: _was, ...rest } = c
+          void _was
+          const read = readTomariConversation({ ...rest, version: 1, messages, draft: next.draft, agentSession, ...(next.plainReplies ? { plainReplies: true } : {}) })
           if (!read.ok || read.newer) return false
           e.conversation = { ...e.conversation, value: read.value }
           return true

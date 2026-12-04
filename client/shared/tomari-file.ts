@@ -156,6 +156,11 @@ export interface TomariConversation {
   nextTurn: { fresh: boolean; handMemo: boolean }
   /** Words said at or before this time (this PC's ms) are never passed to the AI again (「忘れて」); null = none. */
   forgottenUpTo: number | null
+  /**
+   * The member switched 「返事の形」 to ふつう here; absent = リッチ, as a new consultation starts (`shared/reply-style.ts`).
+   * Stored only for ふつう so a file from before (which kept no choice at all) reads as リッチ.
+   */
+  plainReplies?: true
 }
 
 export const emptyTomariConversation = (): TomariConversation => ({
@@ -333,7 +338,7 @@ function decodeConversation(raw: unknown): TomariRead<TomariConversation> {
   const v = version(raw.version)
   if (v === null) return { ok: false }
   const newer = v > TOMARI_FILE_VERSION
-  const { version: _v, messages: ms, agentSession: as, draft: d, compactions: cs, retiredSessions: rs, nextTurn: nt, forgottenUpTo: fu, ...extra } = raw
+  const { version: _v, messages: ms, agentSession: as, draft: d, compactions: cs, retiredSessions: rs, nextTurn: nt, forgottenUpTo: fu, plainReplies: pr, ...extra } = raw
   void _v
   const messages = list(ms, readMessage, newer)
   const agentSession = readAgentSession(as)
@@ -343,9 +348,10 @@ function decodeConversation(raw: unknown): TomariRead<TomariConversation> {
   const nextTurn = nt === undefined ? { fresh: false, handMemo: false }
     : isObject(nt) && typeof nt.fresh === 'boolean' && typeof nt.handMemo === 'boolean' ? { fresh: nt.fresh, handMemo: nt.handMemo } : null
   const forgottenUpTo = fu === undefined ? null : timeOrNull(fu)
+  if (pr !== undefined && pr !== true) return { ok: false }
   if (!messages || new Set(messages.map(m => m.id)).size !== messages.length || agentSession === undefined || draft === undefined || !compactions
     || !retiredSessions || !nextTurn || forgottenUpTo === undefined) return { ok: false }
-  return { ok: true, value: { messages, agentSession, draft, compactions, retiredSessions, nextTurn, forgottenUpTo }, extra, newer }
+  return { ok: true, value: { messages, agentSession, draft, compactions, retiredSessions, nextTurn, forgottenUpTo, ...(pr ? { plainReplies: true as const } : {}) }, extra, newer }
 }
 
 /**
@@ -358,11 +364,11 @@ export function tomariStateJson(state: TomariState, extra: Record<string, unknow
 }
 
 export function tomariConversationJson(conversation: TomariConversation, extra: Record<string, unknown>): string {
-  const { messages, agentSession, draft, compactions, retiredSessions, nextTurn, forgottenUpTo } = conversation
+  const { messages, agentSession, draft, compactions, retiredSessions, nextTurn, forgottenUpTo, plainReplies } = conversation
   return JSON.stringify({
     ...extra, version: TOMARI_FILE_VERSION, messages, agentSession, draft,
     compactions: compactions.slice(-TOMARI_LIMITS.compactions), retiredSessions: retiredSessions.slice(-TOMARI_LIMITS.retiredSessions),
-    nextTurn, forgottenUpTo,
+    nextTurn, forgottenUpTo, ...(plainReplies ? { plainReplies } : {}),
   })
 }
 

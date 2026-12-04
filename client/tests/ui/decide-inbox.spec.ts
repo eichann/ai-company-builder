@@ -76,7 +76,7 @@ test('the switch turned off in the member\'s menu gives today\'s screens back at
   await expect(decideList(page)).toHaveCount(0)
   await expect(page.locator('[data-inbox-place="inbox"]')).toBeVisible()
   await expect(inboxPlace(page).locator('[data-inbox-waiting]')).toHaveText('1')
-  expect(await page.evaluate(() => localStorage.getItem('newInbox:demo'))).toBeNull()
+  expect(await page.evaluate(() => localStorage.getItem('newInbox:demo'))).toBe('off')
   await strip(page).locator('[data-destination="tasks"]').click()
   await expect(page.locator('[data-list-group]')).toHaveCount(0)
 
