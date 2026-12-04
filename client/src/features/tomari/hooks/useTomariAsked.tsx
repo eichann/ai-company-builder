@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from 'react'
+import { useCallback, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from 'react'
 import {
   TOMARI_ASKED_WORDS, tomariAskedRows, tomariAskedSummary, tomariNextYourTurnSession, tomariSinceLines, tomariSinceShown,
   type TomariAnswerResult, type TomariAskedRow, type TomariAskedView, type TomariLiveStatus,
@@ -7,7 +7,7 @@ import { useInterval } from '../../../shared/hooks/useInterval'
 import { useIpcEvent } from '../../../shared/hooks/useIpcEvent'
 import { useLatestRef } from '../../../shared/hooks/useLatestRef'
 import {
-  answerTomariAsked, askTomariSummary, clearTomariAsked, getTomariHandedCards, getHandedConsultations, getTomariAsked, observeTomariHandoff, readAskedRecordTitles, subscribeTomari, tomariCardAnswered, type TomariAskedReads, type TomariAskedWrites,
+  answerTomariAsked, askTomariSummary, clearTomariAsked, getTomariHandedCards, subscribeConsultationSaves, getHandedConsultations, getTomariAsked, observeTomariHandoff, readAskedRecordTitles, subscribeTomari, tomariCardAnswered, type TomariAskedReads, type TomariAskedWrites,
 } from '../api'
 import { TomariAskedPanel, TomariSinceLines } from '../components/TomariAskedPanel'
 import { TomariLineAbout } from '../components/TomariLineAbout'
@@ -182,21 +182,17 @@ export function useTomariAsked({ companyId, scope, shown, live, openConsultation
 
   // A handed consultation saved (a card came, or went with a deletion): its cards are read again, once per burst of saves.
   const handedNow = handed && handed.scope === scope ? handed.ids : null
-  useEffect(() => {
-    if (!drawCard || !companyId || !scope || !shown || !handedNow?.size) return undefined
-    const source = reads ?? window.electronAPI
+  const cardTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
+  const savesOf = useCallback((listener: (sessionId: string) => void) => (companyId ? subscribeConsultationSaves(companyId, listener, reads) : undefined), [companyId, reads])
+  useIpcEvent(savesOf, (sessionId: string) => {
+    if (!companyId || !scope || !handedNow?.has(sessionId)) return
     const c = companyId
     const k = scope
-    let timer: ReturnType<typeof setTimeout> | undefined
-    const stop = source.onChatHistoryChanged(change => {
-      if (change.companyId !== c || !(change.sessionId && handedNow.has(change.sessionId)) && !(change.deletedSessionId && handedNow.has(change.deletedSessionId))) return
-      clearTimeout(timer)
-      timer = setTimeout(() => {
-        void getTomariHandedCards(c, reads).then(found => { if (onScreen.current === k) setCards({ scope: k, cards: found }) })
-      }, 400)
-    })
-    return () => { clearTimeout(timer); stop() }
-  }, [drawCard, companyId, scope, shown, handedNow, reads, onScreen])
+    clearTimeout(cardTimer.current)
+    cardTimer.current = setTimeout(() => {
+      void getTomariHandedCards(c, reads).then(found => { if (onScreen.current === k) setCards({ scope: k, cards: found }) })
+    }, 400)
+  }, !!drawCard && !!companyId && shown)
   const cardsNow = cards && cards.scope === scope ? cards.cards : null
   const rowExtra = useCallback((requestId: string): ReactNode => {
     const found = cardsNow?.[requestId]

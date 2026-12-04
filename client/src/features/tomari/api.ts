@@ -134,6 +134,16 @@ export async function askTomariSummary(companyId: string, conversationId: string
   } catch { return { ok: false, reason: 'not-pressed' } }
 }
 
+/** A consultation of this company saved or was deleted (its history): the session's id, for the cards handed consultations show. */
+export function subscribeConsultationSaves(companyId: string, listener: (sessionId: string) => void, reads: Pick<TomariAskedReads, 'onChatHistoryChanged'> = window.electronAPI): () => void {
+  let active = true
+  const stop = reads.onChatHistoryChanged(change => {
+    const id = change.sessionId ?? change.deletedSessionId
+    if (active && change.companyId === companyId && id) listener(id)
+  })
+  return () => { active = false; stop?.() }
+}
+
 /** The cards handed consultations show now (stage 2c); {} when none or not readable. */
 export async function getTomariHandedCards(companyId: string, reads: TomariAskedReads = window.electronAPI): Promise<Record<string, TomariHandedCards>> {
   try { return (await reads.getTomariHandedCards(companyId)) ?? {} } catch { return {} }
