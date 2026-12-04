@@ -202,6 +202,13 @@ export function createOutsidePolls(deps: OutsidePollDeps) {
 
 export type OutsidePolls = ReturnType<typeof createOutsidePolls>
 
+/**
+ * How much earlier than its `every` a poll may run: its last run is stamped when it ended, a little after its tick began,
+ * so a 5-minute poll on a 5-minute clock fell just short at the next tick and ran every 10 (seen 2026-12-04). Less than
+ * a tick, so a poll never runs twice within one `every` by more than this.
+ */
+const POLL_EARLY_MS = 30_000
+
 /** A declared poll the clock may run: when it last ran (null: never) and its `every`. */
 export interface DuePoll { key: string; poll: string; lastPolledAt: string | null; everyMinutes: number }
 
@@ -212,7 +219,7 @@ export interface DuePoll { key: string; poll: string; lastPolledAt: string | nul
 export function pickDuePolls<T extends DuePoll>(polls: readonly T[], nowMs: number, limit: number): T[] {
   const waited = (p: DuePoll) => (p.lastPolledAt === null ? Number.POSITIVE_INFINITY : nowMs - Date.parse(p.lastPolledAt))
   return polls
-    .filter(p => p.lastPolledAt === null || waited(p) >= p.everyMinutes * 60_000)
+    .filter(p => p.lastPolledAt === null || waited(p) >= p.everyMinutes * 60_000 - POLL_EARLY_MS)
     .sort((a, b) => waited(b) - waited(a) || (a.key < b.key ? -1 : a.key > b.key ? 1 : 0))
     .slice(0, limit)
 }
