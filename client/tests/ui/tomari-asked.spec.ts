@@ -196,6 +196,9 @@ test('a handed consultation\'s mirrorable card is drawn under its row by the cha
   // A part of a kind not mirrorable is never drawn here, whatever main handed.
   await expect(meeting.locator('[data-drawn-card]')).toHaveCount(1)
   await expect(meeting.locator('[data-tomari-cards-others]')).toContainText('ほかに確かめてほしいカードが1件あります')
+  // The consultation saved a new card: it shows here without any change of とまり.
+  await page.evaluate(() => (window as unknown as { __acbHandedCardCame: () => void }).__acbHandedCardCame())
+  await expect(meeting.locator('[data-drawn-card="data-approval"]')).toHaveCount(2)
   await meeting.locator('[data-tomari-cards-others]').getByRole('button', { name: '［開く］' }).click()
   await expect(page.locator('#opened')).toHaveText('s-meeting#m-cards')
   expectNoPageErrors(state)

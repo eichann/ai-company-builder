@@ -79,7 +79,7 @@ export async function continueTomari(companyId: string, conversationId: string, 
 }
 
 // 「頼んだこと」 above the inbox (piece T12, features/tomari/asked-ipc.ts): main window only, where とまり is shown.
-export type TomariAskedReads = ElectronPort<'getTomariAsked' | 'onTomariChanged' | 'getConsultationTopics' | 'getHandedConsultations' | 'getTomariHandedCards'>
+export type TomariAskedReads = ElectronPort<'getTomariAsked' | 'onTomariChanged' | 'getConsultationTopics' | 'getHandedConsultations' | 'getTomariHandedCards' | 'onChatHistoryChanged'>
 export type TomariAskedWrites = ElectronPort<'markOwnWords' | 'answerTomariAsked' | 'askTomariSummary' | 'tomariCardAnswered' | 'tomariClearAsked' | 'observeTomariHandoff'>
 
 /** The member's 「頼んだこと」 in this company (null: とまり not shown, or not readable now). */

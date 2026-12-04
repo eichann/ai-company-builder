@@ -1357,7 +1357,8 @@ Files, research, Skills and browser work go from とまり to an ordinary consul
   row, the cards its handed consultation shows, read from that consultation's stored history each time
   (`features/tomari/handed-cards.ts`, `tomari:handedCards`, main window, where とまり is shown; requests not 済みました, the
   latest 30; each consultation's latest 20 messages; a hand-off still waiting or known gone is not read; cards of this
-  company only; the screen draws a part only of a mirrorable kind too). Only kinds declared **`mirrorable`**
+  company only; the screen draws a part only of a mirrorable kind too; read again on each change of とまり and on each
+  save or deletion of a handed consultation's history, `chatHistory:changed`, once per burst). Only kinds declared **`mirrorable`**
   (`AppCardKind.mirrorable`, code only) are handed to the screen, as reply parts, and drawn by the chat's own drawing
   (`appCardElement`, handed in by AppShell as `drawCard`): the same component, IPC, session and server check, and the card
   still belongs to the consultation it came in. Declared today for the approval card only: its press is serialised and

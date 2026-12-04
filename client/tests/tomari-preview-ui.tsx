@@ -118,7 +118,7 @@ const screen: TomariScreenPort = { setTomariOnScreen: async companyId => { calls
 const asked: { reads: TomariAskedReads; writes: TomariAskedWrites } = {
   reads: {
     getTomariAsked: async () => ({ conversationId: ID, items: [], lastClosedAt: null, summaries: (session.messages.some(m => m.id === 'ts-msg-g') ? {} : { 'msg-g': 2 }) as Record<string, number> }),
-    onTomariChanged: reads.onTomariChanged, getConsultationTopics: reads.getConsultationTopics, getHandedConsultations: async () => [], getTomariHandedCards: async () => ({}),
+    onTomariChanged: reads.onTomariChanged, getConsultationTopics: reads.getConsultationTopics, getHandedConsultations: async () => [], getTomariHandedCards: async () => ({}), onChatHistoryChanged: () => () => {},
   },
   writes: {
     markOwnWords: async () => ({ mark: 'mark-summary' }),

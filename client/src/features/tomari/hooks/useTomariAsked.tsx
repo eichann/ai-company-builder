@@ -1,4 +1,4 @@
-import { useCallback, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from 'react'
 import {
   TOMARI_ASKED_WORDS, tomariAskedRows, tomariAskedSummary, tomariNextYourTurnSession, tomariSinceLines, tomariSinceShown,
   type TomariAnswerResult, type TomariAskedRow, type TomariAskedView, type TomariLiveStatus,
@@ -180,6 +180,23 @@ export function useTomariAsked({ companyId, scope, shown, live, openConsultation
     if (row.clearable) onClear(row.id)
   }, [openConsultation, onClear])
 
+  // A handed consultation saved (a card came, or went with a deletion): its cards are read again, once per burst of saves.
+  const handedNow = handed && handed.scope === scope ? handed.ids : null
+  useEffect(() => {
+    if (!drawCard || !companyId || !scope || !shown || !handedNow?.size) return undefined
+    const source = reads ?? window.electronAPI
+    const c = companyId
+    const k = scope
+    let timer: ReturnType<typeof setTimeout> | undefined
+    const stop = source.onChatHistoryChanged(change => {
+      if (change.companyId !== c || !(change.sessionId && handedNow.has(change.sessionId)) && !(change.deletedSessionId && handedNow.has(change.deletedSessionId))) return
+      clearTimeout(timer)
+      timer = setTimeout(() => {
+        void getTomariHandedCards(c, reads).then(found => { if (onScreen.current === k) setCards({ scope: k, cards: found }) })
+      }, 400)
+    })
+    return () => { clearTimeout(timer); stop() }
+  }, [drawCard, companyId, scope, shown, handedNow, reads, onScreen])
   const cardsNow = cards && cards.scope === scope ? cards.cards : null
   const rowExtra = useCallback((requestId: string): ReactNode => {
     const found = cardsNow?.[requestId]

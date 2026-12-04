@@ -54,6 +54,13 @@ let items: TomariAskedItem[] = [
 let summaries: Record<string, number> = { 'msg-g': 2 }
 const view = (): TomariAskedView => ({ conversationId: TOMARI, items, lastClosedAt: now - 14 * 60 * MIN, summaries })
 const changed = emitter<{ companyId: string }>()
+// Stage 2c: the handed consultation's cards, and its history's saves (a new card comes with one).
+const handedParts: Array<{ type: string; id: string; data: unknown }> = [{ type: 'data-approval', id: 'approval-a1', data: { id: 'a1' } }, { type: 'data-settle-proposal', id: 'settle-proposal-x', data: { id: 'x' } }]
+const historyChanged = emitter<{ companyId: string; sessionId?: string }>()
+;(window as unknown as { __acbHandedCardCame: () => void }).__acbHandedCardCame = () => {
+  handedParts.push({ type: 'data-approval', id: 'approval-a2', data: { id: 'a2' } })
+  historyChanged.emit({ companyId: COMPANY, sessionId: 's-meeting' })
+}
 
 const summary = (id: string, title: string): ChatSessionSummary => ({ id, companyId: COMPANY, title, createdAt: new Date(now - 60 * MIN).toISOString(), updatedAt: new Date(now - MIN).toISOString(), messageCount: 2, preview: '', sent: true })
 
@@ -63,7 +70,8 @@ installElectronAPI({
   getTomariAsked: async () => view(),
   getHandedConsultations: async () => items.flatMap(i => (i.handoff?.sessionId ? [i.handoff.sessionId] : [])),
   // Stage 2c: 会議の準備's consultation shows an approval card (mirrorable) and one other card waiting in its latest reply.
-  getTomariHandedCards: async () => ({ 'q-meeting': { sessionId: 's-meeting', messageId: 'm-cards', parts: [{ type: 'data-approval', id: 'approval-a1', data: { id: 'a1' } }, { type: 'data-settle-proposal', id: 'settle-proposal-x', data: { id: 'x' } }], others: 1 } }),
+  getTomariHandedCards: async () => ({ 'q-meeting': { sessionId: 's-meeting', messageId: 'm-cards', parts: [...handedParts], others: 1 } }),
+  onChatHistoryChanged: historyChanged.subscribe,
   onTomariChanged: changed.subscribe,
   // task-0000ff: not readable for the member now. task-0000aa: the settle card's record.
   getConsultationTopics: async (_c, ids) => ({ success: true, topics: Object.fromEntries(ids.map(id => [id, id === 'task-0000aa' ? { own: { id, title: '見積書を送る', thing: 'task', typeLabel: null, kindName: 'やること' }, bundle: null } : null])) }) as never,
