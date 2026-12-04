@@ -25,6 +25,8 @@ export const TOMARI_CONSULTATIONS_MAX = 5
 export interface TomariConsultationsDeps {
   /** This company's consultations on this PC (no message bodies); throws or [] when they cannot be read. */
   summaries: (companyId: string) => readonly ChatSessionSummary[]
+  /** Read once before the list is asked (the consultations put away: their index). Fails → the tool says it cannot look now. */
+  summariesReady?: (companyId: string) => Promise<void>
 }
 
 const json = (v: unknown) => JSON.stringify(v)
@@ -82,7 +84,7 @@ export function createTomariConsultationsTool(deps: TomariConsultationsDeps, com
       // Not readable now: the same answer as nothing found.
       if (lineage.ids.length === 0) return json({ outsideNote: OUTSIDE_VALUE_NOTE, consultations: [] })
       let summaries: readonly ChatSessionSummary[] = []
-      try { summaries = deps.summaries(companyId) } catch { return json({ error: '相談の一覧を読めませんでした。' }) }
+      try { await deps.summariesReady?.(companyId); summaries = deps.summaries(companyId) } catch { return json({ error: '相談の一覧を読めませんでした。' }) }
       const found = consultationsOfMatter(summaries, recordId, lineage.ids)
       return json({
         outsideNote: OUTSIDE_VALUE_NOTE,

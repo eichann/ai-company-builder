@@ -407,6 +407,9 @@ installElectronAPI({
     : longHistory ? [{ id: 'long-history', companyId: 'preview-company', title: '長い相談（240件）', messageCount: 240, preview: '以上です。', createdAt: new Date(now).toISOString(), updatedAt: new Date(now).toISOString() }] as never
     : editHistory ? [{ id: 'edit-history', companyId: 'preview-company', title: '見積書の相談', topicRecordId: topicOn ? 'task-0000aa' : 'task-0000ed', messageCount: 4, preview: '単価を10月版にしました。', createdAt: new Date(now).toISOString(), updatedAt: new Date(now).toISOString() }] as never : [],
   searchChatSessions: async () => [],
+  searchArchivedChatSessions: async () => ({ hits: [], total: 0, complete: true }),
+  getArchivedChatSessionsAbout: async () => [],
+  archiveChatSessions: async () => [],
   // 「同じ件」 (memo 62): task-0000ee was made from task-0000aa's 件 (its origin lineage); every other record is alone.
   // Each ask is counted (`window.__acbLineageAsks`): a record with its own consultation is never walked.
   getRecordLineage: async (_company: string, id: string) => {

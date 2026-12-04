@@ -530,6 +530,8 @@ lifecycle.beforeQuit(() => notices.stop())
 registerNotificationsIpc(ipc, notices)
 
 // Local chat history and hand-off memos (features/chat-history).
+// What keeps a consultation from being put away, known once the AI turns are wired below (nothing is put away before).
+let archiveBlockedBy: (sessionId: string) => boolean = () => true
 startup.mark('main.servicesWired')
 let historyLoads = 0
 const chatHistory = wireChatHistory(ipc, {
@@ -541,6 +543,8 @@ const chatHistory = wireChatHistory(ipc, {
   onHandoffChanged: (companyId, sessionId) => conversationWindows.send('handoff:changed', { companyId, sessionId }),
   lifecycle,
   // The first company's history read from disk is a phase of its own on the startup timeline.
+  // Nothing an AI turn of this app runs in is put away (the member's ［しまう］ is offered only for closed ones).
+  mayArchive: (_companyId, sessionId) => !archiveBlockedBy(sessionId),
   onHistoryLoaded: (ms, sessions) => {
     if (historyLoads++ === 0) startup.mark('chatHistory.loaded', sessions)
     startup.call('chatHistory.load', ms)
@@ -743,16 +747,20 @@ const aiTurnClaims = createAiTurnClaims({
     }),
   },
 })
+// The archive guard (chat history, above): a consultation an AI turn of this app runs in is never put away.
+archiveBlockedBy = sessionId => aiTurnClaims.runsConversation(sessionId)
 
 // 「伝える」 (features/relay, chat-and-agents.md "Passing words to another consultation"): the one mouth. Targets are this
 // company's consultations in the history on this PC, never one a run of this app is in; offers go to the window that
 // shows the target (else the main window, which opens it). とまり's 「伝える」 (features/tomari/relay.ts) takes `relayMouth`.
 const relayTargets: RelayTargets = {
   consultations: companyId => {
+    // Live consultations only: words are never passed into one put away (archive memo, decision 3).
     try { return chatHistory.history.list(companyId).map(s => ({ id: s.id, title: s.title })) } catch { return null }
   },
   automatic: (_companyId, sessionId) => aiTurnClaims.runsConversation(sessionId),
   hasMessage: (companyId, sessionId, messageId) => {
+    // Read from the archive too (never brought back by it): a delivered message stays delivered after it is put away.
     try { return chatHistory.history.get(companyId, sessionId)?.messages.some(m => m.id === messageId) ?? false } catch { return false }
   },
 }
@@ -859,7 +867,8 @@ const tomariDesktop = createTomariDesktop({
   store: fileTomariNotifiedStore(path.join(userDataDir(), 'tomari-notified.json')),
 })
 tomariTurnMayNotify = companyId => { void tomariDesktop.changed(companyId) }
-const consultationTitle = (companyId: string, sessionId: string) => chatHistory.history.get(companyId, sessionId)?.title ?? null
+// Live or put away, without reading an archived body when the archive's index is read (many requests list titles).
+const consultationTitle = (companyId: string, sessionId: string) => chatHistory.history.titleOf(companyId, sessionId)
 const tomariConversationOf = (companyId: string) => { const userId = session.userId(); return userId ? tomariConversationId(userId, companyId) : null }
 // 「とまりのメモ」 at fixed times: the member's agent as a tool-less one-shot; record titles read with the session never stay.
 const tomariRecordReads = createRecordViewsApi({ baseUrl: getServerApiUrl, cookies: session.cookies })
@@ -950,12 +959,13 @@ const tomariNarrowing = tomariTurnNarrowing({
     insightsListProvider({ insights: c => insights.refreshNow(c) })(companyId),
     tomariRequestsProvider({ store: tomariStore, consultationTitle })(companyId),
     // 「あの件どうなった？」 (memo 62): the 件's consultation, found on demand (とまり follows only what it handed on).
-    tomariConsultationsProvider({ summaries: c => chatHistory.history.summaries(c) })(companyId),
+    // Consultations put away count (archive memo P2): live and archived together, then today's order.
+    tomariConsultationsProvider({ summaries: c => chatHistory.history.summariesWithArchived(c), summariesReady: c => chatHistory.history.archiveReady(c) })(companyId),
     // U3 (N10): the member's own calendar, ≤ 14 days, with the session; never `/me/calendar/today`.
     calendarUpcomingProvider({ upcoming: calendarApi.upcoming, account: session.userId })(companyId),
   ],
   relay: { relay: tomariRelay, store: tomariStore, consultationTitle },
-  handoff: { store: tomariStore, handoffs: tomariHandoffs, shown: c => tomariGate.shown(c), summaries: c => chatHistory.history.summaries(c) },
+  handoff: { store: tomariStore, handoffs: tomariHandoffs, shown: c => tomariGate.shown(c), summaries: c => chatHistory.history.summariesWithArchived(c), summariesReady: c => chatHistory.history.archiveReady(c) },
   // Stage 0-C (D-O7): the results of the consultations とまり handed on, by id, in a budget apart from search_consultations'.
   handedResults: {
     store: tomariStore, consultation: (c, id) => chatHistory.history.get(c, id),
@@ -1252,7 +1262,7 @@ lifecycle.beforeQuit(() => files.closeWatchers())
 registerReplyPagesIpc(ipc, {
   paths: allowedRoots,
   writeRefusal: absPath => privateFolderGuards.writeRefusal(absPath),
-  consultationTitle: (companyId, sessionId) => chatHistory.history.get(companyId, sessionId)?.title ?? null,
+  consultationTitle: (companyId, sessionId) => chatHistory.history.titleOf(companyId, sessionId),
 })
 
 // Setting a company folder up, and what this computer downloads

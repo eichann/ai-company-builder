@@ -97,12 +97,15 @@ contract.invoke chat-server:getInfo
 contract.invoke chat:hiddenClaim
 contract.invoke chat:hiddenStatus
 contract.invoke chat:markOwnWords
+contract.invoke chatHistory:archive
+contract.invoke chatHistory:archivedAbout
 contract.invoke chatHistory:deleteSession
 contract.invoke chatHistory:getSession
 contract.invoke chatHistory:getSummaries
 contract.invoke chatHistory:patchSession
 contract.invoke chatHistory:saveSession
 contract.invoke chatHistory:search
+contract.invoke chatHistory:searchArchived
 contract.invoke chatWindow:closeAll
 contract.invoke chatWindow:focus
 contract.invoke chatWindow:getContext
@@ -492,6 +495,7 @@ contract.type ElectronAPI.answerAppCommand = answerAppCommand: Invoke<'appComman
 contract.type ElectronAPI.answerCloseRequest = answerCloseRequest: Invoke<'app:closeResponse'>
 contract.type ElectronAPI.answerTomariAsked = answerTomariAsked: Invoke<'tomari:answer'>
 contract.type ElectronAPI.approveApproval = approveApproval: Invoke<'approvals:approve'>
+contract.type ElectronAPI.archiveChatSessions = archiveChatSessions: Invoke<'chatHistory:archive'>
 contract.type ElectronAPI.backupBeforeOverwrite = backupBeforeOverwrite: Invoke<'editor:backupBeforeOverwrite'>
 contract.type ElectronAPI.backupEdits = backupEdits: Invoke<'editor:backupEdits'>
 contract.type ElectronAPI.backupList = backupList: Invoke<'backup:list'>
@@ -563,6 +567,7 @@ contract.type ElectronAPI.getAiTurnStopConfirmed = getAiTurnStopConfirmed: Invok
 contract.type ElectronAPI.getApiKeyStatus = getApiKeyStatus: Invoke<'config:getApiKeyStatus'>
 contract.type ElectronAPI.getAppLinkServerOffer = getAppLinkServerOffer: Invoke<'appLink:serverOffer'>
 contract.type ElectronAPI.getApproval = getApproval: Invoke<'approvals:get'>
+contract.type ElectronAPI.getArchivedChatSessionsAbout = getArchivedChatSessionsAbout: Invoke<'chatHistory:archivedAbout'>
 contract.type ElectronAPI.getArchivedTasks = getArchivedTasks: Invoke<'tasks:archived'>
 contract.type ElectronAPI.getAuthMode = getAuthMode: Invoke<'config:getAuthMode'>
 contract.type ElectronAPI.getAutoTurnSettings = getAutoTurnSettings: Invoke<'aiTurns:settings'>
@@ -785,6 +790,7 @@ contract.type ElectronAPI.saveDocumentImage = saveDocumentImage: Invoke<'editor:
 contract.type ElectronAPI.saveOwnBrokerKey = saveOwnBrokerKey: Invoke<'brokerKeys:save'>
 contract.type ElectronAPI.saveReplyPage = saveReplyPage: Invoke<'replyPage:save'>
 contract.type ElectronAPI.saveTomariSession = saveTomariSession: Invoke<'tomari:saveSession'>
+contract.type ElectronAPI.searchArchivedChatSessions = searchArchivedChatSessions: Invoke<'chatHistory:searchArchived'>
 contract.type ElectronAPI.searchChatSessions = searchChatSessions: Invoke<'chatHistory:search'>
 contract.type ElectronAPI.searchRecords = searchRecords: Invoke<'recordViews:search'>
 contract.type ElectronAPI.selectDirectory = selectDirectory: Invoke<'dialog:selectDirectory'>
@@ -1067,12 +1073,15 @@ contract.type IpcInvokeChannels.'chat-server:getInfo' = 'chat-server:getInfo': {
 contract.type IpcInvokeChannels.'chat:hiddenClaim' = 'chat:hiddenClaim': { args: [startId: string, conversationId: string]; result: { message: string; topicRecordId?: string } | null }
 contract.type IpcInvokeChannels.'chat:hiddenStatus' = 'chat:hiddenStatus': { args: [startId: string, status: ChatWindowStatus | 'closed']; result: boolean }
 contract.type IpcInvokeChannels.'chat:markOwnWords' = 'chat:markOwnWords': { args: [companyId: string, conversationId: string, text: string]; result: { mark: string | null } }
+contract.type IpcInvokeChannels.'chatHistory:archive' = 'chatHistory:archive': { args: [companyId: string, sessionIds: string[]]; result: string[] }
+contract.type IpcInvokeChannels.'chatHistory:archivedAbout' = 'chatHistory:archivedAbout': { args: [companyId: string, recordIds: string[]]; result: ChatSessionSummary[] }
 contract.type IpcInvokeChannels.'chatHistory:deleteSession' = 'chatHistory:deleteSession': { args: [companyId: string, sessionId: string]; result: boolean }
 contract.type IpcInvokeChannels.'chatHistory:getSession' = 'chatHistory:getSession': { args: [companyId: string, sessionId: string]; result: ChatSession | null }
 contract.type IpcInvokeChannels.'chatHistory:getSummaries' = 'chatHistory:getSummaries': { args: [companyId: string]; result: ChatSessionSummary[] }
 contract.type IpcInvokeChannels.'chatHistory:patchSession' = 'chatHistory:patchSession': { args: [companyId: string, sessionId: string, patch: ChatMetadataPatch]; result: ChatSession | null }
 contract.type IpcInvokeChannels.'chatHistory:saveSession' = 'chatHistory:saveSession': { args: [companyId: string, session: ChatSession]; result: ChatSaveReceipt }
 contract.type IpcInvokeChannels.'chatHistory:search' = 'chatHistory:search': { args: [companyId: string, query: string]; result: string[] }
+contract.type IpcInvokeChannels.'chatHistory:searchArchived' = 'chatHistory:searchArchived': { args: [companyId: string, query: string]; result: ArchivedSearchResult | null }
 contract.type IpcInvokeChannels.'chatWindow:closeAll' = 'chatWindow:closeAll': { args: []; result: void }
 contract.type IpcInvokeChannels.'chatWindow:focus' = 'chatWindow:focus': { args: [sessionId: string]; result: boolean }
 contract.type IpcInvokeChannels.'chatWindow:getContext' = 'chatWindow:getContext': { args: []; result: ChatWindowContext | null }
@@ -1501,12 +1510,15 @@ main.handle chat-server:getInfo @ main.ts ()
 main.handle chat:hiddenClaim @ features/chat/hidden-starts.ts (startId: unknown, conversationId: unknown)
 main.handle chat:hiddenStatus @ features/chat/hidden-starts.ts (startId: unknown, status: unknown)
 main.handle chat:markOwnWords @ features/chat/own-words-ipc.ts (companyId: unknown, conversationId: unknown, text: unknown)
+main.handle chatHistory:archive @ features/chat-history/ipc.ts (companyId: string, sessionIds: string[])
+main.handle chatHistory:archivedAbout @ features/chat-history/ipc.ts (companyId: string, recordIds: string[])
 main.handle chatHistory:deleteSession @ features/chat-history/ipc.ts (companyId: string, sessionId: string)
 main.handle chatHistory:getSession @ features/chat-history/ipc.ts (companyId: string, sessionId: string)
 main.handle chatHistory:getSummaries @ features/chat-history/ipc.ts (companyId: string)
 main.handle chatHistory:patchSession @ features/chat-history/ipc.ts (companyId: string, sessionId: string, patch: ChatMetadataPatch)
 main.handle chatHistory:saveSession @ features/chat-history/ipc.ts (companyId: string, session: ChatSession)
 main.handle chatHistory:search @ features/chat-history/ipc.ts (companyId: string, query: string)
+main.handle chatHistory:searchArchived @ features/chat-history/ipc.ts (companyId: string, query: string)
 main.handle chatWindow:closeAll @ features/chat-windows/ipc.ts ()
 main.handle chatWindow:focus @ features/chat-windows/ipc.ts (sessionId: string)
 main.handle chatWindow:getContext @ features/chat-windows/ipc.ts ()
@@ -1840,6 +1852,8 @@ preload answerTomariAsked -> invoke tomari:answer($0, $1, $2, $3)
 preload answerTomariAsked : (companyId: string, requestId: string, words: string, markId: string) => Promise<TomariAnswerResult>
 preload approveApproval -> invoke approvals:approve($0, $1, $2, $3)
 preload approveApproval : (companyId: string, approvalId: string, hash: string, reason: string) => Promise<ApprovalResult>
+preload archiveChatSessions -> invoke chatHistory:archive($0, $1)
+preload archiveChatSessions : (companyId: string, sessionIds: string[]) => Promise<string[]>
 preload backupBeforeOverwrite -> invoke editor:backupBeforeOverwrite($0, $1)
 preload backupBeforeOverwrite : (rootPath: string, filePath: string) => Promise<EditorBackupResult>
 preload backupEdits -> invoke editor:backupEdits($0, $1, $2, $3)
@@ -1982,6 +1996,8 @@ preload getAppLinkServerOffer -> invoke appLink:serverOffer()
 preload getAppLinkServerOffer : () => Promise<{ server: string; } | null>
 preload getApproval -> invoke approvals:get($0, $1)
 preload getApproval : (companyId: string, approvalId: string) => Promise<ApprovalResult>
+preload getArchivedChatSessionsAbout -> invoke chatHistory:archivedAbout($0, $1)
+preload getArchivedChatSessionsAbout : (companyId: string, recordIds: string[]) => Promise<ChatSessionSummary[]>
 preload getArchivedTasks -> invoke tasks:archived($0, $1)
 preload getArchivedTasks : (companyId: string, cursor: ArchiveCursor) => Promise<ArchivedTasksResult>
 preload getAuthMode -> invoke config:getAuthMode()
@@ -2426,6 +2442,8 @@ preload saveReplyPage -> invoke replyPage:save($0, $1, $2, $3)
 preload saveReplyPage : (rootPath: string, todayFolder: string, consultation: ReplyPageConsultation, html: string) => Promise<ReplyPageSaveResult>
 preload saveTomariSession -> invoke tomari:saveSession($0, $1)
 preload saveTomariSession : (companyId: string, session: ChatSession) => Promise<ChatSaveReceipt>
+preload searchArchivedChatSessions -> invoke chatHistory:searchArchived($0, $1)
+preload searchArchivedChatSessions : (companyId: string, query: string) => Promise<ArchivedSearchResult | null>
 preload searchChatSessions -> invoke chatHistory:search($0, $1)
 preload searchChatSessions : (companyId: string, query: string) => Promise<string[]>
 preload searchRecords -> invoke recordViews:search($0, $1)

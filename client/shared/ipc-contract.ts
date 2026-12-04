@@ -28,7 +28,7 @@ import type { StartupRendererReport } from './startup-timeline'
 import type { ClaudeSignIn, ClaudeSignInResult } from './claude-sign-in'
 import type { VoiceCapabilities, VoiceDeviceList, VoiceEvent, VoiceInputAPI } from './voice-input'
 import type { VoicePromptSettings } from './voice-prompt'
-import type { ChatHistoryChange, ChatMetadataPatch, ChatSaveReceipt, ChatSession, ChatSessionSummary } from './chat-history'
+import type { ArchivedSearchResult, ChatHistoryChange, ChatMetadataPatch, ChatSaveReceipt, ChatSession, ChatSessionSummary } from './chat-history'
 import type { RelayOffer } from './relay'
 import type { RelayCardAnswer, RelayCardStatus } from './relay-card'
 import type { PermissionMode } from './permission-mode'
@@ -924,6 +924,12 @@ export interface IpcInvokeChannels {
   'chatHistory:saveSession': { args: [companyId: string, session: ChatSession]; result: ChatSaveReceipt }
   'chatHistory:patchSession': { args: [companyId: string, sessionId: string, patch: ChatMetadataPatch]; result: ChatSession | null }
   'chatHistory:deleteSession': { args: [companyId: string, sessionId: string]; result: boolean }
+  /** Puts these consultations away (「しまう」): the ids put away (a pinned one, one with a draft or a running one stays). */
+  'chatHistory:archive': { args: [companyId: string, sessionIds: string[]]; result: string[] }
+  /** The archived consultations matching the words (newest first, ≤ 50); null when a newer search from the same page replaced it. */
+  'chatHistory:searchArchived': { args: [companyId: string, query: string]; result: ArchivedSearchResult | null }
+  /** The archived consultations linked to these records (main topic or another link), newest first. */
+  'chatHistory:archivedAbout': { args: [companyId: string, recordIds: string[]]; result: ChatSessionSummary[] }
   'chat-server:getInfo': { args: []; result: ChatServerInfo | null }
   // 「本人の頼み」 (shared/own-words.ts): a mark for the words sent at the person's real press on this window, or null.
   'chat:markOwnWords': { args: [companyId: string, conversationId: string, text: string]; result: { mark: string | null } }
@@ -1352,6 +1358,9 @@ export interface ElectronAPI {
   flushChatSession: (...args: SyncArgs<'chatHistory:flushSession'>) => ChatSaveReceipt
   patchChatSession: Invoke<'chatHistory:patchSession'>
   deleteChatSession: Invoke<'chatHistory:deleteSession'>
+  archiveChatSessions: Invoke<'chatHistory:archive'>
+  searchArchivedChatSessions: Invoke<'chatHistory:searchArchived'>
+  getArchivedChatSessionsAbout: Invoke<'chatHistory:archivedAbout'>
   /** Change broadcasts (multi-tab sync). */
   onChatHistoryChanged: Subscribe<'chatHistory:changed'>
 

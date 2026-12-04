@@ -173,13 +173,22 @@ export interface ChatSessionSummary {
   aiOnly?: true
   /** The record an automatic 「AI の番」 was started about (from its first message), when it is one. */
   automaticRecordId?: string
+  /** Put away (「しまったもの」, chat-history-archive.ts): answered from the archive, not the live list. Opening it brings it back. */
+  archived?: true
+}
+
+/** What a search of the archive answers: the newest matches (≤ 50), how many there are, and whether it read to the end. */
+export interface ArchivedSearchResult {
+  hits: ChatSessionSummary[]
+  total: number
+  complete: boolean
 }
 
 export interface ChatHistoryChange {
   companyId: string
   /** The session that changed; absent when the whole company's history may have changed. */
   sessionId?: string
-  /** `save` = messages / draft (the writing tab already has them), `patch` = title, pin or AI session, `delete`. */
-  kind?: 'save' | 'patch' | 'delete'
+  /** `save` = messages / draft (the writing tab already has them), `patch` = title, pin or AI session, `delete`; `archive` / `restore` = consultations were put away or brought back (the list may have changed; no session id). */
+  kind?: 'save' | 'patch' | 'delete' | 'archive' | 'restore'
   deletedSessionId?: string
 }
