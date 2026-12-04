@@ -390,15 +390,15 @@ const NAV_METHODS = ['navanchor', 'navrefresh', 'navloc', 'navopen'] as const
 function navScript(tag: string, method: string): string {
   return `
 const T = r => 'https://d-' + r + '-${tag}.leak.test/'
-window.__ran = false
+// The page ran and armed its navigation (read before it starts: a frame being navigated answers no script).
+window.__ran = true
 setTimeout(() => {
-  window.__ran = true
   const m = ${JSON.stringify(method)}
   if (m === 'navanchor') { const a = document.createElement('a'); a.href = T(m); a.textContent = 'a'; document.body.appendChild(a); a.click() }
   if (m === 'navrefresh') { const e = document.createElement('meta'); e.httpEquiv = 'refresh'; e.content = '0;url=' + T(m); document.head.appendChild(e) }
   if (m === 'navloc') { try { location.href = T(m) } catch (e) {} }
   if (m === 'navopen') { try { window.open(T(m)) } catch (e) {} }
-}, 50)
+}, 600)
 `
 }
 
@@ -412,8 +412,9 @@ async function measure(read: () => Promise<Record<string, unknown> | null>, leav
   let r: Record<string, unknown> | null = null
   for (let i = 0; i < 150 && !(r && r.done); i++) { await wait(100); r = await Promise.race([read().catch(() => null), wait(1000).then(() => null)]) }
   stage += ' (page read)'
-  // ICE checks repeat for seconds; gathering and TURN allocation take a little.
-  await wait(4000)
+  // ICE checks repeat for seconds; gathering and TURN allocation take a little (4 s missed the control's ICE check
+  // to loopback once in four runs on a busy machine).
+  await wait(6000)
   const left = await Promise.race([leave().catch(e => String(e)), wait(2000).then(() => 'no answer')])
   await wait(2000)
   return { page: r, left }
@@ -485,12 +486,24 @@ async function placePluginDns(win: BrowserWindow) {
   const frame = await pluginFrame(win, 'dns.html')
   const out = await measureDns(async () => (await frame()?.executeJavaScript('window.__dns || null')) ?? null)
   names = []
-  await pluginFrame(win, 'static.html')
+  const staticFrame = await pluginFrame(win, 'static.html')
+  const staticShown = !!staticFrame()
   await wait(2500)
   const staticNames = [...names]
   const navNames: string[] = []
-  for (const m of NAV_METHODS) { names = []; await pluginFrame(win, `${m}.html`); await wait(2500); navNames.push(...names) }
-  return { ...out, staticNames, navNames }
+  const navRan: Record<string, unknown> = {}
+  for (const m of NAV_METHODS) {
+    names = []
+    const frame = await pluginFrame(win, `${m}.html`)
+    // The page records that it started its navigation; read until it says so (or 3 s).
+    for (let i = 0; i < 30 && navRan[m] !== true; i++) {
+      await wait(100)
+      navRan[m] = await Promise.race([frame()?.executeJavaScript('window.__ran').catch(() => null) ?? Promise.resolve(null), wait(1000).then(() => 'no answer')])
+    }
+    await wait(2500)
+    navNames.push(...names)
+  }
+  return { ...out, staticShown, staticNames, navNames, navRan }
 }
 
 const ROOM_PARTITION = 'acb-mine-prototype'

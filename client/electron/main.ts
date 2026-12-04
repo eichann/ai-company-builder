@@ -305,7 +305,7 @@ registerLocalFileScheme()
 // Web permissions: only what the app's own page uses (permission-policy.ts),
 // on every session, before any window exists.
 guardEverySession(appPages.page())
-// What a page's CSP does not hold on the app's session (WebRTC, DNS prefetch): closed before any window exists
+// What a page's CSP does not hold on the app's session (WebRTC; DNS prefetch is applyBlinkSettings' above): closed before any window exists
 // (app-session-exits.ts, plugin-frame.md "What leaves the computer"). A plugin's screen is served only once closed.
 const appSessionExitsClosed = closeAppSessionExits({ refusingProxy: startRefusingProxy })
 

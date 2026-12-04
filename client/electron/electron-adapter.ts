@@ -468,8 +468,8 @@ export function guardEverySession(page: AppPage): void {
  * elsewhere would silently drop these (tests/blink-settings-one-place.test.ts). Add a setting here, to the list.
  *
  * `dnsPrefetchingEnabled=false`: no page can make the system resolver look up a name of its choosing
- * through a DNS prefetch (`<link rel=dns-prefetch>` by any route, in the HTML or by script, a `Link:`
- * header, an anchor's prefetch). Blink checks this setting before every such lookup; a session proxy,
+ * through a DNS prefetch (`<link rel=dns-prefetch>` by any route, in the HTML or by script — measured; a
+ * `Link:` header's and an anchor's prefetch check the same setting in Blink's source). A session proxy,
  * the CSP or `X-DNS-Prefetch-Control: off` stop none of them (plugin-frame.md "What leaves the computer",
  * measured by tests/frame-leak-electron.test.ts with and without this switch). A hint only: pages load
  * the same; the in-app browser window loses the prefetch's head start (agent-browser.md "DNS prefetch").

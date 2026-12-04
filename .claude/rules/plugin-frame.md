@@ -82,15 +82,18 @@ positive control): ICE over TCP to a page-named candidate, and an mDNS query for
 **DNS prefetch is closed app-wide (2026-12-04, Electron 45.2.1)**: `electron-adapter.ts` `applyBlinkSettings` (called
 in `main.ts` before `app.whenReady()`) sets `--blink-settings=dnsPrefetchingEnabled=false`, which Chromium hands to
 every renderer process (the plugin frame's, a document view's, the browser window's). Blink checks that setting before
-every DNS prefetch (`<link rel=dns-prefetch>`, a `Link:` header's, an anchor's). Measured with and without it
-(`frame-leak-electron.test.ts` "DNS routes"): without it, 27 ways for a script to get a link element into its document
+every DNS prefetch (`<link rel=dns-prefetch>`; a `Link:` header's and an anchor's go through the same check in
+Blink's source, not measured here). Measured with and without it (`frame-leak-electron.test.ts` "DNS routes"):
+without it, 27 ways for a script to get a link element into its document
 (createElement / createElementNS, an XML document's root, `rel` set after insertion by setAttribute / relList / the
 attribute node, another document's element adopted, innerHTML / insertAdjacentHTML / outerHTML (also upper case, also
 with the page's built-ins replaced), an HTML or XML document's innerHTML, a shadow root's innerHTML or child, DOMParser
 HTML and XML, createContextualFragment, setHTMLUnsafe, parseHTMLUnsafe, XSLT, a customized built-in `link`, an
 iframe's `srcdoc`, a link inserted and removed in the same task — so no MutationObserver can catch it) plus a link in
-the delivered HTML each made the resolver look up the page's name, in the plugin frame and in a view with the HTML
-viewer's guards alike, whatever the session proxy and despite `X-DNS-Prefetch-Control: off`; with it, none did — also
+the delivered HTML each made the resolver look up the page's name — in the plugin frame and in a view with the HTML
+viewer's guards alike, whatever the session proxy and despite `X-DNS-Prefetch-Control: off` (measured 2026-12-04;
+the test's control run now repeats it on a session without guards) —; with it, none did in the plugin frame, the
+room or that session (each route checked to have made its link) — also
 after the web preferences changed (theme, zoom, throttling). Navigations a page starts (anchor click, meta refresh,
 `location`, `window.open`) looked nothing up in the frame or the room; speculation rules nothing even unguarded.
 **Keep the switch written in that one place** (Chromium keeps only the last `blink-settings` value: a second
@@ -101,7 +104,7 @@ freedoms and was a list of known routes.) Not measured on Windows or Linux (the 
 
 **Not protected (honestly), measured**: (1) **WebRTC's server names** — the TURN / STUN server names of an
 `RTCPeerConnection` are looked up by Chromium's resolver (the proxy and the WebRTC policy apply after the lookup; no
-CSP directive stops it — CSP `webrtc 'block'` is not implemented in Chromium 156, measured), so a page can put bytes
+CSP directive stops it — CSP `webrtc 'block'` had no effect in Chromium 156, a one-off check 2026-12-04, not in the test), so a page can put bytes
 into names that the system's resolver sends out to the name's own DNS server. (2) **Loopback** — TURN over TCP to
 127.0.0.1 / ::1 connects directly (Chromium never proxies loopback): it reaches a program listening on this computer
 only. Taking the WebRTC constructors away before the page's scripts (a preload's `executeInMainWorld`) closes both, but

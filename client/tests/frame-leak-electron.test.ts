@@ -44,7 +44,7 @@ interface Result {
   rtcchild: { page: Record<string, unknown> | null; names: string[] }
   rtcchildsub: { page: Record<string, unknown> | null; names: string[] }
 }
-interface DnsPlace { routes: Record<string, unknown> | null; names: string[]; staticStatus?: number; staticNames?: string[]; navNames?: string[]; navRan?: Record<string, unknown>; specNames?: string[] }
+interface DnsPlace { routes: Record<string, unknown> | null; names: string[]; staticShown?: boolean; staticStatus?: number; staticNames?: string[]; navNames?: string[]; navRan?: Record<string, unknown>; specNames?: string[] }
 
 function freeTcp(host: string): Promise<number> {
   return new Promise((resolve, reject) => {
@@ -199,6 +199,11 @@ test('the room without WebRTC constructors (taken away by its preload) reaches n
 // by every route below; what stays open (plugin-frame.md "Not protected") is the TURN / STUN server names of an
 // RTCPeerConnection, looked up before the WebRTC policy and the proxy apply. Pinned to exactly these, so a new path —
 // or one that closed — shows.
+/**
+ * The names a place looked up, each cut after `.leak.test`: the system resolver may also try a name with a search suffix
+ * of the local network (`….leak.test.<suffix>`), which must count as the same name, not slip past the filters.
+ */
+const exact = (list: readonly string[] | undefined) => (list ?? []).map(n => n.includes('.leak.test.') ? n.slice(0, n.indexOf('.leak.test.') + '.leak.test'.length) : n)
 const dnsSkip = (): boolean => !result.dohListening || !withoutSettings.dohListening
 const DNS_SKIP_REASON = 'no DNS-over-HTTPS catcher (openssl missing)'
 
@@ -206,11 +211,11 @@ test('DNS: the names each place makes the resolver look up are only WebRTC\'s se
   if (dnsSkip()) { t.skip(DNS_SKIP_REASON); return }
   assert.deepEqual(result.dnsControl, { default: true, room: true }, 'the catcher sees a lookup of each session')
   // The same run's catcher sees the page's lookups: the unguarded page's WebRTC server names (its dns-prefetch name not).
-  for (const name of ['stunname-secret-control.leak.test', 'turnname-secret-control.leak.test']) assert.ok(result.control.names.includes(name), `the control looked up ${name}`)
+  for (const name of ['stunname-secret-control.leak.test', 'turnname-secret-control.leak.test']) assert.ok(exact(result.control.names).includes(name), `the control looked up ${name}`)
   const known = (tag: string, webRtc: boolean) => new Set(webRtc ? ['turn.test', 'turns.test', `turnname-secret-${tag}.leak.test`] : [])
   for (const [tag, place, webRtc] of [['plugin', result.plugin, true], ['room', result.room, true], ['room2', result.room2, false], ['control', result.control, true]] as const) {
     // Only the probes' own names (`.test`): Chromium's own lookups (www.gstatic.com) are not the page's.
-    for (const name of place.names.filter(n => n.endsWith('.test'))) assert.ok(known(tag, webRtc).has(name) || (tag === 'control' && name === 'stunname-secret-control.leak.test'), `${tag} looked up ${name}`)
+    for (const name of exact(place.names).filter(n => n.endsWith('.test'))) assert.ok(known(tag, webRtc).has(name) || (tag === 'control' && name === 'stunname-secret-control.leak.test'), `${tag} looked up ${name}`)
   }
 })
 
@@ -218,12 +223,13 @@ test('DNS: the names each place makes the resolver look up are only WebRTC\'s se
 // element, each with its own name `d-<route>-<place>.leak.test`. Measured 2026-12-04 (Electron 45.2.1).
 /** The routes that leak without the app's Blink settings, pinned: a route that opens or closes with an Electron update shows here. */
 const LEAKING_ROUTES = ['adjacent', 'attrnode', 'create', 'createns', 'customel', 'domparser', 'domparserxml', 'implroot', 'innerhtml', 'newdocinner', 'otherdoc', 'otherdochtml', 'outerhtml', 'parsehtmlunsafe', 'range', 'rellist', 'setattr', 'sethtmlunsafe', 'shadow', 'shadowhtml', 'srcdoc', 'tamper', 'transient', 'transient2', 'upper', 'xmlinner', 'xslt']
-const leaked = (place: DnsPlace, tag: string) => [...new Set(place.names.filter(n => n.startsWith('d-') && n.endsWith(`-${tag}.leak.test`)).map(n => n.slice(2, -`-${tag}.leak.test`.length)))].sort()
+const leaked = (place: DnsPlace, tag: string) => [...new Set(exact(place.names).filter(n => n.startsWith('d-') && n.endsWith(`-${tag}.leak.test`)).map(n => n.slice(2, -`-${tag}.leak.test`.length)))].sort()
 /** A place whose routes all ran (a page that never ran would look up nothing, and must not pass for guarded). */
 const dnsPlace = (from: Result, tag: string) => {
   const place = from.dns?.[tag]
   assert.ok(place?.routes?.done, `the DNS routes ran in ${tag}`)
-  for (const route of LEAKING_ROUTES) assert.ok(route in place.routes!, `${tag}: the route ${route} ran`)
+  // Each route made its link (`ok`): a route that threw or found its API absent leaks nothing and proves nothing.
+  for (const route of LEAKING_ROUTES) assert.equal(place.routes![route], 'ok', `${tag}: the route ${route} ran`)
   return place
 }
 
@@ -231,17 +237,19 @@ test('DNS routes, without the app\'s Blink settings (positive control): each rou
   if (dnsSkip()) { t.skip(DNS_SKIP_REASON); return }
   const ctl = dnsPlace(withoutSettings, 'dctl')
   assert.deepEqual(leaked(ctl, 'dctl'), LEAKING_ROUTES)
-  assert.ok(ctl.staticNames?.includes('d-static-dctl.leak.test'), 'a link in the delivered HTML is looked up')
+  assert.ok(exact(ctl.staticNames).includes('d-static-dctl.leak.test'), 'a link in the delivered HTML is looked up')
   assert.deepEqual(leaked(dnsPlace(withoutSettings, 'dlate'), 'dlate'), LEAKING_ROUTES)
 })
 
-test('DNS routes, with the app\'s Blink settings: no route and no link in the delivered HTML makes the resolver look up a name — plugin frame, room, any session', { skip }, t => {
+test('DNS routes, with the app\'s Blink settings: no route and no link in the delivered HTML makes the resolver look up a name — plugin frame, room, a session without guards', { skip }, t => {
   if (dnsSkip()) { t.skip(DNS_SKIP_REASON); return }
   for (const tag of ['dplug', 'droom', 'dctl']) {
     const place = dnsPlace(result, tag)
     assert.deepEqual(leaked(place, tag), [], tag)
-    assert.deepEqual(place.staticNames?.filter(n => n.endsWith('.test')), [], `${tag}: the delivered HTML's link`)
+    assert.deepEqual(exact(place.staticNames).filter(n => n.endsWith('.test')), [], `${tag}: the delivered HTML's link`)
   }
+  assert.equal(result.dns.dplug.staticShown, true, 'the plugin frame showed the page with the link')
+  assert.equal(result.dns.droom.staticStatus, 200, 'the room served the page with the link')
   // The setting holds after the web preferences changed (theme, zoom, background throttling), with names never looked up before.
   assert.deepEqual(leaked(dnsPlace(result, 'dlate'), 'dlate'), [])
 })
@@ -249,19 +257,20 @@ test('DNS routes, with the app\'s Blink settings: no route and no link in the de
 test('DNS: navigations a page starts (anchor click, meta refresh, location, window.open) look nothing up in the plugin frame or the room; the unguarded session does', { skip }, t => {
   if (dnsSkip()) { t.skip(DNS_SKIP_REASON); return }
   // Exact names only: the system resolver may also try them with a search suffix of the local network.
-  const navs = (place: DnsPlace) => [...new Set((place.navNames ?? []).filter(n => n.startsWith('d-nav') && n.endsWith('.leak.test')))].sort()
+  const navs = (place: DnsPlace) => [...new Set(exact(place.navNames).filter(n => n.startsWith('d-nav') && n.endsWith('.leak.test')))].sort()
   assert.deepEqual(navs(result.dns.dplug), [])
+  assert.deepEqual(result.dns.dplug.navRan, { navanchor: true, navrefresh: true, navloc: true, navopen: true }, 'each navigation was started in the plugin frame')
   assert.deepEqual(navs(result.dns.droom), [])
   assert.deepEqual(result.dns.droom.navRan, { navanchor: true, navrefresh: true, navloc: true, navopen: true }, 'each navigation was started')
   // window.open opens nothing even without guards (no user gesture): it has no positive control here.
   assert.deepEqual(navs(result.dns.dctl), ['d-navanchor-dctl.leak.test', 'd-navloc-dctl.leak.test', 'd-navrefresh-dctl.leak.test'])
   // Speculation rules (inline, as the HTML viewer allows): nothing, even without guards (an opaque, non-HTTP origin).
-  for (const tag of ['dctl', 'droom']) assert.deepEqual((result.dns[tag].specNames ?? []).filter(n => n.endsWith('.test')), [], tag)
+  for (const tag of ['dctl', 'droom']) assert.deepEqual(exact(result.dns[tag].specNames).filter(n => n.endsWith('.test')), [], tag)
 })
 
 test('WebRTC in a child frame: a srcdoc frame\'s own script keeps RTCPeerConnection unless the preload runs in subframes (the room needs nodeIntegrationInSubFrames)', { skip }, t => {
   if (dnsSkip()) { t.skip(DNS_SKIP_REASON); return }
   assert.ok(result.rtcchild.page?.done && result.rtcchildsub.page?.done, 'the pages ran')
-  assert.ok(result.rtcchild.names.includes('turnname-srcdoc.leak.test'), 'without subframes, the child frame looked up its TURN server name')
-  assert.deepEqual(result.rtcchildsub.names.filter(n => n.endsWith('.test')), [])
+  assert.ok(exact(result.rtcchild.names).includes('turnname-srcdoc.leak.test'), 'without subframes, the child frame looked up its TURN server name')
+  assert.deepEqual(exact(result.rtcchildsub.names).filter(n => n.endsWith('.test')), [])
 })

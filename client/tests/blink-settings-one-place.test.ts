@@ -15,7 +15,9 @@ const files = (dir: string): string[] => fs.readdirSync(dir, { withFileTypes: tr
   e.isDirectory() ? (e.name === 'node_modules' ? [] : files(path.join(dir, e.name))) : /\.(ts|tsx|mjs|js|cjs)$/.test(e.name) ? [path.join(dir, e.name)] : [])
 
 test('only electron-adapter.ts writes the blink-settings switch, and it keeps DNS prefetch off', () => {
-  const writers = ['electron', 'shared', 'src', 'scripts'].flatMap(d => files(path.join(clientDir, d)))
+  // Everything of the app that could hand Chromium a switch: its code, its scripts, its package (electron-builder's arguments).
+  const writers = ['electron', 'shared', 'src', 'scripts', 'connectors', 'connector-maps', 'browser-lines'].flatMap(d => files(path.join(clientDir, d)))
+    .concat([path.join(clientDir, 'package.json')])
     .filter(f => fs.readFileSync(f, 'utf8').includes('blink-settings'))
     .map(f => path.relative(clientDir, f))
   assert.deepEqual(writers, [path.join('electron', 'electron-adapter.ts')])
