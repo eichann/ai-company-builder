@@ -453,7 +453,8 @@ export const tomariFinishOpen = (status: TomariFinishStatus): boolean => status 
 
 /**
  * Past `TOMARI_LIMITS.requests`, the oldest 済みました go first; nothing else is dropped — nor a request a finishing not
- * decided yet is made from (or may be: its group is not closed yet), stage 2a.
+ * decided yet is made from (or may be: its group is not closed yet), nor the request of a finishing that holds its
+ * consultation (held to its folder, or carrying a private read: what its every turn is told comes from it), stage 2a.
  */
 export function prunedTomariRequests(requests: readonly TomariRequestEntry[], groups: readonly TomariGroupEntry[] = []): TomariRequestEntry[] {
   const over = requests.length - TOMARI_LIMITS.requests
@@ -461,15 +462,22 @@ export function prunedTomariRequests(requests: readonly TomariRequestEntry[], gr
   const open = groups.filter(g => tomariFinishOpen(g.finish.status))
   const kept = new Set(open.flatMap(g => g.finish.members))
   const openGroups = new Set(open.map(g => g.id))
-  const keep = (r: TomariRequestEntry) => kept.has(r.id) || (r.messageId !== null && openGroups.has(r.messageId))
+  const holding = new Set(groups.filter(tomariFinishHolds).map(g => `fin-${g.id}`))
+  const keep = (r: TomariRequestEntry) => kept.has(r.id) || holding.has(r.id) || (r.messageId !== null && openGroups.has(r.messageId))
   const drop = new Set(requests.filter(r => r.state === 'done' && !keep(r)).sort((a, b) => a.since - b.since).slice(0, over).map(r => r.id))
   return requests.filter(r => !drop.has(r.id))
 }
 
-/** Past `TOMARI_LIMITS.groups`, the oldest decided ones go first (handed on or cancelled); none still open. */
+/**
+ * A handed finishing whose consultation is held by it (D-N5's folder, I16c's private mark): kept for as long as the file
+ * lasts, so a later turn of that consultation is never less held. Few: one per group that asked for a finishing.
+ */
+export const tomariFinishHolds = (g: TomariGroupEntry): boolean => g.finish.status === 'handed' && (g.finish.enforced || g.finish.readPrivate)
+
+/** Past `TOMARI_LIMITS.groups`, the oldest decided ones go first (handed on or cancelled); none still open or holding. */
 export function prunedTomariGroups(groups: readonly TomariGroupEntry[]): TomariGroupEntry[] {
   const over = groups.length - TOMARI_LIMITS.groups
   if (over <= 0) return [...groups]
-  const drop = new Set(groups.filter(g => !tomariFinishOpen(g.finish.status)).sort((a, b) => a.finish.changedAt - b.finish.changedAt).slice(0, over).map(g => g.id))
+  const drop = new Set(groups.filter(g => !tomariFinishOpen(g.finish.status) && !tomariFinishHolds(g)).sort((a, b) => a.finish.changedAt - b.finish.changedAt).slice(0, over).map(g => g.id))
   return groups.filter(g => !drop.has(g.id))
 }

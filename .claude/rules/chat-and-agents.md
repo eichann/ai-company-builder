@@ -1359,11 +1359,14 @@ Files, research, Skills and browser work go from とまり to an ordinary consul
   (`isOwnWordsFragment`), and the queue keeps that whole text with it (`takeFinish` → `groups[].finish` in とまり's
   state file: an additive top-level key; an older app keeps it untouched). One per group: the same again is `same`,
   another `other`. Words with a condition, a negation or quotes around them (`tomariFinishAsks`, a short table; 「終わったら」
-  and its kin are when, not whether), or a folder of `''` (the whole company: no area to hold it to), are `ask`. Decided
+  and its kin are when, not whether), words that do not say a finishing (`FINISH_VERB`: 仕上げ, まとめ, 表に … — a match
+  proves only that the member wrote them) or are under 4 characters, a folder of `''` (the whole company: no area to hold
+  it to) or with a dot segment other than `.personal` (`.git`, `.claude`: their files run commands), are `ask`. Decided
   only once the group closed (no turn of とまり runs, in `groupsDue`): the members are fixed then (and kept past the
   requests' cap until it is decided, `prunedTomariRequests`); every member finished (`tomariFinishReady`: stopped, not
   started, gone or missing never count) and each material still on this PC → handed on as the request `fin-<group>`
-  (`tomariFinishRequestId`, written before the group says `handed`; one per group, I14) **without a press** only when not
+  (`tomariFinishRequestId`; the group says `handed` — with what it holds the consultation to — and then the request is
+  written, in one synchronous step; a stop between the two reads back as `resume`, never a start; one per group, I14) **without a press** only when not
   `ask`, the member's agent can drop its shell (`enforceable` ← registry `dropsOwnTools`) and it was taken in this run (the
   store turns an `awaiting` one read after a restart into `resume`, D12). Otherwise it waits for the member's press with one
   app line each (`tf-<group>-confirm|partial|resume|expired`, fixed ids, `tomariFinishLineWords`): ［仕上げる］／［ある分で
@@ -1373,8 +1376,12 @@ Files, research, Skills and browser work go from とまり to an ordinary consul
   and last answer as outside text). One handed on without a press is **held** (`enforced`, D-N5, I16b): its turn gets
   `TOMARI_FINISHING_TOOLS` (`ownTools: 'files'` — read and Write/Edit/MultiEdit only, no shell, subagent or Skill; no
   ブラウザ操作, Drive or 「もう一方の AI に聞く」; an agent that cannot drop its own tools refuses the turn) and its writes the
-  write area `{ within: folder }` (`write-guard.ts`, as written and where it resolves; `{ nowhere }` when it writes no
-  files) through `stepWriteArea`; not knowable whether a handed consultation is one → its tools as one, no area. One
+  write area `{ within: folder }` (`write-guard.ts`, as written and where it resolves, never inside `.git` / `.claude` /
+  `.agents`; `{ nowhere }` when it writes no files), its file reads held to the company folder (`reads: ['']`), through
+  `stepWriteArea`. Handed but not knowable whether it is one → its tools as one, no area; とまり's file not readable at all →
+  handed as before (a broken file never takes the shell from every consultation). A handed finishing that holds its
+  consultation (enforced or carrying a private read) keeps its group and its request past the file's caps
+  (`tomariFinishHolds`). One
   started by a press is an ordinary handed consultation. A material that read a private folder (private-read-guard's mark,
   noted when it moves and again at the start) passes it on: the finishing's conversation carries `CARRIED_PRIVATE_READ`
   every turn (`ChatServerConfig.carriesPrivateReads`), so its public writes ask (I16c). A group with a finishing (not

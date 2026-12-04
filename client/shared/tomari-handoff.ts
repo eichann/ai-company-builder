@@ -377,7 +377,7 @@ export function tomariFinishLineRef(messageId: string): { groupId: string; kind:
 export function tomariFinishLineWords(kind: TomariFinishLineKind, counts: { count: number; finished: number }): string {
   switch (kind) {
     case 'confirm': return '頼んだ仕事が全部終わりました。仕上げは、押してから始めます（頼み方に条件や打ち消しの言葉があったため）。'
-    case 'partial': return `頼んだ${counts.count}件のうち${counts.count - counts.finished}件が終わらなかったため、仕上げを始めていません。`
+    case 'partial': return `頼んだ${counts.count}件のうち、終わらなかったものか見つからないものがあるため、仕上げを始めていません。`
     case 'resume': return 'アプリを閉じていたため、仕上げを始めていません。'
     case 'expired': return '1日たっても全部は終わらなかったため、仕上げを始めていません。'
     case 'handed': return '頼んだ仕事が全部終わったので、仕上げを相談に渡しました。'
@@ -392,6 +392,8 @@ export function tomariFinishLineWords(kind: TomariFinishLineKind, counts: { coun
 const FINISH_TURNING = /(?:ない|なく|なかっ|なけれ|ません|やめ|止め|不要|いらない|要らない|たら|なら|れば|場合|もし|かどうか|？|\?)/u
 /** 「終わったら」 and its kin say when — the finishing's own 「全部終わったら」 — never a condition on whether. */
 const FINISH_WHEN = /(?:全部|すべて|ぜんぶ|みんな|それぞれ)?(?:終わったら|おわったら|済んだら|すんだら|揃ったら|そろったら|出揃ったら|集まったら|完了したら|終了したら|終わり次第|おわり次第|終わってから|おわってから|できあがったら|出来上がったら)/gu
+/** What a request to finish says (a fragment without any of these is asked once). */
+const FINISH_VERB = /(?:仕上げ|しあげ|まとめ|纏め|まとまっ|表に|表へ|一覧に|一覧へ|資料に|資料へ|レポート|報告|比較|統合|集約|1つに|ひとつに|一つに|整理して|清書)/u
 /** Quotes the fragment may sit in (「…」『…』“…” "…"): a quoted request is talked about, not made. */
 const QUOTES: readonly [string, string][] = [['「', '」'], ['『', '』'], ['“', '”'], ['"', '"'], ['（', '）'], ['(', ')']]
 
@@ -412,7 +414,12 @@ export function tomariFinishAt(text: string, words: string): number {
  * the whole company folder (no real area to hold it to, D-N5).
  */
 export function tomariFinishAsks(text: string, words: string, folder: string | null): boolean {
-  if (folder === '') return true
+  // The whole company, or a folder the app or the AI's setup lives in (`.git`, `.claude`, `.agents`, any dot folder but
+  // the member's own `.personal`): only with a press.
+  if (folder === '' || (folder !== null && folder.split('/').some(s => s.startsWith('.') && s.normalize('NFC').toLowerCase() !== '.personal'))) return true
+  // The words must say a finishing (「仕上げ」「まとめ」「表に」…) and be more than a crumb: a match of 「調べて」 proves only
+  // that the member wrote it, not that they asked for one.
+  if ([...comparable(words)].length < 4 || !FINISH_VERB.test(words)) return true
   const t = comparable(text)
   const w = comparable(words)
   if (!w) return true

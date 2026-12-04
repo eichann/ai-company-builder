@@ -1428,7 +1428,8 @@ app.whenReady().then(async () => {
         // no files. Not knowable: no area (its turn still has no shell: turn.ts counts that as held).
         let finishing: { folder: string | null; enforced: boolean } | null = null
         try { finishing = tomariStore.finishingAnywhere(conversationId) } catch { finishing = null }
-        if (finishing?.enforced) return Promise.resolve(finishing.folder ? { within: finishing.folder } : { nowhere: true as const })
+        // Its file reads stay in the company folder too (`reads: ['']`): outside text it was made from cannot send it to ~/.ssh.
+        if (finishing?.enforced) return Promise.resolve(finishing.folder ? { within: finishing.folder, reads: [''] } : { nowhere: true as const, reads: [''] })
         const job = aiTurnClaims.jobWriteArea(conversationId)
         // An outside work's run writes nowhere on this PC (its one draft goes through the work's route).
         if (!job && aiTurnClaims.outsideWorkOf(conversationId)) return Promise.resolve({ nowhere: true as const, reads: [] })

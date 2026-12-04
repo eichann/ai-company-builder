@@ -32,7 +32,7 @@ import {
   TOMARI_FINISH_ANSWER_WORDS, tomariFinishAsks, tomariFinishMessage, tomariFinishReady, tomariFinishRequestId,
 } from '../shared/tomari-handoff'
 import { TOMARI_FINISHING_TOOLS, TOMARI_HANDED_TOOLS } from '../shared/tomari-tools'
-import { prunedTomariRequests, readTomariState, TOMARI_LIMITS } from '../shared/tomari-file'
+import { prunedTomariGroups, prunedTomariRequests, readTomariState, TOMARI_LIMITS } from '../shared/tomari-file'
 import type { AgentConnection } from '../electron/agents/connection'
 import { startChatServer } from '../electron/chat-server'
 import { CARRIED_PRIVATE_READ, hasReadPrivate, privateReadStateIfAny } from '../electron/private-read-guard'
@@ -232,6 +232,12 @@ test('the words table: a plain request goes by itself; conditions, negations and
   assert.equal(tomariFinishAsks('できれば比較表にまとめて', '比較表にまとめて', null), true)
   assert.equal(tomariFinishAsks('『比較表にまとめて』と言われたけど、どう思う？', '比較表にまとめて', null), true)
   assert.equal(tomariFinishAsks('比較表にまとめて', '比較表にまとめて', ''), true)
+  // Words that do not say a finishing (any two characters of the member's message pass the own-words check).
+  assert.equal(tomariFinishAsks('A社とB社を調べて', 'A社とB社を調べて', '営業部'), true)
+  assert.equal(tomariFinishAsks('表にまとめて', 'まとめ', '営業部'), true, 'too short')
+  // Where git or the AI's setup lives: only with a press; the member's own .personal is fine.
+  for (const folder of ['.git', '.claude/skills', '営業部/.agents', '.Git']) assert.equal(tomariFinishAsks(ASK, '終わったら比較表に仕上げて', folder), true, folder)
+  assert.equal(tomariFinishAsks(ASK, '終わったら比較表に仕上げて', '営業部/.personal/比較'), false)
 })
 
 test('D-N5: an agent that cannot be held to its folder never starts one without a press', async () => {
@@ -256,6 +262,22 @@ test('D12: a finishing read after a restart never starts by itself; it waits for
   assert.equal(w.request('fin-msg1'), null)
   assert.ok(w.lines().includes('tf-msg1-resume'))
   assert.deepEqual(w.handoffs.pressFinish(w.handle(), 'msg1', 'start', ['turn-1', 'turn-2']), { ok: true })
+})
+
+test('the app stopped between the finishing\'s two writes (handed, no request): it waits for a press, never starts again by itself', async () => {
+  const w = world()
+  await twoJobsWithFinish(w)
+  w.tomariTurn.busy = true
+  w.finishAll()
+  const g = w.group()!
+  assert.equal(w.handle().putGroup({ id: g.id, finish: { ...g.finish, members: ['turn-1', 'turn-2'], enforced: true, status: 'handed' } }, 'awaiting'), true)
+  w.tomariTurn.busy = false
+  w.restart()
+  w.handoffs.groupsDue(w.handle())
+  assert.equal(w.group()?.finish.status, 'resume')
+  assert.equal(w.group()?.finish.enforced, false)
+  assert.equal(w.request('fin-msg1'), null)
+  assert.ok(w.lines().includes('tf-msg1-resume'))
 })
 
 test('［やめる］ while it still waits for its group: nothing starts later', async () => {
@@ -322,6 +344,12 @@ test('a finishing\'s members are kept past the requests\' cap until it is decide
   // A group not closed yet keeps its turn's requests too.
   const open = { ...group('awaiting'), finish: { ...group('awaiting').finish, members: [] } }
   assert.ok(prunedTomariRequests([done('r0', 0, 'g1'), ...requests.slice(1)], [open]).some(r => r.id === 'r0'))
+  // A handed finishing that holds its consultation keeps its group and its request, whatever the caps.
+  const held = { ...group('handed'), finish: { ...group('handed').finish, enforced: true } }
+  assert.ok(prunedTomariRequests([done('fin-g1', 0), ...requests.slice(1)], [held]).some(r => r.id === 'fin-g1'))
+  const many = Array.from({ length: TOMARI_LIMITS.groups + 1 }, (_, i) => ({ ...group('handed'), id: `h${i}`, finish: { ...group('handed').finish, changedAt: i + 1 } }))
+  assert.ok(prunedTomariGroups([held, ...many]).some(g => g.id === 'g1'))
+  assert.ok(!prunedTomariGroups([{ ...held, finish: { ...held.finish, enforced: false } }, ...many]).some(g => g.id === 'g1'))
   // And the file reads back with its groups.
   const read = readTomariState({ version: 1, requests: [], relays: [], memo: { lines: [], madeUpTo: null, madeAt: null }, lastClosedAt: null, groups: [group('awaiting')] })
   assert.equal(read.ok && read.value.groups.length, 1)
@@ -345,9 +373,12 @@ test('D-N5: a held finishing\'s turn has no shell and only its file tools; an ag
   assert.equal(narrowing.turnOf('conv-1')?.tools, TOMARI_HANDED_TOOLS)
   assert.equal(TOMARI_FINISHING_TOOLS.ownTools, 'files')
   assert.equal(TOMARI_FINISHING_TOOLS.browser, false)
-  // Not knowable whether it is one: counted as one (narrower).
+  // Handed, but not knowable whether it is a held finishing: counted as one (narrower).
   const unsure = tomariTurnNarrowing({ isTomari: () => false, isHanded: () => true, isHeldFinishing: () => { throw new Error('unreadable') }, reads: () => [] })
   assert.equal(unsure.turnOf('conv-x')?.tools, TOMARI_FINISHING_TOOLS)
+  // とまり's file not readable at all: handed as before — a broken file never takes the shell from every consultation.
+  const broken = tomariTurnNarrowing({ isTomari: () => false, isHanded: () => { throw new Error('unreadable') }, isHeldFinishing: () => { throw new Error('unreadable') }, reads: () => [] })
+  assert.equal(broken.turnOf('conv-y')?.tools, TOMARI_HANDED_TOOLS)
   const asked: unknown[] = []
   const connection = { createChatModel: (request: unknown) => { asked.push(request); return {} as never } } as unknown as AgentConnection
   narrowedConnection(connection, 'claude-code', narrowing).createChatModel({ appSessionId: 'conv-fin' } as never)
@@ -370,6 +401,7 @@ test('I16b: `within` holds every write inside the folder, as written and where i
   assert.equal(checkDeliverableFolder(guard, '/tmp/outside.md').deny, true)
   assert.equal(insideWithin('営業部/比較', '営業部/比較'), false, 'the folder itself is not a file in it')
   assert.equal(insideWithin('a.md', ''), false, 'the whole company is no area')
+  for (const p of ['営業部/比較/.git/config', '営業部/比較/.Claude/settings.json', '営業部/比較/x/.agents/a.md']) assert.equal(insideWithin(p, '営業部/比較'), false, p)
 })
 
 test('I16c: the chat marks a conversation made from private reads (asked every turn), and no other', async () => {

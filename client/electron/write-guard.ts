@@ -188,6 +188,8 @@ export function insideWithin(rel: string, within: string): boolean {
   const base = within.split('/')
   const segs = rel.replace(/\\/g, '/').split('/')
   if (within === '' || base.some(s => s === '' || s === '.' || s === '..') || segs.some(s => s === '' || s === '.' || s === '..')) return false
+  // Never where git or the AI's setup lives, wherever the folder is (their files run commands).
+  if (segs.some(s => ['.git', '.claude', '.agents'].includes(key(s)))) return false
   return segs.length > base.length && base.every((s, i) => key(s) === key(segs[i]))
 }
 

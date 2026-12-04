@@ -96,9 +96,8 @@ export function tomariTurnNarrowing(deps: TomariTurnDeps): TurnNarrowing {
     // An id of とまり's shape is narrowed whoever's it is (another account signed in, an old tab): its `prepare` refuses it.
     turnOf: conversationId => {
       try { if (deps.isTomari(conversationId) || isTomariShapedId(conversationId)) return turn } catch { return turn }
-      let isHanded: boolean
-      try { isHanded = deps.isHanded(conversationId) } catch { isHanded = true }
-      if (!isHanded) return null
+      // とまり's file not readable: handed, as before (a broken file never takes the shell from every consultation).
+      try { if (!deps.isHanded(conversationId)) return null } catch { return handed }
       return heldFinishing(conversationId) ? finishing : handed
     },
   }

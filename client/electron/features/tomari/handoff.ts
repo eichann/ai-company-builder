@@ -522,6 +522,14 @@ export function createTomariHandoffs(deps: TomariHandoffsDeps) {
     const requests = view.state.requests
     for (const group of view.state.groups) {
       let f = group.finish
+      // `handed` without its request: the app stopped between the two writes (the start is synchronous, so nothing in
+      // this run is ever between them). It never starts by itself again: the member presses.
+      const finRequest = tomariFinishRequestId(group.id)
+      if (f.status === 'handed' && finRequest && !requests.some(r => r.id === finRequest)) {
+        const next: TomariGroupEntry = { id: group.id, finish: { ...f, enforced: false, status: 'resume', changedAt: now() } }
+        if (handle.putGroup(next, 'handed') && addFinishLine(handle, group.id, 'resume', { count: f.members.length, finished: tomariFinishReady(f.members, requests).finished.length })) deps.changed?.(handle.companyId)
+        continue
+      }
       if (!tomariFinishOpen(f.status)) continue
       const putStatus = (status: TomariFinishStatus, extra: Partial<TomariFinish> = {}): boolean => {
         const next: TomariGroupEntry = { id: group.id, finish: { ...f, ...extra, status, changedAt: now() } }
