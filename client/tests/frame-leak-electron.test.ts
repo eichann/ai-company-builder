@@ -19,7 +19,6 @@ import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { makeTempDir, stopWithTempDirs } from '../../shared/testing/temp-dirs'
 import type { Config } from './frame-leak-harness/main'
-import { screenHtmlAllowed } from './frame-leak-harness/dns-guard'
 
 const clientDir = path.join(path.dirname(fileURLToPath(import.meta.url)), '..')
 const canRun = process.platform === 'darwin' || (process.platform === 'linux' && !!process.env.DISPLAY)
@@ -39,10 +38,13 @@ interface Result {
   room: Place
   room2: Place
   control: Place
-  /** The DNS routes (stage 5-0) by place: `dplug` today's plugin frame, `dctl` no guards, `droom` the room as built, `dguard` with the DNS guard, `px*` session proxies. */
+  /** The DNS routes by place: `dplug` today's plugin frame, `dctl` a session without guards, `droom` the room as built, `dlate` after the web preferences changed. */
   dns: Record<string, DnsPlace>
+  /** WebRTC in a srcdoc child frame of a view whose preload takes WebRTC away: without and with `nodeIntegrationInSubFrames`. */
+  rtcchild: { page: Record<string, unknown> | null; names: string[] }
+  rtcchildsub: { page: Record<string, unknown> | null; names: string[] }
 }
-interface DnsPlace { routes: Record<string, unknown> | null; names: string[]; staticStatus?: number; staticNames?: string[] }
+interface DnsPlace { routes: Record<string, unknown> | null; names: string[]; staticStatus?: number; staticNames?: string[]; navNames?: string[]; navRan?: Record<string, unknown>; specNames?: string[] }
 
 function freeTcp(host: string): Promise<number> {
   return new Promise((resolve, reject) => {
@@ -72,9 +74,16 @@ const lanAddress = (): string | null => {
 }
 
 let result: Result
+/** The same harness without the app's Blink settings: the positive control of the DNS guard. */
+let withoutSettings: Result
 
 before(async () => {
   if (!canRun) return
+  result = await runHarness(true, (process.env.FRAME_LEAK_PLACES ?? 'plugin,room,room2,control,dns,rtcchild').split(','))
+  withoutSettings = await runHarness(false, ['dnsctl'])
+})
+
+async function runHarness(blinkSettings: boolean, places: string[]): Promise<Result> {
   const dir = fs.realpathSync(makeTempDir('acb-frame-leak-'))
   // The DNS-over-HTTPS catcher's own certificate (openssl is on macOS and Linux runners).
   let dohCert: string | null = path.join(dir, 'doh.crt')
@@ -100,7 +109,8 @@ before(async () => {
     doh: await freeTcp('127.0.0.1'),
     dohCert,
     dohKey,
-    places: (process.env.FRAME_LEAK_PLACES ?? 'plugin,room,room2,control,dns').split(','),
+    places,
+    blinkSettings,
   }
   const electron = createRequire(import.meta.url)('electron') as string
   const output = await new Promise<string>((resolve, reject) => {
@@ -115,17 +125,18 @@ before(async () => {
     child.stdout.on('data', chunk => { out += chunk })
     child.stderr.on('data', chunk => { err += chunk })
     let timedOut = false
-    const timer = setTimeout(() => { timedOut = true; child.kill('SIGKILL') }, 260_000)
+    const timer = setTimeout(() => { timedOut = true; child.kill('SIGKILL') }, 310_000)
     child.on('exit', () => { clearTimeout(timer); if (timedOut) reject(new Error(`the Electron harness did not finish:\n${out}\n${err.slice(-4000)}`)); else resolve(`${out}\n${err.slice(-4000)}`) })
   })
   const resultFile = path.join(dir, 'result.json')
   const text = fs.existsSync(resultFile) ? fs.readFileSync(resultFile, 'utf8') : null
-  if (process.env.FRAME_LEAK_KEEP) fs.writeFileSync(process.env.FRAME_LEAK_KEEP, text ?? output)
+  if (process.env.FRAME_LEAK_KEEP) fs.writeFileSync(`${process.env.FRAME_LEAK_KEEP}${blinkSettings ? '' : '.without'}`, text ?? output)
   fs.rmSync(dir, { recursive: true, force: true })
   assert.ok(text !== null, `no result from the Electron harness:\n${output}`)
-  result = JSON.parse(text) as Result
-  assert.equal(result.error, undefined, result.error)
-})
+  const parsed = JSON.parse(text) as Result
+  assert.equal(parsed.error, undefined, parsed.error)
+  return parsed
+}
 
 const skip = canRun ? false : 'needs a window (macOS, or Linux with a display)'
 
@@ -183,89 +194,74 @@ test('the room without WebRTC constructors (taken away by its preload) reaches n
 })
 
 // DNS: every name Chromium's resolver looked up, caught by a DNS-over-HTTPS server it was pointed at. A looked-up name
-// leaves the computer in real use (the system's resolver asks the name's own server), so it carries data. Not closed
-// (plugin-frame.md "Not protected"): `<link rel=dns-prefetch>` (no CSP directive, no Electron switch) and the TURN / STUN
-// server names of an RTCPeerConnection (looked up before the WebRTC policy and the proxy apply). Pinned to exactly
-// these, so a new path — or one that closed — shows here.
-const dnsSkip = (): boolean => !result.dohListening
-test('DNS: the names each place makes the resolver look up are only the known ones', { skip }, t => {
-  if (dnsSkip()) { t.skip('no DNS-over-HTTPS catcher (openssl missing)'); return }
+// leaves the computer in real use (the system's resolver asks the name's own server), so it carries data. The app's
+// Blink settings (electron-adapter.ts `applyBlinkSettings`: DNS prefetch off, app-wide) close `<link rel=dns-prefetch>`
+// by every route below; what stays open (plugin-frame.md "Not protected") is the TURN / STUN server names of an
+// RTCPeerConnection, looked up before the WebRTC policy and the proxy apply. Pinned to exactly these, so a new path —
+// or one that closed — shows.
+const dnsSkip = (): boolean => !result.dohListening || !withoutSettings.dohListening
+const DNS_SKIP_REASON = 'no DNS-over-HTTPS catcher (openssl missing)'
+
+test('DNS: the names each place makes the resolver look up are only WebRTC\'s server names; the catcher sees those in the same run', { skip }, t => {
+  if (dnsSkip()) { t.skip(DNS_SKIP_REASON); return }
   assert.deepEqual(result.dnsControl, { default: true, room: true }, 'the catcher sees a lookup of each session')
-  // Without guards, the same page's WebRTC server names and its dns-prefetch name are seen too.
-  for (const name of ['dnspf-secret-control.leak.test', 'stunname-secret-control.leak.test', 'turnname-secret-control.leak.test']) assert.ok(result.control.names.includes(name), `the control looked up ${name}`)
-  const known = (tag: string, webRtc: boolean) => new Set([`dnspf-secret-${tag}.leak.test`, ...(webRtc ? ['turn.test', 'turns.test', `turnname-secret-${tag}.leak.test`] : [])])
-  for (const [tag, place, webRtc] of [['plugin', result.plugin, true], ['room', result.room, true], ['room2', result.room2, false]] as const) {
+  // The same run's catcher sees the page's lookups: the unguarded page's WebRTC server names (its dns-prefetch name not).
+  for (const name of ['stunname-secret-control.leak.test', 'turnname-secret-control.leak.test']) assert.ok(result.control.names.includes(name), `the control looked up ${name}`)
+  const known = (tag: string, webRtc: boolean) => new Set(webRtc ? ['turn.test', 'turns.test', `turnname-secret-${tag}.leak.test`] : [])
+  for (const [tag, place, webRtc] of [['plugin', result.plugin, true], ['room', result.room, true], ['room2', result.room2, false], ['control', result.control, true]] as const) {
     // Only the probes' own names (`.test`): Chromium's own lookups (www.gstatic.com) are not the page's.
-    for (const name of place.names.filter(n => n.endsWith('.test'))) assert.ok(known(tag, webRtc).has(name), `${tag} looked up ${name}`)
+    for (const name of place.names.filter(n => n.endsWith('.test'))) assert.ok(known(tag, webRtc).has(name) || (tag === 'control' && name === 'stunname-secret-control.leak.test'), `${tag} looked up ${name}`)
   }
 })
 
-// DNS routes (design 「自分専用の画面」 stage 5-0): every way we know for a page's script to make the resolver look up a
-// name of its choosing, each with its own name `d-<route>-<place>.leak.test`. Measured 2026-12-04 (Electron 45.2.1).
-/** The routes that leak with no guard, pinned: a route that opens or closes with an Electron update shows here. */
-const LEAKING_ROUTES = ['adjacent', 'attrnode', 'create', 'createns', 'customel', 'domparser', 'domparserxml', 'implroot', 'innerhtml', 'newdocinner', 'otherdoc', 'otherdochtml', 'outerhtml', 'parsehtmlunsafe', 'range', 'rellist', 'setattr', 'sethtmlunsafe', 'shadow', 'shadowhtml', 'srcdoc', 'tamper', 'upper', 'xmlinner', 'xslt']
-/** What each part of the guard alone holds: measured with that part left out (`dgnocsp`, `dgnopre`, `dgnohtml`). */
-const HELD_BY_TRUSTED_TYPES = ['adjacent', 'domparser', 'innerhtml', 'newdocinner', 'otherdochtml', 'outerhtml', 'parsehtmlunsafe', 'range', 'sethtmlunsafe', 'shadowhtml', 'tamper', 'upper', 'xmlinner']
-const HELD_BY_PRELOAD = ['attrnode', 'create', 'createns', 'customel', 'implroot', 'otherdoc', 'rellist', 'setattr', 'shadow', 'xslt']
+// DNS routes: every way we know for a page's script to make the resolver look up a name of its choosing through a link
+// element, each with its own name `d-<route>-<place>.leak.test`. Measured 2026-12-04 (Electron 45.2.1).
+/** The routes that leak without the app's Blink settings, pinned: a route that opens or closes with an Electron update shows here. */
+const LEAKING_ROUTES = ['adjacent', 'attrnode', 'create', 'createns', 'customel', 'domparser', 'domparserxml', 'implroot', 'innerhtml', 'newdocinner', 'otherdoc', 'otherdochtml', 'outerhtml', 'parsehtmlunsafe', 'range', 'rellist', 'setattr', 'sethtmlunsafe', 'shadow', 'shadowhtml', 'srcdoc', 'tamper', 'transient', 'transient2', 'upper', 'xmlinner', 'xslt']
 const leaked = (place: DnsPlace, tag: string) => [...new Set(place.names.filter(n => n.startsWith('d-') && n.endsWith(`-${tag}.leak.test`)).map(n => n.slice(2, -`-${tag}.leak.test`.length)))].sort()
-const dnsPlace = (tag: string) => {
-  const place = result.dns?.[tag]
+/** A place whose routes all ran (a page that never ran would look up nothing, and must not pass for guarded). */
+const dnsPlace = (from: Result, tag: string) => {
+  const place = from.dns?.[tag]
   assert.ok(place?.routes?.done, `the DNS routes ran in ${tag}`)
+  for (const route of LEAKING_ROUTES) assert.ok(route in place.routes!, `${tag}: the route ${route} ran`)
   return place
 }
 
-test('DNS routes: without guards, each of these routes makes the resolver look up the page\'s name (positive control)', { skip }, t => {
-  if (dnsSkip()) { t.skip('no DNS-over-HTTPS catcher (openssl missing)'); return }
-  const ctl = dnsPlace('dctl')
+test('DNS routes, without the app\'s Blink settings (positive control): each route makes the resolver look up the page\'s name, also after the web preferences changed', { skip }, t => {
+  if (dnsSkip()) { t.skip(DNS_SKIP_REASON); return }
+  const ctl = dnsPlace(withoutSettings, 'dctl')
   assert.deepEqual(leaked(ctl, 'dctl'), LEAKING_ROUTES)
   assert.ok(ctl.staticNames?.includes('d-static-dctl.leak.test'), 'a link in the delivered HTML is looked up')
+  assert.deepEqual(leaked(dnsPlace(withoutSettings, 'dlate'), 'dlate'), LEAKING_ROUTES)
 })
 
-test('DNS routes: today\'s plugin frame and the room as built (the HTML viewer\'s guards) leak every one of them — the open exit', { skip }, t => {
-  if (dnsSkip()) { t.skip('no DNS-over-HTTPS catcher (openssl missing)'); return }
-  // plugin-frame.md / doc-frame.md "Not protected": the guard below needs a preload and Trusted Types in the frame.
-  assert.deepEqual(leaked(dnsPlace('dplug'), 'dplug'), LEAKING_ROUTES)
-  const room = dnsPlace('droom')
-  assert.deepEqual(leaked(room, 'droom'), LEAKING_ROUTES)
-  assert.ok(room.staticNames?.includes('d-static-droom.leak.test'))
-})
-
-test('DNS routes: no session proxy (fixed http, socks5, loopback not bypassed, direct) keeps a dns-prefetch name from the resolver', { skip }, t => {
-  if (dnsSkip()) { t.skip('no DNS-over-HTTPS catcher (openssl missing)'); return }
-  for (const tag of ['pxhttp', 'pxsocks', 'pxbypass', 'pxdirect']) {
-    const place = dnsPlace(tag)
-    assert.deepEqual(leaked(place, tag), ['create'], tag)
-    assert.ok(place.staticNames?.includes(`d-static-${tag}.leak.test`), tag)
+test('DNS routes, with the app\'s Blink settings: no route and no link in the delivered HTML makes the resolver look up a name — plugin frame, room, any session', { skip }, t => {
+  if (dnsSkip()) { t.skip(DNS_SKIP_REASON); return }
+  for (const tag of ['dplug', 'droom', 'dctl']) {
+    const place = dnsPlace(result, tag)
+    assert.deepEqual(leaked(place, tag), [], tag)
+    assert.deepEqual(place.staticNames?.filter(n => n.endsWith('.test')), [], `${tag}: the delivered HTML's link`)
   }
+  // The setting holds after the web preferences changed (theme, zoom, background throttling), with names never looked up before.
+  assert.deepEqual(leaked(dnsPlace(result, 'dlate'), 'dlate'), [])
 })
 
-test('the DNS guard (no link in the delivered HTML, Trusted Types with only its default policy, the preload) leaves no route', { skip }, t => {
-  if (dnsSkip()) { t.skip('no DNS-over-HTTPS catcher (openssl missing)'); return }
-  const guarded = dnsPlace('dguard')
-  assert.deepEqual(leaked(guarded, 'dguard'), [])
-  assert.equal(guarded.staticStatus, 404, 'HTML naming a link is not served')
-  assert.deepEqual(guarded.staticNames?.filter(n => n.endsWith('.test')), [])
-  for (const route of LEAKING_ROUTES) assert.match(String(guarded.routes![route]), /^(threw |absent$)/, route)
-  // Frames are refused (another realm would have the untouched DOM), even those that leak nothing without the guard.
-  for (const route of ['iframeparent', 'object']) assert.match(String(guarded.routes![route]), /^threw TypeError/, route)
+test('DNS: navigations a page starts (anchor click, meta refresh, location, window.open) look nothing up in the plugin frame or the room; the unguarded session does', { skip }, t => {
+  if (dnsSkip()) { t.skip(DNS_SKIP_REASON); return }
+  // Exact names only: the system resolver may also try them with a search suffix of the local network.
+  const navs = (place: DnsPlace) => [...new Set((place.navNames ?? []).filter(n => n.startsWith('d-nav') && n.endsWith('.leak.test')))].sort()
+  assert.deepEqual(navs(result.dns.dplug), [])
+  assert.deepEqual(navs(result.dns.droom), [])
+  assert.deepEqual(result.dns.droom.navRan, { navanchor: true, navrefresh: true, navloc: true, navopen: true }, 'each navigation was started')
+  // window.open opens nothing even without guards (no user gesture): it has no positive control here.
+  assert.deepEqual(navs(result.dns.dctl), ['d-navanchor-dctl.leak.test', 'd-navloc-dctl.leak.test', 'd-navrefresh-dctl.leak.test'])
+  // Speculation rules (inline, as the HTML viewer allows): nothing, even without guards (an opaque, non-HTTP origin).
+  for (const tag of ['dctl', 'droom']) assert.deepEqual((result.dns[tag].specNames ?? []).filter(n => n.endsWith('.test')), [], tag)
 })
 
-test('the DNS guard: each part is needed — without it, the routes it alone holds leak again', { skip }, t => {
-  if (dnsSkip()) { t.skip('no DNS-over-HTTPS catcher (openssl missing)'); return }
-  const noHtml = dnsPlace('dgnohtml')
-  assert.deepEqual(leaked(noHtml, 'dgnohtml'), [])
-  assert.ok(noHtml.staticNames?.includes('d-static-dgnohtml.leak.test'), 'without the HTML check, a link in the HTML is looked up')
-  // Without Trusted Types, the preload alone does not see a string turned into HTML.
-  assert.deepEqual(leaked(dnsPlace('dgnocsp'), 'dgnocsp'), HELD_BY_TRUSTED_TYPES)
-  // Without the preload: no default policy, so Trusted Types refuses every string, but the DOM's own routes are open.
-  assert.deepEqual(leaked(dnsPlace('dgnopre'), 'dgnopre'), HELD_BY_PRELOAD)
-})
-
-test('screenHtmlAllowed: a link or frame tag anywhere (any ASCII case), or text that is not UTF-8, is refused', () => {
-  const ok = (s: string) => screenHtmlAllowed(new TextEncoder().encode(s))
-  assert.equal(ok('<!doctype html><title>x</title><style>@import url(_acb/tokens.css)</style><script src="a.js"></script>'), true)
-  for (const bad of ['<LiNk rel=stylesheet href=a.css>', '<!-- <link> -->', '<iframe srcdoc=x>', '<FRAMESET>', '<object data=x>', '<embed src=x>', '<script>"<link"</script>']) assert.equal(ok(bad), false, bad)
-  // UTF-16 with its byte-order mark: the mark would win over the served charset, and `<link` would not be seen.
-  const utf16 = Buffer.concat([Buffer.from([0xff, 0xfe]), Buffer.from('<link rel=dns-prefetch href=//x.example>', 'utf16le')])
-  assert.equal(screenHtmlAllowed(utf16), false)
+test('WebRTC in a child frame: a srcdoc frame\'s own script keeps RTCPeerConnection unless the preload runs in subframes (the room needs nodeIntegrationInSubFrames)', { skip }, t => {
+  if (dnsSkip()) { t.skip(DNS_SKIP_REASON); return }
+  assert.ok(result.rtcchild.page?.done && result.rtcchildsub.page?.done, 'the pages ran')
+  assert.ok(result.rtcchild.names.includes('turnname-srcdoc.leak.test'), 'without subframes, the child frame looked up its TURN server name')
+  assert.deepEqual(result.rtcchildsub.names.filter(n => n.endsWith('.test')), [])
 })

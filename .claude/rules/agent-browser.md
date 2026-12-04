@@ -330,6 +330,17 @@ It runs on macOS (CI "Client tests 2/2 (macOS)", `client-tests.mjs` `MACOS`) and
 without a site, the notes, 「開いてログイン」, 「ログインを消す」 and its failure. Each guard mutation-checked
 (survivors above).
 
+- **No DNS prefetch (app-wide, 2026-12-04).** The app's Blink settings (`electron-adapter.ts` `applyBlinkSettings`,
+  `dnsPrefetchingEnabled=false`; plugin-frame.md "What leaves the computer") reach this window's renderer too: its
+  pages make no `<link rel=dns-prefetch>` / anchor prefetch lookups. Measured against 10 public sites (Google, Salesforce
+  and HubSpot sign-in pages, two news sites, two docs sites, three SaaS sites; no login), 5 cold + 5 warm loads each,
+  with and without the switch, alternating launches (a one-off measurement, not a CI test: it loads real sites): in this
+  window (its real session and proxy) the cold load's median was 1026 → 919 ms and p90 2192 → 1793 ms, i.e. no
+  slowdown within the network's noise; measured with no asset hosts, the resolver looked up 10 names per 20 loads
+  either way (the proxy sends every other host to the refusing proxy, so a prefetch of them could never help). A site's
+  declared asset hosts go direct too; for them the bound is an unrestricted window on the same sites: median 1236 →
+  1102 ms, p90 dominated by one news site's 11–19 s loads, no slowdown either.
+
 ## Keeping a login on disk (owner's rule `browserLoginStorage`, bound to every AI turn being enclosed)
 
 A person who logs in to a registered site once stays logged in across app restarts, so a task can use the window without

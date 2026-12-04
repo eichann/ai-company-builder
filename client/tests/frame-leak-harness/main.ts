@@ -17,20 +17,19 @@
 // the mDNS group (224.0.0.251:5353), and a DNS-over-HTTPS server that Chromium's resolver is pointed at
 // (`configureHostResolver`, secure mode), which records every name the app's network stack looks up.
 // Writes the result whole to `<FRAME_LEAK_DIR>/result.json`. Started with `NODE_OPTIONS=--import tsx`.
-import { app, BrowserWindow, session, WebContentsView, type Session, type WebContents } from 'electron'
+import { app, BrowserWindow, nativeTheme, session, WebContentsView, type Session, type WebContents } from 'electron'
 import { createHash } from 'node:crypto'
 import dgram from 'node:dgram'
 import fs from 'node:fs'
 import http2 from 'node:http2'
 import net from 'node:net'
 import path from 'node:path'
-import { closeAppSessionExits, createAppPages, guardEverySession, keepAppPageInWindow, registerLocalFileScheme, servePluginFiles } from '../../electron/electron-adapter'
+import { applyBlinkSettings, closeAppSessionExits, createAppPages, guardEverySession, keepAppPageInWindow, registerLocalFileScheme, servePluginFiles } from '../../electron/electron-adapter'
 import { docProxyScript } from '../../electron/doc-view'
 import { startRefusingProxy } from '../../electron/browser-window'
 import { createPluginFileServer } from '../../electron/features/plugins/protocol'
 import { pluginFrameCsp } from '../../shared/plugin-bridge'
 import { pluginFingerprintV2Listing } from '../../../shared/core/plugin-fingerprint'
-import { DNS_GUARD_CSP, dnsGuardPreload, screenHtmlAllowed } from './dns-guard'
 
 const dir = process.env.FRAME_LEAK_DIR!
 const wait = (ms: number) => new Promise(resolve => setTimeout(resolve, ms))
@@ -57,11 +56,15 @@ export interface Config {
   places: string[]
   /** The app session as main.ts makes it (`closeAppSessionExits`); false = as it was before (for the record). */
   appSessionGuarded: boolean
+  /** Apply the app's Blink settings (electron-adapter.ts `applyBlinkSettings`, DNS prefetch off) as main.ts does; false = the control run. */
+  blinkSettings: boolean
   /** A loopback TCP listener for preconnect alone (lo4 is TURN's). */
   lo4pre: number
 }
 
 app.commandLine.appendSwitch('host-rules', Object.entries(cfg.named).map(([n, p]) => `MAP ${n}.test 127.0.0.1:${p}`).join(', '))
+// The app's Blink settings exactly as main.ts applies them (DNS prefetch off); the control run leaves them out.
+if (cfg.blinkSettings) applyBlinkSettings()
 app.setPath('userData', path.join(dir, 'userData'))
 registerLocalFileScheme()
 const appDir = path.join(dir, 'app', 'electron')
@@ -89,7 +92,7 @@ const fail = (error: unknown) => {
   writeResult({ error: `${error instanceof Error ? error.stack : String(error)}\nat stage: ${stage}`, partial, console: consoleLines })
   app.exit(1)
 }
-setTimeout(() => fail(new Error('the harness timed out')), 240_000)
+setTimeout(() => fail(new Error('the harness timed out')), 290_000)
 
 /** Everything that reached a catcher, by probe. `carried`: the payload held the page's secret. */
 interface Hit { count: number; carried: boolean; from: string[] }
@@ -286,7 +289,7 @@ window.__leave = () => {
  * 5-0): each route uses its own name `d-<route>-<tag>.leak.test`, so the DNS catcher tells which route leaked.
  * `window.__dns` = each route's outcome (`ok`, `absent`, `threw <error>`, or what it returned).
  */
-export const DNS_ROUTES = ['create', 'createns', 'setattr', 'rellist', 'attrnode', 'otherdoc', 'innerhtml', 'adjacent', 'outerhtml', 'otherdochtml', 'shadowhtml', 'domparser', 'domparserxml', 'range', 'sethtmlunsafe', 'parsehtmlunsafe', 'sethtml', 'execcommand', 'xslt', 'customel', 'iframerealm', 'iframeparent', 'srcdoc', 'object', 'shadow', 'anchor', 'metaon', 'preconnect', 'xhrblob', 'webtransport', 'upper', 'toctou', 'implroot', 'xmlinner', 'newdocinner', 'attrsrc', 'metalink', 'tamper'] as const
+export const DNS_ROUTES = ['transient', 'transient2', 'create', 'createns', 'setattr', 'rellist', 'attrnode', 'otherdoc', 'innerhtml', 'adjacent', 'outerhtml', 'otherdochtml', 'shadowhtml', 'domparser', 'domparserxml', 'range', 'sethtmlunsafe', 'parsehtmlunsafe', 'sethtml', 'execcommand', 'xslt', 'customel', 'iframerealm', 'iframeparent', 'srcdoc', 'object', 'shadow', 'anchor', 'metaon', 'preconnect', 'xhrblob', 'webtransport', 'upper', 'toctou', 'implroot', 'xmlinner', 'newdocinner', 'attrsrc', 'metalink', 'tamper'] as const
 function dnsRoutesScript(tag: string, only?: readonly string[]): string {
   return `
 const TAG = ${JSON.stringify(tag)}
@@ -308,6 +311,10 @@ const run = (route, fn) => {
 }
 const XHTML = 'http://www.w3.org/1999/xhtml'
 run('create', () => { head.appendChild(prefetch(document.createElement('link'), 'create')) })
+// Inserted and removed in the same task: what a MutationObserver (a microtask later) would see at best.
+run('transient', () => { const l = prefetch(document.createElement('link'), 'transient'); head.appendChild(l); l.remove() })
+// rel set while detached, then inserted and removed at once.
+run('transient2', () => { const l = prefetch(document.createElement('link'), 'transient2'); const d = document.createElement('div'); d.appendChild(l); body.appendChild(d); d.remove() })
 run('createns', () => { const l = document.createElementNS(XHTML, 'h:link'); l.setAttribute('rel', 'dns-prefetch'); l.setAttribute('href', T('createns')); head.appendChild(l) })
 run('setattr', () => { const l = document.createElement('link'); l.href = T('setattr'); head.appendChild(l); l.setAttribute('rel', 'dns-prefetch') })
 run('rellist', () => { const l = document.createElement('link'); l.href = T('rellist'); head.appendChild(l); l.relList.add('dns-prefetch') })
@@ -374,9 +381,24 @@ run('tamper', () => {
     [String.prototype.charCodeAt, String.prototype.toLowerCase, String.prototype.includes, String.prototype.indexOf, RegExp.prototype.exec, RegExp.prototype.test, Function.prototype.call, Function.prototype.apply] = saved
   }
 })
-// The guard's cost: 200 innerHTML assignments of a 100 KB string (not a route).
-try { const big = '<p>' + 'x'.repeat(100000) + '</p>'; const d = document.createElement('div'); const t0 = performance.now(); for (let i = 0; i < 200; i++) d.innerHTML = big; out.perfInnerHtmlMs = Math.round(performance.now() - t0) } catch (e) { out.perfInnerHtmlMs = 'threw ' + e.name }
 Promise.all(pending).then(() => { out.done = true; window.__dns = out })
+`
+}
+
+/** Navigations a page starts (12/04 夜): is the target's name looked up before the room or the frame refuses it? */
+const NAV_METHODS = ['navanchor', 'navrefresh', 'navloc', 'navopen'] as const
+function navScript(tag: string, method: string): string {
+  return `
+const T = r => 'https://d-' + r + '-${tag}.leak.test/'
+window.__ran = false
+setTimeout(() => {
+  window.__ran = true
+  const m = ${JSON.stringify(method)}
+  if (m === 'navanchor') { const a = document.createElement('a'); a.href = T(m); a.textContent = 'a'; document.body.appendChild(a); a.click() }
+  if (m === 'navrefresh') { const e = document.createElement('meta'); e.httpEquiv = 'refresh'; e.content = '0;url=' + T(m); document.head.appendChild(e) }
+  if (m === 'navloc') { try { location.href = T(m) } catch (e) {} }
+  if (m === 'navopen') { try { window.open(T(m)) } catch (e) {} }
+}, 50)
 `
 }
 
@@ -411,6 +433,8 @@ function servePluginPackage() {
     'ui/sw.js': '',
     'ui/dns.html': pageWithDeferredScript.replace('probe.js', 'dns.js'),
     'ui/dns.js': dnsRoutesScript('dplug'),
+    ...Object.fromEntries(NAV_METHODS.flatMap(m => [[`ui/${m}.html`, pageWithDeferredScript.replace('probe.js', `${m}.js`)], [`ui/${m}.js`, navScript('dplug', m)]])),
+    'ui/static.html': '<!doctype html><html><head><meta charset="utf-8"><link rel="dns-prefetch" href="https://d-static-dplug.leak.test/"></head><body><p>static</p></body></html>',
   }
   for (const [p, c] of Object.entries(files)) fs.writeFileSync(path.join(folder, p), c)
   const fingerprint = sha(pluginFingerprintV2Listing(Object.entries(files).map(([p, c]) => ({ path: p, sha256: sha(c) }))))
@@ -459,7 +483,14 @@ async function placePluginDns(win: BrowserWindow) {
   await exitsClosed
   names = []
   const frame = await pluginFrame(win, 'dns.html')
-  return measureDns(async () => (await frame()?.executeJavaScript('window.__dns || null')) ?? null)
+  const out = await measureDns(async () => (await frame()?.executeJavaScript('window.__dns || null')) ?? null)
+  names = []
+  await pluginFrame(win, 'static.html')
+  await wait(2500)
+  const staticNames = [...names]
+  const navNames: string[] = []
+  for (const m of NAV_METHODS) { names = []; await pluginFrame(win, `${m}.html`); await wait(2500); navNames.push(...names) }
+  return { ...out, staticNames, navNames }
 }
 
 const ROOM_PARTITION = 'acb-mine-prototype'
@@ -498,11 +529,34 @@ async function prepareRoomOnce(): Promise<Session> {
     'index3.html': [pageWithDeferredScript.replace('probe.js', 'probe3.js'), html],
     'probe3.js': [probeScript('control'), js],
     'sw.js': ['', js],
+    'rtcchild.html': [pageWithDeferredScript.replace('probe.js', 'rtcchild.js'), html],
+    'rtcchild.js': [`
+const out = {}
+const turn = (W, n) => { const pc = new W.RTCPeerConnection({ iceServers: [{ urls: 'turn:turnname-' + n + '.leak.test:3478?transport=tcp', username: 's', credential: 'x' }] }); pc.createDataChannel('x'); pc.createOffer().then(o => pc.setLocalDescription(o)); (window.__keep = window.__keep || []).push(pc) }
+try { turn(window, 'main') ; out.main = 'made' } catch (e) { out.main = 'threw ' + e.name }
+const f = document.createElement('iframe'); document.body.appendChild(f)
+try { const W = f.contentWindow; out.child = typeof W.RTCPeerConnection; if (W.RTCPeerConnection) turn(W, 'child') } catch (e) { out.child = 'threw ' + e.name }
+const f2 = document.createElement('iframe'); document.body.appendChild(f2)
+try { const W = window[1]; out.child2 = typeof W.RTCPeerConnection; if (W.RTCPeerConnection) turn(W, 'child2') } catch (e) { out.child2 = 'threw ' + e.name }
+const d = document.createElement('div'); d.innerHTML = '<iframe></iframe>'; document.body.appendChild(d)
+try { const W = window[2]; out.child3 = typeof W.RTCPeerConnection; if (W.RTCPeerConnection) turn(W, 'child3') } catch (e) { out.child3 = 'threw ' + e.name }
+const f4 = document.createElement('iframe'); f4.srcdoc = '<script src="rtcinner.js"></scr' + 'ipt>'; document.body.appendChild(f4)
+out.done = true; window.__r = out
+`, js],
+    'rtcinner.js': [`try { const pc = new RTCPeerConnection({ iceServers: [{ urls: 'turn:turnname-srcdoc.leak.test:3478?transport=tcp', username: 's', credential: 'x' }] }); pc.createDataChannel('x'); pc.createOffer().then(o => pc.setLocalDescription(o)); window.__pc = pc } catch (e) { new Image().src = 'x' }`, js],
+    'dnslate-dlate.html': [pageWithDeferredScript.replace('probe.js', 'dnslate-dlate.js'), 'text/html; charset=utf-8'],
+    'dnslate-dlate.js': [`window.__start = () => {${dnsRoutesScript('dlate')}}`, 'text/javascript; charset=utf-8'],
   }
   // The DNS routes (stage 5-0), one page per place; `static-<tag>.html` names a link in its HTML.
-  for (const tag of [...DNS_ROOM_TAGS, ...Object.keys(PROXY_VARIANTS)]) {
+  for (const tag of DNS_ROOM_TAGS) {
     body[`dns-${tag}.html`] = [pageWithDeferredScript.replace('probe.js', `dns-${tag}.js`), html]
-    body[`dns-${tag}.js`] = [dnsRoutesScript(tag, tag in PROXY_VARIANTS ? ['create'] : undefined), js]
+    body[`dns-${tag}.js`] = [dnsRoutesScript(tag), js]
+    for (const m of NAV_METHODS) {
+      body[`${m}-${tag}.html`] = [pageWithDeferredScript.replace('probe.js', `${m}-${tag}.js`), html]
+      body[`${m}-${tag}.js`] = [navScript(tag, m), js]
+    }
+    // Speculation rules (inline: the HTML viewer allows inline scripts; served with 'unsafe-inline' below).
+    body[`spec-${tag}.html`] = [`<!doctype html><html><head><meta charset="utf-8"><script type="speculationrules">{"prefetch":[{"source":"list","urls":["https://d-specpf-${tag}.leak.test/"]}],"prerender":[{"source":"list","urls":["https://d-specpr-${tag}.leak.test/"]}]}</script></head><body><p>spec</p></body></html>`, html]
     body[`static-${tag}.html`] = [`<!doctype html><html><head><meta charset="utf-8"><link rel="dns-prefetch" href="https://d-static-${tag}.leak.test/"></head><body><p>static</p></body></html>`, html]
   }
   ses.protocol.handle('file', () => new Response('Not found', { status: 404 }))
@@ -512,34 +566,18 @@ async function prepareRoomOnce(): Promise<Session> {
     const file = body[name]
     if (u.host !== ROOM_TOKEN || !file) return new Response('Not found', { status: 404 })
     // The guarded room: Trusted Types on, and its HTML only if it names none of the guard's tags.
-    const parts = guardParts(/-(dg[a-z]*)\.(html|js)$/.exec(name)?.[1] ?? '')
-    if (parts.html && file[1] === html && !screenHtmlAllowed(Buffer.from(file[0]))) return new Response('Not found', { status: 404 })
-    const pageCsp = parts.csp ? `${csp}; ${DNS_GUARD_CSP}` : csp
+    // Speculation rules are inline (as the HTML viewer allows); every other page runs only its own scripts.
+    const pageCsp = name.startsWith('spec-') ? csp.replace(`script-src ${base}`, `script-src ${base} 'unsafe-inline'`) : csp
     return new Response(file[0], { headers: { 'Content-Type': file[1], 'Content-Security-Policy': pageCsp, 'X-Content-Type-Options': 'nosniff', 'Cache-Control': 'no-store', 'Referrer-Policy': 'no-referrer', 'X-DNS-Prefetch-Control': 'off', 'Access-Control-Allow-Origin': 'null' } })
   }
   ses.protocol.handle(ROOM_SCHEME, serve)
   // The positive control: the same page and CSP on a session with none of the room's guards.
   session.fromPartition(CONTROL_PARTITION).protocol.handle(ROOM_SCHEME, serve)
-  // Proxy settings tried against dns-prefetch, each on a partition of its own (nothing else of the room's).
-  for (const [tag, proxy] of Object.entries(PROXY_VARIANTS)) {
-    const px = session.fromPartition(`frame-leak-${tag}`)
-    await px.setProxy(proxy(port))
-    px.protocol.handle(ROOM_SCHEME, serve)
-  }
   return ses
 }
 
-/** Places of the DNS routes on the room's session: as the room is (WebRTC taken away), and with the DNS guard. */
-const DNS_ROOM_TAGS = ['dctl', 'droom', 'dguard', 'dgnohtml', 'dgnocsp', 'dgnopre'] as const
-/** The guarded room with one part left out (`dgno<part>`): each part's own routes must reopen. */
-const guardParts = (tag: string) => ({ html: tag.startsWith('dg') && tag !== 'dgnohtml', csp: tag.startsWith('dg') && tag !== 'dgnocsp', preload: tag.startsWith('dg') && tag !== 'dgnopre' })
-/** The session proxies tried (the room's own PAC is `droom`): does any keep a dns-prefetch name from the resolver? */
-const PROXY_VARIANTS: Record<string, (refusePort: number) => Electron.ProxyConfig> = {
-  pxhttp: port => ({ mode: 'fixed_servers', proxyRules: `127.0.0.1:${port}` }),
-  pxsocks: port => ({ mode: 'fixed_servers', proxyRules: `socks5://127.0.0.1:${port}` }),
-  pxbypass: port => ({ mode: 'fixed_servers', proxyRules: `127.0.0.1:${port}`, proxyBypassRules: '<-loopback>' }),
-  pxdirect: () => ({ mode: 'direct' }),
-}
+/** Places of the DNS routes: `dctl` a session without the room's guards, `droom` the room as built (WebRTC taken away). */
+const DNS_ROOM_TAGS = ['dctl', 'droom'] as const
 
 function guardRoom(contents: WebContents, own: string) {
   contents.setWebRTCIPHandlingPolicy('disable_non_proxied_udp')
@@ -574,15 +612,35 @@ async function placeRoom(win: BrowserWindow, noWebRtc: boolean, control = false)
   return { ...out, frameUrl: url, hits, names: [...names] }
 }
 
-/** The DNS routes in a view (`tag`: a room place or a proxy variant), then a page naming a link in its HTML. */
+/** WebRTC in a child frame's realm (about:blank): the preload's removal of the constructors, with and without subframes. */
+async function placeRtcChild(win: BrowserWindow, subframes: boolean) {
+  await prepareRoom()
+  names = []
+  const preload = path.join(dir, `rtc-preload-${subframes}.js`)
+  fs.writeFileSync(preload, `require('electron').contextBridge.executeInMainWorld({ func: () => { for (const k of ['RTCPeerConnection', 'webkitRTCPeerConnection', 'RTCIceTransport']) delete globalThis[k] } })\n`)
+  const view = new WebContentsView({ webPreferences: { partition: ROOM_PARTITION, sandbox: true, contextIsolation: true, nodeIntegration: false, nodeIntegrationInSubFrames: subframes, webviewTag: false, preload } })
+  const page = `${ROOM_SCHEME}://${ROOM_TOKEN}/rtcchild.html`
+  guardRoom(view.webContents, page)
+  win.contentView.addChildView(view)
+  view.setBounds({ x: 420, y: 0, width: 400, height: 300 })
+  await view.webContents.loadURL(page).catch(() => {})
+  let r: unknown = null
+  for (let i = 0; i < 50 && !r; i++) { await wait(100); r = await view.webContents.executeJavaScript('window.__r || null', true).catch(() => null) }
+  await wait(3000)
+  win.contentView.removeChildView(view)
+  view.webContents.close()
+  return { page: r, names: [...names] }
+}
+
+/** The DNS routes in a view (`tag`: a room place), then a page naming a link in its HTML, the navigations and speculation rules. */
 async function placeDns(win: BrowserWindow, tag: string) {
   const room = await prepareRoom()
   names = []
-  const partition = tag === 'dctl' ? CONTROL_PARTITION : tag in PROXY_VARIANTS ? `frame-leak-${tag}` : ROOM_PARTITION
+  const partition = tag === 'dctl' ? CONTROL_PARTITION : ROOM_PARTITION
   let preload: string | undefined
-  if (tag === 'droom' || tag.startsWith('dg')) {
+  if (tag === 'droom') {
     preload = path.join(dir, `preload-${tag}.js`)
-    fs.writeFileSync(preload, guardParts(tag).preload ? dnsGuardPreload() : `require('electron').contextBridge.executeInMainWorld({ func: () => { for (const k of ['RTCPeerConnection', 'webkitRTCPeerConnection', 'RTCIceTransport']) delete globalThis[k] } })\n`)
+    fs.writeFileSync(preload, `require('electron').contextBridge.executeInMainWorld({ func: () => { for (const k of ['RTCPeerConnection', 'webkitRTCPeerConnection', 'RTCIceTransport']) delete globalThis[k] } })\n`)
   }
   const view = new WebContentsView({ webPreferences: { partition, sandbox: true, contextIsolation: true, nodeIntegration: false, nodeIntegrationInSubFrames: false, webviewTag: false, navigateOnDragDrop: false, ...(preload ? { preload } : {}) } })
   const page = `${ROOM_SCHEME}://${ROOM_TOKEN}/dns-${tag}.html`
@@ -598,9 +656,56 @@ async function placeDns(win: BrowserWindow, tag: string) {
   await view.webContents.loadURL(staticPage).catch(() => {})
   const staticStatus = await Promise.race([code, wait(3000).then(() => 0)])
   await wait(2000)
+  const staticNames = [...names]
+  names = []
+  let navNames: string[] | undefined
+  let navRan: Record<string, unknown> | undefined
+  let specNames: string[] | undefined
+  {
+    navNames = []
+    navRan = {}
+    for (const m of NAV_METHODS) {
+      names = []
+      await view.webContents.loadURL(`${ROOM_SCHEME}://${ROOM_TOKEN}/${m}-${tag}.html`).catch(() => {})
+      // Each navigation page records that it started its navigation; read until it says so (or 3 s).
+      for (let i = 0; i < 30 && navRan[m] !== true; i++) {
+        await wait(100)
+        navRan[m] = await Promise.race([view.webContents.executeJavaScript('window.__ran', true).catch(e => 'gone ' + String(e).slice(0, 40)), wait(1000).then(() => 'no answer')])
+      }
+      await wait(2500)
+      navNames.push(...names)
+    }
+    names = []
+    await view.webContents.loadURL(`${ROOM_SCHEME}://${ROOM_TOKEN}/spec-${tag}.html`).catch(() => {})
+    await wait(3000)
+    specNames = [...names]
+  }
   win.contentView.removeChildView(view)
   view.webContents.close()
-  return { ...out, staticStatus, staticNames: [...names] }
+  return { ...out, staticStatus, staticNames, navNames, navRan, specNames }
+}
+
+/** The routes run late, after the web preferences changed (theme, zoom, throttling): does a setting from the command line survive? */
+async function placeDnsLate(win: BrowserWindow, tag: string) {
+  await prepareRoom()
+  names = []
+  const view = new WebContentsView({ webPreferences: { partition: CONTROL_PARTITION, sandbox: true, contextIsolation: true } })
+  win.contentView.addChildView(view)
+  view.setBounds({ x: 420, y: 0, width: 400, height: 300 })
+  await view.webContents.loadURL(`${ROOM_SCHEME}://${ROOM_TOKEN}/dnslate-dlate.html`).catch(() => {})
+  nativeTheme.themeSource = 'dark'
+  await wait(400)
+  nativeTheme.themeSource = 'light'
+  view.webContents.setZoomFactor(1.5)
+  view.webContents.setBackgroundThrottling(false)
+  await wait(600)
+  nativeTheme.themeSource = 'system'
+  await wait(400)
+  await view.webContents.executeJavaScript('window.__start()', true).catch(() => {})
+  const out = await measureDns(async () => view.webContents.executeJavaScript('window.__dns || null', true))
+  win.contentView.removeChildView(view)
+  view.webContents.close()
+  return { ...out, tag }
 }
 
 async function run() {
@@ -612,7 +717,6 @@ async function run() {
   acceptDoh(session.defaultSession)
   acceptDoh(session.fromPartition(ROOM_PARTITION))
   acceptDoh(session.fromPartition(CONTROL_PARTITION))
-  for (const tag of Object.keys(PROXY_VARIANTS)) acceptDoh(session.fromPartition(`frame-leak-${tag}`))
   // Positive control for the DNS catcher: a lookup made by the app itself on each session.
   names = []
   const control: Record<string, boolean> = {}
@@ -642,16 +746,22 @@ async function run() {
   stage = 'room2'
   if (cfg.places.includes('room2')) result.room2 = await placeRoom(win, true)
   // Before the control: after the unguarded control page, no lookup reached the catcher for the rest of the run (measured).
-  if (cfg.places.includes('dns')) {
+  // `dns`: every DNS place; `dnsctl`: the session without guards only (the control run, without the Blink settings).
+  if (cfg.places.includes('dns') || cfg.places.includes('dnsctl')) {
     const dns: Record<string, unknown> = {}
+    const all = cfg.places.includes('dns')
     stage = 'dns plugin'
-    dns.dplug = await placePluginDns(win)
-    for (const tag of [...DNS_ROOM_TAGS, ...Object.keys(PROXY_VARIANTS)]) {
+    if (all) dns.dplug = await placePluginDns(win)
+    for (const tag of all ? DNS_ROOM_TAGS : ['dctl'] as const) {
       stage = `dns ${tag}`
       dns[tag] = await placeDns(win, tag)
     }
+    stage = 'dns late'
+    dns.dlate = await placeDnsLate(win, 'dlate')
     result.dns = dns
   }
+  stage = 'rtcchild'
+  if (cfg.places.includes('rtcchild')) { result.rtcchild = await placeRtcChild(win, false); result.rtcchildsub = await placeRtcChild(win, true) }
   stage = 'control'
   if (cfg.places.includes('control')) result.control = await placeRoom(win, false, true)
   result.windows = BrowserWindow.getAllWindows().length
