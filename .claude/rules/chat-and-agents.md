@@ -415,7 +415,13 @@ the screen `src/features/tomari/` (slot `useTomariSlot`, composed by AppShell in
     message) — never the whole visible conversation (no 160,000-character stop). When a new session is due the session
     the chat was about to resume is retired too (the chat may hold one とまり's file never saw).
   Owed items are marked handed in `inputMessages`, where the words are really made for the agent (`turnHanded`), so
-  each goes exactly once (a brief counts for both), also across a restart. The brief and what is owed are app text
+  each goes exactly once (a brief counts for both), also across a restart.
+  **「渡した仕事の今」** (orchestrator design 2026-12-04 §2-3 (b), stage 1): every turn — a resumed one with nothing owed
+  too — starts with the hand-offs not over yet (`tomariHandedNowOf`: a handoff and not 済みました, newest first, ≤ 20 and
+  the rest counted) in one fixed form (`tomariHandedNowText`): the request id, its group, T1's state words, the handed
+  consultation's title on this PC and what it asks (`tomariHandedQuestion`: the stored 「確認をお願いします」's title, never
+  the AI's free text), those two quoted as outside text (`outsideTitle`, `OUTSIDE_TITLE_NOTE`). main.ts hands the session
+  `consultation` (this PC's history). It is told only when とまり's turn runs: no signal ever starts one (D-O6, invariant 4). The brief and what is owed are app text
   marked 「本人の頼みではありません」; the turn's own-words mark (T4) is decided before, on the member's words alone.
   Everything a turn writes goes through the handle taken when it began (`forSignedIn`): a sign-in that changed
   meanwhile writes nothing. とまり's file unreadable or a newer app's → the turn is refused (「とまりの覚えていることを
@@ -495,6 +501,11 @@ useTomariAsked.tsx`, `components/TomariAskedPanel.tsx`, drawn by AppShell under 
   PC (`TomariAskedItem`); never a record title.
 - **States are T1's**: nothing here decides one; every write goes through `putRequest` (facts only). The store tells the
   screen (`stateChanged` → `tomari:changed`) after each change of the state file.
+- **One turn's hand-offs as one row** (orchestrator design D-O5, stage 1): a group (`TomariAskedItem.groupId`, see 「相談に渡す」
+  below) of two or more becomes one row where its first listed member stands — its state the most pressing listed
+  member's, its name 「<the first's name>ほか N件」, its detail how all of them stand (`tomariGroupCounts`: 「1件進めています・
+  1件待っています・2件済み」) — and its listed members open under it. Test: `tomari-asked.test.ts` 「one turn's hand-offs show
+  as one row…」.
 - **Rows in fixed words** (`tomariAskedRows`): T1's order (the longest waiting 「あなたの番です」 first, ②), three shown and
   the rest under 「ほかに N 件」, 済みました gone after a day — or earlier once the member put it away: ［確認した］ on the row, or
   opening it (`tomari:clearAsked`, gate, main window → the store's `clearDone`: the file's `clearedAt`, an optional key
@@ -1139,8 +1150,8 @@ field (`StoredAppCards`, part of `ChatSession` messages; the names are released 
   it only while a pinned conversation with that `relaySource` is there (T10's gate), else the bubble is not a button.
 - **とまり's 「伝える」 tool and card** (T6 c): `tomari_relay_tell` (`features/tomari/relay-tool.ts`) is handed in with
   とまり's turn only (`turn.ts` `relay`, T5's wrapping place; the general parts know only `NarrowedTurnContext`: the
-  conversation, the turn's own words — the chat server's redeemed marks, null for a step's run or consultation — and
-  `onAppCard`, "The app's cards"). It goes through `createTomariRelay.forTurn` (the mouth's rules: own words verbatim to the one named
+  conversation, the turn's own words — the chat server's redeemed marks, null for a step's run or consultation —, the
+  id of the person-side message the turn answers (`memberMessageId`, an id only) and `onAppCard`, "The app's cards"). It goes through `createTomariRelay.forTurn` (the mouth's rules: own words verbatim to the one named
   consultation go by themselves; anything else is a proposal). Every call not refused puts the app's card into the reply
   (`data-relay-card`, stored as `relayCards`: relay id, target id, the words; never a title); a turn that cannot show a
   card passes nothing; a `requestId` must be one of the member's requests. The wrapper holds each card's words and
@@ -1225,8 +1236,22 @@ Files, research, Skills and browser work go from とまり to an ordinary consul
   it, and once the sign-in changed the request is no longer followed. A request the file says is under way but this run
   does not follow is settled by T1's restart rule when the next request comes (`tomariAfterRestart`).
 - **Lines.** A finish not seen, the member's turn, or a stop puts one app line (`appLine`, fixed words
-  `TOMARI_HANDOFF_LINE_WORDS`, ids only in its id) into とまり's conversation through the same handle; it never starts
-  とまり's AI (T4). The screen's save of an older copy keeps such lines (`saveConversation`: an app line the file has and
+  `TOMARI_HANDOFF_LINE_WORDS`, ids only in its id: `tomariHandoffLineId`) into とまり's conversation through the same handle; it never starts
+  とまり's AI (T4). The screen reads the line's id (`tomariLineRef`) and draws under it, from 「頼んだこと」 as read now, the
+  handed consultation's name and — on a 「あなたの番」 line while it still asks — its question with the row's own
+  ［答える］ (`components/TomariLineAbout.tsx`, the same `TomariAnswerBox` and `tomari:answer`; the chat's
+  `kept.appLineExtra`); nothing of it is kept in the line (orchestrator design §2-3 (b) 2).
+- **One turn's hand-offs are one group** (orchestrator design 2026-12-04 §5, §6, stage 1): the tool hands the turn's
+  `NarrowedTurnContext.memberMessageId` (the chat server's: the request's last message when it is a user message; an id
+  only, a file id or nothing) as `TomariHandOff.groupId`, kept as the request's `messageId`. A group is closed once no
+  turn of とまり is prepared or runs (`busy`: main.ts asks the chat's `isBusy`; a later turn is another message, so another
+  group). When every hand-off of a group of `TOMARI_GROUP_MIN` (2) or more settled (finished, stopped, not started,
+  gone), `tomariGroupsDue` gives its 「全部終わった」 line (`tomariGroupDoneWords`: how many finished, never a title) with a
+  fixed id `tl-<group>-done` (`tomariGroupLineId`, no time): the queue asks after each write, when a turn of とまり ends
+  (`ChatServerConfig.turnEnded` ← chat-turns `responseEnded`, once no response of it runs) and whenever 「頼んだこと」 is
+  read (`asked.ts` `groupsDue`: a line the app stopped before writing goes in then); the store refuses an id it has, so
+  it goes in once. Tests: `client/tests/tomari-handoff.test.ts` 「one turn's hand-offs are one group…」, 「a group whose line…」,
+  「the chat says when…」 (mutation-checked: the busy check, the fixed id, the group of one, the end hook's check). The screen's save of an older copy keeps such lines (`saveConversation`: an app line the file has and
   the copy lacks stays). An open とまり conversation shows such a line at once: appending one tells the screen
   (`tomari:changed`, as every change of the state file), and the pinned conversation reads its stored copy again and
   appends only the app lines it does not show yet (`KeptConversation.onStoredChange` → `useKeptAppLines`,

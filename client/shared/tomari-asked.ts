@@ -19,6 +19,7 @@
  */
 import type { ChatWindowStatus } from './chat-windows'
 import type { TomariState } from './tomari-file'
+import { TOMARI_GROUP_MIN } from './tomari-handoff'
 import {
   TOMARI_REQUEST_STATE_WORDS, tomariRequestListed, tomariRequestOrder, tomariStillFor, tomariStillWords, tomariWaitedWords,
   type TomariHandoffStatus, type TomariLinkedRecordStatus, type TomariRelayDelivery, type TomariRequestState,
@@ -41,8 +42,10 @@ export interface TomariAskedItem {
   consultationTitle: string | null
   /** The handed consultation is in this PC's history (false: gone — deleted, or another PC's). True when there is none. */
   consultationFound: boolean
-  /** The message in とまり's conversation it came from (a card's reply), if known. */
+  /** The message in とまり's conversation it came from (a card's reply; a hand-off: the member's words of that turn), if known. */
   messageId: string | null
+  /** A hand-off's group: the member's message of the turn that handed it (one turn's hand-offs are one group); null: none. */
+  groupId: string | null
   /** A card's kind as the app names it (「まとめて片づける案」): fixed words, never the card's contents. */
   cardName: string | null
   /** The member put this 済みました away (its row leaves before its day is over). */
@@ -95,6 +98,7 @@ export function tomariAskedItems(
       consultationTitle: title,
       consultationFound: found,
       messageId: r.messageId,
+      groupId: r.handoff ? r.messageId : null,
       cardName: card,
       cleared: r.state === 'done' && r.clearedAt !== undefined && r.clearedAt >= r.since,
     }
@@ -178,6 +182,21 @@ export interface TomariAskedRow {
   openWord: '開く' | '見る'
   /** 済みました: ［確認した］ puts it away. */
   clearable: boolean
+  /**
+   * One turn's hand-offs shown as one row (orchestrator design stage 1, D-O5): the group's id and its members' own rows
+   * (opened under it). Absent on an ordinary row.
+   */
+  group?: { id: string; members: TomariAskedRow[] }
+}
+
+/** How a group's members stand, in T1's order and count: 「2件済み・1件進めています・1件待っています」. */
+const GROUP_STATE_WORDS: Readonly<Record<TomariRequestState, string>> = Object.freeze({
+  stopped: '止まりました', yourTurn: 'あなたの番', working: '進めています', waiting: '待っています', result: '結果が届いています', done: '済み', unknown: '分かりません',
+})
+
+export function tomariGroupCounts(states: readonly TomariRequestState[]): string {
+  const order = tomariRequestOrder(states.map(state => ({ state, since: 0 }))).map(x => x.state)
+  return [...new Set(order)].map(s => `${states.filter(x => x === s).length}件${GROUP_STATE_WORDS[s]}`).join('・')
 }
 
 /** The handed consultation asks the member something on its row's terms: a question card, or a check after its turn. */
@@ -242,7 +261,43 @@ function detailOf(item: TomariAskedItem, still: string | null): string | null {
  * the longest waiting first (②) —, three shown and the rest folded.
  */
 export function tomariAskedRows(items: readonly TomariAskedItem[], input: { now: number; live: (sessionId: string) => TomariLiveStatus | undefined; titles: TomariRecordTitles; home: string | null }): { shown: TomariAskedRow[]; more: TomariAskedRow[] } {
-  const rows = tomariRequestOrder(items.filter(i => tomariRequestListed(i, input.now) && !i.cleared)).map((item): TomariAskedRow => {
+  const rows = tomariGrouped(items, tomariAskedOwnRows(items, input), input.titles)
+  return { shown: rows.slice(0, TOMARI_ASKED_SHOWN), more: rows.slice(TOMARI_ASKED_SHOWN) }
+}
+
+/**
+ * One turn's hand-offs (a group of `TOMARI_GROUP_MIN` or more, counted over every request still in the file) become one
+ * row where the first of them stands: its state the most pressing of its listed members', its name 「<the first>ほか N件」,
+ * its detail how all of them stand (`tomariGroupCounts`). A group with no listed member shows nothing.
+ */
+function tomariGrouped(items: readonly TomariAskedItem[], rows: readonly TomariAskedRow[], titles: TomariRecordTitles): TomariAskedRow[] {
+  const groupOf = new Map(items.map(i => [i.id, i.groupId]))
+  const members = new Map<string, TomariAskedItem[]>()
+  for (const i of items) if (i.groupId) members.set(i.groupId, [...(members.get(i.groupId) ?? []), i])
+  const out: TomariAskedRow[] = []
+  const placed = new Set<string>()
+  for (const row of rows) {
+    const groupId = groupOf.get(row.id)
+    const all = groupId ? members.get(groupId) ?? [] : []
+    if (!groupId || all.length < TOMARI_GROUP_MIN) { out.push(row); continue }
+    if (placed.has(groupId)) continue
+    placed.add(groupId)
+    const listed = rows.filter(r => groupOf.get(r.id) === groupId)
+    const first = [...all].sort((a, b) => a.askedAt - b.askedAt)[0]
+    out.push({
+      id: `group-${groupId}`, state: listed[0].state, stateWords: TOMARI_REQUEST_STATE_WORDS[listed[0].state],
+      name: `${tomariAskedRowName(first, titles)}ほか${all.length - 1}件`,
+      detail: tomariGroupCounts(all.map(i => i.state)),
+      waited: null, still: null, question: null, answerable: false, open: null, openWord: '開く', clearable: false,
+      group: { id: groupId, members: listed },
+    })
+  }
+  return out
+}
+
+/** Each listed request's own row, in T1's order (a group's members too). */
+function tomariAskedOwnRows(items: readonly TomariAskedItem[], input: { now: number; live: (sessionId: string) => TomariLiveStatus | undefined; titles: TomariRecordTitles; home: string | null }): TomariAskedRow[] {
+  return tomariRequestOrder(items.filter(i => tomariRequestListed(i, input.now) && !i.cleared)).map((item): TomariAskedRow => {
     const sessionId = item.handoff?.sessionId ?? null
     const live = sessionId ? input.live(sessionId) : undefined
     const stillMs = tomariStillFor(item.state, item.handoff?.lastMoveAt ?? null, input.now)
@@ -259,7 +314,6 @@ export function tomariAskedRows(items: readonly TomariAskedItem[], input: { now:
       clearable: item.state === 'done',
     }
   })
-  return { shown: rows.slice(0, TOMARI_ASKED_SHOWN), more: rows.slice(TOMARI_ASKED_SHOWN) }
 }
 
 /**

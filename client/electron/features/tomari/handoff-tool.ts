@@ -12,6 +12,8 @@
 //   why one waits; the AI repeats facts, it does not explain. The fields of the answers before (`handed`, `requestId`,
 //   `state`, `reason`, `consultations`) stay: conversations kept on this PC hold them, and the chat draws the link.
 // - For the person the turn is for: the handle is taken when the turn's tools are made (`forSignedIn`), never later.
+// - One turn's jobs are one group: each request keeps the member's message of the turn (`memberMessageId`, an id only),
+//   so 「頼んだこと」 shows them together and the app says once when all of them are over (orchestrator design stage 1).
 // - The AI chooses only words (title, first message) and the folder the work writes in; whether and when it starts is
 //   the app's (`handoff.ts`), and the handed consultation gets the first message as the app's words.
 // - About a 件 (`recordId`, memo 62): a consultation of that 件 already on this PC is used, never a second one — nothing
@@ -34,6 +36,7 @@ import {
   TOMARI_HANDOFF_ANSWER_WORDS, TOMARI_HANDOFF_LIMITS, TOMARI_TURN_LEDGER_EMPTY, tomariHandoffFolder, tomariHandoffJobKey,
   tomariTurnIntake, tomariTurnRelease, type TomariTurnLedger,
 } from '../../../shared/tomari-handoff'
+import { TOMARI_ID_RE } from '../../../shared/tomari-file'
 import type { TomariHandOffMatter, TomariHandoffs } from './handoff'
 import type { TomariStore } from './store'
 
@@ -56,9 +59,11 @@ interface JobAnswer { answer: Record<string, unknown>; release: boolean }
 
 const refused = (error: string): JobAnswer => ({ answer: { handed: false, outcome: 'refused', error }, release: true })
 
-export function createTomariHandoffTool(deps: TomariHandoffToolDeps, companyId: string, turn: Pick<NarrowedTurnContext, 'ownWords'>, access?: RecordTurnAccess, signal?: AbortSignal): ExtraRecordTools {
+export function createTomariHandoffTool(deps: TomariHandoffToolDeps, companyId: string, turn: Pick<NarrowedTurnContext, 'ownWords'> & Partial<Pick<NarrowedTurnContext, 'memberMessageId'>>, access?: RecordTurnAccess, signal?: AbortSignal): ExtraRecordTools {
   // Taken now, when the turn starts: the turn writes for this person only.
   const handle = deps.store.forSignedIn(companyId)
+  // The turn's group: the member's message it answers (an id that cannot be a file id groups nothing).
+  const groupId = turn.memberMessageId && TOMARI_ID_RE.test(turn.memberMessageId) ? turn.memberMessageId : undefined
   // The turn's intake (I2, I3): the jobs it took, and each one's answer while it is worked out (the same job asked
   // again waits for it).
   let ledger: TomariTurnLedger = TOMARI_TURN_LEDGER_EMPTY
@@ -101,7 +106,7 @@ export function createTomariHandoffTool(deps: TomariHandoffToolDeps, companyId: 
       matter = { recordId: data.recordId, lineage: lineage.ids, failed: lineage.failed, consultations }
     }
     const requestId = (deps.newId ?? randomUUID)()
-    const result = deps.handoffs.handOff(handle, { requestId, title: data.title, message: data.message, folder }, matter)
+    const result = deps.handoffs.handOff(handle, { requestId, title: data.title, message: data.message, folder, ...(groupId ? { groupId } : {}) }, matter)
     switch (result.outcome) {
       case 'accepted': {
         const words = result.waiting ? TOMARI_HANDOFF_ANSWER_WORDS[`wait:${result.wait ?? 'slots'}`] : TOMARI_HANDOFF_ANSWER_WORDS.starting

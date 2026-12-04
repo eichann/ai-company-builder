@@ -21,6 +21,9 @@
  * - a line the app put in survives the screen's next save of its older copy;
  * - the main-window mouth: a start is claimed once, from the main window only; a tab left for its own window is followed
  *   there, not ended; the main window closing ends the rest.
+ * - one turn's hand-offs are one group (the member's message of the turn); its 「全部終わった」 line goes in only once no turn
+ *   of とまり runs (the group is closed), once only (a fixed id, also looked at again later and by a new run of the app,
+ *   which puts in a line the app stopped before writing), and never for a group of one.
  */
 import { test, after } from 'node:test'
 import assert from 'node:assert/strict'
@@ -32,7 +35,7 @@ import { createTomariHandoffTool } from '../electron/features/tomari/handoff-too
 import { registerHiddenStarts, type HiddenStartOwner } from '../electron/features/chat/hidden-starts'
 import {
   TOMARI_HANDOFF_ANSWER_WORDS, TOMARI_HANDOFF_LIMITS, TOMARI_HANDOFF_LINE_WORDS, TOMARI_TURN_LEDGER_EMPTY, tomariFoldersOverlap,
-  tomariHandoffAfter, tomariHandoffFolder, tomariHandoffJobKey, tomariHandoffStarts, tomariTurnIntake, tomariTurnRelease,
+  tomariGroupDoneWords, tomariHandoffAfter, tomariHandoffFolder, tomariHandoffJobKey, tomariHandoffStarts, tomariLineRef, tomariTurnIntake, tomariTurnRelease,
   type TomariHandoffLive,
 } from '../shared/tomari-handoff'
 import type { ChatWindowStatus } from '../shared/chat-windows'
@@ -66,9 +69,14 @@ function world() {
   /** The conversations whose running turn the queue stopped, and those with a turn running (the chat's turns). */
   const stopped: string[] = []
   const running = new Set<string>()
-  const handoffs = createTomariHandoffs({ store, starts, now: () => clock, newId: () => `sess-placeholder-${++ids}`, log: { warn: () => {} }, stopWork: (_c, id) => { stopped.push(id); return running.has(id) ? 1 : 0 } })
+  /** A turn of とまり is prepared or runs (its group may still grow). */
+  const tomariTurn = { busy: false }
+  const make = () => createTomariHandoffs({ store, starts, now: () => clock, newId: () => `sess-placeholder-${++ids}`, log: { warn: () => {} }, stopWork: (_c, id) => { stopped.push(id); return running.has(id) ? 1 : 0 }, busy: () => tomariTurn.busy })
+  const handoffs = make()
   return {
-    store, handoffs, offered, stopped, running,
+    store, handoffs, offered, stopped, running, tomariTurn,
+    /** The app opened again: a new queue over the same file (this run follows nothing). */
+    reopen: make,
     handle: () => store.forSignedIn('co1')!,
     signIn: (u: string) => { user = u; session = [`cookie-${u}`] },
     noWindow: () => { window = false },
@@ -95,11 +103,11 @@ test('one consultation per request: the same request again starts nothing more',
 })
 
 /** The tool for one turn, its gate held until `open()` (so calls are in flight together), request ids in call order. */
-function turnTool(w: ReturnType<typeof world>, options: { store?: Parameters<typeof createTomariHandoffTool>[0]['store'] } = {}) {
+function turnTool(w: ReturnType<typeof world>, options: { store?: Parameters<typeof createTomariHandoffTool>[0]['store']; memberMessageId?: string } = {}) {
   let open!: () => void
   const gate = new Promise<boolean>(resolve => { open = () => resolve(true) })
   let n = 0
-  const tool = createTomariHandoffTool({ store: options.store ?? w.store, handoffs: w.handoffs, shown: () => gate, newId: () => `turn-${++n}` }, 'co1', OWN)
+  const tool = createTomariHandoffTool({ store: options.store ?? w.store, handoffs: w.handoffs, shown: () => gate, newId: () => `turn-${++n}` }, 'co1', { ...OWN, memberMessageId: options.memberMessageId ?? null })
   const call = async (input: Record<string, unknown>) => JSON.parse(await tool.execute('tomari_hand_off', input))
   return { call, open }
 }
@@ -528,4 +536,65 @@ test('only in a turn of the member\'s own words: an app line or a resume hands n
   assert.match(await tool.execute('tomari_hand_off', { title: '資料', message: '資料を作って', folder: null }), /error/)
   assert.equal(w.offered.length, 0)
   assert.equal(w.store.read('co1')?.state.requests.length, 0)
+})
+
+test('one turn\'s hand-offs are one group: 「全部終わった」 goes in once, after the turn, and again only if it is missing', async () => {
+  const w = world()
+  w.tomariTurn.busy = true
+  const t = turnTool(w, { memberMessageId: 'msg-turn-1' })
+  const calls = [t.call(work('A社の調べもの')), t.call(work('B社の調べもの'))]
+  t.open()
+  const [a, b] = await Promise.all(calls)
+  // The group is the member's message of the turn.
+  assert.deepEqual([w.request(a.requestId)?.messageId, w.request(b.requestId)?.messageId], ['msg-turn-1', 'msg-turn-1'])
+  for (const [i, o] of w.offered.entries()) {
+    o.owner.claim(`conv-${i}`)
+    o.owner.status(status('working'))
+    o.owner.status(status('idle'))
+  }
+  const doneLines = () => w.lines().filter(l => tomariLineRef(l.id)?.kind === 'group')
+  // Both finished while the turn still runs: it may still add to its group, so nothing yet.
+  assert.equal(doneLines().length, 0)
+  w.tomariTurn.busy = false
+  assert.equal(w.handoffs.groupsDue(w.handle()), 1)
+  assert.deepEqual(doneLines().map(l => [l.id, l.content, l.appLine]), [['tl-msg-turn-1-done', tomariGroupDoneWords({ count: 2, finished: 2 }), true]])
+  // Looked at again later (another read, another turn's end): once only.
+  w.tick(60_000)
+  assert.equal(w.handoffs.groupsDue(w.handle()), 0)
+  assert.equal(w.reopen().groupsDue(w.handle()), 0)
+  assert.equal(doneLines().length, 1)
+})
+
+test('a group whose line the app never wrote (it stopped first) gets it when the next run reads とまり; a group of one gets none', () => {
+  const w = world()
+  const h = w.handle()
+  const settled = (status: 'finished' | 'interrupted') => ({ sessionId: 'conv-x', status, resultSeen: false, startedAt: 1, lastMoveAt: null })
+  // Written as settled, then the app stopped before any line.
+  assert.equal(h.putRequest({ id: 'r1', askedAt: 1, messageId: 'msg-g', handoff: settled('finished'), records: [], unpressedCards: 0 }), true)
+  assert.equal(h.putRequest({ id: 'r2', askedAt: 2, messageId: 'msg-g', handoff: settled('interrupted'), records: [], unpressedCards: 0 }), true)
+  assert.equal(h.putRequest({ id: 'r3', askedAt: 3, messageId: 'msg-alone', handoff: settled('finished'), records: [], unpressedCards: 0 }), true)
+  const next = w.reopen()
+  assert.equal(next.groupsDue(w.handle()), 1)
+  assert.deepEqual(w.lines().map(l => [l.id, l.content]), [['tl-msg-g-done', '頼んだ2件のうち1件が終わりました（ほかは止まったか、見つかりません）。']])
+  assert.equal(next.groupsDue(w.handle()), 0)
+})
+
+test('an app line\'s id says what it is about; nothing else reads as one', () => {
+  assert.deepEqual(tomariLineRef('tl-req-1-yourTurn-1700000000000'), { kind: 'request', requestId: 'req-1', line: 'yourTurn' })
+  assert.deepEqual(tomariLineRef('tl-msg-turn-1-done'), { kind: 'group', groupId: 'msg-turn-1' })
+  assert.equal(tomariLineRef('ta-relay-1'), null)
+  assert.equal(tomariLineRef('m1'), null)
+})
+
+test('the chat says when a conversation\'s last response ended (a group closes then): once, not while another runs', async () => {
+  const { createChatTurns } = await import('../electron/chat-turns')
+  const ended: string[] = []
+  const turns = createChatTurns(undefined, { responseEnded: id => ended.push(id) })
+  const first = turns.track({ appSessionId: 'tomari-1' }, new AbortController().signal)
+  const second = turns.track({ appSessionId: 'tomari-1' }, new AbortController().signal)
+  first.end()
+  assert.deepEqual(ended, [], 'another response of it still runs')
+  second.end()
+  second.end()
+  assert.deepEqual(ended, ['tomari-1'])
 })

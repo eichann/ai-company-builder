@@ -13,9 +13,13 @@
  *   (design §4-3): the AI reads titles with its tools, with the member's permission, when it needs them.
  * - Lines the app wrote (app lines, the app's instructions, messages it sent in the member's place) are never passed as
  *   the member's words.
+ * - 「渡した仕事の今」 (orchestrator design 2026-12-04 §2-3 (b), stage 1): every turn of とまり that has hand-offs not over
+ *   yet starts with them in one fixed form — the request's id, its group, the app's state words, the handed consultation's
+ *   title and what it asks, those two quoted as outside text (`outsideTitle`). The AI is told; nothing wakes it.
  */
+import { OUTSIDE_TITLE_NOTE, outsideTitle } from '../../shared/core/outside-text'
 import type { TomariConversation, TomariMemo, TomariMessage, TomariRequestEntry } from './tomari-file'
-import { TOMARI_REQUEST_STATE_WORDS } from './tomari-requests'
+import { TOMARI_REQUEST_STATE_WORDS, type TomariRequestState } from './tomari-requests'
 import { WATCH_NAME } from './thing-words'
 
 /** The conversation's name in the list, and the AI's name on its replies. */
@@ -117,4 +121,43 @@ export function tomariHandAgain(input: { requests: readonly TomariRequestEntry[]
     ...(input.requests ? [`覚え直したあとの「頼んだこと」：\n${tomariOpenRequestsText(input.requests)}`] : []),
     '【ここまで】',
   ].join('\n\n')
+}
+
+/** One hand-off as 「渡した仕事の今」 tells it: ids and the app's state, the title and question read from this PC now. */
+export interface TomariHandedNow {
+  requestId: string
+  /** The member's message of the turn that handed it (one turn's hand-offs are one group). */
+  groupId: string | null
+  state: TomariRequestState
+  /** The handed consultation's title on this PC (null: not started yet, or gone). */
+  title: string | null
+  /** What it asks the member (`tomariHandedQuestion`), null: nothing stored. */
+  question: string | null
+}
+
+/** Hand-offs told per turn (the newest first); the rest are counted (the read tool lists them all). */
+export const TOMARI_HANDED_NOW_MAX = 20
+
+/** The hand-offs to tell: not over yet (済みました is gone), the newest first. */
+export function tomariHandedNowOf(requests: readonly TomariRequestEntry[]): TomariRequestEntry[] {
+  return requests.filter(r => r.handoff && r.state !== 'done').sort((a, b) => b.askedAt - a.askedAt)
+}
+
+/** 「渡した仕事の今」 for the head of a turn (null: nothing handed is under way or waiting to be read). */
+export function tomariHandedNowText(items: readonly TomariHandedNow[], total: number = items.length): string | null {
+  if (!items.length) return null
+  const shown = items.slice(0, TOMARI_HANDED_NOW_MAX).map(i => {
+    const parts = [`- ${i.requestId}${i.groupId ? `（まとまり ${i.groupId}）` : ''}：${TOMARI_REQUEST_STATE_WORDS[i.state]}`]
+    if (i.title) parts.push(`相談 ${outsideTitle(i.title)}`)
+    if (i.question) parts.push(`聞いていること ${outsideTitle(i.question)}`)
+    return parts.join('・')
+  })
+  const more = Math.max(items.length, total) - shown.length
+  return [
+    '【アプリより：渡した仕事の今（本人の頼みではありません）】',
+    `${OUTSIDE_TITLE_NOTE}結果は tomari_handed_results で読めます。質問には本人が答えます（あなたは答えません）。`,
+    ...shown,
+    ...(more > 0 ? [`ほかに ${more} 件あります。`] : []),
+    '【ここまで】',
+  ].join('\n')
 }

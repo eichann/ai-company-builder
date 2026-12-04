@@ -20,6 +20,12 @@ export interface NarrowedTurnContext {
   conversationId: string
   /** The person's own words of this turn (main's redeemed marks, own-words.ts); null = none this turn. */
   ownWords: OwnWords | null
+  /**
+   * The id of the person-side message this turn answers (the request's last message, when it is a user message): with
+   * own words, the person's own message — what one turn's work is grouped by. Null when there is none. An id only: it
+   * grants nothing.
+   */
+  memberMessageId: string | null
   /** Puts one of the app's cards into this turn's reply (app-card.ts); absent = the turn cannot show one. */
   onAppCard?: AppCardSink
 }

@@ -127,7 +127,7 @@ import { registerDecideIpc } from './features/inbox/decide-ipc'
 import { registerInsightsIpc } from './features/insights/ipc'
 import { createInsightsWatch } from './features/insights/watch'
 import { createInsightsDesktop, fileInsightsNotifiedStore } from './features/insights/desktop'
-import { createTomariStore } from './features/tomari/store'
+import { createTomariStore, type TomariMemberStore } from './features/tomari/store'
 import { createTomariSession, tomariConversationId } from './features/tomari/session'
 import { registerTomariConversationIpc } from './features/tomari/conversation-ipc'
 import { tomariTurnNarrowing } from './features/tomari/turn'
@@ -285,7 +285,7 @@ receiveAppLinks(APP_LINK_SCHEME, raw => { appLinks.offer(raw); mainWindowHost.fo
 // Chat server info (shared between app.whenReady and IPC handler)
 let chatServerInfo: { port: number; authToken: string } | null = null
 // Running chat turns (automatic sync waits while the AI works); set once the server started.
-let chatTurns: ({ runningCount(): number } & StoppableTurns) | null = null
+let chatTurns: ({ runningCount(): number; isBusy(appSessionId: string): boolean } & StoppableTurns) | null = null
 
 // local-file:// (images etc. from the company folder); the scheme must be
 // registered before app.whenReady().
@@ -857,6 +857,8 @@ const tomariDesktop = createTomariDesktop({
 })
 tomariTurnMayNotify = companyId => { void tomariDesktop.changed(companyId) }
 const consultationTitle = (companyId: string, sessionId: string) => chatHistory.history.get(companyId, sessionId)?.title ?? null
+/** The hand-offs' 「全部終わった」 lines (set once the queue below is made; 「頼んだこと」 is read only after start-up). */
+let tomariGroupsDue: ((handle: TomariMemberStore) => void) | null = null
 const tomariConversationOf = (companyId: string) => { const userId = session.userId(); return userId ? tomariConversationId(userId, companyId) : null }
 // 「とまりのメモ」 at fixed times: the member's agent as a tool-less one-shot; record titles read with the session never stay.
 const tomariRecordReads = createRecordViewsApi({ baseUrl: getServerApiUrl, cookies: session.cookies })
@@ -875,6 +877,8 @@ const tomariMemos = createTomariMemos({
 const tomariAsked = createTomariAsked({
   store: tomariStore, shown: companyId => tomariGate.shown(companyId), conversationIdOf: tomariConversationOf, consultationTitle,
   makeMemo: (handle, reason) => { void tomariMemos.make(handle, reason) },
+  // A group's 「全部終わった」 line the app could not put in before it stopped goes in when とまり is read again.
+  groupsDue: handle => { tomariGroupsDue?.(handle) },
 })
 lifecycle.beforeQuit(() => tomariAsked.closing())
 const tomariSession = createTomariSession({
@@ -887,6 +891,8 @@ const tomariSession = createTomariSession({
   compaction: agent => tomariSettings.forTurn(agent),
   changed: companyId => appWindow.send('tomari:changed', { companyId }),
   saved: (handle, messages) => tomariAsked.conversationSaved(handle, messages),
+  // 「渡した仕事の今」 (stage 1): a handed consultation's title and what it asks, from this PC's history.
+  consultation: (companyId, sessionId) => chatHistory.history.get(companyId, sessionId),
 })
 // 「とまりを使う」 off closes とまり's conversation in main too (no turn, read or save from a screen still holding its id).
 registerTomariIpc(ipc, tomariSettings, { switchedOff: () => tomariSession.closeAll() })
@@ -919,7 +925,10 @@ const tomariHandoffs = createTomariHandoffs({
   every: (ms, fn) => { const timer = setInterval(fn, ms); timer.unref?.(); return () => clearInterval(timer) },
   // A start given up on whose AI began late is stopped the way the chat's stop does (never an ad-hoc kill).
   stopWork: (_companyId, conversationId) => chatTurns?.abort(info => info.appSessionId === conversationId, 'handoff-given-up') ?? 0,
+  // A turn of とまり may still add to its group: no 「全部終わった」 line while one is prepared or runs.
+  busy: handle => chatTurns?.isBusy(tomariConversationId(handle.userId, handle.companyId)) ?? false,
 })
+tomariGroupsDue = handle => { tomariHandoffs.groupsDue(handle) }
 handedInWindows = (companyId, sessionId, status) => {
   const handle = tomariStore.forSignedIn(companyId)
   if (!handle) return
@@ -1371,6 +1380,12 @@ app.whenReady().then(async () => {
         const bound = await bindPersonStep(companyId, conversationId, step)
         stepWriteAreas.forget(companyId, conversationId)
         return bound
+      },
+      // A turn of とまり ended: its groups' 「全部終わった」 lines that are due now go in (stage 1).
+      turnEnded: conversationId => {
+        const companyId = tomariSession.companyOf(conversationId)
+        const handle = companyId ? tomariStore.forSignedIn(companyId) : null
+        if (handle) tomariHandoffs.groupsDue(handle)
       },
       // A step's run or consultation writes only inside its deliverable folder (plugin-steps.md).
       // A scheduled job's run writes only where its grant says, or nowhere (jobs.md).
