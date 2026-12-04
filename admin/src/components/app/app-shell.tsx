@@ -89,9 +89,10 @@ export const NAV_ITEMS: NavItem[] = [
   // 「権限」 and 「非公開フォルダ」 as one (管理画面の見直し 2-3).
   // Not for a company without the shared folder: nothing there to manage (the page itself says so).
   { segment: 'folders', label: 'フォルダ', icon: FolderSimple, visible: (c) => c.hasCompanyFolder !== false && (c.isAdmin || c.isManager) },
-  // 会社の Skill: only a company without the shared folder (one with it shares Skills by sync). A
-  // 「Skill を直せる人」 sees it too: the requests to publish wait there for whoever may publish.
-  { segment: 'skills', label: '会社の Skill', icon: Lightning, visible: (c) => c.hasCompanyFolder === false && (c.isAdmin || c.isManager || !!c.isSkillEditor) },
+  // Skill (管理画面の整理 段5, owner decisions D1・D5・D6): owners and admins in every company (who may change Skills, the
+  // business steps' Skills); in a company without the shared folder also its 部署の管理役 and 「Skill を直せる人」 (the
+  // shelf and the requests they may decide). A company with the folder has nothing for them here yet (D6).
+  { segment: 'skills', label: 'Skill', icon: Lightning, visible: (c) => c.isAdmin || (c.hasCompanyFolder === false && (c.isManager || !!c.isSkillEditor)) },
   // 業務 and つなぎ先 apart (管理画面の整理, owner decisions D1・D7 2026-12-04): the business plugins and the outside
   // services they use. Owners and admins only, like the server (a department manager's per-deal roles stay in the app).
   { segment: 'business', label: '業務', icon: Briefcase, visible: (c) => c.isAdmin },

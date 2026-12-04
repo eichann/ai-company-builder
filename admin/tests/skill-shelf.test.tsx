@@ -303,14 +303,15 @@ describe('会社の Skill', () => {
     expect(calls.some((c) => c.url.includes('/skill-shelf'))).toBe(false)
   })
 
-  it('the menu offers it only in a company without the shared folder, to owners, admins and managers', () => {
+  it('the menu: 「Skill」 for owners and admins in every company; managers and 「Skill を直せる人」 only without the shared folder', () => {
     const item = NAV_ITEMS.find((i) => i.segment === 'skills')!
+    expect(item.label).toBe('Skill')
     const ctx = { isAdmin: true, isManager: false, canViewAgentEvents: true }
     expect(item.visible!({ ...ctx, hasCompanyFolder: false })).toBe(true)
     expect(item.visible!({ ...ctx, isAdmin: false, isManager: true, hasCompanyFolder: false })).toBe(true)
     expect(item.visible!({ ...ctx, isAdmin: false, hasCompanyFolder: false })).toBe(false)
-    expect(item.visible!({ ...ctx, hasCompanyFolder: true })).toBe(false)
-    expect(item.visible!(ctx)).toBe(false)
+    expect(item.visible!({ ...ctx, hasCompanyFolder: true })).toBe(true)
+    expect(item.visible!({ ...ctx, isAdmin: false, isManager: true, hasCompanyFolder: true })).toBe(false)
     // 「Skill を直せる人」 decide requests there too.
     expect(item.visible!({ ...ctx, isAdmin: false, isSkillEditor: true, hasCompanyFolder: false })).toBe(true)
     expect(item.visible!({ ...ctx, isAdmin: false, isSkillEditor: true, hasCompanyFolder: true })).toBe(false)

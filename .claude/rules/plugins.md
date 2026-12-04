@@ -904,7 +904,17 @@ shelf endpoint answers it 409 `SKILL_SHELF_NOT_HERE`.
   files view finds the request sent again or decided. Tests: `server/tests/integration/skill-shelf-requests.test.ts`,
   `server/tests/unit/skill-shelf-request-publish.test.ts` (the check inside the publish transaction)
   (each guard mutation-checked), permission matrix rows + `CROSS`, `admin-contract.test.ts`.
-- **Admin** 「会社の Skill」 (`admin/src/components/skill-shelf/`, menu for owners / admins /
+- **Admin 「Skill」** (管理画面の整理 段5, owner decisions D1・D5・D6, 2026-12-04; was 「会社の Skill」): the menu shows it to
+  owners / admins in every company, and to 部署の管理役 / 「Skill を直せる人」 only in a `none` company. In a company with the
+  folder an owner / admin sees the note that Skills are shared by sync and made in the app; anyone else the lock (nothing
+  asked). Owners / admins also get, in either kind of company, 「Skill を直せる人」 (`SkillEditorsCard`, moved from
+  「フォルダ」, which keeps one line 「Skill を開く」 for owners / admins) and 「業務の手順」
+  (`skill-shelf/business-step-skills.tsx`: each installed business's `steps` and their way — the business's procedure,
+  not replaceable, or a company Skill — read only, 「変える」 to the business's 手順 tab (`?tab=steps`); a `works`
+  procedure is never listed). Tests: `admin/tests/skill-shelf.test.tsx` (menu), `editing.test.tsx` (the card on 「Skill」,
+  the line on 「フォルダ」, a manager asks nothing), `integrations.test.tsx` 「業務の手順」 — mutation-checked. A
+  company-folder Skill list is stage 6 (D6).
+- **The shelf's page** 「会社の Skill」 (`admin/src/components/skill-shelf/`, menu for owners / admins /
   managers / 「Skill を直せる人」 (`skillEditing` of `/me/capabilities`) of a `none` company):
   **「公開のお願い」** (`shelf-requests.tsx`) on top, only while one waits that the caller may decide:
   who sent it and when, ［中身を見る］ (text files shown, others named), ［公開する］ (asks first; says

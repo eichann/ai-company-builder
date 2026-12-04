@@ -16,6 +16,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import IntegrationsPage from '@/app/companies/[id]/integrations/page'
 import { ConnectorDetailPage } from '@/app/companies/[id]/integrations/connector-detail'
 import { BusinessDetailPage, BusinessListPage, BusinessesLeftCard } from '@/components/business/business-pages'
+import { SkillShelfPage } from '@/components/skill-shelf/skill-shelf-page'
 import { NAV_ITEMS } from '@/components/app/app-shell'
 import type { BrokerKeySummary, BrokerView, Capabilities, CoreConnectorsView, GoogleAdminView, GoogleGrantSummary, PluginDetail, PluginListItem, SlackAdminView, SlackGrantSummary } from '@/lib/api'
 import { autoUnavailable, changeMappingField, closingNote, mappingRows, mappingToYaml } from '@/lib/integrations'
@@ -630,6 +631,27 @@ describe('動くまでの準備 (管理画面の整理 段4, the approved mock)'
     const card = await screen.findByRole('region', { name: '準備が残っている業務' })
     expect(within(card).getByText('次にやること：つなぎ先「HubSpot」をオンにする')).toBeInTheDocument()
     expect(within(card).getByRole('link', { name: '法人営業 を開く' })).toHaveAttribute('href', `/companies/${COMPANY_ID}/business/corporate-sales`)
+  })
+})
+
+describe('「Skill」 › 業務の手順 (管理画面の整理 段5)', () => {
+  it('lists each business in use with its steps\' way, read only; 「変える」 leads to the step on the business\'s page', async () => {
+    const calls = stubApi(ownerCapabilities, {
+      [`GET ${base}/plugins/corporate-sales/step-skills`]: { body: ok({ steps: [
+        { step: 'proposal', label: '提案書を用意する', overridable: true, skill: 'sales-proposal-v1' },
+        { step: 'thanks', label: 'お礼のメールを用意する', overridable: false, skill: null },
+      ] }) },
+      [`GET ${base}/skill-editors`]: { body: ok({ everyone: false, company: [], departments: [] }) },
+    }, false, [item, salesItem])
+    renderInCompany(<SkillShelfPage />)
+    const group = await screen.findByRole('group', { name: '法人営業' })
+    expect(await within(group).findByText('会社の Skill「sales-proposal-v1」')).toBeInTheDocument()
+    expect(within(group).getByText('業務の手順書（置き換えられません）')).toBeInTheDocument()
+    expect(within(group).getByRole('link', { name: '提案書を用意するのやり方を変える' })).toHaveAttribute('href', `/companies/${COMPANY_ID}/business/corporate-sales?tab=steps`)
+    expect(within(group).queryByRole('link', { name: /お礼のメール/ })).toBeNull()
+    expect(screen.queryByRole('group', { name: 'HubSpot' })).toBeNull()
+    expect(calls.some((c) => c.url.endsWith('/plugins/hubspot/step-skills'))).toBe(false)
+    expect(calls.some((c) => c.method !== 'GET')).toBe(false)
   })
 })
 

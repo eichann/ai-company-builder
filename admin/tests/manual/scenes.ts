@@ -299,8 +299,9 @@ export const scenes: Scene[] = [
   // ── 7節 Skill ─────────────────────────────────────────────────────────────
   {
     id: 'skill-editors',
-    about: '「フォルダ」 › 「Skill を直せる人」: the whole company and each department, 「選ぶ」, and 全員が直せるようにする.',
-    path: at('/folders'),
+    about: '「Skill」 › 「Skill を直せる人」: the whole company and each department, 「選ぶ」, and 全員が直せるようにする.',
+    path: at('/skills'),
+    api: { [`GET ${API}/plugins/corporate-sales/step-skills`]: ok({ steps: [] }) },
     viewport: { width: 1280, height: 1400 },
     crop: { target: `${CARD}:has(h2:text-is("Skill を直せる人"))`, padding: 16 },
     annotations: [
@@ -310,7 +311,7 @@ export const scenes: Scene[] = [
   },
   {
     id: 'skill-shelf',
-    about: '「会社の Skill」 of a company without the shared folder: a request to publish, and the shelf with 「これまでの版」.',
+    about: '「Skill」 of a company without the shared folder: a request to publish, and the shelf with 「これまでの版」.',
     path: at('/skills'),
     api: {
       ...withoutFolder,
