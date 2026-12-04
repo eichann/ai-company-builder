@@ -222,9 +222,8 @@ export function ConnectorDetail({ item, usedBy = [], broker, onBrokerChanged, na
         </>
       )}
 
-      {tab === 'events' && (install
-        ? <ConnectorIntakeSection pluginId={item.id} label={labelOf(current)} intake={pkg?.intake} usedBy={usedBy.map(labelOf)} />
-        : <p className="text-body text-muted-foreground">使い始めると、ここで知らせの受け取り方を決められます。</p>)}
+      {/* Also when not installed: an endpoint left from before stays one to switch off or revoke. */}
+      {tab === 'events' && <ConnectorIntakeSection pluginId={item.id} label={labelOf(current)} intake={pkg?.intake} usedBy={usedBy.map(labelOf)} />}
 
       {tab === 'readers' && (
         !readers ? (

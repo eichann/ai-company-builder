@@ -24,13 +24,15 @@ import { OUTSIDE_WORK_CANDIDATES_MAX, OUTSIDE_WORK_HANDOVER_DEFAULT_MINUTES, OUT
 
 export const ENDPOINT_PROBLEM_TEXT: Record<string, string> = {
   off: '止めています', 'connector-missing': 'つなぎ先が入っていません', 'connector-off': 'つなぎ先が止まっています',
-  'connector-stopped': '運用担当者が止めています', 'package-changed': 'つなぎ先の版が変わりました', 'no-signature': 'このつなぎ先は知らせの署名を宣言していません',
+  'connector-stopped': '運用担当者が止めています', 'package-changed': 'つなぎ先の版が変わりました', 'no-signature': 'このつなぎ先は受け口を使えません',
   'connection-changed': 'つなぎ先のアカウントが変わりました。秘密を作り直してください', 'secret-unreadable': '秘密が読めません。作り直してください', 'vault-off': '鍵の金庫が使えません',
 }
 export const ROUTE_PROBLEM_TEXT: Record<string, string> = {
-  'not-set': '担当者が決まっていません', off: '止めています', 'plugin-not-running': '業務のプラグインが動いていません',
+  'not-set': '担当者が決まっていません', off: '止めています', 'plugin-not-running': 'この業務が動いていません（業務とつなぎ先がオンか、確かめてください）',
   'responsible-not-allowed': '担当者がこの仕事の問い合わせを読めません（役割を割り当ててください）',
   'backup-not-allowed': '代わりに拾う人のだれかが、この仕事の問い合わせを読めません（その人は飛ばします。役割を割り当ててください）',
+  'auto-run-company-off': '会社の「AI に押さなくても仕事を進めさせる」が切れています。仕事は担当者に届きますが、AI は進めません（詳しい設定 › 仕事の進め方で入れられます）',
+  'auto-run-member-off': '担当者が自分の「AI が自動で進める」を切っています。仕事は担当者に届きますが、AI は進めません（担当者のアプリの「設定 › AI に任せること」で入れられます）',
   'daily-cap-reached': '今日の上限に達しました。残りの知らせは明日まで待ちます（上限を上げると、すぐに仕事になります）',
   'poll-failed': 'つなぎ先の知らせの一覧を読めませんでした。つなぎ先の様子を確かめてください（読めるようになると、自動で続きから読みます）',
 }

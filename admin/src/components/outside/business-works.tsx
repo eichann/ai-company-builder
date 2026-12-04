@@ -7,7 +7,7 @@
 import { useState } from 'react'
 import { toast } from 'sonner'
 
-import { ErrorState } from '@/components/app/states'
+import { ErrorState, ListSkeleton } from '@/components/app/states'
 import { OutcomeCounts } from '@/components/outside/outcome-counts'
 import { RouteRow, nameOf } from '@/components/outside/outside-page'
 import { Button } from '@/components/ui/button'
@@ -50,6 +50,7 @@ export function BusinessWorksSection({ pluginId, declared, members }: {
   return (
     <>
       {routes.error ? <ErrorState error={routes.error} onRetry={routes.reload} />
+        : routes.loading ? <ListSkeleton rows={2} />
         : mine.length === 0
           ? <p className="text-body text-muted-foreground">この業務を使い始めてオンにすると、ここで担当者を決められます（{startable.map((w) => w.label).join('・')}）。</p>
           : mine.map((r) => (

@@ -42,7 +42,7 @@ const work = (id: string, pluginId: string) => ({
 const routes = (over: Record<string, unknown> = {}) => ({
   ...companyRoutes(),
   // An older server ignores ?pluginId= and answers the whole company: the sections narrow again.
-  [`GET ${base}/webhook-endpoints?pluginId=sample-inbox`]: { body: ok({ endpoints: [endpoint], events: [...events, otherEvent], nextBefore: null }) },
+  [`GET ${base}/webhook-endpoints?pluginId=sample-inbox`]: { body: ok({ endpoints: [endpoint, { ...endpoint, id: 'wh_9', pluginId: 'another-inbox', url: 'https://acb.example/api/webhooks/wh_9' }], events: [...events, otherEvent], nextBefore: null }) },
   [`GET ${base}/outside-work-routes`]: { body: ok({ routes: [route(), route({ pluginId: 'another-desk', label: 'ほかの業務の仕事' })] }) },
   [`GET ${base}/outside-works?scope=all&pluginId=sample-inbox-desk`]: { body: ok({ works: [work('w1', 'sample-inbox-desk'), work('w9', 'another-desk')] }) },
   [`GET ${base}/plugins`]: { body: ok({ plugins: [] }) },
@@ -65,6 +65,7 @@ describe('a connector\'s 知らせの受け取り方 (管理画面の整理 段3
     expect(screen.getByText('evt_100')).toBeInTheDocument()
     expect(screen.getByText('待っています')).toBeInTheDocument()
     expect(screen.queryByText('evt_other')).toBeNull()
+    expect(screen.queryByText('https://acb.example/api/webhooks/wh_9')).toBeNull()
     expect(screen.queryByText('T-1')).toBeNull()
   })
 
@@ -75,6 +76,14 @@ describe('a connector\'s 知らせの受け取り方 (管理画面の整理 段3
     expect(screen.getByText('要りません')).toBeInTheDocument()
     expect(screen.queryByRole('button', { name: /の受け口を作る/ })).toBeNull()
     expect(calls.some((c) => c.method === 'POST')).toBe(false)
+  })
+
+  it('a list of events that cannot be read says so (never 「まだ届いていません」), also for a connector without an endpoint', async () => {
+    mockApi(routes({ [`GET ${base}/webhook-endpoints?pluginId=sample-inbox`]: { status: 500, body: { error: 'x' } } }))
+    renderIntake({ webhook: false, polls: [] })
+    expect(await screen.findByText('外のサービスから送ってもらう受け口です。このつなぎ先は受け口を使わないので、作る必要はありません。')).toBeInTheDocument()
+    await waitFor(() => expect(screen.queryByText('まだ届いていません。')).toBeNull())
+    expect(await screen.findByRole('button', { name: /再読み込み/ })).toBeInTheDocument()
   })
 
   it('one that can is offered one (sent with its id); an older server that does not say keeps today\'s offer', async () => {
@@ -121,6 +130,12 @@ describe('a business\'s 知らせから始まる仕事 (管理画面の整理 �
     expect(screen.queryByText('T-w9')).toBeNull()
   })
 
+  it('a kind whose AI will not start the works says why in plain words (the company\'s or the member\'s switch)', async () => {
+    mockApi(routes({ [`GET ${base}/outside-work-routes`]: { body: ok({ routes: [route({ problem: 'auto-run-member-off' })] }) } }))
+    renderWorks()
+    expect(await screen.findByText(/担当者が自分の「AI が自動で進める」を切っています/)).toBeInTheDocument()
+  })
+
   it('the responsible member and the cap are sent as chosen; a cap out of range is never sent', async () => {
     const { calls } = mockApi(routes({
       [`PUT ${base}/plugins/sample-inbox-desk/works/reply/route`]: { body: ok({ routes: [route({ dailyCap: 80, problem: null, madeToday: 53, waiting: 0 })] }) },
@@ -150,6 +165,8 @@ describe('a business\'s 知らせから始まる仕事 (管理画面の整理 �
     expect(screen.getByText(/担当の PC で受け取られなかった 2、相手に断られた（手順の文を直す手がかり） 1/)).toBeInTheDocument()
     expect(screen.getByText(/人の評価には使いません/)).toBeInTheDocument()
     expect(screen.queryByText('下書きを置いた：99 件')).toBeNull()
+    // An outcome with no work is not listed.
+    expect(screen.queryByText(/止めた/)).toBeNull()
   })
 })
 

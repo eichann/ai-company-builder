@@ -110,7 +110,9 @@ export function BusinessDetail({ item, connector, nameOf, onChanged, members }: 
   // Only a use with records has a mapping and an import; a use of calls alone only reads (no 取り込み・書き戻し).
   const mapped = uses !== null && exchangesRecords(uses)
   const [version, setVersion] = useState<string>(install?.version ?? latest?.version ?? '')
-  const tabs = businessTabs(mapped && !!install, uses !== null)
+  // 仕事: a kind of work an event starts, as the version declares it (an older server does not say: shown when it uses a connector).
+  const startsWorks = uses !== null && (pkg?.works === undefined || pkg.works.some((w) => w.startOn.length > 0))
+  const tabs = businessTabs(mapped && !!install, startsWorks)
   const tab = useTab(tabs)
   const base = `/companies/${encodeURIComponent(companyId)}`
   const connectorHref = uses ? `${base}/integrations/${encodeURIComponent(uses.id)}` : ''

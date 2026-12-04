@@ -106,7 +106,7 @@ export function ConnectorIntakeSection({ pluginId, label, intake, usedBy }: {
       </SettingsCard>
 
       <InfoCard title="届いた知らせ" label="届いた知らせ" action={<span className="text-small text-muted-foreground">新しい順・このつなぎ先の分だけ</span>}>
-        {events.length === 0 ? <p className="text-body text-muted-foreground">まだ届いていません。</p> : (
+        {view.error ? <ErrorState error={view.error} onRetry={view.reload} /> : view.loading ? <ListSkeleton rows={2} /> : events.length === 0 ? <p className="text-body text-muted-foreground">まだ届いていません。</p> : (
           <Table aria-label="届いた知らせの一覧">
             <TableHeader>
               <TableRow><TableHead>届いた時刻</TableHead><TableHead>知らせ</TableHead><TableHead>状態</TableHead><TableHead>使った業務</TableHead></TableRow>

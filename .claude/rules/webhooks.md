@@ -204,5 +204,5 @@ address, the settings) and `tests/integration/webhook-address-limit.test.ts` (th
 `services.webhooks.receive` runs, a spoofed header from an untrusted peer, the forwarded client behind the proxy, one
 endpoint failing behind a shared address does not stop another).
 
-The admin console shows the endpoints and the events on each connector's page (「知らせの受け取り方」, `outside-works.md` "The admin console");
+The admin console shows the endpoints and the events on each connector's page (its tab 「知らせ」, `outside-works.md` "The admin console");
 the events list now also answers each event's `state` and `routedWorkId` (additive).

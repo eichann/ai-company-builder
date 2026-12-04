@@ -437,6 +437,21 @@ describe('業務 and つなぎ先 in two places (管理画面の整理 段1)', (
     expect(await screen.findByText(/^いまは動いていません：/)).toBeInTheDocument()
   })
 
+  it('a business whose version starts works from events has 仕事; one that does not, none; a connector has 知らせ', async () => {
+    const withWorks = { ...salesItem, versions: [{ ...salesPkg, works: [{ name: 'reply', label: '返事の下書き', startOn: ['mail_arrived'] }] }] }
+    stubApi(ownerCapabilities, { [`GET ${base}/plugins/corporate-sales`]: { body: ok({ ...salesDetail, plugin: withWorks }) } }, false, [item, withWorks])
+    const a = renderInCompany(<BusinessDetailPage pluginId="corporate-sales" />)
+    expect(within(await screen.findByRole('navigation', { name: 'タブ' })).getByRole('link', { name: '仕事' })).toHaveAttribute('href', '/companies/co_123/integrations?tab=work')
+    a.unmount()
+    const none = { ...salesItem, versions: [{ ...salesPkg, works: [] }] }
+    stubApi(ownerCapabilities, { [`GET ${base}/plugins/corporate-sales`]: { body: ok({ ...salesDetail, plugin: none }) } }, false, [item, none])
+    const b = renderInCompany(<BusinessDetailPage pluginId="corporate-sales" />)
+    expect(within(await screen.findByRole('navigation', { name: 'タブ' })).queryByRole('link', { name: '仕事' })).toBeNull()
+    b.unmount()
+    renderInCompany(<ConnectorDetailPage pluginId="hubspot" />)
+    expect(within(await screen.findByRole('navigation', { name: 'タブ' })).getByRole('link', { name: '知らせ' })).toBeInTheDocument()
+  })
+
   it('no business yet: said plainly', async () => {
     stubApi(ownerCapabilities, {}, false, [item])
     renderInCompany(<BusinessListPage />)
