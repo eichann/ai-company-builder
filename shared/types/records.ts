@@ -372,6 +372,33 @@ export interface RecordDetail {
   decisionChecks?: Record<string, DecisionCheck>
 }
 
+/** At most this many record ids in one `POST /records/topics`. */
+export const MAX_RECORD_TOPIC_IDS = 200
+
+/**
+ * One record as 「AIへの相談」 shows a consultation's topic: the record, and the 案件 it belongs to — the
+ * first outgoing `bundle` link of `GET /records/item/:id` that holds a record (so readable), else null.
+ */
+export interface RecordTopic {
+  record: RecordSummary
+  bundle: RecordSummary | null
+}
+
+/**
+ * `POST /records/topics { ids }` (any member): each asked id → its `RecordTopic`, or null when
+ * `GET /records/item/:id` would answer not found (deleted, missing or not readable — one answer).
+ * An older server has no such route (its 404 carries no `RECORDS_DISABLED` code).
+ */
+export interface RecordTopicsResult {
+  topics: Record<string, RecordTopic | null>
+}
+
+/** A record's `RecordTopic` from its `GET /records/item/:id` answer. */
+export function recordTopicOf(detail: Pick<RecordDetail, 'record' | 'links'>): RecordTopic {
+  const link = detail.links.find(l => l.direction === 'out' && l.name === 'bundle' && l.record)
+  return { record: detail.record, bundle: link?.record ?? null }
+}
+
 /**
  * The agents whose record tokens may act (create / run actions); any other
  * agent gets a `read` token whatever it asks for (owner decision 0.3-3:

@@ -437,6 +437,7 @@ const MATRIX: Row[] = [
   r('POST /api/companies/:companyId/records/find', w => ({ path: `${C(w)}/records/find`, body: 'x' }), [400, 400, 400, 400, 404, 401]),
   r('POST /api/companies/:companyId/records/find-home', w => ({ path: `${C(w)}/records/find-home`, body: 'x' }), [400, 400, 400, 400, 404, 401]),
   r('GET /api/companies/:companyId/records/item/:recordId', w => ({ path: `${C(w)}/records/item/deal-nosuch01` }), [404, 404, 404, 404, 404, 401]),
+  r('POST /api/companies/:companyId/records/topics', w => ({ path: `${C(w)}/records/topics`, body: 'x' }), [400, 400, 400, 400, 404, 401]),
   r('GET /api/companies/:companyId/records/my-turn', w => ({ path: `${C(w)}/records/my-turn` }), MEMBERS),
   r('POST /api/companies/:companyId/records/item', w => ({ path: `${C(w)}/records/item`, body: 'x' }), [400, 400, 400, 400, 404, 401]),
   // 「AI の番」 and decisions (milestone 4): any member; no object id in the URL (a linked record id
@@ -1109,6 +1110,7 @@ const CROSS: CrossRow[] = [
   x('DELETE /api/companies/:companyId/browser-recordings/:recordingId', (w, id) => ({ path: `${C(w)}/browser-recordings/${id}` }), w => w.other.browserRecording, NO_SUCH_RECORDING),
   // Another company's recording named to make a draft from: the same 404 as a recording that exists nowhere.
   // Another company's record named in a nudge: the same 404 as a record that exists nowhere.
+  xBody('POST /api/companies/:companyId/records/topics', (w, id) => ({ path: `${C(w)}/records/topics`, body: { ids: [id] } }), w => w.other.record, 'deal-nosuch01'),
   xBody('POST /api/companies/:companyId/nudges', (w, id) => ({ path: `${C(w)}/nudges`, body: { recordId: id, to: USER.member } }), w => w.other.record, 'deal-nosuch01'),
   xBody('POST /api/companies/:companyId/browser-skill-drafts', (w, id) => ({ path: `${C(w)}/browser-skill-drafts`, body: { recordingIds: [id] } }), w => w.other.browserRecording, NO_SUCH_RECORDING),
   x('GET /api/companies/:companyId/browser-skill-drafts/:draftId', (w, id) => ({ path: `${C(w)}/browser-skill-drafts/${id}` }), w => w.other.browserSkillDraft, NO_SUCH_DRAFT),
