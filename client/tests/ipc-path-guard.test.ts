@@ -110,6 +110,8 @@ const GUARDED: Record<string, { args: unknown[]; paths: number[]; fromChatWindow
 
 /** Parameters named like a path that are not a local path to check (channel → parameter → why). */
 const EXEMPT: Record<string, Record<string, string>> = {
+  'tomari:made': { root: 'the company folder on screen, taken only when it is exactly one of the registered roots (allowedRoots.rootOf) and its private-scopes record names the company; the files read or opened are company paths from とまり\'s own record, each checked there (no link, real path inside)' },
+  'tomari:openMade': { root: 'the company folder on screen, taken only when it is exactly one of the registered roots (allowedRoots.rootOf) and its private-scopes record names the company; the files read or opened are company paths from とまり\'s own record, each checked there (no link, real path inside)' },
   'viewers:canOpen': { companyPath: 'a company path sent to the server (fileLinkPath-checked); nothing on this PC is read or written' },
   'fs:registerAllowedRoot': { dirPath: 'adds a root (the company folder the member chose); nothing is read or written' },
   'fs:copyFromExternal': { sourcePath: 'a Finder drop comes from outside by design; it is only read (copied), and checked against the drop rule' },

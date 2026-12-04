@@ -9,7 +9,7 @@ import { test, expect, type Page } from '@playwright/test'
 import { expectNoPageErrors, openPreview } from './helpers'
 
 const SCREENSHOTS = process.env.SCREENSHOTS
-type Seen = { summaries: Array<{ groupId: string; mark: string }>; answers: Array<{ requestId: string; words: string; mark: string }>; marks: Array<{ conversationId: string; text: string }>; cardsAnswered: string[]; observed: Array<{ sessionId: string; state: string; kind?: string }>; cleared: string[] }
+type Seen = { finishes: Array<{ groupId: string; action: string; seen: string[]; mark: string }>; summaries: Array<{ groupId: string; mark: string }>; answers: Array<{ requestId: string; words: string; mark: string }>; marks: Array<{ conversationId: string; text: string }>; cardsAnswered: string[]; observed: Array<{ sessionId: string; state: string; kind?: string }>; cleared: string[] }
 const seen = (page: Page) => page.evaluate(() => (window as unknown as { __acbAsked: Seen }).__acbAsked)
 const inbox = (page: Page) => page.getByRole('region', { name: '受け箱' })
 const asked = (page: Page) => inbox(page).getByRole('region', { name: '頼んだこと' })
@@ -201,5 +201,20 @@ test('a handed consultation\'s mirrorable card is drawn under its row by the cha
   await expect(meeting.locator('[data-drawn-card="data-approval"]')).toHaveCount(2)
   await meeting.locator('[data-tomari-cards-others]').getByRole('button', { name: '［開く］' }).click()
   await expect(page.locator('#opened')).toHaveText('s-meeting#m-cards')
+  expectNoPageErrors(state)
+})
+
+test('［ある分で仕上げる］ under a finishing\'s line: the member\'s own words, one press with the finished members shown, then gone', async ({ page }) => {
+  const state = await openPreview(page, 'tomari-asked')
+  const line = page.getByRole('region', { name: 'とまりの会話' }).locator('[data-preview-line="finish"]')
+  await expect(line.locator('[data-finish-words]')).toHaveText('仕上げの頼み：「終わったら比較表に仕上げて」')
+  const start = line.getByRole('button', { name: '［ある分で仕上げる］' })
+  await expect(line.getByRole('button', { name: '［やめる］' })).toBeVisible()
+  // A double click is one press (the button waits for main's answer).
+  await start.dblclick()
+  await expect(start).toHaveCount(0)
+  const s = await seen(page)
+  expect(s.finishes).toEqual([{ groupId: 'msg-f', action: 'start', seen: ['q-minutes'], mark: 'mark-1' }])
+  expect(s.marks).toEqual([{ conversationId: 'tomari-preview0000000000000000000000', text: 'tomari-finish:start:msg-f' }])
   expectNoPageErrors(state)
 })

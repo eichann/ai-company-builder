@@ -17,7 +17,7 @@
  * repaired event re-sent keeps it. Which types and fields a service sends is its connector's declaration (`events`,
  * each field typed: `EVENT_FIELD_KINDS`). A released counterpart reads this, so it only grows.
  */
-import { EXTERNAL_ID_RE, type EventFieldKind, type PluginEvent } from './plugin-declaration'
+import { EXTERNAL_ID_RE, type EventFieldKind, type PluginEvent, type PluginManifest } from './plugin-declaration'
 import { settingDurationMinutes } from './plugin-settings'
 
 /** The body is pointers, never content: anything bigger is not an event. */
@@ -172,4 +172,14 @@ export function outsideFieldRules(events: Readonly<Record<string, PluginEvent>> 
     }
   }
   return out
+}
+
+/**
+ * Whether a connector's declaration lets ACB take its events at a webhook endpoint (webhooks.md): it signs with Standard
+ * Webhooks within a readable window, and every event field declares its shape. The one rule for the endpoint's
+ * `WEBHOOK_NOT_POSSIBLE` and for the admin's answer whether to offer one (`PluginPackageView.intake.webhook`).
+ */
+export function outsideWebhookPossible(m: Pick<PluginManifest, 'calling' | 'events'>): boolean {
+  const signature = m.calling?.signature
+  return !!signature && signature.scheme === 'standard_webhooks' && outsideWindowSeconds(signature.maxAge) !== null && outsideFieldRules(m.events) !== null
 }

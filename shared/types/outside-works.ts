@@ -38,6 +38,13 @@ export interface OutsideWorkView {
   takenAt?: string | null
 }
 
+/** `GET /outside-works?scope=` (`&pluginId=`, `&before=`): newest first, 100 a page; `nextBefore` for the page after. */
+export interface OutsideWorksPage {
+  works: OutsideWorkView[]
+  /** Absent from an older server (then: no further page). */
+  nextBefore?: string | null
+}
+
 /**
  * One input of a work's write as its AI may fill it, from the business plugin installed when the run was claimed
  * (never from an outside answer). The subject and version inputs are left out: the server fills them. An input that

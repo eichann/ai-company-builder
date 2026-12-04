@@ -8,7 +8,7 @@
  * here logs or keeps it.
  *
  * `webhookEndpointsRoute`, mounted at /api/companies/:companyId (owners and admins; members 403, non-members 404):
- *   GET  /webhook-endpoints[?eventId=|?before=]            endpoints + events (newest, one outside id, or a page)
+ *   GET  /webhook-endpoints[?eventId=|?before=][&pluginId=] endpoints + events (newest, one outside id, or a page; one connector's)
  *   POST /webhook-endpoints                  { pluginId } a new endpoint (its secret answered this once)
  *   POST /webhook-endpoints/:endpointId/secret { secretVersion }  a normal rotation (the old secret signs 24 h more)
  *   POST /webhook-endpoints/:endpointId/revoke { secretVersion }  an emergency (the old secret stops at once)
@@ -68,7 +68,7 @@ function answer<T>(c: Context, result: Outcome<T>) {
 }
 
 webhookEndpointsRoute.get('/webhook-endpoints', companyMember, async (c) =>
-  answer(c, await webhooks.list(c.var.member, { eventId: c.req.query('eventId'), before: c.req.query('before') })))
+  answer(c, await webhooks.list(c.var.member, { eventId: c.req.query('eventId'), before: c.req.query('before'), pluginId: c.req.query('pluginId') })))
 
 webhookEndpointsRoute.post('/webhook-endpoints', companyMember, serviceBody, async (c) => answer(c, await webhooks.create(c.var.member, c.var.body)))
 

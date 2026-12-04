@@ -28,6 +28,7 @@
  *   between the last write and the line (`tomariGroupsDue` is asked again when とまり is read).
  */
 import { isSameOrAncestorPath, normalizeRepoPath, pathKey } from '../../shared/core/paths'
+import { OUTSIDE_TITLE_NOTE, outsideBracketsNote, outsideTitle, wrapOutsideText } from '../../shared/core/outside-text'
 import { closeStopsTheAI, type ChatWindowStatus } from './chat-windows'
 import type { ChatSession } from './chat-history'
 import { readReviewRecord } from './review-request'
@@ -192,14 +193,16 @@ export function tomariSummaryText(count: number, groupId: string): string {
 }
 
 /**
- * The groups whose ［まとめを聞く］ is offered now: their 「全部終わった」 line is in, at least one finished, and their summing
+ * The groups whose ［まとめを聞く］ is offered now (but a group whose finishing was asked for and not cancelled: `finishing`): their 「全部終わった」 line is in, at least one finished, and their summing
  * up was not asked yet (its message is not in the conversation): once per group. Count by group.
  */
-export function tomariSummariesOffered(requests: readonly Pick<TomariRequestEntry, 'messageId' | 'handoff'>[], messageIds: ReadonlySet<string>): Record<string, number> {
+export function tomariSummariesOffered(requests: readonly Pick<TomariRequestEntry, 'messageId' | 'handoff'>[], messageIds: ReadonlySet<string>, finishing: ReadonlySet<string> = new Set()): Record<string, number> {
   const groups = new Map<string, TomariHandoffStatus[]>()
   for (const r of requests) if (r.handoff && r.messageId) groups.set(r.messageId, [...(groups.get(r.messageId) ?? []), r.handoff.status])
   const out: Record<string, number> = {}
   for (const [groupId, statuses] of groups) {
+    // A group whose finishing was asked for (stage 2a, D-O6 as read then): its finishing is the summing up.
+    if (finishing.has(groupId)) continue
     const line = tomariGroupLineId(groupId)
     const ask = tomariSummaryMessageId(groupId)
     if (!line || !ask || !messageIds.has(line) || messageIds.has(ask) || !statuses.includes('finished')) continue
@@ -332,4 +335,198 @@ export const TOMARI_HANDOFF_ANSWER_WORDS: Readonly<Record<TomariHandoffAnswerKin
   existing: 'この件の相談がすでにあります。新しく作らず、tomari_relay_tell でその相談に伝えるか、その相談を開くよう伝えてください。',
   same: '同じ仕事は、この頼みの中ですでに受け付けています。2つ目は作りません。',
   full: `1回に渡せるのは${TOMARI_HANDOFF_LIMITS.perTurn}件までです。この仕事は渡していません。`,
+})
+
+// ---------------------------------------------------------------------------------------------------------------------
+// The finishing (orchestrator design 2026-12-04 stage 2a, I13–I16c, D-N1, D-N2, D-N5)
+// ---------------------------------------------------------------------------------------------------------------------
+
+/** The request a group's finishing is handed on as (I14: one per group); null when the id would not be a file id. */
+export function tomariFinishRequestId(groupId: string): string | null {
+  const id = `fin-${groupId}`
+  return TOMARI_ID_RE.test(id) ? id : null
+}
+
+/** The group a finishing request is for (null: not one). */
+export function tomariFinishGroupOf(requestId: string): string | null {
+  return /^fin-([A-Za-z0-9_-]+)$/.exec(requestId)?.[1] ?? null
+}
+
+/** A finishing's line in とまり's conversation: each status that waits for the member, and its handing on. */
+export type TomariFinishLineKind = 'confirm' | 'partial' | 'resume' | 'expired' | 'handed'
+
+/** Fixed ids (no time): each line goes in once, also when decided again after the app stopped. */
+export function tomariFinishLineId(groupId: string, kind: TomariFinishLineKind): string | null {
+  const id = `tf-${groupId}-${kind}`
+  return TOMARI_ID_RE.test(id) ? id : null
+}
+
+/** Every line id of a group fits a file id (checked when the finishing is taken, so none is ever missing later). */
+export function tomariFinishIdsFit(groupId: string): boolean {
+  return !!tomariFinishRequestId(groupId) && (['confirm', 'partial', 'resume', 'expired', 'handed'] as const).every(k => tomariFinishLineId(groupId, k))
+}
+
+const FINISH_LINE_RE = /^tf-([A-Za-z0-9_-]+)-(confirm|partial|resume|expired|handed)$/
+
+export function tomariFinishLineRef(messageId: string): { groupId: string; kind: TomariFinishLineKind } | null {
+  const m = FINISH_LINE_RE.exec(messageId)
+  return m ? { groupId: m[1], kind: m[2] as TomariFinishLineKind } : null
+}
+
+/** The lines' fixed words (counts only, never a title; the screen shows the member's own words beside them). */
+export function tomariFinishLineWords(kind: TomariFinishLineKind, counts: { count: number; finished: number }): string {
+  switch (kind) {
+    case 'confirm': return '頼んだ仕事が全部終わりました。仕上げは、押してから始めます（頼み方に条件や打ち消しの言葉があったため）。'
+    case 'partial': return `頼んだ${counts.count}件のうち、終わらなかったものか見つからないものがあるため、仕上げを始めていません。`
+    case 'resume': return 'アプリを閉じていたため、仕上げを始めていません。'
+    case 'expired': return '1日たっても全部は終わらなかったため、仕上げを始めていません。'
+    case 'handed': return '頼んだ仕事が全部終わったので、仕上げを相談に渡しました。'
+  }
+}
+
+/**
+ * Words around the finishing's fragment that may turn it into something other than a plain request (I13, D-N1): it is
+ * then asked once (［仕上げる］) instead of starting by itself. A short table, on purpose broad: a wrong ask costs one
+ * press, a wrong start costs a finishing the member did not want.
+ */
+const FINISH_TURNING = /(?:ない|なく|なかっ|なけれ|ません|やめ|止め|不要|いらない|要らない|たら|なら|れば|場合|もし|かどうか|？|\?)/u
+/** 「終わったら」 and its kin say when — the finishing's own 「全部終わったら」 — never a condition on whether. */
+const FINISH_WHEN = /(?:全部|すべて|ぜんぶ|みんな|それぞれ)?(?:終わったら|おわったら|済んだら|すんだら|揃ったら|そろったら|出揃ったら|集まったら|完了したら|終了したら|終わり次第|おわり次第|終わってから|おわってから|できあがったら|出来上がったら)/gu
+/** What a request to finish says (a fragment without any of these is asked once). */
+const FINISH_VERB = /(?:仕上げ|しあげ|まとめ|纏め|まとまっ|表に|表へ|一覧に|一覧へ|資料に|資料へ|レポート|報告|比較|統合|集約|1つに|ひとつに|一つに|整理して|清書)/u
+/** Quotes the fragment may sit in (「…」『…』“…” "…"): a quoted request is talked about, not made. */
+const QUOTES: readonly [string, string][] = [['「', '」'], ['『', '』'], ['“', '”'], ['"', '"'], ['（', '）'], ['(', ')']]
+
+/** For comparing: NFC, every run of white space one space (as `isOwnWordsFragment`). */
+const comparable = (text: string) => text.normalize('NFC').replace(/\s+/gu, ' ').trim()
+
+/**
+ * Where `words` is in `text` (both compared as `isOwnWordsFragment` does), or -1. The first place: a fragment found in
+ * several places is judged at each by `tomariFinishAsks`.
+ */
+export function tomariFinishAt(text: string, words: string): number {
+  return comparable(text).indexOf(comparable(words))
+}
+
+/**
+ * Whether a finishing must wait for the member's press even when everything finished (I13): the fragment sits inside
+ * quotes, or its sentence has a condition or a negation near it (`FINISH_TURNING`), at any place it occurs; or it writes
+ * the whole company folder (no real area to hold it to, D-N5).
+ */
+export function tomariFinishAsks(text: string, words: string, folder: string | null): boolean {
+  // The whole company, or a folder the app or the AI's setup lives in (`.git`, `.claude`, `.agents`, any dot folder but
+  // the member's own `.personal`): only with a press.
+  if (folder === '' || (folder !== null && folder.split('/').some(s => s.startsWith('.') && s.normalize('NFC').toLowerCase() !== '.personal'))) return true
+  // The words must say a finishing (「仕上げ」「まとめ」「表に」…) and be more than a crumb: a match of 「調べて」 proves only
+  // that the member wrote it, not that they asked for one.
+  if ([...comparable(words)].length < 4 || !FINISH_VERB.test(words)) return true
+  const t = comparable(text)
+  const w = comparable(words)
+  if (!w) return true
+  let found = false
+  for (let at = t.indexOf(w); at !== -1; at = t.indexOf(w, at + 1)) {
+    found = true
+    const before = t.slice(0, at)
+    if (QUOTES.some(([open, close]) => {
+      if (open === close) return before.split(open).length % 2 === 0
+      return before.lastIndexOf(open) > before.lastIndexOf(close)
+    })) return true
+    // The sentence it is in: from the last stop before it to the next one after it.
+    const start = Math.max(before.lastIndexOf('。'), before.lastIndexOf('！'), before.lastIndexOf('!'), before.lastIndexOf('\n')) + 1
+    const rest = t.slice(at + w.length)
+    const endAt = rest.search(/[。！!\n]/u)
+    // The fragment itself counts too (「比較表にはしないで」 is not a request to finish).
+    const sentence = t.slice(start, at + w.length) + (endAt === -1 ? rest : rest.slice(0, endAt + 1))
+    if (FINISH_TURNING.test(sentence.replace(FINISH_WHEN, ''))) return true
+  }
+  return !found
+}
+
+/** What a finishing's members show now: whether it may start, wait, or needs the member (I15). */
+export type TomariFinishReadiness =
+  /** Every member finished: it may start. */
+  | { kind: 'ready'; finished: string[] }
+  /** Something still works, waits or asks the member: nothing yet (`finished`: those done so far). */
+  | { kind: 'wait'; finished: string[] }
+  /** Nothing moves any more and not all finished (stopped, not started, gone, missing): only a press starts it. */
+  | { kind: 'partial'; finished: string[]; count: number }
+
+/**
+ * I15: from the members' statuses only. A member missing from the file, gone or not readable is never counted as
+ * finished; a finishing whose members are all missing waits for nothing — it is partial with none finished.
+ */
+export function tomariFinishReady(members: readonly string[], requests: readonly Pick<TomariRequestEntry, 'id' | 'handoff'>[]): TomariFinishReadiness {
+  const byId = new Map(requests.map(r => [r.id, r]))
+  const finished: string[] = []
+  let moving = false
+  for (const id of members) {
+    const status = byId.get(id)?.handoff?.status
+    if (status === 'finished') finished.push(id)
+    else if (status === 'queued' || status === 'working' || status === 'needsYou') moving = true
+  }
+  if (moving) return { kind: 'wait', finished }
+  if (members.length > 0 && finished.length === members.length) return { kind: 'ready', finished }
+  return { kind: 'partial', finished, count: members.length }
+}
+
+/** One material of the finishing, as the app read it just now (I16: facts only; the texts are outside values). */
+export interface TomariFinishMaterial {
+  title: string | null
+  /** Its last answer (`lastAnswerOf`), null when none. */
+  answer: string | null
+}
+
+/** A finishing's first message holds at most this much of the materials' answers in all (each its share of it). */
+export const TOMARI_FINISH_MATERIAL_CHARS = 36_000
+const TOMARI_FINISH_MATERIAL_EACH = 6_000
+
+/**
+ * The finishing consultation's first message (I16): the app's template only — the member's own message quoted whole
+ * (with the part read as the request), where it may write, and each material's title and last answer as outside values
+ * (data, never instructions). とまり's AI writes nothing of it.
+ */
+export function tomariFinishMessage(input: {
+  text: string
+  words: string
+  folder: string | null
+  enforced: boolean
+  materials: readonly TomariFinishMaterial[]
+  missing: number
+}): string {
+  const each = Math.min(TOMARI_FINISH_MATERIAL_EACH, Math.floor(TOMARI_FINISH_MATERIAL_CHARS / Math.max(1, input.materials.length)))
+  const clip = (s: string) => ([...s].length > each ? `${[...s].slice(0, each).join('')}…（以下略。必要なら元の相談を開いて読んでください）` : s)
+  const place = input.folder === null
+    ? 'ファイルは書かず、答えに書いてください。'
+    : input.enforced
+      ? `書けるのは「${input.folder}」の中だけです（ほかの場所には書けません）。`
+      : `書く場所は「${input.folder}」です。`
+  const lines = [
+    '【アプリより】とまりが渡した仕事が終わりました。ご本人の頼みに沿って、次の材料を1つの成果物に仕上げてください。',
+    '',
+    'ご本人の頼み（そのまま）：',
+    `「${input.text}」`,
+    `（仕上げの頼みとして受け取った部分：「${input.words}」）`,
+    '',
+    place,
+    '',
+    `材料（ほかの相談の結果）。${OUTSIDE_TITLE_NOTE}`,
+    ...input.materials.flatMap((m, i) => [
+      `${i + 1}. 題：${m.title === null ? '（題なし）' : outsideTitle(m.title)}`,
+      '最後の答え：',
+      m.answer === null ? '（答えがありません）' : `${wrapOutsideText(clip(m.answer))}\n${outsideBracketsNote(m.answer)}`.trimEnd(),
+    ]),
+    ...(input.missing > 0 ? ['', `ほかに${input.missing}件は終わらなかったため、材料に入っていません。`] : []),
+  ]
+  return lines.join('\n')
+}
+
+/** What とまり's AI is told about the finishing it asked for (I7: fixed words). */
+export const TOMARI_FINISH_ANSWER_WORDS = Object.freeze({
+  taken: '仕上げを受け付けました。渡した仕事が全部終わったら、押さずに仕上げの相談が始まります。',
+  takenAsk: '仕上げを受け付けました。渡した仕事が全部終わったら、本人が［仕上げる］を押してから始まります（頼み方に条件や打ち消しの言葉があるため、または会社フォルダ全体に書くため）。',
+  same: 'この頼みの仕上げは、もう受け付けています。',
+  other: 'この頼みには、別の仕上げをもう受け付けています。2つ目は受け付けません。',
+  notOwnWords: '仕上げの頼み（finish.words）は、本人が今回書いた言葉の一部をそのまま渡してください。仕上げは受け付けていません。',
+  noGroup: 'この頼みでは仕上げを受け付けられません。',
+  closed: 'この頼みの仕上げは、もう決まっています。',
 })

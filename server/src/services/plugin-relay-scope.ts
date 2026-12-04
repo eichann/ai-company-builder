@@ -12,9 +12,16 @@
  * id, so neither an older generic service nor an alias under another id gets past.
  */
 import { PLUGIN_CONTRACT_V3 } from '../../shared/core/plugins'
+import type { PluginManifest } from '../../shared/core/plugin-declaration'
 import type { PluginInstallRow } from '../ports/plugins'
 import { recordReader } from './record-access'
 import type { PluginServiceDeps } from './plugin-service-common'
+
+/**
+ * A contract-3 connector's declaration closes the relay to its service: nothing passes, so it has no read scope. The one
+ * rule for an install (`closedConnector`), the shelf (`relayClosed`) and the admin's answer (`PluginPackageView.requiresReadScope`).
+ */
+export const closesRelay = (m: Pick<PluginManifest, 'role' | 'contract'>): boolean => m.role === 'connector' && m.contract >= PLUGIN_CONTRACT_V3
 
 export function createPluginRelayScope(deps: Pick<PluginServiceDeps, 'companyData' | 'shelf' | 'roleOf'>) {
   const { companyData, shelf } = deps
@@ -39,12 +46,12 @@ export function createPluginRelayScope(deps: Pick<PluginServiceDeps, 'companyDat
    * relay service (K9). Both hosts come through `parseRelayBaseUrl` (lower case, no trailing dot), so they compare as is.
    */
   const relayClosed = (companyId: string, service: string, host: string | null = null): boolean =>
-    shelf.packagesFor(companyId).some(({ pkg: { manifest: m } }) => m.role === 'connector' && m.contract >= PLUGIN_CONTRACT_V3
+    shelf.packagesFor(companyId).some(({ pkg: { manifest: m } }) => closesRelay(m)
       && (m.service === service || (host !== null && m.baseUrl.host === host)))
 
   const closedConnector = (companyId: string, install: PluginInstallRow): boolean => {
     const m = shelf.find(companyId, install.pluginId, install.version)?.pkg.manifest
-    return m?.role === 'connector' && m.contract >= PLUGIN_CONTRACT_V3
+    return m !== undefined && closesRelay(m)
   }
 
   return {

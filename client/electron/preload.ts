@@ -473,6 +473,18 @@ const api: ElectronAPI = {
     invoke('chatHistory:searchArchived', companyId, query),
   getArchivedChatSessionsAbout: (companyId: string, recordIds: string[]) =>
     invoke('chatHistory:archivedAbout', companyId, recordIds),
+  getArchivedChatSessions: (companyId: string, options: { limit: number; linked?: boolean }) =>
+    invoke('chatHistory:archivedList', companyId, options),
+  restoreChatSession: (companyId: string, sessionId: string) =>
+    invoke('chatHistory:restore', companyId, sessionId),
+  getPreviousChatVersions: (companyId: string) =>
+    invoke('chatHistory:previousVersions', companyId),
+  restorePreviousChatVersion: (companyId: string, key: string) =>
+    invoke('chatHistory:restorePrevious', companyId, key),
+  deleteChatSessionIfBlank: (companyId: string, sessionId: string) =>
+    invoke('chatHistory:deleteIfBlank', companyId, sessionId),
+  reportHeldChatSessions: (companyId: string, page: string, pane: string, sessionIds: string[]) =>
+    send('chatHistory:holding', companyId, page, pane, sessionIds),
   // Subscribe to chat history change broadcasts (multi-tab sync). Returns unsubscribe.
   onChatHistoryChanged: callback => subscribe('chatHistory:changed', callback),
 
@@ -575,6 +587,9 @@ const api: ElectronAPI = {
   answerTomariAsked: (companyId: string, requestId: string, words: string, markId: string) => invoke('tomari:answer', companyId, requestId, words, markId),
   askTomariSummary: (companyId: string, groupId: string, markId: string) => invoke('tomari:askSummary', companyId, groupId, markId),
   getTomariHandedCards: (companyId: string) => invoke('tomari:handedCards', companyId),
+  getTomariMade: (companyId: string, root: string) => invoke('tomari:made', companyId, root),
+  openTomariMade: (companyId: string, root: string, requestId: string, itemId: string, markId: string) => invoke('tomari:openMade', companyId, root, requestId, itemId, markId),
+  pressTomariFinish: (companyId: string, groupId: string, action: 'start' | 'cancel', seen: string[], markId: string) => invoke('tomari:finish', companyId, groupId, action, seen, markId),
   tomariCardAnswered: (companyId: string, cardId: string) => invoke('tomari:cardAnswered', companyId, cardId),
   tomariClearAsked: (companyId: string, requestId: string) => invoke('tomari:clearAsked', companyId, requestId),
   getTomariReviewTarget: (companyId: string, document: string) => invoke('tomari:reviewTarget', companyId, document),

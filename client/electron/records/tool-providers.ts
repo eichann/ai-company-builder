@@ -46,6 +46,8 @@ export interface RecordToolProviderDeps {
    * key, handed beside the thread `inbox_read` reads; null when none or the member's check is off.
    */
   writingStyle?: (companyId: string) => ((key: WritingStyleKey | null | undefined) => string | null) | null
+  /** A Drive put of a consultation made a new file (`DriveToolsDeps.onPutDone`): とまり records what it made. Absent: nobody. */
+  driveMade?: (companyId: string, conversationId: string, put: { fileId: string; putId: string; fromPrivate: boolean }) => void
 }
 
 /** The turn the tools are for: its company and the consultation's company folder. */
@@ -92,7 +94,9 @@ export function recordToolProviders(deps: RecordToolProviderDeps, turn: RecordTo
     const bound = !!turn.conversationId && (deps.runBound?.(turn.companyId, turn.conversationId) === true || (deps.jobReport?.(turn.conversationId) ?? null) !== null)
     const onlyUnder = area === null ? (bound ? null : undefined) : 'nowhere' in area ? null : `${area.place}/.personal/${area.folder}`
     providers.push((access, signal) => createDriveTools(access, {
-      picking: drivePicking, companyId: turn.companyId, companyRoot: turn.companyRoot, topicTask: turn.topicTask, onOverwriteCard: turn.onAppCard ? card => turn.onAppCard?.(appCardPart(DRIVE_OVERWRITE_CARD, card)) : undefined, workingFolder: turn.workingFolder === true,
+      picking: drivePicking, companyId: turn.companyId, companyRoot: turn.companyRoot, topicTask: turn.topicTask,
+      ...(deps.driveMade && turn.conversationId ? { onPutDone: (put: { fileId: string; putId: string; fromPrivate: boolean }) => deps.driveMade?.(turn.companyId, turn.conversationId!, put) } : {}),
+      onOverwriteCard: turn.onAppCard ? card => turn.onAppCard?.(appCardPart(DRIVE_OVERWRITE_CARD, card)) : undefined, workingFolder: turn.workingFolder === true,
       local: { pathGuard: paths, notDownloaded: notDownloadedFolders, privateFolders: () => deps.privateFolders.readable(turn.companyId), onlyUnder },
     }, signal))
   }

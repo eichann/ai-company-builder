@@ -228,6 +228,12 @@ export function createRelayMouth(deps: RelayMouthDeps) {
       return liveFor(relayId, companyId, sessionId, 'pending') !== null
     },
 
+    /** Words wait for this consultation (`pending` or `sending`): it is in use, never put away meanwhile (archive memo I3). */
+    waitsFor(companyId: string, sessionId: string): boolean {
+      for (const entry of live.values()) if (entry.companyId === companyId && entry.sessionId === sessionId) return true
+      return false
+    },
+
     /** The person took it back while it waited for the target's turn (「取り消す」); too late once it is being sent. */
     cancel(relayId: unknown): boolean {
       const entry = typeof relayId === 'string' ? live.get(relayId) : undefined

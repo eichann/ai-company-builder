@@ -3,6 +3,7 @@
 import path from 'path'
 import fs from 'fs'
 import { ChatHistoryStore } from '../../chat-history-store'
+import type { ChatSession } from '../../../shared/chat-history'
 import { HandoffStore } from '../../handoff/store'
 import { HandoffService } from '../../handoff/service'
 import { writeAgentHandoff } from '../../agents/registry'
@@ -11,6 +12,7 @@ import type { ShellEnvironment } from '../../services/shell-env'
 import type { IpcRegistrar } from '../../ipc/registrar'
 import type { AppLifecycle, WindowPort } from '../ports'
 import { registerChatHistoryIpc } from './ipc'
+import { createAutoArchive, type ConsultationUse } from './auto-archive'
 
 export interface ChatHistoryWiring {
   userDataDir: string
@@ -24,8 +26,19 @@ export interface ChatHistoryWiring {
   lifecycle: AppLifecycle
   /** A company's history read from disk (ms, conversations): the startup timeline. */
   onHistoryLoaded?: (ms: number, sessions: number) => void
-  /** Whether a consultation may be put away now (nothing of this app runs in it); asked right before it moves. */
-  mayArchive?: (companyId: string, sessionId: string) => boolean
+  /**
+   * What main knows of consultations in use (turns, runs, とまり, 「伝える」, consultation windows), for putting away
+   * (auto-archive.ts). Null until main has wired them: nothing is put away before.
+   */
+  consultationUse?: () => ConsultationUse | null
+  /** Nothing of the AI runs now (the sweep waits otherwise). */
+  quiet?: () => boolean
+}
+
+/** Until main wired what runs: every consultation counts as in use. */
+const ALL_IN_USE: ConsultationUse = {
+  shownInWindow: () => true, aiTurnRuns: () => true, turnBusy: () => true,
+  tomariWorking: () => true, tomariStarted: () => false, relayWaiting: () => true,
 }
 
 /** When the check after startup runs (memo: idle, a minute after the app started). */
@@ -38,8 +51,31 @@ async function tidyAfterStartup(history: ChatHistoryStore, handoffStore: Handoff
   try { await handoffStore.cleanupDeleted() } catch { console.warn('[handoff] Cleanup deferred: history unavailable') }
 }
 
-export function wireChatHistory(ipc: IpcRegistrar, { userDataDir, shellEnv, claudeCli, aiAllowed, windows, onHandoffChanged, lifecycle, onHistoryLoaded, mayArchive }: ChatHistoryWiring) {
-  const history = new ChatHistoryStore(path.join(userDataDir, 'chat-history'), { onLoaded: onHistoryLoaded, mayArchive })
+export function wireChatHistory(ipc: IpcRegistrar, { userDataDir, shellEnv, claudeCli, aiAllowed, windows, onHandoffChanged, lifecycle, onHistoryLoaded, consultationUse, quiet }: ChatHistoryWiring) {
+  // The store asks the one decision (auto-archive.ts) right before each move, whoever asked for it (［しまう］ too).
+  let archivable: (companyId: string, session: ChatSession) => boolean = () => false
+  const history = new ChatHistoryStore(path.join(userDataDir, 'chat-history'), {
+    onLoaded: onHistoryLoaded,
+    mayArchive: (companyId, session) => archivable(companyId, session),
+  })
+  const facts = (): ConsultationUse => consultationUse?.() ?? ALL_IN_USE
+  const autoArchive = createAutoArchive({
+    history,
+    use: {
+      shownInWindow: id => facts().shownInWindow(id),
+      aiTurnRuns: id => facts().aiTurnRuns(id),
+      turnBusy: id => facts().turnBusy(id),
+      tomariWorking: (c, id) => facts().tomariWorking(c, id),
+      tomariStarted: (c, id) => facts().tomariStarted(c, id),
+      relayWaiting: (c, id) => facts().relayWaiting(c, id),
+    },
+    // One notice per move: the list re-reads once (chatSummariesStore), tabs ignore it.
+    archived: companyId => windows.send('chatHistory:changed', { companyId, kind: 'archive' }),
+    quiet: () => quiet?.() ?? true,
+  })
+  archivable = autoArchive.archivable
+  autoArchive.start()
+  lifecycle.beforeQuit(() => autoArchive.dispose())
   const handoffStore = new HandoffStore(path.join(userDataDir, 'chat-handoffs'), history)
   const handoffs = new HandoffService(history, handoffStore, async (provider, request) => {
     const cwd = path.join(userDataDir, 'handoff-worker')
@@ -55,6 +91,6 @@ export function wireChatHistory(ipc: IpcRegistrar, { userDataDir, shellEnv, clau
   lifecycle.beforeQuit(() => handoffs.dispose())
   // History writes are coalesced and asynchronous; whatever is still pending is written now.
   lifecycle.willQuit(() => history.flushSync())
-  const events = registerChatHistoryIpc(ipc, { history, handoffs, window: windows })
-  return { history, handoffStore, handoffs, events }
+  const events = registerChatHistoryIpc(ipc, { history, handoffs, window: windows, autoArchive })
+  return { history, handoffStore, handoffs, events, autoArchive }
 }

@@ -421,7 +421,7 @@ export function createKeyBrokerService(deps: KeyBrokerDeps) {
         secretUpdatedAt: at,
       }
       brokerKeys.insert(row, sealed, changeRow(member, at, keyId, { action: 'create', key: snapshot(row), ...(check ? { check } : {}) }))
-      return ok(withCheck(view(member.companyId), service, check))
+      return ok({ ...withCheck(view(member.companyId), service, check), createdKeyId: keyId })
     },
 
     /** PUT …/broker/keys/:keyId/secret: replace the value (company or own key). */

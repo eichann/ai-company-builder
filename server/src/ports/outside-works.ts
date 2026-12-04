@@ -132,8 +132,12 @@ export interface OutsideWorkRepository {
    * needs (outside-work-outcomes.ts) — no subject, no member, no body.
    */
   outcomeFacts(createdSince: string, perKind: number): OutsideWorkOutcomeRow[]
-  /** The works of the company (owners / admins) or of one responsible member, newest first. */
-  works(filter: { responsibleUserId?: string; states?: readonly string[]; startedByEvent?: boolean }, limit: number): OutsideWorkRow[]
+  /**
+   * The works of the company (owners / admins) or of one responsible member, newest first (`updated_at`, then id).
+   * `pluginId`: one business plugin's only; `before`: those after this point of the order (the next page). Both narrow
+   * before the limit.
+   */
+  works(filter: { responsibleUserId?: string; states?: readonly string[]; startedByEvent?: boolean; pluginId?: string; before?: { updatedAt: string; id: string } }, limit: number): OutsideWorkRow[]
   /** Open event works not taken yet whose candidates name the member (the handover's turns). */
   untakenFor(userId: string, limit: number): OutsideWorkRow[]
   /**

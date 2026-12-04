@@ -2,9 +2,9 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { randomUUID } from 'node:crypto'
 import type { ChatSession, ChatSaveResult, ChatMetadataPatch, ChatSessionSummary } from '../shared/chat-history'
-import { normalizeSearchText, summarizeSession } from '../shared/chat-history-summary'
+import { isEmptyConversation, normalizeSearchText, summarizeSession } from '../shared/chat-history-summary'
 import {
-  ArchiveDisk, fsyncDirectory, indexEntryOf, indexInLine, indexOutLine, newGeneration, sameStoredSession, scanText,
+  ArchiveDisk, fsyncDirectory, indexEntryOf, keepsItselfLive, indexInLine, indexOutLine, newGeneration, sameStoredSession, scanText,
   sessionSearchText, textLineIdGen, type ArchivedBody, type ArchiveIndexEntry,
 } from './chat-history-archive'
 import { isAgentId } from '../shared/agents/registry'
@@ -130,6 +130,8 @@ const ARCHIVE_NOT_READY = '過去の相談をいまは調べられません。�
 const ARCHIVE_BATCH = 200
 const ARCHIVED_BODIES_KEPT = 20
 const ARCHIVE_SEARCH_HITS = 50
+/** The most one archive list answers (a record's 「つながっているもの」 asks for all linked ones). */
+export const ARCHIVED_LIST_MAX = 100_000
 const TEXT_KEPT_MS = 2 * 60_000
 const TEXT_CACHE_BYTES = 64 * 1024 * 1024
 
@@ -165,9 +167,10 @@ export interface ChatHistoryStoreOptions {
   writeDelayMs?: number
   /**
    * Whether a consultation may be put away now, asked right before it moves (besides the store's own rules: not
-   * pinned, no draft): a turn, a run or とまり's request on it says no. Absent: yes.
+   * pinned, no draft): the one decision in main (`features/chat-history/auto-archive.ts` `archivable`) — a tab or
+   * window holding it, a turn, a run, とまり's request or a relay on it says no. Absent: yes.
    */
-  mayArchive?: (companyId: string, sessionId: string) => boolean
+  mayArchive?: (companyId: string, session: ChatSession) => boolean
   /** The archive search gives the main thread back at least this often (ms, default 8). */
   searchSliceMs?: number
   /** Retry delay after a failed write (default 5 s). */
@@ -821,7 +824,7 @@ export class ChatHistoryStore {
   }
 
   private mayArchive(companyId: string, session: ChatSession): boolean {
-    return !session.pinned && !session.draftInput?.trim() && (this.mayArchiveHook?.(companyId, session.id) ?? true)
+    return !keepsItselfLive(session) && (this.mayArchiveHook?.(companyId, session) ?? true)
   }
 
   /**
@@ -1071,6 +1074,76 @@ export class ChatHistoryStore {
         for (const name of touched) this.dropTextFile(state, name)
       }
     })
+  }
+
+  /**
+   * The consultations put away, newest change first (「しまったもの」): the first `limit` and how many there are.
+   * `linked`: only those linked to a record (a record's 「つながっているもの」).
+   */
+  async archivedList(companyId: string, { limit, linked = false }: { limit: number; linked?: boolean }): Promise<{ items: ChatSessionSummary[]; total: number; previous: number }> {
+    await this.archiveReady(companyId)
+    const index = this.archiveOf(companyId).index
+    if (!index) throw new Error(ARCHIVE_NOT_READY)
+    const all = this.archivedSummaries(companyId, index)
+      .filter(s => !linked || !!s.topicRecordId || !!s.links?.some(link => link.kind === 'record'))
+      .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))
+    return { items: all.slice(0, Math.max(0, Math.min(limit, ARCHIVED_LIST_MAX))), total: all.length, previous: (await this.archiveOf(companyId).disk.displacedKeys()).length }
+  }
+
+  /**
+   * The copies kept aside (an archived copy that differed from the live one, `displaced/`), as 「（前の版）」 entries:
+   * a key to bring one back by and its summary. Those of deleted consultations are never answered.
+   */
+  async previousVersions(companyId: string): Promise<Array<{ key: string; summary: ChatSessionSummary }>> {
+    const state = this.archiveOf(companyId)
+    const out: Array<{ key: string; summary: ChatSessionSummary }> = []
+    for (const key of await state.disk.displacedKeys()) {
+      const body = await state.disk.readDisplaced(key)
+      if (!body || body === 'unreadable' || this.load(companyId).deleted.has(body.session.id)) continue
+      out.push({ key, summary: { ...summarizeSession(body.session), archived: true } })
+    }
+    return out.sort((a, b) => b.summary.updatedAt.localeCompare(a.summary.updatedAt))
+  }
+
+  /**
+   * Brings a copy kept aside back to the live list as a consultation of its own (a new id: the live one keeps its id,
+   * links and topic; the copy is titled 「…（前の版）」 and linked to nothing). The kept copy is removed only once the
+   * live file with the new one is on disk. Answers the new id, or null when the copy is gone or its consultation deleted.
+   */
+  restorePrevious(companyId: string, key: string): Promise<string | null> {
+    return this.enqueue(companyId, async () => {
+      const state = this.archiveOf(companyId)
+      const body = await state.disk.readDisplaced(key)
+      if (body === 'unreadable') throw new Error('前の版を読み取れませんでした。')
+      const entry = this.writable(companyId)
+      if (!body || entry.deleted.has(body.session.id)) return null
+      const copy: ChatSession = { ...body.session, id: randomUUID(), title: `${body.session.title}（前の版）`, titleAutoGenerated: false }
+      // Its own consultation: no topic or links (the live one keeps the 件) and no AI session (its next turn must not
+      // continue the live one's conversation with the AI).
+      for (const key of ['revision', 'writerId', 'writeSequence', 'pinned', 'pinnedAt', 'topicRecordId', 'topicDetached', 'links', 'startTopicRecordId', 'claudeSessionId', 'agentSession'] as const) delete copy[key]
+      validateSession(copy, companyId)
+      this.replace(entry, copy)
+      this.schedule(companyId, entry, 0)
+      await this.whenCommitted(companyId, entry.sequence)
+      await state.disk.removeDisplaced(key)
+      return copy.id
+    })
+  }
+
+  /**
+   * Deletes a conversation only when its live copy is blank (`isEmptyConversation`: nothing sent, no draft, not renamed
+   * or pinned) — the one decision behind discarding a blank tab (P5 of the archive memo: one put away is never "not in
+   * the summaries, so blank"). `kept`: it has something, or it is put away; `absent`: never stored (or deleted).
+   */
+  deleteIfBlank(companyId: string, sessionId: string): 'deleted' | 'kept' | 'absent' {
+    validId(sessionId)
+    const entry = this.load(companyId)
+    if (entry.deleted.has(sessionId)) return 'absent'
+    const live = entry.byId.get(sessionId)
+    if (!live) return this.archivedBodySync(companyId, sessionId) ? 'kept' : 'absent'
+    if (!isEmptyConversation(summarizeSession(live))) return 'kept'
+    this.delete(companyId, sessionId)
+    return 'deleted'
   }
 
   /** Companies with an archive on this computer (the check after startup runs for these). */

@@ -47,6 +47,16 @@ export const TOMARI_LIMITS = Object.freeze({
   compactions: 200,
   retiredSessions: 20,
   draftChars: 100_000,
+  /** What one handed consultation is known to have made (orchestrator design stage 2b): past it, 「ほかにもあるかもしれません」. */
+  madePerRequest: 50,
+  madePathChars: 1_000,
+  /** Groups kept (a group's finishing, orchestrator design stage 2a); past it the oldest settled ones go first. */
+  groups: 200,
+  /** Requests a finishing is made from (one turn's hand-offs: `TOMARI_HANDOFF_LIMITS.perTurn`, with room). */
+  finishMembers: 16,
+  /** The member's message a finishing rests on (`OWN_WORDS_FRAGMENT_SOURCE_MAX_CHARS`: a longer one is never a basis). */
+  finishTextChars: 2_000,
+  finishFolderChars: 1_000,
 })
 
 const HANDOFF_STATUSES: readonly TomariHandoffStatus[] = ['queued', 'working', 'needsYou', 'finished', 'failed', 'interrupted', 'notStarted', 'gone']
@@ -91,6 +101,48 @@ export interface TomariRequestEntry {
   clearedAt?: number
 }
 
+/**
+ * A group's finishing (orchestrator design 2026-12-04 stage 2a, I13–I16c): 「終わったら比較表に仕上げて」. What the member
+ * asked rests on their own message of that turn, checked by the app (`text`, `at`, `words`); what it is made from is
+ * fixed when the group closes (`members`). `text`, `textAt`, `words`: what it rests on. `status`:
+ * - `awaiting`: the group still works (or is not closed yet); it starts by itself once every member finished — only in
+ *   the run that took it (a file read after a restart has it as `resume`, store.ts `afterRestart`).
+ * - `confirm` / `partial` / `resume` / `expired`: waits for the member's press (its words had a condition, a negation or
+ *   quotes; a member stopped; the app was closed; a day passed). Each has its fixed line once (`tomariFinishLineId`).
+ * - `handed`: handed on as the request `fin-<group>` (`tomariFinishRequestId`), which 「頼んだこと」 follows like any other.
+ * - `cancelled`: the member said no (［やめる］).
+ */
+export type TomariFinishStatus = 'awaiting' | 'confirm' | 'partial' | 'resume' | 'expired' | 'handed' | 'cancelled'
+export const TOMARI_FINISH_STATUSES: readonly TomariFinishStatus[] = ['awaiting', 'confirm', 'partial', 'resume', 'expired', 'handed', 'cancelled']
+
+export interface TomariFinish {
+  /** The member's own message it rests on, as they wrote it (one of the turn's own words), and where `words` is in it. */
+  text: string
+  textAt: number
+  /** The part of it that asks for the finishing, verbatim (`isOwnWordsFragment`). */
+  words: string
+  /** The folder the finishing writes in (company-relative, `tomariHandoffFolder`), null when it writes no files. */
+  folder: string | null
+  /** It waits for the member's press even when everything finished (a condition, a negation or quotes around it). */
+  ask: boolean
+  askedAt: number
+  /** The requests it is made from, fixed when the group closed (empty before). */
+  members: string[]
+  /** It was handed on without a press: its consultation writes only in `folder` and has no shell (D-N5). */
+  enforced: boolean
+  /** A material consultation read a private folder: the finishing carries that mark (I16c). */
+  readPrivate: boolean
+  status: TomariFinishStatus
+  /** When `status` last changed. */
+  changedAt: number
+}
+
+/** One turn's group (its id is the member's message of that turn), kept only for what the group itself holds. */
+export interface TomariGroupEntry {
+  id: string
+  finish: TomariFinish
+}
+
 /** Words とまり passed on (or is passing on) to another consultation of this member on this PC. */
 export interface TomariRelayEntry {
   id: string
@@ -122,6 +174,37 @@ export interface TomariState {
   memo: TomariMemo
   /** When the app was last closed (④ 「昨日から」), this PC's ms. */
   lastClosedAt: number | null
+  /**
+   * Groups that hold something of their own (a finishing, stage 2a). Absent from a file written before: none. An older
+   * app keeps it as an unknown top-level key (never reads or drops it).
+   */
+  groups: TomariGroupEntry[]
+  /**
+   * What each handed consultation is known to have made (orchestrator design 2026-12-04 stage 2b, I17): recorded by the
+   * app when it happened, never read from an AI's words. Absent from a file written before: none. An older app keeps it
+   * as an unknown top-level key.
+   */
+  made: TomariMadeEntry[]
+}
+
+/**
+ * One handed consultation's deliverables, by its request (stage 2b, D-N3). `files`: company paths its turns created (the
+ * chat's `fileCreated`: a write where nothing was, finished ok — a script's or a copy's is not seen). `cloud`: files it
+ * put into the member's cloud storage through the app's own tool (an id and the put's id only — never a name or a link;
+ * `fromPrivate`: the local file was in a private folder). `more`: something was not kept (the cap, a write that failed):
+ * 「ほかにもあるかもしれません」.
+ */
+export interface TomariMadeEntry {
+  requestId: string
+  files: string[]
+  cloud: TomariMadeCloud[]
+  more: boolean
+}
+
+export interface TomariMadeCloud {
+  fileId: string
+  putId: string
+  fromPrivate: boolean
 }
 
 export type TomariMessage = ChatSession['messages'][number]
@@ -168,7 +251,7 @@ export const emptyTomariConversation = (): TomariConversation => ({
 })
 
 export const emptyTomariState = (): TomariState => ({
-  version: TOMARI_FILE_VERSION, requests: [], relays: [], memo: { lines: [], madeUpTo: null, madeAt: null }, lastClosedAt: null,
+  version: TOMARI_FILE_VERSION, requests: [], relays: [], memo: { lines: [], madeUpTo: null, madeAt: null }, lastClosedAt: null, groups: [], made: [],
 })
 
 /** A file's reading: `newer` = written by a newer app (read as far as understood, never saved over). */
@@ -234,7 +317,10 @@ export function tomariStateDerived(prev: TomariState, next: TomariState, aiStopp
     const old = before.get(r.id)
     return { ...r, ...tomariRefreshed(old ? { state: old.state, since: old.since } : null, tomariRequestFactsOf(r, next.relays, aiStopped), now) }
   })
-  return { ...next, requests: prunedTomariRequests(requests) }
+  const kept = prunedTomariRequests(requests, next.groups)
+  // A request that left the list takes what it made with it.
+  const ids = new Set(kept.map(r => r.id))
+  return { ...next, requests: kept, groups: prunedTomariGroups(next.groups), made: next.made.filter(m => ids.has(m.requestId)) }
 }
 
 /** One relay with exactly the known fields, or null. */
@@ -244,6 +330,41 @@ export function readTomariRelay(v: unknown): TomariRelayEntry | null {
   const requestId = idOrNull(v.requestId)
   if (requestId === undefined) return null
   return { id: v.id, requestId, targetSessionId: v.targetSessionId, delivery: v.delivery as TomariRelayDelivery, at: v.at }
+}
+
+const CLOUD_ID_RE = /^[A-Za-z0-9_-]{10,200}$/
+
+/** One request's deliverables with exactly the known fields, or null. */
+export function readTomariMade(v: unknown): TomariMadeEntry | null {
+  if (!isObject(v) || !isId(v.requestId) || !Array.isArray(v.files) || !Array.isArray(v.cloud) || typeof v.more !== 'boolean') return null
+  if (v.files.length > TOMARI_LIMITS.madePerRequest || v.cloud.length > TOMARI_LIMITS.madePerRequest) return null
+  if (!v.files.every(f => typeof f === 'string' && f !== '' && f.length <= TOMARI_LIMITS.madePathChars && !f.includes('\0'))) return null
+  const cloud: TomariMadeCloud[] = []
+  for (const c of v.cloud) {
+    if (!isObject(c) || typeof c.fileId !== 'string' || !CLOUD_ID_RE.test(c.fileId) || typeof c.putId !== 'string' || !/^[A-Za-z0-9_-]{1,120}$/.test(c.putId) || typeof c.fromPrivate !== 'boolean') return null
+    cloud.push({ fileId: c.fileId, putId: c.putId, fromPrivate: c.fromPrivate })
+  }
+  return { requestId: v.requestId, files: [...new Set(v.files as string[])], cloud, more: v.more }
+}
+
+/** One group with exactly the known fields, or null. */
+export function readTomariGroup(v: unknown): TomariGroupEntry | null {
+  if (!isObject(v) || !isId(v.id) || !isObject(v.finish)) return null
+  const f = v.finish
+  const folder = f.folder === null ? null : typeof f.folder === 'string' && f.folder.length <= TOMARI_LIMITS.finishFolderChars && !f.folder.includes('\0') ? f.folder : undefined
+  if (typeof f.text !== 'string' || f.text === '' || f.text.length > TOMARI_LIMITS.finishTextChars
+    || typeof f.words !== 'string' || f.words === '' || f.words.length > f.text.length
+    || !Number.isInteger(f.textAt) || (f.textAt as number) < 0 || (f.textAt as number) > f.text.length
+    || folder === undefined || typeof f.ask !== 'boolean' || !isTime(f.askedAt) || typeof f.enforced !== 'boolean' || typeof f.readPrivate !== 'boolean'
+    || !TOMARI_FINISH_STATUSES.includes(f.status as TomariFinishStatus) || !isTime(f.changedAt)
+    || !Array.isArray(f.members) || f.members.length > TOMARI_LIMITS.finishMembers || !f.members.every(isId)) return null
+  return {
+    id: v.id,
+    finish: {
+      text: f.text, textAt: f.textAt as number, words: f.words, folder, ask: f.ask, askedAt: f.askedAt, members: [...new Set(f.members as string[])],
+      enforced: f.enforced, readPrivate: f.readPrivate, status: f.status as TomariFinishStatus, changedAt: f.changedAt,
+    },
+  }
 }
 
 /** One memo line with exactly the known fields, or null. */
@@ -283,18 +404,22 @@ function decodeState(raw: unknown): TomariRead<TomariState> {
   const v = version(raw.version)
   if (v === null) return { ok: false }
   const newer = v > TOMARI_FILE_VERSION
-  const { version: _v, requests: rq, relays: rl, memo: m, lastClosedAt: lc, ...extra } = raw
+  const { version: _v, requests: rq, relays: rl, memo: m, lastClosedAt: lc, groups: gs, made: md, ...extra } = raw
   void _v
   const requests = list(rq, readTomariRequest, newer)
   const relays = list(rl, readTomariRelay, newer)
-  if (!requests || !relays || !isObject(m)) return { ok: false }
+  const groups = gs === undefined ? [] : list(gs, readTomariGroup, newer)
+  const made = md === undefined ? [] : list(md, readTomariMade, newer)
+  if (!requests || !relays || !groups || !made || !isObject(m)) return { ok: false }
   const lines = list(m.lines, readTomariMemoLine, newer)
   const madeUpTo = idOrNull(m.madeUpTo)
   const madeAt = timeOrNull(m.madeAt)
   const lastClosedAt = timeOrNull(lc)
   if (!lines || madeUpTo === undefined || madeAt === undefined || lastClosedAt === undefined) return { ok: false }
-  if (new Set(requests.map(r => r.id)).size !== requests.length || new Set(relays.map(r => r.id)).size !== relays.length) return { ok: false }
-  return { ok: true, value: { version: v, requests, relays, memo: { lines, madeUpTo, madeAt }, lastClosedAt }, extra, newer }
+  if (new Set(requests.map(r => r.id)).size !== requests.length || new Set(relays.map(r => r.id)).size !== relays.length
+    || new Set(groups.map(g => g.id)).size !== groups.length) return { ok: false }
+  if (new Set(made.map(x => x.requestId)).size !== made.length) return { ok: false }
+  return { ok: true, value: { version: v, requests, relays, memo: { lines, madeUpTo, madeAt }, lastClosedAt, groups, made }, extra, newer }
 }
 
 /** A newer app's file this version cannot decode at all is still a newer app's file: shown empty, never written or moved. */
@@ -359,8 +484,8 @@ function decodeConversation(raw: unknown): TomariRead<TomariConversation> {
  * exactly the known fields; the file's unknown top-level keys come first.
  */
 export function tomariStateJson(state: TomariState, extra: Record<string, unknown>): string {
-  const { requests, relays, memo, lastClosedAt } = state
-  return JSON.stringify({ ...extra, version: TOMARI_FILE_VERSION, requests, relays, memo, lastClosedAt })
+  const { requests, relays, memo, lastClosedAt, groups, made } = state
+  return JSON.stringify({ ...extra, version: TOMARI_FILE_VERSION, requests, relays, memo, lastClosedAt, ...(groups.length > 0 ? { groups } : {}), ...(made.length > 0 ? { made } : {}) })
 }
 
 export function tomariConversationJson(conversation: TomariConversation, extra: Record<string, unknown>): string {
@@ -372,10 +497,36 @@ export function tomariConversationJson(conversation: TomariConversation, extra: 
   })
 }
 
-/** Past `TOMARI_LIMITS.requests`, the oldest 済みました go first; nothing else is dropped. */
-export function prunedTomariRequests(requests: readonly TomariRequestEntry[]): TomariRequestEntry[] {
+/** A finishing not decided yet (its members are what it will be made from: never dropped meanwhile). */
+export const tomariFinishOpen = (status: TomariFinishStatus): boolean => status !== 'handed' && status !== 'cancelled'
+
+/**
+ * Past `TOMARI_LIMITS.requests`, the oldest 済みました go first; nothing else is dropped — nor a request a finishing not
+ * decided yet is made from (or may be: its group is not closed yet), nor the request of a finishing that holds its
+ * consultation (held to its folder, or carrying a private read: what its every turn is told comes from it), stage 2a.
+ */
+export function prunedTomariRequests(requests: readonly TomariRequestEntry[], groups: readonly TomariGroupEntry[] = []): TomariRequestEntry[] {
   const over = requests.length - TOMARI_LIMITS.requests
   if (over <= 0) return [...requests]
-  const drop = new Set(requests.filter(r => r.state === 'done').sort((a, b) => a.since - b.since).slice(0, over).map(r => r.id))
+  const open = groups.filter(g => tomariFinishOpen(g.finish.status))
+  const kept = new Set(open.flatMap(g => g.finish.members))
+  const openGroups = new Set(open.map(g => g.id))
+  const holding = new Set(groups.filter(tomariFinishHolds).map(g => `fin-${g.id}`))
+  const keep = (r: TomariRequestEntry) => kept.has(r.id) || holding.has(r.id) || (r.messageId !== null && openGroups.has(r.messageId))
+  const drop = new Set(requests.filter(r => r.state === 'done' && !keep(r)).sort((a, b) => a.since - b.since).slice(0, over).map(r => r.id))
   return requests.filter(r => !drop.has(r.id))
+}
+
+/**
+ * A handed finishing whose consultation is held by it (D-N5's folder, I16c's private mark): kept for as long as the file
+ * lasts, so a later turn of that consultation is never less held. Few: one per group that asked for a finishing.
+ */
+export const tomariFinishHolds = (g: TomariGroupEntry): boolean => g.finish.status === 'handed' && (g.finish.enforced || g.finish.readPrivate)
+
+/** Past `TOMARI_LIMITS.groups`, the oldest decided ones go first (handed on or cancelled); none still open or holding. */
+export function prunedTomariGroups(groups: readonly TomariGroupEntry[]): TomariGroupEntry[] {
+  const over = groups.length - TOMARI_LIMITS.groups
+  if (over <= 0) return [...groups]
+  const drop = new Set(groups.filter(g => !tomariFinishOpen(g.finish.status) && !tomariFinishHolds(g)).sort((a, b) => a.finish.changedAt - b.finish.changedAt).slice(0, over).map(g => g.id))
+  return groups.filter(g => !drop.has(g.id))
 }

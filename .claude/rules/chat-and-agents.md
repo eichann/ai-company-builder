@@ -1371,6 +1371,62 @@ Files, research, Skills and browser work go from とまり to an ordinary consul
   ［開く］ (the consultation at that message). Tests: `client/tests/tomari-handed-cards.test.ts` (mutation-checked: the
   declaration list, the company, the kinds, the gate, the hand-offs read), `tests/ui/tomari-asked.spec.ts` 「a handed
   consultation's mirrorable card…」.
+- **What a handed consultation made** (「作ったもの」, orchestrator design 2026-12-04 stage 2b, I17, I18, D-N3; Codex design
+  review 3): recorded by the app when it happens, never read from an AI's words — a company file a turn created (the chat's
+  `fileCreated`, wrapped in main.ts beside ③'s `madeFiles`) and a Drive put the app's own tool reported done and new
+  (`DriveToolsDeps.onPutDone` ← `RecordToolProviderDeps.driveMade`: file id, put id, whether the local file was in a private
+  folder — never a name or a link; an update or a replay is not 「作った」). Kept per request in とまり's state file (`made[]`,
+  an additive top-level key; ≤ 50 per request, past it `more` → 「ほかにもあるかもしれません」; a put done later through the card
+  or a check is not listed; it leaves with its request)
+  for a consultation とまり handed on only (`features/tomari/made.ts`). **Checked again whenever shown or opened** (I18):
+  `tomari:made(companyId, root)` (main window, where とまり is shown) names a company file only when it is in the registered
+  company folder as written and where it resolves, with no link on any segment, a regular file, not in a folder left out,
+  and — inside private folders (scope repositories cloned in the company folder: their own `.git`, every one on the way) —
+  each one the member reads now (`readableFresh`: the server's answer got now, ≤ 3 s; none → not, never an earlier answer);
+  the `root` must be a registered company folder whose private scopes' record names this company; otherwise it is counted (「ほかにN件（いま見られない場所のもの）」),
+  and one gone from disk is dropped. A Drive file is never named (「Google Drive に置いたファイル」); one put from a private
+  folder is counted only. **［開く］** (`tomari:openMade`, ids only — main reads the record again —, with the press's mark for
+  `tomariMadeOpenText`): the app's own viewers for `TOMARI_MADE_APP_KINDS` (the path goes back and AppShell opens a tab), the
+  Mac's default app (`shell.openPath`) only for `TOMARI_MADE_MAC_KINDS` (documents and media; never an app, installer, script,
+  `.command` / `.terminal`, a `.webloc` / `.inetloc` / `.fileloc`, a macro document or an archive), a Drive file's page built
+  from its id (`driveFileViewUrl`, fixed host); a file opens at the real path it was checked at; an OS error is never
+  handed on. Older Office formats (`.doc`, `.xls`, `.ppt`) may hold macros and are not on the list. Residual: a file swapped between the check
+  and the OS opening it (the press, the kinds list and the check right before keep it small). The screen: `TomariMadeList`
+  under a row of 「頼んだこと」. Tests: `client/tests/tomari-made.test.ts` (each guard mutation-checked).
+- **A group's finishing** (orchestrator design 2026-12-04 stage 2a, I13–I16c, D-N1, D-N2, D-N5): 「終わったら比較表に
+  仕上げて」. The AI reads the intent and passes `finish { words, folder }` on any `tomari_hand_off` call of the turn; the app
+  checks where it came from — `words` must be a verbatim part of one of the member's own texts of this turn
+  (`isOwnWordsFragment`), and the queue keeps that whole text with it (`takeFinish` → `groups[].finish` in とまり's
+  state file: an additive top-level key; an older app keeps it untouched). One per group: the same again is `same`,
+  another `other`. Words with a condition, a negation or quotes around them (`tomariFinishAsks`, a short table; 「終わったら」
+  and its kin are when, not whether), words that do not say a finishing (`FINISH_VERB`: 仕上げ, まとめ, 表に … — a match
+  proves only that the member wrote them) or are under 4 characters, a folder of `''` (the whole company: no area to hold
+  it to) or with a dot segment other than `.personal` (`.git`, `.claude`: their files run commands), are `ask`. Decided
+  only once the group closed (no turn of とまり runs, in `groupsDue`): the members are fixed then (and kept past the
+  requests' cap until it is decided, `prunedTomariRequests`); every member finished (`tomariFinishReady`: stopped, not
+  started, gone or missing never count) and each material still on this PC → handed on as the request `fin-<group>`
+  (`tomariFinishRequestId`; the group says `handed` — with what it holds the consultation to — and then the request is
+  written, in one synchronous step; a stop between the two reads back as `resume`, never a start; one per group, I14) **without a press** only when not
+  `ask`, the member's agent can drop its shell (`enforceable` ← registry `dropsOwnTools`) and it was taken in this run (the
+  store turns an `awaiting` one read after a restart into `resume`, D12). Otherwise it waits for the member's press with one
+  app line each (`tf-<group>-confirm|partial|resume|expired`, fixed ids, `tomariFinishLineWords`): ［仕上げる］／［ある分で
+  仕上げる］／［やめる］ (`tomari:finish`, main window, with the press's mark; `seen` = the finished members shown — changed →
+  refused; a second press → `not-offered`); ［仕上げをやめる］ also on the group's row while it waits. Its first message is
+  the app's template (`tomariFinishMessage`: the member's whole text quoted, where it may write, each material's title
+  and last answer as outside text). One handed on without a press is **held** (`enforced`, D-N5, I16b): its turn gets
+  `TOMARI_FINISHING_TOOLS` (`ownTools: 'files'` — read and Write/Edit/MultiEdit only, no shell, subagent or Skill; no
+  ブラウザ操作, Drive or 「もう一方の AI に聞く」; an agent that cannot drop its own tools refuses the turn) and its writes the
+  write area `{ within: folder }` (`write-guard.ts`, as written and where it resolves, never inside `.git` / `.claude` /
+  `.agents`; `{ nowhere }` when it writes no files), its file reads held to the company folder (`reads: ['']`), through
+  `stepWriteArea`. Handed but not knowable whether it is one → its tools as one, no area; とまり's file not readable at all →
+  handed as before (a broken file never takes the shell from every consultation). A handed finishing that holds its
+  consultation (enforced or carrying a private read) keeps its group and its request past the file's caps
+  (`tomariFinishHolds`). One
+  started by a press is an ordinary handed consultation. A material that read a private folder (private-read-guard's mark,
+  noted when it moves and again at the start) passes it on: the finishing's conversation carries `CARRIED_PRIVATE_READ`
+  every turn (`ChatServerConfig.carriesPrivateReads`), so its public writes ask (I16c). A group with a finishing (not
+  cancelled) gets no ［まとめを聞く］. Tests: `client/tests/tomari-finish.test.ts` (each guard mutation-checked),
+  `tomari-tools.test.ts` 「a files-only turn…」.
 
 ## After a review: 「AI に直してもらう」 (とまり design §2-4 場面2, §5-5, §6-1 #20, N15, piece T13)
 

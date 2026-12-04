@@ -38,6 +38,9 @@ interface TomariSlotInput {
   openConsultation?: (sessionId: string, messageId?: string) => void
   /** The chat's drawing of an app card from a reply's part (AppShell): a handed consultation's cards in 「頼んだこと」 (stage 2c). */
   drawCard?: (part: { type: string; data?: unknown }, key: string) => ReactNode
+  /** The company folder on screen and the app's file opener (AppShell): 「作ったもの」 (stage 2b). */
+  companyRoot?: string
+  openFile?: (absPath: string) => void
 }
 
 /** The ways to call とまり (piece T11): each null while とまり is not shown (T10's gate). */
@@ -106,7 +109,7 @@ export interface TomariPinned {
  */
 const TALK_PALETTE_ACTION = { id: 'tomari', title: TOMARI_TALK_LABEL, kindName: WATCH_NAME, words: TOMARI_TALK_WORDS }
 
-export function useTomariSlot({ companyId: company, userId, character, ports, mic, onOpenConversation, keyEpoch, live, openConsultation, drawCard }: TomariSlotInput): { pinned: TomariPinned | null; calls: TomariCalls | null; asked: Pick<TomariAsked, 'panel' | 'since'> } {
+export function useTomariSlot({ companyId: company, userId, character, ports, mic, onOpenConversation, keyEpoch, live, openConsultation, drawCard, companyRoot, openFile }: TomariSlotInput): { pinned: TomariPinned | null; calls: TomariCalls | null; asked: Pick<TomariAsked, 'panel' | 'since'> } {
   // One とまり per account × company: everything held is for this key only.
   const companyId = company && userId ? company : undefined
   const key = companyId ? `${userId}\u0000${companyId}` : undefined
@@ -184,7 +187,7 @@ export function useTomariSlot({ companyId: company, userId, character, ports, mi
   })
   // T12: 「頼んだこと」 only where T10's gate offered とまり's conversation (`conversationId`).
   const fromTag = useMemo(() => <span className="inline-flex items-center gap-0.5 rounded-small border border-ai-border bg-ai-bg px-1 text-caption font-normal text-ai-text">{face(16)}{TOMARI_FROM_TAG}</span>, [face])
-  const asked = useTomariAsked({ companyId, scope: key, shown: !!conversationId, live, openConsultation, ports: ports?.asked, tag: fromTag, drawCard })
+  const asked = useTomariAsked({ companyId, scope: key, shown: !!conversationId, live, openConsultation, ports: ports?.asked, tag: fromTag, drawCard, companyRoot, openFile })
   const nextYourTurn = asked.nextYourTurn
   const calls = useMemo<TomariCalls | null>(() => (talk.box ? {
     box: talk.box, strip: talk.strip,

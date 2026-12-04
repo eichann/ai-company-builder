@@ -44,10 +44,12 @@ export interface AgentModel<Id extends string = string> {
 
 /**
  * Which of the agent's own tools a chat turn has (`ownTools` on the request): `all`, or `read` — only its own read and
- * question tools, and no MCP server but the app's. An allowlist, not a list of what is taken away: a tool a newer CLI
- * adds is not given by default. Only an agent with `capabilities.dropsOwnTools` runs a `read` turn.
+ * question tools, and no MCP server but the app's — or `files`: `read` and its file-writing tools (no shell, web,
+ * subagents or Skills: a turn whose writes are held to a folder, which the shell would slip past; とまり's finishing,
+ * orchestrator design 2026-12-04 D-N5). An allowlist, not a list of what is taken away: a tool a newer CLI adds is not
+ * given by default. Only an agent with `capabilities.dropsOwnTools` runs a `read` or `files` turn.
  */
-export type OwnTools = 'all' | 'read'
+export type OwnTools = 'all' | 'read' | 'files'
 
 export interface AgentCapabilities {
   /**

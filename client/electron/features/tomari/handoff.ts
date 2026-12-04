@@ -27,13 +27,28 @@
 //   a group of two or more settled, the group's 「全部終わった」 line goes in — once: its id has no time, and it is decided
 //   again from the file whenever a hand-off settles, a turn of とまり ends (`turnEnded`) or 「頼んだこと」 is read (the app
 //   may have stopped between the last write and the line).
+// - **A group's finishing** (orchestrator design 2026-12-04 stage 2a, I13–I16c): 「終わったら比較表に仕上げて」, taken by
+//   the tool (`takeFinish`, the member's own words checked there) and decided here only once the group closed (no turn
+//   of とまり runs), from its members' statuses (`tomariFinishReady`): every one finished → it is handed on as the request
+//   `fin-<group>` without a press — only in the run that took it (store.ts turns an `awaiting` one read after a restart
+//   into `resume`), only when its words had no condition, negation or quotes (`ask`), only on an agent that can be held
+//   to its folder (`enforceable`), and only when each material is still there; such a finishing is `enforced` (its
+//   consultation writes only in its folder and has no shell: `finishAreaOf`). Anything else waits for the member's
+//   press (`pressFinish`: ［仕上げる］／［ある分で仕上げる］, bound to the finished members the screen showed). Its first
+//   message is the app's template (`tomariFinishMessage`); a material that read a private folder passes that mark on
+//   (`readPrivate`, I16c). One per group (I14): the group's status is written with the status it replaces.
 import { randomUUID } from 'crypto'
 import {
-  TOMARI_HANDOFF_LIMITS, TOMARI_HANDOFF_LINE_WORDS, tomariGroupDoneWords, tomariGroupsDue, tomariHandoffAfter, tomariHandoffLine,
-  tomariHandoffLineId, tomariHandoffStarts, type ConsultationStateNow, type TomariHandoffLive, type TomariHandoffWait,
+  TOMARI_HANDOFF_LIMITS, TOMARI_HANDOFF_LINE_WORDS, tomariFinishLineId, tomariFinishLineWords, tomariFinishMessage, tomariFinishReady,
+  tomariFinishRequestId, tomariGroupDoneWords, tomariGroupsDue, tomariHandoffAfter, tomariHandoffLine, tomariFinishAsks, tomariFinishIdsFit,
+  tomariHandoffLineId, tomariHandoffStarts, type ConsultationStateNow, type TomariFinishLineKind, type TomariFinishMaterial, type TomariHandoffLive,
+  type TomariHandoffWait,
 } from '../../../shared/tomari-handoff'
 import { tomariAfterRestart, type TomariHandoffFacts } from '../../../shared/tomari-requests'
-import type { TomariHandoffEntry, TomariMessage, TomariRequestEntry } from '../../../shared/tomari-file'
+import {
+  tomariFinishOpen, TOMARI_LIMITS, type TomariFinish, type TomariFinishStatus, type TomariGroupEntry, type TomariHandoffEntry, type TomariMessage,
+  type TomariRequestEntry,
+} from '../../../shared/tomari-file'
 import { closeStopsTheAI } from '../../../shared/chat-windows'
 import { tomariHandedSession } from '../../../shared/tomari-asked'
 import type { ChatSessionSummary } from '../../../shared/chat-history'
@@ -63,7 +78,31 @@ export interface TomariHandoffsDeps {
    * 「全部終わった」 line yet. Absent: none runs. A throw counts as running (the line waits for the next look).
    */
   busy?: (handle: TomariMemberStore) => boolean
+  /**
+   * A handed consultation's title and last answer on this PC, read now (the finishing's materials, I16); null: gone.
+   * Absent: no finishing starts without a press (nothing to make it from).
+   */
+  material?: (companyId: string, sessionId: string) => TomariFinishMaterial | null
+  /** A consultation read a private folder in this run (private-read-guard's mark; I16c). A throw counts as read. */
+  readPrivate?: (conversationId: string) => boolean
+  /**
+   * The member's agent can be held to a folder without a shell (`dropsOwnTools`): only then does a finishing start
+   * without a press (D-N5). Absent or a throw: it cannot.
+   */
+  enforceable?: () => boolean
 }
+
+/** Why a press on a finishing did nothing (fixed words in the screen). */
+export type TomariFinishPress = { ok: true } | { ok: false; reason: 'not-offered' | 'changed' | 'nothing' | 'refused' }
+
+/** What the tool hands the queue for a finishing (I13): the member's own message and the part of it checked as theirs. */
+export interface TomariFinishAsk {
+  text: string
+  words: string
+  folder: string | null
+}
+
+export type TomariFinishTaken = 'taken' | 'takenAsk' | 'same' | 'other' | 'closed' | 'refused'
 
 /** How often the queue's clock looks (claims not taken, starts that never worked, a day's wait). */
 export const TOMARI_HANDOFF_TICK_MS = 30_000
@@ -203,7 +242,27 @@ export function createTomariHandoffs(deps: TomariHandoffsDeps) {
       if (handle.appendMessage(line)) added++
     }
     if (added) deps.changed?.(handle.companyId)
+    // A closed group's finishing (stage 2a): decided now too, after its 「全部終わった」 line.
+    finishesDue(handle)
     return added
+  }
+
+  const readsPrivate = (sessionId: string | null): boolean => {
+    if (!sessionId || !deps.readPrivate) return false
+    try { return deps.readPrivate(sessionId) } catch { return true }
+  }
+
+  /**
+   * A member of a group whose finishing is not decided yet just moved: its private-read mark goes to the group now,
+   * while this run still knows it (its tab may close before the finishing is decided; I16c).
+   */
+  function notePrivate(handle: TomariMemberStore, requestId: string, sessionId: string | null): void {
+    if (!readsPrivate(sessionId)) return
+    const view = handle.read()
+    const groupId = view?.state.requests.find(r => r.id === requestId)?.messageId
+    const group = groupId ? view?.state.groups.find(g => g.id === groupId) : undefined
+    if (!group || group.finish.readPrivate || !tomariFinishOpen(group.finish.status)) return
+    handle.putGroup({ id: group.id, finish: { ...group.finish, readPrivate: true } }, group.finish.status)
   }
 
   /**
@@ -217,6 +276,7 @@ export function createTomariHandoffs(deps: TomariHandoffsDeps) {
     const handoff: TomariHandoffEntry = { ...entry.handoff, ...(sessionId ? { sessionId, startedAt: at } : {}), status: facts.status, resultSeen: facts.resultSeen, lastMoveAt: at }
     if (!writeHandoff(job.handle, entry, handoff)) { stopFollowing(job); return false }
     job.lastWriteAt = at
+    if (facts.status !== prev.status) notePrivate(job.handle, job.requestId, job.conversationId)
     const line = tomariHandoffLine(prev, facts)
     if (line) addLine(job.handle, job.requestId, line)
     if (line === 'finished') { try { deps.finished?.(job.handle) } catch { /* the memo comes at its next time */ } }
@@ -351,47 +411,219 @@ export function createTomariHandoffs(deps: TomariHandoffsDeps) {
     clock()
   }
 
+  /**
+   * Hands a request to a new consultation (the public `handOff`, and a group's finishing): written as waiting first;
+   * started now when a slot is free. The same request again gives the one it already has.
+   */
+  function handOffNow(handle: TomariMemberStore, input: TomariHandOff, matter?: TomariHandOffMatter): TomariHandOffResult {
+    const view = handle.read()
+    if (!view || view.readOnly) return { ok: false, outcome: 'refused', error: NOT_WRITTEN }
+    const known = view.state.requests.find(r => r.id === input.requestId)
+    if (known) {
+      if (!known.handoff) return { ok: false, outcome: 'refused', error: NOT_WRITTEN }
+      const waiting = known.handoff.status === 'queued'
+      return { ok: true, outcome: 'accepted', waiting, wait: waiting ? followed(handle, input.requestId)?.wait ?? null : null }
+    }
+    // The 件 (I4), decided here with no await before the write below: one followed hand-off about it, else its
+    // consultation in the list; finding none after a failed read is not knowing.
+    if (matter) {
+      const handed = followingAbout(handle, matter.lineage)
+      if (handed) return { ok: false, outcome: 'alreadyHanded', requestId: handed }
+      const found = consultationsOfMatter(matter.consultations, matter.recordId, matter.lineage)
+      if (found.length > 0) return { ok: false, outcome: 'existing', consultations: found }
+      if (matter.failed) return { ok: false, outcome: 'unknown' }
+    }
+    settleOrphans(handle)
+    const t = now()
+    const written = handle.putRequest({
+      id: input.requestId, askedAt: t, messageId: input.groupId ?? null, records: [], unpressedCards: 0,
+      // The consultation does not exist yet: a fresh id until the tab claims with its own.
+      handoff: { sessionId: newId(), status: 'queued', resultSeen: false, startedAt: t, lastMoveAt: null },
+    })
+    if (!written) return { ok: false, outcome: 'refused', error: NOT_WRITTEN }
+    const topicRecordId = matter ? matter.recordId : input.topicRecordId
+    const job: Job = {
+      requestId: input.requestId, handle, title: input.title, message: input.message, folder: input.folder,
+      ...(topicRecordId ? { topicRecordId } : {}),
+      queuedAt: t, phase: 'waiting', wait: null, givenUpAt: 0, lateStopped: false, conversationId: null, startId: null, offeredAt: 0, openedAt: 0, live: null, lastWriteAt: t,
+    }
+    jobs.set(keyOf(handle, input.requestId), job)
+    pump()
+    const waiting = job.phase !== 'offered'
+    return { ok: true, outcome: 'accepted', waiting, wait: waiting ? job.wait : null }
+  }
+
+  // --- The finishing (stage 2a) -------------------------------------------------------------------------------------
+
+  /** A group's finishing line, once (its id has no time); false when not written. */
+  function addFinishLine(handle: TomariMemberStore, groupId: string, kind: TomariFinishLineKind, counts: { count: number; finished: number }): boolean {
+    const id = tomariFinishLineId(groupId, kind)
+    if (!id || handle.read()?.messages.some(m => m.id === id)) return false
+    const at = now()
+    return handle.appendMessage({ id, role: 'assistant', content: tomariFinishLineWords(kind, counts), timestamp: new Date(at).toISOString(), appLine: true })
+  }
+
+  /** The materials of a finishing, read now: each finished member's title and last answer; null when one is gone (I15). */
+  function materialsOf(handle: TomariMemberStore, finished: readonly string[], requests: readonly TomariRequestEntry[]): { materials: TomariFinishMaterial[]; sessions: string[] } | null {
+    if (!deps.material) return null
+    const materials: TomariFinishMaterial[] = []
+    const sessions: string[] = []
+    for (const id of finished) {
+      const h = requests.find(r => r.id === id)?.handoff
+      const sessionId = h && h.status === 'finished' ? h.sessionId : null
+      let m: TomariFinishMaterial | null = null
+      try { m = sessionId ? deps.material(handle.companyId, sessionId) : null } catch { m = null }
+      if (!m || !sessionId) return null
+      materials.push(m)
+      sessions.push(sessionId)
+    }
+    return { materials, sessions }
+  }
+
+  /**
+   * Hands the finishing on as `fin-<group>` (I14: the request written before the group says `handed`; the same request
+   * id again gives the one it has). `enforced`: started without a press (D-N5).
+   */
+  function startFinish(handle: TomariMemberStore, group: TomariGroupEntry, finished: readonly string[], requests: readonly TomariRequestEntry[], enforced: boolean): boolean {
+    const requestId = tomariFinishRequestId(group.id)
+    const read = materialsOf(handle, finished, requests)
+    if (!requestId || !read || read.materials.length === 0) return false
+    const f = group.finish
+    const readPrivate = f.readPrivate || read.sessions.some(readsPrivate)
+    const message = tomariFinishMessage({
+      text: f.text, words: f.words, folder: f.folder, enforced, materials: read.materials, missing: f.members.length - finished.length,
+    })
+    // Its group's status first carries what the consultation is held to (read by the turn as soon as it starts).
+    const handed: TomariGroupEntry = { id: group.id, finish: { ...f, enforced, readPrivate, status: 'handed', changedAt: now() } }
+    if (!handle.putGroup(handed, f.status)) return false
+    const title = `仕上げ：${[...f.words].slice(0, TOMARI_HANDOFF_LIMITS.titleChars - 4).join('')}`
+    const result = handOffNow(handle, { requestId, title, message, folder: f.folder })
+    if (!result.ok) {
+      // Not written: the group goes back to waiting for the member's press (never 'handed' without its request).
+      handle.putGroup({ id: group.id, finish: { ...f, readPrivate, status: enforced ? 'partial' : f.status, changedAt: now() } }, 'handed')
+      return false
+    }
+    if (enforced) addFinishLine(handle, group.id, 'handed', { count: f.members.length, finished: finished.length })
+    deps.changed?.(handle.companyId)
+    return true
+  }
+
+  /** The members of a group that just closed: its hand-offs (never a finishing request), in the order they were asked. */
+  const membersOf = (groupId: string, requests: readonly TomariRequestEntry[]) =>
+    requests.filter(r => r.messageId === groupId && r.handoff && !r.id.startsWith('fin-')).map(r => r.id).slice(0, TOMARI_LIMITS.finishMembers)
+
+  /**
+   * The finishings due a decision now (only once no turn of とまり runs: the group is closed). Each step is written with
+   * the status it replaces, so deciding twice (a second look, two callers) does it once.
+   */
+  function finishesDue(handle: TomariMemberStore): void {
+    const view = handle.read()
+    if (!view || view.readOnly) return
+    const requests = view.state.requests
+    for (const group of view.state.groups) {
+      let f = group.finish
+      // `handed` without its request: the app stopped between the two writes (the start is synchronous, so nothing in
+      // this run is ever between them). It never starts by itself again: the member presses.
+      const finRequest = tomariFinishRequestId(group.id)
+      if (f.status === 'handed' && finRequest && !requests.some(r => r.id === finRequest)) {
+        const next: TomariGroupEntry = { id: group.id, finish: { ...f, enforced: false, status: 'resume', changedAt: now() } }
+        if (handle.putGroup(next, 'handed') && addFinishLine(handle, group.id, 'resume', { count: f.members.length, finished: tomariFinishReady(f.members, requests).finished.length })) deps.changed?.(handle.companyId)
+        continue
+      }
+      if (!tomariFinishOpen(f.status)) continue
+      const putStatus = (status: TomariFinishStatus, extra: Partial<TomariFinish> = {}): boolean => {
+        const next: TomariGroupEntry = { id: group.id, finish: { ...f, ...extra, status, changedAt: now() } }
+        if (!handle.putGroup(next, f.status)) return false
+        f = next.finish
+        return true
+      }
+      // Handed on already (the app stopped between the request and the group's status): only the status follows.
+      const requestId = tomariFinishRequestId(group.id)
+      if (requestId && requests.some(r => r.id === requestId)) { putStatus('handed'); continue }
+      if (f.members.length === 0) {
+        const members = membersOf(group.id, requests)
+        // Nothing was handed on in that turn: nothing to finish.
+        if (members.length === 0) { if (f.status === 'awaiting') putStatus('cancelled'); continue }
+        if (!putStatus(f.status, { members })) continue
+      }
+      const readiness = tomariFinishReady(f.members, requests)
+      const counts = { count: f.members.length, finished: readiness.finished.length }
+      // Waiting for the member's press: its line, once (also when the app stopped before writing it).
+      if (f.status !== 'awaiting') {
+        const kind = f.status as Exclude<TomariFinishStatus, 'awaiting' | 'handed' | 'cancelled'>
+        if (addFinishLine(handle, group.id, kind, counts)) deps.changed?.(handle.companyId)
+        continue
+      }
+      let enforceable = false
+      try { enforceable = deps.enforceable?.() ?? false } catch { enforceable = false }
+      let next: Exclude<TomariFinishStatus, 'awaiting' | 'handed' | 'cancelled'> | null = null
+      if (readiness.kind === 'ready') {
+        if (!f.ask && enforceable && startFinish(handle, { id: group.id, finish: f }, readiness.finished, requests, true)) continue
+        next = f.ask || !enforceable ? 'confirm' : 'partial'
+      } else if (readiness.kind === 'partial') next = 'partial'
+      else if (now() - f.askedAt >= TOMARI_HANDOFF_LIMITS.waitMs) next = 'expired'
+      if (next && putStatus(next)) { addFinishLine(handle, group.id, next, counts); deps.changed?.(handle.companyId) }
+    }
+  }
+
   return {
+    /**
+     * The tool's 「仕上げて」 for the turn's group (I13): the member's message and the part checked as their own words
+     * (the tool checks; the queue writes). Once per group: the same again is `same`, another one `other`, one decided
+     * already `closed`.
+     */
+    takeFinish(handle: TomariMemberStore, groupId: string, ask: TomariFinishAsk): TomariFinishTaken {
+      const view = handle.read()
+      if (!view || view.readOnly || !tomariFinishIdsFit(groupId)) return 'refused'
+      const held = view.state.groups.find(g => g.id === groupId)
+      if (held) {
+        if (held.finish.members.length > 0 || held.finish.status !== 'awaiting') return 'closed'
+        return held.finish.words === ask.words && held.finish.folder === ask.folder ? 'same' : 'other'
+      }
+      const text = ask.text.normalize('NFC').replace(/\s+/gu, ' ').trim()
+      const words = ask.words.normalize('NFC').replace(/\s+/gu, ' ').trim()
+      const textAt = text.indexOf(words)
+      if (textAt < 0) return 'refused'
+      const asks = tomariFinishAsks(text, words, ask.folder)
+      const t = now()
+      const group: TomariGroupEntry = {
+        id: groupId,
+        finish: { text, textAt, words, folder: ask.folder, ask: asks, askedAt: t, members: [], enforced: false, readPrivate: false, status: 'awaiting', changedAt: t },
+      }
+      if (!handle.putGroup(group, null)) return 'refused'
+      return asks ? 'takenAsk' : 'taken'
+    },
+
+    /**
+     * The member's press on a finishing's line (I13, D-N2): ［仕上げる］／［ある分で仕上げる］ starts it with the finished
+     * members `seen` on screen — refused when they changed since — as an ordinary handed consultation (a press: not
+     * held to its folder); ［やめる］ cancels it (also while it still waits for its group). Only a finishing not decided yet.
+     */
+    pressFinish(handle: TomariMemberStore, groupId: string, action: 'start' | 'cancel', seen: readonly string[]): TomariFinishPress {
+      const view = handle.read()
+      if (!view || view.readOnly) return { ok: false, reason: 'refused' }
+      const group = view.state.groups.find(g => g.id === groupId)
+      const f = group?.finish
+      const pressable: TomariFinishStatus[] = action === 'cancel' ? ['awaiting', 'confirm', 'partial', 'resume', 'expired'] : ['confirm', 'partial', 'resume', 'expired']
+      if (!group || !f || !pressable.includes(f.status)) return { ok: false, reason: 'not-offered' }
+      if (action === 'cancel') {
+        return handle.putGroup({ id: groupId, finish: { ...f, status: 'cancelled', changedAt: now() } }, f.status) ? { ok: true } : { ok: false, reason: 'refused' }
+      }
+      const members = f.members.length > 0 ? f.members : membersOf(groupId, view.state.requests)
+      const readiness = tomariFinishReady(members, view.state.requests)
+      const finished = readiness.finished
+      if (finished.length === 0) return { ok: false, reason: 'nothing' }
+      if (finished.length !== seen.length || finished.some(id => !seen.includes(id))) return { ok: false, reason: 'changed' }
+      const ok = startFinish(handle, { id: groupId, finish: { ...f, members } }, finished, view.state.requests, false)
+      return ok ? { ok: true } : { ok: false, reason: 'changed' }
+    },
+
     /**
      * Hands a request to a new consultation for the person `handle` was taken for. Written as waiting first; started now
      * when a slot is free. The same request again gives the one it already has.
      */
     handOff(handle: TomariMemberStore, input: TomariHandOff, matter?: TomariHandOffMatter): TomariHandOffResult {
-      const view = handle.read()
-      if (!view || view.readOnly) return { ok: false, outcome: 'refused', error: NOT_WRITTEN }
-      const known = view.state.requests.find(r => r.id === input.requestId)
-      if (known) {
-        if (!known.handoff) return { ok: false, outcome: 'refused', error: NOT_WRITTEN }
-        const waiting = known.handoff.status === 'queued'
-        return { ok: true, outcome: 'accepted', waiting, wait: waiting ? followed(handle, input.requestId)?.wait ?? null : null }
-      }
-      // The 件 (I4), decided here with no await before the write below: one followed hand-off about it, else its
-      // consultation in the list; finding none after a failed read is not knowing.
-      if (matter) {
-        const handed = followingAbout(handle, matter.lineage)
-        if (handed) return { ok: false, outcome: 'alreadyHanded', requestId: handed }
-        const found = consultationsOfMatter(matter.consultations, matter.recordId, matter.lineage)
-        if (found.length > 0) return { ok: false, outcome: 'existing', consultations: found }
-        if (matter.failed) return { ok: false, outcome: 'unknown' }
-      }
-      settleOrphans(handle)
-      const t = now()
-      const written = handle.putRequest({
-        id: input.requestId, askedAt: t, messageId: input.groupId ?? null, records: [], unpressedCards: 0,
-        // The consultation does not exist yet: a fresh id until the tab claims with its own.
-        handoff: { sessionId: newId(), status: 'queued', resultSeen: false, startedAt: t, lastMoveAt: null },
-      })
-      if (!written) return { ok: false, outcome: 'refused', error: NOT_WRITTEN }
-      const topicRecordId = matter ? matter.recordId : input.topicRecordId
-      const job: Job = {
-        requestId: input.requestId, handle, title: input.title, message: input.message, folder: input.folder,
-        ...(topicRecordId ? { topicRecordId } : {}),
-        queuedAt: t, phase: 'waiting', wait: null, givenUpAt: 0, lateStopped: false, conversationId: null, startId: null, offeredAt: 0, openedAt: 0, live: null, lastWriteAt: t,
-      }
-      jobs.set(keyOf(handle, input.requestId), job)
-      pump()
-      const waiting = job.phase !== 'offered'
-      return { ok: true, outcome: 'accepted', waiting, wait: waiting ? job.wait : null }
+      return handOffNow(handle, input, matter)
     },
 
     /**
@@ -399,7 +631,6 @@ export function createTomariHandoffs(deps: TomariHandoffsDeps) {
      * stopped; a day's wait ends. Then what may start, starts.
      */
     tick,
-
     /**
      * Today's status of a consultation とまり handed a request to, from wherever the member has it open — a tab or window
      * this run did not start (opened from the list, after the app opened again, after the tab that started it closed).
@@ -415,6 +646,7 @@ export function createTomariHandoffs(deps: TomariHandoffsDeps) {
       if (after.facts.status === before.facts.status && after.facts.resultSeen === before.facts.resultSeen) return false
       const handoff: TomariHandoffEntry = { ...entry.handoff, status: after.facts.status, resultSeen: after.facts.resultSeen, lastMoveAt: now() }
       if (!writeHandoff(handle, entry, handoff)) return false
+      notePrivate(handle, entry.id, sessionId)
       const line = tomariHandoffLine(before.facts, after.facts)
       if (line) addLine(handle, entry.id, line)
       if (line === 'finished') { try { deps.finished?.(handle) } catch { /* the memo comes at its next time */ } }
