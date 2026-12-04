@@ -6,7 +6,7 @@
 // work an outside event starts is the business's own and never listed. A work already started keeps its first procedure.
 import Link from 'next/link'
 
-import { ErrorState } from '@/components/app/states'
+import { ErrorState, ListSkeleton } from '@/components/app/states'
 import { isBusiness, labelOf } from '@/components/plugins/plugin-parts'
 import { Card } from '@/components/ui/card'
 import { pluginsApi, type PluginListItem } from '@/lib/api'
@@ -25,7 +25,7 @@ export function BusinessStepSkills() {
         業務の手順のうち、会社のやり方（会社のフォルダの .claude/skills にある Skill）に置き換えてよいものと、いまのやり方です。
         変えるのは各業務の画面からです。もう始まった仕事は、最初の手順のまま進みます。
       </p>
-      {list.data && businesses.length === 0 ? <p className="text-body text-muted-foreground">使っている業務はまだありません。</p> : (
+      {!list.data ? <ListSkeleton rows={2} /> : businesses.length === 0 ? <p className="text-body text-muted-foreground">使っている業務はまだありません。</p> : (
         <Card className="divide-y">
           {businesses.map((b) => <BusinessRows key={b.id} business={b} />)}
         </Card>

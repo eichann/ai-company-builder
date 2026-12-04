@@ -55,7 +55,7 @@ describe('the menu (管理画面の見直し 2-3)', () => {
     expect(shown({ isAdmin: false, isManager: false, canViewAgentEvents: false, hasCompanyFolder: true })).toEqual(['ホーム', '部署'])
   })
 
-  it('a company without the shared folder has no 「フォルダ」 (nothing there to manage) and has 「会社の Skill」', () => {
+  it('a company without the shared folder has no 「フォルダ」 (nothing there to manage) and has 「Skill」', () => {
     expect(shown({ isAdmin: true, isManager: true, canViewAgentEvents: true, hasCompanyFolder: false })).toEqual(['ホーム', 'メンバー', '見える人のまとまり', '部署', 'Skill', '業務', 'つなぎ先', '定期の仕事', '詳しい設定'])
   })
 })

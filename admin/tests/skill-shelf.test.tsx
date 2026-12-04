@@ -161,7 +161,7 @@ describe('会社の Skill', () => {
     expect(await screen.findByText('まだ何もありません')).toBeInTheDocument()
     unmount()
 
-    mockApi({
+    const managerCalls = mockApi({
       ...companyRoutes(managerCapabilities),
       [`GET ${base}`]: { body: ok({ ...company, role: 'member', folderKind: 'none' }) },
       [`GET ${base}/skill-shelf`]: { body: ok({ items: [off, { ...quote, id: 's_3' }] }) },
@@ -174,6 +174,10 @@ describe('会社の Skill', () => {
     const list = await screen.findByRole('list', { name: 'これまでの版' })
     expect(within(list).getByRole('button', { name: 'この版に戻す' })).toBeInTheDocument()
     expect(within(list).queryByRole('button', { name: 'この版を消す' })).not.toBeInTheDocument()
+    // The owners' / admins' parts (段5) are neither drawn nor asked for a manager.
+    expect(screen.queryByText('Skill を直せる人')).toBeNull()
+    expect(screen.queryByRole('region', { name: '業務の手順' })).toBeNull()
+    expect(managerCalls.calls.some((c) => c.url.includes('/skill-editors') || c.url.includes('/plugins') || c.url.endsWith('/departments?flat=true'))).toBe(false)
   })
 
   it('公開のお願い: a publisher sees the pending requests, looks at the files, and publishes after a confirmation', async () => {

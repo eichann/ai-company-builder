@@ -914,7 +914,7 @@ shelf endpoint answers it 409 `SKILL_SHELF_NOT_HERE`.
   procedure is never listed). Tests: `admin/tests/skill-shelf.test.tsx` (menu), `editing.test.tsx` (the card on 「Skill」,
   the line on 「フォルダ」, a manager asks nothing), `integrations.test.tsx` 「業務の手順」 — mutation-checked. A
   company-folder Skill list is stage 6 (D6).
-- **The shelf's page** 「会社の Skill」 (`admin/src/components/skill-shelf/`, menu for owners / admins /
+- **The shelf's part of 「Skill」** (was 「会社の Skill」) (`admin/src/components/skill-shelf/`, menu for owners / admins /
   managers / 「Skill を直せる人」 (`skillEditing` of `/me/capabilities`) of a `none` company):
   **「公開のお願い」** (`shelf-requests.tsx`) on top, only while one waits that the caller may decide:
   who sent it and when, ［中身を見る］ (text files shown, others named), ［公開する］ (asks first; says
