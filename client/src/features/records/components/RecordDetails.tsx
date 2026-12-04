@@ -129,14 +129,16 @@ export function ReplyRequestActions({ m, busy, onAct }: {
 /**
  * A 来た連絡's actions (owner FB #20), where a task has its 完了: ［済んだ］ as the one main button and
  * ［取り込まない］ in 「…」 on a 確認待ち message that is the member's; once they closed it, 「済んだ」 and
- * ［元に戻す］. An open 返事のお願い of it is its own record: the member is told to end it there.
+ * ［元に戻す］. An open 返事のお願い of it is its own record: the member is told to end it there. A 届いた message of
+ * theirs whose AI run stopped (`handle`, owner report 2026-12-04): ［対応済みにする］, so it never sits in 「AI の番」
+ * with nothing to press.
  */
 export function IncomingActions({ m, busy, openReplies, onAct, onUndo }: {
   m: IncomingDetailView
   busy: boolean
   /** Its 返事のお願い still open (each ends with its own ［もう返した］). */
   openReplies: number
-  onAct: (action: 'settle' | 'drop') => void
+  onAct: (action: 'settle' | 'drop' | 'handle') => void
   onUndo: () => void
 }) {
   // 「ブラウザで開く」 (owner decision 2026-12-02): when 「〜で開く」 opens the service's desktop app, the web page alone —
@@ -151,6 +153,13 @@ export function IncomingActions({ m, busy, openReplies, onAct, onUndo }: {
     return <>
       <Chip tone="green"><CheckCircle size={11} weight="fill" />{NEXT_STEP.settle}</Chip>
       <button type="button" disabled={busy} onClick={onUndo} className={SMALL_BUTTON}>{NEXT_STEP.unsettle}</button>
+      {menu(inBrowser)}
+    </>
+  }
+  if (m.close !== 'settle' && m.handle) {
+    return <>
+      <button type="button" disabled={busy} onClick={() => onAct('handle')} className={MAIN_BUTTON}
+        title="AI が判断できなかった連絡です。済んでいれば終わりにします"><CheckCircle size={13} weight="fill" />{NEXT_STEP.handleMessage}</button>
       {menu(inBrowser)}
     </>
   }
