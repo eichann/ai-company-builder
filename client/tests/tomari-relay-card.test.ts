@@ -23,6 +23,7 @@ import { createRelayMouth, type RelayOffer } from '../electron/features/relay/mo
 import { registerRelayCardIpc } from '../electron/features/relay/ipc'
 import { createTomariRelay } from '../electron/features/tomari/relay'
 import { tomariRelayTool, TOMARI_RELAY_TOOL } from '../electron/features/tomari/relay-tool'
+import { TOMARI_READ_ONLY_TURN } from '../electron/features/tomari/handoff-tool'
 import { tomariTurnNarrowing } from '../electron/features/tomari/turn'
 import { createTomariStore } from '../electron/features/tomari/store'
 import { createOwnWordsMarks } from '../electron/features/chat/own-words'
@@ -80,10 +81,10 @@ function world(opts: { offer?: boolean } = {}) {
   const main: SenderEvent = { sender: { id: MAIN_WINDOW } }
 
   /** One とまり turn with these own words (null: none) and its tool. */
-  async function turn(ownWords: OwnWords | null, withCards = true) {
+  async function turn(ownWords: OwnWords | null, withCards = true, readOnly = false) {
     const cards: RelayCardRef[] = []
     const provider = tomariRelayTool({ relay, store, consultationTitle: (_c, id) => CONSULTATIONS.find(c => c.id === id)?.title ?? null, now: () => 0 }, 'co1',
-      { conversationId: TOMARI, ownWords, ...(withCards ? { onAppCard: (p: AppCardPart) => { if (p.type === RELAY_CARD_PART_TYPE) cards.push(p.data as RelayCardRef) } } : {}) })
+      { conversationId: TOMARI, ownWords, memberMessageId: null, readOnly, ...(withCards ? { onAppCard: (p: AppCardPart) => { if (p.type === RELAY_CARD_PART_TYPE) cards.push(p.data as RelayCardRef) } } : {}) })
     const tools = (await provider({} as RecordTurnAccess))!
     const tell = async (input: Record<string, unknown>) => JSON.parse(await tools.execute(TOMARI_RELAY_TOOL, input)) as Record<string, unknown>
     return { tell, cards }
@@ -304,6 +305,16 @@ test('the card comes back from a saved conversation with exactly its fields; a m
   const back = sessionMessageToUIMessage(stored)
   assert.deepEqual(back.parts.filter(p => p.type === RELAY_CARD_PART_TYPE).map(p => (p as { data?: unknown }).data), [card])
   for (const bad of [{ ...card, id: '../r1' }, { ...card, from: 'someone' }, { ...card, words: '' }, { ...card, proposal: 'yes' }]) assert.equal(readRelayCardRef(bad), undefined)
+})
+
+test('［まとめを聞く］\'s turn only reads: 伝える refuses where it runs — no relay, not even a proposal card', async () => {
+  const w = world()
+  const t = await w.turn(ASKED, true, true)
+  const answer = await t.tell({ consultationId: 'est', words: '金額は税込で', naming: '見積もり' })
+  assert.equal(answer.error, TOMARI_READ_ONLY_TURN)
+  assert.equal(t.cards.length, 0)
+  assert.equal(w.offers.length, 0)
+  assert.deepEqual(w.relays(), [])
 })
 
 // ---- とまり's own wording to a consultation it handed work to (orchestrator design 2026-12-04 §2-5, D-O8, stage 1) ----

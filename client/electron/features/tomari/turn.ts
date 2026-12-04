@@ -12,6 +12,7 @@ import type { RecordToolProvider } from '../../records/tools'
 import { TOMARI_HANDED_TOOLS, TOMARI_TOOLS, tomariAgentRefusal } from '../../../shared/tomari-tools'
 import { askProposalProvider } from '../../records/ask-proposal-tool'
 import { isTomariShapedId } from './session'
+import { tomariSummaryGroupOf } from '../../../shared/tomari-handoff'
 import { tomariRelayTool, type TomariRelayToolDeps } from './relay-tool'
 import { tomariHandoffTool, type TomariHandoffToolDeps } from './handoff-tool'
 import { tomariHandedResultsProvider, type TomariHandedResultsDeps } from './handed-results-tool'
@@ -54,16 +55,21 @@ export function tomariTurnNarrowing(deps: TomariTurnDeps): TurnNarrowing {
   const inputMessages = deps.inputMessages
   const turn: NarrowedTurn = {
     tools: TOMARI_TOOLS, refusedFor: tomariAgentRefusal,
+    // ［まとめを聞く］'s turn (stage 1b): read only — its token is a read one, and handing on and passing on refuse.
+    readOnlyFor: memberMessageId => tomariSummaryGroupOf(memberMessageId) !== null,
     reads: (companyId: string, context: NarrowedTurnContext) => [
       ...deps.reads(companyId),
       ...(deps.relay ? [tomariRelayTool(deps.relay, companyId, context)] : []),
       ...(deps.handoff ? [tomariHandoffTool(deps.handoff, companyId, context)] : []),
       ...(deps.handedResults ? [tomariHandedResultsProvider(deps.handedResults)(companyId)] : []),
       // T8: asking another person is the member's press on a card; a 催促 is words the member copies (D8 stage 1).
-      askProposalProvider(companyId, context),
-      nudgeTextProvider(companyId, context),
-      // U2 (N9): a 催促 inside ACB is the member's press on the 「知らせる案」 card.
-      nudgeProposalProvider(companyId, context),
+      // ［まとめを聞く］'s turn only reads: no card that proposes asking or telling anyone either.
+      ...(context.readOnly ? [] : [
+        askProposalProvider(companyId, context),
+        nudgeTextProvider(companyId, context),
+        // U2 (N9): a 催促 inside ACB is the member's press on the 「知らせる案」 card.
+        nudgeProposalProvider(companyId, context),
+      ]),
     ],
     ...(deps.prepare ? { prepare: deps.prepare } : {}),
     ...(inputMessages ? { inputMessages: (conversationId: string, messages: UIMessage[]) => withName(inputMessages(conversationId, messages)) } : {}),

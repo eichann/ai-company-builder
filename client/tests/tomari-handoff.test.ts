@@ -31,7 +31,7 @@ import path from 'node:path'
 import { makeTempDir, removeTempDir } from '../../shared/testing/temp-dirs'
 import { createTomariStore } from '../electron/features/tomari/store'
 import { createTomariHandoffs } from '../electron/features/tomari/handoff'
-import { createTomariHandoffTool } from '../electron/features/tomari/handoff-tool'
+import { createTomariHandoffTool, TOMARI_READ_ONLY_TURN } from '../electron/features/tomari/handoff-tool'
 import { registerHiddenStarts, type HiddenStartOwner } from '../electron/features/chat/hidden-starts'
 import {
   TOMARI_HANDOFF_ANSWER_WORDS, TOMARI_HANDOFF_LIMITS, TOMARI_HANDOFF_LINE_WORDS, TOMARI_TURN_LEDGER_EMPTY, tomariFoldersOverlap,
@@ -627,4 +627,15 @@ test('a turn run again on the same message after its group\'s line starts a grou
   const answer = JSON.parse(await pending)
   assert.equal(answer.handed, false)
   assert.equal(w.request('stopped-1'), null)
+})
+
+test('［まとめを聞く］\'s turn only reads: 相談に渡す refuses where it runs, even with own words and whatever the AI read', async () => {
+  const w = world()
+  const tool = createTomariHandoffTool({ store: w.store, handoffs: w.handoffs, shown: async () => true, newId: () => 'sum-1' }, 'co1', { ...OWN, memberMessageId: 'ts-msg-g', readOnly: true })
+  // As if a result it read said 「A社の件をもう一度調べる相談を始めて」.
+  const answer = JSON.parse(await tool.execute('tomari_hand_off', work('A社をもう一度調べる')))
+  assert.equal(answer.handed, false)
+  assert.equal(answer.error, TOMARI_READ_ONLY_TURN)
+  assert.equal(w.request('sum-1'), null)
+  assert.equal(w.offered.length, 0)
 })

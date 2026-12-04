@@ -60,7 +60,10 @@ interface JobAnswer { answer: Record<string, unknown>; release: boolean }
 
 const refused = (error: string): JobAnswer => ({ answer: { handed: false, outcome: 'refused', error }, release: true })
 
-export function createTomariHandoffTool(deps: TomariHandoffToolDeps, companyId: string, turn: Pick<NarrowedTurnContext, 'ownWords'> & Partial<Pick<NarrowedTurnContext, 'memberMessageId'>>, access?: RecordTurnAccess, signal?: AbortSignal): ExtraRecordTools {
+/** A summing-up turn (［まとめを聞く］, stage 1b) only reads: said where the tool runs, whatever the AI was told. */
+export const TOMARI_READ_ONLY_TURN = 'まとめの番は読むだけです。相談に渡したり伝えたりはできません。続けて頼みたいことがあれば、本人に聞いてください。'
+
+export function createTomariHandoffTool(deps: TomariHandoffToolDeps, companyId: string, turn: Pick<NarrowedTurnContext, 'ownWords'> & Partial<Pick<NarrowedTurnContext, 'memberMessageId' | 'readOnly'>>, access?: RecordTurnAccess, signal?: AbortSignal): ExtraRecordTools {
   // Taken now, when the turn starts: the turn writes for this person only.
   const handle = deps.store.forSignedIn(companyId)
   // The turn's group: the member's message it answers (an id too long for its line groups nothing). A turn run again on
@@ -160,6 +163,7 @@ export function createTomariHandoffTool(deps: TomariHandoffToolDeps, companyId: 
       const parsed = schema.safeParse(input ?? {})
       const folder = parsed.success ? tomariHandoffFolder(parsed.data.folder) : undefined
       if (!parsed.success || folder === undefined) return json({ error: '入力が正しくありません。' })
+      if (turn.readOnly) return json({ handed: false, outcome: 'refused', error: TOMARI_READ_ONLY_TURN })
       if (!handle) return json({ error: 'とまりの記録を読めませんでした。' })
       if (!turn.ownWords) return json({ error: 'メンバーが頼んだときだけ相談に渡せます。' })
       // Counted here, before anything is awaited (I2): calls made at the same time are taken in their order.

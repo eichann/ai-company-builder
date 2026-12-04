@@ -25,7 +25,7 @@ import {
   TOMARI_CONVERSATION_TITLE, TOMARI_HANDED_NOW_MAX, tomariBrief, tomariHandAgain, tomariHandedNowOf, tomariHandedNowText, tomariTurnPlan,
   type TomariHandedNow, type TomariTurnPlan,
 } from '../../../shared/tomari-session'
-import { tomariHandedQuestion } from '../../../shared/tomari-handoff'
+import { tomariHandedQuestion, tomariSummaryGroupOf } from '../../../shared/tomari-handoff'
 import { tomariHandedSession } from '../../../shared/tomari-asked'
 import type { TomariOpenResult, TomariScreenView } from '../../../shared/tomari-screen'
 import type { TomariMemberStore, TomariStore } from './store'
@@ -76,8 +76,8 @@ export function createTomariSession(deps: TomariSessionDeps) {
   const now = deps.now ?? (() => Date.now())
 
   /** 「渡した仕事の今」 (stage 1): the hand-offs not over yet, each consultation's title and question read now; null: none. */
-  function handedNow(companyId: string, requests: Parameters<typeof tomariHandedNowOf>[0]): string | null {
-    const open = tomariHandedNowOf(requests)
+  function handedNow(companyId: string, requests: Parameters<typeof tomariHandedNowOf>[0], group: string | null): string | null {
+    const open = tomariHandedNowOf(requests, group)
     const items: TomariHandedNow[] = open.slice(0, TOMARI_HANDED_NOW_MAX).map(r => {
       const sessionId = tomariHandedSession(r.handoff)
       let session: Pick<ChatSession, 'title' | 'messages'> | null = null
@@ -282,7 +282,8 @@ export function createTomariSession(deps: TomariSessionDeps) {
       if (!last) return latest
       const view = turn.handle.read()
       if (!view) throw new Error('とまりの覚えていることを読めないため、いまは話せません。')
-      const handed = handedNow(turn.companyId, view.state.requests)
+      // ［まとめを聞く］'s turn (its message names the group): every hand-off of that group is told, to be summed up.
+      const handed = handedNow(turn.companyId, view.state.requests, tomariSummaryGroupOf(last.id))
       const { plan } = turn
       if (plan.kind === 'none') return handed ? [{ ...last, parts: [{ type: 'text', text: handed }, ...last.parts] }] : latest
       const text = plan.kind === 'fresh'

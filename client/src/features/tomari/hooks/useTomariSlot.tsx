@@ -16,7 +16,7 @@ import type { TalkEditor } from '../components/TomariTalkBox'
 import { useTomariTalk, type TomariSendRequest } from './useTomariTalk'
 import { TOMARI_FROM_TAG, TOMARI_NEXT_YOUR_TURN_ACTION } from '../model'
 import { runCommand } from '../../../shared/commands/commands'
-import { useTomariAsked, type TomariAsked, type TomariLivePort } from './useTomariAsked'
+import { useTomariAsked, type TomariAsked, type TomariLivePort, type TomariSummaryRequest } from './useTomariAsked'
 
 interface TomariSlotInput {
   companyId: string | undefined
@@ -85,8 +85,11 @@ export interface TomariPinned {
   generation: number
   /** 「とまりが伝えました」 in another consultation opens とまり (relay.ts `RelaySource`). */
   relaySource: 'tomari'
-  /** A send from the box or the strip, for the pinned conversation to take (it answers when that turn ends). */
-  request: TomariSendRequest | null
+  /**
+   * A send from the box or the strip, or ［まとめを聞く］'s message (the app's words), for the pinned conversation to take (it
+   * answers when that turn ends).
+   */
+  request: TomariSendRequest | TomariSummaryRequest | null
   onRequestTaken: () => void
   /** ⑥ The consultations とまり started, tagged 「とまりから」 in the list (T12). */
   started?: { ids: ReadonlySet<string>; tag: ReactNode }
@@ -224,8 +227,8 @@ export function useTomariSlot({ companyId: company, userId, character, ports, mi
       conversationId,
       generation,
       relaySource: 'tomari',
-      request: talk.request,
-      onRequestTaken: talk.takeRequest,
+      request: asked.summaryRequest ?? talk.request,
+      onRequestTaken: asked.summaryRequest ? asked.takeSummaryRequest : talk.takeRequest,
       ...(asked.started ? { started: asked.started } : {}),
       // T15: while it is in front of the member, a 「あなたの番です」 rings nothing.
       onShown: shown => reportTomariOnScreen(shown ? c : null, screen),
@@ -274,7 +277,7 @@ export function useTomariSlot({ companyId: company, userId, character, ports, mi
         appLineExtra: asked.lineExtra,
       },
     }
-  }, [companyId, conversationId, key, generation, face, store, memoryOpen, overlay, view, reads, take, writes, talk.request, talk.takeRequest, asked.started, asked.since, asked.onCardAnswered, asked.summary, asked.lineExtra, onStoredChange, screen])
+  }, [companyId, conversationId, key, generation, face, store, memoryOpen, overlay, view, reads, take, writes, talk.request, talk.takeRequest, asked.started, asked.since, asked.onCardAnswered, asked.summary, asked.lineExtra, asked.summaryRequest, asked.takeSummaryRequest, onStoredChange, screen])
 
   return { pinned, calls, asked: { panel: asked.panel, since: asked.since } }
 }

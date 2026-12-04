@@ -87,7 +87,8 @@ one place an added agent brings its own controls; everything else asks the regis
   Its row stays at the top of the list while the list scrolls (owner FB 2026-12-01 #56; `ChatSidebar` `top(stuck)`: a 1px
   edge above it, watched by `useInView`, says when it is stuck), drawn as one line then (`row({ compact })`), with the group
   headings sticking under it (their `top` is its measured height). Test: `tests/ui/chat-automatic-consultations.spec.ts`.
-  It takes `insertText` / `focusInput` only (and no record dropped on its input) — a new consultation or 「AI に直してもらう」 goes to the
+  Besides its own `request` (とまり's box: `pressedSend`; ［まとめを聞く］: `appSend` — the app's words with the id the app
+  chose, `appSent`, never a mark, once per id) it takes `insertText` / `focusInput` only (and no record dropped on its input) — a new consultation or 「AI に直してもらう」 goes to the
   tabs. `ChatPanelChat`'s `kept`: its own store (`KeptConversationStore`: `useChatHistory` reads, saves and flushes
   through it, never the history; `startNewChat` refuses), its answerer's name and face (`MessageList` `assistant`), a
   strip under the header, a panel over the messages, thin lines after messages (`linesAfter`), its empty hint and
@@ -347,9 +348,13 @@ one place an added agent brings its own controls; everything else asks the regis
   `client/shared/consultation-topics.ts`, the same rule 探す uses; a task consultation is not found
   by its task's 案件. Each row shows that record under its title (link mark, `ThingIcon`, title),
   with the matched part marked (`markMatches`, NFKC + case-folded as the search), and 「N件」 under
-  the box. Records come from the company server through main (`recordViews:topics`: a plain
-  `GET /records/item/:id` per topic id, never the card's 「開いた」 signal; not found / not allowed →
-  null, never shown or matched; unreachable → left out and asked again), cached per company in
+  the box. Records come from the company server through main (`recordViews:topics`: one plain
+  `POST /records/topics { ids }` for all of them — up to 200, each answered as `GET /records/item/:id`
+  answers it (records.md "The app's views"); an older server, known by its answer — any 4xx but
+  records off and 401 — gets the old one `GET /records/item/:id` per topic id, 6 at a time; never the card's
+  「開いた」 signal; not found / not allowed → null, never shown or matched; unreachable → left out
+  and asked again. Before 2026-12-04 the per-record reads were the only path: 34 round trips for 200
+  ids, ~30 s at a 0.7.8 startup), cached per company in
   `features/chat/consultationTopicsStore.ts` (all asked again when the list shows after a minute).
   Order and states stay as without a search. Tests: `src/features/chat/conversation-rows.test.ts`,
   `tests/consultation-topics.test.ts`, `tests/ui/chat-panel.spec.ts` 「the search box finds …」.
