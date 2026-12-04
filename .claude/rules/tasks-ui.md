@@ -359,14 +359,19 @@ not awaited: `records.md` "Whose turn it was"). Order (owner: 成果物は相談
    やること linked to a 案件・プロジェクト** (`company={!card.bundle}`: the server keeps it within its まとまり, and
    ［〇〇の人に見せる］ is that way). With nothing to offer the badge is the plain 「あなただけ」. A record already shared
    shows who sees it and offers nothing. **The record card** (`RecordCard`, a 案件・プロジェクト or a 決めたこと of the member
-   alone — `record.personal`, not 「見るだけ」) has the same badge with 全社, and offers **「つながっている〇件（あなただけのもの）も同じ
+   alone — `record.personal`, not 「見るだけ」) has the same badge with 全社 — **and the same chooser as a plain
+   ［部署・全社に出す］ beside the title** (`ShareWider as="button"`, after the card's own actions such as ［終える］; usability
+   memo 70, 2026-12-04: the badge alone was not seen as a button; gone with the badge once shown; the chooser hangs
+   from the trigger's left when its right would cross the card's left edge, and focus leaving a trigger closes its
+   chooser, so the two never stay open together) — and offers **「つながっている〇件（あなただけのもの）も同じ
    人たちに見せる」** — its linked やること and 決めたこと marked `personal` (the server marks them for their owner alone;
    `ownOnlyLinked`: never the member's mail records, meetings or drafts by one tick),
    **off at first**: unticked, only the record is shown; ticked, the record first and then each at its own version
    (`shareWithLinked`; the record refused → nothing linked is sent; one linked refused stays as it was and the notice
    says 「つながっている N件は出せませんでした：…」 in the server's words). Tests: `client/tests/share-wider.test.ts`,
    `tasks-list.test.ts` (「全社に出す」 sends only the word), `tests/ui/task-card.spec.ts`, `tests/ui/record-card.spec.ts`
-   (`?record=project&own=1`) — mutation-checked (the linked default, 全社 on a やること of a 案件).
+   (`?record=project&own=1`; "beside the title" for the button) — mutation-checked (the linked default, 全社 on a やること
+   of a 案件, the button's place).
    **件名 and 目的 are corrected where they are shown** (task version 16; owner 2026-11-27: the separate
    「件名・目的を直す」 box under 期限 was 「最悪の UX」 and is gone, with its link and its ［保存］［やめる］). For the
    requester or the assignee of an open task (`card.canEdit` from the type's `retitle` / `set_purpose` and the member's

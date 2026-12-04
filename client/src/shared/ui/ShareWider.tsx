@@ -1,7 +1,9 @@
 // ACB foundation, used by the task card (tasks) and the record card (records: 案件・プロジェクト, 決めたこと…): the 「あなただけ」
-// badge of an owner-only record is where the member shows it to more people (records.md "Owner-only records").
+// badge of an owner-only record is where the member shows it to more people (records.md "Owner-only records"). A
+// 案件・プロジェクト or a 決めたこと also has it as a plain button beside the title (`as="button"`, usability memo 70: the badge
+// alone was not seen as something to press) — the same chooser, the same choice of the linked ones.
 import { useState } from 'react'
-import { CaretDown, LockSimple } from '@phosphor-icons/react'
+import { CaretDown, LockSimple, UsersThree } from '@phosphor-icons/react'
 import { ONLY_YOU } from '../../../shared/thing-words'
 import { shareWords, type ShareFolder, type ShareTarget } from '../../../shared/share-wider'
 import { useDismiss } from '../hooks/useDismiss'
@@ -10,6 +12,8 @@ import { SeenBy } from './ThingIcon'
 
 /** The select's value for 全社: no department folder can hold `:` (`shared/core/names.ts`). */
 const COMPANY = ':company'
+/** The chooser's width (`w-80`). */
+const CHOOSER_WIDTH_PX = 320
 
 interface Props {
   /** The departments the member can write to (the screen decides; the server checks again). */
@@ -21,6 +25,8 @@ interface Props {
   busy: boolean
   /** null = shown; else the reason in words. `alsoLinked`: the member chose the linked ones too. */
   onShare: (target: ShareTarget, alsoLinked: boolean) => Promise<string | null>
+  /** What opens the chooser: the 「あなただけ ▾」 badge (default), or a ［部署・全社に出す］ button beside the title. */
+  as?: 'badge' | 'button'
 }
 
 /**
@@ -28,22 +34,29 @@ interface Props {
  * that names where it goes, says it cannot be made 「あなただけ」 again, and offers the linked owner-only records as a
  * choice that starts off. Nothing is shown to anyone until ［この部署に出す］ / ［全社に出す］.
  */
-export function ShareWider({ folders, company, linked = 0, busy, onShare }: Props) {
+export function ShareWider({ folders, company, linked = 0, busy, onShare, as = 'badge' }: Props) {
   const [open, setOpen] = useState(false)
   const [value, setValue] = useState('')
   const [alsoLinked, setAlsoLinked] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [saving, setSaving] = useState(false)
   const [box, setBox] = useState<HTMLSpanElement | null>(null)
+  // The chooser hangs from the trigger's right edge, or from its left when that would cross the card's left edge (a
+  // narrow card puts the button at the left under the title; Codex review of memo 70).
+  const [fromLeft, setFromLeft] = useState(false)
   useDismiss(box, open, () => { if (!saving) setOpen(false) })
   // Nowhere to offer (no department to write to, a やること of a まとまり): the plain badge, as before.
-  if (folders.length === 0 && !company) return <SeenBy who={ONLY_YOU} />
+  if (folders.length === 0 && !company) return as === 'button' ? null : <SeenBy who={ONLY_YOU} />
   const label = company ? '部署・全社に出す' : '部署に出す'
   const start = () => {
     // One department and no 全社: it is already chosen (the confirmation still names it).
     setValue(folders.length === 1 && !company ? folders[0].folder : '')
     setAlsoLinked(false)
     setError(null)
+    if (box) {
+      const edge = box.closest('article')?.getBoundingClientRect().left ?? 0
+      setFromLeft(box.getBoundingClientRect().right - CHOOSER_WIDTH_PX < edge)
+    }
     setOpen(o => !o)
   }
   const chosen = folders.find(f => f.folder === value)
@@ -60,13 +73,20 @@ export function ShareWider({ folders, company, linked = 0, busy, onShare }: Prop
   }
   const disabled = busy || saving
   return (
-    <span ref={setBox} className="relative inline-block">
-      <button type="button" disabled={busy} aria-haspopup="dialog" aria-expanded={open} aria-label={`${ONLY_YOU}（${label}）`} title={`見られる人：${ONLY_YOU}（押すと${label}）`} onClick={start}
-        data-seen className="inline-flex items-center gap-0.5 whitespace-nowrap rounded-full bg-private-bg px-2 py-0.5 text-caption font-normal text-private-text hover:bg-private-border focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus-ring disabled:opacity-disabled">
-        <LockSimple size={11} weight="fill" />{ONLY_YOU}<CaretDown size={10} aria-hidden />
-      </button>
+    // Focus leaving it closes it too (from the keyboard no press outside happens; the card has two triggers).
+    <span ref={setBox} className="relative inline-block" onBlur={e => { if (!saving && !e.currentTarget.contains(e.relatedTarget as Node | null)) setOpen(false) }}>
+      {as === 'button' ? (
+        <Button size="sm" variant="secondary" disabled={busy} aria-haspopup="dialog" aria-expanded={open} onClick={start}>
+          <UsersThree size={14} aria-hidden />{label}
+        </Button>
+      ) : (
+        <button type="button" disabled={busy} aria-haspopup="dialog" aria-expanded={open} aria-label={`${ONLY_YOU}（${label}）`} title={`見られる人：${ONLY_YOU}（押すと${label}）`} onClick={start}
+          data-seen className="inline-flex items-center gap-0.5 whitespace-nowrap rounded-full bg-private-bg px-2 py-0.5 text-caption font-normal text-private-text hover:bg-private-border focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus-ring disabled:opacity-disabled">
+          <LockSimple size={11} weight="fill" />{ONLY_YOU}<CaretDown size={10} aria-hidden />
+        </button>
+      )}
       {open && (
-        <span role="dialog" aria-label={label} className="absolute right-0 top-full z-menu mt-1 block w-80 space-y-2 rounded-control border border-border bg-surface-raised p-2.5 text-small font-normal text-text shadow-pop">
+        <span role="dialog" aria-label={label} className={`absolute ${fromLeft ? 'left-0' : 'right-0'} top-full z-menu mt-1 block w-80 space-y-2 rounded-control border border-border bg-surface-raised p-2.5 text-small font-normal text-text shadow-pop`}>
           <label className="flex flex-wrap items-center gap-2">
             <span>出す先</span>
             <select value={value} disabled={disabled} onChange={e => setValue(e.target.value)} className="rounded-small border border-border-control bg-bg px-1.5 py-0.5 text-text focus:border-focus-border focus:outline-none">
