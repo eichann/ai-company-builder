@@ -466,6 +466,30 @@ describe('from an event to a work', () => {
     expect((await works().write(holder, AI, made[0].id, { input: { body: 'A' } })).value.outcome).toBe('drafted')
   })
 
+  it('the route view says why the AI does not start: the company\'s 自動で進める off, or the member\'s own', async () => {
+    await works().setRoute(owner, BUSINESS, 'reply', { responsibleUserId: 'ow-holder', enabled: true })
+    const problem = async () => (await works().routes(owner)).value.routes.find((r: Json) => r.work === 'reply')?.problem
+    expect(await problem()).toBeNull()
+    expect((await services.workSwitches.set(holder, { switch: 'autoRun', on: false })).ok).toBe(true)
+    try {
+      expect(await problem()).toBe('auto-run-member-off')
+      // The routing never looks: the work still goes to its member.
+      event('ev-own-off', { thread_ref: 'T-own-off' })
+      vi.setSystemTime(Date.now() + 10_000)
+      expect(await works().routeEvents(CO)).toBe(1)
+      const real = services.taskSettings.settingsOf
+      const spy = vi.spyOn(services.taskSettings, 'settingsOf').mockImplementation(id => ({ ...real(id), autoRun: { ...real(id).autoRun, enabled: false } }))
+      try {
+        expect(await problem()).toBe('auto-run-company-off')
+      } finally {
+        spy.mockRestore()
+      }
+    } finally {
+      await services.workSwitches.set(holder, { switch: 'autoRun', on: true })
+    }
+    expect(await problem()).toBeNull()
+  })
+
   it('turned off, or the responsible member no longer allowed: events wait and the route says why', async () => {
     expect((await works().setRoute(owner, BUSINESS, 'reply', { responsibleUserId: 'ow-holder', enabled: false })).value.routes[0].problem).toBe('off')
     event('ev-off', { thread_ref: 'T-off' })

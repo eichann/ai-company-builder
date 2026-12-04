@@ -79,8 +79,11 @@ export interface OutsideWorkRouteView {
   dailyCap: number
   madeToday: number
   waiting: number
-  /** Why events do not become works now (null: they do). `backup-not-allowed`: a backup is skipped (they cannot read). */
-  problem: 'not-set' | 'off' | 'plugin-not-running' | 'responsible-not-allowed' | 'backup-not-allowed' | 'poll-failed' | 'daily-cap-reached' | null
+  /**
+   * Why events do not become works now (null: they do). `backup-not-allowed`: a backup is skipped (they cannot read).
+   * `auto-run-company-off` / `auto-run-member-off`: works are made, but the responsible member's AI does not start them.
+   */
+  problem: 'not-set' | 'off' | 'plugin-not-running' | 'responsible-not-allowed' | 'backup-not-allowed' | 'auto-run-company-off' | 'auto-run-member-off' | 'poll-failed' | 'daily-cap-reached' | null
   /** The handover (outside-works.md "The handover"): up to two backups after the responsible member, the wait in minutes. */
   backupUserIds?: string[]
   handoverMinutes?: number
