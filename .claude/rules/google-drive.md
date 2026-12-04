@@ -949,6 +949,14 @@ settles it (`settlePut` takes `sending` or `unknown`); a late refusal does not r
 Test: `google-drive.test.ts` 「a put left `sending` by a stopped process」 (before: in progress; after: unknown, found,
 nothing uploaded again; a receipt within the bound untouched) — mutation-checked: the sweep's call, the bound.
 
+## What a consultation put, for とまり (orchestrator stage 2b)
+
+`createDriveTools` takes `onPutDone`: a `drive_put` whose structured answer is `done`, not `existing` and not an update
+tells the file id, the put id and whether the local file was in a private folder (`privateSource`) — never the name or
+the link. とまり keeps it for the handed consultation's 「作ったもの」 and opens a file's page built from its id only
+(`driveFileViewUrl`: `https://drive.google.com/file/d/<id>/view`, `isDriveId`). A put done later (the card, `unknown` →
+`done`) is not told and not listed (the list is 「作ったと分かったもの」, never a guess). Test: `client/tests/tomari-made.test.ts`.
+
 ## Not yet
 
 A person-side put (session route + card), a record ledger entry linking a put to a まとまり (a put in a consultation about a

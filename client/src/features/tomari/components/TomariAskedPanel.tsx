@@ -18,6 +18,8 @@ interface Props {
   onClear: (requestId: string) => void
   /** ① The member's own words to the row's consultation: the line to show after (the words of the outcome). */
   onAnswer: (requestId: string, words: string) => Promise<{ text: string; ok: boolean }>
+  /** Under a row: what its handed consultation made (stage 2b), or nothing. */
+  rowExtra?: (requestId: string) => ReactNode
   /** Under a group's row: what its finishing waits for (stage 2a), or nothing. */
   groupExtra?: (groupId: string) => ReactNode
 }
@@ -28,7 +30,7 @@ interface Props {
  * answer in place — the member's words go to that consultation's next turn as they are. A question card in the middle of
  * a turn, permissions and sending are answered in the consultation (［開く］).
  */
-export function TomariAskedPanel({ shown, more, onOpen, onClear, onAnswer, groupExtra }: Props) {
+export function TomariAskedPanel({ shown, more, onOpen, onClear, onAnswer, rowExtra, groupExtra }: Props) {
   const [folded, setFolded] = useState(true)
   const [answering, setAnswering] = useState<string | null>(null)
   const [said, setSaid] = useState<{ id: string; text: string; ok: boolean } | null>(null)
@@ -87,6 +89,7 @@ export function TomariAskedPanel({ shown, more, onOpen, onClear, onAnswer, group
           onDone={outcome => { setSaid({ id: r.id, ...outcome }); if (outcome.ok) setAnswering(null) }} />
       )}
       {said?.id === r.id && <p role={said.ok ? 'status' : 'alert'} className={`ml-2 text-caption font-normal ${said.ok ? 'text-text-muted' : 'text-danger-text'}`}>{said.text}</p>}
+      {rowExtra?.(r.id)}
     </li>
   )
 

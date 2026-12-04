@@ -362,9 +362,11 @@ contract.invoke tomari:forgetAll
 contract.invoke tomari:forgetMemoLine
 contract.invoke tomari:getSession
 contract.invoke tomari:handedConsultations
+contract.invoke tomari:made
 contract.invoke tomari:observeHandoff
 contract.invoke tomari:onScreen
 contract.invoke tomari:open
+contract.invoke tomari:openMade
 contract.invoke tomari:reviewHandOff
 contract.invoke tomari:reviewTarget
 contract.invoke tomari:saveSession
@@ -654,6 +656,7 @@ contract.type ElectronAPI.getTaskDriveChoices = getTaskDriveChoices: Invoke<'tas
 contract.type ElectronAPI.getTaskList = getTaskList: Invoke<'tasks:list'>
 contract.type ElectronAPI.getTaskProposals = getTaskProposals: Invoke<'tasks:proposals'>
 contract.type ElectronAPI.getTomariAsked = getTomariAsked: Invoke<'tomari:asked'>
+contract.type ElectronAPI.getTomariMade = getTomariMade: Invoke<'tomari:made'>
 contract.type ElectronAPI.getTomariReviewTarget = getTomariReviewTarget: Invoke<'tomari:reviewTarget'>
 contract.type ElectronAPI.getTomariSession = getTomariSession: Invoke<'tomari:getSession'>
 contract.type ElectronAPI.getTomariSettings = getTomariSettings: Invoke<'tomari:settings'>
@@ -747,6 +750,7 @@ contract.type ElectronAPI.openFileInMainWindow = openFileInMainWindow: Invoke<'c
 contract.type ElectronAPI.openManual = openManual: Invoke<'manual:open'>
 contract.type ElectronAPI.openOutboundMailAttachment = openOutboundMailAttachment: Invoke<'outboundMail:openAttachment'>
 contract.type ElectronAPI.openTomari = openTomari: Invoke<'tomari:open'>
+contract.type ElectronAPI.openTomariMade = openTomariMade: Invoke<'tomari:openMade'>
 contract.type ElectronAPI.openVideo = openVideo: Invoke<'fs:openVideo'>
 contract.type ElectronAPI.openWorkingFolder = openWorkingFolder: Invoke<'companySetup:openWorkingFolder'>
 contract.type ElectronAPI.patchChatSession = patchChatSession: Invoke<'chatHistory:patchSession'>
@@ -1354,9 +1358,11 @@ contract.type IpcInvokeChannels.'tomari:forgetAll' = 'tomari:forgetAll': { args:
 contract.type IpcInvokeChannels.'tomari:forgetMemoLine' = 'tomari:forgetMemoLine': { args: [companyId: string, lineId: string]; result: TomariScreenView | null }
 contract.type IpcInvokeChannels.'tomari:getSession' = 'tomari:getSession': { args: [companyId: string, conversationId: string]; result: ChatSession | null }
 contract.type IpcInvokeChannels.'tomari:handedConsultations' = 'tomari:handedConsultations': { args: [companyId: string]; result: string[] }
+contract.type IpcInvokeChannels.'tomari:made' = 'tomari:made': { args: [companyId: string, root: string]; result: Record<string, TomariMadeShown> }
 contract.type IpcInvokeChannels.'tomari:observeHandoff' = 'tomari:observeHandoff': { args: [companyId: string, sessionId: string, status: Pick<ChatWindowStatus, 'state' | 'kind'>]; result: boolean }
 contract.type IpcInvokeChannels.'tomari:onScreen' = 'tomari:onScreen': { args: [companyId: string | null]; result: void }
 contract.type IpcInvokeChannels.'tomari:open' = 'tomari:open': { args: [companyId: string]; result: TomariOpenResult }
+contract.type IpcInvokeChannels.'tomari:openMade' = 'tomari:openMade': { args: [companyId: string, root: string, requestId: string, itemId: string, markId: string]; result: TomariMadeOpenResult }
 contract.type IpcInvokeChannels.'tomari:reviewHandOff' = 'tomari:reviewHandOff': { args: [companyId: string, document: string, words: string, markId: string]; result: TomariReviewResult }
 contract.type IpcInvokeChannels.'tomari:reviewTarget' = 'tomari:reviewTarget': { args: [companyId: string, document: string]; result: TomariReviewTarget | null }
 contract.type IpcInvokeChannels.'tomari:saveSession' = 'tomari:saveSession': { args: [companyId: string, session: ChatSession]; result: ChatSaveReceipt }
@@ -1799,9 +1805,11 @@ main.handle tomari:forgetAll @ features/tomari/conversation-ipc.ts (companyId, c
 main.handle tomari:forgetMemoLine @ features/tomari/conversation-ipc.ts (companyId, lineId)
 main.handle tomari:getSession @ features/tomari/conversation-ipc.ts (companyId, conversationId)
 main.handle tomari:handedConsultations @ features/tomari/handoff-ipc.ts (companyId: unknown)
+main.handle tomari:made @ features/tomari/asked-ipc.ts (companyId, root)
 main.handle tomari:observeHandoff @ features/tomari/handoff-ipc.ts (companyId: unknown, sessionId: unknown, status: unknown)
 main.handle tomari:onScreen @ features/tomari/conversation-ipc.ts (companyId)
 main.handle tomari:open @ features/tomari/conversation-ipc.ts (companyId)
+main.handle tomari:openMade @ features/tomari/asked-ipc.ts (companyId, root, requestId, itemId, markId)
 main.handle tomari:reviewHandOff @ features/tomari/review-ipc.ts (companyId, document, words, markId)
 main.handle tomari:reviewTarget @ features/tomari/review-ipc.ts (companyId, document)
 main.handle tomari:saveSession @ features/tomari/conversation-ipc.ts (companyId, chat)
@@ -2187,6 +2195,8 @@ preload getTaskProposals -> invoke tasks:proposals($0, $1)
 preload getTaskProposals : (companyId: string, meetingId: string) => Promise<TaskProposalsResult>
 preload getTomariAsked -> invoke tomari:asked($0)
 preload getTomariAsked : (companyId: string) => Promise<TomariAskedView | null>
+preload getTomariMade -> invoke tomari:made($0, $1)
+preload getTomariMade : (companyId: string, root: string) => Promise<Record<string, TomariMadeShown>>
 preload getTomariReviewTarget -> invoke tomari:reviewTarget($0, $1)
 preload getTomariReviewTarget : (companyId: string, document: string) => Promise<TomariReviewTarget | null>
 preload getTomariSession -> invoke tomari:getSession($0, $1)
@@ -2373,6 +2383,8 @@ preload openOutboundMailAttachment -> invoke outboundMail:openAttachment($0, $1,
 preload openOutboundMailAttachment : (companyId: string, messageId: string, sha256: string) => Promise<MailAttachmentOpenResult>
 preload openTomari -> invoke tomari:open($0)
 preload openTomari : (companyId: string) => Promise<TomariOpenResult>
+preload openTomariMade -> invoke tomari:openMade($0, $1, $2, $3, $4)
+preload openTomariMade : (companyId: string, root: string, requestId: string, itemId: string, markId: string) => Promise<TomariMadeOpenResult>
 preload openVideo -> invoke fs:openVideo($0)
 preload openVideo : (path: string) => Promise<SimpleResult>
 preload openWorkingFolder -> invoke companySetup:openWorkingFolder($0, $1)

@@ -657,6 +657,9 @@ export function AppShell({ bottomPanel, inboxNewsSince }: AppShellProps = {}) {
       setPaneShown('chat', true)
       void runCommand('chat.openConsultation', { sessionId, pane: 'chat', ...(messageId ? { messageId } : {}) }).catch(() => {})
     },
+    // 「作ったもの」 (stage 2b): checked in main against the folder on screen; one the app shows opens as a tab.
+    companyRoot: rootPath,
+    openFile: absPath => openTab(absPath),
   })
   // 気づき (features/insights): its panel at the top of 受け箱 in either frame. A press only opens — a consultation the way a
   // task card starts one. Its title is read again at the press with the member's session (the server decides what they

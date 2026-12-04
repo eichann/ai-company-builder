@@ -139,6 +139,8 @@ export interface ChatServerConfigDeps {
   memberId?: () => string | null
   /** Which consultation made a company file (features/chat/made-files.ts): told each file a turn created. */
   madeFiles?: { note(companyId: string, conversationId: string, companyPath: string): void }
+  /** A Drive put of a consultation made a new file (records/tool-providers.ts): とまり's 「作ったもの」. */
+  driveMade?: RecordToolProviderDeps['driveMade']
 }
 
 function hostOf(url: string): string | undefined {

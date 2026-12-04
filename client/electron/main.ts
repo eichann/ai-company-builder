@@ -72,9 +72,10 @@ import { skillIsShared } from './features/skills/shared-check'
 import { registerCompanySetupIpc } from './features/company-setup/ipc'
 import { registerDownloadChoicesIpc } from './features/download-choices/ipc'
 import { wirePrivateFolders } from './features/private-folders/wire'
+import type { PrivateFolderGuards } from './features/private-folders/guards'
 import { wireKeyBroker } from './features/broker/wire'
 import { registerGoogleIpc } from './features/google/ipc'
-import { createDrivePicking } from './features/google/drive'
+import { createDrivePicking, driveFileViewUrl } from './features/google/drive'
 import { driveFolderSharingText, drivePickRefusedText } from '../../shared/core/google-drive'
 import { createCalendarApi, registerCalendarIpc } from './features/calendar/ipc'
 import { calendarUpcomingProvider } from './features/calendar/tool'
@@ -143,6 +144,9 @@ import { createTomariMemos } from './features/tomari/memo'
 import { topicRecordTitle } from '../shared/consultation-topics'
 import { createTomariRelay } from './features/tomari/relay'
 import { createTomariHandoffs, type TomariHandoffs } from './features/tomari/handoff'
+import { createTomariMade } from './features/tomari/made'
+import { notDownloadedFolders } from './sync/not-downloaded'
+import { readPrivateScopesCache } from './sync/private-folders'
 import { createTomariDesktop, createTomariOnScreen, fileTomariNotifiedStore } from './features/tomari/desktop'
 import { createTomariReview } from './features/tomari/review'
 import { registerTomariReviewIpc } from './features/tomari/review-ipc'
@@ -937,7 +941,30 @@ const tomariRelay = createTomariRelay({
   changed: (companyId, relayId) => appWindow.send('relay:changed', { companyId, relayId }),
   tomariConversation: tomariConversationOf,
 })
-registerTomariAskedIpc(ipc, { asked: tomariAsked, relay: tomariRelay, redeem: (markIds, target) => ownWordsMarks.redeem(markIds, target), isMainWindow: senderId => mainWindowHost.isWindow(senderId) })
+// What handed consultations made (stage 2b): recorded by the app when it happens (the chat's new files, the Drive tool's
+// puts), checked again (company folder, links, left out, private folders read now) whenever shown or opened.
+let tomariPrivateReads: Pick<PrivateFolderGuards, 'readableFresh'> | null = null
+const tomariMade = createTomariMade({
+  store: tomariStore, shown: companyId => tomariGate.shown(companyId),
+  // The private folders the member reads now: the server's answer got now, never an earlier one (set once those guards
+  // are made below; until then: not known).
+  readableNow: async companyId => tomariPrivateReads?.readableFresh(companyId, 3_000),
+  notDownloaded: root => notDownloadedFolders(root),
+  // A registered company folder, and this company's own checkout (its private scopes' record names the company; a
+  // working folder without one has no private folders): never another company's folder with this company's records.
+  companyRoot: (companyId, root) => {
+    const r = allowedRoots.rootOf(root)
+    if (r === null || r !== path.resolve(root)) return null
+    const scopes = readPrivateScopesCache(r)
+    return !scopes || scopes.companyId === companyId ? r : null
+  },
+  openPath: abs => desktopShell.openPath(abs),
+  openCloud: async fileId => { const url = driveFileViewUrl(fileId); if (!url) return false; await desktopShell.openExternal(url); return true },
+})
+registerTomariAskedIpc(ipc, {
+  asked: tomariAsked, relay: tomariRelay, redeem: (markIds, target) => ownWordsMarks.redeem(markIds, target), isMainWindow: senderId => mainWindowHost.isWindow(senderId),
+  made: tomariMade, conversationIdOf: tomariConversationOf, shown: companyId => tomariGate.shown(companyId),
+})
 registerRelayCardIpc(ipc, {
   cards: tomariRelay,
   redeem: (markIds, target) => ownWordsMarks.redeem(markIds, target),
@@ -1265,6 +1292,7 @@ syncBeforeClose = gitSync
 // Private folders: the 「新しいフォルダ…」 dialog, the lock icons and the guards
 // the chat and the file operations ask (features/private-folders).
 const privateFolderGuards = wirePrivateFolders(ipc, { serverUrl: getServerApiUrl, session, paths: allowedRoots, pathChecker: gitSync.pathChecker, activity: syncActivity })
+tomariPrivateReads = privateFolderGuards
 
 // Skills (features/skills).
 const skills = registerSkillsIpc(ipc, {
@@ -1349,7 +1377,9 @@ app.whenReady().then(async () => {
     const serverConfig = createChatServerConfig({
       config,
       narrowing: tomariNarrowing,
-      madeFiles,
+      // Which consultation made a file (③), and — for a consultation とまり handed on — its 「作ったもの」 (stage 2b).
+      madeFiles: { note: (companyId, conversationId, companyPath) => { madeFiles.note(companyId, conversationId, companyPath); tomariMade.fileMade(companyId, conversationId, companyPath) } },
+      driveMade: (companyId, conversationId, put) => tomariMade.cloudMade(companyId, conversationId, put),
       apiKey: apiKey.read,
       claudeCli,
       shellEnv,

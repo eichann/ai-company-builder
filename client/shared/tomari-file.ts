@@ -47,6 +47,9 @@ export const TOMARI_LIMITS = Object.freeze({
   compactions: 200,
   retiredSessions: 20,
   draftChars: 100_000,
+  /** What one handed consultation is known to have made (orchestrator design stage 2b): past it, 「ほかにもあるかもしれません」. */
+  madePerRequest: 50,
+  madePathChars: 1_000,
   /** Groups kept (a group's finishing, orchestrator design stage 2a); past it the oldest settled ones go first. */
   groups: 200,
   /** Requests a finishing is made from (one turn's hand-offs: `TOMARI_HANDOFF_LIMITS.perTurn`, with room). */
@@ -176,6 +179,32 @@ export interface TomariState {
    * app keeps it as an unknown top-level key (never reads or drops it).
    */
   groups: TomariGroupEntry[]
+  /**
+   * What each handed consultation is known to have made (orchestrator design 2026-12-04 stage 2b, I17): recorded by the
+   * app when it happened, never read from an AI's words. Absent from a file written before: none. An older app keeps it
+   * as an unknown top-level key.
+   */
+  made: TomariMadeEntry[]
+}
+
+/**
+ * One handed consultation's deliverables, by its request (stage 2b, D-N3). `files`: company paths its turns created (the
+ * chat's `fileCreated`: a write where nothing was, finished ok — a script's or a copy's is not seen). `cloud`: files it
+ * put into the member's cloud storage through the app's own tool (an id and the put's id only — never a name or a link;
+ * `fromPrivate`: the local file was in a private folder). `more`: something was not kept (the cap, a write that failed):
+ * 「ほかにもあるかもしれません」.
+ */
+export interface TomariMadeEntry {
+  requestId: string
+  files: string[]
+  cloud: TomariMadeCloud[]
+  more: boolean
+}
+
+export interface TomariMadeCloud {
+  fileId: string
+  putId: string
+  fromPrivate: boolean
 }
 
 export type TomariMessage = ChatSession['messages'][number]
@@ -222,7 +251,7 @@ export const emptyTomariConversation = (): TomariConversation => ({
 })
 
 export const emptyTomariState = (): TomariState => ({
-  version: TOMARI_FILE_VERSION, requests: [], relays: [], memo: { lines: [], madeUpTo: null, madeAt: null }, lastClosedAt: null, groups: [],
+  version: TOMARI_FILE_VERSION, requests: [], relays: [], memo: { lines: [], madeUpTo: null, madeAt: null }, lastClosedAt: null, groups: [], made: [],
 })
 
 /** A file's reading: `newer` = written by a newer app (read as far as understood, never saved over). */
@@ -288,7 +317,10 @@ export function tomariStateDerived(prev: TomariState, next: TomariState, aiStopp
     const old = before.get(r.id)
     return { ...r, ...tomariRefreshed(old ? { state: old.state, since: old.since } : null, tomariRequestFactsOf(r, next.relays, aiStopped), now) }
   })
-  return { ...next, requests: prunedTomariRequests(requests, next.groups), groups: prunedTomariGroups(next.groups) }
+  const kept = prunedTomariRequests(requests, next.groups)
+  // A request that left the list takes what it made with it.
+  const ids = new Set(kept.map(r => r.id))
+  return { ...next, requests: kept, groups: prunedTomariGroups(next.groups), made: next.made.filter(m => ids.has(m.requestId)) }
 }
 
 /** One relay with exactly the known fields, or null. */
@@ -298,6 +330,21 @@ export function readTomariRelay(v: unknown): TomariRelayEntry | null {
   const requestId = idOrNull(v.requestId)
   if (requestId === undefined) return null
   return { id: v.id, requestId, targetSessionId: v.targetSessionId, delivery: v.delivery as TomariRelayDelivery, at: v.at }
+}
+
+const CLOUD_ID_RE = /^[A-Za-z0-9_-]{10,200}$/
+
+/** One request's deliverables with exactly the known fields, or null. */
+export function readTomariMade(v: unknown): TomariMadeEntry | null {
+  if (!isObject(v) || !isId(v.requestId) || !Array.isArray(v.files) || !Array.isArray(v.cloud) || typeof v.more !== 'boolean') return null
+  if (v.files.length > TOMARI_LIMITS.madePerRequest || v.cloud.length > TOMARI_LIMITS.madePerRequest) return null
+  if (!v.files.every(f => typeof f === 'string' && f !== '' && f.length <= TOMARI_LIMITS.madePathChars && !f.includes('\0'))) return null
+  const cloud: TomariMadeCloud[] = []
+  for (const c of v.cloud) {
+    if (!isObject(c) || typeof c.fileId !== 'string' || !CLOUD_ID_RE.test(c.fileId) || typeof c.putId !== 'string' || !/^[A-Za-z0-9_-]{1,120}$/.test(c.putId) || typeof c.fromPrivate !== 'boolean') return null
+    cloud.push({ fileId: c.fileId, putId: c.putId, fromPrivate: c.fromPrivate })
+  }
+  return { requestId: v.requestId, files: [...new Set(v.files as string[])], cloud, more: v.more }
 }
 
 /** One group with exactly the known fields, or null. */
@@ -357,12 +404,13 @@ function decodeState(raw: unknown): TomariRead<TomariState> {
   const v = version(raw.version)
   if (v === null) return { ok: false }
   const newer = v > TOMARI_FILE_VERSION
-  const { version: _v, requests: rq, relays: rl, memo: m, lastClosedAt: lc, groups: gs, ...extra } = raw
+  const { version: _v, requests: rq, relays: rl, memo: m, lastClosedAt: lc, groups: gs, made: md, ...extra } = raw
   void _v
   const requests = list(rq, readTomariRequest, newer)
   const relays = list(rl, readTomariRelay, newer)
   const groups = gs === undefined ? [] : list(gs, readTomariGroup, newer)
-  if (!requests || !relays || !groups || !isObject(m)) return { ok: false }
+  const made = md === undefined ? [] : list(md, readTomariMade, newer)
+  if (!requests || !relays || !groups || !made || !isObject(m)) return { ok: false }
   const lines = list(m.lines, readTomariMemoLine, newer)
   const madeUpTo = idOrNull(m.madeUpTo)
   const madeAt = timeOrNull(m.madeAt)
@@ -370,7 +418,8 @@ function decodeState(raw: unknown): TomariRead<TomariState> {
   if (!lines || madeUpTo === undefined || madeAt === undefined || lastClosedAt === undefined) return { ok: false }
   if (new Set(requests.map(r => r.id)).size !== requests.length || new Set(relays.map(r => r.id)).size !== relays.length
     || new Set(groups.map(g => g.id)).size !== groups.length) return { ok: false }
-  return { ok: true, value: { version: v, requests, relays, memo: { lines, madeUpTo, madeAt }, lastClosedAt, groups }, extra, newer }
+  if (new Set(made.map(x => x.requestId)).size !== made.length) return { ok: false }
+  return { ok: true, value: { version: v, requests, relays, memo: { lines, madeUpTo, madeAt }, lastClosedAt, groups, made }, extra, newer }
 }
 
 /** A newer app's file this version cannot decode at all is still a newer app's file: shown empty, never written or moved. */
@@ -435,8 +484,8 @@ function decodeConversation(raw: unknown): TomariRead<TomariConversation> {
  * exactly the known fields; the file's unknown top-level keys come first.
  */
 export function tomariStateJson(state: TomariState, extra: Record<string, unknown>): string {
-  const { requests, relays, memo, lastClosedAt, groups } = state
-  return JSON.stringify({ ...extra, version: TOMARI_FILE_VERSION, requests, relays, memo, lastClosedAt, ...(groups.length > 0 ? { groups } : {}) })
+  const { requests, relays, memo, lastClosedAt, groups, made } = state
+  return JSON.stringify({ ...extra, version: TOMARI_FILE_VERSION, requests, relays, memo, lastClosedAt, ...(groups.length > 0 ? { groups } : {}), ...(made.length > 0 ? { made } : {}) })
 }
 
 export function tomariConversationJson(conversation: TomariConversation, extra: Record<string, unknown>): string {
