@@ -99,10 +99,15 @@ contract.invoke chat:hiddenStatus
 contract.invoke chat:markOwnWords
 contract.invoke chatHistory:archive
 contract.invoke chatHistory:archivedAbout
+contract.invoke chatHistory:archivedList
+contract.invoke chatHistory:deleteIfBlank
 contract.invoke chatHistory:deleteSession
 contract.invoke chatHistory:getSession
 contract.invoke chatHistory:getSummaries
 contract.invoke chatHistory:patchSession
+contract.invoke chatHistory:previousVersions
+contract.invoke chatHistory:restore
+contract.invoke chatHistory:restorePrevious
 contract.invoke chatHistory:saveSession
 contract.invoke chatHistory:search
 contract.invoke chatHistory:searchArchived
@@ -352,6 +357,7 @@ contract.invoke tomari:asked
 contract.invoke tomari:cardAnswered
 contract.invoke tomari:clearAsked
 contract.invoke tomari:continue
+contract.invoke tomari:finish
 contract.invoke tomari:forgetAll
 contract.invoke tomari:forgetMemoLine
 contract.invoke tomari:getSession
@@ -390,6 +396,7 @@ contract.invoke writingStyle:remove
 contract.invoke writingStyle:setEnabled
 contract.invoke writingStyle:status
 contract.invoke writingStyle:update
+contract.send chatHistory:holding
 contract.send fs:startDrag
 contract.sync chatHistory:flushSession
 contract.sync tomari:flushSession
@@ -541,6 +548,7 @@ contract.type ElectronAPI.decideBrowserStop = decideBrowserStop: Invoke<'browser
 contract.type ElectronAPI.decideDriveOverwrite = decideDriveOverwrite: Invoke<'google:decideDriveOverwrite'>
 contract.type ElectronAPI.declineMinutesBundle = declineMinutesBundle: Invoke<'minutes:noBundle'>
 contract.type ElectronAPI.deleteChatSession = deleteChatSession: Invoke<'chatHistory:deleteSession'>
+contract.type ElectronAPI.deleteChatSessionIfBlank = deleteChatSessionIfBlank: Invoke<'chatHistory:deleteIfBlank'>
 contract.type ElectronAPI.deleteItem = deleteItem: Invoke<'fs:delete'>
 contract.type ElectronAPI.deleteOwnBrokerKey = deleteOwnBrokerKey: Invoke<'brokerKeys:delete'>
 contract.type ElectronAPI.discardBrowserRecording = discardBrowserRecording: Invoke<'browserRecording:discard'>
@@ -571,6 +579,7 @@ contract.type ElectronAPI.getAiTurnStopConfirmed = getAiTurnStopConfirmed: Invok
 contract.type ElectronAPI.getApiKeyStatus = getApiKeyStatus: Invoke<'config:getApiKeyStatus'>
 contract.type ElectronAPI.getAppLinkServerOffer = getAppLinkServerOffer: Invoke<'appLink:serverOffer'>
 contract.type ElectronAPI.getApproval = getApproval: Invoke<'approvals:get'>
+contract.type ElectronAPI.getArchivedChatSessions = getArchivedChatSessions: Invoke<'chatHistory:archivedList'>
 contract.type ElectronAPI.getArchivedChatSessionsAbout = getArchivedChatSessionsAbout: Invoke<'chatHistory:archivedAbout'>
 contract.type ElectronAPI.getArchivedTasks = getArchivedTasks: Invoke<'tasks:archived'>
 contract.type ElectronAPI.getAuthMode = getAuthMode: Invoke<'config:getAuthMode'>
@@ -627,6 +636,7 @@ contract.type ElectronAPI.getOutboundMailRecipients = getOutboundMailRecipients:
 contract.type ElectronAPI.getPathForFile = getPathForFile: (file: File) => string
 contract.type ElectronAPI.getPermissionMode = getPermissionMode: Invoke<'config:getPermissionMode'>
 contract.type ElectronAPI.getPluginScreens = getPluginScreens: Invoke<'plugins:screens'>
+contract.type ElectronAPI.getPreviousChatVersions = getPreviousChatVersions: Invoke<'chatHistory:previousVersions'>
 contract.type ElectronAPI.getPrivateFolderCreateContext = getPrivateFolderCreateContext: Invoke<'privateFolders:createContext'>
 contract.type ElectronAPI.getPrivateFolderMembers = getPrivateFolderMembers: Invoke<'privateFolders:members'>
 contract.type ElectronAPI.getRecordCard = getRecordCard: Invoke<'recordViews:card'>
@@ -748,6 +758,7 @@ contract.type ElectronAPI.pauseJob = pauseJob: Invoke<'jobs:pause'>
 contract.type ElectronAPI.playDocViewDriveVideo = playDocViewDriveVideo: Invoke<'docView:playDriveVideo'>
 contract.type ElectronAPI.playDocViewLinkedVideo = playDocViewLinkedVideo: Invoke<'docView:playLinkedVideo'>
 contract.type ElectronAPI.pressRelayCard = pressRelayCard: Invoke<'relay:press'>
+contract.type ElectronAPI.pressTomariFinish = pressTomariFinish: Invoke<'tomari:finish'>
 contract.type ElectronAPI.publishSkill = publishSkill: Invoke<'skills:publish'>
 contract.type ElectronAPI.publishSkillToCompany = publishSkillToCompany: Invoke<'skillShelf:publish'>
 contract.type ElectronAPI.readAfterMeeting = readAfterMeeting: Invoke<'afterMeeting:read'>
@@ -772,6 +783,7 @@ contract.type ElectronAPI.removeOutboundMailAttachment = removeOutboundMailAttac
 contract.type ElectronAPI.removeWritingStyle = removeWritingStyle: Invoke<'writingStyle:remove'>
 contract.type ElectronAPI.renameItem = renameItem: Invoke<'fs:rename'>
 contract.type ElectronAPI.reportChatWindowStatus = reportChatWindowStatus: Invoke<'chatWindow:reportStatus'>
+contract.type ElectronAPI.reportHeldChatSessions = reportHeldChatSessions: (...args: SendArgs<'chatHistory:holding'>) => void
 contract.type ElectronAPI.reportHiddenStatus = reportHiddenStatus: Invoke<'chat:hiddenStatus'>
 contract.type ElectronAPI.reportStartup = reportStartup: Invoke<'startup:report'>
 contract.type ElectronAPI.requestCompanySkill = requestCompanySkill: Invoke<'skillShelf:requestPublish'>
@@ -781,7 +793,9 @@ contract.type ElectronAPI.reservedPathRefusal = reservedPathRefusal: Invoke<'pri
 contract.type ElectronAPI.resolveOutboundMail = resolveOutboundMail: Invoke<'outboundMail:resolve'>
 contract.type ElectronAPI.respondAgentInteraction = respondAgentInteraction: Invoke<'agent-interaction:respond'>
 contract.type ElectronAPI.respondToolApproval = respondToolApproval: Invoke<'tool-approval-response'>
+contract.type ElectronAPI.restoreChatSession = restoreChatSession: Invoke<'chatHistory:restore'>
 contract.type ElectronAPI.restoreCompanySkill = restoreCompanySkill: Invoke<'skillShelf:restoreCompany'>
+contract.type ElectronAPI.restorePreviousChatVersion = restorePreviousChatVersion: Invoke<'chatHistory:restorePrevious'>
 contract.type ElectronAPI.resumeJob = resumeJob: Invoke<'jobs:resume'>
 contract.type ElectronAPI.retryAiTurn = retryAiTurn: Invoke<'aiTurns:retry'>
 contract.type ElectronAPI.retryJobOccurrence = retryJobOccurrence: Invoke<'jobs:retryOccurrence'>
@@ -1081,10 +1095,15 @@ contract.type IpcInvokeChannels.'chat:hiddenStatus' = 'chat:hiddenStatus': { arg
 contract.type IpcInvokeChannels.'chat:markOwnWords' = 'chat:markOwnWords': { args: [companyId: string, conversationId: string, text: string]; result: { mark: string | null } }
 contract.type IpcInvokeChannels.'chatHistory:archive' = 'chatHistory:archive': { args: [companyId: string, sessionIds: string[]]; result: string[] }
 contract.type IpcInvokeChannels.'chatHistory:archivedAbout' = 'chatHistory:archivedAbout': { args: [companyId: string, recordIds: string[]]; result: ChatSessionSummary[] }
+contract.type IpcInvokeChannels.'chatHistory:archivedList' = 'chatHistory:archivedList': { args: [companyId: string, options: { limit: number; linked?: boolean }]; result: ArchivedList }
+contract.type IpcInvokeChannels.'chatHistory:deleteIfBlank' = 'chatHistory:deleteIfBlank': { args: [companyId: string, sessionId: string]; result: 'deleted' | 'kept' | 'absent' }
 contract.type IpcInvokeChannels.'chatHistory:deleteSession' = 'chatHistory:deleteSession': { args: [companyId: string, sessionId: string]; result: boolean }
 contract.type IpcInvokeChannels.'chatHistory:getSession' = 'chatHistory:getSession': { args: [companyId: string, sessionId: string]; result: ChatSession | null }
 contract.type IpcInvokeChannels.'chatHistory:getSummaries' = 'chatHistory:getSummaries': { args: [companyId: string]; result: ChatSessionSummary[] }
 contract.type IpcInvokeChannels.'chatHistory:patchSession' = 'chatHistory:patchSession': { args: [companyId: string, sessionId: string, patch: ChatMetadataPatch]; result: ChatSession | null }
+contract.type IpcInvokeChannels.'chatHistory:previousVersions' = 'chatHistory:previousVersions': { args: [companyId: string]; result: Array<{ key: string; summary: ChatSessionSummary }> }
+contract.type IpcInvokeChannels.'chatHistory:restore' = 'chatHistory:restore': { args: [companyId: string, sessionId: string]; result: 'restored' | 'active' | 'missing' | 'deleted' }
+contract.type IpcInvokeChannels.'chatHistory:restorePrevious' = 'chatHistory:restorePrevious': { args: [companyId: string, key: string]; result: string | null }
 contract.type IpcInvokeChannels.'chatHistory:saveSession' = 'chatHistory:saveSession': { args: [companyId: string, session: ChatSession]; result: ChatSaveReceipt }
 contract.type IpcInvokeChannels.'chatHistory:search' = 'chatHistory:search': { args: [companyId: string, query: string]; result: string[] }
 contract.type IpcInvokeChannels.'chatHistory:searchArchived' = 'chatHistory:searchArchived': { args: [companyId: string, query: string]; result: ArchivedSearchResult | null }
@@ -1334,6 +1353,7 @@ contract.type IpcInvokeChannels.'tomari:asked' = 'tomari:asked': { args: [compan
 contract.type IpcInvokeChannels.'tomari:cardAnswered' = 'tomari:cardAnswered': { args: [companyId: string, cardId: string]; result: boolean }
 contract.type IpcInvokeChannels.'tomari:clearAsked' = 'tomari:clearAsked': { args: [companyId: string, requestId: string]; result: boolean }
 contract.type IpcInvokeChannels.'tomari:continue' = 'tomari:continue': { args: [companyId: string, conversationId: string]; result: boolean }
+contract.type IpcInvokeChannels.'tomari:finish' = 'tomari:finish': { args: [companyId: string, groupId: string, action: 'start' | 'cancel', seen: string[], markId: string]; result: TomariFinishPressResult }
 contract.type IpcInvokeChannels.'tomari:forgetAll' = 'tomari:forgetAll': { args: [companyId: string, conversationId: string]; result: TomariScreenView | null }
 contract.type IpcInvokeChannels.'tomari:forgetMemoLine' = 'tomari:forgetMemoLine': { args: [companyId: string, lineId: string]; result: TomariScreenView | null }
 contract.type IpcInvokeChannels.'tomari:getSession' = 'tomari:getSession': { args: [companyId: string, conversationId: string]; result: ChatSession | null }
@@ -1373,6 +1393,7 @@ contract.type IpcInvokeChannels.'writingStyle:setEnabled' = 'writingStyle:setEna
 contract.type IpcInvokeChannels.'writingStyle:status' = 'writingStyle:status': { args: [companyId: string]; result: WritingStyleResult }
 contract.type IpcInvokeChannels.'writingStyle:update' = 'writingStyle:update': { args: [companyId: string, connectorId: string, audience: WritingAudience, style: WritingStyle]; result: WritingStyleResult }
 contract.type IpcSendChannels = export interface IpcSendChannels { }
+contract.type IpcSendChannels.'chatHistory:holding' = 'chatHistory:holding': { args: [companyId: string, page: string, pane: string, sessionIds: string[]] }
 contract.type IpcSendChannels.'fs:startDrag' = 'fs:startDrag': { args: [filePath: string] }
 contract.type IpcSyncChannels = export interface IpcSyncChannels { }
 contract.type IpcSyncChannels.'chatHistory:flushSession' = 'chatHistory:flushSession': { args: [companyId: string, session: ChatSession]; result: { result: ChatSaveReceipt; error?: undefined } | { error: string; result?: undefined } }
@@ -1521,10 +1542,15 @@ main.handle chat:hiddenStatus @ features/chat/hidden-starts.ts (startId: unknown
 main.handle chat:markOwnWords @ features/chat/own-words-ipc.ts (companyId: unknown, conversationId: unknown, text: unknown)
 main.handle chatHistory:archive @ features/chat-history/ipc.ts (companyId: string, sessionIds: string[])
 main.handle chatHistory:archivedAbout @ features/chat-history/ipc.ts (companyId: string, recordIds: string[])
+main.handle chatHistory:archivedList @ features/chat-history/ipc.ts (companyId: string, options: { limit?: unknown; linked?: unknown })
+main.handle chatHistory:deleteIfBlank @ features/chat-history/ipc.ts (companyId: string, sessionId: string)
 main.handle chatHistory:deleteSession @ features/chat-history/ipc.ts (companyId: string, sessionId: string)
 main.handle chatHistory:getSession @ features/chat-history/ipc.ts (companyId: string, sessionId: string)
 main.handle chatHistory:getSummaries @ features/chat-history/ipc.ts (companyId: string)
 main.handle chatHistory:patchSession @ features/chat-history/ipc.ts (companyId: string, sessionId: string, patch: ChatMetadataPatch)
+main.handle chatHistory:previousVersions @ features/chat-history/ipc.ts (companyId: string)
+main.handle chatHistory:restore @ features/chat-history/ipc.ts (companyId: string, sessionId: string)
+main.handle chatHistory:restorePrevious @ features/chat-history/ipc.ts (companyId: string, key: string)
 main.handle chatHistory:saveSession @ features/chat-history/ipc.ts (companyId: string, session: ChatSession)
 main.handle chatHistory:search @ features/chat-history/ipc.ts (companyId: string, query: string)
 main.handle chatHistory:searchArchived @ features/chat-history/ipc.ts (companyId: string, query: string)
@@ -1774,6 +1800,7 @@ main.handle tomari:asked @ features/tomari/asked-ipc.ts (companyId)
 main.handle tomari:cardAnswered @ features/tomari/asked-ipc.ts (companyId, cardId)
 main.handle tomari:clearAsked @ features/tomari/asked-ipc.ts (companyId, requestId)
 main.handle tomari:continue @ features/tomari/conversation-ipc.ts (companyId, conversationId)
+main.handle tomari:finish @ features/tomari/asked-ipc.ts (companyId, groupId, action, seen, markId)
 main.handle tomari:forgetAll @ features/tomari/conversation-ipc.ts (companyId, conversationId)
 main.handle tomari:forgetMemoLine @ features/tomari/conversation-ipc.ts (companyId, lineId)
 main.handle tomari:getSession @ features/tomari/conversation-ipc.ts (companyId, conversationId)
@@ -1813,6 +1840,7 @@ main.handle writingStyle:setEnabled @ features/writing-style/ipc.ts (companyId, 
 main.handle writingStyle:status @ features/writing-style/ipc.ts (companyId)
 main.handle writingStyle:update @ features/writing-style/ipc.ts (companyId, connectorId, audience, style)
 main.on chatHistory:flushSession @ features/chat-history/ipc.ts (companyId: string, session: ChatSession)
+main.on chatHistory:holding @ features/chat-history/ipc.ts (companyId: string, page: string, pane: string, sessionIds: string[])
 main.on fs:startDrag @ features/fs/ipc.ts (filePath: string)
 main.on tomari:flushSession @ features/tomari/conversation-ipc.ts (companyId, chat)
 main.send agent-interaction:${event} @ main.ts
@@ -1822,6 +1850,7 @@ main.send browser:changed @ main.ts
 main.send chat-server:info @ main.ts
 main.send chat:hiddenStart @ main.ts
 main.send chatHistory:changed @ features/chat-history/ipc.ts
+main.send chatHistory:changed @ features/chat-history/wire.ts
 main.send chatWindow:changed @ features/chat-windows/ipc.ts
 main.send chatWindow:fileRequested @ features/chat-windows/ipc.ts
 main.send docView:event @ main.ts
@@ -1950,6 +1979,8 @@ preload declineMinutesBundle -> invoke minutes:noBundle($0, $1)
 preload declineMinutesBundle : (companyId: string, minutesId: string) => Promise<MinutesActionResult>
 preload deleteChatSession -> invoke chatHistory:deleteSession($0, $1)
 preload deleteChatSession : (companyId: string, sessionId: string) => Promise<boolean>
+preload deleteChatSessionIfBlank -> invoke chatHistory:deleteIfBlank($0, $1)
+preload deleteChatSessionIfBlank : (companyId: string, sessionId: string) => Promise<"deleted" | "kept" | "absent">
 preload deleteItem -> invoke fs:delete($0)
 preload deleteItem : (path: string) => Promise<FileOpResult>
 preload deleteOwnBrokerKey -> invoke brokerKeys:delete($0, $1)
@@ -2010,6 +2041,8 @@ preload getAppLinkServerOffer -> invoke appLink:serverOffer()
 preload getAppLinkServerOffer : () => Promise<{ server: string; } | null>
 preload getApproval -> invoke approvals:get($0, $1)
 preload getApproval : (companyId: string, approvalId: string) => Promise<ApprovalResult>
+preload getArchivedChatSessions -> invoke chatHistory:archivedList($0, $1)
+preload getArchivedChatSessions : (companyId: string, options: { limit: number; linked?: boolean | undefined; }) => Promise<ArchivedList>
 preload getArchivedChatSessionsAbout -> invoke chatHistory:archivedAbout($0, $1)
 preload getArchivedChatSessionsAbout : (companyId: string, recordIds: string[]) => Promise<ChatSessionSummary[]>
 preload getArchivedTasks -> invoke tasks:archived($0, $1)
@@ -2122,6 +2155,8 @@ preload getPermissionMode -> invoke config:getPermissionMode()
 preload getPermissionMode : () => Promise<"auto" | "default" | "bypassPermissions">
 preload getPluginScreens -> invoke plugins:screens($0)
 preload getPluginScreens : (companyId: string) => Promise<PluginScreensResult>
+preload getPreviousChatVersions -> invoke chatHistory:previousVersions($0)
+preload getPreviousChatVersions : (companyId: string) => Promise<{ key: string; summary: ChatSessionSummary; }[]>
 preload getPrivateFolderCreateContext -> invoke privateFolders:createContext($0, $1)
 preload getPrivateFolderCreateContext : (companyId: string, parentPath: string) => Promise<PrivateFoldersFailure | { success: true; context: PrivateFolderCreateContext; }>
 preload getPrivateFolderMembers -> invoke privateFolders:members($0, $1)
@@ -2364,6 +2399,8 @@ preload playDocViewLinkedVideo -> invoke docView:playLinkedVideo($0, $1)
 preload playDocViewLinkedVideo : (viewId: number, videoLink: number) => Promise<void>
 preload pressRelayCard -> invoke relay:press($0, $1, $2, $3)
 preload pressRelayCard : (relayId: string, companyId: string, sourceSessionId: string, markId: string) => Promise<RelayCardAnswer>
+preload pressTomariFinish -> invoke tomari:finish($0, $1, $2, $3, $4)
+preload pressTomariFinish : (companyId: string, groupId: string, action: "start" | "cancel", seen: string[], markId: string) => Promise<TomariFinishPressResult>
 preload publishSkill -> invoke skills:publish($0, $1)
 preload publishSkill : (rootPath: string, skillRelativePath: string) => Promise<FileOpResult>
 preload publishSkillToCompany -> invoke skillShelf:publish($0, $1, $2, $3)
@@ -2412,6 +2449,8 @@ preload renameItem -> invoke fs:rename($0, $1)
 preload renameItem : (oldPath: string, newPath: string) => Promise<FileOpResult & { newPath?: string | undefined; }>
 preload reportChatWindowStatus -> invoke chatWindow:reportStatus($0)
 preload reportChatWindowStatus : (status: ChatWindowStatus) => Promise<boolean>
+preload reportHeldChatSessions -> send chatHistory:holding($0, $1, $2, $3)
+preload reportHeldChatSessions : (companyId: string, page: string, pane: string, sessionIds: string[]) => void
 preload reportHiddenStatus -> invoke chat:hiddenStatus($0, $1)
 preload reportHiddenStatus : (startId: string, status: ChatWindowStatus | "closed") => Promise<boolean>
 preload reportStartup -> invoke startup:report($0)
@@ -2430,8 +2469,12 @@ preload respondAgentInteraction -> invoke agent-interaction:respond($0, $1)
 preload respondAgentInteraction : (id: string, response: AgentInteractionResponse) => Promise<boolean>
 preload respondToolApproval -> invoke tool-approval-response($0, $1)
 preload respondToolApproval : (toolUseId: string, approved: boolean) => Promise<boolean>
+preload restoreChatSession -> invoke chatHistory:restore($0, $1)
+preload restoreChatSession : (companyId: string, sessionId: string) => Promise<"missing" | "restored" | "active" | "deleted">
 preload restoreCompanySkill -> invoke skillShelf:restoreCompany($0, $1)
 preload restoreCompanySkill : (rootPath: string, skillPath: string) => Promise<SkillShelfRestoreResult>
+preload restorePreviousChatVersion -> invoke chatHistory:restorePrevious($0, $1)
+preload restorePreviousChatVersion : (companyId: string, key: string) => Promise<string | null>
 preload resumeJob -> invoke jobs:resume($0, $1)
 preload resumeJob : (companyId: string, jobId: string) => Promise<JobActionResult>
 preload retryAiTurn -> invoke aiTurns:retry($0, $1)

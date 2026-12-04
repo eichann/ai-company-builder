@@ -142,6 +142,19 @@ the safety net. Full text: `docs/architecture/chat-and-agents.md` (internal).
     member's confirm ends with 「許可すると、この会話ではこれ以降は確認しません。」 (not the AI's
     refusal). A new conversation, or one reopened after a restart / new chat
     (`forgetPrivateReads`), asks again. Tests: `client/tests/private-read-guard.test.ts`.
+  - Carried over (とまり's finishing, I16c): a conversation made from consultations that read a private folder is
+    marked every turn (`ChatServerConfig.carriesPrivateReads` → `carryPrivateReads`: `CARRIED_PRIVATE_READ`, a mark
+    that names no folder, so no private file counts as read by it); a throw counts as carried. Test:
+    `client/tests/tomari-finish.test.ts` 「the chat marks a conversation made from private reads…」.
+
+## とまり's finishing held to its folder (`{ within }`)
+
+A finishing とまり started without the member's press (`chat-and-agents.md` "A group's finishing", D-N5) writes only
+inside its folder: `WriteArea { within }` (company-relative, never `''`), judged by `checkDeliverableFolder` as written
+and where it resolves on disk (links followed; `.` / `..` refuse), message `withinMessage`. Its turn has no shell
+(`ownTools: 'files'`), so the writes this guard cannot see (Bash beyond literal redirects) are not there to slip past it.
+main.ts's `stepWriteArea` answers it from とまり's file (`finishingAnywhere`); a file that cannot be read gives no area
+(the turn still has no shell). Test: `client/tests/tomari-finish.test.ts` 「`within` holds every write…」.
 
 ## Companies without the shared company folder (`WriteGuard.folderKind: 'none'`)
 

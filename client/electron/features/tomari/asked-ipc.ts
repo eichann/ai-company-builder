@@ -8,11 +8,13 @@
 //                                                        the press's mark for the app's words in とまり's conversation
 //   tomari:made(companyId, root)                         what each handed consultation made, checked now (stage 2b, I18)
 //   tomari:openMade(companyId, root, requestId, itemId, markId)  ［開く］ on one (ids only; main re-reads and re-checks)
+//   tomari:finish(companyId, groupId, action, seen, markId)  ［仕上げる］／［ある分で仕上げる］／［やめる］ on a group's finishing
+//                                                        (stage 2a): `seen` = the finished members shown, with the press's mark
 import type { IpcRegistrar } from '../../ipc/registrar'
 import type { OwnWords } from '../../../shared/own-words'
 import type { TomariAsked } from './asked'
 import type { TomariRelay } from './relay'
-import type { TomariAnswerResult, TomariSummaryAsk } from '../../../shared/tomari-asked'
+import type { TomariAnswerResult, TomariFinishPressResult, TomariSummaryAsk } from '../../../shared/tomari-asked'
 import { tomariMadeOpenText, type TomariMadeOpenResult, type TomariMadeShown } from '../../../shared/tomari-made'
 import type { TomariMade } from './made'
 
@@ -20,7 +22,7 @@ const str = (v: unknown, max = 200): v is string => typeof v === 'string' && v.l
 const REFUSED: TomariAnswerResult = { ok: false, reason: 'not-shown' }
 
 export function registerTomariAskedIpc(ipc: IpcRegistrar, deps: {
-  asked: Pick<TomariAsked, 'view' | 'cardAnswered' | 'clear' | 'askSummary'>
+  asked: Pick<TomariAsked, 'view' | 'cardAnswered' | 'clear' | 'askSummary' | 'pressFinish'>
   relay: Pick<TomariRelay, 'answer'>
   /** The press's mark (own-words.ts `redeem`): used up, and counts only for exactly this company, conversation and text. */
   redeem: (markIds: unknown, target: { companyId: string; conversationId: string; text: string }) => OwnWords | null
@@ -76,6 +78,20 @@ export function registerTomariAskedIpc(ipc: IpcRegistrar, deps: {
       used = true
       if (!conversationId || !deps.redeem([markId], { companyId, conversationId, text: tomariMadeOpenText(requestId, itemId) })) return { ok: false, reason: 'not-shown' }
       return await deps.made.open(companyId, root, requestId, itemId)
+    } finally {
+      if (!used && str(markId, 100)) deps.redeem([markId], { companyId: '', conversationId: '', text: '' })
+    }
+  })
+  ipc.handle('tomari:finish', async (event, companyId, groupId, action, seen, markId): Promise<TomariFinishPressResult> => {
+    let used = false
+    const redeem = (conversationId: string, text: string) => {
+      used = true
+      return deps.redeem([markId], { companyId: String(companyId), conversationId, text })
+    }
+    try {
+      if (!main(event) || !str(companyId) || !str(groupId) || (action !== 'start' && action !== 'cancel') || !str(markId, 100)
+        || !Array.isArray(seen) || seen.length > 32 || !seen.every(id => str(id))) return { ok: false, reason: 'not-shown' }
+      return await deps.asked.pressFinish(companyId, groupId, action, seen as string[], redeem)
     } finally {
       if (!used && str(markId, 100)) deps.redeem([markId], { companyId: '', conversationId: '', text: '' })
     }

@@ -27,7 +27,7 @@ const TOMARI = 'tomari-preview0000000000000000000000'
 const MIN = 60_000
 const now = Date.now()
 
-const seen = { summaries: [] as Array<{ groupId: string; mark: string }>, answers: [] as Array<{ requestId: string; words: string; mark: string }>, marks: [] as Array<{ conversationId: string; text: string }>, cardsAnswered: [] as string[], observed: [] as Array<{ sessionId: string; state: string; kind?: string }>, cleared: [] as string[] }
+const seen = { finishes: [] as Array<{ groupId: string; action: string; seen: string[]; mark: string }>, summaries: [] as Array<{ groupId: string; mark: string }>, answers: [] as Array<{ requestId: string; words: string; mark: string }>, marks: [] as Array<{ conversationId: string; text: string }>, cardsAnswered: [] as string[], observed: [] as Array<{ sessionId: string; state: string; kind?: string }>, cleared: [] as string[] }
 ;(window as unknown as { __acbAsked: typeof seen }).__acbAsked = seen
 
 const handoff = (sessionId: string, status: NonNullable<TomariAskedItem['handoff']>['status'], lastMoveAt: number | null = null) => ({ sessionId, status, lastMoveAt })
@@ -52,7 +52,9 @@ let items: TomariAskedItem[] = [
 ]
 // ［まとめを聞く］ is offered for group `msg-g` (main's `summaries`) until main allowed it once.
 let summaries: Record<string, number> = { 'msg-g': 2 }
-const view = (): TomariAskedView => ({ conversationId: TOMARI, items, lastClosedAt: now - 14 * 60 * MIN, summaries })
+// A group's finishing (stage 2a) waiting for ［ある分で仕上げる］: one of its two finished (`q-minutes`), until main took the press.
+let finishes: TomariAskedView['finishes'] = { 'msg-f': { status: 'partial', words: '終わったら比較表に仕上げて', count: 2, finished: ['q-minutes'] } }
+const view = (): TomariAskedView => ({ conversationId: TOMARI, items, lastClosedAt: now - 14 * 60 * MIN, summaries, finishes })
 const changed = emitter<{ companyId: string }>()
 
 const summary = (id: string, title: string): ChatSessionSummary => ({ id, companyId: COMPANY, title, createdAt: new Date(now - 60 * MIN).toISOString(), updatedAt: new Date(now - MIN).toISOString(), messageCount: 2, preview: '', sent: true })
@@ -78,6 +80,14 @@ installElectronAPI({
     changed.emit({ companyId: COMPANY })
     return { ok: true, messageId: `ts-${groupId}`, text: '頼んだ2件（まとまり msg-g）の結果を読んで、1つの報告にまとめてください。' }
   },
+  pressTomariFinish: async (_c, groupId, action, shown, mark) => {
+    seen.finishes.push({ groupId, action, seen: shown, mark })
+    // Main takes a while (the store's write): a second click meanwhile must not press again.
+    await new Promise(resolve => setTimeout(resolve, 150))
+    finishes = {}
+    changed.emit({ companyId: COMPANY })
+    return { ok: true }
+  },
   observeTomariHandoff: async (_c, sessionId, status) => { seen.observed.push({ sessionId, ...status }); return true },
   tomariCardAnswered: async (_c, cardId) => {
     seen.cardsAnswered.push(cardId)
@@ -96,6 +106,12 @@ installElectronAPI({
   searchArchivedChatSessions: async () => ({ hits: [], total: 0, complete: true }),
   getArchivedChatSessionsAbout: async () => [],
   archiveChatSessions: async () => [],
+  getArchivedChatSessions: async () => ({ items: [], total: 0, previous: 0, lastSweep: null }),
+  getPreviousChatVersions: async () => [],
+  restoreChatSession: async () => 'missing' as const,
+  restorePreviousChatVersion: async () => null,
+  deleteChatSessionIfBlank: async () => 'absent' as const,
+  reportHeldChatSessions: () => {},
 })
 
 // As AppShell hands them: today's status of the open consultations (the chat's own rule).
@@ -133,6 +149,7 @@ function Preview() {
         <div data-preview-line="yourTurn" className="px-3 pb-2">{pinned?.kept.appLineExtra('tl-q-prop-yourTurn-1700000000000')}</div>
         <div data-preview-line="finished" className="px-3 pb-2">{pinned?.kept.appLineExtra('tl-q-minutes-finished-1700000000000')}</div>
         <div data-preview-line="group" className="px-3 pb-2">{pinned?.kept.appLineExtra('tl-msg-g-done')}</div>
+        <div data-preview-line="finish" className="px-3 pb-2">{pinned?.kept.appLineExtra('tf-msg-f-partial')}</div>
         {/* What the pinned conversation is asked to send (the chat's appSend for ［まとめを聞く］). */}
         <p className="px-3 text-caption text-text-subtle">送る：<span id="pinned-request">{pinned?.request ? `${pinned.request.kind}:${'messageId' in pinned.request ? pinned.request.messageId : ''}:${pinned.request.text}` : ''}</span></p>
       </section>

@@ -6,7 +6,7 @@ import type { ChatSaveReceipt, ChatSession } from '../../../shared/chat-history'
 import type { TomariOpenResult, TomariScreenView } from '../../../shared/tomari-screen'
 import { topicRecordTitle, type ConsultationTopic } from '../../../shared/consultation-topics'
 import type { TomariCallKey } from '../../../shared/tomari-settings'
-import type { TomariAnswerResult, TomariSummaryAsk, TomariAskedView, TomariLiveStatus } from '../../../shared/tomari-asked'
+import { tomariFinishPressText, type TomariAnswerResult, type TomariFinishPressResult, type TomariSummaryAsk, type TomariAskedView, type TomariLiveStatus } from '../../../shared/tomari-asked'
 import { tomariMadeOpenText, type TomariMadeOpenResult, type TomariMadeShown } from '../../../shared/tomari-made'
 import type { TomariReviewResult, TomariReviewTarget } from '../../../shared/tomari-review'
 
@@ -80,7 +80,7 @@ export async function continueTomari(companyId: string, conversationId: string, 
 
 // 「頼んだこと」 above the inbox (piece T12, features/tomari/asked-ipc.ts): main window only, where とまり is shown.
 export type TomariAskedReads = ElectronPort<'getTomariAsked' | 'onTomariChanged' | 'getConsultationTopics' | 'getHandedConsultations' | 'getTomariMade'>
-export type TomariAskedWrites = ElectronPort<'markOwnWords' | 'answerTomariAsked' | 'askTomariSummary' | 'openTomariMade' | 'tomariCardAnswered' | 'tomariClearAsked' | 'observeTomariHandoff'>
+export type TomariAskedWrites = ElectronPort<'markOwnWords' | 'answerTomariAsked' | 'askTomariSummary' | 'pressTomariFinish' | 'openTomariMade' | 'tomariCardAnswered' | 'tomariClearAsked' | 'observeTomariHandoff'>
 
 /** The member's 「頼んだこと」 in this company (null: とまり not shown, or not readable now). */
 export async function getTomariAsked(companyId: string, reads: TomariAskedReads = window.electronAPI): Promise<TomariAskedView | null> {
@@ -146,6 +146,18 @@ export async function openTomariMade(companyId: string, conversationId: string, 
     if (!mark) return { ok: false, reason: 'not-shown' }
     return await writes.openTomariMade(companyId, root, requestId, itemId, mark)
   } catch { return { ok: false, reason: 'failed' } }
+}
+
+/**
+ * A press on a group's finishing (stage 2a): marked as the member's real press for the app's own text, then main does it
+ * with the finished members the screen showed (`seen`).
+ */
+export async function pressTomariFinish(companyId: string, conversationId: string, groupId: string, action: 'start' | 'cancel', seen: string[], writes: TomariAskedWrites = window.electronAPI): Promise<TomariFinishPressResult> {
+  try {
+    const mark = (await writes.markOwnWords(companyId, conversationId, tomariFinishPressText(groupId, action))).mark
+    if (!mark) return { ok: false, reason: 'not-pressed' }
+    return await writes.pressTomariFinish(companyId, groupId, action, seen, mark)
+  } catch { return { ok: false, reason: 'not-pressed' } }
 }
 
 /** Today's status (state and kind, no words) of a handed consultation open in a tab とまり did not start (main translates it). */

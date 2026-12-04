@@ -144,7 +144,7 @@ const TYPES: Record<string, string> = {
   JobRetry: 'JobRetryResult',
   WebhookEndpoints: 'WebhookEndpointsAnswer',
   OutsideRoutes: '{ routes: OutsideWorkRouteView[] }',
-  OutsideWorks: '{ works: OutsideWorkView[] }',
+  OutsideWorks: 'OutsideWorksPage',
   OutsideCounts: 'OutsideWorkCountsView',
 }
 
@@ -733,6 +733,8 @@ describe('admin API types (admin/src/lib/api.ts) match the server', () => {
     await expectShape('WebhookEndpoints', USERS.owner, 'GET', `${base}/webhook-endpoints`)
     await expectShape('OutsideRoutes', USERS.owner, 'GET', `${base}/outside-work-routes`)
     await expectShape('OutsideWorks', USERS.owner, 'GET', `${base}/outside-works?scope=all`)
+    await expectShape('OutsideWorks', USERS.owner, 'GET', `${base}/outside-works?scope=all&pluginId=sample-sales`)
+    await expectShape('WebhookEndpoints', USERS.owner, 'GET', `${base}/webhook-endpoints?pluginId=sample-hub`)
     await expectShape('OutsideCounts', USERS.owner, 'GET', `${base}/outside-work-counts?days=14`)
   })
 
@@ -858,6 +860,8 @@ describe('the admin console\'s requests do what the admin means on the server', 
       caps: { requestsPerMemberPerDay: 50 }, allowPrivateContent: false,
     })
     const id = created.keys.find(k => k.displayName === '翻訳用')!.id
+    // The new key's id comes through the admin's schema (a connector's page chooses it by this, never by a guess).
+    expect(created.createdKeyId).toBe(id)
     const stored = row('SELECT service, last4, destinations, audience, caps FROM broker_keys WHERE id = ?', id)
     expect(stored.last4).toBe('2222')
     expect(JSON.parse(stored.destinations)).toEqual({ hosts: ['api.openai.com'], pathPrefixes: ['/v1/chat/'], models: ['gpt-5-mini'] })
@@ -940,6 +944,20 @@ describe('the admin console\'s requests do what the admin means on the server', 
     await expect(A.pluginsApi.setEnabled(CO, 'sample-hub', true)).rejects.toMatchObject({ status: 409, code: 'PLUGIN_NOT_READY' })
     expect((await A.pluginsApi.setReadScope(CO, 'sample-hub', { departmentIds: [], userIds: [USERS.owner] })).readScope).toEqual({ departmentIds: [], userIds: [USERS.owner] })
     expect(row('SELECT enabled FROM plugin_installs WHERE company_id = ? AND plugin_id = ?', CO, 'sample-hub').enabled).toBe(0)
+  })
+
+  it('外から届く知らせ: one business\'s works and one connector\'s events are asked as the admin means', async () => {
+    const at = new Date().toISOString()
+    for (const [id, plugin] of [['contract-w1', 'sample-sales'], ['contract-w2', 'another-business']]) {
+      db.prepare(`INSERT INTO outside_works (id, company_id, plugin_id, work, subject, responsible_user_id, connection_id, state, attempt, created_at, created_by, updated_at)
+        VALUES (?, ?, ?, 'reply', 'S-1', ?, 'conn', 'open', 0, ?, ?, ?)`).run(id, CO, plugin, USERS.owner, at, USERS.owner, at)
+    }
+    expect((await A.outsideApi.works(CO, { pluginId: 'sample-sales' })).works.map(w => w.id)).toEqual(['contract-w1'])
+    expect((await A.outsideApi.works(CO)).works.map(w => w.id).sort()).toEqual(['contract-w1', 'contract-w2'])
+    await expect(A.outsideApi.works(CO, { before: 'not-a-point' })).rejects.toMatchObject({ status: 400 })
+    expect((await A.outsideApi.endpoints(CO, undefined, 'sample-hub')).endpoints.every(e => e.pluginId === 'sample-hub')).toBe(true)
+    await expect(A.outsideApi.endpoints(CO, undefined, 'Not An Id')).rejects.toMatchObject({ status: 400 })
+    db.prepare("DELETE FROM outside_works WHERE id IN ('contract-w1', 'contract-w2')").run()
   })
 
   it('定期の仕事: the definition, the version approved, the pause and the stop reach the server as chosen', async () => {

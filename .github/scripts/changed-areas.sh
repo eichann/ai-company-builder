@@ -108,7 +108,7 @@ UI=(
 # window).
 PERF=(
   client/tests/perf/ client/electron/company-watcher.ts client/electron/git-search.ts
-  client/electron/chat-history-store.ts client/electron/chat-history-archive.ts client/electron/sync/
+  client/electron/chat-history-store.ts client/electron/chat-history-archive.ts client/electron/features/chat-history/auto-archive.ts client/electron/sync/
   client/shared/agents/ client/shared/chat-history-summary.ts client/shared/consultation-links.ts client/shared/sparse-paths.ts client/shared/task-consult.ts
   client/shared/own-words.ts client/shared/relay.ts client/shared/automatic-start.ts
   client/src/features/chat/ client/src/features/files/ client/src/shared/lib/

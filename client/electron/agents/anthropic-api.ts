@@ -14,7 +14,7 @@ export function createApiConnection(config: { getApiKey: () => string | undefine
       // An unattended step needs the restrictions it names; this mode has none of them built (ai-turns.md).
       if (request.unattended) throw new Error('API key: unattended AI turns are not supported')
       // No turn without its own tools is built here (registry `dropsOwnTools`): never run as if they were gone.
-      if (request.ownTools === 'read') throw new Error('API key: a turn without its own tools is not supported')
+      if (request.ownTools !== undefined && request.ownTools !== 'all') throw new Error('API key: a turn without its own tools is not supported')
       return wrapLanguageModel({
         model: createAnthropic({ apiKey: config.getApiKey() })(API_KEY_TASKS.chat!),
         middleware: extractReasoningMiddleware({ tagName: 'think' }),

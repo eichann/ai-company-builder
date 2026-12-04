@@ -62,6 +62,17 @@ export function recordPrivateConsent(state: PrivateReadState, kind: PrivateAskKi
 
 export const createPrivateReadState = (): PrivateReadState => ({ folders: new Set() })
 
+/**
+ * The mark of private reads carried over from other conversations (とまり's finishing, made from consultations that read
+ * one: orchestrator design 2026-12-04 I16c). Not a folder: it names none, so no private folder's files count as read by
+ * it — it only makes public writes and sends ask, as a read of its own would.
+ */
+export const CARRIED_PRIVATE_READ = '\u0000carried'
+
+export function carryPrivateReads(state: PrivateReadState): void {
+  state.folders.add(CARRIED_PRIVATE_READ)
+}
+
 export function hasReadPrivate(state: PrivateReadState | undefined): boolean {
   return !!state && state.folders.size > 0
 }
@@ -76,6 +87,11 @@ export function privateReadStateFor(appSessionId: string): PrivateReadState {
     conversations.set(appSessionId, state)
   }
   return state
+}
+
+/** The state of one conversation if this run tracks it (never creates one). */
+export function privateReadStateIfAny(appSessionId: string): PrivateReadState | undefined {
+  return conversations.get(appSessionId)
 }
 
 /** Forget a conversation (new chat / tab closed / history deleted). */

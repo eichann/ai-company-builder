@@ -28,7 +28,7 @@ import type { StartupRendererReport } from './startup-timeline'
 import type { ClaudeSignIn, ClaudeSignInResult } from './claude-sign-in'
 import type { VoiceCapabilities, VoiceDeviceList, VoiceEvent, VoiceInputAPI } from './voice-input'
 import type { VoicePromptSettings } from './voice-prompt'
-import type { ArchivedSearchResult, ChatHistoryChange, ChatMetadataPatch, ChatSaveReceipt, ChatSession, ChatSessionSummary } from './chat-history'
+import type { ArchivedList, ArchivedSearchResult, ChatHistoryChange, ChatMetadataPatch, ChatSaveReceipt, ChatSession, ChatSessionSummary } from './chat-history'
 import type { RelayOffer } from './relay'
 import type { RelayCardAnswer, RelayCardStatus } from './relay-card'
 import type { PermissionMode } from './permission-mode'
@@ -91,7 +91,7 @@ import type { TomariSettingsChange, TomariSettingsView } from './tomari-settings
 import type { ContactArchivedResult, ContactFinishAnswer, ContactFinishRequest, ContactReadResult, ContactUndoAnswer, ContactUndoRequest } from './contact-card'
 import type { InsightMarkInput, InsightMarkResult, InsightsState } from './insights'
 import type { TomariOpenResult, TomariScreenView } from './tomari-screen'
-import type { TomariAnswerResult, TomariAskedView, TomariSummaryAsk } from './tomari-asked'
+import type { TomariAnswerResult, TomariAskedView, TomariFinishPressResult, TomariSummaryAsk } from './tomari-asked'
 import type { TomariMadeOpenResult, TomariMadeShown } from './tomari-made'
 import type { TomariReviewResult, TomariReviewTarget } from './tomari-review'
 import type { AiDoneState, DecideState, NeedsReplyAnswer } from './decide-inbox'
@@ -931,6 +931,16 @@ export interface IpcInvokeChannels {
   'chatHistory:searchArchived': { args: [companyId: string, query: string]; result: ArchivedSearchResult | null }
   /** The archived consultations linked to these records (main topic or another link), newest first. */
   'chatHistory:archivedAbout': { args: [companyId: string, recordIds: string[]]; result: ChatSessionSummary[] }
+  /** 「しまったもの（N件）」: the newest put away (`linked`: only those linked to a record), how many, the last sweep's notice. */
+  'chatHistory:archivedList': { args: [companyId: string, options: { limit: number; linked?: boolean }]; result: ArchivedList }
+  /** ［戻す］: back to the live list without opening it. */
+  'chatHistory:restore': { args: [companyId: string, sessionId: string]; result: 'restored' | 'active' | 'missing' | 'deleted' }
+  /** Copies kept aside (「（前の版）」): a key to bring each back by and its summary. */
+  'chatHistory:previousVersions': { args: [companyId: string]; result: Array<{ key: string; summary: ChatSessionSummary }> }
+  /** A copy kept aside back to the list as a consultation of its own; its new id (null when gone). */
+  'chatHistory:restorePrevious': { args: [companyId: string, key: string]; result: string | null }
+  /** Deletes a conversation only when its live copy is blank (never one put away). */
+  'chatHistory:deleteIfBlank': { args: [companyId: string, sessionId: string]; result: 'deleted' | 'kept' | 'absent' }
   'chat-server:getInfo': { args: []; result: ChatServerInfo | null }
   // 「本人の頼み」 (shared/own-words.ts): a mark for the words sent at the person's real press on this window, or null.
   'chat:markOwnWords': { args: [companyId: string, conversationId: string, text: string]; result: { mark: string | null } }
@@ -1049,6 +1059,7 @@ export interface IpcInvokeChannels {
   'tomari:askSummary': { args: [companyId: string, groupId: string, markId: string]; result: TomariSummaryAsk }
   'tomari:made': { args: [companyId: string, root: string]; result: Record<string, TomariMadeShown> }
   'tomari:openMade': { args: [companyId: string, root: string, requestId: string, itemId: string, markId: string]; result: TomariMadeOpenResult }
+  'tomari:finish': { args: [companyId: string, groupId: string, action: 'start' | 'cancel', seen: string[], markId: string]; result: TomariFinishPressResult }
   /** A settle card in とまり's conversation was pressed or declined (its 「まだ押していないカード」 is no more). */
   'tomari:cardAnswered': { args: [companyId: string, cardId: string]; result: boolean }
   /** A 済みました 「頼んだこと」 the member put away (［確認した］, or opened it): it leaves the list (false: not 済みました now). */
@@ -1130,6 +1141,8 @@ export interface IpcInvokeChannels {
 export interface IpcSendChannels {
   // Native drag to external apps (browser, Finder, Slack, …)
   'fs:startDrag': { args: [filePath: string] }
+  // Which consultations a chat pane's tabs hold now (never put away meanwhile): page id (new on each load), pane id, ids.
+  'chatHistory:holding': { args: [companyId: string, page: string, pane: string, sessionIds: string[]] }
 }
 
 /** renderer → main, blocking: ipcRenderer.sendSync(channel, ...args) returns `result` (event.returnValue). */
@@ -1365,6 +1378,12 @@ export interface ElectronAPI {
   archiveChatSessions: Invoke<'chatHistory:archive'>
   searchArchivedChatSessions: Invoke<'chatHistory:searchArchived'>
   getArchivedChatSessionsAbout: Invoke<'chatHistory:archivedAbout'>
+  getArchivedChatSessions: Invoke<'chatHistory:archivedList'>
+  restoreChatSession: Invoke<'chatHistory:restore'>
+  getPreviousChatVersions: Invoke<'chatHistory:previousVersions'>
+  restorePreviousChatVersion: Invoke<'chatHistory:restorePrevious'>
+  deleteChatSessionIfBlank: Invoke<'chatHistory:deleteIfBlank'>
+  reportHeldChatSessions: (...args: SendArgs<'chatHistory:holding'>) => void
   /** Change broadcasts (multi-tab sync). */
   onChatHistoryChanged: Subscribe<'chatHistory:changed'>
 
@@ -1644,6 +1663,7 @@ export interface ElectronAPI {
   askTomariSummary: Invoke<'tomari:askSummary'>
   getTomariMade: Invoke<'tomari:made'>
   openTomariMade: Invoke<'tomari:openMade'>
+  pressTomariFinish: Invoke<'tomari:finish'>
   tomariCardAnswered: Invoke<'tomari:cardAnswered'>
   tomariClearAsked: Invoke<'tomari:clearAsked'>
   getTomariReviewTarget: Invoke<'tomari:reviewTarget'>

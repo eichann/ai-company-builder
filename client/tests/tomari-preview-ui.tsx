@@ -125,6 +125,7 @@ const asked: { reads: TomariAskedReads; writes: TomariAskedWrites } = {
     askTomariSummary: async (_c, groupId) => { return { ok: true, messageId: `ts-${groupId}`, text: '頼んだ2件（まとまり msg-g）の結果を読んで、1つの報告にまとめてください。' } },
     answerTomariAsked: async () => ({ ok: false, reason: 'failed' }), tomariCardAnswered: async () => true, tomariClearAsked: async () => true, observeTomariHandoff: async () => true,
     openTomariMade: async () => ({ ok: false, reason: 'gone' }),
+    pressTomariFinish: async () => ({ ok: false, reason: 'not-offered' }),
   },
 }
 const PORTS = { reads, writes, keys, screen, asked }

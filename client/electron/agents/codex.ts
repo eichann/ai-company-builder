@@ -459,7 +459,7 @@ export function createCodexConnection(config: Config, createRpc: RpcFactory = de
     createChatModel: request => {
       if (request.unattended) throw new Error('Codex: unattended AI turns are not supported')
       // No turn without its own tools is built for Codex (registry `dropsOwnTools`): never run as if they were gone.
-      if (request.ownTools === 'read') throw new Error('Codex: a turn without its own tools is not supported')
+      if (request.ownTools !== undefined && request.ownTools !== 'all') throw new Error('Codex: a turn without its own tools is not supported')
       return createModel(config, request, false, createRpc, checkVersion)
     },
     createTitleModel: request => createModel(config, request || {}, true, createRpc, checkVersion),
