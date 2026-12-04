@@ -24,6 +24,7 @@ import { RelayCard } from './components/RelayCard'
 import { AiAskedCardView } from './components/AiAskedCard'
 import { MinutesBundleChoiceCard } from './components/MinutesBundleChoiceCard'
 import { MailDraftCard } from './components/MailDraftCard'
+import { MirroredMailDraftCard } from './components/PreparedMailCard'
 import { DriveOverwriteCard } from './components/DriveOverwriteCard'
 import { ApprovalCardView, BrowserInspectionCardView, BrowserPlanCardView, JobProposalCardView } from './components/ScreenAwareCards'
 
@@ -31,7 +32,11 @@ import { ApprovalCardView, BrowserInspectionCardView, BrowserPlanCardView, JobPr
 // (`MessageParts.tsx`) never names one. A card that waits for the person's answer (`awaitsAnswer`) tells
 // `CardAnsweredContext` itself when it is pressed or put down.
 
-interface AppCardView { kind: AppCardKind; View: ComponentType<{ card: AppCard }> }
+/**
+ * `Mirrored`: how a `mirrorable` kind is drawn outside its consultation (とまり's 「頼んだこと」) when the card it keeps is not
+ * the state to show (a mail draft: read from the server now); absent: the same `View` (it reads its state itself).
+ */
+interface AppCardView { kind: AppCardKind; View: ComponentType<{ card: AppCard }>; Mirrored?: ComponentType<{ card: AppCard }> }
 
 /**
  * A card not needed at start (「頼む案」, 「ひとこと」, 「知らせる案」 and 「渡す案」: drawn only by the turns that make them) loads with its first card, keeping
@@ -49,8 +54,11 @@ const NudgeTextCard = lazyCard<NudgeTextCardRef>(() => import('./components/Nudg
 const NudgeProposalCard = lazyCard<NudgeProposalCardRef>(() => import('./components/NudgeProposalCard').then(m => m.NudgeProposalCard))
 const HandProposalCard = lazyCard<HandProposalCardRef>(() => import('./components/HandProposalCard').then(m => m.HandProposalCard))
 
-function view<Card extends AppCard>(kind: AppCardKind<Card>, View: ComponentType<{ card: Card }>): AppCardView {
-  return { kind: kind as unknown as AppCardKind, View: View as unknown as ComponentType<{ card: AppCard }> }
+function view<Card extends AppCard>(kind: AppCardKind<Card>, View: ComponentType<{ card: Card }>, Mirrored?: ComponentType<{ card: Card }>): AppCardView {
+  return {
+    kind: kind as unknown as AppCardKind, View: View as unknown as ComponentType<{ card: AppCard }>,
+    ...(Mirrored ? { Mirrored: Mirrored as unknown as ComponentType<{ card: AppCard }> } : {}),
+  }
 }
 
 export const APP_CARD_VIEWS: readonly AppCardView[] = [
@@ -64,7 +72,7 @@ export const APP_CARD_VIEWS: readonly AppCardView[] = [
   view(BROWSER_PLAN_CARD, BrowserPlanCardView),
   view(BROWSER_INSPECTION_CARD, BrowserInspectionCardView),
   view(MINUTES_BUNDLE_CHOICE_CARD, MinutesBundleChoiceCard),
-  view(MAIL_DRAFT_CARD, MailDraftCard),
+  view(MAIL_DRAFT_CARD, MailDraftCard, MirroredMailDraftCard),
   view(DRIVE_OVERWRITE_CARD, DriveOverwriteCard),
   view(ASK_PROPOSAL_CARD, AskProposalCard),
   view(NUDGE_TEXT_CARD, NudgeTextCard),
@@ -84,5 +92,19 @@ export function appCardElement(part: { type: string; data?: unknown }, key: stri
   const card = entry?.kind.read(part.data)
   if (!entry || !card) return null
   const { View } = entry
+  return <View key={key} card={card} />
+}
+
+/**
+ * One of the app's cards drawn outside the consultation it came in (とまり's 「頼んだこと」, stage 2c): only a `mirrorable`
+ * kind (anything else: nothing), by its `Mirrored` drawing when it has one (its state read now), else as in the chat.
+ */
+export function appCardMirroredElement(part: { type: string; data?: unknown }, key: string): ReactNode | undefined {
+  const kind = appCardKindOf(part.type)
+  if (!kind) return undefined
+  const entry = byPartType.get(part.type)
+  const card = entry?.kind.read(part.data)
+  if (!entry || !card || !kind.mirrorable) return null
+  const View = entry.Mirrored ?? entry.View
   return <View key={key} card={card} />
 }

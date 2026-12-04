@@ -2,8 +2,9 @@
  * A handed consultation's cards in とまり's 「頼んだこと」 (orchestrator design 2026-12-04 stage 2c, D-N4, I19–I21).
  * client/shared/app-card.ts (`mirrorable`), app-card-kinds.ts (`storedMirroredCards`), electron/features/tomari/handed-cards.ts.
  * Guards:
- * - only kinds declared `mirrorable` are handed to the screen (today: the approval card, whose press the server decides
- *   once — server/tests/integration/approvals.test.ts 「used once…」, 「…stale…」); the others waiting are only counted;
+ * - only kinds declared `mirrorable` are handed to the screen (the approval, job proposal, browser plan and mail draft cards, whose press
+ *   the server decides once — each kind's declaration names its server tests; the mail card drawn there reads the draft
+ *   now: tests/ui/mail-draft-card.spec.ts 「drawn outside its consultation…」); the others waiting are only counted;
  * - only cards of this company, from a consultation とまり handed on and still on this PC, read from its history each time;
  * - nothing where とまり is not shown.
  */
@@ -11,6 +12,9 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { APP_CARD_KINDS, storedMirroredCards } from '../shared/app-card-kinds'
 import { APPROVAL_CARD } from '../shared/approvals'
+import { BROWSER_PLAN_CARD } from '../shared/browser-plans'
+import { JOB_PROPOSAL_CARD } from '../shared/job-proposals'
+import { MAIL_DRAFT_CARD } from '../shared/outbound-mail'
 import { createTomariHandedCards } from '../electron/features/tomari/handed-cards'
 import { registerTomariAskedIpc } from '../electron/features/tomari/asked-ipc'
 import type { ChatSession } from '../shared/chat-history'
@@ -18,8 +22,19 @@ import type { ChatSession } from '../shared/chat-history'
 const approval = (id: string, companyId = 'co1') => ({ id, companyId, conversationId: 'conv-1', approvalId: `approval-${id}abcdef`, origin: 'requested', at: '2026-12-04T00:00:00.000Z' })
 const settle = (id: string) => ({ id, companyId: 'co1', conversationId: 'conv-1', items: [{ recordId: 'task-0000aa', action: 'complete', label: '完了にする', version: 1 }], at: '2026-12-04T00:00:00.000Z' })
 
-test('the declaration: only the approval card is mirrorable (a new one needs its server\'s once-only press and its tests first)', () => {
-  assert.deepEqual(APP_CARD_KINDS.filter(k => (k as { mirrorable?: true }).mirrorable).map(k => k.partType), [APPROVAL_CARD.partType])
+test('the declaration: approval, job proposal, browser plan and mail draft are mirrorable — each with its once-only press and its tests first', () => {
+  assert.deepEqual(APP_CARD_KINDS.filter(k => (k as { mirrorable?: true }).mirrorable).map(k => k.partType), [APPROVAL_CARD.partType, JOB_PROPOSAL_CARD.partType, BROWSER_PLAN_CARD.partType, MAIL_DRAFT_CARD.partType])
+})
+
+test('a mail draft and a browser plan of this company are handed as parts; another company\'s are dropped', () => {
+  const mail = (id: string, companyId = 'co1') => ({ id, companyId, conversationId: 'conv-1', byAi: true, at: '2026-12-04T00:00:00.000Z', draft: {
+    id: 'outbound_message-0123456789abcdef', state: 'draft', version: 1, hash: `sha256:${'a'.repeat(64)}`, channel: 'email', interactionId: null, from: 'a@x.example',
+    to: [], cc: [], subject: '件名', body: '本文', bodyDeleted: false, linkCount: 0, meetingId: null, bundleId: null, sentAt: null, providerMessageId: null, lastChangedBy: 'ai', updatedAt: '2026-12-04T00:00:00Z',
+  } })
+  const plan = (id: string, companyId = 'co1') => ({ id, companyId, planId: `bp_${'0'.repeat(32)}`, at: '2026-12-04T00:00:00.000Z' })
+  const found = storedMirroredCards({ mailDrafts: [mail('m1'), mail('m2', 'co2')], browserPlans: [plan('p1'), plan('p2', 'co2')] } as never, 'co1')
+  assert.deepEqual(found.parts.map(p => p.id).sort(), ['browser-plan-p1', 'mail-draft-m1'])
+  assert.equal(found.others, 0)
 })
 
 test('a stored reply: mirrorable cards of this company as parts; the others waiting only counted; another company\'s dropped', () => {

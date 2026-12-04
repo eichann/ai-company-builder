@@ -11,6 +11,7 @@ import type { UIMessage } from 'ai'
 import '../src/i18n'
 import '../src/index.css'
 import { AssistantMessageParts } from '../src/features/chat/components/MessageParts'
+import { appCardMirroredElement } from '../src/features/chat/appCardViews'
 import { useAppStore } from '../src/stores/appStore'
 import { MAIL_DRAFT_PART_TYPE, type MailDraftCard } from '../shared/outbound-mail'
 import type { OutboundMailView } from '../../shared/types/outbound-mail'
@@ -64,6 +65,13 @@ const EARLIER = {
 }
 
 const MANUAL = new URLSearchParams(location.search).get('manual') === '1'
+// `?mirrored=1`: the same cards drawn outside their consultation (とまり's 「頼んだこと」, stage 2c): the copy the history kept
+// says 下書き, the server knows better.
+const MIRRORED = new URLSearchParams(location.search).get('mirrored') === '1'
+/** Sent from the consultation since the card was kept: the server's record says so. */
+const sentElsewhere: OutboundMailView = { ...asking, state: 'sent', sentAt: '2026-11-05T06:51:00Z', providerMessageId: 'gm-x', version: 3 }
+/** Still a draft when read; sent elsewhere before this card's press reaches the server (NOT_DRAFT, no draft in it). */
+let racedReads = 0
 const r = (n: string) => `r${n.repeat(24)}`
 const TAMURA = { ref: r('5'), email: 'tamura@a-sha.example', name: '田村 様', source: 'calendar' as const, firstTime: false }
 const mDraft: OutboundMailView = {
@@ -113,6 +121,17 @@ if (MANUAL) installElectronAPI({
     ? { success: false, offline: false, code: 'ALREADY_SENT_FOR_SOURCE', error: M_EARLIER.message, alreadySent: M_EARLIER }
     : { success: true, outcome: 'sent', draft: { ...mDraft, state: 'sent', sentAt: '2026-11-20T01:30:00Z', providerMessageId: 'gm-m' } }),
 })
+else if (MIRRORED) installElectronAPI({
+  getOutboundMail: async (_companyId, messageId) => {
+    if (messageId === asking.id) return { success: true, draft: sentElsewhere }
+    racedReads++
+    return { success: true, draft: racedReads === 1 ? draft : { ...draft, state: 'sent', sentAt: '2026-11-05T06:52:00Z', providerMessageId: 'gm-y', version: 3 } }
+  },
+  sendOutboundMail: async (_companyId, _messageId, hash) => {
+    report(hash, 'null')
+    return { success: false, offline: false, code: 'NOT_DRAFT', error: 'この下書きはもう送ったか、捨てたか、結果を確かめている途中です。' }
+  },
+})
 else installElectronAPI({
   openOutboundMailAttachment: async (_companyId, _messageId, sha256) => { opened(sha256); return { success: true } },
   removeOutboundMailAttachment: async (_companyId, _messageId, sha256, expectedVersion) => (
@@ -158,7 +177,14 @@ function Preview() {
   return (
     <main className="min-h-screen bg-white p-8 text-gray-900 dark:bg-zinc-900 dark:text-zinc-100">
       <p className="mb-4 text-xs text-gray-500">表示確認用の人工データ。本番のメールは送りません。</p>
-      <section className="mx-auto max-w-xl"><AssistantMessageParts parts={(MANUAL ? manualMessage : message).parts} isStreaming={false} markdown /></section>
+      {MIRRORED
+        ? <section aria-label="頼んだことのカード" className="mx-auto max-w-xl">
+          {appCardMirroredElement({ type: MAIL_DRAFT_PART_TYPE, data: askingCard }, 'm1')}
+          {appCardMirroredElement({ type: MAIL_DRAFT_PART_TYPE, data: card }, 'm2')}
+          {/* A kind not mirrorable is never drawn outside its consultation, whoever asks. */}
+          <div data-not-mirrorable>{appCardMirroredElement({ type: 'data-settle-proposal', data: { id: 's1', companyId: 'co-preview', conversationId: 'conv-1', items: [{ recordId: 'task-0000aa', action: 'complete', label: '完了にする', version: 1 }], at: '2026-12-04T00:00:00.000Z' } }, 'm3')}</div>
+        </section>
+        : <section className="mx-auto max-w-xl"><AssistantMessageParts parts={(MANUAL ? manualMessage : message).parts} isStreaming={false} markdown /></section>}
       {received !== null && <p aria-label="受け取った印">{received}</p>}
       {awaited !== null && <p aria-label="受け取った返事待ち">{awaited}</p>}
       {files !== null && <p aria-label="受け取ったファイル">{files}</p>}

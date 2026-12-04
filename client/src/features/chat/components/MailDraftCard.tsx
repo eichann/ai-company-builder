@@ -170,9 +170,11 @@ export const MailDraftCard = memo(function MailDraftCard({ card, outbound = mail
   /** `box`: what the reply box held when ［送る］ was pressed and the saved body it started from (else as drawn now). */
   const failed = (r: Extract<OutboundMailResult, { success: false }>, box: { typed: string; from: string } = { typed: body, from: boxFrom.current }) => {
     if (r.draft) setDraft(r.draft)
+    // Sent, thrown away or being settled elsewhere: no form stays open on it (its buttons would only be refused again).
+    if (r.draft && r.draft.state !== 'draft') setStep('view')
     // The draft changed elsewhere (the AI, another window; Codex review): an untouched box shows the new text, so a second
     // press never sends the old one unseen; the member's own edit is kept and they are told what ［送る］ will send.
-    if (replyBox && r.draft && (r.draft.body ?? '') !== box.from) {
+    if (replyBox && r.draft && r.draft.state === 'draft' && (r.draft.body ?? '') !== box.from) {
       const fresh = r.draft.body ?? ''
       const kept = box.typed !== box.from
       if (!kept) setBody(fresh)
@@ -192,7 +194,15 @@ export const MailDraftCard = memo(function MailDraftCard({ card, outbound = mail
     try {
       const r = await fn()
       if (r.success) onOk(r)
-      else failed(r)
+      // Refused because the draft moved elsewhere (sent, thrown away, being sent — from the consultation or from とまり's
+      // list, stage 2c) without the draft in the answer: the card reads it as the server holds it now, so it never
+      // keeps offering a press on a copy that is no longer true.
+      // (Not a stale edit, VERSION_CONFLICT: taking the newer version under the member's open form would let 保存 replace
+      // a change made elsewhere unseen.)
+      else if (!r.draft && (r.code === 'NOT_DRAFT' || r.code === 'SEND_IN_PROGRESS' || r.code === 'NOT_UNKNOWN')) {
+        const now = await outbound.getOutboundMail(card.companyId, draft.id).catch(() => null)
+        failed(now?.success ? { ...r, draft: now.draft } : r)
+      } else failed(r)
     } finally {
       setBusy(false)
     }
