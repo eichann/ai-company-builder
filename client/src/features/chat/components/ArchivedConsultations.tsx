@@ -77,7 +77,7 @@ export function ArchivedConsultations({ companyId, onOpenSession, onBack }: Prop
       </button>
       <button type="button" aria-label={`「${session.title}」を一覧に戻す`} title="一覧に戻す（開きません）" disabled={restoring === session.id}
         onClick={() => void restore(session)}
-        className="mt-1 inline-flex shrink-0 items-center gap-1 rounded-control px-1.5 py-1 text-caption text-link hover:bg-selected-bg disabled:opacity-40">
+        className="mt-1 inline-flex shrink-0 items-center gap-1 rounded-control px-1.5 py-1 text-caption text-link hover:bg-selected-bg disabled:opacity-disabled">
         <ArrowCounterClockwise size={12} aria-hidden />戻す
       </button>
     </div>
