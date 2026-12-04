@@ -3,7 +3,8 @@
  * plugin's screen is an iframe of the app's page, so it shares the app's session; its CSP holds every request, but
  * not WebRTC (STUN, ICE checks, TURN over UDP and TCP) or a `<link rel=dns-prefetch>` — measured (2026-12-04,
  * Electron 45, `tests/frame-leak-electron.test.ts`): ICE checks carrying the page's own bytes reached a LAN address,
- * TURN over TCP reached a host by name, and a dns-prefetch name reached the resolver. So the app's session sends
+ * TURN over TCP reached a host by name, and a dns-prefetch name reached the resolver (that one is closed app-wide by the
+ * Blink settings, `electron-adapter.ts` `applyBlinkSettings`; a proxy acts only after a lookup). So the app's session sends
  * every connection to the shell's refusing proxy except the web hosts the app's own page loads from (its CSP:
  * `client/index.html`), and every page on it uses WebRTC `disable_non_proxied_udp` (no UDP; its TCP goes to that
  * proxy). Loopback is never proxied by Chromium (the app's dev server and chat server stay direct).

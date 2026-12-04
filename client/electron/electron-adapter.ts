@@ -462,6 +462,25 @@ export function guardEverySession(page: AppPage): void {
 }
 
 /**
+ * The app's Blink settings, for every page of every session (Chromium hands the switch to each renderer
+ * process, a plugin frame's and a document view's too). The ONE place the `blink-settings` switch is
+ * written: Chromium keeps only the last value of a switch, so a second `appendSwitch('blink-settings', …)`
+ * elsewhere would silently drop these (tests/blink-settings-one-place.test.ts). Add a setting here, to the list.
+ *
+ * `dnsPrefetchingEnabled=false`: no page can make the system resolver look up a name of its choosing
+ * through a DNS prefetch (`<link rel=dns-prefetch>` by any route, in the HTML or by script — measured; a
+ * `Link:` header's and an anchor's prefetch check the same setting in Blink's source). A session proxy,
+ * the CSP or `X-DNS-Prefetch-Control: off` stop none of them (plugin-frame.md "What leaves the computer",
+ * measured by tests/frame-leak-electron.test.ts with and without this switch). A hint only: pages load
+ * the same; the in-app browser window loses the prefetch's head start (agent-browser.md "DNS prefetch").
+ * Before `app.whenReady()` (main.ts), so the first renderer already has it.
+ */
+export const BLINK_SETTINGS: readonly string[] = ['dnsPrefetchingEnabled=false']
+export function applyBlinkSettings(): void {
+  app.commandLine.appendSwitch('blink-settings', BLINK_SETTINGS.join(','))
+}
+
+/**
  * Register the app's schemes (must run before app.whenReady(); Electron takes
  * one list): local-file://, acb-media:// (a company video in the editor,
  * files-and-editor.md "Videos"), acb-plugin:// (a plugin's screen,

@@ -25,7 +25,7 @@ import { readCliVersionOutput } from './agents/codex-version'
 import { killAgentProcess, spawnAgentProcess } from './agents/process'
 import { createClaudeCli } from './services/claude-cli'
 import { createClaudeSignIn } from './services/claude-sign-in'
-import { closeAppSessionExits, createAppPages, createBroadcastPort, createChatWindowHost, createMainWindowHost, createMessageBoxHost, desktopShell, guardEverySession, receiveAppLinks, secretBox, registerLocalFileScheme, serveLocalFiles } from './electron-adapter'
+import { applyBlinkSettings, closeAppSessionExits, createAppPages, createBroadcastPort, createChatWindowHost, createMainWindowHost, createMessageBoxHost, desktopShell, guardEverySession, receiveAppLinks, secretBox, registerLocalFileScheme, serveLocalFiles } from './electron-adapter'
 import { createDocViewShell, createDrivePlayerShell } from './doc-view'
 import { createDocFrames } from './features/doc-frames/protocol'
 import { createDocViews } from './features/doc-frames/views'
@@ -296,13 +296,16 @@ let chatServerInfo: { port: number; authToken: string } | null = null
 // Running chat turns (automatic sync waits while the AI works); set once the server started.
 let chatTurns: ({ runningCount(): number; isBusy(appSessionId: string): boolean } & StoppableTurns) | null = null
 
+// No page may make the resolver look up a name (DNS prefetch), app-wide; before the first renderer
+// (electron-adapter.ts applyBlinkSettings, plugin-frame.md "What leaves the computer").
+applyBlinkSettings()
 // local-file:// (images etc. from the company folder); the scheme must be
 // registered before app.whenReady().
 registerLocalFileScheme()
 // Web permissions: only what the app's own page uses (permission-policy.ts),
 // on every session, before any window exists.
 guardEverySession(appPages.page())
-// What a page's CSP does not hold on the app's session (WebRTC, DNS prefetch): closed before any window exists
+// What a page's CSP does not hold on the app's session (WebRTC; DNS prefetch is applyBlinkSettings' above): closed before any window exists
 // (app-session-exits.ts, plugin-frame.md "What leaves the computer"). A plugin's screen is served only once closed.
 const appSessionExitsClosed = closeAppSessionExits({ refusingProxy: startRefusingProxy })
 

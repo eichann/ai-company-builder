@@ -88,7 +88,8 @@ carrying a secret in its user name reached a local listener). Each document is s
   fails still counts; names, because Chromium never proxies a loopback address), plus a UDP
   socket for STUN. With the view as built: 0 connections and 0 datagrams for fetch, XHR,
   WebSocket, beacon, web image / script / stylesheet, the page's own navigation to the web,
-  `<link rel=preconnect|preload|prefetch|dns-prefetch>`, STUN and TURN
+  `<link rel=preconnect|preload|prefetch|dns-prefetch>` (no connection; a dns-prefetch *lookup* is another
+  matter, see "DNS" below), STUN and TURN
   over TCP (with a secret in its user name). Guards removed (2026-11-22, Electron 45):
 
   | Removed | What connected |
@@ -766,13 +767,15 @@ hosts, and nothing else):
 - **Load**: a document can spin the CPU while shown (its own process; A2 unloads hidden tabs and
   has ［止める］). There is no per-view memory limit in Electron.
 - **DNS**: a name the page makes Chromium resolve reaches the system's resolver (the proxy carries
-  the connections only). Measured in a session with the same guards (`frame-leak-electron.test.ts`, its room
-  prototype, with a DNS-over-HTTPS catcher, 2026-12-04): a `<link rel=dns-prefetch>` name — by any of 25 script
-  routes or in the HTML itself — and the TURN / STUN server names of an `RTCPeerConnection` **are** looked up;
-  `X-DNS-Prefetch-Control: off` (sent with every answer) does **not** stop link prefetch, nor does any session
-  proxy or Electron setting (plugin-frame.md "What leaves the computer"). The guard measured to close those routes
-  (`tests/frame-leak-harness/dns-guard.ts`) needs a preload, Trusted Types and HTML without `<link>`, so it does not
-  fit documents (inline scripts, their own stylesheets): not applied here.
+  the connections only). **DNS prefetch is closed app-wide** by the app's Blink settings
+  (`electron-adapter.ts` `applyBlinkSettings`, `dnsPrefetchingEnabled=false`, 2026-12-04): measured in a session
+  with the same guards (`frame-leak-electron.test.ts`, its room prototype, with a DNS-over-HTTPS catcher), a
+  `<link rel=dns-prefetch>` name — by any of 27 script routes or in the HTML itself — is looked up without the
+  setting and not with it; `X-DNS-Prefetch-Control: off` (sent with every answer) does not stop link prefetch on
+  its own. Documents keep their `<link>` tags and inline scripts unchanged (plugin-frame.md "What leaves the
+  computer"). **Not protected**: the TURN / STUN server names of an `RTCPeerConnection` are still looked up — the
+  document view has no preload to take WebRTC away (a preload doing so needs `nodeIntegrationInSubFrames: true`,
+  measured: a `srcdoc` child's script otherwise keeps it).
 - **Loopback**: Chromium never sends a loopback address through a proxy (seen for 「ブラウザ操作」's
   TURN, `agent-browser.md`; the A1 iframe's TURN to `127.0.0.1` connected too), so a document's
   TURN over TCP — or a preconnect — to `127.0.0.1:<port>` may connect directly to a program

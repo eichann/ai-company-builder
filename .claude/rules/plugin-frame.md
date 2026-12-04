@@ -79,44 +79,50 @@ popups, forms, top and own navigation; service workers throw. `<link rel=preconn
 (its network hints handler only emits the session's `preconnect` event). Not observed even without any guard (the
 positive control): ICE over TCP to a page-named candidate, and an mDNS query for a page-named `.local` candidate.
 
-**Not protected (honestly), measured**: (1) **DNS** — a `<link rel=dns-prefetch>` name and the TURN / STUN server
-names of an `RTCPeerConnection` are looked up by Chromium's resolver (the proxy and the WebRTC policy apply after
-the lookup; no CSP directive or Electron setting stops either), so a page can put bytes into names that the
-system's resolver sends out to the name's own DNS server. (2) **Loopback** — TURN over TCP to 127.0.0.1 / ::1
-connects directly (Chromium never proxies loopback): it reaches a program listening on this computer only. Taking
-the WebRTC constructors away before the page's scripts (a preload's `executeInMainWorld`) closes the TURN / STUN
-names and loopback, but an iframe of the app's page gets no preload of its own; closing them for plugins means
-moving the frame to a view of its own (the room of 「自分専用の画面」). The test pins the looked-up names to exactly
-these, so a new path (or one that closed) shows.
+**DNS prefetch is closed app-wide (2026-12-04, Electron 45.2.1)**: `electron-adapter.ts` `applyBlinkSettings` (called
+in `main.ts` before `app.whenReady()`) sets `--blink-settings=dnsPrefetchingEnabled=false`, which Chromium hands to
+every renderer process (the plugin frame's, a document view's, the browser window's). Blink checks that setting before
+every DNS prefetch (`<link rel=dns-prefetch>`; a `Link:` header's and an anchor's go through the same check in
+Blink's source, not measured here). Measured with and without it (`frame-leak-electron.test.ts` "DNS routes"):
+without it, 27 ways for a script to get a link element into its document
+(createElement / createElementNS, an XML document's root, `rel` set after insertion by setAttribute / relList / the
+attribute node, another document's element adopted, innerHTML / insertAdjacentHTML / outerHTML (also upper case, also
+with the page's built-ins replaced), an HTML or XML document's innerHTML, a shadow root's innerHTML or child, DOMParser
+HTML and XML, createContextualFragment, setHTMLUnsafe, parseHTMLUnsafe, XSLT, a customized built-in `link`, an
+iframe's `srcdoc`, a link inserted and removed in the same task — so no MutationObserver can catch it) plus a link in
+the delivered HTML each made the resolver look up the page's name — in the plugin frame and in a view with the HTML
+viewer's guards alike, whatever the session proxy and despite `X-DNS-Prefetch-Control: off` (measured 2026-12-04;
+the test's control run now repeats it on a session without guards) —; with it, none did in the plugin frame, the
+room or that session (each route checked to have made its link) — also
+after the web preferences changed (theme, zoom, throttling). Navigations a page starts (anchor click, meta refresh,
+`location`, `window.open`) looked nothing up in the frame or the room; speculation rules nothing even unguarded.
+**Keep the switch written in that one place** (Chromium keeps only the last `blink-settings` value: a second
+`appendSwitch('blink-settings', …)` would silently drop it; `tests/blink-settings-one-place.test.ts`). Nothing is asked
+of plugin pages: `<link rel=stylesheet>`, Trusted Types policies of their libraries and innerHTML work as before. (A
+page-side guard was prototyped first — no `<link>` in the HTML, Trusted Types, a preload — and dropped: it cost those
+freedoms and was a list of known routes.) Not measured on Windows or Linux (the test runs on macOS).
 
-**DNS, measured further (stage 5-0, 2026-12-04, Electron 45.2.1; `frame-leak-electron.test.ts` "DNS routes")**:
-25 ways for a script to get a link element into its document (createElement / createElementNS, an XML document's
-root from `createDocument`, `rel` set after insertion by setAttribute / relList / the attribute node, another
-document's element adopted, innerHTML / insertAdjacentHTML / outerHTML (also upper case, also with the page's
-built-ins replaced), an HTML document's or an XML document's innerHTML (`<h:link xmlns:h=…xhtml>`), a shadow
-root's innerHTML or child, DOMParser HTML and XML, createContextualFragment, setHTMLUnsafe, parseHTMLUnsafe, XSLT,
-a customized built-in `link`, an iframe's `srcdoc`) plus a link in the delivered HTML each made the resolver look
-up the page's name — **in today's plugin frame and in a view with the HTML viewer's guards alike**. Nothing
-outside the page stops it: no session proxy (PAC, fixed http, socks5, `<-loopback>` not bypassed, direct), not
-`X-DNS-Prefetch-Control: off` (Blink checks it for anchors only; anchors, `<link rel=preconnect>`,
-`attributionsrc` and `<meta http-equiv=Link>` looked nothing up), and Electron 45 has no command-line switch or
-per-session setting for it (Blink's `dnsPrefetchingEnabled` web preference is not exposed; `configureHostResolver`
-is app-wide). A guard that closes these 25 routes exists only inside the page (`tests/frame-leak-harness/dns-guard.ts`,
-a prototype for the member-screen room; each of its three parts is needed, tested by leaving it out): no `<link`
-or frame tag in the delivered HTML, Trusted Types with only a `default` policy that refuses such markup (also
-prefixed), and a preload that refuses creating those elements. It is a list of the routes we know: a new DOM
-feature in a Chromium update can open another, which is why the test pins the leaking routes. It needs a preload
-and HTML without links, so it is **not applied to plugin frames** (an iframe gets no preload; plugins ship
-`<link rel=stylesheet>`) — plugins stay accepted (div-signed) until they move to a view of their own.
+**Not protected (honestly), measured**: (1) **WebRTC's server names** — the TURN / STUN server names of an
+`RTCPeerConnection` are looked up by Chromium's resolver (the proxy and the WebRTC policy apply after the lookup; no
+CSP directive stops it — CSP `webrtc 'block'` had no effect in Chromium 156, a one-off check 2026-12-04, not in the test), so a page can put bytes
+into names that the system's resolver sends out to the name's own DNS server. (2) **Loopback** — TURN over TCP to
+127.0.0.1 / ::1 connects directly (Chromium never proxies loopback): it reaches a program listening on this computer
+only. Taking the WebRTC constructors away before the page's scripts (a preload's `executeInMainWorld`) closes both, but
+the plugin iframe has no preload of its own (giving it the main window's would put the app's bridge in reach); closing
+them for plugins means moving the frame to a view of its own (the room of 「自分専用の画面」). A view doing so needs
+`nodeIntegrationInSubFrames: true` so the preload runs in child frames too (measured: a `srcdoc` child's own script
+otherwise keeps `RTCPeerConnection` and its TURN name is looked up), with any bridge exposed to the main frame only.
+The test pins the looked-up names to exactly these, so a new path (or one that closed) shows.
 
 Tests: `client/tests/frame-leak-electron.test.ts` (real Electron, `tests/frame-leak-harness/main.ts`: the real
-`acb-plugin://` server and CSP in an iframe as `PluginFrame` makes it, the app's web preferences and window guards;
-catchers by name through `host-rules`, by loopback and LAN address, UDP, the mDNS group, and a DNS-over-HTTPS
-server the resolver is pointed at, with a positive control per session; macOS half of CI) — each part
+`acb-plugin://` server and CSP in an iframe as `PluginFrame` makes it, the app's web preferences, window guards and
+Blink settings; catchers by name through `host-rules`, by loopback and LAN address, UDP, the mDNS group, and a
+DNS-over-HTTPS server the resolver is pointed at, with a positive control per session; macOS half of CI) — each part
 mutation-checked, with a positive control (the same page on a session without guards reaches the UDP and TCP
-catchers and the resolver): without the WebRTC policy, UDP to every address; without the proxy, TURN over TCP by name;
-without the wait, the page served before the proxy. The same file measures the room prototype (see
-「自分専用の画面」): loopback at most, the same DNS names; without WebRTC constructors, only the dns-prefetch name.
+catchers and the resolver; a second, short run without the Blink settings looks up every DNS route's name): without
+the WebRTC policy, UDP to every address; without the proxy, TURN over TCP by name; without the wait, the page served
+before the proxy; without the Blink settings, every DNS route. The same file measures the room prototype (see
+「自分専用の画面」): loopback at most and WebRTC's names; without WebRTC constructors, nothing.
 
 ## `acb-plugin://<id>/<version>/ui/<file>`
 
