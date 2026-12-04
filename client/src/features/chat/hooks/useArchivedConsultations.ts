@@ -91,7 +91,7 @@ export function useArchivedSearch(companyId: string, query: string): ArchivedSea
 // The newest put away and how many (`<limit>` or `linked`), and the copies kept aside.
 const lists = archiveReadStore<ArchivedList>((companyId, arg) => getArchivedChatSessions(companyId, { limit: Number(arg) || 0 }), ARCHIVE_LIST_WAIT_MS)
 // A record's 「つながっているもの」 is mounted with the app: its archive read waits well past startup.
-const linkedLists = archiveReadStore<ArchivedList>(companyId => getArchivedChatSessions(companyId, { limit: 2_000, linked: true }), ARCHIVE_LINKED_WAIT_MS)
+const linkedLists = archiveReadStore<ArchivedList>(companyId => getArchivedChatSessions(companyId, { limit: 100_000, linked: true }), ARCHIVE_LINKED_WAIT_MS)
 const previous = archiveReadStore<ReadonlyArray<{ key: string; summary: ChatSessionSummary }>>(companyId => getPreviousChatVersions(companyId).catch(() => []), 0)
 
 /** 「しまったもの」: the newest `limit` put away, how many, and the last sweep (null while unread or on failure). */

@@ -637,12 +637,14 @@ request / status shapes and their checks, `closeStopsTheAI`), the window registr
     window (each pane reports its tabs on `chatHistory:holding` with a page id — a reload's old panes hold nothing; a
     destroyed sender holds nothing), shown in a consultation window (the window registry), an AI turn / run in it
     (`aiTurnClaims`), a chat request preparing or running (`chatTurns.isBusy`), とまり's hand-off to it queued / working /
-    needs-you (`features/tomari/archive-use.ts`; unreadable → kept), 「伝える」's words waiting for it
+    needs-you (`features/tomari/archive-use.ts`; unreadable or put back from its backup → kept), 「伝える」's words waiting for it
     (`relayMouth.waitsFor`). Until main has wired these, everything counts as in use. When: an **app-started** one
     (`isAppStarted` in `chat-history-summary.ts` — every user message `appSent`, the first the app's automatic start,
     no steer, no draft — or one とまり handed; unsure → the member's rule) **10 s after no tab holds it**; the member's
     (a Skill's ［実行］ included, owner decision 2) **14 days after `updatedAt`** (owner decision 6; a time in the
-    future never counts). The **sweep** runs a minute after start and every 6 hours, only for companies a pane has
+    future never counts). One the member **brought back** (［戻す］, or opened from the archive: `broughtBack`) follows
+    the member's rule for 14 days from then, whoever started it (kept in memory: after a restart the usual rules apply,
+    and opening it brings it back again). The **sweep** runs a minute after start and every 6 hours, only for companies a pane has
     reported on (what their tabs hold is known), 200 at a time with 5 s between, waiting while a turn runs; stopping
     anywhere loses nothing (each move is whole) and the next sweep goes on. **One `chatHistory:changed { kind:
     'archive' }` per batch** (the list re-reads once: chatSummariesStore), never one per consultation.
@@ -650,7 +652,8 @@ request / status shapes and their checks, `closeStopsTheAI`), the window registr
     never on the startup path) opens `components/ArchivedConsultations.tsx` in the list's place: the search box first
     (focused), the newest 50 and 「もっと見る」, ［戻す］ (`chatHistory:restore`, not opened), a row opens it (and it comes
     back), and 「前の版」 — copies kept aside in `displaced/` (`chatHistory:previousVersions`): pressing one brings it
-    back as **a consultation of its own** (new id, 「…（前の版）」, no topic or links: the live one keeps the 件;
+    back as **a consultation of its own** (new id, 「…（前の版）」, no topic, links or AI session — its turns never continue
+    the live one's — the live one keeps the 件; the bottom row shows while only 前の版 are there too;
     `chatHistory:restorePrevious`, the kept copy removed once the live write is on disk). The last sweep's one line
     「終わった相談 N 件をしまいました（検索で出ます）」 shows under the count until closed (remembered per company in
     localStorage). A record's 「つながっているもの」 lists the archived ones linked to it too (`archivedList { linked }`,

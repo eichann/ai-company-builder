@@ -89,6 +89,11 @@ export function createAutoArchive(deps: AutoArchiveDeps) {
   const pages = new Map<string, string>()
   /** Companies a pane reported on: only those are swept (what their tabs hold is known). */
   const known = new Set<string>()
+  /**
+   * `<company>\u0000<id>` → when the member brought it back (［戻す］, opening it): from then on it follows the member's
+   * rule, 14 days from then, whoever started it (in memory: after a restart the usual rules apply again).
+   */
+  const broughtBack = new Map<string, number>()
   /** `<company>\u0000<id>` → when it stopped being held. */
   const released = new Map<string, number>()
   const notices = new Map<string, SweepNotice>()
@@ -136,7 +141,9 @@ export function createAutoArchive(deps: AutoArchiveDeps) {
 
   /** Its time has come: app-started at once, the member's after 14 days unchanged (never from a time in the future). */
   function due(companyId: string, session: ChatSession, at: number): boolean {
-    if (appStarted(companyId, session)) return true
+    const back = broughtBack.get(`${companyId}\u0000${session.id}`)
+    if (back !== undefined && at - back < MEMBER_UNTOUCHED_MS) return false
+    if (back === undefined && appStarted(companyId, session)) return true
     // A time in the future is younger than 14 days by this count too.
     const changed = Date.parse(session.updatedAt)
     return Number.isFinite(changed) && at - changed >= MEMBER_UNTOUCHED_MS
@@ -214,7 +221,7 @@ export function createAutoArchive(deps: AutoArchiveDeps) {
       const live = new Map(deps.history.list(companyId).map(s => [s.id, s]))
       const ready = ids.filter(id => {
         const session = live.get(id)
-        return !!session && appStarted(companyId, session) && keptBecause(companyId, session) === null
+        return !!session && appStarted(companyId, session) && due(companyId, session, at) && keptBecause(companyId, session) === null
       })
       try { await move(companyId, ready.slice(0, SWEEP_BATCH)) } catch (error) { log.warn('[chat-history] Put-away deferred:', error instanceof Error ? error.message : error) }
     }
@@ -256,6 +263,9 @@ export function createAutoArchive(deps: AutoArchiveDeps) {
       }
       scheduleRelease()
     },
+
+    /** The member brought it back (［戻す］, opening it from 「しまったもの」): not put away again for 14 days. */
+    broughtBack(companyId: string, sessionId: string): void { broughtBack.set(`${companyId}\u0000${sessionId}`, now()) },
 
     /** The last sweep that put something away in this company (null when none since the app started). */
     lastSweep: (companyId: string): SweepNotice | null => notices.get(companyId) ?? null,

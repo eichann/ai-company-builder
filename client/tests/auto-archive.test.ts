@@ -161,15 +161,19 @@ test('とまり\'s hand-off counts as app-started; unsure whether とまり star
   assert.equal(await auto.sweep(company), 1)
   assert.deepEqual(live(), [])
   // The facts from とまり's file: underway = queued / working / needsYou.
-  const read = tomariConsultationUse(() => ({ state: { requests: [{ handoff: { sessionId: 'w', status: 'working' } }, { handoff: { sessionId: 'f', status: 'finished' } }, { handoff: null }] } }))
+  const read = tomariConsultationUse(() => ({ health: 'ok', state: { requests: [{ handoff: { sessionId: 'w', status: 'working' } }, { handoff: { sessionId: 'f', status: 'finished' } }, { handoff: null }] } }))
   assert.equal(read.tomariWorking(company, 'w'), true)
   assert.equal(read.tomariWorking(company, 'f'), false)
   assert.equal(read.tomariStarted(company, 'f'), true)
   assert.throws(() => tomariConsultationUse(() => null).tomariWorking(company, 'w'))
+  // Put back from its backup (it may lack the newest hand-off) or unreadable: unsure too.
+  for (const health of ['restored', 'unreadable'] as const) {
+    assert.throws(() => tomariConsultationUse(() => ({ health, state: { requests: [] } })).tomariWorking(company, 'w'))
+  }
 })
 
 test('an app-started consultation goes 10 s after its tab let it go, not before; held again meanwhile, it stays', async t => {
-  const { store, tick, hold, live, notices } = fixture(t, [appStarted('a'), appStarted('b'), appStarted('c'), appStarted('d'), member('m', DAY)], undefined, 'manual')
+  const { auto, store, tick, hold, live, notices } = fixture(t, [appStarted('a'), appStarted('b'), appStarted('c'), appStarted('d'), member('m', DAY)], undefined, 'manual')
   hold('a', 'b', 'c', 'd')
   await tick(60 * 60_000)
   assert.deepEqual(live(), ['a', 'b', 'c', 'd', 'm'], 'held: never put away')
@@ -198,6 +202,11 @@ test('an app-started consultation goes 10 s after its tab let it go, not before;
   await tick(APP_STARTED_AFTER_MS)
   assert.deepEqual(live(), ['b', 'm'])
   assert.ok(store.get(company, 'a'))
+  // Brought back by the member (opened from 「しまったもの」): its tab closing does not put it away again.
+  auto.broughtBack(company, 'b')
+  hold()
+  await tick(APP_STARTED_AFTER_MS)
+  assert.deepEqual(live(), ['b', 'm'])
 })
 
 test('a page reloaded: what its panes held before is let go (the new page says what it holds)', async t => {
@@ -280,8 +289,10 @@ test('「しまったもの」: ［戻す］ brings one back to the list; the li
   assert.equal(await store.restore(company, 'older'), 'restored')
   assert.deepEqual(live(), ['older'])
   assert.equal((await store.archivedList(company, { limit: 10 })).total, 1)
-  // Back in the list, it waits 14 days again from its last change — which is old: the next sweep takes it again.
-  assert.equal(await auto.sweep(company), 1)
+  // The member asked for it back: not put away again for 14 days (main tells the rules: `broughtBack`).
+  auto.broughtBack(company, 'older')
+  assert.equal(await auto.sweep(company), 0)
+  assert.deepEqual(live(), ['older'])
 })
 
 test('a record\'s 「つながっているもの」 lists the archived ones linked to records', async t => {
@@ -309,17 +320,20 @@ test('「（前の版）」: a copy kept aside comes back as a consultation of i
   await store.flush()
   // An archived copy that differed from the live one (a bring-back cut short), kept aside by the check after startup.
   const disk = new ArchiveDisk(dir, company, () => {})
-  const older = member('a', 9 * DAY, { title: '古い版の題', topicRecordId: 'task-0000aa' })
+  const older = member('a', 9 * DAY, { title: '古い版の題', topicRecordId: 'task-0000aa', claudeSessionId: 'claude-session-of-a' })
   disk.placeSync(await disk.writeTemporary({ v: 1, gen: 'old', archivedAt: iso(NOW), session: older }, 'op'), older)
   await store.reconcileArchive(company)
   const previous = await store.previousVersions(company)
   assert.equal(previous.length, 1)
+  // Nothing else put away: the list still offers the screen that holds it.
+  assert.deepEqual(await store.archivedList(company, { limit: 0 }), { items: [], total: 0, previous: 1 })
   assert.equal(previous[0].summary.title, '古い版の題')
   const id = await store.restorePrevious(company, previous[0].key)
   assert.ok(id && id !== 'a')
   const copy = store.get(company, id!)!
   assert.equal(copy.title, '古い版の題（前の版）')
   assert.equal(copy.topicRecordId, undefined, 'the live one keeps the 件')
+  assert.equal(copy.claudeSessionId, undefined, 'its next turn does not continue the live one\'s AI conversation')
   assert.equal(store.get(company, 'a')!.topicRecordId, 'task-0000aa')
   assert.deepEqual(await store.previousVersions(company), [])
   assert.equal(fs.readdirSync(path.join(dir, company, 'archive', 'displaced')).length, 0)

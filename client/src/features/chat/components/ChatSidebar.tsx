@@ -433,7 +433,7 @@ export function ChatSidebar({ companyId, tabs, activeTabId, onSelectTab, onOpenS
         className="mt-2 w-full rounded-control border border-gray-300 dark:border-zinc-700 bg-white dark:bg-zinc-800 px-3 py-2 text-xs font-medium text-gray-600 dark:text-zinc-300 hover:bg-gray-100 dark:hover:bg-zinc-700 focus-visible:outline-focus-ring">
         続きを読み込む<span className="ml-1 font-normal text-gray-500">（残り{remaining}件）</span>
       </button>}
-      {!searching && archived && archived.total > 0 && <button type="button" data-archived-open onClick={() => setArchivedOpen(true)}
+      {!searching && archived && (archived.total > 0 || archived.previous > 0) && <button type="button" data-archived-open onClick={() => setArchivedOpen(true)}
         title="終わった相談です。検索で探せて、開くと一覧に戻ります"
         className="mt-3 flex w-full items-center gap-1.5 rounded-control px-2 py-1.5 text-left text-small text-text-muted hover:bg-surface-sunken focus-visible:outline-focus-ring">
         <Archive size={13} aria-hidden className="shrink-0" />しまったもの（{archived.total}件）

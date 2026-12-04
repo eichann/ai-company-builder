@@ -17,7 +17,7 @@ export interface ChatHistoryDeps {
   handoffs: HandoffService
   window: WindowPort
   /** Putting consultations away by themselves: what the panes hold, and the last sweep's notice. */
-  autoArchive?: Pick<AutoArchive, 'holding' | 'lastSweep'>
+  autoArchive?: Pick<AutoArchive, 'holding' | 'lastSweep' | 'broughtBack'>
 }
 
 export interface ChatHistoryEvents {
@@ -41,7 +41,7 @@ export function registerChatHistoryIpc(ipc: IpcRegistrar, { history, handoffs, w
   // A page reads a conversation to open it: one put away comes back to the live list (archive memo, decision 1).
   ipc.handle('chatHistory:getSession', (_, companyId: string, sessionId: string) => {
     const opened = history.open(companyId, sessionId)
-    if (opened?.restored) broadcastChatHistoryChanged({ companyId, kind: 'restore' })
+    if (opened?.restored) { autoArchive?.broughtBack(companyId, sessionId); broadcastChatHistoryChanged({ companyId, kind: 'restore' }) }
     return opened?.session ?? null
   })
   // The receipt, not the stored session: sending the whole conversation back on
@@ -95,13 +95,13 @@ export function registerChatHistoryIpc(ipc: IpcRegistrar, { history, handoffs, w
   // the last sweep's one-line notice.
   ipc.handle('chatHistory:archivedList', async (_, companyId: string, options: { limit?: unknown; linked?: unknown }) => {
     const limit = typeof options?.limit === 'number' && Number.isFinite(options.limit) ? options.limit : 50
-    const { items, total } = await history.archivedList(companyId, { limit, linked: options?.linked === true })
-    return { items, total, lastSweep: autoArchive?.lastSweep(companyId) ?? null }
+    const { items, total, previous } = await history.archivedList(companyId, { limit, linked: options?.linked === true })
+    return { items, total, previous, lastSweep: autoArchive?.lastSweep(companyId) ?? null }
   })
   // ［戻す］: back to the live list without opening it.
   ipc.handle('chatHistory:restore', async (_, companyId: string, sessionId: string) => {
     const result = await history.restore(companyId, sessionId)
-    if (result === 'restored') broadcastChatHistoryChanged({ companyId, kind: 'restore' })
+    if (result === 'restored') { autoArchive?.broughtBack(companyId, sessionId); broadcastChatHistoryChanged({ companyId, kind: 'restore' }) }
     return result
   })
   ipc.handle('chatHistory:previousVersions', (_, companyId: string) => history.previousVersions(companyId))

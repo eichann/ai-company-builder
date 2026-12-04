@@ -446,7 +446,7 @@ installElectronAPI({
   getArchivedChatSessionsAbout: async () => [],
   archiveChatSessions: async () => [],
   getArchivedChatSessions: async (_company: string, options: { limit: number }) =>
-    ({ items: archivedHere.slice(0, options.limit), total: archivedHere.length, lastSweep: archiveOn ? { id: 'sweep-1', moved: 3 } : null }),
+    ({ items: archivedHere.slice(0, options.limit), total: archivedHere.length, previous: archiveOn && !archiveCalls.previous.length ? 1 : 0, lastSweep: archiveOn ? { id: 'sweep-1', moved: 3 } : null }),
   getPreviousChatVersions: async () => archiveOn && !archiveCalls.previous.length
     ? [{ key: 'arch-9-1700000000000', summary: { id: 'arch-9', companyId: 'preview-company', title: '古い見積', messageCount: 2, sent: true, preview: '', createdAt: archivedAt(50), updatedAt: archivedAt(50), archived: true as const } }] : [],
   restoreChatSession: async (_company: string, id: string) => bringBack(id) ? 'restored' as const : 'missing' as const,

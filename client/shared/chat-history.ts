@@ -188,6 +188,8 @@ export interface ArchivedSearchResult {
 export interface ArchivedList {
   items: ChatSessionSummary[]
   total: number
+  /** Copies kept aside (「前の版」), shown on the same screen. */
+  previous: number
   lastSweep: { id: string; moved: number } | null
 }
 

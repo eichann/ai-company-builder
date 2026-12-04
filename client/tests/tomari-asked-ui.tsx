@@ -96,7 +96,7 @@ installElectronAPI({
   searchArchivedChatSessions: async () => ({ hits: [], total: 0, complete: true }),
   getArchivedChatSessionsAbout: async () => [],
   archiveChatSessions: async () => [],
-  getArchivedChatSessions: async () => ({ items: [], total: 0, lastSweep: null }),
+  getArchivedChatSessions: async () => ({ items: [], total: 0, previous: 0, lastSweep: null }),
   getPreviousChatVersions: async () => [],
   restoreChatSession: async () => 'missing' as const,
   restorePreviousChatVersion: async () => null,

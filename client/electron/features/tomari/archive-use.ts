@@ -8,10 +8,11 @@ import type { TomariHandoffStatus } from '../../../shared/tomari-requests'
 const TOMARI_UNDERWAY: ReadonlySet<TomariHandoffStatus> = new Set(['queued', 'working', 'needsYou'])
 
 /** The とまり facts, from the signed-in member's とまり (null: it cannot be read now → unsure, so both throw). */
-export function tomariConsultationUse(read: (companyId: string) => { state: { requests: ReadonlyArray<{ handoff?: { sessionId: string; status: TomariHandoffStatus } | null }> } } | null): Pick<ConsultationUse, 'tomariWorking' | 'tomariStarted'> {
+export function tomariConsultationUse(read: (companyId: string) => { health: 'ok' | 'restored' | 'unreadable'; state: { requests: ReadonlyArray<{ handoff?: { sessionId: string; status: TomariHandoffStatus } | null }> } } | null): Pick<ConsultationUse, 'tomariWorking' | 'tomariStarted'> {
   const handoffs = (companyId: string) => {
     const view = read(companyId)
-    if (!view) throw new Error('とまりの記録を読めません。')
+    // Put back from its backup or unreadable: it may lack the newest hand-off (as `startedByTomariAnywhere` counts it).
+    if (!view || view.health !== 'ok') throw new Error('とまりの記録を読めません。')
     return view.state.requests.flatMap(r => r.handoff ? [r.handoff] : [])
   }
   return {
