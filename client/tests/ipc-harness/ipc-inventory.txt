@@ -352,6 +352,7 @@ contract.invoke tomari:asked
 contract.invoke tomari:cardAnswered
 contract.invoke tomari:clearAsked
 contract.invoke tomari:continue
+contract.invoke tomari:finish
 contract.invoke tomari:forgetAll
 contract.invoke tomari:forgetMemoLine
 contract.invoke tomari:getSession
@@ -744,6 +745,7 @@ contract.type ElectronAPI.pauseJob = pauseJob: Invoke<'jobs:pause'>
 contract.type ElectronAPI.playDocViewDriveVideo = playDocViewDriveVideo: Invoke<'docView:playDriveVideo'>
 contract.type ElectronAPI.playDocViewLinkedVideo = playDocViewLinkedVideo: Invoke<'docView:playLinkedVideo'>
 contract.type ElectronAPI.pressRelayCard = pressRelayCard: Invoke<'relay:press'>
+contract.type ElectronAPI.pressTomariFinish = pressTomariFinish: Invoke<'tomari:finish'>
 contract.type ElectronAPI.publishSkill = publishSkill: Invoke<'skills:publish'>
 contract.type ElectronAPI.publishSkillToCompany = publishSkillToCompany: Invoke<'skillShelf:publish'>
 contract.type ElectronAPI.readAfterMeeting = readAfterMeeting: Invoke<'afterMeeting:read'>
@@ -1330,6 +1332,7 @@ contract.type IpcInvokeChannels.'tomari:asked' = 'tomari:asked': { args: [compan
 contract.type IpcInvokeChannels.'tomari:cardAnswered' = 'tomari:cardAnswered': { args: [companyId: string, cardId: string]; result: boolean }
 contract.type IpcInvokeChannels.'tomari:clearAsked' = 'tomari:clearAsked': { args: [companyId: string, requestId: string]; result: boolean }
 contract.type IpcInvokeChannels.'tomari:continue' = 'tomari:continue': { args: [companyId: string, conversationId: string]; result: boolean }
+contract.type IpcInvokeChannels.'tomari:finish' = 'tomari:finish': { args: [companyId: string, groupId: string, action: 'start' | 'cancel', seen: string[], markId: string]; result: TomariFinishPressResult }
 contract.type IpcInvokeChannels.'tomari:forgetAll' = 'tomari:forgetAll': { args: [companyId: string, conversationId: string]; result: TomariScreenView | null }
 contract.type IpcInvokeChannels.'tomari:forgetMemoLine' = 'tomari:forgetMemoLine': { args: [companyId: string, lineId: string]; result: TomariScreenView | null }
 contract.type IpcInvokeChannels.'tomari:getSession' = 'tomari:getSession': { args: [companyId: string, conversationId: string]; result: ChatSession | null }
@@ -1768,6 +1771,7 @@ main.handle tomari:asked @ features/tomari/asked-ipc.ts (companyId)
 main.handle tomari:cardAnswered @ features/tomari/asked-ipc.ts (companyId, cardId)
 main.handle tomari:clearAsked @ features/tomari/asked-ipc.ts (companyId, requestId)
 main.handle tomari:continue @ features/tomari/conversation-ipc.ts (companyId, conversationId)
+main.handle tomari:finish @ features/tomari/asked-ipc.ts (companyId, groupId, action, seen, markId)
 main.handle tomari:forgetAll @ features/tomari/conversation-ipc.ts (companyId, conversationId)
 main.handle tomari:forgetMemoLine @ features/tomari/conversation-ipc.ts (companyId, lineId)
 main.handle tomari:getSession @ features/tomari/conversation-ipc.ts (companyId, conversationId)
@@ -2352,6 +2356,8 @@ preload playDocViewLinkedVideo -> invoke docView:playLinkedVideo($0, $1)
 preload playDocViewLinkedVideo : (viewId: number, videoLink: number) => Promise<void>
 preload pressRelayCard -> invoke relay:press($0, $1, $2, $3)
 preload pressRelayCard : (relayId: string, companyId: string, sourceSessionId: string, markId: string) => Promise<RelayCardAnswer>
+preload pressTomariFinish -> invoke tomari:finish($0, $1, $2, $3, $4)
+preload pressTomariFinish : (companyId: string, groupId: string, action: "start" | "cancel", seen: string[], markId: string) => Promise<TomariFinishPressResult>
 preload publishSkill -> invoke skills:publish($0, $1)
 preload publishSkill : (rootPath: string, skillRelativePath: string) => Promise<FileOpResult>
 preload publishSkillToCompany -> invoke skillShelf:publish($0, $1, $2, $3)

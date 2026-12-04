@@ -22,6 +22,11 @@
 //   read here with the turn's token (one the member cannot read now is the same as none given; a failed read with
 //   nothing found starts nothing); whether the 件 has one is decided by the queue (`handOff`, I4) in the same
 //   synchronous step as the write, with the consultations' list taken right then.
+// - 「終わったら比較表に仕上げて」 (orchestrator design 2026-12-04 stage 2a, I13, D-N1): `finish` on any call of the turn.
+//   The AI reads the intent; the app checks where it came from — `finish.words` must be a verbatim part of the member's
+//   own words of this turn (`isOwnWordsFragment`), and the queue keeps that whole message with it (`takeFinish`). Once
+//   per turn's group: the same again is the same, another one is refused. Whether and how it starts is the queue's, after
+//   the group closed.
 import { randomUUID } from 'crypto'
 import { z } from 'zod'
 import { OUTSIDE_VALUE_NOTE, outsideValue } from '../../../../shared/core/outside-text'
@@ -32,8 +37,9 @@ import type { RecordTurnAccess } from '../../records/api'
 import type { ExtraRecordTools, RecordToolDescriptor, RecordToolProvider } from '../../records/tools'
 import { readForLineage, TOMARI_CANNOT_LOOK_NOW } from './consultations-tool'
 import type { NarrowedTurnContext } from '../chat/narrowed-turn'
+import { isOwnWordsFragment } from '../../../shared/own-words'
 import {
-  TOMARI_HANDOFF_ANSWER_WORDS, TOMARI_HANDOFF_LIMITS, TOMARI_TURN_LEDGER_EMPTY, tomariGroupLineId, tomariHandoffFolder, tomariHandoffJobKey,
+  TOMARI_FINISH_ANSWER_WORDS, TOMARI_HANDOFF_ANSWER_WORDS, TOMARI_HANDOFF_LIMITS, TOMARI_TURN_LEDGER_EMPTY, tomariGroupLineId, tomariHandoffFolder, tomariHandoffJobKey,
   tomariTurnIntake, tomariTurnRelease, type TomariTurnLedger,
 } from '../../../shared/tomari-handoff'
 import type { TomariHandOffMatter, TomariHandoffs } from './handoff'
@@ -43,7 +49,7 @@ export const TOMARI_HAND_OFF_TOOL = 'tomari_hand_off'
 
 export interface TomariHandoffToolDeps {
   store: Pick<TomariStore, 'forSignedIn'>
-  handoffs: Pick<TomariHandoffs, 'handOff'>
+  handoffs: Pick<TomariHandoffs, 'handOff' | 'takeFinish'>
   /** とまり is shown to the member in this company (T10's gate): nothing is handed off otherwise. */
   shown: (companyId: string) => Promise<boolean>
   /** This company's consultations on this PC (memo 62: a 件's consultation is used, not a second one). Absent: none known. */
@@ -92,6 +98,13 @@ export function createTomariHandoffTool(deps: TomariHandoffToolDeps, companyId: 
       .describe('作業でファイルを書くフォルダ（会社フォルダからのパス、"" は会社フォルダ全体）。ファイルを書かないなら null / the company folder the work writes in ("" = all of it), null when it writes no files'),
     recordId: z.string().regex(RECORD_ID_RE).optional()
       .describe('その仕事がある件（記録）についてなら、その記録の id。その件の相談がすでにあれば新しく作らず、それを返す / the record the work is about: an existing consultation of that matter is returned instead of starting another'),
+    finish: z.object({
+      words: z.string().trim().min(1).max(2_000)
+        .describe('本人の今回の言葉のうち、仕上げを頼んだ部分をそのまま（例：「終わったら比較表に仕上げて」）/ the member\'s words asking for it, verbatim'),
+      folder: z.string().max(TOMARI_HANDOFF_LIMITS.folderChars).nullable()
+        .describe('仕上げの成果物を書くフォルダ（会社フォルダからのパス）。ファイルを書かないなら null / the folder the finished work is written in, null for none'),
+    }).strict().optional()
+      .describe('本人が「終わったらまとめて・仕上げて」と頼んだときだけ：この頼みで渡す仕事が全部終わったら、結果を1つに仕上げる相談をアプリが始める。どの呼び出しに付けてもよい（1回の頼みに1つ）/ only when the member asked to finish the results into one: the app starts it once every job of this request is done'),
   }).strict()
   type Input = z.infer<typeof schema>
   const spec: RecordToolDescriptor = {
@@ -152,12 +165,34 @@ export function createTomariHandoffTool(deps: TomariHandoffToolDeps, companyId: 
     }
   }
 
+  /**
+   * 「仕上げて」 (I13): the words must be a verbatim part of one of the member's own texts of this turn; that whole text
+   * goes with it (a negation or a condition next to it is then seen — and asked — by the queue). Fixed words back.
+   */
+  function finishAnswer(input: { words: string; folder: string | null }): { taken: boolean; words: string } {
+    const own = turn.ownWords
+    const folder = tomariHandoffFolder(input.folder)
+    const text = own?.texts.find(t => isOwnWordsFragment(input.words, { kind: 'own-words', texts: [t] }))
+    if (!own || text === undefined || folder === undefined) return { taken: false, words: TOMARI_FINISH_ANSWER_WORDS.notOwnWords }
+    const groupId = groupOf()
+    if (!handle || !groupId) return { taken: false, words: TOMARI_FINISH_ANSWER_WORDS.noGroup }
+    const taken = deps.handoffs.takeFinish(handle, groupId, { text, words: input.words, folder })
+    switch (taken) {
+      case 'taken': return { taken: true, words: TOMARI_FINISH_ANSWER_WORDS.taken }
+      case 'takenAsk': return { taken: true, words: TOMARI_FINISH_ANSWER_WORDS.takenAsk }
+      case 'same': return { taken: true, words: TOMARI_FINISH_ANSWER_WORDS.same }
+      case 'other': return { taken: false, words: TOMARI_FINISH_ANSWER_WORDS.other }
+      case 'closed': return { taken: false, words: TOMARI_FINISH_ANSWER_WORDS.closed }
+      case 'refused': return { taken: false, words: TOMARI_FINISH_ANSWER_WORDS.noGroup }
+    }
+  }
+
   /** What this turn took so far, for the AI to see (§5: a job said again in other words is not caught by the key). */
   const takenThisTurn = () => ledger.jobs.flatMap(key => { const title = titles.get(key); return title ? [title] : [] })
 
   return {
     specs: [spec],
-    instructions: `\n資料・調べもの・Skill・ブラウザ操作の頼みは tomari_hand_off で相談に渡す。別々の仕事なら1つずつ呼ぶ（1回の頼みで${TOMARI_HANDOFF_LIMITS.perTurn}件まで）。渡したかどうかは答えの words のとおりに伝える。`,
+    instructions: `\n資料・調べもの・Skill・ブラウザ操作の頼みは tomari_hand_off で相談に渡す。別々の仕事なら1つずつ呼ぶ（1回の頼みで${TOMARI_HANDOFF_LIMITS.perTurn}件まで）。渡したかどうかは答えの words のとおりに伝える。本人が「終わったら比較表に仕上げて」のように結果をまとめる仕上げも頼んだときは、どれか1つの呼び出しに finish（words は本人の言葉をそのまま）を付ける。仕上げの受け付けは答えの finish.words のとおりに伝える。`,
     async execute(name, input) {
       if (name !== spec.name) return json({ error: 'この道具はありません。' })
       const parsed = schema.safeParse(input ?? {})
@@ -166,17 +201,19 @@ export function createTomariHandoffTool(deps: TomariHandoffToolDeps, companyId: 
       if (turn.readOnly) return json({ handed: false, outcome: 'refused', error: TOMARI_READ_ONLY_TURN })
       if (!handle) return json({ error: 'とまりの記録を読めませんでした。' })
       if (!turn.ownWords) return json({ error: 'メンバーが頼んだときだけ相談に渡せます。' })
+      // The finishing (I13), decided before the job and whatever the job's outcome: a synchronous step of its own.
+      const finish = parsed.data.finish ? finishAnswer(parsed.data.finish) : undefined
       // Counted here, before anything is awaited (I2): calls made at the same time are taken in their order.
       const key = tomariHandoffJobKey({ folder, ...(parsed.data.recordId ? { recordId: parsed.data.recordId } : {}), title: parsed.data.title, message: parsed.data.message })
       const intake = tomariTurnIntake(ledger, key)
       if (intake.kind === 'full') {
         const words = TOMARI_HANDOFF_ANSWER_WORDS.full
-        return json({ handed: false, outcome: 'full', error: words, words, takenThisTurn: takenThisTurn() })
+        return json({ handed: false, outcome: 'full', error: words, words, takenThisTurn: takenThisTurn(), ...(finish ? { finish } : {}) })
       }
       if (intake.kind === 'same') {
         const first = await answers.get(key)!
         // The first one's answer; said to be the same job only when the first was taken (a refusal is just repeated).
-        return json({ ...first, ...(first.outcome === 'refused' ? {} : { sameAsBefore: TOMARI_HANDOFF_ANSWER_WORDS.same }), takenThisTurn: takenThisTurn() })
+        return json({ ...first, ...(first.outcome === 'refused' ? {} : { sameAsBefore: TOMARI_HANDOFF_ANSWER_WORDS.same }), takenThisTurn: takenThisTurn(), ...(finish ? { finish } : {}) })
       }
       ledger = intake.ledger
       titles.set(key, parsed.data.title)
@@ -192,7 +229,7 @@ export function createTomariHandoffTool(deps: TomariHandoffToolDeps, companyId: 
       )
       answers.set(key, pending)
       const answer = await pending
-      return json({ ...answer, takenThisTurn: takenThisTurn() })
+      return json({ ...answer, takenThisTurn: takenThisTurn(), ...(finish ? { finish } : {}) })
     },
   }
 }

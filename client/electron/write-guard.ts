@@ -176,7 +176,25 @@ function realRelativePath(root: string, target: string, cwd?: string): string | 
  * step), `<place>/.personal/<folder>/` (a scheduled job's grant, `jobs.md`), or nowhere (a job whose grant
  * writes nothing).
  */
-export type WriteArea = ({ folder: string; place?: string; run?: string | null } | { nowhere: true }) & { reads?: readonly string[]; readOutside?: string }
+export type WriteArea = ({ folder: string; place?: string; run?: string | null } | { nowhere: true } | { within: string }) & { reads?: readonly string[]; readOutside?: string }
+
+/**
+ * `{ within }` (とまり's finishing started without a press, orchestrator design 2026-12-04 D-N5): every write inside this
+ * company folder (company-relative, never the whole company: '' writes nowhere), as written and where it resolves.
+ * Segments compared as the disk folds them; `.` / `..` / empty segments refuse.
+ */
+export function insideWithin(rel: string, within: string): boolean {
+  const key = (s: string) => diskKey(s.normalize('NFC'))
+  const base = within.split('/')
+  const segs = rel.replace(/\\/g, '/').split('/')
+  if (within === '' || base.some(s => s === '' || s === '.' || s === '..') || segs.some(s => s === '' || s === '.' || s === '..')) return false
+  return segs.length > base.length && base.every((s, i) => key(s) === key(segs[i]))
+}
+
+/** The message the AI sees when a finishing's write lands outside its folder. */
+export function withinMessage(folder: string): string {
+  return `この仕上げで AI がファイルを保存できるのは「${folder}」の中だけです。ほかの場所には保存できません。`
+}
 
 /** A set watch's run folder's own mark (occurrence, run, generation only): the app writes it, never the AI. */
 export const RUN_FOLDER_MARK = '.acb-job.json'
@@ -254,6 +272,9 @@ export function checkDeliverableFolder(guard: WriteGuard, target: string, cwd?: 
   const refused = (message: string): GuardDecision => ({ deny: true, path: rel ?? target, folder: rel === null ? '' : rel.split('/').slice(0, -1).join('/'), message, code: 'deliverable-folder' })
   if ('nowhere' in area) return refused(NOWHERE_TO_WRITE_MESSAGE)
   const real = rel === null ? null : realRelativePath(guard.root, target, cwd)
+  if ('within' in area) {
+    return rel !== null && real !== null && insideWithin(rel, area.within) && insideWithin(real, area.within) ? { deny: false } : refused(withinMessage(area.within))
+  }
   const place = area.place ?? null
   // A set watch's run: only inside the folder made for this run (as written and where it resolves), nothing before it is made.
   if (area.run !== undefined) {
@@ -589,7 +610,7 @@ export function checkReadArea(guard: WriteGuard, toolName: string, toolInput: Re
     if (holdsAgentFolder(path.join(realpathSync(guard.root), ...real.split('/')))) return refused(rel)
   }
   const inside = (p: string) => places.some(place => isSameOrAncestorPath(pathKey(place), pathKey(p)))
-    || (guard.writeArea !== undefined && !('nowhere' in guard.writeArea) && insideDeliverableAt(p, guard.writeArea.place ?? null, guard.writeArea.folder))
+    || (guard.writeArea !== undefined && 'folder' in guard.writeArea && insideDeliverableAt(p, guard.writeArea.place ?? null, guard.writeArea.folder))
   return inside(rel) && inside(real) ? { deny: false } : refused(rel)
 }
 

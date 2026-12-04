@@ -61,7 +61,44 @@ export interface TomariAskedView {
   lastClosedAt: number | null
   /** The groups whose ［まとめを聞く］ is offered now, with how many hand-offs each (`tomariSummariesOffered`). */
   summaries?: Record<string, number>
+  /**
+   * The groups' finishings not decided yet (stage 2a): its status, the member's own words it rests on, and — once its
+   * group closed — the members finished now (a press is bound to them, D-N2). Absent from an older main: none.
+   */
+  finishes?: Record<string, TomariFinishView>
 }
+
+/** One group's finishing as the screen shows it (stage 2a). */
+export interface TomariFinishView {
+  status: 'awaiting' | 'confirm' | 'partial' | 'resume' | 'expired'
+  /** The member's own words asking for it (theirs, this turn's: shown as they wrote them). */
+  words: string
+  count: number
+  finished: string[]
+}
+
+/** `tomari:finish` (stage 2a): the press did it, or why not (fixed words on the screen). */
+export type TomariFinishPressResult = { ok: true } | { ok: false; reason: 'not-shown' | 'not-pressed' | 'not-offered' | 'changed' | 'nothing' | 'refused' }
+
+/** The text a finishing press is marked for (the app's, never shown or sent): the group and what was pressed. */
+export const tomariFinishPressText = (groupId: string, action: 'start' | 'cancel') => `tomari-finish:${action}:${groupId}`
+
+export const TOMARI_FINISH_PRESS_WORDS = Object.freeze({
+  start: '仕上げる',
+  startWithSome: 'ある分で仕上げる',
+  cancel: 'やめる',
+  cancelAwaiting: '仕上げをやめる',
+  awaiting: (words: string) => `全部終わったら仕上げます：「${words}」`,
+  asked: (words: string) => `仕上げの頼み：「${words}」`,
+  refused: {
+    'not-shown': 'いまは押せませんでした。',
+    'not-pressed': 'いまは押せませんでした。もう一度押してください。',
+    'not-offered': 'この仕上げは、もう決まっています。',
+    changed: '結果が変わりました。表示を確かめて、もう一度押してください。',
+    nothing: '終わった結果がないため、仕上げられません。',
+    refused: 'とまりの記録に書けませんでした。',
+  } as Record<Exclude<TomariFinishPressResult, { ok: true }>['reason'], string>,
+})
 
 /** `tomari:askSummary` (stage 1b): the app's message to send as とまり's next turn (its id names the group), or why not. */
 export type TomariSummaryAsk = { ok: true; messageId: string; text: string } | { ok: false; reason: 'not-shown' | 'not-offered' | 'not-pressed' }

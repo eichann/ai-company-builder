@@ -47,7 +47,7 @@ import { createAgentConnection, type AgentHost } from './agents/registry'
 import { AGENTS, isAgentId, modelHasLargeContext, type AgentId } from '../shared/agents/registry'
 import { createFileSystemTools, createSkillTools } from './chat-tools'
 import type { WriteArea, WriteGuard } from './write-guard'
-import { forgetPrivateReads, noteCompanyFileResult, privateFolderOfPath, privateReadStateFor, createPrivateReadState, seedFromMessages, type PrivateReadContext } from './private-read-guard'
+import { carryPrivateReads, forgetPrivateReads, noteCompanyFileResult, privateFolderOfPath, privateReadStateFor, createPrivateReadState, seedFromMessages, type PrivateReadContext } from './private-read-guard'
 import { RATE_LIMITS_PART_TYPE, type RateLimitSnapshot } from '../shared/rate-limits'
 import { AGENT_PROGRESS_PART_TYPE } from '../shared/agent-progress'
 import { createChatTurns } from './chat-turns'
@@ -112,6 +112,11 @@ export interface ChatServerConfig extends AgentHost {
    * folder under `<department>/.personal/` its writes are held to this turn; null = an ordinary one.
    */
   stepWriteArea?: (companyId: string, conversationId: string) => Promise<string | WriteArea | null>
+  /**
+   * The conversation was made from others that read a private folder (とまり's finishing: orchestrator design 2026-12-04
+   * I16c): it is marked as having read one, every turn. A throw counts as yes. Absent: never.
+   */
+  carriesPrivateReads?: (companyId: string, conversationId: string) => boolean
   createRecordTools?: (request: { companyId: string; conversationId: string; agent: string; actions: boolean; requireRun?: boolean; memberTurn?: boolean; renewExpired?: boolean; companyRoot?: string; department?: string | null; companyScreen?: boolean; largeContext?: boolean; jobProposals?: boolean; ownWords?: OwnWords | null; memberMessageId?: string | null; onAppCard?: AppCardSink }, signal: AbortSignal) => Promise<RecordTools | { unavailable: RecordToolsMissingReason | 'no-run' } | null>
   /**
    * The consultation's topic as stored (chat history): the task its new files are linked to
@@ -528,6 +533,13 @@ export async function startChatServer(config: ChatServerConfig) {
     if (!privateState.seeded) {
       privateState.seeded = true
       try { seedFromMessages(privateContext, privateState, messages, workingDirectory) } catch { /* best effort */ }
+    }
+    // Made from conversations that read a private folder (とまり's finishing, I16c): asked every turn, so it holds after a
+    // restart too. A throw counts as carried (asking costs a confirmation; not asking could copy private words out).
+    if (companyId && appSessionId && config.carriesPrivateReads) {
+      let carried = true
+      try { carried = config.carriesPrivateReads(companyId, appSessionId) } catch { carried = true }
+      if (carried) carryPrivateReads(privateState)
     }
     const createdCompanyFiles = !aiTurnStep && connection.ownsConversation && companyId ? config.createCompanyFiles?.(companyId, companyRootPath, c.req.raw.signal) : undefined
     const companyFiles = createdCompanyFiles && {

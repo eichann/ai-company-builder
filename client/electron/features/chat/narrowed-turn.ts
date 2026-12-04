@@ -102,7 +102,7 @@ export function narrowedConnection(connection: AgentConnection, agent: AgentId, 
         ...(tools.webResearch && webResearch ? { webResearch } : {}),
         ...(tools.browser && browserRequest ? { browserRequest } : {}),
         ...(tools.browser && browserInspect ? { browserInspect } : {}),
-        ...(tools.ownTools === 'read' ? { ownTools: 'read' as const } : {}),
+        ...(tools.ownTools !== 'all' ? { ownTools: tools.ownTools } : {}),
       }
       if (!turn.prepare) return connection.createChatModel(narrowed)
       // The conversation's own settings: only the session to resume and the compaction step, nothing else.

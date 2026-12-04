@@ -28,10 +28,10 @@ import path from 'path'
 import { randomUUID } from 'crypto'
 import { atomicWrite } from '../../chat-history-store'
 import {
-  emptyTomariConversation, emptyTomariState, readTomariConversation, readTomariMemoLine, readTomariRelay, readTomariRequest, readTomariState,
+  emptyTomariConversation, emptyTomariState, readTomariConversation, readTomariGroup, readTomariMemoLine, readTomariRelay, readTomariRequest, readTomariState,
   TOMARI_ID_RE, TOMARI_LIMITS, tomariConversationJson, tomariStateDerived, tomariStateJson,
   type TomariCompaction, type TomariConversation, type TomariHandoffEntry, type TomariMemoLine, type TomariMessage, type TomariRead,
-  type TomariRelayEntry, type TomariRequestEntry, type TomariState,
+  type TomariFinishStatus, type TomariGroupEntry, type TomariRelayEntry, type TomariRequestEntry, type TomariState,
 } from '../../../shared/tomari-file'
 import type { AgentSession } from '../../../shared/agent'
 import { tomariAfterRestart, type TomariLinkedRecordStatus } from '../../../shared/tomari-requests'
@@ -244,8 +244,10 @@ export function createTomariStore(deps: TomariStoreDeps) {
       const delivery = tomariAfterRestart(r.delivery)
       return delivery === r.delivery ? r : { ...r, delivery, at: now() }
     })
+    // A finishing that was waiting to start by itself does not start by itself after a restart (D12): the member presses.
+    const groups = st.groups.map(g => (g.finish.status === 'awaiting' ? { ...g, finish: { ...g.finish, status: 'resume' as const, changedAt: now() } } : g))
     const before = tomariStateJson(st, {})
-    setState(at, entry, { ...st, requests, relays })
+    setState(at, entry, { ...st, requests, relays, groups })
     if (tomariStateJson(entry.state.value, {}) !== before) writeState(at, entry)
   }
 
@@ -368,6 +370,22 @@ export function createTomariStore(deps: TomariStoreDeps) {
           const keep = (r: TomariRequestEntry) => (r.clearedAt !== undefined ? { ...entry, clearedAt: r.clearedAt } : entry)
           const requests = st.requests.some(r => r.id === entry.id) ? st.requests.map(r => r.id === entry.id ? keep(r) : r) : [...st.requests, entry]
           setState(at, e, { ...st, requests })
+          return true
+        })
+      },
+
+      /**
+       * Adds or replaces a group (by id; stage 2a's finishing). `expect`: the group's finishing status it must have now
+       * (null: no such group yet) — a change decided from an older read is refused.
+       */
+      putGroup(group: TomariGroupEntry, expect: TomariFinishStatus | null): boolean {
+        return change(at, 'state', e => {
+          const st = e.state.value
+          const entry = readTomariGroup(group)
+          if (!entry) return false
+          const held = st.groups.find(g => g.id === entry.id)
+          if ((held?.finish.status ?? null) !== expect) return false
+          setState(at, e, { ...st, groups: held ? st.groups.map(g => g.id === entry.id ? entry : g) : [...st.groups, entry] })
           return true
         })
       },
@@ -546,6 +564,31 @@ export function createTomariStore(deps: TomariStoreDeps) {
     return at ? readAt(at) : null
   }
 
+  /**
+   * The first answer `find` gives over every company of the member signed in now on this PC (null: none). Throws when
+   * it cannot tell: the member's folder cannot be listed, or a company's file did not read or was put back from its
+   * backup (it may lack the newest change) and gave no answer.
+   */
+  function findAnywhere<T>(find: (view: TomariView) => T | null): T | null {
+    const userId = deps.userId()
+    if (!userId || !TOMARI_ID_RE.test(userId)) return null
+    let companies: string[]
+    try { companies = fs.readdirSync(path.join(deps.dir(), userId)) } catch (e) {
+      if ((e as NodeJS.ErrnoException).code === 'ENOENT') return null
+      throw e
+    }
+    let unsure = false
+    for (const companyId of companies) {
+      if (!TOMARI_ID_RE.test(companyId)) continue
+      const view = read(companyId)
+      const found = view ? find(view) : null
+      if (found !== null) return found
+      if (!view || view.health !== 'ok') unsure = true
+    }
+    if (unsure) throw new Error('とまりの記録を読めないため、とまりが始めた相談か確かめられません。')
+    return null
+  }
+
   return {
     read,
 
@@ -571,22 +614,20 @@ export function createTomariStore(deps: TomariStoreDeps) {
      * the conversation — so the caller narrows (never wider).
      */
     startedByTomariAnywhere(sessionId: string): boolean {
-      const userId = deps.userId()
-      if (!userId || !TOMARI_ID_RE.test(userId)) return false
-      let companies: string[]
-      try { companies = fs.readdirSync(path.join(deps.dir(), userId)) } catch (e) {
-        if ((e as NodeJS.ErrnoException).code === 'ENOENT') return false
-        throw e
-      }
-      let unsure = false
-      for (const companyId of companies) {
-        if (!TOMARI_ID_RE.test(companyId)) continue
-        const view = read(companyId)
-        if (view?.state.requests.some(r => r.handoff?.sessionId === sessionId)) return true
-        if (!view || view.health !== 'ok') unsure = true
-      }
-      if (unsure) throw new Error('とまりの記録を読めないため、とまりが始めた相談か確かめられません。')
-      return false
+      return findAnywhere(view => view.state.requests.some(r => r.handoff?.sessionId === sessionId) ? true : null) ?? false
+    },
+
+    /**
+     * A group's finishing that this consultation is (stage 2a), in any company of the member signed in now: its folder,
+     * whether it was started without a press (`enforced`: held to that folder, D-N5) and whether its materials read a
+     * private folder (I16c). Null: not a finishing. Throws when it cannot tell (as `startedByTomariAnywhere`).
+     */
+    finishingAnywhere(sessionId: string): { folder: string | null; enforced: boolean; readPrivate: boolean } | null {
+      return findAnywhere(view => {
+        const request = view.state.requests.find(r => r.handoff?.sessionId === sessionId && r.id.startsWith('fin-'))
+        const group = request ? view.state.groups.find(g => `fin-${g.id}` === request.id) : undefined
+        return group ? { folder: group.finish.folder, enforced: group.finish.enforced, readPrivate: group.finish.readPrivate } : null
+      })
     },
   }
 }

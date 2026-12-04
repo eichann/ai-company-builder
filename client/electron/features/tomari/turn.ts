@@ -9,7 +9,7 @@ import type { UIMessage } from 'ai'
 import { WATCH_NAME } from '../../../shared/thing-words'
 import type { NarrowedTurn, NarrowedTurnContext, TurnNarrowing } from '../chat/narrowed-turn'
 import type { RecordToolProvider } from '../../records/tools'
-import { TOMARI_HANDED_TOOLS, TOMARI_TOOLS, tomariAgentRefusal } from '../../../shared/tomari-tools'
+import { TOMARI_FINISHING_TOOLS, TOMARI_HANDED_TOOLS, TOMARI_TOOLS, tomariAgentRefusal } from '../../../shared/tomari-tools'
 import { askProposalProvider } from '../../records/ask-proposal-tool'
 import { isTomariShapedId } from './session'
 import { tomariSummaryGroupOf } from '../../../shared/tomari-handoff'
@@ -28,6 +28,11 @@ export interface TomariTurnDeps {
    * consultations create for others.
    */
   isHanded: (conversationId: string) => boolean
+  /**
+   * The handed consultation is a finishing started without a press (stage 2a, D-N5): it gets `TOMARI_FINISHING_TOOLS`.
+   * A throw counts as one (narrower). Absent: none is.
+   */
+  isHeldFinishing?: (conversationId: string) => boolean
   /** とまり's read tools for a company (気づき, 「頼んだこと」), riding on the turn's record token. */
   reads: (companyId: string) => readonly RecordToolProvider[]
   /** 「伝える」 (relay-tool.ts, T6): とまり's one tool that passes words on, made per turn with its own words. Absent = none. */
@@ -80,11 +85,21 @@ export function tomariTurnNarrowing(deps: TomariTurnDeps): TurnNarrowing {
     tools: TOMARI_HANDED_TOOLS, refusedFor: () => null,
     reads: (companyId: string, context: NarrowedTurnContext) => [askProposalProvider(companyId, context)],
   }
+  // A finishing started without a press (D-N5): held to its folder — an agent that cannot drop its shell refuses the turn
+  // (`agentCanNarrowTo`) rather than run wider.
+  const finishing: NarrowedTurn = { ...handed, tools: TOMARI_FINISHING_TOOLS }
+  const heldFinishing = (conversationId: string): boolean => {
+    if (!deps.isHeldFinishing) return false
+    try { return deps.isHeldFinishing(conversationId) } catch { return true }
+  }
   return {
     // An id of とまり's shape is narrowed whoever's it is (another account signed in, an old tab): its `prepare` refuses it.
     turnOf: conversationId => {
       try { if (deps.isTomari(conversationId) || isTomariShapedId(conversationId)) return turn } catch { return turn }
-      try { return deps.isHanded(conversationId) ? handed : null } catch { return handed }
+      let isHanded: boolean
+      try { isHanded = deps.isHanded(conversationId) } catch { isHanded = true }
+      if (!isHanded) return null
+      return heldFinishing(conversationId) ? finishing : handed
     },
   }
 }
