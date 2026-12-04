@@ -169,8 +169,9 @@ export function tomariGroupsDue(requests: readonly Pick<TomariRequestEntry, 'mes
 }
 
 /**
- * What a handed consultation asks the member, from its stored history: the 「確認をお願いします」 it stopped on (its title,
- * the review's own field — never the AI's free text). Null when its latest message asks nothing that is stored (a question
+ * What a handed consultation asks the member, from its stored history: the 「確認をお願いします」 it stopped on — the title
+ * that consultation's AI gave its review request (the request's field, not a reply's text; still another AI's words, so
+ * it is quoted as outside text wherever it goes). Null when its latest message asks nothing that is stored (a question
  * card in the middle of a turn is the screen's only).
  */
 export function tomariHandedQuestion(messages: ChatSession['messages'] | undefined): string | null {

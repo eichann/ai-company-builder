@@ -598,3 +598,33 @@ test('the chat says when a conversation\'s last response ended (a group closes t
   second.end()
   assert.deepEqual(ended, ['tomari-1'])
 })
+
+test('a turn run again on the same message after its group\'s line starts a group of its own; a stopped turn hands nothing more on', async () => {
+  const w = world()
+  // A group already over, its line in.
+  const h = w.handle()
+  const settled = { sessionId: 'conv-x', status: 'finished' as const, resultSeen: true, startedAt: 1, lastMoveAt: null }
+  for (const id of ['r1', 'r2']) assert.equal(h.putRequest({ id, askedAt: 1, messageId: 'msg-same', handoff: settled, records: [], unpressedCards: 0 }), true)
+  assert.equal(w.handoffs.groupsDue(h), 1)
+  // ［続ける］ sends the same message again: its jobs are a new group, so they get a line of their own.
+  const again = turnTool(w, { memberMessageId: 'msg-same' })
+  const calls = [again.call(work('A社の調べもの')), again.call(work('B社の調べもの'))]
+  again.open()
+  const [a, b] = await Promise.all(calls)
+  const groups = [w.request(a.requestId)?.messageId, w.request(b.requestId)?.messageId]
+  assert.equal(groups[0], groups[1], 'one group for the turn')
+  assert.notEqual(groups[0], 'msg-same')
+  assert.match(groups[0] ?? '', /^msg-same_/)
+
+  // The member stopped the turn while a call waited: nothing is written or started.
+  const stop = new AbortController()
+  let open!: () => void
+  const gate = new Promise<boolean>(resolve => { open = () => resolve(true) })
+  const tool = createTomariHandoffTool({ store: w.store, handoffs: w.handoffs, shown: () => gate, newId: () => 'stopped-1' }, 'co1', { ...OWN, memberMessageId: 'msg-next' }, undefined, stop.signal)
+  const pending = tool.execute('tomari_hand_off', work('C社の調べもの'))
+  stop.abort()
+  open()
+  const answer = JSON.parse(await pending)
+  assert.equal(answer.handed, false)
+  assert.equal(w.request('stopped-1'), null)
+})

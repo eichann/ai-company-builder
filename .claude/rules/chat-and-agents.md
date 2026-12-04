@@ -419,8 +419,9 @@ the screen `src/features/tomari/` (slot `useTomariSlot`, composed by AppShell in
   **「渡した仕事の今」** (orchestrator design 2026-12-04 §2-3 (b), stage 1): every turn — a resumed one with nothing owed
   too — starts with the hand-offs not over yet (`tomariHandedNowOf`: a handoff and not 済みました, newest first, ≤ 20 and
   the rest counted) in one fixed form (`tomariHandedNowText`): the request id, its group, T1's state words, the handed
-  consultation's title on this PC and what it asks (`tomariHandedQuestion`: the stored 「確認をお願いします」's title, never
-  the AI's free text), those two quoted as outside text (`outsideTitle`, `OUTSIDE_TITLE_NOTE`). main.ts hands the session
+  consultation's title on this PC (as `tomari_requests_list` names it: the one exception to "never a title" in what
+  goes to とまり's AI) and what it asks (`tomariHandedQuestion`: the title the other consultation's AI gave its stored
+  「確認をお願いします」, not a reply's text), those two quoted as outside text (`outsideTitle`, `OUTSIDE_TITLE_NOTE`). main.ts hands the session
   `consultation` (this PC's history). It is told only when とまり's turn runs: no signal ever starts one (D-O6, invariant 4). The brief and what is owed are app text
   marked 「本人の頼みではありません」; the turn's own-words mark (T4) is decided before, on the member's words alone.
   Everything a turn writes goes through the handle taken when it began (`forSignedIn`): a sign-in that changed
@@ -1243,7 +1244,9 @@ Files, research, Skills and browser work go from とまり to an ordinary consul
   `kept.appLineExtra`); nothing of it is kept in the line (orchestrator design §2-3 (b) 2).
 - **One turn's hand-offs are one group** (orchestrator design 2026-12-04 §5, §6, stage 1): the tool hands the turn's
   `NarrowedTurnContext.memberMessageId` (the chat server's: the request's last message when it is a user message; an id
-  only, a file id or nothing) as `TomariHandOff.groupId`, kept as the request's `messageId`. A group is closed once no
+  only; one too long for its line groups nothing) as `TomariHandOff.groupId`, kept as the request's `messageId`. A turn
+  run again on the same message (［続ける］, 再生成) whose group already has its line starts a group of its own (the id with a
+  short suffix), and a turn stopped meanwhile hands nothing more on (`signal`). A group is closed once no
   turn of とまり is prepared or runs (`busy`: main.ts asks the chat's `isBusy`; a later turn is another message, so another
   group). When every hand-off of a group of `TOMARI_GROUP_MIN` (2) or more settled (finished, stopped, not started,
   gone), `tomariGroupsDue` gives its 「全部終わった」 line (`tomariGroupDoneWords`: how many finished, never a title) with a

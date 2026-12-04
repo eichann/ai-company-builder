@@ -9,8 +9,10 @@
  *   would resume (`nextTurn.fresh`), and words said until then are never passed again (`forgottenUpTo`).
  * - After the agent re-summarised itself, the open requests go to it again exactly once (design §4-4, invariant 16): in
  *   the next turn, or in the brief of a new session, whichever comes first; then they count as handed.
- * - What goes to the AI holds records and consultations by id and the request's fixed state words only, never a title
- *   (design §4-3): the AI reads titles with its tools, with the member's permission, when it needs them.
+ * - What goes to the AI holds records by id and the request's fixed state words only, never a record's title (design
+ *   §4-3): the AI reads titles with its tools, with the member's permission, when it needs them. The one exception is
+ *   「渡した仕事の今」 below: a consultation とまり handed work to is named by its title on this PC (as
+ *   `tomari_requests_list` names it), quoted as outside text.
  * - Lines the app wrote (app lines, the app's instructions, messages it sent in the member's place) are never passed as
  *   the member's words.
  * - 「渡した仕事の今」 (orchestrator design 2026-12-04 §2-3 (b), stage 1): every turn of とまり that has hand-offs not over
