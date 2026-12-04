@@ -185,11 +185,11 @@ export function ConnectorDetailPage({ pluginId }: { pluginId: string }) {
     <>
       <DetailTitle place={INTEGRATIONS_TITLE} href={`/companies/${encodeURIComponent(companyId)}/integrations`} label={item ? labelOf(item) : pluginId} />
       <PageHeader title={item ? labelOf(item) : INTEGRATIONS_TITLE} />
-      {role === null || list.loading ? (
+      {role === null || list.loading || elsewhere ? (
         <ListSkeleton rows={3} />
       ) : list.error && !list.data ? (
         <ErrorState error={list.error} onRetry={list.reload} />
-      ) : !item || elsewhere ? (
+      ) : !item ? (
         <EmptyState icon={PlugsConnected} title="このつなぎ先は見つかりません" description="「つなぎ先」の一覧から選んでください。" />
       ) : (
         <div className="pb-6">

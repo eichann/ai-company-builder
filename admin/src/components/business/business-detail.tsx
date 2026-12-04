@@ -146,7 +146,7 @@ export function BusinessDetail({ item, nameOf, onChanged, members }: {
       </CardHeader>
       <div className="space-y-6 border-t px-5 py-4">
         <ConnectionStatus item={current} pkg={pkg} />
-        {uses && (
+        {uses && install?.problem !== 'connector-missing' && (
           <p className="text-body">
             <Link href={`/companies/${encodeURIComponent(companyId)}/integrations/${encodeURIComponent(uses.id)}`} className="font-medium underline underline-offset-4">
               つなぎ先「{uses.label}」を開く

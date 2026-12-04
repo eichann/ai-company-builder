@@ -96,11 +96,11 @@ export function BusinessDetailPage({ pluginId }: { pluginId: string }) {
     <>
       <DetailTitle place={BUSINESS_TITLE} href={businessPath(companyId)} label={item ? labelOf(item) : pluginId} />
       <PageHeader title={item ? labelOf(item) : BUSINESS_TITLE} />
-      {role === null || list.loading ? (
+      {role === null || list.loading || elsewhere ? (
         <ListSkeleton rows={3} />
       ) : list.error && !list.data ? (
         <ErrorState error={list.error} onRetry={list.reload} />
-      ) : !item || elsewhere ? (
+      ) : !item ? (
         <EmptyState icon={Briefcase} title="この業務は見つかりません" description="「業務」の一覧から選んでください。" />
       ) : (
         <div className="pb-6">

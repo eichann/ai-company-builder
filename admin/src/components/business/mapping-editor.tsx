@@ -1,6 +1,6 @@
 'use client'
 
-// A business's 読み替え表 (plugins.md "The mapping" and "The admin page 「つなぎ先」"): as a table or as
+// A business's 読み替え表 (plugins.md "The mapping" and "The admin pages 「業務」 and 「つなぎ先」"): as a table or as
 // YAML, its versions and 「この版に戻す」, 「<service> に聞いて確かめる」 on the text being edited, the
 // acknowledgement an automatic field needs (the server refuses without it), and the import's report.
 // The outside system is named by the connector's label, never a fixed 「HubSpot」.

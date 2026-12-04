@@ -14,9 +14,8 @@ import { toast } from 'sonner'
 import { describe, expect, it, vi } from 'vitest'
 
 import IntegrationsPage from '@/app/companies/[id]/integrations/page'
-import { BusinessListPage } from '@/components/business/business-pages'
 import { ConnectorDetailPage } from '@/app/companies/[id]/integrations/connector-detail'
-import { BusinessDetailPage } from '@/components/business/business-pages'
+import { BusinessDetailPage, BusinessListPage } from '@/components/business/business-pages'
 import { NAV_ITEMS } from '@/components/app/app-shell'
 import type { BrokerKeySummary, BrokerView, Capabilities, CoreConnectorsView, GoogleAdminView, GoogleGrantSummary, PluginDetail, PluginListItem, SlackAdminView, SlackGrantSummary } from '@/lib/api'
 import { autoUnavailable, changeMappingField, closingNote, mappingRows, mappingToYaml } from '@/lib/integrations'
@@ -354,8 +353,11 @@ describe('業務 and つなぎ先 in two places (管理画面の整理 段1)', (
     renderInCompany(<BusinessListPage />)
     expect(await screen.findByText('このページはオーナーと管理者だけが使えます')).toBeInTheDocument()
     renderInCompany(<BusinessDetailPage pluginId="corporate-sales" />)
-    await waitFor(() => expect(screen.getAllByText('このページはオーナーと管理者だけが使えます')).toHaveLength(2))
-    expect(calls.some((c) => c.url.includes('/plugins'))).toBe(false)
+    renderInCompany(<ConnectorDetailPage pluginId="hubspot" />)
+    await waitFor(() => expect(screen.getAllByText('このページはオーナーと管理者だけが使えます')).toHaveLength(3))
+    for (const path of ['/plugins', '/broker', '/members', '/departments', '/google', '/slack', '/connectors']) {
+      expect(calls.filter((c) => c.url.startsWith(`${base}${path}`)).map((c) => c.url)).toEqual([])
+    }
   })
 
   it('つなぎ先 lists the connectors only, each to its own page, and says where the businesses went', async () => {

@@ -1892,7 +1892,7 @@ The server gate is the pair business plugin × operation, and inside a step's ru
   `requiresReadScope` is not false. Shared parts: `admin/src/components/plugins/plugin-parts.tsx`. Menu: 業務 just above
   つなぎ先, owners / admins only. Tests: `admin/tests/integrations.test.tsx` 「業務 and つなぎ先 in two places」 (mutation-checked).
 
-- Owner/admin only (menu `integrations`; others see the lock and load nothing). Per package:
+- Owner/admin only (menus `business` and `integrations`; others see the lock and load nothing). Per package:
   version and company key (the key by its name and last 4 from `GET /broker`; never a value),
   on / off (off with a confirmation; the server's `problem` in plain words), the mapping as a
   table (ACB field by its Japanese name from the business plugin's types — `PluginDetail.labels` — with

@@ -1,6 +1,6 @@
 'use client'
 
-// What 「業務」 and 「つなぎ先」 both show of a package (plugins.md "The admin page 「つなぎ先」"):
+// What 「業務」 and 「つなぎ先」 both show of a package (plugins.md "The admin pages 「業務」 and 「つなぎ先」"):
 // its name, its state, the version shown, the history, and a failed request in plain words.
 // Neither page decides a rule here; the server's answer is shown as it is.
 import Link from 'next/link'
