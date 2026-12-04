@@ -586,6 +586,7 @@ const api: ElectronAPI = {
   getTomariAsked: (companyId: string) => invoke('tomari:asked', companyId),
   answerTomariAsked: (companyId: string, requestId: string, words: string, markId: string) => invoke('tomari:answer', companyId, requestId, words, markId),
   askTomariSummary: (companyId: string, groupId: string, markId: string) => invoke('tomari:askSummary', companyId, groupId, markId),
+  getTomariHandedCards: (companyId: string) => invoke('tomari:handedCards', companyId),
   getTomariMade: (companyId: string, root: string) => invoke('tomari:made', companyId, root),
   openTomariMade: (companyId: string, root: string, requestId: string, itemId: string, markId: string) => invoke('tomari:openMade', companyId, root, requestId, itemId, markId),
   pressTomariFinish: (companyId: string, groupId: string, action: 'start' | 'cancel', seen: string[], markId: string) => invoke('tomari:finish', companyId, groupId, action, seen, markId),

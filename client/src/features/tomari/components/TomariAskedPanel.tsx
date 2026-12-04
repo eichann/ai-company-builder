@@ -18,7 +18,7 @@ interface Props {
   onClear: (requestId: string) => void
   /** ① The member's own words to the row's consultation: the line to show after (the words of the outcome). */
   onAnswer: (requestId: string, words: string) => Promise<{ text: string; ok: boolean }>
-  /** Under a row: what its handed consultation made (stage 2b), or nothing. */
+  /** Under a row: what its handed consultation made (stage 2b) and the cards it shows (stage 2c), or nothing. */
   rowExtra?: (requestId: string) => ReactNode
   /** Under a group's row: what its finishing waits for (stage 2a), or nothing. */
   groupExtra?: (groupId: string) => ReactNode

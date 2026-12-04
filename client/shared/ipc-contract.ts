@@ -93,6 +93,7 @@ import type { InsightMarkInput, InsightMarkResult, InsightsState } from './insig
 import type { TomariOpenResult, TomariScreenView } from './tomari-screen'
 import type { TomariAnswerResult, TomariAskedView, TomariFinishPressResult, TomariSummaryAsk } from './tomari-asked'
 import type { TomariMadeOpenResult, TomariMadeShown } from './tomari-made'
+import type { TomariHandedCards } from './tomari-handed-cards'
 import type { TomariReviewResult, TomariReviewTarget } from './tomari-review'
 import type { AiDoneState, DecideState, NeedsReplyAnswer } from './decide-inbox'
 // lane B ▲
@@ -1057,6 +1058,7 @@ export interface IpcInvokeChannels {
   /** ① ［伝える］ on a 「あなたの番です」 row: the words, with the press's mark made in とまり's conversation for them. */
   'tomari:answer': { args: [companyId: string, requestId: string, words: string, markId: string]; result: TomariAnswerResult }
   'tomari:askSummary': { args: [companyId: string, groupId: string, markId: string]; result: TomariSummaryAsk }
+  'tomari:handedCards': { args: [companyId: string]; result: Record<string, TomariHandedCards> }
   'tomari:made': { args: [companyId: string, root: string]; result: Record<string, TomariMadeShown> }
   'tomari:openMade': { args: [companyId: string, root: string, requestId: string, itemId: string, markId: string]; result: TomariMadeOpenResult }
   'tomari:finish': { args: [companyId: string, groupId: string, action: 'start' | 'cancel', seen: string[], markId: string]; result: TomariFinishPressResult }
@@ -1661,6 +1663,7 @@ export interface ElectronAPI {
   getTomariAsked: Invoke<'tomari:asked'>
   answerTomariAsked: Invoke<'tomari:answer'>
   askTomariSummary: Invoke<'tomari:askSummary'>
+  getTomariHandedCards: Invoke<'tomari:handedCards'>
   getTomariMade: Invoke<'tomari:made'>
   openTomariMade: Invoke<'tomari:openMade'>
   pressTomariFinish: Invoke<'tomari:finish'>

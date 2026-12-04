@@ -8,6 +8,7 @@ import { topicRecordTitle, type ConsultationTopic } from '../../../shared/consul
 import type { TomariCallKey } from '../../../shared/tomari-settings'
 import { tomariFinishPressText, type TomariAnswerResult, type TomariFinishPressResult, type TomariSummaryAsk, type TomariAskedView, type TomariLiveStatus } from '../../../shared/tomari-asked'
 import { tomariMadeOpenText, type TomariMadeOpenResult, type TomariMadeShown } from '../../../shared/tomari-made'
+import type { TomariHandedCards } from '../../../shared/tomari-handed-cards'
 import type { TomariReviewResult, TomariReviewTarget } from '../../../shared/tomari-review'
 
 export type TomariReads = ElectronPort<'openTomari' | 'getTomariSession' | 'getTomariView' | 'onTomariChanged' | 'getConsultationTopics'>
@@ -79,7 +80,7 @@ export async function continueTomari(companyId: string, conversationId: string, 
 }
 
 // 「頼んだこと」 above the inbox (piece T12, features/tomari/asked-ipc.ts): main window only, where とまり is shown.
-export type TomariAskedReads = ElectronPort<'getTomariAsked' | 'onTomariChanged' | 'getConsultationTopics' | 'getHandedConsultations' | 'getTomariMade'>
+export type TomariAskedReads = ElectronPort<'getTomariAsked' | 'onTomariChanged' | 'getConsultationTopics' | 'getHandedConsultations' | 'getTomariHandedCards' | 'onChatHistoryChanged' | 'getTomariMade'>
 export type TomariAskedWrites = ElectronPort<'markOwnWords' | 'answerTomariAsked' | 'askTomariSummary' | 'pressTomariFinish' | 'openTomariMade' | 'tomariCardAnswered' | 'tomariClearAsked' | 'observeTomariHandoff'>
 
 /** The member's 「頼んだこと」 in this company (null: とまり not shown, or not readable now). */
@@ -132,6 +133,21 @@ export async function askTomariSummary(companyId: string, conversationId: string
     if (!mark) return { ok: false, reason: 'not-pressed' }
     return await writes.askTomariSummary(companyId, groupId, mark)
   } catch { return { ok: false, reason: 'not-pressed' } }
+}
+
+/** A consultation of this company saved or was deleted (its history): the session's id, for the cards handed consultations show. */
+export function subscribeConsultationSaves(companyId: string, listener: (sessionId: string) => void, reads: Pick<TomariAskedReads, 'onChatHistoryChanged'> = window.electronAPI): () => void {
+  let active = true
+  const stop = reads.onChatHistoryChanged(change => {
+    const id = change.sessionId ?? change.deletedSessionId
+    if (active && change.companyId === companyId && id) listener(id)
+  })
+  return () => { active = false; stop?.() }
+}
+
+/** The cards handed consultations show now (stage 2c); {} when none or not readable. */
+export async function getTomariHandedCards(companyId: string, reads: TomariAskedReads = window.electronAPI): Promise<Record<string, TomariHandedCards>> {
+  try { return (await reads.getTomariHandedCards(companyId)) ?? {} } catch { return {} }
 }
 
 /** What handed consultations made, as main may show it now (stage 2b); {} when nothing or not readable. */

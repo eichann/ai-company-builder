@@ -6,6 +6,7 @@
 //   tomari:clearAsked(companyId, requestId)              a 済みました row put away (［確認した］, or opened)
 //   tomari:askSummary(companyId, groupId, markId)        ［まとめを聞く］ under a group's 「全部終わった」 line (stage 1b), with
 //                                                        the press's mark for the app's words in とまり's conversation
+//   tomari:handedCards(companyId)                        the cards handed consultations show (stage 2c: mirrorable kinds)
 //   tomari:made(companyId, root)                         what each handed consultation made, checked now (stage 2b, I18)
 //   tomari:openMade(companyId, root, requestId, itemId, markId)  ［開く］ on one (ids only; main re-reads and re-checks)
 //   tomari:finish(companyId, groupId, action, seen, markId)  ［仕上げる］／［ある分で仕上げる］／［やめる］ on a group's finishing
@@ -17,6 +18,8 @@ import type { TomariRelay } from './relay'
 import type { TomariAnswerResult, TomariFinishPressResult, TomariSummaryAsk } from '../../../shared/tomari-asked'
 import { tomariMadeOpenText, type TomariMadeOpenResult, type TomariMadeShown } from '../../../shared/tomari-made'
 import type { TomariMade } from './made'
+import type { TomariHandedCards } from '../../../shared/tomari-handed-cards'
+import type { TomariHandedCardsView } from './handed-cards'
 
 const str = (v: unknown, max = 200): v is string => typeof v === 'string' && v.length > 0 && v.length <= max
 const REFUSED: TomariAnswerResult = { ok: false, reason: 'not-shown' }
@@ -27,6 +30,8 @@ export function registerTomariAskedIpc(ipc: IpcRegistrar, deps: {
   /** The press's mark (own-words.ts `redeem`): used up, and counts only for exactly this company, conversation and text. */
   redeem: (markIds: unknown, target: { companyId: string; conversationId: string; text: string }) => OwnWords | null
   isMainWindow: (senderId: number) => boolean
+  /** The cards handed consultations show (stage 2c). Absent: none. */
+  handedCards?: Pick<TomariHandedCardsView, 'view'>
   /** What handed consultations made (stage 2b). Absent: none shown. */
   made?: Pick<TomariMade, 'shownFor' | 'open'>
   /** とまり's conversation for the member signed in now (where a press is marked). */
@@ -64,6 +69,9 @@ export function registerTomariAskedIpc(ipc: IpcRegistrar, deps: {
       if (!used && str(markId, 100)) deps.redeem([markId], { companyId: '', conversationId: '', text: '' })
     }
   })
+  // The cards handed consultations show (stage 2c): mirrorable kinds as reply parts, the rest counted.
+  ipc.handle('tomari:handedCards', async (event, companyId): Promise<Record<string, TomariHandedCards>> =>
+    main(event) && str(companyId) && deps.handedCards ? deps.handedCards.view(companyId) : {})
   // What handed consultations made (stage 2b): ids and company paths main checked now (I18), for the folder on screen.
   ipc.handle('tomari:made', async (event, companyId, root): Promise<Record<string, TomariMadeShown>> => {
     if (!main(event) || !str(companyId) || !str(root, 4096) || !deps.made || !(await deps.shown?.(companyId).catch(() => false))) return {}

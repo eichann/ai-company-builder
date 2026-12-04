@@ -147,6 +147,7 @@ import { createTomariHandoffs, type TomariHandoffs } from './features/tomari/han
 import { createTomariMade } from './features/tomari/made'
 import { notDownloadedFolders } from './sync/not-downloaded'
 import { readPrivateScopesCache } from './sync/private-folders'
+import { createTomariHandedCards } from './features/tomari/handed-cards'
 import { createTomariDesktop, createTomariOnScreen, fileTomariNotifiedStore } from './features/tomari/desktop'
 import { createTomariReview } from './features/tomari/review'
 import { registerTomariReviewIpc } from './features/tomari/review-ipc'
@@ -964,6 +965,8 @@ const tomariMade = createTomariMade({
 registerTomariAskedIpc(ipc, {
   asked: tomariAsked, relay: tomariRelay, redeem: (markIds, target) => ownWordsMarks.redeem(markIds, target), isMainWindow: senderId => mainWindowHost.isWindow(senderId),
   made: tomariMade, conversationIdOf: tomariConversationOf, shown: companyId => tomariGate.shown(companyId),
+  // The cards handed consultations show (stage 2c): read from their history each time; mirrorable kinds drawn in とまり's list.
+  handedCards: createTomariHandedCards({ store: tomariStore, shown: companyId => tomariGate.shown(companyId), consultation: (c, id) => chatHistory.history.get(c, id) }),
 })
 registerRelayCardIpc(ipc, {
   cards: tomariRelay,

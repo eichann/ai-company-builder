@@ -97,4 +97,12 @@ export function approvalSummaryForAi(v: ApprovalView, existing: boolean, note: s
 }
 
 /** An approval request made or shown. The app's card kind (app-card.ts). */
-export const APPROVAL_CARD = appCardKind({ partType: APPROVAL_PART_TYPE, idPrefix: 'approval', field: 'approvals', read: readApprovalCardRef })
+/**
+ * Mirrorable (とまり's 「頼んだこと」, stage 2c): the card reads the request with the member's session (once per window; a
+ * window's cards of one request share what they know, and a press's refusal reads it again), and approve / send back /
+ * withdraw are serialised on the server and compare-and-set on the request's version with the
+ * hash of the content shown (approvals.md "Used once"; server/tests/integration/approvals.test.ts 「used once: two
+ * approvals at the same moment…」, 「…changed since the request: stale…」); an answer that did not come says so
+ * (`useUnknownResult`). The inbox already draws the same card outside its consultation.
+ */
+export const APPROVAL_CARD = appCardKind({ partType: APPROVAL_PART_TYPE, idPrefix: 'approval', field: 'approvals', read: readApprovalCardRef, mirrorable: true })

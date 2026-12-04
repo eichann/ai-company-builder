@@ -6,6 +6,7 @@ import { useLinkedConsultations } from '../features/chat/recordConsultationsStor
 import { useConsultationTopics } from '../features/chat/consultationTopicsStore'
 import { getChatSessionSummaries, patchChatSession } from '../features/chat/api'
 import { paletteConsultations } from '../features/chat/conversationRows'
+import { appCardElement } from '../features/chat/appCardViews'
 import { refreshFileVersions } from '../features/history/refresh'
 import { RecordCard } from '../features/records/components/RecordCard'
 import { getRecordCard } from '../features/records/api'
@@ -657,6 +658,8 @@ export function AppShell({ bottomPanel, inboxNewsSince }: AppShellProps = {}) {
       setPaneShown('chat', true)
       void runCommand('chat.openConsultation', { sessionId, pane: 'chat', ...(messageId ? { messageId } : {}) }).catch(() => {})
     },
+    // A handed consultation's mirrorable cards (stage 2c): drawn exactly as the chat draws them, the same press.
+    drawCard: appCardElement,
     // 「作ったもの」 (stage 2b): checked in main against the folder on screen; one the app shows opens as a tab.
     companyRoot: rootPath,
     openFile: absPath => openTab(absPath),

@@ -188,6 +188,22 @@ test('［まとめを聞く］ under a group\'s 「全部終わった」 line: o
   expectNoPageErrors(state)
 })
 
+test('a handed consultation\'s mirrorable card is drawn under its row by the chat\'s own drawing; the other cards are pressed in the consultation (［開く］)', async ({ page }) => {
+  const state = await openPreview(page, 'tomari-asked')
+  await asked(page).getByRole('button', { name: 'ほかに 7 件' }).click()
+  const meeting = rows(page).filter({ hasText: '会議の準備' })
+  await expect(meeting.locator('[data-drawn-card="data-approval"]')).toHaveCount(1)
+  // A part of a kind not mirrorable is never drawn here, whatever main handed.
+  await expect(meeting.locator('[data-drawn-card]')).toHaveCount(1)
+  await expect(meeting.locator('[data-tomari-cards-others]')).toContainText('ほかに確かめてほしいカードが1件あります')
+  // The consultation saved a new card: it shows here without any change of とまり.
+  await page.evaluate(() => (window as unknown as { __acbHandedCardCame: () => void }).__acbHandedCardCame())
+  await expect(meeting.locator('[data-drawn-card="data-approval"]')).toHaveCount(2)
+  await meeting.locator('[data-tomari-cards-others]').getByRole('button', { name: '［開く］' }).click()
+  await expect(page.locator('#opened')).toHaveText('s-meeting#m-cards')
+  expectNoPageErrors(state)
+})
+
 test('［ある分で仕上げる］ under a finishing\'s line: the member\'s own words, one press with the finished members shown, then gone', async ({ page }) => {
   const state = await openPreview(page, 'tomari-asked')
   const line = page.getByRole('region', { name: 'とまりの会話' }).locator('[data-preview-line="finish"]')
