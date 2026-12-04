@@ -15,7 +15,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import IntegrationsPage from '@/app/companies/[id]/integrations/page'
 import { ConnectorDetailPage } from '@/app/companies/[id]/integrations/connector-detail'
-import { BusinessDetailPage, BusinessListPage } from '@/components/business/business-pages'
+import { BusinessDetailPage, BusinessListPage, BusinessesLeftCard } from '@/components/business/business-pages'
 import { NAV_ITEMS } from '@/components/app/app-shell'
 import type { BrokerKeySummary, BrokerView, Capabilities, CoreConnectorsView, GoogleAdminView, GoogleGrantSummary, PluginDetail, PluginListItem, SlackAdminView, SlackGrantSummary } from '@/lib/api'
 import { autoUnavailable, changeMappingField, closingNote, mappingRows, mappingToYaml } from '@/lib/integrations'
@@ -579,6 +579,43 @@ describe('a connector\'s own key, on its page (管理画面の整理 段2)', () 
     await waitFor(() => expect(calls.find((c) => c.method === 'PATCH')?.body).toEqual({ status: 'disabled' }))
     expect(await screen.findByRole('button', { name: '鍵を再開する' })).toBeInTheDocument()
     expect(document.body.textContent).not.toContain('pat-fake-NOT-REAL-replaced-1111')
+  })
+})
+
+describe('動くまでの準備 (管理画面の整理 段4, the approved mock)', () => {
+  it('a business: n / m, the one next step with its place, the rest folded; the stopped line said once, inside', async () => {
+    // HubSpot is installed with its key chosen but off, nobody named to read it (a relay connector): 読める人 is next.
+    stubApi(ownerCapabilities, {}, false, [item, salesItem])
+    renderInCompany(<BusinessDetailPage pluginId="corporate-sales" />)
+    const setup = await screen.findByRole('region', { name: '動くまでの準備' })
+    await waitFor(() => expect(setup.querySelector('[data-next-step]')?.getAttribute('data-next-step')).toBe('connector-readers'))
+    expect(within(setup).getByRole('link', { name: /つなぎ先で決める/ })).toHaveAttribute('href', `/companies/${COMPANY_ID}/integrations/hubspot?tab=readers`)
+    expect(within(setup).getByLabelText(/^\d+ \/ \d+ 済み$/)).toBeInTheDocument()
+    expect(within(setup).getByText('済みの準備')).toBeInTheDocument()
+    expect(setup.querySelector('[data-setup-row="connector-on"]')?.getAttribute('data-state')).toBe('waiting')
+    expect(screen.getByRole('region', { name: 'いまの動き' })).toBeInTheDocument()
+    expect(screen.getByRole('region', { name: '使うつなぎ先' })).toBeInTheDocument()
+  })
+
+  it('a connector: 使えるまでの準備, and 鍵と接続 carries the count of what is left there', async () => {
+    const noKey: PluginListItem = { ...item, install: { ...item.install!, keyId: null } }
+    stubApi(ownerCapabilities, { [`GET ${base}/plugins/hubspot`]: { body: ok({ ...detail, plugin: noKey }) } }, false, [noKey, salesItem])
+    renderInCompany(<ConnectorDetailPage pluginId="hubspot" />)
+    const setup = await screen.findByRole('region', { name: '使えるまでの準備' })
+    await waitFor(() => expect(setup.querySelector('[data-next-step]')?.getAttribute('data-next-step')).toBe('connector-key'))
+    expect(within(screen.getByRole('navigation', { name: 'タブ' })).getByRole('link', { name: '鍵と接続 1' })).toBeInTheDocument()
+  })
+
+  it('the lists say each one\'s 準備 n / m, and ホーム names the businesses with setup left', async () => {
+    stubApi(ownerCapabilities, {}, false, [item, salesItem])
+    const list = renderInCompany(<BusinessListPage />)
+    const row = (await screen.findByRole('link', { name: '法人営業 を開く' })).closest('tr')!
+    await waitFor(() => expect(within(row).getByLabelText(/^準備 \d+ \/ \d+ 済み$/)).toBeInTheDocument())
+    list.unmount()
+    renderInCompany(<BusinessesLeftCard />)
+    const card = await screen.findByRole('region', { name: '準備が残っている業務' })
+    expect(within(card).getByText('次にやること：つなぎ先「HubSpot」をオンにする')).toBeInTheDocument()
+    expect(within(card).getByRole('link', { name: '法人営業 を開く' })).toHaveAttribute('href', `/companies/${COMPANY_ID}/business/corporate-sales`)
   })
 })
 

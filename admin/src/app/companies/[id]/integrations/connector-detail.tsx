@@ -18,6 +18,8 @@ import { OwnersOnly, PluginHistory, StatusBadge, explain, isBusiness, labelOf, m
 import { KeyForm, createBody, type KeyFormValues } from '@/components/key-broker/key-form'
 import { ReplaceForm } from '@/components/key-broker/replace-form'
 import { ConnectorIntakeSection } from '@/components/outside/connector-intake'
+import { SetupCard } from '@/components/business/setup-section'
+import { connectorRows } from '@/lib/setup-path'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Callout } from '@/components/ui/callout'
@@ -75,6 +77,9 @@ export function ConnectorDetail({ item, usedBy = [], broker, onBrokerChanged, na
   // The one key this connector uses (`install.keyId`), even when the service has others.
   const inUse = install?.keyId ? broker?.keys.find((k) => k.id === install.keyId) ?? null : null
   const base = `/companies/${encodeURIComponent(companyId)}`
+  // 「使えるまでの準備」 (段4): this connector's own rows, from its install, the key broker and its readers.
+  const setupRows = connectorRows(current, broker?.keys ?? null, d?.readScope ?? null, labelOf(current))
+  const tabs = CONNECTOR_TABS.map((t) => ({ ...t, count: setupRows.filter((r) => r.state === 'todo' && r.place.page === 'connector' && r.place.tab === t.key).length || undefined }))
 
   /** Run a change whose answer is the whole detail. Resolves whether it was saved. */
   const run = async (label: string, fn: () => Promise<PluginDetail>): Promise<boolean> => {
@@ -142,7 +147,7 @@ export function ConnectorDetail({ item, usedBy = [], broker, onBrokerChanged, na
         {install && !install.keyId && <Badge variant="warning" icon={Key}>鍵がありません</Badge>}
       </>}
       description={<>送り先：<span className="font-mono">{pkg?.host || '—'}</span>{install ? `・版 ${install.version}` : ''}{install?.accountId ? `・つないでいるアカウント：${install.accountId}` : ''}</>}
-      tabs={CONNECTOR_TABS} current={tab}
+      tabs={tabs} current={tab}
       actions={usedBy.length > 0
         ? <Button asChild variant="outline" size="sm"><Link href={usedBy.length === 1 ? `${base}/business/${encodeURIComponent(usedBy[0].id)}` : `${base}/business`}>業務を開く</Link></Button>
         : undefined}>
@@ -153,7 +158,8 @@ export function ConnectorDetail({ item, usedBy = [], broker, onBrokerChanged, na
 
       {tab === 'overview' && (
         <>
-          {!install && <p className="text-body text-muted-foreground">まだ使っていません。「鍵と接続」で版と鍵を選んで［使い始める］を押します。</p>}
+          <SetupCard title="使えるまでの準備" description="鍵を選んでオンにすると、使っている業務がこのサービスを読めるようになります。" rows={setupRows}
+            notNeededTitle="このつなぎ先には要らない準備" hrefOf={(row) => `${base}/integrations/${encodeURIComponent(item.id)}?tab=${row.place.tab}`} />
           {onOff}
           <InfoCard title="使っている業務" label="使っている業務">
             {usedBy.length === 0 ? <p className="text-body text-muted-foreground">このつなぎ先を使う業務は、まだありません。</p> : (

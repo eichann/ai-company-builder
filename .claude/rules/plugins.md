@@ -1898,6 +1898,17 @@ The server gate is the pair business plugin × operation, and inside a step's ru
   control-right rows (`SettingsCard`, `SettingRow`; a card's own save in its footer; 危険な操作 red-framed). 業務: 概要 ·
   役割 · 手順 · 読み替え表 (a use with records only) · 設定 (版, 使うつなぎ先, 止める) · 履歴. つなぎ先: 概要 (on / off, 使っている業務)
   · 鍵と接続 · 読める人 (「このつなぎ先には要りません」 when `requiresReadScope` is false) · 履歴.
+- **「動くまでの準備」** (段4, owner decision D4; the approved mock): `admin/src/lib/setup-path.ts` (pure) turns the server's
+  answers into rows — 業務の版・オン; the connector's own rows (`connectorRows`, also its page's 「使えるまでの準備」): 入れる,
+  版を選ぶ (not done on `connector-mismatch` / `not-on-shelf` / `package-changed`), 鍵 (the install's `keyId`, a company key
+  of the service, `active`, no key problem — never done because the problem said only `off`), 読める人 (`na` when
+  `requiresReadScope` is false), オン (on and no problem); 読み替え表 (only on `mapping-invalid` / `auto-not-acknowledged`);
+  役割 (`recommended`: it runs without; counted only once done); each kind with `startOn`; 受け口 (`na` for a connector
+  that reads its list, needed for one that only takes an endpoint; no row when an older server does not say).
+  「n / m 済み」 leaves `na` out; the next step is the first `todo`; nothing stored. The card says the connection's stop
+  once; 「いまの動き」 (today's works / cap, waiting events, stops apart from the setup) and 「使うつなぎ先」 sit beside it.
+  The lists' 準備 and ホーム's 「準備が残っている業務」 use the list answers only (readers and endpoint left out). Tests:
+  `admin/tests/setup-path.test.ts`, `integrations.test.tsx` 「動くまでの準備」 — mutation-checked.
 - **A connector's key on its page** (段2, owner decision D3): 「鍵を登録する」 is the same `KeyForm` and `POST /broker/keys`
   with the service and host fixed to the connector's (`fixedService`; a built-in or registered service keeps its own
   hosts); the answer's `createdKeyId` is chosen in 「鍵」 — never guessed from the list; nothing chosen without it — and

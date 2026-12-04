@@ -13,7 +13,9 @@ import { OwnersOnly, isBusiness, labelOf, memberName, packageOf } from '@/compon
 import { Button } from '@/components/ui/button'
 import { Callout } from '@/components/ui/callout'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
-import { companiesApi, outsideApi, pluginsApi } from '@/lib/api'
+import { companiesApi, keyBrokerApi, outsideApi, pluginsApi } from '@/lib/api'
+import { connectorRows } from '@/lib/setup-path'
+import { ProgressPill } from '@/components/business/setup-section'
 import { useCompany } from '@/lib/company-context'
 import { formatDateTime } from '@/lib/format'
 import { useQuery } from '@/lib/use-query'
@@ -27,6 +29,7 @@ export default function IntegrationsPage() {
   const list = useQuery(isAdmin ? `plugins:${companyId}` : null, () => pluginsApi.list(companyId))
   const members = useQuery(isAdmin ? `members:${companyId}` : null, () => companiesApi.getMembers(companyId))
   // 「最後に動いた」: the newest event that came from each connector (the company's newest page).
+  const broker = useQuery(isAdmin ? `broker:${companyId}` : null, () => keyBrokerApi.get(companyId))
   const outside = useQuery(isAdmin ? `outside:${companyId}` : null, () => outsideApi.endpoints(companyId))
 
   if (role !== null && !isAdmin) return <OwnersOnly title={INTEGRATIONS_TITLE} />
@@ -59,6 +62,7 @@ export default function IntegrationsPage() {
               <TableRow>
                 <TableHead>名前</TableHead>
                 <TableHead>状態</TableHead>
+                <TableHead>準備</TableHead>
                 <TableHead>使っている業務</TableHead>
                 <TableHead>最後に動いた</TableHead>
                 <TableHead><span className="sr-only">開く</span></TableHead>
@@ -73,6 +77,7 @@ export default function IntegrationsPage() {
                   <PackageRow key={item.id} item={item} href={`${base}/integrations/${encodeURIComponent(item.id)}`}
                     line={[item.install?.version ?? pkg?.version, pkg?.host].filter(Boolean).join('・')}
                     cells={<>
+                      <TableCell><ProgressPill rows={connectorRows(item, broker.data?.keys ?? null, null, labelOf(item)).filter((r) => r.id !== 'connector-readers')} /></TableCell>
                       <TableCell className="text-body">
                         {users.length === 0 ? <span className="text-muted-foreground">—</span>
                           : users.map((u) => <Link key={u.id} href={businessPath(companyId, u.id)} className="mr-2 underline-offset-4 hover:underline">{labelOf(u)}</Link>)}
