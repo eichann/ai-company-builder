@@ -17,12 +17,8 @@ admin/src/app/companies/[id]/departments/page.tsx arbitrary-value=3 color-opacit
 admin/src/app/companies/[id]/integrations/connected-services.tsx radius-scale=3 type-scale=8
 admin/src/app/companies/[id]/integrations/google.tsx radius-scale=1 type-scale=21
 admin/src/app/companies/[id]/integrations/minutes-folder.tsx type-scale=5
-admin/src/app/companies/[id]/integrations/page.tsx radius-scale=3 type-scale=33
 admin/src/app/companies/[id]/integrations/read-scope.tsx type-scale=9
-admin/src/app/companies/[id]/integrations/roles.tsx radius-scale=1 type-scale=9
 admin/src/app/companies/[id]/integrations/slack.tsx radius-scale=1 type-scale=14
-admin/src/app/companies/[id]/integrations/step-runs.tsx radius-scale=2 type-scale=8
-admin/src/app/companies/[id]/integrations/step-skills.tsx radius-scale=1 type-scale=4
 admin/src/app/companies/[id]/members/page.tsx arbitrary-value=2 color-opacity=2 opacity-scale=2 radius-scale=1 type-scale=16
 admin/src/app/companies/[id]/page.tsx arbitrary-value=6 color-opacity=6 shadow-scale=1 type-scale=29
 admin/src/app/companies/new/page.tsx type-scale=4

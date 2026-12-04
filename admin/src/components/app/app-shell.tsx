@@ -7,6 +7,7 @@ import { useTheme } from 'next-themes'
 import {
   ArrowSquareOut,
   BookOpenText,
+  Briefcase,
   Buildings,
   CalendarCheck,
   Tray,
@@ -92,6 +93,9 @@ export const NAV_ITEMS: NavItem[] = [
   // 会社の Skill: only a company without the shared folder (one with it shares Skills by sync). A
   // 「Skill を直せる人」 sees it too: the requests to publish wait there for whoever may publish.
   { segment: 'skills', label: '会社の Skill', icon: Lightning, visible: (c) => c.hasCompanyFolder === false && (c.isAdmin || c.isManager || !!c.isSkillEditor) },
+  // 業務 and つなぎ先 apart (管理画面の整理, owner decisions D1・D7 2026-12-04): the business plugins and the outside
+  // services they use. Owners and admins only, like the server (a department manager's per-deal roles stay in the app).
+  { segment: 'business', label: '業務', icon: Briefcase, visible: (c) => c.isAdmin },
   { segment: 'integrations', label: 'つなぎ先', icon: PlugsConnected, visible: (c) => c.isAdmin },
   // 定期の仕事 (owners and admins; jobs.md "The screens", PR 4): approving and stopping is day-to-day work.
   { segment: 'jobs', label: '定期の仕事', icon: CalendarCheck, visible: (c) => c.isAdmin },

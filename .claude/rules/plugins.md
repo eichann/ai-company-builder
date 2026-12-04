@@ -54,6 +54,9 @@ paths:
   - "server/src/services/plugin-mapping-check.ts"
   - "server/tests/integration/plugin-mapping-check.test.ts"
   - "admin/src/app/companies/*/integrations/**"
+  - "admin/src/app/companies/*/business/**"
+  - "admin/src/components/business/**"
+  - "admin/src/components/plugins/**"
   - "admin/src/lib/integrations.ts"
   - "admin/tests/integrations.test.tsx"
   - "server/tests/integration/plugin-operations.test.ts"
@@ -1878,7 +1881,16 @@ The server gate is the pair business plugin × operation, and inside a step's ru
   of each kind right after install, nothing written, owner/admin only, the operator's stop and
   an invalid text send nothing, a refused key → not reachable and the key nowhere).
 
-## The admin page 「つなぎ先」 (P8, `admin/src/app/companies/[id]/integrations/`)
+## The admin pages 「業務」 and 「つなぎ先」 (P8; split 2026-12-04, 管理画面の整理 段1)
+
+- **Two places** (owner decisions D1・D7): 「業務」 (`/companies/:id/business`, `[pluginId]`; `admin/src/components/business/`)
+  lists the business plugins and opens one (version, on / off, connection line, roles, steps, mapping, import, history);
+  「つなぎ先」 (`/integrations`, `[pluginId]`; `connector-detail.tsx`) lists the connectors only (version, key, readers,
+  on / off, history) and keeps Google / Slack / 「つないでいるサービス」 below. A business links to its connector's page; a
+  connector names no business setting. Opening a package's id at the other place `router.replace`s to its own. The
+  connectors' list says once that the businesses moved (「業務を開く」). 「読める人」 shows only when the server's
+  `requiresReadScope` is not false. Shared parts: `admin/src/components/plugins/plugin-parts.tsx`. Menu: 業務 just above
+  つなぎ先, owners / admins only. Tests: `admin/tests/integrations.test.tsx` 「業務 and つなぎ先 in two places」 (mutation-checked).
 
 - Owner/admin only (menu `integrations`; others see the lock and load nothing). Per package:
   version and company key (the key by its name and last 4 from `GET /broker`; never a value),

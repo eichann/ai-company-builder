@@ -7,7 +7,7 @@ paths:
   - "server/src/adapters/sqlite/plugin-roles.ts"
   - "server/tests/integration/plugin-roles.test.ts"
   - "server/tests/unit/plugin-roles.test.ts"
-  - "admin/src/app/companies/*/integrations/roles.tsx"
+  - "admin/src/components/business/roles.tsx"
 ---
 
 # Business roles of a plugin (役割, stage 4a, lane C: C3)
@@ -86,9 +86,9 @@ A plugin not installed here (or another company's) is 404 `PLUGIN_NOT_FOUND`; an
 `BUNDLE_NOT_FOUND`; ids not of members 400 `ROLE_HOLDERS_INVALID`. Overrides show the まとまり's
 title only to a viewer who may read it.
 
-## Admin (`admin/src/app/companies/[id]/integrations/roles.tsx`)
+## Admin (`admin/src/components/business/roles.tsx`)
 
-The FDE-facing 「役割」 section of a business on 「つなぎ先」: each declared role by its label with one
+The FDE-facing 「役割」 section of a business on 「業務」 (`/business/[pluginId]`): each declared role by its label with one
 checkbox per member and 保存 (sends exactly the chosen ids), 「まだ誰も選ばれていません。」 when
 nobody holds it, the まとまり overrides (read only; set from the app later) and the history. No
 jargon. A business declaring no role shows nothing.

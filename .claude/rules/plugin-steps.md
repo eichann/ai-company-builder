@@ -10,8 +10,8 @@ paths:
   - "server/src/db/schema/plugin-steps.ts"
   - "server/src/lib/skill-trees.ts"
   - "server/tests/integration/plugin-steps.test.ts"
-  - "admin/src/app/companies/*/integrations/step-skills.tsx"
-  - "admin/src/app/companies/*/integrations/step-runs.tsx"
+  - "admin/src/components/business/step-skills.tsx"
+  - "admin/src/components/business/step-runs.tsx"
   - "shared/core/plugin-step-runs.ts"
   - "client/electron/features/plugin-steps/**"
   - "client/shared/step-deliverables.ts"
@@ -74,7 +74,7 @@ A contract-2 business plugin declares `steps` (`plugins.md` "Contract 2": target
   Skill since B PR 5a (`jobs.md` "A Skill from the shelf", `skillShelf.jobSkill`); plugin steps do not yet —
   their pin type, the admin's step-skill screen and the app's procedure reader would all change (why it was
   not shared there). The admin console sets it in 「つなぎ先」 → the business → 「手順を会社のスキルで」
-  (`admin/src/app/companies/[id]/integrations/step-skills.tsx`; only overridable steps are shown, a
+  (`admin/src/components/business/step-skills.tsx`; only overridable steps are shown, a
   Skill name typed per step, empty = the business's own procedure).
 - **A person's start**: `GET /me/plugin-steps/records/:recordId` (the steps at the record's state,
   for its card; each with the work's `pin` — null before its first run — and the step it runs:
@@ -149,7 +149,7 @@ the company Skill `sales-proposal-v1`.
   null = from the step's label. `GET /plugins/:pluginId/step-skills` answers both with each step
   (`start`, `autoStart`, `deliverableFolder` in force, `deliverableFolderChosen`). **Default: the
   button.** Admin: 「つなぎ先」 → the business → 「手順の始め方と置き場所」
-  (`admin/src/app/companies/[id]/integrations/step-runs.tsx`: 始め方 ボタンで始める / 自動で始める, and
+  (`admin/src/components/business/step-runs.tsx`: 始め方 ボタンで始める / 自動で始める, and
   the folder).
 - **What asks for it**: a meeting read (the same `afterAct` as "After a meeting is read") writes a
   request for every chosen step whose `for.type` is its まとまり's type (`plugin_step_requests`, one

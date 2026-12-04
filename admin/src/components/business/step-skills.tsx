@@ -25,8 +25,8 @@ export function StepSkillsSection({ pluginId }: { pluginId: string }) {
   if (steps.length === 0) return null
   return (
     <section className="space-y-3" aria-label="手順を会社のスキルで">
-      <h3 className="flex items-center gap-2 text-sm font-medium"><ListChecks size={14} />手順を会社のスキルで</h3>
-      <p className="text-xs text-muted-foreground">
+      <h3 className="flex items-center gap-2 text-body font-medium"><ListChecks size={14} />手順を会社のスキルで</h3>
+      <p className="text-small text-muted-foreground">
         この業務の手順のうち、会社のやり方に置き換えてよいものです。会社のスキル（.claude/skills/ のフォルダの名前）を書くと、業務の手順書の代わりにそれを使います。
         使える道具は手順で決まったままです。すでに始まった仕事は、最初に使った手順のまま進みます。
       </p>
@@ -60,14 +60,14 @@ function StepSkill({ pluginId, step, onSaved }: {
     }
   }
   return (
-    <fieldset className="space-y-1 rounded-md border p-3" aria-label={step.label}>
-      <legend className="px-1 text-sm">{step.label}</legend>
+    <fieldset className="space-y-1 rounded-control border p-3" aria-label={step.label}>
+      <legend className="px-1 text-body">{step.label}</legend>
       <div className="flex items-center gap-2">
         <Input aria-label={`${step.label}の会社のスキル`} placeholder="（業務の手順書を使う）" value={value}
           onChange={(e) => setValue(e.target.value)} className="max-w-xs" />
         <Button size="sm" disabled={busy || !changed || !valid} onClick={save}>保存</Button>
       </div>
-      {!valid && <p role="alert" className="text-xs text-destructive">スキルの名前は英小文字・数字・- _ で書きます。</p>}
+      {!valid && <p role="alert" className="text-small text-destructive">スキルの名前は英小文字・数字・- _ で書きます。</p>}
     </fieldset>
   )
 }
