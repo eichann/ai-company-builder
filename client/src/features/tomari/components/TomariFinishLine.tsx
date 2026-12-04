@@ -28,11 +28,11 @@ export function TomariFinishLine({ groupId, kind, finish, pressing, said, onPres
       {finish && <span data-finish-words className="min-w-0 truncate text-small text-text-muted">{kind === 'awaiting' ? W.awaiting(finish.words) : W.asked(finish.words)}</span>}
       {offered && kind !== 'awaiting' && finish.finished.length > 0 && (
         <button type="button" data-finish-start disabled={pressing} onClick={() => onPress(groupId, 'start')}
-          className="shrink-0 rounded-control px-1.5 py-0.5 text-small text-link hover:bg-surface-raised disabled:opacity-50">［{startWord}］</button>
+          className="shrink-0 rounded-control px-1.5 py-0.5 text-small text-link hover:bg-surface-raised disabled:opacity-disabled">［{startWord}］</button>
       )}
       {offered && (
         <button type="button" data-finish-cancel disabled={pressing} onClick={() => onPress(groupId, 'cancel')}
-          className="shrink-0 rounded-control px-1.5 py-0.5 text-small text-link hover:bg-surface-raised disabled:opacity-50">［{kind === 'awaiting' ? W.cancelAwaiting : W.cancel}］</button>
+          className="shrink-0 rounded-control px-1.5 py-0.5 text-small text-link hover:bg-surface-raised disabled:opacity-disabled">［{kind === 'awaiting' ? W.cancelAwaiting : W.cancel}］</button>
       )}
       {said && <span role="alert" className="text-caption font-normal text-danger-text">{said}</span>}
     </div>
