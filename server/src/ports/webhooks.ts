@@ -83,6 +83,8 @@ export interface OutsideEventPage {
   externalId?: string
   /** Events received before this point (`<receivedAt>~<id>`), for the next page. */
   before?: { receivedAt: string; id: string }
+  /** Only the events of this connector (narrowed before the limit, so another connector's events never crowd them out). */
+  pluginId?: string
   limit: number
 }
 

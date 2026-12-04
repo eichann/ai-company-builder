@@ -18,7 +18,7 @@
  * and their AI read or write it (anyone else: the same 404 as a work that does not exist); owners / admins may look at
  * it and reconcile it. Nothing here names a service.
  */
-import { EXTERNAL_ID_RE, type PluginManifest, type PluginStepProcedurePin, type PluginWork } from '../../shared/core/plugin-declaration'
+import { EXTERNAL_ID_RE, PLUGIN_ID_RE, type PluginManifest, type PluginStepProcedurePin, type PluginWork } from '../../shared/core/plugin-declaration'
 import { canonicalJson } from '../../shared/core/fixed-content'
 import { OUTSIDE_WORK_CANDIDATES_MAX, OUTSIDE_WORK_HANDOVER_DEFAULT_MINUTES, OUTSIDE_WORK_HANDOVER_MAX_MINUTES, OUTSIDE_WORK_HANDOVER_MIN_MINUTES, mayTakeOutsideWork, readBackups } from '../../shared/core/outside-work-handover'
 import { OUTSIDE_WORK_DAILY_CAP_DEFAULT, OUTSIDE_WORK_DAILY_CAP_MAX, OUTSIDE_WORK_DRAFT_WAIT_MS, OUTSIDE_WORK_RUN_LIMIT_MS, OUTSIDE_WORK_RUN_STEP, parseAiRunProcedure } from '../../shared/core/ai-runs'
@@ -44,6 +44,8 @@ import { PROCEDURE_UNAVAILABLE } from './procedure-refusals'
 
 const NOT_FOUND = { error: 'この仕事はありません', code: 'WORK_NOT_FOUND' }
 const ID_RE = /^[A-Za-z0-9_-]{1,64}$/
+/** A page of the works list: after `<updatedAt>~<id>` (the last of the page before). */
+const WORKS_BEFORE_RE = /^(\d{4}-\d{2}-\d{2}T[0-9:.]{1,20}Z)~([A-Za-z0-9_-]{1,64})$/
 const KEY_PREFIX = 'acbw_'
 
 /** What a person or the AI sees of a work. Never a body. */
@@ -629,12 +631,26 @@ export function createOutsideWorks(deps: OutsideWorkDeps) {
       return ok(viewOf(fresh(member.companyId, w.id), w.work))
     },
 
-    /** The works: `mine` (the member's own, as responsible) or `all` (owners / admins). Operational facts only, never a body. */
-    list(member: Member, scope: unknown): Outcome<{ works: OutsideWorkView[] }> {
+    /**
+     * The works: `mine` (the member's own, as responsible) or `all` (owners / admins). Operational facts only, never a
+     * body. `pluginId` (one business plugin's, e.g. its admin page) and `before` (the next page, from `nextBefore`)
+     * only narrow what the scope already shows, before the page is cut. The order is the last change (`updated_at`), so a
+     * work that changes while someone pages moves to the top: it shows again on a fresh read, never twice on one.
+     */
+    list(member: Member, scope: unknown, query: { pluginId?: unknown; before?: unknown } = {}): Outcome<{ works: OutsideWorkView[]; nextBefore: string | null }> {
       if (scope !== 'mine' && scope !== 'all') return refuse('bad-request', 'scope は mine か all です')
       if (scope === 'all' && !hasFullAccess(member.role)) return refuse('forbidden', 'すべての仕事を見るのは、持ち主と管理者だけです')
-      const rows = companyData.forCompany(member.companyId).outsideWorks.works(scope === 'mine' ? { responsibleUserId: member.userId } : {}, LIST_LIMIT)
-      return ok({ works: rows.map(w => viewOf(w, w.work)) })
+      const { pluginId, before } = query
+      if (pluginId !== undefined && (typeof pluginId !== 'string' || !PLUGIN_ID_RE.test(pluginId) || pluginId.length > 40)) return refuse('bad-request', 'pluginId: a business plugin id')
+      const from = before === undefined ? null : typeof before === 'string' ? WORKS_BEFORE_RE.exec(before) : null
+      if (before !== undefined && !from) return refuse('bad-request', 'before: <updatedAt>~<id>')
+      const rows = companyData.forCompany(member.companyId).outsideWorks.works({
+        ...(scope === 'mine' ? { responsibleUserId: member.userId } : {}),
+        ...(pluginId !== undefined ? { pluginId } : {}),
+        ...(from ? { before: { updatedAt: from[1], id: from[2] } } : {}),
+      }, LIST_LIMIT)
+      const tail = rows.at(-1)
+      return ok({ works: rows.map(w => viewOf(w, w.work)), nextBefore: rows.length === LIST_LIMIT && tail ? `${tail.updatedAt}~${tail.id}` : null })
     },
 
     /** Owners / admins: who the works of each kind (with `start_on`) of the company's business plugins go to. */

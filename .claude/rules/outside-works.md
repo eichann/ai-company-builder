@@ -159,7 +159,8 @@ widens the list, and a member absent today or no longer allowed is skipped at on
   after its `enabled_at`), nor one whose work is `open`, `stopped` or
   `needs_person`.
 - **Who sees what** (design §9): `GET /outside-works?scope=mine` — the member's own works (as responsible);
-  `scope=all` — owners / admins. Operational facts only (subject id, state, status, attempt, who started it, times):
+  `scope=all` — owners / admins. 100 a page, newest first; `&pluginId=` (one business's) and `&before=` (`nextBefore`)
+  narrow **before** the page is cut and never widen the scope (管理画面の整理 段0). Operational facts only (subject id, state, status, attempt, who started it, times):
   never a body (none is stored); the thread itself is read only through the work, by its responsible member's AI.
 - **「片付け」** (`POST /outside-works/:workId/close`, the responsible member or an owner / admin): a work that is
   `stopped` or `needs_person` becomes `closed` with who and when (`closed_by`, `closed_at`), after a person looked at

@@ -24,9 +24,9 @@
 import { outsideName } from './outside-words'
 import {
   OUTSIDE_EVENT_MAX_BYTES, WEBHOOK_SECRET_PREFIX, outsideSignedContent, outsideTimestampFresh, outsideWindowSeconds, readOutsideEnvelope,
-  outsideFieldRules, webhookHeadersOk, webhookSecretKey, webhookSignatures, type OutsideEventError, type OutsideFieldRule,
+  outsideFieldRules, outsideWebhookPossible, webhookHeadersOk, webhookSecretKey, webhookSignatures, type OutsideEventError, type OutsideFieldRule,
 } from '../../shared/core/outside-events'
-import { STANDARD_WEBHOOK_HEADERS, type PluginManifest } from '../../shared/core/plugin-declaration'
+import { PLUGIN_ID_RE, STANDARD_WEBHOOK_HEADERS, type PluginManifest } from '../../shared/core/plugin-declaration'
 import type { OutsideEventView, WebhookEndpointCreated, WebhookEndpointProblem, WebhookEndpointView, WebhookEndpointsAnswer } from '../../shared/types/webhooks'
 import type { Clock, IdGenerator } from '../ports/clock'
 import type { CompanyDataSource } from '../ports/company-data'
@@ -107,9 +107,9 @@ export function createWebhooks(deps: WebhookDeps) {
     if (found.fingerprint !== install.fingerprint) return { ok: false, problem: 'package-changed' }
     const manifest = found.pkg.manifest
     const signature = manifest.calling?.signature
-    // The one scheme this endpoint verifies; every event field must declare its shape.
+    // The one scheme this endpoint verifies; every event field must declare its shape (the admin's offer asks the same).
     const rules = outsideFieldRules(manifest.events)
-    if (!signature || signature.scheme !== 'standard_webhooks' || outsideWindowSeconds(signature.maxAge) === null || !rules) return { ok: false, problem: 'no-signature' }
+    if (!signature || !rules || !outsideWebhookPossible(manifest)) return { ok: false, problem: 'no-signature' }
     // The secret was made for one outside account: after a new connection it authenticates nothing until renewed.
     if (boundTo !== null && install.connectionId !== boundTo) return { ok: false, problem: 'connection-changed' }
     return { ok: true, c: { install, manifest, signature, rules } }
@@ -320,7 +320,7 @@ export function createWebhooks(deps: WebhookDeps) {
     },
 
     /** The company's endpoints and its events: the newest, one outside id (`eventId`), or a page (`before`) (owners and admins). */
-    async list(member: Member, query: { eventId?: string; before?: string } = {}): Promise<Outcome<WebhookEndpointsAnswer>> {
+    async list(member: Member, query: { eventId?: string; before?: string; pluginId?: string } = {}): Promise<Outcome<WebhookEndpointsAnswer>> {
       const who = requireFullAccess(member, FORBIDDEN)
       if (!who.ok) return who
       const store = companyData.forCompany(member.companyId).webhooks
@@ -329,10 +329,16 @@ export function createWebhooks(deps: WebhookDeps) {
       if (query.eventId !== undefined && (typeof query.eventId !== 'string' || query.eventId.length === 0 || query.eventId.length > 128)) {
         return refuse('bad-request', 'eventId: the outside id of an event')
       }
+      // One connector's endpoint and events (its admin page): narrowed before the page is cut. Only narrows what an owner / admin sees anyway.
+      const pluginId = query.pluginId
+      if (pluginId !== undefined && (typeof pluginId !== 'string' || !PLUGIN_ID_RE.test(pluginId) || pluginId.length > PLUGIN_ID_MAX)) {
+        return refuse('bad-request', 'pluginId: a connector id')
+      }
       const last = store.lastReceived()
-      const endpoints = await Promise.all(store.endpoints().map(r => viewOf(member.companyId, r, last)))
+      const endpoints = await Promise.all(store.endpoints().filter(r => pluginId === undefined || r.pluginId === pluginId).map(r => viewOf(member.companyId, r, last)))
       const rows = store.events({
         limit: PAGE,
+        ...(pluginId !== undefined ? { pluginId } : {}),
         ...(query.eventId !== undefined ? { externalId: query.eventId } : {}),
         ...(before ? { before: { receivedAt: before[1], id: before[2] } } : {}),
       })

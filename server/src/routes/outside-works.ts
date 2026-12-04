@@ -52,7 +52,8 @@ outsideWorksRoute.post('/outside-work-claims', companyMember, serviceBody, async
   return c.json({ success: true, data: result.value }, result.value.created ? 201 : 200)
 })
 
-outsideWorksRoute.get('/outside-works', companyMember, (c) => answer(c, outsideWorks.list(c.var.member, c.req.query('scope'))))
+outsideWorksRoute.get('/outside-works', companyMember, (c) =>
+  answer(c, outsideWorks.list(c.var.member, c.req.query('scope'), { pluginId: c.req.query('pluginId'), before: c.req.query('before') })))
 
 outsideWorksRoute.get('/outside-work-routes', companyMember, async (c) => answer(c, await outsideWorks.routes(c.var.member)))
 

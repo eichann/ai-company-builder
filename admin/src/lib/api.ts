@@ -1713,15 +1713,20 @@ const JOB_READS = { headers: { [JOB_SCHEMAS_HEADER]: ADMIN_JOB_SCHEMAS.join(',')
 // 外から届く知らせ (owners / admins; webhooks.md, outside-works.md)
 // ---------------------------------------------------------------------------
 
-export type { OutsideWorkCountsView, OutsideWorkRouteView, OutsideWorkView } from '../../../shared/types/outside-works'
+export type { OutsideWorkCountsView, OutsideWorkRouteView, OutsideWorkView, OutsideWorksPage } from '../../../shared/types/outside-works'
 export type { OutsideEventView, WebhookEndpointCreated, WebhookEndpointView, WebhookEndpointsAnswer } from '../../../shared/types/webhooks'
 
 const outsideBase = (companyId: string) => `/api/companies/${enc(companyId)}`
+/** `?a=1&b=2` of the values given (none: ''). */
+const query = (params: Record<string, string | undefined>): string => {
+  const set = Object.entries(params).filter((e): e is [string, string] => e[1] !== undefined && e[1] !== '')
+  return set.length === 0 ? '' : `?${set.map(([k, v]) => `${k}=${enc(v)}`).join('&')}`
+}
 
 export const outsideApi = {
-  /** The endpoints and the newest received events (`before` for the next page). */
-  endpoints: (companyId: string, before?: string) =>
-    getData(`${outsideBase(companyId)}/webhook-endpoints${before ? `?before=${enc(before)}` : ''}`, webhookEndpointsSchema),
+  /** The endpoints and the newest received events (`before` for the next page; `pluginId`: one connector's only). */
+  endpoints: (companyId: string, before?: string, pluginId?: string) =>
+    getData(`${outsideBase(companyId)}/webhook-endpoints${query({ before, pluginId })}`, webhookEndpointsSchema),
   /** A new endpoint for a connector: its URL and its secret, shown this once. */
   createEndpoint: (companyId: string, pluginId: string) =>
     getData(`${outsideBase(companyId)}/webhook-endpoints`, webhookCreatedSchema, { method: 'POST', body: { pluginId } }),
@@ -1736,7 +1741,9 @@ export const outsideApi = {
   routes: (companyId: string) => getData(`${outsideBase(companyId)}/outside-work-routes`, outsideWorkRoutesSchema),
   setRoute: (companyId: string, pluginId: string, work: string, body: { responsibleUserId: string; enabled: boolean; dailyCap?: number; backupUserIds?: string[]; handoverMinutes?: number }) =>
     getData(`${outsideBase(companyId)}/plugins/${enc(pluginId)}/works/${enc(work)}/route`, outsideWorkRoutesSchema, { method: 'PUT', body }),
-  works: (companyId: string) => getData(`${outsideBase(companyId)}/outside-works?scope=all`, outsideWorksSchema),
+  /** Every work, newest first (`pluginId`: one business's only, narrowed before the page; `before`: the next page). */
+  works: (companyId: string, opts: { pluginId?: string; before?: string } = {}) =>
+    getData(`${outsideBase(companyId)}/outside-works${query({ scope: 'all', ...opts })}`, outsideWorksSchema),
   /** How each kind's works ended, per company day, as they stand now (never a person). */
   counts: (companyId: string, days = 14) => getData(`${outsideBase(companyId)}/outside-work-counts?days=${days}`, outsideWorkCountsSchema),
 }

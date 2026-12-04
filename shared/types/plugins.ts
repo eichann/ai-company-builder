@@ -75,6 +75,22 @@ export interface PluginPackageView {
   fingerprint: string
   /** Stopped for every company by the operator. */
   stopped: boolean
+  /**
+   * A connector whose service goes through the relay (contracts 1–2): it needs 「<service> を読める人」 to turn on.
+   * False for a contract-3 connector (the relay is closed to it) and for a business plugin. Absent from an older server.
+   */
+  requiresReadScope?: boolean
+  /**
+   * A connector: how its events can reach ACB, from this version's declaration. `webhook`: an endpoint may be made for
+   * it (the same rule as `WEBHOOK_NOT_POSSIBLE`; whether one exists and works is the endpoint's own `problem`). `polls`:
+   * the lists ACB reads, and how often. Absent for a business plugin and from an older server (then: not known).
+   */
+  intake?: { webhook: boolean; polls: Array<{ name: string; every: string }> }
+  /**
+   * A business plugin: its kinds of work about one outside subject, from this version's declaration (`startOn`: the
+   * connector's events that start one; empty: only a person starts one). Empty for a connector. Absent from an older server.
+   */
+  works?: Array<{ name: string; label: string; startOn: string[] }>
 }
 
 export interface PluginInstallView {

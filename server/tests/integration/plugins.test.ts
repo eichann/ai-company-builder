@@ -493,6 +493,10 @@ describe('two roles: a connector is a shared part, a business plugin uses it (ow
     // The shelf says which connector each business plugin can use (the admin page shows it); a connector names none.
     const listed = (await services.plugins.list(third)).value.plugins as Json[]
     expect(listed.find(p => p.id === 'crm-hub').versions[0]).toMatchObject({ role: 'connector', types: [], connector: null })
+    // Its service goes through the relay: 「読める人」 is needed (turning on without one is refused, below); no events declared.
+    expect(listed.find(p => p.id === 'crm-hub').versions[0]).toMatchObject({ requiresReadScope: true, intake: { webhook: false, polls: [] }, works: [] })
+    expect(listed.find(p => p.id === 'crm-sales').versions[0]).toMatchObject({ requiresReadScope: false, works: [] })
+    expect(listed.find(p => p.id === 'crm-sales').versions[0].intake).toBeUndefined()
     expect(listed.find(p => p.id === 'crm-sales').versions[0]).toMatchObject({
       role: 'business', types: ['deal', 'customer'], service: '', connector: { id: 'crm-hub', minVersion: '0.1.0', label: '見本の CRM', records: true },
     })

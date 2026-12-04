@@ -1913,6 +1913,13 @@ The server gate is the pair business plugin × operation, and inside a step's ru
   words say it reads — on / off 「オフにすると、この業務が <service> を読むことも、次の1回から止まります。」,
   before install 「<service> を読むには、「<service>」（<version> 以上）も使い始めて…」 — never
   取り込み・書き戻し. An answer without `records` (an older server) is read as true.
+- **What the server decides, carried to the admin as is** (管理画面の整理 段0, 2026-12-04; additive, optional fields of
+  `PluginPackageView`, from that version's declaration): `requiresReadScope` (a connector whose service goes through the
+  relay; false for a contract-3 connector — `closesRelay` in `plugin-relay-scope.ts`, the one rule `closedConnector` and
+  `relayClosed` use — and for a business), `intake` (a connector: `webhook` = `outsideWebhookPossible`, the same rule as
+  `WEBHOOK_NOT_POSSIBLE`; `polls` with their `every`) and `works` (a business: each kind's name, label and `startOn`). The
+  page never rebuilds these from a contract number; absent (an older server) means not known. Tests:
+  `plugin-calls.test.ts` 「what comes back」, `plugins.test.ts`, `outside-works.test.ts` 「the admin pages read one plugin's share」.
 - **The outside system is the connector's label** everywhere on a business's page (the mapping's
   「<service> の項目」, 「<service> に聞いて確かめる」, the check's answer, the auto acknowledgement's
   dialog, the import report); 「HubSpot」 appears only where the label is HubSpot (and in the page's

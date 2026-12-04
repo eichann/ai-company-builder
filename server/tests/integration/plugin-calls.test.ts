@@ -152,6 +152,12 @@ describe('what comes back', () => {
     // The admin page shows no mapping or import for it (`connector.records`); the connector's label names the service.
     const listed = (await services.plugins.list(owner)).value.plugins as Json[]
     expect(listed.find(p => p.id === 'sample-portal-care').versions[0].connector).toMatchObject({ id: 'sample-portal', records: false })
+    // A contract-3 connector: the relay is closed to it, so no 「読める人」 (the same rule that lets it turn on without one);
+    // it signs another way than Standard Webhooks, so no endpoint is offered — its events come by its declared poll.
+    const portal = listed.find(p => p.id === 'sample-portal').versions[0]
+    expect(portal.requiresReadScope).toBe(false)
+    expect(portal.intake).toEqual({ webhook: false, polls: [{ name: 'events', every: '5m' }] })
+    expect((await services.webhooks.create(owner, { pluginId: 'sample-portal' })).body.code).toBe('WEBHOOK_NOT_POSSIBLE')
   })
 
   it('every request names ACB as its client, and only ACB', async () => {
