@@ -70,6 +70,12 @@ export interface OutsideWorkDeps {
   gate: Pick<PluginOperationService['gate'], 'mayRunAt'>
   /** A member's role in the company now (null: not a member). */
   roleOf: (companyId: string, userId: string) => string | null
+  /**
+   * Whether a member's app runs their outside works by itself (outside-works.md "From an event to a work"): the
+   * company's 「AI に押さなくても仕事を進めさせる」 (`autoRun.enabled`) and, within it, the member's own 「自動で進める」.
+   * Only the route view says it; the routing never looks (a work still goes to its member, who can see it).
+   */
+  autoRunOf?: (companyId: string, userId: string) => 'on' | 'company-off' | 'member-off'
   /** Logs an event the routing could not take (ids only). */
   log?: (message: string, err: unknown, context: Record<string, string>) => void
   /** The run core's claim of a work (`aiRuns.claimOutsideWork`; built after this service, so a closure called later). */
@@ -201,6 +207,10 @@ export function createOutsideWorks(deps: OutsideWorkDeps) {
     const kind = own(active.plugin.manifest.works, work)
     if (!kind || !responsibleAllowed(companyId, pluginId, active.plugin.manifest, kind, route.responsibleUserId)) return 'responsible-not-allowed'
     if ((route.backupUserIds ?? []).some(b => !responsibleAllowed(companyId, pluginId, active.plugin.manifest, kind, b))) return 'backup-not-allowed'
+    // The responsible member's app starts nothing by itself: the works wait for a person (client claims.ts `autoTurnSettings`).
+    const autoRun = deps.autoRunOf?.(companyId, route.responsibleUserId) ?? 'on'
+    if (autoRun === 'company-off') return 'auto-run-company-off'
+    if (autoRun === 'member-off') return 'auto-run-member-off'
     // The connector's events list could not be read last time (nothing new comes in until it can).
     if (companyData.forCompany(companyId).webhooks.pollFailing(active.plugin.connectorId, active.plugin.connectionId)) return 'poll-failed'
     return capReached(companyId, pluginId, work, route) ? 'daily-cap-reached' : null

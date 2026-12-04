@@ -663,6 +663,8 @@ export function createServices(conn: Database.Database, brokerCipher: BrokerCiph
     roleOf: (companyId, userId) => access.memberOf(companyId, userId)?.role ?? null,
     log: (message, err, context) => logError('outside-works', message, err, context),
     claimRun: (member, body, appBuild) => aiRuns.claimOutsideWork(member, body, appBuild),
+    autoRunOf: (companyId, userId) => !taskSettings.settingsOf(companyId).autoRun.enabled ? 'company-off'
+      : workSwitches.isOn(companyId, userId, 'autoRun') ? 'on' : 'member-off',
   })
   // How the outside works ended, per kind and day (outside-works.md "The outcome counts"): read only.
   const outsideWorkCounts = createOutsideWorkCounts({ ...shared, plugins })

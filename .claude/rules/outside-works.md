@@ -125,7 +125,10 @@ widens the list, and a member absent today or no longer allowed is skipped at on
 
 - **Who is responsible** (owners / admins, `PUT /plugins/:pluginId/works/:work/route { responsibleUserId, enabled }`;
   `GET /outside-work-routes` with each kind's `problem`: `not-set` / `off` / `plugin-not-running` /
-  `responsible-not-allowed`; a stored route of a plugin that does not run stays listed): one member per kind of work,
+  `responsible-not-allowed`, and `auto-run-company-off` / `auto-run-member-off` (2026-12-04: the works are made, but
+  the responsible member's app starts none — the company's `autoRun.enabled` is off, or the member's own 自動で進める;
+  `autoRunOf`, composition; the routing itself never looks; integration "the route view says why the AI does not
+  start"); a stored route of a plugin that does not run stays listed): one member per kind of work,
   who must pass the kind's read `who` **as a person and as their AI** (their AI works it) — checked when set and again
   on every tick. Turning on from off sets `enabled_at`: **only events received after it, and that happened outside at or
   after it (`occurred_at`), start works** (owner decision 2026-12-03, 途中から: no backlog floods anyone, however many
