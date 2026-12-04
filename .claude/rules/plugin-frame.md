@@ -15,6 +15,10 @@ paths:
   - "shared/core/plugin-file-kinds.ts"
   - "client/tests/plugin-screens.test.ts"
   - "client/tests/ui/plugin-slots.spec.ts"
+  - "client/electron/app-session-exits.ts"
+  - "client/tests/app-session-exits.test.ts"
+  - "client/tests/frame-leak-electron.test.ts"
+  - "client/tests/frame-leak-harness/**"
 ---
 
 
@@ -49,6 +53,47 @@ remove its own sandbox), `allow-popups`, `allow-forms`, `allow-top-navigation*` 
 - **Permissions**: `permission-policy.ts` grants nothing to any page but the app's own, so the
   frame gets no device, clipboard or notification (`ipc-permissions.test.ts`).
 - The app's CSP (`client/index.html`) allows `frame-src acb-plugin:`.
+
+## What leaves the computer (the app session's exits, 2026-12-04)
+
+The frame shares the main window's session (the default one), where the CSP holds every request but not WebRTC
+or `<link rel=dns-prefetch>`. Measured in Electron 45 before the guard (`frame-leak-electron.test.ts`, design
+「自分専用の画面」 stage 0): STUN to 127.0.0.1, ::1 and the LAN address; **ICE checks to any address the page
+names, carrying the page's own bytes (its ufrag)** — the LAN address reached; TURN over UDP; TURN over TCP and
+TLS to a host by name (a public host in real use) and to the LAN address; the names below looked up. The guard
+(`electron-adapter.ts` `closeAppSessionExits`, names in `app-session-exits.ts`, called in `main.ts` before any
+window):
+
+- every page on the default session gets WebRTC `disable_non_proxied_udp` (`web-contents-created`): no UDP;
+- the default session's proxy is a PAC script: the https hosts of the app page's CSP (`client/index.html`,
+  `APP_SESSION_WEB_HOSTS`, kept equal by `app-session-exits.test.ts`) direct, **every other connection to the
+  shell's refusing proxy**, no fallback (loopback is never proxied: the dev server and the chat server stay
+  direct). Adding a web host to the app page's CSP means adding it here too — the app's own page reaches
+  nothing else on the web from its session (main's server calls use Node's fetch, not this session);
+- `servePluginFiles` answers 404 until the proxy is set, and for the whole run if it could not be.
+
+After the guard: no connection or datagram leaves the computer; the CSP still holds fetch, XHR, WebSocket,
+EventSource, beacon, image, script, style, font, media, preload, prefetch; the sandbox and the navigation lock hold
+popups, forms, top and own navigation; service workers throw. `<link rel=preconnect>` never connects in Electron
+(its network hints handler only emits the session's `preconnect` event).
+
+**Not protected (honestly), measured**: (1) **DNS** — a `<link rel=dns-prefetch>` name and the TURN / STUN server
+names of an `RTCPeerConnection` are looked up by Chromium's resolver (the proxy and the WebRTC policy apply after
+the lookup; no CSP directive or Electron setting stops either), so a page can put bytes into names that the
+system's resolver sends out to the name's own DNS server. (2) **Loopback** — TURN over TCP to 127.0.0.1 / ::1
+connects directly (Chromium never proxies loopback): it reaches a program listening on this computer only. Taking
+the WebRTC constructors away before the page's scripts (a preload's `executeInMainWorld`) closes the TURN / STUN
+names and loopback, but an iframe of the app's page gets no preload of its own; closing them for plugins means
+moving the frame to a view of its own (the room of 「自分専用の画面」). The test pins the looked-up names to exactly
+these, so a new path (or one that closed) shows.
+
+Tests: `client/tests/frame-leak-electron.test.ts` (real Electron, `tests/frame-leak-harness/main.ts`: the real
+`acb-plugin://` server and CSP in an iframe as `PluginFrame` makes it, the app's web preferences and window guards;
+catchers by name through `host-rules`, by loopback and LAN address, UDP, the mDNS group, and a DNS-over-HTTPS
+server the resolver is pointed at, with a positive control per session; macOS half of CI) — each part
+mutation-checked: without the WebRTC policy, UDP to every address; without the proxy, TURN over TCP by name;
+without the wait, the page served before the proxy. The same file measures the room prototype (see
+「自分専用の画面」): loopback at most, the same DNS names; without WebRTC constructors, only the dns-prefetch name.
 
 ## `acb-plugin://<id>/<version>/ui/<file>`
 

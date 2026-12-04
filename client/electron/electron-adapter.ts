@@ -15,6 +15,7 @@ import type { PluginFileServer } from './features/plugins/protocol'
 import { DOC_SCHEME } from '../shared/doc-frame'
 import { DRIVE_PLAYER_SCHEME } from '../shared/doc-drive-player'
 import { allowPermission, isAppPage, type AppPage } from './permission-policy'
+import { appSessionProxyScript } from './app-session-exits'
 import { webLinkForBrowser } from './external-url'
 import type { DesktopShell, WindowPort } from './features/ports'
 import type { ChatWindowHost } from './features/chat-windows/ipc'
@@ -516,10 +517,39 @@ export function receiveAppLinks(scheme: string, onLink: (raw: string) => void, f
   if (atLaunch) onLink(atLaunch)
 }
 
-/** Serve acb-plugin:// from the verified packages only (`features/plugins/protocol.ts`), once the app is ready. */
-export function servePluginFiles(files: PluginFileServer): void {
+/**
+ * Close the exits of the app's own session that a page's CSP does not hold (app-session-exits.ts, plugin-frame.md
+ * "What leaves the computer"): every page on it gets WebRTC `disable_non_proxied_udp` as it is created (call before
+ * any window exists), and once the app is ready the session's proxy sends every connection but the app's own web
+ * hosts to the refusing proxy. Resolves true once the proxy is set; false when it could not be (logged) — a plugin's
+ * screen is then not served (`servePluginFiles`).
+ */
+export function closeAppSessionExits(options: { refusingProxy: () => Promise<number>; log?: Pick<Console, 'warn'> }): Promise<boolean> {
+  const log = options.log ?? console
+  app.on('web-contents-created', (_event, contents) => {
+    if (contents.session === session.defaultSession) contents.setWebRTCIPHandlingPolicy('disable_non_proxied_udp')
+  })
+  return app.whenReady().then(async () => {
+    const port = await options.refusingProxy()
+    await session.defaultSession.setProxy({ mode: 'pac_script', pacScript: `data:application/x-ns-proxy-autoconfig;base64,${Buffer.from(appSessionProxyScript(port)).toString('base64')}` })
+    return true
+  }).catch(error => {
+    log.warn(`[app-session] could not close the session's exits; plugin screens stay off: ${error instanceof Error ? error.message : String(error)}`)
+    return false
+  })
+}
+
+/**
+ * Serve acb-plugin:// from the verified packages only (`features/plugins/protocol.ts`), once the app is ready —
+ * and only once the app session's exits are closed (`closeAppSessionExits`): until then, or if they could not be,
+ * every answer is 404.
+ */
+export function servePluginFiles(files: PluginFileServer, exitsClosed: Promise<boolean>): void {
   void app.whenReady().then(() => {
-    protocol.handle(PLUGIN_SCHEME, request => files.serve({ url: request.url, method: request.method }))
+    protocol.handle(PLUGIN_SCHEME, async request => {
+      if (!(await exitsClosed)) return new Response('Not found', { status: 404, headers: { 'Cache-Control': 'no-store' } })
+      return files.serve({ url: request.url, method: request.method })
+    })
   })
 }
 
