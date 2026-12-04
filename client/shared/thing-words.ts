@@ -166,6 +166,8 @@ export const NEXT_STEP = {
   dropMessage: '取り込まない',
   /** A 来た連絡 the AI could not judge, ended by its person (interaction `handle`). */
   handleMessage: '対応済みにする',
+  /** The same on 「連絡」1枚, beside ［済んだ］ (owner decision 2026-12-04). */
+  setAside: 'やることにしない',
   /** A 返事のお願い ended by its person, the AI's turn included (its state then reads 「終わった」). */
   endReply: '終わりにする',
   /** A 返事のお願い answered where ACB cannot see (the phone, another channel). */

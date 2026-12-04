@@ -135,6 +135,8 @@ export interface ChatHistoryStoreOptions {
   writeDelayMs?: number
   /** Retry delay after a failed write (default 5 s). */
   retryDelayMs?: number
+  /** A company's history was read from disk (ms spent, conversations): the startup timeline's `chatHistory.load`. */
+  onLoaded?: (ms: number, sessions: number) => void
 }
 
 // Serialised form of each session, keyed by the (never mutated) session object:
@@ -178,10 +180,12 @@ export class ChatHistoryStore {
   private lastPatchMs = 0
   private writeDelayMs: number
   private retryDelayMs: number
+  private onLoaded: ChatHistoryStoreOptions['onLoaded']
 
   constructor(private directory: string, options: ChatHistoryStoreOptions = {}) {
     this.writeDelayMs = options.writeDelayMs ?? 250
     this.retryDelayMs = options.retryDelayMs ?? 5_000
+    this.onLoaded = options.onLoaded
   }
 
   private file(companyId: string): string {
@@ -200,6 +204,7 @@ export class ChatHistoryStore {
     if (failed && failed.stamp === stamp) throw failed.error
     let data: HistoryFile
     let extra: Record<string, unknown> = {}
+    const started = performance.now()
     try {
       if (stamp === null) data = { sessions: [], deletedSessionIds: [] }
       else {
@@ -250,6 +255,7 @@ export class ChatHistoryStore {
     }
     this.entries.set(companyId, entry)
     if (repaired.length > 0) this.schedule(companyId, entry)
+    if (stamp !== null) this.onLoaded?.(performance.now() - started, data.sessions.length)
     return entry
   }
 

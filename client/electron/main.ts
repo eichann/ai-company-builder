@@ -182,10 +182,23 @@ import { createProcedureReader } from './features/ai-turns/procedures'
 import { createPersonStepBinder, registerPluginStepsIpc } from './features/plugin-steps/ipc'
 import { createStepWriteAreas } from './features/plugin-steps/write-areas'
 import { registerAppCommandsIpc } from './features/app-commands/ipc'
+import { createStartupTimeline } from './services/startup-timeline'
 // lane C ▲
 
+// The always-on startup timeline (services/startup-timeline.ts, shared/startup-timeline.ts): a timestamp per phase
+// and every IPC call answered until the startup settled, by name; one `[startup] …` line per startup, in the log and
+// in <userData>/startup-timeline.log. Names, milliseconds and counts only.
+const startup = createStartupTimeline({
+  now: () => performance.now(),
+  originEpochMs: performance.timeOrigin,
+  version: BUILD_INFO.semver,
+  file: () => path.join(app.getPath('userData'), 'startup-timeline.log'),
+  log: console,
+})
+startup.mark('main.imported')
+
 // Every channel below is checked against the IPC contract (shared/ipc-contract.ts).
-const ipc = typedIpc<IpcMainInvokeEvent, IpcMainEvent>(ipcMain)
+const ipc = typedIpc<IpcMainInvokeEvent, IpcMainEvent>(ipcMain, { active: startup.active, now: () => performance.now(), call: startup.call })
 // Quit hooks for the features, run in the order they were added, behind one listener per event: a dozen features stop
 // something on quit, and one `app` listener each set off Node's MaxListenersExceededWarning (staging 2026-11-29). One
 // hook that throws never keeps the others from stopping their work or saving.
@@ -286,6 +299,10 @@ ipc.handle('app:closeResponse', (event, answer: 'ack' | 'close' | 'stay') => mai
 
 // IPC handler for renderer to request chat server info on demand
 ipc.handle('chat-server:getInfo', () => chatServerInfo)
+// The main window's renderer reports its startup marks once; that ends the startup's timeline.
+ipc.handle('startup:report', (event, report) => {
+  if (mainWindowHost.isWindow(event.sender.id)) startup.rendererReported(report)
+})
 
 app.on('window-all-closed', () => {
   if (process.platform !== 'darwin') app.quit()
@@ -509,6 +526,8 @@ lifecycle.beforeQuit(() => notices.stop())
 registerNotificationsIpc(ipc, notices)
 
 // Local chat history and hand-off memos (features/chat-history).
+startup.mark('main.servicesWired')
+let historyLoads = 0
 const chatHistory = wireChatHistory(ipc, {
   userDataDir: userDataDir(),
   shellEnv,
@@ -517,7 +536,13 @@ const chatHistory = wireChatHistory(ipc, {
   windows: conversationWindows,
   onHandoffChanged: (companyId, sessionId) => conversationWindows.send('handoff:changed', { companyId, sessionId }),
   lifecycle,
+  // The first company's history read from disk is a phase of its own on the startup timeline.
+  onHistoryLoaded: (ms, sessions) => {
+    if (historyLoads++ === 0) startup.mark('chatHistory.loaded', sessions)
+    startup.call('chatHistory.load', ms)
+  },
 })
+startup.mark('main.chatHistoryWired')
 
 // Per-folder write access of the signed-in member (shared/write-access.ts).
 // The renderer asks when it opens a company and gets writeAccess:changed
@@ -1178,6 +1203,7 @@ const { gitSync, activity: syncActivity } = wireSync(ipc, {
   aiAllowed: () => agentControl.stop.oneShotAiAllowed(),
   workingFolders,
 })
+startup.mark('main.syncWired')
 syncBeforeClose = gitSync
 
 // Private folders: the 「新しいフォルダ…」 dialog, the lock icons and the guards
@@ -1255,8 +1281,11 @@ registerManualIpc(ipc, {
 // Startup runs last, once every store and service above is initialised: the
 // chat server config below captures them, and keeping the use after the
 // declaration makes no-use-before-define (TDZ) hold by construction.
+startup.mark('main.wired')
 app.whenReady().then(async () => {
   if (!hasInstanceLock) return
+  startup.mark('app.ready')
+  startup.armCap()
   registerVoiceInput(claudeCli.path, shellEnv.env, () => ({ authMode: config.authMode(), apiKey: apiKey.read() }), () => agentControl.stop.oneShotAiAllowed())
   serveLocalFiles(allowedRoots)
   // Start embedded Hono chat server
@@ -1346,14 +1375,17 @@ app.whenReady().then(async () => {
     })
     chatServerInfo = { port: result.port, authToken: result.authToken }
     chatTurns = result.turns
+    startup.mark('chatServer.started')
   } catch (err) {
     console.error('[chat-server] Failed to start:', err)
   }
 
   mainWindowHost.open()
+  startup.mark('window.opened')
 
   // Send chat server info to renderer once window is ready
   const mainWindow = mainWindowHost.window()
+  mainWindow?.webContents.once('did-finish-load', () => startup.mark('window.loaded'))
   if (mainWindow && chatServerInfo) {
     mainWindow.webContents.on('did-finish-load', () => {
       mainWindow.webContents.send('chat-server:info', chatServerInfo)
