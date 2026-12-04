@@ -1,6 +1,6 @@
 import { useEffect, useRef } from 'react'
-import { deleteChatSession, getChatSessionSummaries } from '../api'
-import { discardWhenLeft, isBlankWhenLeft, type LeftConversation } from '../model'
+import { deleteChatSessionIfBlank } from '../api'
+import { isBlankWhenLeft, type LeftConversation } from '../model'
 
 export interface DiscardBlankOptions {
   isShown: boolean
@@ -35,13 +35,15 @@ export function useDiscardBlankOnLeave({ isShown, companyId, sessionId, readLeft
     const { companyId, sessionId, readLeft } = latest.current
     if (!companyId || !isBlankWhenLeft(readLeft())) return
     let alive = true
-    // Renamed or pinned is known only to the store; a failure keeps the conversation.
-    void getChatSessionSummaries(companyId).then(summaries => {
-      const stored = summaries.find(summary => summary.id === sessionId)
+    const closeIfStillLeft = () => {
       // The member may have come back or started typing meanwhile.
-      if (!alive || shownRef.current || !discardWhenLeft(latest.current.readLeft(), stored)) return
-      latest.current.close()
-      if (stored) void deleteChatSession(companyId, stored.id).catch(() => {})
+      if (alive && !shownRef.current && isBlankWhenLeft(latest.current.readLeft())) latest.current.close()
+    }
+    if (!sessionId) { closeIfStillLeft(); return () => { alive = false } }
+    // Renamed, pinned or put away is known only to main, which decides on the stored copy (archive memo P5: one put
+    // away is never "not listed, so blank"); a failure keeps the conversation.
+    void deleteChatSessionIfBlank(companyId, sessionId).then(result => {
+      if (result !== 'kept') closeIfStillLeft()
     }).catch(() => {})
     return () => { alive = false }
   }, [isShown])

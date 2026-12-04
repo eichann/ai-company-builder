@@ -44,6 +44,8 @@ import { createTurnReads } from './services/turn-reads'
 import { createCalendarTodayReads } from './services/calendar-today-reads'
 import { registerAuthIpc } from './features/auth/ipc'
 import { wireChatHistory } from './features/chat-history/wire'
+import type { ConsultationUse } from './features/chat-history/auto-archive'
+import { tomariConsultationUse } from './features/tomari/archive-use'
 import { createToolApprovals, registerAgentInteractionsIpc } from './features/agent-interactions/ipc'
 import { requestFromOwner } from './features/agent-interactions/owner'
 import { wireAgentControl } from './features/agent-control/wire'
@@ -530,8 +532,9 @@ lifecycle.beforeQuit(() => notices.stop())
 registerNotificationsIpc(ipc, notices)
 
 // Local chat history and hand-off memos (features/chat-history).
-// What keeps a consultation from being put away, known once the AI turns are wired below (nothing is put away before).
-let archiveBlockedBy: (sessionId: string) => boolean = () => true
+// What keeps a consultation from being put away (features/chat-history/auto-archive.ts), known once the AI turns, 「伝える」
+// and とまり are wired below: nothing is put away before.
+let archiveUse: ConsultationUse | null = null
 startup.mark('main.servicesWired')
 let historyLoads = 0
 const chatHistory = wireChatHistory(ipc, {
@@ -543,8 +546,8 @@ const chatHistory = wireChatHistory(ipc, {
   onHandoffChanged: (companyId, sessionId) => conversationWindows.send('handoff:changed', { companyId, sessionId }),
   lifecycle,
   // The first company's history read from disk is a phase of its own on the startup timeline.
-  // Nothing an AI turn of this app runs in is put away (the member's ［しまう］ is offered only for closed ones).
-  mayArchive: (_companyId, sessionId) => !archiveBlockedBy(sessionId),
+  consultationUse: () => archiveUse,
+  quiet: () => (chatTurns?.runningCount() ?? 0) === 0,
   onHistoryLoaded: (ms, sessions) => {
     if (historyLoads++ === 0) startup.mark('chatHistory.loaded', sessions)
     startup.call('chatHistory.load', ms)
@@ -747,8 +750,6 @@ const aiTurnClaims = createAiTurnClaims({
     }),
   },
 })
-// The archive guard (chat history, above): a consultation an AI turn of this app runs in is never put away.
-archiveBlockedBy = sessionId => aiTurnClaims.runsConversation(sessionId)
 
 // 「伝える」 (features/relay, chat-and-agents.md "Passing words to another consultation"): the one mouth. Targets are this
 // company's consultations in the history on this PC, never one a run of this app is in; offers go to the window that
@@ -846,6 +847,15 @@ const tomariStore = createTomariStore({
     tomariTurnMayNotify(companyId)
   },
 })
+// What keeps a consultation from being put away (chat history, above): each fact from the part that owns it.
+archiveUse = {
+  shownInWindow: sessionId => chatWindows.windowForSession(sessionId) !== undefined,
+  aiTurnRuns: sessionId => aiTurnClaims.runsConversation(sessionId),
+  // Before the chat server started nothing runs in a consultation; unknown then counts as busy.
+  turnBusy: sessionId => chatTurns ? chatTurns.isBusy(sessionId) : true,
+  ...tomariConsultationUse(companyId => tomariStore.read(companyId)),
+  relayWaiting: (companyId, sessionId) => relayMouth.waitsFor(companyId, sessionId),
+}
 // The company whose とまり conversation the main window's chat shows (tomari:onScreen), for the member who said so; a page
 // that went or a closed window forgets it.
 const tomariOnScreen = createTomariOnScreen({ userId: session.userId, focused: () => mainWindowHost.isFocused() })

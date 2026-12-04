@@ -20,7 +20,8 @@ import type { ChatWindowStatus } from '../../../../shared/chat-windows'
 import { canMoveToWindow, MOVE_WHILE_WORKING, statusOfTab, windowSessionOf, windowTabs } from '../chatWindows'
 import { archiveChatSessions, deleteChatSession, patchChatSession, searchChatSessions } from '../api'
 import { chatSummaries } from '../chatSummariesStore'
-import { useArchivedAbout, useArchivedSearch } from '../hooks/useArchivedConsultations'
+import { useArchivedAbout, useArchivedList, useArchivedSearch } from '../hooks/useArchivedConsultations'
+import { ArchivedConsultations } from './ArchivedConsultations'
 import { PRIMARY_ACTION } from '../../../shared/ui/buttonStyles'
 
 interface Props {
@@ -119,6 +120,14 @@ function GroupHeading({ group, first, count, folded, unread, onToggle, below }: 
   </h3>
 }
 
+/** The last sweep's notice the member closed, per company (a convenience: unreadable → shown again). */
+function readSeenSweep(companyId: string): string | null {
+  try { return window.localStorage.getItem(`chatArchiveNotice:${companyId}`) } catch { return null }
+}
+function writeSeenSweep(companyId: string, id: string): void {
+  try { window.localStorage.setItem(`chatArchiveNotice:${companyId}`, id) } catch { /* shown again next time */ }
+}
+
 export function ChatSidebar({ companyId, tabs, activeTabId, onSelectTab, onOpenSession, onCloseTab, onNew, onHide, windows = NO_WINDOWS, onOpenInWindow, focus, onlyViewed, onOnlyViewedChange, top, started }: Props) {
   const [sessions, setSessions] = useState<ChatSessionSummary[]>([])
   // What the box shows, and what the list is narrowed by: typing settles first, and an IME's
@@ -142,6 +151,12 @@ export function ChatSidebar({ companyId, tabs, activeTabId, onSelectTab, onOpenS
   const clearSearch = () => { setText(''); setQuery('') }
   const [error, setError] = useState<string | null>(null)
   const [loading, setLoading] = useState(true)
+  // 「しまったもの（N件）」 at the bottom opens its own screen in the list's place (archive memo §6).
+  const [archivedOpen, setArchivedOpen] = useState(false)
+  const archived = useArchivedList(companyId, 0)
+  const [seenSweep, setSeenSweep] = useState<string | null>(() => readSeenSweep(companyId))
+  const sweepNotice = archived?.lastSweep && archived.lastSweep.id !== seenSweep ? archived.lastSweep : null
+  const dismissSweep = (id: string) => { setSeenSweep(id); writeSeenSweep(companyId, id) }
   const [editing, setEditing] = useState<string | null>(null)
   const [title, setTitle] = useState('')
   const [deleting, setDeleting] = useState<ChatSessionSummary | null>(null)
@@ -347,6 +362,7 @@ export function ChatSidebar({ companyId, tabs, activeTabId, onSelectTab, onOpenS
       {yourTurn > 0 && <span className="rounded-full bg-amber-500/15 px-2 py-0.5 text-caption font-normal text-amber-800 dark:text-amber-300">あなたの番 <b className="tabular-nums">{yourTurn}</b></span>}
       <button onClick={onHide} aria-label="AIへの相談の一覧を閉じる" className="ml-auto p-1.5 rounded-small hover:bg-gray-200 dark:hover:bg-zinc-800"><X size={16} /></button>
     </div>
+    {archivedOpen ? <ArchivedConsultations companyId={companyId} onOpenSession={onOpenSession} onBack={() => setArchivedOpen(false)} /> : <>
     <div className="px-3 space-y-3 pb-1">
       <button onClick={onNew} className={`w-full flex items-center justify-center gap-2 rounded-control py-2 text-sm ${PRIMARY_ACTION}`}><Plus size={16} />AIに相談する</button>
       <label className="flex items-center gap-2 rounded-control border border-gray-200 dark:border-zinc-700 bg-white dark:bg-zinc-800 px-2 py-2">
@@ -371,6 +387,11 @@ export function ChatSidebar({ companyId, tabs, activeTabId, onSelectTab, onOpenS
       <p className="flex items-center gap-2 text-xs text-gray-500" aria-live="polite">
         {loading ? '読み込んでいます' : listCountText(rows, searching)}
       </p>
+      {/* The first sweep moves hundreds at once: said once, in one line (owner: 「とにかく軽く」, but nothing vanishes unseen). */}
+      {sweepNotice && <p role="status" data-sweep-notice className="flex items-start gap-1 rounded-control bg-surface-sunken px-2 py-1.5 text-caption text-text-muted">
+        <span className="min-w-0 flex-1">終わった相談 {sweepNotice.moved} 件をしまいました（検索で出ます）</span>
+        <button type="button" aria-label="このお知らせを閉じる" onClick={() => dismissSweep(sweepNotice.id)} className="shrink-0 rounded-small p-0.5 hover:bg-surface-raised"><X size={11} /></button>
+      </p>}
     </div>
     {error && <div role="alert" className="px-3 pb-2 text-xs text-red-600">{error}<button onClick={() => refreshRef.current()} className="block underline mt-1">再読み込み</button></div>}
     <div className="flex-1 min-h-0 overflow-y-auto px-2 pb-3">
@@ -412,7 +433,13 @@ export function ChatSidebar({ companyId, tabs, activeTabId, onSelectTab, onOpenS
         className="mt-2 w-full rounded-control border border-gray-300 dark:border-zinc-700 bg-white dark:bg-zinc-800 px-3 py-2 text-xs font-medium text-gray-600 dark:text-zinc-300 hover:bg-gray-100 dark:hover:bg-zinc-700 focus-visible:outline-focus-ring">
         続きを読み込む<span className="ml-1 font-normal text-gray-500">（残り{remaining}件）</span>
       </button>}
+      {!searching && archived && (archived.total > 0 || archived.previous > 0) && <button type="button" data-archived-open onClick={() => setArchivedOpen(true)}
+        title="終わった相談です。検索で探せて、開くと一覧に戻ります"
+        className="mt-3 flex w-full items-center gap-1.5 rounded-control px-2 py-1.5 text-left text-small text-text-muted hover:bg-surface-sunken focus-visible:outline-focus-ring">
+        <Archive size={13} aria-hidden className="shrink-0" />しまったもの（{archived.total}件）
+      </button>}
     </div>
+    </>}
     <ConfirmDialog isOpen={!!deleting} title="相談を削除しますか？" message={`「${deleting?.title ?? ''}」の履歴と下書きをこのPCのACBから削除します。開いている同じ相談も閉じます。`} confirmText="削除する" danger onConfirm={() => void remove()} onCancel={() => setDeleting(null)} />
   </aside>
 }

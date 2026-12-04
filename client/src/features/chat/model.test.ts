@@ -3,7 +3,11 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import type { ChatSessionSummary } from '../../../shared/chat-history'
-import { discardWhenLeft, type LeftConversation } from './model'
+import { isEmptyConversation } from '../../../shared/chat-history-summary'
+import { isBlankWhenLeft, type LeftConversation } from './model'
+
+// The renderer's half (the tab) and main's half (`deleteIfBlank` on the stored copy, chat-history-store.ts) of one rule.
+const discardWhenLeft = (left: LeftConversation, stored: ChatSessionSummary | undefined) => isBlankWhenLeft(left) && isEmptyConversation(stored)
 
 const blank: LeftConversation = { ready: true, hasMessages: false, draft: '', attachments: 0, busy: false }
 const stored = (fields: Partial<ChatSessionSummary> = {}): ChatSessionSummary => ({

@@ -21,6 +21,8 @@ export const ARCHIVE_FORMAT = 1
 const ID_RE = /^[a-zA-Z0-9_-]{1,200}$/
 const MONTH_FILE_RE = /^\d{4}-\d{2}\.jsonl$/
 const READ_STEP_BYTES = 4 * 1024 * 1024
+/** A copy kept aside: `<id>-<ms>.json` (`displaceSync`). */
+const DISPLACED_RE = /^[a-zA-Z0-9_-]{1,200}-\d{1,16}\.json$/
 
 /** One archived consultation as stored: the session as it was, its generation and when it was put away. */
 export interface ArchivedBody {
@@ -328,6 +330,29 @@ export class ArchiveDisk {
     return false
   }
 
+  /** The copies kept aside (`displaced/<id>-<ms>`, without `.json`), oldest name first. */
+  async displacedKeys(): Promise<string[]> {
+    let names: string[]
+    try { names = await fs.promises.readdir(this.displacedDir) } catch (error) { if (isNotFound(error)) return []; throw error }
+    return names.filter(name => DISPLACED_RE.test(name)).map(name => name.slice(0, -5)).sort()
+  }
+
+  /** A copy kept aside, null when it is gone, 'unreadable' when it cannot be read (left as it is). */
+  async readDisplaced(key: string): Promise<ArchivedBody | null | 'unreadable'> {
+    const name = `${key}.json`
+    if (!DISPLACED_RE.test(name)) throw new Error('前の版の指定が不正です。')
+    let raw: string
+    try { raw = await fs.promises.readFile(path.join(this.displacedDir, name), 'utf8') } catch (error) { if (isNotFound(error)) return null; return 'unreadable' }
+    return this.parseBody(/^(.+)-\d+$/.exec(key)![1], raw)
+  }
+
+  async removeDisplaced(key: string): Promise<void> {
+    const name = `${key}.json`
+    if (!DISPLACED_RE.test(name)) throw new Error('前の版の指定が不正です。')
+    await fs.promises.rm(path.join(this.displacedDir, name), { force: true })
+    await fsyncDirectoryAsync(this.displacedDir)
+  }
+
   async removeTemporaries(paths: readonly string[]): Promise<void> {
     for (const file of paths) await fs.promises.rm(file, { force: true })
   }
@@ -350,6 +375,14 @@ export function indexOutLine(id: string, gen: string): object {
 
 export function indexEntryOf(body: ArchivedBody): ArchiveIndexEntry {
   return { id: body.session.id, gen: body.gen, archivedAt: body.archivedAt, summary: summarizeSession(body.session) }
+}
+
+/**
+ * What a consultation itself says keeps it in the live list, whoever asks to put it away: pinned, or words not sent yet
+ * (a draft). The store checks it at the move; main's decision (`auto-archive.ts`) starts from it.
+ */
+export function keepsItselfLive(session: Pick<ChatSession, 'pinned' | 'draftInput'>): boolean {
+  return !!session.pinned || !!session.draftInput?.trim()
 }
 
 const IGNORED_FOR_SAMENESS = new Set(['revision', 'updatedAt'])

@@ -184,6 +184,15 @@ export interface ArchivedSearchResult {
   complete: boolean
 }
 
+/** 「しまったもの」: the newest put away, how many there are, and the last sweep that put some away (null: none). */
+export interface ArchivedList {
+  items: ChatSessionSummary[]
+  total: number
+  /** Copies kept aside (「前の版」), shown on the same screen. */
+  previous: number
+  lastSweep: { id: string; moved: number } | null
+}
+
 export interface ChatHistoryChange {
   companyId: string
   /** The session that changed; absent when the whole company's history may have changed. */

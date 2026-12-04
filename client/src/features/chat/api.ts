@@ -16,9 +16,12 @@ export type ConsultationTopicReads = ElectronPort<'getConsultationTopics'>
 /** 「同じ件」 of a record (memo 62): read with the member's session in main, ids only. */
 export type SameMatterReads = ElectronPort<'getRecordLineage'>
 /** Reading the consultations put away (「しまったもの」): a search of their words, and those about records. */
-export type ArchivedChatReads = ElectronPort<'searchArchivedChatSessions' | 'getArchivedChatSessionsAbout'>
-/** Putting consultations away (「しまう」): they leave the list and come back when opened. */
-export type ChatArchiveWrites = ElectronPort<'archiveChatSessions'>
+export type ArchivedChatReads = ElectronPort<'searchArchivedChatSessions' | 'getArchivedChatSessionsAbout' | 'getArchivedChatSessions' | 'getPreviousChatVersions'>
+/** Putting consultations away (「しまう」) and back (［戻す］, a 「（前の版）」 copy): they leave the list and come back. */
+export type ChatArchiveWrites = ElectronPort<'archiveChatSessions' | 'restoreChatSession' | 'restorePreviousChatVersion'>
+/** What a pane's tabs hold (main never puts those away) and the blank tab's deletion (main decides on the live copy). */
+export type ChatHoldingPort = ElectronPort<'reportHeldChatSessions'>
+export type BlankChatDeletes = ElectronPort<'deleteChatSessionIfBlank'>
 /** Writing the chat history on this computer: save, rename / pin, delete. */
 export type ChatHistoryWrites = ElectronPort<'saveChatSession' | 'flushChatSession' | 'patchChatSession' | 'deleteChatSession'>
 /** Reading a conversation's hand-off memo (this computer). */
@@ -130,6 +133,36 @@ export function searchArchivedChatSessions(companyId: string, query: string, rea
 /** The consultations put away that are about these records (main topic or another link). Throws when they cannot be read now. */
 export function getArchivedChatSessionsAbout(companyId: string, recordIds: string[], reads: ArchivedChatReads = window.electronAPI) {
   return reads.getArchivedChatSessionsAbout(companyId, recordIds)
+}
+
+/** 「しまったもの」: the newest put away (`linked`: only those linked to a record), how many, the last sweep's notice. */
+export function getArchivedChatSessions(companyId: string, options: { limit: number; linked?: boolean }, reads: ArchivedChatReads = window.electronAPI) {
+  return reads.getArchivedChatSessions(companyId, options)
+}
+
+/** Copies kept aside when two versions of one consultation differed (「（前の版）」). */
+export function getPreviousChatVersions(companyId: string, reads: ArchivedChatReads = window.electronAPI) {
+  return reads.getPreviousChatVersions(companyId)
+}
+
+/** ［戻す］: back to the list without opening it. */
+export function restoreChatSession(companyId: string, sessionId: string, writes: ChatArchiveWrites = window.electronAPI) {
+  return writes.restoreChatSession(companyId, sessionId)
+}
+
+/** A copy kept aside back to the list as a consultation of its own; its new id (null when it is gone). */
+export function restorePreviousChatVersion(companyId: string, key: string, writes: ChatArchiveWrites = window.electronAPI) {
+  return writes.restorePreviousChatVersion(companyId, key)
+}
+
+/** Tells main which consultations this pane's tabs hold now (all of them, each time they change). */
+export function reportHeldChatSessions(companyId: string, page: string, pane: string, sessionIds: string[], port: ChatHoldingPort = window.electronAPI) {
+  port.reportHeldChatSessions(companyId, page, pane, sessionIds)
+}
+
+/** Deletes it only when its stored copy is blank (main decides; one put away is never deleted). */
+export function deleteChatSessionIfBlank(companyId: string, sessionId: string, writes: BlankChatDeletes = window.electronAPI) {
+  return writes.deleteChatSessionIfBlank(companyId, sessionId)
 }
 
 export function getHandoff(companyId: string, sessionId: string, reads: HandoffReads = window.electronAPI) {
