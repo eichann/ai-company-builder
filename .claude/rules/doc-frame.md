@@ -765,13 +765,14 @@ hosts, and nothing else):
   checks is out of scope (it could read the files itself).
 - **Load**: a document can spin the CPU while shown (its own process; A2 unloads hidden tabs and
   has ［止める］). There is no per-view memory limit in Electron.
-- **DNS**: a name the page makes Chromium resolve may still reach the system's resolver (the
-  proxy carries the connections; `X-DNS-Prefetch-Control: off` stops link prefetch). Not testable
-  with `host-rules`, as for 「ブラウザ操作」 (`agent-browser.md`); whether STUN / TURN server names
-  are resolved before the WebRTC policy and the proxy stop the connection is not measured either.
-  Measured since in a session with the same guards (`frame-leak-electron.test.ts`, its room prototype, with a
-  DNS-over-HTTPS catcher, 2026-12-04): a `<link rel=dns-prefetch>` name and the TURN / STUN server names of an
-  `RTCPeerConnection` **are** looked up (plugin-frame.md "What leaves the computer").
+- **DNS**: a name the page makes Chromium resolve reaches the system's resolver (the proxy carries
+  the connections only). Measured in a session with the same guards (`frame-leak-electron.test.ts`, its room
+  prototype, with a DNS-over-HTTPS catcher, 2026-12-04): a `<link rel=dns-prefetch>` name — by any of 22 script
+  routes or in the HTML itself — and the TURN / STUN server names of an `RTCPeerConnection` **are** looked up;
+  `X-DNS-Prefetch-Control: off` (sent with every answer) does **not** stop link prefetch, nor does any session
+  proxy or Electron setting (plugin-frame.md "What leaves the computer"). The guard measured to close it
+  (`tests/frame-leak-harness/dns-guard.ts`) needs a preload, Trusted Types and HTML without `<link>`, so it does not
+  fit documents (inline scripts, their own stylesheets): not applied here.
 - **Loopback**: Chromium never sends a loopback address through a proxy (seen for 「ブラウザ操作」's
   TURN, `agent-browser.md`; the A1 iframe's TURN to `127.0.0.1` connected too), so a document's
   TURN over TCP — or a preconnect — to `127.0.0.1:<port>` may connect directly to a program

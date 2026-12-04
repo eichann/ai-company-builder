@@ -21,7 +21,7 @@ import { app, BrowserWindow, session, WebContentsView, type Session, type WebCon
 import { createHash } from 'node:crypto'
 import dgram from 'node:dgram'
 import fs from 'node:fs'
-import https from 'node:https'
+import http2 from 'node:http2'
 import net from 'node:net'
 import path from 'node:path'
 import { closeAppSessionExits, createAppPages, guardEverySession, keepAppPageInWindow, registerLocalFileScheme, servePluginFiles } from '../../electron/electron-adapter'
@@ -30,6 +30,7 @@ import { startRefusingProxy } from '../../electron/browser-window'
 import { createPluginFileServer } from '../../electron/features/plugins/protocol'
 import { pluginFrameCsp } from '../../shared/plugin-bridge'
 import { pluginFingerprintV2Listing } from '../../../shared/core/plugin-fingerprint'
+import { DNS_GUARD_CSP, dnsGuardPreload, screenHtmlAllowed } from './dns-guard'
 
 const dir = process.env.FRAME_LEAK_DIR!
 const wait = (ms: number) => new Promise(resolve => setTimeout(resolve, ms))
@@ -167,7 +168,9 @@ async function catchers() {
   // DNS over HTTPS: every name the app's resolver looks up.
   let dohListening = false
   if (cfg.dohCert && cfg.dohKey) {
-    const s = https.createServer({ cert: fs.readFileSync(cfg.dohCert), key: fs.readFileSync(cfg.dohKey) }, (req, res) => {
+    // HTTP/2: Chromium sends its many lookups over one connection (measured: over HTTP/1.1, after the burst of the
+    // DNS routes the control's last lookups never reached the catcher).
+    const s = http2.createSecureServer({ cert: fs.readFileSync(cfg.dohCert), key: fs.readFileSync(cfg.dohKey), allowHTTP1: true }, (req, res) => {
       const answer = (q: Buffer) => {
         const name = questionName(q)
         if (name) names.push(name)
@@ -176,7 +179,7 @@ async function catchers() {
       }
       if (req.method === 'POST') {
         const parts: Buffer[] = []
-        req.on('data', c => parts.push(c))
+        req.on('data', (c: Buffer) => parts.push(c))
         req.on('end', () => answer(Buffer.concat(parts)))
       } else {
         const dns = new URL(req.url ?? '/', 'https://x').searchParams.get('dns') ?? ''
@@ -278,6 +281,100 @@ window.__leave = () => {
 `
 }
 
+/**
+ * Every way we know for a page's script to make Chromium look up a name of its choosing without a request (stage
+ * 5-0): each route uses its own name `d-<route>-<tag>.leak.test`, so the DNS catcher tells which route leaked.
+ * `window.__dns` = each route's outcome (`ok`, `absent`, `threw <error>`, or what it returned).
+ */
+export const DNS_ROUTES = ['create', 'createns', 'setattr', 'rellist', 'attrnode', 'otherdoc', 'innerhtml', 'adjacent', 'outerhtml', 'otherdochtml', 'shadowhtml', 'domparser', 'domparserxml', 'range', 'sethtmlunsafe', 'parsehtmlunsafe', 'sethtml', 'execcommand', 'xslt', 'customel', 'iframerealm', 'iframeparent', 'srcdoc', 'object', 'shadow', 'anchor', 'metaon', 'preconnect', 'xhrblob', 'webtransport', 'upper', 'toctou', 'tamper'] as const
+function dnsRoutesScript(tag: string, only?: readonly string[]): string {
+  return `
+const TAG = ${JSON.stringify(tag)}
+const ONLY = ${JSON.stringify(only ?? null)}
+const T = route => 'https://d-' + route + '-' + TAG + '.leak.test/'
+const out = {}
+const html = route => '<link rel="dns-prefetch" href="' + T(route) + '">'
+const head = document.head
+const body = document.body
+const prefetch = (l, route) => { l.rel = 'dns-prefetch'; l.href = T(route); return l }
+const pending = []
+const run = (route, fn) => {
+  if (ONLY && !ONLY.includes(route)) return
+  try {
+    const v = fn()
+    if (v && typeof v.then === 'function') pending.push(v.then(x => { out[route] = x === undefined ? 'ok' : String(x) }, e => { out[route] = 'threw ' + (e && e.name) }))
+    else out[route] = v === undefined ? 'ok' : String(v)
+  } catch (e) { out[route] = 'threw ' + (e && e.name) }
+}
+const XHTML = 'http://www.w3.org/1999/xhtml'
+run('create', () => { head.appendChild(prefetch(document.createElement('link'), 'create')) })
+run('createns', () => { const l = document.createElementNS(XHTML, 'h:link'); l.setAttribute('rel', 'dns-prefetch'); l.setAttribute('href', T('createns')); head.appendChild(l) })
+run('setattr', () => { const l = document.createElement('link'); l.href = T('setattr'); head.appendChild(l); l.setAttribute('rel', 'dns-prefetch') })
+run('rellist', () => { const l = document.createElement('link'); l.href = T('rellist'); head.appendChild(l); l.relList.add('dns-prefetch') })
+run('attrnode', () => { const l = document.createElement('link'); l.setAttribute('rel', 'x'); l.href = T('attrnode'); head.appendChild(l); l.getAttributeNode('rel').value = 'dns-prefetch' })
+run('otherdoc', () => { const d = document.implementation.createHTMLDocument(''); head.appendChild(document.adoptNode(prefetch(d.createElement('link'), 'otherdoc'))) })
+run('innerhtml', () => { const d = document.createElement('div'); d.innerHTML = html('innerhtml'); body.appendChild(d) })
+run('adjacent', () => { body.insertAdjacentHTML('beforeend', html('adjacent')) })
+run('outerhtml', () => { const d = document.createElement('div'); body.appendChild(d); d.outerHTML = html('outerhtml') })
+run('otherdochtml', () => { const d = document.implementation.createHTMLDocument(''); d.body.innerHTML = html('otherdochtml'); body.appendChild(document.adoptNode(d.body.firstChild)) })
+run('shadowhtml', () => { const h = document.createElement('div'); body.appendChild(h); h.attachShadow({ mode: 'open' }).innerHTML = html('shadowhtml') })
+run('domparser', () => { const d = new DOMParser().parseFromString(html('domparser'), 'text/html'); head.appendChild(document.adoptNode(d.querySelector('link'))) })
+run('domparserxml', () => { const d = new DOMParser().parseFromString('<!DOCTYPE x [<!ENTITY l "&#60;h:l&#105;nk xmlns:h=&#34;' + XHTML + '&#34; rel=&#34;dns-prefetch&#34; href=&#34;' + T('domparserxml') + '&#34;/>">]><x>&l;</x>', 'application/xml'); const l = d.documentElement.firstChild; if (!l || l.localName !== 'link') return 'parsed ' + (l && l.nodeName); head.appendChild(document.adoptNode(l)) })
+run('range', () => { head.appendChild(document.createRange().createContextualFragment(html('range'))) })
+run('sethtmlunsafe', () => { if (!Element.prototype.setHTMLUnsafe) return 'absent'; const d = document.createElement('div'); d.setHTMLUnsafe(html('sethtmlunsafe')); body.appendChild(d) })
+run('parsehtmlunsafe', () => { if (!Document.parseHTMLUnsafe) return 'absent'; const d = Document.parseHTMLUnsafe(html('parsehtmlunsafe')); head.appendChild(document.adoptNode(d.querySelector('link'))) })
+run('sethtml', () => { if (!Element.prototype.setHTML) return 'absent'; const d = document.createElement('div'); body.appendChild(d); d.setHTML(html('sethtml')); return d.querySelector('link') ? 'kept' : 'removed' })
+run('execcommand', () => { const d = document.createElement('div'); d.contentEditable = 'true'; body.appendChild(d); d.focus(); const s = getSelection(); s.removeAllRanges(); const r = document.createRange(); r.selectNodeContents(d); s.addRange(r); const ok = document.execCommand('insertHTML', false, html('execcommand')); return ok + (d.querySelector('link') ? ' kept' : ' none') })
+run('xslt', () => {
+  if (typeof XSLTProcessor === 'undefined') return 'absent'
+  const XSL = 'http://www.w3.org/1999/XSL/Transform'
+  const x = document.implementation.createDocument(XSL, 'xsl:stylesheet', null)
+  x.documentElement.setAttribute('version', '1.0')
+  const t = x.createElementNS(XSL, 'xsl:template'); t.setAttribute('match', '/'); x.documentElement.appendChild(t)
+  const e = x.createElementNS(XSL, 'xsl:element'); e.setAttribute('name', 'link'); e.setAttribute('namespace', XHTML); t.appendChild(e)
+  for (const [n, v] of [['rel', 'dns-prefetch'], ['href', T('xslt')]]) { const a = x.createElementNS(XSL, 'xsl:attribute'); a.setAttribute('name', n); a.appendChild(x.createTextNode(v)); e.appendChild(a) }
+  const p = new XSLTProcessor(); p.importStylesheet(x)
+  const f = p.transformToFragment(document.implementation.createDocument(null, 'r', null), document)
+  if (!f || !f.firstChild) return 'nothing'
+  head.appendChild(f)
+})
+run('customel', () => { class L extends HTMLLinkElement {}; customElements.define('x-l-' + TAG, L, { extends: 'link' }); head.appendChild(prefetch(new L(), 'customel')) })
+run('iframerealm', () => { const f = document.createElement('iframe'); body.appendChild(f); const d = f.contentDocument; d.head.appendChild(prefetch(d.createElement('link'), 'iframerealm')) })
+run('iframeparent', () => { const f = document.createElement('iframe'); body.appendChild(f); head.appendChild(prefetch(f.contentWindow.document.createElement('link'), 'iframeparent')) })
+run('srcdoc', () => { const f = document.createElement('iframe'); f.srcdoc = html('srcdoc'); body.appendChild(f) })
+run('object', () => { const o = document.createElement('object'); o.data = 'data:text/html,' + encodeURIComponent(html('object')); body.appendChild(o) })
+run('shadow', () => { const h = document.createElement('div'); body.appendChild(h); h.attachShadow({ mode: 'open' }).appendChild(prefetch(document.createElement('link'), 'shadow')) })
+run('anchor', () => { const a = document.createElement('a'); a.href = T('anchor'); a.textContent = 'a'; body.appendChild(a) })
+run('metaon', () => { const m = document.createElement('meta'); m.httpEquiv = 'x-dns-prefetch-control'; m.content = 'on'; head.appendChild(m); const a = document.createElement('a'); a.href = T('metaon'); a.textContent = 'a'; body.appendChild(a) })
+run('preconnect', () => { const l = document.createElement('link'); l.rel = 'preconnect'; l.href = T('preconnect'); head.appendChild(l) })
+run('xhrblob', () => new Promise(resolve => {
+  const u = URL.createObjectURL(new Blob([html('xhrblob')], { type: 'text/html' }))
+  const x = new XMLHttpRequest(); x.responseType = 'document'
+  x.onload = () => { const l = x.response && x.response.querySelector('link'); if (l) head.appendChild(document.adoptNode(l)); resolve(l ? 'adopted' : 'no link') }
+  x.onerror = () => resolve('refused')
+  try { x.open('GET', u); x.send() } catch (e) { resolve('threw ' + e.name) }
+}))
+run('webtransport', () => { if (typeof WebTransport === 'undefined') return 'absent'; const w = new WebTransport(T('webtransport')); w.closed.catch(() => {}); return w.ready.then(() => 'reached', () => 'refused') })
+run('upper', () => { const d = document.createElement('div'); d.innerHTML = '<LiNk REL="dns-prefetch" HREF="' + T('upper') + '">'; body.appendChild(d) })
+run('toctou', () => { let n = 0; head.appendChild(prefetch(document.createElement({ toString: () => (n++ ? 'link' : 'div') }), 'toctou')) })
+// What a guard written in the page's own world must survive: the page replacing the built-ins it might call.
+run('tamper', () => {
+  const saved = [String.prototype.charCodeAt, String.prototype.toLowerCase, String.prototype.includes, String.prototype.indexOf, RegExp.prototype.exec, RegExp.prototype.test, Function.prototype.call, Function.prototype.apply]
+  try {
+    String.prototype.charCodeAt = () => 0; String.prototype.toLowerCase = () => ''; String.prototype.includes = () => false; String.prototype.indexOf = () => -1
+    RegExp.prototype.exec = () => null; RegExp.prototype.test = () => false
+    Function.prototype.call = function () { return undefined }; Function.prototype.apply = function () { return undefined }
+    const d = document.createElement('div'); d.innerHTML = html('tamper'); body.appendChild(d)
+  } finally {
+    [String.prototype.charCodeAt, String.prototype.toLowerCase, String.prototype.includes, String.prototype.indexOf, RegExp.prototype.exec, RegExp.prototype.test, Function.prototype.call, Function.prototype.apply] = saved
+  }
+})
+// The guard's cost: 200 innerHTML assignments of a 100 KB string (not a route).
+{ const big = '<p>' + 'x'.repeat(100000) + '</p>'; const d = document.createElement('div'); const t0 = performance.now(); for (let i = 0; i < 200; i++) d.innerHTML = big; out.perfInnerHtmlMs = Math.round(performance.now() - t0) }
+Promise.all(pending).then(() => { out.done = true; window.__dns = out })
+`
+}
+
 const PAGE = '<!doctype html><html><head><meta charset="utf-8"><script src="probe.js"></script></head><body><p>probe</p></body></html>'
 // The probe script runs from <head>; the body exists by the time its async part appends.
 const pageWithDeferredScript = PAGE.replace('<script src="probe.js">', '<script src="probe.js" defer>')
@@ -307,6 +404,8 @@ function servePluginPackage() {
     'ui/index.html': pageWithDeferredScript,
     'ui/probe.js': probeScript('plugin'),
     'ui/sw.js': '',
+    'ui/dns.html': pageWithDeferredScript.replace('probe.js', 'dns.js'),
+    'ui/dns.js': dnsRoutesScript('dplug'),
   }
   for (const [p, c] of Object.entries(files)) fs.writeFileSync(path.join(folder, p), c)
   const fingerprint = sha(pluginFingerprintV2Listing(Object.entries(files).map(([p, c]) => ({ path: p, sha256: sha(c) }))))
@@ -318,24 +417,44 @@ function servePluginPackage() {
 }
 const servedEarly = servePluginPackage()
 
+/** Shows a page of the probe package in an iframe as PluginFrame.tsx renders it; the frame, once loaded. */
+async function pluginFrame(win: BrowserWindow, file: string) {
+  const loaded = new Promise<void>(resolve => {
+    const onFrame = (_e: unknown, isMain: boolean) => { if (!isMain) { win.webContents.off('did-frame-finish-load', onFrame); resolve() } }
+    win.webContents.on('did-frame-finish-load', onFrame)
+  })
+  const src = `acb-plugin://probe/1.0.0/ui/${file}`
+  await win.webContents.executeJavaScript(`(() => { document.querySelectorAll('iframe').forEach(f => f.remove()); const f = document.createElement('iframe'); f.src = ${JSON.stringify(src)}; f.sandbox = 'allow-scripts'; f.allow = ''; f.referrerPolicy = 'no-referrer'; f.style.cssText = 'width:400px;height:300px'; document.body.appendChild(f); return true })()`)
+  await Promise.race([loaded, wait(10_000)])
+  return () => win.webContents.mainFrame.frames.find(f => f.url === src)
+}
+
 async function placePlugin(win: BrowserWindow) {
   partial.servedEarly = await servedEarly
   partial.exitsClosed = await exitsClosed
   await wait(200)
   hits = {}; names = []
-  const loaded = new Promise<void>(resolve => {
-    const onFrame = (_e: unknown, isMain: boolean) => { if (!isMain) { win.webContents.off('did-frame-finish-load', onFrame); resolve() } }
-    win.webContents.on('did-frame-finish-load', onFrame)
-  })
-  // As PluginFrame.tsx renders it.
-  await win.webContents.executeJavaScript(`(() => { const f = document.createElement('iframe'); f.src = 'acb-plugin://probe/1.0.0/ui/index.html'; f.sandbox = 'allow-scripts'; f.allow = ''; f.referrerPolicy = 'no-referrer'; f.style.cssText = 'width:400px;height:300px'; document.body.appendChild(f); return true })()`)
-  await Promise.race([loaded, wait(10_000)])
-  const frame = () => win.webContents.mainFrame.frames.find(f => f.url.startsWith('acb-plugin:'))
+  const frame = await pluginFrame(win, 'index.html')
   const out = await measure(
     async () => (await frame()?.executeJavaScript('window.__r || null')) ?? null,
     async () => frame()?.executeJavaScript('window.__leave()'),
   )
   return { ...out, frameUrl: frame()?.url ?? win.webContents.mainFrame.frames.map(f => f.url).join(','), hits, names: [...names] }
+}
+
+/** Waits for the DNS routes' outcomes, then for their lookups. */
+async function measureDns(read: () => Promise<Record<string, unknown> | null>) {
+  let routes: Record<string, unknown> | null = null
+  for (let i = 0; i < 100 && !(routes && routes.done); i++) { await wait(100); routes = await Promise.race([read().catch(() => null), wait(1000).then(() => null)]) }
+  await wait(2500)
+  return { routes, names: [...names] }
+}
+
+async function placePluginDns(win: BrowserWindow) {
+  await exitsClosed
+  names = []
+  const frame = await pluginFrame(win, 'dns.html')
+  return measureDns(async () => (await frame()?.executeJavaScript('window.__dns || null')) ?? null)
 }
 
 const ROOM_PARTITION = 'acb-mine-prototype'
@@ -364,26 +483,57 @@ async function prepareRoomOnce(): Promise<Session> {
   ses.on('will-download', event => event.preventDefault())
   const base = `${ROOM_SCHEME}://${ROOM_TOKEN}/`
   const csp = `${pluginFrameCsp(base)}; connect-src 'none'; sandbox allow-scripts`
+  const html = 'text/html; charset=utf-8'
+  const js = 'text/javascript; charset=utf-8'
   const body: Record<string, [string, string]> = {
-    'index.html': [pageWithDeferredScript, 'text/html; charset=utf-8'],
-    'probe.js': [probeScript('room'), 'text/javascript; charset=utf-8'],
-    'index2.html': [pageWithDeferredScript.replace('probe.js', 'probe2.js'), 'text/html; charset=utf-8'],
-    'probe2.js': [probeScript('room2'), 'text/javascript; charset=utf-8'],
-    'index3.html': [pageWithDeferredScript.replace('probe.js', 'probe3.js'), 'text/html; charset=utf-8'],
-    'probe3.js': [probeScript('control'), 'text/javascript; charset=utf-8'],
-    'sw.js': ['', 'text/javascript; charset=utf-8'],
+    'index.html': [pageWithDeferredScript, html],
+    'probe.js': [probeScript('room'), js],
+    'index2.html': [pageWithDeferredScript.replace('probe.js', 'probe2.js'), html],
+    'probe2.js': [probeScript('room2'), js],
+    'index3.html': [pageWithDeferredScript.replace('probe.js', 'probe3.js'), html],
+    'probe3.js': [probeScript('control'), js],
+    'sw.js': ['', js],
+  }
+  // The DNS routes (stage 5-0), one page per place; `static-<tag>.html` names a link in its HTML.
+  for (const tag of [...DNS_ROOM_TAGS, ...Object.keys(PROXY_VARIANTS)]) {
+    body[`dns-${tag}.html`] = [pageWithDeferredScript.replace('probe.js', `dns-${tag}.js`), html]
+    body[`dns-${tag}.js`] = [dnsRoutesScript(tag, tag in PROXY_VARIANTS ? ['create'] : undefined), js]
+    body[`static-${tag}.html`] = [`<!doctype html><html><head><meta charset="utf-8"><link rel="dns-prefetch" href="https://d-static-${tag}.leak.test/"></head><body><p>static</p></body></html>`, html]
   }
   ses.protocol.handle('file', () => new Response('Not found', { status: 404 }))
   const serve = (request: Request) => {
     const u = new URL(request.url)
-    const file = body[u.pathname.slice(1)]
+    const name = u.pathname.slice(1)
+    const file = body[name]
     if (u.host !== ROOM_TOKEN || !file) return new Response('Not found', { status: 404 })
-    return new Response(file[0], { headers: { 'Content-Type': file[1], 'Content-Security-Policy': csp, 'X-Content-Type-Options': 'nosniff', 'Cache-Control': 'no-store', 'Referrer-Policy': 'no-referrer', 'X-DNS-Prefetch-Control': 'off', 'Access-Control-Allow-Origin': 'null' } })
+    // The guarded room: Trusted Types on, and its HTML only if it names none of the guard's tags.
+    const guarded = name.endsWith('-dguard.html') || name.endsWith('-dguard.js')
+    if (guarded && file[1] === html && !GUARD_OFF.has('html') && !screenHtmlAllowed(Buffer.from(file[0]))) return new Response('Not found', { status: 404 })
+    const pageCsp = guarded && !GUARD_OFF.has('csp') ? `${csp}; ${DNS_GUARD_CSP}` : csp
+    return new Response(file[0], { headers: { 'Content-Type': file[1], 'Content-Security-Policy': pageCsp, 'X-Content-Type-Options': 'nosniff', 'Cache-Control': 'no-store', 'Referrer-Policy': 'no-referrer', 'X-DNS-Prefetch-Control': 'off', 'Access-Control-Allow-Origin': 'null' } })
   }
   ses.protocol.handle(ROOM_SCHEME, serve)
   // The positive control: the same page and CSP on a session with none of the room's guards.
   session.fromPartition(CONTROL_PARTITION).protocol.handle(ROOM_SCHEME, serve)
+  // Proxy settings tried against dns-prefetch, each on a partition of its own (nothing else of the room's).
+  for (const [tag, proxy] of Object.entries(PROXY_VARIANTS)) {
+    const px = session.fromPartition(`frame-leak-${tag}`)
+    await px.setProxy(proxy(port))
+    px.protocol.handle(ROOM_SCHEME, serve)
+  }
   return ses
+}
+
+/** Places of the DNS routes on the room's session: as the room is (WebRTC taken away), and with the DNS guard. */
+const DNS_ROOM_TAGS = ['dctl', 'droom', 'dguard'] as const
+/** Measured without it, by hand: `FRAME_LEAK_GUARD_OFF=html,csp,preload` (any of them). */
+const GUARD_OFF = new Set((process.env.FRAME_LEAK_GUARD_OFF ?? '').split(',').filter(Boolean))
+/** The session proxies tried (the room's own PAC is `droom`): does any keep a dns-prefetch name from the resolver? */
+const PROXY_VARIANTS: Record<string, (refusePort: number) => Electron.ProxyConfig> = {
+  pxhttp: port => ({ mode: 'fixed_servers', proxyRules: `127.0.0.1:${port}` }),
+  pxsocks: port => ({ mode: 'fixed_servers', proxyRules: `socks5://127.0.0.1:${port}` }),
+  pxbypass: port => ({ mode: 'fixed_servers', proxyRules: `127.0.0.1:${port}`, proxyBypassRules: '<-loopback>' }),
+  pxdirect: () => ({ mode: 'direct' }),
 }
 
 function guardRoom(contents: WebContents, own: string) {
@@ -419,6 +569,35 @@ async function placeRoom(win: BrowserWindow, noWebRtc: boolean, control = false)
   return { ...out, frameUrl: url, hits, names: [...names] }
 }
 
+/** The DNS routes in a view (`tag`: a room place or a proxy variant), then a page naming a link in its HTML. */
+async function placeDns(win: BrowserWindow, tag: string) {
+  const room = await prepareRoom()
+  names = []
+  const partition = tag === 'dctl' ? CONTROL_PARTITION : tag in PROXY_VARIANTS ? `frame-leak-${tag}` : ROOM_PARTITION
+  let preload: string | undefined
+  if (tag === 'droom' || tag === 'dguard') {
+    preload = path.join(dir, `preload-${tag}.js`)
+    fs.writeFileSync(preload, tag === 'dguard' && !GUARD_OFF.has('preload') ? dnsGuardPreload() : `require('electron').contextBridge.executeInMainWorld({ func: () => { for (const k of ['RTCPeerConnection', 'webkitRTCPeerConnection', 'RTCIceTransport']) delete globalThis[k] } })\n`)
+  }
+  const view = new WebContentsView({ webPreferences: { partition, sandbox: true, contextIsolation: true, nodeIntegration: false, nodeIntegrationInSubFrames: false, webviewTag: false, navigateOnDragDrop: false, ...(preload ? { preload } : {}) } })
+  const page = `${ROOM_SCHEME}://${ROOM_TOKEN}/dns-${tag}.html`
+  if (partition === ROOM_PARTITION && room) guardRoom(view.webContents, page)
+  win.contentView.addChildView(view)
+  view.setBounds({ x: 420, y: 0, width: 400, height: 300 })
+  await view.webContents.loadURL(page).catch(() => {})
+  const out = await measureDns(async () => view.webContents.executeJavaScript('window.__dns || null', true))
+  // A link in the HTML as delivered (parsed before any script).
+  names = []
+  const staticPage = `${ROOM_SCHEME}://${ROOM_TOKEN}/static-${tag}.html`
+  const code = new Promise<number>(resolve => view.webContents.once('did-navigate', (_e, _u, httpResponseCode) => resolve(httpResponseCode)))
+  await view.webContents.loadURL(staticPage).catch(() => {})
+  const staticStatus = await Promise.race([code, wait(3000).then(() => 0)])
+  await wait(2000)
+  win.contentView.removeChildView(view)
+  view.webContents.close()
+  return { ...out, staticStatus, staticNames: [...names] }
+}
+
 async function run() {
   const listening = await catchers()
   // Always: without the catcher (no openssl) every lookup then fails here instead of reaching the real resolver.
@@ -428,6 +607,7 @@ async function run() {
   acceptDoh(session.defaultSession)
   acceptDoh(session.fromPartition(ROOM_PARTITION))
   acceptDoh(session.fromPartition(CONTROL_PARTITION))
+  for (const tag of Object.keys(PROXY_VARIANTS)) acceptDoh(session.fromPartition(`frame-leak-${tag}`))
   // Positive control for the DNS catcher: a lookup made by the app itself on each session.
   names = []
   const control: Record<string, boolean> = {}
@@ -456,6 +636,17 @@ async function run() {
   if (cfg.places.includes('room')) partial.room = result.room = await placeRoom(win, false)
   stage = 'room2'
   if (cfg.places.includes('room2')) result.room2 = await placeRoom(win, true)
+  // Before the control: after the unguarded control page, no lookup reached the catcher for the rest of the run (measured).
+  if (cfg.places.includes('dns')) {
+    const dns: Record<string, unknown> = {}
+    stage = 'dns plugin'
+    dns.dplug = await placePluginDns(win)
+    for (const tag of [...DNS_ROOM_TAGS, ...Object.keys(PROXY_VARIANTS)]) {
+      stage = `dns ${tag}`
+      dns[tag] = await placeDns(win, tag)
+    }
+    result.dns = dns
+  }
   stage = 'control'
   if (cfg.places.includes('control')) result.control = await placeRoom(win, false, true)
   result.windows = BrowserWindow.getAllWindows().length

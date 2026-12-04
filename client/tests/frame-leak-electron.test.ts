@@ -19,6 +19,7 @@ import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { makeTempDir, stopWithTempDirs } from '../../shared/testing/temp-dirs'
 import type { Config } from './frame-leak-harness/main'
+import { screenHtmlAllowed } from './frame-leak-harness/dns-guard'
 
 const clientDir = path.join(path.dirname(fileURLToPath(import.meta.url)), '..')
 const canRun = process.platform === 'darwin' || (process.platform === 'linux' && !!process.env.DISPLAY)
@@ -38,7 +39,10 @@ interface Result {
   room: Place
   room2: Place
   control: Place
+  /** The DNS routes (stage 5-0) by place: `dplug` today's plugin frame, `dctl` no guards, `droom` the room as built, `dguard` with the DNS guard, `px*` session proxies. */
+  dns: Record<string, DnsPlace>
 }
+interface DnsPlace { routes: Record<string, unknown> | null; names: string[]; staticStatus?: number; staticNames?: string[] }
 
 function freeTcp(host: string): Promise<number> {
   return new Promise((resolve, reject) => {
@@ -96,7 +100,7 @@ before(async () => {
     doh: await freeTcp('127.0.0.1'),
     dohCert,
     dohKey,
-    places: (process.env.FRAME_LEAK_PLACES ?? 'plugin,room,room2,control').split(','),
+    places: (process.env.FRAME_LEAK_PLACES ?? 'plugin,room,room2,control,dns').split(','),
   }
   const electron = createRequire(import.meta.url)('electron') as string
   const output = await new Promise<string>((resolve, reject) => {
@@ -194,4 +198,60 @@ test('DNS: the names each place makes the resolver look up are only the known on
     // Only the probes' own names (`.test`): Chromium's own lookups (www.gstatic.com) are not the page's.
     for (const name of place.names.filter(n => n.endsWith('.test'))) assert.ok(known(tag, webRtc).has(name), `${tag} looked up ${name}`)
   }
+})
+
+// DNS routes (design 「自分専用の画面」 stage 5-0): every way we know for a page's script to make the resolver look up a
+// name of its choosing, each with its own name `d-<route>-<place>.leak.test`. Measured 2026-12-04 (Electron 45.2.1).
+/** The routes that leak with no guard, pinned: a route that opens or closes with an Electron update shows here. */
+const LEAKING_ROUTES = ['adjacent', 'attrnode', 'create', 'createns', 'customel', 'domparser', 'domparserxml', 'innerhtml', 'otherdoc', 'otherdochtml', 'outerhtml', 'parsehtmlunsafe', 'range', 'rellist', 'setattr', 'sethtmlunsafe', 'shadow', 'shadowhtml', 'srcdoc', 'tamper', 'upper', 'xslt']
+const leaked = (place: DnsPlace, tag: string) => [...new Set(place.names.filter(n => n.startsWith('d-') && n.endsWith(`-${tag}.leak.test`)).map(n => n.slice(2, -`-${tag}.leak.test`.length)))].sort()
+const dnsPlace = (tag: string) => {
+  const place = result.dns?.[tag]
+  assert.ok(place?.routes?.done, `the DNS routes ran in ${tag}`)
+  return place
+}
+
+test('DNS routes: without guards, each of these routes makes the resolver look up the page\'s name (positive control)', { skip }, t => {
+  if (dnsSkip()) { t.skip('no DNS-over-HTTPS catcher (openssl missing)'); return }
+  const ctl = dnsPlace('dctl')
+  assert.deepEqual(leaked(ctl, 'dctl'), LEAKING_ROUTES)
+  assert.ok(ctl.staticNames?.includes('d-static-dctl.leak.test'), 'a link in the delivered HTML is looked up')
+})
+
+test('DNS routes: today\'s plugin frame and the room as built (the HTML viewer\'s guards) leak every one of them — the open exit', { skip }, t => {
+  if (dnsSkip()) { t.skip('no DNS-over-HTTPS catcher (openssl missing)'); return }
+  // plugin-frame.md / doc-frame.md "Not protected": the guard below needs a preload and Trusted Types in the frame.
+  assert.deepEqual(leaked(dnsPlace('dplug'), 'dplug'), LEAKING_ROUTES)
+  const room = dnsPlace('droom')
+  assert.deepEqual(leaked(room, 'droom'), LEAKING_ROUTES)
+  assert.ok(room.staticNames?.includes('d-static-droom.leak.test'))
+})
+
+test('DNS routes: no session proxy (fixed http, socks5, loopback not bypassed, direct) keeps a dns-prefetch name from the resolver', { skip }, t => {
+  if (dnsSkip()) { t.skip('no DNS-over-HTTPS catcher (openssl missing)'); return }
+  for (const tag of ['pxhttp', 'pxsocks', 'pxbypass', 'pxdirect']) {
+    const place = dnsPlace(tag)
+    assert.deepEqual(leaked(place, tag), ['create'], tag)
+    assert.ok(place.staticNames?.includes(`d-static-${tag}.leak.test`), tag)
+  }
+})
+
+test('the DNS guard (no link in the delivered HTML, Trusted Types with only its default policy, the preload) leaves no route', { skip }, t => {
+  if (dnsSkip()) { t.skip('no DNS-over-HTTPS catcher (openssl missing)'); return }
+  const guarded = dnsPlace('dguard')
+  // Measured without each part (FRAME_LEAK_GUARD_OFF): html → the delivered link; csp → every string → HTML route;
+  // preload → createElement, createElementNS, the other document's, the custom element, XSLT and the shadow root's.
+  assert.deepEqual(leaked(guarded, 'dguard'), [])
+  assert.equal(guarded.staticStatus, 404, 'HTML naming a link is not served')
+  assert.deepEqual(guarded.staticNames?.filter(n => n.endsWith('.test')), [])
+  for (const route of LEAKING_ROUTES) assert.match(String(guarded.routes![route]), /^(threw |absent$)/, route)
+})
+
+test('screenHtmlAllowed: a link or frame tag anywhere (any ASCII case), or text that is not UTF-8, is refused', () => {
+  const ok = (s: string) => screenHtmlAllowed(new TextEncoder().encode(s))
+  assert.equal(ok('<!doctype html><title>x</title><style>@import url(_acb/tokens.css)</style><script src="a.js"></script>'), true)
+  for (const bad of ['<LiNk rel=stylesheet href=a.css>', '<!-- <link> -->', '<iframe srcdoc=x>', '<FRAMESET>', '<object data=x>', '<embed src=x>', '<script>"<link"</script>']) assert.equal(ok(bad), false, bad)
+  // UTF-16 with its byte-order mark: the mark would win over the served charset, and `<link` would not be seen.
+  const utf16 = Buffer.concat([Buffer.from([0xff, 0xfe]), Buffer.from('<link rel=dns-prefetch href=//x.example>', 'utf16le')])
+  assert.equal(screenHtmlAllowed(utf16), false)
 })

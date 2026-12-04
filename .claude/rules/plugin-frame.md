@@ -89,6 +89,22 @@ names and loopback, but an iframe of the app's page gets no preload of its own; 
 moving the frame to a view of its own (the room of 「自分専用の画面」). The test pins the looked-up names to exactly
 these, so a new path (or one that closed) shows.
 
+**DNS, measured further (stage 5-0, 2026-12-04, Electron 45.2.1; `frame-leak-electron.test.ts` "DNS routes")**:
+22 ways for a script to get a link element into its document (createElement / createElementNS, `rel` set after
+insertion by setAttribute / relList / the attribute node, another document's element adopted, innerHTML,
+insertAdjacentHTML, outerHTML, a shadow root's innerHTML or child, DOMParser HTML and XML, createContextualFragment,
+setHTMLUnsafe, parseHTMLUnsafe, XSLT, a customized built-in `link`, an iframe's `srcdoc`, upper case) plus a link
+in the delivered HTML each made the resolver look up the page's name — **in today's plugin frame and in a view
+with the HTML viewer's guards alike**. Nothing outside the page stops it: no session proxy (PAC, fixed http,
+socks5, `<-loopback>` not bypassed, direct), not `X-DNS-Prefetch-Control: off` (Blink checks it for anchors only;
+anchors did not prefetch), and Electron 45 has no command-line switch or per-session setting for it (Blink's
+`dnsPrefetchingEnabled` web preference is not exposed; `configureHostResolver` is app-wide). A guard that closes
+every measured route exists only inside the page (`tests/frame-leak-harness/dns-guard.ts`, a prototype for the
+member-screen room): no `<link` or frame tag in the delivered HTML, Trusted Types with only a `default` policy
+that refuses such markup, and a preload that refuses creating those elements. It needs a preload and HTML without
+links, so it is **not applied to plugin frames** (an iframe gets no preload; plugins ship `<link rel=stylesheet>`)
+— plugins stay accepted (div-signed) until they move to a view of their own.
+
 Tests: `client/tests/frame-leak-electron.test.ts` (real Electron, `tests/frame-leak-harness/main.ts`: the real
 `acb-plugin://` server and CSP in an iframe as `PluginFrame` makes it, the app's web preferences and window guards;
 catchers by name through `host-rules`, by loopback and LAN address, UDP, the mDNS group, and a DNS-over-HTTPS
