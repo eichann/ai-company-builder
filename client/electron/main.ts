@@ -134,6 +134,7 @@ import { tomariTurnNarrowing } from './features/tomari/turn'
 import { companyRoleFromServer, createTomariGate } from './features/tomari/gate'
 import { tomariRequestsProvider } from './features/tomari/tools'
 import { tomariConsultationsProvider } from './features/tomari/consultations-tool'
+import { readValidMemo } from './consultations/service'
 import { createTomariAsked } from './features/tomari/asked'
 import { registerTomariAskedIpc } from './features/tomari/asked-ipc'
 import { createTomariMemos } from './features/tomari/memo'
@@ -952,6 +953,11 @@ const tomariNarrowing = tomariTurnNarrowing({
   ],
   relay: { relay: tomariRelay, store: tomariStore, consultationTitle },
   handoff: { store: tomariStore, handoffs: tomariHandoffs, shown: c => tomariGate.shown(c), summaries: c => chatHistory.history.summaries(c) },
+  // Stage 0-C (D-O7): the results of the consultations とまり handed on, by id, in a budget apart from search_consultations'.
+  handedResults: {
+    store: tomariStore, consultation: (c, id) => chatHistory.history.get(c, id),
+    memo: async (c, s) => (await readValidMemo(chatHistory.handoffStore, c, s))?.markdown,
+  },
   prepare: (request, agent) => tomariSession.prepare(request, agent),
   inputMessages: (conversationId, messages) => tomariSession.inputMessages(conversationId, messages),
 })

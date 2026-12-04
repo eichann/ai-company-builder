@@ -2,7 +2,6 @@
 // built by main from the record's fields, which hold pointers only — never the minutes or the
 // message body. Links out go to Google / Slack, where the member's own permission decides. Pure.
 import type { RecordSummary } from '../../shared/types/records'
-import type { AiRunView } from '../../shared/types/ai-runs'
 import { actionWho, type TypeDefinition } from '../../shared/core/record-types'
 import { connectorAppLinkFor } from '../../shared/core/builtin-connectors'
 import type { ViewersLabel } from '../../shared/types/viewers'
@@ -51,12 +50,6 @@ export interface IncomingDetailView {
    * else's). The server still decides each press.
    */
   close: 'settle' | 'settled' | null
-  /**
-   * A 届いた message (the AI's turn) that is the member's own — owner-only, theirs as assignee: ［対応済みにする］
-   * (`handle`) may end it when the AI's turn on it stopped (the card decides that from the runner's state; owner report
-   * 2026-12-04, a message whose original was gone sat in 「AI の番」 with nothing to press). Absent otherwise.
-   */
-  handle?: true
 }
 
 /** One of a bundle's やること, by whose turn it is (「みんなのやること」). */
@@ -303,18 +296,6 @@ export function incomingClose(state: string | null, f: RecordSummary['fields'], 
   if (state === 'unsure' && f.assignee === me) return 'settle'
   if (state === 'handled' && f.settled_by === me) return 'settled'
   return null
-}
-
-const STOPPED_RUN = new Set<string>(['retry_later', 'waiting_person', 'waiting_setup'])
-
-/**
- * `IncomingDetailView.handle`: 届いた, owner-only for the reader (`personal`), theirs as assignee, and the AI's run on it
- * stopped with a failure (the server's runs: retried later, or waiting for a person or a setting).
- */
-export function incomingHandle(r: Pick<RecordSummary, 'id' | 'type' | 'fields' | 'personal'> & { state?: string | null }, me: string | null,
-  runs: ReadonlyArray<Pick<AiRunView, 'recordId' | 'state' | 'failure'>>): boolean {
-  return !!me && r.type === 'interaction' && r.state === 'received' && r.personal === true && r.fields.assignee === me &&
-    runs.some(run => run.recordId === r.id && run.failure !== null && STOPPED_RUN.has(run.state))
 }
 
 /**
