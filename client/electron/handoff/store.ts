@@ -66,17 +66,19 @@ export class HandoffStore {
       if ((name.startsWith(`${id}.json.`) || name.startsWith(`${id}.json.bak.`)) && name.endsWith('.tmp')) fs.rmSync(path.join(path.dirname(file), name), { force: true })
     }
   }
-  cleanupDeleted() {
+  /**
+   * Removes the hand-off files of deleted conversations. Only a deletion's tombstone counts: a conversation put away is
+   * no longer in the live list but keeps its files, and one this computer knows nothing about is left alone (a corrupt
+   * or replaced history must never be read as deletions). Run after startup, off its path (it reads the archive's index).
+   */
+  async cleanupDeleted(): Promise<void> {
     if (!fs.existsSync(this.directory)) return
     for (const company of fs.readdirSync(this.directory)) {
       if (!/^[a-zA-Z0-9_-]{1,200}$/.test(company) || !fs.statSync(path.join(this.directory, company)).isDirectory()) continue
-      const sessions = new Map(this.history.list(company).map(session => [session.id, session]))
       for (const name of fs.readdirSync(path.join(this.directory, company))) {
         const id = name.match(/^([a-zA-Z0-9_-]{1,200})\.json(?:\.bak)?(?:\..*\.tmp)?$/)?.[1]
         if (!id) continue
-        // A corrupt history must never be interpreted as a deleted conversation.
-        const session = sessions.get(id)
-        if (!session) this.remove(company, id)
+        if ((await this.history.whereIs(company, id)) === 'deleted') this.remove(company, id)
       }
     }
   }

@@ -15,6 +15,9 @@ let view: HandoffView = { status: 'saved', recovery: { status: 'recovered', used
 Object.assign(window, { electronAPI: {
   getChatSessionSummaries: async () => sessions.map(summarizeSession),
   searchChatSessions: async (_company: string, query: string) => sessions.filter(s => s.messages.some(m => m.content.includes(query))).map(s => s.id),
+  searchArchivedChatSessions: async () => ({ hits: [], total: 0, complete: true }),
+  getArchivedChatSessionsAbout: async () => [],
+  archiveChatSessions: async () => [],
   getHandoff: async () => ({ ...view }),
   updateHandoff: async () => { view = { ...view, status: 'queued', message: '会話が落ち着いてから更新します。', canUpdate: false }; for (const fn of memoListeners) fn({ companyId, sessionId: 'example' }) },
   patchChatSession: async (_company: string, id: string, changes: object) => { Object.assign(sessions.find(s => s.id === id)!, changes); for (const fn of historyListeners) fn({ companyId }) },

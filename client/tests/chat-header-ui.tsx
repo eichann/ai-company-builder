@@ -412,6 +412,9 @@ installElectronAPI({
   // Each read counted (`__acbChat.summaryReads`): the list is read once on mount and once per change notice.
   getChatSessionSummaries: async () => { control.summaryReads += 1; return summariesNow() },
   searchChatSessions: async () => [],
+  searchArchivedChatSessions: async () => ({ hits: [], total: 0, complete: true }),
+  getArchivedChatSessionsAbout: async () => [],
+  archiveChatSessions: async () => [],
   // 「同じ件」 (memo 62): task-0000ee was made from task-0000aa's 件 (its origin lineage); every other record is alone.
   // Each ask is counted (`window.__acbLineageAsks`): a record with its own consultation is never walked.
   getRecordLineage: async (_company: string, id: string) => {

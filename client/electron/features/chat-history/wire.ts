@@ -24,10 +24,22 @@ export interface ChatHistoryWiring {
   lifecycle: AppLifecycle
   /** A company's history read from disk (ms, conversations): the startup timeline. */
   onHistoryLoaded?: (ms: number, sessions: number) => void
+  /** Whether a consultation may be put away now (nothing of this app runs in it); asked right before it moves. */
+  mayArchive?: (companyId: string, sessionId: string) => boolean
 }
 
-export function wireChatHistory(ipc: IpcRegistrar, { userDataDir, shellEnv, claudeCli, aiAllowed, windows, onHandoffChanged, lifecycle, onHistoryLoaded }: ChatHistoryWiring) {
-  const history = new ChatHistoryStore(path.join(userDataDir, 'chat-history'), { onLoaded: onHistoryLoaded })
+/** When the check after startup runs (memo: idle, a minute after the app started). */
+const AFTER_STARTUP_MS = 60_000
+
+async function tidyAfterStartup(history: ChatHistoryStore, handoffStore: HandoffStore): Promise<void> {
+  for (const companyId of history.archivedCompanies()) {
+    try { await history.reconcileArchive(companyId) } catch (error) { console.warn('[chat-history] Archive check deferred:', error instanceof Error ? error.message : error) }
+  }
+  try { await handoffStore.cleanupDeleted() } catch { console.warn('[handoff] Cleanup deferred: history unavailable') }
+}
+
+export function wireChatHistory(ipc: IpcRegistrar, { userDataDir, shellEnv, claudeCli, aiAllowed, windows, onHandoffChanged, lifecycle, onHistoryLoaded, mayArchive }: ChatHistoryWiring) {
+  const history = new ChatHistoryStore(path.join(userDataDir, 'chat-history'), { onLoaded: onHistoryLoaded, mayArchive })
   const handoffStore = new HandoffStore(path.join(userDataDir, 'chat-handoffs'), history)
   const handoffs = new HandoffService(history, handoffStore, async (provider, request) => {
     const cwd = path.join(userDataDir, 'handoff-worker')
@@ -35,7 +47,11 @@ export function wireChatHistory(ipc: IpcRegistrar, { userDataDir, shellEnv, clau
     const input = { ...request, cwd, env: shellEnv.env() }
     return writeAgentHandoff(provider, input, { getCli: claudeCli.path })
   }, onHandoffChanged, { aiAllowed })
-  try { handoffStore.cleanupDeleted() } catch { console.warn('[handoff] Startup cleanup deferred: history unavailable') }
+  // After startup, off its path (the archive is never read while the app starts): the archive's check, then the
+  // hand-off files of deleted conversations.
+  const afterStartup = setTimeout(() => { void tidyAfterStartup(history, handoffStore) }, AFTER_STARTUP_MS)
+  afterStartup.unref?.()
+  lifecycle.beforeQuit(() => clearTimeout(afterStartup))
   lifecycle.beforeQuit(() => handoffs.dispose())
   // History writes are coalesced and asynchronous; whatever is still pending is written now.
   lifecycle.willQuit(() => history.flushSync())

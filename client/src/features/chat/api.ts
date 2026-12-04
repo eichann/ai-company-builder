@@ -15,6 +15,10 @@ export type ChatHistoryReads = ElectronPort<'getChatSessionSummaries' | 'getChat
 export type ConsultationTopicReads = ElectronPort<'getConsultationTopics'>
 /** 「同じ件」 of a record (memo 62): read with the member's session in main, ids only. */
 export type SameMatterReads = ElectronPort<'getRecordLineage'>
+/** Reading the consultations put away (「しまったもの」): a search of their words, and those about records. */
+export type ArchivedChatReads = ElectronPort<'searchArchivedChatSessions' | 'getArchivedChatSessionsAbout'>
+/** Putting consultations away (「しまう」): they leave the list and come back when opened. */
+export type ChatArchiveWrites = ElectronPort<'archiveChatSessions'>
 /** Writing the chat history on this computer: save, rename / pin, delete. */
 export type ChatHistoryWrites = ElectronPort<'saveChatSession' | 'flushChatSession' | 'patchChatSession' | 'deleteChatSession'>
 /** Reading a conversation's hand-off memo (this computer). */
@@ -111,6 +115,21 @@ export function patchChatSession(companyId: string, sessionId: string, changes: 
 
 export function deleteChatSession(companyId: string, sessionId: string, writes: ChatHistoryWrites = window.electronAPI) {
   return writes.deleteChatSession(companyId, sessionId)
+}
+
+/** Puts these consultations away; answers the ids put away (a pinned one, one with a draft or a running one stays). */
+export function archiveChatSessions(companyId: string, sessionIds: string[], writes: ChatArchiveWrites = window.electronAPI) {
+  return writes.archiveChatSessions(companyId, sessionIds)
+}
+
+/** The consultations put away whose words match (newest first, ≤ 50); null when a newer search replaced this one. */
+export function searchArchivedChatSessions(companyId: string, query: string, reads: ArchivedChatReads = window.electronAPI) {
+  return reads.searchArchivedChatSessions(companyId, query)
+}
+
+/** The consultations put away that are about these records (main topic or another link). Throws when they cannot be read now. */
+export function getArchivedChatSessionsAbout(companyId: string, recordIds: string[], reads: ArchivedChatReads = window.electronAPI) {
+  return reads.getArchivedChatSessionsAbout(companyId, recordIds)
 }
 
 export function getHandoff(companyId: string, sessionId: string, reads: HandoffReads = window.electronAPI) {

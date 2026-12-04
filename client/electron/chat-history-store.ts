@@ -3,6 +3,10 @@ import path from 'node:path'
 import { randomUUID } from 'node:crypto'
 import type { ChatSession, ChatSaveResult, ChatMetadataPatch, ChatSessionSummary } from '../shared/chat-history'
 import { normalizeSearchText, summarizeSession } from '../shared/chat-history-summary'
+import {
+  ArchiveDisk, fsyncDirectory, indexEntryOf, indexInLine, indexOutLine, newGeneration, sameStoredSession, scanText,
+  sessionSearchText, textLineIdGen, type ArchivedBody, type ArchiveIndexEntry,
+} from './chat-history-archive'
 import { isAgentId } from '../shared/agents/registry'
 import { TOPIC_RECORD_RE } from '../shared/task-consult'
 import { storedRelayField } from '../shared/relay'
@@ -107,6 +111,28 @@ function diskStamp(file: string): string | null {
   }
 }
 
+/** What the store keeps in memory of one company's archive. */
+interface ArchiveState {
+  disk: ArchiveDisk
+  /** The index (id → summary of the put-away), null until read. */
+  index: Map<string, ArchiveIndexEntry> | null
+  /** The last archived bodies read (read-only gets), least recently used first. */
+  bodies: Map<string, ArchivedBody>
+  /** Month files of search text by name (bytes), and their total size. */
+  text: Map<string, Buffer>
+  textBytes: number
+  textUsedAt: number
+  /** Deletions sanitised so far: a month file read across one is not kept. */
+  purges: number
+}
+
+const ARCHIVE_NOT_READY = '過去の相談をいまは調べられません。少し待ってからもう一度お試しください。'
+const ARCHIVE_BATCH = 200
+const ARCHIVED_BODIES_KEPT = 20
+const ARCHIVE_SEARCH_HITS = 50
+const TEXT_KEPT_MS = 2 * 60_000
+const TEXT_CACHE_BYTES = 64 * 1024 * 1024
+
 const READ_ERROR = '相談履歴を読み取れません。履歴を保護するため保存を停止しました。バックアップからの復旧が必要です。'
 
 /** One company's history, as the store holds it in memory. */
@@ -120,8 +146,12 @@ interface Entry {
   stamp: string | null
   /** Memory is ahead of the disk. */
   dirty: boolean
-  /** A deletion is waiting: the next write also replaces `.bak` with the new content. */
-  sanitize: boolean
+  /**
+   * Deletions so far, and how many of them a committed write has also cleared from `.bak`. While the second is behind,
+   * every write (asynchronous or the synchronous one that overtakes it) replaces `.bak` with the new content too.
+   */
+  deletions: number
+  sanitizedThrough: number
   /** Every write takes a number; a write commits only if no later one already has. */
   sequence: number
   committed: number
@@ -133,6 +163,13 @@ interface Entry {
 export interface ChatHistoryStoreOptions {
   /** Coalescing window for writes after a save / patch (default 250 ms). */
   writeDelayMs?: number
+  /**
+   * Whether a consultation may be put away now, asked right before it moves (besides the store's own rules: not
+   * pinned, no draft): a turn, a run or とまり's request on it says no. Absent: yes.
+   */
+  mayArchive?: (companyId: string, sessionId: string) => boolean
+  /** The archive search gives the main thread back at least this often (ms, default 8). */
+  searchSliceMs?: number
   /** Retry delay after a failed write (default 5 s). */
   retryDelayMs?: number
   /** A company's history was read from disk (ms spent, conversations): the startup timeline's `chatHistory.load`. */
@@ -143,7 +180,7 @@ export interface ChatHistoryStoreOptions {
 // a write re-serialises only the sessions that changed since the last one.
 const sessionJson = new WeakMap<ChatSession, string>()
 const sessionSummary = new WeakMap<ChatSession, ChatSessionSummary>()
-const sessionSearchText = new WeakMap<ChatSession, string>()
+const searchTextCache = new WeakMap<ChatSession, string>()
 
 function serializedSession(session: ChatSession): string {
   let json = sessionJson.get(session)
@@ -181,11 +218,19 @@ export class ChatHistoryStore {
   private writeDelayMs: number
   private retryDelayMs: number
   private onLoaded: ChatHistoryStoreOptions['onLoaded']
+  private mayArchiveHook: ChatHistoryStoreOptions['mayArchive']
+  private searchSliceMs: number
+  private waiters = new Map<string, Array<{ after: number; resolve: () => void; reject: (error: Error) => void }>>()
+  private archives = new Map<string, ArchiveState>()
+  // One queue per company: put away, bring back, a deletion's sanitising and the check after startup never overlap.
+  private queues = new Map<string, Promise<unknown>>()
 
   constructor(private directory: string, options: ChatHistoryStoreOptions = {}) {
     this.writeDelayMs = options.writeDelayMs ?? 250
     this.retryDelayMs = options.retryDelayMs ?? 5_000
     this.onLoaded = options.onLoaded
+    this.mayArchiveHook = options.mayArchive
+    this.searchSliceMs = options.searchSliceMs ?? 8
   }
 
   private file(companyId: string): string {
@@ -233,7 +278,8 @@ export class ChatHistoryStore {
       data, extra,
       byId: new Map(data.sessions.map(s => [s.id, s])),
       deleted: new Set(data.deletedSessionIds ?? []),
-      stamp, dirty: false, sanitize: false,
+      stamp, dirty: false,
+      deletions: cached?.deletions ?? 0, sanitizedThrough: cached?.sanitizedThrough ?? 0,
       sequence: cached?.sequence ?? 0, committed: cached?.committed ?? 0,
       writing: null, timer: null, writeError: null,
     }
@@ -275,7 +321,7 @@ export class ChatHistoryStore {
   }
 
   /** Last step of every write, always on the main thread: backup, then replace. */
-  private commit(file: string, entry: Entry, sequence: number, temporary: string, backup: string | null): void {
+  private commit(companyId: string, file: string, entry: Entry, sequence: number, temporary: string, backup: string | null, deletions: number): void {
     if (entry.committed > sequence) {
       // A later version is already on disk (a synchronous flush overtook this write).
       fs.rmSync(temporary, { force: true })
@@ -285,8 +331,12 @@ export class ChatHistoryStore {
     if (backup) fs.renameSync(backup, `${file}.bak`)
     else preserveBackupSync(file)
     fs.renameSync(temporary, file)
+    // The rename survives a power cut too (an archive move removes a conversation from this file only after its body is safe).
+    fsyncDirectory(path.dirname(file))
     entry.committed = sequence
+    if (backup) entry.sanitizedThrough = Math.max(entry.sanitizedThrough, deletions)
     entry.stamp = diskStamp(file)
+    this.settleWaiters(companyId, entry.committed, null)
   }
 
   private schedule(companyId: string, entry: Entry, delay = this.writeDelayMs): void {
@@ -311,49 +361,84 @@ export class ChatHistoryStore {
     const file = this.file(companyId)
     const sequence = ++entry.sequence
     const json = this.serialize(entry)
-    const sanitize = entry.sanitize
+    const deletions = entry.deletions
+    const sanitize = deletions > entry.sanitizedThrough
     entry.dirty = false
-    entry.sanitize = false
     let temporary: string | null = null
     let backup: string | null = null
     try {
       temporary = await writeTemporary(file, json)
       // A deletion's backup must not keep the deleted conversation.
       if (sanitize) backup = await writeTemporary(`${file}.bak`, json)
-      this.commit(file, entry, sequence, temporary, backup)
+      this.commit(companyId, file, entry, sequence, temporary, backup, deletions)
       entry.writeError = null
     } catch (error) {
       if (temporary) fs.rmSync(temporary, { force: true })
       if (backup) fs.rmSync(backup, { force: true })
       if (entry.committed < sequence) {
         entry.dirty = true
-        entry.sanitize ||= sanitize
         entry.writeError = error instanceof Error ? error : new Error(String(error))
         console.error('[chat-history] Write failed; retrying:', entry.writeError.message)
+        this.settleWaiters(companyId, entry.committed, entry.writeError)
       }
     }
   }
 
   private writeSync(companyId: string, entry: Entry): void {
-    // An asynchronous write still in flight is overtaken (its commit is then discarded).
+    // An asynchronous write still in flight is overtaken (its commit is then discarded, so this one also clears `.bak`
+    // of a deletion that write was to clear: `sanitizedThrough` moves only when a sanitising write commits).
     if (!entry.dirty && !entry.writing) return
     const file = this.file(companyId)
     const sequence = ++entry.sequence
     const json = this.serialize(entry)
+    const deletions = entry.deletions
     const temporary = writeTemporarySync(file, json)
     let backup: string | null = null
     try {
-      if (entry.sanitize) backup = writeTemporarySync(`${file}.bak`, json)
-      this.commit(file, entry, sequence, temporary, backup)
+      if (deletions > entry.sanitizedThrough) backup = writeTemporarySync(`${file}.bak`, json)
+      this.commit(companyId, file, entry, sequence, temporary, backup, deletions)
     } catch (error) {
       fs.rmSync(temporary, { force: true })
       if (backup) fs.rmSync(backup, { force: true })
       throw error
     }
     entry.dirty = false
-    entry.sanitize = false
     entry.writeError = null
     if (entry.timer) { clearTimeout(entry.timer); entry.timer = null }
+  }
+
+  /** Resolves the waits for a commit past `committed` (or fails every wait of the company: a write failed). */
+  private settleWaiters(companyId: string, committed: number, error: Error | null): void {
+    const list = this.waiters.get(companyId)
+    if (!list?.length) return
+    const keep = list.filter(w => {
+      if (error) { w.reject(error); return false }
+      if (committed > w.after) { w.resolve(); return false }
+      return true
+    })
+    if (keep.length) this.waiters.set(companyId, keep)
+    else this.waiters.delete(companyId)
+  }
+
+  /** Like `whenCommitted`, but a failed write is waited past: resolves with the first later write that succeeds. */
+  private async whenWritten(companyId: string, after: number): Promise<void> {
+    for (;;) {
+      try { await this.whenCommitted(companyId, after); return } catch { /* retried by the store; wait for that write */ }
+      // The store's retry is a new write; wait for its outcome (its number is past the failed one).
+      await new Promise<void>(resolve => setTimeout(resolve, Math.min(this.retryDelayMs, 1_000)))
+    }
+  }
+
+  /**
+   * Resolves once a write that started after the change made now is on disk (`whenCommitted(c, entry.sequence)` taken
+   * right after the change); rejects when a write fails meanwhile.
+   */
+  private whenCommitted(companyId: string, after: number): Promise<void> {
+    const entry = this.entries.get(companyId)
+    if (entry && entry.committed > after) return Promise.resolve()
+    return new Promise((resolve, reject) => {
+      this.waiters.set(companyId, [...(this.waiters.get(companyId) ?? []), { after, resolve, reject }])
+    })
   }
 
   /** Before a change: a store whose last write failed tries again now and reports the failure. */
@@ -404,21 +489,54 @@ export class ChatHistoryStore {
     const needle = normalizeSearchText(String(query ?? '').trim())
     if (!needle) return []
     return this.list(companyId).filter(session => {
-      let text = sessionSearchText.get(session)
+      let text = searchTextCache.get(session)
       if (text === undefined) {
         // The app's instruction to the AI is not the member's words (app-instruction.ts): not searched.
-        text = normalizeSearchText([session.title, session.draftInput ?? '', ...session.messages.map(m => m.appInstruction ? '' : m.content)].join('\u0000'))
-        sessionSearchText.set(session, text)
+        text = sessionSearchText(session)
+        searchTextCache.set(session, text)
       }
       return text.includes(needle)
     }).map(session => session.id)
   }
 
+  /**
+   * The conversation, live or put away (read only: reading never brings it back). A deleted one is never answered,
+   * wherever a copy may still be on disk.
+   */
   get(companyId: string, sessionId: string): ChatSession | null {
     validId(sessionId)
     const entry = this.load(companyId)
     if (entry.deleted.has(sessionId)) return null
-    return entry.byId.get(sessionId) ?? null
+    const live = entry.byId.get(sessionId)
+    if (live) return live
+    const archived = this.archivedBodySync(companyId, sessionId)
+    return archived ? archived.session : null
+  }
+
+  /**
+   * The conversation a member opens: one put away comes back to the live list first (owner decision 1 of the archive
+   * memo, 2026-12-04), so the tab works on the live copy. `restored`: it was put away.
+   */
+  open(companyId: string, sessionId: string): { session: ChatSession; restored: boolean } | null {
+    validId(sessionId)
+    const entry = this.writable(companyId)
+    if (entry.deleted.has(sessionId)) return null
+    const live = entry.byId.get(sessionId)
+    if (live) return { session: live, restored: false }
+    const restored = this.restoreInMemory(companyId, entry, sessionId)
+    return restored ? { session: restored, restored: true } : null
+  }
+
+  /** The title alone (live, else the archive's index without reading the body when it is loaded). */
+  titleOf(companyId: string, sessionId: string): string | null {
+    validId(sessionId)
+    const entry = this.load(companyId)
+    if (entry.deleted.has(sessionId)) return null
+    const live = entry.byId.get(sessionId)
+    if (live) return live.title
+    const index = this.archives.get(companyId)?.index
+    if (index) return index.get(sessionId)?.summary.title ?? null
+    return this.archivedBodySync(companyId, sessionId)?.session.title ?? null
   }
 
   private replace(entry: Entry, session: ChatSession): void {
@@ -432,7 +550,14 @@ export class ChatHistoryStore {
     validateSession(incoming, companyId)
     const entry = this.writable(companyId)
     if (entry.deleted.has(incoming.id)) return { status: 'deleted' }
-    const existing = entry.byId.get(incoming.id)
+    let existing = entry.byId.get(incoming.id)
+    if (!existing) {
+      // Put away: a save that changes nothing (it was only looked at) leaves it there; any change brings it back first,
+      // and the usual checks (writer, revision) are made against the archived copy.
+      const archived = this.archivedBodySync(companyId, incoming.id)
+      if (archived && sameStoredSession(archived.session, incoming)) return { status: 'saved', session: archived.session }
+      if (archived) existing = this.restoreInMemory(companyId, entry, incoming.id) ?? undefined
+    }
     const sameWriter = !!incoming.writerId && incoming.writerId === existing?.writerId
     if (existing && ((sameWriter && (incoming.writeSequence ?? 0) <= (existing.writeSequence ?? 0)) ||
         (!sameWriter && (incoming.revision ?? 0) !== (existing.revision ?? 0)))) {
@@ -490,7 +615,8 @@ export class ChatHistoryStore {
     validId(sessionId)
     const entry = this.writable(companyId)
     if (entry.deleted.has(sessionId)) return null
-    const existing = entry.byId.get(sessionId)
+    // A change to a consultation put away brings it back first (its id, links and topic stay as they were).
+    const existing = entry.byId.get(sessionId) ?? this.restoreInMemory(companyId, entry, sessionId)
     if (!existing) return null
     // Asked only while the topic is still that record: changed meanwhile → nothing is written (the caller says so).
     if (patch.ifTopicRecordId !== undefined && (existing.topicRecordId ?? null) !== patch.ifTopicRecordId) return existing
@@ -547,6 +673,12 @@ export class ChatHistoryStore {
     return session
   }
 
+  /**
+   * Deletes a conversation, live or put away. The tombstone comes first (every read checks it before anything else,
+   * so nothing of it is answered from here on); once the tombstone is on disk the archive's copies — body, displaced
+   * copies, text lines of every generation, index lines — are removed (`purgeArchived`, safe to run again: the check
+   * after startup finishes one a crash cut short).
+   */
   delete(companyId: string, sessionId: string): void {
     validId(sessionId)
     const entry = this.writable(companyId)
@@ -554,11 +686,418 @@ export class ChatHistoryStore {
     entry.byId.delete(sessionId)
     entry.deleted.add(sessionId)
     entry.data.deletedSessionIds = [...entry.deleted]
-    entry.sanitize = true
+    entry.deletions++
     // No coalescing window: the deleted conversation leaves the disk (and the backup) right away.
     this.schedule(companyId, entry, 0)
+    const state = this.archives.get(companyId)
+    if (state) {
+      state.bodies.delete(sessionId)
+      state.index?.delete(sessionId)
+      this.dropTextCache(state)
+    }
+    // Once the tombstone is on disk (a failed write is retried; this waits for the one that succeeds, outside the queue).
+    void this.whenWritten(companyId, entry.sequence)
+      .then(() => this.enqueue(companyId, () => this.purgeArchived(companyId, new Set([sessionId]))))
+      .catch(error => console.warn('[chat-history] Archive sanitising deferred:', error instanceof Error ? error.message : error))
+  }
+
+  // ---- The archive (「しまった棚」, chat-history-archive.ts) ----
+
+  private archiveOf(companyId: string): ArchiveState {
+    validId(companyId)
+    let state = this.archives.get(companyId)
+    if (!state) {
+      state = { disk: new ArchiveDisk(this.directory, companyId, s => validateSession(s, companyId)), index: null, bodies: new Map(), text: new Map(), textBytes: 0, textUsedAt: 0, purges: 0 }
+      this.archives.set(companyId, state)
+    }
+    return state
+  }
+
+  private enqueue<T>(companyId: string, task: () => Promise<T>): Promise<T> {
+    const run = (this.queues.get(companyId) ?? Promise.resolve()).then(task)
+    this.queues.set(companyId, run.catch(() => undefined))
+    return run
+  }
+
+  /** The archived copy (read only), from the last 20 read or from disk; null when there is none or it is unreadable. */
+  private archivedBodySync(companyId: string, sessionId: string): ArchivedBody | null {
+    const state = this.archiveOf(companyId)
+    const cached = state.bodies.get(sessionId)
+    if (cached) { state.bodies.delete(sessionId); state.bodies.set(sessionId, cached); return cached }
+    // The index, once read, knows every archived id: nothing else is on disk to look for.
+    if (state.index && !state.index.has(sessionId)) return null
+    const body = state.disk.readSync(sessionId)
+    if (!body || body === 'unreadable') return null
+    state.bodies.set(sessionId, body)
+    while (state.bodies.size > ARCHIVED_BODIES_KEPT) state.bodies.delete(state.bodies.keys().next().value as string)
+    return body
+  }
+
+  /**
+   * Brings a consultation put away back into the live list in memory (written at once). Its archived copy is removed
+   * only after the live file with it is on disk; until then both exist, and the live one counts (I2).
+   */
+  private restoreInMemory(companyId: string, entry: Entry, sessionId: string): ChatSession | null {
+    const body = this.archivedBodySync(companyId, sessionId)
+    if (!body) return null
+    this.replace(entry, body.session)
+    const state = this.archiveOf(companyId)
+    state.bodies.delete(sessionId)
+    state.index?.delete(sessionId)
+    this.schedule(companyId, entry, 0)
+    const after = entry.sequence
+    void this.enqueue(companyId, () => this.finishRestore(companyId, sessionId, body.gen, after))
+      .catch(error => console.warn('[chat-history] Archive tidy-up deferred:', error instanceof Error ? error.message : error))
+    return body.session
+  }
+
+  private async finishRestore(companyId: string, sessionId: string, gen: string, after: number): Promise<boolean> {
+    try { await this.whenCommitted(companyId, after) } catch { return false } // both copies stay; the live one counts
+    const entry = this.load(companyId)
+    if (entry.deleted.has(sessionId) || !entry.byId.has(sessionId)) return false
+    const state = this.archiveOf(companyId)
+    const current = await state.disk.read(sessionId)
+    if (!current || current === 'unreadable' || current.gen !== gen) return true
+    await state.disk.removeBody(sessionId)
+    state.bodies.delete(sessionId)
+    await state.disk.appendIndex([indexOutLine(sessionId, gen)]).catch(() => { state.index = null })
+    return true
+  }
+
+  /**
+   * Puts these consultations away (at most 200 at a time; the member's ［しまう］ in stage A). Each moves only while it
+   * is still the very object checked (any save or patch replaces it) and may be put away (not pinned, no draft, nothing
+   * running on it): the body is written and flushed first, then — synchronously — placed and taken out of the live list,
+   * which is written once for all. Answers the ids put away.
+   */
+  archive(companyId: string, sessionIds: readonly string[]): Promise<string[]> {
+    for (const id of sessionIds) validId(id)
+    return this.enqueue(companyId, async () => {
+      const started = performance.now()
+      const state = this.archiveOf(companyId)
+      const moved: ArchivedBody[] = []
+      for (const id of [...new Set(sessionIds)].slice(0, ARCHIVE_BATCH)) {
+        const before = this.load(companyId)
+        const session = before.byId.get(id)
+        if (!session || before.deleted.has(id) || !this.mayArchive(companyId, session)) continue
+        const body: ArchivedBody = { v: 1, gen: newGeneration(), archivedAt: new Date().toISOString(), session }
+        let temporary: string
+        try { temporary = await state.disk.writeTemporary(body, randomUUID()) } catch (error) {
+          console.warn('[chat-history] Could not put a consultation away:', error instanceof Error ? error.message : error)
+          continue
+        }
+        // From here to the end of the move nothing is awaited: the check and the move are one step.
+        const entry = this.load(companyId)
+        if (entry.byId.get(id) !== session || entry.deleted.has(id) || !this.mayArchive(companyId, session)) {
+          fs.rmSync(temporary, { force: true })
+          continue
+        }
+        try { state.disk.placeSync(temporary, session) } catch (error) {
+          fs.rmSync(temporary, { force: true })
+          console.warn('[chat-history] Could not put a consultation away:', error instanceof Error ? error.message : error)
+          continue
+        }
+        entry.data.sessions = entry.data.sessions.filter(s => s !== session)
+        entry.byId.delete(id)
+        state.bodies.delete(id)
+        state.index?.set(id, indexEntryOf(body))
+        moved.push(body)
+      }
+      if (!moved.length) return []
+      this.schedule(companyId, this.load(companyId))
+      // The derived lines (rebuilt from the bodies if this stops halfway).
+      try {
+        await state.disk.appendIndex(moved.map(body => indexInLine(indexEntryOf(body))))
+        const touched = await state.disk.appendText(moved.map(body => ({ id: body.session.id, gen: body.gen, archivedAt: body.archivedAt, text: sessionSearchText(body.session) })))
+        for (const name of touched) this.dropTextFile(state, name)
+      } catch (error) {
+        console.warn('[chat-history] Archive index deferred:', error instanceof Error ? error.message : error)
+        state.index = null
+        this.dropTextCache(state)
+      }
+      console.info(`[chat-history] archived ${moved.length} in ${Math.round(performance.now() - started)} ms`)
+      return moved.map(body => body.session.id)
+    })
+  }
+
+  private mayArchive(companyId: string, session: ChatSession): boolean {
+    return !session.pinned && !session.draftInput?.trim() && (this.mayArchiveHook?.(companyId, session.id) ?? true)
+  }
+
+  /**
+   * Brings one consultation back to the live list and waits until the live file with it is on disk and the archived
+   * copy is gone. `active`: it was live already; `missing`: nowhere (or unreadable); `deleted`: deleted.
+   */
+  restore(companyId: string, sessionId: string): Promise<'restored' | 'active' | 'missing' | 'deleted'> {
+    validId(sessionId)
+    return this.enqueue(companyId, async () => {
+      const entry = this.writable(companyId)
+      if (entry.deleted.has(sessionId)) return 'deleted'
+      if (entry.byId.has(sessionId)) return 'active'
+      const body = this.archivedBodySync(companyId, sessionId)
+      if (!body) return 'missing'
+      this.replace(entry, body.session)
+      const state = this.archiveOf(companyId)
+      state.bodies.delete(sessionId)
+      state.index?.delete(sessionId)
+      this.schedule(companyId, entry, 0)
+      if (!(await this.finishRestore(companyId, sessionId, body.gen, entry.sequence))) throw new Error('相談を戻せませんでした。もう一度お試しください。')
+      return 'restored'
+    })
+  }
+
+  /** Reads the archive's index once (with its repair); every later archive question is answered from memory. */
+  archiveReady(companyId: string): Promise<void> {
+    const state = this.archiveOf(companyId)
+    if (state.index) return Promise.resolve()
+    return this.enqueue(companyId, async () => { await this.loadIndex(companyId) })
+  }
+
+  private async loadIndex(companyId: string): Promise<Map<string, ArchiveIndexEntry>> {
+    const state = this.archiveOf(companyId)
+    if (state.index) return state.index
+    const { entries, lines, outs, damaged } = await state.disk.readIndex()
+    const { ids } = await state.disk.listSessions()
+    const deleted = this.load(companyId).deleted
+    let rewrite = damaged || (lines > 8 && outs * 4 > lines)
+    const onDisk = new Set(ids)
+    for (const id of [...entries.keys()]) {
+      if (!onDisk.has(id) || deleted.has(id)) { entries.delete(id); rewrite = true }
+    }
+    // Bodies the index does not list (a put-away cut short before its index line): read and added, with their text.
+    const added: ArchivedBody[] = []
+    for (const id of ids) {
+      if (entries.has(id) || deleted.has(id)) continue
+      const body = await state.disk.read(id)
+      if (!body || body === 'unreadable') continue
+      entries.set(id, indexEntryOf(body))
+      added.push(body)
+      rewrite = true
+    }
+    if (rewrite) await state.disk.rewriteIndex(entries.values())
+    if (added.length) {
+      const touched = await state.disk.appendText(added.map(body => ({ id: body.session.id, gen: body.gen, archivedAt: body.archivedAt, text: sessionSearchText(body.session) })))
+      for (const name of touched) this.dropTextFile(state, name)
+    }
+    // A deletion made while this was read is not brought back by it.
+    const now = this.load(companyId).deleted
+    for (const id of [...entries.keys()]) if (now.has(id)) entries.delete(id)
+    state.index = entries
+    return entries
+  }
+
+  /** The archive's summaries that are not live, not deleted (index read). */
+  private archivedSummaries(companyId: string, index: Map<string, ArchiveIndexEntry>): ChatSessionSummary[] {
+    const entry = this.load(companyId)
+    const out: ChatSessionSummary[] = []
+    for (const e of index.values()) {
+      if (entry.deleted.has(e.id) || entry.byId.has(e.id)) continue
+      out.push({ ...e.summary, archived: true })
+    }
+    return out
+  }
+
+  /**
+   * Live and archived summaries together, each id once (the live one wins), for finding a record's consultation by
+   * today's order (`consultationAbout`). Throws while the archive's index is not read yet or cannot be read: a caller
+   * must not take "not found" from it (it would start a second consultation about the same 件).
+   */
+  summariesWithArchived(companyId: string): ChatSessionSummary[] {
+    const index = this.archives.get(companyId)?.index
+    if (!index) {
+      void this.archiveReady(companyId).catch(() => undefined)
+      throw new Error(ARCHIVE_NOT_READY)
+    }
+    return [...this.summaries(companyId), ...this.archivedSummaries(companyId, index)]
+  }
+
+  /** The archived consultations linked to any of these records (main topic or another link), newest first. */
+  async archivedAbout(companyId: string, recordIds: readonly string[]): Promise<ChatSessionSummary[]> {
+    await this.archiveReady(companyId)
+    const index = this.archiveOf(companyId).index
+    if (!index) throw new Error(ARCHIVE_NOT_READY)
+    const wanted = new Set(recordIds)
+    return this.archivedSummaries(companyId, index)
+      .filter(s => (s.topicRecordId && wanted.has(s.topicRecordId)) || s.links?.some(link => link.kind === 'record' && wanted.has(link.id)))
+      .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))
+  }
+
+  async archivedCount(companyId: string): Promise<number> {
+    await this.archiveReady(companyId)
+    const index = this.archiveOf(companyId).index
+    return index ? this.archivedSummaries(companyId, index).length : 0
+  }
+
+  /**
+   * The archived consultations whose title, draft or words contain `query`, by the live search's rule
+   * (`sessionSearchText`), without reading their bodies: the index's titles first, then the month files of search
+   * text, newest first, giving the main thread back every few milliseconds. `hits`: newest first, at most 50;
+   * `complete: false` when it was stopped (`signal`) before the end.
+   */
+  async searchArchived(companyId: string, query: string, signal?: AbortSignal): Promise<{ hits: ChatSessionSummary[]; total: number; complete: boolean }> {
+    const needle = normalizeSearchText(String(query ?? '').trim())
+    if (!needle) return { hits: [], total: 0, complete: true }
+    await this.archiveReady(companyId)
+    const state = this.archiveOf(companyId)
+    const index = state.index
+    if (!index) throw new Error(ARCHIVE_NOT_READY)
+    const found = new Set<string>()
+    for (const e of index.values()) if (normalizeSearchText(e.summary.title).includes(needle)) found.add(e.id)
+    const slice = this.timeSlice(signal)
+    let complete = true
+    for (const name of await state.disk.textFiles()) {
+      if (signal?.aborted) { complete = false; break }
+      const content = await this.textOf(state, name)
+      const done = await scanText(content, needle, (id, gen) => { if (index.get(id)?.gen === gen) found.add(id) }, slice)
+      if (!done) { complete = false; break }
+    }
+    const hits = this.archivedSummaries(companyId, index).filter(s => found.has(s.id))
+      .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))
+    return { hits: hits.slice(0, ARCHIVE_SEARCH_HITS), total: hits.length, complete }
+  }
+
+  private timeSlice(signal?: AbortSignal): { due: () => boolean; pause: () => Promise<boolean> } {
+    let since = performance.now()
+    return {
+      due: () => performance.now() - since >= this.searchSliceMs,
+      pause: async () => {
+        await new Promise<void>(resolve => setImmediate(resolve))
+        since = performance.now()
+        return !signal?.aborted
+      },
+    }
+  }
+
+  /** A month's search text (bytes), kept for two minutes after its last use (64 MB at most). */
+  private async textOf(state: ArchiveState, name: string): Promise<Buffer> {
+    const now = Date.now()
+    if (now - state.textUsedAt > TEXT_KEPT_MS) this.dropTextCache(state)
+    state.textUsedAt = now
+    const cached = state.text.get(name)
+    if (cached !== undefined) return cached
+    const purges = state.purges
+    const content = await state.disk.readTextBytes(name)
+    // Read while a deletion rewrote the file: used for this search only (its hits are filtered), never kept.
+    if (purges === state.purges && state.textBytes + content.length <= TEXT_CACHE_BYTES) {
+      state.text.set(name, content)
+      state.textBytes += content.length
+    }
+    return content
+  }
+
+  private dropTextFile(state: ArchiveState, name: string): void {
+    const content = state.text.get(name)
+    if (content === undefined) return
+    state.text.delete(name)
+    state.textBytes -= content.length
+  }
+
+  private dropTextCache(state: ArchiveState): void {
+    state.text.clear()
+    state.textBytes = 0
+  }
+
+  /** Removes every archived trace of these deleted consultations, then writes the index without them. */
+  private async purgeArchived(companyId: string, ids: ReadonlySet<string>): Promise<void> {
+    if (!ids.size) return
+    const state = this.archiveOf(companyId)
+    for (const id of ids) state.bodies.delete(id)
+    state.purges++
+    this.dropTextCache(state)
+    await state.disk.purge(ids)
+    const { entries } = await state.disk.readIndex()
+    const hadLines = [...ids].some(id => entries.has(id)) || (await state.disk.indexMentions(ids))
+    if (state.index) for (const id of ids) state.index.delete(id)
+    if (hadLines) {
+      for (const id of ids) entries.delete(id)
+      const kept = state.index ?? entries
+      await state.disk.rewriteIndex(kept.values())
+    }
+    this.dropTextCache(state)
+  }
+
+  /**
+   * The check after startup (off the startup path): temporary files a killed move left, a consultation both live and
+   * archived (the live one counts: the archived copy goes when it is the same, is kept aside when it differs), the
+   * archived traces of deleted consultations, and the index and text rebuilt where they miss something.
+   */
+  reconcileArchive(companyId: string): Promise<void> {
+    return this.enqueue(companyId, async () => {
+      const state = this.archiveOf(companyId)
+      const { ids, temporaries } = await state.disk.listSessions()
+      await state.disk.removeTemporaries(temporaries)
+      let both = 0
+      let displaced = 0
+      for (const id of ids) {
+        if (this.load(companyId).deleted.has(id) || !this.load(companyId).byId.has(id)) continue
+        // Live in memory is not yet live on disk (one opened a moment ago, its write pending or failing): the archived
+        // copy goes only once the live file with it is written.
+        const pending = this.load(companyId)
+        if (pending.writeError) continue // the live file cannot be written now: both stay
+        if (pending.dirty || pending.writing) {
+          // Dirty: a write still to start; else the one in flight (the latest number) already has it.
+          try { await this.whenCommitted(companyId, pending.dirty ? pending.sequence : pending.sequence - 1) } catch { continue }
+        }
+        const body = await state.disk.read(id)
+        const live = this.load(companyId).byId.get(id)
+        if (!body || !live) continue
+        both++
+        if (body !== 'unreadable' && sameStoredSession(body.session, live)) await state.disk.removeBody(id)
+        else { state.disk.displaceSync(id); displaced++ }
+        state.bodies.delete(id)
+        if (body !== 'unreadable') await state.disk.appendIndex([indexOutLine(id, body.gen)])
+      }
+      // Counts only (never ids or words): a copy kept aside is recoverable from displaced/ (shown in the app in stage B).
+      if (both) console.info(`[chat-history] archive check: ${both} both live and archived, ${displaced} kept aside`)
+      await this.purgeArchived(companyId, new Set(this.load(companyId).deleted))
+      state.index = null
+      const index = await this.loadIndex(companyId)
+      // Text lines a put-away cut short never wrote: made again from the bodies.
+      const have = new Set<string>()
+      for (const name of await state.disk.textFiles()) {
+        for (const line of (await state.disk.readText(name)).split('\n')) {
+          const key = textLineIdGen(line)
+          if (key) have.add(key)
+        }
+      }
+      const missing: ArchivedBody[] = []
+      for (const e of index.values()) {
+        if (have.has(`${e.id}\u0000${e.gen}`)) continue
+        const body = await state.disk.read(e.id)
+        if (body && body !== 'unreadable' && body.gen === e.gen) missing.push(body)
+      }
+      if (missing.length) {
+        const touched = await state.disk.appendText(missing.map(body => ({ id: body.session.id, gen: body.gen, archivedAt: body.archivedAt, text: sessionSearchText(body.session) })))
+        for (const name of touched) this.dropTextFile(state, name)
+      }
+    })
+  }
+
+  /** Companies with an archive on this computer (the check after startup runs for these). */
+  archivedCompanies(): string[] {
+    try {
+      return fs.readdirSync(this.directory, { withFileTypes: true })
+        .filter(d => d.isDirectory() && /^[a-zA-Z0-9_-]{1,200}$/.test(d.name) && fs.existsSync(path.join(this.directory, d.name, 'archive')))
+        .map(d => d.name)
+    } catch { return [] }
+  }
+
+  /**
+   * Whether a conversation is live, put away or deleted, for removing what belongs to deleted ones (hand-off files).
+   * Reads the archive's index first. `unknown`: none of these (never removed on that ground).
+   */
+  async whereIs(companyId: string, sessionId: string): Promise<'live' | 'archived' | 'deleted' | 'unknown'> {
+    validId(sessionId)
+    const entry = this.load(companyId)
+    if (entry.deleted.has(sessionId)) return 'deleted'
+    if (entry.byId.has(sessionId)) return 'live'
+    await this.archiveReady(companyId)
+    const index = this.archiveOf(companyId).index
+    if (!index) throw new Error(ARCHIVE_NOT_READY)
+    return index.has(sessionId) ? 'archived' : 'unknown'
   }
 }
+
 
 /** Sets or removes `links` on a session being built (never one already handed out). */
 function setLinks(session: ChatSession, links: ChatSession['links']): void {

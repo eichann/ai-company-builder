@@ -8,6 +8,7 @@ import { recoveryContext } from '../../handoff/recovery-context'
 import { normalizePermissionMode } from '../../../shared/permission-mode'
 import type { ChatServerConfig } from '../../chat-server'
 import type { ChatHistoryStore } from '../../chat-history-store'
+import type { ChatSessionSummary } from '../../../shared/chat-history'
 import type { CompanyFilesApi } from '../../company-files/api'
 import { missingReasonOf, type RecordsApi } from '../../records/api'
 import { createRecordTools, type ExtraRecordTools } from '../../records/tools'
@@ -264,7 +265,8 @@ export function createChatServerConfig(deps: ChatServerConfigDeps): ChatServerCo
       const session = deps.history.get(companyId, conversationId)
       return session ? { topicRecordId: session.topicRecordId, topicDetached: session.topicDetached } : null
     },
-    consultationsAbout: (companyId, recordId, exceptConversationId) => deps.history.summaries(companyId)
+    // Consultations put away count too, once the archive's index is read (until then, the live ones as before).
+    consultationsAbout: (companyId, recordId, exceptConversationId) => summariesForLookup(deps.history, companyId)
       .filter(s => s.topicRecordId === recordId && s.id !== exceptConversationId)
       .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))
       .map(s => s.title),
@@ -305,4 +307,9 @@ export function createChatServerConfig(deps: ChatServerConfigDeps): ChatServerCo
     onSkillUsed: deps.skillUses ? sighting => deps.skillUses?.observe(sighting) : undefined,
     jobRepeatAsk: deps.jobRepeatAsks ? turn => deps.jobRepeatAsks?.turn(turn) : undefined,
 }
+}
+
+/** Live and archived summaries when the archive's index is read; the live ones alone until then (reading it starts). */
+function summariesForLookup(history: Pick<ChatHistoryStore, 'summaries' | 'summariesWithArchived'>, companyId: string): ChatSessionSummary[] {
+  try { return history.summariesWithArchived(companyId) } catch { return history.summaries(companyId) }
 }

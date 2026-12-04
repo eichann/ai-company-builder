@@ -13,7 +13,7 @@ import { AgentLogNotice } from './AgentLogNotice'
 import { useChatServer } from '../hooks/useChatServer'
 import { useChatTabs } from '../hooks/useChatTabs'
 import { useAgentAuth } from '../hooks/useAgentAuth'
-import { getChatSession, getChatSessionSummaries, onRelayOffer, readSameMatter, settleRelay } from '../api'
+import { getArchivedChatSessionsAbout, getChatSession, getChatSessionSummaries, onRelayOffer, readSameMatter, settleRelay } from '../api'
 import { useIpcEvent } from '../../../shared/hooks/useIpcEvent'
 import { readRelayOffer, type RelayMark, type RelaySource } from '../../../../shared/relay'
 import { OpenRelaySourceContext } from '../relay-source-context'
@@ -27,7 +27,7 @@ import { commandArea, useCommandHandler } from '../../../shared/commands/command
 import type { CompanyFeatures } from '../../../../../shared/core/features'
 import type { AiTurnCandidate } from '../../../../shared/ai-turn-steps/types'
 import type { AiTurnItemsView } from '../../../../shared/ai-turns'
-import { consultationAbout, taskConsultFirstMessage, taskConsultPurposeTitle, taskConsultTitle } from '../../../../shared/task-consult'
+import { consultationAbout, taskConsultFirstMessage, taskConsultPurposeTitle, taskConsultTitle, withArchived } from '../../../../shared/task-consult'
 import { agentCan } from '../../../../shared/agents/registry'
 import { inlineFixMessage, type InlineFixReply } from '../../../../shared/inline-fix'
 import { useSettledConsultationsClose } from '../hooks/useSettledConsultationsClose'
@@ -251,12 +251,17 @@ function CompanyChatPanel({ userId, departmentPath, activeDepartment, slashComma
   }
   // The consultation of a record's 件 (memo 62): the record's own first, else one about a record of its origin lineage.
   // The record's own one opens at once: the lineage is read (through the server) only when it has none.
+  // Consultations put away count as well (archive memo P2): live and archived together, then today's order. When the
+  // archive cannot be read now this throws: nothing new is started (it could be a second consultation about the 件).
   const matterOf = async (recordId: string) => {
     if (!companyId) return { existing: null, summaries: [] }
-    const summaries = await getChatSessionSummaries(companyId).catch(() => [])
+    const live = await getChatSessionSummaries(companyId).catch(() => [])
+    let summaries = withArchived(live, await getArchivedChatSessionsAbout(companyId, [recordId]))
     const own = consultationAbout(summaries, recordId)
     if (own) return { existing: own, summaries }
-    return { existing: consultationAbout(summaries, recordId, await readSameMatter(companyId, recordId)), summaries }
+    const sameMatter = await readSameMatter(companyId, recordId)
+    if (sameMatter.length) summaries = withArchived(summaries, await getArchivedChatSessionsAbout(companyId, sameMatter.slice(0, 50)))
+    return { existing: consultationAbout(summaries, recordId, sameMatter), summaries }
   }
   const consultationOfMatter = async (recordId: string) => (await matterOf(recordId)).existing
   const openAboutChain = useRef<Promise<void>>(Promise.resolve())
@@ -264,7 +269,11 @@ function CompanyChatPanel({ userId, departmentPath, activeDepartment, slashComma
   // 「相談する」 on a record: the member's most recent consultation about it, else a new one with it as the main topic.
   useCommandHandler('chat.consultAbout', async ({ recordId, title, fresh, purpose, madeAt, detail }) => {
     // A purpose (［催促の下書きを作る］, 「この作業をする」) always starts its own consultation.
-    const existing = fresh || purpose ? null : await consultationOfMatter(recordId)
+    let existing: string | null = null
+    try { existing = fresh || purpose ? null : await consultationOfMatter(recordId) } catch (error) {
+      window.alert(error instanceof Error ? error.message : '過去の相談をいまは調べられません。')
+      return false
+    }
     if (existing) { openOrFocus(existing); return }
     setInputRequest({
       kind: 'newConsultation', title: purpose ? taskConsultPurposeTitle(title, purpose) : taskConsultTitle(title), topicRecordId: recordId,
@@ -280,7 +289,12 @@ function CompanyChatPanel({ userId, departmentPath, activeDepartment, slashComma
   useCommandHandler('chat.openAbout', ({ recordId }) => {
     // One press at a time per pane: a second press while the first still looks would otherwise open a second new one.
     const run = openAboutChain.current.then(async () => {
-      const { existing, summaries } = await matterOf(recordId)
+      let matter: Awaited<ReturnType<typeof matterOf>>
+      try { matter = await matterOf(recordId) } catch (error) {
+        window.alert(error instanceof Error ? error.message : '過去の相談をいまは調べられません。')
+        return
+      }
+      const { existing, summaries } = matter
       if (existing) {
         if (!openOrFocus(existing)) return
       } else {

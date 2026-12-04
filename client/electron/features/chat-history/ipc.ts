@@ -33,8 +33,12 @@ export function registerChatHistoryIpc(ipc: IpcRegistrar, { history, handoffs, w
   }
   ipc.handle('chatHistory:getSummaries', (_, companyId: string) => history.summaries(companyId))
   ipc.handle('chatHistory:search', (_, companyId: string, query: string) => history.search(companyId, query))
-  ipc.handle('chatHistory:getSession', (_, companyId: string, sessionId: string) =>
-    history.get(companyId, sessionId))
+  // A page reads a conversation to open it: one put away comes back to the live list (archive memo, decision 1).
+  ipc.handle('chatHistory:getSession', (_, companyId: string, sessionId: string) => {
+    const opened = history.open(companyId, sessionId)
+    if (opened?.restored) broadcastChatHistoryChanged({ companyId, kind: 'restore' })
+    return opened?.session ?? null
+  })
   // The receipt, not the stored session: sending the whole conversation back on
   // every autosave cost as much IPC as the save itself.
   function persistChatSession(companyId: string, session: ChatSession): ChatSaveReceipt {
@@ -60,6 +64,31 @@ export function registerChatHistoryIpc(ipc: IpcRegistrar, { history, handoffs, w
     handoffs.invalidate(companyId, sessionId)
     broadcastChatHistoryChanged({ companyId, sessionId, kind: 'delete', deletedSessionId: sessionId })
     return true
+  })
+
+  ipc.handle('chatHistory:archive', async (_, companyId: string, sessionIds: string[]) => {
+    if (!Array.isArray(sessionIds)) throw new Error('相談の指定が不正です。')
+    const archived = await history.archive(companyId, sessionIds)
+    if (archived.length) broadcastChatHistoryChanged({ companyId, kind: 'archive' })
+    return archived
+  })
+  // One search per page at a time: a newer one (the member typed on) calls off the one before it.
+  const searches = new Map<number, AbortController>()
+  ipc.handle('chatHistory:searchArchived', async (event, companyId: string, query: string) => {
+    const key = event.sender.id
+    searches.get(key)?.abort()
+    const controller = new AbortController()
+    searches.set(key, controller)
+    try {
+      const result = await history.searchArchived(companyId, query, controller.signal)
+      return controller.signal.aborted ? null : result
+    } finally {
+      if (searches.get(key) === controller) searches.delete(key)
+    }
+  })
+  ipc.handle('chatHistory:archivedAbout', (_, companyId: string, recordIds: string[]) => {
+    if (!Array.isArray(recordIds) || recordIds.length > 50 || recordIds.some(id => typeof id !== 'string')) throw new Error('記録の指定が不正です。')
+    return history.archivedAbout(companyId, recordIds)
   })
 
   return { changed: broadcastChatHistoryChanged }

@@ -53,7 +53,7 @@ test('deletion during generation removes backup, aborts and rejects a late save 
   assert.equal(f.history.get('company', 'chat'), null)
   assert.equal(f.store.read('company', 'chat').memo, undefined)
   fs.writeFileSync(f.store.file('company', 'chat') + '.bak', '{}')
-  new HandoffStore(f.store.directory, f.history).cleanupDeleted()
+  await new HandoffStore(f.store.directory, f.history).cleanupDeleted()
   assert.equal(fs.existsSync(f.store.file('company', 'chat') + '.bak'), false)
 })
 test('edits reject a pending memo, pin/title changes preserve a valid old memo', async t => {
@@ -110,7 +110,7 @@ test('closing the service and reopening retains memo and draft; deletion rejects
   const old = f.history.get('company', 'chat')!; old.draftInput = '書きかけ'; f.history.save('company', old)
   service.dispose()
   const reopened = new HandoffStore(f.store.directory, f.history)
-  reopened.cleanupDeleted()
+  await reopened.cleanupDeleted()
   assert.equal(reopened.read('company', 'chat').memo?.markdown, memo)
   assert.equal(f.history.get('company', 'chat')?.draftInput, '書きかけ')
   f.history.delete('company', 'chat'); service.invalidate('company', 'chat')

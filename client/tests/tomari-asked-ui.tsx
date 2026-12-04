@@ -93,6 +93,9 @@ installElectronAPI({
   },
   getChatSessionSummaries: async () => [summary('s-prop', '提案書のたたき台'), summary('s-meeting', '会議の準備'), summary('s-mine', '自分で始めた相談')],
   searchChatSessions: async () => [],
+  searchArchivedChatSessions: async () => ({ hits: [], total: 0, complete: true }),
+  getArchivedChatSessionsAbout: async () => [],
+  archiveChatSessions: async () => [],
 })
 
 // As AppShell hands them: today's status of the open consultations (the chat's own rule).

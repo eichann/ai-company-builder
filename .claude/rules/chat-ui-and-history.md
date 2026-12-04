@@ -2,6 +2,8 @@
 paths:
   - "client/src/features/chat/**"
   - "client/electron/chat-history-store.ts"
+  - "client/electron/chat-history-archive.ts"
+  - "client/tests/chat-history-archive.test.ts"
   - "client/electron/features/chat-history/**"
   - "client/electron/ui-stream-limits.ts"
   - "client/shared/chat-history*.ts"
@@ -584,6 +586,52 @@ request / status shapes and their checks, `closeStopsTheAI`), the window registr
   last message's time (`repairedUpdateTimes`), written with the next save. Tests:
   `client/tests/chat-history-store.test.ts` (「a save of the same words in another shape…」, 「times an
   earlier version stamped…」).
+- **The archive (「しまう」, stage A of the archive memo 2026-12-04)**: a consultation put away leaves the live file and
+  lives in `<userData>/chat-history/<companyId>/archive/` (`electron/chat-history-archive.ts` knows the shapes on disk;
+  the store alone moves things, in **one queue per company**: put away, bring back, a deletion's sanitising and the check
+  after startup never overlap). One body per consultation `sessions/<id>.json` = `{v:1, gen, archivedAt, session}`,
+  written once; `index.jsonl` (append-only summaries, `in` / `out` by generation) and `text/<YYYY-MM>.jsonl` (the
+  normalised search text, `["id","gen","text"]`) are derived and rebuilt from the bodies. **The live file keeps its exact
+  shape** (nothing added): an older app reads it as before, sees only the live ones and loses none (it may drop an
+  archived one's hand-off file; that is rebuilt). `displaced/` keeps an archived copy that differed from the live one.
+  - **I1/I2**: a consultation is always whole in the live file or the archive. Moving: the body is written and flushed
+    as a temporary file of that operation, then — synchronously, only while the live list still holds **the very
+    session object** checked (any save or patch replaces it; `patch` does not bump `revision`) and it may be put away
+    (not pinned, no draft, `mayArchive`: no AI turn of this app runs in it) — renamed into place (directory fsynced)
+    and taken out of the live list, written once. In both after a crash → the live one counts (the check after
+    startup removes the same archived copy, keeps a different one in `displaced/`).
+  - **I8**: `get()` reads an archived body read-only (the last 20 kept); `open()` (what `chatHistory:getSession` runs:
+    a page reads to open) brings it back — owner decision 1, opening restores; any changing save or patch brings it
+    back first (a save equal in everything but revision / `updatedAt` leaves it put away). The archived copy is removed
+    only after a live write with it committed (`whenCommitted`).
+  - **I6 (deletion)**: the tombstone first (every reader checks it before anything else), then — once the tombstone is
+    on disk — the body, displaced copies, text lines of every generation and the index lines (rewritten without it).
+    Safe to run again; the check after startup finishes one a crash cut short. `.bak` sanitising survives a
+    synchronous flush overtaking the deletion's write (`deletions` / `sanitizedThrough`).
+  - **I4**: the startup path (`load`, summaries, the first list) never touches `archive/`. The check after startup
+    (`reconcileArchive`, a minute after start, `features/chat-history/wire.ts`) and then `HandoffStore.cleanupDeleted`
+    run off it; the latter removes hand-off files of **tombstoned** ids only (put away ≠ deleted).
+  - Search (`searchArchived`, `chatHistory:searchArchived`): the index's titles, then the month files newest first, as
+    bytes (read in 4 MB steps, never decoded to search), the needle looked up as JSON writes it, a hit counting only
+    inside the line's text field and on a whole JSON character (a hit just after a backslash is checked on the parsed
+    line) — the live search's rule (`sessionSearchText`); only lines of the index's current generation count; the main
+    thread is given back every 8 ms; one search per page at a time (a newer one calls off the older); text kept 2 min
+    (≤ 64 MB, not kept when a deletion rewrote it meanwhile). The renderer never shows an answer from before an
+    archive change (`useArchivedConsultations.ts`, rounds). Numbers: `tests/perf/chat-history-archive.perf.test.ts`.
+  - The check after startup removes an archived copy only once the live file holds the live one (one opened a moment
+    ago may not be written yet); a deletion's sanitising waits for the tombstone's successful write (retries
+    included), then also removes a crashed put-away's temporary body.
+  - Callers: finding a record's consultation merges live and archived first, then today's order (`withArchived` +
+    `consultationAbout`; renderer ［この件を相談する］ / 「相談する」, the list's 「この件の相談」, とまり's
+    `tomari_consultations_about` and hand-off check — the index is read before the no-await step —, the AI's
+    `consultationsAbout`); when the archive cannot be read, nothing new is started (「いまは調べられません」).
+    `search_consultations` includes archived ones by title only; 「伝える」 targets the live list only (`list()`),
+    its delivered check reads the archive (`get()`); titles go through `titleOf` (the index, no body read).
+  - The list: ［しまう］ on a row that is not open and not pinned; a search shows 「しまったもの（N）」 under the live
+    matches (opening one brings it back). Automatic archiving, 「しまったもの（N件）」 at the bottom and the record
+    card's 「つながっているもの」 from the archive are stage B.
+  Tests: `client/tests/chat-history-archive.test.ts` (mutation-checked), `tests/consultation-reference.test.ts`
+  「a consultation put away…」, `tests/tomari-consultations.test.ts` 「consultations put away…」.
 - Autosave every 4 s (unload and leaving a tab still flush synchronously); it skips building the
   session when nothing changed; converted messages are cached per UIMessage object.
 - Attached images: the AI gets the full image; bubble and history keep a ≤ 320 px WebP thumbnail

@@ -204,3 +204,24 @@ test('the hidden start hands the tab the topic it was started about, only a reco
   assert.deepEqual(claim({}, starts.start(owner('../x')), 'conv-2'), { message: 'go' })
   assert.deepEqual(claim({}, starts.start(owner()), 'conv-3'), { message: 'go' })
 })
+
+test('consultations put away are read before the 件 is decided; when they cannot be read nothing is started (archive P2)', async () => {
+  const w = handoffWorld()
+  const OWN = { ownWords: { kind: 'own-words' as const, texts: ['返事を作って'] } }
+  // Only the archive knows the 件's consultation: it is listed once its index is read (the list is asked after that).
+  let ready = false
+  const archived = s('put-away', 'co1', 'task-0000t8', '2026-12-04T00:00:00.000Z')
+  const summaries = () => (ready ? [archived] : [])
+  const reused = JSON.parse(await createTomariHandoffTool({ store: w.store, handoffs: w.handoffs, shown: async () => true, summaries, summariesReady: async () => { ready = true }, newId: () => 'a-1' }, 'co1', OWN, turnAccess().access)
+    .execute('tomari_hand_off', { title: '資料', message: '資料を作って', folder: null, recordId: 'task-0000t8' }))
+  assert.equal(reused.handed, false)
+  assert.equal(reused.consultations[0].id, 'put-away')
+  assert.equal(w.offered.length, 0)
+  const refused = JSON.parse(await createTomariHandoffTool({ store: w.store, handoffs: w.handoffs, shown: async () => true, summaries, summariesReady: async () => { throw new Error('unreadable') }, newId: () => 'a-2' }, 'co1', OWN, turnAccess().access)
+    .execute('tomari_hand_off', { title: '資料', message: '資料を作って', folder: null, recordId: 'task-0000t1' }))
+  assert.match(refused.error, /いまは調べられません/)
+  assert.equal(w.offered.length, 0)
+  const about = JSON.parse(await createTomariConsultationsTool({ summaries: () => [archived], summariesReady: async () => { throw new Error('unreadable') } }, 'co1', turnAccess().access)
+    .execute('tomari_consultations_about', { recordId: 'task-0000t8' }))
+  assert.ok(about.error, 'cannot look now is said, never "nothing there"')
+})

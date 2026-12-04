@@ -21,6 +21,12 @@ export async function readValidMemo(handoffs: HandoffStore, company: string, ses
 export class ConsultationReferences {
   constructor(private history: ChatHistoryStore, private handoffs: HandoffStore) {}
   private memo(company: string, session: ChatSession): Promise<Memo | undefined> { return readValidMemo(this.handoffs, company, session) }
+  private async archivedTitles(company: string): Promise<Array<{ id: string; title: string }>> {
+    try {
+      await this.history.archiveReady(company)
+      return this.history.summariesWithArchived(company).filter(s => s.archived).map(s => ({ id: s.id, title: s.title }))
+    } catch { return [] }
+  }
   forTurn(company: string, current: string, signal?: AbortSignal): ReferenceTools {
     let calls = 0; let bytes = 0
     const selected = new Set<string>()
@@ -46,8 +52,19 @@ export class ConsultationReferences {
             hits.push({ id: session.id, title: clip(session.title, 160), score, excerpt: clip((memo?.markdown || '').slice(at), 180), memoUpdatedAt: memo?.updatedAt, hasMemo: !!memo })
             hits.sort((a, b) => b.score - a.score || a.id.localeCompare(b.id)); hits.splice(parsed.limit || 5)
           }
-          // Recheck membership after asynchronous reads, including deletion during a search.
-          const alive = new Set(this.history.list(company).map(s => s.id))
+          // Consultations put away: by their titles only (archive memo, decision 3) — their bodies and memos are read
+          // only when one is chosen. Not readable now: the live ones alone, as before.
+          for (const s of await this.archivedTitles(company)) {
+            signal?.throwIfAborted()
+            if (s.id === current) continue
+            const title = normalize(s.title)
+            const score = terms.reduce((n, term) => n + (title.includes(term) ? 3 : 0), 0)
+            if (!score) continue
+            hits.push({ id: s.id, title: clip(s.title, 160), score, excerpt: '', memoUpdatedAt: undefined, hasMemo: false })
+            hits.sort((a, b) => b.score - a.score || a.id.localeCompare(b.id)); hits.splice(parsed.limit || 5)
+          }
+          // Recheck membership after asynchronous reads, including deletion during a search (live or put away).
+          const alive = new Set([...this.history.list(company).map(s => s.id), ...(await this.archivedTitles(company)).map(s => s.id)])
           const results = hits.filter(h => alive.has(h.id)).map(h => ({ id: h.id, title: h.title, excerpt: h.excerpt, memoUpdatedAt: h.memoUpdatedAt, hasMemo: h.hasMemo }))
           while (Buffer.byteLength(JSON.stringify(results)) > 2048) results.pop()
           results.forEach(h => selected.add(h.id))

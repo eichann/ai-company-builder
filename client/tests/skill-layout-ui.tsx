@@ -1281,6 +1281,9 @@ if (MANUAL) {
     Object.assign(api, {
       getChatSessionSummaries: async () => summaries(),
       searchChatSessions: async () => [],
+      searchArchivedChatSessions: async () => ({ hits: [], total: 0, complete: true }),
+      getArchivedChatSessionsAbout: async () => [],
+      archiveChatSessions: async () => [],
       getChatSession: async (_company: string, id: string) => (id === session.id ? { ...session, topicRecordId: RECORD_TASK.id } : id === estimate.id ? estimate : null),
       getConsultationTopics: async (_company: string, ids: string[]) => ({ success: true as const, topics: Object.fromEntries(ids.map(id => [id,
         id === RECORD_TASK.id ? { own: look(RECORD_TASK), bundle: null } : id === RECORD_PROJECT.id ? { own: null, bundle: look(RECORD_PROJECT) } : null])) }),

@@ -48,6 +48,8 @@ export interface TomariHandoffToolDeps {
   shown: (companyId: string) => Promise<boolean>
   /** This company's consultations on this PC (memo 62: a 件's consultation is used, not a second one). Absent: none known. */
   summaries?: (companyId: string) => readonly ChatSessionSummary[]
+  /** Read once before the list is asked (the consultations put away: their index). Fails → nothing is handed on. */
+  summariesReady?: (companyId: string) => Promise<void>
   newId?: () => string
 }
 
@@ -110,6 +112,9 @@ export function createTomariHandoffTool(deps: TomariHandoffToolDeps, companyId: 
       // Not readable now: as none given. Not known (a read failed, nothing read): nothing is started.
       if (read.ids.length > 0) lineage = { ids: read.ids, failed: !!read.failed }
       else if (read.failed) return refused(TOMARI_CANNOT_LOOK_NOW)
+    }
+    if (lineage && data.recordId && deps.summariesReady) {
+      try { await deps.summariesReady(companyId) } catch { return refused(TOMARI_CANNOT_LOOK_NOW) }
     }
     // From here to the queue's answer nothing is awaited: the list is the one the queue decides the 件 by.
     let matter: TomariHandOffMatter | undefined
