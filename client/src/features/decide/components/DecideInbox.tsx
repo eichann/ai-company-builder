@@ -2,6 +2,7 @@
 // 「お知らせ」 (today's 受け箱's news, handed in — nothing of it is lost or redrawn), and とまり's area (気づき, the box, 頼んだこと)
 // once under the tabs, the same in both. Presentational: the slot decides what a row opens and hands the rows in order.
 import type { ReactNode } from 'react'
+import { startupMarkAfterPaint } from '../../../shared/lib/startupTimeline'
 import { Check, WarningOctagon } from '@phosphor-icons/react'
 import type { DecideItemView } from '../../../../../shared/types/decide-list'
 import { decideLine, type DecideState } from '../../../../shared/decide-inbox'
@@ -96,6 +97,7 @@ function DecideBody({ state, listKey, currentKey, onOpen }: Pick<Props, 'state' 
 
 export function DecideInbox({ title, tab, onTab, state, noticesMark, notices, top, listKey, currentKey, onOpen, aiDone }: Props) {
   const count = state.status === 'ready' ? state.answer.total : 0
+  if (state.status !== 'none') startupMarkAfterPaint('inbox.painted', count)
   return (
     <section aria-label={title} data-inbox-place="decide" className="flex h-full min-h-0 min-w-0 flex-1 flex-col">
       <div className="flex flex-shrink-0 items-center gap-3 border-b border-[color:var(--color-border)] bg-bg px-3 py-1.5">

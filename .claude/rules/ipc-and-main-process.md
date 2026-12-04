@@ -317,6 +317,20 @@ A lane adds lines only right under its own `▼`, never moves or removes a marke
 `ipc-inventory.txt` has no markers: it is sorted, so lanes' lines merge; regenerate it (above),
 never hand-edit.
 
+## The startup timeline (always on)
+
+Every startup writes one `[startup] …` line to the log and to `<userData>/startup-timeline.log` (the last 20
+startups): main's phases (`main.imported` … `window.loaded`, `chatHistory.loaded(<conversations>)`), the main
+window's marks (`r.firstRender`, `r.shell`, `r.tree`, `r.chatList.data` / `.painted` / `.topics`, `r.inbox.painted`)
+and every IPC channel main answered until then (`name=<calls>x<total>ms/max<ms>`, from `typedIpc`'s optional
+timing), plus the renderer's long tasks. All times are ms since main's process start. `services/startup-timeline.ts`
+collects (a timestamp push; one asynchronous write at the end), `shared/startup-timeline.ts` formats and keeps
+**names, milliseconds and counts only** — a name that is not a short identifier is dropped
+(`tests/startup-timeline.test.ts` fails if a title would reach the line). The renderer (`src/shared/lib/startupTimeline.ts`)
+reports once through `startup:report` (main window only) when its list and 受け箱 are painted, 10 s after its last
+mark once AppShell is up, or at 60 s; main writes alone (`end=no-renderer`) 90 s after `app.ready`. A new mark is a
+`StartupMarkName`, called during render (no effect needed: it is a no-op after the first time).
+
 ## IPC characterization tests
 
 `client/tests/ipc-*.test.ts` load the real `main.ts` under plain Node:

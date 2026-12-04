@@ -12,6 +12,7 @@ import type { VoiceInputAPI } from '../shared/voice-input'
 import type { CalendarTodayOptions } from '../shared/calendar'
 import type { ChatMetadataPatch, ChatSaveReceipt, ChatSession } from '../shared/chat-history'
 import type { HandoffCompletion } from '../shared/handoff'
+import type { StartupRendererReport } from '../shared/startup-timeline'
 import type { EditorEditsReason } from '../shared/editor-disk-state'
 import type { AgentInteractionResponse } from '../shared/agent-interaction'
 import type { PermissionMode } from '../shared/permission-mode'
@@ -501,6 +502,7 @@ const api: ElectronAPI = {
   onAppCommandRequest: callback => subscribe('appCommand:request', callback),
   answerAppCommand: (requestId: string, answer: AppCommandAnswer) => invoke('appCommand:respond', requestId, answer),
   saveReplyPage: (rootPath: string, todayFolder: string, consultation: ReplyPageConsultation, html: string) => invoke('replyPage:save', rootPath, todayFolder, consultation, html),
+  reportStartup: (report: StartupRendererReport) => invoke('startup:report', report),
   // Lanes (ipc-and-main-process.md "Lane markers"): add only right under your lane's ▼.
   // lane A ▼
   getSlackStatus: (companyId: string) => invoke('slack:status', companyId),

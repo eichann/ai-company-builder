@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useId, useMemo, useRef, useState, type ReactNode } from 'react'
+import { startupMark, startupMarkAfterPaint } from '../../../shared/lib/startupTimeline'
 import { useInView } from '../../../shared/hooks/useInView'
 import { AppWindow, ArrowSquareOut, CaretDown, ChatCircleDots, CheckCircle, CircleNotch, Eye, LinkSimple, MagnifyingGlass, Plus, PushPin, PencilSimple, ShieldWarning, Sparkle, Trash, WarningOctagon, X } from '@phosphor-icons/react'
 import type { ChatSessionSummary } from '../../../../shared/chat-history'
@@ -170,6 +171,7 @@ export function ChatSidebar({ companyId, tabs, activeTabId, onSelectTab, onOpenS
         again = false
         try {
           const result = await getChatSessionSummaries(companyId)
+          startupMark('chatList.data', result.length)
           if (alive) { setSessions(result); setError(null) }
         } catch (e) { if (alive) setError(String(e instanceof Error ? e.message : e)) }
         finally { if (alive) setLoading(false) }
@@ -221,6 +223,7 @@ export function ChatSidebar({ companyId, tabs, activeTabId, onSelectTab, onOpenS
   const statuses = useMemo(() => ({ get: (tabId: string) => statusOfTab(tabId, localStatuses, windows) }), [localStatuses, windows])
   const { visibleRows, remaining } = useMemo(() => paginateConversationRows(rows, historyLimit), [rows, historyLimit])
   const groups = useMemo(() => groupConversationRows(visibleRows, id => statuses.get(id)), [visibleRows, statuses])
+  if (!loading) startupMarkAfterPaint('chatList.painted', visibleRows.length)
   // Counts include history not loaded yet (all of it is 終わったもの: closed conversations); a blank new
   // consultation is not counted (`consultationCount`), a search counts its matches.
   const searching = !!query.trim()
