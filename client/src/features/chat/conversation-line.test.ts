@@ -37,9 +37,16 @@ test('the preview is what a reply said last, after its work, not a note it wrote
   const at = '2026-11-29T00:00:00.000Z'
   const messages = [
     { id: 'u1', role: 'user' as const, content: '議事録を片づけて', timestamp: at },
-    { id: 'a1', role: 'assistant' as const, content: '\n[Tool: mcp__acb_records__minutes_read]Retry tasks without minutes link.\n[Tool: mcp__acb_records__records_create]\n議事録を読んで、タスクを2件作りました。\n[Tool: mcp__acb_records__records_create]', timestamp: at },
+    { id: 'a1', role: 'assistant' as const, content: '\n[Tool: mcp__acb_records__minutes_read]Retry tasks without minutes link.\n[Tool: mcp__acb_records__records_create]\n議事録を読んで、タスクを2件作りました。', timestamp: at },
   ]
   assert.equal(sessionPreview({ messages }), '議事録を読んで、タスクを2件作りました。')
+  // The answer is what came after the last tool call (reply-answer.ts, とまり orchestrator design 2026-12-04 I9): words
+  // followed by more tool work were notes on the way, so a reply ending in a call has none and the words before it show.
+  // Never a note — and never an English one.
+  const endsInACall = { ...messages[1], content: `${messages[1].content}\n[Tool: mcp__acb_records__records_create]` }
+  assert.equal(sessionPreview({ messages: [messages[0], endsInACall] }), '議事録を片づけて')
+  const english = { ...messages[1], content: '\n[Tool: mcp__acb_records__minutes_read]\nDone, 2 tasks created.' }
+  assert.equal(sessionPreview({ messages: [messages[0], english] }), '議事録を片づけて')
 })
 
 // Staging 2026-11-29 (v0.2.1): rows of 「AIへの相談」 showed the reply's Markdown and markup — `**`, a whole

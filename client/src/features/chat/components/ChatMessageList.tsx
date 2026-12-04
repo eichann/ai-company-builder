@@ -226,6 +226,9 @@ interface MessageItemProps {
   assistant?: AssistantLook
   /** Brought into view just now (a card 「頼んだこと」 opened): ringed for a moment. */
   marked?: boolean
+  /** The AI's in-between words fold into 「作業メモ」 (`MessageList`'s `foldNotes`); `stopped`: this reply's turn stopped. */
+  foldNotes?: boolean
+  stopped?: boolean
 }
 
 /** A conversation's own answerer: its name and face over each reply. */
@@ -242,7 +245,7 @@ function AppLine({ message }: { message: UIMessage }) {
   )
 }
 
-const MessageItem = memo(function MessageItem({ message, isStreaming, timestamp, images, referenceFiles, isLastAssistant, canRegenerate, onRegenerate, canEdit, onEditSubmit, onEditingChange, deferOffscreen, assistant, marked }: MessageItemProps) {
+const MessageItem = memo(function MessageItem({ message, isStreaming, timestamp, images, referenceFiles, isLastAssistant, canRegenerate, onRegenerate, canEdit, onEditSubmit, onEditingChange, deferOffscreen, assistant, marked, foldNotes, stopped }: MessageItemProps) {
   const { t } = useTranslation()
   const isUser = message.role === 'user'
   const relayMark = isUser ? relayMarkOf(message) : null
@@ -266,7 +269,7 @@ const MessageItem = memo(function MessageItem({ message, isStreaming, timestamp,
         {!isUser && <AssistantName assistant={assistant} label={t('chat.assistant')} />}
 
         {/* Parts rendering for assistant */}
-        {!isUser && <AssistantMessageParts parts={message.parts} isStreaming={isStreaming} markdown={markdownRender} />}
+        {!isUser && <AssistantMessageParts parts={message.parts} isStreaming={isStreaming} markdown={markdownRender} {...(foldNotes ? { foldNotes: { stopped: !!stopped } } : {})} />}
 
         {/* Words another consultation passed here (「とまりが伝えました」, shared/relay.ts): never drawn as the member's own. */}
         {isUser && relayMark && <RelayedMessage message={message} mark={relayMark} />}
@@ -327,6 +330,11 @@ interface MessageListProps {
   emptyHint?: string
   /** A message to bring into view and mark for a moment (a card 「頼んだこと」 opened); a new `seq` asks again. */
   reveal?: { messageId: string; seq: number } | null
+  /**
+   * The AI's words between its tool calls fold into 「作業メモ」 and only a finished reply's answer shows
+   * (`reply-answer.ts`; とまり's conversation, `KeptConversation.foldNotes`). `stoppedReplyId`: the reply whose turn stopped.
+   */
+  foldNotes?: { stoppedReplyId: string | null }
 }
 
 /** Who answers: the sparkle and 「アシスタント」, or the conversation's own answerer. */
@@ -377,6 +385,7 @@ export const MessageList = memo(function MessageList({
   linesAfter,
   emptyHint = EMPTY_CONVERSATION_HINT,
   reveal = null,
+  foldNotes,
 }: MessageListProps) {
   const { t } = useTranslation()
 
@@ -465,6 +474,8 @@ export const MessageList = memo(function MessageList({
           deferOffscreen={index < messages.length - ALWAYS_RENDERED_MESSAGES}
           assistant={assistant}
           marked={marked === message.id}
+          foldNotes={!!foldNotes}
+          stopped={foldNotes?.stoppedReplyId === message.id}
         />
         {after && <DividerLine text={after} />}
         </Fragment>

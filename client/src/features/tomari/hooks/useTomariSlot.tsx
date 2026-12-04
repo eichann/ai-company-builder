@@ -77,6 +77,8 @@ export interface TomariPinned {
     onCardAnswered: (cardId: string) => void
     /** とまり changed in main (`tomari:changed`): the open conversation reads in the lines the app wrote. */
     onStoredChange: (listener: () => void) => () => void
+    /** The AI's in-between words fold into 「作業メモ」: とまり is the place of short answers (orchestrator design D-O4). */
+    foldNotes: true
   }
   generation: number
   /** 「とまりが伝えました」 in another consultation opens とまり (relay.ts `RelaySource`). */
@@ -263,6 +265,7 @@ export function useTomariSlot({ companyId: company, userId, character, ports, mi
         beforeContinue: () => continueTomari(c, conversationId, writes),
         onCardAnswered: asked.onCardAnswered,
         onStoredChange: listener => subscribeTomari(c, listener, reads),
+        foldNotes: true,
       },
     }
   }, [companyId, conversationId, key, generation, face, store, memoryOpen, overlay, view, reads, take, writes, talk.request, talk.takeRequest, asked.started, asked.since, asked.onCardAnswered, asked.summary, screen])
