@@ -25,18 +25,20 @@ const ORDER = ['done', 'to_person', 'stopped', 'waiting']
 
 const sum = (byReason: Record<string, number> | undefined) => Object.values(byReason ?? {}).reduce((a, b) => a + b, 0)
 
-export function OutcomeCounts({ companyId }: { companyId: string }) {
+/** `pluginId`: one business's kinds only (the counts come per business × kind already). */
+export function OutcomeCounts({ companyId, pluginId }: { companyId: string; pluginId?: string }) {
   const counts = useQuery(`outside-counts:${companyId}`, () => outsideApi.counts(companyId, 14))
   if (counts.error) return <ErrorState error={counts.error} onRetry={counts.reload} />
   const view: OutsideWorkCountsView | null = counts.data ?? null
   if (!view) return null
-  if (view.kinds.length === 0) return <p className="text-body text-muted-foreground">この2週間、知らせから始まった仕事はありません。</p>
+  const kinds = view.kinds.filter((k) => pluginId === undefined || k.pluginId === pluginId)
+  if (kinds.length === 0) return <p className="text-body text-muted-foreground">この2週間、知らせから始まった仕事はありません。</p>
   return (
     <div className="space-y-2">
       <p className="text-small text-muted-foreground">
         この2週間に作られた仕事の、いまの状況です（あとで状況が変われば、前の日の数も変わります）。直すのは仕組み（PC を開けておく運用・手順の文）で、人の評価には使いません。
       </p>
-      {view.kinds.map(k => (
+      {kinds.map(k => (
         <Card key={`${k.pluginId}:${k.work}`} className="space-y-2 px-4 py-3">
           <div className="text-body font-medium">{k.label}</div>
           <dl className="grid gap-1 text-body">

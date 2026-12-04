@@ -244,6 +244,8 @@ export function pageAnswers(): Routes {
     // 「最後に動いた」 on the 業務 and つなぎ先 lists: nothing has moved in 検証A社 yet.
     [`GET ${API}/webhook-endpoints`]: ok({ endpoints: [], events: [], nextBefore: null }),
     [`GET ${API}/outside-works?scope=all`]: ok({ works: [], nextBefore: null }),
+    // 知らせから始まる仕事: none declared in 検証A社.
+    [`GET ${API}/outside-work-routes`]: ok({ routes: [] }),
     [`GET ${API}/agent-events/sandbox`]: ok(sandboxImpact),
     [`GET ${API}/google/minutes-folder`]: ok(minutesFolder),
     [`GET ${API}/google/relay`]: ok(googleRelay),

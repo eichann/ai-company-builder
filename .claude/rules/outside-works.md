@@ -286,14 +286,23 @@ changing the system (keeping the PC open, the procedure), never for judging a pe
 `tests/unit/outside-work-outcomes.test.ts`, the integration test "the outcome counts" (mutation-checked), the permission
 matrix row, `admin-contract.test.ts` (`OutsideCounts`), `admin/tests/outside.test.tsx`.
 
-## The admin console (「外から届く知らせ」, `admin/src/components/outside/`, `/companies/:id/outside`, owners / admins)
+## The admin console (「外から届く知らせ」 split, 管理画面の整理 段3, owner decision D2 2026-12-04; owners / admins)
 
-The endpoints (create one per installed plugin, the URL and the secret shown once — `SecretOnce`, gone when closed —,
-「秘密を作り直す」 = the normal rotation, 「今すぐ秘密を無効にする」 = the emergency revocation, asked first, on / off), each kind
-of work an event starts (its responsible member, on / off, the day's cap, today's count and the waiting events, why it
-does not run), the received events (type, state, time, the outside id) and the works (label, subject id, status,
-time, responsible member) — ids, states and times only, never a field's value or a body. Only shows and asks: every rule
-is the server's. Test: `admin/tests/outside.test.tsx`; contract `server/tests/integration/admin-contract.test.ts`.
+No page of its own any more: `/companies/:id/outside` redirects to 「業務」, which says where things went.
+- **A connector's tab 「知らせ」** (`admin/src/components/outside/connector-intake.tsx`; the approved mock: 「受け取り方」 rows — each poll as the connector's way, the endpoint or 「要りません」 for one that only reads its list —, 「届いた知らせ」 as a table): its declared polls
+  and how often, its endpoint (create one — offered only when `PluginPackageView.intake.webhook` is not false; an older
+  server that does not say keeps the offer and its 409 says why —, the URL and the secret shown once — `SecretOnce`,
+  gone when closed —, 「秘密を作り直す」 = the normal rotation, 「今すぐ秘密を無効にする」 = the emergency revocation,
+  asked first, on / off), and its received events (type, state, time, the outside id; `?pluginId=`, narrowed again on
+  the page, 「さらに前を見る」 by `nextBefore`). A failed read is said where the business's kind shows it (`poll-failed`).
+- **A business's tab 「仕事」** (`business-works.tsx`; each kind a settings card of rows with its own 保存, 「この2週間の結末」, 「仕事の一覧」 as a table): each kind of work an event starts (its responsible
+  member, the next ones, on / off, the day's cap, today's count and the waiting events, why it does not run —
+  `RouteRow`), the two weeks' outcomes of its kinds (`OutcomeCounts pluginId`), and its works (label, subject id, status,
+  time, responsible member; `?pluginId=`, narrowed again, paged). Shown when the business declares a kind with
+  `startOn` or has a route.
+Ids, states and times only, never a field's value or a body. Only shows and asks: every rule is the server's. Test:
+`admin/tests/outside.test.tsx` (mutation-checked: the offer, each narrowing, the redirect); contract
+`server/tests/integration/admin-contract.test.ts`.
 
 ## Routes (`routes/outside-works.ts`)
 

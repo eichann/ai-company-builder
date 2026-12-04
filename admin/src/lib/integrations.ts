@@ -290,3 +290,9 @@ export function closingNote(r: Pick<MappingRow, 'closing'>): string | null {
     ? '自動にしても、受注・失注にする（そこから戻す）ときは承認が要ります'
     : '受注・失注になる段階（closing_stages）を書くまで、自動にはできません'
 }
+
+/** 「5m」→「5分」 (a declared `every` in plain words; anything else as written). */
+export function everyWords(every: string): string {
+  const m = /^(\d+)\s*([smhd])$/.exec(every.trim())
+  return m ? `${m[1]}${{ s: '秒', m: '分', h: '時間', d: '日' }[m[2] as 's' | 'm' | 'h' | 'd']}` : every
+}
