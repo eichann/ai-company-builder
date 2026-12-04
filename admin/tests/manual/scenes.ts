@@ -434,12 +434,13 @@ export const scenes: Scene[] = [
   // ── 11節 業務プラグイン ───────────────────────────────────────────────────
   {
     id: 'plugins-list',
-    about: '「業務」: 法人営業 (a business using HubSpot, a connector not on yet): its exchange with HubSpot waits.',
-    path: at('/business'),
+    about: '業務 「法人営業」 › 概要: its exchange with HubSpot waits while HubSpot is not on (its records stay).',
+    path: at('/business/corporate-sales'),
     api: {
       [`GET ${API}/plugins`]: ok({ plugins: [hubspotItem, salesItem] }),
+      [`GET ${API}/plugins/corporate-sales`]: ok({ ...salesDetail, plugin: salesItem }),
     },
-    crop: { target: 'role=main >> div.space-y-4.pb-4 >> nth=0', padding: { x: 16, y: 6 } },
+    crop: { target: 'role=main', padding: 0 },
     annotations: [
       { box: '[data-connection-stopped]' },
       { marker: { target: '[data-connection-stopped]', label: '1', at: 'left' } },
@@ -448,7 +449,7 @@ export const scenes: Scene[] = [
   {
     id: 'plugins-mapping',
     about: '法人営業\'s 読み替え表 in 「表で直す」: per field, 閲覧のみ / 承認してから書き戻す / 自動で書き戻す.',
-    path: at('/business/corporate-sales'),
+    path: at('/business/corporate-sales?tab=mapping'),
     api: {
       [`GET ${API}/plugins`]: ok({ plugins: [{ ...salesItem, install: { ...salesItem.install!, problem: null } }] }),
       [`GET ${API}/plugins/corporate-sales`]: ok(salesDetail),
@@ -622,7 +623,7 @@ export const scenes: Scene[] = [
     id: 'video-mapping-gross-profit',
     about: 'Video: 法人営業\'s 読み替え表 with 案件・金額 read from HubSpot\'s 粗利 (gross_profit) — a mistake HubSpot\'s check does not catch.',
     video: true,
-    path: at('/business/corporate-sales'),
+    path: at('/business/corporate-sales?tab=mapping'),
     api: {
       [`GET ${API}/plugins`]: ok({ plugins: [{ ...salesItem, install: { ...salesItem.install!, problem: null } }] }),
       [`GET ${API}/plugins/corporate-sales`]: ok(grossProfitDetail),

@@ -3,7 +3,6 @@
 // What 「業務」 and 「つなぎ先」 both show of a package (plugins.md "The admin pages 「業務」 and 「つなぎ先」"):
 // its name, its state, the version shown, the history, and a failed request in plain words.
 // Neither page decides a rule here; the server's answer is shown as it is.
-import Link from 'next/link'
 import { ClockCounterClockwise, ShieldSlash, WarningCircle } from '@phosphor-icons/react'
 
 import { EmptyState, PageHeader } from '@/components/app/states'
@@ -61,17 +60,6 @@ export function OwnersOnly({ title }: { title: string }) {
       <PageHeader title={title} />
       <EmptyState icon={ShieldSlash} title="このページはオーナーと管理者だけが使えます" />
     </>
-  )
-}
-
-/** 「業務 › 法人営業」: the place, then the package. */
-export function DetailTitle({ place, href, label }: { place: string; href: string; label: string }) {
-  return (
-    <nav aria-label="いまの場所" className="-mt-2 mb-2 text-body text-muted-foreground">
-      <Link href={href} className="underline-offset-4 hover:underline">{place}</Link>
-      <span aria-hidden="true"> › </span>
-      <span>{label}</span>
-    </nav>
   )
 }
 

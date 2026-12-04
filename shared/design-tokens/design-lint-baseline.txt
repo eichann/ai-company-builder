@@ -3,7 +3,7 @@
 # --update` and commit the lower counts. Never raise a count to get a change through.
 admin/src/app/companies/[id]/advanced/ai-safety/browser/page.tsx arbitrary-value=1 shadow-scale=1 type-scale=13 z-index=1
 admin/src/app/companies/[id]/advanced/ai-safety/events/page.tsx arbitrary-value=1 color-opacity=1 type-scale=2
-admin/src/app/companies/[id]/advanced/ai-safety/keys/page.tsx arbitrary-value=3 radius-scale=4 type-scale=29
+admin/src/app/companies/[id]/advanced/ai-safety/keys/page.tsx arbitrary-value=3 radius-scale=4 type-scale=28
 admin/src/app/companies/[id]/advanced/ai-safety/page.tsx arbitrary-value=1 color-opacity=2 type-scale=2
 admin/src/app/companies/[id]/advanced/ai-safety/sandbox/page.tsx shadow-scale=1 type-scale=9 z-index=1
 admin/src/app/companies/[id]/advanced/ai-safety/second-opinion/page.tsx type-scale=2

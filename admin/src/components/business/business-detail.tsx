@@ -7,7 +7,7 @@
 import { useState } from 'react'
 import Link from 'next/link'
 import { toast } from 'sonner'
-import { ArrowsClockwise, Briefcase } from '@phosphor-icons/react'
+import { ArrowsClockwise } from '@phosphor-icons/react'
 
 import { ConfirmDialog } from '@/components/app/confirm-dialog'
 import { ErrorState } from '@/components/app/states'
@@ -15,10 +15,11 @@ import { AcknowledgeDialog, ImportReportView, MappingEditor, type AckRequest } f
 import { RolesSection } from '@/components/business/roles'
 import { StepRunsSection } from '@/components/business/step-runs'
 import { StepSkillsSection } from '@/components/business/step-skills'
-import { PluginHistory, StatusBadge, explain, labelOf } from '@/components/plugins/plugin-parts'
+import { PluginHistory, StatusBadge, explain, labelOf, packageOf } from '@/components/plugins/plugin-parts'
+import { DetailShell, InfoCard, SELECT_CLASS, SettingRow, SettingsCard, useTab, type DetailTab } from '@/components/plugins/detail-shell'
+import { formatDateTime } from '@/lib/format'
 import { Button } from '@/components/ui/button'
 import { Callout } from '@/components/ui/callout'
-import { Card, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
 import { ApiError, pluginsApi, type ImportReport, type Member, type PluginListItem, type PluginPackageView } from '@/lib/api'
 import { useCompany } from '@/lib/company-context'
 import { CONNECTOR_PROBLEMS, IMPORT_STATUS_TEXT, PROBLEM_TEXT, connectionLineTone, connectionStopped } from '@/lib/integrations'
@@ -68,8 +69,22 @@ export function ConnectionStatus({ item, pkg }: { item: PluginListItem; pkg: Plu
 
 type Change = AckRequest['change']
 
-export function BusinessDetail({ item, nameOf, onChanged, members }: {
+/** The tabs of a business's page (`?tab=`); 読み替え表 only for a use with records. */
+export function businessTabs(mapped: boolean): DetailTab[] {
+  return [
+    { key: 'overview', label: '概要' },
+    { key: 'roles', label: '役割' },
+    { key: 'steps', label: '手順' },
+    ...(mapped ? [{ key: 'mapping', label: '読み替え表' }] : []),
+    { key: 'settings', label: '設定' },
+    { key: 'history', label: '履歴' },
+  ]
+}
+
+export function BusinessDetail({ item, connector, nameOf, onChanged, members }: {
   item: PluginListItem
+  /** Its connector as the list shows it (null: none, or not on the shelf). */
+  connector: PluginListItem | null
   nameOf: (id: string) => string
   onChanged: () => void
   members: Member[]
@@ -92,6 +107,10 @@ export function BusinessDetail({ item, nameOf, onChanged, members }: {
   // Only a use with records has a mapping and an import; a use of calls alone only reads (no 取り込み・書き戻し).
   const mapped = uses !== null && exchangesRecords(uses)
   const [version, setVersion] = useState<string>(install?.version ?? latest?.version ?? '')
+  const tabs = businessTabs(mapped && !!install)
+  const tab = useTab(tabs)
+  const base = `/companies/${encodeURIComponent(companyId)}`
+  const connectorHref = uses ? `${base}/integrations/${encodeURIComponent(uses.id)}` : ''
 
   /** Run a change whose answer is the whole detail. Resolves whether it was saved. */
   const run = async (label: string, fn: Change, acknowledgeAuto: string[] = []): Promise<boolean> => {
@@ -134,72 +153,72 @@ export function BusinessDetail({ item, nameOf, onChanged, members }: {
     }
   }
 
+  const versionCard = (
+    <SettingsCard title="使う版"
+      footer={<>
+        <span className="text-small text-muted-foreground">{install ? `最後に変えた人：${nameOf(install.updatedBy)}（${formatDateTime(install.updatedAt)}）` : 'まだ使っていません'}</span>
+        <Button size="sm" disabled={busy || !version}
+          onClick={() => run(install ? '版を保存しました' : '使い始めました', () => pluginsApi.install(companyId, item.id, version, null))}>
+          {install ? '保存' : '使い始める'}
+        </Button>
+      </>}>
+      <SettingRow label="業務の版" help="新しい版を選ぶと、次に始まる仕事から変わります">
+        <select aria-label="版" className={SELECT_CLASS} value={version} onChange={(e) => setVersion(e.target.value)}>
+          {current.versions.map((v) => (
+            <option key={v.version} value={v.version}>{v.version}{v.version === install?.version ? '（いま使っている版）' : ''}{v.stopped ? '（止められています）' : ''}</option>
+          ))}
+        </select>
+      </SettingRow>
+    </SettingsCard>
+  )
+
+  const connectorCard = (
+    <InfoCard title="使うつなぎ先" label="使うつなぎ先">
+      {uses ? (
+        <div className="flex flex-wrap items-center gap-3 text-body">
+          <span className="font-medium">{connector ? labelOf(connector) : uses.label}</span>
+          {connector?.install && <span className="text-small text-muted-foreground">{connector.install.version}</span>}
+          {connector ? <StatusBadge item={connector} /> : <span className="text-small text-muted-foreground">まだ用意されていません</span>}
+          {(connector ? packageOf(connector)?.intake?.polls ?? [] : []).map((p) => <span key={p.name} className="text-small text-muted-foreground">{everyWords(p.every)}ごとに読みにいく</span>)}
+          {connector && install?.problem !== 'connector-missing' && (
+            <Button asChild variant="outline" size="sm" className="ml-auto"><Link href={connectorHref}>開く</Link></Button>
+          )}
+          <p className="w-full text-small text-muted-foreground">つなぎ先の鍵・オン/オフ・届いた知らせは、つなぎ先の画面で決めます。</p>
+        </div>
+      ) : <p className="text-body text-muted-foreground">この業務は外のサービスにはつなぎません。</p>}
+    </InfoCard>
+  )
+
   return (
-    <Card>
-      <CardHeader className="pb-4">
-        <CardTitle className="flex items-center gap-2">
-          <Briefcase size={16} />
-          {labelOf(current)}
-          <StatusBadge item={current} />
-        </CardTitle>
-        <CardDescription>{businessDescription(pkg, uses)}</CardDescription>
-      </CardHeader>
-      <div className="space-y-6 border-t px-5 py-4">
-        <ConnectionStatus item={current} pkg={pkg} />
-        {uses && install?.problem !== 'connector-missing' && (
-          <p className="text-body">
-            <Link href={`/companies/${encodeURIComponent(companyId)}/integrations/${encodeURIComponent(uses.id)}`} className="font-medium underline underline-offset-4">
-              つなぎ先「{uses.label}」を開く
-            </Link>
-          </p>
-        )}
-        {pkg?.stopped && (
-          <Callout variant="paused" role="status">運用担当者が全社で止めています。止めている間は何も送りません。</Callout>
-        )}
+    <DetailShell place={BUSINESS_PLACE} placeHref={`${base}/business`} title={labelOf(current)} badges={<StatusBadge item={current} />}
+      description={businessDescription(pkg, uses)} tabs={tabs} current={tab}
+      actions={uses && connector && install?.problem !== 'connector-missing'
+        ? <Button asChild variant="outline" size="sm"><Link href={connectorHref}>つなぎ先を開く</Link></Button> : undefined}>
+      {pkg?.stopped && <Callout variant="paused" role="status">運用担当者が全社で止めています。止めている間は何も送りません。</Callout>}
+      {/* What stops it beyond its connector (a changed package, a mapping no longer valid…), on every tab, enabled or not. */}
+      {install?.problem && install.problem !== 'off' && !CONNECTOR_PROBLEMS.includes(install.problem) && (
+        <Callout variant="warning" role="status" data-business-problem={install.problem}>いまは動いていません：{PROBLEM_TEXT[install.problem]}</Callout>
+      )}
 
-        <section className="space-y-3">
-          <h3 className="text-body font-medium">使う版</h3>
-          <div className="flex flex-wrap items-end gap-3">
-            <label className="space-y-1 text-body">
-              <span className="block text-muted-foreground">版</span>
-              <select aria-label="版" className="h-9 rounded-control border bg-transparent px-2 text-body" value={version} onChange={(e) => setVersion(e.target.value)}>
-                {current.versions.map((v) => <option key={v.version} value={v.version}>{v.version}{v.stopped ? '（止められています）' : ''}</option>)}
-              </select>
-            </label>
-            <Button size="sm" disabled={busy || !version}
-              onClick={() => run(install ? '版を保存しました' : '使い始めました', () => pluginsApi.install(companyId, item.id, version, null))}>
-              {install ? '保存' : '使い始める'}
-            </Button>
-          </div>
-        </section>
+      {tab === 'overview' && (
+        <>
+          {!install && versionCard}
+          <ConnectionStatus item={current} pkg={pkg} />
+          {connectorCard}
+        </>
+      )}
 
-        {/* 役割 (plan C3): who holds the business's roles in this company. */}
-        {install && <RolesSection pluginId={item.id} members={members} nameOf={nameOf} />}
+      {tab === 'roles' && (install ? <RolesSection pluginId={item.id} members={members} nameOf={nameOf} /> : <NotYet />)}
 
-        {/* 手順を会社のスキルで (plan C5): an overridable step run with one of the company's Skills. */}
-        {install && <StepSkillsSection pluginId={item.id} />}
-        {install && <StepRunsSection pluginId={item.id} />}
+      {tab === 'steps' && (install ? (
+        <>
+          <StepSkillsSection pluginId={item.id} />
+          <StepRunsSection pluginId={item.id} />
+        </>
+      ) : <NotYet />)}
 
-        {install && (
-          <section className="space-y-2">
-            <h3 className="text-body font-medium">オン・オフ</h3>
-            {install.problem && install.problem !== 'off' && !CONNECTOR_PROBLEMS.includes(install.problem) && (
-              <p className="text-body text-muted-foreground">いまは動いていません：{PROBLEM_TEXT[install.problem]}</p>
-            )}
-            {install.enabled ? (
-              <Button variant="destructive" size="sm" disabled={busy} onClick={() => setConfirmOff(true)}>止める（オフにする）</Button>
-            ) : (
-              <Button size="sm" disabled={busy} onClick={() => run('オンにしました', () => pluginsApi.setEnabled(companyId, item.id, true))}>オンにする</Button>
-            )}
-            <p className="text-small text-muted-foreground">
-              {uses
-                ? (mapped ? `オフにすると、この業務の ${uses.label} との取り込みと書き戻しも、次の1回から止まります。` : `オフにすると、この業務が ${uses.label} を読むことも、次の1回から止まります。`)
-                : 'オフにしても、記録はそのまま残ります。'}
-            </p>
-          </section>
-        )}
-
-        {install && d && uses && mapped && (
+      {tab === 'mapping' && install && d && uses && mapped && (
+        <>
           <MappingEditor
             pluginId={item.id}
             system={uses.label}
@@ -209,32 +228,52 @@ export function BusinessDetail({ item, nameOf, onChanged, members }: {
             onSave={(text) => run('読み替え表を保存しました', (acks) => pluginsApi.saveMapping(companyId, item.id, text, acks))}
             onRestore={(v) => run(`版 ${v} に戻しました`, (acks) => pluginsApi.restoreMapping(companyId, item.id, v, acks))}
           />
-        )}
-
-        {install && uses && mapped && (
-          <section className="space-y-2">
-            <h3 className="text-body font-medium">取り込む</h3>
-            <p className="text-small text-muted-foreground">読み替え表の範囲の案件を、会社の記録に取り込みます（ファイルは作りません）。</p>
-            <Button size="sm" variant="outline" disabled={busy || install.problem !== null} onClick={runImport}>
-              <ArrowsClockwise size={14} />
-              取り込む
-            </Button>
-            {report && <ImportReportView report={report} system={uses.label} />}
-            {accountChanged && (
-              <Callout variant="warning" role="alert">
-                <p>
-                  鍵が、これまでとは別のアカウントのものになっています。意図して切り替えたときだけ、新しいつなぎ先として始めてください
-                  （これまでに取り込んだ記録とは混ざりません）。
-                </p>
-                <Button size="sm" variant="outline" disabled={busy} onClick={() => setConfirmRenew(true)}>新しいつなぎ先として始める</Button>
-              </Callout>
+          <SettingsCard title="取り込む" description="読み替え表の範囲の案件を、会社の記録に取り込みます（ファイルは作りません）。"
+            action={<Button size="sm" variant="outline" disabled={busy || install.problem !== null} onClick={runImport}><ArrowsClockwise size={14} />取り込む</Button>}>
+            {(report || accountChanged) && (
+              <div className="space-y-3 px-5 py-4">
+                {report && <ImportReportView report={report} system={uses.label} />}
+                {accountChanged && (
+                  <Callout variant="warning" role="alert">
+                    <p>
+                      鍵が、これまでとは別のアカウントのものになっています。意図して切り替えたときだけ、新しいつなぎ先として始めてください
+                      （これまでに取り込んだ記録とは混ざりません）。
+                    </p>
+                    <Button size="sm" variant="outline" disabled={busy} onClick={() => setConfirmRenew(true)}>新しいつなぎ先として始める</Button>
+                  </Callout>
+                )}
+              </div>
             )}
-          </section>
-        )}
+          </SettingsCard>
+        </>
+      )}
 
-        {d && <PluginHistory detail={d} nameOf={nameOf} />}
-        {detail.error && !d ? <ErrorState error={detail.error} onRetry={detail.reload} /> : null}
-      </div>
+      {tab === 'settings' && (
+        <>
+          {versionCard}
+          {connectorCard}
+          {install && (
+            install.enabled ? (
+              <SettingsCard title="危険な操作" danger>
+                <SettingRow label="この業務を止める" help={uses
+                  ? (mapped ? `オフにすると、この業務の ${uses.label} との取り込みと書き戻しも、次の1回から止まります。記録は消えません` : `オフにすると、この業務が ${uses.label} を読むことも、次の1回から止まります。記録は消えません`)
+                  : 'オフにしても、記録はそのまま残ります。'}>
+                  <Button variant="destructive" size="sm" disabled={busy} onClick={() => setConfirmOff(true)}>止める（オフにする）</Button>
+                </SettingRow>
+              </SettingsCard>
+            ) : (
+              <SettingsCard title="オン・オフ">
+                <SettingRow label="この業務を使う" help="オンにすると、この業務の記録と手順が使えるようになります">
+                  <Button size="sm" disabled={busy} onClick={() => run('オンにしました', () => pluginsApi.setEnabled(companyId, item.id, true))}>オンにする</Button>
+                </SettingRow>
+              </SettingsCard>
+            )
+          )}
+        </>
+      )}
+
+      {tab === 'history' && (d ? <PluginHistory detail={d} nameOf={nameOf} /> : null)}
+      {detail.error && !d ? <ErrorState error={detail.error} onRetry={detail.reload} /> : null}
 
       <ConfirmDialog
         open={confirmOff}
@@ -279,6 +318,18 @@ export function BusinessDetail({ item, nameOf, onChanged, members }: {
           if (r) await run(r.label, r.change, fields)
         }}
       />
-    </Card>
+    </DetailShell>
   )
 }
+
+function NotYet() {
+  return <p className="text-body text-muted-foreground">この業務を使い始めると、ここで決められます（「設定」で版を選んで［使い始める］）。</p>
+}
+
+/** 「5m」→「5分」 (a declared `every` in plain words; anything else as written). */
+export function everyWords(every: string): string {
+  const m = /^(\d+)\s*([smhd])$/.exec(every.trim())
+  return m ? `${m[1]}${{ s: '秒', m: '分', h: '時間', d: '日' }[m[2] as 's' | 'm' | 'h' | 'd']}` : every
+}
+
+const BUSINESS_PLACE = '業務'

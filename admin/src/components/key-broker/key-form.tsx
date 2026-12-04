@@ -46,6 +46,7 @@ export function KeyForm({
   busy,
   onSubmit,
   onCancel,
+  fixedService,
 }: {
   view: BrokerView
   members: Member[]
@@ -54,12 +55,17 @@ export function KeyForm({
   busy: boolean
   onSubmit: (values: KeyFormValues) => void
   onCancel: () => void
+  /**
+   * Registering for one connector (its page's 「鍵を登録する」): the service and where the key goes are the
+   * connector's declaration — shown, never chosen. The server checks them as for any company key.
+   */
+  fixedService?: { service: string; label: string; host: string }
 }) {
   const id = useId()
   const services: BrokerServiceView[] = view.services
   const [serviceChoice, setServiceChoice] = useState(editing ? editing.service : services[0]?.service ?? OTHER)
   const [customService, setCustomService] = useState('')
-  const service = serviceChoice === OTHER ? customService.trim() : serviceChoice
+  const service = fixedService ? fixedService.service : serviceChoice === OTHER ? customService.trim() : serviceChoice
   const known = services.find((s) => s.service === service)
   /** A registered service (K9): its keys go to its one host, nowhere else. */
   const relay = known?.relay ?? null
@@ -70,7 +76,7 @@ export function KeyForm({
    * that keeps what an earlier choice put there. The server refuses anything
    * else; null = typed hosts (a service the server does not know).
    */
-  const fixedHosts: readonly string[] | null = relay ? [relay.host] : known?.builtin ? known.defaultHosts : null
+  const fixedHosts: readonly string[] | null = relay ? [relay.host] : known?.builtin ? known.defaultHosts : fixedService ? [fixedService.host] : null
   const [displayName, setDisplayName] = useState(editing?.displayName ?? '')
   const [secret, setSecret] = useState('')
   const [hosts, setHosts] = useState(fixedHosts ? '' : (editing?.destinations.hosts ?? []).join('\n'))
@@ -131,12 +137,24 @@ export function KeyForm({
   return (
     <form onSubmit={submit} className="grid gap-5">
       <DialogHeader>
-        <DialogTitle>{editing ? 'API キーの設定を変更' : '会社の API キーを登録'}</DialogTitle>
+        <DialogTitle>{editing ? 'API キーの設定を変更' : fixedService ? `「${fixedService.label}」の鍵を登録` : '会社の API キーを登録'}</DialogTitle>
         <DialogDescription>
           キーはサーバーで暗号化して保管し、登録したあとは誰にも（管理者にも）表示されません。AI には短い時間だけ使える通行証が渡されます。
         </DialogDescription>
       </DialogHeader>
 
+      {fixedService ? (
+        <>
+          <dl className="grid grid-cols-2 gap-x-4 gap-y-1 rounded-control bg-surface-sunken px-3 py-2 text-body" aria-label="このつなぎ先に決まっています">
+            <dt className="text-muted-foreground">サービス</dt><dd className="font-medium">{fixedService.label}</dd>
+            <dt className="text-muted-foreground">送り先</dt><dd className="font-mono">{hostsText.split('\n').join('、')}</dd>
+          </dl>
+          <div className="grid gap-2">
+            <Label htmlFor={`${id}-name`}>名前</Label>
+            <Input id={`${id}-name`} placeholder={`例：${fixedService.label}の会社の鍵`} value={displayName} onChange={(e) => setDisplayName(e.target.value)} />
+          </div>
+        </>
+      ) : (
       <div className="grid gap-2 sm:grid-cols-2">
         <div className="grid gap-2">
           <Label htmlFor={`${id}-service`}>サービス</Label>
@@ -163,6 +181,7 @@ export function KeyForm({
           <Input id={`${id}-name`} placeholder="例: 営業部の Gemini" value={displayName} onChange={(e) => setDisplayName(e.target.value)} />
         </div>
       </div>
+      )}
 
       {!editing && (
         <div className="grid gap-2">
@@ -179,6 +198,7 @@ export function KeyForm({
         </div>
       )}
 
+      {!fixedService && (
       <fieldset className="grid gap-2">
         <legend className="mb-1 text-sm font-medium">送ってよい宛先</legend>
         <Textarea aria-label="送ってよいホスト" className="min-h-16 font-mono" readOnly={!!fixedHosts} value={hostsText} onChange={(e) => setHosts(e.target.value)} />
@@ -195,6 +215,9 @@ export function KeyForm({
         </div>
       </fieldset>
 
+      )}
+
+      <Disclose open={!fixedService} summary="使える部署と人" hint={`${allDepartments ? '全社' : '選んだ部署'}・${everyone ? '全員' : '指定した人'}`}>
       <fieldset className="grid gap-2">
         <legend className="mb-1 text-sm font-medium">どの部署の仕事で使えるか</legend>
         <div className="flex flex-wrap gap-x-4 gap-y-1">
@@ -293,6 +316,8 @@ export function KeyForm({
         </span>
       </label>
 
+      </Disclose>
+
       {errors.length > 0 && (
         <ul className="text-sm text-destructive" role="alert">
           {errors.map((e) => (
@@ -324,4 +349,24 @@ export function createBody(v: KeyFormValues): BrokerKeyCreate {
     caps: v.caps,
     allowPrivateContent: v.allowPrivateContent,
   }
+}
+
+/**
+ * Registering for a connector folds who may use the key under one line (the same settings as 「API キー」, one rule), so the
+ * dialog shows what is decided for the connector first. Elsewhere the fields stay open, as before.
+ */
+function Disclose({ open, summary, hint, children }: { open: boolean; summary: string; hint: string; children: React.ReactNode }) {
+  if (open) return <>{children}</>
+  return (
+    <details className="group grid gap-4 border-t pt-3">
+      <summary className="flex cursor-pointer items-center justify-between text-body font-medium">
+        <span>{summary}</span>
+        <span className="text-small font-normal text-muted-foreground">{hint}</span>
+      </summary>
+      <div className="mt-3 grid gap-5">
+        <p className="text-small text-muted-foreground">どの部署の仕事で使えるか・使える人・1日の上限は、API キーの画面と同じ決め方です。</p>
+        {children}
+      </div>
+    </details>
+  )
 }
