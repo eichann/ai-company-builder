@@ -9,8 +9,8 @@
 // 2. the CSP turns on Trusted Types with only a policy named `default` (`DNS_GUARD_CSP`): every string → HTML sink
 //    (innerHTML, insertAdjacentHTML, DOMParser, createContextualFragment, setHTMLUnsafe, srcdoc, document.write…)
 //    passes through that one policy, which the room's preload creates before the page's scripts run, and which
-//    refuses markup naming those tags — innerHTML keeps working for everything else;
-// 3. the room's preload (`dnsGuardPreload`) refuses `createElement` / `createElementNS` of those tags, takes the
+//    refuses markup naming those tags, with or without a namespace prefix — innerHTML keeps working otherwise;
+// 3. the room's preload (`dnsGuardPreload`) refuses `createElement` / `createElementNS` / `createDocument` of those tags, takes the
 //    link and frame constructors, XSLTProcessor and the sanitizer's `setHTML` away, and keeps DOMParser to HTML
 //    (an XML parse can name an XHTML link with a prefix and character references the policy cannot see).
 //
@@ -56,10 +56,22 @@ export const DNS_GUARD_MAIN_WORLD = String.raw`(tags) => {
   }
   const list = []
   for (let j = 0; j < tags.length; j++) list[j] = '' + tags[j]
+  // A tag's name in markup: after '<', up to whitespace, '/' or '>'; its part after the last ':' (an XML parse —
+  // a fragment parsed into an XML document, \`new Document()\` — makes \`<h:link xmlns:h="…xhtml">\` a link).
   const markupForbidden = s => {
     for (let i = 0; i < s.length; i++) {
       if (apply(charCodeAt, s, [i]) !== 60) continue
-      for (let j = 0; j < list.length; j++) if (sameAt(s, i + 1, list[j])) return true
+      let end = i + 1
+      let start = end
+      for (; end < s.length; end++) {
+        const c = apply(charCodeAt, s, [end])
+        if (c === 32 || c === 9 || c === 10 || c === 12 || c === 13 || c === 47 || c === 62) break
+        if (c === 58) start = end + 1
+      }
+      for (let j = 0; j < list.length; j++) {
+        if (sameAt(s, i + 1, list[j])) return true
+        if (list[j].length === end - start && sameAt(s, start, list[j])) return true
+      }
     }
     return false
   }
@@ -70,11 +82,6 @@ export const DNS_GUARD_MAIN_WORLD = String.raw`(tags) => {
     for (let j = 0; j < list.length; j++) if (list[j].length === n.length - start && sameAt(n, start, list[j])) return true
     return false
   }
-  trustedTypes.createPolicy('default', {
-    createHTML: s => { if (typeof s !== 'string' || markupForbidden(s)) refuse(); return s },
-    createScript: () => refuse(),
-    createScriptURL: s => s,
-  })
   const D = Document.prototype
   const createElement = D.createElement
   const createElementNS = D.createElementNS
@@ -87,6 +94,15 @@ export const DNS_GUARD_MAIN_WORLD = String.raw`(tags) => {
   delete Element.prototype.setHTML
   if (typeof ShadowRoot !== 'undefined') delete ShadowRoot.prototype.setHTML
   delete Document.parseHTML
+  // An XML document's root element is made without createElementNS.
+  const createDocument = DOMImplementation.prototype.createDocument
+  DOMImplementation.prototype.createDocument = function createDocument_(ns, name, doctype) { const n = name === null ? '' : '' + name; if (nameForbidden(n)) refuse(); return apply(createDocument, this, [ns, n, doctype]) }
+  // Last: should it throw, the DOM above is guarded anyway, and Trusted Types without a policy refuses every string.
+  trustedTypes.createPolicy('default', {
+    createHTML: s => { if (typeof s !== 'string' || markupForbidden(s)) refuse(); return s },
+    createScript: () => refuse(),
+    createScriptURL: s => s,
+  })
 }`
 
 /** The room's preload file: the WebRTC constructors taken away (stage 0) and the guard above. */

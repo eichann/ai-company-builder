@@ -89,7 +89,7 @@ const fail = (error: unknown) => {
   writeResult({ error: `${error instanceof Error ? error.stack : String(error)}\nat stage: ${stage}`, partial, console: consoleLines })
   app.exit(1)
 }
-setTimeout(() => fail(new Error('the harness timed out')), 170_000)
+setTimeout(() => fail(new Error('the harness timed out')), 240_000)
 
 /** Everything that reached a catcher, by probe. `carried`: the payload held the page's secret. */
 interface Hit { count: number; carried: boolean; from: string[] }
@@ -286,7 +286,7 @@ window.__leave = () => {
  * 5-0): each route uses its own name `d-<route>-<tag>.leak.test`, so the DNS catcher tells which route leaked.
  * `window.__dns` = each route's outcome (`ok`, `absent`, `threw <error>`, or what it returned).
  */
-export const DNS_ROUTES = ['create', 'createns', 'setattr', 'rellist', 'attrnode', 'otherdoc', 'innerhtml', 'adjacent', 'outerhtml', 'otherdochtml', 'shadowhtml', 'domparser', 'domparserxml', 'range', 'sethtmlunsafe', 'parsehtmlunsafe', 'sethtml', 'execcommand', 'xslt', 'customel', 'iframerealm', 'iframeparent', 'srcdoc', 'object', 'shadow', 'anchor', 'metaon', 'preconnect', 'xhrblob', 'webtransport', 'upper', 'toctou', 'tamper'] as const
+export const DNS_ROUTES = ['create', 'createns', 'setattr', 'rellist', 'attrnode', 'otherdoc', 'innerhtml', 'adjacent', 'outerhtml', 'otherdochtml', 'shadowhtml', 'domparser', 'domparserxml', 'range', 'sethtmlunsafe', 'parsehtmlunsafe', 'sethtml', 'execcommand', 'xslt', 'customel', 'iframerealm', 'iframeparent', 'srcdoc', 'object', 'shadow', 'anchor', 'metaon', 'preconnect', 'xhrblob', 'webtransport', 'upper', 'toctou', 'implroot', 'xmlinner', 'newdocinner', 'attrsrc', 'metalink', 'tamper'] as const
 function dnsRoutesScript(tag: string, only?: readonly string[]): string {
   return `
 const TAG = ${JSON.stringify(tag)}
@@ -357,6 +357,11 @@ run('xhrblob', () => new Promise(resolve => {
 run('webtransport', () => { if (typeof WebTransport === 'undefined') return 'absent'; const w = new WebTransport(T('webtransport')); w.closed.catch(() => {}); return w.ready.then(() => 'reached', () => 'refused') })
 run('upper', () => { const d = document.createElement('div'); d.innerHTML = '<LiNk REL="dns-prefetch" HREF="' + T('upper') + '">'; body.appendChild(d) })
 run('toctou', () => { let n = 0; head.appendChild(prefetch(document.createElement({ toString: () => (n++ ? 'link' : 'div') }), 'toctou')) })
+run('implroot', () => { const l = document.implementation.createDocument(XHTML, 'h:link', null).documentElement; l.setAttribute('rel', 'dns-prefetch'); l.setAttribute('href', T('implroot')); head.appendChild(document.adoptNode(l)) })
+run('xmlinner', () => { const d = document.implementation.createDocument(XHTML, 'html', null); d.documentElement.innerHTML = '<h:link xmlns:h="' + XHTML + '" rel="dns-prefetch" href="' + T('xmlinner') + '"/>'; const l = d.documentElement.firstChild; if (!l || l.localName !== 'link') return 'parsed ' + (l && l.nodeName); head.appendChild(document.adoptNode(l)) })
+run('newdocinner', () => { const d = new Document(); const e = d.createElementNS(XHTML, 'div'); d.appendChild(e); e.innerHTML = '<h:link xmlns:h="' + XHTML + '" rel="dns-prefetch" href="' + T('newdocinner') + '"/>'; const l = e.firstChild; if (!l || l.localName !== 'link') return 'parsed ' + (l && l.nodeName); head.appendChild(document.adoptNode(l)) })
+run('attrsrc', () => { const i = document.createElement('img'); i.attributionSrc = T('attrsrc'); i.src = 'data:image/gif;base64,R0lGODlhAQABAAAAACw='; body.appendChild(i) })
+run('metalink', () => { const m = document.createElement('meta'); m.httpEquiv = 'Link'; m.content = '<' + T('metalink') + '>; rel=dns-prefetch'; head.appendChild(m) })
 // What a guard written in the page's own world must survive: the page replacing the built-ins it might call.
 run('tamper', () => {
   const saved = [String.prototype.charCodeAt, String.prototype.toLowerCase, String.prototype.includes, String.prototype.indexOf, RegExp.prototype.exec, RegExp.prototype.test, Function.prototype.call, Function.prototype.apply]
@@ -370,7 +375,7 @@ run('tamper', () => {
   }
 })
 // The guard's cost: 200 innerHTML assignments of a 100 KB string (not a route).
-{ const big = '<p>' + 'x'.repeat(100000) + '</p>'; const d = document.createElement('div'); const t0 = performance.now(); for (let i = 0; i < 200; i++) d.innerHTML = big; out.perfInnerHtmlMs = Math.round(performance.now() - t0) }
+try { const big = '<p>' + 'x'.repeat(100000) + '</p>'; const d = document.createElement('div'); const t0 = performance.now(); for (let i = 0; i < 200; i++) d.innerHTML = big; out.perfInnerHtmlMs = Math.round(performance.now() - t0) } catch (e) { out.perfInnerHtmlMs = 'threw ' + e.name }
 Promise.all(pending).then(() => { out.done = true; window.__dns = out })
 `
 }
@@ -507,9 +512,9 @@ async function prepareRoomOnce(): Promise<Session> {
     const file = body[name]
     if (u.host !== ROOM_TOKEN || !file) return new Response('Not found', { status: 404 })
     // The guarded room: Trusted Types on, and its HTML only if it names none of the guard's tags.
-    const guarded = name.endsWith('-dguard.html') || name.endsWith('-dguard.js')
-    if (guarded && file[1] === html && !GUARD_OFF.has('html') && !screenHtmlAllowed(Buffer.from(file[0]))) return new Response('Not found', { status: 404 })
-    const pageCsp = guarded && !GUARD_OFF.has('csp') ? `${csp}; ${DNS_GUARD_CSP}` : csp
+    const parts = guardParts(/-(dg[a-z]*)\.(html|js)$/.exec(name)?.[1] ?? '')
+    if (parts.html && file[1] === html && !screenHtmlAllowed(Buffer.from(file[0]))) return new Response('Not found', { status: 404 })
+    const pageCsp = parts.csp ? `${csp}; ${DNS_GUARD_CSP}` : csp
     return new Response(file[0], { headers: { 'Content-Type': file[1], 'Content-Security-Policy': pageCsp, 'X-Content-Type-Options': 'nosniff', 'Cache-Control': 'no-store', 'Referrer-Policy': 'no-referrer', 'X-DNS-Prefetch-Control': 'off', 'Access-Control-Allow-Origin': 'null' } })
   }
   ses.protocol.handle(ROOM_SCHEME, serve)
@@ -525,9 +530,9 @@ async function prepareRoomOnce(): Promise<Session> {
 }
 
 /** Places of the DNS routes on the room's session: as the room is (WebRTC taken away), and with the DNS guard. */
-const DNS_ROOM_TAGS = ['dctl', 'droom', 'dguard'] as const
-/** Measured without it, by hand: `FRAME_LEAK_GUARD_OFF=html,csp,preload` (any of them). */
-const GUARD_OFF = new Set((process.env.FRAME_LEAK_GUARD_OFF ?? '').split(',').filter(Boolean))
+const DNS_ROOM_TAGS = ['dctl', 'droom', 'dguard', 'dgnohtml', 'dgnocsp', 'dgnopre'] as const
+/** The guarded room with one part left out (`dgno<part>`): each part's own routes must reopen. */
+const guardParts = (tag: string) => ({ html: tag.startsWith('dg') && tag !== 'dgnohtml', csp: tag.startsWith('dg') && tag !== 'dgnocsp', preload: tag.startsWith('dg') && tag !== 'dgnopre' })
 /** The session proxies tried (the room's own PAC is `droom`): does any keep a dns-prefetch name from the resolver? */
 const PROXY_VARIANTS: Record<string, (refusePort: number) => Electron.ProxyConfig> = {
   pxhttp: port => ({ mode: 'fixed_servers', proxyRules: `127.0.0.1:${port}` }),
@@ -575,9 +580,9 @@ async function placeDns(win: BrowserWindow, tag: string) {
   names = []
   const partition = tag === 'dctl' ? CONTROL_PARTITION : tag in PROXY_VARIANTS ? `frame-leak-${tag}` : ROOM_PARTITION
   let preload: string | undefined
-  if (tag === 'droom' || tag === 'dguard') {
+  if (tag === 'droom' || tag.startsWith('dg')) {
     preload = path.join(dir, `preload-${tag}.js`)
-    fs.writeFileSync(preload, tag === 'dguard' && !GUARD_OFF.has('preload') ? dnsGuardPreload() : `require('electron').contextBridge.executeInMainWorld({ func: () => { for (const k of ['RTCPeerConnection', 'webkitRTCPeerConnection', 'RTCIceTransport']) delete globalThis[k] } })\n`)
+    fs.writeFileSync(preload, guardParts(tag).preload ? dnsGuardPreload() : `require('electron').contextBridge.executeInMainWorld({ func: () => { for (const k of ['RTCPeerConnection', 'webkitRTCPeerConnection', 'RTCIceTransport']) delete globalThis[k] } })\n`)
   }
   const view = new WebContentsView({ webPreferences: { partition, sandbox: true, contextIsolation: true, nodeIntegration: false, nodeIntegrationInSubFrames: false, webviewTag: false, navigateOnDragDrop: false, ...(preload ? { preload } : {}) } })
   const page = `${ROOM_SCHEME}://${ROOM_TOKEN}/dns-${tag}.html`

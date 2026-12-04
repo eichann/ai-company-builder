@@ -115,7 +115,7 @@ before(async () => {
     child.stdout.on('data', chunk => { out += chunk })
     child.stderr.on('data', chunk => { err += chunk })
     let timedOut = false
-    const timer = setTimeout(() => { timedOut = true; child.kill('SIGKILL') }, 190_000)
+    const timer = setTimeout(() => { timedOut = true; child.kill('SIGKILL') }, 260_000)
     child.on('exit', () => { clearTimeout(timer); if (timedOut) reject(new Error(`the Electron harness did not finish:\n${out}\n${err.slice(-4000)}`)); else resolve(`${out}\n${err.slice(-4000)}`) })
   })
   const resultFile = path.join(dir, 'result.json')
@@ -203,7 +203,10 @@ test('DNS: the names each place makes the resolver look up are only the known on
 // DNS routes (design 「自分専用の画面」 stage 5-0): every way we know for a page's script to make the resolver look up a
 // name of its choosing, each with its own name `d-<route>-<place>.leak.test`. Measured 2026-12-04 (Electron 45.2.1).
 /** The routes that leak with no guard, pinned: a route that opens or closes with an Electron update shows here. */
-const LEAKING_ROUTES = ['adjacent', 'attrnode', 'create', 'createns', 'customel', 'domparser', 'domparserxml', 'innerhtml', 'otherdoc', 'otherdochtml', 'outerhtml', 'parsehtmlunsafe', 'range', 'rellist', 'setattr', 'sethtmlunsafe', 'shadow', 'shadowhtml', 'srcdoc', 'tamper', 'upper', 'xslt']
+const LEAKING_ROUTES = ['adjacent', 'attrnode', 'create', 'createns', 'customel', 'domparser', 'domparserxml', 'implroot', 'innerhtml', 'newdocinner', 'otherdoc', 'otherdochtml', 'outerhtml', 'parsehtmlunsafe', 'range', 'rellist', 'setattr', 'sethtmlunsafe', 'shadow', 'shadowhtml', 'srcdoc', 'tamper', 'upper', 'xmlinner', 'xslt']
+/** What each part of the guard alone holds: measured with that part left out (`dgnocsp`, `dgnopre`, `dgnohtml`). */
+const HELD_BY_TRUSTED_TYPES = ['adjacent', 'domparser', 'innerhtml', 'newdocinner', 'otherdochtml', 'outerhtml', 'parsehtmlunsafe', 'range', 'sethtmlunsafe', 'shadowhtml', 'tamper', 'upper', 'xmlinner']
+const HELD_BY_PRELOAD = ['attrnode', 'create', 'createns', 'customel', 'implroot', 'otherdoc', 'rellist', 'setattr', 'shadow', 'xslt']
 const leaked = (place: DnsPlace, tag: string) => [...new Set(place.names.filter(n => n.startsWith('d-') && n.endsWith(`-${tag}.leak.test`)).map(n => n.slice(2, -`-${tag}.leak.test`.length)))].sort()
 const dnsPlace = (tag: string) => {
   const place = result.dns?.[tag]
@@ -239,12 +242,23 @@ test('DNS routes: no session proxy (fixed http, socks5, loopback not bypassed, d
 test('the DNS guard (no link in the delivered HTML, Trusted Types with only its default policy, the preload) leaves no route', { skip }, t => {
   if (dnsSkip()) { t.skip('no DNS-over-HTTPS catcher (openssl missing)'); return }
   const guarded = dnsPlace('dguard')
-  // Measured without each part (FRAME_LEAK_GUARD_OFF): html → the delivered link; csp → every string → HTML route;
-  // preload → createElement, createElementNS, the other document's, the custom element, XSLT and the shadow root's.
   assert.deepEqual(leaked(guarded, 'dguard'), [])
   assert.equal(guarded.staticStatus, 404, 'HTML naming a link is not served')
   assert.deepEqual(guarded.staticNames?.filter(n => n.endsWith('.test')), [])
   for (const route of LEAKING_ROUTES) assert.match(String(guarded.routes![route]), /^(threw |absent$)/, route)
+  // Frames are refused (another realm would have the untouched DOM), even those that leak nothing without the guard.
+  for (const route of ['iframeparent', 'object']) assert.match(String(guarded.routes![route]), /^threw TypeError/, route)
+})
+
+test('the DNS guard: each part is needed — without it, the routes it alone holds leak again', { skip }, t => {
+  if (dnsSkip()) { t.skip('no DNS-over-HTTPS catcher (openssl missing)'); return }
+  const noHtml = dnsPlace('dgnohtml')
+  assert.deepEqual(leaked(noHtml, 'dgnohtml'), [])
+  assert.ok(noHtml.staticNames?.includes('d-static-dgnohtml.leak.test'), 'without the HTML check, a link in the HTML is looked up')
+  // Without Trusted Types, the preload alone does not see a string turned into HTML.
+  assert.deepEqual(leaked(dnsPlace('dgnocsp'), 'dgnocsp'), HELD_BY_TRUSTED_TYPES)
+  // Without the preload: no default policy, so Trusted Types refuses every string, but the DOM's own routes are open.
+  assert.deepEqual(leaked(dnsPlace('dgnopre'), 'dgnopre'), HELD_BY_PRELOAD)
 })
 
 test('screenHtmlAllowed: a link or frame tag anywhere (any ASCII case), or text that is not UTF-8, is refused', () => {
