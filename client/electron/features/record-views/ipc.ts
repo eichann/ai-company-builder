@@ -7,7 +7,8 @@
 //                        "Whose turn it was") — nothing is shown or kept here
 //   recordViews:forFile  「つながっているもの」 of an open file
 //   recordViews:topics   the やること / 案件 the member's AI consultations are about (title and kind
-//                        only, for 「AIへの相談」); a plain read — never tells the server it was opened
+//                        only, for 「AIへの相談」); a plain read — never tells the server it was opened;
+//                        one POST /records/topics for them all (an older server: one read per record)
 //   recordViews:lineage  「同じ件」: the record's origin lineage (record-lineage.ts), each read a plain read — for
 //                        ［この件を相談する］ finding the consultation of the 件
 //   recordViews:find     探す: records found by words, with department, mine, 案件 and summaries
@@ -18,7 +19,7 @@ import { featuresFrom, typeIsViewOnly, type CompanyFeatures } from '../../../../
 import type { TypeDefinition } from '../../../../shared/core/record-types'
 import type { LedgerEntry } from '../../../../shared/core/record-ledger'
 import { fileLinkPath, RECORD_ID_RE } from '../../../../shared/core/records'
-import type { RecordDetail, RecordFindHome, RecordFindResult, RecordQueryResult, RecordTypeView } from '../../../../shared/types/records'
+import { MAX_RECORD_TOPIC_IDS, type RecordDetail, type RecordFindHome, type RecordFindResult, type RecordQueryResult, type RecordTopic, type RecordTypeView } from '../../../../shared/types/records'
 import {
   cardFields, findHitView, historyEntries, historyLines, linkedPathOf, linkedPaths, makePrivateOfferOf, participantsOf, RECORD_VIEWS_OFFLINE_TEXT, removableOf, summaryView,
   type FindHomeResult, type FindResult, type RecordCardLink, type RecordCardResult, type RecordCardView, type RecordListResult,
@@ -31,7 +32,7 @@ import type { AiRunView } from '../../../../shared/types/ai-runs'
 import type { ViewersAnswer, ViewersLabel } from '../../../../shared/types/viewers'
 import type { IpcRegistrar } from '../../ipc/registrar'
 import { originLineage, type RecordLineage } from '../../../shared/record-lineage'
-import { consultationTopicOf, MAX_TOPIC_IDS, type ConsultationTopic, type ConsultationTopicsResult } from '../../../shared/consultation-topics'
+import { consultationTopicFrom, consultationTopicOf, MAX_TOPIC_IDS, type ConsultationTopic, type ConsultationTopicsResult } from '../../../shared/consultation-topics'
 
 export interface RecordViewsDeps {
   baseUrl: () => string
@@ -131,6 +132,36 @@ export function createRecordViewsApi(deps: RecordViewsDeps) {
     return { success: true, available: true, total: result.total, records: result.records.map(r => summaryView(r, defs.get(r.type))) }
   }
 
+  /**
+   * `POST /records/topics` (one request per MAX_RECORD_TOPIC_IDS ids): each id's record and 案件, null
+   * where the single read answers not found. Known by its answer, not by a version: `older` — a server
+   * without the route (any other 4xx but 401, so the single reads still decide) — falls back to one read per record.
+   * An id whose answer is missing or malformed is left out (asked again later).
+   */
+  async function topicsInOneRead(companyId: string, ids: string[]): Promise<
+    | { kind: 'answered'; topics: Record<string, RecordTopic | null> }
+    | { kind: 'unreachable'; answer: Answer }
+    | { kind: 'older' }
+  > {
+    const topics: Record<string, RecordTopic | null> = {}
+    for (let i = 0; i < ids.length; i += MAX_RECORD_TOPIC_IDS) {
+      const asked = ids.slice(i, i + MAX_RECORD_TOPIC_IDS)
+      const a = await call(companyId, 'POST', '/records/topics', { ids: asked })
+      // Signed out: one read per record would only be refused 200 times.
+      if (a === null || a.status >= 500 || a.status === 401) return { kind: 'unreachable', answer: a }
+      // Records turned off: nothing to show for any of them (the single read's answer too).
+      if (disabled(a)) { for (const id of asked) topics[id] = null; continue }
+      const got = a.status === 200 ? (a.json?.data as { topics?: unknown } | undefined)?.topics : undefined
+      if (typeof got !== 'object' || got === null) return { kind: 'older' }
+      for (const id of asked) {
+        const t = (got as Record<string, unknown>)[id] as RecordTopic | null | undefined
+        if (t === null) topics[id] = null
+        else if (t && typeof t === 'object' && t.record?.id === id) topics[id] = { record: t.record, bundle: t.bundle && typeof t.bundle === 'object' ? t.bundle : null }
+      }
+    }
+    return { kind: 'answered', topics }
+  }
+
   return {
     search(companyId: string, text: string): Promise<RecordListResult> | RecordListResult {
       const t = typeof text === 'string' ? text.normalize('NFC').trim() : ''
@@ -171,10 +202,16 @@ export function createRecordViewsApi(deps: RecordViewsDeps) {
       if (!COMPANY.test(companyId) || !Array.isArray(recordIds)) return BAD_INPUT
       const ids = [...new Set(recordIds.filter(id => typeof id === 'string' && RECORD_ID_RE.test(id)))].slice(0, MAX_TOPIC_IDS)
       if (ids.length === 0) return { success: true, topics: {} }
-      const defs = await types(companyId)
+      const [batched, defs] = await Promise.all([topicsInOneRead(companyId, ids), types(companyId)])
+      if (batched.kind === 'answered') {
+        const topics: Record<string, ConsultationTopic | null> = {}
+        for (const [id, t] of Object.entries(batched.topics)) topics[id] = t ? consultationTopicFrom(t, defs) : null
+        return { success: true, topics }
+      }
+      if (batched.kind === 'unreachable') return failure(batched.answer)
+      // An older server (no batched read): each record read on its own, a few at a time.
       const topics: Record<string, ConsultationTopic | null> = {}
       let unreachable: Answer | undefined
-      // A few at a time: a member's history can name many records.
       for (let i = 0; i < ids.length; i += 6) {
         await Promise.all(ids.slice(i, i + 6).map(async id => {
           const a = await call(companyId, 'GET', `/records/item/${encodeURIComponent(id)}`)

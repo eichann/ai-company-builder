@@ -12,6 +12,8 @@
  *   POST    /records/find         any member: 探す — records found by words, with department, mine, 案件, summaries
  *   POST    /records/find-home    any member: 探す with nothing typed — their unfinished 案件, this week's meetings
  *   GET     /records/item/:recordId  any member: one record and its links
+ *   POST    /records/topics       any member: { ids } (at most 200) → each record and its 案件 as the
+ *                                 single read shows them, null where it answers not found (「AIへの相談」)
  *   GET     /records/my-turn      any member: 「あなたの番」 across types implementing request
  *   GET     /records/ai-turn      any member: 「AI の番」 — their records waiting for an AI-only action
  *   POST    /records/decisions    any member: record a decision (the server writes its file;
@@ -115,6 +117,10 @@ recordsRoute.post('/records/find-home', companyMember, serviceBody, async (c) =>
 recordsRoute.get('/records/item/:recordId', companyMember, async (c) => {
   const member = c.var.member
   return answer(c, await records.get(member, c.req.param('recordId')))
+})
+
+recordsRoute.post('/records/topics', companyMember, serviceBody, async (c) => {
+  return answer(c, await records.topics(c.var.member, c.var.body))
 })
 
 recordsRoute.get('/records/my-turn', companyMember, async (c) => {

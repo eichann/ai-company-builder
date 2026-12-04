@@ -2714,6 +2714,18 @@ Read only, with the member's session in main (`client/electron/features/record-v
 `topics` in `client/shared/consultation-topics.ts`).
 Main only reshapes the server's answers — nothing is filtered or added on the app's side.
 
+- **Topics in one request** (`POST /records/topics { ids }`, any member, ≤ `MAX_RECORD_TOPIC_IDS` = 200,
+  `shared/types/records.ts` `RecordTopicsResult`): each id → `{ record, bundle }` (`recordTopicOf`: the
+  record and its first outgoing `bundle` link that holds a record) or null. It reads every id through
+  `readDetail` in `services/records.ts`, the same function `GET /records/item/:id` answers from (with the
+  card-only extras — linked files' existence, `decisionChecks` — left out), so null is exactly where the
+  single read answers not found: deleted, missing and unreadable (owner-only, members-only, private
+  folder) are one null. Records off → the single read's 404 `RECORDS_DISABLED`; more ids or a bad body →
+  400. Parity test: `server/tests/unit/record-topics.test.ts`; cross-company row in the permission matrix.
+  The app (`recordViews:topics`) asks it once and falls back to one read per record when the answer is
+  any other 4xx but 401 (an older server's unknown-route 404); unreachable, 401 or 5xx → a failure as before
+  (`client/tests/consultation-topics.test.ts`).
+
 - **Kinds** people see (`recordKindOf`): まとまり (any type implementing `bundle`: a 案件, a 企画),
   やること (`task`, `approval`), 決めたこと (`decision`), やりとり (`interaction`, `meeting`,
   `outbound_message`), そのほか (search's grouping, to be replaced by kind chips).

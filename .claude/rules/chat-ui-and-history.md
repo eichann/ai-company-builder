@@ -346,9 +346,13 @@ one place an added agent brings its own controls; everything else asks the regis
   `client/shared/consultation-topics.ts`, the same rule 探す uses; a task consultation is not found
   by its task's 案件. Each row shows that record under its title (link mark, `ThingIcon`, title),
   with the matched part marked (`markMatches`, NFKC + case-folded as the search), and 「N件」 under
-  the box. Records come from the company server through main (`recordViews:topics`: a plain
-  `GET /records/item/:id` per topic id, never the card's 「開いた」 signal; not found / not allowed →
-  null, never shown or matched; unreachable → left out and asked again), cached per company in
+  the box. Records come from the company server through main (`recordViews:topics`: one plain
+  `POST /records/topics { ids }` for all of them — up to 200, each answered as `GET /records/item/:id`
+  answers it (records.md "The app's views"); an older server, known by its answer — any 4xx but
+  records off and 401 — gets the old one `GET /records/item/:id` per topic id, 6 at a time; never the card's
+  「開いた」 signal; not found / not allowed → null, never shown or matched; unreachable → left out
+  and asked again. Before 2026-12-04 the per-record reads were the only path: 34 round trips for 200
+  ids, ~30 s at a 0.7.8 startup), cached per company in
   `features/chat/consultationTopicsStore.ts` (all asked again when the list shows after a minute).
   Order and states stay as without a search. Tests: `src/features/chat/conversation-rows.test.ts`,
   `tests/consultation-topics.test.ts`, `tests/ui/chat-panel.spec.ts` 「the search box finds …」.

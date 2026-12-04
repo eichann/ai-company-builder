@@ -17,9 +17,9 @@ import { turnsOf } from '../../shared/core/record-turns'
 import { enteredByWaitOver, SERVICE_STATE_TYPES, TASK_WAIT_OVER_STEP, WAIT_OVER, waitCameBack } from '../../shared/core/core-types'
 import { featuresFrom, typeIsViewOnly, type CompanyFeatures } from '../../shared/core/features'
 import type {
-  RecordDetail, RecordFieldValue, RecordIndexProblem, RecordLinkView, RecordQueryResult, RecordSettings, RecordSummary, RecordTypeView,
+  RecordDetail, RecordFieldValue, RecordIndexProblem, RecordLinkView, RecordQueryResult, RecordSettings, RecordSummary, RecordTopic, RecordTopicsResult, RecordTypeView,
 } from '../../shared/types/records'
-import { DECISION_CHECK_ACTIONS, DECISION_EXCEPTION_NOTICE, DECISION_PROPOSAL_NOTICE, OLD_CONNECTION_LABEL, type DecisionCheck } from '../../shared/types/records'
+import { DECISION_CHECK_ACTIONS, MAX_RECORD_TOPIC_IDS, recordTopicOf, DECISION_EXCEPTION_NOTICE, DECISION_PROPOSAL_NOTICE, OLD_CONNECTION_LABEL, type DecisionCheck } from '../../shared/types/records'
 import type { Clock } from '../ports/clock'
 import type { CompanyDataSource } from '../ports/company-data'
 import type { RecordFileRepo, RecordFileSource } from '../ports/record-files'
@@ -29,7 +29,7 @@ import { requireFullAccess } from './access'
 import { logError } from '../lib/error-log'
 import { ok, refuse, type Outcome } from './outcome'
 import { linkAllowed, recordReader, type RecordReader } from './record-access'
-import { currentTypes, type RecordIndexer } from './record-index'
+import { currentTypes, type CurrentType, type RecordIndexer } from './record-index'
 
 export const RECORDS_DISABLED = { error: 'この会社では記録の機能が有効になっていません', code: 'RECORDS_DISABLED' }
 export const RECORD_NOT_FOUND = { error: '記録が見つかりません', code: 'RECORD_NOT_FOUND' }
@@ -41,6 +41,12 @@ export const MAX_CANDIDATES = 20000
 const ORDERED_KINDS: readonly FieldKind[] = ['date', 'datetime', 'number']
 /** Records reached per hop of a link traversal. */
 const MAX_NEIGHBOURS = 2000
+
+/** `topics` reads again what the member may read after this many records. */
+const TOPIC_CHUNK = 25
+
+/** What one answer reads once: the member's view of the map (`readView`), shared by every record it reads. */
+type ReadView = { records: RecordRepository; scopes: ScopeWithRules[]; reader: RecordReader; types: Map<string, CurrentType>; oldConnection: Set<string> }
 
 export interface RecordServiceDeps {
   companyData: CompanyDataSource
@@ -372,6 +378,91 @@ export function createRecordService(deps: RecordServiceDeps) {
     return { enabled: s.enabled, updatedAt: s.updatedAt }
   }
 
+  /**
+   * One record and its links as `member` reads it — `GET /records/item/:id` and the batched topic read
+   * (`topics`) both answer from here, so the batch can never show more than the single read. Unreadable,
+   * deleted and missing ids are one answer: null. `extras: false` leaves out what only the card shows
+   * (whether linked files still exist, who may confirm a decision); the record and its links are the same.
+   */
+  async function readDetail(member: Member, view: ReadView, recordId: string, extras: boolean): Promise<RecordDetail | null> {
+    const { records, scopes, reader, types } = view
+    const row = RECORD_ID_RE.test(recordId) ? records.byIds([recordId]).find(r => reader.record(r)) : undefined
+    if (!row) return null
+    const out = records.linksFrom([row.id])
+    const inn = records.linksTo([row.id])
+    const otherIds = [...new Set([...out.flatMap(l => (l.targetId ? [l.targetId] : [])), ...inn.map(l => l.sourceId)])].slice(0, MAX_NEIGHBOURS)
+    const others = new Map(records.byIds(otherIds).map(r => [r.id, r]))
+    const shown = new Map<string, RecordRow>()
+    const links: Array<{ name: string; direction: 'out' | 'in'; id?: string; path?: string; typed?: Pick<RecordLinkView, 'local' | 'drive'>; fixed: boolean; origin?: boolean }> = []
+    // Whether a link of `source` cannot be removed by hand (records.md "Linking records later"):
+    // an origin link (出どころ), a record whose links only its service changes, a file record's text.
+    const isOrigin = (source: RecordRow, name: string) => types.get(source.type)?.definition.links[name]?.origin === true
+    const fixed = (source: RecordRow, name: string) =>
+      isOrigin(source, name) || SERVICE_STATE_TYPES.includes(source.type) || source.path !== null
+    for (const l of out) {
+      if (l.targetPath !== null) {
+        const kind = fileLinkKind(l.targetPath)
+        if (kind === 'company-path') { if (reader.file(l.targetPath) && fileLinkShown(member.userId, row, l)) links.push({ name: l.name, direction: 'out', path: l.targetPath, fixed: fixed(row, l.name) }); continue }
+        // A Drive file or a file of a member's PC (records.md "Drive and PC file links").
+        const typed = typedLinkView(member.userId, row, l)
+        if (typed) links.push({ name: l.name, direction: 'out', typed, fixed: fixed(row, l.name) })
+        continue
+      }
+      const t = others.get(l.targetId as string)
+      if (t && linkAllowed(row, t) && reader.record(t)) { shown.set(t.id, t); links.push({ name: l.name, direction: 'out', id: t.id, fixed: fixed(row, l.name), origin: isOrigin(row, l.name) }) }
+    }
+    for (const l of inn) {
+      const s = others.get(l.sourceId)
+      if (s && linkAllowed(s, row) && reader.record(s)) { shown.set(s.id, s); links.push({ name: l.name, direction: 'in', id: s.id, fixed: fixed(s, l.name), origin: isOrigin(s, l.name) }) }
+    }
+    const sums = recordSummaries(records, [row, ...shown.values()], view.oldConnection)
+    // Only paths already shown to this reader are looked up.
+    const filePaths = links.flatMap(l => (l.path !== undefined ? [l.path] : []))
+    const files = extras && deps.recordFiles && filePaths.length > 0
+      ? await missingPaths(deps.recordFiles, member.companyId, filePaths, scopes)
+      : null
+    // A 非公開 案件・プロジェクト (records.md "Private 案件・プロジェクト"): the private folder that is its
+    // 見える範囲, for its participants' card. The caller reads the record, so they read that folder.
+    const own = row.path === null && row.folder !== null && types.get(row.type)?.definition.implements.includes('bundle')
+      ? scopes.find(s => s.repoId !== null && pathKey(s.path) === pathKey(row.folder as string)) : undefined
+    // Who may confirm each decision here (decision version 6): the engine's answer; the 責任者's id only
+    // to a caller who reads that まとまり (it is a field of the まとまり).
+    const decisionChecks: Record<string, DecisionCheck> = {}
+    for (const d of extras ? [row, ...shown.values()].filter(r => r.type === 'decision') : []) {
+      const answer = deps.whoMay?.(member, d.id, DECISION_CHECK_ACTIONS)
+      if (!answer) continue
+      const bundleIds = records.linksFrom([d.id]).filter(l => l.name === 'bundle' && l.targetId !== null).map(l => l.targetId as string)
+      const readsBundle = bundleIds.length > 0 && records.byIds(bundleIds).some(b => b.removedAt === null && linkAllowed(d, b) && reader.record(b))
+      decisionChecks[d.id] = {
+        may: { confirm: answer.may.confirm === true, reject: answer.may.reject === true, retract: answer.may.retract === true },
+        responsible: readsBundle ? answer.responsible : [],
+        cannotRead: readsBundle ? answer.cannotRead : [],
+      }
+    }
+    return {
+      record: sums.get(row.id)!,
+      ...(own ? { privateFolder: { scopeId: own.id, path: own.path } } : {}),
+      ...(Object.keys(decisionChecks).length > 0 ? { decisionChecks } : {}),
+      links: links.map((l): RecordLinkView => ({
+        ...(l.id
+          ? { name: l.name, direction: l.direction, record: sums.get(l.id)! }
+          : l.typed
+            ? { name: l.name, direction: l.direction, ...l.typed }
+            : { name: l.name, direction: l.direction, path: l.path!, ...(files?.known.has(l.path!) ? { broken: files.missing.has(l.path!) } : {}), ...(files?.folders.has(l.path!) ? { folder: true as const } : {}) }),
+        ...(l.fixed ? { fixed: true as const } : {}),
+        // Where the record came from (an origin link of the source's type): the app's 「同じ件」 walks only these.
+        ...(l.origin ? { origin: true as const } : {}),
+      })),
+    }
+  }
+
+  /** What `member` may read now (read once per answer). */
+  function readView(member: Member): ReadView {
+    const records = handleOf(member).records
+    const scopes = handleOf(member).scopes.listWithRules()
+    return { records, scopes, reader: recordReader(member, scopes), types: currentTypes(records), oldConnection: oldConnectionIds(member) }
+  }
+
   return {
     settings(member: Member): Outcome<RecordSettings> {
       const allowed = requireFullAccess(member, ADMIN_ONLY)
@@ -644,80 +735,38 @@ export function createRecordService(deps: RecordServiceDeps) {
     },
 
     async get(member: Member, recordId: string): Promise<Outcome<RecordDetail>> {
-      const records = handleOf(member).records
-      if (!records.settings().enabled) return refuse('not-found', RECORDS_DISABLED.error, { code: RECORDS_DISABLED.code })
-      const scopes = handleOf(member).scopes.listWithRules()
-      const reader = recordReader(member, scopes)
-      const row = RECORD_ID_RE.test(recordId) ? records.byIds([recordId]).find(r => reader.record(r)) : undefined
-      if (!row) return refuse('not-found', RECORD_NOT_FOUND.error, { code: RECORD_NOT_FOUND.code })
-      const out = records.linksFrom([row.id])
-      const inn = records.linksTo([row.id])
-      const otherIds = [...new Set([...out.flatMap(l => (l.targetId ? [l.targetId] : [])), ...inn.map(l => l.sourceId)])].slice(0, MAX_NEIGHBOURS)
-      const others = new Map(records.byIds(otherIds).map(r => [r.id, r]))
-      const shown = new Map<string, RecordRow>()
-      const links: Array<{ name: string; direction: 'out' | 'in'; id?: string; path?: string; typed?: Pick<RecordLinkView, 'local' | 'drive'>; fixed: boolean; origin?: boolean }> = []
-      // Whether a link of `source` cannot be removed by hand (records.md "Linking records later"):
-      // an origin link (出どころ), a record whose links only its service changes, a file record's text.
-      const types = currentTypes(records)
-      const isOrigin = (source: RecordRow, name: string) => types.get(source.type)?.definition.links[name]?.origin === true
-      const fixed = (source: RecordRow, name: string) =>
-        isOrigin(source, name) || SERVICE_STATE_TYPES.includes(source.type) || source.path !== null
-      for (const l of out) {
-        if (l.targetPath !== null) {
-          const kind = fileLinkKind(l.targetPath)
-          if (kind === 'company-path') { if (reader.file(l.targetPath) && fileLinkShown(member.userId, row, l)) links.push({ name: l.name, direction: 'out', path: l.targetPath, fixed: fixed(row, l.name) }); continue }
-          // A Drive file or a file of a member's PC (records.md "Drive and PC file links").
-          const typed = typedLinkView(member.userId, row, l)
-          if (typed) links.push({ name: l.name, direction: 'out', typed, fixed: fixed(row, l.name) })
-          continue
-        }
-        const t = others.get(l.targetId as string)
-        if (t && linkAllowed(row, t) && reader.record(t)) { shown.set(t.id, t); links.push({ name: l.name, direction: 'out', id: t.id, fixed: fixed(row, l.name), origin: isOrigin(row, l.name) }) }
-      }
-      for (const l of inn) {
-        const s = others.get(l.sourceId)
-        if (s && linkAllowed(s, row) && reader.record(s)) { shown.set(s.id, s); links.push({ name: l.name, direction: 'in', id: s.id, fixed: fixed(s, l.name), origin: isOrigin(s, l.name) }) }
-      }
-      const sums = recordSummaries(records, [row, ...shown.values()], oldConnectionIds(member))
-      // Only paths already shown to this reader are looked up.
-      const filePaths = links.flatMap(l => (l.path !== undefined ? [l.path] : []))
-      const files = deps.recordFiles && filePaths.length > 0
-        ? await missingPaths(deps.recordFiles, member.companyId, filePaths, scopes)
-        : null
-      // A 非公開 案件・プロジェクト (records.md "Private 案件・プロジェクト"): the private folder that is its
-      // 見える範囲, for its participants' card. The caller reads the record, so they read that folder.
-      const own = row.path === null && row.folder !== null && types.get(row.type)?.definition.implements.includes('bundle')
-        ? scopes.find(s => s.repoId !== null && pathKey(s.path) === pathKey(row.folder as string)) : undefined
-      // Who may confirm each decision here (decision version 6): the engine's answer; the 責任者's id only
-      // to a caller who reads that まとまり (it is a field of the まとまり).
-      const decisionChecks: Record<string, DecisionCheck> = {}
-      for (const d of [row, ...shown.values()].filter(r => r.type === 'decision')) {
-        const answer = deps.whoMay?.(member, d.id, DECISION_CHECK_ACTIONS)
-        if (!answer) continue
-        const bundleIds = records.linksFrom([d.id]).filter(l => l.name === 'bundle' && l.targetId !== null).map(l => l.targetId as string)
-        const readsBundle = bundleIds.length > 0 && records.byIds(bundleIds).some(b => b.removedAt === null && linkAllowed(d, b) && reader.record(b))
-        decisionChecks[d.id] = {
-          may: { confirm: answer.may.confirm === true, reject: answer.may.reject === true, retract: answer.may.retract === true },
-          responsible: readsBundle ? answer.responsible : [],
-          cannotRead: readsBundle ? answer.cannotRead : [],
-        }
-      }
-      return ok({
-        record: sums.get(row.id)!,
-        ...(own ? { privateFolder: { scopeId: own.id, path: own.path } } : {}),
-        ...(Object.keys(decisionChecks).length > 0 ? { decisionChecks } : {}),
-        links: links.map((l): RecordLinkView => ({
-          ...(l.id
-            ? { name: l.name, direction: l.direction, record: sums.get(l.id)! }
-            : l.typed
-              ? { name: l.name, direction: l.direction, ...l.typed }
-              : { name: l.name, direction: l.direction, path: l.path!, ...(files?.known.has(l.path!) ? { broken: files.missing.has(l.path!) } : {}), ...(files?.folders.has(l.path!) ? { folder: true as const } : {}) }),
-          ...(l.fixed ? { fixed: true as const } : {}),
-          // Where the record came from (an origin link of the source's type): the app's 「同じ件」 walks only these.
-          ...(l.origin ? { origin: true as const } : {}),
-        })),
-      })
+      if (!enabled(member)) return refuse('not-found', RECORDS_DISABLED.error, { code: RECORDS_DISABLED.code })
+      const detail = await readDetail(member, readView(member), recordId, true)
+      if (!detail) return refuse('not-found', RECORD_NOT_FOUND.error, { code: RECORD_NOT_FOUND.code })
+      return ok(detail)
     },
+
+    /**
+     * `POST /records/topics { ids }`: what 「AIへの相談」 shows of many records in one request — each id's
+     * record and the 案件 it belongs to (its first readable `bundle` link), read by `readDetail` as `get`
+     * reads it; null for every id `get` answers not found (deleted, missing, not readable: one null, so
+     * nothing tells them apart). At most MAX_RECORD_TOPIC_IDS ids; a repeated id is answered once.
+     */
+    async topics(member: Member, body: unknown): Promise<Outcome<RecordTopicsResult>> {
+      if (!enabled(member)) return refuse('not-found', RECORDS_DISABLED.error, { code: RECORDS_DISABLED.code })
+      const ids = (body as { ids?: unknown } | null)?.ids
+      if (typeof body !== 'object' || body === null || !Array.isArray(ids) || !ids.every(id => typeof id === 'string' && id.length <= 100)) return refuse('bad-request', 'ids must be a list of record ids')
+      if (ids.length > MAX_RECORD_TOPIC_IDS) return refuse('bad-request', `ids may list at most ${MAX_RECORD_TOPIC_IDS} records`)
+      let view = readView(member)
+      const topics: Record<string, RecordTopic | null> = {}
+      let read = 0
+      for (const id of new Set(ids as string[])) {
+        // Other requests run between two records, as between single reads (server.md: a handler never holds the
+        // process); what the member may read is read again every TOPIC_CHUNK records, never older than that.
+        if (read > 0) await new Promise<void>(resolve => setImmediate(resolve))
+        if (read > 0 && read % TOPIC_CHUNK === 0) view = readView(member)
+        read++
+        const detail = await readDetail(member, view, id, false)
+        topics[id] = detail ? recordTopicOf(detail) : null
+      }
+      return ok({ topics })
+    },
+
   }
 }
 
