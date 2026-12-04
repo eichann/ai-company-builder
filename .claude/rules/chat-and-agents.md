@@ -439,11 +439,13 @@ the screen `src/features/tomari/` (slot `useTomariSlot`, composed by AppShell in
   other non-text parts never fold. とまり's slot sets `KeptConversation.foldNotes`; `MessageParts` then folds the notes
   behind one 「作業メモ（n）」 button where the first stood (opened: each muted in its place). Every other consultation is
   unchanged (D-O4: とまり first). What is promised: an in-between line is never shown as the answer; an English answer is
-  not promised away beyond D-O4b, and only the app's fixed words are guaranteed Japanese. Stopped is known live only (the
-  stored conversation keeps no such mark: a restored reply reads as ended). Codex's とまり does not run (`tomariAgentRefusal`),
+  not promised away beyond D-O4b, and only the app's fixed words are guaranteed Japanese. Stopped is known live only, per
+  reply for as long as the conversation is open (`ChatConversation` `stoppedReplyIds`: a later turn never turns it into
+  'ended'); the stored conversation keeps no such mark, so a restored reply reads as ended. Codex's とまり does not run (`tomariAgentRefusal`),
   so it is out of scope. The list preview (`sessionPreview`) and the box's short answer read the same rule. Tests:
   `client/tests/reply-answer.test.ts`, `tests/ui/tomari-conversation.spec.ts` 「an English line written between tool
-  calls…」 (mutation-checked: streaming read as ended, folding off).
+  calls…」 and 「a reply the member stopped…」 (mutation-checked: streaming read as ended, folding off, only the last stop
+  kept).
 - **Nothing goes on by itself**: a turn that failed, or one the app closed in the middle of (the member's words last,
   no reply), shows 止まりました ［続ける］; the press makes the next turn a new session with the brief
   (`tomari:continue`) and sends the member's last words again with a fresh mark (as 「再生成」).

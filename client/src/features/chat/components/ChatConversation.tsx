@@ -280,12 +280,17 @@ export const ChatPanelChat = memo(function ChatPanelChat({ tabId, isShown, depar
   const relayNextRef = useRef<(() => void) | null>(null)
   // A pressed send from outside the chat waiting for its turn to end (the same answer as above).
   const pressedSendRef = useRef<{ messageId: string | null; answer: (reply: TurnEndReply) => void } | null>(null)
-  // The reply whose turn stopped (the member's stop, an error, a cut connection): its words are never raised to an answer
-  // where notes fold (`KeptConversation.foldNotes`). Known only live: a stored reply reads as ended.
-  const [stoppedReplyId, setStoppedReplyId] = useState<string | null>(null)
+  // The replies whose turn stopped (the member's stop, an error, a cut connection), for as long as this conversation is
+  // open — a later turn never makes an earlier one 'ended': their words are never raised to an answer where notes fold
+  // (`KeptConversation.foldNotes`). Known only live: a stored reply reads as ended.
+  const [stoppedReplyIds, setStoppedReplyIds] = useState<ReadonlySet<string>>(() => new Set())
   const { messages, sendMessage, status, stop, setMessages, error, regenerate } = useStreamingChat(transport, ({ messages: finishedMessages, message, isAbort, isDisconnect, isError, finishReason }) => {
     lastTurnAbortedRef.current = isAbort || isDisconnect || isError
-    setStoppedReplyId(lastTurnAbortedRef.current && message?.role === 'assistant' ? message.id : null)
+    if (message?.role === 'assistant') {
+      const stopped = lastTurnAbortedRef.current
+      setStoppedReplyIds(ids => (stopped === ids.has(message.id) ? ids
+        : new Set(stopped ? [...ids, message.id] : [...ids].filter(id => id !== message.id))))
+    }
     relayTurnFinishedRef.current?.({ messages: finishedMessages, message, isError, error: requestErrorRef.current })
     requestErrorRef.current = null
     const fix = inlineFixRef.current
@@ -807,7 +812,7 @@ export const ChatPanelChat = memo(function ChatPanelChat({ tabId, isShown, depar
         onEditingChange={handleEditingChange}
         assistant={kept?.assistant}
         linesAfter={kept?.linesAfter}
-        {...(kept?.foldNotes ? { foldNotes: { stoppedReplyId } } : {})}
+        {...(kept?.foldNotes ? { foldNotes: { stoppedReplyIds } } : {})}
         reveal={reveal}
         {...(kept?.emptyHint ? { emptyHint: kept.emptyHint } : {})}
       />

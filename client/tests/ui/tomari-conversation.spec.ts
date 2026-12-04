@@ -188,6 +188,31 @@ test('an English line written between tool calls is never shown as とまり\'s 
   expectNoPageErrors(state)
 })
 
+// Codex review of stage 0-B: a stopped reply stays stopped after a later turn ends normally — its words never become
+// an answer then.
+test('a reply the member stopped keeps its words as 作業メモ, also after the next turn ends', async ({ page }) => {
+  const state = await openTomari(page)
+  await pinnedRow(page).click()
+  const pane = tomariPane(page)
+  const send = async (words: string) => {
+    await pane.locator('.cm-content[role="textbox"]').click()
+    await page.keyboard.insertText(words)
+    await page.keyboard.press('ControlOrMeta+Enter')
+    await expect.poll(() => chat(page, c => c.open())).toBe(true)
+  }
+  await send('見積もりを調べて')
+  await chat(page, c => { c.send({ type: 'text-start', id: 's1' }); c.text('s1', '見積もりを調べかけています') })
+  await pane.getByRole('button', { name: '停止', exact: true }).click()
+  await expect(pane.locator('[data-reply-stopped]')).toHaveCount(1)
+  await expect(pane.locator('[data-assistant-text]').filter({ hasText: '見積もりを調べかけています' })).toHaveCount(0)
+  await send('やっぱり大丈夫です')
+  await chat(page, c => { c.send({ type: 'text-start', id: 's2' }); c.text('s2', 'わかりました。'); c.send({ type: 'text-end', id: 's2' }); c.finish() })
+  await expect(pane.locator('[data-assistant-text]').filter({ hasText: 'わかりました。' })).toBeVisible()
+  await expect(pane.locator('[data-reply-stopped]')).toHaveCount(1)
+  await expect(pane.locator('[data-assistant-text]').filter({ hasText: '見積もりを調べかけています' })).toHaveCount(0)
+  expectNoPageErrors(state)
+})
+
 test('「頼んだこと」\'s ［開く］ on a card brings とまり to the front at that message, and still moves it when とまり is in front already', async ({ page }) => {
   const state = await openTomari(page)
   const run = (messageId: string) => page.evaluate(id => (window as unknown as { __acbCommands: { run: (c: string, a: unknown) => Promise<unknown> } }).__acbCommands

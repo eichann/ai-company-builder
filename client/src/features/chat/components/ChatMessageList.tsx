@@ -332,9 +332,9 @@ interface MessageListProps {
   reveal?: { messageId: string; seq: number } | null
   /**
    * The AI's words between its tool calls fold into 「作業メモ」 and only a finished reply's answer shows
-   * (`reply-answer.ts`; とまり's conversation, `KeptConversation.foldNotes`). `stoppedReplyId`: the reply whose turn stopped.
+   * (`reply-answer.ts`; とまり's conversation, `KeptConversation.foldNotes`). `stoppedReplyIds`: the replies whose turn stopped.
    */
-  foldNotes?: { stoppedReplyId: string | null }
+  foldNotes?: { stoppedReplyIds: ReadonlySet<string> }
 }
 
 /** Who answers: the sparkle and 「アシスタント」, or the conversation's own answerer. */
@@ -475,7 +475,7 @@ export const MessageList = memo(function MessageList({
           assistant={assistant}
           marked={marked === message.id}
           foldNotes={!!foldNotes}
-          stopped={foldNotes?.stoppedReplyId === message.id}
+          stopped={!!foldNotes?.stoppedReplyIds.has(message.id)}
         />
         {after && <DividerLine text={after} />}
         </Fragment>
