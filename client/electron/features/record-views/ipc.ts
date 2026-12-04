@@ -23,7 +23,7 @@ import {
   cardFields, findHitView, historyEntries, historyLines, linkedPathOf, linkedPaths, makePrivateOfferOf, participantsOf, RECORD_VIEWS_OFFLINE_TEXT, removableOf, summaryView,
   type FindHomeResult, type FindResult, type RecordCardLink, type RecordCardResult, type RecordCardView, type RecordListResult,
 } from '../../../shared/record-views'
-import { bundleActionsOf, bundleDetailOf, DETAIL_FIELDS, recordDetailOf } from '../../../shared/record-details'
+import { bundleActionsOf, bundleDetailOf, DETAIL_FIELDS, incomingHandle, recordDetailOf } from '../../../shared/record-details'
 import { linkedDriveFileOf } from '../../../shared/drive-links'
 import { appLinkConnectorOf } from '../../../../shared/core/builtin-connectors'
 import { PRIVATE_SCOPE_ID_RE, type MyPrivateFolder, type PrivateFolderMember } from '../../../shared/private-folder-ui'
@@ -247,11 +247,13 @@ export function createRecordViewsApi(deps: RecordViewsDeps) {
       const makePrivate = plan?.status === 200 ? makePrivateOfferOf(plan.json?.data, members) : null
       // A 案件・プロジェクト's own buttons (owner FB #30): from its type and the member's place in it.
       const bundleActions = isBundle ? bundleActionsOf(def, detail.record.state, detail.record.fields, me, members) : null
-      const view = isBundle
+      const detailView = isBundle
         ? { ...bundleDetailOf(detail.record, detail.links.flatMap(l => (l.record ? [l.record] : [])), me, members), ...(bundleActions ? { actions: bundleActions } : {}) }
         : recordDetailOf(detail.record, members, me, def, await appLinkSpaces(companyId, detail.record))
       const shownElsewhere = DETAIL_FIELDS[isBundle ? 'bundle' : detail.record.type]
       const runList = runs?.status === 200 ? (runs.json?.data as { runs?: AiRunView[] } | undefined)?.runs ?? [] : []
+      // A 届いた message of the member's own whose AI run stopped with a failure: ［対応済みにする］ (owner report 2026-12-04).
+      const view = detailView?.kind === 'incoming' && incomingHandle(detail.record, me, runList) ? { ...detailView, handle: true as const } : detailView
       const rest = shownElsewhere ? { ...detail.record, fields: Object.fromEntries(Object.entries(detail.record.fields).filter(([k]) => !shownElsewhere.has(k))) } : detail.record
       return {
         success: true,

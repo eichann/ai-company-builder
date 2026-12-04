@@ -748,7 +748,12 @@ export function createServices(conn: Database.Database, brokerCipher: BrokerCiph
   const runSubjects = createRecordRunSubjects({
     aiTurnOf: (member, recordId, step) => records.aiTurnOf(member, recordId, step),
     // An unfinished minutes reading goes back to 「届いた」 at once, as the run's doing (the app's step name).
-    afterFailedRun: (member, run) => { if (run.step === 'minutes-reading') minutes.putBackAfterRun(member, run.recordId, run.id) },
+    // A message's judgement that failed because its original is gone goes to its person (inbox.md "When the original is
+    // gone"; the lane is built below and called only after construction).
+    afterFailedRun: (member, run) => {
+      if (run.step === 'minutes-reading') minutes.putBackAfterRun(member, run.recordId, run.id)
+      void inboxLane.inbox.afterFailedTriage(member, run).catch(() => console.warn('[inbox] source gone: check failed'))
+    },
   })
   // A PC job's runs (jobs.md "The PC's claim", PR 5a): the occurrence's resolver behind the same port, and its turns.
   const jobRuns = createJobRuns({
@@ -837,6 +842,10 @@ export function createServices(conn: Database.Database, brokerCipher: BrokerCiph
     autoRunFor: (companyId, userId) => workSwitches.isOn(companyId, userId, 'autoRun'),
     typeOff,
     pluginShelf,
+    threadUnreadable: async (member, recordId) => {
+      const r = await connectorsLane.threads.thread(member, recordId)
+      return r.ok ? r.value.thread.unavailable?.reason ?? null : null
+    },
     bridge: {
       // Lane C's list (built below; called only after construction): what the company's apps may keep now.
       listed: companyId => pluginsLane.pluginDistribution.pluginsFor(companyId),

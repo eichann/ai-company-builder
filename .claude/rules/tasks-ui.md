@@ -511,7 +511,12 @@ the actions and the 案件 → 「つながっているもの」, 経緯 (`botto
 for the member): on a 確認待ち message that is theirs the main button **［済んだ］** (`settle`) and in
 「…」 **［取り込まない］** (`drop` → やることにしなかった一覧), each at the card's version with
 ［取り消す］ after; once they closed it 「済んだ」 and **［元に戻す］** (the undo of that entry). An open
-返事のお願い of it is not ended by ［済んだ］: a line says to press ［もう返した］ there. The ［返事する］
+返事のお願い of it is not ended by ［済んだ］: a line says to press ［もう返した］ there. On a 届いた message (the AI's
+turn) that is the member's own — owner-only, theirs as assignee — whose AI run stopped with a failure (the server's runs:
+`retry_later` / `waiting_person` / `waiting_setup`; `incomingHandle` in `client/shared/record-details.ts`, set by main as
+`IncomingDetailView.handle`) the main button is **［対応済みにする］** (the type's `handle`, ended like ［済んだ］) — owner
+report 2026-12-04: a message whose original was gone sat in 「AI の番」 with nothing to press. Test:
+`client/tests/record-details.test.ts` 「a 届いた message … offers ［対応済みにする］…」. The ［返事する］
 (AI draft) button is on hold (owner). Test: `record-card.spec.ts` (「a 来た連絡 to confirm …」). Links out go through `shell:openExternal`.
 **A 返事のお願い's card** (owner report 2026-11-05: one sat in 「AI が確かめている」 after the member's reply,
 with nothing to press; `ReplyRequestActions`, `ReplyRequestDetailView` from `recordDetailOf` with the
