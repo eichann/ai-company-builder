@@ -241,6 +241,9 @@ export function pageAnswers(): Routes {
     [`GET ${API}/slack`]: ok(slack),
     [`GET ${API}/connectors`]: ok(connectors),
     [`GET ${API}/plugins`]: ok(plugins),
+    // 「最後に動いた」 on the 業務 and つなぎ先 lists: nothing has moved in 検証A社 yet.
+    [`GET ${API}/webhook-endpoints`]: ok({ endpoints: [], events: [], nextBefore: null }),
+    [`GET ${API}/outside-works?scope=all`]: ok({ works: [], nextBefore: null }),
     [`GET ${API}/agent-events/sandbox`]: ok(sandboxImpact),
     [`GET ${API}/google/minutes-folder`]: ok(minutesFolder),
     [`GET ${API}/google/relay`]: ok(googleRelay),

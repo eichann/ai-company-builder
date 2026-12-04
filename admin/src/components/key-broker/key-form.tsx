@@ -143,12 +143,21 @@ export function KeyForm({
         </DialogDescription>
       </DialogHeader>
 
+      {fixedService ? (
+        <>
+          <dl className="grid grid-cols-2 gap-x-4 gap-y-1 rounded-control bg-surface-sunken px-3 py-2 text-body" aria-label="このつなぎ先に決まっています">
+            <dt className="text-muted-foreground">サービス</dt><dd className="font-medium">{fixedService.label}</dd>
+            <dt className="text-muted-foreground">送り先</dt><dd className="font-mono">{hostsText.split('\n').join('、')}</dd>
+          </dl>
+          <div className="grid gap-2">
+            <Label htmlFor={`${id}-name`}>名前</Label>
+            <Input id={`${id}-name`} placeholder={`例：${fixedService.label}の会社の鍵`} value={displayName} onChange={(e) => setDisplayName(e.target.value)} />
+          </div>
+        </>
+      ) : (
       <div className="grid gap-2 sm:grid-cols-2">
         <div className="grid gap-2">
           <Label htmlFor={`${id}-service`}>サービス</Label>
-          {fixedService ? (
-            <Input id={`${id}-service`} readOnly value={fixedService.label} />
-          ) : (<>
           <select
             id={`${id}-service`}
             className="h-9 rounded-md border bg-transparent px-2 text-sm"
@@ -166,13 +175,13 @@ export function KeyForm({
           {serviceChoice === OTHER && (
             <Input aria-label="サービス名" placeholder="例: my-crm" value={customService} onChange={(e) => setCustomService(e.target.value)} />
           )}
-          </>)}
         </div>
         <div className="grid gap-2">
           <Label htmlFor={`${id}-name`}>名前</Label>
           <Input id={`${id}-name`} placeholder="例: 営業部の Gemini" value={displayName} onChange={(e) => setDisplayName(e.target.value)} />
         </div>
       </div>
+      )}
 
       {!editing && (
         <div className="grid gap-2">
@@ -189,13 +198,12 @@ export function KeyForm({
         </div>
       )}
 
+      {!fixedService && (
       <fieldset className="grid gap-2">
         <legend className="mb-1 text-sm font-medium">送ってよい宛先</legend>
         <Textarea aria-label="送ってよいホスト" className="min-h-16 font-mono" readOnly={!!fixedHosts} value={hostsText} onChange={(e) => setHosts(e.target.value)} />
         <p className="text-xs text-muted-foreground">
-          {fixedService && !relay && !known?.builtin
-            ? `このつなぎ先の送り先 ${fixedService.host} に決まっています。`
-            : relay
+          {relay
             ? `このサービスの送り先は、登録したときの ${relay.host} に決まっています（「登録したサービス」で変えられます）。`
             : fixedHosts
               ? `このサービスの送り先は ${fixedHosts.join('、')} に決まっています。`
@@ -207,6 +215,9 @@ export function KeyForm({
         </div>
       </fieldset>
 
+      )}
+
+      <Disclose open={!fixedService} summary="使える部署と人" hint={`${allDepartments ? '全社' : '選んだ部署'}・${everyone ? '全員' : '指定した人'}`}>
       <fieldset className="grid gap-2">
         <legend className="mb-1 text-sm font-medium">どの部署の仕事で使えるか</legend>
         <div className="flex flex-wrap gap-x-4 gap-y-1">
@@ -305,6 +316,8 @@ export function KeyForm({
         </span>
       </label>
 
+      </Disclose>
+
       {errors.length > 0 && (
         <ul className="text-sm text-destructive" role="alert">
           {errors.map((e) => (
@@ -336,4 +349,24 @@ export function createBody(v: KeyFormValues): BrokerKeyCreate {
     caps: v.caps,
     allowPrivateContent: v.allowPrivateContent,
   }
+}
+
+/**
+ * Registering for a connector folds who may use the key under one line (the same settings as 「API キー」, one rule), so the
+ * dialog shows what is decided for the connector first. Elsewhere the fields stay open, as before.
+ */
+function Disclose({ open, summary, hint, children }: { open: boolean; summary: string; hint: string; children: React.ReactNode }) {
+  if (open) return <>{children}</>
+  return (
+    <details className="group grid gap-4 border-t pt-3">
+      <summary className="flex cursor-pointer items-center justify-between text-body font-medium">
+        <span>{summary}</span>
+        <span className="text-small font-normal text-muted-foreground">{hint}</span>
+      </summary>
+      <div className="mt-3 grid gap-5">
+        <p className="text-small text-muted-foreground">どの部署の仕事で使えるか・使える人・1日の上限は、API キーの画面と同じ決め方です。</p>
+        {children}
+      </div>
+    </details>
+  )
 }

@@ -1891,6 +1891,13 @@ The server gate is the pair business plugin × operation, and inside a step's ru
   connectors' list says once that the businesses moved (「業務を開く」). 「読める人」 shows only when the server's
   `requiresReadScope` is not false. Shared parts: `admin/src/components/plugins/plugin-parts.tsx`. Menu: 業務 just above
   つなぎ先, owners / admins only. Tests: `admin/tests/integrations.test.tsx` 「業務 and つなぎ先 in two places」 (mutation-checked).
+- **The layout** (the owner's approved mock, 2026-12-04): both lists are tables (名前 · 状態 · … · 最後に動いた · ›; 最後に動いた =
+  a business's newest work, a connector's newest event, else —); a page is `DetailShell`
+  (`admin/src/components/plugins/detail-shell.tsx`: breadcrumb, title and state, a secondary action, tabs addressed by
+  `?tab=` — an unknown one falls back to the first —, content at `max-w-5xl`) with settings cards of label-left /
+  control-right rows (`SettingsCard`, `SettingRow`; a card's own save in its footer; 危険な操作 red-framed). 業務: 概要 ·
+  役割 · 手順 · 読み替え表 (a use with records only) · 設定 (版, 使うつなぎ先, 止める) · 履歴. つなぎ先: 概要 (on / off, 使っている業務)
+  · 鍵と接続 · 読める人 (「このつなぎ先には要りません」 when `requiresReadScope` is false) · 履歴.
 - **A connector's key on its page** (段2, owner decision D3): 「鍵を登録する」 is the same `KeyForm` and `POST /broker/keys`
   with the service and host fixed to the connector's (`fixedService`; a built-in or registered service keeps its own
   hosts); the answer's `createdKeyId` is chosen in 「鍵」 — never guessed from the list; nothing chosen without it — and
