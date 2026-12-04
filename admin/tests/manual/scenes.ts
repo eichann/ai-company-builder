@@ -434,12 +434,15 @@ export const scenes: Scene[] = [
   // ── 11節 業務プラグイン ───────────────────────────────────────────────────
   {
     id: 'plugins-list',
-    about: '業務 「法人営業」 › 概要: its exchange with HubSpot waits while HubSpot is not on (its records stay).',
+    about: '業務 「法人営業」 › 概要: 動くまでの準備 with its next step (HubSpot on), the line that its exchange waits, いまの動き and 使うつなぎ先.',
     path: at('/business/corporate-sales'),
     api: {
       [`GET ${API}/plugins`]: ok({ plugins: [hubspotItem, salesItem] }),
       [`GET ${API}/plugins/corporate-sales`]: ok({ ...salesDetail, plugin: salesItem }),
+      [`GET ${API}/plugins/hubspot`]: ok({ ...salesDetail, plugin: hubspotItem, readScope: { departmentIds: ['d_sales'], userIds: [] } }),
+      [`GET ${API}/plugins/corporate-sales/roles`]: ok({ pluginId: 'corporate-sales', label: '法人営業', roles: [{ name: 'sales_lead', label: '営業の責任者', description: null, userIds: [people.kobayashi.userId] }], overrides: [], history: [] }),
     },
+    viewport: { width: 1280, height: 1100 },
     crop: { target: 'role=main', padding: 0 },
     annotations: [
       { box: '[data-connection-stopped]' },

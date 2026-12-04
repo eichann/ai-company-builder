@@ -22,6 +22,7 @@ import {
 import type { Icon } from '@phosphor-icons/react'
 
 import { DepartmentIcon } from '@/components/app/department-icon'
+import { BusinessesLeftCard } from '@/components/business/business-pages'
 import { SecurityAlertRow } from '@/components/security-alerts/alert-row'
 import { ORPHANED_DESCRIPTION, ORPHANED_TITLE } from '@/components/permissions/orphaned-scopes'
 import { EmptyState, ErrorState, PageHeader } from '@/components/app/states'
@@ -90,6 +91,7 @@ function HomeView() {
       ) : data ? (
         <div className="space-y-8">
           {data.setup && <SetupCard setup={data.setup} base={base} hasCompanyFolder={hasCompanyFolder} />}
+          <BusinessesLeftCard />
           <Attention
             attention={data.attention}
             hasCompanyFolder={hasCompanyFolder}
@@ -230,7 +232,7 @@ function ExtraAttention({ attention, base }: { attention: AdminHome['attention']
           icon={PlugsConnected}
           tone="destructive"
           title="動いていない業務・つなぎ先"
-          description="オンになっているのに、いまは動いていません。つなぎ先の画面に理由が出ています。"
+          description="オンになっているのに、いまは動いていません。業務・つなぎ先それぞれの画面に理由が出ています。"
           footer={<FooterLink href={`${base}/integrations`}>つなぎ先の画面で見る</FooterLink>}
         >
           {attention.stoppedPlugins.map((p) => (

@@ -15,6 +15,7 @@ import { AcknowledgeDialog, ImportReportView, MappingEditor, type AckRequest } f
 import { RolesSection } from '@/components/business/roles'
 import { StepRunsSection } from '@/components/business/step-runs'
 import { StepSkillsSection } from '@/components/business/step-skills'
+import { BusinessOverview } from '@/components/business/business-overview'
 import { BusinessWorksSection } from '@/components/outside/business-works'
 import { PluginHistory, StatusBadge, explain, labelOf, packageOf } from '@/components/plugins/plugin-parts'
 import { DetailShell, InfoCard, SELECT_CLASS, SettingRow, SettingsCard, useTab, type DetailTab } from '@/components/plugins/detail-shell'
@@ -208,8 +209,7 @@ export function BusinessDetail({ item, connector, nameOf, onChanged, members }: 
       {tab === 'overview' && (
         <>
           {!install && versionCard}
-          <ConnectionStatus item={current} pkg={pkg} />
-          {connectorCard}
+          <BusinessOverview business={current} connector={connector} stopped={<ConnectionStatus item={current} pkg={pkg} />} connectorCard={connectorCard} />
         </>
       )}
 

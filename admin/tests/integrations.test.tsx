@@ -15,7 +15,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import IntegrationsPage from '@/app/companies/[id]/integrations/page'
 import { ConnectorDetailPage } from '@/app/companies/[id]/integrations/connector-detail'
-import { BusinessDetailPage, BusinessListPage } from '@/components/business/business-pages'
+import { BusinessDetailPage, BusinessListPage, BusinessesLeftCard } from '@/components/business/business-pages'
 import { NAV_ITEMS } from '@/components/app/app-shell'
 import type { BrokerKeySummary, BrokerView, Capabilities, CoreConnectorsView, GoogleAdminView, GoogleGrantSummary, PluginDetail, PluginListItem, SlackAdminView, SlackGrantSummary } from '@/lib/api'
 import { autoUnavailable, changeMappingField, closingNote, mappingRows, mappingToYaml } from '@/lib/integrations'
@@ -165,6 +165,13 @@ const coreView = (over: { enabled?: boolean; candidates?: string[]; choice?: str
 }
 
 type Reply = { status?: number; body: unknown }
+/** What a quiet company answers when a test names nothing else: no roles declared, no kind of work, no endpoint. */
+function quiet(method: string, url: string): Reply | undefined {
+  if (method !== 'GET') return undefined
+  if (/\/plugins\/[^/]+\/roles$/.test(url)) return { body: ok({ pluginId: 'x', label: 'x', roles: [], overrides: [], history: [] }) }
+  if (url.endsWith('/outside-work-routes')) return { body: ok({ routes: [] }) }
+  return undefined
+}
 function stubApi(caps: Capabilities, extra: Record<string, Reply | ((call: Call) => Reply)> = {}, practice = false, plugins: PluginListItem[] = [item]) {
   const routes = {
     ...companyRoutes(caps),
@@ -183,7 +190,7 @@ function stubApi(caps: Capabilities, extra: Record<string, Reply | ((call: Call)
     const method = init?.method ?? 'GET'
     const call: Call = { method, url, headers: {}, body: typeof init?.body === 'string' ? JSON.parse(init.body) : undefined }
     calls.push(call)
-    const route = routes[`${method} ${url}`]
+    const route = routes[`${method} ${url}`] ?? quiet(method, url)
     const reply = !route ? { status: 404, body: { error: `no fixture for ${method} ${url}` } } : typeof route === 'function' ? route(call) : route
     return new Response(JSON.stringify(reply.body), { status: reply.status ?? 200, headers: { 'Content-Type': 'application/json' } })
   }))
@@ -582,6 +589,50 @@ describe('a connector\'s own key, on its page (管理画面の整理 段2)', () 
   })
 })
 
+describe('動くまでの準備 (管理画面の整理 段4, the approved mock)', () => {
+  it('a business: n / m, the one next step with its place, the rest folded; the stopped line said once, inside', async () => {
+    // HubSpot is installed with its key chosen but off, nobody named to read it (a relay connector): 読める人 is next.
+    stubApi(ownerCapabilities, {}, false, [item, salesItem])
+    renderInCompany(<BusinessDetailPage pluginId="corporate-sales" />)
+    const setup = await screen.findByRole('region', { name: '動くまでの準備' })
+    await waitFor(() => expect(setup.querySelector('[data-next-step]')?.getAttribute('data-next-step')).toBe('connector-readers'))
+    expect(within(setup).getByRole('link', { name: /つなぎ先で決める/ })).toHaveAttribute('href', `/companies/${COMPANY_ID}/integrations/hubspot?tab=readers`)
+    expect(within(setup).getByLabelText(/^\d+ \/ \d+ 済み$/)).toBeInTheDocument()
+    expect(within(setup).getByText('済みの準備')).toBeInTheDocument()
+    expect(setup.querySelector('[data-setup-row="connector-on"]')?.getAttribute('data-state')).toBe('waiting')
+    expect(screen.getByRole('region', { name: 'いまの動き' })).toBeInTheDocument()
+    expect(screen.getByRole('region', { name: '使うつなぎ先' })).toBeInTheDocument()
+  })
+
+  it('a fact that could not be read is never taken as 「not set」: the card says so and offers to read again', async () => {
+    stubApi(ownerCapabilities, { [`GET ${base}/broker`]: { status: 500, body: { error: 'x' } } }, false, [item, salesItem])
+    renderInCompany(<BusinessDetailPage pluginId="corporate-sales" />)
+    expect(await screen.findByRole('button', { name: /再読み込み/ })).toBeInTheDocument()
+    expect(screen.queryByRole('region', { name: '動くまでの準備' })).toBeNull()
+  })
+
+  it('a connector: 使えるまでの準備, and 鍵と接続 carries the count of what is left there', async () => {
+    const noKey: PluginListItem = { ...item, install: { ...item.install!, keyId: null } }
+    stubApi(ownerCapabilities, { [`GET ${base}/plugins/hubspot`]: { body: ok({ ...detail, plugin: noKey }) } }, false, [noKey, salesItem])
+    renderInCompany(<ConnectorDetailPage pluginId="hubspot" />)
+    const setup = await screen.findByRole('region', { name: '使えるまでの準備' })
+    await waitFor(() => expect(setup.querySelector('[data-next-step]')?.getAttribute('data-next-step')).toBe('connector-key'))
+    expect(within(screen.getByRole('navigation', { name: 'タブ' })).getByRole('link', { name: '鍵と接続 1' })).toBeInTheDocument()
+  })
+
+  it('the lists say each one\'s 準備 n / m, and ホーム names the businesses with setup left', async () => {
+    stubApi(ownerCapabilities, {}, false, [item, salesItem])
+    const list = renderInCompany(<BusinessListPage />)
+    const row = (await screen.findByRole('link', { name: '法人営業 を開く' })).closest('tr')!
+    await waitFor(() => expect(within(row).getByLabelText(/^準備 \d+ \/ \d+ 済み$/)).toBeInTheDocument())
+    list.unmount()
+    renderInCompany(<BusinessesLeftCard />)
+    const card = await screen.findByRole('region', { name: '準備が残っている業務' })
+    expect(within(card).getByText('次にやること：つなぎ先「HubSpot」をオンにする')).toBeInTheDocument()
+    expect(within(card).getByRole('link', { name: '法人営業 を開く' })).toHaveAttribute('href', `/companies/${COMPANY_ID}/business/corporate-sales`)
+  })
+})
+
 describe('役割 of a business (plan C3)', () => {
   const roles = (userIds: string[]) => ok({
     pluginId: 'corporate-sales', label: '法人営業',
@@ -716,7 +767,7 @@ describe('a business names its own outside service, and shows a mapping and an i
     const overview = renderInCompany(<BusinessDetailPage pluginId="sample-portal-care" />)
     const page = await pageOf()
     expect(within(page).getByText('外のサービス「見本のポータル」を使う業務です')).toBeInTheDocument()
-    expect(within(page).getByText('見本のポータル とつながっています。')).toBeInTheDocument()
+    expect(await within(page).findByText('見本のポータル とつながっています。')).toBeInTheDocument()
     expect(tabNames()).not.toContain('読み替え表')
     expect(within(page).queryByRole('button', { name: '取り込む' })).toBeNull()
     for (const word of ['HubSpot', '取り込み', '書き戻し', '案件や顧客', 'プラグイン', 'オントロジー', '型']) expect(page.textContent).not.toContain(word)
@@ -736,7 +787,7 @@ describe('a business names its own outside service, and shows a mapping and an i
     nav.search = 'tab=overview'
     renderInCompany(<BusinessDetailPage pluginId="sample-portal-care" />)
     const page = await pageOf()
-    expect(within(page).getAllByText('見本のポータル を読むには、「見本のポータル」（1.0.0 以上）も使い始めて、オンにしてください。').length).toBeGreaterThan(0)
+    expect((await within(page).findAllByText('見本のポータル を読むには、「見本のポータル」（1.0.0 以上）も使い始めて、オンにしてください。')).length).toBeGreaterThan(0)
     expect(within(page).getByRole('button', { name: '使い始める' })).toBeInTheDocument()
     expect(page.textContent).not.toContain('取り込み')
   })
