@@ -1187,8 +1187,9 @@ Files, research, Skills and browser work go from とまり to an ordinary consul
   claimed within 2 minutes goes back to waiting; one whose AI never worked within 2 minutes is `failed` (as 「AI の番」
   gives up), **its running turn is stopped** (`stopWork` → the chat turns' `abort`, reason `handoff-given-up`) and it
   stays followed as `givenUp`, holding its slot and folder for another 2 minutes and until it is not seen working: a late
-  start (the PC woke up) is stopped again and never makes more than `running` work at once; its record stays
-  「止まりました」. After that it is no longer followed (`forget`): what its consultation does is the member's (they may go
+  start (the PC woke up) is stopped — once: a turn after that is the member's own (they may go on in it, as the stop's
+  sentence says) and is never stopped by the queue (Codex review) — and never makes more than `running` work at once;
+  its record stays 「止まりました」. After that it is no longer followed (`forget`): what its consultation does is the member's (they may go
   on in it). Test 「a late start (the PC woke up)…」 (mutation-checked). The folder is the AI's word (a scheduling hint,
   not a write limit). The words to send are in memory only (after a restart a waiting one did not start, T1).
 - **For whom.** The turn's tool takes the handle (`forSignedIn`) when the turn's tools are made; every write goes through

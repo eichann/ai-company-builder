@@ -14,7 +14,8 @@
 //   step, so two calls about one 件 at the same time never both start (the tool no longer decides it across an await).
 // - **Giving up stops the work** (§5): a start whose AI never worked within 2 minutes is 「止まりました」, its running turn
 //   is stopped (`stopWork`, the stop the chat's own uses), and it keeps its slot for another 2 minutes — a late start
-//   (the PC woke up) is stopped again and never makes more than `running` work at once.
+//   (the PC woke up) is stopped (once: a turn after that is the member's own) and never makes more than `running` work
+//   at once.
 // - **For whom it started.** Every write goes through the handle taken when the request came (`forSignedIn`); once the
 //   sign-in changed it refuses and this run stops following that request. A request left 'working' or 'queued' by a run
 //   or sign-in that is gone is read again as T1's restart rule says (`tomariAfterRestart`): it never goes on by itself.
@@ -49,9 +50,9 @@ export interface TomariHandoffsDeps {
   every?: (ms: number, fn: () => void) => () => void
   /**
    * Stops the running turn of a consultation (the chat's stop, `chat-turns` `abort`): a start given up on whose AI
-   * begins late. Absent: nothing is stopped (the slot is still held while it is given up on).
+   * begins late. Returns how many turns it stopped. Absent: nothing is stopped (the slot is still held while given up on).
    */
-  stopWork?: (companyId: string, conversationId: string) => void
+  stopWork?: (companyId: string, conversationId: string) => number
 }
 
 /** How often the queue's clock looks (claims not taken, starts that never worked, a day's wait). */
@@ -112,6 +113,11 @@ interface Job {
   /** Why it waits (when `waiting`), as the queue last decided. */
   wait: TomariHandoffWait | null
   givenUpAt: number
+  /**
+   * The late turn of a start given up on was stopped (once only): a turn after it is the member's own (they may go on
+   * in the consultation, as its line says) and is never stopped by the queue.
+   */
+  lateStopped: boolean
   /** The tab's conversation, once claimed. */
   conversationId: string | null
   startId: string | null
@@ -241,7 +247,7 @@ export function createTomariHandoffs(deps: TomariHandoffsDeps) {
     if (job.phase === 'givenUp') {
       if (status !== 'closed') {
         if (job.live) job.live = { ...job.live, last: status }
-        if (status.state === 'working' || (status.state === 'needs-you' && closeStopsTheAI(status))) stopWorkOf(job)
+        if (!job.lateStopped && (status.state === 'working' || (status.state === 'needs-you' && closeStopsTheAI(status)))) job.lateStopped = stopWorkOf(job)
       }
       pump()
       return
@@ -347,7 +353,7 @@ export function createTomariHandoffs(deps: TomariHandoffsDeps) {
       const job: Job = {
         requestId: input.requestId, handle, title: input.title, message: input.message, folder: input.folder,
         ...(topicRecordId ? { topicRecordId } : {}),
-        queuedAt: t, phase: 'waiting', wait: null, givenUpAt: 0, conversationId: null, startId: null, offeredAt: 0, openedAt: 0, live: null, lastWriteAt: t,
+        queuedAt: t, phase: 'waiting', wait: null, givenUpAt: 0, lateStopped: false, conversationId: null, startId: null, offeredAt: 0, openedAt: 0, live: null, lastWriteAt: t,
       }
       jobs.set(keyOf(handle, input.requestId), job)
       pump()
@@ -401,7 +407,7 @@ export function createTomariHandoffs(deps: TomariHandoffsDeps) {
       } else if (job.phase === 'open' && job.live && !job.live.sawWorking && job.live.facts.status === 'working' && t - job.openedAt >= TOMARI_HANDOFF_LIMITS.startMs) {
         // Given up on, like 「AI の番」's start: stopped, its work stopped too, and its slot held a while longer.
         const before = job.live.facts
-        stopWorkOf(job)
+        job.lateStopped = stopWorkOf(job)
         if (!record(job, { status: 'failed', resultSeen: before.resultSeen }, before)) {
           // Not followed any more (its sign-in went): its work was stopped all the same.
           log.warn('[tomari] a handoff that never started could not be recorded')
@@ -425,9 +431,10 @@ export function createTomariHandoffs(deps: TomariHandoffsDeps) {
     return !!last && (last.state === 'working' || (last.state === 'needs-you' && closeStopsTheAI(last)))
   }
 
-  function stopWorkOf(job: Job): void {
-    if (!job.conversationId || !deps.stopWork) return
-    try { deps.stopWork(job.handle.companyId, job.conversationId) } catch { log.warn('[tomari] a handoff\'s work could not be stopped') }
+  /** Stops the job's running turn; whether one was stopped. */
+  function stopWorkOf(job: Job): boolean {
+    if (!job.conversationId || !deps.stopWork) return false
+    try { return deps.stopWork(job.handle.companyId, job.conversationId) > 0 } catch { log.warn('[tomari] a handoff\'s work could not be stopped'); return false }
   }
 }
 

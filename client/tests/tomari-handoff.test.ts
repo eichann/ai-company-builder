@@ -63,11 +63,12 @@ function world() {
     forget: () => {},
   }
   let ids = 0
-  /** The conversations whose running turn the queue stopped. */
+  /** The conversations whose running turn the queue stopped, and those with a turn running (the chat's turns). */
   const stopped: string[] = []
-  const handoffs = createTomariHandoffs({ store, starts, now: () => clock, newId: () => `sess-placeholder-${++ids}`, log: { warn: () => {} }, stopWork: (_c, id) => { stopped.push(id) } })
+  const running = new Set<string>()
+  const handoffs = createTomariHandoffs({ store, starts, now: () => clock, newId: () => `sess-placeholder-${++ids}`, log: { warn: () => {} }, stopWork: (_c, id) => { stopped.push(id); return running.has(id) ? 1 : 0 } })
   return {
-    store, handoffs, offered, stopped,
+    store, handoffs, offered, stopped, running,
     handle: () => store.forSignedIn('co1')!,
     signIn: (u: string) => { user = u; session = [`cookie-${u}`] },
     noWindow: () => { window = false },
@@ -323,6 +324,11 @@ test('a late start (the PC woke up) never makes more than four work at once: it 
   assert.equal(w.offered.length, 4)
   for (const [i, o] of w.offered.slice(1).entries()) { o.owner.claim(`conv-${i + 2}`); o.owner.status(status('working')) }
   // Its AI begins late: stopped again at once, and still counted (no fifth starts).
+  w.running.add('conv-1')
+  w.offered[0].owner.status(status('working'))
+  assert.deepEqual(w.stopped, ['conv-1', 'conv-1'])
+  // The member goes on in it themselves (as its line says): that turn is theirs, never stopped by the queue.
+  w.offered[0].owner.status(status('failed'))
   w.offered[0].owner.status(status('working'))
   assert.deepEqual(w.stopped, ['conv-1', 'conv-1'])
   w.tick(TOMARI_HANDOFF_LIMITS.startMs)
