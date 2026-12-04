@@ -685,7 +685,8 @@ request / status shapes and their checks, `closeStopsTheAI`), the window registr
   `assetFileNames`) and is loaded (into that frame) only when the first mermaid diagram is drawn; `scripts/check-bundle-size.mjs`
   measures it against its own budget and fails on any other file there (`testing.md` "Performance baselines").
   「返事の形」 is stored with the consultation (`replyStyle: 'rich'`, absent = ふつう; a new consultation starts リッチ, `NEW_CONSULTATION_REPLY_STYLE`; saved by the renderer with the
-  draft, `useChatHistory`), read by each request through a ref (`chatRequestBody.ts`), offered only to an agent with
+  draft, `useChatHistory`; とまり's conversation keeps the opposite, `plainReplies` in its conversation.json, so its file from
+  before — which kept no choice — reads as リッチ: `tests/tomari-session.test.ts` 「返事の形」), read by each request through a ref (`chatRequestBody.ts`), offered only to an agent with
   `capabilities.richReplies` (Claude Code, Codex), and may change while a turn runs (it is for the next message).
   Tests: `src/features/chat/diagrams.test.ts` (which blocks are diagrams; directives removed),
   `tests/ui/chat-diagrams.spec.ts` (drawn as pictures and mermaid loaded only then; a planted SVG and mermaid run nothing,

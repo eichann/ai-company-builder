@@ -117,8 +117,13 @@ try {
   // classic one, which the older specs were written for (the manual's scenes pass ?frame=destinations); ?keep=1 keeps what was switched.
   const frame = params.get('frame')
   if (frame) localStorage.setItem('appFrame', frame)
+  // ?decide=…: the new 受け箱 (on by default in the app, newInboxSwitch.ts); without it a page that starts empty keeps
+  // today's 受け箱, which the older specs were written for (as 使わない chosen).
   if (params.get('decide')) localStorage.setItem('newInbox:demo', 'on')
-  else if (params.get('keep') !== '1' && localStorage.getItem('appFrame') === null) localStorage.setItem('appFrame', 'classic')
+  else if (params.get('keep') !== '1') {
+    localStorage.setItem('newInbox:demo', 'off')
+    if (localStorage.getItem('appFrame') === null) localStorage.setItem('appFrame', 'classic')
+  }
 } catch { /* preview only */ }
 // The one-time AI action log notice only with ?notice=1 (it would cover the chat in the other specs).
 if (params.get('notice') !== '1') markAgentLogNoticeSeen('u_me')

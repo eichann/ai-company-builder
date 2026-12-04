@@ -659,9 +659,10 @@ The classic frame is unchanged (the bottom panel, the card beside the list). In 
 src/app/ imports the new 受け箱…」): it uses today's parts as AppShell hands them in, none of them knows it, so it comes off in
 one piece.
 
-- **The switch** (`newInboxSwitch.ts`): per company, **on this PC only** (localStorage `newInbox:<company id>` = `on`; anything
-  else, unreadable storage = off), one item in あなたの丸 → 「表示・言語」 「新しい受け箱 使う／使わない」, offered in the destination
-  frame only. Off (the default), or the classic frame: today's screens exactly. Nothing goes to the server.
+- **The switch** (`newInboxSwitch.ts`): per company, **on this PC only** (localStorage `newInbox:<company id>`: `off` = the
+  member chose 使わない; nothing saved, anything else or unreadable storage = on — **on by default**, owner 2026-12-04; a 使わない
+  saved before that was a removed key, so it reads as on again), one item in あなたの丸 → 「表示・言語」 「新しい受け箱 使う／使わない」,
+  offered in the destination frame only. Off, or the classic frame: today's screens exactly. Nothing goes to the server.
 - **On** = the switch, the destination frame, and a server that has 決めること for the member (`DecideSlot.on`). Then 受け箱's
   place (its mark: 決めること's count) draws `components/DecideInbox.tsx`, two tabs:
   - **「決めること」**: the server's `GET /me/decide` (`decide-list.md`), one line a row — the kind's icon (⑦ stopped: red),
