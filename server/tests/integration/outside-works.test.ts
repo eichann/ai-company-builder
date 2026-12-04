@@ -1193,6 +1193,15 @@ describe('the handover: an ordered list, the next one may take an untaken work a
     expect((await claim(C, late)).body.code).toBe('WORK_DRAFT_WAIT_OVER')
     await works().routeEvents(CO)
     expect(row(late)).toMatchObject({ who: 'ow-holder', rank: null, state: 'needs_person', stop_code: 'DRAFT_WAIT_OVER' })
+    // The first away today: an untaken work past the wait goes to the first who counts now, at their rank.
+    const away = await listed('T-ho-late-away')
+    const today = new Date(Date.now() + 9 * 3_600_000).toISOString().slice(0, 10)
+    db.prepare(`INSERT INTO member_absences (company_id, id, user_id, from_day, until_day, delegate_id, set_by, set_at) VALUES (?, 'abs-ho2', 'ow-holder', ?, ?, 'ow-other', 'ow-owner', ?)`)
+      .run(CO, today, today, new Date().toISOString())
+    vi.setSystemTime(Date.now() + 31 * MIN)
+    await works().routeEvents(CO)
+    db.prepare("DELETE FROM member_absences WHERE company_id = ? AND id = 'abs-ho2'").run(CO)
+    expect(row(away)).toMatchObject({ who: 'ow-b', rank: 2, state: 'needs_person', stop_code: 'DRAFT_WAIT_OVER' })
   })
 
   it('the table refuses any other change of who is responsible: a taken work, a work with one member, a wrong rank', async () => {

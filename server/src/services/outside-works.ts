@@ -237,8 +237,30 @@ export function createOutsideWorks(deps: OutsideWorkDeps) {
 
   /** An event's work whose draft's wait is over (made `OUTSIDE_WORK_DRAFT_WAIT_MS` ago or more). A person's work never. */
   const draftWaitOver = (w: OutsideWorkRow) => w.eventId !== null && clock.nowMs() - Date.parse(w.createdAt) >= OUTSIDE_WORK_DRAFT_WAIT_MS
-  /** Its draft did not come in time. */
-  const giveUp = (companyId: string, workId: string) => toPerson(companyId, workId, DRAFT_WAIT_CODE)
+  /**
+   * Its draft did not come in time. An untaken work of the handover goes to the first candidate who counts now (not
+   * absent today, still allowed — owner decision 2026-12-04), taken at that rank in the same transaction, so it never
+   * waits with a member who is away; when none counts (or the plugin does not run) it stays with its first candidate.
+   */
+  async function giveUp(companyId: string, workId: string): Promise<void> {
+    const store = companyData.forCompany(companyId).outsideWorks
+    const w = store.work(workId)
+    let to: { userId: string; rank: number } | null = null
+    if (w && untaken(w) && w.state === 'open') {
+      const active = await plugins.active(companyId, w.pluginId)
+      const kind = active.ok ? own(active.plugin.manifest.works, w.work) : undefined
+      if (active.ok && kind) {
+        const counts = eligibleNow(companyId, w, active.plugin.manifest, kind)
+        const i = (w.candidates ?? []).findIndex(counts)
+        if (i > 0) to = { userId: (w.candidates ?? [])[i], rank: i + 1 }
+      }
+    }
+    transactions.run(() => {
+      const now = store.work(workId)
+      if (to && now && untaken(now) && now.state === 'open') store.take(workId, to.userId, to.rank, clock.now())
+      toPerson(companyId, workId, DRAFT_WAIT_CODE)
+    })
+  }
   const DRAFT_WAIT = () => refuse('conflict', '届いてから30分のうちに下書きができなかったため、人に回しました', { code: 'WORK_DRAFT_WAIT_OVER' })
 
   /**
@@ -305,12 +327,17 @@ export function createOutsideWorks(deps: OutsideWorkDeps) {
    * and still allowed the kind's read as a person and as their AI. `shared/core/outside-work-handover.ts` decides.
    */
   function takeAsk(companyId: string, w: OutsideWorkRow, me: string, manifest: PluginManifest, kind: PluginWork): { may: boolean; rank: number | null } {
-    const today = companyNow(clock.nowMs(), DEFAULT_COMPANY_TIME_ZONE).slice(0, 10)
-    const away = delegation(companyData.forCompany(companyId).tasks.absencesFrom(today), today)
     return mayTakeOutsideWork({
       candidates: w.candidates ?? [], createdAtMs: Date.parse(w.createdAt), handoverMinutes: w.handoverMinutes ?? OUTSIDE_WORK_HANDOVER_DEFAULT_MINUTES,
-      eligible: u => away.coverOf(u) === null && responsibleAllowed(companyId, w.pluginId, manifest, kind, u), me, nowMs: clock.nowMs(),
+      eligible: eligibleNow(companyId, w, manifest, kind), me, nowMs: clock.nowMs(),
     })
+  }
+
+  /** Whether a candidate counts now: not absent today (the company day of now), still allowed the kind's read. */
+  function eligibleNow(companyId: string, w: OutsideWorkRow, manifest: PluginManifest, kind: PluginWork): (userId: string) => boolean {
+    const today = companyNow(clock.nowMs(), DEFAULT_COMPANY_TIME_ZONE).slice(0, 10)
+    const away = delegation(companyData.forCompany(companyId).tasks.absencesFrom(today), today)
+    return u => away.coverOf(u) === null && responsibleAllowed(companyId, w.pluginId, manifest, kind, u)
   }
 
   /**
@@ -357,7 +384,7 @@ export function createOutsideWorks(deps: OutsideWorkDeps) {
       // Its run left past the time limit (the PC closed in the middle): the work goes to a person, never run again.
       // Past the draft's wait: no run starts (the sweep would hand it to a person anyway; a claim right after must not slip in).
       if (draftWaitOver(found.w)) {
-        giveUp(member.companyId, subject.id)
+        await giveUp(member.companyId, subject.id)
         return DRAFT_WAIT()
       }
       const left = companyData.forCompany(member.companyId).aiRuns.runsOf({ kind: 'outside-work', id: subject.id }).find(r => r.closedAt === null)
@@ -544,7 +571,7 @@ export function createOutsideWorks(deps: OutsideWorkDeps) {
       // Past the draft's wait, a new draft is not sent (a person may be writing it now); a write already stored for this
       // attempt is settled as before (looked up, or the very same inputs after a 429), never left half-way.
       if (!existing && draftWaitOver(w)) {
-        giveUp(member.companyId, w.id)
+        await giveUp(member.companyId, w.id)
         return DRAFT_WAIT()
       }
       const version = existing?.version ?? w.seenVersion
@@ -751,7 +778,7 @@ export function createOutsideWorks(deps: OutsideWorkDeps) {
       for (const w of store.overdueRunWorks(new Date(clock.nowMs() - OUTSIDE_WORK_RUN_LIMIT_MS).toISOString(), LIST_LIMIT)) endForTime(companyId, w.id)
       // A work whose draft's wait is over goes to a person (owner decision 2026-12-03: 30 minutes, the safe side).
       const waitedSince = new Date(clock.nowMs() - OUTSIDE_WORK_DRAFT_WAIT_MS).toISOString()
-      for (const w of store.lateEventWorks(waitedSince, false, LIST_LIMIT)) giveUp(companyId, w.id)
+      for (const w of store.lateEventWorks(waitedSince, false, LIST_LIMIT)) await giveUp(companyId, w.id)
       // One whose draft was being sent when a server stopped (no request of this process sends it): looked up by its
       // key, never sent again — applied → drafted, anything else → a person (`unknown-result`).
       for (const w of store.lateEventWorks(waitedSince, true, LIST_LIMIT)) {
