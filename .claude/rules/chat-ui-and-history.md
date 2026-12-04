@@ -525,7 +525,11 @@ request / status shapes and their checks, `closeStopsTheAI`), the window registr
   same mark in its id, `relay-<from>-<id>` (`relayMessageId`). An older app rebuilds a message from its id and the fields
   it knows, so its re-save drops the field but keeps the id: `relayMarkOf` reads the field only when it agrees with the
   id, else the id alone (and the restored message is `appSent` again); the history store drops a field the id
-  contradicts on save. Test: `client/tests/relay.test.ts` 「the history keeps the mark…」 (mutation-checked).
+  contradicts on save. Test: `client/tests/relay.test.ts` 「the history keeps the mark…」 (mutation-checked). Whose
+  words they are is read from the frame the app put on the text (`relayPartsOf`, the text every version keeps):
+  「とまりが伝えました（あなたの頼み）」 for the member's own words, 「とまりが伝えました（とまりの言葉）」 with 「元になったあなたの
+  言葉」 and the quoted text apart for とまり's wording (D-O8); an older app shows the latter's whole framed text under its
+  own label. Test: `tests/ui/tomari-relay-card.spec.ts` 「とまり's own wording arrives as…」.
 - A message stores its tool calls only as `[Tool: name]` text (plus `toolLines`, see 「Tool rows」); what must survive a restart is a
   record next to `content`: `choicePrompts`, `steerInstructions` (both with `at`),
   `consultationReferences`, `droppedRecords` (records dropped on the input that went with it,
