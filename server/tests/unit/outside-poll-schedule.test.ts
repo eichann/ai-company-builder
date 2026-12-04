@@ -21,6 +21,17 @@ describe('pickDuePolls', () => {
     expect(pickDuePolls(polls, now, 10).map(p => p.key)).toEqual(['c', 'b', 'd'])
   })
 
+  it('a poll whose every matches the tick runs at every tick, though its last run was stamped a little after its tick began', () => {
+    let now = Date.UTC(2026, 11, 3, 12)
+    let last: string | null = null
+    let runs = 0
+    for (let tick = 0; tick < 6; tick++) {
+      if (pickDuePolls([{ key: 'a', poll: 'a', lastPolledAt: last, everyMinutes: 5 }], now, 1).length > 0) { last = at(now + 150); runs++ }
+      now += TICK
+    }
+    expect(runs).toBe(6)
+  })
+
   it('a cap of 2 with two fast polls never starves a third: each runs within a few ticks, every time', () => {
     let now = Date.UTC(2026, 11, 3, 12)
     const last: Record<string, string | null> = { a: null, b: null, c: null }
