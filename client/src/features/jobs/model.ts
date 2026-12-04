@@ -1,6 +1,6 @@
 // 「定期の仕事」 in the app: what a message says after the member's act, from the job as the server answers
 // after it (it may still not run: paused, the company's stop; a PC job runs only while the app is open).
-import { isSetWatchDefinition, setWatchOffer, type MyJob, type MyJobOccurrence } from '../../../shared/jobs'
+import { isSetWatchDefinition, setWatchOffer, type MyJob, type MyJobOccurrence, type MyOutsideWork } from '../../../shared/jobs'
 import { SET_WATCH_READ_SKILLS_MAX, jobProposalStateLine, jobProposalStateWord, type SetWatchChoice, type SetWatchSkill } from '../../../shared/job-proposals'
 import type { JobProposalView } from '../../../../shared/types/job-proposals'
 import { JOB_SET_WATCH_OPENED, isRecordTrigger, isSetTrigger, type JobDefinition, type JobSetTrigger } from '../../../../shared/core/jobs'
@@ -209,4 +209,21 @@ export function setWatchChoiceOf(pick: SetWatchPick, skills: readonly SetWatchSk
     skill: { place: run.place, skill: run.skill },
     readSkills: (reads as SetWatchSkill[]).map(r => ({ place: r.place, skill: r.skill })),
   }
+}
+
+/** How long a drafted outside work stays under 決めること (its draft waits for a person to send it, outside). */
+export const OUTSIDE_WORK_DRAFTED_SHOWN_MS = 24 * 60 * 60 * 1000
+
+/**
+ * The outside works 決めること shows (usability memo 67): the ones still moving or waiting for a person — the AI reads or
+ * writes (`open`), it stopped or handed it over (`stopped`, `needs_person`: 「片付ける」 is there) — and a draft made in the
+ * last day. Finished ones (`closed`, an older draft) stay in 設定 → 定期の仕事 only. An unknown state counts as moving.
+ */
+export function outsideWorksInMotion(works: readonly MyOutsideWork[], nowMs: number): MyOutsideWork[] {
+  return works.filter(w => {
+    if (w.state === 'closed') return false
+    if (w.state !== 'drafted') return true
+    const at = Date.parse(w.updatedAt)
+    return Number.isFinite(at) && nowMs - at < OUTSIDE_WORK_DRAFTED_SHOWN_MS
+  })
 }

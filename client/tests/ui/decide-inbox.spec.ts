@@ -305,3 +305,15 @@ test('「AI が済ませたもの」 is not there with the switch off, nor on a 
   await expect(page.locator('[data-ai-done]')).toHaveCount(0)
   await expect(page.locator('[data-inbox-place="inbox"]')).toBeVisible()
 })
+
+test('決めること shows the member\'s outside works still moving or waiting for a person, never a finished one (memo 67)', async ({ page }) => {
+  const state = await openPreview(page, 'skill-layout', { frame: 'destinations', inbox: '1', decide: '1', outside: '1' })
+  await inboxPlace(page).click()
+  const works = decideList(page).getByRole('region', { name: '外から届いた仕事' })
+  await expect(works.locator('li')).toHaveCount(2)
+  await expect(works).toContainText('T-101')
+  await expect(works).toContainText('AI が途中で止まりました')
+  await expect(works).not.toContainText('T-103')
+  await expect(works.getByRole('button', { name: '片付ける' })).toHaveCount(1)
+  expectNoPageErrors(state)
+})

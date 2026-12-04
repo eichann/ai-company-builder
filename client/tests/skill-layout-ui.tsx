@@ -731,8 +731,15 @@ if (params.get('decide')) {
   const aiDoneRead = () => aiDoneStateOf(params.get('aidone') === 'old' || mode === 'old'
     ? { status: 404, json: { code: 'NOT_FOUND' } }
     : { status: 200, json: { data: { available: true, items: aiDoneItems, total: aiDoneItems.length, days: 7, checkedAt: at } } })
+  // ?outside=1: the member's outside works (usability memo 67) — one the AI is on, one for a person, one finished.
+  const outsideWorks = params.get('outside') ? [
+    { id: 'ow-moving01', label: '返事の下書き', subject: 'T-101', state: 'open', status: '読んでから下書きを作ります', startedBy: 'event' as const, updatedAt: at, closable: false },
+    { id: 'ow-person01', label: '返事の下書き', subject: 'T-102', state: 'needs_person', status: 'AI が途中で止まりました。人が確かめてください', startedBy: 'event' as const, updatedAt: at, closable: true },
+    { id: 'ow-closed01', label: '返事の下書き', subject: 'T-103', state: 'closed', status: '片付けました', startedBy: 'event' as const, updatedAt: at, closable: false },
+  ] : []
   const actOnTask = api.actOnTask
   Object.assign(api, {
+    ...(params.get('outside') ? { getMyOutsideWorks: async () => ({ success: true as const, works: outsideWorks }) } : {}),
     watchDecide: async (companyId: string | null) => { record('watchDecide', [companyId]) },
     getDecideState: async () => { if (holding) await new Promise<void>(r => held.push(r)); return state },
     onDecideChanged: changed.subscribe,
