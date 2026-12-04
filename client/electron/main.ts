@@ -144,6 +144,7 @@ import { createTomariRelay } from './features/tomari/relay'
 import { createTomariHandoffs } from './features/tomari/handoff'
 import { createTomariMade } from './features/tomari/made'
 import { notDownloadedFolders } from './sync/not-downloaded'
+import { readPrivateScopesCache } from './sync/private-folders'
 import { createTomariDesktop, createTomariOnScreen, fileTomariNotifiedStore } from './features/tomari/desktop'
 import { createTomariReview } from './features/tomari/review'
 import { registerTomariReviewIpc } from './features/tomari/review-ipc'
@@ -927,14 +928,21 @@ const tomariRelay = createTomariRelay({
 })
 // What handed consultations made (stage 2b): recorded by the app when it happens (the chat's new files, the Drive tool's
 // puts), checked again (company folder, links, left out, private folders read now) whenever shown or opened.
-let tomariPrivateReads: Pick<PrivateFolderGuards, 'readable' | 'refreshReadable'> | null = null
+let tomariPrivateReads: Pick<PrivateFolderGuards, 'readableFresh'> | null = null
 const tomariMade = createTomariMade({
   store: tomariStore, shown: companyId => tomariGate.shown(companyId),
-  // The private folders the member reads now (set once those guards are made below; until then: not known).
-  readable: companyId => tomariPrivateReads?.readable(companyId),
-  refreshReadable: async companyId => { await tomariPrivateReads?.refreshReadable(companyId, 2_000) },
+  // The private folders the member reads now: the server's answer got now, never an earlier one (set once those guards
+  // are made below; until then: not known).
+  readableNow: async companyId => tomariPrivateReads?.readableFresh(companyId, 3_000),
   notDownloaded: root => notDownloadedFolders(root),
-  companyRoot: root => { const r = allowedRoots.rootOf(root); return r !== null && r === path.resolve(root) ? r : null },
+  // A registered company folder, and this company's own checkout (its private scopes' record names the company; a
+  // working folder without one has no private folders): never another company's folder with this company's records.
+  companyRoot: (companyId, root) => {
+    const r = allowedRoots.rootOf(root)
+    if (r === null || r !== path.resolve(root)) return null
+    const scopes = readPrivateScopesCache(r)
+    return !scopes || scopes.companyId === companyId ? r : null
+  },
   openPath: abs => desktopShell.openPath(abs),
   openCloud: async fileId => { const url = driveFileViewUrl(fileId); if (!url) return false; await desktopShell.openExternal(url); return true },
 })

@@ -22,10 +22,11 @@ export const TOMARI_MADE_APP_KINDS: ReadonlySet<string> = new Set([
 
 /**
  * Kinds opened in the Mac's default app (owner 12/04: pptx, mp4 …): documents and media only. Never an app, an installer,
- * a script, a shortcut to elsewhere (`.webloc`, `.inetloc`, `.fileloc`), a terminal file or a document with macros.
+ * a script, a shortcut to elsewhere (`.webloc`, `.inetloc`, `.fileloc`), a terminal file or a document that may hold
+ * macros (`.xlsm`, `.docm`, `.pptm`, and the older `.doc`, `.xls`, `.ppt`, which can hold them too; Codex review).
  */
 export const TOMARI_MADE_MAC_KINDS: ReadonlySet<string> = new Set([
-  'pptx', 'ppt', 'xlsx', 'xls', 'docx', 'doc', 'key', 'numbers', 'pages', 'm4a', 'mp3', 'wav', 'aac', 'rtf',
+  'pptx', 'xlsx', 'docx', 'key', 'numbers', 'pages', 'm4a', 'mp3', 'wav', 'aac',
 ])
 
 export type TomariMadeOpens = 'app' | 'mac' | null

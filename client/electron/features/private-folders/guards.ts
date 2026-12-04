@@ -27,6 +27,11 @@ export interface PrivateFolderGuards {
   refreshReadable(companyId: string, timeoutMs: number): Promise<void>
   /** The last answer (NFC paths), or undefined (unknown: local reads are not recognised). */
   readable(companyId: string): string[] | undefined
+  /**
+   * The server's answer got now (NFC paths), within `timeoutMs`; undefined when none came (offline, slow, refused) — never
+   * an earlier answer (とまり's 「作ったもの」 names a private folder's file only when the member reads it now).
+   */
+  readableFresh(companyId: string, timeoutMs: number): Promise<string[] | undefined>
   /** Refresh who may change CLAUDE.md / AGENTS.md (role + managed department folders). */
   refreshAuthority(companyId: string, timeoutMs: number): Promise<void>
   authority(companyId: string): InstructionAuthority | undefined
@@ -139,6 +144,17 @@ export function createPrivateFolderGuards({ api, pathChecker }: PrivateFolderGua
       return waitAtMost(pending, timeoutMs)
     },
     readable: companyId => readablePrivateFolders.get(companyId),
+    async readableFresh(companyId, timeoutMs) {
+      let timer: ReturnType<typeof setTimeout> | undefined
+      const late = new Promise<undefined>(resolve => { timer = setTimeout(() => resolve(undefined), timeoutMs) })
+      const asked = api.mine(companyId).then(result => {
+        if (!result.success) return undefined
+        const folders = result.folders.map(f => f.path.normalize('NFC'))
+        readablePrivateFolders.set(companyId, folders)
+        return folders
+      }, () => undefined)
+      return Promise.race([asked, late]).finally(() => clearTimeout(timer))
+    },
     refreshAuthority,
     authority: companyId => instructionAuthority.get(companyId),
     // Private folders as the chat write guard sees them, from the cached

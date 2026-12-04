@@ -49,8 +49,8 @@ function world(options: { readable?: string[] | undefined } = { readable: [] }) 
   const clouds: string[] = []
   let readable = options.readable
   const made = createTomariMade({
-    store, shown: async () => true, readable: () => readable, notDownloaded: () => ['残す'],
-    companyRoot: r => (r === root ? root : null),
+    store, shown: async () => true, readableNow: async () => readable, notDownloaded: () => ['残す'],
+    companyRoot: (companyId, r) => (r === root && companyId === 'co1' ? root : null),
     openPath: async abs => { opened.push(abs); return abs.endsWith('.pptx') ? '' : 'LSOpenURLs failed for /Users/someone/secret' },
     openCloud: async id => { clouds.push(id); return true },
     log: { warn: () => {} },
@@ -123,7 +123,7 @@ test('opening: the app\'s kinds back to the app, the Mac\'s app only for documen
   fs.writeFileSync(path.join(w.root, '営業部', '提案2.docx'), 'x')
   const failed = await w.made.open('co1', w.root, 'req-1', 'f5')
   assert.deepEqual(failed, { ok: false, reason: 'failed' })
-  for (const ext of ['app', 'pkg', 'dmg', 'command', 'terminal', 'webloc', 'inetloc', 'fileloc', 'sh', 'xlsm', 'docm', 'pptm', 'zip']) assert.equal(tomariMadeOpens(`a.${ext}`), null, ext)
+  for (const ext of ['app', 'pkg', 'dmg', 'command', 'terminal', 'webloc', 'inetloc', 'fileloc', 'sh', 'xlsm', 'docm', 'pptm', 'doc', 'xls', 'ppt', 'zip']) assert.equal(tomariMadeOpens(`a.${ext}`), null, ext)
 })
 
 test('the IPC: ids only, the main window only, with the press\'s mark for exactly that item', async () => {
@@ -181,4 +181,18 @@ test('the Drive tool tells a new file it put, never an update or a replay, never
     assert.equal(told.length, expect)
     if (expect) assert.deepEqual(told[0], { fileId: 'drive-file-0001', putId: 'drive-put-1', fromPrivate: false })
   }
+})
+
+test('I18: private folders inside one another — reading the outer one does not name the inner one\'s files; another company\'s folder: nothing', async () => {
+  const w = world({ readable: ['経理'] })
+  fs.mkdirSync(path.join(w.root, '経理', '給与', '.git'), { recursive: true })
+  fs.writeFileSync(path.join(w.root, '経理', '給与', '明細.xlsx'), 'x')
+  w.made.fileMade('co1', 'conv-1', '経理/給与/明細.xlsx')
+  w.made.fileMade('co1', 'conv-1', '経理/給与.xlsx')
+  const shown = (await w.made.shownFor('co1', w.root))['req-1']
+  assert.deepEqual(shown.items.map(i => i.kind === 'file' ? i.path : ''), ['経理/給与.xlsx'])
+  assert.equal(shown.hidden, 1)
+  assert.deepEqual(await w.made.open('co1', w.root, 'req-1', 'f0'), { ok: false, reason: 'not-here' })
+  // The same folder asked for with another company's id: nothing named, nothing opened.
+  assert.deepEqual(await w.made.shownFor('co2', w.root), {})
 })

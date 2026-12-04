@@ -1358,18 +1358,21 @@ Files, research, Skills and browser work go from とまり to an ordinary consul
   `fileCreated`, wrapped in main.ts beside ③'s `madeFiles`) and a Drive put the app's own tool reported done and new
   (`DriveToolsDeps.onPutDone` ← `RecordToolProviderDeps.driveMade`: file id, put id, whether the local file was in a private
   folder — never a name or a link; an update or a replay is not 「作った」). Kept per request in とまり's state file (`made[]`,
-  an additive top-level key; ≤ 50 per request, past it `more` → 「ほかにもあるかもしれません」; it leaves with its request)
+  an additive top-level key; ≤ 50 per request, past it `more` → 「ほかにもあるかもしれません」; a put done later through the card
+  or a check is not listed; it leaves with its request)
   for a consultation とまり handed on only (`features/tomari/made.ts`). **Checked again whenever shown or opened** (I18):
   `tomari:made(companyId, root)` (main window, where とまり is shown) names a company file only when it is in the registered
   company folder as written and where it resolves, with no link on any segment, a regular file, not in a folder left out,
-  and — inside a private folder (a scope repository cloned in the company folder: its own `.git`) — in one the member reads
-  now (the server asked again, ≤ 2 s; unknown → not); otherwise it is counted (「ほかにN件（いま見られない場所のもの）」),
+  and — inside private folders (scope repositories cloned in the company folder: their own `.git`, every one on the way) —
+  each one the member reads now (`readableFresh`: the server's answer got now, ≤ 3 s; none → not, never an earlier answer);
+  the `root` must be a registered company folder whose private scopes' record names this company; otherwise it is counted (「ほかにN件（いま見られない場所のもの）」),
   and one gone from disk is dropped. A Drive file is never named (「Google Drive に置いたファイル」); one put from a private
   folder is counted only. **［開く］** (`tomari:openMade`, ids only — main reads the record again —, with the press's mark for
   `tomariMadeOpenText`): the app's own viewers for `TOMARI_MADE_APP_KINDS` (the path goes back and AppShell opens a tab), the
   Mac's default app (`shell.openPath`) only for `TOMARI_MADE_MAC_KINDS` (documents and media; never an app, installer, script,
   `.command` / `.terminal`, a `.webloc` / `.inetloc` / `.fileloc`, a macro document or an archive), a Drive file's page built
-  from its id (`driveFileViewUrl`, fixed host); an OS error is never handed on. Residual: a file swapped between the check
+  from its id (`driveFileViewUrl`, fixed host); a file opens at the real path it was checked at; an OS error is never
+  handed on. Older Office formats (`.doc`, `.xls`, `.ppt`) may hold macros and are not on the list. Residual: a file swapped between the check
   and the OS opening it (the press, the kinds list and the check right before keep it small). The screen: `TomariMadeList`
   under a row of 「頼んだこと」. Tests: `client/tests/tomari-made.test.ts` (each guard mutation-checked).
 

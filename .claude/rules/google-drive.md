@@ -955,7 +955,7 @@ nothing uploaded again; a receipt within the bound untouched) — mutation-check
 tells the file id, the put id and whether the local file was in a private folder (`privateSource`) — never the name or
 the link. とまり keeps it for the handed consultation's 「作ったもの」 and opens a file's page built from its id only
 (`driveFileViewUrl`: `https://drive.google.com/file/d/<id>/view`, `isDriveId`). A put done later (the card, `unknown` →
-`done`) is not told: the list says 「ほかにもあるかもしれません」 rather than guess. Test: `client/tests/tomari-made.test.ts`.
+`done`) is not told and not listed (the list is 「作ったと分かったもの」, never a guess). Test: `client/tests/tomari-made.test.ts`.
 
 ## Not yet
 

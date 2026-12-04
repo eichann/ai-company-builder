@@ -28,14 +28,15 @@ export interface TomariMadeDeps {
   store: Pick<TomariStore, 'forSignedIn' | 'read'>
   /** T10's gate: nothing is shown or opened where とまり is not shown. */
   shown: (companyId: string) => Promise<boolean>
-  /** The private folders the member reads now (the server's last answer, NFC); undefined: not known. */
-  readable: (companyId: string) => readonly string[] | undefined
-  /** Asks the server again (at most a short wait; a failure keeps the last answer). Absent: the last answer is used. */
-  refreshReadable?: (companyId: string) => Promise<void>
+  /**
+   * The private folders the member reads now, from an answer of the server got just now (NFC); undefined when none came
+   * (offline, slow, refused): an earlier answer is never used here (access may have been taken away since).
+   */
+  readableNow: (companyId: string) => Promise<readonly string[] | undefined>
   /** Folders left out on this PC (company paths), for a company folder. */
   notDownloaded: (root: string) => readonly string[]
-  /** The company folder as a registered root (the allowed roots), else null. */
-  companyRoot: (root: string) => string | null
+  /** The company folder as a registered root that is this company's own checkout, else null. */
+  companyRoot: (companyId: string, root: string) => string | null
   /** The Mac's default app for a file; an error's text when it could not (never handed on). */
   openPath: (absPath: string) => Promise<string>
   /** The connector's page of a cloud file, built from its id; false when the id is not one. */
@@ -67,7 +68,8 @@ export function createTomariMade(deps: TomariMadeDeps) {
     if (notDownloaded.some(f => isSameOrAncestorPath(pathKey(f), pathKey(rel)))) return { ok: false, why: 'not-here' }
     const segs = rel.split('/')
     let at = root
-    let privateFolder: string | null = null
+    /** Every private folder on the way (they may sit in one another): each must be one the member reads now. */
+    const privateFolders: string[] = []
     for (let i = 0; i < segs.length; i++) {
       at = path.join(at, segs[i])
       let st: fs.Stats
@@ -76,21 +78,22 @@ export function createTomariMade(deps: TomariMadeDeps) {
       if (i < segs.length - 1) {
         if (!st.isDirectory()) return { ok: false, why: 'gone' }
         // A private folder is a scope repository cloned inside the company folder: its own `.git`.
-        if (fs.existsSync(path.join(at, '.git'))) privateFolder = segs.slice(0, i + 1).join('/')
+        if (fs.existsSync(path.join(at, '.git'))) privateFolders.push(segs.slice(0, i + 1).join('/'))
       } else if (!st.isFile()) return { ok: false, why: 'not-here' }
     }
-    if (privateFolder !== null && !(readable ?? []).some(f => isSameOrAncestorPath(pathKey(f.normalize('NFC')), pathKey(privateFolder!)))) return { ok: false, why: 'not-here' }
+    const reads = new Set((readable ?? []).map(f => pathKey(f.normalize('NFC'))))
+    if (privateFolders.some(f => !reads.has(pathKey(f)))) return { ok: false, why: 'not-here' }
     try {
       const realRoot = fs.realpathSync.native(root)
       const real = fs.realpathSync.native(at)
       if (real !== realRoot && !real.startsWith(realRoot + path.sep)) return { ok: false, why: 'not-here' }
+      // Opened where it resolved when checked (a name swapped for a link afterwards is not followed).
+      return { ok: true, abs: real }
     } catch { return { ok: false, why: 'gone' } }
-    return { ok: true, abs: at }
   }
 
   async function readableNow(companyId: string): Promise<readonly string[] | undefined> {
-    try { await deps.refreshReadable?.(companyId) } catch { /* the last answer, or unknown */ }
-    try { return deps.readable(companyId) } catch { return undefined }
+    try { return await deps.readableNow(companyId) } catch { return undefined }
   }
 
   return {
@@ -98,10 +101,8 @@ export function createTomariMade(deps: TomariMadeDeps) {
     fileMade(companyId: string, conversationId: string, companyPath: string): void {
       const at = requestOf(companyId, conversationId)
       if (!at) return
-      if (!at.handle.updateMade(at.requestId, prev => tomariMadeWithFile(prev, at.requestId, companyPath))) {
-        // Not kept (not written, or nothing new): a write that failed is said as 「ほかにもあるかもしれません」 next time it can.
-        log.warn('[tomari] a made file was not recorded (or was known)')
-      }
+      // Nothing new (known already) or not written: either way the list says only what it holds (「作ったと分かったもの」).
+      at.handle.updateMade(at.requestId, prev => tomariMadeWithFile(prev, at.requestId, companyPath))
     },
 
     /** The app's own cloud tool put a file for `conversationId`, done (never an update of one it put before). */
@@ -112,7 +113,7 @@ export function createTomariMade(deps: TomariMadeDeps) {
 
     /** What each request made, as it may be shown now (I18), for the company folder `root` the screen has open. */
     async shownFor(companyId: string, root: string): Promise<Record<string, TomariMadeShown>> {
-      const companyRoot = deps.companyRoot(root)
+      const companyRoot = deps.companyRoot(companyId, root)
       const view = deps.store.read(companyId)
       if (!view || view.state.made.length === 0) return {}
       const readable = await readableNow(companyId)
@@ -150,7 +151,7 @@ export function createTomariMade(deps: TomariMadeDeps) {
       }
       const index = /^f(\d{1,3})$/.exec(itemId)
       const file = index ? entry.files[Number(index[1])] : undefined
-      const companyRoot = deps.companyRoot(root)
+      const companyRoot = deps.companyRoot(companyId, root)
       if (!file || !companyRoot) return { ok: false, reason: file ? 'not-here' : 'gone' }
       const opens = tomariMadeOpens(file)
       if (!opens) return { ok: false, reason: 'kind' }
