@@ -25,7 +25,7 @@ import { readCliVersionOutput } from './agents/codex-version'
 import { killAgentProcess, spawnAgentProcess } from './agents/process'
 import { createClaudeCli } from './services/claude-cli'
 import { createClaudeSignIn } from './services/claude-sign-in'
-import { createAppPages, createBroadcastPort, createChatWindowHost, createMainWindowHost, createMessageBoxHost, desktopShell, guardEverySession, receiveAppLinks, secretBox, registerLocalFileScheme, serveLocalFiles } from './electron-adapter'
+import { closeAppSessionExits, createAppPages, createBroadcastPort, createChatWindowHost, createMainWindowHost, createMessageBoxHost, desktopShell, guardEverySession, receiveAppLinks, secretBox, registerLocalFileScheme, serveLocalFiles } from './electron-adapter'
 import { createDocViewShell, createDrivePlayerShell } from './doc-view'
 import { createDocFrames } from './features/doc-frames/protocol'
 import { createDocViews } from './features/doc-frames/views'
@@ -150,7 +150,7 @@ import { tomariAgentRefusal } from '../shared/tomari-tools'
 import { AGENTS } from '../shared/agents/registry'
 // lane B ▲
 // lane C ▼
-import { createBrowserWindowShell } from './browser-window'
+import { createBrowserWindowShell, startRefusingProxy } from './browser-window'
 import { createBrowserController } from './features/browser/controller'
 import { createKeptLogins, turnEnclosesKeptLogins } from './features/browser/kept-logins'
 import { sandboxPlatform } from '../shared/agents/sandbox-policy'
@@ -293,6 +293,9 @@ registerLocalFileScheme()
 // Web permissions: only what the app's own page uses (permission-policy.ts),
 // on every session, before any window exists.
 guardEverySession(appPages.page())
+// What a page's CSP does not hold on the app's session (WebRTC, DNS prefetch): closed before any window exists
+// (app-session-exits.ts, plugin-frame.md "What leaves the computer"). A plugin's screen is served only once closed.
+const appSessionExitsClosed = closeAppSessionExits({ refusingProxy: startRefusingProxy })
 
 lifecycle.beforeQuit(() => mainWindowHost.quitting())
 // The main window's answer to app:closeRequested (only that window may answer).
@@ -781,7 +784,7 @@ registerSlackIpc(ipc, { baseUrl: getServerApiUrl, cookies: session.cookies, shel
 registerThreadsIpc(ipc, { baseUrl: getServerApiUrl, cookies: session.cookies })
 // A plugin's screen (plugin-frame.md): acb-plugin:// from the verified packages only, and its bridge.
 const pluginFiles = createPluginFileServer({ packages: { keptPackage: (id, version, companyId) => agentControl.pluginPackages.keptPackage(id, version, companyId) } })
-servePluginFiles(pluginFiles)
+servePluginFiles(pluginFiles, appSessionExitsClosed)
 registerPluginBridgeIpc(ipc, {
   baseUrl: getServerApiUrl, cookies: session.cookies, isMainWindow: senderId => mainWindowHost.isWindow(senderId),
   keeps: (id, version, companyId) => agentControl.pluginPackages.keptPackage(id, version, companyId) !== null,
