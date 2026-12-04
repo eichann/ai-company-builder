@@ -113,7 +113,7 @@ export function ContactCard({ companyId, contactId, store, readKey, writes, acts
   const undo = () => run(async () => {
     if (said?.undoEntry !== undefined) {
       const entry = said.undoEntry
-      await pressActUndo(() => undoContactAct(companyId, interactionId, entry, acts), { era, say: setSaid, reread })
+      await pressActUndo(() => undoContactAct(companyId, interactionId, entry, acts), entry, { era, say: setSaid, reread })
       return
     }
     if (!said?.undo) return
@@ -131,10 +131,12 @@ export function ContactCard({ companyId, contactId, store, readKey, writes, acts
   // A 確認待ち 来た連絡 with no 返事のお願い of the member's: its own ［済んだ］ / ［やることにしない］, as on the record page.
   const actUndoFrom = (entry: number) => async (): Promise<WorkUndoAnswer> => {
     let after: ContactSaid | null = null
-    await pressActUndo(() => undoContactAct(companyId, interactionId, entry, acts), { era, say: s => { after = s }, reread })
+    await pressActUndo(() => undoContactAct(companyId, interactionId, entry, acts), entry, { era, say: s => { after = s }, reread })
     const said = after as ContactSaid | null
     if (said === null) return null
-    return said.refused ? said.text : { done: said.text }
+    // Not reached: the same undo again.
+    if (said.refused) return said.undoEntry !== undefined ? { again: said.text } : said.text
+    return { done: said.text }
   }
   const act = (action: ContactOwnAction) => run(async () => {
     setSaid(null)

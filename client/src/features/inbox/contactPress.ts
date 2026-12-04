@@ -80,12 +80,17 @@ export async function pressAct(send: () => Promise<TaskWriteResult>, action: Con
   deps.reread()
 }
 
-/** ［取り消す］ of that action: the one entry, at its own version (a change made after it refuses, in the server's words). */
-export async function pressActUndo(send: () => Promise<TaskWriteResult>, deps: PressDeps): Promise<void> {
+/**
+ * ［取り消す］ of that action: the one entry `entry`, at its own version (a change made after it refuses, in the server's
+ * words). Not reached (offline, no answer): nothing was taken back, so ［取り消す］ of the same entry stays (Codex review).
+ */
+export async function pressActUndo(send: () => Promise<TaskWriteResult>, entry: number, deps: PressDeps): Promise<void> {
   const era = deps.era ?? SCREEN_ERA
   const started = era.now()
   const r = await send().catch(() => null)
   if (!era.holds(started)) return
-  deps.say(r?.success ? { text: '取り消しました', refused: false, undo: null } : { text: r?.error ?? '取り消せませんでした。読み直した表示で確かめてください', refused: true, undo: null })
+  if (r?.success) deps.say({ text: '取り消しました', refused: false, undo: null })
+  else if (!r || r.offline) deps.say({ text: `${r?.error ?? 'アプリの中でうまくつながりませんでした'}（届いたかどうかは、読み直した表示で確かめてください）`, refused: true, undo: null, undoEntry: entry })
+  else deps.say({ text: r.error, refused: true, undo: null })
   deps.reread()
 }
