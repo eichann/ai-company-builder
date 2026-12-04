@@ -340,7 +340,7 @@ export function ChatSidebar({ companyId, tabs, activeTabId, onSelectTab, onOpenS
           <button aria-label={session.pinned ? 'ピン留めを解除' : 'ピン留め'} title={session.pinned ? 'ピン留めを解除' : 'ピン留め'} onClick={() => void patch(session.id, { pinned: !session.pinned })} className="p-1.5 rounded-small hover:bg-gray-200 dark:hover:bg-zinc-700"><PushPin size={13} weight={session.pinned ? 'fill' : 'regular'} /></button>
           <button aria-label="名前を編集" title="名前を編集" onClick={() => { setEditing(session.id); setTitle(session.title) }} className="p-1.5 rounded-small hover:bg-gray-200 dark:hover:bg-zinc-700"><PencilSimple size={13} /></button>
           {onOpenInWindow && !elsewhere && <button aria-label="別ウィンドウで開く" title={movable ? '別ウィンドウで開く' : MOVE_WHILE_WORKING} disabled={!movable} onClick={() => onOpenInWindow(session.id)} className="p-1.5 rounded-small hover:bg-gray-200 dark:hover:bg-zinc-700 disabled:opacity-40 disabled:cursor-not-allowed"><ArrowSquareOut size={13} /></button>}
-          {!tab && !session.pinned && <button aria-label="しまう" title="しまう（一覧から外します。検索で見つかり、開くと戻ります）" onClick={() => void putAway(session)} className="p-1.5 rounded-small hover:bg-gray-200 dark:hover:bg-zinc-700"><Archive size={13} /></button>}
+          {!tab && !session.pinned && <button aria-label="しまう" title="しまう（一覧から外します。検索で見つかり、開くと戻ります）" onClick={() => void putAway(session)} className="p-1.5 rounded-small hover:bg-surface-sunken"><Archive size={13} /></button>}
           <button aria-label="相談を削除" title="相談を削除" onClick={() => setDeleting(session)} className="p-1.5 rounded-small text-red-500 hover:bg-red-500/10"><Trash size={13} /></button>
           {linkMenu(session)}
         </>}
@@ -411,8 +411,8 @@ export function ChatSidebar({ companyId, tabs, activeTabId, onSelectTab, onOpenS
         <h3 className="mt-3 mb-1 px-2 text-caption text-text-muted">しまったもの（{archivedFound.complete ? archivedFound.total : `${archivedFound.total}件以上`}）</h3>
         {archivedFound.hits.map(session => <button key={session.id} type="button" onClick={() => onOpenSession(session.id)} data-archived-row={session.id}
           className="mb-1 block w-full rounded-control border border-transparent p-2 text-left hover:bg-surface-sunken focus-visible:outline-focus-ring">
-          <span className="flex items-center gap-1.5 text-sm font-medium"><span className="min-w-0 truncate" title={session.title}><Marked text={session.title} query={query} /></span><StatusBadge variant="neutral" compact icon={null} title="開くと一覧に戻ります">しまったもの</StatusBadge></span>
-          {session.preview && <span className="mt-1 block truncate text-xs text-text-muted">{session.preview}</span>}
+          <span className="flex items-center gap-1.5 text-body font-medium"><span className="min-w-0 truncate" title={session.title}><Marked text={session.title} query={query} /></span><StatusBadge variant="neutral" compact icon={null} title="開くと一覧に戻ります">しまったもの</StatusBadge></span>
+          {session.preview && <span className="mt-1 block truncate text-small text-text-muted">{session.preview}</span>}
           <span className="mt-1 block text-caption text-text-subtle">{new Date(session.updatedAt).toLocaleString('ja-JP', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' })}</span>
         </button>)}
       </section>}

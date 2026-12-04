@@ -7,7 +7,7 @@ import assert from 'node:assert/strict'
 import fs from 'node:fs'
 import path from 'node:path'
 import { ChatHistoryStore, type ChatHistoryStoreOptions } from '../electron/chat-history-store'
-import { ArchiveDisk } from '../electron/chat-history-archive'
+import { ArchiveDisk, scanText, textLine } from '../electron/chat-history-archive'
 import { HandoffStore } from '../electron/handoff/store'
 import type { ChatSession, ChatSaveResult } from '../shared/chat-history'
 import { consultationAbout, withArchived } from '../shared/task-consult'
@@ -350,18 +350,19 @@ test('the archive search finds exactly what the live search found (same words, s
   }
 })
 
-test('a search over many months gives the main thread back and can be called off', async t => {
+test('a search gives the main thread back between pieces of a month file and can be called off', async t => {
+  // The scan asks between pieces (≈1 MB each) whether to pause, and stops when the pause says the search was called off.
+  const month = Buffer.from(Array.from({ length: 12 }, (_, i) => textLine(`c${i}`, 'g', `${'長い文章 '.repeat(60_000)}${i}`)).join('\n') + '\n')
+  let pauses = 0
+  const hits: string[] = []
+  assert.equal(await scanText(month, '長い文章 11', id => hits.push(id), { due: () => true, pause: async () => { pauses++; return true } }), true)
+  assert.deepEqual(hits, ['c11'])
+  assert.ok(pauses >= 5, `paused between pieces (${pauses})`)
+  assert.equal(await scanText(month, '長い文章', () => {}, { due: () => true, pause: async () => false }), false)
+  // Through the store: an aborted search says it is incomplete.
   const { store } = fixture(t, { searchSliceMs: 0 })
-  for (let i = 0; i < 30; i++) store.save(company, session(`c${i}`, `${'長い文章 '.repeat(20_000)}${i}`))
-  await store.archive(company, store.list(company).map(s => s.id))
-  await store.searchArchived(company, 'まだ読んでいない') // the month's text is read once and kept: no file read below
-  let ticks = 0
-  const counter = setInterval(() => { ticks++ }, 0)
-  const found = await store.searchArchived(company, '長い文章 29')
-  clearInterval(counter)
-  assert.deepEqual(found.hits.map(s => s.id), ['c29'])
-  assert.equal(found.complete, true)
-  assert.ok(ticks >= 3, `timers ran while searching (${ticks})`)
+  store.save(company, session('a', '長い文章'))
+  await store.archive(company, ['a'])
   const controller = new AbortController()
   controller.abort()
   assert.equal((await store.searchArchived(company, '長い文章', controller.signal)).complete, false)
