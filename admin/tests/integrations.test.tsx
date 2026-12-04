@@ -767,7 +767,7 @@ describe('a business names its own outside service, and shows a mapping and an i
     const overview = renderInCompany(<BusinessDetailPage pluginId="sample-portal-care" />)
     const page = await pageOf()
     expect(within(page).getByText('外のサービス「見本のポータル」を使う業務です')).toBeInTheDocument()
-    expect(within(page).getByText('見本のポータル とつながっています。')).toBeInTheDocument()
+    expect(await within(page).findByText('見本のポータル とつながっています。')).toBeInTheDocument()
     expect(tabNames()).not.toContain('読み替え表')
     expect(within(page).queryByRole('button', { name: '取り込む' })).toBeNull()
     for (const word of ['HubSpot', '取り込み', '書き戻し', '案件や顧客', 'プラグイン', 'オントロジー', '型']) expect(page.textContent).not.toContain(word)
@@ -787,7 +787,7 @@ describe('a business names its own outside service, and shows a mapping and an i
     nav.search = 'tab=overview'
     renderInCompany(<BusinessDetailPage pluginId="sample-portal-care" />)
     const page = await pageOf()
-    expect(within(page).getAllByText('見本のポータル を読むには、「見本のポータル」（1.0.0 以上）も使い始めて、オンにしてください。').length).toBeGreaterThan(0)
+    expect((await within(page).findAllByText('見本のポータル を読むには、「見本のポータル」（1.0.0 以上）も使い始めて、オンにしてください。')).length).toBeGreaterThan(0)
     expect(within(page).getByRole('button', { name: '使い始める' })).toBeInTheDocument()
     expect(page.textContent).not.toContain('取り込み')
   })
