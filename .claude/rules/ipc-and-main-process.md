@@ -328,7 +328,8 @@ collects (a timestamp push; one asynchronous write at the end), `shared/startup-
 **names, milliseconds and counts only** — a name that is not a short identifier is dropped
 (`tests/startup-timeline.test.ts` fails if a title would reach the line). The renderer (`src/shared/lib/startupTimeline.ts`)
 reports once through `startup:report` (main window only) when its list and 受け箱 are painted, 10 s after its last
-mark once AppShell is up, or at 60 s; main writes alone (`end=no-renderer`) 90 s after `app.ready`. A new mark is a
+mark once AppShell is up, or at 60 s; main writes alone (`end=no-renderer`) 90 s after `app.ready`, and a report that
+arrives after that still gets its own line (`end=late`: the renderer's marks and long tasks only, once). A new mark is a
 `StartupMarkName`, called during render (no effect needed: it is a no-op after the first time).
 
 ## IPC characterization tests

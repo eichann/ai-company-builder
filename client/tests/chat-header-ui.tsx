@@ -76,7 +76,7 @@ const params = new URLSearchParams(location.search)
 if (params.get('theme') === 'dark') document.documentElement.classList.add('dark')
 // The app's theme as the chat reads it (a rich reply's frame follows it).
 useAppStore.setState({ theme: params.get('theme') === 'dark' ? 'dark' : 'light' })
-const agent = params.get('agent') === 'codex' ? 'codex' : 'claude-code'
+const agent = params.get('agent') === 'codex' ? 'codex' : params.get('agent') === 'api-key' ? 'api-key' : 'claude-code'
 const scenario = params.get('limits') || 'ok'
 // ?storage=keep: a reload keeps what the page remembered (a new Playwright page starts empty anyway).
 if (params.get('storage') !== 'keep') { try { localStorage.clear() } catch { /* preview only */ } }
@@ -406,7 +406,8 @@ installElectronAPI({
   cancelClaudeSignIn: async () => false,
   openClaudeSignInPage: async () => false,
   getAuthMode: async () => agent,
-  hasApiKey: async () => false,
+  // Each ask counted (`__acbChat.apiKeyReads`): it opens the OS keychain in the app. ?agent=api-key: a key is saved.
+  hasApiKey: async () => { control.apiKeyReads += 1; return agent === 'api-key' },
   getCodexStatus: async () => ({ available: true, authenticated: true, models: [{ id: 'gpt-5.5-codex', label: 'GPT-5.5-Codex', efforts: ['low', 'medium', 'high'], defaultEffort: 'medium', isDefault: true }] }) as CodexStatus,
   // Each read counted (`__acbChat.summaryReads`): the list is read once on mount and once per change notice.
   getChatSessionSummaries: async () => { control.summaryReads += 1; return summariesNow() },
@@ -577,6 +578,8 @@ const control = {
   windows: windowCalls,
   /** What main tells the main window about the other windows (statuses, one that closed). */
   windowChanged(change: ChatWindowsChange) { windowChanges.emit(change) },
+  /** Asks whether an API key is saved (hasApiKey) so far. */
+  apiKeyReads: 0,
   /** Reads of the conversation summaries so far (getChatSessionSummaries). */
   summaryReads: 0,
   /** Main's notice that a conversation was saved or changed (another tab, the AI). */

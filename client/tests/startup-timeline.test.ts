@@ -53,3 +53,26 @@ test('the rolling file keeps the last startups only', () => {
   assert.equal(lines[0], 'v=0.3.0 end=painted | n=6 | calls x')
   assert.equal(lines.at(-1), `v=0.3.0 end=painted | n=${KEEP_STARTUPS + 5} | calls x`)
 })
+
+// The owner's startup of 0.7.8 (2026-12-04) ended `no-renderer`: the main window was busy past main's cap and its report
+// was dropped. A report after main wrote alone is kept as its own line, after main's, once.
+test('a renderer report after main wrote alone at the cap is kept as an end=late line with the renderer\'s marks', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'startup-timeline-'))
+  const file = path.join(dir, 'startup-timeline.log')
+  const origin = 1_700_000_000_000
+  const timeline = createStartupTimeline({
+    now: () => 50, originEpochMs: origin, version: '0.7.9', file: () => file, log: { info: () => {}, warn: () => {} }, capMs: 1,
+  })
+  timeline.mark('app.ready')
+  timeline.armCap()
+  await new Promise(resolve => setTimeout(resolve, 20))
+  const late = timeline.rendererReported({ reason: 'cap', marks: [{ name: 'shell', at: origin + 70_000 }], longTasks: { count: 3, totalMs: 900, maxMs: 400 } })
+  assert.ok(late)
+  assert.match(late, /^v=0\.7\.9 end=late \| r\.shell=70000 \| calls r\.longtask=3x900ms\/max400$/)
+  assert.equal(timeline.rendererReported({ reason: 'cap', marks: [], longTasks: { count: 0, totalMs: 0, maxMs: 0 } }), null)
+  const read = () => { try { return fs.readFileSync(file, 'utf8').trimEnd().split('\n') } catch { return [] } }
+  for (let i = 0; i < 100 && read().length < 2; i++) await new Promise(resolve => setTimeout(resolve, 10))
+  const lines = read()
+  assert.deepEqual(lines.map(l => l.split(' | ')[0]), ['v=0.7.9 end=no-renderer', 'v=0.7.9 end=late'])
+  fs.rmSync(dir, { recursive: true, force: true })
+})

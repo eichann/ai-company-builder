@@ -27,6 +27,7 @@ type Control = {
   shares: Array<[string, string, string, number]>
   settled: Array<[string, string, string, number]>
   settleUndone: Array<[string, string, number]>
+  apiKeyReads: number
   summaryReads: number
   historyChanged(change: { companyId: string; sessionId?: string; kind?: 'save' | 'patch' | 'delete' }): void
 }
@@ -739,6 +740,17 @@ test('not signed in: 「Claude にログインする」 signs in where the chat 
   expect(calls.startRoots).toHaveLength(1)
   expect(calls.startRoots[0]).toBeTruthy()
   expect(calls.statusRoots.every(root => root === calls.startRoots[0])).toBe(true)
+})
+
+// The owner's startup of 0.7.8 (2026-12-04): 「API キーは保存されている？」 held main for 8 s (the OS keychain), and every
+// request waited behind it, though the chat uses Claude Code. The key is asked only when the chat uses it.
+test('the chat asks whether an API key is saved only when it uses one', async ({ page }) => {
+  await openPreview(page, 'chat-header', { list: 'open' })
+  await expect(input(page)).toBeVisible({ timeout: 15_000 })
+  expect(await chat(page, c => c.apiKeyReads)).toBe(0)
+  await openPreview(page, 'chat-header', { list: 'open', agent: 'api-key' })
+  await expect(input(page)).toBeVisible({ timeout: 15_000 })
+  expect(await chat(page, c => c.apiKeyReads)).toBe(1)
 })
 
 // The owner's startup of 0.7.8 (2026-12-04): each open conversation was written back unchanged when it was restored,
