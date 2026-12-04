@@ -1,30 +1,26 @@
 'use client'
 
-// 外から届く知らせ (owners and admins; .claude/rules/webhooks.md, outside-works.md): the endpoint an outside service sends
-// to (its URL, its secret shown once, a normal rotation, an emergency revocation, on / off), who each kind of work an
-// event starts goes to (its responsible member, on / off, the day's cap), and what came: events and works by id, state
-// and time only — never a body. Every rule is the server's; this page only shows and asks.
+// 外から届く知らせ's parts (owners and admins; .claude/rules/webhooks.md, outside-works.md): an endpoint an outside service
+// sends to (its URL, a normal rotation, an emergency revocation, on / off) and who a kind of work an event starts goes to
+// (its responsible member, on / off, the day's cap). Since 管理画面の整理 段3 they sit on a connector's page
+// (`connector-intake.tsx`) and a business's page (`business-works.tsx`); `/outside` leads to 「業務」. Every rule is the
+// server's; these only show and ask.
 import { useState } from 'react'
 import { toast } from 'sonner'
-import { ShieldSlash, Tray } from '@phosphor-icons/react'
 
 import { ConfirmDialog } from '@/components/app/confirm-dialog'
-import { EmptyState, ErrorState, ListSkeleton, PageHeader } from '@/components/app/states'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Callout } from '@/components/ui/callout'
-import { Card } from '@/components/ui/card'
+import { SELECT_CLASS, SettingRow, SettingsCard } from '@/components/plugins/detail-shell'
 import { Input } from '@/components/ui/input'
 import { Switch } from '@/components/ui/switch'
-import { companiesApi, outsideApi, pluginsApi, type Member, type OutsideWorkRouteView, type WebhookEndpointView } from '@/lib/api'
+import { outsideApi, type Member, type OutsideWorkRouteView, type WebhookEndpointView } from '@/lib/api'
 import { useCompany } from '@/lib/company-context'
 import { describeError } from '@/lib/errors'
 import { formatDateTime } from '@/lib/format'
-import { useQuery } from '@/lib/use-query'
 import { OUTSIDE_WORK_DAILY_CAP_MAX } from '../../../../shared/core/ai-runs'
 import { OUTSIDE_WORK_CANDIDATES_MAX, OUTSIDE_WORK_HANDOVER_DEFAULT_MINUTES, OUTSIDE_WORK_HANDOVER_MAX_MINUTES, OUTSIDE_WORK_HANDOVER_MIN_MINUTES } from '../../../../shared/core/outside-work-handover'
-import { OutcomeCounts } from './outcome-counts'
-import { SecretOnce } from './secret-once'
 
 export const ENDPOINT_PROBLEM_TEXT: Record<string, string> = {
   off: '止めています', 'connector-missing': 'つなぎ先が入っていません', 'connector-off': 'つなぎ先が止まっています',
@@ -35,8 +31,6 @@ export const ROUTE_PROBLEM_TEXT: Record<string, string> = {
   'not-set': '担当者が決まっていません', off: '止めています', 'plugin-not-running': '業務のプラグインが動いていません',
   'responsible-not-allowed': '担当者がこの仕事の問い合わせを読めません（役割を割り当ててください）',
   'backup-not-allowed': '代わりに拾う人のだれかが、この仕事の問い合わせを読めません（その人は飛ばします。役割を割り当ててください）',
-  'auto-run-company-off': '会社の「AI に押さなくても仕事を進めさせる」が切れています。仕事は担当者に届きますが、AI は進めません（詳しい設定 › 仕事の進め方で入れられます）',
-  'auto-run-member-off': '担当者が自分の「AI が自動で進める」を切っています。仕事は担当者に届きますが、AI は進めません（担当者のアプリの「設定 › AI に任せること」で入れられます）',
   'daily-cap-reached': '今日の上限に達しました。残りの知らせは明日まで待ちます（上限を上げると、すぐに仕事になります）',
   'poll-failed': 'つなぎ先の知らせの一覧を読めませんでした。つなぎ先の様子を確かめてください（読めるようになると、自動で続きから読みます）',
 }
@@ -44,121 +38,21 @@ export const EVENT_STATE_TEXT: Record<string, string> = {
   received: '待っています', routed: '仕事になりました', unroutable: '仕事にできませんでした', 'before-start': '始める前に起きた知らせです（仕事にしません）',
 }
 
-export function OutsidePage() {
-  const { companyId, isAdmin } = useCompany()
-  const view = useQuery(isAdmin ? `outside:${companyId}` : null, () => outsideApi.endpoints(companyId))
-  const routes = useQuery(isAdmin ? `outside-routes:${companyId}` : null, () => outsideApi.routes(companyId))
-  const works = useQuery(isAdmin ? `outside-works:${companyId}` : null, () => outsideApi.works(companyId))
-  const plugins = useQuery(isAdmin ? `plugins:${companyId}` : null, () => pluginsApi.list(companyId))
-  const members = useQuery(isAdmin ? `members:${companyId}` : null, () => companiesApi.getMembers(companyId))
-  const [secret, setSecret] = useState<{ url: string; secret: string } | null>(null)
-
-  if (!isAdmin) return <EmptyState icon={ShieldSlash} title="このページはオーナーと管理者だけが使えます" />
-  if (view.error) return <ErrorState error={view.error} onRetry={view.reload} />
-  if (view.loading || !view.data) return <ListSkeleton />
-
-  const endpoints = view.data.endpoints
-  const installed = (plugins.data?.plugins ?? []).filter(p => p.install && !endpoints.some(e => e.pluginId === p.id))
-  const run = async (what: string, act: () => Promise<{ endpoint: WebhookEndpointView; secret: string } | WebhookEndpointView>) => {
-    try {
-      const answer = await act()
-      if ('secret' in answer) setSecret({ url: answer.endpoint.url, secret: answer.secret })
-      view.reload()
-    } catch (err) {
-      toast.error(what, { description: describeError(err) })
-    }
-  }
-
-  return (
-    <div className="space-y-6">
-      <PageHeader title="外から届く知らせ" description="外のサービスから届く知らせの受け口と、知らせから始まる仕事の担当者です。中身（本文）はここには出ません。" />
-      {secret && <SecretOnce url={secret.url} secret={secret.secret} onDone={() => setSecret(null)} />}
-
-      <section className="space-y-3" aria-label="受け口">
-        <h2 className="text-title">受け口</h2>
-        {endpoints.length === 0 && <p className="text-body text-muted-foreground">まだ受け口はありません。</p>}
-        {endpoints.map(e => <EndpointRow key={e.id} endpoint={e} run={run} />)}
-        {installed.length > 0 && (
-          <div className="flex flex-wrap gap-2">
-            {installed.map(p => (
-              <Button key={p.id} variant="outline" onClick={() => void run('受け口を作れませんでした', () => outsideApi.createEndpoint(companyId, p.id))}>
-                「{p.versions.at(-1)?.label ?? p.id}」の受け口を作る
-              </Button>
-            ))}
-          </div>
-        )}
-      </section>
-
-      <section className="space-y-3" aria-label="仕事の担当者">
-        <h2 className="text-title">知らせから始まる仕事</h2>
-        {routes.error ? <ErrorState error={routes.error} onRetry={routes.reload} />
-          : (routes.data?.routes ?? []).length === 0 ? <p className="text-body text-muted-foreground">知らせから始まる仕事を宣言した業務のプラグインはありません。</p>
-            : routes.data!.routes.map(r => (
-              <RouteRow key={`${r.pluginId}:${r.work}:${r.responsibleUserId}:${r.enabled}:${r.dailyCap}:${(r.backupUserIds ?? []).join(',')}:${r.handoverMinutes}`} route={r} members={members.data ?? []}
-                onSaved={(next) => routes.setData(() => next)} />
-            ))}
-      </section>
-
-      <section className="space-y-2" aria-label="仕事の結末">
-        <h2 className="text-title">この2週間の結末</h2>
-        <OutcomeCounts companyId={companyId} />
-      </section>
-
-      <section className="space-y-2" aria-label="届いた知らせ">
-        <h2 className="text-title">届いた知らせ（新しい順）</h2>
-        {view.data.events.length === 0 ? <EmptyState icon={Tray} title="まだ届いていません" /> : (
-          <Card className="divide-y">
-            {view.data.events.map(ev => (
-              <div key={ev.id} className="flex flex-wrap items-center gap-3 px-4 py-2 text-body">
-                <span className="font-mono text-small">{ev.type}</span>
-                <Badge variant={ev.test ? 'neutral' : ev.state === 'received' ? 'warning' : ev.state === 'unroutable' ? 'danger' : 'neutral'}>{ev.test ? '試し' : EVENT_STATE_TEXT[ev.state ?? ''] ?? '受け取りました'}</Badge>
-                <span className="text-muted-foreground">{formatDateTime(ev.receivedAt)}</span>
-                <span className="font-mono text-small text-muted-foreground">{ev.externalId}</span>
-              </div>
-            ))}
-          </Card>
-        )}
-      </section>
-
-      <section className="space-y-2" aria-label="仕事">
-        <h2 className="text-title">仕事（新しい順）</h2>
-        {(works.data?.works ?? []).length === 0 ? <p className="text-body text-muted-foreground">まだ仕事はありません。</p> : (
-          <Card className="divide-y">
-            {works.data!.works.map(w => (
-              <div key={w.id} className="flex flex-wrap items-center gap-3 px-4 py-2 text-body">
-                <span>{w.label}</span>
-                <span className="font-mono text-small text-muted-foreground">{w.subject}</span>
-                <span className="text-muted-foreground">{w.status}</span>
-                <span className="text-muted-foreground">{formatDateTime(w.updatedAt)}</span>
-                {w.handover && !w.takenRank
-                  ? <span className="text-muted-foreground">まだだれも拾っていません（1番目：{nameOf(members.data, w.responsibleUserId)}）</span>
-                  : <span className="text-muted-foreground">担当：{nameOf(members.data, w.responsibleUserId)}</span>}
-                {w.handover && w.takenRank && w.takenAt
-                  && <span className="text-muted-foreground">{w.takenRank}番目の人が{Math.max(0, Math.round((Date.parse(w.takenAt) - Date.parse(w.createdAt)) / 60_000))}分後に拾いました</span>}
-              </div>
-            ))}
-          </Card>
-        )}
-      </section>
-    </div>
-  )
-}
-
-const nameOf = (members: Member[] | undefined, id: string) => {
+export const nameOf = (members: Member[] | undefined, id: string) => {
   const m = members?.find(x => x.userId === id)
   return m ? m.name || m.email || '名前未設定' : 'もういない人'
 }
 
-function EndpointRow({ endpoint: e, run }: {
+/** An endpoint, as rows of the connector's 「受け取り方」 card: its state and switch, its URL, its secret. */
+export function EndpointRow({ endpoint: e, run }: {
   endpoint: WebhookEndpointView
   run: (what: string, act: () => Promise<{ endpoint: WebhookEndpointView; secret: string } | WebhookEndpointView>) => Promise<void>
 }) {
   const { companyId } = useCompany()
   const [revoking, setRevoking] = useState(false)
   return (
-    <Card className="space-y-2 p-4">
+    <div className="space-y-2" aria-label="受け口">
       <div className="flex flex-wrap items-center gap-3">
-        <span className="text-body font-medium">{e.label}</span>
         <Badge variant={e.problem ? 'warning' : 'success'}>{e.problem ? ENDPOINT_PROBLEM_TEXT[e.problem] ?? '使えません' : '受け取れます'}</Badge>
         <span className="ml-auto flex items-center gap-2 text-small">
           受け取る
@@ -178,11 +72,12 @@ function EndpointRow({ endpoint: e, run }: {
       <ConfirmDialog open={revoking} onOpenChange={setRevoking} title="今の秘密を今すぐ無効にしますか？"
         description="漏れたかもしれないときに使います。新しい秘密を作り、今の秘密はすぐに使えなくなります。外のサービスに新しい秘密を入れるまで、知らせは届きません。"
         confirmLabel="今すぐ無効にする" onConfirm={() => run('無効にできませんでした', () => outsideApi.revokeSecret(companyId, e.id, e.secretVersion))} />
-    </Card>
+    </div>
   )
 }
 
-function RouteRow({ route: r, members, onSaved }: { route: OutsideWorkRouteView; members: Member[]; onSaved: (next: { routes: OutsideWorkRouteView[] }) => void }) {
+/** A kind of work an event starts, as its own settings card (the approved mock): who, the next ones, the wait, the cap. */
+export function RouteRow({ route: r, members, onSaved }: { route: OutsideWorkRouteView; members: Member[]; onSaved: (next: { routes: OutsideWorkRouteView[] }) => void }) {
   const { companyId } = useCompany()
   const [who, setWho] = useState(r.responsibleUserId ?? '')
   const [cap, setCap] = useState(String(r.dailyCap))
@@ -212,56 +107,54 @@ function RouteRow({ route: r, members, onSaved }: { route: OutsideWorkRouteView;
       setBusy(false)
     }
   }
+  const people = members.map(m => <option key={m.userId} value={m.userId}>{m.name || m.email || '名前未設定'}</option>)
   return (
-    <Card className="space-y-3 p-4">
-      <div className="flex flex-wrap items-center gap-3">
-        <span className="text-body font-medium">{r.label}</span>
+    <SettingsCard title={`知らせから始まる仕事：${r.label}`} label={r.label}
+      description="届いた知らせで、担当者の PC の AI が仕事を始めます（やり方は業務の手順書のとおり）。"
+      action={<div className="flex items-center gap-3">
         <Badge variant={r.problem ? 'warning' : 'success'}>{r.problem ? ROUTE_PROBLEM_TEXT[r.problem] ?? '動いていません' : '動いています'}</Badge>
-        <span className="ml-auto flex items-center gap-2 text-small">
-          使う
-          <Switch checked={r.enabled} disabled={busy || !valid} aria-label={`「${r.label}」を使う`} onClick={() => void save(!r.enabled)} />
-        </span>
-      </div>
-      <div className="flex flex-wrap items-end gap-4">
-        <label className="space-y-1 text-small">
-          <span className="block">担当者（この人の PC の AI が下書きを作ります）</span>
-          <select className="h-control rounded-control border border-input bg-background px-2 text-body" value={who} onChange={(ev) => setWho(ev.target.value)}>
-            <option value="">選んでください</option>
-            {members.map(m => <option key={m.userId} value={m.userId}>{m.name || m.email || '名前未設定'}</option>)}
-          </select>
-        </label>
-        {backups.map((b, i) => (
-          <label key={i} className="space-y-1 text-small">
-            <span className="block">{i + 2}番目（前の人がだれも拾わないとき）</span>
-            <select className="h-control rounded-control border border-input bg-background px-2 text-body" value={b}
-              onChange={(ev) => setBackups(prev => prev.map((x, j) => j === i ? ev.target.value : x))}>
-              <option value="">なし</option>
-              {members.map(m => <option key={m.userId} value={m.userId}>{m.name || m.email || '名前未設定'}</option>)}
-            </select>
-          </label>
-        ))}
-        <label className="space-y-1 text-small">
-          <span className="block">次の人に回すまで（分）</span>
-          <Input className="w-20" inputMode="numeric" value={wait} onChange={(ev) => setWait(ev.target.value)} aria-invalid={!waitValid} />
-        </label>
-        <label className="space-y-1 text-small">
-          <span className="block">1日の上限（仕事の数）</span>
-          <Input className="w-28" inputMode="numeric" value={cap} onChange={(ev) => setCap(ev.target.value)} aria-invalid={!capValid} />
-        </label>
+        <span className="flex items-center gap-2 text-small">使う<Switch checked={r.enabled} disabled={busy || !valid} aria-label={`「${r.label}」を使う`} onClick={() => void save(!r.enabled)} /></span>
+      </div>}
+      footer={<>
+        <span className="text-small text-muted-foreground">今日：{r.madeToday} / {r.dailyCap}件・待っている知らせ {r.waiting}件</span>
         <Button size="sm" disabled={busy || !valid} onClick={() => void save(r.enabled)}>保存</Button>
-      </div>
-      {!capValid && <Callout variant="danger">1日の上限は 1〜{OUTSIDE_WORK_DAILY_CAP_MAX} の整数です。</Callout>}
-      {!listValid && <Callout variant="danger">同じ人を2回は選べません。</Callout>}
-      {!waitValid && <Callout variant="danger">次の人に回すまでの時間は {OUTSIDE_WORK_HANDOVER_MIN_MINUTES}〜{OUTSIDE_WORK_HANDOVER_MAX_MINUTES} 分の整数です。</Callout>}
-      {chosen.length > 0 && (
-        <p className="text-small text-muted-foreground">
-          担当者の PC の AI が拾わないまま {waitNumber || '?'} 分たつと、次の人の PC の AI も拾えるようになります（今日休みの人は飛ばします）。
-          問い合わせの中身は、候補のいずれかの PC の AI が読みます。
-        </p>
+      </>}>
+      <SettingRow label="担当者" help="この人の PC の AI が下書きを作ります">
+        <select aria-label="担当者" className={SELECT_CLASS} value={who} onChange={(ev) => setWho(ev.target.value)}>
+          <option value="">選んでください</option>
+          {people}
+        </select>
+      </SettingRow>
+      {backups.map((b, i) => (
+        <SettingRow key={i} label={`${i + 2}番目`} help="前の人がだれも拾わないとき">
+          <select aria-label={`${i + 2}番目`} className={SELECT_CLASS} value={b}
+            onChange={(ev) => setBackups(prev => prev.map((x, j) => j === i ? ev.target.value : x))}>
+            <option value="">なし</option>
+            {people}
+          </select>
+        </SettingRow>
+      ))}
+      <SettingRow label="次の人に回すまで" help="拾われないまま、この時間がたったら次の人へ">
+        <Input className="w-24" inputMode="numeric" aria-label="次の人に回すまで（分）" value={wait} onChange={(ev) => setWait(ev.target.value)} aria-invalid={!waitValid} />
+        <span className="text-small text-muted-foreground">分</span>
+      </SettingRow>
+      <SettingRow label="1日の上限" help="1日に始める仕事の数。超えた知らせは翌日に回ります">
+        <Input className="w-24" inputMode="numeric" aria-label="1日の上限（仕事の数）" value={cap} onChange={(ev) => setCap(ev.target.value)} aria-invalid={!capValid} />
+        <span className="text-small text-muted-foreground">件</span>
+      </SettingRow>
+      {(!capValid || !listValid || !waitValid || chosen.length > 0) && (
+        <div className="space-y-2 px-5 py-3">
+          {!capValid && <Callout variant="danger">1日の上限は 1〜{OUTSIDE_WORK_DAILY_CAP_MAX} の整数です。</Callout>}
+          {!listValid && <Callout variant="danger">同じ人を2回は選べません。</Callout>}
+          {!waitValid && <Callout variant="danger">次の人に回すまでの時間は {OUTSIDE_WORK_HANDOVER_MIN_MINUTES}〜{OUTSIDE_WORK_HANDOVER_MAX_MINUTES} 分の整数です。</Callout>}
+          {chosen.length > 0 && (
+            <p className="text-small text-muted-foreground">
+              担当者の PC の AI が拾わないまま {waitNumber || '?'} 分たつと、次の人の PC の AI も拾えるようになります（今日休みの人は飛ばします）。
+              問い合わせの中身は、候補のいずれかの PC の AI が読みます。
+            </p>
+          )}
+        </div>
       )}
-      <div className="text-small text-muted-foreground">
-        今日：{r.madeToday} / {r.dailyCap} 件の仕事・待っている知らせ {r.waiting} 件
-      </div>
-    </Card>
+    </SettingsCard>
   )
 }

@@ -15,6 +15,7 @@ import { AcknowledgeDialog, ImportReportView, MappingEditor, type AckRequest } f
 import { RolesSection } from '@/components/business/roles'
 import { StepRunsSection } from '@/components/business/step-runs'
 import { StepSkillsSection } from '@/components/business/step-skills'
+import { BusinessWorksSection } from '@/components/outside/business-works'
 import { PluginHistory, StatusBadge, explain, labelOf, packageOf } from '@/components/plugins/plugin-parts'
 import { DetailShell, InfoCard, SELECT_CLASS, SettingRow, SettingsCard, useTab, type DetailTab } from '@/components/plugins/detail-shell'
 import { formatDateTime } from '@/lib/format'
@@ -24,6 +25,7 @@ import { ApiError, pluginsApi, type ImportReport, type Member, type PluginListIt
 import { useCompany } from '@/lib/company-context'
 import { CONNECTOR_PROBLEMS, IMPORT_STATUS_TEXT, PROBLEM_TEXT, connectionLineTone, connectionStopped } from '@/lib/integrations'
 import { useQuery } from '@/lib/use-query'
+import { everyWords } from '@/lib/integrations'
 
 /**
  * Whether a business's use of its connector imports and writes back records
@@ -69,10 +71,11 @@ export function ConnectionStatus({ item, pkg }: { item: PluginListItem; pkg: Plu
 
 type Change = AckRequest['change']
 
-/** The tabs of a business's page (`?tab=`); 読み替え表 only for a use with records. */
-export function businessTabs(mapped: boolean): DetailTab[] {
+/** The tabs of a business's page (`?tab=`); 仕事 for one using a connector (its works from outside events), 読み替え表 only for a use with records. */
+export function businessTabs(mapped: boolean, works = false): DetailTab[] {
   return [
     { key: 'overview', label: '概要' },
+    ...(works ? [{ key: 'work', label: '仕事' }] : []),
     { key: 'roles', label: '役割' },
     { key: 'steps', label: '手順' },
     ...(mapped ? [{ key: 'mapping', label: '読み替え表' }] : []),
@@ -107,7 +110,7 @@ export function BusinessDetail({ item, connector, nameOf, onChanged, members }: 
   // Only a use with records has a mapping and an import; a use of calls alone only reads (no 取り込み・書き戻し).
   const mapped = uses !== null && exchangesRecords(uses)
   const [version, setVersion] = useState<string>(install?.version ?? latest?.version ?? '')
-  const tabs = businessTabs(mapped && !!install)
+  const tabs = businessTabs(mapped && !!install, uses !== null)
   const tab = useTab(tabs)
   const base = `/companies/${encodeURIComponent(companyId)}`
   const connectorHref = uses ? `${base}/integrations/${encodeURIComponent(uses.id)}` : ''
@@ -207,6 +210,8 @@ export function BusinessDetail({ item, connector, nameOf, onChanged, members }: 
           {connectorCard}
         </>
       )}
+
+      {tab === 'work' && (install ? <BusinessWorksSection pluginId={item.id} declared={pkg?.works} members={members} /> : <NotYet />)}
 
       {tab === 'roles' && (install ? <RolesSection pluginId={item.id} members={members} nameOf={nameOf} /> : <NotYet />)}
 
@@ -324,12 +329,6 @@ export function BusinessDetail({ item, connector, nameOf, onChanged, members }: 
 
 function NotYet() {
   return <p className="text-body text-muted-foreground">この業務を使い始めると、ここで決められます（「設定」で版を選んで［使い始める］）。</p>
-}
-
-/** 「5m」→「5分」 (a declared `every` in plain words; anything else as written). */
-export function everyWords(every: string): string {
-  const m = /^(\d+)\s*([smhd])$/.exec(every.trim())
-  return m ? `${m[1]}${{ s: '秒', m: '分', h: '時間', d: '日' }[m[2] as 's' | 'm' | 'h' | 'd']}` : every
 }
 
 const BUSINESS_PLACE = '業務'

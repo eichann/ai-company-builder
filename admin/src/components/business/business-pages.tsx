@@ -12,6 +12,8 @@ import { Briefcase, CaretRight } from '@phosphor-icons/react'
 import { EmptyState, ErrorState, ListSkeleton, PageHeader } from '@/components/app/states'
 import { BusinessDetail, businessDescription } from '@/components/business/business-detail'
 import { OwnersOnly, StatusBadge, isBusiness, labelOf, memberName, packageOf } from '@/components/plugins/plugin-parts'
+import { Button } from '@/components/ui/button'
+import { Callout } from '@/components/ui/callout'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
 import { companiesApi, outsideApi, pluginsApi, type PluginListItem } from '@/lib/api'
 import { useCompany } from '@/lib/company-context'
@@ -58,6 +60,11 @@ export function BusinessListPage() {
     <div className="mx-auto w-full max-w-5xl">
       <PageHeader title={BUSINESS_TITLE}
         description="会社で使う仕事のまとまりです。それぞれ、役割・手順・知らせから始まる仕事を決めます。外のサービスとのつながりと鍵は「つなぎ先」にあります。" />
+      {/* 「外から届く知らせ」 moved (段3); its old address leads here. */}
+      <Callout variant="info" role="status" className="mb-4"
+        action={<Button asChild variant="outline" size="sm"><Link href={`/companies/${encodeURIComponent(companyId)}/integrations`}>つなぎ先を開く</Link></Button>}>
+        「外から届く知らせ」は分かれました。知らせから始まる仕事の担当者と結末は各業務の「仕事」に、受け口と届いた知らせは各つなぎ先の「知らせ」にあります。
+      </Callout>
       {role === null || list.loading ? (
         <ListSkeleton rows={3} />
       ) : list.error && !list.data ? (

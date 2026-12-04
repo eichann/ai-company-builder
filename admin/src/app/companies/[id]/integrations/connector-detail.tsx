@@ -17,6 +17,7 @@ import { DetailShell, InfoCard, SELECT_CLASS, SettingRow, SettingsCard, useTab, 
 import { OwnersOnly, PluginHistory, StatusBadge, explain, isBusiness, labelOf, memberName, packageOf } from '@/components/plugins/plugin-parts'
 import { KeyForm, createBody, type KeyFormValues } from '@/components/key-broker/key-form'
 import { ReplaceForm } from '@/components/key-broker/replace-form'
+import { ConnectorIntakeSection } from '@/components/outside/connector-intake'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Callout } from '@/components/ui/callout'
@@ -34,6 +35,7 @@ export const INTEGRATIONS_TITLE = 'つなぎ先'
 export const CONNECTOR_TABS: DetailTab[] = [
   { key: 'overview', label: '概要' },
   { key: 'key', label: '鍵と接続' },
+  { key: 'events', label: '知らせ' },
   { key: 'readers', label: '読める人' },
   { key: 'history', label: '履歴' },
 ]
@@ -219,6 +221,10 @@ export function ConnectorDetail({ item, usedBy = [], broker, onBrokerChanged, na
           {onOff}
         </>
       )}
+
+      {tab === 'events' && (install
+        ? <ConnectorIntakeSection pluginId={item.id} label={labelOf(current)} intake={pkg?.intake} usedBy={usedBy.map(labelOf)} />
+        : <p className="text-body text-muted-foreground">使い始めると、ここで知らせの受け取り方を決められます。</p>)}
 
       {tab === 'readers' && (
         !readers ? (
