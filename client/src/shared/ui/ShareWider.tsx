@@ -12,6 +12,8 @@ import { SeenBy } from './ThingIcon'
 
 /** The select's value for 全社: no department folder can hold `:` (`shared/core/names.ts`). */
 const COMPANY = ':company'
+/** The chooser's width (`w-80`). */
+const CHOOSER_WIDTH_PX = 320
 
 interface Props {
   /** The departments the member can write to (the screen decides; the server checks again). */
@@ -39,6 +41,9 @@ export function ShareWider({ folders, company, linked = 0, busy, onShare, as = '
   const [error, setError] = useState<string | null>(null)
   const [saving, setSaving] = useState(false)
   const [box, setBox] = useState<HTMLSpanElement | null>(null)
+  // The chooser hangs from the trigger's right edge, or from its left when that would cross the card's left edge (a
+  // narrow card puts the button at the left under the title; Codex review of memo 70).
+  const [fromLeft, setFromLeft] = useState(false)
   useDismiss(box, open, () => { if (!saving) setOpen(false) })
   // Nowhere to offer (no department to write to, a やること of a まとまり): the plain badge, as before.
   if (folders.length === 0 && !company) return as === 'button' ? null : <SeenBy who={ONLY_YOU} />
@@ -48,6 +53,10 @@ export function ShareWider({ folders, company, linked = 0, busy, onShare, as = '
     setValue(folders.length === 1 && !company ? folders[0].folder : '')
     setAlsoLinked(false)
     setError(null)
+    if (box) {
+      const edge = box.closest('article')?.getBoundingClientRect().left ?? 0
+      setFromLeft(box.getBoundingClientRect().right - CHOOSER_WIDTH_PX < edge)
+    }
     setOpen(o => !o)
   }
   const chosen = folders.find(f => f.folder === value)
@@ -64,9 +73,10 @@ export function ShareWider({ folders, company, linked = 0, busy, onShare, as = '
   }
   const disabled = busy || saving
   return (
-    <span ref={setBox} className="relative inline-block">
+    // Focus leaving it closes it too (from the keyboard no press outside happens; the card has two triggers).
+    <span ref={setBox} className="relative inline-block" onBlur={e => { if (!saving && !e.currentTarget.contains(e.relatedTarget as Node | null)) setOpen(false) }}>
       {as === 'button' ? (
-        <Button size="sm" variant="secondary" disabled={busy} aria-haspopup="dialog" aria-expanded={open} data-share-wider onClick={start}>
+        <Button size="sm" variant="secondary" disabled={busy} aria-haspopup="dialog" aria-expanded={open} onClick={start}>
           <UsersThree size={14} aria-hidden />{label}
         </Button>
       ) : (
@@ -76,7 +86,7 @@ export function ShareWider({ folders, company, linked = 0, busy, onShare, as = '
         </button>
       )}
       {open && (
-        <span role="dialog" aria-label={label} className="absolute right-0 top-full z-menu mt-1 block w-80 space-y-2 rounded-control border border-border bg-surface-raised p-2.5 text-small font-normal text-text shadow-pop">
+        <span role="dialog" aria-label={label} className={`absolute ${fromLeft ? 'left-0' : 'right-0'} top-full z-menu mt-1 block w-80 space-y-2 rounded-control border border-border bg-surface-raised p-2.5 text-small font-normal text-text shadow-pop`}>
           <label className="flex flex-wrap items-center gap-2">
             <span>出す先</span>
             <select value={value} disabled={disabled} onChange={e => setValue(e.target.value)} className="rounded-small border border-border-control bg-bg px-1.5 py-0.5 text-text focus:border-focus-border focus:outline-none">

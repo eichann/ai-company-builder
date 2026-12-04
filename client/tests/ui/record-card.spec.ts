@@ -507,7 +507,8 @@ test('a プロジェクト of the member alone: 「あなただけ」 offers 全
 test('a プロジェクト of the member alone: ［部署・全社に出す］ beside the title opens the same chooser', async ({ page }) => {
   const state = await openPreview(page, 'record-card', { record: 'project', own: '1' })
   const card = page.getByTestId('record-card')
-  const button = card.locator('header').getByRole('button', { name: '部署・全社に出す', exact: true })
+  // Beside the title (the row of the title's actions), not up in the badge's row.
+  const button = card.locator('header h1 + div').getByRole('button', { name: '部署・全社に出す', exact: true })
   await button.click()
   const form = page.getByRole('dialog', { name: '部署・全社に出す' })
   await expect(form.getByLabel('出す先').locator('option')).toHaveText(['選んでください', '営業部', '経理部', '全社（会社のみんな）'])
@@ -523,4 +524,17 @@ test('a プロジェクト of the member alone: ［部署・全社に出す］ b
   const shared = await openPreview(page, 'record-card', { record: 'project' })
   await expect(page.getByTestId('record-card').getByRole('button', { name: '部署・全社に出す', exact: true })).toHaveCount(0)
   expectNoPageErrors(shared)
+
+  // Narrow: the button wraps under the title at the left, and its chooser stays inside the card (Codex review).
+  await page.setViewportSize({ width: 600, height: 800 })
+  const narrow = await openPreview(page, 'record-card', { record: 'project', own: '1' })
+  await page.getByTestId('record-card').locator('header').getByRole('button', { name: '部署・全社に出す', exact: true }).click()
+  const chooser = await page.getByRole('dialog', { name: '部署・全社に出す' }).boundingBox()
+  const article = await page.getByTestId('record-card').locator('article').boundingBox()
+  expect(chooser!.x).toBeGreaterThanOrEqual(article!.x - 0.5)
+  // From the keyboard, focus leaving it closes it (no press outside happens).
+  await page.keyboard.press('Shift+Tab')
+  await page.keyboard.press('Shift+Tab')
+  await expect(page.getByRole('dialog', { name: '部署・全社に出す' })).toHaveCount(0)
+  expectNoPageErrors(narrow)
 })
