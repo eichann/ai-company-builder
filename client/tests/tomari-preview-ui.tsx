@@ -3,7 +3,7 @@
 // What the slot asked is recorded in window.__acbTomari for tests/ui/tomari-conversation.spec.ts. Synthetic data only.
 import type { ChatSaveReceipt, ChatSession } from '../shared/chat-history'
 import type { TomariScreenView } from '../shared/tomari-screen'
-import type { TomariReads, TomariWrites } from '../src/features/tomari/api'
+import type { TomariAskedReads, TomariAskedWrites, TomariReads, TomariWrites } from '../src/features/tomari/api'
 import type { TomariCallKey } from '../shared/tomari-settings'
 import type { TomariKeyReads, TomariScreenPort } from '../src/features/tomari/api'
 import { useSyncExternalStore } from 'react'
@@ -113,7 +113,18 @@ const keys: TomariKeyReads = {
 }
 // T15: what the chat said of とまり being in front of the member (main holds its Mac notification meanwhile).
 const screen: TomariScreenPort = { setTomariOnScreen: async companyId => { calls.onScreen.push(companyId) } }
-const PORTS = { reads, writes, keys, screen }
+// 「頼んだこと」 (T12), read again at every change of とまり as in the app (its lines' names come from it).
+const asked: { reads: TomariAskedReads; writes: TomariAskedWrites } = {
+  reads: {
+    getTomariAsked: async () => ({ conversationId: ID, items: [], lastClosedAt: null }),
+    onTomariChanged: reads.onTomariChanged, getConsultationTopics: reads.getConsultationTopics, getHandedConsultations: async () => [],
+  },
+  writes: {
+    markOwnWords: async () => ({ mark: 'mark-preview' }),
+    answerTomariAsked: async () => ({ ok: false, reason: 'failed' }), tomariCardAnswered: async () => true, tomariClearAsked: async () => true, observeTomariHandoff: async () => true,
+  },
+}
+const PORTS = { reads, writes, keys, screen, asked }
 
 /** The pinned とまり the preview's ChatPanel gets (null until it was opened), and T11's ways to call it. */
 export function useTomariPreview(onOpenConversation?: (conversationId: string) => void) {

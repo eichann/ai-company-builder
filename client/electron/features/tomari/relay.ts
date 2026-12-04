@@ -6,7 +6,10 @@
  *
  * Three ways in, nothing else:
  * - `forTurn`: とまり's AI, in a turn with the person's own words (T4's redeemed marks). Words go by themselves only
- *   when verbatim theirs and to the one consultation their words name; else a proposal (the card's ［伝える］).
+ *   when verbatim theirs and to the one consultation their words name, or — とまり's own wording (orchestrator design
+ *   D-O8) — when they rest on a verbatim part of the person's words of this turn (`basis`) and go to a consultation とまり
+ *   handed work to: which ones is read here from とまり's file for this person (`startedBy`), never taken from the AI's
+ *   `requestId`. Else a proposal (the card's ［伝える］).
  * - `press`: the person pressed ［伝える］ on a card in とまり's conversation. Only the words and the target this app holds
  *   for that relay go (`held`, filled by `forTurn`), and only with a mark main issued at the person's real press in
  *   that conversation for exactly those words (`redeem`, T4): a card's copy that differs, another relay's target, a
@@ -20,7 +23,7 @@
  * the relay by id, target and state; after the app opens again a proposal is gone (the card says to ask again).
  */
 import type { OwnWords } from '../../../shared/own-words'
-import { createRelayTurnBudget } from '../../../shared/relay'
+import { createRelayTurnBudget, type RelayAuthority } from '../../../shared/relay'
 import type { RelayCardAnswer, RelayCardState, RelayCardStatus } from '../../../shared/relay-card'
 import type { RelayMouth, RelayPassResult, RelayRecorder } from '../relay/mouth'
 import { tomariHandedSession, type TomariAnswerResult } from '../../../shared/tomari-asked'
@@ -39,6 +42,10 @@ interface Held {
   targetSessionId: string
   words: string | null
   requestId: string | null
+  /** Quoted from other consultations, sent along as data (a press sends it again as it was shown). */
+  quote?: string
+  /** Sent as とまり's wording on these words of the member's: a press sends it again reading the same way. */
+  basis?: string
 }
 
 export interface TomariRelayDeps {
@@ -62,6 +69,19 @@ export const TOMARI_ANSWERED_LINE = '受け箱の「頼んだこと」から答�
 
 /** Without a file to write to (nobody signed in, the sign-in changed): nothing is ever sent. */
 const NOT_RECORDED: RelayPassResult = { status: 'refused', reason: 'not-recorded' }
+
+/**
+ * The consultations とまり started for this person, from its file (a request whose hand-off really started and is not
+ * gone), with the request each one is for: the only targets of とまり's own wording.
+ */
+function startedBy(handle: Handle): Map<string, string> {
+  const out = new Map<string, string>()
+  for (const r of handle.read()?.state.requests ?? []) {
+    const sessionId = tomariHandedSession(r.handoff)
+    if (sessionId && r.handoff?.status !== 'gone') out.set(sessionId, r.id)
+  }
+  return out
+}
 
 export function createTomariRelay(deps: TomariRelayDeps) {
   const held = new Map<string, Held>()
@@ -109,19 +129,37 @@ export function createTomariRelay(deps: TomariRelayDeps) {
       const handle = deps.store.forSignedIn(turn.companyId)
       const budget = createRelayTurnBudget()
       return {
-        /** `naming`: the part of the person's words that names the target (verbatim; one consultation's title has it). */
-        tell(ask: { targetSessionId: string; words: string; naming: string; requestId?: string | null }): RelayPassResult {
+        /**
+         * `naming`: the part of the person's words that names the target (verbatim; one consultation's title has it).
+         * `basis`: とまり's own wording rests on this verbatim part of the person's words of this turn (D-O8). `quote`:
+         * text from other consultations sent along as data. `wording` in the answer: it goes as とまり's words.
+         */
+        tell(ask: { targetSessionId: string; words: string; naming: string; requestId?: string | null; basis?: string; quote?: string }): RelayPassResult & { wording?: true } {
           if (!handle) return NOT_RECORDED
+          // とまり's own wording: only to a consultation its file says it started for this person (never the AI's claim);
+          // to any other, the member's own words as before. A quote rides along without a press only with とまり's wording
+          // to such a consultation; with own words to another it waits for the press.
+          const started = startedBy(handle)
+          const handed = started.has(ask.targetSessionId)
+          const requestId = started.get(ask.targetSessionId) ?? ask.requestId ?? null
+          const authority: RelayAuthority | null = !turn.ownWords ? null
+            : ask.basis !== undefined && handed ? { kind: 'basis', ownWords: turn.ownWords, basis: ask.basis, startedBySource: [...started.keys()] }
+              : ask.quote ? null
+                : { kind: 'own-words', ownWords: turn.ownWords, naming: ask.naming }
           const result = deps.mouth.pass({
             companyId: turn.companyId, sourceSessionId: turn.tomariSessionId, targetSessionId: ask.targetSessionId,
-            words: ask.words, from: 'tomari', recorder: recorderOf(handle, turn.companyId), requestId: ask.requestId ?? null, budget,
-            authority: turn.ownWords ? { kind: 'own-words', ownWords: turn.ownWords, naming: ask.naming } : null,
+            words: ask.words, from: 'tomari', recorder: recorderOf(handle, turn.companyId), requestId, budget, authority,
+            ...(ask.quote ? { quote: ask.quote } : {}),
           })
           // The card's relay: a press later sends exactly these words to exactly this target, nothing else.
           if (result.status !== 'refused') {
-            hold(result.relayId, { companyId: turn.companyId, sourceSessionId: turn.tomariSessionId, targetSessionId: ask.targetSessionId, words: ask.words, requestId: ask.requestId ?? null })
+            const wording = result.status !== 'proposal' && authority?.kind === 'basis'
+            hold(result.relayId, {
+              companyId: turn.companyId, sourceSessionId: turn.tomariSessionId, targetSessionId: ask.targetSessionId, words: ask.words, requestId,
+              ...(ask.quote ? { quote: ask.quote } : {}), ...(wording && ask.basis ? { basis: ask.basis } : {}),
+            })
           }
-          return result
+          return result.status !== 'refused' && result.status !== 'proposal' && authority?.kind === 'basis' ? { ...result, wording: true } : result
         },
       }
     },
@@ -156,7 +194,9 @@ export function createTomariRelay(deps: TomariRelayDeps) {
       const result = deps.mouth.pass({
         companyId: input.companyId, sourceSessionId: input.sourceSessionId, targetSessionId: h.targetSessionId, words: h.words,
         from: 'tomari', recorder: recorderOf(handle, input.companyId), requestId: h.requestId,
-        authority: { kind: 'pressed', ownWords: pressed }, relayId: input.relayId,
+        authority: { kind: 'pressed', ownWords: pressed }, relayId: input.relayId, ...(h.quote ? { quote: h.quote } : {}),
+        // Sent before as とまり's wording: again as that, never as the member's own request.
+        ...(h.basis ? { wording: { basis: h.basis } } : {}),
       })
       if (result.status === 'refused' || result.status === 'proposal') return { ok: false, reason: 'refused' }
       return { ok: true, status: statusOf(input.companyId, input.relayId) }

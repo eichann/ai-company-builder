@@ -26,6 +26,8 @@ interface RunningTurn {
 export interface ChatTurnsOptions {
   /** Cancel the conversation's pending tool approvals and choice cards (agent-interactions). */
   cancelInteractions?: (appSessionId: string) => void
+  /** A response of the conversation ended and none of it runs now (asked after it left the running ones; must not throw). */
+  responseEnded?: (appSessionId: string) => void
 }
 
 /**
@@ -152,8 +154,12 @@ export function createChatTurns(waitMs = SUGGESTION_WAIT_MS, hooks: ChatTurnsOpt
       return {
         signal: controller.signal,
         end() {
-          running.delete(turn)
+          if (!running.delete(turn)) return
           requestSignal.removeEventListener('abort', follow)
+          const id = info.appSessionId
+          if (id && hooks.responseEnded && !isRunning(id)) {
+            try { hooks.responseEnded(id) } catch (error) { console.warn('[chat-server] a turn\'s end listener failed:', error instanceof Error ? error.message : 'unknown') }
+          }
         },
       }
     },

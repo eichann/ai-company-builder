@@ -1,4 +1,4 @@
-import { useRef, useState } from 'react'
+import { useRef, useState, type ReactNode } from 'react'
 import { CaretDown, CaretRight } from '@phosphor-icons/react'
 import { Button, StatusBadge, type StatusBadgeVariant } from '../../../shared/ui/primitives'
 import { TOMARI_ASKED_WORDS as W, TOMARI_SINCE_WORDS, type TomariAskedRow, type TomariSinceLine } from '../../../../shared/tomari-asked'
@@ -29,8 +29,6 @@ interface Props {
 export function TomariAskedPanel({ shown, more, onOpen, onClear, onAnswer }: Props) {
   const [folded, setFolded] = useState(true)
   const [answering, setAnswering] = useState<string | null>(null)
-  const [draft, setDraft] = useState('')
-  const [busy, setBusy] = useState(false)
   const [said, setSaid] = useState<{ id: string; text: string; ok: boolean } | null>(null)
   const open = (r: TomariAskedRow) => {
     if (!r.open) return
@@ -39,20 +37,23 @@ export function TomariAskedPanel({ shown, more, onOpen, onClear, onAnswer }: Pro
     setSaid(null)
     onOpen(r)
   }
-  const composing = useRef(false)
+  const [openGroups, setOpenGroups] = useState<ReadonlySet<string>>(new Set())
 
-  const send = async (row: TomariAskedRow) => {
-    const words = draft.trim()
-    if (!words || busy) return
-    setBusy(true)
-    try {
-      const outcome = await onAnswer(row.id, words)
-      setSaid({ id: row.id, ...outcome })
-      if (outcome.ok) { setAnswering(null); setDraft('') }
-    } finally { setBusy(false) }
-  }
-
-  const row = (r: TomariAskedRow) => (
+  const row = (r: TomariAskedRow): ReactNode => r.group ? (
+    <li key={r.id} data-asked-group={r.group.id} data-asked-row={r.state}>
+      <button type="button" aria-expanded={openGroups.has(r.group.id)}
+        onClick={() => setOpenGroups(g => { const next = new Set(g); if (!next.delete(r.group!.id)) next.add(r.group!.id); return next })}
+        className="flex w-full min-w-0 items-center gap-2 rounded-control px-2 py-1.5 text-left hover:bg-surface-sunken">
+        <StatusBadge variant={BADGE[r.state]}>{r.stateWords}</StatusBadge>
+        <span className="min-w-0 flex-1 truncate text-small text-text">
+          <span data-asked-name>{r.name}</span>
+          <span data-asked-detail className="text-text-muted">（{r.detail}）</span>
+        </span>
+        {openGroups.has(r.group.id) ? <CaretDown size={12} aria-hidden /> : <CaretRight size={12} aria-hidden />}
+      </button>
+      {openGroups.has(r.group.id) && <ul className="ml-3">{r.group.members.map(row)}</ul>}
+    </li>
+  ) : (
     <li key={r.id} data-asked-row={r.state}>
       <div className="flex w-full min-w-0 items-center gap-1 rounded-control hover:bg-surface-sunken">
         <button type="button" disabled={!r.open} onClick={() => open(r)}
@@ -71,7 +72,7 @@ export function TomariAskedPanel({ shown, more, onOpen, onClear, onAnswer }: Pro
         )}
         {r.answerable && (
           <button type="button" data-asked-answer aria-expanded={answering === r.id}
-            onClick={() => { setAnswering(answering === r.id ? null : r.id); setDraft(''); setSaid(null) }}
+            onClick={() => { setAnswering(answering === r.id ? null : r.id); setSaid(null) }}
             className="mr-1 shrink-0 rounded-control px-1.5 py-0.5 text-small text-link hover:bg-surface-raised">［{W.answer}］</button>
         )}
       </div>
@@ -79,18 +80,8 @@ export function TomariAskedPanel({ shown, more, onOpen, onClear, onAnswer }: Pro
         <p data-asked-asks className="mb-1 ml-2 truncate text-caption font-normal text-text-muted">{W.question(r.name)}<span data-asked-question>{r.question}</span></p>
       )}
       {r.answerable && answering === r.id && (
-        <div data-asked-answer-box className="mb-1.5 ml-2 mr-1 rounded-control border border-[color:var(--color-border)] bg-surface-raised p-2">
-          <p className="mb-1 text-small text-text">{W.question(r.name)}<span data-asked-question>{r.question}</span></p>
-          <div className="flex items-end gap-1.5">
-            <textarea aria-label={W.answer} autoFocus rows={2} value={draft} placeholder={W.answerPlaceholder}
-              onChange={e => setDraft(e.target.value)}
-              onCompositionStart={() => { composing.current = true }} onCompositionEnd={() => { composing.current = false }}
-              onKeyDown={e => { if (e.key === 'Enter' && (e.metaKey || e.ctrlKey) && !composing.current && !e.nativeEvent.isComposing) { e.preventDefault(); void send(r) } }}
-              className="min-w-0 flex-1 resize-none rounded-control border border-border-control bg-bg px-2 py-1 text-small text-text outline-none focus:border-focus-border" />
-            <Button size="sm" variant="primary" disabled={!draft.trim() || busy} onClick={() => void send(r)}>{W.answerSend}</Button>
-          </div>
-          <p className="mt-1 text-caption font-normal text-text-subtle">{W.answerNote}</p>
-        </div>
+        <TomariAnswerBox row={r} onAnswer={onAnswer} className="mb-1.5 ml-2 mr-1"
+          onDone={outcome => { setSaid({ id: r.id, ...outcome }); if (outcome.ok) setAnswering(null) }} />
       )}
       {said?.id === r.id && <p role={said.ok ? 'status' : 'alert'} className={`ml-2 text-caption font-normal ${said.ok ? 'text-text-muted' : 'text-danger-text'}`}>{said.text}</p>}
     </li>
@@ -107,6 +98,45 @@ export function TomariAskedPanel({ shown, more, onOpen, onClear, onAnswer }: Pro
         {!folded && <ul>{more.map(row)}</ul>}
       </>}
     </section>
+  )
+}
+
+/**
+ * ① The answer box (the row's ［答える］, and the same under とまり's line that says the consultation asks): the member's words
+ * go as they are to that consultation's next turn (`tomari:answer`). `onDone` gets the outcome's words.
+ */
+export function TomariAnswerBox({ row, onAnswer, onDone, className = '' }: {
+  row: Pick<TomariAskedRow, 'id' | 'name' | 'question'>
+  onAnswer: Props['onAnswer']
+  onDone: (outcome: { text: string; ok: boolean }) => void
+  className?: string
+}) {
+  const [draft, setDraft] = useState('')
+  const [busy, setBusy] = useState(false)
+  const composing = useRef(false)
+  const send = async () => {
+    const words = draft.trim()
+    if (!words || busy) return
+    setBusy(true)
+    try {
+      const outcome = await onAnswer(row.id, words)
+      if (outcome.ok) setDraft('')
+      onDone(outcome)
+    } finally { setBusy(false) }
+  }
+  return (
+    <div data-asked-answer-box className={`rounded-control border border-[color:var(--color-border)] bg-surface-raised p-2 ${className}`}>
+      <p className="mb-1 text-small text-text">{W.question(row.name)}<span data-asked-question>{row.question}</span></p>
+      <div className="flex items-end gap-1.5">
+        <textarea aria-label={W.answer} autoFocus rows={2} value={draft} placeholder={W.answerPlaceholder}
+          onChange={e => setDraft(e.target.value)}
+          onCompositionStart={() => { composing.current = true }} onCompositionEnd={() => { composing.current = false }}
+          onKeyDown={e => { if (e.key === 'Enter' && (e.metaKey || e.ctrlKey) && !composing.current && !e.nativeEvent.isComposing) { e.preventDefault(); void send() } }}
+          className="min-w-0 flex-1 resize-none rounded-control border border-border-control bg-bg px-2 py-1 text-small text-text outline-none focus:border-focus-border" />
+        <Button size="sm" variant="primary" disabled={!draft.trim() || busy} onClick={() => void send()}>{W.answerSend}</Button>
+      </div>
+      <p className="mt-1 text-caption font-normal text-text-subtle">{W.answerNote}</p>
+    </div>
   )
 }
 

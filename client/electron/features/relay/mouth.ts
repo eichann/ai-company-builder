@@ -8,6 +8,8 @@
  * What it guarantees (the rules are `shared/relay.ts`):
  * - the target is refused unless it is a consultation in this company's history, not the source, not an automatic one;
  * - words go without a press only when `relayAuthorized`; else the answer is a proposal and nothing is recorded or sent;
+ *   the source's wording (`basis` authority) reaches the target in its own frame with the person's words it rests on, and
+ *   a quote only as an outside block (`relayMessageText`);
  * - written down before it acts: `pending` before the offer to the target's tab, `sending` before that tab sends
  *   (`begin`; back to `pending` by `requeue` when the send was refused as busy), `delivered` / `failed` when it says
  *   how it went (`settle`); a record that cannot be written stops it;
@@ -18,7 +20,7 @@
  */
 import { randomUUID } from 'node:crypto'
 import {
-  RELAY_ID_RE, RELAY_MAX_CHARS, relayAuthorized, relayMessageId, relayMessageText, relayTargetRefusal,
+  RELAY_ID_RE, RELAY_MAX_CHARS, RELAY_QUOTE_MAX_CHARS, relayAuthorized, relayMessageId, relayMessageText, relayTargetRefusal,
   type RelayAuthority, type RelayDelivery, type RelayMark, type RelayOffer, type RelayRefusal, type RelaySource,
 } from '../../../shared/relay'
 
@@ -65,6 +67,13 @@ export interface RelayPass {
   budget?: { take(targetId: string): RelayRefusal | null }
   /** Sending an earlier relay again (a proposal pressed, 「伝えられなかった」, 「届いたか分からない」). */
   relayId?: string
+  /** Text quoted from other consultations' results or questions, sent along as data (an outside block), never as words. */
+  quote?: string
+  /**
+   * The words are the source's own wording, resting on these words of the person's (a press sending it again keeps how
+   * it reads: 「とまりの言葉」 with its basis). Implied by a `basis` authority.
+   */
+  wording?: { basis: string }
 }
 
 export type RelayPassResult =
@@ -128,6 +137,7 @@ export function createRelayMouth(deps: RelayMouthDeps) {
       })
       if (refusal) return { status: 'refused', reason: refusal }
       if (typeof words !== 'string' || words.trim() === '' || words.length > RELAY_MAX_CHARS) return { status: 'refused', reason: 'too-long' }
+      if (input.quote !== undefined && (typeof input.quote !== 'string' || input.quote.length > RELAY_QUOTE_MAX_CHARS)) return { status: 'refused', reason: 'too-long' }
       const again = input.relayId !== undefined
       if (again && (typeof input.relayId !== 'string' || !RELAY_ID_RE.test(input.relayId))) return { status: 'refused', reason: 'not-recorded' }
       const relayId = again ? input.relayId as string : newId()
@@ -157,7 +167,13 @@ export function createRelayMouth(deps: RelayMouthDeps) {
       live.set(relayId, entry)
       let offered = false
       try {
-        offered = deps.port.offer({ relayId, companyId, sessionId: targetSessionId, mark, messageId, text: relayMessageText(from, words), reopen: input.authority?.kind === 'pressed' })
+        // Whose words they are, said in what the target reads: the source's wording carries the person's words it rests on.
+        const authority = input.authority
+        const basis = authority?.kind === 'basis' ? authority.basis : input.wording?.basis
+        const text = basis !== undefined
+          ? relayMessageText(from, words, { kind: 'wording', basis, quote: input.quote })
+          : relayMessageText(from, words, { quote: input.quote })
+        offered = deps.port.offer({ relayId, companyId, sessionId: targetSessionId, mark, messageId, text, reopen: authority?.kind === 'pressed' })
       } catch {
         offered = false
       }

@@ -55,6 +55,7 @@ import { AppInstructionChip } from './AppInstructionChip'
 import { TopicChip } from './TopicChip'
 import { CardAnsweredContext } from '../cardAnswered'
 import { useKeptAppLines } from '../hooks/useKeptAppLines'
+import { AppLineExtraContext } from '../app-line-extra'
 import { markOwnWords, patchChatSession, replyPageStillThere, saveReplyPage } from '../api'
 import { appInstructionOf, type AppInstruction } from '../../../../shared/app-instruction'
 import { isAutomaticStartMessage } from '../chatSessionMessages'
@@ -144,6 +145,8 @@ export interface KeptConversation {
   onStoredChange?: (listener: () => void) => () => void
   /** The AI's words between its tool calls fold into 「作業メモ」; only a finished reply's answer shows (`reply-answer.ts`). */
   foldNotes?: boolean
+  /** Drawn under an app line of this conversation, by the line's id (`AppLineExtraContext`); null = nothing. */
+  appLineExtra?: (messageId: string) => ReactNode
 }
 
 /** What chat.newConsultation / chat.insertText asked the pane to do (ChatPanel holds it until a tab can). */
@@ -799,6 +802,7 @@ export const ChatPanelChat = memo(function ChatPanelChat({ tabId, isShown, depar
     <ReviewActionsContext.Provider value={reviewActions}>
       <ReplyPagesContext.Provider value={replyPages}>
       <ChatFollowContext.Provider value={followIfFollowing}>
+      <AppLineExtraContext.Provider value={kept?.appLineExtra ?? null}>
       <MessageList
         messages={messages}
         status={status}
@@ -816,6 +820,7 @@ export const ChatPanelChat = memo(function ChatPanelChat({ tabId, isShown, depar
         reveal={reveal}
         {...(kept?.emptyHint ? { emptyHint: kept.emptyHint } : {})}
       />
+      </AppLineExtraContext.Provider>
       </ChatFollowContext.Provider>
       </ReplyPagesContext.Provider>
     </ReviewActionsContext.Provider>
