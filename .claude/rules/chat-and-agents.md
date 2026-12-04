@@ -502,6 +502,22 @@ useTomariAsked.tsx`, `components/TomariAskedPanel.tsx`, drawn by AppShell under 
   PC (`TomariAskedItem`); never a record title.
 - **States are T1's**: nothing here decides one; every write goes through `putRequest` (facts only). The store tells the
   screen (`stateChanged` → `tomari:changed`) after each change of the state file.
+- **［まとめを聞く］ and the summing-up turn** (orchestrator design 2026-12-04 stage 1b, D-O6, I8): under a group's
+  「全部終わった」 line (`useTomariAsked` `lineExtra`) while main offers it (`TomariAskedView.summaries`,
+  `tomariSummariesOffered`: the line is in, at least one finished, its message not in the conversation — once per group,
+  also across a restart). The press asks a mark for exactly the app's words (`tomariSummaryText`) in とまり's conversation,
+  then `tomari:askSummary(companyId, groupId, markId)` (main window; gate; offered; the mark redeemed for those words —
+  used up whatever happens; once per group in this run) answers the message: the app's words with the id `ts-<group>`
+  (`tomariSummaryMessageId`). The pinned conversation sends it as the chat's `appSend` (`appSent`, that id, no own-words
+  mark; refused while anything runs or when a message of that id is there). That turn **only reads**, decided where
+  things run, never by its words: the narrowing's `readOnlyFor` (`tomariSummaryGroupOf(memberMessageId)`) makes the
+  server config open a read record token with no member turn (`narrowedReadOnly`; a throw counts as read only) and hands
+  `NarrowedTurnContext.readOnly`, on which 「相談に渡す」 and 「伝える」 refuse (`TOMARI_READ_ONLY_TURN`, not even a proposal
+  card). An id of that shape only ever narrows a turn, so forging one gains nothing. Its 「渡した仕事の今」 lists every
+  hand-off of the group, 済みました too (`tomariHandedNowOf(requests, group)`), for `tomari_handed_results`. Tests:
+  `tomari-asked.test.ts` 「［まとめを聞く］ is offered…」, `tomari-tools.test.ts` 「［まとめを聞く］'s turn only reads…」,
+  `tomari-handoff.test.ts` / `tomari-relay-card.test.ts` 「…only reads: … refuses where it runs」, `tomari-session.test.ts`,
+  `tests/ui/tomari-asked.spec.ts` and `tests/ui/tomari-conversation.spec.ts` 「［まとめを聞く］…」 (mutation-checked).
 - **One turn's hand-offs as one row** (orchestrator design D-O5, stage 1): a group (`TomariAskedItem.groupId`, see 「相談に渡す」
   below) of two or more becomes one row where its first listed member stands — its state the most pressing listed
   member's, its name 「<the first's name>ほか N件」, its detail how all of them stand (`tomariGroupCounts`: 「1件進めています・

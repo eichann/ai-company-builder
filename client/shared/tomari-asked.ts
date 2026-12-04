@@ -59,7 +59,12 @@ export interface TomariAskedView {
   items: TomariAskedItem[]
   /** When the app was last closed (④); null: not known. */
   lastClosedAt: number | null
+  /** The groups whose ［まとめを聞く］ is offered now, with how many hand-offs each (`tomariSummariesOffered`). */
+  summaries?: Record<string, number>
 }
+
+/** `tomari:askSummary` (stage 1b): the app's message to send as とまり's next turn (its id names the group), or why not. */
+export type TomariSummaryAsk = { ok: true; messageId: string; text: string } | { ok: false; reason: 'not-shown' | 'not-offered' | 'not-pressed' }
 
 /** `tomari:answer` (①): handed on (it goes as the consultation's next turn), or why not. */
 export type TomariAnswerResult = { ok: true; waiting: boolean } | { ok: false; reason: 'not-shown' | 'not-your-turn' | 'not-pressed' | 'refused' | 'failed' }

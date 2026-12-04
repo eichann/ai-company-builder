@@ -19,6 +19,7 @@
  *   (［確認した］ / opened), kept across a later put, and shows again if the request moves.
  */
 import { test, after } from 'node:test'
+import { tomariSummaryGroupOf, tomariSummaryText } from '../shared/tomari-handoff'
 import assert from 'node:assert/strict'
 import path from 'node:path'
 import { makeTempDir, removeTempDir } from '../../shared/testing/temp-dirs'
@@ -456,4 +457,36 @@ test('one turn\'s hand-offs show as one row: the first\'s name ほか N件, how 
   assert.equal(group.name, 'A社の調べものほか3件')
   assert.equal(group.detail, '1件進めています・1件待っています・2件済み', 'all of them, put away or not')
   assert.deepEqual(group.group?.members.map(m => m.id), ['a', 'd', 'b'], 'the listed members, in T1\'s order')
+})
+
+test('［まとめを聞く］ is offered for a group over with its line in, once; it needs the member\'s press for the app\'s words; the message makes a read-only turn', async () => {
+  const w = world()
+  const settled = (status: 'finished' | 'interrupted') => ({ sessionId: `s-${status}`, status, resultSeen: true, startedAt: NOW, lastMoveAt: NOW })
+  for (const [id, status] of [['g-a', 'finished'], ['g-b', 'interrupted']] as const) {
+    assert.equal(w.handle().putRequest({ id, askedAt: NOW, messageId: 'msg-g', handoff: settled(status), records: [], unpressedCards: 0 }), true)
+  }
+  const press = async (groupId: string, text: string, event = w.main) => {
+    w.marks.noteInput(event.sender.id, { type: 'mouseDown' })
+    const mark = w.marks.issue(event.sender.id, { companyId: 'co1', conversationId: TOMARI, text }) ?? 'none'
+    return w.call('tomari:askSummary', event, 'co1', groupId, mark) as Promise<{ ok: boolean; reason?: string; messageId?: string; text?: string }>
+  }
+  // Its 「全部終わった」 line is not in yet: not offered.
+  assert.deepEqual(((await w.call('tomari:asked', w.main, 'co1')) as { summaries: Record<string, number> }).summaries, {})
+  assert.equal((await press('msg-g', tomariSummaryText(2))).reason, 'not-offered')
+  assert.equal(w.handle().appendMessage({ id: 'tl-msg-g-done', role: 'assistant', content: '頼んだ2件のうち1件が終わりました。', timestamp: new Date(NOW).toISOString(), appLine: true }), true)
+  assert.deepEqual(((await w.call('tomari:asked', w.main, 'co1')) as { summaries: Record<string, number> }).summaries, { 'msg-g': 2 })
+  // A mark for other words, or from another window: nothing.
+  assert.equal((await press('msg-g', '全部やり直して')).reason, 'not-pressed')
+  assert.equal((await press('msg-g', tomariSummaryText(2), { sender: { id: 9 } })).ok, false)
+  // The press: the app's words and the id that makes とまり's turn read only.
+  const asked = await press('msg-g', tomariSummaryText(2))
+  assert.deepEqual(asked, { ok: true, messageId: 'ts-msg-g', text: tomariSummaryText(2) })
+  assert.equal(tomariSummaryGroupOf(asked.messageId), 'msg-g')
+  // Once: again in this run, and once its message is in the conversation (after a restart too).
+  assert.equal((await press('msg-g', tomariSummaryText(2))).reason, 'not-offered')
+  assert.equal(w.handle().appendMessage({ id: 'ts-msg-g', role: 'user', content: tomariSummaryText(2), timestamp: new Date(NOW).toISOString(), appSent: true }), true)
+  assert.deepEqual(((await w.call('tomari:asked', w.main, 'co1')) as { summaries: Record<string, number> }).summaries, {})
+  // The gate off: nothing.
+  w.gate(false)
+  assert.equal((await press('msg-g', tomariSummaryText(2))).reason, 'not-shown')
 })

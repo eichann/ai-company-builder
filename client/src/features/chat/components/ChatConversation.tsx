@@ -170,6 +170,12 @@ export type ChatInputRequest =
    */
   | { kind: 'pressedSend'; text: string; wanted: () => boolean; answer: (reply: TurnEndReply) => void }
   /**
+   * The app's words sent into this conversation as its next turn in the member's place (`appSent`: never their own words,
+   * no mark), with the id the app chose for the message (とまり's ［まとめを聞く］: the id makes that turn read only);
+   * `answer` as for `pressedSend`, or busy while anything here runs or waits.
+   */
+  | { kind: 'appSend'; text: string; messageId: string; answer: (reply: TurnEndReply) => void }
+  /**
    * 「AI の番」 run automatically (ai-turns.md), for a fresh tab behind the shown one: claim the
    * record with this tab's conversation id; only when that wins, send the first message.
    */
@@ -379,7 +385,7 @@ export const ChatPanelChat = memo(function ChatPanelChat({ tabId, isShown, depar
   // press); marks = issued earlier at each press of messages that waited; absent = never the person's own request.
   // `relay`: words another consultation passed here (shared/relay.ts), sent as the app's message with the relay's id and
   // mark — only as this consultation's next turn, never into a running one (then nothing happens; the relay waits).
-  const sendTurn = useCallback(async (text: string, files?: File[], filePaths?: string[], editedMessageId?: string, instruction?: AppInstruction, onCreated?: (messageId: string) => void, appSent?: boolean, besideComposer?: boolean, ownWords?: 'press' | readonly string[], relay?: RelayOffer) => {
+  const sendTurn = useCallback(async (text: string, files?: File[], filePaths?: string[], editedMessageId?: string, instruction?: AppInstruction, onCreated?: (messageId: string) => void, appSent?: boolean, besideComposer?: boolean, ownWords?: 'press' | readonly string[], relay?: RelayOffer, appMessageId?: string) => {
     if (!text.trim() && (!files || files.length === 0)) return
     const editing = editedMessageId !== undefined
     // An edit replaces part of the conversation: only while nothing runs.
@@ -470,7 +476,7 @@ export const ChatPanelChat = memo(function ChatPanelChat({ tabId, isShown, depar
 
       const metadata = { ...(instruction ? { appInstruction: instruction } : {}), ...(appSent || relay ? { appSent: true } : {}), ...(dropped.length > 0 ? { droppedRecords: dropped } : {}), ...(relay ? { relay: relay.mark } : {}) }
       const message: UIMessage = {
-        id: relay ? relay.messageId : crypto.randomUUID(), role: 'user',
+        id: relay ? relay.messageId : appSent && appMessageId ? appMessageId : crypto.randomUUID(), role: 'user',
         ...(Object.keys(metadata).length > 0 ? { metadata } : {}),
         parts: [{ type: 'text', text: text || '画像を確認してください' }],
       }
@@ -657,6 +663,19 @@ export const ChatPanelChat = memo(function ChatPanelChat({ tabId, isShown, depar
       void sendTurn(text, undefined, undefined, undefined, undefined, id => { waiting.messageId = id }, false, true, 'press')
         .catch(() => {})
         // The turn's end answers it (above); a send that never went out (its save failed) is answered here.
+        .finally(() => { if (pressedSendRef.current === waiting) { pressedSendRef.current = null; answer({ ok: false, reason: 'failed' }) } })
+      return
+    }
+    if (inputRequest?.kind === 'appSend') {
+      if (!historyReadyRef.current) return
+      onInputRequestConsumed?.()
+      const { text, messageId, answer } = inputRequest
+      // Sent once: a message of that id here already (pressed twice, or sent before) sends nothing again.
+      if (tabBusy() || pressedSendRef.current || messagesRef.current.some(m => m.id === messageId)) { answer({ ok: false, reason: 'busy' }); return }
+      const waiting = { messageId: null as string | null, answer }
+      pressedSendRef.current = waiting
+      void sendTurn(text, undefined, undefined, undefined, undefined, id => { waiting.messageId = id }, true, true, undefined, undefined, messageId)
+        .catch(() => {})
         .finally(() => { if (pressedSendRef.current === waiting) { pressedSendRef.current = null; answer({ ok: false, reason: 'failed' }) } })
       return
     }

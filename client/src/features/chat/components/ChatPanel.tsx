@@ -93,7 +93,7 @@ export interface PinnedConversation {
    * Words the member pressed to send from outside the chat (とまり's box and strip): taken by the pinned conversation
    * whether shown or not, sent as from its composer (the person's own words, T4), answered when that turn ends.
    */
-  request?: Extract<ChatInputRequest, { kind: 'pressedSend' }> | null
+  request?: Extract<ChatInputRequest, { kind: 'pressedSend' | 'appSend' }> | null
   onRequestTaken?: () => void
   /** The consultations it started: their rows in the list carry its tag (とまり's 「とまりから」). */
   started?: PinnedStarted

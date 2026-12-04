@@ -14,6 +14,7 @@ import { appCardPart } from '../../../shared/app-card'
 import type { RecordToolDescriptor, RecordToolProvider } from '../../records/tools'
 import type { NarrowedTurnContext } from '../chat/narrowed-turn'
 import type { TomariRelay } from './relay'
+import { TOMARI_READ_ONLY_TURN } from './handoff-tool'
 import type { TomariStore } from './store'
 
 export const TOMARI_RELAY_TOOL = 'tomari_relay_tell'
@@ -65,6 +66,8 @@ export function tomariRelayTool(deps: TomariRelayToolDeps, companyId: string, tu
       instructions: '\nほかの相談に伝えてと頼まれたら、search_consultations で相談を探し、tomari_relay_tell で伝える。words はメンバーの言葉をそのまま、naming はメンバーが相談を名指しした言葉をそのまま渡す。届いたかどうかはカードに出るので、自分で「届いた」と言い切らない。',
       async execute(name, input) {
         if (name !== SPEC.name) return JSON.stringify({ error: 'この道具はありません。' })
+        // A summing-up turn only reads (stage 1b): not even a proposal card.
+        if (turn.readOnly) return JSON.stringify({ error: TOMARI_READ_ONLY_TURN })
         const parsed = SPEC.schema.safeParse(input ?? {})
         if (!parsed.success) return JSON.stringify({ error: '入力が正しくありません。' })
         const { consultationId, words, naming, requestId } = parsed.data as { consultationId: string; words: string; naming?: string; requestId?: string }

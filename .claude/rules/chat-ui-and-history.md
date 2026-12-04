@@ -85,7 +85,8 @@ one place an added agent brings its own controls; everything else asks the regis
   Its row stays at the top of the list while the list scrolls (owner FB 2026-12-01 #56; `ChatSidebar` `top(stuck)`: a 1px
   edge above it, watched by `useInView`, says when it is stuck), drawn as one line then (`row({ compact })`), with the group
   headings sticking under it (their `top` is its measured height). Test: `tests/ui/chat-automatic-consultations.spec.ts`.
-  It takes `insertText` / `focusInput` only (and no record dropped on its input) — a new consultation or 「AI に直してもらう」 goes to the
+  Besides its own `request` (とまり's box: `pressedSend`; ［まとめを聞く］: `appSend` — the app's words with the id the app
+  chose, `appSent`, never a mark, once per id) it takes `insertText` / `focusInput` only (and no record dropped on its input) — a new consultation or 「AI に直してもらう」 goes to the
   tabs. `ChatPanelChat`'s `kept`: its own store (`KeptConversationStore`: `useChatHistory` reads, saves and flushes
   through it, never the history; `startNewChat` refuses), its answerer's name and face (`MessageList` `assistant`), a
   strip under the header, a panel over the messages, thin lines after messages (`linesAfter`), its empty hint and

@@ -12,6 +12,7 @@ import type { RecordToolProvider } from '../../records/tools'
 import { TOMARI_HANDED_TOOLS, TOMARI_TOOLS, tomariAgentRefusal } from '../../../shared/tomari-tools'
 import { askProposalProvider } from '../../records/ask-proposal-tool'
 import { isTomariShapedId } from './session'
+import { tomariSummaryGroupOf } from '../../../shared/tomari-handoff'
 import { tomariRelayTool, type TomariRelayToolDeps } from './relay-tool'
 import { tomariHandoffTool, type TomariHandoffToolDeps } from './handoff-tool'
 import { tomariHandedResultsProvider, type TomariHandedResultsDeps } from './handed-results-tool'
@@ -54,6 +55,8 @@ export function tomariTurnNarrowing(deps: TomariTurnDeps): TurnNarrowing {
   const inputMessages = deps.inputMessages
   const turn: NarrowedTurn = {
     tools: TOMARI_TOOLS, refusedFor: tomariAgentRefusal,
+    // ［まとめを聞く］'s turn (stage 1b): read only — its token is a read one, and handing on and passing on refuse.
+    readOnlyFor: memberMessageId => tomariSummaryGroupOf(memberMessageId) !== null,
     reads: (companyId: string, context: NarrowedTurnContext) => [
       ...deps.reads(companyId),
       ...(deps.relay ? [tomariRelayTool(deps.relay, companyId, context)] : []),

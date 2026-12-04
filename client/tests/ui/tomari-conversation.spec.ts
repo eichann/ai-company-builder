@@ -227,3 +227,19 @@ test('「頼んだこと」\'s ［開く］ on a card brings とまり to the fr
   await expect(tomariPane(page).locator('[data-message-marked]')).toContainText('「見積もり」の相談に「金額は税込で」と伝えました。')
   expectNoPageErrors(state)
 })
+
+test('［まとめを聞く］ under a group\'s line asks とまり as the app: the message carries the id main gave, no own-words mark', async ({ page }) => {
+  const state = await openTomari(page)
+  await pinnedRow(page).click()
+  await page.evaluate(() => (window as unknown as { __acbTomariAppLine: (id: string, content: string) => void }).__acbTomariAppLine('tl-msg-g-done', '頼んだ2件が終わりました。'))
+  const line = tomariPane(page).locator('[data-app-line]', { hasText: '頼んだ2件が終わりました' })
+  await line.getByRole('button', { name: '［まとめを聞く］' }).click()
+  const sent = async () => (await page.evaluate(() => (window as unknown as { __acbChat: { requests: Array<{ path: string; body: { messages?: Array<{ id: string; metadata?: { appSent?: boolean } }>; ownWordsMarks?: unknown } | null }> } }).__acbChat.requests))
+    .filter(r => r.path === '/api/chat').at(-1)?.body ?? null
+  await expect.poll(async () => (await sent())?.messages?.at(-1)?.id).toBe('ts-msg-g')
+  const body = await sent()
+  expect(body?.messages?.at(-1)?.metadata?.appSent).toBe(true)
+  expect(body?.ownWordsMarks ?? []).toEqual([])
+  await expect(line.getByRole('button', { name: '［まとめを聞く］' })).toHaveCount(0)
+  expectNoPageErrors(state)
+})

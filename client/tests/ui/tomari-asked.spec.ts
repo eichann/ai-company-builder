@@ -9,7 +9,7 @@ import { test, expect, type Page } from '@playwright/test'
 import { expectNoPageErrors, openPreview } from './helpers'
 
 const SCREENSHOTS = process.env.SCREENSHOTS
-type Seen = { answers: Array<{ requestId: string; words: string; mark: string }>; marks: Array<{ conversationId: string; text: string }>; cardsAnswered: string[]; observed: Array<{ sessionId: string; state: string; kind?: string }>; cleared: string[] }
+type Seen = { summaries: Array<{ groupId: string; mark: string }>; answers: Array<{ requestId: string; words: string; mark: string }>; marks: Array<{ conversationId: string; text: string }>; cardsAnswered: string[]; observed: Array<{ sessionId: string; state: string; kind?: string }>; cleared: string[] }
 const seen = (page: Page) => page.evaluate(() => (window as unknown as { __acbAsked: Seen }).__acbAsked)
 const inbox = (page: Page) => page.getByRole('region', { name: '受け箱' })
 const asked = (page: Page) => inbox(page).getByRole('region', { name: '頼んだこと' })
@@ -172,5 +172,18 @@ test('under とまり\'s line that a consultation asks: its name, its question a
   await expect(finished.locator('[data-line-question]')).toHaveCount(0)
   await finished.getByRole('button', { name: '［見る］' }).click()
   await expect(page.locator('#opened')).toHaveText('s-minutes')
+  expectNoPageErrors(state)
+})
+
+test('［まとめを聞く］ under a group\'s 「全部終わった」 line: one press, a mark for the app\'s words, then とまり is asked as the app (once)', async ({ page }) => {
+  const state = await openPreview(page, 'tomari-asked')
+  const group = page.getByRole('region', { name: 'とまりの会話' }).locator('[data-preview-line="group"]')
+  await group.getByRole('button', { name: '［まとめを聞く］' }).click()
+  await expect(page.locator('#pinned-request')).toHaveText('appSend:ts-msg-g:頼んだ2件の結果を読んで、1つの報告にまとめてください。')
+  const s = await seen(page)
+  expect(s.summaries).toEqual([{ groupId: 'msg-g', mark: 'mark-1' }])
+  expect(s.marks).toEqual([{ conversationId: 'tomari-preview0000000000000000000000', text: '頼んだ2件の結果を読んで、1つの報告にまとめてください。' }])
+  // Once: the button is gone.
+  await expect(group.getByRole('button', { name: '［まとめを聞く］' })).toHaveCount(0)
   expectNoPageErrors(state)
 })

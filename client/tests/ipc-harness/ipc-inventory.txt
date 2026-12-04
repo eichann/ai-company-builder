@@ -344,6 +344,7 @@ contract.invoke tasks:unlinkRecord
 contract.invoke tasks:unlinkTarget
 contract.invoke threads:get
 contract.invoke tomari:answer
+contract.invoke tomari:askSummary
 contract.invoke tomari:asked
 contract.invoke tomari:cardAnswered
 contract.invoke tomari:clearAsked
@@ -492,6 +493,7 @@ contract.type ElectronAPI.answerAppCommand = answerAppCommand: Invoke<'appComman
 contract.type ElectronAPI.answerCloseRequest = answerCloseRequest: Invoke<'app:closeResponse'>
 contract.type ElectronAPI.answerTomariAsked = answerTomariAsked: Invoke<'tomari:answer'>
 contract.type ElectronAPI.approveApproval = approveApproval: Invoke<'approvals:approve'>
+contract.type ElectronAPI.askTomariSummary = askTomariSummary: Invoke<'tomari:askSummary'>
 contract.type ElectronAPI.backupBeforeOverwrite = backupBeforeOverwrite: Invoke<'editor:backupBeforeOverwrite'>
 contract.type ElectronAPI.backupEdits = backupEdits: Invoke<'editor:backupEdits'>
 contract.type ElectronAPI.backupList = backupList: Invoke<'backup:list'>
@@ -1314,6 +1316,7 @@ contract.type IpcInvokeChannels.'tasks:unlinkRecord' = 'tasks:unlinkRecord': { a
 contract.type IpcInvokeChannels.'tasks:unlinkTarget' = 'tasks:unlinkTarget': { args: [companyId: string, recordId: string, target: TypedFileTarget, expectedVersion: number]; result: TaskWriteResult }
 contract.type IpcInvokeChannels.'threads:get' = 'threads:get': { args: [companyId: string, recordId: string]; result: RecordThreadResult }
 contract.type IpcInvokeChannels.'tomari:answer' = 'tomari:answer': { args: [companyId: string, requestId: string, words: string, markId: string]; result: TomariAnswerResult }
+contract.type IpcInvokeChannels.'tomari:askSummary' = 'tomari:askSummary': { args: [companyId: string, groupId: string, markId: string]; result: TomariSummaryAsk }
 contract.type IpcInvokeChannels.'tomari:asked' = 'tomari:asked': { args: [companyId: string]; result: TomariAskedView | null }
 contract.type IpcInvokeChannels.'tomari:cardAnswered' = 'tomari:cardAnswered': { args: [companyId: string, cardId: string]; result: boolean }
 contract.type IpcInvokeChannels.'tomari:clearAsked' = 'tomari:clearAsked': { args: [companyId: string, requestId: string]; result: boolean }
@@ -1748,6 +1751,7 @@ main.handle tasks:unlinkRecord @ features/tasks/ipc.ts (companyId, recordId, inp
 main.handle tasks:unlinkTarget @ features/tasks/ipc.ts (companyId, recordId, target, expectedVersion)
 main.handle threads:get @ features/threads/ipc.ts (companyId, recordId)
 main.handle tomari:answer @ features/tomari/asked-ipc.ts (companyId, requestId, words, markId)
+main.handle tomari:askSummary @ features/tomari/asked-ipc.ts (companyId, groupId, markId)
 main.handle tomari:asked @ features/tomari/asked-ipc.ts (companyId)
 main.handle tomari:cardAnswered @ features/tomari/asked-ipc.ts (companyId, cardId)
 main.handle tomari:clearAsked @ features/tomari/asked-ipc.ts (companyId, requestId)
@@ -1840,6 +1844,8 @@ preload answerTomariAsked -> invoke tomari:answer($0, $1, $2, $3)
 preload answerTomariAsked : (companyId: string, requestId: string, words: string, markId: string) => Promise<TomariAnswerResult>
 preload approveApproval -> invoke approvals:approve($0, $1, $2, $3)
 preload approveApproval : (companyId: string, approvalId: string, hash: string, reason: string) => Promise<ApprovalResult>
+preload askTomariSummary -> invoke tomari:askSummary($0, $1, $2)
+preload askTomariSummary : (companyId: string, groupId: string, markId: string) => Promise<TomariSummaryAsk>
 preload backupBeforeOverwrite -> invoke editor:backupBeforeOverwrite($0, $1)
 preload backupBeforeOverwrite : (rootPath: string, filePath: string) => Promise<EditorBackupResult>
 preload backupEdits -> invoke editor:backupEdits($0, $1, $2, $3)

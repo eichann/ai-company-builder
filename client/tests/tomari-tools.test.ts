@@ -18,7 +18,7 @@ import { createClaudeConnection, CLAUDE_READ_ONLY_TOOLS, type ClaudeConnectionCo
 import { createApiConnection } from '../electron/agents/anthropic-api'
 import { createCodexConnection } from '../electron/agents/codex'
 import type { AgentConnection } from '../electron/agents/connection'
-import { narrowedConnection, turnToolsOf } from '../electron/features/chat/narrowed-turn'
+import { narrowedConnection, narrowedReadOnly, turnToolsOf, type TurnNarrowing } from '../electron/features/chat/narrowed-turn'
 import { tomariTurnNarrowing } from '../electron/features/tomari/turn'
 import { createChatServerConfig, type ChatServerConfigDeps } from '../electron/features/chat/server-config'
 import { actionToolSpecs, createRecordTools } from '../electron/records/tools'
@@ -372,4 +372,31 @@ test('tomari_requests_list: titles read again now, unreadable records only count
   // Nobody signed in (or the file unreadable): nothing.
   const none = createTomariTools({ store: { read: () => null }, consultationTitle: () => null }, 'co', access)
   assert.ok(JSON.parse(await none.execute('tomari_requests_list', {})).error)
+})
+
+test('［まとめを聞く］\'s turn only reads: a read token, no member turn, and the narrowed tools are told so; any other turn as before', async () => {
+  const seen: Array<{ scope: string; memberTurn?: boolean; readOnly?: boolean }> = []
+  const open = async (memberMessageId: string | null) => {
+    const { access } = fakeAccess()
+    const contexts: Array<{ readOnly: boolean }> = []
+    const own = tomariTurnNarrowing({ isTomari: id => id === TOMARI, isHanded: () => false, reads: () => [] })
+    const spy: TurnNarrowing = { turnOf: id => { const t = own.turnOf(id); return t && { ...t, reads: (c, context) => { contexts.push(context); return t.reads?.(c, context) ?? [] } } } }
+    const deps = {
+      narrowing: spy,
+      records: { openTurnFor: async (_c: string, opts: { scope: string; memberTurn?: boolean }) => { seen.push({ scope: opts.scope, ...(opts.memberTurn ? { memberTurn: true } : {}) }); return { access } } },
+      history: { get: () => undefined }, privateFolders: { readable: () => [] }, claudeCli: {}, shellEnv: {},
+    } as unknown as ChatServerConfigDeps
+    await createChatServerConfig(deps).createRecordTools!({ companyId: 'co', conversationId: TOMARI, agent: 'claude-code', actions: true, memberTurn: true, memberMessageId })
+    seen[seen.length - 1].readOnly = contexts[0]?.readOnly
+  }
+  await open('ts-msg-turn-1')
+  await open('msg-turn-1')
+  await open(null)
+  assert.deepEqual(seen, [
+    { scope: 'read', readOnly: true },
+    { scope: 'act', memberTurn: true, readOnly: false },
+    { scope: 'act', memberTurn: true, readOnly: false },
+  ])
+  // A narrowing that throws while asked counts as read only (narrower, never wider).
+  assert.equal(narrowedReadOnly({ turnOf: () => ({ tools: TOMARI_TOOLS, refusedFor: () => null, readOnlyFor: () => { throw new Error('x') } }) }, TOMARI, 'm1'), true)
 })
