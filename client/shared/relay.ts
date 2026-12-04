@@ -219,37 +219,44 @@ export type RelayAuthority =
   | { kind: 'own-words'; ownWords: OwnWords; naming: string }
   | { kind: 'pressed'; ownWords: OwnWords }
   /**
-   * The source's own wording, sent along with `basis` — a whole clause of the person's words of this turn
-   * (`isRelayBasis`) — to one of the consultations the source itself started (`startedBySource`: the caller's own
+   * The source's own wording, sent along with `basis` — a verbatim part of the person's words of this turn, not
+   * negated (`isRelayBasis`) — to one of the consultations the source itself started (`startedBySource`: the caller's own
    * records, never the AI's claim).
    */
   | { kind: 'basis'; ownWords: OwnWords; basis: string; startedBySource: readonly string[] }
 
-/** Shortest basis (a word or a particle cut from a sentence says nothing of the person's request). */
-export const RELAY_BASIS_MIN_CHARS = 4
-/** Where a clause of the person's words begins or ends. */
-const CLAUSE_EDGE = /[。．.！!？?\n、,，「」『』（）()]/u
-/** What may follow the clause the person asked to pass on (「…、と伝えて」「…って伝えて」). */
-const RELAY_TAIL = /^(?:と|って|って、|と、)?(?:伝え|言っ|お願い|頼)/u
+/** Where a sentence of the person's words ends (the basis is judged with the rest of its sentence). */
+const SENTENCE_EDGE = /[。．.！!？?\n]/u
+/**
+ * Words after the basis, in its sentence, that turn it around (「B社は税込で｜出し直さないで」「それで｜とは伝えないで」): a
+ * negation or a stop anywhere in the rest of the sentence, or a condition right after it. The safe side: a later clause
+ * of the same sentence that negates something else (「Bは税込で、Cはいらない」) also makes it a card.
+ */
+const NEGATED_REST = /(?:ない|なく|なかっ|なけれ|ません|まい|やめ|止め|中止|不要|いらな|要らな|だめ|ダメ|禁止)|^\s*[、,，]?\s*(?:なら|たら|れば|ても|でも|ず)/u
+/** Words before the basis, in its sentence, that make it a condition (「もし…」「仮に…」). */
+const CONDITIONAL_BEFORE = /もし|仮に|万一|万が一/u
 
 /**
- * Whether `basis` is a whole clause of the person's words this turn (`isOwnWordsFragment`, and at least
- * `RELAY_BASIS_MIN_CHARS`): it begins at the start of a text or after a clause edge, and ends at the end, before an edge,
- * or before 「と伝えて」 and the like. So the AI cannot cut it short of what turns it around (「B社は税込で｜出し直さないで」) or
- * pick a word out of a sentence (「お願い」 of 「次もお願い」): what reaches the target with とまり's wording is a clause the
- * person said, whole.
+ * Whether `basis` may stand for the person's request to the source's wording (owner decision 2026-12-04 夜, D-O8
+ * loosened): any verbatim part of the person's words this turn (`isOwnWordsFragment`: never an earlier turn's or a
+ * result's, at least `OWN_WORDS_FRAGMENT_MIN_CHARS` — 「OK、それで」「お願い」 count), not negated or conditioned where it
+ * stands: in at least one place it occurs, the rest of its sentence says no negation or stop and no condition comes
+ * right after it, and nothing before it in its sentence makes it a condition (「もし…」). So the AI can still not cut a
+ * request short of what turns it around (「B社は税込で｜出し直さないで」).
  */
 export function isRelayBasis(basis: string, ownWords: OwnWords | null | undefined): boolean {
   if (!ownWords || typeof basis !== 'string' || !isOwnWordsFragment(basis, ownWords)) return false
   const part = comparable(basis)
-  if ([...part].length < RELAY_BASIS_MIN_CHARS) return false
   return ownWords.texts.some(raw => {
     const text = comparable(raw)
     for (let at = text.indexOf(part); at !== -1; at = text.indexOf(part, at + 1)) {
-      const before = at === 0 || CLAUSE_EDGE.test(text[at - 1]) || /\s/u.test(text[at - 1])
-      const rest = text.slice(at + part.length).trimStart()
-      const after = rest === '' || CLAUSE_EDGE.test(rest[0]) || RELAY_TAIL.test(rest)
-      if (before && after) return true
+      const rest = text.slice(at + part.length)
+      const restEnd = rest.search(SENTENCE_EDGE)
+      const before = text.slice(0, at)
+      const sentenceStart = Math.max(...[...before.matchAll(new RegExp(SENTENCE_EDGE, 'gu'))].map(m => (m.index ?? -1) + 1), 0)
+      if (NEGATED_REST.test(restEnd === -1 ? rest : rest.slice(0, restEnd))) continue
+      if (CONDITIONAL_BEFORE.test(before.slice(sentenceStart))) continue
+      return true
     }
     return false
   })

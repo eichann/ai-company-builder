@@ -344,6 +344,30 @@ test('とまり\'s own wording goes by itself only with a basis from this turn\'
   assert.deepEqual(w.store.read('co1')?.state.relays.map(r => [r.targetSessionId, r.requestId, r.delivery]), [['est', 'req-est', 'pending']])
 })
 
+test('short words of this turn are a basis too (owner 2026-12-04 夜): 「OK、それで」, a word out of a sentence — still only to a handed one', async () => {
+  for (const c of [
+    { said: 'OK、それで', basis: 'OK、それで' },
+    { said: 'OK、それで', basis: 'それで' },
+    { said: 'ありがとう、次もお願い', basis: 'お願い' },
+    { said: 'はい、税込、と伝えて', basis: '税込' },
+    // A negation in another sentence does not touch it.
+    { said: 'それでお願いします。Cの件はいらないです', basis: 'それでお願いします' },
+  ]) {
+    const w = world()
+    handedEst(w)
+    const t = await w.turn(own(c.said))
+    const sent = await t.tell({ consultationId: 'est', words: WORDING, basis: c.basis })
+    assert.equal(sent.status, 'waiting', `${c.said} / ${c.basis}`)
+    assert.equal(t.cards[0].basis, c.basis)
+    // The member's own consultation: the same short words are a card there.
+    const w2 = world()
+    handedEst(w2)
+    const t2 = await w2.turn(own(c.said))
+    assert.equal((await t2.tell({ consultationId: 'mtg', words: WORDING, basis: c.basis })).status, 'proposal', `${c.said}: never to the member's own`)
+    assert.equal(w2.offers.length, 0)
+  }
+})
+
 test('anything else is a card the member presses: no basis, a basis not in this turn\'s words, another consultation, no own words, a gone one', async () => {
   const cases: Array<{ name: string; ownWords: OwnWords | null; input: Record<string, unknown>; status?: 'finished' | 'gone' | 'queued' }> = [
     { name: 'no basis', ownWords: B_ASKED, input: { consultationId: 'est', words: WORDING } },
@@ -354,10 +378,12 @@ test('anything else is a card the member presses: no basis, a basis not in this 
     { name: 'not handed (requestId claimed)', ownWords: B_ASKED, input: { consultationId: 'mtg', words: WORDING, basis: 'B社は税込で出し直して', requestId: 'req-est' } },
     { name: 'no own words (an app line, a resume)', ownWords: null, input: { consultationId: 'est', words: WORDING, basis: 'B社は税込で出し直して' } },
     { name: 'a negated basis', ownWords: own('B社は税込で出し直さないで、と伝えて'), input: { consultationId: 'est', words: WORDING, basis: 'B社は税込で出し直さ' } },
-    // Cut short of what turns it around, or a word picked out of a sentence: not a whole clause of the member's.
+    // Cut short of what turns it around: the rest of its sentence negates it, or a condition stands before it.
     { name: 'a basis cut before the negation', ownWords: own('B社は税込で出し直さないで、と伝えて'), input: { consultationId: 'est', words: WORDING, basis: 'B社は税込で' } },
-    { name: 'a word out of a sentence', ownWords: own('ありがとう、次もお願い'), input: { consultationId: 'est', words: WORDING, basis: 'お願い' } },
-    { name: 'a clause too short to say anything', ownWords: own('はい、税込、と伝えて'), input: { consultationId: 'est', words: WORDING, basis: '税込' } },
+    { name: 'a basis whose relay is negated after a comma', ownWords: own('B社は税込で出し直して、とはまだ伝えないで'), input: { consultationId: 'est', words: WORDING, basis: 'B社は税込で出し直して' } },
+    { name: 'a basis with a condition right after it', ownWords: own('OKなら進めて'), input: { consultationId: 'est', words: WORDING, basis: 'OK' } },
+    { name: 'a conditional basis', ownWords: own('もしA社が了承したら、それで'), input: { consultationId: 'est', words: WORDING, basis: 'それで' } },
+    { name: 'a basis of one character', ownWords: own('はい'), input: { consultationId: 'est', words: WORDING, basis: 'は' } },
     // A quote goes without a press only with とまり's wording to a handed one: with the member's own words elsewhere, a card.
     { name: 'a quote with own words to the member\'s own', ownWords: own('見積もりの相談に、金額は税込でと伝えて'), input: { consultationId: 'est', words: '金額は税込で', naming: '見積もり', quote: 'A社 120万円' }, status: 'gone' },
     { name: 'gone', ownWords: B_ASKED, input: { consultationId: 'est', words: WORDING, basis: 'B社は税込で出し直して' }, status: 'gone' },
