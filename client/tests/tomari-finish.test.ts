@@ -256,12 +256,19 @@ test('D-N5: an agent that cannot be held to its folder never starts one without 
 test('the app closed meanwhile (owner 2026-12-04 夜): once every member finished it starts without a press, held, and says so', async () => {
   const w = world()
   await twoJobsWithFinish(w)
-  // The app stopped before the group was decided (a turn of とまり was still running at the last write).
-  w.tomariTurn.busy = true
-  w.finishAll()
-  w.tomariTurn.busy = false
+  // The group closed (members fixed); one member finished, the other asks the member a question when the app stops.
+  w.finishAll(0, 1)
+  w.offered[1].owner.claim('conv-1')
+  w.offered[1].owner.status({ state: 'working' })
+  w.offered[1].owner.status({ state: 'needs-you', kind: 'question' } as never)
+  w.handoffs.groupsDue(w.handle())
+  assert.deepEqual(w.group()?.finish.members, ['turn-1', 'turn-2'])
   w.restart()
   assert.equal(w.group()?.finish.status, 'awaiting')
+  // After the restart the member answers there and it finishes.
+  w.history.set('conv-1', { title: '調べもの1', answer: '結果1' })
+  w.handoffs.observe(w.handle(), 'conv-1', { state: 'working' })
+  w.handoffs.observe(w.handle(), 'conv-1', { state: 'unseen' })
   w.handoffs.groupsDue(w.handle())
   const g = w.group()!
   assert.equal(g.finish.status, 'handed')
@@ -271,14 +278,29 @@ test('the app closed meanwhile (owner 2026-12-04 夜): once every member finishe
   assert.equal(line?.content, '止まっていた間に終わった2件を、いま仕上げ始めました。')
 })
 
+test('D12: a group not closed when the app stopped (its members not fixed) never starts by itself; it waits for ［仕上げる］', async () => {
+  const w = world()
+  await twoJobsWithFinish(w)
+  // A turn of とまり was still running at the last write: what it would have asked is not known.
+  w.tomariTurn.busy = true
+  w.finishAll()
+  w.tomariTurn.busy = false
+  w.restart()
+  w.handoffs.groupsDue(w.handle())
+  assert.equal(w.group()?.finish.status, 'resume')
+  assert.equal(w.request('fin-msg1'), null)
+  assert.ok(w.lines().includes('tf-msg1-resume'))
+  assert.deepEqual(w.handoffs.pressFinish(w.handle(), 'msg1', 'start', ['turn-1', 'turn-2']), { ok: true })
+})
+
 test('the app closed while a member worked: that member stopped, so the finishing still waits for the press', async () => {
   const w = world()
   await twoJobsWithFinish(w)
-  w.tomariTurn.busy = true
   w.finishAll(0, 1)
   w.offered[1].owner.claim('conv-1')
   w.offered[1].owner.status({ state: 'working' })
-  w.tomariTurn.busy = false
+  w.handoffs.groupsDue(w.handle())
+  assert.equal(w.group()?.finish.status, 'awaiting')
   w.restart()
   w.handoffs.groupsDue(w.handle())
   assert.equal(w.group()?.finish.status, 'partial')
@@ -313,15 +335,22 @@ test('a day passed (owner 2026-12-04 夜): no longer 「expired」 — it starts
   assert.equal(v.request('fin-msg1'), null)
 })
 
-test('conditional words, a stopped member and the whole company keep the press after a restart too', async () => {
+test('conditional words keep the press after a restart too', async () => {
   const w = world()
   const call = w.tool(['A社とB社を調べて。もし時間があれば比較表に仕上げて'])
   w.tomariTurn.busy = true
   await call({ ...job('A社'), finish: finish('比較表に仕上げて', '営業部') })
   await call(job('B社'))
-  w.finishAll()
   w.tomariTurn.busy = false
+  w.finishAll(0, 1)
+  w.offered[1].owner.claim('conv-1')
+  w.offered[1].owner.status({ state: 'working' })
+  w.offered[1].owner.status({ state: 'needs-you', kind: 'question' } as never)
+  w.handoffs.groupsDue(w.handle())
   w.restart()
+  w.history.set('conv-1', { title: '調べもの1', answer: '結果1' })
+  w.handoffs.observe(w.handle(), 'conv-1', { state: 'working' })
+  w.handoffs.observe(w.handle(), 'conv-1', { state: 'unseen' })
   w.handoffs.groupsDue(w.handle())
   assert.equal(w.group()?.finish.status, 'confirm')
   assert.equal(w.request('fin-msg1'), null)
@@ -354,12 +383,15 @@ test('the member\'s own words in a held finishing let it go from that turn on (o
 test('the chat asks to let go only on a turn with the member\'s own words — never a step\'s, a relayed or an app-sent one', async () => {
   const run = async (body: Record<string, unknown>, redeem: boolean) => {
     const spoke: string[] = []
+    // Whether the release had come when the turn's write area was asked (it must come first: that turn is let go too).
+    const areaAskedAfter: boolean[] = []
     const server = await startChatServer({
       getAuthMode: () => 'claude-code', getApiKey: () => undefined, buildSystemPrompt: () => '', getShellEnv: () => ({}),
       getPermissionMode: () => 'default', isClaudeCodeAuthenticated: () => true, getClaudeCodeCliPath: () => '/test/claude', listenPort: 0,
       getWriteGuard: () => ({ root: os.tmpdir(), getAccess: () => undefined }),
       redeemOwnWords: (_marks, target) => (redeem ? { kind: 'own-words', texts: [target.text] } : null),
       ownWordsTurn: (_c, id) => { spoke.push(id) },
+      stepWriteArea: async () => { areaAskedAfter.push(spoke.length > 0); return null },
     })
     const abort = new AbortController()
     try {
@@ -373,14 +405,17 @@ test('the chat asks to let go only on a turn with the member\'s own words — ne
       abort.abort()
       server.server.close()
     }
-    return spoke
+    return { spoke, areaAskedAfter }
   }
-  assert.deepEqual(await run({ ownWordsMarks: ['mark1'] }, true), ['conv-fin'])
+  const member = await run({ ownWordsMarks: ['mark1'] }, true)
+  assert.deepEqual(member.spoke, ['conv-fin'])
+  assert.deepEqual(member.areaAskedAfter, [true], 'let go before the turn\'s write area is decided')
   // No mark redeemed (an app-sent message, a resume): nothing.
-  assert.deepEqual(await run({}, false), [])
-  assert.deepEqual(await run({ ownWordsMarks: ['mark1'] }, false), [])
+  assert.deepEqual((await run({ ownWordsMarks: ['mark1'] }, false)).spoke, [])
+  // A step's run with a mark that would redeem: never the member's words.
+  assert.deepEqual((await run({ ownWordsMarks: ['mark1'], aiTurnStep: 'follow-up' }, true)).spoke, [])
   // A relayed message is never the member's words (its text is not theirs, so nothing is redeemed for it).
-  assert.deepEqual(await run({ ownWordsMarks: ['mark1'], messages: [{ id: 'relay-tomari-r1', role: 'user', parts: [{ type: 'text', text: '伝言' }] }] }, true), [])
+  assert.deepEqual((await run({ ownWordsMarks: ['mark1'], messages: [{ id: 'relay-tomari-r1', role: 'user', parts: [{ type: 'text', text: '伝言' }] }] }, true)).spoke, [])
 })
 
 test('the app stopped between the finishing\'s two writes (handed, no request): it waits for a press, never starts again by itself', async () => {

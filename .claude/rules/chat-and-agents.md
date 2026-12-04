@@ -1410,8 +1410,9 @@ Files, research, Skills and browser work go from とまり to an ordinary consul
   `ask` and the member's agent can drop its shell (`enforceable` ← registry `dropsOwnTools`; Codex cannot: its sandbox
   writes the whole working folder and the write guard does not see its writes, so its `confirm` line says the AI cannot
   be held — `why: 'agent'`). Loosened by the owner 2026-12-04 夜: also after the app was closed meanwhile (the store
-  keeps an `awaiting` one read after a restart and notes `restartedAt`; a member cut off by the stop is 止まりました, so
-  that group asks as before) and however late (no day's expiry: only a week of waiting, `TOMARI_FINISH_WAIT_MS`, asks as
+  keeps an `awaiting` one whose group was closed — members fixed — and notes `restartedAt`; a member cut off by the stop
+  is 止まりました, so that group asks as before; one whose group was not closed yet is `resume`, D12: what it holds may be
+  only part of what was asked) and however late (no day's expiry: only a week of waiting, `TOMARI_FINISH_WAIT_MS`, asks as
   `expired`); such a start's line says so (「止まっていた間に終わったN件を、いま仕上げ始めました。」 / 「時間のかかったN件が全部
   終わったので…」). Otherwise it waits for the member's press with one
   app line each (`tf-<group>-confirm|partial|resume|expired`, fixed ids, `tomariFinishLineWords`): ［仕上げる］／［ある分で
