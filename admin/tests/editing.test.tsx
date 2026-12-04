@@ -6,6 +6,7 @@ import { describe, expect, it, vi } from 'vitest'
 
 import MembersPage from '@/app/companies/[id]/members/page'
 import { PermissionsView as PermissionsPage } from '@/components/folders/permissions-view'
+import { SkillShelfPage } from '@/components/skill-shelf/skill-shelf-page'
 import SecurityPage from '@/app/companies/[id]/advanced/info/rules/page'
 import SettingsPage from '@/app/companies/[id]/advanced/info/page'
 import { toast } from 'sonner'
@@ -403,7 +404,7 @@ describe('「Skill を直せる人」', () => {
       ...routes(),
       [`PUT ${base}/skill-editors`]: { body: ok({ everyone: false, company: [{ userId: chosen.userId, name: chosen.name, email: chosen.email }], departments: [] }) },
     })
-    renderInCompany(<PermissionsPage />)
+    renderInCompany(<SkillShelfPage />)
     await user.click(await screen.findByRole('button', { name: '会社全体の Skill を直せる人を選ぶ' }))
     const dialog = await screen.findByRole('dialog')
     await user.click(within(dialog).getByRole('option', { name: new RegExp(chosen.email ?? '') }))
@@ -417,7 +418,7 @@ describe('「Skill を直せる人」', () => {
       ...routes(),
       [`PUT ${base}/skill-editors/everyone`]: { body: ok({ everyone: true, company: [], departments: [] }) },
     })
-    renderInCompany(<PermissionsPage />)
+    renderInCompany(<SkillShelfPage />)
     const box = await screen.findByRole('checkbox', { name: /全員が直せるようにする/ })
     await waitFor(() => expect(box).toBeEnabled())
     expect(box).not.toBeChecked()
@@ -431,10 +432,21 @@ describe('「Skill を直せる人」', () => {
     await waitFor(() => expect(box).toBeChecked())
   })
 
-  it('a department manager is not offered the list', async () => {
-    mockApi(routes(managerCapabilities))
+  it('a department manager is not offered the list (neither on 「フォルダ」 nor on 「Skill」, which asks nothing for them)', async () => {
+    const { calls } = mockApi(routes(managerCapabilities))
     renderInCompany(<PermissionsPage />)
     await screen.findByRole('tree')
     expect(screen.queryByText('Skill を直せる人')).toBeNull()
+    expect(screen.queryByRole('link', { name: 'Skill を開く' })).toBeNull()
+    renderInCompany(<SkillShelfPage />)
+    expect(await screen.findByText('このページはオーナーと管理者だけが使えます')).toBeInTheDocument()
+    expect(calls.some((c) => c.url.includes('/skill-editors') || c.url.includes('/plugins'))).toBe(false)
+  })
+
+  it('it moved from 「フォルダ」 to 「Skill」 (管理画面の整理 段5): フォルダ keeps one line leading there, for owners and admins', async () => {
+    mockApi(routes())
+    renderInCompany(<PermissionsPage />)
+    expect(await screen.findByRole('link', { name: 'Skill を開く' })).toHaveAttribute('href', '/companies/co_123/skills')
+    expect(screen.queryByRole('button', { name: '会社全体の Skill を直せる人を選ぶ' })).toBeNull()
   })
 })

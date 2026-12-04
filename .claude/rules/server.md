@@ -603,7 +603,7 @@ The admin console's calls are pinned by `server/tests/integration/admin-contract
   `admin/tests/managers-dialog.test.tsx` (mutation-checked).
 - 「Skill を直せる人」 (`skill_editors`, `department_id` NULL = the whole company; `ScopeRepository`,
   `departments.replaceSkillEditors`, `permissionViews.skillEditing`): who else may change skill
-  files (`push-check.md`). Owner/admin keep the lists (`GET|PUT /skill-editors`, admin 「フォルダ」);
+  files (`push-check.md`). Owner/admin keep the lists (`GET|PUT /skill-editors`, admin 「Skill」);
   they reach the push snapshot and `/me/capabilities` as `skillEditing { everywhere, folders }`.
   No folder access by itself. 「全員が直せる」 (`skill_editing_settings`, owner decision 2026-11-05,
   off by default) answers `everywhere` for every member; the lists are kept. A department's rows follow its id through a rename and go with it;

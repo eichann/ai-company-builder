@@ -1,5 +1,7 @@
 'use client'
 
+import Link from 'next/link'
+
 import { useMemo, useRef, useState } from 'react'
 import { Buildings, CaretDown, CaretRight, Folder, Info, LockSimple, Plus, ShieldCheck, ShieldSlash } from '@phosphor-icons/react'
 
@@ -27,7 +29,6 @@ import { isForbidden } from '@/lib/errors'
 import { SUMMARY_LABELS } from '@/lib/permission-labels'
 import { compareScopePaths, deepestAncestor, isSameOrAncestorPath, pathSegments } from '@/lib/scope-paths'
 import { useQuery } from '@/lib/use-query'
-import { SkillEditorsCard } from './skill-editors-card'
 import { cn } from '@/lib/utils'
 
 const SUMMARY_BADGE: Record<EffectiveSummary, 'success' | 'warning' | 'selected'> = {
@@ -239,7 +240,13 @@ export function PermissionsView() {
             </Card>
           )}
 
-          {isAdmin && <SkillEditorsCard companyId={companyId} departments={departments.data ?? []} members={members.data ?? []} />}
+          {isAdmin && (
+            // 「Skill を直せる人」 moved to 「Skill」 (管理画面の整理 段5, owner decision D5): one line for whoever looked for it here.
+            <p className="text-body text-muted-foreground">
+              Skill を直せる人は「Skill」で決めます。
+              <Link href={`/companies/${encodeURIComponent(companyId)}/skills`} className="ml-2 underline underline-offset-4">Skill を開く</Link>
+            </p>
+          )}
 
           <div className="grid items-start gap-6 lg:grid-cols-[minmax(0,5fr)_minmax(0,7fr)]">
             <Card className="overflow-hidden py-0 lg:sticky lg:top-6">
