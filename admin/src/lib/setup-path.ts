@@ -72,7 +72,9 @@ export function connectorRows(c: PluginListItem | null, keys: BrokerKeySummary[]
     hint: 'この業務が使える版を選び直します。' })
 
   const key = cInstall?.keyId ? keys?.find((k) => k.id === cInstall.keyId) : undefined
+  // Its own facts, not the first problem the server found (`off` comes before `key-destination`): the key may go to the host.
   const keyDone = !!cInstall && !!key && key.scope === 'company' && key.service === cPkg?.service && key.status === 'active'
+    && (!cPkg?.host || key.destinations.hosts.includes(cPkg.host))
     && !(cInstall.problem !== null && KEY_PROBLEMS.includes(cInstall.problem))
   rows.push({ id: 'connector-key', label: 'つなぎ先の鍵を登録して選ぶ', place: KEY,
     state: !cInstall ? 'waiting' : keyDone ? 'done' : 'todo', ...(!cInstall ? { note: '入れたあと' } : {}),

@@ -158,8 +158,8 @@ export function ConnectorDetail({ item, usedBy = [], broker, onBrokerChanged, na
 
       {tab === 'overview' && (
         <>
-          <SetupCard title="使えるまでの準備" description="鍵を選んでオンにすると、使っている業務がこのサービスを読めるようになります。" rows={setupRows}
-            notNeededTitle="このつなぎ先には要らない準備" hrefOf={(row) => `${base}/integrations/${encodeURIComponent(item.id)}?tab=${row.place.tab}`} />
+          {!broker || !d ? <ListSkeleton rows={3} /> : <SetupCard title="使えるまでの準備" description="鍵を選んでオンにすると、使っている業務がこのサービスを読めるようになります。" rows={setupRows}
+            notNeededTitle="このつなぎ先には要らない準備" hrefOf={(row) => `${base}/integrations/${encodeURIComponent(item.id)}?tab=${row.place.tab}`} />}
           {onOff}
           <InfoCard title="使っている業務" label="使っている業務">
             {usedBy.length === 0 ? <p className="text-body text-muted-foreground">このつなぎ先を使う業務は、まだありません。</p> : (

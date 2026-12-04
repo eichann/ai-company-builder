@@ -165,6 +165,13 @@ const coreView = (over: { enabled?: boolean; candidates?: string[]; choice?: str
 }
 
 type Reply = { status?: number; body: unknown }
+/** What a quiet company answers when a test names nothing else: no roles declared, no kind of work, no endpoint. */
+function quiet(method: string, url: string): Reply | undefined {
+  if (method !== 'GET') return undefined
+  if (/\/plugins\/[^/]+\/roles$/.test(url)) return { body: ok({ pluginId: 'x', label: 'x', roles: [], overrides: [], history: [] }) }
+  if (url.endsWith('/outside-work-routes')) return { body: ok({ routes: [] }) }
+  return undefined
+}
 function stubApi(caps: Capabilities, extra: Record<string, Reply | ((call: Call) => Reply)> = {}, practice = false, plugins: PluginListItem[] = [item]) {
   const routes = {
     ...companyRoutes(caps),
@@ -183,7 +190,7 @@ function stubApi(caps: Capabilities, extra: Record<string, Reply | ((call: Call)
     const method = init?.method ?? 'GET'
     const call: Call = { method, url, headers: {}, body: typeof init?.body === 'string' ? JSON.parse(init.body) : undefined }
     calls.push(call)
-    const route = routes[`${method} ${url}`]
+    const route = routes[`${method} ${url}`] ?? quiet(method, url)
     const reply = !route ? { status: 404, body: { error: `no fixture for ${method} ${url}` } } : typeof route === 'function' ? route(call) : route
     return new Response(JSON.stringify(reply.body), { status: reply.status ?? 200, headers: { 'Content-Type': 'application/json' } })
   }))
@@ -595,6 +602,13 @@ describe('動くまでの準備 (管理画面の整理 段4, the approved mock)'
     expect(setup.querySelector('[data-setup-row="connector-on"]')?.getAttribute('data-state')).toBe('waiting')
     expect(screen.getByRole('region', { name: 'いまの動き' })).toBeInTheDocument()
     expect(screen.getByRole('region', { name: '使うつなぎ先' })).toBeInTheDocument()
+  })
+
+  it('a fact that could not be read is never taken as 「not set」: the card says so and offers to read again', async () => {
+    stubApi(ownerCapabilities, { [`GET ${base}/broker`]: { status: 500, body: { error: 'x' } } }, false, [item, salesItem])
+    renderInCompany(<BusinessDetailPage pluginId="corporate-sales" />)
+    expect(await screen.findByRole('button', { name: /再読み込み/ })).toBeInTheDocument()
+    expect(screen.queryByRole('region', { name: '動くまでの準備' })).toBeNull()
   })
 
   it('a connector: 使えるまでの準備, and 鍵と接続 carries the count of what is left there', async () => {

@@ -17,7 +17,7 @@ const businessPkg = pkg({
   id: 'care', label: '問い合わせ対応', role: 'business', connector: { id: 'portal', minVersion: '1.0.0', label: 'サポート受付', records: false },
   works: [{ name: 'reply', label: '返事の下書き', startOn: ['mail_arrived'] }],
 })
-const key = (over: Partial<BrokerKeySummary> = {}) => ({ id: 'k1', scope: 'company', service: 'portal', status: 'active', ...over }) as BrokerKeySummary
+const key = (over: Partial<BrokerKeySummary> = {}) => ({ id: 'k1', scope: 'company', service: 'portal', status: 'active', destinations: { hosts: ['portal.example'], pathPrefixes: [], models: [] }, ...over }) as BrokerKeySummary
 const route = (over: Partial<OutsideWorkRouteView> = {}) => ({
   pluginId: 'care', work: 'reply', label: '返事の下書き', startOn: ['mail_arrived'], responsibleUserId: 'u1', enabled: true, enabledAt: 'x', dailyCap: 50,
   madeToday: 0, waiting: 0, problem: null, backupUserIds: [], handoverMinutes: 5, ...over,
@@ -52,8 +52,12 @@ describe('動くまでの準備', () => {
     expect(state(f)['connector-key']).toBe('todo')
   })
 
-  it('a key of another service, or one the server says goes elsewhere: not done', () => {
+  it('a key of another service, or one that goes elsewhere (also while the server says only 「off」): not done', () => {
     expect(state(facts({ keys: [key({ service: 'other' })] }))['connector-key']).toBe('todo')
+    const elsewhere = key({ destinations: { hosts: ['other.example'], pathPrefixes: [], models: [] } })
+    const off = { id: 'portal', versions: [connectorPkg], install: install({ keyId: 'k1', enabled: false, problem: 'off' as const }) }
+    expect(state(facts({ keys: [elsewhere], connector: off }))['connector-key']).toBe('todo')
+    expect(state(facts({ keys: [key({ destinations: { hosts: ['portal.example'], pathPrefixes: [], models: [] } })], connector: off }))['connector-key']).toBe('done')
     const f = facts({ connector: { id: 'portal', versions: [connectorPkg], install: install({ keyId: 'k1', problem: 'key-destination' }) } })
     expect(state(f)['connector-key']).toBe('todo')
   })

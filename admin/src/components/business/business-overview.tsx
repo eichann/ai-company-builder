@@ -10,6 +10,7 @@ import { SetupCard, setupHref } from '@/components/business/setup-section'
 import { ROUTE_PROBLEM_TEXT } from '@/components/outside/outside-page'
 import { InfoCard } from '@/components/plugins/detail-shell'
 import { Callout } from '@/components/ui/callout'
+import { ErrorState, ListSkeleton } from '@/components/app/states'
 import { keyBrokerApi, outsideApi, pluginsApi, type PluginListItem } from '@/lib/api'
 import { useCompany } from '@/lib/company-context'
 import { PROBLEM_TEXT } from '@/lib/integrations'
@@ -34,6 +35,10 @@ export function BusinessOverview({ business, connector, stopped, connectorCard }
   const routes = useQuery(uses ? `outside-routes:${companyId}` : null, () => outsideApi.routes(companyId))
   const endpoints = useQuery(uses && cPkg?.intake?.webhook ? `outside:${companyId}:${uses.id}` : null, () => outsideApi.endpoints(companyId, undefined, uses!.id))
 
+  // A fact not read (failed, or still coming) is never taken as 「not set」: the card waits, or says it could not read.
+  const facts = [broker, connectorDetail, roles, routes, endpoints]
+  const failed = facts.find((q) => q.error && !q.data)
+  const loading = facts.some((q) => q.loading)
   const mine = (routes.data?.routes ?? []).filter((r) => r.pluginId === business.id)
   const rows = setupPath({
     business, connector, keys: broker.data?.keys ?? null, readScope: connectorDetail.data?.readScope ?? null,
@@ -47,8 +52,10 @@ export function BusinessOverview({ business, connector, stopped, connectorCard }
 
   return (
     <>
-      <SetupCard title="動くまでの準備" description="上から順に進めると、この業務が動き始めます。" rows={rows} notNeededTitle="この業務には要らない準備"
-        hrefOf={(row) => setupHref(companyId, row, business.id, uses?.id ?? null)} stopped={stopped} />
+      {failed ? <ErrorState error={failed.error} onRetry={() => facts.forEach((q) => q.error && q.reload())} />
+        : loading ? <ListSkeleton rows={3} />
+        : <SetupCard title="動くまでの準備" description="上から順に進めると、この業務が動き始めます。" rows={rows} notNeededTitle="この業務には要らない準備"
+          hrefOf={(row) => setupHref(companyId, row, business.id, uses?.id ?? null)} stopped={stopped} />}
       <div className="grid gap-6 md:grid-cols-2">
         <InfoCard title="いまの動き" label="いまの動き" action={mine.length > 0 ? <Link href={workHref} className="text-small underline underline-offset-4">仕事を見る</Link> : undefined}>
           {mine.length === 0 ? <p className="text-body text-muted-foreground">知らせから始まる仕事は、まだ動いていません。</p> : (
