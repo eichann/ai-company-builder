@@ -93,15 +93,16 @@ CLIENT_MAC=(
   .github/scripts/client-tests.mjs
 )
 # Renderer UI tests (Playwright) and the renderer bundle size, both on Linux; the bundle job also
-# checks the preloads the same build emits (check-preloads.mjs). tests/manual/: the manual's
-# screenshot scenes, type-checked by the UI job (tsc -p tests/ui).
+# checks the preloads the same build emits (check-preloads.mjs): preload.ts and the area files it
+# imports from preload/ (the contract, shared/ipc-contract.ts and shared/ipc/, is under client/shared/).
+# tests/manual/: the manual's screenshot scenes, type-checked by the UI job (tsc -p tests/ui).
 UI=(
   client/src/ client/shared/ client/tests/ui/ client/tests/manual/ ':(glob)client/tests/*-ui.*'
   client/playwright.config.ts client/vite.config.ts client/tailwind.config.js
   client/postcss.config.js client/index.html ':(glob)client/tsconfig*.json'
   client/package.json client/scripts/check-bundle-size.mjs shared/
   client/electron/features/plugins/screens.ts
-  client/electron/preload.ts client/scripts/check-preloads.mjs
+  client/electron/preload.ts client/electron/preload/ client/scripts/check-preloads.mjs
 )
 # Performance baselines (macOS): what client/tests/perf/*.perf.test.ts load
 # (the watcher, git search, the chat history store, the file tree, the chat

@@ -2,6 +2,7 @@
 paths:
   - "client/electron/main.ts"
   - "client/electron/preload.ts"
+  - "client/electron/preload/**"
   - "client/electron/electron-adapter.ts"
   - "client/electron/voice-input.ts"
   - "client/electron/features/**"
@@ -13,7 +14,9 @@ paths:
   - "client/electron/local-file-protocol.ts"
   - "client/electron/git-search.ts"
   - "client/shared/ipc-contract.ts"
+  - "client/shared/ipc/**"
   - "client/tests/ipc-*.test.ts"
+  - "client/tests/preload-*.test.ts"
   - "client/tests/ipc-harness/**"
   - "client/eslint.config.mjs"
   - "client/tests/architecture-boundaries.test.ts"
@@ -360,6 +363,26 @@ the `local-file` protocol; a fake server sits behind global `fetch` (`main-harne
   conflicted). Two new names that sort next to each other (e.g. two new `unmatched.*` entries)
   can still conflict: keep both sides, then regenerate. No `merge=union` for it: the test would
   catch a bad union, but only after the merge reached `main`.
+- **The contract is read through its composites** (preparing the split by area, 2026-12-03):
+  the contract's files are `shared/ipc-contract.ts` plus `shared/ipc/*.ts` when that folder exists
+  (`contractFiles()` in `inventory.ts`). The composites (`IpcInvokeChannels`, `IpcSendChannels`,
+  `IpcSyncChannels`, `IpcEventChannels`, `ElectronAPI`, exported by `ipc-contract.ts`) may
+  `extends` interfaces of those files; a composite's channels and its `contract.type <Composite>.<member>`
+  lines come from its own members and those of every interface it extends, recorded under the
+  composite's name, so moving a member into an area file changes only the heading lines (the
+  composite's `extends …` and the area interface's own heading). A composite extending anything
+  else (an outside type, a type alias) stops the generator, and so does one type name exported by
+  two of the contract's files (its lines would hide one of them). Each other exported interface keeps
+  its own `<Name>.<member>` lines. Preload lines still come from calling the exposed object.
+- `ipc-contract-members.test.ts`: a channel or `ElectronAPI` key declared in two interfaces of one
+  composite (its own and an area's, or two areas') fails, whatever its quoting (`foo`, `'foo'`,
+  `['foo']`, a constant holding it; another computed name stops the check). TypeScript accepts
+  the same member in two bases when the types are equal, so nothing else catches it; overloads in
+  one interface count once.
+- `preload-adapters.test.ts`: the preload functions that do more than forward —
+  `flushChatSession` / `flushTomariSession` throw main's `error` and return the receipt itself,
+  `onFileChange` hands a batch on one change at a time (`onFileChanges` the batch once). The
+  inventory records their IPC, not what they hand back, so a move of the preload must keep these.
 - `ipc-path-guard.test.ts`: every handler parameter named like a path (path / root / folder /
   dir) is GUARDED (called with a path outside every root it must reach `AllowedRoots.validate`
   and fail) or EXEMPT with the reason. A new path parameter fails until classified.
