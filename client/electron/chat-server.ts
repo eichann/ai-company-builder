@@ -112,7 +112,7 @@ export interface ChatServerConfig extends AgentHost {
    * folder under `<department>/.personal/` its writes are held to this turn; null = an ordinary one.
    */
   stepWriteArea?: (companyId: string, conversationId: string) => Promise<string | WriteArea | null>
-  createRecordTools?: (request: { companyId: string; conversationId: string; agent: string; actions: boolean; requireRun?: boolean; memberTurn?: boolean; renewExpired?: boolean; companyRoot?: string; department?: string | null; companyScreen?: boolean; largeContext?: boolean; jobProposals?: boolean; ownWords?: OwnWords | null; onAppCard?: AppCardSink }, signal: AbortSignal) => Promise<RecordTools | { unavailable: RecordToolsMissingReason | 'no-run' } | null>
+  createRecordTools?: (request: { companyId: string; conversationId: string; agent: string; actions: boolean; requireRun?: boolean; memberTurn?: boolean; renewExpired?: boolean; companyRoot?: string; department?: string | null; companyScreen?: boolean; largeContext?: boolean; jobProposals?: boolean; ownWords?: OwnWords | null; memberMessageId?: string | null; onAppCard?: AppCardSink }, signal: AbortSignal) => Promise<RecordTools | { unavailable: RecordToolsMissingReason | 'no-run' } | null>
   /**
    * The consultation's topic as stored (chat history): the task its new files are linked to
    * (consultation-task.ts). Read at each new file, so a task the AI made earlier in the turn counts.
@@ -198,6 +198,8 @@ export interface ChatServerConfig extends AgentHost {
   getBrokerEnv?: (request: { agent: AgentId; companyId: string; conversationId: string; department: string | null }) => Promise<Record<string, string>>
   /** Cancel a conversation's pending tool approvals and choice cards (a stopped turn). */
   cancelInteractions?: (appSessionId: string) => void
+  /** A response of the conversation ended (finished, failed or stopped): no turn of it runs now unless another began. */
+  turnEnded?: (appSessionId: string) => void
   /**
    * The emergency stop before a turn in this company (services/agent-stop.ts):
    * `refused` = the AI is stopped (the turn is not started); `toolStopped`
@@ -377,7 +379,7 @@ export async function startChatServer(config: ChatServerConfig) {
   // Current native session for each ACB conversation (provider-tagged).
   const agentSessionMap = new Map<string, AgentSession>()
   // Running turns: steering (extra instructions), next-prompt suggestions, abort handles.
-  const chatTurns = createChatTurns(undefined, { cancelInteractions: config.cancelInteractions })
+  const chatTurns = createChatTurns(undefined, { cancelInteractions: config.cancelInteractions, responseEnded: config.turnEnded })
   // 「もう一方の AI に聞く」: calls per conversation, for the app's lifetime.
   const secondOpinionBudget = createSecondOpinionBudget()
 
@@ -661,6 +663,8 @@ export async function startChatServer(config: ChatServerConfig) {
         // This turn's own words (the redeemed marks; none for a step's run or consultation, above), for a narrowed turn's
         // own tools only: とまり's 「伝える」 decides with them (relay.ts).
         ownWords,
+        // The person-side message this turn answers (an id only: とまり groups one turn's hand-offs by it).
+        memberMessageId: lastMessage?.role === 'user' && typeof lastMessage.id === 'string' && lastMessage.id.length <= 200 ? lastMessage.id : null,
         // The app's own cards (app-card.ts: approval, mail draft, 「まとめて片づける案」, 「伝える」, …), never the AI's text;
         // what a card's press does is its own (its IPC and the server), never decided here.
         onAppCard: part => injector.push(part),
@@ -1086,6 +1090,6 @@ ${transcript}
 
   // `turns.abort` / `abortAll` stop running turns from the main process (monitoring M2);
   // `runningCount` lets automatic sync wait while the AI works.
-  return { port, authToken, server, turns: { abort: chatTurns.abort, abortAll: chatTurns.abortAll, runningCount: chatTurns.runningCount, isRunning: chatTurns.isRunning } }
+  return { port, authToken, server, turns: { abort: chatTurns.abort, abortAll: chatTurns.abortAll, runningCount: chatTurns.runningCount, isRunning: chatTurns.isRunning, isBusy: chatTurns.isBusy } }
 }
 

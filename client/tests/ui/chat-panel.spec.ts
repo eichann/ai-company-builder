@@ -27,6 +27,9 @@ type Control = {
   shares: Array<[string, string, string, number]>
   settled: Array<[string, string, string, number]>
   settleUndone: Array<[string, string, number]>
+  apiKeyReads: number
+  summaryReads: number
+  historyChanged(change: { companyId: string; sessionId?: string; kind?: 'save' | 'patch' | 'delete' }): void
 }
 declare global { interface Window { __acbChat: Control } }
 
@@ -737,6 +740,41 @@ test('not signed in: 「Claude にログインする」 signs in where the chat 
   expect(calls.startRoots).toHaveLength(1)
   expect(calls.startRoots[0]).toBeTruthy()
   expect(calls.statusRoots.every(root => root === calls.startRoots[0])).toBe(true)
+})
+
+// The owner's startup of 0.7.8 (2026-12-04): 「API キーは保存されている？」 held main for 8 s (the OS keychain), and every
+// request waited behind it, though the chat uses Claude Code. The key is asked only when the chat uses it.
+test('the chat asks whether an API key is saved only when it uses one', async ({ page }) => {
+  await openPreview(page, 'chat-header', { list: 'open' })
+  await expect(input(page)).toBeVisible({ timeout: 15_000 })
+  expect(await chat(page, c => c.apiKeyReads)).toBe(0)
+  await openPreview(page, 'chat-header', { list: 'open', agent: 'api-key' })
+  await expect(input(page)).toBeVisible({ timeout: 15_000 })
+  expect(await chat(page, c => c.apiKeyReads)).toBe(1)
+})
+
+// The owner's startup of 0.7.8 (2026-12-04): each open conversation was written back unchanged when it was restored,
+// and every save's notice made the list, each record's 「つながっているもの」 and each tab read all summaries again
+// (450 reads of ~400 KB). A restored conversation is not saved until something in it changes, and the list is read
+// once on mount and once per change notice, the tab's own read sharing the list's.
+test('a restored conversation is not saved back unchanged, and the conversation list is read once on mount and once per change notice', async ({ page }) => {
+  await openPreview(page, 'chat-header', { list: 'open', history: 'edit', turn: 'manual' })
+  await expect(page.getByText('見積書を作って', { exact: true })).toBeVisible({ timeout: 15_000 })
+  // Past an autosave tick (4 s): nothing was saved, nothing changed.
+  await page.waitForTimeout(5_000)
+  expect(await chat(page, c => c.requests.filter(r => r.path === 'saveChatSession' || r.path === 'flushChatSession').length)).toBe(0)
+  expect(await chat(page, c => c.summaryReads)).toBe(1)
+  // Another tab saved: one read for the list, the record links and this tab together.
+  await chat(page, c => c.historyChanged({ companyId: 'preview-company', sessionId: 'other', kind: 'save' }))
+  await expect.poll(() => chat(page, c => c.summaryReads)).toBe(2)
+  // Ten notices at once (ten tabs saving): one read now and at most one after it.
+  await chat(page, c => { for (let i = 0; i < 10; i++) c.historyChanged({ companyId: 'preview-company', sessionId: `other-${i}`, kind: 'save' }) })
+  await page.waitForTimeout(500)
+  expect(await chat(page, c => c.summaryReads)).toBeLessThanOrEqual(4)
+  // Typing still saves (the skip is only for what was restored as it is).
+  await input(page).click()
+  await page.keyboard.insertText('追記')
+  await expect.poll(() => chat(page, c => c.requests.filter(r => r.path === 'saveChatSession').length), { timeout: 10_000 }).toBeGreaterThan(0)
 })
 
 test('editing a message resends it like a normal send: saved first without the later messages, its file references kept', async ({ page }) => {

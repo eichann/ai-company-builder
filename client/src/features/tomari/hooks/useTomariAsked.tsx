@@ -10,6 +10,8 @@ import {
   answerTomariAsked, clearTomariAsked, getHandedConsultations, getTomariAsked, observeTomariHandoff, readAskedRecordTitles, subscribeTomari, tomariCardAnswered, type TomariAskedReads, type TomariAskedWrites,
 } from '../api'
 import { TomariAskedPanel, TomariSinceLines } from '../components/TomariAskedPanel'
+import { TomariLineAbout } from '../components/TomariLineAbout'
+import { tomariLineRef } from '../../../../shared/tomari-handoff'
 
 interface Input {
   companyId: string | undefined
@@ -41,6 +43,8 @@ export interface TomariAsked {
   summary: string | null
   /** A settle card in とまり's conversation was answered (its 「まだ押していないカード」 goes). */
   onCardAnswered: (cardId: string) => void
+  /** Under an app line of とまり's conversation: what it is about, read now (`KeptConversation.appLineExtra`); null: nothing. */
+  lineExtra: (messageId: string) => ReactNode
 }
 
 /** Today's status of the open consultations (the chat's store): read when it changes, outside React's props. */
@@ -170,5 +174,24 @@ export function useTomariAsked({ companyId, scope, shown, live, openConsultation
 
   const summary = useMemo(() => (view ? tomariAskedSummary(items, now) : null), [view, items, now])
 
-  return { panel, since, started, nextYourTurn, onCardAnswered, summary }
+  // The rows by request id (a group's members too) and by group: an app line names what it is about from these.
+  const byId = useMemo(() => {
+    const map = new Map<string, TomariAskedRow>()
+    for (const r of [...rows.shown, ...rows.more]) {
+      if (r.group) { map.set(r.id, r); for (const m of r.group.members) map.set(m.id, m) } else map.set(r.id, r)
+    }
+    return map
+  }, [rows])
+  const lineExtra = useCallback((messageId: string): ReactNode => {
+    const ref = tomariLineRef(messageId)
+    if (!ref) return null
+    if (ref.kind === 'group') {
+      const group = byId.get(`group-${ref.groupId}`)
+      return group ? <span data-line-name className="text-small text-text">{group.name}（{group.detail}）</span> : null
+    }
+    const row = byId.get(ref.requestId)
+    return row ? <TomariLineAbout row={row} asks={ref.line === 'yourTurn'} onAnswer={onAnswer} onOpen={onOpen} /> : null
+  }, [byId, onAnswer, onOpen])
+
+  return { panel, since, started, nextYourTurn, onCardAnswered, summary, lineExtra }
 }

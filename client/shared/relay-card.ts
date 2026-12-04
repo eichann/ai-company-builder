@@ -13,7 +13,7 @@
  *   words is what the person sees and asks the mark for — a copy that differs is refused, never sent.
  */
 import { appCardKind } from './app-card'
-import { RELAY_ID_RE, RELAY_MAX_CHARS, RELAY_SOURCES, type RelayDelivery, type RelaySource } from './relay'
+import { RELAY_ID_RE, RELAY_MAX_CHARS, RELAY_QUOTE_MAX_CHARS, RELAY_SOURCES, type RelayDelivery, type RelaySource } from './relay'
 
 export const RELAY_CARD_PART_TYPE = 'data-relay-card'
 
@@ -31,6 +31,13 @@ export interface RelayCardRef {
   /** The AI's call became a proposal (not the person's own words, or not to the one consultation they named). */
   proposal: boolean
   at: string
+  /**
+   * Sent as the source's own wording (orchestrator design D-O8): the person's words of that turn it rests on, verbatim.
+   * Absent: the person's own words (or a proposal). An older app reads the card without it.
+   */
+  basis?: string
+  /** Text quoted from other consultations, sent along as data. */
+  quote?: string
 }
 
 const isId = (v: unknown, max = 200): v is string => typeof v === 'string' && v.length > 0 && v.length <= max
@@ -42,9 +49,12 @@ export function readRelayCardRef(data: unknown): RelayCardRef | undefined {
   if (typeof d.id !== 'string' || !RELAY_ID_RE.test(d.id) || !isId(d.companyId) || !isId(d.sourceSessionId) || !isId(d.targetSessionId)) return undefined
   if (!(RELAY_SOURCES as readonly unknown[]).includes(d.from) || typeof d.words !== 'string' || d.words.trim() === '' || d.words.length > RELAY_MAX_CHARS) return undefined
   if (typeof d.proposal !== 'boolean' || !isId(d.at, 40)) return undefined
+  const basis = typeof d.basis === 'string' && d.basis.trim() !== '' && d.basis.length <= RELAY_MAX_CHARS && !d.proposal ? d.basis : undefined
+  const quote = typeof d.quote === 'string' && d.quote.trim() !== '' && d.quote.length <= RELAY_QUOTE_MAX_CHARS ? d.quote : undefined
   return {
     id: d.id, companyId: d.companyId, sourceSessionId: d.sourceSessionId, targetSessionId: d.targetSessionId,
     from: d.from as RelaySource, words: d.words, proposal: d.proposal, at: d.at,
+    ...(basis ? { basis } : {}), ...(quote ? { quote } : {}),
   }
 }
 
@@ -71,10 +81,14 @@ export type RelayCardAnswer = { ok: true; status: RelayCardStatus } | { ok: fals
 
 /** The card's words (the app's, never the AI's). */
 export const RELAY_CARD_WORDS = {
-  title: (target: string, proposal: boolean) => `「${target}」の相談に${proposal ? '伝える案' : '伝えます'}`,
+  title: (target: string, proposal: boolean, wording = false) => `「${target}」の相談に${proposal ? '伝える案' : wording ? 'とまりの言葉で伝えます' : '伝えます'}`,
   targetGone: '（見つからない相談）',
   ownNote: 'あなたがとまりに書いた言葉そのままなので、確かめずに伝えます。相手の作業の途中には割り込みません。',
   proposalNote: 'とまりが言い換えた・思いついた文なので、あなたの［伝える］が要ります。押すまで、相手には届きません。',
+  /** Sent as とまり's own wording to a consultation とまり started, resting on the member's words (D-O8). */
+  wordingNote: 'とまりが言い換えた文です。とまりが渡した相談あてで、あなたの言葉を元にしているので、確かめずに伝えます。相手には「とまりの言葉」として届きます。',
+  basis: '元になったあなたの言葉：',
+  quote: 'ほかの相談から引いた文（参考として添えます）：',
   send: '伝える',
   sending: '伝えています…',
   drop: 'やめる',

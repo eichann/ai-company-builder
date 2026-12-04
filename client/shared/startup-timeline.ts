@@ -34,7 +34,11 @@ export interface StartupRendererReport {
 export interface StartupTimeline {
   /** The app's version (BUILD_INFO.semver). */
   version: string
-  reason: 'painted' | 'quiet' | 'cap' | 'no-renderer'
+  /**
+   * `late`: the main window reported after main had written its part alone (`no-renderer`); this second line carries
+   * the renderer's marks and long tasks only (a renderer kept busy past main's cap, as in the owner's 0.7.8 startup).
+   */
+  reason: 'painted' | 'quiet' | 'cap' | 'no-renderer' | 'late'
   /** Every mark in ms since the main process started. */
   marks: StartupMark[]
   calls: StartupCalls[]

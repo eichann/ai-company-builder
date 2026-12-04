@@ -24,6 +24,11 @@ export interface TomariAskedDeps {
   conversationIdOf: (companyId: string) => string | null
   /** A consultation's title on this PC (null: not there any more). */
   consultationTitle: (companyId: string, sessionId: string) => string | null
+  /**
+   * The groups' 「全部終わった」 lines due now (handoff.ts `groupsDue`): asked at each read, so a line the app could not put
+   * in before it stopped goes in when とまり is read again (once: its id is fixed).
+   */
+  groupsDue?: (handle: TomariMemberStore) => void
   /** 「とまりのメモ」 at its fixed times (memo.ts): the first look of a new day, the member's 「覚えておいて」. */
   makeMemo?: (handle: TomariMemberStore, reason: TomariMemoReason) => void
   now?: () => number
@@ -69,6 +74,7 @@ export function createTomariAsked(deps: TomariAskedDeps) {
       if (!(await deps.shown(companyId).catch(() => false))) return null
       const conversationId = deps.conversationIdOf(companyId)
       const handle = deps.store.forSignedIn(companyId)
+      if (handle && conversationId) { try { deps.groupsDue?.(handle) } catch { /* the line comes at the next look */ } }
       const view = handle?.read()
       if (!handle || !view || !conversationId) return null
       const key = `${handle.userId}\u0000${companyId}`

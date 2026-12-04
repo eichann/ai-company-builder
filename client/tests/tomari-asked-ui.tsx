@@ -33,7 +33,7 @@ const seen = { answers: [] as Array<{ requestId: string; words: string; mark: st
 const handoff = (sessionId: string, status: NonNullable<TomariAskedItem['handoff']>['status'], lastMoveAt: number | null = null) => ({ sessionId, status, lastMoveAt })
 const item = (over: Partial<TomariAskedItem> & Pick<TomariAskedItem, 'id' | 'state'>): TomariAskedItem => ({
   since: now - 5 * MIN, askedAt: now - 3 * 60 * MIN, handoff: null, recordIds: [], recordStates: [], relays: [], unpressedCards: 0, consultationTitle: null,
-  consultationFound: true, messageId: null, cardName: null, cleared: false, ...over,
+  consultationFound: true, messageId: null, groupId: null, cardName: null, cleared: false, ...over,
 })
 
 let items: TomariAskedItem[] = [
@@ -121,6 +121,9 @@ function Preview() {
         <div className="p-3">
           <CardAnsweredContext.Provider value={pinned?.kept.onCardAnswered ?? null}><SettleProposalCard card={CARD} /></CardAnsweredContext.Provider>
         </div>
+        {/* What the chat draws under とまり's app lines (KeptConversation.appLineExtra), by the lines' ids. */}
+        <div data-preview-line="yourTurn" className="px-3 pb-2">{pinned?.kept.appLineExtra('tl-q-prop-yourTurn-1700000000000')}</div>
+        <div data-preview-line="finished" className="px-3 pb-2">{pinned?.kept.appLineExtra('tl-q-minutes-finished-1700000000000')}</div>
       </section>
       <section aria-label="AIへの相談" data-consultation-list className="w-[300px] shrink-0 rounded-card border border-[color:var(--color-border)] bg-surface">
         {pinned?.row({ active: false, onOpen: () => {} })}

@@ -22,10 +22,15 @@
 // - **Today's status, translated once** (`tomariHandoffAfter`); a closed tab or window is 「止まりました」 and nothing here
 //   starts it again. A finish, the member's turn or a stop puts one line of the app's into とまり's conversation
 //   (fixed words, ids only; T4/T10: such a line never starts とまり's AI).
+// - **One turn's hand-offs are one group** (orchestrator design 2026-12-04 stage 1): the request keeps the member's message
+//   of that turn (`messageId`). Once no turn of とまり runs (`busy`: a turn may still add to its group) and every hand-off of
+//   a group of two or more settled, the group's 「全部終わった」 line goes in — once: its id has no time, and it is decided
+//   again from the file whenever a hand-off settles, a turn of とまり ends (`turnEnded`) or 「頼んだこと」 is read (the app
+//   may have stopped between the last write and the line).
 import { randomUUID } from 'crypto'
 import {
-  TOMARI_HANDOFF_LIMITS, TOMARI_HANDOFF_LINE_WORDS, tomariHandoffAfter, tomariHandoffLine, tomariHandoffStarts,
-  type ConsultationStateNow, type TomariHandoffLive, type TomariHandoffWait,
+  TOMARI_HANDOFF_LIMITS, TOMARI_HANDOFF_LINE_WORDS, tomariGroupDoneWords, tomariGroupsDue, tomariHandoffAfter, tomariHandoffLine,
+  tomariHandoffLineId, tomariHandoffStarts, type ConsultationStateNow, type TomariHandoffLive, type TomariHandoffWait,
 } from '../../../shared/tomari-handoff'
 import { tomariAfterRestart, type TomariHandoffFacts } from '../../../shared/tomari-requests'
 import type { TomariHandoffEntry, TomariMessage, TomariRequestEntry } from '../../../shared/tomari-file'
@@ -53,6 +58,11 @@ export interface TomariHandoffsDeps {
    * begins late. Returns how many turns it stopped. Absent: nothing is stopped (the slot is still held while given up on).
    */
   stopWork?: (companyId: string, conversationId: string) => number
+  /**
+   * A turn of this person's とまり is being prepared or runs (the chat's turns): its group may still grow, so no
+   * 「全部終わった」 line yet. Absent: none runs. A throw counts as running (the line waits for the next look).
+   */
+  busy?: (handle: TomariMemberStore) => boolean
 }
 
 /** How often the queue's clock looks (claims not taken, starts that never worked, a day's wait). */
@@ -68,6 +78,8 @@ export interface TomariHandOff {
   folder: string | null
   /** The record (件) the work is about, read by the member now: the consultation's main topic (memo 62). */
   topicRecordId?: string
+  /** The member's message of the turn that hands it (one turn's hand-offs are one group); absent: none known. */
+  groupId?: string
 }
 
 /**
@@ -168,10 +180,30 @@ export function createTomariHandoffs(deps: TomariHandoffsDeps) {
   function addLine(handle: TomariMemberStore, requestId: string, kind: keyof typeof TOMARI_HANDOFF_LINE_WORDS): void {
     const at = now()
     const line: TomariMessage = {
-      id: `tl-${requestId}-${kind}-${at}`, role: 'assistant', content: TOMARI_HANDOFF_LINE_WORDS[kind],
+      id: tomariHandoffLineId(requestId, kind, at), role: 'assistant', content: TOMARI_HANDOFF_LINE_WORDS[kind],
       timestamp: new Date(at).toISOString(), appLine: true,
     }
     if (handle.appendMessage(line)) deps.changed?.(handle.companyId)
+  }
+
+  /**
+   * The 「全部終わった」 lines due now (`tomariGroupsDue`), only while no turn of とまり runs: each with its fixed id, so a
+   * second look puts in nothing (the store refuses an id it has).
+   */
+  function groupsDue(handle: TomariMemberStore): number {
+    let running = true
+    try { running = deps.busy?.(handle) ?? false } catch { running = true }
+    if (running) return 0
+    const view = handle.read()
+    if (!view || view.readOnly) return 0
+    let added = 0
+    for (const done of tomariGroupsDue(view.state.requests, new Set(view.messages.map(m => m.id)))) {
+      const at = now()
+      const line: TomariMessage = { id: done.lineId, role: 'assistant', content: tomariGroupDoneWords(done), timestamp: new Date(at).toISOString(), appLine: true }
+      if (handle.appendMessage(line)) added++
+    }
+    if (added) deps.changed?.(handle.companyId)
+    return added
   }
 
   /**
@@ -188,6 +220,7 @@ export function createTomariHandoffs(deps: TomariHandoffsDeps) {
     const line = tomariHandoffLine(prev, facts)
     if (line) addLine(job.handle, job.requestId, line)
     if (line === 'finished') { try { deps.finished?.(job.handle) } catch { /* the memo comes at its next time */ } }
+    groupsDue(job.handle)
     return true
   }
 
@@ -344,7 +377,7 @@ export function createTomariHandoffs(deps: TomariHandoffsDeps) {
       settleOrphans(handle)
       const t = now()
       const written = handle.putRequest({
-        id: input.requestId, askedAt: t, messageId: null, records: [], unpressedCards: 0,
+        id: input.requestId, askedAt: t, messageId: input.groupId ?? null, records: [], unpressedCards: 0,
         // The consultation does not exist yet: a fresh id until the tab claims with its own.
         handoff: { sessionId: newId(), status: 'queued', resultSeen: false, startedAt: t, lastMoveAt: null },
       })
@@ -385,8 +418,15 @@ export function createTomariHandoffs(deps: TomariHandoffsDeps) {
       const line = tomariHandoffLine(before.facts, after.facts)
       if (line) addLine(handle, entry.id, line)
       if (line === 'finished') { try { deps.finished?.(handle) } catch { /* the memo comes at its next time */ } }
+      groupsDue(handle)
       return true
     },
+
+    /**
+     * A turn of とまり ended (or 「頼んだこと」 was read: the app may have stopped between a write and its line): the groups'
+     * 「全部終わった」 lines due now go in, once each. How many were added.
+     */
+    groupsDue,
 
     /** ⑥ 「とまりから」: the consultations とまり started for the member signed in now (ids only). */
     handedConsultations(companyId: string): string[] {

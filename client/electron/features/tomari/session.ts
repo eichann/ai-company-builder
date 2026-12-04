@@ -9,7 +9,8 @@
 //   `onCompacted` that writes 「ここで覚え直しました」; the turn after a re-summary hands the open requests again, once; a turn
 //   that does not resume (first, after 「忘れて」 / ［続ける］, a retired session) starts a new session with the brief only.
 //   Everything a turn writes goes through the handle taken when it started (`forSignedIn`): a sign-in that changed
-//   meanwhile writes nothing.
+//   meanwhile writes nothing. Every turn with hand-offs not over yet starts with 「渡した仕事の今」 (`tomariHandedNowText`:
+//   ids, the app's states, each handed consultation's title and what it asks, quoted as outside text).
 // - 「忘れて」, 「全部忘れる」 and ［続ける］ retire the agent's sessions: none of them is resumed again.
 import { createHash } from 'crypto'
 import type { UIMessage } from 'ai'
@@ -20,7 +21,12 @@ import type { AgentId } from '../../../shared/agents/registry'
 import type { TurnContextCompaction } from '../../../shared/agents/context-compaction'
 import type { ChatSaveReceipt, ChatSession } from '../../../shared/chat-history'
 import { TOMARI_LIMITS, type TomariMemoLine } from '../../../shared/tomari-file'
-import { TOMARI_CONVERSATION_TITLE, tomariBrief, tomariHandAgain, tomariTurnPlan, type TomariTurnPlan } from '../../../shared/tomari-session'
+import {
+  TOMARI_CONVERSATION_TITLE, TOMARI_HANDED_NOW_MAX, tomariBrief, tomariHandAgain, tomariHandedNowOf, tomariHandedNowText, tomariTurnPlan,
+  type TomariHandedNow, type TomariTurnPlan,
+} from '../../../shared/tomari-session'
+import { tomariHandedQuestion } from '../../../shared/tomari-handoff'
+import { tomariHandedSession } from '../../../shared/tomari-asked'
 import type { TomariOpenResult, TomariScreenView } from '../../../shared/tomari-screen'
 import type { TomariMemberStore, TomariStore } from './store'
 
@@ -40,6 +46,8 @@ export interface TomariSessionDeps {
   changed?: (companyId: string) => void
   /** The conversation was saved through this handle (T12: its settle cards become 「頼んだこと」). */
   saved?: (handle: TomariMemberStore, messages: ChatSession['messages']) => void
+  /** A consultation of this PC's history (a handed one's title and what it asks: 「渡した仕事の今」). Absent: none read. */
+  consultation?: (companyId: string, sessionId: string) => Pick<ChatSession, 'title' | 'messages'> | null
   now?: () => number
 }
 
@@ -66,6 +74,18 @@ export function tomariConversationId(userId: string, companyId: string): string 
 
 export function createTomariSession(deps: TomariSessionDeps) {
   const now = deps.now ?? (() => Date.now())
+
+  /** 「渡した仕事の今」 (stage 1): the hand-offs not over yet, each consultation's title and question read now; null: none. */
+  function handedNow(companyId: string, requests: Parameters<typeof tomariHandedNowOf>[0]): string | null {
+    const open = tomariHandedNowOf(requests)
+    const items: TomariHandedNow[] = open.slice(0, TOMARI_HANDED_NOW_MAX).map(r => {
+      const sessionId = tomariHandedSession(r.handoff)
+      let session: Pick<ChatSession, 'title' | 'messages'> | null = null
+      try { session = sessionId ? deps.consultation?.(companyId, sessionId) ?? null : null } catch { session = null }
+      return { requestId: r.id, groupId: r.messageId, state: r.state, title: session?.title ?? null, question: tomariHandedQuestion(session?.messages) }
+    })
+    return tomariHandedNowText(items, open.length)
+  }
   /** The ids made in this app run, with whose and which company's they are. */
   const issued = new Map<string, { userId: string; companyId: string }>()
   const turns = new Map<string, Turn>()
@@ -103,6 +123,9 @@ export function createTomariSession(deps: TomariSessionDeps) {
   return {
     /** Whether the conversation is the signed-in member's とまり. */
     isTomari: (conversationId: string): boolean => placeOf(conversationId) !== null,
+
+    /** The company of the signed-in member's とまり with this id (null: not theirs, or not opened in this run). */
+    companyOf: (conversationId: string): string | null => placeOf(conversationId)?.companyId ?? null,
 
     /**
      * 「とまりを使う」 turned off: every id opened in this app run is closed, so a screen that still holds one can neither
@@ -256,16 +279,18 @@ export function createTomariSession(deps: TomariSessionDeps) {
       const latest = agentInputMessages(messages, 'latest-only')
       const last = latest[0]
       turn.latestId = last?.id ?? null
-      if (!last || turn.plan.kind === 'none') return latest
+      if (!last) return latest
       const view = turn.handle.read()
       if (!view) throw new Error('とまりの覚えていることを読めないため、いまは話せません。')
+      const handed = handedNow(turn.companyId, view.state.requests)
       const { plan } = turn
+      if (plan.kind === 'none') return handed ? [{ ...last, parts: [{ type: 'text', text: handed }, ...last.parts] }] : latest
       const text = plan.kind === 'fresh'
         ? tomariBrief({ memo: view.state.memo, requests: view.state.requests, messages: view.messages, forgottenUpTo: view.conversation.forgottenUpTo, latestId: last.id })
         : tomariHandAgain({ requests: plan.requests ? view.state.requests : null, memo: plan.memo ? view.state.memo : null })
       // The brief holds the requests and the memo too: after it, nothing is owed (exactly once, design §4-4).
       if (!turn.handle.turnHanded()) throw new Error('とまりの覚えていることを読めないため、いまは話せません。')
-      return [{ ...last, parts: [{ type: 'text', text }, ...last.parts] }]
+      return [{ ...last, parts: [{ type: 'text', text }, ...(handed ? [{ type: 'text' as const, text: handed }] : []), ...last.parts] }]
     },
   }
 }

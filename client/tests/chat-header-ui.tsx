@@ -76,7 +76,7 @@ const params = new URLSearchParams(location.search)
 if (params.get('theme') === 'dark') document.documentElement.classList.add('dark')
 // The app's theme as the chat reads it (a rich reply's frame follows it).
 useAppStore.setState({ theme: params.get('theme') === 'dark' ? 'dark' : 'light' })
-const agent = params.get('agent') === 'codex' ? 'codex' : 'claude-code'
+const agent = params.get('agent') === 'codex' ? 'codex' : params.get('agent') === 'api-key' ? 'api-key' : 'claude-code'
 const scenario = params.get('limits') || 'ok'
 // ?storage=keep: a reload keeps what the page remembered (a new Playwright page starts empty anyway).
 if (params.get('storage') !== 'keep') { try { localStorage.clear() } catch { /* preview only */ } }
@@ -163,6 +163,13 @@ function longSession() {
         : `## 回答 ${i + 1}\n\n${lang} の例です。\n\n- 要点一\n- 要点二\n\n\`\`\`${lang}\n${code}\n\`\`\`\n\n| 項目 | 金額 |\n|---|---|\n| 保守 | 12,000円 |\n\n以上です。` })
   }
   return { id: 'long-history', companyId: 'preview-company', title: '長い相談（240件）', messages, createdAt: new Date(now - 300 * 60_000).toISOString(), updatedAt: new Date(now).toISOString(), revision: 1 }
+}
+function summariesNow(): never {
+  return (automaticHistory ? [...AUTO_TITLES.map((_, i) => autoSummary(i)), ...Array.from({ length: 30 }, (_, i) => ({ id: `closed-${i}`, companyId: 'preview-company', title: `終わった相談 ${i + 1}`, messageCount: 2, sent: true, preview: '以上です。', createdAt: new Date(now - (i + 10) * 3_600_000).toISOString(), updatedAt: new Date(now - (i + 10) * 3_600_000).toISOString() }))] as never
+    : manyHistory ? Array.from({ length: 30 }, (_, i) => ({ id: `closed-${i}`, companyId: 'preview-company', title: `終わった相談 ${i + 1}`, ...(MANY_TOPICS[i] ? { topicRecordId: MANY_TOPICS[i] } : {}), messageCount: 2, sent: true, preview: '以上です。', createdAt: new Date(now - (i + 1) * 3_600_000).toISOString(), updatedAt: new Date(now - (i + 1) * 3_600_000).toISOString() })) as never
+    : recordHistory ? [...RECORD_HISTORY.map(recordSummary), ...savedHere.values()] as never
+    : longHistory ? [{ id: 'long-history', companyId: 'preview-company', title: '長い相談（240件）', messageCount: 240, preview: '以上です。', createdAt: new Date(now).toISOString(), updatedAt: new Date(now).toISOString() }] as never
+    : editHistory ? [{ id: 'edit-history', companyId: 'preview-company', title: '見積書の相談', topicRecordId: topicOn ? 'task-0000aa' : 'task-0000ed', messageCount: 4, preview: '単価を10月版にしました。', createdAt: new Date(now).toISOString(), updatedAt: new Date(now).toISOString() }] as never : [] as never)
 }
 function editSession() {
   const at = (n: number) => new Date(now - n * 60_000).toISOString()
@@ -399,13 +406,11 @@ installElectronAPI({
   cancelClaudeSignIn: async () => false,
   openClaudeSignInPage: async () => false,
   getAuthMode: async () => agent,
-  hasApiKey: async () => false,
+  // Each ask counted (`__acbChat.apiKeyReads`): it opens the OS keychain in the app. ?agent=api-key: a key is saved.
+  hasApiKey: async () => { control.apiKeyReads += 1; return agent === 'api-key' },
   getCodexStatus: async () => ({ available: true, authenticated: true, models: [{ id: 'gpt-5.5-codex', label: 'GPT-5.5-Codex', efforts: ['low', 'medium', 'high'], defaultEffort: 'medium', isDefault: true }] }) as CodexStatus,
-  getChatSessionSummaries: async () => automaticHistory ? [...AUTO_TITLES.map((_, i) => autoSummary(i)), ...Array.from({ length: 30 }, (_, i) => ({ id: `closed-${i}`, companyId: 'preview-company', title: `終わった相談 ${i + 1}`, messageCount: 2, sent: true, preview: '以上です。', createdAt: new Date(now - (i + 10) * 3_600_000).toISOString(), updatedAt: new Date(now - (i + 10) * 3_600_000).toISOString() }))] as never
-    : manyHistory ? Array.from({ length: 30 }, (_, i) => ({ id: `closed-${i}`, companyId: 'preview-company', title: `終わった相談 ${i + 1}`, ...(MANY_TOPICS[i] ? { topicRecordId: MANY_TOPICS[i] } : {}), messageCount: 2, sent: true, preview: '以上です。', createdAt: new Date(now - (i + 1) * 3_600_000).toISOString(), updatedAt: new Date(now - (i + 1) * 3_600_000).toISOString() })) as never
-    : recordHistory ? [...RECORD_HISTORY.map(recordSummary), ...savedHere.values()] as never
-    : longHistory ? [{ id: 'long-history', companyId: 'preview-company', title: '長い相談（240件）', messageCount: 240, preview: '以上です。', createdAt: new Date(now).toISOString(), updatedAt: new Date(now).toISOString() }] as never
-    : editHistory ? [{ id: 'edit-history', companyId: 'preview-company', title: '見積書の相談', topicRecordId: topicOn ? 'task-0000aa' : 'task-0000ed', messageCount: 4, preview: '単価を10月版にしました。', createdAt: new Date(now).toISOString(), updatedAt: new Date(now).toISOString() }] as never : [],
+  // Each read counted (`__acbChat.summaryReads`): the list is read once on mount and once per change notice.
+  getChatSessionSummaries: async () => { control.summaryReads += 1; return summariesNow() },
   searchChatSessions: async () => [],
   searchArchivedChatSessions: async () => ({ hits: [], total: 0, complete: true }),
   getArchivedChatSessionsAbout: async () => [],
@@ -576,6 +581,12 @@ const control = {
   windows: windowCalls,
   /** What main tells the main window about the other windows (statuses, one that closed). */
   windowChanged(change: ChatWindowsChange) { windowChanges.emit(change) },
+  /** Asks whether an API key is saved (hasApiKey) so far. */
+  apiKeyReads: 0,
+  /** Reads of the conversation summaries so far (getChatSessionSummaries). */
+  summaryReads: 0,
+  /** Main's notice that a conversation was saved or changed (another tab, the AI). */
+  historyChanged(change: { companyId: string; sessionId?: string; kind?: 'save' | 'patch' | 'delete' }) { historyChanged.emit(change) },
   /** 「どのまとまりの会議ですか？」: what the card asked main to link (company, meeting, まとまり). */
   minutesLinks,
   /** 「部署に出す案」: what the card's press shared (company, task, folder, version). */
