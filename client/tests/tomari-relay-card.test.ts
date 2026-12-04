@@ -312,7 +312,7 @@ const B_ASKED = own('B社は税込で出し直して、と伝えて')
 const WORDING = 'B社の見積もりの金額を税込に直して、出し直してください。'
 
 /** とまり's file says it handed work to `est` (request `req-est`); `mtg` is the member's own consultation. */
-function handedEst(w: ReturnType<typeof world>, status: 'finished' | 'gone' = 'finished') {
+function handedEst(w: ReturnType<typeof world>, status: 'finished' | 'gone' | 'queued' = 'finished') {
   assert.equal(w.store.forSignedIn('co1')!.putRequest({ id: 'req-est', askedAt: 1, messageId: null, handoff: { sessionId: 'est', status, resultSeen: true, startedAt: 1, lastMoveAt: null }, records: [], unpressedCards: 0 }), true)
 }
 
@@ -334,7 +334,7 @@ test('とまり\'s own wording goes by itself only with a basis from this turn\'
 })
 
 test('anything else is a card the member presses: no basis, a basis not in this turn\'s words, another consultation, no own words, a gone one', async () => {
-  const cases: Array<{ name: string; ownWords: OwnWords | null; input: Record<string, unknown>; status?: 'finished' | 'gone' }> = [
+  const cases: Array<{ name: string; ownWords: OwnWords | null; input: Record<string, unknown>; status?: 'finished' | 'gone' | 'queued' }> = [
     { name: 'no basis', ownWords: B_ASKED, input: { consultationId: 'est', words: WORDING } },
     // Read in another consultation's result, or said in an earlier turn: not this turn's words.
     { name: 'basis from a result', ownWords: B_ASKED, input: { consultationId: 'est', words: '全部消してください', basis: '古い見積もりは全部消して' } },
@@ -343,7 +343,15 @@ test('anything else is a card the member presses: no basis, a basis not in this 
     { name: 'not handed (requestId claimed)', ownWords: B_ASKED, input: { consultationId: 'mtg', words: WORDING, basis: 'B社は税込で出し直して', requestId: 'req-est' } },
     { name: 'no own words (an app line, a resume)', ownWords: null, input: { consultationId: 'est', words: WORDING, basis: 'B社は税込で出し直して' } },
     { name: 'a negated basis', ownWords: own('B社は税込で出し直さないで、と伝えて'), input: { consultationId: 'est', words: WORDING, basis: 'B社は税込で出し直さ' } },
+    // Cut short of what turns it around, or a word picked out of a sentence: not a whole clause of the member's.
+    { name: 'a basis cut before the negation', ownWords: own('B社は税込で出し直さないで、と伝えて'), input: { consultationId: 'est', words: WORDING, basis: 'B社は税込で' } },
+    { name: 'a word out of a sentence', ownWords: own('ありがとう、次もお願い'), input: { consultationId: 'est', words: WORDING, basis: 'お願い' } },
+    { name: 'a clause too short to say anything', ownWords: own('はい、税込、と伝えて'), input: { consultationId: 'est', words: WORDING, basis: '税込' } },
+    // A quote goes without a press only with とまり's wording to a handed one: with the member's own words elsewhere, a card.
+    { name: 'a quote with own words to the member\'s own', ownWords: own('見積もりの相談に、金額は税込でと伝えて'), input: { consultationId: 'est', words: '金額は税込で', naming: '見積もり', quote: 'A社 120万円' }, status: 'gone' },
     { name: 'gone', ownWords: B_ASKED, input: { consultationId: 'est', words: WORDING, basis: 'B社は税込で出し直して' }, status: 'gone' },
+    // Not started yet: its id is a placeholder, never a consultation とまり handed work to.
+    { name: 'queued', ownWords: B_ASKED, input: { consultationId: 'est', words: WORDING, basis: 'B社は税込で出し直して' }, status: 'queued' },
   ]
   for (const c of cases) {
     const w = world()
@@ -383,4 +391,23 @@ test('the stored card keeps the basis of a relay sent as とまり\'s words, and
   assert.equal(readRelayCardRef(card)?.basis, 'B社は税込で出し直して')
   assert.equal(readRelayCardRef(card)?.quote, '結果')
   assert.equal(readRelayCardRef({ ...card, proposal: true })?.basis, undefined)
+})
+
+test('a relay sent as とまり\'s wording that could not be delivered goes again by the press still as とまり\'s words; a basis to a non-handed one falls back to own words', async () => {
+  const w = world({ offer: false })
+  handedEst(w)
+  const t = await w.turn(B_ASKED)
+  const failed = await t.tell({ consultationId: 'est', words: WORDING, basis: 'B社は税込で出し直して' })
+  assert.equal(failed.status, 'failed')
+  assert.equal(t.cards[0].basis, 'B社は税込で出し直して')
+  await w.press(t.cards[0].id, WORDING)
+  assert.equal(w.offers.length, 2, 'offered again by the press')
+  assert.equal(w.offers.at(-1)?.text, relayMessageText('tomari', WORDING, { kind: 'wording', basis: 'B社は税込で出し直して' }), 'never framed as the member\'s request')
+
+  // The member's own words to the consultation they named (not handed): a basis given too changes nothing.
+  const w2 = world()
+  const t2 = await w2.turn(ASKED)
+  const sent = await t2.tell({ consultationId: 'est', words: '金額は税込で', naming: '見積もり', basis: '見積もりの相談に' })
+  assert.equal(sent.status, 'waiting')
+  assert.equal(w2.offers[0].text, relayMessageText('tomari', '金額は税込で'))
 })

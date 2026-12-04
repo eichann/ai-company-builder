@@ -69,6 +69,11 @@ export interface RelayPass {
   relayId?: string
   /** Text quoted from other consultations' results or questions, sent along as data (an outside block), never as words. */
   quote?: string
+  /**
+   * The words are the source's own wording, resting on these words of the person's (a press sending it again keeps how
+   * it reads: 「とまりの言葉」 with its basis). Implied by a `basis` authority.
+   */
+  wording?: { basis: string }
 }
 
 export type RelayPassResult =
@@ -164,8 +169,9 @@ export function createRelayMouth(deps: RelayMouthDeps) {
       try {
         // Whose words they are, said in what the target reads: the source's wording carries the person's words it rests on.
         const authority = input.authority
-        const text = authority?.kind === 'basis'
-          ? relayMessageText(from, words, { kind: 'wording', basis: authority.basis, quote: input.quote })
+        const basis = authority?.kind === 'basis' ? authority.basis : input.wording?.basis
+        const text = basis !== undefined
+          ? relayMessageText(from, words, { kind: 'wording', basis, quote: input.quote })
           : relayMessageText(from, words, { quote: input.quote })
         offered = deps.port.offer({ relayId, companyId, sessionId: targetSessionId, mark, messageId, text, reopen: authority?.kind === 'pressed' })
       } catch {

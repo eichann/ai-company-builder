@@ -219,16 +219,47 @@ export type RelayAuthority =
   | { kind: 'own-words'; ownWords: OwnWords; naming: string }
   | { kind: 'pressed'; ownWords: OwnWords }
   /**
-   * The source's own wording, sent along with `basis` — a verbatim part of the person's words of this turn — to one of
-   * the consultations the source itself started (`startedBySource`: the caller's own records, never the AI's claim).
+   * The source's own wording, sent along with `basis` — a whole clause of the person's words of this turn
+   * (`isRelayBasis`) — to one of the consultations the source itself started (`startedBySource`: the caller's own
+   * records, never the AI's claim).
    */
   | { kind: 'basis'; ownWords: OwnWords; basis: string; startedBySource: readonly string[] }
+
+/** Shortest basis (a word or a particle cut from a sentence says nothing of the person's request). */
+export const RELAY_BASIS_MIN_CHARS = 4
+/** Where a clause of the person's words begins or ends. */
+const CLAUSE_EDGE = /[。．.！!？?\n、,，「」『』（）()]/u
+/** What may follow the clause the person asked to pass on (「…、と伝えて」「…って伝えて」). */
+const RELAY_TAIL = /^(?:と|って|って、|と、)?(?:伝え|言っ|お願い|頼)/u
+
+/**
+ * Whether `basis` is a whole clause of the person's words this turn (`isOwnWordsFragment`, and at least
+ * `RELAY_BASIS_MIN_CHARS`): it begins at the start of a text or after a clause edge, and ends at the end, before an edge,
+ * or before 「と伝えて」 and the like. So the AI cannot cut it short of what turns it around (「B社は税込で｜出し直さないで」) or
+ * pick a word out of a sentence (「お願い」 of 「次もお願い」): what reaches the target with とまり's wording is a clause the
+ * person said, whole.
+ */
+export function isRelayBasis(basis: string, ownWords: OwnWords | null | undefined): boolean {
+  if (!ownWords || typeof basis !== 'string' || !isOwnWordsFragment(basis, ownWords)) return false
+  const part = comparable(basis)
+  if ([...part].length < RELAY_BASIS_MIN_CHARS) return false
+  return ownWords.texts.some(raw => {
+    const text = comparable(raw)
+    for (let at = text.indexOf(part); at !== -1; at = text.indexOf(part, at + 1)) {
+      const before = at === 0 || CLAUSE_EDGE.test(text[at - 1]) || /\s/u.test(text[at - 1])
+      const rest = text.slice(at + part.length).trimStart()
+      const after = rest === '' || CLAUSE_EDGE.test(rest[0]) || RELAY_TAIL.test(rest)
+      if (before && after) return true
+    }
+    return false
+  })
+}
 
 /** Whether `words` may go to `targetId` now; false = a proposal the person presses (never sent by itself). */
 export function relayAuthorized(words: string, targetId: string, authority: RelayAuthority | null | undefined, consultations: readonly { id: string; title: string }[]): boolean {
   if (!authority || typeof words !== 'string' || words.trim() === '' || words.length > RELAY_MAX_CHARS) return false
   if (authority.kind === 'pressed') return authority.ownWords.texts.length === 1 && authority.ownWords.texts[0] === words
-  if (authority.kind === 'basis') return isOwnWordsFragment(authority.basis, authority.ownWords) && authority.startedBySource.includes(targetId)
+  if (authority.kind === 'basis') return isRelayBasis(authority.basis, authority.ownWords) && authority.startedBySource.includes(targetId)
   return isOwnWordsFragment(words, authority.ownWords) && namedConsultation(authority.naming, authority.ownWords, consultations, words) === targetId
 }
 

@@ -44,6 +44,8 @@ interface Held {
   requestId: string | null
   /** Quoted from other consultations, sent along as data (a press sends it again as it was shown). */
   quote?: string
+  /** Sent as とまり's wording on these words of the member's: a press sends it again reading the same way. */
+  basis?: string
 }
 
 export interface TomariRelayDeps {
@@ -134,12 +136,16 @@ export function createTomariRelay(deps: TomariRelayDeps) {
          */
         tell(ask: { targetSessionId: string; words: string; naming: string; requestId?: string | null; basis?: string; quote?: string }): RelayPassResult & { wording?: true } {
           if (!handle) return NOT_RECORDED
-          // とまり's own wording: only to a consultation its file says it started for this person (never the AI's claim).
-          const started = ask.basis !== undefined ? startedBy(handle) : null
-          const requestId = started?.get(ask.targetSessionId) ?? ask.requestId ?? null
+          // とまり's own wording: only to a consultation its file says it started for this person (never the AI's claim);
+          // to any other, the member's own words as before. A quote rides along without a press only with とまり's wording
+          // to such a consultation; with own words to another it waits for the press.
+          const started = startedBy(handle)
+          const handed = started.has(ask.targetSessionId)
+          const requestId = started.get(ask.targetSessionId) ?? ask.requestId ?? null
           const authority: RelayAuthority | null = !turn.ownWords ? null
-            : started ? { kind: 'basis', ownWords: turn.ownWords, basis: ask.basis ?? '', startedBySource: [...started.keys()] }
-              : { kind: 'own-words', ownWords: turn.ownWords, naming: ask.naming }
+            : ask.basis !== undefined && handed ? { kind: 'basis', ownWords: turn.ownWords, basis: ask.basis, startedBySource: [...started.keys()] }
+              : ask.quote ? null
+                : { kind: 'own-words', ownWords: turn.ownWords, naming: ask.naming }
           const result = deps.mouth.pass({
             companyId: turn.companyId, sourceSessionId: turn.tomariSessionId, targetSessionId: ask.targetSessionId,
             words: ask.words, from: 'tomari', recorder: recorderOf(handle, turn.companyId), requestId, budget, authority,
@@ -147,7 +153,11 @@ export function createTomariRelay(deps: TomariRelayDeps) {
           })
           // The card's relay: a press later sends exactly these words to exactly this target, nothing else.
           if (result.status !== 'refused') {
-            hold(result.relayId, { companyId: turn.companyId, sourceSessionId: turn.tomariSessionId, targetSessionId: ask.targetSessionId, words: ask.words, requestId, ...(ask.quote ? { quote: ask.quote } : {}) })
+            const wording = result.status !== 'proposal' && authority?.kind === 'basis'
+            hold(result.relayId, {
+              companyId: turn.companyId, sourceSessionId: turn.tomariSessionId, targetSessionId: ask.targetSessionId, words: ask.words, requestId,
+              ...(ask.quote ? { quote: ask.quote } : {}), ...(wording && ask.basis ? { basis: ask.basis } : {}),
+            })
           }
           return result.status !== 'refused' && result.status !== 'proposal' && authority?.kind === 'basis' ? { ...result, wording: true } : result
         },
@@ -185,6 +195,8 @@ export function createTomariRelay(deps: TomariRelayDeps) {
         companyId: input.companyId, sourceSessionId: input.sourceSessionId, targetSessionId: h.targetSessionId, words: h.words,
         from: 'tomari', recorder: recorderOf(handle, input.companyId), requestId: h.requestId,
         authority: { kind: 'pressed', ownWords: pressed }, relayId: input.relayId, ...(h.quote ? { quote: h.quote } : {}),
+        // Sent before as とまり's wording: again as that, never as the member's own request.
+        ...(h.basis ? { wording: { basis: h.basis } } : {}),
       })
       if (result.status === 'refused' || result.status === 'proposal') return { ok: false, reason: 'refused' }
       return { ok: true, status: statusOf(input.companyId, input.relayId) }
