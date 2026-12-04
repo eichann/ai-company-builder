@@ -18,7 +18,8 @@ import { useCollapsedGroups } from '../hooks/useCollapsedGroups'
 import { canCollapse, shownCollapsedGroups } from '../conversationGroups'
 import type { ChatWindowStatus } from '../../../../shared/chat-windows'
 import { canMoveToWindow, MOVE_WHILE_WORKING, statusOfTab, windowSessionOf, windowTabs } from '../chatWindows'
-import { deleteChatSession, getChatSessionSummaries, onChatHistoryChanged, patchChatSession, searchChatSessions } from '../api'
+import { deleteChatSession, patchChatSession, searchChatSessions } from '../api'
+import { chatSummaries } from '../chatSummariesStore'
 import { PRIMARY_ACTION } from '../../../shared/ui/buttonStyles'
 
 interface Props {
@@ -160,29 +161,20 @@ export function ChatSidebar({ companyId, tabs, activeTabId, onSelectTab, onOpenS
     pinnedObserver.current = observer
   }, [])
 
+  // One reader for the window (chatSummariesStore.ts): the list once on mount and once after each change notice,
+  // notices that arrive while a request runs sharing one more request.
   useEffect(() => {
     let alive = true
-    let running = false
-    let again = false
-    async function refresh() {
-      if (running) { again = true; return }
-      running = true
-      do {
-        again = false
-        try {
-          const result = await getChatSessionSummaries(companyId)
-          startupMark('chatList.data', result.length)
-          if (alive) { setSessions(result); setError(null) }
-        } catch (e) { if (alive) setError(String(e instanceof Error ? e.message : e)) }
-        finally { if (alive) setLoading(false) }
-      } while (alive && again)
-      running = false
-    }
-    refreshRef.current = () => { void refresh() }
-    void refresh()
-    const unsubscribe = onChatHistoryChanged(change => {
-      if (change.companyId === companyId) void refresh()
+    const unsubscribe = chatSummaries.subscribe(companyId, {
+      next: result => {
+        startupMark('chatList.data', result.length)
+        if (alive) { setSessions(result); setError(null); setLoading(false) }
+      },
+      error: e => { if (alive) { setError(String(e instanceof Error ? e.message : e)); setLoading(false) } },
     })
+    refreshRef.current = () => {
+      chatSummaries.readFresh(companyId).catch(() => undefined)
+    }
     return () => { alive = false; unsubscribe() }
   }, [companyId])
 

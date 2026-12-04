@@ -1,11 +1,11 @@
 import { useCallback, useSyncExternalStore } from 'react'
 import type { ChatSessionSummary } from '../../../shared/chat-history'
 import type { LinkedConsultation } from '../../shared/ui/consultationLinks'
-import { getChatSessionSummaries, onChatHistoryChanged } from './api'
+import { chatSummaries } from './chatSummariesStore'
 import { linkedRecordIds } from './conversationRows'
 
 // The consultations about each record, for a record's 「つながっているもの」: read from this PC's history when the first
-// screen asks, and again whenever that company's history changes.
+// screen asks, and again whenever that company's history changes (one reader for the window: chatSummariesStore.ts).
 
 /**
  * Consultations linked to each record, by record id: those whose main topic (主な話題) it is first, then those that
@@ -27,17 +27,13 @@ const NONE: ReadonlyMap<string, LinkedConsultation[]> = new Map()
 const byCompany = new Map<string, ReadonlyMap<string, LinkedConsultation[]>>()
 
 function subscribeTo(companyId: string, listener: () => void): () => void {
-  let alive = true
-  const read = () => {
-    getChatSessionSummaries(companyId).then(s => {
-      if (!alive) return
+  // The window's one summaries reader (chatSummariesStore.ts): on subscribing and after each change notice.
+  return chatSummaries.subscribe(companyId, {
+    next: s => {
       byCompany.set(companyId, consultationsByRecord(s))
       listener()
-    }, () => {})
-  }
-  read()
-  const off = onChatHistoryChanged(change => { if (change.companyId === companyId) read() })
-  return () => { alive = false; off() }
+    },
+  })
 }
 
 export function useLinkedConsultations(companyId: string | undefined): ReadonlyMap<string, LinkedConsultation[]> {
