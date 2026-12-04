@@ -299,9 +299,11 @@ export function RecordCard({ companyId, rootPath, recordId, renderSections, rend
   }
   const widenable = !viewOnly && card.record.personal === true && card.version !== undefined && (card.record.kind === 'bundle' || card.record.kind === 'decision')
   const seenBy = widenable ? <ShareWider folders={shareFolders} company busy={busy} linked={linkedOwn.length} onShare={widen} /> : null
+  // …and the same chooser as a plain button beside the title (usability memo 70): the badge alone was not seen as one.
+  const shareButton = widenable ? <ShareWider as="button" folders={shareFolders} company busy={busy} linked={linkedOwn.length} onShare={widen} /> : null
   const detail = card.detail
   const workable = detail?.kind === 'bundle' && renderPeek
-  const cardBody = <CardBody seenByOwn={seenBy} bundleEdit={bundleEdit} {...(renderPeek && detail?.kind === 'bundle' ? { bundleWork: { listKey: workKey, shown: peek, onOpen: work.show } } : {})} participants={participants} card={card} rootPath={rootPath} incoming={incoming} renderMeeting={viewOnly ? undefined : renderMeeting} onReload={reload} sections={renderSections?.(card.record)} source={renderSource?.(card.record)} renderApproval={renderApproval}
+  const cardBody = <CardBody seenByOwn={seenBy} shareOwn={shareButton} bundleEdit={bundleEdit} {...(renderPeek && detail?.kind === 'bundle' ? { bundleWork: { listKey: workKey, shown: peek, onOpen: work.show } } : {})} participants={participants} card={card} rootPath={rootPath} incoming={incoming} renderMeeting={viewOnly ? undefined : renderMeeting} onReload={reload} sections={renderSections?.(card.record)} source={renderSource?.(card.record)} renderApproval={renderApproval}
     field={field} notes={notes} notDownloadedFolderOf={notDownloadedFolderOf} driveRows={driveRows} driveExtra={driveExtra}
     drop={{ label: `ファイル・フォルダ・${driveExtra ? 'Drive のリンク・' : ''}やること・相談`,
       // A Drive link dragged from the browser is linked too, where the card offers Drive.
@@ -338,9 +340,11 @@ export function RecordCard({ companyId, rootPath, recordId, renderSections, rend
   )
 }
 
-function CardBody({ card, rootPath, incoming, renderMeeting, onReload, sections, source, renderApproval, consult, field, notes, drop, notDownloadedFolderOf, onUnlink, participants, driveRows, driveExtra, bundleEdit, bundleWork, seenByOwn }: {
+function CardBody({ card, rootPath, incoming, renderMeeting, onReload, sections, source, renderApproval, consult, field, notes, drop, notDownloadedFolderOf, onUnlink, participants, driveRows, driveExtra, bundleEdit, bundleWork, seenByOwn, shareOwn }: {
   /** The 「あなただけ」 badge that shows it to more people (`ShareWider`), in place of the plain one. */
   seenByOwn: ReactNode
+  /** ［部署・全社に出す］ beside the title (`ShareWider as="button"`), for the same record as `seenByOwn`. */
+  shareOwn?: ReactNode
   bundleEdit?: BundleTileEdit
   /** A 案件's やること worked through beside it (absent: a row opens it in a tab). */
   bundleWork?: BundleWork
@@ -400,7 +404,7 @@ function CardBody({ card, rootPath, incoming, renderMeeting, onReload, sections,
   // A meeting's chip says the AI has read it: the band stays only while the AI works.
   const ai = detail?.kind === 'meeting' && !card.ai?.working ? null : card.ai
   return (
-    <RecordPage testId="record-card" kind={record.thing} name={record.typeLabel} title={record.title} chips={chips} from={from} actions={actions || ask ? <>{actions}{ask}</> : null}
+    <RecordPage testId="record-card" kind={record.thing} name={record.typeLabel} title={record.title} chips={chips} from={from} actions={actions || shareOwn || ask ? <>{actions}{shareOwn}{ask}</> : null}
       seenBy={seenByOwn ?? (card.viewers ? <SeenBy who={detail?.kind === 'meeting' ? meetingSeenWords(detail.attendees.length, card.viewers) : card.viewers.text} /> : record.personal ? <SeenBy who={ONLY_YOU} /> : null)}
       top={card.featureOff || ai ? <>{card.featureOff && <FeatureOffBand />}{ai && <AiBand ai={ai} onShowHistory={() => setHistoryOpen(true)} />}</> : null}
       bottomLast={detail?.kind === 'meeting'}

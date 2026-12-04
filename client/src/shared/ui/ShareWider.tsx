@@ -1,7 +1,9 @@
 // ACB foundation, used by the task card (tasks) and the record card (records: 案件・プロジェクト, 決めたこと…): the 「あなただけ」
-// badge of an owner-only record is where the member shows it to more people (records.md "Owner-only records").
+// badge of an owner-only record is where the member shows it to more people (records.md "Owner-only records"). A
+// 案件・プロジェクト or a 決めたこと also has it as a plain button beside the title (`as="button"`, usability memo 70: the badge
+// alone was not seen as something to press) — the same chooser, the same choice of the linked ones.
 import { useState } from 'react'
-import { CaretDown, LockSimple } from '@phosphor-icons/react'
+import { CaretDown, LockSimple, UsersThree } from '@phosphor-icons/react'
 import { ONLY_YOU } from '../../../shared/thing-words'
 import { shareWords, type ShareFolder, type ShareTarget } from '../../../shared/share-wider'
 import { useDismiss } from '../hooks/useDismiss'
@@ -21,6 +23,8 @@ interface Props {
   busy: boolean
   /** null = shown; else the reason in words. `alsoLinked`: the member chose the linked ones too. */
   onShare: (target: ShareTarget, alsoLinked: boolean) => Promise<string | null>
+  /** What opens the chooser: the 「あなただけ ▾」 badge (default), or a ［部署・全社に出す］ button beside the title. */
+  as?: 'badge' | 'button'
 }
 
 /**
@@ -28,7 +32,7 @@ interface Props {
  * that names where it goes, says it cannot be made 「あなただけ」 again, and offers the linked owner-only records as a
  * choice that starts off. Nothing is shown to anyone until ［この部署に出す］ / ［全社に出す］.
  */
-export function ShareWider({ folders, company, linked = 0, busy, onShare }: Props) {
+export function ShareWider({ folders, company, linked = 0, busy, onShare, as = 'badge' }: Props) {
   const [open, setOpen] = useState(false)
   const [value, setValue] = useState('')
   const [alsoLinked, setAlsoLinked] = useState(false)
@@ -37,7 +41,7 @@ export function ShareWider({ folders, company, linked = 0, busy, onShare }: Prop
   const [box, setBox] = useState<HTMLSpanElement | null>(null)
   useDismiss(box, open, () => { if (!saving) setOpen(false) })
   // Nowhere to offer (no department to write to, a やること of a まとまり): the plain badge, as before.
-  if (folders.length === 0 && !company) return <SeenBy who={ONLY_YOU} />
+  if (folders.length === 0 && !company) return as === 'button' ? null : <SeenBy who={ONLY_YOU} />
   const label = company ? '部署・全社に出す' : '部署に出す'
   const start = () => {
     // One department and no 全社: it is already chosen (the confirmation still names it).
@@ -61,10 +65,16 @@ export function ShareWider({ folders, company, linked = 0, busy, onShare }: Prop
   const disabled = busy || saving
   return (
     <span ref={setBox} className="relative inline-block">
-      <button type="button" disabled={busy} aria-haspopup="dialog" aria-expanded={open} aria-label={`${ONLY_YOU}（${label}）`} title={`見られる人：${ONLY_YOU}（押すと${label}）`} onClick={start}
-        data-seen className="inline-flex items-center gap-0.5 whitespace-nowrap rounded-full bg-private-bg px-2 py-0.5 text-caption font-normal text-private-text hover:bg-private-border focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus-ring disabled:opacity-disabled">
-        <LockSimple size={11} weight="fill" />{ONLY_YOU}<CaretDown size={10} aria-hidden />
-      </button>
+      {as === 'button' ? (
+        <Button size="sm" variant="secondary" disabled={busy} aria-haspopup="dialog" aria-expanded={open} data-share-wider onClick={start}>
+          <UsersThree size={14} aria-hidden />{label}
+        </Button>
+      ) : (
+        <button type="button" disabled={busy} aria-haspopup="dialog" aria-expanded={open} aria-label={`${ONLY_YOU}（${label}）`} title={`見られる人：${ONLY_YOU}（押すと${label}）`} onClick={start}
+          data-seen className="inline-flex items-center gap-0.5 whitespace-nowrap rounded-full bg-private-bg px-2 py-0.5 text-caption font-normal text-private-text hover:bg-private-border focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus-ring disabled:opacity-disabled">
+          <LockSimple size={11} weight="fill" />{ONLY_YOU}<CaretDown size={10} aria-hidden />
+        </button>
+      )}
       {open && (
         <span role="dialog" aria-label={label} className="absolute right-0 top-full z-menu mt-1 block w-80 space-y-2 rounded-control border border-border bg-surface-raised p-2.5 text-small font-normal text-text shadow-pop">
           <label className="flex flex-wrap items-center gap-2">
