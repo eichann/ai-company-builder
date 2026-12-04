@@ -154,7 +154,13 @@ inside its folder: `WriteArea { within }` (company-relative, never `''`), judged
 and where it resolves on disk (links followed; `.` / `..` refuse), message `withinMessage`. Its turn has no shell
 (`ownTools: 'files'`), so the writes this guard cannot see (Bash beyond literal redirects) are not there to slip past it.
 main.ts's `stepWriteArea` answers it from とまり's file (`finishingAnywhere`); a file that cannot be read gives no area
-(the turn still has no shell). Test: `client/tests/tomari-finish.test.ts` 「`within` holds every write…」.
+(the turn still has no shell). Until the member writes there themselves: a turn with their own words (redeemed marks;
+never a relayed, app-sent or step message) lets it go from that turn on (`ChatServerConfig.ownWordsTurn` → the queue's
+`memberSpoke`, `releasedAt` kept; owner 2026-12-04 夜) — no area, its shell back; its carried private-read mark stays.
+Not for Codex: its sandbox's writable place is the whole working folder and this guard does not see its writes, so a
+finishing on Codex never starts without the press. Tests: `client/tests/tomari-finish.test.ts` 「`within` holds every
+write…」, 「the member's own words in a held finishing let it go…」, 「the chat asks to let go only on a turn with the
+member's own words…」.
 
 ## Companies without the shared company folder (`WriteGuard.folderKind: 'none'`)
 

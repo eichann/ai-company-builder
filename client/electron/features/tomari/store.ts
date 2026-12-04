@@ -244,8 +244,16 @@ export function createTomariStore(deps: TomariStoreDeps) {
       const delivery = tomariAfterRestart(r.delivery)
       return delivery === r.delivery ? r : { ...r, delivery, at: now() }
     })
-    // A finishing that was waiting to start by itself does not start by itself after a restart (D12): the member presses.
-    const groups = st.groups.map(g => (g.finish.status === 'awaiting' ? { ...g, finish: { ...g.finish, status: 'resume' as const, changedAt: now() } } : g))
+    // A finishing whose group was closed (its members fixed) still starts by itself once every member finished (owner
+    // 2026-12-04 夜, loosening D12 for it): noted, so its start line says the app was closed meanwhile; a member cut off by
+    // the stop is 止まりました above, so such a group asks for the press (partial) as before. One whose group was not closed
+    // yet — the turn that would have fixed its members was cut off, so what it holds may be only part of what was asked —
+    // never starts by itself (D12): the member presses.
+    const groups = st.groups.map(g => {
+      if (g.finish.status !== 'awaiting') return g
+      if (g.finish.members.length === 0) return { ...g, finish: { ...g.finish, status: 'resume' as const, changedAt: now() } }
+      return g.finish.restartedAt === undefined ? { ...g, finish: { ...g.finish, restartedAt: now() } } : g
+    })
     const before = tomariStateJson(st, {})
     setState(at, entry, { ...st, requests, relays, groups })
     if (tomariStateJson(entry.state.value, {}) !== before) writeState(at, entry)

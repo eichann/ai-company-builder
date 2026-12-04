@@ -108,6 +108,13 @@ export interface ChatServerConfig extends AgentHost {
    */
   redeemOwnWords?: (markIds: unknown, target: { companyId: string; conversationId: string; text: string }) => OwnWords | null
   /**
+   * A turn with the person's own words (marks redeemed above, never a step's, a relayed or an app-sent message) is
+   * starting in this conversation — asked before its tools and its write area are decided, so whoever holds a
+   * conversation narrower only until the person speaks there lets go from this very turn (とまり's finishing started
+   * without a press: chat-and-agents.md "A group's finishing"). A throw changes nothing. Absent: nothing.
+   */
+  ownWordsTurn?: (companyId: string, conversationId: string) => void
+  /**
    * A business plugin step's run or consultation (plugin-steps.md "The deliverable folder"): the
    * folder under `<department>/.personal/` its writes are held to this turn; null = an ordinary one.
    */
@@ -451,6 +458,9 @@ export async function startChatServer(config: ChatServerConfig) {
     // A line the app inserted (shared/own-words.ts `appLineOf`) never starts the AI's turn.
     const lastMessage = Array.isArray(messages) ? messages.at(-1) : undefined
     if (lastMessage && appLineOf(lastMessage)) return c.json({ error: 'アプリが入れた行では AI は動きません。', code: 'APP_LINE_NO_TURN' }, 400)
+    if (ownWords && companyId && appSessionId && config.ownWordsTurn) {
+      try { config.ownWordsTurn(companyId, appSessionId) } catch { /* held as before */ }
+    }
     // Which Skill this consultation used (records.md "Which Skill"): seen in the AI action log's events.
     // 「毎週同じ時間にやりましょうか？」's count (jobs.md "Asking after repeats (PR D)"): connected below, only when this turn
     // offers the job proposal tools — an unattended run's or a step's Skill never counts.
