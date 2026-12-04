@@ -430,6 +430,22 @@ the screen `src/features/tomari/` (slot `useTomariSlot`, composed by AppShell in
   server stay), makes the next turn fresh and refuses any save from a screen that still holds the old conversation
   (`deleted`); the tab then reads it again. Records are by id; the screen reads titles with the member's permission
   (`recordViews:topics`), and one no longer readable is only counted (「見られなくなった記録が N 件」).
+- **The answer shows alone; the AI's in-between words are 「作業メモ」** (orchestrator design 2026-12-04 §4 I9, D-O4,
+  D-O4b, stage 0-B; 「New request id — sequential works.」 reached the owner as とまり's answer). One pure, general rule,
+  `client/shared/reply-answer.ts` `splitReply(parts, end)`: while a reply is written every text is a note (a call may still
+  follow); once it **ended normally** only the texts after its last tool call (live `tool-*` / `dynamic-tool`, restored
+  `data-tool-call`) are the answer; a **stopped** reply (the member's stop, an error, a cut connection) raises nothing; an
+  answer without a single Japanese character is none (D-O4b: folded, 「答えがまとまりませんでした…」). Cards, questions and
+  other non-text parts never fold. とまり's slot sets `KeptConversation.foldNotes`; `MessageParts` then folds the notes
+  behind one 「作業メモ（n）」 button where the first stood (opened: each muted in its place). Every other consultation is
+  unchanged (D-O4: とまり first). What is promised: an in-between line is never shown as the answer; an English answer is
+  not promised away beyond D-O4b, and only the app's fixed words are guaranteed Japanese. Stopped is known live only, per
+  reply for as long as the conversation is open (`ChatConversation` `stoppedReplyIds`: a later turn never turns it into
+  'ended'); the stored conversation keeps no such mark, so a restored reply reads as ended. Codex's とまり does not run (`tomariAgentRefusal`),
+  so it is out of scope. The list preview (`sessionPreview`) and the box's short answer read the same rule. Tests:
+  `client/tests/reply-answer.test.ts`, `tests/ui/tomari-conversation.spec.ts` 「an English line written between tool
+  calls…」 and 「a reply the member stopped…」 (mutation-checked: streaming read as ended, folding off, only the last stop
+  kept).
 - **Nothing goes on by itself**: a turn that failed, or one the app closed in the middle of (the member's words last,
   no reply), shows 止まりました ［続ける］; the press makes the next turn a new session with the brief
   (`tomari:continue`) and sends the member's last words again with a fresh mark (as 「再生成」).
@@ -776,7 +792,9 @@ repeats (PR D)").
   the chat pane shown if hidden, `chat.openConsultation` putting とまり in front with the words and 「応答中...」 — and the
   focus stays where it was (the box, or the strip over it). Busy (anything of とまり's runs or waits) or not taken within 4 s (the chat not ready):
   refused, and the words go back to the box they came from; one turn at a time from the boxes.
-- **The short answer**: the reply's plain words (`plainPreviewText`, the list's rule) cut at 200 characters, three
+- **The short answer**: the reply's answer only (`ChatConversation` hands the turn's parts, `inline-fix.ts` `turnEndOf`;
+  `reply-answer.ts`, the conversation's rule — never a note between tool calls; an answer without Japanese reads
+  「答えがまとまりませんでした…」), as plain words (`plainPreviewText`, the list's rule) cut at 200 characters, three
   lines; cards never show there; ［会話を開く］ runs `chat.openConsultation` with とまり's id, which `ChatPanel` shows
   in its pinned place. 「あなたの番です：…［開く］」 (`TalkTurnLine`) is a seam for T12 (T1's rules decide it): empty now.
 - **The call key** (T14's choice, else ⌘⇧Space / Ctrl+Shift+Space): one `window` keydown listener (bubble phase,

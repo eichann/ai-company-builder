@@ -58,7 +58,7 @@ import { useKeptAppLines } from '../hooks/useKeptAppLines'
 import { markOwnWords, patchChatSession, replyPageStillThere, saveReplyPage } from '../api'
 import { appInstructionOf, type AppInstruction } from '../../../../shared/app-instruction'
 import { isAutomaticStartMessage } from '../chatSessionMessages'
-import { inlineFixTurnAnswer, type InlineFixReply } from '../../../../shared/inline-fix'
+import { inlineFixTurnAnswer, turnEndOf, type InlineFixReply, type TurnEndReply } from '../../../../shared/inline-fix'
 import { chatErrorText } from '../chatErrorText'
 import { replyAsksTheMember } from '../aiTurns'
 import { useRelayDelivery } from '../hooks/useRelayDelivery'
@@ -142,6 +142,8 @@ export interface KeptConversation {
   onCardAnswered?: (cardId: string) => void
   /** Its store may gain lines the app wrote (とまり's 「終わりました」): told when it changed (`useKeptAppLines`). */
   onStoredChange?: (listener: () => void) => () => void
+  /** The AI's words between its tool calls fold into 「作業メモ」; only a finished reply's answer shows (`reply-answer.ts`). */
+  foldNotes?: boolean
 }
 
 /** What chat.newConsultation / chat.insertText asked the pane to do (ChatPanel holds it until a tab can). */
@@ -160,9 +162,10 @@ export type ChatInputRequest =
   /**
    * The member's words, pressed to send outside the chat (とまり's box and strip, for its pinned conversation): sent as
    * from this tab's composer — the person's own (the mark is asked at once, while main still holds the press) — without
-   * touching the composer; `answer` gets the reply when that turn ends, or busy while anything here runs or waits.
+   * touching the composer; `answer` gets the reply's parts when that turn ends (the box takes its answer from them,
+   * `reply-answer.ts`), or busy while anything here runs or waits.
    */
-  | { kind: 'pressedSend'; text: string; wanted: () => boolean; answer: (reply: InlineFixReply) => void }
+  | { kind: 'pressedSend'; text: string; wanted: () => boolean; answer: (reply: TurnEndReply) => void }
   /**
    * 「AI の番」 run automatically (ai-turns.md), for a fresh tab behind the shown one: claim the
    * record with this tab's conversation id; only when that wins, send the first message.
@@ -276,16 +279,25 @@ export const ChatPanelChat = memo(function ChatPanelChat({ tabId, isShown, depar
   const requestErrorRef = useRef<unknown>(null)
   const relayNextRef = useRef<(() => void) | null>(null)
   // A pressed send from outside the chat waiting for its turn to end (the same answer as above).
-  const pressedSendRef = useRef<{ messageId: string | null; answer: (reply: InlineFixReply) => void } | null>(null)
+  const pressedSendRef = useRef<{ messageId: string | null; answer: (reply: TurnEndReply) => void } | null>(null)
+  // The replies whose turn stopped (the member's stop, an error, a cut connection), for as long as this conversation is
+  // open — a later turn never makes an earlier one 'ended': their words are never raised to an answer where notes fold
+  // (`KeptConversation.foldNotes`). Known only live: a stored reply reads as ended.
+  const [stoppedReplyIds, setStoppedReplyIds] = useState<ReadonlySet<string>>(() => new Set())
   const { messages, sendMessage, status, stop, setMessages, error, regenerate } = useStreamingChat(transport, ({ messages: finishedMessages, message, isAbort, isDisconnect, isError, finishReason }) => {
     lastTurnAbortedRef.current = isAbort || isDisconnect || isError
+    if (message?.role === 'assistant') {
+      const stopped = lastTurnAbortedRef.current
+      setStoppedReplyIds(ids => (stopped === ids.has(message.id) ? ids
+        : new Set(stopped ? [...ids, message.id] : [...ids].filter(id => id !== message.id))))
+    }
     relayTurnFinishedRef.current?.({ messages: finishedMessages, message, isError, error: requestErrorRef.current })
     requestErrorRef.current = null
     const fix = inlineFixRef.current
     const fixAnswer = fix?.messageId ? inlineFixTurnAnswer(fix.messageId, { messageIds: finishedMessages.map(m => m.id), reply: message, isAbort, isError, isDisconnect }) : null
     if (fix && fixAnswer) { inlineFixRef.current = null; fix.answer(fixAnswer) }
     const pressed = pressedSendRef.current
-    const pressedAnswer = pressed?.messageId ? inlineFixTurnAnswer(pressed.messageId, { messageIds: finishedMessages.map(m => m.id), reply: message, isAbort, isError, isDisconnect }) : null
+    const pressedAnswer = pressed?.messageId ? turnEndOf(pressed.messageId, { messageIds: finishedMessages.map(m => m.id), reply: message, isAbort, isError, isDisconnect }) : null
     if (pressed && pressedAnswer) { pressedSendRef.current = null; pressed.answer(pressedAnswer) }
     suggestionTurnFinished(lastTurnAbortedRef.current)
     completeHandoffTurn(conversation, companyIdRef, { finishedMessages, message, isAbort, isDisconnect, isError, finishReason })
@@ -800,6 +812,7 @@ export const ChatPanelChat = memo(function ChatPanelChat({ tabId, isShown, depar
         onEditingChange={handleEditingChange}
         assistant={kept?.assistant}
         linesAfter={kept?.linesAfter}
+        {...(kept?.foldNotes ? { foldNotes: { stoppedReplyIds } } : {})}
         reveal={reveal}
         {...(kept?.emptyHint ? { emptyHint: kept.emptyHint } : {})}
       />

@@ -1,31 +1,37 @@
 import type { ChatSession, ChatSessionSummary } from './chat-history'
 import { linksOf, summaryLinks } from './consultation-links'
 import { automaticStartRecordId, isAutomaticStartText } from './automatic-start'
+import { replyAnswerText, splitReply, type ReplyPart } from './reply-answer'
+import { RESTORED_TOOL_PART_TYPE } from './tool-display'
 
 /** Longest preview kept in a summary (the sidebar shows one truncated line). */
 export const SUMMARY_PREVIEW_CHARS = 120
 
 /**
- * The sidebar's one-line preview: the last words of the last message that has any — in a reply, its last text between
- * tool calls (what the AI said once its work was done), tool markers and runs of whitespace removed. A reply's earlier
- * texts are the AI's notes to itself while working, often English (staging 2026-11-29: 「Retry tasks without minutes
- * link.」 headed the row of a consultation that ended in a Japanese summary).
+ * The sidebar's one-line preview: the last words of the last message that has any — for a reply, its answer
+ * (`reply-answer.ts`: the words after its last tool call, what the AI said once its work was done), tool markers and runs
+ * of whitespace removed. A reply's earlier texts are the AI's notes to itself while working, often English (staging
+ * 2026-11-29: 「Retry tasks without minutes link.」 headed the row of a consultation that ended in a Japanese summary);
+ * a reply with no answer (only tool work, or an answer without any Japanese) is skipped for the words before it.
  */
 export function sessionPreview(session: Pick<ChatSession, 'messages'>): string {
   for (let i = session.messages.length - 1; i >= 0; i--) {
     const message = session.messages[i]
     // The app's instruction to the AI is not the member's words (app-instruction.ts).
     if (message.id === '1' || message.appInstruction || !message.content.trim() || isAutomaticStart(message)) continue
-    const pieces = message.content.split(/\[Tool:[^\]]*\]/)
-    for (let p = pieces.length - 1; p >= 0; p--) {
-      // Fenced blocks go first over the whole piece (one linear pass), then only a bounded head is cleaned: a piece can be
-      // tens of KB and only 120 characters are shown.
-      const line = plainPreviewText(withoutFencedBlocks(pieces[p]).slice(0, SUMMARY_PREVIEW_CHARS * 8)).slice(0, SUMMARY_PREVIEW_CHARS)
-      if (line) return line
-    }
-    // A reply that was only tool work has no words: the words before it are the preview.
+    const words = message.role === 'assistant' ? storedReplyAnswer(message.content) : message.content
+    // Fenced blocks go first over the whole text (one linear pass), then only a bounded head is cleaned: a reply can be
+    // tens of KB and only 120 characters are shown.
+    const line = plainPreviewText(withoutFencedBlocks(words).slice(0, SUMMARY_PREVIEW_CHARS * 8)).slice(0, SUMMARY_PREVIEW_CHARS)
+    if (line) return line
   }
   return ''
+}
+
+/** A stored reply's answer: its `[Tool: …]` markers read as the tool calls they were (one rule, `splitReply`). */
+function storedReplyAnswer(content: string): string {
+  const parts = content.split(/\[Tool:[^\]]*\]/).flatMap((text, i): ReplyPart[] => (i === 0 ? [{ type: 'text', text }] : [{ type: RESTORED_TOOL_PART_TYPE }, { type: 'text', text }]))
+  return replyAnswerText(parts, splitReply(parts, 'ended'))
 }
 
 /**

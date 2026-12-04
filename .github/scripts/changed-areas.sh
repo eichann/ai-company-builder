@@ -114,7 +114,7 @@ PERF=(
   ':(glob)client/tsconfig*.json' client/package.json shared/core/paths.ts
   shared/core/instruction-like.ts shared/core/outside-text.ts shared/core/calendar.ts shared/testing/
   client/shared/settle-proposals.ts client/shared/ask-proposals.ts client/shared/nudge-proposals.ts client/shared/nudge-proposal-press.ts client/shared/share-proposals.ts client/shared/ai-asked.ts client/shared/app-card.ts client/shared/acb-tool-displays.ts client/shared/app-instruction.ts
-  client/shared/thing-words.ts client/shared/tool-display-text.ts shared/core/business-days.ts shared/core/core-types.ts
+  client/shared/thing-words.ts client/shared/tool-display-text.ts client/shared/reply-answer.ts client/shared/tool-display.ts shared/core/business-days.ts shared/core/core-types.ts
   shared/core/record-types.ts shared/core/records.ts shared/core/yaml-lite.ts
 )
 UNIVERSAL=(client/scripts/universal-git.mjs client/package.json)

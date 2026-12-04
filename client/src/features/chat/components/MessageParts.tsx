@@ -1,7 +1,7 @@
 import { memo, useMemo, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import type { UIMessage } from 'ai'
-import { Brain, CaretUp, CircleNotch, Info, LinkSimple } from '@phosphor-icons/react'
+import { Brain, CaretRight, CaretUp, CircleNotch, Info, LinkSimple, NotePencil } from '@phosphor-icons/react'
 import type { ConsultationReference } from '../../../../shared/consultation-reference'
 import { ConsultationReferenceLink } from './ConsultationReference'
 import { MarkdownMessage } from './MarkdownMessage'
@@ -23,6 +23,7 @@ import { GoogleGrantNeededCard } from './GoogleGrantNeededCard'
 import { brokerKeyNeedsOf, googleGrantNeedsOf } from '../relayNeeds'
 import { planParts } from '../toolRows'
 import { ToolRunGroup } from './ToolRows'
+import { REPLY_NOT_ANSWERED_LINE, splitReply, type ReplySplit } from '../../../../shared/reply-answer'
 
 // Rendering of an assistant message's parts. Everything here is memoised with
 // value-based equality: @ai-sdk/react structuredClones the streaming message
@@ -88,9 +89,36 @@ const TextPartView = memo(function TextPartView({ text, markdown, showCursor }: 
   )
 })
 
-export function AssistantMessageParts({ parts, isStreaming, markdown }: { parts: UIMessage['parts']; isStreaming: boolean; markdown: boolean }) {
+/**
+ * 「作業メモ」: the AI's words between its tool calls (`reply-answer.ts`), folded behind one button where the first of them
+ * stood; opened, each shows muted in its place. While the reply is written every word is a note.
+ */
+function WorkNotesToggle({ count, open, working, onToggle }: { count: number; open: boolean; working: boolean; onToggle: () => void }) {
+  return (
+    <button type="button" data-work-notes={open ? 'open' : 'closed'} aria-expanded={open} onClick={onToggle}
+      className="my-1 flex items-center gap-1.5 rounded-control px-2 py-1 text-small text-text-muted hover:bg-surface-sunken">
+      {working ? <CircleNotch size={12} aria-hidden className="animate-spin" /> : <NotePencil size={12} aria-hidden />}
+      <span>{working ? `作業中です（作業メモ ${count}）` : `作業メモ（${count}）`}</span>
+      <CaretRight size={10} aria-hidden className={`transition-transform ${open ? 'rotate-90' : ''}`} />
+    </button>
+  )
+}
+
+const WorkNoteView = memo(function WorkNoteView({ text }: { text: string }) {
+  return <div data-work-note className="ml-2 break-words border-l-2 border-[color:var(--color-border)] pl-3 text-small text-text-muted whitespace-pre-wrap">{text}</div>
+})
+
+/** Where notes fold: how the reply ended decides what its answer is (`splitReply`). */
+export interface FoldNotes { stopped: boolean }
+
+export function AssistantMessageParts({ parts, isStreaming, markdown, foldNotes }: { parts: UIMessage['parts']; isStreaming: boolean; markdown: boolean; foldNotes?: FoldNotes }) {
   const plan = useMemo(() => planParts(parts), [parts])
   const lastIndex = parts.length - 1
+  const folding = !!foldNotes
+  const stopped = !!foldNotes?.stopped
+  const split = useMemo<ReplySplit | null>(() => (folding ? splitReply(parts, isStreaming ? 'streaming' : stopped ? 'stopped' : 'ended') : null), [parts, isStreaming, stopped, folding])
+  const notes = useMemo(() => new Set(split?.notes ?? []), [split])
+  const [notesOpen, setNotesOpen] = useState(false)
   // Searched once the reply has ended (not per streamed chunk): a "no key" answer → a 「自分の鍵」 card.
   const keyNeeds = useMemo(() => (isStreaming ? [] : brokerKeyNeedsOf(parts)), [parts, isStreaming])
   const grantNeeds = useMemo(() => (isStreaming ? [] : googleGrantNeedsOf(parts)), [parts, isStreaming])
@@ -109,6 +137,16 @@ export function AssistantMessageParts({ parts, isStreaming, markdown }: { parts:
         const isLastPart = index === lastIndex
         if (part.type === 'reasoning') {
           return <ThinkingBlock key={item.key} content={part.text} isStreaming={isStreaming && isLastPart} />
+        }
+        if (part.type === 'text' && split && notes.has(index)) {
+          const note = notesOpen ? <WorkNoteView text={part.text} /> : null
+          if (index !== split.notes[0]) return note && <div key={item.key}>{note}</div>
+          return (
+            <div key={item.key}>
+              <WorkNotesToggle count={split.notes.length} open={notesOpen} working={split.kind === 'working'} onToggle={() => setNotesOpen(o => !o)} />
+              {note}
+            </div>
+          )
         }
         if (part.type === 'text') {
           return <TextPartView key={item.key} text={part.text} markdown={markdown} showCursor={isStreaming && isLastPart} />
@@ -145,6 +183,12 @@ export function AssistantMessageParts({ parts, isStreaming, markdown }: { parts:
         }
         return null
       })}
+      {split?.kind === 'noAnswer' && split.reason === 'notJapanese' && (
+        <p role="status" data-reply-not-answered className="my-1 flex items-start gap-1 text-small text-text-muted"><Info size={12} aria-hidden className="mt-0.5 shrink-0" />{REPLY_NOT_ANSWERED_LINE}</p>
+      )}
+      {split?.kind === 'stopped' && split.notes.length > 0 && (
+        <p role="status" data-reply-stopped className="my-1 flex items-start gap-1 text-small text-text-muted"><Info size={12} aria-hidden className="mt-0.5 shrink-0" />途中で止まりました。書きかけの文は「作業メモ」にしまってあります。</p>
+      )}
       {secondOpinions.map((record: SecondOpinionRecord) => <SecondOpinionQuote key={`second-opinion:${record.id}`} record={record} />)}
       {keyNeeds.map(service => <BrokerKeyNeededCard key={`key-needed:${service}`} service={service} />)}
       {grantNeeds.map(service => <GoogleGrantNeededCard key={`google-grant:${service}`} service={service} />)}

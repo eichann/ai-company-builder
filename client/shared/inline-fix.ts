@@ -153,15 +153,28 @@ export interface InlineFixTurnEnd {
   isDisconnect: boolean
 }
 
+/** How a turn that carried a request ended: the reply's parts, or why there is none (the box's answer reads the parts). */
+export type TurnEndReply = { ok: true; parts: NonNullable<InlineFixTurnEnd['reply']>['parts'] } | { ok: false; reason: InlineFixRefusal }
+
+/**
+ * How the turn that carried the message `messageId` ended: null while that turn is not the one that ended (another
+ * turn's end leaves the request waiting). `ok` only for a reply that ended normally.
+ */
+export function turnEndOf(messageId: string, end: InlineFixTurnEnd): TurnEndReply | null {
+  if (!end.messageIds.includes(messageId)) return null
+  if (end.isAbort) return { ok: false, reason: 'stopped' }
+  if (end.isError || end.isDisconnect || end.reply?.role !== 'assistant') return { ok: false, reason: 'failed' }
+  return { ok: true, parts: end.reply.parts }
+}
+
 /**
  * The answer for a request whose message is `messageId`, once a turn ends: null while that turn is
  * not the one that ended (another turn's end leaves the request waiting).
  */
 export function inlineFixTurnAnswer(messageId: string, end: InlineFixTurnEnd): InlineFixReply | null {
-  if (!end.messageIds.includes(messageId)) return null
-  if (end.isAbort) return { ok: false, reason: 'stopped' }
-  if (end.isError || end.isDisconnect || end.reply?.role !== 'assistant') return { ok: false, reason: 'failed' }
-  const text = end.reply.parts.flatMap(p => (p.type === 'text' && typeof p.text === 'string' ? [p.text] : [])).join('\n')
+  const ended = turnEndOf(messageId, end)
+  if (!ended?.ok) return ended
+  const text = ended.parts.flatMap(p => (p.type === 'text' && typeof p.text === 'string' ? [p.text] : [])).join('\n')
   return { ok: true, reply: text }
 }
 
