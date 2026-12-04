@@ -1453,6 +1453,12 @@ app.whenReady().then(async () => {
         stepWriteAreas.forget(companyId, conversationId)
         return bound
       },
+      // The member wrote in a finishing とまり started without a press: from this turn on it is an ordinary handed
+      // consultation (owner 2026-12-04 夜). Only a turn with their own words (relayed or app-sent never).
+      ownWordsTurn: (companyId, conversationId) => {
+        const handle = tomariStore.forSignedIn(companyId)
+        if (handle) tomariHandoffs.memberSpoke(handle, conversationId)
+      },
       // A turn of とまり ended: its groups' 「全部終わった」 lines that are due now go in (stage 1).
       turnEnded: conversationId => {
         const companyId = tomariSession.companyOf(conversationId)

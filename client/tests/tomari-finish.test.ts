@@ -10,7 +10,9 @@
  * - I15: a member stopped, gone or missing is never counted finished: no start without a press (［ある分で仕上げる］), and
  *   the press is bound to the finished members shown (changed → refused); a material deleted before the start: no start;
  * - I16: the first message is the app's template, the materials as outside text;
- * - D12: a finishing read after a restart never starts by itself;
+ * - after a restart or a day (owner 2026-12-04 夜, loosening D12 for it): it still starts by itself once every member
+ *   finished (a member cut off by the stop is 止まりました: the press); a week of waiting asks;
+ * - the member's own words in a held finishing let it go from that turn on (`memberSpoke`, the chat's `ownWordsTurn`);
  * - D-N5 / I16b: started without a press it is held — its folder only (`within`, as written and where it resolves) and no
  *   shell (`TOMARI_FINISHING_TOOLS`, `ownTools: 'files'`); an agent that cannot be held never starts one without a press;
  * - I16c: a material that read a private folder passes the mark to the finishing.
@@ -29,7 +31,7 @@ import { narrowedConnection } from '../electron/features/chat/narrowed-turn'
 import type { HiddenStartOwner } from '../electron/features/chat/hidden-starts'
 import { checkDeliverableFolder, insideWithin, type WriteGuard } from '../electron/write-guard'
 import {
-  TOMARI_FINISH_ANSWER_WORDS, tomariFinishAsks, tomariFinishMessage, tomariFinishReady, tomariFinishRequestId,
+  TOMARI_FINISH_ANSWER_WORDS, TOMARI_FINISH_WAIT_MS, tomariFinishAsks, tomariFinishMessage, tomariFinishReady, tomariFinishRequestId,
 } from '../shared/tomari-handoff'
 import { TOMARI_FINISHING_TOOLS, TOMARI_HANDED_TOOLS } from '../shared/tomari-tools'
 import { prunedTomariGroups, prunedTomariRequests, readTomariState, TOMARI_LIMITS } from '../shared/tomari-file'
@@ -240,16 +242,18 @@ test('the words table: a plain request goes by itself; conditions, negations and
   assert.equal(tomariFinishAsks(ASK, '終わったら比較表に仕上げて', '営業部/.personal/比較'), false)
 })
 
-test('D-N5: an agent that cannot be held to its folder never starts one without a press', async () => {
+test('D-N5: an agent that cannot be held to its folder never starts one without a press, and its line says why', async () => {
   const w = world({ enforceable: false })
   await twoJobsWithFinish(w)
   w.finishAll()
   w.handoffs.groupsDue(w.handle())
   assert.equal(w.group()?.finish.status, 'confirm')
   assert.equal(w.request('fin-msg1'), null)
+  const line = w.store.read('co1')!.messages.find(m => m.id === 'tf-msg1-confirm')
+  assert.match(line!.content, /いま選んでいる AI では仕上げが書く場所を決めておけない/)
 })
 
-test('D12: a finishing read after a restart never starts by itself; it waits for ［仕上げる］', async () => {
+test('the app closed meanwhile (owner 2026-12-04 夜): once every member finished it starts without a press, held, and says so', async () => {
   const w = world()
   await twoJobsWithFinish(w)
   // The app stopped before the group was decided (a turn of とまり was still running at the last write).
@@ -257,11 +261,126 @@ test('D12: a finishing read after a restart never starts by itself; it waits for
   w.finishAll()
   w.tomariTurn.busy = false
   w.restart()
+  assert.equal(w.group()?.finish.status, 'awaiting')
   w.handoffs.groupsDue(w.handle())
-  assert.equal(w.group()?.finish.status, 'resume')
+  const g = w.group()!
+  assert.equal(g.finish.status, 'handed')
+  assert.equal(g.finish.enforced, true)
+  assert.equal(w.request('fin-msg1')?.handoff?.status, 'queued')
+  const line = w.store.read('co1')!.messages.find(m => m.id === 'tf-msg1-handed')
+  assert.equal(line?.content, '止まっていた間に終わった2件を、いま仕上げ始めました。')
+})
+
+test('the app closed while a member worked: that member stopped, so the finishing still waits for the press', async () => {
+  const w = world()
+  await twoJobsWithFinish(w)
+  w.tomariTurn.busy = true
+  w.finishAll(0, 1)
+  w.offered[1].owner.claim('conv-1')
+  w.offered[1].owner.status({ state: 'working' })
+  w.tomariTurn.busy = false
+  w.restart()
+  w.handoffs.groupsDue(w.handle())
+  assert.equal(w.group()?.finish.status, 'partial')
   assert.equal(w.request('fin-msg1'), null)
-  assert.ok(w.lines().includes('tf-msg1-resume'))
-  assert.deepEqual(w.handoffs.pressFinish(w.handle(), 'msg1', 'start', ['turn-1', 'turn-2']), { ok: true })
+})
+
+test('a day passed (owner 2026-12-04 夜): no longer 「expired」 — it starts without a press when the last one finishes; a week asks', async () => {
+  const w = world()
+  await twoJobsWithFinish(w)
+  w.finishAll(0, 1)
+  w.offered[1].owner.claim('conv-1')
+  w.offered[1].owner.status({ state: 'needs-you', kind: 'question' } as never)
+  w.tick(25 * 60 * 60_000)
+  w.handoffs.groupsDue(w.handle())
+  assert.equal(w.group()?.finish.status, 'awaiting')
+  w.offered[1].owner.status({ state: 'working' })
+  w.history.set('conv-1', { title: '調べもの1', answer: '結果1' })
+  w.offered[1].owner.status({ state: 'unseen' })
+  w.handoffs.groupsDue(w.handle())
+  assert.equal(w.group()?.finish.status, 'handed')
+  assert.equal(w.group()?.finish.enforced, true)
+  assert.equal(w.store.read('co1')!.messages.find(m => m.id === 'tf-msg1-handed')?.content, '時間のかかった2件が全部終わったので、いま仕上げ始めました。')
+  // Still waiting after a week: asked once (［仕上げる］／［やめる］), never started by itself.
+  const v = world()
+  await twoJobsWithFinish(v)
+  v.finishAll(0, 1)
+  v.offered[1].owner.claim('conv-1')
+  v.offered[1].owner.status({ state: 'needs-you', kind: 'question' } as never)
+  v.tick(TOMARI_FINISH_WAIT_MS)
+  v.handoffs.groupsDue(v.handle())
+  assert.equal(v.group()?.finish.status, 'expired')
+  assert.equal(v.request('fin-msg1'), null)
+})
+
+test('conditional words, a stopped member and the whole company keep the press after a restart too', async () => {
+  const w = world()
+  const call = w.tool(['A社とB社を調べて。もし時間があれば比較表に仕上げて'])
+  w.tomariTurn.busy = true
+  await call({ ...job('A社'), finish: finish('比較表に仕上げて', '営業部') })
+  await call(job('B社'))
+  w.finishAll()
+  w.tomariTurn.busy = false
+  w.restart()
+  w.handoffs.groupsDue(w.handle())
+  assert.equal(w.group()?.finish.status, 'confirm')
+  assert.equal(w.request('fin-msg1'), null)
+})
+
+test('the member\'s own words in a held finishing let it go from that turn on (owner 2026-12-04 夜); nothing else does', async () => {
+  const w = world()
+  await twoJobsWithFinish(w)
+  w.privateReads.add('conv-0')
+  w.finishAll()
+  w.handoffs.groupsDue(w.handle())
+  w.offered.at(-1)!.owner.claim('conv-fin')
+  assert.equal(w.store.finishingAnywhere('conv-fin')?.enforced, true)
+  // Another consultation, a material, an unknown one: nothing.
+  for (const id of ['conv-0', 'conv-x']) assert.equal(w.handoffs.memberSpoke(w.handle(), id), false, id)
+  assert.equal(w.store.finishingAnywhere('conv-fin')?.enforced, true)
+  w.tick(5)
+  assert.equal(w.handoffs.memberSpoke(w.handle(), 'conv-fin'), true)
+  assert.deepEqual(w.store.finishingAnywhere('conv-fin'), { folder: '営業部/比較', enforced: false, readPrivate: true }, 'the private mark stays')
+  assert.equal(typeof w.group()?.finish.releasedAt, 'number', 'the moment is kept')
+  assert.equal(w.handoffs.memberSpoke(w.handle(), 'conv-fin'), false, 'once')
+  // Its turn is now an ordinary handed consultation's (main asks `finishingAnywhere(..).enforced`).
+  const narrowing = tomariTurnNarrowing({ isTomari: () => false, isHanded: () => true, isHeldFinishing: id => w.store.finishingAnywhere(id)?.enforced ?? false, reads: () => [] })
+  assert.equal(narrowing.turnOf('conv-fin')?.tools, TOMARI_HANDED_TOOLS)
+  // The file reads back with it; after a restart it stays let go.
+  w.restart()
+  assert.equal(w.store.finishingAnywhere('conv-fin')?.enforced, false)
+})
+
+test('the chat asks to let go only on a turn with the member\'s own words — never a step\'s, a relayed or an app-sent one', async () => {
+  const run = async (body: Record<string, unknown>, redeem: boolean) => {
+    const spoke: string[] = []
+    const server = await startChatServer({
+      getAuthMode: () => 'claude-code', getApiKey: () => undefined, buildSystemPrompt: () => '', getShellEnv: () => ({}),
+      getPermissionMode: () => 'default', isClaudeCodeAuthenticated: () => true, getClaudeCodeCliPath: () => '/test/claude', listenPort: 0,
+      getWriteGuard: () => ({ root: os.tmpdir(), getAccess: () => undefined }),
+      redeemOwnWords: (_marks, target) => (redeem ? { kind: 'own-words', texts: [target.text] } : null),
+      ownWordsTurn: (_c, id) => { spoke.push(id) },
+    })
+    const abort = new AbortController()
+    try {
+      const res = await fetch(`http://127.0.0.1:${server.port}/api/chat`, {
+        method: 'POST', signal: abort.signal,
+        headers: { Authorization: `Bearer ${server.authToken}`, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ messages: [{ id: 'm', role: 'user', parts: [{ type: 'text', text: '表の列を足して' }] }], companyId: 'co', companyRootPath: os.tmpdir(), appSessionId: 'conv-fin', ...body }),
+      })
+      await res.text().catch(() => '')
+    } catch { /* the turn itself is not what is tested */ } finally {
+      abort.abort()
+      server.server.close()
+    }
+    return spoke
+  }
+  assert.deepEqual(await run({ ownWordsMarks: ['mark1'] }, true), ['conv-fin'])
+  // No mark redeemed (an app-sent message, a resume): nothing.
+  assert.deepEqual(await run({}, false), [])
+  assert.deepEqual(await run({ ownWordsMarks: ['mark1'] }, false), [])
+  // A relayed message is never the member's words (its text is not theirs, so nothing is redeemed for it).
+  assert.deepEqual(await run({ ownWordsMarks: ['mark1'], messages: [{ id: 'relay-tomari-r1', role: 'user', parts: [{ type: 'text', text: '伝言' }] }] }, true), [])
 })
 
 test('the app stopped between the finishing\'s two writes (handed, no request): it waits for a press, never starts again by itself', async () => {

@@ -1407,8 +1407,13 @@ Files, research, Skills and browser work go from とまり to an ordinary consul
   started, gone or missing never count) and each material still on this PC → handed on as the request `fin-<group>`
   (`tomariFinishRequestId`; the group says `handed` — with what it holds the consultation to — and then the request is
   written, in one synchronous step; a stop between the two reads back as `resume`, never a start; one per group, I14) **without a press** only when not
-  `ask`, the member's agent can drop its shell (`enforceable` ← registry `dropsOwnTools`) and it was taken in this run (the
-  store turns an `awaiting` one read after a restart into `resume`, D12). Otherwise it waits for the member's press with one
+  `ask` and the member's agent can drop its shell (`enforceable` ← registry `dropsOwnTools`; Codex cannot: its sandbox
+  writes the whole working folder and the write guard does not see its writes, so its `confirm` line says the AI cannot
+  be held — `why: 'agent'`). Loosened by the owner 2026-12-04 夜: also after the app was closed meanwhile (the store
+  keeps an `awaiting` one read after a restart and notes `restartedAt`; a member cut off by the stop is 止まりました, so
+  that group asks as before) and however late (no day's expiry: only a week of waiting, `TOMARI_FINISH_WAIT_MS`, asks as
+  `expired`); such a start's line says so (「止まっていた間に終わったN件を、いま仕上げ始めました。」 / 「時間のかかったN件が全部
+  終わったので…」). Otherwise it waits for the member's press with one
   app line each (`tf-<group>-confirm|partial|resume|expired`, fixed ids, `tomariFinishLineWords`): ［仕上げる］／［ある分で
   仕上げる］／［やめる］ (`tomari:finish`, main window, with the press's mark; `seen` = the finished members shown — changed →
   refused; a second press → `not-offered`); ［仕上げをやめる］ also on the group's row while it waits. Its first message is
@@ -1419,13 +1424,19 @@ Files, research, Skills and browser work go from とまり to an ordinary consul
   write area `{ within: folder }` (`write-guard.ts`, as written and where it resolves, never inside `.git` / `.claude` /
   `.agents`; `{ nowhere }` when it writes no files), its file reads held to the company folder (`reads: ['']`), through
   `stepWriteArea`. Handed but not knowable whether it is one → its tools as one, no area; とまり's file not readable at all →
-  handed as before (a broken file never takes the shell from every consultation). A handed finishing that holds its
+  handed as before (a broken file never takes the shell from every consultation). **Until the member speaks there**
+  (owner 2026-12-04 夜): the first turn with their own words in it (redeemed marks — never a relay, an app-sent line or a
+  step; the chat's `ownWordsTurn`, asked before the turn's tools and area) lets it go from that turn on: the queue's
+  `memberSpoke` writes `enforced: false` with `releasedAt` (the moment kept; an older app reads an ordinary handed one),
+  so its tools are `TOMARI_HANDED_TOOLS` and no write area; the carried private-read mark stays. A handed finishing that holds its
   consultation (enforced or carrying a private read) keeps its group and its request past the file's caps
   (`tomariFinishHolds`). One
   started by a press is an ordinary handed consultation. A material that read a private folder (private-read-guard's mark,
   noted when it moves and again at the start) passes it on: the finishing's conversation carries `CARRIED_PRIVATE_READ`
   every turn (`ChatServerConfig.carriesPrivateReads`), so its public writes ask (I16c). A group with a finishing (not
-  cancelled) gets no ［まとめを聞く］. Tests: `client/tests/tomari-finish.test.ts` (each guard mutation-checked),
+  cancelled) gets no ［まとめを聞く］. Tests: `client/tests/tomari-finish.test.ts` (each guard mutation-checked; the loosening:
+  「the app closed meanwhile…」, 「…a member stopped…」, 「a day passed…」, 「conditional words…after a restart…」, 「the member's
+  own words in a held finishing…」, 「the chat asks to let go only…」, the agent's line),
   `tomari-tools.test.ts` 「a files-only turn…」.
 
 ## After a review: 「AI に直してもらう」 (とまり design §2-4 場面2, §5-5, §6-1 #20, N15, piece T13)

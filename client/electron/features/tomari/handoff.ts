@@ -30,18 +30,18 @@
 // - **A group's finishing** (orchestrator design 2026-12-04 stage 2a, I13–I16c): 「終わったら比較表に仕上げて」, taken by
 //   the tool (`takeFinish`, the member's own words checked there) and decided here only once the group closed (no turn
 //   of とまり runs), from its members' statuses (`tomariFinishReady`): every one finished → it is handed on as the request
-//   `fin-<group>` without a press — only in the run that took it (store.ts turns an `awaiting` one read after a restart
-//   into `resume`), only when its words had no condition, negation or quotes (`ask`), only on an agent that can be held
-//   to its folder (`enforceable`), and only when each material is still there; such a finishing is `enforced` (its
-//   consultation writes only in its folder and has no shell: `finishAreaOf`). Anything else waits for the member's
+//   `fin-<group>` without a press — also after a restart or a day later (owner 2026-12-04 夜; its line says so) —, only
+//   when its words had no condition, negation or quotes (`ask`), only on an agent that can be held to its folder
+//   (`enforceable`), and only when each material is still there; such a finishing is `enforced` (its consultation writes
+//   only in its folder and has no shell) until the member speaks in it (`memberSpoke`). Anything else waits for the member's
 //   press (`pressFinish`: ［仕上げる］／［ある分で仕上げる］, bound to the finished members the screen showed). Its first
 //   message is the app's template (`tomariFinishMessage`); a material that read a private folder passes that mark on
 //   (`readPrivate`, I16c). One per group (I14): the group's status is written with the status it replaces.
 import { randomUUID } from 'crypto'
 import {
-  TOMARI_HANDOFF_LIMITS, TOMARI_HANDOFF_LINE_WORDS, tomariFinishLineId, tomariFinishLineWords, tomariFinishMessage, tomariFinishReady,
-  tomariFinishRequestId, tomariGroupDoneWords, tomariGroupsDue, tomariHandoffAfter, tomariHandoffLine, tomariFinishAsks, tomariFinishIdsFit,
-  tomariHandoffLineId, tomariHandoffStarts, type ConsultationStateNow, type TomariFinishLineKind, type TomariFinishMaterial, type TomariHandoffLive,
+  TOMARI_FINISH_WAIT_MS, TOMARI_HANDOFF_LIMITS, TOMARI_HANDOFF_LINE_WORDS, tomariFinishLineId, tomariFinishLineWords, tomariFinishMessage, tomariFinishReady,
+  tomariFinishGroupOf, tomariFinishRequestId, tomariGroupDoneWords, tomariGroupsDue, tomariHandoffAfter, tomariHandoffLine, tomariFinishAsks, tomariFinishIdsFit,
+  tomariHandoffLineId, tomariHandoffStarts, type ConsultationStateNow, type TomariFinishLineKind, type TomariFinishLineWhy, type TomariFinishMaterial, type TomariHandoffLive,
   type TomariHandoffWait,
 } from '../../../shared/tomari-handoff'
 import { tomariAfterRestart, type TomariHandoffFacts } from '../../../shared/tomari-requests'
@@ -456,11 +456,11 @@ export function createTomariHandoffs(deps: TomariHandoffsDeps) {
   // --- The finishing (stage 2a) -------------------------------------------------------------------------------------
 
   /** A group's finishing line, once (its id has no time); false when not written. */
-  function addFinishLine(handle: TomariMemberStore, groupId: string, kind: TomariFinishLineKind, counts: { count: number; finished: number }): boolean {
+  function addFinishLine(handle: TomariMemberStore, groupId: string, kind: TomariFinishLineKind, counts: { count: number; finished: number }, why?: TomariFinishLineWhy): boolean {
     const id = tomariFinishLineId(groupId, kind)
     if (!id || handle.read()?.messages.some(m => m.id === id)) return false
     const at = now()
-    return handle.appendMessage({ id, role: 'assistant', content: tomariFinishLineWords(kind, counts), timestamp: new Date(at).toISOString(), appLine: true })
+    return handle.appendMessage({ id, role: 'assistant', content: tomariFinishLineWords(kind, counts, why), timestamp: new Date(at).toISOString(), appLine: true })
   }
 
   /** The materials of a finishing, read now: each finished member's title and last answer; null when one is gone (I15). */
@@ -484,7 +484,7 @@ export function createTomariHandoffs(deps: TomariHandoffsDeps) {
    * Hands the finishing on as `fin-<group>` (I14: the request written before the group says `handed`; the same request
    * id again gives the one it has). `enforced`: started without a press (D-N5).
    */
-  function startFinish(handle: TomariMemberStore, group: TomariGroupEntry, finished: readonly string[], requests: readonly TomariRequestEntry[], enforced: boolean): boolean {
+  function startFinish(handle: TomariMemberStore, group: TomariGroupEntry, finished: readonly string[], requests: readonly TomariRequestEntry[], enforced: boolean, why?: TomariFinishLineWhy): boolean {
     const requestId = tomariFinishRequestId(group.id)
     const read = materialsOf(handle, finished, requests)
     if (!requestId || !read || read.materials.length === 0) return false
@@ -503,7 +503,7 @@ export function createTomariHandoffs(deps: TomariHandoffsDeps) {
       handle.putGroup({ id: group.id, finish: { ...f, readPrivate, status: enforced ? 'partial' : f.status, changedAt: now() } }, 'handed')
       return false
     }
-    if (enforced) addFinishLine(handle, group.id, 'handed', { count: f.members.length, finished: finished.length })
+    if (enforced) addFinishLine(handle, group.id, 'handed', { count: f.members.length, finished: finished.length }, why)
     deps.changed?.(handle.companyId)
     return true
   }
@@ -557,12 +557,17 @@ export function createTomariHandoffs(deps: TomariHandoffsDeps) {
       let enforceable = false
       try { enforceable = deps.enforceable?.() ?? false } catch { enforceable = false }
       let next: Exclude<TomariFinishStatus, 'awaiting' | 'handed' | 'cancelled'> | null = null
+      let why: TomariFinishLineWhy | undefined
       if (readiness.kind === 'ready') {
-        if (!f.ask && enforceable && startFinish(handle, { id: group.id, finish: f }, readiness.finished, requests, true)) continue
+        // Also after the app was closed meanwhile or a day later (owner 2026-12-04 夜): its line says which.
+        const late: TomariFinishLineWhy | undefined = f.restartedAt !== undefined ? 'stopped' : now() - f.askedAt >= TOMARI_HANDOFF_LIMITS.waitMs ? 'late' : undefined
+        if (!f.ask && enforceable && startFinish(handle, { id: group.id, finish: f }, readiness.finished, requests, true, late)) continue
         next = f.ask || !enforceable ? 'confirm' : 'partial'
+        // The agent cannot be held to the folder (registry `dropsOwnTools`: Codex): its line says so, not 「条件」.
+        if (!f.ask && !enforceable) why = 'agent'
       } else if (readiness.kind === 'partial') next = 'partial'
-      else if (now() - f.askedAt >= TOMARI_HANDOFF_LIMITS.waitMs) next = 'expired'
-      if (next && putStatus(next)) { addFinishLine(handle, group.id, next, counts); deps.changed?.(handle.companyId) }
+      else if (now() - f.askedAt >= TOMARI_FINISH_WAIT_MS) next = 'expired'
+      if (next && putStatus(next)) { addFinishLine(handle, group.id, next, counts, why); deps.changed?.(handle.companyId) }
     }
   }
 
@@ -592,6 +597,23 @@ export function createTomariHandoffs(deps: TomariHandoffsDeps) {
       }
       if (!handle.putGroup(group, null)) return 'refused'
       return asks ? 'takenAsk' : 'taken'
+    },
+
+    /**
+     * The member sent their own words in `sessionId` (a turn with their redeemed marks: never a relayed, app-sent or
+     * step message — the chat server asks only then). When it is a finishing held to its folder (D-N5), it lets go from
+     * that turn on: an ordinary handed consultation, the moment kept (`releasedAt`; owner 2026-12-04 夜). Its carried
+     * private-read mark stays (I16c). True when it let go now.
+     */
+    memberSpoke(handle: TomariMemberStore, sessionId: string): boolean {
+      const view = handle.read()
+      if (!view || view.readOnly) return false
+      const request = view.state.requests.find(r => r.handoff?.sessionId === sessionId && tomariFinishGroupOf(r.id) !== null)
+      const group = request ? view.state.groups.find(g => tomariFinishRequestId(g.id) === request.id) : undefined
+      if (!group || !group.finish.enforced || group.finish.status !== 'handed') return false
+      const released = handle.putGroup({ id: group.id, finish: { ...group.finish, enforced: false, releasedAt: now(), changedAt: now() } }, 'handed')
+      if (released) deps.changed?.(handle.companyId)
+      return released
     },
 
     /**

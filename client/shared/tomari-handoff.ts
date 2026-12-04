@@ -373,14 +373,30 @@ export function tomariFinishLineRef(messageId: string): { groupId: string; kind:
   return m ? { groupId: m[1], kind: m[2] as TomariFinishLineKind } : null
 }
 
+/**
+ * Why a finishing's line says what it says, beyond its kind: `agent` — a `confirm` because the member's agent cannot be
+ * held to the folder (Codex: its sandbox writes the whole working folder and its shell, and the write guard does not see
+ * its writes); `stopped` / `late` — a start without a press after the app was closed meanwhile, or a day or more after
+ * the request (owner 2026-12-04 夜).
+ */
+export type TomariFinishLineWhy = 'agent' | 'stopped' | 'late'
+
+/** Waiting longer than this for the group's members, a finishing asks for the press (`expired`). */
+export const TOMARI_FINISH_WAIT_MS = 7 * 24 * 60 * 60_000
+
 /** The lines' fixed words (counts only, never a title; the screen shows the member's own words beside them). */
-export function tomariFinishLineWords(kind: TomariFinishLineKind, counts: { count: number; finished: number }): string {
+export function tomariFinishLineWords(kind: TomariFinishLineKind, counts: { count: number; finished: number }, why?: TomariFinishLineWhy): string {
   switch (kind) {
-    case 'confirm': return '頼んだ仕事が全部終わりました。仕上げは、押してから始めます（頼み方に条件や打ち消しの言葉があったため）。'
+    case 'confirm': return why === 'agent'
+      ? '頼んだ仕事が全部終わりました。いま選んでいる AI では仕上げが書く場所を決めておけないため、押してから始めます。'
+      : '頼んだ仕事が全部終わりました。仕上げは、押してから始めます（頼み方に条件や打ち消しの言葉があったため）。'
     case 'partial': return `頼んだ${counts.count}件のうち、終わらなかったものか見つからないものがあるため、仕上げを始めていません。`
     case 'resume': return 'アプリを閉じていたため、仕上げを始めていません。'
-    case 'expired': return '1日たっても全部は終わらなかったため、仕上げを始めていません。'
-    case 'handed': return '頼んだ仕事が全部終わったので、仕上げを相談に渡しました。'
+    case 'expired': return '1週間たっても全部は終わらなかったため、仕上げを始めていません。'
+    case 'handed':
+      if (why === 'stopped') return `止まっていた間に終わった${counts.finished}件を、いま仕上げ始めました。`
+      if (why === 'late') return `時間のかかった${counts.finished}件が全部終わったので、いま仕上げ始めました。`
+      return '頼んだ仕事が全部終わったので、仕上げを相談に渡しました。'
   }
 }
 

@@ -105,10 +105,12 @@ export interface TomariRequestEntry {
  * A group's finishing (orchestrator design 2026-12-04 stage 2a, I13–I16c): 「終わったら比較表に仕上げて」. What the member
  * asked rests on their own message of that turn, checked by the app (`text`, `at`, `words`); what it is made from is
  * fixed when the group closes (`members`). `text`, `textAt`, `words`: what it rests on. `status`:
- * - `awaiting`: the group still works (or is not closed yet); it starts by itself once every member finished — only in
- *   the run that took it (a file read after a restart has it as `resume`, store.ts `afterRestart`).
+ * - `awaiting`: the group still works (or is not closed yet); it starts by itself once every member finished — also
+ *   after the app was closed meanwhile (`restartedAt`, store.ts `afterRestart`) or a day later (owner 2026-12-04 夜).
  * - `confirm` / `partial` / `resume` / `expired`: waits for the member's press (its words had a condition, a negation or
- *   quotes; a member stopped; the app was closed; a day passed). Each has its fixed line once (`tomariFinishLineId`).
+ *   quotes, or the agent cannot be held to its folder; a member stopped; the app stopped between the finishing's two
+ *   writes — or, in a file of an earlier app, was closed; a week passed — a day in an earlier app). Each has its fixed
+ *   line once (`tomariFinishLineId`).
  * - `handed`: handed on as the request `fin-<group>` (`tomariFinishRequestId`), which 「頼んだこと」 follows like any other.
  * - `cancelled`: the member said no (［やめる］).
  */
@@ -128,8 +130,18 @@ export interface TomariFinish {
   askedAt: number
   /** The requests it is made from, fixed when the group closed (empty before). */
   members: string[]
-  /** It was handed on without a press: its consultation writes only in `folder` and has no shell (D-N5). */
+  /**
+   * It was handed on without a press: its consultation writes only in `folder` and has no shell (D-N5) — until the
+   * member speaks in it themselves (`releasedAt`), when it becomes false.
+   */
   enforced: boolean
+  /**
+   * When the member first sent their own words in the finishing's consultation (a turn with their redeemed marks, never a
+   * relayed or app-sent one): from that turn on it is an ordinary handed consultation (owner 2026-12-04 夜). Absent: not yet.
+   */
+  releasedAt?: number
+  /** When an `awaiting` one was read after the app had been closed (its start line says so). Absent: not. */
+  restartedAt?: number
   /** A material consultation read a private folder: the finishing carries that mark (I16c). */
   readPrivate: boolean
   status: TomariFinishStatus
@@ -363,6 +375,9 @@ export function readTomariGroup(v: unknown): TomariGroupEntry | null {
     finish: {
       text: f.text, textAt: f.textAt as number, words: f.words, folder, ask: f.ask, askedAt: f.askedAt, members: [...new Set(f.members as string[])],
       enforced: f.enforced, readPrivate: f.readPrivate, status: f.status as TomariFinishStatus, changedAt: f.changedAt,
+      // Additive (owner 2026-12-04 夜): an earlier app drops them — the start line's words and the record of the moment.
+      ...(isTime(f.releasedAt) ? { releasedAt: f.releasedAt } : {}),
+      ...(isTime(f.restartedAt) ? { restartedAt: f.restartedAt } : {}),
     },
   }
 }
