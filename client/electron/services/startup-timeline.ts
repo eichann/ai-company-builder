@@ -27,6 +27,8 @@ export function createStartupTimeline(deps: StartupTimelineDeps) {
   const marks: StartupMark[] = []
   const calls = new Map<string, StartupCalls>()
   let finished = false
+  /** Main wrote its part alone at the cap; a renderer report after that is written as its own `late` line, once. */
+  let awaitingLateRenderer = false
   let capTimer: ReturnType<typeof setTimeout> | null = null
 
   function mark(name: string, count?: number) {
@@ -45,7 +47,15 @@ export function createStartupTimeline(deps: StartupTimelineDeps) {
     } else calls.set(name, { name, count: 1, totalMs: durationMs, maxMs: durationMs })
   }
 
-  async function write(line: string) {
+  // One write at a time (a late renderer's line may follow main's own): each reads what the previous one wrote.
+  let writing: Promise<void> = Promise.resolve()
+  function write(line: string): Promise<void> {
+    const next = writing.catch(() => undefined).then(() => writeNow(line))
+    writing = next
+    return next
+  }
+
+  async function writeNow(line: string) {
     const file = deps.file()
     let existing = ''
     try { existing = await fs.readFile(file, 'utf8') } catch { /* the first startup */ }
@@ -73,12 +83,25 @@ export function createStartupTimeline(deps: StartupTimelineDeps) {
     /** Wait for the renderer at most `capMs` from now; then write main's part alone. */
     armCap() {
       if (finished || capTimer) return
-      capTimer = setTimeout(() => finish({ reason: 'no-renderer', marks, calls: [...calls.values()] }), deps.capMs ?? STARTUP_CAP_MS)
+      capTimer = setTimeout(() => {
+        if (finish({ reason: 'no-renderer', marks, calls: [...calls.values()] }) !== null) awaitingLateRenderer = true
+      }, deps.capMs ?? STARTUP_CAP_MS)
       capTimer.unref?.()
     },
-    /** The main window's renderer reported (once): the startup is over. Returns the line written, or null. */
+    /**
+     * The main window's renderer reported (once): the startup is over. Returns the line written, or null. After main
+     * wrote alone at the cap, the first report still gets its own `end=late` line (renderer marks only).
+     */
     rendererReported(report: unknown): string | null {
-      if (finished) return null
+      if (finished) {
+        if (!awaitingLateRenderer) return null
+        awaitingLateRenderer = false
+        const late = rendererMarks(report, deps.originEpochMs)
+        const line = formatStartupLine({ version: deps.version, reason: 'late', marks: late.marks, calls: late.longTasks ? [late.longTasks] : [] })
+        deps.log.info(`[startup] ${line}`)
+        void write(line).catch(error => deps.log.warn(`[startup] Could not keep the timeline: ${error instanceof Error ? error.name : 'error'}`))
+        return line
+      }
       const renderer = rendererMarks(report, deps.originEpochMs)
       marks.push(...renderer.marks)
       const all = [...calls.values()]

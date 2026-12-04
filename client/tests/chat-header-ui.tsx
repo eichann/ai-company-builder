@@ -76,7 +76,7 @@ const params = new URLSearchParams(location.search)
 if (params.get('theme') === 'dark') document.documentElement.classList.add('dark')
 // The app's theme as the chat reads it (a rich reply's frame follows it).
 useAppStore.setState({ theme: params.get('theme') === 'dark' ? 'dark' : 'light' })
-const agent = params.get('agent') === 'codex' ? 'codex' : 'claude-code'
+const agent = params.get('agent') === 'codex' ? 'codex' : params.get('agent') === 'api-key' ? 'api-key' : 'claude-code'
 const scenario = params.get('limits') || 'ok'
 // ?storage=keep: a reload keeps what the page remembered (a new Playwright page starts empty anyway).
 if (params.get('storage') !== 'keep') { try { localStorage.clear() } catch { /* preview only */ } }
@@ -399,7 +399,8 @@ installElectronAPI({
   cancelClaudeSignIn: async () => false,
   openClaudeSignInPage: async () => false,
   getAuthMode: async () => agent,
-  hasApiKey: async () => false,
+  // Each ask counted (`__acbChat.apiKeyReads`): it opens the OS keychain in the app. ?agent=api-key: a key is saved.
+  hasApiKey: async () => { control.apiKeyReads += 1; return agent === 'api-key' },
   getCodexStatus: async () => ({ available: true, authenticated: true, models: [{ id: 'gpt-5.5-codex', label: 'GPT-5.5-Codex', efforts: ['low', 'medium', 'high'], defaultEffort: 'medium', isDefault: true }] }) as CodexStatus,
   getChatSessionSummaries: async () => automaticHistory ? [...AUTO_TITLES.map((_, i) => autoSummary(i)), ...Array.from({ length: 30 }, (_, i) => ({ id: `closed-${i}`, companyId: 'preview-company', title: `終わった相談 ${i + 1}`, messageCount: 2, sent: true, preview: '以上です。', createdAt: new Date(now - (i + 10) * 3_600_000).toISOString(), updatedAt: new Date(now - (i + 10) * 3_600_000).toISOString() }))] as never
     : manyHistory ? Array.from({ length: 30 }, (_, i) => ({ id: `closed-${i}`, companyId: 'preview-company', title: `終わった相談 ${i + 1}`, ...(MANY_TOPICS[i] ? { topicRecordId: MANY_TOPICS[i] } : {}), messageCount: 2, sent: true, preview: '以上です。', createdAt: new Date(now - (i + 1) * 3_600_000).toISOString(), updatedAt: new Date(now - (i + 1) * 3_600_000).toISOString() })) as never
@@ -573,6 +574,8 @@ const control = {
   windows: windowCalls,
   /** What main tells the main window about the other windows (statuses, one that closed). */
   windowChanged(change: ChatWindowsChange) { windowChanges.emit(change) },
+  /** Asks whether an API key is saved (hasApiKey) so far. */
+  apiKeyReads: 0,
   /** 「どのまとまりの会議ですか？」: what the card asked main to link (company, meeting, まとまり). */
   minutesLinks,
   /** 「部署に出す案」: what the card's press shared (company, task, folder, version). */
