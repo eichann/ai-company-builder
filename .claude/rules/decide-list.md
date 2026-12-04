@@ -143,6 +143,12 @@ type, state, field or column.
   「返事のお願いを取り消しました」; the row does not come back: work was made from it) — `ALREADY_MADE` says 「もう返事のお願いに
   なっています」 with no ［取り消す］ (`putBackAiDone`, `undoNeedsReply`; 決めること is read again on main's own moments — never `watchDecide` from the press, which would watch a company again after a switch, Codex). Tests: `client/tests/decide-inbox.test.ts`,
   `decide-watch.test.ts` (the IPC gate, mutation-checked), `src/features/decide/api.test.ts`, `tests/ui/decide-inbox.spec.ts`.
+- **The member's outside works under 決めること** (usability memo 67, 2026-12-04): above 「AI が済ませたもの」, AppShell hands
+  in (`useDecideSlot` `belowList`) the 「外から届いた仕事」 section of Settings → 定期の仕事 (`OutsideWorks`, lazy,
+  `inMotionOnly`): only works still moving or waiting for a person (`open`, `needs_person`, `stopped`; a draft of the last
+  day — `features/jobs/model.ts` `outsideWorksInMotion`), with 「片付ける」 as there. Not counted in 決めること's number (the
+  server's list is records only); a failed read shows nothing. Read when drawn. Tests: `src/features/jobs/model.test.ts`,
+  `tests/ui/decide-inbox.spec.ts` "memo 67" (mutation-checked).
 
 ## Still to settle in slice 3 (「見た。あとでやる」; Codex review 2)
 

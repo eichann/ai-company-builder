@@ -3,7 +3,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import type { MyJob, MyJobOccurrence } from '../../../shared/jobs'
-import { acceptanceLines, acceptedText, declinedRows, makeAnywayMessage, occurrenceRows, placeLine } from './model'
+import { OUTSIDE_WORK_DRAFTED_SHOWN_MS, acceptanceLines, acceptedText, declinedRows, makeAnywayMessage, occurrenceRows, outsideWorksInMotion, placeLine } from './model'
 import { JOB_SET_WATCH_OPENED, type JobDefinition } from '../../../../shared/core/jobs'
 import { SET_WATCH_NOT_RUN_NOTE, SET_WATCH_SEEN_NOTE } from '../../../../shared/core/job-words'
 
@@ -110,4 +110,17 @@ test('a set watch\'s 見送る is a row with ［作ってもらう］ until it i
   // A 見送る with update proposals has its やること (PR3b): not listed here (its ［作ってもらう］ is on the card).
   assert.deepEqual(declinedRows([{ ...declined, report: { ...declined.report!, updates: 2 } }]), [])
   assert.match(makeAnywayMessage('2026-11-22T10:00'), /11月22日 10:00ごろに私が完了した「議事録を確認する」/)
+})
+
+test('決めること shows the outside works still moving or waiting for a person, and a draft of the last day only', () => {
+  const now = Date.parse('2026-12-04T12:00:00Z')
+  const work = (id: string, state: string, ageMs = 0) => ({
+    id, label: '返事の下書き', subject: 'T-1', state, status: '', startedBy: 'event' as const,
+    updatedAt: new Date(now - ageMs).toISOString(), closable: state === 'stopped' || state === 'needs_person',
+  })
+  const shown = outsideWorksInMotion([
+    work('open', 'open', 3 * OUTSIDE_WORK_DRAFTED_SHOWN_MS), work('needs', 'needs_person', 9e9), work('stopped', 'stopped', 9e9),
+    work('fresh', 'drafted', 60_000), work('old', 'drafted', OUTSIDE_WORK_DRAFTED_SHOWN_MS + 1), work('closed', 'closed'),
+  ], now)
+  assert.deepEqual(shown.map(w => w.id), ['open', 'needs', 'stopped', 'fresh'])
 })

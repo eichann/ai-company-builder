@@ -26,6 +26,8 @@ interface DecideSlotInput {
   onOpenRecord: (recordId: string) => void
   /** The record shown in the middle now (its row is marked). */
   activeRecordId: string | null
+  /** Drawn under 決めること's list (AppShell hands in the member's outside works, usability memo 67). */
+  belowList?: () => ReactNode
 }
 
 export interface DecideSlot {
@@ -63,7 +65,7 @@ export interface TodayPlace {
 
 const COUNT = 'rounded-full bg-selected-bg px-1.5 text-caption font-strong tabular-nums text-selected-text'
 
-export function useDecideSlot({ companyId, destinationFrame, store, onOpenRecord, activeRecordId }: DecideSlotInput): DecideSlot {
+export function useDecideSlot({ companyId, destinationFrame, store, onOpenRecord, activeRecordId, belowList }: DecideSlotInput): DecideSlot {
   // AppShell is keyed by company: the switch is read once for the company on screen.
   const [switchOn, setSwitchOn] = useState(() => readNewInbox(store, companyId))
   const [tab, setTab] = useState<DecideTab>('decide')
@@ -107,7 +109,7 @@ export function useDecideSlot({ companyId, destinationFrame, store, onOpenRecord
       mark: count > 0 ? <span data-decide-count className={COUNT}>{count > 99 ? '99+' : count}</span> : undefined,
       render: () => (
         <DecideInbox title={today.title} tab={tab} onTab={setTab} state={state} noticesMark={today.mark} notices={today.render} top={today.top?.()}
-          listKey={DECIDE_WORK_KEY} currentKey={currentKey} onOpen={(item: DecideItemView) => work.show(item.key)}
+          listKey={DECIDE_WORK_KEY} currentKey={currentKey} onOpen={(item: DecideItemView) => work.show(item.key)} below={belowList?.()}
           aiDone={<AiDoneList state={aiDone.state}
             onOpen={item => { void runCommand('card.open', { kind: 'contact', id: item.recordId }).catch(() => {}) }}
             onPutBack={async item => {

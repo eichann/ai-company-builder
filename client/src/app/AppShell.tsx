@@ -1,4 +1,4 @@
-import { Suspense, useState, useMemo, useCallback, useRef, type ReactNode } from 'react'
+import { Suspense, lazy, useState, useMemo, useCallback, useRef, type ReactNode } from 'react'
 import { startupMarkAfterPaint } from '../shared/lib/startupTimeline'
 import { useTranslation } from 'react-i18next'
 import { ChatPanel, type ConsultationListView } from '../features/chat/components/ChatPanel'
@@ -133,6 +133,9 @@ import { frameSwitch, readFrameChoice, writeFrameChoice, type AppFrame } from '.
 import { CLASSIC_LAYOUT_STORAGE } from '../features/workspace/layoutTree'
 import { DESTINATION_LAYOUT_STORAGE, consultationListOpen, type ConsultationListChoice } from '../features/workspace/destinationLayout'
 import { Tray } from '@phosphor-icons/react'
+
+// The member's outside works under 決めること (usability memo 67): loaded only when drawn (the startup bundle).
+const OutsideWorks = lazy(() => import('../features/jobs/components/OutsideWorks'))
 
 // The destination frame's one tab for the inbox's card (a screen tab: never kept across a restart).
 const INBOX_VIEW = 'inbox'
@@ -697,6 +700,8 @@ export function AppShell({ bottomPanel, inboxNewsSince }: AppShellProps = {}) {
     companyId: currentCompany?.id, destinationFrame: frame === 'destinations', store: localStore(),
     // Opened from 決めること: today's 受け箱 reads that record's notices too (it leaves the row out of お知らせ meanwhile).
     onOpenRecord: id => { seenInInbox(id); openRecordFromInbox(id) }, activeRecordId,
+    // What the AI does with outside notices, where members look (usability memo 67); 設定 → 定期の仕事 keeps the full list.
+    belowList: () => currentCompany ? <Suspense fallback={null}><OutsideWorks key={currentCompany.id} companyId={currentCompany.id} inMotionOnly /></Suspense> : null,
   })
   const inbox = useInboxSlot({
     shownElsewhere: decide.shownHere,
