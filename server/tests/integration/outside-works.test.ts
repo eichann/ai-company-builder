@@ -1234,7 +1234,7 @@ describe('the handover: an ordered list, the next one may take an untaken work a
 describe('the admin pages read one plugin\'s share (管理画面の整理 段0)', () => {
   const at = (i: number) => new Date(Date.UTC(2026, 10, 1) + i * 1000).toISOString()
   const otherWork = (i: number) => db.prepare(`INSERT INTO outside_works (id, company_id, plugin_id, work, subject, responsible_user_id, connection_id, state, attempt, created_at, created_by, updated_at)
-    VALUES (?, ?, 'another-desk', 'reply', ?, 'ow-holder', 'conn-x', 'open', 0, ?, 'ow-holder', ?)`).run(`zz-other-${i}`, CO, `S-${i}`, at(i), at(i))
+    VALUES (?, ?, 'another-desk', 'reply', ?, 'ow-holder', 'conn-x', 'open', 0, ?, 'ow-holder', ?)`).run(`zz-other-${String(i).padStart(3, '0')}`, CO, `S-${i}`, at(i >> 1), at(i >> 1))
   const otherEvent = (i: number) => db.prepare(`INSERT INTO outside_events (id, company_id, plugin_id, plugin_version, plugin_fingerprint, connection_id, endpoint_id, external_id,
     envelope_version, type, occurred_at, received_at, fields, state) VALUES (?, ?, 'another-inbox', '1.0.0', 'f', 'conn-x', NULL, ?, 1, 'mail_arrived', ?, ?, '{}', 'received')`)
     .run(`ev-other-${i}`, CO, `x-${i}`, at(i), at(i))
@@ -1244,6 +1244,7 @@ describe('the admin pages read one plugin\'s share (管理画面の整理 段0)'
     vi.setSystemTime(Date.UTC(2026, 9, 1))
     const mine = await start('T-admin-page')
     vi.setSystemTime(Date.UTC(2026, 11, 1, 0, 0, 0) + minute * 61_000)
+    // Two works at each time: the page's cut falls between two of the same time, so the id decides (none lost, none twice).
     for (let i = 0; i < 150; i++) otherWork(i)
     const everyone = works().list(owner, 'all')
     expect(everyone.ok).toBe(true)

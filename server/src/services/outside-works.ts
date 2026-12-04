@@ -634,13 +634,14 @@ export function createOutsideWorks(deps: OutsideWorkDeps) {
     /**
      * The works: `mine` (the member's own, as responsible) or `all` (owners / admins). Operational facts only, never a
      * body. `pluginId` (one business plugin's, e.g. its admin page) and `before` (the next page, from `nextBefore`)
-     * only narrow what the scope already shows, before the page is cut.
+     * only narrow what the scope already shows, before the page is cut. The order is the last change (`updated_at`), so a
+     * work that changes while someone pages moves to the top: it shows again on a fresh read, never twice on one.
      */
     list(member: Member, scope: unknown, query: { pluginId?: unknown; before?: unknown } = {}): Outcome<{ works: OutsideWorkView[]; nextBefore: string | null }> {
       if (scope !== 'mine' && scope !== 'all') return refuse('bad-request', 'scope は mine か all です')
       if (scope === 'all' && !hasFullAccess(member.role)) return refuse('forbidden', 'すべての仕事を見るのは、持ち主と管理者だけです')
       const { pluginId, before } = query
-      if (pluginId !== undefined && (typeof pluginId !== 'string' || !PLUGIN_ID_RE.test(pluginId) || pluginId.length > 64)) return refuse('bad-request', 'pluginId: a business plugin id')
+      if (pluginId !== undefined && (typeof pluginId !== 'string' || !PLUGIN_ID_RE.test(pluginId) || pluginId.length > 40)) return refuse('bad-request', 'pluginId: a business plugin id')
       const from = before === undefined ? null : typeof before === 'string' ? WORKS_BEFORE_RE.exec(before) : null
       if (before !== undefined && !from) return refuse('bad-request', 'before: <updatedAt>~<id>')
       const rows = companyData.forCompany(member.companyId).outsideWorks.works({
