@@ -225,41 +225,54 @@ export type RelayAuthority =
    */
   | { kind: 'basis'; ownWords: OwnWords; basis: string; startedBySource: readonly string[] }
 
-/** Where a sentence of the person's words ends (the basis is judged with the rest of its sentence). */
-const SENTENCE_EDGE = /[。．.！!？?\n]/u
+/** Where a sentence of the person's words ends (the basis is judged with its sentence). Not a half-width dot (「1.5万円」). */
+const SENTENCE_EDGE = /[。．！!？?\n]/u
 /**
- * Words after the basis, in its sentence, that turn it around (「B社は税込で｜出し直さないで」「それで｜とは伝えないで」): a
- * negation or a stop anywhere in the rest of the sentence, or a condition right after it. The safe side: a later clause
- * of the same sentence that negates something else (「Bは税込で、Cはいらない」) also makes it a card.
+ * What may follow the basis in its sentence: nothing, a sentence-final particle, or the request to pass it on
+ * (「…、と伝えて」「…って言っておいて」「…でお願いします」). An allow-list, not a list of negations: anything else after it
+ * (「…出し直さずにおいて」「…送るのは保留」「…、Aさんが了承したら」) makes a card — a basis is a request whole to its sentence's
+ * end, or before the words that ask to pass it on.
  */
-const NEGATED_REST = /(?:ない|なく|なかっ|なけれ|ません|まい|やめ|止め|中止|不要|いらな|要らな|だめ|ダメ|禁止)|^\s*[、,，]?\s*(?:なら|たら|れば|ても|でも|ず)/u
-/** Words before the basis, in its sentence, that make it a condition (「もし…」「仮に…」). */
-const CONDITIONAL_BEFORE = /もし|仮に|万一|万が一/u
+const REQUEST_TAIL = /^(?:[ねよなー～〜!！\s]*|[、,，\s]*(?:と|って|とか)?[、,，\s]*(?:で)?(?:伝え|言っ|お願い|頼|よろしく)[\p{Script=Hiragana}ー、!！\s]*)$/u
+/** A negation, a stop, a doubt or a condition in what follows (also when the tail is otherwise a request: 「と伝えないで」). */
+const TURNING_TAIL = /(?:ない|なく|なかっ|なけれ|ません|まい|ず|ぬ|いらん|せん|やめ|止め|待っ|たら|なら|れば|ても|でも|か)/u
+/** Words before the basis, in its sentence, that make it a condition (「もし…」「A社なら…」「B社の場合は…」). */
+const CONDITIONAL_BEFORE = /もし|仮に|万一|万が一|なら|たら|れば|場合|とき|時は|次第|ても|でも/u
 
 /**
  * Whether `basis` may stand for the person's request to the source's wording (owner decision 2026-12-04 夜, D-O8
  * loosened): any verbatim part of the person's words this turn (`isOwnWordsFragment`: never an earlier turn's or a
- * result's, at least `OWN_WORDS_FRAGMENT_MIN_CHARS` — 「OK、それで」「お願い」 count), not negated or conditioned where it
- * stands: in at least one place it occurs, the rest of its sentence says no negation or stop and no condition comes
- * right after it, and nothing before it in its sentence makes it a condition (「もし…」). So the AI can still not cut a
- * request short of what turns it around (「B社は税込で｜出し直さないで」).
+ * result's, never only from a pasted text, at least `OWN_WORDS_FRAGMENT_MIN_CHARS` — 「OK、それで」「お願い」 count), not
+ * negated or conditioned where it stands — at **every** place it occurs, a pasted text's too: what follows it
+ * in its sentence is nothing or the request to pass it on (`REQUEST_TAIL`, with no negation, doubt or condition in it,
+ * `TURNING_TAIL`), and nothing before it in its sentence makes it a condition (`CONDITIONAL_BEFORE`). So the AI can still
+ * not cut a request short of what turns it around (「B社は税込で｜出し直さないで」「出し直さな｜いで」).
  */
 export function isRelayBasis(basis: string, ownWords: OwnWords | null | undefined): boolean {
   if (!ownWords || typeof basis !== 'string' || !isOwnWordsFragment(basis, ownWords)) return false
-  const part = comparable(basis)
-  return ownWords.texts.some(raw => {
-    const text = comparable(raw)
+  // Compared as `isOwnWordsFragment` does, but a line break stays one (it ends a sentence); a basis across lines is a card.
+  const part = withLines(basis)
+  let found = false
+  for (const raw of ownWords.texts) {
+    const text = withLines(raw)
     for (let at = text.indexOf(part); at !== -1; at = text.indexOf(part, at + 1)) {
       const rest = text.slice(at + part.length)
       const restEnd = rest.search(SENTENCE_EDGE)
-      const before = text.slice(0, at)
-      const sentenceStart = Math.max(...[...before.matchAll(new RegExp(SENTENCE_EDGE, 'gu'))].map(m => (m.index ?? -1) + 1), 0)
-      if (NEGATED_REST.test(restEnd === -1 ? rest : rest.slice(0, restEnd))) continue
-      if (CONDITIONAL_BEFORE.test(before.slice(sentenceStart))) continue
-      return true
+      const tail = restEnd === -1 ? rest : rest.slice(0, restEnd)
+      let sentenceStart = 0
+      for (let i = at - 1; i >= 0; i--) if (SENTENCE_EDGE.test(text[i])) { sentenceStart = i + 1; break }
+      // A basis that ends where its request ends carries its own negation as said (「Cは要らない、と伝えて」).
+      if (!REQUEST_TAIL.test(tail) || TURNING_TAIL.test(tail)) return false
+      if (CONDITIONAL_BEFORE.test(text.slice(sentenceStart, at))) return false
+      found = true
     }
-    return false
-  })
+  }
+  return found
+}
+
+/** NFC, runs of white space one space — but a run with a line break one line break (where a sentence may end). */
+function withLines(text: string): string {
+  return text.normalize('NFC').replace(/\s+/gu, run => (run.includes('\n') ? '\n' : ' ')).trim()
 }
 
 /** Whether `words` may go to `targetId` now; false = a proposal the person presses (never sent by itself). */

@@ -1113,10 +1113,13 @@ field (`StoredAppCards`, part of `ChatSession` messages; the names are released 
 - **とまり's own wording, with a basis** (orchestrator design 2026-12-04 §2-5, D-O8 as Codex's second review corrected
   it; D-N6 accepted the risk left; loosened by the owner 2026-12-04 夜 「とまりの自由度を上げる」): `basis` authority — the
   words are とまり's, sent along with `basis`, any verbatim part of this very turn's own words (`isRelayBasis`:
-  `isOwnWordsFragment` — never an earlier turn's or a result's, at least 2 characters, so 「OK、それで」 or 「お願い」 count —
-  and not negated where it stands: the rest of its sentence carries no negation or stop (`NEGATED_REST`: 「B社は税込で｜
-  出し直さないで」「…、とはまだ伝えないで」 — the safe side, a later clause of the same sentence negating something else also
-  makes a card), no condition right after it, and no 「もし」 / 「仮に」 before it in its sentence), to a consultation in `startedBySource`. とまり's wrapper fills that list from its file for the person the turn is for
+  `isOwnWordsFragment` — never an earlier turn's or a result's, at least 2 characters, so 「OK、それで」 or 「それで」 of
+  「それでお願いします」 count — and not negated or conditioned at **any** place it occurs: what follows it in its sentence (a
+  line break or 。！？ ends one, never a half-width dot) is nothing, a final particle or the request to pass it on
+  (`REQUEST_TAIL`, an allow-list: 「、と伝えて」「でお願いします」 — so 「B社は税込で｜出し直さないで」「…｜出し直さずにおいて」
+  「それで送る｜のは保留」 are cards whatever word turns them), with no negation, doubt or condition in that tail
+  (`TURNING_TAIL`: 「…、と伝えないで」), and nothing before it in its sentence makes it a condition (`CONDITIONAL_BEFORE`:
+  「もし」「A社なら」「B社の場合は」); a negative request whole to its end is a basis as said (「Cは要らない、と伝えて」)), to a consultation in `startedBySource`. とまり's wrapper fills that list from its file for the person the turn is for
   (`startedBy`: requests whose hand-off really started and is not `gone`) — never from the AI's `requestId`, which then
   also records the relay under the file's request. Anything else (no basis, another of the member's consultations, no own
   words, a gone one) is a proposal as before. What the target reads separates whose words are whose
@@ -1133,7 +1136,8 @@ field (`StoredAppCards`, part of `ChatSession` messages; the names are released 
   card without them). Tests: `client/tests/tomari-relay-card.test.ts` 「とまり's own wording goes by itself only…」,
   「short words of this turn are a basis too…」 (and still a card to the member's own), 「anything else is a card…」 (no
   basis, a result's or an earlier turn's basis, another consultation with a claimed `requestId`, no own words, negated,
-  cut before a negation, a relay negated after a comma, a condition after or 「もし」 before, one character, a quote with
+  cut before or inside a negation, a stop or a doubt after it, a relay negated after a comma, a condition after or
+  before it, negated in another place, a decimal point, only in a pasted text, one character, a quote with
   own words elsewhere, gone, queued), 「a relay sent as とまり's wording that could not be delivered…」, 「neither とまり's words nor a quote can forge…」, 「the stored card keeps the
   basis…」 (each mutation-checked).
 - **Targets**: `relayTargetRefusal` — never the source (とまり itself), only a consultation in this company's history on
