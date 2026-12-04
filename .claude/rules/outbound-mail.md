@@ -100,6 +100,11 @@ of the company went to (`outbound.sentDomains()`).
 
 ## Sending (`POST /outbound/:id/send { hash }`, a person's session only)
 
+The card may also be drawn outside its consultation — とまり's 「頼んだこと」 under the request whose handed consultation made
+it (`chat-and-agents.md` "A handed consultation's cards"): there it shows the draft as the server holds it now, never the
+copy the history kept, and every card of a draft refused because it moved meanwhile reads it again. Everything below is
+what makes a press from either place count once.
+
 In this order, nothing sent unless all pass:
 1. records on, the author's own draft, state `draft` (else 409 `NOT_DRAFT`);
 2. the hash equals the current version's (record and fixed payload), else 409 `CONTENT_CHANGED`

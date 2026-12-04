@@ -192,7 +192,13 @@ export const MailDraftCard = memo(function MailDraftCard({ card, outbound = mail
     try {
       const r = await fn()
       if (r.success) onOk(r)
-      else failed(r)
+      // Refused because the draft moved elsewhere (sent, thrown away, being sent — from the consultation or from とまり's
+      // list, stage 2c) without the draft in the answer: the card reads it as the server holds it now, so it never
+      // keeps offering a press on a copy that is no longer true.
+      else if (!r.draft && (r.code === 'NOT_DRAFT' || r.code === 'VERSION_CONFLICT' || r.code === 'SEND_IN_PROGRESS')) {
+        const now = await outbound.getOutboundMail(card.companyId, draft.id).catch(() => null)
+        failed(now?.success ? { ...r, draft: now.draft } : r)
+      } else failed(r)
     } finally {
       setBusy(false)
     }

@@ -301,5 +301,13 @@ export function isContentHash(v: unknown): v is string {
   return typeof v === 'string' && CONTENT_HASH_RE.test(v)
 }
 
-/** A mail draft with 「確かめて送る」. The app's card kind (app-card.ts). */
-export const MAIL_DRAFT_CARD = appCardKind({ partType: MAIL_DRAFT_PART_TYPE, idPrefix: 'mail-draft', field: 'mailDrafts', read: readMailDraftCard })
+/**
+ * A mail draft with 「確かめて送る」. The app's card kind (app-card.ts). Mirrorable (とまり's 「頼んだこと」, stage 2c, owner
+ * 2026-12-04 夜): the server's record is the one state — drawn outside its consultation the card reads the draft now
+ * (`appCardMirroredElement`), a refusal reads it again; a send is claimed once in one transaction with the hash shown
+ * (outbound-mail.md "Sending"; server/tests/integration/outbound-mail.test.ts 「two people pressing 「確かめて送る」 at the
+ * same moment…」, 「…a double press sends exactly one mail」, 「the hash shown must be the current version's…」, 「a lost
+ * answer: `unknown`…」, 「discarded during either await…」, 「once the send row is written, …a discard while it is
+ * sending」); the card keeps no 「押した」 mark of its own.
+ */
+export const MAIL_DRAFT_CARD = appCardKind({ partType: MAIL_DRAFT_PART_TYPE, idPrefix: 'mail-draft', field: 'mailDrafts', read: readMailDraftCard, mirrorable: true })

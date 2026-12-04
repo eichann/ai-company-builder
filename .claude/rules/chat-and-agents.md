@@ -1361,16 +1361,32 @@ Files, research, Skills and browser work go from とまり to an ordinary consul
   save or deletion of a handed consultation's history, `chatHistory:changed`, once per burst). Only kinds declared **`mirrorable`**
   (`AppCardKind.mirrorable`, code only) are handed to the screen, as reply parts, and drawn by the chat's own drawing
   (`appCardElement`, handed in by AppShell as `drawCard`): the same component, IPC, session and server check, and the card
-  still belongs to the consultation it came in. Declared today for the approval card only: its press is serialised and
-  compare-and-set on the server with the content's hash (approvals.md "Used once"; server tests 「used once: two approvals
-  at the same moment…」, 「…stale…」); in one window both places share the request's state and 「結果が分かりません」
+  still belongs to the consultation it came in. Declared (each only with its own once-only press, a single source of its
+  state and the five cases tested — two presses, a stale version, an answer that did not come, the kept copy not being the
+  state, a press racing its withdrawal; owner 2026-12-04 夜 added the last three): **the approval card** — its press is
+  serialised and compare-and-set on the server with the content's hash (approvals.md "Used once"; server tests 「used once:
+  two approvals at the same moment…」, 「…stale…」); in one window both places share the request's state and 「結果が分かりません」
   (`approvalStore`, `useUnknownResult`), so the second shows 済み／処理中 at once; a consultation in its own window does not
   share them — there a second press is refused by the server and the card then reads the request again. The inbox already
-  draws the card outside its consultation. A new kind is declared only with its own once-only press and those tests. Every other card
+  draws the card outside its consultation. **The 「定期の仕事の案」 card** — read from the server whenever shown
+  (`jobProposalStore`), an unknown answer read again (`unknownResult.ts`), submit answered once and revise compare-and-set
+  on the fingerprint (server `job-proposals.test.ts`). **The ブラウザ操作 plan card** — only the plan id kept, the plan read
+  whenever shown (`planStore`), approve / claim / permit / cancel / confirm compare-and-set on the server (server unit
+  `browser-plans.test.ts`). **The mail draft card** — the server's record is its one state: drawn outside its consultation
+  it is read now (`appCardMirroredElement` → `MirroredMailDraftCard`; AppShell hands that as `drawCard`), never the copy the
+  history kept, and any card of it refused because the draft moved (`NOT_DRAFT`, `VERSION_CONFLICT`, `SEND_IN_PROGRESS`
+  without the draft) reads it again; the send is claimed once with the hash shown (outbound-mail.md "Sending"; server
+  tests 「two people pressing 「確かめて送る」 at the same moment…」, 「a lost answer: `unknown`…」, 「discarded during either
+  await…」). Not declared, and why (an `awaitsAnswer` one among them is counted in 「ほかに…［開く］」, the rest stay in their consultation): the drive overwrite, settle,
+  share, AI-asked, minutes-bundle and plugin-operation cards show the kept copy and keep an unknown answer, if any, in the
+  component only; the ask proposal has no authoritative guard against a second create; the ブラウザ操作 stopped card's answer
+  posts a message into the conversation it is drawn in; the relay, nudge and hand proposal cards are とまり's own. A new
+  kind is declared only with those five tests. Every other card
   waiting for an answer (`awaitsAnswer`) in the latest reply with cards is counted: 「ほかに確かめてほしいカードがN件あります」
   ［開く］ (the consultation at that message). Tests: `client/tests/tomari-handed-cards.test.ts` (mutation-checked: the
   declaration list, the company, the kinds, the gate, the hand-offs read), `tests/ui/tomari-asked.spec.ts` 「a handed
-  consultation's mirrorable card…」.
+  consultation's mirrorable card…」, `tests/ui/mail-draft-card.spec.ts` 「drawn outside its consultation…」 (read now, read
+  again after a refusal, a kind not mirrorable never drawn — mutation-checked).
 - **What a handed consultation made** (「作ったもの」, orchestrator design 2026-12-04 stage 2b, I17, I18, D-N3; Codex design
   review 3): recorded by the app when it happens, never read from an AI's words — a company file a turn created (the chat's
   `fileCreated`, wrapped in main.ts beside ③'s `madeFiles`) and a Drive put the app's own tool reported done and new

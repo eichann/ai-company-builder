@@ -111,3 +111,22 @@ test('attached PDFs: each shown with its size, opened as stored, one taken off; 
   await expect(card).not.toContainText('ハッシュ')
   expectNoPageErrors(state)
 })
+
+test('drawn outside its consultation (とまり\'s 「頼んだこと」): the draft as the server holds it now; a refused press reads it again', async ({ page }) => {
+  const state = await openPreview(page, 'mail-draft-card', { mirrored: '1' })
+  const list = page.getByRole('region', { name: '頼んだことのカード' })
+  // The history kept 下書き; it was sent from the consultation since: no send is offered on the old copy.
+  const sentCard = list.getByRole('group', { name: 'メール：お見積りのご送付' })
+  await expect(sentCard).toHaveAttribute('data-state', 'sent')
+  await expect(sentCard.getByRole('button', { name: '確かめて送る' })).toHaveCount(0)
+  // Read as a draft, sent elsewhere before this press arrived: the server refuses, the card reads it again — 送りました.
+  const raced = list.getByRole('group', { name: 'メール：本日はありがとうございました' })
+  await raced.getByRole('button', { name: '確かめて送る' }).click()
+  await raced.getByRole('button', { name: 'この内容で送る' }).click()
+  await expect(page.getByLabel('受け取った印')).toHaveText(SHOWN_HASH)
+  await expect(raced).toHaveAttribute('data-state', 'sent')
+  await expect(raced.getByRole('button', { name: '確かめて送る' })).toHaveCount(0)
+  // Not a mirrorable kind: nothing drawn.
+  await expect(list.locator('[data-not-mirrorable]')).toBeEmpty()
+  expectNoPageErrors(state)
+})
