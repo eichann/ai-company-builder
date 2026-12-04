@@ -110,7 +110,9 @@ widens the list, and a member absent today or no longer allowed is skipped at on
 - **Read and write**: a work with candidates is read and written only through the live run of whoever took it — never
   by hand, never before it is taken (`handedRefusal` → 403 `NOT_IN_STEP`).
 - **Unchanged**: the 15-minute run limit (from the run's first claim) and the 30-minute draft wait (from the work's
-  making) — a handover never extends either; an untaken work past its wait goes to a person under its first candidate.
+  making) — a handover never extends either; an untaken work past its wait goes to a person under the
+  first candidate who counts then (not absent today, still allowed; taken at that rank in the same transaction — owner
+  decision 2026-12-04), under its first candidate when none does.
   A later event about the same subject joins the open work of the kind whoever took it (`openEventWorkAbout`). The day's
   cap counts the kind's works, the whole list together.
 - **Personal data**: the customer's question and the student's status may pass through the PC of any candidate (the
