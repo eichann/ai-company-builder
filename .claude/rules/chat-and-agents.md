@@ -1178,13 +1178,20 @@ Files, research, Skills and browser work go from とまり to an ordinary consul
 - **The queue** (`features/tomari/handoff.ts`, the app's, not the AI's): a request is written to とまり's file as `queued`
   before the window is asked, and as `working` with the tab's conversation before the claim answers (no record, no
   start; the same request id again gives the same one — the tool mints one per turn, so a turn run again is a new
-  request until T10 hands it the member's message id). At most `TOMARI_HANDOFF_LIMITS.running` (3) work at once — `working`
+  request until T10 hands it the member's message id). At most `TOMARI_HANDOFF_LIMITS.running` (4, orchestrator design
+  2026-12-04 D-O2) work at once — `working`
   ones, starts not claimed yet, and turns waiting mid-way for an approval or an answer (`closeStopsTheAI`: they go on
   once answered, without asking the queue); 「確認をお願いします」 comes after the turn and frees it —, two whose folders overlap
   (`tomariFoldersOverlap`; the tool's `folder`, null = writes no files) never together; the rest wait, a day at most
-  (`notStarted`). A start never claimed within 2 minutes goes back to waiting; one whose AI never worked within 2
-  minutes is `failed` and no longer followed (`forget`: a late start neither comes back nor holds a slot), as 「AI の番」
-  gives up. The folder is the AI's word (a scheduling hint, not a write limit). The words to send are in memory only (after a restart a waiting one did not start, T1).
+  (`notStarted`); why one waits is the queue's (`TomariHandoffWait`: `slots` / `folder` / `noWindow`). A start never
+  claimed within 2 minutes goes back to waiting; one whose AI never worked within 2 minutes is `failed` (as 「AI の番」
+  gives up), **its running turn is stopped** (`stopWork` → the chat turns' `abort`, reason `handoff-given-up`) and it
+  stays followed as `givenUp`, holding its slot and folder for another 2 minutes and until it is not seen working: a late
+  start (the PC woke up) is stopped — once: a turn after that is the member's own (they may go on in it, as the stop's
+  sentence says) and is never stopped by the queue (Codex review) — and never makes more than `running` work at once;
+  its record stays 「止まりました」. After that it is no longer followed (`forget`): what its consultation does is the member's (they may go
+  on in it). Test 「a late start (the PC woke up)…」 (mutation-checked). The folder is the AI's word (a scheduling hint,
+  not a write limit). The words to send are in memory only (after a restart a waiting one did not start, T1).
 - **For whom.** The turn's tool takes the handle (`forSignedIn`) when the turn's tools are made; every write goes through
   it, and once the sign-in changed the request is no longer followed. A request the file says is under way but this run
   does not follow is settled by T1's restart rule when the next request comes (`tomariAfterRestart`).
@@ -1214,8 +1221,19 @@ Files, research, Skills and browser work go from とまり to an ordinary consul
   mutation-checked), `tests/ui/tomari-asked.spec.ts` (the statuses told, no words).
 - The tool `tomari_hand_off` (`features/tomari/handoff-tool.ts`, made per turn by `turn.ts` with `NarrowedTurnContext`, as
   「伝える」): only where とまり is shown (T10's gate `tomariGate.shown`, asked at the call) and only in a turn of the member's
-  own words (`ownWords`: an app line, a resume or a re-delivery hands nothing on); one per turn — a second call answers as
-  the first. Test: `client/tests/tomari-handoff.test.ts`, `tests/ui/hidden-starts.spec.ts`
+  own words (`ownWords`: an app line, a resume or a re-delivery hands nothing on). **Several distinct jobs per turn**
+  (orchestrator design 2026-12-04 §4 I2, I3, D-O1, D-O3; replaces 11/30 §5-4 「1つの頼みで1つまで」): the turn's intake
+  ledger (`tomariTurnIntake`, pure in `tomari-handoff.ts`; the tool holds one per turn) counts a job at the call's first
+  synchronous step, before any await, up to `TOMARI_HANDOFF_LIMITS.perTurn` (8) — the ninth is refused at once
+  (「1回に渡せるのは8件までです」). The same job (`tomariHandoffJobKey`: folder, 件, title and first message, spaces and
+  Unicode forms tidied) asked again waits for the first call and gets its answer with `sameAsBefore`; a different first
+  message is another job (never merged silently). A job not handed on (not written, gate or 件 not checkable) gives its
+  place back; each job is independent (one not written does not refuse the others). The answer is the queue's outcome in
+  fixed words (`TOMARI_HANDOFF_ANSWER_WORDS`: 「受け付けました。始めています。」, 順番待ち with its reason, この件はもう渡してあります,
+  …; I7 — never 「始めました」: a start is the window's), plus `outcome`, `waitReason` and `takenThisTurn` (the titles this turn
+  took, so the AI sees what it already handed on). The fields of the answers before (`handed`, `requestId`, `state`,
+  `reason`, `consultations`, `outsideNote`) stay: kept conversations hold them and the chat draws the link from
+  `consultations`. Test: `client/tests/tomari-handoff.test.ts`, `tests/ui/hidden-starts.spec.ts`
   (each guard mutation-checked).
 - **About a 件** (memo 62): `recordId` (optional) names the record the work is about. When its 件 already has a consultation
   on this PC (the same lookup as `tomari_consultations_about`) nothing is started: the answer `handed: false` names it (the
@@ -1224,9 +1242,14 @@ Files, research, Skills and browser work go from とまり to an ordinary consul
   (additive; only a record id) → the tab's `setTopic` before its first save — so a task's topic instructions and the
   AI's new-file links apply to it, and the next ［この件を相談する］ finds it. A record not readable now is as none given; when
   the 件 could not be checked (a read failed and nothing was found) nothing is started (「いまは調べられません…」), never a
-  second consultation tied to nothing. A hand-off about the same 件 this run still follows (waiting for a slot, or started but not in the history yet:
-  `TomariHandoffs.followingAbout`) is not handed on again (`handed: false` with its request id; Codex review of #1080).
-  Test: `client/tests/tomari-consultations.test.ts`.
+  second consultation tied to nothing. A hand-off about the same 件 this run still follows (waiting for a slot, started
+  but not in the history yet, or just given up on) is not handed on again (`outcome: 'alreadyHanded'` with its request id;
+  Codex review of #1080). **Decided by the queue** (I4): the tool reads the lineage (the await), then hands
+  `TomariHandOffMatter` (the lineage and the consultations' list taken right then) to `handOff`, which checks the hand-offs
+  it follows and `consultationsOfMatter`, and writes and enqueues, in one synchronous step — two calls about one 件 at the
+  same time never both start. Same 件 = one is in the other's lineage (parent and child, either order); siblings are two 件
+  (`record-lineage.ts`). Test: `client/tests/tomari-consultations.test.ts` 「one consultation per 件 when calls come
+  together」 (same 件 together, parent and child reversed, siblings, unreadable — mutation-checked).
 
 ## After a review: 「AI に直してもらう」 (とまり design §2-4 場面2, §5-5, §6-1 #20, N15, piece T13)
 
@@ -1388,10 +1411,11 @@ the server: `agent-events.md` ("Sending from the app").
   by `startChatServer` as `turns`): every response runs under an AbortController that follows the
   request's signal (the renderer's stop) and goes into streamText, so each agent stops its usual
   way. A main-process stop first pushes a transient `data-turn-stopped` part `{ reason }`
-  (`stopped-by-admin` / `app-quit`), cancels the conversation's tool approvals
+  (`stopped-by-admin` / `app-quit` / `job-ended` / `handoff-given-up`), cancels the conversation's tool approvals
   (`ToolApprovals.cancel`) and choice cards (`AgentInteractions.cancelConversation`), then aborts
   with the reason; the stream ends with an `abort` chunk carrying it (no error shown). For
-  `stopped-by-admin` the reply first gets the text 「※ 管理者が停止しました。」. The emergency stop
+  `stopped-by-admin` the reply first gets the text 「※ 管理者が停止しました。」 (`job-ended` and `handoff-given-up` say
+  their own fixed sentence: a scheduled job's end, a hand-off とまり gave up on whose AI began late). The emergency stop
   calls it (`agent-stop.md`); agents also get the request's `toolStop` (a live check per tool
   call, decision `stopped`).
 - **Which Skill** (`records.md` "Which Skill"): `withSkillSightings` wraps a consultation turn's

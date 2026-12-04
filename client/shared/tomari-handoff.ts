@@ -10,7 +10,13 @@
  * - 「見た」 is today's event: a result the member opened is the tab's `unseen` → `idle`, and that same change sets the
  *   handoff's `resultSeen` here. There is no second "seen" mark to keep in step.
  * - At most `TOMARI_HANDOFF_LIMITS.running` consultations work at once; the rest wait, a day at most (「始めませんでした」).
- *   Two whose folders overlap never work at the same time (`tomariFoldersOverlap`).
+ *   Two whose folders overlap never work at the same time (`tomariFoldersOverlap`). Why one waits is the app's
+ *   (`TomariHandoffWait`), said in fixed words.
+ * - One turn takes at most `TOMARI_HANDOFF_LIMITS.perTurn` jobs, and the same job (`tomariHandoffJobKey`: folder, 件,
+ *   title and first message) only once (orchestrator design 2026-12-04 §4 I2, I3): `tomariTurnIntake` counts it at the
+ *   call's first synchronous step; a job that was not handed on (not written, not checkable) gives its place back.
+ * - What とまり's AI is told comes from the queue's outcome through one table of fixed Japanese
+ *   (`TOMARI_HANDOFF_ANSWER_WORDS`, I7): 「受け付けました」, never 「始めました」 (a start is the window's, not seen yet).
  * - A handoff cut off (its tab or window closed while the AI worked or waited for an answer) is 「止まりました」, and
  *   nothing here ever turns a stopped one back into a waiting or a working one: it never resumes by itself.
  * - The app's lines name no consultation or record (records by id only): fixed words, ids in the line's id.
@@ -20,8 +26,10 @@ import { closeStopsTheAI, type ChatWindowStatus } from './chat-windows'
 import type { TomariHandoffFacts, TomariHandoffStatus } from './tomari-requests'
 
 export const TOMARI_HANDOFF_LIMITS = Object.freeze({
-  /** Handed consultations working at once (design §5-4). */
-  running: 3,
+  /** Handed consultations working at once (orchestrator design 2026-12-04 D-O2; was 3). */
+  running: 4,
+  /** Jobs one turn of the member's words may hand on (orchestrator design D-O1; was 1). */
+  perTurn: 8,
   /** A handoff waits this long at most, then it is 「始めませんでした」 (design §5-4). */
   waitMs: 24 * 60 * 60_000,
   /** A started tab whose AI never began working within this time did not start (as 「AI の番」's `START_TIMEOUT_MS`). */
@@ -120,20 +128,81 @@ export interface TomariHandoffWaiting {
 }
 
 /**
- * Which waiting handoffs start now and which waited too long. Oldest first; a slot is taken only up to
- * `TOMARI_HANDOFF_LIMITS.running` with the ones working; one whose folder overlaps a working (or just started) one
- * waits, and a later one in another folder may go first. A clock turned back never makes a handoff expire.
+ * Why a handed job waits: every slot is taken (`slots`), a job in an overlapping folder works (`folder`), or there was
+ * no main window to start it in (`noWindow`: it starts at the queue's next turn once there is one).
  */
-export function tomariHandoffStarts(waiting: readonly TomariHandoffWaiting[], working: readonly { folder: string | null }[], now: number): { start: string[]; expired: string[] } {
+export type TomariHandoffWait = 'slots' | 'folder' | 'noWindow'
+
+/**
+ * Which waiting handoffs start now, which waited too long, and why the others wait. Oldest first; a slot is taken only
+ * up to `TOMARI_HANDOFF_LIMITS.running` with the ones working; one whose folder overlaps a working (or just started)
+ * one waits, and a later one in another folder may go first. A clock turned back never makes a handoff expire.
+ */
+export function tomariHandoffStarts(waiting: readonly TomariHandoffWaiting[], working: readonly { folder: string | null }[], now: number): { start: string[]; expired: string[]; waits: Record<string, Exclude<TomariHandoffWait, 'noWindow'>> } {
   const start: string[] = []
   const expired: string[] = []
+  const waits: Record<string, Exclude<TomariHandoffWait, 'noWindow'>> = {}
   const busy = working.map(w => w.folder)
   for (const w of [...waiting].sort((a, b) => a.queuedAt - b.queuedAt)) {
     if (now - w.queuedAt >= TOMARI_HANDOFF_LIMITS.waitMs) { expired.push(w.requestId); continue }
-    if (busy.length >= TOMARI_HANDOFF_LIMITS.running) continue
-    if (busy.some(folder => tomariFoldersOverlap(folder, w.folder))) continue
+    if (busy.length >= TOMARI_HANDOFF_LIMITS.running) { waits[w.requestId] = 'slots'; continue }
+    if (busy.some(folder => tomariFoldersOverlap(folder, w.folder))) { waits[w.requestId] = 'folder'; continue }
     start.push(w.requestId)
     busy.push(w.folder)
   }
-  return { start, expired }
+  return { start, expired, waits }
 }
+
+/** What makes two calls in one turn the same job (I3): all four, tidied; any one different is another job. */
+export interface TomariHandoffJob {
+  folder: string | null
+  recordId?: string
+  title: string
+  message: string
+}
+
+/** Spaces and Unicode forms do not make another job; everything else does (a different first message is another job). */
+const tidy = (text: string) => text.normalize('NFC').replace(/\s+/gu, ' ').trim()
+
+export function tomariHandoffJobKey(job: TomariHandoffJob): string {
+  return JSON.stringify([job.folder, job.recordId ?? null, tidy(job.title), tidy(job.message)])
+}
+
+/** One turn's intake ledger (I2, I3): the jobs it took, in order. Pure; `handoff-tool.ts` holds one per turn. */
+export interface TomariTurnLedger {
+  readonly jobs: readonly string[]
+}
+
+export const TOMARI_TURN_LEDGER_EMPTY: TomariTurnLedger = Object.freeze({ jobs: Object.freeze([]) as readonly string[] })
+
+/**
+ * A call of the turn asks to hand `key` on: `new` (counted now, before anything is awaited), `same` (this turn took
+ * it already: the first call's answer is its answer), or `full` (the turn took `perTurn` jobs: nothing is handed on).
+ */
+export function tomariTurnIntake(ledger: TomariTurnLedger, key: string): { kind: 'new'; ledger: TomariTurnLedger } | { kind: 'same' | 'full'; ledger: TomariTurnLedger } {
+  if (ledger.jobs.includes(key)) return { kind: 'same', ledger }
+  if (ledger.jobs.length >= TOMARI_HANDOFF_LIMITS.perTurn) return { kind: 'full', ledger }
+  return { kind: 'new', ledger: { jobs: [...ledger.jobs, key] } }
+}
+
+/** A job that was not handed on (not written, the gate or the 件 not checkable) gives its place back. */
+export function tomariTurnRelease(ledger: TomariTurnLedger, key: string): TomariTurnLedger {
+  return ledger.jobs.includes(key) ? { jobs: ledger.jobs.filter(k => k !== key) } : ledger
+}
+
+/**
+ * What とまり's AI is told for each outcome (I7): fixed Japanese decided by the app, so the AI repeats facts, never an
+ * explanation of its own. `same` is added to the first call's answer when the same job is asked again in the turn.
+ */
+export type TomariHandoffAnswerKind = 'starting' | `wait:${TomariHandoffWait}` | 'alreadyHanded' | 'existing' | 'same' | 'full'
+
+export const TOMARI_HANDOFF_ANSWER_WORDS: Readonly<Record<TomariHandoffAnswerKind, string>> = Object.freeze({
+  starting: '受け付けました。始めています。',
+  'wait:slots': `受け付けました。順番待ちです（同時に動くのは${TOMARI_HANDOFF_LIMITS.running}つまで）。空いたら自動で始まります。`,
+  'wait:folder': '受け付けました。順番待ちです（同じフォルダの仕事が終わってから始めます）。',
+  'wait:noWindow': '受け付けました。順番待ちです（アプリの画面が開いたら始めます）。',
+  alreadyHanded: 'この件はもう相談に渡してあります（始まるのを待っているか、始めたところです）。新しく渡しません。',
+  existing: 'この件の相談がすでにあります。新しく作らず、tomari_relay_tell でその相談に伝えるか、その相談を開くよう伝えてください。',
+  same: '同じ仕事は、この頼みの中ですでに受け付けています。2つ目は作りません。',
+  full: `1回に渡せるのは${TOMARI_HANDOFF_LIMITS.perTurn}件までです。この仕事は渡していません。`,
+})

@@ -916,6 +916,8 @@ const tomariHandoffs = createTomariHandoffs({
   changed: companyId => appWindow.send('tomari:changed', { companyId }),
   finished: handle => { void tomariMemos.make(handle, 'handoffFinished') },
   every: (ms, fn) => { const timer = setInterval(fn, ms); timer.unref?.(); return () => clearInterval(timer) },
+  // A start given up on whose AI began late is stopped the way the chat's stop does (never an ad-hoc kill).
+  stopWork: (_companyId, conversationId) => chatTurns?.abort(info => info.appSessionId === conversationId, 'handoff-given-up') ?? 0,
 })
 handedInWindows = (companyId, sessionId, status) => {
   const handle = tomariStore.forSignedIn(companyId)

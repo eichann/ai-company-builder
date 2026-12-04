@@ -3,15 +3,23 @@
 //
 // - Only in a turn of the member's own words (T4's marks): an app line, a resume or a re-delivery hands nothing on, so
 //   work is never started without the member's request.
-// - One per turn: the turn is the member's one request; a second call in it gives the first one's answer, never a second
-//   consultation (and the queue gives the same request id the same one, `handoff.ts`).
+// - Several distinct jobs per turn, up to `TOMARI_HANDOFF_LIMITS.perTurn` (orchestrator design 2026-12-04 §4 I2, I3): the
+//   turn's intake ledger (`tomariTurnIntake`) counts a job at the call's first synchronous step, before anything is
+//   awaited, so calls made at the same time are counted in their order. The same job again (`tomariHandoffJobKey`:
+//   folder, 件, title and first message) waits for the first call and gets its answer, marked `sameAsBefore` — never a
+//   second consultation. A job not handed on (not written, the gate or the 件 not checkable) gives its place back.
+// - The answer is the queue's outcome in the app's fixed words (`TOMARI_HANDOFF_ANSWER_WORDS`, I7): 「受け付けました」 and
+//   why one waits; the AI repeats facts, it does not explain. The fields of the answers before (`handed`, `requestId`,
+//   `state`, `reason`, `consultations`) stay: conversations kept on this PC hold them, and the chat draws the link.
 // - For the person the turn is for: the handle is taken when the turn's tools are made (`forSignedIn`), never later.
 // - The AI chooses only words (title, first message) and the folder the work writes in; whether and when it starts is
 //   the app's (`handoff.ts`), and the handed consultation gets the first message as the app's words.
 // - About a 件 (`recordId`, memo 62): a consultation of that 件 already on this PC is used, never a second one — nothing
 //   is started and the answer names it (the words go there through 「伝える」, the chat draws the link); with none, the
-//   new consultation takes the record as its main topic, so the next 「この件を相談する」 finds it. The record is read
-//   with the turn's token: one the member cannot read now is the same as none given.
+//   new consultation takes the record as its main topic, so the next 「この件を相談する」 finds it. The record's lineage is
+//   read here with the turn's token (one the member cannot read now is the same as none given; a failed read with
+//   nothing found starts nothing); whether the 件 has one is decided by the queue (`handOff`, I4) in the same
+//   synchronous step as the write, with the consultations' list taken right then.
 import { randomUUID } from 'crypto'
 import { z } from 'zod'
 import { OUTSIDE_VALUE_NOTE, outsideValue } from '../../../../shared/core/outside-text'
@@ -20,17 +28,20 @@ import type { ChatSessionSummary } from '../../../shared/chat-history'
 import { originLineage } from '../../../shared/record-lineage'
 import type { RecordTurnAccess } from '../../records/api'
 import type { ExtraRecordTools, RecordToolDescriptor, RecordToolProvider } from '../../records/tools'
-import { consultationsOfMatter, readForLineage, TOMARI_CANNOT_LOOK_NOW } from './consultations-tool'
+import { readForLineage, TOMARI_CANNOT_LOOK_NOW } from './consultations-tool'
 import type { NarrowedTurnContext } from '../chat/narrowed-turn'
-import { TOMARI_HANDOFF_LIMITS, tomariHandoffFolder } from '../../../shared/tomari-handoff'
-import type { TomariHandoffs } from './handoff'
+import {
+  TOMARI_HANDOFF_ANSWER_WORDS, TOMARI_HANDOFF_LIMITS, TOMARI_TURN_LEDGER_EMPTY, tomariHandoffFolder, tomariHandoffJobKey,
+  tomariTurnIntake, tomariTurnRelease, type TomariTurnLedger,
+} from '../../../shared/tomari-handoff'
+import type { TomariHandOffMatter, TomariHandoffs } from './handoff'
 import type { TomariStore } from './store'
 
 export const TOMARI_HAND_OFF_TOOL = 'tomari_hand_off'
 
 export interface TomariHandoffToolDeps {
   store: Pick<TomariStore, 'forSignedIn'>
-  handoffs: Pick<TomariHandoffs, 'handOff' | 'followingAbout'>
+  handoffs: Pick<TomariHandoffs, 'handOff'>
   /** とまり is shown to the member in this company (T10's gate): nothing is handed off otherwise. */
   shown: (companyId: string) => Promise<boolean>
   /** This company's consultations on this PC (memo 62: a 件's consultation is used, not a second one). Absent: none known. */
@@ -40,23 +51,19 @@ export interface TomariHandoffToolDeps {
 
 const json = (v: unknown) => JSON.stringify(v)
 
+/** One job's answer, and whether it was handed on (or answered for good): `release` gives its place in the turn back. */
+interface JobAnswer { answer: Record<string, unknown>; release: boolean }
+
+const refused = (error: string): JobAnswer => ({ answer: { handed: false, outcome: 'refused', error }, release: true })
+
 export function createTomariHandoffTool(deps: TomariHandoffToolDeps, companyId: string, turn: Pick<NarrowedTurnContext, 'ownWords'>, access?: RecordTurnAccess, signal?: AbortSignal): ExtraRecordTools {
   // Taken now, when the turn starts: the turn writes for this person only.
   const handle = deps.store.forSignedIn(companyId)
-  let answered: string | null = null
-  // The 件's consultations, the record read with the turn's token (null: not readable now, or no list to look in).
-  // `unknown`: a read failed and nothing was found — the 件 could not be checked.
-  async function matterOf(recordId: string, turnAccess: RecordTurnAccess): Promise<{ found: ChatSessionSummary[]; handed?: string } | 'unknown' | null> {
-    const lineage = await originLineage(recordId, id => readForLineage(turnAccess, id, signal))
-    if (lineage.ids.length === 0) return lineage.failed ? 'unknown' : null
-    // Handed on already and not in the history yet (waiting for a slot, just started): that one.
-    const handed = handle ? deps.handoffs.followingAbout(handle, lineage.ids) : null
-    if (handed) return { found: [], handed }
-    let summaries: readonly ChatSessionSummary[]
-    try { summaries = deps.summaries?.(companyId) ?? [] } catch { return 'unknown' }
-    const found = consultationsOfMatter(summaries, recordId, lineage.ids)
-    return found.length === 0 && lineage.failed ? 'unknown' : { found }
-  }
+  // The turn's intake (I2, I3): the jobs it took, and each one's answer while it is worked out (the same job asked
+  // again waits for it).
+  let ledger: TomariTurnLedger = TOMARI_TURN_LEDGER_EMPTY
+  const answers = new Map<string, Promise<Record<string, unknown>>>()
+  const titles = new Map<string, string>()
   const schema = z.object({
     title: z.string().trim().min(1).max(TOMARI_HANDOFF_LIMITS.titleChars).describe('新しい相談の名前 / the new consultation\'s title'),
     message: z.string().trim().min(1).max(TOMARI_HANDOFF_LIMITS.messageChars)
@@ -66,51 +73,99 @@ export function createTomariHandoffTool(deps: TomariHandoffToolDeps, companyId: 
     recordId: z.string().regex(RECORD_ID_RE).optional()
       .describe('その仕事がある件（記録）についてなら、その記録の id。その件の相談がすでにあれば新しく作らず、それを返す / the record the work is about: an existing consultation of that matter is returned instead of starting another'),
   }).strict()
+  type Input = z.infer<typeof schema>
   const spec: RecordToolDescriptor = {
     name: TOMARI_HAND_OFF_TOOL, readOnly: false,
     display: { label: '相談に渡しました', running: '相談に渡しています' },
     schema,
-    description: 'ファイル・調べもの・Skill・ブラウザ操作の仕事を、ふつうの相談に渡して裏で始める（1回の頼みに1つ）。始める時はアプリが決める。\n' +
-      'Hand file work, research, Skills or browser work to an ordinary consultation started in the background (one per request). The app decides when it starts.',
+    description: `ファイル・調べもの・Skill・ブラウザ操作の仕事を、ふつうの相談に渡して裏で始める。別々の仕事は1つずつ呼ぶ（1回の頼みで${TOMARI_HANDOFF_LIMITS.perTurn}件まで、同時に動くのは${TOMARI_HANDOFF_LIMITS.running}つまで、ほかは順番待ち）。始める時はアプリが決める。答えの words をそのまま伝える。\n` +
+      `Hand file work, research, Skills or browser work to an ordinary consultation started in the background: one call per separate job (up to ${TOMARI_HANDOFF_LIMITS.perTurn} per request, ${TOMARI_HANDOFF_LIMITS.running} at work at once, the rest wait). The app decides when each starts; tell the member the answer's words as they are.`,
   }
+
+  /** One job, after it was counted: the gate, the 件's lineage, then the queue's one synchronous step. */
+  async function handOne(data: Input, folder: string | null): Promise<JobAnswer> {
+    if (!handle) return refused('とまりの記録を読めませんでした。')
+    if (!(await deps.shown(companyId).catch(() => false))) return refused('いまは相談に渡せません。')
+    let lineage: { ids: string[]; failed: boolean } | null = null
+    if (data.recordId && access) {
+      const read = await originLineage(data.recordId, id => readForLineage(access, id, signal))
+      // Not readable now: as none given. Not known (a read failed, nothing read): nothing is started.
+      if (read.ids.length > 0) lineage = { ids: read.ids, failed: !!read.failed }
+      else if (read.failed) return refused(TOMARI_CANNOT_LOOK_NOW)
+    }
+    // From here to the queue's answer nothing is awaited: the list is the one the queue decides the 件 by.
+    let matter: TomariHandOffMatter | undefined
+    if (lineage && data.recordId) {
+      let consultations: readonly ChatSessionSummary[]
+      try { consultations = deps.summaries?.(companyId) ?? [] } catch { return refused(TOMARI_CANNOT_LOOK_NOW) }
+      matter = { recordId: data.recordId, lineage: lineage.ids, failed: lineage.failed, consultations }
+    }
+    const requestId = (deps.newId ?? randomUUID)()
+    const result = deps.handoffs.handOff(handle, { requestId, title: data.title, message: data.message, folder }, matter)
+    switch (result.outcome) {
+      case 'accepted': {
+        const words = result.waiting ? TOMARI_HANDOFF_ANSWER_WORDS[`wait:${result.wait ?? 'slots'}`] : TOMARI_HANDOFF_ANSWER_WORDS.starting
+        return { release: false, answer: { handed: true, outcome: 'accepted', requestId, state: words, words, ...(result.waiting ? { waitReason: result.wait ?? 'slots' } : {}) } }
+      }
+      case 'alreadyHanded': {
+        const words = TOMARI_HANDOFF_ANSWER_WORDS.alreadyHanded
+        return { release: false, answer: { handed: false, outcome: 'alreadyHanded', requestId: result.requestId, reason: words, words } }
+      }
+      case 'existing': {
+        const words = TOMARI_HANDOFF_ANSWER_WORDS.existing
+        return {
+          release: false,
+          answer: {
+            handed: false, outcome: 'existing', outsideNote: OUTSIDE_VALUE_NOTE, reason: words, words,
+            consultations: result.consultations.map(s => ({ id: s.id, title: outsideValue(s.title), updatedAt: s.updatedAt })),
+          },
+        }
+      }
+      case 'unknown': return refused(TOMARI_CANNOT_LOOK_NOW)
+      case 'refused': return refused(result.error)
+    }
+  }
+
+  /** What this turn took so far, for the AI to see (§5: a job said again in other words is not caught by the key). */
+  const takenThisTurn = () => ledger.jobs.flatMap(key => { const title = titles.get(key); return title ? [title] : [] })
+
   return {
     specs: [spec],
-    instructions: '\n資料・調べもの・Skill・ブラウザ操作の頼みは tomari_hand_off で相談に渡す。',
+    instructions: `\n資料・調べもの・Skill・ブラウザ操作の頼みは tomari_hand_off で相談に渡す。別々の仕事なら1つずつ呼ぶ（1回の頼みで${TOMARI_HANDOFF_LIMITS.perTurn}件まで）。渡したかどうかは答えの words のとおりに伝える。`,
     async execute(name, input) {
       if (name !== spec.name) return json({ error: 'この道具はありません。' })
-      if (answered) return answered
       const parsed = schema.safeParse(input ?? {})
       const folder = parsed.success ? tomariHandoffFolder(parsed.data.folder) : undefined
       if (!parsed.success || folder === undefined) return json({ error: '入力が正しくありません。' })
       if (!handle) return json({ error: 'とまりの記録を読めませんでした。' })
       if (!turn.ownWords) return json({ error: 'メンバーが頼んだときだけ相談に渡せます。' })
-      if (!(await deps.shown(companyId).catch(() => false))) return json({ error: 'いまは相談に渡せません。' })
-      // Asked again while the gate was read: still one per turn.
-      if (answered) return answered
-      const matter = parsed.data.recordId && access ? await matterOf(parsed.data.recordId, access) : null
-      if (answered) return answered
-      // Not known whether the 件 has a consultation: nothing is started rather than one tied to nothing (a second one).
-      if (matter === 'unknown') return json({ error: TOMARI_CANNOT_LOOK_NOW })
-      if (matter?.handed) {
-        answered = json({ handed: false, requestId: matter.handed, reason: 'この件はもう相談に渡してあります（始まるのを待っているか、始めたところです）。新しく渡しません。' })
-        return answered
+      // Counted here, before anything is awaited (I2): calls made at the same time are taken in their order.
+      const key = tomariHandoffJobKey({ folder, ...(parsed.data.recordId ? { recordId: parsed.data.recordId } : {}), title: parsed.data.title, message: parsed.data.message })
+      const intake = tomariTurnIntake(ledger, key)
+      if (intake.kind === 'full') {
+        const words = TOMARI_HANDOFF_ANSWER_WORDS.full
+        return json({ handed: false, outcome: 'full', error: words, words, takenThisTurn: takenThisTurn() })
       }
-      if (matter && matter.found.length > 0) {
-        answered = json({
-          handed: false, outsideNote: OUTSIDE_VALUE_NOTE,
-          reason: 'この件の相談がすでにあります。新しく作らず、tomari_relay_tell でその相談に伝えるか、その相談を開くよう伝えてください。',
-          consultations: matter.found.map(s => ({ id: s.id, title: outsideValue(s.title), updatedAt: s.updatedAt })),
-        })
-        return answered
+      if (intake.kind === 'same') {
+        const first = await answers.get(key)!
+        // The first one's answer; said to be the same job only when the first was taken (a refusal is just repeated).
+        return json({ ...first, ...(first.outcome === 'refused' ? {} : { sameAsBefore: TOMARI_HANDOFF_ANSWER_WORDS.same }), takenThisTurn: takenThisTurn() })
       }
-      const requestId = (deps.newId ?? randomUUID)()
-      const result = deps.handoffs.handOff(handle, {
-        requestId, title: parsed.data.title, message: parsed.data.message, folder,
-        ...(matter && parsed.data.recordId ? { topicRecordId: parsed.data.recordId } : {}),
-      })
-      if (!result.ok) return json({ error: result.error })
-      answered = json({ handed: true, requestId, state: result.waiting ? 'ほかの相談が終わってから始めます' : '始めました' })
-      return answered
+      ledger = intake.ledger
+      titles.set(key, parsed.data.title)
+      const pending = handOne(parsed.data, folder).then(
+        ({ answer, release }) => {
+          if (release) { ledger = tomariTurnRelease(ledger, key); answers.delete(key); titles.delete(key) }
+          return answer
+        },
+        () => {
+          ledger = tomariTurnRelease(ledger, key); answers.delete(key); titles.delete(key)
+          return refused('相談に渡せませんでした。').answer
+        },
+      )
+      answers.set(key, pending)
+      const answer = await pending
+      return json({ ...answer, takenThisTurn: takenThisTurn() })
     },
   }
 }
