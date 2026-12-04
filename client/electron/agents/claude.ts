@@ -70,6 +70,14 @@ export const CLAUDE_READ_ONLY_DENIED: readonly string[] = [
   ...CLAUDE_UNATTENDED_DENIED_TOOLS, 'PowerShell', 'Monitor', 'Skill', 'EnterWorktree', 'ExitWorktree',
   'CronCreate', 'CronDelete', 'ScheduleWakeup', 'RemoteTrigger', 'Workflow',
 ]
+/**
+ * A turn with its own read and file-writing tools only (`ownTools: 'files'`): the writes the app's write guard judges
+ * (Write, Edit, MultiEdit — each path, links followed), never the shell, the web, a subagent or a Skill, which could write
+ * past it. An allowlist like `CLAUDE_READ_ONLY_TOOLS`, with the rest denied for the whole session.
+ */
+export const CLAUDE_FILE_WRITE_TOOLS: readonly string[] = ['Write', 'Edit', 'MultiEdit']
+export const CLAUDE_FILES_ONLY_TOOLS: readonly string[] = [...CLAUDE_READ_ONLY_TOOLS, ...CLAUDE_FILE_WRITE_TOOLS]
+export const CLAUDE_FILES_ONLY_DENIED: readonly string[] = CLAUDE_READ_ONLY_DENIED.filter(name => !CLAUDE_FILE_WRITE_TOOLS.includes(name))
 const UNATTENDED_REFUSAL = 'この自動の作業では、この道具は使えません。決められた道具だけで進め、できないことは最後にまとめて伝えてください。'
 
 /**
@@ -547,11 +555,12 @@ export function createClaudeConnection(config: ClaudeConnectionConfig, createMod
         // Claude Code's own system prompt for a consultation (never an unattended step): chat-and-agents.md "What ACB tells the AI".
         const withPreset = !!standingInstructions && !unattended
         const readOnly = ownTools === 'read'
-        const ownDenied = readOnly ? CLAUDE_READ_ONLY_DENIED : []
+        const filesOnly = ownTools === 'files'
+        const ownDenied = readOnly ? CLAUDE_READ_ONLY_DENIED : filesOnly ? CLAUDE_FILES_ONLY_DENIED : []
         // `--add-dir` folders: an unattended step's read places only; an ordinary consultation's department folders, whose
         // Skills (and commands, subagents) Claude Code then lists (plugins.md "Department Skills in a consultation"); a
         // read-only conversation (とまり) none.
-        const addedFolders = unattended ? [...(unattended.readDirs ?? [])] : readOnly ? [] : [...(skillFolders ?? [])]
+        const addedFolders = unattended ? [...(unattended.readDirs ?? [])] : readOnly || filesOnly ? [] : [...(skillFolders ?? [])]
         // An added folder's CLAUDE.md / rules load only with this variable: never from the member's shell (the company's
         // instructions reach the AI through the app, chat-and-agents.md "What ACB tells the AI").
         const { CLAUDE_CODE_ADDITIONAL_DIRECTORIES_CLAUDE_MD: _addedInstructions, ...shellEnv } = withoutBrokerEnv(config.getShellEnv())
@@ -584,6 +593,8 @@ export function createClaudeConnection(config: ClaudeConnectionConfig, createMod
           // Only its own read tools (とまり): an allowlist, and no MCP server but the app's (the member's connectors,
           // `.mcp.json`, a plugin's — strictMcpConfig), the member's settings and CLAUDE.md still loaded.
           ...(readOnly && !unattended ? { strictMcpConfig: true, tools: [...CLAUDE_READ_ONLY_TOOLS] } : {}),
+          // Its own read and file-writing tools only (a finishing held to its folder): the same, with Write / Edit.
+          ...(filesOnly && !unattended ? { strictMcpConfig: true, tools: [...CLAUDE_FILES_ONLY_TOOLS] } : {}),
           // A set watch's pinned Skill copy lives outside the company folder: its reads are allowed there (the write guard's
           // `readOutside` still checks each one, links followed).
           ...(addedFolders.length > 0 ? { additionalDirectories: addedFolders } : {}),

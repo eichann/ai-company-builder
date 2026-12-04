@@ -7,11 +7,13 @@ import { useInterval } from '../../../shared/hooks/useInterval'
 import { useIpcEvent } from '../../../shared/hooks/useIpcEvent'
 import { useLatestRef } from '../../../shared/hooks/useLatestRef'
 import {
-  answerTomariAsked, askTomariSummary, clearTomariAsked, getHandedConsultations, getTomariAsked, observeTomariHandoff, readAskedRecordTitles, subscribeTomari, tomariCardAnswered, type TomariAskedReads, type TomariAskedWrites,
+  answerTomariAsked, askTomariSummary, clearTomariAsked, pressTomariFinish, getHandedConsultations, getTomariAsked, observeTomariHandoff, readAskedRecordTitles, subscribeTomari, tomariCardAnswered, type TomariAskedReads, type TomariAskedWrites,
 } from '../api'
 import { TomariAskedPanel, TomariSinceLines } from '../components/TomariAskedPanel'
 import { TomariLineAbout } from '../components/TomariLineAbout'
-import { tomariLineRef, tomariSummaryText } from '../../../../shared/tomari-handoff'
+import { TomariFinishLine } from '../components/TomariFinishLine'
+import { tomariFinishLineRef, tomariLineRef, tomariSummaryText } from '../../../../shared/tomari-handoff'
+import { TOMARI_FINISH_PRESS_WORDS } from '../../../../shared/tomari-asked'
 
 interface Input {
   companyId: string | undefined
@@ -170,7 +172,31 @@ export function useTomariAsked({ companyId, scope, shown, live, openConsultation
     if (row.clearable) onClear(row.id)
   }, [openConsultation, onClear])
 
-  const panel = view ? <TomariAskedPanel shown={rows.shown} more={rows.more} onOpen={onOpen} onClear={onClear} onAnswer={onAnswer} /> : null
+  // A group's finishing (stage 2a): one press at a time per group; what it did comes back as main's next view.
+  const finishes = view?.finishes
+  const [finishPressing, setFinishPressing] = useState<ReadonlySet<string>>(new Set())
+  const [finishSaid, setFinishSaid] = useState<{ groupId: string; text: string } | null>(null)
+  // Held in a ref too: a second click before the button re-rendered disabled is not a second press.
+  const finishInFlight = useRef(new Set<string>())
+  const onFinish = useCallback(async (groupId: string, action: 'start' | 'cancel') => {
+    if (!companyId || !view || !scope || finishInFlight.current.has(groupId)) return
+    const k = scope
+    finishInFlight.current.add(groupId)
+    setFinishPressing(p => new Set(p).add(groupId))
+    setFinishSaid(null)
+    const result = await pressTomariFinish(companyId, view.conversationId, groupId, action, [...(view.finishes?.[groupId]?.finished ?? [])], writes)
+    finishInFlight.current.delete(groupId)
+    if (onScreen.current !== k) return
+    setFinishPressing(p => { const next = new Set(p); next.delete(groupId); return next })
+    if (!result.ok) setFinishSaid({ groupId, text: TOMARI_FINISH_PRESS_WORDS.refused[result.reason] })
+  }, [companyId, view, scope, writes, onScreen])
+  const finishLine = useCallback((groupId: string, kind: Parameters<typeof TomariFinishLine>[0]['kind']) => (
+    <TomariFinishLine groupId={groupId} kind={kind} finish={finishes?.[groupId]} pressing={finishPressing.has(groupId)}
+      said={finishSaid?.groupId === groupId ? finishSaid.text : null} onPress={(g, a) => void onFinish(g, a)} />
+  ), [finishes, finishPressing, finishSaid, onFinish])
+
+  const panel = view ? <TomariAskedPanel shown={rows.shown} more={rows.more} onOpen={onOpen} onClear={onClear} onAnswer={onAnswer}
+    groupExtra={groupId => (finishes?.[groupId]?.status === 'awaiting' ? finishLine(groupId, 'awaiting') : null)} /> : null
 
   const lastClosedAt = view?.lastClosedAt ?? null
   const sinceLines = useMemo(() => (lastClosedAt !== null && tomariSinceShown(lastClosedAt, now) ? tomariSinceLines(items, lastClosedAt, titles) : []),
@@ -220,6 +246,8 @@ export function useTomariAsked({ companyId, scope, shown, live, openConsultation
   }, [companyId, view, scope, writes, onScreen])
   const summaries = view?.summaries
   const lineExtra = useCallback((messageId: string): ReactNode => {
+    const finishRef = tomariFinishLineRef(messageId)
+    if (finishRef) return finishLine(finishRef.groupId, finishRef.kind)
     const ref = tomariLineRef(messageId)
     if (!ref) return null
     if (ref.kind === 'group') {
@@ -241,7 +269,7 @@ export function useTomariAsked({ companyId, scope, shown, live, openConsultation
     }
     const row = byId.get(ref.requestId)
     return row ? <TomariLineAbout row={row} asks={ref.line === 'yourTurn'} onAnswer={onAnswer} onOpen={onOpen} /> : null
-  }, [byId, onAnswer, onOpen, summaries, summaryAsked, summarySaid, askSummary])
+  }, [byId, onAnswer, onOpen, summaries, summaryAsked, summarySaid, askSummary, finishLine])
 
   const takeSummaryRequest = useCallback(() => setSummaryRequest(null), [])
   const pendingSummary = summaryRequest && summaryRequest.scope === scope ? summaryRequest.value : null

@@ -33,6 +33,14 @@ export const TOMARI_TOOLS: TurnTools = Object.freeze({
  */
 export const TOMARI_HANDED_TOOLS: TurnTools = Object.freeze({ ...CONSULTATION_TOOLS, othersInRecords: false })
 
+/**
+ * A finishing とまり started without the member's press (orchestrator design 2026-12-04 stage 2a, D-N5, I16b): a handed
+ * consultation's tools, held to its folder — its own tools only read and write files (`files`: no shell, which the write
+ * guard cannot hold), and nothing that acts on a site or sends the materials out (「ブラウザ操作」, Google Drive, 「もう一方の
+ * AI に聞く」). 「Web で調べる」 stays (it reads). Its folder is the chat's write area (main.ts `stepWriteArea`).
+ */
+export const TOMARI_FINISHING_TOOLS: TurnTools = Object.freeze({ ...TOMARI_HANDED_TOOLS, ownTools: 'files', browser: false, drive: false, secondOpinion: false })
+
 export const TOMARI_AGENT_REFUSAL = 'この AI では、とまりをまだ使えません。とまりは Claude Code で使えます。'
 
 /** Why とまり cannot run on an agent with these capabilities, or null. */

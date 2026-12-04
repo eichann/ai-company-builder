@@ -111,11 +111,24 @@ test('Claude Code: a read-only turn has only its read and question tools (an all
   for (const name of ['Write', 'Edit', 'Bash', 'WebFetch', 'Monitor']) assert.ok(!ordinaryDeny.includes(name), name)
 })
 
+test('Claude Code: a files-only turn (a finishing held to its folder, D-N5) writes files but has no shell, web, subagent or Skill', () => {
+  const { connection, options } = claudeCapture()
+  connection.createChatModel({ workingDirectory: '/p', standingInstructions: 'x', ownTools: 'files' })
+  const held = options()
+  assert.deepEqual([...held.tools].sort(), ['AskUserQuestion', 'Edit', 'Glob', 'Grep', 'MultiEdit', 'Read', 'ToolSearch', 'Write'])
+  assert.equal(held.strictMcpConfig, true)
+  const deny: string[] = held.settings.permissions.deny
+  for (const name of ['Bash', 'BashOutput', 'PowerShell', 'Monitor', 'WebFetch', 'WebSearch', 'Skill', 'Task', 'Agent', 'NotebookEdit']) assert.ok(deny.includes(name), name)
+  for (const name of ['Write', 'Edit', 'MultiEdit']) assert.ok(!deny.includes(name), name)
+})
+
 test('Codex and the API key refuse a turn without their own tools instead of running with them', () => {
   const codex = createCodexConnection({ getCodexPath: () => '/none', getShellEnv: () => ({}) } as unknown as Parameters<typeof createCodexConnection>[0])
   assert.throws(() => codex.createChatModel({ ownTools: 'read' }), /not supported/)
+  assert.throws(() => codex.createChatModel({ ownTools: 'files' }), /not supported/)
   const api = createApiConnection({ getApiKey: () => 'k' })
   assert.throws(() => api.createChatModel({ ownTools: 'read' }), /not supported/)
+  assert.throws(() => api.createChatModel({ ownTools: 'files' }), /not supported/)
 })
 
 // ─── The connection every とまり request passes ──────────────────────────────────────────────

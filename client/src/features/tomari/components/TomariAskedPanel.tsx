@@ -18,6 +18,8 @@ interface Props {
   onClear: (requestId: string) => void
   /** ① The member's own words to the row's consultation: the line to show after (the words of the outcome). */
   onAnswer: (requestId: string, words: string) => Promise<{ text: string; ok: boolean }>
+  /** Under a group's row: what its finishing waits for (stage 2a), or nothing. */
+  groupExtra?: (groupId: string) => ReactNode
 }
 
 /**
@@ -26,7 +28,7 @@ interface Props {
  * answer in place — the member's words go to that consultation's next turn as they are. A question card in the middle of
  * a turn, permissions and sending are answered in the consultation (［開く］).
  */
-export function TomariAskedPanel({ shown, more, onOpen, onClear, onAnswer }: Props) {
+export function TomariAskedPanel({ shown, more, onOpen, onClear, onAnswer, groupExtra }: Props) {
   const [folded, setFolded] = useState(true)
   const [answering, setAnswering] = useState<string | null>(null)
   const [said, setSaid] = useState<{ id: string; text: string; ok: boolean } | null>(null)
@@ -51,6 +53,7 @@ export function TomariAskedPanel({ shown, more, onOpen, onClear, onAnswer }: Pro
         </span>
         {openGroups.has(r.group.id) ? <CaretDown size={12} aria-hidden /> : <CaretRight size={12} aria-hidden />}
       </button>
+      {(() => { const extra = groupExtra?.(r.group.id); return extra ? <div className="px-2">{extra}</div> : null })()}
       {openGroups.has(r.group.id) && <ul className="ml-3">{r.group.members.map(row)}</ul>}
     </li>
   ) : (
