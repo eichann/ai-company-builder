@@ -567,6 +567,7 @@ const api: ElectronAPI = {
   onTomariChanged: callback => subscribe('tomari:changed', callback),
   getTomariAsked: (companyId: string) => invoke('tomari:asked', companyId),
   answerTomariAsked: (companyId: string, requestId: string, words: string, markId: string) => invoke('tomari:answer', companyId, requestId, words, markId),
+  askTomariSummary: (companyId: string, groupId: string, markId: string) => invoke('tomari:askSummary', companyId, groupId, markId),
   tomariCardAnswered: (companyId: string, cardId: string) => invoke('tomari:cardAnswered', companyId, cardId),
   tomariClearAsked: (companyId: string, requestId: string) => invoke('tomari:clearAsked', companyId, requestId),
   getTomariReviewTarget: (companyId: string, document: string) => invoke('tomari:reviewTarget', companyId, document),

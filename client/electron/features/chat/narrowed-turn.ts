@@ -26,6 +26,11 @@ export interface NarrowedTurnContext {
    * grants nothing.
    */
   memberMessageId: string | null
+  /**
+   * This turn may only read (`NarrowedTurn.readOnlyFor`): its record token is a read one, and the narrowed turn's own
+   * tools that hand on, pass on or write refuse where they run. False for every ordinary turn.
+   */
+  readOnly: boolean
   /** Puts one of the app's cards into this turn's reply (app-card.ts); absent = the turn cannot show one. */
   onAppCard?: AppCardSink
 }
@@ -35,6 +40,11 @@ export interface NarrowedTurn {
   tools: TurnTools
   /** Why an agent with these capabilities cannot run it (null: it can). Asked besides `agentCanNarrowTo`. */
   refusedFor(can: AgentCapabilities): string | null
+  /**
+   * Whether the turn answering this person-side message may only read (とまり's summing up). Asked before the turn's
+   * record token is opened; a throw counts as read only (narrower, never wider). Absent: never.
+   */
+  readOnlyFor?: (memberMessageId: string) => boolean
   /** Tools only this turn gets, on its record token (for the company of the turn, and what it knows of the turn). */
   reads?: (companyId: string, turn: NarrowedTurnContext) => readonly RecordToolProvider[]
   /**
@@ -110,4 +120,12 @@ export function narrowedConnection(connection: AgentConnection, agent: AgentId, 
       return turn?.inputMessages && appSessionId ? turn.inputMessages(appSessionId, messages) : connection.inputMessages?.(messages, appSessionId)
     },
   }
+}
+
+/** Whether a turn of `conversationId` answering `memberMessageId` may only read (a throw: read only). */
+export function narrowedReadOnly(narrowing: TurnNarrowing | undefined, conversationId: string, memberMessageId: string | null | undefined): boolean {
+  if (!memberMessageId) return false
+  const turn = narrowing?.turnOf(conversationId)
+  if (!turn?.readOnlyFor) return false
+  try { return turn.readOnlyFor(memberMessageId) } catch { return true }
 }

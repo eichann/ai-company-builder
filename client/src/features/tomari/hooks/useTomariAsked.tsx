@@ -7,11 +7,11 @@ import { useInterval } from '../../../shared/hooks/useInterval'
 import { useIpcEvent } from '../../../shared/hooks/useIpcEvent'
 import { useLatestRef } from '../../../shared/hooks/useLatestRef'
 import {
-  answerTomariAsked, clearTomariAsked, getHandedConsultations, getTomariAsked, observeTomariHandoff, readAskedRecordTitles, subscribeTomari, tomariCardAnswered, type TomariAskedReads, type TomariAskedWrites,
+  answerTomariAsked, askTomariSummary, clearTomariAsked, getHandedConsultations, getTomariAsked, observeTomariHandoff, readAskedRecordTitles, subscribeTomari, tomariCardAnswered, type TomariAskedReads, type TomariAskedWrites,
 } from '../api'
 import { TomariAskedPanel, TomariSinceLines } from '../components/TomariAskedPanel'
 import { TomariLineAbout } from '../components/TomariLineAbout'
-import { tomariLineRef } from '../../../../shared/tomari-handoff'
+import { tomariLineRef, tomariSummaryText } from '../../../../shared/tomari-handoff'
 
 interface Input {
   companyId: string | undefined
@@ -45,6 +45,17 @@ export interface TomariAsked {
   onCardAnswered: (cardId: string) => void
   /** Under an app line of とまり's conversation: what it is about, read now (`KeptConversation.appLineExtra`); null: nothing. */
   lineExtra: (messageId: string) => ReactNode
+  /** ［まとめを聞く］ pressed and allowed by main: the app's message for とまり's conversation to send (null: none waiting). */
+  summaryRequest: TomariSummaryRequest | null
+  takeSummaryRequest: () => void
+}
+
+/** ［まとめを聞く］'s message, for とまり's pinned conversation to send as its next turn (the chat's `appSend`). */
+export interface TomariSummaryRequest {
+  kind: 'appSend'
+  text: string
+  messageId: string
+  answer: (reply: unknown) => void
 }
 
 /** Today's status of the open consultations (the chat's store): read when it changes, outside React's props. */
@@ -54,6 +65,9 @@ export interface TomariLivePort {
 }
 
 const noSubscription = () => () => {}
+/** ［まとめを聞く］ and what is said when main did not allow it (already asked, not over, or the press not seen). */
+const TOMARI_SUMMARY_PRESS = 'まとめを聞く'
+const TOMARI_SUMMARY_REFUSED = 'いまはまとめを頼めませんでした（とまりが作業中か、送れませんでした）。少し待ってもう一度押してください。'
 const MINUTE = 60_000
 const noOpen = () => {}
 
@@ -182,16 +196,55 @@ export function useTomariAsked({ companyId, scope, shown, live, openConsultation
     }
     return map
   }, [rows])
+  // ［まとめを聞く］ (stage 1b): offered by main per group (once); the press asks main with its mark, then とまり's
+  // conversation sends the app's message main gave (a read-only turn: nothing is handed on or passed on there).
+  const [summaryRequest, setSummaryRequest] = useState<{ scope: string; value: TomariSummaryRequest } | null>(null)
+  const [summaryAsked, setSummaryAsked] = useState<ReadonlySet<string>>(new Set())
+  const [summarySaid, setSummarySaid] = useState<{ groupId: string; text: string } | null>(null)
+  const askSummary = useCallback(async (groupId: string, count: number) => {
+    if (!companyId || !view || !scope) return
+    const k = scope
+    setSummaryAsked(a => new Set(a).add(groupId))
+    const giveBack = () => {
+      if (onScreen.current !== k) return
+      setSummaryAsked(a => { const next = new Set(a); next.delete(groupId); return next })
+      setSummarySaid({ groupId, text: TOMARI_SUMMARY_REFUSED })
+    }
+    const answer = await askTomariSummary(companyId, view.conversationId, groupId, tomariSummaryText(count, groupId), writes)
+    if (onScreen.current !== k) return
+    if (!answer.ok) { giveBack(); return }
+    setSummarySaid(null)
+    // Not sent (とまり busy, or the send failed): the button comes back; a reply that came is the answer.
+    const reply = (r: unknown) => { if (!(r && typeof r === 'object' && (r as { ok?: unknown }).ok === true) && (r as { reason?: unknown } | null)?.reason !== 'stopped') giveBack() }
+    setSummaryRequest({ scope: k, value: { kind: 'appSend', text: answer.text, messageId: answer.messageId, answer: reply } })
+  }, [companyId, view, scope, writes, onScreen])
+  const summaries = view?.summaries
   const lineExtra = useCallback((messageId: string): ReactNode => {
     const ref = tomariLineRef(messageId)
     if (!ref) return null
     if (ref.kind === 'group') {
       const group = byId.get(`group-${ref.groupId}`)
-      return group ? <span data-line-name className="text-small text-text">{group.name}（{group.detail}）</span> : null
+      const count = summaries?.[ref.groupId]
+      const offered = !!count && !summaryAsked.has(ref.groupId)
+      const said = summarySaid?.groupId === ref.groupId ? summarySaid.text : null
+      if (!group && !offered && !said) return null
+      return (
+        <div data-tomari-line-group={ref.groupId} className="flex min-w-0 flex-wrap items-center gap-2">
+          {group && <span data-line-name className="min-w-0 truncate text-small text-text">{group.name}（{group.detail}）</span>}
+          {offered && (
+            <button type="button" data-line-summary onClick={() => void askSummary(ref.groupId, count)}
+              className="shrink-0 rounded-control px-1.5 py-0.5 text-small text-link hover:bg-surface-raised">［{TOMARI_SUMMARY_PRESS}］</button>
+          )}
+          {said && <span role="alert" className="text-caption font-normal text-danger-text">{said}</span>}
+        </div>
+      )
     }
     const row = byId.get(ref.requestId)
     return row ? <TomariLineAbout row={row} asks={ref.line === 'yourTurn'} onAnswer={onAnswer} onOpen={onOpen} /> : null
-  }, [byId, onAnswer, onOpen])
+  }, [byId, onAnswer, onOpen, summaries, summaryAsked, summarySaid, askSummary])
 
-  return { panel, since, started, nextYourTurn, onCardAnswered, summary, lineExtra }
+  const takeSummaryRequest = useCallback(() => setSummaryRequest(null), [])
+  const pendingSummary = summaryRequest && summaryRequest.scope === scope ? summaryRequest.value : null
+
+  return { panel, since, started, nextYourTurn, onCardAnswered, summary, lineExtra, summaryRequest: pendingSummary, takeSummaryRequest }
 }

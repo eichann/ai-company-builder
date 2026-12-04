@@ -27,7 +27,7 @@ const TOMARI = 'tomari-preview0000000000000000000000'
 const MIN = 60_000
 const now = Date.now()
 
-const seen = { answers: [] as Array<{ requestId: string; words: string; mark: string }>, marks: [] as Array<{ conversationId: string; text: string }>, cardsAnswered: [] as string[], observed: [] as Array<{ sessionId: string; state: string; kind?: string }>, cleared: [] as string[] }
+const seen = { summaries: [] as Array<{ groupId: string; mark: string }>, answers: [] as Array<{ requestId: string; words: string; mark: string }>, marks: [] as Array<{ conversationId: string; text: string }>, cardsAnswered: [] as string[], observed: [] as Array<{ sessionId: string; state: string; kind?: string }>, cleared: [] as string[] }
 ;(window as unknown as { __acbAsked: typeof seen }).__acbAsked = seen
 
 const handoff = (sessionId: string, status: NonNullable<TomariAskedItem['handoff']>['status'], lastMoveAt: number | null = null) => ({ sessionId, status, lastMoveAt })
@@ -50,7 +50,9 @@ let items: TomariAskedItem[] = [
   item({ id: 'card-c0', state: 'done', since: now - 20 * MIN, messageId: 'm-card0', cardName: '頼む案' }),
   item({ id: 'q-gone', state: 'done', since: now - 40 * MIN, handoff: handoff('s-gone', 'finished'), consultationFound: false }),
 ]
-const view = (): TomariAskedView => ({ conversationId: TOMARI, items, lastClosedAt: now - 14 * 60 * MIN })
+// ［まとめを聞く］ is offered for group `msg-g` (main's `summaries`) until main allowed it once.
+let summaries: Record<string, number> = { 'msg-g': 2 }
+const view = (): TomariAskedView => ({ conversationId: TOMARI, items, lastClosedAt: now - 14 * 60 * MIN, summaries })
 const changed = emitter<{ companyId: string }>()
 
 const summary = (id: string, title: string): ChatSessionSummary => ({ id, companyId: COMPANY, title, createdAt: new Date(now - 60 * MIN).toISOString(), updatedAt: new Date(now - MIN).toISOString(), messageCount: 2, preview: '', sent: true })
@@ -69,6 +71,12 @@ installElectronAPI({
     items = items.map(i => (i.id === requestId ? { ...i, relays: ['pending'] } : i))
     changed.emit({ companyId: COMPANY })
     return { ok: true, waiting: true }
+  },
+  askTomariSummary: async (_c, groupId, mark) => {
+    seen.summaries.push({ groupId, mark })
+    summaries = {}
+    changed.emit({ companyId: COMPANY })
+    return { ok: true, messageId: `ts-${groupId}`, text: '頼んだ2件（まとまり msg-g）の結果を読んで、1つの報告にまとめてください。' }
   },
   observeTomariHandoff: async (_c, sessionId, status) => { seen.observed.push({ sessionId, ...status }); return true },
   tomariCardAnswered: async (_c, cardId) => {
@@ -121,6 +129,9 @@ function Preview() {
         {/* What the chat draws under とまり's app lines (KeptConversation.appLineExtra), by the lines' ids. */}
         <div data-preview-line="yourTurn" className="px-3 pb-2">{pinned?.kept.appLineExtra('tl-q-prop-yourTurn-1700000000000')}</div>
         <div data-preview-line="finished" className="px-3 pb-2">{pinned?.kept.appLineExtra('tl-q-minutes-finished-1700000000000')}</div>
+        <div data-preview-line="group" className="px-3 pb-2">{pinned?.kept.appLineExtra('tl-msg-g-done')}</div>
+        {/* What the pinned conversation is asked to send (the chat's appSend for ［まとめを聞く］). */}
+        <p className="px-3 text-caption text-text-subtle">送る：<span id="pinned-request">{pinned?.request ? `${pinned.request.kind}:${'messageId' in pinned.request ? pinned.request.messageId : ''}:${pinned.request.text}` : ''}</span></p>
       </section>
       <section aria-label="AIへの相談" data-consultation-list className="w-[300px] shrink-0 rounded-card border border-[color:var(--color-border)] bg-surface">
         {pinned?.row({ active: false, onOpen: () => {} })}

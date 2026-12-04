@@ -12,7 +12,9 @@
 import type { TomariMessage } from '../../../shared/tomari-file'
 import { TOMARI_ID_RE } from '../../../shared/tomari-file'
 import { awaitingCardName, storedCardsAwaitingAnswer } from '../../../shared/app-card-kinds'
-import { tomariAskedItems, type TomariAskedView } from '../../../shared/tomari-asked'
+import { tomariAskedItems, type TomariAskedView, type TomariSummaryAsk } from '../../../shared/tomari-asked'
+import { tomariSummariesOffered, tomariSummaryMessageId, tomariSummaryText } from '../../../shared/tomari-handoff'
+import type { OwnWords } from '../../../shared/own-words'
 import { tomariMemberAskedToRemember, tomariMemoDueForDay, type TomariMemoReason } from '../../../shared/tomari-memo'
 import type { TomariMemberStore, TomariStore } from './store'
 
@@ -96,7 +98,29 @@ export function createTomariAsked(deps: TomariAskedDeps) {
         conversationId,
         items: tomariAskedItems(view.state, sessionId => deps.consultationTitle(companyId, sessionId), cardName),
         lastClosedAt: view.state.lastClosedAt,
+        summaries: tomariSummariesOffered(view.state.requests, new Set(view.messages.map(m => m.id))),
       }
+    },
+
+    /**
+     * ［まとめを聞く］ (stage 1b, D-O6): offered for the group now (its 「全部終わった」 line in, one finished, its message not
+     * in the conversation yet), and the member's real press (`redeem`: the press's mark for exactly the app's words, in とまり's
+     * conversation; used up whatever happens). The answer is the message the screen sends as とまり's next turn: the app's
+     * words (`appSent`, never the member's own), with the id that makes that turn read only.
+     */
+    async askSummary(companyId: string, groupId: string, redeem: (conversationId: string, text: string) => OwnWords | null): Promise<TomariSummaryAsk> {
+      if (!(await deps.shown(companyId).catch(() => false))) return { ok: false, reason: 'not-shown' }
+      const conversationId = deps.conversationIdOf(companyId)
+      const handle = deps.store.forSignedIn(companyId)
+      const view = handle?.read()
+      if (!handle || !view || !conversationId) return { ok: false, reason: 'not-shown' }
+      const count = tomariSummariesOffered(view.state.requests, new Set(view.messages.map(m => m.id)))[groupId]
+      const messageId = tomariSummaryMessageId(groupId)
+      if (!count || !messageId) return { ok: false, reason: 'not-offered' }
+      const text = tomariSummaryText(count, groupId)
+      if (!redeem(conversationId, text)) return { ok: false, reason: 'not-pressed' }
+      // Once: its message, sent with this id, ends the offer (the chat refuses a second message of that id).
+      return { ok: true, messageId, text }
     },
 
     /**

@@ -48,7 +48,7 @@ import { browserRequestForTurn, type BrowserRequestPlans } from '../../browser-r
 import { browserInspectForTurn, type BrowserBrowsePlans, type BrowserInspectPlans, type BrowserWorkPlans, type BrowserWritePlans } from '../../browser-request/inspect-tool'
 import type { BrowserSkillDraftPlans } from '../../browser-request/skill-draft-tool'
 import type { OutsideWorkWriteInput } from '../../../../shared/types/outside-works'
-import { narrowedConnection, turnToolsOf, type TurnNarrowing } from './narrowed-turn'
+import { narrowedConnection, narrowedReadOnly, turnToolsOf, type TurnNarrowing } from './narrowed-turn'
 
 export interface ChatServerConfigDeps {
   config: ConfigStore
@@ -233,7 +233,9 @@ export function createChatServerConfig(deps: ChatServerConfigDeps): ChatServerCo
       }
     },
     createRecordTools: async ({ companyId, conversationId, agent, actions, requireRun, memberTurn, renewExpired, companyRoot, department, companyScreen, largeContext, jobProposals, ownWords, memberMessageId, onAppCard }, signal) => {
-      const opened = await deps.records.openTurnFor(companyId, { conversationId, agent, scope: actions ? 'act' : 'read', ...(requireRun ? { requireRun } : {}), ...(memberTurn && actions ? { memberTurn } : {}), ...(renewExpired ? { renewExpired } : {}) })
+      // A turn that may only read (とまり's summing up): a read token, so nothing is written through it whatever is asked.
+      const readOnly = narrowedReadOnly(deps.narrowing, conversationId, memberMessageId)
+      const opened = await deps.records.openTurnFor(companyId, { conversationId, agent, scope: actions && !readOnly ? 'act' : 'read', ...(requireRun ? { requireRun } : {}), ...(memberTurn && actions && !readOnly ? { memberTurn } : {}), ...(renewExpired ? { renewExpired } : {}) })
       // No token: why, for the AI and the screen (records.md "When the record tools are missing").
       if ('missing' in opened) return { unavailable: opened.missing }
       const access = opened.access
@@ -243,7 +245,7 @@ export function createChatServerConfig(deps: ChatServerConfigDeps): ChatServerCo
       // A company without the shared folder: its folder is the member's own working folder (Drive's words say so).
       const workingFolder = !!companyRoot && deps.workingFolders?.has(companyRoot) === true
       const tools = toolsOf(conversationId)
-      const reads = deps.narrowing?.turnOf(conversationId)?.reads?.(companyId, { conversationId, ownWords: ownWords ?? null, memberMessageId: memberMessageId ?? null, ...(onAppCard ? { onAppCard } : {}) })
+      const reads = deps.narrowing?.turnOf(conversationId)?.reads?.(companyId, { conversationId, ownWords: ownWords ?? null, memberMessageId: memberMessageId ?? null, readOnly, ...(onAppCard ? { onAppCard } : {}) })
       const toolProviders = recordToolProviders(deps, { companyId, companyRoot: companyRoot ?? null, topicTask, conversationId, ...(onAppCard ? { onAppCard } : {}), workingFolder, tools, ...(reads ? { reads } : {}) })
       const onRecordChanged = deps.recordsChanged ? () => deps.recordsChanged?.(companyId) : undefined
       // A task the AI makes in a consultation without a topic becomes its topic (consultation-task.ts).
@@ -253,7 +255,7 @@ export function createChatServerConfig(deps: ChatServerConfigDeps): ChatServerCo
       }
       // A mail draft's PDFs are read here, in main, inside this consultation's company folder only.
       const readAttachment = companyRoot ? (file: string) => readMailAttachment(file, companyRoot) : undefined
-      return createRecordTools(access, signal, { tools, companyId, conversationId, department, companyScreen, largeContext, onRecordChanged, onRecordCreated, onAppCard, jobProposals, memberId: deps.memberId?.() ?? null, toolProviders, readMailAttachment: readAttachment,
+      return createRecordTools(access, signal, { tools, companyId, conversationId, department, companyScreen, largeContext, onRecordChanged, onRecordCreated, onAppCard, jobProposals: jobProposals && !readOnly, memberId: deps.memberId?.() ?? null, toolProviders, readMailAttachment: readAttachment,
         ...(deps.jobMinutesRead ? { onMinutesText: (recordId: string, text: string, docVersion: string | null) => deps.jobMinutesRead?.(conversationId, recordId, text, docVersion) } : {}) })
         .catch(error => ({ unavailable: missingReasonOf(error) }))
     },

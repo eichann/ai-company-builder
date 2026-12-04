@@ -6,7 +6,7 @@ import type { ChatSaveReceipt, ChatSession } from '../../../shared/chat-history'
 import type { TomariOpenResult, TomariScreenView } from '../../../shared/tomari-screen'
 import { topicRecordTitle, type ConsultationTopic } from '../../../shared/consultation-topics'
 import type { TomariCallKey } from '../../../shared/tomari-settings'
-import type { TomariAnswerResult, TomariAskedView, TomariLiveStatus } from '../../../shared/tomari-asked'
+import type { TomariAnswerResult, TomariSummaryAsk, TomariAskedView, TomariLiveStatus } from '../../../shared/tomari-asked'
 import type { TomariReviewResult, TomariReviewTarget } from '../../../shared/tomari-review'
 
 export type TomariReads = ElectronPort<'openTomari' | 'getTomariSession' | 'getTomariView' | 'onTomariChanged' | 'getConsultationTopics'>
@@ -79,7 +79,7 @@ export async function continueTomari(companyId: string, conversationId: string, 
 
 // 「頼んだこと」 above the inbox (piece T12, features/tomari/asked-ipc.ts): main window only, where とまり is shown.
 export type TomariAskedReads = ElectronPort<'getTomariAsked' | 'onTomariChanged' | 'getConsultationTopics' | 'getHandedConsultations'>
-export type TomariAskedWrites = ElectronPort<'markOwnWords' | 'answerTomariAsked' | 'tomariCardAnswered' | 'tomariClearAsked' | 'observeTomariHandoff'>
+export type TomariAskedWrites = ElectronPort<'markOwnWords' | 'answerTomariAsked' | 'askTomariSummary' | 'tomariCardAnswered' | 'tomariClearAsked' | 'observeTomariHandoff'>
 
 /** The member's 「頼んだこと」 in this company (null: とまり not shown, or not readable now). */
 export async function getTomariAsked(companyId: string, reads: TomariAskedReads = window.electronAPI): Promise<TomariAskedView | null> {
@@ -119,6 +119,18 @@ export async function answerTomariAsked(companyId: string, conversationId: strin
     if (!mark) return { ok: false, reason: 'not-pressed' }
     return await writes.answerTomariAsked(companyId, requestId, words, mark)
   } catch { return { ok: false, reason: 'failed' } }
+}
+
+/**
+ * ［まとめを聞く］ (stage 1b): a mark for exactly the app's words at this real press, in とまり's conversation, then main
+ * says whether the group may be summed up now and gives the message to send (the app's words, its id naming the group).
+ */
+export async function askTomariSummary(companyId: string, conversationId: string, groupId: string, text: string, writes: TomariAskedWrites = window.electronAPI): Promise<TomariSummaryAsk> {
+  try {
+    const mark = (await writes.markOwnWords(companyId, conversationId, text)).mark
+    if (!mark) return { ok: false, reason: 'not-pressed' }
+    return await writes.askTomariSummary(companyId, groupId, mark)
+  } catch { return { ok: false, reason: 'not-pressed' } }
 }
 
 /** Today's status (state and kind, no words) of a handed consultation open in a tab とまり did not start (main translates it). */

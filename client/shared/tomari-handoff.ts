@@ -169,6 +169,46 @@ export function tomariGroupsDue(requests: readonly Pick<TomariRequestEntry, 'mes
 }
 
 /**
+ * ［まとめを聞く］ (orchestrator design stage 1b, D-O6): the app's message that asks とまり to sum a group up. Its id names
+ * the group (`ts-<group>`), so the turn it starts is known as a summing-up one — read only: nothing is handed on, passed
+ * on or written there (the narrowed turn's `readOnlyFor`, refused where each tool runs). An id of this shape only ever
+ * narrows a turn, so nothing is gained by forging one.
+ */
+export function tomariSummaryMessageId(groupId: string): string | null {
+  const id = `ts-${groupId}`
+  return TOMARI_ID_RE.test(id) ? id : null
+}
+
+const SUMMARY_ID_RE = /^ts-([A-Za-z0-9_-]+)$/
+
+/** The group a summing-up message is for (null: not one). */
+export function tomariSummaryGroupOf(messageId: string | null | undefined): string | null {
+  return typeof messageId === 'string' ? SUMMARY_ID_RE.exec(messageId)?.[1] ?? null : null
+}
+
+/** The app's words of ［まとめを聞く］ (sent in the member's place, never their own words). */
+export function tomariSummaryText(count: number, groupId: string): string {
+  return `頼んだ${count}件（まとまり ${groupId}）の結果を読んで、1つの報告にまとめてください。`
+}
+
+/**
+ * The groups whose ［まとめを聞く］ is offered now: their 「全部終わった」 line is in, at least one finished, and their summing
+ * up was not asked yet (its message is not in the conversation): once per group. Count by group.
+ */
+export function tomariSummariesOffered(requests: readonly Pick<TomariRequestEntry, 'messageId' | 'handoff'>[], messageIds: ReadonlySet<string>): Record<string, number> {
+  const groups = new Map<string, TomariHandoffStatus[]>()
+  for (const r of requests) if (r.handoff && r.messageId) groups.set(r.messageId, [...(groups.get(r.messageId) ?? []), r.handoff.status])
+  const out: Record<string, number> = {}
+  for (const [groupId, statuses] of groups) {
+    const line = tomariGroupLineId(groupId)
+    const ask = tomariSummaryMessageId(groupId)
+    if (!line || !ask || !messageIds.has(line) || messageIds.has(ask) || !statuses.includes('finished')) continue
+    out[groupId] = statuses.length
+  }
+  return out
+}
+
+/**
  * What a handed consultation asks the member, from its stored history: the 「確認をお願いします」 it stopped on — the title
  * that consultation's AI gave its review request (the request's field, not a reply's text; still another AI's words, so
  * it is quoted as outside text wherever it goes). Null when its latest message asks nothing that is stored (a question

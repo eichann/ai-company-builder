@@ -113,14 +113,16 @@ const keys: TomariKeyReads = {
 }
 // T15: what the chat said of とまり being in front of the member (main holds its Mac notification meanwhile).
 const screen: TomariScreenPort = { setTomariOnScreen: async companyId => { calls.onScreen.push(companyId) } }
-// 「頼んだこと」 (T12), read again at every change of とまり as in the app (its lines' names come from it).
+// 「頼んだこと」 (T12) for the conversation's lines: group `msg-g`'s ［まとめを聞く］ offered, as main does, until its
+// message is in the conversation.
 const asked: { reads: TomariAskedReads; writes: TomariAskedWrites } = {
   reads: {
-    getTomariAsked: async () => ({ conversationId: ID, items: [], lastClosedAt: null }),
+    getTomariAsked: async () => ({ conversationId: ID, items: [], lastClosedAt: null, summaries: (session.messages.some(m => m.id === 'ts-msg-g') ? {} : { 'msg-g': 2 }) as Record<string, number> }),
     onTomariChanged: reads.onTomariChanged, getConsultationTopics: reads.getConsultationTopics, getHandedConsultations: async () => [],
   },
   writes: {
-    markOwnWords: async () => ({ mark: 'mark-preview' }),
+    markOwnWords: async () => ({ mark: 'mark-summary' }),
+    askTomariSummary: async (_c, groupId) => { return { ok: true, messageId: `ts-${groupId}`, text: '頼んだ2件（まとまり msg-g）の結果を読んで、1つの報告にまとめてください。' } },
     answerTomariAsked: async () => ({ ok: false, reason: 'failed' }), tomariCardAnswered: async () => true, tomariClearAsked: async () => true, observeTomariHandoff: async () => true,
   },
 }

@@ -18,7 +18,8 @@ import { createClaudeConnection, CLAUDE_READ_ONLY_TOOLS, type ClaudeConnectionCo
 import { createApiConnection } from '../electron/agents/anthropic-api'
 import { createCodexConnection } from '../electron/agents/codex'
 import type { AgentConnection } from '../electron/agents/connection'
-import { narrowedConnection, turnToolsOf } from '../electron/features/chat/narrowed-turn'
+import { TOMARI_READ_ONLY_TURN } from '../electron/features/tomari/handoff-tool'
+import { narrowedConnection, narrowedReadOnly, turnToolsOf, type TurnNarrowing } from '../electron/features/chat/narrowed-turn'
 import { tomariTurnNarrowing } from '../electron/features/tomari/turn'
 import { createChatServerConfig, type ChatServerConfigDeps } from '../electron/features/chat/server-config'
 import { actionToolSpecs, createRecordTools } from '../electron/records/tools'
@@ -372,4 +373,64 @@ test('tomari_requests_list: titles read again now, unreadable records only count
   // Nobody signed in (or the file unreadable): nothing.
   const none = createTomariTools({ store: { read: () => null }, consultationTitle: () => null }, 'co', access)
   assert.ok(JSON.parse(await none.execute('tomari_requests_list', {})).error)
+})
+
+test('［まとめを聞く］\'s turn only reads: a read token, no member turn, and the narrowed tools are told so; any other turn as before', async () => {
+  const seen: Array<{ scope: string; memberTurn?: boolean; readOnly?: boolean }> = []
+  const open = async (memberMessageId: string | null) => {
+    const { access } = fakeAccess()
+    const contexts: Array<{ readOnly: boolean }> = []
+    const own = tomariTurnNarrowing({ isTomari: id => id === TOMARI, isHanded: () => false, reads: () => [] })
+    const spy: TurnNarrowing = { turnOf: id => { const t = own.turnOf(id); return t && { ...t, reads: (c, context) => { contexts.push(context); return t.reads?.(c, context) ?? [] } } } }
+    const deps = {
+      narrowing: spy,
+      records: { openTurnFor: async (_c: string, opts: { scope: string; memberTurn?: boolean }) => { seen.push({ scope: opts.scope, ...(opts.memberTurn ? { memberTurn: true } : {}) }); return { access } } },
+      history: { get: () => undefined }, privateFolders: { readable: () => [] }, claudeCli: {}, shellEnv: {},
+    } as unknown as ChatServerConfigDeps
+    await createChatServerConfig(deps).createRecordTools!({ companyId: 'co', conversationId: TOMARI, agent: 'claude-code', actions: true, memberTurn: true, memberMessageId })
+    seen[seen.length - 1].readOnly = contexts[0]?.readOnly
+  }
+  await open('ts-msg-turn-1')
+  await open('msg-turn-1')
+  await open(null)
+  assert.deepEqual(seen, [
+    { scope: 'read', readOnly: true },
+    { scope: 'act', memberTurn: true, readOnly: false },
+    { scope: 'act', memberTurn: true, readOnly: false },
+  ])
+  // A narrowing that throws while asked counts as read only (narrower, never wider).
+  assert.equal(narrowedReadOnly({ turnOf: () => ({ tools: TOMARI_TOOLS, refusedFor: () => null, readOnlyFor: () => { throw new Error('x') } }) }, TOMARI, 'm1'), true)
+})
+
+test('［まとめを聞く］\'s turn as main wires it: とまり\'s own tools there refuse to hand on or pass on, and no card proposes asking or telling anyone', async () => {
+  const handedOff: string[] = []
+  const relayed: string[] = []
+  const wired = tomariTurnNarrowing({
+    isTomari: id => id === TOMARI, isHanded: () => false, reads: () => [],
+    handoff: { store: { forSignedIn: () => ({ read: () => null }) as never }, handoffs: { handOff: (_h, input) => { handedOff.push(input.requestId); return { ok: true, outcome: 'accepted', waiting: false, wait: null } } }, shown: async () => true },
+    relay: { relay: { forTurn: () => ({ tell: () => { relayed.push('x'); return { status: 'waiting', relayId: 'r1' } } }) } as never, store: { read: () => null }, consultationTitle: () => null },
+  })
+  const make = async (memberMessageId: string) => {
+    const { access } = fakeAccess()
+    const deps = {
+      narrowing: wired, records: { openTurnFor: async () => ({ access }) }, history: { get: () => undefined }, privateFolders: { readable: () => [] }, claudeCli: {}, shellEnv: {},
+    } as unknown as ChatServerConfigDeps
+    const made = await createChatServerConfig(deps).createRecordTools!({
+      companyId: 'co', conversationId: TOMARI, agent: 'claude-code', actions: true, memberTurn: true, memberMessageId,
+      ownWords: { kind: 'own-words', texts: ['見積もりの相談に、税込でと伝えて'] }, onAppCard: () => {},
+    })
+    assert.ok(made && !('unavailable' in made))
+    return made
+  }
+  const summing = await make('ts-msg-g')
+  const names = summing.specs.map(s => s.name)
+  assert.ok(!names.includes('records_propose_ask') && !names.includes('nudge_propose') && !names.includes('nudge_text_draft'), 'no card proposing to ask or tell anyone')
+  const handOff = JSON.parse(await summing.execute('tomari_hand_off', { title: 'A社', message: 'A社を調べて', folder: null }))
+  const tell = JSON.parse(await summing.execute('tomari_relay_tell', { consultationId: 'est', words: '税込で', naming: '見積もり' }))
+  assert.equal(handOff.error, TOMARI_READ_ONLY_TURN)
+  assert.equal(tell.error, TOMARI_READ_ONLY_TURN)
+  assert.deepEqual([handedOff, relayed], [[], []])
+  // An ordinary turn keeps them.
+  const ordinary = (await make('msg-1')).specs.map(s => s.name)
+  assert.ok(ordinary.includes('records_propose_ask') && ordinary.includes('tomari_hand_off'))
 })

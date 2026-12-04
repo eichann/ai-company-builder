@@ -273,3 +273,20 @@ test('「渡した仕事の今」: every turn starts with the open hand-offs, ti
   const second = w.turn('S1', 'm3')
   assert.doesNotMatch(second.text, /渡した仕事の今/)
 })
+
+test('［まとめを聞く］\'s turn is told every hand-off of its group, 済みました too; other turns only what is open', async () => {
+  const w = await world({ consultation: () => ({ title: 'A社の調べもの', messages: [] }) })
+  w.save([['m1', 'user', '2社を調べて']], { providerId: 'claude-code', id: 'S1' })
+  const h = w.store.forSignedIn('co1')!
+  for (const id of ['g-a', 'g-b']) {
+    assert.equal(h.putRequest({ id, askedAt: 5, messageId: 'msg-g', handoff: { sessionId: `conv-${id}`, status: 'finished', resultSeen: true, startedAt: 1, lastMoveAt: null }, records: [], unpressedCards: 0 }), true)
+  }
+  assert.doesNotMatch(w.turn('S1', 'm2').text, /渡した仕事の今/)
+  const summing = w.turn('S1', 'ts-msg-g').text
+  assert.match(summing, /g-a（まとまり msg-g）：済みました/)
+  assert.match(summing, /g-b（まとまり msg-g）：済みました/)
+  // Many newer hand-offs of other turns never push the group summed up out of the list: it comes first.
+  for (let i = 0; i < 25; i++) assert.equal(h.putRequest({ id: `other-${i}`, askedAt: 100 + i, messageId: 'msg-other', handoff: { sessionId: `conv-o${i}`, status: 'working', resultSeen: false, startedAt: 1, lastMoveAt: null }, records: [], unpressedCards: 0 }), true)
+  const crowded = w.turn('S1', 'ts-msg-g').text
+  assert.ok(crowded.indexOf('g-a（まとまり msg-g）') >= 0 && crowded.indexOf('g-a（まとまり msg-g）') < crowded.indexOf('other-'), 'the group first')
+})
