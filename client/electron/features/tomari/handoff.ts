@@ -6,8 +6,15 @@
 // - **Written before it starts.** A request is written to とまり's file as 「待っています」 (`queued`) before anything is
 //   asked of the window, and as `working` with the tab's conversation before the claim answers: no record, no start.
 //   The same request id again gives the same one (a second press, a turn run again): one consultation per request.
-// - **At most three at once, never two in one folder** (`tomariHandoffStarts`); the rest wait, a day at most
-//   (「始めませんでした」). The words to send stay in memory only: after a restart a waiting one did not start (T1).
+// - **At most four at once, never two in one folder** (`tomariHandoffStarts`); the rest wait, a day at most
+//   (「始めませんでした」), and the answer says why one waits. The words to send stay in memory only: after a restart a
+//   waiting one did not start (T1).
+// - **One consultation per 件, decided here** (orchestrator design 2026-12-04 §4 I4): `handOff` looks at the hand-offs
+//   it follows and at the consultations' list (the caller's snapshot) and writes and enqueues in the same synchronous
+//   step, so two calls about one 件 at the same time never both start (the tool no longer decides it across an await).
+// - **Giving up stops the work** (§5): a start whose AI never worked within 2 minutes is 「止まりました」, its running turn
+//   is stopped (`stopWork`, the stop the chat's own uses), and it keeps its slot for another 2 minutes — a late start
+//   (the PC woke up) is stopped again and never makes more than `running` work at once.
 // - **For whom it started.** Every write goes through the handle taken when the request came (`forSignedIn`); once the
 //   sign-in changed it refuses and this run stops following that request. A request left 'working' or 'queued' by a run
 //   or sign-in that is gone is read again as T1's restart rule says (`tomariAfterRestart`): it never goes on by itself.
@@ -17,13 +24,15 @@
 import { randomUUID } from 'crypto'
 import {
   TOMARI_HANDOFF_LIMITS, TOMARI_HANDOFF_LINE_WORDS, tomariHandoffAfter, tomariHandoffLine, tomariHandoffStarts,
-  type ConsultationStateNow, type TomariHandoffLive,
+  type ConsultationStateNow, type TomariHandoffLive, type TomariHandoffWait,
 } from '../../../shared/tomari-handoff'
 import { tomariAfterRestart, type TomariHandoffFacts } from '../../../shared/tomari-requests'
 import type { TomariHandoffEntry, TomariMessage, TomariRequestEntry } from '../../../shared/tomari-file'
 import { closeStopsTheAI } from '../../../shared/chat-windows'
 import { tomariHandedSession } from '../../../shared/tomari-asked'
+import type { ChatSessionSummary } from '../../../shared/chat-history'
 import type { HiddenStartOwner, HiddenStarts } from '../chat/hidden-starts'
+import { consultationsOfMatter } from './consultations-tool'
 import type { TomariMemberStore, TomariStore } from './store'
 
 export interface TomariHandoffsDeps {
@@ -38,6 +47,11 @@ export interface TomariHandoffsDeps {
   finished?: (handle: TomariMemberStore) => void
   /** Runs `tick` every `ms` while anything is followed (a timer); returns its stop. Absent = the owner calls `tick`. */
   every?: (ms: number, fn: () => void) => () => void
+  /**
+   * Stops the running turn of a consultation (the chat's stop, `chat-turns` `abort`): a start given up on whose AI
+   * begins late. Absent: nothing is stopped (the slot is still held while it is given up on).
+   */
+  stopWork?: (companyId: string, conversationId: string) => void
 }
 
 /** How often the queue's clock looks (claims not taken, starts that never worked, a day's wait). */
@@ -55,7 +69,31 @@ export interface TomariHandOff {
   topicRecordId?: string
 }
 
-export type TomariHandOffResult = { ok: true; waiting: boolean } | { ok: false; error: string }
+/**
+ * The 件 a hand-off is about, as the caller read it just before (I4): the record's origin lineage (the record first)
+ * and the consultations' list on this PC, taken in the same synchronous step as the call.
+ */
+export interface TomariHandOffMatter {
+  recordId: string
+  lineage: readonly string[]
+  /** A read of the lineage failed: finding nothing is then 「分からない」, not 「ない」. */
+  failed: boolean
+  consultations: readonly ChatSessionSummary[]
+}
+
+/**
+ * - `accepted`: written and in the queue (`waiting`: not started yet, `wait` why).
+ * - `alreadyHanded`: a hand-off about the same 件 is followed by this run (its request id); nothing new.
+ * - `existing`: the 件 has its consultation(s) on this PC; nothing new.
+ * - `unknown`: whether the 件 has one could not be told; nothing started.
+ * - `refused`: not written (another sign-in, a disk error).
+ */
+export type TomariHandOffResult =
+  | { ok: true; outcome: 'accepted'; waiting: boolean; wait: TomariHandoffWait | null }
+  | { ok: false; outcome: 'alreadyHanded'; requestId: string }
+  | { ok: false; outcome: 'existing'; consultations: ChatSessionSummary[] }
+  | { ok: false; outcome: 'unknown' }
+  | { ok: false; outcome: 'refused'; error: string }
 
 interface Job {
   requestId: string
@@ -66,7 +104,16 @@ interface Job {
   folder: string | null
   topicRecordId?: string
   queuedAt: number
-  phase: 'waiting' | 'offered' | 'open'
+  /**
+   * `givenUp`: its AI never worked within `startMs` — recorded 「止まりました」, its work stopped, and it holds its slot
+   * for another `startMs` (a late start is stopped again) before it is no longer followed.
+   */
+  phase: 'waiting' | 'offered' | 'open' | 'givenUp'
+  /** Why it waits (when `waiting`), as the queue last decided. */
+  wait: TomariHandoffWait | null
+  givenUpAt: number
+  /** The tab's conversation, once claimed. */
+  conversationId: string | null
   startId: string | null
   offeredAt: number
   openedAt: number
@@ -171,6 +218,7 @@ export function createTomariHandoffs(deps: TomariHandoffsDeps) {
         const message = job.message
         job.message = null
         job.phase = 'open'
+        job.conversationId = conversationId
         job.openedAt = now()
         job.live = { facts: working, sawWorking: false, last: null }
         return message
@@ -179,6 +227,7 @@ export function createTomariHandoffs(deps: TomariHandoffsDeps) {
       closed() {
         if (jobs.get(keyOf(job.handle, job.requestId)) !== job) return
         if (job.phase === 'offered') { job.phase = 'waiting'; job.startId = null; pump(); return }
+        if (job.phase === 'givenUp') { jobs.delete(keyOf(job.handle, job.requestId)); pump(); return }
         report(job, 'closed')
         jobs.delete(keyOf(job.handle, job.requestId))
         pump()
@@ -187,7 +236,17 @@ export function createTomariHandoffs(deps: TomariHandoffsDeps) {
   }
 
   function report(job: Job, status: ConsultationStateNow | 'closed'): void {
-    if (jobs.get(keyOf(job.handle, job.requestId)) !== job || job.phase !== 'open' || !job.live) return
+    if (jobs.get(keyOf(job.handle, job.requestId)) !== job) return
+    // Given up on: its record stays 「止まりました」; a late start is stopped (and holds its slot meanwhile).
+    if (job.phase === 'givenUp') {
+      if (status !== 'closed') {
+        if (job.live) job.live = { ...job.live, last: status }
+        if (status.state === 'working' || (status.state === 'needs-you' && closeStopsTheAI(status))) stopWorkOf(job)
+      }
+      pump()
+      return
+    }
+    if (job.phase !== 'open' || !job.live) return
     const before = job.live
     const after = tomariHandoffAfter(before, status)
     job.live = after
@@ -200,12 +259,26 @@ export function createTomariHandoffs(deps: TomariHandoffsDeps) {
   /**
    * A job's turn is under way: offered and not claimed yet, working, or waiting in the middle of its turn for an approval
    * or an answer (that turn goes on as soon as the member answers, without asking the queue again). It holds its slot
-   * and its folder. 「確認をお願いします」 comes after the turn ended: it holds neither.
+   * and its folder. 「確認をお願いします」 comes after the turn ended: it holds neither. One given up on holds both until it
+   * is no longer followed (a late start must not make one more at work than the limit).
    */
   function holdsSlot(job: Job): boolean {
-    if (job.phase === 'offered') return true
+    if (job.phase === 'offered' || job.phase === 'givenUp') return true
     if (job.phase !== 'open' || !job.live) return false
     return job.live.facts.status === 'working' || (job.live.facts.status === 'needsYou' && closeStopsTheAI(job.live.last ?? undefined))
+  }
+
+  /**
+   * A hand-off this run still follows for the person `handle` was taken for, about one of `recordIds` (memo 62): waiting,
+   * offered, started or just given up on — before the consultation's history has it, a second hand-off about the same 件
+   * must not start another one. Its request id, or null.
+   */
+  function followingAbout(handle: TomariMemberStore, recordIds: readonly string[]): string | null {
+    const ids = new Set(recordIds)
+    for (const job of jobs.values()) {
+      if (personOf(job.handle) === personOf(handle) && job.handle.companyId === handle.companyId && job.topicRecordId && ids.has(job.topicRecordId)) return job.requestId
+    }
+    return null
   }
 
   /** Starts what may start, and ends what waited a day; per person × company. */
@@ -222,7 +295,7 @@ export function createTomariHandoffs(deps: TomariHandoffsDeps) {
     for (const list of byPerson.values()) {
       const working = list.filter(holdsSlot)
       const waiting = list.filter(j => j.phase === 'waiting')
-      const { start, expired } = tomariHandoffStarts(waiting.map(j => ({ requestId: j.requestId, folder: j.folder, queuedAt: j.queuedAt })), working, t)
+      const { start, expired, waits } = tomariHandoffStarts(waiting.map(j => ({ requestId: j.requestId, folder: j.folder, queuedAt: j.queuedAt })), working, t)
       for (const job of waiting) {
         if (expired.includes(job.requestId)) {
           record(job, { status: 'notStarted', resultSeen: false }, { status: 'queued', resultSeen: false })
@@ -230,7 +303,9 @@ export function createTomariHandoffs(deps: TomariHandoffsDeps) {
         } else if (start.includes(job.requestId)) {
           const startId = deps.starts.start(ownerFor(job))
           // No main window to ask: it waits for the next turn of the queue.
-          if (startId) { job.phase = 'offered'; job.startId = startId; job.offeredAt = t }
+          if (startId) { job.phase = 'offered'; job.startId = startId; job.offeredAt = t; job.wait = null } else job.wait = 'noWindow'
+        } else {
+          job.wait = waits[job.requestId] ?? null
         }
       }
     }
@@ -239,26 +314,27 @@ export function createTomariHandoffs(deps: TomariHandoffsDeps) {
 
   return {
     /**
-     * A hand-off this run still follows for the person `handle` was taken for, about one of `recordIds` (memo 62): waiting,
-     * offered or started — before the consultation's history has it, a second hand-off about the same 件 must not start
-     * another one. Its request id, or null.
-     */
-    followingAbout(handle: TomariMemberStore, recordIds: readonly string[]): string | null {
-      const ids = new Set(recordIds)
-      for (const job of jobs.values()) {
-        if (personOf(job.handle) === personOf(handle) && job.handle.companyId === handle.companyId && job.topicRecordId && ids.has(job.topicRecordId)) return job.requestId
-      }
-      return null
-    },
-    /**
      * Hands a request to a new consultation for the person `handle` was taken for. Written as waiting first; started now
      * when a slot is free. The same request again gives the one it already has.
      */
-    handOff(handle: TomariMemberStore, input: TomariHandOff): TomariHandOffResult {
+    handOff(handle: TomariMemberStore, input: TomariHandOff, matter?: TomariHandOffMatter): TomariHandOffResult {
       const view = handle.read()
-      if (!view || view.readOnly) return { ok: false, error: NOT_WRITTEN }
+      if (!view || view.readOnly) return { ok: false, outcome: 'refused', error: NOT_WRITTEN }
       const known = view.state.requests.find(r => r.id === input.requestId)
-      if (known) return known.handoff ? { ok: true, waiting: known.handoff.status === 'queued' } : { ok: false, error: NOT_WRITTEN }
+      if (known) {
+        if (!known.handoff) return { ok: false, outcome: 'refused', error: NOT_WRITTEN }
+        const waiting = known.handoff.status === 'queued'
+        return { ok: true, outcome: 'accepted', waiting, wait: waiting ? followed(handle, input.requestId)?.wait ?? null : null }
+      }
+      // The 件 (I4), decided here with no await before the write below: one followed hand-off about it, else its
+      // consultation in the list; finding none after a failed read is not knowing.
+      if (matter) {
+        const handed = followingAbout(handle, matter.lineage)
+        if (handed) return { ok: false, outcome: 'alreadyHanded', requestId: handed }
+        const found = consultationsOfMatter(matter.consultations, matter.recordId, matter.lineage)
+        if (found.length > 0) return { ok: false, outcome: 'existing', consultations: found }
+        if (matter.failed) return { ok: false, outcome: 'unknown' }
+      }
       settleOrphans(handle)
       const t = now()
       const written = handle.putRequest({
@@ -266,15 +342,17 @@ export function createTomariHandoffs(deps: TomariHandoffsDeps) {
         // The consultation does not exist yet: a fresh id until the tab claims with its own.
         handoff: { sessionId: newId(), status: 'queued', resultSeen: false, startedAt: t, lastMoveAt: null },
       })
-      if (!written) return { ok: false, error: NOT_WRITTEN }
+      if (!written) return { ok: false, outcome: 'refused', error: NOT_WRITTEN }
+      const topicRecordId = matter ? matter.recordId : input.topicRecordId
       const job: Job = {
         requestId: input.requestId, handle, title: input.title, message: input.message, folder: input.folder,
-        ...(input.topicRecordId ? { topicRecordId: input.topicRecordId } : {}),
-        queuedAt: t, phase: 'waiting', startId: null, offeredAt: 0, openedAt: 0, live: null, lastWriteAt: t,
+        ...(topicRecordId ? { topicRecordId } : {}),
+        queuedAt: t, phase: 'waiting', wait: null, givenUpAt: 0, conversationId: null, startId: null, offeredAt: 0, openedAt: 0, live: null, lastWriteAt: t,
       }
       jobs.set(keyOf(handle, input.requestId), job)
       pump()
-      return { ok: true, waiting: job.phase !== 'offered' }
+      const waiting = job.phase !== 'offered'
+      return { ok: true, outcome: 'accepted', waiting, wait: waiting ? job.wait : null }
     },
 
     /**
@@ -321,14 +399,35 @@ export function createTomariHandoffs(deps: TomariHandoffsDeps) {
         job.phase = 'waiting'
         job.startId = null
       } else if (job.phase === 'open' && job.live && !job.live.sawWorking && job.live.facts.status === 'working' && t - job.openedAt >= TOMARI_HANDOFF_LIMITS.startMs) {
-        // Given up on, like 「AI の番」's start: stopped, and no longer followed (a late start would not hold a slot).
+        // Given up on, like 「AI の番」's start: stopped, its work stopped too, and its slot held a while longer.
         const before = job.live.facts
-        if (!record(job, { status: 'failed', resultSeen: before.resultSeen }, before)) log.warn('[tomari] a handoff that never started could not be recorded')
+        stopWorkOf(job)
+        if (!record(job, { status: 'failed', resultSeen: before.resultSeen }, before)) {
+          // Not followed any more (its sign-in went): its work was stopped all the same.
+          log.warn('[tomari] a handoff that never started could not be recorded')
+          if (job.startId) deps.starts.forget(job.startId)
+          continue
+        }
+        job.phase = 'givenUp'
+        job.givenUpAt = t
+      } else if (job.phase === 'givenUp' && t - job.givenUpAt >= TOMARI_HANDOFF_LIMITS.startMs && !lateWorking(job)) {
+        // Long enough: what its consultation does now is the member's (they may go on in it themselves).
         if (job.startId) deps.starts.forget(job.startId)
         stopFollowing(job)
       }
     }
     pump()
+  }
+
+  /** A given-up start whose AI reports working (a late start), stopped and not known to have stopped yet. */
+  function lateWorking(job: Job): boolean {
+    const last = job.live?.last
+    return !!last && (last.state === 'working' || (last.state === 'needs-you' && closeStopsTheAI(last)))
+  }
+
+  function stopWorkOf(job: Job): void {
+    if (!job.conversationId || !deps.stopWork) return
+    try { deps.stopWork(job.handle.companyId, job.conversationId) } catch { log.warn('[tomari] a handoff\'s work could not be stopped') }
   }
 }
 
