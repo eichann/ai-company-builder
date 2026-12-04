@@ -82,6 +82,21 @@ describe('API キー', () => {
     expect(calls.some((c) => c.url.includes('/broker'))).toBe(false)
   })
 
+  it('a key a connector uses says so and leads to that connector (by the install\'s key id); a key no connector uses says nothing', async () => {
+    const hub: BrokerKeySummary = { ...stored, id: 'k_hub', service: 'hubspot', displayName: '営業の HubSpot', destinations: { hosts: ['api.hubapi.com'], pathPrefixes: [], models: [] } }
+    const install = { version: '0.3.0', enabled: true, keyId: 'k_hub', mappingVersion: 0, connectionId: 'c1', accountId: null, managedSince: null, updatedAt: '2026-10-31T00:00:00.000Z', updatedBy: 'u_owner', problem: null }
+    const connector = { id: 'hubspot', label: '顧客管理', version: '0.3.0', kind: 'official', role: 'connector', description: null, service: 'hubspot', host: 'api.hubapi.com', scopes: [], operationScopes: {}, types: [], operations: [], fingerprint: 'f', stopped: false, connector: null }
+    stubApi(ownerCapabilities, {
+      [`GET ${base}/broker`]: { body: ok({ ...view, keys: [stored, hub] }) },
+      [`GET ${base}/plugins`]: { body: ok({ plugins: [{ id: 'hubspot', versions: [connector], install }] }) },
+    })
+    renderInCompany(<ApiKeysPage />)
+    const row = await screen.findByRole('listitem', { name: '営業の HubSpot' })
+    expect(await within(row).findByText(/つなぎ先「顧客管理」で使っています/)).toBeInTheDocument()
+    expect(within(row).getByRole('link', { name: '開く' })).toHaveAttribute('href', '/companies/co_123/integrations/hubspot')
+    expect(within(screen.getByRole('listitem', { name: '営業用 Gemini' })).queryByText(/で使っています/)).toBeNull()
+  })
+
   it('a key is sent once, in a password field, and the page shows only its last 4 afterwards', async () => {
     const calls = stubApi(ownerCapabilities, {
       [`POST ${base}/broker/keys`]: () => ({ body: ok({ ...view, keys: [stored] }) }),

@@ -46,6 +46,7 @@ export function KeyForm({
   busy,
   onSubmit,
   onCancel,
+  fixedService,
 }: {
   view: BrokerView
   members: Member[]
@@ -54,12 +55,17 @@ export function KeyForm({
   busy: boolean
   onSubmit: (values: KeyFormValues) => void
   onCancel: () => void
+  /**
+   * Registering for one connector (its page's 「鍵を登録する」): the service and where the key goes are the
+   * connector's declaration — shown, never chosen. The server checks them as for any company key.
+   */
+  fixedService?: { service: string; label: string; host: string }
 }) {
   const id = useId()
   const services: BrokerServiceView[] = view.services
   const [serviceChoice, setServiceChoice] = useState(editing ? editing.service : services[0]?.service ?? OTHER)
   const [customService, setCustomService] = useState('')
-  const service = serviceChoice === OTHER ? customService.trim() : serviceChoice
+  const service = fixedService ? fixedService.service : serviceChoice === OTHER ? customService.trim() : serviceChoice
   const known = services.find((s) => s.service === service)
   /** A registered service (K9): its keys go to its one host, nowhere else. */
   const relay = known?.relay ?? null
@@ -70,7 +76,7 @@ export function KeyForm({
    * that keeps what an earlier choice put there. The server refuses anything
    * else; null = typed hosts (a service the server does not know).
    */
-  const fixedHosts: readonly string[] | null = relay ? [relay.host] : known?.builtin ? known.defaultHosts : null
+  const fixedHosts: readonly string[] | null = relay ? [relay.host] : known?.builtin ? known.defaultHosts : fixedService ? [fixedService.host] : null
   const [displayName, setDisplayName] = useState(editing?.displayName ?? '')
   const [secret, setSecret] = useState('')
   const [hosts, setHosts] = useState(fixedHosts ? '' : (editing?.destinations.hosts ?? []).join('\n'))
@@ -131,7 +137,7 @@ export function KeyForm({
   return (
     <form onSubmit={submit} className="grid gap-5">
       <DialogHeader>
-        <DialogTitle>{editing ? 'API キーの設定を変更' : '会社の API キーを登録'}</DialogTitle>
+        <DialogTitle>{editing ? 'API キーの設定を変更' : fixedService ? `「${fixedService.label}」の鍵を登録` : '会社の API キーを登録'}</DialogTitle>
         <DialogDescription>
           キーはサーバーで暗号化して保管し、登録したあとは誰にも（管理者にも）表示されません。AI には短い時間だけ使える通行証が渡されます。
         </DialogDescription>
@@ -140,6 +146,9 @@ export function KeyForm({
       <div className="grid gap-2 sm:grid-cols-2">
         <div className="grid gap-2">
           <Label htmlFor={`${id}-service`}>サービス</Label>
+          {fixedService ? (
+            <Input id={`${id}-service`} readOnly value={fixedService.label} />
+          ) : (<>
           <select
             id={`${id}-service`}
             className="h-9 rounded-md border bg-transparent px-2 text-sm"
@@ -157,6 +166,7 @@ export function KeyForm({
           {serviceChoice === OTHER && (
             <Input aria-label="サービス名" placeholder="例: my-crm" value={customService} onChange={(e) => setCustomService(e.target.value)} />
           )}
+          </>)}
         </div>
         <div className="grid gap-2">
           <Label htmlFor={`${id}-name`}>名前</Label>
@@ -183,7 +193,9 @@ export function KeyForm({
         <legend className="mb-1 text-sm font-medium">送ってよい宛先</legend>
         <Textarea aria-label="送ってよいホスト" className="min-h-16 font-mono" readOnly={!!fixedHosts} value={hostsText} onChange={(e) => setHosts(e.target.value)} />
         <p className="text-xs text-muted-foreground">
-          {relay
+          {fixedService && !relay && !known?.builtin
+            ? `このつなぎ先の送り先 ${fixedService.host} に決まっています。`
+            : relay
             ? `このサービスの送り先は、登録したときの ${relay.host} に決まっています（「登録したサービス」で変えられます）。`
             : fixedHosts
               ? `このサービスの送り先は ${fixedHosts.join('、')} に決まっています。`

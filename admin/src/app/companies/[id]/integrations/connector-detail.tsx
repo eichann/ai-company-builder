@@ -6,6 +6,7 @@
 // relay (`requiresReadScope`; a contract-3 connector has no readers) —, on / off and the history. It
 // knows no business: their settings are on 「業務」.
 import { useEffect, useState } from 'react'
+import Link from 'next/link'
 import { useRouter } from 'next/navigation'
 import { toast } from 'sonner'
 import { PlugsConnected } from '@phosphor-icons/react'
@@ -16,17 +17,23 @@ import { DetailTitle, OwnersOnly, PluginHistory, StatusBadge, explain, isBusines
 import { Button } from '@/components/ui/button'
 import { Callout } from '@/components/ui/callout'
 import { Card, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
+import { Dialog, DialogContent } from '@/components/ui/dialog'
+import { KeyForm, createBody, type KeyFormValues } from '@/components/key-broker/key-form'
+import { ReplaceForm } from '@/components/key-broker/replace-form'
 import { companiesApi, departmentsApi, keyBrokerApi, pluginsApi, type BrokerView, type Department, type Member, type PluginDetail, type PluginListItem } from '@/lib/api'
 import { useCompany } from '@/lib/company-context'
 import { PROBLEM_TEXT } from '@/lib/integrations'
+import { CHECK_RESULT_TEXT } from '@/lib/key-broker'
 import { useQuery } from '@/lib/use-query'
 import { ReadScopeSection } from './read-scope'
 
 export const INTEGRATIONS_TITLE = 'つなぎ先'
 
-export function ConnectorDetail({ item, broker, nameOf, onChanged, departments, members }: {
+export function ConnectorDetail({ item, broker, onBrokerChanged, nameOf, onChanged, departments, members }: {
   item: PluginListItem
   broker: BrokerView | null
+  /** The key broker's whole view after a key was registered, replaced, stopped or resumed here. */
+  onBrokerChanged: (view: BrokerView) => void
   nameOf: (id: string) => string
   onChanged: () => void
   departments: Department[]
@@ -48,6 +55,41 @@ export function ConnectorDetail({ item, broker, nameOf, onChanged, departments, 
   const readers = pkg?.requiresReadScope !== false
   const [version, setVersion] = useState<string>(install?.version ?? latest?.version ?? '')
   const [keyId, setKeyId] = useState<string>(install?.keyId ?? '')
+  const [keyDialog, setKeyDialog] = useState<'create' | 'replace' | null>(null)
+  /** The key registered here just now (by the answer's `createdKeyId`, never guessed from the list). */
+  const [registered, setRegistered] = useState<string | null>(null)
+  // The one key this connector uses (`install.keyId`), even when the service has others.
+  const inUse = install?.keyId ? broker?.keys.find((k) => k.id === install.keyId) ?? null : null
+
+  /** A change of the company's keys made here; the answer is the key broker's whole view. */
+  const runKey = async (label: string, fn: () => Promise<BrokerView>): Promise<BrokerView | null> => {
+    setBusy(true)
+    try {
+      const next = await fn()
+      onBrokerChanged(next)
+      if (next.check && next.check.result !== 'valid') toast.warning(label, { description: CHECK_RESULT_TEXT[next.check.result] })
+      else toast.success(label)
+      setKeyDialog(null)
+      // A stopped or resumed key changes whether the connector can run: read its state again.
+      detail.reload()
+      onChanged()
+      return next
+    } catch (err) {
+      toast.error('保存できませんでした', { description: explain(err) })
+      return null
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  const registerKey = async (values: KeyFormValues) => {
+    const next = await runKey('鍵を登録しました', () => keyBrokerApi.create(companyId, createBody(values)))
+    // Chosen, not saved: 「保存」 stays the person's (an older server answers no id: nothing is chosen).
+    if (next?.createdKeyId) {
+      setKeyId(next.createdKeyId)
+      setRegistered(next.createdKeyId)
+    }
+  }
 
   /** Run a change whose answer is the whole detail. Resolves whether it was saved. */
   const run = async (label: string, fn: () => Promise<PluginDetail>): Promise<boolean> => {
@@ -112,9 +154,31 @@ export function ConnectorDetail({ item, broker, nameOf, onChanged, departments, 
               {install ? '保存' : '使い始める'}
             </Button>
           </div>
-          {keys.length === 0 && pkg && (
-            <p className="text-small text-muted-foreground">この送り先の会社の鍵がまだありません。「API キー」で登録してください（鍵の中身はここには表示されません）。</p>
+          {registered !== null && keyId === registered && install?.keyId !== registered && (
+            <p role="status" className="text-body">登録した鍵を選びました。［{install ? '保存' : '使い始める'}］を押すと、このつなぎ先で使います。</p>
           )}
+          {keys.length === 0 && pkg && (
+            <p className="text-small text-muted-foreground">この送り先の会社の鍵がまだありません。ここで登録できます（鍵の中身は、登録したあと誰にも表示されません）。</p>
+          )}
+          {inUse && (
+            <div className="flex flex-wrap items-center gap-2 text-body" aria-label="使っている鍵">
+              <span>使っている鍵：{inUse.displayName}（末尾 {inUse.last4}）{inUse.status === 'active' ? '' : '・止めています'}</span>
+              <Button variant="outline" size="sm" disabled={busy || !broker?.status.enabled} onClick={() => setKeyDialog('replace')}>鍵の中身を入れ替える</Button>
+              <Button variant="outline" size="sm" disabled={busy}
+                onClick={() => runKey(inUse.status === 'active' ? '鍵を止めました' : '鍵を再開しました',
+                  () => keyBrokerApi.update(companyId, inUse.id, { status: inUse.status === 'active' ? 'disabled' : 'active' }))}>
+                {inUse.status === 'active' ? '鍵を止める' : '鍵を再開する'}
+              </Button>
+            </div>
+          )}
+          <div className="flex flex-wrap items-center gap-3">
+            {pkg?.service && (
+              <Button variant="outline" size="sm" disabled={busy || !broker?.status.enabled} onClick={() => setKeyDialog('create')}>鍵を登録する</Button>
+            )}
+            <Link href={`/companies/${encodeURIComponent(companyId)}/advanced/ai-safety/keys`} className="text-small text-muted-foreground underline underline-offset-4">
+              ほかの鍵の設定は「詳しい設定 › API キー」
+            </Link>
+          </div>
         </section>
 
         {install && d && readers && (
@@ -151,6 +215,22 @@ export function ConnectorDetail({ item, broker, nameOf, onChanged, departments, 
         {detail.error && !d ? <ErrorState error={detail.error} onRetry={detail.reload} /> : null}
       </div>
 
+      <Dialog open={keyDialog === 'create'} onOpenChange={(o) => !o && setKeyDialog(null)}>
+        <DialogContent size="lg">
+          {keyDialog === 'create' && broker && pkg && (
+            <KeyForm view={broker} members={members} busy={busy} onSubmit={registerKey} onCancel={() => setKeyDialog(null)}
+              fixedService={{ service: pkg.service, label: labelOf(current), host: pkg.host }} />
+          )}
+        </DialogContent>
+      </Dialog>
+      <Dialog open={keyDialog === 'replace'} onOpenChange={(o) => !o && setKeyDialog(null)}>
+        <DialogContent>
+          {keyDialog === 'replace' && inUse && (
+            <ReplaceForm k={inUse} busy={busy} onCancel={() => setKeyDialog(null)}
+              onSubmit={(secret) => runKey('鍵の中身を入れ替えました', () => keyBrokerApi.replaceSecret(companyId, inUse.id, secret))} />
+          )}
+        </DialogContent>
+      </Dialog>
       <ConfirmDialog
         open={confirmOff}
         onOpenChange={setConfirmOff}
@@ -193,7 +273,7 @@ export function ConnectorDetailPage({ pluginId }: { pluginId: string }) {
         <EmptyState icon={PlugsConnected} title="このつなぎ先は見つかりません" description="「つなぎ先」の一覧から選んでください。" />
       ) : (
         <div className="pb-6">
-          <ConnectorDetail item={item} broker={broker.data ?? null} nameOf={memberName(members.data)} onChanged={list.reload}
+          <ConnectorDetail item={item} broker={broker.data ?? null} onBrokerChanged={(v) => broker.setData(() => v)} nameOf={memberName(members.data)} onChanged={list.reload}
             departments={departments.data ?? []} members={members.data ?? []} />
         </div>
       )}

@@ -413,6 +413,95 @@ describe('業務 and つなぎ先 in two places (管理画面の整理 段1)', (
   })
 })
 
+describe('a connector\'s own key, on its page (管理画面の整理 段2)', () => {
+  const k2 = { ...key, id: 'k2', displayName: 'つなぎ先から登録', last4: 'ABCD' }
+  const other = { ...key, id: 'k3', displayName: '同じサービスの別の鍵', last4: 'WXYZ' }
+
+  it('registers with the connector\'s service and host only, chooses exactly the key the answer names, and saves only when asked', async () => {
+    const posts: Call[] = []
+    const calls = stubApi(ownerCapabilities, {
+      [`POST ${base}/broker/keys`]: (call) => {
+        posts.push(call)
+        // Another key of the same service registered meanwhile comes first in the list: the id, not the list, decides.
+        return { body: ok({ ...broker(false), keys: [other, key, k2], createdKeyId: 'k2' }) }
+      },
+      [`PUT ${base}/plugins/hubspot`]: (call) => ({ body: ok({ ...detail, plugin: { ...item, install: { ...item.install!, keyId: (call.body as { keyId: string }).keyId } } }) }),
+    })
+    renderInCompany(<ConnectorDetailPage pluginId="hubspot" />)
+    await userEvent.click(await screen.findByRole('button', { name: '鍵を登録する' }))
+    const dialog = await screen.findByRole('dialog')
+    expect(within(dialog).getByText('「HubSpot」の鍵を登録')).toBeInTheDocument()
+    expect(within(dialog).getByLabelText('サービス')).toHaveValue('HubSpot')
+    expect(within(dialog).queryByRole('option', { name: 'その他（名前を入力）' })).toBeNull()
+    await userEvent.type(within(dialog).getByLabelText('名前'), 'つなぎ先から登録')
+    await userEvent.type(within(dialog).getByLabelText('キー'), 'pat-fake-NOT-REAL-from-connector-ABCD')
+    expect(within(dialog).getByLabelText('キー')).toHaveAttribute('type', 'password')
+    await userEvent.click(within(dialog).getByRole('button', { name: '登録' }))
+    await waitFor(() => expect(posts).toHaveLength(1))
+    expect(posts[0].body).toMatchObject({ service: 'hubspot', displayName: 'つなぎ先から登録', destinations: { hosts: ['api.hubapi.com'] } })
+    await waitFor(() => expect(screen.getByRole('combobox', { name: '鍵' })).toHaveValue('k2'))
+    expect(screen.getByText('登録した鍵を選びました。［保存］を押すと、このつなぎ先で使います。')).toBeInTheDocument()
+    expect(calls.some((c) => c.method === 'PUT' && c.url.endsWith('/plugins/hubspot'))).toBe(false)
+    await userEvent.click(screen.getByRole('button', { name: '保存' }))
+    await waitFor(() => expect(calls.find((c) => c.method === 'PUT' && c.url.endsWith('/plugins/hubspot'))?.body).toMatchObject({ keyId: 'k2' }))
+  })
+
+  it('an answer without the new key\'s id (an older server) chooses nothing', async () => {
+    stubApi(ownerCapabilities, { [`POST ${base}/broker/keys`]: { body: ok({ ...broker(false), keys: [k2, key] }) } })
+    renderInCompany(<ConnectorDetailPage pluginId="hubspot" />)
+    await userEvent.click(await screen.findByRole('button', { name: '鍵を登録する' }))
+    const dialog = await screen.findByRole('dialog')
+    await userEvent.type(within(dialog).getByLabelText('名前'), 'つなぎ先から登録')
+    await userEvent.type(within(dialog).getByLabelText('キー'), 'pat-fake-NOT-REAL-from-connector-ABCD')
+    await userEvent.click(within(dialog).getByRole('button', { name: '登録' }))
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+    expect(screen.getByRole('combobox', { name: '鍵' })).toHaveValue('k1')
+    expect(screen.queryByText(/登録した鍵を選びました/)).toBeNull()
+  })
+
+  it('a service the console does not know (a contract-3 connector): the key goes only to the connector\'s host', async () => {
+    const portal = { ...pkg, id: 'sample-portal', label: '見本のポータル', service: 'sample-portal', host: 'portal.sample.example', requiresReadScope: false }
+    const portalItem: PluginListItem = { ...item, id: 'sample-portal', versions: [portal], install: { ...item.install!, keyId: null } }
+    const posts: Call[] = []
+    stubApi(ownerCapabilities, {
+      [`GET ${base}/plugins/sample-portal`]: { body: ok({ ...detail, plugin: portalItem }) },
+      [`POST ${base}/broker/keys`]: (call) => { posts.push(call); return { body: ok({ ...broker(false), createdKeyId: 'k9' }) } },
+    }, false, [portalItem])
+    renderInCompany(<ConnectorDetailPage pluginId="sample-portal" />)
+    await userEvent.click(await screen.findByRole('button', { name: '鍵を登録する' }))
+    const dialog = await screen.findByRole('dialog')
+    expect(within(dialog).getByLabelText('送ってよいホスト')).toHaveValue('portal.sample.example')
+    expect(within(dialog).getByLabelText('送ってよいホスト')).toHaveAttribute('readonly')
+    await userEvent.type(within(dialog).getByLabelText('名前'), 'ポータル')
+    await userEvent.type(within(dialog).getByLabelText('キー'), 'pat-fake-NOT-REAL-portal-0000')
+    await userEvent.click(within(dialog).getByRole('button', { name: '登録' }))
+    await waitFor(() => expect(posts).toHaveLength(1))
+    expect(posts[0].body).toMatchObject({ service: 'sample-portal', destinations: { hosts: ['portal.sample.example'] } })
+  })
+
+  it('the key in use: its value replaced (password field, sent once) and stopped / resumed by its id', async () => {
+    // Another key of the same service is listed first: only the one the install names is touched.
+    const calls = stubApi(ownerCapabilities, {
+      [`GET ${base}/broker`]: { body: ok({ ...broker(false), keys: [other, key] }) },
+      [`PUT ${base}/broker/keys/k1/secret`]: { body: ok({ ...broker(false), keys: [other, key] }) },
+      [`PATCH ${base}/broker/keys/k1`]: { body: ok({ ...broker(false), keys: [other, { ...key, status: 'disabled' }] }) },
+    })
+    renderInCompany(<ConnectorDetailPage pluginId="hubspot" />)
+    const inUse = await screen.findByLabelText('使っている鍵')
+    expect(within(inUse).getByText(`使っている鍵：営業の HubSpot（末尾 ${SECRET.slice(-4)}）`)).toBeInTheDocument()
+    await userEvent.click(within(inUse).getByRole('button', { name: '鍵の中身を入れ替える' }))
+    const dialog = await screen.findByRole('dialog')
+    expect(within(dialog).getByLabelText('新しいキー')).toHaveAttribute('type', 'password')
+    await userEvent.type(within(dialog).getByLabelText('新しいキー'), 'pat-fake-NOT-REAL-replaced-1111')
+    await userEvent.click(within(dialog).getByRole('button', { name: '差し替える' }))
+    await waitFor(() => expect(calls.find((c) => c.method === 'PUT' && c.url.endsWith('/broker/keys/k1/secret'))?.body).toEqual({ secret: 'pat-fake-NOT-REAL-replaced-1111' }))
+    await userEvent.click(within(await screen.findByLabelText('使っている鍵')).getByRole('button', { name: '鍵を止める' }))
+    await waitFor(() => expect(calls.find((c) => c.method === 'PATCH')?.body).toEqual({ status: 'disabled' }))
+    expect(await screen.findByRole('button', { name: '鍵を再開する' })).toBeInTheDocument()
+    expect(document.body.textContent).not.toContain('pat-fake-NOT-REAL-replaced-1111')
+  })
+})
+
 describe('役割 of a business (plan C3)', () => {
   const roles = (userIds: string[]) => ok({
     pluginId: 'corporate-sales', label: '法人営業',

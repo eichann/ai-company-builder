@@ -1891,6 +1891,13 @@ The server gate is the pair business plugin × operation, and inside a step's ru
   connectors' list says once that the businesses moved (「業務を開く」). 「読める人」 shows only when the server's
   `requiresReadScope` is not false. Shared parts: `admin/src/components/plugins/plugin-parts.tsx`. Menu: 業務 just above
   つなぎ先, owners / admins only. Tests: `admin/tests/integrations.test.tsx` 「業務 and つなぎ先 in two places」 (mutation-checked).
+- **A connector's key on its page** (段2, owner decision D3): 「鍵を登録する」 is the same `KeyForm` and `POST /broker/keys`
+  with the service and host fixed to the connector's (`fixedService`; a built-in or registered service keeps its own
+  hosts); the answer's `createdKeyId` is chosen in 「鍵」 — never guessed from the list; nothing chosen without it — and
+  saving (`PUT /plugins/:id`) stays the admin's press. The key in use (`install.keyId`, the one key even when the service
+  has others): 「鍵の中身を入れ替える」 (`PUT …/secret`, `ReplaceForm`) and 「鍵を止める／再開する」 (`PATCH { status }`).
+  「API キー」 stays the list of every key; a company key a connector uses says 「つなぎ先「X」で使っています」 with a link.
+  Tests: `admin/tests/integrations.test.tsx` 「a connector's own key」, `admin/tests/key-broker.test.tsx` (mutation-checked).
 
 - Owner/admin only (menus `business` and `integrations`; others see the lock and load nothing). Per package:
   version and company key (the key by its name and last 4 from `GET /broker`; never a value),
