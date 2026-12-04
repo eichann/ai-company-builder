@@ -195,6 +195,10 @@ export function BusinessDetail({ item, connector, nameOf, onChanged, members }: 
       actions={uses && connector && install?.problem !== 'connector-missing'
         ? <Button asChild variant="outline" size="sm"><Link href={connectorHref}>つなぎ先を開く</Link></Button> : undefined}>
       {pkg?.stopped && <Callout variant="paused" role="status">運用担当者が全社で止めています。止めている間は何も送りません。</Callout>}
+      {/* What stops it beyond its connector (a changed package, a mapping no longer valid…), on every tab, enabled or not. */}
+      {install?.problem && install.problem !== 'off' && !CONNECTOR_PROBLEMS.includes(install.problem) && (
+        <Callout variant="warning" role="status" data-business-problem={install.problem}>いまは動いていません：{PROBLEM_TEXT[install.problem]}</Callout>
+      )}
 
       {tab === 'overview' && (
         <>
@@ -259,7 +263,7 @@ export function BusinessDetail({ item, connector, nameOf, onChanged, members }: 
               </SettingsCard>
             ) : (
               <SettingsCard title="オン・オフ">
-                <SettingRow label="この業務を使う" help={install.problem && install.problem !== 'off' && !CONNECTOR_PROBLEMS.includes(install.problem) ? `いまは動いていません：${PROBLEM_TEXT[install.problem]}` : 'オンにすると、この業務の記録と手順が使えるようになります'}>
+                <SettingRow label="この業務を使う" help="オンにすると、この業務の記録と手順が使えるようになります">
                   <Button size="sm" disabled={busy} onClick={() => run('オンにしました', () => pluginsApi.setEnabled(companyId, item.id, true))}>オンにする</Button>
                 </SettingRow>
               </SettingsCard>

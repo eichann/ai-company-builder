@@ -429,6 +429,14 @@ describe('業務 and つなぎ先 in two places (管理画面の整理 段1)', (
     expect(hub).toHaveTextContent('—')
   })
 
+  it('a business switched on that cannot run for its own reason (a changed package) says why, whichever tab is open', async () => {
+    const changed: PluginListItem = { ...salesItem, install: { ...salesItem.install!, enabled: true, problem: 'package-changed' } }
+    stubApi(ownerCapabilities, { [`GET ${base}/plugins/corporate-sales`]: { body: ok({ ...salesDetail, plugin: changed }) } }, false, [changed])
+    nav.search = 'tab=roles'
+    renderInCompany(<BusinessDetailPage pluginId="corporate-sales" />)
+    expect(await screen.findByText(/^いまは動いていません：/)).toBeInTheDocument()
+  })
+
   it('no business yet: said plainly', async () => {
     stubApi(ownerCapabilities, {}, false, [item])
     renderInCompany(<BusinessListPage />)
