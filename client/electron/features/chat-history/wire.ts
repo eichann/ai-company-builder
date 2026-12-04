@@ -22,10 +22,12 @@ export interface ChatHistoryWiring {
   windows: WindowPort
   onHandoffChanged: (companyId: string, sessionId: string) => void
   lifecycle: AppLifecycle
+  /** A company's history read from disk (ms, conversations): the startup timeline. */
+  onHistoryLoaded?: (ms: number, sessions: number) => void
 }
 
-export function wireChatHistory(ipc: IpcRegistrar, { userDataDir, shellEnv, claudeCli, aiAllowed, windows, onHandoffChanged, lifecycle }: ChatHistoryWiring) {
-  const history = new ChatHistoryStore(path.join(userDataDir, 'chat-history'))
+export function wireChatHistory(ipc: IpcRegistrar, { userDataDir, shellEnv, claudeCli, aiAllowed, windows, onHandoffChanged, lifecycle, onHistoryLoaded }: ChatHistoryWiring) {
+  const history = new ChatHistoryStore(path.join(userDataDir, 'chat-history'), { onLoaded: onHistoryLoaded })
   const handoffStore = new HandoffStore(path.join(userDataDir, 'chat-handoffs'), history)
   const handoffs = new HandoffService(history, handoffStore, async (provider, request) => {
     const cwd = path.join(userDataDir, 'handoff-worker')

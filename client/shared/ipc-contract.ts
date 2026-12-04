@@ -24,6 +24,7 @@ import type { HandoffCompletion, HandoffView } from './handoff'
 import type { AgentInteractionRequest, AgentInteractionResponse } from './agent-interaction'
 import type { ChatWindowContext, ChatWindowFileRequest, ChatWindowInfo, ChatWindowOpenFileResult, ChatWindowOpenRequest, ChatWindowOpenResult, ChatWindowStatus, ChatWindowsChange, HiddenStartRequest } from './chat-windows'
 import type { AuthMode, CodexStatus } from './agent'
+import type { StartupRendererReport } from './startup-timeline'
 import type { ClaudeSignIn, ClaudeSignInResult } from './claude-sign-in'
 import type { VoiceCapabilities, VoiceDeviceList, VoiceEvent, VoiceInputAPI } from './voice-input'
 import type { VoicePromptSettings } from './voice-prompt'
@@ -956,6 +957,8 @@ export interface IpcInvokeChannels {
   'appCommand:respond': { args: [requestId: string, answer: AppCommandAnswer]; result: void }
   /** A rich reply kept as a page in the member's 今日のフォルダ's ページ/ (features/reply-pages): main builds the path. */
   'replyPage:save': { args: [rootPath: string, todayFolder: string, consultation: ReplyPageConsultation, html: string]; result: ReplyPageSaveResult }
+  /** The main window's startup marks, once (shared/startup-timeline.ts): names, epoch ms and counts only. */
+  'startup:report': { args: [report: StartupRendererReport]; result: void }
   // Lanes (ipc-and-main-process.md "Lane markers"): add only right under your lane's ▼.
   // lane A ▼
   // The Slack connection (「Slack で許可」, slack-connector.md): the app holds no token; the sign-in URL stays in main.
@@ -1563,6 +1566,7 @@ export interface ElectronAPI {
   onAppCommandRequest: Subscribe<'appCommand:request'>
   answerAppCommand: Invoke<'appCommand:respond'>
   saveReplyPage: Invoke<'replyPage:save'>
+  reportStartup: Invoke<'startup:report'>
   // Lanes (ipc-and-main-process.md "Lane markers"): add only right under your lane's ▼.
   // lane A ▼
   // The Slack connection (設定 → Slack): the member's view only, never a token or the sign-in URL.

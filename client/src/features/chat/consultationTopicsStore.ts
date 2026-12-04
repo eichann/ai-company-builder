@@ -1,6 +1,7 @@
 import { useCallback, useSyncExternalStore } from 'react'
 import { MAX_TOPIC_IDS, type ConsultationTopic } from '../../../shared/consultation-topics'
 import { getConsultationTopics } from './api'
+import { startupMark } from '../../shared/lib/startupTimeline'
 
 // The やること / 案件 each consultation is about (by topic record id), asked from the company
 // server through main with the member's session: a record they cannot read comes back null.
@@ -27,6 +28,7 @@ function askOnce(companyId: string, wanted: string[], inFlight: Set<string>) {
   // Never throws into the render that subscribes: a failure only leaves the rows without their record.
   Promise.resolve().then(() => getConsultationTopics(companyId, wanted)).then(answer => {
     if (!answer.success) return
+    startupMark('chatList.topics', wanted.length)
     const next = new Map(byCompany.get(companyId) ?? NONE)
     for (const [id, topic] of Object.entries(answer.topics)) next.set(id, topic)
     byCompany.set(companyId, next)

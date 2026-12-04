@@ -1,4 +1,5 @@
 import { Suspense, useState, useMemo, useCallback, useRef, type ReactNode } from 'react'
+import { startupMarkAfterPaint } from '../shared/lib/startupTimeline'
 import { useTranslation } from 'react-i18next'
 import { ChatPanel, type ConsultationListView } from '../features/chat/components/ChatPanel'
 import { useLinkedConsultations } from '../features/chat/recordConsultationsStore'
@@ -165,6 +166,8 @@ interface AppShellProps {
 const PLAN_STATES = { subscribe: subscribePlanStates, version: planStatesVersion }
 
 export function AppShell({ bottomPanel, inboxNewsSince }: AppShellProps = {}) {
+  // The startup timeline (shared/lib/startupTimeline.ts): first time only, a timestamp; no effect needed.
+  startupMarkAfterPaint('shell')
   // Drawn again when the language changes: the left tabs' names are read as they are drawn.
   useTranslation()
   const currentCompany = useAppStore((s) => s.currentCompany)

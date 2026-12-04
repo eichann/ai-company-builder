@@ -314,6 +314,7 @@ contract.invoke slack:disconnect
 contract.invoke slack:markSeen
 contract.invoke slack:setFeature
 contract.invoke slack:status
+contract.invoke startup:report
 contract.invoke tasks:act
 contract.invoke tasks:archived
 contract.invoke tasks:bundleKinds
@@ -761,6 +762,7 @@ contract.type ElectronAPI.removeWritingStyle = removeWritingStyle: Invoke<'writi
 contract.type ElectronAPI.renameItem = renameItem: Invoke<'fs:rename'>
 contract.type ElectronAPI.reportChatWindowStatus = reportChatWindowStatus: Invoke<'chatWindow:reportStatus'>
 contract.type ElectronAPI.reportHiddenStatus = reportHiddenStatus: Invoke<'chat:hiddenStatus'>
+contract.type ElectronAPI.reportStartup = reportStartup: Invoke<'startup:report'>
 contract.type ElectronAPI.requestCompanySkill = requestCompanySkill: Invoke<'skillShelf:requestPublish'>
 contract.type ElectronAPI.requestMeetingReading = requestMeetingReading: Invoke<'minutes:requestReading'>
 contract.type ElectronAPI.requeueRelay = requeueRelay: Invoke<'relay:requeue'>
@@ -1282,6 +1284,7 @@ contract.type IpcInvokeChannels.'slack:disconnect' = 'slack:disconnect': { args:
 contract.type IpcInvokeChannels.'slack:markSeen' = 'slack:markSeen': { args: [companyId: string]; result: SlackStatusResult }
 contract.type IpcInvokeChannels.'slack:setFeature' = 'slack:setFeature': { args: [companyId: string, feature: SlackFeature, on: boolean]; result: SlackStatusResult }
 contract.type IpcInvokeChannels.'slack:status' = 'slack:status': { args: [companyId: string]; result: SlackStatusResult }
+contract.type IpcInvokeChannels.'startup:report' = 'startup:report': { args: [report: StartupRendererReport]; result: void }
 contract.type IpcInvokeChannels.'tasks:act' = 'tasks:act': { args: [companyId: string, recordId: string, input: TaskActInput]; result: TaskWriteResult }
 contract.type IpcInvokeChannels.'tasks:archived' = 'tasks:archived': { args: [companyId: string, cursor: ArchiveCursor]; result: ArchivedTasksResult }
 contract.type IpcInvokeChannels.'tasks:bundleKinds' = 'tasks:bundleKinds': { args: [companyId: string]; result: BundleKindsAnswer }
@@ -1715,6 +1718,7 @@ main.handle slack:disconnect @ features/slack/ipc.ts (companyId: string)
 main.handle slack:markSeen @ features/slack/ipc.ts (companyId: string)
 main.handle slack:setFeature @ features/slack/ipc.ts (companyId: string, feature: SlackFeature, on: boolean)
 main.handle slack:status @ features/slack/ipc.ts (companyId: string)
+main.handle startup:report @ main.ts (report)
 main.handle tasks:act @ features/tasks/ipc.ts (companyId, recordId, input)
 main.handle tasks:archived @ features/tasks/ipc.ts (companyId, cursor)
 main.handle tasks:bundleKinds @ features/tasks/ipc.ts (companyId)
@@ -2376,6 +2380,8 @@ preload reportChatWindowStatus -> invoke chatWindow:reportStatus($0)
 preload reportChatWindowStatus : (status: ChatWindowStatus) => Promise<boolean>
 preload reportHiddenStatus -> invoke chat:hiddenStatus($0, $1)
 preload reportHiddenStatus : (startId: string, status: ChatWindowStatus | "closed") => Promise<boolean>
+preload reportStartup -> invoke startup:report($0)
+preload reportStartup : (report: StartupRendererReport) => Promise<void>
 preload requestCompanySkill -> invoke skillShelf:requestPublish($0, $1, $2)
 preload requestCompanySkill : (rootPath: string, skillPath: string, leaveOutOutputs: boolean) => Promise<SkillShelfSendResult>
 preload requestMeetingReading -> invoke minutes:requestReading($0, $1, $2)

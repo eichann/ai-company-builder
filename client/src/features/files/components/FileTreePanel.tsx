@@ -1,4 +1,5 @@
 import { useCallback, useImperativeHandle, useRef, useState, type Ref } from 'react'
+import { startupMarkAfterPaint } from '../../../shared/lib/startupTimeline'
 import { useTranslation } from 'react-i18next'
 import { LockSimple } from '@phosphor-icons/react'
 import { ContextMenu } from '../../../shared/ui/ContextMenu'
@@ -95,6 +96,7 @@ export function FileTreePanel({
   const isTooLarge = useUnsharedLargeFiles(sharedFolder ? rootPath : '')
   const [tooLargeHelp, setTooLargeHelp] = useState<string | null>(null)
   const { rows, visiblePaths } = useVisibleRows(model, treeVersion, departmentPath, showDotFiles, notDownloaded.withPlaceholders)
+  if (!isLoading && rows.length > 0) startupMarkAfterPaint('tree', rows.length)
   const selection = useTreeSelection()
   const menu = useTreeContextMenu(selection, departmentPath)
   const ops = useFileOperations({
