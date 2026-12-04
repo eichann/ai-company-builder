@@ -79,6 +79,8 @@ export interface TomariPinned {
     onStoredChange: (listener: () => void) => () => void
     /** The AI's in-between words fold into 「作業メモ」: とまり is the place of short answers (orchestrator design D-O4). */
     foldNotes: true
+    /** Under the app's lines: the handed consultation the line is about, its question and ［答える］ (stage 1). */
+    appLineExtra: (messageId: string) => ReactNode
   }
   generation: number
   /** 「とまりが伝えました」 in another consultation opens とまり (relay.ts `RelaySource`). */
@@ -188,6 +190,9 @@ export function useTomariSlot({ companyId: company, userId, character, ports, mi
     ],
   } : null), [talk.box, talk.strip, talk.focusBox, face, nextYourTurn])
 
+  // Kept stable: the chat re-subscribes when it changes, which would drop a line it was holding until a reply ended.
+  const onStoredChange = useCallback((listener: () => void) => (companyId ? subscribeTomari(companyId, listener, reads) : () => {}), [companyId, reads])
+
   const rows = useMemo(() => memoRows(view, titles), [view, titles])
   const overlay = useMemo(() => memoryOpen && companyId && conversationId && key ? (
     <TomariMemoryPanel rows={rows.rows} unreadable={rows.unreadable} readOnly={!!view?.readOnly} health={view?.health ?? 'ok'}
@@ -264,11 +269,12 @@ export function useTomariSlot({ companyId: company, userId, character, ports, mi
         placeholder: TOMARI_PLACEHOLDER,
         beforeContinue: () => continueTomari(c, conversationId, writes),
         onCardAnswered: asked.onCardAnswered,
-        onStoredChange: listener => subscribeTomari(c, listener, reads),
+        onStoredChange,
         foldNotes: true,
+        appLineExtra: asked.lineExtra,
       },
     }
-  }, [companyId, conversationId, key, generation, face, store, memoryOpen, overlay, view, reads, take, writes, talk.request, talk.takeRequest, asked.started, asked.since, asked.onCardAnswered, asked.summary, screen])
+  }, [companyId, conversationId, key, generation, face, store, memoryOpen, overlay, view, reads, take, writes, talk.request, talk.takeRequest, asked.started, asked.since, asked.onCardAnswered, asked.summary, asked.lineExtra, onStoredChange, screen])
 
   return { pinned, calls, asked: { panel: asked.panel, since: asked.since } }
 }

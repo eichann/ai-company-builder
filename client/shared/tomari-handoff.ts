@@ -19,10 +19,19 @@
  *   (`TOMARI_HANDOFF_ANSWER_WORDS`, I7): 「受け付けました」, never 「始めました」 (a start is the window's, not seen yet).
  * - A handoff cut off (its tab or window closed while the AI worked or waited for an answer) is 「止まりました」, and
  *   nothing here ever turns a stopped one back into a waiting or a working one: it never resumes by itself.
- * - The app's lines name no consultation or record (records by id only): fixed words, ids in the line's id.
+ * - The app's lines name no consultation or record (records by id only): fixed words, ids in the line's id. The screen
+ *   reads the line's id (`tomariLineRef`) and shows, next to the fixed words, what it reads now with the member's view
+ *   (the handed consultation's title, its question, ［答える］) — nothing of it is kept in the line.
+ * - One turn's hand-offs are one group (`groupId` = the member's message of that turn; orchestrator design 2026-12-04
+ *   §6, stage 1). A group is closed once that turn is over (a later turn is another message, so another group), and its
+ *   「全部終わった」 line has a fixed id without a time (`tomariGroupLineId`): it is put in once, also when the app stopped
+ *   between the last write and the line (`tomariGroupsDue` is asked again when とまり is read).
  */
 import { isSameOrAncestorPath, normalizeRepoPath, pathKey } from '../../shared/core/paths'
 import { closeStopsTheAI, type ChatWindowStatus } from './chat-windows'
+import type { ChatSession } from './chat-history'
+import { readReviewRecord } from './review-request'
+import { TOMARI_ID_RE, type TomariRequestEntry } from './tomari-file'
 import type { TomariHandoffFacts, TomariHandoffStatus } from './tomari-requests'
 
 export const TOMARI_HANDOFF_LIMITS = Object.freeze({
@@ -93,6 +102,84 @@ export const TOMARI_HANDOFF_LINE_WORDS: Readonly<Record<TomariHandoffLineKind, s
   yourTurn: '渡した相談が、あなたの番になりました。',
   stopped: '渡した相談が止まりました。続けるときは、その相談を開いてください。',
 })
+
+/** A request's line id: the request, what happened and when (one line per change). */
+export function tomariHandoffLineId(requestId: string, kind: TomariHandoffLineKind, at: number): string {
+  return `tl-${requestId}-${kind}-${at}`
+}
+
+/** The 「全部終わった」 line of a group: no time in it, so it is put in once whenever it is decided. Null: the id would not be a file id. */
+export function tomariGroupLineId(groupId: string): string | null {
+  const id = `tl-${groupId}-done`
+  return TOMARI_ID_RE.test(id) ? id : null
+}
+
+/** What an app line's id says it is about (the screen shows the matching row's name, question and ［答える］). */
+export type TomariLineRef = { kind: 'request'; requestId: string; line: TomariHandoffLineKind } | { kind: 'group'; groupId: string }
+
+const REQUEST_LINE_RE = /^tl-([A-Za-z0-9_-]+)-(finished|yourTurn|stopped)-\d+$/
+const GROUP_LINE_RE = /^tl-([A-Za-z0-9_-]+)-done$/
+
+export function tomariLineRef(messageId: string): TomariLineRef | null {
+  const request = REQUEST_LINE_RE.exec(messageId)
+  if (request) return { kind: 'request', requestId: request[1], line: request[2] as TomariHandoffLineKind }
+  const group = GROUP_LINE_RE.exec(messageId)
+  return group ? { kind: 'group', groupId: group[1] } : null
+}
+
+/** A group needs at least this many hand-offs (one alone has its own 「終わりました」 line). */
+export const TOMARI_GROUP_MIN = 2
+
+/** A hand-off that will not move by itself any more: finished, stopped, not started, gone. */
+const SETTLED: ReadonlySet<TomariHandoffStatus> = new Set(['finished', 'failed', 'interrupted', 'notStarted', 'gone'])
+
+export interface TomariGroupDone {
+  groupId: string
+  lineId: string
+  count: number
+  finished: number
+}
+
+/** The group's 「全部終わった」 line (fixed words; how many finished, never a title). */
+export function tomariGroupDoneWords(done: Pick<TomariGroupDone, 'count' | 'finished'>): string {
+  if (done.finished === done.count) return `頼んだ${done.count}件が終わりました。`
+  if (done.finished === 0) return `頼んだ${done.count}件は、どれも終わりませんでした（止まったか、見つかりません）。`
+  return `頼んだ${done.count}件のうち${done.finished}件が終わりました（ほかは止まったか、見つかりません）。`
+}
+
+/**
+ * The groups whose 「全部終わった」 line is due now: one turn's hand-offs (by the member's message, `messageId`), at least
+ * `TOMARI_GROUP_MIN`, every one settled, the line not in the conversation yet. Only for a closed group — the caller asks
+ * when no turn of とまり runs (a turn may still add to its group). A request dropped past the file's limit is just not
+ * counted (the group is what is still recorded).
+ */
+export function tomariGroupsDue(requests: readonly Pick<TomariRequestEntry, 'messageId' | 'handoff'>[], messageIds: ReadonlySet<string>): TomariGroupDone[] {
+  const groups = new Map<string, TomariHandoffStatus[]>()
+  for (const r of requests) {
+    if (!r.handoff || !r.messageId) continue
+    groups.set(r.messageId, [...(groups.get(r.messageId) ?? []), r.handoff.status])
+  }
+  const due: TomariGroupDone[] = []
+  for (const [groupId, statuses] of groups) {
+    const lineId = tomariGroupLineId(groupId)
+    if (!lineId || statuses.length < TOMARI_GROUP_MIN || messageIds.has(lineId) || !statuses.every(s => SETTLED.has(s))) continue
+    due.push({ groupId, lineId, count: statuses.length, finished: statuses.filter(s => s === 'finished').length })
+  }
+  return due
+}
+
+/**
+ * What a handed consultation asks the member, from its stored history: the 「確認をお願いします」 it stopped on — the title
+ * that consultation's AI gave its review request (the request's field, not a reply's text; still another AI's words, so
+ * it is quoted as outside text wherever it goes). Null when its latest message asks nothing that is stored (a question
+ * card in the middle of a turn is the screen's only).
+ */
+export function tomariHandedQuestion(messages: ChatSession['messages'] | undefined): string | null {
+  const last = messages?.at(-1)
+  if (!last || last.role !== 'assistant') return null
+  const record = readReviewRecord(last.reviewRequests?.at(-1))
+  return record ? record.title : null
+}
 
 /** The line a change of a handoff gets: only on entering a finish not yet seen, the member's turn, or a stop. */
 export function tomariHandoffLine(prev: TomariHandoffFacts, next: TomariHandoffFacts): TomariHandoffLineKind | null {

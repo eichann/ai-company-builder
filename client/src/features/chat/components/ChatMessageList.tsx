@@ -1,5 +1,5 @@
 // Over 300 lines: MessageList, MessageItem and UserMessageBubble change together (the windowed list and its items).
-import { Fragment, useState, useEffect, useLayoutEffect, useRef, memo, type ReactNode } from 'react'
+import { Fragment, useState, useEffect, useLayoutEffect, useRef, memo, useContext, type ReactNode } from 'react'
 import { useTranslation } from 'react-i18next'
 import type { UIMessage } from 'ai'
 import { Sparkle, CaretUp, File, PencilSimple, ArrowCounterClockwise, ListChecks } from '@phosphor-icons/react'
@@ -13,6 +13,7 @@ import { isAutomaticStartMessage } from '../chatSessionMessages'
 import { droppedRecordsOf } from '../../../../shared/record-drop'
 import { relayMarkOf } from '../../../../shared/relay'
 import { RelayedMessage } from './RelayedMessage'
+import { AppLineExtraContext } from '../app-line-extra'
 import { droppedRecordLine } from '../recordDrop'
 import { PRIMARY_ACTION } from '../../../shared/ui/buttonStyles'
 import { THING_NAMES } from '../../../../shared/thing-words'
@@ -237,10 +238,13 @@ export interface AssistantLook { name: string; icon: ReactNode }
 /** A line the app put into the conversation (own-words.ts `appLineOf`): not the member's words, and the AI does not run on it. */
 function AppLine({ message }: { message: UIMessage }) {
   const text = message.parts.filter((p): p is Extract<typeof p, { type: 'text' }> => p.type === 'text').map(p => p.text).join('')
+  // The kept conversation's own addition (とまり's: what the line is about, read now), under the app's words.
+  const extra = useContext(AppLineExtraContext)?.(message.id) ?? null
   return (
     <div data-app-line className="flex flex-wrap items-center gap-x-2 gap-y-1 rounded-control border border-dashed border-[color:var(--color-border)] px-3 py-1.5 text-small">
       <span className="text-caption font-normal text-text-subtle">アプリより</span>
       <span className="min-w-0 flex-1 text-text-muted">{text}</span>
+      {extra && <div data-app-line-extra className="w-full">{extra}</div>}
     </div>
   )
 }

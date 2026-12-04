@@ -91,7 +91,9 @@ one place an added agent brings its own controls; everything else asks the regis
   strip under the header, a panel over the messages, thin lines after messages (`linesAfter`), its empty hint and
   placeholder; no hand-off memo; and 止まりました ［続ける］ when its turn failed or was cut off (`beforeContinue`, then the
   last words again). App lines (`metadata.appLine`, history `appLine`) are drawn as 「アプリより」, for any
-  conversation. Test: `tests/ui/tomari-conversation.spec.ts`.
+  conversation; a kept conversation may draw something under each by the line's id (`kept.appLineExtra` →
+  `AppLineExtraContext`, `src/features/chat/app-line-extra.ts`: とまり's rows read now) — the line's words stay the app's.
+  Test: `tests/ui/tomari-conversation.spec.ts`, `tests/ui/tomari-asked.spec.ts` 「under とまり's line…」.
 - State lives in `hooks/`, one concern each: `useConversation`, `useChatDraft`,
   `useChatRequestContext` + `useChatTransport`, `useMessageAttachments` +
   `useAttachToLatestUserMessage`, `useChatHistory`, `useTitleGeneration`, `useAgentInteractions`

@@ -43,7 +43,7 @@ const NOW = 1_800_000_000_000
 
 const item = (over: Partial<TomariAskedItem> & Pick<TomariAskedItem, 'id' | 'state'>): TomariAskedItem => ({
   since: NOW - MIN, askedAt: NOW - 60 * MIN, handoff: null, recordIds: [], recordStates: [], relays: [], unpressedCards: 0, consultationTitle: null,
-  consultationFound: true, messageId: null, cardName: null, cleared: false, ...over,
+  consultationFound: true, messageId: null, groupId: null, cardName: null, cleared: false, ...over,
 })
 const asking = (sessionId: string, kind: TomariLiveStatus['kind'], line = '') => new Map<string, TomariLiveStatus>([[sessionId, { state: 'needs-you', kind, line }]])
 const rowsOf = (items: TomariAskedItem[], live = new Map<string, TomariLiveStatus>(), titles: Record<string, string | null> | undefined = {}, now = NOW) =>
@@ -271,7 +271,7 @@ test('main hands nothing where the gate does not show とまり, ids only otherw
   assert.equal(await w.call('tomari:asked', { sender: { id: 9 } }, 'co1'), null, 'main window only')
   const view = (await w.call('tomari:asked', w.main, 'co1')) as { conversationId: string; items: TomariAskedItem[] }
   assert.equal(view.conversationId, TOMARI)
-  assert.deepEqual(Object.keys(view.items[0]).sort(), ['askedAt', 'cardName', 'cleared', 'consultationFound', 'consultationTitle', 'handoff', 'id', 'messageId', 'recordIds', 'recordStates', 'relays', 'since', 'state', 'unpressedCards'])
+  assert.deepEqual(Object.keys(view.items[0]).sort(), ['askedAt', 'cardName', 'cleared', 'consultationFound', 'consultationTitle', 'groupId', 'handoff', 'id', 'messageId', 'recordIds', 'recordStates', 'relays', 'since', 'state', 'unpressedCards'])
   w.tick(MIN)
   // Another account signed in since: its file is not stamped with what the first one was shown.
   w.signInAs('user_b')
@@ -437,4 +437,23 @@ test('a card 「頼んだこと」 from main is named by its kind and opens at t
   const [row] = tomariAskedRows(view.items, { now: NOW, live: () => undefined, titles: {}, home: view.conversationId }).shown
   assert.equal(row.name, 'まとめて片づける案')
   assert.deepEqual(row.open, { kind: 'consultation', sessionId: TOMARI, messageId: 'm2' })
+})
+
+test('one turn\'s hand-offs show as one row: the first\'s name ほか N件, how all of them stand, the members under it', () => {
+  const h = (sessionId: string, status: 'working' | 'queued' | 'finished') => ({ sessionId, status, lastMoveAt: NOW })
+  const items = [
+    item({ id: 'a', state: 'working', askedAt: NOW - 10 * MIN, groupId: 'g1', handoff: h('s-a', 'working'), consultationTitle: 'A社の調べもの' }),
+    item({ id: 'b', state: 'done', askedAt: NOW - 9 * MIN, groupId: 'g1', handoff: h('s-b', 'finished'), consultationTitle: 'B社の調べもの' }),
+    item({ id: 'c', state: 'done', askedAt: NOW - 9 * MIN, groupId: 'g1', handoff: h('s-c', 'finished'), consultationTitle: 'C社の調べもの', cleared: true }),
+    item({ id: 'd', state: 'waiting', askedAt: NOW - 8 * MIN, groupId: 'g1', handoff: h('s-d', 'queued') }),
+    // A group of one is an ordinary row.
+    item({ id: 'e', state: 'working', askedAt: NOW - 5 * MIN, groupId: 'g2', handoff: h('s-e', 'working'), consultationTitle: 'E社' }),
+  ]
+  const { shown } = rowsOf(items)
+  assert.deepEqual(shown.map(r => r.id), ['group-g1', 'e'])
+  const group = shown[0]
+  assert.equal(group.state, 'working', 'the most pressing of its listed members')
+  assert.equal(group.name, 'A社の調べものほか3件')
+  assert.equal(group.detail, '1件進めています・1件待っています・2件済み', 'all of them, put away or not')
+  assert.deepEqual(group.group?.members.map(m => m.id), ['a', 'd', 'b'], 'the listed members, in T1\'s order')
 })

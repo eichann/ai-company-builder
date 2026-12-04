@@ -12,6 +12,8 @@
 //   why one waits; the AI repeats facts, it does not explain. The fields of the answers before (`handed`, `requestId`,
 //   `state`, `reason`, `consultations`) stay: conversations kept on this PC hold them, and the chat draws the link.
 // - For the person the turn is for: the handle is taken when the turn's tools are made (`forSignedIn`), never later.
+// - One turn's jobs are one group: each request keeps the member's message of the turn (`memberMessageId`, an id only),
+//   so 「頼んだこと」 shows them together and the app says once when all of them are over (orchestrator design stage 1).
 // - The AI chooses only words (title, first message) and the folder the work writes in; whether and when it starts is
 //   the app's (`handoff.ts`), and the handed consultation gets the first message as the app's words.
 // - About a 件 (`recordId`, memo 62): a consultation of that 件 already on this PC is used, never a second one — nothing
@@ -31,7 +33,7 @@ import type { ExtraRecordTools, RecordToolDescriptor, RecordToolProvider } from 
 import { readForLineage, TOMARI_CANNOT_LOOK_NOW } from './consultations-tool'
 import type { NarrowedTurnContext } from '../chat/narrowed-turn'
 import {
-  TOMARI_HANDOFF_ANSWER_WORDS, TOMARI_HANDOFF_LIMITS, TOMARI_TURN_LEDGER_EMPTY, tomariHandoffFolder, tomariHandoffJobKey,
+  TOMARI_HANDOFF_ANSWER_WORDS, TOMARI_HANDOFF_LIMITS, TOMARI_TURN_LEDGER_EMPTY, tomariGroupLineId, tomariHandoffFolder, tomariHandoffJobKey,
   tomariTurnIntake, tomariTurnRelease, type TomariTurnLedger,
 } from '../../../shared/tomari-handoff'
 import type { TomariHandOffMatter, TomariHandoffs } from './handoff'
@@ -56,9 +58,22 @@ interface JobAnswer { answer: Record<string, unknown>; release: boolean }
 
 const refused = (error: string): JobAnswer => ({ answer: { handed: false, outcome: 'refused', error }, release: true })
 
-export function createTomariHandoffTool(deps: TomariHandoffToolDeps, companyId: string, turn: Pick<NarrowedTurnContext, 'ownWords'>, access?: RecordTurnAccess, signal?: AbortSignal): ExtraRecordTools {
+export function createTomariHandoffTool(deps: TomariHandoffToolDeps, companyId: string, turn: Pick<NarrowedTurnContext, 'ownWords'> & Partial<Pick<NarrowedTurnContext, 'memberMessageId'>>, access?: RecordTurnAccess, signal?: AbortSignal): ExtraRecordTools {
   // Taken now, when the turn starts: the turn writes for this person only.
   const handle = deps.store.forSignedIn(companyId)
+  // The turn's group: the member's message it answers (an id too long for its line groups nothing). A turn run again on
+  // the same message (［続ける］, 再生成) whose group already got its 「全部終わった」 line starts a group of its own, so its
+  // jobs are not lost behind a line already written. Decided once, at the turn's first call.
+  let group: string | undefined | null = null
+  const groupOf = (): string | undefined => {
+    if (group !== null) return group
+    const base = turn.memberMessageId && tomariGroupLineId(turn.memberMessageId) ? turn.memberMessageId : undefined
+    const done = base ? tomariGroupLineId(base) : null
+    const said = !!done && !!handle?.read()?.messages.some(m => m.id === done)
+    const again = base && said ? `${base.slice(0, 80)}_${(deps.newId ?? randomUUID)().replace(/[^A-Za-z0-9]/g, '').slice(0, 8)}` : base
+    group = again && tomariGroupLineId(again) ? again : undefined
+    return group
+  }
   // The turn's intake (I2, I3): the jobs it took, and each one's answer while it is worked out (the same job asked
   // again waits for it).
   let ledger: TomariTurnLedger = TOMARI_TURN_LEDGER_EMPTY
@@ -100,8 +115,11 @@ export function createTomariHandoffTool(deps: TomariHandoffToolDeps, companyId: 
       try { consultations = deps.summaries?.(companyId) ?? [] } catch { return refused(TOMARI_CANNOT_LOOK_NOW) }
       matter = { recordId: data.recordId, lineage: lineage.ids, failed: lineage.failed, consultations }
     }
+    // A turn stopped meanwhile (the member's stop): no new work starts, and its group's line may be decided already.
+    if (signal?.aborted) return refused('止められたため、相談に渡していません。')
+    const groupId = groupOf()
     const requestId = (deps.newId ?? randomUUID)()
-    const result = deps.handoffs.handOff(handle, { requestId, title: data.title, message: data.message, folder }, matter)
+    const result = deps.handoffs.handOff(handle, { requestId, title: data.title, message: data.message, folder, ...(groupId ? { groupId } : {}) }, matter)
     switch (result.outcome) {
       case 'accepted': {
         const words = result.waiting ? TOMARI_HANDOFF_ANSWER_WORDS[`wait:${result.wait ?? 'slots'}`] : TOMARI_HANDOFF_ANSWER_WORDS.starting
