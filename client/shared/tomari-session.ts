@@ -145,7 +145,9 @@ export const TOMARI_HANDED_NOW_MAX = 20
  * hand-off of that group too, whatever its state — that is what is summed up.
  */
 export function tomariHandedNowOf(requests: readonly TomariRequestEntry[], group: string | null = null): TomariRequestEntry[] {
-  return requests.filter(r => r.handoff && (r.state !== 'done' || (group !== null && r.messageId === group))).sort((a, b) => b.askedAt - a.askedAt)
+  // The group summed up first, so a long list never cuts it off.
+  const mine = (r: TomariRequestEntry) => (group !== null && r.messageId === group ? 0 : 1)
+  return requests.filter(r => r.handoff && (r.state !== 'done' || mine(r) === 0)).sort((a, b) => mine(a) - mine(b) || b.askedAt - a.askedAt)
 }
 
 /** 「渡した仕事の今」 for the head of a turn (null: nothing handed is under way or waiting to be read). */

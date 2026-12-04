@@ -179,10 +179,10 @@ test('［まとめを聞く］ under a group\'s 「全部終わった」 line: o
   const state = await openPreview(page, 'tomari-asked')
   const group = page.getByRole('region', { name: 'とまりの会話' }).locator('[data-preview-line="group"]')
   await group.getByRole('button', { name: '［まとめを聞く］' }).click()
-  await expect(page.locator('#pinned-request')).toHaveText('appSend:ts-msg-g:頼んだ2件の結果を読んで、1つの報告にまとめてください。')
+  await expect(page.locator('#pinned-request')).toHaveText('appSend:ts-msg-g:頼んだ2件（まとまり msg-g）の結果を読んで、1つの報告にまとめてください。')
   const s = await seen(page)
   expect(s.summaries).toEqual([{ groupId: 'msg-g', mark: 'mark-1' }])
-  expect(s.marks).toEqual([{ conversationId: 'tomari-preview0000000000000000000000', text: '頼んだ2件の結果を読んで、1つの報告にまとめてください。' }])
+  expect(s.marks).toEqual([{ conversationId: 'tomari-preview0000000000000000000000', text: '頼んだ2件（まとまり msg-g）の結果を読んで、1つの報告にまとめてください。' }])
   // Once: the button is gone.
   await expect(group.getByRole('button', { name: '［まとめを聞く］' })).toHaveCount(0)
   expectNoPageErrors(state)

@@ -472,21 +472,22 @@ test('［まとめを聞く］ is offered for a group over with its line in, onc
   }
   // Its 「全部終わった」 line is not in yet: not offered.
   assert.deepEqual(((await w.call('tomari:asked', w.main, 'co1')) as { summaries: Record<string, number> }).summaries, {})
-  assert.equal((await press('msg-g', tomariSummaryText(2))).reason, 'not-offered')
+  assert.equal((await press('msg-g', tomariSummaryText(2, 'msg-g'))).reason, 'not-offered')
   assert.equal(w.handle().appendMessage({ id: 'tl-msg-g-done', role: 'assistant', content: '頼んだ2件のうち1件が終わりました。', timestamp: new Date(NOW).toISOString(), appLine: true }), true)
   assert.deepEqual(((await w.call('tomari:asked', w.main, 'co1')) as { summaries: Record<string, number> }).summaries, { 'msg-g': 2 })
   // A mark for other words, or from another window: nothing.
   assert.equal((await press('msg-g', '全部やり直して')).reason, 'not-pressed')
-  assert.equal((await press('msg-g', tomariSummaryText(2), { sender: { id: 9 } })).ok, false)
+  assert.equal((await press('msg-g', tomariSummaryText(2, 'msg-g'), { sender: { id: 9 } })).ok, false)
   // The press: the app's words and the id that makes とまり's turn read only.
-  const asked = await press('msg-g', tomariSummaryText(2))
-  assert.deepEqual(asked, { ok: true, messageId: 'ts-msg-g', text: tomariSummaryText(2) })
+  const asked = await press('msg-g', tomariSummaryText(2, 'msg-g'))
+  assert.deepEqual(asked, { ok: true, messageId: 'ts-msg-g', text: tomariSummaryText(2, 'msg-g') })
   assert.equal(tomariSummaryGroupOf(asked.messageId), 'msg-g')
-  // Once: again in this run, and once its message is in the conversation (after a restart too).
-  assert.equal((await press('msg-g', tomariSummaryText(2))).reason, 'not-offered')
-  assert.equal(w.handle().appendMessage({ id: 'ts-msg-g', role: 'user', content: tomariSummaryText(2), timestamp: new Date(NOW).toISOString(), appSent: true }), true)
+  // Once: its message in the conversation ends the offer (after a restart too). Pressed again before it went (とまり was
+  // busy and the send was refused), it is offered again — the chat refuses a second message of that id.
+  assert.equal((await press('msg-g', tomariSummaryText(2, 'msg-g'))).ok, true)
+  assert.equal(w.handle().appendMessage({ id: 'ts-msg-g', role: 'user', content: tomariSummaryText(2, 'msg-g'), timestamp: new Date(NOW).toISOString(), appSent: true }), true)
   assert.deepEqual(((await w.call('tomari:asked', w.main, 'co1')) as { summaries: Record<string, number> }).summaries, {})
   // The gate off: nothing.
   w.gate(false)
-  assert.equal((await press('msg-g', tomariSummaryText(2))).reason, 'not-shown')
+  assert.equal((await press('msg-g', tomariSummaryText(2, 'msg-g'))).reason, 'not-shown')
 })

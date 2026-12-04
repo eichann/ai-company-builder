@@ -76,7 +76,7 @@ installElectronAPI({
     seen.summaries.push({ groupId, mark })
     summaries = {}
     changed.emit({ companyId: COMPANY })
-    return { ok: true, messageId: `ts-${groupId}`, text: '頼んだ2件の結果を読んで、1つの報告にまとめてください。' }
+    return { ok: true, messageId: `ts-${groupId}`, text: '頼んだ2件（まとまり msg-g）の結果を読んで、1つの報告にまとめてください。' }
   },
   observeTomariHandoff: async (_c, sessionId, status) => { seen.observed.push({ sessionId, ...status }); return true },
   tomariCardAnswered: async (_c, cardId) => {

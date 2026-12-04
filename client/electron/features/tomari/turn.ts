@@ -63,10 +63,13 @@ export function tomariTurnNarrowing(deps: TomariTurnDeps): TurnNarrowing {
       ...(deps.handoff ? [tomariHandoffTool(deps.handoff, companyId, context)] : []),
       ...(deps.handedResults ? [tomariHandedResultsProvider(deps.handedResults)(companyId)] : []),
       // T8: asking another person is the member's press on a card; a 催促 is words the member copies (D8 stage 1).
-      askProposalProvider(companyId, context),
-      nudgeTextProvider(companyId, context),
-      // U2 (N9): a 催促 inside ACB is the member's press on the 「知らせる案」 card.
-      nudgeProposalProvider(companyId, context),
+      // ［まとめを聞く］'s turn only reads: no card that proposes asking or telling anyone either.
+      ...(context.readOnly ? [] : [
+        askProposalProvider(companyId, context),
+        nudgeTextProvider(companyId, context),
+        // U2 (N9): a 催促 inside ACB is the member's press on the 「知らせる案」 card.
+        nudgeProposalProvider(companyId, context),
+      ]),
     ],
     ...(deps.prepare ? { prepare: deps.prepare } : {}),
     ...(inputMessages ? { inputMessages: (conversationId: string, messages: UIMessage[]) => withName(inputMessages(conversationId, messages)) } : {}),

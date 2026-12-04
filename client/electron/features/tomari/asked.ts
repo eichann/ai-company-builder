@@ -66,8 +66,6 @@ export function createTomariAsked(deps: TomariAskedDeps) {
   const cardKey = (handle: Pick<TomariMemberStore, 'userId' | 'companyId'>, cardId: string) => `${handle.userId}\u0000${handle.companyId}\u0000${cardId}`
   /** The day a 「new day」 memo was asked for, per account × company (once a day, whatever its outcome: no retry loop). */
   const dayAsked = new Map<string, string>()
-  /** ［まとめを聞く］ given in this run, by account × company × group (once: its message may not be saved yet). */
-  const summariesAsked = new Set<string>()
   /** The member's messages whose 「覚えておいて」 asked for a memo already (once each). */
   const rememberAsked = new Set<string>()
   const dayOf = (ms: number) => { const d = new Date(ms); return `${d.getFullYear()}-${d.getMonth()}-${d.getDate()}` }
@@ -105,8 +103,8 @@ export function createTomariAsked(deps: TomariAskedDeps) {
     },
 
     /**
-     * ［まとめを聞く］ (stage 1b, D-O6): offered for the group now (its 「全部終わった」 line in, one finished, not asked yet —
-     * nor in this run), and the member's real press (`redeem`: the press's mark for exactly the app's words, in とまり's
+     * ［まとめを聞く］ (stage 1b, D-O6): offered for the group now (its 「全部終わった」 line in, one finished, its message not
+     * in the conversation yet), and the member's real press (`redeem`: the press's mark for exactly the app's words, in とまり's
      * conversation; used up whatever happens). The answer is the message the screen sends as とまり's next turn: the app's
      * words (`appSent`, never the member's own), with the id that makes that turn read only.
      */
@@ -118,11 +116,10 @@ export function createTomariAsked(deps: TomariAskedDeps) {
       if (!handle || !view || !conversationId) return { ok: false, reason: 'not-shown' }
       const count = tomariSummariesOffered(view.state.requests, new Set(view.messages.map(m => m.id)))[groupId]
       const messageId = tomariSummaryMessageId(groupId)
-      const key = `${handle.userId}\u0000${companyId}\u0000${groupId}`
-      if (!count || !messageId || summariesAsked.has(key)) return { ok: false, reason: 'not-offered' }
-      const text = tomariSummaryText(count)
+      if (!count || !messageId) return { ok: false, reason: 'not-offered' }
+      const text = tomariSummaryText(count, groupId)
       if (!redeem(conversationId, text)) return { ok: false, reason: 'not-pressed' }
-      summariesAsked.add(key)
+      // Once: its message, sent with this id, ends the offer (the chat refuses a second message of that id).
       return { ok: true, messageId, text }
     },
 

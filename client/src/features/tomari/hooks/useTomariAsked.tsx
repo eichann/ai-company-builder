@@ -67,7 +67,7 @@ export interface TomariLivePort {
 const noSubscription = () => () => {}
 /** ［まとめを聞く］ and what is said when main did not allow it (already asked, not over, or the press not seen). */
 const TOMARI_SUMMARY_PRESS = 'まとめを聞く'
-const TOMARI_SUMMARY_REFUSED = 'いまはまとめを頼めませんでした。もう一度押してください。'
+const TOMARI_SUMMARY_REFUSED = 'いまはまとめを頼めませんでした（とまりが作業中か、送れませんでした）。少し待ってもう一度押してください。'
 const MINUTE = 60_000
 const noOpen = () => {}
 
@@ -205,14 +205,18 @@ export function useTomariAsked({ companyId, scope, shown, live, openConsultation
     if (!companyId || !view || !scope) return
     const k = scope
     setSummaryAsked(a => new Set(a).add(groupId))
-    const answer = await askTomariSummary(companyId, view.conversationId, groupId, tomariSummaryText(count), writes)
-    if (onScreen.current !== k) return
-    if (!answer.ok) {
+    const giveBack = () => {
+      if (onScreen.current !== k) return
       setSummaryAsked(a => { const next = new Set(a); next.delete(groupId); return next })
       setSummarySaid({ groupId, text: TOMARI_SUMMARY_REFUSED })
-      return
     }
-    setSummaryRequest({ scope: k, value: { kind: 'appSend', text: answer.text, messageId: answer.messageId, answer: () => {} } })
+    const answer = await askTomariSummary(companyId, view.conversationId, groupId, tomariSummaryText(count, groupId), writes)
+    if (onScreen.current !== k) return
+    if (!answer.ok) { giveBack(); return }
+    setSummarySaid(null)
+    // Not sent (とまり busy, or the send failed): the button comes back; a reply that came is the answer.
+    const reply = (r: unknown) => { if (!(r && typeof r === 'object' && (r as { ok?: unknown }).ok === true) && (r as { reason?: unknown } | null)?.reason !== 'stopped') giveBack() }
+    setSummaryRequest({ scope: k, value: { kind: 'appSend', text: answer.text, messageId: answer.messageId, answer: reply } })
   }, [companyId, view, scope, writes, onScreen])
   const summaries = view?.summaries
   const lineExtra = useCallback((messageId: string): ReactNode => {
@@ -222,7 +226,8 @@ export function useTomariAsked({ companyId, scope, shown, live, openConsultation
       const group = byId.get(`group-${ref.groupId}`)
       const count = summaries?.[ref.groupId]
       const offered = !!count && !summaryAsked.has(ref.groupId)
-      if (!group && !offered) return null
+      const said = summarySaid?.groupId === ref.groupId ? summarySaid.text : null
+      if (!group && !offered && !said) return null
       return (
         <div data-tomari-line-group={ref.groupId} className="flex min-w-0 flex-wrap items-center gap-2">
           {group && <span data-line-name className="min-w-0 truncate text-small text-text">{group.name}（{group.detail}）</span>}
@@ -230,7 +235,7 @@ export function useTomariAsked({ companyId, scope, shown, live, openConsultation
             <button type="button" data-line-summary onClick={() => void askSummary(ref.groupId, count)}
               className="shrink-0 rounded-control px-1.5 py-0.5 text-small text-link hover:bg-surface-raised">［{TOMARI_SUMMARY_PRESS}］</button>
           )}
-          {summarySaid?.groupId === ref.groupId && <span role="alert" className="text-caption font-normal text-danger-text">{summarySaid.text}</span>}
+          {said && <span role="alert" className="text-caption font-normal text-danger-text">{said}</span>}
         </div>
       )
     }

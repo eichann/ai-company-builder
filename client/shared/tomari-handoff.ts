@@ -187,8 +187,8 @@ export function tomariSummaryGroupOf(messageId: string | null | undefined): stri
 }
 
 /** The app's words of ［まとめを聞く］ (sent in the member's place, never their own words). */
-export function tomariSummaryText(count: number): string {
-  return `頼んだ${count}件の結果を読んで、1つの報告にまとめてください。`
+export function tomariSummaryText(count: number, groupId: string): string {
+  return `頼んだ${count}件（まとまり ${groupId}）の結果を読んで、1つの報告にまとめてください。`
 }
 
 /**

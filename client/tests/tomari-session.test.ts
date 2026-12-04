@@ -285,4 +285,8 @@ test('［まとめを聞く］\'s turn is told every hand-off of its group, 済�
   const summing = w.turn('S1', 'ts-msg-g').text
   assert.match(summing, /g-a（まとまり msg-g）：済みました/)
   assert.match(summing, /g-b（まとまり msg-g）：済みました/)
+  // Many newer hand-offs of other turns never push the group summed up out of the list: it comes first.
+  for (let i = 0; i < 25; i++) assert.equal(h.putRequest({ id: `other-${i}`, askedAt: 100 + i, messageId: 'msg-other', handoff: { sessionId: `conv-o${i}`, status: 'working', resultSeen: false, startedAt: 1, lastMoveAt: null }, records: [], unpressedCards: 0 }), true)
+  const crowded = w.turn('S1', 'ts-msg-g').text
+  assert.ok(crowded.indexOf('g-a（まとまり msg-g）') >= 0 && crowded.indexOf('g-a（まとまり msg-g）') < crowded.indexOf('other-'), 'the group first')
 })

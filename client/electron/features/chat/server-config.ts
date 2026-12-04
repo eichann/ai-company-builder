@@ -255,7 +255,7 @@ export function createChatServerConfig(deps: ChatServerConfigDeps): ChatServerCo
       }
       // A mail draft's PDFs are read here, in main, inside this consultation's company folder only.
       const readAttachment = companyRoot ? (file: string) => readMailAttachment(file, companyRoot) : undefined
-      return createRecordTools(access, signal, { tools, companyId, conversationId, department, companyScreen, largeContext, onRecordChanged, onRecordCreated, onAppCard, jobProposals, memberId: deps.memberId?.() ?? null, toolProviders, readMailAttachment: readAttachment,
+      return createRecordTools(access, signal, { tools, companyId, conversationId, department, companyScreen, largeContext, onRecordChanged, onRecordCreated, onAppCard, jobProposals: jobProposals && !readOnly, memberId: deps.memberId?.() ?? null, toolProviders, readMailAttachment: readAttachment,
         ...(deps.jobMinutesRead ? { onMinutesText: (recordId: string, text: string, docVersion: string | null) => deps.jobMinutesRead?.(conversationId, recordId, text, docVersion) } : {}) })
         .catch(error => ({ unavailable: missingReasonOf(error) }))
     },

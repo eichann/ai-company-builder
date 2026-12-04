@@ -65,7 +65,7 @@ import { replyAsksTheMember } from '../aiTurns'
 import { useRelayDelivery } from '../hooks/useRelayDelivery'
 import { isAutomaticConsultation } from '../automaticConsultationsStore'
 import { useAuthStore } from '../../../stores/authStore'
-import type { RelayOffer } from '../../../../shared/relay'
+import { relayMarkOfId, type RelayOffer } from '../../../../shared/relay'
 
 // One chat tab: a conversation with the agent. A composition of hooks
 // (hooks/, one concern each, in the order useChat needs them) and
@@ -670,8 +670,9 @@ export const ChatPanelChat = memo(function ChatPanelChat({ tabId, isShown, depar
       if (!historyReadyRef.current) return
       onInputRequestConsumed?.()
       const { text, messageId, answer } = inputRequest
-      // Sent once: a message of that id here already (pressed twice, or sent before) sends nothing again.
-      if (tabBusy() || pressedSendRef.current || messagesRef.current.some(m => m.id === messageId)) { answer({ ok: false, reason: 'busy' }); return }
+      // Sent once: a message of that id here already (pressed twice, or sent before) sends nothing again; never an id that
+      // reads as another consultation's relay (relay.ts) — the app's own words are not a relay.
+      if (relayMarkOfId(messageId) || tabBusy() || pressedSendRef.current || messagesRef.current.some(m => m.id === messageId)) { answer({ ok: false, reason: 'busy' }); return }
       const waiting = { messageId: null as string | null, answer }
       pressedSendRef.current = waiting
       void sendTurn(text, undefined, undefined, undefined, undefined, id => { waiting.messageId = id }, true, true, undefined, undefined, messageId)
