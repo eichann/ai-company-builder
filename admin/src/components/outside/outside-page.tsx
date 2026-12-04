@@ -22,6 +22,7 @@ import { describeError } from '@/lib/errors'
 import { formatDateTime } from '@/lib/format'
 import { useQuery } from '@/lib/use-query'
 import { OUTSIDE_WORK_DAILY_CAP_MAX } from '../../../../shared/core/ai-runs'
+import { OUTSIDE_WORK_CANDIDATES_MAX, OUTSIDE_WORK_HANDOVER_DEFAULT_MINUTES, OUTSIDE_WORK_HANDOVER_MAX_MINUTES, OUTSIDE_WORK_HANDOVER_MIN_MINUTES } from '../../../../shared/core/outside-work-handover'
 import { OutcomeCounts } from './outcome-counts'
 import { SecretOnce } from './secret-once'
 
@@ -33,6 +34,7 @@ export const ENDPOINT_PROBLEM_TEXT: Record<string, string> = {
 export const ROUTE_PROBLEM_TEXT: Record<string, string> = {
   'not-set': '担当者が決まっていません', off: '止めています', 'plugin-not-running': '業務のプラグインが動いていません',
   'responsible-not-allowed': '担当者がこの仕事の問い合わせを読めません（役割を割り当ててください）',
+  'backup-not-allowed': '代わりに拾う人のだれかが、この仕事の問い合わせを読めません（その人は飛ばします。役割を割り当ててください）',
   'daily-cap-reached': '今日の上限に達しました。残りの知らせは明日まで待ちます（上限を上げると、すぐに仕事になります）',
   'poll-failed': 'つなぎ先の知らせの一覧を読めませんでした。つなぎ先の様子を確かめてください（読めるようになると、自動で続きから読みます）',
 }
@@ -90,7 +92,7 @@ export function OutsidePage() {
         {routes.error ? <ErrorState error={routes.error} onRetry={routes.reload} />
           : (routes.data?.routes ?? []).length === 0 ? <p className="text-body text-muted-foreground">知らせから始まる仕事を宣言した業務のプラグインはありません。</p>
             : routes.data!.routes.map(r => (
-              <RouteRow key={`${r.pluginId}:${r.work}:${r.responsibleUserId}:${r.enabled}:${r.dailyCap}`} route={r} members={members.data ?? []}
+              <RouteRow key={`${r.pluginId}:${r.work}:${r.responsibleUserId}:${r.enabled}:${r.dailyCap}:${(r.backupUserIds ?? []).join(',')}:${r.handoverMinutes}`} route={r} members={members.data ?? []}
                 onSaved={(next) => routes.setData(() => next)} />
             ))}
       </section>
@@ -126,7 +128,11 @@ export function OutsidePage() {
                 <span className="font-mono text-small text-muted-foreground">{w.subject}</span>
                 <span className="text-muted-foreground">{w.status}</span>
                 <span className="text-muted-foreground">{formatDateTime(w.updatedAt)}</span>
-                <span className="text-muted-foreground">担当：{nameOf(members.data, w.responsibleUserId)}</span>
+                {w.handover && !w.takenRank
+                  ? <span className="text-muted-foreground">まだだれも拾っていません（1番目：{nameOf(members.data, w.responsibleUserId)}）</span>
+                  : <span className="text-muted-foreground">担当：{nameOf(members.data, w.responsibleUserId)}</span>}
+                {w.handover && w.takenRank && w.takenAt
+                  && <span className="text-muted-foreground">{w.takenRank}番目の人が{Math.max(0, Math.round((Date.parse(w.takenAt) - Date.parse(w.createdAt)) / 60_000))}分後に拾いました</span>}
               </div>
             ))}
           </Card>
@@ -178,14 +184,25 @@ function RouteRow({ route: r, members, onSaved }: { route: OutsideWorkRouteView;
   const { companyId } = useCompany()
   const [who, setWho] = useState(r.responsibleUserId ?? '')
   const [cap, setCap] = useState(String(r.dailyCap))
+  const [backups, setBackups] = useState<string[]>(() => {
+    const b = [...(r.backupUserIds ?? [])]
+    while (b.length < OUTSIDE_WORK_CANDIDATES_MAX - 1) b.push('')
+    return b
+  })
+  const [wait, setWait] = useState(String(r.handoverMinutes ?? OUTSIDE_WORK_HANDOVER_DEFAULT_MINUTES))
   const [busy, setBusy] = useState(false)
   const capNumber = Number(cap)
   const capValid = Number.isInteger(capNumber) && capNumber >= 1 && capNumber <= OUTSIDE_WORK_DAILY_CAP_MAX
+  const chosen = backups.filter(Boolean)
+  const listValid = !chosen.includes(who) && new Set(chosen).size === chosen.length
+  const waitNumber = Number(wait)
+  const waitValid = Number.isInteger(waitNumber) && waitNumber >= OUTSIDE_WORK_HANDOVER_MIN_MINUTES && waitNumber <= OUTSIDE_WORK_HANDOVER_MAX_MINUTES
+  const valid = !!who && capValid && listValid && waitValid
   const save = async (enabled: boolean) => {
-    if (!who || !capValid) return
+    if (!valid) return
     setBusy(true)
     try {
-      onSaved(await outsideApi.setRoute(companyId, r.pluginId, r.work, { responsibleUserId: who, enabled, dailyCap: capNumber }))
+      onSaved(await outsideApi.setRoute(companyId, r.pluginId, r.work, { responsibleUserId: who, enabled, dailyCap: capNumber, backupUserIds: chosen, handoverMinutes: waitNumber }))
       toast.success(`「${r.label}」を保存しました`)
     } catch (err) {
       toast.error('保存できませんでした', { description: describeError(err) })
@@ -200,7 +217,7 @@ function RouteRow({ route: r, members, onSaved }: { route: OutsideWorkRouteView;
         <Badge variant={r.problem ? 'warning' : 'success'}>{r.problem ? ROUTE_PROBLEM_TEXT[r.problem] ?? '動いていません' : '動いています'}</Badge>
         <span className="ml-auto flex items-center gap-2 text-small">
           使う
-          <Switch checked={r.enabled} disabled={busy || !who || !capValid} aria-label={`「${r.label}」を使う`} onClick={() => void save(!r.enabled)} />
+          <Switch checked={r.enabled} disabled={busy || !valid} aria-label={`「${r.label}」を使う`} onClick={() => void save(!r.enabled)} />
         </span>
       </div>
       <div className="flex flex-wrap items-end gap-4">
@@ -211,13 +228,35 @@ function RouteRow({ route: r, members, onSaved }: { route: OutsideWorkRouteView;
             {members.map(m => <option key={m.userId} value={m.userId}>{m.name || m.email || '名前未設定'}</option>)}
           </select>
         </label>
+        {backups.map((b, i) => (
+          <label key={i} className="space-y-1 text-small">
+            <span className="block">{i + 2}番目（前の人がだれも拾わないとき）</span>
+            <select className="h-control rounded-control border border-input bg-background px-2 text-body" value={b}
+              onChange={(ev) => setBackups(prev => prev.map((x, j) => j === i ? ev.target.value : x))}>
+              <option value="">なし</option>
+              {members.map(m => <option key={m.userId} value={m.userId}>{m.name || m.email || '名前未設定'}</option>)}
+            </select>
+          </label>
+        ))}
+        <label className="space-y-1 text-small">
+          <span className="block">次の人に回すまで（分）</span>
+          <Input className="w-20" inputMode="numeric" value={wait} onChange={(ev) => setWait(ev.target.value)} aria-invalid={!waitValid} />
+        </label>
         <label className="space-y-1 text-small">
           <span className="block">1日の上限（仕事の数）</span>
           <Input className="w-28" inputMode="numeric" value={cap} onChange={(ev) => setCap(ev.target.value)} aria-invalid={!capValid} />
         </label>
-        <Button size="sm" disabled={busy || !who || !capValid} onClick={() => void save(r.enabled)}>保存</Button>
+        <Button size="sm" disabled={busy || !valid} onClick={() => void save(r.enabled)}>保存</Button>
       </div>
       {!capValid && <Callout variant="danger">1日の上限は 1〜{OUTSIDE_WORK_DAILY_CAP_MAX} の整数です。</Callout>}
+      {!listValid && <Callout variant="danger">同じ人を2回は選べません。</Callout>}
+      {!waitValid && <Callout variant="danger">次の人に回すまでの時間は {OUTSIDE_WORK_HANDOVER_MIN_MINUTES}〜{OUTSIDE_WORK_HANDOVER_MAX_MINUTES} 分の整数です。</Callout>}
+      {chosen.length > 0 && (
+        <p className="text-small text-muted-foreground">
+          担当者の PC の AI が拾わないまま {waitNumber || '?'} 分たつと、次の人の PC の AI も拾えるようになります（今日休みの人は飛ばします）。
+          問い合わせの中身は、候補のいずれかの PC の AI が読みます。
+        </p>
+      )}
       <div className="text-small text-muted-foreground">
         今日：{r.madeToday} / {r.dailyCap} 件の仕事・待っている知らせ {r.waiting} 件
       </div>

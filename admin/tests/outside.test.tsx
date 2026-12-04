@@ -75,7 +75,7 @@ describe('外から届く知らせ', () => {
       [`PUT ${base}/plugins/sample-inbox-desk/works/reply/route`]: { body: ok({ routes: [route({ dailyCap: 80, problem: null, madeToday: 53, waiting: 0 })] }) },
     }))
     renderInCompany(<OutsidePage />)
-    const cap = await screen.findByRole('textbox')
+    const cap = await screen.findByLabelText('1日の上限（仕事の数）')
     await userEvent.clear(cap)
     await userEvent.type(cap, '0')
     expect(screen.getByText(/1日の上限は 1〜1000 の整数です/)).toBeInTheDocument()
@@ -83,7 +83,7 @@ describe('外から届く知らせ', () => {
     await userEvent.clear(cap)
     await userEvent.type(cap, '80')
     await userEvent.click(screen.getByRole('button', { name: '保存' }))
-    await waitFor(() => expect(calls.find((c) => c.method === 'PUT')?.body).toEqual({ responsibleUserId: 'u_member', enabled: true, dailyCap: 80 }))
+    await waitFor(() => expect(calls.find((c) => c.method === 'PUT')?.body).toEqual({ responsibleUserId: 'u_member', enabled: true, dailyCap: 80, backupUserIds: [], handoverMinutes: 5 }))
   })
 
   it('the last two weeks: per kind, how the works ended in plain words — counts only, never a person', async () => {

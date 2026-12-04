@@ -1734,7 +1734,7 @@ export const outsideApi = {
   setEndpointEnabled: (companyId: string, endpointId: string, enabled: boolean) =>
     getData(`${outsideBase(companyId)}/webhook-endpoints/${enc(endpointId)}/enabled`, webhookEndpointSchema, { method: 'PUT', body: { enabled } }),
   routes: (companyId: string) => getData(`${outsideBase(companyId)}/outside-work-routes`, outsideWorkRoutesSchema),
-  setRoute: (companyId: string, pluginId: string, work: string, body: { responsibleUserId: string; enabled: boolean; dailyCap?: number }) =>
+  setRoute: (companyId: string, pluginId: string, work: string, body: { responsibleUserId: string; enabled: boolean; dailyCap?: number; backupUserIds?: string[]; handoverMinutes?: number }) =>
     getData(`${outsideBase(companyId)}/plugins/${enc(pluginId)}/works/${enc(work)}/route`, outsideWorkRoutesSchema, { method: 'PUT', body }),
   works: (companyId: string) => getData(`${outsideBase(companyId)}/outside-works?scope=all`, outsideWorksSchema),
   /** How each kind's works ended, per company day, as they stand now (never a person). */
