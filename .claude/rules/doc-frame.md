@@ -769,6 +769,9 @@ hosts, and nothing else):
   proxy carries the connections; `X-DNS-Prefetch-Control: off` stops link prefetch). Not testable
   with `host-rules`, as for 「ブラウザ操作」 (`agent-browser.md`); whether STUN / TURN server names
   are resolved before the WebRTC policy and the proxy stop the connection is not measured either.
+  Measured since in a session with the same guards (`frame-leak-electron.test.ts`, its room prototype, with a
+  DNS-over-HTTPS catcher, 2026-12-04): a `<link rel=dns-prefetch>` name and the TURN / STUN server names of an
+  `RTCPeerConnection` **are** looked up (plugin-frame.md "What leaves the computer").
 - **Loopback**: Chromium never sends a loopback address through a proxy (seen for 「ブラウザ操作」's
   TURN, `agent-browser.md`; the A1 iframe's TURN to `127.0.0.1` connected too), so a document's
   TURN over TCP — or a preconnect — to `127.0.0.1:<port>` may connect directly to a program

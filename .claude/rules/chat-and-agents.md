@@ -1110,6 +1110,30 @@ field (`StoredAppCards`, part of `ChatSession` messages; the names are released 
   consultation of the same person, shown in とまり's conversation. `pressed`: the person's ［伝える］ (or ①, ③), main's redeemed mark for exactly the words shown. Anything
   else is `proposal`: nothing recorded, nothing sent. とまり's turn without own words (an app line, a resume, a
   re-delivery) gets proposals only. `RELAY_MAX_CHARS` 2,000; one AI turn: `RELAY_PER_TURN` 3, one per target.
+- **とまり's own wording, with a basis** (orchestrator design 2026-12-04 §2-5, D-O8 as Codex's second review corrected
+  it; D-N6 accepted the risk left): `basis` authority — the words are とまり's, sent along with `basis`, a whole clause of
+  this very turn's own words (`isRelayBasis`: `isOwnWordsFragment` — never an earlier turn's, a result's or a negated
+  one —, at least `RELAY_BASIS_MIN_CHARS` (4), beginning at a text's start or a clause edge and ending at its end, an edge
+  or 「と伝えて」 and the like, so it is never cut short of a negation 「B社は税込で｜出し直さないで」 or a word picked out of a
+  sentence 「次も｜お願い」), to a consultation in `startedBySource`. とまり's wrapper fills that list from its file for the person the turn is for
+  (`startedBy`: requests whose hand-off really started and is not `gone`) — never from the AI's `requestId`, which then
+  also records the relay under the file's request. Anything else (no basis, another of the member's consultations, no own
+  words, a gone one) is a proposal as before. What the target reads separates whose words are whose
+  (`relayMessageText` kind `wording`): the frame 【とまりからの伝言：とまりの言葉です（ご本人の頼みそのものではありません）】, the
+  member's words under 【元になったご本人の言葉（そのまま）】, とまり's under 【とまりの言葉】 (brackets inside both neutralized,
+  so neither forges a heading), and an optional `quote` (text from other consultations, ≤ `RELAY_QUOTE_MAX_CHARS`) only as an
+  outside block (`wrapOutsideText`) — without a press only with とまり's wording to such a consultation (with the member's
+  own words to another, a quote makes it a proposal), and with a press. A relay sent as とまり's wording that is sent again
+  by the press keeps reading as とまり's words with its basis (`RelayPass.wording`, the wrapper's `held`); a basis given
+  to a consultation とまり did not start falls back to the member's own-words rule. The target gains nothing either way (`appSent`, the
+  relay mark); its tools stay a handed consultation's (`TOMARI_HANDED_TOOLS`). Left, as decided: とまり may still mix what
+  it read elsewhere into its wording; the basis, the target check, no new power, the card and ［取り消す］ while waiting bound
+  it. The card says 「とまりの言葉で伝えます」 with the basis (`RelayCardRef.basis`, `quote`, optional: an older app reads the
+  card without them). Tests: `client/tests/tomari-relay-card.test.ts` 「とまり's own wording goes by itself only…」,
+  「anything else is a card…」 (no basis, a result's or an earlier turn's basis, another consultation with a claimed
+  `requestId`, no own words, negated, cut before a negation, a word out of a sentence, too short, a quote with own
+  words elsewhere, gone, queued), 「a relay sent as とまり's wording that could not be delivered…」, 「neither とまり's words nor a quote can forge…」, 「the stored card keeps the
+  basis…」 (each mutation-checked).
 - **Targets**: `relayTargetRefusal` — never the source (とまり itself), only a consultation in this company's history on
   this PC (`RelayTargets.consultations`), never an automatic one (`automatic`: 「AI の番」, a job's or a plugin step's run).
   Only とまり has the tool, and an app line never starts とまり's AI: no loops.
