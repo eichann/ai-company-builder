@@ -355,6 +355,7 @@ contract.invoke tomari:continue
 contract.invoke tomari:forgetAll
 contract.invoke tomari:forgetMemoLine
 contract.invoke tomari:getSession
+contract.invoke tomari:handedCards
 contract.invoke tomari:handedConsultations
 contract.invoke tomari:observeHandoff
 contract.invoke tomari:onScreen
@@ -644,6 +645,7 @@ contract.type ElectronAPI.getTaskDriveChoices = getTaskDriveChoices: Invoke<'tas
 contract.type ElectronAPI.getTaskList = getTaskList: Invoke<'tasks:list'>
 contract.type ElectronAPI.getTaskProposals = getTaskProposals: Invoke<'tasks:proposals'>
 contract.type ElectronAPI.getTomariAsked = getTomariAsked: Invoke<'tomari:asked'>
+contract.type ElectronAPI.getTomariHandedCards = getTomariHandedCards: Invoke<'tomari:handedCards'>
 contract.type ElectronAPI.getTomariReviewTarget = getTomariReviewTarget: Invoke<'tomari:reviewTarget'>
 contract.type ElectronAPI.getTomariSession = getTomariSession: Invoke<'tomari:getSession'>
 contract.type ElectronAPI.getTomariSettings = getTomariSettings: Invoke<'tomari:settings'>
@@ -1333,6 +1335,7 @@ contract.type IpcInvokeChannels.'tomari:continue' = 'tomari:continue': { args: [
 contract.type IpcInvokeChannels.'tomari:forgetAll' = 'tomari:forgetAll': { args: [companyId: string, conversationId: string]; result: TomariScreenView | null }
 contract.type IpcInvokeChannels.'tomari:forgetMemoLine' = 'tomari:forgetMemoLine': { args: [companyId: string, lineId: string]; result: TomariScreenView | null }
 contract.type IpcInvokeChannels.'tomari:getSession' = 'tomari:getSession': { args: [companyId: string, conversationId: string]; result: ChatSession | null }
+contract.type IpcInvokeChannels.'tomari:handedCards' = 'tomari:handedCards': { args: [companyId: string]; result: Record<string, TomariHandedCards> }
 contract.type IpcInvokeChannels.'tomari:handedConsultations' = 'tomari:handedConsultations': { args: [companyId: string]; result: string[] }
 contract.type IpcInvokeChannels.'tomari:observeHandoff' = 'tomari:observeHandoff': { args: [companyId: string, sessionId: string, status: Pick<ChatWindowStatus, 'state' | 'kind'>]; result: boolean }
 contract.type IpcInvokeChannels.'tomari:onScreen' = 'tomari:onScreen': { args: [companyId: string | null]; result: void }
@@ -1771,6 +1774,7 @@ main.handle tomari:continue @ features/tomari/conversation-ipc.ts (companyId, co
 main.handle tomari:forgetAll @ features/tomari/conversation-ipc.ts (companyId, conversationId)
 main.handle tomari:forgetMemoLine @ features/tomari/conversation-ipc.ts (companyId, lineId)
 main.handle tomari:getSession @ features/tomari/conversation-ipc.ts (companyId, conversationId)
+main.handle tomari:handedCards @ features/tomari/asked-ipc.ts (companyId)
 main.handle tomari:handedConsultations @ features/tomari/handoff-ipc.ts (companyId: unknown)
 main.handle tomari:observeHandoff @ features/tomari/handoff-ipc.ts (companyId: unknown, sessionId: unknown, status: unknown)
 main.handle tomari:onScreen @ features/tomari/conversation-ipc.ts (companyId)
@@ -2152,6 +2156,8 @@ preload getTaskProposals -> invoke tasks:proposals($0, $1)
 preload getTaskProposals : (companyId: string, meetingId: string) => Promise<TaskProposalsResult>
 preload getTomariAsked -> invoke tomari:asked($0)
 preload getTomariAsked : (companyId: string) => Promise<TomariAskedView | null>
+preload getTomariHandedCards -> invoke tomari:handedCards($0)
+preload getTomariHandedCards : (companyId: string) => Promise<Record<string, TomariHandedCards>>
 preload getTomariReviewTarget -> invoke tomari:reviewTarget($0, $1)
 preload getTomariReviewTarget : (companyId: string, document: string) => Promise<TomariReviewTarget | null>
 preload getTomariSession -> invoke tomari:getSession($0, $1)

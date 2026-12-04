@@ -39,6 +39,14 @@ export interface AppCardKind<Card extends AppCard = AppCard, Field extends strin
    * fixed words for the kind (「頼む案」), never anything the card carries. Only with `awaitsAnswer`.
    */
   askedName?: string
+  /**
+   * A card of this kind may also be drawn and pressed outside the consultation it came in — とまり's 「頼んだこと」, under the
+   * request whose handed consultation made it (orchestrator design 2026-12-04 stage 2c, D-N4, I19–I21). Declared only for a
+   * kind whose press is decided once by the server whichever screen it comes from (a compare-and-set on its version, the
+   * same content), drawn by the same component with the same press, and tested for presses from two places, a stale
+   * version, an answer that did not come, and a press racing its withdrawal. Code only: never stored, never sent.
+   */
+  mirrorable?: true
 }
 
 /** Declares a kind (keeps the field's literal name, so the history's type is made from the list). */

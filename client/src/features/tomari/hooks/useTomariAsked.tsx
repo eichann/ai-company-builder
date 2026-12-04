@@ -7,10 +7,11 @@ import { useInterval } from '../../../shared/hooks/useInterval'
 import { useIpcEvent } from '../../../shared/hooks/useIpcEvent'
 import { useLatestRef } from '../../../shared/hooks/useLatestRef'
 import {
-  answerTomariAsked, askTomariSummary, clearTomariAsked, getHandedConsultations, getTomariAsked, observeTomariHandoff, readAskedRecordTitles, subscribeTomari, tomariCardAnswered, type TomariAskedReads, type TomariAskedWrites,
+  answerTomariAsked, askTomariSummary, clearTomariAsked, getTomariHandedCards, getHandedConsultations, getTomariAsked, observeTomariHandoff, readAskedRecordTitles, subscribeTomari, tomariCardAnswered, type TomariAskedReads, type TomariAskedWrites,
 } from '../api'
 import { TomariAskedPanel, TomariSinceLines } from '../components/TomariAskedPanel'
 import { TomariLineAbout } from '../components/TomariLineAbout'
+import { TOMARI_HANDED_CARDS_WORDS, type TomariHandedCards } from '../../../../shared/tomari-handed-cards'
 import { tomariLineRef, tomariSummaryText } from '../../../../shared/tomari-handoff'
 
 interface Input {
@@ -26,6 +27,11 @@ interface Input {
   ports?: { reads?: TomariAskedReads; writes?: TomariAskedWrites }
   /** The tag on a consultation とまり started (⑥). */
   tag: ReactNode
+  /**
+   * Draws one of the app's cards from a reply's part exactly as the chat does (AppShell hands the chat's `appCardElement`;
+   * stage 2c). Absent: no card is drawn here.
+   */
+  drawCard?: (part: { type: string; data?: unknown }, key: string) => ReactNode
   /** A preview's fixed clock; absent = now. */
   now?: () => number
 }
@@ -81,7 +87,7 @@ function outcomeWords(r: TomariAnswerResult): { text: string; ok: boolean } {
  * とまり changed — with the linked records' titles read again with the member's permission. Fixed words only (the rules
  * are client/shared/tomari-asked.ts); a minute's clock keeps 「2時間待ち」 and 「動きがありません」 current.
  */
-export function useTomariAsked({ companyId, scope, shown, live, openConsultation, ports, tag, now: clock }: Input): TomariAsked {
+export function useTomariAsked({ companyId, scope, shown, live, openConsultation, ports, tag, now: clock, drawCard }: Input): TomariAsked {
   const reads = ports?.reads
   const writes = ports?.writes
   const [held, setHeld] = useState<{ scope: string; view: TomariAskedView | null; titles: Record<string, string | null> | undefined; titleKey: string } | null>(null)
@@ -114,6 +120,7 @@ export function useTomariAsked({ companyId, scope, shown, live, openConsultation
     if (companyId && k && handedRef.current?.scope === k) tellHanded(companyId, k, handedRef.current.ids)
   }, !!companyId && shown && !!live)
 
+  const [cards, setCards] = useState<{ scope: string; cards: Record<string, TomariHandedCards> } | null>(null)
   const subscribe = useCallback((listener: (payload: undefined) => void) => {
     if (!companyId || !shown) return undefined
     listener(undefined)
@@ -129,6 +136,8 @@ export function useTomariAsked({ companyId, scope, shown, live, openConsultation
       setHanded({ scope: k, ids: new Set(ids) })
       tellHanded(c, k, ids)
     })
+    // The cards handed consultations show (stage 2c): read again from their history with each change of とまり.
+    if (drawCard) void getTomariHandedCards(c, reads).then(found => { if (onScreen.current === k) setCards({ scope: k, cards: found }) })
     void getTomariAsked(c, reads).then(view => {
       if (onScreen.current !== k) return
       setNow((clock ?? Date.now)())
@@ -170,7 +179,24 @@ export function useTomariAsked({ companyId, scope, shown, live, openConsultation
     if (row.clearable) onClear(row.id)
   }, [openConsultation, onClear])
 
-  const panel = view ? <TomariAskedPanel shown={rows.shown} more={rows.more} onOpen={onOpen} onClear={onClear} onAnswer={onAnswer} /> : null
+  const cardsNow = cards && cards.scope === scope ? cards.cards : null
+  const rowExtra = useCallback((requestId: string): ReactNode => {
+    const found = cardsNow?.[requestId]
+    if (!found || !drawCard) return null
+    return (
+      <div data-tomari-cards={requestId} className="mb-1.5 ml-2 mr-1 flex flex-col gap-1.5">
+        {found.parts.map(part => drawCard(part, part.id))}
+        {found.others > 0 && (
+          <p data-tomari-cards-others className="flex items-center gap-2 text-caption font-normal text-text-muted">
+            {TOMARI_HANDED_CARDS_WORDS.others(found.others)}
+            <button type="button" onClick={() => (openConsultation ?? noOpen)(found.sessionId, found.messageId)}
+              className="shrink-0 rounded-control px-1.5 py-0.5 text-small text-link hover:bg-surface-raised">［{TOMARI_HANDED_CARDS_WORDS.open}］</button>
+          </p>
+        )}
+      </div>
+    )
+  }, [cardsNow, drawCard, openConsultation])
+  const panel = view ? <TomariAskedPanel shown={rows.shown} more={rows.more} onOpen={onOpen} onClear={onClear} onAnswer={onAnswer} rowExtra={rowExtra} /> : null
 
   const lastClosedAt = view?.lastClosedAt ?? null
   const sinceLines = useMemo(() => (lastClosedAt !== null && tomariSinceShown(lastClosedAt, now) ? tomariSinceLines(items, lastClosedAt, titles) : []),

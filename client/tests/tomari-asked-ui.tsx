@@ -62,6 +62,8 @@ installElectronAPI({
   getTomariView: async () => ({ memo: [], compactions: [], health: 'ok', readOnly: false, revision: 1 }),
   getTomariAsked: async () => view(),
   getHandedConsultations: async () => items.flatMap(i => (i.handoff?.sessionId ? [i.handoff.sessionId] : [])),
+  // Stage 2c: 会議の準備's consultation shows an approval card (mirrorable) and one other card waiting in its latest reply.
+  getTomariHandedCards: async () => ({ 'q-meeting': { sessionId: 's-meeting', messageId: 'm-cards', parts: [{ type: 'data-approval', id: 'approval-a1', data: { id: 'a1' } }], others: 1 } }),
   onTomariChanged: changed.subscribe,
   // task-0000ff: not readable for the member now. task-0000aa: the settle card's record.
   getConsultationTopics: async (_c, ids) => ({ success: true, topics: Object.fromEntries(ids.map(id => [id, id === 'task-0000aa' ? { own: { id, title: '見積書を送る', thing: 'task', typeLabel: null, kindName: 'やること' }, bundle: null } : null])) }) as never,
@@ -112,6 +114,8 @@ function Preview() {
   const { pinned, asked, calls } = useTomariSlot({
     companyId: COMPANY, userId: 'preview-user', live: LIVE,
     openConsultation: (id, messageId) => { opened.push(messageId ? `${id}#${messageId}` : id); document.getElementById('opened')!.textContent = opened.join(',') },
+    // The chat's drawing stands in as a marker: what is drawn is the part main handed, nothing else.
+    drawCard: (part, key) => <div key={key} data-drawn-card={part.type} />,
     character: (state, size) => <WatchCharacter memberId="preview-user" rerolls={0} size={size} state={state} />,
   })
   return (

@@ -111,6 +111,27 @@ export function storedCardsAwaitingAnswer(message: StoredAppCards): AppCard[] {
   return out
 }
 
+/**
+ * A stored reply's cards that may be drawn outside it (`mirrorable`, とまり's 「頼んだこと」, stage 2c), each read again and
+ * only of `companyId`, as parts (the same drawing as the chat's); and how many cards waiting for an answer of the other
+ * kinds it has (those are pressed in the consultation: ［開く］).
+ */
+export function storedMirroredCards(message: StoredAppCards, companyId: string): { parts: AppCardPart[]; others: number } {
+  const parts: AppCardPart[] = []
+  let others = 0
+  for (const kind of APP_CARD_KINDS as readonly AppCardKind[]) {
+    const stored = (message as Record<string, unknown>)[kind.field]
+    if (!Array.isArray(stored)) continue
+    for (const raw of stored) {
+      const card = kind.read(raw)
+      if (!card || card.companyId !== companyId) continue
+      if (kind.mirrorable) parts.push(appCardPart(kind, card))
+      else if (kind.awaitsAnswer) others++
+    }
+  }
+  return { parts, others }
+}
+
 /** The fixed name of the kind of a card waiting for an answer in a stored reply (`askedName`), found by the card's id; null: none. */
 export function awaitingCardName(message: StoredAppCards, cardId: string): string | null {
   for (const kind of APP_CARD_KINDS as readonly AppCardKind[]) {

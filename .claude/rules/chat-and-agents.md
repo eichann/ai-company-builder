@@ -1353,6 +1353,22 @@ Files, research, Skills and browser work go from とまり to an ordinary consul
   (`record-lineage.ts`). Test: `client/tests/tomari-consultations.test.ts` 「one consultation per 件 when calls come
   together」 (same 件 together, parent and child reversed, siblings, unreadable — mutation-checked).
 
+- **A handed consultation's cards in 「頼んだこと」** (orchestrator design 2026-12-04 stage 2c, D-N4, I19–I21): under each
+  row, the cards its handed consultation shows, read from that consultation's stored history each time
+  (`features/tomari/handed-cards.ts`, `tomari:handedCards`, main window, where とまり is shown; its latest 20 messages; a
+  hand-off still waiting or known gone is not read; cards of this company only). Only kinds declared **`mirrorable`**
+  (`AppCardKind.mirrorable`, code only) are handed to the screen, as reply parts, and drawn by the chat's own drawing
+  (`appCardElement`, handed in by AppShell as `drawCard`): the same component, IPC, session and server check, and the card
+  still belongs to the consultation it came in. Declared today for the approval card only: its press is serialised and
+  compare-and-set on the server with the content's hash (approvals.md "Used once"; server tests 「used once: two approvals
+  at the same moment…」, 「…stale…」), the card reads the request with the session each time it is shown (so the second
+  place shows 済み／変わりました), an answer that did not come says so (`useUnknownResult`) — and the inbox already draws it
+  outside its consultation. A new kind is declared only with its own once-only press and those tests. Every other card
+  waiting for an answer (`awaitsAnswer`) in the latest reply with cards is counted: 「ほかに確かめてほしいカードがN件あります」
+  ［開く］ (the consultation at that message). Tests: `client/tests/tomari-handed-cards.test.ts` (mutation-checked: the
+  declaration list, the company, the kinds, the gate, the hand-offs read), `tests/ui/tomari-asked.spec.ts` 「a handed
+  consultation's mirrorable card…」.
+
 ## After a review: 「AI に直してもらう」 (とまり design §2-4 場面2, §5-5, §6-1 #20, N15, piece T13)
 
 `client/shared/tomari-review.ts` (pure: what is handed on, the words), main's `features/tomari/review.ts` +

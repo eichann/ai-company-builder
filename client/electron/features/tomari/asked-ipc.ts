@@ -6,11 +6,14 @@
 //   tomari:clearAsked(companyId, requestId)              a 済みました row put away (［確認した］, or opened)
 //   tomari:askSummary(companyId, groupId, markId)        ［まとめを聞く］ under a group's 「全部終わった」 line (stage 1b), with
 //                                                        the press's mark for the app's words in とまり's conversation
+//   tomari:handedCards(companyId)                        the cards handed consultations show (stage 2c: mirrorable kinds)
 import type { IpcRegistrar } from '../../ipc/registrar'
 import type { OwnWords } from '../../../shared/own-words'
 import type { TomariAsked } from './asked'
 import type { TomariRelay } from './relay'
 import type { TomariAnswerResult, TomariSummaryAsk } from '../../../shared/tomari-asked'
+import type { TomariHandedCards } from '../../../shared/tomari-handed-cards'
+import type { TomariHandedCardsView } from './handed-cards'
 
 const str = (v: unknown, max = 200): v is string => typeof v === 'string' && v.length > 0 && v.length <= max
 const REFUSED: TomariAnswerResult = { ok: false, reason: 'not-shown' }
@@ -21,6 +24,8 @@ export function registerTomariAskedIpc(ipc: IpcRegistrar, deps: {
   /** The press's mark (own-words.ts `redeem`): used up, and counts only for exactly this company, conversation and text. */
   redeem: (markIds: unknown, target: { companyId: string; conversationId: string; text: string }) => OwnWords | null
   isMainWindow: (senderId: number) => boolean
+  /** The cards handed consultations show (stage 2c). Absent: none. */
+  handedCards?: Pick<TomariHandedCardsView, 'view'>
 }): void {
   const main = (event: { sender: { id: number } }) => deps.isMainWindow(event.sender.id)
   ipc.handle('tomari:asked', (event, companyId) => (main(event) && str(companyId) ? deps.asked.view(companyId) : null))
@@ -53,5 +58,8 @@ export function registerTomariAskedIpc(ipc: IpcRegistrar, deps: {
       if (!used && str(markId, 100)) deps.redeem([markId], { companyId: '', conversationId: '', text: '' })
     }
   })
+  // The cards handed consultations show (stage 2c): mirrorable kinds as reply parts, the rest counted.
+  ipc.handle('tomari:handedCards', async (event, companyId): Promise<Record<string, TomariHandedCards>> =>
+    main(event) && str(companyId) && deps.handedCards ? deps.handedCards.view(companyId) : {})
   ipc.handle('tomari:clearAsked', (event, companyId, requestId) => main(event) && str(companyId) && str(requestId) ? deps.asked.clear(companyId, requestId) : false)
 }

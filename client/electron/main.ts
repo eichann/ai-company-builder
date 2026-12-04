@@ -141,6 +141,7 @@ import { createTomariMemos } from './features/tomari/memo'
 import { topicRecordTitle } from '../shared/consultation-topics'
 import { createTomariRelay } from './features/tomari/relay'
 import { createTomariHandoffs } from './features/tomari/handoff'
+import { createTomariHandedCards } from './features/tomari/handed-cards'
 import { createTomariDesktop, createTomariOnScreen, fileTomariNotifiedStore } from './features/tomari/desktop'
 import { createTomariReview } from './features/tomari/review'
 import { registerTomariReviewIpc } from './features/tomari/review-ipc'
@@ -922,7 +923,11 @@ const tomariRelay = createTomariRelay({
   changed: (companyId, relayId) => appWindow.send('relay:changed', { companyId, relayId }),
   tomariConversation: tomariConversationOf,
 })
-registerTomariAskedIpc(ipc, { asked: tomariAsked, relay: tomariRelay, redeem: (markIds, target) => ownWordsMarks.redeem(markIds, target), isMainWindow: senderId => mainWindowHost.isWindow(senderId) })
+registerTomariAskedIpc(ipc, {
+  asked: tomariAsked, relay: tomariRelay, redeem: (markIds, target) => ownWordsMarks.redeem(markIds, target), isMainWindow: senderId => mainWindowHost.isWindow(senderId),
+  // The cards handed consultations show (stage 2c): read from their history each time; mirrorable kinds drawn in とまり's list.
+  handedCards: createTomariHandedCards({ store: tomariStore, shown: companyId => tomariGate.shown(companyId), consultation: (c, id) => chatHistory.history.get(c, id) }),
+})
 registerRelayCardIpc(ipc, {
   cards: tomariRelay,
   redeem: (markIds, target) => ownWordsMarks.redeem(markIds, target),

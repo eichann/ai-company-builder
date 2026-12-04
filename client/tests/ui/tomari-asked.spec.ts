@@ -187,3 +187,14 @@ test('［まとめを聞く］ under a group\'s 「全部終わった」 line: o
   await expect(group.getByRole('button', { name: '［まとめを聞く］' })).toHaveCount(0)
   expectNoPageErrors(state)
 })
+
+test('a handed consultation\'s mirrorable card is drawn under its row by the chat\'s own drawing; the other cards are pressed in the consultation (［開く］)', async ({ page }) => {
+  const state = await openPreview(page, 'tomari-asked')
+  await asked(page).getByRole('button', { name: 'ほかに 7 件' }).click()
+  const meeting = rows(page).filter({ hasText: '会議の準備' })
+  await expect(meeting.locator('[data-drawn-card="data-approval"]')).toHaveCount(1)
+  await expect(meeting.locator('[data-tomari-cards-others]')).toContainText('ほかに確かめてほしいカードが1件あります')
+  await meeting.locator('[data-tomari-cards-others]').getByRole('button', { name: '［開く］' }).click()
+  await expect(page.locator('#opened')).toHaveText('s-meeting#m-cards')
+  expectNoPageErrors(state)
+})

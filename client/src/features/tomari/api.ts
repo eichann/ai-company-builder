@@ -7,6 +7,7 @@ import type { TomariOpenResult, TomariScreenView } from '../../../shared/tomari-
 import { topicRecordTitle, type ConsultationTopic } from '../../../shared/consultation-topics'
 import type { TomariCallKey } from '../../../shared/tomari-settings'
 import type { TomariAnswerResult, TomariSummaryAsk, TomariAskedView, TomariLiveStatus } from '../../../shared/tomari-asked'
+import type { TomariHandedCards } from '../../../shared/tomari-handed-cards'
 import type { TomariReviewResult, TomariReviewTarget } from '../../../shared/tomari-review'
 
 export type TomariReads = ElectronPort<'openTomari' | 'getTomariSession' | 'getTomariView' | 'onTomariChanged' | 'getConsultationTopics'>
@@ -78,7 +79,7 @@ export async function continueTomari(companyId: string, conversationId: string, 
 }
 
 // 「頼んだこと」 above the inbox (piece T12, features/tomari/asked-ipc.ts): main window only, where とまり is shown.
-export type TomariAskedReads = ElectronPort<'getTomariAsked' | 'onTomariChanged' | 'getConsultationTopics' | 'getHandedConsultations'>
+export type TomariAskedReads = ElectronPort<'getTomariAsked' | 'onTomariChanged' | 'getConsultationTopics' | 'getHandedConsultations' | 'getTomariHandedCards'>
 export type TomariAskedWrites = ElectronPort<'markOwnWords' | 'answerTomariAsked' | 'askTomariSummary' | 'tomariCardAnswered' | 'tomariClearAsked' | 'observeTomariHandoff'>
 
 /** The member's 「頼んだこと」 in this company (null: とまり not shown, or not readable now). */
@@ -131,6 +132,11 @@ export async function askTomariSummary(companyId: string, conversationId: string
     if (!mark) return { ok: false, reason: 'not-pressed' }
     return await writes.askTomariSummary(companyId, groupId, mark)
   } catch { return { ok: false, reason: 'not-pressed' } }
+}
+
+/** The cards handed consultations show now (stage 2c); {} when none or not readable. */
+export async function getTomariHandedCards(companyId: string, reads: TomariAskedReads = window.electronAPI): Promise<Record<string, TomariHandedCards>> {
+  try { return (await reads.getTomariHandedCards(companyId)) ?? {} } catch { return {} }
 }
 
 /** Today's status (state and kind, no words) of a handed consultation open in a tab とまり did not start (main translates it). */
