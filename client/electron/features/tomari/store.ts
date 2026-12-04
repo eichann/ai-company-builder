@@ -28,10 +28,10 @@ import path from 'path'
 import { randomUUID } from 'crypto'
 import { atomicWrite } from '../../chat-history-store'
 import {
-  emptyTomariConversation, emptyTomariState, readTomariConversation, readTomariMemoLine, readTomariRelay, readTomariRequest, readTomariState,
+  emptyTomariConversation, emptyTomariState, readTomariConversation, readTomariMade, readTomariMemoLine, readTomariRelay, readTomariRequest, readTomariState,
   TOMARI_ID_RE, TOMARI_LIMITS, tomariConversationJson, tomariStateDerived, tomariStateJson,
   type TomariCompaction, type TomariConversation, type TomariHandoffEntry, type TomariMemoLine, type TomariMessage, type TomariRead,
-  type TomariRelayEntry, type TomariRequestEntry, type TomariState,
+  type TomariMadeEntry, type TomariRelayEntry, type TomariRequestEntry, type TomariState,
 } from '../../../shared/tomari-file'
 import type { AgentSession } from '../../../shared/agent'
 import { tomariAfterRestart, type TomariLinkedRecordStatus } from '../../../shared/tomari-requests'
@@ -368,6 +368,22 @@ export function createTomariStore(deps: TomariStoreDeps) {
           const keep = (r: TomariRequestEntry) => (r.clearedAt !== undefined ? { ...entry, clearedAt: r.clearedAt } : entry)
           const requests = st.requests.some(r => r.id === entry.id) ? st.requests.map(r => r.id === entry.id ? keep(r) : r) : [...st.requests, entry]
           setState(at, e, { ...st, requests })
+          return true
+        })
+      },
+
+      /**
+       * What a handed request is known to have made (stage 2b), replaced whole: `next` from `prev` — what the file holds
+       * now — so two notes never undo each other; null leaves it. False: no such request, or not written.
+       */
+      updateMade(requestId: string, next: (prev: TomariMadeEntry | undefined) => TomariMadeEntry | null): boolean {
+        return change(at, 'state', e => {
+          const st = e.state.value
+          if (!st.requests.some(r => r.id === requestId && r.handoff)) return false
+          const entry = next(st.made.find(m => m.requestId === requestId))
+          const read = entry ? readTomariMade(entry) : null
+          if (!read || read.requestId !== requestId) return false
+          setState(at, e, { ...st, made: st.made.some(m => m.requestId === requestId) ? st.made.map(m => m.requestId === requestId ? read : m) : [...st.made, read] })
           return true
         })
       },

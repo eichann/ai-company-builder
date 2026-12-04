@@ -7,10 +7,12 @@ import { useInterval } from '../../../shared/hooks/useInterval'
 import { useIpcEvent } from '../../../shared/hooks/useIpcEvent'
 import { useLatestRef } from '../../../shared/hooks/useLatestRef'
 import {
-  answerTomariAsked, askTomariSummary, clearTomariAsked, getHandedConsultations, getTomariAsked, observeTomariHandoff, readAskedRecordTitles, subscribeTomari, tomariCardAnswered, type TomariAskedReads, type TomariAskedWrites,
+  answerTomariAsked, askTomariSummary, clearTomariAsked, getTomariMade, openTomariMade, getHandedConsultations, getTomariAsked, observeTomariHandoff, readAskedRecordTitles, subscribeTomari, tomariCardAnswered, type TomariAskedReads, type TomariAskedWrites,
 } from '../api'
 import { TomariAskedPanel, TomariSinceLines } from '../components/TomariAskedPanel'
 import { TomariLineAbout } from '../components/TomariLineAbout'
+import { TomariMadeList } from '../components/TomariMadeList'
+import { TOMARI_MADE_WORDS, type TomariMadeShown } from '../../../../shared/tomari-made'
 import { tomariLineRef, tomariSummaryText } from '../../../../shared/tomari-handoff'
 
 interface Input {
@@ -26,6 +28,10 @@ interface Input {
   ports?: { reads?: TomariAskedReads; writes?: TomariAskedWrites }
   /** The tag on a consultation とまり started (⑥). */
   tag: ReactNode
+  /** The company folder on screen (「作ったもの」 are checked against it in main); absent: none shown. */
+  companyRoot?: string
+  /** Opens a company file in the app's own viewer (AppShell's tab), by its absolute path main checked. */
+  openFile?: (absPath: string) => void
   /** A preview's fixed clock; absent = now. */
   now?: () => number
 }
@@ -81,7 +87,7 @@ function outcomeWords(r: TomariAnswerResult): { text: string; ok: boolean } {
  * とまり changed — with the linked records' titles read again with the member's permission. Fixed words only (the rules
  * are client/shared/tomari-asked.ts); a minute's clock keeps 「2時間待ち」 and 「動きがありません」 current.
  */
-export function useTomariAsked({ companyId, scope, shown, live, openConsultation, ports, tag, now: clock }: Input): TomariAsked {
+export function useTomariAsked({ companyId, scope, shown, live, openConsultation, ports, tag, now: clock, companyRoot, openFile }: Input): TomariAsked {
   const reads = ports?.reads
   const writes = ports?.writes
   const [held, setHeld] = useState<{ scope: string; view: TomariAskedView | null; titles: Record<string, string | null> | undefined; titleKey: string } | null>(null)
@@ -114,6 +120,7 @@ export function useTomariAsked({ companyId, scope, shown, live, openConsultation
     if (companyId && k && handedRef.current?.scope === k) tellHanded(companyId, k, handedRef.current.ids)
   }, !!companyId && shown && !!live)
 
+  const [made, setMade] = useState<{ scope: string; root: string; made: Record<string, TomariMadeShown> } | null>(null)
   const subscribe = useCallback((listener: (payload: undefined) => void) => {
     if (!companyId || !shown) return undefined
     listener(undefined)
@@ -129,6 +136,11 @@ export function useTomariAsked({ companyId, scope, shown, live, openConsultation
       setHanded({ scope: k, ids: new Set(ids) })
       tellHanded(c, k, ids)
     })
+    // 「作ったもの」 (stage 2b): checked by main for the folder on screen, read again with each change of とまり.
+    if (companyRoot) {
+      const root = companyRoot
+      void getTomariMade(c, root, reads).then(made => { if (onScreen.current === k) setMade({ scope: k, root, made }) })
+    }
     void getTomariAsked(c, reads).then(view => {
       if (onScreen.current !== k) return
       setNow((clock ?? Date.now)())
@@ -170,7 +182,19 @@ export function useTomariAsked({ companyId, scope, shown, live, openConsultation
     if (row.clearable) onClear(row.id)
   }, [openConsultation, onClear])
 
-  const panel = view ? <TomariAskedPanel shown={rows.shown} more={rows.more} onOpen={onOpen} onClear={onClear} onAnswer={onAnswer} /> : null
+  const madeNow = made && made.scope === scope && made.root === companyRoot ? made.made : null
+  const onOpenMade = useCallback(async (requestId: string, itemId: string): Promise<string | null> => {
+    if (!companyId || !view || !companyRoot) return TOMARI_MADE_WORDS.refused['not-shown']
+    const result = await openTomariMade(companyId, view.conversationId, companyRoot, requestId, itemId, writes)
+    if (!result.ok) return TOMARI_MADE_WORDS.refused[result.reason]
+    if (result.opened === 'app') openFile?.(result.path)
+    return null
+  }, [companyId, view, companyRoot, writes, openFile])
+  const rowExtra = useCallback((requestId: string) => {
+    const m = madeNow?.[requestId]
+    return m ? <TomariMadeList requestId={requestId} made={m} onOpen={onOpenMade} /> : null
+  }, [madeNow, onOpenMade])
+  const panel = view ? <TomariAskedPanel shown={rows.shown} more={rows.more} onOpen={onOpen} onClear={onClear} onAnswer={onAnswer} rowExtra={rowExtra} /> : null
 
   const lastClosedAt = view?.lastClosedAt ?? null
   const sinceLines = useMemo(() => (lastClosedAt !== null && tomariSinceShown(lastClosedAt, now) ? tomariSinceLines(items, lastClosedAt, titles) : []),

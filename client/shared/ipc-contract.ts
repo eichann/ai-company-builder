@@ -92,6 +92,7 @@ import type { ContactArchivedResult, ContactFinishAnswer, ContactFinishRequest, 
 import type { InsightMarkInput, InsightMarkResult, InsightsState } from './insights'
 import type { TomariOpenResult, TomariScreenView } from './tomari-screen'
 import type { TomariAnswerResult, TomariAskedView, TomariSummaryAsk } from './tomari-asked'
+import type { TomariMadeOpenResult, TomariMadeShown } from './tomari-made'
 import type { TomariReviewResult, TomariReviewTarget } from './tomari-review'
 import type { AiDoneState, DecideState, NeedsReplyAnswer } from './decide-inbox'
 // lane B ▲
@@ -1046,6 +1047,8 @@ export interface IpcInvokeChannels {
   /** ① ［伝える］ on a 「あなたの番です」 row: the words, with the press's mark made in とまり's conversation for them. */
   'tomari:answer': { args: [companyId: string, requestId: string, words: string, markId: string]; result: TomariAnswerResult }
   'tomari:askSummary': { args: [companyId: string, groupId: string, markId: string]; result: TomariSummaryAsk }
+  'tomari:made': { args: [companyId: string, root: string]; result: Record<string, TomariMadeShown> }
+  'tomari:openMade': { args: [companyId: string, root: string, requestId: string, itemId: string, markId: string]; result: TomariMadeOpenResult }
   /** A settle card in とまり's conversation was pressed or declined (its 「まだ押していないカード」 is no more). */
   'tomari:cardAnswered': { args: [companyId: string, cardId: string]; result: boolean }
   /** A 済みました 「頼んだこと」 the member put away (［確認した］, or opened it): it leaves the list (false: not 済みました now). */
@@ -1639,6 +1642,8 @@ export interface ElectronAPI {
   getTomariAsked: Invoke<'tomari:asked'>
   answerTomariAsked: Invoke<'tomari:answer'>
   askTomariSummary: Invoke<'tomari:askSummary'>
+  getTomariMade: Invoke<'tomari:made'>
+  openTomariMade: Invoke<'tomari:openMade'>
   tomariCardAnswered: Invoke<'tomari:cardAnswered'>
   tomariClearAsked: Invoke<'tomari:clearAsked'>
   getTomariReviewTarget: Invoke<'tomari:reviewTarget'>
