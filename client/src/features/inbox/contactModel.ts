@@ -35,6 +35,14 @@ export const NO_REPLY_NOTE = '返事は要らない'
 export type ContactButton =
   | { kind: 'finish'; replyId: string; end: ContactReplyEnd; label: string; hint?: string; note?: string; asksReason?: true }
   | { kind: 'checkDraft'; draftId: string; label: string; hint?: string }
+  /**
+   * The 来た連絡's own action (its type's `settle` / `drop` from 確認待ち), sent as the record page's ［済んだ］ /
+   * ［取り込まない］ are (`tasks:act` at the version read; ［取り消す］ undoes that one entry).
+   */
+  | { kind: 'act'; action: ContactOwnAction; label: string; hint?: string }
+
+/** What the card itself does to a 確認待ち 来た連絡 with no 返事のお願い of the member's. */
+export type ContactOwnAction = 'settle' | 'drop'
 
 export interface ContactLook {
   status: { word: string; tone: ContactTone }
@@ -123,6 +131,27 @@ function buttonsOf(r: ContactReplyView, draftsInline: boolean): { main: ContactB
 }
 
 /**
+ * A 確認待ち 来た連絡 (the AI could not tell whether it needs a reply) that is the member's to decide and has no 返事のお願い
+ * of theirs: ［済んだ］ and, beside it, ［やることにしない］ (owner decision 2026-12-04: both shown). The server's `maySettle`
+ * (its `whoMay`: the 担当, 確認待ち) gates both — the type's `drop` has the same `from` and `who` — and the server decides
+ * again when one is pressed.
+ */
+function unsureButtons(view: ContactView): { main: ContactButton | null; aside: ContactButton | null; menu: ContactButton[] } {
+  if (view.interaction.state !== 'unsure' || !view.interaction.maySettle) return { main: null, aside: null, menu: [] }
+  return {
+    main: { kind: 'act', action: 'settle', label: NEXT_STEP.settle, hint: '返事も作業も要らない、または済んでいるとき（取り消すと戻ります）' },
+    aside: { kind: 'act', action: 'drop', label: NEXT_STEP.setAside, hint: 'やることにしなかった一覧に移します。消しません（取り消すと戻ります）' },
+    menu: [],
+  }
+}
+
+/** The words after the card's own ［済んだ］ / ［やることにしない］ (the record page's). */
+export const ACTED_WORDS: Record<ContactOwnAction, string> = {
+  settle: '済んだにしました',
+  drop: 'やることにしなかった一覧に移しました',
+}
+
+/**
  * The card from the server's view. `nameOf`: a member's name (the task list's), null when not known. `draftsInline`: the
  * card draws the reply box itself (small-fix memo 51) instead of a button that opens the draft's own card.
  */
@@ -132,7 +161,7 @@ export function contactLook(view: ContactView, nameOf: (id: string) => string | 
   const others = open.filter(r => r !== mine && !mayAny(r))
   const tasks = view.tasks.map(t => ({ id: t.id, title: t.title, state: stateWord(t.state, 'task') ?? '', open: isOpenTask(t) }))
   const openTasks = tasks.filter(t => t.open).length
-  const { main, aside, menu } = mine ? buttonsOf(mine, draftsInline) : { main: null, aside: null, menu: [] }
+  const { main, aside, menu } = mine ? buttonsOf(mine, draftsInline) : unsureButtons(view)
   const drafting = !!mine && (mine.state === 'open' || mine.state === 'preparing')
   const replyBox = draftsInline && drafting ? { draftId: mine.drafts[0]?.id ?? null, preparing: mine.state === 'preparing' } : null
   const draft = replyBox?.draftId ?? null

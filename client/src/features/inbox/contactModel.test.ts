@@ -152,3 +152,14 @@ test('a contact whose reply is over but a やること is left goes to 「確認
   assert.equal(contactPlace(contact([reply({ state: 'closed', may: NONE })], [tasks[1]])), null)
   assert.equal(contactPlace(contact([], tasks)), null)
 })
+
+test('a 確認待ち contact with no 返事のお願い of the member\'s offers ［済んだ］ and ［やることにしない］ — only when the server says they may settle it', () => {
+  const unsure = contactLook(contact([], [], { state: 'unsure', maySettle: true }))
+  assert.deepEqual([unsure.main, unsure.aside].map(b => (b?.kind === 'act' ? [b.action, b.label] : null)), [['settle', '済んだ'], ['drop', 'やることにしない']])
+  // Not theirs to decide (the server's `maySettle` false): read only.
+  const notMine = contactLook(contact([], [], { state: 'unsure', maySettle: false }))
+  assert.deepEqual(labels([notMine.main, notMine.aside]), [null, null])
+  // A 返事のお願い of theirs is open: its own buttons, not these.
+  const withReply = contactLook(contact([reply({ state: 'open' })], [], { state: 'unsure', maySettle: true }))
+  assert.equal(withReply.main?.kind, 'finish')
+})

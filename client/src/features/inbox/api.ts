@@ -40,3 +40,17 @@ export function finishContact(companyId: string, interactionId: string, input: C
 export function undoContactFinish(companyId: string, interactionId: string, input: ContactUndoRequest, writes: ContactWrites = window.electronAPI): Promise<ContactUndoAnswer> {
   return writes.undoContactFinish(companyId, interactionId, input).then(r => r ?? NOT_SENT, () => NOT_SENT)
 }
+
+/**
+ * A 確認待ち 来た連絡's own ［済んだ］ / ［やることにしない］ on its card, and ［取り消す］ of it: the record page's channels
+ * (`tasks:act` / `tasks:undo`, records.md), the same server calls and checks.
+ */
+export type ContactActs = ElectronPort<'actOnTask' | 'undoTaskAction'>
+
+export function actOnContact(companyId: string, interactionId: string, action: 'settle' | 'drop', expectedVersion: number, acts: ContactActs = window.electronAPI) {
+  return acts.actOnTask(companyId, interactionId, { action, expectedVersion })
+}
+
+export function undoContactAct(companyId: string, interactionId: string, version: number, acts: ContactActs = window.electronAPI) {
+  return acts.undoTaskAction(companyId, interactionId, version, version)
+}
