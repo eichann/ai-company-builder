@@ -70,8 +70,6 @@ export interface RunSubjectRun {
   subject: RunSubject
   step: string
   createdAt: string
-  /** Where a finished run went (`afterFailed` only: `retry_later`, `waiting_person`, `waiting_reconcile`…). */
-  state?: string
 }
 
 export type RunSubjectAnswer<Refused> = { ok: true; value: RunSubjectResolution } | Refused

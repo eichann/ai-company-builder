@@ -7,18 +7,20 @@ import type { ChatSession } from '../../shared/chat-history'
 import { referenceSchemas, type ReferenceTools, type ReferenceToolName } from './tools'
 const normalize = (s: string) => s.normalize('NFKC').toLowerCase()
 function clip(s: string, bytes: number) { let result = ''; let size = 0; for (const c of s) { size += Buffer.byteLength(c); if (size > bytes) break; result += c }; return result }
+/** A consultation's hand-off memo when one was made correctly and still matches its messages; undefined otherwise. */
+export async function readValidMemo(handoffs: HandoffStore, company: string, session: ChatSession): Promise<Memo | undefined> {
+  const file = handoffs.file(company, session.id)
+  for (const candidate of [file, `${file}.bak`]) try {
+    const state = JSON.parse(await fs.readFile(candidate, 'utf8'))
+    if (state.version !== 1 || !state.memo) return undefined
+    validateHandoff(state.memo.markdown)
+    if (!matches(session.messages, state.memo)) return undefined
+    return state.memo
+  } catch { /* Missing/corrupt memo does not hide its source conversation. */ }
+}
 export class ConsultationReferences {
   constructor(private history: ChatHistoryStore, private handoffs: HandoffStore) {}
-  private async memo(company: string, session: ChatSession): Promise<Memo | undefined> {
-    const file = this.handoffs.file(company, session.id)
-    for (const candidate of [file, `${file}.bak`]) try {
-      const state = JSON.parse(await fs.readFile(candidate, 'utf8'))
-      if (state.version !== 1 || !state.memo) return undefined
-      validateHandoff(state.memo.markdown)
-      if (!matches(session.messages, state.memo)) return undefined
-      return state.memo
-    } catch { /* Missing/corrupt memo does not hide its source conversation. */ }
-  }
+  private memo(company: string, session: ChatSession): Promise<Memo | undefined> { return readValidMemo(this.handoffs, company, session) }
   forTurn(company: string, current: string, signal?: AbortSignal): ReferenceTools {
     let calls = 0; let bytes = 0
     const selected = new Set<string>()

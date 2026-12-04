@@ -164,8 +164,6 @@ export const NEXT_STEP = {
   unsettle: '元に戻す',
   /** A 来た連絡 not taken in (やることにしなかった一覧). */
   dropMessage: '取り込まない',
-  /** A 来た連絡 the AI could not judge, ended by its person (interaction `handle`). */
-  handleMessage: '対応済みにする',
   /** The same on 「連絡」1枚, beside ［済んだ］ (owner decision 2026-12-04). */
   setAside: 'やることにしない',
   /** A 返事のお願い ended by its person, the AI's turn included (its state then reads 「終わった」). */

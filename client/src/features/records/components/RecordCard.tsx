@@ -154,11 +154,11 @@ export function RecordCard({ companyId, rootPath, recordId, renderSections, rend
     const r = await undoRecordChange(companyId, id, version)
     return r.success ? null : r.error
   }
-  // A 来た連絡's ［済んだ］ / ［取り込まない］ / ［対応済みにする］, a 返事のお願い's ［終わりにする］ / ［もう返した］, at the version
+  // A 来た連絡's ［済んだ］ / ［取り込まない］, a 返事のお願い's ［終わりにする］ / ［もう返した］, at the version
   // shown (a run of the AI that wrote meanwhile makes it refused: the card reads again); 取り消す undoes that one entry.
-  const DONE_WORDS = { settle: '済んだにしました', handle: '対応済みにしました', drop: 'やることにしなかった一覧に移しました', close: '終わりにしました', replied_elsewhere: '「もう返した」で終わりにしました' } as const
+  const DONE_WORDS = { settle: '済んだにしました', drop: 'やることにしなかった一覧に移しました', close: '終わりにしました', replied_elsewhere: '「もう返した」で終わりにしました' } as const
   // The ones that end it (its tab and automatic consultations close); 取り込まない only moves it aside.
-  const ENDING_ACTIONS = new Set<keyof typeof DONE_WORDS>(['settle', 'handle', 'close', 'replied_elsewhere'])
+  const ENDING_ACTIONS = new Set<keyof typeof DONE_WORDS>(['settle', 'close', 'replied_elsewhere'])
   const act = async (action: keyof typeof DONE_WORDS) => {
     if (card.version === undefined) return
     setBusy(true)

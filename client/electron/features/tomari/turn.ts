@@ -14,6 +14,7 @@ import { askProposalProvider } from '../../records/ask-proposal-tool'
 import { isTomariShapedId } from './session'
 import { tomariRelayTool, type TomariRelayToolDeps } from './relay-tool'
 import { tomariHandoffTool, type TomariHandoffToolDeps } from './handoff-tool'
+import { tomariHandedResultsProvider, type TomariHandedResultsDeps } from './handed-results-tool'
 import { nudgeTextProvider } from './nudge-tool'
 import { nudgeProposalProvider } from './nudge-proposal-tool'
 
@@ -32,6 +33,8 @@ export interface TomariTurnDeps {
   relay?: TomariRelayToolDeps
   /** 「相談に渡す」 (handoff-tool.ts, T7): made per turn with its own words. Absent = none. */
   handoff?: TomariHandoffToolDeps
+  /** 「渡した相談の結果を読む」 (handed-results-tool.ts, stage 0-C): its own budget each turn. Absent = none. */
+  handedResults?: TomariHandedResultsDeps
   /** とまり's session (T10, `features/tomari/session.ts`): each model request, and what the agent reads this turn. */
   prepare?: NarrowedTurn['prepare']
   inputMessages?: NarrowedTurn['inputMessages']
@@ -55,6 +58,7 @@ export function tomariTurnNarrowing(deps: TomariTurnDeps): TurnNarrowing {
       ...deps.reads(companyId),
       ...(deps.relay ? [tomariRelayTool(deps.relay, companyId, context)] : []),
       ...(deps.handoff ? [tomariHandoffTool(deps.handoff, companyId, context)] : []),
+      ...(deps.handedResults ? [tomariHandedResultsProvider(deps.handedResults)(companyId)] : []),
       // T8: asking another person is the member's press on a card; a 催促 is words the member copies (D8 stage 1).
       askProposalProvider(companyId, context),
       nudgeTextProvider(companyId, context),

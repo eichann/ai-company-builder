@@ -51,8 +51,7 @@ import type { InboxSource } from '../../src/ports/inbox'
 import { ensureCoreTypes } from '../../src/services/record-index'
 import { createServiceRecordWriter, type RecordChange, type ServiceActor } from '../../src/services/record-engine'
 import { createIdentityService } from '../../src/services/identities'
-import { createInboxService, NEEDS_REPLY_NOTE, SOURCE_GONE_NOTE, type InboxService } from '../../src/services/inbox'
-import type { ThreadUnavailableReason } from '../../shared/types/threads'
+import { createInboxService, NEEDS_REPLY_NOTE, type InboxService } from '../../src/services/inbox'
 import { createRecordEngine, type RecordEngine } from '../../src/services/record-engine'
 import { createServerClock } from '../../src/services/server-clock'
 import { createDecideListService } from '../../src/services/decide-list'
@@ -106,8 +105,6 @@ let inboxOff = new Set<string>()
 let askedOn = new Set<string>()
 /** Types whose 「使う機能」 is off (the composition's `typeOff`). */
 let typesOff = new Set<string>()
-/** Why each message's original thread does not read now (absent: it reads). */
-let unreadable = new Map<string, ThreadUnavailableReason>()
 
 const m = (userId: string, co = 'a'): Member => ({ companyId: co, userId, role: ROLES[userId] ?? 'member' })
 const AI = (userId: string): ServiceActor => ({ id: userId, kind: 'ai', source: 'claude-code', conversationId: 'conv-1', runId: null })
@@ -170,7 +167,6 @@ beforeEach(() => {
   inboxOff = new Set()
   askedOn = new Set()
   typesOff = new Set()
-  unreadable = new Map()
   told = []
   mailbox = {}
   ready = new Set()
@@ -209,7 +205,6 @@ beforeEach(() => {
     autoRunFor: (_co, userId) => !autoRunOff.has(userId),
     enabled: co => !inboxOff.has(co),
     typeOff: (_co, type) => typesOff.has(type),
-    threadUnreadable: async (_member, id) => unreadable.get(id) ?? null,
   })
   engine = createRecordEngine({
     companyData: source, transactions: sqliteTransactions(conn), clock, ids,
@@ -458,41 +453,6 @@ describe('the AI\'s judgement', () => {
     expect(r.ok).toBe(false)
     if (!r.ok) expect(r.body.code).toBe('PERSON_DECIDED')
     expect(ok(inbox.judge(m('u-alice'), AI('u-alice'), row.id, { expectedVersion: 2, outcome: 'unsure', reason: '誰あてか不明' })).state).toBe('unsure')
-  })
-})
-
-// Owner report 2026-12-04: a Slack message whose thread was deleted stayed in 「AI の番」 for ever (every retry failed).
-describe('the AI could not judge a message: its original is gone', () => {
-  it('gone (not found, no pointer) → 確認待ち for its person with the note and told; a reason that can pass, or a message not in her AI\'s turn, stays', async () => {
-    for (let i = 0; i < 4; i++) inbox.receive('a', 'u-alice', mail())
-    const [gone, noPointer, passing, reads] = interactions().map(r => r.id)
-    const triage = (recordId: string, state = 'retry_later') => ({ recordId, step: 'inbox-triage', state })
-    unreadable.set(gone, 'not-found')
-    unreadable.set(noPointer, 'no-thread')
-    unreadable.set(passing, 'unavailable')
-    told = []
-    // Another step's run, and a run waiting to be reconciled, move nothing.
-    expect(await inbox.afterFailedTriage(m('u-alice'), { recordId: gone, step: 'minutes-reading', state: 'retry_later' })).toBe(false)
-    expect(await inbox.afterFailedTriage(m('u-alice'), triage(gone, 'waiting_reconcile'))).toBe(false)
-    expect(stateOf(gone).state).toBe('received')
-    expect(await inbox.afterFailedTriage(m('u-alice'), triage(gone))).toBe(true)
-    expect(await inbox.afterFailedTriage(m('u-alice'), triage(noPointer))).toBe(true)
-    for (const id of [gone, noPointer]) {
-      expect(stateOf(id).state).toBe('unsure')
-      expect(fieldsOf(id)).toMatchObject({ assignee: 'u-alice' })
-      expect(handle().records.ledger(id).at(-1)).toMatchObject({ toState: 'unsure', note: SOURCE_GONE_NOTE })
-    }
-    expect(notices()).toEqual([{ userId: 'u-alice', kind: 'intake_unsure' }, { userId: 'u-alice', kind: 'intake_unsure' }])
-    // Retried as before: the thread may read later, or it read and the AI simply did not finish.
-    expect(await inbox.afterFailedTriage(m('u-alice'), triage(passing))).toBe(false)
-    expect(await inbox.afterFailedTriage(m('u-alice'), triage(reads))).toBe(false)
-    for (const id of [passing, reads]) expect(stateOf(id).state).toBe('received')
-    // Someone else's run never moves her message; nor does a message already out of her AI's turn.
-    expect(await inbox.afterFailedTriage(m('u-bob'), triage(gone))).toBe(false)
-    unreadable.set(reads, 'not-found')
-    expect(await inbox.afterFailedTriage(m('u-bob'), triage(reads))).toBe(false)
-    expect(stateOf(reads).state).toBe('received')
-    expect(await inbox.afterFailedTriage(m('u-alice'), triage(gone))).toBe(false)
   })
 })
 

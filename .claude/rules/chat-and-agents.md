@@ -903,6 +903,17 @@ modules**, types too (`architecture-boundaries.test.ts`; a general module takes 
   `consultationAbout` (`chat-ui-and-history.md` "One consultation per 件"); titles are outside values. The chat draws its
   first answer as the link that opens the consultation (`consultation-reference.ts` `referenceFromTool`, as
   `read_consultation`'s). Test: `client/tests/tomari-consultations.test.ts`.
+  **「渡した相談の結果を読む」** (orchestrator design 2026-12-04 stage 0-C, D-O7): `tomari_handed_results { ids, part?, offset? }`
+  (`features/tomari/handed-results-tool.ts`, read only) reads the consultations とまり handed on — an id must be a request
+  of the signed-in member's とまり file for this company, or the consultation such a request names; anything else is
+  refused with one wording whether or not it exists, and never looked up (I12). Deleted (the history's `get` is null),
+  or `gone` in the file → `gone`, nothing read (checked again after the memo read). It reads the last answer (the last
+  reply's words after its last tool marker, `lastAnswerOf`) or the hand-off memo (`consultations/service.ts`
+  `readValidMemo`, the same check as `read_consultation`'s); titles and texts are outside values with
+  `OUTSIDE_VALUE_NOTE`. Its budget is its own, made per turn: ≤ 8 ids a call, 6 KB of text per consultation per call
+  (the rest with `nextOffset`, refused when the text changed since or was not read this turn), 64 KB of answers and 24 calls a turn; `search_consultations` / `read_consultation`
+  keep 4 calls / 20 KB (D-O7b). Only とまり's own turn gets it (`turn.ts` `handedResults`), not the consultations it
+  handed on. Test: `client/tests/tomari-handed-results.test.ts`.
 - **「まとめて片づける案」** (T9, N12, D19; `client/shared/settle-proposals.ts`, `records/settle-proposal-tool.ts`): a turn
   without the actions at request (`actionsAtRequest: false`, general — today とまり's) that the member started gets
   `records_propose_settle { items: [{ id, action }] }` (≤ 20) instead. It **writes nothing**: each record read with the

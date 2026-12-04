@@ -359,21 +359,6 @@ side's text not quoted), `reply_request__finish_prep` (`links.prepared` = the dr
 `prep_summary`) and `reply_request__hand_over`. The member checks and sends it from the card. It never sends. Tests: `client/tests/ai-turn-steps.test.ts`,
 `client/tests/ai-turn-claims.test.ts` (no start mark).
 
-**When the original is gone** (owner report 2026-12-04: a Slack message whose thread was deleted stayed in 「AI の番」 for
-ever — `inbox_read` got 「元のスレッドが見つかりません」, the AI ended without judging as its first message says, the run
-finished `UNFINISHED` and was retried, then waited for a person, and nothing could ever read it). After a run of
-`inbox-triage` finishes as failed, the server (`afterFailedRun` in `composition.ts` → `inbox.afterFailedTriage`) reads
-the thread again with the member's own permission (`threadUnreadable`, lane A's `threads.thread`): when it is gone —
-`SOURCE_GONE_REASONS` `not-found` / `no-thread` — the message moves to 確認待ち exactly as the AI's `unsure` judgement
-does (ledger action `judge`, actor the inbox `acb:inbox`, note `SOURCE_GONE_NOTE` 「元の連絡が見つからないため、AI では判断
-できませんでした…」, the owner told `intake_unsure`), at the version read before the thread was asked (anything that moved
-it meanwhile wins). Every other reason (not connected, turned off, stopped, `unavailable`) and a thread that reads keep
-today's retry; so do a run left `waiting_reconcile` (the finished run's `state` reaches `afterFailedRun`) and `no-thread` on
-a channel the thread reading does not know (only `email` / `chat` / `slack`: a future source is not 「gone」 for lacking a
-pointer). 「Gone」 is the member's view: deleted, or no longer visible to them (left the channel, another account). A message already stuck moves on the next run (the member's ［もう一度］). The member can also end such a
-message from its card: ［対応済みにする］ (`tasks-ui.md` "The card"). Tests: `server/tests/unit/inbox.test.ts` 「the AI
-could not judge a message: its original is gone」.
-
 ## After the member's own reply (`reply-check`)
 
 `client/shared/ai-turn-steps/reply-check.ts`: an `interaction` in `replied` (no start mark; done in
