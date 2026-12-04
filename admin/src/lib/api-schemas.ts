@@ -32,7 +32,7 @@ import type { FeaturesView } from '../../../shared/types/features'
 import type { CoreConnectorsView } from '../../../shared/types/core-connectors'
 import type { GoogleAdminView, GoogleRelayAdminView } from '../../../shared/types/google'
 import type { MemberGroup, MemberGroupsView } from '../../../shared/types/groups'
-import type { OutsideWorkCountsView, OutsideWorkRouteView, OutsideWorkView } from '../../../shared/types/outside-works'
+import type { OutsideWorkCountsView, OutsideWorkRouteView, OutsideWorksPage } from '../../../shared/types/outside-works'
 import type { WebhookEndpointCreated, WebhookEndpointView, WebhookEndpointsAnswer } from '../../../shared/types/webhooks'
 import type { InboxSettingsView } from '../../../shared/types/inbox'
 import type { JobList, JobOccurrenceView, JobRetryResult, JobView } from '../../../shared/types/jobs'
@@ -426,7 +426,7 @@ export const webhookEndpointSchema = topLevel<WebhookEndpointView>({
 })
 export const webhookCreatedSchema = topLevel<WebhookEndpointCreated>({ endpoint: obj, secret: str })
 export const outsideWorkRoutesSchema = topLevel<{ routes: OutsideWorkRouteView[] }>({ routes: list })
-export const outsideWorksSchema = topLevel<{ works: OutsideWorkView[] }>({ works: list })
+export const outsideWorksSchema = topLevel<OutsideWorksPage>({ works: list, nextBefore: z.optional(nullableStr) })
 export const outsideWorkCountsSchema = topLevel<OutsideWorkCountsView>({ days: list, kinds: list })
 export const groupDeletedSchema = topLevel<{ deleted: true }>({ deleted: bool })
 
@@ -475,7 +475,7 @@ export const shelfRequestDecidedSchema = topLevel<ShelfRequestDecided>({ request
 
 // API keys, plugins and connectors
 export const brokerSchema = topLevel<BrokerView>({
-  status: obj, settings: obj, services: list, keys: list, departments: list, history: list, check: z.optional(obj),
+  status: obj, settings: obj, services: list, keys: list, departments: list, history: list, check: z.optional(obj), createdKeyId: z.optional(z.string()),
 })
 export const pluginListSchema = topLevel<{ plugins: PluginListItem[] }>({ plugins: list })
 export const pluginSchema = topLevel<PluginDetail>({

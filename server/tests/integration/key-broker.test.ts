@@ -234,6 +234,19 @@ describe('API keys (key broker admin)', () => {
     expect(view.services.find((x: Json) => x.service === 'hubspot').ownKeyHosts).toEqual([])
   })
 
+  it('registering answers the new key\'s id, so a page chooses exactly that key — not another of the same service', async () => {
+    const before = (await call('kb-owner', 'GET', `${BASE}/broker`)).json.data
+    expect(before.createdKeyId).toBeUndefined()
+    const r = await call('kb-owner', 'POST', `${BASE}/broker/keys`, gemini({ displayName: 'つなぎ先から登録' }))
+    expect(r.status).toBe(200)
+    const made = r.json.data.keys.find((k: Json) => k.id === r.json.data.createdKeyId)
+    expect(made).toMatchObject({ displayName: 'つなぎ先から登録', service: 'gemini' })
+    expect(before.keys.map((k: Json) => k.id)).not.toContain(r.json.data.createdKeyId)
+    // Only the registration says it: a later answer (replace, list) never points at a key.
+    expect((await call('kb-owner', 'PUT', `${BASE}/broker/keys/${made.id}/secret`, { secret: FAKE2 })).json.data.createdKeyId).toBeUndefined()
+    expect((await call('kb-owner', 'DELETE', `${BASE}/broker/keys/${made.id}`)).status).toBe(200)
+  })
+
   it('replacing a key changes what the relay gets; the record shows last 4 before → after', async () => {
     const id = (await call('kb-owner', 'GET', `${BASE}/broker`)).json.data.keys[0].id
     const r = await call('kb-owner', 'PUT', `${BASE}/broker/keys/${id}/secret`, { secret: FAKE2 })

@@ -165,7 +165,8 @@ never brings a revoked secret back; nothing calls `rewrapAll` in production yet)
 
 `GET /webhook-endpoints` (endpoints with `url`, `problem`, the declared `eventTypes`, `secretVersion`,
 `previousValidUntil`, `lastReceivedAt`; events newest first, 50 a page, `?before=<receivedAt>~<id>` from `nextBefore`,
-or `?eventId=` for one outside id), `POST /webhook-endpoints { pluginId }` (409 `WEBHOOK_NOT_POSSIBLE` + `problem`;
+or `?eventId=` for one outside id; `&pluginId=` narrows the endpoints and events to one connector **before** the page is
+cut, for its admin page — it only narrows what an owner / admin sees anyway), `POST /webhook-endpoints { pluginId }` (409 `WEBHOOK_NOT_POSSIBLE` + `problem`;
 one per connector: 409 `WEBHOOK_ENDPOINT_EXISTS`), `POST /webhook-endpoints/:endpointId/secret { secretVersion }`
 (**normal rotation**: a new secret; the one before keeps signing `WEBHOOK_ROTATION_GRACE_HOURS` = 24 h, so the sender
 can send both signatures meanwhile; a second rotation within the grace keeps only the secret it replaces, the older

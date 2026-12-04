@@ -1230,3 +1230,79 @@ describe('the handover: an ordered list, the next one may take an untaken work a
   })
 })
 
+
+describe('the admin pages read one plugin\'s share (管理画面の整理 段0)', () => {
+  const at = (i: number) => new Date(Date.UTC(2026, 10, 1) + i * 1000).toISOString()
+  const otherWork = (i: number) => db.prepare(`INSERT INTO outside_works (id, company_id, plugin_id, work, subject, responsible_user_id, connection_id, state, attempt, created_at, created_by, updated_at)
+    VALUES (?, ?, 'another-desk', 'reply', ?, 'ow-holder', 'conn-x', 'open', 0, ?, 'ow-holder', ?)`).run(`zz-other-${i}`, CO, `S-${i}`, at(i), at(i))
+  const otherEvent = (i: number) => db.prepare(`INSERT INTO outside_events (id, company_id, plugin_id, plugin_version, plugin_fingerprint, connection_id, endpoint_id, external_id,
+    envelope_version, type, occurred_at, received_at, fields, state) VALUES (?, ?, 'another-inbox', '1.0.0', 'f', 'conn-x', NULL, ?, 1, 'mail_arrived', ?, ?, '{}', 'received')`)
+    .run(`ev-other-${i}`, CO, `x-${i}`, at(i), at(i))
+
+  it("a business's works are narrowed before the page is cut, so 100 newer works of another business never hide them; the next page follows on", async () => {
+    // Made in the clock's past (November), so the 150 rows of another business below are all newer than this one.
+    vi.setSystemTime(Date.UTC(2026, 9, 1))
+    const mine = await start('T-admin-page')
+    vi.setSystemTime(Date.UTC(2026, 11, 1, 0, 0, 0) + minute * 61_000)
+    for (let i = 0; i < 150; i++) otherWork(i)
+    const everyone = works().list(owner, 'all')
+    expect(everyone.ok).toBe(true)
+    expect(everyone.value.works.map((w: Json) => w.id)).not.toContain(mine)
+    const first = works().list(owner, 'all', { pluginId: 'another-desk' })
+    expect(first.value.works).toHaveLength(100)
+    expect(first.value.works.every((w: Json) => w.pluginId === 'another-desk')).toBe(true)
+    const second = works().list(owner, 'all', { pluginId: 'another-desk', before: first.value.nextBefore })
+    expect(second.value.works).toHaveLength(50)
+    expect(second.value.nextBefore).toBeNull()
+    expect(new Set([...first.value.works, ...second.value.works].map((w: Json) => w.id)).size).toBe(150)
+    const desk = works().list(owner, 'all', { pluginId: BUSINESS })
+    expect(desk.value.works.map((w: Json) => w.id)).toContain(mine)
+    expect(desk.value.works.every((w: Json) => w.pluginId === BUSINESS)).toBe(true)
+    // Narrowing never widens: a member's `mine` with a plugin is still their own only, `all` still owners / admins.
+    expect(works().list(other, 'mine', { pluginId: BUSINESS }).value.works).toEqual([])
+    expect(works().list(other, 'all', { pluginId: BUSINESS })).toMatchObject({ ok: false, kind: 'forbidden' })
+    expect(works().list(owner, 'all', { pluginId: 'Bad Id' })).toMatchObject({ ok: false, kind: 'bad-request' })
+    expect(works().list(owner, 'all', { before: 'yesterday' })).toMatchObject({ ok: false, kind: 'bad-request' })
+    db.prepare("DELETE FROM outside_works WHERE plugin_id = 'another-desk'").run()
+  })
+
+  it("a connector's events are narrowed before the page of 50 is cut; its endpoint only; owners / admins only", async () => {
+    // An older event of the installed connector (received in October), then 60 newer ones of another connector.
+    db.prepare(`INSERT INTO outside_events (id, company_id, plugin_id, plugin_version, plugin_fingerprint, connection_id, endpoint_id, external_id,
+      envelope_version, type, occurred_at, received_at, fields, state) VALUES ('ev-mine', ?, 'sample-inbox', '1.0.0', 'f', 'conn-y', NULL, 'evt-admin-page', 1,
+      'mail_arrived', '2026-10-01T00:00:00.000Z', '2026-10-01T00:00:00.000Z', '{}', 'received')`).run(CO)
+    for (let i = 0; i < 60; i++) otherEvent(i)
+    const endpoint = await services.webhooks.create(owner, { pluginId: 'sample-inbox' })
+    expect(endpoint.ok, JSON.stringify(endpoint)).toBe(true)
+    const everyone = await services.webhooks.list(owner)
+    expect(everyone.value.events.map((e: Json) => e.externalId)).not.toContain('evt-admin-page')
+    const inbox = await services.webhooks.list(owner, { pluginId: 'sample-inbox' })
+    expect(inbox.value.events.map((e: Json) => e.externalId)).toContain('evt-admin-page')
+    expect(inbox.value.events.every((e: Json) => e.pluginId === 'sample-inbox')).toBe(true)
+    expect(inbox.value.endpoints.map((e: Json) => e.pluginId)).toEqual(['sample-inbox'])
+    const another = await services.webhooks.list(owner, { pluginId: 'another-inbox' })
+    expect(another.value.events).toHaveLength(50)
+    expect(another.value.endpoints).toEqual([])
+    const page2 = await services.webhooks.list(owner, { pluginId: 'another-inbox', before: another.value.nextBefore })
+    expect(page2.value.events).toHaveLength(10)
+    expect(page2.value.events.every((e: Json) => e.pluginId === 'another-inbox')).toBe(true)
+    expect(await services.webhooks.list(holder, { pluginId: 'sample-inbox' })).toMatchObject({ ok: false, kind: 'forbidden' })
+    expect(await services.webhooks.list(owner, { pluginId: '../x' })).toMatchObject({ ok: false, kind: 'bad-request' })
+    db.prepare("DELETE FROM outside_events WHERE plugin_id = 'another-inbox' OR id = 'ev-mine'").run()
+    db.prepare('DELETE FROM webhook_endpoints WHERE id = ?').run(endpoint.value.endpoint.id)
+  })
+
+  it("the versions say how a connector's events come and what a business's works start on, from the declaration", async () => {
+    const listed = (await services.plugins.list(owner)).value.plugins as Json[]
+    const inbox = listed.find(p => p.id === 'sample-inbox').versions[0]
+    expect(inbox.intake).toEqual({ webhook: true, polls: [{ name: 'events', every: '15m' }] })
+    expect(inbox.works).toEqual([])
+    const desk = listed.find(p => p.id === BUSINESS).versions[0]
+    expect(desk.intake).toBeUndefined()
+    expect(desk.requiresReadScope).toBe(false)
+    expect(desk.works).toEqual([
+      { name: 'reply', label: '返事の下書き', startOn: ['mail_arrived'] },
+      { name: 'follow_up', label: '追いかけの下書き', startOn: ['mail_arrived'] },
+    ])
+  })
+})

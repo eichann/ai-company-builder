@@ -725,6 +725,7 @@ const MATRIX: Row[] = [
   r('GET /api/companies/:companyId/me/writing-sources/:connectorId/samples', w => ({ path: `${C(w)}/me/writing-sources/nosuch/samples` }), [404, 404, 404, 404, 404, 401], 'no connector serves a role with the capability in this company'),
   // Webhooks (webhooks.md): owners and admins manage it; the mouth itself is public, its secret the proof.
   r('GET /api/companies/:companyId/webhook-endpoints', w => ({ path: `${C(w)}/webhook-endpoints` }), [200, 200, 403, 403, 404, 401]),
+  r('GET /api/companies/:companyId/webhook-endpoints', w => ({ path: `${C(w)}/webhook-endpoints?pluginId=sample-hub` }), [200, 200, 403, 403, 404, 401], 'one connector\'s share narrows, never widens: still owners / admins'),
   r('POST /api/companies/:companyId/webhook-endpoints', w => ({ path: `${C(w)}/webhook-endpoints`, body: {} }), [400, 400, 403, 403, 404, 401]),
   r('POST /api/companies/:companyId/webhook-endpoints/:endpointId/secret', w => ({ path: `${C(w)}/webhook-endpoints/nosuch/secret`, body: { secretVersion: 1 } }), [404, 404, 403, 403, 404, 401]),
   r('POST /api/companies/:companyId/webhook-endpoints/:endpointId/revoke', w => ({ path: `${C(w)}/webhook-endpoints/nosuch/revoke`, body: { secretVersion: 1 } }), [404, 404, 403, 403, 404, 401]),
@@ -866,6 +867,8 @@ const MATRIX: Row[] = [
   r('POST /api/companies/:companyId/plugins/:pluginId/polls/:poll/run', w => ({ path: `${C(w)}/plugins/no-such-plugin/polls/events/run` }), [409, 409, 403, 403, 404, 401]),
   r('GET /api/companies/:companyId/outside-works/:workId', w => ({ path: `${C(w)}/outside-works/nosuch` }), [404, 404, 404, 404, 404, 401]),
   r('GET /api/companies/:companyId/outside-works', w => ({ path: `${C(w)}/outside-works` }), [400, 400, 400, 400, 404, 401], 'scope is required: mine (any member) or all (owners / admins)'),
+  r('GET /api/companies/:companyId/outside-works', w => ({ path: `${C(w)}/outside-works?scope=all&pluginId=sample-sales` }), [200, 200, 403, 403, 404, 401], 'one business\'s works: `all` stays owners / admins'),
+  r('GET /api/companies/:companyId/outside-works', w => ({ path: `${C(w)}/outside-works?scope=mine&pluginId=sample-sales` }), [200, 200, 200, 200, 404, 401], 'the member\'s own works, narrowed'),
   r('GET /api/companies/:companyId/me/outside-work-turns', w => ({ path: `${C(w)}/me/outside-work-turns` }), [200, 200, 200, 200, 404, 401], 'the member\'s own works only'),
   r('POST /api/companies/:companyId/outside-work-claims', w => ({ path: `${C(w)}/outside-work-claims`, body: {} }), [400, 400, 400, 400, 404, 401]),
   r('GET /api/companies/:companyId/outside-work-routes', w => ({ path: `${C(w)}/outside-work-routes` }), [200, 200, 403, 403, 404, 401]),

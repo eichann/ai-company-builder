@@ -162,9 +162,14 @@ export function sqliteOutsideWorkRepository(conn: Database.Database, companyId: 
     },
     works(filter, limit) {
       const states = filter.states ? JSON.stringify(filter.states) : null
+      const plugin = filter.pluginId ?? null
+      const at = filter.before?.updatedAt ?? null
+      const id = filter.before?.id ?? null
       return (conn.prepare(`SELECT ${WORK_COLUMNS} FROM outside_works WHERE company_id = ? AND (? IS NULL OR responsible_user_id = ?)
-          AND (? IS NULL OR state IN (SELECT value FROM json_each(?))) AND (? = 0 OR event_id IS NOT NULL) ORDER BY updated_at DESC, id DESC LIMIT ?`)
-        .all(companyId, filter.responsibleUserId ?? null, filter.responsibleUserId ?? null, states, states, filter.startedByEvent ? 1 : 0, limit) as WorkDbRow[]).map(workOf)
+          AND (? IS NULL OR state IN (SELECT value FROM json_each(?))) AND (? = 0 OR event_id IS NOT NULL) AND (? IS NULL OR plugin_id = ?)
+          AND (? IS NULL OR updated_at < ? OR (updated_at = ? AND id < ?)) ORDER BY updated_at DESC, id DESC LIMIT ?`)
+        .all(companyId, filter.responsibleUserId ?? null, filter.responsibleUserId ?? null, states, states, filter.startedByEvent ? 1 : 0, plugin, plugin,
+          at, at, at, id, limit) as WorkDbRow[]).map(workOf)
     },
     untakenFor(userId, limit) {
       return (conn.prepare(`SELECT ${WORK_COLUMNS} FROM outside_works WHERE company_id = ? AND state = 'open' AND event_id IS NOT NULL AND candidates IS NOT NULL

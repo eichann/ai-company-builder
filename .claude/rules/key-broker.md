@@ -121,7 +121,8 @@ up by the owner, 2026-10-30: right after the two dials).
 `routes/key-broker.ts` → `services/key-broker.ts`, under `/api/companies/:id`; shapes in
 `shared/types/key-broker.ts` (`BrokerView`), pinned by `admin-contract.test.ts`:
 `GET /broker`; `POST /broker/keys` (company key; `destinations` default to a built-in service's
-hosts or a generic service's host, required otherwise); `PUT /broker/keys/:keyId/secret`; `PATCH /broker/keys/:keyId`
+hosts or a generic service's host, required otherwise; its answer alone adds `createdKeyId`, the new key's id, so a
+page that registered it chooses exactly that key — never guessed from the list); `PUT /broker/keys/:keyId/secret`; `PATCH /broker/keys/:keyId`
 (an own key: `status` only); `DELETE /broker/keys/:keyId`; `PUT /broker/services/:service`
 `{ category, rule, ownKeyHosts }`; `PUT /broker/services/:service/own-keys { allowed }` (the one
 switch, below); `PUT /broker/services/:service/read-only { readOnly }` (the relay only reads,
