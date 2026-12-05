@@ -20,6 +20,7 @@
  */
 
 import { normalizeSandboxDomain, sandboxAllowsHost, type AgentSandboxSettings } from '../../../shared/core/agent-sandbox'
+import { lookalikeKey } from '../../../shared/core/paths'
 
 /**
  * Places no sandboxed AI command may read: SSH / cloud / package-registry
@@ -291,6 +292,88 @@ export function sandboxConcern(resolved: ResolvedSandbox, tool: string, input: u
     const raw = [value.file_path, value.path, value.notebook_path].find((v): v is string => typeof v === 'string' && v.length > 0)
     const path = raw ? expandHomePath(raw, home) : undefined
     if (path && resolved.denyRead.some(place => isSameOrInside(path, place))) return 'read'
+  }
+  return undefined
+}
+
+/** Claude Code's file tools: they run outside its OS sandbox, held only by permission rules. */
+const FILE_TOOL_KEYS: Readonly<Record<string, readonly string[]>> = {
+  Read: ['file_path'], NotebookRead: ['notebook_path'], LS: ['path'], Grep: ['path'], Glob: ['path'],
+  Write: ['file_path'], Edit: ['file_path'], MultiEdit: ['file_path'], NotebookEdit: ['notebook_path'],
+}
+
+/** `.` and `..` resolved in an absolute POSIX path (enforce never runs on Windows). */
+function lexicalPath(absolute: string): string {
+  const out: string[] = []
+  for (const part of absolute.split('/')) {
+    if (part === '' || part === '.') continue
+    if (part === '..') out.pop()
+    else out.push(part)
+  }
+  return `/${out.join('/')}`
+}
+
+/** A tool's path as written: `~/` expanded, a relative one from `base`; undefined when it names none. */
+function absoluteFrom(value: string, home: string, base: string): string | undefined {
+  if (!value) return undefined
+  const expanded = expandHomePath(value, home) ?? (base.startsWith('/') ? `${trimSlash(base)}/${value}` : undefined)
+  return expanded === undefined ? undefined : lexicalPath(expanded)
+}
+
+/** The fixed folder a Glob pattern starts from (the segments before the first wildcard). */
+function globHead(pattern: string): string {
+  const parts = pattern.split('/')
+  const at = parts.findIndex(part => /[*?[\]{}]/.test(part))
+  return (at < 0 ? parts : parts.slice(0, at)).join('/') || (pattern.startsWith('/') ? '/' : '.')
+}
+
+/** Where a file tool's call reads or writes, as written (absolute; '' entries dropped). */
+export function fileToolPlaces(tool: string, input: unknown, home: string, cwd: string): string[] {
+  const keys = FILE_TOOL_KEYS[tool]
+  if (!keys) return []
+  const value = input && typeof input === 'object' ? input as Record<string, unknown> : {}
+  const places: string[] = []
+  let base = cwd
+  for (const key of keys) {
+    const raw = value[key]
+    if (typeof raw !== 'string' || !raw) continue
+    const place = absoluteFrom(raw, home, cwd)
+    if (place) { places.push(place); base = place }
+  }
+  if (tool === 'Glob' && typeof value.pattern === 'string' && value.pattern) {
+    const head = absoluteFrom(globHead(value.pattern), home, base)
+    if (head) places.push(head)
+  }
+  if (tool === 'Grep' || tool === 'Glob' || tool === 'LS') if (places.length === 0) places.push(lexicalPath(cwd))
+  return places
+}
+
+const placeKey = (place: string): string => lookalikeKey(trimSlash(place.normalize('NFC')))
+
+/**
+ * Under enforce: does this Claude Code file tool's call reach a place the sandbox keeps unread
+ * (audit #6)? The CLI's `Read(...)` rules match the spelling only; this judges where the path really
+ * lands — as written (`..` resolved, `~/` expanded, a relative path from the tool's cwd) and where it
+ * resolves on disk (`realPath`: links followed) — on keys a case-folding disk would treat as one
+ * (`lookalikeKey`), for Read / Grep / Glob / LS / NotebookRead and the write tools. A place inside an
+ * `allowRead` entry stays readable (as Claude's sandbox: allowRead beats denyRead), judged on the same
+ * candidate. Returns the denied place, or undefined.
+ */
+export function deniedFileToolPlace(
+  resolved: ResolvedSandbox, tool: string, input: unknown,
+  place: { home: string; cwd: string; realPath: (absolute: string) => string | undefined },
+): string | undefined {
+  const keyed = (list: readonly string[]) => list.flatMap(p => [p, place.realPath(p)]).filter((p): p is string => !!p).map(placeKey)
+  const denied = keyed(resolved.denyRead)
+  if (denied.length === 0) return undefined
+  const allowed = keyed(resolved.allowRead)
+  for (const written of fileToolPlaces(tool, input, place.home, place.cwd)) {
+    for (const candidate of [written, place.realPath(written)]) {
+      if (!candidate) continue
+      const key = placeKey(candidate)
+      const hit = denied.find(d => isSameOrInside(key, d))
+      if (hit !== undefined && !allowed.some(a => isSameOrInside(key, a) && isSameOrInside(a, hit))) return candidate
+    }
   }
   return undefined
 }

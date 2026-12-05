@@ -38,7 +38,7 @@ import { categorizeTool } from '../../shared/agent-events'
 import { AGENT_STOP_MESSAGES } from '../../shared/agent-stop'
 import { DANGEROUS_COMMANDS } from '../../shared/dangerous-commands'
 import { claudeManagedSandboxPresent } from './claude-managed-settings'
-import { CLAUDE_SANDBOX_UNAVAILABLE_RE, SANDBOX_MESSAGES, claudeSandboxOptions, parseSandboxViolation, skillWriteRefusalContext, sandboxConcern, sandboxRefusalContext } from '../../shared/agents/sandbox-policy'
+import { BLOCKED_READ_MESSAGE, CLAUDE_SANDBOX_UNAVAILABLE_RE, SANDBOX_MESSAGES, claudeSandboxOptions, deniedFileToolPlace, parseSandboxViolation, skillWriteRefusalContext, sandboxConcern, sandboxRefusalContext } from '../../shared/agents/sandbox-policy'
 
 type StreamPart = Awaited<ReturnType<ReturnType<typeof claudeCode>['doStream']>>['stream'] extends ReadableStream<infer P> ? P : never
 
@@ -327,10 +327,20 @@ export function createClaudeConnection(config: ClaudeConnectionConfig, createMod
             },
           }, 'auto-allowed')
         }
+        const toolCwd = typeof input.cwd === 'string' && input.cwd ? input.cwd : workingDirectory
+        // 「AI の囲い」 enforce: the file tools run outside the OS sandbox and the CLI's Read(...) rules
+        // match the spelling only — a secret place reached through another case, a link, `..` or a
+        // search root is refused here, where the path really lands (audit #6, agent-sandbox.md).
+        if (enforced && sandbox && deniedFileToolPlace(sandbox.resolved, String(input.tool_name), input.tool_input, { home: sandbox.home, cwd: toolCwd, realPath: realPathOf })) {
+          console.log(`[hooks] Blocked a file tool in a place the company sandbox keeps unread: ${input.tool_name}`)
+          return verdict({
+            continue: true,
+            hookSpecificOutput: { hookEventName: 'PreToolUse', permissionDecision: 'deny', permissionDecisionReason: BLOCKED_READ_MESSAGE },
+          }, 'guard-denied', 'denied-read')
+        }
         // Read-only folders (per-folder write rules): refuse before the tool
         // runs, with a reason the model relays to the member instead of
         // retrying. Unknown access never blocks (the server still checks).
-        const toolCwd = typeof input.cwd === 'string' && input.cwd ? input.cwd : workingDirectory
         let guarded = decideToolWrite(writeGuard, String(input.tool_name), input.tool_input, toolCwd)
         if (!guarded.deny) guarded = await decideReservedWrite(writeGuard, String(input.tool_name), input.tool_input, toolCwd)
         if (guarded.deny) {
