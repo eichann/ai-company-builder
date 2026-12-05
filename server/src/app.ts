@@ -60,7 +60,7 @@ import { manualAdminRoute, manualRoute } from './routes/manual'
 // lane A ▼
 import { coreConnectorsRoute } from './routes/core-connectors'
 import { slackEventsRoute, slackRoute } from './routes/slack-connection'
-import { slackEventsFailureScope } from './routes/slack'
+import { SLACK_EVENTS_REQUESTS_PER_MINUTE, slackEventsFailureScope } from './routes/slack'
 import { recordsAiThreadsRoute, threadsRoute } from './routes/threads'
 import { writingSamplesRoute } from './routes/writing-samples'
 import { webhookRoute, webhookEndpointsRoute, webhookFailureScope } from './routes/webhooks'
@@ -266,7 +266,9 @@ app.route('/api/companies/:companyId', slackRoute)
 // Slack's events (public: the company's own signing secret is the proof; the URL never changes). Before the body is
 // read: the per-client-address limit of the webhook intake (its own buckets; a company's failures counted apart, so
 // one company's broken app behind Slack's shared addresses does not use up another's — audit #10).
-app.use('/api/slack/events/*', addressLimit({ ...webhookAddressLimits(), failureScope: slackEventsFailureScope }))
+// Requests are not capped per address here: Slack sends every workspace's events from the same addresses (up to
+// 30,000 an hour each), so one shared request budget would hold one company's events behind another's.
+app.use('/api/slack/events/*', addressLimit({ ...webhookAddressLimits(), requestsPerMinute: SLACK_EVENTS_REQUESTS_PER_MINUTE, failureScope: slackEventsFailureScope }))
 app.route('/api/slack', slackEventsRoute)
 // The card's 元のスレッド (outbound-mail.md "Replies"): read now with the caller's own permission, never stored.
 app.route('/api/companies/:companyId', threadsRoute)

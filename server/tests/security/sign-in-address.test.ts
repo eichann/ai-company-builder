@@ -102,5 +102,13 @@ describe("app.ts hands Better Auth the server's own answer", () => {
     }
     expect(statuses.slice(0, 60).every(s => s !== 429)).toBe(true)
     expect(statuses.at(-1)).toBe(429)
+    // Refused before its body is read.
+    const { endlessBody } = await import('../helpers/endless-body')
+    const { body, pulled } = endlessBody(4 * 1024 * 1024)
+    const refused = await app.request(new Request('http://127.0.0.1:3001/api/slack/events/co-none', { method: 'POST', body, duplex: 'half' } as RequestInit), undefined, env)
+    expect(refused.status).toBe(429)
+    expect(pulled()).toBeLessThan(1024 * 1024)
+    // Another company's events from the same (Slack's) address are not held back by this one's failures.
+    expect((await app.request(new Request('http://127.0.0.1:3001/api/slack/events/co-other', { method: 'POST', headers: { 'content-type': 'application/json' }, body: '{}' }), undefined, env)).status).not.toBe(429)
   })
 })

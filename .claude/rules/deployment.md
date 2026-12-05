@@ -148,7 +148,9 @@ Self-hosting guides (English and Japanese, published): `docs/self-hosting/`. Ful
   `ACB_WEBHOOK_REQUESTS_PER_MINUTE` (600), `ACB_WEBHOOK_LIMIT_ADDRESSES` (10 000) tune it (`.env.example`; passed through by both compose files, staging
   keeps the defaults). An edge (CDN / load balancer) put in front of Caddy later must be in Caddy's own
   `trusted_proxies` **and in `TRUSTED_PROXIES`**, or every client arrives as the edge's addresses (sign-in's
-  limit then counts all of them as one).
+  limit then counts all of them as one). Only a proxy that **replaces** `X-Forwarded-For` (Caddy does) may be in
+  it: with `BIND_ADDR=0.0.0.0` Docker's port forwarding shows every outside client as the network's gateway, so
+  narrow `TRUSTED_PROXIES` to the proxy's address there (else a client chooses the address every limit counts).
 - Required env (`.env`, from `.env.example`): `AUTH_SECRET` (`openssl rand -base64 32`),
   `PUBLIC_URL`. Node heap is capped (`NODE_OPTIONS=--max-old-space-size`, 2048 api / 1024 admin)
   so a slow leak restarts cleanly.

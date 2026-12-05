@@ -19,6 +19,9 @@ import { bodyLimit } from 'hono/body-limit'
 import { SLACK_EVENT_MAX_BYTES, type SlackEvents } from '../services/slack-events'
 import { publicRoute } from './guard-tags'
 
+/** The Slack events' per-address request budget: high enough never to hold a company's events behind another's. */
+export const SLACK_EVENTS_REQUESTS_PER_MINUTE = 1_000_000
+
 /** What the Slack events' address limit counts a failure under besides the address: the company in the URL (bounded). */
 export function slackEventsFailureScope(path: string): string | null {
   const id = path.match(/^\/api\/slack\/events\/([A-Za-z0-9_-]{1,64})$/)?.[1]

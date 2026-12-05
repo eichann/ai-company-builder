@@ -295,16 +295,6 @@ export function appDownloadUrl(env: NodeJS.ProcessEnv = process.env): string | n
 }
 
 /**
- * The address limit in front of the webhook intake (webhooks.md "The address limit"), read once when the app is built.
- * - `ACB_WEBHOOK_FAILURES_PER_MINUTE` (1–100000, 60): requests per client address in a minute that may end refused
- *   (401 / 400 / 413 / 404 …) or still be running; a burst of a whole minute's worth is allowed;
- * - `ACB_WEBHOOK_REQUESTS_PER_MINUTE` (1–1000000, 600): all requests per client address in a minute;
- * - `ACB_WEBHOOK_LIMIT_ADDRESSES` (100–1000000, 10000): addresses remembered at once (the least recently seen goes);
- * - `TRUSTED_PROXIES` (comma-separated IPs or CIDRs; default `127.0.0.1,::1`): peers whose `X-Forwarded-For` is read.
- *   Behind Docker's published port the peer is the compose network's gateway, so the compose files set the private
- *   ranges Docker hands out (deployment.md).
- */
-/**
  * `TRUSTED_PROXIES`: the peers whose `X-Forwarded-For` names the client (default loopback). Read by the webhook
  * intake's and the Slack events' address limits and by sign-in's per-address limit (lib/address-limit.ts
  * `withClientAddress`): one list, so every limit counts a client the same way (deployment.md).
@@ -314,6 +304,16 @@ export function trustedProxies(env: Readonly<Record<string, string | undefined>>
   return proxies.length > 0 ? proxies : ['127.0.0.1', '::1']
 }
 
+/**
+ * The address limit in front of the webhook intake (webhooks.md "The address limit"), read once when the app is built.
+ * - `ACB_WEBHOOK_FAILURES_PER_MINUTE` (1–100000, 60): requests per client address in a minute that may end refused
+ *   (401 / 400 / 413 / 404 …) or still be running; a burst of a whole minute's worth is allowed;
+ * - `ACB_WEBHOOK_REQUESTS_PER_MINUTE` (1–1000000, 600): all requests per client address in a minute;
+ * - `ACB_WEBHOOK_LIMIT_ADDRESSES` (100–1000000, 10000): addresses remembered at once (the least recently seen goes);
+ * - `TRUSTED_PROXIES` (comma-separated IPs or CIDRs; default `127.0.0.1,::1`): peers whose `X-Forwarded-For` is read.
+ *   Behind Docker's published port the peer is the compose network's gateway, so the compose files set the private
+ *   ranges Docker hands out (deployment.md).
+ */
 export function webhookAddressLimits(env: Readonly<Record<string, string | undefined>> = process.env): {
   failuresPerMinute: number; requestsPerMinute: number; maxAddresses: number; trustedProxies: string[]
 } {
