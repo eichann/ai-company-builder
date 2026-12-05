@@ -920,7 +920,8 @@ const tomariSession = createTomariSession({
   store: tomariStore,
   userId: session.userId,
   // The one gate (a member of the company with 「とまりを使う」 on), and only on an agent that can run it with とまり's tools alone (T5).
-  shown: companyId => tomariGate.shown(companyId),
+  // Its `answer` tells a role not read now (the screen asks again) from a definite no.
+  shown: companyId => tomariGate.answer(companyId),
   agentRefusal: () => tomariAgentRefusal(AGENTS[config.authMode()].capabilities),
   // 「とまりが覚え直すまでの長さ」 (T14) goes to T3 for とまり's turns only.
   compaction: agent => tomariSettings.forTurn(agent),

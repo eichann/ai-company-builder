@@ -15,7 +15,7 @@ const at = (minutes: number) => new Date(Date.UTC(2026, 10, 30, 9, minutes)).toI
 
 let revoked = false
 ;(window as unknown as { __acbTomariRevoke: () => void }).__acbTomariRevoke = () => { revoked = true }
-const calls = { saves: 0, fixes: [] as Array<{ lineId: string; text: string }>, forgot: [] as string[], forgotAll: 0, continued: 0, onScreen: [] as Array<string | null> }
+const calls = { opens: 0, saves: 0, fixes: [] as Array<{ lineId: string; text: string }>, forgot: [] as string[], forgotAll: 0, continued: 0, onScreen: [] as Array<string | null> }
 ;(window as unknown as { __acbTomari: typeof calls }).__acbTomari = calls
 
 let session: ChatSession = {
@@ -69,9 +69,18 @@ const epochListeners = new Set<() => void>()
 }
 const subscribeEpoch = (l: () => void) => { epochListeners.add(l); return () => { epochListeners.delete(l) } }
 
+// ?shown=later: main's gate cannot read the member's role yet (the read timed out at startup, 0.7.10) until
+// __acbTomariRoleRead() — then it answers as usual.
+let roleRead = false
+;(window as unknown as { __acbTomariRoleRead: () => void }).__acbTomariRoleRead = () => { roleRead = true }
 const reads: TomariReads = {
   // ?shown=no: T10's gate says とまり is not shown to this member (nothing of it, T11's calls included).
-  openTomari: async () => (new URLSearchParams(location.search).get('shown') === 'no' || !tomariOn ? { offered: false, reason: 'not-shown' } : { offered: true, conversationId: ID }),
+  openTomari: async () => {
+    calls.opens++
+    const shown = new URLSearchParams(location.search).get('shown')
+    if (shown === 'later' && !roleRead) return { offered: false, reason: 'unknown' }
+    return shown === 'no' || !tomariOn ? { offered: false, reason: 'not-shown' } : { offered: true, conversationId: ID }
+  },
   getTomariSession: async () => session,
   getTomariView: async () => view,
   onTomariChanged: listener => { changedListeners.add(listener); return () => { changedListeners.delete(listener) } },

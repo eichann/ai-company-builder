@@ -1,7 +1,7 @@
 import { useCallback, useMemo, useRef, useState, type ReactNode } from 'react'
 import type { ChatSession } from '../../../../shared/chat-history'
 import type { ConsultationTopic } from '../../../../shared/consultation-topics'
-import type { TomariScreenView } from '../../../../shared/tomari-screen'
+import { TOMARI_OPEN_ASK_AGAIN_MS, tomariOpenMayAskAgain, type TomariScreenView } from '../../../../shared/tomari-screen'
 import { WATCH_NAME } from '../../../../shared/thing-words'
 import type { WatchState } from '../../../../shared/watch-character'
 import { useIpcEvent } from '../../../shared/hooks/useIpcEvent'
@@ -134,14 +134,27 @@ export function useTomariSlot({ companyId: company, userId, character, ports, mi
   }, [onScreen, reads])
 
   // Opened when the company comes on screen and again when the settings close (「とまりを使う」 may have changed: main's
-  // gate answers anew), then read again whenever main says it changed.
+  // gate answers anew), then read again whenever main says it changed. Not offered for a reason that may pass by itself
+  // (the role not read now — 0.7.10's startup made the first read time out —, the sign-in not confirmed in main yet): asked
+  // again a few times (`TOMARI_OPEN_ASK_AGAIN_MS`, about two minutes), never after a definite no.
   const fresh = useRef(true)
+  const again = useRef<{ ask: (() => void) | null; timer: ReturnType<typeof setTimeout> | null; tries: number }>({ ask: null, timer: null, tries: 0 })
   const subscribe = useCallback((listener: (payload: undefined) => void) => {
     if (!companyId) return undefined
     void keyEpoch
     fresh.current = true
+    const a = again.current
+    if (a.timer) clearTimeout(a.timer)
+    const ask = () => listener(undefined)
+    Object.assign(a, { ask, timer: null, tries: 0 })
     listener(undefined)
-    return subscribeTomari(companyId, () => listener(undefined), reads)
+    const stop = subscribeTomari(companyId, () => listener(undefined), reads)
+    return () => {
+      stop()
+      if (a.ask !== ask) return
+      if (a.timer) clearTimeout(a.timer)
+      Object.assign(a, { ask: null, timer: null })
+    }
   }, [companyId, reads, keyEpoch])
   useIpcEvent(subscribe, () => {
     if (!companyId || !key) return
@@ -153,6 +166,14 @@ export function useTomariSlot({ companyId: company, userId, character, ports, mi
       const opened = !reopen && held?.key === k && held.conversationId ? { offered: true as const, conversationId: held.conversationId }
         : await openTomari(c, reads)
       if (onScreen.current !== k) return
+      const a = again.current
+      if (!tomariOpenMayAskAgain(opened)) {
+        if (a.timer) clearTimeout(a.timer)
+        Object.assign(a, { timer: null, tries: 0 })
+      } else if (a.ask && !a.timer && a.tries < TOMARI_OPEN_ASK_AGAIN_MS.length) {
+        const ask = a.ask
+        a.timer = setTimeout(() => { a.timer = null; if (a.ask === ask) ask() }, TOMARI_OPEN_ASK_AGAIN_MS[a.tries++])
+      }
       setHeld({ key: k, conversationId: opened.offered ? opened.conversationId : null, view: held?.key === k ? held.view : null })
       take(c, k, opened.offered ? await getTomariView(c, reads) : null)
     })()
