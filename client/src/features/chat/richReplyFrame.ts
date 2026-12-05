@@ -161,11 +161,11 @@ export const FRAME_CSS = `
 `
 
 /**
- * A frame drawn still: no animation, no transition. Important declarations in a cascade layer beat every unlayered
- * important one whatever its selector, and an earlier layer's beat a later one's, so this sheet comes before the
- * reply's: its own `!important` (kept by the cleaning) cannot start its motion again.
+ * A frame drawn still: every animation and transition over at once, as it ends (a bar at its width, something faded in
+ * shown — `animation: none` would drop what a `forwards` animation leaves). The reply's own motion cannot outrank it:
+ * the cleaning drops `!important` from animation and transition (replyHtmlCleaning `cleanDeclarations`).
  */
-export const STILL_CSS = '@layer acb-still { *, *::before, *::after { animation: none !important; transition: none !important } }'
+export const STILL_CSS = '*, *::before, *::after { animation-duration: 0s !important; animation-delay: 0s !important; transition-duration: 0s !important; transition-delay: 0s !important }'
 
 /**
  * The frame's whole document: its policy first (before anything of the reply is read), the app's look, then the

@@ -298,24 +298,29 @@ test.describe('in the chat', () => {
   test('a reply being written is drawn still; written, it moves once; drawn again (another theme) it stays still', async ({ page }) => {
     await openPreview(page, 'chat-header', { turn: 'manual' })
     await send(page, '棒で')
-    const moving = () => page.frameLocator('iframe[data-rich-reply-frame] >> nth=-1').locator('.acb-bar > span, .mv')
-      .evaluateAll(els => els.map(el => getComputedStyle(el).animationName))
-    // The reply's own animation, `!important` and on a selector stronger than the frame's own: stilled too.
-    const body = '<style>p.mv { animation: fade 1s !important } @keyframes fade { from { opacity: 0 } }</style>'
+    const inside = () => page.frameLocator('iframe[data-rich-reply-frame] >> nth=-1')
+    /** How long each animation runs in the frame shown (0s: drawn still), and the faded-in line's opacity. */
+    const motion = () => inside().locator('.acb-bar > span, .mv, .fwd').evaluateAll(els =>
+      [...els.map(el => getComputedStyle(el).animationDuration), getComputedStyle(els.at(-1)!).opacity])
+    const still = ['0s', '0s', '0s', '0s', '1']
+    // The reply's own motion: `!important` on a selector stronger than the frame's and in a style attribute (both
+    // stilled too), and a fade-in whose end is kept (`forwards`: still, it is shown as it ends, not hidden).
+    const body = '<style>p.mv { animation: fade 1s !important } @keyframes fade { from { opacity: 0 } } @keyframes show { to { opacity: 1 } }</style>'
       + '<p class="mv">4月 120件</p><div class="acb-bar"><span style="width: 60%"></span></div>'
+      + '<p class="mv" style="animation: fade 1s !important">5月</p><p class="fwd" style="opacity: 0; animation: show 1s forwards">見えるはず</p>'
     await reply(page, `棒です。\n\n\`\`\`acb-html\n${body}\n`, { size: 20, pause: 30 })
-    await expect.poll(moving).toEqual(['none', 'none'])
+    await expect.poll(motion).toEqual(still)
     // All of it said, the block closed: still, as long as the reply is being written.
     await say(page, 't1', '```\n\n以上です。')
-    await expect(page.frameLocator('iframe[data-rich-reply-frame] >> nth=-1').getByText('以上です。')).toBeVisible()
+    await expect(inside().getByText('以上です。')).toBeVisible()
     await page.waitForTimeout(300)
-    expect(await moving()).toEqual(['none', 'none'])
+    expect(await motion()).toEqual(still)
     // Written (the words unchanged): drawn once more, moving.
     await finish(page)
-    await expect.poll(moving).toEqual(['fade', 'acb-grow'])
+    await expect.poll(async () => (await motion()).slice(0, 4)).toEqual(['1s', '0.8s', '1s', '1s'])
     await chat(page, c => c.toggleTheme())
-    await expect.poll(() => page.frameLocator('iframe[data-rich-reply-frame] >> nth=-1').locator('html').evaluate(el => el.classList.contains('dark'))).toBe(true)
-    expect(await moving()).toEqual(['none', 'none'])
+    await expect.poll(() => inside().locator('html').evaluate(el => el.classList.contains('dark'))).toBe(true)
+    expect(await motion()).toEqual(still)
     await expect(frames(page)).toHaveCount(1)
   })
 
