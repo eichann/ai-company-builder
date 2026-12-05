@@ -106,6 +106,21 @@ forever — the "permanently unable to sync" shape).
   `pushAs` drops any inherited marker or snapshot), so every rule — the write check included —
   applies as if the reviewer pushed.
 
+## No rule depends on the app's build
+
+`X-ACB-Client-Version` is the caller's own word: anyone can send any value with `git -c
+http.extraHeader=…`. So no rule is relaxed by it (audit #1, 2026-12-05): the rollout gates of the
+skill files rule and of the default-deny (`skillFileRuleApplies` / `agentConfigRuleApplies`,
+`appPredatesSkillRule` / `appPredatesAgentConfigRule` in the snapshot, #596) were removed, and the
+snapshot has no field that turns a rule off — an unknown field is ignored. An app built before
+2026-11-05 04:48 UTC (`20261105044800`, the default-deny's leftover handling) is refused with the
+ordinary `[PROTECTED_CONFIG]` for what running a skill leaves (`__pycache__`, a `chmod +x`) and
+restores the server's version like any such refusal; updating the app ends it. The build may still
+decide what is **offered** or **warned about** (the outdated-app guard of the permission editor,
+the first private folder), never what a push may do. Tests: `write-permission-hook.test.ts`
+(through git-http with an old and a forged build), `skill-files-hook.test.ts`,
+`agent-config-hook.test.ts` (a snapshot carrying the old flags is still checked).
+
 ## Range
 
 Rules look at every commit new to the server plus the net `old..new` diff, so a change undone in
@@ -135,12 +150,8 @@ Deletions are always allowed except where noted (they are how something gets uns
   setting points at such as `.claude/statusline.sh`); a kind a CLI starts to load later is now
   protected the day it appears. Old apps recover from it like any `[PROTECTED_CONFIG]`
   (restore the server's version). Not for the server's own pushes (a department moved by an
-  owner/admin carries its `.claude/`). Rollout: a build that says it predates the app's
-  leftover handling for these folders (`agentConfigRuleApplies`, `appPredatesAgentConfigRule`
-  in the snapshot, `AGENT_CONFIG_RECOVERY_COMMIT_DATE`) is not checked for this part nor for
-  `.agents/skills/` (it would share `__pycache__` / `.DS_Store` and be refused at every run);
-  no header or an unreadable one is checked. Drop the gate when no such build is left in
-  `client_activity`. Rules: `isAgentConfig` (`shared/core/agent-config.ts`), bytewise
+  owner/admin carries its `.claude/`). Applies to every push, whatever build the app says it is
+  ("No rule depends on the app's build" below). Rules: `isAgentConfig` (`shared/core/agent-config.ts`), bytewise
   `agentFolderPaths` (`rules.ts`); parity: `client/tests/rule-parity-names.test.ts`. Test:
   `agent-config-hook.test.ts`. Known gap: a setting (`.claude/settings.json`, `.codex/config.toml`)
   that runs a script or plugin directory OUTSIDE these folders makes that file as dangerous as
@@ -157,12 +168,8 @@ Deletions are always allowed except where noted (they are how something gets uns
   judged as `<scopePath>/<path>`. Rules: `shared/core/skill-files.ts`. Why (owner decision
   2026-11-04, audit B-H2): a skill's script reaches every member by sync and runs on their
   computer under their account and tokens. Being on a list grants no folder access: the write
-  check still applies. Skills already shared keep working; only changes are refused. Rollout: a
-  build that says it predates the app's recovery (`skillFileRuleApplies`, `lib/client-version.ts`;
-  `appPredatesSkillRule` in the snapshot) is not refused by this rule, since it would loop on a
-  `chmod +x` or a `.pyc`. No header or an unreadable one is checked, so a plain `git push` never
-  skips it. The hole stays open for such builds until they update; drop the gate when none is left
-  in `client_activity`.
+  check still applies. Skills already shared keep working; only changes are refused. Applies to
+  every push, whatever build the app says it is ("No rule depends on the app's build" below).
   Test: `skill-files-hook.test.ts`; the list: `skill-editors.test.ts`. A company without the shared
   folder has no push: the same rules are asked on the server Skill shelf's upload (`plugins.md` "The Skill shelf").
 - **Auto-run parts of those files**: whoever else may edit the file, a change is owner/admin only

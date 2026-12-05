@@ -4,8 +4,8 @@
  * - every route a record token reaches is in `AI_ROUTES`, and every listed route exists: a new AI
  *   route fails here until it is listed (and so decided for each step);
  * - a step's grants: its routes and the turn start's, a condition on an action's record type and
- *   name, nothing else; a step not in the table (a business plugin's) is not scoped;
- * - the gate: a build at or after `AI_TURN_ROUTE_SCOPE_COMMIT_DATE` is scoped, an older one or none is not.
+ *   name, nothing else; a step not in the table (a business plugin's) is not scoped (whatever build
+ *   the caller says it is: plugin-run-gate.test.ts).
  */
 import { describe, expect, it, vi } from 'vitest'
 
@@ -17,7 +17,6 @@ vi.mock('../../src/lib/auth', () => ({
 
 import { AI_ROUTES, AI_TURN_STEP_ROUTES, aiTurnRouteAllowed, matchAiRoute } from '../../../shared/core/ai-turn-routes'
 import { CORE_STEP_CREATE_TYPES } from '../../../shared/core/ai-runs'
-import { AI_TURN_ROUTE_SCOPE_COMMIT_DATE, aiTurnRouteScopeApplies } from '../../src/lib/client-version'
 
 describe('the AI routes', () => {
   it('every route a record token reaches is listed, and every listed route exists', async () => {
@@ -68,13 +67,3 @@ describe('a step\'s routes', () => {
   })
 })
 
-describe('the gate for released apps', () => {
-  it('scopes a build at or after the change; an older build or none is not scoped', () => {
-    expect(AI_TURN_ROUTE_SCOPE_COMMIT_DATE).toMatch(/^\d{14}$/)
-    expect(aiTurnRouteScopeApplies(`0.0.1+abc1234.${AI_TURN_ROUTE_SCOPE_COMMIT_DATE}`)).toBe(true)
-    expect(aiTurnRouteScopeApplies('0.0.1+abc1234.20991231000000')).toBe(true)
-    expect(aiTurnRouteScopeApplies('0.0.1+abc1234.20261101000000')).toBe(false)
-    expect(aiTurnRouteScopeApplies(null)).toBe(false)
-    expect(aiTurnRouteScopeApplies('garbage')).toBe(false)
-  })
-})

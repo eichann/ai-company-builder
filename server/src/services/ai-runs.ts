@@ -32,7 +32,6 @@ import {
 } from '../../shared/core/ai-runs'
 import { parseClientVersion } from '../../shared/core/client-version'
 import { aiTurnRouteAllowed } from '../../shared/core/ai-turn-routes'
-import { aiTurnRouteScopeApplies } from '../lib/client-version'
 import { notInStep } from './not-in-step'
 import type { PluginStepProcedurePin } from '../../shared/core/plugins'
 import { RECORD_ID_RE } from '../../shared/core/records'
@@ -643,20 +642,18 @@ export function createAiRunService(deps: AiRunDeps) {
     /**
      * The server's scope of a built-in step's token (ai-turns.md, `shared/core/ai-turn-routes.ts`):
      * a record token bound to a run of a built-in step may use only that step's routes; anything
-     * else is 403 `NOT_IN_STEP` before the handler. `build` is the calling app's self-reported
-     * X-ACB-Client-Version: a build older than `AI_TURN_ROUTE_SCOPE_COMMIT_DATE` (or none) is not
-     * scoped, so released apps keep working. A business plugin's step (the C4 gate) and a missing
-     * run (the token check fences it) are not decided here.
+     * else is 403 `NOT_IN_STEP` before the handler, whatever build the caller says it is
+     * (X-ACB-Client-Version is the caller's own word and relaxes nothing). A business plugin's
+     * step (the C4 gate) and a missing run (the token check fences it) are not decided here.
      */
-    routeRefusal(member: Member, runId: string, route: string, params: Readonly<Record<string, string | undefined>>, build: string | null | undefined): Refusal | null {
+    routeRefusal(member: Member, runId: string, route: string, params: Readonly<Record<string, string | undefined>>): Refusal | null {
       const run = repo(member.companyId).byId(runId)
-      // Only a record's run is the built-in steps' (and only for them is the released apps' version gate):
+      // Only a record's run is the built-in steps':
       // a run of any other kind reaches only what its subject allows now (a PC job's grant, checked at every
       // call, B PR 5a; any other: nothing), whatever build calls.
       if (run && run.userId === member.userId && run.subject.kind !== 'record') {
         return subjects.routeRefusal ? subjects.routeRefusal(member, liveRun(run), route, params) : notInStep()
       }
-      if (!aiTurnRouteScopeApplies(build)) return null
       if (!run || run.userId !== member.userId) return null
       return aiTurnRouteAllowed(run.step, route, params) ? null : notInStep()
     },

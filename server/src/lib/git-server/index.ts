@@ -140,10 +140,6 @@ export interface PushCheckRequest {
   managedFolders?: string[]
   /** The pusher's place on 「Skill を直せる人」: skill files there are theirs to change. */
   skillEditing?: SkillEditing
-  /** The pusher's app predates the skill files rule: not applied to this push. */
-  appPredatesSkillRule?: boolean
-  /** The pusher's app predates the default-deny of `.claude/` / `.agents/`: not applied to this push. */
-  appPredatesAgentConfigRule?: boolean
 }
 
 export interface PreparedPushCheck {
@@ -173,8 +169,6 @@ export function preparePushCheck(req: PushCheckRequest): PreparedPushCheck {
     ...(req.scopePath !== undefined ? { scopePath: req.scopePath } : {}),
     ...(req.managedFolders !== undefined ? { managedFolders: req.managedFolders } : {}),
     ...(req.skillEditing !== undefined ? { skillEditing: req.skillEditing } : {}),
-    ...(req.appPredatesSkillRule ? { appPredatesSkillRule: true } : {}),
-    ...(req.appPredatesAgentConfigRule ? { appPredatesAgentConfigRule: true } : {}),
   }
   let dir: string | null = null
   try {
