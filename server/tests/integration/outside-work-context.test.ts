@@ -60,6 +60,7 @@ const connectorYaml = (version: string) => readFileSync(join(PLUGIN_FIXTURES, CO
     path: "/people/{id}"
     inputs:
       id: { kind: id, class: normal }
+      person_ref: { kind: id, class: normal, required: false }
     returns:
       person_ref: { class: personal, keep: pointer }
       plan_ref: { class: normal, keep: pointer }
@@ -73,6 +74,7 @@ const connectorYaml = (version: string) => readFileSync(join(PLUGIN_FIXTURES, CO
     path: "/plans/{id}"
     inputs:
       id: { kind: id, class: normal }
+      person_ref: { kind: id, class: normal, required: false }
     returns:
       person_ref: { class: personal, keep: pointer }
       status: { class: normal, keep: summary }
@@ -111,9 +113,9 @@ const businessYaml = (version: string) => readFileSync(join(PLUGIN_FIXTURES, BUS
     whose: person_ref
     limits: { reads: 12, chars: 150000 }
     context:
-      person: { label: 本人の様子, call: person_profile, id: whose, owner: person_ref }
-      plan: { label: 申込の状態, call: plan_status, id_from: [read.entries.entry_ref, person.plans.plan_ref], owner: person_ref }
-      plan_again: { label: 申込の状態（本人の欄から）, call: plan_status, id_from: [person.plan_ref], owner: person_ref }
+      person: { label: 本人の様子, call: person_profile, id: whose, owner: person_ref, send_whose: person_ref }
+      plan: { label: 申込の状態, call: plan_status, id_from: [read.entries.entry_ref, person.plans.plan_ref], owner: person_ref, send_whose: person_ref }
+      plan_again: { label: 申込の状態（本人の欄から）, call: plan_status, id_from: [person.plan_ref], owner: person_ref, send_whose: person_ref }
       manual_search: { label: 取説を探す, call: help, part: search }
       manual_page: { label: 取説のページ, call: help, part: page }
 `)
@@ -127,14 +129,29 @@ const fake = {
   /** plan → its owner. */
   plans: new Map<string, string>(),
   requests: [] as string[],
+  /** The person each read about a person or a plan was sent with (`?person_ref=`), in order; '-' when none. */
+  sentWhose: [] as string[],
+  /** The outside's own owner check on `?person_ref=` (off: it answers whatever it was asked, the core's check alone). */
+  checksOwner: false,
   /** Awaited before a request is answered (a race: the lease or the work moves while the outside answers). */
   hold: null as null | ((path: string) => Promise<void>),
-  reset() { this.threads.clear(); this.people.clear(); this.plans.clear(); this.requests = []; this.hold = null },
+  reset() { this.threads.clear(); this.people.clear(); this.plans.clear(); this.requests = []; this.sentWhose = []; this.checksOwner = false; this.hold = null },
 }
 const app = new Hono()
 app.use('*', async (c, next) => {
   if (c.req.path !== '/api/account') fake.requests.push(`${c.req.method} ${c.req.path}`)
   if (fake.hold && c.req.path !== '/api/account') await fake.hold(c.req.path)
+  if (/^\/api\/(people|plans)\//.test(c.req.path)) {
+    const sent = c.req.query('person_ref')
+    fake.sentWhose.push(sent ?? '-')
+    // As the outside system promised: a malformed person is INVALID_ID, another owner's data NOT_FOUND, no body of it.
+    if (fake.checksOwner && sent !== undefined) {
+      if (!/^P-[0-9]+$/.test(sent)) return c.json({ code: 'INVALID_ID', summary: '番号の形が違います' }, 400)
+      const id = c.req.param('id') ?? c.req.path.split('/').pop()!
+      const ownerOf = c.req.path.startsWith('/api/people/') ? (fake.people.get(id)?.owner ?? id) : fake.plans.get(id)
+      if (ownerOf !== sent) return c.json({ code: 'NOT_FOUND', summary: '見つかりません' }, 404)
+    }
+  }
   await next()
 })
 app.get('/api/account', c => c.json({ account_id: 'acct-1', environment: 'staging' }))
@@ -430,6 +447,48 @@ describe('an answer that is not the person\'s is not handed on', () => {
     // A second hop whose answer names someone else.
     expect(codeOf(await ctx(ai, id, 'plan', { id: 'E-1' }))).toBe('CONTEXT_OWNER_MISMATCH')
     expect(peopleReads()).toEqual(['GET /api/people/P-1', 'GET /api/plans/E-1'])
+  })
+})
+
+describe('the person goes to the outside system too (send_whose, defense in depth)', () => {
+  it('the server fills the declared input with the work\'s person on both kinds of person\'s read; the AI cannot', async () => {
+    fake.people.set('P-1', { plans: ['PL-1'], planRef: 'PL-0' })
+    fake.plans.set('E-1', 'P-1').set('PL-1', 'P-1').set('PL-0', 'P-1')
+    const { id, ai } = await running()
+    expect(codeOf(await ctx(ai, id, 'person', { input: { person_ref: 'P-2' } }))).toBe('WORK_INPUT_PINNED')
+    expect(codeOf(await ctx(ai, id, 'plan', { id: 'E-1', input: { person_ref: 'P-2' } }))).toBe('WORK_INPUT_PINNED')
+    expect(fake.sentWhose).toEqual([])
+    expect(codeOf(await ctx(ai, id, 'person'))).toBe('ok')
+    expect(codeOf(await ctx(ai, id, 'plan', { id: 'E-1' }))).toBe('ok')
+    expect(codeOf(await ctx(ai, id, 'plan_again', { id: 'PL-0' }))).toBe('ok')
+    expect(peopleReads()).toEqual(['GET /api/people/P-1', 'GET /api/plans/E-1', 'GET /api/plans/PL-0'])
+    expect(fake.sentWhose).toEqual(['P-1', 'P-1', 'P-1'])
+  })
+
+  it('the outside refusing another person\'s data (NOT_FOUND) or a malformed person (INVALID_ID): not readable — nothing handed, nothing remembered, the read counted', async () => {
+    // E-2 is the work's read's own entry, but the outside says it is another person's.
+    fake.people.set('P-1', { owner: 'P-9', plans: ['PL-9'] })
+    fake.plans.set('E-1', 'P-1').set('E-2', 'P-2')
+    fake.checksOwner = true
+    const { id, ai } = await running({ entries: ['E-1', 'E-2'] })
+    const used = workRow(id).reads_used
+    const person = await ctx(ai, id, 'person')
+    expect(person.ok, JSON.stringify(person)).toBe(true)
+    expect(person.value.answer).toMatchObject({ outcome: 'failed', code: 'NOT_FOUND', data: null, items: null })
+    expect(JSON.stringify(person.value.answer)).not.toContain('PL-9')
+    expect(idsOf(id).map(r => r.value)).toEqual(['E-1', 'E-2'])
+    const plan = await ctx(ai, id, 'plan', { id: 'E-2' })
+    expect(plan.value.answer).toMatchObject({ outcome: 'failed', code: 'NOT_FOUND', data: null, items: null })
+    expect(JSON.stringify(plan.value.answer)).not.toContain('past_due')
+    expect(codeOf(await ctx(ai, id, 'plan', { id: 'E-1' }))).toBe('ok')
+    expect(workRow(id).reads_used).toBe(used + 3)
+    // A person the outside cannot read (its INVALID_ID): the same, nothing of it handed on.
+    fake.checksOwner = false
+    const malformed = await running({ person: 'P-x' })
+    fake.checksOwner = true
+    const invalid = await ctx(malformed.ai, malformed.id, 'person')
+    expect(invalid.value.answer).toMatchObject({ outcome: 'failed', code: 'INVALID_ID', data: null, items: null })
+    expect(idsOf(malformed.id).map(r => r.source)).toEqual(['read'])
   })
 })
 

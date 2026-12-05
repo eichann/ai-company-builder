@@ -262,6 +262,33 @@ describe('the reads around a work against the connector', () => {
     expect(errorsOf(entry('plan', '        call: plan_status\n        id_from: [person.plan_ref]\n        owner: pay_link\n')).join()).toMatch(/owner「pay_link」/)
   })
 
+  it('send_whose names an id input of the call the server fills with the person too; nothing else may name a person', () => {
+    // The outside's own owner check (2026-12-05): an optional id input on both person reads.
+    const asRef = (required: string) => CONNECTOR
+      .replace('      include_notes: { kind: boolean, class: normal, required: false }', `      include_notes: { kind: boolean, class: normal, required: false }\n      as_ref: { kind: id, class: normal${required} }`)
+      .replace('    path: "/plans/{id}"\n    inputs:\n      id: { kind: id, class: normal }\n', `    path: "/plans/{id}"\n    inputs:\n      id: { kind: id, class: normal }\n      as_ref: { kind: id, class: normal${required} }\n`)
+    const sends = BUSINESS
+      .replace('        id: whose\n        owner: person_ref\n', '        id: whose\n        owner: person_ref\n        send_whose: as_ref\n')
+      .replace('        id_from: [read.entries.entry_ref, person.plans.plan_ref, person.plan_ref]\n        owner: person_ref\n', '        id_from: [read.entries.entry_ref, person.plans.plan_ref, person.plan_ref]\n        owner: person_ref\n        send_whose: as_ref\n')
+      .replace('        id_from: [person.plan_ref]\n        owner: person_ref\n', '        id_from: [person.plan_ref]\n        owner: person_ref\n        send_whose: as_ref\n')
+    expect(errorsOf(sends, asRef(', required: false'))).toEqual([])
+    const r = combine(sends, asRef(', required: false'))
+    expect(r.ok && r.value.manifest.works!.reply.context!.person).toMatchObject({ kind: 'whose', sendWhose: 'as_ref' })
+    expect(r.ok && r.value.manifest.works!.reply.context!.plan).toMatchObject({ kind: 'from', sendWhose: 'as_ref' })
+    // A required one too: the server fills it.
+    expect(errorsOf(sends, asRef(''))).toEqual([])
+    // Not named: an id input the server does not fill stays refused, required or not.
+    expect(errorsOf(BUSINESS, asRef(', required: false')).join()).toMatch(/ほかの番号の入力（as_ref）/)
+    expect(errorsOf(BUSINESS, asRef('')).join()).toMatch(/ほかの必須の入力（as_ref）/)
+    // Only an id input the call has; never `{id}` (already the server's), never a read about nobody.
+    expect(errorsOf(sends, CONNECTOR).join()).toMatch(/send_whose「as_ref」は、この呼び出しの番号の入力/)
+    const personSends = (v: string) => withEntry('person', `      person:\n        label: 本人\n        call: person_profile\n        id: whose\n        owner: person_ref\n        send_whose: ${v}\n`)
+    expect(errorsOf(personSends('include_notes')).join()).toMatch(/send_whose「include_notes」は、この呼び出しの番号の入力/)
+    expect(errorsOf(personSends('id')).join()).toMatch(/send_whose は、本人の番号をサーバーが入れる/)
+    expect(errorsOf(personSends('as.ref')).join()).toMatch(/send_whose は、本人の番号をサーバーが入れる/)
+    expect(errorsOf(withEntry('manual_index', '      manual_index:\n        label: 目次\n        call: help_index\n        send_whose: topic\n')).join()).toMatch(/send_whose は、本人につながる読み/)
+  })
+
   it('whose is a plain id field at the top of the work\'s read answer, never outside text or sensitive', () => {
     const whose = (f: string) => errorsOf(BUSINESS.replace('    whose: person_ref\n', `    whose: ${f}\n`)).join()
     expect(whose('thread_ref')).toBe('')

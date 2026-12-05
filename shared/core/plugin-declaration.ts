@@ -489,10 +489,13 @@ export interface WorkContextSource { from: string; list: string | null; field: s
  * - `from` (`id_from`): an id seen in a declared field of an earlier answer of the same work and person.
  * - `free`: a read about nobody (a manual) — no `{id}` of a person, no personal or sensitive value in or out.
  * The first two are a `read` call whose answer's `owner` field must be the person, or the answer is not handed on.
+ * `sendWhose` (`send_whose`, optional, those two only): an optional `kind: id` input of the call the server also fills
+ * with the work's person, so an outside system that checks the owner itself refuses another one's data (defense in
+ * depth, 2026-12-05). Never the AI's to fill; absent: only `{id}` is sent.
  */
 export type WorkContextUse =
-  | { kind: 'whose'; label: string; call: string; owner: string }
-  | { kind: 'from'; label: string; call: string; idFrom: WorkContextSource[]; owner: string }
+  | { kind: 'whose'; label: string; call: string; owner: string; sendWhose?: string }
+  | { kind: 'from'; label: string; call: string; idFrom: WorkContextSource[]; owner: string; sendWhose?: string }
   | { kind: 'free'; label: string; call: string; part: WorkContextPart | null }
 /** A document call's part a subject-less read names (a `read` call has none). */
 export const WORK_CONTEXT_PARTS = ['page', 'list', 'search'] as const

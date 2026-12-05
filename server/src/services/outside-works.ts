@@ -783,12 +783,14 @@ export function createOutsideWorks(deps: OutsideWorkDeps) {
           if (b.input !== undefined || b.cursor !== undefined || (use.kind === 'whose' && b.id !== undefined)) {
             return refuse('bad-request', 'だれの情報を読むかはサーバーが入れます', { code: 'WORK_INPUT_PINNED' })
           }
-          if (use.kind === 'whose') request = { input: { id: whose } }
+          // `send_whose`: the person once more, for the outside's own owner check (it answers another's as not found).
+          const person = use.sendWhose ? { [use.sendWhose]: whose } : {}
+          if (use.kind === 'whose') request = { input: { id: whose, ...person } }
           else {
             if (typeof b.id !== 'string') return refuse('bad-request', 'id が要ります', { code: 'CALL_INPUT_INVALID' })
             // Only an id seen in this very read's declared sources, of this generation and person (which ids would do is never said).
             if (!contextIdSeen(kind, name, b.id, store.contextIds(w.id, generation))) return refuse('forbidden', 'この番号は、この仕事で読んだ答えに出てきていません', { code: 'CONTEXT_ID_NOT_SEEN' })
-            request = { input: { id: b.id } }
+            request = { input: { id: b.id, ...person } }
           }
         }
         if (!store.reserveRead(w.id, workContextLimits(kind))) return CONTEXT_LIMIT()
