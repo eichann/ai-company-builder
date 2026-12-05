@@ -138,10 +138,13 @@ export function useTomariSlot({ companyId: company, userId, character, ports, mi
   // (the role not read now — 0.7.10's startup made the first read time out —, the sign-in not confirmed in main yet): asked
   // again a few times (`TOMARI_OPEN_ASK_AGAIN_MS`, about two minutes), never after a definite no.
   const fresh = useRef(true)
-  const again = useRef<{ ask: (() => void) | null; timer: ReturnType<typeof setTimeout> | null; tries: number }>({ ask: null, timer: null, tries: 0 })
+  // `opens`: the latest `tomari:open` asked; an older answer landing after it (the settings closed meanwhile, another
+  // company and back) changes nothing — neither what is held nor the asking again.
+  const again = useRef<{ ask: (() => void) | null; timer: ReturnType<typeof setTimeout> | null; tries: number; opens: number }>({ ask: null, timer: null, tries: 0, opens: 0 })
   const subscribe = useCallback((listener: (payload: undefined) => void) => {
     if (!companyId) return undefined
     void keyEpoch
+    void userId
     fresh.current = true
     const a = again.current
     if (a.timer) clearTimeout(a.timer)
@@ -155,18 +158,19 @@ export function useTomariSlot({ companyId: company, userId, character, ports, mi
       if (a.timer) clearTimeout(a.timer)
       Object.assign(a, { ask: null, timer: null })
     }
-  }, [companyId, reads, keyEpoch])
+  }, [companyId, userId, reads, keyEpoch])
   useIpcEvent(subscribe, () => {
     if (!companyId || !key) return
     const c = companyId
     const k = key
     const reopen = fresh.current
     fresh.current = false
+    const a = again.current
     void (async () => {
-      const opened = !reopen && held?.key === k && held.conversationId ? { offered: true as const, conversationId: held.conversationId }
-        : await openTomari(c, reads)
-      if (onScreen.current !== k) return
-      const a = again.current
+      const kept = !reopen && held?.key === k && held.conversationId ? held.conversationId : null
+      const asked = kept ? null : ++a.opens
+      const opened = kept ? { offered: true as const, conversationId: kept } : await openTomari(c, reads)
+      if (onScreen.current !== k || (asked !== null && asked !== a.opens)) return
       if (!tomariOpenMayAskAgain(opened)) {
         if (a.timer) clearTimeout(a.timer)
         Object.assign(a, { timer: null, tries: 0 })

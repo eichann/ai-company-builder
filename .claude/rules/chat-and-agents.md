@@ -484,7 +484,8 @@ the screen `src/features/tomari/` (slot `useTomariSlot`, composed by AppShell in
   (`useTomariSlot`) asks `tomari:open` again after `'unknown'`, `'signed-out'` or `'unreachable'`
   (`tomariOpenMayAskAgain`, `client/shared/tomari-screen.ts`) at `TOMARI_OPEN_ASK_AGAIN_MS` (2, 5, 15, 30, 60 s; then
   only the settings closing or `tomari:changed` ask) — never after a definite no or `'agent'`; each ask reads the role at
-  most once. Still no id until the gate says yes.
+  most once; an older ask answering after a newer one (the settings closed meanwhile) changes nothing. Still no id until
+  the gate says yes.
   Tests: `client/tests/tomari-gate.test.ts` (the owner, an admin and a
   member see it; 「とまりを使う」 off — also turned off during the read — or an unknown role / nobody signed in: nothing; the
   requests one change costs, counted through 「頼んだこと」 and the handed consultations; sign-in / sign-out and a late
@@ -492,8 +493,8 @@ the screen `src/features/tomari/` (slot `useTomariSlot`, composed by AppShell in
   mutation-checked), `tests/ui/tomari-settings.spec.ts` (only
   the switch where the gate says no; off hides the rest; Codex's line), `tests/ui/tomari-talk.spec.ts` (off, then the
   settings closing, hides the box, the pinned row and the key; a role not read at startup: the box and the pinned row
-  come by themselves once the gate says yes, asked again at most five times, a definite no never asked again — Playwright's
-  clock), `tests/ui/insights-panel.spec.ts` (「気づきを出す」 off: とまり's box still at the top of 受け箱).
+  come by themselves once the gate says yes, asked again at most five times, a definite no never asked again, a late older
+  answer ignored — Playwright's clock), `tests/ui/insights-panel.spec.ts` (「気づきを出す」 off: とまり's box still at the top of 受け箱).
 - Not built here (later pieces): the memo's making is "「とまりのメモ」 made at fixed times" below, app lines
   themselves (T7: drawn as 「アプリより」 already, `appLine`). The ways to call とまり (T11) and 「頼んだこと」 (T12): below.
 - Tests: `client/tests/tomari-session.test.ts` (handed again once — also through a new session —, the brief, words

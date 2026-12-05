@@ -206,6 +206,22 @@ test('a role never read: asked again only a few times (about two minutes), then 
   expectNoPageErrors(state)
 })
 
+test('an older ask answering late changes nothing: とまり offered since stays, and nothing is asked again for it', async ({ page }) => {
+  await page.clock.install()
+  const state = await openTalk(page, { list: 'open', shown: 'slow-first' })
+  const opens = () => page.evaluate(() => (window as unknown as { __acbTomari: { opens: number } }).__acbTomari.opens)
+  await expect.poll(opens).toBe(1)
+  // The settings close meanwhile: a newer ask, offered.
+  await page.evaluate(() => (window as unknown as { __acbTomariSettingsClosed: (on: boolean) => void }).__acbTomariSettingsClosed(true))
+  await expect(page.locator('[data-tomari-pinned]')).toHaveCount(1)
+  await page.evaluate(() => (window as unknown as { __acbTomariFirstAnswers: () => void }).__acbTomariFirstAnswers())
+  await page.clock.runFor(300_000)
+  await expect(page.locator('[data-tomari-pinned]')).toHaveCount(1)
+  await expect(inboxField(page)).toBeVisible()
+  expect(await opens(), 'the late \'unknown\' asked nothing again').toBe(2)
+  expectNoPageErrors(state)
+})
+
 test('a definite no (not shown to this member) is never asked again by itself', async ({ page }) => {
   await page.clock.install()
   const state = await openTalk(page, { list: 'open', shown: 'no' })
