@@ -699,6 +699,14 @@ request / status shapes and their checks, `closeStopsTheAI`), the window registr
   fences before a non-indented, non-list line; a reply with link/footnote definitions stays one
   block), so streaming re-parses only the last block; an unclosed fence shows plain until it
   closes. The stream throttle is 150 ms once a reply passes 8,000 characters.
+- **The Markdown pipeline** is `chatMarkdownSafety.ts`, shared by `MarkdownMessage`, a rich reply's Markdown parts
+  (`richReplyMarkdown.tsx`) and the tests: remark-gfm, then `remark-cjk-friendly/parseOnly` (owner screenshots
+  2026-12-06: `**用紙（型）**を` and `**「…」という空気**が` stayed literal — CommonMark's flanking rule refuses `**`
+  between a Japanese bracket and a letter; the plugin relaxes only that for CJK, parse only, no HTML), raw HTML
+  skipped, images as placeholders. The editor's `MarkdownPreview` uses the same two remark plugins (members' Japanese
+  documents, often written by the AI). GFM's `~~` keeps CommonMark's rule (the plugin's strikethrough companion is not
+  added). Tests: `chat-rendering.test.ts` 「bold next to Japanese brackets…」 (mutation-checked) and 「ordinary emphasis
+  and literal asterisks are unchanged」.
 - Syntax highlighting is PrismLight with a curated language set (`codeHighlighter.tsx`:
   ts/tsx/js/jsx, python, bash/sh/zsh, json, yaml, markdown, html/xml, css/scss, sql, diff, go,
   rust, java, kotlin, swift, c/cpp/csharp, ruby, php, powershell, toml, ini, docker, graphql);

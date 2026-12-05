@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useMemo, useRef } from 'react'
 import { X, MagnifyingGlass, CaretUp, CaretDown } from '@phosphor-icons/react'
 import Markdown from 'react-markdown'
 import remarkGfm from 'remark-gfm'
+import remarkCjkFriendly from 'remark-cjk-friendly/parseOnly'
 import { LocalImage } from './BinaryPreviews'
 import { usePreviewSearch } from '../hooks/usePreviewSearch'
 import { previewFrontmatter, type PreviewFrontmatter } from '../markdownFrontmatter'
@@ -11,6 +12,9 @@ export interface HighlightRange {
   resolved: boolean
   commentId: string
 }
+
+// GFM, and `**` next to Japanese punctuation counts as bold (`**「仕組み」**が`), like the chat's replies.
+const REMARK_PLUGINS = [remarkGfm, remarkCjkFriendly]
 
 export const MarkdownPreview = React.forwardRef<HTMLDivElement, {
   content: string
@@ -104,7 +108,7 @@ export const MarkdownPreview = React.forwardRef<HTMLDivElement, {
         <div ref={bodyRef} className="max-w-3xl mx-auto markdown-body">
           {/* Inside the searched body: ⌘F finds the name and description too. */}
           <FrontmatterNote info={front.info} />
-          <Markdown remarkPlugins={[remarkGfm]} components={components}>
+          <Markdown remarkPlugins={REMARK_PLUGINS} components={components}>
             {front.body}
           </Markdown>
         </div>

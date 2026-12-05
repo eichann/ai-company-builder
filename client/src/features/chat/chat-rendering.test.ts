@@ -67,6 +67,30 @@ test('a streaming reply: earlier blocks stay identical, only the tail grows; an 
   assert.deepEqual(previous, ['# 結果', '説明の段落。', '```python\nprint(1)\n\nprint(2)\n```', 'まとめ。'])
 })
 
+// --- emphasis next to Japanese punctuation ---------------------------------------
+
+test('bold next to Japanese brackets and punctuation renders bold (owner screenshots 2026-12-06)', () => {
+  const cases: Array<[string, string]> = [
+    ['…ことになるので、**仮説を書き込む用紙（型）**をつくります', '<strong>仮説を書き込む用紙（型）</strong>をつくります'],
+    ['本人の意欲よりも**「企画は部長とあなたがやるもの」という仕組みや空気**が原因', 'よりも<strong>「企画は部長とあなたがやるもの」という仕組みや空気</strong>が原因'],
+    ['**「仕組み」**が大事', '<strong>「仕組み」</strong>が大事'],
+    ['これは*「斜体」*です', '<em>「斜体」</em>です'],
+  ]
+  for (const [text, expected] of cases) {
+    const out = render(text)
+    assert.ok(out.includes(expected), `${text}\n→ ${out}`)
+    assert.ok(!out.includes('**'), `${text}\n→ ${out}`)
+  }
+})
+
+test('ordinary emphasis and literal asterisks are unchanged', () => {
+  assert.equal(render('Use **bold** and *italic* here.'), '<p>Use <strong>bold</strong> and <em>italic</em> here.</p>')
+  assert.equal(render('2**3 is 8, and a * b * c'), '<p>2**3 is 8, and a * b * c</p>')
+  assert.equal(render('snake_case_name and __init__'), '<p>snake_case_name and <strong>init</strong></p>')
+  assert.equal(render('価格は 2**3 円'), '<p>価格は 2**3 円</p>')
+  assert.equal(render('**太字**です。'), '<p><strong>太字</strong>です。</p>')
+})
+
 // --- windowed message list -----------------------------------------------------
 
 const ids = (n: number, prefix = 'm') => Array.from({ length: n }, (_, i) => ({ id: `${prefix}${i}` }))
