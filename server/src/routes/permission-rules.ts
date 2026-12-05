@@ -358,6 +358,8 @@ permissionRulesRoute.get('/permissions/effective', companyMember, async (c) => {
   const parsed = parseScopePath(c.req.query('path') ?? '')
   if ('error' in parsed) return c.json({ error: parsed.error }, 400)
   if (!editor.canEditPath(actor, parsed.path)) return forbiddenEdit(c)
+  // A path that names no place answers like a read-restricted one (403), never 200 (audit #4).
+  if (!editor.placeKnown(actor, parsed.path)) return forbiddenEdit(c)
 
   return c.json({ success: true, data: editor.effective(actor.companyId, parsed.path) })
 })
@@ -369,6 +371,7 @@ permissionRulesRoute.get('/permissions/folders', companyMember, async (c) => {
   const parsed = parseScopePath(c.req.query('path') ?? '')
   if ('error' in parsed) return c.json({ error: parsed.error }, 400)
   if (!editor.canEditPath(actor, parsed.path)) return forbiddenEdit(c)
+  if (!editor.placeKnown(actor, parsed.path)) return forbiddenEdit(c)
 
   const folders = await editor.folders(actor, parsed.path)
   if (folders === null) return c.json({ error: 'Folder not found in the company repository' }, 404)

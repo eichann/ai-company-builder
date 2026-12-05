@@ -751,7 +751,11 @@ restriction there stays private folders; groups cannot be named in their rules).
 - **Names never leak** (as private folders, `private-folders.md`): `/me/write-access`
   (`writeAccessSummary` hides every unreadable gate), a manager's `/permissions` (unreadable
   restricted places and what is inside them left out) and `/permissions/folders` (nothing at or
-  inside one for a manager) never name a place the caller cannot read; placing a record there
+  inside one for a manager — a listing of an open department leaves its restricted places out, audit
+  #4) never name a place the caller cannot read; for a manager `/permissions/effective` and
+  `/permissions/folders` answer a path at or inside a restricted place and a path that names no place
+  (no department, no place with rules: `placeKnown`) with the same 403, so neither tells which it is
+  (test `restricted-places.test.ts` 「an open department's manager…」); placing a record there
   answers the same `FOLDER_NOT_PLACEABLE` as a place that does not exist; a meeting inside a gate is
   not named in its まとまり's step note (`plugin-steps.ts`). Department names stay visible to
   every member (they are the organisation, already in invitations and 所属): a restricted
