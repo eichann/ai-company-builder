@@ -204,6 +204,19 @@ export function watchClaudeCompaction(query: unknown, requestedTokens: number, c
 /** Longest tool result string the provider hands on whole (chat turns). */
 export const CLAUDE_TOOL_RESULT_CHARS = 32_000
 
+/**
+ * A turn the API refused on its usage policy. Claude Code turns the refusal into a synthetic assistant line and an error
+ * result — "API Error: Opus 5.5's safeguards flagged this message (https://www.anthropic.com/legal/aup) …", earlier
+ * "API Error: Claude Code is unable to respond to this request, which appears to violate our Usage Policy
+ * (https://www.anthropic.com/legal/aup)" — which the provider throws with that text. Only the stable parts are matched:
+ * the CLI's "API Error" prefix and the policy's address (the model name, the wording and the details vary).
+ */
+export function isClaudeSafetyRefusal(error: unknown): boolean {
+  const value = error as { data?: { stderr?: unknown }; message?: unknown } | undefined
+  const texts = [value?.message, value?.data?.stderr].filter((t): t is string => typeof t === 'string')
+  return texts.some(t => /API Error/.test(t) && /anthropic\.com\/legal\/aup/i.test(t))
+}
+
 export function createClaudeConnection(config: ClaudeConnectionConfig, createModel = claudeCode): AgentConnection {
   return {
     id: 'claude-code',
@@ -217,6 +230,7 @@ export function createClaudeConnection(config: ClaudeConnectionConfig, createMod
       const text = value?.data?.stderr || value?.message || ''
       return text.split('\n').some(line => line.trim() === `No conversation found with session ID: ${sessionId}`)
     },
+    isSafetyRefusal: isClaudeSafetyRefusal,
     createChatModel({ workingDirectory, appSessionId, modelId, effort, resumeId: existingCliSessionId, references: givenReferences, companyFiles: givenCompanyFiles, review: givenReview, appCommands: givenAppCommands, records, webResearch: givenWebResearch, browserRequest: givenBrowserRequest, browserInspect: givenBrowserInspect, secondOpinion: givenSecondOpinion, writeGuard, privateReads, askUser: givenAskUser, onEvent, steering: givenSteering, onPromptSuggestion: givenSuggestion, toolEventContext, sandbox, turnEnv, toolStop, unattended, standingInstructions, contextCompaction: givenCompaction, ownTools, skillFolders }) {
       // An unattended step (ai-turns.md) gets only its record tools: nothing else the app adds, nobody to ask.
       const references = unattended ? undefined : givenReferences

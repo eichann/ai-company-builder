@@ -11,7 +11,8 @@
 //   Everything a turn writes goes through the handle taken when it started (`forSignedIn`): a sign-in that changed
 //   meanwhile writes nothing. Every turn with hand-offs not over yet starts with 「渡した仕事の今」 (`tomariHandedNowText`:
 //   ids, the app's states, each handed consultation's title and what it asks, quoted as outside text).
-// - 「忘れて」, 「全部忘れる」 and ［続ける］ retire the agent's sessions: none of them is resumed again.
+// - 「忘れて」, 「全部忘れる」 and ［続ける］ retire the agent's sessions: none of them is resumed again. So does a turn the
+//   provider's safety system refused (`safetyRefused`): the next turn starts afresh without the words said until then.
 import { createHash } from 'crypto'
 import type { UIMessage } from 'ai'
 import type { AgentConnection } from '../../agents/connection'
@@ -22,7 +23,7 @@ import type { TurnContextCompaction } from '../../../shared/agents/context-compa
 import type { ChatSaveReceipt, ChatSession } from '../../../shared/chat-history'
 import { TOMARI_LIMITS, type TomariMemoLine } from '../../../shared/tomari-file'
 import {
-  TOMARI_CONVERSATION_TITLE, TOMARI_HANDED_NOW_MAX, tomariBrief, tomariHandAgain, tomariHandedNowOf, tomariHandedNowText, tomariTurnPlan,
+  TOMARI_CONVERSATION_TITLE, TOMARI_HANDED_NOW_MAX, TOMARI_SAFETY_REFUSED, tomariBrief, tomariHandAgain, tomariHandedNowOf, tomariHandedNowText, tomariTurnPlan,
   type TomariHandedNow, type TomariTurnPlan,
 } from '../../../shared/tomari-session'
 import { tomariHandedQuestion, tomariSummaryGroupOf } from '../../../shared/tomari-handoff'
@@ -79,12 +80,15 @@ export function createTomariSession(deps: TomariSessionDeps) {
   const now = deps.now ?? (() => Date.now())
 
   /** 「渡した仕事の今」 (stage 1): the hand-offs not over yet, each consultation's title and question read now; null: none. */
-  function handedNow(companyId: string, requests: Parameters<typeof tomariHandedNowOf>[0], group: string | null): string | null {
+  function handedNow(companyId: string, requests: Parameters<typeof tomariHandedNowOf>[0], group: string | null, forgottenUpTo: number | null): string | null {
     const open = tomariHandedNowOf(requests, group)
     const items: TomariHandedNow[] = open.slice(0, TOMARI_HANDED_NOW_MAX).map(r => {
       const sessionId = tomariHandedSession(r.handoff)
       let session: Pick<ChatSession, 'title' | 'messages'> | null = null
-      try { session = sessionId ? deps.consultation?.(companyId, sessionId) ?? null : null } catch { session = null }
+      // Handed at or before 「忘れて」 or a refused turn (`forgottenUpTo`): ids and states only, no words of its consultation
+      // (they may be what the provider refused; the AI reads them with its tools when it needs them).
+      const quiet = forgottenUpTo !== null && r.askedAt <= forgottenUpTo
+      try { session = sessionId && !quiet ? deps.consultation?.(companyId, sessionId) ?? null : null } catch { session = null }
       return { requestId: r.id, groupId: r.messageId, state: r.state, title: session?.title ?? null, question: tomariHandedQuestion(session?.messages) }
     })
     return tomariHandedNowText(items, open.length)
@@ -245,6 +249,20 @@ export function createTomariSession(deps: TomariSessionDeps) {
     },
 
     /**
+     * A turn the provider's safety system refused (`AgentConnection.isSafetyRefusal`). The refused words stay in the agent's
+     * session and in what was said, so resuming it — or a brief that hands them again — is refused every time. The next
+     * turn (a new message, or ［続ける］) starts a new session whatever the chat would resume, given the memo and the open
+     * requests, and nothing said until now is passed again (as 「忘れて」, `forgottenUpTo`); the screen keeps every word.
+     * Undefined: not a turn of this member's とまり (the chat's general words).
+     */
+    safetyRefused(conversationId: string): string | undefined {
+      const turn = turns.get(conversationId)
+      if (!turn || !placeOf(conversationId)) return undefined
+      const resumed = turn.plan.kind === 'fresh' ? null : turn.plan.resumeId
+      return turn.handle.startFresh({ forgetUpTo: now(), alsoRetire: resumed }) ? TOMARI_SAFETY_REFUSED : undefined
+    },
+
+    /**
      * A とまり turn's model request (the narrowing's `prepare`, T5): the compaction step and its 「ここで覚え直しました」, and
      * no resume of a retired session, nor of any session once a new one is due (the one it would have resumed is retired
      * then too: the chat may hold a session とまり's file never saw). Any other conversation's request comes back as it was.
@@ -289,7 +307,7 @@ export function createTomariSession(deps: TomariSessionDeps) {
       const view = turn.handle.read()
       if (!view) throw new Error('とまりの覚えていることを読めないため、いまは話せません。')
       // ［まとめを聞く］'s turn (its message names the group): every hand-off of that group is told, to be summed up.
-      const handed = handedNow(turn.companyId, view.state.requests, tomariSummaryGroupOf(last.id))
+      const handed = handedNow(turn.companyId, view.state.requests, tomariSummaryGroupOf(last.id), view.conversation.forgottenUpTo)
       const { plan } = turn
       if (plan.kind === 'none') return handed ? [{ ...last, parts: [{ type: 'text', text: handed }, ...last.parts] }] : latest
       const text = plan.kind === 'fresh'

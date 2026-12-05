@@ -279,6 +279,13 @@ export function skillFileInstruction(): string {
 export const MEMBER_SCREEN_INSTRUCTION = '【返事の読み手】あなたの返事はターミナルではなく、AI Company Builder（ACB）のチャット画面に表示されます。読むのはエンジニアではない会社の社員です。Git・コマンド・プログラムの言葉を使わず、やさしい日本語で書いてください。'
 
 /**
+ * What the member reads when the AI provider's safety system refused a turn (`AgentConnection.isSafetyRefusal`), instead of
+ * the provider's English. An ordinary consultation keeps its session: the refused words are in it, so going on here may be
+ * refused again — a new consultation (or other words) is the way on.
+ */
+export const SAFETY_REFUSAL_WORDS = 'AI の安全の仕組みに止められました（ふつうの話でも起きることがあります）。この相談で続けると、また止まることがあります。言い方を変えて送るか、新しい相談で話してください。'
+
+/**
  * The host for one consultation's turn (records.md "Which Skill"): every tool
  * event still goes to the host's own `onToolEvent`, and a Skill the AI loaded
  * (`skillLoadedBy`) is also handed to `onSkillUsed` with the consultation's
@@ -950,6 +957,20 @@ export async function startChatServer(config: ChatServerConfig) {
     if ((requestedStep === JOB_PC_STEP || requestedStep === OUTSIDE_WORK_RUN_STEP) && (!appSessionId || !config.pluginStepTools?.(appSessionId, requestedStep))) {
       chatTurns.abort(info => info.appSessionId === appSessionId, 'job-ended')
     }
+    // The provider's safety system refused the turn: plain words instead of its English, and a conversation that can start
+    // afresh does so once (a narrowed one's own step, `afterSafetyRefusal`). Asked by both error hooks, acted on once.
+    let refused: { words: string } | null | undefined
+    const refusalWords = (error: unknown): string | undefined => {
+      if (refused === undefined) {
+        let isRefusal = false
+        try { isRefusal = connection.isSafetyRefusal?.(error) ?? false } catch { isRefusal = false }
+        let own: string | undefined
+        if (isRefusal && appSessionId) { try { own = connection.afterSafetyRefusal?.(appSessionId) } catch { own = undefined } }
+        refused = isRefusal ? { words: own ?? SAFETY_REFUSAL_WORDS } : null
+        if (isRefusal) console.warn(`[chat-server] Turn refused by the provider's safety system (${own ? 'conversation starts afresh' : 'general words'})`)
+      }
+      return refused?.words
+    }
     let result
     try { result = streamText({
       abortSignal: running.signal,
@@ -973,6 +994,7 @@ export async function startChatServer(config: ChatServerConfig) {
       onError: ({ error }) => {
         release()
         console.error('[chat-server] Stream error:', error instanceof Error ? error.message : 'unknown')
+        refusalWords(error)
       },
     }) } catch (error) { release(); throw error }
 
@@ -986,7 +1008,7 @@ export async function startChatServer(config: ChatServerConfig) {
       ownsConversation: connection.ownsConversation,
       inject: injector,
       label: toolDisplayTransform(acbToolDisplays(records), companyRootPath || workingDirectory || undefined),
-      onError: error => error instanceof Error ? error.message : 'AIとの接続でエラーが発生しました。',
+      onError: error => refusalWords(error) ?? (error instanceof Error ? error.message : 'AIとの接続でエラーが発生しました。'),
     })
   }
 

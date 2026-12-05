@@ -112,3 +112,9 @@ test('the AI is told to put a document\'s image in images/ beside it, in the sam
   assert.ok(standing.includes(documentImageMarkdown(documentImageName(new Date(2026, 10, 29, 14, 30, 5), 'png'))), standing)
   assert.doesNotMatch(system, /文書の画像/)
 })
+
+test('the API key\'s default system prompt never asks the model to write out its reasoning (flagged as reasoning extraction)', async () => {
+  const { buildSystemPrompt } = await import('../electron/features/chat/system-prompt')
+  const prompt = buildSystemPrompt('/tmp/company')
+  assert.doesNotMatch(prompt, /<think>|思考過程|思考には/)
+})

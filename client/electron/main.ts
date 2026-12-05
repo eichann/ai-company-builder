@@ -1042,6 +1042,7 @@ const tomariNarrowing = tomariTurnNarrowing({
   },
   prepare: (request, agent) => tomariSession.prepare(request, agent),
   inputMessages: (conversationId, messages) => tomariSession.inputMessages(conversationId, messages),
+  safetyRefused: conversationId => tomariSession.safetyRefused(conversationId),
 })
 // lane B ▲
 // lane C ▼

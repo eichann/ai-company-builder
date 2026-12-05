@@ -44,6 +44,8 @@ export interface TomariTurnDeps {
   /** とまり's session (T10, `features/tomari/session.ts`): each model request, and what the agent reads this turn. */
   prepare?: NarrowedTurn['prepare']
   inputMessages?: NarrowedTurn['inputMessages']
+  /** A turn refused by the provider's safety system (T10's `safetyRefused`): the next one starts a new session. */
+  safetyRefused?: NarrowedTurn['safetyRefused']
 }
 
 /** The one line that tells とまり's AI its name, before the member's words of every turn (a name only: no instructions). */
@@ -77,6 +79,7 @@ export function tomariTurnNarrowing(deps: TomariTurnDeps): TurnNarrowing {
       ]),
     ],
     ...(deps.prepare ? { prepare: deps.prepare } : {}),
+    ...(deps.safetyRefused ? { safetyRefused: deps.safetyRefused } : {}),
     ...(inputMessages ? { inputMessages: (conversationId: string, messages: UIMessage[]) => withName(inputMessages(conversationId, messages)) } : {}),
   }
   // A consultation とまり handed work to (T8, D7): today's tools but none that names or tells another person; asking

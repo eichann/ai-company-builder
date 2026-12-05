@@ -1,23 +1,9 @@
 // The system prompt of the in-app chat (passed to the chat server).
 
-// Default system prompt with thinking instructions
-const DEFAULT_SYSTEM_PROMPT = `あなたは会社の業務をサポートするAIアシスタントです。丁寧に日本語で回答してください。
-
-重要: 複雑な質問や分析が必要な場合は、まず<think>タグ内で思考過程を示してください。
-思考には以下を含めてください：
-- 質問の分析
-- 考慮すべきポイント
-- 解決へのアプローチ
-
-例:
-<think>
-ユーザーは○○について質問しています。
-これを答えるには、△△と□□を考慮する必要があります。
-まず△△について検討し、次に□□について...
-</think>
-
-実際の回答は<think>タグの外に記述してください。
-シンプルな挨拶や短い質問には思考は不要です。`
+// Default system prompt (the API key's turns; agents that own their conversation never get it). It asks for no shown
+// reasoning: a request to write out the model's thought process is what the provider's safety system flags as reasoning
+// extraction (a refused turn, 2026-12-05), and nothing in the app reads such a block anyway.
+const DEFAULT_SYSTEM_PROMPT = `あなたは会社の業務をサポートするAIアシスタントです。丁寧に日本語で回答してください。`
 
 // Build system prompt with working directory context
 export function buildSystemPrompt(workingDirectory?: string): string {

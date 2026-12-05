@@ -58,6 +58,12 @@ export interface NarrowedTurn {
    * choice. It may refuse by throwing.
    */
   inputMessages?: (conversationId: string, messages: UIMessage[]) => UIMessage[] | undefined
+  /**
+   * A turn of the conversation was refused by the provider's safety system (`AgentConnection.isSafetyRefusal`): the
+   * conversation's own step so the next turn does not run into it again (とまり: a new session), and the words the member
+   * reads. Undefined answer or a throw: the chat's general words.
+   */
+  safetyRefused?: (conversationId: string) => string | undefined
 }
 
 type ChatModelRequest = Parameters<AgentConnection['createChatModel']>[0]
@@ -114,6 +120,11 @@ export function narrowedConnection(connection: AgentConnection, agent: AgentId, 
         ...(settings.resumeId ? { resumeId: settings.resumeId } : {}),
         ...(settings.contextCompaction ? { contextCompaction: settings.contextCompaction } : {}),
       })
+    },
+    afterSafetyRefusal(appSessionId) {
+      const turn = narrowing.turnOf(appSessionId)
+      if (!turn) return connection.afterSafetyRefusal?.(appSessionId)
+      try { return turn.safetyRefused?.(appSessionId) } catch { return undefined }
     },
     inputMessages(messages, appSessionId) {
       const turn = appSessionId ? narrowing.turnOf(appSessionId) : null

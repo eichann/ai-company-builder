@@ -65,6 +65,17 @@ export interface AgentConnection {
   readonly id: string
   readonly ownsConversation: boolean
   isMissingSession?(error: unknown, sessionId: string): boolean
+  /**
+   * The turn failed because the model provider's safety system refused it (Claude: "API Error: … safeguards flagged this
+   * message … anthropic.com/legal/aup"). A refused message stays in the agent's own session, so resuming it is refused
+   * again: the chat shows plain words, and a conversation that can start afresh does (`afterSafetyRefusal`).
+   */
+  isSafetyRefusal?(error: unknown): boolean
+  /**
+   * After a refused turn: the conversation's own step (a narrowed one's, features/chat/narrowed-turn.ts) and the words the
+   * member reads instead of the provider's. Undefined: the chat's general words, nothing else changes.
+   */
+  afterSafetyRefusal?(appSessionId: string): string | undefined
   authenticationError(): string | undefined
   /**
    * What the agent reads of the visible conversation this turn, when the conversation decides it (a narrowed one's:
