@@ -2227,7 +2227,8 @@ POST /ai-runs/:runId/operations/:key/reconcile   { done }
   adapter's `appendLedger` from the run in the same statement), so a later re-claim under a newer
   app or plugin never changes what an earlier entry says. The history answers `procedure` on run
   entries only; a person's or a consultation's entries have none (a consultation is the member's
-  own conversation). **No company Skill** is recorded: an unattended step loads none
+  own conversation). An outside work's run also keeps `uses` (its business plugin and connector's fingerprints,
+  `outside-works.md` "Reading around a work"), which its reads compare before every send. **No company Skill** is recorded: an unattended step loads none
   (`ai-turns.md`, `settingSources: []`) — when a step starts using one, its name and the SKILL.md
   version join the procedure (a consultation's Skills: "Which Skill" below). Additive, nullable columns (`migrateAiRunColumns`).
 - A run is its member's: anyone else, another company's id and a missing one get the same 404

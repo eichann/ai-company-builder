@@ -465,6 +465,10 @@ export interface WorkUse {
  * lower — one above is refused, never clamped.
  */
 export const WORK_CONTEXT_LIMITS_MAX = Object.freeze({ reads: 25, chars: 200_000 })
+/** The most characters one read around a work may hand the AI (its answer as kept); a larger one is not handed on. Not a declaration's to change. */
+export const WORK_CONTEXT_ANSWER_MAX = 60_000
+/** The most ids one work remembers for its `from` reads (memo §5-3); past it more are not remembered. */
+export const WORK_CONTEXT_IDS_MAX = 500
 /** At most this many reads around one kind of work (one AI tool each). */
 export const WORK_CONTEXT_MAX = 20
 /** At most this many places a second-hop id may come from (`id_from`). */

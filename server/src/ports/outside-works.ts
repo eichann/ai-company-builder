@@ -35,7 +35,20 @@ export interface OutsideWorkRow {
   handoverMinutes?: number | null
   takenAt?: string | null
   takenRank?: number | null
+  /**
+   * The reads around the work (outside-works.md "Reads around a work"): whose work it is (from its read; null: none
+   * yet), why those reads stopped for good (`WHOSE_CHANGED`), the generation the remembered ids belong to, and what the
+   * work's reads took. Optional on rows made before 2026-12-05's columns (absent = none, 0).
+   */
+  whoseRef?: string | null
+  contextStop?: string | null
+  contextGeneration?: number
+  readsUsed?: number
+  charsUsed?: number
 }
+
+/** An id a work's later read may take: seen in `field` of `source`'s answer (`shared/core/plugin-work-context.ts`). */
+export interface OutsideWorkContextIdRow { source: string; field: string; value: string }
 
 /** Who is responsible for the works a kind's events start (outside_work_routes). */
 export interface OutsideWorkRouteRow {
@@ -147,4 +160,27 @@ export interface OutsideWorkRepository {
   take(workId: string, userId: string, rank: number, at: string): boolean
   /** Close a stopped or person-waiting work (「片付け」), only from the state the caller saw. */
   close(id: string, from: { state: string; attempt: number }, by: string, at: string): boolean
+
+  // The reads around a work (outside-works.md "Reads around a work"). In the caller's transaction where it says so.
+  /** The work's read starts: its generation moves on and every id it remembered goes. The new generation (null: no such work). */
+  nextContextGeneration(id: string): number | null
+  /** Whose work it is, once: only while none is known, the reads not stopped, still `open` at `generation`. */
+  setWhose(id: string, generation: number, whose: string): boolean
+  /** The reads around it stop for good (`code`): the generation moves on and the ids go. False when already stopped. */
+  stopContext(id: string, code: string): boolean
+  /** Remember ids at `generation` (each once), up to `max` for the work; the number not remembered for the limit. */
+  addContextIds(id: string, generation: number, rows: readonly OutsideWorkContextIdRow[], max: number): number
+  /** The ids remembered at `generation` (the caller asks the current one). */
+  contextIds(id: string, generation: number): OutsideWorkContextIdRow[]
+  /**
+   * One read reserved, a compare-and-set: only while `reads_used < reads` and `chars_used < chars`, the work `open`.
+   * False: over the work's limit.
+   */
+  reserveRead(id: string, limits: { reads: number; chars: number }): boolean
+  /** Give a reserved read back (nothing went out). */
+  refundRead(id: string): void
+  /** Count what a read handed back. */
+  addChars(id: string, chars: number): void
+  /** Ids of works no longer `open`, gone, or of an older generation (a second layer: the triggers remove them already). */
+  pruneContextIds(): number
 }

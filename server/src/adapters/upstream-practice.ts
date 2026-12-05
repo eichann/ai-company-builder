@@ -39,6 +39,7 @@ export function practiceUpstream(real: UpstreamClient, upstreams: readonly Pract
       if (CREDENTIAL_HEADERS.some(h => req.headers[h] !== undefined && !practiceValue(req.headers[h]))) {
         return { ok: false, reason: 'practice-real-secret' }
       }
+      if (req.beforeRequest?.() ?? null) return { ok: false, reason: 'stopped' }
       return new Promise(resolve => {
         let settled = false
         const done = (v: Awaited<ReturnType<UpstreamClient['send']>>) => { if (!settled) { settled = true; resolve(v) } }

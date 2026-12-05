@@ -416,7 +416,8 @@ describe('the access log', () => {
     const [ai, human] = logRows().slice(rows)
     expect(logRows().length).toBe(rows + 2)
     expect(ai).toMatchObject({ call: 'diagnose', user_id: 'pc-holder', actor_kind: 'ai', conversation_id: 'conv-pc', status: 'ok' })
-    expect(JSON.parse(ai.refs)).toEqual({ input: { id: PORTAL_SEED.member }, returned: [], more: 0 })
+    // A single answer's own ids are who was read too (before 2026-12-05 only a list's entries were kept).
+    expect(JSON.parse(ai.refs)).toEqual({ input: { id: PORTAL_SEED.member }, returned: [PORTAL_SEED.member], more: 0 })
     // A search: who came back (their ids), never the word it was asked with.
     expect(human).toMatchObject({ call: 'find_person', actor_kind: 'human' })
     expect(JSON.parse(human.refs)).toEqual({ input: {}, returned: [PORTAL_SEED.member], more: 0 })

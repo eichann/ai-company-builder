@@ -619,7 +619,8 @@ describe("the responsible member's PC runs an event's work", () => {
   }
   const claim = (member: Json, workId: string, device = 'device-pc-1') =>
     works().claim(member, { workId, deviceId: device, conversationId: `conv-${workId}` }, null)
-  const runActor = (runId: string) => ({ kind: 'ai' as const, source: 'claude-code', conversationId: 'conv-run', runId })
+  // A run's token carries the run's generation it was issued for (here: the run's current one).
+  const runActor = (runId: string) => ({ kind: 'ai' as const, source: 'claude-code', conversationId: 'conv-run', runId, runGeneration: (db.prepare('SELECT generation FROM ai_runs WHERE id = ?').get(runId) as Json)?.generation ?? null })
   const turnIds = async (member: Json) => (await works().turns(member)).value.turns.map((t: Json) => t.id)
   const workRow = (id: string) => db.prepare('SELECT state, stop_code FROM outside_works WHERE company_id = ? AND id = ?').get(CO, id) as Json
 
@@ -1103,7 +1104,8 @@ describe('the handover: an ordered list, the next one may take an untaken work a
   const claim = (member: Json, workId: string, device = `dev-${member.userId}`) => works().claim(member, { workId, deviceId: device, conversationId: `conv-${member.userId}-${workId}` }, null)
   const turnIds = async (member: Json) => (await works().turns(member)).value.turns.map((t: Json) => t.id)
   const row = (id: string) => db.prepare('SELECT responsible_user_id AS who, taken_rank AS rank, taken_at AS at, state, stop_code FROM outside_works WHERE company_id = ? AND id = ?').get(CO, id) as Json
-  const runActor = (runId: string) => ({ kind: 'ai' as const, source: 'claude-code', conversationId: 'conv-run', runId })
+  // A run's token carries the run's generation it was issued for (here: the run's current one).
+  const runActor = (runId: string) => ({ kind: 'ai' as const, source: 'claude-code', conversationId: 'conv-run', runId, runGeneration: (db.prepare('SELECT generation FROM ai_runs WHERE id = ?').get(runId) as Json)?.generation ?? null })
 
   it('the route keeps up to two backups and a wait of 1–10 minutes; every one of them must be allowed the read', async () => {
     expect((await route({ backupUserIds: ['ow-holder'] })).body.code).toBe('BACKUPS_INVALID')

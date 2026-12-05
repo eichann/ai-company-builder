@@ -3,13 +3,14 @@
  * every statement binds `company_id = ?`.
  */
 import type Database from 'better-sqlite3'
-import type { OutsideWorkOutcomeRow, OutsideWorkRepository, OutsideWorkRouteRow, OutsideWorkRow, OutsideWriteRow, UnroutedEvent } from '../../ports/outside-works'
+import type { OutsideWorkContextIdRow, OutsideWorkOutcomeRow, OutsideWorkRepository, OutsideWorkRouteRow, OutsideWorkRow, OutsideWriteRow, UnroutedEvent } from '../../ports/outside-works'
 
 interface WorkDbRow {
   id: string; plugin_id: string; work: string; subject: string; responsible_user_id: string; connection_id: string; state: string; stop_code: string | null
   seen_version: string | null; attempt: number; created_at: string; created_by: string; updated_at: string
   event_id: string | null; closed_by: string | null; closed_at: string | null
   candidates: string | null; handover_minutes: number | null; taken_at: string | null; taken_rank: number | null
+  whose_ref: string | null; context_stop: string | null; context_generation: number; reads_used: number; chars_used: number
 }
 interface RouteDbRow {
   plugin_id: string; work: string; responsible_user_id: string; enabled: number; enabled_at: string; daily_cap: number; start_on: string; connector_id: string; updated_at: string; updated_by: string
@@ -24,13 +25,14 @@ const strings = (raw: string | null): string[] | null => {
 interface WriteDbRow {
   id: string; work_id: string; attempt: number; version: string; body_hash: string; state: string; code: string | null; created_at: string; settled_at: string | null
 }
-const WORK_COLUMNS = 'id, plugin_id, work, subject, responsible_user_id, connection_id, state, stop_code, seen_version, attempt, created_at, created_by, updated_at, event_id, closed_by, closed_at, candidates, handover_minutes, taken_at, taken_rank'
+const WORK_COLUMNS = 'id, plugin_id, work, subject, responsible_user_id, connection_id, state, stop_code, seen_version, attempt, created_at, created_by, updated_at, event_id, closed_by, closed_at, candidates, handover_minutes, taken_at, taken_rank, whose_ref, context_stop, context_generation, reads_used, chars_used'
 const WRITE_COLUMNS = 'id, work_id, attempt, version, body_hash, state, code, created_at, settled_at'
 const workOf = (r: WorkDbRow): OutsideWorkRow => ({
   id: r.id, pluginId: r.plugin_id, work: r.work, subject: r.subject, responsibleUserId: r.responsible_user_id, connectionId: r.connection_id, state: r.state, stopCode: r.stop_code,
   seenVersion: r.seen_version, attempt: r.attempt, createdAt: r.created_at, createdBy: r.created_by, updatedAt: r.updated_at,
   eventId: r.event_id, closedBy: r.closed_by, closedAt: r.closed_at,
   candidates: strings(r.candidates), handoverMinutes: r.handover_minutes, takenAt: r.taken_at, takenRank: r.taken_rank,
+  whoseRef: r.whose_ref, contextStop: r.context_stop, contextGeneration: r.context_generation, readsUsed: r.reads_used, charsUsed: r.chars_used,
 })
 const routeOf = (r: RouteDbRow): OutsideWorkRouteRow => ({
   pluginId: r.plugin_id, work: r.work, responsibleUserId: r.responsible_user_id, enabled: r.enabled === 1, enabledAt: r.enabled_at, dailyCap: r.daily_cap,
@@ -187,6 +189,57 @@ export function sqliteOutsideWorkRepository(conn: Database.Database, companyId: 
     },
     settleWrite(id, state, code, at) {
       conn.prepare('UPDATE outside_work_writes SET state = ?, code = ?, settled_at = ? WHERE company_id = ? AND id = ?').run(state, code, at, companyId, id)
+    },
+    nextContextGeneration(id) {
+      return conn.transaction(() => {
+        if (conn.prepare('UPDATE outside_works SET context_generation = context_generation + 1 WHERE company_id = ? AND id = ?').run(companyId, id).changes !== 1) return null
+        conn.prepare('DELETE FROM outside_work_context_ids WHERE company_id = ? AND work_id = ?').run(companyId, id)
+        return (conn.prepare('SELECT context_generation AS g FROM outside_works WHERE company_id = ? AND id = ?').get(companyId, id) as { g: number }).g
+      })()
+    },
+    setWhose(id, generation, whose) {
+      return conn.prepare(`UPDATE outside_works SET whose_ref = ? WHERE company_id = ? AND id = ? AND whose_ref IS NULL AND context_stop IS NULL
+          AND context_generation = ? AND state = 'open'`).run(whose, companyId, id, generation).changes === 1
+    },
+    stopContext(id, code) {
+      return conn.transaction(() => {
+        const stopped = conn.prepare(`UPDATE outside_works SET context_stop = ?, context_generation = context_generation + 1 WHERE company_id = ? AND id = ?
+            AND context_stop IS NULL`).run(code, companyId, id).changes === 1
+        conn.prepare('DELETE FROM outside_work_context_ids WHERE company_id = ? AND work_id = ?').run(companyId, id)
+        return stopped
+      })()
+    },
+    addContextIds(id, generation, rows, max) {
+      return conn.transaction(() => {
+        const count = conn.prepare('SELECT COUNT(*) AS n FROM outside_work_context_ids WHERE company_id = ? AND work_id = ?')
+        const insert = conn.prepare(`INSERT INTO outside_work_context_ids (company_id, work_id, generation, source, field, value) VALUES (?, ?, ?, ?, ?, ?)
+            ON CONFLICT DO NOTHING`)
+        let left = 0
+        for (const r of rows) {
+          if ((count.get(companyId, id) as { n: number }).n >= max) { left++; continue }
+          insert.run(companyId, id, generation, r.source, r.field, r.value)
+        }
+        return left
+      })()
+    },
+    contextIds(id, generation) {
+      return conn.prepare('SELECT source, field, value FROM outside_work_context_ids WHERE company_id = ? AND work_id = ? AND generation = ?')
+        .all(companyId, id, generation) as OutsideWorkContextIdRow[]
+    },
+    reserveRead(id, limits) {
+      return conn.prepare(`UPDATE outside_works SET reads_used = reads_used + 1 WHERE company_id = ? AND id = ? AND state = 'open'
+          AND reads_used < ? AND chars_used < ?`).run(companyId, id, limits.reads, limits.chars).changes === 1
+    },
+    refundRead(id) {
+      conn.prepare('UPDATE outside_works SET reads_used = reads_used - 1 WHERE company_id = ? AND id = ? AND reads_used > 0').run(companyId, id)
+    },
+    addChars(id, chars) {
+      conn.prepare('UPDATE outside_works SET chars_used = chars_used + ? WHERE company_id = ? AND id = ?').run(Math.max(0, Math.ceil(chars)), companyId, id)
+    },
+    pruneContextIds() {
+      return conn.prepare(`DELETE FROM outside_work_context_ids WHERE company_id = ? AND NOT EXISTS (SELECT 1 FROM outside_works w
+          WHERE w.company_id = ? AND w.id = outside_work_context_ids.work_id AND w.state = 'open' AND w.context_stop IS NULL
+          AND w.context_generation = outside_work_context_ids.generation)`).run(companyId, companyId).changes
     },
   }
 }

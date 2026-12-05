@@ -52,6 +52,8 @@ export interface RunSubjectResolution {
   pin: PluginStepProcedurePin | null
   /** A job's occurrence (B PR 5a): the job version the run is pinned to, kept in the run's procedure. */
   job?: { id: string; version: number; fingerprint: string }
+  /** An outside work's run: the business plugin and connector it runs on, kept in the run's procedure (`AiRunProcedure.uses`). */
+  uses?: { pluginId: string; fingerprint: string }
 }
 
 /** A run as the subject's in-transaction hooks see it (B PR 5a). */

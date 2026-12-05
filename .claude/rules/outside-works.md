@@ -39,11 +39,11 @@ work whose write is not `nature: internal` or carries `decision: true` (**a work
 an irreversible write**), has `{id}` in its path, or takes any `kind: id` input besides `subject` and `version_input`
 (every id it sends is pinned by the server).
 
-### Reads around a work (declaration only so far; `shared/core/plugin-work-context.ts`)
+### Reads around a work (`shared/core/plugin-work-context.ts`; the server: `services/outside-works.ts` `context`)
 
-Design memo 「外から届いた仕事に相手を固定した読む道具」 第3版 (owner-approved D1–D6, 2026-12-05). **PR1 of 4: the
-declaration is parsed and checked; nothing reads it yet** (no route, no tool, no table — PR2 adds the server, PR3 the
-app). A kind of work may add:
+Design memo 「外から届いた仕事に相手を固定した読む道具」 第3版 (owner-approved D1–D6, 2026-12-05). PR1: the declaration;
+**PR2: the server** (below, "Reading around a work"); PR3 the app's tools; PR4 a business plugin using it. A kind of
+work may add:
 
 ```yaml
     whose: person_ref                    # a plain id field at the top of the work's read answer: whose work it is
@@ -74,6 +74,78 @@ app). A kind of work may add:
 - `workContextIds` adds nothing from a work read answer that names another person (or none) than the one fixed.
 - Test: `tests/unit/plugin-work-context.test.ts` (each refusal and pure rule mutation-checked; `!own(call.inputs, 'id')`
   is a second layer: a connector with `{id}` and no `id` input is already refused by `parseRequest`).
+
+#### Reading around a work (the server, PR2)
+
+`POST /api/records-ai/outside-works/:workId/context/:name { id?, input?, cursor? }` (`aiReads`) → `{ answer:
+PluginCallAnswer }`. **Only the work's own live run** (`routeRefusal` lets the run's token reach its own work's
+`…/context/:name`; the service asks `ownRun` and the run core's fence at the generation the token carries): a
+consultation's AI — the member's own included — gets `NOT_IN_STEP`, and reads no more than before through the generic
+call routes (owner decision D2). In order, each refusal sending nothing:
+
+1. The work (`workFor`, the handover's `handedRefusal`), the run (`ownRun` + `aiRuns.writeFence` at `runGeneration`),
+   **the plugins the run is pinned to** — the run's procedure keeps `uses: { pluginId, fingerprint }`
+   (`<business>+<connector>` fingerprints, `AiRunProcedure.uses`, set at every claim; a claim again on another pair:
+   `PROCEDURE_UNAVAILABLE`) and it must be the installed pair now (409 `PROCEDURE_UNAVAILABLE`; a run claimed before
+   this has no `uses` and reads nothing around its work) —, `open` (`WORK_NOT_OPEN`), the draft's wait, a read of this
+   attempt first (`seen_version`; 409 `WORK_READ_FIRST`), the name in the pinned declaration (404
+   `CONTEXT_NOT_DECLARED`), one read of the work at a time (409 `CONTEXT_BUSY`, in this process), the reads not stopped
+   (409 `CONTEXT_WHOSE_CHANGED`).
+2. **`{id}` and inputs**: `whose` → the work's person, the AI sends nothing (an `id`, `input` or `cursor` → 400
+   `WORK_INPUT_PINNED`); `from` → `{ id }` only, an id remembered **for this read's own sources at the current
+   generation** (`contextIdSeen`; else 403 `CONTEXT_ID_NOT_SEEN`, never saying which would do); either without a person
+   → 409 `CONTEXT_NO_SUBJECT`. `free` → its declared inputs (`input`, a page's number as `input.id`; `cursor` on a list
+   with one), the part from the declaration.
+3. **The limits** (memo §5-4, D4): `reserveRead`, a compare-and-set on `reads_used < reads AND chars_used < chars`
+   (`workContextLimits`: the declaration's, else `WORK_CONTEXT_LIMITS_MAX`) → else 429 `CONTEXT_LIMIT`; given back
+   only when nothing went out. **A kind with `context` counts its own read too** (and its read is one at a time, 409
+   `CONTEXT_BUSY`); a kind without one reads as before (no count, no busy).
+4. **The calls' gate** (`plugin-calls.ts` `read`) with a **`WorkReadPermit`** — made only here, never from a request:
+   `personLinked` (a person's read whose `who` lacks `ai` passes when the member passes it **as a person**, at the
+   first check and before every send — D2; the AI stays the AI for the stops and the logs), `dropSensitive` (sensitive
+   fields left out, lists' entries too — D3), `fingerprint` (the gate reads with exactly the pinned pair's declaration
+   — its path and its fields' classes —, never another loaded meanwhile: `PROCEDURE_UNAVAILABLE`), `check` (the work's
+   own synchronous checks, `workMoved`: still a member, the records on, the call's `who` again — as a person where D2
+   applies —, open, same attempt and connection, the generation, the person and no stop, the draft's wait, the pinned
+   pair and the installs — `installsSame` reads the install rows synchronously —, the run held at its generation and
+   its 15 minutes) asked before every attempt, **once more right after the key was revealed** (the connector's
+   `lastCheck`, no await before the send) and **again in the way out after its host lookup** (`UpstreamRequest.
+   beforeRequest`, the HTTPS adapter's await: refused there as `stopped`, never retried), `sent` (whether it went out;
+   a stop in the way out counts as gone out — the safe side for the count).
+5. **After the answer**: `plugins.active` (an await) for the pinned pair, then one synchronous stretch: `workMoved`
+   again (409 `CONTEXT_MOVED` with `reason`, no answer — the access log has its line), the characters counted
+   (`addChars`, also when not handed on), a failure handed on as is, an answer over `WORK_CONTEXT_ANSWER_MAX` (60,000
+   characters as kept) → 413 `CONTEXT_TOO_LARGE`, a person's read whose `owner` is not exactly the person → 409
+   `CONTEXT_OWNER_MISMATCH` (nothing of it handed on or remembered), then a `whose` read's ids for its `from` reads
+   (`workContextIds`, at most `WORK_CONTEXT_IDS_MAX` per work).
+
+**The work's read** (`read`) takes part: from its run it is fenced at the token's generation and pinned to `uses`
+(`PROCEDURE_UNAVAILABLE`), the same `workMoved` before every send and after the answer (409 `WORK_MOVED` with `reason`, no
+answer). A kind with `whose` / `context`: the read **starts a new generation** (`nextContextGeneration`: every
+remembered id goes, also when the read then fails), and after an answer of that generation, in one transaction
+(`settleWhose`): no person known → the answer's `whose` becomes it (`setWhose`, once); known and the answer names
+another or none — **any answer that came back `ok`, an object or not (null, a list: none), and also one refused after it
+came back (`WORK_MOVED`, `PROCEDURE_UNAVAILABLE`; `stopIfAnotherPerson`)** → **the reads around it stop for good** (`stopContext`: `context_stop = WHOSE_CHANGED`, the generation
+moves on, the ids go; D5 — the work's read and draft go on, a person takes over the rest); else the ids its `id_from`
+sources show (`workContextIds` from `read`).
+
+**Stored** (`migrateOutsideWorkContext`, additive; triggers replaced on every start): `outside_works.whose_ref` (set
+once: `outside_works_whose_fixed`), `context_stop` (never cleared: `outside_works_context_stop_kept`),
+`context_generation` (never back: `…_generation_forward`; moved on by the trigger `outside_works_context_moved` when
+the state leaves `open` or the attempt changes, which also removes the ids), `reads_used`, `chars_used`; table
+`outside_work_context_ids` (company, work, generation, source, field, value — ids only; a row of another company's work
+refused by a trigger). The clock's tick also removes ids of works not open, stopped or of an older generation
+(`pruneContextIds`, a second layer). An older server ignores all of it.
+
+**The claim's answer** adds `context: OutsideWorkContextShape[]` (name, label, kind, a free read's declared inputs,
+`cursor`) from the pinned declaration, only when the run's `uses` is the installed pair (left out otherwise: the app
+builds no tool). **The access log** keeps a single answer's own ids too (`pointersOf` over `data`; before 2026-12-05
+only a list's entries).
+
+**Not guaranteed** (memo §1-3, §7): that `whose` holds a confirmed person and `owner` the true owner (the FDE's tests
+and the outside system's promise); a server stopped right after a send may leave no access-log line (as every read).
+Tests: `tests/integration/outside-work-context.test.ts` (I1–I11, I13, I15–I18 of the memo against a fake outside system,
+each guard mutation-checked), permission matrix row + the record token's CROSS note, `company-scoped-sql.test.ts`.
 
 ## A work (`services/outside-works.ts`, tables `outside_works`, `outside_work_writes` behind the handle `outsideWorks`)
 
@@ -266,7 +338,7 @@ the emergency stop are the run core's.
   open and theirs, with no run of it ended before (`claimed`), else the claim rolls back. **PC closed**: the lease runs out, the work stays `open`, shown
   in the member's list, and is listed again for the next claim.
 - **Every call of the run's token** (`routeRefusal`, whatever build calls): only `AI_TURN_BASE_ROUTES` and `POST
-  /outside-works/:workId/read | write` **of that very work**; everything else 403 `NOT_IN_STEP`. The calls' step gate
+  /outside-works/:workId/read | write | context/:name` **of that very work**; everything else 403 `NOT_IN_STEP`. The calls' step gate
   (`callStepRefusal`, which refuses every run-bound AI call) is passed only when the service checked the actor's run is
   that work's own running run with its lease live (`ownRun` → `calls.read` / `act`'s `workRun`); any other run gets
   `NOT_IN_STEP`.
@@ -346,7 +418,8 @@ Session (`/api/companies/:companyId`): `POST /plugins/:pluginId/outside-works`, 
 `GET /outside-works/:workId`, `POST /outside-works/:workId/reconcile | close`, `GET /outside-work-routes`,
 `PUT /plugins/:pluginId/works/:work/route`, `POST /plugins/:pluginId/polls/:poll/run`, `GET /me/outside-work-turns`,
 `POST /outside-work-claims`. Record token
-(`/api/records-ai/outside-works`): `POST /:workId/read` (`aiReads`), `POST /:workId/write { input }` (`aiActs`).
+(`/api/records-ai/outside-works`): `POST /:workId/read` (`aiReads`), `POST /:workId/context/:name { id?, input?, cursor? }`
+(`aiReads`, the work's own run only), `POST /:workId/write { input }` (`aiActs`).
 Permission matrix rows + `CROSS` (another company's work or business plugin = one that does not exist).
 
 ## Tests

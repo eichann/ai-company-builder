@@ -117,6 +117,8 @@ const LATER_TABLES = [
   'outside_works',
   'outside_work_writes',
   'outside_work_routes',
+  // outside-works.md "Reading around a work": the ids a work's later reads may take.
+  'outside_work_context_ids',
 ]
 /** Indexes later builds add on a table that was there before. */
 const LATER_INDEXES = [
