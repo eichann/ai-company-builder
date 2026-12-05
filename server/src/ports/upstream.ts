@@ -26,6 +26,11 @@ export interface UpstreamRequest {
   signal: AbortSignal
   /** Until the response headers arrive. */
   headersTimeoutMs: number
+  /**
+   * Asked synchronously right before the request is created — after the host was resolved, with no await in between
+   * (a caller's last check: outside-works.md "Reading around a work"). Non-null: nothing is sent, `stopped`.
+   */
+  beforeRequest?: () => string | null
 }
 
 export type UpstreamFailure =
@@ -38,6 +43,8 @@ export type UpstreamFailure =
   | 'aborted'
   /** Staging: the request carried a key that is not a practice key, to the practice copy (not sent). */
   | 'practice-real-secret'
+  /** The caller's `beforeRequest` said no: not sent. */
+  | 'stopped'
 
 export interface UpstreamResponse {
   status: number

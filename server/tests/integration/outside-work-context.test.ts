@@ -119,7 +119,7 @@ const businessYaml = (version: string) => readFileSync(join(PLUGIN_FIXTURES, BUS
 `)
 
 /** The fake outside system: threads naming a person, people, plans, a manual; every request it got. */
-interface Thread { version: string; person: string | null; entries: string[]; body: string }
+interface Thread { version: string; person: string | null; entries: string[]; body: string; raw?: unknown }
 const fake = {
   threads: new Map<string, Thread>(),
   /** person → the owner its answer names (default: the person) and its plans. */
@@ -141,6 +141,7 @@ app.get('/api/account', c => c.json({ account_id: 'acct-1', environment: 'stagin
 app.get('/api/threads/:id', c => {
   const t = fake.threads.get(c.req.param('id'))
   if (!t) return c.json({ code: 'NOT_FOUND' }, 404)
+  if (t.raw !== undefined) return c.json(t.raw as Json)
   return c.json({ thread_ref: c.req.param('id'), thread_version: t.version, ...(t.person ? { person_ref: t.person } : {}), status: 'open', subject: '件名',
     entries: t.entries.map(e => ({ entry_ref: e })),
     messages: [{ message_ref: 'M-1', from_role: 'customer', sent_at: '2026-12-01T09:00:00Z', body: t.body }] })
@@ -384,6 +385,29 @@ describe('the person is fixed once known', () => {
     expect(peopleReads()).toEqual(['GET /api/people/P-1'])
   })
 
+  it('a later answer that is no object at all (null, a list) names no one: stopped too', async () => {
+    fake.people.set('P-1', { plans: [] })
+    for (const raw of [null, []]) {
+      const { id, ai } = await running()
+      fake.threads.get(workRow(id).subject)!.raw = raw
+      expect((await works().read(holder, ai, id)).ok).toBe(true)
+      expect(workRow(id)).toMatchObject({ whose_ref: 'P-1', context_stop: 'WHOSE_CHANGED' })
+      expect(codeOf(await ctx(ai, id, 'person'))).toBe('CONTEXT_WHOSE_CHANGED')
+    }
+  })
+
+  it('an answer naming another person stops them even when it is not handed on (the lease moved meanwhile)', async () => {
+    const { id, ai, run } = await running()
+    fake.threads.get(workRow(id).subject)!.person = 'P-2'
+    fake.hold = async (path) => {
+      if (!path.startsWith('/api/threads/')) return
+      fake.hold = null
+      db.prepare('UPDATE ai_runs SET claim_expires_at = ? WHERE company_id = ? AND id = ?').run(new Date(Date.now() - 1000).toISOString(), CO, run.id)
+    }
+    expect(codeOf(await works().read(holder, ai, id))).toBe('WORK_MOVED')
+    expect(workRow(id).context_stop).toBe('WHOSE_CHANGED')
+  })
+
   it('a later read naming no one after a person was known stops them too', async () => {
     fake.people.set('P-1', { plans: [] })
     const { id, ai } = await running()
@@ -507,6 +531,18 @@ describe('a work, run or lease that moved sends nothing and hands nothing', () =
     expect(spy).toHaveBeenCalled()
     // Not counted: nothing went out.
     expect(workRow(id).reads_used).toBe(1)
+    // The member's role is taken away while the key is revealed: the call's `who` is asked again, nothing goes out.
+    const second = await running()
+    vi.spyOn(services.brokerVault, 'reveal').mockImplementationOnce(async (...a: Json[]) => {
+      expect((await services.pluginRoles.assign(owner, BUSINESS, 'support', { userIds: [] })).ok).toBe(true)
+      return reveal(...a)
+    })
+    try {
+      expect(codeOf(await ctx(second.ai, second.id, 'person'))).toBe('CALL_STOPPED')
+      expect(peopleReads()).toEqual([])
+    } finally {
+      expect((await services.pluginRoles.assign(owner, BUSINESS, 'support', { userIds: ['owc-holder'] })).ok).toBe(true)
+    }
     // A person closes the work while the next run's call waits for its key.
     const next = (db.prepare('SELECT generation FROM ai_runs WHERE id = ?').get(run.id) as Json).generation
     vi.spyOn(services.brokerVault, 'reveal').mockImplementationOnce(async (...a: Json[]) => {
@@ -541,6 +577,22 @@ describe('the plugins the run is pinned to', () => {
     const second = await running()
     await installed('1.0.1', BUSINESS)
     expect(codeOf(await ctx(second.ai, second.id, 'person'))).toBe('PROCEDURE_UNAVAILABLE')
+    expect(peopleReads()).toEqual([])
+  })
+
+  it('the read is made with the pinned pair\'s declaration only, even when another was installed and put back meanwhile (I15)', async () => {
+    fake.people.set('P-1', { plans: [] })
+    const { id, ai } = await running()
+    const active = services.plugins.active.bind(services.plugins)
+    let n = 0
+    // The calls' gate loads the plugins while 1.0.1 is in; it is put back before the checks before the send.
+    vi.spyOn(services.plugins, 'active').mockImplementation(async (...a: Json[]) => {
+      n++
+      if (n === 2) await installed('1.0.1', CONNECTOR)
+      if (n === 3) await installed('1.0.0', CONNECTOR)
+      return active(...a)
+    })
+    expect(codeOf(await ctx(ai, id, 'person'))).toBe('PROCEDURE_UNAVAILABLE')
     expect(peopleReads()).toEqual([])
   })
 

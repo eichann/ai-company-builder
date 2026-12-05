@@ -113,6 +113,33 @@ describe('the connector', () => {
     expect(sent).toHaveLength(1)
   })
 
+  it('a declared read\'s last check goes right before the send and into the way out (after its host lookup); its stop is final', async () => {
+    const m = parsePluginManifest(readFileSync(join(__dirname, '../fixtures/plugins/sample-inbox/plugin.yaml'), 'utf8'))
+    if (!m.ok) throw new Error(m.errors.join())
+    const inbox: ActivePlugin = { ...plugin, connectorId: 'sample-inbox', manifest: m.value }
+    let moved = false
+    const sent: UpstreamRequest[] = []
+    // The way out asks the hook after its own await (the host lookup), as the HTTPS adapter does.
+    const upstream: UpstreamClient = {
+      async send(req) {
+        moved = true
+        if (req.beforeRequest?.()) return { ok: false, reason: 'stopped' }
+        sent.push(req)
+        return { ok: true, response: { status: 200, headers: [], body: (async function* () { yield new TextEncoder().encode('{}') })(), viaPrivateAddress: false } }
+      },
+    }
+    const connector = createPluginConnector({ upstream, reveal: async () => KEY, credential: () => null, sleep: async () => {}, nowMs: () => 1 })
+    const call = { method: 'GET' as const, path: '/threads/{id}', id: 'T-1', actor: { member: 'acb_member_u1', email: null } }
+    expect(await connector.callDeclared('co', inbox, { ...call, lastCheck: () => (moved ? 'work-moved' : null) }, go)).toEqual({ ok: false, kind: 'not-sent', reason: 'stopped' })
+    expect(sent).toHaveLength(0)
+    // Stopped before the way out (after the key): nothing reaches it.
+    moved = false
+    let asked = 0
+    expect(await connector.callDeclared('co', inbox, { ...call, lastCheck: () => { asked++; return 'work-moved' } }, go)).toEqual({ ok: false, kind: 'not-sent', reason: 'work-moved' })
+    expect(moved).toBe(false)
+    expect(asked).toBe(1)
+  })
+
   it('an error answer never carries the outside body or the key into the result', async () => {
     const { connector } = world([{ status: 400, body: `{"message":"bad ${KEY}"}` }])
     const r = await connector.call('co', plugin, { endpoint: 'update', object: 'deal', id: '1', body: {} }, go)

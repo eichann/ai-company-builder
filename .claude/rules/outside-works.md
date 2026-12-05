@@ -103,11 +103,15 @@ call routes (owner decision D2). In order, each refusal sending nothing:
 4. **The calls' gate** (`plugin-calls.ts` `read`) with a **`WorkReadPermit`** — made only here, never from a request:
    `personLinked` (a person's read whose `who` lacks `ai` passes when the member passes it **as a person**, at the
    first check and before every send — D2; the AI stays the AI for the stops and the logs), `dropSensitive` (sensitive
-   fields left out, lists' entries too — D3), `check` (the work's own synchronous checks, `workMoved`: open, same
-   attempt and connection, the generation, the person and no stop, the draft's wait, the pinned pair and the installs
-   — `installsSame` reads the install rows synchronously —, the run held at its generation and its 15 minutes) asked
-   before every attempt **and once more right after the key was revealed** (the connector's `lastCheck`, no await
-   before the send), `sent` (whether it went out).
+   fields left out, lists' entries too — D3), `fingerprint` (the gate reads with exactly the pinned pair's declaration
+   — its path and its fields' classes —, never another loaded meanwhile: `PROCEDURE_UNAVAILABLE`), `check` (the work's
+   own synchronous checks, `workMoved`: still a member, the records on, the call's `who` again — as a person where D2
+   applies —, open, same attempt and connection, the generation, the person and no stop, the draft's wait, the pinned
+   pair and the installs — `installsSame` reads the install rows synchronously —, the run held at its generation and
+   its 15 minutes) asked before every attempt, **once more right after the key was revealed** (the connector's
+   `lastCheck`, no await before the send) and **again in the way out after its host lookup** (`UpstreamRequest.
+   beforeRequest`, the HTTPS adapter's await: refused there as `stopped`, never retried), `sent` (whether it went out;
+   a stop in the way out counts as gone out — the safe side for the count).
 5. **After the answer**: `plugins.active` (an await) for the pinned pair, then one synchronous stretch: `workMoved`
    again (409 `CONTEXT_MOVED` with `reason`, no answer — the access log has its line), the characters counted
    (`addChars`, also when not handed on), a failure handed on as is, an answer over `WORK_CONTEXT_ANSWER_MAX` (60,000
@@ -120,7 +124,8 @@ call routes (owner decision D2). In order, each refusal sending nothing:
 answer). A kind with `whose` / `context`: the read **starts a new generation** (`nextContextGeneration`: every
 remembered id goes, also when the read then fails), and after an answer of that generation, in one transaction
 (`settleWhose`): no person known → the answer's `whose` becomes it (`setWhose`, once); known and the answer names
-another or none → **the reads around it stop for good** (`stopContext`: `context_stop = WHOSE_CHANGED`, the generation
+another or none — **any answer that came back `ok`, an object or not (null, a list: none), and also one refused after it
+came back (`WORK_MOVED`, `PROCEDURE_UNAVAILABLE`; `stopIfAnotherPerson`)** → **the reads around it stop for good** (`stopContext`: `context_stop = WHOSE_CHANGED`, the generation
 moves on, the ids go; D5 — the work's read and draft go on, a person takes over the rest); else the ids its `id_from`
 sources show (`workContextIds` from `read`).
 

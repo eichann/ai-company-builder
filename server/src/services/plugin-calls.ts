@@ -28,6 +28,7 @@ import { notActive, type OperationActor } from './plugin-operation-common'
 import type { PluginOperationService } from './plugin-operations'
 import type { ActivePlugin, PluginService } from './plugins'
 import { PLUGINS_FORBIDDEN, PLUGIN_NOT_FOUND } from './plugin-service-common'
+import { PROCEDURE_UNAVAILABLE } from './procedure-refusals'
 import { RECORDS_DISABLED } from './records'
 
 export const ACCESS_LOG_RETENTION_DAYS = 365
@@ -92,6 +93,11 @@ export interface WorkReadPermit {
   check: () => string | null
   /** Set when the read went out (a work gives its reserved count back only when nothing did). */
   sent: { value: boolean }
+  /**
+   * The business plugin + connector pair (`ActivePlugin.fingerprint`) the work's run is pinned to: the read is made only
+   * with exactly that pair's declaration (its path and its fields' classes), never another loaded meanwhile. Null: none.
+   */
+  fingerprint: string | null
 }
 
 const isObj = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v)
@@ -262,6 +268,8 @@ export function createPluginCalls(deps: PluginCallDeps) {
       if (!active.ok) return notActive(active.problem, plugins.outsideWordsFor(member.companyId, pluginId))
       if (aiStop(member, actor)) return refuse('forbidden', '管理者が AI の利用を一時停止しています。', { code: 'ACB_STOPPED' })
       const plugin = active.plugin
+      // A work's read uses the very declaration its run is pinned to (the request and the answer's classes).
+      if (permit?.fingerprint && plugin.fingerprint !== permit.fingerprint) return refuse('conflict', PROCEDURE_UNAVAILABLE.error, { code: PROCEDURE_UNAVAILABLE.code })
       const call = own(plugin.manifest.calls, name)
       if (!call) return refuse('not-found', 'この呼び出しはありません', { code: 'CALL_NOT_FOUND' })
       if (!inWork && Object.values(plugin.manifest.works ?? {}).some(w => w.read === name)) {

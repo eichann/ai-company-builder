@@ -359,7 +359,15 @@ export function createOutsideWorks(deps: OutsideWorkDeps) {
    * leaves (after the key) and after the answer. `at.whose` (the reads around it): the person known when it began,
    * and the reads not stopped since. `pinned`: the run's plugins (null: none to compare). Null: nothing moved.
    */
-  function workMoved(member: Member, actor: CallActor, at: { id: string; attempt: number; generation: number; whose?: string | null }, plugin: ActivePlugin, pinned: string | null): string | null {
+  function workMoved(
+    member: Member, actor: CallActor, at: { id: string; attempt: number; generation: number; whose?: string | null }, plugin: ActivePlugin, pinned: string | null,
+    who: { call: string[]; asPerson: boolean } | null,
+  ): string | null {
+    // Still a member, the records on, and still allowed the call (a role taken away while the key was revealed).
+    const role = roleOf(member.companyId, member.userId)
+    if (role === null) return 'not-member'
+    if (!companyData.forCompany(member.companyId).records.settings().enabled) return 'records-off'
+    if (who && !gate.mayRunAt({ ...member, role }, who.asPerson ? { kind: 'human' } : actor, who.call, {}, '', { pluginId: plugin.pluginId, recordId: null })) return 'not-allowed'
     const w = companyData.forCompany(member.companyId).outsideWorks.work(at.id)
     if (!w || w.state !== 'open' || w.attempt !== at.attempt || w.responsibleUserId !== member.userId || w.connectionId !== plugin.connectionId) return 'work-moved'
     if ((w.contextGeneration ?? 0) !== at.generation) return 'generation-moved'
@@ -567,6 +575,16 @@ export function createOutsideWorks(deps: OutsideWorkDeps) {
 
   const fresh = (companyId: string, id: string) => companyData.forCompany(companyId).outsideWorks.work(id) as OutsideWorkRow
 
+  /** Another person, or none, named by an answer of the work's read once one is known: its reads around it stop for good (D5). */
+  function stopIfAnotherPerson(companyId: string, workId: string, kind: PluginWork, data: Record<string, unknown>): void {
+    const store = companyData.forCompany(companyId).outsideWorks
+    transactions.run(() => {
+      const now = store.work(workId)
+      if (!now || now.contextStop || !now.whoseRef) return
+      if (workWhose(kind, data as Parameters<typeof workWhose>[1]) !== now.whoseRef) store.stopContext(workId, WHOSE_CHANGED)
+    })
+  }
+
   /**
    * After the work's read (memo §5-3, owner decision D5), in one transaction: whose work it is is taken from the answer
    * once; an answer naming another person, or none, after one was known stops the reads around it for good
@@ -683,23 +701,35 @@ export function createOutsideWorks(deps: OutsideWorkDeps) {
         // The read starts: ids an earlier read left are never taken again (a failed read leaves none either).
         const generation = kind.whose !== undefined || tracked ? store.nextContextGeneration(w.id) ?? 0 : (w.contextGeneration ?? 0)
         const at = { id: w.id, attempt: w.attempt, generation }
-        const permit: WorkReadPermit = { personLinked: false, dropSensitive: false, check: () => (run ? workMoved(member, actor, at, plugin, pinned) : null), sent: { value: false } }
+        const who = { call: own(plugin.manifest.calls, kind.read)?.who ?? [], asPerson: false }
+        const permit: WorkReadPermit = {
+          personLinked: false, dropSensitive: false, check: () => (run ? workMoved(member, actor, at, plugin, pinned, who) : null), sent: { value: false }, fingerprint: pinned,
+        }
         const read = await calls.read(member, actor, w.pluginId, kind.read, { input: { id: w.subject } }, true, run, permit)
         if (tracked && !permit.sent.value) store.refundRead(w.id)
         if (!read.ok) return read
         if (tracked) store.addChars(w.id, answerChars(read.value))
+        // Whose work it is is compared on every answer that came back — handed on or not, an object or not (none named:
+        // no person): another one, or none, stops the reads around it for good (D5), also when the answer is refused below.
+        const named = isObj(read.value.data) ? read.value.data : {}
+        const stopIfAnother = () => { if (kind.whose !== undefined && read.value.outcome === 'ok') stopIfAnotherPerson(member.companyId, w.id, kind, named) }
         if (run) {
           // After the answer: the plugins first (an await), then one synchronous stretch to the end.
           const now = pinned !== null ? await plugins.active(member.companyId, w.pluginId) : null
-          if (now && (!now.ok || now.plugin.fingerprint !== pinned)) return PLUGIN_MOVED()
-          const moved = workMoved(member, actor, at, plugin, pinned)
-          if (moved === 'plugin-changed') return PLUGIN_MOVED()
-          if (moved) return refuse('conflict', 'この仕事の実行が先に進んだため、読んだ答えは渡せません', { code: 'WORK_MOVED', reason: moved })
+          const moved = now && (!now.ok || now.plugin.fingerprint !== pinned) ? 'plugin-changed' : workMoved(member, actor, at, plugin, pinned, who)
+          if (moved) {
+            stopIfAnother()
+            return moved === 'plugin-changed' ? PLUGIN_MOVED() : refuse('conflict', 'この仕事の実行が先に進んだため、読んだ答えは渡せません', { code: 'WORK_MOVED', reason: moved })
+          }
         }
         const data = read.value.outcome === 'ok' && isObj(read.value.data) ? read.value.data : null
         const version = data ? data[kind.version] : undefined
         if (typeof version === 'string' && EXTERNAL_ID_RE.test(version)) store.setSeenVersion(w.id, w.attempt, version, clock.now())
-        if (kind.whose !== undefined && data) settleWhose(member.companyId, w, kind, generation, data)
+        if (kind.whose !== undefined && read.value.outcome === 'ok') {
+          // The stop first, whatever the generation; then the person and the ids, only at this read's generation.
+          stopIfAnother()
+          settleWhose(member.companyId, w, kind, generation, data ?? {})
+        }
         return ok({ answer: read.value, work: viewOf(fresh(member.companyId, w.id), labelOf(kind)) })
       } finally {
         if (tracked) reading.delete(busyKey)
@@ -763,7 +793,12 @@ export function createOutsideWorks(deps: OutsideWorkDeps) {
         }
         if (!store.reserveRead(w.id, workContextLimits(kind))) return CONTEXT_LIMIT()
         const at = { id: w.id, attempt: w.attempt, generation, whose }
-        const permit: WorkReadPermit = { personLinked: use.kind !== 'free', dropSensitive: true, check: () => workMoved(member, actor, at, plugin, pinned), sent: { value: false } }
+        const callWho = own(plugin.manifest.calls, use.call)?.who ?? []
+        // As the calls' gate decides it (D2): a person's read whose `who` lacks `ai` is the member's as a person.
+        const who = { call: callWho, asPerson: use.kind !== 'free' && !callWho.includes('ai') }
+        const permit: WorkReadPermit = {
+          personLinked: use.kind !== 'free', dropSensitive: true, check: () => workMoved(member, actor, at, plugin, pinned, who), sent: { value: false }, fingerprint: pinned,
+        }
         const read = await calls.read(member, actor, w.pluginId, use.call, request, false, true, permit)
         if (!permit.sent.value) store.refundRead(w.id)
         if (!read.ok) return read
@@ -772,7 +807,7 @@ export function createOutsideWorks(deps: OutsideWorkDeps) {
         // After the answer: the plugins first (an await), then one synchronous stretch to the end.
         const active = await plugins.active(member.companyId, w.pluginId)
         if (!active.ok || active.plugin.fingerprint !== pinned) return PLUGIN_MOVED()
-        const moved = workMoved(member, actor, at, plugin, pinned)
+        const moved = workMoved(member, actor, at, plugin, pinned, who)
         if (moved === 'plugin-changed') return PLUGIN_MOVED()
         if (moved) return refuse('conflict', 'この仕事が先に進んだため、読んだ答えは渡せません', { code: 'CONTEXT_MOVED', reason: moved })
         if (read.value.outcome !== 'ok') return ok({ answer: read.value })

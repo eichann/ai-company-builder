@@ -138,7 +138,7 @@ async function readBody(body: AsyncIterable<Uint8Array>): Promise<Uint8Array | n
  * Failures of the way out that certainly happen before the request leaves
  * (`connect` is any socket error, also after sending: not in this list).
  */
-const BEFORE_SENDING: readonly UpstreamFailure[] = ['private-address', 'dns', 'tls', 'practice-real-secret']
+const BEFORE_SENDING: readonly UpstreamFailure[] = ['private-address', 'dns', 'tls', 'practice-real-secret', 'stopped']
 
 export function createPluginConnector(deps: PluginConnectorDeps) {
   /** Recent request times per company × connection (and searches separately). */
@@ -236,14 +236,16 @@ export function createPluginConnector(deps: PluginConnectorDeps) {
         host: plugin.manifest.baseUrl.host, method, path, headers,
         body: body ? (async function* () { yield body })() : null,
         allowPrivateHosts: [], signal: controller.signal, headersTimeoutMs: HEADERS_TIMEOUT_MS,
+        // Once more in the way out, after its host lookup (an await this module cannot see).
+        ...(r.lastCheck ? { beforeRequest: r.lastCheck } : {}),
       })
       let retryAfterMs: number | null = null
       let failure: ConnectorResult
       if (!sent.ok) {
         const before = BEFORE_SENDING.includes(sent.reason)
         failure = { ok: false, kind: before || isRead ? 'not-sent' : 'unknown', reason: sent.reason }
-        // Writes are never retried: nothing sent, or perhaps applied (`unknown`).
-        if (!isRead) return failure
+        // Writes are never retried: nothing sent, or perhaps applied (`unknown`). The caller's stop is final.
+        if (!isRead || sent.reason === 'stopped') return failure
       } else {
         const { status } = sent.response
         const bytes = await readBody(sent.response.body).catch(() => null)
