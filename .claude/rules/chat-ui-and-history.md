@@ -829,7 +829,8 @@ request / status shapes and their checks, `closeStopsTheAI`), the window registr
   other link — `javascript:`, `data:`, `file:`, no scheme — keeps its words, not itself; `ping`, `target`, `download`
   go); CSS `animation-*` / `transition-*` and `@keyframes`, cleaned like any declaration, **at most 3 animations on an
   element, each at most 10 runs of at most 10 s, starting at most 10 s late** (`infinite`, longer, later and more are
-  dropped: no endless motion, not even a chain of delayed runs — independent review). Pictures:
+  dropped: no endless motion, not even a chain of delayed runs — independent review), played only by the frame that
+  moves once (below: none while written or on a later drawing). Pictures:
   a raster `data:image/(png|jpeg|gif|webp);base64` only; an inline `<svg>` or an SVG `data:` image goes through
   `sanitizeSvg` with its CSS animation and transition taken out first (a reply's picture does not move: an SVG image
   runs its own CSS motion, past the limits above — Codex review; the diagrams are not touched), must be well-formed
@@ -905,6 +906,16 @@ request / status shapes and their checks, `closeStopsTheAI`), the window registr
     never rewritten: the next one loads out of sight and takes the old one's place once drawn (two animation frames
     after its `load`), so there is no empty moment; until the first frame has drawn, the chat's ordinary rendering
     holds the place. A new height makes the list follow the bottom only when it was following (`ChatFollowContext`).
+  - **Moves once** (owner, 2026-12-06): a new frame starts every animation again (the `acb-bar` grew on every
+    drawing), so a frame is drawn **still** (`frameDocument` `still`: `STILL_CSS`, `animation` / `transition: none
+    !important` in a cascade layer placed before the reply's sheet, which beats the reply's own `!important` whatever its selector) while
+    the reply is being written (`writing`, MessageParts' `showCursor` through ChatRichReplyView) and after the reply
+    has been shown moving once. The writing ending draws again (`writing` is in the drawing's dependencies: the words
+    may not change then), and that frame plays its animations once; later drawings by the same mounted reply (theme,
+    width, back near the screen) are still. A reply from history moves on its first drawing only. The hidden copy is
+    measured without it (heights do not change). Test: `tests/ui/chat-rich-reply.spec.ts` 「a reply being written is
+    drawn still; written, it moves once…」 (mutation-checked: never still, no `moved`, `writing` left out of the
+    dependencies, the sheet unlayered).
   - **The look is the chat's**: the app's tokens (`:root` / `.dark` custom properties) and its Markdown typography
     (the `prose` rules, `CHAT_MARKDOWN_CLASS` shared with `MarkdownMessage`) are read from the app's own style sheets
     into the frame, then a few resets and the ready-made boxes (`acb-key`, `acb-note`, `acb-warn`, `acb-ok`,

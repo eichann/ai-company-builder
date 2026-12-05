@@ -57,7 +57,7 @@ export function ChatRichReplyView({ text, writing = false }: { text: string; /**
     <div className="group/rich relative" data-rich-reply-view>
       {asCode
         ? <MarkdownMessage content={text} />
-        : <ChatRichReply content={text} fallback={<MarkdownMessage content={text} />} onOpenLarge={pages ? () => void openLarge() : undefined} openLargeDisabled={blocked} />}
+        : <ChatRichReply content={text} fallback={<MarkdownMessage content={text} />} onOpenLarge={pages ? () => void openLarge() : undefined} openLargeDisabled={blocked} writing={writing} />}
       {/* After the reply in the page's order: drawn over its frame without a z-index of its own. Tab reaches it after the reply. */}
       <div
         role="toolbar"

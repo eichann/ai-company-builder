@@ -294,6 +294,31 @@ test.describe('in the chat', () => {
     await expect(frames(page)).toHaveCount(1)
   })
 
+  // Each new frame would start its animations again (a bar growing on every drawing): still while written, once after.
+  test('a reply being written is drawn still; written, it moves once; drawn again (another theme) it stays still', async ({ page }) => {
+    await openPreview(page, 'chat-header', { turn: 'manual' })
+    await send(page, '棒で')
+    const moving = () => page.frameLocator('iframe[data-rich-reply-frame] >> nth=-1').locator('.acb-bar > span, .mv')
+      .evaluateAll(els => els.map(el => getComputedStyle(el).animationName))
+    // The reply's own animation, `!important` and on a selector stronger than the frame's own: stilled too.
+    const body = '<style>p.mv { animation: fade 1s !important } @keyframes fade { from { opacity: 0 } }</style>'
+      + '<p class="mv">4月 120件</p><div class="acb-bar"><span style="width: 60%"></span></div>'
+    await reply(page, `棒です。\n\n\`\`\`acb-html\n${body}\n`, { size: 20, pause: 30 })
+    await expect.poll(moving).toEqual(['none', 'none'])
+    // All of it said, the block closed: still, as long as the reply is being written.
+    await say(page, 't1', '```\n\n以上です。')
+    await expect(page.frameLocator('iframe[data-rich-reply-frame] >> nth=-1').getByText('以上です。')).toBeVisible()
+    await page.waitForTimeout(300)
+    expect(await moving()).toEqual(['none', 'none'])
+    // Written (the words unchanged): drawn once more, moving.
+    await finish(page)
+    await expect.poll(moving).toEqual(['fade', 'acb-grow'])
+    await chat(page, c => c.toggleTheme())
+    await expect.poll(() => page.frameLocator('iframe[data-rich-reply-frame] >> nth=-1').locator('html').evaluate(el => el.classList.contains('dark'))).toBe(true)
+    expect(await moving()).toEqual(['none', 'none'])
+    await expect(frames(page)).toHaveCount(1)
+  })
+
   // The pieces the AI is told about (reply-style.ts RICH_HTML_PIECES) survive the cleaning, each class has a rule of the
   // frame's own, and the boxes and marks read in light and dark (contrast against what is behind them, the chat's page too).
   test('the ready-made pieces the AI is told about are kept, styled by the frame and readable in light and dark', async ({ page }) => {
