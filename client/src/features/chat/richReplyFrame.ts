@@ -215,7 +215,8 @@ function measureFrame(): Promise<HTMLIFrameElement> {
     frame.dataset.richReplyMeasure = ''
     frame.style.cssText = 'position:fixed;left:-20000px;top:0;height:100px;border:0;visibility:hidden;pointer-events:none'
     frame.onload = () => resolve(frame)
-    frame.srcdoc = frameDocument({ body: '', css: '' }, false)
+    // Drawn still: measured as each animation ends, as a still frame shows it and a moving one comes to rest.
+    frame.srcdoc = frameDocument({ body: '', css: '' }, false, true)
     measurerFrame = frame
     document.body.append(frame)
   })

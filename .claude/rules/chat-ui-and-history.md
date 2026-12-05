@@ -916,10 +916,11 @@ request / status shapes and their checks, `closeStopsTheAI`), the window registr
     inline `!important` would beat any sheet — Codex review). The writing ending draws again (`writing` is in the
     drawing's dependencies: the words may not change then), and that frame plays its animations once; later drawings
     by the same mounted reply (theme, width, back near the screen) are still. A reply from history moves on its first
-    drawing only. The hidden copy is measured without it (heights do not change). Test:
+    drawing only. The hidden copy is drawn still too: a reply is measured as its animations end, as a still frame
+    shows it (a `forwards` animation that makes a box taller is never cut off; Codex review). Test:
     `tests/ui/chat-rich-reply.spec.ts` 「a reply being written is drawn still; written, it moves once…」
     (mutation-checked: never still, no `moved`, `writing` left out of the dependencies, motion's `!important` kept by
-    the cleaning, `animation: none` instead of ending at once).
+    the cleaning, `animation: none` instead of ending at once, the hidden copy not still).
   - **The look is the chat's**: the app's tokens (`:root` / `.dark` custom properties) and its Markdown typography
     (the `prose` rules, `CHAT_MARKDOWN_CLASS` shared with `MarkdownMessage`) are read from the app's own style sheets
     into the frame, then a few resets and the ready-made boxes (`acb-key`, `acb-note`, `acb-warn`, `acb-ok`,
