@@ -7,6 +7,7 @@ import assert from 'node:assert/strict'
 import fs from 'node:fs'
 import path from 'node:path'
 import { execFileSync } from 'node:child_process'
+import { fileURLToPath } from 'node:url'
 import { ambientEnv, createConfiguredGit } from '../electron/sync/git-factory'
 import { makeTempDir } from '../../shared/testing/temp-dirs'
 
@@ -81,7 +82,30 @@ describe('createConfiguredGit with simple-git 4', () => {
     await git.raw(['-c', 'user.name=t', '-c', 'user.email=t@example.com', 'tag', '-a', 'v1', '-m', 'x'])
     await git.status()
     assert.equal(fs.existsSync(marker), false, fs.existsSync(marker) ? fs.readFileSync(marker, 'utf8') : '')
-    assert.equal((await git.raw(['config', '--get', 'protocol.ext.allow'])).trim(), 'never')
+    assert.equal((await git.raw(['config', '--get', 'protocol.allow'])).trim(), 'never')
+    // A planted ssh push URL with core.sshCommand: the push never starts the command.
+    execFileSync('git', ['config', 'core.sshCommand', script], { cwd: repo })
+    execFileSync('git', ['remote', 'add', 'origin', `file://${path.join(tmp, 'nowhere.git')}`], { cwd: repo })
+    execFileSync('git', ['config', 'remote.origin.pushurl', 'ssh://git@example.invalid/x.git'], { cwd: repo })
+    await assert.rejects(git.raw(['push', 'origin', 'HEAD:main']), /transport 'ssh' not allowed/)
+    await assert.rejects(git.raw(['fetch', 'ext::sh -c touch% /tmp/x']), /not allowed/)
+    assert.equal(fs.existsSync(marker), false, fs.existsSync(marker) ? fs.readFileSync(marker, 'utf8') : '')
+  })
+
+  it('no caller in the app passes the keys the factory pins (simple-git cannot allow only their values)', () => {
+    const root = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'electron')
+    const offenders: string[] = []
+    const walk = (dir: string) => {
+      for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+        const full = path.join(dir, entry.name)
+        if (entry.isDirectory()) walk(full)
+        else if (/\.ts$/.test(entry.name) && !full.endsWith(path.join('sync', 'git-factory.ts'))) {
+          if (/core\.fsmonitor|protocol\.[a-z]*\.?allow/i.test(fs.readFileSync(full, 'utf8'))) offenders.push(path.relative(root, full))
+        }
+      }
+    }
+    walk(root)
+    assert.deepEqual(offenders, [])
   })
 
   it('still refuses a code-running option a caller supplies', async () => {

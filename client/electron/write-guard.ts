@@ -66,7 +66,7 @@ import { recordFileEditProblem } from '../../shared/core/records'
 import { FULL_ACCESS_ROLES } from '../../shared/core/permissions'
 import { insideDeliverableAt } from '../../shared/core/plugin-step-runs'
 import { managedShelfPath } from '../shared/skill-shelf'
-import { existsSync, readFileSync, readdirSync, realpathSync, type Dirent } from 'node:fs'
+import { existsSync, lstatSync, readFileSync, readdirSync, readlinkSync, realpathSync, type Dirent } from 'node:fs'
 import path from 'node:path'
 import type { GuardReason } from '../shared/agent-events'
 
@@ -143,12 +143,21 @@ export interface WriteGuard {
   getShelfPaths?: () => readonly string[]
 }
 
-/** Where an absolute path really lands, links followed (its nearest existing folder's real path + the rest); undefined when unknown. */
-export function realPathOf(target: string): string | undefined {
+/**
+ * Where an absolute path really lands, links followed (its nearest existing folder's real path + the
+ * rest); undefined when unknown. A dangling link on the way counts as where it points: writing through
+ * it creates its target (audit #5, Codex review).
+ */
+export function realPathOf(target: string, hops = 0): string | undefined {
   try {
     let existing = target
     const rest: string[] = []
     while (!existsSync(existing)) {
+      const dangling = (() => { try { return lstatSync(existing).isSymbolicLink() } catch { return false } })()
+      if (dangling) {
+        if (hops >= 40) return undefined
+        return realPathOf(path.join(path.resolve(path.dirname(existing), readlinkSync(existing)), ...rest), hops + 1)
+      }
       const parent = path.dirname(existing)
       if (parent === existing) return undefined
       rest.unshift(path.basename(existing))
@@ -359,11 +368,13 @@ const FILE_TOOLS: Record<string, string> = {
 
 /**
  * A name a disk takes for git's own folder: `.git` in any A–Z case or look-alike (`lookalikeKey`:
- * APFS / NTFS fold them), with the trailing dots and spaces Windows drops, or its NTFS short name.
+ * APFS / NTFS fold them), with the trailing dots and spaces Windows drops, an NTFS stream suffix
+ * (`.git::$INDEX_ALLOCATION`), or its NTFS short names (`GIT~1`, the hashed `GI7EBA~1`: git's own
+ * `is_ntfs_dotgit`).
  */
 function isGitDirName(name: string): boolean {
-  const key = lookalikeKey(name).replace(/[. ]+$/, '')
-  return key === '.git' || /^git~\d+$/.test(key)
+  const key = lookalikeKey(name.split(':')[0]).replace(/[. ]+$/, '')
+  return key === '.git' || /^(git|gi7eba)~\d+$/.test(key)
 }
 
 const inGitDir = (absolute: string): boolean => absolute.split(/[\\/]+/).some(isGitDirName)
@@ -385,6 +396,20 @@ function checkGitDir(guard: WriteGuard, target: string, cwd?: string): GuardDeci
   if (!inGitDir(absolute) && !(real !== undefined && inGitDir(real))) return { deny: false }
   const shown = repoRelativePath(guard.root, target, cwd) ?? absolute
   return { deny: true, path: shown, folder: '.git', message: gitDirMessage(shown), code: 'agent-config' }
+}
+
+/**
+ * Git's own folder alone, for a call with no write guard: the same refusal as checkWritePath's first
+ * step (file tools, literal Bash redirects / tee), the paths judged from `cwd`.
+ */
+export function decideGitDirWrite(toolName: string, toolInput: Record<string, unknown> | undefined, cwd?: string): GuardDecision {
+  const base = cwd && path.isAbsolute(cwd) ? cwd : process.cwd()
+  const guard: WriteGuard = { root: base, getAccess: () => undefined }
+  for (const target of toolWriteTargets(toolName, toolInput)) {
+    const d = checkGitDir(guard, target, base)
+    if (d.deny) return d
+  }
+  return { deny: false }
 }
 
 /** Decide for one absolute-or-relative target path. */
@@ -666,7 +691,8 @@ function insideReadOutside(outside: string, target: string, cwd?: string): boole
 
 /** The PreToolUse decision for one Claude Code tool call. */
 export function decideToolWrite(guard: WriteGuard | undefined, toolName: string, toolInput: Record<string, unknown> | undefined, cwd?: string): GuardDecision {
-  if (!guard) return { deny: false }
+  // No guard (none built, or building it failed): git's own folder is still refused, nothing else judged.
+  if (!guard) return decideGitDirWrite(toolName, toolInput, cwd)
   if (guard.readArea !== undefined && READ_TOOLS[toolName]) return checkReadArea(guard, toolName, toolInput, cwd)
   const key = FILE_TOOLS[toolName]
   if (key) {

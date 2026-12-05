@@ -26,6 +26,8 @@ test('Write / Edit / NotebookEdit and literal Bash redirects into a .git are ref
     `${ROOT}/.ｇｉｔ/config`, // NFKC look-alike
     `${ROOT}/.git./config`, // Windows drops a trailing dot
     `${ROOT}/GIT~1/config`, // NTFS short name
+    `${ROOT}/GI7EBA~1/config`, // NTFS hashed short name
+    `${ROOT}/.git::$INDEX_ALLOCATION/config`, // NTFS stream spelling
     '/tmp/elsewhere/.git/config', // outside the company too
   ]
   for (const guard of [owner, unknown]) {
@@ -41,6 +43,14 @@ test('Write / Edit / NotebookEdit and literal Bash redirects into a .git are ref
     assert.equal(decideToolWrite(guard, 'Bash', { command: 'echo "[core] fsmonitor = x" >> .git/config' }, ROOT).deny, true)
     assert.equal(decideToolWrite(guard, 'Bash', { command: 'printf x | tee .git/hooks/post-checkout' }, ROOT).deny, true)
   }
+})
+
+test('with no write guard at all (none built, or building it failed), .git is still refused and nothing else', () => {
+  for (const [tool, input] of [['Write', { file_path: `${ROOT}/.git/config` }], ['Edit', { file_path: '.GIT/config' }], ['Bash', { command: 'echo x >> .git/config' }]] as const) {
+    assert.equal(decideToolWrite(undefined, tool, input, ROOT).deny, true, `${tool}`)
+  }
+  assert.equal(decideToolWrite(undefined, 'Write', { file_path: `${ROOT}/営業部/a.md` }, ROOT).deny, false)
+  assert.equal(decideToolWrite(undefined, 'Bash', { command: 'git clone https://example.com/x.git' }, ROOT).deny, false)
 })
 
 test('names that only start like .git are left alone', () => {
@@ -60,6 +70,11 @@ test('a link into .git is judged where it leads', () => {
     assert.equal(decideToolWrite(guard, 'Write', { file_path: path.join(root, 'notes', 'link', 'config') }, root).deny, true)
     assert.equal(decideToolWrite(guard, 'Write', { file_path: path.join(root, 'notes', 'link', 'hooks', 'pre-commit') }, root).deny, true)
     assert.equal(decideToolWrite(guard, 'Write', { file_path: path.join(root, 'notes', 'a.md') }, root).deny, false)
+    // A dangling link: writing through it would create its target inside .git.
+    fs.symlinkSync(path.join(root, '.git', 'info', 'attributes'), path.join(root, 'notes', 'alias'))
+    assert.equal(decideToolWrite(guard, 'Write', { file_path: path.join(root, 'notes', 'alias') }, root).deny, true)
+    fs.symlinkSync('../.git/newdir', path.join(root, 'notes', 'rel'))
+    assert.equal(decideToolWrite(guard, 'Write', { file_path: path.join(root, 'notes', 'rel', 'x') }, root).deny, true)
   } finally {
     fs.rmSync(tmp, { recursive: true, force: true })
   }
