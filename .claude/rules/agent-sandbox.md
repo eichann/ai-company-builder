@@ -175,6 +175,24 @@ company's `rootPath`), so the sandbox applies there exactly as for a git company
   `AgentConnection.sandboxMayBeOff`); `sandboxKeepsPlaceUnread` says whether an
   enforce turn keeps a place unreadable for both CLIs. Chat titles run with no tool (Claude `tools: []`, no MCP; Codex
   `CODEX_TEXT_OVERRIDES` and its configured MCP servers disabled), since they run without the sandbox.
+- **Reads the CLI's rules can miss** (audit #6, 2026-12-05): the file tools (Read, Grep, Glob, LS,
+  NotebookRead, and the write tools Write / Edit / MultiEdit / NotebookEdit) run outside the OS
+  sandbox, held only by the `Read(...)` rules, which match the spelling. Under enforce the
+  PreToolUse hook (`deniedFileToolPlace`, `sandbox-policy.ts`) refuses a call whose path — `file_path`
+  / `path` / `notebook_path`, a Glob pattern's fixed head, a search with no path at the tool's cwd —
+  lands in a denied place as written (`..` resolved, `~/` expanded, relative from the tool's cwd) or
+  where the OS walks it (`osRealPath` in `agents/claude.ts`: `realpath(3)`, a link before a `..` after
+  it, a part not there yet under its real parent, a dangling link as its target), compared on
+  `lookalikeKey`s (another A–Z case or look-alike on a folding disk), with `BLOCKED_READ_MESSAGE`
+  (guard reason `denied-read`). A search root (Grep / Glob / LS) that **holds** a denied place is refused
+  too (`~`, `/`), and a Glob pattern that may climb out of its head (`..`, a brace or `~` naming another
+  root). A place inside an `allowRead` entry that lies in the denied place it was granted for stays
+  readable (the company folder inside a company-denied folder); where that entry resolves counts only
+  when it is in no other denied place (a company folder that is a link into `~/.ssh` re-opens nothing).
+  Observe / off add nothing. Residual: a link swapped between the check and the read (the sandboxed
+  shell can make links in the company folder); a denied place spelled through another mount path than
+  the company folder's (`/private/tmp` vs `/tmp`) gets no `allowRead` exception (refuses, never opens).
+  Test: `client/tests/sandbox-read-deny.test.ts` (mutation-checked).
 - A refused host / read: the PostToolUseFailure hook returns `additionalContext` with
   `blockedHostMessage(host)` = 「会社の設定で、この宛先（host）には接続できません。必要なら管理者に許可を依頼してください。」
   (or the read sentence) for the AI to relay; the event is `blocked` (S2).
@@ -195,7 +213,8 @@ company's `rootPath`), so the sandbox applies there exactly as for a git company
   `~/.ssh/config` refused (logged `denied-read`); `~/.aws/config` unreadable; company folder read
   / append / mkdir OK; writing `~/Desktop` refused; observe mode lets example.org through and
   logs `would-block`; the Web reader (its own process, no sandbox) still reads example.com.
-- Not covered by Claude's sandbox: the Read tool beyond the `Read(...)` denies, MCP servers and
+- Not covered by Claude's sandbox: the file tools beyond the `Read(...)` denies and the app's own
+  check above, MCP servers and
   hooks (outside the sandbox; `.mcp.json` / hooks are PROTECTED_CONFIG), WebFetch / WebSearch
   (denied; the Web reader is the way to the web). DNS and allowed hosts themselves remain
   possible exfiltration paths. A managed `enabledPlatforms` that leaves macOS out turns the

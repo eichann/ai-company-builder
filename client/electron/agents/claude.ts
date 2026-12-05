@@ -25,6 +25,34 @@ import { fromClaudeRateLimitInfo } from '../../shared/rate-limits'
 import { agentProgressFromSdkMessage } from '../../shared/agent-progress'
 import type { PermissionMode } from '../../shared/permission-mode'
 import { decideReservedWrite, decideToolWrite, realPathOf } from '../write-guard'
+import { lstatSync, readlinkSync, realpathSync } from 'node:fs'
+import nodePath from 'node:path'
+
+/**
+ * Where a path lands as the OS walks it: a link before a `..` after it (`realpath(3)`; Node's own
+ * realpathSync resolves `..` first). A part that does not exist yet stays as written under the real
+ * path of what does; a dangling link counts as its target (a write through it creates the target).
+ */
+export function osRealPath(absolute: string, hops = 0): string | undefined {
+  let existing = absolute
+  const rest: string[] = []
+  for (;;) {
+    try {
+      return nodePath.join(realpathSync.native(existing), ...rest)
+    } catch {
+      try {
+        if (lstatSync(existing).isSymbolicLink()) {
+          if (hops >= 40) return undefined
+          return osRealPath(nodePath.join(nodePath.resolve(nodePath.dirname(existing), readlinkSync(existing)), ...rest), hops + 1)
+        }
+      } catch { /* not there: go up */ }
+      const parent = nodePath.dirname(existing)
+      if (parent === existing) return undefined
+      rest.unshift(nodePath.basename(existing))
+      existing = parent
+    }
+  }
+}
 import { decidePrivateWrite, noteToolInput, noteToolResult, privateConfirmMessage, recordPrivateConsent } from '../private-read-guard'
 import { answerAskUserQuestion } from './choice-tools'
 import { CLAUDE_CHOICE_TOOL } from '../../shared/choice-prompt'
@@ -38,7 +66,7 @@ import { categorizeTool } from '../../shared/agent-events'
 import { AGENT_STOP_MESSAGES } from '../../shared/agent-stop'
 import { DANGEROUS_COMMANDS } from '../../shared/dangerous-commands'
 import { claudeManagedSandboxPresent } from './claude-managed-settings'
-import { CLAUDE_SANDBOX_UNAVAILABLE_RE, SANDBOX_MESSAGES, claudeSandboxOptions, parseSandboxViolation, skillWriteRefusalContext, sandboxConcern, sandboxRefusalContext } from '../../shared/agents/sandbox-policy'
+import { BLOCKED_READ_MESSAGE, CLAUDE_SANDBOX_UNAVAILABLE_RE, SANDBOX_MESSAGES, claudeSandboxOptions, deniedFileToolPlace, parseSandboxViolation, skillWriteRefusalContext, sandboxConcern, sandboxRefusalContext } from '../../shared/agents/sandbox-policy'
 
 type StreamPart = Awaited<ReturnType<ReturnType<typeof claudeCode>['doStream']>>['stream'] extends ReadableStream<infer P> ? P : never
 
@@ -327,10 +355,20 @@ export function createClaudeConnection(config: ClaudeConnectionConfig, createMod
             },
           }, 'auto-allowed')
         }
+        const toolCwd = typeof input.cwd === 'string' && input.cwd ? input.cwd : workingDirectory
+        // 「AI の囲い」 enforce: the file tools run outside the OS sandbox and the CLI's Read(...) rules
+        // match the spelling only — a secret place reached through another case, a link, `..` or a
+        // search root is refused here, where the path really lands (audit #6, agent-sandbox.md).
+        if (enforced && sandbox && deniedFileToolPlace(sandbox.resolved, String(input.tool_name), input.tool_input, { home: sandbox.home, cwd: toolCwd, realPath: osRealPath })) {
+          console.log(`[hooks] Blocked a file tool in a place the company sandbox keeps unread: ${input.tool_name}`)
+          return verdict({
+            continue: true,
+            hookSpecificOutput: { hookEventName: 'PreToolUse', permissionDecision: 'deny', permissionDecisionReason: BLOCKED_READ_MESSAGE },
+          }, 'guard-denied', 'denied-read')
+        }
         // Read-only folders (per-folder write rules): refuse before the tool
         // runs, with a reason the model relays to the member instead of
         // retrying. Unknown access never blocks (the server still checks).
-        const toolCwd = typeof input.cwd === 'string' && input.cwd ? input.cwd : workingDirectory
         let guarded = decideToolWrite(writeGuard, String(input.tool_name), input.tool_input, toolCwd)
         if (!guarded.deny) guarded = await decideReservedWrite(writeGuard, String(input.tool_name), input.tool_input, toolCwd)
         if (guarded.deny) {
