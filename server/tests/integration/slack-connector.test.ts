@@ -34,6 +34,8 @@ import { createSlackEvents, type SlackSignal } from '../../src/services/slack-ev
 import { createSlackNames, SLACK_NAME_TTL_MS, type SlackNames } from '../../src/services/slack-names'
 import { createSlackChat, SLACK_MENTION_LOOKUP_MS, slackEscape, slackMentionsOf, slackPlainText } from '../../src/services/slack-chat'
 import { createSlackRoute } from '../../src/routes/slack'
+import { endlessBody } from '../helpers/endless-body'
+import { SLACK_EVENT_MAX_BYTES } from '../../src/services/slack-events'
 import { createConnectorRoles } from '../../src/services/connector-roles'
 import { createFakeSlack, signEvent, type FakeSlack } from '../fakes/slack/fake-slack'
 import { fakeUpstream } from '../helpers/fake-upstream'
@@ -845,3 +847,13 @@ describe('secrets', () => {
     }
   })
 })
+
+describe('the event receiver reads no more than its limit (audit #10)', () => {
+  it('a chunked body with no Content-Length is refused at the limit, never read whole', async () => {
+    const { body, pulled } = endlessBody(32 * 1024 * 1024)
+    const res = await route.request('/events/c1', { method: 'POST', body, duplex: 'half' } as RequestInit)
+    expect(res.status).toBe(413)
+    expect(pulled()).toBeLessThan(SLACK_EVENT_MAX_BYTES + 1024 * 1024)
+  })
+})
+

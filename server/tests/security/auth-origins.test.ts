@@ -10,6 +10,7 @@
  */
 import { describe, it, expect, vi, afterEach } from 'vitest'
 import { authSettingsFrom, SIGN_IN_RATE_LIMIT } from '../../src/lib/auth-settings'
+import { trustedProxyList, withClientAddress } from '../../src/lib/address-limit'
 
 const PUBLIC = 'https://acb.example.com'
 
@@ -71,11 +72,12 @@ describe('Better Auth with the production settings', () => {
 
   it('limits sign-in attempts per address, not for everyone', async () => {
     const auth = await productionAuth()
-    const signIn = (ip: string) => auth.handler(new Request('http://127.0.0.1:3001/api/auth/sign-in/email', {
+    // The address is the server's own answer (app.ts → withClientAddress: here each client is the socket's peer).
+    const signIn = (ip: string) => auth.handler(withClientAddress(new Request('http://127.0.0.1:3001/api/auth/sign-in/email', {
       method: 'POST',
-      headers: { origin: 'app://', 'content-type': 'application/json', 'x-forwarded-for': ip },
+      headers: { origin: 'app://', 'content-type': 'application/json' },
       body: JSON.stringify({ email: 'nobody@example.com', password: 'wrong-password' }),
-    }))
+    }), ip, trustedProxyList([]).list))
     for (let i = 0; i < SIGN_IN_RATE_LIMIT.max; i++) {
       expect((await signIn('203.0.113.9')).status).not.toBe(429)
     }

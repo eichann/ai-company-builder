@@ -304,6 +304,16 @@ export function appDownloadUrl(env: NodeJS.ProcessEnv = process.env): string | n
  *   Behind Docker's published port the peer is the compose network's gateway, so the compose files set the private
  *   ranges Docker hands out (deployment.md).
  */
+/**
+ * `TRUSTED_PROXIES`: the peers whose `X-Forwarded-For` names the client (default loopback). Read by the webhook
+ * intake's and the Slack events' address limits and by sign-in's per-address limit (lib/address-limit.ts
+ * `withClientAddress`): one list, so every limit counts a client the same way (deployment.md).
+ */
+export function trustedProxies(env: Readonly<Record<string, string | undefined>> = process.env): string[] {
+  const proxies = (env.TRUSTED_PROXIES ?? '').split(',').map(s => s.trim()).filter(Boolean)
+  return proxies.length > 0 ? proxies : ['127.0.0.1', '::1']
+}
+
 export function webhookAddressLimits(env: Readonly<Record<string, string | undefined>> = process.env): {
   failuresPerMinute: number; requestsPerMinute: number; maxAddresses: number; trustedProxies: string[]
 } {
@@ -312,11 +322,10 @@ export function webhookAddressLimits(env: Readonly<Record<string, string | undef
     const n = Number(raw)
     return raw !== undefined && raw.trim() !== '' && Number.isSafeInteger(n) && n >= min && n <= max ? n : fallback
   }
-  const proxies = (env.TRUSTED_PROXIES ?? '').split(',').map(s => s.trim()).filter(Boolean)
   return {
     failuresPerMinute: read('ACB_WEBHOOK_FAILURES_PER_MINUTE', 1, 100_000, 60),
     requestsPerMinute: read('ACB_WEBHOOK_REQUESTS_PER_MINUTE', 1, 1_000_000, 600),
     maxAddresses: read('ACB_WEBHOOK_LIMIT_ADDRESSES', 100, 1_000_000, 10_000),
-    trustedProxies: proxies.length > 0 ? proxies : ['127.0.0.1', '::1'],
+    trustedProxies: trustedProxies(env),
   }
 }
