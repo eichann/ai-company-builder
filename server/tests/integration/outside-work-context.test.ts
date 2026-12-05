@@ -498,8 +498,8 @@ describe('only the work\'s own run reads around it', () => {
     const { id, ai, run } = await running()
     const otherWork = await eventWork()
     // The token's routes: this work's context only.
-    expect(services.aiRuns.routeRefusal(holder, run.id, 'POST /outside-works/:workId/context/:name', { workId: id, name: 'person' }, null)).toBeNull()
-    expect(services.aiRuns.routeRefusal(holder, run.id, 'POST /outside-works/:workId/context/:name', { workId: otherWork, name: 'person' }, null)?.body.code).toBe('NOT_IN_STEP')
+    expect(services.aiRuns.routeRefusal(holder, run.id, 'POST /outside-works/:workId/context/:name', { workId: id, name: 'person' })).toBeNull()
+    expect(services.aiRuns.routeRefusal(holder, run.id, 'POST /outside-works/:workId/context/:name', { workId: otherWork, name: 'person' })?.body.code).toBe('NOT_IN_STEP')
     expect(codeOf(await ctx(ai, otherWork, 'person'))).toBe('NOT_IN_STEP')
     expect(codeOf(await ctx(ai, id, 'payments'))).toBe('CONTEXT_NOT_DECLARED')
     // The member's consultation AI (no run) never reads around a work, and reads such a call no more than before.

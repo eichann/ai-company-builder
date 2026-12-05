@@ -352,13 +352,16 @@ describe('who may change a skill\'s files', () => {
     expect(push(folders.clone, MEMBER).ok).toBe(true)
   })
 
-  it('no snapshot field turns the rule off: the old "app predates the rule" flag is ignored (audit #1); auto-run parts too', () => {
+  it('no snapshot field turns the rule off: the old "app predates the rule" flag is ignored (audit #1)', () => {
     const app: Pusher = { role: 'member', appPredatesSkillRule: true }
     expect(changeAs(app, SCRIPT).ok).toBe(false)
+    // A skill editor carrying the flag: the auto-run parts are still owner/admin only.
+    const editor: Pusher = { role: 'member', appPredatesSkillRule: true, skillEditing: { everywhere: true, folders: [] } }
+    expect(changeAs(editor, SCRIPT).ok).toBe(true)
     const { clone } = setup()
     writeFile(clone, '.claude/skills/x/SKILL.md', '---\nhooks: {}\n---\n')
     commitAll(clone)
-    expect(push(clone, app).ok).toBe(false)
+    expect(push(clone, editor).ok).toBe(false)
   })
 
 

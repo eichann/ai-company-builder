@@ -642,11 +642,11 @@ describe("the responsible member's PC runs an event's work", () => {
     expect(await turnIds(holder)).not.toContain(id)
     expect((await claim(holder, id, 'device-pc-2')).body.code).toBe('RUN_CLAIMED')
     // The run's token reaches the turn start's reads and this work's read / write only.
-    expect(services.aiRuns.routeRefusal(holder, runId, 'GET /types', {}, null)).toBeNull()
-    expect(services.aiRuns.routeRefusal(holder, runId, 'POST /outside-works/:workId/read', { workId: id }, null)).toBeNull()
-    expect(services.aiRuns.routeRefusal(holder, runId, 'POST /outside-works/:workId/read', { workId: byHand }, null)?.body.code).toBe('NOT_IN_STEP')
-    expect(services.aiRuns.routeRefusal(holder, runId, 'POST /item', {}, null)?.body.code).toBe('NOT_IN_STEP')
-    expect(services.aiRuns.routeRefusal(holder, runId, 'POST /plugins/:pluginId/calls/:call', { pluginId: BUSINESS, call: 'read_thread' }, null)?.body.code).toBe('NOT_IN_STEP')
+    expect(services.aiRuns.routeRefusal(holder, runId, 'GET /types', {})).toBeNull()
+    expect(services.aiRuns.routeRefusal(holder, runId, 'POST /outside-works/:workId/read', { workId: id })).toBeNull()
+    expect(services.aiRuns.routeRefusal(holder, runId, 'POST /outside-works/:workId/read', { workId: byHand })?.body.code).toBe('NOT_IN_STEP')
+    expect(services.aiRuns.routeRefusal(holder, runId, 'POST /item', {})?.body.code).toBe('NOT_IN_STEP')
+    expect(services.aiRuns.routeRefusal(holder, runId, 'POST /plugins/:pluginId/calls/:call', { pluginId: BUSINESS, call: 'read_thread' })?.body.code).toBe('NOT_IN_STEP')
     // Its run reads and drafts; the same run on another work is refused by the calls' gate.
     expect((await works().read(holder, runActor(runId), byHand)).body.code).toBe('NOT_IN_STEP')
     expect((await works().read(holder, runActor(runId), id)).ok).toBe(true)
@@ -885,7 +885,7 @@ describe("an outside work's limits: the day's cap and the run's time", () => {
       expect(services.aiRuns.renew(holder, runId, { generation: 1 }).ok).toBe(true)
     }
     vi.setSystemTime(Date.now() + 4 * 60_000)
-    expect(services.aiRuns.routeRefusal(holder, runId, 'POST /outside-works/:workId/read', { workId: id }, null)?.body.code).toBe('NOT_IN_STEP')
+    expect(services.aiRuns.routeRefusal(holder, runId, 'POST /outside-works/:workId/read', { workId: id })?.body.code).toBe('NOT_IN_STEP')
     expect(services.aiRuns.renew(holder, runId, { generation: 1 }).body.code).toBe('WORK_TIME_LIMIT')
     const row = db.prepare('SELECT state, stop_code FROM outside_works WHERE company_id = ? AND id = ?').get(CO, id) as Json
     expect(row).toEqual({ state: 'needs_person', stop_code: 'TIME_LIMIT' })

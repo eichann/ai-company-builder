@@ -443,7 +443,7 @@ function authAndAuthorize(c: { req: { raw: Request; header: (name: string) => st
 // For a scope repository (`scopePath` set) the checker evaluates every pushed
 // path as `<scopePath>/<path>`; for the company repository it also refuses
 // changes under private folders' paths ([RESERVED_PATH]).
-function pushCheckFor(companyId: string, userId: string, clientVersion: string | null | undefined, scopePath?: string): PreparedPushCheck {
+function pushCheckFor(companyId: string, userId: string, scopePath?: string): PreparedPushCheck {
   try {
     // The pusher's membership (checked before this runs); without one, no snapshot (fail closed).
     const member = services.access.memberOf(companyId, userId)
@@ -555,7 +555,7 @@ gitHttpRoute.post('/:repo/git-receive-pack', ownCredential(SMART_HTTP_AUTH), asy
   // Registered BEFORE the snapshot: creating a private folder waits for every
   // push whose snapshot may predate its reservation (lib/private-folders.ts).
   const endPush = beginCompanyPush(companyId)
-  const check = pushCheckFor(companyId, user.id, clientIdentityFromHeaders((n) => c.req.header(n)).version)
+  const check = pushCheckFor(companyId, user.id)
   const pushCheck: PreparedPushCheck = {
     env: check.env,
     cleanup: () => {
@@ -666,7 +666,7 @@ gitHttpRoute.post('/:company/scopes/:repo/git-receive-pack', ownCredential(SMART
   if (isScopeClosing(r.scope.id) || !beginScopePush(r.scope.id)) {
     return new Response('This folder is being changed; try again shortly', { status: 503 })
   }
-  const check = pushCheckFor(r.companyId, r.user.id, clientIdentityFromHeaders((n) => c.req.header(n)).version, r.scope.path)
+  const check = pushCheckFor(r.companyId, r.user.id, r.scope.path)
   let ended = false
   const pushCheck: PreparedPushCheck = {
     env: check.env,

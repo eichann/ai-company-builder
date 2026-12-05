@@ -4,8 +4,8 @@
  * - every route a record token reaches is in `AI_ROUTES`, and every listed route exists: a new AI
  *   route fails here until it is listed (and so decided for each step);
  * - a step's grants: its routes and the turn start's, a condition on an action's record type and
- *   name, nothing else; a step not in the table (a business plugin's) is not scoped;
- * - the gate: a build at or after `AI_TURN_ROUTE_SCOPE_COMMIT_DATE` is scoped, an older one or none is not.
+ *   name, nothing else; a step not in the table (a business plugin's) is not scoped (whatever build
+ *   the caller says it is: plugin-run-gate.test.ts).
  */
 import { describe, expect, it, vi } from 'vitest'
 

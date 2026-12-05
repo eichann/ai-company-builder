@@ -118,12 +118,10 @@ describe('a run\'s subject kind', () => {
     occurrenceRun('run-occ-token', id, { step: 'job-token' })
     const bound = await session('u-bob', 'POST', '/me/record-tokens', { conversationId: 'conv-run-occ-token', agent: 'claude-code', scope: 'act', run: { id: 'run-occ-token', generation: 1 } })
     expect(bound).toMatchObject({ status: 404, body: { code: 'RUN_NOT_FOUND' } })
-    for (const build of [null, '0.0.1+abc1234.20261101000000', '0.0.1+abc1234.20991231000000']) {
-      expect(services.aiRuns.routeRefusal(bob, 'run-occ-token', 'GET /types', {}, build)).toMatchObject({ ok: false, body: { code: 'NOT_IN_STEP' } })
-    }
-    // The control: a record's run of a released app is not scoped.
+    expect(services.aiRuns.routeRefusal(bob, 'run-occ-token', 'GET /types', {})).toMatchObject({ ok: false, body: { code: 'NOT_IN_STEP' } })
+    // The control: a record's run reaches its step's routes (the turn start's GET /types).
     const record = (await claim(id, 'device-token')).body.data.run
-    expect(services.aiRuns.routeRefusal(bob, record.id, 'GET /types', {}, null)).toBeNull()
+    expect(services.aiRuns.routeRefusal(bob, record.id, 'GET /types', {})).toBeNull()
   })
 
   it('one run per subject: another kind\'s live run on the same id does not block a record\'s claim', async () => {
