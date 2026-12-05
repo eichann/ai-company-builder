@@ -17,7 +17,9 @@
  *   the member's words.
  * - 「渡した仕事の今」 (orchestrator design 2026-12-04 §2-3 (b), stage 1): every turn of とまり that has hand-offs not over
  *   yet starts with them in one fixed form — the request's id, its group, the app's state words, the handed consultation's
- *   title and what it asks, those two quoted as outside text (`outsideTitle`). The AI is told; nothing wakes it.
+ *   title and what it asks, those two quoted as outside text (`outsideTitle`). The AI is told; nothing wakes it. A
+ *   hand-off asked at or before `forgottenUpTo` (「忘れて」, or a turn the provider's safety system refused) is told by id
+ *   and state only: its consultation's words could be what was refused.
  */
 import { OUTSIDE_TITLE_NOTE, outsideTitle } from '../../shared/core/outside-text'
 import type { TomariConversation, TomariMemo, TomariMessage, TomariRequestEntry } from './tomari-file'
@@ -101,6 +103,12 @@ export function tomariWordsSinceMemo(messages: readonly TomariMessage[], memo: P
 const memoText = (memo: TomariMemo) => memo.lines.length
   ? memo.lines.map(l => `- ${l.text}${l.recordIds.length ? `（記録 ${l.recordIds.join('、')}）` : ''}`).join('\n')
   : 'まだありません。'
+
+/**
+ * What the member reads when the AI provider's safety system refused a とまり turn (instead of the provider's English):
+ * the next turn starts a new session without the words said until then (`safetyRefused` in main's session).
+ */
+export const TOMARI_SAFETY_REFUSED = 'AI の安全の仕組みに止められました（ふつうの話でも起きることがあります）。とまりは頭の中を新しくして話し直します。とまりのメモと頼んだことは引き継ぎ、画面の会話はそのまま残ります。もう一度話しかけてください。'
 
 /** A new agent session's brief (`fresh`). */
 export function tomariBrief(input: { memo: TomariMemo; requests: readonly TomariRequestEntry[]; messages: readonly TomariMessage[]; forgottenUpTo: number | null; latestId: string | null }): string {

@@ -456,6 +456,23 @@ the screen `src/features/tomari/` (slot `useTomariSlot`, composed by AppShell in
 - **Nothing goes on by itself**: a turn that failed, or one the app closed in the middle of (the member's words last,
   no reply), shows 止まりました ［続ける］; the press makes the next turn a new session with the brief
   (`tomari:continue`) and sends the member's last words again with a fresh mark (as 「再生成」).
+- **A turn the AI provider's safety system refused** (0.7.10, 2026-12-05: Opus 5.5's 「safeguards flagged this message …
+  `[reasoning_extraction]`」 after a hand-off, then every turn — 「おーい」 and ［続ける］ too — refused again, forever).
+  The refused words stay in the agent's session and in the words a brief hands, so resuming or re-briefing them is refused
+  each time. The connection tells it (`AgentConnection.isSafetyRefusal`: Claude Code matches only the stable parts, "API
+  Error" with `anthropic.com/legal/aup`, `isClaudeSafetyRefusal`; other agents answer nothing), and the chat server asks
+  the conversation once per turn (`afterSafetyRefusal` → the narrowing's `safetyRefused`): とまり's session
+  (`session.ts` `safetyRefused`) retires the session it ran and makes the next turn — a new message or ［続ける］ — a
+  new session given the memo and the open requests, with nothing said until then passed again (`forgottenUpTo` = now,
+  as 「忘れて」; 「渡した仕事の今」 tells a hand-off asked at or before it by id and state only, no title or question). The
+  screen keeps every word. The CLI's English refusal line, which it also writes as the reply's text, is left out
+  (`withoutRefusalText` in `claude.ts`'s relay: a text block is held only while it starts like "API Error"); an earlier
+  error of another kind in the turn never stops the refusal from being handled. The member reads `TOMARI_SAFETY_REFUSED` (「AI の安全の仕組みに止められました…話し直します…」);
+  an ordinary consultation keeps its session and reads `SAFETY_REFUSAL_WORDS` (rephrase, or a new consultation:
+  starting it afresh would hand the whole visible conversation, refused words included). Not handled: a refusal caused by
+  the memo itself or by the member's newest words comes back (the member reads the same plain words). Tests:
+  `tests/tomari-session.test.ts`, `tests/tomari-turn.test.ts` 「a turn the AI provider refused…」 (mutation-checked).
+  The API key's default system prompt no longer asks for a `<think>` block (`chat-standing-instructions.test.ts`).
 - **Who sees とまり: one gate** (owner decision 2026-11-30, stage 2: every member, not only the owner):
   `client/shared/tomari-gate.ts` `tomariShownTo` — any role the server answers for the member's session in this company
   (`owner`, `admin` or `member`, `GET /api/companies`: it says they are signed in and belong to the company now) with

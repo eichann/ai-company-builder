@@ -290,3 +290,48 @@ test('［まとめを聞く］\'s turn is told every hand-off of its group, 済�
   const crowded = w.turn('S1', 'ts-msg-g').text
   assert.ok(crowded.indexOf('g-a（まとまり msg-g）') >= 0 && crowded.indexOf('g-a（まとまり msg-g）') < crowded.indexOf('other-'), 'the group first')
 })
+
+test('a turn the AI provider\'s safety system refused: the next one — a new message or ［続ける］ — starts afresh, without the words said until then', async () => {
+  const sessions: Record<string, Pick<ChatSession, 'title' | 'messages'>> = { 'conv-a': { title: 'A社の調べもの', messages: [] } }
+  const w = await world({ consultation: (_c, id) => sessions[id] ?? null })
+  const h = w.store.forSignedIn('co1')!
+  const v = h.read()!
+  assert.equal(h.setMemo([memoLine('l1', '金曜に見直す')], null, v.revision), true)
+  w.tick(1_000)
+  assert.equal(h.putRequest({ id: 'req-a', askedAt: Date.parse('2026-11-30T09:00:01.000Z'), messageId: 'm1', handoff: { sessionId: 'conv-a', status: 'working', resultSeen: false, startedAt: 1, lastMoveAt: null }, records: [], unpressedCards: 0 }), true)
+  w.save([['m1', 'user', '調べものを渡して'], ['a1', 'assistant', '渡しました']], { providerId: 'claude-code', id: 'S1' })
+
+  // The refused turn resumed S1; its words now sit in S1 and in what was said.
+  w.turn('S1', 'm2')
+  const words = w.session.safetyRefused(w.id)
+  assert.match(words ?? '', /安全の仕組みに止められました/)
+  assert.doesNotMatch(words ?? '', /API Error|safeguards/)
+  w.tick(1_000)
+  // The screen keeps every word and still holds S1 (it saves it back): it is never resumed nor stored again.
+  w.save([['m1', 'user', '調べものを渡して'], ['a1', 'assistant', '渡しました'], ['m2', 'user', '今日なにをすればいい？'], ['m3', 'user', 'おーい']], { providerId: 'claude-code', id: 'S1' })
+  assert.equal(w.session.session('co1', w.id)!.messages.length, 4, 'nothing the member wrote is lost')
+  assert.equal(w.session.session('co1', w.id)!.agentSession, undefined)
+
+  const next = w.turn('S1', 'm3')
+  assert.equal(next.request.resumeId, undefined, 'a new session, not the refused one')
+  assert.match(next.text, /金曜に見直す/, 'the memo is handed')
+  assert.match(next.text, /req-a/, 'the open requests are handed, by id')
+  assert.doesNotMatch(next.text, /調べものを渡して|渡しました/, 'the words said until the refusal are not passed again')
+  assert.doesNotMatch(next.text, /A社の調べもの/, 'nor the words of a consultation handed before it')
+  // A new session started: the turn after resumes whatever the chat holds then (no endless restarting).
+  assert.equal(w.turn('S2', 'm4').request.resumeId, 'S2')
+
+  // ［続ける］ after a refused new session: afresh again, still without those words.
+  w.turn('S2', 'm5')
+  assert.ok(w.session.safetyRefused(w.id))
+  assert.equal(w.session.continueFresh('co1', w.id), true)
+  const again = w.turn('S2', 'm5')
+  assert.equal(again.request.resumeId, undefined)
+  assert.doesNotMatch(again.text, /調べものを渡して|A社の調べもの/)
+})
+
+test('a refusal of a conversation that is not this member\'s とまり changes nothing (the chat\'s general words)', async () => {
+  const w = await world()
+  assert.equal(w.session.safetyRefused('chat-other'), undefined)
+  assert.equal(w.session.safetyRefused(w.id), undefined, 'no turn of とまり ran')
+})

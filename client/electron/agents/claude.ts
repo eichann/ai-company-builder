@@ -204,6 +204,52 @@ export function watchClaudeCompaction(query: unknown, requestedTokens: number, c
 /** Longest tool result string the provider hands on whole (chat turns). */
 export const CLAUDE_TOOL_RESULT_CHARS = 32_000
 
+/**
+ * A turn the API refused on its usage policy. Claude Code turns the refusal into a synthetic assistant line and an error
+ * result — "API Error: Opus 5.5's safeguards flagged this message (https://www.anthropic.com/legal/aup) …", earlier
+ * "API Error: Claude Code is unable to respond to this request, which appears to violate our Usage Policy
+ * (https://www.anthropic.com/legal/aup)" — which the provider throws with that text. Only the stable parts are matched:
+ * the CLI's "API Error" prefix and the policy's address (the model name, the wording and the details vary).
+ */
+export function isClaudeSafetyRefusal(error: unknown): boolean {
+  const value = error as { data?: { stderr?: unknown }; message?: unknown } | undefined
+  const texts = [value?.message, value?.data?.stderr].filter((t): t is string => typeof t === 'string')
+  return texts.some(t => /API Error/.test(t) && /anthropic\.com\/legal\/aup/i.test(t))
+}
+
+const API_ERROR_HEAD = 'API Error'
+
+/**
+ * The CLI also writes the refusal as the reply's text (a synthetic assistant line) before the error: that English line is
+ * left out, so only the chat's plain words show (`AgentConnection.isSafetyRefusal`). A text block is held only while it
+ * may still be one — its start matches "API Error" — and passes as it was otherwise; any other "API Error" line passes.
+ */
+export function withoutRefusalText<P extends { type: string }>(): TransformStream<P, P> {
+  type Held = { parts: P[]; text: string; decided: boolean }
+  const held = new Map<string, Held>()
+  const idOf = (part: P) => (part as unknown as { id: string }).id
+  const flush = (h: Held, controller: TransformStreamDefaultController<P>) => { for (const x of h.parts) controller.enqueue(x); h.parts = [] }
+  return new TransformStream<P, P>({
+    transform(part, controller) {
+      if (part.type === 'text-start') { held.set(idOf(part), { parts: [part], text: '', decided: false }); return }
+      const h = part.type === 'text-delta' || part.type === 'text-end' ? held.get(idOf(part)) : undefined
+      if (!h) { controller.enqueue(part); return }
+      if (part.type === 'text-delta') {
+        h.parts.push(part)
+        h.text += (part as unknown as { delta: string }).delta
+        const mayBe = h.text.startsWith(API_ERROR_HEAD) || API_ERROR_HEAD.startsWith(h.text)
+        if (!mayBe) { flush(h, controller); held.delete(idOf(part)) }
+        return
+      }
+      held.delete(idOf(part))
+      if (isClaudeSafetyRefusal({ message: h.text })) return
+      flush(h, controller)
+      controller.enqueue(part)
+    },
+    flush(controller) { for (const h of held.values()) flush(h, controller); held.clear() },
+  })
+}
+
 export function createClaudeConnection(config: ClaudeConnectionConfig, createModel = claudeCode): AgentConnection {
   return {
     id: 'claude-code',
@@ -217,6 +263,7 @@ export function createClaudeConnection(config: ClaudeConnectionConfig, createMod
       const text = value?.data?.stderr || value?.message || ''
       return text.split('\n').some(line => line.trim() === `No conversation found with session ID: ${sessionId}`)
     },
+    isSafetyRefusal: isClaudeSafetyRefusal,
     createChatModel({ workingDirectory, appSessionId, modelId, effort, resumeId: existingCliSessionId, references: givenReferences, companyFiles: givenCompanyFiles, review: givenReview, appCommands: givenAppCommands, records, webResearch: givenWebResearch, browserRequest: givenBrowserRequest, browserInspect: givenBrowserInspect, secondOpinion: givenSecondOpinion, writeGuard, privateReads, askUser: givenAskUser, onEvent, steering: givenSteering, onPromptSuggestion: givenSuggestion, toolEventContext, sandbox, turnEnv, toolStop, unattended, standingInstructions, contextCompaction: givenCompaction, ownTools, skillFolders }) {
       // An unattended step (ai-turns.md) gets only its record tools: nothing else the app adds, nobody to ask.
       const references = unattended ? undefined : givenReferences
@@ -723,7 +770,7 @@ export function createClaudeConnection(config: ClaudeConnectionConfig, createMod
             else if (part.type === 'text-end') openText.delete(part.id)
             controller.enqueue(part.type === 'error' && state.missingSession && existingCliSessionId ? { type: 'error', error: new MissingAgentSession(existingCliSessionId) } : part)
           },
-        }))
+        })).pipeThrough(withoutRefusalText<StreamPart>())
       }
       const cliNotice = () => PERMISSION_FALLBACK_NOTICE.cli
       const accountNotice = () => (observedMode === 'default' ? PERMISSION_FALLBACK_NOTICE.account : undefined)
