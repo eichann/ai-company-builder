@@ -1,6 +1,6 @@
 {
   "name": "@ai-company-builder/client",
-  "version": "0.7.10",
+  "version": "0.7.11",
   "description": "AI Company Builder Desktop Client",
   "author": "AI Company Builder",
   "type": "module",
