@@ -73,7 +73,7 @@ export function parseOutsideWorkWriteShape(data: unknown): OutsideWorkWriteInput
 }
 
 /** A short one-line label for the AI (the plugin's words; the declaration bounds it, this app cuts it anyway). */
-const oneLine = (label: string, max: number): string => label.replace(/\p{Cc}+/gu, ' ').trim().slice(0, max)
+const oneLine = (label: string, max: number): string => label.replace(/[\s\p{Cc}]+/gu, ' ').trim().slice(0, max)
 
 /**
  * The reads around the work from the claim's answer (`context`), strictly. Absent (an older server, a kind without any,
