@@ -10,6 +10,7 @@ import {
   type SimilarRule,
 } from './plugin-declaration'
 import { parsePluginManifest } from './plugin-manifest'
+import { workContextProblems } from './plugin-work-context'
 import { isMoneyField, parseTypeFile, type TypeDefinition } from './record-types'
 
 /**
@@ -262,7 +263,14 @@ export function combineUse(business: PluginPackage, connector: PluginManifest): 
       return !field || field.kind !== 'id' || field.required !== true
     })
     if (badStart.length > 0) { errors.push(`${where}の start_on の知らせ（${badStart.join(', ')}）は、「${w.subject}」を必須の番号の項目（kind: id, required: true）として持つ知らせです`); continue }
-    works[name] = { ...w, stale: { regenerate: [...w.stale.regenerate], stop: [...w.stale.stop] }, startOn: [...w.startOn] }
+    // The reads around it (memo 「外から届いた仕事に相手を固定した読む道具」 §4): each fits the calls it names, or the package is not used.
+    const around = workContextProblems(where, w, calls, uses.works ?? {})
+    if (around.length > 0) { errors.push(...around); continue }
+    works[name] = {
+      ...w, stale: { regenerate: [...w.stale.regenerate], stop: [...w.stale.stop] }, startOn: [...w.startOn],
+      ...(w.limits ? { limits: { ...w.limits } } : {}),
+      ...(w.context ? { context: Object.fromEntries(Object.entries(w.context).map(([n, c]) => [n, c.kind === 'from' ? { ...c, idFrom: c.idFrom.map(f => ({ ...f })) } : { ...c }])) } : {}),
+    }
   }
   if (errors.length === 0) {
     for (const [f, p] of Object.entries(b.fieldPolicyDefaults)) {

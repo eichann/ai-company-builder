@@ -39,6 +39,39 @@ work whose write is not `nature: internal` or carries `decision: true` (**a work
 an irreversible write**), has `{id}` in its path, or takes any `kind: id` input besides `subject` and `version_input`
 (every id it sends is pinned by the server).
 
+### Reads around a work (declaration only so far; `shared/core/plugin-work-context.ts`)
+
+Design memo 「外から届いた仕事に相手を固定した読む道具」 第3版 (owner-approved D1–D6, 2026-12-05). **PR1 of 4: the
+declaration is parsed and checked; nothing reads it yet** (no route, no tool, no table — PR2 adds the server, PR3 the
+app). A kind of work may add:
+
+```yaml
+    whose: person_ref                    # a plain id field at the top of the work's read answer: whose work it is
+    limits: { reads: 20, chars: 150000 } # within WORK_CONTEXT_LIMITS_MAX (25 reads, 200,000 chars); absent = the maxima
+    context:                             # at most WORK_CONTEXT_MAX (20) names; not `read` / `whose`
+      person: { label: 本人, call: diagnose, id: whose, owner: person_ref }            # the person's own data
+      entry:  { label: 申込, call: entry_status, id_from: [read.entries.entry_ref, person.plan_ref], owner: person_ref }
+      manual: { label: 取説, call: manual, part: search }                              # about nobody
+```
+
+- **The person is the server's** (from the read answer's `whose` field, `workWhose`), never the inquiry's text or the
+  AI's. A person's read (`id: whose` / `id_from`) needs the work's `whose` and an `owner` field; the answer is handed on
+  only when `owner` is exactly the person (`ownerMatches`).
+- **One hop**: `id_from` names fields of the work's read (`read.<field>` / `read.<list>.<field>`) or of an `id: whose`
+  read — never of an `id_from` read or a subject-less one. An id is readable through a name only when seen in **that
+  name's** sources (`workContextIds` remembers ids only with a person, and from a `whose` read only when it is theirs;
+  `contextIdSeen`).
+- **`combineUse` refuses** (`workContextProblems`): a call the plugin does not use, a work's read or write, an `act` or
+  `search`; a person's read that is not a `read` with `{id}` (a document's `cite` is built from the raw answer), has
+  another required input (the server fills only `{id}`), or whose `owner` / `whose` / source field is not a top-level (or
+  one-list) `keep: pointer` field that is neither sensitive nor `outside: true`; a subject-less read with a person's id
+  (`{id}` on a `read`, any `kind: id` input but a document page's own), any personal or sensitive input or field, or a
+  `who` without `ai` (the work's widening of `who`, D2, is for a person's reads only). `limits` above the maxima are
+  refused, never clamped.
+- **Not the core's to see** (memo §1-3): that `whose` holds only a confirmed person and `owner` the true owner — the
+  FDE's tests and the outside system's promise.
+- Test: `tests/unit/plugin-work-context.test.ts` (each refusal and pure rule mutation-checked).
+
 ## A work (`services/outside-works.ts`, tables `outside_works`, `outside_work_writes` behind the handle `outsideWorks`)
 
 - **Started** by a person who passes the read call's `who` (`POST /plugins/:pluginId/outside-works { work, subject }`;

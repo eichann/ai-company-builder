@@ -31,7 +31,8 @@
 import {
   CALL_ACTORS, CALL_AUTH_FORMATS, CALL_AUTH_SLOTS, CALL_FAILURE_KINDS, CALL_IDEMPOTENCY_STYLES, CALL_INPUT_CHOICES_MAX, CALL_INPUT_CHOICE_LENGTH_MAX, CALL_INPUT_KINDS, CALL_NATURES, CALL_RESULT_STATES,
   CALL_SIGNATURE_SCHEMES, DATA_CLASSES, EVENT_FIELD_KINDS, KEEP_RULES, ROLE_WHO_PREFIX, STANDARD_WEBHOOK_HEADERS,
-  type CallInputKind, type CallUse, type EventUse, type WorkUse, type PluginCall, type PluginCallInput, type PluginCallListing, type PluginCallRequest, type PluginCalling, type PluginCursor,
+  WORK_CONTEXT_LIMITS_MAX, WORK_CONTEXT_MAX, WORK_CONTEXT_PARTS, WORK_CONTEXT_SOURCES_MAX, WORK_READ_SOURCE,
+  type CallInputKind, type CallUse, type EventUse, type WorkContextSource, type WorkContextUse, type WorkUse, type PluginCall, type PluginCallInput, type PluginCallListing, type PluginCallRequest, type PluginCalling, type PluginCursor,
   type PluginDataField, type PluginEvent, type PluginManifest, type PluginPoll, type PluginReturn,
 } from './plugin-declaration'
 import { EXTERNAL_NAME_RE, checkPluginPathTemplate, isStr, strList, unknownKeys } from './plugin-declaration-rules'
@@ -502,7 +503,7 @@ export function parseWorkUses(v: YamlValue | undefined, err: Err): Record<string
     const where = `仕事「${name}」`
     if (!ONTOLOGY_NAME_RE.test(name)) { err(`${where}: 名前は英小文字・数字・_ で書いてください`); continue }
     if (!isYamlMap(w)) { err(`${where}は { label, subject, read, version, write, version_input, stale } の形で書いてください`); continue }
-    unknownKeys(`${where}: `, w, ['label', 'subject', 'read', 'version', 'write', 'version_input', 'stale', 'start_on', 'procedure'], err)
+    unknownKeys(`${where}: `, w, ['label', 'subject', 'read', 'version', 'write', 'version_input', 'stale', 'start_on', 'procedure', 'whose', 'context', 'limits'], err)
     if (!isStr(w.label) || w.label.length > 60 || /[\n\r]/.test(w.label)) { err(`${where}の label は1行の言葉（60文字まで）です`); continue }
     const names = { subject: w.subject, read: w.read, version: w.version, write: w.write, version_input: w.version_input }
     const bad = Object.entries(names).filter(([k, n]) => typeof n !== 'string' || !(k === 'read' || k === 'write' ? ONTOLOGY_NAME_RE : FIELD_NAME_RE).test(n))
@@ -519,11 +520,113 @@ export function parseWorkUses(v: YamlValue | undefined, err: Err): Record<string
     if (w.procedure !== undefined && (typeof w.procedure !== 'string' || !STEP_FILE_RE.test(w.procedure))) {
       err(`${where}の procedure は、包みの中の steps/<名前>.md です`); continue
     }
+    const around = parseWorkAround(where, w, err)
+    if (!around) continue
     out[name] = {
       label: w.label as string, subject: w.subject as string, read: w.read as string, version: w.version as string,
       write: w.write as string, versionInput: w.version_input as string, stale: { regenerate, stop }, startOn,
       ...(typeof w.procedure === 'string' ? { procedure: w.procedure } : {}),
+      ...around,
     }
+  }
+  return out
+}
+
+/** Context names that would read as something else: the work's own read (a source) and its person. */
+const WORK_CONTEXT_RESERVED: readonly string[] = [WORK_READ_SOURCE, 'whose']
+
+/**
+ * A kind of work's `whose`, `context` and `limits` (memo 「外から届いた仕事に相手を固定した読む道具」 §3–§4), by names
+ * and numbers only; `combineUse` checks them against the connector (`plugin-work-context.ts`). Null when written wrong.
+ * What is settled here: which of the three kinds each read is, that a person's read names its `owner` and the work
+ * names `whose`, that `id_from` takes one hop (the work's read or a `whose` read, never a `from` or subject-less one),
+ * and that `limits` stay within the core's maxima.
+ */
+function parseWorkAround(where: string, w: Raw, err: Err): Pick<WorkUse, 'whose' | 'context' | 'limits'> | null {
+  const out: Pick<WorkUse, 'whose' | 'context' | 'limits'> = {}
+  if (w.whose !== undefined) {
+    if (!fieldName(w.whose)) { err(`${where}の whose は、仕事の read が返す項目名です`); return null }
+    out.whose = w.whose
+  }
+  if (w.limits !== undefined) {
+    const limits = parseWorkLimits(where, w.limits, err)
+    if (!limits) return null
+    out.limits = limits
+  }
+  if (w.context === undefined) return out
+  const raw = w.context
+  if (!isYamlMap(raw) || Object.keys(raw).length === 0) { err(`${where}の context は「名前: { label, call, … }」の形で書いてください`); return null }
+  const entries = Object.entries(raw)
+  if (entries.length > WORK_CONTEXT_MAX) { err(`${where}の context は ${WORK_CONTEXT_MAX} 個までです`); return null }
+  // A source of ids is a `whose` read of this work: the one-hop rule needs to know which names are, whatever the order.
+  const whoseNames = new Set(entries.filter(([, c]) => isYamlMap(c) && c.id === 'whose' && c.id_from === undefined).map(([n]) => n))
+  const context: Record<string, WorkContextUse> = {}
+  for (const [name, c] of entries) {
+    const at = `${where}の context「${name}」`
+    if (!ONTOLOGY_NAME_RE.test(name) || WORK_CONTEXT_RESERVED.includes(name)) { err(`${at}: 名前は英小文字で始まる英小文字・数字・_ です（${WORK_CONTEXT_RESERVED.join(' / ')} は使えません）`); return null }
+    if (!isYamlMap(c)) { err(`${at}は { label, call, … } の形で書いてください`); return null }
+    unknownKeys(`${at}: `, c, ['label', 'call', 'part', 'id', 'id_from', 'owner'], err)
+    if (!isStr(c.label) || c.label.length > 60 || /[\n\r]/.test(c.label)) { err(`${at}の label は1行の言葉（60文字まで）です`); return null }
+    if (typeof c.call !== 'string' || !ONTOLOGY_NAME_RE.test(c.call)) { err(`${at}の call は、この業務が使う呼び出しの名前です`); return null }
+    const base = { label: c.label as string, call: c.call }
+    if (c.id !== undefined && c.id_from !== undefined) { err(`${at}: id と id_from は一緒に書けません`); return null }
+    if (c.id === undefined && c.id_from === undefined) {
+      // About nobody: no person's id, so no owner to compare.
+      if (c.owner !== undefined) { err(`${at}: owner は、本人につながる読み（id: whose か id_from）だけに書きます`); return null }
+      const part = c.part === undefined ? null : inList(c.part, WORK_CONTEXT_PARTS) ? c.part : undefined
+      if (part === undefined) { err(`${at}の part は ${WORK_CONTEXT_PARTS.join(' / ')} です`); return null }
+      context[name] = { kind: 'free', ...base, part }
+      continue
+    }
+    // A person's read: the server fills `{id}`, so it is a plain read with nothing else to choose.
+    if (c.part !== undefined) { err(`${at}: 本人につながる読みに part は書けません（read の呼び出しだけです）`); return null }
+    if (!fieldName(c.owner)) { err(`${at}に owner（答えのどの項目がその答えの持ち主か）を書いてください`); return null }
+    if (out.whose === undefined) { err(`${at}: 本人につながる読みには、仕事の whose（だれのことか）が要ります`); return null }
+    if (c.id !== undefined) {
+      if (c.id !== 'whose') { err(`${at}の id は whose だけです（本人の番号はサーバーが入れます）`); return null }
+      context[name] = { kind: 'whose', ...base, owner: c.owner }
+      continue
+    }
+    const list = strList(c.id_from)
+    if (!list || list.length === 0 || list.length > WORK_CONTEXT_SOURCES_MAX || new Set(list).size !== list.length) {
+      err(`${at}の id_from は「read.項目」か「本人そのものを読む名前.項目」の一覧です（重ねずに ${WORK_CONTEXT_SOURCES_MAX} 個まで）`); return null
+    }
+    const idFrom: WorkContextSource[] = []
+    for (const s of list) {
+      const source = parseWorkContextSource(s, whoseNames)
+      if (!source) {
+        err(`${at}の id_from「${s}」: 出どころは、仕事の read（read.項目）か、id: whose の読み（名前.項目）の項目だけです（1段ずつ。並びの中は 名前.並び.項目）`)
+        return null
+      }
+      idFrom.push(source)
+    }
+    context[name] = { kind: 'from', ...base, idFrom, owner: c.owner }
+  }
+  out.context = context
+  return out
+}
+
+/** `<from>.<field>` or `<from>.<list>.<field>`, `<from>` being the work's read or one of its `whose` reads; null otherwise. */
+function parseWorkContextSource(s: string, whoseNames: ReadonlySet<string>): WorkContextSource | null {
+  const parts = s.split('.')
+  if (parts.length < 2 || parts.length > 3 || !parts.every(p => FIELD_NAME_RE.test(p))) return null
+  const [from, ...rest] = parts
+  if (from !== WORK_READ_SOURCE && !whoseNames.has(from)) return null
+  return rest.length === 2 ? { from, list: rest[0], field: rest[1] } : { from, list: null, field: rest[0] }
+}
+
+/** `limits: { reads, chars }`: whole numbers from 1 to the core's maxima; one left out is the maximum. Above it: refused, never clamped. */
+function parseWorkLimits(where: string, v: YamlValue, err: Err): { reads: number; chars: number } | null {
+  if (!isYamlMap(v)) { err(`${where}の limits は { reads, chars } の形で書いてください`); return null }
+  unknownKeys(`${where}の limits: `, v, ['reads', 'chars'], err)
+  const out: { reads: number; chars: number } = { ...WORK_CONTEXT_LIMITS_MAX }
+  for (const k of ['reads', 'chars'] as const) {
+    const n = v[k]
+    if (n === undefined) continue
+    if (typeof n !== 'number' || !Number.isInteger(n) || n < 1 || n > WORK_CONTEXT_LIMITS_MAX[k]) {
+      err(`${where}の limits の ${k} は 1〜${WORK_CONTEXT_LIMITS_MAX[k]} の整数です（本体の最大を超えられません）`); return null
+    }
+    out[k] = n
   }
   return out
 }
