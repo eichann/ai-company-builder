@@ -163,10 +163,10 @@ export function createAiRunService(deps: AiRunDeps) {
    * sent the claim (its X-ACB-Client-Version, kept only when it parses) and the plugins turned
    * on for the company now — read here, never taken from the app.
    */
-  function procedureOf(companyId: string, step: string, appBuild: string | null | undefined, pin: PluginStepProcedurePin | null, job?: AiRunProcedure['job']): AiRunProcedure {
+  function procedureOf(companyId: string, step: string, appBuild: string | null | undefined, pin: PluginStepProcedurePin | null, job?: AiRunProcedure['job'], uses?: AiRunProcedure['uses']): AiRunProcedure {
     const plugins = companyData.forCompany(companyId).plugins.installs()
       .filter(i => i.enabled).map(i => ({ id: i.pluginId, version: i.version })).sort((a, b) => a.id.localeCompare(b.id))
-    return { step, app: parseClientVersion(appBuild)?.raw.slice(0, 120) ?? null, plugins, ...(pin ? { pin } : {}), ...(job ? { job } : {}) }
+    return { step, app: parseClientVersion(appBuild)?.raw.slice(0, 120) ?? null, plugins, ...(pin ? { pin } : {}), ...(job ? { job } : {}), ...(uses ? { uses } : {}) }
   }
 
   /** A subject's in-transaction refusal: thrown to roll the transaction back, then answered. */
@@ -275,13 +275,13 @@ export function createAiRunService(deps: AiRunDeps) {
     const answer = subjects.resolve(member, subject, step)
     const resolved = answer instanceof Promise ? await answer : answer
     if (!resolved.ok) return resolved
-    const { pin, job } = resolved.value
+    const { pin, job, uses } = resolved.value
 
     const r = repo(member.companyId)
     const nowMs = clock.nowMs()
     const at = nowIso(nowMs)
     const expires = nowIso(nowMs + AI_RUN_CLAIM_TTL_MS)
-    const versions = { ...reported, procedure: JSON.stringify(procedureOf(member.companyId, step, appBuild, pin, job)) }
+    const versions = { ...reported, procedure: JSON.stringify(procedureOf(member.companyId, step, appBuild, pin, job, uses)) }
     const taken = (run: AiRunRow) => {
       const refused = subjects.claimed?.(member, liveRun(run), subject) ?? null
       if (refused) throw new SubjectRefused(refused)

@@ -16,6 +16,7 @@
  *     POST /outside-works/:workId/close                         「片付け」 a stopped work (its responsible member or an owner / admin)
  *   recordsAiOutsideWorksRoute (record token, /api/records-ai/outside-works): the responsible member's AI
  *     POST /:workId/read     (a read token is enough) the work's own subject; the server fills `{id}`
+ *     POST /:workId/context/:name  (a read token, the work's own run only) { id?, input?, cursor? } — a read around it
  *     POST /:workId/write    (an act token) { input } — the server fills the subject and the version read
  */
 import { Hono } from 'hono'
@@ -74,6 +75,12 @@ export const recordsAiOutsideWorksRoute = new Hono<RecordTokenEnv>()
 recordsAiOutsideWorksRoute.post('/:workId/read', aiReads, async (c) => {
   const h = c.var.holder
   return answer(c, await outsideWorks.read(h.member, aiActor(h), c.req.param('workId')))
+})
+
+// A read around the work its kind declares (outside-works.md "Reads around a work"): only from the work's own run.
+recordsAiOutsideWorksRoute.post('/:workId/context/:name', aiReads, serviceBody, async (c) => {
+  const h = c.var.holder
+  return answer(c, await outsideWorks.context(h.member, aiActor(h), c.req.param('workId'), c.req.param('name'), c.var.body))
 })
 
 recordsAiOutsideWorksRoute.post('/:workId/write', aiActs, serviceBody, async (c) => {

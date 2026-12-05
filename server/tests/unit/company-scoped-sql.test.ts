@@ -238,6 +238,8 @@ const HANDLE_TABLES: Record<string, string[]> = {
   outside_poll_runs: ['adapters/sqlite/webhooks.ts'],
   outside_work_writes: ['adapters/sqlite/outside-works.ts'],
   outside_work_routes: ['adapters/sqlite/outside-works.ts'],
+  // The ids a work's later reads may take (outside-works.md "Reads around a work").
+  outside_work_context_ids: ['adapters/sqlite/outside-works.ts'],
   // lane C ▲
 }
 /** Handle repository factories (each bound to one company): only the handle source builds them. */

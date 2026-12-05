@@ -68,6 +68,11 @@ export interface DeclaredCall {
   /** Told right before each attempt goes out: what the access log needs (a call refused before this reached nobody). */
   onSend?: () => void
   /**
+   * Asked synchronously right before each attempt goes out — after the key was revealed, with no await in between
+   * (outside-works.md "Reads around a work": a work stopped while the key was awaited sends nothing). Non-null: not sent.
+   */
+  lastCheck?: () => string | null
+  /**
    * A write (a declared `act`): sent once, never retried here (a lost answer is `unknown`), with this key in
    * `Idempotency-Key` — decided and stored by the caller before the first send.
    */
@@ -207,6 +212,7 @@ export function createPluginConnector(deps: PluginConnectorDeps) {
   async function attempts(companyId: string, plugin: ActivePlugin, r: {
     method: string; path: string; isRead: boolean; isSearch: boolean; perMinute: number | null; body: unknown
     credential: { header: string; value: (key: string) => string }; headers: Record<string, string>; errorCodes: boolean; onSend?: () => void
+    lastCheck?: () => string | null
   }, precheck: () => Promise<string | null>): Promise<ConnectorResult> {
     const { method, path, isRead, credential } = r
     const body = r.body === undefined ? null : new TextEncoder().encode(JSON.stringify(r.body))
@@ -219,6 +225,9 @@ export function createPluginConnector(deps: PluginConnectorDeps) {
       if (stop) return { ok: false, kind: 'not-sent', reason: stop }
       const key = await deps.reveal(companyId, plugin.keyId)
       if (!key) return { ok: false, kind: 'not-sent', reason: 'no-key' }
+      // From here to the send, no await: what the caller checks last holds when the request leaves.
+      const late = r.lastCheck?.() ?? null
+      if (late) return { ok: false, kind: 'not-sent', reason: late }
       const headers: Record<string, string> = { accept: 'application/json', ...r.headers, [credential.header]: credential.value(key), 'accept-encoding': 'identity' }
       if (body) { headers['content-type'] = 'application/json'; headers['content-length'] = String(body.byteLength) }
       const controller = new AbortController()
@@ -300,6 +309,7 @@ export function createPluginConnector(deps: PluginConnectorDeps) {
       return attempts(companyId, plugin, {
         method: call.method, path, isRead: call.idempotencyKey === undefined, isSearch: false, perMinute: limits?.perMinute ?? null, body: call.body,
         credential: { header: auth.header.toLowerCase(), value: key => (auth.format === 'bearer' ? `Bearer ${key}` : key) }, headers, errorCodes: true, onSend: call.onSend,
+        lastCheck: call.lastCheck,
       }, precheck)
     },
   }

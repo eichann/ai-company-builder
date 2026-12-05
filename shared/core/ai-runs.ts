@@ -135,6 +135,11 @@ export interface AiRunProcedure {
   pin?: PluginStepProcedurePin
   /** A PC job's run (B PR 5a): the job's version it runs, pinned by its approval (its procedure is in that version). */
   job?: { id: string; version: number; fingerprint: string }
+  /**
+   * An outside work's run (outside-works.md "Reads around a work"): the business plugin and its connector it runs on
+   * (`<business>+<connector>` fingerprints), compared before every send and after every answer of the work's reads.
+   */
+  uses?: { pluginId: string; fingerprint: string }
 }
 
 const HEX_ID_RE = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/
@@ -163,12 +168,16 @@ export function parseAiRunProcedure(raw: string | null | undefined): AiRunProced
     const j = v.job as Record<string, unknown> | undefined
     const job = j && typeof j.id === 'string' && Number.isInteger(j.version) && typeof j.fingerprint === 'string'
       ? { id: j.id, version: j.version as number, fingerprint: j.fingerprint } : null
+    const u = v.uses as Record<string, unknown> | undefined
+    const uses = u && typeof u.pluginId === 'string' && u.pluginId.length <= 40 && typeof u.fingerprint === 'string' && u.fingerprint.length > 0 && u.fingerprint.length <= 300
+      ? { pluginId: u.pluginId, fingerprint: u.fingerprint } : null
     return {
       step: v.step,
       app: typeof v.app === 'string' ? v.app : null,
       plugins: v.plugins.filter((p): p is { id: string; version: string } => typeof p?.id === 'string' && typeof p?.version === 'string'),
       ...(pin ? { pin } : {}),
       ...(job ? { job } : {}),
+      ...(uses ? { uses } : {}),
     }
   } catch {
     return null

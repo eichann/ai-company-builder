@@ -18,7 +18,8 @@
  * and their AI read or write it (anyone else: the same 404 as a work that does not exist); owners / admins may look at
  * it and reconcile it. Nothing here names a service.
  */
-import { EXTERNAL_ID_RE, PLUGIN_ID_RE, type PluginManifest, type PluginStepProcedurePin, type PluginWork } from '../../shared/core/plugin-declaration'
+import { EXTERNAL_ID_RE, PLUGIN_ID_RE, WORK_CONTEXT_ANSWER_MAX, WORK_CONTEXT_IDS_MAX, WORK_READ_SOURCE, type PluginManifest, type PluginStepProcedurePin, type PluginWork, type WorkContextUse } from '../../shared/core/plugin-declaration'
+import { contextIdSeen, ownerMatches, workContextIds, workContextLimits, workWhose } from '../../shared/core/plugin-work-context'
 import { canonicalJson } from '../../shared/core/fixed-content'
 import { OUTSIDE_WORK_CANDIDATES_MAX, OUTSIDE_WORK_HANDOVER_DEFAULT_MINUTES, OUTSIDE_WORK_HANDOVER_MAX_MINUTES, OUTSIDE_WORK_HANDOVER_MIN_MINUTES, mayTakeOutsideWork, readBackups } from '../../shared/core/outside-work-handover'
 import { OUTSIDE_WORK_DAILY_CAP_DEFAULT, OUTSIDE_WORK_DAILY_CAP_MAX, OUTSIDE_WORK_DRAFT_WAIT_MS, OUTSIDE_WORK_RUN_LIMIT_MS, OUTSIDE_WORK_RUN_STEP, parseAiRunProcedure } from '../../shared/core/ai-runs'
@@ -35,7 +36,7 @@ import type { Transactions } from '../ports/transactions'
 import { hasFullAccess, type Member } from './access'
 import { notInStep } from './not-in-step'
 import { ok, refuse, type Outcome, type Refusal } from './outcome'
-import type { CallActor, CallActAnswer, PluginCallService } from './plugin-calls'
+import type { CallActor, CallActAnswer, PluginCallService, WorkReadPermit } from './plugin-calls'
 import { notActive, type OperationActor } from './plugin-operation-common'
 import type { PluginOperationService } from './plugin-operations'
 import type { PluginService } from './plugins'
@@ -50,7 +51,7 @@ const KEY_PREFIX = 'acbw_'
 
 /** What a person or the AI sees of a work. Never a body. */
 export type { OutsideWorkRouteView, OutsideWorkView, OutsideWorkWriteShape } from '../../shared/types/outside-works'
-import type { OutsideWorkRouteView, OutsideWorkView, OutsideWorkWriteInput, OutsideWorkWriteShape } from '../../shared/types/outside-works'
+import type { OutsideWorkContextShape, OutsideWorkRouteView, OutsideWorkView, OutsideWorkWriteInput, OutsideWorkWriteShape } from '../../shared/types/outside-works'
 
 export type OutsideWriteAnswer =
   | { outcome: 'drafted'; work: OutsideWorkView }
@@ -82,6 +83,11 @@ export interface OutsideWorkDeps {
   log?: (message: string, err: unknown, context: Record<string, string>) => void
   /** The run core's claim of a work (`aiRuns.claimOutsideWork`; built after this service, so a closure called later). */
   claimRun: (member: Member, body: unknown, appBuild: string | null) => Promise<Outcome<{ run: AiRunView; created: boolean }>>
+  /**
+   * The run core's fence (`aiRuns.writeFence`; a closure called later): the run is still held at the generation the
+   * AI's token carries, its lease live, the whole AI not stopped. Asked before every send of a run's read and after its answer.
+   */
+  runFence: (member: Member, run: { id: string; generation: number }) => Refusal | null
 }
 
 const isObj = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v)
@@ -93,6 +99,11 @@ export const ROUTE_EVENTS_PER_TICK = 50
 const LIST_LIMIT = 100
 /** The stop code of a work whose draft did not come in time (`OUTSIDE_WORK_DRAFT_WAIT_MS`). */
 const DRAFT_WAIT_CODE = 'DRAFT_WAIT_OVER'
+/** Why a work's reads around it stopped for good: its read named another person, or none, after one was known. */
+const WHOSE_CHANGED = 'WHOSE_CHANGED'
+const CONTEXT_BODY_KEYS: readonly string[] = ['id', 'input', 'cursor']
+/** What a read hands the AI, measured for the work's limits: the answer as kept (never stored). */
+const answerChars = (a: PluginCallAnswer) => JSON.stringify({ data: a.data, items: a.items, next: a.next, cite: a.cite }).length
 
 function statusOf(w: OutsideWorkRow): string {
   switch (w.state) {
@@ -315,9 +326,83 @@ export function createOutsideWorks(deps: OutsideWorkDeps) {
       const moved = kept
         ? kept.source !== 'plugin' || kept.pluginId !== installed.pluginId || kept.version !== installed.version || kept.fingerprint !== installed.fingerprint
         : ranOn !== plugin.version || kind.procedure !== undefined
-      if (moved) return refuse('conflict', PROCEDURE_UNAVAILABLE.error, { code: PROCEDURE_UNAVAILABLE.code })
+      // The business plugin and its connector the run first ran on (outside-works.md "Reads around a work"): a
+      // connector chosen meanwhile changes what a call's path and fields mean.
+      const usesMoved = before.uses !== undefined && (before.uses.pluginId !== plugin.pluginId || before.uses.fingerprint !== plugin.fingerprint)
+      if (moved || usesMoved) return refuse('conflict', PROCEDURE_UNAVAILABLE.error, { code: PROCEDURE_UNAVAILABLE.code })
     }
     return ok(kind.procedure === undefined ? null : installed)
+  }
+
+  /** The business plugin and connector (`<business>+<connector>` fingerprints) the work's run runs on; null: a run claimed before 2026-12-05. */
+  function pinnedUses(companyId: string, runId: string): string | null {
+    const run = companyData.forCompany(companyId).aiRuns.byId(runId)
+    return parseAiRunProcedure(run?.procedure ?? null)?.uses?.fingerprint ?? null
+  }
+
+  /** Synchronously (no await): the installs are still the packages and connection `plugin` was built from. */
+  function installsSame(companyId: string, plugin: ActivePlugin): boolean {
+    const repo = companyData.forCompany(companyId).plugins
+    const b = repo.install(plugin.pluginId)
+    const c = repo.install(plugin.connectorId)
+    return !!b && !!c && b.enabled && c.enabled && `${b.fingerprint}+${c.fingerprint}` === plugin.fingerprint && c.connectionId === plugin.connectionId
+  }
+
+  /** The run the AI's token is bound to is still held at the generation the token carries (`aiRuns.writeFence`). */
+  function runHeld(member: Member, actor: CallActor): boolean {
+    return actor.kind === 'ai' && !!actor.runId && typeof actor.runGeneration === 'number'
+      && deps.runFence(member, { id: actor.runId, generation: actor.runGeneration }) === null
+  }
+
+  /**
+   * The work's own checks, synchronous (memo §5-2 steps 2–3, 8, 9): asked before every send, right before the request
+   * leaves (after the key) and after the answer. `at.whose` (the reads around it): the person known when it began,
+   * and the reads not stopped since. `pinned`: the run's plugins (null: none to compare). Null: nothing moved.
+   */
+  function workMoved(member: Member, actor: CallActor, at: { id: string; attempt: number; generation: number; whose?: string | null }, plugin: ActivePlugin, pinned: string | null): string | null {
+    const w = companyData.forCompany(member.companyId).outsideWorks.work(at.id)
+    if (!w || w.state !== 'open' || w.attempt !== at.attempt || w.responsibleUserId !== member.userId || w.connectionId !== plugin.connectionId) return 'work-moved'
+    if ((w.contextGeneration ?? 0) !== at.generation) return 'generation-moved'
+    if (at.whose !== undefined && (w.contextStop || (w.whoseRef ?? null) !== at.whose)) return 'whose-changed'
+    if (draftWaitOver(w)) return 'draft-wait-over'
+    if (pinned !== null && (pinned !== plugin.fingerprint || !installsSame(member.companyId, plugin))) return 'plugin-changed'
+    if (actor.kind === 'ai' && actor.runId) {
+      if (!ownRun(member, actor, w.id) || overdue(member.companyId, actor.runId) || !runHeld(member, actor)) return 'run-moved'
+    }
+    return null
+  }
+
+  /** Reads of one work at a time (its read and the reads around it), in this process (one server process, as `inFlight`). */
+  const reading = new Set<string>()
+  const CONTEXT_BUSY = () => refuse('conflict', 'この仕事のほかの読み込みが終わってから読んでください', { code: 'CONTEXT_BUSY' })
+  const CONTEXT_LIMIT = () => refuse('rate-limited', 'この仕事で読める回数・量の上限に来ました。手元の情報で下書きを書くか、人に回してください', { code: 'CONTEXT_LIMIT' })
+  const PLUGIN_MOVED = () => refuse('conflict', PROCEDURE_UNAVAILABLE.error, { code: PROCEDURE_UNAVAILABLE.code })
+
+  /**
+   * The reads around a kind of work as its AI's tools are built from them (the claim's answer), from the declaration the
+   * run is pinned to — never from an outside answer. A person's read takes nothing (`whose`) or one id (`from`); a read
+   * about nobody its declared inputs.
+   */
+  function contextShapeOf(kind: PluginWork, manifest: PluginManifest): OutsideWorkContextShape[] | null {
+    if (!kind.context) return null
+    const out: OutsideWorkContextShape[] = []
+    for (const [name, use] of Object.entries(kind.context)) {
+      if (use.kind !== 'free') { out.push({ name, label: use.label, kind: use.kind, inputs: [], cursor: false }); continue }
+      const call = own(manifest.calls, use.call)
+      const listing = call?.kind === 'document' && (use.part === 'list' || use.part === 'search') ? call[use.part] ?? null : null
+      const request = call?.kind === 'read' ? call : call?.kind === 'document' && use.part === 'page' ? call.page : listing
+      if (!request) return null
+      out.push({
+        name, label: use.label, kind: 'free', cursor: listing?.cursor != null,
+        inputs: Object.entries(request.inputs).map(([n, rule]) => ({
+          name: n, label: rule.label, kind: rule.kind, required: rule.required,
+          ...(rule.kind === 'text' && rule.choices ? { choices: [...rule.choices] } : {}),
+          ...(rule.kind === 'number' && rule.min !== undefined ? { min: rule.min } : {}),
+          ...(rule.kind === 'number' && rule.max !== undefined ? { max: rule.max } : {}),
+        })),
+      })
+    }
+    return out
   }
 
   /**
@@ -405,7 +490,7 @@ export function createOutsideWorks(deps: OutsideWorkDeps) {
         return TIME_LIMIT()
       }
       const pin = procedurePin(member.companyId, subject.id, found.kind, found.plugin)
-      return pin.ok ? ok({ pin: pin.value }) : pin
+      return pin.ok ? ok({ pin: pin.value, uses: { pluginId: found.plugin.pluginId, fingerprint: found.plugin.fingerprint } }) : pin
     },
     claiming(member, subject) {
       // First in the claim's transaction (the handover): a work another member took meanwhile is not theirs — the same
@@ -453,7 +538,8 @@ export function createOutsideWorks(deps: OutsideWorkDeps) {
         return notInStep()
       }
       if ((AI_TURN_BASE_ROUTES as readonly string[]).includes(route)) return null
-      const own = (route === 'POST /outside-works/:workId/read' || route === 'POST /outside-works/:workId/write') && params.workId === run.subject.id
+      const own = (route === 'POST /outside-works/:workId/read' || route === 'POST /outside-works/:workId/write' || route === 'POST /outside-works/:workId/context/:name')
+        && params.workId === run.subject.id
       if (!own) return notInStep()
       const w = companyData.forCompany(member.companyId).outsideWorks.work(run.subject.id)
       return w && w.responsibleUserId === member.userId ? null : notInStep()
@@ -480,6 +566,29 @@ export function createOutsideWorks(deps: OutsideWorkDeps) {
   const inFlight = new Set<string>()
 
   const fresh = (companyId: string, id: string) => companyData.forCompany(companyId).outsideWorks.work(id) as OutsideWorkRow
+
+  /**
+   * After the work's read (memo §5-3, owner decision D5), in one transaction: whose work it is is taken from the answer
+   * once; an answer naming another person, or none, after one was known stops the reads around it for good
+   * (`context_stop`, the ids gone — never undone by a later read or a restart); otherwise the ids the declaration's
+   * `id_from` names in this answer are remembered under the read's generation. Only while that generation is current.
+   */
+  function settleWhose(companyId: string, w: OutsideWorkRow, kind: PluginWork, generation: number, data: Record<string, unknown>): void {
+    const store = companyData.forCompany(companyId).outsideWorks
+    transactions.run(() => {
+      const now = store.work(w.id)
+      if (!now || now.state !== 'open' || now.attempt !== w.attempt || (now.contextGeneration ?? 0) !== generation || now.contextStop) return
+      const named = workWhose(kind, data as Parameters<typeof workWhose>[1])
+      const known = now.whoseRef ?? null
+      if (known === null) {
+        if (named === null || !store.setWhose(w.id, generation, named)) return
+      } else if (named !== known) {
+        store.stopContext(w.id, WHOSE_CHANGED)
+        return
+      }
+      store.addContextIds(w.id, generation, workContextIds(kind, WORK_READ_SOURCE, data as Parameters<typeof workContextIds>[2], known ?? named), WORK_CONTEXT_IDS_MAX)
+    })
+  }
 
   return {
     /** A person starts a work about one subject (later: an event starts it). They must be allowed the read call. */
@@ -521,7 +630,7 @@ export function createOutsideWorks(deps: OutsideWorkDeps) {
      * `POST /outside-work-claims`: the run core's claim, answered with the write's inputs the app builds the AI's tool
      * from. Left out when they cannot be read now: the app then starts nothing and gives the run back for later.
      */
-    async claim(member: Member, body: unknown, appBuild: string | null): Promise<Outcome<{ run: AiRunView; created: boolean; write?: OutsideWorkWriteShape; procedureFile?: string }>> {
+    async claim(member: Member, body: unknown, appBuild: string | null): Promise<Outcome<{ run: AiRunView; created: boolean; write?: OutsideWorkWriteShape; procedureFile?: string; context?: OutsideWorkContextShape[] }>> {
       const claimed = await deps.claimRun(member, body, appBuild)
       if (!claimed.ok) return claimed
       const found = await workFor(member, (body as { workId: string }).workId)
@@ -529,7 +638,9 @@ export function createOutsideWorks(deps: OutsideWorkDeps) {
       const shape = writeShapeOf(found.kind, found.plugin.manifest)
       // The procedure's file of the version the run is pinned to (the installed one: a pin of another is refused).
       const procedureFile = claimed.value.run.procedure?.pin ? found.kind.procedure : undefined
-      return ok({ ...claimed.value, ...(shape ? { write: shape } : {}), ...(procedureFile ? { procedureFile } : {}) })
+      // The reads around it, from the same version (left out when it cannot be read: the app then starts nothing).
+      const context = claimed.value.run.procedure?.uses?.fingerprint === found.plugin.fingerprint ? contextShapeOf(found.kind, found.plugin.manifest) : null
+      return ok({ ...claimed.value, ...(shape ? { write: shape } : {}), ...(procedureFile ? { procedureFile } : {}), ...(context ? { context } : {}) })
     },
 
     /**
@@ -544,20 +655,137 @@ export function createOutsideWorks(deps: OutsideWorkDeps) {
       return shape ? ok(shape) : refuse('conflict', 'この仕事の書き込みは、いまの業務の版にありません', { code: 'WORK_KIND_GONE' })
     },
 
+    /**
+     * Read the work's own subject (the server fills `{id}`), keep the version it returns for the next write, and — for a
+     * kind that declares them — whose work it is and the ids its later reads may take (outside-works.md "Reads around a
+     * work"). From its run: fenced at the run's generation and pinned to the plugins it was claimed on, before every send
+     * and after the answer (a lease lost meanwhile: no answer). A kind with reads around it counts this read too.
+     */
     async read(member: Member, actor: CallActor, workId: string): Promise<Outcome<{ answer: PluginCallAnswer; work: OutsideWorkView }>> {
       const found = await workFor(member, workId)
       if (!found.ok) return found.refusal
-      const { w, kind } = found
+      const { w, kind, plugin } = found
       const handed = handedRefusal(member, actor, w)
       if (handed) return handed
       if (w.state !== 'open') return refuse('conflict', statusOf(w), { code: 'WORK_NOT_OPEN', state: w.state })
-      const read = await calls.read(member, actor, w.pluginId, kind.read, { input: { id: w.subject } }, true, ownRun(member, actor, w.id))
-      if (!read.ok) return read
-      const version = read.value.outcome === 'ok' && isObj(read.value.data) ? read.value.data[kind.version] : undefined
-      if (typeof version === 'string' && EXTERNAL_ID_RE.test(version)) {
-        companyData.forCompany(member.companyId).outsideWorks.setSeenVersion(w.id, w.attempt, version, clock.now())
+      const store = companyData.forCompany(member.companyId).outsideWorks
+      const run = ownRun(member, actor, w.id)
+      const pinned = run && actor.runId ? pinnedUses(member.companyId, actor.runId) : null
+      if (run && !runHeld(member, actor)) return notInStep()
+      if (pinned !== null && pinned !== plugin.fingerprint) return PLUGIN_MOVED()
+      // A kind with reads around it: one read at a time, counted against its limits (a kind without: as before).
+      const tracked = kind.context !== undefined
+      const busyKey = `${member.companyId}|${w.id}`
+      if (tracked && reading.has(busyKey)) return CONTEXT_BUSY()
+      if (tracked && !store.reserveRead(w.id, workContextLimits(kind))) return CONTEXT_LIMIT()
+      if (tracked) reading.add(busyKey)
+      try {
+        // The read starts: ids an earlier read left are never taken again (a failed read leaves none either).
+        const generation = kind.whose !== undefined || tracked ? store.nextContextGeneration(w.id) ?? 0 : (w.contextGeneration ?? 0)
+        const at = { id: w.id, attempt: w.attempt, generation }
+        const permit: WorkReadPermit = { personLinked: false, dropSensitive: false, check: () => (run ? workMoved(member, actor, at, plugin, pinned) : null), sent: { value: false } }
+        const read = await calls.read(member, actor, w.pluginId, kind.read, { input: { id: w.subject } }, true, run, permit)
+        if (tracked && !permit.sent.value) store.refundRead(w.id)
+        if (!read.ok) return read
+        if (tracked) store.addChars(w.id, answerChars(read.value))
+        if (run) {
+          // After the answer: the plugins first (an await), then one synchronous stretch to the end.
+          const now = pinned !== null ? await plugins.active(member.companyId, w.pluginId) : null
+          if (now && (!now.ok || now.plugin.fingerprint !== pinned)) return PLUGIN_MOVED()
+          const moved = workMoved(member, actor, at, plugin, pinned)
+          if (moved === 'plugin-changed') return PLUGIN_MOVED()
+          if (moved) return refuse('conflict', 'この仕事の実行が先に進んだため、読んだ答えは渡せません', { code: 'WORK_MOVED', reason: moved })
+        }
+        const data = read.value.outcome === 'ok' && isObj(read.value.data) ? read.value.data : null
+        const version = data ? data[kind.version] : undefined
+        if (typeof version === 'string' && EXTERNAL_ID_RE.test(version)) store.setSeenVersion(w.id, w.attempt, version, clock.now())
+        if (kind.whose !== undefined && data) settleWhose(member.companyId, w, kind, generation, data)
+        return ok({ answer: read.value, work: viewOf(fresh(member.companyId, w.id), labelOf(kind)) })
+      } finally {
+        if (tracked) reading.delete(busyKey)
       }
-      return ok({ answer: read.value, work: viewOf(fresh(member.companyId, w.id), labelOf(kind)) })
+    },
+
+    /**
+     * `POST /outside-works/:workId/context/:name`: one read around the work its kind declares (outside-works.md "Reads
+     * around a work"; memo §5-2), only from the work's own live run. A person's read goes to the work's person — `{id}`
+     * the person (`id: whose`) or an id an earlier answer of this generation showed in that read's declared sources
+     * (`id_from`) — and its answer is handed on only when it is that person's (`owner`); a read about nobody takes its
+     * declared inputs. Counted against the kind's limits; nothing sent when the work, its run or its plugins moved.
+     */
+    async context(member: Member, actor: CallActor, workId: string, name: string, body: unknown): Promise<Outcome<{ answer: PluginCallAnswer }>> {
+      const found = await workFor(member, workId)
+      if (!found.ok) return found.refusal
+      const { w, kind, plugin } = found
+      const handed = handedRefusal(member, actor, w)
+      if (handed) return handed
+      // Only the work's own live run, at the generation its token carries (D2: never a consultation's AI).
+      if (!ownRun(member, actor, w.id) || !actor.runId || !runHeld(member, actor)) return notInStep()
+      const pinned = pinnedUses(member.companyId, actor.runId)
+      if (pinned === null || pinned !== plugin.fingerprint) return PLUGIN_MOVED()
+      if (w.state !== 'open') return refuse('conflict', statusOf(w), { code: 'WORK_NOT_OPEN', state: w.state })
+      if (draftWaitOver(w)) {
+        await giveUp(member.companyId, w.id)
+        return DRAFT_WAIT()
+      }
+      if (!w.seenVersion) return refuse('conflict', '先に問い合わせを読んでください', { code: 'WORK_READ_FIRST' })
+      const use: WorkContextUse | undefined = typeof name === 'string' ? own(kind.context, name) : undefined
+      if (!use) return refuse('not-found', 'この仕事で読めるものではありません', { code: 'CONTEXT_NOT_DECLARED' })
+      const b = body === undefined || body === null ? {} : body
+      if (!isObj(b) || Object.keys(b).some(k => !CONTEXT_BODY_KEYS.includes(k))) return refuse('bad-request', 'Body: { id? , input?, cursor? }', { code: 'CALL_INPUT_INVALID' })
+      const store = companyData.forCompany(member.companyId).outsideWorks
+      const busyKey = `${member.companyId}|${w.id}`
+      if (reading.has(busyKey)) return CONTEXT_BUSY()
+      reading.add(busyKey)
+      try {
+        // Read again after the awaits: from here to the call, one synchronous stretch.
+        const now = store.work(w.id)
+        if (!now || now.state !== 'open' || now.attempt !== w.attempt) return refuse('conflict', 'この仕事はもう進められません', { code: 'WORK_NOT_OPEN' })
+        if (now.contextStop) return refuse('conflict', 'この仕事の本人が変わったため、周りは読めません。人に回してください', { code: 'CONTEXT_WHOSE_CHANGED' })
+        const whose = now.whoseRef ?? null
+        const generation = now.contextGeneration ?? 0
+        let request: { input: Record<string, unknown>; part?: string; cursor?: unknown }
+        if (use.kind === 'free') {
+          if (b.id !== undefined) return refuse('bad-request', '番号は input に入れてください', { code: 'CALL_INPUT_INVALID' })
+          request = { input: (b.input ?? {}) as Record<string, unknown>, ...(use.part ? { part: use.part } : {}), ...(b.cursor !== undefined ? { cursor: b.cursor } : {}) }
+        } else {
+          if (whose === null) return refuse('conflict', 'この仕事では、本人が確かめられていないため読めません', { code: 'CONTEXT_NO_SUBJECT' })
+          if (b.input !== undefined || b.cursor !== undefined || (use.kind === 'whose' && b.id !== undefined)) {
+            return refuse('bad-request', 'だれの情報を読むかはサーバーが入れます', { code: 'WORK_INPUT_PINNED' })
+          }
+          if (use.kind === 'whose') request = { input: { id: whose } }
+          else {
+            if (typeof b.id !== 'string') return refuse('bad-request', 'id が要ります', { code: 'CALL_INPUT_INVALID' })
+            // Only an id seen in this very read's declared sources, of this generation and person (which ids would do is never said).
+            if (!contextIdSeen(kind, name, b.id, store.contextIds(w.id, generation))) return refuse('forbidden', 'この番号は、この仕事で読んだ答えに出てきていません', { code: 'CONTEXT_ID_NOT_SEEN' })
+            request = { input: { id: b.id } }
+          }
+        }
+        if (!store.reserveRead(w.id, workContextLimits(kind))) return CONTEXT_LIMIT()
+        const at = { id: w.id, attempt: w.attempt, generation, whose }
+        const permit: WorkReadPermit = { personLinked: use.kind !== 'free', dropSensitive: true, check: () => workMoved(member, actor, at, plugin, pinned), sent: { value: false } }
+        const read = await calls.read(member, actor, w.pluginId, use.call, request, false, true, permit)
+        if (!permit.sent.value) store.refundRead(w.id)
+        if (!read.ok) return read
+        const chars = answerChars(read.value)
+        store.addChars(w.id, chars)
+        // After the answer: the plugins first (an await), then one synchronous stretch to the end.
+        const active = await plugins.active(member.companyId, w.pluginId)
+        if (!active.ok || active.plugin.fingerprint !== pinned) return PLUGIN_MOVED()
+        const moved = workMoved(member, actor, at, plugin, pinned)
+        if (moved === 'plugin-changed') return PLUGIN_MOVED()
+        if (moved) return refuse('conflict', 'この仕事が先に進んだため、読んだ答えは渡せません', { code: 'CONTEXT_MOVED', reason: moved })
+        if (read.value.outcome !== 'ok') return ok({ answer: read.value })
+        if (chars > WORK_CONTEXT_ANSWER_MAX) return refuse('too-large', '読んだ答えが大きすぎるため渡せません', { code: 'CONTEXT_TOO_LARGE' })
+        const data = isObj(read.value.data) ? read.value.data : null
+        if (use.kind !== 'free' && !ownerMatches(use, data, whose)) {
+          return refuse('conflict', '読んだ答えが、この仕事の本人のものではありません。人に回してください', { code: 'CONTEXT_OWNER_MISMATCH' })
+        }
+        if (use.kind === 'whose') store.addContextIds(w.id, generation, workContextIds(kind, name, data, whose), WORK_CONTEXT_IDS_MAX)
+        return ok({ answer: read.value })
+      } finally {
+        reading.delete(busyKey)
+      }
     },
 
     /**
@@ -817,6 +1045,8 @@ export function createOutsideWorks(deps: OutsideWorkDeps) {
         if (active.plugin.connectionId !== w.connectionId) { settleAsUnknown(companyId, w, last.id, 'connection-changed'); continue }
         try { await settleUnknown(companyId, w, last.id) } catch (err) { log?.('Outside work: a late pending write could not be looked up', err, { company: companyId, work: w.id }) }
       }
+      // Ids remembered for works no longer open or of an older generation (a second layer: the triggers remove them).
+      store.pruneContextIds()
       let made = 0
       for (const listed of store.routes()) {
         if (!listed.enabled) continue

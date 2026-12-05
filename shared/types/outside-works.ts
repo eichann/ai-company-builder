@@ -66,6 +66,27 @@ export interface OutsideWorkWriteInput {
 /** The write's inputs, in the claim's answer: the app builds the AI's write tool from them. */
 export interface OutsideWorkWriteShape { inputs: OutsideWorkWriteInput[] }
 
+/** One declared input of a read about nobody (a manual's search word, a page's number), as its AI tool takes it. */
+export interface OutsideWorkContextInput extends Omit<OutsideWorkWriteInput, 'kind'> {
+  kind: 'id' | 'text' | 'number' | 'boolean' | 'date'
+}
+
+/**
+ * One read around a work (outside-works.md "Reads around a work"), in the claim's answer (`context`, absent from an
+ * older server and for a kind without any): the app builds one AI tool per name, from the declaration the run is
+ * pinned to (never from an outside answer). `POST /api/records-ai/outside-works/:workId/context/:name` reads it:
+ * - `whose`: the work's person — no input (the server fills `{id}`);
+ * - `from`: `{ id }` only, an id an earlier answer of the work showed (the server checks it was);
+ * - `free`: about nobody — `{ input }` of `inputs` (a page's number as `input.id`), `cursor` on a list that has one.
+ */
+export interface OutsideWorkContextShape {
+  name: string
+  label: string
+  kind: 'whose' | 'from' | 'free'
+  inputs: OutsideWorkContextInput[]
+  cursor: boolean
+}
+
 /** Who the works of a kind's events go to, as an owner / admin sees it. */
 export interface OutsideWorkRouteView {
   pluginId: string

@@ -877,6 +877,7 @@ const MATRIX: Row[] = [
   r('POST /api/companies/:companyId/outside-works/:workId/close', w => ({ path: `${C(w)}/outside-works/nosuch/close` }), [404, 404, 404, 404, 404, 401]),
   r('POST /api/companies/:companyId/outside-works/:workId/reconcile', w => ({ path: `${C(w)}/outside-works/nosuch/reconcile` }), [404, 404, 404, 404, 404, 401]),
   r('POST /api/records-ai/outside-works/:workId/read', () => ({ path: '/api/records-ai/outside-works/nosuch/read' }), [401, 401, 401, 401, 401, 401], 'a session is not a record token'),
+  r('POST /api/records-ai/outside-works/:workId/context/:name', () => ({ path: '/api/records-ai/outside-works/nosuch/context/person', body: {} }), [401, 401, 401, 401, 401, 401], 'a session is not a record token'),
   r('POST /api/records-ai/outside-works/:workId/write', () => ({ path: '/api/records-ai/outside-works/nosuch/write', body: {} }), [401, 401, 401, 401, 401, 401], 'a session is not a record token'),
   // lane C ▲
 ]
@@ -1192,6 +1193,7 @@ const NOT_OBJECT_IDS: Record<string, string> = {
   // lane C ▼
   'POST /api/records-ai/outside-works/:workId/read': 'the AI\'s routes: the company comes from the record token, never from the URL (outside-works.test.ts: another member\'s or company\'s work is not found)',
   'POST /api/records-ai/outside-works/:workId/write': 'the AI\'s routes: the company comes from the record token, never from the URL (outside-works.test.ts)',
+  'POST /api/records-ai/outside-works/:workId/context/:name': 'the AI\'s routes: the company comes from the record token, never from the URL (outside-work-context.test.ts: another company\'s member finds no work)',
   // lane C ▲
 }
 

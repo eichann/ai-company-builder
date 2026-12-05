@@ -38,6 +38,8 @@ export interface OperationActor {
   proposedBy?: 'ai' | null
   /** For the AI: the execution run its token is bound to (S10b; from the token). */
   runId?: string | null
+  /** For the AI: the run's generation its token was issued for (from the token): a run claimed again since is fenced. */
+  runGeneration?: number | null
   /** For a person: the plugin screen the call came through (the bridge, plan 4b B6; never a body). */
   via?: LedgerVia | null
 }

@@ -495,8 +495,11 @@ GET  /api/companies/:companyId/plugins/:pluginId/access-log    owner / admin
   `ai_runs.conversation_id`) → the one answer `NOT_IN_STEP`, and `aiTools` lists no call for either. **One exception
   (owner decision, outside works)**: the run of an event-started outside work on its responsible member's PC reads that
   work's own subject and writes its one draft through the work's routes (`outside-works.md` "The responsible member's
-  PC": `ownRun` — that work's own run, running, its lease live — and the run's token scoped to those two routes); no other
-  call, work or run. A member's own consultation reads as `who`
+  PC": `ownRun` — that work's own run, running, its lease live — and the run's token scoped to those routes); no other
+  call, work or run. **Within it** (owner decision D2, 2026-12-05; `outside-works.md` "Reading around a work"): the reads
+  around the work its kind declares (`context`), and a read about the work's person there passes a `who` without `ai`
+  when the member passes it as a person — through a `WorkReadPermit` only `outside-works.ts` makes; a consultation's AI
+  reads exactly as before. A member's own consultation reads as `who`
   allows; a consultation of a business plugin's step only when the step is `start: person`, has
   `plugin_operations` and its plugin declared the call (`stepAllowsCall`, which the tool list asks too).
   Narrower than an operation's gate on purpose.
@@ -548,7 +551,7 @@ GET  /api/companies/:companyId/plugins/:pluginId/access-log    owner / admin
 - **`plugin_access_log`** (company handle): one line per read that went out (`onSend`), however it ended — a
   read stopped before its next attempt too (`status: stopped`); nothing went out, no line. Member, actor kind,
   the AI's conversation and run (a person's row keeps none: their app's conversation id is self-reported), call, `refs` `{ input, returned, more }`: the plain id inputs (`kind: id`, `class:
-  normal`), and the ids handed back (`pointersOf`: each `keep: pointer`, not sensitive, plain-id value, ≤ 200,
+  normal`), and the ids handed back (`pointersOf` over a list's entries or a single answer: each `keep: pointer`, not sensitive, plain-id value, ≤ 200,
   `more` past that) — so it answers who read whom; never a search word, an answer or a key. Written before the
   answer is handed back: a read that cannot be logged is not shown. Append-only: triggers refuse UPDATE, and
   DELETE of a row under a year old while its company exists (archiving a company still cascades). Rows go
