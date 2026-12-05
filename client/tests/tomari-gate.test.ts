@@ -40,7 +40,7 @@ function world(role: TomariGateRole | null | 'fails', tomariOn: boolean, user: s
     userId: () => user,
   })
   const store = createTomariStore({ dir: () => path.join(root, 'tomari'), userId: () => user, session: () => 'c', log: { warn: () => {} } })
-  const session = createTomariSession({ store, userId: () => user, shown: c => gate.shown(c) })
+  const session = createTomariSession({ store, userId: () => user, shown: c => gate.answer(c) })
   return { gate, session, asked: () => asked }
 }
 
@@ -120,8 +120,35 @@ test('the role is the server\'s answer for this company, with the member\'s sess
   assert.equal(await companyRoleFromServer('https://acb.example', ['s=1'], 'co3', fetchImpl), null)
   assert.deepEqual(asked, ['s=1', 's=1', 's=1'])
   assert.equal(await companyRoleFromServer('https://acb.example', [], 'co2', fetchImpl), null, 'signed out: nothing asked')
-  const refused = (async () => ({ ok: false, json: async () => answer })) as unknown as typeof fetch
-  assert.equal(await companyRoleFromServer('https://acb.example', ['s=1'], 'co2', refused), null)
+  // Refused or a server error: not read (the gate's 'unknown', asked again), not 「not in the company」.
+  const refused = (async () => ({ ok: false, status: 503, json: async () => answer })) as unknown as typeof fetch
+  await assert.rejects(companyRoleFromServer('https://acb.example', ['s=1'], 'co2', refused))
+})
+
+test('a role not read now is told from a definite no: the screen asks `tomari:open` again only after the former', async () => {
+  // 0.7.10: the first read at startup timed out, the answer was a plain 「not shown」, and nothing asked again.
+  for (const [role, on, user, reason] of [
+    ['fails', true, 'user_a', 'unknown'], // offline, the timeout, a server error
+    [null, true, 'user_a', 'not-shown'], // the server answered: not in the company
+    ['fails', false, 'user_a', 'not-shown'], // 「とまりを使う」 off: never asked, a definite no
+    ['owner', true, null, 'signed-out'],
+  ] as const) {
+    const w = world(role, on, user)
+    const opened = await w.session.open('co1')
+    assert.deepEqual(opened, { offered: false, reason }, `${role} / ${on} / ${user}`)
+    assert.equal(await w.gate.shown('co1'), false, 'still not shown')
+  }
+  // A read dropped by a sign-in under it is not known either.
+  let release: (role: TomariGateRole | null) => void = () => {}
+  const gate = createTomariGate({ role: () => new Promise(resolve => { release = resolve }), tomariOn: () => true, userId: () => 'user_a' })
+  const pending = gate.answer('co1')
+  gate.forget()
+  release('owner')
+  assert.equal(await pending, 'unknown')
+  // Turned off while the role was read: a definite no, whatever the read said.
+  let on = true
+  const off = createTomariGate({ role: async () => { on = false; throw new Error('offline') }, tomariOn: () => on, userId: () => 'user_a' })
+  assert.equal(await off.answer('co1'), false)
 })
 
 /** The gate as main.ts builds it, with a server that counts `GET /api/companies` and answers each user's roles. */

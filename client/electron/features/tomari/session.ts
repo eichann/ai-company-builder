@@ -36,8 +36,11 @@ export interface TomariSessionDeps {
   store: TomariStore
   /** The signed-in member (services/session.ts); null = nobody. */
   userId: () => string | null
-  /** Who sees とまり (`gate.ts`: a member of the company with 「とまりを使う」 on). Absent = nobody. */
-  shown?: (companyId: string) => Promise<boolean>
+  /**
+   * Who sees とまり (`gate.ts` `answer`: a member of the company with 「とまりを使う」 on; 'unknown' = the role could not be
+   * read now, still not shown). Absent = nobody.
+   */
+  shown?: (companyId: string) => Promise<boolean | 'unknown'>
   /** Why the member's agent cannot run とまり now (T5's `tomariAgentRefusal`), or null. */
   agentRefusal?: () => string | null
   /** The member's 「とまりが覚え直すまでの長さ」 for a turn with this agent (T14's `forTurn`). Absent = the agent's default. */
@@ -138,7 +141,10 @@ export function createTomariSession(deps: TomariSessionDeps) {
       const userId = deps.userId()
       if (!userId || !deps.store.forSignedIn(companyId)) return { offered: false, reason: 'signed-out' }
       // The one gate: anyone else gets no id, so no turn of theirs is ever とまり's.
-      if (!deps.shown || !(await deps.shown(companyId).catch(() => false))) return { offered: false, reason: 'not-shown' }
+      const shown = deps.shown ? await deps.shown(companyId).catch(() => 'unknown' as const) : false
+      // Not known now (the role read failed or timed out): still no id, and the screen asks again (`tomariOpenMayAskAgain`).
+      if (shown === 'unknown') return { offered: false, reason: 'unknown' }
+      if (shown !== true) return { offered: false, reason: 'not-shown' }
       if (deps.agentRefusal?.()) return { offered: false, reason: 'agent' }
       // The sign-in may have changed while the gate was asked.
       if (deps.userId() !== userId) return { offered: false, reason: 'signed-out' }
