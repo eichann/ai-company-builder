@@ -63,9 +63,21 @@ test('enforce: a secret place read through another spelling, a link, .. or a sea
       ['Glob', { pattern: 'keys/**' }],
       ['NotebookRead', { notebook_path: path.join(home, '.ssh', 'id_ed25519') }],
       ['LS', { path: path.join(home, '.ssh') }],
+      // A search root that holds a denied place walks into it.
+      ['Grep', { pattern: 'token', path: home }],
+      ['Grep', { pattern: 'token', path: '/' }],
+      ['Glob', { pattern: '**/*', path: '~' }],
+      ['LS', { path: home }],
+      // Glob patterns that may climb out of their head.
+      ['Glob', { pattern: '*/../../.ssh/*' }],
+      ['Glob', { pattern: `{${home}/.ssh,a}/*` }],
+      ['Glob', { pattern: '{~/.ssh,x}/*' }],
+      // A link followed before `..` (the OS's order): keys/.. is ~ , so keys/../.ssh is ~/.ssh.
+      ['Read', { file_path: `${company}/keys/../.ssh/id_ed25519` }],
     ]
     for (const [tool, input] of cases) assert.ok(denied(await preToolUse(options, tool, input, company)), `${tool} ${JSON.stringify(input)}`)
-    // The company folder and ordinary places stay readable.
+    // The company folder and ordinary places stay readable. (A Grep with no path walks the company folder;
+    // a link inside it to a denied place is not followed by the search tools' ripgrep, which runs without --follow.)
     for (const [tool, input] of [['Read', { file_path: path.join(company, 'a.md') }], ['Grep', { pattern: 'x' }], ['Glob', { pattern: '**/*.md' }], ['Read', { file_path: path.join(home, '.sshconfig-notes.md') }]] as const) {
       assert.ok(!denied(await preToolUse(options, tool, input, company)), `${tool} ${JSON.stringify(input)}`)
     }
@@ -77,9 +89,20 @@ test('enforce: a secret place read through another spelling, a link, .. or a sea
     assert.ok(!denied(await preToolUse(wideOptions, 'Read', { file_path: path.join(company, 'a.md') }, company)))
     assert.ok(denied(await preToolUse(wideOptions, 'Read', { file_path: path.join(home, 'documents', 'private', 'a.md') }, company)))
     assert.ok(denied(await preToolUse(wideOptions, 'Read', { file_path: path.join(company, 'keys', 'id_ed25519') }, company)))
+    // A company folder that is itself a link into a secret place re-opens nothing there.
+    mkdirSync(path.join(home, 'Projects'), { recursive: true })
+    symlinkSync(path.join(home, '.ssh'), path.join(home, 'Projects', 'linked'))
+    const linkedRoot = path.join(home, 'Projects', 'linked')
+    const linked = resolveSandbox({ allowedDomains: [], deniedReadPaths: ['~/Projects'] }, { home, companyRoot: linkedRoot })
+    const linkedOptions = captureOptions({ mode: 'enforce', resolved: linked, home, onUnavailable: 'stop' }, linkedRoot)
+    assert.ok(denied(await preToolUse(linkedOptions, 'Read', { file_path: path.join(home, '.SSH', 'id_ed25519') }, linkedRoot)))
     // The write tools too (they also run outside the OS sandbox).
     assert.ok(denied(await preToolUse(options, 'Write', { file_path: path.join(company, 'keys', 'authorized_keys'), content: 'x' }, company)))
     assert.ok(denied(await preToolUse(options, 'Edit', { file_path: path.join(home, '.SSH', 'config') }, company)))
+    // A file not there yet, through a link and `..`, and through a dangling link.
+    assert.ok(denied(await preToolUse(options, 'Write', { file_path: `${company}/keys/../.ssh/authorized_keys2`, content: 'x' }, company)))
+    symlinkSync(path.join(home, '.ssh', 'authorized_keys'), path.join(company, 'notes.md'))
+    assert.ok(denied(await preToolUse(options, 'Write', { file_path: path.join(company, 'notes.md'), content: 'x' }, company)))
     // Observe / off: the app adds nothing (the CLI runs as before).
     const observe = captureOptions({ mode: 'observe', resolved, home, onUnavailable: 'stop' }, company)
     assert.ok(!denied(await preToolUse(observe, 'Read', { file_path: path.join(home, '.SSH', 'id_ed25519') }, company)))

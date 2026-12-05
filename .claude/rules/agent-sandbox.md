@@ -181,12 +181,18 @@ company's `rootPath`), so the sandbox applies there exactly as for a git company
   PreToolUse hook (`deniedFileToolPlace`, `sandbox-policy.ts`) refuses a call whose path — `file_path`
   / `path` / `notebook_path`, a Glob pattern's fixed head, a search with no path at the tool's cwd —
   lands in a denied place as written (`..` resolved, `~/` expanded, relative from the tool's cwd) or
-  where it resolves on disk (links followed, a dangling one too: `realPathOf`), compared on
+  where the OS walks it (`osRealPath` in `agents/claude.ts`: `realpath(3)`, a link before a `..` after
+  it, a part not there yet under its real parent, a dangling link as its target), compared on
   `lookalikeKey`s (another A–Z case or look-alike on a folding disk), with `BLOCKED_READ_MESSAGE`
-  (guard reason `denied-read`). A place inside an `allowRead` entry that lies in the denied place
-  stays readable (the company folder inside a company-denied folder), judged on the same candidate,
-  so a link from the company folder is judged where it leads. Observe / off add nothing. Test:
-  `client/tests/sandbox-read-deny.test.ts` (mutation-checked).
+  (guard reason `denied-read`). A search root (Grep / Glob / LS) that **holds** a denied place is refused
+  too (`~`, `/`), and a Glob pattern that may climb out of its head (`..`, a brace or `~` naming another
+  root). A place inside an `allowRead` entry that lies in the denied place it was granted for stays
+  readable (the company folder inside a company-denied folder); where that entry resolves counts only
+  when it is in no other denied place (a company folder that is a link into `~/.ssh` re-opens nothing).
+  Observe / off add nothing. Residual: a link swapped between the check and the read (the sandboxed
+  shell can make links in the company folder); a denied place spelled through another mount path than
+  the company folder's (`/private/tmp` vs `/tmp`) gets no `allowRead` exception (refuses, never opens).
+  Test: `client/tests/sandbox-read-deny.test.ts` (mutation-checked).
 - A refused host / read: the PostToolUseFailure hook returns `additionalContext` with
   `blockedHostMessage(host)` = 「会社の設定で、この宛先（host）には接続できません。必要なら管理者に許可を依頼してください。」
   (or the read sentence) for the AI to relay; the event is `blocked` (S2).

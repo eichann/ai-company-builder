@@ -313,12 +313,14 @@ function lexicalPath(absolute: string): string {
   return `/${out.join('/')}`
 }
 
-/** A tool's path as written: `~/` expanded, a relative one from `base`; undefined when it names none. */
-function absoluteFrom(value: string, home: string, base: string): string | undefined {
+/** A tool's path: `~/` expanded, a relative one from `base` — unresolved (as the OS would walk it); undefined when it names none. */
+function rawAbsolute(value: string, home: string, base: string): string | undefined {
   if (!value) return undefined
-  const expanded = expandHomePath(value, home) ?? (base.startsWith('/') ? `${trimSlash(base)}/${value}` : undefined)
-  return expanded === undefined ? undefined : lexicalPath(expanded)
+  return expandHomePath(value, home) ?? (base.startsWith('/') ? `${trimSlash(base)}/${value}` : undefined)
 }
+
+/** One place a file tool names: `lexical` (`..` resolved as written) and `raw` (for the disk: links before `..`). */
+export interface FileToolPlace { lexical: string; raw: string; search: boolean }
 
 /** The fixed folder a Glob pattern starts from (the segments before the first wildcard). */
 function globHead(pattern: string): string {
@@ -327,37 +329,48 @@ function globHead(pattern: string): string {
   return (at < 0 ? parts : parts.slice(0, at)).join('/') || (pattern.startsWith('/') ? '/' : '.')
 }
 
-/** Where a file tool's call reads or writes, as written (absolute; '' entries dropped). */
-export function fileToolPlaces(tool: string, input: unknown, home: string, cwd: string): string[] {
+const SEARCH_TOOLS = new Set(['Grep', 'Glob', 'LS'])
+
+/** Where a file tool's call reads or writes (absolute). A search tool's places are roots it walks below. */
+export function fileToolPlaces(tool: string, input: unknown, home: string, cwd: string): FileToolPlace[] {
   const keys = FILE_TOOL_KEYS[tool]
   if (!keys) return []
   const value = input && typeof input === 'object' ? input as Record<string, unknown> : {}
-  const places: string[] = []
+  const search = SEARCH_TOOLS.has(tool)
+  const places: FileToolPlace[] = []
+  const add = (raw: string | undefined) => { if (raw) places.push({ lexical: lexicalPath(raw), raw, search }) }
   let base = cwd
   for (const key of keys) {
-    const raw = value[key]
-    if (typeof raw !== 'string' || !raw) continue
-    const place = absoluteFrom(raw, home, cwd)
-    if (place) { places.push(place); base = place }
+    const given = value[key]
+    if (typeof given !== 'string' || !given) continue
+    const raw = rawAbsolute(given, home, cwd)
+    add(raw)
+    if (raw) base = raw
   }
-  if (tool === 'Glob' && typeof value.pattern === 'string' && value.pattern) {
-    const head = absoluteFrom(globHead(value.pattern), home, base)
-    if (head) places.push(head)
-  }
-  if (tool === 'Grep' || tool === 'Glob' || tool === 'LS') if (places.length === 0) places.push(lexicalPath(cwd))
+  if (tool === 'Glob' && typeof value.pattern === 'string' && value.pattern) add(rawAbsolute(globHead(value.pattern), home, base))
+  if (search && places.length === 0) add(cwd)
   return places
 }
 
-const placeKey = (place: string): string => lookalikeKey(trimSlash(place.normalize('NFC')))
+/** A Glob pattern that may climb out of its fixed head: a `..` segment, or a brace or `~` naming another root. */
+function globMayClimb(pattern: string): boolean {
+  return pattern.split('/').some(part => part === '..') || /\{[^}]*[/~]/.test(pattern) || /(^|[,{])~/.test(pattern)
+}
+
+/** An absolute path's key on a folding disk, still absolute (`lookalikeKey` drops the leading `/`). */
+const placeKey = (place: string): string => `/${lookalikeKey(trimSlash(place.normalize('NFC')))}`
 
 /**
  * Under enforce: does this Claude Code file tool's call reach a place the sandbox keeps unread
  * (audit #6)? The CLI's `Read(...)` rules match the spelling only; this judges where the path really
  * lands — as written (`..` resolved, `~/` expanded, a relative path from the tool's cwd) and where it
- * resolves on disk (`realPath`: links followed) — on keys a case-folding disk would treat as one
- * (`lookalikeKey`), for Read / Grep / Glob / LS / NotebookRead and the write tools. A place inside an
- * `allowRead` entry stays readable (as Claude's sandbox: allowRead beats denyRead), judged on the same
- * candidate. Returns the denied place, or undefined.
+ * resolves on disk (`realPath` of the unresolved path: links followed before `..`, as the OS does) — on
+ * keys a case-folding disk would treat as one (`lookalikeKey`), for Read / Grep / Glob / LS /
+ * NotebookRead and the write tools. A search root (Grep / Glob / LS, the cwd when none is given) that
+ * holds a denied place is refused too, and so is a Glob pattern that may climb out of its fixed head
+ * (`..`, a brace or `~` naming another root). A place inside an `allowRead` entry stays readable (as
+ * Claude's sandbox: allowRead beats denyRead), judged on the same candidate. Returns what was refused,
+ * or undefined.
  */
 export function deniedFileToolPlace(
   resolved: ResolvedSandbox, tool: string, input: unknown,
@@ -366,13 +379,29 @@ export function deniedFileToolPlace(
   const keyed = (list: readonly string[]) => list.flatMap(p => [p, place.realPath(p)]).filter((p): p is string => !!p).map(placeKey)
   const denied = keyed(resolved.denyRead)
   if (denied.length === 0) return undefined
-  const allowed = keyed(resolved.allowRead)
+  // An allowRead entry re-opens only what lies in the denied place it was granted for (lexically): where
+  // it resolves counts only when that is in no other denied place, so a company folder that is a link
+  // into `~/.ssh` re-opens nothing there.
+  const grantedFor = resolved.denyRead.map(d => placeKey(d))
+  const allowed = resolved.allowRead.flatMap(a => {
+    const lexical = placeKey(a)
+    const within = grantedFor.filter(d => isSameOrInside(lexical, d))
+    const real = place.realPath(a)
+    const realKey = real === undefined ? undefined : placeKey(real)
+    const realOk = realKey !== undefined && denied.every(d => !isSameOrInside(realKey, d) || within.some(w => isSameOrInside(realKey, w)))
+    return realOk ? [lexical, realKey!] : [lexical]
+  })
+  const value = input && typeof input === 'object' ? input as Record<string, unknown> : {}
+  // A pattern that may climb out of its head cannot be judged by its head: refused under enforce.
+  if (tool === 'Glob' && typeof value.pattern === 'string' && globMayClimb(value.pattern)) return value.pattern
   for (const written of fileToolPlaces(tool, input, place.home, place.cwd)) {
-    for (const candidate of [written, place.realPath(written)]) {
+    for (const candidate of [written.lexical, place.realPath(written.raw)]) {
       if (!candidate) continue
       const key = placeKey(candidate)
       const hit = denied.find(d => isSameOrInside(key, d))
       if (hit !== undefined && !allowed.some(a => isSameOrInside(key, a) && isSameOrInside(a, hit))) return candidate
+      // A search walks below its root: a root that holds a denied place reaches it (allowRead never holds one).
+      if (written.search && denied.some(d => isSameOrInside(d, key))) return candidate
     }
   }
   return undefined
