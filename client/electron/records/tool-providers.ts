@@ -17,7 +17,7 @@ import { DRIVE_OVERWRITE_CARD } from '../../shared/drive-overwrite'
 import { appCardPart, type AppCardSink } from '../../shared/app-card'
 import type { WritingStyleKey } from '../../../shared/types/writing-style'
 import type { TurnTools } from '../../shared/turn-tools'
-import type { OutsideWorkWriteInput } from '../../../shared/types/outside-works'
+import type { HeldOutsideWork } from '../../shared/ai-turn-steps/outside-work'
 import { askProposalProvider } from './ask-proposal-tool'
 import { handProposalProvider } from './hand-proposal-tool'
 
@@ -38,7 +38,7 @@ export interface RecordToolProviderDeps {
    */
   jobDelivery?: (conversationId: string) => { connector: string | null } | null
   /** An outside work's run held for this consultation (outside-works.md): the work its two tools reach; null otherwise. */
-  outsideWork?: (conversationId: string) => { companyId: string; workId: string; inputs: OutsideWorkWriteInput[] } | null
+  outsideWork?: (conversationId: string) => HeldOutsideWork | null
   /** Whether this consultation's record token is bound to an execution run (then drive_put reads only a job's area, else nothing). */
   runBound?: (companyId: string, conversationId: string) => boolean
   /**
@@ -138,7 +138,7 @@ export function recordToolProviders(deps: RecordToolProviderDeps, turn: RecordTo
   // A set watch's run (4b-4 PR5): its folder and its judgement, only in the consultation main holds that run for.
   const setTools = turn.conversationId ? deps.jobSetTools?.(turn.conversationId) ?? null : null
   if (setTools) providers.push(() => Promise.resolve(setTools))
-  // An outside work's run: its read and its one draft, bound to the work main holds for this consultation.
-  if (work && work.companyId === turn.companyId) providers.push((access, signal) => Promise.resolve(createOutsideWorkTools(access, work.workId, work.inputs, signal)))
+  // An outside work's run: its read, its one draft and its declared reads around it, bound to the work main holds for this consultation.
+  if (work && work.companyId === turn.companyId) providers.push((access, signal) => Promise.resolve(createOutsideWorkTools(access, work.workId, work.inputs, signal, work.context)))
   return providers
 }

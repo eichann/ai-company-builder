@@ -6,7 +6,7 @@ import assert from 'node:assert/strict'
 import { createOutsideWorkRuns, parseOutsideWorkTurns } from '../electron/features/ai-turns/outside-work-runs'
 import { createOutsideWorkTools } from '../electron/features/ai-turns/outside-work-tools'
 import { aiTurnQueue } from '../shared/ai-turn-steps/registry'
-import { OUTSIDE_WORK_TOOLS, outsideWorkCandidate, parseOutsideWorkWriteShape } from '../shared/ai-turn-steps/outside-work'
+import { OUTSIDE_WORK_TOOLS, outsideWorkCandidate, parseOutsideWorkContextShape, parseOutsideWorkWriteShape } from '../shared/ai-turn-steps/outside-work'
 import type { RecordTurnAccess } from '../electron/records/api'
 
 const CO = 'co-1'
@@ -83,7 +83,7 @@ test('a claim only of a listed work; confirmed before the AI starts; only its tw
   assert.deepEqual(tools.builtinTools, [])
   assert.equal(w.runs.toolsOf('conv-1', 'job-procedure'), null)
   assert.equal(w.runs.toolsOf('conv-2', 'outside-work'), null)
-  assert.deepEqual(w.runs.workOf('conv-1'), { companyId: CO, workId: 'w1', inputs: WRITE.inputs })
+  assert.deepEqual(w.runs.workOf('conv-1'), { companyId: CO, workId: 'w1', inputs: WRITE.inputs, context: [] })
   // Lost (a renew refused, not confirmed in time): its AI stops and its tools are gone.
   w.holds.clear()
   w.lose()
@@ -208,4 +208,94 @@ test('a procedure declared but not readable on this PC (not fetched yet, no file
     assert.equal(w.procedureReads.some(r => r.file === '../plugin.yaml'), false)
     assert.equal(w.runs.toolsOf('conv-1', 'outside-work'), null)
   }
+})
+
+// The reads around a work (server outside-works.md "Reads around a work"): one tool per name the claim declares.
+const CONTEXT = [
+  { name: 'person', label: '本人の様子', kind: 'whose', inputs: [], cursor: false },
+  { name: 'plan', label: '申込の状態', kind: 'from', inputs: [], cursor: false },
+  { name: 'manual_search', label: '取説を探す', kind: 'free', inputs: [{ name: 'q', label: '言葉', kind: 'text', required: true }], cursor: true },
+  { name: 'manual_page', label: '取説の\nページ', kind: 'free', inputs: [{ name: 'id', label: null, kind: 'id', required: true }], cursor: false },
+]
+const RUN = { id: 'run-1', generation: 1, createdAt: '2026-12-01T00:00:00.000Z', updatedAt: '2026-12-01T00:00:00.000Z' }
+
+test('the reads around a work the claim declares: one tool each for that consultation, a line in the first message naming them', async () => {
+  const w = world({ 'POST /outside-work-claims': { status: 201, data: { run: RUN, write: WRITE, context: CONTEXT } } })
+  await w.runs.turns(CO)
+  const claimed = await w.runs.claim(CO, 'ow:w1', 'conv-1')
+  assert.equal(claimed.claimed, true)
+  const message = claimed.claimed ? claimed.message ?? '' : ''
+  assert.match(message, /outside_work_ctx_person（本人の様子）、outside_work_ctx_plan（申込の状態）、outside_work_ctx_manual_search（取説を探す）、outside_work_ctx_manual_page（取説の ページ）/)
+  assert.match(message, /だれのことを読むかはサーバーが決めます/)
+  const tools = w.runs.toolsOf('conv-1', 'outside-work')
+  assert.ok(tools)
+  assert.deepEqual(['outside_work_read', 'outside_work_write', 'outside_work_ctx_person', 'outside_work_ctx_manual_page'].map(n => tools.allowsRecordTool(n)), [true, true, true, true])
+  assert.equal(tools.allowsRecordTool('outside_work_ctx_other'), false)
+  assert.equal(w.runs.workOf('conv-1')?.context.length, 4)
+  // An older server (no `context`): the two tools only, no line.
+  const old = world()
+  await old.runs.turns(CO)
+  const plain = await old.runs.claim(CO, 'ow:w1', 'conv-1')
+  assert.doesNotMatch(plain.claimed ? plain.message ?? '' : '', /outside_work_ctx_/)
+  assert.equal(old.runs.toolsOf('conv-1', 'outside-work')?.allowsRecordTool('outside_work_ctx_person'), false)
+  assert.deepEqual(old.runs.workOf('conv-1')?.context, [])
+})
+
+test("reads around a work the app cannot read from the claim's answer: nothing starts, the run is given back", async () => {
+  const bad: unknown[] = [
+    'person',
+    Array.from({ length: 21 }, (_, i) => ({ name: `m${i}`, label: 'x', kind: 'free', inputs: [], cursor: false })),
+    [{ ...CONTEXT[0], name: 'Person' }],
+    [{ ...CONTEXT[0], name: 'p'.repeat(41) }],
+    [CONTEXT[0], CONTEXT[0]],
+    [{ ...CONTEXT[0], kind: 'other' }],
+    [{ ...CONTEXT[0], label: ' \n ' }],
+    // A person's read never takes an input of the AI's, nor a next page.
+    [{ ...CONTEXT[0], inputs: [{ name: 'person_ref', label: null, kind: 'id', required: false }] }],
+    [{ ...CONTEXT[1], cursor: true }],
+    [{ ...CONTEXT[2], inputs: [{ name: 'q', label: null, kind: 'secret', required: true }] }],
+    [{ ...CONTEXT[2], cursor: 'yes' }],
+  ]
+  for (const context of bad) {
+    const w = world({ 'POST /outside-work-claims': { status: 201, data: { run: RUN, write: WRITE, context } } })
+    await w.runs.turns(CO)
+    assert.deepEqual(await w.runs.claim(CO, 'ow:w1', 'conv-1'), { claimed: false, reason: 'unavailable' }, JSON.stringify(context))
+    assert.deepEqual(w.finished, [{ key: 'ow:w1', failure: { class: 'temporary', code: 'CONTEXT_SHAPE_UNREADABLE' } }])
+    assert.equal(w.runs.toolsOf('conv-1', 'outside-work'), null)
+  }
+})
+
+test('a read around the work names only its declared read: the person is the server\'s, a from read one id, a free read its inputs', async () => {
+  const sent: Array<{ path: string; body: unknown }> = []
+  const access = { scope: 'act', boundToRun: true, memberTurn: false, call: async (_m: string, path: string, body: unknown) => { sent.push({ path, body }); return { answer: { outcome: 'ok' } } }, close: () => {} } as unknown as RecordTurnAccess
+  const shapes = parseOutsideWorkContextShape({ context: CONTEXT })!
+  const tools = createOutsideWorkTools(access, 'w1', WRITE.inputs as never, undefined, shapes)
+  assert.deepEqual(tools.specs.map(s => s.name), ['outside_work_read', 'outside_work_write', 'outside_work_ctx_person', 'outside_work_ctx_plan', 'outside_work_ctx_manual_search', 'outside_work_ctx_manual_page'])
+  const refused = async (name: string, input: unknown) => JSON.parse(await tools.execute(name, input)).error
+  // The person's read: nothing of the AI's goes, whoever it names.
+  assert.equal(await refused('outside_work_ctx_person', { id: 'P-2' }), '入力が正しくありません。')
+  assert.equal(await refused('outside_work_ctx_person', { input: { person_ref: 'P-2' } }), '入力が正しくありません。')
+  // A from read: one plain id, nothing else.
+  assert.equal(await refused('outside_work_ctx_plan', {}), '入力が正しくありません。')
+  assert.equal(await refused('outside_work_ctx_plan', { id: '../P-2' }), '入力が正しくありません。')
+  assert.equal(await refused('outside_work_ctx_plan', { id: 'E-1', input: { person_ref: 'P-2' } }), '入力が正しくありません。')
+  // A free read: its declared inputs only; a cursor only where its list has one.
+  assert.equal(await refused('outside_work_ctx_manual_search', { input: { q: 'x', person_ref: 'P-2' } }), '入力が正しくありません。')
+  assert.equal(await refused('outside_work_ctx_manual_page', { input: { id: 'H-1' }, cursor: 'c1' }), '入力が正しくありません。')
+  assert.equal(await refused('outside_work_ctx_manual_page', { input: { id: 'a b' } }), '入力が正しくありません。')
+  // A name the claim did not declare is no tool.
+  assert.equal(await refused('outside_work_ctx_other', {}), 'この道具はありません。')
+  assert.deepEqual(sent, [])
+  await tools.execute('outside_work_ctx_person', {})
+  await tools.execute('outside_work_ctx_plan', { id: 'E-1' })
+  await tools.execute('outside_work_ctx_manual_search', { input: { q: '返金' }, cursor: 'c1' })
+  await tools.execute('outside_work_ctx_manual_page', { input: { id: 'H-1' } })
+  assert.deepEqual(sent, [
+    { path: '/outside-works/w1/context/person', body: {} },
+    { path: '/outside-works/w1/context/plan', body: { id: 'E-1' } },
+    { path: '/outside-works/w1/context/manual_search', body: { input: { q: '返金' }, cursor: 'c1' } },
+    { path: '/outside-works/w1/context/manual_page', body: { input: { id: 'H-1' } } },
+  ])
+  // A label is one line for the AI.
+  assert.equal(shapes[3].label, '取説の ページ')
 })
