@@ -64,6 +64,7 @@
  *   plugin-business-declaration.ts   a business plugin's part: types, `connector`, its use, field policy defaults
  *   plugin-call-declaration.ts       contract 3: a connector's calls, how it is called, events, polls; a business plugin's use of them
  *   plugin-call-answer.ts            contract 3: what is kept of a call's answer (the `returns` allow-list, outside text)
+ *   plugin-work-context.ts           contract 3: the reads around an outside work (whose, context: fit, ids seen, owner)
  *   plugin-flow-declaration.ts       contract 2: a business plugin's roles, steps, ui, upgrade
  *   plugin-settings.ts               contract 2: a business plugin's settings (parameters only), settingValueProblem
  *   plugin-fingerprint.ts            fingerprint v2 and the signature slot (signature.yaml)
@@ -84,6 +85,7 @@ export {
   type CallFailureKind, type CallNature, type CallResultState, type CallUse, type DataClass, type EventUse, type KeepRule,
   type PluginActCall, type PluginCall, type PluginCallInput, type PluginCallListing, type PluginCallRequest, type PluginCalling, type PluginCursor, type PluginDataField,
   type PluginDocumentCall, type PluginEvent, type PluginPoll, type PluginReadCall, type PluginReturn, type PluginReturnList, type PluginSearchCall, type PluginWork, type WorkUse,
+  WORK_CONTEXT_LIMITS_MAX, WORK_CONTEXT_MAX, WORK_CONTEXT_PARTS, WORK_CONTEXT_SOURCES_MAX, WORK_READ_SOURCE, type WorkContextPart, type WorkContextSource, type WorkContextUse,
   type PluginRole, type PluginRoleDeclaration, type PluginStatePoint, type PluginStep, type PluginStepProcedure, type PluginStepProcedurePin, type PluginStepStart, type PluginUi, type PluginUpgrade, type UndoKind,
 } from './plugin-declaration'
 export {
@@ -108,6 +110,7 @@ export {
   type BrowserWriteMismatch, type BrowserWriteRequest, type PluginBrowser,
 } from './plugin-browser-declaration'
 export { combineUse, validatePluginPackage } from './plugin-package'
+export { contextIdSeen, ownerMatches, sourceKey, workContextIds, workContextLimits, workContextProblems, workWhose, type WorkContextId } from './plugin-work-context'
 export {
   DEFAULT_APPROVERS, MAPPING_IMPORT_MAX, MAPPING_SECTIONS, checkMappingAgainstProperties, mappingPlaceProblems, parsePluginMapping,
   type ExternalPropertyInfo, type MappingField, type MappingObject, type PluginMapping,

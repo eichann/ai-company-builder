@@ -447,7 +447,52 @@ export interface WorkUse {
    * procedure"). Absent: the app's fixed first message only. Optional: manifests parsed before it lack it.
    */
   procedure?: string
+  /**
+   * Whose work it is (design memo 「外から届いた仕事に相手を固定した読む道具」 第3版 §3, owner-approved 2026-12-05):
+   * a plain id field at the top of the work's read answer, filled by the outside only once the person is confirmed
+   * (the FDE's and the outside's promise, not something the core can see). The server takes the person from it, never
+   * from the inquiry's text or the AI. Absent: the work has no person, so only the subject-less reads below.
+   */
+  whose?: string
+  /** The reads the work's AI may make around the subject (`WorkContextUse`, at most `WORK_CONTEXT_MAX`). Absent: none. */
+  context?: Record<string, WorkContextUse>
+  /** At most this many reads and characters for one work (the work's own read counted too), within `WORK_CONTEXT_LIMITS_MAX`. Absent: the maxima. */
+  limits?: { reads: number; chars: number }
 }
+
+/**
+ * The core's ceiling on what one work may read (memo §5-4, owner decision D4): a declaration's `limits` may only go
+ * lower — one above is refused, never clamped.
+ */
+export const WORK_CONTEXT_LIMITS_MAX = Object.freeze({ reads: 25, chars: 200_000 })
+/** At most this many reads around one kind of work (one AI tool each). */
+export const WORK_CONTEXT_MAX = 20
+/** At most this many places a second-hop id may come from (`id_from`). */
+export const WORK_CONTEXT_SOURCES_MAX = 20
+/** The name of the work's own read as a source of ids (`read.<field>`); never a context name. */
+export const WORK_READ_SOURCE = 'read'
+
+/**
+ * Where a second-hop id may come from: a field of the work's read answer (`from: 'read'`) or of a `whose` read's
+ * answer (`from: <its name>`) — one hop only, never a `from` or subject-less read's answer. `list`: the field is one
+ * of each entry of that list (`<from>.<list>.<field>`).
+ */
+export interface WorkContextSource { from: string; list: string | null; field: string }
+
+/**
+ * One read around a work (memo §3-1), one of three kinds:
+ * - `whose` (`id: whose`): the person's own data; the server fills `{id}` with the work's person.
+ * - `from` (`id_from`): an id seen in a declared field of an earlier answer of the same work and person.
+ * - `free`: a read about nobody (a manual) — no `{id}` of a person, no personal or sensitive value in or out.
+ * The first two are a `read` call whose answer's `owner` field must be the person, or the answer is not handed on.
+ */
+export type WorkContextUse =
+  | { kind: 'whose'; label: string; call: string; owner: string }
+  | { kind: 'from'; label: string; call: string; idFrom: WorkContextSource[]; owner: string }
+  | { kind: 'free'; label: string; call: string; part: WorkContextPart | null }
+/** A document call's part a subject-less read names (a `read` call has none). */
+export const WORK_CONTEXT_PARTS = ['page', 'list', 'search'] as const
+export type WorkContextPart = typeof WORK_CONTEXT_PARTS[number]
 
 export interface OperationUse {
   who: string[]
