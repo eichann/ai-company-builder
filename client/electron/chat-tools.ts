@@ -4,7 +4,7 @@ import * as fs from 'fs/promises'
 import * as path from 'path'
 import { exec } from 'child_process'
 import crypto from 'crypto'
-import { checkWritePath, decideRecordEdit, decideReservedWrite, decideToolWrite, type WriteGuard } from './write-guard'
+import { checkWritePath, decideGitDirWrite, decideRecordEdit, decideReservedWrite, decideToolWrite, type WriteGuard } from './write-guard'
 import { agentEnv } from './agents/agent-env'
 import { withoutBrokerEnv } from '../shared/broker-env'
 import { categorizeTool, type GuardReason, type ToolDecision, type ToolEventTracker } from '../shared/agent-events'
@@ -170,8 +170,10 @@ export function createFileSystemTools(workingDirectory: string, requestApproval?
       execute: async ({ path: filePath, content }) => {
         const log = logCall(events, 'writeFile', { path: filePath }, undefined, toolStop)
         log.refuseIfStopped()
-        // Read-only folder: refuse before asking the member to approve it.
-        const guarded = writeGuard ? checkWritePath(writeGuard, validatePath(filePath, workingDirectory)) : undefined
+        // Read-only folder: refuse before asking the member to approve it. Without a guard, git's own
+        // folder is still refused (write-guard.ts decideGitDirWrite).
+        const absolute = validatePath(filePath, workingDirectory)
+        const guarded = writeGuard ? checkWritePath(writeGuard, absolute) : decideGitDirWrite('Write', { file_path: absolute }, workingDirectory)
         if (guarded?.deny) { log.decide('guard-denied', guarded.code); throw new Error(guarded.message) }
         // Record files: state & co. only through the record tools (records.md).
         const recordEdit = decideRecordEdit(writeGuard, 'Write', { file_path: validatePath(filePath, workingDirectory), content }, workingDirectory)

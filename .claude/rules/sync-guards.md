@@ -40,6 +40,25 @@ what git actually sees through the app's `createGit`.
 - `merge.stat=false` — a fast-forward diffstat reads every changed blob, which in a partial
   clone silently downloads teammates' departments the member did not pick.
 - `credential.helper` cleared; the bundled Git Credential Manager is never run.
+- What the repository's own `.git/config` could make the app's git run is pinned on the command
+  line (audit #5, 2026-12-05): `core.fsmonitor=false`, `commit.gpgSign=false`, `tag.gpgSign=false`,
+  and only the https / http / file transports (`protocol.allow=never` + those three `always`: a planted
+  ssh `pushurl` with `core.sshCommand`, `git://` or `ext::` never runs; sync moves an old ssh origin to
+  https before it fetches) (`-c` outranks every config file). The AI works in the company folder
+  while this git runs outside its sandbox with the sync pass; the AI may not write inside a `.git`
+  at all (`chat-write-guard.md` "Git's own folder"), and these keys hold if a line got there anyway.
+  simple-git allows these two kinds only by its `allowUnsafeFsMonitor` / `allowUnsafeProtocolOverride`
+  switches (it cannot allow a value alone), so a caller's own `-c core.fsmonitor=…` would pass too: no
+  file under `client/electron` but the factory names either key (`git-factory-env.test.ts`). Not
+  pinnable generically (their names are free, or sync needs them): `filter.<x>.*`,
+  `diff.<x>.command|textconv`, `merge.<x>.driver`, `include.path` / `includeIf`, `url.<x>.insteadOf`,
+  `http.proxy` / `http.sslVerify`, `remote.origin.url`, a local-path push URL whose repository has
+  hooks — those rest on the write refusal (and, for the AI's shell under enforce, Claude Code's own
+  `.git/config` protection). `ambientEnv` keeps the member's
+  environment minus `GIT_*` / editors / pagers on purpose: proxies, certificates and Windows' own
+  variables must reach git, and it is the member's own environment, not the AI's. Test:
+  「a line planted in the repository's own .git/config runs nothing…」 in
+  `client/tests/git-factory-env.test.ts` (mutation-checked per key).
 - **The GIT_ASKPASS helper** (prints `$GIT_TOKEN`, the session's sync pass; git runs it outside
   the agent's sandbox) is the app's alone (audit B-M8): `<userData>/git/askpass/git-askpass.sh`
   (`.bat` on Windows) — never the shared temp folder, where it used to be written once and reused

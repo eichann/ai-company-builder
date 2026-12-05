@@ -35,6 +35,9 @@
  * - Agent config (`.mcp.json`, `.codex/`, and everything else in `.claude/`
  *   and `.agents/`, shared/core/agent-config.ts) for a member who is not
  *   owner/admin — the push check's rule; unknown authority never blocks.
+ * - Git's own folder (`.git` at any depth, any spelling a disk folds to it, where a link leads,
+ *   outside the company too) for everyone, owners included: the app's git reads it outside the
+ *   sandbox (checkGitDir).
  * - `git clone` (and `gh repo clone`) into the company folder outside
  *   `.workspace/`: an external repository there would be shared with the
  *   whole company (or stop sync as a nested repository).
@@ -63,7 +66,7 @@ import { recordFileEditProblem } from '../../shared/core/records'
 import { FULL_ACCESS_ROLES } from '../../shared/core/permissions'
 import { insideDeliverableAt } from '../../shared/core/plugin-step-runs'
 import { managedShelfPath } from '../shared/skill-shelf'
-import { existsSync, readFileSync, readdirSync, realpathSync, type Dirent } from 'node:fs'
+import { existsSync, lstatSync, readFileSync, readdirSync, readlinkSync, realpathSync, type Dirent } from 'node:fs'
 import path from 'node:path'
 import type { GuardReason } from '../shared/agent-events'
 
@@ -140,12 +143,21 @@ export interface WriteGuard {
   getShelfPaths?: () => readonly string[]
 }
 
-/** Where an absolute path really lands, links followed (its nearest existing folder's real path + the rest); undefined when unknown. */
-export function realPathOf(target: string): string | undefined {
+/**
+ * Where an absolute path really lands, links followed (its nearest existing folder's real path + the
+ * rest); undefined when unknown. A dangling link on the way counts as where it points: writing through
+ * it creates its target (audit #5, Codex review).
+ */
+export function realPathOf(target: string, hops = 0): string | undefined {
   try {
     let existing = target
     const rest: string[] = []
     while (!existsSync(existing)) {
+      const dangling = (() => { try { return lstatSync(existing).isSymbolicLink() } catch { return false } })()
+      if (dangling) {
+        if (hops >= 40) return undefined
+        return realPathOf(path.join(path.resolve(path.dirname(existing), readlinkSync(existing)), ...rest), hops + 1)
+      }
       const parent = path.dirname(existing)
       if (parent === existing) return undefined
       rest.unshift(path.basename(existing))
@@ -354,9 +366,58 @@ const FILE_TOOLS: Record<string, string> = {
   NotebookEdit: 'notebook_path',
 }
 
+/**
+ * A name a disk takes for git's own folder: `.git` in any A–Z case or look-alike (`lookalikeKey`:
+ * APFS / NTFS fold them), with the trailing dots and spaces Windows drops, an NTFS stream suffix
+ * (`.git::$INDEX_ALLOCATION`), or its NTFS short names (`GIT~1`, the hashed `GI7EBA~1`: git's own
+ * `is_ntfs_dotgit`).
+ */
+function isGitDirName(name: string): boolean {
+  const key = lookalikeKey(name.split(':')[0]).replace(/[. ]+$/, '')
+  return key === '.git' || /^(git|gi7eba)~\d+$/.test(key)
+}
+
+const inGitDir = (absolute: string): boolean => absolute.split(/[\\/]+/).some(isGitDirName)
+
+export function gitDirMessage(path: string): string {
+  return `このファイル（${path}）は、同期の仕組み（.git）が使う場所のため、AI は書き込めません。同期の設定を変える必要がある場合は、ユーザーに伝えてください。`
+}
+
+/**
+ * Git's own folder (audit #5): never written by the AI, for every role and wherever it is — the
+ * company folder, a private folder's clone, `.workspace/`, outside the company —, as written and where
+ * it resolves on disk (a link cannot lead in). The app's git reads `.git/config` outside the agent's
+ * sandbox with the sync pass (sync/git-factory.ts), so a line there would run the AI's command at the
+ * next sync. A file named `.git` counts too (a gitfile points git elsewhere).
+ */
+function checkGitDir(guard: WriteGuard, target: string, cwd?: string): GuardDecision {
+  const absolute = path.resolve(cwd && path.isAbsolute(cwd) ? cwd : guard.root, target)
+  const real = realPathOf(absolute)
+  if (!inGitDir(absolute) && !(real !== undefined && inGitDir(real))) return { deny: false }
+  const shown = repoRelativePath(guard.root, target, cwd) ?? absolute
+  return { deny: true, path: shown, folder: '.git', message: gitDirMessage(shown), code: 'agent-config' }
+}
+
+/**
+ * Git's own folder alone, for a call with no write guard: the same refusal as checkWritePath's first
+ * step (file tools, literal Bash redirects / tee), the paths judged from `cwd`.
+ */
+export function decideGitDirWrite(toolName: string, toolInput: Record<string, unknown> | undefined, cwd?: string): GuardDecision {
+  const base = cwd && path.isAbsolute(cwd) ? cwd : process.cwd()
+  const guard: WriteGuard = { root: base, getAccess: () => undefined }
+  for (const target of toolWriteTargets(toolName, toolInput)) {
+    const d = checkGitDir(guard, target, base)
+    if (d.deny) return d
+  }
+  return { deny: false }
+}
+
 /** Decide for one absolute-or-relative target path. */
 export function checkWritePath(guard: WriteGuard, target: string, cwd?: string): GuardDecision {
   if (!target) return { deny: false }
+  // Git's own folder: before everything else, for everyone (owners and unknown access included).
+  const gitDir = checkGitDir(guard, target, cwd)
+  if (gitDir.deny) return gitDir
   // A step's run or consultation: only its deliverable folder (checked first, outside the company too).
   const area = checkDeliverableFolder(guard, target, cwd)
   if (area.deny) return area
@@ -630,7 +691,8 @@ function insideReadOutside(outside: string, target: string, cwd?: string): boole
 
 /** The PreToolUse decision for one Claude Code tool call. */
 export function decideToolWrite(guard: WriteGuard | undefined, toolName: string, toolInput: Record<string, unknown> | undefined, cwd?: string): GuardDecision {
-  if (!guard) return { deny: false }
+  // No guard (none built, or building it failed): git's own folder is still refused, nothing else judged.
+  if (!guard) return decideGitDirWrite(toolName, toolInput, cwd)
   if (guard.readArea !== undefined && READ_TOOLS[toolName]) return checkReadArea(guard, toolName, toolInput, cwd)
   const key = FILE_TOOLS[toolName]
   if (key) {

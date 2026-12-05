@@ -79,6 +79,23 @@ the safety net. Full text: `docs/architecture/chat-and-agents.md` (internal).
   agent folder of the company folder (`.claude/`, `.agents/`) is read, by a path, a Glob / Grep pattern or a search root that
   holds one; the run folder's mark `.acb-job.json` is never written. Test:
   `client/tests/job-set-watch-run.test.ts` (mutation-checked).
+- **Git's own folder** (audit #5, 2026-12-05; `checkGitDir`, before every other check, the deliverable
+  folder's included): a write inside a `.git` — at any depth (the company folder, a private folder's
+  clone, `.workspace/`, outside the company), a file named `.git` (a gitfile points git elsewhere), any
+  spelling a disk folds to it (`lookalikeKey`; Windows' trailing dots and spaces, an NTFS stream
+  suffix `.git::$INDEX_ALLOCATION`, the NTFS short names `GIT~1` / `GI7EBA~1`), as written **and where
+  it resolves on disk** (a link cannot lead in; a dangling link counts as its target: `realPathOf`) — is refused for
+  **everyone**, owners and unknown access included: 「このファイル（…）は、同期の仕組み（.git）が使う場所の
+  ため、AI は書き込めません。…」, guard reason `agent-config` (the wire's list is unchanged). Why: the
+  app's git (sync) reads `.git/config` outside the agent's sandbox with the sync pass, so a line there
+  (`core.fsmonitor`, a filter, an `include`, a remote URL) would run or send on the next sync. The
+  api-key mode's `writeFile` and Claude Code's hook ask it even without a guard (none built, or
+  building it failed: `decideGitDirWrite`). Bash beyond literal redirects (`cd x && … >`, `git
+  config`, scripts) is not covered here: under 「AI の囲い」 enforce Claude Code's own sandbox refuses
+  writes to `.git/config` and `.git/hooks` (its `allowGitConfig` is off by default; read in CLI
+  2.1.334), and without the sandbox the AI's shell already runs as the member. The app's git also pins
+  what it can (`sync-guards.md` "Git configuration"). Test: `client/tests/agent-git-dir.test.ts`
+  (mutation-checked).
 - Checked first, regardless of write access: a folder **not downloaded** on this computer
   (`WriteGuard.getNotDownloaded`) →
   「このフォルダ（コンテンツ/動画）はダウンロードしていないため、ここには保存できません。必要ならユーザーに設定でダウンロードしてもらってください。」
@@ -188,7 +205,8 @@ a folder are the member's own, never shared. The renderer shows no 閲覧のみ 
   also inside a person's step consultation (its deliverable folder holds the file tools and literal
   redirects; the automatic run has no shell).
   Unknown access (offline, server error) blocks nothing and is logged. Paths are judged
-  lexically (no symlink resolution).
+  lexically (no symlink resolution), except git's own folder and the deliverable folder, judged
+  where they resolve too.
 - Renderer: `useWriteAccess` + `ReadOnlyBadge` (Phosphor `Lock`, 閲覧のみ) in the file tree
   (where read-only starts) and above the open file. It reads the access through
   `src/shared/ipc/write-access.ts` (`WriteAccessReads`); a window without that API (preview
