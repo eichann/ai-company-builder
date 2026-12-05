@@ -40,6 +40,20 @@ what git actually sees through the app's `createGit`.
 - `merge.stat=false` — a fast-forward diffstat reads every changed blob, which in a partial
   clone silently downloads teammates' departments the member did not pick.
 - `credential.helper` cleared; the bundled Git Credential Manager is never run.
+- What the repository's own `.git/config` could make the app's git run is pinned on the command
+  line (audit #5, 2026-12-05): `core.fsmonitor=false`, `commit.gpgSign=false`, `tag.gpgSign=false`,
+  `protocol.ext.allow=never` (`-c` outranks every config file). The AI works in the company folder
+  while this git runs outside its sandbox with the sync pass; the AI may not write inside a `.git`
+  at all (`chat-write-guard.md` "Git's own folder"), and these keys hold if a line got there anyway.
+  simple-git allows these two kinds only by its `allowUnsafeFsMonitor` / `allowUnsafeProtocolOverride`
+  switches (it cannot allow a value alone); no caller in the app passes either key. Not pinnable
+  generically (their names are free): `filter.<x>.*`, `diff.<x>.command|textconv`,
+  `merge.<x>.driver`, `include.path`, `remote.origin.url` — those rest on the write refusal.
+  `core.sshCommand` stays refused by simple-git (sync speaks HTTPS). `ambientEnv` keeps the member's
+  environment minus `GIT_*` / editors / pagers on purpose: proxies, certificates and Windows' own
+  variables must reach git, and it is the member's own environment, not the AI's. Test:
+  「a line planted in the repository's own .git/config runs nothing…」 in
+  `client/tests/git-factory-env.test.ts` (mutation-checked per key).
 - **The GIT_ASKPASS helper** (prints `$GIT_TOKEN`, the session's sync pass; git runs it outside
   the agent's sandbox) is the app's alone (audit B-M8): `<userData>/git/askpass/git-askpass.sh`
   (`.bat` on Windows) — never the shared temp folder, where it used to be written once and reused

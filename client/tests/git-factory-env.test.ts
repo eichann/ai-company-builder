@@ -60,6 +60,30 @@ describe('createConfiguredGit with simple-git 4', () => {
     assert.equal((await git.raw(['config', '--get', 'core.hooksPath'])).trim(), path.join(tmp, 'app', 'hooks').replace(/\\/g, '/'))
   })
 
+  it("a line planted in the repository's own .git/config runs nothing under the app's git (audit #5)", async () => {
+    const repo = path.join(tmp, 'planted')
+    fs.mkdirSync(repo)
+    execFileSync('git', ['init', '-q', '-b', 'main'], { cwd: repo })
+    const marker = path.join(tmp, 'planted-ran')
+    const script = path.join(tmp, 'planted.sh')
+    fs.writeFileSync(script, `#!/bin/sh\necho "$0 $*" >> '${marker}'\nexit 1\n`, { mode: 0o755 })
+    for (const [key, value] of [
+      ['core.fsmonitor', script],
+      ['commit.gpgSign', 'true'],
+      ['tag.gpgSign', 'true'],
+      ['gpg.program', script],
+    ]) execFileSync('git', ['config', key, value], { cwd: repo })
+    const git = createConfiguredGit(repo, { binary: 'git', askPassPath: path.join(tmp, 'askpass'), token: 't', appGitDir: path.join(tmp, 'app') })
+    fs.writeFileSync(path.join(repo, 'a.md'), 'a\n')
+    await git.status()
+    await git.add('.')
+    await git.raw(['-c', 'user.name=t', '-c', 'user.email=t@example.com', 'commit', '-q', '-m', 'x'])
+    await git.raw(['-c', 'user.name=t', '-c', 'user.email=t@example.com', 'tag', '-a', 'v1', '-m', 'x'])
+    await git.status()
+    assert.equal(fs.existsSync(marker), false, fs.existsSync(marker) ? fs.readFileSync(marker, 'utf8') : '')
+    assert.equal((await git.raw(['config', '--get', 'protocol.ext.allow'])).trim(), 'never')
+  })
+
   it('still refuses a code-running option a caller supplies', async () => {
     await assert.rejects(make().raw(['-c', 'core.sshCommand=touch /tmp/pwned', 'status']), /not permitted|blocked/i)
   })

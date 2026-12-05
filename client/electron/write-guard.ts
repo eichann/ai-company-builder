@@ -35,6 +35,9 @@
  * - Agent config (`.mcp.json`, `.codex/`, and everything else in `.claude/`
  *   and `.agents/`, shared/core/agent-config.ts) for a member who is not
  *   owner/admin — the push check's rule; unknown authority never blocks.
+ * - Git's own folder (`.git` at any depth, any spelling a disk folds to it, where a link leads,
+ *   outside the company too) for everyone, owners included: the app's git reads it outside the
+ *   sandbox (checkGitDir).
  * - `git clone` (and `gh repo clone`) into the company folder outside
  *   `.workspace/`: an external repository there would be shared with the
  *   whole company (or stop sync as a nested repository).
@@ -354,9 +357,42 @@ const FILE_TOOLS: Record<string, string> = {
   NotebookEdit: 'notebook_path',
 }
 
+/**
+ * A name a disk takes for git's own folder: `.git` in any A–Z case or look-alike (`lookalikeKey`:
+ * APFS / NTFS fold them), with the trailing dots and spaces Windows drops, or its NTFS short name.
+ */
+function isGitDirName(name: string): boolean {
+  const key = lookalikeKey(name).replace(/[. ]+$/, '')
+  return key === '.git' || /^git~\d+$/.test(key)
+}
+
+const inGitDir = (absolute: string): boolean => absolute.split(/[\\/]+/).some(isGitDirName)
+
+export function gitDirMessage(path: string): string {
+  return `このファイル（${path}）は、同期の仕組み（.git）が使う場所のため、AI は書き込めません。同期の設定を変える必要がある場合は、ユーザーに伝えてください。`
+}
+
+/**
+ * Git's own folder (audit #5): never written by the AI, for every role and wherever it is — the
+ * company folder, a private folder's clone, `.workspace/`, outside the company —, as written and where
+ * it resolves on disk (a link cannot lead in). The app's git reads `.git/config` outside the agent's
+ * sandbox with the sync pass (sync/git-factory.ts), so a line there would run the AI's command at the
+ * next sync. A file named `.git` counts too (a gitfile points git elsewhere).
+ */
+function checkGitDir(guard: WriteGuard, target: string, cwd?: string): GuardDecision {
+  const absolute = path.resolve(cwd && path.isAbsolute(cwd) ? cwd : guard.root, target)
+  const real = realPathOf(absolute)
+  if (!inGitDir(absolute) && !(real !== undefined && inGitDir(real))) return { deny: false }
+  const shown = repoRelativePath(guard.root, target, cwd) ?? absolute
+  return { deny: true, path: shown, folder: '.git', message: gitDirMessage(shown), code: 'agent-config' }
+}
+
 /** Decide for one absolute-or-relative target path. */
 export function checkWritePath(guard: WriteGuard, target: string, cwd?: string): GuardDecision {
   if (!target) return { deny: false }
+  // Git's own folder: before everything else, for everyone (owners and unknown access included).
+  const gitDir = checkGitDir(guard, target, cwd)
+  if (gitDir.deny) return gitDir
   // A step's run or consultation: only its deliverable folder (checked first, outside the company too).
   const area = checkDeliverableFolder(guard, target, cwd)
   if (area.deny) return area

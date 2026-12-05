@@ -90,6 +90,10 @@ export function createConfiguredGit(repoPath: string, options: GitFactoryOptions
       allowUnsafeAskPass: true,
       allowUnsafeCredentialHelper: true,
       allowUnsafeTemplateDir: true,
+      // The pinned keys below that switch code off (fsmonitor off, ext transport never). simple-git
+      // has no way to allow only those values; a caller in this app never passes either key.
+      allowUnsafeFsMonitor: true,
+      allowUnsafeProtocolOverride: true,
       // GIT_EXEC_PATH: the bundled git's own libexec directory (app-git.ts).
       allowUnsafeExec: true,
       // Only for a host that supplies its own base environment (the sync
@@ -145,6 +149,15 @@ function configEntries(options: GitFactoryOptions, hooksDir: string): string[] {
     // every sync silently fetched the teammates' changes in departments the
     // member did not pick. Nothing reads the diffstat.
     'merge.stat=false',
+    // What the repository's own .git/config could make the app's git run (audit #5, sync-guards.md):
+    // git runs outside the agent's sandbox with the sync pass in GIT_TOKEN, and the AI works in this
+    // folder. The AI may not write inside a `.git` (write-guard.ts); these are pinned as well, so a
+    // line that got there anyway runs nothing (`-c` outranks every config file). core.sshCommand is
+    // left to simple-git's refusal of GIT_SSH_COMMAND / a caller's `-c`: sync speaks HTTPS.
+    'core.fsmonitor=false',
+    'commit.gpgSign=false',
+    'tag.gpgSign=false',
+    'protocol.ext.allow=never',
     ...(options.extraConfig ?? []),
   ]
 }

@@ -170,8 +170,9 @@ export function createFileSystemTools(workingDirectory: string, requestApproval?
       execute: async ({ path: filePath, content }) => {
         const log = logCall(events, 'writeFile', { path: filePath }, undefined, toolStop)
         log.refuseIfStopped()
-        // Read-only folder: refuse before asking the member to approve it.
-        const guarded = writeGuard ? checkWritePath(writeGuard, validatePath(filePath, workingDirectory)) : undefined
+        // Read-only folder: refuse before asking the member to approve it. Without a guard, a guard that
+        // knows nothing still refuses git's own folder (.git, write-guard.ts checkGitDir).
+        const guarded = checkWritePath(writeGuard ?? { root: workingDirectory, getAccess: () => undefined }, validatePath(filePath, workingDirectory))
         if (guarded?.deny) { log.decide('guard-denied', guarded.code); throw new Error(guarded.message) }
         // Record files: state & co. only through the record tools (records.md).
         const recordEdit = decideRecordEdit(writeGuard, 'Write', { file_path: validatePath(filePath, workingDirectory), content }, workingDirectory)
