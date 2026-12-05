@@ -174,12 +174,16 @@ export function createPermissionEditorService(deps: PermissionEditorDeps) {
   /**
    * May the actor edit rules of the scope at `path`? A department manager never at or inside a
    * read-restricted place: only owners and admins change who reads one (owner decision
-   * 2026-11-07), and a manager who cannot read it is not to learn it is there.
+   * 2026-11-07), and a manager who cannot read it is not to learn it is there. Nor at a path that
+   * names no place (placeKnown): every permission-editor route asks this first, so a restricted place
+   * and a missing one get the same 403 before anything else is looked at (audit #4) — a manager therefore
+   * makes no new place of a company without the shared folder (owners / admins do).
    */
   function canEditPath(actor: Member, path: string): boolean {
     if (hasFullAccess(actor.role)) return true
     if (path === '') return false
     if (restrictedAtOrAbove(actor.companyId, path).length > 0) return false
+    if (!placeKnown(actor, path)) return false
     return managedFolders(actor.companyId, actor.userId).some(folder => isSameOrAncestorPath(folder, path))
   }
 
@@ -251,8 +255,19 @@ export function createPermissionEditorService(deps: PermissionEditorDeps) {
     return scopesOf(actor.companyId).listWithRules().some(s => s.path === path && s.rules.length > 0)
   }
 
+  /**
+   * May the actor move the rules at `path` (and every scope inside it)? Not a manager when a read-restricted
+   * place lies inside: moving its rules away would open it (audit #4, Codex review; only owners / admins
+   * change who reads).
+   */
+  function canMoveRulesOf(actor: Member, path: string): boolean {
+    if (hasFullAccess(actor.role)) return true
+    return !scopesOf(actor.companyId).listWithRules().some(s => s.readRestricted === true && isSameOrAncestorPath(path, s.path))
+  }
+
   return {
     canEditPath,
+    canMoveRulesOf,
     placeKnown,
     privatePlaceOf,
     readRestrictable,

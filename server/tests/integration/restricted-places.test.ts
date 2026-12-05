@@ -303,6 +303,8 @@ describe('names of places never leak', () => {
       rules: [{ subjectType: 'everyone', canRead: false, canWrite: false }, { subjectType: 'user', subjectId: 'rp-alice', canRead: true, canWrite: true }],
     })).status).toBe(200)
     expect((await call('PUT', co('/permissions/scopes/by-path'), { path: '総務/共有', rules: [{ subjectType: 'everyone', canRead: true, canWrite: false }] })).status).toBe(200)
+    // A place with rules inside the restricted one (so the check above it, not placeKnown, must refuse it).
+    expect((await call('PUT', co('/permissions/scopes/by-path'), { path: '総務/機密/奥', rules: [{ subjectType: 'everyone', canRead: true, canWrite: false }] })).status).toBe(200)
 
     const folders = await call('GET', co(`/permissions/folders?path=${encodeURIComponent('総務')}`), undefined, 'rp-mgr')
     expect(folders.status).toBe(200)
@@ -320,12 +322,40 @@ describe('names of places never leak', () => {
     }
     expect((await effective('総務')).status).toBe(200)
     expect((await effective('総務/共有')).status).toBe(200)
+    // The write routes too: an invalid body at a restricted place and at a missing one answer alike, before the body
+    // is read, and a manager makes no new place.
+    for (const [method, url, bodyOf] of [
+      ['PUT', '/permissions/scopes/by-path', (path: string) => ({ path, rules: 'x' })],
+      ['PUT', '/permissions/scopes/by-path', (path: string) => ({ path, rules: [] })],
+      ['POST', '/permissions/rules', (path: string) => ({ path, subjectType: 'nobody' })],
+    ] as const) {
+      const gone = await call(method, co(url), bodyOf('総務/存在しない'), 'rp-mgr')
+      const hidden = await call(method, co(url), bodyOf('総務/機密'), 'rp-mgr')
+      expect({ status: hidden.status, body: hidden.body }).toEqual({ status: gone.status, body: gone.body })
+      expect(gone.status).toBe(403)
+    }
+    // Moving the rules of 総務 (with 総務/機密 inside) to another department the manager manages would open 機密:
+    // refused for the manager; the rules stay where they were.
+    const pr = await call('POST', co('/departments'), { name: '広報', folder: '広報' })
+    expect(pr.status).toBe(201)
+    expect((await call('PUT', co(`/departments/${pr.body.data.id}/managers`), { userIds: ['rp-mgr'] })).status).toBe(200)
+    expect((await call('PUT', co('/permissions/scopes/by-path'), { path: '総務', rules: [{ subjectType: 'everyone', canRead: true, canWrite: true }] })).status).toBe(200)
+    const somuScope = (db.prepare('SELECT id FROM scopes WHERE company_id = ? AND path = ?').get(none, '総務') as { id: string })
+    expect((await call('POST', co(`/permissions/scopes/${somuScope.id}/move`), { toPath: '広報' }, 'rp-mgr')).status).toBe(403)
+    expect((db.prepare('SELECT path FROM scopes WHERE id = ?').get(somuScope.id) as { path: string }).path).toBe('総務')
+    // Back as it was for the tests below (総務 without rules of its own).
+    expect((await call('DELETE', co(`/permissions/scopes/${somuScope.id}/rules`))).status).toBe(200)
+    const shared = (db.prepare('SELECT id FROM scopes WHERE company_id = ? AND path = ?').get(none, '総務/共有') as { id: string }).id
+    const moved = (to: string) => call('POST', co(`/permissions/scopes/${shared}/move`), { toPath: to }, 'rp-mgr')
+    const toGone = await moved('総務/存在しない')
+    const toHidden = await moved('総務/機密')
+    expect({ status: toHidden.status, body: toHidden.body }).toEqual({ status: toGone.status, body: toGone.body })
     // folders: the same for a restricted place and one that does not exist.
     const listing = (path: string) => call('GET', co(`/permissions/folders?path=${encodeURIComponent(path)}`), undefined, 'rp-mgr')
-    const none = await listing('総務/存在しない')
+    const nothing = await listing('総務/存在しない')
     for (const path of ['総務/機密', '総務/機密/奥']) {
       const r = await listing(path)
-      expect({ status: r.status, body: r.body }).toEqual({ status: none.status, body: none.body })
+      expect({ status: r.status, body: r.body }).toEqual({ status: nothing.status, body: nothing.body })
     }
   })
 
