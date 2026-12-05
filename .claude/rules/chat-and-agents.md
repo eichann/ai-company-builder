@@ -203,8 +203,9 @@ before irreversible acts, honest reports). Now two parts, built in `chat-server.
   flow, numbers or a trend, a schedule, a structure — carries at least one ```` ```acb-html ```` / ```` ```acb-slide ````
   block, with diagrams inside it as inline `<svg>` rather than ```` ```mermaid ```` (which stays code in such a reply); a
   greeting, a one-line answer or plain prose none (small-fix memo 63, 2026-12-02: told only "you may", the AI almost
-  never drew one); what the app removes, the ready-made pieces `RICH_HTML_PIECES` and three small examples
-  `RICH_HTML_EXAMPLES` — short on purpose, it rides with every rich turn: the cleaning and the closed frame keep a
+  never drew one); what the app removes, the ready-made pieces `RICH_HTML_PIECES`, that each piece adds something the
+  words do not say (owner 2026-12-06: no box row repeating headings, nothing shown twice) and two small examples
+  `RICH_HTML_EXAMPLES` (a comparison, bars with their maximum; the flow example went, copied as a meaningless box row) — short on purpose, it rides with every rich turn: the cleaning and the closed frame keep a
   reply safe, not these words) — plus one line that a page may be made in the member's 今日のフォルダ's `ページ/` folder and linked, when the request
   carries a today folder of the app's shape (`replyPageFolderOf`)
   (`client/shared/reply-style.ts` `replyStyleInstruction`: only when the request says `replyStyle: 'rich'` and the

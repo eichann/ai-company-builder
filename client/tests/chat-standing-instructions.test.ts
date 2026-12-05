@@ -76,6 +76,8 @@ test('「返事の形：リッチ」 tells this turn to draw an answer with a sh
   assert.match(rich.system, /at least one ```acb-html code block/)
   assert.match(rich.system, /A greeting, a one-line answer or plain prose needs none/)
   assert.match(rich.system, /```acb-slide/)
+  // Owner 2026-12-06: replies repeated one list as a line, a row of boxes and tabs; the line says each piece adds something.
+  assert.match(rich.system, /Each piece must add something the text does not already say/)
   for (const example of RICH_HTML_EXAMPLES) assert.ok(rich.system.includes(example), example)
   for (const piece of ['acb-key', 'acb-warn', 'acb-steps', 'acb-compare', 'acb-tabs', 'acb-tip', 'acb-bar']) assert.ok(rich.system.includes(piece), piece)
   assert.doesNotMatch(rich.standing, /acb-/)
