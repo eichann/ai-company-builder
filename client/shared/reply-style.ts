@@ -40,20 +40,21 @@ export const RICH_HTML_PIECES: readonly (readonly [what: string, markup: string]
 ]
 
 /**
- * Three small replies drawn with the pieces (memo 63: told only "you may", the AI almost never drew one): a comparison
- * with its conclusion, a flow, numbers. Short labels, no figures to copy; layout by inline style the cleaning keeps
- * (flex, gap). Each is drawn whole and in its shape by the frame (`tests/ui/chat-rich-reply.spec.ts`).
+ * Two small replies drawn with the pieces (memo 63: told only "you may", the AI almost never drew one): a comparison
+ * with its conclusion, and numbers with their scale stated. Short labels, no figures to copy. A third, a flow of boxes,
+ * was taken out (owner, 2026-12-06): the AI copied it as a row of boxes that only repeated the headings. Each is drawn
+ * whole and in its shape by the frame (`tests/ui/chat-rich-reply.spec.ts`).
  */
 export const RICH_HTML_EXAMPLES: readonly string[] = [
   '<table class="acb-compare"><tr><th></th><th>A</th><th class="best">B</th></tr><tr><td>費用</td><td><span class="acb-no">×</span> 高い</td><td class="best"><span class="acb-yes">○</span> 安い</td></tr></table><div class="acb-key">B がおすすめ：…</div>',
-  '<div style="display: flex; flex-wrap: wrap; align-items: center; gap: 8px"><div class="acb-note">受付</div>→<div class="acb-note">確認</div>→<div class="acb-ok">完了</div></div>',
-  '<p>4月 120件</p><div class="acb-bar"><span style="width: 60%"></span></div><p>5月 180件</p><div class="acb-bar"><span style="width: 90%"></span></div>',
+  '<p>問い合わせ件数（最大 200件）</p><p>4月 120件</p><div class="acb-bar"><span style="width: 60%"></span></div><p>5月 180件</p><div class="acb-bar"><span style="width: 90%"></span></div>',
 ]
 
 /**
  * The rich-reply line (owner decision 2026-11-28; English, as the demo's draft for the AI): figures are the default for an
- * answer with a shape (memo 63), what the app removes, the pieces and the examples. Short on purpose (it rides with every
- * rich turn): the cleaning and the closed frame, not these words, keep a reply safe. Diagrams go inside the block, since a
+ * answer with a shape (memo 63), what the app removes, the pieces, that each piece adds something the words do not say
+ * (owner, 2026-12-06: replies repeated one list as a line, boxes and tabs) and the examples. Short on purpose (it rides
+ * with every rich turn): the cleaning and the closed frame, not these words, keep a reply safe. Diagrams go inside the block, since a
  * ```mermaid block in a reply that has one stays code (chat-ui-and-history.md "Rich replies").
  */
 export const RICH_HTML_INSTRUCTION = 'The member chose rich replies: when the answer has a shape (options to compare, steps or a flow,'
@@ -62,6 +63,8 @@ export const RICH_HTML_INSTRUCTION = 'The member chose rich replies: when the an
   + ' ```mermaid. A greeting, a one-line answer or plain prose needs none. The app draws it in the chat\'s look. Scripts,'
   + ' forms, outside images, fonts and url() are removed; colours: the pieces below or var(--color-text) and the like (they'
   + ' follow light / dark). Pieces: ' + RICH_HTML_PIECES.map(([what, markup]) => `${what}: ${markup}`).join('; ')
+  + '. Each piece must add something the text does not already say: no row of boxes that only repeats headings or'
+  + ' names, and do not show the same content twice (a summary line, then boxes, then tabs of the same points)'
   + '. Examples: ' + RICH_HTML_EXAMPLES.join(' | ')
 
 /**

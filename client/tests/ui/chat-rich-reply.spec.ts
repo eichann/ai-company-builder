@@ -396,8 +396,8 @@ test.describe('in the chat', () => {
   })
 
   // The examples the AI is told to follow (reply-style.ts RICH_HTML_EXAMPLES, memo 63) come out in their shape: the
-  // comparison's recommended column and conclusion, the flow side by side (wrapping, never wider than the reply, when
-  // narrow), the bars in proportion — an example the cleaning flattened would teach the AI markup that draws nothing.
+  // comparison's recommended column and conclusion, the bars under their stated scale and in proportion, never wider
+  // than the reply — an example the cleaning flattened would teach the AI markup that draws nothing.
   for (const width of [1200, 420]) {
     test(`the examples the AI is told to follow are drawn in their shape (${width} px)`, async ({ page }) => {
       await page.setViewportSize({ width, height: 900 })
@@ -408,20 +408,21 @@ test.describe('in the chat', () => {
       const inside = page.frameLocator('iframe[data-rich-reply-frame] >> nth=-1')
       await expect(inside.locator('table.acb-compare td.best .acb-yes')).toHaveCount(1)
       await expect(inside.locator('.acb-key')).toHaveCount(1)
-      const shape = await inside.locator('html').evaluate(() => {
-        const boxes = Array.from(document.querySelectorAll('.acb-note, .acb-ok')).map(el => el.getBoundingClientRect())
+      await expect(inside.getByText('問い合わせ件数（最大 200件）')).toBeVisible()
+      // The bars grow once when the reply is written: same easing, so the ratio holds while they move; the share waits.
+      const shape = () => inside.locator('html').evaluate(() => {
         const bars = Array.from(document.querySelectorAll('.acb-bar > span')).map(el => el.getBoundingClientRect().width)
+        const track = document.querySelector('.acb-bar')?.getBoundingClientRect().width ?? 0
         return {
-          boxes: boxes.length,
-          sideBySide: boxes.length > 1 && boxes[1].left > boxes[0].right && Math.abs(boxes[1].top - boxes[0].top) < 2,
           fits: document.documentElement.scrollWidth <= document.documentElement.clientWidth,
           ratio: bars.length === 2 && bars[1] > 0 ? bars[0] / bars[1] : 0,
+          share: bars.length === 2 && track > 0 ? bars[1] / track : 0,
         }
       })
-      expect(shape.boxes).toBe(3)
-      expect(shape.sideBySide, 'the flow reads across').toBe(true)
-      expect(shape.fits, 'never wider than the reply').toBe(true)
-      expect(shape.ratio, 'bars in proportion').toBeCloseTo(60 / 90, 1)
+      await expect.poll(async () => (await shape()).share, { message: 'a bar is its share of the stated maximum' }).toBeCloseTo(180 / 200, 1)
+      const drawn = await shape()
+      expect(drawn.fits, 'never wider than the reply').toBe(true)
+      expect(drawn.ratio, 'bars in proportion').toBeCloseTo(120 / 180, 1)
     })
   }
 
