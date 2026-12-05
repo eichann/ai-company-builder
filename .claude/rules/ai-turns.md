@@ -583,6 +583,16 @@ or stopped → done (the server hands it to a person); unreadable → `temporary
 clock), finished `bad-input` `TIME_LIMIT`; a claim with less than that left starts nothing. Test:
 `client/tests/outside-work-runs.test.ts`.
 
+**Reads around the work** (server `outside-works.md` "Reads around a work"): the claim's answer `context` gives one
+tool per declared name, `outside_work_ctx_<name>` (`parseOutsideWorkContextShape`, strict): `whose` takes nothing,
+`from` one `id` (`EXTERNAL_ID_RE`), `free` its declared inputs (closed) and `cursor` only on a list with one; each calls
+`POST /outside-works/:workId/context/:name` of the work held, the name the claim's, never the AI's. The run's tool
+ceiling is the two tools plus these (`outsideWorkToolAccess(context)`), and the first message adds one line naming them
+(whose data a read reaches is the server's — the line only names the tools). `context` absent (an older server, a kind
+without any, a run not pinned to the installed plugins): the two tools only. Present but malformed (a bad or repeated
+name, more than `WORK_CONTEXT_MAX`, a person's read with inputs or a cursor, an unknown kind): nothing starts, the run
+is given back `temporary` `CONTEXT_SHAPE_UNREADABLE`.
+
 ## Not yet
 
 Other AI-turn kinds (each is one step file, "Steps"); the company setting itself (S6); notifications (S5).

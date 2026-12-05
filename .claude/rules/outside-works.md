@@ -42,7 +42,7 @@ an irreversible write**), has `{id}` in its path, or takes any `kind: id` input 
 ### Reads around a work (`shared/core/plugin-work-context.ts`; the server: `services/outside-works.ts` `context`)
 
 Design memo 「外から届いた仕事に相手を固定した読む道具」 第3版 (owner-approved D1–D6, 2026-12-05). PR1: the declaration;
-**PR2: the server** (below, "Reading around a work"); PR3 the app's tools; PR4 a business plugin using it. A kind of
+**PR2: the server** (below, "Reading around a work"); **PR3: the app's tools** (`ai-turns.md` "An outside work's run"); PR4 a business plugin using it. A kind of
 work may add:
 
 ```yaml
