@@ -63,14 +63,17 @@ app). A kind of work may add:
   `contextIdSeen`).
 - **`combineUse` refuses** (`workContextProblems`): a call the plugin does not use, a work's read or write, an `act` or
   `search`; a person's read that is not a `read` with `{id}` (a document's `cite` is built from the raw answer), has
-  another required input (the server fills only `{id}`), or whose `owner` / `whose` / source field is not a top-level (or
+  another required input or any other `kind: id` input (the server sends `{id}` alone), or whose `owner` / `whose` / source field is not a top-level (or
   one-list) `keep: pointer` field that is neither sensitive nor `outside: true`; a subject-less read with a person's id
   (`{id}` on a `read`, any `kind: id` input but a document page's own), any personal or sensitive input or field, or a
   `who` without `ai` (the work's widening of `who`, D2, is for a person's reads only). `limits` above the maxima are
   refused, never clamped.
 - **Not the core's to see** (memo §1-3): that `whose` holds only a confirmed person and `owner` the true owner — the
-  FDE's tests and the outside system's promise.
-- Test: `tests/unit/plugin-work-context.test.ts` (each refusal and pure rule mutation-checked).
+  FDE's tests and the outside system's promise. Likewise a subject-less read's `normal` text input (a search word) is
+  the AI's to type: "nothing personal in" rests on the declaration's classes, not on what the AI writes there.
+- `workContextIds` adds nothing from a work read answer that names another person (or none) than the one fixed.
+- Test: `tests/unit/plugin-work-context.test.ts` (each refusal and pure rule mutation-checked; `!own(call.inputs, 'id')`
+  is a second layer: a connector with `{id}` and no `id` input is already refused by `parseRequest`).
 
 ## A work (`services/outside-works.ts`, tables `outside_works`, `outside_work_writes` behind the handle `outsideWorks`)
 

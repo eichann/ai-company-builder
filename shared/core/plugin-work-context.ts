@@ -69,6 +69,9 @@ function personProblems(at: string, c: Exclude<WorkContextUse, { kind: 'free' }>
   if (!call.path.includes('{id}') || !own(call.inputs, 'id')) problems.push(`${at}: 本人につながる読みは、道に {id} のある呼び出しです`)
   const others = Object.entries(call.inputs).filter(([n, i]) => n !== 'id' && i.required).map(([n]) => n)
   if (others.length > 0) problems.push(`${at}: サーバーが入れるのは {id} だけなので、ほかの必須の入力（${others.join(', ')}）のある呼び出しは書けません`)
+  // An optional id input could name someone else if anything ever filled it: the server sends `{id}` alone.
+  const ids = Object.entries(call.inputs).filter(([n, i]) => n !== 'id' && i.kind === 'id').map(([n]) => n)
+  if (ids.length > 0) problems.push(`${at}: 本人につながる読みに、{id} のほかの番号の入力（${ids.join(', ')}）のある呼び出しは書けません`)
   if (!idField(own(call.returns, c.owner))) problems.push(`${at}の owner「${c.owner}」は、答えの一番上の番号の項目（keep: pointer、sensitive でも outside でもない）です`)
   if (c.kind === 'from') {
     for (const s of c.idFrom) {
@@ -130,11 +133,14 @@ export interface WorkContextId { source: string; field: string; value: string }
 
 /**
  * The ids an answer adds for the work's `from` reads (memo §5-3): only fields some `id_from` names for this `source`,
- * only plain ids, each once. Nothing without a person; nothing from a `whose` read whose answer is not the person's;
+ * only plain ids, each once. Nothing without a person; nothing from a read answer naming another person or a `whose`
+ * read whose answer is not the person's;
  * nothing from a `from` or subject-less read (one hop).
  */
-export function workContextIds(work: Pick<WorkUse, 'context'>, source: string, data: Entry | null, whose: string | null): WorkContextId[] {
+export function workContextIds(work: Pick<WorkUse, 'context' | 'whose'>, source: string, data: Entry | null, whose: string | null): WorkContextId[] {
   if (whose === null || data === null) return []
+  // The work's read: only an answer that still names the same person (a changed person adds nothing under the old one).
+  if (source === WORK_READ_SOURCE && workWhose(work, data) !== whose) return []
   if (source !== WORK_READ_SOURCE) {
     const use = own(work.context, source)
     if (!use || use.kind !== 'whose' || !ownerMatches(use, data, whose)) return []

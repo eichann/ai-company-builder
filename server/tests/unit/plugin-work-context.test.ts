@@ -190,12 +190,16 @@ describe('the declaration of reads around a work', () => {
     expect(errorsOf(plan('read')).join()).toMatch(/出どころは/)
     expect(errorsOf(plan('read.entries.entry_ref, read.entries.entry_ref')).join()).toMatch(/重ねずに/)
     expect(errorsOf(withEntry('plan', `      plan:\n        label: 申込\n        call: plan_status\n        id_from: []\n        owner: person_ref\n`)).join()).toMatch(/id_from は/)
+    const sources = Array.from({ length: 21 }, (_, i) => `read.f${i}`).join(', ')
+    expect(errorsOf(plan(sources)).join()).toMatch(/20 個まで/)
   })
 
   it('a person\'s read names its owner and needs the work\'s whose; a read about nobody names neither', () => {
     expect(errorsOf(withEntry('person', `      person:\n        label: 本人\n        call: person_profile\n        id: whose\n`)).join()).toMatch(/owner（答えのどの項目/)
     expect(errorsOf(withEntry('plan', `      plan:\n        label: 申込\n        call: plan_status\n        id_from: [read.entries.entry_ref]\n`)).join()).toMatch(/owner（答えのどの項目/)
     expect(errorsOf(BUSINESS.replace('    whose: person_ref\n', '')).join()).toMatch(/whose（だれのことか）が要ります/)
+    expect(errorsOf(BUSINESS.replace('    whose: person_ref\n', '    whose: person.ref\n')).join()).toMatch(/whose は、仕事の read が返す項目名/)
+    expect(errorsOf(BUSINESS.replace(CONTEXT, `    whose: person_ref\n    context: {}\n`)).join()).toMatch(/context は/)
     expect(errorsOf(withEntry('manual_index', `      manual_index:\n        label: 目次\n        call: help_index\n        owner: person_ref\n`)).join()).toMatch(/owner は、本人につながる読み/)
     // The person's id is the server's to fill: `id` names nothing else, and does not go with id_from.
     expect(errorsOf(withEntry('person', `      person:\n        label: 本人\n        call: person_profile\n        id: person_ref\n        owner: person_ref\n`)).join()).toMatch(/id は whose だけ/)
@@ -218,6 +222,7 @@ describe('the declaration of reads around a work', () => {
   })
 
   it('limits stay within the core\'s maxima: above is refused, never clamped; left out is the maximum', () => {
+    expect(errorsOf(BUSINESS.replace('limits: { reads: 10, chars: 50000 }', 'limits: 10')).join()).toMatch(/limits は \{ reads, chars \}/)
     const limits = (v: string) => errorsOf(BUSINESS.replace('limits: { reads: 10, chars: 50000 }', `limits: ${v}`)).join()
     expect(limits(`{ reads: ${WORK_CONTEXT_LIMITS_MAX.reads}, chars: ${WORK_CONTEXT_LIMITS_MAX.chars} }`)).toBe('')
     expect(limits(`{ reads: ${WORK_CONTEXT_LIMITS_MAX.reads + 1} }`)).toMatch(/reads は 1〜25/)
@@ -250,6 +255,7 @@ describe('the reads around a work against the connector', () => {
     expect(errorsOf(entry('person', '        call: help\n        id: whose\n        owner: person_ref\n')).join()).toMatch(/read の呼び出しだけです（document/)
     expect(errorsOf(entry('person', '        call: help_index\n        id: whose\n        owner: title\n')).join()).toMatch(/道に \{id\} のある/)
     expect(errorsOf(BUSINESS, CONNECTOR.replace('      include_notes: { kind: boolean, class: normal, required: false }', '      include_notes: { kind: boolean, class: normal }')).join()).toMatch(/ほかの必須の入力（include_notes）/)
+    expect(errorsOf(BUSINESS, CONNECTOR.replace('      include_notes: { kind: boolean, class: normal, required: false }', '      include_notes: { kind: boolean, class: normal, required: false }\n      as_ref: { kind: id, class: normal, required: false }')).join()).toMatch(/ほかの番号の入力（as_ref）/)
     expect(errorsOf(entry('person', '        call: person_profile\n        id: whose\n        owner: nothing\n')).join()).toMatch(/owner「nothing」/)
     expect(errorsOf(entry('person', '        call: person_profile\n        id: whose\n        owner: plans\n')).join()).toMatch(/owner「plans」/)
     expect(errorsOf(entry('person', '        call: person_profile\n        id: whose\n        owner: name\n')).join()).toMatch(/owner「name」/)
@@ -325,6 +331,9 @@ describe('the pure rules of the reads around a work', () => {
     expect(workContextIds(w, 'read', read, W)).toEqual([{ source: 'read', field: 'entries.entry_ref', value: 'e1' }, { source: 'read', field: 'entries.entry_ref', value: 'e3' }])
     // No person: nothing is remembered (memo §5-3).
     expect(workContextIds(w, 'read', read, null)).toEqual([])
+    // A read answer naming another person (or none) adds nothing under the person fixed before.
+    expect(workContextIds(w, 'read', { ...read, person_ref: 'pOTHER' }, W)).toEqual([])
+    expect(workContextIds(w, 'read', { entries: read.entries }, W)).toEqual([])
     const person = { person_ref: W, plan_ref: 'p1', plans: [{ plan_ref: 'p2' }], name: { outsideText: 'p3', instructionLike: [] } }
     expect(workContextIds(w, 'person', person, W)).toEqual([
       { source: 'person', field: 'plans.plan_ref', value: 'p2' }, { source: 'person', field: 'plan_ref', value: 'p1' },
@@ -335,6 +344,9 @@ describe('the pure rules of the reads around a work', () => {
     // A second hop's or a search's answer is never a source, whatever it holds.
     expect(workContextIds(w, 'plan', { person_ref: W, related_ref: 'r1', plan_ref: 'p9' }, W)).toEqual([])
     expect(workContextIds(w, 'manual_search', { page_ref: 'x1', plan_ref: 'p9' }, W)).toEqual([])
+    // Even a hand-made declaration naming a from read as a source (the parser refuses it) adds nothing: one hop.
+    const deep: WorkUse = { ...w, context: { ...w.context!, deeper: { kind: 'from', label: 'x', call: 'plan_status', owner: 'person_ref', idFrom: [{ from: 'plan', list: null, field: 'related_ref' }] } } }
+    expect(workContextIds(deep, 'plan', { person_ref: W, related_ref: 'r1' }, W)).toEqual([])
   })
 
   it('an id may be read through a from read only when seen in that read\'s own sources', () => {
