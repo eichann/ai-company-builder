@@ -294,6 +294,45 @@ test.describe('in the chat', () => {
     await expect(frames(page)).toHaveCount(1)
   })
 
+  // Each new frame would start its animations again (a bar growing on every drawing): still while written, once after.
+  test('a reply being written is drawn still; written, it moves once; drawn again (another theme) it stays still', async ({ page }) => {
+    await openPreview(page, 'chat-header', { turn: 'manual' })
+    await send(page, '棒で')
+    const inside = () => page.frameLocator('iframe[data-rich-reply-frame] >> nth=-1')
+    /** How long each animation runs in the frame shown (0s: drawn still), and the faded-in line's opacity. */
+    const motion = () => inside().locator('.acb-bar > span, .mv, .fwd').evaluateAll(els =>
+      [...els.map(el => getComputedStyle(el).animationDuration), getComputedStyle(els.at(-1)!).opacity])
+    const still = ['0s', '0s', '0s', '0s', '1']
+    /** How much of the reply the frame shown cuts off (its height is measured on the hidden copy). */
+    const cut = async () => {
+      const box = (await frames(page).last().boundingBox())!.height
+      return Math.max(0, await inside().locator('.acb-root').evaluate(el => Math.ceil(el.getBoundingClientRect().height)) - box)
+    }
+    // The reply's own motion: `!important` on a selector stronger than the frame's and in a style attribute (both
+    // stilled too), and a fade-in whose end is kept (`forwards`: still, it is shown as it ends, not hidden).
+    const body = '<style>p.mv { animation: fade 1s !important } @keyframes fade { from { opacity: 0 } } @keyframes show { to { opacity: 1 } }</style>'
+      + '<p class="mv">4月 120件</p><div class="acb-bar"><span style="width: 60%"></span></div>'
+      + '<p class="mv" style="animation: fade 1s !important">5月</p><p class="fwd" style="opacity: 0; animation: show 1s forwards">見えるはず</p>'
+      // Taller as it ends: measured so, never cut off when drawn still.
+      + '<style>.tall { height: 20px; animation: tall .3s forwards } @keyframes tall { to { height: 300px } }</style><div class="tall"></div>'
+    await reply(page, `棒です。\n\n\`\`\`acb-html\n${body}\n`, { size: 20, pause: 30 })
+    await expect.poll(motion).toEqual(still)
+    // All of it said, the block closed: still, as long as the reply is being written.
+    await say(page, 't1', '```\n\n以上です。')
+    await expect(inside().getByText('以上です。')).toBeVisible()
+    await page.waitForTimeout(300)
+    expect(await motion()).toEqual(still)
+    expect(await cut()).toBe(0)
+    // Written (the words unchanged): drawn once more, moving.
+    await finish(page)
+    await expect.poll(async () => (await motion()).slice(0, 4)).toEqual(['1s', '0.8s', '1s', '1s'])
+    await chat(page, c => c.toggleTheme())
+    await expect.poll(() => inside().locator('html').evaluate(el => el.classList.contains('dark'))).toBe(true)
+    expect(await motion()).toEqual(still)
+    expect(await cut()).toBe(0)
+    await expect(frames(page)).toHaveCount(1)
+  })
+
   // The pieces the AI is told about (reply-style.ts RICH_HTML_PIECES) survive the cleaning, each class has a rule of the
   // frame's own, and the boxes and marks read in light and dark (contrast against what is behind them, the chat's page too).
   test('the ready-made pieces the AI is told about are kept, styled by the frame and readable in light and dark', async ({ page }) => {
