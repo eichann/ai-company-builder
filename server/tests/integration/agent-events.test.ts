@@ -29,6 +29,7 @@ import { permissionsRoute } from '../../src/routes/permissions'
 import { services } from '../../src/composition'
 import { replaceDepartmentManagers } from '../../src/adapters/sqlite/permission-store'
 import type { AgentToolEvent } from '../../shared/types/agent-events'
+import { endlessBody } from '../helpers/endless-body'
 
 const app = new Hono()
 app.route('/api/companies/:companyId', agentEventsRoute)
@@ -286,3 +287,14 @@ describe('the AI sandbox in the log (「AI の囲い」)', () => {
     expect((await call('ae-owner', 'GET', `${BASE}/sandbox?from=nope`)).status).toBe(400)
   })
 })
+
+describe('the AI action log reads no more than its limit (audit #10)', () => {
+  it('a chunked body with no Content-Length is refused at 1 MB, never read whole', async () => {
+    currentUser.id = 'ae-member'
+    const { body, pulled } = endlessBody(32 * 1024 * 1024)
+    const res = await app.request(BASE, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body, duplex: 'half' } as RequestInit)
+    expect(res.status).toBe(413)
+    expect(pulled()).toBeLessThan(2 * 1024 * 1024)
+  })
+})
+

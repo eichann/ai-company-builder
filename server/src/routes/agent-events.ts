@@ -24,6 +24,7 @@ import { CLIENT_VERSION_HEADER } from '../lib/client-activity'
 import { services } from '../composition'
 import { refusal } from './respond'
 import { companyMember, serviceBody } from './guards'
+import { bodyLimit } from 'hono/body-limit'
 
 export const agentEventsRoute = new Hono()
 const { agentEvents } = services
@@ -31,7 +32,10 @@ const { agentEvents } = services
 /** 200 events of metadata are far below this; anything larger is not from the app. */
 const MAX_BODY_BYTES = 1024 * 1024
 
-agentEventsRoute.post('/agent-events', companyMember, async (c) => {
+/** Read only up to MAX_BODY_BYTES, also when the body does not say its length (chunked: audit #10). */
+const eventsBodyLimit = bodyLimit({ maxSize: MAX_BODY_BYTES, onError: c => c.json({ error: 'Request body too large' }, 413) })
+
+agentEventsRoute.post('/agent-events', companyMember, eventsBodyLimit, async (c) => {
   const member = c.var.member
   const declared = Number(c.req.header('Content-Length') ?? 0)
   if (declared > MAX_BODY_BYTES) return c.json({ error: 'Request body too large' }, 413)

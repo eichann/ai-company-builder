@@ -505,8 +505,16 @@ The admin console's calls are pinned by `server/tests/integration/admin-contract
   `PUBLIC_URL` (Caddy: `/api/*` → api); its own `/api/*` proxy passes the browser's Origin through.
   A new origin needs a reason a released app or the admin actually sends it.
 - The origin check is stated on (`disableOriginCheck: false`), so it also runs under
-  `NODE_ENV=test`. Sign-in attempts are rate-limited in production per client address
-  (`X-Forwarded-For`, set by Caddy; memory storage): `SIGN_IN_RATE_LIMIT`, 10 a minute.
+  `NODE_ENV=test`. Sign-in attempts are rate-limited in production per client address (memory
+  storage): `SIGN_IN_RATE_LIMIT`, 10 a minute. The address is the server's own answer, never a header as
+  the client sent it (audit #10): the `/api/auth/**` route hands Better Auth `withClientAddress`
+  (`lib/address-limit.ts`: the socket's peer, or — only when the peer is in `TRUSTED_PROXIES` — the
+  right-most `X-Forwarded-For` hop that is not a trusted proxy, in `x-acb-client-address`; any value
+  sent in it is dropped), and Better Auth reads only that header (`advanced.ipAddress.ipAddressHeaders`).
+  Before, Better Auth read `X-Forwarded-For` itself: a client reaching the api without Caddy named a
+  fresh address per attempt, and a chain of two hops (an edge in front of Caddy) put every person in
+  one bucket (ten wrong passwords locked everyone out). Test: `tests/security/sign-in-address.test.ts`
+  (mutation-checked).
   Cookies in production: `__Secure-`, Secure, HttpOnly, SameSite=Lax.
 - `tests/security/auth-origins.test.ts` (the production list, the start refusal, a dev origin
   refused by the real instance, the base URL, the per-address limit).

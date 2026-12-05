@@ -205,7 +205,12 @@ it). Order: company id shape → **signature** `v0=` HMAC-SHA256 of `v0:<ts>:<ra
 **that company's** signing secret, within 5 minutes (unsigned, wrong secret, stale, changed body,
 unknown company → the same empty 401) → JSON → `url_verification` (answer the challenge) → the
 envelope's `team_id` must be the company's (else ignored) → app on, operator stop, vault (a stop
-answers 200 and drops: Slack would retry otherwise) → event id once → signals. Body ≤ 1 MB.
+answers 200 and drops: Slack would retry otherwise) → event id once → signals. Body ≤ 1 MB, read only up to
+that (`bodyLimit`, also a chunked body without a length: 413 — audit #10). In front of it (`app.ts`), before
+the body is read: the webhook intake's per-client-address limit (`webhooks.md` "The address limit", its own
+buckets, failures counted per address and company: `slackEventsFailureScope`; no request cap per address,
+`SLACK_EVENTS_REQUESTS_PER_MINUTE`: Slack sends every workspace's events from the same addresses). Tests:
+`slack-connector.test.ts` 「…reads no more than its limit」, `tests/security/sign-in-address.test.ts` (the limit).
 
 A **signal** (`SlackSignal`: member, kind `dm` / `mention` / `own`, channel, ts, thread,
 sender's Slack id, **the sender's display name** (`senderName`: "Names", looked up with the
