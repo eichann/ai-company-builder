@@ -21,7 +21,7 @@ import { TOMARI_NAME_LINE, tomariTurnNarrowing } from '../electron/features/toma
 import { narrowedConnection, type TurnNarrowing } from '../electron/features/chat/narrowed-turn'
 import type { AgentConnection } from '../electron/agents/connection'
 import { CONSULTATION_TOOLS } from '../shared/turn-tools'
-import { createClaudeConnection, isClaudeSafetyRefusal } from '../electron/agents/claude'
+import { createClaudeConnection, isClaudeSafetyRefusal, withoutRefusalText } from '../electron/agents/claude'
 
 const roots: string[] = []
 after(() => { for (const r of roots) removeTempDir(r) })
@@ -41,7 +41,8 @@ function fakeAgent(refuse: () => boolean = () => false) {
       return new MockLanguageModelV3({
         doStream: async (options: { prompt: Array<{ role: string; content: unknown }> }) => {
           entry.prompt = JSON.stringify(options.prompt.filter(m => m.role !== 'system'))
-          if (refuse()) return { stream: simulateReadableStream({ chunks: [{ type: 'stream-start', warnings: [] }, { type: 'error', error: Object.assign(new Error(REFUSAL), { exitCode: 1 }) }] as never }) }
+          // An earlier error of another kind (a tool's bad input) first: it must not stop the refusal from being handled.
+          if (refuse()) return { stream: simulateReadableStream({ chunks: [{ type: 'stream-start', warnings: [] }, { type: 'error', error: new Error('Invalid input for tool records_list') }, { type: 'error', error: Object.assign(new Error(REFUSAL), { exitCode: 1 }) }] as never }) }
           return { stream: simulateReadableStream({ chunks: [{ type: 'stream-start', warnings: [] }, { type: 'text-start', id: 't' }, { type: 'text-delta', id: 't', delta: 'ok' }, { type: 'text-end', id: 't' }, { type: 'finish', finishReason: { unified: 'stop', raw: 'stop' }, usage }] as never }) }
         },
       })
@@ -164,4 +165,27 @@ test('only the provider\'s policy refusal counts: its stable parts, not other AP
   // The Claude Code connection answers it (the chat asks the connection, never the agent's id).
   const claude = createClaudeConnection({ getShellEnv: () => ({}), getPermissionMode: () => 'default', isClaudeCodeAuthenticated: () => true, getClaudeCodeCliPath: () => 'unused' })
   assert.equal(claude.isSafetyRefusal?.(new Error(REFUSAL)), true)
+})
+
+test('the CLI\'s English refusal line never reaches the reply; every other text passes whole', async () => {
+  type P = { type: string; id?: string; delta?: string }
+  const run = async (parts: P[]) => {
+    const out: P[] = []
+    const reader = new ReadableStream<P>({ start(c) { for (const p of parts) c.enqueue(p); c.close() } }).pipeThrough(withoutRefusalText<P>()).getReader()
+    for (;;) { const n = await reader.read(); if (n.done) break; out.push(n.value) }
+    return out
+  }
+  const block = (id: string, ...deltas: string[]): P[] => [{ type: 'text-start', id }, ...deltas.map(delta => ({ type: 'text-delta', id, delta })), { type: 'text-end', id }]
+  const textOf = (parts: P[]) => parts.filter(p => p.type === 'text-delta').map(p => p.delta).join('')
+
+  const refused = await run([...block('a', '調べます。'), ...block('b', 'API Err', REFUSAL.slice(7)), { type: 'error' }])
+  assert.equal(textOf(refused), '調べます。')
+  assert.equal(refused.filter(p => p.id === 'b').length, 0, 'the refusal block is gone whole')
+  assert.equal(refused.at(-1)!.type, 'error', 'the error still ends the turn')
+
+  for (const text of ['APIの使い方を説明します', 'API Error: 529 overloaded', 'A', 'こんにちは']) {
+    const passed = await run(block('t', ...[...text].map(c => c)))
+    assert.equal(textOf(passed), text)
+    assert.deepEqual(passed.map(p => p.type), ['text-start', ...[...text].map(() => 'text-delta'), 'text-end'], 'in order, nothing lost')
+  }
 })

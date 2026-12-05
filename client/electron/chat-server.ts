@@ -958,18 +958,19 @@ export async function startChatServer(config: ChatServerConfig) {
       chatTurns.abort(info => info.appSessionId === appSessionId, 'job-ended')
     }
     // The provider's safety system refused the turn: plain words instead of its English, and a conversation that can start
-    // afresh does so once (a narrowed one's own step, `afterSafetyRefusal`). Asked by both error hooks, acted on once.
-    let refused: { words: string } | null | undefined
+    // afresh does so once (a narrowed one's own step, `afterSafetyRefusal`). Asked by both error hooks (and for every other
+    // error, e.g. a tool's bad input, which never stops a refusal after it from being handled), acted on once.
+    let refused: { words: string } | undefined
     const refusalWords = (error: unknown): string | undefined => {
-      if (refused === undefined) {
-        let isRefusal = false
-        try { isRefusal = connection.isSafetyRefusal?.(error) ?? false } catch { isRefusal = false }
-        let own: string | undefined
-        if (isRefusal && appSessionId) { try { own = connection.afterSafetyRefusal?.(appSessionId) } catch { own = undefined } }
-        refused = isRefusal ? { words: own ?? SAFETY_REFUSAL_WORDS } : null
-        if (isRefusal) console.warn(`[chat-server] Turn refused by the provider's safety system (${own ? 'conversation starts afresh' : 'general words'})`)
-      }
-      return refused?.words
+      if (refused) return refused.words
+      let isRefusal = false
+      try { isRefusal = connection.isSafetyRefusal?.(error) ?? false } catch { isRefusal = false }
+      if (!isRefusal) return undefined
+      let own: string | undefined
+      if (appSessionId) { try { own = connection.afterSafetyRefusal?.(appSessionId) } catch { own = undefined } }
+      refused = { words: own ?? SAFETY_REFUSAL_WORDS }
+      console.warn(`[chat-server] Turn refused by the provider's safety system (${own ? 'conversation starts afresh' : 'general words'})`)
+      return refused.words
     }
     let result
     try { result = streamText({

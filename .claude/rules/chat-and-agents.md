@@ -465,7 +465,9 @@ the screen `src/features/tomari/` (slot `useTomariSlot`, composed by AppShell in
   (`session.ts` `safetyRefused`) retires the session it ran and makes the next turn — a new message or ［続ける］ — a
   new session given the memo and the open requests, with nothing said until then passed again (`forgottenUpTo` = now,
   as 「忘れて」; 「渡した仕事の今」 tells a hand-off asked at or before it by id and state only, no title or question). The
-  screen keeps every word. The member reads `TOMARI_SAFETY_REFUSED` (「AI の安全の仕組みに止められました…話し直します…」);
+  screen keeps every word. The CLI's English refusal line, which it also writes as the reply's text, is left out
+  (`withoutRefusalText` in `claude.ts`'s relay: a text block is held only while it starts like "API Error"); an earlier
+  error of another kind in the turn never stops the refusal from being handled. The member reads `TOMARI_SAFETY_REFUSED` (「AI の安全の仕組みに止められました…話し直します…」);
   an ordinary consultation keeps its session and reads `SAFETY_REFUSAL_WORDS` (rephrase, or a new consultation:
   starting it afresh would hand the whole visible conversation, refused words included). Not handled: a refusal caused by
   the memo itself or by the member's newest words comes back (the member reads the same plain words). Tests:

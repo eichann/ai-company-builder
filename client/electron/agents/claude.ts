@@ -217,6 +217,39 @@ export function isClaudeSafetyRefusal(error: unknown): boolean {
   return texts.some(t => /API Error/.test(t) && /anthropic\.com\/legal\/aup/i.test(t))
 }
 
+const API_ERROR_HEAD = 'API Error'
+
+/**
+ * The CLI also writes the refusal as the reply's text (a synthetic assistant line) before the error: that English line is
+ * left out, so only the chat's plain words show (`AgentConnection.isSafetyRefusal`). A text block is held only while it
+ * may still be one — its start matches "API Error" — and passes as it was otherwise; any other "API Error" line passes.
+ */
+export function withoutRefusalText<P extends { type: string }>(): TransformStream<P, P> {
+  type Held = { parts: P[]; text: string; decided: boolean }
+  const held = new Map<string, Held>()
+  const idOf = (part: P) => (part as unknown as { id: string }).id
+  const flush = (h: Held, controller: TransformStreamDefaultController<P>) => { for (const x of h.parts) controller.enqueue(x); h.parts = [] }
+  return new TransformStream<P, P>({
+    transform(part, controller) {
+      if (part.type === 'text-start') { held.set(idOf(part), { parts: [part], text: '', decided: false }); return }
+      const h = part.type === 'text-delta' || part.type === 'text-end' ? held.get(idOf(part)) : undefined
+      if (!h) { controller.enqueue(part); return }
+      if (part.type === 'text-delta') {
+        h.parts.push(part)
+        h.text += (part as unknown as { delta: string }).delta
+        const mayBe = h.text.startsWith(API_ERROR_HEAD) || API_ERROR_HEAD.startsWith(h.text)
+        if (!mayBe) { flush(h, controller); held.delete(idOf(part)) }
+        return
+      }
+      held.delete(idOf(part))
+      if (isClaudeSafetyRefusal({ message: h.text })) return
+      flush(h, controller)
+      controller.enqueue(part)
+    },
+    flush(controller) { for (const h of held.values()) flush(h, controller); held.clear() },
+  })
+}
+
 export function createClaudeConnection(config: ClaudeConnectionConfig, createModel = claudeCode): AgentConnection {
   return {
     id: 'claude-code',
@@ -737,7 +770,7 @@ export function createClaudeConnection(config: ClaudeConnectionConfig, createMod
             else if (part.type === 'text-end') openText.delete(part.id)
             controller.enqueue(part.type === 'error' && state.missingSession && existingCliSessionId ? { type: 'error', error: new MissingAgentSession(existingCliSessionId) } : part)
           },
-        }))
+        })).pipeThrough(withoutRefusalText<StreamPart>())
       }
       const cliNotice = () => PERMISSION_FALLBACK_NOTICE.cli
       const accountNotice = () => (observedMode === 'default' ? PERMISSION_FALLBACK_NOTICE.account : undefined)
