@@ -23,7 +23,6 @@ vi.mock('../../src/lib/auth', () => ({
 }))
 
 import { configureBareRepo } from '../../src/routes/git'
-import { agentConfigRuleApplies, AGENT_CONFIG_RECOVERY_COMMIT_DATE } from '../../src/lib/client-version'
 import { makeTempDir } from '../../shared/testing/temp-dirs'
 
 // Every real push starts the checker (node + tsx): seconds each on a loaded machine.
@@ -206,18 +205,12 @@ describe('the kinds that keep their own rules', () => {
 })
 
 describe('rollout and the server\'s own pushes', () => {
-  it('an app that predates the rule is not checked for it (it would share tool leftovers and loop); the named config still is', () => {
-    const old: Pusher = { role: 'member', appPredatesAgentConfigRule: true }
-    expect(changeAs(old, [...UNNAMED, '.agents/skills/x/__pycache__/a.pyc']).ok).toBe(true)
-    expect(protectedPathsIn(changeAs(old, ['.claude/settings.json', '.claude/rules/a.md']).output))
-      .toEqual(['.claude/rules/a.md', '.claude/settings.json'])
-  })
-
-  it('the build gate: older builds skip, no header or an unreadable one is checked', () => {
-    expect(agentConfigRuleApplies(`0.0.1+1234567.${AGENT_CONFIG_RECOVERY_COMMIT_DATE}`)).toBe(true)
-    expect(agentConfigRuleApplies('0.0.1+1234567.20261104203000')).toBe(false)
-    expect(agentConfigRuleApplies(null)).toBe(true)
-    expect(agentConfigRuleApplies('nonsense')).toBe(true)
+  it('no snapshot field turns the rule off: the old "app predates the rule" flags are ignored (audit #1)', () => {
+    const old: Pusher = { role: 'member', appPredatesAgentConfigRule: true, appPredatesSkillRule: true }
+    const paths = [...UNNAMED, '.agents/skills/x/__pycache__/a.pyc']
+    const r = changeAs(old, paths)
+    expect(r.ok).toBe(false)
+    expect(protectedPathsIn(r.output)).toEqual(expect.arrayContaining(paths))
   })
 
   it('the server\'s own push (a department moved by an owner/admin) carries its .claude/ folder; a member cannot claim it', () => {

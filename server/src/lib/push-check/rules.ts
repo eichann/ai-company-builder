@@ -208,9 +208,6 @@ export function personalPaths(addedLines: string[]): string[] {
  */
 export const SKILL_DIR_RE = new RegExp(SKILL_FOLDER_PATTERN, 'i')
 
-/** Codex's skills, protected since the default-deny of `.agents/` (an app predating it is not checked there). */
-export const AGENTS_SKILL_DIR_RE = /(^|\/)\.agents\/skills(\/|$)/i
-
 /**
  * Everything in those folders, every file type: a skill's script runs on the
  * computer of every member who uses the skill, so a change is protected like

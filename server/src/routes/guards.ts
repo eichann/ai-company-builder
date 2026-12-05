@@ -142,7 +142,7 @@ function recordToken(needs: 'read' | 'act') {
     // A built-in 「AI の番」 step's token: only its routes (shared/core/ai-turn-routes.ts, ai-turns.md).
     if (holder.run) {
       const route = `${c.req.method} ${c.req.routePath.replace(/^\/api\/records-ai(?=\/)/, '')}`
-      const refused = services.aiRuns.routeRefusal(holder.member, holder.run.id, route, c.req.param(), c.req.header('X-ACB-Client-Version'))
+      const refused = services.aiRuns.routeRefusal(holder.member, holder.run.id, route, c.req.param())
       if (refused) return c.json(refused.body, 403)
     }
     c.set('holder', holder)

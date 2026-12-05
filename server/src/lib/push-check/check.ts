@@ -62,8 +62,6 @@ import {
   windowsPathProblems,
   type RefUpdate,
   agentFolderPaths,
-  AGENTS_SKILL_DIR_RE,
-  namesProtected,
 } from './rules'
 import { emptyFindings, renderReport, type Findings } from './report'
 import { instructionFileAllowed, reservedAncestorOf, reservedPrefixOf, skillFileAllowed, type WriteGate } from './policy'
@@ -96,15 +94,6 @@ export interface PushCheckContext {
    * authorised. Skips only the who-may-change-skills rule.
    */
   serverPush?: boolean
-  /** The pusher's app predates the rule (lib/client-version.ts): it would be refused at every sync. */
-  appPredatesSkillRule?: boolean
-  /**
-   * The pusher's app predates the default-deny of `.claude/` / `.agents/`
-   * (lib/client-version.ts): it would share what running a tool leaves there
-   * (`__pycache__`, `.DS_Store`) and be refused at every sync. The rest of
-   * those folders and Codex's `.agents/skills/` are then not checked for it.
-   */
-  appPredatesAgentConfigRule?: boolean
   /** Set for a scope repository: the private folder's company path (pushed paths are relative to it). */
   scopePath?: string
 }
@@ -427,7 +416,7 @@ export async function runPushCheck(stdin: Buffer, ctx: PushCheckContext): Promis
       // Default-deny: the rest of .claude/ and .agents/ (not skill or
       // instruction files, which follow their own rules below). Listed with
       // the named config: the same recovery restores them in every app.
-      const folders = lists.ok && !ctx.serverPush && !ctx.appPredatesAgentConfigRule
+      const folders = lists.ok && !ctx.serverPush
         ? captured(agentFolderPaths(nameListLines(lists)).join('\n'))
         : ''
       if (folders) f.agentFolders += folders + '\n'
@@ -445,11 +434,10 @@ export async function runPushCheck(stdin: Buffer, ctx: PushCheckContext): Promis
 
       // Everything else in skill / agent / command folders: also the people
       // named for it. A path with auto-run parts is already listed, with its reason.
-      if (lists.ok && !ctx.serverPush && !ctx.appPredatesSkillRule) {
+      if (lists.ok && !ctx.serverPush) {
         const text = (bytes: string) => Buffer.from(bytes, 'latin1').toString('utf8')
         const withReason = new Set(nonEmptyLines(autorun).map(l => cleanControl(text(l.slice(0, l.lastIndexOf('\t'))))))
         const skills = captured(skillFilePaths(nameListLines(lists))
-          .filter(l => !(ctx.appPredatesAgentConfigRule && namesProtected(AGENTS_SKILL_DIR_RE, l)))
           .filter(l => !withReason.has(cleanControl(text(l))) && !skillFileAllowed(text(l), ctx.managedFolders ?? [], ctx.skillEditing, ctx.scopePath))
           .join('\n'))
         if (skills) f.skills += skills + '\n'

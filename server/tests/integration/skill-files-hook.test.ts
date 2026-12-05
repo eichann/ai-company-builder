@@ -352,9 +352,9 @@ describe('who may change a skill\'s files', () => {
     expect(push(folders.clone, MEMBER).ok).toBe(true)
   })
 
-  it('an app that says it predates the rule is not refused, it would loop; auto-run parts are refused all the same', () => {
+  it('no snapshot field turns the rule off: the old "app predates the rule" flag is ignored (audit #1); auto-run parts too', () => {
     const app: Pusher = { role: 'member', appPredatesSkillRule: true }
-    expect(changeAs(app, SCRIPT).ok).toBe(true)
+    expect(changeAs(app, SCRIPT).ok).toBe(false)
     const { clone } = setup()
     writeFile(clone, '.claude/skills/x/SKILL.md', '---\nhooks: {}\n---\n')
     commitAll(clone)

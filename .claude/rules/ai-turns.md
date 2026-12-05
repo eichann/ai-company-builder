@@ -194,15 +194,17 @@ turns").
   `minutes-` id being a meeting); an unknown kind refuses. A later step adds its kind there (a skill
   run writing only under its deliverable folder: `path-under`). The record-token guard
   (`routes/guards.ts`) asks `aiRuns.routeRefusal` for a run-bound token: a built-in step's run on
-  any other route → 403 `NOT_IN_STEP` before the handler. Not scoped: a consultation's token (no
-  run), a business plugin's step (its C4 gate), and — **the gate for released apps** — a call whose
-  `X-ACB-Client-Version` is older than `AI_TURN_ROUTE_SCOPE_COMMIT_DATE`
-  (`server/src/lib/client-version.ts`, `aiTurnRouteScopeApplies`) or absent; remove the gate once
-  every member runs a newer build. Creates are checked by type as well (above). Tests:
+  any other route → 403 `NOT_IN_STEP` before the handler, **whatever build the caller says it is**
+  (the gate on `X-ACB-Client-Version` that left older builds and calls without the header unscoped
+  was removed on 2026-12-05, audit #1: the header is the caller's own word; an app built before
+  2026-11-05 10:49 UTC, `20261105104917`, whose step definitions may call a route the table does not
+  grant, gets `NOT_IN_STEP` for that call until it is updated). Not scoped: a
+  consultation's token (no run) and a business plugin's step (its C4 gate). Creates are checked by
+  type as well (above). Tests:
   `server/tests/unit/ai-turn-routes.test.ts` (every record-token route listed and every listed one
-  served — a new AI route fails until listed; grants; the gate),
-  `server/tests/integration/plugin-run-gate.test.ts` (over HTTP: scoped for a new build, not for an
-  old build / none / a consultation / a plugin step; mutation-checked),
+  served — a new AI route fails until listed; grants),
+  `server/tests/integration/plugin-run-gate.test.ts` (over HTTP: scoped for a new build, an old
+  build, none and an unreadable one; not for a consultation / a plugin step; mutation-checked),
   `client/tests/ai-turn-routes.test.ts` (every step's tools, run against a fake server, call only
   granted routes — a tool added to a step without its route fails).
 
