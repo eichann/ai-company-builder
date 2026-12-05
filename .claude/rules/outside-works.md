@@ -49,7 +49,7 @@ work may add:
     whose: person_ref                    # a plain id field at the top of the work's read answer: whose work it is
     limits: { reads: 20, chars: 150000 } # within WORK_CONTEXT_LIMITS_MAX (25 reads, 200,000 chars); absent = the maxima
     context:                             # at most WORK_CONTEXT_MAX (20) names; not `read` / `whose`
-      person: { label: 本人, call: diagnose, id: whose, owner: person_ref }            # the person's own data
+      person: { label: 本人, call: diagnose, id: whose, owner: person_ref, send_whose: person_ref }  # the person's own data
       entry:  { label: 申込, call: entry_status, id_from: [read.entries.entry_ref, person.plan_ref], owner: person_ref }
       manual: { label: 取説, call: manual, part: search }                              # about nobody
 ```
@@ -57,13 +57,19 @@ work may add:
 - **The person is the server's** (from the read answer's `whose` field, `workWhose`), never the inquiry's text or the
   AI's. A person's read (`id: whose` / `id_from`) needs the work's `whose` and an `owner` field; the answer is handed on
   only when `owner` is exactly the person (`ownerMatches`).
+- **`send_whose: <input>`** (optional, a person's read only): an id input (`kind: id`) of the call, never `id`, that
+  the server also fills with the work's person — never the AI (`WORK_INPUT_PINNED`) — so an outside system that checks
+  the owner itself answers another person's data as not found (defense in depth, 2026-12-05). It is the one id input
+  besides `{id}` a person's read may have; an outside's refusal (`NOT_FOUND`, `INVALID_ID`, any failure) is handed on
+  as `failed` with no data and adds no ids. The `owner` check stays: it is the core's own.
 - **One hop**: `id_from` names fields of the work's read (`read.<field>` / `read.<list>.<field>`) or of an `id: whose`
   read — never of an `id_from` read or a subject-less one. An id is readable through a name only when seen in **that
   name's** sources (`workContextIds` remembers ids only with a person, and from a `whose` read only when it is theirs;
   `contextIdSeen`).
 - **`combineUse` refuses** (`workContextProblems`): a call the plugin does not use, a work's read or write, an `act` or
   `search`; a person's read that is not a `read` with `{id}` (a document's `cite` is built from the raw answer), has
-  another required input or any other `kind: id` input (the server sends `{id}` alone), or whose `owner` / `whose` / source field is not a top-level (or
+  another required input or any other `kind: id` input than `send_whose`'s (the server sends `{id}` and that alone), a
+`send_whose` that is not an id input of the call (or is `id`, or on a read about nobody), or whose `owner` / `whose` / source field is not a top-level (or
   one-list) `keep: pointer` field that is neither sensitive nor `outside: true`; a subject-less read with a person's id
   (`{id}` on a `read`, any `kind: id` input but a document page's own), any personal or sensitive input or field, or a
   `who` without `ai` (the work's widening of `who`, D2, is for a person's reads only). `limits` above the maxima are
@@ -91,7 +97,7 @@ call routes (owner decision D2). In order, each refusal sending nothing:
    attempt first (`seen_version`; 409 `WORK_READ_FIRST`), the name in the pinned declaration (404
    `CONTEXT_NOT_DECLARED`), one read of the work at a time (409 `CONTEXT_BUSY`, in this process), the reads not stopped
    (409 `CONTEXT_WHOSE_CHANGED`).
-2. **`{id}` and inputs**: `whose` → the work's person, the AI sends nothing (an `id`, `input` or `cursor` → 400
+2. **`{id}` and inputs** (and `send_whose`'s input: the work's person, on both kinds): `whose` → the work's person, the AI sends nothing (an `id`, `input` or `cursor` → 400
    `WORK_INPUT_PINNED`); `from` → `{ id }` only, an id remembered **for this read's own sources at the current
    generation** (`contextIdSeen`; else 403 `CONTEXT_ID_NOT_SEEN`, never saying which would do); either without a person
    → 409 `CONTEXT_NO_SUBJECT`. `free` → its declared inputs (`input`, a page's number as `input.id`; `cursor` on a list

@@ -565,7 +565,7 @@ function parseWorkAround(where: string, w: Raw, err: Err): Pick<WorkUse, 'whose'
     const at = `${where}の context「${name}」`
     if (!ONTOLOGY_NAME_RE.test(name) || WORK_CONTEXT_RESERVED.includes(name)) { err(`${at}: 名前は英小文字で始まる英小文字・数字・_ です（${WORK_CONTEXT_RESERVED.join(' / ')} は使えません）`); return null }
     if (!isYamlMap(c)) { err(`${at}は { label, call, … } の形で書いてください`); return null }
-    unknownKeys(`${at}: `, c, ['label', 'call', 'part', 'id', 'id_from', 'owner'], err)
+    unknownKeys(`${at}: `, c, ['label', 'call', 'part', 'id', 'id_from', 'owner', 'send_whose'], err)
     if (!isStr(c.label) || c.label.length > 60 || /[\n\r]/.test(c.label)) { err(`${at}の label は1行の言葉（60文字まで）です`); return null }
     if (typeof c.call !== 'string' || !ONTOLOGY_NAME_RE.test(c.call)) { err(`${at}の call は、この業務が使う呼び出しの名前です`); return null }
     const base = { label: c.label as string, call: c.call }
@@ -573,6 +573,7 @@ function parseWorkAround(where: string, w: Raw, err: Err): Pick<WorkUse, 'whose'
     if (c.id === undefined && c.id_from === undefined) {
       // About nobody: no person's id, so no owner to compare.
       if (c.owner !== undefined) { err(`${at}: owner は、本人につながる読み（id: whose か id_from）だけに書きます`); return null }
+      if (c.send_whose !== undefined) { err(`${at}: send_whose は、本人につながる読み（id: whose か id_from）だけに書きます`); return null }
       const part = c.part === undefined ? null : inList(c.part, WORK_CONTEXT_PARTS) ? c.part : undefined
       if (part === undefined) { err(`${at}の part は ${WORK_CONTEXT_PARTS.join(' / ')} です`); return null }
       context[name] = { kind: 'free', ...base, part }
@@ -582,9 +583,14 @@ function parseWorkAround(where: string, w: Raw, err: Err): Pick<WorkUse, 'whose'
     if (c.part !== undefined) { err(`${at}: 本人につながる読みに part は書けません（read の呼び出しだけです）`); return null }
     if (!fieldName(c.owner)) { err(`${at}に owner（答えのどの項目がその答えの持ち主か）を書いてください`); return null }
     if (out.whose === undefined) { err(`${at}: 本人につながる読みには、仕事の whose（だれのことか）が要ります`); return null }
+    // The person's id sent once more in another input, for the outside's own owner check; `{id}` is already the server's.
+    if (c.send_whose !== undefined && (!fieldName(c.send_whose) || c.send_whose === 'id')) {
+      err(`${at}の send_whose は、本人の番号をサーバーが入れる、{id} のほかの入力の名前です`); return null
+    }
+    const person = { ...base, owner: c.owner, ...(c.send_whose !== undefined ? { sendWhose: c.send_whose as string } : {}) }
     if (c.id !== undefined) {
       if (c.id !== 'whose') { err(`${at}の id は whose だけです（本人の番号はサーバーが入れます）`); return null }
-      context[name] = { kind: 'whose', ...base, owner: c.owner }
+      context[name] = { kind: 'whose', ...person }
       continue
     }
     const list = strList(c.id_from)
@@ -600,7 +606,7 @@ function parseWorkAround(where: string, w: Raw, err: Err): Pick<WorkUse, 'whose'
       }
       idFrom.push(source)
     }
-    context[name] = { kind: 'from', ...base, idFrom, owner: c.owner }
+    context[name] = { kind: 'from', ...person, idFrom }
   }
   out.context = context
   return out

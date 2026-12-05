@@ -67,11 +67,17 @@ function personProblems(at: string, c: Exclude<WorkContextUse, { kind: 'free' }>
   if (call.kind !== 'read') return [`${at}: 本人につながる読みは read の呼び出しだけです（document は書けません）`]
   const problems: string[] = []
   if (!call.path.includes('{id}') || !own(call.inputs, 'id')) problems.push(`${at}: 本人につながる読みは、道に {id} のある呼び出しです`)
-  const others = Object.entries(call.inputs).filter(([n, i]) => n !== 'id' && i.required).map(([n]) => n)
-  if (others.length > 0) problems.push(`${at}: サーバーが入れるのは {id} だけなので、ほかの必須の入力（${others.join(', ')}）のある呼び出しは書けません`)
-  // An optional id input could name someone else if anything ever filled it: the server sends `{id}` alone.
-  const ids = Object.entries(call.inputs).filter(([n, i]) => n !== 'id' && i.kind === 'id').map(([n]) => n)
-  if (ids.length > 0) problems.push(`${at}: 本人につながる読みに、{id} のほかの番号の入力（${ids.join(', ')}）のある呼び出しは書けません`)
+  // `send_whose`: the one other input the server fills, always with the work's person (an id input, never the AI's).
+  const send = c.sendWhose
+  if (send !== undefined && own(call.inputs, send)?.kind !== 'id') {
+    problems.push(`${at}の send_whose「${send}」は、この呼び出しの番号の入力（kind: id）の名前です`)
+  }
+  const serverFills = (n: string) => n === 'id' || n === send
+  const others = Object.entries(call.inputs).filter(([n, i]) => !serverFills(n) && i.required).map(([n]) => n)
+  if (others.length > 0) problems.push(`${at}: サーバーが入れるのは {id}${send ? ` と ${send}` : ''} だけなので、ほかの必須の入力（${others.join(', ')}）のある呼び出しは書けません`)
+  // An optional id input could name someone else if anything ever filled it: the server sends `{id}` (and the person in `send_whose`) alone.
+  const ids = Object.entries(call.inputs).filter(([n, i]) => !serverFills(n) && i.kind === 'id').map(([n]) => n)
+  if (ids.length > 0) problems.push(`${at}: 本人につながる読みに、{id} のほかの番号の入力（${ids.join(', ')}）のある呼び出しは書けません（本人の番号を入れるなら send_whose に書きます）`)
   if (!idField(own(call.returns, c.owner))) problems.push(`${at}の owner「${c.owner}」は、答えの一番上の番号の項目（keep: pointer、sensitive でも outside でもない）です`)
   if (c.kind === 'from') {
     for (const s of c.idFrom) {
