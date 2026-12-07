@@ -359,11 +359,11 @@ test('今日のフォルダを開く: from another department, made when missing
   await deptTab(page, '総務').click()
   await leftTab(page, 'Skill').click()
   await page.keyboard.press('ControlOrMeta+Shift+T')
-  const day = page.getByRole('button', { name: '20261103', exact: true })
+  const day = page.getByRole('button', { name: '2026-11-03', exact: true })
   await expect(day).toBeVisible()
   await expect(day).toHaveClass(/(^|\s)bg-selected-bg-hover(\s|$)/)
   await expect(page.getByRole('button', { name: 'A社_提案.md' })).toBeVisible()
-  expect(await calls(page, 'createDirectory')).toEqual([[`${ROOT}/営業部/.personal/inbox/日付別/2026/20261103`]])
+  expect(await calls(page, 'createDirectory')).toEqual([[`${ROOT}/営業部/.personal/inbox/日付別/2026/2026-11/2026-11-03`]])
   if (process.env.SCREENSHOTS) await page.screenshot({ path: `${process.env.SCREENSHOTS}/today-folder-tree.png` })
 
   // The header button does the same; the folder is there now, so nothing is made again.
@@ -379,12 +379,65 @@ test('自分の設定: 今日のフォルダ says where it is and which departme
   await page.getByRole('button', { name: 'あなたのメニュー' }).click()
   await page.getByRole('menuitem', { name: '設定' }).click()
   const row = page.locator('[data-today-folder-setting]')
-  await expect(row).toContainText('営業部/.personal/inbox/日付別/2026/20261103/')
+  await expect(row).toContainText('営業部/.personal/inbox/日付別/2026/2026-11/2026-11-03/')
   const select = row.getByRole('combobox', { name: '今日のフォルダを置く部署' })
   await expect(select.locator('option')).toHaveText(['おまかせ（営業部）', '営業部', '総務'])
   if (process.env.SCREENSHOTS) await row.screenshot({ path: `${process.env.SCREENSHOTS}/today-folder-setting.png` })
   await select.selectOption({ label: '総務' })
-  await expect(row).toContainText('総務/.personal/inbox/日付別/2026/20261103/')
+  await expect(row).toContainText('総務/.personal/inbox/日付別/2026/2026-11/2026-11-03/')
+})
+
+const openSettings = async (page: Page) => {
+  await page.getByRole('button', { name: 'あなたのメニュー' }).click()
+  await page.getByRole('menuitem', { name: '設定' }).click()
+  return page.locator('[data-today-folder-setting]')
+}
+
+// 「フォルダの分け方」 (owner decision 2026-12-07): presets with today's example, or the member's own shape — a
+// draft with a preview and the reason in words when it cannot be used, applied by 「この形にする」.
+test('自分の設定: フォルダの分け方 — a preset, or the member\'s own shape applied only when it can be used', async ({ page }) => {
+  await page.clock.install({ time: new Date('2026-11-03T00:00:00Z') })
+  await openPreview(page, 'skill-layout')
+  const row = await openSettings(page)
+  const shape = row.getByRole('combobox', { name: 'フォルダの分け方' })
+  await expect(shape.locator('option')).toHaveText([
+    '2026/2026-11/2026-11-03（標準）', '2026/20261103（これまでの形）', '2026-11/2026-11-03', '2026-11-03', '自分で書く…',
+  ])
+  await shape.selectOption({ label: '自分で書く…' })
+  const field = row.getByRole('textbox', { name: 'フォルダの分け方（自分で書く）' })
+  const apply = row.getByRole('button', { name: 'この形にする' })
+  await field.fill('メモ/')
+  await row.getByRole('button', { name: '年', exact: true }).click()
+  await expect(field).toHaveValue('メモ/{年}')
+  await expect(row.getByRole('alert')).toContainText('{月} {日} も入れてください')
+  await expect(apply).toBeDisabled()
+  await field.fill('メモ/{年}/{月}月/{日}日')
+  await expect(row).toContainText('今日は 営業部/.personal/メモ/2026/11月/03日/')
+  if (process.env.SCREENSHOTS) await row.screenshot({ path: `${process.env.SCREENSHOTS}/today-folder-shape.png` })
+  await apply.click()
+  await expect(row).toContainText('営業部/.personal/メモ/2026/11月/03日/')
+  await page.keyboard.press('Escape')
+  await page.keyboard.press('ControlOrMeta+Shift+T')
+  await expect(page.getByRole('button', { name: '03日', exact: true })).toBeVisible()
+  expect(await calls(page, 'createDirectory')).toEqual([[`${ROOT}/営業部/.personal/メモ/2026/11月/03日`]])
+})
+
+// A day is never split: once today has a folder, a new shape (or a new standard) starts with the next day.
+test('今日のフォルダ: changing the shape keeps today\'s folder that is already there; the new shape is for tomorrow', async ({ page }) => {
+  await page.clock.install({ time: new Date('2026-11-03T00:00:00Z') })
+  await openPreview(page, 'skill-layout')
+  let row = await openSettings(page)
+  await row.getByRole('combobox', { name: 'フォルダの分け方' }).selectOption({ index: 1 })
+  await page.keyboard.press('Escape')
+  await page.keyboard.press('ControlOrMeta+Shift+T')
+  await expect(page.getByRole('button', { name: '20261103', exact: true })).toBeVisible()
+  row = await openSettings(page)
+  await row.getByRole('combobox', { name: 'フォルダの分け方' }).selectOption({ index: 0 })
+  await expect(row).toContainText('新しい分け方は明日から使います')
+  await expect(row).toContainText('営業部/.personal/inbox/日付別/2026/20261103/')
+  await page.keyboard.press('Escape')
+  await page.keyboard.press('ControlOrMeta+Shift+T')
+  expect(await calls(page, 'createDirectory')).toEqual([[`${ROOT}/営業部/.personal/inbox/日付別/2026/20261103`]])
 })
 
 test('a company without the shared folder: no sync, preview or backups (one short note), no 閲覧のみ, no download prompt, no 同期 settings', async ({ page }) => {

@@ -68,7 +68,7 @@ export const RICH_HTML_INSTRUCTION = 'The member chose rich replies: when the an
   + '. Examples: ' + RICH_HTML_EXAMPLES.join(' | ')
 
 /**
- * Where a rich reply's pages go, inside the member's 今日のフォルダ (`<department>/.personal/inbox/日付別/…`):
+ * Where a rich reply's pages go, inside the member's 今日のフォルダ (`<department>/.personal/…`, today-folder.ts):
  * on this computer only, never synced (push check `[PERSONAL_PATH]`), so a page the AI makes is the member's
  * alone until the member moves it (ai-made-visibility: what is shared is first the member's own). A folder of
  * its own, so a page's scripts (which may read their own folder: doc-frame.md) reach only other pages.
@@ -76,8 +76,9 @@ export const RICH_HTML_INSTRUCTION = 'The member chose rich replies: when the an
 export const REPLY_PAGE_FOLDER = 'ページ'
 
 /**
- * The page folder's absolute path for this turn, or null: only for a today folder exactly as the app builds it
- * (`isTodayFolderPath`: a request body cannot point the AI anywhere else) and an absolute company root.
+ * The page folder's absolute path for this turn, or null: only for a today folder the app could build
+ * (`isTodayFolderPath`: inside a department's `.personal/`; main also refuses one reached through a link) and an
+ * absolute company root.
  */
 export function replyPageFolderOf(companyRoot: unknown, todayFolder: unknown): string | null {
   if (typeof companyRoot !== 'string' || !isTodayFolderPath(todayFolder)) return null

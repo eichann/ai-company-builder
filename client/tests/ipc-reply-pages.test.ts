@@ -84,6 +84,11 @@ test('never outside the today folder: another root, another shape, a climb, the 
   const shared = await save({ todayFolder: '営業部/.personal/inbox/日付別/2026/20261127' })
   assert.equal(shared.success, false)
   assert.deepEqual(fs.readdirSync(path.join(root, '営業部', '共有')), ['x.md'])
+  // A link inside .personal/ above a day not made yet: refused before anything is made, so no folder appears in the shared one.
+  fs.symlinkSync(path.join(root, '営業部', '共有'), path.join(root, '営業部', '.personal', 'メモ'))
+  const early = await save({ todayFolder: '営業部/.personal/メモ/2026-11-28' })
+  assert.equal(early.success, false)
+  assert.deepEqual(fs.readdirSync(path.join(root, '営業部', '共有')), ['x.md'])
   // Nothing landed at the company folder's top level either.
   assert.deepEqual(fs.readdirSync(root).filter(name => name.endsWith('.html')), [])
 })

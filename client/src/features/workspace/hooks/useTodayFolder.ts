@@ -1,6 +1,6 @@
 import { useCallback, useSyncExternalStore } from 'react'
 import type { DepartmentConfig } from '../../../types'
-import { ensureTodayFolder, todayFolderDepartment, todayFolderPath, type TodayFolderChoice } from '../../../../shared/today-folder'
+import { ensureTodayFolder, todayFolderCandidates, todayFolderDepartment, todayFolderPath, usableTodayFolderShape, type TodayFolderChoice } from '../../../../shared/today-folder'
 import { todayFolderSetting } from '../../../shared/lib/todayFolderSetting'
 import { getMyDepartmentIds, todayFolderFs } from '../api'
 
@@ -13,6 +13,12 @@ export interface TodayFolder extends TodayFolderChoice<DepartmentConfig> {
   /** The departments the member belongs to (所属); null = not known (offline, an older server). */
   myDepartmentIds: readonly string[] | null
   choose: (departmentId: string | null) => void
+  /** The member's shape (「フォルダの分け方」); null = the standard. */
+  shape: string | null
+  /** Saves the shape (null = the standard). Throws when it cannot be saved. */
+  chooseShape: (shape: string | null) => void
+  /** Today's folder in the member's shape, when today already has a folder of another shape (it is kept until tomorrow). */
+  waitingFolder: () => string | null
   /** Today's folder (company path) at this moment; null = no department downloaded. */
   folderNow: () => string | null
   /** Makes today's folder when missing: its company path, or the reason in words. */
@@ -34,6 +40,21 @@ function subscribeMembership(companyId: string | undefined, listener: () => void
   return () => { membershipListeners.delete(listener) }
 }
 
+// Today's folder already there (todayFolderCandidates), looked up once per planned path and kept while the app runs;
+// making a folder (ensure) records its answer and forgets the others, so they are looked up again when read.
+const existingFolders = new Map<string, string | null>()
+const lookedUp = new Set<string>()
+const existingListeners = new Set<() => void>()
+const notifyExisting = () => existingListeners.forEach(fn => fn())
+function subscribeExisting(key: string, find: () => Promise<string | null>, listener: () => void) {
+  existingListeners.add(listener)
+  if (key && !lookedUp.has(key)) {
+    lookedUp.add(key)
+    void find().then(folder => { existingFolders.set(key, folder); notifyExisting() }, () => undefined)
+  }
+  return () => { existingListeners.delete(listener) }
+}
+
 /** The member's 今日のフォルダ in this company (client/shared/today-folder.ts): which department, and making it. */
 export function useTodayFolder(
   companyId: string | undefined,
@@ -47,13 +68,49 @@ export function useTodayFolder(
   const choice = todayFolderDepartment({ departments, chosenId, myDepartmentIds, isDownloaded })
   const department = choice.department
   const choose = useCallback((id: string | null) => { if (companyId) todayFolderSetting.set(companyId, id) }, [companyId])
-  const folderNow = useCallback(() => (department ? todayFolderPath(department.folder, Date.now()) : null), [department])
+  const shape = useSyncExternalStore(todayFolderSetting.subscribe, () => (companyId ? todayFolderSetting.getShape(companyId) : null))
+  const chooseShape = useCallback((value: string | null) => { if (companyId) todayFolderSetting.setShape(companyId, value) }, [companyId])
+  // A folder of today that is already there in another shape (one this member used before, or the old
+  // standard): kept for the rest of the day, so a day's files are never split (todayFolderCandidates).
+  const findExisting = useCallback(async (now: number): Promise<string | null> => {
+    if (!department || !rootPath) return null
+    const fs = todayFolderFs()
+    for (const folder of todayFolderCandidates(department.folder, now, { shape })) {
+      try { if (await fs.exists(`${rootPath}/${folder}`)) return folder } catch { /* not there */ }
+    }
+    return null
+  }, [department, rootPath, shape])
+  const planned = department ? todayFolderPath(department.folder, Date.now(), { shape }) : null
+  const existingKey = planned && rootPath ? `${rootPath}\n${planned}` : ''
+  const subscribeToExisting = useCallback(
+    (listener: () => void) => subscribeExisting(existingKey, () => findExisting(Date.now()), listener),
+    [existingKey, findExisting],
+  )
+  const existing = useSyncExternalStore(subscribeToExisting, () => (existingKey ? existingFolders.get(existingKey) ?? null : null))
+  const folderNow = useCallback(() => {
+    if (!department) return null
+    const now = todayFolderPath(department.folder, Date.now(), { shape })
+    return now === planned && existing ? existing : now
+  }, [department, shape, planned, existing])
+  const waitingFolder = useCallback(() => {
+    if (!department) return null
+    const now = todayFolderPath(department.folder, Date.now(), { shape })
+    return now === planned && existing && existing !== now ? now : null
+  }, [department, shape, planned, existing])
   const ensure = useCallback(async () => {
     if (!department || !rootPath) return { error: 'このPCにダウンロードしている部署がないため、今日のフォルダを作れません。設定でダウンロードしてください。' }
-    const folder = todayFolderPath(department.folder, Date.now())
+    const now = Date.now()
+    const plannedNow = todayFolderPath(department.folder, now, { shape })
+    const folder = await findExisting(now) ?? plannedNow
     const abs = await ensureTodayFolder(rootPath, folder, todayFolderFs())
+    // What is on disk changed: this shape's answer is known, every other one is looked up again when read.
+    const key = `${rootPath}\n${plannedNow}`
+    for (const other of [...lookedUp]) if (other !== key) { lookedUp.delete(other); existingFolders.delete(other) }
+    lookedUp.add(key)
+    existingFolders.set(key, abs ? folder : null)
+    notifyExisting()
     return abs ? { folder, department } : { error: '今日のフォルダを作れませんでした。もう一度試してください。' }
-  }, [department, rootPath])
+  }, [department, rootPath, shape, findExisting])
   const defaultDepartment = choice.chosen ? todayFolderDepartment({ departments, chosenId: null, myDepartmentIds, isDownloaded }).department : department
-  return { ...choice, defaultDepartment, myDepartmentIds, choices: departments.filter(d => d.folder && isDownloaded(d.folder)), chosenId, choose, folderNow, ensure }
+  return { ...choice, defaultDepartment, myDepartmentIds, choices: departments.filter(d => d.folder && isDownloaded(d.folder)), chosenId, choose, shape: shape && usableTodayFolderShape(shape) === shape.normalize('NFC') ? shape : null, chooseShape, waitingFolder, folderNow, ensure }
 }

@@ -1,32 +1,53 @@
 // ACB foundation (settings: AI に任せること's row; app: 「今日のフォルダを開く」, the task card's new file, the
-// chat's instructions): which department holds the member's 今日のフォルダ, per company on this PC
-// (localStorage). Unset = the default (client/shared/today-folder.ts `todayFolderDepartment`).
+// chat's instructions): the member's 今日のフォルダ, per company on this PC (localStorage) — which department
+// holds it, and how the days are split into folders (the shape). Unset = the default
+// (client/shared/today-folder.ts `todayFolderDepartment`, `DEFAULT_TODAY_FOLDER_SHAPE`). Another window's
+// change arrives by the `storage` event, so every window builds the same folder.
+import { MAX_TODAY_FOLDER_SHAPE_CHARS } from '../../../shared/today-folder'
 
-const key = (companyId: string) => `acb.todayFolder:${companyId}`
+const departmentKey = (companyId: string) => `acb.todayFolder:${companyId}`
+const shapeKey = (companyId: string) => `acb.todayFolderShape:${companyId}`
 const listeners = new Set<() => void>()
 const cache = new Map<string, string | null>()
 
-function read(companyId: string): string | null {
+function read(key: string, maxChars: number): string | null {
   try {
-    const value = localStorage.getItem(key(companyId))
-    return value && value.length <= 200 ? value : null
+    const value = localStorage.getItem(key)
+    return value && value.length <= maxChars ? value : null
   } catch {
     return null
   }
 }
 
+function get(key: string, maxChars: number): string | null {
+  if (!cache.has(key)) cache.set(key, read(key, maxChars))
+  return cache.get(key) ?? null
+}
+
+/** null goes back to the default. Throws when it cannot be saved (the page says so). */
+function set(key: string, value: string | null) {
+  if (value) localStorage.setItem(key, value)
+  else localStorage.removeItem(key)
+  cache.set(key, value)
+  listeners.forEach(fn => fn())
+}
+
+// Another window saved (or cleared) one of these keys: read it again and tell this window's readers.
+if (typeof window !== 'undefined') {
+  window.addEventListener('storage', event => {
+    if (event.key === null) cache.clear()
+    else if (event.key.startsWith('acb.todayFolder')) cache.delete(event.key)
+    else return
+    listeners.forEach(fn => fn())
+  })
+}
+
 export const todayFolderSetting = {
   subscribe: (fn: () => void) => { listeners.add(fn); return () => { listeners.delete(fn) } },
   /** The department id the member chose; null = the default. */
-  get: (companyId: string): string | null => {
-    if (!cache.has(companyId)) cache.set(companyId, read(companyId))
-    return cache.get(companyId) ?? null
-  },
-  /** null goes back to the default. Throws when it cannot be saved (the page says so). */
-  set: (companyId: string, departmentId: string | null) => {
-    if (departmentId) localStorage.setItem(key(companyId), departmentId)
-    else localStorage.removeItem(key(companyId))
-    cache.set(companyId, departmentId)
-    listeners.forEach(fn => fn())
-  },
+  get: (companyId: string): string | null => get(departmentKey(companyId), 200),
+  set: (companyId: string, departmentId: string | null) => set(departmentKey(companyId), departmentId),
+  /** The shape the member chose (checked where it is used); null = the standard. */
+  getShape: (companyId: string): string | null => get(shapeKey(companyId), MAX_TODAY_FOLDER_SHAPE_CHARS),
+  setShape: (companyId: string, shape: string | null) => set(shapeKey(companyId), shape),
 }

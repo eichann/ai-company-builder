@@ -4,7 +4,9 @@
 // in its system prompt.
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
+import fs from 'node:fs'
 import os from 'node:os'
+import path from 'node:path'
 import { MockLanguageModelV3 } from 'ai/test'
 import { simulateReadableStream } from 'ai'
 import { RICH_HTML_EXAMPLES } from '../shared/reply-style'
@@ -103,6 +105,24 @@ test('「返事の形：リッチ」 names the member\'s 今日のフォルダ a
   assert.doesNotMatch(plain.system + plain.standing, /HTML ファイル/)
   const apiKey = await turnOf({ replyStyle: 'rich', todayFolder: today, authMode: 'api-key' })
   assert.doesNotMatch(apiKey.system + apiKey.standing, /HTML ファイル/)
+})
+
+// The member's own shape (「フォルダの分け方」) is accepted, but never through a link: one inside .personal/ to a shared
+// folder would have the AI write where everyone sees it (file-guards.ts linkOnTheWay).
+test('a today folder in the member\'s own shape gets the page line; one reached through a link does not', async () => {
+  const dept = `today-link-${process.pid}`
+  const base = path.join(os.tmpdir(), dept)
+  fs.mkdirSync(path.join(base, '.personal'), { recursive: true })
+  fs.mkdirSync(path.join(base, '共有'), { recursive: true })
+  fs.symlinkSync(path.join(base, '共有'), path.join(base, '.personal', 'リンク'))
+  try {
+    const own = await turnOf({ replyStyle: 'rich', todayFolder: `${dept}/.personal/メモ/2026/12月/07日` })
+    assert.match(own.system, /HTML ファイル/)
+    const linked = await turnOf({ replyStyle: 'rich', todayFolder: `${dept}/.personal/リンク/2026-12-07` })
+    assert.doesNotMatch(linked.system, /HTML ファイル/)
+  } finally {
+    fs.rmSync(base, { recursive: true, force: true })
+  }
 })
 
 // Images in a document (files-and-editor.md "Images in a document"): the AI is told the very place and shape a pasted

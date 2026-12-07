@@ -58,3 +58,22 @@ export function isAtomicSaveRename(source: string, target: string): boolean {
     && path.dirname(source) === path.dirname(target)
     && path.basename(source).startsWith(`.${path.basename(target)}.acb-tmp-`)
 }
+
+/**
+ * Whether a folder of `relative` (a company path, `/`-separated) that is already there under `root` is a link,
+ * going down from the company folder; stops at the first one not there yet (the app makes those as folders).
+ * For the member's 今日のフォルダ: a link inside `.personal/` to a shared folder passes the root checks, and a page
+ * or a file the AI writes there would be synced while the member is told it is theirs alone (Codex review).
+ */
+export async function linkOnTheWay(root: string, relative: string): Promise<boolean> {
+  let at = root
+  for (const segment of relative.split('/')) {
+    at = path.join(at, segment)
+    try {
+      if ((await fs.promises.lstat(at)).isSymbolicLink()) return true
+    } catch {
+      return false
+    }
+  }
+  return false
+}

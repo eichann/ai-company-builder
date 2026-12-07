@@ -766,8 +766,8 @@ The list and the card are complete without Gmail / Slack; following mail and cha
 - **What the AI is told** (`taskTopicInstructions`, read at the turn's start with `RecordTools.readTask`):
   new files are linked by the app, to create them with the Write tool; for a task only the member
   sees, new files go to the member's 今日のフォルダ unless told where (the chat request's
-  `todayFolder`, from AppShell's `useTodayFolder`; main accepts only an app-built path,
-  `isTodayFolderPath`).
+  `todayFolder`, from AppShell's `useTodayFolder`; main accepts only a path the app could build,
+  `isTodayFolderPath`, and none reached through a link: "今日のフォルダ" below).
 - Tests: `client/tests/consultation-task.test.ts` (topic only without one and never after taking it
   off, kept through saves; only created files, after an ok finish; the link as the AI at the version,
   retried once, never thrown, none with a read token; the instructions), `tests/ui/chat-panel.spec.ts`
@@ -831,11 +831,29 @@ The list and the card are complete without Gmail / Slack; following mail and cha
 
 ## 今日のフォルダ (owner decision 2026-11-03, the Obsidian daily-note idea)
 
-- **Where**: `<department>/.personal/inbox/日付別/YYYY/YYYYMMDD/` (`todayFolderPath`,
-  `client/shared/today-folder.ts`) — on the member's Mac only (`.personal/` is never synced; push
-  checker `[PERSONAL_PATH]`). The date is **the company's day** (`dayWindow`, Japan time until a
-  company setting exists), the same "today" as the task list, so a note written at 00:30 lands in
-  the day the list calls today.
+- **Where**: `<department>/.personal/<shape>/` (`todayFolderPath`, `client/shared/today-folder.ts`) — on the
+  member's Mac only (`.personal/` is never synced; push checker `[PERSONAL_PATH]`). The date is **the company's
+  day** (`dayWindow`, Japan time until a company setting exists), the same "today" as the task list, so a note
+  written at 00:30 lands in the day the list calls today.
+- **How the days are split (「フォルダの分け方」, owner decision 2026-12-07)**: a shape under `.personal/` with
+  `{年}` `{月}` `{日}`; the standard is `inbox/日付別/{年}/{年}-{月}/{年}-{月}-{日}` (every level reads as a date,
+  a month holds ≤ 31 days; until 0.7.11 it was `inbox/日付別/{年}/{年}{月}{日}`, now the preset 「これまでの形」).
+  The setting offers `TODAY_FOLDER_PRESETS` (each shown as today's example) and 自分で書く: a draft with
+  [年][月][日] buttons, today's path as a preview and the reason in words when it cannot be used, applied by
+  「この形にする」 only. `checkTodayFolderShape` is the one rule: all three tokens (each day its own folder), no
+  other `{…}`, ≤ 5 folders, no empty, hidden (`.`-first: so no `..` or `.personal`), space-edged or
+  unholdable names, ≤ 255 bytes each, ≤ 200 characters. A stored shape that fails it → the standard. Per company
+  on this PC: localStorage `acb.todayFolderShape:<company id>`; both keys follow other windows (`storage` event).
+- **A day is never split**: `useTodayFolder` looks for today's folder in the member's shape and every preset
+  (`todayFolderCandidates`) and keeps one that is already there, so a new shape (or a new standard after an
+  update) starts with the next day; the row says so. Old days are never moved or renamed.
+- **What main accepts** (`isTodayFolderPath`): a path the app could build — `<department>/.personal/<1–5 folders>`,
+  NFC, each folder by the same name rule; the shape lives on the screen, so main cannot check the date's form.
+  Before it names the folder to the AI (chat-server.ts) and before 「ページとして残す」 makes anything
+  (`replyPage:save`), main refuses a folder reached through a link (`linkOnTheWay`, `electron/file-guards.ts`): a
+  link in `.personal/` to a shared folder would have the AI write where everyone sees it.
+  Tests: `today-folder.test.ts`, `chat-standing-instructions.test.ts` (a link gets no page line),
+  `ipc-reply-pages.test.ts` (nothing made through a link), `skill-layout.spec.ts` (the setting, a day kept).
 - **Which department** (`todayFolderDepartment`): the member's choice in 設定 →「AI に任せること」 「今日のフォルダ」
   (`TodayFolderSetting.tsx`, per company on this PC: localStorage `acb.todayFolder:<company id>`,
   `src/shared/lib/todayFolderSetting.ts`) while that department is downloaded here; otherwise
