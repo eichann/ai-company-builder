@@ -53,6 +53,18 @@ test('today\'s candidates: the member\'s shape first, then every preset, one eac
   assert.equal(list.length, TODAY_FOLDER_PRESETS.length)
 })
 
+test('the shape before the last change is a candidate right after the member\'s own, so a custom day is kept too', () => {
+  const at = Date.parse('2026-12-06T23:30:00Z')
+  const list = todayFolderCandidates('営業', at, { shape: '新/{年}{月}{日}', previousShape: '旧/{年}{月}{日}' })
+  assert.deepEqual(list.slice(0, 2), ['営業/.personal/新/20261207', '営業/.personal/旧/20261207'])
+})
+
+test('every shape the setting accepts gives a path main accepts, even with a long department name', () => {
+  const shape = '{年}'.repeat(60) + '{月}{日}'
+  assert.ok(checkTodayFolderShape(shape).ok)
+  assert.ok(isTodayFolderPath(todayFolderPath('部'.repeat(60), Date.now(), { shape })))
+})
+
 const depts = [
   { id: 'sales', folder: '営業', name: '営業部' },
   { id: 'contents', folder: 'コンテンツ', name: 'コンテンツ部' },

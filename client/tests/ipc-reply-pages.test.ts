@@ -93,6 +93,28 @@ test('never outside the today folder: another root, another shape, a climb, the 
   assert.deepEqual(fs.readdirSync(root).filter(name => name.endsWith('.html')), [])
 })
 
+// The second link check (after the folder is made): a link put in place of ページ/ between the first check and the write.
+test('a link put in place of the page folder while it is being made is refused, nothing written through it', async () => {
+  const day = '営業部/.personal/日々/2026-11-29'
+  const shared = path.join(root, '営業部', '共有')
+  const before = fs.readdirSync(shared)
+  const mkdir = fs.promises.mkdir
+  fs.promises.mkdir = (async (target: fs.PathLike, options?: fs.MakeDirectoryOptions) => {
+    const made = await mkdir(target, options)
+    if (String(target).endsWith(path.join('2026-11-29', 'ページ'))) {
+      fs.rmSync(String(target), { recursive: true })
+      fs.symlinkSync(shared, String(target))
+    }
+    return made
+  }) as typeof fs.promises.mkdir
+  try {
+    assert.equal((await save({ todayFolder: day })).success, false)
+  } finally {
+    fs.promises.mkdir = mkdir
+  }
+  assert.deepEqual(fs.readdirSync(shared), before)
+})
+
 test('what is not a page is refused: no text, too long, not a string', async () => {
   for (const html of ['', '   ', 'x'.repeat(5_000_001), 42, null]) assert.equal((await save({ html })).success, false)
 })

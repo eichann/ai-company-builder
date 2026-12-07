@@ -120,6 +120,11 @@ test('a today folder in the member\'s own shape gets the page line; one reached 
     assert.match(own.system, /HTML ファイル/)
     const linked = await turnOf({ replyStyle: 'rich', todayFolder: `${dept}/.personal/リンク/2026-12-07` })
     assert.doesNotMatch(linked.system, /HTML ファイル/)
+    // A link as the page folder itself, below a real day folder.
+    fs.mkdirSync(path.join(base, '.personal', '日々', '2026-12-07'), { recursive: true })
+    fs.symlinkSync(path.join(base, '共有'), path.join(base, '.personal', '日々', '2026-12-07', 'ページ'))
+    const pageLinked = await turnOf({ replyStyle: 'rich', todayFolder: `${dept}/.personal/日々/2026-12-07` })
+    assert.doesNotMatch(pageLinked.system, /HTML ファイル/)
   } finally {
     fs.rmSync(base, { recursive: true, force: true })
   }

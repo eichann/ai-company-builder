@@ -844,16 +844,22 @@ The list and the card are complete without Gmail / Slack; following mail and cha
   other `{…}`, ≤ 5 folders, no empty, hidden (`.`-first: so no `..` or `.personal`), space-edged or
   unholdable names, ≤ 255 bytes each, ≤ 200 characters. A stored shape that fails it → the standard. Per company
   on this PC: localStorage `acb.todayFolderShape:<company id>`; both keys follow other windows (`storage` event).
-- **A day is never split**: `useTodayFolder` looks for today's folder in the member's shape and every preset
-  (`todayFolderCandidates`) and keeps one that is already there, so a new shape (or a new standard after an
-  update) starts with the next day; the row says so. Old days are never moved or renamed.
+- **A day is never split**: `useTodayFolder` looks for today's folder in the member's shape, the shape before their
+  last change (`acb.todayFolderShapeBefore:<company id>`) and every preset (`todayFolderCandidates`) and keeps one
+  that is already there, so a new shape (or a new standard after an update) starts with the next day; the row says
+  so. The answer is kept per planned path, looked up again when the window comes back to the front (another window
+  or the AI may have made one) and after the app makes a folder. Old days are never moved or renamed.
 - **What main accepts** (`isTodayFolderPath`): a path the app could build — `<department>/.personal/<1–5 folders>`,
-  NFC, each folder by the same name rule; the shape lives on the screen, so main cannot check the date's form.
-  Before it names the folder to the AI (chat-server.ts) and before 「ページとして残す」 makes anything
-  (`replyPage:save`), main refuses a folder reached through a link (`linkOnTheWay`, `electron/file-guards.ts`): a
-  link in `.personal/` to a shared folder would have the AI write where everyone sees it.
+  NFC, each folder by the same name rule, ≤ 1024 characters (any shape the setting accepts fits); the shape lives on
+  the screen, so main cannot check the date's form. Before it names the folder to the AI (chat-server.ts, down to its
+  ページ/) and before and after 「ページとして残す」 makes its folder (`replyPage:save`), main refuses a folder reached
+  through a link (`linkOnTheWay`, `electron/file-guards.ts`; a folder it cannot look at counts as one): a link in
+  `.personal/` to a shared folder would have the AI write where everyone sees it. `fs:createDirectory` and
+  `fs:createFile` refuse the same below any `.personal/` (`personalLinkRefusal`), so 「今日のフォルダを開く」 and the
+  task card's 「＋新しいファイル」 never make the day's folder or file through one.
   Tests: `today-folder.test.ts`, `chat-standing-instructions.test.ts` (a link gets no page line),
-  `ipc-reply-pages.test.ts` (nothing made through a link), `skill-layout.spec.ts` (the setting, a day kept).
+  `ipc-reply-pages.test.ts` (nothing made through a link), `ipc-fs.test.ts` (a new file or folder through a link in
+  `.personal/` refused), `skill-layout.spec.ts` (the setting, a day kept).
 - **Which department** (`todayFolderDepartment`): the member's choice in 設定 →「AI に任せること」 「今日のフォルダ」
   (`TodayFolderSetting.tsx`, per company on this PC: localStorage `acb.todayFolder:<company id>`,
   `src/shared/lib/todayFolderSetting.ts`) while that department is downloaded here; otherwise

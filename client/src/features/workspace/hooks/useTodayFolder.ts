@@ -40,19 +40,38 @@ function subscribeMembership(companyId: string | undefined, listener: () => void
   return () => { membershipListeners.delete(listener) }
 }
 
-// Today's folder already there (todayFolderCandidates), looked up once per planned path and kept while the app runs;
-// making a folder (ensure) records its answer and forgets the others, so they are looked up again when read.
+// Today's folder already there (todayFolderCandidates), looked up once per planned path; making a folder (ensure)
+// records its answer and forgets the others, and coming back to the window looks again (another window, or the AI,
+// may have made one meanwhile).
 const existingFolders = new Map<string, string | null>()
 const lookedUp = new Set<string>()
 const existingListeners = new Set<() => void>()
+const activeLookups = new Map<string, () => Promise<string | null>>()
 const notifyExisting = () => existingListeners.forEach(fn => fn())
+function lookUp(key: string, find: () => Promise<string | null>) {
+  lookedUp.add(key)
+  void find().then(folder => {
+    if (existingFolders.get(key) === folder && existingFolders.has(key)) return
+    existingFolders.set(key, folder)
+    notifyExisting()
+  }, () => undefined)
+}
 function subscribeExisting(key: string, find: () => Promise<string | null>, listener: () => void) {
   existingListeners.add(listener)
-  if (key && !lookedUp.has(key)) {
-    lookedUp.add(key)
-    void find().then(folder => { existingFolders.set(key, folder); notifyExisting() }, () => undefined)
+  if (key) {
+    activeLookups.set(key, find)
+    if (!lookedUp.has(key)) lookUp(key, find)
   }
-  return () => { existingListeners.delete(listener) }
+  return () => {
+    existingListeners.delete(listener)
+    if (key && activeLookups.get(key) === find) activeLookups.delete(key)
+  }
+}
+if (typeof window !== 'undefined') {
+  window.addEventListener('focus', () => {
+    lookedUp.clear()
+    for (const [key, find] of activeLookups) lookUp(key, find)
+  })
 }
 
 /** The member's 今日のフォルダ in this company (client/shared/today-folder.ts): which department, and making it. */
@@ -69,17 +88,18 @@ export function useTodayFolder(
   const department = choice.department
   const choose = useCallback((id: string | null) => { if (companyId) todayFolderSetting.set(companyId, id) }, [companyId])
   const shape = useSyncExternalStore(todayFolderSetting.subscribe, () => (companyId ? todayFolderSetting.getShape(companyId) : null))
+  const previousShape = useSyncExternalStore(todayFolderSetting.subscribe, () => (companyId ? todayFolderSetting.getPreviousShape(companyId) : null))
   const chooseShape = useCallback((value: string | null) => { if (companyId) todayFolderSetting.setShape(companyId, value) }, [companyId])
   // A folder of today that is already there in another shape (one this member used before, or the old
   // standard): kept for the rest of the day, so a day's files are never split (todayFolderCandidates).
   const findExisting = useCallback(async (now: number): Promise<string | null> => {
     if (!department || !rootPath) return null
     const fs = todayFolderFs()
-    for (const folder of todayFolderCandidates(department.folder, now, { shape })) {
+    for (const folder of todayFolderCandidates(department.folder, now, { shape, previousShape })) {
       try { if (await fs.exists(`${rootPath}/${folder}`)) return folder } catch { /* not there */ }
     }
     return null
-  }, [department, rootPath, shape])
+  }, [department, rootPath, shape, previousShape])
   const planned = department ? todayFolderPath(department.folder, Date.now(), { shape }) : null
   const existingKey = planned && rootPath ? `${rootPath}\n${planned}` : ''
   const subscribeToExisting = useCallback(

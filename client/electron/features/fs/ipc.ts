@@ -15,7 +15,7 @@ import { keepCurrentVersion, keepGivenVersion } from '../backups/keep-current'
 import { EDITOR_EDITS_REASON, EDITOR_EDITS_REASONS } from '../../../shared/editor-disk-state'
 import type { DesktopShell, PathGuard, WindowPort } from '../ports'
 import { NAME_TAKEN_MESSAGE } from '../../../shared/file-names'
-import { isAtomicSaveRename, nameTaken, notDownloadedRefusal } from '../../file-guards'
+import { isAtomicSaveRename, nameTaken, notDownloadedRefusal, personalLinkRefusal } from '../../file-guards'
 import { createCompanyWatchers } from './watchers'
 import { isVideoFileName } from '../../../shared/video-files'
 import { DROP_WORDS, dropRefusal } from '../../../shared/file-drop'
@@ -170,7 +170,7 @@ export function registerFsIpc(ipc: IpcRegistrar, deps: FsDeps): FsFeature {
   ipc.handle('fs:createFile', async (_, filePath: string, content: string) => {
     try {
       const safePath = paths.validate(filePath)
-      const refused = notDownloadedRefusal(safePath) ?? await writeRefusal(safePath)
+      const refused = notDownloadedRefusal(safePath) ?? await writeRefusal(safePath) ?? await personalLinkRefusal(safePath)
       if (refused) return { success: false, error: refused }
       await fs.promises.writeFile(safePath, typeof content === 'string' ? content : '', { encoding: 'utf-8', flag: 'wx' })
       return { success: true }
@@ -254,7 +254,8 @@ export function registerFsIpc(ipc: IpcRegistrar, deps: FsDeps): FsFeature {
     try {
       const safePath = paths.validate(dirPath)
       // An empty folder is never shared, so the skill rule has nothing to say here.
-      if (notDownloadedRefusal(safePath) || await reservedRefusal(safePath)) return false
+      // Not through a link inside .personal/ (the 今日のフォルダ's shape is the member's: file-guards.ts personalLinkRefusal).
+      if (notDownloadedRefusal(safePath) || await reservedRefusal(safePath) || await personalLinkRefusal(safePath)) return false
       await fs.promises.mkdir(safePath, { recursive: true })
       return true
     } catch {

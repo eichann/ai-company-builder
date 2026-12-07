@@ -7,6 +7,8 @@ import { MAX_TODAY_FOLDER_SHAPE_CHARS } from '../../../shared/today-folder'
 
 const departmentKey = (companyId: string) => `acb.todayFolder:${companyId}`
 const shapeKey = (companyId: string) => `acb.todayFolderShape:${companyId}`
+// The shape before the last change: today's folder may still be in it (todayFolderCandidates).
+const previousShapeKey = (companyId: string) => `acb.todayFolderShapeBefore:${companyId}`
 const listeners = new Set<() => void>()
 const cache = new Map<string, string | null>()
 
@@ -49,5 +51,13 @@ export const todayFolderSetting = {
   set: (companyId: string, departmentId: string | null) => set(departmentKey(companyId), departmentId),
   /** The shape the member chose (checked where it is used); null = the standard. */
   getShape: (companyId: string): string | null => get(shapeKey(companyId), MAX_TODAY_FOLDER_SHAPE_CHARS),
-  setShape: (companyId: string, shape: string | null) => set(shapeKey(companyId), shape),
+  /** Saves the shape and keeps the one it replaces (null = the standard is kept as ''). */
+  setShape: (companyId: string, shape: string | null) => {
+    const before = get(shapeKey(companyId), MAX_TODAY_FOLDER_SHAPE_CHARS)
+    if ((before ?? null) === (shape ?? null)) return
+    set(previousShapeKey(companyId), before ?? '')
+    set(shapeKey(companyId), shape)
+  },
+  /** The shape before the last change; null = none recorded or the standard. */
+  getPreviousShape: (companyId: string): string | null => get(previousShapeKey(companyId), MAX_TODAY_FOLDER_SHAPE_CHARS),
 }

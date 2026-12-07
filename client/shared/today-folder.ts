@@ -29,6 +29,8 @@ export const TODAY_FOLDER_PRESETS: ReadonlyArray<{ shape: string; note: string }
 export const MAX_TODAY_FOLDER_SHAPE_CHARS = 200
 /** Most folders below `.personal/` (shape and the app's own, e.g. a reply page's ページ/). */
 const MAX_SEGMENTS = 6
+/** Longest today folder main accepts (department, `.personal/` and the shape: each folder is also ≤ 255 bytes). */
+const MAX_TODAY_FOLDER_PATH_CHARS = 1024
 const TOKEN_RE = /\{([^{}]*)\}/g
 const TOKENS = ['年', '月', '日'] as const
 // Characters a folder name cannot hold on a Mac or Windows, and control characters.
@@ -89,13 +91,18 @@ export function todayFolderPath(
 }
 
 /**
- * Today's folder for each shape the member may already have used today: theirs first, then the
- * presets (one entry per distinct path). The app keeps using one that is already there, so changing
+ * Today's folder for each shape the member may already have used today: theirs first, then the one
+ * they had before it, then the presets (one entry per distinct path). The app keeps using one that is already there, so changing
  * the shape (or the standard changing with an update) never splits a day: the new shape starts with
  * the next day.
  */
-export function todayFolderCandidates(departmentFolder: string, nowMs: number, options: { shape?: string | null; timeZone?: string } = {}): string[] {
-  const shapes = [usableTodayFolderShape(options.shape), ...TODAY_FOLDER_PRESETS.map(p => p.shape)]
+export function todayFolderCandidates(
+  departmentFolder: string,
+  nowMs: number,
+  options: { shape?: string | null; previousShape?: string | null; timeZone?: string } = {},
+): string[] {
+  const previous = options.previousShape ? [usableTodayFolderShape(options.previousShape)] : []
+  const shapes = [usableTodayFolderShape(options.shape), ...previous, ...TODAY_FOLDER_PRESETS.map(p => p.shape)]
   return [...new Set(shapes.map(shape => todayFolderPath(departmentFolder, nowMs, { shape, timeZone: options.timeZone })))]
 }
 
@@ -110,7 +117,7 @@ export { isPersonalPath } from '../../shared/core/records'
  * Links on the way are main's check on disk (`linkOnTheWay`, file-guards.ts).
  */
 export function isTodayFolderPath(companyPath: unknown): companyPath is string {
-  if (typeof companyPath !== 'string' || companyPath.length > 300 || companyPath !== companyPath.normalize('NFC')) return false
+  if (typeof companyPath !== 'string' || companyPath.length > MAX_TODAY_FOLDER_PATH_CHARS || companyPath !== companyPath.normalize('NFC')) return false
   const [department, personal, ...rest] = companyPath.split('/')
   if (!department || segmentProblem(department) || personal !== PERSONAL_FOLDER) return false
   return rest.length >= 1 && rest.length <= MAX_SEGMENTS - 1 && rest.every(s => !segmentProblem(s))
