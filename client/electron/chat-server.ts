@@ -54,10 +54,11 @@ import { createChatTurns } from './chat-turns'
 import { turnToolEvents } from './agents/tool-events'
 import { FILE_LINKED_PART_TYPE, taskTopicInstructions, taskTopicOf } from '../shared/consultation-task'
 import { RECORD_TOOLS_MISSING_PART_TYPE, recordToolsMissingInstructions, type RecordToolsMissingReason } from '../shared/record-tools-missing'
-import { replyPageFolderOf, replyStyleInstruction } from '../shared/reply-style'
+import { REPLY_PAGE_FOLDER, replyPageFolderOf, replyStyleInstruction } from '../shared/reply-style'
 import { droppedRecordIdsOf, droppedRecordsContext, recordTopicInstructions, withTextBeforeLatestUserMessage } from '../shared/record-drop'
 import { TOPIC_RECORD_RE } from '../shared/task-consult'
 import { isTodayFolderPath } from '../shared/today-folder'
+import { linkOnTheWay } from './file-guards'
 import { skillLoadedBy, type AgentToolEvent, type SkillUseSighting } from '../shared/agent-events'
 import type { ToolStopCheck } from '../shared/agent-stop'
 import type { ChatRequestOptions, GenerateTitleRequest, GenerateTitleResponse, PromptSuggestionResponse, RateLimitsResponse, SessionInfoResponse } from '../shared/chat-server-api'
@@ -728,7 +729,12 @@ export async function startChatServer(config: ChatServerConfig) {
     if (repeatAsk) turnPrompt += repeatAsk
     // 「返事の形：リッチ」 (reply-style.ts): its lines with the turn, never in an unattended step (nobody reads it). Pages go
     // to the member's 今日のフォルダ only (never synced); without one (a consultation's own window) no page line.
-    if (!aiTurnStep) turnPrompt += replyStyleInstruction(replyStyle, can.richReplies, replyPageFolderOf(companyRootPath, requestedTodayFolder))
+    // The today folder only when it is one the app could build and no folder of it, nor its ページ/, is a link (one to a
+    // shared folder would have the AI write where everyone sees it: file-guards.ts linkOnTheWay).
+    const todayFolder = isTodayFolderPath(requestedTodayFolder) && companyRootPath
+      && !(await linkOnTheWay(companyRootPath, `${requestedTodayFolder}/${REPLY_PAGE_FOLDER}`))
+      ? requestedTodayFolder : null
+    if (!aiTurnStep) turnPrompt += replyStyleInstruction(replyStyle, can.richReplies, replyPageFolderOf(companyRootPath, todayFolder))
     // A consultation about a task (consultation-task.ts): new files are linked to it; a task only the
     // member sees keeps them in the member's 今日のフォルダ. Unattended steps are left as they are.
     const topicOf = () => {
@@ -736,7 +742,7 @@ export async function startChatServer(config: ChatServerConfig) {
     }
     const topicAtStart = records && !aiTurnStep ? topicOf() : null
     const topicTask = topicAtStart ? await records!.readTask(topicAtStart) : null
-    if (topicTask) turnPrompt += taskTopicInstructions(topicTask, isTodayFolderPath(requestedTodayFolder) ? requestedTodayFolder : null)
+    if (topicTask) turnPrompt += taskTopicInstructions(topicTask, todayFolder)
     else if (records && !aiTurnStep) {
       // A topic that is not a やること (案件, 会議…): one line naming it, never its contents (record-drop.ts).
       const topicId = (() => { try { return companyId && appSessionId ? config.consultationTopic?.(companyId, appSessionId)?.topicRecordId : undefined } catch { return undefined } })()

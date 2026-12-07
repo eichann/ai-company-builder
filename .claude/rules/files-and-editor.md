@@ -159,7 +159,9 @@ freeze the window on a 15k-file company. Measurements and the dropped chokidar d
   `electron/file-guards.ts`), except the same entry under another spelling (a case-only
   rename) and the review's temporary save file renamed over its own sidecar. A rich reply kept as a page
   (`replyPage:save`, `chat-ui-and-history.md` "Rich replies: ［大きく見る］…") is created with `wx` too, at a name main
-  chooses (「名前 (2).html」 when taken), in the today folder's `ページ/` only. `fs:writeFile` is
+  chooses (「名前 (2).html」 when taken), in the today folder's `ページ/` only. `fs:createFile` and
+  `fs:createDirectory` also refuse a path below a `.personal/` reached through a link
+  (`personalLinkRefusal`, `file-guards.ts`; `tasks-ui.md` "今日のフォルダ"). `fs:writeFile` is
   saving and replaces on purpose (editor, sidecars). The tree checks typed names first
   (`client/shared/file-names.ts`: no `/ \ < > : " | ? *`, control characters, trailing space or
   dot, Windows device names, `.git`, > 255 bytes) and keeps the dialog open with the reason

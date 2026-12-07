@@ -1,33 +1,126 @@
 /**
  * 今日のフォルダ (owner decision 2026-11-03, the Obsidian daily-note idea): one folder per day inside
  * a department's `.personal/` — on the member's Mac only, never synced (push check
- * `[PERSONAL_PATH]`). `<department>/.personal/inbox/日付別/YYYY/YYYYMMDD/`, the date being the
- * company's day (the same "today" as the task list: Japan time until a company setting exists).
- * Which department holds it is the member's choice on this PC (設定 → AI に任せること), else the first
- * department they belong to (所属) that is downloaded here. Pure: the renderer, main and tests use it.
+ * `[PERSONAL_PATH]`). The date is the company's day (the same "today" as the task list: Japan time
+ * until a company setting exists). Which department holds it is the member's choice on this PC
+ * (設定 → AI に任せること), else the first department they belong to (所属) that is downloaded here.
+ * How the days are split into folders (「フォルダの分け方」, owner decision 2026-12-07) is a shape: a
+ * template under `.personal/` with {年} {月} {日}, the standard `inbox/日付別/{年}/{年}-{月}/{年}-{月}-{日}`.
+ * Old days are never moved. Pure: the renderer, main and tests use it.
  */
 import { dayWindow, DEFAULT_COMPANY_TIME_ZONE } from '../../shared/core/calendar'
+import { MAX_SCOPE_SEGMENT_BYTES, utf8ByteLength } from '../../shared/core/names'
 
-/** Under the department: where the days are. */
-export const TODAY_FOLDER_BASE = '.personal/inbox/日付別'
+/** The member's own area of a department: never synced. */
+export const PERSONAL_FOLDER = '.personal'
 
-/** `<department>/.personal/inbox/日付別/2026/20261103` for the company's day at `nowMs`. */
-export function todayFolderPath(departmentFolder: string, nowMs: number, timeZone = DEFAULT_COMPANY_TIME_ZONE): string {
-  const [y, m, d] = dayWindow(nowMs, timeZone).date.split('-')
-  return `${departmentFolder}/${TODAY_FOLDER_BASE}/${y}/${y}${m}${d}`
+/** The standard shape (unset = this): every level reads as a date on its own, months hold ≤ 31 days. */
+export const DEFAULT_TODAY_FOLDER_SHAPE = 'inbox/日付別/{年}/{年}-{月}/{年}-{月}-{日}'
+
+/** The shapes offered in the setting, the standard first; the setting shows each as today's example plus its note. */
+export const TODAY_FOLDER_PRESETS: ReadonlyArray<{ shape: string; note: string }> = [
+  { shape: DEFAULT_TODAY_FOLDER_SHAPE, note: '標準' },
+  { shape: 'inbox/日付別/{年}/{年}{月}{日}', note: 'これまでの形' },
+  { shape: 'inbox/日付別/{年}-{月}/{年}-{月}-{日}', note: '' },
+  { shape: 'inbox/日付別/{年}-{月}-{日}', note: '' },
+]
+
+/** Longest shape a member may write (the store keeps the same). */
+export const MAX_TODAY_FOLDER_SHAPE_CHARS = 200
+/** Most folders below `.personal/` (shape and the app's own, e.g. a reply page's ページ/). */
+const MAX_SEGMENTS = 6
+/** Longest today folder main accepts (department, `.personal/` and the shape: each folder is also ≤ 255 bytes). */
+const MAX_TODAY_FOLDER_PATH_CHARS = 1024
+const TOKEN_RE = /\{([^{}]*)\}/g
+const TOKENS = ['年', '月', '日'] as const
+// Characters a folder name cannot hold on a Mac or Windows, and control characters.
+// eslint-disable-next-line no-control-regex
+const BAD_CHAR_RE = /[\\:*?"<>|\u0000-\u001f\u007f]/
+
+/** One folder name of a today folder: not empty or hidden (so no `.`, `..`, `.personal`), nothing a name cannot hold, ≤ 255 bytes. */
+function segmentProblem(segment: string): string | null {
+  if (!segment) return '空のフォルダ名があります（「/」が続いているか、端にあります）'
+  if (segment !== segment.trim()) return 'フォルダ名の前後に空白があります'
+  if (segment.startsWith('.')) return '「.」で始まるフォルダ名は使えません'
+  if (BAD_CHAR_RE.test(segment)) return 'フォルダ名に使えない文字（\\ : * ? " < > |）があります'
+  if (utf8ByteLength(segment) > MAX_SCOPE_SEGMENT_BYTES) return 'フォルダ名が長すぎます'
+  return null
+}
+
+function fill(shape: string, y: string, m: string, d: string): string {
+  return shape.replace(TOKEN_RE, (_, t: string) => (t === '年' ? y : t === '月' ? m : d))
+}
+
+/** Whether a shape can be used, and if not, why (Japanese, for the setting). */
+export function checkTodayFolderShape(shape: unknown): { ok: true } | { ok: false; reason: string } {
+  if (typeof shape !== 'string' || !shape.trim()) return { ok: false, reason: '分け方を入れてください' }
+  if (shape.length > MAX_TODAY_FOLDER_SHAPE_CHARS) return { ok: false, reason: '長すぎます' }
+  const s = shape.normalize('NFC')
+  for (const [, token] of s.matchAll(TOKEN_RE)) {
+    if (!(TOKENS as readonly string[]).includes(token)) return { ok: false, reason: `{${token}} は使えません。使えるのは {年} {月} {日} です` }
+  }
+  const missing = TOKENS.filter(t => !s.includes(`{${t}}`))
+  if (missing.length) return { ok: false, reason: `毎日別のフォルダになるよう、${missing.map(t => `{${t}}`).join(' ')} も入れてください` }
+  if (/[{}]/.test(s.replace(TOKEN_RE, ''))) return { ok: false, reason: '「{」「}」は {年} {月} {日} の形でだけ使えます' }
+  // The longest a day can make: the same for every date (4 + 2 + 2 digits).
+  const segments = fill(s, '2026', '12', '31').split('/')
+  if (segments.length > MAX_SEGMENTS - 1) return { ok: false, reason: `フォルダは ${MAX_SEGMENTS - 1} 段までです` }
+  for (const segment of segments) {
+    const problem = segmentProblem(segment)
+    if (problem) return { ok: false, reason: problem }
+  }
+  return { ok: true }
+}
+
+/** The shape to use: the member's when it can be used, else the standard. */
+export function usableTodayFolderShape(shape: unknown): string {
+  return typeof shape === 'string' && checkTodayFolderShape(shape).ok ? shape.normalize('NFC') : DEFAULT_TODAY_FOLDER_SHAPE
+}
+
+/**
+ * `<department>/.personal/inbox/日付別/2026/2026-11/2026-11-03` for the company's day at `nowMs`, in the
+ * member's shape (the standard when unset or not usable).
+ */
+export function todayFolderPath(
+  departmentFolder: string,
+  nowMs: number,
+  options: { shape?: string | null; timeZone?: string } = {},
+): string {
+  const [y, m, d] = dayWindow(nowMs, options.timeZone ?? DEFAULT_COMPANY_TIME_ZONE).date.split('-')
+  return `${departmentFolder}/${PERSONAL_FOLDER}/${fill(usableTodayFolderShape(options.shape), y, m, d)}`
+}
+
+/**
+ * Today's folder for each shape the member may already have used today: theirs first, then the one
+ * they had before it, then the presets (one entry per distinct path). The app keeps using one that is already there, so changing
+ * the shape (or the standard changing with an update) never splits a day: the new shape starts with
+ * the next day.
+ */
+export function todayFolderCandidates(
+  departmentFolder: string,
+  nowMs: number,
+  options: { shape?: string | null; previousShape?: string | null; timeZone?: string } = {},
+): string[] {
+  const previous = options.previousShape ? [usableTodayFolderShape(options.previousShape)] : []
+  const shapes = [usableTodayFolderShape(options.shape), ...previous, ...TODAY_FOLDER_PRESETS.map(p => p.shape)]
+  return [...new Set(shapes.map(shape => todayFolderPath(departmentFolder, nowMs, { shape, timeZone: options.timeZone })))]
 }
 
 /** A company path inside a `.personal/` folder at any depth (one copy, in the core). */
 export { isPersonalPath } from '../../shared/core/records'
 
 /**
- * A today folder as the app builds it (`todayFolderPath`): what main accepts from the screen for
- * the AI's instructions — nothing else, so a request body cannot point the AI anywhere.
+ * A today folder the app could build: `<department>/.personal/<1–5 folders>` — what main accepts from
+ * the screen for the AI's instructions and a reply page's place. The shape lives on the screen, so
+ * this cannot check the date's form; what it keeps is that a request body cannot point the AI outside
+ * a department's `.personal/` (the member's own, never synced), into a hidden folder or up with `..`.
+ * Links on the way are main's check on disk (`linkOnTheWay`, file-guards.ts).
  */
 export function isTodayFolderPath(companyPath: unknown): companyPath is string {
-  if (typeof companyPath !== 'string' || companyPath.length > 300) return false
-  const m = /^([^/\\]+)\/\.personal\/inbox\/日付別\/(\d{4})\/(\d{8})$/.exec(companyPath)
-  return !!m && m[1] !== '.' && m[1] !== '..' && !m[1].startsWith('.') && m[3].startsWith(m[2])
+  if (typeof companyPath !== 'string' || companyPath.length > MAX_TODAY_FOLDER_PATH_CHARS || companyPath !== companyPath.normalize('NFC')) return false
+  const [department, personal, ...rest] = companyPath.split('/')
+  if (!department || segmentProblem(department) || personal !== PERSONAL_FOLDER) return false
+  return rest.length >= 1 && rest.length <= MAX_SEGMENTS - 1 && rest.every(s => !segmentProblem(s))
 }
 
 export interface TodayDepartment { id: string; folder: string; name: string }

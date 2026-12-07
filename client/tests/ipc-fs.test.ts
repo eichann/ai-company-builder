@@ -338,6 +338,22 @@ test('a new file, rename, move, copy or Finder drop never replaces what is alrea
   assert.deepEqual(await h.invoke('fs:rename', at('.other.md.acb-tmp-0a1b'), at('keep.md')), taken)
 })
 
+// A member's own .personal/ folder holds the 今日のフォルダ in a shape they choose (tasks-ui.md "今日のフォルダ"): what the
+// app makes there is never made through a link below .personal/ — one to a shared folder would be synced while the
+// member believes it is theirs alone (file-guards.ts personalLinkRefusal).
+test('a new file or folder inside .personal/ is refused when a link below .personal/ leads elsewhere; a plain one is made', async () => {
+  writeFiles(root, { '営業/共有/x.md': 'shared' })
+  fs.mkdirSync(path.join(root, '営業', '.personal'), { recursive: true })
+  fs.symlinkSync(path.join(root, '営業', '共有'), path.join(root, '営業', '.personal', 'メモ'))
+  assert.equal(await h.invoke('fs:createDirectory', path.join(root, '営業', '.personal', 'メモ', '2026-12-07')), false)
+  const file = await h.invoke<{ success: boolean; error?: string }>('fs:createFile', path.join(root, '営業', '.personal', 'メモ', 'a.md'), '')
+  assert.equal(file.success, false)
+  assert.match(file.error ?? '', /リンクの先/)
+  assert.deepEqual(fs.readdirSync(path.join(root, '営業', '共有')), ['x.md'])
+  assert.equal(await h.invoke('fs:createDirectory', path.join(root, '営業', '.personal', '日々', '2026-12-07')), true)
+  assert.deepEqual(await h.invoke('fs:createFile', path.join(root, '営業', '.personal', '日々', '2026-12-07', 'a.md'), ''), { success: true })
+})
+
 test('deleting a folder removes everything in it; deleting what is not there reports a failure', async () => {
   const dir = shapes('delete')
   assert.deepEqual(await h.invoke('fs:delete', path.join(dir, 'sub')), { success: true })

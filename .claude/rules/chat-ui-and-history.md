@@ -1003,10 +1003,10 @@ request / status shapes and their checks, `closeStopsTheAI`), the window registr
   - **［コードとして見る］** shows the reply as the chat's ordinary Markdown (its blocks as code, no frame); pressed again
     (「整えた表示に戻す」, `aria-pressed`) the frame comes back.
   Tests: `tests/ipc-reply-pages.test.ts` (the page in ページ/ named after the consultation, as written; a taken name gets
-  (2), (3) and the member's file is untouched; another root, a climb, another shape, the top level, a department not
-  here, a link out of the company folder and a link to a shared folder inside it are refused with nothing written
-  there; not a page refused; the name rule; mutation-checked: `wx`, the folder shape, the real-location check, the link
-  check), `tests/ipc-path-guard.test.ts` (`rootPath`
+  (2), (3) and the member's file is untouched; another root, a climb, a folder outside a department's `.personal/`, the
+  top level, a department not here, a link out of the company folder and a link to a shared folder inside it (before
+  the folder is made, and one put in place of ページ/ while it is made) are refused with nothing written there; not a
+  page refused; the name rule; mutation-checked: `wx`, the folder rule, the real-location check, both link checks), `tests/ipc-path-guard.test.ts` (`rootPath`
   GUARDED), `tests/ui/chat-rich-reply.spec.ts` 「the reply's buttons」 (`chat-header-ui.html?pages=1`: hidden until
   hover or focus, three buttons only with a today folder; disabled while written; the line's ［大きく見る］ disabled while
   written and one page however many presses of all of them; ［大きく見る］ asks main once with the
@@ -1032,8 +1032,8 @@ request / status shapes and their checks, `closeStopsTheAI`), the window registr
   cards), `tests/ui/chat-page-cards.spec.ts` (`editor-tabs-ui.html?view=html`: two cards among planted links, a press
   opens exactly that page's tab as 見る — also from 中身 —, no frame, the page's script never runs in the app, no outside
   request), `tests/ui/skill-layout.spec.ts` 「an HTML page asked for from a consultation's own window…」,
-  `tests/chat-standing-instructions.test.ts` (the page line names the today folder; none for another shape, no
-  folder, ふつう or the API key), `tests/doc-frame-electron.test.ts` 「a page the AI made in the 今日のフォルダ…」 (real
+  `tests/chat-standing-instructions.test.ts` (the page line names the today folder, also in the member's own shape;
+  none outside a department's `.personal/`, through a link (to the day or as ページ/), no folder, ふつう or the API key), `tests/doc-frame-electron.test.ts` 「a page the AI made in the 今日のフォルダ…」 (real
   Electron: a planted page there loads its own folder's image but not the day's files, other personal files, the
   company's, a key file by `file:` / `local-file:`, the app, storage or the web).
 - Preview `client/tests/chat-header-ui.html?history=long` (a restored 240-message conversation);

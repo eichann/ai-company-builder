@@ -1,16 +1,68 @@
 // 今日のフォルダ (client/shared/today-folder.ts, tasks-ui.md "今日のフォルダ"): the path is the company's
-// day under the department's `.personal/`; which department (the member's choice when downloaded,
+// day under the department's `.personal/`, in the member's shape (「フォルダの分け方」); which department (the member's choice when downloaded,
 // else the first 所属 one downloaded, else the first downloaded); made when missing; and what main
 // accepts from the screen for the AI's instructions.
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { ensureTodayFolder, fileNameFromTitle, isPersonalPath, isTodayFolderPath, todayFolderDepartment, todayFolderPath } from '../shared/today-folder'
+import {
+  checkTodayFolderShape, ensureTodayFolder, fileNameFromTitle, isPersonalPath, isTodayFolderPath, TODAY_FOLDER_PRESETS, todayFolderCandidates,
+  todayFolderDepartment, todayFolderPath,
+} from '../shared/today-folder'
 
-test('the path is <department>/.personal/inbox/日付別/YYYY/YYYYMMDD of the company\'s day (Japan time)', () => {
+test('the standard path is <department>/.personal/inbox/日付別/YYYY/YYYY-MM/YYYY-MM-DD of the company\'s day (Japan time)', () => {
   // 2026-11-02 23:30 UTC is already 11/03 in Tokyo.
-  assert.equal(todayFolderPath('コンテンツ', Date.parse('2026-11-02T23:30:00Z')), 'コンテンツ/.personal/inbox/日付別/2026/20261103')
-  assert.equal(todayFolderPath('営業', Date.parse('2026-12-31T14:59:00Z')), '営業/.personal/inbox/日付別/2026/20261231')
-  assert.equal(todayFolderPath('営業', Date.parse('2026-12-31T15:00:00Z')), '営業/.personal/inbox/日付別/2027/20270101')
+  assert.equal(todayFolderPath('コンテンツ', Date.parse('2026-11-02T23:30:00Z')), 'コンテンツ/.personal/inbox/日付別/2026/2026-11/2026-11-03')
+  assert.equal(todayFolderPath('営業', Date.parse('2026-12-31T14:59:00Z')), '営業/.personal/inbox/日付別/2026/2026-12/2026-12-31')
+  assert.equal(todayFolderPath('営業', Date.parse('2026-12-31T15:00:00Z')), '営業/.personal/inbox/日付別/2027/2027-01/2027-01-01')
+})
+
+test('the member\'s shape fills {年} {月} {日}; a shape that cannot be used gives the standard', () => {
+  const at = Date.parse('2026-12-06T23:30:00Z')
+  assert.equal(todayFolderPath('営業', at, { shape: 'メモ/{年}/{月}月/{日}日' }), '営業/.personal/メモ/2026/12月/07日')
+  assert.equal(todayFolderPath('営業', at, { shape: 'inbox/日付別/{年}/{年}{月}{日}' }), '営業/.personal/inbox/日付別/2026/20261207')
+  for (const bad of ['../x/{年}{月}{日}', '{年}/{月}', '/{年}{月}{日}']) {
+    assert.equal(todayFolderPath('営業', at, { shape: bad }), '営業/.personal/inbox/日付別/2026/2026-12/2026-12-07', bad)
+  }
+})
+
+test('a shape keeps every day its own folder inside .personal/, with names a folder can hold', () => {
+  for (const p of TODAY_FOLDER_PRESETS) assert.ok(checkTodayFolderShape(p.shape).ok, p.shape)
+  assert.ok(checkTodayFolderShape('{年}{月}{日}').ok)
+  const refused: Array<[unknown, RegExp]> = [
+    ['日記/{年}/{月}', /\{日\}/], // two days would share a folder
+    ['{年}{月}{日}/{曜日}', /使えません/],
+    ['{年}{月}{日}/..', /「\.」/], ['.hidden/{年}{月}{日}', /「\.」/], ['.personal/{年}{月}{日}', /「\.」/],
+    ['a//{年}{月}{日}', /空のフォルダ名/], ['/{年}{月}{日}', /空のフォルダ名/], ['{年}{月}{日}/', /空のフォルダ名/],
+    ['a:b/{年}{月}{日}', /使えない文字/], ['a\\b/{年}{月}{日}', /使えない文字/], [' a/{年}{月}{日}', /空白/],
+    ['a/b/c/d/e/{年}{月}{日}', /段まで/],
+    ['あ'.repeat(90) + '{年}{月}{日}', /長すぎ/], // 270 bytes in one folder name
+    ['{年}{月}{日}{', /「\{」/], ['', /入れて/], [42, /入れて/],
+  ]
+  for (const [shape, reason] of refused) {
+    const r = checkTodayFolderShape(shape)
+    assert.ok(!r.ok && reason.test(r.reason), `${String(shape)} → ${JSON.stringify(r)}`)
+  }
+})
+
+test('today\'s candidates: the member\'s shape first, then every preset, one each', () => {
+  const at = Date.parse('2026-12-06T23:30:00Z')
+  const list = todayFolderCandidates('営業', at, { shape: 'inbox/日付別/{年}/{年}{月}{日}' })
+  assert.equal(list[0], '営業/.personal/inbox/日付別/2026/20261207')
+  assert.ok(list.includes('営業/.personal/inbox/日付別/2026/2026-12/2026-12-07'))
+  assert.equal(list.length, new Set(list).size)
+  assert.equal(list.length, TODAY_FOLDER_PRESETS.length)
+})
+
+test('the shape before the last change is a candidate right after the member\'s own, so a custom day is kept too', () => {
+  const at = Date.parse('2026-12-06T23:30:00Z')
+  const list = todayFolderCandidates('営業', at, { shape: '新/{年}{月}{日}', previousShape: '旧/{年}{月}{日}' })
+  assert.deepEqual(list.slice(0, 2), ['営業/.personal/新/20261207', '営業/.personal/旧/20261207'])
+})
+
+test('every shape the setting accepts gives a path main accepts, even with a long department name', () => {
+  const shape = '{年}'.repeat(60) + '{月}{日}'
+  assert.ok(checkTodayFolderShape(shape).ok)
+  assert.ok(isTodayFolderPath(todayFolderPath('部'.repeat(60), Date.now(), { shape })))
 })
 
 const depts = [
@@ -47,18 +99,21 @@ test('today\'s folder is made when missing, left as it is when there, and a fail
     exists: async () => present,
     createDirectory: async (p: string) => { made.push(p); return ok },
   })
-  assert.equal(await ensureTodayFolder('/c', '営業/.personal/inbox/日付別/2026/20261103', fs(false)), '/c/営業/.personal/inbox/日付別/2026/20261103')
-  assert.deepEqual(made, ['/c/営業/.personal/inbox/日付別/2026/20261103'])
-  assert.equal(await ensureTodayFolder('/c', '営業/.personal/inbox/日付別/2026/20261103', fs(true)), '/c/営業/.personal/inbox/日付別/2026/20261103')
+  assert.equal(await ensureTodayFolder('/c', '営業/.personal/inbox/日付別/2026/2026-11/2026-11-03', fs(false)), '/c/営業/.personal/inbox/日付別/2026/2026-11/2026-11-03')
+  assert.deepEqual(made, ['/c/営業/.personal/inbox/日付別/2026/2026-11/2026-11-03'])
+  assert.equal(await ensureTodayFolder('/c', '営業/.personal/inbox/日付別/2026/2026-11/2026-11-03', fs(true)), '/c/営業/.personal/inbox/日付別/2026/2026-11/2026-11-03')
   assert.equal(made.length, 1)
   assert.equal(await ensureTodayFolder('/c', 'x/.personal/inbox/日付別/2026/20261103', fs(false, false)), null)
   assert.equal(await ensureTodayFolder('/c', 'x', { exists: async () => { throw new Error('gone') }, createDirectory: async () => true }), null)
 })
 
-test('only a today folder as the app builds it is accepted for the AI\'s instructions', () => {
-  assert.ok(isTodayFolderPath('コンテンツ/.personal/inbox/日付別/2026/20261103'))
-  for (const bad of ['コンテンツ', '../x/.personal/inbox/日付別/2026/20261103', '.claude/.personal/inbox/日付別/2026/20261103',
-    'a/b/.personal/inbox/日付別/2026/20261103', 'a/.personal/inbox/日付別/2026/20251103', 'a/.personal/inbox/日付別/2026/20261103/x', 42, null]) {
+test('main accepts only a folder inside a department\'s .personal/ for the AI\'s instructions', () => {
+  for (const ok of ['コンテンツ/.personal/inbox/日付別/2026/20261103', 'コンテンツ/.personal/inbox/日付別/2026/2026-11/2026-11-03', '営業/.personal/メモ/2026-11-03']) {
+    assert.ok(isTodayFolderPath(ok), ok)
+  }
+  for (const bad of ['コンテンツ', '営業/.personal', '../x/.personal/2026', '.claude/.personal/2026', 'a/b/.personal/2026', '営業/.Personal/2026',
+    '営業/.personal/../x', '営業/.personal/.claude/x', '営業/.personal//x', '営業/.personal/a/b/c/d/e/f', '営業/.personal/a:b',
+    '営業/.personal/' + 'あ'.repeat(90), '営業/.personal/x'.normalize('NFD') + 'が'.normalize('NFD'), 42, null]) {
     assert.equal(isTodayFolderPath(bad), false, String(bad))
   }
 })

@@ -1085,7 +1085,8 @@ export function AppShell({ bottomPanel, inboxNewsSince }: AppShellProps = {}) {
         onCloseSettings={() => { setShowSettings(false); setSettingsFocus(null); sparseCheckout.refresh() }}
         todayFolderSetting={<TodayFolderSetting choices={today.choices} chosenId={today.chosenId} onChoose={today.choose}
           defaultName={today.defaultDepartment?.name ?? null}
-          chosenMissingName={today.chosenMissing?.name ?? null} folderNow={today.folderNow()} />}
+          chosenMissingName={today.chosenMissing?.name ?? null} folderNow={today.folderNow()}
+          departmentFolder={today.department?.folder ?? null} shape={today.shape} onChooseShape={today.chooseShape} waitingFolder={today.waitingFolder()} />}
         showBackupHistory={showBackupHistory}
         setShowBackupHistory={setShowBackupHistory}
       />

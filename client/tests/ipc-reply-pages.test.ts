@@ -84,8 +84,35 @@ test('never outside the today folder: another root, another shape, a climb, the 
   const shared = await save({ todayFolder: '営業部/.personal/inbox/日付別/2026/20261127' })
   assert.equal(shared.success, false)
   assert.deepEqual(fs.readdirSync(path.join(root, '営業部', '共有')), ['x.md'])
+  // A link inside .personal/ above a day not made yet: refused before anything is made, so no folder appears in the shared one.
+  fs.symlinkSync(path.join(root, '営業部', '共有'), path.join(root, '営業部', '.personal', 'メモ'))
+  const early = await save({ todayFolder: '営業部/.personal/メモ/2026-11-28' })
+  assert.equal(early.success, false)
+  assert.deepEqual(fs.readdirSync(path.join(root, '営業部', '共有')), ['x.md'])
   // Nothing landed at the company folder's top level either.
   assert.deepEqual(fs.readdirSync(root).filter(name => name.endsWith('.html')), [])
+})
+
+// The second link check (after the folder is made): a link put in place of ページ/ between the first check and the write.
+test('a link put in place of the page folder while it is being made is refused, nothing written through it', async () => {
+  const day = '営業部/.personal/日々/2026-11-29'
+  const shared = path.join(root, '営業部', '共有')
+  const before = fs.readdirSync(shared)
+  const mkdir = fs.promises.mkdir
+  fs.promises.mkdir = (async (target: fs.PathLike, options?: fs.MakeDirectoryOptions) => {
+    const made = await mkdir(target, options)
+    if (String(target).endsWith(path.join('2026-11-29', 'ページ'))) {
+      fs.rmSync(String(target), { recursive: true })
+      fs.symlinkSync(shared, String(target))
+    }
+    return made
+  }) as typeof fs.promises.mkdir
+  try {
+    assert.equal((await save({ todayFolder: day })).success, false)
+  } finally {
+    fs.promises.mkdir = mkdir
+  }
+  assert.deepEqual(fs.readdirSync(shared), before)
 })
 
 test('what is not a page is refused: no text, too long, not a string', async () => {
