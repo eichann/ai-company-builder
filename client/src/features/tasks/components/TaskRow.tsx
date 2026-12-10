@@ -110,15 +110,18 @@ export function TaskRow({ item, now, active, ai, busy, onOpen, onFinish, onAccep
     const buttons = [...(onRetry ? [{ label: 'もう一度', run: onRetry }] : []), ...(onHand ? [{ label: '人に渡す', run: onHand }] : []), ...extra]
     return (
       <div data-testid="task-row" data-row-line={mark ? mark.tone : ''} {...drag}
-        className={`group flex items-center gap-2 rounded-control px-2.5 py-1.5 ${over ? 'outline-dashed outline-2 outline-primary' : ''} ${active ? 'bg-selected-bg' : 'hover:bg-surface-sunken'}`}>
+        className={`group flex ${buttons.length > 0 ? 'flex-wrap ' : ''}items-center gap-2 rounded-control px-2.5 py-1.5 ${over ? 'outline-dashed outline-2 outline-primary' : ''} ${active ? 'bg-selected-bg' : 'hover:bg-surface-sunken'}`}>
         {onFinish && !mark && item.turn === 'mine'
           ? <button type="button" disabled={busy} onClick={onFinish} title={boxWord} aria-label={`「${item.title}」を${boxWord}`} className="flex shrink-0 text-text-subtle hover:text-success-icon disabled:opacity-disabled"><Circle size={16} /></button>
           : <span className="flex shrink-0">{status}</span>}
         <button type="button" data-work-row={item.id} aria-current={active ? 'true' : undefined} onClick={() => onOpen(item.id)}
-          className="flex min-w-0 flex-1 items-baseline gap-2 rounded-small text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus-ring">
-          <span className={`min-w-0 truncate text-body ${done ? 'text-text-subtle line-through' : 'text-text'}`}>{item.title}</span>
+          className={`flex ${buttons.length > 0 ? 'min-w-40' : 'min-w-0'} flex-1 items-baseline gap-2 rounded-small text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus-ring`}>
+          <span data-row-title className={`min-w-0 truncate text-body ${done ? 'text-text-subtle line-through' : 'text-text'}`}>{item.title}</span>
+          {/* With buttons there is little room: the title comes first, then 「あなただけ」 and the next step in what is left. */}
+          <span className={buttons.length > 0 ? 'flex min-w-0 flex-1 basis-0 items-baseline gap-2 overflow-hidden' : 'contents'}>
           {item.personal && <SeenBy who={ONLY_YOU} small />}
           {next && <span data-next-step className={`min-w-0 shrink truncate text-small ${mark?.tone === 'stopped' ? 'text-failed-text' : mark ? 'text-link' : 'text-text-muted'}`}>{next}</span>}
+          </span>
         </button>
         {buttons.map(b => <button key={b.label} type="button" disabled={busy} onClick={b.run} className="shrink-0 rounded-small border border-border-control px-1.5 text-caption text-text hover:bg-surface-sunken disabled:opacity-disabled">{b.label}</button>)}
         {item.due && !done && <span className={`shrink-0 text-caption tabular-nums ${when === 'overdue' ? 'text-danger-text' : when === 'today' ? 'text-link' : 'text-text-subtle'}`}>{dueText(item.due, now)}</span>}

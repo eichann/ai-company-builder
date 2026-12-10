@@ -536,6 +536,12 @@ export function createAiRunService(deps: AiRunDeps) {
       return !!run && run.state === 'running' && run.claimExpiresAt !== null && Date.parse(run.claimExpiresAt) > clock.nowMs()
     },
 
+    /** The AI's run of the step on this record stopped with a failure (not held, not waiting for a reconciliation). */
+    stoppedOn(companyId: string, recordId: string, step: string): boolean {
+      const run = repo(companyId).openRun({ kind: 'record', id: recordId }, step)
+      return !!run && (['waiting_person', 'waiting_setup', 'retry_later'] as AiRunRow['state'][]).includes(run.state)
+    },
+
     /**
      * A person asked for the record's step anew (［AI に読ませる］, minutes.md): that is the answer the
      * stopped run waits for, whoever's run it was (another attendee may press; `retry` is the run's
@@ -544,7 +550,7 @@ export function createAiRunService(deps: AiRunDeps) {
     askedAgain(companyId: string, recordId: string, step: string): void {
       const r = repo(companyId)
       const run = r.openRun({ kind: 'record', id: recordId }, step)
-      if (!run || !(['waiting_person', 'waiting_setup', 'retry_later'] as AiRunRow['state'][]).includes(run.state)) return
+      if (!run || !this.stoppedOn(companyId, recordId, step)) return
       const next = givenBack(run, clock.now())
       transactions.run(() => { if (save(r, run, next)) event(r, next, { event: 'given_back', code: 'ASKED_AGAIN' }, next.updatedAt) })
     },

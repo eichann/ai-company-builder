@@ -107,7 +107,8 @@ type, state, field or column.
 - **What counts** (`aiDoneOf`, `shared/core/decide-list.ts`, pure): the member's own `interaction`s (`assignee` = the
   member; no delegate) whose entry into their final state, within `AI_DONE_DAYS` (7, the span of 「過去7日を見直す」), was
   intake's (`excluded` made directly — no `from` — by the actor `INBOX_ACTOR` itself, id and kind: `bulk` / `automated`
-  by `intake_reason`), the AI's `set_aside` (`excluded` by an `ai` actor) or the AI's `judge` into `handled` with nothing
+  by `intake_reason`), the inbox's own later `judge` into `excluded` (`source_gone`: the message's original is gone,
+  inbox.md "When the original is gone"), the AI's `set_aside` (`excluded` by an `ai` actor) or the AI's `judge` into `handled` with nothing
   made from it (no live `task` / `reply_request` linking it by `interaction` that the member reads, through an allowed
   link — `linkAllowed`, as 決めること's contacts) and **a thread with any reply of ours is left out** (an `out` row in
   `inbox_messages`; read lazily, only for a message the AI's judgement closed). The entry's `askedBy` being the member

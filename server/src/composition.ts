@@ -850,6 +850,7 @@ export function createServices(conn: Database.Database, brokerCipher: BrokerCiph
       const r = await connectorsLane.threads.thread(member, recordId)
       return r.ok ? r.value.thread.unavailable?.reason ?? null : null
     },
+    stoppedRun: (companyId, recordId, step) => aiRuns.stoppedOn(companyId, recordId, step),
     bridge: {
       // Lane C's list (built below; called only after construction): what the company's apps may keep now.
       listed: companyId => pluginsLane.pluginDistribution.pluginsFor(companyId),
@@ -976,7 +977,11 @@ export function createServices(conn: Database.Database, brokerCipher: BrokerCiph
       // The content store's retention (records.md "The content store"): reason `retention`, per company.
       expireContent: companyId => contentEraser.eraseExpired(companyId, shared.clock.now()).length,
       // 来た連絡 (inbox.md): connect members who can be read now, then read each one's new mail.
-      pollInbox: (companyId, between) => inboxLane.inbox.pollCompany(companyId, between),
+      // First the messages already stuck with their original gone (inbox.md "When the original is gone"): needs no mailbox.
+      pollInbox: async (companyId, between) => {
+        await inboxLane.inbox.settleStuck(companyId, between).catch(() => console.warn('[inbox] stuck messages: check failed'))
+        return inboxLane.inbox.pollCompany(companyId, between)
+      },
       // Meetings found on the members' calendars, seen by their attendees (minutes.md).
       pollMeetings: (companyId, between) => minutes.pollCompany(companyId, between),
       // 「気になる動き」 (security-alerts.md): every company, records on or off.

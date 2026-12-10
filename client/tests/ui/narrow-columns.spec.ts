@@ -92,6 +92,19 @@ test('classic frame: the inbox rows in the bottom panel are unchanged (one line 
   expectNoPageErrors(state)
 })
 
+// Owner report 2026-12-10: in a row the AI stopped on, the buttons, 「あなただけ」 and the reason left its title one character.
+test('the list\'s one-line row with buttons: the title is read whole, the buttons stay inside', async ({ page }) => {
+  await page.setViewportSize({ width: 360, height: 900 })
+  const state = await openPreview(page, 'tasks-list', { manual: '1', newInbox: '1' })
+  const row = page.getByTestId('task-row').filter({ hasText: 'B社 お問い合わせへの返事の下書き' })
+  await expect(row.getByRole('button', { name: 'もう一度' })).toBeVisible()
+  expect(await sticksOut(row)).toEqual([])
+  const title = await row.locator('[data-row-title]').evaluate(el => ({ shown: el.clientWidth, whole: el.scrollWidth }))
+  expect(title.shown).toBeGreaterThanOrEqual(Math.min(title.whole, 160))
+  await page.screenshot({ path: 'test-results/narrow-task-rows.png' })
+  expectNoPageErrors(state)
+})
+
 for (const frame of FRAMES) {
   test.describe(`${frame} frame: the やること card in a narrow middle`, () => {
     for (const width of WIDTHS) {

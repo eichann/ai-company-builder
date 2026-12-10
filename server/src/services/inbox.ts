@@ -174,6 +174,8 @@ export interface InboxDeps {
    * turn on a message failed (`afterFailedTriage`). Absent: never asked.
    */
   threadUnreadable?: (member: Member, recordId: string) => Promise<ThreadUnavailableReason | null>
+  /** Whether the AI's run of `step` on this record stopped with a failure (services/ai-runs.ts `stoppedOn`). Absent: no sweep. */
+  stoppedRun?: (companyId: string, recordId: string, step: string) => boolean
 }
 
 /**
@@ -184,9 +186,14 @@ export interface InboxDeps {
 export const SOURCE_GONE_REASONS: readonly ThreadUnavailableReason[] = ['not-found', 'no-thread']
 /** The AI's turn on a message (client/shared/ai-turn-steps/inbox-triage.ts). */
 const TRIAGE_STEP = 'inbox-triage'
+/** How often the sweep asks again about a message whose original still reads, and how many it asks about per company and pass. */
+const STUCK_ASK_AGAIN_MS = 24 * 60 * 60 * 1000
+const STUCK_PER_PASS = 20
 /** The channels the thread reading knows (services/threads.ts): only there does 「no pointer」 mean none will ever come. */
 const READ_CHANNELS = new Set(['email', 'chat', 'slack'])
-/** The 確認待ち note when the original is gone (the person reads it in 経緯 and on the 確認待ち row). */
+/** The note when the original is gone and the message leaves the list (「AI が済ませたもの」, 経緯). */
+export const SOURCE_GONE_CLOSED_NOTE = '元の連絡が見つからないため、やることから外しました（消されたか、見られなくなっています）'
+/** The same for a message a person put back: 確認待ち (the person reads it in 経緯 and on the 確認待ち row). */
 export const SOURCE_GONE_NOTE = '元の連絡が見つからないため、AI では判断できませんでした（消されたか、見られなくなっています）'
 
 /** A message we sent first and wait an answer to (outbound-mail.md "Waiting for their answer"). */
@@ -267,6 +274,14 @@ export function createInboxService(deps: InboxDeps) {
   const disabled = () => refuse('not-found', RECORDS_DISABLED.error, { code: RECORDS_DISABLED.code })
   const featureOn = (companyId: string) => deps.enabled?.(companyId) ?? true
   const featureOff = () => refuse('conflict', FEATURE_OFF.error, { code: FEATURE_OFF.code })
+  /** When the sweep last asked about a stuck message (this process only: `settleStuck`). */
+  const stuckAskedAt = new Map<string, number>()
+
+  /** A person put this message into 届いた (「やることにする」, an undo …; not 「自分の担当にする」): it is never set aside over them. */
+  function putBackByPerson(handle: CompanyData, recordId: string): boolean {
+    const into = [...handle.records.ledger(recordId)].reverse().find(e => e.toState === 'received' && e.fromState !== 'received')
+    return !!into && into.actorKind === 'human' && into.action !== INBOX_ACTIONS.claimed
+  }
 
   /** The settings in force (a stored document that no longer validates reads as the defaults). */
   function settingsOf(companyId: string): IntakeSettings {
@@ -1218,7 +1233,8 @@ export function createInboxService(deps: InboxDeps) {
         const by: SetAsideItem['by'] = last?.actorKind === 'ai' ? 'ai' : last?.actorKind === 'human' ? 'human' : 'intake'
         return {
           recordId: row.id, title: row.title, channel: str(fields.channel), from: str(fields.from_address), occurredAt: str(fields.occurred_at),
-          reason: by === 'intake' ? str(fields.intake_reason) : (last?.note || null), by,
+          // Intake left it out as it came in; anything later says why in its note.
+          reason: last?.fromState === null ? str(fields.intake_reason) : (last?.note || null), by,
         }
       }).sort((a, b) => ((b.occurredAt ?? '') < (a.occurredAt ?? '') ? -1 : (b.occurredAt ?? '') > (a.occurredAt ?? '') ? 1 : 0))
       return ok({ items: items.slice(0, INBOX_LIMITS.setAsideList) })
@@ -1306,8 +1322,7 @@ export function createInboxService(deps: InboxDeps) {
       }
       if (outcome === 'set_aside') {
         // A person's 「やることにする」 / 「自分の担当にする」 wins over the AI (the latest move into 届いた).
-        const into = [...handle.records.ledger(recordId)].reverse().find(e => e.toState === 'received' && e.fromState !== 'received')
-        if (into && into.actorKind === 'human' && into.action !== INBOX_ACTIONS.claimed) return refuse('conflict', PERSON_DECIDED.error, { code: PERSON_DECIDED.code })
+        if (putBackByPerson(handle, recordId)) return refuse('conflict', PERSON_DECIDED.error, { code: PERSON_DECIDED.code })
       }
 
       // The member already answered in the thread (the newest message is ours): no 返事のお願い.
@@ -1355,9 +1370,11 @@ export function createInboxService(deps: InboxDeps) {
 
     /**
      * After the member's AI could not finish its turn on a message in 届いた (the run finished as failed: services/ai-runs.ts
-     * `afterFailed`, wired in composition.ts): when the original thread is gone (`SOURCE_GONE_REASONS`), the message goes to
-     * its person as 確認待ち — the same move as the AI's 「確認待ち」 judgement (and its `intake_unsure` notice), made by the
-     * inbox with `SOURCE_GONE_NOTE` — instead of the AI's turn being retried for ever (owner report 2026-12-04). Anything
+     * `afterFailed`, wired in composition.ts) and for one already stuck (`settleStuck`): when the original thread is gone
+     * (`SOURCE_GONE_REASONS`), nobody can do anything with it, so the inbox moves it to やることにしなかった with
+     * `SOURCE_GONE_CLOSED_NOTE`, telling nobody: it is listed in 「AI が済ませたもの」 with 「決めることに戻す」 (owner decision
+     * 2026-12-10). One a person put back into 届いた (やることにする, an undo …) is never taken out again: it goes to them
+     * as 確認待ち with `SOURCE_GONE_NOTE` and the `intake_unsure` notice. Anything
      * else (the thread reads, a reason that can pass, the message moved on meanwhile, not the member's turn) changes
      * nothing — so does a run of another step, and one left waiting to be reconciled (an outside result nobody knows: a
      * person looks at the run first). Returns whether it moved the message.
@@ -1375,11 +1392,40 @@ export function createInboxService(deps: InboxDeps) {
       // A message of a source the thread reading does not know has no pointer it reads, but is not gone.
       if (reason === 'no-thread' && !READ_CHANNELS.has(String(before.fields.channel ?? ''))) return false
       // At the version read before the thread was asked: anything that moved it meanwhile (the AI, the person) wins.
+      const putBack = putBackByPerson(handle, recordId)
       const moved = deps.writer.transition(member.companyId, {
-        recordId, action: INBOX_ACTIONS.judged, expectedVersion: before.version, to: 'unsure', actor: INBOX_ACTOR, note: SOURCE_GONE_NOTE,
+        recordId, action: INBOX_ACTIONS.judged, expectedVersion: before.version, actor: INBOX_ACTOR,
+        ...(putBack ? { to: 'unsure', note: SOURCE_GONE_NOTE } : { to: 'excluded', note: SOURCE_GONE_CLOSED_NOTE, quiet: true }),
       })
       if (!moved.ok && moved.reason !== 'stale') console.warn(`[inbox] source gone: not moved: ${moved.reason}`)
       return moved.ok
+    },
+
+    /**
+     * Messages already stuck in 届いた (the server clock, beside the mail poll): the app does not start a failed turn again
+     * by itself, so one whose AI run stopped is asked about here — the same check and move as `afterFailedTriage`, whose
+     * reads are the member's own. Asked once per server start and then once a day, `STUCK_PER_PASS` per company and pass.
+     */
+    async settleStuck(companyId: string, between: () => Promise<void> = async () => {}): Promise<number> {
+      if (!deps.threadUnreadable || !deps.stoppedRun || !featureOn(companyId)) return 0
+      const handle = handleOf(companyId)
+      if (!handle.records.settings().enabled) return 0
+      let moved = 0
+      let asked = 0
+      for (const { id } of handle.records.candidates({ types: ['interaction'], states: ['received'] }, 500)) {
+        if (asked >= STUCK_PER_PASS) break
+        const key = `${companyId}:${id}`
+        if (clock.nowMs() - (stuckAskedAt.get(key) ?? -Infinity) < STUCK_ASK_AGAIN_MS) continue
+        if (!deps.stoppedRun(companyId, id, TRIAGE_STEP)) continue
+        const assignee = fieldsOf(handle, id).fields.assignee
+        const member = typeof assignee === 'string' ? memberOf(companyId, assignee) : null
+        if (!member) continue
+        stuckAskedAt.set(key, clock.nowMs())
+        asked += 1
+        if (await this.afterFailedTriage(member, { recordId: id, step: TRIAGE_STEP }).catch(() => false)) moved += 1
+        await between()
+      }
+      return moved
     },
 
     /**

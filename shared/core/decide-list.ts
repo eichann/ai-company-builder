@@ -26,7 +26,7 @@
  */
 import { AI_RUN_PERSON_STATES, type AiRunState } from './ai-runs'
 import { aiClosedAsNoReply } from './interaction-closure'
-import { acceptanceOf, INBOX_ACTOR, INTAKE_UNSURE_STATE, MESSAGE_TYPE, MINUTES_REVIEW_KIND, TASK_KIND_FIELD, WAIT_OVER } from './core-types'
+import { acceptanceOf, INBOX_ACTIONS, INBOX_ACTOR, INTAKE_UNSURE_STATE, MESSAGE_TYPE, MINUTES_REVIEW_KIND, TASK_KIND_FIELD, WAIT_OVER } from './core-types'
 import type { ActorKind, LedgerValue } from './record-ledger'
 import { turnHolder } from './record-turns'
 import { aiTurnStates, type TypeDefinition } from './record-types'
@@ -305,9 +305,10 @@ export function decisionKindOf(f: DecideFacts): DecideVerdict | null {
  * Why the AI closed one of the member's incoming messages without asking them. Added only (the app reads the names).
  * - `bulk` / `automated`: intake left it out as a newsletter or automatic mail (`excludeBulk`, 「やることにしなかった一覧」).
  * - `set_aside`: the AI's judgement 「やることにしない」.
+ * - `source_gone`: its original could no longer be read (deleted, or not visible to the member): the inbox set it aside.
  * - `no_reply`: the AI's judgement 「返事は要らない」 (対応済み, nothing made from it, no reply of the member's).
  */
-export const AI_DONE_WHYS = ['bulk', 'automated', 'set_aside', 'no_reply'] as const
+export const AI_DONE_WHYS = ['bulk', 'automated', 'set_aside', 'no_reply', 'source_gone'] as const
 export type AiDoneWhy = (typeof AI_DONE_WHYS)[number]
 
 /**
@@ -353,7 +354,9 @@ export function aiDoneOf(f: AiDoneFacts): { why: AiDoneWhy; at: string } | null 
   if (f.state === 'excluded') {
     if (into.actorKind === 'ai') return { why: 'set_aside', at: into.at }
     // Made directly in やることにしなかった by intake: the inbox's own actor, never a person or another service.
-    if (into.actorId === INBOX_ACTOR.id && into.actorKind === INBOX_ACTOR.kind && into.fromState === null) {
+    if (into.actorId === INBOX_ACTOR.id && into.actorKind === INBOX_ACTOR.kind) {
+      // Later, in the AI's turn: its original is gone (inbox.md "When the original is gone").
+      if (into.fromState !== null) return into.action === INBOX_ACTIONS.judged ? { why: 'source_gone', at: into.at } : null
       return { why: f.intakeReason === INTAKE_AUTOMATED ? 'automated' : 'bulk', at: into.at }
     }
     return null
