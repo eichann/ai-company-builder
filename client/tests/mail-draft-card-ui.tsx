@@ -70,6 +70,9 @@ const MANUAL = new URLSearchParams(location.search).get('manual') === '1'
 const MIRRORED = new URLSearchParams(location.search).get('mirrored') === '1'
 /** Sent from the consultation since the card was kept: the server's record says so. */
 const sentElsewhere: OutboundMailView = { ...asking, state: 'sent', sentAt: '2026-11-05T06:51:00Z', providerMessageId: 'gm-x', version: 3 }
+/** Thrown away in the consultation since; and a draft the member throws away in the list. */
+const goneElsewhere: OutboundMailView = { ...asking, id: 'outbound_message-d1d1d1d1d1d1d1d1', subject: '捨てたお礼', state: 'discarded' }
+const goneHere: OutboundMailView = { ...asking, id: 'outbound_message-d2d2d2d2d2d2d2d2', subject: 'これから捨てるお礼', state: 'draft' }
 /** Still a draft when read; sent elsewhere before this card's press reaches the server (NOT_DRAFT, no draft in it). */
 let racedReads = 0
 const r = (n: string) => `r${n.repeat(24)}`
@@ -124,9 +127,12 @@ if (MANUAL) installElectronAPI({
 else if (MIRRORED) installElectronAPI({
   getOutboundMail: async (_companyId, messageId) => {
     if (messageId === asking.id) return { success: true, draft: sentElsewhere }
+    if (messageId === goneElsewhere.id) return { success: true, draft: goneElsewhere }
+    if (messageId === goneHere.id) return { success: true, draft: goneHere }
     racedReads++
     return { success: true, draft: racedReads === 1 ? draft : { ...draft, state: 'sent', sentAt: '2026-11-05T06:52:00Z', providerMessageId: 'gm-y', version: 3 } }
   },
+  discardOutboundMail: async () => ({ success: true, draft: { ...goneHere, state: 'discarded' } }),
   sendOutboundMail: async (_companyId, _messageId, hash) => {
     report(hash, 'null')
     return { success: false, offline: false, code: 'NOT_DRAFT', error: 'この下書きはもう送ったか、捨てたか、結果を確かめている途中です。' }
@@ -181,6 +187,8 @@ function Preview() {
         ? <section aria-label="頼んだことのカード" className="mx-auto max-w-xl">
           {appCardMirroredElement({ type: MAIL_DRAFT_PART_TYPE, data: askingCard }, 'm1')}
           {appCardMirroredElement({ type: MAIL_DRAFT_PART_TYPE, data: card }, 'm2')}
+          {appCardMirroredElement({ type: MAIL_DRAFT_PART_TYPE, data: { ...card, id: 'gone-1', draft: { ...goneElsewhere, state: 'draft' } } }, 'm4')}
+          {appCardMirroredElement({ type: MAIL_DRAFT_PART_TYPE, data: { ...card, id: 'gone-2', draft: goneHere } }, 'm5')}
           {/* A kind not mirrorable is never drawn outside its consultation, whoever asks. */}
           <div data-not-mirrorable>{appCardMirroredElement({ type: 'data-settle-proposal', data: { id: 's1', companyId: 'co-preview', conversationId: 'conv-1', items: [{ recordId: 'task-0000aa', action: 'complete', label: '完了にする', version: 1 }], at: '2026-12-04T00:00:00.000Z' } }, 'm3')}</div>
         </section>

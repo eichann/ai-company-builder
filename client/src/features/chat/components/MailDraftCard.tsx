@@ -143,7 +143,7 @@ export const MailDraftCard = memo(function MailDraftCard({ card, outbound = mail
    */
   replyBox?: boolean
   /** Sent (its result known) or thrown away here: where the card is worked through a list, the next one. */
-  onDone?: () => void
+  onDone?: (how: 'sent' | 'discarded') => void
 }) {
   const [draft, setDraft] = useState(card.draft)
   const [step, setStep] = useState<Step>('view')
@@ -252,7 +252,7 @@ export const MailDraftCard = memo(function MailDraftCard({ card, outbound = mail
     setStep('view')
     setNotice(r.outcome === 'unknown' ? { tone: 'warn', text: r.message ?? MAIL_WORDS.unknown } : { tone: 'ok', text: slack ? MAIL_WORDS.slackSent : 'メールを送りました。' })
     // A send whose result nobody knows stays on screen: the member must read what to do about it.
-    if (r.outcome !== 'unknown') onDone?.()
+    if (r.outcome !== 'unknown') onDone?.('sent')
   }
   const send = () => run(() => outbound.sendOutboundMail(card.companyId, draft.id, draft.hash, waitChoice, files.map(f => f.sha256), earlier ? resendReason.trim() : null), sent)
   // The reply box's ［送る］: what the box holds is what goes — a changed body is saved first (a new version, on the version
@@ -307,7 +307,7 @@ export const MailDraftCard = memo(function MailDraftCard({ card, outbound = mail
     setDraft(r.draft)
     setNotice(sent ? { tone: 'ok', text: '送られていたと記録しました。' } : { tone: 'ok', text: '下書きに戻しました。送るときは、もう一度「確かめて送る」を押してください。' })
   })
-  const discard = () => run(() => outbound.discardOutboundMail(card.companyId, draft.id), r => { setDraft(r.draft); onDone?.() })
+  const discard = () => run(() => outbound.discardOutboundMail(card.companyId, draft.id), r => { setDraft(r.draft); onDone?.('discarded') })
   const openFile = async (f: MailAttachmentView) => {
     if (busy) return
     setBusy(true)
