@@ -189,6 +189,7 @@ const TRIAGE_STEP = 'inbox-triage'
 /** How often the sweep asks again about a message whose original still reads, and how many it asks about per company and pass. */
 const STUCK_ASK_AGAIN_MS = 24 * 60 * 60 * 1000
 const STUCK_PER_PASS = 20
+const STUCK_PAGE = 500
 /** The channels the thread reading knows (services/threads.ts): only there does 「no pointer」 mean none will ever come. */
 const READ_CHANNELS = new Set(['email', 'chat', 'slack'])
 /** The note when the original is gone and the message leaves the list (「AI が済ませたもの」, 経緯). */
@@ -276,6 +277,8 @@ export function createInboxService(deps: InboxDeps) {
   const featureOff = () => refuse('conflict', FEATURE_OFF.error, { code: FEATURE_OFF.code })
   /** When the sweep last asked about a stuck message (this process only: `settleStuck`). */
   const stuckAskedAt = new Map<string, number>()
+  /** The last message each company's sweep looked at (absent: from the start). */
+  const stuckAfter = new Map<string, string>()
 
   /** A person put this message into 届いた (「やることにする」, an undo …; not 「自分の担当にする」): it is never set aside over them. */
   function putBackByPerson(handle: CompanyData, recordId: string): boolean {
@@ -1412,8 +1415,12 @@ export function createInboxService(deps: InboxDeps) {
       if (!handle.records.settings().enabled) return 0
       let moved = 0
       let asked = 0
-      for (const { id } of handle.records.candidates({ types: ['interaction'], states: ['received'] }, 500)) {
-        if (asked >= STUCK_PER_PASS) break
+      // One page a pass, going on from where the last one stopped: many messages nobody can settle never hide the others.
+      const page = handle.records.candidatePage({ types: ['interaction'], states: ['received'] }, stuckAfter.get(companyId) ?? null, STUCK_PAGE)
+      if (page.length < STUCK_PAGE) stuckAfter.delete(companyId)
+      else stuckAfter.set(companyId, page[page.length - 1].id)
+      for (const [i, { id }] of page.entries()) {
+        if (asked >= STUCK_PER_PASS) { stuckAfter.set(companyId, page[i - 1].id); break }
         const key = `${companyId}:${id}`
         if (clock.nowMs() - (stuckAskedAt.get(key) ?? -Infinity) < STUCK_ASK_AGAIN_MS) continue
         if (!deps.stoppedRun(companyId, id, TRIAGE_STEP)) continue

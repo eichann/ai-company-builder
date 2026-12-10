@@ -501,6 +501,17 @@ describe('the AI could not judge a message: its original is gone', () => {
     expect(await inbox.afterFailedTriage(m('u-alice'), triage(gone))).toBe(false)
   })
 
+  it('many messages that stay never hide a stuck one after them', async () => {
+    for (let i = 0; i < 530; i++) inbox.receive('a', 'u-alice', mail())
+    const ids = handle().records.candidatePage({ types: ['interaction'], states: ['received'] }, null, 1000).map(r => r.id)
+    stopped = new Set([...ids.slice(0, 25), ids[529]])
+    for (const id of stopped) unreadable.set(id, 'unavailable')
+    unreadable.set(ids[529], 'not-found')
+    for (let pass = 0; pass < 4; pass++) await inbox.settleStuck('a')
+    expect(threadAsked.length).toBe(26)
+    expect(stateOf(ids[529]).state).toBe('excluded')
+  })
+
   it('a message already stuck (its run stopped) is moved by the clock, asked about once a day; one the AI still has is not asked about', async () => {
     for (let i = 0; i < 3; i++) inbox.receive('a', 'u-alice', mail())
     const [gone, reads, waiting] = interactions().map(r => r.id)
