@@ -20,7 +20,7 @@ function world() {
   const asked: string[] = []
   const subjects = createRecordRunSubjects({
     aiTurnOf: (_m, _r, step): AiTurnCheck => { asked.push(`aiTurnOf:${step}`); return 'yes' },
-    afterFailedRun: (_m, run) => { asked.push(`afterFailedRun:${run.step}`) },
+    afterFailedRun: (_m, run) => { asked.push(`afterFailedRun:${run.step}${run.state ? `@${run.state}` : ''}`) },
   })
   const lane: PluginStepRuns = {
     isPluginStep: step => step === 'sales__prepare',
@@ -68,9 +68,10 @@ describe('records as runs\' subjects', () => {
     }
     expect(asked).toEqual([])
     // The control: a record's run does reach them.
-    const run = { id: 'run-2', subject, step: 'sales__prepare', createdAt: '2026-11-10T00:00:00.000Z' }
+    // Where the finished run went reaches the step (inbox.md "When the original is gone": not while it waits to be reconciled).
+    const run = { id: 'run-2', subject, step: 'sales__prepare', createdAt: '2026-11-10T00:00:00.000Z', state: 'waiting_reconcile' }
     subjects.afterDone(member, run)
     subjects.afterFailed(member, run)
-    expect(asked).toEqual(['afterDoneRun:sales__prepare', 'afterFailedRun:sales__prepare'])
+    expect(asked).toEqual(['afterDoneRun:sales__prepare', 'afterFailedRun:sales__prepare@waiting_reconcile'])
   })
 })

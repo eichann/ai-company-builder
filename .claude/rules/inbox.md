@@ -359,6 +359,26 @@ side's text not quoted), `reply_request__finish_prep` (`links.prepared` = the dr
 `prep_summary`) and `reply_request__hand_over`. The member checks and sends it from the card. It never sends. Tests: `client/tests/ai-turn-steps.test.ts`,
 `client/tests/ai-turn-claims.test.ts` (no start mark).
 
+**When the original is gone** (owner report 2026-12-04: a Slack message whose thread was deleted stayed in 「AI の番」 for
+ever — `inbox_read` got 「元のスレッドが見つかりません」, the AI ended without judging as its first message says, the run
+finished `UNFINISHED` and was retried, then waited for a person, and nothing could ever read it). After a run of
+`inbox-triage` finishes as failed, the server (`afterFailedRun` in `composition.ts` → `inbox.afterFailedTriage`) reads
+the thread again with the member's own permission (`threadUnreadable`, lane A's `threads.thread`): when it is gone —
+`SOURCE_GONE_REASONS` `not-found` / `no-thread` — the message moves to **やることにしなかった** (`excluded`; owner decision
+2026-12-10: with no subject, summary or original there is nothing anyone can decide; ledger action `judge`, actor the inbox
+`acb:inbox`, note `SOURCE_GONE_CLOSED_NOTE`, nobody told) and is listed in 「AI が済ませたもの」 as `source_gone` with
+「決めることに戻す」 (`decide-list.md`). One a person put into 届いた (`putBackByPerson`: that press, an undo) is never taken out
+again: it goes to them as 確認待ち (note `SOURCE_GONE_NOTE`, told `intake_unsure`). Both at the version read before the thread
+was asked (anything that moved it meanwhile wins). Every other reason (not connected, turned off, stopped, `unavailable`) and a thread that reads keep
+today's retry; so do a run left `waiting_reconcile` (the finished run's `state` reaches `afterFailedRun`) and `no-thread` on
+a channel the thread reading does not know (only `email` / `chat` / `slack`: a future source is not 「gone」 for lacking a
+pointer). 「Gone」 is the member's view: deleted, or no longer visible to them (left the channel, another account). **A message already stuck** (the app starts no
+failed turn again by itself) is asked about by the server clock before the mail poll (`settleStuck`: in 届いた with a stopped
+run, `aiRuns.stoppedOn`; the assignee's own reads; once per server start and then once a day, 20 per company and pass). The member can also end such a
+message from its card: ［対応済みにする］ (`tasks-ui.md` "The card"). Tests: `server/tests/unit/inbox.test.ts` 「the AI
+could not judge a message: its original is gone」, 「one whose original is gone is listed…」. (#1118 was lost in #1119's merge and
+restored 2026-12-10.)
+
 ## After the member's own reply (`reply-check`)
 
 `client/shared/ai-turn-steps/reply-check.ts`: an `interaction` in `replied` (no start mark; done in

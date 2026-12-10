@@ -190,6 +190,7 @@ export const AI_DONE_WORDS: Record<AiDoneWhy, string> = {
   automated: '自動で送られたもの',
   set_aside: 'やることにしないと判断',
   no_reply: '返事は要らないと判断',
+  source_gone: '元の連絡が見つかりませんでした',
 }
 
 /** The button of a row, by what it sends. */

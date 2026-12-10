@@ -350,7 +350,8 @@ The execution state lives on the server; the AI still runs only here.
 - **Finish** (in `settle`): read → done; the AI's `fail_reading` → `bad-input` (`waiting_person`:
   a person looks); still reading → `temporary` (`UNFINISHED`, retried later; the server sends it
   to a person after three); not readable → temporary. A run with an unknown outside result goes
-  to `waiting_reconcile` whatever main says (the server decides).
+  to `waiting_reconcile` whatever main says (the server decides). A failed `inbox-triage` run whose message's original
+  is gone takes the message off the list on the server instead (`inbox.md` "When the original is gone").
 
 ## The rules (`aiTurns.ts`, per member and company in localStorage `aiTurns:<company>:<user>`)
 
