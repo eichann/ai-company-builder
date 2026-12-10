@@ -24,10 +24,10 @@ test('three rows in their order, the rest folded; ② the wait and ⌘K; ⑤ the
   await expect(rows(page).nth(1)).toContainText('提案書のたたき台')
   await expect(rows(page).nth(1).locator('[data-asked-waited]')).toHaveText('2時間待ち')
   await expect(rows(page).nth(2)).toContainText('ファイルの整理')
-  const more = asked(page).getByRole('button', { name: 'ほかに 7 件' })
+  const more = asked(page).getByRole('button', { name: 'ほかに 5 件' })
   await expect(more).toHaveAttribute('aria-expanded', 'false')
   await more.click()
-  await expect(rows(page)).toHaveCount(10)
+  await expect(rows(page)).toHaveCount(8)
   // ⑤ A note on 進めています, the state unchanged.
   const meeting = rows(page).filter({ hasText: '会議の準備' })
   await expect(meeting).toContainText('進めています')
@@ -53,7 +53,7 @@ test('① a check is answered on its row with the member\'s own words; a questio
   await expect(files.getByRole('button', { name: '［答える］' })).toHaveCount(0)
   await expect(files).toContainText('［開く］')
   await expect(files.locator('[data-asked-question]')).toHaveCount(0)
-  await asked(page).getByRole('button', { name: 'ほかに 7 件' }).click()
+  await asked(page).getByRole('button', { name: 'ほかに 5 件' }).click()
   const cases = rows(page).filter({ hasText: '事例の選び直し' })
   await expect(cases.locator('[data-asked-question]')).toHaveText('どの事例を使いますか？')
   await expect(cases.getByRole('button', { name: '［答える］' })).toHaveCount(0)
@@ -111,19 +111,23 @@ test('⑥ 「とまりから」 on the consultations とまり started, and none
 
 test('the settle card\'s answer takes its 「あなたの番です」 off 「頼んだこと」', async ({ page }) => {
   const state = await openPreview(page, 'tomari-asked')
-  await asked(page).getByRole('button', { name: 'ほかに 7 件' }).click()
+  await asked(page).getByRole('button', { name: 'ほかに 5 件' }).click()
   const card = rows(page).filter({ hasText: 'カードを確かめて押す' })
   await expect(card).toContainText('あなたの番です')
   await page.getByRole('group', { name: 'まとめて片づける案（1件）' }).getByRole('button', { name: 'やめる' }).click()
   await expect.poll(async () => (await seen(page)).cardsAnswered).toEqual(['c1'])
   await expect(rows(page).filter({ hasText: 'カードを確かめて押す' })).toHaveCount(0)
+  await asked(page).getByRole('button', { name: '済んだもの（3）' }).click()
   await expect(rows(page).filter({ hasText: '済みました' }).filter({ hasText: 'まとめて片づける案' })).toHaveCount(1)
   expectNoPageErrors(state)
 })
 
 test('every row has a real name; ［開く］ always does something; 済みました goes by ［確認した］ or by opening it', async ({ page }) => {
   const state = await openPreview(page, 'tomari-asked')
-  await asked(page).getByRole('button', { name: 'ほかに 7 件' }).click()
+  await asked(page).getByRole('button', { name: 'ほかに 5 件' }).click()
+  // What is over waits apart, folded.
+  await expect(rows(page).filter({ hasText: '済みました' })).toHaveCount(0)
+  await asked(page).getByRole('button', { name: '済んだもの（2）' }).click()
   // Never the heading's own word as a row's name.
   const names = await asked(page).locator('[data-asked-name]').allInnerTexts()
   expect(names).toHaveLength(10)
@@ -149,8 +153,13 @@ test('every row has a real name; ［開く］ always does something; 済みま�
   await expect(page.locator('#opened')).toHaveText('tomari-preview0000000000000000000000#m-card,tomari-preview0000000000000000000000#m-card0')
   await expect.poll(async () => (await seen(page)).cleared).toEqual(['q-gone', 'card-c0'])
   await expect(rows(page).filter({ hasText: '頼む案' })).toHaveCount(0)
-  // Rows not 済みました offer no ［確認した］.
+  // Nothing over is left: no fold for it.
+  await expect(asked(page).locator('[data-asked-over]')).toHaveCount(0)
+  // One waiting for the member offers no way to put it away; a stopped one goes by ［片づける］.
   await expect(card.locator('[data-asked-clear]')).toHaveCount(0)
+  await rows(page).filter({ hasText: '競合の調べもの' }).getByRole('button', { name: '「競合の調べもの」を片づける（一覧から外す）' }).click()
+  await expect.poll(async () => (await seen(page)).cleared).toEqual(['q-gone', 'card-c0', 'q-research'])
+  await expect(rows(page).filter({ hasText: '止まりました' })).toHaveCount(0)
   expectNoPageErrors(state)
 })
 
@@ -190,7 +199,7 @@ test('［まとめを聞く］ under a group\'s 「全部終わった」 line: o
 
 test('a handed consultation\'s mirrorable card is drawn under its row by the chat\'s own drawing; the other cards are pressed in the consultation (［開く］)', async ({ page }) => {
   const state = await openPreview(page, 'tomari-asked')
-  await asked(page).getByRole('button', { name: 'ほかに 7 件' }).click()
+  await asked(page).getByRole('button', { name: 'ほかに 5 件' }).click()
   const meeting = rows(page).filter({ hasText: '会議の準備' })
   await expect(meeting.locator('[data-drawn-card="data-approval"]')).toHaveCount(1)
   // A part of a kind not mirrorable is never drawn here, whatever main handed.

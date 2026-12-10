@@ -12,9 +12,11 @@ const BADGE: Readonly<Record<TomariRequestState, StatusBadgeVariant>> = {
 interface Props {
   shown: TomariAskedRow[]
   more: TomariAskedRow[]
+  /** What is over (済みました of the last day): folded apart, never among what is not. */
+  over: TomariAskedRow[]
   /** ［開く］／［見る］ on a row that has something to open (a consultation, とまり's at its card). */
   onOpen: (row: TomariAskedRow) => void
-  /** ［確認した］ on a 済みました row: it leaves the list. */
+  /** ［確認した］ / ［片づける］ on a row: it leaves the list. */
   onClear: (requestId: string) => void
   /** ① The member's own words to the row's consultation: the line to show after (the words of the outcome). */
   onAnswer: (requestId: string, words: string) => Promise<{ text: string; ok: boolean }>
@@ -30,8 +32,9 @@ interface Props {
  * answer in place — the member's words go to that consultation's next turn as they are. A question card in the middle of
  * a turn, permissions and sending are answered in the consultation (［開く］).
  */
-export function TomariAskedPanel({ shown, more, onOpen, onClear, onAnswer, rowExtra, groupExtra }: Props) {
+export function TomariAskedPanel({ shown, more, over, onOpen, onClear, onAnswer, rowExtra, groupExtra }: Props) {
   const [folded, setFolded] = useState(true)
+  const [overFolded, setOverFolded] = useState(true)
   const [answering, setAnswering] = useState<string | null>(null)
   const [said, setSaid] = useState<{ id: string; text: string; ok: boolean } | null>(null)
   const open = (r: TomariAskedRow) => {
@@ -72,8 +75,8 @@ export function TomariAskedPanel({ shown, more, onOpen, onClear, onAnswer, rowEx
           {r.open && !r.answerable && <span className="shrink-0 text-small text-link">［{r.openWord}］</span>}
         </button>
         {r.clearable && (
-          <button type="button" data-asked-clear aria-label={W.clearLabel(r.name)} onClick={() => onClear(r.id)}
-            className="mr-1 shrink-0 rounded-control px-1.5 py-0.5 text-small text-link hover:bg-surface-raised">［{W.clear}］</button>
+          <button type="button" data-asked-clear aria-label={(r.state === 'done' ? W.clearLabel : W.putAwayLabel)(r.name)} onClick={() => onClear(r.id)}
+            className="mr-1 shrink-0 rounded-control px-1.5 py-0.5 text-small text-link hover:bg-surface-raised">［{r.state === 'done' ? W.clear : W.putAway}］</button>
         )}
         {r.answerable && (
           <button type="button" data-asked-answer aria-expanded={answering === r.id}
@@ -103,6 +106,12 @@ export function TomariAskedPanel({ shown, more, onOpen, onClear, onAnswer, rowEx
         </button>
         {!folded && <ul>{more.map(row)}</ul>}
       </>}
+      {over.length > 0 && <div data-asked-over>
+        <button type="button" onClick={() => setOverFolded(f => !f)} aria-expanded={!overFolded} className="inline-flex items-center gap-1 px-2 text-small text-text-muted hover:text-text">
+          {overFolded ? <CaretRight size={12} aria-hidden /> : <CaretDown size={12} aria-hidden />}{W.over(over.length)}
+        </button>
+        {!overFolded && <ul>{over.map(row)}</ul>}
+      </div>}
     </section>
   )
 }

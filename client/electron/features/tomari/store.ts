@@ -34,7 +34,7 @@ import {
   type TomariFinishStatus, type TomariGroupEntry, type TomariMadeEntry, type TomariRelayEntry, type TomariRequestEntry, type TomariState,
 } from '../../../shared/tomari-file'
 import type { AgentSession } from '../../../shared/agent'
-import { tomariAfterRestart, type TomariLinkedRecordStatus } from '../../../shared/tomari-requests'
+import { tomariAfterRestart, tomariPutAwayAllowed, type TomariLinkedRecordStatus } from '../../../shared/tomari-requests'
 
 /** How the file read: as saved; restored from its backup (the broken one kept aside); or neither (とまり starts empty). */
 export type TomariFileHealth = 'ok' | 'restored' | 'unreadable'
@@ -374,7 +374,7 @@ export function createTomariStore(deps: TomariStoreDeps) {
             state: 'unknown', since: 0,
           })
           if (!entry) return false
-          // The member's 「確認した」 is theirs, not a fact the owner puts: it stays (it counts only while still 済みました).
+          // The member's 「確認した」 is theirs, not a fact the owner puts: it stays (it counts only while the state it was pressed on lasts).
           const keep = (r: TomariRequestEntry) => (r.clearedAt !== undefined ? { ...entry, clearedAt: r.clearedAt } : entry)
           const requests = st.requests.some(r => r.id === entry.id) ? st.requests.map(r => r.id === entry.id ? keep(r) : r) : [...st.requests, entry]
           setState(at, e, { ...st, requests })
@@ -414,12 +414,12 @@ export function createTomariStore(deps: TomariStoreDeps) {
         })
       },
 
-      /** The member put a 「済みました」 away (［確認した］, or opened it): false when it is not 済みました now. */
-      clearDone(requestId: string): boolean {
+      /** The member put a row away (［確認した］, opening a 済みました, ［片づける］): false when its state may not be (`tomariPutAwayAllowed`). */
+      putAway(requestId: string): boolean {
         return change(at, 'state', e => {
           const st = e.state.value
           const entry = st.requests.find(r => r.id === requestId)
-          if (!entry || entry.state !== 'done') return false
+          if (!entry || !tomariPutAwayAllowed(entry.state)) return false
           if (entry.clearedAt !== undefined && entry.clearedAt >= entry.since) return true
           setState(at, e, { ...st, requests: st.requests.map(r => r.id === requestId ? { ...r, clearedAt: Math.max(now(), r.since) } : r) })
           return true

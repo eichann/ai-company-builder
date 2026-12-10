@@ -199,11 +199,11 @@ export function createTomariAsked(deps: TomariAskedDeps) {
       })
     },
 
-    /** The member put a 「済みました」 away (［確認した］, or opened it). False: とまり not shown, or not 済みました now. */
+    /** The member put a row away (［確認した］, opening a 済みました, ［片づける］). False: とまり not shown, or its state may not be. */
     async clear(companyId: string, requestId: string): Promise<boolean> {
       if (typeof requestId !== 'string' || !(await deps.shown(companyId).catch(() => false))) return false
       const handle = deps.store.forSignedIn(companyId)
-      return handle?.clearDone(requestId) ?? false
+      return handle?.putAway(requestId) ?? false
     },
 
     /** The app is closing: 「閉じた時刻」 for each company shown in this run (the member signed in now). */

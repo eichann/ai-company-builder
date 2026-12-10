@@ -94,9 +94,9 @@ export interface TomariRequestEntry {
   state: TomariRequestState
   since: number
   /**
-   * When the member put this 「済みました」 away (［確認した］, or opening it): its row leaves the list above the inbox before
-   * its day is over. Counts only while the request is still the 済みました that began at `since` or before it (a request
-   * that moves again shows again). Absent: not put away. Not a fact of the state (T1 never reads it).
+   * When the member put this row away (a 「済みました」 by ［確認した］ or opening it, a stopped one by ［片づける］): it leaves the
+   * list above the inbox. Counts only while the request is still in the state that began at `since` or before it, one
+   * that may be put away (`tomariPutAwayAllowed`; a request that moves again shows again). Absent: not put away. Not a fact of the state (T1 never reads it).
    */
   clearedAt?: number
 }
