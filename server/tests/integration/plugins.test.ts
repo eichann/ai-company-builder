@@ -21,6 +21,8 @@ import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
 import { chmodSync, cpSync, readFileSync, rmSync, writeFileSync } from 'fs'
 import { join } from 'path'
 import { randomBytes } from 'crypto'
+import { canonicalTypeJson, parseTypeFile } from '../../../shared/core/record-types'
+import { acbToExternal } from '../../../shared/core/plugins'
 import { makeTempDir } from '../../shared/testing/temp-dirs'
 
 vi.mock('../../src/lib/auth', () => ({
@@ -541,6 +543,34 @@ describe('two roles: a connector is a shared part, a business plugin uses it (ow
     expect(waiting.body.error).toContain('「見本の CRM」（0.2.0 以上）を入れてください')
     expect((await services.plugins.install(third, 'crm-hub', { version: '0.2.0', keyId: key })).ok).toBe(true)
     expect((await services.plugins.active(THIRD, 'crm-sales')).ok).toBe(true)
+  })
+
+  it('the choices a company\'s extension adds to a type can be mapped, offered to the AI and written; nothing else of it counts', async () => {
+    const steps = MAPPING(third.userId).replace(/confidence: .*/, 'confidence: { from: dealstage, write: true, values: { "1001": p30, "1002": p50 } }')
+    const save = (text: string) => services.plugins.saveMapping(third, 'crm-sales', { text, acknowledgeAuto: ['confidence', 'next_step'] })
+    expect(await save(steps)).toMatchObject({ ok: false, body: { code: 'MAPPING_INVALID' } })
+
+    // The company's .acb/types/deal.md: two more choices of 確度, and a field of its own.
+    const base = readFileSync(join(FIXTURES, 'sample-crm-sales', 'types', 'deal.md'), 'utf8')
+    const extended = parseTypeFile('deal', base.replace(/^version: .*$/m, 'version: 90')
+      .replace('options: [a, b, c]', 'options: [p30, p50, a, b, c]').replace('option_labels: {', 'option_labels: { p30: 30%, p50: 50%,')
+      .replace('  next_step:', '  region: { label: 地域, kind: text, source: server }\n  next_step:'))
+    if (!extended.ok) throw new Error(extended.errors.join(' / '))
+    db.prepare('INSERT INTO record_types (company_id, name, version, definition, source, commit_sha, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)')
+      .run(THIRD, 'deal', 90, canonicalTypeJson(extended.definition), 'file', 'abc', ts())
+
+    expect(await save(steps.replace('  fields:', '  fields:\n    region: { from: region, write: true }'))).toMatchObject({ ok: false, body: { code: 'MAPPING_INVALID' } })
+    expect((await save(steps)).ok).toBe(true)
+    const active = await services.plugins.active(THIRD, 'crm-sales')
+    expect(active.ok).toBe(true)
+    expect(acbToExternal(active.plugin, active.plugin.mapping, 'deal', { confidence: 'p50' })).toEqual({ ok: true, properties: { dealstage: '1002' } })
+    const tools = (await services.plugins.aiTools(third, 'act')).value.plugins as Json[]
+    const confidence = tools[0].operations.find((o: Json) => o.name === 'update_deal').fields.find((f: Json) => f.name === 'confidence')
+    expect(confidence.options).toEqual(expect.arrayContaining(['p30', 'p50']))
+    expect(confidence.optionLabels).toMatchObject({ p50: '50%' })
+    // Another company's plugin does not see them.
+    expect(await services.plugins.saveMapping(admin, 'crm-sales', { text: steps.replace(third.userId, 'pl-member'), acknowledgeAuto: ['confidence', 'next_step'] }))
+      .toMatchObject({ ok: false, body: { code: 'MAPPING_INVALID' } })
   })
 
   it('a business plugin without its connector installed still turns on; only the connector-backed parts stop', async () => {
