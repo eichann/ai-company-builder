@@ -964,7 +964,9 @@ modules**, types too (`architecture-boundaries.test.ts`; a general module takes 
   tools are made as for a read token); record actions the AI may run only at the member's request (no `ai` in `who`)
   or that end the record (`to` a final state: 完了・中止・引き受ける・AI が判断して終わりにする …) and `records_undo` (T9's card
   the member presses instead, D19); actions that take a person or tell anyone (`notify`: 担当を替える, 見てもらう, a
-  prepared やること handed over, 期限を変える) — and its `records_create` makes only the member's own owner-only record:
+  prepared やること handed over) — **期限を変える only on a やること of the member's alone** (owner decision 2026-12-10: 頼んだ人 and 担当
+  both the member and no one else's turn, so nobody else is told; in a turn the member started; read again right before at the
+  version given, `notOwnRecord`, else `OTHERS_NOT_HERE`; a handed consultation the same) — and its `records_create` makes only the member's own owner-only record:
   no `personal` / `folder` / `place`, `personal: true` sent, a person field (`assignee`, `reviewer`) refused before any
   call (`OTHERS_NOT_HERE`; T8's 頼む案 card asks someone else, D7). `records/tools.ts` `RecordTurnTools`,
   `records/tool-providers.ts` `tools` (and the turn's `reads`, handed in with its narrowing).

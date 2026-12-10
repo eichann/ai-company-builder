@@ -10,7 +10,8 @@
  * - とまり never gets: any of the agent's own tools but its read and question tools (no file writing, shell or web),
  *   nor an MCP server the app did not start; 「Web で調べる」; 「ブラウザ操作」; Google Drive; the record actions that end
  *   a record or run only at the member's request, and the inbox's judgements (T9's card the member presses, D19);
- *   anything that takes or tells another person (T8's 頼む案 card, D7) — it makes only the member's own records;
+ *   anything that takes or tells another person (T8's 頼む案 card, D7) — it makes only the member's own records
+ *   (and changes 期限 only of a やること the member asked for and holds, which tells nobody else: owner, 2026-12-10);
  *   「もう一方の AI に聞く」 (owner decision 2026-11-30: after ［忘れて］ its material — the visible conversation — could
  *   carry words from before the forget to the other vendor's AI).
  * - It runs only on an agent that can go without its own tools and has the company map's tools, where its reads ride

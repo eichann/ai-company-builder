@@ -25,7 +25,7 @@
 import { z, type ZodTypeAny } from 'zod'
 import { argDefaultOf, isActorArg, SERVICE_OWNED_TYPES, SERVICE_STATE_TYPES } from '../../../shared/core/core-types'
 import { DEFAULT_FEATURES, featuresFrom, toolAllowed, typeIsViewOnly, type CompanyFeatures } from '../../../shared/core/features'
-import { DATE_VALUE_RE, isSystemOnly, RECORD_TITLE_ARG, RECORD_TITLE_MAX, setsRecordTitle, TAG_MAX_LENGTH, TAGS_MAX_COUNT, type FieldKind, type TypeDefinition } from '../../../shared/core/record-types'
+import { DATE_VALUE_RE, isSystemOnly, RECORD_TITLE_ARG, RECORD_TITLE_MAX, setsRecordTitle, TAG_MAX_LENGTH, TAGS_MAX_COUNT, type ActionDef, type FieldKind, type TypeDefinition } from '../../../shared/core/record-types'
 import { CALL_CURSOR_RE } from '../../../shared/core/plugin-call-answer'
 import type { PluginAiOperation, PluginAiTools } from '../../../shared/types/plugins'
 import { OLD_CONNECTION_LABEL, type RecordDetail } from '../../../shared/types/records'
@@ -126,6 +126,11 @@ export interface RecordToolSpec extends RecordToolDescriptor {
   settleProposal?: true
   /** 「『〇〇』の会議ですか？」 (`minutes_propose_bundle`, bundle-proposal-tool.ts): a card; nothing is linked until the member presses it. */
   bundleProposal?: true
+  /**
+   * A narrowed turn's action on a record of the member's alone (`ownRecordFields`): run only while each of these person fields
+   * holds the member and it is nobody else's turn, read again right before (`notOwnRecord`).
+   */
+  ownRecordOnly?: readonly string[]
   /** A refusal of a validated input before any call (null: go on), e.g. とまり's records_create naming another person. */
   check?(input: Record<string, unknown>): { error: string; code: string } | null
 }
@@ -135,7 +140,8 @@ export interface RecordToolSpec extends RecordToolDescriptor {
  * design §5-2, D7, D19); absent = an ordinary consultation's tools. `actionsAtRequest: false` — no action the AI may run only at the member's request
  * and none that ends the record (完了・終わりにする・アーカイブ・AI が判断して終わりにする … become the member's own press on
  * a card), and no undo. `othersInRecords: false` — records_create makes only the member's own owner-only record and
- * refuses any person field (an assignee, a reviewer); no action that takes a person or tells anyone (`notify`).
+ * refuses any person field (an assignee, a reviewer); no action that takes a person or tells anyone (`notify`) — but one that
+ * would tell only the member (期限を変える on a やること they asked for and hold) in a turn they started (`ownRecordFields`).
  */
 export interface RecordTurnTools { actionsAtRequest: boolean; othersInRecords: boolean }
 
@@ -151,6 +157,36 @@ function personFields(t: TypeDefinition): string[] {
 /** An action that takes a person to hand the record to or name (an actor argument the server fills is not one). */
 function actionNamesPerson(t: TypeDefinition, action: string, args: Record<string, FieldKind>): boolean {
   return Object.entries(args).some(([arg, kind]) => kind === 'person' && !isActorArg(t.name, action, arg))
+}
+
+/**
+ * A narrowed turn's action that tells only people the record names (期限を変える): the person fields that must all hold the
+ * member — whom it tells and who may do it (the やること's 頼んだ人 and 担当) — so nobody else is told or affected. Null: it is
+ * not such an action (it moves the record on, hands it to the next person, is not the AI's, or tells someone the record's fields do not name).
+ */
+function ownRecordFields(t: TypeDefinition, a: ActionDef): string[] | null {
+  const people = personFields(t)
+  if (a.to !== null || a.handTo !== null || !a.who.includes('ai') || a.notify.length === 0 || !a.notify.every(n => people.includes(n))) return null
+  return [...new Set([...a.notify, ...a.who.filter(w => people.includes(w))])]
+}
+
+/**
+ * Why `ownRecordOnly` refuses this call, or null. Read with the turn's token at the version the AI gives: the server takes
+ * the write at that version alone, so what was checked is what is changed.
+ */
+async function notOwnRecord(access: RecordTurnAccess, recordId: string, expectedVersion: unknown, fields: readonly string[], memberId: string | null, signal?: AbortSignal): Promise<{ error: string; code: string } | null> {
+  const record = await access.call('GET', `/item/${encodeURIComponent(recordId)}`, undefined, signal)
+    .then(answer => (answer as Partial<RecordDetail> | undefined)?.record ?? null, () => null)
+  if (!record || record.id !== recordId) return { code: 'NOT_FOUND', error: 'その記録を読めませんでした。' }
+  if (record.version !== expectedVersion) return { code: 'VERSION_CONFLICT', error: '記録が変わっています。records_get で読み直してからもう一度。 / The record changed: read it again.' }
+  const held = record.fields ?? {}
+  // The engine also tells whose turn it is (`next_actor`).
+  const others = held.next_actor !== undefined && held.next_actor !== null && held.next_actor !== memberId
+  if (memberId !== null && !others && fields.every(f => held[f] === memberId)) return null
+  return {
+    code: 'OTHERS_NOT_HERE',
+    error: 'ほかの人が関わる記録なので（その人に知らせが届くため）、ここではできません。メンバーに、その記録の画面から行うか、ふつうの相談で頼むよう伝えてください。 / Someone else is involved and would be told: the member does it on the record\'s screen or in an ordinary consultation.',
+  }
 }
 
 const id = z.string().regex(/^[a-z][a-z0-9_]{0,39}-[0-9a-z]{6,32}$/)
@@ -668,8 +704,10 @@ export function actionToolSpecs(types: TypeDefinition[], place: { department?: s
       // (its `to` a final state: 完了・中止・AI が判断して終わりにする …), is the member's own press on a card.
       if (!actionsAtRequest && (!a.who.includes('ai') || (a.to !== null && t.final.includes(a.to)))) continue
       // A narrowed turn (D7, §1-2 「人に頼む・知らせる」はしない): an action that takes a person (担当を替える, 見てもらう …) or tells
-      // anyone (`notify`: handing a prepared やること to its assignee, 期限を変える …) — T8's card, not a tool.
-      if (!othersInRecords && (actionNamesPerson(t, name, a.args) || a.notify.length > 0)) continue
+      // anyone (`notify`: handing a prepared やること to its assignee …) — T8's card, not a tool. One that would tell only the
+      // member (期限を変える on their own やること) stays, in a turn they started: checked on the record right before.
+      const ownOnly = !othersInRecords && place.askedTurn === true ? ownRecordFields(t, a) : null
+      if (!othersInRecords && (actionNamesPerson(t, name, a.args) || (a.notify.length > 0 && !ownOnly))) continue
       const tool = `${t.name}__${name}`
       if (!TOOL_NAME_RE.test(tool)) continue
       const shape: Record<string, ZodTypeAny> = {
@@ -725,8 +763,9 @@ export function actionToolSpecs(types: TypeDefinition[], place: { department?: s
         ...(ALWAYS_LOADED_ACTION_TYPES.includes(t.name) ? {} : { onDemand: true }),
         // The card's words: a task's 中止 is 「アーカイブ」 in the app.
         ...(asked ? { askedCard: { label: t.name === 'task' && name === 'cancel' ? 'アーカイブする' : a.label } } : {}),
+        ...(ownOnly ? { ownRecordOnly: ownOnly, askedTurnOnly: true as const } : {}),
         display: actionToolDisplay(a.label),
-        description: `「${t.label}」の「${a.label}」（${from} → ${a.to ? shownState(a.to) : '状態はそのまま'}${t.stateLabels ? '。メンバーには状態を表示名で言う / say a state by its label to the member' : ''}）。${a.note === 'required' ? 'note（ひとことの理由）が必須。' : ''}${defaultNote}${appWords}${aiNote}\n` +
+        description: `${ownOnly ? `メンバーがこの会話で頼んだときだけ。${ownOnly.map(f => t.fields[f]?.label ?? f).join('も')}もメンバー本人の記録にだけ使える（ほかの人が関わる記録は断られる）。 / Only when the member asked in this conversation, and only on a record of theirs alone.\n` : ''}「${t.label}」の「${a.label}」（${from} → ${a.to ? shownState(a.to) : '状態はそのまま'}${t.stateLabels ? '。メンバーには状態を表示名で言う / say a state by its label to the member' : ''}）。${a.note === 'required' ? 'note（ひとことの理由）が必須。' : ''}${defaultNote}${appWords}${aiNote}\n` +
           `${t.name}.${name}: from ${a.from ? a.from.join('/') : 'any state'} to ${a.to ?? 'the same state'}.${a.note === 'required' ? ' `note` is required.' : ''}${defaulted.length > 0 ? ` Give ${defaulted.join(', ')} too (when it passes, the task returns to its assignee for a follow-up).` : ''}`,
         request: input => {
           const args = Object.fromEntries(Object.keys(a.args).filter(k => input[k] !== undefined && !isActorArg(t.name, name, k)).map(k => [k, input[k]]))
@@ -1218,6 +1257,12 @@ export async function createRecordTools(access: RecordTurnAccess, signal?: Abort
       if (spec.approvalCard) return showApproval(req)
       // The turn's token was issued again (past its life): the member's-turn mark is gone, say so in fixed words.
       if ((spec.askedCard || spec.askedTurnOnly) && access.memberTurn !== true) return JSON.stringify(ASKED_AFTER_RENEWAL)
+      if (spec.ownRecordOnly) {
+        const refused = await notOwnRecord(access, String(parsed.data.id), parsed.data.expectedVersion, spec.ownRecordOnly, options.memberId ?? null, signal)
+        if (refused) return JSON.stringify(refused)
+        // The read may have renewed the token: no longer a turn the member started.
+        if (access.memberTurn !== true) return JSON.stringify(ASKED_AFTER_RENEWAL)
+      }
       if (spec.shareProposal) return proposeShare(parsed.data, req)
       if (spec.settleProposal && options.companyId && options.onAppCard) {
         return proposeSettle(SETTLE_PROPOSAL_SCHEMA.parse(parsed.data), { access, signal, types, features, companyId: options.companyId, conversationId: options.conversationId ?? null, memberId: options.memberId ?? null, onCard: card => options.onAppCard?.(appCardPart(SETTLE_PROPOSAL_CARD, card)), newId, now })
