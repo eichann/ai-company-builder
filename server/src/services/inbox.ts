@@ -45,6 +45,7 @@ import {
   type InboxSettingsView, type InboxStatus, type IntakeOutcome, type SetAsideItem, type SetAsideList,
 } from '../../shared/types/inbox'
 import type { RecordSummary } from '../../shared/types/records'
+import type { ThreadUnavailableReason } from '../../shared/types/threads'
 import type { Clock, IdGenerator } from '../ports/clock'
 import type { CompanyData, CompanyDataSource } from '../ports/company-data'
 import type { InboxSource } from '../ports/inbox'
@@ -167,7 +168,26 @@ export interface InboxDeps {
    * for 「返事が要る」 only while its type is on, as 「AI が済ませたもの」 counts it (message-work.ts). Absent: never off.
    */
   typeOff?: (companyId: string, type: string) => boolean
+  /**
+   * Why the message's original thread cannot be read now with the member's own permission (services/threads.ts: the AI's
+   * `inbox_read` gets the same answer), null when it reads or the record is not theirs to read. Asked only after the AI's
+   * turn on a message failed (`afterFailedTriage`). Absent: never asked.
+   */
+  threadUnreadable?: (member: Member, recordId: string) => Promise<ThreadUnavailableReason | null>
 }
+
+/**
+ * The original is gone (inbox.md "When the original is gone"): deleted, or no longer visible to the member, or the message
+ * never had a pointer to it. No retry of the AI's turn can read it, so it goes to its person. Every other reason
+ * (not connected, turned off, stopped, a passing error) can change, and the AI's turn is retried as before.
+ */
+export const SOURCE_GONE_REASONS: readonly ThreadUnavailableReason[] = ['not-found', 'no-thread']
+/** The AI's turn on a message (client/shared/ai-turn-steps/inbox-triage.ts). */
+const TRIAGE_STEP = 'inbox-triage'
+/** The channels the thread reading knows (services/threads.ts): only there does 「no pointer」 mean none will ever come. */
+const READ_CHANNELS = new Set(['email', 'chat', 'slack'])
+/** The 確認待ち note when the original is gone (the person reads it in 経緯 and on the 確認待ち row). */
+export const SOURCE_GONE_NOTE = '元の連絡が見つからないため、AI では判断できませんでした（消されたか、見られなくなっています）'
 
 /** A message we sent first and wait an answer to (outbound-mail.md "Waiting for their answer"). */
 export interface OwnMessageAwaiting {
@@ -1331,6 +1351,35 @@ export function createInboxService(deps: InboxDeps) {
         deps.writer.retitle(member.companyId, recordId, SUBJECT_NONE, aiTitle)
       }
       return ok({ interactionId: recordId, state: to, replyRequestId, taskId, ...(alreadyReplied ? { alreadyReplied: true } : {}) })
+    },
+
+    /**
+     * After the member's AI could not finish its turn on a message in 届いた (the run finished as failed: services/ai-runs.ts
+     * `afterFailed`, wired in composition.ts): when the original thread is gone (`SOURCE_GONE_REASONS`), the message goes to
+     * its person as 確認待ち — the same move as the AI's 「確認待ち」 judgement (and its `intake_unsure` notice), made by the
+     * inbox with `SOURCE_GONE_NOTE` — instead of the AI's turn being retried for ever (owner report 2026-12-04). Anything
+     * else (the thread reads, a reason that can pass, the message moved on meanwhile, not the member's turn) changes
+     * nothing — so does a run of another step, and one left waiting to be reconciled (an outside result nobody knows: a
+     * person looks at the run first). Returns whether it moved the message.
+     */
+    async afterFailedTriage(member: Member, run: { recordId: string; step: string; state?: string }): Promise<boolean> {
+      if (!deps.threadUnreadable || run.step !== TRIAGE_STEP || run.state === 'waiting_reconcile') return false
+      const recordId = run.recordId
+      const handle = handleOf(member.companyId)
+      if (!handle.records.settings().enabled || !featureOn(member.companyId)) return false
+      if (!readable(member, recordId, 'interaction')) return false
+      const before = fieldsOf(handle, recordId)
+      if (before.state !== 'received' || before.fields.assignee !== member.userId) return false
+      const reason = await deps.threadUnreadable(member, recordId)
+      if (reason === null || !SOURCE_GONE_REASONS.includes(reason)) return false
+      // A message of a source the thread reading does not know has no pointer it reads, but is not gone.
+      if (reason === 'no-thread' && !READ_CHANNELS.has(String(before.fields.channel ?? ''))) return false
+      // At the version read before the thread was asked: anything that moved it meanwhile (the AI, the person) wins.
+      const moved = deps.writer.transition(member.companyId, {
+        recordId, action: INBOX_ACTIONS.judged, expectedVersion: before.version, to: 'unsure', actor: INBOX_ACTOR, note: SOURCE_GONE_NOTE,
+      })
+      if (!moved.ok && moved.reason !== 'stale') console.warn(`[inbox] source gone: not moved: ${moved.reason}`)
+      return moved.ok
     },
 
     /**

@@ -60,6 +60,8 @@ export interface InboxLaneDeps {
   typeOff: NonNullable<InboxDeps['typeOff']>
   /** The shelf: an installed connector plugin's declared `notification_senders` (inbox.md). */
   pluginShelf?: Pick<PluginShelf, 'find' | 'isStopped'>
+  /** Why a message's original thread does not read now (lane A's thread reading, the member's own permission). */
+  threadUnreadable?: InboxDeps['threadUnreadable']
 }
 
 /**
@@ -128,6 +130,7 @@ export function wireInboxLane(deps: InboxLaneDeps) {
     autoRunFor: deps.autoRunFor,
     typeOff: deps.typeOff,
     pluginNotifiers: deps.pluginShelf ? pluginNotifiersOf(deps.companyData, deps.pluginShelf) : undefined,
+    threadUnreadable: deps.threadUnreadable,
   })
   for (const [connectorId, source] of Object.entries(deps.inboxSources ?? {})) inbox.registerSource(connectorId, source)
   // Slack's events (A3): each signal is one incoming chat message for that member.

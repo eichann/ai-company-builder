@@ -497,7 +497,7 @@ export function createAiRunService(deps: AiRunDeps) {
         try { subjects.afterDone(member, { id: run.id, subject: run.subject, step: run.step, createdAt: run.createdAt }) } catch { /* asked again by the next meeting */ }
       }
       if (finished.ok && cls !== null) {
-        try { subjects.afterFailed(member, { id: run.id, subject: run.subject, step: run.step, createdAt: run.createdAt }) } catch { /* the 30-minute rule catches up */ }
+        try { subjects.afterFailed(member, { id: run.id, subject: run.subject, step: run.step, createdAt: run.createdAt, state: finished.value.run.state }) } catch { /* the 30-minute rule catches up */ }
       }
       return finished
     },
