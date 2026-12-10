@@ -27,7 +27,7 @@ export interface TurnTools {
   /**
    * Records the AI makes or changes may name another person (an assignee, a reviewer) or be placed where others see
    * them. False: it makes only the member's own owner-only records, and runs no action that takes a person or tells
-   * anyone (a `notify`: handing a prepared やること to its assignee, 期限を変える …).
+   * anyone (a `notify`: handing a prepared やること to its assignee …); 期限を変える only on a やること of the member's alone.
    */
   othersInRecords: boolean
   /**
