@@ -279,9 +279,17 @@ test('期限を変える from とまり: only a やること the member asked fo
   const { access } = fakeAccess()
   const unattended = await createRecordTools({ ...access, memberTurn: false }, undefined, { tools: TOMARI_TOOLS, memberId: ME })
   assert.ok(!unattended.specs.some(s => s.name === 'task__set_due'))
+  // Nor when the token is renewed (no longer that turn) while the record is read.
+  const renewed = fakeAccess(() => { renewed.access.memberTurn = false; return { record: record(own) } })
+  await (await createRecordTools(renewed.access, undefined, { tools: TOMARI_TOOLS, memberId: ME })).execute('task__set_due', { id: 'task-abcdef12', expectedVersion: 3, due: '2026-12-15' })
+  assert.ok(renewed.calls.some(c => c.path === '/item/task-abcdef12') && !renewed.calls.some(c => c.method !== 'GET'))
   // Of what tells someone, this one alone is added.
   const tomari = await createRecordTools(fakeAccess().access, undefined, { tools: TOMARI_TOOLS, memberId: ME })
   assert.deepEqual(tomari.specs.filter(s => 'ownRecordOnly' in s).map(s => s.name), ['task__set_due'])
+  // A company's own action that also hands the record to the next person (whom the engine tells) is not given.
+  const task = TYPES.find(t => t.name === 'task')!
+  const given = (handTo: string | null) => actionToolSpecs([{ ...task, actions: { set_due: { ...task.actions.set_due, handTo } } }], { askedTurn: true, tools: TOMARI_TOOLS }).some(s => s.name === 'task__set_due')
+  assert.deepEqual([given(null), given('reviewer')], [true, false])
   // An ordinary consultation is as before: no look first.
   const { access: plain, calls } = fakeAccess()
   await (await createRecordTools(plain, undefined, { memberId: ME })).execute('task__set_due', { id: 'task-abcdef12', expectedVersion: 3, due: '2026-12-15' })

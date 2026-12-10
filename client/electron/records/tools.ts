@@ -162,11 +162,11 @@ function actionNamesPerson(t: TypeDefinition, action: string, args: Record<strin
 /**
  * A narrowed turn's action that tells only people the record names (期限を変える): the person fields that must all hold the
  * member — whom it tells and who may do it (the やること's 頼んだ人 and 担当) — so nobody else is told or affected. Null: it is
- * not such an action (it moves the record on, is not the AI's, or tells someone the record's fields do not name).
+ * not such an action (it moves the record on, hands it to the next person, is not the AI's, or tells someone the record's fields do not name).
  */
 function ownRecordFields(t: TypeDefinition, a: ActionDef): string[] | null {
   const people = personFields(t)
-  if (a.to !== null || !a.who.includes('ai') || a.notify.length === 0 || !a.notify.every(n => people.includes(n))) return null
+  if (a.to !== null || a.handTo !== null || !a.who.includes('ai') || a.notify.length === 0 || !a.notify.every(n => people.includes(n))) return null
   return [...new Set([...a.notify, ...a.who.filter(w => people.includes(w))])]
 }
 
@@ -1260,6 +1260,8 @@ export async function createRecordTools(access: RecordTurnAccess, signal?: Abort
       if (spec.ownRecordOnly) {
         const refused = await notOwnRecord(access, String(parsed.data.id), parsed.data.expectedVersion, spec.ownRecordOnly, options.memberId ?? null, signal)
         if (refused) return JSON.stringify(refused)
+        // The read may have renewed the token: no longer a turn the member started.
+        if (access.memberTurn !== true) return JSON.stringify(ASKED_AFTER_RENEWAL)
       }
       if (spec.shareProposal) return proposeShare(parsed.data, req)
       if (spec.settleProposal && options.companyId && options.onAppCard) {
