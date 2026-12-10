@@ -362,6 +362,10 @@ another version while on, or turning on, with a conflict → 409 `TYPE_EXTENSION
 `conflicts` (Japanese sentences naming the type), nothing changed; the company (div's FDE) updates
 its `.acb/types/<name>.md` first. The import's `storeBusinessTypes` skips such a type the same way.
 Company fields are never dropped. Test: `tests/integration/plugin-distribution.test.ts` (mutation-checked).
+**Choices a company's extension adds** to a plugin type's choice field count wherever the mapping is
+read and in the AI's tools (`useFor` in `plugin-evaluation.ts`, `withCompanyChoices`): div's 確度 in 8
+steps can be mapped. Only the choices and their labels; kinds, `money` and fields stay the package's.
+Test: `tests/integration/plugins.test.ts` 「the choices a company's extension adds…」.
 
 ## Contract 3: calls beside operations (declaration only; `plugin-call-declaration.ts`)
 

@@ -9,12 +9,13 @@
  */
 import { findPrivateScope } from '../../shared/core/permissions'
 import {
-  combineUse, effectiveFieldPolicy, effectiveOperationPolicy, parsePluginMapping, type PluginManifest, type PluginMapping, type PluginPackage,
+  combineUse, effectiveFieldPolicy, effectiveOperationPolicy, parsePluginMapping, withCompanyChoices, type PluginManifest, type PluginMapping, type PluginPackage,
 } from '../../shared/core/plugins'
 import type { PluginProblem } from '../../shared/types/plugins'
 import type { PluginInstallRow } from '../ports/plugins'
 import { AUTO_CREATE_PREFIX, type ActivePlugin, type PluginServiceDeps } from './plugin-service-common'
 import type { ShelfPackage } from './plugin-shelf'
+import { currentTypes } from './record-index'
 
 /** A plugin that runs with nothing to connect (a connector by itself, a business plugin inside ACB only): `active` is null. */
 type Evaluated = { problem: PluginProblem; active: null } | { problem: null; active: ActivePlugin | null }
@@ -103,6 +104,15 @@ export function createPluginEvaluation(deps: Pick<PluginServiceDeps, 'companyDat
     return { problem: null, found }
   }
 
+  /** `combineUse` as this company has it: the choices its own extension of a type adds count too (plugins.md "Fitting a company" ④). */
+  function useFor(companyId: string, business: ShelfPackage, connector: PluginManifest): ReturnType<typeof combineUse> {
+    const use = combineUse(business.pkg, connector)
+    if (!use.ok) return use
+    const extensions = new Map([...currentTypes(companyData.forCompany(companyId).records)]
+      .filter(([, t]) => t.source === 'file').map(([name, t]) => [name, t.definition]))
+    return { ok: true, value: { ...use.value, types: withCompanyChoices(use.value.types, extensions) } }
+  }
+
   /**
    * The connector a business plugin uses, as this company has it: installed,
    * running (its own operator stop, switch, shelf and fingerprint — stopping
@@ -121,7 +131,7 @@ export function createPluginEvaluation(deps: Pick<PluginServiceDeps, 'companyDat
     if (p.problem === 'not-on-shelf') return { problem: 'connector-missing' }
     if (p.problem) return { problem: 'connector-stopped' }
     if (p.found.pkg.manifest.role !== 'connector') return { problem: 'connector-missing' }
-    const use = combineUse(business.pkg, p.found.pkg.manifest)
+    const use = useFor(companyId, business, p.found.pkg.manifest)
     if (!use.ok) return { problem: 'connector-mismatch' }
     const kp = keyProblem(companyId, p.found.pkg.manifest, install.keyId)
     if (kp) return { problem: kp }
@@ -139,7 +149,7 @@ export function createPluginEvaluation(deps: Pick<PluginServiceDeps, 'companyDat
     if (!uses) return { ok: false, label: '', minVersion: '' }
     const install = companyData.forCompany(companyId).plugins.install(uses.connector.id)
     const found = install ? shelf.find(companyId, install.pluginId, install.version) : null
-    const use = found ? combineUse(business.pkg, found.pkg.manifest) : null
+    const use = found ? useFor(companyId, business, found.pkg.manifest) : null
     if (use?.ok) return { ok: true, use: use.value }
     const label = shelf.packagesFor(companyId).filter(p => p.pkg.manifest.id === uses.connector.id).at(-1)?.pkg.manifest.label ?? uses.connector.id
     return { ok: false, label, minVersion: uses.connector.minVersion }
