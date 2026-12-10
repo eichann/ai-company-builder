@@ -1,6 +1,7 @@
 // The task list's pure rules (tasks-ui.md): where each item and meeting goes by turn or by
 // date, which part of the future folds, how a due reads, and the tag filter. "Today" is the
 // company's day (Japan time until a company setting exists, calendar.md).
+import { isNumberTag } from '../../../shared/tag-suggest'
 import type { CalendarEvent } from '../../../shared/calendar'
 import type { TaskListData, TaskListItem } from '../../../shared/tasks'
 import type { TaskCardResult } from '../../../shared/task-card'
@@ -327,10 +328,10 @@ export function bundlePlacesOf(
   return { choices, defaultFolder }
 }
 
-/** Tags in use, most used first, with how many items carry each. */
+/** Tags in use, most used first, with how many items carry each; a number alone (「#1」) is not offered (owner 2026-12-10). */
 export function tagCounts(items: readonly TaskListItem[]): Array<{ tag: string; count: number }> {
   const counts = new Map<string, number>()
-  for (const i of items) for (const t of i.tags) counts.set(t, (counts.get(t) ?? 0) + 1)
+  for (const i of items) for (const t of i.tags) if (!isNumberTag(t)) counts.set(t, (counts.get(t) ?? 0) + 1)
   return [...counts].map(([tag, count]) => ({ tag, count })).sort((a, b) => b.count - a.count || a.tag.localeCompare(b.tag, 'ja'))
 }
 
