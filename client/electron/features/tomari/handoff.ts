@@ -658,7 +658,8 @@ export function createTomariHandoffs(deps: TomariHandoffsDeps) {
      * this run did not start (opened from the list, after the app opened again, after the tab that started it closed).
      * The same translation (`tomariHandoffAfter`), from the facts the file holds; a request this run follows is its own
      * tab's. Its first status counts as after work (the work happened before), so opening a result is 「見た」 — the same
-     * event that clears 「新着」. A stopped handoff stays stopped (T7: never by itself).
+     * event that clears 「新着」. One cut off stays stopped until it is
+     * seen going on (the member's own doing; nothing here starts it).
      */
     observe(handle: TomariMemberStore, sessionId: string, status: ConsultationStateNow): boolean {
       const entry = handle.read()?.state.requests.find(r => r.handoff?.sessionId === sessionId && tomariHandedSession(r.handoff) === sessionId)

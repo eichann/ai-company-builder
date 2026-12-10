@@ -561,10 +561,12 @@ useTomariAsked.tsx`, `components/TomariAskedPanel.tsx`, drawn by AppShell under 
   1件待っています・2件済み」) — and its listed members open under it. Test: `tomari-asked.test.ts` 「one turn's hand-offs show
   as one row…」.
 - **Rows in fixed words** (`tomariAskedRows`): T1's order (the longest waiting 「あなたの番です」 first, ②), three shown and
-  the rest under 「ほかに N 件」, 済みました gone after a day — or earlier once the member put it away: ［確認した］ on the row, or
-  opening it (`tomari:clearAsked`, gate, main window → the store's `clearDone`: the file's `clearedAt`, an optional key
-  that counts only while the request is still the 済みました that began at `since`, kept across a later `putRequest`; a
-  request that moves again shows again) —; a name is the handed consultation's title or a linked record's
+  the rest under 「ほかに N 件」; 済みました never among them — folded apart under 「済んだもの（N）」 (`over`; a group once all its
+  listed members are over; owner 2026-12-10: 22 of a day buried the list) —, gone after a day — or earlier once the member put it away: ［確認した］ on the row, or
+  opening it (`tomari:clearAsked`, gate, main window → the store's `putAway`: the file's `clearedAt`, an optional key
+  that counts only while the state it was pressed on, begun at `since`, lasts, kept across a later `putRequest`; a
+  request that moves again shows again) —; a 止まりました or 分かりません goes the same way by ［片づける］ (`tomariPutAwayAllowed`:
+  never one under way, with a result or on the member's turn), also from the pinned row's line and 「昨日から」; a name is the handed consultation's title or a linked record's
   title read now with the member's permission (`readAskedRecordTitles` → `recordViews:topics`), never an unreadable one,
   else the card kind's fixed `askedName` (「まとめて片づける案」「頼む案」「渡す案」「知らせる案」, `app-card.ts`; main finds the kind
   from the request's message in とまり's conversation, `awaitingCardName`), else a fixed word for what it is
@@ -1357,7 +1359,8 @@ Files, research, Skills and browser work go from とまり to an ordinary consul
   the gate is asked), and a consultation's own window does through `onWindowStatus`. `handoffs.observe` translates it with
   the same `tomariHandoffAfter` from the facts in the file, its first status counted as after work (`sawWorking`), so
   opening a result is 「見た」 (today's 新着 → 見た) and answering a 「確認をお願いします」 moves it on; a request this run follows
-  is left to its own tab; a stopped one stays stopped. A tab restored in the background at the app's start counts as
+  is left to its own tab; a cut-off one (`interrupted`) stays 「止まりました」 when merely opened and moves once its
+  consultation is seen going on (working, asking, a new reply: the member went on in it; owner 2026-12-10). A tab restored in the background at the app's start counts as
   opened (as the list shows no 新着 for it either). Tests: `client/tests/tomari-asked.test.ts` (opened from the list →
   seen; the app opened again → opened and answered → moves on; another window, another consultation: nothing —
   mutation-checked), `tests/ui/tomari-asked.spec.ts` (the statuses told, no words).

@@ -426,7 +426,13 @@ test('the status comes from today\'s rule; 「見た」 is today\'s unseen → i
   const review = tomariHandoffAfter(live('working'), status('needs-you', 'review'))
   assert.equal(tomariHandoffAfter(review, 'closed').facts.status, 'needsYou')
   // Stopped ones never move again.
-  assert.equal(tomariHandoffAfter(live('interrupted'), status('working')).facts.status, 'interrupted')
+  // Cut off: opening it, an error or closing it again leaves it stopped; its consultation seen going on moves it.
+  for (const s of ['idle', 'failed'] as const) assert.equal(tomariHandoffAfter(live('interrupted'), status(s)).facts.status, 'interrupted')
+  assert.equal(tomariHandoffAfter(live('interrupted'), 'closed').facts.status, 'interrupted')
+  assert.equal(tomariHandoffAfter(live('interrupted'), status('working')).facts.status, 'working')
+  assert.equal(tomariHandoffAfter(live('interrupted'), status('needs-you')).facts.status, 'needsYou')
+  assert.deepEqual(tomariHandoffAfter(live('interrupted'), status('unseen')).facts, { status: 'finished', resultSeen: false })
+  for (const ended of ['notStarted', 'gone'] as const) assert.equal(tomariHandoffAfter(live(ended), status('working')).facts.status, ended)
 
   const w = world()
   w.handoffs.handOff(w.handle(), job('req-1'))

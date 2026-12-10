@@ -11,6 +11,7 @@ import '../src/i18n'
 import '../src/index.css'
 import type { ChatSessionSummary } from '../shared/chat-history'
 import type { TomariAskedItem, TomariAskedView, TomariLiveStatus } from '../shared/tomari-asked'
+import { tomariPutAwayAllowed } from '../shared/tomari-requests'
 import type { SettleProposalCardRef } from '../shared/settle-proposals'
 import { useTomariSlot } from '../src/features/tomari/hooks/useTomariSlot'
 import { ChatSidebar } from '../src/features/chat/components/ChatSidebar'
@@ -107,7 +108,7 @@ installElectronAPI({
   },
   tomariClearAsked: async (_c, requestId) => {
     seen.cleared.push(requestId)
-    items = items.map(i => (i.id === requestId && i.state === 'done' ? { ...i, cleared: true } : i))
+    items = items.map(i => (i.id === requestId && tomariPutAwayAllowed(i.state) ? { ...i, cleared: true } : i))
     changed.emit({ companyId: COMPANY })
     return true
   },

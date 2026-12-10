@@ -59,10 +59,11 @@ test('rows follow T1\'s order — the longest waiting あなたの番です firs
     item({ id: 'd-old', state: 'done', since: NOW - TOMARI_DONE_SHOWN_MS - 1 }),
     item({ id: 'd-new', state: 'done', since: NOW - MIN }),
   ]
-  const { shown, more } = rowsOf(items)
+  const { shown, more, over } = rowsOf(items)
   assert.equal(shown.length, TOMARI_ASKED_SHOWN)
   assert.deepEqual(shown.map(r => r.id), ['s', 'y-old', 'y-new'])
-  assert.deepEqual(more.map(r => r.id), ['w', 'd-new'], 'folded, and 済みました of more than a day ago gone')
+  assert.deepEqual(more.map(r => r.id), ['w'], 'folded, what is over not among it')
+  assert.deepEqual(over.map(r => r.id), ['d-new'], 'over: apart, and 済みました of more than a day ago gone')
   assert.equal(shown[1].waited, '2時間待ち')
   assert.equal(shown[0].detail, 'パソコンが閉じていたため')
   assert.equal(tomariNextYourTurnSession([
@@ -364,7 +365,7 @@ test('every row is named by what it is, never the heading\'s 「頼んだこと�
     item({ id: 'x', state: 'done' }),
     item({ id: 'named', state: 'working', handoff: { sessionId: 's-1', status: 'working', lastMoveAt: NOW }, consultationTitle: '会議の準備', cardName: 'まとめて片づける案' }),
   ])
-  const names = Object.fromEntries([...rows.shown, ...rows.more].map(r => [r.id, r.name]))
+  const names = Object.fromEntries([...rows.shown, ...rows.more, ...rows.over].map(r => [r.id, r.name]))
   assert.deepEqual(names, { 'card-a': 'まとめて片づける案', h: 'とまりが渡した相談', x: 'とまりの会話で頼んだこと', named: '会議の準備' })
   // 「昨日から」 names a card by its kind too.
   assert.deepEqual(tomariSinceLines([item({ id: 'card-b', state: 'yourTurn', since: NOW, cardName: '頼む案' })], NOW - MIN, {}).map(l => l.names), [['頼む案']])
@@ -395,7 +396,8 @@ test('済みました leaves after a day or once put away; a put keeps it away; 
   }), true)
   const rowsNow = async (at = NOW) => {
     const view = (await w.call('tomari:asked', w.main, 'co1')) as { items: TomariAskedItem[] }
-    return rowsOf(view.items, undefined, {}, at).shown.map(r => [r.id, r.state])
+    const { shown, over } = rowsOf(view.items, undefined, {}, at)
+    return [...shown, ...over].map(r => [r.id, r.state])
   }
   // Put away only while 済みました, from the main window, where とまり is shown.
   w.yourTurn('q1')
@@ -421,6 +423,41 @@ test('済みました leaves after a day or once put away; a put keeps it away; 
   w.tick(MIN)
   finished()
   assert.deepEqual(await rowsNow(), [['q1', 'done']], 'a new 済みました is told again')
+})
+
+test('a stopped request the member went on with leaves 「止まりました」; one they are done with goes by ［片づける］ until it moves again', async () => {
+  const w = handedWorld()
+  const first = w.make()
+  first.handoffs.handOff(first.handle(), { requestId: 'req-1', title: '会議の準備', message: '議題を作って', folder: null })
+  first.owners[0].claim('conv-1')
+  first.owners[0].status({ state: 'working' })
+  // The app closes while it works, and opens again: stopped; merely opening the consultation leaves it so.
+  first.owners[0].closed()
+  w.tick(MIN)
+  const again = w.make()
+  const listed = () => {
+    const items = tomariAskedItems(again.store.read('co1')!.state, () => '会議の準備')
+    const r = rowsOf(items, undefined, {}, NOW + 10 * MIN)
+    return { rows: r.shown.map(x => [x.state, x.clearable]), over: r.over.length, summary: tomariAskedSummary(items, NOW + 10 * MIN) }
+  }
+  assert.deepEqual(listed().rows, [['stopped', true]])
+  assert.equal(await again.observe('conv-1', { state: 'idle' }), false)
+  // Put away: it leaves the list and the pinned row's line.
+  assert.equal(again.handle().putAway('req-1'), true)
+  assert.deepEqual(listed(), { rows: [], over: 0, summary: null })
+  // The member goes on in it: it shows again as it moves (never put away while under way), then is over.
+  w.tick(MIN)
+  assert.equal(await again.observe('conv-1', { state: 'working' }), true)
+  assert.deepEqual(listed().rows, [['working', false]])
+  assert.equal(again.handle().putAway('req-1'), false)
+  assert.equal(await again.observe('conv-1', { state: 'idle' }), true)
+  assert.deepEqual([listed().rows, listed().over], [[], 1])
+})
+
+test('「昨日から」 leaves out what the member put away', () => {
+  const stopped = item({ id: 's', state: 'stopped', since: NOW - MIN })
+  assert.equal(tomariSinceLines([stopped], NOW - 5 * MIN, {}).length, 1)
+  assert.deepEqual(tomariSinceLines([{ ...stopped, cleared: true }], NOW - 5 * MIN, {}), [])
 })
 
 test('a card 「頼んだこと」 from main is named by its kind and opens at the card\'s message', async () => {

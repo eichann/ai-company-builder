@@ -18,7 +18,8 @@
  * - What とまり's AI is told comes from the queue's outcome through one table of fixed Japanese
  *   (`TOMARI_HANDOFF_ANSWER_WORDS`, I7): 「受け付けました」, never 「始めました」 (a start is the window's, not seen yet).
  * - A handoff cut off (its tab or window closed while the AI worked or waited for an answer) is 「止まりました」, and
- *   nothing here ever turns a stopped one back into a waiting or a working one: it never resumes by itself.
+ *   nothing here starts it again: it never resumes by itself. Only its consultation seen going on — the member pressed
+ *   ［続ける］ or wrote there — moves it; merely opening it (`idle`) does not.
  * - The app's lines name no consultation or record (records by id only): fixed words, ids in the line's id. The screen
  *   reads the line's id (`tomariLineRef`) and shows, next to the fixed words, what it reads now with the member's view
  *   (the handed consultation's title, its question, ［答える］) — nothing of it is kept in the line.
@@ -63,11 +64,13 @@ export interface TomariHandoffLive {
 
 /**
  * The one translation (design §3-4 「様子は今の相談の様子をそのまま使う」): today's status of the consultation → the
- * handoff's facts. `closed`: its tab or window is gone. A handoff that ended badly (stopped, not started, gone) stays.
+ * handoff's facts. `closed`: its tab or window is gone. One that never started or is gone stays; one cut off stays until
+ * its consultation is seen going on (at work, asking the member, or with a new reply).
  */
 export function tomariHandoffAfter(live: TomariHandoffLive, now: ConsultationStateNow | 'closed'): TomariHandoffLive {
   const prev = live.facts
-  if (prev.status === 'interrupted' || prev.status === 'notStarted' || prev.status === 'gone' || prev.status === 'queued') return live
+  if (prev.status === 'notStarted' || prev.status === 'gone' || prev.status === 'queued') return live
+  if (prev.status === 'interrupted' && (now === 'closed' || now.state === 'idle' || now.state === 'failed')) return live
   if (now === 'closed') {
     const stops = prev.status === 'working' || closeStopsTheAI(live.last ?? undefined)
     return stops ? { ...live, facts: { status: 'interrupted', resultSeen: prev.resultSeen } } : live

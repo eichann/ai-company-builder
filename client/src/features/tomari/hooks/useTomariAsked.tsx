@@ -191,7 +191,7 @@ export function useTomariAsked({ companyId, scope, shown, live, openConsultation
   const onOpen = useCallback((row: TomariAskedRow) => {
     if (row.open?.kind !== 'consultation') return
     ;(openConsultation ?? noOpen)(row.open.sessionId, row.open.messageId ?? undefined)
-    if (row.clearable) onClear(row.id)
+    if (row.state === 'done' && row.clearable) onClear(row.id)
   }, [openConsultation, onClear])
 
   // A handed consultation saved (a card came, or went with a deletion): its cards are read again, once per burst of saves.
@@ -266,7 +266,7 @@ export function useTomariAsked({ companyId, scope, shown, live, openConsultation
     return made_ || cards_ ? <>{made_}{cards_}</> : null
   }, [madeExtra, cardsExtra])
 
-  const panel = view ? <TomariAskedPanel shown={rows.shown} more={rows.more} onOpen={onOpen} onClear={onClear} onAnswer={onAnswer} rowExtra={rowExtra}
+  const panel = view ? <TomariAskedPanel shown={rows.shown} more={rows.more} over={rows.over} onOpen={onOpen} onClear={onClear} onAnswer={onAnswer} rowExtra={rowExtra}
     groupExtra={groupId => (finishes?.[groupId]?.status === 'awaiting' ? finishLine(groupId, 'awaiting') : null)} /> : null
 
   const lastClosedAt = view?.lastClosedAt ?? null
@@ -288,7 +288,7 @@ export function useTomariAsked({ companyId, scope, shown, live, openConsultation
   // The rows by request id (a group's members too) and by group: an app line names what it is about from these.
   const byId = useMemo(() => {
     const map = new Map<string, TomariAskedRow>()
-    for (const r of [...rows.shown, ...rows.more]) {
+    for (const r of [...rows.shown, ...rows.more, ...rows.over]) {
       if (r.group) { map.set(r.id, r); for (const m of r.group.members) map.set(m.id, m) } else map.set(r.id, r)
     }
     return map

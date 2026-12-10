@@ -201,6 +201,14 @@ export function tomariRequestListed(item: TomariListedRequest, now: number): boo
   return item.state !== 'done' || now - item.since < TOMARI_DONE_SHOWN_MS
 }
 
+/**
+ * Whether the member may put the request's row away: over, stopped, or not to be told. Never one under way, with a
+ * result to see or waiting for the member — putting that away would hide it.
+ */
+export function tomariPutAwayAllowed(state: TomariRequestState): boolean {
+  return state === 'done' || state === 'stopped' || state === 'unknown'
+}
+
 /** ⑤ 「進めています」 with no move for this long gets its note (30 minutes to start with; design D25). */
 export const TOMARI_STILL_AFTER_MS = 30 * 60_000
 
