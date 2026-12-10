@@ -282,7 +282,7 @@ test('期限を変える from とまり: only a やること the member asked fo
   // Nor when the token is renewed (no longer that turn) while the record is read.
   const renewed = fakeAccess(() => { renewed.access.memberTurn = false; return { record: record(own) } })
   await (await createRecordTools(renewed.access, undefined, { tools: TOMARI_TOOLS, memberId: ME })).execute('task__set_due', { id: 'task-abcdef12', expectedVersion: 3, due: '2026-12-15' })
-  assert.ok(renewed.calls.some(c => c.path === '/item/task-abcdef12') && !renewed.calls.some(c => c.method !== 'GET'))
+  assert.deepEqual(renewed.calls.filter(c => c.path.startsWith('/item/')).map(c => c.method), ['GET'])
   // Of what tells someone, this one alone is added.
   const tomari = await createRecordTools(fakeAccess().access, undefined, { tools: TOMARI_TOOLS, memberId: ME })
   assert.deepEqual(tomari.specs.filter(s => 'ownRecordOnly' in s).map(s => s.name), ['task__set_due'])
