@@ -289,8 +289,8 @@ export function createRecordViewsApi(deps: RecordViewsDeps) {
         : recordDetailOf(detail.record, members, me, def, await appLinkSpaces(companyId, detail.record))
       const shownElsewhere = DETAIL_FIELDS[isBundle ? 'bundle' : detail.record.type]
       const runList = runs?.status === 200 ? (runs.json?.data as { runs?: AiRunView[] } | undefined)?.runs ?? [] : []
-      // A 届いた message of the member's own whose AI run stopped with a failure: ［対応済みにする］ (owner report 2026-12-04).
-      const view = detailView?.kind === 'incoming' && incomingHandle(detail.record, me, runList) ? { ...detailView, handle: true as const } : detailView
+      // A 届いた message of the member's own the AI does not work on now: ［対応済みにする］ (`incomingHandle`).
+      const view = detailView?.kind === 'incoming' && incomingHandle(detail.record, me, runList, (deps.now ?? Date.now)()) ? { ...detailView, handle: true as const } : detailView
       const rest = shownElsewhere ? { ...detail.record, fields: Object.fromEntries(Object.entries(detail.record.fields).filter(([k]) => !shownElsewhere.has(k))) } : detail.record
       return {
         success: true,

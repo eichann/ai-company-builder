@@ -53,8 +53,8 @@ export interface IncomingDetailView {
   close: 'settle' | 'settled' | null
   /**
    * A 届いた message (the AI's turn) that is the member's own — owner-only, theirs as assignee: ［対応済みにする］
-   * (`handle`) may end it when the AI's turn on it stopped (the card decides that from the runner's state; owner report
-   * 2026-12-04, a message whose original was gone sat in 「AI の番」 with nothing to press). Absent otherwise.
+   * (`handle`) may end it unless the AI works on it now (`incomingHandle`; owner reports 2026-12-04 and 12-10, messages
+   * that sat in 「AI の番」 with nothing to press). Absent otherwise.
    */
   handle?: true
 }
@@ -305,16 +305,15 @@ export function incomingClose(state: string | null, f: RecordSummary['fields'], 
   return null
 }
 
-const STOPPED_RUN = new Set<string>(['retry_later', 'waiting_person', 'waiting_setup'])
-
 /**
- * `IncomingDetailView.handle`: 届いた, owner-only for the reader (`personal`), theirs as assignee, and the AI's run on it
- * stopped with a failure (the server's runs: retried later, or waiting for a person or a setting).
+ * `IncomingDetailView.handle`: 届いた, owner-only for the reader (`personal`), theirs as assignee, and no run of the AI's
+ * works on it now (a live claim). Not only after a failure the server knows: the runner also stops on this PC alone, and
+ * a run cut off stays 「running」 with its claim run out (owner report 2026-12-10: three such rows could not be ended).
  */
 export function incomingHandle(r: Pick<RecordSummary, 'id' | 'type' | 'fields' | 'personal'> & { state?: string | null }, me: string | null,
-  runs: ReadonlyArray<Pick<AiRunView, 'recordId' | 'state' | 'failure'>>): boolean {
+  runs: ReadonlyArray<Pick<AiRunView, 'recordId' | 'state' | 'claimExpiresAt'>>, now: number): boolean {
   return !!me && r.type === 'interaction' && r.state === 'received' && r.personal === true && r.fields.assignee === me &&
-    runs.some(run => run.recordId === r.id && run.failure !== null && STOPPED_RUN.has(run.state))
+    !runs.some(run => run.recordId === r.id && run.state === 'running' && run.claimExpiresAt !== null && Date.parse(run.claimExpiresAt) > now)
 }
 
 /**

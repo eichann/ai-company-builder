@@ -130,8 +130,7 @@ export function ReplyRequestActions({ m, busy, onAct }: {
  * A 来た連絡's actions (owner FB #20), where a task has its 完了: ［済んだ］ as the one main button and
  * ［取り込まない］ in 「…」 on a 確認待ち message that is the member's; once they closed it, 「済んだ」 and
  * ［元に戻す］. An open 返事のお願い of it is its own record: the member is told to end it there. A 届いた message of
- * theirs whose AI run stopped (`handle`, owner report 2026-12-04): ［対応済みにする］, so it never sits in 「AI の番」
- * with nothing to press.
+ * theirs the AI does not work on now (`handle`): ［対応済みにする］, so it never sits in 「AI の番」 with nothing to press.
  */
 export function IncomingActions({ m, busy, openReplies, onAct, onUndo }: {
   m: IncomingDetailView
@@ -159,7 +158,7 @@ export function IncomingActions({ m, busy, openReplies, onAct, onUndo }: {
   if (m.close !== 'settle' && m.handle) {
     return <>
       <button type="button" disabled={busy} onClick={() => onAct('handle')} className={MAIN_BUTTON}
-        title="AI が判断できなかった連絡です。済んでいれば終わりにします"><CheckCircle size={13} weight="fill" />{NEXT_STEP.handleMessage}</button>
+        title="AI を待たずに、この連絡を終わりにします（取り消すと戻ります）"><CheckCircle size={13} weight="fill" />{NEXT_STEP.handleMessage}</button>
       {menu(inBrowser)}
     </>
   }

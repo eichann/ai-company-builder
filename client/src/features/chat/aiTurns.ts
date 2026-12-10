@@ -13,7 +13,7 @@ export interface AiTurnLog {
   /** Local day `YYYY-MM-DD` the counts belong to. */
   day: string
   runs: number
-  /** Automatic attempts per record today: a record is tried at most `MAX_ATTEMPTS_PER_RECORD` times. */
+  /** Automatic starts per record today not ended well (a success clears its count): at most `MAX_ATTEMPTS_PER_RECORD`. */
   attempts: Record<string, number>
   failuresInARow: number
   /** Stopped after `stopAfterFailures` failures in a row, until the member resumes. */
@@ -195,12 +195,18 @@ export type AiTurnOutcome = 'done' | 'failed' | 'unfinished' | 'usage-limit'
 export const UNFINISHED_REASON = 'AI が最後まで終えられませんでした。理由は「AIへの相談」に残っています。'
 
 /**
- * After a run of `recordId`: success clears the failures; a failure hands the record to the
+ * After a run of `recordId`: success clears the failures, and the record's own count of today's attempts — a thread that
+ * goes on comes back to the AI several times a day, each a new turn (owner report 2026-12-10: the third message of a day
+ * read 「止まりました」 though both earlier turns had ended well); a failure hands the record to the
  * person at once with the reason (never left silently in 「AI の番」) and N in a row stop the
  * runner; Claude's limit pauses (not a failure, the record waits).
  */
 export function recordOutcome(log: AiTurnLog, recordId: string, outcome: AiTurnOutcome, settings: AutoTurnSettings, pause: UsagePause | null, version?: number, state?: string | null): AiTurnLog {
-  if (outcome === 'done') return { ...log, failuresInARow: 0 }
+  if (outcome === 'done') {
+    const attempts = { ...log.attempts }
+    delete attempts[recordId]
+    return { ...log, failuresInARow: 0, attempts }
+  }
   if (outcome === 'usage-limit') return pause ? { ...log, pausedUntil: pause.until, pauseSeenAt: pause.seenAt } : log
   const failuresInARow = log.failuresInARow + 1
   const reason = outcome === 'failed' ? FAILED_REASON : UNFINISHED_REASON

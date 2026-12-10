@@ -99,6 +99,13 @@ test('a record is tried at most twice a day (no endless retries of the same minu
   assert.deepEqual(nextAiTurn(input({ log, queue: [B] })), { wait: 'empty' })
 })
 
+test('a turn that ended well does not count toward the two: a thread that goes on is read every time', () => {
+  let log = freshLog(NOW)
+  for (let i = 0; i <= MAX_ATTEMPTS_PER_RECORD; i++) log = recordOutcome(recordStarted(log, B.id), B.id, 'done', ON, null)
+  assert.deepEqual(nextAiTurn(input({ log, queue: [B] })), { run: B })
+  assert.equal(log.runs, MAX_ATTEMPTS_PER_RECORD + 1, 'still counted toward the day')
+})
+
 test('N failures in a row stop until the member resumes; a success in between resets the count', () => {
   const settings = { ...ON, stopAfterFailures: 2 }
   let log = recordOutcome(freshLog(NOW), 'minutes-x1x1x1x1', 'failed', settings, null)
