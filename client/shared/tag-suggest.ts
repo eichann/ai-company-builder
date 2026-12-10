@@ -29,6 +29,11 @@ export function tagKey(tag: string): string {
   return tag.normalize('NFKC').toLowerCase().replace(/[ァ-ヶ]/g, c => String.fromCharCode(c.charCodeAt(0) - 0x60))
 }
 
+/** A number alone (「#1」: an item's number, not a word to sort by). */
+export function isNumberTag(tag: string): boolean {
+  return /^\d+$/.test(tag.normalize('NFKC'))
+}
+
 /** The title and tags as they may be sent: trimmed, NFC, within the limits; tags unique. */
 export function tagSuggestInput(title: unknown, tags: unknown): { title: string; tags: string[] } | null {
   if (typeof title !== 'string' || !Array.isArray(tags)) return null

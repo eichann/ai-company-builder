@@ -3,7 +3,8 @@
 // spelled differently from one in use is caught (so the list does not split into near twins).
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { companyNow } from './model'
+import type { TaskListItem } from '../../../shared/tasks'
+import { companyNow, tagCounts } from './model'
 import { parseQuickAdd, similarTag, tagChoices } from './quickAdd'
 
 // Thursday 2026-11-05 15:45 in Japan.
@@ -21,6 +22,13 @@ test('title, due with a time and tags from one line', () => {
 test('words it does not understand stay in the title', () => {
   assert.deepEqual(parseQuickAdd('競合の価格を調べる', NOW), { title: '競合の価格を調べる', due: null, tags: [] })
   assert.equal(parseQuickAdd('13/40 の件', NOW).due, null)
+})
+
+test('a number alone is not a tag: it stays in the title, and one already on an item is not a filter', () => {
+  assert.deepEqual(parseQuickAdd('規約の追記 #1 #法務', NOW), { title: '規約の追記 #1', due: null, tags: ['法務'] })
+  assert.deepEqual(parseQuickAdd('規約の追記 ＃２', NOW).tags, [])
+  assert.deepEqual(parseQuickAdd('報告 #2026年度', NOW).tags, ['2026年度'])
+  assert.deepEqual(tagCounts([{ tags: ['1', '法務'] }, { tags: ['法務', '３'] }] as TaskListItem[]), [{ tag: '法務', count: 2 }])
 })
 
 test('a tag in use spelled differently is offered; one in use as typed is not', () => {

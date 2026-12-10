@@ -1,7 +1,7 @@
 // The list's one line (tasks-ui.md): 「見積を直す 明日15時まで #営業」 → a title, a due with or
 // without a time, and tags. Words for the day are read in company time; anything not
 // understood stays in the title, so nothing the member typed is lost.
-import { tagKey } from '../../../shared/tag-suggest'
+import { isNumberTag, tagKey } from '../../../shared/tag-suggest'
 import { addDays, type CompanyNow } from './model'
 
 export interface QuickAddDraft {
@@ -19,8 +19,8 @@ function pad(n: number): string {
 }
 
 export function parseQuickAdd(line: string, now: CompanyNow): QuickAddDraft {
-  const tags = [...new Set([...line.matchAll(TAG_RE)].map(m => m[1].normalize('NFC')))]
-  let rest = line.replace(TAG_RE, ' ').normalize('NFKC')
+  const tags = [...new Set([...line.matchAll(TAG_RE)].map(m => m[1].normalize('NFC')).filter(t => !isNumberTag(t)))]
+  let rest = line.replace(TAG_RE, (whole, t: string) => (isNumberTag(t) ? whole : ' ')).normalize('NFKC')
   const found: { day: string | null } = { day: null }
   const take = (re: RegExp, f: (m: RegExpExecArray) => string | null) => {
     const m = re.exec(rest)

@@ -247,7 +247,7 @@ meetings), `notifications.md` (「あなたの番」 in the inbox and the title 
   `TaskListData.members`) ［〇〇］ (the bundles the member reads, `tasks:bundles`) and, once someone
   else is 担当, ［終わったら：知らせるだけ／確かめてから］; 「Enter で足す／頼む」. 「見積を直す 明日15時まで #営業」
   → title, due (今日・明日・あさって・来週[曜日]・曜日・M/D, a time N時[半] / H:MM) and tags, shown in the
-  chips; words not understood stay in the title.
+  chips; words not understood stay in the title, and so does a number alone (「#1」 is an item's number, not a tag: `isNumberTag`).
   Tags in use are offered while typing after 「#」, and a tag spelled differently from one in use
   (width, case, katakana / hiragana) is offered as that one (`similarTag`); once typing pauses
   the title's 「タグの候補」 are offered too ("Tag suggestions" below).
@@ -809,7 +809,7 @@ The list and the card are complete without Gmail / Slack; following mail and cha
   when the member opens the popover — once per card — while some tag in use is not on the task;
   shown as one quiet row 「✨ 合いそうなタグ：#見積 #A社」; a picked tag runs `set_tags` with the task's
   tags plus it). Tags in use =
-  the member's list (`tagCounts`). **Only suggestions**: nothing is added until the member picks.
+  the member's list (`tagCounts`; a number alone, 「#1」, is left out of the list's filters and the suggestions, owner 2026-12-10). **Only suggestions**: nothing is added until the member picks.
 - `tasks:suggestTags(companyId, title, tagsInUse)` → `{ source: 'ai' | 'local', tags }` (main,
   `electron/features/tasks/tag-suggest.ts`; pure parts `client/shared/tag-suggest.ts`). Asked
   **in the member's app**, never on the server, of `COMPANY_KEY_MODELS.tagSuggest` (Claude Haiku,
