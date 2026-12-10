@@ -357,3 +357,15 @@ test('with the new 受け箱: 自分の番 / 待っている / 終わった, no 
   await page.getByRole('button', { name: '日付ごと' }).click()
   await expect(list).not.toContainText('自分の番')
 })
+
+test('a 来た連絡 of the member\'s own the AI stopped on is ended on its row by 「対応済みにする」; a shared one keeps 「人に渡す」', async ({ page }) => {
+  await openPreview(page, 'tasks-list', { newInbox: '1', stopped: '1' })
+  const own = page.getByTestId('task-row').filter({ hasText: '講座の骨子の共有' })
+  const shared = page.getByTestId('task-row').filter({ hasText: '共有の窓口への連絡' })
+  await expect(own.getByRole('button', { name: 'もう一度' })).toBeVisible()
+  await expect(own.getByRole('button', { name: '人に渡す' })).toHaveCount(0)
+  await expect(shared.getByRole('button', { name: '対応済みにする' })).toHaveCount(0)
+  await expect(shared.getByRole('button', { name: '人に渡す' })).toBeVisible()
+  await own.getByRole('button', { name: '対応済みにする' }).click()
+  await expect(page.locator('#acted')).toHaveText(/interaction-st01:handle@/)
+})

@@ -71,6 +71,12 @@ const manualData: TaskListData = {
   ],
 }
 let data: TaskListData = MANUAL ? manualData : defaultData
+// `?stopped=1`: two 来た連絡 the AI stopped on — the member's own, and a shared one.
+const STOPPED = params.get('stopped') === '1'
+if (STOPPED) data = { ...data, items: [...data.items,
+  it({ id: 'interaction-st01', type: 'interaction', typeLabel: '来た連絡', title: '講座の骨子の共有', turn: 'ai', state: 'received', personal: true }),
+  it({ id: 'interaction-st02', type: 'interaction', typeLabel: '来た連絡', title: '共有の窓口への連絡', turn: 'ai', state: 'received' }),
+] }
 // `?overdue=1`: two of the member's tasks past their due — their own (moved or dropped here) and one 田中さん asked (moved only);
 // `?overdue=own`: the own one alone.
 if (params.get('overdue')) data = { ...data, items: [...data.items,
@@ -88,6 +94,7 @@ const manualAiTurns = {
     { recordId: 'task-mai001', state: 'running' as const, reason: '', canRetry: false, canHand: false },
     { recordId: 'task-mai002', state: 'failed' as const, reason: 'AI が最後まで終えられませんでした。理由は「AIへの相談」に残っています。', canRetry: true, canHand: true },
   ],
+  ...(STOPPED ? { items: ['interaction-st01', 'interaction-st02'].map(recordId => ({ recordId, state: 'failed' as const, reason: 'AI が最後まで終えられませんでした。', canRetry: true, canHand: true })) } : {}),
   retry: (id: string) => { acted.push(`retry ${id}`); document.getElementById('acted')!.textContent = acted.join(',') },
   handOver: (id: string) => { acted.push(`hand ${id}`); document.getElementById('acted')!.textContent = acted.join(',') },
 }
@@ -187,7 +194,7 @@ function Preview() {
     <main className="flex h-screen flex-col bg-white text-gray-900">
       <pre id="acted" className="text-[10px]" />
       <div className="flex min-h-0 flex-1">
-        <TaskListPanel companyId="co-preview" rootPath="/Users/me/company" askFolder="営業部" list={list} aiTurns={MANUAL ? manualAiTurns : null} activeRecordId={opened} onOpen={setOpened}
+        <TaskListPanel companyId="co-preview" rootPath="/Users/me/company" askFolder="営業部" list={list} aiTurns={MANUAL || STOPPED ? manualAiTurns : null} activeRecordId={opened} onOpen={setOpened}
           onConsult={t => { acted.push(`consult ${t.id}`); document.getElementById('acted')!.textContent = acted.join(',') }}
           onShowTable={() => { acted.push('show table'); document.getElementById('acted')!.textContent = acted.join(',') }} newInbox={newInbox} />
         {opened && <div data-testid="card">カード：{opened}</div>}

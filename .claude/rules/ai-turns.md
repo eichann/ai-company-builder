@@ -373,7 +373,7 @@ changed on this PC; an older snapshot (main's cache, a fetch after a reload) nev
 cannot see which Claude account the CLI uses, so a re-login outside the app is noticed through the
 next turn's snapshot or the button; a run that hits the limit again simply pauses again. Daily limit → told; one run at a time; at most `AI_TURN_PASS_CAP` (3)
 per pass of 10 minutes. Earliest due first, then the oldest meeting. A record is tried at most
-twice a day. The notice (`AiTurnNotice.tsx`, top of the chat) is the hook the notifications
+twice a day; a turn that ended well clears its count (a thread that goes on is a new turn each time). The notice (`AiTurnNotice.tsx`, top of the chat) is the hook the notifications
 foundation (S5) will take over.
 
 ## Never silent: each record's state, 「もう一度」 and 「人に渡す」 (owner, 2026-11-01)

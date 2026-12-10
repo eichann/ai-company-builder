@@ -8,6 +8,7 @@ import { useInterval } from '../../../shared/hooks/useInterval'
 import { actOnTask, createTask, declineMeetingBundle, linkMeetingBundle, undoTaskAction } from '../api'
 import { useLinkDrop } from '../../../shared/hooks/useLinkDrop'
 import { LinkDropNotice } from '../../../shared/ui/LinkDropNotice'
+import { NEXT_STEP } from '../../../../shared/thing-words'
 import { useCalendarToday } from '../hooks/useCalendarToday'
 import { bundleListWord, companyNow, departmentBundleKind, dueText, filterByTag, listEvents, listRows, listSections, nextMondayDue, tagCounts, turnSectionsForNewInbox, workOrder, type ListGroup, type ListMode, type ListRow, type ListSection } from '../model'
 import type { RowMark } from '../../../../shared/decide-inbox'
@@ -132,6 +133,16 @@ export function TaskListPanel({ companyId, rootPath, list, aiTurns, activeRecord
       list.reload()
     }
   }
+  // One press that ends the item: its tab goes too, and the undo is that one entry (the version after the one the list knows).
+  const end = (item: TaskListItem, action: 'complete' | 'settle' | 'handle') => {
+    const entry = item.version + 1
+    const undo = async () => {
+      const r = await undoTaskAction(companyId, item.id, entry, entry)
+      list.reload()
+      return r.success ? null : r.error
+    }
+    void run(item, [{ action }]).then(ok => { if (ok) onCompleted?.(item.id, undo) })
+  }
   // ☑ (task v9): complete from any state but 準備中 — no made-up start; 確かめてから → 見てもらう; done → やり直す.
   const press = (item: TaskListItem) => {
     const c = item.check
@@ -139,16 +150,7 @@ export function TaskListPanel({ companyId, rootPath, list, aiTurns, activeRecord
     if (c.action === 'request_review') void run(item, [{ action: 'request_review', args: { reviewer: c.reviewer } }])
     // Checked off (a task's 完了, a 来た連絡's 済んだ — owner FB #20): its tab in the middle goes too
     // (owner FB #15); やり直す / 元に戻す do not bring it back.
-    else if (c.action === 'complete' || c.action === 'settle') {
-      // One step: its ledger entry is the version after the one the list knows.
-      const entry = item.version + 1
-      const undo = async () => {
-        const r = await undoTaskAction(companyId, item.id, entry, entry)
-        list.reload()
-        return r.success ? null : r.error
-      }
-      void run(item, [{ action: c.action }]).then(ok => { if (ok) onCompleted?.(item.id, undo) })
-    }
+    else if (c.action === 'complete' || c.action === 'settle') end(item, c.action)
     // A 来た連絡 closed today: 元に戻す is the undo of that 済んだ (the server refuses when something changed since).
     else if (c.action === 'undo') void undoOne(item, c.version)
     else void run(item, [{ action: c.action }])
@@ -245,6 +247,9 @@ export function TaskListPanel({ companyId, rootPath, list, aiTurns, activeRecord
       extra.push({ label: '自分で読み取る', run: () => meetingActions.read(i.id) })
       extra.push({ label: '今は読まない', run: () => void meetingActions.skip(i.id).then(e => { setMessage(e); list.reload() }) })
     }
+    // A 来た連絡 of the member's own the AI stopped on: ended here (［対応済みにする］), in place of 「人に渡す」, which left it listed.
+    const endable = i.type === 'interaction' && i.personal && i.state === 'received' && (ai?.state === 'failed' || ai?.state === 'handed') && ai.canRetry
+    if (endable) extra.push({ label: NEXT_STEP.handleMessage, run: () => end(i, 'handle') })
     return (
       <Fragment key={i.id}>
       <TaskRow
@@ -253,7 +258,7 @@ export function TaskListPanel({ companyId, rootPath, list, aiTurns, activeRecord
         onFinish={i.check ? () => press(i) : null}
         onAccept={i.turn === 'acceptance' && i.type === 'task' ? () => void run(i, [{ action: 'accept' }]) : null}
         onRetry={ai?.canRetry ? () => aiTurns?.retry(i.id) : null}
-        onHand={ai?.canHand ? () => aiTurns?.handOver(i.id) : null}
+        onHand={ai?.canHand && !endable ? () => aiTurns?.handOver(i.id) : null}
         onDrop={i.type === 'task' && i.turn !== 'done' ? e => { setMessage(null); return linkDrop.drop(i.id, e) } : null}
         onConsult={i.type === 'task' && onConsult ? () => onConsult({ id: i.id, title: i.title }) : null}
         extra={extra}

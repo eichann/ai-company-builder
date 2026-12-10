@@ -215,20 +215,22 @@ test('a 来た連絡 says 返事が要る when the AI judged so or an open 返�
 })
 
 // Owner report 2026-12-04: a 来た連絡 whose original was gone sat in 「AI の番」 for ever and its card had nothing to press.
-test('a 届いた message of the member\'s own whose AI run stopped offers ［対応済みにする］; not while the AI may still work, nor to anyone else', () => {
+test('a 届いた message of the member\'s own offers ［対応済みにする］ unless the AI works on it now; nor to anyone else', () => {
   const msg = { id: 'interaction-abcdef', type: 'interaction', state: 'received', personal: true as const, fields: { assignee: 'u-me' } }
-  const run = (state: string, failed = true, recordId = msg.id) => ({ recordId, state, failure: failed ? { class: 'temporary', code: 'UNFINISHED' } : null }) as unknown as AiRunView
-  for (const state of ['retry_later', 'waiting_person', 'waiting_setup']) assert.equal(incomingHandle(msg, 'u-me', [run(state)]), true, state)
-  // The AI works on it, or nothing failed, or another record's run.
-  assert.equal(incomingHandle(msg, 'u-me', [run('running')]), false)
-  assert.equal(incomingHandle(msg, 'u-me', [run('open')]), false)
-  assert.equal(incomingHandle(msg, 'u-me', [run('retry_later', false)]), false)
-  assert.equal(incomingHandle(msg, 'u-me', [run('waiting_person', true, 'interaction-other1')]), false)
-  assert.equal(incomingHandle(msg, 'u-me', []), false)
+  const now = Date.parse('2026-12-10T10:00:00Z')
+  const run = (state: string, claimExpiresAt: string | null = null, recordId = msg.id) => ({ recordId, state, claimExpiresAt }) as unknown as AiRunView
+  const may = (m: Parameters<typeof incomingHandle>[0], me: string | null, runs: AiRunView[]) => incomingHandle(m, me, runs, now)
+  // Stopped, ended well before this message came, or no run at all (the runner stopped on this PC alone).
+  for (const state of ['retry_later', 'waiting_person', 'waiting_setup', 'done']) assert.equal(may(msg, 'u-me', [run(state)]), true, state)
+  assert.equal(may(msg, 'u-me', []), true)
+  // The AI works on it now; one whose claim ran out was cut off, another record's is not this one's.
+  assert.equal(may(msg, 'u-me', [run('running', '2026-12-10T10:05:00Z')]), false)
+  assert.equal(may(msg, 'u-me', [run('running', '2026-12-04T05:20:00Z')]), true)
+  assert.equal(may(msg, 'u-me', [run('running', '2026-12-10T10:05:00Z', 'interaction-other1')]), true)
   // Someone else's, not owner-only for the reader, or no longer 届いた.
-  assert.equal(incomingHandle(msg, 'u-bob', [run('waiting_person')]), false)
-  assert.equal(incomingHandle(msg, null, [run('waiting_person')]), false)
-  assert.equal(incomingHandle({ ...msg, personal: undefined }, 'u-me', [run('waiting_person')]), false)
-  assert.equal(incomingHandle({ ...msg, state: 'unsure' }, 'u-me', [run('waiting_person')]), false)
-  assert.equal(incomingHandle({ ...msg, type: 'task' }, 'u-me', [run('waiting_person')]), false)
+  assert.equal(may(msg, 'u-bob', [run('waiting_person')]), false)
+  assert.equal(may(msg, null, [run('waiting_person')]), false)
+  assert.equal(may({ ...msg, personal: undefined }, 'u-me', [run('waiting_person')]), false)
+  assert.equal(may({ ...msg, state: 'unsure' }, 'u-me', [run('waiting_person')]), false)
+  assert.equal(may({ ...msg, type: 'task' }, 'u-me', [run('waiting_person')]), false)
 })

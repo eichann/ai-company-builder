@@ -263,7 +263,8 @@ committed work only, in one-line rows; 〇〇ごと and 日付ごと are unchang
   it is the 受け箱's ③ 「頼まれごと」.
 - **A row** (`TaskRow` `line`): status icon (or the ☑ circle on the member's own row), title, 「あなただけ」, the next step in a
   few words (the row's own words — whose turn, the AI's state, 「〇〇さんの代わり」 — else its one step 確かめて送る / 確かめる),
-  もう一度 / 人に渡す / the meeting's buttons where they apply, the due at the right. Drag and drop as before.
+  もう一度 / 人に渡す / the meeting's buttons where they apply, the due at the right. On a 届いた 来た連絡 of the member's own the
+  AI stopped on, **対応済みにする** (`handle`, ended like its card's; in every view) takes 人に渡す's place (owner 2026-12-10). Drag and drop as before.
 - **⑦'s mark** (`RowMark`, `client/shared/decide-inbox.ts`): handed in by record id from the server's 決めること (never a field
   of the record); `back` blue, `stopped` red; its words replace the next step.
 - Tests: `model.test.ts` (「the new 受け箱's やること…」: no 引き受け待ち, the marked row first, the parts), `tests/ui/tasks-list.spec.ts`
@@ -517,8 +518,8 @@ for the member): on a 確認待ち message that is theirs the main button **［�
 「…」 **［取り込まない］** (`drop` → やることにしなかった一覧), each at the card's version with
 ［取り消す］ after; once they closed it 「済んだ」 and **［元に戻す］** (the undo of that entry). An open
 返事のお願い of it is not ended by ［済んだ］: a line says to press ［もう返した］ there. On a 届いた message (the AI's
-turn) that is the member's own — owner-only, theirs as assignee — whose AI run stopped with a failure (the server's runs:
-`retry_later` / `waiting_person` / `waiting_setup`; `incomingHandle` in `client/shared/record-details.ts`, set by main as
+turn) that is the member's own — owner-only, theirs as assignee — unless the AI works on it now (a run with a live claim;
+`incomingHandle` in `client/shared/record-details.ts`, set by main as
 `IncomingDetailView.handle`) the main button is **［対応済みにする］** (the type's `handle`, ended like ［済んだ］) — owner
 report 2026-12-04: a message whose original was gone sat in 「AI の番」 with nothing to press. Test:
 `client/tests/record-details.test.ts` 「a 届いた message … offers ［対応済みにする］…」. The ［返事する］
