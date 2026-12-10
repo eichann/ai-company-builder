@@ -361,6 +361,25 @@ test('a meeting not read yet: ［AI に読ませる］ once, in the empty summar
   expectNoPageErrors(state)
 })
 
+test('a meeting not read yet can be set aside on its card: ［読まない］, then 元に戻す undoes that one entry; a later reading still offered', async ({ page }) => {
+  const { state, card } = await openCard(page)
+  const log = page.locator('#log')
+  const skip = card.getByRole('button', { name: '読まない', exact: true })
+  await skip.click()
+  await expect(log).toHaveText('skip meeting-teirei01@1')
+  await expect(card).toContainText('あなたが読まないにしました')
+  await expect(skip).toHaveCount(0)
+  await expect(card.getByRole('button', { name: 'AI に読ませる', exact: true })).toBeVisible()
+  await card.getByRole('button', { name: '元に戻す', exact: true }).click()
+  await expect(log).toContainText('undo meeting-teirei01 2@2')
+  await expect(skip).toBeVisible()
+  await expect(card.getByRole('button', { name: '元に戻す', exact: true })).toHaveCount(0)
+  // Asked of this member's own AI and not started: still 「今回だけ読まない」.
+  await card.getByRole('button', { name: 'AI に読ませる', exact: true }).click()
+  await expect(skip).toBeVisible()
+  expectNoPageErrors(state)
+})
+
 test('the card could not be read: said with ［もう一度］, never an empty card without buttons; ［もう一度］ brings them', async ({ page }) => {
   const { state, card } = await openCard(page, { card: 'fail' })
   const failed = card.getByRole('alert').filter({ hasText: 'サーバーに接続できない' })

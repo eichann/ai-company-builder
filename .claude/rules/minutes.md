@@ -446,7 +446,8 @@ or the decision service stops calling it, or another module uses the older per-m
   ［戻す］, then the other tasks made from the meeting, each once; its 「議事録を確認する」 only on the
   right; under it 「＋ やることを足す」 — a task of the meeting made by hand, `tasks-ui.md` "Similar items"), the series' automatic reading
   (the one-time offer below, or the three choices) after the main buttons and the lists, then the 案件 field. The buttons:
-  ［AI に読ませる］ while arrived / skipped / failed, ［この会議について相談する］ (`chat.consultAbout`;
+  ［AI に読ませる］ while arrived / skipped / failed, ［読まない］ beside it while arrived / failed or waiting for the member's
+  own AI (the inbox row's rule; right after, 「元に戻す」 at that version), ［この会議について相談する］ (`chat.consultAbout`;
   the only thing here that opens a consultation), ［招待する］ (`InviteDialog`: choose members — and, when the server says the member may (`maySets`:
   the record's 責任者, a 部署の管理役, an owner / admin), 「まとまりや部署で招待する」 with `INVITE_SETS_NOTE`
   「…オーナーや管理者も、入れなければ見られません。」, the list's groups / departments named, not offered; 「招待した人は
