@@ -115,10 +115,15 @@ test('attached PDFs: each shown with its size, opened as stored, one taken off; 
 test('drawn outside its consultation (とまり\'s 「頼んだこと」): the draft as the server holds it now; a refused press reads it again', async ({ page }) => {
   const state = await openPreview(page, 'mail-draft-card', { mirrored: '1' })
   const list = page.getByRole('region', { name: '頼んだことのカード' })
-  // The history kept 下書き; it was sent from the consultation since: no send is offered on the old copy.
-  const sentCard = list.getByRole('group', { name: 'メール：お見積りのご送付' })
-  await expect(sentCard).toHaveAttribute('data-state', 'sent')
-  await expect(sentCard.getByRole('button', { name: '確かめて送る' })).toHaveCount(0)
+  // The history kept 下書き; sent or thrown away in the consultation since: over, so not in the list.
+  const here = list.getByRole('group', { name: 'メール：これから捨てるお礼' })
+  await expect(here).toHaveAttribute('data-state', 'draft')
+  await expect(list.getByText('下書きを読み込んでいます...')).toHaveCount(0)
+  await expect(list.getByRole('group', { name: 'メール：お見積りのご送付' })).toHaveCount(0)
+  await expect(list.getByRole('group', { name: 'メール：捨てたお礼' })).toHaveCount(0)
+  // Thrown away here: it leaves at once.
+  await here.getByRole('button', { name: '捨てる' }).click()
+  await expect(here).toHaveCount(0)
   // Read as a draft, sent elsewhere before this press arrived: the server refuses, the card reads it again — 送りました.
   const raced = list.getByRole('group', { name: 'メール：本日はありがとうございました' })
   await raced.getByRole('button', { name: '確かめて送る' }).click()

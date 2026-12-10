@@ -1412,7 +1412,7 @@ Files, research, Skills and browser work go from とまり to an ordinary consul
   whenever shown (`planStore`), approve / claim / permit / cancel / confirm compare-and-set on the server (server unit
   `browser-plans.test.ts`). **The mail draft card** — the server's record is its one state: drawn outside its consultation
   it is read now (`appCardMirroredElement` → `MirroredMailDraftCard`; AppShell hands that as `drawCard`), never the copy the
-  history kept, and any card of it refused because the draft moved (`NOT_DRAFT`, `SEND_IN_PROGRESS`, `NOT_UNKNOWN`
+  history kept (sent or thrown away: not drawn, the list is of what is not over yet), and any card of it refused because the draft moved (`NOT_DRAFT`, `SEND_IN_PROGRESS`, `NOT_UNKNOWN`
   without the draft) reads it again; the send is claimed once with the hash shown (outbound-mail.md "Sending"; server
   tests 「two people pressing 「確かめて送る」 at the same moment…」, 「a lost answer: `unknown`…」, 「discarded during either
   await…」). Not declared, and why (an `awaitsAnswer` one among them is counted in 「ほかに…［開く］」, the rest stay in their consultation): the drive overwrite, settle,
