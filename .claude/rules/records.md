@@ -1482,11 +1482,13 @@ one yet**: a business plugin's settings will (PR2 / PR3), so nobody sees a chang
   title, a re-index, an import), another one asked for throws; a record's audience is never dropped or swapped here.
 - **What is made from it is never wider** — one rule, `record-engine/audience.ts` `inheritedAudience`, asked by the
   service writer's `prepare`, the generic create and `share`, **whatever the caller said or forgot**:
-  - 承認 / 決めたこと / 送るもの (`MADE_FOR_SOURCES`): every record they link, strictly. Sources with **another rule**
-    (another audience, another folder, a list; also the new record's own place) are **refused** (`bad-place`) — a
-    record cannot carry two rules, and leaving one out would let whoever joins the other later read it. A company-wide
-    source carries none, and an owner-only record has its one reader, who read them all: neither refuses.
-    Callers that build a place (`restrictedPlaceOf`: decisions, outbound mail) get the same answer first, with their own words.
+  - 承認 / 決めたこと / 送るもの (`MADE_FOR_SOURCES`): every record they link, strictly. Their rules are **put together** (`combinedRules`): one
+    folder, one list, one audience, **all** of which the reader must pass (a members-only record's folder counts only when it has an audience:
+    `recordReader`), so a 商談 whose people were chosen and a 案件 of an audience make a 決めたこと / mail read by who passes both, whoever
+    joins or leaves later (owner: no extra work for the safe side). **Refused** (`bad-place`) only what one record cannot carry: two audiences, two
+    folders, a file record, two different lists of which one names a group (two of people: who is on both), or a place a caller said that leaves one
+    out. A company-wide source carries none, and an owner-only record has its one reader, who read them all: neither refuses.
+    Callers that build a place (`restrictedPlaceOf`: decisions, outbound mail) get it there; the maker must be on every list.
   - A type that follows its parent (やること, a plugin's child): the parent's, with or without a folder given; the meeting's or やりとり's it came from;
     the sent mail's やりとり its まとまり's. Owner-only (あなただけ) stays outside until shared, then takes it.
   - **Not** a 会議, a 来た連絡 or a 返事のお願い merely linked to a 案件: they stay their own readers' (owner decision); the

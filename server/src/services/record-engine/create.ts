@@ -401,7 +401,7 @@ export function creating(ctx: EngineContext) {
         const bundle = linkedParent(records, def, links, r => reader.record(r))
         if (bundle && folder === null && members === null && !companySaid) {
           const from = placeOfRow(bundle)
-          if (!('folder' in from) && isPluginType) return bad(PLACE_NOT_FOR_TYPE.error, PLACE_NOT_FOR_TYPE.code)
+          if (('personalOwner' in from || 'members' in from) && isPluginType) return bad(PLACE_NOT_FOR_TYPE.error, PLACE_NOT_FOR_TYPE.code)
           if ('personalOwner' in from) personalOwner = from.personalOwner
           else if ('members' in from) { members = [...from.members]; memberSets = [...(from.memberSets ?? [])] }
           else folder = from.folder

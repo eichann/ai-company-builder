@@ -7,7 +7,7 @@
  */
 import type { TypeDefinition } from '../../../shared/core/record-types'
 import { pathKey } from '../../../shared/core/paths'
-import type { RecordAccessRow, RecordAudience, RecordLinkRow, RecordRepository } from '../../ports/records'
+import type { RecordAccessRow, RecordAudience, RecordLinkRow, RecordMemberSet, RecordRepository } from '../../ports/records'
 import { followLinkName } from './bundle-place'
 
 /**
@@ -19,22 +19,42 @@ const MADE_FOR_SOURCES: readonly string[] = ['approval', 'decision', 'outbound_m
 /** Where a record is read besides its audience. */
 export type AudiencePlace = Pick<RecordAccessRow, 'folder' | 'personalOwner' | 'members' | 'memberSets' | 'audience'> & Partial<Pick<RecordAccessRow, 'path'>>
 
-/** Read by the whole company, whatever happens later: mixing with it can never widen anything. */
-const companyWide = (r: AudiencePlace) => r.audience == null && r.personalOwner === null && r.members == null && !r.path && !r.folder
+/** The rules of several places put together: a folder, a list and an audience, all of which its reader must pass. */
+export type CombinedRules = Pick<RecordAccessRow, 'folder' | 'members' | 'audience'> & { memberSets: readonly RecordMemberSet[] }
 
-/** The same readers by the same written rule (not merely the same people today). A file record is never one. */
-const samePlace = (a: AudiencePlace, b: AudiencePlace): boolean => {
-  const key = (r: AudiencePlace) => JSON.stringify([
-    r.personalOwner, r.members == null ? null : [...r.members].sort(), (r.memberSets ?? []).map(s => `${s.type}:${s.id}`).sort(), r.folder ? pathKey(r.folder) : null,
-  ])
-  return !a.path && !b.path && key(a) === key(b)
+const setKeys = (sets: readonly RecordMemberSet[] | undefined) => (sets ?? []).map(s => `${s.type}:${s.id}`).sort()
+
+/**
+ * Every rule of `rows`, as one record can carry them — at most one folder, one list and one audience, which its
+ * reader must **all** pass (`recordReader`), so it is never read wider whatever changes later. A company-wide source
+ * carries none. `refused` when one record cannot: two audiences, two folders, a file, or two different lists of
+ * which one names a group (two lists of people are the people on both).
+ */
+export function combinedRules(rows: readonly AudiencePlace[]): CombinedRules | 'refused' {
+  if (rows.some(r => r.path)) return 'refused'
+  const audiences = new Map(rows.flatMap(r => (r.audience ? [[r.audience.id, r.audience] as const] : [])))
+  const folders = new Map(rows.flatMap(r => (r.folder ? [[pathKey(r.folder), r.folder] as const] : [])))
+  if (audiences.size > 1 || folders.size > 1) return 'refused'
+  const lists = new Map(rows.flatMap(r => (r.members != null ? [[JSON.stringify([[...r.members].sort(), setKeys(r.memberSets)]), r] as const] : [])))
+  const written = [...lists.values()]
+  if (written.length > 1 && written.some(r => (r.memberSets ?? []).length > 0)) return 'refused'
+  return {
+    folder: [...folders.values()][0] ?? null, audience: [...audiences.values()][0] ?? null,
+    members: written.length === 0 ? null : (written[0].members ?? []).filter(id => written.every(r => r.members?.includes(id))),
+    memberSets: written.length === 1 ? written[0].memberSets ?? [] : [],
+  }
 }
+
+/** Does `place` carry each of these rules as written (it may carry more)? */
+const carries = (place: AudiencePlace, rules: CombinedRules): boolean =>
+  (rules.folder === null || (!!place.folder && pathKey(place.folder) === pathKey(rules.folder)))
+  && (rules.members === null || (place.members != null && place.members.every(id => rules.members?.includes(id))
+    && setKeys(place.memberSets).every(k => setKeys(rules.memberSets).includes(k))))
 
 /**
  * The one audience among `rows`, when a record may be made from all of them at `place`: null = none has one
- * (the place rules alone decide, as before audiences). `refused`: two audiences, or an audience beside a source
- * with another rule (a folder, a list) — one record cannot carry both rules, and leaving one out would let
- * whoever joins the other later read it. A company-wide source carries no rule, so it never refuses; an
+ * (the place rules alone decide, as before audiences). `refused`: two audiences, rules one record cannot carry
+ * (`combinedRules`), or a place that leaves one of them out — whoever joins the rest later would read it. An
  * owner-only record has one reader, who read them all.
  */
 export function audienceOfSources(rows: readonly AudiencePlace[], place: AudiencePlace): RecordAudience | null | 'refused' {
@@ -43,7 +63,9 @@ export function audienceOfSources(rows: readonly AudiencePlace[], place: Audienc
   const one = found[0]
   if (found.some(a => a.id !== one.id)) return 'refused'
   if (place.personalOwner !== null) return one
-  return rows.every(r => companyWide(r) || (r.audience?.id === one.id && samePlace(r, place))) ? one : 'refused'
+  if (rows.some(r => r.personalOwner !== null)) return 'refused'
+  const rules = combinedRules(rows)
+  return rules !== 'refused' && carries(place, rules) ? one : 'refused'
 }
 
 /**

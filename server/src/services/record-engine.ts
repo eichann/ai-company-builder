@@ -56,6 +56,7 @@ export { MAKE_PRIVATE_ACTION, type MakePrivatePlan } from './record-engine/make-
 export {
   createExternalRecordWriter, type ExternalRecordInput, type ExternalRecordResult, type ExternalRecordWriter,
 } from './record-engine/external-writer'
+export { audienceOfSources } from './record-engine/audience'
 export {
   createServiceRecordWriter, listReadsSources, placeOfRow, restrictedPlaceOf, type ServiceActor, type ServicePlace, type ServiceCreateInput, type ServiceRecordWriter, type ServiceTransitionInput,
   type ServiceWriteFailed, type ServiceWriteFailure, type ServiceWriteResult,

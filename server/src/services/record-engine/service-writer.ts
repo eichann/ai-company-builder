@@ -9,7 +9,7 @@ import type { RecordAccessRow, RecordAudience, RecordLinkRow, RecordMemberSet, R
 import { listedUserIds, recordReader } from '../record-access'
 import { currentTypes } from '../record-index'
 import { recordSummaries } from '../records'
-import { audienceOfSources, inheritedAudience, linksNeedAudience } from './audience'
+import { combinedRules, inheritedAudience, linksNeedAudience } from './audience'
 import { followLinkName, linkedParents, placeWithin } from './bundle-place'
 import { interfaceLinkMisses } from './links'
 import { MEMBERS_MAX, meetingMembers, withNamedPeople } from './members'
@@ -44,7 +44,8 @@ export interface ServiceActor {
  *   mail (inbox.md); every person named must be that member.
  * - `members` (「この人たちだけ」, records.md "Members-only records"): the members who may read it (each a
  *   member of the company, at most 200); every person named must be listed. `memberSets`: the groups and
- *   departments on that list, copied from the record it is placed like (`placeOfRow`).
+ *   departments on that list, copied from the record it is placed like (`placeOfRow`). With an `audience`, a `folder`
+ *   too: its reader is on the list **and** reads the folder (records.md "Audiences"); without one a folder is refused.
  */
 export type ServiceCreatePlace = ServiceCreateReaders & {
   /**
@@ -57,7 +58,7 @@ export type ServiceCreatePlace = ServiceCreateReaders & {
 type ServiceCreateReaders =
   | { folder: string | null; personalOwner?: never; members?: never; memberSets?: never }
   | { personalOwner: string; folder?: never; members?: never; memberSets?: never }
-  | { members: readonly string[]; memberSets?: readonly RecordMemberSet[]; folder?: never; personalOwner?: never }
+  | { members: readonly string[]; memberSets?: readonly RecordMemberSet[]; folder?: string | null; personalOwner?: never }
 
 /** A new record of a service-owned type (`SERVICE_OWNED_TYPES`), with its place (`ServiceCreatePlace`). */
 export type ServiceCreateInput = ServiceCreateFields & ServiceCreatePlace
@@ -139,7 +140,7 @@ const runOf = (actor: ServiceActor): string | null =>
 const fail = (reason: ServiceWriteFailure, detail?: string): ServiceWriteFailed => ({ ok: false, reason, ...(detail ? { detail } : {}) })
 
 /** Where a record is read (a service's input), as another record's place. */
-export type ServicePlace = ({ folder: string | null } | { personalOwner: string } | { members: readonly string[]; memberSets?: readonly RecordMemberSet[] })
+export type ServicePlace = ({ folder: string | null } | { personalOwner: string } | { members: readonly string[]; memberSets?: readonly RecordMemberSet[]; folder?: string })
   & { audience?: RecordAudience }
 
 /** What a copied place is read from. */
@@ -154,7 +155,7 @@ type PlacedRow = Pick<RecordAccessRow, 'folder' | 'personalOwner' | 'members' | 
 export function placeOfRow(row: PlacedRow): ServicePlace {
   const audience = row.audience ? { audience: row.audience } : {}
   if (row.personalOwner !== null) return { personalOwner: row.personalOwner, ...audience }
-  if (row.members !== null) return { members: row.members, ...audience, ...(row.memberSets && row.memberSets.length > 0 ? { memberSets: row.memberSets } : {}) }
+  if (row.members !== null) return { members: row.members, ...audience, ...(row.memberSets && row.memberSets.length > 0 ? { memberSets: row.memberSets } : {}), ...(row.audience && row.folder ? { folder: row.folder } : {}) }
   // A row stored with `''` (the company root, before the writer refused it) is the whole company: copied as `null`.
   return { folder: row.folder || null, ...audience }
 }
@@ -167,21 +168,20 @@ export function placeOfRow(row: PlacedRow): ServicePlace {
  * several: who is on all of them now, as people, like several meetings' lists), which must include
  * `creator` (else `refused`). `null` when none is restricted: the caller places it by folder as before.
  *
- * An audience (records.md "Audiences") on any of them is such a restriction too: the record takes it, at the place of
- * the row that has it (owner-only for `creator` when one is owner-only); sources with another rule → `refused`
- * (`audienceOfSources`).
+ * An audience (records.md "Audiences") on any of them is such a restriction too: the record takes it with every
+ * other rule of the rows — a folder, a list — all of which its reader must pass (owner-only for `creator` when one is
+ * owner-only); rules one record cannot carry → `refused` (`combinedRules`).
  */
 export function restrictedPlaceOf(rows: readonly (PlacedRow | null | undefined)[], creator: string): ServicePlace | 'refused' | null {
   const all = rows.filter((r): r is PlacedRow => !!r)
-  const bound = all.find(r => r.audience)
-  if (bound) {
+  const audience = all.find(r => r.audience)?.audience
+  if (audience) {
     const owned = all.some(r => r.personalOwner !== null)
-    const place: PlacedRow = owned ? { folder: null, personalOwner: creator, members: null, audience: null } : bound
-    const audience = audienceOfSources(all, place)
-    if (audience === 'refused' || audience === null) return 'refused'
-    if (owned && all.some(r => (r.personalOwner !== null ? r.personalOwner !== creator : r.members !== null && !listedUserIds(r).includes(creator)))) return 'refused'
-    if (!owned && bound.members !== null && !listedUserIds(bound).includes(creator)) return 'refused'
-    return placeOfRow({ ...place, audience })
+    // Whoever makes it reads every source: on each list, and the owner of each owner-only one.
+    if (all.some(r => (r.personalOwner !== null ? r.personalOwner !== creator : r.members !== null && !listedUserIds(r).includes(creator)))) return 'refused'
+    if (owned) return all.some(r => r.audience && r.audience.id !== audience.id) ? 'refused' : { personalOwner: creator, audience }
+    const rules = combinedRules(all)
+    return rules === 'refused' ? rules : placeOfRow({ ...rules, personalOwner: null })
   }
   const restricted = all.filter(r => r.personalOwner !== null || r.members !== null)
   if (restricted.length === 0) return null
@@ -202,13 +202,14 @@ export function restrictedPlaceOf(rows: readonly (PlacedRow | null | undefined)[
  * other source that is placed by a folder (or company-wide)? A record made from a members-only まとまり and
  * an 経理部 approval / やること is read only by people who read both — when someone on the list does not read
  * such a source, the caller refuses (the safe side: nobody is dropped from the list quietly). Owner-only
- * places pass: their one reader read every source to link it.
+ * places pass: their one reader read every source to link it. So does one with an audience: it carries every source's
+ * rule (`combinedRules`), so nobody reads it who does not read them all.
  */
 export function listReadsSources(
   companyId: string, scopes: ScopeWithRules[], roleOf: (userId: string) => string | null, place: ServicePlace,
   rows: readonly (RecordAccessRow | null | undefined)[],
 ): boolean {
-  if (!('members' in place)) return true
+  if (!('members' in place) || place.audience) return true
   const people = listedUserIds({ members: place.members, memberSets: place.memberSets ?? [] })
   const placed = rows.filter((r): r is RecordAccessRow => !!r && r.personalOwner === null && r.members === null)
   return people.every(userId => {
@@ -308,7 +309,7 @@ export function createServiceRecordWriter(deps: Pick<RecordEngineDeps, 'companyD
     if (input.members !== undefined) {
       members = [...new Set(input.members)]
       memberSets = [...(input.memberSets ?? [])]
-      if (folder !== null || personalOwner !== null || members.length > MEMBERS_MAX || !members.every(m => deps.isMember(companyId, m))) return fail('bad-place')
+      if ((folder !== null && !input.audience) || personalOwner !== null || members.length > MEMBERS_MAX || !members.every(m => deps.isMember(companyId, m))) return fail('bad-place')
     }
     const state = input.state ?? def.initial
     if (input.state !== undefined && input.state !== def.initial && (!def.states.includes(input.state) || !serviceCreateStateAllowed(def.name, def.initial, input.state, input.createOnlyState === true))) {

@@ -26,6 +26,8 @@ import type { Member } from '../../src/services/access'
 import { createDecisionService, type DecisionService } from '../../src/services/decisions'
 import { createNotificationService } from '../../src/services/notifications'
 import { listSubjectsOf, recordReader, recordReaders } from '../../src/services/record-access'
+import { createFixedPayloads } from '../../src/services/fixed-payloads'
+import { createOutboundMailService, type OutboundMailService } from '../../src/services/outbound-mail'
 import { createRecordEngine, createServiceRecordWriter, placeOfRow, restrictedPlaceOf, type ActorInput, type RecordEngine, type ServiceRecordWriter } from '../../src/services/record-engine'
 import { placeWithin } from '../../src/services/record-engine/bundle-place'
 import type { RecordChange } from '../../src/services/record-engine/types'
@@ -46,6 +48,7 @@ let service: RecordService
 let find: RecordFind
 let viewers: ViewersService
 let decisions: DecisionService
+let mail: OutboundMailService
 let notices: ReturnType<typeof createNotificationService>
 let tick = 0
 
@@ -107,6 +110,18 @@ beforeEach(() => {
   find = createRecordFind({ companyData: source })
   viewers = createViewersService({ companyData: source, memberships, accounts: accounts as never })
   decisions = createDecisionService({ companyData: source, writer, ids, roleOf, tokenDigest: { digest: (t: string) => createHash('sha256').update(t).digest('hex') } })
+  mail = createOutboundMailService({
+    companyData: source, transactions: sqliteTransactions(conn), clock, ids, writer, roleOf,
+    payloads: createFixedPayloads({ companyData: source, clock }), digest: t => createHash('sha256').update(t).digest('hex'),
+    members: () => USERS.map(u => ({ userId: u, email: `${u}@acme.example`, name: u })),
+    meetingAttendees: async () => [{ email: 'tanaka@client.example', name: '田中', organizer: false }],
+    bundleContacts: async () => ({ ok: true, contacts: [] }),
+    mail: {
+      senderAccount: async (_co: string, userId: string) => ({ ok: true, account: `${userId}@acme.example` }),
+      send: async () => ({ ok: true, status: 200, json: { id: 'g1', threadId: 't1' } }),
+    } as never,
+    companyIds: () => [CO],
+  })
 
   run('INSERT INTO companies (id, name, slug, owner_id, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?)', CO, CO, CO, 'u-owner', TS, TS)
   for (const u of USERS) run('INSERT INTO memberships (id, user_id, company_id, role, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?)', `m-${u}`, u, CO, ROLES[u] ?? 'member', TS, TS)
@@ -303,7 +318,7 @@ describe('what is made from a record of an audience', () => {
     expect(plain.ok && row(plain.record.id).audience).toBeNull()
   })
 
-  it('sources with another rule are refused (another audience, another folder, a list); a company-wide one is not', () => {
+  it('sources with another rule are refused (another audience, another folder), and a place that leaves a list out; a company-wide one is not', () => {
     const d = deal('aud')
     audience('other', 'user:u-bob')
     const meeting = (place: { folder: string | null } | { members: string[] }) => {
@@ -314,7 +329,13 @@ describe('what is made from a record of an audience', () => {
     const decision = (meetingId: string) => writer.create(CO, { type: 'decision', title: 'x', folder: '営業部', links: { bundle: [d], meeting: [meetingId] }, actor })
     expect(decision(meeting({ folder: null })).ok).toBe(true)
     expect(decision(meeting({ folder: '開発部' }))).toMatchObject({ ok: false, reason: 'bad-place' })
+    // Their list too: a service that says the folder alone is refused, never made without it.
     expect(decision(meeting({ members: ['u-bob'] }))).toMatchObject({ ok: false, reason: 'bad-place' })
+    const listed = ok(engine.create(m('u-bob'), HUMAN, { type: 'task', title: '二人の', members: ['u-alice'] })).record.id
+    const draftOf = (place: object) => writer.create(CO, { type: 'outbound_message', title: 'x', folder: '営業部', ...place, audience: row(d).audience, fields: { requested_by: 'u-bob', assignee: 'u-bob' }, links: { bundle: [d], task: [listed] }, actor } as never)
+    expect(draftOf({})).toMatchObject({ ok: false, reason: 'bad-place' })
+    expect(draftOf({ members: ['u-bob', 'u-carol'] })).toMatchObject({ ok: false, reason: 'bad-place' })
+    expect(draftOf({ members: ['u-bob', 'u-alice'] }).ok).toBe(true)
     const elsewhere = meeting({ folder: '営業部' })
     putIn(elsewhere, 'other')
     expect(decision(elsewhere)).toMatchObject({ ok: false, reason: 'bad-place' })
@@ -334,8 +355,62 @@ describe('what is made from a record of an audience', () => {
     expect(restrictedPlaceOf([own, d], 'u-bob')).toEqual({ personalOwner: 'u-bob', audience: d.audience })
     expect(restrictedPlaceOf([own, d], 'u-alice')).toBe('refused')
     expect(restrictedPlaceOf([own, d, { ...d, audience: { id: 'other', subjects: [] } }], 'u-bob')).toBe('refused')
-    expect(restrictedPlaceOf([d, { ...wide, members: ['u-bob'] }], 'u-bob')).toBe('refused')
+    // A list, the folder and the audience together: all three kept, for someone on the list.
+    const list = { ...wide, members: ['u-bob', 'u-carol'] }
+    expect(restrictedPlaceOf([d, list], 'u-bob')).toEqual({ folder: '営業部', members: ['u-bob', 'u-carol'], audience: d.audience })
+    expect(restrictedPlaceOf([list, d, list], 'u-bob')).toEqual({ folder: '営業部', members: ['u-bob', 'u-carol'], audience: d.audience })
+    expect(restrictedPlaceOf([d, list], 'u-alice')).toBe('refused')
+    // Two lists of people: who is on both. With a group on one, nobody can say who stays: refused, like two folders.
+    expect(restrictedPlaceOf([d, list, { ...wide, members: ['u-bob', 'u-alice'] }], 'u-bob')).toMatchObject({ members: ['u-bob'] })
+    expect(restrictedPlaceOf([d, list, { ...wide, members: ['u-bob'], memberSets: [{ type: 'group', id: 'g', memberIds: ['u-bob'] }] }], 'u-bob')).toBe('refused')
+    expect(restrictedPlaceOf([d, { ...wide, folder: '開発部' }], 'u-bob')).toBe('refused')
+    expect(restrictedPlaceOf([d, { ...list, path: '営業部/a.md' }], 'u-bob')).toBe('refused')
     expect(restrictedPlaceOf([{ ...wide, members: ['u-alice'], audience: d.audience }], 'u-bob')).toBe('refused')
+  })
+
+  it('after a 商談 whose people were chosen: the 決めたこと, the お礼メール and the sent mail’s やりとり are made, read by who is on its list AND in the audience — whoever joins or leaves later', async () => {
+    const d = deal('aud')
+    const made = writer.create(CO, { type: 'meeting', title: '商談', members: ['u-bob', 'u-carol', 'u-owner'], state: 'received', fields: { assignee: 'u-bob' }, links: { bundle: [d] }, actor, quiet: true })
+    if (!made.ok) throw new Error(made.reason)
+    const meeting = made.record.id
+    const ai: ActorInput = { kind: 'ai', source: 'claude-code', conversationId: 'c' }
+    const decision = ok(await decisions.record(m('u-bob'), ai, { folder: '営業部', title: '窓口を3つにする', why: '先方の要望', source: '議事録', links: { bundle: d, meeting } })).record.id
+    const byHand = ok(await decisions.record(m('u-bob'), HUMAN, { folder: '営業部', title: '次は来週', why: 'x', source: 'y', links: { bundle: d, meeting } })).record.id
+    const to = ok(await mail.recipients(m('u-bob'), { meetingId: meeting, bundleId: d })).recipients.find(r => r.email === 'tanaka@client.example')!.ref
+    const draft = ok(await mail.create(m('u-bob'), ai, { meetingId: meeting, bundleId: d, toRefs: [to], subject: 'お礼', body: '本日はありがとうございました。' })).draft
+    expect(ok(await mail.send(m('u-bob'), draft.id, { hash: draft.hash }))).toMatchObject({ outcome: 'sent' })
+    const receipt = records().candidates({ types: ['interaction'] }, 10)[0].id
+    for (const id of [decision, byHand, draft.id, receipt]) {
+      expect(row(id), id).toMatchObject({ audience: { id: 'aud' }, folder: '営業部', members: expect.arrayContaining(['u-bob', 'u-carol', 'u-owner']) })
+      // carol: on the list, outside the audience. alice: in the audience, not on the list. Both: bob (and the owner).
+      expect(readersOf(id), id).toEqual(['u-owner', 'u-bob'])
+      for (const u of ['u-alice', 'u-carol', 'u-dave']) expect(await seen(u, id), `${u} × ${id}`).toEqual(NOTHING)
+      for (const u of ['u-owner', 'u-bob']) expect((await seen(u, id)).detail, `${u} × ${id}`).toBe(true)
+    }
+    const groups = source.forCompany(CO).groups
+    // carol joins the group: both now. bob leaves it: no more. alice on the group alone never.
+    groups.replaceMembers('g', ['u-alice', 'u-carol'], 'u-owner', TS)
+    for (const id of [decision, byHand, draft.id, receipt]) expect(readersOf(id)).toEqual(['u-owner', 'u-carol'])
+    // The 案件's folder closed to carol: what was made from it closes too (the third rule, not a copy of today's people).
+    run('INSERT INTO scopes (id, company_id, path, kind, created_at) VALUES (?, ?, ?, ?, ?)', 's-sales', CO, '営業部', 'folder', TS)
+    run("INSERT INTO scope_rules (id, scope_id, company_id, subject_type, subject_id, can_read, can_write, created_at) VALUES ('r9', 's-sales', ?, 'user', 'u-carol', 0, 0, ?)", CO, TS)
+    for (const id of [decision, byHand, draft.id, receipt]) {
+      expect(recordReader(m('u-carol'), scopes()).record(row(id))).toBe(false)
+      expect(readersOf(id)).toEqual(['u-owner'])
+    }
+  })
+
+  it('someone on the 商談’s list alone, or in the audience alone, makes nothing of both', async () => {
+    const d = deal('aud')
+    const made = writer.create(CO, { type: 'meeting', title: '商談', members: ['u-bob', 'u-carol'], state: 'received', fields: { assignee: 'u-bob' }, actor, quiet: true })
+    if (!made.ok) throw new Error(made.reason)
+    for (const u of ['u-alice', 'u-carol']) {
+      const r = await decisions.record(m(u), HUMAN, { folder: '営業部', title: 'x', why: 'x', source: 'y', links: { bundle: d, meeting: made.record.id } })
+      expect(code(r)).toBe('BAD_LINK')
+      expect((await mail.recipients(m(u), { meetingId: made.record.id, bundleId: d })).ok).toBe(false)
+    }
+    // A list with a folder and no audience is refused, as before.
+    expect(writer.create(CO, { type: 'decision', title: 'x', folder: '営業部', members: ['u-bob'], actor })).toMatchObject({ ok: false, reason: 'bad-place' })
   })
 
   it('a 決めたこと the AI records for it, though it says a folder, takes the audience; linked later to one without it, refused', async () => {

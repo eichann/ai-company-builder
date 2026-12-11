@@ -58,7 +58,7 @@ import type { FixedPayloadService } from './fixed-payloads'
 import { ok, refuse, type Outcome, type Refusal } from './outcome'
 import type { ActivePlugin } from './plugins'
 import { recordReader } from './record-access'
-import { restrictedPlaceOf, type ActorInput, type ServiceRecordWriter, type ServiceWriteFailed } from './record-engine'
+import { audienceOfSources, type ActorInput, type ServiceRecordWriter, type ServiceWriteFailed } from './record-engine'
 import { currentTypes, ensureCoreTypes } from './record-index'
 import { RECORDS_DISABLED } from './records'
 import { titleWords } from './plugin-operation-similar'
@@ -570,7 +570,7 @@ export function createApprovalService(deps: ApprovalDeps) {
       const recordRow = payload.record ? handle.records.byIds([payload.record.id])[0] : undefined
       // A record with an audience (records.md "Audiences"): its request is read by that audience, so a meeting
       // placed by another rule is not linked either (the two rules cannot be combined).
-      if (meetingId !== null && linkMeeting && recordRow?.audience && restrictedPlaceOf([recordRow, ...handle.records.byIds([meetingId])], member.userId) === 'refused') linkMeeting = false
+      if (meetingId !== null && linkMeeting && recordRow?.audience && audienceOfSources(handle.records.byIds([meetingId]), recordRow) === 'refused') linkMeeting = false
       const isBundle = !!recordRow && currentTypes(handle.records).get(recordRow.type)?.definition.implements.includes('bundle') === true
       const canonical = approvalPayloadCanonical(payload)
       const proposed = isObj(body) && typeof body.note === 'string' && body.note.trim() !== '' ? body.note.trim().slice(0, 2000) : null

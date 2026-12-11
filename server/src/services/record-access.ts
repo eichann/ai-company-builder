@@ -98,7 +98,8 @@ export function recordReader(member: Member, scopes: ScopeWithRules[]): RecordRe
     // Before every role or folder rule: an owner-only record is its owner's alone.
     if (r.personalOwner !== null) return r.personalOwner === member.userId
     // …and a members-only record its listed members' (`!= null`: a row built without the field is not one).
-    if (r.members != null) return onList(r, member.userId)
+    // One with an audience carries its folder's rule too (records.md "Audiences": a meeting's list and a 案件's folder).
+    if (r.members != null) return onList(r, member.userId) && (r.audience == null || !r.folder || readable(r.folder))
     if (r.path === null) return r.scopeId === null && readable(r.folder ?? '')
     if (r.scopeId !== null) {
       const scope = byId.get(r.scopeId)
@@ -125,7 +126,8 @@ export function recordReader(member: Member, scopes: ScopeWithRules[]): RecordRe
 export function recordReaders(
   companyId: string, row: RecordAccessRow, members: Array<{ userId: string; role: string }>, scopes: ScopeWithRules[],
 ): string[] {
-  if (row.audience) return recordReaders(companyId, { ...row, audience: null }, members.filter(m => inAudience(row.audience, m)), scopes)
+  // With an audience: asked one by one (owner-only and members-only keep their own rule there too).
+  if (row.audience) return members.filter(m => recordReader({ companyId, userId: m.userId, role: m.role }, scopes).record(row)).map(m => m.userId)
   if (row.personalOwner !== null) return members.some(m => m.userId === row.personalOwner) ? [row.personalOwner] : []
   if (row.members != null) return members.filter(m => onList(row, m.userId)).map(m => m.userId)
   return members.filter(m => recordReader({ companyId, userId: m.userId, role: m.role }, scopes).record(row)).map(m => m.userId)

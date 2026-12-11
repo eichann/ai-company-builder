@@ -128,7 +128,7 @@ export function recordLinking(ctx: EngineContext) {
             return bad(PLACE_NOT_FOR_TYPE.error, PLACE_NOT_FOR_TYPE.code)
           }
           if (!placed && 'personalOwner' in from) narrowTo = { folder: null, personalOwner: from.personalOwner }
-          else if (!placed && 'folder' in from) narrowTo = { folder: from.folder, personalOwner: null }
+          else if (!placed && 'folder' in from) narrowTo = { folder: from.folder ?? null, personalOwner: null }
           if (from.audience && !row.audience && !('personalOwner' in from)) giveAudience = from.audience.id
           const place = { ...row, ...(narrowTo ? { ...narrowTo, members: null } : {}), audience: row.audience ?? from.audience ?? null }
           const named = Object.entries(current.fields).filter(([f, v]) => def.fields[f]?.kind === 'person' && typeof v === 'string' && v !== '')
