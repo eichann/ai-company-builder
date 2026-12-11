@@ -296,7 +296,7 @@ D7–D9, confirmed 2026-10-30).
     while とまり is): the consultation fills the screen — the frame folds the outer split's `side` (`chatFull`), which stays
     mounted, and the chat is the same pane, never a second one, so a draft and a running reply survive going and coming
     back. Its list sits beside it at any window width (its open state is kept apart from the list's elsewhere); a
-    conversation is at most 920 px wide (`ChatPanel` `full`). Entering it — a press, or a start there — brings とまり's
+    conversation is at most 896 px wide (`max-w-4xl`) (`ChatPanel` `full`). Entering it — a press, or a start there — brings とまり's
     conversation to the front; any other chosen there keeps the whole screen, and whichever is in front stays on the right
     at the next place. A file, record or card opened goes to ファイル's place (`showMiddle`, like a wide place). ⌘B, ⌘⇧C and
     their buttons do nothing there; a chat the member had hidden is shown for it. A start opens the place left last

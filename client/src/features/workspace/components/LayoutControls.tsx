@@ -9,7 +9,7 @@ interface Props {
   fixed?: boolean
 }
 
-const TOGGLE = 'p-2 rounded-control text-text-muted hover:bg-surface-sunken hover:text-text aria-pressed:text-selected-text disabled:opacity-40 disabled:pointer-events-none transition-colors'
+const TOGGLE = 'p-2 rounded-control text-text-muted hover:bg-surface-sunken hover:text-text aria-pressed:text-selected-text disabled:opacity-disabled disabled:pointer-events-none transition-colors'
 
 /**
  * The title bar's layout buttons: show / hide the left column and the consultation. 「画面をいつもの形に戻す」

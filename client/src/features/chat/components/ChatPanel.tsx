@@ -440,7 +440,7 @@ function CompanyChatPanel({ userId, departmentPath, activeDepartment, slashComma
         else window.alert("この相談は削除されたか、参照できません。")
       }).catch(() => window.alert("相談を開けませんでした。"))
     }}>
-    <div ref={panelRef} className={`h-full relative flex min-w-0 ${full ? 'bg-white dark:bg-zinc-900' : ''}`} {...commandArea('chat', paneId)}>
+    <div ref={panelRef} className={`h-full relative flex min-w-0 ${full ? 'bg-surface' : ''}`} {...commandArea('chat', paneId)}>
       {sidebarOpen && <>
         {compact && <button aria-label="AIへの相談の一覧を閉じる" className="absolute inset-0 bg-black/20 z-20" onClick={() => setSidebarOpen(false)} />}
         <div className={compact ? 'absolute inset-y-0 left-0 z-30 shadow-xl' : 'shrink-0'} data-consultation-list={compact ? 'over' : 'beside'}>
@@ -457,7 +457,7 @@ function CompanyChatPanel({ userId, departmentPath, activeDepartment, slashComma
       </>}
 
       {/* Chat instances (all mounted, only active visible) */}
-      <div className={`flex-1 min-h-0 min-w-0 flex flex-col ${full ? 'mx-auto max-w-[920px]' : ''}`}>
+      <div className={`flex-1 min-h-0 min-w-0 flex flex-col ${full ? 'mx-auto max-w-4xl' : ''}`}>
       {aiTurnNotice}
       <div className="flex-1 min-h-0 min-w-0 relative">
         {tabs.map((tab) => (
