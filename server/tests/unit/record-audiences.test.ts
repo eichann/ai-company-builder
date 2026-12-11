@@ -409,6 +409,11 @@ describe('what is made from a record of an audience', () => {
       expect(code(r)).toBe('BAD_LINK')
       expect((await mail.recipients(m(u), { meetingId: made.record.id, bundleId: d })).ok).toBe(false)
     }
+    // A meeting with a list, a folder and an audience at once: nothing that takes its list alone is made from it.
+    run("UPDATE records SET folder = '営業部', audience_id = 'aud' WHERE id = ?", made.record.id)
+    expect(code(engine.create(m('u-bob'), HUMAN, { type: 'task', title: 'x', links: { meeting: made.record.id } }))).toBe('WIDER_THAN_BUNDLE')
+    run("UPDATE records SET folder = NULL WHERE id = ?", made.record.id)
+    expect(code(engine.create(m('u-bob'), HUMAN, { type: 'task', title: 'x', links: { meeting: made.record.id } }))).toBe('ok')
     // A list with a folder and no audience is refused, as before.
     expect(writer.create(CO, { type: 'decision', title: 'x', folder: '営業部', members: ['u-bob'], actor })).toMatchObject({ ok: false, reason: 'bad-place' })
   })

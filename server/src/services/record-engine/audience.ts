@@ -86,6 +86,9 @@ export function inheritedAudience(
   if (from.length === 0) return place.audience
   const rows = records.byIds([...new Set(from.map(l => l.targetId as string))])
   if (strict) return audienceOfSources(rows, place)
+  // A meeting read by a list and a folder at once (no writer makes one today): what is made from it takes the list
+  // alone, so it is refused unless the folder is said too.
+  if (rows.some(r => r.type === 'meeting' && r.audience && r.members != null && r.folder && !(place.folder && pathKey(place.folder) === pathKey(r.folder)))) return 'refused'
   const found = [place, ...rows].map(r => r.audience).filter((a): a is RecordAudience => a !== null)
   if (found.length === 0) return null
   return found.every(a => a.id === found[0].id) ? found[0] : 'refused'
