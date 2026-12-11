@@ -130,6 +130,7 @@ const HANDLE_TABLES: Record<string, string[]> = {
   plugin_external_links: ['adapters/sqlite/plugins.ts'],
   plugin_policy_acks: ['adapters/sqlite/plugins.ts'],
   plugin_read_scopes: ['adapters/sqlite/plugins.ts'],
+  plugin_audiences: ['adapters/sqlite/plugins.ts'],
   plugin_operations: ['adapters/sqlite/plugins.ts'],
   // The Google connection (google-connector.md).
   google_oauth_clients: ['adapters/sqlite/connectors.ts'],

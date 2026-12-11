@@ -75,6 +75,7 @@ import { attachedInput, noteOf, recordInput } from './plugin-operation-inputs'
 import { createOperationRecords, kindOf } from './plugin-operation-records'
 import { createOperationSending } from './plugin-operation-sending'
 import { createOperationUndo } from './plugin-operation-undo'
+import { pluginAudience } from './plugin-audience'
 import type { ActivePlugin } from './plugins'
 
 export {
@@ -215,7 +216,7 @@ export function createPluginOperationService(deps: PluginOperationDeps) {
       if (policy === 'off') return operationOff()
       if (policy !== 'auto') return (await approvalStepRefusal(member, actor, pluginId)) ?? approvalRequired()
       // Not reached while createPolicy holds (a create of a record is never auto); kept as the one send path.
-      const precheck = precheckFor(member, actor, plugin, op.who, null, place, p => createPolicy(p, operation, op) === 'auto')
+      const precheck = precheckFor(member, actor, plugin, op.who, null, place, p => createPolicy(p, operation, op) === 'auto', true)
       return sendNewRecord(member, actor, plugin, operation, op, input, precheck, { note: noted.note, approvedBy: null })
     },
 
@@ -294,6 +295,8 @@ export function createPluginOperationService(deps: PluginOperationDeps) {
       return result
     },
 
+    /** Who sees a record this plugin makes now (plugins.md "Who sees its records"); null = its folder alone decides. */
+    newRecordAudience: (companyId: string, pluginId: string) => pluginAudience(companyData.forCompany(companyId), pluginId),
     prepareApproval: approvals.prepareApproval,
     executeApproved: approvals.executeApproved,
     /** Business roles in an operation's `who` (plan C3): bound once by the plugins lane. */

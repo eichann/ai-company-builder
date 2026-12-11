@@ -17,6 +17,7 @@ import {
 } from './plugin-operation-common'
 import { receiptFor, type OperationRecords } from './plugin-operation-records'
 import type { OperationSending } from './plugin-operation-sending'
+import { pluginAudience } from './plugin-audience'
 import type { ActivePlugin } from './plugins'
 
 export function createOperationUndo(
@@ -138,6 +139,7 @@ export function createOperationUndo(
         return records.answerFor(member, repo.operation(undoRow.id)!)
       }
       const applied = writer.apply(member.companyId, {
+        audience: pluginAudience(companyData.forCompany(member.companyId), plugin.pluginId),
         recordId: row.id, type: row.type, folder: null, title: null, fields: {}, links: {}, entryWithoutChanges: true,
         action: `${plugin.pluginId}.undo`, source: plugin.pluginId, note: `${CREATE_UNDO_LABEL}（${op.id}）`,
         actor: { id: member.userId, kind: 'human', source: null, conversationId: human.conversationId ?? null, proposedBy: human.proposedBy ?? null },

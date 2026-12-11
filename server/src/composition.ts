@@ -128,6 +128,7 @@ import { createOutsidePolls } from './services/outside-polls'
 import { createOutsideWorkCounts } from './services/outside-work-counts'
 import { createPluginConnector } from './services/plugin-connector'
 import { hubspotWire } from './adapters/crm-hubspot'
+import { createPluginAudienceService } from './services/plugin-audience'
 import { createPluginImportService } from './services/plugin-import'
 import { createPluginOperationService } from './services/plugin-operations'
 import { createPluginMappingCheckService } from './services/plugin-mapping-check'
@@ -384,7 +385,9 @@ export function createServices(conn: Database.Database, brokerCipher: BrokerCiph
 
   // The company map (light ontology 4-2): indexed from pushes, off per company by default.
   const recordFiles = gitRecordFileSource()
-  const recordIndexer = createRecordIndexer({ ...shared, recordFiles, hasCompanyFolder: companyFolders.has })
+  // A business plugin's 見られる人 (plugins.md "Who sees its records"; built below, called only after construction).
+  const typeAudience = (companyId: string, type: string) => pluginAudiences.typeAudience(companyId, type)
+  const recordIndexer = createRecordIndexer({ ...shared, recordFiles, hasCompanyFolder: companyFolders.has, typeAudience })
 
   const access = createAccessPolicy(repos.memberships)
   // The state engine (4-3): the only writer of record_state / record_ledger.
@@ -393,9 +396,10 @@ export function createServices(conn: Database.Database, brokerCipher: BrokerCiph
   const taskSettings = createTaskSettingsService({ ...repos, ...shared, guardWrite: permissionEditor.guardWrite })
   // 「使う機能」 (records.md "Features on and off"): one switch per feature, all on by default. A change
   // tells every member's app to read again (the `records` signal: content-free, notifications.md).
+  const readAgain = (companyId: string) => push.notify(companyId, repos.memberships.listByCompany(companyId).map(m => m.user_id), { kind: 'records', version: shared.ids.newToken().slice(0, 32) })
   const features = createFeatureService({
     ...shared,
-    changed: companyId => push.notify(companyId, repos.memberships.listByCompany(companyId).map(m => m.user_id), { kind: 'records', version: shared.ids.newToken().slice(0, 32) }),
+    changed: readAgain,
   })
   const typeOff = (companyId: string, type: string) => features.typeOff(companyId, type)
   const featureOn = (feature: 'meetings' | 'inbox' | 'decisions' | 'projects') => (companyId: string) => features.isOn(companyId, feature)
@@ -549,6 +553,7 @@ export function createServices(conn: Database.Database, brokerCipher: BrokerCiph
       return replyTarget(receivedAt, s.reply, s.companyHolidays.map(h => h.date)).date
     },
     featureOff: typeOff,
+    typeAudience,
     // 「AI に完了を頼めるようにする」: the member's own switch (records.md "The AI at the member's request").
     aiAskedOn: (companyId, userId) => workSwitches.isOn(companyId, userId, 'aiCompletes'),
     // The execution run's fence at the write (records.md "Execution runs"; built below, called only after construction).
@@ -622,6 +627,7 @@ export function createServices(conn: Database.Database, brokerCipher: BrokerCiph
   // How an object connector's outside system speaks (ports/connector-wire.ts): the one shape today. A second
   // shape would be chosen per declaration here, never by a service.
   const connectorWire = hubspotWire
+  const pluginAudiences = createPluginAudienceService({ ...shared, memberships: repos.memberships, plugins, changed: readAgain })
   const pluginImport = createPluginImportService({
     ...shared, plugins, connector: pluginConnector, writer: externalRecords, wire: connectorWire,
     roleOf: (companyId, userId) => access.memberOf(companyId, userId)?.role ?? null,
@@ -923,6 +929,7 @@ export function createServices(conn: Database.Database, brokerCipher: BrokerCiph
     pluginShelf,
     plugins,
     pluginImport,
+    pluginAudiences,
     pluginOperations,
     pluginCalls,
     outsideWorks,

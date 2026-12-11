@@ -1,6 +1,6 @@
 import type { ExternalReceipt, LedgerChange, LedgerEntry, LedgerValue } from '../../../shared/core/record-ledger'
 import { newRecordId, RECORD_ID_RE } from '../../../shared/core/records'
-import type { RecordAccessRow, RecordLinkRow } from '../../ports/records'
+import type { RecordAccessRow, RecordAudience, RecordLinkRow } from '../../ports/records'
 import { currentTypes } from '../record-index'
 import { followLinkName, linkedParents, placeWithin } from './bundle-place'
 import { interfaceLinkMisses } from './links'
@@ -14,6 +14,12 @@ export interface ExternalRecordInput {
   type: string
   /** Its readers' folder (the mapping's visible_to_folder); on create only. */
   folder: string | null
+  /**
+   * The audience the plugin's records are in now (records.md "Audiences"); null = none. Read by the caller in the
+   * very transaction that calls `apply`, so a record written while it is being chosen is never left out. An
+   * existing record that has none yet takes it.
+   */
+  audience: RecordAudience | null
   /** The outside title, when the mapping reads one. */
   title: string | null
   /** Server fields as the outside system has them now (only those the mapping reads). */
@@ -115,10 +121,10 @@ export function createExternalRecordWriter(deps: Pick<RecordEngineDeps, 'company
           typeVersion: def.version, reversesVersion: null, proposedBy: null, conversationId: actor.conversationId, receipt: input.receipt,
           runId: 'runId' in actor && actor.kind === 'ai' ? actor.runId ?? null : null,
         }
-        const newLinks = linkRows(id, { id, type: def.name, scopeId: null, path: null, folder: input.folder, personalOwner: null, members: null, audience: null })
+        const newLinks = linkRows(id, { id, type: def.name, scopeId: null, path: null, folder: input.folder, personalOwner: null, members: null, audience: input.audience })
         deps.transactions.run(() => {
           records.upsert({
-            id, type: def.name, typeVersion: def.version, scopeId: null, path: null, folder: input.folder, personalOwner: null, members: null, audience: null,
+            id, type: def.name, typeVersion: def.version, scopeId: null, path: null, folder: input.folder, personalOwner: null, members: null, audience: input.audience,
             title: title || def.label, summary: '', createdAt: at, updatedAt: at, removedAt: null,
           })
           records.replaceLinks(id, newLinks)
@@ -129,8 +135,10 @@ export function createExternalRecordWriter(deps: Pick<RecordEngineDeps, 'company
         return { ok: true, recordId: id, version: 1, created: true, changed: true, entry, problems }
       }
 
-      const row = records.byIds([input.recordId])[0]
-      if (!row || row.removedAt !== null) return { ok: false, reason: 'not-found' }
+      const stored = records.byIds([input.recordId])[0]
+      if (!stored || stored.removedAt !== null) return { ok: false, reason: 'not-found' }
+      if (input.audience && !stored.audience) records.giveAudience(stored.id, input.audience.id, null)
+      const row = { ...stored, audience: stored.audience ?? input.audience }
       const s = records.states([row.id])[0]
       let now: Record<string, LedgerValue> = {}
       try { now = s ? JSON.parse(s.fields) as Record<string, LedgerValue> : {} } catch { now = {} }

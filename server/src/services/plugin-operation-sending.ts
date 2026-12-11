@@ -19,14 +19,15 @@ import {
   type OperationActor, type PluginOperationDeps, type RunAnswer,
 } from './plugin-operation-common'
 import { actorOf, receiptFor, type OperationRecords } from './plugin-operation-records'
+import { pluginAudience } from './plugin-audience'
 import type { ActivePlugin } from './plugins'
 import type { ExternalRecordWriter } from './record-engine'
 
 export function createOperationSending(
-  deps: Pick<PluginOperationDeps, 'companyData' | 'clock' | 'plugins' | 'connector' | 'writer' | 'importer' | 'wire'>
+  deps: Pick<PluginOperationDeps, 'companyData' | 'transactions' | 'clock' | 'plugins' | 'connector' | 'writer' | 'importer' | 'wire'>
     & Pick<OperationChecks, 'valuesOf'> & Pick<OperationRecords, 'newRow' | 'answerFor'>,
 ) {
-  const { companyData, clock, plugins, connector, writer, importer, wire } = deps
+  const { companyData, transactions, clock, plugins, connector, writer, importer, wire } = deps
 
   /** GET the outside object's properties the mapping reads (and those written). */
   async function readOutside(companyId: string, plugin: ActivePlugin, object: string, externalId: string, extra: string[], precheck: () => Promise<string | null>) {
@@ -68,6 +69,7 @@ export function createOperationSending(
     const current = deps.valuesOf(member.companyId, recordId)
     const applied = writer.apply(member.companyId, {
       recordId, type: plugin.manifest.objects[op.object].recordType as string, folder: null, title: null,
+      audience: pluginAudience(companyData.forCompany(member.companyId), plugin.pluginId),
       fields: acbFields as Record<string, LedgerValue>, links: {}, action: ledger.action, source: plugin.pluginId, note: ledger.note, decision: ledger.decision,
       expectedVersion: current.version,
       actor: { ...actorOf(op, actor.kind === 'human' ? actor.proposedBy ?? null : null), source: actor.kind === 'ai' ? actor.source ?? null : null },
@@ -120,23 +122,28 @@ export function createOperationSending(
     const title = typeof asked.title === 'string' ? asked.title : ''
     const summary = `${label}：「${title}」${typeof asked.at === 'string' ? `（${asked.at}）` : ''}`
     const common = {
+      audience: pluginAudience(companyData.forCompany(companyId), plugin.pluginId),
       links: {}, action: `${plugin.pluginId}.${op.operation}`, source: plugin.pluginId, note: how.note ?? summary, decision: how.decision === true,
       actor: actorOf(op, how.proposedBy ?? null), receipt: receiptFor(plugin, op, externalId, null),
     }
     let applied: ReturnType<ExternalRecordWriter['apply']>
     if (declared?.createsRecord) {
       const fields = stripTitle(externalToAcb({ manifest: plugin.manifest, types: plugin.types }, plugin.mapping, op.object, written).values)
-      applied = writer.apply(companyId, {
-        ...common, recordId: null, type: plugin.manifest.objects[op.object].recordType as string,
-        folder: plugin.mapping.objects[op.object]?.visibleToFolder ?? null, title, fields: fields as Record<string, LedgerValue>,
-      })
-      if (applied.ok) {
-        repo.saveLink({
-          pluginId: plugin.pluginId, connectionId: op.connectionId, accountId: op.accountId, object: op.object, externalId,
-          recordId: applied.recordId, externalUpdatedAt: null, seenAt: clock.now(),
+      // One transaction: the record in the audience in force now, its link, and the operation naming it.
+      applied = transactions.run(() => {
+        const made = writer.apply(companyId, {
+          ...common, recordId: null, type: plugin.manifest.objects[op.object].recordType as string,
+          folder: plugin.mapping.objects[op.object]?.visibleToFolder ?? null, title, fields: fields as Record<string, LedgerValue>,
         })
-        repo.updateOperation(op.id, { recordId: applied.recordId }, clock.now())
-      }
+        if (made.ok) {
+          repo.saveLink({
+            pluginId: plugin.pluginId, connectionId: op.connectionId, accountId: op.accountId, object: op.object, externalId,
+            recordId: made.recordId, externalUpdatedAt: null, seenAt: clock.now(),
+          })
+          repo.updateOperation(op.id, { recordId: made.recordId }, clock.now())
+        }
+        return made
+      })
     } else {
       const target = declared?.attachTo ? plugin.manifest.objects[declared.attachTo]?.recordType : null
       applied = op.recordId && target

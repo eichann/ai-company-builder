@@ -12,10 +12,10 @@ import { RECORD_NOT_FOUND, RECORDS_DISABLED } from '../records'
 import type { EngineContext } from './context'
 import { AUDIENCE_DECIDED, inheritedAudience } from './audience'
 import { listLedgerValue, listSubjects } from './members'
-import { listedUserIds, onList, recordReader } from '../record-access'
+import { inAudience, listedUserIds, onList, recordReader } from '../record-access'
 import { FULL_ACCESS_ROLES } from '../../../shared/core/permissions'
 import type { RecordSetSubject } from '../../ports/records'
-import { ASSIGNEE_CANNOT_READ, OWNER_CANNOT_READ, REVIEWER_CANNOT_READ, bad, conflict } from './refusals'
+import { ASSIGNEE_CANNOT_READ, OWNER_CANNOT_READ, REVIEWER_CANNOT_READ, bad, conflict, outsideTypeAudience } from './refusals'
 import type { ActorInput } from './types'
 import { NOTE_MAX, provenance } from './values'
 import type { TypeDefinition } from '../../../shared/core/record-types'
@@ -150,7 +150,9 @@ export function sharing(ctx: EngineContext) {
       // A members-only record's assignee / reviewer may be someone other than the member sharing it:
       // they must still read it in its new place (as on create; the place is never named).
       // What it was made from has an audience (its まとまり, its meeting): shared, it takes it — never wider than them.
-      const audience = inheritedAudience(records, def, records.linksFrom([row.id]), { folder, personalOwner: null, members: null, audience: null })
+      const own = deps.typeAudience?.(member.companyId, row.type) ?? null
+      if (!inAudience(own, member)) return outsideTypeAudience(def.label)
+      const audience = inheritedAudience(records, def, records.linksFrom([row.id]), { folder, personalOwner: null, members: null, audience: own })
       if (audience === 'refused') return bad(followWords(row.type, SHARE_WIDER_THAN_BUNDLE).error, SHARE_WIDER_THAN_BUNDLE.code)
       const place = { id: row.id, type: row.type, scopeId: null, path: null, folder, personalOwner: null, members: null, audience }
       if (typeof current.fields.assignee === 'string' && !canRead(member.companyId, current.fields.assignee, place)) {

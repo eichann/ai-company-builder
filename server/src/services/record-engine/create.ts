@@ -16,7 +16,7 @@ import { DEFAULT_TASK_SETTINGS, replyTarget } from '../../../shared/core/task-se
 import { applyAcceptance } from './acceptance'
 import type { EngineContext } from './context'
 import { interfaceLinkMisses, interfaceLinkRefusal } from './links'
-import { AI_ASKS_BY_CARD, ASSIGNEE_CANNOT_READ, OWNER_CANNOT_READ, REVIEWER_CANNOT_READ, bad, FILE_NOT_LINKABLE, fileLinksUnavailable, FOLDER_NOT_PLACEABLE, featureOffRefusal, LINK_TARGET_NOT_FOUND, PLACE_REQUIRED, AI_PLACE_REQUIRED, runFenceRefusal, TYPE_CREATED_BY_SERVICE } from './refusals'
+import { AI_ASKS_BY_CARD, ASSIGNEE_CANNOT_READ, outsideTypeAudience, OWNER_CANNOT_READ, REVIEWER_CANNOT_READ, bad, FILE_NOT_LINKABLE, fileLinksUnavailable, FOLDER_NOT_PLACEABLE, featureOffRefusal, LINK_TARGET_NOT_FOUND, PLACE_REQUIRED, AI_PLACE_REQUIRED, runFenceRefusal, TYPE_CREATED_BY_SERVICE } from './refusals'
 import type { ActorInput } from './types'
 import { checkValue, provenance } from './values'
 import { MEETING_OUTPUT_KEY_MAX } from '../../../shared/core/meeting-outputs'
@@ -24,6 +24,7 @@ import { slotQuote } from '../../../shared/core/source-slot-candidates'
 import { decideSlot, similarInSlot, slotScope } from '../source-slot-candidates'
 import { meetingFolder, meetingMembers, membersList, withNamedPeople } from './members'
 import { inheritedAudience } from './audience'
+import { inAudience } from '../record-access'
 import { placeOfRow } from './service-writer'
 import { coreStepCreateTypes } from '../../../shared/core/ai-runs'
 import { defaultBundleFolder } from '../../../shared/core/bundle-place'
@@ -395,6 +396,12 @@ export function creating(ctx: EngineContext) {
       // An audience (records.md "Audiences") its parent or meeting has is taken, whatever place is given: it only narrows.
       const sourced = inheritedAudience(records, def, links, { folder, personalOwner, members, memberSets, audience: null })
       if (sourced === 'refused') return bad(followWords(def.name, WIDER_THAN_BUNDLE).error, WIDER_THAN_BUNDLE.code)
+      // And the one its type is in (some types' records are only some members' to see): never two. Nothing here awaits,
+      // so it is the one in force at the write below.
+      const ofType = deps.typeAudience?.(member.companyId, def.name) ?? null
+      if (!inAudience(ofType, member)) return outsideTypeAudience(def.label)
+      if (ofType && sourced && ofType.id !== sourced.id) return bad(followWords(def.name, WIDER_THAN_BUNDLE).error, WIDER_THAN_BUNDLE.code)
+      const ruled = sourced ?? ofType
       // A place came from what it links (a parent, a meeting): not "nothing given" (below).
       let inheritedPlace = false
       if (followLinkName(def) !== null && personalOwner === null) {
@@ -408,7 +415,7 @@ export function creating(ctx: EngineContext) {
           inheritedPlace = true
         } else if (bundle) {
           const scopes = companyData.forCompany(member.companyId).scopes.listWithRules()
-          const task = { id: '', type: def.name, scopeId: null, path: null, folder, personalOwner, members, memberSets, audience: sourced }
+          const task = { id: '', type: def.name, scopeId: null, path: null, folder, personalOwner, members, memberSets, audience: ruled }
           if (!placeWithin(member.companyId, scopes, id => deps.roleOf(member.companyId, id), task, bundle)) {
             const r = followWords(def.name, WIDER_THAN_BUNDLE)
             return bad(r.error, r.code)
@@ -440,7 +447,7 @@ export function creating(ctx: EngineContext) {
         }
       }
       // Owner-only in the end (the AI's default, an owner-only meeting): its owner's alone, outside any audience.
-      const audience = personalOwner === null ? sourced : null
+      const audience = personalOwner === null ? ruled : null
       const place = { id: '', type: def.name, scopeId: null, path: null, folder, personalOwner, members, memberSets, audience }
       if (typeof fields.assignee === 'string' && !canRead(member.companyId, fields.assignee, place)) {
         return bad(ASSIGNEE_CANNOT_READ, 'ASSIGNEE_CANNOT_READ')

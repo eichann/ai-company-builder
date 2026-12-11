@@ -3,6 +3,7 @@ import type { ActionVia } from '../../../shared/core/record-types'
 import type { Clock, IdGenerator } from '../../ports/clock'
 import type { CompanyDataSource } from '../../ports/company-data'
 import type { TokenDigest } from '../../ports/key-broker'
+import type { RecordAudience } from '../../ports/records'
 import type { RecordFileWriter } from '../../ports/record-files'
 import type { Transactions } from '../../ports/transactions'
 import type { Member } from '../access'
@@ -115,6 +116,11 @@ export interface RecordEngineDeps {
    * or a lease that ran out during the request's awaits writes nothing. Absent → not asked.
    */
   runFence?: (member: Member, run: { id: string; generation: number }) => Refusal | null
+  /**
+   * The audience (範囲, records.md "Audiences") every record of this type is in now, whoever decides it — the engine
+   * is not told who; null = none. Asked in the write itself. Absent → none.
+   */
+  typeAudience?: (companyId: string, type: string) => RecordAudience | null
   /**
    * 全社 is a choice (records.md "全社 is a choice"): must a create now say where it goes? True once
    * every active member's app names 全社 explicitly (`place: 'company'`, lib/client-version.ts

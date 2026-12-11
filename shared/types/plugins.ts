@@ -457,6 +457,34 @@ export interface PluginRolesView {
   history: Array<{ role: string; bundleId: string | null; action: 'assign' | 'override' | 'clear-override'; userIds: string[]; at: string; by: string }>
 }
 
+/** One choice of 「見られる人」: the whole company (id ''), a department, a group or a person. */
+export interface PluginAudienceSubject {
+  type: 'everyone' | 'department' | 'group' | 'user'
+  id: string
+}
+
+/** GET / PUT …/plugins/:pluginId/audience (owner/admin): who sees a business plugin's records. */
+export interface PluginAudienceView {
+  /** False until someone chooses: the records' folder alone decides. */
+  chosen: boolean
+  /** Goes back in the PUT: 0 until chosen. */
+  revision: number
+  /** Empty although chosen: what it named is gone, owners and admins alone see them. */
+  subjects: PluginAudienceSubject[]
+  /** The records it decides that the asker may read: the plugin's, and what was made from them. */
+  records: number
+  /** People it names who still do not see the records, as they cannot read these folders. Never owners or admins. */
+  cannotReadFolder: Array<{ userId: string; folders: string[] }>
+}
+
+/** POST …/plugins/:pluginId/audience/preview { subjects }: what saving it would do. */
+export interface PluginAudiencePreview {
+  records: number
+  /** Who would see records they do not see now, and how many records someone would newly see. */
+  gained: { userIds: string[]; records: number }
+  cannotReadFolder: PluginAudienceView['cannotReadFolder']
+}
+
 /** GET …/plugins/:pluginId/package/:version (any member, a listed version only): the package's files. */
 export interface PluginPackageDownload {
   id: string

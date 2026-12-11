@@ -204,6 +204,9 @@ export interface RecordAudienceSubject {
   memberIds?: readonly string[]
 }
 
+/** One subject of an audience as it is stored. */
+export type AudienceSubjectRef = Pick<RecordAudienceSubject, 'type' | 'id'>
+
 /** A group or a department on a members-only list (records.md "Members-only records"). */
 export interface RecordSetSubject {
   type: 'group' | 'department'
@@ -287,8 +290,19 @@ export interface RecordRepository {
    * An audience (records.md "Audiences") is kept.
    */
   setPlace(id: string, place: { folder: string | null; personalOwner: string | null }, at: string): void
-  /** Give a record that has no audience one; another than its own throws (never dropped or swapped). Its place is kept. */
-  giveAudience(id: string, audienceId: string, at: string): void
+  /**
+   * Give a record that has no audience one; another than its own throws (never dropped or swapped). Its place is
+   * kept. `at` null: nothing happened to the record itself (a setting reached it), so when it last changed is kept.
+   */
+  giveAudience(id: string, audienceId: string, at: string | null): void
+  /** An audience of the company with who is in it now; null when there is none of that id. */
+  audience(id: string): RecordAudience | null
+  /** A new audience of these people (its id is the caller's, unused). */
+  createAudience(id: string, subjects: readonly AudienceSubjectRef[], at: string, by: string): void
+  /** Replace who an audience names (kept rows keep added_at / added_by): every record in it follows at once. */
+  setAudienceSubjects(id: string, subjects: readonly AudienceSubjectRef[], at: string, by: string): void
+  /** These subjects with who is in them now — what an audience of them would be, before it is saved. */
+  resolveAudience(id: string, subjects: readonly AudienceSubjectRef[]): RecordAudience
   /**
    * Add readers to a members-only record (「招待する」, records.md "Members-only records"); a member
    * already listed is kept as is. Returns the ids newly added. Throws for a record that is not

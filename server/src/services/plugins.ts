@@ -170,21 +170,27 @@ export function createPluginService(deps: PluginServiceDeps) {
     return out
   }
 
+  /** The folders a business plugin's mapping puts its records in (`visible_to_folder`), each once. */
+  function mappingFolders(companyId: string, pluginId: string, mappingVersion: number): string[] {
+    const text = mappingVersion > 0 ? companyData.forCompany(companyId).plugins.mapping(pluginId, mappingVersion)?.text ?? null : null
+    const yaml = text ? parseYamlLite(text) : null
+    if (!yaml?.ok || !isYamlMap(yaml.value)) return []
+    const folders = new Set<string>()
+    for (const [name, o] of Object.entries(yaml.value)) {
+      if (MAPPING_SECTIONS.includes(name) || !isYamlMap(o) || typeof o.visible_to_folder !== 'string') continue
+      const path = normalizeRepoPath(o.visible_to_folder)
+      if (path) folders.add(path)
+    }
+    return [...folders]
+  }
+
   /**
    * The departments a business plugin is used in (管理画面の見直し 2-4): the departments whose
    * folders hold its mapping's `visible_to_folder`s. Empty when the mapping names none.
    */
   function businessDepartmentIds(companyId: string, pluginId: string, mappingVersion: number): string[] {
     const handle = companyData.forCompany(companyId)
-    const text = mappingVersion > 0 ? handle.plugins.mapping(pluginId, mappingVersion)?.text ?? null : null
-    const yaml = text ? parseYamlLite(text) : null
-    if (!yaml?.ok || !isYamlMap(yaml.value)) return []
-    const roots = new Set<string>()
-    for (const [name, o] of Object.entries(yaml.value)) {
-      if (MAPPING_SECTIONS.includes(name) || !isYamlMap(o) || typeof o.visible_to_folder !== 'string') continue
-      const path = normalizeRepoPath(o.visible_to_folder)
-      if (path) roots.add(path.split('/')[0].normalize('NFC'))
-    }
+    const roots = new Set(mappingFolders(companyId, pluginId, mappingVersion).map(p => p.split('/')[0].normalize('NFC')))
     return handle.departments.list().filter(d => roots.has(d.folder.normalize('NFC'))).map(d => d.id)
   }
 
@@ -483,6 +489,23 @@ export function createPluginService(deps: PluginServiceDeps) {
       const row = companyData.forCompany(member.companyId).plugins.mapping(pluginId, body.version as number)
       if (!row) return refuse('not-found', 'この版の読み替え表はありません', { code: 'MAPPING_VERSION_NOT_FOUND' })
       return saveVersion(member, pluginId, row.text, 'restore', { from: row.version }, acks)
+    },
+
+    /** A company's install as the business plugin it is, with its record folders now; a refusal otherwise (`plugin-audience.ts`). */
+    businessPlugin(companyId: string, pluginId: string): Outcome<{ folders: string[]; types: string[] }> {
+      if (!known(companyId, pluginId)) return notFound()
+      const install = companyData.forCompany(companyId).plugins.install(pluginId)
+      if (!install) return refuse('conflict', '先にプラグインを入れてください', { code: 'NOT_INSTALLED' })
+      if (!isBusinessInstall(companyId, install)) return refuse('conflict', NOT_A_BUSINESS.error, { code: NOT_A_BUSINESS.code })
+      return ok({ folders: mappingFolders(companyId, pluginId, install.mappingVersion), types: shelf.find(companyId, pluginId, install.version)?.pkg.manifest.types ?? [] })
+    },
+
+    /** The installed business plugin a type is of, on or off; null when none on the shelf declares it. One type has one owner. */
+    typeOwner(companyId: string, type: string): string | null {
+      return companyData.forCompany(companyId).plugins.installs().find(i => {
+        const manifest = shelf.find(companyId, i.pluginId, i.version)?.pkg.manifest
+        return manifest?.role === 'business' && manifest.types.includes(type)
+      })?.pluginId ?? null
     },
 
     outsideLabel,
