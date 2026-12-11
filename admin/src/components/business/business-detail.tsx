@@ -10,11 +10,12 @@ import { toast } from 'sonner'
 import { ArrowsClockwise } from '@phosphor-icons/react'
 
 import { ConfirmDialog } from '@/components/app/confirm-dialog'
-import { ErrorState } from '@/components/app/states'
+import { ErrorState, ListSkeleton } from '@/components/app/states'
 import { AcknowledgeDialog, ImportReportView, MappingEditor, type AckRequest } from '@/components/business/mapping-editor'
 import { RolesSection } from '@/components/business/roles'
 import { StepRunsSection } from '@/components/business/step-runs'
 import { StepSkillsSection } from '@/components/business/step-skills'
+import { AudienceFields, AudienceSection, audienceKey, isChosen, keepsRecords, subjectsOf, useReaderLookups } from '@/components/business/business-audience'
 import { BusinessOverview } from '@/components/business/business-overview'
 import { BusinessWorksSection } from '@/components/outside/business-works'
 import { PluginHistory, StatusBadge, explain, labelOf, packageOf } from '@/components/plugins/plugin-parts'
@@ -25,6 +26,7 @@ import { Callout } from '@/components/ui/callout'
 import { ApiError, pluginsApi, type ImportReport, type Member, type PluginListItem, type PluginPackageView } from '@/lib/api'
 import { useCompany } from '@/lib/company-context'
 import { CONNECTOR_PROBLEMS, IMPORT_STATUS_TEXT, PROBLEM_TEXT, connectionLineTone, connectionStopped } from '@/lib/integrations'
+import type { ReadersDraft } from '@/lib/place-readers'
 import { useQuery } from '@/lib/use-query'
 import { everyWords } from '@/lib/integrations'
 
@@ -72,11 +74,12 @@ export function ConnectionStatus({ item, pkg }: { item: PluginListItem; pkg: Plu
 
 type Change = AckRequest['change']
 
-/** The tabs of a business's page (`?tab=`); 仕事 for one using a connector (its works from outside events), 読み替え表 only for a use with records. */
-export function businessTabs(mapped: boolean, works = false): DetailTab[] {
+/** The tabs of a business's page (`?tab=`); 仕事 for one using a connector (its works from outside events), 見られる人 for one in use that keeps records, 読み替え表 only for a use with records. */
+export function businessTabs(mapped: boolean, works = false, people = false): DetailTab[] {
   return [
     { key: 'overview', label: '概要' },
     ...(works ? [{ key: 'work', label: '仕事' }] : []),
+    ...(people ? [{ key: 'people', label: '見られる人' }] : []),
     { key: 'roles', label: '役割' },
     { key: 'steps', label: '手順' },
     ...(mapped ? [{ key: 'mapping', label: '読み替え表' }] : []),
@@ -113,10 +116,15 @@ export function BusinessDetail({ item, connector, nameOf, onChanged, members }: 
   const [version, setVersion] = useState<string>(install?.version ?? latest?.version ?? '')
   // 仕事: a kind of work an event starts, as the version declares it (an older server does not say: shown when it uses a connector).
   const startsWorks = uses !== null && (pkg?.works === undefined || pkg.works.some((w) => w.startOn.length > 0))
-  const tabs = businessTabs(mapped && !!install, startsWorks)
+  const tabs = businessTabs(mapped && !!install, startsWorks, audienceKey(companyId, current) !== null)
   const tab = useTab(tabs)
   const base = `/companies/${encodeURIComponent(companyId)}`
   const connectorHref = uses ? `${base}/integrations/${encodeURIComponent(uses.id)}` : ''
+
+  // Starting a business that keeps records: who sees them is chosen first, never quietly the whole company.
+  const choosing = !install && keepsRecords(current)
+  const [audience, setAudience] = useState<ReadersDraft | null>(null)
+  const readers = useReaderLookups(choosing)
 
   /** Run a change whose answer is the whole detail. Resolves whether it was saved. */
   const run = async (label: string, fn: Change, acknowledgeAuto: string[] = []): Promise<boolean> => {
@@ -159,12 +167,22 @@ export function BusinessDetail({ item, connector, nameOf, onChanged, members }: 
     }
   }
 
+  const start = () => run('使い始めました', async () => {
+    const started = await pluginsApi.install(companyId, item.id, version, null)
+    // The server takes the choice once the business is in use. One that fails here is said, and the page keeps asking.
+    if (choosing && isChosen(audience)) {
+      await pluginsApi.saveAudience(companyId, item.id, subjectsOf(audience), 0).catch((err: unknown) =>
+        toast.error('見られる人を保存できませんでした。いまは全社に見えています。「見られる人」で選び直してください', { description: explain(err) }))
+    }
+    return started
+  })
+
   const versionCard = (
     <SettingsCard title="使う版"
       footer={<>
         <span className="text-small text-muted-foreground">{install ? `最後に変えた人：${nameOf(install.updatedBy)}（${formatDateTime(install.updatedAt)}）` : 'まだ使っていません'}</span>
-        <Button size="sm" disabled={busy || !version}
-          onClick={() => run(install ? '版を保存しました' : '使い始めました', () => pluginsApi.install(companyId, item.id, version, null))}>
+        <Button size="sm" disabled={busy || !version || (choosing && !isChosen(audience))}
+          onClick={() => install ? run('版を保存しました', () => pluginsApi.install(companyId, item.id, version, null)) : start()}>
           {install ? '保存' : '使い始める'}
         </Button>
       </>}>
@@ -175,6 +193,16 @@ export function BusinessDetail({ item, connector, nameOf, onChanged, members }: 
           ))}
         </select>
       </SettingRow>
+      {choosing && (
+        <div>
+          <div className="px-5 pt-4">
+            <div className="text-body font-medium">見られる人</div>
+            <p className="text-small text-muted-foreground">この業務の記録を見られる人を選ぶと、使い始められます。あとから変えられます。</p>
+          </div>
+          {readers.lookups ? <AudienceFields draft={audience} lookups={readers.lookups} onChange={setAudience} />
+            : readers.error ? <ErrorState error={readers.error} onRetry={readers.reload} /> : <ListSkeleton rows={3} />}
+        </div>
+      )}
     </SettingsCard>
   )
 
@@ -214,6 +242,8 @@ export function BusinessDetail({ item, connector, nameOf, onChanged, members }: 
       )}
 
       {tab === 'work' && (install ? <BusinessWorksSection pluginId={item.id} declared={pkg?.works} members={members} /> : <NotYet />)}
+
+      {tab === 'people' && <AudienceSection business={current} nameOf={nameOf} onChanged={detail.reload} />}
 
       {tab === 'roles' && (install ? <RolesSection pluginId={item.id} members={members} nameOf={nameOf} /> : <NotYet />)}
 

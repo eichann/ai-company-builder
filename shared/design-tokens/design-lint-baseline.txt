@@ -43,7 +43,7 @@ admin/src/components/departments/department-form-dialog.tsx arbitrary-value=2 co
 admin/src/components/departments/department-members-dialog.tsx arbitrary-value=1 radius-scale=1 type-scale=8
 admin/src/components/departments/managers-dialog.tsx type-scale=1
 admin/src/components/departments/member-checklist.tsx arbitrary-value=1 type-scale=2
-admin/src/components/departments/place-readers-dialog.tsx color-opacity=1 type-scale=16
+admin/src/components/departments/place-readers-dialog.tsx color-opacity=1 type-scale=14
 admin/src/components/folders/folder-tabs.tsx arbitrary-value=1 color-opacity=1 type-scale=1
 admin/src/components/folders/permissions-view.tsx arbitrary-value=4 color-opacity=6 radius-scale=2 type-scale=8
 admin/src/components/folders/private-folders-view.tsx color-opacity=1 type-scale=7

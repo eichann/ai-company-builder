@@ -1,21 +1,19 @@
 'use client'
 
 import { useMemo, useState } from 'react'
-import Link from 'next/link'
 import { toast } from 'sonner'
-import { ArrowLeft, Check, Eye, Plus } from '@phosphor-icons/react'
+import { ArrowLeft, Eye, Plus } from '@phosphor-icons/react'
 
 import { RadioCard } from '@/components/app/radio-card'
+import { GroupsHint, OWNERS_ALWAYS_READ, ReaderPicker, readerLabel, type ReaderLookups } from '@/components/permissions/reader-picker'
 import { inheritedFor } from '@/components/permissions/scope-editor'
 import { Button } from '@/components/ui/button'
-import { Command, CommandEmpty, CommandGroup, CommandInput, CommandItem, CommandList } from '@/components/ui/command'
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { groupsApi, permissionsApi, type Department, type Member, type MemberGroup, type PermissionRule, type PermissionScope } from '@/lib/api'
 import { describeError } from '@/lib/errors'
 import { useCompany } from '@/lib/company-context'
-import { isAdminRole } from '@/lib/format'
 import {
   parsePlaceName,
   placeName,
@@ -28,10 +26,6 @@ import {
 } from '@/lib/place-readers'
 import { isSameOrAncestorPath } from '@/lib/scope-paths'
 import { useQuery } from '@/lib/use-query'
-import { cn } from '@/lib/utils'
-
-/** Said wherever readers are chosen (owners and admins are never chosen: they always read). */
-export const OWNERS_ALWAYS_READ = 'オーナーと管理者は、選ばなくてもいつでもすべてを見られます。'
 
 /** What the dialog says a place's 見られる人 are for (plain words: no 権限・スコープ). */
 export const READERS_INTRO =
@@ -40,29 +34,8 @@ export const READERS_INTRO =
 /** Shown to a department manager: who reads is chosen by owners and admins. */
 export const READERS_READ_ONLY_NOTE = '見られる人を決められるのはオーナーと管理者だけです。部署の管理役は確認だけできます。'
 
-interface Lookups {
-  members: Member[]
-  departments: Department[]
-  groups: MemberGroup[]
-  /** The server's label of each subject in the rules read (a manager gets no group list). */
-  labels: Map<string, string>
-}
-
-function readerLabel(r: Reader, l: Lookups): string {
-  if (r.subjectType === 'department') {
-    const name = l.departments.find((d) => d.id === r.subjectId)?.name
-    return name ? `${name}に所属する人` : l.labels.get(readerKey(r)) ?? '（削除された部署）'
-  }
-  if (r.subjectType === 'group') {
-    const name = l.groups.find((g) => g.id === r.subjectId)?.name
-    return name ? `${name}の人` : l.labels.get(readerKey(r)) ?? '（削除されたまとまり）'
-  }
-  const m = l.members.find((x) => x.userId === r.subjectId)
-  return m ? m.name || m.email || '名前未設定' : l.labels.get(readerKey(r)) ?? 'もういない人'
-}
-
 /** One line for a choice: 「全員」「部署と同じ」 or the chosen readers. */
-export function readersSummary(draft: ReadersDraft, department: boolean, l: Lookups): string {
+export function readersSummary(draft: ReadersDraft, department: boolean, l: ReaderLookups): string {
   if (draft.mode === 'everyone') return department ? '全員' : '部署と同じ'
   if (draft.readers.length === 0) return 'オーナーと管理者だけ'
   return draft.readers.map((r) => readerLabel(r, l)).join('、')
@@ -79,7 +52,7 @@ export function useDepartmentReaders(companyId: string, members: Member[] | unde
   const permissions = useQuery(shown ? `permissions:${companyId}` : null, () => permissionsApi.get(companyId))
   const groups = useQuery(!hasCompanyFolder && isAdmin ? `groups:${companyId}` : null, () => groupsApi.list(companyId))
   const scopes = permissions.data?.scopes ?? []
-  const lookups: Lookups = {
+  const lookups: ReaderLookups = {
     members: members ?? [],
     departments: departments ?? [],
     groups: groups.data?.groups ?? [],
@@ -178,7 +151,7 @@ function PlaceReaders({
   // null: the department and the list of places inside it; a path: that place being chosen for.
   const [editing, setEditing] = useState<string | null>(null)
   const [newName, setNewName] = useState('')
-  const lookups = useMemo((): Lookups => {
+  const lookups = useMemo((): ReaderLookups => {
     const labels = new Map<string, string>()
     for (const s of scopes) for (const r of s.rules) labels.set(readerKey(r), r.subjectLabel)
     return { members, departments, groups, labels }
@@ -328,7 +301,7 @@ function ReadersEditor({
   departmentRestricted: boolean
   own: readonly PermissionRule[]
   inherited: readonly PermissionRule[]
-  lookups: Lookups
+  lookups: ReaderLookups
   onBack: () => void
   onSaved: () => void
 }) {
@@ -338,7 +311,6 @@ function ReadersEditor({
   const [draft, setDraft] = useState<ReadersDraft>(() => (isNew ? { mode: 'chosen', readers: [] } : saved))
   const [busy, setBusy] = useState(false)
   const dirty = isNew ? draft.mode === 'chosen' : !sameReaders(draft, saved)
-  const chosen = new Set(draft.readers.map(readerKey))
   const toggle = (r: Reader) =>
     setDraft((d) => ({
       mode: 'chosen',
@@ -356,32 +328,6 @@ function ReadersEditor({
     } finally {
       setBusy(false)
     }
-  }
-
-  const people = lookups.members.filter((m) => !isAdminRole(m.role))
-  const option = (r: Reader, label: string, detail?: string) => {
-    const on = chosen.has(readerKey(r))
-    return (
-      <CommandItem
-        key={readerKey(r)}
-        value={`${label} ${detail ?? ''} ${readerKey(r)}`}
-        onSelect={() => toggle(r)}
-        role="option"
-        aria-selected={on}
-        className="gap-3 py-2"
-      >
-        <span
-          aria-hidden="true"
-          className={cn('flex size-4 items-center justify-center rounded-small border', on ? 'border-primary bg-primary text-primary-foreground' : 'border-input')}
-        >
-          {on && <Check size={12} weight="bold" />}
-        </span>
-        <span className="min-w-0 flex-1">
-          <span className="block truncate">{label}</span>
-          {detail && <span className="block truncate text-xs text-muted-foreground">{detail}</span>}
-        </span>
-      </CommandItem>
-    )
   }
 
   return (
@@ -417,38 +363,14 @@ function ReadersEditor({
         )}
         {draft.mode === 'chosen' && (
           <div className="space-y-2">
-            <Command className="rounded-control border" loop>
-              <CommandInput placeholder="名前・部署・まとまりで絞り込む" />
-              <CommandList className="max-h-64">
-                <CommandEmpty>見つかりません</CommandEmpty>
-                {lookups.departments.length > 0 && (
-                  <CommandGroup heading="部署に所属する人">
-                    {lookups.departments.map((d) => option({ subjectType: 'department', subjectId: d.id }, `${d.name}に所属する人`))}
-                  </CommandGroup>
-                )}
-                {lookups.groups.length > 0 && (
-                  <CommandGroup heading="見える人のまとまり">
-                    {lookups.groups.map((g) => option({ subjectType: 'group', subjectId: g.id }, `${g.name}の人`, `${g.memberIds.length}人`))}
-                  </CommandGroup>
-                )}
-                <CommandGroup heading="人">
-                  {people.map((m) => option({ subjectType: 'user', subjectId: m.userId }, m.name || m.email || '名前未設定', m.email ?? undefined))}
-                </CommandGroup>
-              </CommandList>
-            </Command>
+            <ReaderPicker lookups={lookups} chosen={draft.readers} onToggle={toggle} />
             <p className="text-xs text-muted-foreground">
               {draft.readers.length === 0 ? 'まだだれも選ばれていません。このままだと、オーナーと管理者だけが見られます。' : `選んでいる人：${readersSummary(draft, isDepartment, lookups)}`}
             </p>
             {!isDepartment && departmentRestricted && (
               <p className="text-xs text-muted-foreground">選んだ人のうち、「{departmentName}」を見られる人だけが見られます。</p>
             )}
-            <p className="text-xs text-muted-foreground">
-              メンバーの組み合わせは
-              <Link href={`/companies/${companyId}/groups`} className="underline underline-offset-2">
-                「見える人のまとまり」
-              </Link>
-              で作れます。
-            </p>
+            <GroupsHint companyId={companyId} />
           </div>
         )}
         <p className="text-xs text-muted-foreground">{OWNERS_ALWAYS_READ}</p>

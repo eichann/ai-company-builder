@@ -50,7 +50,7 @@ export function PackageRow({ item, href, line, cells }: { item: PluginListItem; 
 
 /**
  * Each business's setup rows as the list answers tell them (its connector, its key, its switch, its kinds of work): the
- * readers and the roles need the detail and are said on its page (`readScope`, `roles` unknown here).
+ * readers, the roles and who sees the records need the detail and are said on its page (`readScope`, `roles`, `audienceChosen` unknown here).
  */
 export function useListSetup(enabled: boolean) {
   const { companyId } = useCompany()
@@ -59,7 +59,7 @@ export function useListSetup(enabled: boolean) {
   const routes = useQuery(enabled ? `outside-routes:${companyId}` : null, () => outsideApi.routes(companyId))
   const all = list.data?.plugins ?? []
   const rowsOf = (business: PluginListItem): SetupRow[] => setupPath({
-    business, connector: connectorOf(all, business), keys: broker.data?.keys ?? null, readScope: null, roles: null,
+    business, connector: connectorOf(all, business), keys: broker.data?.keys ?? null, readScope: null, roles: null, audienceChosen: null,
     routes: (routes.data?.routes ?? []).filter((r) => r.pluginId === business.id), endpoints: [],
   }).filter((r) => r.id !== 'connector-readers' && r.id !== 'endpoint')
   return { list, broker, rowsOf, ready: !!list.data && !!broker.data }

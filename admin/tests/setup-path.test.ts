@@ -26,7 +26,7 @@ const route = (over: Partial<OutsideWorkRouteView> = {}) => ({
 const facts = (over: Partial<SetupFacts> = {}): SetupFacts => ({
   business: { id: 'care', versions: [businessPkg], install: install() },
   connector: { id: 'portal', versions: [connectorPkg], install: install({ keyId: 'k1' }) },
-  keys: [key()], readScope: { departmentIds: [], userIds: [] }, roles: null, routes: [route()], endpoints: [], ...over,
+  keys: [key()], readScope: { departmentIds: [], userIds: [] }, roles: null, audienceChosen: null, routes: [route()], endpoints: [], ...over,
 })
 const state = (f: SetupFacts) => Object.fromEntries(setupPath(f).map((r) => [r.id, r.state]))
 
@@ -39,6 +39,11 @@ describe('動くまでの準備', () => {
     expect(leftToDo(setupPath(facts()))).toEqual([])
     // The mock's count: not-needed rows apart (読める人, 受け口 of a connector that reads its list).
     expect(progressOf(setupPath(facts()))).toEqual({ done: 7, total: 7 })
+  })
+
+  it('a business whose records everyone sees, as nobody chose: choosing who sees them is next, though everything runs', () => {
+    expect(nextStep(setupPath(facts({ audienceChosen: false })))?.id).toBe('audience')
+    expect(state(facts({ audienceChosen: true })).audience).toBe('done')
   })
 
   it('a connector off with no key: the key row is not done because the problem said only 「off」', () => {
