@@ -398,6 +398,11 @@ const MATRIX: Row[] = [
   // 自分の設定 (受信を読む, AI が自動で進める; tasks.md): any member, their own only.
   r('GET /api/companies/:companyId/me/work-switches', w => ({ path: `${C(w)}/me/work-switches` }), MEMBERS),
   r('PUT /api/companies/:companyId/me/work-switches', w => ({ path: `${C(w)}/me/work-switches`, body: {} }), [400, 400, 400, 400, 404, 401]),
+  // 「使う記録」 (tasks.md "Each member's record switches"): a member's own; the company's 最初の値 by owners and admins only.
+  r('GET /api/companies/:companyId/me/record-switches', w => ({ path: `${C(w)}/me/record-switches` }), MEMBERS),
+  r('PUT /api/companies/:companyId/me/record-switches', w => ({ path: `${C(w)}/me/record-switches`, body: {} }), [400, 400, 400, 400, 404, 401]),
+  r('GET /api/companies/:companyId/record-switch-defaults', w => ({ path: `${C(w)}/record-switch-defaults` }), MEMBERS),
+  r('PUT /api/companies/:companyId/record-switch-defaults', w => ({ path: `${C(w)}/record-switch-defaults`, body: {} }), [400, 400, 403, 403, 404, 401]),
   // 見られる人 (records.md "Who can see it"): any member, only what they read is answered.
   r('POST /api/companies/:companyId/viewers', w => ({ path: `${C(w)}/viewers`, body: 'x' }), [400, 400, 400, 400, 404, 401]),
   r('POST /api/companies/:companyId/viewers/can-open', w => ({ path: `${C(w)}/viewers/can-open`, body: 'x' }), [400, 400, 400, 400, 404, 401]),

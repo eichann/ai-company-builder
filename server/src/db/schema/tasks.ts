@@ -65,6 +65,22 @@ export const taskSchema = `
     );
     CREATE INDEX IF NOT EXISTS idx_member_absences_company_until ON member_absences(company_id, until_day);
 
+    -- 「使う記録」 (shared/core/record-switches.ts), behind the company handle (ports/task-settings.ts): what a member who
+    -- never chose starts with (no row = everything on), and each member's own choices (only what they chose).
+    CREATE TABLE IF NOT EXISTS company_record_switches (
+      company_id TEXT PRIMARY KEY REFERENCES companies(id) ON DELETE CASCADE,
+      defaults TEXT NOT NULL,
+      updated_at TEXT NOT NULL,
+      updated_by TEXT NOT NULL
+    );
+    CREATE TABLE IF NOT EXISTS member_record_switches (
+      company_id TEXT NOT NULL REFERENCES companies(id) ON DELETE CASCADE,
+      user_id TEXT NOT NULL,
+      choices TEXT NOT NULL,
+      updated_at TEXT NOT NULL,
+      PRIMARY KEY (company_id, user_id)
+    );
+
     -- Marks the admin console's home sets by hand (「最初にやること」, server.md "Admin home"):
     -- one row per company and mark (today only \`holidays-checked\`: 会社の休みを確かめた).
     -- Behind the company handle (ports/task-settings.ts).

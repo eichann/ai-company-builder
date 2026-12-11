@@ -321,6 +321,86 @@ describe('only what the member reads', () => {
   })
 })
 
+describe('頼まれごと (`handed`): only for an app that asks', () => {
+  const ask = (userId: string) => service.list(m(userId), { handed: true })
+  const made = (actor: string, kind: 'human' | 'ai' | 'external' = 'human', state = 'todo'): Entry => ({ v: 1, action: 'create', to: state, actor, kind })
+  const rows = (a: DecideListAnswer) => Object.fromEntries(a.items.map(i => [i.recordId, [i.kind, i.detail ?? null]]))
+
+  it('not asked: the very same answer, whatever was handed to her', () => {
+    everyKind()
+    const before = JSON.stringify(list('u-alice'))
+    put('task', 'todo', { assignee: 'u-alice', requested_by: 'u-bob', due: '2026-01-01' }, { entries: [made('u-bob')] })
+    expect(JSON.stringify(list('u-alice'))).toBe(before)
+    expect(JSON.stringify(service.list(m('u-alice'), { handed: false }))).toBe(before)
+  })
+
+  it('her turn in a task someone else, a 定期の仕事 or an AI run made, with its due; not what she or her AI in a conversation made', () => {
+    const bobs = put('task', 'in_progress', { assignee: 'u-alice', requested_by: 'u-bob', due: '2026-12-09' }, { entries: [made('u-bob')] })
+    const job = put('task', 'todo', { assignee: 'u-alice' }, { entries: [made('acb:job', 'external')], place: { owner: 'u-alice' } })
+    const byRun = put('task', 'todo', { assignee: 'u-alice', requested_by: 'u-alice' }, { entries: [made('u-alice', 'ai')] })
+    conn.prepare("UPDATE record_ledger SET run_id = 'run-x' WHERE record_id = ?").run(byRun)
+    // Bob wrote Alice's name as the one asking: still not hers.
+    const named = put('task', 'todo', { assignee: 'u-alice', requested_by: 'u-alice' }, { entries: [made('u-bob')] })
+    // A 案 her own AI proposed, taken up by Bob.
+    const adopted = put('task', 'todo', { assignee: 'u-alice', requested_by: 'u-alice' }, { entries: [made('u-alice', 'ai', 'proposed'), { v: 2, action: 'adopt', from: 'proposed', to: 'todo', actor: 'u-bob' }] })
+    put('task', 'todo', { assignee: 'u-alice', requested_by: 'u-alice' }, { entries: [made('u-alice')] })
+    put('task', 'todo', { assignee: 'u-alice', requested_by: 'u-alice' }, { entries: [made('u-alice', 'ai')] })
+    // Not her turn: waiting for a reply, the AI's turn, done, Bob's.
+    for (const state of ['waiting', 'preparing', 'done', 'proposed']) put('task', state, { assignee: 'u-alice', requested_by: 'u-bob' }, { entries: [made('u-bob')] })
+    put('task', 'todo', { assignee: 'u-bob', requested_by: 'u-carol' }, { entries: [made('u-carol')] })
+    const a = ask('u-alice')
+    expect(rows(a)).toEqual(Object.fromEntries([bobs, job, byRun, named, adopted].map(id => [id, ['asked', 'handed']])))
+    expect(a.items[0]).toMatchObject({ recordId: bobs, due: '2026-12-09' })
+    expect(a.handed).toEqual({ total: 5 })
+  })
+
+  it('one row per record: what is already a decision keeps its kind', () => {
+    const before = rows(list('u-alice'))
+    const ids = everyKind()
+    const plain = rows(list('u-alice'))
+    expect(before).toEqual({})
+    const asked = ask('u-alice')
+    expect(new Set(asked.items.map(i => i.key)).size).toBe(asked.items.length)
+    for (const [id, kind] of Object.entries(plain)) expect(rows(asked)[id], id).toEqual(kind)
+    expect(rows(asked)[ids.prepared]).toEqual(['came_back', null])
+  })
+
+  it('unreadable ones change nothing: not items, not the counts, not the order', () => {
+    put('task', 'todo', { assignee: 'u-alice', requested_by: 'u-bob' }, { entries: [made('u-bob')] })
+    const before = strip(ask('u-alice'))
+    expect(before.total).toBe(1)
+    const hidden = [{ owner: 'u-bob' }, { members: ['u-bob'] }, { scope: 'hr' as const }]
+    for (const place of hidden) put('task', 'todo', { assignee: 'u-alice', requested_by: 'u-bob', due: '2026-01-01' }, { place, hidden: true, entries: [made('u-bob')] })
+    expect(strip(ask('u-alice'))).toEqual(before)
+  })
+
+  it('who covers for someone sees what was handed to them; what either of the two made is not', () => {
+    const id = put('task', 'todo', { assignee: 'u-bob', requested_by: 'u-carol' }, { entries: [made('u-carol')] })
+    put('task', 'todo', { assignee: 'u-bob', requested_by: 'u-bob' }, { entries: [made('u-bob')] })
+    put('task', 'todo', { assignee: 'u-bob', requested_by: 'u-alice' }, { entries: [made('u-alice')] })
+    expect(ask('u-alice').items).toEqual([])
+    covers['u-alice'] = ['u-bob']
+    expect(ask('u-alice').items).toMatchObject([{ recordId: id, detail: 'handed', actingFor: 'u-bob' }])
+  })
+
+  it('more than the cap: said so, and never at the cost of another decision', () => {
+    for (let i = 0; i < DECIDE_MAX + 5; i++) put('task', 'todo', { assignee: 'u-alice', requested_by: 'u-bob', due: '2026-01-01' }, { entries: [made('u-bob')] })
+    const decision = put('approval', 'pending', { assignee: 'u-alice', next_actor: 'u-alice' })
+    const a = ask('u-alice')
+    expect(a.items.length).toBe(DECIDE_MAX)
+    expect(a).toMatchObject({ total: DECIDE_MAX + 6, coverage: ['items_cap'], handed: { total: DECIDE_MAX + 5 } })
+    // Still in the list's own order: without a due it is the last, and it is there.
+    expect(a.items[a.items.length - 1].recordId).toBe(decision)
+  })
+
+  it('writes nothing', () => {
+    put('task', 'todo', { assignee: 'u-alice', requested_by: 'u-bob' }, { entries: [made('u-bob')] })
+    const before = snapshot()
+    ask('u-alice')
+    expect(snapshot()).toBe(before)
+  })
+})
+
 describe('switches, companies, writes', () => {
   it('GET changes no table at all', () => {
     everyKind()

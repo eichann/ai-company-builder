@@ -18,6 +18,7 @@
  * | 4 | `asked` ③ | waiting for `me` to accept (`ACCEPTANCE`), or a `task` in `review` whose turn is `me` (`detail: review`) |
  * | 5 | `minutes_proposals` ⑤ | a `task` of kind `minutes_review` whose turn is `me`, with open proposals the caller counted |
  * | 6 | `came_back` ⑦ | `comeBackOf` (below) |
+ * | 7 | `asked` ③ | only when the caller asks (`handed`): any other `task` in `me`'s turn they did not make (`detail: handed`) |
  *
  * 「見た。あとでやる」 is NOT applied here: the server compares the returned `returnKey` with its mark afterwards
  * (design B-3), so a resent press compares with the return as it was before the mark.
@@ -40,7 +41,7 @@ export const COME_BACKS = ['draft_ready', 'from_person', 'stopped'] as const
 export type ComeBack = (typeof COME_BACKS)[number]
 
 /** The small marks a row carries. Added only. */
-export const DECIDE_DETAILS = ['sent_back', 'review', 'department'] as const
+export const DECIDE_DETAILS = ['sent_back', 'review', 'department', 'handed'] as const
 export type DecideDetail = (typeof DECIDE_DETAILS)[number]
 
 /** Why the list may be short: the member reads more than `DECIDE_MAX` items. */
@@ -116,6 +117,11 @@ export interface DecideFacts {
   runs?: readonly DecideRun[]
   /** ②: an `unclaimed` interaction of a department the member reads (the server's routing check). */
   department?: boolean
+  /**
+   * The app asked for 頼まれごと and this task is one (`!madeBySelf`): then a task of theirs that is nothing else here is
+   * `asked` / `handed`. Absent or false: the answer is exactly what it is without this.
+   */
+  handed?: boolean
 }
 
 export interface DecideVerdict {
@@ -152,6 +158,30 @@ function stoppedRun(runs: readonly DecideRun[]): DecideRun | null {
   const waiting = runs.filter(r => (AI_RUN_PERSON_STATES as readonly string[]).includes(r.state))
   waiting.sort((a, b) => (a.updatedAt === b.updatedAt ? (a.id < b.id ? -1 : a.id > b.id ? 1 : 0) : a.updatedAt < b.updatedAt ? 1 : -1))
   return waiting[0] ?? null
+}
+
+/** The ledger actions that made a record somebody's to do: its creation, or a proposal (案) taken up (「足す」). */
+export const ORIGIN_ACTIONS = ['create', 'adopt'] as const
+
+/** The newest of a record's `ORIGIN_ACTIONS` entries: who made it. */
+export interface OriginEntry {
+  actorId: string
+  actorKind: ActorKind
+  askedBy: string | null
+  onBehalfOf: string | null
+  runId: string | null
+}
+
+/**
+ * Whether one of `people` (the member, or whom they cover) made the task: in person, or by their own AI in a
+ * conversation. Not theirs: another member's, the server's own (定期の仕事, 「議事録を確認する」, a plugin), and an AI **run**'s
+ * (it works by itself, whoever's PC it is on). Judged from the ledger: `requested_by` is a field any creator may fill in
+ * with anyone's name, so it is asked only of a record without an origin entry.
+ */
+export function madeBySelf(origin: OriginEntry | null, requestedBy: LedgerValue | undefined, people: readonly string[]): boolean {
+  if (!origin) return typeof requestedBy === 'string' && people.includes(requestedBy)
+  if (origin.actorKind === 'external' || (origin.actorKind === 'ai' && origin.runId !== null)) return false
+  return [origin.actorId, origin.askedBy, origin.onBehalfOf].some(who => who !== null && people.includes(who))
 }
 
 interface Arrival {
@@ -296,6 +326,7 @@ export function decisionKindOf(f: DecideFacts): DecideVerdict | null {
   }
   const back = comeBackOf(f)
   if (back) return { kind: 'came_back', back: back.back, at: back.at, returnKey: back.returnKey }
+  if (f.handed === true && f.type === TASK_TYPE && mine) return { kind: 'asked', detail: 'handed', at: arrivedAt() }
   return null
 }
 

@@ -3,6 +3,8 @@
  * `.claude/rules/decide-list.md`). Session only, the member's own.
  *
  *   GET /api/companies/:id/me/decide → DecideListAnswer (writes nothing)
+ *   GET /api/companies/:id/me/decide?include=handed → the same, with 頼まれごと: the member's other tasks they did not
+ *       make themselves, as `kind: 'asked', detail: 'handed'` (`handed` in the answer says the server knows the question)
  *
  * The rules are `shared/core/decide-list.ts`. Additive from here on: released apps will read these. `kind`, `back`
  * and `detail` are closed lists that only grow; an app shows nothing for a value it does not know.
@@ -63,6 +65,11 @@ export interface DecideListAnswer {
   coverage: DecideCoverage[]
   /** The server's time of the read (ISO instant). */
   checkedAt: string
+  /**
+   * Only for `?include=handed` (an older server leaves it out: it answered without 頼まれごと). `total`: how many in all,
+   * shown or not; the rest is cut first, so more than the `handed` items here = open the rest in the やること list.
+   */
+  handed?: { total: number }
 }
 
 export interface DecideItemView {
