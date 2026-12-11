@@ -67,6 +67,10 @@ a plugin can never draw a notice (§2-2).
   read the record now** (an owner-only record's
   notice reaches its owner alone, owners/admins included; `records.md`) — and pushes `{ kind: 'notifications', version }` to those who have that
   kind on. A failure there is logged and never fails the engine's write.
+- **The recipient's 「使う記録」** (`tasks.md`; `hiddenFrom`, `record-switch-notices.ts`): asked per recipient before a notice
+  is written (and in the morning counts). Left out: 会議 / 決めたこと; their own 来た連絡; a 返事のお願い the AI picked out
+  (never `reply_arrived` / `wait_over`); a task of theirs they made themselves. What someone else asked of them, a department's
+  message, 承認のお願い and 送るもの are always told. Test: `record-switch-rules.test.ts`.
 - **Absence** (`records.md` "Absence and the delegate"; `coverOf` / `managersOf` injected): a
   notice to a member who is absent today is also written for their delegate (`for_user_id` =
   the absentee, additive; the text starts 「（Xさんの代わり）」) when the delegate can read the

@@ -1059,6 +1059,19 @@ export function recordsInstructions(features: CompanyFeatures = DEFAULT_FEATURES
 /** The instructions with every feature on (today's companies). */
 export const RECORDS_INSTRUCTIONS = recordsInstructions(DEFAULT_FEATURES)
 
+/** What the AI makes only when asked, in the words of 「使う記録」 (tasks.md "Each member's record switches"). */
+const ONLY_WHEN_ASKED_WORDS: Readonly<Record<string, string>> = { tasks: 'やること', replyRequests: '返事のお願い', decisions: '決めたこと', projects: 'プロジェクト' }
+
+/**
+ * The kinds the member turned off (`onlyWhenAsked` of the types' answer; an older server sends none): the AI makes them
+ * only when asked. Words only in a consultation — nobody can tell there what was asked; a run is refused by the server.
+ */
+export function onlyWhenAskedInstructions(kinds: unknown): string {
+  const words = Array.isArray(kinds) ? kinds.flatMap(k => (typeof k === 'string' && Object.keys(ONLY_WHEN_ASKED_WORDS).includes(k) ? [ONLY_WHEN_ASKED_WORDS[k]] : [])) : []
+  if (words.length === 0) return ''
+  return `\n\nメンバーは「使う記録」で${words.join('・')}をオフにしています。この種類の記録は、メンバーがはっきり頼んだときだけ作ってください。自分から作ったり、作りましょうかとすすめたりはしないでください。`
+}
+
 export interface RecordTools {
   specs: RecordToolDescriptor[]
   execute(name: string, input: unknown): Promise<string>
@@ -1152,12 +1165,14 @@ export async function createRecordTools(access: RecordTurnAccess, signal?: Abort
   let types: TypeDefinition[]
   // 「使う機能」 rides on the types' answer; an older server sends none = everything on.
   let features: CompanyFeatures
+  let onlyWhenAsked: unknown
   try {
     const answer = await onceMore(() => access.call('GET', '/types', undefined, signal),
       outcome => outcome instanceof RecordsApiError && (outcome.code === 'OFFLINE' || outcome.code === 'SERVER_ERROR') && !signal?.aborted,
-      { quickMs: 10_000 }) as { types?: Array<{ definition: TypeDefinition }>; features?: unknown }
+      { quickMs: 10_000 }) as { types?: Array<{ definition: TypeDefinition }>; features?: unknown; onlyWhenAsked?: unknown }
     types = (answer.types ?? []).map(t => t.definition)
     features = featuresFrom(answer.features)
+    onlyWhenAsked = answer.onlyWhenAsked
   } catch (error) {
     await access.close()
     throw error
@@ -1232,7 +1247,7 @@ export async function createRecordTools(access: RecordTurnAccess, signal?: Abort
   }
   return {
     specs: [...specs, ...extraSpecs],
-    instructions: recordsInstructions(features) + (offersJobProposals ? JOB_PROPOSAL_INSTRUCTIONS : '')
+    instructions: recordsInstructions(features) + onlyWhenAskedInstructions(onlyWhenAsked) + (offersJobProposals ? JOB_PROPOSAL_INSTRUCTIONS : '')
       + (askedTurn && specs.some(s => s.askedCard) ? AI_ASKED_INSTRUCTIONS : '')
       + (specs.some(s => s.settleProposal) ? SETTLE_PROPOSAL_INSTRUCTIONS : '')
       + (specs.some(s => s.bundleProposal) ? BUNDLE_PROPOSAL_INSTRUCTIONS : '') + extraInstructions,

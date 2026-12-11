@@ -109,6 +109,13 @@ export function creating(ctx: EngineContext) {
     return typeof type === 'string' && types.includes(type) ? null : notInStep()
   }
 
+  /** What a create's body would make, as `ownAiMakes` asks it. */
+  function madeOf(body: unknown): { type: unknown; assignee?: unknown; meetingId?: unknown } {
+    const b = (typeof body === 'object' && body !== null ? body : {}) as { type?: unknown; fields?: { assignee?: unknown } | null; links?: { meeting?: unknown } | null }
+    const meeting = b.links?.meeting
+    return { type: b.type, assignee: b.fields?.assignee, meetingId: Array.isArray(meeting) ? meeting[0] : meeting }
+  }
+
   /**
    * The member's AI names nobody else (とまり design D7, piece U4; records.md "Where the AI puts a request"): a person
    * field (担当・確かめる人・頼んだ人・責任者…) holding another member would make the record reach them with nobody having
@@ -213,6 +220,8 @@ export function creating(ctx: EngineContext) {
       if (outsideStep) return outsideStep
       const others = othersNamedRefusal(member, body)
       if (others) return others
+      const off = deps.ownAiMakes?.(member, actor, madeOf(body)) ?? null
+      if (off) return off
       return api.create(member, actor, messageDue(member, aiPlacement(member, body)))
     },
 

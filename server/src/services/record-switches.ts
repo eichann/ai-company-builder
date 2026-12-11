@@ -30,6 +30,16 @@ function parsed(raw: string | null): RecordSwitchSet {
   try { return parseRecordSwitchSet(JSON.parse(raw)) } catch { return {} }
 }
 
+/** As `parsed`, but a document that cannot be read — or whose value for `which` cannot — throws instead of reading as never set. */
+function readable(raw: string | null, which: RecordSwitch): RecordSwitchSet {
+  if (raw === null) return {}
+  const doc = JSON.parse(raw) as unknown
+  if (!doc || typeof doc !== 'object' || Array.isArray(doc)) throw new Error('unreadable')
+  const set = parseRecordSwitchSet(doc)
+  if (which in doc && set[which] === undefined) throw new Error('unreadable')
+  return set
+}
+
 /** One value per switch. */
 function perSwitch<T>(value: (which: RecordSwitch) => T): Record<RecordSwitch, T> {
   return Object.fromEntries(RECORD_SWITCHES.map(s => [s, value(s)])) as Record<RecordSwitch, T>
@@ -63,7 +73,25 @@ export function createRecordSwitches(deps: RecordSwitchesDeps) {
     }
   }
 
+  /**
+   * What the intake, the notices and the AI ask (composition.ts hands them this answer, never the settings): is the kind
+   * shown to this member, does it run by itself for them? A read that fails changes nothing (on, as if never set) —
+   * except 来た連絡, which then reads nothing: a member's mail is never read on a setting nobody could read.
+   */
+  function answer(companyId: string, userId: string, which: RecordSwitch): { show: boolean; runs: boolean } {
+    try {
+      const tasks = repo(companyId)
+      const { show, runs } = recordSwitchAnswer(
+        readable(tasks.companyRecordSwitches()?.defaults ?? null, which), readable(tasks.memberRecordSwitches(userId), which), which)
+      return { show, runs }
+    } catch {
+      return { show: true, runs: which !== 'messages' }
+    }
+  }
+
   return {
+    answer,
+
     /** GET …/me/record-switches (any member): their own. */
     mine,
 

@@ -408,4 +408,37 @@ describe('the server clock reads Gmail into the inbox', () => {
       vi.useRealTimers()
     }
   })
+
+  it('Sato turns his own 来た連絡 off: none of his mail is asked of Gmail; with a department\'s shared address, only what it got', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] })
+    const sato = { companyId: CO, userId: 'g-sato', role: 'member' as const }
+    const owner = { companyId: CO, userId: 'g-owner', role: 'owner' as const }
+    const deliver = (n: string, to: string) => fake.deliver({
+      id: `fakemail${n}`, threadId: `fakethread${n}`, account: GOOGLE_SEED.member, labelIds: ['INBOX'], receivedAt: '2026-11-07T00:21:00.000Z',
+      headers: { From: 'suzuki@a-corp.example', To: to, Subject: `件名${n}`, 'Message-ID': `<fake-${n}@a-corp.example>` }, text: '本文',
+    })
+    const taken = () => (db.prepare('SELECT source_ref FROM inbox_messages WHERE company_id = ?').all(CO) as Array<{ source_ref: string }>).map(r => r.source_ref)
+    const mailAsked = (from: number) => fake.requests.slice(from).filter(r => r.path.startsWith('/gmail/v1/users/me/messages')).map(r => r.path + r.search)
+    try {
+      expect(services.recordSwitches.setMine(sato, { switch: 'messages', value: 'off' }).ok).toBe(true)
+      deliver('0120', 'sato@div.example')
+      deliver('0121', 'info@div.example')
+      vi.setSystemTime(new Date('2026-11-07T00:25:00.000Z'))
+      let from = fake.requests.length
+      await services.serverClock.runOnce()
+      expect(mailAsked(from)).toEqual([])
+      const set = services.inbox.update(owner, { sharedAddresses: [{ address: 'info@div.example', folder: '営業部' }] })
+      expect(set.ok, JSON.stringify(set)).toBe(true)
+      from = fake.requests.length
+      vi.setSystemTime(new Date('2026-11-07T00:30:00.000Z'))
+      await services.serverClock.runOnce()
+      expect(taken()).toContain('gmail:fakemail0121')
+      expect(taken()).not.toContain('gmail:fakemail0120')
+      // Not even his own mail's headers were read.
+      expect(mailAsked(from).some(u => u.includes('fakemail0121'))).toBe(true)
+      expect(mailAsked(from).some(u => u.includes('fakemail0120'))).toBe(false)
+    } finally {
+      vi.useRealTimers()
+    }
+  })
 })

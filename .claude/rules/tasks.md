@@ -94,7 +94,7 @@ The task list screen, the AI's turn running by itself and the shared inbox come 
 The company's feature switches (`GET|PUT /features`, `company_features` behind the handle's `tasks`)
 live next to the task settings but in their own table: `records.md` "Features on and off".
 
-## Each member's record switches (「使う記録」, design 2026-12-11; server only so far)
+## Each member's record switches (「使う記録」, design 2026-12-11; no screen yet)
 
 Which kinds of records a member uses: `tasks`, `meetings`, `messages`, `replyRequests`, `decisions`, `projects` —
 `on` / `off`, 会議 also `hidden` (裏で読む: not shown, still read). One judgement, `recordSwitchAnswer`
@@ -106,9 +106,17 @@ company and a member that set nothing see no change.
 - Stored apart, only what was chosen: `company_record_switches`, `member_record_switches` (a leaver's row goes with
   `removeMember`). `GET|PUT /me/record-switches` (their own), `GET|PUT /record-switch-defaults` (`PUT`: owner / admin);
   `PUT { switch, value }`. A change sends the `records` signal (the member's own apps; the company's: everyone's).
-- **Nothing follows them yet** (intake, notices and the AI come next): `GET /me/decide?include=handed`
-  (`decide-list.md`) is there first, so nothing asked of a member is missed.
-- Tests: `server/tests/unit/record-switches.test.ts`, `tests/integration/record-switches.test.ts`.
+- **One question, `recordSwitches.answer(company, member, which)`** → `{ show, runs }`; `composition.ts` hands each service
+  only that. A read that fails answers on (as today), except 来た連絡, which then takes nothing in.
+- **Who follows** (always the one member's own, never another's): 会議 not running → their calendar finds no meeting (still
+  read for private events), their AI reads no minutes unless they press, no 「議事録を確認する」, no job starts from a meeting
+  (`minutes.md`); 来た連絡 (`inbox.md`); notices about a kind not shown (`notifications.md`, `record-switch-notices.ts`).
+- **Their AI by itself** (`services/own-ai-makes.ts`, 409 `RECORD_SWITCH_OFF`): in a built-in 「AI の番」 step's run no やること,
+  決めたこと or 返事のお願い of a kind turned off — unless it is for someone else (their task, or from a meeting others are
+  on). A business plugin's step and a job go on. A consultation is only told (`onlyWhenAsked` of `GET /records-ai/types` →
+  `onlyWhenAskedInstructions`, `client/electron/records/tools.ts`): nobody can tell there what was asked for.
+- `GET /me/decide?include=handed` (`decide-list.md`): nothing asked of a member is missed.
+- Tests: `server/tests/unit/record-switches.test.ts`, `record-switch-rules.test.ts`, `tests/integration/record-switches.test.ts`.
 
 ## Each member's switches (設定 →「AI に任せること」, formerly 自分の設定; owner decision 2026-11-02)
 

@@ -160,6 +160,8 @@ export interface JobOccurrencesWiringDeps {
   placeUsable: NonNullable<JobOccurrenceDeps['placeUsable']>
   /** Event-triggered jobs: a business plugin step's 「AI の番」 states (the plugins' lane). */
   aiStepStates: NonNullable<JobOccurrenceDeps['aiStepStates']>
+  /** The member's own 会議 (「使う記録」, tasks.md). */
+  meetingsRunFor: NonNullable<JobOccurrenceDeps['meetingsRunFor']>
 }
 
 export function wireJobOccurrences(deps: JobOccurrencesWiringDeps) {
@@ -178,6 +180,7 @@ export function wireJobOccurrences(deps: JobOccurrencesWiringDeps) {
     // A deliverable place no longer usable (a folder pick past its 90 days) sends the occurrence to a person at its slot.
     placeUsable: deps.placeUsable,
     aiStepStates: deps.aiStepStates,
+    meetingsRunFor: deps.meetingsRunFor,
     // The set watch (4b-4 PR2): a meeting's 「議事録を確認する」 is told by its id, the one minutes-review.ts gives it.
     minutesReviewId: meetingId => minutesReviewIdOf(sha256TokenDigest, meetingId),
     noticesChanged: (companyId, userIds) => push.notify(companyId, userIds, { kind: 'notifications', version: shared.ids.newToken().slice(0, 32) }),

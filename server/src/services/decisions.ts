@@ -28,6 +28,7 @@
  *   when there is no まとまりの責任者: the meeting's readers, else they); `said_by` / `objection` are
  *   what the AI read in the minutes (who said it, whether anyone objected) — outside text.
  */
+import type { OwnAiMakes } from './own-ai-makes'
 import { FEATURE_OFF } from '../../shared/core/features'
 import { nameKey, normalizeRepoPath, isSameOrAncestorPath } from '../../shared/core/paths'
 import { findPrivateScope, resolveAccess, type PermissionRepository } from '../../shared/core/permissions'
@@ -62,6 +63,8 @@ export interface DecisionServiceDeps {
    * by a person or the AI (409 FEATURE_OFF); earlier decisions stay readable. Absent → on.
    */
   enabled?: (companyId: string) => boolean
+  /** The member's own 「使う記録」: what their AI, working by itself, may not make (services/own-ai-makes.ts). Absent → anything. */
+  ownAiMakes?: OwnAiMakes
 }
 
 /** Says nothing about the place (a private folder's name or existence never leaks). */
@@ -172,6 +175,9 @@ export function createDecisionService(deps: DecisionServiceDeps) {
         links[name] = row.id
         linked.push(row)
       }
+
+      const off = deps.ownAiMakes?.(member, actor, { type: 'decision', meetingId: links.meeting }) ?? null
+      if (off) return off
 
       // From a members-only meeting (records.md "Members-only records"): the meeting's members read
       // it — the service writer inherits the list, and refuses a folder with it (bad-place below).
