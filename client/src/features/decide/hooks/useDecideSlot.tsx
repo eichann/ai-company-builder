@@ -18,8 +18,6 @@ export const DECIDE_WORK_KEY = 'decide'
 
 interface DecideSlotInput {
   companyId: string | undefined
-  /** The new 受け箱 is drawn in the destination frame only; the classic frame keeps today's inbox whatever the switch. */
-  destinationFrame: boolean
   /** This PC's storage (absent in a preview that keeps nothing). */
   store?: Storage
   /** A record's card in the middle (a やること, a 返事のお願い…), as the inbox opens one. */
@@ -31,9 +29,9 @@ interface DecideSlotInput {
 }
 
 export interface DecideSlot {
-  /** The new screens are drawn now: the switch on, the destination frame, and a server that has 決めること for the member. */
+  /** The new screens are drawn now: the switch on, and a server that has 決めること for the member. */
   on: boolean
-  /** The member's menu's one item (あなたの丸 → 「表示・言語」); absent where it does nothing (no company, classic frame). */
+  /** The member's menu's one item (あなたの丸 → 「表示・言語」); absent where it does nothing (no company). */
   menu?: { on: boolean; toggle: () => void }
   /**
    * While on: 受け箱's one count, 決めること's total (memo 60) — the strip's mark, the 決めること tab and the title bar's ［受け箱］
@@ -65,12 +63,12 @@ export interface TodayPlace {
 
 const COUNT = 'rounded-full bg-selected-bg px-1.5 text-caption font-strong tabular-nums text-selected-text'
 
-export function useDecideSlot({ companyId, destinationFrame, store, onOpenRecord, activeRecordId, belowList }: DecideSlotInput): DecideSlot {
+export function useDecideSlot({ companyId, store, onOpenRecord, activeRecordId, belowList }: DecideSlotInput): DecideSlot {
   // AppShell is keyed by company: the switch is read once for the company on screen.
   const [switchOn, setSwitchOn] = useState(() => readNewInbox(store, companyId))
   const [tab, setTab] = useState<DecideTab>('decide')
   const [shownKey, setShownKey] = useState<string | null>(null)
-  const reading = switchOn && destinationFrame && !!companyId
+  const reading = switchOn && !!companyId
   const state = useDecideState(companyId, reading)
   // An older server, or no 決めること for the member here: today's 受け箱 and やること, without a word.
   const on = reading && !fallsBackToToday(state)
@@ -95,7 +93,7 @@ export function useDecideSlot({ companyId, destinationFrame, store, onOpenRecord
   const currentKey = shownItem && ('card' in decideOpenOf(shownItem) ||shownItem.recordId === activeRecordId) ? shownItem.key : null
   const work = useWorkThrough({ listKey: DECIDE_WORK_KEY, shownId: currentKey, open })
 
-  const menu = companyId && destinationFrame ? {
+  const menu = companyId ? {
     on: switchOn,
     toggle: () => { writeNewInbox(store, companyId, !switchOn); setSwitchOn(!switchOn) },
   } : undefined

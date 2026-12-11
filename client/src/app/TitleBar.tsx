@@ -1,11 +1,10 @@
 import { useCallback, useRef, useState, type ReactNode } from 'react'
-import { ArrowCounterClockwise, CaretDown, ClockCounterClockwise, CloudArrowUp, GearSix, Globe, House, Layout, ListChecks, Moon, Question, SignOut, SpinnerGap, Sun, Tray, WarningCircle } from '@phosphor-icons/react'
+import { ArrowCounterClockwise, CaretDown, ClockCounterClockwise, CloudArrowUp, GearSix, Globe, House, ListChecks, Moon, Question, SignOut, SpinnerGap, Sun, Tray, WarningCircle } from '@phosphor-icons/react'
 import { useAppStore } from '../stores/appStore'
 import { useAuthStore } from '../stores/authStore'
 import { WORKING_FOLDER_BACKUP_NOTE, WORKING_FOLDER_NOTE } from '../../shared/company-folder'
 import { useDismiss } from '../shared/hooks/useDismiss'
 import { STOP_ICON } from '../shared/ui/stateStyles'
-import type { AppFrame } from './frameChoice'
 
 interface Props {
   companyName: string | undefined
@@ -33,14 +32,9 @@ interface Props {
   companySwitcher?: ReactNode
   /** Show / hide the left column and the consultation (features/workspace). */
   layoutControls?: ReactNode
-  /** 「表示・言語」's one switch between the new and the previous arrangement of the screen (this PC only: frameChoice.ts). */
-  frameSwitch?: FrameSwitch
   /** 「新しい受け箱」 in 「表示・言語」: this PC's switch for the company on screen (features/decide; absent: not offered). */
   newInboxSwitch?: { on: boolean; toggle: () => void }
 }
-
-/** What the switch says it does, and what pressing it gives. */
-interface FrameSwitch { label: string; to: AppFrame; onSwitch: (to: AppFrame) => void }
 
 const ICON_BUTTON = 'p-2 rounded-control text-text-muted hover:bg-surface-sunken hover:text-text transition-colors'
 const MENU = 'absolute right-0 top-full z-menu mt-1 rounded-control border border-[color:var(--color-border)] bg-surface-raised p-1 shadow-pop'
@@ -52,7 +46,7 @@ const DIVIDER = <div className="mx-1 h-4 w-px bg-border-strong" />
  * ［受け箱］［同期 ▾］｜［左の欄］［AIチャット］｜［?］［あなたの丸 ▾］. Sign-out, light / dark and the
  * language are never on the bar itself (owner): they are in the member's menu.
  */
-export function TitleBar({ companyName, isLoadingPreview, isSyncing, syncTitle = 'サーバーと同期', syncWaitsForYou = false, sharedFolder = true, onPreview, onSync, onShowBackups, onShowSettings, onShowManual, onLogout, onResetLayout, inbox, companySwitcher, layoutControls, frameSwitch, newInboxSwitch }: Props) {
+export function TitleBar({ companyName, isLoadingPreview, isSyncing, syncTitle = 'サーバーと同期', syncWaitsForYou = false, sharedFolder = true, onPreview, onSync, onShowBackups, onShowSettings, onShowManual, onLogout, onResetLayout, inbox, companySwitcher, layoutControls, newInboxSwitch }: Props) {
   const hasCompany = useAppStore((s) => s.currentCompany) != null
   // The tooltip's first line is the button's name; the rest (last automatic sync, why it waits) goes in the menu.
   const syncStatus = syncTitle.split('\n').slice(1).join('\n')
@@ -112,7 +106,7 @@ export function TitleBar({ companyName, isLoadingPreview, isSyncing, syncTitle =
         </button>
         )}
         <MemberMenu sharedFolder={sharedFolder} hasCompany={hasCompany} companyName={companyName}
-          onShowSettings={onShowSettings} onShowBackups={onShowBackups} onResetLayout={onResetLayout} onLogout={onLogout} frameSwitch={frameSwitch} newInboxSwitch={newInboxSwitch} />
+          onShowSettings={onShowSettings} onShowBackups={onShowBackups} onResetLayout={onResetLayout} onLogout={onLogout} newInboxSwitch={newInboxSwitch} />
       </div>
     </header>
   )
@@ -125,9 +119,9 @@ function initialOf(name: string | null | undefined, email: string | undefined): 
 }
 
 /** あなたの丸: who is signed in, then 設定・バックアップ履歴・いつもの形 / 表示・言語 / ログアウト (last, apart). */
-function MemberMenu({ sharedFolder, hasCompany, companyName, onShowSettings, onShowBackups, onResetLayout, onLogout, frameSwitch, newInboxSwitch }: {
+function MemberMenu({ sharedFolder, hasCompany, companyName, onShowSettings, onShowBackups, onResetLayout, onLogout, newInboxSwitch }: {
   sharedFolder: boolean; hasCompany: boolean; companyName: string | undefined
-  onShowSettings: () => void; onShowBackups: () => void; onResetLayout?: () => void; onLogout: () => void; frameSwitch?: FrameSwitch
+  onShowSettings: () => void; onShowBackups: () => void; onResetLayout?: () => void; onLogout: () => void
   newInboxSwitch?: { on: boolean; toggle: () => void }
 }) {
   const user = useAuthStore((s) => s.user)
@@ -176,13 +170,6 @@ function MemberMenu({ sharedFolder, hasCompany, companyName, onShowSettings, onS
             <button type="button" role="menuitemcheckbox" aria-checked={newInboxSwitch.on} className={MENU_ITEM} title="この会社の受け箱を「決めること」「お知らせ」の形にします（この PC だけ）" onClick={newInboxSwitch.toggle}>
               <Tray size={16} className="text-text-muted" />
               <span className="flex-1">新しい受け箱</span><span className="text-caption text-text-subtle">{newInboxSwitch.on ? '使う' : '使わない'}</span>
-            </button>
-          )}
-          {/* The whole screen is arranged anew: the menu closes with it. */}
-          {frameSwitch && (
-            <button type="button" role="menuitem" className={MENU_ITEM} onClick={() => { close(); frameSwitch.onSwitch(frameSwitch.to) }}>
-              <Layout size={16} className="text-text-muted" />
-              <span className="flex-1">{frameSwitch.label}</span>
             </button>
           )}
         </div>

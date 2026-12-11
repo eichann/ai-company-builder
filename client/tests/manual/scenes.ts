@@ -81,8 +81,8 @@ export interface Scene {
 
 // The main screen with the manual's company (skill-layout-ui.html ?manual=1: 検証A社, 山田 太郎 in
 // 営業部, 総務部 not downloaded, one consultation in 「AIへの相談」), in the frame the app opens in
-// (?frame=destinations: the destinations at the far left, renderer-structure.md "The frame").
-const MAIN = { page: 'skill-layout', query: { companies: '2', manual: '1', frame: 'destinations' } } as const
+// (the destinations at the far left, renderer-structure.md "The frame").
+const MAIN = { page: 'skill-layout', query: { companies: '2', manual: '1' } } as const
 // The same with 山田さん's やること and 受け箱 (?tasks=manual), so the destinations show 受け箱・やること・連絡 too.
 const MAIN_TASKS = { page: 'skill-layout', query: { ...MAIN.query, tasks: 'manual' } } as const
 /** The destinations at the far left (受け箱・Skill・ファイル・やること…). */
@@ -91,7 +91,7 @@ const DESTINATION = (id: string) => `[data-destination="${id}"]`
 // The screens before a company opens, at a size that frames their centred card.
 const SELECTOR = { page: 'company-selector', query: { manual: '1' }, viewport: { width: 830, height: 680 } } as const
 // 15章: 総務部 downloaded (閲覧のみ), 営業部/過去資料 not downloaded, the private folder 営業部/提案前メモ.
-const MARKS = { page: 'skill-layout', query: { companies: '2', manual: '1', frame: 'destinations', folders: 'marks' } } as const
+const MARKS = { page: 'skill-layout', query: { companies: '2', manual: '1', folders: 'marks' } } as const
 const SIGN_IN = { page: 'sign-in', viewport: { width: 830, height: 620 } } as const
 
 // 「AIへの相談」 opens with its list over a narrow chat (as in the app): closed for a picture of the screen.
@@ -126,7 +126,7 @@ const EDITOR_PANE = 'xpath=//*[@aria-label="一覧と中身の境目"]/following
 const CHAT_PANE = 'xpath=//*[@aria-label="中身とAIへの相談の境目"]/following-sibling::*[1]'
 // 6〜9章: 「AIへの相談」 answering what is sent with a fixed reply (skill-layout-ui.html ?chat=live),
 // starting on a new consultation with three earlier ones in the list.
-const LIVE = { page: 'skill-layout', query: { companies: '2', manual: '1', frame: 'destinations', chat: 'live' } } as const
+const LIVE = { page: 'skill-layout', query: { companies: '2', manual: '1', chat: 'live' } } as const
 const COMPOSER = `${CHAT_PANE} >> .cm-content[role="textbox"]`
 /** The input's frame (the text and the send button). */
 const COMPOSER_BOX = `${COMPOSER} >> xpath=ancestor::div[.//button][1]`
@@ -172,12 +172,12 @@ const PLAN_CARD = 'role=group[name="承認のお願い（ブラウザ操作）"]
 const SKILL_CARD = (name: string) => `xpath=//*[normalize-space()="${name}"]/ancestor::div[.//button[normalize-space()="実行"]][1]`
 // 33〜38章 もっと便利に: the main screen with what those chapters show (skill-layout-ui.html ?extra=1: an HTML
 // proposal and its drawn document view, a longer 前の版, 「納期」 found in the visit notes, a Skill of 山田さん's own).
-const EXTRA = { page: 'skill-layout', query: { companies: '2', manual: '1', frame: 'destinations', extra: '1' } } as const
+const EXTRA = { page: 'skill-layout', query: { companies: '2', manual: '1', extra: '1' } } as const
 // 39〜40章: 営業部's file list as 山田さん sees it (private-folders-ui.html ?manual=1): 提案前メモ is private,
 // 研修の説明動画.mp4 is over 100 MB.
 const PRIVATE_TREE = { page: 'private-folders', query: { manual: '1' }, viewport: { width: 900, height: 700 } } as const
 const TOO_LARGE_BADGE = 'role=button[name="研修の説明動画.mp4は大きすぎて共有されていません"]'
-const EXTRA_LIVE ={ page: 'skill-layout', query: { companies: '2', manual: '1', frame: 'destinations', extra: '1', chat: 'live' } } as const
+const EXTRA_LIVE ={ page: 'skill-layout', query: { companies: '2', manual: '1', extra: '1', chat: 'live' } } as const
 const VISIT_MEMO_1120 = 'role=button[name=/^訪問メモ_1120\\.md/]'
 const HTML_REQUEST = '提案書_A社向け.md を、お客さまに見せる HTML の資料にしてください。'
 const DOC_PAGE = '[data-testid="doc-view-page"]'
@@ -495,14 +495,6 @@ export const scenes: Scene[] = [
     steps: [CHAT_READY, { click: ME }],
     crop: { region: { x: 840, y: 0, width: 440, height: 330 } },
     annotations: [{ box: menuItem('画面をいつもの形に戻す') }, { marker: { target: menuItem('画面をいつもの形に戻す'), label: '1', at: 'left' } }],
-  },
-  {
-    id: 'frame-switch-back',
-    about: 'あなたの丸 → 「前の画面の形に戻す」 (this PC only, for the weeks both shapes are offered).',
-    ...MAIN,
-    steps: [CHAT_READY, { click: ME }],
-    crop: { region: { x: 840, y: 0, width: 440, height: 330 } },
-    annotations: [{ box: menuItem('前の画面の形に戻す') }, { marker: { target: menuItem('前の画面の形に戻す'), label: '1', at: 'left' } }],
   },
 
   // ── 5章 ファイルを開いて直す ─────────────────────────────────────────────

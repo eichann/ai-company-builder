@@ -119,12 +119,12 @@ test.describe('the chosen department', () => {
 })
 
 test.describe('panel dividers', () => {
-  const treeDivider = (page: Page) => page.getByRole('separator', { name: 'ファイルツリーとエディタの境目' })
-  const chatDivider = (page: Page) => page.getByRole('separator', { name: '左の欄とチャットの境目' })
+  const treeDivider = (page: Page) => page.getByRole('separator', { name: '一覧と中身の境目' })
+  const chatDivider = (page: Page) => page.getByRole('separator', { name: '中身とAIへの相談の境目' })
   const showChat = (page: Page) => page.getByRole('button', { name: 'AIチャットを表示 (⌘⇧C)' })
-  const showLeft = (page: Page) => page.getByRole('button', { name: '左の欄を出す (⌘B)' })
   const leftToggle = (page: Page) => page.getByRole('group', { name: '画面の形' }).getByRole('button', { name: '左の欄 (⌘B)' })
-  // The screen starts at x = 0, so a divider's x is the width of what is left of it.
+  // The screen starts at x = 0, so a divider's x is the width of what is left of it: the destination strip (80 px) and the list column.
+  const STRIP = 80
   const at = async (divider: Locator) => Math.round((await divider.boundingBox())!.x)
   /** The middle: from the tree divider's right edge to the chat divider. */
   const middle = async (page: Page) => (await at(chatDivider(page))) - (await at(treeDivider(page))) - 4
@@ -144,38 +144,39 @@ test.describe('panel dividers', () => {
   }, { key, shiftKey })
   const toggleChatShortcut = (page: Page) => shortcut(page, 'c', true)
   const toggleLeftShortcut = (page: Page) => shortcut(page, 'b', false)
-  const savedLayout = (page: Page) => page.evaluate(() => JSON.parse(localStorage.getItem('layout:demo') ?? 'null') as unknown)
+  const savedLayout = (page: Page) => page.evaluate(() => JSON.parse(localStorage.getItem('frameLayout:demo') ?? 'null') as unknown)
 
   test('first start looks as before: the chat after 860 px, the narrow column 260 px', async ({ page }) => {
     await openPreview(page, 'skill-layout')
     await leftTab(page, 'ファイル').click()
     expect(await at(chatDivider(page))).toBe(860)
-    expect(await at(treeDivider(page))).toBe(260)
+    expect(await at(treeDivider(page))).toBe(STRIP + 260)
   })
 
   test('widening the window grows the middle; the chat and the left column keep their widths', async ({ page }) => {
     await openPreview(page, 'skill-layout')
     await leftTab(page, 'ファイル').click()
     const before = await middle(page)
-    await page.setViewportSize({ width: 1600, height: 800 })
-    await expect.poll(() => at(chatDivider(page))).toBe(1180)
-    expect(await at(treeDivider(page))).toBe(260)
-    expect(await middle(page)).toBe(before + 320)
+    // Under 1600 px: from there the consultation's list sits beside the conversation (frame-parity.spec.ts).
+    await page.setViewportSize({ width: 1500, height: 800 })
+    await expect.poll(() => at(chatDivider(page))).toBe(1080)
+    expect(await at(treeDivider(page))).toBe(STRIP + 260)
+    expect(await middle(page)).toBe(before + 220)
   })
 
   test('the narrow column follows the pointer from 200 px; it stops where the middle keeps 360 px, and at half the window', async ({ page }) => {
     await openPreview(page, 'skill-layout')
     await leftTab(page, 'ファイル').click()
     await drag(page, treeDivider(page), 100)
-    await expect.poll(() => at(treeDivider(page))).toBe(360)
+    await expect.poll(() => at(treeDivider(page))).toBe(STRIP + 360)
     await drag(page, treeDivider(page), 500)
     await expect.poll(() => middle(page)).toBe(360)
     await drag(page, treeDivider(page), -800)
-    await expect.poll(() => at(treeDivider(page))).toBe(200)
-    // With the chat hidden, half the 1280 px window.
+    await expect.poll(() => at(treeDivider(page))).toBe(STRIP + 200)
+    // With the chat hidden, half the window beside the strip (1200 px).
     await toggleChatShortcut(page)
     await drag(page, treeDivider(page), 900)
-    await expect.poll(() => at(treeDivider(page))).toBe(640)
+    await expect.poll(() => at(treeDivider(page))).toBe(STRIP + 600)
   })
 
   test('the chat follows the pointer from 280 px to where the middle keeps 360 px; 60 px under its minimum hides it, and it comes back at 280', async ({ page }) => {
@@ -210,19 +211,20 @@ test.describe('panel dividers', () => {
     await openPreview(page, 'skill-layout')
     await leftTab(page, 'ファイル').click()
     await drag(page, treeDivider(page), 100)
-    await drag(page, chatDivider(page), -100)
-    await expect.poll(() => at(treeDivider(page))).toBe(360)
-    await expect.poll(() => at(chatDivider(page))).toBe(760)
+    // (the middle keeps 360 px beside the strip and the wider column, so the chat's divider can go 40 px left, not 100)
+    await drag(page, chatDivider(page), -40)
+    await expect.poll(() => at(treeDivider(page))).toBe(STRIP + 360)
+    await expect.poll(() => at(chatDivider(page))).toBe(820)
     await treeDivider(page).dblclick()
-    await expect.poll(() => at(treeDivider(page))).toBe(260)
-    expect(await at(chatDivider(page))).toBe(760)
+    await expect.poll(() => at(treeDivider(page))).toBe(STRIP + 260)
+    expect(await at(chatDivider(page))).toBe(820)
     await chatDivider(page).dblclick()
     await expect.poll(() => at(chatDivider(page))).toBe(860)
     // And the reset is what comes back at the next start.
     await restart(page)
     await leftTab(page, 'ファイル').click()
     await expect.poll(() => at(chatDivider(page))).toBe(860)
-    expect(await at(treeDivider(page))).toBe(260)
+    expect(await at(treeDivider(page))).toBe(STRIP + 260)
   })
 
   test('the dividers move by keys: arrows by 16 px (Shift 64), Home and End as far as they go', async ({ page }) => {
@@ -232,11 +234,11 @@ test.describe('panel dividers', () => {
     await tree.focus()
     await page.keyboard.press('ArrowRight')
     await page.keyboard.press('Shift+ArrowRight')
-    await expect.poll(() => at(tree)).toBe(340)
+    await expect.poll(() => at(tree)).toBe(STRIP + 340)
     await expect(tree).toHaveAttribute('aria-valuenow', '340')
     await expect(tree).toHaveAttribute('aria-valuemin', '200')
     await page.keyboard.press('Home')
-    await expect.poll(() => at(tree)).toBe(200)
+    await expect.poll(() => at(tree)).toBe(STRIP + 200)
     await page.keyboard.press('End')
     await expect.poll(() => middle(page)).toBe(360)
     // The chat's divider: left grows the chat (with room for it in the middle).
@@ -247,35 +249,33 @@ test.describe('panel dividers', () => {
     await expect.poll(() => at(chat)).toBe(844)
   })
 
-  test('⌘B hides the left column and brings it back at its width; the strip and the title bar button do the same', async ({ page }) => {
+  test('⌘B hides the left column and brings it back at its width; the title bar button does the same', async ({ page }) => {
     await openPreview(page, 'skill-layout')
     await leftTab(page, 'ファイル').click()
     await drag(page, treeDivider(page), 40)
-    await expect.poll(() => at(treeDivider(page))).toBe(300)
+    await expect.poll(() => at(treeDivider(page))).toBe(STRIP + 300)
     await expect(leftToggle(page)).toHaveAttribute('aria-pressed', 'true')
 
     await toggleLeftShortcut(page)
     await expect(treeDivider(page)).toHaveCount(0)
-    await expect(showLeft(page)).toBeVisible()
     await expect(leftToggle(page)).toHaveAttribute('aria-pressed', 'false')
-    // The chat keeps its place; the middle starts after the 24 px strip at the window's left edge.
+    // The chat keeps its place; the destination strip stays.
     expect(await at(chatDivider(page))).toBe(860)
-    const strip = (await showLeft(page).boundingBox())!
-    expect([Math.round(strip.x), Math.round(strip.width)]).toEqual([0, 24])
+    await expect(page.locator('[data-destination-strip]')).toBeVisible()
 
     await toggleLeftShortcut(page)
-    await expect.poll(() => at(treeDivider(page))).toBe(300)
+    await expect.poll(() => at(treeDivider(page))).toBe(STRIP + 300)
     await leftToggle(page).click()
-    await expect(showLeft(page)).toBeVisible()
-    await showLeft(page).click()
-    await expect.poll(() => at(treeDivider(page))).toBe(300)
+    await expect(treeDivider(page)).toHaveCount(0)
+    await leftToggle(page).click()
+    await expect.poll(() => at(treeDivider(page))).toBe(STRIP + 300)
 
     // A left tab asked for while the column is hidden (探す ⌘⇧F) brings it back.
     await toggleLeftShortcut(page)
-    await expect(showLeft(page)).toBeVisible()
+    await expect(leftToggle(page)).toHaveAttribute('aria-pressed', 'false')
     await shortcut(page, 'f', true)
     await expect(searchBox(page)).toBeVisible()
-    await expect(showLeft(page)).toHaveCount(0)
+    await expect(leftToggle(page)).toHaveAttribute('aria-pressed', 'true')
   })
 
   test('on a Mac, Ctrl+B in a text field stays the field\'s own key; ⌘B there hides the left column', async ({ page }) => {
@@ -289,18 +289,18 @@ test.describe('panel dividers', () => {
       return event.defaultPrevented
     }, mods)
     expect(await press({ ctrlKey: true }), 'Ctrl+B reaches the field untouched').toBe(false)
-    await expect(showLeft(page)).toHaveCount(0)
+    await expect(leftToggle(page)).toHaveAttribute('aria-pressed', 'true')
     expect(await press({ metaKey: true })).toBe(true)
-    await expect(showLeft(page)).toBeVisible()
+    await expect(leftToggle(page)).toHaveAttribute('aria-pressed', 'false')
   })
 
   test('asking for the tab already chosen (⌘⇧F on 探す) shows the hidden left column', async ({ page }) => {
     await openPreview(page, 'skill-layout')
     await leftTab(page, '探す').click()
     await toggleLeftShortcut(page)
-    await expect(showLeft(page)).toBeVisible()
+    await expect(leftToggle(page)).toHaveAttribute('aria-pressed', 'false')
     await shortcut(page, 'f', true)
-    await expect(showLeft(page)).toHaveCount(0)
+    await expect(leftToggle(page)).toHaveAttribute('aria-pressed', 'true')
     await expect(searchBox(page)).toBeVisible()
   })
 
@@ -308,18 +308,17 @@ test.describe('panel dividers', () => {
     await openPreview(page, 'skill-layout')
     await leftTab(page, 'Skill').click()
     await toggleLeftShortcut(page)
-    await expect(showLeft(page)).toBeVisible()
+    await expect(leftToggle(page)).toHaveAttribute('aria-pressed', 'false')
     await drag(page, chatDivider(page), -900)
-    // 24 px strip + 360 px middle.
-    await expect.poll(() => at(chatDivider(page))).toBe(384)
+    // The middle keeps 360 px beside the destination strip (the layout rules also keep 24 px for a hidden column's strip,
+    // which this frame does not draw: the middle is 360 to 384 px wide).
+    await expect.poll(async () => (await at(chatDivider(page))) - STRIP).toBeGreaterThanOrEqual(360)
+    expect((await at(chatDivider(page))) - STRIP).toBeLessThanOrEqual(384)
   })
 
   test('dragging one divider never moves the other: a chat drawn smaller than saved stays as drawn', async ({ page }) => {
-    const big = JSON.stringify({ version: 2, trees: {
-      screen: { type: 'split', id: 'screen', direction: 'row', children: [{ type: 'pane', id: 'side' }, { type: 'pane', id: 'chat' }], sizes: [null, 900] },
-      files: { type: 'split', id: 'files', direction: 'row', children: [{ type: 'pane', id: 'fileTree' }, { type: 'pane', id: 'editor' }], sizes: [700, null] },
-    } })
-    await openPreview(page, 'skill-layout', { seed: JSON.stringify({ 'layout:demo': big }) })
+    const big = JSON.stringify({ version: 1, list: 700, chat: 900 })
+    await openPreview(page, 'skill-layout', { seed: JSON.stringify({ 'frameLayout:demo': big }) })
     await leftTab(page, 'ファイル').click()
     expect(await at(chatDivider(page))).toBe(996)
     await drag(page, treeDivider(page), -40)
@@ -335,64 +334,66 @@ test.describe('panel dividers', () => {
     await toggleLeftShortcut(page)
     await toggleChatShortcut(page)
     await expect(showChat(page)).toBeVisible()
+    await expect(leftToggle(page)).toHaveAttribute('aria-pressed', 'false')
     await page.getByRole('button', { name: 'あなたのメニュー' }).click()
     await page.getByRole('menuitem', { name: '画面をいつもの形に戻す' }).click()
     await expect.poll(() => at(chatDivider(page))).toBe(860)
-    expect(await at(treeDivider(page))).toBe(260)
-    await expect(showLeft(page)).toHaveCount(0)
+    expect(await at(treeDivider(page))).toBe(STRIP + 260)
+    await expect(leftToggle(page)).toHaveAttribute('aria-pressed', 'true')
   })
 
   test('widths come back per company at the next start; a company with nothing saved opens at the first look', async ({ page }) => {
     await openPreview(page, 'skill-layout')
     await leftTab(page, 'ファイル').click()
     await drag(page, treeDivider(page), 100)
-    await drag(page, chatDivider(page), -100)
-    await expect.poll(() => at(chatDivider(page))).toBe(760)
-    await expect.poll(() => at(treeDivider(page))).toBe(360)
-    expect(await savedLayout(page)).toMatchObject({ version: 2, trees: { screen: { sizes: [null, 516] }, files: { sizes: [360, null] } } })
+    // (the middle keeps 360 px beside the strip and the wider column: the chat's divider goes 40 px left)
+    await drag(page, chatDivider(page), -40)
+    await expect.poll(() => at(chatDivider(page))).toBe(820)
+    await expect.poll(() => at(treeDivider(page))).toBe(STRIP + 360)
+    expect(await savedLayout(page)).toEqual({ version: 1, list: 360, chat: 456 })
 
     await restart(page)
-    await expect.poll(() => at(chatDivider(page))).toBe(760)
-    await expect.poll(() => at(treeDivider(page))).toBe(360)
+    await expect.poll(() => at(chatDivider(page))).toBe(820)
+    await expect.poll(() => at(treeDivider(page))).toBe(STRIP + 360)
 
     await switchCompany(page, 'other')
     await leftTab(page, 'ファイル').click()
     await expect.poll(() => at(chatDivider(page))).toBe(860)
-    await expect.poll(() => at(treeDivider(page))).toBe(260)
+    await expect.poll(() => at(treeDivider(page))).toBe(STRIP + 260)
 
     await switchCompany(page, 'demo')
-    await expect.poll(() => at(chatDivider(page))).toBe(760)
-    await expect.poll(() => at(treeDivider(page))).toBe(360)
+    await expect.poll(() => at(chatDivider(page))).toBe(820)
+    await expect.poll(() => at(treeDivider(page))).toBe(STRIP + 360)
   })
 
-  test('what an earlier version saved (the side fixed, version 1) opens with the dividers where they were', async ({ page }) => {
-    const v1 = JSON.stringify({ version: 1, trees: {
+  test('what an earlier version saved (layout:<company>, any version) or an unreadable entry is left alone: the first look opens, nothing is rewritten', async ({ page }) => {
+    const old = JSON.stringify({ version: 1, trees: {
       screen: { type: 'split', id: 'screen', direction: 'row', children: [{ type: 'pane', id: 'side' }, { type: 'pane', id: 'chat' }], sizes: [740, null] },
       files: { type: 'split', id: 'files', direction: 'row', children: [{ type: 'pane', id: 'fileTree' }, { type: 'pane', id: 'editor' }], sizes: [300, null] },
     } })
-    await openPreview(page, 'skill-layout', { seed: JSON.stringify({ 'layout:demo': v1 }) })
+    await openPreview(page, 'skill-layout', { seed: JSON.stringify({ 'layout:demo': old, 'frameLayout:other': '{', appFrame: 'classic' }) })
     await leftTab(page, 'ファイル').click()
-    await expect.poll(() => at(chatDivider(page))).toBe(740)
-    expect(await at(treeDivider(page))).toBe(300)
-    // Nothing is rewritten until the member changes something.
-    expect(await savedLayout(page)).toMatchObject({ version: 1 })
+    await expect.poll(() => at(chatDivider(page))).toBe(860)
+    expect(await at(treeDivider(page))).toBe(STRIP + 260)
+    // No clean-up and no rewrite: the old entry stays as it was, and nothing is saved until the member changes something.
+    expect(await page.evaluate(() => localStorage.getItem('layout:demo'))).toBe(old)
+    expect(await savedLayout(page)).toBeNull()
+    expect(await page.evaluate(() => localStorage.getItem('appFrame'))).toBe('classic')
   })
 
   test('at 1280 px nothing becomes unusable, and a smaller window takes the room from the chat first, then the left column', async ({ page }) => {
-    const big = JSON.stringify({ version: 2, trees: {
-      screen: { type: 'split', id: 'screen', direction: 'row', children: [{ type: 'pane', id: 'side' }, { type: 'pane', id: 'chat' }], sizes: [null, 900] },
-      files: { type: 'split', id: 'files', direction: 'row', children: [{ type: 'pane', id: 'fileTree' }, { type: 'pane', id: 'editor' }], sizes: [700, null] },
-    } })
-    await openPreview(page, 'skill-layout', { seed: JSON.stringify({ 'layout:demo': big }) })
+    const big = JSON.stringify({ version: 1, list: 700, chat: 900 })
+    await openPreview(page, 'skill-layout', { seed: JSON.stringify({ 'frameLayout:demo': big }) })
     await leftTab(page, 'ファイル').click()
     // 1280: the left column at most half (640); the chat gives way to 280 px and the left column to keep the middle at 360.
     expect(1280 - (await at(chatDivider(page))) - 4).toBe(280)
     expect(await middle(page)).toBe(360)
     expect(await at(treeDivider(page))).toBe(1280 - 280 - 4 - 360 - 4)
-    // A wider window shows what was saved again (it was never overwritten).
+    // A wider window shows what was saved again (it was never overwritten); from 1600 px the consultation's list
+    // (256 px) is drawn beside the conversation, on top of its saved width.
     await page.setViewportSize({ width: 2400, height: 800 })
-    await expect.poll(async () => 2400 - (await at(chatDivider(page))) - 4).toBe(900)
-    expect(await at(treeDivider(page))).toBe(700)
+    await expect.poll(async () => 2400 - (await at(chatDivider(page))) - 4).toBe(900 + 256)
+    expect(await at(treeDivider(page))).toBe(STRIP + 700)
   })
 
   // With the chat hidden the left side takes the rest of the window. Wide content (a long
@@ -444,180 +445,42 @@ test.describe('panel dividers', () => {
       await toggleChatShortcut(page)
       await expect(showChat(page)).toHaveCount(0)
       // In the smaller window the chat gives way so the middle keeps 360 px; the narrow column keeps its width.
-      expect(await at(treeDivider(page))).toBe(260)
+      expect(await at(treeDivider(page))).toBe(STRIP + 260)
       expect(await middle(page)).toBe(360)
     })
   }
 })
 
-// The bottom panel (B2): a frame under the middle for what a feature hands in (the inbox, I1).
-// `bottom: '1'` gives the preview something to show; without it the app has no bottom panel at all.
-test.describe('the bottom panel', () => {
+// The inbox in the screen: 受け箱 is a place of the strip (the title bar's ［受け箱］, ⌘J, ⌘K and the Mac notification choose it).
+test.describe('the inbox in the screen', () => {
   const panel = (page: Page) => page.getByRole('region', { name: '受け箱' })
-  const divider = (page: Page) => page.getByRole('separator', { name: 'エディタと下のパネルの境目' })
-  const treeDivider = (page: Page) => page.getByRole('separator', { name: 'ファイルツリーとエディタの境目' })
-  const chatDivider = (page: Page) => page.getByRole('separator', { name: '左の欄とチャットの境目' })
-  // The title bar's one button for the panel is ［受け箱］ (I2; the 「画面の形」 one was removed as a duplicate).
+  // The title bar's one button for the inbox is ［受け箱］ (I2).
   const toggle = (page: Page) => page.locator('[data-inbox-button]')
-  const open = (page: Page, query: Record<string, string> = {}) => openPreview(page, 'skill-layout', { bottom: '1', ...query })
   /** ⌘J (or Ctrl+J) as the browser reports it, at the focused element; whether the app took the key. */
   const pressJ = (page: Page, mods: { metaKey?: boolean; ctrlKey?: boolean } = { metaKey: true }) => page.evaluate(m => {
     const event = new KeyboardEvent('keydown', { key: 'j', bubbles: true, cancelable: true, ...m })
     ;(document.activeElement ?? document.body).dispatchEvent(event)
     return event.defaultPrevented
   }, mods)
-  const box = async (locator: Locator) => (await locator.boundingBox())!
-  const height = async (page: Page) => Math.round((await box(panel(page))).height)
 
-  test('with nothing to show there is no panel, no button, and ⌘J is left alone', async ({ page }) => {
+  test('with nothing to show there is no inbox, no button, and ⌘J is left alone', async ({ page }) => {
     await openPreview(page, 'skill-layout')
     await leftTab(page, 'ファイル').click()
     await expect(page.getByRole('group', { name: '画面の形' }).getByRole('button', { name: '左の欄 (⌘B)' })).toBeVisible()
     expect(await pressJ(page)).toBe(false)
     await expect(panel(page)).toHaveCount(0)
     await expect(toggle(page)).toHaveCount(0)
-    await expect(divider(page)).toHaveCount(0)
-  })
-
-  test('⌘J opens it under the middle only and closes it; 閉じる does the same; every start begins closed', async ({ page }) => {
-    await open(page)
-    await leftTab(page, 'ファイル').click()
-    await expect(panel(page)).toBeHidden()
-    await expect(page.getByRole('group', { name: '画面の形' }).getByRole('button', { name: /下のパネル/ })).toHaveCount(0)
-
-    expect(await pressJ(page)).toBe(true)
-    await expect(panel(page)).toBeVisible()
-    await expect(page.getByText('見本の中身です。')).toBeVisible()
-    // Under the middle only: from the tree divider to the chat divider, down to the window's bottom.
-    const p = await box(panel(page))
-    expect(Math.round(p.x)).toBe(Math.round((await box(treeDivider(page))).x) + 4)
-    // (the left side's 1 px border stands between it and the chat divider)
-    expect(Math.round(p.x + p.width)).toBe(Math.round((await box(chatDivider(page))).x) - 1)
-    expect(Math.round(p.y + p.height)).toBe(page.viewportSize()!.height)
-    expect(Math.round(p.height)).toBe(260)
-
-    await pressJ(page)
-    await expect(panel(page)).toBeHidden()
-    await pressJ(page)
-    await expect(panel(page)).toBeVisible()
-    await page.getByRole('button', { name: '下のパネルを閉じる (⌘J)' }).click()
-    await expect(panel(page)).toBeHidden()
-
-    // Left open, the next start still begins closed.
-    await pressJ(page)
-    await expect(panel(page)).toBeVisible()
-    await open(page, { keep: '1' })
-    await leftTab(page, 'ファイル').click()
-    await expect(panel(page)).toBeHidden()
   })
 
   test('on a Mac, Ctrl+J in a text field stays the field\'s own key', async ({ page }) => {
     await page.addInitScript(() => Object.defineProperty(navigator, 'platform', { get: () => 'MacIntel' }))
-    await open(page)
+    await openPreview(page, 'skill-layout', { inbox: '1' })
     await leftTab(page, '探す').click()
     await searchBox(page).focus()
     expect(await pressJ(page, { ctrlKey: true }), 'Ctrl+J reaches the field untouched').toBe(false)
-    await expect(panel(page)).toBeHidden()
+    await expect(panel(page)).toHaveCount(0)
     expect(await pressJ(page)).toBe(true)
     await expect(panel(page)).toBeVisible()
-  })
-
-  test('its divider: drag with the size shown, keys, double-click; the height comes back; the tabs keep 160 px', async ({ page }) => {
-    await open(page)
-    await leftTab(page, 'ファイル').click()
-    await pressJ(page)
-    const d = await box(divider(page))
-    const x = d.x + d.width / 2
-    const y = d.y + d.height / 2
-    await page.mouse.move(x, y)
-    await page.mouse.down()
-    await page.mouse.move(x, y - 50, { steps: 3 })
-    await page.mouse.move(x, y - 100, { steps: 3 })
-    const windowHeight = page.viewportSize()!.height
-    await expect(page.locator('[data-size-tip]')).toHaveText(`360px（画面の高さの ${Math.round((360 / windowHeight) * 100)}%）`)
-    await page.mouse.up()
-    await expect.poll(() => height(page)).toBe(360)
-
-    // The height is kept for the next start (the panel itself starts closed).
-    await open(page, { keep: '1' })
-    await leftTab(page, 'ファイル').click()
-    await pressJ(page)
-    await expect.poll(() => height(page)).toBe(360)
-
-    // Keys move the divider as they do the others (up, Home = towards the top): up grows the panel by
-    // 16, End takes it down to its 120 px minimum, Home up to where the tabs keep 160 px.
-    await divider(page).focus()
-    await page.keyboard.press('ArrowUp')
-    await expect.poll(() => height(page)).toBe(376)
-    await expect(divider(page)).toHaveAttribute('aria-valuemin', '120')
-    await page.keyboard.press('End')
-    await expect.poll(() => height(page)).toBe(120)
-    await page.keyboard.press('Home')
-    const max = Number(await divider(page).getAttribute('aria-valuemax'))
-    await expect.poll(() => height(page)).toBe(max)
-    // The middle (the divider's parent) minus the panel and its 4 px divider: what its tabs keep.
-    const middleHeight = await divider(page).evaluate(el => Math.round(el.parentElement!.getBoundingClientRect().height))
-    expect(middleHeight - max - 4).toBe(160)
-
-    // A double-click puts it back at 260; 「いつもの形に戻す」 closes it and the first height returns.
-    await divider(page).dblclick()
-    await expect.poll(() => height(page)).toBe(260)
-    await divider(page).focus()
-    await page.keyboard.press('ArrowUp')
-    await expect.poll(() => height(page)).toBe(276)
-    await page.getByRole('button', { name: 'あなたのメニュー' }).click()
-    await page.getByRole('menuitem', { name: '画面をいつもの形に戻す' }).click()
-    await expect(panel(page)).toBeHidden()
-    await pressJ(page)
-    await expect.poll(() => height(page)).toBe(260)
-  })
-
-  // Owner decision (b), 2026-11-22: a wide left tab (Skill) covers the middle, and the panel then spans the
-  // whole left side under it, so the inbox shows from every tab.
-  test('under a wide tab it spans the whole left side; switching tabs keeps it open, its height and the tab\'s screen', async ({ page }) => {
-    await open(page)
-    await leftTab(page, 'Skill').click()
-    const skillShown = page.getByText(/proposal|weekly-report/).first()
-    await expect(skillShown).toBeVisible()
-    expect(await pressJ(page)).toBe(true)
-    await expect(panel(page)).toBeVisible()
-    const p = await box(panel(page))
-    expect(Math.round(p.x)).toBe(0)
-    expect(Math.round(p.x + p.width)).toBe(Math.round((await box(chatDivider(page))).x) - 1)
-    expect(Math.round(p.y + p.height)).toBe(page.viewportSize()!.height)
-    expect(Math.round(p.height)).toBe(260)
-    // The skill's screen is still there, above the panel.
-    await expect(skillShown).toBeVisible()
-
-    // Its divider works the same here, and the height is the one the middle's panel has.
-    await divider(page).focus()
-    await page.keyboard.press('ArrowUp')
-    await expect.poll(() => height(page)).toBe(276)
-    await leftTab(page, 'ファイル').click()
-    await expect(panel(page)).toBeVisible()
-    expect(Math.round((await box(panel(page))).x)).toBe(Math.round((await box(treeDivider(page))).x) + 4)
-    await expect.poll(() => height(page)).toBe(276)
-    await expect(divider(page)).toHaveCount(1)
-    await leftTab(page, 'Skill').click()
-    await expect(panel(page)).toBeVisible()
-    await expect.poll(() => height(page)).toBe(276)
-    await pressJ(page)
-    await expect(panel(page)).toBeHidden()
-  })
-
-  test('a department not downloaded on this computer: its prompt covers the side, and the panel still opens under it', async ({ page }) => {
-    await open(page)
-    await leftTab(page, 'ファイル').click()
-    await page.getByRole('button', { name: '開発部' }).first().click()
-    await expect(page.getByRole('button', { name: 'ダウンロードして同期を開始' })).toBeVisible()
-    expect(await pressJ(page)).toBe(true)
-    await expect(panel(page)).toBeVisible()
-    const p = await box(panel(page))
-    expect(Math.round(p.x)).toBe(0)
-    expect(Math.round(p.y + p.height)).toBe(page.viewportSize()!.height)
-    await expect(page.getByText('見本の中身です。')).toBeVisible()
-    await page.getByRole('button', { name: '下のパネルを閉じる (⌘J)' }).click()
-    await expect(panel(page)).toBeHidden()
   })
 
   test('opening a row from a department not downloaded here shows what was opened (全社), not the prompt', async ({ page }) => {
@@ -653,25 +516,31 @@ test.describe('the bottom panel', () => {
     await expect.poll(async () => (await layout(page)).evaluate(l => l.calls.filter(c => c.name === 'markNotificationsRead').length)).toBe(1)
   })
 
-  test('the title bar\'s ［受け箱］ (I2) opens and closes the same panel as ⌘J; ⌘K 「受け箱」 and the morning\'s Mac notification open it', async ({ page }) => {
+  test('the title bar\'s ［受け箱］ (I2) chooses the place as ⌘J does; ⌘K 「受け箱」 and the morning\'s Mac notification choose it too', async ({ page }) => {
     await openPreview(page, 'skill-layout', { inbox: '1' })
     const inboxButton = page.locator('[data-inbox-button]')
     // One approval waits; the unread done notice is new. No 「あなたの番」 pill and no bell any more.
     await expect(inboxButton).toHaveAccessibleName('受け箱：新着 1 件・あなた待ち 1 件 (⌘J)')
     await expect(page.getByRole('button', { name: /^起きたこと/ })).toHaveCount(0)
+    await leftTab(page, 'ファイル').click()
+    await expect(panel(page)).toHaveCount(0)
     await inboxButton.click()
     await expect(panel(page)).toBeVisible()
     await expect(inboxButton).toHaveAttribute('aria-pressed', 'true')
-    await inboxButton.click()
-    await expect(panel(page)).toBeHidden()
 
+    await leftTab(page, 'ファイル').click()
+    await expect(panel(page)).toHaveCount(0)
     await page.keyboard.press('ControlOrMeta+k')
     await page.keyboard.type('受け箱')
     await page.getByRole('option', { name: /受け箱/ }).first().click()
     await expect(panel(page)).toBeVisible()
+    await leftTab(page, 'ファイル').click()
+    await expect(panel(page)).toHaveCount(0)
     await pressJ(page)
-    await expect(panel(page)).toBeHidden()
+    await expect(panel(page)).toBeVisible()
 
+    await leftTab(page, 'ファイル').click()
+    await expect(panel(page)).toHaveCount(0)
     await (await layout(page)).evaluate(l => l.macNotificationClicked())
     await expect(panel(page)).toBeVisible()
   })
@@ -683,9 +552,6 @@ test.describe('the bottom panel', () => {
       await pressJ(page)
       await expect(panel(page)).toBeVisible()
       if (process.env.INBOX_SHOTS) await page.screenshot({ path: `${process.env.INBOX_SHOTS}/inbox-screen-${theme}.png`, animations: 'disabled' })
-      await leftTab(page, 'Skill').click()
-      await expect(panel(page)).toBeVisible()
-      if (process.env.INBOX_SHOTS) await page.screenshot({ path: `${process.env.INBOX_SHOTS}/inbox-wide-tab-${theme}.png`, animations: 'disabled' })
     })
   }
 })
