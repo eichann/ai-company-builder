@@ -167,6 +167,16 @@ export interface RecordTurnEntryRow {
   changes: Array<{ field: string; before: string | null; after: string | null }>
 }
 
+/** `newestEntries`: who wrote one ledger row. */
+export interface RecordEntryActorRow {
+  recordId: string
+  actorId: string
+  actorKind: LedgerEntry['actorKind']
+  askedBy: string | null
+  onBehalfOf: string | null
+  runId: string | null
+}
+
 /** The columns read access is decided from. */
 export interface RecordAccessRow {
   id: string
@@ -399,6 +409,8 @@ export interface RecordRepository {
   stateFields(ids: string[], names: string[]): RecordStateFieldsRow[]
   /** The newest `perRecord` ledger rows of each record, without note or content, with only the changes of `fields`. */
   turnEntries(ids: string[], perRecord: number, fields: readonly string[]): RecordTurnEntryRow[]
+  /** Each record's newest ledger row whose action is one of `actions`: who wrote it (no note, no content). */
+  newestEntries(ids: string[], actions: readonly string[]): RecordEntryActorRow[]
   /** Full rows of live records, any order. */
   byIds(ids: string[]): RecordRow[]
 

@@ -78,6 +78,7 @@ import { noticeTurnedOff } from '../shared/core/features'
 import { replyTarget } from '../shared/core/task-settings'
 import { resolveAccess } from '../shared/core/permissions'
 import { createWorkSwitches } from './services/work-switches'
+import { createRecordSwitches } from './services/record-switches'
 import { slackFeaturesOf } from './services/slack-client'
 
 import { createViewersService } from './services/viewers'
@@ -432,6 +433,12 @@ export function createServices(conn: Database.Database, brokerCipher: BrokerCiph
       ])
       return { mail: mail.ok || mail.reason === 'choice-needed', chat: chat.ok || chat.reason === 'choice-needed' }
     },
+  })
+  // 「使う記録」 (tasks.md "Each member's record switches"): a member's change tells their own apps, the company's everyone's.
+  const recordSwitches = createRecordSwitches({
+    ...shared,
+    changed: (companyId, userId) => userId === null ? readAgain(companyId)
+      : push.notify(companyId, [userId], { kind: 'records', version: shared.ids.newToken().slice(0, 32) }),
   })
   const readIncoming = {
     allowed: (companyId: string) => settingsWithFeatures(companyId).readIncoming.allowed,
@@ -973,6 +980,7 @@ export function createServices(conn: Database.Database, brokerCipher: BrokerCiph
     departments: createDepartmentService({ ...repos, ...shared, repoStore, companyFolders }),
     taskSettings,
     features,
+    recordSwitches,
     workSwitches,
     // 見られる人 for the lists (records.md "Who can see it").
     viewers: createViewersService({ ...repos, ...shared, hasCompanyFolder: companyFolders.has }),

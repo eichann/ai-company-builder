@@ -18,6 +18,9 @@ paths:
   - "admin/tests/task-list.test.tsx"
   - "shared/core/work-switches.ts"
   - "shared/types/work-switches.ts"
+  - "shared/core/record-switches.ts"
+  - "shared/types/record-switches.ts"
+  - "server/src/services/record-switches.ts"
   - "server/src/services/work-switches.ts"
   - "server/tests/unit/work-switches.test.ts"
   - "client/shared/work-switches.ts"
@@ -90,6 +93,22 @@ The task list screen, the AI's turn running by itself and the shared inbox come 
 
 The company's feature switches (`GET|PUT /features`, `company_features` behind the handle's `tasks`)
 live next to the task settings but in their own table: `records.md` "Features on and off".
+
+## Each member's record switches (「使う記録」, design 2026-12-11; server only so far)
+
+Which kinds of records a member uses: `tasks`, `meetings`, `messages`, `replyRequests`, `decisions`, `projects` —
+`on` / `off`, 会議 also `hidden` (裏で読む: not shown, still read). One judgement, `recordSwitchAnswer`
+(`shared/core/record-switches.ts`): `show` and `runs`. The member's choice, else the company's 最初の値, else **on**: a
+company and a member that set nothing see no change.
+
+- Not a permission, and never mixed with 「使う機能」 (`features`: *can* the company use it): a caller asks both, and
+  `taskList` (a screen's switch) is never held against `runs`.
+- Stored apart, only what was chosen: `company_record_switches`, `member_record_switches` (a leaver's row goes with
+  `removeMember`). `GET|PUT /me/record-switches` (their own), `GET|PUT /record-switch-defaults` (`PUT`: owner / admin);
+  `PUT { switch, value }`. A change sends the `records` signal (the member's own apps; the company's: everyone's).
+- **Nothing follows them yet** (intake, notices and the AI come next): `GET /me/decide?include=handed`
+  (`decide-list.md`) is there first, so nothing asked of a member is missed.
+- Tests: `server/tests/unit/record-switches.test.ts`, `tests/integration/record-switches.test.ts`.
 
 ## Each member's switches (設定 →「AI に任せること」, formerly 自分の設定; owner decision 2026-11-02)
 

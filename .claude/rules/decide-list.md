@@ -36,6 +36,21 @@ Phase 1's kinds, first match wins (`DECIDE_KINDS`, closed, additive — the app 
 Never: a task or reply request waiting for their reply (「待っている」: the reply shows as ① on the contact's side, or
 as a notice when the AI settled it), a final state, a proposal, the AI's turn without a stopped run, a plain to-do.
 
+## 頼まれごと (`?include=handed`, record switches 2026-12-11)
+
+For a member whose やること list is off (`tasks.md` "Each member's record switches"), so nothing asked of them is missed.
+`GET /me/decide?include=handed` adds a 7th, last rule: any other `task` in the member's turn they did not make is
+`asked` with `detail: handed` (and its `due`). **An app that does not ask gets byte for byte what it got before.** The
+answer then carries `handed: { total }` — also how the app knows the server understood (an older one ignores the query):
+it must not hide the やること list without it.
+
+- **Who made it** is the ledger's (`madeBySelf` over the newest `create` / `adopt` entry, `newestEntries`), never
+  `requested_by`, which any creator may fill in with anyone's name. Theirs: in person or their AI in a conversation. Not
+  theirs: another member, the server (定期の仕事, 「議事録を確認する」), an AI **run**. Covering someone: made by either of the two.
+- Still never: a task waiting for a reply (it comes back when the wait is over). The company's `taskList` is not asked.
+- Over `DECIDE_MAX`, 頼まれごと are cut first (the other decisions are never pushed out); `total`, `items_cap` and
+  `handed.total` say there are more.
+
 ## ⑦ came back (`comeBackOf`), the same record only
 
 - `draft_ready`: the newest entry that made the turn theirs came from nobody's turn, out of an AI-turn state, written

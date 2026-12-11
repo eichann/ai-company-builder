@@ -76,6 +76,7 @@ export function sqliteTaskSettingsRepository(conn: Database.Database, companyId:
     removeMember(userId, by, at) {
       conn.prepare('DELETE FROM department_members WHERE company_id = ? AND user_id = ?').run(companyId, userId)
       conn.prepare('DELETE FROM member_work_switches WHERE company_id = ? AND user_id = ?').run(companyId, userId)
+      conn.prepare('DELETE FROM member_record_switches WHERE company_id = ? AND user_id = ?').run(companyId, userId)
       // History (records.md "Whose turn it was"): marked, never deleted.
       conn.prepare(`
         UPDATE member_absences SET removed_at = ?, removed_by = ? WHERE company_id = ? AND (user_id = ? OR delegate_id = ?) AND removed_at IS NULL
@@ -89,6 +90,28 @@ export function sqliteTaskSettingsRepository(conn: Database.Database, companyId:
     saveWorkSwitches(userId, choices, at) {
       conn.prepare(`
         INSERT INTO member_work_switches (company_id, user_id, choices, updated_at) VALUES (?, ?, ?, ?)
+        ON CONFLICT(company_id, user_id) DO UPDATE SET choices = excluded.choices, updated_at = excluded.updated_at
+      `).run(companyId, userId, choices, at)
+    },
+    companyRecordSwitches() {
+      const r = conn.prepare('SELECT defaults, updated_at, updated_by FROM company_record_switches WHERE company_id = ?')
+        .get(companyId) as { defaults: string; updated_at: string; updated_by: string } | undefined
+      return r ? { defaults: r.defaults, updatedAt: r.updated_at, updatedBy: r.updated_by } : null
+    },
+    saveCompanyRecordSwitches(defaults, updatedBy, at) {
+      conn.prepare(`
+        INSERT INTO company_record_switches (company_id, defaults, updated_at, updated_by) VALUES (?, ?, ?, ?)
+        ON CONFLICT(company_id) DO UPDATE SET defaults = excluded.defaults, updated_at = excluded.updated_at, updated_by = excluded.updated_by
+      `).run(companyId, defaults, at, updatedBy)
+    },
+    memberRecordSwitches(userId) {
+      const r = conn.prepare('SELECT choices FROM member_record_switches WHERE company_id = ? AND user_id = ?')
+        .get(companyId, userId) as { choices: string } | undefined
+      return r?.choices ?? null
+    },
+    saveMemberRecordSwitches(userId, choices, at) {
+      conn.prepare(`
+        INSERT INTO member_record_switches (company_id, user_id, choices, updated_at) VALUES (?, ?, ?, ?)
         ON CONFLICT(company_id, user_id) DO UPDATE SET choices = excluded.choices, updated_at = excluded.updated_at
       `).run(companyId, userId, choices, at)
     },

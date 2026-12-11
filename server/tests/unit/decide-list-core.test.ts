@@ -14,7 +14,7 @@
  */
 import { describe, expect, it } from 'vitest'
 import { coreTypeDefinitions } from '../../../shared/core/core-types'
-import { comeBackOf, decisionKindOf, needsOlderRows, type DecideFacts, type TurnEntry } from '../../../shared/core/decide-list'
+import { comeBackOf, decisionKindOf, madeBySelf, needsOlderRows, type DecideFacts, type TurnEntry } from '../../../shared/core/decide-list'
 import type { TypeDefinition } from '../../../shared/core/record-types'
 
 const DEFS = new Map<string, TypeDefinition>(coreTypeDefinitions().map(d => [d.name, d]))
@@ -103,6 +103,21 @@ describe('decisionKindOf: the phase-1 kinds', () => {
     expect(decisionKindOf(facts('task', 'todo', { assignee: ME }))).toBeNull()
     expect(decisionKindOf(facts('task', 'done', { assignee: ME }))).toBeNull()
     expect(decisionKindOf(facts('task', 'proposed', { assignee: ME }, { openProposals: 1 }))).toBeNull()
+  })
+
+  it('頼まれごと (`handed`) comes last: every other kind wins, and waiting for a reply or another\'s turn is still nothing', () => {
+    expect(decisionKindOf(facts('task', 'todo', { assignee: ME }, { handed: true }))).toMatchObject({ kind: 'asked', detail: 'handed' })
+    expect(decisionKindOf(facts('task', 'todo', { assignee: ME }, { handed: false }))).toBeNull()
+    expect(decisionKindOf({ ...preparedTask(), handed: true })).toMatchObject({ kind: 'came_back', back: 'draft_ready' })
+    expect(decisionKindOf(facts('task', 'awaiting_acceptance', { assignee: ME }, { handed: true }))?.detail).toBeUndefined()
+    expect(decisionKindOf(facts('task', 'waiting', { assignee: ME }, { handed: true }))).toBeNull()
+    expect(decisionKindOf(facts('task', 'todo', { assignee: BOB }, { handed: true }))).toBeNull()
+  })
+
+  it('who made a task: a record without an origin entry goes by who asked', () => {
+    expect(madeBySelf(null, ME, [ME])).toBe(true)
+    expect(madeBySelf(null, BOB, [ME])).toBe(false)
+    expect(madeBySelf(null, null, [ME])).toBe(false)
   })
 
   it('the time is when the turn came to the member, else the record\'s last change', () => {

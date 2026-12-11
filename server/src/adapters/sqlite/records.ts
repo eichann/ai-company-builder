@@ -813,6 +813,15 @@ export function sqliteRecordRepository(conn: Database.Database, companyId: strin
         }
       })
     },
+    newestEntries(ids, actions) {
+      if (ids.length === 0) return []
+      const one = conn.prepare(`SELECT record_id, actor_id, actor_kind, asked_by, on_behalf_of, run_id FROM record_ledger
+          WHERE company_id = ? AND record_id = ? AND action IN (SELECT value FROM json_each(?)) ORDER BY version DESC LIMIT 1`)
+      const names = JSON.stringify(actions)
+      return ids.flatMap(id => one.all(companyId, id, names) as Array<{
+        record_id: string; actor_id: string; actor_kind: LedgerEntry['actorKind']; asked_by: string | null; on_behalf_of: string | null; run_id: string | null
+      }>).map(r => ({ recordId: r.record_id, actorId: r.actor_id, actorKind: r.actor_kind, askedBy: r.asked_by, onBehalfOf: r.on_behalf_of, runId: r.run_id }))
+    },
     byIds(ids) {
       if (ids.length === 0) return []
       return resolveRows((conn.prepare(`SELECT ${COLUMNS} FROM records WHERE company_id = ? AND removed_at IS NULL AND id IN (SELECT value FROM json_each(?))`)
