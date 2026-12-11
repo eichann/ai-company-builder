@@ -109,6 +109,21 @@ export const pluginSchema = `
       FOREIGN KEY (company_id, record_id) REFERENCES records(company_id, id)
     );
 
+    -- Who sees a business plugin's records (plugins.md "Who sees its records"): the record audience
+    -- (record_audiences, records.md "Audiences") an owner / admin chose. No row = none chosen: its records
+    -- carry none. Chosen once; later only who the audience names changes (the trigger).
+    CREATE TABLE IF NOT EXISTS plugin_audiences (
+      company_id TEXT NOT NULL,
+      plugin_id TEXT NOT NULL,
+      audience_id TEXT NOT NULL,
+      revision INTEGER NOT NULL,
+      set_at TEXT NOT NULL,
+      set_by TEXT NOT NULL,
+      PRIMARY KEY (company_id, plugin_id),
+      FOREIGN KEY (company_id, plugin_id) REFERENCES plugin_installs(company_id, plugin_id),
+      FOREIGN KEY (company_id, audience_id) REFERENCES record_audiences(company_id, id)
+    );
+
     -- Who may READ the outside system through the key broker's relay, per connection
     -- (owner, 2026-10-31): departments (members who can read its folder) and members,
     -- set by an owner / admin. No row = closed to relay reads; the plugin cannot be
@@ -331,6 +346,10 @@ export function migratePluginTables(conn: Database.Database): void {
 
     CREATE TRIGGER IF NOT EXISTS plugin_read_scopes_company_update BEFORE UPDATE ON plugin_read_scopes
     BEGIN SELECT RAISE(ABORT, 'plugin rows never move to another company'); END;
+
+    CREATE TRIGGER IF NOT EXISTS plugin_audiences_update BEFORE UPDATE ON plugin_audiences
+    WHEN NEW.company_id IS NOT OLD.company_id OR NEW.plugin_id IS NOT OLD.plugin_id OR NEW.audience_id IS NOT OLD.audience_id
+    BEGIN SELECT RAISE(ABORT, 'a plugin keeps its audience'); END;
 
     CREATE TRIGGER IF NOT EXISTS plugin_external_links_record_insert BEFORE INSERT ON plugin_external_links
     WHEN NOT EXISTS (SELECT 1 FROM records WHERE company_id = NEW.company_id AND id = NEW.record_id)

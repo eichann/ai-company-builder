@@ -19,6 +19,7 @@ import type { RecordRow } from '../ports/records'
 import type { Member } from './access'
 import { refuse } from './outcome'
 import { conflict, engineWho, notActive, notFound, type OperationActor, type PluginOperationDeps } from './plugin-operation-common'
+import { pluginAudience } from './plugin-audience'
 import type { ActivePlugin } from './plugins'
 import { recordReader } from './record-access'
 import { callVia, mayAct, NOT_VIA } from './record-engine'
@@ -188,10 +189,10 @@ export function createOperationChecks(deps: Pick<PluginOperationDeps, 'companyDa
     return row
   }
 
-  /** Whether the member may read a folder (where a created record would go). */
-  function folderReadable(member: Member, folder: string): boolean {
+  /** Would the member see a record the plugin made in `folder` now? Its folder **and** the plugin's audience. */
+  function newRecordReadable(member: Member, pluginId: string, folder: string): boolean {
     const handle = companyData.forCompany(member.companyId)
-    return recordReader(member, handle.scopes.listWithRules()).record({ id: '', type: '', scopeId: null, path: null, folder, personalOwner: null, members: null, audience: null })
+    return recordReader(member, handle.scopes.listWithRules()).record({ id: '', type: '', scopeId: null, path: null, folder, personalOwner: null, members: null, audience: pluginAudience(handle, pluginId) })
   }
 
   function valuesOf(companyId: string, recordId: string): { version: number; fields: Record<string, LedgerValue> } {
@@ -355,7 +356,7 @@ export function createOperationChecks(deps: Pick<PluginOperationDeps, 'companyDa
     if (!op || op.kind !== 'create' || !op.createsRecord) return { refusal: refuse('not-found', 'この操作はありません', { code: 'OPERATION_NOT_FOUND' }) } as const
     if (!viaOf(op).includes(callVia(actor))) return { refusal: notVia() } as const
     const place = plugin.mapping.objects[op.object]?.visibleToFolder ?? ''
-    if (!folderReadable(member, place) || !mayRunAt(member, actor, op.who, {}, place, { pluginId, recordId: null })) {
+    if (!newRecordReadable(member, pluginId, place) || !mayRunAt(member, actor, op.who, {}, place, { pluginId, recordId: null })) {
       return { refusal: refuse('forbidden', actor.kind === 'ai' && !op.who.includes('ai') ? 'この操作は AI からはできません' : 'この操作をする権限がありません', { code: 'NOT_ALLOWED' }) } as const
     }
     return { refusal: null, plugin, op, place } as const
@@ -372,7 +373,7 @@ export function createOperationChecks(deps: Pick<PluginOperationDeps, 'companyDa
     return readable(member, op.recordId) ? op : null
   }
 
-  return { readable, folderReadable, valuesOf, mayRunAt, mayRun, precheckFor, stepRefusal, callStepRefusal, approvalStepRefusal, recordChecks, newRecordChecks, opFor, useRoles, usePinnedSteps }
+  return { readable, newRecordReadable, valuesOf, mayRunAt, mayRun, precheckFor, stepRefusal, callStepRefusal, approvalStepRefusal, recordChecks, newRecordChecks, opFor, useRoles, usePinnedSteps }
 }
 
 export type OperationChecks = ReturnType<typeof createOperationChecks>

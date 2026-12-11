@@ -11,6 +11,9 @@
  *   PUT  /plugins/:pluginId/enabled            { enabled } on / off
  *   PUT  /plugins/:pluginId/read-scope         { departmentIds, userIds } who may read it through the relay
  *   PUT  /plugins/:pluginId/mapping            { text } a new mapping version
+ *   GET  /plugins/:pluginId/audience           who sees its records (a business plugin; owner / admin)
+ *   PUT  /plugins/:pluginId/audience           { subjects, revision } choose them
+ *   POST /plugins/:pluginId/audience/preview   { subjects } who would newly see how many; changes nothing
  *   POST /plugins/:pluginId/mapping/restore    { version } an earlier mapping as the next version
  *   POST /plugins/:pluginId/mapping/check      { text? } 「<the outside system> に聞いて確かめる」: the mapping against the outside property list
  *   POST /plugins/:pluginId/import             bring the outside objects into the company map (one run per company)
@@ -49,7 +52,7 @@ import { refusal } from './respond'
 import { companyMember, serviceBody } from './guards'
 
 export const pluginsRoute = new Hono()
-const { plugins, pluginImport, pluginOperations, pluginMappingCheck, approvals, agentPolicy, pluginDistribution, pluginRoles, pluginTrust } = services
+const { plugins, pluginImport, pluginOperations, pluginMappingCheck, approvals, agentPolicy, pluginDistribution, pluginRoles, pluginTrust, pluginAudiences } = services
 /** A call with the member's session is the member's own (their AI calls with a record token: records-ai.ts). */
 const HUMAN = { kind: 'human' } as const
 
@@ -120,6 +123,14 @@ pluginsRoute.put('/plugins/:pluginId/read-scope', companyMember, serviceBody, as
   const member = c.var.member
   return answer(c, await plugins.setReadScope(member, c.req.param('pluginId'), c.var.body))
 })
+
+pluginsRoute.get('/plugins/:pluginId/audience', companyMember, (c) => answer(c, pluginAudiences.get(c.var.member, c.req.param('pluginId'))))
+
+pluginsRoute.put('/plugins/:pluginId/audience', companyMember, serviceBody, (c) =>
+  answer(c, pluginAudiences.save(c.var.member, c.req.param('pluginId'), c.var.body)))
+
+pluginsRoute.post('/plugins/:pluginId/audience/preview', companyMember, serviceBody, (c) =>
+  answer(c, pluginAudiences.preview(c.var.member, c.req.param('pluginId'), c.var.body)))
 
 pluginsRoute.put('/plugins/:pluginId/mapping', companyMember, serviceBody, async (c) => {
   const member = c.var.member

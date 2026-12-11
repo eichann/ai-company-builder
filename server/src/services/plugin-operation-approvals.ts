@@ -23,7 +23,7 @@ import { RECORDS_DISABLED } from './records'
 
 export function createOperationApprovals(
   deps: Pick<PluginOperationDeps, 'companyData' | 'plugins' | 'importer' | 'roleOf' | 'aiStopped'> & {
-    checks: Pick<OperationChecks, 'recordChecks' | 'newRecordChecks' | 'readable' | 'folderReadable' | 'valuesOf' | 'mayRun' | 'mayRunAt' | 'precheckFor' | 'approvalStepRefusal'>
+    checks: Pick<OperationChecks, 'recordChecks' | 'newRecordChecks' | 'readable' | 'newRecordReadable' | 'valuesOf' | 'mayRun' | 'mayRunAt' | 'precheckFor' | 'approvalStepRefusal'>
     records: Pick<OperationRecords, 'newRow' | 'view'>
     sending: Pick<OperationSending, 'readOutside' | 'sendAndSettle' | 'sendCreate' | 'sendNewRecord'>
     serialised: Serialised
@@ -199,7 +199,7 @@ export function createOperationApprovals(
       if (op.kind === 'create' && op.createsRecord) {
         if (payload.record !== null || !payload.create) return refuse('bad-request', 'payload: a create of a record')
         const place = plugin.mapping.objects[op.object]?.visibleToFolder ?? ''
-        if (!checks.folderReadable(member, place) || !checks.mayRunAt(member, actor, op.who, {}, place, { pluginId: plugin.pluginId, recordId: null })) return refuse('forbidden', 'お願いした人には、もうこの操作をする権限がありません', { code: 'NOT_ALLOWED' })
+        if (!checks.newRecordReadable(member, plugin.pluginId, place) || !checks.mayRunAt(member, actor, op.who, {}, place, { pluginId: plugin.pluginId, recordId: null })) return refuse('forbidden', 'お願いした人には、もうこの操作をする権限がありません', { code: 'NOT_ALLOWED' })
         if (createPolicy(plugin, operation, op) === 'off') return operationOff()
         const precheck = precheckFor(member, actor, plugin, op.who, null, place, p => createPolicy(p, operation, op) !== 'off')
         const asked = { title: payload.create.title, ...stripTitle(externalToAcb({ manifest: plugin.manifest, types: plugin.types }, plugin.mapping, op.object, payload.create.properties).values) }

@@ -8,6 +8,7 @@
 import type { TypeDefinition } from '../../../shared/core/record-types'
 import { pathKey } from '../../../shared/core/paths'
 import type { RecordAccessRow, RecordAudience, RecordLinkRow, RecordMemberSet, RecordRepository } from '../../ports/records'
+import { currentTypes } from '../record-index'
 import { followLinkName } from './bundle-place'
 
 /**
@@ -68,6 +69,38 @@ export function audienceOfSources(rows: readonly AudiencePlace[], place: Audienc
   return rules !== 'refused' && carries(place, rules) ? one : 'refused'
 }
 
+/** Is a record of `def` made from what it links by `link` (so it takes its audience)? The one list, both ways. */
+function takesAudienceThrough(def: TypeDefinition, link: string): boolean {
+  return MADE_FOR_SOURCES.includes(def.name) || link === followLinkName(def) || link === 'meeting' || link === 'interaction'
+    || (def.name === 'interaction' && link === 'bundle')
+}
+
+/**
+ * Every live record made from these, and from those in turn — what would have taken their audience, had they had
+ * one when it was made (`inheritedAudience` read backwards). For whoever gives records an audience afterwards.
+ */
+export function recordsMadeFrom(records: RecordRepository, ids: readonly string[]): string[] {
+  const types = currentTypes(records)
+  const seen = new Set(ids)
+  const made: string[] = []
+  for (let from = [...seen]; from.length > 0;) {
+    const links = records.linksTo(from)
+    const rows = new Map(records.byIds([...new Set(links.map(l => l.sourceId))]).map(r => [r.id, r]))
+    const next = new Set<string>()
+    for (const l of links) {
+      const row = rows.get(l.sourceId)
+      const def = row ? types.get(row.type)?.definition : undefined
+      if (!row || !def || seen.has(row.id) || !takesAudienceThrough(def, l.name)) continue
+      // An owner-only one stays its owner's alone, outside any audience until it is shared.
+      if (row.personalOwner !== null && !MADE_FOR_SOURCES.includes(def.name)) continue
+      next.add(row.id)
+    }
+    from = [...next]
+    for (const id of from) { seen.add(id); made.push(id) }
+  }
+  return made
+}
+
 /**
  * The audience of a record of `def` linking `links` at `place` (its own audience, when already said, in it).
  * - `MADE_FOR_SOURCES`: all it links, strictly (`audienceOfSources`).
@@ -81,8 +114,7 @@ export function inheritedAudience(
 ): RecordAudience | null | 'refused' {
   const strict = MADE_FOR_SOURCES.includes(def.name)
   if (!strict && place.personalOwner !== null) return place.audience
-  const follow = followLinkName(def)
-  const from = links.filter(l => l.targetId !== null && (strict || l.name === follow || l.name === 'meeting' || l.name === 'interaction' || (def.name === 'interaction' && l.name === 'bundle')))
+  const from = links.filter(l => l.targetId !== null && takesAudienceThrough(def, l.name))
   if (from.length === 0) return place.audience
   const rows = records.byIds([...new Set(from.map(l => l.targetId as string))])
   if (strict) return audienceOfSources(rows, place)

@@ -25,9 +25,11 @@ import { RECORD_ID_RE } from '../../shared/core/records'
 import type { Clock, IdGenerator } from '../ports/clock'
 import type { CompanyDataSource } from '../ports/company-data'
 import type { ConnectorWire, WireFilter } from '../ports/connector-wire'
+import type { Transactions } from '../ports/transactions'
 import { hasFullAccess, type Member } from './access'
 import { ok, refuse, type Outcome } from './outcome'
 import { EXTERNAL_ID_RE, type ConnectorCall, type ConnectorResult, type PluginConnector } from './plugin-connector'
+import { pluginAudience } from './plugin-audience'
 import type { ActivePlugin, PluginService } from './plugins'
 import { recordReader } from './record-access'
 import type { ExternalRecordWriter } from './record-engine'
@@ -41,6 +43,7 @@ const MAX_CONTACTS = 20
 
 export interface PluginImportDeps {
   companyData: CompanyDataSource
+  transactions: Transactions
   clock: Clock
   ids: IdGenerator
   plugins: PluginService
@@ -56,7 +59,7 @@ import type { ImportObjectReport, ImportReport } from '../../shared/types/plugin
 export type { ImportObjectReport, ImportReport }
 
 export function createPluginImportService(deps: PluginImportDeps) {
-  const { companyData, clock, plugins, connector, writer, wire } = deps
+  const { companyData, transactions, clock, plugins, connector, writer, wire } = deps
   const objectOf = (body: unknown) => wire.objectOf(body)
   /** The outside property saying when an object last changed (the import's window and order). */
   const MODIFIED = wire.lastModified
@@ -139,22 +142,28 @@ export function createPluginImportService(deps: PluginImportDeps) {
       return null
     }
     const updatedAt = typeof item.properties[MODIFIED] === 'string' ? item.properties[MODIFIED] as string : null
-    const result = writer.apply(companyId, {
-      recordId: existing?.recordId ?? null,
-      type: plugin.manifest.objects[object].recordType as string,
-      folder: plugin.mapping.objects[object]?.visibleToFolder ?? null,
-      title: typeof title === 'string' ? title : null,
-      fields: fields as Record<string, LedgerValue>,
-      links,
-      action: `${plugin.pluginId}.import`,
-      source: plugin.pluginId,
-      receipt: receiptOf(plugin, accountId, object, item.id, updatedAt),
+    // One transaction: the audience is the one in force when the record is written (plugins.md "Who sees its records").
+    const result = transactions.run(() => {
+      const r = writer.apply(companyId, {
+        recordId: existing?.recordId ?? null,
+        type: plugin.manifest.objects[object].recordType as string,
+        folder: plugin.mapping.objects[object]?.visibleToFolder ?? null,
+        audience: pluginAudience(companyData.forCompany(companyId), plugin.pluginId),
+        title: typeof title === 'string' ? title : null,
+        fields: fields as Record<string, LedgerValue>,
+        links,
+        action: `${plugin.pluginId}.import`,
+        source: plugin.pluginId,
+        receipt: receiptOf(plugin, accountId, object, item.id, updatedAt),
+      })
+      if (!r.ok) return r
+      repo.saveLink({
+        pluginId: plugin.pluginId, connectionId: plugin.connectionId, accountId, object, externalId: item.id,
+        recordId: r.recordId, externalUpdatedAt: updatedAt, seenAt: clock.now(),
+      })
+      return r
     })
     if (!result.ok) return null
-    repo.saveLink({
-      pluginId: plugin.pluginId, connectionId: plugin.connectionId, accountId, object, externalId: item.id,
-      recordId: result.recordId, externalUpdatedAt: updatedAt, seenAt: clock.now(),
-    })
     return { recordId: result.recordId, created: result.created, changed: result.changed }
   }
 

@@ -11,6 +11,7 @@ import type { PluginOperationRecordView } from '../../shared/types/plugins'
 import type { Clock, IdGenerator } from '../ports/clock'
 import type { CompanyDataSource } from '../ports/company-data'
 import type { ConnectorWire } from '../ports/connector-wire'
+import type { Transactions } from '../ports/transactions'
 import { refuse } from './outcome'
 import type { PluginConnector } from './plugin-connector'
 import type { PluginImportService } from './plugin-import'
@@ -52,6 +53,7 @@ export type RunAnswer = { operation: OperationView | null; record: RecordRef | n
 
 export interface PluginOperationDeps {
   companyData: CompanyDataSource
+  transactions: Transactions
   clock: Clock
   ids: IdGenerator
   plugins: PluginService

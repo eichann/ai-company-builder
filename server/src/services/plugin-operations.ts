@@ -75,6 +75,7 @@ import { attachedInput, noteOf, recordInput } from './plugin-operation-inputs'
 import { createOperationRecords, kindOf } from './plugin-operation-records'
 import { createOperationSending } from './plugin-operation-sending'
 import { createOperationUndo } from './plugin-operation-undo'
+import { pluginAudience } from './plugin-audience'
 import type { ActivePlugin } from './plugins'
 
 export {
@@ -294,6 +295,8 @@ export function createPluginOperationService(deps: PluginOperationDeps) {
       return result
     },
 
+    /** Who sees a record this plugin makes now (plugins.md "Who sees its records"); null = its folder alone decides. */
+    newRecordAudience: (companyId: string, pluginId: string) => pluginAudience(companyData.forCompany(companyId), pluginId),
     prepareApproval: approvals.prepareApproval,
     executeApproved: approvals.executeApproved,
     /** Business roles in an operation's `who` (plan C3): bound once by the plugins lane. */

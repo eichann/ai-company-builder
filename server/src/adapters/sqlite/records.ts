@@ -11,7 +11,7 @@ import { parseAiRunProcedure } from '../../../shared/core/ai-runs'
 import { ledgerOriginOf, type ExternalReceipt, type LedgerEntry, type LedgerVia } from '../../../shared/core/record-ledger'
 import { parseSkillUses } from '../../../shared/core/skill-uses'
 import type {
-  DriveLinkMeta, RecordAccessRow, RecordAudience, RecordAudienceSubject, RecordCandidateFilter, RecordLinkRow, RecordMemberSet, RecordProblemRow, RecordRepoKey, RecordRepository,
+  AudienceSubjectRef, DriveLinkMeta, RecordAccessRow, RecordAudience, RecordAudienceSubject, RecordCandidateFilter, RecordLinkRow, RecordMemberSet, RecordProblemRow, RecordRepoKey, RecordRepository,
   RecordRow, RecordStateRow, RecordTypeRow,
   MeetingEventRow,
 } from '../../ports/records'
@@ -399,6 +399,12 @@ export function sqliteRecordRepository(conn: Database.Database, companyId: strin
     return { where, params }
   }
 
+  const addAudienceSubjects = (id: string, subjects: readonly AudienceSubjectRef[], at: string, by: string) => {
+    for (const s of subjects) {
+      conn.prepare('INSERT INTO record_audience_subjects (company_id, audience_id, subject_type, subject_id, added_at, added_by) VALUES (?, ?, ?, ?, ?, ?)')
+        .run(companyId, id, s.type, s.id, at, by)
+    }
+  }
   const accessRow = (r: { id: string; type: string; scope_id: string | null; path: string | null; folder: string | null; personal_owner: string | null; members_json: string | null; sets_json: string | null; audience_json: string | null }): RecordAccessRow =>
     ({ id: r.id, type: r.type, scopeId: r.scope_id, path: r.path, folder: r.folder, personalOwner: ownerOf(r.personal_owner), members: membersOf(r.members_json), ...withSets(r.sets_json), audience: audienceOf(r.audience_json) })
 
@@ -507,7 +513,41 @@ export function sqliteRecordRepository(conn: Database.Database, companyId: strin
     giveAudience(id, audienceId, at) {
       const was = conn.prepare('SELECT audience_id FROM records WHERE company_id = ? AND id = ?').get(companyId, id) as { audience_id: string | null } | undefined
       if (was?.audience_id != null && was.audience_id !== audienceId) throw new Error('a record does not change its audience')
-      conn.prepare('UPDATE records SET audience_id = ?, updated_at = ? WHERE company_id = ? AND id = ?').run(audienceId, at, companyId, id)
+      conn.prepare('UPDATE records SET audience_id = ?, updated_at = coalesce(?, updated_at) WHERE company_id = ? AND id = ?').run(audienceId, at, companyId, id)
+    },
+    audience(id) {
+      const r = conn.prepare(`SELECT ${audienceColumn('a')} FROM (SELECT company_id, id AS audience_id FROM record_audiences WHERE company_id = ? AND id = ?) a`)
+        .get(companyId, id) as { audience_json: string } | undefined
+      return r ? audienceOf(r.audience_json) : null
+    },
+    createAudience(id, subjects, at, by) {
+      conn.transaction(() => {
+        conn.prepare('INSERT INTO record_audiences (company_id, id, created_at, created_by) VALUES (?, ?, ?, ?)').run(companyId, id, at, by)
+        addAudienceSubjects(id, subjects, at, by)
+      })()
+    },
+    setAudienceSubjects(id, subjects, at, by) {
+      conn.transaction(() => {
+        const key = (s: AudienceSubjectRef) => `${s.type}|${s.id}`
+        const wanted = new Set(subjects.map(key))
+        const now = conn.prepare('SELECT subject_type AS type, subject_id AS id FROM record_audience_subjects WHERE company_id = ? AND audience_id = ?').all(companyId, id) as AudienceSubjectRef[]
+        for (const s of now) {
+          if (!wanted.has(key(s))) conn.prepare('DELETE FROM record_audience_subjects WHERE company_id = ? AND audience_id = ? AND subject_type = ? AND subject_id = ?').run(companyId, id, s.type, s.id)
+        }
+        const had = new Set(now.map(key))
+        addAudienceSubjects(id, subjects.filter(s => !had.has(key(s))), at, by)
+      })()
+    },
+    resolveAudience(id, subjects) {
+      const memberIds = (sql: string, subjectId: string) => (conn.prepare(sql).all(companyId, subjectId) as Array<{ user_id: string }>).map(r => r.user_id)
+      return {
+        id,
+        subjects: subjects.map(s => ({
+          ...s,
+          ...(s.type === 'group' ? { memberIds: memberIds('SELECT user_id FROM member_group_members WHERE company_id = ? AND group_id = ?', s.id) } : {}),
+          ...(s.type === 'department' ? { memberIds: memberIds('SELECT user_id FROM department_members WHERE company_id = ? AND department_id = ?', s.id) } : {}),
+        })),
+      }
     },
     addMembers(id, userIds, by, at) {
       const marked = conn.prepare('SELECT 1 FROM records WHERE company_id = ? AND id = ? AND personal_owner = ?').get(companyId, id, MEMBERS_ONLY)

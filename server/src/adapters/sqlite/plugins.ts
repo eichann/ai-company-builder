@@ -165,6 +165,19 @@ export function sqlitePluginRepository(conn: Database.Database, companyId: strin
           WHERE c.company_id = ? AND c.record_id = l.record_id)
       `).all(companyId, companyId) as Array<{ record_id: string }>).map(r => r.record_id)
     },
+    linkedRecordIds(pluginId) {
+      return (conn.prepare('SELECT record_id FROM plugin_external_links WHERE company_id = ? AND plugin_id = ? ORDER BY record_id').all(companyId, pluginId) as Array<{ record_id: string }>)
+        .map(r => r.record_id)
+    },
+    audience(pluginId) {
+      const r = conn.prepare('SELECT audience_id, revision FROM plugin_audiences WHERE company_id = ? AND plugin_id = ?').get(companyId, pluginId) as { audience_id: string; revision: number } | undefined
+      return r ? { audienceId: r.audience_id, revision: r.revision } : null
+    },
+    saveAudience(pluginId, row, at, by) {
+      conn.prepare(`INSERT INTO plugin_audiences (company_id, plugin_id, audience_id, revision, set_at, set_by) VALUES (?, ?, ?, ?, ?, ?)
+        ON CONFLICT(company_id, plugin_id) DO UPDATE SET audience_id = excluded.audience_id, revision = excluded.revision, set_at = excluded.set_at, set_by = excluded.set_by`)
+        .run(companyId, pluginId, row.audienceId, row.revision, at, by)
+    },
     saveLink(l) {
       conn.prepare(`
         INSERT INTO plugin_external_links (company_id, plugin_id, connection_id, account_id, object, external_id, record_id, external_updated_at, seen_at)

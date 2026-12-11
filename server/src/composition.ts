@@ -128,6 +128,7 @@ import { createOutsidePolls } from './services/outside-polls'
 import { createOutsideWorkCounts } from './services/outside-work-counts'
 import { createPluginConnector } from './services/plugin-connector'
 import { hubspotWire } from './adapters/crm-hubspot'
+import { createPluginAudienceService } from './services/plugin-audience'
 import { createPluginImportService } from './services/plugin-import'
 import { createPluginOperationService } from './services/plugin-operations'
 import { createPluginMappingCheckService } from './services/plugin-mapping-check'
@@ -393,9 +394,10 @@ export function createServices(conn: Database.Database, brokerCipher: BrokerCiph
   const taskSettings = createTaskSettingsService({ ...repos, ...shared, guardWrite: permissionEditor.guardWrite })
   // 「使う機能」 (records.md "Features on and off"): one switch per feature, all on by default. A change
   // tells every member's app to read again (the `records` signal: content-free, notifications.md).
+  const readAgain = (companyId: string) => push.notify(companyId, repos.memberships.listByCompany(companyId).map(m => m.user_id), { kind: 'records', version: shared.ids.newToken().slice(0, 32) })
   const features = createFeatureService({
     ...shared,
-    changed: companyId => push.notify(companyId, repos.memberships.listByCompany(companyId).map(m => m.user_id), { kind: 'records', version: shared.ids.newToken().slice(0, 32) }),
+    changed: readAgain,
   })
   const typeOff = (companyId: string, type: string) => features.typeOff(companyId, type)
   const featureOn = (feature: 'meetings' | 'inbox' | 'decisions' | 'projects') => (companyId: string) => features.isOn(companyId, feature)
@@ -622,6 +624,7 @@ export function createServices(conn: Database.Database, brokerCipher: BrokerCiph
   // How an object connector's outside system speaks (ports/connector-wire.ts): the one shape today. A second
   // shape would be chosen per declaration here, never by a service.
   const connectorWire = hubspotWire
+  const pluginAudiences = createPluginAudienceService({ ...shared, memberships: repos.memberships, plugins, changed: readAgain })
   const pluginImport = createPluginImportService({
     ...shared, plugins, connector: pluginConnector, writer: externalRecords, wire: connectorWire,
     roleOf: (companyId, userId) => access.memberOf(companyId, userId)?.role ?? null,
@@ -923,6 +926,7 @@ export function createServices(conn: Database.Database, brokerCipher: BrokerCiph
     pluginShelf,
     plugins,
     pluginImport,
+    pluginAudiences,
     pluginOperations,
     pluginCalls,
     outsideWorks,

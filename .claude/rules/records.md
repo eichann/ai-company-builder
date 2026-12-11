@@ -1463,11 +1463,11 @@ included only when listed** (strict, as before; a group never includes them by i
   やりとり's 返事のお願い; its thread and DM only for the listed), `plugin-steps.test.ts` (no meeting
   named), permission matrix rows + `CROSS`.
 
-### Audiences (範囲, owner decision 2026-12-11; PR1 of the 業務プラグインの範囲 plan)
+### Audiences (範囲, owner decision 2026-12-11)
 
 A record may point at an **audience** — a named set of people (`record_audiences` + `record_audience_subjects`:
-everyone / departments / groups / people; `records.audience_id`, null = none, every record today). **Nothing sets
-one yet**: a business plugin's settings will (PR2 / PR3), so nobody sees a change. The core never learns who does:
+everyone / departments / groups / people; `records.audience_id`, null = none). What sets one is a business plugin's
+「見られる人」 (`plugins.md` "Who sees its records"), once a company chooses. The core never learns who does:
 `record-access` and `record-engine` import no plugin service (`layering.test.ts`).
 
 - **One more condition, never instead of another** (`record-access.ts` `inAudience`, around the place's answer in
@@ -1479,7 +1479,9 @@ one yet**: a business plugin's settings will (PR2 / PR3), so nobody sees a chang
   (triggers); **no subject left = owners and admins alone**, never everyone. `RecordAccessRow.audience` is **required**:
   a row built without it does not compile. Matching is `listIncludes` (one copy of it).
 - **Written on insert and by `giveAudience`** (only onto a record that has none): an upsert keeps it (a
-  title, a re-index, an import), another one asked for throws; a record's audience is never dropped or swapped here.
+  title, a re-index), another one asked for throws; a record's audience is never dropped or swapped here. `giveAudience` with
+  `at` null keeps when the record last changed (a setting reached it; a list in that order stays). An import's write onto a record
+  without one takes the plugin's (`ExternalRecordInput.audience`, required). **Who it names** changes only in `setAudienceSubjects`.
 - **What is made from it is never wider** — one rule, `record-engine/audience.ts` `inheritedAudience`, asked by the
   service writer's `prepare`, the generic create and `share`, **whatever the caller said or forgot**:
   - 承認 / 決めたこと / 送るもの (`MADE_FOR_SOURCES`): every record they link, strictly. Their rules are **put together** (`combinedRules`): one
@@ -1493,6 +1495,7 @@ one yet**: a business plugin's settings will (PR2 / PR3), so nobody sees a chang
     the sent mail's やりとり its まとまり's. Owner-only (あなただけ) stays outside until shared, then takes it.
   - **Not** a 会議, a 来た連絡 or a 返事のお願い merely linked to a 案件: they stay their own readers' (owner decision); the
     others just do not see the 案件's name.
+  - **Given afterwards** (`recordsMadeFrom`): the same list (`takesAudienceThrough`) read backwards, until nothing more is found.
 - **Linking later** (`record-links`, `undo`, the writer's `transition`): a 決めたこと, 承認 or 送るもの never gains a source whose audience it lacks
   (`linksNeedAudience`: 400 `WIDER_THAN_BUNDLE` / `bad-place`). A やること linked to a 案件 with one is wider — by the audience itself,
   not by who is in it today (`placeWithin`): refused, or with `narrow: true` takes the audience (ledger `place.audience`), and the 案件's place too
