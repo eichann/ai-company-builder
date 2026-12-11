@@ -5,6 +5,7 @@ import { LeftPanelScreens } from '../../features/workspace/components/LeftPanelT
 import { PANE_LIMITS, paneSize, withPaneSize } from '../../features/workspace/layoutTree'
 import { resolveLeftPanel } from '../../features/workspace/leftPanels'
 import type { useSplitLayout } from '../../features/workspace/hooks/useSplitLayout'
+import { destinationGroupOf } from './destinationOrder'
 import type { FrameParts } from './frameParts'
 
 // The destination frame (UX stage 5, plan 4): the strip of destinations at the far left, the chosen
@@ -54,7 +55,7 @@ export function DestinationFrame({ parts, split, hidden, leftWide, chatFull, onT
       {parts.departments}
 
       <div className="flex-1 min-h-0 flex overflow-hidden">
-        <DestinationStrip panels={panels} activeId={activeId} onSelect={onSelect} />
+        <DestinationStrip panels={panels} activeId={activeId} onSelect={onSelect} groupOf={destinationGroupOf} />
         <SplitView
           split={screen}
           limits={PANE_LIMITS}

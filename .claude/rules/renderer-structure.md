@@ -313,9 +313,11 @@ D7–D9, confirmed 2026-10-30).
   built from its manifest in `app/pluginSlots.tsx`. What changes (`render`, badge, dot, visible, `onOpen`, `peek`,
   `className`, `companyWide`: `LeftPanelParts`) is AppShell's; `leftPanel(destination, parts)`
   (`features/workspace/leftPanels.ts`) joins them into a `LeftPanel`. **The frame owns order and placement**:
-  `DESTINATION_ORDER`
-  (`src/app/frames/destinationOrder.ts`: tomari, inbox, skills, files, tasks, press, contact, meetings, search), through
-  `inFrameOrder` (`frameOrder.ts`: a panel the frame does not place — a plugin's — after, as given). A feature never
+  `DESTINATION_GROUPS`
+  (`src/app/frames/destinationOrder.ts`, design 「左レールと記録のオンオフ」 §2: とまり・受け箱 | the business plugins — every id
+  no group names, as given — | やること・確かめること・連絡・会議の記録 | ファイル・Skill・探す), the strip drawing a thin line
+  where the group changes (`destinationGroupOf`, `DestinationStrip` `groupOf`; `destinationOrder.test.ts`).
+  `DESTINATION_ORDER` is the groups flattened. A feature never
   says where it goes or next to what. Guarded by `architecture-boundaries.test.ts` (each with a self-test): a feature
   imports nothing of `src/app/` and of `src/shared/frame/` only `destinations.ts` (nor workspace's frame parts: the
   feature → feature rule); a frame imports values from features only from `features/workspace/`; every
