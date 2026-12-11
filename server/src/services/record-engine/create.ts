@@ -453,7 +453,9 @@ export function creating(ctx: EngineContext) {
       if (actor.kind === 'ai') {
         const fromMeeting = meetingFolder(records, links)
         const from = source ?? (fromMeeting && 'folder' in fromMeeting ? { folder: fromMeeting.folder, personalOwner: null, members: null } : null)
-        if (!aiMayPlace({ folder, personalOwner, members }, from)) {
+        // A business plugin's 「見られる人」 set to the whole company (`ofType`, read above for this write; plugins.md "Who sees its records").
+        const forEveryone = ofType !== null && ofType.subjects.length > 0 && ofType.subjects.every(s => s.type === 'everyone')
+        if (!aiMayPlace({ folder, personalOwner, members }, from, forEveryone)) {
           const r = isPluginType ? AI_PLUGIN_PLACE_REQUIRED : AI_PLACE_REQUIRED
           return bad(r.error, r.code)
         }

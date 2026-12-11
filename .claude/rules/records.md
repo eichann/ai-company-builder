@@ -1660,8 +1660,11 @@ decides: **what the member's AI creates is never read by the whole company unles
   body), after every default, hint and inheritance: `aiMayPlace` (`shared/core/bundle-place.ts`). Company-wide = no
   folder, not owner-only, no list (an audience does not count: it may be taken off later). It covers `place: "company"`,
   `defaultPlace`, nothing said, every type, whatever the gate, also an unattended run.
-- **The exception**: a record made for a parent it follows (`place_follows`: a task's 案件), or else for a meeting made
-  before members-only meetings, that **is** company-wide stays with it — a person put that there. Any other link is none.
+- **The exceptions**, where a person already chose the whole company: a record made for a parent it follows
+  (`place_follows`: a task's 案件), or else for a meeting made before members-only meetings, that **is** company-wide stays
+  with it (any other link is none); and a business plugin's record when an owner / admin set that plugin's 「見られる人」 to
+  the whole company (owner decision 2026-12-12; `plugins.md` "Who sees its records": the engine's `typeAudience`, read for
+  this write). An audience of departments, groups or people, or none chosen, is refused as above.
 - **The answer**: 400 `PLACE_REQUIRED` (the code released apps' tools explain: ask the member), nothing written, in words
   the AI passes on — which department, or (not for a business plugin's type) the member alone
   (`AI_PLACE_REQUIRED` / `AI_PLUGIN_PLACE_REQUIRED`). To show it to everyone the member uses 「部署・全社に出す」 on their

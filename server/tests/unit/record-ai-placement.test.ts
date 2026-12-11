@@ -330,6 +330,25 @@ describe('the AI giving no place (records.md "全社 is a choice", "The AI never
   })
 })
 
+describe('a business plugin whose 「見られる人」 is the whole company (owner decision 2026-12-12)', () => {
+  // The plugin's audience as stored (one per plugin); the engine is told it by type, as composition does.
+  const audience = (subjects: { type: 'everyone' | 'department'; id: string; memberIds?: string[] }[]) => {
+    conn.prepare('INSERT OR IGNORE INTO record_audiences (company_id, id, created_at, created_by) VALUES (?, ?, ?, ?)').run('a', 'aud-1', TS, 'u-owner')
+    return withDeps({ typeAudience: (_c, type) => (type === 'deal' ? { id: 'aud-1', subjects } : null) })
+  }
+
+  it('set to the whole company: the AI may make it with no place; departments named, or nothing chosen: refused as before', () => {
+    const everyone = ok(audience([{ type: 'everyone', id: '' }]).createByAi(m('u-alice'), AI, { type: 'deal', title: '全社の案件' }))
+    expect(everyone.placed).toEqual({ personal: false, folder: null })
+    const dept = audience([{ type: 'department', id: 'd-1', memberIds: ['u-alice', 'u-bob'] }])
+    expect(dept.createByAi(m('u-alice'), AI, { type: 'deal', title: 'x' })).toMatchObject({ ok: false, body: { code: 'PLACE_REQUIRED' } })
+    expect(ok(dept.createByAi(m('u-alice'), AI, { type: 'deal', title: 'y', folder: 'コンテンツ' })).placed).toEqual({ personal: false, folder: 'コンテンツ' })
+    expect(engine.createByAi(m('u-alice'), AI, { type: 'deal', title: 'z' })).toMatchObject({ ok: false, body: { code: 'PLACE_REQUIRED' } })
+    // Only the plugin's own types: a task stays refused when asked for no department.
+    expect(audience([{ type: 'everyone', id: '' }]).createByAi(m('u-alice'), AI, { type: 'task', title: 't', personal: false })).toMatchObject({ ok: false, body: { code: 'PLACE_REQUIRED' } })
+  })
+})
+
 describe('a person’s create keeps its own rules', () => {
   it('no defaults: not owner-only, nobody assigned, a default folder ignored', () => {
     const made = ok(engine.create(m('u-alice'), HUMAN, { type: 'task', title: 'x', defaultFolder: 'コンテンツ' }))

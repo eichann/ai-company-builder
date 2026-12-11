@@ -49,10 +49,12 @@ export interface MadePlace {
 const companyWide = (p: MadePlace): boolean => !p.folder && !p.path && p.personalOwner === null && p.members === null
 
 /**
- * May the member's AI make a record at `place`? Anything but the whole company; that too only for a record made
- * for `source` (the 案件 it follows, the meeting it comes from) that a person already shows to the whole company.
- * Judged on where the record would end up, whatever the app or the AI said (`place`, `defaultPlace`, nothing).
+ * May the member's AI make a record at `place`? Anything but the whole company; that too only where a person already
+ * chose the whole company: for a record made for `source` (the 案件 it follows, the meeting it comes from) that is
+ * company-wide, or of a business plugin whose 「見られる人」 an owner / admin set to the whole company (`typeForEveryone`,
+ * owner decision 2026-12-12; an audience of departments, groups or people does not count). Judged on where the record
+ * would end up, whatever the app or the AI said (`place`, `defaultPlace`, nothing).
  */
-export function aiMayPlace(place: MadePlace, source: MadePlace | null): boolean {
-  return !companyWide(place) || (source !== null && companyWide(source))
+export function aiMayPlace(place: MadePlace, source: MadePlace | null, typeForEveryone = false): boolean {
+  return !companyWide(place) || typeForEveryone || (source !== null && companyWide(source))
 }
