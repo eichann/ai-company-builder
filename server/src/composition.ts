@@ -129,6 +129,7 @@ import { createOutsideWorkCounts } from './services/outside-work-counts'
 import { createPluginConnector } from './services/plugin-connector'
 import { hubspotWire } from './adapters/crm-hubspot'
 import { createPluginAudienceService } from './services/plugin-audience'
+import { createPluginUse, createPluginUsersService } from './services/plugin-users'
 import { createPluginImportService } from './services/plugin-import'
 import { createPluginOperationService } from './services/plugin-operations'
 import { createPluginMappingCheckService } from './services/plugin-mapping-check'
@@ -586,9 +587,11 @@ export function createServices(conn: Database.Database, brokerCipher: BrokerCiph
 
   // Connector plugins (milestone 3): the shelf is shared and read only; installs are behind the company handle.
   const pluginShelf = createPluginShelf(diskPluginShelf(options.pluginsDir !== undefined ? options.pluginsDir : PLUGINS_DIR))
+  const pluginUse = createPluginUse({ companyData: shared.companyData, shelf: pluginShelf })
   const plugins = createPluginService({
     ...shared,
     shelf: pluginShelf,
+    usesPlugin: (member, pluginId) => pluginUse.uses(member, pluginId),
     companyKey: (companyId, keyId) => {
       const row = repos.brokerKeys.find(companyId, keyId)
       return row ? { scope: row.scope, service: row.service, status: row.status, hosts: keyHosts(row.destinations) } : null
@@ -628,6 +631,7 @@ export function createServices(conn: Database.Database, brokerCipher: BrokerCiph
   // shape would be chosen per declaration here, never by a service.
   const connectorWire = hubspotWire
   const pluginAudiences = createPluginAudienceService({ ...shared, memberships: repos.memberships, plugins, changed: readAgain })
+  const pluginUsers = createPluginUsersService({ ...shared, memberships: repos.memberships, plugins, changed: readAgain })
   const pluginImport = createPluginImportService({
     ...shared, plugins, connector: pluginConnector, writer: externalRecords, wire: connectorWire,
     roleOf: (companyId, userId) => access.memberOf(companyId, userId)?.role ?? null,
@@ -732,6 +736,7 @@ export function createServices(conn: Database.Database, brokerCipher: BrokerCiph
     roleProviders: coreConnectors.roleProviders,
     meetingsOn: featureOn('meetings'),
     projectsOn: featureOn('projects'),
+    typesNotSuggested: member => pluginUse.typesNotUsed(member),
     // 名寄せ (identity.md): built below with the inbox lane; called only after construction.
     resolveAddress: (member, address) => inboxLane.identities.resolveAddress(member, address),
     afterAction: (member, actor, done) => recordEngine.afterAction(member, actor, done),
@@ -930,6 +935,8 @@ export function createServices(conn: Database.Database, brokerCipher: BrokerCiph
     plugins,
     pluginImport,
     pluginAudiences,
+    pluginUse,
+    pluginUsers,
     pluginOperations,
     pluginCalls,
     outsideWorks,

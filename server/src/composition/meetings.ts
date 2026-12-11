@@ -28,6 +28,7 @@ export interface MeetingsWiringDeps {
   /** 「使う機能」 会議と議事録 / プロジェクト (records.md "Features on and off"). */
   meetingsOn: (companyId: string) => boolean
   projectsOn: (companyId: string) => boolean
+  typesNotSuggested: NonNullable<MinutesServiceDeps['typesNotSuggested']>
   resolveAddress: NonNullable<MinutesServiceDeps['resolveAddress']>
   afterAction: NonNullable<MinutesServiceDeps['afterAction']>
   readingAskedAgain: NonNullable<MinutesServiceDeps['readingAskedAgain']>
@@ -44,6 +45,7 @@ export function wireMeetings(deps: MeetingsWiringDeps) {
     ...shared,
     enabled: deps.meetingsOn,
     projectsOn: deps.projectsOn,
+    typesNotSuggested: deps.typesNotSuggested,
     writer: serviceRecords,
     meetings: deps.roleProviders.meetings,
     tokenDigest: sha256TokenDigest,

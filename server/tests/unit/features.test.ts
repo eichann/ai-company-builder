@@ -301,6 +301,7 @@ describe('the clock and the notices', () => {
 
 describe('会議 and プロジェクト in the minutes service and bundle kinds', () => {
   let calendarReads: number
+  let notSuggested: string[] = []
   function minutesService() {
     calendarReads = 0
     const reader = {
@@ -313,6 +314,7 @@ describe('会議 and プロジェクト in the minutes service and bundle kinds'
       members: () => [{ userId: 'u-alice', email: 'alice@example.com', name: 'alice', role: 'member' }],
       enabled: co => features.isOn(co, 'meetings'),
       projectsOn: co => features.isOn(co, 'projects'),
+      typesNotSuggested: () => new Set(notSuggested),
     })
   }
 
@@ -342,6 +344,10 @@ describe('会議 and プロジェクト in the minutes service and bundle kinds'
     ok(await engine.act(m('u-alice'), AI, made.record.id, 'start_reading', { expectedVersion: 1 }))
     ok(await engine.act(m('u-alice'), AI, made.record.id, 'finish_reading', { expectedVersion: 2, args: { summary_text: 'まとめ' } }))
     expect(ok(minutes.bundleQuestions(m('u-alice'))).questions.map(q => q.recordId)).toEqual([made.record.id])
+    // The only kind is one never suggested to them: no question either.
+    notSuggested = ['project']
+    expect(ok(minutes.bundleQuestions(m('u-alice'))).questions).toEqual([])
+    notSuggested = []
     turnOff('projects')
     expect(ok(minutes.bundleQuestions(m('u-alice'))).questions).toEqual([])
 
