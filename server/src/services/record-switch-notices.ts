@@ -6,7 +6,7 @@
  * Told whatever the switch says: what someone else asked of the member (a task they did not make), what they chose to
  * wait for themselves, a department's message, and 承認のお願い / 送るもの (no switch).
  */
-import { madeBySelf, ORIGIN_ACTIONS } from '../../shared/core/decide-list'
+import { madeBySelf, ORIGIN_ACTIONS } from '../../shared/core/record-origin'
 import type { RecordSwitch } from '../../shared/core/record-switches'
 import type { CompanyDataSource } from '../ports/company-data'
 

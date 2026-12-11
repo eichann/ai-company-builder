@@ -29,6 +29,7 @@ import { AI_RUN_PERSON_STATES, type AiRunState } from './ai-runs'
 import { aiClosedAsNoReply } from './interaction-closure'
 import { acceptanceOf, INBOX_ACTIONS, INBOX_ACTOR, INTAKE_UNSURE_STATE, MESSAGE_TYPE, MINUTES_REVIEW_KIND, TASK_KIND_FIELD, WAIT_OVER } from './core-types'
 import type { ActorKind, LedgerValue } from './record-ledger'
+import { madeBySelf } from './record-origin'
 import { turnHolder } from './record-turns'
 import { aiTurnStates, type TypeDefinition } from './record-types'
 
@@ -158,30 +159,6 @@ function stoppedRun(runs: readonly DecideRun[]): DecideRun | null {
   const waiting = runs.filter(r => (AI_RUN_PERSON_STATES as readonly string[]).includes(r.state))
   waiting.sort((a, b) => (a.updatedAt === b.updatedAt ? (a.id < b.id ? -1 : a.id > b.id ? 1 : 0) : a.updatedAt < b.updatedAt ? 1 : -1))
   return waiting[0] ?? null
-}
-
-/** The ledger actions that made a record somebody's to do: its creation, or a proposal (案) taken up (「足す」). */
-export const ORIGIN_ACTIONS = ['create', 'adopt'] as const
-
-/** The newest of a record's `ORIGIN_ACTIONS` entries: who made it. */
-export interface OriginEntry {
-  actorId: string
-  actorKind: ActorKind
-  askedBy: string | null
-  onBehalfOf: string | null
-  runId: string | null
-}
-
-/**
- * Whether one of `people` (the member, or whom they cover) made the task: in person, or by their own AI in a
- * conversation. Not theirs: another member's, the server's own (定期の仕事, 「議事録を確認する」, a plugin), and an AI **run**'s
- * (it works by itself, whoever's PC it is on). Judged from the ledger: `requested_by` is a field any creator may fill in
- * with anyone's name, so it is asked only of a record without an origin entry.
- */
-export function madeBySelf(origin: OriginEntry | null, requestedBy: LedgerValue | undefined, people: readonly string[]): boolean {
-  if (!origin) return typeof requestedBy === 'string' && people.includes(requestedBy)
-  if (origin.actorKind === 'external' || (origin.actorKind === 'ai' && origin.runId !== null)) return false
-  return [origin.actorId, origin.askedBy, origin.onBehalfOf].some(who => who !== null && people.includes(who))
 }
 
 interface Arrival {
