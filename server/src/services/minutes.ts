@@ -345,6 +345,16 @@ export function createMinutesService(deps: MinutesServiceDeps) {
    * readable by `reader` — mechanical: outside domains ↔ the `domain` of a 相手
    * the まとまり links to, then the title.
    */
+  /** Whether the member reads any record of these types: every page (the read check comes before any cap). */
+  function readsAny(records: CompanyData['records'], reader: RecordReader, types: string[]): boolean {
+    for (let after: string | null = null; ;) {
+      const page = records.candidatePage({ types }, after, 500)
+      if (page.some(r => reader.record(r))) return true
+      if (page.length < 500) return false
+      after = page[page.length - 1].id
+    }
+  }
+
   function bundleCandidates(handle: CompanyData, reader: RecordReader, externalDomains: string[], title: string): RecordRow[] {
     const records = handle.records
     const bundles = typesImplementing(handle, 'bundle')
@@ -1154,6 +1164,7 @@ export function createMinutesService(deps: MinutesServiceDeps) {
         folder: row.folder,
         attendees: meetingAttendeeIds(now.fields.attendees).map(id => ({ memberId: id, displayName: names.get(id) ?? '' })),
         externalAttendees: typeof now.fields.external_count === 'number' ? now.fields.external_count : 0,
+        ...(now.fields.external_count === 0 ? { internal: true as const } : {}),
         bundle,
         candidates,
         noBundle: noBundleChosen(handle, row.id),
@@ -1234,7 +1245,7 @@ export function createMinutesService(deps: MinutesServiceDeps) {
       // プロジェクト off (「使う機能」): the core's kind is no choice; a business plugin's kind still is.
       const projectsOn = deps.projectsOn?.(member.companyId) ?? true
       const bundleTypes = [...typesImplementing(handle, 'bundle').keys()].filter(t => projectsOn || t !== CORE_BUNDLE_TYPE)
-      if (bundleTypes.length === 0 || !records.candidates({ types: bundleTypes }, 200).some(r => reader.record(r))) return ok({ days, questions: [] })
+      if (bundleTypes.length === 0 || !readsAny(records, reader, bundleTypes)) return ok({ days, questions: [] })
       const since = new Date(deps.clock.nowMs() - days * 86_400_000).toISOString()
       const rows = records.candidates({
         types: [MEETING_TYPE], states: ['read'], fields: [{ name: 'assignee', values: [member.userId] }],

@@ -719,7 +719,8 @@ console: 「議事録の置き場所」 → 「読む会議」.
 [{ recordId, title, version, meetingAt, readAt, group: { key, label } }] }` — meetings the member is
 the **assignee** of, in `read`, entered `read` within the company's days, with someone from outside
 (`external_count` > 0: an internal meeting never asks, `meetingAsksBundle`), no `bundle` link, the
-question not closed, in a company where the member reads some まとまり. The app shows exactly these
+question not closed, in a company where the member reads some まとまり (`readsAny`: every page, so
+newer ones they cannot read never close the question). The app shows exactly these
 (`tasks:list`; an older server without the route asks nothing). `group`: same 相手 (counterpart
 link), else the same calendar series (a recurring event's base id), else the same title; the key is
 a digest (no calendar id leaves the server).
@@ -852,6 +853,9 @@ Records off → 404 `RECORDS_DISABLED`. The AI's emergency stop ends record toke
   linking shows part of the meeting to the まとまり's readers, so only the member's own press does it — guarded by the
   server, not by words). **The card and the AI follow one rule** (`client/shared/minutes-app.ts` `bundleChoiceKind` /
   `bundleChoiceToldToAi`, staging 2026-12-03: the card said 「AI に伝えて」 while the AI waited for the card):
+  - **An internal meeting** (the text's `internal: true`: `external_count` recorded as 0; absent = not known, an older
+    server → as below): no card and no question — the AI is told so (`INTERNAL_MEETING_TOLD_TO_AI`); the same rule as
+    あなたの番's question. The meeting's own card and a proposal the member asks for still link it.
   - **Exactly one candidate** → **the proposal** 「『〇〇』の会議ですか？」 (the card's optional `proposed`, always also its one
     candidate so an older app shows it as a list of one; a stored card whose `proposed` is not exactly that candidate is no
     card): the meeting's title, the まとまり's title, `meetingLinkSentence`, ［つなぐ］ (the press below) and ［つながない］
@@ -859,9 +863,9 @@ Records off → 404 `RECORDS_DISABLED`. The AI's emergency stop ends record toke
     Before 2026-12-03 the AI linked the one candidate itself.
   - **≥ 2 candidates**: the card lists them.
   - **No candidate**: the card lists **the member's open 案件・プロジェクト** — main's `tasks:bundles` (the
-    server's query: only what the member reads; final states left out; the 200 most recently changed),
-    read when the card shows (`useOpenBundles`, never stored with the card: a restored consultation reads
-    again), the member's own (`mine`: they are its 責任者) first, at most `OPEN_BUNDLES_SHOWN` (8,
+    server's query: only what the member reads, final states left out; which are listed: `tasks-ui.md`
+    "What a chooser lists"), read when the card shows (`useOpenBundles`, never stored with the card: a restored consultation reads
+    again), in that order, at most `OPEN_BUNDLES_SHOWN` (8,
     `openBundlesForCard`, then 「ほかにもあります…」) — with 「候補が見つかりませんでした。下から選ぶか、〇〇の
     名前を AI に伝えてください。」, `meetingLinkSentence` before 「これにする」, and 「〇〇はない」; none or
     unreadable → 「…名前を AI に伝えてください」 and 「ない」 only. Where the AI may propose (below) it is told to look

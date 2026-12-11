@@ -684,6 +684,16 @@ describe('「どのまとまりの会議ですか？」 (the server decides what
     expect(mine.questions.map(q => q.recordId).sort()).toEqual([salesId, followUpId].sort())
     // An internal meeting never asks, whoever is its assignee.
     expect((await questions(internalAssignee)).questions.map(q => q.recordId)).not.toContain(internalId)
+    // The text says the meeting is internal (no まとまり is asked about there either); one with outsiders does not.
+    expect((await textOf(internalAssignee, internalId)).body.data.internal).toBe(true)
+    expect((await textOf('mn-sato', salesId)).body.data).not.toHaveProperty('internal')
+    // Hundreds of newer まとまり the member cannot read never close their question.
+    const rowOf = db.prepare("SELECT * FROM records WHERE company_id = ? AND type = 'deal' LIMIT 1").get(CO) as Json
+    const cols = Object.keys(rowOf)
+    const insert = db.prepare(`INSERT INTO records (${cols.join(', ')}) VALUES (${cols.map(() => '?').join(', ')})`)
+    for (let i = 0; i < 600; i++) insert.run(...cols.map(k => ({ ...rowOf, id: `deal-0hid${String(i).padStart(6, '0')}`, path: null, personal_owner: 'mn-nobody', updated_at: '2099-01-01T00:00:00.000Z' } as Json)[k]))
+    expect((await questions('mn-sato')).questions.map(q => q.recordId).sort()).toEqual([salesId, followUpId].sort())
+    db.prepare("DELETE FROM records WHERE company_id = ? AND id LIKE 'deal-0hid%'").run(CO)
     // Tanaka attended but is not the assignee: not his question.
     expect((await questions('mn-tanaka')).questions.map(q => q.recordId)).not.toContain(salesId)
     // Different titles, no 相手: two groups. The same 相手: one group, named after it; no calendar id in the answer.

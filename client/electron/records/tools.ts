@@ -38,7 +38,7 @@ import { keepHeadAndTail, MINUTES_QUOTE_MAX, MINUTES_QUOTE_MIN, MINUTES_READ_CHA
 import { INSTRUCTION_LIKE_WORDS } from '../../../shared/core/instruction-like'
 import { outsideBracketsNote, outsideTextFlags, wrapOutsideText } from '../../../shared/core/outside-text'
 import { markRecordOutside } from '../../shared/record-outside'
-import { MINUTES_BUNDLE_CHOICE_CARD, bundleChoiceFor, bundleChoiceToldToAi } from '../../shared/minutes-app'
+import { MINUTES_BUNDLE_CHOICE_CARD, INTERNAL_MEETING_TOLD_TO_AI, asksNoBundle, bundleChoiceFor, bundleChoiceToldToAi } from '../../shared/minutes-app'
 import { BUNDLE_PROPOSAL_DESCRIPTOR, BUNDLE_PROPOSAL_INSTRUCTIONS, BUNDLE_PROPOSAL_SCHEMA, offersBundleProposal, proposeBundleLink } from './bundle-proposal-tool'
 import { MAIL_DRAFT_CARD, aiMailSummary, readAlreadySent, readMailDraft } from '../../shared/outbound-mail'
 import { MEETING_OUTPUT_REUSED_NOTE } from '../../../shared/core/meeting-outputs'
@@ -1305,7 +1305,7 @@ export async function createRecordTools(access: RecordTurnAccess, signal?: Abort
         const choice = spec.bundleChoice && !laterPart && options.companyId && answer && typeof answer === 'object'
           ? bundleChoiceFor(answer as Parameters<typeof bundleChoiceFor>[0], { id: newId(), companyId: options.companyId }) : null
         if (choice) options.onAppCard?.(appCardPart(MINUTES_BUNDLE_CHOICE_CARD, choice))
-        const told = choice ? `\n\n${bundleChoiceToldToAi(choice, { canPropose: byName.has(BUNDLE_PROPOSAL_TOOL.name) })}` : ''
+        const told = choice ? `\n\n${bundleChoiceToldToAi(choice, { canPropose: byName.has(BUNDLE_PROPOSAL_TOOL.name) })}` : spec.bundleChoice && !laterPart && asksNoBundle(answer) ? `\n\n${INTERNAL_MEETING_TOLD_TO_AI}` : ''
         if (spec.format) return spec.format(answer, parsed.data, { minutesChars: options.largeContext ? MINUTES_READ_CHARS_LARGE : MINUTES_READ_CHARS_STANDARD }) + told
         // A record's title, summary and text fields may be outside text (record-outside.ts).
         const shown = RECORD_READS.has(spec.name) ? markRecordOutside(answer, fieldKindOf) : answer

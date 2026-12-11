@@ -149,8 +149,6 @@ export interface BundleChoice {
   title: string
   /** Its type's own label (案件, 企画, 取り組み…). */
   typeLabel: string
-  /** The member is its 責任者 (`owner`): shown first where a list is cut (an older main sends none). */
-  mine?: true
 }
 
 /** `tasks:bundleKinds`: what each department makes as its 束ねるもの, and the names (records.md "Bundle kinds"). */
@@ -159,7 +157,8 @@ export type BundleKindsAnswer =
   | { success: false; offline: boolean; error: string }
 
 export type BundleChoicesResult =
-  | { success: true; bundles: BundleChoice[] }
+  /** `byName`: the kinds not listed whole (a business plugin's: 案件) — found by name (`tasks:bundles` with a text). */
+  | { success: true; bundles: BundleChoice[]; byName?: string[] }
   | { success: false; offline: boolean; error: string }
 
 /**

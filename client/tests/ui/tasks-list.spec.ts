@@ -257,6 +257,27 @@ test('a meeting read without a まとまり asks in このあと (the member\'s 
   expectNoPageErrors(state)
 })
 
+test('a kind only found by name: the chooser and the one line say so, and the name finds it', async ({ page }) => {
+  const state = await openPreview(page, 'tasks-list', { byname: '1' })
+  const mine = page.getByRole('region', { name: 'このあと' })
+  await mine.getByTestId('task-row').filter({ hasText: 'C社 打ち合わせ' }).getByRole('button', { name: '案件を選ぶ', exact: true }).click()
+  const dialog = page.getByRole('dialog', { name: 'どの案件の会議ですか？' })
+  await expect(dialog).toContainText('案件は、名前で探すと出ます')
+  await dialog.getByLabel('案件を探す').fill('ない名前')
+  await expect(dialog).toContainText('見つかりません。')
+  await dialog.getByLabel('案件を探す').fill('サンプル')
+  await dialog.getByRole('button', { name: /株式会社サンプル 研修/ }).click()
+  await expect(page.locator('#acted')).toHaveText('meeting-00aa11:bundle deal-c00009')
+  const input = page.getByRole('textbox', { name: 'やることを足す' })
+  await input.fill('見積を直す')
+  await page.getByTestId('quick-add-chips').locator('[data-quick-chip="bundle"]').click()
+  await page.getByRole('textbox', { name: '案件を探す' }).fill('サンプル')
+  await page.getByRole('button', { name: '株式会社サンプル 研修' }).click()
+  await input.press('Enter')
+  await expect(page.locator('#acted')).toContainText('"bundleId":"deal-c00009"')
+  expectNoPageErrors(state)
+})
+
 test('「『…』の会議ですか？」: はい links the suggested まとまり; ちがう／選ぶ opens the chooser instead', async ({ page }) => {
   const state = await openPreview(page, 'tasks-list')
   const row = page.getByRole('region', { name: 'このあと' }).getByTestId('task-row').filter({ hasText: 'E社 打ち合わせ' })

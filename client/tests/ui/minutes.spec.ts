@@ -49,7 +49,7 @@ test('「読み取る」 starts a consultation 「<件名> のあと」 linked t
   await chat(page, c => c.finish())
 })
 
-test('no candidate: the card offers the member\'s open 案件・プロジェクト (their own first, a few) and links the one chosen; none read → tell the AI', async ({ page }) => {
+test('no candidate: the card offers the member\'s open 案件・プロジェクト (a few) and links the one chosen; none read → tell the AI', async ({ page }) => {
   await openPreview(page, 'chat-header', { list: 'open', turn: 'manual', minutes: '1' })
   await page.getByRole('region', { name: 'AI の番' }).getByRole('button', { name: '自分で読み取る' }).click()
   await expect.poll(() => chat(page, c => c.open())).toBe(true)
@@ -58,10 +58,10 @@ test('no candidate: the card offers the member\'s open 案件・プロジェク�
   } }))
   const card = page.getByRole('group', { name: 'どの案件・プロジェクトの会議ですか？' })
   await expect(card).toContainText('候補が見つかりませんでした。下から選ぶか、案件・プロジェクトの名前を AI に伝えてください。')
-  // The member's own first, at most 8, and a line that more exist; linking shows part of the meeting to its readers.
+  // At most 8, and a line that more exist; linking shows part of the meeting to its readers.
   const radios = card.getByRole('radio')
   await expect(radios).toHaveCount(8)
-  await expect(radios.first()).toHaveAccessibleName(/^プロジェクト9 /)
+  await expect(radios.first()).toHaveAccessibleName(/^プロジェクト1 /)
   await expect(card).toContainText('ほかにもあります')
   await expect(card).toContainText('この会議の内容の一部')
   await expect(card.getByRole('button', { name: '案件・プロジェクトはない（社内の会議など）' })).toBeVisible()

@@ -276,16 +276,18 @@ export function bundleProposalCard(input: { id: string; companyId: string; minut
 }
 
 /**
- * The card for a minutes_read answer, or null when none is needed (a まとまり is linked, or 「ない」 was chosen):
+ * The card for a minutes_read answer, or null when none is needed (a まとまり is linked, 「ない」 was chosen, or the
+ * meeting is internal):
  * exactly one candidate → the proposal 「『〇〇』の会議ですか？」, else the list (the candidates, or with none the
  * member's open まとまり). Never linked here: the member presses.
  */
 export function bundleChoiceFor(
-  answer: { recordId?: unknown; bundle?: unknown; candidates?: unknown; noBundle?: unknown; meeting?: { title?: unknown } },
+  answer: { recordId?: unknown; bundle?: unknown; candidates?: unknown; noBundle?: unknown; internal?: unknown; meeting?: { title?: unknown } },
   ctx: { id: string; companyId: string },
 ): MinutesBundleChoiceCard | null {
   // A person said 「まとまりはない（社内の会議など）」: never asked again.
-  if (answer.bundle || answer.noBundle === true) return null
+  // An internal meeting asks nothing (the same rule as あなたの番's question, `meetingAsksBundle`).
+  if (answer.bundle || answer.noBundle === true || answer.internal === true) return null
   const candidates = Array.isArray(answer.candidates) ? answer.candidates : []
   const card = {
     id: ctx.id, companyId: ctx.companyId, minutesId: answer.recordId,
@@ -310,10 +312,18 @@ export function bundleChoiceKind(card: Pick<MinutesBundleChoiceCard, 'candidates
 export const OPEN_BUNDLES_SHOWN = 8
 
 /** The member's open まとまり for the card: those they are 責任者 of first, then as given, at most `max`. */
-export function openBundlesForCard<T extends { mine?: boolean }>(bundles: readonly T[], max = OPEN_BUNDLES_SHOWN): { shown: T[]; more: boolean } {
-  const ordered = [...bundles.filter(b => b.mine === true), ...bundles.filter(b => b.mine !== true)]
-  return { shown: ordered.slice(0, max), more: ordered.length > max }
+export function openBundlesForCard<T>(bundles: readonly T[], max = OPEN_BUNDLES_SHOWN): { shown: T[]; more: boolean } {
+  return { shown: bundles.slice(0, max), more: bundles.length > max }
 }
+
+/** An internal meeting nobody is asked about: no まとまり, not settled as 「ない」. */
+export function asksNoBundle(answer: unknown): boolean {
+  const a = answer as { bundle?: unknown; noBundle?: unknown; internal?: unknown } | null
+  return a?.internal === true && !a.bundle && a.noBundle !== true
+}
+
+/** Told with an internal meeting's minutes (no card is shown): the AI does not ask either. */
+export const INTERNAL_MEETING_TOLD_TO_AI = 'これは社内だけの会議です。どの案件・プロジェクトの会議かは聞かず、宿題・決めたことと meeting__finish_reading を進めてください（メンバーが案件・プロジェクトの名前を言ったときだけ、その案を出す）。 / An internal meeting: do not ask which bundle it belongs to; go on with the outputs and meeting__finish_reading.'
 
 /** The AI's tool that draws the proposal card (`client/electron/records/bundle-proposal-tool.ts`); it never links. */
 export const BUNDLE_PROPOSAL_TOOL_NAME = 'minutes_propose_bundle'
