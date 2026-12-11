@@ -14,6 +14,7 @@ import { ok, refuse, type Outcome, type Refusal } from '../outcome'
 import { currentTypes } from '../record-index'
 import { RECORD_NOT_FOUND, RECORDS_DISABLED } from '../records'
 import type { EngineContext } from './context'
+import { linksNeedAudience } from './audience'
 import { followLinkName, followWords, linkedParents, placeWithin, WIDER_THAN_BUNDLE } from './bundle-place'
 import { isPlaceOrLinkChange, linkLedgerValue, linkTargetsOf, withLinkTargets } from './links'
 import { personalPathsSeen, scrubLedger } from './personal-links'
@@ -215,6 +216,11 @@ export function undoing(ctx: EngineContext) {
             return bad(r.error, r.code)
           }
         }
+      }
+      // …and a source with an audience this record lacks (records.md "Audiences"; given one meanwhile) is not brought back.
+      if (def && nextLinks && linksNeedAudience(records, def, nextLinks, row)) {
+        const r = followWords(row.type, WIDER_THAN_BUNDLE)
+        return bad(r.error, r.code)
       }
       const at = clock.now()
       const entry: LedgerEntry = {

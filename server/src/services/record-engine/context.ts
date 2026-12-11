@@ -73,7 +73,7 @@ export function engineContext(deps: RecordEngineDeps) {
     // made in its own private folder: records.md "A task and its 案件・プロジェクト"), and then only
     // for a reader — the same one answer as every other refusal.
     const priv = findPrivateScope(scopes, f)
-    if ((priv && !privateAllowed?.(f)) || !reader.record({ id: '', type, scopeId: null, path: null, folder: f, personalOwner: null, members: null })) {
+    if ((priv && !privateAllowed?.(f)) || !reader.record({ id: '', type, scopeId: null, path: null, folder: f, personalOwner: null, members: null, audience: null })) {
       return bad(FOLDER_NOT_PLACEABLE.error, FOLDER_NOT_PLACEABLE.code)
     }
     return f

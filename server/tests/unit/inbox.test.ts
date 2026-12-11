@@ -392,6 +392,22 @@ describe('one interaction per thread, no body', () => {
     expect(handle().inbox.messagesOf(interactions().find(r => r.personalOwner === 'u-alice')!.id)).toHaveLength(1)
   })
 
+  it('a thread in an audience (records.md "Audiences"): a reply that reached nobody in it is not joined to it; one that reached someone in it is', () => {
+    const first = mail()
+    inbox.receive('a', 'u-alice', first)
+    const [row] = interactions()
+    for (const u of ['u-alice', 'u-bob']) conn.prepare("INSERT INTO memberships (id, user_id, company_id, role, created_at, updated_at) VALUES (?, ?, 'a', 'member', ?, ?)").run(`aud-${u}`, u, TS, TS)
+    conn.prepare("INSERT INTO record_audiences (company_id, id, created_at, created_by) VALUES ('a', 'aud', ?, 'u-owner')").run(TS)
+    conn.prepare("INSERT INTO record_audience_subjects (company_id, audience_id, subject_type, subject_id, added_at, added_by) VALUES ('a', 'aud', 'user', 'u-bob', ?, 'u-owner')").run(TS)
+    // Alice keeps the record as its assignee in a place everyone reads, though she is outside the audience now.
+    conn.prepare("UPDATE records SET audience_id = 'aud', personal_owner = NULL WHERE company_id = 'a' AND id = ?").run(row.id)
+    expect(inbox.receive('a', 'u-alice', mail({ references: [first.messageId] }))).toBe('created')
+    expect(handle().inbox.messagesOf(row.id)).toHaveLength(1)
+    conn.prepare("INSERT INTO record_audience_subjects (company_id, audience_id, subject_type, subject_id, added_at, added_by) VALUES ('a', 'aud', 'user', 'u-alice', ?, 'u-owner')").run(TS)
+    expect(inbox.receive('a', 'u-alice', mail({ references: [first.messageId] }))).toBe('continued')
+    expect(handle().inbox.messagesOf(row.id)).toHaveLength(2)
+  })
+
   it('a reply of the company: the AI checks it (default), or it is over (setting) with who replied', () => {
     const first = mail()
     inbox.receive('a', 'u-alice', first)

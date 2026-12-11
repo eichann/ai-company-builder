@@ -10,14 +10,14 @@
  * every member who reads the record also reads the parent. An owner-only record is never wider (the
  * owner wants personal tasks linkable to a project). Rather than walk every membership, it asks a
  * set of representatives that covers every distinct answer the readers can give: everyone a rule,
- * a department or group rule or either record's list names, plus one plain member and one owner/admin that
+ * a department or group rule or either record's list or audience names, plus one plain member and one owner/admin that
  * nothing names (any other member reads exactly what one of those two reads).
  */
 import { coreTypeDefinitions } from '../../../shared/core/core-types'
 import type { ScopeWithRules } from '../../../shared/core/permissions'
 import { INTERFACES, type LinkDef, type TypeDefinition } from '../../../shared/core/record-types'
 import type { RecordAccessRow, RecordLinkRow, RecordRepository } from '../../ports/records'
-import { listedUserIds, recordReader } from '../record-access'
+import { audienceUserIds, listedUserIds, recordReader } from '../record-access'
 import { currentTypes } from '../record-index'
 
 /** A record's place that is wider than its parent's (400; names no place, so no private name leaks). The task's words; `followWords` for other types. */
@@ -49,7 +49,7 @@ export const NAMED_PERSON_CANNOT_READ = {
 const NOBODY_MEMBER = '\u0000any-member'
 const NOBODY_ADMIN = '\u0000any-admin'
 
-type Place = Pick<RecordAccessRow, 'id' | 'type' | 'scopeId' | 'path' | 'folder' | 'personalOwner' | 'members' | 'memberSets'>
+type Place = Pick<RecordAccessRow, 'id' | 'type' | 'scopeId' | 'path' | 'folder' | 'personalOwner' | 'members' | 'memberSets' | 'audience'>
 
 /**
  * Is every member who reads `task` also a reader of `bundle`? `roleOf` is the company's role of a
@@ -66,7 +66,7 @@ export function placeWithin(
       if (r.subjectType === 'department' || r.subjectType === 'group') for (const id of r.memberIds ?? []) named.add(id)
     }
   }
-  for (const id of [...listedUserIds(task), ...listedUserIds(bundle), bundle.personalOwner]) if (id) named.add(id)
+  for (const id of [...listedUserIds(task), ...listedUserIds(bundle), ...audienceUserIds(task.audience), ...audienceUserIds(bundle.audience), bundle.personalOwner]) if (id) named.add(id)
   const people: Array<{ userId: string; role: string }> = [
     { userId: NOBODY_MEMBER, role: 'member' },
     { userId: NOBODY_ADMIN, role: 'admin' },

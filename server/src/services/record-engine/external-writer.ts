@@ -115,10 +115,10 @@ export function createExternalRecordWriter(deps: Pick<RecordEngineDeps, 'company
           typeVersion: def.version, reversesVersion: null, proposedBy: null, conversationId: actor.conversationId, receipt: input.receipt,
           runId: 'runId' in actor && actor.kind === 'ai' ? actor.runId ?? null : null,
         }
-        const newLinks = linkRows(id, { id, type: def.name, scopeId: null, path: null, folder: input.folder, personalOwner: null, members: null })
+        const newLinks = linkRows(id, { id, type: def.name, scopeId: null, path: null, folder: input.folder, personalOwner: null, members: null, audience: null })
         deps.transactions.run(() => {
           records.upsert({
-            id, type: def.name, typeVersion: def.version, scopeId: null, path: null, folder: input.folder, personalOwner: null, members: null,
+            id, type: def.name, typeVersion: def.version, scopeId: null, path: null, folder: input.folder, personalOwner: null, members: null, audience: null,
             title: title || def.label, summary: '', createdAt: at, updatedAt: at, removedAt: null,
           })
           records.replaceLinks(id, newLinks)

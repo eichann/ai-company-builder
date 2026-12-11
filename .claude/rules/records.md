@@ -1463,6 +1463,45 @@ included only when listed** (strict, as before; a group never includes them by i
   やりとり's 返事のお願い; its thread and DM only for the listed), `plugin-steps.test.ts` (no meeting
   named), permission matrix rows + `CROSS`.
 
+### Audiences (範囲, owner decision 2026-12-11; PR1 of the 業務プラグインの範囲 plan)
+
+A record may point at an **audience** — a named set of people (`record_audiences` + `record_audience_subjects`:
+everyone / departments / groups / people; `records.audience_id`, null = none, every record today). **Nothing sets
+one yet**: a business plugin's settings will (PR2 / PR3), so nobody sees a change. The core never learns who does:
+`record-access` and `record-engine` import no plugin service (`layering.test.ts`).
+
+- **One more condition, never instead of another** (`record-access.ts` `inAudience`, around the place's answer in
+  `recordReader` / `recordReaders`): read by whoever the place lets read it **and** who is in the audience. Owners and
+  admins are always in it (an owner-only or members-only record is still its owner's / list's alone). So it only
+  narrows, over every kind of place. Outside it the record is a missing one ("No leaks").
+- **The record holds the id alone**; who is in it is read with the row (`audienceColumn`), so a change of a group, a
+  department or the company applies at once to every record. A group / department / member gone takes its subject row
+  (triggers); **no subject left = owners and admins alone**, never everyone. `RecordAccessRow.audience` is **required**:
+  a row built without it does not compile. Matching is `listIncludes` (one copy of it).
+- **Written on insert and by `setPlace({ audienceId })`** (only onto a record that has none): an upsert keeps it (a
+  title, a re-index, an import), another one asked for throws; a record's audience is never dropped or swapped here.
+- **What is made from it is never wider** — one rule, `record-engine/audience.ts` `inheritedAudience`, asked by the
+  service writer's `prepare`, the generic create and `share`, **whatever the caller said or forgot**:
+  - 承認 / 決めたこと / 送るもの (`MADE_FOR_SOURCES`): every record they link, strictly. Sources with **another rule**
+    (another audience, another folder, a list; also the new record's own place) are **refused** (`bad-place`) — a
+    record cannot carry two rules, and leaving one out would let whoever joins the other later read it. A company-wide
+    source carries none, and an owner-only record has its one reader, who read them all: neither refuses.
+    Callers that build a place (`restrictedPlaceOf`: decisions, outbound mail) get the same answer first, with their own words.
+  - A type that follows its parent (やること, a plugin's child): the parent's, with or without a folder given; its meeting's;
+    the sent mail's やりとり its まとまり's. Owner-only (あなただけ) stays outside until shared, then takes it.
+  - **Not** a 会議, a 来た連絡 or a 返事のお願い merely linked to a 案件: they stay their own readers' (owner decision); the
+    others just do not see the 案件's name.
+- **Linking later** (`record-links`, `undo`, the writer's `transition`): a 決めたこと, 承認 or 送るもの never gains a source whose audience it lacks
+  (`linksNeedAudience`: 400 `WIDER_THAN_BUNDLE` / `bad-place`). A やること linked to a 案件 with one is wider: refused, or with `narrow: true` takes
+  the 案件's place and audience (ledger `place.audience`); one of another audience is refused. `placeWithin` asks the people of both audiences.
+- **Not widened from the record**: `share`, `invite`, `make-private` on a record with one → 409 `AUDIENCE_DECIDED`.
+- Elsewhere: 見られる人 judges it outside the per-place cache; the inbox joins a message to such a やりとり only when it reached someone in
+  it; its meeting is not named in a step move's note; an approval's approver must be in it and a meeting of another rule is not linked.
+- **Rolling back**: an older build ignores the column and would read such a record **by its place alone (wider)**. Harmless
+  until a company chooses an audience; from then on production never goes back before the migration (`deployment.md`).
+- Tests: `server/tests/unit/record-audiences.test.ts` (a frozen copy of the reader before × every kind of place × role; an audience of everyone
+  changes no read path; every guard above mutation-checked), `layering.test.ts`, `approvals.test.ts`, `inbox.test.ts`, `plugin-steps.test.ts`.
+
 ### Where the AI puts a request (owner decision 2026-11-03)
 
 A task the consultation AI made once landed company-wide with nobody assigned (no turn, not in

@@ -327,6 +327,10 @@ generation, so a cursor 4b-1 wrote is never re-judged. Rolling back the desktop 
 (memo §7: it never claims an event occurrence and stops renewing; the server's deadline ends the run). Everything below
 was the previous floor's reasoning and still holds for builds older than 4b-0.5.
 
+**Audiences** (`records.md` "Audiences"): a build before `records.audience_id` ignores it and would read such a record by its
+place alone (wider). Harmless while no record has one (`SELECT COUNT(*) FROM records WHERE audience_id IS NOT NULL` = 0: nothing
+sets one yet); once a company uses it, never roll back below it — the PR that first writes one moves the pinned floor.
+
 **The floor is pinned and checked across builds** (stage 4b-1, coordinator decision 2026-11-22): `.github/rollback-floor-commit`
 holds the floor's merge commit (`6760eef3…`, #720) — the one place it is named; **move it when the floor moves** (the
 oldest version production may go back to), in the same PR that says so here. `.github/scripts/rollback-floor-check.sh`,

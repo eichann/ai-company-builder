@@ -23,6 +23,7 @@ import { MEETING_OUTPUT_KEY_MAX } from '../../../shared/core/meeting-outputs'
 import { slotQuote } from '../../../shared/core/source-slot-candidates'
 import { decideSlot, similarInSlot, slotScope } from '../source-slot-candidates'
 import { meetingFolder, meetingMembers, membersList, withNamedPeople } from './members'
+import { inheritedAudience } from './audience'
 import { placeOfRow } from './service-writer'
 import { coreStepCreateTypes } from '../../../shared/core/ai-runs'
 import { defaultBundleFolder } from '../../../shared/core/bundle-place'
@@ -391,6 +392,9 @@ export function creating(ctx: EngineContext) {
       // 案件・プロジェクト"): with no place of its own it takes the parent's (`placeOfRow`'s three kinds); a place
       // given is kept only when it is within. Owner-only stays owner-only. A type that may be neither owner-only
       // nor members-only (a business plugin's) is refused under such a parent (`PLACE_NOT_FOR_TYPE`).
+      // An audience (records.md "Audiences") its parent or meeting has is taken, whatever place is given: it only narrows.
+      const sourced = inheritedAudience(records, def, links, { folder, personalOwner, members, memberSets, audience: null })
+      if (sourced === 'refused') return bad(followWords(def.name, WIDER_THAN_BUNDLE).error, WIDER_THAN_BUNDLE.code)
       // A place came from what it links (a parent, a meeting): not "nothing given" (below).
       let inheritedPlace = false
       if (followLinkName(def) !== null && personalOwner === null) {
@@ -404,7 +408,7 @@ export function creating(ctx: EngineContext) {
           inheritedPlace = true
         } else if (bundle) {
           const scopes = companyData.forCompany(member.companyId).scopes.listWithRules()
-          const task = { id: '', type: def.name, scopeId: null, path: null, folder, personalOwner, members, memberSets }
+          const task = { id: '', type: def.name, scopeId: null, path: null, folder, personalOwner, members, memberSets, audience: sourced }
           if (!placeWithin(member.companyId, scopes, id => deps.roleOf(member.companyId, id), task, bundle)) {
             const r = followWords(def.name, WIDER_THAN_BUNDLE)
             return bad(r.error, r.code)
@@ -435,7 +439,9 @@ export function creating(ctx: EngineContext) {
           if (deps.placeRequired?.(member.companyId)) return bad(r.error, r.code)
         }
       }
-      const place = { id: '', type: def.name, scopeId: null, path: null, folder, personalOwner, members, memberSets }
+      // Owner-only in the end (the AI's default, an owner-only meeting): its owner's alone, outside any audience.
+      const audience = personalOwner === null ? sourced : null
+      const place = { id: '', type: def.name, scopeId: null, path: null, folder, personalOwner, members, memberSets, audience }
       if (typeof fields.assignee === 'string' && !canRead(member.companyId, fields.assignee, place)) {
         return bad(ASSIGNEE_CANNOT_READ, 'ASSIGNEE_CANNOT_READ')
       }
@@ -502,7 +508,7 @@ export function creating(ctx: EngineContext) {
         const refusal = runFenceRefusal(deps, member, actor)
         if (refusal) return refusal
         records.upsert({
-          id, type: def.name, typeVersion: def.version, scopeId: null, path: null, folder, personalOwner, members,
+          id, type: def.name, typeVersion: def.version, scopeId: null, path: null, folder, personalOwner, members, audience,
           title: b.title as string, summary: typeof b.summary === 'string' ? b.summary : '', createdAt: at, updatedAt: at, removedAt: null,
         })
         if (members !== null) records.addMembers(id, members, member.userId, at)

@@ -123,6 +123,18 @@ describe('server layering', () => {
     }
   })
 
+  // Who may read a record, and how one is written, know nothing of the business plugins that use them (records.md
+  // "Audiences", owner decision 2026-12-11): a plugin's service hands the core an audience, never the reverse.
+  it('record access and the record engine import no plugin service', () => {
+    const files = [join(SRC, 'services', 'record-access.ts'), join(SRC, 'services', 'record-engine.ts'), ...tsFiles(join(SRC, 'services', 'record-engine'))]
+    expect(files.length).toBeGreaterThan(5)
+    for (const file of files) {
+      for (const spec of importsOf(file)) {
+        expect(target(file, spec), `${relative(SRC, file)}: ${spec}`).not.toMatch(/^services\/(.*\/)?plugin|^ports\/plugin/)
+      }
+    }
+  })
+
   it('lib/ does not import the database (except the listed modules)', () => {
     const seen: string[] = []
     for (const file of tsFiles(join(SRC, 'lib'))) {

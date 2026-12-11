@@ -245,6 +245,7 @@ export function applyRecordChanges(records: RecordRepository, input: ApplyInput)
       folder: null,
       personalOwner: null,
       members: null,
+      audience: null,
       title: rec.title,
       summary: rec.summary,
       createdAt: row?.createdAt ?? at,

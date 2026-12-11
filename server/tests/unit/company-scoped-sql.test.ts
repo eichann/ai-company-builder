@@ -79,6 +79,8 @@ const HANDLE_TABLES: Record<string, string[]> = {
   record_types: ['adapters/sqlite/records.ts'],
   records: ['adapters/sqlite/records.ts', 'adapters/sqlite/record-contents.ts'],
   record_links: ['adapters/sqlite/records.ts'],
+  record_audiences: ['adapters/sqlite/records.ts'],
+  record_audience_subjects: ['adapters/sqlite/records.ts'],
   record_state: ['adapters/sqlite/records.ts', 'adapters/sqlite/record-contents.ts'],
   record_index_heads: ['adapters/sqlite/records.ts'],
   record_index_problems: ['adapters/sqlite/records.ts'],

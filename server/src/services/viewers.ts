@@ -156,7 +156,8 @@ export function createViewersService(deps: ViewersDeps) {
         }
         // Members-only (records.md "Members-only records"): its own list decides, never the place —
         // before the per-place cache, which would hand one record's readers to another.
-        if (row.members !== null) {
+        // One with an audience (records.md "Audiences") likewise: its readers are the place's and the audience's.
+        if (row.members !== null || row.audience !== null) {
           out.records[row.id] = viewersLabel({
             viewerId: member.userId, readers: readers.filter(r => r.reader.record(row)).map(r => r.userId), ownerOnly: false,
             companyMembers: members.length, privateFolder: null, department: null, fullAccess, nameOf,

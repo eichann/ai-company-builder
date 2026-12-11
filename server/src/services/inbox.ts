@@ -53,7 +53,7 @@ import type { Transactions } from '../ports/transactions'
 import type { RecordRow } from '../ports/records'
 import { hasFullAccess, type Member } from './access'
 import { ok, refuse, type Outcome } from './outcome'
-import { onList, recordReader } from './record-access'
+import { inAudience, onList, recordReader } from './record-access'
 import { memberReads, seenWorkFrom } from './message-work'
 import { placeOfRow, type ServiceActor, type ServiceRecordWriter, type ServiceWriteResult } from './record-engine'
 import { recordSummaries, RECORD_NOT_FOUND, RECORDS_DISABLED } from './records'
@@ -619,6 +619,7 @@ export function createInboxService(deps: InboxDeps) {
     const recipients = new Set([...to, ...cc].map(p => p.memberId).filter((m): m is string => !!m))
     const reporterAndRecipients = new Set([reporterId, ...recipients])
     const reporter = memberOf(companyId, reporterId)
+    const inRowsAudience = (row: RecordRow, userId: string) => { const m = memberOf(companyId, userId); return m !== null && inAudience(row.audience, m) }
     const reporterReads = (row: RecordRow) => !!reporter && recordReader(reporter, handle.scopes.listWithRules()).record(row)
     for (const id of handle.inbox.interactionsOf(msg.channel, msg.references ?? [])) {
       const row = handle.records.byIds([id])[0]
@@ -628,6 +629,8 @@ export function createInboxService(deps: InboxDeps) {
       if (!outgoing && row.personalOwner !== null && !reporterAndRecipients.has(row.personalOwner)) continue
       // A members-only one only when it reached someone on its list (never as if it were the company's).
       if (row.members !== null && ![...reporterAndRecipients].some(u => onList(row, u))) continue
+      // One with an audience (records.md "Audiences") likewise: only when it reached someone in it.
+      if (row.audience !== null && ![...reporterAndRecipients].some(u => inRowsAudience(row, u))) continue
       // The reporter's own message (their Sent mail, their own chat message) touches only a record
       // they read: another member's sent mail never moves someone else's records. Nothing is kept,
       // so the copy that reached the owner (their inbox) is still taken when it comes.
@@ -645,7 +648,7 @@ export function createInboxService(deps: InboxDeps) {
       const last = dm ? handle.inbox.latestIncoming('chat', `${dm[1]}:`, since, msg.occurredAt) : null
       const row = last ? handle.records.byIds([last.interactionId])[0] : undefined
       if (row && row.removedAt === null && row.type === 'interaction' && (row.personalOwner === null || row.personalOwner === reporterId)
-        && (row.members === null || onList(row, reporterId))) {
+        && (row.members === null || onList(row, reporterId)) && inRowsAudience(row, reporterId)) {
         continueThread(companyId, handle, row, msg, outgoing, reporterId)
         return 'continued'
       }

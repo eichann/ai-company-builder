@@ -23,11 +23,16 @@
  * (`memberSets`, who is in them read with the row), matched by `listIncludes` — the core's
  * `applicableRules`, the very matching `resolveAccess` uses, so there is one copy of it. Two
  * layers, one function: the record's own exception first, then the place's rules.
+ *
+ * Audiences (範囲, records.md "Audiences", owner decision 2026-12-11): one more condition over both layers —
+ * a record with one is read by whoever the above lets read it **and** who is in its audience (owners and
+ * admins always are). It only narrows: no layer is replaced, so nothing is ever read wider for having one.
+ * This file knows nothing of who makes audiences (a business plugin's settings do): layering.test.ts.
  */
 import {
-  canReadPrivateScope, findPrivateScope, listIncludes, resolveAccess, type ListSubject, type PermissionRepository, type ScopeWithRules,
+  canReadPrivateScope, findPrivateScope, FULL_ACCESS_ROLES, listIncludes, resolveAccess, type ListSubject, type PermissionRepository, type ScopeWithRules,
 } from '../../shared/core/permissions'
-import type { RecordAccessRow } from '../ports/records'
+import type { RecordAccessRow, RecordAudience } from '../ports/records'
 
 type ListedRow = Pick<RecordAccessRow, 'members' | 'memberSets'>
 
@@ -57,6 +62,22 @@ export function listedUserIds(row: ListedRow): string[] {
 }
 import type { Member } from './access'
 
+/**
+ * Is the member in this audience (null = no audience: everyone is)? Owners and admins always. An audience
+ * with no subject left is nobody's but theirs.
+ */
+export function inAudience(audience: RecordAudience | null | undefined, member: { userId: string; role: string }): boolean {
+  // `== null`: a row built without the field has none (as with `members`); the type makes it required.
+  if (audience == null || FULL_ACCESS_ROLES.has(member.role)) return true
+  return audience.subjects.some(s => s.type === 'everyone')
+    || listIncludes(audience.subjects.flatMap((s): ListSubject[] => (s.type === 'everyone' ? [] : [{ type: s.type, id: s.id, memberIds: s.memberIds }])), member.userId)
+}
+
+/** Everyone an audience names now (its people, its groups' and departments'), owners and admins not added. */
+export function audienceUserIds(audience: RecordAudience | null | undefined): string[] {
+  return [...new Set((audience?.subjects ?? []).flatMap(s => (s.type === 'user' ? [s.id] : [...(s.memberIds ?? [])])))]
+}
+
 export interface RecordReader {
   record(row: RecordAccessRow): boolean
   /** A file of the company folder (a file link's target). */
@@ -72,23 +93,25 @@ export function recordReader(member: Member, scopes: ScopeWithRules[]): RecordRe
     if (priv && !canReadPrivateScope(priv, member.userId, member.role)) return false
     return readable(path)
   }
+  /** By its place alone (owner-only, members-only, folder, private folder, file). */
+  const byPlace = (r: RecordAccessRow): boolean => {
+    // Before every role or folder rule: an owner-only record is its owner's alone.
+    if (r.personalOwner !== null) return r.personalOwner === member.userId
+    // …and a members-only record its listed members' (`!= null`: a row built without the field is not one).
+    if (r.members != null) return onList(r, member.userId)
+    if (r.path === null) return r.scopeId === null && readable(r.folder ?? '')
+    if (r.scopeId !== null) {
+      const scope = byId.get(r.scopeId)
+      // The folder is gone or no longer private: unreadable until the index catches up.
+      if (!scope || scope.repoId === null) return false
+      return canReadPrivateScope(scope, member.userId, member.role) && readable(r.path)
+    }
+    // A company-repository record is never inside a private folder (the path is reserved there).
+    if (findPrivateScope(scopes, r.path)) return false
+    return readable(r.path)
+  }
   return {
-    record(r) {
-      // Before every role or folder rule: an owner-only record is its owner's alone.
-      if (r.personalOwner !== null) return r.personalOwner === member.userId
-      // …and a members-only record its listed members' (`!= null`: a row built without the field is not one).
-      if (r.members != null) return onList(r, member.userId)
-      if (r.path === null) return r.scopeId === null && readable(r.folder ?? '')
-      if (r.scopeId !== null) {
-        const scope = byId.get(r.scopeId)
-        // The folder is gone or no longer private: unreadable until the index catches up.
-        if (!scope || scope.repoId === null) return false
-        return canReadPrivateScope(scope, member.userId, member.role) && readable(r.path)
-      }
-      // A company-repository record is never inside a private folder (the path is reserved there).
-      if (findPrivateScope(scopes, r.path)) return false
-      return readable(r.path)
-    },
+    record: r => inAudience(r.audience, member) && byPlace(r),
     file,
   }
 }
@@ -102,6 +125,7 @@ export function recordReader(member: Member, scopes: ScopeWithRules[]): RecordRe
 export function recordReaders(
   companyId: string, row: RecordAccessRow, members: Array<{ userId: string; role: string }>, scopes: ScopeWithRules[],
 ): string[] {
+  if (row.audience) return recordReaders(companyId, { ...row, audience: null }, members.filter(m => inAudience(row.audience, m)), scopes)
   if (row.personalOwner !== null) return members.some(m => m.userId === row.personalOwner) ? [row.personalOwner] : []
   if (row.members != null) return members.filter(m => onList(row, m.userId)).map(m => m.userId)
   return members.filter(m => recordReader({ companyId, userId: m.userId, role: m.role }, scopes).record(row)).map(m => m.userId)

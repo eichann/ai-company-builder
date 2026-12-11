@@ -57,6 +57,12 @@ export interface RecordRow {
    * members-only row has any; added with `addMemberSets`.
    */
   memberSets?: readonly RecordMemberSet[]
+  /**
+   * The audience (範囲, records.md "Audiences"): one more condition on who reads it, whatever its place
+   * says; null = none. Written on insert and by `setPlace` only (an upsert of an existing row keeps it, and
+   * one asking for another audience throws).
+   */
+  audience: RecordAudience | null
   title: string
   summary: string
   createdAt: string
@@ -173,6 +179,29 @@ export interface RecordAccessRow {
   members: readonly string[] | null
   /** …and the groups and departments on that list, with who is in each now (absent = none). */
   memberSets?: readonly RecordMemberSet[]
+  /**
+   * The audience ANDed onto all of the above (records.md "Audiences"); null = none. **Never optional**: a
+   * caller that forgets it does not compile, since a row without it reads wider than it should.
+   */
+  audience: RecordAudience | null
+}
+
+/**
+ * A record's audience (範囲): a named set of people. The record holds the id alone; who is in it is read with
+ * the row, so a change applies to every record in it at once. No subject at all (its group was deleted):
+ * owners and admins alone.
+ */
+export interface RecordAudience {
+  id: string
+  subjects: readonly RecordAudienceSubject[]
+}
+
+export interface RecordAudienceSubject {
+  type: 'everyone' | 'department' | 'group' | 'user'
+  /** '' for `everyone`. */
+  id: string
+  /** Who is in the group or department now; absent for the other two. */
+  memberIds?: readonly string[]
 }
 
 /** A group or a department on a members-only list (records.md "Members-only records"). */
@@ -255,8 +284,10 @@ export interface RecordRepository {
   /**
    * Who may see a server-only record: an owner-only or members-only record shared to a folder
    * (records.md "Owner-only records", "Members-only records"). Ends members-only (its list is dropped).
+   * An audience (records.md "Audiences") is kept; `audienceId` gives one to a record that has none —
+   * asking for another than its own throws (never dropped or swapped here).
    */
-  setPlace(id: string, place: { folder: string | null; personalOwner: string | null }, at: string): void
+  setPlace(id: string, place: { folder: string | null; personalOwner: string | null; audienceId?: string | null }, at: string): void
   /**
    * Add readers to a members-only record (「招待する」, records.md "Members-only records"); a member
    * already listed is kept as is. Returns the ids newly added. Throws for a record that is not

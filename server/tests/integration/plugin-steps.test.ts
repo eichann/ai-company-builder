@@ -460,6 +460,20 @@ describe('a meeting read moves its まとまり to the business plugin\'s step (
     setState(deal, 'talking')
   })
 
+  it('a meeting in an audience (records.md "Audiences"): its note names no meeting either', async () => {
+    const deal = recordOf('1000000002')
+    setState(deal, 'talking')
+    const m = meeting(deal)
+    db.prepare("INSERT INTO record_audiences (company_id, id, created_at, created_by) VALUES (?, 'ps-aud', ?, 'x')").run(CO, ts())
+    db.prepare("INSERT INTO record_audience_subjects (company_id, audience_id, subject_type, subject_id, added_at, added_by) VALUES (?, 'ps-aud', 'user', ?, ?, 'x')").run(CO, member.userId, ts())
+    db.prepare("UPDATE records SET audience_id = 'ps-aud' WHERE company_id = ? AND id = ?").run(CO, m)
+    expect(await finish(member, m)).toMatchObject({ ok: true })
+    expect(stateOf(deal).state).toBe('after_meeting')
+    const last = (services.recordEngine.history(member, deal).value.entries as Json[]).at(-1)
+    expect(last).toMatchObject({ action: 'meeting_held', note: '会議を読んだあと' })
+    setState(deal, 'talking')
+  })
+
   it('a meeting in a place only some read (a private folder or a read-restricted place): its note names no meeting either', async () => {
     const deal = recordOf('1000000002')
     setState(deal, 'talking')
