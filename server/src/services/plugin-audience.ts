@@ -71,17 +71,22 @@ export function createPluginAudienceService(deps: PluginAudienceDeps) {
   const typesOf = (handle: CompanyData, pluginId: string, now: string[]) => [...new Set([...now, ...(handle.plugins.audience(pluginId)?.types ?? [])])].sort()
 
   /**
-   * The plugin's records — brought in through any connection, or made in ACB (a record of its types another plugin
-   * brought in stays that one's; an owner-only one its owner's) — and what was made from them (an approval of a
-   * record not made yet too).
+   * The plugin's own records: brought in through any connection, or made in ACB (a record of its types another plugin
+   * brought in stays that one's; an owner-only one its owner's).
    */
-  function recordIdsOf(handle: CompanyData, pluginId: string, types: string[]): string[] {
+  function ownRecordIds(handle: CompanyData, pluginId: string, types: string[]): string[] {
     const own = handle.plugins.linkedRecordIds(pluginId)
     const owned = types.filter(t => (deps.plugins.typeOwner(handle.companyId, t) ?? pluginId) === pluginId)
     const linked = new Set(own)
     for (const r of allOf(handle, owned)) {
       if (r.personalOwner === null && !linked.has(r.id) && handle.plugins.linkOfRecord(r.id) === null) own.push(r.id)
     }
+    return own
+  }
+
+  /** Its own records and what was made from them (an approval of a record not made yet too). */
+  function recordIdsOf(handle: CompanyData, pluginId: string, types: string[]): string[] {
+    const own = ownRecordIds(handle, pluginId, types)
     const approvals = [...allOf(handle, ['approval'])].map(r => r.id)
     for (const s of handle.records.stateFields(approvals, ['operation'])) {
       if (typeof s.values.operation === 'string' && s.values.operation.startsWith(`${pluginId}.`)) own.push(s.recordId)
@@ -127,8 +132,8 @@ export function createPluginAudienceService(deps: PluginAudienceDeps) {
   }
 
   /** The folders the records are in: the mapping's now, and those of the records already there (an earlier mapping's). */
-  const foldersOf = (handle: CompanyData, pluginId: string, mapped: string[]) =>
-    [...new Set([...mapped, ...handle.records.byIds(handle.plugins.linkedRecordIds(pluginId)).flatMap(r => (r.folder ? [r.folder] : []))])].sort()
+  const foldersOf = (handle: CompanyData, pluginId: string, mapped: string[], types: string[]) =>
+    [...new Set([...mapped, ...handle.records.byIds(ownRecordIds(handle, pluginId, types)).flatMap(r => (r.folder ? [r.folder] : []))])].sort()
 
   /** The records it decides that the asker may read: an owner-only or members-only one is not counted for anyone else. */
   function recordsFor(member: Member, handle: CompanyData, pluginId: string, types: string[]) {
@@ -143,7 +148,7 @@ export function createPluginAudienceService(deps: PluginAudienceDeps) {
       chosen: chosen !== null, revision: chosen?.revision ?? 0,
       subjects: (audience?.subjects ?? []).map(({ type, id }) => ({ type, id })),
       records: recordsFor(member, handle, pluginId, types).length,
-      cannotReadFolder: audience ? cannotReadFolder(handle, audience, foldersOf(handle, pluginId, mapped)) : [],
+      cannotReadFolder: audience ? cannotReadFolder(handle, audience, foldersOf(handle, pluginId, mapped, types)) : [],
     }
   }
 
@@ -203,7 +208,7 @@ export function createPluginAudienceService(deps: PluginAudienceDeps) {
         for (const u of gained) people.add(u)
         if (gained.length > 0) records += count
       }
-      return ok({ records: rows.length, gained: { userIds: [...people].sort(), records }, cannotReadFolder: cannotReadFolder(handle, audience, foldersOf(handle, pluginId, folders)) })
+      return ok({ records: rows.length, gained: { userIds: [...people].sort(), records }, cannotReadFolder: cannotReadFolder(handle, audience, foldersOf(handle, pluginId, folders, types)) })
     },
 
     /** PUT /plugins/:pluginId/audience { subjects, revision } — `revision` is the one the screen was read with (0 = none chosen). */

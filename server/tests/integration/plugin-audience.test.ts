@@ -460,6 +460,12 @@ describe('a record of its types made in ACB, not brought in', () => {
     db.prepare("UPDATE records SET personal_owner = 'pa-member' WHERE id = ?").run(own)
     expect(save(people('pa-member')).ok).toBe(true)
     expect([id, decision, own].map(audienceOf)).toEqual([chosenId(), chosenId(), null])
+    // Where it is counts for whom the folder keeps out.
+    db.prepare("UPDATE records SET folder = '総務部' WHERE id = ?").run(id)
+    db.prepare(`INSERT INTO scopes (id, company_id, path, kind, created_at) VALUES ('pa-s-gen', ?, '総務部', 'folder', ?)`).run(CO, ts())
+    db.prepare(`INSERT INTO scope_rules (company_id, id, scope_id, subject_type, subject_id, can_read, can_write, created_at) VALUES (?, 'pa-r10', 'pa-s-gen', 'everyone', NULL, 0, 0, ?)`).run(CO, ts())
+    expect(get().cannotReadFolder).toEqual([{ userId: 'pa-member', folders: ['総務部'] }])
+    db.prepare("DELETE FROM scopes WHERE id = 'pa-s-gen'").run()
     // Shared later, it is in it; someone outside does not share one out of their own sight.
     expect(services.recordEngine.share(as('pa-member'), { kind: 'human' }, own, { folder: '営業部', expectedVersion: 1 })).toMatchObject({ ok: true })
     expect(audienceOf(own)).toBe(chosenId())
