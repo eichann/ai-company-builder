@@ -15,7 +15,7 @@ export type SetupState = 'done' | 'todo' | 'waiting' | 'na' | 'recommended'
 
 /** Where the row is filled in: a tab of the business's page, or one of its connector's page. */
 export type SetupPlace =
-  | { page: 'business'; tab: 'settings' | 'mapping' | 'roles' | 'work' }
+  | { page: 'business'; tab: 'settings' | 'people' | 'mapping' | 'roles' | 'work' }
   | { page: 'connector'; tab: 'key' | 'readers' | 'events' }
 
 export interface SetupRow {
@@ -39,6 +39,8 @@ export interface SetupFacts {
   readScope: PluginReadScopeView | null
   /** The business's roles; null while not known (or none declared). */
   roles: PluginRolesView['roles'] | null
+  /** Whether 「見られる人」 of its records was chosen; null while not known, or when it keeps no records. */
+  audienceChosen: boolean | null
   /** This business's routes (`GET /outside-work-routes`, filtered). */
   routes: OutsideWorkRouteView[]
   /** The connector's endpoints. */
@@ -111,6 +113,14 @@ export function setupPath(f: SetupFacts): SetupRow[] {
     state: !bInstall ? 'waiting' : bInstall.enabled ? 'done' : 'todo', ...(!bInstall ? { note: '版のあと' } : {}),
     hint: '「設定」で［オンにする］を押します。',
   })
+
+  // Not chosen: it runs, and everyone sees its records (the owner must choose on purpose: never quietly the whole company).
+  if (bInstall && f.audienceChosen !== null) {
+    rows.push({
+      id: 'audience', label: '見られる人を決める', place: { page: 'business', tab: 'people' }, state: f.audienceChosen ? 'done' : 'todo',
+      ...(f.audienceChosen ? {} : { note: 'いまは全社に見えています' }), hint: 'この業務の記録が、いまは全社に見えています。見てよい人を選んでください。',
+    })
+  }
 
   let connectorOn = false
   if (uses) {

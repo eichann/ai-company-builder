@@ -1630,7 +1630,13 @@ mixed (at least one). **Until someone chooses** (no `plugin_audiences` row) noth
 - Routes (owner / admin; 403, unknown 404, a connector 409 `NOT_A_BUSINESS`): `GET` / `PUT …/plugins/:id/audience`,
   `POST …/audience/preview` (who would newly see how many; changes nothing). `cannotReadFolder`: whom it names who still see
   nothing of a folder the records are in (the mapping's, and those of records already there); empty for the whole company.
-- Tests: `server/tests/integration/plugin-audience.test.ts` (mutation-checked).
+- **The admin's 「見られる人」 tab** (`admin/src/components/business/business-audience.tsx`; the list is `ReaderPicker`, shared with a
+  department's 見られる人): says 「いまは全社に見えています」 until chosen; a save asks `preview` first and, when anyone gains, confirms with
+  the counts; `cannotReadFolder` by name; on `PLUGIN_AUDIENCE_CHANGED` the choice in force is shown instead. **A first
+  「使い始める」 needs the choice** (nothing preselected); the server takes it only once installed, so it is sent right after, and a
+  failure there is said while 動くまでの準備 keeps asking. A chosen department or group with nobody in it is said. Who it is
+  *shown* to (使う人) is another setting.
+- Tests: `server/tests/integration/plugin-audience.test.ts`, `admin/tests/business-audience.test.tsx` (mutation-checked).
 
 ## Typed operations (P6, `services/plugin-operations.ts`)
 
@@ -1948,10 +1954,10 @@ The server gate is the pair business plugin × operation, and inside a step's ru
   (`admin/src/components/plugins/detail-shell.tsx`: breadcrumb, title and state, a secondary action, tabs addressed by
   `?tab=` — an unknown one falls back to the first —, content at `max-w-5xl`) with settings cards of label-left /
   control-right rows (`SettingsCard`, `SettingRow`; a card's own save in its footer; 危険な操作 red-framed). 業務: 概要 ·
-  役割 · 手順 · 読み替え表 (a use with records only) · 設定 (版, 使うつなぎ先, 止める) · 履歴. つなぎ先: 概要 (on / off, 使っている業務)
+  見られる人 (one in use with `types` in any version) · 役割 · 手順 · 読み替え表 (a use with records only) · 設定 (版, 使うつなぎ先, 止める) · 履歴. つなぎ先: 概要 (on / off, 使っている業務)
   · 鍵と接続 · 読める人 (「このつなぎ先には要りません」 when `requiresReadScope` is false) · 履歴.
 - **「動くまでの準備」** (段4, owner decision D4; the approved mock): `admin/src/lib/setup-path.ts` (pure) turns the server's
-  answers into rows — 業務の版・オン; the connector's own rows (`connectorRows`, also its page's 「使えるまでの準備」): 入れる,
+  answers into rows — 業務の版・オン; 見られる人 (`todo` until chosen, though it runs); the connector's own rows (`connectorRows`, also its page's 「使えるまでの準備」): 入れる,
   版を選ぶ (not done on `connector-mismatch` / `not-on-shelf` / `package-changed`), 鍵 (the install's `keyId`, a company key
   of the service, `active`, no key problem — never done because the problem said only `off`), 読める人 (`na` when
   `requiresReadScope` is false), オン (on and no problem); 読み替え表 (only on `mapping-invalid` / `auto-not-acknowledged`);

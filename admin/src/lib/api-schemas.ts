@@ -44,6 +44,8 @@ import type {
   ImportReport,
   PluginDetail,
   PluginListItem,
+  PluginAudiencePreview,
+  PluginAudienceView,
   PluginMappingCheck,
   PluginRolesView,
   PluginStepSkillsView,
@@ -482,6 +484,8 @@ export const pluginSchema = topLevel<PluginDetail>({
   plugin: obj, mapping: nullableObj, mappingVersions: list, policies: list, labels: obj,
   mappingErrors: list, autoAcknowledgements: list, history: list, readScope: obj,
 })
+export const pluginAudienceSchema = topLevel<PluginAudienceView>({ chosen: bool, revision: num, subjects: list, records: num, cannotReadFolder: list })
+export const pluginAudiencePreviewSchema = topLevel<PluginAudiencePreview>({ records: num, gained: obj, cannotReadFolder: list })
 export const pluginMappingCheckSchema = topLevel<PluginMappingCheck>({ reachable: bool, reason: nullableStr, objects: obj, checkedAt: str })
 export const importReportSchema = topLevel<ImportReport>({ status: str, reason: nullableStr, objects: obj, startedAt: str, finishedAt: str })
 export const connectionRenewSchema = topLevel<{ connectionId: string }>({ connectionId: str })

@@ -70,6 +70,8 @@ import {
   adminHomeSchema,
   permissionsSchema,
   pluginListSchema,
+  pluginAudiencePreviewSchema,
+  pluginAudienceSchema,
   pluginMappingCheckSchema,
   pluginRolesSchema,
   pluginSchema,
@@ -1507,6 +1509,9 @@ export const keyBrokerApi = {
 // ---------------------------------------------------------------------------
 
 export type {
+  PluginAudiencePreview,
+  PluginAudienceSubject,
+  PluginAudienceView,
   ImportObjectReport,
   ImportReport,
   PluginDetail,
@@ -1523,7 +1528,7 @@ export type {
 } from '../../../shared/types/plugins'
 export type { FieldPolicy } from '../../../shared/core/plugins'
 
-import type { PluginReadScopeView } from '../../../shared/types/plugins'
+import type { PluginAudienceSubject, PluginReadScopeView } from '../../../shared/types/plugins'
 
 const pluginPath = (companyId: string, pluginId: string) => `/api/companies/${enc(companyId)}/plugins/${enc(pluginId)}`
 
@@ -1538,6 +1543,14 @@ export const pluginsApi = {
   /** Who may read the outside system through the relay (departments / members; empty = nobody). */
   setReadScope: (companyId: string, pluginId: string, scope: PluginReadScopeView) =>
     getData(`${pluginPath(companyId, pluginId)}/read-scope`, pluginSchema, { method: 'PUT', body: scope }),
+  /** 「見られる人」 of a business's records (owner/admin). */
+  audience: (companyId: string, pluginId: string) => getData(`${pluginPath(companyId, pluginId)}/audience`, pluginAudienceSchema),
+  /** What saving that choice would do; changes nothing. */
+  previewAudience: (companyId: string, pluginId: string, subjects: PluginAudienceSubject[]) =>
+    getData(`${pluginPath(companyId, pluginId)}/audience/preview`, pluginAudiencePreviewSchema, { method: 'POST', body: { subjects } }),
+  /** `revision`: the one the screen was read with; someone saved meanwhile → 409 PLUGIN_AUDIENCE_CHANGED. */
+  saveAudience: (companyId: string, pluginId: string, subjects: PluginAudienceSubject[], revision: number) =>
+    getData(`${pluginPath(companyId, pluginId)}/audience`, pluginAudienceSchema, { method: 'PUT', body: { subjects, revision } }),
   /** A new mapping version; `acknowledgeAuto` = the fields the admin confirmed trigger no HubSpot workflow. */
   saveMapping: (companyId: string, pluginId: string, text: string, acknowledgeAuto: string[] = []) =>
     getData(`${pluginPath(companyId, pluginId)}/mapping`, pluginSchema, { method: 'PUT', body: { text, acknowledgeAuto } }),
