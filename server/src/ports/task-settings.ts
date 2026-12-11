@@ -49,7 +49,7 @@ export interface TaskSettingsRepository {
   departmentIdsOf(userId: string): string[]
   /**
    * The user left the company: they belong to no department of it any more, their own switches
-   * are forgotten, and their absences (and those they cover) stop — marked removed at `at` by `by`, kept as history.
+   * (work switches, 「使う記録」) are forgotten, and their absences (and those they cover) stop — marked removed at `at` by `by`, kept as history.
    */
   removeMember(userId: string, by: string, at: string): void
 
@@ -57,6 +57,13 @@ export interface TaskSettingsRepository {
   workSwitches(userId: string): string | null
   /** Keep a member's own switches (the whole object). */
   saveWorkSwitches(userId: string, choices: string, at: string): void
+
+  /** 「使う記録」: the company's 最初の値 as last saved (JSON, shared/core/record-switches.ts), null while never set. */
+  companyRecordSwitches(): { defaults: string; updatedAt: string; updatedBy: string } | null
+  saveCompanyRecordSwitches(defaults: string, updatedBy: string, at: string): void
+  /** A member's own 「使う記録」 as stored (JSON, only what they chose), null when they never chose. */
+  memberRecordSwitches(userId: string): string | null
+  saveMemberRecordSwitches(userId: string, choices: string, at: string): void
 
   /** Every standing (not removed) absence of the company that has not ended before `day` (`until >= day`), soonest first. */
   absencesFrom(day: string): StoredAbsence[]
