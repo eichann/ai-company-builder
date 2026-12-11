@@ -4,6 +4,7 @@ import type { ConsultationTopic } from '../../../../shared/consultation-topics'
 import { TOMARI_OPEN_ASK_AGAIN_MS, tomariOpenMayAskAgain, type TomariScreenView } from '../../../../shared/tomari-screen'
 import { WATCH_NAME } from '../../../../shared/thing-words'
 import type { WatchState } from '../../../../shared/watch-character'
+import type { Destination } from '../../../shared/frame/destinations'
 import { useIpcEvent } from '../../../shared/hooks/useIpcEvent'
 import { useLatestRef } from '../../../shared/hooks/useLatestRef'
 import {
@@ -11,6 +12,7 @@ import {
   reportTomariOnScreen, saveTomariSession, setTomariMemoLine, subscribeTomari, type TomariKeyReads, type TomariReads, type TomariScreenPort, type TomariWrites,
 } from '../api'
 import { compactionLines, memoRecordIds, memoRows, TOMARI_TALK_LABEL, TOMARI_TALK_WORDS, TOMARI_EMPTY_HINT, TOMARI_MEMORY_TITLE, TOMARI_PLACEHOLDER, TOMARI_ROW_IDLE, TOMARI_STRIP_LINE } from '../model'
+import { TOMARI_DESTINATION } from '../destinations'
 import { TomariMemoryPanel } from '../components/TomariMemoryPanel'
 import type { TalkEditor } from '../components/TomariTalkBox'
 import { useTomariTalk, type TomariSendRequest } from './useTomariTalk'
@@ -109,7 +111,7 @@ export interface TomariPinned {
  */
 const TALK_PALETTE_ACTION = { id: 'tomari', title: TOMARI_TALK_LABEL, kindName: WATCH_NAME, words: TOMARI_TALK_WORDS }
 
-export function useTomariSlot({ companyId: company, userId, character, ports, mic, onOpenConversation, keyEpoch, live, openConsultation, drawCard, companyRoot, openFile }: TomariSlotInput): { pinned: TomariPinned | null; calls: TomariCalls | null; asked: Pick<TomariAsked, 'panel' | 'since'> } {
+export function useTomariSlot({ companyId: company, userId, character, ports, mic, onOpenConversation, keyEpoch, live, openConsultation, drawCard, companyRoot, openFile }: TomariSlotInput): { destination: Destination; pinned: TomariPinned | null; refused: boolean; calls: TomariCalls | null; asked: Pick<TomariAsked, 'panel' | 'since'> } {
   // One とまり per account × company: everything held is for this key only.
   const companyId = company && userId ? company : undefined
   const key = companyId ? `${userId}\u0000${companyId}` : undefined
@@ -309,5 +311,6 @@ export function useTomariSlot({ companyId: company, userId, character, ports, mi
     }
   }, [companyId, conversationId, key, generation, face, store, memoryOpen, overlay, view, reads, take, writes, talk.request, talk.takeRequest, asked.started, asked.since, asked.onCardAnswered, asked.summary, asked.lineExtra, asked.summaryRequest, asked.takeSummaryRequest, onStoredChange, screen])
 
-  return { pinned, calls, asked: { panel: asked.panel, since: asked.since } }
+  // Main answered and とまり is not shown (off, or not readable now); false while the answer is awaited.
+  return { destination: TOMARI_DESTINATION, pinned, refused: !!current && !conversationId, calls, asked: { panel: asked.panel, since: asked.since } }
 }

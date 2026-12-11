@@ -292,6 +292,17 @@ D7–D9, confirmed 2026-10-30).
     「いつもの形に戻す」), never by the member's own drag or keys, and it depends on no measurement (no loop). Open /
     closed is AppShell's `consultationListOpen` (entering beside opens, entering over folds, within one placement the
     member's toggle holds), handed to `ChatPanel` `consultationList`. The classic frame keeps its list closed at start.
+  - **とまり's place** (2026-12-11; `features/tomari/destinations.ts`, `kind: 'chat'`, first in `DESTINATION_ORDER`, shown
+    while とまり is): the consultation fills the screen — the frame folds the outer split's `side` (`chatFull`), which stays
+    mounted, and the chat is the same pane, never a second one, so a draft and a running reply survive going and coming
+    back. Its list sits beside it at any window width (its open state is kept apart from the list's elsewhere); a
+    conversation is at most 896 px wide (`max-w-4xl`) (`ChatPanel` `full`). Entering it — a press, or a start there — brings とまり's
+    conversation to the front; any other chosen there keeps the whole screen, and whichever is in front stays on the right
+    at the next place. A file, record or card opened goes to ファイル's place (`showMiddle`, like a wide place). ⌘B, ⌘⇧C and
+    their buttons do nothing there; a chat the member had hidden is shown for it. A start opens the place left last
+    (`editor:<company id>` `leftTab`); a member's first start in a company, とまり. Until main offers とまり, and in the
+    classic frame, Skill stands in; once main says no, Skill is the saved place, so とまり offered later never takes the
+    screen by itself. Tests: `tests/ui/tomari-place.spec.ts`.
   - **The same parts in both**: ChatSidebar (groups, search, pins, 別ウィンドウで開く, link marks, 「この件の相談」 for the
     record viewed in the middle, 「いま見ているものの相談だけ」), the record and task cards with ［この件を相談する］,
     working through やること and the inbox, are one component each; only where they sit differs.
@@ -317,12 +328,13 @@ D7–D9, confirmed 2026-10-30).
   `SEARCH_DESTINATION`, `INBOX_DESTINATION` + `CONTACT_DESTINATION`, `MEETING_RECORDS_DESTINATION`) with the generic
   `Destination` of `src/shared/frame/destinations.ts`: only what never changes while the app runs — `id`, `title` (a
   function, read when drawn, so a translated name follows the language), `icon`, `kind` (`'list'`: the narrow column
-  beside the open tabs; `'wide'`: covers them, which stay mounted) and `mount`. A plugin's tab is a `Destination` too,
+  beside the open tabs; `'wide'`: covers them, which stay mounted;
+  `'chat'`: the consultation fills the screen, "とまり's place") and `mount`. A plugin's tab is a `Destination` too,
   built from its manifest in `app/pluginSlots.tsx`. What changes (`render`, badge, dot, visible, `onOpen`, `peek`,
   `className`, `companyWide`: `LeftPanelParts`) is AppShell's; `leftPanel(destination, parts)`
   (`features/workspace/leftPanels.ts`) joins them into a `LeftPanel`. **The frame owns order and placement**:
   `CLASSIC_TABS` (`src/app/frames/classicTabs.ts`: skills, files, tasks, press, search) and `DESTINATION_ORDER`
-  (`src/app/frames/destinationOrder.ts`: inbox, skills, files, tasks, press, contact, meetings, search), both through
+  (`src/app/frames/destinationOrder.ts`: tomari, inbox, skills, files, tasks, press, contact, meetings, search), both through
   `inFrameOrder` (`frameOrder.ts`: a panel the frame does not place — a plugin's — after, as given). A feature never
   says where it goes or next to what. Guarded by `architecture-boundaries.test.ts` (each with a self-test): a feature
   imports nothing of `src/app/` and of `src/shared/frame/` only `destinations.ts` (nor workspace's frame parts: the
@@ -330,7 +342,7 @@ D7–D9, confirmed 2026-10-30).
   `features/*/destinations.ts` declares something, no id twice, and every id `CLASSIC_TABS` or `DESTINATION_ORDER`
   places is declared. A new place: declare it in its feature, give its parts in AppShell, place it in the frame(s).
   A feature with a slot (`APP_SHELL_SLOTS`) hands its declaration and its list through the slot, since AppShell
-  imports nothing else of it: 受け箱・連絡 (`useInboxSlot` `places`) and **「会議の記録」** (UX stage 5 S3:
+  imports nothing else of it: 受け箱・連絡 (`useInboxSlot` `places`), とまり (`useTomariSlot` `destination`) and **「会議の記録」** (UX stage 5 S3:
   `useMinutesSlots().meetingRecords` — `destination`, `shown`, `list(activeRecordId)`; minutes.md "The meeting records
   destination"), placed after 連絡 and shown in the destination frame only (`visible: frame === 'destinations' &&
   shown`; `tests/ui/meeting-records.spec.ts`).
