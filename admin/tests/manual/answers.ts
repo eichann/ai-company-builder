@@ -241,6 +241,7 @@ export function pageAnswers(): Routes {
     [`GET ${API}/slack`]: ok(slack),
     [`GET ${API}/connectors`]: ok(connectors),
     [`GET ${API}/plugins`]: ok(plugins),
+    [`GET ${API}/plugins/corporate-sales/audience`]: ok({ chosen: true, revision: 1, subjects: [{ type: 'department', id: 'd_sales' }], records: 48, cannotReadFolder: [] }),
     // 「最後に動いた」 on the 業務 and つなぎ先 lists: nothing has moved in 検証A社 yet.
     [`GET ${API}/webhook-endpoints`]: ok({ endpoints: [], events: [], nextBefore: null }),
     [`GET ${API}/outside-works?scope=all`]: ok({ works: [], nextBefore: null }),

@@ -304,6 +304,9 @@ describe('discovery', () => {
     expect(t.body.data.bundle).toBeNull()
     expect(t.body.data.candidates.map((c: Json) => c.title).sort()).toEqual(['生成AI研修 2期（株式会社サンプル）', '研修導入（株式会社サンプル）'])
     expect(t.body.data.candidates.map((c: Json) => c.typeLabel)).toEqual(['案件', '案件'])
+    // Someone who does not use the business plugin is not suggested its 案件 (plugins.md "Who uses it").
+    const notUsed = vi.spyOn(services.pluginUse, 'typesNotUsed').mockReturnValue(new Set(['deal']))
+    try { expect((await textOf('mn-sato', salesId)).body.data.candidates).toEqual([]) } finally { notUsed.mockRestore() }
     // Only the meeting's people (its list) choose — someone who was not there finds no meeting; only a まとまり (not the 顧客, a 相手).
     const deal = dealIdOf('研修導入（株式会社サンプル）')
     expect((await call('mn-yamada', 'POST', `${C()}/me/minutes/item/${salesId}/bundle`, { bundleId: deal })).status).toBe(404)
@@ -760,6 +763,8 @@ describe('「どのまとまりの会議ですか？」 (the server decides what
     const deal = dealIdOf('研修導入（株式会社サンプル）')
     db.prepare("UPDATE record_state SET state = 'lost' WHERE company_id = ? AND record_id = ?").run(CO, other)
     expect(await suggestedOf('mn-sato')).toEqual({ id: deal, title: '研修導入（株式会社サンプル）', typeLabel: '案件' })
+    const notUsed = vi.spyOn(services.pluginUse, 'typesNotUsed').mockReturnValue(new Set(['deal']))
+    try { expect((await call('mn-sato', 'GET', `${C()}/me/minutes/item/${salesId}/bundle-question`)).body.data).toMatchObject({ canChoose: true, suggested: null }) } finally { notUsed.mockRestore() }
     expect((await call('mn-sato', 'GET', `${C()}/me/minutes/item/${salesId}/bundle-question`)).body.data.suggested).toMatchObject({ id: deal })
     // Someone who was not there: no meeting, nothing suggested.
     expect((await call('mn-yamada', 'GET', `${C()}/me/minutes/item/${salesId}/bundle-question`)).status).toBe(404)

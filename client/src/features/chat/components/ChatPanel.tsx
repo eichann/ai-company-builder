@@ -79,6 +79,11 @@ interface ChatPanelProps {
    * deleted, not one of the tabs (never remembered or closed with them). Its row opens it in this pane.
    */
   pinned?: PinnedConversation | null
+  /**
+   * The panel fills the screen (とまり's place): the pinned conversation comes to the front as it starts to (any
+   * other may then be chosen), and a conversation keeps a readable width in the middle.
+   */
+  full?: boolean
 }
 
 export interface PinnedConversation {
@@ -120,7 +125,7 @@ export function ChatPanel(props: ChatPanelProps) {
   return <CompanyChatPanel key={`${userId}:${companyId}`} userId={userId} {...props} />
 }
 
-function CompanyChatPanel({ userId, departmentPath, activeDepartment, slashCommands, paneId = 'chat', aiTurnQueue = NO_AI_TURNS, onAiTurnItems, features, focus, todayFolder, ownDepartments, listOpenAtStart = false, consultationList, pinned }: ChatPanelProps & { userId: string }) {
+function CompanyChatPanel({ userId, departmentPath, activeDepartment, slashCommands, paneId = 'chat', aiTurnQueue = NO_AI_TURNS, onAiTurnItems, features, focus, todayFolder, ownDepartments, listOpenAtStart = false, consultationList, pinned, full = false }: ChatPanelProps & { userId: string }) {
   const { t } = useTranslation()
   const chatServer = useChatServer()
   const currentCompany = useAppStore((s) => s.currentCompany)
@@ -143,7 +148,12 @@ function CompanyChatPanel({ userId, departmentPath, activeDepartment, slashComma
 
   const { tabs, activeTabId, setActiveTabId: showTab, createNewTab: createTab, openBackgroundTab, openSession: openSessionTab, detachSession, closeTab, tabCallbacks } = useChatTabs(currentCompany?.id ?? '', paneId, t('chat.newChat'))
   // The pinned conversation is shown in place of the active tab; any tab shown or opened takes its place again.
-  const [pinnedShown, setPinnedShown] = useState(false)
+  const [pinnedShown, setPinnedShown] = useState(full)
+  const [wasFull, setWasFull] = useState(full)
+  if (wasFull !== full) {
+    setWasFull(full)
+    if (full) setPinnedShown(true)
+  }
   const showPinned = pinnedShown && !!pinned
   // Shown and really in view (not a frame that keeps the chat mounted out of sight, nor under the chat's settings): the
   // pinned conversation is told, through a mark drawn only then; its going tells false — also to a pinned one now gone.
@@ -430,7 +440,7 @@ function CompanyChatPanel({ userId, departmentPath, activeDepartment, slashComma
         else window.alert("この相談は削除されたか、参照できません。")
       }).catch(() => window.alert("相談を開けませんでした。"))
     }}>
-    <div ref={panelRef} className="h-full relative flex min-w-0" {...commandArea('chat', paneId)}>
+    <div ref={panelRef} className={`h-full relative flex min-w-0 ${full ? 'bg-surface' : ''}`} {...commandArea('chat', paneId)}>
       {sidebarOpen && <>
         {compact && <button aria-label="AIへの相談の一覧を閉じる" className="absolute inset-0 bg-black/20 z-20" onClick={() => setSidebarOpen(false)} />}
         <div className={compact ? 'absolute inset-y-0 left-0 z-30 shadow-xl' : 'shrink-0'} data-consultation-list={compact ? 'over' : 'beside'}>
@@ -447,7 +457,7 @@ function CompanyChatPanel({ userId, departmentPath, activeDepartment, slashComma
       </>}
 
       {/* Chat instances (all mounted, only active visible) */}
-      <div className="flex-1 min-h-0 min-w-0 flex flex-col">
+      <div className={`flex-1 min-h-0 min-w-0 flex flex-col ${full ? 'mx-auto max-w-4xl' : ''}`}>
       {aiTurnNotice}
       <div className="flex-1 min-h-0 min-w-0 relative">
         {tabs.map((tab) => (

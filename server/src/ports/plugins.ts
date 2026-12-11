@@ -10,6 +10,7 @@
  *   (ports/company-data.ts): no method takes a company, every statement is
  *   limited to the handle's company.
  */
+import type { AudienceSubjectRef } from './records'
 
 /** One package folder as found on the shelf (the files' text; nothing parsed yet). */
 export interface PluginPackageFiles {
@@ -214,6 +215,12 @@ export interface PluginAudienceRow {
   types: string[]
 }
 
+/** Who uses a plugin, as chosen. */
+export interface PluginUsersRow {
+  subjects: AudienceSubjectRef[] | null
+  revision: number
+}
+
 export interface PluginRepository {
   addAccessLog(row: PluginAccessLogRow): void
   /** Newest first; `before`: only rows after that one in this order. */
@@ -289,6 +296,10 @@ export interface PluginRepository {
   audienceTypeOwner(type: string): string | null
   /** Set it (the caller's transaction): the audience is chosen once; later only who it names and `revision` change. */
   saveAudience(pluginId: string, row: PluginAudienceRow, at: string, by: string): void
+
+  /** Who uses the plugin (plugins.md "Who uses it"); `subjects` null = as who sees its records, null = never set. */
+  users(pluginId: string): PluginUsersRow | null
+  saveUsers(pluginId: string, row: PluginUsersRow, at: string, by: string): void
 
   /** Who may read the outside system through the relay, for this connection (none = closed). */
   readScope(pluginId: string, connectionId: string): PluginReadScopeEntry[]

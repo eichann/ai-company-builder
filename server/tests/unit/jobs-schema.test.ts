@@ -127,6 +127,8 @@ const LATER_TABLES = [
   // tasks.md "Each member's record switches".
   'company_record_switches',
   'member_record_switches',
+  // plugins.md "Who uses it".
+  'plugin_users',
 ]
 /** Indexes later builds add on a table that was there before. */
 const LATER_INDEXES = [

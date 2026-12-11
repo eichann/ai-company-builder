@@ -26,10 +26,12 @@ interface DestinationFrameProps {
   hidden: ReadonlySet<string>
   /** The chosen destination is wide (Skill, a plugin's screen): it covers the open tabs, which stay mounted. */
   leftWide: boolean
+  /** The chosen destination is the consultation itself (とまり): it fills the screen, everything left of it folded but mounted. */
+  chatFull: boolean
   onToggleChat: () => void
 }
 
-export function DestinationFrame({ parts, split, hidden, leftWide, onToggleChat }: DestinationFrameProps) {
+export function DestinationFrame({ parts, split, hidden, leftWide, chatFull, onToggleChat }: DestinationFrameProps) {
   const layout = split.shown
   // The consultation's pane holds the list beside the conversation when it fits (destinationLayout.ts): its size is
   // the conversation's, the list's width drawn on top.
@@ -56,10 +58,10 @@ export function DestinationFrame({ parts, split, hidden, leftWide, onToggleChat 
         <SplitView
           split={screen}
           limits={PANE_LIMITS}
-          collapsed={hidden.has('chat') ? 'chat' : null}
+          collapsed={chatFull ? 'side' : hidden.has('chat') ? 'chat' : null}
           className="flex-1 min-w-0 overflow-hidden"
           {...splitHandlers}
-          renderCollapsed={() => (
+          renderCollapsed={paneId => paneId !== 'chat' ? null : (
             <button type="button" onClick={onToggleChat} title="AIチャットを表示 (⌘⇧C)"
               className="flex-shrink-0 w-6 flex flex-col items-center justify-center gap-1 bg-surface-sunken border-l border-[color:var(--color-border)] text-text-subtle hover:text-text transition-colors">
               <CaretLeft size={14} />

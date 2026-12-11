@@ -530,6 +530,86 @@ describe('taken out while the outside system is awaited', () => {
   })
 })
 
+// plugins.md "Who uses it": whose screens its things are put on — never who may see or do anything.
+describe('who uses it', () => {
+  afterEach(() => {
+    db.prepare('DELETE FROM plugin_users WHERE company_id = ?').run(CO)
+    db.prepare('DELETE FROM plugin_role_assignments WHERE company_id = ?').run(CO)
+    db.prepare('DELETE FROM plugin_role_overrides WHERE company_id = ?').run(CO)
+  })
+  const USERS = `/api/companies/${CO}/plugins/${P}/users`
+  const choose = (subjects: Json, revision = services.pluginUsers.get(owner, P).value.revision) => services.pluginUsers.save(owner, P, { subjects, revision })
+  const everyone = [['pa-owner', 'owner'], ['pa-admin', 'admin'], ['pa-member', 'member'], ['pa-boss', 'member'], ['pa-boss2', 'member'], ['pa-reader', 'member']] as const
+  const using = () => everyone.filter(([u, r]) => services.pluginUse.uses(as(u, r), P)).map(([u]) => u)
+  const ALL = everyone.map(([u]) => u)
+
+  it('nobody chose anything: everyone, and nothing is kept off anyone\'s screens', async () => {
+    expect(using()).toEqual(ALL)
+    for (const user of ALL) expect((await call({ user, method: 'GET', path: `/api/companies/${CO}/me/plugin-use` })).body.data).toEqual({ notUsed: [] })
+    expect(services.pluginUse.typesNotUsed(as('pa-member')).size).toBe(0)
+  })
+
+  it('not chosen: those named by who sees its records, as they change; an owner or admin only when named', async () => {
+    expect(save(people('pa-member', 'pa-owner')).ok).toBe(true)
+    expect(using()).toEqual(['pa-owner', 'pa-member'])
+    expect((await call({ user: 'pa-admin', method: 'GET', path: `/api/companies/${CO}/me/plugin-use` })).body.data).toEqual({ notUsed: [P] })
+    expect(await reads('pa-admin', dealNow(), 'admin')).toBe(true)
+    expect([...services.pluginUse.typesNotUsed(as('pa-admin', 'admin'))].sort()).toEqual(['customer', 'deal'])
+    expect(save(EVERYONE).ok).toBe(true)
+    expect(using()).toEqual(ALL)
+  })
+
+  it('chosen: they alone, and never one who cannot see its records; chosen back to the same people', () => {
+    expect(choose(people('pa-member', 'pa-boss')).ok).toBe(true)
+    expect(using()).toEqual(['pa-member', 'pa-boss'])
+    expect(save(people('pa-member', 'pa-boss2')).ok).toBe(true)
+    expect(using()).toEqual(['pa-member'])
+    expect(services.pluginUsers.get(owner, P).value).toEqual({ chosen: true, revision: 1, subjects: people('pa-member', 'pa-boss'), byRole: [], cannotSee: ['pa-boss'] })
+    expect(choose(null)).toMatchObject({ ok: true, value: { chosen: false, revision: 2, subjects: [], cannotSee: [] } })
+    expect(using()).toEqual(['pa-member', 'pa-boss2'])
+  })
+
+  it('who holds one of its roles, or a まとまり\'s, uses it whoever is chosen — if they see its records', () => {
+    db.prepare("INSERT INTO plugin_role_assignments (company_id, plugin_id, role, user_ids, updated_at, updated_by) VALUES (?, ?, 'approver', ?, ?, 'x')").run(CO, P, JSON.stringify(['pa-owner', 'pa-boss']), ts())
+    db.prepare("INSERT INTO plugin_role_overrides (company_id, plugin_id, role, bundle_id, user_ids, updated_at, updated_by) VALUES (?, ?, 'approver', ?, ?, ?, 'x')").run(CO, P, dealNow(), JSON.stringify(['pa-boss2']), ts())
+    expect(save(people('pa-member', 'pa-boss2')).ok).toBe(true)
+    expect(choose(people('pa-member')).ok).toBe(true)
+    expect(using()).toEqual(['pa-owner', 'pa-member', 'pa-boss2'])
+    expect(services.pluginUsers.get(owner, P).value).toMatchObject({ cannotSee: ['pa-boss'] })
+  })
+
+  it('whoever does not use it still finds a deal, does and asks by hand, and sees what is asked of them', async () => {
+    expect(choose(people('pa-member')).ok).toBe(true)
+    expect(await reads('pa-boss2', dealNow())).toBe(true)
+    const found = await call({ user: 'pa-boss2', method: 'POST', path: `/api/companies/${CO}/records/query`, body: { type: 'deal' } })
+    expect(found.body.data.records.map((r: Json) => r.id)).toContain(dealNow())
+    expect((await asksNewDeal('pa-boss2', '使う人でない人の案件')).status).toBe(202)
+    const asked = (await asksNewDeal('pa-member', '承認のお願い')).body.data.approval.id
+    expect((await person('pa-admin', 'GET', `/${asked}`)).status).toBe(200)
+  })
+
+  it('their AI gets nothing that writes; reading stays (a step handed to them: plugin-steps.test.ts)', async () => {
+    const kinds = async (u: string) =>
+      ((await services.plugins.aiTools(as(u), 'act')).value.plugins as Json[]).flatMap(p => p.operations.map((o: Json) => o.kind))
+    const before = await kinds('pa-boss2')
+    expect(new Set(before)).toEqual(new Set(['read', 'update', 'create']))
+    expect(choose(people('pa-member')).ok).toBe(true)
+    expect(await kinds('pa-member')).toEqual(before)
+    expect(await kinds('pa-boss2')).toEqual(before.filter(k => k === 'read'))
+  })
+
+  it('only owners and admins ask or choose; whoever saves over another is told; what cannot be chosen changes nothing', async () => {
+    const body = { subjects: people('pa-member'), revision: 0 }
+    expect([(await call({ user: 'pa-boss', method: 'GET', path: USERS })).status, (await call({ user: 'pa-boss', method: 'PUT', path: USERS, body })).status]).toEqual([403, 403])
+    expect(await call({ user: 'pa-admin', method: 'PUT', path: `/api/companies/${CO}/plugins/sample-hub/users`, body })).toMatchObject({ status: 409, body: { code: 'NOT_A_BUSINESS' } })
+    for (const subjects of [[], undefined, people('pa-x')]) expect(choose(subjects), JSON.stringify(subjects)).toMatchObject({ ok: false, body: { code: 'PLUGIN_USERS_INVALID' } })
+    expect(db.prepare('SELECT COUNT(*) n FROM plugin_users').get()).toEqual({ n: 0 })
+    expect((await call({ user: 'pa-admin', method: 'PUT', path: USERS, body })).status).toBe(200)
+    expect(choose(people('pa-boss'), 0)).toMatchObject({ ok: false, body: { code: 'PLUGIN_USERS_CHANGED' } })
+    expect(using()).toEqual(['pa-member'])
+  })
+})
+
 describe('the company deleted', () => {
   it('its choice goes with it', () => {
     expect(save(people('pa-member')).ok).toBe(true)

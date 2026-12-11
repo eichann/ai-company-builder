@@ -113,6 +113,7 @@ export const HISTORY_LABELS: Record<string, string> = {
   connection: '新しいつなぎ先として始めた',
   import: '取り込んだ',
   'read-scope': '読める人を変えた',
+  audience: '見られる人を変えた',
 }
 
 /**
@@ -127,6 +128,10 @@ export function integrationRefusal(code: string | undefined, body: Record<string
     // The connector a business's mapping needs: the server names it (「HubSpot」（0.3.0 以上）).
     case 'CONNECTOR_REQUIRED': return serverSentence(body) ?? '先に、この業務が使うつなぎ先（HubSpot など）を使い始めてください'
     case 'TYPE_OWNED_ELSEWHERE': return '同じ種類の記録を扱う業務がすでに入っているため、使い始められません'
+    // 「見られる人」 (the page reads the choice again by itself).
+    case 'PLUGIN_AUDIENCE_CHANGED': return 'ほかの人が、先に見られる人を変えました。いまの設定を読み直すので、確かめてから選び直してください'
+    case 'PLUGIN_AUDIENCE_CONFLICT':
+    case 'PLUGIN_AUDIENCE_INVALID': return serverSentence(body)
     case 'NOT_A_CONNECTOR': return 'この設定はつなぎ先（HubSpot など）のほうにあります'
     case 'NOT_A_BUSINESS': return '読み替え表や取り込みは、つなぎ先を使う業務（法人営業など）のほうにあります'
     case 'NO_CONNECTOR': return '外のサービスにはつながないため、この設定はありません'

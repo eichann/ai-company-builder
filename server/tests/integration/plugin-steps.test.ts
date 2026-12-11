@@ -401,6 +401,18 @@ describe("a person's consultation: the plugin's power stays the step's", () => {
   })
 })
 
+describe('a member who does not use the plugin (plugins.md "Who uses it")', () => {
+  it('a consultation has nothing that writes; the step they were handed keeps its own', async () => {
+    const d = recordOf('1000000007')
+    companyData.forCompany(CO).pluginSteps.bindConsultation({ userId: member.userId, conversationId: 'conv-ps-not-user', recordId: d, pluginId: 'sample-sales', step: 'propose', at: ts() })
+    const writes = async (conv: string) => ((await services.plugins.aiTools(member, 'act', null, conv)).value.plugins as Json[]).flatMap(p => p.operations).filter((o: Json) => o.kind !== 'read').map((o: Json) => o.name)
+    const step = await writes('conv-ps-not-user')
+    expect(step).toContain('update_deal')
+    const uses = vi.spyOn(services.pluginUse, 'uses').mockReturnValue(false)
+    try { expect([await writes('conv-ps-free'), await writes('conv-ps-not-user')]).toEqual([[], step]) } finally { uses.mockRestore() }
+  })
+})
+
 describe('another company never sees it', () => {
   it('the record, the plugin and the turns are missing there', async () => {
     const d = recordOf('1000000007')
