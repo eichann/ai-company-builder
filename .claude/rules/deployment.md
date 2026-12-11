@@ -330,7 +330,10 @@ was the previous floor's reasoning and still holds for builds older than 4b-0.5.
 **Audiences** (`records.md` "Audiences"): a build before `records.audience_id` ignores it and would read such a record by its
 place alone (wider). Harmless while no record has one (`SELECT COUNT(*) FROM records WHERE audience_id IS NOT NULL` = 0: a company
 must choose 「見られる人」 of a business plugin first, `plugins.md` "Who sees its records"). Once one has, never roll back below the build
-that writes it (a build in between imports without it): **move the pinned floor before production's first choice**, not with the code.
+that writes it (a build in between imports without it). **Before production's first choice**, the operator writes down that floor —
+`94b451f93` (#1181) — in the rollback notes and drops the older `:prod-*` image tags from what may be rolled back to; before any
+rollback, that count. The pinned file below is **not** it: it is the event jobs' check, which needs a build that freezes schema 3
+(tried 2026-12-11: the check fails on `94b451f93`).
 
 **The floor is pinned and checked across builds** (stage 4b-1, coordinator decision 2026-11-22): `.github/rollback-floor-commit`
 holds the floor's merge commit (`6760eef3…`, #720) — the one place it is named; **move it when the floor moves** (the
