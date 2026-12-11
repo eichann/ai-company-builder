@@ -1,6 +1,7 @@
 import { useCallback, useState } from 'react'
 import type { BundleChoice, BundleChoicesResult } from '../../../../shared/tasks'
 import { useIpcEvent } from '../../../shared/hooks/useIpcEvent'
+import { useLatestRef } from '../../../shared/hooks/useLatestRef'
 import { getBundleChoices } from '../api'
 
 const FAILED: BundleChoicesResult = { success: false, offline: true, error: '表示できませんでした。' }
@@ -24,6 +25,7 @@ export function useBundleChoices(companyId: string, enabled = true): BundleChoic
 export function useBundleSearch(companyId: string, words: readonly string[], enabled = true): { bundles: BundleChoice[]; searching: boolean; failed: string | null } {
   const asked = [...new Set(words.map(w => w.trim()).filter(Boolean))]
   const key = JSON.stringify([companyId, asked])
+  const latest = useLatestRef(key)
   const on = enabled && asked.length > 0
   const [answer, setAnswer] = useState<{ key: string; bundles: BundleChoice[]; failed: string | null } | null>(null)
   // `key` makes a new subscription, which is the delay itself: changing the words cancels the one waiting.
@@ -33,6 +35,8 @@ export function useBundleSearch(companyId: string, words: readonly string[], ena
   }, [key])
   useIpcEvent(afterPause, of => {
     void Promise.all(asked.map(w => getBundleChoices(companyId, w).catch(() => FAILED))).then(all => {
+      // A slower answer to words since changed never replaces the current one's.
+      if (latest.current !== of) return
       const found = new Map<string, BundleChoice>()
       for (const r of all) if (r?.success) for (const b of r.bundles) found.set(b.id, b)
       const failure = all.find(r => !r?.success)

@@ -142,8 +142,8 @@ installElectronAPI({
   },
   // Tag suggestions as main would answer them: a reading variant caught (えいぎょう → 営業).
   suggestTaskTags: async (_companyId, title, inUse) => ({ source: 'ai', tags: title.includes('えいぎょう') && inUse.includes('営業') ? ['営業'] : [] }),
-  // `?byname=1`: 案件 are only found by name (the server's answer for a text).
-  getBundleChoices: async (_companyId, text) => (params.get('byname') ? { success: true, ...(text ? { bundles: '株式会社サンプル 研修'.includes(text) ? [{ id: 'deal-c00009', title: '株式会社サンプル 研修', typeLabel: '案件' }] : [] } : { bundles: [], byName: ['案件'] }) } : MANUAL ? { success: true, bundles: [{ id: PROJECT.id, title: PROJECT.title, typeLabel: 'プロジェクト' }] } : { success: true, bundles: [{ id: 'deal-c00001', title: 'C社 研修導入', typeLabel: '案件' }, { id: 'deal-c00002', title: 'C社 追加', typeLabel: '案件' }] }),
+  // `?byname=1`: 案件 are only found by name (the server's answer for a text; 「遅い」 answers last).
+  getBundleChoices: async (_companyId, text) => (text === '遅い' && await new Promise(r => setTimeout(r, 1200)), params.get('byname') ? { success: true, ...(text ? { bundles: '株式会社サンプル 研修'.includes(text) ? [{ id: 'deal-c00009', title: '株式会社サンプル 研修', typeLabel: '案件' }] : [] } : { bundles: [], byName: ['案件'] }) } : MANUAL ? { success: true, bundles: [{ id: PROJECT.id, title: PROJECT.title, typeLabel: 'プロジェクト' }] } : { success: true, bundles: [{ id: 'deal-c00001', title: 'C社 研修導入', typeLabel: '案件' }, { id: 'deal-c00002', title: 'C社 追加', typeLabel: '案件' }] }),
   linkMinutesBundle: async (_companyId, meetingId, bundleId) => {
     acted.push(`${meetingId}:bundle ${bundleId}`)
     document.getElementById('acted')!.textContent = acted.join(',')

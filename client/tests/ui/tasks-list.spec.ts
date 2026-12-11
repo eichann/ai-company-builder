@@ -265,7 +265,11 @@ test('a kind only found by name: the chooser and the one line say so, and the na
   await expect(dialog).toContainText('案件は、名前で探すと出ます')
   await dialog.getByLabel('案件を探す').fill('ない名前')
   await expect(dialog).toContainText('見つかりません。')
+  // An earlier search answering after a later one changes nothing.
+  await dialog.getByLabel('案件を探す').fill('遅い')
+  await page.waitForTimeout(400)
   await dialog.getByLabel('案件を探す').fill('サンプル')
+  await page.waitForTimeout(1300)
   await dialog.getByRole('button', { name: /株式会社サンプル 研修/ }).click()
   await expect(page.locator('#acted')).toHaveText('meeting-00aa11:bundle deal-c00009')
   const input = page.getByRole('textbox', { name: 'やることを足す' })
