@@ -1002,6 +1002,14 @@ folder's Skills, commands and subagents, and of its `.claude/settings.json` only
   takes it from the member's shell.
 - Tests: `client/tests/department-skills.test.ts` (names, links on the way, another working folder, the body, Claude's
   `additionalDirectories` and env), `client/tests/tomari-tools.test.ts` (とまり) — mutation-checked.
+- **Measured 2026-12-12** (Claude Code 2.1.346, codex-cli 0.167.0, a scratch repository; design memo 2026-12-11 §7): the
+  Skill tab's 実行 sends `/<folder name>` only (`useSkillsTab.ts`), and the provider hands it to Claude as text (not the
+  CLI's slash command), so Claude's `Skill` tool resolves the name. Same name at the root and in an added department →
+  **the root's runs** (always); same name in two added departments → **the first `--add-dir` runs** (the shown
+  department before 所属); the raw CLI slash command with two added folders finds neither. A Skill deeper than a
+  department (`<dept>/<sub>/.claude/skills/x`) is **not found** unless its own folder is added; added, it runs. Codex
+  gets no department folder and, in a company with the shared folder, no `.agents/skills` at all (only the shelf writes
+  them): `/<name>` is plain text, and it may search the files or ask what it means. Hence "The chosen Skill" below.
 - **Instruction texts never become files**: `turn()` gives the company's and the shown department's
   text to `chat-server.ts`, which adds it to the system prompt (`withShelfInstructions`) for every
   agent, but not to an unattended step (which loads no project instructions either), under a line
