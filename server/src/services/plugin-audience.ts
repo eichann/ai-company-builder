@@ -43,7 +43,7 @@ export interface PluginAudienceDeps {
   clock: Clock
   ids: IdGenerator
   memberships: Pick<MembershipRepository, 'listByCompany'>
-  plugins: Pick<PluginService, 'businessPlugin'>
+  plugins: Pick<PluginService, 'businessPlugin' | 'typeOwner'>
   /** The company's apps read their records again. */
   changed: (companyId: string) => void
 }
@@ -56,16 +56,35 @@ const isObject = (v: unknown): v is Record<string, unknown> => typeof v === 'obj
 export function createPluginAudienceService(deps: PluginAudienceDeps) {
   const { companyData, transactions, clock, ids } = deps
 
-  /** The plugin's records of every connection, and what was made from them (an approval of a record not made yet too). */
-  function recordIdsOf(handle: CompanyData, pluginId: string): string[] {
-    const own = handle.plugins.linkedRecordIds(pluginId)
+  /** Every live record of these types (the access columns). */
+  function* allOf(handle: CompanyData, types: string[]): Generator<RecordAccessRow> {
+    if (types.length === 0) return
     for (let after: string | null = null; ;) {
-      const page = handle.records.candidatePage({ types: ['approval'] }, after, PAGE)
-      for (const s of handle.records.stateFields(page.map(r => r.id), ['operation'])) {
-        if (typeof s.values.operation === 'string' && s.values.operation.startsWith(`${pluginId}.`)) own.push(s.recordId)
-      }
-      if (page.length < PAGE) break
+      const page = handle.records.candidatePage({ types }, after, PAGE)
+      yield* page
+      if (page.length < PAGE) return
       after = page[page.length - 1].id
+    }
+  }
+
+  /** The plugin's record types: the installed package's, and those it had when someone chose. */
+  const typesOf = (handle: CompanyData, pluginId: string, now: string[]) => [...new Set([...now, ...(handle.plugins.audience(pluginId)?.types ?? [])])].sort()
+
+  /**
+   * The plugin's records — brought in through any connection, or made in ACB (a record of its types another plugin
+   * brought in stays that one's; an owner-only one its owner's) — and what was made from them (an approval of a
+   * record not made yet too).
+   */
+  function recordIdsOf(handle: CompanyData, pluginId: string, types: string[]): string[] {
+    const own = handle.plugins.linkedRecordIds(pluginId)
+    const owned = types.filter(t => (deps.plugins.typeOwner(handle.companyId, t) ?? pluginId) === pluginId)
+    const linked = new Set(own)
+    for (const r of allOf(handle, owned)) {
+      if (r.personalOwner === null && !linked.has(r.id) && handle.plugins.linkOfRecord(r.id) === null) own.push(r.id)
+    }
+    const approvals = [...allOf(handle, ['approval'])].map(r => r.id)
+    for (const s of handle.records.stateFields(approvals, ['operation'])) {
+      if (typeof s.values.operation === 'string' && s.values.operation.startsWith(`${pluginId}.`)) own.push(s.recordId)
     }
     return [...new Set([...own, ...recordsMadeFrom(handle.records, own)])]
   }
@@ -112,48 +131,59 @@ export function createPluginAudienceService(deps: PluginAudienceDeps) {
     [...new Set([...mapped, ...handle.records.byIds(handle.plugins.linkedRecordIds(pluginId)).flatMap(r => (r.folder ? [r.folder] : []))])].sort()
 
   /** The records it decides that the asker may read: an owner-only or members-only one is not counted for anyone else. */
-  function recordsFor(member: Member, handle: CompanyData, pluginId: string) {
+  function recordsFor(member: Member, handle: CompanyData, pluginId: string, types: string[]) {
     const reader = recordReader(member, handle.scopes.listWithRules())
-    return handle.records.byIds(recordIdsOf(handle, pluginId)).filter(r => reader.record(r))
+    return handle.records.byIds(recordIdsOf(handle, pluginId, types)).filter(r => reader.record(r))
   }
 
-  function view(member: Member, handle: CompanyData, pluginId: string, mapped: string[]): PluginAudienceView {
+  function view(member: Member, handle: CompanyData, pluginId: string, mapped: string[], types: string[]): PluginAudienceView {
     const chosen = handle.plugins.audience(pluginId)
     const audience = pluginAudience(handle, pluginId)
     return {
       chosen: chosen !== null, revision: chosen?.revision ?? 0,
       subjects: (audience?.subjects ?? []).map(({ type, id }) => ({ type, id })),
-      records: recordsFor(member, handle, pluginId).length,
+      records: recordsFor(member, handle, pluginId, types).length,
       cannotReadFolder: audience ? cannotReadFolder(handle, audience, foldersOf(handle, pluginId, mapped)) : [],
     }
   }
 
   /** Who may ask, and for which plugin. */
-  function open(member: Member, pluginId: string): Outcome<{ handle: CompanyData; folders: string[] }> {
+  function open(member: Member, pluginId: string): Outcome<{ handle: CompanyData; folders: string[]; types: string[] }> {
     const allowed = requireFullAccess(member, PLUGINS_FORBIDDEN)
     if (!allowed.ok) return allowed
     const plugin = deps.plugins.businessPlugin(member.companyId, pluginId)
     if (!plugin.ok) return plugin
-    return ok({ handle: companyData.forCompany(member.companyId), folders: plugin.value.folders })
+    const handle = companyData.forCompany(member.companyId)
+    return ok({ handle, folders: plugin.value.folders, types: typesOf(handle, pluginId, plugin.value.types) })
   }
 
   return {
+    /**
+     * The audience a record of this type is in now (the record engine asks at its write, not knowing of plugins): its
+     * owner's, on or off — and, its package off the shelf, that of the plugin that had it. Null = no choice.
+     */
+    typeAudience(companyId: string, type: string): RecordAudience | null {
+      const handle = companyData.forCompany(companyId)
+      const owner = deps.plugins.typeOwner(companyId, type) ?? handle.plugins.audienceTypeOwner(type)
+      return owner === null ? null : pluginAudience(handle, owner)
+    },
+
     /** GET /plugins/:pluginId/audience */
     get(member: Member, pluginId: string): Outcome<PluginAudienceView> {
       const o = open(member, pluginId)
-      return o.ok ? ok(view(member, o.value.handle, pluginId, o.value.folders)) : o
+      return o.ok ? ok(view(member, o.value.handle, pluginId, o.value.folders, o.value.types)) : o
     },
 
     /** POST /plugins/:pluginId/audience/preview { subjects } — what saving it would do; changes nothing. */
     preview(member: Member, pluginId: string, body: unknown): Outcome<PluginAudiencePreview> {
       const o = open(member, pluginId)
       if (!o.ok) return o
-      const { handle, folders } = o.value
+      const { handle, folders, types } = o.value
       const subjects = parseSubjects(handle, isObject(body) ? body.subjects : undefined)
       if (!subjects.ok) return subjects
       const id = handle.plugins.audience(pluginId)?.audienceId ?? ''
       const audience = handle.records.resolveAudience(id, subjects.value)
-      const rows = recordsFor(member, handle, pluginId)
+      const rows = recordsFor(member, handle, pluginId, types)
       if (rows.some(r => r.audience !== null && r.audience.id !== id)) return refuse('conflict', OTHER_AUDIENCE.error, { code: OTHER_AUDIENCE.code })
       // Records read by the same rules are asked about once: hundreds share one folder.
       const places = new Map<string, { row: RecordAccessRow; count: number }>()
@@ -180,14 +210,14 @@ export function createPluginAudienceService(deps: PluginAudienceDeps) {
     save(member: Member, pluginId: string, body: unknown): Outcome<PluginAudienceView> {
       const o = open(member, pluginId)
       if (!o.ok) return o
-      const { handle, folders } = o.value
+      const { handle, folders, types } = o.value
       if (!isObject(body) || !Number.isInteger(body.revision)) return refuse('bad-request', 'Body: { subjects: { type, id }[], revision: integer }')
       const saved = transactions.run((): Outcome<null> => {
         const subjects = parseSubjects(handle, body.subjects)
         if (!subjects.ok) return subjects
         const was = handle.plugins.audience(pluginId)
         if ((was?.revision ?? 0) !== body.revision) return refuse('conflict', CONFLICT.error, { code: CONFLICT.code })
-        const marked = recordIdsOf(handle, pluginId)
+        const marked = recordIdsOf(handle, pluginId, types)
         if (handle.records.byIds(marked).some(r => r.audience !== null && r.audience.id !== was?.audienceId)) {
           return refuse('conflict', OTHER_AUDIENCE.error, { code: OTHER_AUDIENCE.code })
         }
@@ -196,7 +226,7 @@ export function createPluginAudienceService(deps: PluginAudienceDeps) {
         const audienceId = was?.audienceId ?? ids.newId()
         if (was) handle.records.setAudienceSubjects(audienceId, subjects.value, at, member.userId)
         else handle.records.createAudience(audienceId, subjects.value, at, member.userId)
-        handle.plugins.saveAudience(pluginId, { audienceId, revision: (was?.revision ?? 0) + 1 }, at, member.userId)
+        handle.plugins.saveAudience(pluginId, { audienceId, revision: (was?.revision ?? 0) + 1, types }, at, member.userId)
         // Every record of it, each time: what an older build wrote without one is taken in too.
         for (const id of marked) handle.records.giveAudience(id, audienceId, null)
         const detail = { pluginId, before, after: subjects.value }
@@ -206,7 +236,7 @@ export function createPluginAudienceService(deps: PluginAudienceDeps) {
       })
       if (!saved.ok) return saved
       deps.changed(member.companyId)
-      return ok(view(member, handle, pluginId, folders))
+      return ok(view(member, handle, pluginId, folders, types))
     },
   }
 }

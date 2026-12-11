@@ -44,6 +44,7 @@ import { fileLinkPath, parseRecordFile, RECORD_ID_RE, type ParsedRecordFile } fr
 import type { ScopeWithRules } from '../../shared/core/permissions'
 import type { Clock } from '../ports/clock'
 import type { CompanyDataSource } from '../ports/company-data'
+import type { RecordAudience } from '../ports/records'
 import type { RecordFileChange, RecordFileRename, RecordFileSource } from '../ports/record-files'
 import type { RecordLinkRow, RecordProblemRow, RecordRepoKey, RecordRepository, RecordRow } from '../ports/records'
 import type { Transactions } from '../ports/transactions'
@@ -96,6 +97,8 @@ export interface ApplyInput {
   renames?: RecordFileRename[]
   /** Every scope of the company (to tell a folder made public from one deleted). */
   scopes: ScopeWithRules[]
+  /** The audience every record of a type is in now (records.md "Audiences"); absent → none. */
+  typeAudience?: (type: string) => RecordAudience | null
 }
 
 /**
@@ -252,6 +255,8 @@ export function applyRecordChanges(records: RecordRepository, input: ApplyInput)
       updatedAt: at,
       removedAt: null,
     })
+    const audience = row?.audience ? null : input.typeAudience?.(rec.type) ?? null
+    if (audience) records.giveAudience(rec.id, audience.id, null)
     const links: RecordLinkRow[] = []
     let position = 0
     for (const [name, targets] of Object.entries(rec.links)) {
@@ -290,9 +295,11 @@ export interface RecordIndexerDeps {
    * record files and no company types (`.acb/types/`): only the core and plugin types. Absent → yes.
    */
   hasCompanyFolder?: (companyId: string) => boolean
+  /** As the engine's (`RecordEngineDeps.typeAudience`): a record file of such a type is in it too. */
+  typeAudience: (companyId: string, type: string) => RecordAudience | null
 }
 
-export function createRecordIndexer({ companyData, transactions, clock, recordFiles, hasCompanyFolder }: RecordIndexerDeps) {
+export function createRecordIndexer({ companyData, transactions, clock, recordFiles, hasCompanyFolder, typeAudience }: RecordIndexerDeps) {
   const runs = new Map<string, { again: boolean; done: Promise<void> }>()
 
   async function indexCompany(companyId: string): Promise<void> {
@@ -313,6 +320,7 @@ export function createRecordIndexer({ companyData, transactions, clock, recordFi
       const tip = read.tip
       transactions.run(() => applyRecordChanges(handle.records, {
         repoKey: r.key, scopeId: r.scopeId, prefix: r.prefix, full: read.full, tip, at: clock.now(), changes: read.changes, renames: read.renames, scopes,
+        typeAudience: type => typeAudience(companyId, type),
       }))
     }
   }

@@ -210,6 +210,8 @@ export interface PluginAccessLogRow {
 export interface PluginAudienceRow {
   audienceId: string
   revision: number
+  /** The plugin's record types, kept so that the choice holds while its package is off the shelf. */
+  types: string[]
 }
 
 export interface PluginRepository {
@@ -283,6 +285,8 @@ export interface PluginRepository {
 
   /** The audience the company chose for the plugin's records (plugins.md "Who sees its records"); null = none chosen yet. */
   audience(pluginId: string): PluginAudienceRow | null
+  /** The plugin that has chosen an audience and last had this record type; null = none. */
+  audienceTypeOwner(type: string): string | null
   /** Set it (the caller's transaction): the audience is chosen once; later only who it names and `revision` change. */
   saveAudience(pluginId: string, row: PluginAudienceRow, at: string, by: string): void
 

@@ -385,7 +385,9 @@ export function createServices(conn: Database.Database, brokerCipher: BrokerCiph
 
   // The company map (light ontology 4-2): indexed from pushes, off per company by default.
   const recordFiles = gitRecordFileSource()
-  const recordIndexer = createRecordIndexer({ ...shared, recordFiles, hasCompanyFolder: companyFolders.has })
+  // A business plugin's 見られる人 (plugins.md "Who sees its records"; built below, called only after construction).
+  const typeAudience = (companyId: string, type: string) => pluginAudiences.typeAudience(companyId, type)
+  const recordIndexer = createRecordIndexer({ ...shared, recordFiles, hasCompanyFolder: companyFolders.has, typeAudience })
 
   const access = createAccessPolicy(repos.memberships)
   // The state engine (4-3): the only writer of record_state / record_ledger.
@@ -551,6 +553,7 @@ export function createServices(conn: Database.Database, brokerCipher: BrokerCiph
       return replyTarget(receivedAt, s.reply, s.companyHolidays.map(h => h.date)).date
     },
     featureOff: typeOff,
+    typeAudience,
     // 「AI に完了を頼めるようにする」: the member's own switch (records.md "The AI at the member's request").
     aiAskedOn: (companyId, userId) => workSwitches.isOn(companyId, userId, 'aiCompletes'),
     // The execution run's fence at the write (records.md "Execution runs"; built below, called only after construction).

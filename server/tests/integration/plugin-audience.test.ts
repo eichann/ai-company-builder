@@ -427,6 +427,69 @@ describe('what is written afterwards', () => {
   })
 })
 
+describe('a record of its types made in ACB, not brought in', () => {
+  const makeDeal = (who: Json, title: string, more: Json = {}) => services.recordEngine.create(who, { kind: 'human' }, { type: 'deal', title, folder: '営業部', ...more })
+  const ids: string[] = []
+  const made = (r: Json) => { expect(r.ok, JSON.stringify(r)).toBe(true); ids.push(r.value.record.id); return r.value.record.id as string }
+  afterEach(() => { for (const id of ids.splice(0)) db.prepare('UPDATE records SET removed_at = ? WHERE company_id = ? AND id = ?').run(ts(), CO, id) })
+
+  it('nobody chose: as ever', async () => {
+    const id = made(makeDeal(as('pa-boss2'), '手で作った案件'))
+    expect([audienceOf(id), await reads('pa-member', id)]).toEqual([null, true])
+  })
+
+  it('made by a person or their AI: in the audience; whoever is outside is told why and makes none; an assignee must be inside', async () => {
+    expect(save(people('pa-member', 'pa-boss')).ok).toBe(true)
+    const mine = made(makeDeal(as('pa-member'), '手で作った案件'))
+    const byAi = made(services.recordEngine.createByAi(as('pa-member'), { kind: 'ai' }, { type: 'customer', title: 'AI が作った顧客', folder: '営業部' }))
+    const byAdmin = made(makeDeal(as('pa-admin', 'admin'), '管理者が作った案件'))
+    expect([mine, byAi, byAdmin].map(audienceOf)).toEqual([chosenId(), chosenId(), chosenId()])
+    expect([await reads('pa-boss', mine), await reads('pa-boss2', mine), await reads('pa-boss2', byAi)]).toEqual([true, false, false])
+    const before = (db.prepare('SELECT COUNT(*) n FROM records').get() as Json).n
+    expect(makeDeal(as('pa-boss2'), '外の人の案件')).toMatchObject({ ok: false, kind: 'forbidden', body: { error: '「案件」を見られる人に入っていないため、作れません。管理者に相談してください', code: 'OUTSIDE_AUDIENCE' } })
+    expect(makeDeal(as('pa-member'), '外の人が担当の案件', { fields: { assignee: 'pa-boss2' } })).toMatchObject({ ok: false, body: { code: 'ASSIGNEE_CANNOT_READ' } })
+    expect((db.prepare('SELECT COUNT(*) n FROM records').get() as Json).n).toBe(before)
+    // Another type is nobody's: as ever.
+    expect(audienceOf(made(services.recordEngine.create(as('pa-boss2'), { kind: 'human' }, { type: 'task', title: 'ふつうのやること', folder: '営業部', fields: { assignee: 'pa-boss2' } })))).toBeNull()
+  })
+
+  it('made before the choice: taken in with what was made from it; an owner-only one is not', async () => {
+    const id = made(makeDeal(as('pa-member'), '前に手で作った案件'))
+    const decision = writer.create(CO, { actor, type: 'decision', title: '手で作った案件の決めごと', folder: '営業部', links: { bundle: [id] }, fields: {} }).record.id as string
+    const own = made(makeDeal(as('pa-member'), '自分だけの案件'))
+    db.prepare("UPDATE records SET personal_owner = 'pa-member' WHERE id = ?").run(own)
+    expect(save(people('pa-member')).ok).toBe(true)
+    expect([id, decision, own].map(audienceOf)).toEqual([chosenId(), chosenId(), null])
+    // Shared later, it is in it; someone outside does not share one out of their own sight.
+    expect(services.recordEngine.share(as('pa-member'), { kind: 'human' }, own, { folder: '営業部', expectedVersion: 1 })).toMatchObject({ ok: true })
+    expect(audienceOf(own)).toBe(chosenId())
+  })
+
+  it('a record of the type another plugin brought in stays with that one', () => {
+    const id = made(makeDeal(as('pa-member'), 'ほかの業務が取り込んだ案件'))
+    db.prepare("INSERT INTO plugin_external_links (company_id, plugin_id, connection_id, account_id, object, external_id, record_id, seen_at) VALUES (?, 'other-plugin', 'c', '1', 'deal', 'x1', ?, ?)").run(CO, id, ts())
+    expect(save(people('pa-member')).ok).toBe(true)
+    expect(audienceOf(id)).toBeNull()
+    db.prepare("DELETE FROM plugin_external_links WHERE plugin_id = 'other-plugin'").run()
+  })
+
+  it('the plugin off, and its package off the shelf: the choice still holds', async () => {
+    expect(save(people('pa-member')).ok).toBe(true)
+    expect((await services.plugins.setEnabled(owner, P, { enabled: false })).ok).toBe(true)
+    const find = services.pluginShelf.find
+    try {
+      expect(audienceOf(made(makeDeal(as('pa-member'), 'オフの間の案件')))).toBe(chosenId())
+      services.pluginShelf.find = (co: string, plugin: string, v: string) => (plugin === P ? null : find(co, plugin, v))
+      expect(services.plugins.typeOwner(CO, 'deal')).toBeNull()
+      expect(audienceOf(made(makeDeal(as('pa-member'), '棚にない間の案件')))).toBe(chosenId())
+      expect(makeDeal(as('pa-boss2'), '棚にない間の外の人の案件')).toMatchObject({ ok: false, body: { code: 'OUTSIDE_AUDIENCE' } })
+    } finally {
+      services.pluginShelf.find = find
+      expect((await services.plugins.setEnabled(owner, P, { enabled: true })).ok).toBe(true)
+    }
+  })
+})
+
 describe('taken out while the outside system is awaited', () => {
   /** Run `ask`; its first request to the outside system waits until `change` is done. */
   async function during(ask: () => Promise<Json>, change: () => void) {
@@ -479,14 +542,16 @@ describe('as many as a company has', () => {
     db.transaction(() => {
       for (let i = 0; i < more; i++) {
         db.prepare("INSERT INTO records (company_id, id, type, type_version, folder, title, summary, created_at, updated_at) SELECT company_id, ?, type, type_version, folder, title, summary, created_at, updated_at FROM records WHERE company_id = ? AND id = ?").run(`deal-many${String(i).padStart(8, '0')}`, CO, dealNow())
-        db.prepare("INSERT INTO plugin_external_links (company_id, plugin_id, connection_id, account_id, object, external_id, record_id, seen_at) VALUES (?, ?, 'old', '1', 'deal', ?, ?, ?)").run(CO, P, `many${i}`, `deal-many${String(i).padStart(8, '0')}`, ts())
+        // Half brought in, half made in ACB.
+        if (i % 2 === 0) db.prepare("INSERT INTO plugin_external_links (company_id, plugin_id, connection_id, account_id, object, external_id, record_id, seen_at) VALUES (?, ?, 'old', '1', 'deal', ?, ?, ?)").run(CO, P, `many${i}`, `deal-many${String(i).padStart(8, '0')}`, ts())
       }
     })()
-    expect(linked()).toHaveLength(552)
+    const all = () => db.prepare("SELECT audience_id FROM records WHERE company_id = ? AND type IN ('deal', 'customer') AND removed_at IS NULL AND personal_owner IS NULL").all(CO) as Json[]
+    expect(all().length).toBeGreaterThanOrEqual(552)
     const took = (f: () => void) => { const t = performance.now(); f(); return performance.now() - t }
     const ms = [took(() => preview(people('pa-member'))), took(() => save(people('pa-member'))), took(() => save(people('pa-member', 'pa-boss')))]
     process.stderr.write(`552 records — preview / first save / second save: ${ms.map(m => m.toFixed(0)).join(' / ')} ms\n`)
-    expect(linked().every(l => l.audience_id === chosenId())).toBe(true)
+    expect(all().every(l => l.audience_id === chosenId())).toBe(true)
     expect(Math.max(...ms)).toBeLessThan(5_000)
   })
 })

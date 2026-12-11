@@ -492,12 +492,20 @@ export function createPluginService(deps: PluginServiceDeps) {
     },
 
     /** A company's install as the business plugin it is, with its record folders now; a refusal otherwise (`plugin-audience.ts`). */
-    businessPlugin(companyId: string, pluginId: string): Outcome<{ folders: string[] }> {
+    businessPlugin(companyId: string, pluginId: string): Outcome<{ folders: string[]; types: string[] }> {
       if (!known(companyId, pluginId)) return notFound()
       const install = companyData.forCompany(companyId).plugins.install(pluginId)
       if (!install) return refuse('conflict', '先にプラグインを入れてください', { code: 'NOT_INSTALLED' })
       if (!isBusinessInstall(companyId, install)) return refuse('conflict', NOT_A_BUSINESS.error, { code: NOT_A_BUSINESS.code })
-      return ok({ folders: mappingFolders(companyId, pluginId, install.mappingVersion) })
+      return ok({ folders: mappingFolders(companyId, pluginId, install.mappingVersion), types: shelf.find(companyId, pluginId, install.version)?.pkg.manifest.types ?? [] })
+    },
+
+    /** The installed business plugin a type is of, on or off; null when none on the shelf declares it. One type has one owner. */
+    typeOwner(companyId: string, type: string): string | null {
+      return companyData.forCompany(companyId).plugins.installs().find(i => {
+        const manifest = shelf.find(companyId, i.pluginId, i.version)?.pkg.manifest
+        return manifest?.role === 'business' && manifest.types.includes(type)
+      })?.pluginId ?? null
     },
 
     outsideLabel,

@@ -170,13 +170,17 @@ export function sqlitePluginRepository(conn: Database.Database, companyId: strin
         .map(r => r.record_id)
     },
     audience(pluginId) {
-      const r = conn.prepare('SELECT audience_id, revision FROM plugin_audiences WHERE company_id = ? AND plugin_id = ?').get(companyId, pluginId) as { audience_id: string; revision: number } | undefined
-      return r ? { audienceId: r.audience_id, revision: r.revision } : null
+      const r = conn.prepare('SELECT audience_id, revision, record_types FROM plugin_audiences WHERE company_id = ? AND plugin_id = ?').get(companyId, pluginId) as { audience_id: string; revision: number; record_types: string } | undefined
+      return r ? { audienceId: r.audience_id, revision: r.revision, types: JSON.parse(r.record_types) as string[] } : null
+    },
+    audienceTypeOwner(type) {
+      const r = conn.prepare('SELECT a.plugin_id FROM plugin_audiences a, json_each(a.record_types) t WHERE a.company_id = ? AND t.value = ? ORDER BY a.plugin_id LIMIT 1').get(companyId, type) as { plugin_id: string } | undefined
+      return r?.plugin_id ?? null
     },
     saveAudience(pluginId, row, at, by) {
-      conn.prepare(`INSERT INTO plugin_audiences (company_id, plugin_id, audience_id, revision, set_at, set_by) VALUES (?, ?, ?, ?, ?, ?)
-        ON CONFLICT(company_id, plugin_id) DO UPDATE SET audience_id = excluded.audience_id, revision = excluded.revision, set_at = excluded.set_at, set_by = excluded.set_by`)
-        .run(companyId, pluginId, row.audienceId, row.revision, at, by)
+      conn.prepare(`INSERT INTO plugin_audiences (company_id, plugin_id, audience_id, revision, record_types, set_at, set_by) VALUES (?, ?, ?, ?, ?, ?, ?)
+        ON CONFLICT(company_id, plugin_id) DO UPDATE SET audience_id = excluded.audience_id, revision = excluded.revision, record_types = excluded.record_types, set_at = excluded.set_at, set_by = excluded.set_by`)
+        .run(companyId, pluginId, row.audienceId, row.revision, JSON.stringify(row.types), at, by)
     },
     saveLink(l) {
       conn.prepare(`

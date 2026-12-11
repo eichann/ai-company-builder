@@ -117,6 +117,8 @@ export const pluginSchema = `
       plugin_id TEXT NOT NULL,
       audience_id TEXT NOT NULL,
       revision INTEGER NOT NULL,
+      -- JSON names: whose records a type's are while the package is off the shelf.
+      record_types TEXT NOT NULL,
       set_at TEXT NOT NULL,
       set_by TEXT NOT NULL,
       PRIMARY KEY (company_id, plugin_id),

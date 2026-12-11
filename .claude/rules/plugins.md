@@ -1606,12 +1606,21 @@ mixed (at least one). **Until someone chooses** (no `plugin_audiences` row) noth
 - **One record audience per plugin, for good** (`plugin_audiences.audience_id` → `record_audiences`; `records.md` "Audiences"):
   choosing again replaces only who it names, so every record follows at once. The relay's read scope is another setting, untouched.
 - **Saving is one transaction, all or nothing**: the audience, `permission_history` (`plugin-audience`), the plugin's history
-  (`audience`), and the audience given to every record of the plugin — its links of **every** connection — plus what was made from them
+  (`audience`), and the audience given to every record of the plugin — its links of **every** connection, **and every record of its types
+  made in ACB** (by a person, the AI, a file; not one another plugin brought in, not an owner-only one) — plus what was made from them
   (`recordsMadeFrom`) and the approvals of records not made yet (their `operation` is the plugin's). Every save, not only the first.
   Not a 会議 or 来た連絡 that merely links one. A record another audience decides → 409 `PLUGIN_AUDIENCE_CONFLICT`, nothing changes;
   someone saved meanwhile (`revision`) → 409 `PLUGIN_AUDIENCE_CHANGED`.
 - **What is written later** takes it at the write: `pluginAudience` asked in the writer's own transaction (`plugin-import` `applyOne`,
   `settleCreated`; the approval request of a new record), so a choice made while an outside answer is awaited is never missed.
+- **Made in ACB, not brought in**: the engine's `typeAudience` port (`RecordEngineDeps`, the indexer's too), filled in by composition with
+  `pluginAudiences.typeAudience`: the engine asks by **type** and is told an audience, never a plugin. Asked by the generic create
+  (person and AI), `share` and the record-file index; whoever is outside is refused (403 `OUTSIDE_AUDIENCE`, 「…を見られる人に入って
+  いないため、作れません」). Reading never looks at the type: `audience_id` alone. Others need nothing: the service writer makes no plugin
+  type, undo makes no record, a step's or a job's run creates through the generic create, a file that comes back is indexed again.
+  Whose a type is: the installed business plugin declaring it, **on, off or stopped** (one type has one owner: `typeOwnerConflict`); its
+  package off the shelf, the one that had it at the last save (`plugin_audiences.record_types`). Another plugin owning it now decides.
+  A record **file** of such a type is in it on the map only: the file is still its folder's readers' (no plugin type today is a file's).
 - **Making a record needs its folder and the audience** (`newRecordReadable`: the request, and again when approved).
   Asked again right before each send (`precheckFor`, `makesRecord`): whoever was taken out meanwhile sends nothing.
 - Counts are of records the asker may read (not someone's owner-only 決めたこと, for an admin either).

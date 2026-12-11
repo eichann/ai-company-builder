@@ -1478,6 +1478,7 @@ everyone / departments / groups / people; `records.audience_id`, null = none). W
   department or the company applies at once to every record. A group / department / member gone takes its subject row
   (triggers); **no subject left = owners and admins alone**, never everyone. `RecordAccessRow.audience` is **required**:
   a row built without it does not compile. Matching is `listIncludes` (one copy of it).
+- **A type's records** may all be in one (`RecordEngineDeps.typeAudience`: `create`, `share`, the index); never two — its own and its sources' differ → refused.
 - **Written on insert and by `giveAudience`** (only onto a record that has none): an upsert keeps it (a
   title, a re-index), another one asked for throws; a record's audience is never dropped or swapped here. `giveAudience` with
   `at` null keeps when the record last changed (a setting reached it; a list in that order stays). An import's write onto a record

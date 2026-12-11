@@ -14,6 +14,10 @@ export const ASSIGNEE_CANNOT_READ = 'この人はこの記録を見られない�
 /** A まとまり's 責任者 (the `bundle` interface's `owner`) must be able to open it (review of #894). */
 export const OWNER_CANNOT_READ = 'この人はこの記録を見られないため、責任者にできません。見られる人を選んでください。'
 export const REVIEWER_CANNOT_READ = 'この人はこの記録を見られないため、確かめる人にできません。見られる人を選んでください。'
+/** Making a record of a type only some members see (records.md "Audiences"), by someone else: they could not see it themselves. */
+export const outsideTypeAudience = (label: string) =>
+  refuse('forbidden', `「${label}」を見られる人に入っていないため、作れません。管理者に相談してください`, { code: 'OUTSIDE_AUDIENCE' })
+
 export const bad = (error: string, code = 'BAD_REQUEST') => refuse('bad-request', error, { code })
 
 /**
