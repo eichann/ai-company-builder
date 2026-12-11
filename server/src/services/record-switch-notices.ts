@@ -12,19 +12,32 @@ import type { CompanyDataSource } from '../ports/company-data'
 
 export interface RecordSwitchNoticesDeps {
   companyData: CompanyDataSource
-  /** Is this kind shown to the member (record-switches.ts `answer`)? */
-  shown: (companyId: string, userId: string, which: RecordSwitch) => boolean
+  /** The kinds each member does not have shown, each read once (record-switches.ts `hiddenKinds`). */
+  hiddenKinds: (companyId: string) => (userId: string) => ReadonlySet<RecordSwitch>
 }
 
 /** Notices of a wait the member began: their answer came, or the time for it passed. */
 const OWN_WAIT_KINDS: readonly string[] = ['reply_arrived', 'wait_over']
 
+/** Is this notice, about this record, left out for this member? */
+export type HiddenFrom = (userId: string, kind: string, recordId: string) => boolean
+
 export function createRecordSwitchNotices(deps: RecordSwitchNoticesDeps) {
-  return function hiddenFrom(companyId: string, userId: string, kind: string, recordId: string): boolean {
+  /** For one piece of work (one set of notices): its answers are kept only while it runs. */
+  return function hiddenFrom(companyId: string): HiddenFrom {
+    const hidden = deps.hiddenKinds(companyId)
+    return (userId, kind, recordId) => {
+      const kinds = hidden(userId)
+      // Everything on (almost everyone): no record is read.
+      return kinds.size > 0 && about(companyId, userId, kind, recordId, kinds)
+    }
+  }
+
+  function about(companyId: string, userId: string, kind: string, recordId: string, kinds: ReadonlySet<RecordSwitch>): boolean {
     const { records } = deps.companyData.forCompany(companyId)
     const row = records.byIds([recordId])[0]
     if (!row) return false
-    const off = (which: RecordSwitch) => !deps.shown(companyId, userId, which)
+    const off = (which: RecordSwitch) => kinds.has(which)
     switch (row.type) {
       case 'meeting': return off('meetings')
       case 'decision': return off('decisions')

@@ -231,7 +231,7 @@ export function createGoogleMail(deps: GoogleMailDeps): MailReader & MailSender 
       const after = Math.max(0, Math.floor(query.afterMs / 1000))
       const r = await request(companyId, userId, {
         api: 'gmail', method: 'GET', path: '/gmail/v1/users/me/messages',
-        query: { q: query.addressedTo ? `after:${after} {${query.addressedTo.flatMap(a => [`to:${a}`, `cc:${a}`]).join(' ')}}` : `after:${after}`, labelIds: query.label === 'sent' ? 'SENT' : 'INBOX', maxResults: String(max), ...(query.pageToken ? { pageToken: query.pageToken } : {}) },
+        query: { q: query.withAddresses ? `after:${after} {${query.withAddresses.flatMap(a => [`from:${a}`, `to:${a}`, `cc:${a}`]).join(' ')}}` : `after:${after}`, labelIds: query.label === 'sent' ? 'SENT' : 'INBOX', maxResults: String(max), ...(query.pageToken ? { pageToken: query.pageToken } : {}) },
         scope: GOOGLE_SCOPE.gmailReadonly, operation: 'gmail.messages.list',
       })
       if (!r.ok) return { ok: false, reason: mailReadReasonOf(r) }
@@ -468,11 +468,11 @@ export function googleMailInboxSource(reader: Pick<MailReader, 'listMessages'> &
     } : {}),
   }
   const party = (a: MailAddress) => ({ address: a.email, name: a.name || null })
-  async function listAll(companyId: string, userId: string, afterMs: number, label: 'inbox' | 'sent', addressedTo?: string[]): Promise<{ found: MailSummary[]; cut: boolean } | null> {
+  async function listAll(companyId: string, userId: string, afterMs: number, label: 'inbox' | 'sent', withAddresses?: string[]): Promise<{ found: MailSummary[]; cut: boolean } | null> {
     const found: MailSummary[] = []
     let pageToken: string | undefined
     do {
-      const r = await reader.listMessages(companyId, userId, { afterMs, max: PAGE_MAX, label, ...(addressedTo ? { addressedTo } : {}), ...(pageToken ? { pageToken } : {}) })
+      const r = await reader.listMessages(companyId, userId, { afterMs, max: PAGE_MAX, label, ...(withAddresses ? { withAddresses } : {}), ...(pageToken ? { pageToken } : {}) })
       if (!r.ok) return null
       found.push(...r.value.messages)
       pageToken = r.value.nextPageToken ?? undefined
@@ -482,11 +482,11 @@ export function googleMailInboxSource(reader: Pick<MailReader, 'listMessages'> &
   /** The oldest time among messages listed newest first (the last one that has a time). */
   const oldestOf = (list: MailSummary[]) => list.map(m => m.receivedAt).filter((t): t is string => t !== null).at(-1) ?? null
   return {
-    async listSince(companyId, userId, since, addressedTo) {
+    async listSince(companyId, userId, since, withAddresses) {
       const afterMs = Date.parse(since)
-      const received = await listAll(companyId, userId, afterMs, 'inbox', addressedTo)
+      const received = await listAll(companyId, userId, afterMs, 'inbox', withAddresses)
       if (!received) return 'not-connected'
-      const sent = await listAll(companyId, userId, afterMs, 'sent', addressedTo)
+      const sent = await listAll(companyId, userId, afterMs, 'sent', withAddresses)
       if (!sent) return 'not-connected'
       // One message once (sent to oneself: it is in both; it is ours).
       const byId = new Map<string, { m: MailSummary; outgoing: boolean }>()

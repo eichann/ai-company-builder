@@ -107,13 +107,13 @@ company and a member that set nothing see no change.
   `removeMember`). `GET|PUT /me/record-switches` (their own), `GET|PUT /record-switch-defaults` (`PUT`: owner / admin);
   `PUT { switch, value }`. A change sends the `records` signal (the member's own apps; the company's: everyone's).
 - **One question, `recordSwitches.answer(company, member, which)`** → `{ show, runs }`; `composition.ts` hands each service
-  only that. A read that fails answers on (as today), except 来た連絡, which then takes nothing in.
+  only that. A read that fails answers on (as today), except 来た連絡, which then takes nothing in (`takesMessages` null: not read yet, not off).
 - **Who follows** (always the one member's own, never another's): 会議 not running → their calendar finds no meeting (still
   read for private events), their AI reads no minutes unless they press, no 「議事録を確認する」, no job starts from a meeting
   (`minutes.md`); 来た連絡 (`inbox.md`); notices about a kind not shown (`notifications.md`, `record-switch-notices.ts`).
 - **Their AI by itself** (`services/own-ai-makes.ts`, 409 `RECORD_SWITCH_OFF`): in a built-in 「AI の番」 step's run no やること,
-  決めたこと or 返事のお願い of a kind turned off — unless it is for someone else (their task, or from a meeting others are
-  on). A business plugin's step and a job go on. A consultation is only told (`onlyWhenAsked` of `GET /records-ai/types` →
+  決めたこと or 返事のお願い of a kind turned off — unless it is for someone else (their task, from a meeting others are
+  on, or from a department's message). A business plugin's step and a job go on. A consultation is only told (`onlyWhenAsked` of `GET /records-ai/types` →
   `onlyWhenAskedInstructions`, `client/electron/records/tools.ts`): nobody can tell there what was asked for.
 - `GET /me/decide?include=handed` (`decide-list.md`): nothing asked of a member is missed.
 - Tests: `server/tests/unit/record-switches.test.ts`, `record-switch-rules.test.ts`, `tests/integration/record-switches.test.ts`.

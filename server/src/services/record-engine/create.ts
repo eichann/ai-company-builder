@@ -110,10 +110,10 @@ export function creating(ctx: EngineContext) {
   }
 
   /** What a create's body would make, as `ownAiMakes` asks it. */
-  function madeOf(body: unknown): { type: unknown; assignee?: unknown; meetingId?: unknown } {
-    const b = (typeof body === 'object' && body !== null ? body : {}) as { type?: unknown; fields?: { assignee?: unknown } | null; links?: { meeting?: unknown } | null }
-    const meeting = b.links?.meeting
-    return { type: b.type, assignee: b.fields?.assignee, meetingId: Array.isArray(meeting) ? meeting[0] : meeting }
+  function madeOf(body: unknown): { type: unknown; assignee?: unknown; meetingId?: unknown; interactionId?: unknown } {
+    const b = (typeof body === 'object' && body !== null ? body : {}) as { type?: unknown; fields?: { assignee?: unknown } | null; links?: { meeting?: unknown; interaction?: unknown } | null }
+    const first = (link: unknown) => (Array.isArray(link) ? link[0] : link)
+    return { type: b.type, assignee: b.fields?.assignee, meetingId: first(b.links?.meeting), interactionId: first(b.links?.interaction) }
   }
 
   /**

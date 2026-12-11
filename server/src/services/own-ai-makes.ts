@@ -7,7 +7,7 @@
  *   the AI (`records/tools.ts`), since nothing here could tell what the member asked for. A business plugin's step and a
  *   scheduled job were set up by the company or the member, so they are untouched.
  * - **Nobody else loses anything**: what is for another member — someone else's task, or what comes from a meeting other
- *   members are on — is made as before.
+ *   members are on, or from a department's message — is made as before.
  */
 import { coreStepCreateTypes } from '../../shared/core/ai-runs'
 import type { RecordSwitch } from '../../shared/core/record-switches'
@@ -30,7 +30,7 @@ export interface OwnAiMakesDeps {
 }
 
 export interface OwnAiMakes {
-  (member: Member, actor: { kind: string; runId?: string | null }, made: { type: unknown; assignee?: unknown; meetingId?: unknown }): Refusal | null
+  (member: Member, actor: { kind: string; runId?: string | null }, made: { type: unknown; assignee?: unknown; meetingId?: unknown; interactionId?: unknown }): Refusal | null
 }
 
 export function createOwnAiMakes(deps: OwnAiMakesDeps): OwnAiMakes {
@@ -42,12 +42,20 @@ export function createOwnAiMakes(deps: OwnAiMakesDeps): OwnAiMakes {
     return row.members === null || (row.memberSets?.length ?? 0) > 0 || row.members.some(u => u !== member.userId)
   }
 
+  /** A department's message (来た連絡): its work is the department's, whoever took it. */
+  function departmentMessage(companyId: string, interactionId: unknown): boolean {
+    if (typeof interactionId !== 'string') return false
+    const row = deps.companyData.forCompany(companyId).records.byIds([interactionId])[0]
+    return row !== undefined && row.type === 'interaction' && row.personalOwner === null
+  }
+
   return (member, actor, made) => {
     const which = typeof made.type === 'string' && Object.hasOwn(SWITCH_OF, made.type) ? SWITCH_OF[made.type] : null
     if (which === null || actor.kind !== 'ai' || !actor.runId) return null
     const run = deps.companyData.forCompany(member.companyId).aiRuns.byId(actor.runId)
     if (!run || coreStepCreateTypes(run.step) === undefined) return null
     if (deps.runs(member.companyId, member.userId, which)) return null
+    if (departmentMessage(member.companyId, made.interactionId)) return null
     const forSomeone = typeof made.assignee === 'string' && made.assignee !== ''
     if (forSomeone ? made.assignee !== member.userId : sharedMeeting(member.companyId, member, made.meetingId)) return null
     return refuse('conflict', OWN_AI_MAKES_OFF.error, { code: OWN_AI_MAKES_OFF.code })

@@ -437,6 +437,21 @@ describe('the server clock reads Gmail into the inbox', () => {
       // Not even his own mail's headers were read.
       expect(mailAsked(from).some(u => u.includes('fakemail0121'))).toBe(true)
       expect(mailAsked(from).some(u => u.includes('fakemail0120'))).toBe(false)
+      // (Everyone reads the department.)
+      db.prepare("INSERT INTO scopes (id, company_id, path, kind, created_at) VALUES ('gi-root', ?, '', 'company', ?)").run(CO, ts())
+      db.prepare("INSERT INTO scope_rules (company_id, id, scope_id, subject_type, subject_id, can_read, can_write, created_at) VALUES (?, 'gi-root-r', 'gi-root', 'everyone', NULL, 1, 1, ?)").run(CO, ts())
+      // His reply sent as the shared address ends the department's wait; a mail he sent as himself is not read.
+      const sent = (n: string, sender: string) => fake.deliver({
+        id: `fakemail${n}`, threadId: 'fakethread0121', account: GOOGLE_SEED.member, labelIds: ['SENT'], receivedAt: '2026-11-07T00:32:00.000Z',
+        headers: { From: sender, To: 'suzuki@a-corp.example', Subject: 'Re: 件名0121', 'Message-ID': `<fake-${n}@div.example>`, 'In-Reply-To': '<fake-0121@a-corp.example>' }, text: '本文',
+      })
+      sent('0122', 'info@div.example')
+      sent('0123', 'sato@div.example')
+      from = fake.requests.length
+      vi.setSystemTime(new Date('2026-11-07T00:35:00.000Z'))
+      await services.serverClock.runOnce()
+      expect(db.prepare("SELECT source_ref FROM inbox_messages WHERE company_id = ? AND direction = 'out' AND source_ref LIKE '%012_'").all(CO)).toEqual([{ source_ref: 'gmail:fakemail0122' }])
+      expect(mailAsked(from).some(u => u.includes('fakemail0123'))).toBe(false)
     } finally {
       vi.useRealTimers()
     }

@@ -29,6 +29,7 @@
  * - The push channel carries only `{ kind: 'notifications', version }`, a
  *   fresh value: the app asks again; it never acts on the signal.
  */
+import type { HiddenFrom } from './record-switch-notices'
 import { isNotificationKind, JOB_OCCURRENCE_NOTIFICATION_KINDS, NOTIFICATION_DEFAULTS, NOTIFICATION_KINDS, NOTIFICATION_LIST_MAX, NUDGE_REFUSALS, RECORDLESS_NOTIFICATION_KINDS } from '../../shared/types/notifications'
 import type { NotificationItem, NotificationKind, NotificationList, NotificationSettings, NudgeResult } from '../../shared/types/notifications'
 import { companyNow, DEFAULT_COMPANY_TIME_ZONE, OVERDUE_NOTICE_HOUR } from '../../shared/core/calendar'
@@ -151,10 +152,10 @@ export interface NotificationServiceDeps {
   noticeOff?: (companyId: string, kind: string, recordType: string | null) => boolean
   /**
    * The recipient's own 「使う記録」 (tasks.md "Each member's record switches"; services/record-switch-notices.ts): is this
-   * notice about a record of a kind they do not have shown? Asked for each recipient, so nobody else's notice changes.
+   * notice about a record of a kind they do not have shown? Asked once per set of notices; its answer for each recipient, so nobody else's notice changes.
    * Absent → never.
    */
-  hiddenFrom?: (companyId: string, userId: string, kind: string, recordId: string) => boolean
+  hiddenFrom?: (companyId: string) => HiddenFrom
 }
 
 /** A record id's type (ids start with their type: `<type>-<token>`, shared/core/records.ts), or null. */
@@ -552,8 +553,9 @@ export function createNotificationService(deps: NotificationServiceDeps) {
   /** Write computed rows (a dedupe key already there is skipped); signal the members who got a new one with its kind on. */
   /** The rows to write: never one of a feature turned off, nor one about a kind of record its recipient does not have shown. */
   function writtenRows(companyId: string, rows: NotificationRow[]): NotificationRow[] {
+    const hidden = deps.hiddenFrom?.(companyId)
     return rows.filter(r => !deps.noticeOff?.(companyId, r.kind, typeOfRecordId(r.recordId))
-      && !(r.recordId !== '' && deps.hiddenFrom?.(companyId, r.userId, r.kind, r.recordId)))
+      && !(r.recordId !== '' && hidden?.(r.userId, r.kind, r.recordId)))
   }
 
   function writeComputed(companyId: string, handle: CompanyData, all: NotificationRow[]): number {
@@ -580,11 +582,11 @@ export function createNotificationService(deps: NotificationServiceDeps) {
    * not started with no due or one after this week is not counted) — with how
    * many are due today and past due (company day).
    */
-  function turnCounts(companyId: string, handle: CompanyData, userId: string, mayRead: (userId: string, rec: RecordAccessRow) => boolean, today: string) {
+  function turnCounts(companyId: string, handle: CompanyData, userId: string, mayRead: (userId: string, rec: RecordAccessRow) => boolean, today: string, hidden = deps.hiddenFrom?.(companyId)) {
     const waiting = waitingFor(handle.records, [userId, ...(deps.actsFor?.(companyId, userId) ?? [])], new Set(handle.plugins.oldConnectionRecordIds()))
       // 「見るだけ」 records (their feature off) are out of 「あなたの番」, as in `records.myTurn`.
       // Nor what the member does not have shown: the counts are a notice too.
-      .filter(w => mayRead(userId, w.row) && !deps.noticeOff?.(companyId, '', w.row.type) && !deps.hiddenFrom?.(companyId, userId, 'morning_summary', w.row.id))
+      .filter(w => mayRead(userId, w.row) && !deps.noticeOff?.(companyId, '', w.row.type) && !hidden?.(userId, 'morning_summary', w.row.id))
     const types = new Map(waiting.map(w => [w.row.id, w.row.type]))
     let total = 0
     let dueToday = 0
@@ -640,12 +642,13 @@ export function createNotificationService(deps: NotificationServiceDeps) {
     const time = now.slice(11, 16)
     if (!isBusinessDay(today, holidaysOf(companyId)) || time < MORNING_SUMMARY_FROM || time >= MORNING_SUMMARY_UNTIL) return []
     const key = `morning_summary:${today}`
+    const hidden = deps.hiddenFrom?.(companyId)
     const done = new Set(handle.notifications.usersWithKey(key))
     const mayRead = readersIn(companyId, handle)
     const rows: NotificationRow[] = []
     for (const userId of (deps.membersOf?.(companyId) ?? []).filter(u => !done.has(u)).slice(0, limit)) {
       if (deps.coverOf?.(companyId, userId)) continue // absent today: their delegate has it
-      if (turnCounts(companyId, handle, userId, mayRead, today).total === 0 && aiChangesToCheck(companyId, handle, userId, mayRead, today).total === 0) continue
+      if (turnCounts(companyId, handle, userId, mayRead, today, hidden).total === 0 && aiChangesToCheck(companyId, handle, userId, mayRead, today).total === 0) continue
       rows.push({
         id: deps.ids.newId(), userId, kind: 'morning_summary', recordId: '', recordVersion: 0, action: '', actorId: null, actorKind: null,
         dedupeKey: key, createdAt: clock.now(), readAt: null,

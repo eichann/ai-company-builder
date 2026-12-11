@@ -58,7 +58,7 @@ describe('Gmail as the inbox source', () => {
   it('only what some addresses got: asked of both labels, every page', async () => {
     const r = reader([[summary(2)], [summary(1)]], [[]])
     await googleMailInboxSource(r, () => 0).listSince('a', 'u', '2026-11-04T03:00:00.000Z', ['info@acme.example'])
-    expect(r.asked.map(q => [q.label, q.addressedTo])).toEqual([['inbox', ['info@acme.example']], ['inbox', ['info@acme.example']], ['sent', ['info@acme.example']]])
+    expect(r.asked.map(q => [q.label, q.withAddresses])).toEqual([['inbox', ['info@acme.example']], ['inbox', ['info@acme.example']], ['sent', ['info@acme.example']]])
   })
 
   it('a failed read is not-connected (the poll keeps its window), and so is not ready', async () => {

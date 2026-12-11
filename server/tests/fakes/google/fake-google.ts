@@ -1567,15 +1567,15 @@ export function createFakeGoogle(options: FakeGoogleOptions = {}): FakeGoogle {
     const box = mailboxOf(c, a)
     const q = c.req.query('q') ?? ''
     const after = /(?:^|\s)after:(\d+)(?:\s|$)/.exec(q)?.[1]
-    // `{to:a cc:a …}`: any of them.
-    const anyOf = [...(/\{([^}]*)\}/.exec(q)?.[1] ?? '').matchAll(/(to|cc):(\S+)/g)]
+    // `{from:a to:a cc:a …}`: any of them.
+    const anyOf = [...(/\{([^}]*)\}/.exec(q)?.[1] ?? '').matchAll(/(from|to|cc):(\S+)/g)]
     const labels = c.req.queries('labelIds') ?? []
     const max = Math.min(Math.max(Number(c.req.query('maxResults') ?? '100') || 100, 1), 500)
     const start = Number(c.req.query('pageToken') ?? '0') || 0
     const found = mails
       .filter(m => m.account.toLowerCase() === box)
       .filter(m => after === undefined || Date.parse(m.receivedAt) >= Number(after) * 1000)
-      .filter(m => anyOf.length === 0 || anyOf.some(([, where, who]) => (m.headers[where === 'to' ? 'To' : 'Cc'] ?? '').toLowerCase().includes(who.toLowerCase())))
+      .filter(m => anyOf.length === 0 || anyOf.some(([, where, who]) => (m.headers[where[0].toUpperCase() + where.slice(1)] ?? '').toLowerCase().includes(who.toLowerCase())))
       .filter(m => labels.every(l => m.labelIds.includes(l)))
       .sort((x, y) => Date.parse(y.receivedAt) - Date.parse(x.receivedAt))
     const page = found.slice(start, start + max)

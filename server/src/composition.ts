@@ -443,8 +443,7 @@ export function createServices(conn: Database.Database, brokerCipher: BrokerCiph
     changed: (companyId, userId) => userId === null ? readAgain(companyId)
       : push.notify(companyId, [userId], { kind: 'records', version: shared.ids.newToken().slice(0, 32) }),
   })
-  /** The member's own 「使う記録」 answers, as every service below gets them: is it shown / does it run by itself. */
-  const recordShown = (companyId: string, userId: string, which: RecordSwitch) => recordSwitches.answer(companyId, userId, which).show
+  /** The member's own 「使う記録」 answer, as every service below gets it: does it run by itself. */
   const recordRuns = (companyId: string, userId: string, which: RecordSwitch) => recordSwitches.answer(companyId, userId, which).runs
   const meetingsRunFor = (companyId: string, userId: string) => recordRuns(companyId, userId, 'meetings')
   const ownAiMakes = createOwnAiMakes({ companyData: shared.companyData, runs: recordRuns })
@@ -518,7 +517,7 @@ export function createServices(conn: Database.Database, brokerCipher: BrokerCiph
     // A feature turned off writes none of its notices, nor any about its 「見るだけ」 records.
     noticeOff: (companyId, kind, recordType) => noticeTurnedOff(features.of(companyId), kind, recordType),
     // Nor what its recipient turned off for themselves (「使う記録」, tasks.md).
-    hiddenFrom: createRecordSwitchNotices({ companyData: shared.companyData, shown: recordShown }),
+    hiddenFrom: createRecordSwitchNotices({ companyData: shared.companyData, hiddenKinds: recordSwitches.hiddenKinds }),
     // A restore's notice names the company's connectors (outside-words.ts); bound late: built below.
     connectorNamesOf: companyId => plugins.connectorNames(companyId),
   })
@@ -873,7 +872,7 @@ export function createServices(conn: Database.Database, brokerCipher: BrokerCiph
     roleOf: (companyId, userId) => access.memberOf(companyId, userId)?.role ?? null,
     taskSettings: companyId => taskSettings.settingsOf(companyId),
     inboxOn: featureOn('inbox'),
-    takesFor: (companyId, userId) => recordRuns(companyId, userId, 'messages'),
+    takesFor: recordSwitches.takesMessages,
     ownAiMakes,
     roles: connectorsLane.connectorRoles,
     onSlackSignal: listen => connectorsLane.onSlackSignal(listen),

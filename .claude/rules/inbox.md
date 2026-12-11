@@ -245,9 +245,9 @@ Test: `inbox.test.ts` 「使う機能」.
 
 `takesFor` false: nothing that came to the member is taken in, also when another's mailbox or Slack brings it, and no new
 connection is made. With no shared address their mailbox is not read; with one, Gmail is asked only for what those addresses
-got (`listSince`'s `addressedTo` → `{to:… cc:…}`: the member's own mail is never listed), and only departments' messages and
-threads are taken. The window moves on, so on again reads from then (「過去7日を見直す」 for before). What came in before stays,
-its threads go on. 返事のお願い off: the AI's `reply` judgement closes the message without one (`note`); 返事が要る and
+got (`listSince`'s `withAddresses` → `{from:… to:… cc:…}`, so a reply sent as it counts: the member's own mail is never listed), and only departments' messages and
+threads are taken. A switch that cannot be read: nothing is read and the window stays, so the next poll takes it. Turned off, the window moves on, so on again reads from then (「過去7日を見直す」 for before). What came in before stays,
+its threads go on. 返事のお願い off: the AI's `reply` judgement of the member's own message (never a department's) closes it without one (`note`); 返事が要る and
 返事を待つ still make one. Tests: `inbox.test.ts` 「使う記録」, `google-inbox.test.ts`.
 
 ## In the app without mail or chat (owner decision 2026-11-03)

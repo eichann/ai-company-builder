@@ -60,6 +60,8 @@ describe('what the intake, the notices and the AI are told (`answer`)', () => {
     expect(switches.answer('a', 'u-sato', 'tasks')).toEqual({ show: false, runs: false })
     for (const bad of ['{"tasks":', '{"messages":"maybe","meetings":3}']) {
       tasks.saveMemberRecordSwitches('u-sato', bad, TS)
+      // Not 「off」: the intake asks again later, and skips nothing.
+      expect(switches.takesMessages('a', 'u-sato'), bad).toBeNull()
       expect(switches.answer('a', 'u-sato', 'messages'), bad).toEqual({ show: true, runs: false })
       expect(switches.answer('a', 'u-sato', 'meetings'), bad).toEqual({ show: true, runs: true })
     }

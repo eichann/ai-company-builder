@@ -140,9 +140,10 @@ export interface InboxDeps {
   /**
    * The member's own 来た連絡 runs (「使う記録」, tasks.md "Each member's record switches"; 受信を読む is asked beside it, by the
    * connector). Not: nothing that came to them is taken in — from their mailbox only what was sent to a department's shared
-   * address is read, so the department loses nothing. Absent → it runs.
+   * address is read, so the department loses nothing. `null` = the switch could not be read: nothing is read this time, and the
+   * window stays where it was. Absent → it runs.
    */
-  takesFor?: (companyId: string, userId: string) => boolean
+  takesFor?: (companyId: string, userId: string) => boolean | null
   /** The member's own 「使う記録」: what their AI, working by itself, may not pick out (services/own-ai-makes.ts). Absent → anything. */
   ownAiMakes?: OwnAiMakes
   clock: Clock
@@ -287,10 +288,12 @@ export function createInboxService(deps: InboxDeps) {
   const disabled = () => refuse('not-found', RECORDS_DISABLED.error, { code: RECORDS_DISABLED.code })
   const featureOn = (companyId: string) => deps.enabled?.(companyId) ?? true
   const featureOff = () => refuse('conflict', FEATURE_OFF.error, { code: FEATURE_OFF.code })
-  const takesFor = (companyId: string, userId: string) => deps.takesFor?.(companyId, userId) ?? true
-  /** What of a member's mailbox is read: all of it, only what these shared addresses got, or nothing. */
-  function mailOf(companyId: string, userId: string): 'all' | 'none' | { sharedOnly: string[] } {
-    if (takesFor(companyId, userId)) return 'all'
+  const takesFor = (companyId: string, userId: string): boolean | null => (deps.takesFor ? deps.takesFor(companyId, userId) : true)
+  /** What of a member's mailbox is read: all of it, only what these shared addresses got or sent, or nothing (`unknown`: not now). */
+  function mailOf(companyId: string, userId: string): 'all' | 'none' | 'unknown' | { sharedOnly: string[] } {
+    const takes = takesFor(companyId, userId)
+    if (takes === null) return 'unknown'
+    if (takes) return 'all'
     const sharedOnly = settingsOf(companyId).sharedAddresses.map(s => s.address)
     return sharedOnly.length > 0 ? { sharedOnly } : 'none'
   }
@@ -1102,6 +1105,7 @@ export function createInboxService(deps: InboxDeps) {
     if (!conn) return { read: 0, outcome: 'not-connected' }
     const reads = mailOf(companyId, userId)
     if (reads === 'none') return { read: 0, outcome: 'turned-off' }
+    if (reads === 'unknown') return { read: 0, outcome: 'not-connected' }
     const source = await sourceFor(companyId)
     if (!source) return { read: 0, outcome: 'no-source' }
     const startedMs = clock.nowMs()
@@ -1116,7 +1120,7 @@ export function createInboxService(deps: InboxDeps) {
     } catch {
       return { read: 0, outcome: 'not-connected' }
     }
-    if (listed === 'not-connected') return { read: 0, outcome: 'not-connected' }
+    if (listed === 'not-connected' || mailOf(companyId, userId) === 'unknown') return { read: 0, outcome: 'not-connected' }
     const messages = Array.isArray(listed) ? listed : listed.messages
     if (window.gap) handle.inbox.addGap({ userId, channel: 'email', from: window.gap.from, to: window.gap.to, notedAt: clock.now() })
     // The source stopped at its limit: what came before its oldest is an unchecked gap, never skipped silently.
@@ -1223,7 +1227,7 @@ export function createInboxService(deps: InboxDeps) {
       if (source?.ready) {
         for (const { userId } of deps.memberAddresses(companyId)) {
           if (handleOf(companyId).inbox.connection(userId, 'email')) continue
-          if (mailOf(companyId, userId) === 'none') continue
+          if (['none', 'unknown'].includes(mailOf(companyId, userId) as string)) continue
           if (await source.ready(companyId, userId).catch(() => false)) connect(companyId, userId, 'email')
         }
       }
@@ -1365,8 +1369,8 @@ export function createInboxService(deps: InboxDeps) {
         const existing = replyRequestsOf(handle, recordId)[0]
         if (existing) {
           replyRequestId = existing.id
-        } else if (deps.ownAiMakes?.(member, actor, { type: 'reply_request' })) {
-          // The member does not have the AI pick out replies: the message is closed as judged, with no 返事のお願い.
+        } else if (deps.ownAiMakes?.(member, actor, { type: 'reply_request', interactionId: recordId })) {
+          // The member does not have the AI pick out replies of their own: the message is closed as judged, with no 返事のお願い.
           notPicked = true
         } else {
           const base = replyRequestBase(member, handle, found.row, cur.fields)

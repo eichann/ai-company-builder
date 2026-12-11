@@ -16,8 +16,9 @@ import type { CompanyDataSource } from '../../src/ports/company-data'
 import { ensureCoreTypes } from '../../src/services/record-index'
 import { createRecordEngine, createServiceRecordWriter, type RecordEngine } from '../../src/services/record-engine'
 import { createOwnAiMakes, type OwnAiMakes } from '../../src/services/own-ai-makes'
+import { createRecordSwitches } from '../../src/services/record-switches'
 import { createRecordSwitchNotices } from '../../src/services/record-switch-notices'
-import type { RecordSwitch } from '../../../shared/core/record-switches'
+import { RECORD_SWITCHES, type RecordSwitch } from '../../../shared/core/record-switches'
 
 const TS = '2026-12-11T00:00:00.000Z'
 const PEOPLE = ['u-owner', 'u-alice', 'u-bob']
@@ -61,8 +62,8 @@ beforeEach(() => {
   writer = createServiceRecordWriter(shared)
   makes = createOwnAiMakes({ companyData: source, runs: on })
   engine = createRecordEngine({ ...shared, files: { appendHistoryLine: async () => true, fileAtCommit: async () => true }, managedFolders: () => [], ownAiMakes: makes })
-  const hiddenFrom = createRecordSwitchNotices({ companyData: source, shown: on })
-  hidden = (user, kind, id) => hiddenFrom('a', user, kind, id)
+  const hiddenFrom = createRecordSwitchNotices({ companyData: source, hiddenKinds: co => u => new Set(RECORD_SWITCHES.filter(s => !on(co, u, s))) })
+  hidden = (user, kind, id) => hiddenFrom('a')(user, kind, id)
   conn.pragma('foreign_keys = OFF')
   for (const [id, step] of [['run-read', 'minutes-reading'], ['run-plugin', 'sales__after_meeting']]) {
     h.aiRuns.insert({
@@ -74,6 +75,25 @@ beforeEach(() => {
 })
 
 describe('the notices', () => {
+  it('nothing turned off: no record is read, and the switches once per member for a set of notices', () => {
+    const id = meeting(['u-alice', 'u-bob'])
+    const reads: string[] = []
+    const counted = <T extends object>(name: string, target: T): T => new Proxy(target, {
+      get: (t, k) => {
+        const v = Reflect.get(t, k) as unknown
+        return typeof v === 'function' ? (...args: unknown[]) => { reads.push(`${name}.${String(k)}`); return (v as (...a: unknown[]) => unknown).apply(t, args) } : v
+      },
+    })
+    const companyData = { forCompany: (co: string) => { const h = source.forCompany(co); return { records: counted('records', h.records), tasks: counted('tasks', h.tasks) } } } as unknown as CompanyDataSource
+    const switches = createRecordSwitches({ companyData, accounts: { byIds: () => new Map() } as never, clock: { now: () => TS, nowMs: () => 0 } })
+    const left = createRecordSwitchNotices({ companyData, hiddenKinds: switches.hiddenKinds })('a')
+    for (let i = 0; i < 3; i++) for (const u of ['u-alice', 'u-bob']) expect(left(u, 'minutes_arrived', id)).toBe(false)
+    expect(reads.sort()).toEqual(['tasks.companyRecordSwitches', 'tasks.memberRecordSwitches', 'tasks.memberRecordSwitches'])
+    source.forCompany('a').tasks.saveMemberRecordSwitches('u-alice', '{"meetings":"off"}', TS)
+    const next = createRecordSwitchNotices({ companyData, hiddenKinds: switches.hiddenKinds })('a')
+    expect([next('u-alice', 'minutes_arrived', id), next('u-bob', 'minutes_arrived', id)]).toEqual([true, false])
+  })
+
   it('会議 and 決めたこと: left out for the member who turned them off, nobody else', () => {
     const id = meeting(['u-alice', 'u-bob'])
     const decision = made({ type: 'decision', title: '決めた', fields: {}, actor: HUMAN('u-bob') } as never)
@@ -130,6 +150,20 @@ describe('what their AI makes by itself', () => {
     expect(makes(m('u-alice'), run, { type: 'task', assignee: 'u-alice', meetingId: shared })).not.toBeNull()
     expect(makes(m('u-alice'), run, { type: 'task', meetingId: alone })).not.toBeNull()
     expect(makes(m('u-alice'), run, { type: 'task', meetingId: 'meeting-none00' })).not.toBeNull()
+  })
+
+  it('a department\'s message is the department\'s work: made whatever the member turned off', () => {
+    off.add('u-alice:tasks').add('u-alice:replyRequests')
+    const message = (place: object) => made({ type: 'interaction', title: '件名', state: 'received', fields: { assignee: 'u-alice' }, actor: { id: 'mail', kind: 'external', source: 'mail' }, ...place } as never)
+    const theirs = message({ folder: '営業部' })
+    const own = message({ folder: undefined, personalOwner: 'u-alice' })
+    for (const type of ['task', 'reply_request']) {
+      expect(makes(m('u-alice'), run, { type, assignee: 'u-alice', interactionId: theirs }), type).toBeNull()
+      expect(makes(m('u-alice'), run, { type, assignee: 'u-alice', interactionId: own }), type).not.toBeNull()
+    }
+    const create = (id: string) => engine.createByAi(m('u-alice'), { kind: 'ai', source: 'claude-code', conversationId: 'c', runId: 'run-read' }, { type: 'task', title: 't', personal: true, fields: { assignee: 'u-alice' }, links: { interaction: id } })
+    expect(create(own)).toMatchObject({ body: { code: 'RECORD_SWITCH_OFF' } })
+    expect(create(theirs)).not.toMatchObject({ body: { code: 'RECORD_SWITCH_OFF' } })
   })
 
   it('the engine\'s create asks it', () => {
