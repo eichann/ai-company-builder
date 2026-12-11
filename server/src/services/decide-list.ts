@@ -18,10 +18,12 @@
  * - **Cost**: proportional to the member's own open turns (plus pages of what they cannot read); ledger rows are
  *   read only for records in the member's turn, at most `TURN_ENTRIES_MAX` each, no note or content; titles only for
  *   the items answered.
+ * - **頼まれごと only when asked for** (`handed`): without it the answer is byte for byte what it was, and with it they
+ *   are the first cut at `DECIDE_MAX`, so they never push a decision out.
  */
 import {
   aiDoneOf, AI_DONE_DAYS, AI_DONE_ENTRIES, AI_DONE_MAX, AI_DONE_STATES,
-  decisionKindOf, needsOlderRows, DECIDE_MAX, TURN_ENTRIES_MAX, TURN_FIELDS, UNCLAIMED_STATE, type DecideFacts, type DecideRun, type DecideVerdict, type TurnEntry, type TurnField,
+  decisionKindOf, madeBySelf, needsOlderRows, DECIDE_MAX, ORIGIN_ACTIONS, TURN_ENTRIES_MAX, TURN_FIELDS, UNCLAIMED_STATE, type DecideFacts, type DecideRun, type DecideVerdict, type TurnEntry, type TurnField,
 } from '../../shared/core/decide-list'
 import { AI_RUN_PERSON_STATES } from '../../shared/core/ai-runs'
 import { MESSAGE_TYPE, MINUTES_REVIEW_KIND, PROPOSALS, TASK_KIND_FIELD } from '../../shared/core/core-types'
@@ -41,7 +43,7 @@ export const FIRST_ROWS = 5
 /** Rows per page of a candidate read (a page is read, checked, then the next). */
 export const DECIDE_PAGE = 500
 /** The fields the rule reads from a record's state (short ones only). */
-const FIELDS = ['assignee', 'next_actor', TASK_KIND_FIELD, 'due'] as const
+const FIELDS = ['assignee', 'next_actor', TASK_KIND_FIELD, 'due', 'requested_by'] as const
 /** The link a reply request names its contact by (core `reply_request` → `interaction`, origin). */
 const CONTACT_LINK = MESSAGE_TYPE
 const REPLY_REQUEST_TYPE = 'reply_request'
@@ -88,7 +90,8 @@ function compareItems(a: DecideItemView, b: DecideItemView): number {
 
 export function createDecideListService(deps: DecideListDeps) {
   return {
-    list(member: Member): DecideListAnswer {
+    /** `handed`: the app asked for 頼まれごと too (tasks in the member's turn they did not make). */
+    list(member: Member, ask: { handed?: boolean } = {}): DecideListAnswer {
       const checkedAt = deps.clock.now()
       const handle = deps.companyData.forCompany(member.companyId)
       const records = handle.records
@@ -184,6 +187,14 @@ export function createDecideListService(deps: DecideListDeps) {
         const holder = turnHolder(f.def, f.state, f.fields)
         return holder !== null && people.includes(holder)
       }).map(([id]) => id)
+      if (ask.handed === true) {
+        const tasks = turnIds.filter(id => inputs.get(id)!.type === TASK_TYPE)
+        const origins = new Map(records.newestEntries(tasks, ORIGIN_ACTIONS).map(e => [e.recordId, e]))
+        for (const id of tasks) {
+          const f = inputs.get(id)!
+          f.handed = !madeBySelf(origins.get(id) ?? null, f.fields.requested_by, f.actingFor ? [f.me, f.actingFor] : [f.me])
+        }
+      }
       const more: string[] = []
       for (const [id, rows] of readEntries(turnIds, FIRST_ROWS)) {
         const f = inputs.get(id)!
@@ -210,7 +221,11 @@ export function createDecideListService(deps: DecideListDeps) {
       }
 
       verdicts.sort((a, b) => compareItems(a.view, b.view))
-      const shown = verdicts.slice(0, DECIDE_MAX)
+      const isHanded = (v: { view: DecideItemView }) => v.view.detail === 'handed'
+      const handed = verdicts.filter(isHanded)
+      // 頼まれごと are cut first: they never push one of the other decisions out.
+      const shown = handed.length === 0 ? verdicts.slice(0, DECIDE_MAX)
+        : [...verdicts.filter(v => !isHanded(v)), ...handed].slice(0, DECIDE_MAX).sort((a, b) => compareItems(a.view, b.view))
       // Titles and contacts only for what is answered (they change no item, total or order).
       const titles = new Map(records.byIds(shown.map(s => s.view.recordId)).map(r => [r.id, r.title]))
       const contacts = contactsOf(records, reads, shown.filter(s => s.view.kind === 'reply_needed' && s.row.type === REPLY_REQUEST_TYPE).map(s => s.row))
@@ -218,7 +233,7 @@ export function createDecideListService(deps: DecideListDeps) {
         ...s.view, title: titles.get(s.view.recordId) ?? '',
         ...(contacts.has(s.view.recordId) ? { contactId: contacts.get(s.view.recordId)! } : {}),
       }))
-      return { available: true, items, total: verdicts.length, coverage: verdicts.length > DECIDE_MAX ? ['items_cap'] : [], checkedAt }
+      return { available: true, items, total: verdicts.length, coverage: verdicts.length > DECIDE_MAX ? ['items_cap'] : [], checkedAt, ...(ask.handed === true ? { handed: { total: handed.length } } : {}) }
     },
 
     /**
