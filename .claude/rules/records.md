@@ -1463,6 +1463,50 @@ included only when listed** (strict, as before; a group never includes them by i
   やりとり's 返事のお願い; its thread and DM only for the listed), `plugin-steps.test.ts` (no meeting
   named), permission matrix rows + `CROSS`.
 
+### Audiences (範囲, owner decision 2026-12-11; PR1 of the 業務プラグインの範囲 plan)
+
+A record may point at an **audience** — a named set of people (`record_audiences` + `record_audience_subjects`:
+everyone / departments / groups / people; `records.audience_id`, null = none, every record today). **Nothing sets
+one yet**: a business plugin's settings will (PR2 / PR3), so nobody sees a change. The core never learns who does:
+`record-access` and `record-engine` import no plugin service (`layering.test.ts`).
+
+- **One more condition, never instead of another** (`record-access.ts` `inAudience`, around the place's answer in
+  `recordReader` / `recordReaders`): read by whoever the place lets read it **and** who is in the audience. Owners and
+  admins are always in it (an owner-only or members-only record is still its owner's / list's alone). So it only
+  narrows, over every kind of place. Outside it the record is a missing one ("No leaks").
+- **The record holds the id alone**; who is in it is read with the row (`audienceColumn`), so a change of a group, a
+  department or the company applies at once to every record. A group / department / member gone takes its subject row
+  (triggers); **no subject left = owners and admins alone**, never everyone. `RecordAccessRow.audience` is **required**:
+  a row built without it does not compile. Matching is `listIncludes` (one copy of it).
+- **Written on insert and by `giveAudience`** (only onto a record that has none): an upsert keeps it (a
+  title, a re-index, an import), another one asked for throws; a record's audience is never dropped or swapped here.
+- **What is made from it is never wider** — one rule, `record-engine/audience.ts` `inheritedAudience`, asked by the
+  service writer's `prepare`, the generic create and `share`, **whatever the caller said or forgot**:
+  - 承認 / 決めたこと / 送るもの (`MADE_FOR_SOURCES`): every record they link, strictly. Their rules are **put together** (`combinedRules`): one
+    folder, one list, one audience, **all** of which the reader must pass (a members-only record's folder counts only when it has an audience:
+    `recordReader`), so a 商談 whose people were chosen and a 案件 of an audience make a 決めたこと / mail read by who passes both, whoever
+    joins or leaves later (owner: no extra work for the safe side). **Refused** (`bad-place`) only what one record cannot carry: two audiences, two
+    folders, a file record, two different lists of which one names a group (two of people: who is on both), or a place a caller said that leaves one
+    out. A company-wide source carries none, and an owner-only record has its one reader, who read them all: neither refuses.
+    Callers that build a place (`restrictedPlaceOf`: decisions, outbound mail) get it there; the maker must be on every list.
+  - A type that follows its parent (やること, a plugin's child): the parent's, with or without a folder given; the meeting's or やりとり's it came from;
+    the sent mail's やりとり its まとまり's. Owner-only (あなただけ) stays outside until shared, then takes it.
+  - **Not** a 会議, a 来た連絡 or a 返事のお願い merely linked to a 案件: they stay their own readers' (owner decision); the
+    others just do not see the 案件's name.
+- **Linking later** (`record-links`, `undo`, the writer's `transition`): a 決めたこと, 承認 or 送るもの never gains a source whose audience it lacks
+  (`linksNeedAudience`: 400 `WIDER_THAN_BUNDLE` / `bad-place`). A やること linked to a 案件 with one is wider — by the audience itself,
+  not by who is in it today (`placeWithin`): refused, or with `narrow: true` takes the audience (ledger `place.audience`), and the 案件's place too
+  unless its own is narrow enough already (a list is never traded for a wider folder); one of another audience is refused.
+- **Not widened from the record**: `share`, `invite`, `make-private` on a record with one → 409 `AUDIENCE_DECIDED`.
+- Elsewhere: 見られる人 judges it outside the per-place cache; the inbox joins a message to such a やりとり only when it reached someone in
+  it; its meeting is not named in a step move's note; an approval's approver must be in it and a meeting of another rule is not linked.
+- **Known, not from this**: a record's ledger and old versions hold the opaque ids of its links, also of records the reader cannot read
+  (a private folder's 案件 likewise); no title or name.
+- **Rolling back**: an older build ignores the column and would read such a record **by its place alone (wider)**. Harmless
+  until a company chooses an audience; from then on production never goes back before the migration (`deployment.md`).
+- Tests: `server/tests/unit/record-audiences.test.ts` (a frozen copy of the reader before × every kind of place × role; an audience of everyone
+  changes no read path; every guard above mutation-checked), `layering.test.ts`, `approvals.test.ts`, `inbox.test.ts`, `plugin-steps.test.ts`.
+
 ### Where the AI puts a request (owner decision 2026-11-03)
 
 A task the consultation AI made once landed company-wide with nobody assigned (no turn, not in

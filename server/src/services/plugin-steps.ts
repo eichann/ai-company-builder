@@ -376,7 +376,7 @@ export function createPluginStepService(deps: PluginStepDeps) {
       // fewer than the まとまり's; the name is left out even when they are the same people).
       const place = row ? (row.path ?? row.folder ?? '') : ''
       const gated = !!row && place !== '' && handle.scopes.listWithRules().some(s => isGate(s) && isSameOrAncestorPath(s.path, place))
-      const restricted = !row || row.personalOwner !== null || row.members !== null || gated
+      const restricted = !row || row.personalOwner !== null || row.members !== null || row.audience !== null || gated
       const note = restricted ? '会議を読んだあと' : `会議「${row.title.slice(0, 80)}」（${done.recordId}）を読んだあと`.slice(0, 200)
       // A person's choice moves it as their AI too: the step it leads to is the AI's turn.
       const ai: ActorInput = actor.kind === 'ai' ? actor : { kind: 'ai', conversationId: null, runId: null }

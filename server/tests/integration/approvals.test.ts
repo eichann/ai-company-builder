@@ -270,6 +270,30 @@ describe('who reads and who approves', () => {
 })
 
 describe('approving', () => {
+  it('a deal in an audience (records.md "Audiences"): the request is in it — an approver inside is asked, nobody outside reads it; nobody inside to ask = refused', async () => {
+    const deal = recordOf('1000000001')
+    db.prepare("INSERT INTO record_audiences (company_id, id, created_at, created_by) VALUES (?, 'ap-aud', ?, 'x')").run(CO, ts())
+    const inside = (u: string) => db.prepare("INSERT INTO record_audience_subjects (company_id, audience_id, subject_type, subject_id, added_at, added_by) VALUES (?, 'ap-aud', 'user', ?, ?, 'x')").run(CO, u, ts())
+    inside('ap-member'); inside('ap-boss')
+    db.prepare("UPDATE records SET audience_id = 'ap-aud' WHERE company_id = ? AND id = ?").run(CO, deal)
+    try {
+      const { approval } = await aiAsksAmount('1000000001', 1510000)
+      expect(approval.approver).toBe('ap-boss')
+      expect(db.prepare('SELECT audience_id FROM records WHERE company_id = ? AND id = ?').get(CO, approval.id)).toEqual({ audience_id: 'ap-aud' })
+      // ap-boss2 reads the folder 営業部, and is outside the audience.
+      const reads = async (u: string) => (await services.records.get({ companyId: CO, userId: u, role: 'member' }, approval.id)).ok
+      expect([await reads('ap-boss'), await reads('ap-member'), await reads('ap-boss2')]).toEqual([true, true, false])
+      expect((await person('ap-boss2', 'POST', `/${approval.id}/approve`, { hash: approval.hash, reason: 'x' })).status).toBe(404)
+      // The manager taken out: the next request is not theirs.
+      db.prepare("DELETE FROM record_audience_subjects WHERE audience_id = 'ap-aud' AND subject_id = 'ap-boss'").run()
+      const next = await aiAsksAmount('1000000001', 1520000)
+      expect(['ap-boss', 'ap-boss2']).not.toContain(next.approval.approver)
+      for (const a of [approval, next.approval]) db.prepare("UPDATE record_state SET state = 'withdrawn' WHERE company_id = ? AND record_id = ?").run(CO, a.id)
+    } finally {
+      db.prepare('UPDATE records SET audience_id = NULL WHERE company_id = ? AND id = ?').run(CO, deal)
+    }
+  })
+
   it('used once: two approvals at the same moment make one PATCH; approved, the operation id, and a decision by the approver', async () => {
     const { approval, deal } = await aiAsksAmount('1000000001', 1500000)
     const decided = vi.spyOn(services.decisions, 'record')

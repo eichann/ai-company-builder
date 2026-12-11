@@ -180,7 +180,8 @@ export function createDecisionService(deps: DecisionServiceDeps) {
       // (records.md "Other records made for a まとまり") — its owner's, or its list (with every other
       // restricted link: who is on all of them). A folder given is not its place then (the AI copies the
       // meeting's folder): the narrower place is taken, never the folder.
-      const restricted = linked.some(r => r.type !== 'meeting' && (r.personalOwner !== null || r.members !== null))
+      // An audience on any of them (records.md "Audiences") is such a restriction.
+      const restricted = linked.some(r => r.audience !== null || (r.type !== 'meeting' && (r.personalOwner !== null || r.members !== null)))
         ? restrictedPlaceOf(linked, member.userId)
         : null
       if (restricted === 'refused') return bad(DECISION_NARROWER_PLACE_REFUSED.error, DECISION_NARROWER_PLACE_REFUSED.code)

@@ -20,6 +20,7 @@ import { ok, refuse, type Outcome } from '../outcome'
 import { listedUserIds, type RecordReader } from '../record-access'
 import { currentTypes } from '../record-index'
 import { RECORD_NOT_FOUND, RECORDS_DISABLED } from '../records'
+import { AUDIENCE_DECIDED } from './audience'
 import { followLinkName, placeWithin } from './bundle-place'
 import type { EngineContext } from './context'
 import { bad, conflict, featureOffRefusal, FOLDER_NOT_PLACEABLE } from './refusals'
@@ -105,6 +106,7 @@ export function makingPrivate(ctx: EngineContext) {
       return bad(MAKE_PRIVATE_REFUSALS.notForType.error, MAKE_PRIVATE_REFUSALS.notForType.code)
     }
     const scopes = companyData.forCompany(member.companyId).scopes.listWithRules()
+    if (row.audience !== null) return conflict(AUDIENCE_DECIDED.error, AUDIENCE_DECIDED.code)
     if (row.path !== null || row.personalOwner !== null || row.members !== null || (row.folder !== null && findPrivateScope(scopes, row.folder))) {
       return conflict(MAKE_PRIVATE_REFUSALS.notPublic.error, MAKE_PRIVATE_REFUSALS.notPublic.code)
     }

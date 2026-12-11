@@ -49,7 +49,7 @@ import { alreadyRequestedText, CONTENT_CHANGED_TEXT, SIMILAR_MAX } from '../../s
 import type { PluginFieldValue, PluginOperationRecordView } from '../../shared/types/plugins'
 import type { Clock, IdGenerator } from '../ports/clock'
 import type { CompanyData, CompanyDataSource } from '../ports/company-data'
-import type { RecordRow } from '../ports/records'
+import type { RecordAccessRow, RecordRow } from '../ports/records'
 import type { Transactions } from '../ports/transactions'
 import { hashCanonical as fixedHash } from '../lib/content-hash'
 import { logError } from '../lib/error-log'
@@ -58,7 +58,7 @@ import type { FixedPayloadService } from './fixed-payloads'
 import { ok, refuse, type Outcome, type Refusal } from './outcome'
 import type { ActivePlugin } from './plugins'
 import { recordReader } from './record-access'
-import type { ActorInput, ServiceRecordWriter, ServiceWriteFailed } from './record-engine'
+import { audienceOfSources, type ActorInput, type ServiceRecordWriter, type ServiceWriteFailed } from './record-engine'
 import { currentTypes, ensureCoreTypes } from './record-index'
 import { RECORDS_DISABLED } from './records'
 import { titleWords } from './plugin-operation-similar'
@@ -206,7 +206,7 @@ export function createApprovalService(deps: ApprovalDeps) {
   const managesFolder = (companyId: string, userId: string, folder: string | null) =>
     folder !== null && folder !== '' && deps.managedFolders(companyId, userId).some(f => isSameOrAncestorPath(f, folder.normalize('NFC')))
 
-  function canReadPlace(companyId: string, handle: CompanyData, userId: string, row: Pick<RecordRow, 'id' | 'type' | 'scopeId' | 'path' | 'folder' | 'personalOwner' | 'members'>): boolean {
+  function canReadPlace(companyId: string, handle: CompanyData, userId: string, row: RecordAccessRow): boolean {
     const role = deps.roleOf(companyId, userId)
     return role !== null && recordReader({ companyId, userId, role }, handle.scopes.listWithRules()).record(row)
   }
@@ -488,7 +488,7 @@ export function createApprovalService(deps: ApprovalDeps) {
    * role (plan C3): its first holder for this まとまり who can read the place,
    * else an owner / admin (who always qualifies).
    */
-  function resolveApprover(member: Member, rule: ApproverSpec, place: Pick<RecordRow, 'id' | 'type' | 'scopeId' | 'path' | 'folder' | 'personalOwner' | 'members'>,
+  function resolveApprover(member: Member, rule: ApproverSpec, place: RecordAccessRow,
     work: { pluginId: string; bundle: string | null }): string | null {
     const handle = companyData.forCompany(member.companyId)
     if (rule === 'self') return member.userId
@@ -568,6 +568,9 @@ export function createApprovalService(deps: ApprovalDeps) {
       // The `bundle` link holds the record only when its type is a まとまり (a 案件, a 企画…): the core
       // never names a business plugin's type, and an operation on another kind of record still works.
       const recordRow = payload.record ? handle.records.byIds([payload.record.id])[0] : undefined
+      // A record with an audience (records.md "Audiences"): its request is read by that audience, so a meeting
+      // placed by another rule is not linked either (the two rules cannot be combined).
+      if (meetingId !== null && linkMeeting && recordRow?.audience && audienceOfSources(handle.records.byIds([meetingId]), recordRow) === 'refused') linkMeeting = false
       const isBundle = !!recordRow && currentTypes(handle.records).get(recordRow.type)?.definition.implements.includes('bundle') === true
       const canonical = approvalPayloadCanonical(payload)
       const proposed = isObj(body) && typeof body.note === 'string' && body.note.trim() !== '' ? body.note.trim().slice(0, 2000) : null
@@ -576,7 +579,7 @@ export function createApprovalService(deps: ApprovalDeps) {
       const hashNow = fixedHash(canonical)
       const source = createSourceOf(payload)
 
-      const place = { id: 'approval-0000000000000000', type: TYPE, scopeId: null, path: null, folder: folder ?? null, personalOwner: null, members: null }
+      const place = { id: 'approval-0000000000000000', type: TYPE, scopeId: null, path: null, folder: folder ?? null, personalOwner: null, members: null, audience: recordRow?.audience ?? null }
       // The work's まとまり: the record when it is one, else the record's own `bundle` link (a role's override).
       const workBundle = recordRow ? (isBundle ? recordRow.id : handle.records.linksFrom([recordRow.id]).find(l => l.name === 'bundle')?.targetId ?? null) : null
       const approver = resolveApprover(member, rule, place, { pluginId, bundle: workBundle })
@@ -608,6 +611,8 @@ export function createApprovalService(deps: ApprovalDeps) {
           if (!fixedNow) throw new Error('fixed-content-exists')
           const made = writer.create(member.companyId, {
             type: TYPE, id, title, folder: folder || null,
+            // Read again in this transaction (the plugin was awaited since): the record's audience as it is now.
+            audience: (payload.record ? handle.records.byIds([payload.record.id])[0]?.audience : null) ?? null,
             fields: {
               requested_by: member.userId, assignee: approver, next_actor: approver, operation: opName,
               approver_rule: roleOfSpec(rule) !== null ? 'role' : rule, approver_role: roleOfSpec(rule),

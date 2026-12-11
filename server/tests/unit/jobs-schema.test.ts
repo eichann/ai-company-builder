@@ -119,6 +119,9 @@ const LATER_TABLES = [
   'outside_work_routes',
   // outside-works.md "Reading around a work": the ids a work's later reads may take.
   'outside_work_context_ids',
+  // records.md "Audiences": the sets of people records point at.
+  'record_audiences',
+  'record_audience_subjects',
 ]
 /** Indexes later builds add on a table that was there before. */
 const LATER_INDEXES = [
@@ -126,12 +129,21 @@ const LATER_INDEXES = [
   'idx_record_ledger_delivery',
   // jobs.md "The set watch (schema 5)" (4b-4 PR2): the ledger's rows by the state they went into, in delivery order.
   'idx_record_ledger_into',
+  // records.md "Audiences": the records of an audience, the audience of the same company, and whoever is gone leaving it.
+  'idx_records_audience',
+  'records_audience_insert',
+  'records_audience_update',
+  'record_audience_subjects_group_gone',
+  'record_audience_subjects_department_gone',
+  'record_audience_subjects_member_gone',
 ]
 /**
  * Columns later builds add to a table that was there before (each an idempotent `ALTER TABLE … ADD COLUMN`, so
  * the table's text grows by exactly that): taken out before comparing, and nothing else may differ.
  */
 const LATER_COLUMNS: Record<string, string[]> = {
+  // records.md "Audiences".
+  records: ['audience_id TEXT'],
   // google-drive.md "Overwriting": the file a put gave a new revision; "A Google document's own changes": its baseline.
   google_drive_puts: ['updated_file_id TEXT', 'doc_fingerprint TEXT', 'doc_revision TEXT', 'doc_revision_at TEXT', 'doc_baseline_at TEXT'],
   // records.md "Delivery order": each row's delivery number and origin mark; "The AI at the member's request": who asked.

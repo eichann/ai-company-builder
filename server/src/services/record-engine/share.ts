@@ -10,6 +10,7 @@ import { ok, refuse, type Outcome } from '../outcome'
 import { currentTypes } from '../record-index'
 import { RECORD_NOT_FOUND, RECORDS_DISABLED } from '../records'
 import type { EngineContext } from './context'
+import { AUDIENCE_DECIDED, inheritedAudience } from './audience'
 import { listLedgerValue, listSubjects } from './members'
 import { listedUserIds, onList, recordReader } from '../record-access'
 import { FULL_ACCESS_ROLES } from '../../../shared/core/permissions'
@@ -110,6 +111,7 @@ export function sharing(ctx: EngineContext) {
       // Readable and owner-only means it is the member's own (the reader shows it to nobody else);
       // readable and members-only means the member is on its list.
       if (row.personalOwner !== member.userId && row.members === null) return conflict('この記録はもうほかの人にも見えています', 'NOT_PERSONAL')
+      if (row.audience !== null) return conflict(AUDIENCE_DECIDED.error, AUDIENCE_DECIDED.code)
       const def = currentTypes(records).get(row.type)?.definition
       if (!def) return conflict('この記録の型の定義がありません', 'TYPE_UNKNOWN')
       const parsed = bodyOf(body)
@@ -147,7 +149,10 @@ export function sharing(ctx: EngineContext) {
       const current = stateOf(records, row, def)
       // A members-only record's assignee / reviewer may be someone other than the member sharing it:
       // they must still read it in its new place (as on create; the place is never named).
-      const place = { id: row.id, type: row.type, scopeId: null, path: null, folder, personalOwner: null, members: null }
+      // What it was made from has an audience (its まとまり, its meeting): shared, it takes it — never wider than them.
+      const audience = inheritedAudience(records, def, records.linksFrom([row.id]), { folder, personalOwner: null, members: null, audience: null })
+      if (audience === 'refused') return bad(followWords(row.type, SHARE_WIDER_THAN_BUNDLE).error, SHARE_WIDER_THAN_BUNDLE.code)
+      const place = { id: row.id, type: row.type, scopeId: null, path: null, folder, personalOwner: null, members: null, audience }
       if (typeof current.fields.assignee === 'string' && !canRead(member.companyId, current.fields.assignee, place)) {
         return bad(ASSIGNEE_CANNOT_READ, 'ASSIGNEE_CANNOT_READ')
       }
@@ -167,6 +172,7 @@ export function sharing(ctx: EngineContext) {
             ? { field: 'place.members', before: listLedgerValue(row.members, setsOf(row)), after: null }
             : { field: 'place.personal_owner', before: member.userId, after: null },
           { field: 'place.folder', before: row.folder, after: folder },
+          ...(audience ? [{ field: 'place.audience', before: null, after: audience.id }] : []),
         ],
         attachments: [], decision: null, isDecision: false, typeVersion: row.typeVersion, reversesVersion: null, ...provenance(actor),
       }
@@ -174,6 +180,7 @@ export function sharing(ctx: EngineContext) {
         transactions.run(() => {
           if (!records.writeState({ recordId: row.id, state: current.state, fields: JSON.stringify(current.fields), version: entry.version, updatedAt: at }, expected)) throw STOP
           records.setPlace(row.id, { folder, personalOwner: null }, at)
+          if (audience) records.giveAudience(row.id, audience.id, at)
           if (!withinItsBundles(member.companyId, records, def, row.id)) throw WIDER
           records.appendLedger(entry)
         })
@@ -207,6 +214,7 @@ export function sharing(ctx: EngineContext) {
       if (!found.ok) return found
       const { records, row } = found
       if (row.members === null) return conflict('この記録は見る人を選んだ記録ではありません', 'NOT_MEMBERS_ONLY')
+      if (row.audience !== null) return conflict(AUDIENCE_DECIDED.error, AUDIENCE_DECIDED.code)
       const def = currentTypes(records).get(row.type)?.definition
       if (!def) return conflict('この記録の型の定義がありません', 'TYPE_UNKNOWN')
       const parsed = bodyOf(body)
