@@ -498,16 +498,16 @@ export function sqliteRecordRepository(conn: Database.Database, companyId: strin
       b.flush(row.updatedAt)
     },
     setPlace(id, place, at) {
-      if (place.audienceId) {
-        const was = conn.prepare('SELECT audience_id FROM records WHERE company_id = ? AND id = ?').get(companyId, id) as { audience_id: string | null } | undefined
-        if (was?.audience_id != null && was.audience_id !== place.audienceId) throw new Error('a record does not change its audience')
-        conn.prepare('UPDATE records SET audience_id = ? WHERE company_id = ? AND id = ?').run(place.audienceId, companyId, id)
-      }
       conn.prepare('UPDATE records SET folder = ?, personal_owner = ?, updated_at = ? WHERE company_id = ? AND id = ?')
         .run(place.folder, place.personalOwner, at, companyId, id)
       // No longer members-only: its list goes (the ledger keeps who was on it).
       conn.prepare('DELETE FROM record_viewers WHERE company_id = ? AND record_id = ?').run(companyId, id)
       conn.prepare('DELETE FROM record_viewer_sets WHERE company_id = ? AND record_id = ?').run(companyId, id)
+    },
+    giveAudience(id, audienceId, at) {
+      const was = conn.prepare('SELECT audience_id FROM records WHERE company_id = ? AND id = ?').get(companyId, id) as { audience_id: string | null } | undefined
+      if (was?.audience_id != null && was.audience_id !== audienceId) throw new Error('a record does not change its audience')
+      conn.prepare('UPDATE records SET audience_id = ?, updated_at = ? WHERE company_id = ? AND id = ?').run(audienceId, at, companyId, id)
     },
     addMembers(id, userIds, by, at) {
       const marked = conn.prepare('SELECT 1 FROM records WHERE company_id = ? AND id = ? AND personal_owner = ?').get(companyId, id, MEMBERS_ONLY)

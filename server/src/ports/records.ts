@@ -59,7 +59,7 @@ export interface RecordRow {
   memberSets?: readonly RecordMemberSet[]
   /**
    * The audience (範囲, records.md "Audiences"): one more condition on who reads it, whatever its place
-   * says; null = none. Written on insert and by `setPlace` only (an upsert of an existing row keeps it, and
+   * says; null = none. Written on insert and by `giveAudience` only (an upsert of an existing row keeps it, and
    * one asking for another audience throws).
    */
   audience: RecordAudience | null
@@ -284,10 +284,11 @@ export interface RecordRepository {
   /**
    * Who may see a server-only record: an owner-only or members-only record shared to a folder
    * (records.md "Owner-only records", "Members-only records"). Ends members-only (its list is dropped).
-   * An audience (records.md "Audiences") is kept; `audienceId` gives one to a record that has none —
-   * asking for another than its own throws (never dropped or swapped here).
+   * An audience (records.md "Audiences") is kept.
    */
-  setPlace(id: string, place: { folder: string | null; personalOwner: string | null; audienceId?: string | null }, at: string): void
+  setPlace(id: string, place: { folder: string | null; personalOwner: string | null }, at: string): void
+  /** Give a record that has no audience one; another than its own throws (never dropped or swapped). Its place is kept. */
+  giveAudience(id: string, audienceId: string, at: string): void
   /**
    * Add readers to a members-only record (「招待する」, records.md "Members-only records"); a member
    * already listed is kept as is. Returns the ids newly added. Throws for a record that is not

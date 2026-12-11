@@ -52,13 +52,16 @@ const NOBODY_ADMIN = '\u0000any-admin'
 type Place = Pick<RecordAccessRow, 'id' | 'type' | 'scopeId' | 'path' | 'folder' | 'personalOwner' | 'members' | 'memberSets' | 'audience'>
 
 /**
- * Is every member who reads `task` also a reader of `bundle`? `roleOf` is the company's role of a
+ * Is every member who reads `task` also a reader of `bundle` (and `task` in `bundle`'s audience, when it has one)? `roleOf` is the company's role of a
  * member (null = not a member: left out).
  */
 export function placeWithin(
   companyId: string, scopes: ScopeWithRules[], roleOf: (userId: string) => string | null, task: Place, bundle: Place,
 ): boolean {
   if (task.personalOwner !== null) return true
+  // By the audience itself, not by who is in it today: two that hold the same people now part when one changes
+  // (records.md "Audiences").
+  if (bundle.audience && task.audience?.id !== bundle.audience.id) return false
   const named = new Set<string>()
   for (const s of scopes) {
     for (const r of s.rules) {

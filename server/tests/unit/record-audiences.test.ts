@@ -385,14 +385,35 @@ describe('what is made from a record of an audience', () => {
     expect(row(t2.id).audience?.id).toBe('other')
   })
 
+  it('a list within its people today: linked only with the audience, and keeps its list (never traded for the wider folder)', () => {
+    const d = deal('aud')
+    const t = ok(engine.create(m('u-alice'), HUMAN, { type: 'task', title: '二人の', members: ['u-bob'], fields: { assignee: 'u-bob' } })).record
+    const link = (extra: object) => engine.recordLink(m('u-alice'), HUMAN, t.id, 'link', { link: 'bundle', target: d, expectedVersion: 1, ...extra })
+    expect(code(link({}))).toBe('WIDER_THAN_BUNDLE')
+    const entry = ok(link({ narrow: true })).entry!
+    expect(entry.changes.filter(c => c.field.startsWith('place.'))).toEqual([{ field: 'place.audience', before: null, after: 'aud' }])
+    expect([...row(t.id).members!].sort()).toEqual(['u-alice', 'u-bob'])
+    // bob out of the group: no more of the task, though on its list.
+    source.forCompany(CO).groups.replaceMembers('g', ['u-alice'], 'u-owner', TS)
+    expect(readersOf(t.id)).toEqual(['u-alice'])
+  })
+
+  it('a やること made from a やりとり of an audience takes it, whatever place is given', () => {
+    const r = writer.create(CO, { type: 'interaction', title: '送ったもの', folder: '営業部', links: { bundle: [deal('aud')] }, actor })
+    if (!r.ok) throw new Error(r.reason)
+    const t = ok(engine.create(m('u-bob'), HUMAN, { type: 'task', title: '返事', place: 'company', links: { interaction: r.record.id } })).record
+    expect(readersOf(t.id)).toEqual(restricted)
+  })
+
   it('"wider than its parent" asks the people of both audiences', () => {
     const d = row(deal('aud'))
-    audience('carol', 'user:u-carol')
+    audience('carol', 'user:u-carol'); audience('twin', 'group:g')
     const within = (task: Partial<RecordAccessRow>) => placeWithin(CO, scopes(), u => roleOf(CO, u), { ...d, audience: null, ...task }, d)
     expect(within({})).toBe(false)
     expect(within({ audience: d.audience })).toBe(true)
     expect(within({ audience: { id: 'carol', subjects: [{ type: 'user', id: 'u-carol' }] } })).toBe(false)
-    expect(within({ audience: { id: 'alice', subjects: [{ type: 'user', id: 'u-alice' }] } })).toBe(true)
+    // Another audience is never within, though it holds the same people today: one of them changes later.
+    expect(within({ audience: { ...d.audience!, id: 'twin' } })).toBe(false)
   })
 
   it('not shown to others from the record itself: 部署に出す, 招待する, 非公開にする', () => {
@@ -422,7 +443,7 @@ describe('storage', () => {
     records().setPlace(d, { folder: null, personalOwner: null }, TS)
     expect(row(d)).toMatchObject({ audience: { id: 'aud' }, folder: null })
     expect(() => records().upsert({ ...row(d), audience: { id: 'other', subjects: [] } })).toThrow()
-    expect(() => records().setPlace(d, { folder: null, personalOwner: null, audienceId: 'other' }, TS)).toThrow()
+    expect(() => records().giveAudience(d, 'other', TS)).toThrow()
     expect(row(d).audience?.id).toBe('aud')
   })
 

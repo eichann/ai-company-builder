@@ -50,7 +50,7 @@ export function audienceOfSources(rows: readonly AudiencePlace[], place: Audienc
  * The audience of a record of `def` linking `links` at `place` (its own audience, when already said, in it).
  * - `MADE_FOR_SOURCES`: all it links, strictly (`audienceOfSources`).
  * - any other type: the parent it follows (`place_follows`, which the caller also checks with `placeWithin`),
- *   the meeting it came from, and a sent mail's やりとり its まとまり. **Not** what it is merely about: a 会議 or a
+ *   the meeting or the やりとり it came from, and a sent mail's やりとり its まとまり. **Not** what it is merely about: a 会議 or a
  *   来た連絡 linked to a 案件 stays its own readers' (only the 案件's name is left out for the others). An
  *   owner-only one stays its owner's alone, outside any audience until it is shared (`share` asks here again).
  */
@@ -60,7 +60,7 @@ export function inheritedAudience(
   const strict = MADE_FOR_SOURCES.includes(def.name)
   if (!strict && place.personalOwner !== null) return place.audience
   const follow = followLinkName(def)
-  const from = links.filter(l => l.targetId !== null && (strict || l.name === follow || l.name === 'meeting' || (def.name === 'interaction' && l.name === 'bundle')))
+  const from = links.filter(l => l.targetId !== null && (strict || l.name === follow || l.name === 'meeting' || l.name === 'interaction' || (def.name === 'interaction' && l.name === 'bundle')))
   if (from.length === 0) return place.audience
   const rows = records.byIds([...new Set(from.map(l => l.targetId as string))])
   if (strict) return audienceOfSources(rows, place)

@@ -179,7 +179,8 @@ export function sharing(ctx: EngineContext) {
       try {
         transactions.run(() => {
           if (!records.writeState({ recordId: row.id, state: current.state, fields: JSON.stringify(current.fields), version: entry.version, updatedAt: at }, expected)) throw STOP
-          records.setPlace(row.id, { folder, personalOwner: null, audienceId: audience?.id }, at)
+          records.setPlace(row.id, { folder, personalOwner: null }, at)
+          if (audience) records.giveAudience(row.id, audience.id, at)
           if (!withinItsBundles(member.companyId, records, def, row.id)) throw WIDER
           records.appendLedger(entry)
         })
