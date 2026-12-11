@@ -129,7 +129,7 @@ export function integrationRefusal(code: string | undefined, body: Record<string
     case 'CONNECTOR_REQUIRED': return serverSentence(body) ?? '先に、この業務が使うつなぎ先（HubSpot など）を使い始めてください'
     case 'TYPE_OWNED_ELSEWHERE': return '同じ種類の記録を扱う業務がすでに入っているため、使い始められません'
     // 「見られる人」 (the page reads the choice again by itself).
-    case 'PLUGIN_AUDIENCE_CHANGED': return 'ほかの人が、先に見られる人を変えました。いまの設定を表示したので、確かめてから選び直してください'
+    case 'PLUGIN_AUDIENCE_CHANGED': return 'ほかの人が、先に見られる人を変えました。いまの設定を読み直すので、確かめてから選び直してください'
     case 'PLUGIN_AUDIENCE_CONFLICT':
     case 'PLUGIN_AUDIENCE_INVALID': return serverSentence(body)
     case 'NOT_A_CONNECTOR': return 'この設定はつなぎ先（HubSpot など）のほうにあります'

@@ -15,7 +15,7 @@ import { AcknowledgeDialog, ImportReportView, MappingEditor, type AckRequest } f
 import { RolesSection } from '@/components/business/roles'
 import { StepRunsSection } from '@/components/business/step-runs'
 import { StepSkillsSection } from '@/components/business/step-skills'
-import { AudienceFields, AudienceSection, audienceKey, isChosen, keepsRecords, subjectsOf, useReaderLookups } from '@/components/business/business-audience'
+import { AudienceFields, AudienceSection, audienceKey, isChosen, subjectsOf, useReaderLookups } from '@/components/business/business-audience'
 import { BusinessOverview } from '@/components/business/business-overview'
 import { BusinessWorksSection } from '@/components/outside/business-works'
 import { PluginHistory, StatusBadge, explain, labelOf, packageOf } from '@/components/plugins/plugin-parts'
@@ -122,7 +122,7 @@ export function BusinessDetail({ item, connector, nameOf, onChanged, members }: 
   const connectorHref = uses ? `${base}/integrations/${encodeURIComponent(uses.id)}` : ''
 
   // Starting a business that keeps records: who sees them is chosen first, never quietly the whole company.
-  const choosing = !install && keepsRecords(current)
+  const choosing = !install && (current.versions.find((v) => v.version === version)?.types.length ?? 0) > 0
   const [audience, setAudience] = useState<ReadersDraft | null>(null)
   const readers = useReaderLookups(choosing)
 

@@ -1954,7 +1954,7 @@ The server gate is the pair business plugin × operation, and inside a step's ru
   (`admin/src/components/plugins/detail-shell.tsx`: breadcrumb, title and state, a secondary action, tabs addressed by
   `?tab=` — an unknown one falls back to the first —, content at `max-w-5xl`) with settings cards of label-left /
   control-right rows (`SettingsCard`, `SettingRow`; a card's own save in its footer; 危険な操作 red-framed). 業務: 概要 ·
-  見られる人 (one in use whose version has `types`) · 役割 · 手順 · 読み替え表 (a use with records only) · 設定 (版, 使うつなぎ先, 止める) · 履歴. つなぎ先: 概要 (on / off, 使っている業務)
+  見られる人 (one in use with `types` in any version) · 役割 · 手順 · 読み替え表 (a use with records only) · 設定 (版, 使うつなぎ先, 止める) · 履歴. つなぎ先: 概要 (on / off, 使っている業務)
   · 鍵と接続 · 読める人 (「このつなぎ先には要りません」 when `requiresReadScope` is false) · 履歴.
 - **「動くまでの準備」** (段4, owner decision D4; the approved mock): `admin/src/lib/setup-path.ts` (pure) turns the server's
   answers into rows — 業務の版・オン; 見られる人 (`todo` until chosen, though it runs); the connector's own rows (`connectorRows`, also its page's 「使えるまでの準備」): 入れる,

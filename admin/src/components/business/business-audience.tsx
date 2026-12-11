@@ -10,7 +10,7 @@ import { toast } from 'sonner'
 import { RadioCard } from '@/components/app/radio-card'
 import { ConfirmDialog } from '@/components/app/confirm-dialog'
 import { ErrorState, ListSkeleton } from '@/components/app/states'
-import { GroupsHint, OWNERS_ALWAYS_READ, ReaderPicker, readerLabel, type ReaderLookups } from '@/components/permissions/reader-picker'
+import { GroupsHint, ReaderPicker, readerLabel, type ReaderLookups } from '@/components/permissions/reader-picker'
 import { SettingsCard } from '@/components/plugins/detail-shell'
 import { explain } from '@/components/plugins/plugin-parts'
 import { Button } from '@/components/ui/button'
@@ -18,11 +18,10 @@ import { Callout } from '@/components/ui/callout'
 import { ApiError, companiesApi, departmentsApi, groupsApi, pluginsApi, type PluginAudiencePreview, type PluginAudienceSubject, type PluginAudienceView, type PluginListItem } from '@/lib/api'
 import { useCompany } from '@/lib/company-context'
 import { readerKey, sameReaders, type Reader, type ReadersDraft } from '@/lib/place-readers'
-import { shownPackage } from '@/lib/setup-path'
 import { useQuery } from '@/lib/use-query'
 
-/** A business that keeps records of its own has people who see them. */
-export const keepsRecords = (business: PluginListItem) => (shownPackage(business)?.types.length ?? 0) > 0
+/** A business that keeps records of its own, in any version: the ones an earlier version made stay after a change of version. */
+const keepsRecords = (business: PluginListItem) => business.versions.some((v) => v.types.length > 0)
 
 /** The key its choice is read under (null: nothing to choose yet). */
 export const audienceKey = (companyId: string, business: PluginListItem) =>
@@ -69,7 +68,7 @@ export function AudienceFields({ draft, lookups, onChange }: { draft: ReadersDra
     <div className="space-y-4 px-5 py-4">
       <div role="radiogroup" aria-label="見られる人" className="grid gap-2 sm:grid-cols-2">
         <RadioCard checked={draft?.mode === 'everyone'} onSelect={() => onChange({ mode: 'everyone', readers })}
-          label="全社" help="この会社のみんなが見られます" />
+          label="全社" help="この会社のみんなが見られます（置いてあるフォルダを見られない人は除きます）" />
         <RadioCard checked={draft?.mode === 'chosen'} onSelect={() => onChange({ mode: 'chosen', readers })}
           label="選んだ人だけ" help="選んだ部署・まとまり・人だけが見られます" />
       </div>
@@ -87,7 +86,7 @@ export function AudienceFields({ draft, lookups, onChange }: { draft: ReadersDra
           <GroupsHint companyId={companyId} />
         </div>
       )}
-      <p className="text-small text-muted-foreground">{OWNERS_ALWAYS_READ}</p>
+      <p className="text-small text-muted-foreground">オーナーと管理者は、選ばなくても見られます。</p>
     </div>
   )
 }
@@ -106,7 +105,8 @@ export function AudienceSection({ business, nameOf, onChanged }: {
   const { companyId } = useCompany()
   const audience = useQuery(audienceKey(companyId, business), () => pluginsApi.audience(companyId, business.id))
   const { lookups, error, reload } = useReaderLookups(true)
-  const failed = audience.error && !audience.data ? audience.error : error
+  // A re-read that failed is not shown as the choice in force.
+  const failed = audience.error ?? error
   if (failed) return <ErrorState error={failed} onRetry={() => { audience.reload(); reload() }} />
   if (!audience.data || !lookups) return <ListSkeleton rows={3} />
   return (
@@ -130,7 +130,8 @@ function AudienceCard({ pluginId, view, lookups, nameOf, onSaved, onStale }: {
     : r.subjectType === 'department' ? lookups.departments.some((d) => d.id === r.subjectId) : lookups.groups.some((g) => g.id === r.subjectId))
   const [draft, setDraft] = useState<ReadersDraft>(() => ({ ...saved, readers: saved.readers.filter(known) }))
   const [busy, setBusy] = useState(false)
-  const [widening, setWidening] = useState<PluginAudiencePreview | null>(null)
+  // What was previewed is what is saved: the fields may change meanwhile.
+  const [widening, setWidening] = useState<{ subjects: PluginAudienceSubject[]; preview: PluginAudiencePreview } | null>(null)
   // Nothing chosen yet: 「全社」 can be saved as it is (a choice made on purpose).
   const dirty = !view.chosen || !sameReaders(draft, saved)
 
@@ -138,17 +139,18 @@ function AudienceCard({ pluginId, view, lookups, nameOf, onSaved, onStale }: {
     toast.error('見られる人を保存できませんでした', { description: explain(err) })
     if (err instanceof ApiError && err.code === 'PLUGIN_AUDIENCE_CHANGED') onStale()
   }
-  const save = async () => {
-    const next = await pluginsApi.saveAudience(companyId, pluginId, subjectsOf(draft), view.revision)
+  const save = async (subjects: PluginAudienceSubject[]) => {
+    const next = await pluginsApi.saveAudience(companyId, pluginId, subjects, view.revision)
     toast.success('見られる人を保存しました')
     onSaved(next)
   }
   const ask = async () => {
+    const subjects = subjectsOf(draft)
     setBusy(true)
     try {
-      const preview = await pluginsApi.previewAudience(companyId, pluginId, subjectsOf(draft))
-      if (preview.gained.userIds.length > 0) setWidening(preview)
-      else await save()
+      const preview = await pluginsApi.previewAudience(companyId, pluginId, subjects)
+      if (preview.gained.userIds.length > 0) setWidening({ subjects, preview })
+      else await save(subjects)
     } catch (err) {
       refused(err)
     } finally {
@@ -182,15 +184,15 @@ function AudienceCard({ pluginId, view, lookups, nameOf, onSaved, onStale }: {
         onOpenChange={(open) => { if (!open) setWidening(null) }}
         title="見られる人を広げますか？"
         description={widening && <>
-          <p>新しく{widening.gained.userIds.length}人が、{widening.gained.records}件を見られるようになります。</p>
-          <p>{nameFold(widening.gained.userIds.map(nameOf))}</p>
-          {widening.cannotReadFolder.length > 0 && <CannotRead people={widening.cannotReadFolder} nameOf={nameOf} />}
+          <p>新しく{widening.preview.gained.userIds.length}人が、{widening.preview.gained.records}件を見られるようになります。</p>
+          <p>{nameFold(widening.preview.gained.userIds.map(nameOf))}</p>
+          {widening.preview.cannotReadFolder.length > 0 && <CannotRead people={widening.preview.cannotReadFolder} nameOf={nameOf} />}
         </>}
         confirmLabel="広げる"
         destructive={false}
         onConfirm={async () => {
           try {
-            await save()
+            if (widening) await save(widening.subjects)
           } catch (err) {
             refused(err)
             // Someone else's choice: the dialog's counts no longer hold.

@@ -27,7 +27,7 @@ const view = (over: Partial<PluginAudienceView> = {}): PluginAudienceView => ({ 
 const none = { records: 552, gained: { userIds: [], records: 0 }, cannotReadFolder: [] }
 
 type Reply = { status?: number; body: unknown }
-function stub(routes: Record<string, Reply | ((call: Call) => Reply)>, plugin = item) {
+function stub(routes: Record<string, Reply | ((call: Call) => Reply | Promise<Reply>)>, plugin = item) {
   const all = {
     ...companyRoutes(ownerCapabilities),
     [`GET ${base}/plugins`]: { body: ok({ plugins: [plugin] }) },
@@ -38,13 +38,13 @@ function stub(routes: Record<string, Reply | ((call: Call) => Reply)>, plugin = 
     [`GET ${base}/departments/d_sales/members`]: { body: ok({ members: [], canEdit: true }) },
     [`GET ${base}/plugins/sales/audience`]: { body: ok(view()) },
     ...routes,
-  } as Record<string, Reply | ((call: Call) => Reply)>
+  } as Record<string, Reply | ((call: Call) => Reply | Promise<Reply>)>
   const calls: Call[] = []
   vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
     const call: Call = { method: init?.method ?? 'GET', url: decodeURIComponent(String(input)), headers: {}, body: typeof init?.body === 'string' ? JSON.parse(init.body) : undefined }
     calls.push(call)
     const route = all[`${call.method} ${call.url}`]
-    const reply = !route ? { status: 404, body: { error: `no fixture for ${call.method} ${call.url}` } } : typeof route === 'function' ? route(call) : route
+    const reply = !route ? { status: 404, body: { error: `no fixture for ${call.method} ${call.url}` } } : typeof route === 'function' ? await route(call) : route
     return new Response(JSON.stringify(reply.body), { status: reply.status ?? 200, headers: { 'Content-Type': 'application/json' } })
   }))
   return calls
@@ -98,6 +98,44 @@ describe('見られる人', () => {
     expect(puts(calls)).toHaveLength(0)
     await userEvent.click(within(dialog).getByRole('button', { name: '広げる' }))
     await waitFor(() => expect(puts(calls)[0]?.body).toEqual({ subjects: [{ type: 'everyone', id: '' }], revision: 3 }))
+  })
+
+  it('what was previewed is what is saved, though the fields changed while the answer was awaited', async () => {
+    let answer = () => {}
+    const calls = stub({
+      [`GET ${base}/plugins/sales/audience`]: { body: ok(view({ chosen: true, revision: 1, subjects: [{ type: 'group', id: 'g1' }] })) },
+      [`POST ${base}/plugins/sales/audience/preview`]: () => new Promise<Reply>((resolve) => { answer = () => resolve({ body: ok({ ...none, gained: { userIds: ['u_member'], records: 1 } }) }) }),
+      [`PUT ${base}/plugins/sales/audience`]: { body: ok(view({ chosen: true, revision: 2 })) },
+    })
+    open()
+    await userEvent.click(await screen.findByRole('option', { name: /田中 太郎/ }))
+    await userEvent.click(screen.getByRole('button', { name: '保存' }))
+    await userEvent.click(screen.getByRole('radio', { name: /全社/ }))
+    answer()
+    await userEvent.click(await screen.findByRole('button', { name: '広げる' }))
+    await waitFor(() => expect(puts(calls)[0]?.body).toMatchObject({ subjects: [{ type: 'group', id: 'g1' }, { type: 'user', id: 'u_member' }] }))
+  })
+
+  it('a choice that cannot be read again after a conflict is not shown as the one in force', async () => {
+    let reads = 0
+    stub({
+      [`GET ${base}/plugins/sales/audience`]: () => (reads++ === 0 ? { body: ok(view()) } : { status: 500, body: { error: 'x' } }),
+      [`POST ${base}/plugins/sales/audience/preview`]: { body: ok(none) },
+      [`PUT ${base}/plugins/sales/audience`]: { status: 409, body: { error: 'x', code: 'PLUGIN_AUDIENCE_CHANGED' } },
+    })
+    open()
+    await userEvent.click(await screen.findByRole('button', { name: '保存' }))
+    expect(await screen.findByText('読み込めませんでした')).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: '保存' })).toBeNull()
+  })
+
+  it('the version being started decides whether the choice is asked', async () => {
+    const older = { ...item.versions[0], version: '0.9.0' }
+    stub({ [`GET ${base}/plugins/sales`]: { status: 500, body: { error: 'x' } } }, { ...item, versions: [older, { ...item.versions[0], types: [] }], install: null })
+    renderInCompany(<BusinessDetailPage pluginId="sales" />)
+    expect(await screen.findByRole('button', { name: '使い始める' })).toBeEnabled()
+    await userEvent.selectOptions(screen.getByRole('combobox', { name: '版' }), '0.9.0')
+    expect(screen.getByRole('button', { name: '使い始める' })).toBeDisabled()
   })
 
   it('names who still does not see them because of the folder', async () => {
