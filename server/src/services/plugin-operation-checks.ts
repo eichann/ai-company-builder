@@ -224,11 +224,12 @@ export function createOperationChecks(deps: Pick<PluginOperationDeps, 'companyDa
    * The checks right before a send (the connector repeats them after any
    * wait): the plugin still runs on the same connection, the records switch,
    * the member still belongs (and may still do it), the AI is not stopped,
-   * the policy still allows it (`policyOk`).
+   * the policy still allows it (`policyOk`), and they still see the record
+   * — or would see the one this makes (`makesRecord`).
    */
   function precheckFor(
     member: Member, actor: Pick<OperationActor, 'kind' | 'source'>, plugin: ActivePlugin, who: string[], recordId: string | null, place: string,
-    policyOk: (now: ActivePlugin) => boolean,
+    policyOk: (now: ActivePlugin) => boolean, makesRecord = false,
   ) {
     return async (): Promise<string | null> => {
       const now = await plugins.active(member.companyId, plugin.pluginId)
@@ -240,6 +241,8 @@ export function createOperationChecks(deps: Pick<PluginOperationDeps, 'companyDa
       if (actor.kind === 'ai' && deps.aiStopped(member.companyId)) return 'ai-stopped'
       const values = recordId ? valuesOf(member.companyId, recordId).fields : {}
       if (!mayRunAt({ ...member, role }, actor, who, values, place, { pluginId: plugin.pluginId, recordId })) return 'not-allowed'
+      const asNow = { ...member, role }
+      if (recordId !== null ? !readable(asNow, recordId) : makesRecord && !newRecordReadable(asNow, plugin.pluginId, place)) return 'not-allowed'
       if (!policyOk(now.plugin)) return 'policy-changed'
       return null
     }

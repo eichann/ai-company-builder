@@ -240,6 +240,7 @@ describe('choosing', () => {
     const meeting = make({ type: 'meeting', title: '打ち合わせ', folder: '営業部', state: 'received', fields: { assignee: 'pa-member', external_count: 1 }, links: { bundle: [deal] } })
     const task = make({ type: 'task', title: '提案書を作る', folder: '営業部', fields: { assignee: 'pa-member' }, links: { bundle: [deal] } })
     const mine = make({ type: 'task', title: '自分だけのメモ', personalOwner: 'pa-member', fields: { assignee: 'pa-member' }, links: { bundle: [deal] } })
+    const secret = make({ type: 'decision', title: '自分だけの決めごと', personalOwner: 'pa-member', links: { bundle: [deal] }, fields: {} })
     const before = linked()
     const records = get().records
     expect(records).toBeGreaterThanOrEqual(before.length + 4)
@@ -256,9 +257,13 @@ describe('choosing', () => {
       expect([await reads('pa-member', r), await reads('pa-boss2', r), await reads('pa-admin', r, 'admin')], r).toEqual([true, false, true])
     }
     expect(await reads('pa-boss2', meeting)).toBe(true)
+    // Someone's own decision is in it too, and no owner or admin is told it exists (a count).
+    expect(audienceOf(secret)).toBe(id)
+    db.prepare("UPDATE records SET removed_at = ? WHERE id = ?").run(ts(), secret)
+    expect(get().records).toBe(records)
     const [history] = db.prepare("SELECT * FROM permission_history WHERE company_id = ? AND action = 'plugin-audience' ORDER BY rowid DESC").all(CO) as Json[]
     expect(history.by_user).toBe('pa-owner')
-    expect(JSON.parse(history.detail)).toEqual({ pluginId: P, before: null, after: people('pa-member', 'pa-boss'), records })
+    expect(JSON.parse(history.detail)).toEqual({ pluginId: P, before: null, after: people('pa-member', 'pa-boss') })
   })
 
   it('all or nothing: a failure half way leaves the choice, the records and the histories as they were', () => {
@@ -419,6 +424,52 @@ describe('what is written afterwards', () => {
     const r = await person('pa-owner', 'POST', `/${approval.id}/approve`, { hash: approval.hash, reason: '進めてよい' })
     expect([r.status >= 400, posts() - n]).toEqual([true, 0])
     expect((await asksNewDeal('pa-member', '中の人の案件')).status).toBe(202)
+  })
+})
+
+describe('taken out while the outside system is awaited', () => {
+  /** Run `ask`; its first request to the outside system waits until `change` is done. */
+  async function during(ask: () => Promise<Json>, change: () => void) {
+    const release = fake.faults.holdRequests()
+    const running = ask()
+    await new Promise(r => setTimeout(r, 300))
+    change()
+    release()
+    return running
+  }
+  const sent = () => fake.requests.filter(r => (r.method === 'POST' && /\/deals$/.test(r.path)) || r.method === 'PATCH').length
+
+  it('no new deal is made and no deal changed for them', async () => {
+    const asked = (await asksNewDeal('pa-boss2', '待つ間に外れる案件')).body.data.approval
+    expect(save(people('pa-member', 'pa-boss2')).ok).toBe(true)
+    let n = sent()
+    // The approval's own checks pass; the choice lands while its first request waits.
+    const made = await during(() => person('pa-owner', 'POST', `/${asked.id}/approve`, { hash: asked.hash, reason: '進めてよい' }), () => expect(save(people('pa-member')).ok).toBe(true))
+    expect([made.status >= 400, sent() - n]).toEqual([true, 0])
+
+    expect(save(people('pa-member', 'pa-boss')).ok).toBe(true)
+    const deal = dealNow('1000000002')
+    const change = (next_step: string) => services.pluginOperations.run(as('pa-boss'), { kind: 'human' }, P, deal, 'update_deal', {
+      expectedVersion: (db.prepare('SELECT version FROM record_state WHERE company_id = ? AND record_id = ?').get(CO, deal) as Json).version, fields: { next_step }, note: '確認',
+    })
+    n = sent()
+    const inside = await change('中にいる間の変更')
+    expect([inside.ok, sent() - n], JSON.stringify(inside)).toEqual([true, 1])
+    n = sent()
+    const changed = await during(() => change('外れた人の変更'), () => expect(save(people('pa-member')).ok).toBe(true))
+    expect([changed.ok, sent() - n]).toEqual([false, 0])
+  })
+})
+
+describe('the company deleted', () => {
+  it('its choice goes with it', () => {
+    expect(save(people('pa-member')).ok).toBe(true)
+    class Back extends Error {}
+    expect(() => db.transaction(() => {
+      db.prepare('DELETE FROM companies WHERE id = ?').run(CO)
+      expect(db.prepare('SELECT COUNT(*) n FROM plugin_audiences').get()).toEqual({ n: 0 })
+      throw new Back()
+    })()).toThrow(Back)
   })
 })
 

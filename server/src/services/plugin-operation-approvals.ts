@@ -70,7 +70,7 @@ export function createOperationApprovals(
         const policy = createPolicy(plugin, operation, op)
         if (policy === 'off') return operationOff()
         if (policy !== 'prior') return conflict('この操作は承認なしで動きます', 'APPROVAL_NOT_NEEDED')
-        const precheck = precheckFor(member, actor, plugin, op.who, null, place, () => true)
+        const precheck = precheckFor(member, actor, plugin, op.who, null, place, () => true, true)
         const account = await importer.verifyAccount(member.companyId, plugin, precheck)
         if (!account.ok) return conflict(words(member.companyId, pluginId).accountUnconfirmable, 'ACCOUNT_CHANGED', { reason: account.reason })
         return ok({
@@ -201,7 +201,7 @@ export function createOperationApprovals(
         const place = plugin.mapping.objects[op.object]?.visibleToFolder ?? ''
         if (!checks.newRecordReadable(member, plugin.pluginId, place) || !checks.mayRunAt(member, actor, op.who, {}, place, { pluginId: plugin.pluginId, recordId: null })) return refuse('forbidden', 'お願いした人には、もうこの操作をする権限がありません', { code: 'NOT_ALLOWED' })
         if (createPolicy(plugin, operation, op) === 'off') return operationOff()
-        const precheck = precheckFor(member, actor, plugin, op.who, null, place, p => createPolicy(p, operation, op) !== 'off')
+        const precheck = precheckFor(member, actor, plugin, op.who, null, place, p => createPolicy(p, operation, op) !== 'off', true)
         const asked = { title: payload.create.title, ...stripTitle(externalToAcb({ manifest: plugin.manifest, types: plugin.types }, plugin.mapping, op.object, payload.create.properties).values) }
         const sent = await sending.sendNewRecord(member, actor, plugin, operation, op, { fields: asked, properties: payload.create.properties }, precheck, { ...decided, approvedBy: approver.userId }, payload.accountId)
         return sent.ok ? (sent.value.operation ? ok(sent.value.operation) : refuse('conflict', words(companyId, payload.plugin.id).notSent, { code: 'WRITE_FAILED' })) : sent

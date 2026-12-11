@@ -216,7 +216,7 @@ export function createPluginOperationService(deps: PluginOperationDeps) {
       if (policy === 'off') return operationOff()
       if (policy !== 'auto') return (await approvalStepRefusal(member, actor, pluginId)) ?? approvalRequired()
       // Not reached while createPolicy holds (a create of a record is never auto); kept as the one send path.
-      const precheck = precheckFor(member, actor, plugin, op.who, null, place, p => createPolicy(p, operation, op) === 'auto')
+      const precheck = precheckFor(member, actor, plugin, op.who, null, place, p => createPolicy(p, operation, op) === 'auto', true)
       return sendNewRecord(member, actor, plugin, operation, op, input, precheck, { note: noted.note, approvedBy: null })
     },
 

@@ -113,7 +113,7 @@ export const pluginSchema = `
     -- (record_audiences, records.md "Audiences") an owner / admin chose. No row = none chosen: its records
     -- carry none. Chosen once; later only who the audience names changes (the trigger).
     CREATE TABLE IF NOT EXISTS plugin_audiences (
-      company_id TEXT NOT NULL,
+      company_id TEXT NOT NULL REFERENCES companies(id) ON DELETE CASCADE,
       plugin_id TEXT NOT NULL,
       audience_id TEXT NOT NULL,
       revision INTEGER NOT NULL,

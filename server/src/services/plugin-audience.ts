@@ -111,13 +111,19 @@ export function createPluginAudienceService(deps: PluginAudienceDeps) {
   const foldersOf = (handle: CompanyData, pluginId: string, mapped: string[]) =>
     [...new Set([...mapped, ...handle.records.byIds(handle.plugins.linkedRecordIds(pluginId)).flatMap(r => (r.folder ? [r.folder] : []))])].sort()
 
-  function view(handle: CompanyData, pluginId: string, mapped: string[]): PluginAudienceView {
+  /** The records it decides that the asker may read: an owner-only or members-only one is not counted for anyone else. */
+  function recordsFor(member: Member, handle: CompanyData, pluginId: string) {
+    const reader = recordReader(member, handle.scopes.listWithRules())
+    return handle.records.byIds(recordIdsOf(handle, pluginId)).filter(r => reader.record(r))
+  }
+
+  function view(member: Member, handle: CompanyData, pluginId: string, mapped: string[]): PluginAudienceView {
     const chosen = handle.plugins.audience(pluginId)
     const audience = pluginAudience(handle, pluginId)
     return {
       chosen: chosen !== null, revision: chosen?.revision ?? 0,
       subjects: (audience?.subjects ?? []).map(({ type, id }) => ({ type, id })),
-      records: handle.records.byIds(recordIdsOf(handle, pluginId)).length,
+      records: recordsFor(member, handle, pluginId).length,
       cannotReadFolder: audience ? cannotReadFolder(handle, audience, foldersOf(handle, pluginId, mapped)) : [],
     }
   }
@@ -135,7 +141,7 @@ export function createPluginAudienceService(deps: PluginAudienceDeps) {
     /** GET /plugins/:pluginId/audience */
     get(member: Member, pluginId: string): Outcome<PluginAudienceView> {
       const o = open(member, pluginId)
-      return o.ok ? ok(view(o.value.handle, pluginId, o.value.folders)) : o
+      return o.ok ? ok(view(member, o.value.handle, pluginId, o.value.folders)) : o
     },
 
     /** POST /plugins/:pluginId/audience/preview { subjects } — what saving it would do; changes nothing. */
@@ -147,7 +153,7 @@ export function createPluginAudienceService(deps: PluginAudienceDeps) {
       if (!subjects.ok) return subjects
       const id = handle.plugins.audience(pluginId)?.audienceId ?? ''
       const audience = handle.records.resolveAudience(id, subjects.value)
-      const rows = handle.records.byIds(recordIdsOf(handle, pluginId))
+      const rows = recordsFor(member, handle, pluginId)
       if (rows.some(r => r.audience !== null && r.audience.id !== id)) return refuse('conflict', OTHER_AUDIENCE.error, { code: OTHER_AUDIENCE.code })
       // Records read by the same rules are asked about once: hundreds share one folder.
       const places = new Map<string, { row: RecordAccessRow; count: number }>()
@@ -193,14 +199,14 @@ export function createPluginAudienceService(deps: PluginAudienceDeps) {
         handle.plugins.saveAudience(pluginId, { audienceId, revision: (was?.revision ?? 0) + 1 }, at, member.userId)
         // Every record of it, each time: what an older build wrote without one is taken in too.
         for (const id of marked) handle.records.giveAudience(id, audienceId, null)
-        const detail = { pluginId, before, after: subjects.value, records: marked.length }
+        const detail = { pluginId, before, after: subjects.value }
         handle.permissionHistory.append({ action: 'plugin-audience', detail, at, byUser: member.userId })
         handle.plugins.addHistory({ id: ids.newId(), pluginId, action: 'audience', at, by: member.userId, change: JSON.stringify({ before, after: subjects.value }) })
         return ok(null)
       })
       if (!saved.ok) return saved
       deps.changed(member.companyId)
-      return ok(view(handle, pluginId, folders))
+      return ok(view(member, handle, pluginId, folders))
     },
   }
 }

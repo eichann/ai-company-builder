@@ -1613,6 +1613,10 @@ mixed (at least one). **Until someone chooses** (no `plugin_audiences` row) noth
 - **What is written later** takes it at the write: `pluginAudience` asked in the writer's own transaction (`plugin-import` `applyOne`,
   `settleCreated`; the approval request of a new record), so a choice made while an outside answer is awaited is never missed.
 - **Making a record needs its folder and the audience** (`newRecordReadable`: the request, and again when approved).
+  Asked again right before each send (`precheckFor`, `makesRecord`): whoever was taken out meanwhile sends nothing.
+- Counts are of records the asker may read (not someone's owner-only 決めたこと, for an admin either).
+- What was made from its records keeps its place: the audience narrows it, no wider than it already was, and its sources' folder
+  is not added afterwards (a new one is refused such a place: `combinedRules`).
 - It holds while the plugin is off or stopped, and can be changed then.
 - Routes (owner / admin; 403, unknown 404, a connector 409 `NOT_A_BUSINESS`): `GET` / `PUT …/plugins/:id/audience`,
   `POST …/audience/preview` (who would newly see how many; changes nothing). `cannotReadFolder`: whom it names who still see

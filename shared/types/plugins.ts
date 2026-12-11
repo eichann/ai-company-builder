@@ -471,7 +471,7 @@ export interface PluginAudienceView {
   revision: number
   /** Empty although chosen: what it named is gone, owners and admins alone see them. */
   subjects: PluginAudienceSubject[]
-  /** The records it decides: the plugin's, and what was made from them. */
+  /** The records it decides that the asker may read: the plugin's, and what was made from them. */
   records: number
   /** People it names who still do not see the records, as they cannot read these folders. Never owners or admins. */
   cannotReadFolder: Array<{ userId: string; folders: string[] }>
