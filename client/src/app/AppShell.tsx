@@ -773,6 +773,8 @@ export function AppShell({ bottomPanel, inboxNewsSince }: AppShellProps = {}) {
     const onInboxPlace = !!inbox?.places.some(p => p.destination.id === leftTab)
     if (next === 'classic' && onInboxPlace) { setLeftTab('files'); setBottomOpen(true) }
     if (next === 'destinations' && bottomOpen && inbox) { showLeftTab(inbox.places[0].destination.id); setBottomOpen(false) }
+    // Back on とまり's place, a chat hidden in the classic frame is shown again (it stays on the right afterwards).
+    if (next === 'destinations' && leftTab === TOMARI_DESTINATION_ID) setPaneShown('chat', true)
     writeFrameChoice(localStore(), next)
     setFrame(next)
   }
