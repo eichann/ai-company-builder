@@ -124,6 +124,9 @@ const LATER_TABLES = [
   'record_audience_subjects',
   // plugins.md "Who sees its records": the audience a company chose for a business plugin.
   'plugin_audiences',
+  // tasks.md "Each member's record switches".
+  'company_record_switches',
+  'member_record_switches',
 ]
 /** Indexes later builds add on a table that was there before. */
 const LATER_INDEXES = [
