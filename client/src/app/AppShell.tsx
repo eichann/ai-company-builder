@@ -157,7 +157,10 @@ const NO_BUSY = () => {}
 const LIVE_CONSULTATIONS = { subscribe: subscribeConsultationStatuses, get: consultationStatusOfConversation }
 
 // The first registered panel opens when nothing (or an id no panel has) is remembered.
-const DEFAULT_LEFT_PANEL = 'skills'
+// A member's first start in a company opens とまり; where とまり is not shown, FALLBACK_LEFT_PANEL.
+const TOMARI_DESTINATION_ID = 'tomari'
+const DEFAULT_LEFT_PANEL = TOMARI_DESTINATION_ID
+const FALLBACK_LEFT_PANEL = 'skills'
 
 interface AppShellProps {
   /** What the bottom panel shows (the inbox, I1, hands it in); without it there is no panel, button or ⌘J. */
@@ -212,7 +215,7 @@ export function AppShell({ bottomPanel, inboxNewsSince }: AppShellProps = {}) {
     useDepartmentAvailability(syncedRoot, departments, selectedDept, isCompanyWide, sparseCheckout)
 
   // Open tabs (files and records side by side), the active one and the left tab, saved per company.
-  // Set while a wide left tab (Skill…) covers the middle. The daily tidy hears when a company's tabs are restored (set below).
+  // Set while the chosen place (a wide left tab, とまり) covers the middle. The daily tidy hears when a company's tabs are restored (set below).
   const middleHidden = useRef(false)
   const tabsRestored = useRef<(companyId: string, tabs: RestoredTabs) => void>(() => {})
   const onTabsRestored = useCallback((companyId: string, tabs: RestoredTabs) => tabsRestored.current(companyId, tabs), [])
@@ -250,8 +253,10 @@ export function AppShell({ bottomPanel, inboxNewsSince }: AppShellProps = {}) {
   // Which panes the member hid, the left column and the chat (not saved: every pane shows at the next start).
   const [hidden, setHidden] = useState<ReadonlySet<string>>(() => new Set())
   const setPaneShown = useCallback((paneId: string, shown?: boolean) => setHidden(h => withPaneShown(h, paneId, shown)), [])
-  const toggleChat = useCallback(() => setPaneShown('chat'), [setPaneShown])
-  const toggleLeft = useCallback(() => setPaneShown('fileTree'), [setPaneShown])
+  // Set while the consultation fills the screen (とまり's place): no column is hidden or shown then.
+  const chatFills = useRef(false)
+  const toggleChat = useCallback(() => { if (!chatFills.current) setPaneShown('chat') }, [setPaneShown])
+  const toggleLeft = useCallback(() => { if (!chatFills.current) setPaneShown('fileTree') }, [setPaneShown])
   // A left tab asked for (⌘⇧F, 今日のフォルダ, 「あなたの番」, a folder link) shows the column too, even when it is already the chosen tab.
   const showLeftTab = useCallback((id: string) => { setLeftTab(id); setPaneShown('fileTree', true) }, [setLeftTab, setPaneShown])
 
@@ -629,9 +634,12 @@ export function AppShell({ bottomPanel, inboxNewsSince }: AppShellProps = {}) {
   const departmentNames = useMemo(() => Object.fromEntries(departments.map(d => [d.folder, d.name])), [departments])
   const myTurnIds = (taskList.data?.items ?? []).filter(i => i.turn === 'mine' || i.turn === 'acceptance').map(i => i.id)
   // Opening the やること tab, or leaving it, means the member has seen what is in it.
+  const tomariConversation = useRef<string | null>(null)
   const selectLeftTab = (id: string) => {
     if (id === 'tasks' || leftTab === 'tasks') seenTasks.markSeen(myTurnIds)
     showLeftTab(id)
+    // とまり's place: its conversation in front, also when another one was chosen there; it stays on the right afterwards.
+    if (id === TOMARI_DESTINATION_ID && tomariConversation.current) openConsultation(tomariConversation.current)
   }
   const openTasks = () => { if (tasksShown) selectLeftTab('tasks'); else if (pressShown) selectLeftTab('press') }
   // The inbox (features/inbox): あなた待ち and 新着 from what main already read and the meetings; its approval and mail
@@ -668,6 +676,12 @@ export function AppShell({ bottomPanel, inboxNewsSince }: AppShellProps = {}) {
     companyRoot: rootPath,
     openFile: absPath => openTab(absPath),
   })
+  tomariConversation.current = tomari.pinned?.conversationId ?? null
+  // とまり's place, remembered or the first start's: until main offers とまり (and in the classic frame, which has no such
+  // place) the fallback shows; refused, it is the place from now on, so とまり shown later never takes the screen by itself.
+  const tomariPlace = frame === 'destinations' && !!tomari.pinned
+  const selectedPlace = leftTab === TOMARI_DESTINATION_ID && !tomariPlace ? FALLBACK_LEFT_PANEL : leftTab
+  if (frame === 'destinations' && tomari.refused && selectedPlace !== leftTab) setLeftTab(selectedPlace)
   // 気づき (features/insights): its panel at the top of 受け箱 in either frame. A press only opens — a consultation the way a
   // task card starts one. Its title is read again at the press with the member's session (the server decides what they
   // read now, never a title kept from before); a record that cannot be read opens its card, which says why.
@@ -868,6 +882,7 @@ export function AppShell({ bottomPanel, inboxNewsSince }: AppShellProps = {}) {
         notDownloaded={sparseCheckout.enabled ? sparseCheckout.excludedPaths : undefined}
         onOpenFile={(path, line) => { if (line !== undefined) setGotoLine({ path, line }); openTab(path) }} />,
     }),
+    leftPanel(tomari.destination, { visible: tomariPlace, render: () => null }),
     // 受け箱 and 連絡: the destination frame's only (the classic frame keeps the bottom panel).
     ...(inbox?.places ?? []).map(place => (decide.placeFor && place.destination.id === INBOX_DESTINATION_ID
       ? { ...place, ...decide.placeFor({ title: place.destination.title(), mark: place.mark, render: place.render, top: place.top }) } : place)).map(place => leftPanel(place.destination, {
@@ -875,8 +890,10 @@ export function AppShell({ bottomPanel, inboxNewsSince }: AppShellProps = {}) {
     })),
     ...plugins.tabs,
   ])
-  const shownLeft = leftPanels.find(p => p.id === resolveLeftPanel(leftTab, leftPanels))
-  middleHidden.current = shownLeft?.kind === 'wide'
+  const shownLeft = leftPanels.find(p => p.id === resolveLeftPanel(selectedPlace, leftPanels))
+  const chatFull = shownLeft?.kind === 'chat'
+  middleHidden.current = shownLeft?.kind === 'wide' || chatFull
+  chatFills.current = chatFull
 
   // Pane sizes as a split tree, saved per company and fitted to the window for the panes on
   // screen (layoutTree.ts); a wide left tab covers the middle, unless the left column is hidden.
@@ -892,7 +909,9 @@ export function AppShell({ bottomPanel, inboxNewsSince }: AppShellProps = {}) {
     frame === 'destinations' ? DESTINATION_LAYOUT_STORAGE : CLASSIC_LAYOUT_STORAGE, consultationListOpen(listChoice, 'beside'))
   const listPlacement = split.asideFits ? 'beside' as const : 'over' as const
   if (listChoice && listChoice.placement !== listPlacement) setListChoice(null)
-  const consultationList: ConsultationListView | undefined = frame === 'destinations' ? {
+  // Filling the screen, the list is beside the conversation at any window width, its open state its own.
+  const [fullListOpen, setFullListOpen] = useState(true)
+  const consultationList: ConsultationListView | undefined = chatFull ? { placement: 'beside', open: fullListOpen, onOpenChange: setFullListOpen } : frame === 'destinations' ? {
     placement: listPlacement,
     open: consultationListOpen(listChoice, listPlacement),
     onOpenChange: open => setListChoice({ placement: listPlacement, open }),
@@ -935,7 +954,7 @@ export function AppShell({ bottomPanel, inboxNewsSince }: AppShellProps = {}) {
       frameSwitch={{ ...frameSwitch(frame), onSwitch: chooseFrame }}
       newInboxSwitch={decide.menu}
       layoutControls={<LayoutControls leftShown={!hidden.has('fileTree')} chatShown={!hidden.has('chat')}
-        onToggleLeft={toggleLeft} onToggleChat={toggleChat} />}
+        onToggleLeft={toggleLeft} onToggleChat={toggleChat} fixed={chatFull} />}
       inbox={inbox?.titleBarButton}
     />
   )
@@ -997,6 +1016,7 @@ export function AppShell({ bottomPanel, inboxNewsSince }: AppShellProps = {}) {
       ownDepartments={ownDepartments}
       consultationList={paneId === 'chat' ? consultationList : undefined}
       pinned={paneId === 'chat' ? tomari.pinned : undefined}
+      full={paneId === 'chat' && chatFull}
     />
   )
   // The consultation and the open tabs stay mounted when the member switches frames: a reply being written
@@ -1012,7 +1032,7 @@ export function AppShell({ bottomPanel, inboxNewsSince }: AppShellProps = {}) {
       {tomari.calls?.strip}
     </>,
     departments: departmentBar,
-    places: { panels: leftPanels, selectedId: leftTab, onSelect: selectLeftTab },
+    places: { panels: leftPanels, selectedId: selectedPlace, onSelect: selectLeftTab },
     openTabs: keptTabs.place('h-full'),
     renderChat: paneId => paneId === 'chat' ? keptChat.place('h-full') : chatPane(paneId),
     inbox: panel,
@@ -1096,7 +1116,7 @@ export function AppShell({ bottomPanel, inboxNewsSince }: AppShellProps = {}) {
   return (
     <>
       {frame === 'destinations' ? (
-        <DestinationFrame parts={parts} split={split} hidden={hidden} leftWide={shownLeft?.kind === 'wide'} onToggleChat={toggleChat} />
+        <DestinationFrame parts={parts} split={split} hidden={hidden} leftWide={shownLeft?.kind === 'wide'} chatFull={chatFull} onToggleChat={toggleChat} />
       ) : (
         <ClassicFrame parts={parts} split={split} hidden={hidden} leftWide={shownLeft?.kind === 'wide'} middleShown={middleShown}
           bottomOpen={bottomOpen} onCloseBottom={() => setBottomOpen(false)} onToggleLeft={toggleLeft} onToggleChat={toggleChat} />

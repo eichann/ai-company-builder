@@ -9,8 +9,11 @@ export interface Destination {
   title: () => string
   /** One of the app's icons (a plugin names one; it ships no React of its own). */
   icon: Icon
-  /** 'list': a narrow column beside the open files and records; 'wide': covers them (they stay mounted). */
-  kind: 'list' | 'wide'
+  /**
+   * 'list': a narrow column beside the open files and records; 'wide': covers them (they stay mounted);
+   * 'chat': nothing of its own — the consultation fills the screen over both (they stay mounted).
+   */
+  kind: 'list' | 'wide' | 'chat'
   /**
    * 'always': mounted from the start; 'once-opened': mounted the first time it
    * is shown. Either way it then stays mounted, hidden, to keep its state.
