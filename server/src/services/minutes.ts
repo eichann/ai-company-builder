@@ -93,6 +93,8 @@ export interface MinutesServiceDeps {
    * Absent → on.
    */
   projectsOn?: (companyId: string) => boolean
+  /** The kinds of record never suggested to the member (a business plugin they do not use); absent = none. */
+  typesNotSuggested?: (member: Member) => ReadonlySet<string>
   writer: ServiceRecordWriter
   /** The core role 会議の記録を読む, routed to the company's connector (connector-roles.md). */
   meetings: MeetingRecordsReader
@@ -340,6 +342,12 @@ export function createMinutesService(deps: MinutesServiceDeps) {
     return out
   }
 
+  /** The kinds of まとまり suggested to the member: what they choose themselves may be any they read. */
+  function suggestedKinds(handle: CompanyData, member: Member): Map<string, TypeDefinition> {
+    const not = deps.typesNotSuggested?.(member)
+    return new Map([...typesImplementing(handle, 'bundle')].filter(([type]) => !not?.has(type)))
+  }
+
   /**
    * Unfinished まとまり (any type implementing `bundle`) the meeting may be about,
    * readable by `reader` — mechanical: outside domains ↔ the `domain` of a 相手
@@ -355,9 +363,8 @@ export function createMinutesService(deps: MinutesServiceDeps) {
     }
   }
 
-  function bundleCandidates(handle: CompanyData, reader: RecordReader, externalDomains: string[], title: string): RecordRow[] {
+  function bundleCandidates(handle: CompanyData, bundles: Map<string, TypeDefinition>, reader: RecordReader, externalDomains: string[], title: string): RecordRow[] {
     const records = handle.records
-    const bundles = typesImplementing(handle, 'bundle')
     if (bundles.size === 0) return []
     const old = new Set(handle.plugins.oldConnectionRecordIds())
     const open = (rows: RecordRow[]) => {
@@ -465,12 +472,11 @@ export function createMinutesService(deps: MinutesServiceDeps) {
    * member reads, or null (none, two or more, or a 相手 the member does not read). Never linked
    * without the person's click.
    */
-  function suggestedBundle(handle: CompanyData, reader: RecordReader, meetingId: string): MeetingBundleQuestion['suggested'] {
+  function suggestedBundle(handle: CompanyData, bundles: Map<string, TypeDefinition>, reader: RecordReader, meetingId: string): MeetingBundleQuestion['suggested'] {
     const records = handle.records
     const cp = records.linksFrom([meetingId]).find(l => l.name === 'counterpart' && l.targetId)
     const cpRow = cp ? records.byIds([cp.targetId as string]).find(r => r.removedAt === null && reader.record(r)) : undefined
     if (!cpRow) return null
-    const bundles = typesImplementing(handle, 'bundle')
     const old = new Set(handle.plugins.oldConnectionRecordIds())
     const rows = records.byIds([...new Set(records.linksTo([cpRow.id]).map(l => l.sourceId))])
     const states = new Map(records.states(rows.map(r => r.id)).map(s => [s.recordId, s.state]))
@@ -1149,7 +1155,7 @@ export function createMinutesService(deps: MinutesServiceDeps) {
         ? [...new Set(event.attendees.filter(a => isExternalAddress(a.email, [domain])).map(a => emailDomain(a.email)))]
         : []
       const types = currentTypes(records)
-      const candidates = bundle ? [] : bundleCandidates(handle, reader, externalDomains, row.title)
+      const candidates = bundle ? [] : bundleCandidates(handle, suggestedKinds(handle, member), reader, externalDomains, row.title)
         .map(r => ({ id: r.id, title: r.title, typeLabel: types.get(r.type)?.definition.label ?? r.type }))
       return ok({
         recordId: row.id,
@@ -1244,7 +1250,7 @@ export function createMinutesService(deps: MinutesServiceDeps) {
       const reader = recordReader(member, handle.scopes.listWithRules())
       // プロジェクト off (「使う機能」): the core's kind is no choice; a business plugin's kind still is.
       const projectsOn = deps.projectsOn?.(member.companyId) ?? true
-      const bundleTypes = [...typesImplementing(handle, 'bundle').keys()].filter(t => projectsOn || t !== CORE_BUNDLE_TYPE)
+      const bundleTypes = [...suggestedKinds(handle, member).keys()].filter(t => projectsOn || t !== CORE_BUNDLE_TYPE)
       if (bundleTypes.length === 0 || !readsAny(records, reader, bundleTypes)) return ok({ days, questions: [] })
       const since = new Date(deps.clock.nowMs() - days * 86_400_000).toISOString()
       const rows = records.candidates({
@@ -1267,7 +1273,7 @@ export function createMinutesService(deps: MinutesServiceDeps) {
         questions.push({
           recordId: row.id, title: row.title, version: now.version,
           meetingAt: typeof now.fields.meeting_at === 'string' ? now.fields.meeting_at : null,
-          readAt, group: bundleGroup(handle, reader, row, now.fields), suggested: suggestedBundle(handle, reader, row.id),
+          readAt, group: bundleGroup(handle, reader, row, now.fields), suggested: suggestedBundle(handle, suggestedKinds(handle, member), reader, row.id),
         })
       }
       questions.sort((a, b) => (b.readAt < a.readAt ? -1 : b.readAt > a.readAt ? 1 : 0))
@@ -1287,7 +1293,7 @@ export function createMinutesService(deps: MinutesServiceDeps) {
       return ok({
         recordId: row.id, title: row.title, version: now.version, canChoose,
         noBundle: noBundleChosen(handle, row.id),
-        suggested: canChoose ? suggestedBundle(handle, reader, row.id) : null,
+        suggested: canChoose ? suggestedBundle(handle, suggestedKinds(handle, member), reader, row.id) : null,
       })
     },
 

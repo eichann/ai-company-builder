@@ -182,6 +182,15 @@ export function sqlitePluginRepository(conn: Database.Database, companyId: strin
         ON CONFLICT(company_id, plugin_id) DO UPDATE SET audience_id = excluded.audience_id, revision = excluded.revision, record_types = excluded.record_types, set_at = excluded.set_at, set_by = excluded.set_by`)
         .run(companyId, pluginId, row.audienceId, row.revision, JSON.stringify(row.types), at, by)
     },
+    users(pluginId) {
+      const r = conn.prepare('SELECT subjects, revision FROM plugin_users WHERE company_id = ? AND plugin_id = ?').get(companyId, pluginId) as { subjects: string | null; revision: number } | undefined
+      return r ? { subjects: r.subjects === null ? null : JSON.parse(r.subjects), revision: r.revision } : null
+    },
+    saveUsers(pluginId, row, at, by) {
+      conn.prepare(`INSERT INTO plugin_users (company_id, plugin_id, subjects, revision, set_at, set_by) VALUES (?, ?, ?, ?, ?, ?)
+        ON CONFLICT(company_id, plugin_id) DO UPDATE SET subjects = excluded.subjects, revision = excluded.revision, set_at = excluded.set_at, set_by = excluded.set_by`)
+        .run(companyId, pluginId, row.subjects === null ? null : JSON.stringify(row.subjects), row.revision, at, by)
+    },
     saveLink(l) {
       conn.prepare(`
         INSERT INTO plugin_external_links (company_id, plugin_id, connection_id, account_id, object, external_id, record_id, external_updated_at, seen_at)

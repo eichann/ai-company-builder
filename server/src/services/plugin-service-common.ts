@@ -120,6 +120,8 @@ export interface PluginServiceDeps {
    * starts: its types and operations need it (管理画面の見直し 2-4). Optional: tests without it skip.
    */
   recordsOn?: (member: Member) => void
+  /** Does the member use this business plugin (`plugin-users.ts`)? Optional: absent = yes. */
+  usesPlugin?: (member: Member, pluginId: string) => boolean
 }
 
 /**

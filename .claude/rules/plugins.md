@@ -1632,6 +1632,22 @@ mixed (at least one). **Until someone chooses** (no `plugin_audiences` row) noth
   nothing of a folder the records are in (the mapping's, and those of records already there); empty for the whole company.
 - Tests: `server/tests/integration/plugin-audience.test.ts` (mutation-checked).
 
+## Who uses it (「使う人」, owner decision 2026-12-11; `services/plugin-users.ts`)
+
+Whose screens a business plugin's things are put on unasked. **How things look, never a permission**: never read it to allow or refuse.
+The order: is it on for the company → **is it this member's work (this)** → does the member show it (their own switch). Not mixed.
+
+- **One answer, `createPluginUse().uses`**: not among who sees its records → no; holding one of its roles (or a まとまり's) → yes; else those
+  chosen, or — nobody chose, the ordinary case, nothing stored — whom 「見られる人」 **names** (an owner or admin only when named). Neither
+  chosen: everyone, as before.
+- `plugin_users.subjects` NULL = as 「見られる人」 again (the row stays for its `revision`).
+- What asks it: the meeting's suggested まとまり and 「どの〇〇の会議ですか？」 (`minutes.ts` `suggestedKinds`); the AI's writing operations
+  (`plugin-ai-tools.ts`: left out of a consultation's tools, not of a run's; the gate does not ask it). The app: `GET /me/plugin-use`
+  → `notUsed` plugin ids (an older server has none = all used). The choosers show only the member's own 案件 already (`tasks-ui.md`).
+- Still reach everyone who may see them: search, `records_query`, what is asked of them (approvals, やること), linking by hand.
+- Routes: `GET` / `PUT …/plugins/:id/users` (owner / admin; `{ subjects | null, revision }`, 409 `PLUGIN_USERS_CHANGED`).
+- Tests: `plugin-audience.test.ts` "who uses it", `features.test.ts` (meetings).
+
 ## Typed operations (P6, `services/plugin-operations.ts`)
 
 Code: `services/plugin-operations.ts` composes the service (run, create, similar records, reconcile,

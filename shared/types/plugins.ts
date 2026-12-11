@@ -477,6 +477,25 @@ export interface PluginAudienceView {
   cannotReadFolder: Array<{ userId: string; folders: string[] }>
 }
 
+/** GET / PUT …/plugins/:pluginId/users (owner/admin): whose screens a business plugin's things are put on (never who may see them). */
+export interface PluginUsersView {
+  /** False: the same people as who sees its records. */
+  chosen: boolean
+  /** Goes back in the PUT ({ subjects: PluginAudienceSubject[] | null, revision }; null = the same people again). */
+  revision: number
+  subjects: PluginAudienceSubject[]
+  /** They use it whoever is chosen: they hold one of its roles. */
+  byRole: string[]
+  /** People named or holding a role who still do not use it, as they are not among who sees its records. */
+  cannotSee: string[]
+}
+
+/** GET …/me/plugin-use (any member; an older server has none = every plugin is used). */
+export interface MyPluginUse {
+  /** The business plugins that are not on the member's screens (an id nobody knows here changes nothing). */
+  notUsed: string[]
+}
+
 /** POST …/plugins/:pluginId/audience/preview { subjects }: what saving it would do. */
 export interface PluginAudiencePreview {
   records: number

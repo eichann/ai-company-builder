@@ -14,6 +14,9 @@
  *   GET  /plugins/:pluginId/audience           who sees its records (a business plugin; owner / admin)
  *   PUT  /plugins/:pluginId/audience           { subjects, revision } choose them
  *   POST /plugins/:pluginId/audience/preview   { subjects } who would newly see how many; changes nothing
+ *   GET  /plugins/:pluginId/users              who uses it: whose screens its things are on (owner / admin)
+ *   PUT  /plugins/:pluginId/users              { subjects | null, revision } choose them (null: as who sees its records)
+ *   GET  /me/plugin-use                        any member: the business plugins not on their screens
  *   POST /plugins/:pluginId/mapping/restore    { version } an earlier mapping as the next version
  *   POST /plugins/:pluginId/mapping/check      { text? } 「<the outside system> に聞いて確かめる」: the mapping against the outside property list
  *   POST /plugins/:pluginId/import             bring the outside objects into the company map (one run per company)
@@ -52,7 +55,7 @@ import { refusal } from './respond'
 import { companyMember, serviceBody } from './guards'
 
 export const pluginsRoute = new Hono()
-const { plugins, pluginImport, pluginOperations, pluginMappingCheck, approvals, agentPolicy, pluginDistribution, pluginRoles, pluginTrust, pluginAudiences } = services
+const { plugins, pluginImport, pluginOperations, pluginMappingCheck, approvals, agentPolicy, pluginDistribution, pluginRoles, pluginTrust, pluginAudiences, pluginUse, pluginUsers } = services
 /** A call with the member's session is the member's own (their AI calls with a record token: records-ai.ts). */
 const HUMAN = { kind: 'human' } as const
 
@@ -131,6 +134,13 @@ pluginsRoute.put('/plugins/:pluginId/audience', companyMember, serviceBody, (c) 
 
 pluginsRoute.post('/plugins/:pluginId/audience/preview', companyMember, serviceBody, (c) =>
   answer(c, pluginAudiences.preview(c.var.member, c.req.param('pluginId'), c.var.body)))
+
+pluginsRoute.get('/plugins/:pluginId/users', companyMember, (c) => answer(c, pluginUsers.get(c.var.member, c.req.param('pluginId'))))
+
+pluginsRoute.put('/plugins/:pluginId/users', companyMember, serviceBody, (c) =>
+  answer(c, pluginUsers.save(c.var.member, c.req.param('pluginId'), c.var.body)))
+
+pluginsRoute.get('/me/plugin-use', companyMember, (c) => answer(c, pluginUse.mine(c.var.member)))
 
 pluginsRoute.put('/plugins/:pluginId/mapping', companyMember, serviceBody, async (c) => {
   const member = c.var.member

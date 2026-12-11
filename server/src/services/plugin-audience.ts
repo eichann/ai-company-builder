@@ -53,6 +53,32 @@ const OTHER_AUDIENCE = { error: 'ほかの業務の見られる人が決まっ�
 
 const isObject = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v)
 
+/** What a screen chose — the whole company, or departments, groups and people of it, at least one (`plugin-users.ts` too). */
+export function parseAudienceSubjects(
+  handle: CompanyData, memberships: Pick<MembershipRepository, 'listByCompany'>, value: unknown, words: { code: string; none: string },
+): Outcome<PluginAudienceSubject[]> {
+  const bad = (error: string) => refuse('bad-request', error, { code: words.code })
+  if (!Array.isArray(value) || value.length > SUBJECTS_MAX) return bad('subjects: { type, id }[]')
+  if (value.length === 0) return bad(words.none)
+  const out = new Map<string, PluginAudienceSubject>()
+  for (const s of value as unknown[]) {
+    if (!isObject(s) || typeof s.type !== 'string' || typeof s.id !== 'string') return bad('subjects: { type, id }[]')
+    const { type, id } = s
+    if (type !== 'everyone' && type !== 'department' && type !== 'group' && type !== 'user') return bad('subjects: { type, id }[]')
+    if (type === 'everyone' && (id !== '' || value.length > 1)) return bad('全社と、ほかの人を一緒には選べません')
+    out.set(`${type}|${id}`, { type, id })
+  }
+  const subjects = [...out.values()]
+  const inCompany = {
+    everyone: new Set(['']),
+    department: new Set(handle.departments.list().map(d => d.id)),
+    group: new Set(handle.groups.list().map(g => g.id)),
+    user: new Set(memberships.listByCompany(handle.companyId).map(m => m.user_id)),
+  }
+  if (subjects.some(s => !inCompany[s.type].has(s.id))) return bad('この会社にいない人・部署・グループが含まれています')
+  return ok(subjects)
+}
+
 export function createPluginAudienceService(deps: PluginAudienceDeps) {
   const { companyData, transactions, clock, ids } = deps
 
@@ -94,28 +120,8 @@ export function createPluginAudienceService(deps: PluginAudienceDeps) {
     return [...new Set([...own, ...recordsMadeFrom(handle.records, own)])]
   }
 
-  function parseSubjects(handle: CompanyData, value: unknown): Outcome<PluginAudienceSubject[]> {
-    const bad = (error: string) => refuse('bad-request', error, { code: 'PLUGIN_AUDIENCE_INVALID' })
-    if (!Array.isArray(value) || value.length > SUBJECTS_MAX) return bad('subjects: { type, id }[]')
-    if (value.length === 0) return bad('見られる人を選んでください')
-    const out = new Map<string, PluginAudienceSubject>()
-    for (const s of value as unknown[]) {
-      if (!isObject(s) || typeof s.type !== 'string' || typeof s.id !== 'string') return bad('subjects: { type, id }[]')
-      const { type, id } = s
-      if (type !== 'everyone' && type !== 'department' && type !== 'group' && type !== 'user') return bad('subjects: { type, id }[]')
-      if (type === 'everyone' && (id !== '' || value.length > 1)) return bad('全社と、ほかの人を一緒には選べません')
-      out.set(`${type}|${id}`, { type, id })
-    }
-    const subjects = [...out.values()]
-    const inCompany = {
-      everyone: new Set(['']),
-      department: new Set(handle.departments.list().map(d => d.id)),
-      group: new Set(handle.groups.list().map(g => g.id)),
-      user: new Set(deps.memberships.listByCompany(handle.companyId).map(m => m.user_id)),
-    }
-    if (subjects.some(s => !inCompany[s.type].has(s.id))) return bad('この会社にいない人・部署・グループが含まれています')
-    return ok(subjects)
-  }
+  const parseSubjects = (handle: CompanyData, value: unknown) =>
+    parseAudienceSubjects(handle, deps.memberships, value, { code: 'PLUGIN_AUDIENCE_INVALID', none: '見られる人を選んでください' })
 
   const membersOf = (companyId: string) => deps.memberships.listByCompany(companyId).map(m => ({ userId: m.user_id, role: m.role }))
 

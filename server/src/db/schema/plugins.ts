@@ -126,6 +126,19 @@ export const pluginSchema = `
       FOREIGN KEY (company_id, audience_id) REFERENCES record_audiences(company_id, id)
     );
 
+    -- Who uses a business plugin (plugins.md "Who uses it"): how things look, never a permission. No row, or
+    -- subjects NULL = as who sees its records; else a JSON array of { type, id }.
+    CREATE TABLE IF NOT EXISTS plugin_users (
+      company_id TEXT NOT NULL REFERENCES companies(id) ON DELETE CASCADE,
+      plugin_id TEXT NOT NULL,
+      subjects TEXT,
+      revision INTEGER NOT NULL,
+      set_at TEXT NOT NULL,
+      set_by TEXT NOT NULL,
+      PRIMARY KEY (company_id, plugin_id),
+      FOREIGN KEY (company_id, plugin_id) REFERENCES plugin_installs(company_id, plugin_id)
+    );
+
     -- Who may READ the outside system through the key broker's relay, per connection
     -- (owner, 2026-10-31): departments (members who can read its folder) and members,
     -- set by an owner / admin. No row = closed to relay reads; the plugin cannot be
