@@ -199,8 +199,8 @@ export function getBundleKinds(companyId: string, reads: BundleKindReads = windo
   return reads.getBundleKinds(companyId)
 }
 
-export function getBundleChoices(companyId: string, reads: MeetingBundleReads = window.electronAPI): Promise<BundleChoicesResult> {
-  return reads.getBundleChoices(companyId)
+export function getBundleChoices(companyId: string, text?: string, reads: MeetingBundleReads = window.electronAPI): Promise<BundleChoicesResult> {
+  return reads.getBundleChoices(companyId, text)
 }
 
 export function linkMeetingBundle(companyId: string, meetingId: string, bundleId: string, writes: MeetingBundleWrites = window.electronAPI) {

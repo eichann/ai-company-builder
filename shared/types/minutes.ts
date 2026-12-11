@@ -76,6 +76,8 @@ export interface MinutesText {
   attendees: Array<{ memberId: string; displayName: string }>
   /** How many people from outside attended (names and addresses are not given). */
   externalAttendees: number
+  /** Nobody from outside was invited, as recorded (absent: someone was, or it is not known): no まとまり is asked about. */
+  internal?: true
   /** The linked まとまり now, or null. */
   bundle: MinutesBundleSummary | null
   /** Unfinished まとまり the meeting may be about (only when none is linked; readable ones only). */

@@ -3,7 +3,8 @@ import { CalendarBlank, Hash, Plus, Sparkle, UserCircle } from '@phosphor-icons/
 import type { BundleChoice, TaskCreateInput } from '../../../../shared/tasks'
 import { useEventListener } from '../../../shared/hooks/useEventListener'
 import { ThingIcon } from '../../../shared/ui/ThingIcon'
-import { getBundleChoices } from '../api'
+import { foundByNameHint, shownBundles } from '../bundleChoices'
+import { useBundleChoices, useBundleSearch } from '../hooks/useBundleChoices'
 import { addDays, dueText, type CompanyNow } from '../model'
 import { parseQuickAdd, similarTag, tagChoices } from '../quickAdd'
 import { useTagSuggestions } from '../hooks/useTagSuggestions'
@@ -45,7 +46,6 @@ export function QuickAdd({ companyId, now, tagsInUse, me, members = [], bundleWo
   const [assignee, setAssignee] = useState<string | null>(null)
   const [whenDone, setWhenDone] = useState<'notify' | 'check'>('notify')
   const [bundle, setBundle] = useState<BundleChoice | null>(null)
-  const [bundles, setBundles] = useState<BundleChoice[] | null>(null)
   const rootRef = useRef<HTMLDivElement>(null)
   useEventListener<MouseEvent>(document, 'mousedown', e => { if (!rootRef.current?.contains(e.target as Node)) setOpen(null) }, { enabled: open !== null })
 
@@ -77,12 +77,7 @@ export function QuickAdd({ companyId, now, tagsInUse, me, members = [], bundleWo
       setBusy(false)
     }
   }
-  const toggle = (p: Picker) => {
-    setOpen(o => (o === p ? null : p))
-    if (p === 'bundle' && bundles === null) {
-      void getBundleChoices(companyId).then(r => setBundles(r.success ? r.bundles : []), () => setBundles([]))
-    }
-  }
+  const toggle = (p: Picker) => setOpen(o => (o === p ? null : p))
   const replaceTag = (from: string, to: string) =>
     setLine(l => l.replace(new RegExp(`[#＃]${from.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?=\\s|$)`), `#${to}`))
   const chip = (p: Picker, on: boolean, children: ReactNode) => (
@@ -149,12 +144,7 @@ export function QuickAdd({ companyId, now, tagsInUse, me, members = [], bundleWo
             {open === 'bundle' && (
               <div className={`${POP} max-h-[240px] w-[220px] overflow-y-auto`} data-quick-pop="bundle">
                 <button type="button" className={POP_ROW} onClick={() => { setBundle(null); setOpen(null) }}>{bundleWord}なし</button>
-                {bundles === null && <p className="px-2 py-1 text-gray-400">読み込んでいます</p>}
-                {bundles?.filter(b => !bundleType || b.id.startsWith(`${bundleType}-`)).map(b => (
-                  <button key={b.id} type="button" className={`${POP_ROW} flex items-center gap-1.5`} onClick={() => { setBundle(b); setOpen(null) }}>
-                    <ThingIcon kind="bundle" typeLabel={b.typeLabel} size={12} /><span className="truncate">{b.title}</span>
-                  </button>
-                ))}
+                <BundleSearch companyId={companyId} word={bundleWord} type={bundleType} onPick={b => { setBundle(b); setOpen(null) }} />
               </div>
             )}
           </span>
@@ -196,5 +186,28 @@ export function QuickAdd({ companyId, now, tagsInUse, me, members = [], bundleWo
       )}
       {error && <p role="alert" className="text-caption font-normal text-red-600 dark:text-red-400">{error}</p>}
     </div>
+  )
+}
+
+/** ［〇〇］'s choices: the list, and by name the ones it does not hold. */
+function BundleSearch({ companyId, word, type, onPick }: { companyId: string; word: string; type?: string; onPick: (bundle: BundleChoice) => void }) {
+  const choices = useBundleChoices(companyId)
+  const [q, setQ] = useState('')
+  const search = useBundleSearch(companyId, [q])
+  const shown = choices?.success ? shownBundles(choices.bundles, q, search.bundles).filter(b => !type || b.id.startsWith(`${type}-`)) : []
+  const hint = foundByNameHint(choices, q)
+  const note = choices === null ? '読み込んでいます' : !choices.success ? choices.error
+    : hint ?? (shown.length > 0 ? null : search.searching ? '探しています' : search.failed ?? '見つかりません')
+  return (
+    <>
+      <input value={q} onChange={e => setQ(e.target.value)} aria-label={`${word}を探す`} placeholder="名前で探す"
+        className="my-1 w-full rounded-small border border-border-control bg-transparent px-2 py-1 outline-none focus:border-focus-border" />
+      {shown.map(b => (
+        <button key={b.id} type="button" className={`${POP_ROW} flex items-center gap-1.5`} onClick={() => onPick(b)}>
+          <ThingIcon kind="bundle" typeLabel={b.typeLabel} size={12} /><span className="truncate">{b.title}</span>
+        </button>
+      ))}
+      {note && <p className="px-2 py-1 text-text-muted">{note}</p>}
+    </>
   )
 }

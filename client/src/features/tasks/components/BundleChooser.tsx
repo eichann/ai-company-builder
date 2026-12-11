@@ -1,7 +1,8 @@
 import { useState } from 'react'
 import { MagnifyingGlass, X } from '@phosphor-icons/react'
 import { meetingBundleWords, type BundleChoice } from '../../../../shared/tasks'
-import { useBundleChoices } from '../hooks/useBundleChoices'
+import { foundByNameHint, shownBundles } from '../bundleChoices'
+import { useBundleChoices, useBundleSearch } from '../hooks/useBundleChoices'
 import { Dialog } from '../../../shared/ui/Dialog'
 
 interface Props {
@@ -23,7 +24,9 @@ export function BundleChooser({ companyId, meetingTitle, word, onChoose, onNoBun
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const words = meetingBundleWords(word)
-  const shown = choices?.success ? choices.bundles.filter(b => !q.trim() || b.title.includes(q.trim())) : []
+  const search = useBundleSearch(companyId, [q])
+  const shown = choices?.success ? shownBundles(choices.bundles, q, search.bundles) : []
+  const hint = foundByNameHint(choices, q)
   const choose = async (b: BundleChoice | null) => {
     setBusy(true)
     setError(null)
@@ -45,7 +48,7 @@ export function BundleChooser({ companyId, meetingTitle, word, onChoose, onNoBun
         <ul className="max-h-[280px] overflow-y-auto p-1">
           {choices === null && <li className="px-2 py-2 text-small text-gray-400">読み込んでいます</li>}
           {choices && !choices.success && <li role="alert" className="px-2 py-2 text-small text-gray-500">{choices.error}</li>}
-          {choices?.success && shown.length === 0 && <li className="px-2 py-2 text-small text-gray-500">見つかりません。</li>}
+          {choices?.success && shown.length === 0 && !hint && <li role={search.failed ? 'alert' : undefined} className="px-2 py-2 text-small text-text-muted">{search.searching ? '探しています' : search.failed ?? '見つかりません。'}</li>}
           {shown.map(b => (
             <li key={b.id}>
               <button type="button" disabled={busy} onClick={() => void choose(b)} className="w-full rounded-md px-2 py-1 text-left hover:bg-gray-100 disabled:opacity-50 dark:hover:bg-zinc-700">
@@ -54,6 +57,7 @@ export function BundleChooser({ companyId, meetingTitle, word, onChoose, onNoBun
               </button>
             </li>
           ))}
+          {hint && <li className="px-2 py-2 text-small text-text-muted">{hint}</li>}
         </ul>
         {onNoBundle && (
           <button type="button" disabled={busy} onClick={() => void choose(null)}

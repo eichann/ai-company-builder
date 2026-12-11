@@ -236,7 +236,7 @@ installElectronAPI({
     return { success: true, recordId, entryVersion: input.expectedVersion + 1 }
   },
   unlinkRecordFromRecord: async (_c, recordId, input) => { show('acted', `unlink ${recordId} ${input.link}=${input.target}@${input.expectedVersion}`); return { success: true, recordId, entryVersion: input.expectedVersion + 1 } },
-  getBundleChoices: async () => (MANUAL
+  getBundleChoices: async (_companyId, text) => (!MANUAL && !text ? { success: true, bundles: [], byName: ['案件'] } : MANUAL
     ? { success: true, bundles: [{ id: 'project-0001ab', title: 'A社 研修導入', typeLabel: 'プロジェクト' }, { id: 'project-0002cd', title: 'B社 新人研修', typeLabel: 'プロジェクト' }] }
     : { success: true, bundles: [{ id: 'deal-0001ab', title: 'A社 問い合わせ対応の効率化', typeLabel: '案件' }, { id: 'deal-0002cd', title: 'B社 新人研修', typeLabel: '案件' }] }),
   getOutboundMail: async () => ({ success: true, draft: manualDraft }),

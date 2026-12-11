@@ -1324,7 +1324,7 @@ contract.type IpcInvokeChannels.'startup:report' = 'startup:report': { args: [re
 contract.type IpcInvokeChannels.'tasks:act' = 'tasks:act': { args: [companyId: string, recordId: string, input: TaskActInput]; result: TaskWriteResult }
 contract.type IpcInvokeChannels.'tasks:archived' = 'tasks:archived': { args: [companyId: string, cursor: ArchiveCursor]; result: ArchivedTasksResult }
 contract.type IpcInvokeChannels.'tasks:bundleKinds' = 'tasks:bundleKinds': { args: [companyId: string]; result: BundleKindsAnswer }
-contract.type IpcInvokeChannels.'tasks:bundles' = 'tasks:bundles': { args: [companyId: string]; result: BundleChoicesResult }
+contract.type IpcInvokeChannels.'tasks:bundles' = 'tasks:bundles': { args: [companyId: string, text?: string]; result: BundleChoicesResult }
 contract.type IpcInvokeChannels.'tasks:cancelDrivePick' = 'tasks:cancelDrivePick': { args: [companyId: string]; result: { stopped: boolean } }
 contract.type IpcInvokeChannels.'tasks:card' = 'tasks:card': { args: [companyId: string, recordId: string]; result: TaskCardResult }
 contract.type IpcInvokeChannels.'tasks:create' = 'tasks:create': { args: [companyId: string, input: TaskCreateInput]; result: TaskWriteResult }
@@ -1772,7 +1772,7 @@ main.handle startup:report @ main.ts (report)
 main.handle tasks:act @ features/tasks/ipc.ts (companyId, recordId, input)
 main.handle tasks:archived @ features/tasks/ipc.ts (companyId, cursor)
 main.handle tasks:bundleKinds @ features/tasks/ipc.ts (companyId)
-main.handle tasks:bundles @ features/tasks/ipc.ts (companyId)
+main.handle tasks:bundles @ features/tasks/ipc.ts (companyId, text)
 main.handle tasks:cancelDrivePick @ features/tasks/ipc.ts (companyId)
 main.handle tasks:card @ features/tasks/ipc.ts (companyId, recordId)
 main.handle tasks:create @ features/tasks/ipc.ts (companyId, input)
@@ -2069,8 +2069,8 @@ preload getBrowserSites -> invoke browser:sites($0)
 preload getBrowserSites : (companyId: string) => Promise<BrowserSitesResult>
 preload getBrowserWriteCard -> invoke browserLines:writeCard($0, $1)
 preload getBrowserWriteCard : (companyId: string, cardId: string) => Promise<BrowserWriteGetResult>
-preload getBundleChoices -> invoke tasks:bundles($0)
-preload getBundleChoices : (companyId: string) => Promise<BundleChoicesResult>
+preload getBundleChoices -> invoke tasks:bundles($0, $1)
+preload getBundleChoices : (companyId: string, text?: string | undefined) => Promise<BundleChoicesResult>
 preload getBundleKinds -> invoke tasks:bundleKinds($0)
 preload getBundleKinds : (companyId: string) => Promise<BundleKindsAnswer>
 preload getCalendarToday -> invoke calendar:today($0, $1)

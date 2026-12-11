@@ -211,14 +211,14 @@ client/src/features/sync/components/DepartmentDownloadPrompt.tsx arbitrary-value
 client/src/features/sync/components/SyncNotification.tsx opacity-scale=1 shadow-scale=1 type-scale=3 z-index=1
 client/src/features/sync/components/SyncPreviewDialog.tsx arbitrary-value=3 type-scale=9
 client/src/features/tasks/components/ArchiveSection.tsx arbitrary-value=2 palette-color=23 radius-scale=1
-client/src/features/tasks/components/BundleChooser.tsx arbitrary-value=1 opacity-scale=2 palette-color=24 radius-scale=1
-client/src/features/tasks/components/BundleField.tsx arbitrary-value=1 opacity-scale=2 palette-color=25 radius-scale=2
+client/src/features/tasks/components/BundleChooser.tsx arbitrary-value=1 opacity-scale=2 palette-color=23 radius-scale=1
+client/src/features/tasks/components/BundleField.tsx arbitrary-value=1 opacity-scale=2 palette-color=24 radius-scale=2
 client/src/features/tasks/components/CorePressPanel.tsx palette-color=12
 client/src/features/tasks/components/LinkToTaskDialog.tsx arbitrary-value=1 opacity-scale=1 palette-color=21 radius-scale=1 type-scale=1
 client/src/features/tasks/components/MeetingTaskAdd.tsx opacity-scale=1 palette-color=11 radius-scale=2 white-black=1
 client/src/features/tasks/components/MinutesReview.tsx opacity-scale=2 palette-color=35 radius-scale=2
 client/src/features/tasks/components/NewBundleDialog.tsx palette-color=18 radius-scale=1 white-black=1
-client/src/features/tasks/components/QuickAdd.tsx arbitrary-value=8 palette-color=37 shadow-scale=1 white-black=1 z-index=1
+client/src/features/tasks/components/QuickAdd.tsx arbitrary-value=8 palette-color=36 shadow-scale=1 white-black=1 z-index=1
 client/src/features/tasks/components/ShowToBundle.tsx opacity-scale=1 palette-color=12 radius-scale=1
 client/src/features/tasks/components/SimilarHint.tsx opacity-scale=1 palette-color=8 radius-scale=2
 client/src/features/tasks/components/TagField.tsx arbitrary-value=5 opacity-scale=4 palette-color=52 radius-scale=3 shadow-scale=1 white-black=2 z-index=1

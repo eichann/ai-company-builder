@@ -715,7 +715,7 @@ export interface IpcInvokeChannels {
   /** One task's card: what the AI prepared, what the member can do, 経緯, its runs waiting for a person. */
   'tasks:card': { args: [companyId: string, recordId: string]; result: TaskCardResult }
   /** The unfinished まとまり the member reads (for 「どのまとまりの会議ですか？」). */
-  'tasks:bundles': { args: [companyId: string]; result: BundleChoicesResult }
+  'tasks:bundles': { args: [companyId: string, text?: string]; result: BundleChoicesResult }
   /** The AI's proposals (案) from a meeting, proposed and put away (records.md "Task version 11"). */
   'tasks:proposals': { args: [companyId: string, meetingId: string]; result: TaskProposalsResult }
   'tasks:bundleKinds': { args: [companyId: string]; result: BundleKindsAnswer }

@@ -33,7 +33,7 @@
 
 import { isCalendarDate } from '../../../../shared/core/business-days'
 import { dayWindow, DEFAULT_COMPANY_TIME_ZONE } from '../../../../shared/core/calendar'
-import { MESSAGE_TYPE } from '../../../../shared/core/core-types'
+import { CORE_BUNDLE_TYPE, MESSAGE_TYPE } from '../../../../shared/core/core-types'
 import { featuresFrom } from '../../../../shared/core/features'
 import { drivePreselectIds } from '../../../../shared/core/google-drive'
 import { driveLinkTarget, fileLinkPath, RECORD_ID_RE } from '../../../../shared/core/records'
@@ -78,6 +78,11 @@ function driveChoicesOf(v: unknown): TaskDriveChoice[] | null {
   }
   return out
 }
+
+/** A page of 「まとまり」 to choose from, how many are read, and the longest text the server searches by. */
+const BUNDLE_PAGE = 200
+const BUNDLE_PAGES = 5
+const BUNDLE_TEXT_MAX = 100
 
 export interface TasksDeps {
   baseUrl: () => string
@@ -286,6 +291,19 @@ export function createTasksApi(deps: TasksDeps) {
     return new Map(list.map(t => [t.definition.name, t.definition]))
   }
 
+  /** A query's records page by page (`list` null: a page could not be read). */
+  async function bundlePages(companyId: string, query: Record<string, unknown>, pages: number) {
+    const list: RecordSummary[] = []
+    for (let i = 0; i < pages; i++) {
+      const answer = await call(companyId, 'POST', '/records/query', { ...query, limit: BUNDLE_PAGE, ...(i > 0 ? { offset: i * BUNDLE_PAGE } : {}) })
+      const page = records(answer)
+      if (!page) return { list: null, answer }
+      list.push(...page)
+      if (page.length < BUNDLE_PAGE) break
+    }
+    return { list, answer: null }
+  }
+
   return {
     async card(companyId: string, recordId: string): Promise<TaskCardResult> {
       if (!COMPANY.test(companyId) || typeof recordId !== 'string' || !RECORD_ID_RE.test(recordId)) return { success: false, offline: false, error: '入力が正しくありません。' }
@@ -324,20 +342,44 @@ export function createTasksApi(deps: TasksDeps) {
       return { success: true, card: seen && typeof seen.text === 'string' ? { ...card, viewers: seen } : card }
     },
 
-    async bundles(companyId: string): Promise<BundleChoicesResult> {
+    /**
+     * The unfinished まとまり the member may choose from. Without `text`: every one of the kinds people make here, then —
+     * of the kinds a business plugin owns (hundreds may come in from outside) — only the member's own (its 責任者);
+     * the rest of those are found by name (`text`, the server's search), and `byName` says which kinds.
+     */
+    async bundles(companyId: string, text?: string): Promise<BundleChoicesResult> {
       if (!COMPANY.test(companyId)) return { success: false, offline: false, error: '入力が正しくありません。' }
-      const [a, defs, me] = await Promise.all([call(companyId, 'POST', '/records/query', { implements: 'bundle', limit: 200 }), typeDefs(companyId), myId()])
-      const list = records(a)
-      if (!list) {
-        const f = failure('bundles', a)
+      const words = typeof text === 'string' ? text.normalize('NFC').trim().slice(0, BUNDLE_TEXT_MAX) : ''
+      const [defs, me, kindsAnswer] = await Promise.all([typeDefs(companyId), myId(), words ? null : call(companyId, 'GET', '/records/bundle-kinds')])
+      const bundleTypes = [...defs.values()].filter(d => (d.implements ?? []).includes('bundle'))
+      const open = (types: TypeDefinition[]) => {
+        const states = [...new Set(types.flatMap(d => (d.states ?? []).filter(s => !(d.final ?? []).includes(s))))]
+        return states.length > 0 && states.length <= 20 ? { state: states } : {}
+      }
+      const kinds = kindsAnswer?.status === 200 ? (kindsAnswer.json?.data as Partial<BundleKindsResult> | undefined)?.kinds ?? [] : []
+      const named = kinds.filter(k => k.source === 'plugin' && defs.has(k.type))
+      const made = bundleTypes.filter(d => !named.some(k => k.type === d.name))
+      const queries: Array<Record<string, unknown>> = words || named.length === 0
+        ? [{ implements: 'bundle', ...open(bundleTypes), ...(words ? { text: words } : {}) }]
+        : [
+            ...made.map(d => ({ type: d.name, ...open([d]) })),
+            ...named.map(k => defs.get(k.type)!).filter(d => me !== null && d.fields.owner?.source === 'server').map(d => ({ type: d.name, ...open([d]), fields: { owner: me } })),
+          ]
+      const parts = await Promise.all(queries.map(q => bundlePages(companyId, q, words ? 1 : BUNDLE_PAGES)))
+      const failed = parts.find(p => !p.list)
+      if (failed) {
+        const f = failure('bundles', failed.answer)
         return { success: false, offline: f.offline, error: f.error }
       }
+      const rank = (r: RecordSummary) => (r.type === CORE_BUNDLE_TYPE ? 0 : 2) + (me !== null && r.fields?.owner === me ? 0 : 1)
       return {
         success: true,
-        bundles: list
+        // The core's kind first, the member's own first within a kind; the rest as the server answers (last changed first).
+        bundles: parts.flatMap(p => p.list!)
           .filter(r => !(defs.get(r.type)?.final ?? []).includes(r.state ?? ''))
-          // `mine`: the member is its 責任者 (the まとまり's `owner`), so a chooser can put it first.
-          .map(r => ({ id: r.id, title: r.title || '（名前なし）', typeLabel: defs.get(r.type)?.label ?? r.type, ...(me !== null && r.fields?.owner === me ? { mine: true as const } : {}) })),
+          .sort((a, b) => rank(a) - rank(b))
+          .map(r => ({ id: r.id, title: r.title || '（名前なし）', typeLabel: defs.get(r.type)?.label ?? r.type })),
+        ...(!words && named.length > 0 ? { byName: [...new Set(named.map(k => k.name))] } : {}),
       }
     },
 
@@ -819,7 +861,7 @@ export function registerTasksIpc(ipc: IpcRegistrar, deps: TasksDeps): void {
   ipc.handle('tasks:create', (_event, companyId, input) => api.create(typeof companyId === 'string' ? companyId : '', input))
   ipc.handle('tasks:act', (_event, companyId, recordId, input) => api.act(typeof companyId === 'string' ? companyId : '', recordId, input))
   ipc.handle('tasks:card', (_event, companyId, recordId) => api.card(typeof companyId === 'string' ? companyId : '', recordId))
-  ipc.handle('tasks:bundles', (_event, companyId) => api.bundles(typeof companyId === 'string' ? companyId : ''))
+  ipc.handle('tasks:bundles', (_event, companyId, text) => api.bundles(typeof companyId === 'string' ? companyId : '', text))
   ipc.handle('tasks:proposals', (_event, companyId, meetingId) => api.proposals(typeof companyId === 'string' ? companyId : '', meetingId))
   ipc.handle('tasks:bundleKinds', (_event, companyId) => api.bundleKinds(typeof companyId === 'string' ? companyId : ''))
   ipc.handle('tasks:linkFile', (_event, companyId, recordId, companyPath, expectedVersion) =>

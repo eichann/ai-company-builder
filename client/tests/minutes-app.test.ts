@@ -196,6 +196,9 @@ test('the まとまり choice card: only with no linked まとまり; exactly on
   assert.equal(readMinutesBundleChoiceCard({ ...one, candidates: two }), undefined)
   assert.equal(readMinutesBundleChoiceCard({ ...one, proposed: { ...two[0], title: '別の名前' } }), undefined)
   assert.equal(bundleChoiceFor({ ...base, bundle: { id: 'deal-aaaaaa01' }, candidates: two }, ctx), null)
+  // An internal meeting (the server says so) asks nothing, whatever its title matched; not said (an older server) → as before.
+  assert.equal(bundleChoiceFor({ ...base, candidates: two, internal: true }, ctx), null)
+  assert.ok(bundleChoiceFor({ ...base, candidates: [], externalAttendees: 0 } as never, ctx))
   // 「まとまりはない」 was chosen for this meeting: never asked again.
   assert.equal(bundleChoiceFor({ ...base, candidates: two, noBundle: true }, ctx), null)
 })
@@ -226,7 +229,7 @@ test('reading minutes with two candidates puts the card in the reply (the app\'s
 })
 
 /** minutes_read's answer as the AI gets it, with the server's candidates; `bound`: an unattended run (a token bound to it). */
-async function readWith(candidates: Array<{ id: string; title: string }>, bound: boolean) {
+async function readWith(candidates: Array<{ id: string; title: string }>, bound: boolean, more: object = {}) {
   const TOKEN = 'acb_rec_co.' + 'a'.repeat(64)
   const fetch = (async (url: string) => {
     const json = (data: unknown, status = 200) => new Response(JSON.stringify({ success: true, data }), { status })
@@ -236,7 +239,7 @@ async function readWith(candidates: Array<{ id: string; title: string }>, bound:
     if (url.includes(`/api/records-ai/minutes/${MINUTES_ID}/text`)) {
       return json({
         recordId: MINUTES_ID, header: '【ここから】', text: '本文', footer: '【ここまで】', truncated: false, docVersion: 'notes:1',
-        meeting: { title: 'A社 商談', at: null }, attendees: [], externalAttendees: 1, bundle: null, candidates, instructionLike: [],
+        meeting: { title: 'A社 商談', at: null }, attendees: [], externalAttendees: 1, bundle: null, candidates, instructionLike: [], ...more,
       })
     }
     return json({ ok: true })
@@ -273,6 +276,12 @@ test('the AI never links a meeting: it has no tool for it, is told the member pr
   assert.match(alone.out, /つながず、聞かずに/)
   assert.doesNotMatch(alone.out, /records_query|minutes_propose_bundle/)
 
+  // An internal meeting: no card, and the AI is told not to ask either.
+  const internal = await readWith([], false, { externalAttendees: 0, internal: true })
+  assert.equal(internal.cards.length, 0)
+  assert.match(internal.out, /社内だけの会議です。どの案件・プロジェクトの会議かは聞かず/)
+  assert.doesNotMatch(internal.out, /カードを出しました|records_query/)
+
   // One candidate: the app's own proposal card, the AI told the member decides there — never to link it.
   const one = await readWith([{ id: 'deal-aaaaaa01', title: '研修導入' }], false)
   assert.equal(one.cards.length, 1)
@@ -288,14 +297,10 @@ test('the AI never links a meeting: it has no tool for it, is told the member pr
   assert.doesNotMatch(two.out, /records_query/)
 })
 
-test('the card\'s open まとまり: the member\'s own (責任者) first, then as the server ordered them, at most a few', () => {
-  const b = (n: number, mine = false) => ({ id: `deal-${String(n).padStart(6, '0')}`, title: `案件${n}`, typeLabel: '案件', ...(mine ? { mine: true as const } : {}) })
-  const list = [b(1), b(2), b(3, true), b(4), b(5), b(6), b(7), b(8), b(9, true), b(10)]
-  const { shown, more } = openBundlesForCard(list)
-  assert.deepEqual(shown.map(x => x.title), ['案件3', '案件9', '案件1', '案件2', '案件4', '案件5', '案件6', '案件7'])
-  assert.equal(shown.length, OPEN_BUNDLES_SHOWN)
-  assert.equal(more, true)
-  assert.deepEqual(openBundlesForCard(list.slice(0, 3)), { shown: [b(3, true), b(1), b(2)], more: false })
+test('the card with no candidate lists a few of the member\'s open まとまり in main\'s order, and says there are more', () => {
+  const list = Array.from({ length: OPEN_BUNDLES_SHOWN + 1 }, (_, i) => ({ id: `project-${i}` }))
+  assert.deepEqual(openBundlesForCard(list), { shown: list.slice(0, OPEN_BUNDLES_SHOWN), more: true })
+  assert.deepEqual(openBundlesForCard(list.slice(0, 3)), { shown: list.slice(0, 3), more: false })
 })
 
 test('the cards come back after a restart in the order the tools produced them', () => {

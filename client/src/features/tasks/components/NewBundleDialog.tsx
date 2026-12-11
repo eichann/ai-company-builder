@@ -5,8 +5,8 @@ import { useState } from 'react'
 import { Warning } from '@phosphor-icons/react'
 import type { BundleChoice } from '../../../../shared/tasks'
 import { SMALL_BUTTON } from '../../../shared/ui/RecordPage'
-import { useBundleChoices } from '../hooks/useBundleChoices'
-import { similarBundles } from '../similarBundles'
+import { useBundleChoices, useBundleSearch } from '../hooks/useBundleChoices'
+import { namePieces, similarBundles } from '../similarBundles'
 import { mayMakePrivateBundle, type BundlePlace } from '../model'
 import { Dialog, DialogCloseButton, DialogFooter, DialogTitle } from '../../../shared/ui/Dialog'
 import { Button } from '../../../shared/ui/primitives'
@@ -48,6 +48,7 @@ export function NewBundleDialog({ companyId, word, source, places, privateRights
 }) {
   const choices = useBundleChoices(companyId)
   const [title, setTitle] = useState(source.title)
+  const search = useBundleSearch(companyId, namePieces(title).slice(0, 5))
   const [withHomework, setWithHomework] = useState(true)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
@@ -60,7 +61,7 @@ export function NewBundleDialog({ companyId, word, source, places, privateRights
   const offersPrivate = places !== undefined
   const privateAllowed = !!place && !!privateRights && mayMakePrivateBundle(place, privateRights)
   const isPrivate = wantsPrivate && privateAllowed
-  const similar = choices?.success ? similarBundles(title, choices.bundles) : []
+  const similar = choices?.success ? similarBundles(title, [...choices.bundles, ...search.bundles.filter(f => !choices.bundles.some(b => b.id === f.id))]) : []
   const run = async (fn: () => Promise<string | null>) => {
     setBusy(true)
     const failure = await fn()

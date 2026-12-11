@@ -8,7 +8,8 @@ import type { BundleChoice } from '../../../../shared/tasks'
 import { runCommand } from '../../../shared/commands/commands'
 import { SMALL_BUTTON } from '../../../shared/ui/RecordPage'
 import { ThingIcon } from '../../../shared/ui/ThingIcon'
-import { useBundleChoices } from '../hooks/useBundleChoices'
+import { foundByNameHint, shownBundles } from '../bundleChoices'
+import { useBundleChoices, useBundleSearch } from '../hooks/useBundleChoices'
 import { NewBundleDialog, type NewBundlePlaces, type NewBundleSource } from './NewBundleDialog'
 import { privateBundleRights } from '../api'
 import type { BundlePlace } from '../model'
@@ -102,7 +103,9 @@ function BundlePicker({ companyId, word, current, onChoose, onClose }: {
   const [q, setQ] = useState('')
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
-  const shown = choices?.success ? choices.bundles.filter(b => !q.trim() || b.title.includes(q.trim())) : []
+  const search = useBundleSearch(companyId, [q])
+  const shown = choices?.success ? shownBundles(choices.bundles, q, search.bundles) : []
+  const hint = foundByNameHint(choices, q)
   const choose = async (b: BundleChoice) => {
     setBusy(true)
     const failure = await onChoose(b)
@@ -123,7 +126,7 @@ function BundlePicker({ companyId, word, current, onChoose, onClose }: {
         <ul className="max-h-[280px] overflow-y-auto p-1">
           {choices === null && <li className="px-2 py-2 text-small text-gray-400">読み込んでいます</li>}
           {choices && !choices.success && <li role="alert" className="px-2 py-2 text-small text-gray-500">{choices.error}</li>}
-          {choices?.success && shown.length === 0 && <li className="px-2 py-2 text-small text-gray-500">見つかりませんでした</li>}
+          {choices?.success && shown.length === 0 && !hint && <li role={search.failed ? 'alert' : undefined} className="px-2 py-2 text-small text-text-muted">{search.searching ? '探しています' : search.failed ?? '見つかりませんでした'}</li>}
           {shown.map(b => (
             <li key={b.id}>
               <button type="button" disabled={busy || b.id === current} onClick={() => void choose(b)} className="flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left hover:bg-gray-100 disabled:opacity-50 dark:hover:bg-zinc-700">
@@ -133,6 +136,7 @@ function BundlePicker({ companyId, word, current, onChoose, onClose }: {
               </button>
             </li>
           ))}
+          {hint && <li className="px-2 py-2 text-small text-text-muted">{hint}</li>}
         </ul>
         {error && <p role="alert" className="border-t border-gray-100 px-3 py-1.5 text-small text-red-600 dark:border-zinc-700 dark:text-red-400">{error}</p>}
     </Dialog>

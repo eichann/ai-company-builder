@@ -84,6 +84,14 @@ meetings), `notifications.md` (「あなたの番」 in the inbox and the title 
   `state` and the server's `similar`, checked by `similarOf` (a record id and a title, else dropped);
   `tasks:share` / `tasks:shareToBundle` carry `similar` the same way. Main
   sends only a member id, a `fileLinkPath`-checked folder and record ids.
+- **What a chooser lists** (`tasks:bundles(companyId, text?)`, owner 2026-12-11: 300 案件 brought in from outside pushed
+  every プロジェクト out): without a text, every unfinished one the member reads of the kinds people make here (the core's
+  first, their own first), then of a business plugin's kinds (`source: plugin` in `GET /records/bundle-kinds`) only those
+  whose 責任者 is the member; the rest are found by name — with a text, the server's search over every kind — and `byName`
+  names those kinds (「案件は、名前で探すと出ます」). `useBundleSearch` (a pause after typing; an answer only under its own
+  words) is in every chooser, the one line's ［〇〇］, the tag field's hint and 「似た〇〇」. An older server without the
+  kinds lists all. Test: `client/tests/bundle-choices.test.ts`, `src/features/tasks/bundleChoices.test.ts`,
+  `tests/ui/tasks-list.spec.ts` 「a kind only found by name」.
 - `tasks:bundleKinds(companyId)` → `BundleKindsAnswer`: `GET /records/bundle-kinds` as the server
   answered it (`records.md` "Bundle kinds": what each department makes and the names — a plugin's
   案件・番組, the core's 「プロジェクト」 or the company's name). Renderer port `BundleKindReads`
