@@ -176,6 +176,22 @@ freeze the window on a 15k-file company. Measurements and the dropped chokidar d
   (`ipc-fs.test.ts`: main's own refusals, the original kept — also across volumes —, a half copy removed),
   a drop on a file row landing in its folder, the warning's timer; hidden sidecars and the review mark).
 
+## 「よく使う場所」 above the tree (design 「左レールと記録のオンオフ」 2026-12-11 §3-2)
+
+One line above the tree (`components/FilePlacesPicker.tsx`, `hooks/useFilePlaces.ts`, rules in `filePlaces.ts`, pure and
+tested): ［すべて］, the company's places — for now the member's departments (所属), worked out by AppShell each time and
+never copied, none without the shared folder — then the member's favourites (any folder, a folder's right-click
+「よく使う場所に足す／から外す」). Choosing one makes it the tree's root (`departmentFolder`); ［すべて］ = today's tree.
+Only the tree narrows: 探す, Skill and the AI keep the department as before. A department tab chosen, or opening
+something outside the place (今日のフォルダ: `showing`), goes back to ［すべて］.
+- Kept: only what was added, what of the company's was hidden (never brought back by itself; 「隠した場所を戻す」 on
+  request) and the place chosen, per account × company in **this PC's** localStorage `filePlaces:<account>:<company>`.
+  The design keeps it on the server for companies with the shared folder: that store does not exist yet (server work).
+- A favourite not found (`fs:stat`; a folder not downloaded counts as there) says 「見つかりません」 and can be taken off;
+  the tree is never pointed somewhere else. One added inside a private folder the member no longer reads (or whose list
+  is not known yet) shows no name (「見られなくなった場所」) and is never the tree's root.
+- Tests: `filePlaces.test.ts`, `tests/ui/file-places.spec.ts`.
+
 ## Previews never show a stale file
 
 `src/shared/lib/fileVersions.ts` bumps a per-path counter on every event (read through

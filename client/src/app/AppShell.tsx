@@ -30,6 +30,7 @@ import { JOB_PROPOSAL_TAB_LOOK, JOB_PROPOSAL_VIEW, renderJobProposalTab, type Jo
 import { COMPANY_TAB_ID } from '../shared/lib/departments'
 import { TitleBar } from './TitleBar'
 import { FileTreePanel, type FileTreeControls } from '../features/files/components/FileTreePanel'
+import { useFilePlaces } from '../features/files/hooks/useFilePlaces'
 import { createEmptyFile } from '../features/files/api'
 import { useTodayFolder } from '../features/workspace/hooks/useTodayFolder'
 import { TodayFolderSetting } from '../features/settings/components/TodayFolderSetting'
@@ -395,10 +396,17 @@ export function AppShell({ inboxNewsSince }: AppShellProps = {}) {
     [departments, myDepartmentIds],
   )
   const treeControls = useRef<FileTreeControls>(null)
+  // ファイル's 「よく使う場所」 (features/files/filePlaces.ts): the company's (the member's departments, worked out here each
+  // time; none without the shared folder) and the member's own; the chosen one narrows the tree.
+  const providedPlaces = useMemo(() => (sharedFolder ? departments.filter(d => d.folder && myDepartmentIds?.includes(d.id)).map(d => ({ path: d.folder, name: d.name })) : []),
+    [sharedFolder, departments, myDepartmentIds])
+  const filePlaces = useFilePlaces({ companyId: currentCompany?.id, rootPath: rootPath || '', provided: providedPlaces, fallback: effectiveDeptFolder,
+    notDownloaded: path => !isDownloaded(path.split('/')[0]), store: localStore() })
   const openToday = async () => {
     const made = await today.ensure()
     if ('error' in made) { sync.setSyncNotification({ type: 'error', message: made.error }); return }
     if (selectedDeptId !== made.department.id) handleSelectDept(made.department.id)
+    filePlaces.showing(made.folder)
     showLeftTab('files')
     // The tree shows the department after the next render.
     await new Promise(resolve => requestAnimationFrame(() => setTimeout(resolve, 0)))
@@ -796,7 +804,8 @@ export function AppShell({ inboxNewsSince }: AppShellProps = {}) {
       render: () => (
         <FileTreePanel
           rootPath={rootPath || ''}
-          departmentFolder={effectiveDeptFolder}
+          departmentFolder={filePlaces.treeFolder}
+          places={filePlaces}
           selectedFilePath={activeFilePath}
           onSelectFile={openFileFromTree}
           onDoubleClickFile={handlePinFile}
@@ -943,7 +952,8 @@ export function AppShell({ inboxNewsSince }: AppShellProps = {}) {
       departments={departments}
       isLoading={isLoadingDepartments}
       selectedId={selectedDeptId}
-      onSelect={handleSelectDept}
+      // A department chosen there shows it whole: the tree leaves 「よく使う場所」 for ［すべて］.
+      onSelect={id => { filePlaces.choose(null); handleSelectDept(id) }}
       unsyncedFolders={unsyncedFolders}
       showNotDownloadedNote={isCompanyWide && sparseCheckout.enabled && !!unsyncedFolders && unsyncedFolders.size > 0}
       onOpenSettings={() => setShowSettings(true)}

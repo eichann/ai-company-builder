@@ -365,7 +365,8 @@ const api: Partial<ElectronAPI> = {
     }
     return true
   },
-  getStats: async () => { throw new Error('not found') },
+  // A folder of the preview's disk is there (「よく使う場所」 asks); anything else is not.
+  getStats: async (path: string) => (DISK[path] ? { success: true, data: { isDirectory: true, isFile: false, size: 0, mtime: '2026-12-01T00:00:00Z', ctime: '2026-12-01T00:00:00Z' } } : { success: false }),
   readDirectoryTree: async (dir: string, max?: number) => { record('readDirectoryTree', [dir]); return tree(dir, 0, max ?? 2) },
   readDirectory: async (dir: string) => { record('readDirectory', [dir]); return listDir(dir) },
   readFile: async (path: string) => FILES[path] ?? null,
