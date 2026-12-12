@@ -18,14 +18,12 @@ test('tabs: a click opens the preview tab the next click replaces, a double clic
   await place(page, /^ファイル$/).click()
   await page.getByRole('button', { name: 'README.md' }).click()
   await expect(tab(page, `${ROOT}/README.md`)).toHaveClass(/italic/)
-  await page.getByRole('button', { name: '総務', exact: true }).click()
   await page.getByRole('button', { name: '備品.md' }).click()
   // The preview tab was replaced: one tab, the new file, still a preview.
   await expect(tab(page, `${ROOT}/README.md`)).toHaveCount(0)
   await expect(tab(page, `${ROOT}/総務/備品.md`)).toHaveClass(/italic/)
   await tab(page, `${ROOT}/総務/備品.md`).dblclick()
   await expect(tab(page, `${ROOT}/総務/備品.md`)).not.toHaveClass(/italic/)
-  await page.getByRole('button', { name: '全社', exact: true }).click()
   await page.getByRole('button', { name: 'README.md' }).dblclick()
   await expect(tab(page, `${ROOT}/README.md`)).not.toHaveClass(/italic/)
 
@@ -215,7 +213,6 @@ test('the card’s tab closed by its ×, ［閉じる］ or Esc never comes back
   const state = await openPreview(page, 'skill-layout', { inbox: 'work' })
   await place(page, /^ファイル$/).click()
   await page.getByRole('button', { name: 'README.md' }).dblclick()
-  await page.getByRole('button', { name: '総務', exact: true }).click()
   await page.getByRole('button', { name: '備品.md' }).dblclick()
   const back = page.getByRole('button', { name: '戻る' })
   const forward = page.getByRole('button', { name: '進む' })

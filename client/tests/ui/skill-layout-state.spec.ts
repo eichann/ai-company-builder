@@ -25,11 +25,9 @@ const editorState = (openFiles: string[], activeFilePath: string | null, leftTab
 const restart = (page: Page) => openPreview(page, 'skill-layout', { keep: '1' })
 
 const editorTab = (page: Page, path: string) => page.getByTitle(path, { exact: true })
-const deptTab = (page: Page, name: string) => page.getByRole('button', { name, exact: true }).first()
 const leftTab = (page: Page, name: 'Skill' | 'ファイル' | '探す') => page.getByRole('button', { name, exact: true })
-// Shown only on the 全社 tab while some department is not downloaded (開発部 here).
-// In members' words (owner 2026-11-23): never 「ファイルツリー」 or 「AIチャット」.
-const companyWideBanner = (page: Page) => page.getByText('ダウンロードしていない部署があります。ファイルの一覧と AI への相談で扱えるのは、ダウンロードした部署だけです。', { exact: true })
+// The band the 全社 tab showed while some department was not downloaded (gone with the tab, 2026-12-12).
+const DEPARTMENTS_NOT_DOWNLOADED = 'ダウンロードしていない部署があります。ファイルの一覧と AI への相談で扱えるのは、ダウンロードした部署だけです。'
 
 const firstPlace = (page: Page) => page.locator('[data-destination="files"][aria-current="page"]')
 
@@ -100,25 +98,18 @@ test('a left tab remembered for a panel not registered yet (an extension still l
   await expect.poll(savedTab).toBe('search')
 })
 
-test.describe('the chosen department', () => {
-  test('is selected again at the next start', async ({ page }) => {
-    await openPreview(page, 'skill-layout')
-    await expect(companyWideBanner(page)).toBeVisible()
-    await deptTab(page, '営業部').click()
-    await expect(page.getByRole('heading', { name: 'proposal' })).toBeVisible()
-    await restart(page)
-    await expect(page.getByRole('heading', { name: 'proposal' })).toBeVisible()
-    await expect(page.getByRole('heading', { name: 'weekly-report' })).toHaveCount(0)
-    await expect(companyWideBanner(page)).toHaveCount(0)
-  })
-
-  test('a saved department that no longer exists falls back to 全社, also at the next start', async ({ page }) => {
-    await openPreview(page, 'skill-layout', { seed: JSON.stringify({ 'selectedDeptTab:demo': 'd_closed' }) })
-    await expect(companyWideBanner(page)).toBeVisible()
+// No department tab (design memo 2026-12-11 §3): what an earlier app saved for it is not read, and nothing on the
+// screen says a department is not downloaded; the Skill tab lists 全社 and the member's departments on this PC.
+test('what an earlier app saved for the department tab is not read: the same screen, no tabs, no band', async ({ page }) => {
+  for (const saved of [{}, { 'selectedDeptTab:demo': 'd_sales' }, { 'selectedDeptTab:demo': 'd_closed' }]) {
+    await openPreview(page, 'skill-layout', { seed: JSON.stringify(saved) })
     await expect(page.getByRole('heading', { name: 'weekly-report' })).toBeVisible()
+    await expect(page.getByRole('heading', { name: 'proposal' })).toBeVisible()
+    await expect(page.getByText(DEPARTMENTS_NOT_DOWNLOADED, { exact: true })).toHaveCount(0)
+    await expect(page.getByRole('button', { name: 'ダウンロードして同期を開始' })).toHaveCount(0)
     await restart(page)
-    await expect(companyWideBanner(page)).toBeVisible()
-  })
+    await expect(page.getByRole('heading', { name: 'proposal' })).toBeVisible()
+  }
 })
 
 test.describe('panel dividers', () => {
@@ -483,18 +474,6 @@ test.describe('the inbox in the screen', () => {
     expect(await pressJ(page, { ctrlKey: true }), 'Ctrl+J reaches the field untouched').toBe(false)
     await expect(panel(page)).toHaveCount(0)
     expect(await pressJ(page)).toBe(true)
-    await expect(panel(page)).toBeVisible()
-  })
-
-  test('opening a row from a department not downloaded here shows what was opened (全社), not the prompt', async ({ page }) => {
-    await openPreview(page, 'skill-layout', { inbox: '1' })
-    await leftTab(page, 'ファイル').click()
-    await page.getByRole('button', { name: '開発部' }).first().click()
-    const prompt = page.getByRole('button', { name: 'ダウンロードして同期を開始' })
-    await expect(prompt).toBeVisible()
-    await pressJ(page)
-    await panel(page).locator('[data-inbox-row="record:task-done0001"]').getByRole('button', { name: '開く' }).click()
-    await expect(prompt).toBeHidden()
     await expect(panel(page)).toBeVisible()
   })
 

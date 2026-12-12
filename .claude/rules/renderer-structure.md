@@ -34,8 +34,7 @@ client/src/
   i18n/  types/
 ```
 
-Planned features: `workspace` (department tabs, left panel tabs, panel layout, department
-choice), `skills`, `files`, `editor`, `doc-review` (the Markdown review of a document),
+Planned features: `workspace` (left panel tabs, panel layout, 所属: `affiliation.ts`, `hooks/useMyAffiliation.ts`), `skills`, `files`, `editor`, `doc-review` (the Markdown review of a document),
 `chat`, `sync`, `history` (a file's 「前の版」), `search`, `records` (the read-only record card and a
 file's 「つながっているもの」), `settings`, `auth` (server address, sign-in, session),
 `company` (choosing a company and setting its folder up: the company selector), `tasks` (やること:
@@ -99,7 +98,7 @@ deleted (refactor 5-6). Do not create them again: new code goes to `features/<na
    later plugin bridge can be handed exactly one group. No wrapper of the whole API, and no
    stand-in that pretends something exists: what a setup lacks is a capability the UI reads.
 5. **A screen component composes named hooks.** State, effects and IPC go into hooks named after
-   their concern (`useDepartmentSelection`, `useEditorPersistence`); presentational parts take
+   their concern (`useMyAffiliation`, `useEditorPersistence`); presentational parts take
    props and render; React-free computation is a pure function in `model.ts`. The chat panel
    (`features/chat/`, `chat-ui-and-history.md`) is the model to follow.
 6. **One hook per `use*.ts` file, in its owner's `hooks/`.** A hook lives in the `hooks/` of
@@ -254,9 +253,9 @@ D7–D9, confirmed 2026-10-30).
   own React. Same idea as the agent registry (`client/shared/agents/registry.ts`).
 - **The frame (UX stage 5, 2026-11-29).** `AppShell` assembles the screen — the hooks, the state (hidden panes,
   the consultation list open, `useSplitLayout`, the shortcuts) and the rendered parts — and
-  hands the parts as one typed `FrameParts` (`src/app/frames/frameParts.ts`: title bar, overlays, department tabs,
-  `places` (the destinations with their parts), open tabs, a chat pane, the not-downloaded prompt,
-  dialogs; named by what a part is, not where it sits). A frame only arranges them: it imports values only from
+  hands the parts as one typed `FrameParts` (`src/app/frames/frameParts.ts`: title bar, overlays,
+  `places` (the destinations with their parts), open tabs, a chat pane, dialogs — the department tabs and the
+  not-downloaded prompt went 2026-12-12, design memo 2026-12-11 §3; named by what a part is, not where it sits). A frame only arranges them: it imports values only from
   `features/workspace/` and gets everything else through its props. **One frame** (owner decision
   2026-11-28/29; the previous one was deleted):
   - **`DestinationFrame`** (`src/app/frames/DestinationFrame.tsx`, plan 4): the destination strip at
@@ -265,8 +264,7 @@ D7–D9, confirmed 2026-10-30).
     unchanged) and the consultation on the right; opening something never changes the consultation. The inbox is two destinations, 受け箱 (first, with the title bar's two counts as its `mark`) and 連絡 (after
     やること, no count), declared by the inbox feature and handed by its slot (`useInboxSlot` `places`); the title bar's ［受け箱］, ⌘J, ⌘K 「受け箱」 and the morning's Mac notification choose 受け箱, and a row's
     card opens as the middle's one screen tab `acb-view:inbox` (`notifications.md` "The inbox in the destination
-    frame"). 「会議の記録」 is a destination ("Destinations"). A destination marked `companyWide`
-    (受け箱・連絡) stays usable over a department not downloaded here: the prompt then covers only the middle.
+    frame"). 「会議の記録」 is a destination ("Destinations").
     Sizes: `features/workspace/destinationLayout.ts` (pure, tested), the split tree's rules on the window less the
     strip, saved under `frameLayout:<company id>` = `{ version: 1, list, chat }` (`useSplitLayout`'s `LayoutStorage`);
     an older `layout:<company id>` is never read. **A place's list
@@ -310,7 +308,7 @@ D7–D9, confirmed 2026-10-30).
   beside the open tabs; `'wide'`: covers them, which stay mounted;
   `'chat'`: the consultation fills the screen, "とまり's place") and `mount`. A plugin's tab is a `Destination` too,
   built from its manifest in `app/pluginSlots.tsx`. What changes (`render`, badge, dot, visible, `onOpen`, `peek`,
-  `className`, `companyWide`: `LeftPanelParts`) is AppShell's; `leftPanel(destination, parts)`
+  `className`: `LeftPanelParts`) is AppShell's; `leftPanel(destination, parts)`
   (`features/workspace/leftPanels.ts`) joins them into a `LeftPanel`. **The frame owns order and placement**:
   `DESTINATION_GROUPS`
   (`src/app/frames/destinationOrder.ts`, design 「左レールと記録のオンオフ」 §2: とまり・受け箱 | the business plugins — every id

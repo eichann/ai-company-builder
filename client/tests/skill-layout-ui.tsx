@@ -219,11 +219,14 @@ const DEPARTMENTS = (MANUAL ? [
 ]).map((d, i) => ({ ...d, companyId: COMPANY, parentId: null, nameEn: null, icon: 'folder', description: null, sortOrder: i, isActive: true, createdAt: '2026-10-01T00:00:00Z', updatedAt: '2026-10-01T00:00:00Z' }))
 
 let excluded = [MANUAL ? '総務部' : '開発部']
+const LIST_DEPARTMENT_IDS = params.get('listdepts') === null ? null : params.get('listdepts') === 'none' ? [] : params.get('listdepts')!.split(',')
 /** The file a department brings when it is downloaded (sparseSetExclusions). */
 const DOWNLOADED_FILE = MANUAL ? '申請書のひな形.md' : '設計.md'
 
 const skill = (folder: string, name: string, description: string) => ({
   id: `${folder}:${name}`, name, description, departmentId: DEPARTMENTS.find(d => d.folder === folder)?.id ?? 'company',
+  // As main groups them (skills:list): 全社, else the department's name.
+  group: DEPARTMENTS.find(d => d.folder === folder)?.name ?? '全社',
   skillPath: `${ROOT}/${folder}/.claude/skills/${name}`, files: { skillMd: 'SKILL.md' },
 })
 const SHELF_VERSION = 'abcd1234'.repeat(8)
@@ -520,7 +523,8 @@ const api: Partial<ElectronAPI> = {
       members: [{ id: 'u_me', name: '山田' }, { id: 'u_takahashi', name: '高橋' }, { id: 'u_sato', name: '佐藤' }],
       items: MANUAL_TASK_ITEMS } }
     : params.get('tasks') === '1' || params.get('tasks') === 'slow'
-    ? { success: true, data: { available: true, listDepartmentIds: null, items: Array.from({ length: ROWS }, (_, i) => ({
+    // ?listdepts=none|<id>: the admin's 「どの部署で、やることの一覧を使いますか？」 (no longer read on screen since 2026-12-12).
+    ? { success: true, data: { available: true, listDepartmentIds: LIST_DEPARTMENT_IDS, items: Array.from({ length: ROWS }, (_, i) => ({
       id: i === 0 ? RECORD_TASK.id : `task-row00${i}`, type: 'task', typeLabel: 'タスク', title: i === 0 ? RECORD_TASK.title : `やること ${i + 1}`, turn: 'mine' as const, state: 'todo', version: i === 0 ? taskVersion : 1, due: null,
       tags: [], waitingFor: null, personal: false, own: true, actingFor: null, bundle: null, finishedAt: null, stateLabel: null,
       ...(params.get('check') === '1' ? { check: { action: 'complete' as const } } : {}),

@@ -344,12 +344,12 @@ export function bundlePlacesOf(
  * member's home department; `loading` while 所属 is read; `ask` (the line asks which department) when they belong nowhere
  * or 所属 could not be read — never 全社, which the server takes as said on purpose.
  */
-export type AskPlace =
+export type RequestPlace =
   | { kind: 'department'; folder: string; name: string }
   | { kind: 'loading' }
   | { kind: 'ask'; choices: Array<{ folder: string; name: string }> }
 
-export function askPlaceOf(departments: ReadonlyArray<{ id: string; name: string; folder: string }>, affiliation: Affiliation): AskPlace {
+export function askPlaceOf(departments: ReadonlyArray<{ id: string; name: string; folder: string }>, affiliation: Affiliation): RequestPlace {
   const listed = departments.filter(d => d.folder)
   if (affiliation.state === 'loading') return { kind: 'loading' }
   const home = homeDepartment(affiliation, listed)
@@ -369,13 +369,11 @@ export function filterByTag(items: readonly TaskListItem[], tag: string | null):
   return tag === null ? [...items] : items.filter(i => i.tags.includes(tag))
 }
 
-/** Whether the list shows for the department on screen (the company setting; 全社 = any department shows it). */
-export function listShownFor(departmentId: string | null, listDepartmentIds: readonly string[] | null): boolean {
-  if (listDepartmentIds === null) return true
-  return departmentId === null ? listDepartmentIds.length > 0 : listDepartmentIds.includes(departmentId)
-}
-
-/** What decides the やること tab: records on, 「やることの一覧」 on (使う機能) and the departments that show it. */
+/**
+ * What decides the やること tab: records on and 「やることの一覧」 on (使う機能). `listDepartmentIds` (the admin's
+ * 「どの部署で、やることの一覧を使いますか？」) is still read from the answer but no longer decides anything: it chose by the
+ * department tab, which is gone (design memo 2026-12-11 §3; tasks.md "Company task settings").
+ */
 export interface TaskTabFacts {
   available: boolean
   taskList: boolean
@@ -398,13 +396,13 @@ export function keptTaskTabFacts(raw: unknown): TaskTabFacts | null {
 }
 
 /**
- * Whether the やること tab shows for the department on screen. `facts`: the list's answer, else (while it is read) what an
- * earlier answer said. Not known yet → shown, with 「読み込んでいます」 inside: the tab is hidden only once an answer says the
- * list is off here (a busy company's first list took long enough that the tab looked gone; 2026-11-25).
+ * Whether the やること tab shows. `facts`: the list's answer, else (while it is read) what an earlier answer said. Not known
+ * yet → shown, with 「読み込んでいます」 inside: the tab is hidden only once an answer says the list is off (a busy company's
+ * first list took long enough that the tab looked gone; 2026-11-25). Which departments the admin named does not hide it.
  */
-export function taskTabShown(facts: TaskTabFacts | null, departmentId: string | null): boolean {
+export function taskTabShown(facts: TaskTabFacts | null): boolean {
   if (!facts) return true
-  return facts.available && facts.taskList && listShownFor(departmentId, facts.listDepartmentIds)
+  return facts.available && facts.taskList
 }
 
 /**

@@ -983,7 +983,7 @@ company never reaches any of it: the store knows a company only from
 
 ### Department Skills in a consultation (B1, 2026-12-02)
 
-An ordinary consultation works at the company root (so any department tab reaches every folder alike), and Claude Code
+An ordinary consultation works at the company root (every folder alike), and Claude Code
 lists only the Skills at or above its working folder: a department's `.claude/skills` would be listed only from inside it.
 So the consultation hands the agent its departments as `--add-dir` folders (Claude Code 2.1.334 checked: they list the
 folder's Skills, commands and subagents, and of its `.claude/settings.json` only `enabledPlugins` /

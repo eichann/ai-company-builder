@@ -52,7 +52,9 @@ The task list screen, the AI's turn running by itself and the shared inbox come 
   back to the defaults). Every member reads it (the app needs it); only owner/admin change it —
   department managers do not. `PUT` takes the whole document.
 - `taskListDepartmentIds`: departments that show the task list; `null` = every department (the
-  default, also departments created later). Ids must be departments of the company (another
+  default, also departments created later). **No longer read on the app's screen** (design memo 2026-12-11 §3, order 7,
+  2026-12-12): it chose by the department tab, which is gone; the やること tab shows whenever records and 「やることの一覧」
+  are on (`taskTabShown`). The admin's 「どの部署で、やることの一覧を使いますか？」 still stores it (admin work later). Ids must be departments of the company (another
   company's id is refused exactly like one that exists nowhere); departments deleted later are
   dropped on read.
 - `reply` (返事の目安 of a message that names no deadline): `next-business-day` (翌営業日, the
@@ -242,7 +244,7 @@ company and a member that set nothing see no change.
 
 ## Each member's affiliation (`GET …/me/affiliation`, design memo 2026-12-11 §3, step 3)
 
-What followed the department tab is answered from 所属 instead, so the tab can go (the screen's switch is later work).
+What followed the department tab is answered from 所属 instead; the tab went in order 7 (2026-12-12).
 - **Three states, one copy** (`shared/core/affiliation.ts`): `loading` / `unreadable` / `known` (`Affiliation`);
   `homeDepartment` = the first department the member belongs to **in the company's order** (sort order), `none` when
   they belong nowhere, `unknown` while not read. **Not readable is never 全社, and `none` is not 全社 either**: the

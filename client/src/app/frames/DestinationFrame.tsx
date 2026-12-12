@@ -39,10 +39,6 @@ export function DestinationFrame({ parts, split, hidden, leftWide, chatFull, onT
   const screen = split.chatAside > 0 ? withPaneSize(layout.screen, 'chat', (paneSize(layout.screen, 'chat') ?? 0) + split.chatAside) : layout.screen
   const { panels, selectedId, onSelect } = parts.places
   const activeId = resolveLeftPanel(selectedId, panels)
-  const notDownloaded = parts.notDownloaded !== undefined
-  // A destination of the company's things (受け箱・連絡) stays usable over a department not downloaded here:
-  // the prompt then covers only the middle.
-  const listOverPrompt = notDownloaded && !!panels.find(p => p.id === activeId)?.companyWide && !hidden.has('fileTree')
   const splitHandlers = {
     paneClassName, dividerLabel, dividerState: split.divider, onResizeStart: split.startResize, onResize: split.resize,
     onNudge: split.nudge, onReset: split.resetDivider,
@@ -52,7 +48,6 @@ export function DestinationFrame({ parts, split, hidden, leftWide, chatFull, onT
     <div className="h-screen flex flex-col bg-bg">
       {parts.titleBar}
       {parts.overlays}
-      {parts.departments}
 
       <div className="flex-1 min-h-0 flex overflow-hidden">
         <DestinationStrip panels={panels} activeId={activeId} onSelect={onSelect} groupOf={destinationGroupOf} />
@@ -72,7 +67,7 @@ export function DestinationFrame({ parts, split, hidden, leftWide, chatFull, onT
           // The consultation is always mounted, and nothing opened on the left or in the middle changes it.
           renderPane={paneId => paneId === 'chat' ? parts.renderChat(paneId) : (
             <div className="relative h-full min-h-0">
-              <div className={`h-full ${notDownloaded && !listOverPrompt ? 'invisible' : ''}`} aria-hidden={(notDownloaded && !listOverPrompt) || undefined}>
+              <div className="h-full">
                 <SplitView
                   split={layout.files} limits={PANE_LIMITS} className="h-full min-w-0"
                   collapsed={hidden.has('fileTree') ? 'fileTree' : leftWide ? 'editor' : null}
@@ -81,14 +76,11 @@ export function DestinationFrame({ parts, split, hidden, leftWide, chatFull, onT
                     <div className="h-full flex flex-col min-w-0"><LeftPanelScreens panels={panels} activeId={activeId} /></div>
                   ) : (
                     <div className="relative h-full min-h-0">
-                      <div className={`h-full ${listOverPrompt ? 'invisible' : ''}`} aria-hidden={listOverPrompt || undefined}>{parts.openTabs}</div>
-                      {listOverPrompt && parts.notDownloaded}
+                      <div className="h-full">{parts.openTabs}</div>
                     </div>
                   )}
                 />
               </div>
-              {/* The prompt draws itself over what it covers (z-10). */}
-              {!listOverPrompt && parts.notDownloaded}
             </div>
           )}
         />

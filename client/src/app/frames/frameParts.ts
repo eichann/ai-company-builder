@@ -10,8 +10,6 @@ export interface FrameParts {
   titleBar: ReactNode
   /** What floats over the screen, drawn right after the title bar (the leave confirm, the inbox's dialog, a meeting's toast). */
   overlays: ReactNode
-  /** The department tabs. */
-  departments: ReactNode
   /** The declared destinations with their parts, in the frame's order (the strip). */
   places: {
     panels: ReadonlyArray<LeftPanel>
@@ -23,8 +21,6 @@ export interface FrameParts {
   openTabs: ReactNode
   /** One consultation pane of the layout tree. */
   renderChat: (paneId: string) => ReactNode
-  /** The prompt of a department not downloaded on this computer; undefined while the shown one is here. */
-  notDownloaded?: ReactNode
   /** The screen's dialogs. */
   dialogs: ReactNode
 }

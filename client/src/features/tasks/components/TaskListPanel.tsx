@@ -10,7 +10,7 @@ import { useLinkDrop } from '../../../shared/hooks/useLinkDrop'
 import { LinkDropNotice } from '../../../shared/ui/LinkDropNotice'
 import { NEXT_STEP } from '../../../../shared/thing-words'
 import { useCalendarToday } from '../hooks/useCalendarToday'
-import { bundleListWord, companyNow, departmentBundleKind, dueText, filterByTag, listEvents, listRows, listSections, nextMondayDue, tagCounts, turnSectionsForNewInbox, workOrder, type AskPlace, type ListGroup, type ListMode, type ListRow, type ListSection } from '../model'
+import { bundleListWord, companyNow, departmentBundleKind, dueText, filterByTag, listEvents, listRows, listSections, nextMondayDue, tagCounts, turnSectionsForNewInbox, workOrder, type RequestPlace, type ListGroup, type ListMode, type ListRow, type ListSection } from '../model'
 import type { RowMark } from '../../../../shared/decide-inbox'
 import { commandArea } from '../../../shared/commands/commands'
 import { workListRef } from '../../../shared/lib/workThrough'
@@ -48,7 +48,7 @@ interface Props {
    * Where a task asked of someone from the one line is shown (`askPlaceOf`: the home department, or asked of the member
    * while they belong nowhere or 所属 is not readable — never 全社). Absent = asked of the member, with no department.
    */
-  askPlace?: AskPlace
+  askPlace?: RequestPlace
   /** 「相談する」 on a task row (AppShell: `chat.consultAbout`). */
   onConsult?: (task: { id: string; title: string }) => void
   /**
@@ -71,7 +71,7 @@ interface Props {
   newInbox?: { marks: ReadonlyMap<string, RowMark> }
 }
 
-const NO_ASK_PLACE: AskPlace = { kind: 'ask', choices: [] }
+const NO_ASK_PLACE: RequestPlace = { kind: 'ask', choices: [] }
 const ASK_PLACE_WAITING = 'あなたの部署を確かめています。少しあとで、もう一度頼んでください。'
 const ASK_PLACE_MISSING = 'どの部署の人に見せるかを選んでから頼んでください。'
 const GROUP_TITLE: Record<ListGroup, string> = { mine: '自分の番', waiting: '待っている', done: '終わった' }

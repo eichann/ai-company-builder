@@ -108,11 +108,10 @@ meetings), `notifications.md` (「あなたの番」 in the inbox and the title 
   count of あなたの番 is the title bar's alone (owner 2026-11-02) — but a dot while something of あなたの番
   or 引き受け待ち came that the member has not seen in the tab: `useSeenTasks`, per company in
   localStorage `tasks-seen:<company id>`, marked when the tab is opened or left; formerly badge = あなたの番
-  + 引き受け待ち). Shown when records are on and the company setting `taskListDepartmentIds` names
-  the department on screen (`null` = every department; 全社 = any department shows it:
-  `listShownFor`). **While the list is read the tab is there** (`taskTabShown`, 2026-11-25: on a busy company the
+  + 引き受け待ち). Shown when records are on and 「やることの一覧」 is on; the company setting `taskListDepartmentIds` is no longer read
+  (it chose by the department tab, gone 2026-12-12; `tasks.md`). **While the list is read the tab is there** (`taskTabShown`, 2026-11-25: on a busy company the
   first list took so long that the tab looked gone after starting the app), with 「読み込んでいます」 inside; it is hidden only
-  once an answer says the list is off for the department on screen — the list's answer, else, while it is read, what the
+  once an answer says the list is off — the list's answer, else, while it is read, what the
   last answer said (`useTaskList` keeps records on / 「やることの一覧」 / the departments per company in localStorage
   `tasks-tab:<company id>`, read strictly: `keptTaskTabFacts`; nothing kept → shown). Tests: `tests/ui/tasks-layout.spec.ts`
   「the やること tab shows while the list is still being read…」 (`?tasks=slow`), `model.test.ts`. The list itself is the
@@ -149,10 +148,9 @@ meetings), `notifications.md` (「あなたの番」 in the inbox and the title 
   reach this member — every change to a record the member reads, named on it or not,
   `notifications.md` "The push signal"; 「かもしれない運転」). Tests: `client/tests/records-tools.test.ts` (a write tells,
   a look-up or refusal does not), `src/features/tasks/api.test.ts`.
-- **A task only the member sees shows whatever department is on screen**: the list is read per
+- **A task only the member sees always shows**: the list is read per
   company (no folder in any of its requests) and owner-only tasks come in 「あなたの番」 like any
-  other; a department tab never narrows it (`tests/tasks-list.test.ts`). Where the company hides
-  the tab for that department (`taskListDepartmentIds`), the inbox still shows its approvals and mail (あなた待ち) and
+  other (`tests/tasks-list.test.ts`; no department tab since 2026-12-12). Where the list is off, the inbox still shows its approvals and mail (あなた待ち) and
   its notices (新着). `useCalendarToday`:
   at mount, every 10 minutes, and **at once when the app sees the member's Google permission
   change** (owner FB 2026-11-04: 「Google の設定を全部終えたのに、今日の予定が出ない」 — the list said
@@ -1145,7 +1143,7 @@ link stays possible (［＋ファイル・フォルダをつなぐ］, ［〇〇
 asked only while 決めたこと is on). AppShell reads them with `featuresFrom`:
 
 - **やることの一覧 off**: no やること tab anywhere (`tasksShown` also needs `features.taskList`;
-  `taskListDepartmentIds` still narrows when on). Instead the tab **「確かめること」** (`CorePressPanel.tsx`):
+  `taskListDepartmentIds` is no longer read). Instead the tab **「確かめること」** (`CorePressPanel.tsx`):
   「今日の予定」 (while 会議 is on), then
   「確かめること」 — approvals waiting for the member and what the AI prepared for them
   (`corePressItems`, `client/shared/tasks.ts`; `aiPrepared`: a handed-over `prep_summary` or

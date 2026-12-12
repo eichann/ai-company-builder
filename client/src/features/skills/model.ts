@@ -113,28 +113,62 @@ export function chosenSkillOf(skillPath: string | undefined, rootPath: string | 
 
 export interface SkillCommand { command: string; name: string; description?: string; color?: string }
 
-/** The chat's slash commands: the shown department's skills, then the company-wide ones, one per folder name. */
-export function skillCommands(skills: Skill[], companySkills: Skill[], departments: DepartmentConfig[], isCompanyWide: boolean): SkillCommand[] {
-  const allSkills = isCompanyWide
-    ? skills // Already showing company-wide
-    : [...skills, ...companySkills]
-  // Deduplicate by command (folder name)
+/** A place whose Skills the Skill tab lists: 全社 (folder '', id `COMPANY_TAB_ID`) or a department. */
+export interface SkillPlace { id: string; folder: string; name: string; color?: string }
+
+/** The id the Skill list gives a Skill at the top of a department's own folder (main's `skills:list`: place, group, folder). */
+export function skillIdIn(place: SkillPlace, folderName: string): string {
+  return `${place.id}-${place.name.replace(/\s*\/\s*/g, '-').replace(/\s+/g, '-').toLowerCase()}-${folderName}`
+}
+
+/** A Skill's slash command: its folder's name. */
+const commandOf = (s: Skill): string => s.skillPath?.split(/[\\/]/).pop() ?? ''
+
+/**
+ * The names to show when the Skill tab lists several places at once (design memo 2026-12-11 §3-4): a Skill whose name or
+ * command another listed Skill also has gets its place (「見積書（営業部）」); any other keeps its name. By id.
+ */
+export function skillLabels(skills: readonly Skill[]): Map<string, string> {
+  const count = (key: string) => (key ? 1 : 0)
+  const names = new Map<string, number>()
+  const commands = new Map<string, number>()
+  for (const s of skills) {
+    names.set(s.name, (names.get(s.name) ?? 0) + count(s.name))
+    const c = commandOf(s)
+    commands.set(c, (commands.get(c) ?? 0) + count(c))
+  }
+  return new Map(skills.map(s => {
+    const shared = (names.get(s.name) ?? 0) > 1 || (commands.get(commandOf(s)) ?? 0) > 1
+    return [s.id, shared && s.group ? `${s.name}（${s.group}）` : s.name]
+  }))
+}
+
+/**
+ * The chat's slash commands: the listed Skills (全社 first, then the member's departments), one per folder name — the first,
+ * which is the one Claude's own lookup runs when typed —, named with its place when another place has the same name.
+ */
+export function skillCommands(skills: readonly Skill[], departments: readonly DepartmentConfig[]): SkillCommand[] {
+  const labels = skillLabels(skills)
   const seen = new Set<string>()
-  return allSkills
-    .filter(s => s.skillPath)
-    .map(s => {
-      const command = s.skillPath!.split('/').pop() || ''
-      const dept = departments.find(d => d.id === s.departmentId)
-      return {
-        command,
-        name: s.name,
-        description: s.description,
-        color: dept?.color || '#6366f1',
-      }
-    })
-    .filter(item => {
-      if (!item.command || seen.has(item.command)) return false
-      seen.add(item.command)
-      return true
-    })
+  const out: SkillCommand[] = []
+  for (const s of skills) {
+    const command = commandOf(s)
+    if (!command || seen.has(command)) continue
+    seen.add(command)
+    out.push({ command, name: labels.get(s.id) ?? s.name, description: s.description, color: departments.find(d => d.id === s.departmentId)?.color || '#6366f1' })
+  }
+  return out
+}
+
+/**
+ * Where a new or copied Skill may go (the department tab chose it before): the member's departments on this PC, the home
+ * department chosen first; belonging nowhere or not read → every department on this PC, none chosen (the member picks).
+ * Never 全社 by default.
+ */
+export function newSkillPlaces(mine: readonly SkillPlace[], all: readonly SkillPlace[], homeFolder: string | null): { choices: SkillPlace[]; defaultFolder?: string } {
+  if (mine.length > 0) {
+    const home = mine.find(p => p.folder === homeFolder)
+    return { choices: [...mine], ...(home ? { defaultFolder: home.folder } : {}) }
+  }
+  return { choices: [...all] }
 }

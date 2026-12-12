@@ -41,13 +41,11 @@ test('the selected tab scrolls into view on selecting, on opening and when the p
   await page.getByRole('button', { name: 'README.md' }).click()
   await expectInView(page, LAST)
 
-  await page.getByRole('button', { name: '総務', exact: true }).click()
   await page.getByRole('button', { name: '備品.md' }).click()
   await expectInView(page, FIRST)
   await expect.poll(() => outOfView(page, LAST)).toBeGreaterThan(0)
 
   // The middle made narrower with the last tab selected: it stays in view.
-  await page.getByRole('button', { name: '全社', exact: true }).click()
   await page.getByRole('button', { name: 'README.md' }).click()
   await expectInView(page, LAST)
   await strip(page).evaluate(s => { s.scrollLeft = 0 }) // as if the member had scrolled the strip back
@@ -65,8 +63,10 @@ test('a newly opened tab lands at the end as the preview tab, and in view', asyn
   const state = await openPreview(page, 'skill-layout', { seed: JSON.stringify({ 'editor:demo': JSON.stringify({ openFiles: opened, activeFilePath: FIRST, leftTab: 'files' }) }) })
   await expect(tabOf(page, FIRST)).toHaveCount(1)
   await place(page, /^ファイル$/).click()
-  await page.getByRole('button', { name: '営業部', exact: true }).first().click()
-  await page.getByRole('button', { name: '営業の進め方.md' }).click()
+  // No department tab: the tree shows every department (［すべて］); open 営業部 there if it is closed.
+  const file = page.getByRole('button', { name: '営業の進め方.md' })
+  if (!(await file.isVisible())) await page.locator(`[data-tree-path="${ROOT}/営業部"]`).click()
+  await file.click()
   await expectInView(page, `${ROOT}/営業部/営業の進め方.md`)
   await expect(page.getByTitle(`${ROOT}/営業部/営業の進め方.md`, { exact: true })).toHaveClass(/italic/)
   expect(await tabOrder(page)).toEqual([...opened, `${ROOT}/営業部/営業の進め方.md`])

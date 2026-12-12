@@ -5,7 +5,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import type { TaskListItem } from '../../../shared/tasks'
-import { askedByOthers, askPlaceOf, bundleListWord, bundlePlacesOf, companyNow, mayMakePrivateBundle, privateBundleFolderNames, companyPathOf, dueText, dueWhen, listEvents, listRows, listSections, listShownFor, keptTaskTabFacts, taskTabShown, filterByTag, linkCandidates, meetingRowText, nextCard, nextMondayDue, overdueFixes, postponeChoices, turnSectionsForNewInbox, workOrder } from './model'
+import { askedByOthers, askPlaceOf, bundleListWord, bundlePlacesOf, companyNow, mayMakePrivateBundle, privateBundleFolderNames, companyPathOf, dueText, dueWhen, listEvents, listRows, listSections, keptTaskTabFacts, taskTabShown, filterByTag, linkCandidates, meetingRowText, nextCard, nextMondayDue, overdueFixes, postponeChoices, turnSectionsForNewInbox, workOrder } from './model'
 import type { RowMark } from '../../../shared/decide-inbox'
 import type { TaskCardData, TaskCardResult } from '../../../shared/task-card'
 
@@ -136,24 +136,17 @@ test('a tag keeps only items carrying it', () => {
   assert.deepEqual(filterByTag([item('a', 'mine', null, ['営業']), item('b', 'mine', null, ['経理'])], '営業').map(i => i.id), ['a'])
 })
 
-test('the list shows only for the departments the company setting names (null = all; 全社 when any shows it)', () => {
-  assert.equal(listShownFor('d1', null), true)
-  assert.equal(listShownFor('d1', ['d2']), false)
-  assert.equal(listShownFor('d2', ['d2']), true)
-  assert.equal(listShownFor(null, []), false)
-  assert.equal(listShownFor(null, ['d2']), true)
-})
-
 // A busy company's first list took long enough that the やること tab looked gone (2026-11-25): the tab shows while the list is
 // read, and only an answer (or the one this PC kept) that says the list is off here hides it.
 test('the やること tab shows while the list is read; only a known answer hides it', () => {
-  assert.equal(taskTabShown(null, 'd1'), true)
-  assert.equal(taskTabShown(null, null), true)
-  const on = { available: true, taskList: true, listDepartmentIds: ['d2'] }
-  assert.equal(taskTabShown(on, 'd2'), true)
-  assert.equal(taskTabShown(on, 'd1'), false)
-  assert.equal(taskTabShown({ ...on, available: false }, 'd2'), false)
-  assert.equal(taskTabShown({ ...on, taskList: false }, 'd2'), false)
+  assert.equal(taskTabShown(null), true)
+  const on = { available: true, taskList: true, listDepartmentIds: null }
+  assert.equal(taskTabShown(on), true)
+  assert.equal(taskTabShown({ ...on, available: false }), false)
+  assert.equal(taskTabShown({ ...on, taskList: false }), false)
+  // The admin's 「どの部署で、やることの一覧を使いますか？」 chose by the department tab, which is gone: it hides nothing now.
+  assert.equal(taskTabShown({ ...on, listDepartmentIds: [] }), true)
+  assert.equal(taskTabShown({ ...on, listDepartmentIds: ['d2'] }), true)
   // What this PC kept is read strictly: anything malformed counts as not known.
   assert.deepEqual(keptTaskTabFacts({ available: true, taskList: false, listDepartmentIds: null }), { available: true, taskList: false, listDepartmentIds: null })
   assert.equal(keptTaskTabFacts({ available: true, taskList: 'yes', listDepartmentIds: null }), null)
