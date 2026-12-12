@@ -73,6 +73,10 @@ beforeAll(async () => {
   putFlow('0.4.0')
   const deal4 = join(shelfDir, 'sample-flow@0.4.0', 'types', 'deal.md')
   writeFileSync(deal4, readFileSync(deal4, 'utf8').replace('version: 2', 'version: 5').replace(/ {2}close_date:.*\n/, ''))
+  // A version whose deal keeps 0.3.0's version (4) but lacks its region: changed without a higher version.
+  putFlow('0.5.0')
+  const deal5 = join(shelfDir, 'sample-flow@0.5.0', 'types', 'deal.md')
+  writeFileSync(deal5, readFileSync(deal5, 'utf8').replace('version: 2', 'version: 4'))
   cpSync(join(FIXTURES, 'sample-sales'), join(shelfDir, 'sample-sales@0.1.0'), { recursive: true })
   cpSync(join(FIXTURES, 'sample-hub'), join(shelfDir, 'sample-hub@0.1.0'), { recursive: true })
 
@@ -230,6 +234,12 @@ describe('a newer plugin version is checked like a company\'s own type change (2
     expect(conflicts.some(c => c.includes('region'))).toBe(true)
     expect(installed()).toBe('0.3.0')
     expect(typeRows()).toEqual([{ version: 2, source: 'plugin' }, { version: 4, source: 'plugin' }])
+
+    // 0.5.0 keeps deal's version 4 and drops region: a change without a higher version, refused too.
+    const same = await services.plugins.install(upgOwner, 'sample-flow', { version: '0.5.0', keyId: null })
+    expect(same).toMatchObject({ ok: false, kind: 'conflict', body: { code: 'TYPE_EXTENSION_CONFLICT' } })
+    expect((same.body.conflicts as string[]).some(c => c.includes('型「deal」') && c.includes('region'))).toBe(true)
+    expect(installed()).toBe('0.3.0')
 
     // Off, the version can be chosen; turning it on is refused the same way, and storing never writes it.
     expect((await services.plugins.setEnabled(upgOwner, 'sample-flow', { enabled: false })).ok).toBe(true)

@@ -367,9 +367,10 @@ Company fields are never dropped. Test: `tests/integration/plugin-distribution.t
 versions were compared and the newer one stored over): when a type of the version in force came from
 a plugin (not the company), `businessTypePlan` compares the new definition with it
 (`compareTypeDefinitions`); a breaking change — a field, link, state, action or shared type removed
-or renamed, a kind / target / storage changed, `place_follows` dropped — is never stored. Installing
+or renamed, a kind / target / storage changed, `place_follows` dropped — is never stored, and the
+same version with another definition is refused too (「…同じ版なのに中身が違います」). Installing
 it while on, or turning it on, → the same 409 `TYPE_EXTENSION_CONFLICT` + `conflicts` (「型「deal」:
-新しい版（版 5）は、いまの版（版 4）から「欄「close_date」を消す（名前を変える）」変更です…」), its `error`
+この版（版 5）は、いまの版（版 4）から「欄「close_date」を消す（名前を変える）」変更です…」), its `error`
 saying the change is the plugin's (`TYPE_UPGRADE_BREAKING`); the import's `storeBusinessTypes` skips
 it. An additive version and a type's first install are stored as before. Same test, 「a newer plugin
 version is checked…」 (mutation-checked).

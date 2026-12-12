@@ -142,8 +142,8 @@ export interface DomainOnlyRejudge {
  * The planned rule (ontology revision 2026-12-12 §3 A: a domain alone makes a candidate, not a
  * merge) applied to what is stored, side by side with today — a read for the owner, changes
  * nothing. Per identity, members stay together when linked by the same address (same kind) or
- * by a person's decision: the oldest member, an approved one and a `new` one that is not the
- * oldest (only an approval brings a second `new` into an identity) count as one group. A member
+ * by a person's decision: every `new` member (the first, or one an approval brought in) and every
+ * `approved` one count as one group — judged by how each joined, never by `joinedAt`. A member
  * that joined by domain alone, and whatever joined it by address since, falls out as a
  * candidate unless an address ties it to the group. Held members are alone already and skipped.
  * Only identities that would change are returned, oldest identity first.
@@ -164,8 +164,12 @@ export function rejudgeDomainOnlyMerges(members: readonly RejudgeMember[]): Doma
     const parent = sorted.map((_, i) => i)
     const find = (i: number): number => parent[i] === i ? i : (parent[i] = find(parent[i]))
     const join = (i: number, j: number) => { parent[find(i)] = find(j) }
+    // A person's decisions hold the identity together: every `new` (its first member, or one an
+    // approval brought in) and every `approved` member. Never by time: an approval renews the two
+    // named members' `joinedAt`, so the oldest may well be a domain-only member (Codex review).
+    const decided = sorted.map((m, i) => (m.how === 'new' || m.how === 'approved') ? i : -1).filter(i => i >= 0)
+    for (const i of decided.slice(1)) join(i, decided[0])
     sorted.forEach((m, i) => {
-      if (i > 0 && (m.how === 'approved' || m.how === 'new')) join(i, 0)
       for (let j = 0; j < i; j++) {
         const o = sorted[j]
         if (m.email !== null && m.email === o.email && m.kind === o.kind) join(i, j)
@@ -174,7 +178,9 @@ export function rejudgeDomainOnlyMerges(members: readonly RejudgeMember[]): Doma
     const groups = new Map<number, RejudgeMember[]>()
     sorted.forEach((m, i) => { const r = find(i); groups.set(r, [...(groups.get(r) ?? []), m]) })
     if (groups.size === 1) continue
-    const anchor = find(0)
+    // No decided member left (its first one split off): the oldest that joined by address, else the oldest.
+    const byAddress = sorted.findIndex(m => m.how === 'email')
+    const anchor = find(decided.length > 0 ? decided[0] : byAddress >= 0 ? byAddress : 0)
     out.push({
       identityId,
       first: sorted[0],

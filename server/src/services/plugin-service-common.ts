@@ -62,15 +62,24 @@ export function businessTypePlan(companyData: CompanyDataSource, companyId: stri
       conflicts.push(...companyExtensionConflicts(storedTypeDefinition(cur.definition), def))
       continue
     }
-    if ((cur?.version ?? 0) >= def.version) continue
+    if (cur && cur.version > def.version) continue
     if (cur) {
-      // A newer plugin version is held to the rule a company's own type change is (records.md
-      // "Type definitions": removing or renaming is breaking, refused until a migration tool
-      // exists). Its records keep the version in force; nothing is stored over it (2026-12-12).
-      const breaking = compareTypeDefinitions(storedTypeDefinition(cur.definition), def).breaking
-      if (breaking.length > 0) {
+      // A plugin version is held to the rule a company's own type change is (records.md "Type
+      // definitions": removing or renaming is breaking, refused until a migration tool exists;
+      // a changed definition needs a higher version). Its records keep the version in force;
+      // nothing is stored over it (2026-12-12). The same version is compared too: a field
+      // dropped without a higher version would otherwise pass unseen (Codex review).
+      const change = compareTypeDefinitions(storedTypeDefinition(cur.definition), def)
+      if (change.breaking.length > 0) {
         breakingUpgrade = true
-        for (const b of breaking) conflicts.push(`型「${def.name}」: 新しい版（版 ${def.version}）は、いまの版（版 ${cur.version}）から「${b}」変更です。消す・名前を変える変更はまだできません`)
+        for (const b of change.breaking) conflicts.push(`型「${def.name}」: この版（版 ${def.version}）は、いまの版（版 ${cur.version}）から「${b}」変更です。消す・名前を変える変更はまだできません`)
+        continue
+      }
+      if (cur.version === def.version) {
+        if (change.changed) {
+          breakingUpgrade = true
+          conflicts.push(`型「${def.name}」: この版の定義は、いまの定義と同じ版（版 ${def.version}）なのに中身が違います`)
+        }
         continue
       }
     }

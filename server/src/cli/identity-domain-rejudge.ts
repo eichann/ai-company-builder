@@ -20,15 +20,11 @@
  */
 import Database from 'better-sqlite3'
 import { rejudgeDomainOnlyMerges, type RejudgeMember } from '../../shared/core/identity'
-import type { IdentityRepository } from '../ports/identities'
 
-/** The report's lines for one company's identity storage (pure over the repository's reads). */
-export function rejudgeLines(companyId: string, identities: Pick<IdentityRepository, 'memberRecordIds' | 'member'>): string[] {
-  const members: RejudgeMember[] = []
-  for (const recordId of identities.memberRecordIds()) {
-    const m = identities.member(recordId)
-    if (m) members.push({ recordId: m.recordId, identityId: m.identityId, kind: m.kind, email: m.email, domain: m.domain, held: m.held, how: m.how, joinedAt: m.joinedAt })
-  }
+type MemberRow = { record_id: string; identity_id: string; kind: string | null; email: string | null; domain: string | null; held: number; how: string; joined_at: string }
+
+/** The report's lines for one company's identity members. */
+export function rejudgeLines(companyId: string, members: readonly RejudgeMember[]): string[] {
   const changes = rejudgeDomainOnlyMerges(members)
   const lines = [`company ${companyId}: ${changes.length} identities would change`]
   for (const c of changes) {
@@ -40,15 +36,21 @@ export function rejudgeLines(companyId: string, identities: Pick<IdentityReposit
   return lines
 }
 
-/** Every company (or the one named) of the database at `dbPath`, opened read-only. */
-export async function rejudgeReport(dbPath: string, onlyCompany?: string): Promise<string[] | null> {
+/**
+ * Every company (or the one named) of the database at `dbPath`. Only this read-only connection
+ * is opened: no adapter or `db` module is imported (they would open the server's database for
+ * writing, run migrations and switch it to WAL — Codex review 2026-12-12).
+ */
+export function rejudgeReport(dbPath: string, onlyCompany?: string): string[] | null {
   const conn = new Database(dbPath, { readonly: true, fileMustExist: true })
   try {
-    const { sqliteCompanyData } = await import('../adapters/sqlite/company-data')
-    const source = sqliteCompanyData(conn)
     const companies = (conn.prepare('SELECT id FROM companies ORDER BY id').all() as Array<{ id: string }>).map(r => r.id)
     if (onlyCompany !== undefined && !companies.includes(onlyCompany)) return null
-    return (onlyCompany !== undefined ? [onlyCompany] : companies).flatMap(id => rejudgeLines(id, source.forCompany(id).identities))
+    const read = conn.prepare('SELECT record_id, identity_id, kind, email, domain, held, how, joined_at FROM identity_members WHERE company_id = ? ORDER BY joined_at, record_id')
+    return (onlyCompany !== undefined ? [onlyCompany] : companies).flatMap(id => rejudgeLines(id, (read.all(id) as MemberRow[]).map(r => ({
+      recordId: r.record_id, identityId: r.identity_id, kind: r.kind as RejudgeMember['kind'], email: r.email, domain: r.domain,
+      held: r.held === 1, how: r.how as RejudgeMember['how'], joinedAt: r.joined_at,
+    }))))
   } finally {
     conn.close()
   }
@@ -57,7 +59,7 @@ export async function rejudgeReport(dbPath: string, onlyCompany?: string): Promi
 async function main(argv: string[]): Promise<number> {
   if (argv.length > 1) { console.error('Usage: identity-domain-rejudge.ts [<companyId>]'); return 2 }
   const { APP_DB_PATH } = await import('../lib/config')
-  const lines = await rejudgeReport(APP_DB_PATH, argv[0])
+  const lines = rejudgeReport(APP_DB_PATH, argv[0])
   if (lines === null) { console.error('No such company.'); return 1 }
   for (const line of lines) console.log(line)
   return 0

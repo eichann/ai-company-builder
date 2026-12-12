@@ -147,8 +147,10 @@ export function createIdentityService(deps: IdentityDeps) {
   /** Can the caller read every record of these identities (hidden ones included)? */
   function readsWhole(ctx: Ctx, identityIds: string[]): boolean {
     const ids = [...new Set(identityIds.flatMap(i => ctx.handle.identities.members(i).map(m => m.recordId)))]
-    // Removed records still move with their group, so they count too; a row that is gone moves nothing.
-    return ctx.handle.records.byIds(ids).every(r => ctx.reader.record(r))
+    // Removed records still move with their group, so they count too — judged by their place as
+    // when live (`find` keeps removed rows; `byIds` would drop them: Codex review 2026-12-12).
+    // A membership whose record row is gone names nothing anyone could read; it does not block.
+    return ids.every(id => { const r = ctx.handle.records.find(id); return r === null || ctx.reader.record(r) })
   }
 
   function proposalView(p: IdentityProposalRow): IdentityProposalView {

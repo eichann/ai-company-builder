@@ -64,6 +64,17 @@ describe('re-judging domain-only merges under the planned rule (made-up data)', 
     expect(rejudgeDomainOnlyMerges(otherKind)).toHaveLength(1)
   })
 
+  it('judged by how each joined, not by when: an approval renews the named members\' time, leaving a domain-only member the oldest', () => {
+    t = 0
+    const d = mem('r1', 'i1', 'domain')
+    const a = mem('r2', 'i1', 'approved')
+    const b = mem('r3', 'i1', 'approved')
+    expect(rejudgeDomainOnlyMerges([d, a, b])).toEqual([{ identityId: 'i1', before: ['r1', 'r2', 'r3'], stays: ['r2', 'r3'], candidates: [{ recordIds: ['r1'], domain: 'x-corp.example' }] }])
+    // Its first member split off: what joined by address stays, the domain-only member is a candidate.
+    const left = [mem('r4', 'i2', 'domain'), mem('r5', 'i2', 'email', { email: 'a@w.example' }), mem('r6', 'i2', 'email', { email: 'a@w.example' })]
+    expect(rejudgeDomainOnlyMerges(left)[0]).toMatchObject({ stays: ['r5', 'r6'], candidates: [{ recordIds: ['r4'] }] })
+  })
+
   it('identities without a domain-only member, and held members, are not reported', () => {
     t = 0
     const rows = [mem('r1', 'i1', 'new'), mem('r2', 'i1', 'email', { email: 'a@x.example' }), mem('r3', 'i2', 'split', { held: true }), mem('r4', 'i3', 'domain', { held: true })]

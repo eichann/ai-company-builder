@@ -40,7 +40,8 @@ connectors only propose here. No screen until stage 5.
 - **Approving** (owner decision 2026-12-12; before it, anyone who read the two named records could
   approve, and every member of b's group moved, also records the approver could not read):
   - **Only someone who reads both groups whole** — every record of a's identity and of b's,
-    removed ones included (they move too) — may approve (`readsWhole`, `recordReader`; owners and
+    removed ones included (they move too; read with `find`, judged by their place as when live) —
+    may approve (`readsWhole`, `recordReader`; owners and
     admins only as far as they read: someone's owner-only record keeps them out). Anyone else who
     reads the two named records gets 403 `IDENTITY_NEEDS_WIDER_APPROVER` 「…どちらも全部見られる人に
     承認を頼んでください」, nothing changed, the proposal still pending. One sentence whatever is hidden,
@@ -114,15 +115,16 @@ the permission matrix rows (lane B).
 Planned (ontology revision 2026-12-12 §3 A, not in force): a company domain alone makes a
 candidate, not a merge. What that would change in stored identities is shown, never applied:
 `rejudgeDomainOnlyMerges` (`shared/core/identity.ts`, pure: per identity, members stay together
-when tied by the same address of the same kind or by a person's decision — the oldest member,
-`approved`, a later `new` —; a `domain` member and what joined it by address since fall out as a
-candidate; held skipped; only identities that would change, with `before` / `stays` /
+when tied by the same address of the same kind or by a person's decision — every `new` and
+`approved` member, judged by how each joined, never by `joinedAt` (an approval renews the named
+members' time) —; a `domain` member and what joined it by address since fall out as a candidate; held skipped; only identities that would change, with `before` / `stays` /
 `candidates`) and the operator's command
 `cd server && node --import tsx src/cli/identity-domain-rejudge.ts [<companyId>]` (DATA_DIR as the
-server; the database opened read-only, no migration; prints opaque identity / record ids and counts,
+server; only its own read-only connection — no adapter or `db` module is imported, so no
+migration, no WAL switch, no database made where there is none; prints opaque identity / record ids and counts,
 never a title, address or domain). The automatic rule itself is unchanged. Tests:
 `identity-core.test.ts` 「re-judging domain-only merges」, `identity-domain-rejudge.test.ts` (the file
-unchanged byte for byte; made-up data) — mutation-checked.
+unchanged byte for byte and no file beside it, run as its own process; made-up data) — mutation-checked.
 
 ## Not yet
 

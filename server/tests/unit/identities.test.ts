@@ -219,6 +219,19 @@ describe('who may approve (owner decision 2026-12-12, identity.md "Approving")',
     for (const hidden of [secret, mine, '秘書室', '自分のメモ', '1', '2']) expect(text).not.toContain(hidden)
   })
 
+  it('a removed record the approver cannot read still keeps them out (it would move too)', () => {
+    const open = customer('株式会社エル', company_('l-corp.example'))
+    const secret = customer('エル社（秘書室メモ）', company_('l-corp.example'), { folder: '秘書室' })
+    const other = customer('エル商事', company_('l-shoji.example'))
+    expect(memberIds(open)).toContain(secret)
+    conn.prepare('UPDATE records SET removed_at = ? WHERE company_id = ? AND id = ?').run(TS, 'a', secret)
+    const p = ok(svc.propose(m('u-alice'), { kind: 'ai' }, { a: open, b: other, reason: '同じ' })).proposal
+    expect(svc.decide(m('u-mallory'), p.id, 'approve')).toMatchObject({ ok: false, kind: 'forbidden', body: { code: 'IDENTITY_NEEDS_WIDER_APPROVER' } })
+    expect(source.forCompany('a').identities.member(secret)?.identityId).toBe(source.forCompany('a').identities.member(open)?.identityId)
+    expect(source.forCompany('a').identities.member(other)?.identityId).not.toBe(source.forCompany('a').identities.member(open)?.identityId)
+    ok(svc.decide(m('u-bob'), p.id, 'approve'))
+  })
+
   it('rejecting stays with anyone who reads the two named records (it moves nothing)', () => {
     const { p } = twoGroups()
     expect(ok(svc.decide(m('u-mallory'), p.id, 'reject')).proposal.status).toBe('rejected')
