@@ -2151,6 +2151,14 @@ AI or plugin gets it (the ordinary create and the service / external writers are
   parent it follows (`place_follows`). Wider → nothing written (`wider-than-old` / `wider-than-parent`).
 - **Tells nobody** (no notice and no push signal: the writer has neither dependency). The first ledger entry is
   `migrate_create` by `MIGRATION_ACTOR`, so it carries the `migration` origin (no event-triggered job takes it).
+- **The conversion** of one business type (受講生 → 人物・受講契約・在籍: `server/src/cli/type-migrations/edu-student.ts`
+  `convertEduStudents`) is pure (reads and writes nothing) and lives under `cli/`, not `services/`: it is one type's
+  move, only the operator's commands call it, and nothing general is made of it before three moves of the same kind.
+  It returns the makes (links by group key, `placeFrom`), the leaves, each old id's destination and 分からない所
+  (questions with candidates and sources, no record text). It never guesses: the same person only on the same name,
+  non-empty address **and place**; a company's rows in different places wait; an answer may choose only an offered
+  candidate (同じ人 is not offered across places). Test: `server/tests/unit/edu-student-conversion.test.ts`
+  (the answer key `EDU_EXPECTED` per old id; each guard mutation-checked).
 - Tests: `server/tests/unit/record-migration-writer.test.ts` — each guard mutation-checked; `jobs-schema.test.ts`
   (additive), `company-scoped-sql.test.ts` (the handle).
 
