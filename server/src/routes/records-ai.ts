@@ -61,6 +61,7 @@ import { aiActor, keyedWrite } from './record-ai-auth'
 import { refusal } from './respond'
 import { attachmentBodyLimit } from './mail-attachments'
 import { aiActs, aiReads, serviceBody } from './guards'
+import { APPROVAL_KINDS_HEADER, approvalKindsOf } from '../../shared/types/approvals'
 
 export const recordsAiRoute = new Hono()
 const { records, recordEngine, pluginOperations, decisions, approvals, minutes, outboundMail, peopleNames } = services
@@ -193,12 +194,12 @@ recordsAiRoute.post('/plugins/:pluginId/calls/:call', aiReads, serviceBody, asyn
 // Approval requests, read only: the AI lists and shows them (「承認待ちを見せて」); it has no way to approve.
 recordsAiRoute.get('/approvals', aiReads, async (c) => {
   const h = c.var.holder
-  return answer(c, await approvals.list(h.member, { scope: c.req.query('scope'), state: c.req.query('state') }))
+  return answer(c, await approvals.list(h.member, { scope: c.req.query('scope'), state: c.req.query('state') }, approvalKindsOf(c.req.header(APPROVAL_KINDS_HEADER))))
 })
 
 recordsAiRoute.get('/approvals/:approvalId', aiReads, async (c) => {
   const h = c.var.holder
-  return answer(c, await approvals.get(h.member, c.req.param('approvalId')))
+  return answer(c, await approvals.get(h.member, c.req.param('approvalId'), approvalKindsOf(c.req.header(APPROVAL_KINDS_HEADER))))
 })
 
 // A create of a record (create_deal; milestone 4): writes, so an act token only. Never auto: an approval request (202).

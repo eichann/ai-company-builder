@@ -32,7 +32,7 @@
  * Anyone else gets the same 404 as a request that does not exist.
  */
 import {
-  APPROVER_LABELS, SKILL_SHARE_OPERATION, approvalPayloadCanonical, approvalReasonProblem, isSkillSharePayload, mayApprove, skillShareApproverRule,
+  APPROVER_LABELS, SKILL_PLACED_ACTION, SKILL_SHARE_OPERATION, approvalPayloadCanonical, skillSharePayload, skillShareText, approvalReasonProblem, isSkillSharePayload, mayApprove, skillShareApproverRule,
   type ApprovalPayload, type ApproverSpec, type PluginApprovalPayload, type SkillShareApprovalPayload,
 } from '../../shared/core/approvals'
 import { MEETING_TYPE } from '../../shared/core/minutes'
@@ -47,7 +47,7 @@ import type {
   ApprovalFieldView, ApprovalListItem, ApprovalMaterial, ApprovalPrecedent, ApprovalRequested, ApprovalState, ApprovalView, MySkillAsk, SameAsResult, SimilarRecords, SimilarRequest,
   SkillShareFiles,
 } from '../../shared/types/approvals'
-import { alreadyRequestedText, CONTENT_CHANGED_TEXT, SIMILAR_MAX, SKILL_MD_SHOWN } from '../../shared/types/approvals'
+import { alreadyRequestedText, CONTENT_CHANGED_TEXT, SIMILAR_MAX } from '../../shared/types/approvals'
 import type { PluginFieldValue, PluginOperationRecordView } from '../../shared/types/plugins'
 import type { Clock, IdGenerator } from '../ports/clock'
 import type { CompanyData, CompanyDataSource } from '../ports/company-data'
@@ -78,6 +78,15 @@ const STALE_CODES = new Set(['CHANGED_OUTSIDE', 'APPROVAL_STALE', 'VERSION_CONFL
 const LIST_MAX = 50
 const PRECEDENTS_SHOWN = 5
 const SCAN_MAX = 2000
+
+/** The approval cards the caller's app shows (`APPROVAL_KINDS_HEADER`): none named = an app from before them. */
+export interface ApprovalKinds { skillShare: boolean }
+const NO_KINDS: ApprovalKinds = { skillShare: false }
+
+/** 「管理する人に頼む」's refusals (approvals.md "Skills asked to be shared"). */
+export const SKILL_ASK_NEEDS_APP = { code: 'SKILL_ASK_NEEDS_APP', error: 'この Skill のお願いは、アプリを新しくしてから「承認して置く」で承認してください。' }
+export const SKILL_ASK_SUPERSEDED = { code: 'SKILL_ASK_SUPERSEDED', error: 'この Skill には、あとから頼まれた別の中身が承認されています。この中身は置きません。' }
+export const SKILL_ASK_PLACED = { code: 'SKILL_ASK_PLACED', error: 'この Skill はもう置いてあります。' }
 
 /** What the approvals service needs of the plugin operations (services/plugin-operations.ts, the approval seam). */
 export interface ApprovalOperations {
@@ -245,6 +254,17 @@ export function createApprovalService(deps: ApprovalDeps) {
   }
   const qualifies = (member: Member, a: Loaded): boolean => standing(member, a).ok
 
+  /** Whether the caller's app can show this request's card (a Skill asked to be shared: only an app that says so). */
+  const shown = (a: Loaded, kinds: ApprovalKinds): boolean => kinds.skillShare || a.fields.operation !== SKILL_SHARE_OPERATION
+
+  /** An approved Skill's files are handed out to place only while it is neither placed nor superseded. */
+  function placeable(companyId: string, a: Loaded, p: SkillShareApprovalPayload): Refusal | null {
+    const status = skillShareStatus(companyId, a, p)
+    if (status.placed) return refuse('conflict', SKILL_ASK_PLACED.error, { code: SKILL_ASK_PLACED.code })
+    if (status.superseded) return refuse('conflict', SKILL_ASK_SUPERSEDED.error, { code: SKILL_ASK_SUPERSEDED.code })
+    return null
+  }
+
   function parse(companyId: string, handle: CompanyData, row: RecordRow): Loaded | null {
     const s = handle.records.states([row.id])[0]
     if (!s) return null
@@ -370,7 +390,8 @@ export function createApprovalService(deps: ApprovalDeps) {
   function requestOrigin(handle: CompanyData, id: string) {
     const entries = handle.records.ledger(id)
     const first = entries.find(e => e.version === 1)
-    const last = entries[entries.length - 1]
+    // A Skill's placement (no state change) is not the request's outcome: the decision before it is.
+    const last = entries.filter(e => e.action !== SKILL_PLACED_ACTION).at(-1)
     return { first, last }
   }
 
@@ -488,13 +509,30 @@ export function createApprovalService(deps: ApprovalDeps) {
     }
   }
 
-  /** 「管理する人に頼む」's card: the Skill's place, name, files and SKILL.md as fixed — no plugin, record or field. */
+  /**
+   * Where a Skill asked to be shared stands after approving (approvals.md "Skills asked to be shared"): `placed` — the
+   * approver's app said it placed it (the ledger's `skill_placed`); `superseded` — a newer request for the same place
+   * and name was approved, so this one is never placed again (an older content must not replace a newer one).
+   */
+  function skillShareStatus(companyId: string, a: Loaded, p: SkillShareApprovalPayload): { placed: boolean; superseded: boolean } {
+    const handle = companyData.forCompany(companyId)
+    const placed = handle.records.newestEntries([a.row.id], [SKILL_PLACED_ACTION]).length > 0
+    const newer = (r: RecordRow) => r.createdAt > a.row.createdAt || (r.createdAt === a.row.createdAt && r.id > a.row.id)
+    const rows = handle.records.candidates({ types: [TYPE], states: ['approved'], fields: [{ name: 'operation', values: [SKILL_SHARE_OPERATION] }] }, SCAN_MAX)
+    const superseded = handle.records.byIds(rows.map(r => r.id).filter(id => id !== a.row.id)).some(r => {
+      if (r.removedAt !== null || !newer(r)) return false
+      const other = payloadOf(companyId, r.id)?.payload
+      return isSkillSharePayload(other) && other.place === p.place && other.name === p.name
+    })
+    return { placed, superseded }
+  }
+
+  /** 「管理する人に頼む」's card: the Skill's place, name and every file in full, as fixed — no plugin, record or field. */
   function skillView(viewer: Member, a: Loaded, fp: { payload: SkillShareApprovalPayload; hash: string; version: number }): ApprovalView {
     const handle = companyData.forCompany(viewer.companyId)
     const { first, last } = requestOrigin(handle, a.row.id)
     const pending = a.state === 'pending'
-    const md = fp.payload.files.find(f => f.path === 'SKILL.md')
-    const text = md ? Buffer.from(md.base64, 'base64').toString('utf8') : ''
+    const status = a.state === 'approved' ? skillShareStatus(viewer.companyId, a, fp.payload) : { placed: false, superseded: false }
     return {
       id: a.row.id, state: a.state, recordVersion: a.version, pluginId: '', operation: SKILL_SHARE_OPERATION,
       operationLabel: a.row.title, systemLabel: '', recordId: null, recordTitle: null,
@@ -509,8 +547,10 @@ export function createApprovalService(deps: ApprovalDeps) {
       },
       skill: {
         place: fp.payload.place, name: fp.payload.name, version: fp.payload.version,
-        files: fp.payload.files.map(f => ({ path: f.path, size: f.size })),
-        skillMd: text.slice(0, SKILL_MD_SHOWN), skillMdCut: text.length > SKILL_MD_SHOWN,
+        // Only text is ever fixed (`skillShareShowProblem` at asking); a file that would not decode shows as empty.
+        files: fp.payload.files.map(f => ({ path: f.path, size: f.size, text: skillShareText(Buffer.from(f.base64, 'base64')) ?? '' })),
+        ...status,
+        viewerMayPlace: a.state === 'approved' && !status.placed && !status.superseded && qualifies(viewer, a),
       },
     }
   }
@@ -700,8 +740,7 @@ export function createApprovalService(deps: ApprovalDeps) {
     async requestSkillShare(member: Member, ask: { place: string | null; name: string; version: string; files: SkillShareApprovalPayload['files'] }): Promise<Outcome<{ approval: ApprovalView; existing: boolean }>> {
       const handle = companyData.forCompany(member.companyId)
       if (!handle.records.settings().enabled) return refuse('not-found', RECORDS_DISABLED.error, { code: RECORDS_DISABLED.code })
-      const files = [...ask.files].sort((x, y) => (x.path < y.path ? -1 : x.path > y.path ? 1 : 0))
-      const payload: SkillShareApprovalPayload = { v: 1, kind: 'skill_share', place: ask.place, name: ask.name, version: ask.version, files }
+      const payload = skillSharePayload(ask)
       const canonical = approvalPayloadCanonical(payload)
       const hashNow = fixedHash(canonical)
       const rule = skillShareApproverRule(ask.place)
@@ -770,7 +809,43 @@ export function createApprovalService(deps: ApprovalDeps) {
       if (!standing(member, a).ok) return refuse('forbidden', 'この Skill を置けるのは、確かめる人だけです', { code: 'NOT_APPROVER' })
       if (a.state !== 'pending' && a.state !== 'approved') return refuse('conflict', 'このお願いはもう決まっています', { code: 'NOT_PENDING', state: a.state })
       const p = fp.payload
-      return ok({ approvalId: a.row.id, hash: fp.hash, place: p.place, name: p.name, version: p.version, files: p.files.map(f => ({ path: f.path, sha256: f.sha256, base64: f.base64 })) })
+      if (a.state === 'approved') {
+        const placedOrNot = placeable(member.companyId, a, p)
+        if (placedOrNot) return placedOrNot
+      }
+      return ok({
+        approvalId: a.row.id, hash: fp.hash, state: a.state, place: p.place, name: p.name, version: p.version,
+        files: p.files.map(f => ({ path: f.path, sha256: f.sha256, base64: f.base64 })),
+      })
+    },
+
+    /**
+     * POST …/skill-asks/:approvalId/placed { hash }: the approver's app placed exactly the files of `hash` (the
+     * ledger's `skill_placed`, no state change, nobody told). Once: placed already → `already`; a newer request
+     * for the same place approved meanwhile → 409 SKILL_ASK_SUPERSEDED (its app must not have placed it either:
+     * `skillFiles` refused it).
+     */
+    skillPlaced(member: Member, id: string, body: unknown): Outcome<{ approval: ApprovalView | null; already: boolean }> {
+      if (!companyData.forCompany(member.companyId).records.settings().enabled) return refuse('not-found', RECORDS_DISABLED.error, { code: RECORDS_DISABLED.code })
+      const a = load(member, id)
+      if (!a) return notFound()
+      const fp = payloadOf(member.companyId, a.row.id)
+      if (!fp || !isSkillSharePayload(fp.payload)) return refuse('bad-request', 'Skill のお願いではありません', { code: 'NOT_A_SKILL_SHARE' })
+      const stand = standing(member, a)
+      if (!stand.ok) return refuse('forbidden', 'この Skill を置けるのは、確かめる人だけです', { code: 'NOT_APPROVER' })
+      if (a.state !== 'approved') return refuse('conflict', 'このお願いは承認されていません', { code: 'NOT_APPROVED', state: a.state })
+      const b = isObj(body) ? body : {}
+      if (!fixed.matches(member.companyId, 'approval', a.row.id, b.hash).ok) return refuse('conflict', CONTENT_CHANGED_TEXT, { code: 'CONTENT_CHANGED' })
+      const status = skillShareStatus(member.companyId, a, fp.payload)
+      if (status.placed) return ok({ approval: skillView(member, a, { ...fp, payload: fp.payload }), already: true })
+      if (status.superseded) return refuse('conflict', SKILL_ASK_SUPERSEDED.error, { code: SKILL_ASK_SUPERSEDED.code })
+      const t = writer.transition(member.companyId, {
+        recordId: a.row.id, action: SKILL_PLACED_ACTION, expectedVersion: a.version, to: null, quiet: true,
+        actor: { id: member.userId, kind: 'human' as const, source: null, onBehalfOf: stand.onBehalfOf }, note: 'Skill を置きました',
+      })
+      if (!t.ok) return writeFailure(t)
+      const again = load(member, a.row.id)
+      return ok({ approval: again ? skillView(member, again, { ...fp, payload: fp.payload }) : null, already: false })
     },
 
     /** The member's own 「管理する人に頼む」, the newest per place and name (the Skill screen's state line). */
@@ -794,16 +869,21 @@ export function createApprovalService(deps: ApprovalDeps) {
       return ok({ asks: [...newest.values()] })
     },
 
-    async get(member: Member, id: string): Promise<Outcome<{ approval: ApprovalView }>> {
+    /**
+     * `kinds`: the cards the caller's app can show (`APPROVAL_KINDS_HEADER`); a Skill asked to be shared is, to
+     * any other app, a request that does not exist (an older app would approve it without placing it).
+     */
+    async get(member: Member, id: string, kinds: ApprovalKinds = NO_KINDS): Promise<Outcome<{ approval: ApprovalView }>> {
       if (!companyData.forCompany(member.companyId).records.settings().enabled) return refuse('not-found', RECORDS_DISABLED.error, { code: RECORDS_DISABLED.code })
-      const a = load(member, id, true)
+      const found = load(member, id, true)
+      const a = found && shown(found, kinds) ? found : null
 
       const v = a ? await view(member, a) : null
       return v ? ok({ approval: v }) : notFound()
     },
 
     /** `scope`: mine (I asked) | to-me (I may approve, or I am the one asked); `state`: pending or any. */
-    async list(member: Member, query: { scope?: string; state?: string }): Promise<Outcome<{ approvals: ApprovalListItem[]; total: number }>> {
+    async list(member: Member, query: { scope?: string; state?: string }, kinds: ApprovalKinds = NO_KINDS): Promise<Outcome<{ approvals: ApprovalListItem[]; total: number }>> {
       const handle = companyData.forCompany(member.companyId)
       if (!handle.records.settings().enabled) return refuse('not-found', RECORDS_DISABLED.error, { code: RECORDS_DISABLED.code })
       const scope = query.scope ?? 'to-me'
@@ -815,7 +895,7 @@ export function createApprovalService(deps: ApprovalDeps) {
       const full = handle.records.byIds(rows.map(r => r.id))
       for (const r of full) {
         const a = load(member, r.id)
-        if (!a) continue
+        if (!a || !shown(a, kinds)) continue
         const mineToApprove = a.state === 'pending' ? qualifies(member, a) : a.fields.assignee === member.userId
         if (scope === 'mine' ? a.requestedBy !== member.userId : !(mineToApprove || a.fields.assignee === member.userId)) continue
         const fp = pluginPayloadOf(member.companyId, a.row.id)
@@ -833,8 +913,13 @@ export function createApprovalService(deps: ApprovalDeps) {
       return ok({ approvals: items.slice(0, LIST_MAX), total: items.length })
     },
 
-    /** 「承認」: a person (session) who qualifies, with a reason and the hash they were shown. Used once. */
-    async approve(member: Member, id: string, body: unknown): Promise<Outcome<{ approval: ApprovalView; operation?: PluginOperationRecordView }>> {
+    /**
+     * 「承認」: a person (session) who qualifies, with a reason and the hash they were shown. Used once.
+     * `skillShare`: the 「承認して置く」 route (`POST /skill-asks/:id/approve`), the only one that approves a Skill
+     * asked to be shared — the plain route refuses it (409 SKILL_ASK_NEEDS_APP), so an app that cannot place it
+     * never uses the approval up; and that route approves nothing else.
+     */
+    async approve(member: Member, id: string, body: unknown, route: { skillShare?: boolean } = {}): Promise<Outcome<{ approval: ApprovalView; operation?: PluginOperationRecordView }>> {
       return serialised(`${member.companyId}|${id}`, async () => {
         const a = load(member, id)
         if (!a) return notFound()
@@ -849,6 +934,11 @@ export function createApprovalService(deps: ApprovalDeps) {
         if (!match.ok) return refuse('conflict', CONTENT_CHANGED_TEXT, { code: 'CONTENT_CHANGED' })
         let fixedPayload: ApprovalPayload
         try { fixedPayload = JSON.parse(match.row.canonical) as ApprovalPayload } catch { return refuse('conflict', CONTENT_CHANGED_TEXT, { code: 'CONTENT_CHANGED' }) }
+        if (isSkillSharePayload(fixedPayload) !== (route.skillShare === true)) {
+          return route.skillShare === true
+            ? refuse('bad-request', 'Skill のお願いではありません', { code: 'NOT_A_SKILL_SHARE' })
+            : refuse('conflict', SKILL_ASK_NEEDS_APP.error, { code: SKILL_ASK_NEEDS_APP.code })
+        }
         if (isSkillSharePayload(fixedPayload)) {
           // Nothing runs on the server: the approver's app places exactly these files (approvals.md "Skills asked to be shared").
           const t = writer.transition(member.companyId, {

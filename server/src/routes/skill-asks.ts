@@ -4,9 +4,13 @@
  *
  *   GET  /skill-asks                       the member's own requests, newest per place and name
  *   POST /skill-asks { place, name, files } a Skill the member may not share there, to its checker
- *   GET  /skill-asks/:approvalId/files     the fixed files, for whoever may approve (to place them)
+ *   GET  /skill-asks/:approvalId/files     the fixed files, for whoever may approve (to place them); an approved
+ *                                          one only while neither placed nor superseded by a newer approved one
+ *   POST /skill-asks/:approvalId/approve { hash, reason }   「承認して置く」: the only route approving such a request
+ *                                          (the plain approve refuses it: an older app would not place it)
+ *   POST /skill-asks/:approvalId/placed { hash }            the approver's app placed exactly those files (once)
  *
- * Approving and 断る are the approval's own routes (routes/approvals.ts).
+ * 断る is the approval's own send-back (routes/approvals.ts).
  */
 import { Hono } from 'hono'
 import { bodyLimit } from 'hono/body-limit'
@@ -37,3 +41,9 @@ skillAsksRoute.get('/skill-asks', companyMember, (c) => answer(c, skillAsks.mine
 skillAsksRoute.post('/skill-asks', companyMember, askBodyLimit, serviceBody, async (c) => answer(c, await skillAsks.ask(c.var.member, c.var.body)))
 
 skillAsksRoute.get('/skill-asks/:approvalId/files', companyMember, (c) => answer(c, skillAsks.files(c.var.member, c.req.param('approvalId'))))
+
+skillAsksRoute.post('/skill-asks/:approvalId/approve', companyMember, serviceBody, async (c) =>
+  answer(c, await skillAsks.approve(c.var.member, c.req.param('approvalId'), c.var.body)))
+
+skillAsksRoute.post('/skill-asks/:approvalId/placed', companyMember, serviceBody, (c) =>
+  answer(c, skillAsks.placed(c.var.member, c.req.param('approvalId'), c.var.body)))

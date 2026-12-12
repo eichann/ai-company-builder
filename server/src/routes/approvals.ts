@@ -13,7 +13,9 @@
  *   POST /approvals/:approvalId/same-as     { recordId, linkMeeting? }   「これと同じ…です（作らない）」: requester or approver
  *
  * A request the member may not read (another company's, or not theirs to
- * see) is the same 404 as one that does not exist.
+ * see) is the same 404 as one that does not exist. A Skill asked to be shared is offered only to an app that
+ * says it shows its card (`X-ACB-Approval-Kinds: skill-share`), and the plain approve refuses it
+ * (409 SKILL_ASK_NEEDS_APP): it is approved and placed through routes/skill-asks.ts.
  */
 import { Hono } from 'hono'
 import type { Context } from 'hono'
@@ -21,6 +23,7 @@ import { services } from '../composition'
 import type { Outcome } from '../services/outcome'
 import { refusal } from './respond'
 import { companyMember, serviceBody } from './guards'
+import { APPROVAL_KINDS_HEADER, approvalKindsOf } from '../../shared/types/approvals'
 
 export const approvalsRoute = new Hono()
 const { approvals } = services
@@ -33,12 +36,12 @@ function answer<T>(c: Context, result: Outcome<T>) {
 
 approvalsRoute.get('/approvals', companyMember, async (c) => {
   const member = c.var.member
-  return answer(c, await approvals.list(member, { scope: c.req.query('scope'), state: c.req.query('state') }))
+  return answer(c, await approvals.list(member, { scope: c.req.query('scope'), state: c.req.query('state') }, approvalKindsOf(c.req.header(APPROVAL_KINDS_HEADER))))
 })
 
 approvalsRoute.get('/approvals/:approvalId', companyMember, async (c) => {
   const member = c.var.member
-  return answer(c, await approvals.get(member, c.req.param('approvalId')))
+  return answer(c, await approvals.get(member, c.req.param('approvalId'), approvalKindsOf(c.req.header(APPROVAL_KINDS_HEADER))))
 })
 
 approvalsRoute.post('/approvals/:approvalId/approve', companyMember, serviceBody, async (c) => {

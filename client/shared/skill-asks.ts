@@ -3,12 +3,17 @@
 // places — pure, shared by main and the renderer.
 
 import { SHELF_LIMITS, shelfFilePathProblem, shelfPathClash } from '../../shared/core/skill-shelf'
+import { approvalPayloadCanonical, skillSharePayload } from '../../shared/core/approvals'
 import type { MySkillAsk } from '../../shared/types/approvals'
 import { shelfVersionOf } from './skill-shelf'
 
 /** skillAsk:state — what the Skill screen shows of a private Skill (null `ask`: never asked). */
 export type SkillAskState =
-  | { success: true; mayShare: boolean; place: string | null; name: string; ask: MySkillAsk | null; changedSince: boolean }
+  | {
+    success: true; mayShare: boolean; place: string | null; name: string; ask: MySkillAsk | null; changedSince: boolean
+    /** Why it cannot be asked about as it is (a file the approver could not read in full), null when it can. */
+    askRefusal?: string | null
+  }
   | { success: false; error: string }
 
 /** skillAsk:ask */
@@ -27,6 +32,7 @@ export const SKILL_PLACE_NOT_DOWNLOADED = 'この部署のフォルダがこの 
 export const SKILL_PLACE_MISMATCH = '届いた中身が、承認しようとした中身と違うため、置きませんでした。もう一度開いて確かめてください。'
 export const SKILL_PLACE_FAILED = 'Skill をフォルダに置けませんでした。'
 export const SKILL_PLACED = '置きました。次の同期で、みんなに届きます。'
+export const SKILL_PLACE_LINKED = 'Skill を置く場所の途中にリンク（シンボリックリンク）があるため、置きませんでした。'
 
 /** 成果物 found in the Skill: the ask stops, naming them (they stay where they are). */
 export function skillAskOutputsText(paths: readonly string[]): string {
@@ -47,34 +53,42 @@ export function skillAskStateText(ask: MySkillAsk, changedSince: boolean): strin
 }
 
 /**
- * The files the server hands an approver (`GET …/skill-asks/:id/files`), checked before anything is written:
- * the hash is the one the card showed (the content approved), every path is one a Skill may hold, each file's
- * bytes are its sha256 and the listing is the fixed version. Any mismatch → nothing.
+ * The files the server hands an approver (`GET …/skill-asks/:id/files`), checked before anything is sent or written:
+ * **the approval hash is computed again here** from the downloaded bytes and the destination (`skillSharePayload` +
+ * `approvalPayloadCanonical`, the server's own construction) and must be the hash the card showed — so neither other
+ * bytes nor another place can pass with hashes the same answer supplies. Every path is one a Skill may hold and the
+ * listing is the fixed version. Any mismatch → nothing.
  */
 export function verifySkillShareFiles(
   data: unknown,
   shown: { approvalId: string; hash: string },
   sha256: (data: Uint8Array | string) => string,
   fromBase64: (text: string) => Uint8Array,
-): { ok: true; place: string | null; name: string; version: string; files: Array<{ path: string; bytes: Uint8Array }> } | { ok: false } {
+): { ok: true; state: 'pending' | 'approved'; place: string | null; name: string; version: string; files: Array<{ path: string; bytes: Uint8Array }> } | { ok: false } {
   if (!data || typeof data !== 'object') return { ok: false }
   const d = data as Record<string, unknown>
-  if (d.approvalId !== shown.approvalId || d.hash !== shown.hash || typeof d.version !== 'string' || typeof d.name !== 'string') return { ok: false }
+  if (d.approvalId !== shown.approvalId || typeof d.version !== 'string' || typeof d.name !== 'string') return { ok: false }
+  if (d.state !== 'pending' && d.state !== 'approved') return { ok: false }
   if (d.place !== null && typeof d.place !== 'string') return { ok: false }
   if (!Array.isArray(d.files) || d.files.length === 0 || d.files.length > SHELF_LIMITS.files) return { ok: false }
-  const files: Array<{ path: string; bytes: Uint8Array; sha256: string }> = []
+  const files: Array<{ path: string; bytes: Uint8Array; sha256: string; base64: string }> = []
   let total = 0
   for (const f of d.files as unknown[]) {
-    const { path, base64, sha256: claimed } = (f ?? {}) as Record<string, unknown>
-    if (shelfFilePathProblem(path) !== null || typeof base64 !== 'string' || typeof claimed !== 'string') return { ok: false }
+    const { path, base64 } = (f ?? {}) as Record<string, unknown>
+    if (shelfFilePathProblem(path) !== null || typeof base64 !== 'string') return { ok: false }
     if (base64.length % 4 !== 0 || !/^[A-Za-z0-9+/]*={0,2}$/.test(base64)) return { ok: false }
     const bytes = fromBase64(base64)
     total += bytes.length
     if (bytes.length > SHELF_LIMITS.fileBytes || total > SHELF_LIMITS.skillBytes) return { ok: false }
-    if (sha256(bytes) !== claimed) return { ok: false }
-    files.push({ path: path as string, bytes, sha256: claimed })
+    // Our own digest of the bytes, never the one the answer claims.
+    files.push({ path: path as string, bytes, sha256: sha256(bytes), base64 })
   }
   if (shelfPathClash(files.map(f => f.path)) !== null || !files.some(f => f.path === 'SKILL.md')) return { ok: false }
   if (shelfVersionOf(files, sha256) !== d.version) return { ok: false }
-  return { ok: true, place: d.place as string | null, name: d.name, version: d.version, files: files.map(f => ({ path: f.path, bytes: f.bytes })) }
+  const payload = skillSharePayload({
+    place: d.place as string | null, name: d.name, version: d.version,
+    files: files.map(f => ({ path: f.path, sha256: f.sha256, size: f.bytes.length, base64: f.base64 })),
+  })
+  if (`sha256:${sha256(approvalPayloadCanonical(payload))}` !== shown.hash) return { ok: false }
+  return { ok: true, state: d.state, place: d.place as string | null, name: d.name, version: d.version, files: files.map(f => ({ path: f.path, bytes: f.bytes })) }
 }

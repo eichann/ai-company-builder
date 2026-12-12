@@ -691,6 +691,17 @@ test('a Skill only the member uses: ［管理する人に頼む］ names the pla
   await expect(page.locator('[data-skill-share]').getByRole('button', { name: '頼み直す' })).toBeVisible()
 })
 
+test('a Skill only the member uses that holds a file the checker could not read: the ask button says why and sends nothing', async ({ page }) => {
+  await openPreview(page, 'skill-layout', { mine: 'ask', unshown: '1' })
+  await leftTab(page, 'Skill').click()
+  await page.getByRole('button', { name: /^非公開/ }).click()
+  await page.getByRole('heading', { name: 'proposal' }).click()
+  const share = page.locator('[data-skill-share]')
+  await expect(share.getByRole('button', { name: '管理する人に頼む' })).toBeDisabled()
+  await expect(share.locator('[data-skill-ask-refusal]')).toContainText('logo.png')
+  expect(await calls(page, 'askManagerForSkill')).toEqual([])
+})
+
 test('a Skill only the member uses, where they may share it: ［みんなで使えるようにする］ and no asking', async ({ page }) => {
   await openPreview(page, 'skill-layout', { mine: 'share' })
   await leftTab(page, 'Skill').click()

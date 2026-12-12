@@ -1163,6 +1163,8 @@ export function createServices(conn: Database.Database, brokerCipher: BrokerCiph
         return checked.ok ? approvals.requestSkillShare(member, checked.value) : checked
       },
       files: (member: Member, approvalId: string) => approvals.skillFiles(member, approvalId),
+      approve: (member: Member, approvalId: string, body: unknown) => approvals.approve(member, approvalId, body, { skillShare: true }),
+      placed: (member: Member, approvalId: string, body: unknown) => approvals.skillPlaced(member, approvalId, body),
       mine: (member: Member) => approvals.mySkillAsks(member),
     },
     // 見える人のまとまり (server.md "Groups"): owners/admins keep them; rules name them.

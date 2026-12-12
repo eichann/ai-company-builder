@@ -61,10 +61,12 @@ export function SkillShareSection({ skill, rootPath, onPublish, onRefused, actio
         </Button>
       )}
       {offerAsk && confirming !== 'ask' && (
-        <Button variant="primary" className="w-full" disabled={busy} onClick={() => setConfirming('ask')}>
+        <Button variant="primary" className="w-full" disabled={busy || !!known.askRefusal} aria-describedby={known.askRefusal ? 'skill-ask-refusal' : undefined} onClick={() => setConfirming('ask')}>
           <PaperPlaneTilt size={14} aria-hidden />{askLabel}
         </Button>
       )}
+      {/* Why it cannot be asked about as it is: the approver must read every file in full (approvals.md). */}
+      {offerAsk && known.askRefusal && <p id="skill-ask-refusal" className="mt-2 text-small text-text-muted" data-skill-ask-refusal>{known.askRefusal}</p>}
       {confirming && known && (
         <div className="space-y-2">
           <div className={`flex items-start gap-2 p-2 rounded-control border text-small ${STATE_BOX.info}`}>

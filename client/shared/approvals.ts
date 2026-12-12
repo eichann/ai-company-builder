@@ -74,7 +74,10 @@ export function stateLine(v: ApprovalView, names: Record<string, string>): strin
 function skillStateLine(v: ApprovalView, names: Record<string, string>): string {
   switch (v.state as ApprovalState) {
     case 'pending': return `${nameOf(names, v.approver)}さんが確かめるのを待っています`
-    case 'approved': return '承認されました。確かめた人の PC から置き、次の同期でみんなに届きます'
+    case 'approved':
+      if (v.skill?.placed) return '承認して置きました。次の同期でみんなに届きます'
+      if (v.skill?.superseded) return '承認されましたが、あとから頼まれた別の中身が承認されたため、これは置きません'
+      return '承認されました。まだ置いていません（確かめた人の PC から置くと、次の同期でみんなに届きます）'
     case 'sent_back': return `断られました：${v.outcome?.note ?? ''}`
     case 'stale': return 'Skill が直されて頼み直されたため、このお願いは古くなりました'
     case 'withdrawn': return '取り下げられました'

@@ -2,20 +2,22 @@
 // member's session:
 //   skillAsk:state   what the Skill screen shows of a private Skill (may the member share it here? their request)
 //   skillAsk:ask     the Skill's folder to the server, which fixes it as an approval for that place's checker
-//   skillAsk:place   「承認して置く」: the fixed files fetched and checked against the hash the card showed, the
-//                    approval sent with that hash, then exactly those files placed at the Skill's place (a Skill
-//                    already there goes to .backups first); the next sync shares it.
+//   skillAsk:place   「承認して置く」: the fixed files fetched and bound to the hash the card showed (computed again
+//                    from the bytes and the place), approved with that hash on the skill-asks route, exactly those
+//                    files placed at the Skill's place with no link on the way (a Skill already there goes to
+//                    .backups first), then told to the server as placed; the next sync shares it.
 // A working folder (no shared folder) is refused: it asks on the Skill shelf (ipc.ts).
 
 import fs from 'node:fs'
 import path from 'node:path'
 import { randomBytes } from 'node:crypto'
 import { SHELF_LIMITS, outputLikePaths } from '../../../../shared/core/skill-shelf'
-import type { ApprovalView, MySkillAsk } from '../../../../shared/types/approvals'
+import { skillShareShowProblem, skillShareShowText } from '../../../../shared/core/approvals'
+import type { MySkillAsk } from '../../../../shared/types/approvals'
 import { shelfPlaceOfSkillFolder, shelfVersionOf, SHELF_NOT_HERE_MESSAGE } from '../../../shared/skill-shelf'
 import {
   SKILL_ASK_NOT_A_PLACE, SKILL_ASK_OFFLINE, SKILL_ASK_TOO_MUCH, SKILL_ASK_UNREADABLE, SKILL_PLACE_FAILED, SKILL_PLACE_MISMATCH, SKILL_PLACE_NO_FOLDER,
-  SKILL_PLACE_NOT_DOWNLOADED, SKILL_PLACE_OFFLINE, skillAskOutputsText, verifySkillShareFiles, type SkillAskResult, type SkillAskState, type SkillPlaceResult,
+  SKILL_PLACE_LINKED, SKILL_PLACE_NOT_DOWNLOADED, SKILL_PLACE_OFFLINE, skillAskOutputsText, verifySkillShareFiles, type SkillAskResult, type SkillAskState, type SkillPlaceResult,
 } from '../../../shared/skill-asks'
 import type { IpcRegistrar } from '../../ipc/registrar'
 import type { PathGuard } from '../ports'
@@ -61,6 +63,7 @@ export function registerSkillAskIpc(ipc: IpcRegistrar, deps: SkillAskIpcDeps): v
   }
   const refusalText = (r: { status: number; json: Record<string, unknown> | null }) =>
     typeof r.json?.error === 'string' && r.status < 500 ? r.json.error : `サーバーでエラーが起きました（HTTP ${r.status}）。`
+  const codeOf = (r: { json: Record<string, unknown> | null }) => (typeof r.json?.code === 'string' ? r.json.code : null)
 
   /** A Skill folder of a company folder at a place that takes Skills (the company's or a department's top). */
   function located(rootPath: string, skillPath: string): { root: string; skill: string; rel: string; companyId: string; place: string | null; name: string } | { error: string } {
@@ -84,11 +87,13 @@ export function registerSkillAskIpc(ipc: IpcRegistrar, deps: SkillAskIpcDeps): v
       const asks = r && r.status === 200 && Array.isArray((r.json?.data as { asks?: unknown } | undefined)?.asks) ? (r.json!.data as { asks: MySkillAsk[] }).asks : []
       const ask = asks.find(a => a.name === at.name && (a.place ?? null) === at.place) ?? null
       let changedSince = false
+      const files = mayShare ? null : await readSkillFolder(at.skill)
       if (ask && ask.state === 'pending') {
-        const files = await readSkillFolder(at.skill)
         changedSince = !files || shelfVersionOf(files.map(f => ({ path: f.path, sha256: sha256Hex(f.bytes) })), sha256Hex) !== ask.version
       }
-      return { success: true, mayShare, place: at.place, name: at.name, ask, changedSince }
+      // Said at the ask button: the approver must be able to read every file in full (the server refuses it too).
+      const unshown = files ? skillShareShowProblem(files) : null
+      return { success: true, mayShare, place: at.place, name: at.name, ask, changedSince, askRefusal: unshown ? skillShareShowText(unshown) : null }
     } catch (error) {
       console.error('Skill ask state error:', error instanceof Error ? error.message : 'unknown')
       return { success: false, error: SKILL_ASK_UNREADABLE }
@@ -104,6 +109,8 @@ export function registerSkillAskIpc(ipc: IpcRegistrar, deps: SkillAskIpcDeps): v
       const outputs = outputLikePaths(read.map(f => f.path))
       if (outputs.length > 0) return { success: false, error: skillAskOutputsText(outputs) }
       if (read.length > SHELF_LIMITS.files || read.reduce((n, f) => n + f.bytes.length, 0) > SHELF_LIMITS.skillBytes) return { success: false, error: SKILL_ASK_TOO_MUCH }
+      const unshown = skillShareShowProblem(read)
+      if (unshown) return { success: false, error: skillShareShowText(unshown) }
       const r = await call(at.companyId, '/skill-asks', 'POST', { place: at.place, name: at.name, files: read.map(f => ({ path: f.path, base64: f.bytes.toString('base64') })) })
       if (!r) return { success: false, error: SKILL_ASK_OFFLINE }
       return r.status >= 200 && r.status < 300 ? { success: true } : { success: false, error: refusalText(r) }
@@ -122,28 +129,33 @@ export function registerSkillAskIpc(ipc: IpcRegistrar, deps: SkillAskIpcDeps): v
       const root = deps.paths.validate(rootPath)
       const companyId = deps.isWorkingFolder(root) ? null : deps.companyOf(root)
       if (!companyId) return { success: false, error: SKILL_PLACE_NO_FOLDER, approved }
-      // 1. The fixed files, checked against the hash the card showed before anything is sent or written.
+      // 1. The fixed files — refused by the server once placed or superseded by a newer approved request — bound to
+      //    the hash the card showed (computed again here from the bytes and the place) before anything is sent or written.
       const got = await call(companyId, `/skill-asks/${approvalId}/files`, 'GET')
       if (!got) return { success: false, error: SKILL_PLACE_OFFLINE, approved }
-      if (got.status !== 200) return { success: false, error: refusalText(got), approved, code: typeof got.json?.code === 'string' ? got.json.code : null }
+      if (got.status !== 200) return { success: false, error: refusalText(got), approved, code: codeOf(got) }
       const checked = verifySkillShareFiles(got.json?.data, { approvalId, hash }, sha256Hex, text => new Uint8Array(Buffer.from(text, 'base64')))
       if (!checked.ok) return { success: false, error: SKILL_PLACE_MISMATCH, approved }
       const rel = checked.place === null ? `.claude/skills/${checked.name}` : `${checked.place}/.claude/skills/${checked.name}`
       if (shelfPlaceOfSkillFolder(rel)?.name !== checked.name) return { success: false, error: SKILL_PLACE_MISMATCH, approved }
-      const target = deps.paths.validate(path.join(root, rel))
       if (checked.place !== null && !fs.existsSync(path.join(root, checked.place))) return { success: false, error: SKILL_PLACE_NOT_DOWNLOADED, approved }
-      // 2. The approval with that hash (already approved: placing again after a placement that failed).
-      const view = await call(companyId, `/approvals/${approvalId}`, 'GET')
-      const state = (view?.json?.data as { approval?: ApprovalView } | undefined)?.approval?.state
-      if (state !== 'approved') {
-        const r = await call(companyId, `/approvals/${approvalId}/approve`, 'POST', { hash, reason })
+      if (!placeIsSafe(root, rel)) return { success: false, error: SKILL_PLACE_LINKED, approved }
+      const target = deps.paths.validate(path.join(root, rel))
+      // 2. The approval with that hash, through 「承認して置く」's own route (already approved: placing again).
+      if (checked.state === 'pending') {
+        const r = await call(companyId, `/skill-asks/${approvalId}/approve`, 'POST', { hash, reason })
         if (!r) return { success: false, error: SKILL_PLACE_OFFLINE, approved }
-        if (r.status !== 200) return { success: false, error: refusalText(r), approved, code: typeof r.json?.code === 'string' ? r.json.code : null }
+        if (r.status !== 200) return { success: false, error: refusalText(r), approved, code: codeOf(r) }
       }
       approved = true
-      // 3. Exactly those files, written beside the place in .backups (never synced), read back, then moved in.
-      const staging = path.join(root, '.backups', `.skill-ask-${randomBytes(6).toString('hex')}`)
-      fs.mkdirSync(staging, { recursive: true })
+      // 3. Exactly those files, written beside the place in .backups (never synced), read back, then moved in —
+      //    the place checked again right before each change (the network waits above took time).
+      if (!placeIsSafe(root, rel)) return { success: false, error: SKILL_PLACE_LINKED, approved }
+      const backups = path.join(root, '.backups')
+      if (!fs.existsSync(backups)) fs.mkdirSync(backups)
+      if (!placeIsSafe(root, rel)) return { success: false, error: SKILL_PLACE_LINKED, approved }
+      const staging = path.join(backups, `.skill-ask-${randomBytes(6).toString('hex')}`)
+      fs.mkdirSync(staging)
       try {
         for (const f of checked.files) {
           const abs = path.join(staging, ...f.path.split('/'))
@@ -154,20 +166,55 @@ export function registerSkillAskIpc(ipc: IpcRegistrar, deps: SkillAskIpcDeps): v
         if (!back || shelfVersionOf(back.map(f => ({ path: f.path, sha256: sha256Hex(f.bytes) })), sha256Hex) !== checked.version) {
           return { success: false, error: SKILL_PLACE_FAILED, approved }
         }
+        if (!placeIsSafe(root, rel)) return { success: false, error: SKILL_PLACE_LINKED, approved }
         if (fs.existsSync(target)) {
           const kept = moveToBackup(root, 'skill_ask_replaced', [rel], deps.now?.() ?? new Date())
           if (kept === 'backups') return { success: false, error: SKILL_PLACE_FAILED, approved }
         }
         fs.mkdirSync(path.dirname(target), { recursive: true })
+        if (!placeIsSafe(root, rel)) return { success: false, error: SKILL_PLACE_LINKED, approved }
         fs.renameSync(staging, target)
       } finally {
         fs.rmSync(staging, { recursive: true, force: true })
       }
       if (fs.existsSync(path.join(root, '.git'))) deps.makeShared(root, `${rel}/`)
+      // 4. Placed: the server keeps it, so this request is never placed again (a lost answer: the card offers
+      //    ［もう一度置く］ and the server refuses nothing newer than it; the same files are placed once more).
+      const done = await call(companyId, `/skill-asks/${approvalId}/placed`, 'POST', { hash })
+      if (!done || done.status !== 200) console.warn('Skill place: the placement was not recorded on the server')
       return { success: true }
     } catch (error) {
       console.error('Skill place error:', error instanceof Error ? error.message : 'unknown')
       return { success: false, error: SKILL_PLACE_FAILED, approved }
     }
   })
+}
+
+/** What is at `abs`, never following a link. */
+function kindAt(abs: string): 'none' | 'link' | 'folder' | 'other' {
+  try {
+    const st = fs.lstatSync(abs)
+    return st.isSymbolicLink() ? 'link' : st.isDirectory() ? 'folder' : 'other'
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return 'none'
+    throw error
+  }
+}
+
+/**
+ * Safe to write right now: `.backups` a real folder (or not there yet), and every step from the company folder to
+ * the Skill's folder — its department, `.claude`, `skills`, the Skill's folder itself — a real folder or not there
+ * yet, never a link (a link would put the Skill in another department, or anywhere) nor a file. Asked before
+ * staging and again right before each change.
+ */
+function placeIsSafe(root: string, rel: string): boolean {
+  if (!['none', 'folder'].includes(kindAt(path.join(root, '.backups')))) return false
+  let at = root
+  for (const part of rel.split('/')) {
+    at = path.join(at, part)
+    const kind = kindAt(at)
+    if (kind === 'none') return true
+    if (kind !== 'folder') return false
+  }
+  return true
 }

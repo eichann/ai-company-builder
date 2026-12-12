@@ -73,7 +73,6 @@ export const ApprovalCard = memo(function ApprovalCard({ card, outbound, skillPl
   const [distinctFor, setDistinctFor] = useState<string | null>(null)
   const [linkMeeting, setLinkMeeting] = useState(true)
   // 「承認して置く」 approved but could not place: placing again is offered (main skips the approval already given).
-  const [placeAgain, setPlaceAgain] = useState(false)
   const rootPath = useAppStore(s => (s.currentCompany?.id === card.companyId ? s.currentCompany.rootPath : null)) ?? null
   const hintId = useId()
   // A press whose answer never came: no press is offered until a read says what happened (never sent twice).
@@ -156,13 +155,8 @@ export const ApprovalCard = memo(function ApprovalCard({ card, outbound, skillPl
     setMessage(null)
     try {
       const r = await (skillPlace ? placeAskedSkill(rootPath, shown.id, shown.hash, reason, skillPlace) : placeAskedSkill(rootPath, shown.id, shown.hash, reason))
-      if (r.success) {
-        setPlaceAgain(false)
-        setMessage({ tone: 'ok', text: SKILL_PLACED })
-      } else {
-        setPlaceAgain(r.approved)
-        setMessage({ tone: 'error', text: r.error })
-      }
+      // Whether it may be placed again is the server's (`skill.viewerMayPlace`, read below): also after reopening.
+      setMessage(r.success ? { tone: 'ok', text: SKILL_PLACED } : { tone: 'error', text: r.error })
       putApproval(key, await (outbound ? getApproval(card.companyId, shown.id, outbound) : getApproval(card.companyId, shown.id)))
       if (r.success) callbacks.current.onDone?.()
     } finally {
@@ -219,7 +213,7 @@ export const ApprovalCard = memo(function ApprovalCard({ card, outbound, skillPl
           <textarea value={reason} onChange={e => setEdited(e.target.value)} rows={2} maxLength={2000}
             className="mt-1 w-full rounded-control border border-border-control bg-bg p-2 text-body text-text focus:border-focus-border focus:outline-none" />
         </label>}
-        {skillView && placeAgain && view.state === 'approved' && <div className="mt-2">
+        {skillView?.skill.viewerMayPlace && !unknown.unsure && <div className="mt-2">
           <Button size="sm" variant="primary" disabled={locked} onClick={() => void placeSkill(view)}>もう一度置く</Button>
         </div>}
         {canWithdraw && !canAnswer && <div className="mt-2">

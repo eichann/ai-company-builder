@@ -9,7 +9,8 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { loadMain, writeFiles, SERVER_URL, type MainHarness } from './ipc-harness/main-harness.ts'
 import { shelfVersionOf } from '../shared/skill-shelf.ts'
-import { verifySkillShareFiles, SKILL_ASK_NOT_A_PLACE, SKILL_PLACE_MISMATCH } from '../shared/skill-asks.ts'
+import { verifySkillShareFiles, SKILL_ASK_NOT_A_PLACE, SKILL_PLACE_LINKED, SKILL_PLACE_MISMATCH } from '../shared/skill-asks.ts'
+import { approvalPayloadCanonical, skillSharePayload } from '../../shared/core/approvals.ts'
 import { readLocalPrivateSkills, setLocalPrivateSkill } from '../electron/sync/local-ignores.ts'
 import { SHELF_NOT_HERE_MESSAGE } from '../shared/skill-shelf.ts'
 
@@ -25,7 +26,6 @@ before(async () => {
 after(() => h.shutdown())
 
 const sha = (data: Uint8Array | string) => createHash('sha256').update(data).digest('hex')
-const HASH = `sha256:${'a'.repeat(64)}`
 
 /** A company folder with the shared folder: a checkout with its private-folder cache (what tells main its company). */
 async function company(id: string, skillEditing: { everywhere: boolean; folders: string[] } = { everywhere: false, folders: [] }) {
@@ -40,28 +40,41 @@ async function company(id: string, skillEditing: { everywhere: boolean; folders:
   return root
 }
 
-/** The files the server hands the approver for this approval (`tamper` changes one thing after the hash). */
-function served(approvalId: string, files: Record<string, string>, tamper?: (d: Record<string, unknown>) => void) {
+/**
+ * The files the server hands the approver for this approval, and the hash the card showed — the server's own
+ * construction (`tamper` changes one thing after the hash was made).
+ */
+function served(approvalId: string, files: Record<string, string>, tamper?: (d: Record<string, unknown>) => void, state: 'pending' | 'approved' = 'pending') {
   const list = Object.entries(files).map(([p, text]) => ({ path: p, sha256: sha(text), base64: Buffer.from(text).toString('base64') }))
-  const data: Record<string, unknown> = { approvalId, hash: HASH, place: '営業部', name: 'visit', version: shelfVersionOf(list, sha), files: list }
+  const version = shelfVersionOf(list, sha)
+  const payload = skillSharePayload({ place: '営業部', name: 'visit', version, files: list.map(f => ({ ...f, size: Buffer.from(f.base64, 'base64').length })) })
+  const hash = `sha256:${sha(approvalPayloadCanonical(payload))}`
+  const data: Record<string, unknown> = { approvalId, hash, state, place: '営業部', name: 'visit', version, files: list }
   tamper?.(data)
-  return data
+  return { data, hash }
 }
 
-test('verifySkillShareFiles takes only the files of the hash shown, each its sha256, the listing its version', () => {
-  const ok = served('approval-abc123', { 'SKILL.md': 's', 'scripts/a.py': 'p' })
-  const shown = { approvalId: 'approval-abc123', hash: HASH }
+test('verifySkillShareFiles computes the approval hash again from the bytes and the place: only the card\'s hash passes', () => {
+  const two = { 'SKILL.md': 's', 'scripts/a.py': 'p' }
+  const ok = served('approval-abc123', two)
+  const shown = { approvalId: 'approval-abc123', hash: ok.hash }
   const b64 = (t: string) => new Uint8Array(Buffer.from(t, 'base64'))
-  assert.equal(verifySkillShareFiles(ok, shown, sha, b64).ok, true)
-  const bad: Array<[string, (d: Record<string, unknown>) => void]> = [
-    ['another hash', d => { d.hash = `sha256:${'b'.repeat(64)}` }],
-    ['another approval', d => { d.approvalId = 'approval-other1' }],
-    ['another version', d => { d.version = 'f'.repeat(64) }],
-    ['a file\'s bytes', d => { (d.files as Array<{ base64: string }>)[1].base64 = Buffer.from('changed').toString('base64') }],
-    ['a climbing path', d => { (d.files as Array<{ path: string }>)[1].path = '../x.py' }],
-    ['no SKILL.md', d => { d.files = (d.files as Array<{ path: string }>).filter(f => f.path !== 'SKILL.md') }],
+  assert.equal(verifySkillShareFiles(ok.data, shown, sha, b64).ok, true)
+  // Other bytes with their own sha256 and version made consistent — the answer cannot vouch for itself.
+  const swapped = served('approval-abc123', { 'SKILL.md': 's', 'scripts/a.py': 'evil' })
+  const bad: Array<[string, unknown]> = [
+    ['other bytes, consistently hashed', swapped.data],
+    ['another place', served('approval-abc123', two, d => { d.place = '経理部' }).data],
+    ['the company instead of the place', served('approval-abc123', two, d => { d.place = null }).data],
+    ['another name', served('approval-abc123', two, d => { d.name = 'other' }).data],
+    ['another approval', served('approval-abc123', two, d => { d.approvalId = 'approval-other1' }).data],
+    ['another version', served('approval-abc123', two, d => { d.version = 'f'.repeat(64) }).data],
+    ['a claimed sha256 that is not the bytes\'', served('approval-abc123', two, d => { (d.files as Array<{ base64: string }>)[1].base64 = Buffer.from('changed').toString('base64') }).data],
+    ['a climbing path', served('approval-abc123', two, d => { (d.files as Array<{ path: string }>)[1].path = '../x.py' }).data],
+    ['no SKILL.md', served('approval-abc123', two, d => { d.files = (d.files as Array<{ path: string }>).filter(f => f.path !== 'SKILL.md') }).data],
+    ['no state', served('approval-abc123', two, d => { delete d.state }).data],
   ]
-  for (const [what, tamper] of bad) assert.equal(verifySkillShareFiles(served('approval-abc123', { 'SKILL.md': 's', 'scripts/a.py': 'p' }, tamper), shown, sha, b64).ok, false, what)
+  for (const [what, data] of bad) assert.equal(verifySkillShareFiles(data, shown, sha, b64).ok, false, what)
 })
 
 test('skillAsk:state: may this member share it here, their request, and whether they changed it since asking', async () => {
@@ -113,17 +126,28 @@ test('skillAsk refuses a working folder (it asks on the Skill shelf)', async () 
   assert.deepEqual(await h.invoke('skillAsk:ask', folder, path.join(folder, '.claude/skills/x')), { success: false, error: SHELF_NOT_HERE_MESSAGE })
 })
 
-test('「承認して置く」 places exactly the approved files, keeps what stood there in .backups and shares the folder at the next sync', async () => {
+/** The server's side of 「承認して置く」 for one approval: the files, the approve and the placed routes, counted. */
+function serve(id: string, approvalId: string, files: Record<string, string>, opts: { tamper?: (d: Record<string, unknown>) => void; state?: 'pending' | 'approved' } = {}) {
+  const s = served(approvalId, files, opts.tamper, opts.state)
+  const sent = { approved: [] as Array<Record<string, unknown>>, placed: [] as Array<Record<string, unknown>>, plainApprove: 0 }
+  h.server.on('GET', `/api/companies/${id}/skill-asks/${approvalId}/files`, { json: { success: true, data: s.data } })
+  h.server.on('POST', `/api/companies/${id}/skill-asks/${approvalId}/approve`, req => { sent.approved.push(JSON.parse(req.body!)); return { json: { success: true, data: { approval: { state: 'approved' } } } } })
+  h.server.on('POST', `/api/companies/${id}/skill-asks/${approvalId}/placed`, req => { sent.placed.push(JSON.parse(req.body!)); return { json: { success: true, data: { already: false } } } })
+  h.server.on('POST', `/api/companies/${id}/approvals/${approvalId}/approve`, () => { sent.plainApprove++; return { status: 409, json: { success: false, error: 'x', code: 'SKILL_ASK_NEEDS_APP' } } })
+  return { hash: s.hash, sent }
+}
+
+test('「承認して置く」 places exactly the approved files, keeps what stood there in .backups, tells the server it is placed', async () => {
   const root = await company('place-ok')
   writeFiles(root, { '営業部/.claude/skills/visit/SKILL.md': 'the requester\'s old copy', '営業部/.claude/skills/visit/stale.md': 'gone after' })
   setLocalPrivateSkill(root, '営業部/.claude/skills/visit/', true)
   const files = { 'SKILL.md': '---\nname: visit\n---\n本文\n', 'scripts/a.py': 'print(1)\n' }
-  h.server.on('GET', '/api/companies/place-ok/skill-asks/approval-ok0001/files', { json: { success: true, data: served('approval-ok0001', files) } })
-  h.server.on('GET', '/api/companies/place-ok/approvals/approval-ok0001', { json: { success: true, data: { approval: { state: 'pending' } } } })
-  const approved: Array<Record<string, unknown>> = []
-  h.server.on('POST', '/api/companies/place-ok/approvals/approval-ok0001/approve', req => { approved.push(JSON.parse(req.body!)); return { json: { success: true, data: { approval: { state: 'approved' } } } } })
-  assert.deepEqual(await h.invoke('skillAsk:place', root, 'approval-ok0001', HASH, '中身を確かめました'), { success: true })
-  assert.deepEqual(approved, [{ hash: HASH, reason: '中身を確かめました' }])
+  const { hash, sent } = serve('place-ok', 'approval-ok0001', files)
+  assert.deepEqual(await h.invoke('skillAsk:place', root, 'approval-ok0001', hash, '中身を確かめました'), { success: true })
+  assert.deepEqual(sent.approved, [{ hash, reason: '中身を確かめました' }])
+  assert.equal(sent.plainApprove, 0)
+  // Placed is the server's to keep (never placed again from this request).
+  assert.deepEqual(sent.placed, [{ hash }])
   const placed = path.join(root, '営業部/.claude/skills/visit')
   assert.deepEqual(fs.readdirSync(placed).sort(), ['SKILL.md', 'scripts'])
   for (const [p, text] of Object.entries(files)) assert.equal(fs.readFileSync(path.join(placed, p), 'utf-8'), text)
@@ -139,27 +163,100 @@ test('「承認して置く」 sends nothing and writes nothing when the files a
   const root = await company('place-bad')
   writeFiles(root, { '営業部/.claude/skills/visit/SKILL.md': 'mine' })
   const files = { 'SKILL.md': 'approved', 'a.md': 'a' }
-  h.server.on('GET', '/api/companies/place-bad/skill-asks/approval-bad001/files', { json: { success: true, data: served('approval-bad001', files, d => { (d.files as Array<{ base64: string }>)[0].base64 = Buffer.from('swapped').toString('base64') }) } })
-  let approves = 0
-  h.server.on('POST', '/api/companies/place-bad/approvals/approval-bad001/approve', () => { approves++; return { json: { success: true, data: {} } } })
-  assert.deepEqual(await h.invoke('skillAsk:place', root, 'approval-bad001', HASH, 'ok'), { success: false, error: SKILL_PLACE_MISMATCH, approved: false })
-  assert.equal(approves, 0)
+  // Swapped bytes whose sha256 and version the answer made consistent: only the recomputed hash tells.
+  const shown = served('approval-bad001', files).hash
+  const swapped = serve('place-bad', 'approval-bad001', { 'SKILL.md': 'swapped', 'a.md': 'a' })
+  assert.deepEqual(await h.invoke('skillAsk:place', root, 'approval-bad001', shown, 'ok'), { success: false, error: SKILL_PLACE_MISMATCH, approved: false })
+  // Another place than the card showed: the same.
+  const elsewhere = serve('place-bad', 'approval-bad002', files, { tamper: d => { d.place = '経理部' } })
+  writeFiles(root, { '経理部/README.md': 'r' })
+  assert.equal((await h.invoke<{ error: string }>('skillAsk:place', root, 'approval-bad002', elsewhere.hash, 'ok')).error, SKILL_PLACE_MISMATCH)
+  for (const sent of [swapped.sent, elsewhere.sent]) assert.deepEqual([sent.approved.length, sent.placed.length], [0, 0])
   assert.equal(fs.readFileSync(path.join(root, '営業部/.claude/skills/visit/SKILL.md'), 'utf-8'), 'mine')
+  assert.equal(fs.existsSync(path.join(root, '経理部/.claude')), false)
   assert.equal(fs.existsSync(path.join(root, '.backups')), false)
-  // Another hash than the one shown: the same.
-  h.server.on('GET', '/api/companies/place-bad/skill-asks/approval-bad002/files', { json: { success: true, data: served('approval-bad002', files) } })
-  assert.equal((await h.invoke<{ error: string }>('skillAsk:place', root, 'approval-bad002', `sha256:${'c'.repeat(64)}`, 'ok')).error, SKILL_PLACE_MISMATCH)
-  assert.equal(approves, 0)
 })
 
-test('「承認して置く」 after a placement that failed places again without approving twice', async () => {
+test('「もう一度置く」 (approved, not placed) places again without approving twice', async () => {
   const root = await company('place-again')
-  const files = { 'SKILL.md': 'again' }
-  h.server.on('GET', '/api/companies/place-again/skill-asks/approval-ag0001/files', { json: { success: true, data: served('approval-ag0001', files) } })
-  h.server.on('GET', '/api/companies/place-again/approvals/approval-ag0001', { json: { success: true, data: { approval: { state: 'approved' } } } })
-  let approves = 0
-  h.server.on('POST', '/api/companies/place-again/approvals/approval-ag0001/approve', () => { approves++; return { status: 409, json: { success: false, error: 'x', code: 'NOT_PENDING' } } })
-  assert.deepEqual(await h.invoke('skillAsk:place', root, 'approval-ag0001', HASH, 'ok'), { success: true })
-  assert.equal(approves, 0)
+  const { hash, sent } = serve('place-again', 'approval-ag0001', { 'SKILL.md': 'again' }, { state: 'approved' })
+  assert.deepEqual(await h.invoke('skillAsk:place', root, 'approval-ag0001', hash, 'ok'), { success: true })
+  assert.equal(sent.approved.length, 0)
+  assert.deepEqual(sent.placed, [{ hash }])
   assert.equal(fs.readFileSync(path.join(root, '営業部/.claude/skills/visit/SKILL.md'), 'utf-8'), 'again')
+})
+
+test('「承認して置く」 refused by the server (placed, or a newer one approved) writes nothing', async () => {
+  const root = await company('place-done')
+  writeFiles(root, { '営業部/.claude/skills/visit/SKILL.md': 'newer, placed' })
+  h.server.on('GET', '/api/companies/place-done/skill-asks/approval-dn0001/files', { status: 409, json: { success: false, error: 'この Skill には、あとから頼まれた別の中身が承認されています。この中身は置きません。', code: 'SKILL_ASK_SUPERSEDED' } })
+  const r = await h.invoke<{ success: boolean; code: string }>('skillAsk:place', root, 'approval-dn0001', `sha256:${'a'.repeat(64)}`, 'ok')
+  assert.deepEqual([r.success, r.code], [false, 'SKILL_ASK_SUPERSEDED'])
+  assert.equal(fs.readFileSync(path.join(root, '営業部/.claude/skills/visit/SKILL.md'), 'utf-8'), 'newer, placed')
+  assert.equal(fs.existsSync(path.join(root, '.backups')), false)
+})
+
+test('「承認して置く」 never writes through a link: .backups, .claude or skills a link → refused, nothing approved or written', async () => {
+  const outside = h.companyDir('place-link-outside')
+  fs.mkdirSync(outside, { recursive: true })
+  const cases: Array<[string, (root: string) => void]> = [
+    ['.backups a link', root => fs.symlinkSync(outside, path.join(root, '.backups'))],
+    ['the department\'s .claude a link', root => fs.symlinkSync(outside, path.join(root, '営業部/.claude'))],
+    ['skills a link', root => { fs.mkdirSync(path.join(root, '営業部/.claude')); fs.symlinkSync(outside, path.join(root, '営業部/.claude/skills')) }],
+    ['the Skill\'s folder a link', root => { fs.mkdirSync(path.join(root, '営業部/.claude/skills'), { recursive: true }); fs.symlinkSync(outside, path.join(root, '営業部/.claude/skills/visit')) }],
+  ]
+  let n = 0
+  for (const [what, link] of cases) {
+    const id = `place-link-${n++}`
+    const root = await company(id)
+    link(root)
+    const { hash, sent } = serve(id, 'approval-ln0001', { 'SKILL.md': 'x' })
+    const r = await h.invoke<{ success: boolean; error: string }>('skillAsk:place', root, 'approval-ln0001', hash, 'ok')
+    assert.deepEqual([r.success, r.error], [false, SKILL_PLACE_LINKED], what)
+    assert.deepEqual([sent.approved.length, sent.placed.length], [0, 0], what)
+    assert.deepEqual(fs.readdirSync(outside), [], what)
+  }
+})
+
+test('「承認して置く」 checks the place again after the approval went out: a link made meanwhile → nothing written', async () => {
+  const root = await company('place-late-link')
+  const outside = h.companyDir('place-late-link-outside')
+  fs.mkdirSync(outside, { recursive: true })
+  const { hash, sent } = serve('place-late-link', 'approval-lt0001', { 'SKILL.md': 'x' })
+  // While the approval is on its way, the department's .claude becomes a link to elsewhere.
+  h.server.on('POST', '/api/companies/place-late-link/skill-asks/approval-lt0001/approve', req => {
+    sent.approved.push(JSON.parse(req.body!))
+    fs.symlinkSync(outside, path.join(root, '営業部/.claude'))
+    return { json: { success: true, data: { approval: { state: 'approved' } } } }
+  })
+  const r = await h.invoke('skillAsk:place', root, 'approval-lt0001', hash, 'ok')
+  assert.deepEqual(r, { success: false, error: SKILL_PLACE_LINKED, approved: true })
+  assert.equal(sent.approved.length, 1)
+  assert.equal(sent.placed.length, 0)
+  assert.deepEqual(fs.readdirSync(outside), [])
+})
+
+test('skillAsk:ask refuses a Skill holding a file the approver could not read, and the Skill screen says why', async () => {
+  const root = await company('ask-binary')
+  writeFiles(root, { '営業部/.claude/skills/visit/SKILL.md': 'visit' })
+  fs.writeFileSync(path.join(root, '営業部/.claude/skills/visit/logo.png'), Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x00, 0xff, 0xfe]))
+  let posts = 0
+  h.server.on('POST', '/api/companies/ask-binary/skill-asks', () => { posts++; return { status: 201, json: { success: true, data: {} } } })
+  h.server.on('GET', '/api/companies/ask-binary/skill-asks', { json: { success: true, data: { asks: [] } } })
+  const skill = path.join(root, '営業部/.claude/skills/visit')
+  const refused = await h.invoke<{ success: boolean; error: string }>('skillAsk:ask', root, skill)
+  assert.equal(refused.success, false)
+  assert.match(refused.error, /logo\.png/)
+  assert.equal(posts, 0)
+  const state = await h.invoke<{ askRefusal: string | null }>('skillAsk:state', root, skill)
+  assert.match(state.askRefusal ?? '', /logo\.png/)
+  fs.rmSync(path.join(root, '営業部/.claude/skills/visit/logo.png'))
+  assert.equal((await h.invoke<{ askRefusal: string | null }>('skillAsk:state', root, skill)).askRefusal, null)
+})
+
+test('the approval card and its list are asked with the kinds this app shows (a Skill asked to be shared)', async () => {
+  let kinds: string | null = 'none'
+  h.server.on('GET', '/api/companies/kinds-co/approvals/approval-kd0001', req => { kinds = req.headers.get('X-ACB-Approval-Kinds'); return { status: 404, json: { success: false, error: 'x' } } })
+  await h.invoke('approvals:get', 'kinds-co', 'approval-kd0001')
+  assert.equal(kinds, 'skill-share')
 })

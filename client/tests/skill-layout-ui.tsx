@@ -579,7 +579,7 @@ const api: Partial<ElectronAPI> = {
     if (params.get('outputs') === '1' && !leaveOutOutputs) return { success: false as const, outputs: SHELF_OUTPUTS }
     return { success: true as const, ...(leaveOutOutputs ? { keptAside: 'all' as const } : {}) }
   },
-  skillAskState: async () => ({ success: true as const, mayShare: MINE === 'share', place: '営業部', name: 'proposal', ask: SKILL_ASK, changedSince: ASKED === 'changed' }),
+  skillAskState: async () => ({ success: true as const, mayShare: MINE === 'share', place: '営業部', name: 'proposal', ask: SKILL_ASK, changedSince: ASKED === 'changed', askRefusal: params.get('unshown') === '1' ? '文字でないファイル（画像やプログラムなど）が入っているため、確かめる人が画面で中身を読めません（logo.png）。外してから頼むか、Skill を直せる人に置いてもらってください。' : null }),
   askManagerForSkill: async (_root: string, skillPath: string) => {
     record('askManagerForSkill', [skillPath.split('/').pop()])
     return { success: true as const }

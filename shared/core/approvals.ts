@@ -141,6 +141,53 @@ export function skillShareApproverRule(place: string | null): ApproverRule {
   return place === null ? 'admin' : 'dept_manager'
 }
 
+/**
+ * The fixed payload of a Skill asked to be shared, built one way by the server (fixing it) and the approver's app
+ * (hashing again what it downloaded, so the files it places are bound to the hash the card showed): files in path
+ * order (code units), each with its sha256, size and base64 as given.
+ */
+export function skillSharePayload(p: { place: string | null; name: string; version: string; files: SkillShareApprovalPayload['files'] }): SkillShareApprovalPayload {
+  const files = [...p.files].map(f => ({ path: f.path, sha256: f.sha256, size: f.size, base64: f.base64 }))
+    .sort((x, y) => (x.path < y.path ? -1 : x.path > y.path ? 1 : 0))
+  return { v: 1, kind: 'skill_share', place: p.place, name: p.name, version: p.version, files }
+}
+
+/**
+ * What the approval card shows of a Skill asked to be shared must be all that is placed (approvals.md "Skills asked
+ * to be shared"): every file is UTF-8 text without NUL, shown in full, and all of them together at most
+ * `SKILL_SHARE_SHOWN_BYTES`. A Skill holding anything else (an image, a binary tool) is not asked about: the ask
+ * button says why, and the server refuses it.
+ */
+export const SKILL_SHARE_SHOWN_BYTES = 1024 * 1024
+
+export type SkillShareShowProblem = { code: 'SKILL_ASK_NOT_TEXT'; paths: string[] } | { code: 'SKILL_ASK_TOO_LONG' }
+
+/** The file's text as the card shows it, or null when it cannot be shown in full (not UTF-8, or holds NUL). */
+export function skillShareText(bytes: Uint8Array): string | null {
+  let text: string
+  try { text = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(bytes) } catch { return null }
+  return text.includes('\u0000') ? null : text
+}
+
+export function skillShareShowProblem(files: ReadonlyArray<{ path: string; bytes: Uint8Array }>): SkillShareShowProblem | null {
+  const paths = files.filter(f => skillShareText(f.bytes) === null).map(f => f.path)
+  if (paths.length > 0) return { code: 'SKILL_ASK_NOT_TEXT', paths }
+  if (files.reduce((n, f) => n + f.bytes.length, 0) > SKILL_SHARE_SHOWN_BYTES) return { code: 'SKILL_ASK_TOO_LONG' }
+  return null
+}
+
+/** Why such a Skill cannot be asked about, in the member's words (the ask button and the server's refusal). */
+export function skillShareShowText(problem: SkillShareShowProblem): string {
+  if (problem.code === 'SKILL_ASK_TOO_LONG') {
+    return `中身が長すぎて、確かめる人が画面で全部を読めません（全部で ${SKILL_SHARE_SHOWN_BYTES / 1024 / 1024} MB まで）。分けるか短くしてから頼んでください。`
+  }
+  const shown = problem.paths.slice(0, 5).join('、') + (problem.paths.length > 5 ? ' ほか' : '')
+  return `文字でないファイル（画像やプログラムなど）が入っているため、確かめる人が画面で中身を読めません（${shown}）。外してから頼むか、Skill を直せる人に置いてもらってください。`
+}
+
+/** The ledger action that records a Skill asked to be shared as placed by the approver's app (no state change). */
+export const SKILL_PLACED_ACTION = 'skill_placed'
+
 /** The canonical text the server hashes for an approval payload. */
 export function approvalPayloadCanonical(p: ApprovalPayload): string {
   return canonicalJson(p)

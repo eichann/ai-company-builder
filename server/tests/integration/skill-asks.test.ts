@@ -51,12 +51,13 @@ app.route('/api/companies/:companyId', decideRoute)
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type Json = any
 
-async function call(method: string, path: string, body?: unknown, as = 'ak-owner') {
+/** `app: 'old'`: an app from before the card (no `X-ACB-Approval-Kinds`). */
+async function call(method: string, path: string, body?: unknown, as = 'ak-owner', app_: 'new' | 'old' = 'new') {
   currentUser.id = as
   try {
     const res = await app.request(path, {
       method,
-      headers: { 'Content-Type': 'application/json' },
+      headers: { 'Content-Type': 'application/json', ...(app_ === 'new' ? { 'X-ACB-Approval-Kinds': 'skill-share' } : {}) },
       ...(body !== undefined ? { body: JSON.stringify(body) } : {}),
     })
     const text = await res.text()
@@ -136,15 +137,15 @@ describe('who checks', () => {
     expect((await call('GET', co(`/skill-asks/${made.id}/files`), undefined, 'ak-mgr-a')).status).toBe(200)
     expect((await call('GET', co(`/skill-asks/${made.id}/files`), undefined, 'ak-mgr-b')).status).toBe(404)
     expect((await call('GET', co(`/approvals/${made.id}`), undefined, 'ak-mgr-b')).status).toBe(404)
-    expect((await call('POST', co(`/approvals/${made.id}/approve`), { hash: made.hash, reason: 'よい' }, 'ak-mgr-b')).status).toBe(404)
+    expect((await call('POST', co(`/skill-asks/${made.id}/approve`), { hash: made.hash, reason: 'よい' }, 'ak-mgr-b')).status).toBe(404)
     expect(await call('GET', co(`/skill-asks/${made.id}/files`), undefined, 'ak-bob')).toMatchObject({ status: 403, body: { code: 'NOT_APPROVER' } })
   })
 
   it('the company\'s top is 管理者\'s: a department\'s 管理役 cannot approve it', async () => {
     const made = (await ask('top-one', null, 'ak-bob')).body.data.approval
-    expect((await call('POST', co(`/approvals/${made.id}/approve`), { hash: made.hash, reason: 'よい' }, 'ak-mgr-a')).status).toBe(404)
+    expect((await call('POST', co(`/skill-asks/${made.id}/approve`), { hash: made.hash, reason: 'よい' }, 'ak-mgr-a')).status).toBe(404)
     expect((await call('GET', co(`/skill-asks/${made.id}/files`), undefined, 'ak-mgr-a')).status).toBe(404)
-    expect((await call('POST', co(`/approvals/${made.id}/approve`), { hash: made.hash, reason: 'よい' }, 'ak-admin')).body.data.approval.state).toBe('approved')
+    expect((await call('POST', co(`/skill-asks/${made.id}/approve`), { hash: made.hash, reason: 'よい' }, 'ak-admin')).body.data.approval.state).toBe('approved')
   })
 })
 
@@ -156,7 +157,7 @@ describe('rewritten, declined, placed', () => {
     const second = (await ask('rewrite', deptA, 'ak-bob', `${SKILL}直しました。\n`)).body.data.approval
     expect(second.id).not.toBe(first.id)
     expect((await call('GET', co(`/approvals/${first.id}`), undefined, 'ak-bob')).body.data.approval.state).toBe('stale')
-    const late = await call('POST', co(`/approvals/${first.id}/approve`), { hash: first.hash, reason: 'よい' }, 'ak-mgr-a')
+    const late = await call('POST', co(`/skill-asks/${first.id}/approve`), { hash: first.hash, reason: 'よい' }, 'ak-mgr-a')
     expect(late).toMatchObject({ status: 409, body: { code: 'NOT_PENDING' } })
     expect((await call('GET', co(`/skill-asks/${first.id}/files`), undefined, 'ak-mgr-a')).status).toBe(409)
   })
@@ -178,9 +179,83 @@ describe('rewritten, declined, placed', () => {
     const listing = shelfListing(got.files.map((f: Json) => ({ path: f.path, sha256: f.sha256 })))
     expect(sha(Buffer.from(listing, 'utf8'))).toBe(made.skill.version)
     expect(got.version).toBe(made.skill.version)
-    const approved = await call('POST', co(`/approvals/${made.id}/approve`), { hash: made.hash, reason: 'みんなで使いましょう' }, 'ak-mgr-a')
+    const approved = await call('POST', co(`/skill-asks/${made.id}/approve`), { hash: made.hash, reason: 'みんなで使いましょう' }, 'ak-mgr-a')
     expect(approved.body.data.approval.state).toBe('approved')
     // Placing again after a failed placement: the same files.
     expect((await call('GET', co(`/skill-asks/${made.id}/files`), undefined, 'ak-mgr-a')).body.data.hash).toBe(made.hash)
+  })
+})
+
+describe('what the approver sees is everything placed (P1)', () => {
+  it('every file is shown in full, however long SKILL.md is', async () => {
+    const long = `${SKILL}${'手順を書きます。\n'.repeat(4000)}最後の行。\n`
+    const made = (await ask('long-one', deptA, 'ak-bob', long)).body.data.approval
+    const shown = made.skill.files as Json[]
+    expect(shown.find(f => f.path === 'SKILL.md').text).toBe(long)
+    expect(shown.find(f => f.path === 'templates/form.txt').text).toBe('項目\n')
+  })
+
+  it('a Skill holding a file that is not text, or too much to read, is not asked about', async () => {
+    const png = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0xff, 0xfe, 0x00, 0x01]).toString('base64')
+    const binary = await call('POST', co('/skill-asks'), { place: deptA, name: 'with-image', files: [...files(), { path: 'logo.png', base64: png }] }, 'ak-bob')
+    expect(binary).toMatchObject({ status: 400, body: { code: 'SKILL_ASK_NOT_TEXT', paths: ['logo.png'] } })
+    const nul = await call('POST', co('/skill-asks'), { place: deptA, name: 'with-nul', files: [...files(), { path: 'a.txt', base64: b64('a\u0000b') }] }, 'ak-bob')
+    expect(nul).toMatchObject({ status: 400, body: { code: 'SKILL_ASK_NOT_TEXT', paths: ['a.txt'] } })
+    const big = 'x'.repeat(600 * 1024)
+    const tooLong = await call('POST', co('/skill-asks'), { place: deptA, name: 'too-long', files: [...files(), { path: 'a.txt', base64: b64(big) }, { path: 'b.txt', base64: b64(big) }] }, 'ak-bob')
+    expect(tooLong).toMatchObject({ status: 400, body: { code: 'SKILL_ASK_TOO_LONG' } })
+  })
+})
+
+describe('placed once, never over a newer one (P2, P5)', () => {
+  const approve = (id: string, hash: string, as = 'ak-mgr-a') => call('POST', co(`/skill-asks/${id}/approve`), { hash, reason: 'よい' }, as)
+  const placed = (id: string, hash: string, as = 'ak-mgr-a') => call('POST', co(`/skill-asks/${id}/placed`), { hash }, as)
+  const card = async (id: string, as = 'ak-mgr-a') => (await call('GET', co(`/approvals/${id}`), undefined, as)).body.data.approval
+
+  it('placed is kept on the server: the files are not handed out again and the card offers no second placement', async () => {
+    const made = (await ask('once', deptA, 'ak-bob')).body.data.approval
+    expect((await approve(made.id, made.hash)).status).toBe(200)
+    // Approved, not placed (a lost answer, a failed placement): the card offers it again when opened.
+    expect((await card(made.id)).skill).toMatchObject({ placed: false, superseded: false, viewerMayPlace: true })
+    expect((await card(made.id, 'ak-bob')).skill.viewerMayPlace).toBe(false)
+    expect((await placed(made.id, 'sha256:' + '0'.repeat(64))).body.code).toBe('CONTENT_CHANGED')
+    expect(await placed(made.id, made.hash, 'ak-bob')).toMatchObject({ status: 403, body: { code: 'NOT_APPROVER' } })
+    const first = await placed(made.id, made.hash)
+    expect(first.body.data).toMatchObject({ already: false, approval: { state: 'approved', skill: { placed: true, viewerMayPlace: false } } })
+    expect((await placed(made.id, made.hash)).body.data.already).toBe(true)
+    expect(await call('GET', co(`/skill-asks/${made.id}/files`), undefined, 'ak-mgr-a')).toMatchObject({ status: 409, body: { code: 'SKILL_ASK_PLACED' } })
+    expect((await card(made.id)).skill).toMatchObject({ placed: true, viewerMayPlace: false })
+    // The outcome is still the approval, not the placement.
+    expect((await card(made.id)).outcome.note).toBe('よい')
+  })
+
+  it('an older approved request is never placed after a newer one was approved for the same place', async () => {
+    const v1 = (await ask('replay', deptA, 'ak-bob')).body.data.approval
+    expect((await approve(v1.id, v1.hash)).status).toBe(200)
+    // v1's placement failed; v2 is asked (same place and name, other content), approved and placed.
+    const second = (await call('POST', co('/skill-asks'), { place: deptA, name: 'replay', files: files(`${SKILL}二つめ。\n`) }, 'ak-bob')).body.data.approval
+    expect((await approve(second.id, second.hash)).status).toBe(200)
+    expect((await card(v1.id)).skill).toMatchObject({ superseded: true, viewerMayPlace: false })
+    expect(await call('GET', co(`/skill-asks/${v1.id}/files`), undefined, 'ak-mgr-a')).toMatchObject({ status: 409, body: { code: 'SKILL_ASK_SUPERSEDED' } })
+    expect(await placed(v1.id, v1.hash)).toMatchObject({ status: 409, body: { code: 'SKILL_ASK_SUPERSEDED' } })
+    expect((await placed(second.id, second.hash)).status).toBe(200)
+    expect((await card(second.id)).skill.superseded).toBe(false)
+  })
+})
+
+describe('an app that cannot place it never sees or uses it up (P4)', () => {
+  it('without the header it is not in 決めること, the list or the card; the plain approve refuses it', async () => {
+    const made = (await ask('old-app', deptA, 'ak-bob')).body.data.approval
+    const old = (path: string) => call('GET', co(path), undefined, 'ak-mgr-a', 'old')
+    expect(JSON.stringify((await old('/me/decide')).body)).not.toContain(made.id)
+    expect(JSON.stringify((await call('GET', co('/me/decide'), undefined, 'ak-mgr-a')).body)).toContain(made.id)
+    expect(JSON.stringify((await old('/approvals?scope=to-me')).body)).not.toContain(made.id)
+    expect(JSON.stringify((await call('GET', co('/approvals?scope=to-me'), undefined, 'ak-mgr-a')).body)).toContain(made.id)
+    expect((await old(`/approvals/${made.id}`)).status).toBe(404)
+    for (const app_ of ['old', 'new'] as const) {
+      const r = await call('POST', co(`/approvals/${made.id}/approve`), { hash: made.hash, reason: 'よい' }, 'ak-mgr-a', app_)
+      expect(r).toMatchObject({ status: 409, body: { code: 'SKILL_ASK_NEEDS_APP' } })
+    }
+    expect((await call('GET', co(`/approvals/${made.id}`), undefined, 'ak-mgr-a')).body.data.approval.state).toBe('pending')
   })
 })

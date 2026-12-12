@@ -29,6 +29,7 @@
  */
 import { resolveAccess, type PermissionRepository } from '../../shared/core/permissions'
 import { secretIn } from '../../shared/core/secret-patterns'
+import { skillShareShowProblem, skillShareShowText } from '../../shared/core/approvals'
 import {
   INSTRUCTIONS_NAME, SHELF_LIMITS, SHELF_REQUEST_LIMITS, isShelfKind, isShelfVersion, isValidShelfName, outputLikePaths, shelfChangeProblems, shelfFileNeedsText,
   shelfFilePathProblem, shelfListing, shelfPathClash, shelfRequestProblems, shelfTextFileName, type ShelfAuthority, type ShelfKind,
@@ -663,6 +664,11 @@ export function createSkillShelfService(deps: SkillShelfDeps) {
       if (secret) return secret
       const outputs = outputsIn('skill', files)
       if (outputs) return outputs
+      // The approver must see in full everything that would be placed (approvals.md "Skills asked to be shared").
+      const unshown = skillShareShowProblem(files)
+      if (unshown) {
+        return refuse('bad-request', skillShareShowText(unshown), { code: unshown.code, ...(unshown.code === 'SKILL_ASK_NOT_TEXT' ? { paths: unshown.paths } : {}) })
+      }
       return ok({
         place: ctx.folderOf(departmentId) ?? null, name, version: versionOf(files),
         files: files.map(f => ({ path: f.path, sha256: deps.sha256(f.bytes), size: f.bytes.length, base64: f.bytes.toString('base64') })),
