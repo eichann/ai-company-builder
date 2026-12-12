@@ -10,6 +10,7 @@ paths:
   - "server/src/cli/generate-broker-kek.ts"
   - "server/tests/unit/local-secret-cipher.test.ts"
   - "server/tests/unit/broker-kek.test.ts"
+  - "server/tests/unit/broker-audience-diff.test.ts"
   - "server/tests/unit/broker-vault.test.ts"
   - "shared/types/key-broker.ts"
   - "server/src/services/key-broker.ts"
@@ -113,7 +114,7 @@ up by the owner, 2026-10-30: right after the two dials).
   (no wildcard, IP, `localhost`, `.local`, `.internal`), path prefixes, model ids,
   `checkBrokerSecret` (printable ASCII, 8–4096, never an `acb_tok_` token; its errors never
   quote the value), the audience (`parseBrokerAudience`, `upgradeBrokerAudience`,
-  `companyKeyEligibility`, `companyKeyCoversDepartment`, `companyKeyUsable`),
+  `companyKeyPeople`, `companyKeyCoversDepartment`, `decideCompanyKey`, `settleCompanyKey`),
   `chooseBrokerKeySource`.
 
 ## Admin API and page (K2, owner/admin)
@@ -134,21 +135,39 @@ delete / service / settings; the GET carries the latest 50). Check order who →
 registering or replacing without a KEK → 503 `{ code: 'BROKER_OFF' }` (metadata edits,
 disable and delete still work). Audience departments must be the company's, people its members.
 
-- **Who may use a company key: two dials** (owner decision 2026-10-30). ① **Which departments'
-  work** (`allDepartments` = 全社, or `departmentIds`): matched against the department the
-  consultation is in — the folder the app sends with the token (`department`), mapped to a
-  department by `pathKey` (NFC, A–Z folded; `departmentIdOfFolder`); a consultation outside any
-  department, or in an unknown folder, can use only 全社 keys. ② **Which people** (`everyone`
-  = 全員, else only `addUserIds`), with per-person exceptions: `removeUserIds` never (even under
-  全員), `addUserIds` always. Not 全社 needs at least one department (400). Reading a
-  department's folder no longer decides anything — it replaced the K2 rule "members who can read
-  the folder", which with everyone reading everything meant everyone. An audience without
-  `allDepartments` (K2 rows, an older admin page) is converted by `upgradeBrokerAudience`:
-  departments listed → work in them by everyone (± people); none → 全社, by everyone or the added
-  people. `usableBy` (「今使える人」) lists dial ②; dial ① is decided per consultation.
+- **Who may use a company key: two steps** (owner decision 2026-12-12; before it, two dials of 2026-10-30 that both
+  gated). ① **Who may use it** — a set of people the server decides per key, read on **every call** (a removal from a
+  department, a group or the key counts at the next call, `validate` re-decides): `everyone` (全員), the people who
+  belong (所属, `department_members`) to `memberDepartmentIds`, the people in `groupIds` (見える人のまとまり,
+  `member_groups`), `addUserIds` always, `removeUserIds` never (even under 全員) — `companyKeyPeople`, `BrokerPerson`.
+  **所属 not readable grants nothing through a department, never 全社** (`peopleOf` reads it, null on a failure). The two
+  lists are optional in `BrokerAudience` (absent = none: keys saved before keep their meaning, and an admin page that
+  does not know them still type-checks). ② **Which work it is for** (`allDepartments` = 全社, or `departmentIds`) is
+  **only a clue among two or more keys the member may use**: the folder the app sends (`department`, mapped by
+  `pathKey`, `departmentIdOfFolder`) narrows them to the keys whose work covers it, when that leaves any — it never lets
+  a key in and never empties the choice. `decideCompanyKey`: none live → no key; one → it (whatever the clue); several →
+  narrowed → one → it, else the connection key, else the chosen key, else `key-not-chosen`; not narrowed (no clue, or
+  none covers it) → the same, but `unsettled` leaves the member their own key under 会社優先 (`settleCompanyKey`), else
+  `key-not-chosen`. Never by order. Not 全社 still needs at least one department (400).
+  **Premise kept, not reinterpreted literally**: the memo read the old work dial as 「その部署の人全員」. 所属 starts empty
+  for every department, so that reading would take keys away from everyone; instead the people of an existing key are
+  exactly those of the old dial ② (`everyone` / added / removed), and the work dial became the clue. Keys get people by
+  所属 or group only when an admin sets `memberDepartmentIds` / `groupIds`.
+  **Before / after** (`server/tests/unit/broker-audience-diff.test.ts`, 4,000 seeded companies × every person, clue,
+  rule, own key, stopped / not: 288,000 calls): the people of every key are unchanged; every call that got a company key
+  or `key-not-chosen` before gets the same; the only changes are calls the old work dial refused — they now get the
+  member's usable key (30,036 calls), and under 会社優先 a member who used their own key for that reason now gets the
+  company key (9,175); never `key-not-chosen` in place of a key they used.
+  `PATCH` with an audience that omits the two lists keeps the stored ones (an admin page from before 12/12); `[]` clears.
+  Ids are checked: departments and groups of the company only. An audience without `allDepartments` (K2 rows) is
+  converted by `upgradeBrokerAudience` as before. `usableBy` (「今使える人」) lists step ①, `via` `person` / `everyone` /
+  `department` / `group` (the admin shows it as text; it never branched on `via`).
+  **Contract for the admin page** (someone else's): send `memberDepartmentIds?: string[]` and `groupIds?: string[]` in
+  `audience` on `POST /broker/keys` and `PATCH /broker/keys/:keyId`; read them back in `keys[].audience`; the group
+  picker reads the company's groups from the existing groups API; show 使える仕事 as 「複数の鍵があるときの目安」.
 - Admin page 「API キー」 (`admin/src/app/companies/[id]/advanced/ai-safety/keys/page.tsx`, 「詳しい設定 › AI の安全」,
-  owners/admins): company keys and members' own keys (last 4, destinations, 使える仕事 (dial ①)
-  and 使える人 (dial ②), caps,
+  owners/admins): company keys and members' own keys (last 4, destinations, 使える仕事 (step ②'s clue)
+  and 使える人 (step ①), caps,
   「非公開の内容を送ってよい」, status, 「今使える人」), register / edit settings / replace /
   stop・resume / delete, the members' own-key switch, per service the one switch
   「メンバーが自分の鍵を使ってよい」 (services with a known destination; `setOwnKeys`, the hosts
@@ -233,7 +252,7 @@ without a check and answers no `check`. The words say no more than validity:
 - **`validate(token, service)` (for K4)** → `{ ok, grant }` or a reason (`broker-off`,
   `malformed`, `unknown`, `revoked`, `expired`, `not-member`, `service-not-granted`, `no-key`).
   It **re-decides the key on every call** (`resolveKey`: the service's rule, an active company
-  key the member may use now for the token's department (both dials), or their own active key while own keys are allowed and its hosts
+  key the member may use now (step ①, the token's department as step ②'s clue), or their own active key while own keys are allowed and its hosts
   are still in the service's `ownKeyHosts`), so disabling a key, changing who may use it, the
   rule, or removing the member stops the token at once. The grant names the key, its
   destinations, caps and 「非公開」 flag; the relay then calls `vault.reveal(companyId, keyId)`.
@@ -262,12 +281,12 @@ the admin chooses 「このサービスは、この鍵を使う」.
 - **Stopping (also 「すべての鍵を止める」) or deleting the chosen key clears the choice**
   (`forgetChoiceOf`, history `default-key` with `because: stopped | deleted`); resuming does not
   bring it back. Another key is never picked silently.
-- **Deciding** (`broker-tokens.ts` `companyKey`): the candidates are the service's company keys
-  the member may use for this consultation (both dials), **stopped ones included** (so stopping
-  the chosen key cannot hand over another). One candidate → it (stopped → `key-stopped` as
-  before). Several → the connector plugin's connection key if active, else the chosen key if it
-  is an active candidate, else `key-not-chosen`; none of them active → `key-stopped`. A company
-  splitting keys by department (dial ①) needs no choice: each member then has one candidate.
+- **Deciding** (`broker-tokens.ts` `companyKey` → `decideCompanyKey`): the candidates are the service's company keys
+  the member may use (step ①), **stopped ones included** (so stopping the chosen key cannot hand over another), narrowed
+  by the work clue (step ②, above). One candidate → it (stopped → `key-stopped` as before). Several → the connector
+  plugin's connection key if active, else the chosen key if it is an active candidate, else `key-not-chosen`; none of
+  them active → `key-stopped`. A company splitting keys by department's work needs no choice when the app sends the
+  department: the clue leaves one.
 - `key-not-chosen`: token issue still grants the service (source `company`, so released apps
   put the token, not the 「自分の鍵」 placeholder); the relay answers 403 `ACB_KEY_NOT_CHOSEN`
   「<サービス> の会社の鍵が複数あり、どれを使うか管理者がまだ選んでいません。…」 **without** the
@@ -574,7 +593,7 @@ who uses it).
 `GET /me/broker-keys` → `MyBrokerKeys` (`shared/types/key-broker.ts`): `enabled`,
 `memberKeysAllowed`, per service (built-in, configured, or with a key) its category and rule,
 `ownKey` (`{ allowed, hosts }` or why not: `member-keys-off` / `company-only` / `no-destinations`),
-the active company keys the member may use (dial ②) with their work (dial ①, department names),
+the active company keys the member may use (step ①) with their work (step ②'s clue, department names),
 and the member's own key (last 4, hosts, status — never the value).
 `PUT /me/broker-keys/:service { secret, displayName? }` registers or replaces (one own key per
 member and service; `secret` through `checkBrokerSecret` and `vault.seal` like an admin's);
@@ -638,7 +657,7 @@ listing carries no secret, a copied row does not open, rewrap, off without a KEK
 table** across every admin call, success and error; who may manage; the two dials and the K2
 form's conversion; history;
 503 without a KEK), `tests/integration/broker-tokens.test.ts` (tokens only for usable
-services, both dials (another department or none → no key; a dial change stops a live token),
+services, the two steps (who may use it decides, the department is only a clue; a change of the people stops a live token),
 rule / own key / switch, every validation refusal, TTL bounds, the per-member bound,
 **no token or key value in any log line or table**), `tests/integration/broker-relay.test.ts` (fake upstream: every token form, the key only in
 the service's header, a real-looking key refused unforwarded, destinations / models / bad paths,
