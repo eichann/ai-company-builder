@@ -553,7 +553,7 @@ fine), `color-opacity` (`bg-warning/10`).
   `MAIN_BUTTON` in cards and rows, the settings' fields (`INPUT` / `SELECT` / `TEXTAREA` in
   `SettingsPanel`, `AutoSyncSettings`, `OwnKeysSection`, `AgentEnvSettings`, `AbsenceSection`,
   `TodayFolderSetting`, `VoicePromptSettings`: indigo focus), the other indigo (`NewFolderDialog`,
-  `FileTreeHeader`, `TidyNoticeBar`, `DepartmentBar`, `EditorTabBar`, `TabGroupParts`, `OwnKeysSection`'s
+  `FileTreeHeader`, `TidyNoticeBar`, `EditorTabBar`, `TabGroupParts`, `OwnKeysSection`'s
   focused row, the settings' section icons), the admin's hand-made check boxes (`member-checklist`,
   `groups-page`, `department-members-dialog`, `place-readers-dialog`), and in `features/inbox` and
   `features/browser-plans` (another PR's area) 8 bare `rounded`.

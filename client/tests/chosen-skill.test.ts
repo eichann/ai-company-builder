@@ -11,6 +11,7 @@ import { MockLanguageModelV3 } from 'ai/test'
 import { simulateReadableStream } from 'ai'
 import { CHOSEN_SKILL_MAX_DEPTH, chosenSkillPathOf } from '../shared/chosen-skill'
 import { chosenSkill } from '../electron/features/chat/chosen-skill'
+import { buildChatRequestBody, type ChatRequestSources } from '../src/features/chat/chatRequestBody'
 import { makeTempDir } from '../../shared/testing/temp-dirs'
 
 test('the request names a Skill folder by its company-relative place; anything else is no choice', () => {
@@ -119,4 +120,16 @@ test('the turn says which Skill /<name> is and hands its own folder first; an ol
       assert.doesNotMatch(before.system, /この相談で使う Skill/)
     }
   } finally { w.cleanup() }
+})
+
+test('the chosen Skill goes with the request that runs it, and with no later one', () => {
+  const ref = <T>(current: T) => ({ current })
+  const sources: ChatRequestSources = {
+    authMode: ref('claude-code'), agentSession: ref(null), workingDirectory: ref('/w'), companyId: ref('c'), companyRootPath: ref('/w'),
+    activeDepartment: ref(undefined), modelId: ref(undefined), effort: ref('medium'), promptSuggestions: () => true,
+    appSessionId: ref('s1'), claudeSessionId: ref(null), pendingImages: ref([]), pendingFilePaths: ref([]), handoffRequest: ref(null),
+    chosenSkill: ref({ path: '営業部/.claude/skills/quote' }),
+  }
+  assert.deepEqual(buildChatRequestBody(sources).skill, { path: '営業部/.claude/skills/quote' })
+  assert.equal(buildChatRequestBody(sources).skill, undefined)
 })

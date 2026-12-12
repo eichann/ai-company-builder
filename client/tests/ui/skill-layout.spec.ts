@@ -4,8 +4,7 @@
 // events rescan skills (skills-refresh.test.ts), write-access evaluation
 // (write-access.test.ts), search caps in main (git-search.test.ts). These
 // tests pin what the SkillCentricLayout split (R3) can break: what stays
-// mounted across department and tab switches, the not-downloaded overlay,
-// the read-only marks, and the wiring of search (files and records), a record's card,
+// mounted across 「よく使う場所」 and tab switches (no department tab since 2026-12-12), the read-only marks, and the wiring of search (files and records), a record's card,
 // ← →, a file's 「つながっているもの」 / 「前の版」 and skills refresh.
 import { test, expect, type Page } from '@playwright/test'
 import { openPreview } from './helpers'
@@ -16,14 +15,19 @@ declare global { interface Window { __acbLayout: Layout } }
 
 const ROOT = '/Users/demo/会社'
 const calls = (page: Page, name: string) => page.evaluate(n => window.__acbLayout.calls.filter(c => c.name === n).map(c => c.args), name)
-const deptTab = (page: Page, name: string) => page.getByRole('button', { name, exact: true }).first()
-const leftTab = (page: Page, name: 'Skill' | 'ファイル' | '探す') => page.getByRole('button', { name, exact: true })
-const overlay = (page: Page) => page.getByRole('button', { name: 'ダウンロードして同期を開始' })
+const leftTab = (page: Page, name: 'Skill' | 'ファイル' | '探す') => page.locator(`[data-destination="${({ Skill: 'skills', ファイル: 'files', 探す: 'search' })[name]}"]`)
+/** ファイル's 「よく使う場所」 (filePlaces.ts): '' = ［すべて］. The department tab narrowed the tree before. */
+const place = async (page: Page, path: string) => {
+  await page.locator('[data-file-places]').getByRole('button', { name: /^よく使う場所/ }).click()
+  await page.getByRole('listbox', { name: 'よく使う場所' }).locator(`[data-file-place="${path}"]`).click()
+}
+/** 総務 among the member's 「よく使う場所」 (it is not one of their departments). */
+const WITH_GA = { seed: JSON.stringify({ 'filePlaces:u_me:demo': JSON.stringify({ added: [{ path: '総務' }], hidden: [], chosen: null }) }) }
 
-test('switching departments keeps the file tree mounted with what was expanded or collapsed, without a cold re-read', async ({ page }) => {
-  await openPreview(page, 'skill-layout')
-  await deptTab(page, '営業部').click()
+test('switching 「よく使う場所」 keeps the file tree mounted with what was expanded or collapsed, without a cold re-read', async ({ page }) => {
+  await openPreview(page, 'skill-layout', WITH_GA)
   await leftTab(page, 'ファイル').click()
+  await place(page, '営業部')
   const folder = page.getByRole('button', { name: '提案書', exact: true })
   await expect(folder).toBeVisible()
   // First-level folders open on first view (fileTreeModel.test.ts); their files are listed.
@@ -37,9 +41,9 @@ test('switching departments keeps the file tree mounted with what was expanded o
   const treeReadsBefore = (await calls(page, 'readDirectoryTree')).length
   const readsBefore = (await calls(page, 'readDirectory')).length
 
-  await deptTab(page, '総務').click()
+  await place(page, '総務')
   await expect(page.getByRole('button', { name: '備品.md' })).toBeVisible()
-  await deptTab(page, '営業部').click()
+  await place(page, '営業部')
   await expect(page.getByRole('button', { name: 'A社_提案.md' })).toBeVisible()
   // The 営業部 tree came back from the cache: no cold tree read, at most the
   // cheap check of its root (fileTreeModel.test.ts "catches up when shown again").
@@ -53,47 +57,14 @@ test('switching departments keeps the file tree mounted with what was expanded o
   await expect(page.getByRole('button', { name: '一覧.csv' })).toHaveCount(0)
 })
 
-test('a department not downloaded on this computer shows the download prompt over the still-mounted panel', async ({ page }) => {
-  await openPreview(page, 'skill-layout')
-  await deptTab(page, '営業部').click()
-  await leftTab(page, 'ファイル').click()
-  await expect(page.getByRole('button', { name: 'A社_提案.md' })).toBeVisible()
-
-  await deptTab(page, '開発部').click()
-  await expect(overlay(page)).toBeVisible()
-  await expect(page.getByText('この部署のファイルはまだダウンロードされていません。')).toBeVisible()
-  // Underneath: hidden from assistive tech, but not unmounted.
-  await expect(page.locator('[data-tree-title]').filter({ visible: true })).toHaveCount(0)
-  await expect(page.locator('[aria-hidden="true"] [data-tree-title]')).toHaveCount(1)
-  expect(await calls(page, 'listSkills')).not.toContainEqual(['開発部', false])
-
-  await overlay(page).click()
-  await expect(overlay(page)).toHaveCount(0)
-  expect(await calls(page, 'sparseSetExclusions')).toEqual([[[]]])
-  await expect(page.getByRole('button', { name: '設計.md' })).toBeVisible()
-})
-
-test('a download that fails offline says why and keeps the prompt', async ({ page }) => {
-  await openPreview(page, 'skill-layout', { download: 'offline' })
-  await deptTab(page, '開発部').click()
-  await overlay(page).click()
-  await expect(page.getByRole('alert')).toHaveText('インターネットにつながっているときにダウンロードできます。何も変更していません。')
-  await expect(overlay(page)).toBeVisible()
-  // Another department and back: the old error is not shown again.
-  await deptTab(page, '営業部').click()
-  await deptTab(page, '開発部').click()
-  await expect(page.getByRole('alert')).toHaveCount(0)
-})
-
 test('read-only folders carry 閲覧のみ in the tree and above an open file', async ({ page }) => {
-  await openPreview(page, 'skill-layout')
-  await deptTab(page, '全社').click()
+  await openPreview(page, 'skill-layout', WITH_GA)
   await leftTab(page, 'ファイル').click()
   const generalAffairs = page.getByRole('button', { name: /^総務/ }).filter({ hasText: '閲覧のみ' })
   await expect(generalAffairs).toBeVisible()
   await expect(page.getByRole('button', { name: /^営業部/ }).filter({ hasText: '閲覧のみ' })).toHaveCount(0)
 
-  await deptTab(page, '総務').click()
+  await place(page, '総務')
   // The header's 「ファイル」 stays on one line beside 閲覧のみ and clear of the toolbar (it wrapped before).
   const title = page.locator('[data-tree-title]').filter({ visible: true })
   await expect(title).toHaveText('ファイル')
@@ -112,19 +83,18 @@ test('read-only folders carry 閲覧のみ in the tree and above an open file', 
   await expect(page.getByText('このフォルダは閲覧のみです。変更しても共有されず、同期すると元に戻ります（変更は［バックアップ履歴］に保存されます）。')).toBeVisible()
 })
 
-test('探す: one row per file, the cap note when truncated, searched again in another department; a hit opens the file in the middle', async ({ page }) => {
+test('探す: one row per file, the cap note when truncated, the whole company searched (no department tab); a hit opens the file in the middle', async ({ page }) => {
   await openPreview(page, 'skill-layout')
-  await deptTab(page, '営業部').click()
   await leftTab(page, '探す').click()
   const box = page.getByRole('textbox').filter({ visible: true }).first()
   await expect(box).toBeFocused()
   // Live: no Enter needed.
   await box.fill('提案')
   // Two records and two files hold the words; A社_提案.md has two lines and is one row.
-  await expect(page.getByText('営業部の中で 4件')).toBeVisible()
+  await expect(page.getByText('全社で 4件')).toBeVisible()
   await expect(page.locator('[data-hit="file:営業部/提案書/A社_提案.md"]')).toHaveCount(1)
   await expect(page.getByText(/見つかったところが多いため/)).toHaveCount(0)
-  expect(await calls(page, 'gitGrep')).toEqual([['提案', '営業部']])
+  expect(await calls(page, 'gitGrep')).toEqual([['提案', '']])
   // A file's hit opens that file in a tab in the middle, 探す staying on the left.
   await page.locator('[data-hit="file:営業部/提案書/A社_提案.md"]').click()
   await expect(page.getByRole('tablist', { name: '開いているもの' }).getByRole('tab', { name: /A社_提案\.md/ })).toHaveAttribute('aria-selected', 'true')
@@ -134,14 +104,10 @@ test('探す: one row per file, the cap note when truncated, searched again in a
   await box.press('Enter')
   await expect(page.getByText('ファイルの中に見つかったところが多いため、一部だけ出しています。言葉を増やすと絞れます')).toBeVisible()
 
-  // Another department: the same words, searched there.
-  await deptTab(page, '総務').click()
-  await expect.poll(async () => (await calls(page, 'gitGrep')).at(-1)).toEqual(['の', '総務'])
 })
 
 test('探す finds records next to files with a chip for each kind found; a record opens as a card, its links are followed, ← → go back and forth', async ({ page }) => {
   await openPreview(page, 'skill-layout')
-  await deptTab(page, '営業部').click()
   await leftTab(page, '探す').click()
   const box = page.getByRole('textbox').filter({ visible: true }).first()
   await box.fill('提案')
@@ -186,10 +152,10 @@ test('探す finds records next to files with a chip for each kind found; a reco
 
 test('「前の版」 of an open file replaces the 履歴 tab and refreshes in place after a sync', async ({ page }) => {
   await openPreview(page, 'skill-layout')
-  await deptTab(page, '営業部').click()
   await expect(leftTab(page, '探す')).toBeVisible()
   await expect(page.getByRole('button', { name: '履歴', exact: true })).toHaveCount(0)
   await leftTab(page, 'ファイル').click()
+  await place(page, '営業部')
   await page.getByRole('button', { name: 'A社_提案.md' }).click()
   const versions = page.getByLabel('前の版')
   await expect(versions.getByText('提案書を更新')).toBeVisible()
@@ -203,7 +169,6 @@ test('「前の版」 of an open file replaces the 履歴 tab and refreshes in p
 
 test('skills: a skill the AI adds appears; a burst of events is one rescan', async ({ page }) => {
   await openPreview(page, 'skill-layout')
-  await deptTab(page, '営業部').click()
   await expect(page.getByRole('heading', { name: 'proposal' })).toBeVisible()
   const forcedBefore = (await calls(page, 'listSkills')).filter(([, force]) => force).length
 
@@ -215,8 +180,8 @@ test('skills: a skill the AI adds appears; a burst of events is one rescan', asy
   await expect(page.getByRole('heading', { name: 'quote' })).toBeVisible()
   await page.waitForTimeout(500)
   const forced = (await calls(page, 'listSkills')).filter(([, force]) => force)
-  expect(forced.length - forcedBefore, 'one coalesced forced rescan of the shown department').toBe(1)
-  expect(forced.at(-1)?.[0]).toBe('営業部')
+  // The list is 全社 and the member's departments on this PC (開発部 is not downloaded here): one rescan reads both.
+  expect(forced.slice(forcedBefore).map(([folder]) => folder), 'one coalesced forced rescan of the listed places').toEqual(['', '営業部'])
 
   // A plain file edit is not a skills change.
   await page.evaluate(() => window.__acbLayout.emit([{ type: 'change', path: '/Users/demo/会社/営業部/提案書/A社_提案.md' }]))
@@ -255,9 +220,8 @@ test('shortcuts: ⌘P and ⌘K open 探す by name, ⌘⇧F the 探す tab with 
   await expect(page.getByPlaceholder('覚えている言葉で探す')).toBeFocused()
 })
 
-test('⌘K finds skills (the shown department\'s and the company-wide ones) and consultations by name; a skill opens in the Skill tab', async ({ page }) => {
+test('⌘K finds skills (全社 and the member\'s departments, as the Skill tab lists them) and consultations by name; a skill opens in the Skill tab', async ({ page }) => {
   await openPreview(page, 'skill-layout', { consultations: '1' })
-  await deptTab(page, '営業部').click()
   const press = () => page.evaluate(() => {
     (document.activeElement ?? document).dispatchEvent(new KeyboardEvent('keydown', { key: 'k', metaKey: true, bubbles: true }))
   })
@@ -268,16 +232,16 @@ test('⌘K finds skills (the shown department\'s and the company-wide ones) and 
   await nameSearch.fill('見積')
   await expect(options.filter({ hasText: '見積の相談' })).toContainText('AIへの相談')
   await page.keyboard.press('Escape')
-  // A company-wide skill while 営業部 is shown: chosen, it opens under 全社 in the Skill tab.
+  // A company-wide skill: chosen, it opens in the Skill tab, which lists 全社 and 営業部 together.
   await press()
   await nameSearch.fill('WEEKLY')
   await expect(options.first()).toContainText('weekly-report')
   await expect(options.first()).toContainText('Skill')
   await nameSearch.press('Enter')
   await expect(nameSearch).toHaveCount(0)
-  // Its card under 全社 (営業部's skills gone) and, chosen, its detail beside it: the heading twice.
+  // Its card and, chosen, its detail beside it: the heading twice; 営業部's Skill stays listed.
   await expect(page.getByRole('heading', { name: 'weekly-report' })).toHaveCount(2)
-  await expect(page.getByRole('heading', { name: 'proposal' })).toHaveCount(0)
+  await expect(page.getByRole('heading', { name: 'proposal' })).toHaveCount(1)
 })
 
 test('a file link clicked in a consultation\'s own window opens here, in the files tab, as a kept tab (file.open)', async ({ page }) => {
@@ -307,7 +271,6 @@ test('ログアウト is the one sign-out: the session ends and the company clos
   // The title bar's button used to end the session but leave the account
   // signed in on the company list.
   await openPreview(page, 'skill-layout')
-  await deptTab(page, '営業部').click()
   await page.getByRole('button', { name: 'あなたのメニュー' }).click()
   await page.getByRole('menuitem', { name: 'ログアウト' }).click()
   await expect.poll(() => page.evaluate(() => (window as unknown as { __acbLayout: { session(): unknown } }).__acbLayout.session()))
@@ -356,18 +319,15 @@ test('今日のフォルダを開く: from another department, made when missing
   // 2026-11-03 09:00 in Japan.
   await page.clock.install({ time: new Date('2026-11-03T00:00:00Z') })
   await openPreview(page, 'skill-layout')
-  await deptTab(page, '総務').click()
   await leftTab(page, 'Skill').click()
   await page.keyboard.press('ControlOrMeta+Shift+T')
   const day = page.getByRole('button', { name: '2026-11-03', exact: true })
   await expect(day).toBeVisible()
   await expect(day).toHaveClass(/(^|\s)bg-selected-bg-hover(\s|$)/)
-  await expect(page.getByRole('button', { name: 'A社_提案.md' })).toBeVisible()
   expect(await calls(page, 'createDirectory')).toEqual([[`${ROOT}/営業部/.personal/inbox/日付別/2026/2026-11/2026-11-03`]])
   if (process.env.SCREENSHOTS) await page.screenshot({ path: `${process.env.SCREENSHOTS}/today-folder-tree.png` })
 
   // The header button does the same; the folder is there now, so nothing is made again.
-  await deptTab(page, '総務').click()
   await page.getByRole('button', { name: '今日のフォルダを開く' }).click()
   await expect(day).toBeVisible()
   expect((await calls(page, 'createDirectory')).length).toBe(1)
@@ -448,11 +408,9 @@ test('a company without the shared folder: no sync, preview or backups (one shor
   await page.keyboard.press('Escape')
   await expect(page.getByRole('note')).toHaveCount(0)
   for (const name of ['サーバーと同期', '同期のほかの操作', '変更を確認', 'バックアップ履歴']) await expect(page.getByRole('button', { name })).toHaveCount(0)
-  // 開発部 is "not downloaded" for a git company: here every folder is on this PC.
-  await deptTab(page, '開発部').click()
-  await expect(overlay(page)).toHaveCount(0)
+  // 開発部 is "not downloaded" for a git company: here every folder is on this PC, so its Skills are listed.
+  await expect(page.getByRole('heading', { name: 'release-note' })).toBeVisible()
   // 総務 is read-only for this member in a git company: the working folder is the member's own.
-  await deptTab(page, '全社').click()
   await leftTab(page, 'ファイル').click()
   await expect(page.getByRole('button', { name: 'README.md' })).toBeVisible()
   await expect(page.getByRole('button', { name: /^総務/ }).filter({ hasText: '閲覧のみ' })).toHaveCount(0)
@@ -470,7 +428,6 @@ test('a company without the shared folder: no sync, preview or backups (one shor
 // member's own, a local one can go to the company, and the server's refusal reads as it was written.
 test('without the shared folder: a company Skill says so and offers only 自分用に直す; 育て中 and 会社に公開 are not offered on it', async ({ page }) => {
   await openPreview(page, 'skill-layout', { kind: 'none' })
-  await deptTab(page, '全社').click()
   await page.getByRole('heading', { name: 'weekly-report' }).click()
   await expect(page.getByText('会社の Skill（版 abcd1234）')).toBeVisible()
   await expect(page.getByText('AI やこの PC で変えても、次に受け取るときに元に戻ります。')).toBeVisible()
@@ -489,7 +446,6 @@ test('without the shared folder: a company Skill says so and offers only 自分�
 
 test('without the shared folder: a local Skill stays 「この PC だけ」 and goes to the company only after the confirmation', async ({ page }) => {
   await openPreview(page, 'skill-layout', { kind: 'none' })
-  await deptTab(page, '営業部').click()
   await page.getByRole('heading', { name: 'proposal' }).click()
   await expect(page.getByText('この PC だけの Skill です（ほかの人には共有されません）。')).toBeVisible()
   await page.getByRole('button', { name: '会社に公開' }).click()
@@ -504,7 +460,6 @@ test('without the shared folder: a local Skill stays 「この PC だけ」 and 
 
 test('without the shared folder: a Skill holding what looks like outputs asks 「成果物が入っていませんか？」 before it goes; 戻って直す sends nothing, 外して出す sends the rest', async ({ page }) => {
   await openPreview(page, 'skill-layout', { kind: 'none', outputs: '1' })
-  await deptTab(page, '営業部').click()
   await page.getByRole('heading', { name: 'proposal' }).click()
   await page.getByRole('button', { name: '会社に公開' }).click()
   await page.getByRole('button', { name: '会社に公開' }).click()
@@ -531,7 +486,6 @@ test('without the shared folder: a Skill holding what looks like outputs asks �
 
 test('without the shared folder: 頼む asks about outputs the same way, and 外して出す sends the request without them', async ({ page }) => {
   await openPreview(page, 'skill-layout', { kind: 'none', publish: 'no', outputs: '1', download: 'done' })
-  await deptTab(page, '営業部').click()
   await page.getByRole('heading', { name: 'proposal' }).click()
   await page.getByRole('button', { name: '会社に出してほしいと頼む' }).click()
   await page.getByRole('button', { name: '会社に出してほしいと頼む' }).click()
@@ -544,7 +498,6 @@ test('without the shared folder: 頼む asks about outputs the same way, and 外
 
 test('without the shared folder: the server\'s refusal is shown in its words', async ({ page }) => {
   await openPreview(page, 'skill-layout', { kind: 'none', shelf: 'refused' })
-  await deptTab(page, '営業部').click()
   await page.getByRole('heading', { name: 'proposal' }).click()
   await page.getByRole('button', { name: '会社に公開' }).click()
   await page.getByRole('button', { name: '会社に公開' }).click()
@@ -557,7 +510,6 @@ test('without the shared folder: the server\'s refusal is shown in its words', a
 
 test('without the shared folder: a Skill under 自分用に直す is one card that says what it means and what to do next, not that a name happens to clash', async ({ page }) => {
   await openPreview(page, 'skill-layout', { kind: 'none', shelf: 'editing' })
-  await deptTab(page, '開発部').click()
   await page.getByRole('heading', { name: 'release-note' }).click()
   await expect(page.getByText('自分用に直し中')).toBeVisible()
   const card = page.getByRole('region', { name: '自分用に直している Skill' })
@@ -575,7 +527,6 @@ test('without the shared folder: a Skill under 自分用に直す is one card th
 
 test('without the shared folder: 会社の版に戻す asks first, says the member\'s version is kept, and only then goes back', async ({ page }) => {
   await openPreview(page, 'skill-layout', { kind: 'none', shelf: 'editing', download: 'done' })
-  await deptTab(page, '開発部').click()
   await page.getByRole('heading', { name: 'release-note' }).click()
   const card = page.getByRole('region', { name: '自分用に直している Skill' })
   await card.getByRole('button', { name: '会社の版に戻す' }).click()
@@ -590,7 +541,6 @@ test('without the shared folder: 会社の版に戻す asks first, says the memb
 
 test('without the shared folder: 会社の版に戻す while the company\'s version cannot be received says when it comes', async ({ page }) => {
   await openPreview(page, 'skill-layout', { kind: 'none', shelf: 'editing', restore: 'later', download: 'done' })
-  await deptTab(page, '開発部').click()
   await page.getByRole('heading', { name: 'release-note' }).click()
   const card = page.getByRole('region', { name: '自分用に直している Skill' })
   await card.getByRole('button', { name: '会社の版に戻す' }).click()
@@ -600,7 +550,6 @@ test('without the shared folder: 会社の版に戻す while the company\'s vers
 
 test('without the shared folder: the member\'s Skill beside a company one of the same name says so, and publishing names the version it replaces', async ({ page }) => {
   await openPreview(page, 'skill-layout', { kind: 'none', download: 'done' })
-  await deptTab(page, '開発部').click()
   await page.getByRole('heading', { name: 'release-note' }).click()
   await expect(page.getByText('会社にも同じ名前の Skill があります。')).toBeVisible()
   await page.getByRole('button', { name: '会社に公開' }).click()
@@ -611,16 +560,13 @@ test('without the shared folder: the member\'s Skill beside a company one of the
 
 test('without the shared folder: 会社に公開 is not offered where the server says the member may not publish; the notes stay', async ({ page }) => {
   await openPreview(page, 'skill-layout', { kind: 'none', publish: 'no', download: 'done' })
-  await deptTab(page, '営業部').click()
   await page.getByRole('heading', { name: 'proposal' }).click()
   await expect(page.getByText('この PC だけの Skill です（ほかの人には共有されません）。')).toBeVisible()
   await expect(page.getByRole('button', { name: '会社に公開' })).toHaveCount(0)
-  await deptTab(page, '開発部').click()
   await page.getByRole('heading', { name: 'release-note' }).click()
   await expect(page.getByText('会社にも同じ名前の Skill があります。')).toBeVisible()
   await expect(page.getByRole('button', { name: '会社に公開' })).toHaveCount(0)
   // 自分用に直す stays open to everyone, in words true for someone who cannot publish.
-  await deptTab(page, '全社').click()
   await page.getByRole('heading', { name: 'weekly-report' }).click()
   await page.getByRole('button', { name: '自分用に直す' }).click()
   const confirm = page.getByText('この PC だけで、あなたが直した版を使うようにします。')
@@ -630,7 +576,6 @@ test('without the shared folder: 会社に公開 is not offered where the server
 
 test('without the shared folder: a Skill under 自分用に直す, for someone who cannot publish, offers 会社の版に戻す and says nothing of publishing', async ({ page }) => {
   await openPreview(page, 'skill-layout', { kind: 'none', shelf: 'editing', publish: 'no', download: 'done' })
-  await deptTab(page, '開発部').click()
   await page.getByRole('heading', { name: 'release-note' }).click()
   const card = page.getByRole('region', { name: '自分用に直している Skill' })
   await expect(card).toContainText('「会社の版に戻す」を押すまで、この PC には届きません。')
@@ -641,7 +586,6 @@ test('without the shared folder: a Skill under 自分用に直す, for someone w
 
 test('without the shared folder: someone who cannot publish asks the company to publish their own Skill, after a confirmation; AI と一緒に直す is offered too', async ({ page }) => {
   await openPreview(page, 'skill-layout', { kind: 'none', publish: 'no', download: 'done' })
-  await deptTab(page, '営業部').click()
   await page.getByRole('heading', { name: 'proposal' }).click()
   await page.getByRole('button', { name: '会社に出してほしいと頼む' }).click()
   await expect(page.getByText('この Skill を、会社に公開できる人に送って、公開をお願いします。')).toBeVisible()
@@ -655,16 +599,13 @@ test('without the shared folder: someone who cannot publish asks the company to 
 
 test('without the shared folder: the member\'s request is told as 待っている or 見送られた with the reason; a publisher is never offered 頼む', async ({ page }) => {
   await openPreview(page, 'skill-layout', { kind: 'none', publish: 'no', request: 'pending', download: 'done' })
-  await deptTab(page, '営業部').click()
   await page.getByRole('heading', { name: 'proposal' }).click()
   await expect(page.getByRole('status').filter({ hasText: '公開をお願いしています' })).toContainText('返事を待っています')
   await expect(page.getByRole('button', { name: 'お願いを送り直す' })).toBeVisible()
   await openPreview(page, 'skill-layout', { kind: 'none', publish: 'no', request: 'declined', download: 'done' })
-  await deptTab(page, '営業部').click()
   await page.getByRole('heading', { name: 'proposal' }).click()
   await expect(page.getByRole('status').filter({ hasText: '見送られました' })).toContainText('理由：いまは使わないため')
   await openPreview(page, 'skill-layout', { kind: 'none', download: 'done' })
-  await deptTab(page, '営業部').click()
   await page.getByRole('heading', { name: 'proposal' }).click()
   await expect(page.getByRole('button', { name: '会社に公開' })).toBeVisible()
   await expect(page.getByRole('button', { name: '会社に出してほしいと頼む' })).toHaveCount(0)
@@ -672,7 +613,6 @@ test('without the shared folder: the member\'s request is told as 待ってい�
 
 test('without the shared folder: a newer company version is told on the editing card with its date; 会社に公開 then replaces that newer one', async ({ page }) => {
   await openPreview(page, 'skill-layout', { kind: 'none', shelf: 'editing', newer: '1', download: 'done' })
-  await deptTab(page, '開発部').click()
   await page.getByRole('heading', { name: 'release-note' }).click()
   const card = page.getByRole('region', { name: '自分用に直している Skill' })
   await expect(card.getByRole('note')).toContainText('会社の版が新しくなっています（11月9日 14:05）。')
@@ -685,7 +625,6 @@ test('without the shared folder: a newer company version is told on the editing 
 
 test('without the shared folder: the editing card, for someone who cannot publish, offers 頼む and never says 公開 is theirs to do', async ({ page }) => {
   await openPreview(page, 'skill-layout', { kind: 'none', shelf: 'editing', newer: '1', publish: 'no', download: 'done' })
-  await deptTab(page, '開発部').click()
   await page.getByRole('heading', { name: 'release-note' }).click()
   const card = page.getByRole('region', { name: '自分用に直している Skill' })
   await expect(card.getByRole('note')).toContainText('会社の版が新しくなっています')
@@ -696,19 +635,16 @@ test('without the shared folder: the editing card, for someone who cannot publis
 
 test('without the shared folder: a company Skill whose edited copy was kept offers 控えを開く; without a copy it does not', async ({ page }) => {
   await openPreview(page, 'skill-layout', { kind: 'none', backup: '1', download: 'done' })
-  await deptTab(page, '全社').click()
   await page.getByRole('heading', { name: 'weekly-report' }).click()
   await page.getByRole('button', { name: /控えを開く/ }).click()
   await expect.poll(() => calls(page, 'openCompanySkillBackup')).toEqual([['weekly-report']])
   await openPreview(page, 'skill-layout', { kind: 'none', download: 'done' })
-  await deptTab(page, '全社').click()
   await page.getByRole('heading', { name: 'weekly-report' }).click()
   await expect(page.getByRole('button', { name: /控えを開く/ })).toHaveCount(0)
 })
 
 test('a git company keeps its 公開 section: no 会社に公開, no company mark', async ({ page }) => {
   await openPreview(page, 'skill-layout')
-  await deptTab(page, '全社').click()
   await page.getByRole('heading', { name: 'weekly-report' }).click()
   await expect(page.getByText('公開中')).toBeVisible()
   await expect(page.getByRole('button', { name: '会社に公開' })).toHaveCount(0)

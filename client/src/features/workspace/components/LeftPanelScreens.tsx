@@ -9,7 +9,7 @@ export function LeftPanelScreens({ panels, activeId }: { panels: ReadonlyArray<L
   return (
     <div className="flex-1 overflow-hidden min-w-0">
       {shown.map(panel => (panel.mount === 'always' || visited.has(panel.id)) && (
-        <div key={panel.id} className={`h-full ${panel.className ?? ''} ${panel.id !== activeId ? 'hidden' : ''}`}>
+        <div key={panel.id} data-left-panel-screen={panel.id} className={`h-full ${panel.className ?? ''} ${panel.id !== activeId ? 'hidden' : ''}`}>
           {panel.render()}
         </div>
       ))}

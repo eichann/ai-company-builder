@@ -153,6 +153,8 @@ export interface KeptConversation {
 export type ChatInputRequest =
   /** `instruction`: `message` is the app's instruction to the AI, sent but shown only as a chip (app-instruction.ts). */
   | { kind: 'newConsultation'; message?: string; title?: string; minutesId?: string; topicRecordId?: string; pluginStep?: PluginPersonStep; instruction?: AppInstruction
+    /** The Skill chosen to run (its company-relative place): sent with the first request only (plugins.md "The chosen Skill"). */
+    skill?: { path: string }
     /** The app's first message went out (its id) in this tab's new conversation (「この作業をする」 closes it by itself once done). */
     onSent?: (sent: { tabId: string; conversationId: string; messageId: string }) => void }
   | { kind: 'insertText'; text: string }
@@ -234,6 +236,7 @@ export const ChatPanelChat = memo(function ChatPanelChat({ tabId, isShown, depar
   const aiTurnStepRef = useRef<AiTurnStep | PluginRunStep | JobRunStep | null>(null)
   // A business plugin's person step this consultation was started from: its first request binds it (plugin-steps.md).
   const pluginStepRef = useRef<PluginPersonStep | null>(null)
+  const chosenSkillRef = useRef<{ path: string } | null>(null)
   // Records dropped on the input (recordDrop.ts): shown in the composer until sent; the request takes their ids once.
   const [pendingRecords, setPendingRecords] = useState<DroppedRecordRef[]>([])
   const pendingRecordsRef = useLatestRef(pendingRecords)
@@ -272,6 +275,7 @@ export const ChatPanelChat = memo(function ChatPanelChat({ tabId, isShown, depar
     handoffRequest: handoffRequestRef,
     aiTurnStep: aiTurnStepRef,
     pluginStep: pluginStepRef,
+    chosenSkill: chosenSkillRef,
   })
 
   // Next-prompt suggestion and messages sent while the AI works. Declared
@@ -735,7 +739,7 @@ export const ChatPanelChat = memo(function ChatPanelChat({ tabId, isShown, depar
       return
     }
     if (!isShown || !historyReadyRef.current || inputRequest?.kind !== 'newConsultation') return
-    const { message, title, minutesId, topicRecordId, pluginStep, instruction, onSent } = inputRequest
+    const { message, title, minutesId, topicRecordId, pluginStep, instruction, onSent, skill } = inputRequest
     onInputRequestConsumed?.()
     // Reading minutes needs the minutes' actions (registry recordActions): Codex only reads.
     if (minutesId && !agentCan(authMode, 'recordActions')) { setHistoryError(MINUTES_NEEDS_CLAUDE_TEXT); return }
@@ -751,6 +755,7 @@ export const ChatPanelChat = memo(function ChatPanelChat({ tabId, isShown, depar
       setPendingRecords([])
       setTopicSwitch(null)
       if (pluginStep) pluginStepRef.current = pluginStep
+      chosenSkillRef.current = skill ?? null
       const conversationId = appSessionIdRef.current
       if (message) void sendTurn(message, undefined, undefined, undefined, instruction, onSent && conversationId ? messageId => onSent({ tabId, conversationId, messageId }) : undefined, true)
     })

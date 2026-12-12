@@ -21,9 +21,6 @@ paths:
   - "client/src/features/company/components/CompanySwitcher.tsx"
   - "client/src/shared/hooks/useSparseCheckout.ts"
   - "client/src/shared/lib/exclusionChanges.ts"
-  - "client/src/features/sync/hooks/useDepartmentDownload.ts"
-  - "client/src/features/sync/components/DepartmentDownloadPrompt.tsx"
-  - "client/src/features/workspace/hooks/useDepartmentAvailability.ts"
   - "client/src/shared/ipc/download-choices.ts"
   - "client/tests/download-folders-ui.*"
   - "client/tests/sync/partial-clone.test.ts"
@@ -222,12 +219,11 @@ on disk and the next sync moves them to `.backups/<ts>_outside_checkout/`.
   It goes through `src/shared/ipc/download-choices.ts`: `ExcludedFolderReads` (the list) and
   `DownloadChoiceOutbound` (applying downloads from the server and syncs a left-out private
   folder one last time, so it is not a plain write).
-- A department tab whose folder is not on this computer (left out, or missing on disk:
-  `src/features/workspace/hooks/useDepartmentAvailability.ts`) shows
-  `src/features/sync/components/DepartmentDownloadPrompt.tsx` over the still-mounted left panel;
-  「ダウンロードして同期を開始」 (`hooks/useDepartmentDownload.ts`) downloads that one folder. Offline it
-  says 「インターネットにつながっているときにダウンロードできます。何も変更していません。」 and keeps the
-  prompt; another department starts without the old error (`client/tests/ui/skill-layout.spec.ts`).
+- **No department tab, no download prompt over the screen** (design memo 2026-12-11 §3, order 7, 2026-12-12): the
+  department tabs, their prompt for a department not on this computer and the 全社 tab's band 「ダウンロードしていない部署が
+  あります」 are gone. A folder not downloaded is downloaded where it shows — its placeholder in the file tree (one click,
+  above) or 設定 →「この PC に置くフォルダ」; its Skills are listed once it is here (`skillPlacesOf`, `tasks.md` "The app's reading"). Test:
+  `client/tests/ui/no-department-tab.spec.ts`, `skill-layout-state.spec.ts` (an older app's saved tab is not read).
 - Preview: `client/tests/download-folders-ui.html?view=settings|filetree&theme=light|dark&state=normal|offline|slow|confirm|applyOffline`
   (serve with `npx vite -c tests/ui/vite.config.ts`; see `testing.md`).
 

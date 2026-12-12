@@ -75,7 +75,9 @@ const noBundle = params.get('bundle') === 'none'
 // A task wider than the 案件 it is linked to (records.md "A task and its 案件・プロジェクト"): refused until narrowed.
 const wider = params.get('wider') === '1'
 // 「新しい〇〇にする」 with the member's own department (開発部) first.
-const withPlaces = params.get('places') === '1'
+// places=ask: 所属 not known (belongs nowhere, or not readable) — nothing chosen for the member.
+const withPlaces = params.get('places') === '1' || params.get('places') === 'ask'
+const placesAsk = params.get('places') === 'ask'
 // Who may make a 非公開 one: 開発部's manager, or a plain member.
 const rights = params.get('rights')
 // 返事待ち (task version 12): waiting, given back by the clock, or a plain task to make wait.
@@ -337,7 +339,7 @@ function Preview() {
         onConsult={(r, press) => show('acted', `consult ${r.id}${press === 'start' ? '' : ` ${press}`}`)}
         onNudge={r => show('acted', `nudge ${r.id}`)}
         bundleKind={MANUAL ? { type: 'project', name: 'プロジェクト', source: 'core' } : { type: 'deal', name: '案件', source: 'plugin' }} bundleFolder="営業部"
-        {...(withPlaces ? { bundlePlaces: { defaultFolder: '開発部', choices: [
+        {...(withPlaces ? { bundlePlaces: { ...(placesAsk ? {} : { defaultFolder: '開発部' }), choices: [
           { folder: '営業部', name: '営業部', kind: { type: 'deal', name: '案件', source: 'plugin' as const }, departmentId: 'd-sales' },
           { folder: '開発部', name: '開発部', kind: { type: 'project', name: 'プロジェクト', source: 'core' as const }, departmentId: 'd-dev' },
         ] } } : {})}

@@ -205,7 +205,6 @@ client/src/features/skills/components/SkillGrid.tsx arbitrary-value=2 opacity-sc
 client/src/features/skills/components/SkillsPanel.tsx palette-color=6 type-scale=1
 client/src/features/skills/components/ToolViewer.tsx arbitrary-value=1 palette-color=23 radius-scale=1 type-scale=6 white-black=3
 client/src/features/sync/components/BackupHistorySlideOver.tsx opacity-scale=2 palette-color=54 type-scale=9 white-black=3
-client/src/features/sync/components/DepartmentDownloadPrompt.tsx arbitrary-value=1 inline-color=1 opacity-scale=1 palette-color=15 radius-scale=1 type-scale=3 white-black=1 z-index=1
 client/src/features/sync/components/SyncNotification.tsx opacity-scale=1 shadow-scale=1 type-scale=3 z-index=1
 client/src/features/sync/components/SyncPreviewDialog.tsx arbitrary-value=3 type-scale=9
 client/src/features/tasks/components/ArchiveSection.tsx arbitrary-value=2 palette-color=23 radius-scale=1
@@ -230,8 +229,6 @@ client/src/features/tasks/components/WaitParts.tsx arbitrary-value=2 opacity-sca
 client/src/features/threads/components/RecordThreadPanel.tsx palette-color=22 type-scale=4
 client/src/features/voice/components/VoicePromptSettings.tsx palette-color=27 type-scale=2 white-black=5
 client/src/features/voice/components/VoiceShortcutSettings.tsx palette-color=13 type-scale=1
-client/src/features/workspace/components/DepartmentBar.tsx palette-color=15 type-scale=3 white-black=1
-client/src/features/workspace/components/DepartmentTabs.tsx opacity-scale=1 palette-color=19 shadow-scale=3 type-scale=2 white-black=7
 client/src/features/workspace/components/ResizeHandle.tsx palette-color=1
 client/src/shared/ui/ContextMenu.tsx arbitrary-value=1 type-scale=2
 client/src/shared/ui/DiffViewer.tsx arbitrary-value=7 type-scale=3

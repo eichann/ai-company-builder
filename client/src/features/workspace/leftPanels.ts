@@ -11,8 +11,6 @@ export interface LeftPanelParts {
   dot?: boolean
   /** The feature's own marks under the name in the destination strip (受け箱: its two counts); drawn instead of a count or dot. */
   mark?: ReactNode
-  /** Shows the company's things, not the department's: it stays usable over a department not downloaded here. */
-  companyWide?: boolean
   /** false = no tab; a remembered id of a hidden panel opens the default one. */
   visible?: boolean
   /** Extra classes on the panel's container. */

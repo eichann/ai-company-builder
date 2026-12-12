@@ -9,35 +9,30 @@ const SKILLS_MAX_DEFER_COUNT = 4
 
 interface Options {
   rootPath: string | undefined
-  /** The shown department's folder ('' = company-wide); null while it is not downloaded. */
-  shownFolder: string | null
-  shownIsCompany: boolean
+  /** The folders whose Skills are listed ('' = company-wide). */
+  folders: readonly string[]
   refreshSkills: () => unknown
-  refreshCompanySkills: () => unknown
 }
 
 /**
  * Rescans the skills when a file event touches what the scans read (the AI
  * or a sync added, changed or removed a skill), without the member doing
- * anything: the shown list and the company-wide skills behind the slash commands.
+ * anything: the listed places' Skills (the Skill tab, the slash commands and ⌘K read one list).
  */
-export function useSkillsAutoRefresh({ rootPath, shownFolder, shownIsCompany, refreshSkills, refreshCompanySkills }: Options) {
+export function useSkillsAutoRefresh({ rootPath, folders, refreshSkills }: Options) {
   // Skills rescans requested by file events, coalesced (120 ms, deferred up to
   // 1 s while the member is typing in the chat).
-  const pendingSkillsRefreshRef = useRef({ shown: false, company: false })
+  const pendingSkillsRefreshRef = useRef(false)
   const deferredSkillsRefreshTimerRef = useRef<number | null>(null)
   const skillsDeferCountRef = useRef(0)
 
-  const requestDeferredSkillsRefresh = useCallback((which: { shown: boolean; company: boolean }) => {
-    const pending = pendingSkillsRefreshRef.current
-    pending.shown ||= which.shown
-    pending.company ||= which.company
+  const requestDeferredSkillsRefresh = useCallback(() => {
+    pendingSkillsRefreshRef.current = true
     if (deferredSkillsRefreshTimerRef.current != null) return
     skillsDeferCountRef.current = 0
 
     const run = () => {
-      const { shown, company } = pendingSkillsRefreshRef.current
-      if (!shown && !company) {
+      if (!pendingSkillsRefreshRef.current) {
         deferredSkillsRefreshTimerRef.current = null
         return
       }
@@ -49,15 +44,14 @@ export function useSkillsAutoRefresh({ rootPath, shownFolder, shownIsCompany, re
         return
       }
 
-      pendingSkillsRefreshRef.current = { shown: false, company: false }
+      pendingSkillsRefreshRef.current = false
       deferredSkillsRefreshTimerRef.current = null
       skillsDeferCountRef.current = 0
-      if (shown) void refreshSkills()
-      if (company) void refreshCompanySkills()
+      void refreshSkills()
     }
 
     deferredSkillsRefreshTimerRef.current = window.setTimeout(run, 120)
-  }, [refreshSkills, refreshCompanySkills])
+  }, [refreshSkills])
 
   useEffect(() => {
     return () => {
@@ -76,22 +70,21 @@ export function useSkillsAutoRefresh({ rootPath, shownFolder, shownIsCompany, re
   // What the company delivered changed without any file changing (a name clash, a Skill taken over).
   useEffect(() => {
     if (!rootPath) return
-    return subscribeSkillShelfChanges(() => requestDeferredSkillsRefresh({ shown: true, company: true }))
+    return subscribeSkillShelfChanges(() => requestDeferredSkillsRefresh())
   }, [rootPath, requestDeferredSkillsRefresh])
 
+  const listedKey = JSON.stringify(folders)
   useEffect(() => {
     const root = rootPath
     if (!root) return
+    const listed: string[] = JSON.parse(listedKey)
     return subscribeFileChanges((changes) => {
       perfMark('skill_layout.fs_change')
       const scopes = skillsScopesAffected(root, changes)
       if (!scopes) return
-      const company = scanAffected(scopes, '')
-      const shown = shownIsCompany ? company : (shownFolder ? scanAffected(scopes, shownFolder) : false)
-      if (!shown && !company) return
+      if (!listed.some(folder => scanAffected(scopes, folder))) return
       perfMark('skill_layout.skills_change')
-      // The company-wide hook is idle while the company tab is shown (the shown list is the same scan).
-      requestDeferredSkillsRefresh({ shown, company: company && !shownIsCompany })
+      requestDeferredSkillsRefresh()
     })
-  }, [rootPath, shownFolder, shownIsCompany, requestDeferredSkillsRefresh])
+  }, [rootPath, listedKey, requestDeferredSkillsRefresh])
 }

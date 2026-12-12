@@ -123,10 +123,8 @@ freeze the window on a 15k-file company. Measurements and the dropped chokidar d
   (`tasks-ui.md` "Linking files"). The tree's drag data (`src/shared/lib/dragTypes.ts`,
   `application/x-file-paths`) also links a file dropped on a task row or the task card. The
   plugin insertion point for this menu (milestone 5) stays for other plugins.
-- The not-downloaded department prompt is an overlay (the tree stays mounted;
-  `download-choices.md`); the "folder exists" check is keyed per folder (`src/shared/lib/folderExists.ts`,
-  used by `src/features/workspace/hooks/useDepartmentAvailability.ts`); left tabs stay mounted
-  once opened.
+- The "folder exists" check is keyed per folder (`src/shared/lib/folderExists.ts`); left tabs stay mounted once opened.
+  (The not-downloaded department prompt went with the department tab, 2026-12-12: `download-choices.md`.)
 - The screen may ask the tree to show a folder (`FileTreePanel` `controls.reveal(absPath)`: each level re-read
   and opened, the folder selected and scrolled to; dot files shown) — 「今日のフォルダを開く」, `tasks-ui.md`.
 - Not-downloaded folders and read-only badges: `download-choices.md`, `chat-write-guard.md`.
@@ -182,8 +180,10 @@ One line above the tree (`components/FilePlacesPicker.tsx`, `hooks/useFilePlaces
 tested): ［すべて］, the company's places — for now the member's departments (所属), worked out by AppShell each time and
 never copied, none without the shared folder — then the member's favourites (any folder, a folder's right-click
 「よく使う場所に足す／から外す」). Choosing one makes it the tree's root (`departmentFolder`); ［すべて］ = today's tree.
-Only the tree narrows: 探す, Skill and the AI keep the department as before. A department tab chosen, or opening
-something outside the place (今日のフォルダ: `showing`), goes back to ［すべて］.
+Only the tree narrows: 探す searches the whole company (its 「全社で探す」 scope is the default now), Skill lists 全社 and the
+member's departments on this PC (every department here when they belong nowhere or 所属 is unread: where a Skill may be made), and the AI gets the open file's department as a clue. Since the department tab went (2026-12-12) this
+is the one way to narrow the tree; nothing chosen = ［すべて］. Opening something outside the place (今日のフォルダ: `showing`)
+goes back to ［すべて］.
 - Kept: only what was added, what of the company's was hidden (never brought back by itself; 「隠した場所を戻す」 on
   request) and the place chosen, per account × company in **this PC's** localStorage `filePlaces:<account>:<company>`.
   The design keeps it on the server for companies with the shared folder: that store does not exist yet (server work).

@@ -613,8 +613,8 @@ In the destination frame
   closed opens no next card (Codex review of S2). **Open is not shown**: a press answered while the card's tab is open but
   the member selected another tab (`cardTab.shown` false; `BesideDoneDeps.away`) moves nothing — no next card, the tab
   neither selected nor closed, the finished card stays in it — and the list says 「「…」を片づけました。次の件は一覧から開けます」
-  (`awayWords`; ［取り消す］ where the press can be taken back; Codex review of stage 5). A row that opens elsewhere (a record) closes the card's tab. From a department not downloaded here the card
-  switches to 全社 first (the places themselves stay usable over its prompt: `companyWide`).
+  (`awayWords`; ［取り消す］ where the press can be taken back; Codex review of stage 5). A row that opens elsewhere (a record) closes the card's tab. (The department tab and its
+  not-downloaded prompt are gone since 2026-12-12: the card and the places are always usable.)
 - **The card's tab gone, any way, leaves ← → too**: its ×, ［閉じる］, Esc, 「タブを片づける」 and the last card finished all close it through `useEditorTabs` (`closeFile` / `closeTabs`), whose `onClosed` hands AppShell the keys and the
   tab shown instead (`shownAfterClosingOne` / `shownAfterClosing`, the same rule the tabs use); AppShell forgets the card's
   tab there, in one place (`usePlaceHistory` `forget`, `places.ts` `forgetPlace`), and the tab shown instead becomes the

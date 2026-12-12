@@ -7,6 +7,7 @@ import { RECORDS_TABLE_PALETTE_ACTION } from '../features/records-table/entry'
 import { MANUAL_PALETTE_ACTION } from '../features/editor/manual'
 import { runCommand } from '../shared/commands/commands'
 import type { PaletteAction, PaletteConsultation, PaletteRecent, PaletteSkill } from '../features/search/model'
+import type { SkillPlace } from '../features/skills/model'
 import type { useTabTidying } from '../features/editor/hooks/useTabTidying'
 import { TabTidyingList } from '../features/editor/components/TabTidyingControls'
 import { TidyTabsSetting } from '../features/settings/components/TidyTabsSetting'
@@ -30,9 +31,8 @@ interface Props {
   companyId: string | undefined
   rootPath: string
   departments: DepartmentConfig[]
-  selectedDeptId: string
-  selectedDept: DepartmentConfig | undefined
-  departmentFolder: string
+  /** Where a new or copied Skill may go (the dialogs ask when none is chosen; `skillPlacesOf`). */
+  skillPlaces: { choices: SkillPlace[]; defaultFolder?: string; waiting?: true }
   unsyncedFolders: Set<string> | undefined
   skillsTab: ReturnType<typeof useSkillsTab>
   sync: ReturnType<typeof useSync>
@@ -72,16 +72,15 @@ interface Props {
 
 /** What opens over the main screen: skill dialogs, Cmd+P, settings, backups, a skill's tool, the sync preview and notice. */
 export function AppDialogs(props: Props) {
-  const { companyId, rootPath, departments, selectedDeptId, selectedDept, departmentFolder, unsyncedFolders, skillsTab, sync } = props
+  const { companyId, rootPath, departments, skillPlaces, unsyncedFolders, skillsTab, sync } = props
   const { showFileSearch, onCloseFileSearch, onFileSearchSelect, showSettings, settingsFocus, onCloseSettings, showBackupHistory, setShowBackupHistory } = props
   return (
     <>
         <TabTidyingList tidying={props.tidying} />
         {/* New Skill Wizard Modal */}
-        {skillsTab.wizardOpen && selectedDept && (
+        {skillsTab.wizardOpen && (
           <NewSkillWizard
-            departmentName={selectedDept.name}
-            color={selectedDept.color}
+            places={skillPlaces}
             onClose={() => skillsTab.setWizardOpen(false)}
             onComplete={skillsTab.create}
           />
@@ -91,9 +90,8 @@ export function AppDialogs(props: Props) {
         {skillsTab.copyOpen && rootPath && (
           <CopySkillModal
             rootPath={rootPath}
-            currentDepartmentId={selectedDeptId}
             departments={departments}
-            color={selectedDept?.color || '#6366f1'}
+            places={skillPlaces}
             onClose={() => skillsTab.setCopyOpen(false)}
             onCopy={skillsTab.copy}
             unsyncedFolders={unsyncedFolders}
@@ -106,7 +104,7 @@ export function AppDialogs(props: Props) {
             onClose={onCloseFileSearch}
             rootPath={rootPath}
             companyId={companyId}
-            departmentFolder={departmentFolder}
+            departmentFolder=""
             recent={props.recentTabs}
             onSelectFile={onFileSearchSelect}
             onOpenRecord={props.onOpenRecord}
@@ -155,7 +153,7 @@ export function AppDialogs(props: Props) {
               <ToolViewer
                 tool={skillsTab.activeTool.tool}
                 port={skillsTab.activeTool.port}
-                color={selectedDept?.color || '#6366f1'}
+                color="#6366f1"
                 onClose={() => skillsTab.setActiveTool(null)}
               />
             </div>

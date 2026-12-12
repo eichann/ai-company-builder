@@ -165,8 +165,8 @@ missing or not a boolean is its default —, `TYPE_FEATURE`, `FEATURE_TOOLS`, `F
   `bundleKindInUse`). 受信 off — no 「返事を待つ」, nothing comes in. 会議 off — the business plugin's
   「会議のあと自動で」 cannot start (a meeting can no longer become read); its button still works.
 - Existing switches keep their meaning: `record_settings.enabled` is still the whole records switch
-  (off = 404 everywhere); `taskListDepartmentIds` still says which departments show the list when
-  やることの一覧 is on (no longer asked in the admin console; read until the app's department bar goes, `tasks.md`); `readIncoming.allowed` is kept as stored and only *read* as off while the inbox
+  (off = 404 everywhere); `taskListDepartmentIds` is still stored and answered, but **the app no longer reads it**
+  (it chose by the department tab, gone 2026-12-12: `tasks.md` "Company task settings"); `readIncoming.allowed` is kept as stored and only *read* as off while the inbox
   is (`composition.ts` `settingsWithFeatures`).
 - Admin console: 詳しい設定 › 「使う機能」 (`/companies/[id]/advanced/features`,
   `admin/src/components/advanced/features-page.tsx`): the five switches with one line each on what
@@ -1602,7 +1602,9 @@ server build reads every new row the same way. What changes is what a **create**
   `personal: false` and without the screen's hints, so an older server places a request company-wide too (a new
   まとまり there still goes to the member's department — narrower, never wider). Since 2026-12-11 the AI's own
   `place: 'company'` is refused, and the hint released apps send (`defaultPlace: 'company'`, the 全社 tab of a
-  consultation: `chat-server.ts` `companyScreen`) is dropped (next section).
+  consultation: `chat-server.ts` `companyScreen`) is dropped (next section). Since the department tab went (design memo
+  2026-12-11 §3, step 7) this app never sends that hint (`companyScreen: false`; `tests/company-screen-place.test.ts`): the
+  department it sends is only the work's clue (the open file's department), and none is never 全社.
 - **"Nothing given"** = no folder, not owner-only, no list, no `place`, and nothing inherited (a まとまり's
   place, a members-only meeting's list, or — new — **the place of a meeting that is not members-only**: a
   task made from a meeting made before members-only meetings (11/4) takes that meeting's folder as stored (the

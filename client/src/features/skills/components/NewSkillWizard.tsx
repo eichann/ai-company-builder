@@ -11,13 +11,15 @@ import {
 } from '@phosphor-icons/react'
 import { isValidSkillName, sanitizeSkillNameInput, suggestSkillName } from '../../../../../shared/core/names'
 import { Dialog } from '../../../shared/ui/Dialog'
+import { chosenSkillPlace, type SkillPlace } from '../model'
+import { SkillPlaceSelect } from './SkillPlaceSelect'
 
 interface NewSkillWizardProps {
-  departmentName: string
-  color: string
+  /** The departments it may go into, and the one chosen first (`skillPlacesOf`); none chosen → the member picks. */
+  places: { choices: SkillPlace[]; defaultFolder?: string; waiting?: true }
   onClose: () => void
   /** Answers why the skill was not made (shown here, the wizard stays open), or null. */
-  onComplete: (skillData: { name: string; description: string; prompt: string; folderName: string }) => Promise<string | null>
+  onComplete: (skillData: { name: string; description: string; prompt: string; folderName: string }, place: SkillPlace) => Promise<string | null>
 }
 
 type Step = 'name' | 'description' | 'prompt' | 'confirm'
@@ -28,12 +30,15 @@ function generateFolderName(displayName: string): string {
 }
 
 export function NewSkillWizard({
-  departmentName,
-  color,
+  places,
   onClose,
   onComplete,
 }: NewSkillWizardProps) {
   const { t } = useTranslation()
+  const [placeFolder, setPlaceFolder] = useState<string | null>(null)
+  const place = chosenSkillPlace(places, placeFolder)
+  const departmentName = place?.name ?? ''
+  const color = place?.color || '#6366f1'
   const [step, setStep] = useState<Step>('name')
   const [name, setName] = useState('')
   const [folderName, setFolderName] = useState('')
@@ -70,11 +75,11 @@ export function NewSkillWizard({
   const currentStepIndex = steps.findIndex((s) => s.id === step)
 
   const complete = async () => {
-    if (busy) return
+    if (busy || !place) return
     setBusy(true)
     setError(null)
     try {
-      setError(await onComplete({ name: name.trim(), description: description.trim(), prompt: prompt.trim(), folderName }))
+      setError(await onComplete({ name: name.trim(), description: description.trim(), prompt: prompt.trim(), folderName }, place))
     } catch {
       setError('Skill を作成できませんでした。もう一度試してください。')
     } finally {
@@ -83,7 +88,7 @@ export function NewSkillWizard({
   }
 
   const handleNext = () => {
-    if (step === 'name' && name.trim() && folderNameValid) {
+    if (step === 'name' && name.trim() && folderNameValid && place) {
       setStep('description')
     } else if (step === 'description') {
       setStep('prompt')
@@ -118,7 +123,7 @@ export function NewSkillWizard({
             </div>
             <div>
               <h2 className="text-sm font-semibold text-text">{t('skillWizard.title')}</h2>
-              <p className="text-xs text-text-muted">{t('skillWizard.subtitle', { department: departmentName })}</p>
+              {place && <p className="text-xs text-text-muted">{t('skillWizard.subtitle', { department: departmentName })}</p>}
             </div>
           </div>
           <button
@@ -173,6 +178,9 @@ export function NewSkillWizard({
         <div className="p-6 min-h-[200px]">
           {step === 'name' && (
             <div className="space-y-4">
+              {places.choices.length !== 1 && (
+                <SkillPlaceSelect label="作る部署" places={places.choices} waiting={places.waiting} value={place ? place.folder : null} onChange={setPlaceFolder} />
+              )}
               <div>
                 <label className="block text-sm font-medium text-text mb-2">
                   {t('skillWizard.nameLabel')}
@@ -344,7 +352,7 @@ export function NewSkillWizard({
 
           <button
             onClick={handleNext}
-            disabled={busy || (step === 'name' && (!name.trim() || !folderNameValid))}
+            disabled={busy || (step === 'name' && (!name.trim() || !folderNameValid || !place))}
             className={`
               flex items-center gap-2 px-5 py-2.5 rounded-control
               text-sm font-medium text-white

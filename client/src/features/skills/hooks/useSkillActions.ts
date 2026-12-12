@@ -1,7 +1,7 @@
 import { useCallback } from 'react'
 import type { DepartmentConfig } from '../../../types'
 import type { FileOpResult } from '../../../../shared/ipc-contract'
-import type { Skill } from '../model'
+import { skillIdIn, type Skill, type SkillPlace } from '../model'
 import { shelfRestoredNote } from '../../../../shared/skill-shelf'
 import { copySkill, createSkillDirectory, createSkillFile, editCompanySkillLocally, makeSkillPrivate, openCompanySkillBackup, pathExists, publishSkill, publishSkillToCompany, readSkillFile, requestCompanySkill, restoreCompanySkill, setSkillNurturing, skillWriteRefusal, writeSkillFile } from '../api'
 import { newSkillMarkdown, renameSkillMarkdown, skillNameTakenMessage, SKILL_ALREADY_SHARED_MESSAGE, SKILL_CREATE_FAILED, SKILL_COPY_FAILED, SKILL_PUBLISH_FAILED, shelfSendAnswer, type NewSkillInput, type ShelfSendAnswer, type SkillActionResult } from '../model'
@@ -11,10 +11,6 @@ const refusalOf = (result: FileOpResult): string | null => (result.code === 'ref
 interface Options {
   rootPath: string | undefined
   departments: DepartmentConfig[]
-  /** The shown department's folder; '' on 全社. */
-  departmentFolder: string
-  /** Prefix of the ids the skills list gives this department's skills. */
-  departmentId: string
   refreshSkills: () => unknown
 }
 
@@ -23,8 +19,10 @@ interface Options {
  * Create and copy never replace a skill that exists; they answer the new
  * skill's id, or the sentence saying why nothing was made.
  */
-export function useSkillActions({ rootPath, departments, departmentFolder, departmentId, refreshSkills }: Options) {
-  const createSkill = useCallback(async (data: NewSkillInput): Promise<SkillActionResult> => {
+export function useSkillActions({ rootPath, departments, refreshSkills }: Options) {
+  /** Into the department the member chose in the dialog (`place`: never 全社 here, as before). */
+  const createSkill = useCallback(async (data: NewSkillInput, place: SkillPlace): Promise<SkillActionResult> => {
+    const departmentFolder = place.folder
     if (!rootPath || !departmentFolder) return { error: SKILL_CREATE_FAILED }
 
     // The folder name is validated by the wizard (shared/core/names.ts).
@@ -47,14 +45,15 @@ export function useSkillActions({ rootPath, departments, departmentFolder, depar
       if (!written.success) return { error: written.code === 'name_taken' ? skillNameTakenMessage(skillDirName) : SKILL_CREATE_FAILED }
 
       refreshSkills()
-      return { id: `${departmentId}-${skillDirName}` }
+      return { id: skillIdIn(place, skillDirName) }
     } catch (error) {
       console.error('Failed to create skill:', error)
       return { error: SKILL_CREATE_FAILED }
     }
-  }, [rootPath, departmentFolder, departmentId, refreshSkills])
+  }, [rootPath, refreshSkills])
 
-  const copySkillHere = useCallback(async (sourceSkillPath: string, name: string, folderName: string): Promise<SkillActionResult> => {
+  const copySkillHere = useCallback(async (sourceSkillPath: string, name: string, folderName: string, place: SkillPlace): Promise<SkillActionResult> => {
+    const departmentFolder = place.folder
     if (!rootPath || !departmentFolder) return { error: SKILL_COPY_FAILED }
 
     const skillsBasePath = `${rootPath}/${departmentFolder}/.claude/skills`
@@ -87,12 +86,12 @@ export function useSkillActions({ rootPath, departments, departmentFolder, depar
       // Otherwise copied skills are public by default (user intentionally copied them)
 
       refreshSkills()
-      return { id: `${departmentId}-${folderName}` }
+      return { id: skillIdIn(place, folderName) }
     } catch (error) {
       console.error('Failed to copy skill:', error)
       return { error: SKILL_COPY_FAILED }
     }
-  }, [rootPath, departmentFolder, departmentId, refreshSkills])
+  }, [rootPath, refreshSkills])
 
   /** Both answer the sentence when the member may not do this, or null. */
   const shareSkill = useCallback(async (skill: Skill): Promise<string | null> => {

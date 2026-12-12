@@ -27,12 +27,13 @@ import { recordIdOfTab, recordTabKey, tabDepartmentLabels, viewTabKey, type Reco
 import { RECORDS_TABLE_TAB_LOOK, RECORDS_TABLE_VIEW, renderRecordsTable, startRecordsTable } from '../features/records-table/entry'
 import { MANUAL_TAB_LOOK, MANUAL_VIEW, renderManual, type ManualTarget } from '../features/editor/manual'
 import { JOB_PROPOSAL_TAB_LOOK, JOB_PROPOSAL_VIEW, renderJobProposalTab, type JobProposalTabTarget } from '../features/chat/jobProposalTab'
-import { COMPANY_TAB_ID } from '../shared/lib/departments'
 import { TitleBar } from './TitleBar'
 import { FileTreePanel, type FileTreeControls } from '../features/files/components/FileTreePanel'
 import { useFilePlaces } from '../features/files/hooks/useFilePlaces'
 import { createEmptyFile } from '../features/files/api'
 import { useTodayFolder } from '../features/workspace/hooks/useTodayFolder'
+import { useAffiliationPlaces } from '../features/workspace/hooks/useAffiliationPlaces'
+import { workDepartmentClue } from '../features/workspace/affiliation'
 import { TodayFolderSetting } from '../features/settings/components/TodayFolderSetting'
 import { fileNameProblem, NAME_TAKEN_MESSAGE } from '../../shared/file-names'
 import { TabbedEditorPanel } from '../features/editor/components/TabbedEditorPanel'
@@ -46,10 +47,7 @@ import { PRESS_DESTINATION, TASKS_DESTINATION } from '../features/tasks/destinat
 import { SEARCH_DESTINATION } from '../features/search/destinations'
 import { SkillsPanel } from '../features/skills/components/SkillsPanel'
 import { LayoutControls } from '../features/workspace/components/LayoutControls'
-import { DepartmentBar } from '../features/workspace/components/DepartmentBar'
 import { useSplitLayout } from '../features/workspace/hooks/useSplitLayout'
-import { useDepartmentSelection } from '../features/workspace/hooks/useDepartmentSelection'
-import { useDepartmentAvailability } from '../features/workspace/hooks/useDepartmentAvailability'
 import { withPaneShown } from '../features/workspace/layoutTree'
 import { useEditorPersistence, type RestoredTabs } from '../features/editor/hooks/useEditorPersistence'
 import { useEditorTabs } from '../features/editor/hooks/useEditorTabs'
@@ -60,12 +58,10 @@ import { useAiCommandRequests } from './useAiCommandRequests'
 import { useCompanyWatcher } from '../features/files/hooks/useCompanyWatcher'
 import { useSkillsTab } from '../features/skills/hooks/useSkillsTab'
 import { useSkillsAutoRefresh } from '../features/skills/hooks/useSkillsAutoRefresh'
-import { skillCommands } from '../features/skills/model'
-import { useDepartmentDownload } from '../features/sync/hooks/useDepartmentDownload'
+import { skillCommands, skillLabels, skillPlacesOf } from '../features/skills/model'
 import { useSync } from '../features/sync/hooks/useSync'
 import { useAutoSync } from '../features/sync/hooks/useAutoSync'
 import { forgetNotices } from '../features/sync/lastingNotice'
-import { DepartmentDownloadPrompt } from '../features/sync/components/DepartmentDownloadPrompt'
 import { commandArea, runCommand, useCommandHandler, useKeybindings } from '../shared/commands/commands'
 import { isMacControlKey } from '../../shared/commands/define'
 import { useFilesFromChatWindows } from '../features/chat/hooks/useFilesFromChatWindows'
@@ -101,7 +97,7 @@ import { featuresFrom } from '../../../shared/core/features'
 import { renderRecordBundleField } from './recordBundleField'
 import { renderRecordSource, type RenderContactReply } from './recordSource'
 import { aiTurnQueue } from '../../shared/ai-turn-steps/registry'
-import { bundlePlacesOf, companyPathOf, departmentBundleKind, tagCounts, taskTabShown } from '../features/tasks/model'
+import { askPlaceOf, bundlePlacesOf, companyPathOf, departmentBundleKind, tagCounts, taskTabShown } from '../features/tasks/model'
 import { LinkToTaskDialog } from '../features/tasks/components/LinkToTaskDialog'
 import { linkFileToTask, linkMeetingBundle, makeExistingBundlePrivate } from '../features/tasks/api'
 import { TaskCard } from '../features/tasks/components/TaskCard'
@@ -180,7 +176,7 @@ export function AppShell({ inboxNewsSince }: AppShellProps = {}) {
   const sharedFolder = companyHasSharedFolder(currentCompany)
   const syncedRoot = sharedFolder ? rootPath : undefined
 
-  const { departments, isLoading: isLoadingDepartments, refresh: refreshDepartments } = useDepartments(currentCompany?.id)
+  const { departments, isLoading: departmentsLoading, error: departmentsError, refresh: refreshDepartments } = useDepartments(currentCompany?.id)
   // Where each waiting record stands with the automatic 「AI の番」 (the chat's runner reports it).
   const [aiTurnItems, setAiTurnItems] = useState<AiTurnItemsView | null>(null)
   // 「あなたの番」 and the bell (features/notifications): main reads them with the session.
@@ -202,14 +198,19 @@ export function AppShell({ inboxNewsSince }: AppShellProps = {}) {
   const [fileAction, setFileAction] = useState<FileActionOpen | null>(null)
   const sparseCheckout = useSparseCheckout({ rootPath: syncedRoot || '' })
 
-  // The department tab, saved per company; 全社 when the saved one is gone.
-  const { selectedDeptId, selectDepartment } = useDepartmentSelection(currentCompany?.id, departments)
-  const isCompanyWide = selectedDeptId === COMPANY_TAB_ID
-  const selectedDept = useMemo(() => departments.find((d) => d.id === selectedDeptId), [departments, selectedDeptId])
-  const effectiveDeptFolder = isCompanyWide ? '' : (selectedDept?.folder || '')
-  // Which departments are not on this computer, and whether the selected one shows the download prompt.
-  const { unsyncedFolders, isSelectedDeptUnsynced, markDownloaded } =
-    useDepartmentAvailability(syncedRoot, departments, selectedDept, isCompanyWide, sparseCheckout)
+  // No department tab (design memo 2026-12-11 §3): what it chose follows 所属 (tasks.md "Each member's affiliation") —
+  // the 案件's name and default place, where a request is shown, whose Skills are listed — in three states; not readable
+  // is never 全社. Departments left out of this PC's download are listed nowhere (their files show in the tree as before).
+  const { enabled: sparseEnabled, isCheckedOut } = sparseCheckout
+  const isDownloaded = useCallback((folder: string) => !sparseEnabled || isCheckedOut(folder), [sparseEnabled, isCheckedOut])
+  const unsyncedFolders = useMemo(() => {
+    const left = departments.filter(d => d.folder && !isDownloaded(d.folder)).map(d => d.folder)
+    return left.length > 0 ? new Set(left) : undefined
+  }, [departments, isDownloaded])
+  const workPlaces = useAffiliationPlaces(currentCompany?.id, departments, departmentsLoading ? 'loading' : departmentsError ? 'failed' : 'ready', isDownloaded)
+  const { mine: myDepartments, homeFolder } = workPlaces
+  // The Skill tab's list and the dialogs' choices, from one answer (design §3-4, Codex review).
+  const skillPlaces = useMemo(() => skillPlacesOf(workPlaces.onThisPc), [workPlaces.onThisPc])
 
   // Open tabs (files and records side by side), the active one and the left tab, saved per company.
   // Set while the chosen place (a wide left tab, とまり) covers the middle. The daily tidy hears when a company's tabs are restored (set below).
@@ -240,8 +241,8 @@ export function AppShell({ inboxNewsSince }: AppShellProps = {}) {
   const tabLabels = useMemo(() => tabDepartmentLabels(openFiles, {
     rootPath: rootPath || '',
     departments,
-    selectedDeptId: isCompanyWide ? null : selectedDeptId,
-  }), [openFiles, rootPath, departments, isCompanyWide, selectedDeptId])
+    selectedDeptId: null,
+  }), [openFiles, rootPath, departments])
 
   // Which panes the member hid, the left column and the chat (not saved: every pane shows at the next start).
   const [hidden, setHidden] = useState<ReadonlySet<string>>(() => new Set())
@@ -275,51 +276,22 @@ export function AppShell({ inboxNewsSince }: AppShellProps = {}) {
   const openFileFromTree = useCallback((path: string) => { visitFile(path); handleOpenFile(path) }, [visitFile, handleOpenFile])
   const selectOpenFile = useCallback((path: string) => { visitFile(path); handleSelectOpenFile(path) }, [visitFile, handleSelectOpenFile])
 
-  // The shown department's skills (none while it is not downloaded), and the company-wide ones for slash commands.
-  const { skills, ruleClashes, isLoading: isLoadingSkills, refresh: refreshSkills } = useSkills({
-    rootPath: rootPath || '',
-    departmentFolder: isSelectedDeptUnsynced ? '' : effectiveDeptFolder,
-    departmentId: isSelectedDeptUnsynced ? '' : (isCompanyWide ? COMPANY_TAB_ID : selectedDeptId),
-    departmentName: isCompanyWide ? '全社' : selectedDept?.name,
-  })
-  const { skills: companySkills, refresh: refreshCompanySkills } = useSkills({
-    rootPath: rootPath || '',
-    departmentFolder: '',
-    departmentId: isCompanyWide ? '' : COMPANY_TAB_ID, // Skip when already viewing company tab (avoid duplicate)
-    departmentName: '全社',
-  })
-  const slashCommands = useMemo(() => skillCommands(skills, companySkills, departments, isCompanyWide), [skills, companySkills, departments, isCompanyWide])
-  const skillsTab = useSkillsTab({
-    rootPath, departments, departmentFolder: effectiveDeptFolder, departmentId: selectedDeptId, skills, refreshSkills,
-  })
+  // The listed places' Skills, one list for the Skill tab, the slash commands and ⌘K.
+  const { skills, ruleClashes, isLoading: isLoadingSkills, refresh: refreshSkills } = useSkills({ rootPath: rootPath || '', places: skillPlaces.list })
+  const slashCommands = useMemo(() => skillCommands(skills, departments), [skills, departments])
+  const skillsTab = useSkillsTab({ rootPath, departments, skills, refreshSkills })
 
   useCompanyWatcher(rootPath)
-  useSkillsAutoRefresh({
-    rootPath,
-    shownFolder: isSelectedDeptUnsynced ? null : effectiveDeptFolder,
-    shownIsCompany: isCompanyWide,
-    refreshSkills,
-    refreshCompanySkills,
-  })
-
-  const handleDepartmentDownloaded = useCallback((folder: string) => {
-    markDownloaded(folder)
-    refreshSkills()
-  }, [markDownloaded, refreshSkills])
-  const { isDownloading, downloadError, download: handleDownloadDepartment } = useDepartmentDownload({
-    folder: selectedDept?.folder,
-    change: sparseCheckout.change,
-    onDownloaded: handleDepartmentDownloaded,
-  })
+  const skillFolders = useMemo(() => skillPlaces.list.map(p => p.folder), [skillPlaces.list])
+  useSkillsAutoRefresh({ rootPath, folders: skillFolders, refreshSkills })
 
   // After a sync: private folders, departments, teammates' skills (shown and slash commands) and history.
   const handleSynced = useCallback(async () => {
     if (currentCompany?.id && sharedFolder) void usePrivateFolderStore.getState().load(currentCompany.id)
     await refreshDepartments()
     void refreshSkills()
-    if (!isCompanyWide) void refreshCompanySkills()
     refreshFileVersions()
-  }, [currentCompany?.id, sharedFolder, refreshDepartments, refreshSkills, refreshCompanySkills, isCompanyWide])
+  }, [currentCompany?.id, sharedFolder, refreshDepartments, refreshSkills])
   const signedInUserId = useAuthStore(s => s.user?.id)
   const sync = useSync({ rootPath: syncedRoot, companyId: currentCompany?.id, userId: signedInUserId, onSynced: handleSynced })
 
@@ -379,33 +351,19 @@ export function AppShell({ inboxNewsSince }: AppShellProps = {}) {
     setShowSettings(true)
   })
 
-  const handleSelectDept = (id: string) => {
-    selectDepartment(id)
-    skillsTab.selectSkill(null)
-    // Open file tabs stay: one strip for the whole company, labelled with their department.
-  }
-
   // 今日のフォルダ (client/shared/today-folder.ts): which department holds it, opening it, a task's new file in it.
-  const { enabled: sparseEnabled, isCheckedOut } = sparseCheckout
-  const isDownloaded = useCallback((folder: string) => !sparseEnabled || isCheckedOut(folder), [sparseEnabled, isCheckedOut])
   const today = useTodayFolder(currentCompany?.id, rootPath, departments, isDownloaded)
-  // 所属's folders, asked by each chat request: with the shown department, whose Skills the AI lists (department-skills.ts).
-  const myDepartmentIds = today.myDepartmentIds
-  const ownDepartments = useCallback(
-    () => departments.filter(d => d.folder && myDepartmentIds?.includes(d.id)).map(d => d.folder),
-    [departments, myDepartmentIds],
-  )
+  // 所属's folders, asked by each chat request: with the work's clue, whose Skills the AI lists (department-skills.ts).
+  const ownDepartments = useCallback(() => myDepartments.map(d => d.folder), [myDepartments])
   const treeControls = useRef<FileTreeControls>(null)
   // ファイル's 「よく使う場所」 (features/files/filePlaces.ts): the company's (the member's departments, worked out here each
   // time; none without the shared folder) and the member's own; the chosen one narrows the tree.
-  const providedPlaces = useMemo(() => (sharedFolder ? departments.filter(d => d.folder && myDepartmentIds?.includes(d.id)).map(d => ({ path: d.folder, name: d.name })) : []),
-    [sharedFolder, departments, myDepartmentIds])
-  const filePlaces = useFilePlaces({ companyId: currentCompany?.id, rootPath: rootPath || '', provided: providedPlaces, fallback: effectiveDeptFolder,
+  const providedPlaces = useMemo(() => (sharedFolder ? myDepartments.map(d => ({ path: d.folder, name: d.name })) : []), [sharedFolder, myDepartments])
+  const filePlaces = useFilePlaces({ companyId: currentCompany?.id, rootPath: rootPath || '', provided: providedPlaces, fallback: '',
     notDownloaded: path => !isDownloaded(path.split('/')[0]), store: localStore() })
   const openToday = async () => {
     const made = await today.ensure()
     if ('error' in made) { sync.setSyncNotification({ type: 'error', message: made.error }); return }
-    if (selectedDeptId !== made.department.id) handleSelectDept(made.department.id)
     filePlaces.showing(made.folder)
     showLeftTab('files')
     // The tree shows the department after the next render.
@@ -426,9 +384,6 @@ export function AppShell({ inboxNewsSince }: AppShellProps = {}) {
   useCommandHandler('folder.reveal', async ({ path }) => {
     const inside = rootPath ? companyPathOf(path, rootPath) : null
     if (!inside) return
-    const top = inside.split('/')[0]
-    const dept = departments.find(d => d.folder === top)
-    if (dept && selectedDeptId !== dept.id) handleSelectDept(dept.id)
     // Outside the place chosen in 「よく使う場所」: the tree shows everything, so the folder is found.
     filePlaces.showing(inside)
     showLeftTab('files')
@@ -516,14 +471,14 @@ export function AppShell({ inboxNewsSince }: AppShellProps = {}) {
   // 「使う機能」 (records.md "Features on and off"): an older server or main without them = everything on.
   const features = featuresFrom(taskList.data?.features)
   // Shown while the list is still read (「読み込んでいます」 inside); hidden once an answer says it is off here (tasks-ui.md).
-  const tasksShown = !!currentCompany && taskTabShown(taskList.tabFacts, isCompanyWide ? null : selectedDeptId)
+  const tasksShown = !!currentCompany && taskTabShown(taskList.tabFacts)
   // The task list turned off for the company: 「確かめること」, the small list of what only ACB can act on.
   const pressShown = !!taskList.data?.available && !features.taskList
-  // What the department on screen makes as its 案件・プロジェクト (全社: the company's own kind; records.md "Bundle kinds").
+  // What the member's home department makes as its 案件・プロジェクト (none: the company's own kind; records.md "Bundle kinds").
   const bundleKinds = taskList.data?.bundleKinds
-  const deptBundleKind = departmentBundleKind(bundleKinds, effectiveDeptFolder)
-  // 「新しい〇〇にする」 puts it in the member's own department (所属) by default (records.md "A task and its 案件・プロジェクト").
-  const bundlePlaces = bundlePlacesOf(departments, bundleKinds, today.myDepartmentIds, effectiveDeptFolder || null)
+  const deptBundleKind = departmentBundleKind(bundleKinds, homeFolder)
+  // 「新しい〇〇にする」 puts it in the member's own department (所属) by default, else asks (records.md "A task and its 案件・プロジェクト").
+  const bundlePlaces = bundlePlacesOf(bundleKinds, workPlaces.request)
   const bundleWord = deptBundleKind?.name ?? 'プロジェクト'
   // Meetings and received minutes (features/minutes): its banners, buttons and title bar rows.
   const meetings = useMinutesSlots({ companyId: currentCompany?.id, features, taskItems: taskList.data?.items ?? [], reloadTasks: taskList.reload, aiTurnItems,
@@ -568,7 +523,7 @@ export function AppShell({ inboxNewsSince }: AppShellProps = {}) {
     if (recordId.startsWith('task-')) {
       // Keyed by id only: a new version (the AI linked a file, a press in the list) updates it in place.
       // 「続きをする」 sits above a やること an automatic step run handed over (plugin-steps.md).
-      return <div key={recordId}><ContinueStepButton companyId={currentCompany.id} rootPath={rootPath} recordId={recordId} /><TaskCard knownVersion={taskList.data?.items.find(i => i.id === recordId)?.version} onLoaded={look => noteRecordLook(recordId, look)} companyId={currentCompany.id} rootPath={rootPath} recordId={recordId} renderPrepared={renderPrepared} renderSource={record => renderRecordSource(currentCompany.id, record)} renderSections={plugins.renderSections} shareFolders={shareFolders} onConsult={consultAbout} onNudge={draftNudge} onEnded={ended} consultations={recordConsultations.get(recordId)} tagsInUse={tagCounts(taskList.data?.items ?? []).map(t => t.tag)} onChanged={taskList.reload} bundleKind={deptBundleKind} bundleFolder={effectiveDeptFolder || null} bundlePlaces={bundlePlaces} createTodayFile={createTodayFile} notDownloadedFolderOf={notDownloadedFolderOf} sharedFolder={sharedFolder}
+      return <div key={recordId}><ContinueStepButton companyId={currentCompany.id} rootPath={rootPath} recordId={recordId} /><TaskCard knownVersion={taskList.data?.items.find(i => i.id === recordId)?.version} onLoaded={look => noteRecordLook(recordId, look)} companyId={currentCompany.id} rootPath={rootPath} recordId={recordId} renderPrepared={renderPrepared} renderSource={record => renderRecordSource(currentCompany.id, record)} renderSections={plugins.renderSections} shareFolders={shareFolders} onConsult={consultAbout} onNudge={draftNudge} onEnded={ended} consultations={recordConsultations.get(recordId)} tagsInUse={tagCounts(taskList.data?.items ?? []).map(t => t.tag)} onChanged={taskList.reload} bundleKind={deptBundleKind} bundleFolder={homeFolder} bundlePlaces={bundlePlaces} createTodayFile={createTodayFile} notDownloadedFolderOf={notDownloadedFolderOf} sharedFolder={sharedFolder}
         // A やること a scheduled job made (its id is the occurrence's, jobs.md "The set watch (schema 5)" "The app (PR6)").
         {...(OCCURRENCE_TASK_ID_RE.test(recordId) ? {
           meetingBesideTitle: true,
@@ -589,7 +544,7 @@ export function AppShell({ inboxNewsSince }: AppShellProps = {}) {
         peekEnded(id, undo)
         void runCommand('chat.closeRecordConsultations', { recordId: id }).catch(() => {})
       })}
-      renderBundleField={ctx => renderRecordBundleField(currentCompany.id, ctx, deptBundleKind, effectiveDeptFolder || null, taskList.reload, bundlePlaces)}
+      renderBundleField={ctx => renderRecordBundleField(currentCompany.id, ctx, deptBundleKind, homeFolder, taskList.reload, bundlePlaces)}
       // 「非公開にする」 (records.md "Making a 案件・プロジェクト private"): its private folder, the people it names as participants, then the server's move.
       onMakePrivate={async b => {
         const failure = await makeExistingBundlePrivate(currentCompany.id, b, b.word)
@@ -620,9 +575,11 @@ export function AppShell({ inboxNewsSince }: AppShellProps = {}) {
     const path = rootPath ? companyPathOf(key, rootPath) : null
     return path ? [{ key, path }] : []
   })
-  // 探す ⌘K's skills: the ones the Skill tab shows, then the company-wide ones (both already loaded).
-  const paletteSkills = useMemo(() => [...skills, ...(isCompanyWide ? [] : companySkills)]
-    .map(s => ({ id: s.id, name: s.name, command: s.skillPath?.split('/').pop() ?? '', group: s.group })), [skills, companySkills, isCompanyWide])
+  // 探す ⌘K's skills: the ones the Skill tab lists (already loaded), named with their place when two share a name.
+  const paletteSkills = useMemo(() => {
+    const labels = skillLabels(skills)
+    return skills.map(s => ({ id: s.id, name: labels.get(s.id) ?? s.name, command: s.skillPath?.split('/').pop() ?? '', group: s.group }))
+  }, [skills])
   const companyId = currentCompany?.id
   const loadPaletteConsultations = useMemo(() => companyId ? () => getChatSessionSummaries(companyId).then(paletteConsultations) : undefined, [companyId])
   // 探す's consultations: this PC's history with the record each was started from (shown ones only).
@@ -648,7 +605,7 @@ export function AppShell({ inboxNewsSince }: AppShellProps = {}) {
   // The inbox (features/inbox): あなた待ち and 新着 from what main already read and the meetings; its approval and mail
   // rows open the same cards as a task: two places (受け箱・連絡), the card as one screen tab. Its ［受け箱］ is the title bar's.
   const inboxTabOpen = openFiles.includes(INBOX_TAB)
-  const openRecordFromInbox = (id: string) => { if (isSelectedDeptUnsynced) handleSelectDept(COMPANY_TAB_ID); openTab(recordTabKey(id)) }
+  const openRecordFromInbox = (id: string) => { openTab(recordTabKey(id)) }
   // とまり (features/tomari, pieces T10, T11, T12): its one conversation pinned at the top of 「AIへの相談」 in the main chat
   // pane, the ways to call it — the box at the top of 受け箱, the member's key, ⌘K — and 「頼んだこと」 under that box.
   // Every member of the company with their own 「とまりを使う」 on (T10's one gate; 「気づき」 is not asked).
@@ -734,7 +691,7 @@ export function AppShell({ inboxNewsSince }: AppShellProps = {}) {
     // The meetings (the banner on やること before 2026-11-26) are its rows, each with the minutes feature's buttons.
     meetings: meetings.inboxMeetings, onMeetingSeen: meetings.inboxMeetingSeen, meetingNote: meetings.meetingSuggestion, newsSince: inboxNewsSince,
     onOpenRecord: openRecordFromInbox,
-    onOpenTasks: () => { if (isSelectedDeptUnsynced) handleSelectDept(COMPANY_TAB_ID); openTasks() },
+    onOpenTasks: openTasks,
     onOpenJobs: () => { if (!showSettings) setSettingsFocus({ tab: 'jobs', at: Date.now() }); setShowSettings(true) },
     renderApprovalCard: (id, onDone) => approvalCard(id, '', onDone),
     renderMailDraft: (id, onDone) => currentCompany ? <PreparedMailCard key={id} companyId={currentCompany.id} messageId={id} onDone={onDone} /> : null,
@@ -754,8 +711,7 @@ export function AppShell({ inboxNewsSince }: AppShellProps = {}) {
       cardTab: {
         open: inboxTabOpen,
         shown: inboxTabOpen && activeFilePath === INBOX_TAB,
-        // From a department not downloaded here (its prompt covers the middle), 全社 shows the card.
-        show: () => { if (isSelectedDeptUnsynced) handleSelectDept(COMPANY_TAB_ID); openTab(INBOX_TAB) },
+        show: () => { openTab(INBOX_TAB) },
         close: () => closeTabs([INBOX_TAB]),
       },
     },
@@ -767,9 +723,8 @@ export function AppShell({ inboxNewsSince }: AppShellProps = {}) {
   // The morning's 「今日のあなたの番」 Mac notification and ⌘K 「受け箱」 choose 受け箱 (I2); without one, the task list.
   const showInbox = () => { if (!inbox) openTasks(); else inbox.show() }
   useOpenTasksRequest(currentCompany?.id, showInbox)
-  // A skill opens where a click in the Skill tab opens it; a company-wide one under 全社.
+  // A skill opens where a click in the Skill tab opens it.
   const openSkillFromPalette = (id: string) => {
-    if (!skills.some(s => s.id === id)) handleSelectDept(COMPANY_TAB_ID)
     skillsTab.selectSkill(id)
     selectLeftTab('skills')
   }
@@ -781,14 +736,14 @@ export function AppShell({ inboxNewsSince }: AppShellProps = {}) {
         <SkillsPanel
           skills={skills}
           isLoading={isLoadingSkills}
-          color={selectedDept?.color || '#6366f1'}
+          color={skillPlaces.create.choices.find(p => p.folder === skillPlaces.create.defaultFolder)?.color || '#6366f1'}
           selectedSkill={skillsTab.selectedSkill}
           selectedSkillId={skillsTab.selectedSkillId}
           onSelectSkill={skillsTab.selectSkill}
           onCloseSkill={() => skillsTab.selectSkill(null)}
           onExecuteSkill={skillsTab.executeSkill}
           onAddSkill={() => skillsTab.setWizardOpen(true)}
-          onCopySkill={!isCompanyWide ? () => skillsTab.setCopyOpen(true) : undefined}
+          onCopySkill={() => skillsTab.setCopyOpen(true)}
           onEditFile={handleEditFile}
           onOpenTool={(tool, port) => skillsTab.setActiveTool({ tool, port })}
           onPublish={sharedFolder ? skillsTab.shareSkill : undefined}
@@ -840,7 +795,7 @@ export function AppShell({ inboxNewsSince }: AppShellProps = {}) {
           onOpen={tasksWork.show}
           onConsult={consultAbout}
           onCompleted={recordEnded}
-          askFolder={isCompanyWide ? null : (selectedDept?.folder ?? null)}
+          askPlace={askPlaceOf(workPlaces.request)}
           showCalendar={meetings.calendarShown}
           meetingActions={meetings.taskListActions}
           onShowTable={() => showRecordsTable('task')}
@@ -867,7 +822,7 @@ export function AppShell({ inboxNewsSince }: AppShellProps = {}) {
     }),
     leftPanel(SEARCH_DESTINATION, {
       onOpen: () => requestAnimationFrame(() => searchInputRef.current?.focus()),
-      render: () => <SearchPanel rootPath={rootPath || ''} companyId={currentCompany?.id} departmentFolder={effectiveDeptFolder} inputRef={searchInputRef}
+      render: () => <SearchPanel rootPath={rootPath || ''} companyId={currentCompany?.id} departmentFolder="" inputRef={searchInputRef}
         departmentNames={departmentNames} recent={recentTabs} bundleWord={bundleWord} bundleKinds={bundleKinds} activeRecordId={activeRecordId}
         loadConsultations={loadFindConsultations} consultationTopics={consultationTopics} onOpenConsultation={openConsultation}
         notDownloaded={sparseCheckout.enabled ? sparseCheckout.excludedPaths : undefined}
@@ -877,7 +832,7 @@ export function AppShell({ inboxNewsSince }: AppShellProps = {}) {
     // 受け箱 and 連絡.
     ...(inbox?.places ?? []).map(place => (decide.placeFor && place.destination.id === INBOX_DESTINATION_ID
       ? { ...place, ...decide.placeFor({ title: place.destination.title(), mark: place.mark, render: place.render, top: place.top }) } : place)).map(place => leftPanel(place.destination, {
-      mark: place.mark, render: place.render, companyWide: true, className: 'flex',
+      mark: place.mark, render: place.render, className: 'flex',
     })),
     ...plugins.tabs,
   ], shows)
@@ -948,18 +903,6 @@ export function AppShell({ inboxNewsSince }: AppShellProps = {}) {
       inbox={inbox?.titleBarButton}
     />
   )
-  const departmentBar = (
-    <DepartmentBar
-      departments={departments}
-      isLoading={isLoadingDepartments}
-      selectedId={selectedDeptId}
-      // A department chosen there shows it whole: the tree leaves 「よく使う場所」 for ［すべて］.
-      onSelect={id => { filePlaces.choose(null); handleSelectDept(id) }}
-      unsyncedFolders={unsyncedFolders}
-      showNotDownloadedNote={isCompanyWide && sparseCheckout.enabled && !!unsyncedFolders && unsyncedFolders.size > 0}
-      onOpenSettings={() => setShowSettings(true)}
-    />
-  )
   const openTabs = (
     <TabbedEditorPanel
       openFiles={openFiles}
@@ -993,10 +936,12 @@ export function AppShell({ inboxNewsSince }: AppShellProps = {}) {
       reviewFrame={EDITOR_REVIEW_FRAME}
     />
   )
+  const workClue = workDepartmentClue(activeFilePath, rootPath, departments)
   const chatPane = (paneId: string) => (
     <ChatPanel
       departmentPath={rootPath}
-      activeDepartment={isCompanyWide ? undefined : selectedDept ? { name: selectedDept.name, folder: selectedDept.folder } : undefined}
+      // Only a clue from the work in front of the member (the open file's department); none is never 全社.
+      activeDepartment={workClue}
       slashCommands={slashCommands}
       paneId={paneId}
       aiTurnQueue={aiTurns}
@@ -1018,19 +963,9 @@ export function AppShell({ inboxNewsSince }: AppShellProps = {}) {
       {meetings.meetingToast}
       {tomari.calls?.strip}
     </>,
-    departments: departmentBar,
     places: { panels: leftPanels, selectedId: selectedPlace, onSelect: selectLeftTab },
     openTabs,
     renderChat: chatPane,
-    notDownloaded: isSelectedDeptUnsynced ? (
-      <DepartmentDownloadPrompt
-        departmentName={selectedDept?.name}
-        color={selectedDept?.color}
-        isDownloading={isDownloading}
-        error={downloadError}
-        onDownload={handleDownloadDepartment}
-      />
-    ) : undefined,
     dialogs: <>
       {meetings.choosingBundle && currentCompany && renderMeetingBundleChooser(currentCompany.id, meetings.choosingBundle, {
         word: bundleWord,
@@ -1067,9 +1002,7 @@ export function AppShell({ inboxNewsSince }: AppShellProps = {}) {
         companyId={currentCompany?.id}
         rootPath={rootPath || ''}
         departments={departments}
-        selectedDeptId={selectedDeptId}
-        selectedDept={selectedDept}
-        departmentFolder={effectiveDeptFolder}
+        skillPlaces={skillPlaces.create}
         unsyncedFolders={unsyncedFolders}
         skillsTab={skillsTab}
         sync={sync}

@@ -776,6 +776,21 @@ test('［新しい〇〇にする］ says whose department it belongs to — the
   expectNoPageErrors(state)
 })
 
+// Without the department tab, an unknown place once meant 全社 (design memo 2026-12-11 §3): 所属 unknown → the member chooses.
+test('［新しい〇〇にする］ with no department of the member\'s asks which one, and makes nothing until one is chosen', async ({ page }) => {
+  const state = await openPreview(page, 'task-card', { bundle: 'none', places: 'ask' })
+  await page.getByTestId('task-card').getByRole('button', { name: '新しい案件にする' }).click()
+  const dialog = page.getByRole('dialog', { name: '新しい案件にする' })
+  const place = dialog.getByLabel('部署')
+  await expect(place).toHaveValue('')
+  await expect(place.locator('option')).toHaveText(['選んでください', '営業部の案件', '開発部のプロジェクト'])
+  await expect(dialog.getByRole('button', { name: '作る' })).toBeDisabled()
+  await place.selectOption({ label: '開発部のプロジェクト' })
+  await dialog.getByRole('button', { name: '作る' }).click()
+  await expect(page.locator('#acted')).toContainText('create project A社 見積書を 150万円 で作り直す folder=開発部')
+  expectNoPageErrors(state)
+})
+
 test('a task seen by more people than the 案件: linked only after 「同じ人たちだけに」; つながない links nothing', async ({ page }) => {
   const state = await openPreview(page, 'task-card', { bundle: 'none', wider: '1' })
   const field = page.getByTestId('task-card').getByRole('group', { name: '案件' })

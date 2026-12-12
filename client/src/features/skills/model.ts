@@ -3,6 +3,8 @@
 import type { DepartmentConfig } from '../../types'
 import { setFrontmatterField, yamlQuoted } from '../../../shared/skill-frontmatter'
 import type { KeptAside, SkillShelfMark, SkillShelfRequestInfo } from '../../../shared/skill-shelf'
+import { chosenSkillPathOf } from '../../../shared/chosen-skill'
+import { COMPANY_TAB_ID } from '../../shared/lib/departments'
 
 /** A web app inside a skill's folder (`tools/<name>/`). */
 export interface SkillTool {
@@ -96,30 +98,100 @@ export function renameSkillMarkdown(content: string, name: string): string {
   return setFrontmatterField(content, 'name', name)
 }
 
+/**
+ * The Skill run from the Skill tab, named by its place (plugins.md "The chosen Skill"): its folder relative to the company
+ * folder, `<place>/.claude/skills/<name>` (NFC, `/`). Undefined when the folder is not a Skill inside the company folder:
+ * the run then sends `/<name>` alone, as before.
+ */
+export function chosenSkillOf(skillPath: string | undefined, rootPath: string | undefined): { path: string } | undefined {
+  if (!skillPath || !rootPath) return undefined
+  const root = rootPath.replace(/[\\/]+$/, '').replace(/\\/g, '/').normalize('NFC')
+  const full = skillPath.replace(/\\/g, '/').replace(/\/+$/, '').normalize('NFC')
+  if (!full.startsWith(`${root}/`)) return undefined
+  const chosen = chosenSkillPathOf({ path: full.slice(root.length + 1) })
+  return chosen ? { path: chosen.path } : undefined
+}
+
 export interface SkillCommand { command: string; name: string; description?: string; color?: string }
 
-/** The chat's slash commands: the shown department's skills, then the company-wide ones, one per folder name. */
-export function skillCommands(skills: Skill[], companySkills: Skill[], departments: DepartmentConfig[], isCompanyWide: boolean): SkillCommand[] {
-  const allSkills = isCompanyWide
-    ? skills // Already showing company-wide
-    : [...skills, ...companySkills]
-  // Deduplicate by command (folder name)
+/** A place whose Skills the Skill tab lists: 全社 (folder '', id `COMPANY_TAB_ID`) or a department. */
+export interface SkillPlace { id: string; folder: string; name: string; color?: string }
+
+/** The id the Skill list gives a Skill at the top of a department's own folder (main's `skills:list`: place, group, folder). */
+export function skillIdIn(place: SkillPlace, folderName: string): string {
+  return `${place.id}-${place.name.replace(/\s*\/\s*/g, '-').replace(/\s+/g, '-').toLowerCase()}-${folderName}`
+}
+
+/** A Skill's slash command: its folder's name. */
+const commandOf = (s: Skill): string => s.skillPath?.split(/[\\/]/).pop() ?? ''
+
+/**
+ * The names to show when the Skill tab lists several places at once (design memo 2026-12-11 §3-4): a Skill whose name or
+ * command another listed Skill also has gets its place (「見積書（営業部）」); any other keeps its name. By id.
+ */
+export function skillLabels(skills: readonly Skill[]): Map<string, string> {
+  const count = (key: string) => (key ? 1 : 0)
+  const names = new Map<string, number>()
+  const commands = new Map<string, number>()
+  for (const s of skills) {
+    names.set(s.name, (names.get(s.name) ?? 0) + count(s.name))
+    const c = commandOf(s)
+    commands.set(c, (commands.get(c) ?? 0) + count(c))
+  }
+  return new Map(skills.map(s => {
+    const shared = (names.get(s.name) ?? 0) > 1 || (commands.get(commandOf(s)) ?? 0) > 1
+    return [s.id, shared && s.group ? `${s.name}（${s.group}）` : s.name]
+  }))
+}
+
+/**
+ * The chat's slash commands: the listed Skills (全社 first, then the member's departments), one per folder name — the first,
+ * which is the one Claude's own lookup runs when typed —, named with its place when another place has the same name.
+ */
+export function skillCommands(skills: readonly Skill[], departments: readonly DepartmentConfig[]): SkillCommand[] {
+  const labels = skillLabels(skills)
   const seen = new Set<string>()
-  return allSkills
-    .filter(s => s.skillPath)
-    .map(s => {
-      const command = s.skillPath!.split('/').pop() || ''
-      const dept = departments.find(d => d.id === s.departmentId)
-      return {
-        command,
-        name: s.name,
-        description: s.description,
-        color: dept?.color || '#6366f1',
-      }
-    })
-    .filter(item => {
-      if (!item.command || seen.has(item.command)) return false
-      seen.add(item.command)
-      return true
-    })
+  const out: SkillCommand[] = []
+  for (const s of skills) {
+    const command = commandOf(s)
+    if (!command || seen.has(command)) continue
+    seen.add(command)
+    out.push({ command, name: labels.get(s.id) ?? s.name, description: s.description, color: departments.find(d => d.id === s.departmentId)?.color || '#6366f1' })
+  }
+  return out
+}
+
+/**
+ * The department a dialog puts the Skill in: the member's pick while it is still offered, else the default, else the one
+ * choice there is. Worked out on every draw, so 所属 arriving after the dialog opened chooses (Codex review: it kept none).
+ */
+export function chosenSkillPlace(places: { choices: readonly SkillPlace[]; defaultFolder?: string }, picked: string | null): SkillPlace | undefined {
+  const of = (folder: string | null | undefined) => (folder ? places.choices.find(p => p.folder === folder) : undefined)
+  return of(picked) ?? of(places.defaultFolder) ?? (places.choices.length === 1 ? places.choices[0] : undefined)
+}
+
+/** Where a Skill may be made on this PC, as 所属 answers it (`affiliationPlaces().onThisPc`, handed in by the screen). */
+export type SkillPlacesAnswer =
+  | { state: 'loading' }
+  | { state: 'known'; choices: SkillPlace[]; home?: SkillPlace }
+  | { state: 'company' }
+
+/** 全社's place in the list (the company folder's own `.claude/skills`). */
+export const COMPANY_SKILL_PLACE: SkillPlace = { id: COMPANY_TAB_ID, folder: '', name: '全社' }
+
+export interface SkillPlaces {
+  /** What the Skill tab lists: 全社, then every place a Skill may be made in — so a Skill made shows and runs. */
+  list: SkillPlace[]
+  /** Where a new or copied Skill may go, and the one chosen first; none chosen → the member picks. Never 全社 by default. */
+  create: { choices: SkillPlace[]; defaultFolder?: string; waiting?: true }
+}
+
+/** The list and the dialogs' choices from one answer (Codex review: they once came apart). */
+export function skillPlacesOf(where: SkillPlacesAnswer): SkillPlaces {
+  if (where.state === 'loading') return { list: [COMPANY_SKILL_PLACE], create: { choices: [], waiting: true } }
+  if (where.state === 'company') return { list: [COMPANY_SKILL_PLACE], create: { choices: [] } }
+  return {
+    list: [COMPANY_SKILL_PLACE, ...where.choices],
+    create: { choices: [...where.choices], ...(where.home ? { defaultFolder: where.home.folder } : {}) },
+  }
 }

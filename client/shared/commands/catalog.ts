@@ -37,6 +37,8 @@ export const COMMANDS = defineCommands([
         step: z.string().regex(/^[a-z][a-z0-9_]{0,39}$/),
       }).optional()
         .describe('A business plugin\'s person step it was started from (plugin-steps.md): its AI\'s plugin power stays that step\'s'),
+      skill: z.object({ path: z.string().min(1).max(1024) }).optional()
+        .describe('The Skill chosen to run, by its company-relative place (chosen-skill.ts): `/<name>` then means exactly that one'),
     }),
     target: { arg: 'pane', area: 'chat' },
   },

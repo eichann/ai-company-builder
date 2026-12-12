@@ -8,6 +8,10 @@ paths:
   - "server/tests/unit/affiliation-core.test.ts"
   - "client/tests/affiliation-read.test.ts"
   - "client/electron/services/my-affiliation.ts"
+  - "client/src/features/workspace/affiliation.ts"
+  - "client/src/features/workspace/hooks/useMyAffiliation.ts"
+  - "client/src/features/workspace/affiliationStore.ts"
+  - "client/src/features/workspace/hooks/useAffiliationPlaces.ts"
   - "shared/types/task-settings.ts"
   - "server/src/services/task-settings.ts"
   - "server/src/services/task-acceptance.ts"
@@ -50,7 +54,9 @@ The task list screen, the AI's turn running by itself and the shared inbox come 
   back to the defaults). Every member reads it (the app needs it); only owner/admin change it —
   department managers do not. `PUT` takes the whole document.
 - `taskListDepartmentIds`: departments that show the task list; `null` = every department (the
-  default, also departments created later). Ids must be departments of the company (another
+  default, also departments created later). **No longer read on the app's screen** (design memo 2026-12-11 §3, order 7,
+  2026-12-12): it chose by the department tab, which is gone; the やること tab shows whenever records and 「やることの一覧」
+  are on (`taskTabShown`). The admin's 「どの部署で、やることの一覧を使いますか？」 still stores it (admin work later). Ids must be departments of the company (another
   company's id is refused exactly like one that exists nowhere); departments deleted later are
   dropped on read. **The admin console no longer asks it** (「どの部署で、やることの一覧を使いますか？」, owner
   decision 2026-12-12): the value is still read and answered as today until the app's department bar goes
@@ -272,7 +278,7 @@ company and a member that set nothing see no change.
 
 ## Each member's affiliation (`GET …/me/affiliation`, design memo 2026-12-11 §3, step 3)
 
-What followed the department tab is answered from 所属 instead, so the tab can go (the screen's switch is later work).
+What followed the department tab is answered from 所属 instead; the tab went in order 7 (2026-12-12).
 - **Three states, one copy** (`shared/core/affiliation.ts`): `loading` / `unreadable` / `known` (`Affiliation`);
   `homeDepartment` = the first department the member belongs to **in the company's order** (sort order), `none` when
   they belong nowhere, `unknown` while not read. **Not readable is never 全社, and `none` is not 全社 either**: the
@@ -281,8 +287,28 @@ What followed the department tab is answered from 所属 instead, so the tab can
   through the company's handle) → `MyAffiliation` (`shared/types/task-settings.ts`): `departmentIds` / `departments`
   (company order), `home` (or null), `bundleKind` (the home department's kind, else the company's; null when records
   are off). **Contract for the users** (who switch to it with the tab): a new 案件・プロジェクト's name is `bundleKind`;
-  a request's default place is `home` — with `home: null` or `unreadable`, ask (or owner-only), never 全社. Note
-  `defaultBundleFolder` (`bundle-place.ts`) still falls back to the tab's 全社 when 所属 is unknown; it changes with the tab.
+  a request's default place is `home` — with `home: null` or `unreadable`, ask (or owner-only), never 全社.
+  `defaultBundleFolder` (`bundle-place.ts`) is the server's (the AI's create); the app no longer calls it.
+- **The app's reading** (`features/workspace/affiliation.ts` `readAffiliation`, `hooks/useMyAffiliation.ts`): the
+  server's answer, else (an older server without `/me/affiliation`) the older per-department read
+  (`companySetup:myDepartments`), else `unreadable`; `loading` until main answers; an unreadable read is tried again when
+  the window comes back to the front. **One copy per account × company** (`affiliationStore.ts`, as `recordSwitchesStore`):
+  a sign-out or another account forgets it and drops an answer still on its way, so one person's 所属 never places
+  another's requests or 案件 on a shared PC (Codex review; `affiliationStore.test.ts`). 今日のフォルダ reads the same copy
+  (`useTodayFolder`; it had a read of its own). **Every place taken from it is worked out in one pure function**
+  (`affiliationPlaces`, through `hooks/useAffiliationPlaces.ts`; AppShell only receives it): `request` (every department,
+  the home one chosen) and `onThisPc` (the member's departments downloaded here, else every department here; the home, or
+  the one there is) — `loading` while 所属 or the departments are read (a failed department read waits too), `company`
+  only in a company **known** to have no department at all. The Skill tab lists 全社 plus every `onThisPc` choice and the
+  new / copy dialogs offer exactly those (`skillPlacesOf`), so a Skill made always shows and runs; a dialog opened before
+  所属 arrives takes the default once it does (`chosenSkillPlace`). What it decides on the screen: the 案件・プロジェクト's name (the home department's
+  kind, none → the company's), 「新しい〇〇にする」's default place (`bundlePlacesOf`, on the same `request` answer: the home department; `loading` (also departments that could not be read) →
+  「あなたの部署を確かめています…」 and ［作る］ waits; none / unreadable → 「選んでください」, ［作る］ waits for a choice; 全社
+  is a choice only in a company known to have no department — `company`, never a failed read: Codex review), where the list's one line shows a task asked of someone
+  (`askPlaceOf`: the home department; `loading` → asked to try again; none / unreadable → 「見せる部署」 in the line, never
+  全社; a company with no department at all → no folder, the company itself — known, not 所属 unread), the 「よく使う場所」 the company gives and whose Skills the AI lists. The department sent with a turn is the work's
+  clue only (`workDepartmentClue`: the department holding the file open in the middle), none otherwise. Tests:
+  `src/features/workspace/affiliation.test.ts`, `src/features/tasks/model.test.ts`.
 - **Whose AI instruction texts a consultation gets** (owner decision 2026-12-12, as the company key decides):
   `instructionDepartments(affiliation, departments, clue)` — the work's clue (the department the app sends with the turn:
   today the tab, later the 案件's or record's) when the member belongs to it; else **every** department they belong to,

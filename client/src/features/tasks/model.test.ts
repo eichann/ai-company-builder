@@ -5,7 +5,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import type { TaskListItem } from '../../../shared/tasks'
-import { askedByOthers, bundleListWord, bundlePlacesOf, companyNow, mayMakePrivateBundle, privateBundleFolderNames, companyPathOf, dueText, dueWhen, listEvents, listRows, listSections, listShownFor, keptTaskTabFacts, taskTabShown, filterByTag, linkCandidates, meetingRowText, nextCard, nextMondayDue, overdueFixes, postponeChoices, turnSectionsForNewInbox, workOrder } from './model'
+import { askedByOthers, askPlaceOf as requestPlaceOf, bundleListWord, bundlePlacesOf, companyNow, mayMakePrivateBundle, privateBundleFolderNames, companyPathOf, dueText, dueWhen, listEvents, listRows, listSections, keptTaskTabFacts, taskTabShown, filterByTag, linkCandidates, meetingRowText, nextCard, nextMondayDue, overdueFixes, postponeChoices, turnSectionsForNewInbox, workOrder } from './model'
 import type { RowMark } from '../../../shared/decide-inbox'
 import type { TaskCardData, TaskCardResult } from '../../../shared/task-card'
 
@@ -136,24 +136,17 @@ test('a tag keeps only items carrying it', () => {
   assert.deepEqual(filterByTag([item('a', 'mine', null, ['営業']), item('b', 'mine', null, ['経理'])], '営業').map(i => i.id), ['a'])
 })
 
-test('the list shows only for the departments the company setting names (null = all; 全社 when any shows it)', () => {
-  assert.equal(listShownFor('d1', null), true)
-  assert.equal(listShownFor('d1', ['d2']), false)
-  assert.equal(listShownFor('d2', ['d2']), true)
-  assert.equal(listShownFor(null, []), false)
-  assert.equal(listShownFor(null, ['d2']), true)
-})
-
 // A busy company's first list took long enough that the やること tab looked gone (2026-11-25): the tab shows while the list is
 // read, and only an answer (or the one this PC kept) that says the list is off here hides it.
 test('the やること tab shows while the list is read; only a known answer hides it', () => {
-  assert.equal(taskTabShown(null, 'd1'), true)
-  assert.equal(taskTabShown(null, null), true)
-  const on = { available: true, taskList: true, listDepartmentIds: ['d2'] }
-  assert.equal(taskTabShown(on, 'd2'), true)
-  assert.equal(taskTabShown(on, 'd1'), false)
-  assert.equal(taskTabShown({ ...on, available: false }, 'd2'), false)
-  assert.equal(taskTabShown({ ...on, taskList: false }, 'd2'), false)
+  assert.equal(taskTabShown(null), true)
+  const on = { available: true, taskList: true, listDepartmentIds: null }
+  assert.equal(taskTabShown(on), true)
+  assert.equal(taskTabShown({ ...on, available: false }), false)
+  assert.equal(taskTabShown({ ...on, taskList: false }), false)
+  // The admin's 「どの部署で、やることの一覧を使いますか？」 chose by the department tab, which is gone: it hides nothing now.
+  assert.equal(taskTabShown({ ...on, listDepartmentIds: [] }), true)
+  assert.equal(taskTabShown({ ...on, listDepartmentIds: ['d2'] }), true)
   // What this PC kept is read strictly: anything malformed counts as not known.
   assert.deepEqual(keptTaskTabFacts({ available: true, taskList: false, listDepartmentIds: null }), { available: true, taskList: false, listDepartmentIds: null })
   assert.equal(keptTaskTabFacts({ available: true, taskList: 'yes', listDepartmentIds: null }), null)
@@ -216,22 +209,30 @@ test('延ばす offers more days, each different, past ones left out, holidays a
   }
 })
 
-test('a new 案件・プロジェクト belongs to the creator’s department: on screen when theirs, else their first; none → on screen', () => {
-  const departments = [{ id: 's', name: '営業部', folder: '営業部' }, { id: 'd', name: '開発部', folder: '開発部' }]
+// Without the department tab an unknown place once meant 「全社を選んだ」 (design memo 2026-12-11 §3): the default follows
+// 所属 alone, and whoever has none — or whose 所属 could not be read — is asked; 全社 is never the default.
+test('a new 案件・プロジェクト defaults to the creator’s first department (所属); none, unreadable or loading never default to 全社', () => {
+  const sales = { id: 's', name: '営業部', folder: '営業部' }
+  const dev = { id: 'd', name: '開発部', folder: '開発部' }
   const kinds = {
     core: { type: 'project', name: 'プロジェクト' },
     departments: [{ id: 's', folder: '営業部', kind: { type: 'deal', name: '案件' } }],
     kinds: [],
-  } as unknown as Parameters<typeof bundlePlacesOf>[1]
-  const fromOther = bundlePlacesOf(departments, kinds, ['d'], '営業部')
+  } as unknown as Parameters<typeof bundlePlacesOf>[0]
+  // `affiliationPlaces().request`: the departments in the company's order, the home one when 所属 gives it.
+  const fromOther = bundlePlacesOf(kinds, { state: 'known', choices: [sales, dev], home: dev })
   assert.equal(fromOther.defaultFolder, '開発部')
-  assert.deepEqual(fromOther.choices.map(c => [c.name, c.kind?.name]), [['営業部', '案件'], ['開発部', 'プロジェクト']])
-  assert.equal(bundlePlacesOf(departments, kinds, ['s', 'd'], '開発部').defaultFolder, '開発部')
-  // Belonging nowhere on 全社: the whole company, offered as a choice.
-  const owner = bundlePlacesOf(departments, kinds, [], '')
-  assert.equal(owner.defaultFolder, null)
-  assert.deepEqual(owner.choices.at(-1), { folder: null, name: '全社', kind: { type: 'project', name: 'プロジェクト' }, departmentId: null })
+  assert.deepEqual(fromOther.choices.map(c => [c.name, c.kind?.name, c.departmentId]), [['営業部', '案件', 's'], ['開発部', 'プロジェクト', 'd']])
+  const asked = bundlePlacesOf(kinds, { state: 'known', choices: [sales, dev] })
+  assert.equal(asked.defaultFolder, undefined)
+  assert.equal(asked.choices.some(c => c.folder === null), false)
+  // Codex review (2nd): departments that could not be read ([]) with 所属 unreadable once offered 全社 alone. A failed read
+  // is `loading` in the one answer (workspace/affiliation.test.ts), and loading never offers 全社: it waits.
+  assert.deepEqual(bundlePlacesOf(kinds, { state: 'loading' }), { choices: [], waiting: true })
+  // A company known to have no department: 全社 is the one place, still chosen by the member.
+  assert.deepEqual(bundlePlacesOf(kinds, { state: 'company' }), { choices: [{ folder: null, name: '全社', kind: { type: 'project', name: 'プロジェクト' }, departmentId: null }] })
 })
+
 
 test('非公開 is offered exactly to who may make a private folder there: owners / admins anywhere, a manager in their department', () => {
   const sales = { folder: '営業部', name: '営業部', kind: null, departmentId: 's' }
@@ -280,4 +281,12 @@ test('the new 受け箱\'s やること: no 引き受け待ち, the marked row f
   // Without a mark the same row goes by its due (the mark is the only thing that lifts it).
   const plain = turnSectionsForNewInbox([item('back-late', 'mine', '2026-11-20')], [], NOW, new Map())
   assert.deepEqual(plain.map(s => s.key), ['next'])
+})
+
+test('a request without a 案件 goes to the home department, asks, waits — or, with no department at all, to the company', () => {
+  const sales = { id: 's', folder: '営業部', name: '営業部' }
+  assert.deepEqual(requestPlaceOf({ state: 'known', choices: [sales], home: sales }), { kind: 'department', folder: '営業部', name: '営業部' })
+  assert.deepEqual(requestPlaceOf({ state: 'known', choices: [sales] }), { kind: 'ask', choices: [{ folder: '営業部', name: '営業部' }] })
+  assert.deepEqual(requestPlaceOf({ state: 'loading' }), { kind: 'loading' })
+  assert.deepEqual(requestPlaceOf({ state: 'company' }), { kind: 'company' })
 })
