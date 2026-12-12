@@ -276,6 +276,8 @@ export function createIdentityService(deps: IdentityDeps) {
      * Who a mail address is (for the inbox, B2): the 相手 records of the same
      * person (by address) and of the same company (by the address's domain,
      * never a free-mail one), each with its whole identity — readable ones only.
+     * A record a person split off is never found by its keys, and a 相手 of
+     * unstated kind is neither a person nor a company here.
      */
     resolveAddress(member: Member, address: string): Outcome<{ person: string[]; company: string[] }> {
       const c = context(member)
@@ -291,10 +293,16 @@ export function createIdentityService(deps: IdentityDeps) {
         const live = readable(ctx, all)
         return all.filter(id => live.has(id) && ctx.counterparts.has(live.get(id)!.type))
       }
-      const byEmail = ids.withKeys(email, null).filter(m => m.email === email)
-      const byDomain = domain ? ids.withKeys(null, domain).filter(m => m.kind === 'company' && m.domain === domain) : []
+      // A record a person split off (held) is not what this address or domain stands for: the split said
+      // so (identity.md "Split"), and automatic matching never takes it either. It is found only through
+      // the identity of a record that is not held (an approved proposal that brought it back clears held).
+      const seeds = (rows: IdentityMemberRow[]) => rows.filter(m => !m.held)
+      const byEmail = seeds(ids.withKeys(email, null).filter(m => m.email === email))
+      const byDomain = domain ? seeds(ids.withKeys(null, domain).filter(m => m.kind === 'company' && m.domain === domain)) : []
+      // Only the stated kinds: a 相手 of unstated kind (no counterpart_kind) is neither the person nor the
+      // company of the address — the inbox would link it as "the one person" (identity.md "Kinds").
       return ok({
-        person: gather(byEmail.filter(m => m.kind !== 'company')),
+        person: gather(byEmail.filter(m => m.kind === 'person')),
         company: [...new Set([...gather(byEmail.filter(m => m.kind === 'company')), ...gather(byDomain)])],
       })
     },

@@ -209,6 +209,39 @@ describe('split', () => {
   })
 })
 
+describe('looking up an address after a split (identity.md "Split")', () => {
+  it('a record a person split off is not found again by its address', () => {
+    const p1 = customer('代表アドレス（営業）', person('info@e-corp.example'))
+    const p2 = customer('代表アドレス（経理）', person('info@e-corp.example'))
+    expect(ok(svc.resolveAddress(m('u-alice'), 'info@e-corp.example')).person.sort()).toEqual([p1, p2].sort())
+    ok(svc.split(m('u-alice'), p1))
+    // The address stands for the identity it was not split from.
+    expect(ok(svc.resolveAddress(m('u-alice'), 'INFO@e-corp.example')).person).toEqual([p2])
+    // Both split: the address says nothing certain any more.
+    ok(svc.split(m('u-alice'), p2))
+    expect(ok(svc.resolveAddress(m('u-alice'), 'info@e-corp.example')).person).toEqual([])
+  })
+
+  it('a company split off is not found again by its domain', () => {
+    const c1 = customer('株式会社エフ', company_('f-corp.example'))
+    const c2 = customer('エフ物産（別会社）', company_('f-corp.example'))
+    ok(svc.split(m('u-alice'), c2))
+    expect(ok(svc.resolveAddress(m('u-alice'), 'someone@f-corp.example')).company).toEqual([c1])
+    // Brought back by an approved proposal: found again.
+    const pr = ok(svc.propose(m('u-alice'), { kind: 'human' }, { a: c1, b: c2, reason: '同じ会社だった' })).proposal
+    ok(svc.decide(m('u-alice'), pr.id, 'approve'))
+    expect(ok(svc.resolveAddress(m('u-alice'), 'someone@f-corp.example')).company.sort()).toEqual([c1, c2].sort())
+  })
+
+  it('a 相手 of unstated kind is not the person of an address', () => {
+    const unstated = customer('担当者不明', { email: 'who@g-corp.example' })
+    const p = customer('田中さん', person('tanaka@g-corp.example'))
+    expect(ok(svc.resolveAddress(m('u-alice'), 'who@g-corp.example'))).toEqual({ person: [], company: [] })
+    expect(ok(svc.resolveAddress(m('u-alice'), 'tanaka@g-corp.example')).person).toEqual([p])
+    expect(memberIds(unstated)).toEqual([unstated])
+  })
+})
+
 describe('no leaks', () => {
   it('a record in a folder the caller cannot read is missing everywhere', () => {
     const open = customer('株式会社エー', company_('a-corp.example'))

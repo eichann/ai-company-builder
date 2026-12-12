@@ -42,6 +42,13 @@ connectors only propose here. No screen until stage 5.
   same address join the original identity. Only an approved proposal brings it back. A split
   always makes a new identity, even when the record looks alone (the caller may not see every
   member — answering "already alone" would leak).
+  **A split means "this record is not what its address (or domain) stands for"**, so an address
+  lookup (`resolveAddress`) never starts from a held record either: it finds the identities of the
+  records with that address / domain that are not held (and every member of those). A held record
+  is reached only through such an identity — after an approved proposal brought it back, which
+  clears held. When every record with the address is held, the address finds nobody (a shared
+  address a person took apart says nothing certain). Before 2026-12-12 the lookup ignored held and
+  returned the split record beside the identity it was split from.
 - **History** (`identity_history`) is append-only: `joined` (auto, with `how` = new / email /
   domain), `proposed`, `approved`, `rejected`, `split`, with the actor (auto / human / ai).
 
@@ -70,12 +77,16 @@ member who can read the records may decide (no role gate).
 AI, `/api/records-ai/identities` (`routes/records-ai-identities.ts`, record token):
 `POST /proposals` (act), `GET /records/:recordId` (read).
 Service only (for B2): `resolveAddress(member, address)` → `{ person, company }` record ids — the
-person's identity by address, the company's by the address's domain (never free mail).
+person's identity by address, the company's by the address's domain (never free mail); never from
+a held record ("Split"). **Kinds**: `person` holds only records of kind `person`, `company` only of
+kind `company`; a 相手 of unstated kind (no `counterpart_kind`) is in neither — the inbox links
+`person[0]` as "the one person" and minutes the company, and an unstated record may be either
+(before 2026-12-12 `person` took every kind but company).
 
 ## Tests
 
 `server/tests/unit/identities.test.ts` (matching, free mail, kinds, proposals, rejection, split
-and held, history, no leaks through private folders and owner-only records, cross-company);
+and held — also in address lookups, unstated kinds there —, history, no leaks through private folders and owner-only records, cross-company);
 `server/tests/unit/identity-core.test.ts` (free-mail domains however written, proposal bodies);
 the permission matrix rows (lane B).
 
