@@ -24,6 +24,7 @@ import type { HandoffCompletion, HandoffView } from './handoff'
 import type { AgentInteractionRequest, AgentInteractionResponse } from './agent-interaction'
 import type { ChatWindowContext, ChatWindowFileRequest, ChatWindowInfo, ChatWindowOpenFileResult, ChatWindowOpenRequest, ChatWindowOpenResult, ChatWindowStatus, ChatWindowsChange, HiddenStartRequest } from './chat-windows'
 import type { AuthMode, CodexStatus } from './agent'
+import type { MyAffiliationAnswer } from '../../shared/types/task-settings'
 import type { StartupRendererReport } from './startup-timeline'
 import type { ClaudeSignIn, ClaudeSignInResult } from './claude-sign-in'
 import type { VoiceCapabilities, VoiceDeviceList, VoiceEvent, VoiceInputAPI } from './voice-input'
@@ -851,6 +852,8 @@ export interface IpcInvokeChannels {
   'git:inspectCompanyFolder': { args: [folder: string, companyId: string]; result: InspectCompanyFolderResult }
   // A member's first time without choices (features/company-setup): 所属 and the default folder
   'companySetup:myDepartments': { args: [companyId: string]; result: { success: boolean; departmentIds?: string[] } }
+  /** 所属 and what it decides in place of the department tab (tasks.md "Each member's affiliation"); `unreadable` is never 全社. */
+  'companySetup:myAffiliation': { args: [companyId: string]; result: MyAffiliationAnswer }
   'companySetup:defaultParentFolder': { args: []; result: { success: boolean; folder?: string } }
   /** A company without the shared folder: its working folder on this PC (created with the department folders; no git). */
   'companySetup:openWorkingFolder': { args: [folder: string, companyId: string]; result: { success: boolean; error?: string } }
@@ -1550,6 +1553,7 @@ export interface ElectronAPI {
   gitSetupCompanyRemote: Invoke<'git:setupCompanyRemote'>
   gitInspectCompanyFolder: Invoke<'git:inspectCompanyFolder'>
   getMyDepartments: Invoke<'companySetup:myDepartments'>
+  getMyAffiliation: Invoke<'companySetup:myAffiliation'>
   getDefaultParentFolder: Invoke<'companySetup:defaultParentFolder'>
   openWorkingFolder: Invoke<'companySetup:openWorkingFolder'>
   onSetupProgress: Subscribe<'setup:progress'>

@@ -23,6 +23,8 @@ import { isDownloadFailure } from '../../sync/sparse'
 import type { PathGuard } from '../ports'
 import type { WorkingFolders } from '../../services/working-folders'
 import { isValidFolderName } from '../../../../shared/core/names'
+import { affiliationFromAnswer } from '../../../../shared/core/affiliation'
+import type { AffiliatedDepartment, MyAffiliationAnswer } from '../../../../shared/types/task-settings'
 
 export interface CompanySetupDeps {
   paths: PathGuard
@@ -138,6 +140,22 @@ export function registerCompanySetupIpc(ipc: IpcRegistrar, { paths, appGit, sess
       return { success: true, departmentIds }
     } catch {
       return { success: false }
+    }
+  })
+
+  // 所属 and what it decides in place of the department tab (tasks.md "Each member's affiliation"): the server's
+  // `GET …/me/affiliation`, read strictly. Anything else — offline, an error, an older server without it, a malformed
+  // answer — is `unreadable`, never 全社 and never "belongs nowhere".
+  ipc.handle('companySetup:myAffiliation', async (_, companyId: string): Promise<MyAffiliationAnswer> => {
+    if (!session.userId() || typeof companyId !== 'string' || !companyId) return { state: 'unreadable' }
+    const headers: Record<string, string> = session.cookies().length > 0 ? { 'Cookie': session.cookies().join('; ') } : {}
+    try {
+      const res = await fetch(`${serverUrl()}/api/companies/${encodeURIComponent(companyId)}/me/affiliation`, { headers })
+      if (!res.ok) return { state: 'unreadable' }
+      const body = await res.json() as { success?: unknown; data?: unknown } | null
+      return body?.success === true ? myAffiliationOf(body.data) : { state: 'unreadable' }
+    } catch {
+      return { state: 'unreadable' }
     }
   })
 
@@ -406,4 +424,26 @@ export function registerCompanySetupIpc(ipc: IpcRegistrar, { paths, appGit, sess
       stopProgress?.()
     }
   })
+}
+
+const isDepartment = (v: unknown): v is AffiliatedDepartment => !!v && typeof v === 'object'
+  && typeof (v as AffiliatedDepartment).id === 'string' && typeof (v as AffiliatedDepartment).name === 'string' && typeof (v as AffiliatedDepartment).folder === 'string'
+
+/** The server's `MyAffiliation` read strictly (shared/core `affiliationFromAnswer` for the ids); any other shape is unreadable. */
+export function myAffiliationOf(data: unknown): MyAffiliationAnswer {
+  const affiliation = affiliationFromAnswer(data)
+  if (affiliation.state !== 'known') return { state: 'unreadable' }
+  const d = data as { departments?: unknown; home?: unknown; bundleKind?: unknown }
+  if (!Array.isArray(d.departments) || !d.departments.every(isDepartment)) return { state: 'unreadable' }
+  if (d.home !== null && !isDepartment(d.home)) return { state: 'unreadable' }
+  const kind = d.bundleKind as { type?: unknown; name?: unknown; source?: unknown } | null | undefined
+  const bundleKind = kind && typeof kind.type === 'string' && typeof kind.name === 'string' && (kind.source === 'core' || kind.source === 'plugin')
+    ? { type: kind.type, name: kind.name, source: kind.source as 'core' | 'plugin' } : null
+  return {
+    state: 'known',
+    departmentIds: [...affiliation.departmentIds],
+    departments: d.departments.map(x => ({ id: x.id, name: x.name, folder: x.folder })),
+    home: d.home === null ? null : { id: (d.home as AffiliatedDepartment).id, name: (d.home as AffiliatedDepartment).name, folder: (d.home as AffiliatedDepartment).folder },
+    bundleKind,
+  }
 }

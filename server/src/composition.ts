@@ -97,6 +97,7 @@ import { createBrokerKeyCheck, type BrokerKeyCheckService } from './services/bro
 import { createRecordIndexer } from './services/record-index'
 import { createRecordService } from './services/records'
 import { createBundleKinds } from './services/bundle-kinds'
+import { createAffiliationService } from './services/affiliation'
 import { createRecordFind } from './services/record-find'
 import { createPeopleNames } from './services/people-names'
 import { createRecordEngine, type RecordChange } from './services/record-engine'
@@ -923,6 +924,7 @@ export function createServices(conn: Database.Database, brokerCipher: BrokerCiph
     sendDm: (companyId, userId, text) => connectorsLane.slackConnector.sendNoticeDm(companyId, userId, text),
   })
 
+  const bundleKinds = createBundleKinds({ companyData: shared.companyData, shelf: pluginShelf, settingsOf: companyId => taskSettings.settingsOf(companyId), projectsOn: featureOn('projects') })
   return {
     ...connectorsLane,
     ...inboxLane,
@@ -1094,7 +1096,9 @@ export function createServices(conn: Database.Database, brokerCipher: BrokerCiph
     companyScopes: createCompanyScopeService(shared),
     records,
     // 束ねる種類 (records.md "Bundle kinds"): what each department makes, and the core kind's name.
-    bundleKinds: createBundleKinds({ companyData: shared.companyData, shelf: pluginShelf, settingsOf: companyId => taskSettings.settingsOf(companyId), projectsOn: featureOn('projects') }),
+    bundleKinds,
+    // 所属 in place of the department tab (tasks.md "Each member's affiliation").
+    affiliation: createAffiliationService({ companyData: shared.companyData, bundleKinds: member => bundleKinds.kinds(member) }),
     // The names behind person ids in the AI's record answers (records.md "Typed tools in the app").
     // 探す (records.md "探す"): records found by words, with department, mine, 案件 and summaries.
     recordFind: createRecordFind({ companyData: shared.companyData }),
