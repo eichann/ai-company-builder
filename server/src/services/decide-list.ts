@@ -36,7 +36,7 @@ import type { Clock } from '../ports/clock'
 import type { CompanyDataSource } from '../ports/company-data'
 import type { RecordAccessRow, RecordCandidateFilter, RecordRepository, RecordStateFieldsRow } from '../ports/records'
 import type { Member } from './access'
-import { linkAllowed, recordReader } from './record-access'
+import { linkAllowed, recordReader, type ConcernedReading } from './record-access'
 import { memberReads, seenWorkFrom } from './message-work'
 import { currentTypes } from './record-index'
 
@@ -55,6 +55,8 @@ const REPLY_REQUEST_TYPE = 'reply_request'
 const TASK_TYPE = 'task'
 
 export interface DecideListDeps {
+  /** Who reads an approval request or a draft (record-access.ts `CONCERNED_TYPES`); without it nobody does here. */
+  concerned?: ConcernedReading
   companyData: CompanyDataSource
   clock: Clock
   /** Whom the member covers today (services/absences.ts, the one resolution point). */
@@ -106,7 +108,7 @@ export function createDecideListService(deps: DecideListDeps) {
       const records = handle.records
       if (!records.settings().enabled) return { available: false, items: [], total: 0, coverage: [], checkedAt }
 
-      const reader = recordReader(member, handle.scopes.listWithRules())
+      const reader = recordReader(member, handle.scopes.listWithRules(), deps.concerned)
       const old = new Set(handle.plugins.oldConnectionRecordIds())
       const types = currentTypes(records)
       const defOf = (type: string): TypeDefinition | undefined => types.get(type)?.definition

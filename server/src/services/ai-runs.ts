@@ -46,6 +46,7 @@ import type { TokenDigest } from '../ports/key-broker'
 import type { Transactions } from '../ports/transactions'
 import type { Member } from './access'
 import { ok, refuse, type Outcome, type Refusal } from './outcome'
+import { recordReader, type ConcernedReading } from './record-access'
 
 export interface AiRunDeps {
   companyData: CompanyDataSource
@@ -61,6 +62,8 @@ export interface AiRunDeps {
   subjects: RunSubjects<Refusal>
   /** The emergency stop in force for this member (everyone's stops and their own: agent-stops.ts `policyFor`). */
   aiStops: (member: Member) => AgentStopPolicy
+  /** Who reads an approval request or a draft (record-access.ts `CONCERNED_TYPES`); without it nobody does here. */
+  concerned?: ConcernedReading
 }
 
 /** Who sends an outside operation within a run: the holder of a run-bound record token. */
@@ -73,6 +76,9 @@ export interface RunBoundCaller {
 
 /** An HTTP answer as the route built it (status + JSON body). */
 export interface KeyedAnswer { status: number; body: unknown }
+
+/** Operation targets that are records (an approval request, a draft, a record): shown only to who reads them now. */
+const RECORD_REF_KINDS: ReadonlySet<string> = new Set(['approval', 'outbound', 'record'])
 
 const RUN_NOT_FOUND = { error: '実行の記録が見つかりません', code: 'RUN_NOT_FOUND' }
 export const RUN_SUPERSEDED = {
@@ -140,8 +146,10 @@ export function createAiRunService(deps: AiRunDeps) {
   const repo = (companyId: string): AiRunRepository => companyData.forCompany(companyId).aiRuns
   const nowIso = (ms: number) => new Date(ms).toISOString()
 
-  function view(r: AiRunRepository, run: AiRunRow): AiRunView {
+  function view(r: AiRunRepository, run: AiRunRow, viewer?: Member): AiRunView {
     const operations = r.operations(run.id)
+    // Shown to its member (list, get): each operation's target only while they read it now (review #11).
+    const reads = viewer ? readsNow(viewer) : null
     return {
       // `recordId` is the contract's (released apps match on it): a record run's id, nothing for another kind.
       id: run.id, recordId: run.subject.kind === 'record' ? run.subject.id : '', subject: { kind: run.subject.kind, id: run.subject.id }, step: run.step, state: run.state, label: AI_RUN_STATE_LABELS[run.state], generation: run.generation,
@@ -151,7 +159,7 @@ export function createAiRunService(deps: AiRunDeps) {
       procedure: parseAiRunProcedure(run.procedure),
       needsPerson: AI_RUN_PERSON_STATES.includes(run.state),
       operations: operations.map(o => ({
-        key: o.key, kind: o.kind, state: o.state, ref: o.refKind && o.refId ? { kind: o.refKind, id: o.refId } : null, updatedAt: o.updatedAt,
+        key: o.key, kind: o.kind, state: o.state, ref: o.refKind && o.refId && (!reads || !RECORD_REF_KINDS.has(o.refKind) || reads(o.refId)) ? { kind: o.refKind, id: o.refId } : null, updatedAt: o.updatedAt,
       })),
       createdAt: run.createdAt, updatedAt: run.updatedAt,
     }
@@ -176,6 +184,24 @@ export function createAiRunService(deps: AiRunDeps) {
     try { return work() } catch (e) { if (e instanceof SubjectRefused) return e.refusal; throw e }
   }
   const liveRun = (run: AiRunRow) => ({ id: run.id, subject: run.subject, step: run.step, userId: run.userId, state: run.state })
+
+  /** Whether the member reads this record now (a missing one: no) — every type by its own rule, approvals and drafts too. */
+  function readsNow(member: Member): (recordId: string) => boolean {
+    const handle = companyData.forCompany(member.companyId)
+    const reader = recordReader(member, handle.scopes.listWithRules(), deps.concerned)
+    return id => {
+      const row = handle.records.byIds([id])[0]
+      return !!row && row.removedAt === null && reader.record(row)
+    }
+  }
+
+  /**
+   * A record's run is shown to its member only while they read the record now (review #11): one they lost reading
+   * is as if it did not exist in the list and the detail (its record, its consultation, its operations' targets).
+   */
+  function shownTo(member: Member, run: AiRunRow, reads = readsNow(member)): boolean {
+    return run.subject.kind !== 'record' || reads(run.subject.id)
+  }
 
   /** The member's own run (anyone else's, another company's or a missing one: the same 404). */
   function ownRun(member: Member, runId: string): { r: AiRunRepository; run: AiRunRow } | Refusal {
@@ -586,13 +612,15 @@ export function createAiRunService(deps: AiRunDeps) {
     /** GET …/ai-runs — the member's open runs of records only: the app's 「AI の番」 knows no other kind. */
     list(member: Member): Outcome<{ runs: AiRunView[] }> {
       const r = repo(member.companyId)
-      return ok({ runs: r.openOf(member.userId).filter(run => run.subject.kind === 'record').map(run => view(r, run)) })
+      const reads = readsNow(member)
+      return ok({ runs: r.openOf(member.userId).filter(run => run.subject.kind === 'record' && shownTo(member, run, reads)).map(run => view(r, run, member)) })
     },
 
     get(member: Member, runId: string): Outcome<{ run: AiRunView }> {
       const own = ownRun(member, runId)
       if ('ok' in own) return own
-      return ok({ run: view(own.r, own.run) })
+      if (!shownTo(member, own.run)) return refuse('not-found', RUN_NOT_FOUND.error, { code: RUN_NOT_FOUND.code })
+      return ok({ run: view(own.r, own.run, member) })
     },
 
     /**

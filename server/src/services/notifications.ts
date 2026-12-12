@@ -50,7 +50,7 @@ import type { RecordAccessRow, RecordRow } from '../ports/records'
 import type { AbsenceCover } from '../../shared/core/absences'
 import { hasFullAccess, type Member } from './access'
 import { ok, refuse, type Outcome } from './outcome'
-import { recordReader } from './record-access'
+import { recordReader, type ConcernedReading } from './record-access'
 import type { RecordChange } from './record-engine'
 import { currentTypes } from './record-index'
 import { waitingFor } from './records'
@@ -65,6 +65,8 @@ import { companyRestoredText } from './outside-words'
 export const CHAIN_STOP_REMINDED = 'reminded'
 
 export interface NotificationServiceDeps {
+  /** Who reads an approval request or a draft (record-access.ts `CONCERNED_TYPES`); without it nobody does here. */
+  concerned?: ConcernedReading
   companyData: CompanyDataSource
   clock: Clock
   ids: IdGenerator
@@ -449,7 +451,7 @@ export function createNotificationService(deps: NotificationServiceDeps) {
     return (userId: string, rec: RecordAccessRow): boolean => {
       if (!readers.has(userId)) {
         const role = deps.roleOf(companyId, userId)
-        readers.set(userId, role === null ? null : recordReader({ companyId, userId, role }, scopes))
+        readers.set(userId, role === null ? null : recordReader({ companyId, userId, role }, scopes, deps.concerned))
       }
       return readers.get(userId)?.record(rec) ?? false
     }
@@ -509,7 +511,7 @@ export function createNotificationService(deps: NotificationServiceDeps) {
     const readerOf = (userId: string) => {
       if (!readers.has(userId)) {
         const role = deps.roleOf(companyId, userId)
-        readers.set(userId, role === null ? null : recordReader({ companyId, userId, role }, scopes))
+        readers.set(userId, role === null ? null : recordReader({ companyId, userId, role }, scopes, deps.concerned))
       }
       return readers.get(userId) ?? null
     }
@@ -854,7 +856,7 @@ export function createNotificationService(deps: NotificationServiceDeps) {
       const scopes = handle.scopes.listWithRules()
       const mayRead = (userId: string) => {
         const role = deps.roleOf(companyId, userId)
-        return rec !== undefined && role !== null && recordReader({ companyId, userId, role }, scopes).record(rec)
+        return rec !== undefined && role !== null && recordReader({ companyId, userId, role }, scopes, deps.concerned).record(rec)
       }
       const recipients = new Set(userIds)
       const stops: NotificationRow[] = []
@@ -984,7 +986,7 @@ export function createNotificationService(deps: NotificationServiceDeps) {
         const items = rows.slice(0, NOTIFICATION_LIST_MAX).map(r => restoredItem(r, member.companyId))
         return ok({ available: false, unread: rows.filter(r => r.readAt === null).length, items })
       }
-      const reader = recordReader(member, handle.scopes.listWithRules())
+      const reader = recordReader(member, handle.scopes.listWithRules(), deps.concerned)
       computeDue(member, handle, reader)
       handle.notifications.prune(member.userId, new Date(clock.nowMs() - NOTIFICATION_KEEP_DAYS * 86_400_000).toISOString())
       const kinds = kindsOf(handle, member.userId)
@@ -1211,7 +1213,7 @@ export function createNotificationService(deps: NotificationServiceDeps) {
       if (!handle.records.settings().enabled) return notFound
       const scopes = handle.scopes.listWithRules()
       const rec = handle.records.byIds([recordId])[0]
-      if (!rec || rec.removedAt !== null || !recordReader(member, scopes).record(rec)) return notFound
+      if (!rec || rec.removedAt !== null || !recordReader(member, scopes, deps.concerned).record(rec)) return notFound
       if (deps.noticeOff?.(member.companyId, 'nudged', rec.type)) return refuse('conflict', FEATURE_OFF.error, { code: FEATURE_OFF.code })
       const st = handle.records.states([rec.id])[0]
       const def = currentTypes(handle.records).get(rec.type)?.definition
@@ -1224,7 +1226,7 @@ export function createNotificationService(deps: NotificationServiceDeps) {
         return refuse('conflict', 'このやることは今この人を待っていないため、知らせられません', { code: NUDGE_REFUSALS.notWaiting })
       }
       const role = deps.roleOf(member.companyId, to)
-      if (role === null || !recordReader({ companyId: member.companyId, userId: to, role }, scopes).record(rec)) {
+      if (role === null || !recordReader({ companyId: member.companyId, userId: to, role }, scopes, deps.concerned).record(rec)) {
         return refuse('conflict', 'この人はこのやることを見られないため、知らせられません', { code: NUDGE_REFUSALS.cannotRead })
       }
       const now = clock.now()

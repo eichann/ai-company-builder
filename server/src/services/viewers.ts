@@ -32,10 +32,12 @@ import type { CompanyDataSource } from '../ports/company-data'
 import type { MembershipRepository } from '../ports/memberships'
 import type { Member } from './access'
 import { ok, refuse, type Outcome } from './outcome'
-import { recordReader, type RecordReader } from './record-access'
+import { recordReader, type RecordReader, type ConcernedReading } from './record-access'
 import { currentTypes } from './record-index'
 
 export interface ViewersDeps {
+  /** Who reads an approval request or a draft (record-access.ts `CONCERNED_TYPES`); without it nobody does here. */
+  concerned?: ConcernedReading
   companyData: CompanyDataSource
   memberships: MembershipRepository
   accounts: AccountDirectory
@@ -94,13 +96,13 @@ export function createViewersService(deps: ViewersDeps) {
 
       const members = deps.memberships.listByCompany(member.companyId)
       const readers: Array<{ userId: string; reader: RecordReader }> = members.map(m => ({
-        userId: m.user_id, reader: recordReader({ companyId: member.companyId, userId: m.user_id, role: m.role }, scopes),
+        userId: m.user_id, reader: recordReader({ companyId: member.companyId, userId: m.user_id, role: m.role }, scopes, deps.concerned),
       }))
-      const caller = recordReader(member, scopes)
+      const caller = recordReader(member, scopes, deps.concerned)
       // Records are judged over every folder: a server record may now sit in a private folder (a 非公開
       // 案件・プロジェクト and its tasks, records.md "Private 案件・プロジェクト"), which `scopes` leaves out for a
       // non-reader — read through it, the record would look like everyone's.
-      const callerOverAll = recordReader(member, all)
+      const callerOverAll = recordReader(member, all, deps.concerned)
       const fullAccess = new Set(members.filter(m => FULL_ACCESS_ROLES.has(m.role)).map(m => m.user_id))
       const departments = handle.departments.list().map(d => ({ id: d.id, name: d.name, key: pathKey(d.folder) }))
       const departmentMembers = new Map<string, string[]>()
@@ -222,11 +224,11 @@ export function createViewersService(deps: ViewersDeps) {
       if (path === null || isPersonalPath(path)) return ok(NOBODY)
       if (deps.hasCompanyFolder && !deps.hasCompanyFolder(member.companyId)) return ok(NOBODY)
       const scopes = visibleScopes(member, deps.companyData.forCompany(member.companyId).scopes.listWithRules())
-      if (!recordReader(member, scopes).file(path)) return ok(NOBODY)
+      if (!recordReader(member, scopes, deps.concerned).file(path)) return ok(NOBODY)
       const roles = new Map(deps.memberships.listByCompany(member.companyId).map(m => [m.user_id, m.role]))
       const canOpen = userIds.filter(userId => {
         const role = roles.get(userId)
-        return role !== undefined && recordReader({ companyId: member.companyId, userId, role }, scopes).file(path)
+        return role !== undefined && recordReader({ companyId: member.companyId, userId, role }, scopes, deps.concerned).file(path)
       })
       return ok({ canOpen, linkable: findPrivateScope(scopes, path) === null })
     },

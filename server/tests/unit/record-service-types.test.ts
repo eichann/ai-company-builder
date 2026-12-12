@@ -32,6 +32,7 @@ import { createDecisionService, type DecisionService } from '../../src/services/
 import type { Member } from '../../src/services/access'
 import { coreTypeDefinitions, SERVICE_OWNED_TYPES, SERVICE_TRANSITIONS } from '../../../shared/core/core-types'
 import { canonicalTypeJson, parseTypeFile } from '../../../shared/core/record-types'
+import { concernedOver } from '../helpers/concerned'
 
 const TS = '2026-11-01T00:00:00.000Z'
 let conn: Database.Database
@@ -105,10 +106,11 @@ beforeEach(() => {
   }
   engine = createRecordEngine({
     ...base,
+    concerned: concernedOver(source),
     files: { appendHistoryLine: async () => true, fileAtCommit: async () => false },
     managedFolders: () => [],
   })
-  service = createRecordService({ companyData: source, clock, indexer: { schedule: async () => {} } })
+  service = createRecordService({ companyData: source, concerned: concernedOver(source), clock, indexer: { schedule: async () => {} } })
   writer = createServiceRecordWriter(base)
   decisions = createDecisionService({
     companyData: source, writer, ids,

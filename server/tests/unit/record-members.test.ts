@@ -45,6 +45,7 @@ import { createReaderChangeGate } from '../../src/lib/reader-change-gate'
 import type { Member } from '../../src/services/access'
 import type { PushEvent } from '../../../shared/types/agent-stop'
 import { canonicalTypeJson, parseTypeFile } from '../../../shared/core/record-types'
+import { concernedOver } from '../helpers/concerned'
 
 const TS = '2026-11-04T00:00:00.000Z'
 const TODAY = '2026-11-04'
@@ -146,7 +147,7 @@ beforeEach(() => {
     accounts: { byIds: (list: string[]) => new Map(list.map(id => [id, { name: NAMES[id] ?? null, email: `${id}@acme.example` }])) } as never,
   })
   const tokenDigest = { digest: (t: string) => createHash('sha256').update(t).digest('hex') }
-  decisions = createDecisionService({ companyData: source, writer, ids, tokenDigest, roleOf } as never)
+  decisions = createDecisionService({ companyData: source, concerned: concernedOver(source), writer, ids, tokenDigest, roleOf } as never)
   mail = createOutboundMailService({
     companyData: source, transactions, clock, ids, writer, roleOf,
     payloads: createFixedPayloads({ companyData: source, clock }),

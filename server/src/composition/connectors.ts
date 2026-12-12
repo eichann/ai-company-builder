@@ -41,6 +41,7 @@ import type { PluginShelf } from '../services/plugin-shelf'
 import { createSlackNames } from '../services/slack-names'
 import { createSlackNotices } from '../services/slack-notices'
 import { createThreadService } from '../services/threads'
+import type { ConcernedReading } from '../services/record-access'
 import { createGoogleSentSamples } from '../services/google-writing'
 import { createSlackSentSamples } from '../services/slack-writing'
 import { createAcbSends } from '../services/acb-sends'
@@ -113,6 +114,8 @@ export type CoreConnectorsWiring = ReturnType<typeof wireCoreConnectors>
 
 export interface ConnectorsLaneDeps {
   conn: Database.Database
+  /** Who reads an approval request or a draft (services/record-access.ts `CONCERNED_TYPES`): 元のスレッド's record. */
+  concerned: ConcernedReading
   core: CoreConnectorsWiring
   companyData: CompanyDataSource
   accounts: AccountDirectory
@@ -240,6 +243,7 @@ export function wireConnectorsLane(deps: ConnectorsLaneDeps) {
   // The card's 元のスレッド (outbound-mail.md "Replies"): read now through the roles, with the viewer's own permission.
   const threads = createThreadService({
     companyData,
+    concerned: deps.concerned,
     mailReader: deps.core.roleProviders.mailReader,
     chatReader: deps.core.roleProviders.chatReader,
     emailOf,

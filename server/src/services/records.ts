@@ -29,7 +29,7 @@ import type { Member } from './access'
 import { requireFullAccess } from './access'
 import { logError } from '../lib/error-log'
 import { ok, refuse, type Outcome } from './outcome'
-import { linkAllowed, recordReader, type RecordReader } from './record-access'
+import { linkAllowed, recordReader, type RecordReader, type ConcernedReading } from './record-access'
 import { currentTypes, type CurrentType, type RecordIndexer } from './record-index'
 
 export const RECORDS_DISABLED = { error: 'この会社では記録の機能が有効になっていません', code: 'RECORDS_DISABLED' }
@@ -50,6 +50,8 @@ const TOPIC_CHUNK = 25
 type ReadView = { records: RecordRepository; scopes: ScopeWithRules[]; reader: RecordReader; types: Map<string, CurrentType>; oldConnection: Set<string> }
 
 export interface RecordServiceDeps {
+  /** Who reads an approval request or a draft (record-access.ts `CONCERNED_TYPES`); without it nobody does here. */
+  concerned?: ConcernedReading
   companyData: CompanyDataSource
   clock: Clock
   indexer: RecordIndexer
@@ -470,7 +472,7 @@ export function createRecordService(deps: RecordServiceDeps) {
   function readView(member: Member): ReadView {
     const records = handleOf(member).records
     const scopes = handleOf(member).scopes.listWithRules()
-    return { records, scopes, reader: recordReader(member, scopes), types: currentTypes(records), oldConnection: oldConnectionIds(member) }
+    return { records, scopes, reader: recordReader(member, scopes, deps.concerned), types: currentTypes(records), oldConnection: oldConnectionIds(member) }
   }
 
   return {
@@ -587,7 +589,7 @@ export function createRecordService(deps: RecordServiceDeps) {
       // Only these records — read access is applied below as for every query, so an id the caller cannot read is simply absent.
       if (q.ids) filter.ids = q.ids
 
-      const reader = recordReader(member, handleOf(member).scopes.listWithRules())
+      const reader = recordReader(member, handleOf(member).scopes.listWithRules(), deps.concerned)
       if (q.linkedTo) {
         const start = records.byIds([q.linkedTo.id]).filter(r => reader.record(r))
         if (start.length === 0) return refuse('not-found', RECORD_NOT_FOUND.error, { code: RECORD_NOT_FOUND.code })
@@ -641,7 +643,7 @@ export function createRecordService(deps: RecordServiceDeps) {
     myTurn(member: Member): Outcome<RecordQueryResult> {
       const records = handleOf(member).records
       if (!records.settings().enabled) return refuse('not-found', RECORDS_DISABLED.error, { code: RECORDS_DISABLED.code })
-      const reader = recordReader(member, handleOf(member).scopes.listWithRules())
+      const reader = recordReader(member, handleOf(member).scopes.listWithRules(), deps.concerned)
       const viewOnly = viewOnlyOf(member)
       const waiting = waitingFor(records, [member.userId, ...actsFor(member)], oldConnectionIds(member)).filter(w => reader.record(w.row) && !viewOnly(w.row.type))
       const answer = turnAnswer(records, member, waiting)
@@ -675,7 +677,7 @@ export function createRecordService(deps: RecordServiceDeps) {
       if (aiStates.size === 0) return ok({ total: 0, records: [] })
       const names = [...aiStates.keys()]
       const ids = [member.userId, ...actsFor(member)]
-      const reader = recordReader(member, handleOf(member).scopes.listWithRules())
+      const reader = recordReader(member, handleOf(member).scopes.listWithRules(), deps.concerned)
       const seen = new Set<string>()
       const viewOnly = viewOnlyOf(member)
       const visible = ['assignee', 'next_actor']
@@ -703,7 +705,7 @@ export function createRecordService(deps: RecordServiceDeps) {
     aiTurnOf(member: Member, recordId: string, step?: string): 'yes' | 'not-ai-turn' | 'not-found' | 'disabled' {
       const records = handleOf(member).records
       if (!records.settings().enabled) return 'disabled'
-      const reader = recordReader(member, handleOf(member).scopes.listWithRules())
+      const reader = recordReader(member, handleOf(member).scopes.listWithRules(), deps.concerned)
       const row = RECORD_ID_RE.test(recordId) ? records.byIds([recordId]).find(r => reader.record(r)) : undefined
       if (!row) return 'not-found'
       // 「見るだけ」 (its feature off): no AI step runs on it until the feature is on again.
@@ -735,7 +737,7 @@ export function createRecordService(deps: RecordServiceDeps) {
     opened(member: Member, recordId: string): Outcome<Record<string, never>> {
       const records = handleOf(member).records
       if (!records.settings().enabled) return refuse('not-found', RECORDS_DISABLED.error, { code: RECORDS_DISABLED.code })
-      const reader = recordReader(member, handleOf(member).scopes.listWithRules())
+      const reader = recordReader(member, handleOf(member).scopes.listWithRules(), deps.concerned)
       const row = RECORD_ID_RE.test(recordId) ? records.byIds([recordId]).find(r => reader.record(r)) : undefined
       if (!row) return refuse('not-found', RECORD_NOT_FOUND.error, { code: RECORD_NOT_FOUND.code })
       const def = currentTypes(records).get(row.type)?.definition

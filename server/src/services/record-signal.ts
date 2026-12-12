@@ -17,9 +17,11 @@ import type { CompanyDataSource } from '../ports/company-data'
 import type { IdGenerator } from '../ports/clock'
 import type { MembershipRepository } from '../ports/memberships'
 import type { PushChannel } from './push-channel'
-import { recordReaders } from './record-access'
+import { recordReaders, type ConcernedReading } from './record-access'
 
 export interface RecordSignalDeps {
+  /** Who reads an approval request or a draft (record-access.ts `CONCERNED_TYPES`); without it nobody does here. */
+  concerned?: ConcernedReading
   companyData: CompanyDataSource
   memberships: Pick<MembershipRepository, 'listByCompany'>
   push: Pick<PushChannel, 'listeners' | 'notify'>
@@ -37,7 +39,7 @@ export function createRecordSignal(deps: RecordSignalDeps) {
     const members = deps.memberships.listByCompany(companyId)
       .filter(m => listening.has(m.user_id))
       .map(m => ({ userId: m.user_id, role: m.role }))
-    const to = recordReaders(companyId, row, members, handle.scopes.listWithRules())
+    const to = recordReaders(companyId, row, members, handle.scopes.listWithRules(), deps.concerned)
     if (to.length > 0) deps.push.notify(companyId, to, { kind: 'records', version: deps.ids.newToken().slice(0, 32) })
   }
 }

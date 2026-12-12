@@ -41,6 +41,7 @@ import { DEFAULT_TASK_SETTINGS } from '../../../shared/core/task-settings'
 import { DEFAULT_WORK_SWITCH_POLICIES, MEMBER_ONLY_POLICY, workSwitchOn } from '../../../shared/core/work-switches'
 import { INSIGHT_LIMITS, insightKey } from '../../../shared/core/insights'
 import { INSIGHT_COUNTS_FORBIDDEN, MARKS_PER_MEMBER } from '../../src/services/insights'
+import { concernedOver } from '../helpers/concerned'
 
 const TS = '2026-11-01T00:00:00.000Z'
 const ROLES: Record<string, Record<string, string>> = {
@@ -99,10 +100,10 @@ beforeEach(() => {
   const roleOf = (co: string, userId: string) => ROLES[co]?.[userId] ?? null
   const isMember = (co: string, userId: string) => roleOf(co, userId) !== null
   const accounts = { byIds: (ids: string[]) => new Map(ids.map(id => [id, { email: `${id}@example.com`, name: NAMES[id] ?? null }])) }
-  const notices = createNotificationService({ ...shared, roleOf, accounts, push: () => {} })
+  const notices = createNotificationService({ ...shared, concerned: concernedOver(shared.companyData), roleOf, accounts, push: () => {} })
   const notify = (co: string, userIds: string[], change?: RecordChange) => { if (change) notices.recordChange(co, userIds, change) }
   engine = createRecordEngine({
-    ...shared, files: { appendHistoryLine: async () => true, fileAtCommit: async () => true }, managedFolders: () => [], isMember, roleOf, notify,
+    ...shared, concerned: concernedOver(shared.companyData), files: { appendHistoryLine: async () => true, fileAtCommit: async () => true }, managedFolders: () => [], isMember, roleOf, notify,
     companyDay: () => ({ now: companyNow(nowMs, 'Asia/Tokyo'), holidays: [] }),
     // Asking someone waits for 引き受ける (records.md "Acceptance").
     autoAccepts: () => false,
@@ -114,6 +115,7 @@ beforeEach(() => {
   switches = createWorkSwitches({ ...shared, settingsOf: () => DEFAULT_TASK_SETTINGS })
   insights = createInsightService({
     ...shared,
+    concerned: concernedOver(shared.companyData),
     // As composition.ts: the member's own switch.
     insightsOn: (co, userId) => switches.isOn(co, userId, 'insights'),
     settingsOf: () => DEFAULT_TASK_SETTINGS,
@@ -401,14 +403,19 @@ describe('caps, coverage and the clock’s records', () => {
 
     // The AI's nudge draft it links counts only when the member reads it: someone else's owner-only
     // draft is not there (no draft id, no 「下書きができています」).
-    const draft = (draftId: string, owner: string | null) => {
+    const draft = (draftId: string, owner: string | null, author = 'u-bob') => {
       const at = new Date(jst('2026-11-05T09:00')).toISOString()
       conn.prepare("INSERT INTO records (company_id, id, type, scope_id, path, folder, personal_owner, title, created_at, updated_at) VALUES ('a', ?, 'outbound_message', NULL, NULL, NULL, ?, '催促', ?, ?)")
         .run(draftId, owner, at, at)
-      conn.prepare("INSERT INTO record_state (company_id, record_id, state, fields, version, updated_at) VALUES ('a', ?, 'draft', '{}', 1, ?)").run(draftId, at)
+      conn.prepare("INSERT INTO record_state (company_id, record_id, state, fields, version, updated_at) VALUES ('a', ?, 'draft', ?, 1, ?)").run(draftId, JSON.stringify({ requested_by: author }), at)
       conn.prepare("INSERT INTO record_links (company_id, source_id, name, position, target_id) VALUES ('a', ?, 'prepared', 0, ?)").run(id, draftId)
     }
     draft('outbound_message-hidden01', 'u-carol')
+    nowMs += 31 * 60_000
+    expect(list('u-bob').items.map(i => [i.kind, i.evidence.draftId])).toEqual([['reply_overdue', undefined]])
+    conn.prepare("DELETE FROM record_links WHERE company_id = 'a' AND source_id = ?").run(id)
+    // Nor a draft someone else wrote, at a place bob reads: a draft is its author's alone (security review 2026-12-13 #7).
+    draft('outbound_message-carols01', null, 'u-carol')
     nowMs += 31 * 60_000
     expect(list('u-bob').items.map(i => [i.kind, i.evidence.draftId])).toEqual([['reply_overdue', undefined]])
     conn.prepare("DELETE FROM record_links WHERE company_id = 'a' AND source_id = ?").run(id)

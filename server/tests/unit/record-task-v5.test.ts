@@ -29,6 +29,7 @@ import type { Member } from '../../src/services/access'
 import { CORE_TYPE_FILES } from '../../../shared/core/core-types'
 import { canonicalTypeJson, compareTypeDefinitions, parseTypeFile, type TypeDefinition } from '../../../shared/core/record-types'
 import { TASK_V4_TEXT } from '../helpers/task-v4'
+import { concernedOver } from '../helpers/concerned'
 
 const TS = '2026-10-31T00:00:00.000Z'
 const PEOPLE = ['u-owner', 'u-alice', 'u-bob', 'u-mallory']
@@ -99,8 +100,8 @@ beforeEach(() => {
     roleOf: (_c: string, userId: string) => (userId === 'u-owner' ? 'owner' : PEOPLE.includes(userId) ? 'member' : null),
     notify: (companyId: string, userIds: string[]) => { notified.push([companyId, userIds]) },
   }
-  engine = createRecordEngine({ ...base, files: { appendHistoryLine: async () => true, fileAtCommit: async () => true }, managedFolders: () => [] })
-  service = createRecordService({ companyData: source, clock, indexer: { schedule: async () => {} } })
+  engine = createRecordEngine({ ...base, concerned: concernedOver(source), files: { appendHistoryLine: async () => true, fileAtCommit: async () => true }, managedFolders: () => [] })
+  service = createRecordService({ companyData: source, concerned: concernedOver(source), clock, indexer: { schedule: async () => {} } })
   writer = createServiceRecordWriter(base)
   company('a')
   company('b')

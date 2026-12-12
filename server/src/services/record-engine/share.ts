@@ -329,7 +329,7 @@ export function sharing(ctx: EngineContext) {
       })
       if (!written) return conflict(STALE, 'VERSION_CONFLICT')
       changed(member.companyId, row.id)
-      const still = records.byIds([row.id]).find(r => recordReader(member, handle.scopes.listWithRules()).record(r))
+      const still = records.byIds([row.id]).find(r => recordReader(member, handle.scopes.listWithRules(), deps.concerned).record(r))
       return ok({ record: still ? summaryOf(records, row.id) : null, entry, removed: removed.users, removedSets: removed.sets })
     },
 

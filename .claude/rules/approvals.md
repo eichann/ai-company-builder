@@ -4,6 +4,7 @@ paths:
   - "shared/core/fixed-content.ts"
   - "shared/types/approvals.ts"
   - "server/src/services/approvals.ts"
+  - "server/src/services/approval-access.ts"
   - "server/src/services/fixed-payloads.ts"
   - "server/src/routes/approvals.ts"
   - "server/src/ports/fixed-payloads.ts"
@@ -112,8 +113,11 @@ GET  /api/records-ai/approvals, /api/records-ai/approvals/:approvalId  record to
   **and** the source of a create of a record (its basis meeting) — exactly the people a merged
   request is told of, so the card of the request they were merged into opens; acting on it (approve,
   send back, withdraw, 「同じ」) and the list stay as before. Anyone else, and another
-  company's id, gets the same 404 `APPROVAL_NOT_FOUND` as a request that does not exist.
-- The view: operation label, the record's title, each field before → after (the type's labels and
+  company's id, gets the same 404 `APPROVAL_NOT_FOUND` as a request that does not exist. **The one copy of this rule** is
+  `services/approval-access.ts` (`involves`, `standing`); every other road to a record asks it too through
+  `recordReader`'s `ConcernedReading` (`records.md` "Records read by the people they concern"; review 2026-12-13 #1).
+- The view: operation label, the record's title, each field before → after (**only while the viewer reads the record
+  now**: a request about a record that became unreadable after it was made shows `changes: []`, review #8) (the type's labels and
   `option_labels`, numbers with their % change), the basis (minutes quote; the minutes' title only
   when the viewer may read it), **precedents**, **materials**, the proposed reason, approver and
   rule, `hash` + `version`, `viewerMayApprove`, `viewerIsRequester`, the outcome (who, when, the
@@ -126,7 +130,7 @@ GET  /api/records-ai/approvals, /api/records-ai/approvals/:approvalId  record to
   under 「似ているお願い（まだ承認待ちのもの）」.
 - **Precedents** (design N8, §3-8): earlier approved / sent-back requests of the same company and
   operation sharing a field, whose folder is in the same department; each must be readable by the
-  viewer, and so must the record it was about (its fixed payload's `record`, whatever its type) —
+  viewer **by the rule above** (its people, not only its folder: review #2), and so must the record it was about (its fixed payload's `record`, whatever its type) —
   **the count too** (an unreadable one is neither shown
   nor counted). Newest 5: date, before → after, outcome, reason, and the record's value now.
 - **Materials**: the record at the version the request was made on, the meeting (kind `meeting`) — re-checked for

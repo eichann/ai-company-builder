@@ -18,11 +18,13 @@ import type { CompanyDataSource } from '../ports/company-data'
 import type { RecordAccessRow, RecordRepository } from '../ports/records'
 import type { Member } from './access'
 import { ok, refuse, type Outcome } from './outcome'
-import { linkAllowed, recordReader, type RecordReader } from './record-access'
+import { linkAllowed, recordReader, type RecordReader, type ConcernedReading } from './record-access'
 import { currentTypes, type CurrentType } from './record-index'
 import { MAX_CANDIDATES, neighbours, RECORDS_DISABLED, recordSummaries } from './records'
 
 export interface RecordFindDeps {
+  /** Who reads an approval request or a draft (record-access.ts `CONCERNED_TYPES`); without it nobody does here. */
+  concerned?: ConcernedReading
   companyData: CompanyDataSource
 }
 
@@ -132,7 +134,7 @@ export function createRecordFind(deps: RecordFindDeps) {
     if (!records.settings().enabled) return null
     return {
       records,
-      reader: recordReader(member, handle.scopes.listWithRules()),
+      reader: recordReader(member, handle.scopes.listWithRules(), deps.concerned),
       defs: currentTypes(records),
       old: new Set(handle.plugins.oldConnectionRecordIds()),
     }

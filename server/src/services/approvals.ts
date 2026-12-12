@@ -32,17 +32,16 @@
  * Anyone else gets the same 404 as a request that does not exist.
  */
 import {
-  APPROVER_LABELS, SKILL_PLACED_ACTION, SKILL_SHARE_OPERATION, approvalPayloadCanonical, skillShareDestination, skillSharePayload, skillShareText, approvalReasonProblem, isSkillSharePayload, mayApprove, skillShareApproverRule,
+  APPROVER_LABELS, SKILL_PLACED_ACTION, SKILL_SHARE_OPERATION, approvalPayloadCanonical, skillShareDestination, skillSharePayload, skillShareText, approvalReasonProblem, isSkillSharePayload, skillShareApproverRule,
   type ApprovalPayload, type ApproverSpec, type PluginApprovalPayload, type SkillShareApprovalPayload,
 } from '../../shared/core/approvals'
 import { MEETING_TYPE } from '../../shared/core/minutes'
 import { isSameOrAncestorPath } from '../../shared/core/paths'
-import { FULL_ACCESS_ROLES } from '../../shared/core/permissions'
 import { externalToAcb } from '../../shared/core/plugins'
 import type { LedgerValue } from '../../shared/core/record-ledger'
 import type { FieldDef, TypeDefinition } from '../../shared/core/record-types'
 import { newRecordId, RECORD_ID_RE } from '../../shared/core/records'
-import { resolveSource, sourceKey, type Source } from '../../shared/core/source-slots'
+import { sourceKey, type Source } from '../../shared/core/source-slots'
 import type {
   ApprovalFieldView, ApprovalListItem, ApprovalMaterial, ApprovalPrecedent, ApprovalRequested, ApprovalState, ApprovalView, MySkillAsk, SameAsResult, SimilarRecords, SimilarRequest,
   SkillShareFiles,
@@ -59,7 +58,8 @@ import type { Member } from './access'
 import type { FixedPayloadService } from './fixed-payloads'
 import { ok, refuse, type Outcome, type Refusal } from './outcome'
 import type { ActivePlugin } from './plugins'
-import { recordReader } from './record-access'
+import { BY_PLACE, recordReader } from './record-access'
+import { concernedReadingOf, createApprovalAccess, createSourceOf, roleOfSpec, type ApprovalAccess, type ApprovalFacts, type ApprovalRoleHolders } from './approval-access'
 import { audienceOfSources, type ActorInput, type ServiceRecordWriter, type ServiceWriteFailed } from './record-engine'
 import { currentTypes, ensureCoreTypes } from './record-index'
 import { RECORDS_DISABLED } from './records'
@@ -132,20 +132,14 @@ export interface ApprovalDeps {
   slots?: SourceSlots
   /** A member's display name (「すでに〇〇さんがお願いを出しています」); none → 「ほかの人」. */
   memberName?: (companyId: string, userId: string) => string | null
+  /** Who reads a request (services/approval-access.ts; default: built over these deps). Composition shares one with every other road. */
+  access?: ApprovalAccess
 }
 
-interface Loaded {
+interface Loaded extends ApprovalFacts {
   row: RecordRow
   state: ApprovalState
   version: number
-  fields: Record<string, LedgerValue>
-  /** `role:<name>` for `approver_rule: role` (approval version 5, plan C3). */
-  rule: ApproverSpec
-  /** The business plugin whose operation it is (from `operation`: `<plugin>.<operation>`). */
-  pluginId: string
-  /** The まとまり of the work (its `bundle` link), for a role's override. */
-  bundle: string | null
-  requestedBy: string
   /** The record the operation is on (from the fixed payload; null for a create). */
   about: string | null
   /** The meeting it came from (its `meeting` link). */
@@ -172,34 +166,17 @@ export function changePercent(before: PluginFieldValue, after: PluginFieldValue)
 }
 
 /** Who holds a business role (plan C3; services/plugin-roles.ts), bound by the plugins lane. */
-export interface ApprovalRoleHolders {
-  holders(companyId: string, pluginId: string, role: string, bundleId: string | null): string[]
-  label(companyId: string, pluginId: string, role: string): string | null
-}
-
-const roleOfSpec = (s: ApproverSpec): string | null => (s.startsWith('role:') ? s.slice('role:'.length) : null)
-
-/**
- * The source of a create of a record (plugins.md "Creates": `create_deal`) — its meeting (the
- * basis), by the one order of `shared/core/source-slots.ts` — or null: an update, or a create
- * from nothing, has none (each request stands alone, as before).
- */
-export function createSourceOf(payload: PluginApprovalPayload): Source | null {
-  if (!payload.create || payload.record !== null) return null
-  return resolveSource({ meeting: payload.basis?.meetingId ?? null })
-}
+export type { ApprovalRoleHolders } from './approval-access'
+export { createSourceOf } from './approval-access'
 
 export function createApprovalService(deps: ApprovalDeps) {
   const { companyData, writer, fixed, operations } = deps
   const slots = deps.slots ?? createSourceSlots({ companyData })
-  /** Business roles' holders, bound once by composition/plugins.ts (`useRoles`); none until then (a role then falls back to owners / admins). */
-  let roles: ApprovalRoleHolders | null = null
+  const access = deps.access ?? createApprovalAccess({ companyData, fixed, managedFolders: deps.managedFolders, actsFor: deps.actsFor })
+  /** Every reader of other records here also reads approval requests by the one rule (precedents, similar requests). */
+  const concerned = concernedReadingOf(companyData, access)
   /** Bound once by composition (`useMeetingLink`); without it 「同じ」 never links the meeting. */
   let meetingLink: MeetingBundleLink | null = null
-  const holdsRole = (companyId: string, a: Pick<Loaded, 'rule' | 'pluginId' | 'bundle'>, userId: string): boolean => {
-    const role = roleOfSpec(a.rule)
-    return role !== null && roles !== null && roles.holders(companyId, a.pluginId, role, a.bundle).includes(userId)
-  }
   const locks = new Map<string, Promise<unknown>>()
 
   /** One approve / send back / withdraw of a request at a time inside this server. */
@@ -218,42 +195,13 @@ export function createApprovalService(deps: ApprovalDeps) {
     return hits[0] ? { id: hits[0].id, folder: hits[0].folder } : null
   }
 
-  const managesFolder = (companyId: string, userId: string, folder: string | null) =>
-    folder !== null && folder !== '' && deps.managedFolders(companyId, userId).some(f => isSameOrAncestorPath(f, folder.normalize('NFC')))
-
   function canReadPlace(companyId: string, handle: CompanyData, userId: string, row: RecordAccessRow): boolean {
     const role = deps.roleOf(companyId, userId)
-    return role !== null && recordReader({ companyId, userId, role }, handle.scopes.listWithRules()).record(row)
+    return role !== null && recordReader({ companyId, userId, role }, handle.scopes.listWithRules(), BY_PLACE).record(row)
   }
 
-  /**
-   * Whether `member` qualifies to approve this request, by the server's own
-   * data — themselves, or as the delegate of an absent member who would
-   * (records.md "Absence and the delegate"; `actsFor` is the one resolution
-   * point): the absentee's request (`self`), their department (`dept_manager`)
-   * or a request asked of them; never the absentee's admin role. `onBehalfOf`
-   * names that absentee (the ledger's 「代わりに承認（本来は X）」).
-   */
-  function standing(member: Member, a: Loaded): { ok: boolean; onBehalfOf: string | null } {
-    const own = mayApprove(a.rule, {
-      isRequester: a.requestedBy === member.userId,
-      isDeptManager: managesFolder(member.companyId, member.userId, a.row.folder),
-      isAdmin: FULL_ACCESS_ROLES.has(member.role),
-      holdsRole: holdsRole(member.companyId, a, member.userId),
-    })
-    if (own) return { ok: true, onBehalfOf: null }
-    for (const absentee of deps.actsFor?.(member.companyId, member.userId) ?? []) {
-      const asThem = a.fields.assignee === absentee || mayApprove(a.rule, {
-        isRequester: a.requestedBy === absentee,
-        isDeptManager: managesFolder(member.companyId, absentee, a.row.folder),
-        isAdmin: false,
-        // A delegate stands in for an absent role holder too (plan C3).
-        holdsRole: holdsRole(member.companyId, a, absentee),
-      })
-      if (asThem) return { ok: true, onBehalfOf: absentee }
-    }
-    return { ok: false, onBehalfOf: null }
-  }
+  /** Whether `member` qualifies to approve this request (themselves or as an absentee's delegate: approval-access.ts). */
+  const standing = (member: Member, a: Loaded): { ok: boolean; onBehalfOf: string | null } => access.standing(member, a)
   const qualifies = (member: Member, a: Loaded): boolean => standing(member, a).ok
 
   /** Whether the caller's app can show this request's card (a Skill asked to be shared: only an app that says so). */
@@ -269,18 +217,11 @@ export function createApprovalService(deps: ApprovalDeps) {
 
   function parse(companyId: string, handle: CompanyData, row: RecordRow): Loaded | null {
     const s = handle.records.states([row.id])[0]
-    if (!s) return null
-    let fields: Record<string, LedgerValue> = {}
-    try { fields = JSON.parse(s.fields) as Record<string, LedgerValue> } catch { return null }
+    const facts = s ? access.factsOf(handle, row) : null
+    if (!s || !facts) return null
     const links = handle.records.linksFrom([row.id])
-    // Version 5 (plan C3): `role` + `approver_role`; anything unreadable is the strictest (admin).
-    const roleName = fields.approver_rule === 'role' ? str(fields.approver_role) : null
-    const rule: ApproverSpec = roleName ? `role:${roleName}` : (['self', 'dept_manager', 'admin'] as const).find(r => r === fields.approver_rule) ?? 'admin'
-    const operation = str(fields.operation) ?? ''
     return {
-      row, state: s.state as ApprovalState, version: s.version, fields, rule, requestedBy: str(fields.requested_by) ?? '',
-      pluginId: operation.includes('.') ? operation.slice(0, operation.indexOf('.')) : '',
-      bundle: links.find(l => l.name === 'bundle')?.targetId ?? null,
+      ...facts, row, state: s.state as ApprovalState, version: s.version,
       // The record is the payload's (the `bundle` link holds it only when it is a まとまり).
       about: pluginPayloadOf(companyId, row.id)?.payload.record?.id ?? null,
       meeting: links.find(l => l.name === 'meeting')?.targetId ?? null,
@@ -298,15 +239,10 @@ export function createApprovalService(deps: ApprovalDeps) {
     if (typeof id !== 'string' || !RECORD_ID_RE.test(id)) return null
     const row = handle.records.byIds([id])[0]
     if (!row || row.type !== TYPE || row.removedAt !== null) return null
-    if (!recordReader(member, handle.scopes.listWithRules()).record(row)) return null
+    // The place first, then the request's people — the one rule every road asks (approval-access.ts).
+    if (!recordReader(member, handle.scopes.listWithRules(), BY_PLACE).record(row)) return null
     const a = parse(member.companyId, handle, row)
-    if (!a) return null
-    const involved = a.requestedBy === member.userId || a.fields.assignee === member.userId || FULL_ACCESS_ROLES.has(member.role) || qualifies(member, a)
-    if (involved) return a
-    if (!reading) return null
-    const fp = pluginPayloadOf(member.companyId, row.id)
-    const source = fp ? createSourceOf(fp.payload) : null
-    return source && slots.readsSource(member, source) ? a : null
+    return a && access.involves(member, handle, row.id, a, reading) ? a : null
   }
 
   /**
@@ -401,7 +337,8 @@ export function createApprovalService(deps: ApprovalDeps) {
   function precedents(viewer: Member, handle: CompanyData, a: Loaded, payload: PluginApprovalPayload, def: TypeDefinition | null): ApprovalView['precedents'] {
     const dept = departmentOf(handle, a.row.folder)
     if (!dept) return { total: 0, items: [] }
-    const reader = recordReader(viewer, handle.scopes.listWithRules())
+    // Each earlier request by the one rule of who reads it (its people, not only its folder: review #2) — counts too.
+    const reader = recordReader(viewer, handle.scopes.listWithRules(), concerned)
     const op = str(a.fields.operation)
     if (!op) return { total: 0, items: [] }
     const mine = new Set(payload.changes.map(c => c.field))
@@ -492,7 +429,10 @@ export function createApprovalService(deps: ApprovalDeps) {
       systemLabel: plugin?.manifest.label ?? payload.plugin.id,
       recordId: aboutRow && reader.record(aboutRow) ? aboutRow.id : null,
       recordTitle: aboutRow && reader.record(aboutRow) ? aboutRow.title : null,
-      changes: fieldViews(payload, def), create, similar, similarRequests: requests,
+      // The values came from the record: shown only while the viewer reads it now (review #8) — a request about a
+      // record that went private after it was made shows what changes for none of them.
+      changes: !payload.record || (aboutRow && aboutRow.removedAt === null && reader.record(aboutRow)) ? fieldViews(payload, def) : [],
+      create, similar, similarRequests: requests,
       basis: {
         meetingId: meetingRow && reader.record(meetingRow) ? meetingRow.id : null,
         meetingTitle: meetingRow && reader.record(meetingRow) ? meetingRow.title : null,
@@ -568,7 +508,7 @@ export function createApprovalService(deps: ApprovalDeps) {
   function ruleView(companyId: string, a: Pick<Loaded, 'rule' | 'pluginId'>): Pick<ApprovalView, 'approverRule' | 'approverRole' | 'approverRuleLabel'> {
     const role = roleOfSpec(a.rule)
     if (role === null) return { approverRule: a.rule as Exclude<ApproverSpec, `role:${string}`>, approverRole: null, approverRuleLabel: APPROVER_LABELS[a.rule as Exclude<ApproverSpec, `role:${string}`>] }
-    return { approverRule: 'role', approverRole: role, approverRuleLabel: roles?.label(companyId, a.pluginId, role) ?? '役割' }
+    return { approverRule: 'role', approverRole: role, approverRuleLabel: access.roles()?.label(companyId, a.pluginId, role) ?? '役割' }
   }
 
   /**
@@ -582,6 +522,7 @@ export function createApprovalService(deps: ApprovalDeps) {
     if (rule === 'self') return member.userId
     const reads = (userId: string) => canReadPlace(member.companyId, handle, userId, place)
     const role = roleOfSpec(rule)
+    const roles = access.roles()
     if (role !== null && roles !== null) {
       const first = [...roles.holders(member.companyId, work.pluginId, role, work.bundle)].sort().find(reads)
       if (first) return first
@@ -615,7 +556,7 @@ export function createApprovalService(deps: ApprovalDeps) {
 
   const service = {
     /** Bound once by the plugins lane (composition/plugins.ts): who holds a business role (plan C3). */
-    useRoles(r: ApprovalRoleHolders): void { roles = r },
+    useRoles(r: ApprovalRoleHolders): void { access.useRoles(r) },
     /** Bound once by composition: choosing a meeting's まとまり (minutes.ts `linkBundle`). */
     useMeetingLink(f: MeetingBundleLink): void { meetingLink = f },
 

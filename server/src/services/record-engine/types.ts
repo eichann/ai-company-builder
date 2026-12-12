@@ -1,3 +1,4 @@
+import type { ConcernedReading } from '../record-access'
 import type { LedgerEntry, LedgerValue, LedgerVia } from '../../../shared/core/record-ledger'
 import type { OwnAiMakes } from '../own-ai-makes'
 import type { ActionVia } from '../../../shared/core/record-types'
@@ -25,6 +26,8 @@ export interface RoleHolders {
 
 export interface RecordEngineDeps {
   companyData: CompanyDataSource
+  /** Who reads an approval request or a draft (record-access.ts `CONCERNED_TYPES`); without it nobody does through the engine. */
+  concerned?: ConcernedReading
   transactions: Transactions
   clock: Clock
   ids: IdGenerator

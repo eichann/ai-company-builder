@@ -26,6 +26,7 @@ import type { Member } from '../../src/services/access'
 import { defaultTaskSettings } from '../../../shared/core/task-settings'
 import { AI_ASKED_PER_TURN } from '../../../shared/core/record-types'
 import type { IncomingMessage } from '../../../shared/types/inbox'
+import { concernedOver } from '../helpers/concerned'
 
 const TS = '2026-11-02T00:00:00.000Z'
 const ROLES: Record<string, string> = { 'u-owner': 'owner', 'u-admin': 'admin' }
@@ -133,6 +134,7 @@ beforeEach(() => {
     enabled: co => !inboxOff.has(co),
   })
   engine = createRecordEngine({
+    concerned: concernedOver(source),
     companyData: source, transactions: sqliteTransactions(conn), clock, ids,
     files: { appendHistoryLine: async () => true, fileAtCommit: async () => true },
     managedFolders: () => [], isMember: (co, u) => roleOf(co, u) !== null, roleOf, notify: () => {},
@@ -140,7 +142,7 @@ beforeEach(() => {
     aiAskedOn: (_co, u) => askedOn.has(u),
     featureOff: (co, type) => inboxOff.has(co) && (type === 'interaction' || type === 'reply_request'),
   })
-  contacts = createContactThreads({ companyData: source, engine })
+  contacts = createContactThreads({ companyData: source, engine, concerned: concernedOver(source) })
   company('a')
   company('b')
 })

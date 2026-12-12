@@ -10,6 +10,7 @@ paths:
   - "server/src/services/records.ts"
   - "server/src/services/record-index.ts"
   - "server/src/services/record-access.ts"
+  - "server/src/services/approval-access.ts"
   - "server/src/services/record-engine.ts"
   - "server/src/services/record-engine/**"
   - "server/src/services/decisions.ts"
@@ -1224,6 +1225,31 @@ GET     /records/item/:recordId    any member: the record + its readable links (
   static `/records/settings` etc. made Hono fall back from RegExpRouter to TrieRouter, under which
   `/api/auth/**` stopped matching (the permission matrix's auth rows caught it).
 
+### Records read by the people they concern (security review 2026-12-13 #1, #7)
+
+Two types are read by their people, not by everyone at their place: an **approval request** (its requester, the
+person asked, whoever qualifies to approve it — themselves or as an absentee's delegate —, owners / admins; for a create
+of a record also whoever reads its source: `approvals.md` "Reading") and an **outbound draft** (its author alone while
+`draft` or `discarded`; once its send started or ended it is read at its place, as 「すでに〇〇さんが送りました」 needs).
+Their own APIs always asked that; every other road only asked the place, so a colleague's AI found other people's
+requests (a Skill's name, who asked whom, the state) and draft subjects through `POST /records-ai/query`.
+
+- **One rule, at the candidate stage**: `recordReader(member, scopes, concerned)` (`services/record-access.ts`,
+  `CONCERNED_TYPES`) asks `ConcernedReading` for those types after the place; composition builds it once
+  (`services/approval-access.ts` `createApprovalAccess` + `concernedReadingOf`, the approval service uses the same
+  object) and hands it to every reading service: records (search, counts, a record, the hub, history, back links),
+  the engine, record-find, 決めること, notices and the push signal, 見られる人, 気づき, the contact card, the inbox,
+  decisions' links, ai-runs. **Without it a record of such a type is unreadable** (a road that forgets it shows too
+  little, never too much).
+- `BY_PLACE` (the third argument) is for questions about a place only — whether a person named on a record can read
+  where it is (the service writer, `canRead`, `bundle-place`), whether an approver reads a request's folder, the
+  claims `source-slots.ts` `heldBy` reads (an approval with a source is read by its folder's and source's readers
+  anyway; a send is a draft whose send started) — never for an answer that shows a record.
+- Tests: `approvals.test.ts` 「every other road to a record」 (the AI's query and its count, the item, its history, a
+  person's query and item, the deal's back links; precedents; values of an unreadable record), `outbound-mail.test.ts`
+  (a colleague finds no draft, then finds the sent mail), `insights-service.test.ts` (another author's draft is no
+  nudge draft) — each mutation-checked.
+
 ### Owner-only records (「持ち主だけ」, owner decision 2026-11-01)
 
 Who sees a record: **an owner** in `records.personal_owner` → that member only; **a folder** mark
@@ -2224,6 +2250,11 @@ POST /ai-runs/:runId/operations/:key/reconcile   { done }
   authority it runs under, and which procedure the claim runs ("Which procedure", below; the
   older self-reported `pluginVersion` / `stepsVersion` are still accepted and shown, nothing sends
   them).
+- **Shown only while the record is read** (security review 2026-12-13 #11): `GET /ai-runs` leaves out, and
+  `GET /ai-runs/:runId` answers the missing run's 404 for, a record's run whose record its member no longer reads
+  (`shownTo`: the record, its consultation and its operations); an operation's target that is a record (`approval`,
+  `outbound`, `record`) is shown only while they read it (`ref: null` otherwise). Renew / finish / reconcile keep
+  working on the member's own run. Test: `ai-runs.test.ts` 「a run whose record its member no longer reads」.
 - **Fencing**: `POST /me/record-tokens { …, run: { id, generation } }` binds the AI's token to
   the run (only the member's own run, claimed now at that generation for that consultation, else
   409 `RUN_SUPERSEDED`). `recordAiTokens.authenticate` refuses every call of a bound token once

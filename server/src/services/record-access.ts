@@ -78,13 +78,33 @@ export function audienceUserIds(audience: RecordAudience | null | undefined): st
   return [...new Set((audience?.subjects ?? []).flatMap(s => (s.type === 'user' ? [s.id] : [...(s.memberIds ?? [])])))]
 }
 
+/**
+ * Types whose records are read by the people they concern, not by everyone at their place (records.md "Records
+ * read by the people they concern", security review 2026-12-13 #1): an approval request (its requester, approver,
+ * whoever qualifies…: `services/approval-access.ts`) and an outbound draft (its author). Their own API always asked
+ * that; every other road (search, counts, a record, the hub, history, back links, 決めること, notices, the AI's
+ * tools) only asked the place. Now `recordReader` asks it too, **at the candidate stage**: without the rule a record
+ * of such a type is one that does not exist (`recordReader`'s third argument).
+ */
+export const CONCERNED_TYPES: ReadonlySet<string> = new Set(['approval', 'outbound_message'])
+
+/** Whether the member is among the people a record of a `CONCERNED_TYPES` type concerns (asked only after its place). */
+export type ConcernedReading = (member: Member) => (row: RecordAccessRow) => boolean
+
+/**
+ * `recordReader`'s third argument for the few checks that ask about a **place** and nothing else — who may be handed
+ * work at a place, whether an approver reads a request's folder — and for the concerned types' own services, which
+ * ask the people afterwards. Never for an answer that shows a record.
+ */
+export const BY_PLACE = 'by-place' as const
+
 export interface RecordReader {
   record(row: RecordAccessRow): boolean
   /** A file of the company folder (a file link's target). */
   file(path: string): boolean
 }
 
-export function recordReader(member: Member, scopes: ScopeWithRules[]): RecordReader {
+export function recordReader(member: Member, scopes: ScopeWithRules[], concerned?: ConcernedReading | typeof BY_PLACE): RecordReader {
   const perms: PermissionRepository = { getMemberRole: () => member.role, listScopes: () => scopes }
   const byId = new Map(scopes.map(s => [s.id, s]))
   const readable = (path: string) => resolveAccess(member.companyId, member.userId, path, perms).read
@@ -111,8 +131,10 @@ export function recordReader(member: Member, scopes: ScopeWithRules[]): RecordRe
     if (findPrivateScope(scopes, r.path)) return false
     return readable(r.path)
   }
+  // Without the rule, a record of a concerned type is unreadable: a road that forgets it shows nothing too much.
+  const concerns = concerned === BY_PLACE ? null : concerned ? concerned(member) : () => false
   return {
-    record: r => inAudience(r.audience, member) && byPlace(r),
+    record: r => inAudience(r.audience, member) && byPlace(r) && (concerns === null || !CONCERNED_TYPES.has(r.type) || concerns(r)),
     file,
   }
 }
@@ -125,9 +147,10 @@ export function recordReader(member: Member, scopes: ScopeWithRules[]): RecordRe
  */
 export function recordReaders(
   companyId: string, row: RecordAccessRow, members: Array<{ userId: string; role: string }>, scopes: ScopeWithRules[],
+  concerned?: ConcernedReading | typeof BY_PLACE,
 ): string[] {
-  // With an audience: asked one by one (owner-only and members-only keep their own rule there too).
-  if (row.audience) return members.filter(m => recordReader({ companyId, userId: m.userId, role: m.role }, scopes).record(row)).map(m => m.userId)
+  // With an audience or of a concerned type: asked one by one (owner-only and members-only keep their own rule there too).
+  if (row.audience || CONCERNED_TYPES.has(row.type)) return members.filter(m => recordReader({ companyId, userId: m.userId, role: m.role }, scopes, concerned).record(row)).map(m => m.userId)
   if (row.personalOwner !== null) return members.some(m => m.userId === row.personalOwner) ? [row.personalOwner] : []
   if (row.members != null) return members.filter(m => onList(row, m.userId)).map(m => m.userId)
   return members.filter(m => recordReader({ companyId, userId: m.userId, role: m.role }, scopes).record(row)).map(m => m.userId)

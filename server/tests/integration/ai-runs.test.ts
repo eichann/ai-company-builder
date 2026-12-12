@@ -123,6 +123,29 @@ describe('claiming a record’s AI step', () => {
   })
 })
 
+describe('a run whose record its member no longer reads (security review 2026-12-13 #11)', () => {
+  it('is in neither the list nor the detail: no record, consultation or operation target is answered', async () => {
+    const id = await preparingTask('読めなくなる下ごしらえ')
+    const made = await claim('u-bob', id, 'device-hide')
+    expect(made.status).toBe(201)
+    const runId = made.body.data.run.id as string
+    expect((await session('u-bob', 'GET', '/ai-runs')).body.data.runs.map((r: Json) => r.id)).toContain(runId)
+    expect((await session('u-bob', 'GET', `/ai-runs/${runId}`)).status).toBe(200)
+    // The task becomes someone else's own (持ち主だけ): bob reads it no more.
+    db.prepare('UPDATE records SET personal_owner = ? WHERE company_id = ? AND id = ?').run('u-carol', CO, id)
+    try {
+      const list = await session('u-bob', 'GET', '/ai-runs')
+      expect(list.status).toBe(200)
+      expect(JSON.stringify(list.body)).not.toContain(runId)
+      expect(JSON.stringify(list.body)).not.toContain(id)
+      const missing = await session('u-bob', 'GET', '/ai-runs/run-does-not-exist')
+      expect(await session('u-bob', 'GET', `/ai-runs/${runId}`)).toEqual(missing)
+    } finally {
+      db.prepare('UPDATE records SET personal_owner = NULL WHERE company_id = ? AND id = ?').run(CO, id)
+    }
+  })
+})
+
 describe('one run per record', () => {
   it('a live claim of one step refuses another step of the same record, naming neither; once that claim expired, the other step may run', async () => {
     const id = await preparingTask('ひとつの記録に二つの手順')

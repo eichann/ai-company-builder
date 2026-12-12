@@ -329,6 +329,13 @@ describe('outbound mail', () => {
     expect(stateOf(draft.id)).toEqual(before)
     expect(db.prepare('SELECT COUNT(*) AS n FROM outbound_typed_recipients').get().n).toBe(0)
     expect(sentCount()).toBe(0)
+    // Nor on any other road while it is a draft (security review 2026-12-13 #7): its subject is the author's alone.
+    const theirs = await person('m-tanaka', 'POST', '/records/query', { type: 'outbound_message' })
+    expect(theirs.status).toBe(200)
+    expect(JSON.stringify(theirs.body)).not.toContain(draft.id)
+    expect(JSON.stringify(theirs.body)).not.toContain('本日はありがとうございました')
+    expect((await person('m-tanaka', 'GET', `/records/item/${draft.id}`)).status).toBe(404)
+    expect(JSON.stringify((await person('m-sato', 'POST', '/records/query', { type: 'outbound_message' })).body)).toContain(draft.id)
   })
 
   it('no header injection: a subject with a line break or a typed address with another header is refused', async () => {
@@ -408,6 +415,8 @@ describe('outbound mail', () => {
     const customer = db.prepare("SELECT target_id FROM record_links WHERE company_id = ? AND source_id = ? AND name = 'customer'").get(CO, bundleId) as Json | undefined
     const counterpart = db.prepare("SELECT target_id FROM record_links WHERE company_id = ? AND source_id = ? AND name = 'counterpart'").get(CO, interaction.id) as Json | undefined
     expect(counterpart?.target_id ?? null).toBe(customer?.target_id ?? null)
+    // Sent, it is read at its place again (「すでに〇〇さんが送りました」 opens it for a colleague).
+    expect(JSON.stringify((await person('m-tanaka', 'POST', '/records/query', { type: 'outbound_message' })).body)).toContain(draft.id)
     // Never twice.
     const again = await person('m-sato', 'POST', `/outbound/${draft.id}/send`, { hash: now.hash })
     expect([again.status, again.body.code]).toEqual([409, 'NOT_DRAFT'])
