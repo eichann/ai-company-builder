@@ -1,7 +1,6 @@
 // The destination frame's sizes (UX stage 5, plan 4): a fixed destination strip, then the chosen
-// destination's list column, the middle (the open tabs) and the consultation on the right. No bottom
-// panel. Saved per company under its own key, `frameLayout:<company id>`, never the classic frame's
-// `layout:<company id>`: switching back shows the classic layout as the member left it.
+// destination's list column, the middle (the open tabs) and the consultation on the right. Saved per
+// company under `frameLayout:<company id>`; an older `layout:<company id>` is never read.
 // The size rules are layoutTree.ts's, applied to the window minus the strip.
 import { DEFAULT_LAYOUT, PANE_LIMITS, spareWidth, withPaneSize, type LayoutStorage, type PaneView, type WorkspaceLayout } from './layoutTree'
 import { clampWidth } from './panelResize'

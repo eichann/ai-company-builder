@@ -63,8 +63,8 @@ test('a department not downloaded on this computer shows the download prompt ove
   await expect(overlay(page)).toBeVisible()
   await expect(page.getByText('この部署のファイルはまだダウンロードされていません。')).toBeVisible()
   // Underneath: hidden from assistive tech, but not unmounted.
-  await expect(leftTab(page, 'ファイル')).toHaveCount(0)
-  await expect(page.locator('[aria-hidden="true"]').getByRole('button', { name: 'ファイル', exact: true, includeHidden: true })).toHaveCount(1)
+  await expect(page.locator('[data-tree-title]').filter({ visible: true })).toHaveCount(0)
+  await expect(page.locator('[aria-hidden="true"] [data-tree-title]')).toHaveCount(1)
   expect(await calls(page, 'listSkills')).not.toContainEqual(['開発部', false])
 
   await overlay(page).click()
@@ -106,7 +106,7 @@ test('read-only folders carry 閲覧のみ in the tree and above an open file', 
   })
   expect(await fit()).toEqual({ lines: 1, apart: true })
   // At the column's narrowest (Home on the divider) too.
-  await page.getByRole('separator', { name: 'ファイルツリーとエディタの境目' }).press('Home')
+  await page.getByRole('separator', { name: '一覧と中身の境目' }).press('Home')
   expect(await fit()).toEqual({ lines: 1, apart: true })
   await page.getByRole('button', { name: '備品.md' }).click()
   await expect(page.getByText('このフォルダは閲覧のみです。変更しても共有されず、同期すると元に戻ります（変更は［バックアップ履歴］に保存されます）。')).toBeVisible()
@@ -327,7 +327,7 @@ test('the title bar has no sign-out, theme or language button: they are in あ�
   await me.focus()
   await page.keyboard.press('Enter')
   const menu = page.getByRole('menu', { name: 'あなたのメニュー' })
-  await expect(menu.getByRole('menuitem')).toHaveText(['設定', 'バックアップ履歴', '画面をいつもの形に戻す', /表示/, /言語/, '新しい画面の形にする', 'ログアウト'])
+  await expect(menu.getByRole('menuitem')).toHaveText(['設定', 'バックアップ履歴', '画面をいつもの形に戻す', /表示/, /言語/, 'ログアウト'])
   await expect(menu.getByRole('menuitem', { name: '設定' })).toBeFocused()
   // A switch keeps the menu open and the focus where it was (a re-render does not jump back to 設定).
   for (let i = 0; i < 3; i++) await page.keyboard.press('ArrowDown')

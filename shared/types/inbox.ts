@@ -152,6 +152,8 @@ export interface InboxJudgementResult {
   taskId?: string | null
   /** reply: the member had already answered in the thread, so no 返事のお願い was made. */
   alreadyReplied?: true
+  /** reply: the member turned 返事のお願い off, so none was made (for the AI). */
+  note?: string
 }
 
 /**

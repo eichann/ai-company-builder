@@ -156,8 +156,7 @@ export const COMMANDS = defineCommands([
     args: z.object({ recordId: z.string().regex(/^[a-z][a-z0-9_]{0,39}-[0-9a-z]{6,32}$/) }),
   },
   {
-    // Shows one of the inbox's cards (a mail draft to check, an approval, a 「連絡」) where the inbox shows its cards: beside its
-    // list (classic) or as the middle's one card tab (destination frame). Only a view: every press is the card's own (気づき D5).
+    // Shows one of the inbox's cards (a mail draft to check, an approval, a 「連絡」) as the middle's one card tab. Only a view: every press is the card's own (気づき D5).
     id: 'card.open', title: '受け箱のカードを開く', class: 'view',
     args: z.object({
       kind: z.enum(['mail', 'approval', 'contact']).describe('Which card: a mail draft, an approval request, a 連絡'),
@@ -205,7 +204,7 @@ export const COMMANDS = defineCommands([
   },
   {
     // ⌘J as in VS Code: no editor or composer of the app binds it (CodeMirror has no Mod-j). Does nothing
-    // while no feature gives the bottom panel content (BottomPanel.tsx).
+    // while there is no inbox (it chooses 受け箱).
     id: 'layout.toggleBottom', title: '下のパネルを開く・閉じる', class: 'view',
     args: z.object({}), keybinding: { key: 'mod+j', area: 'app' },
   },

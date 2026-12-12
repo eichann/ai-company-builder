@@ -110,6 +110,9 @@ function seed(): GoogleSeed {
     { ev: ev('fakear-org13', '主催13', '2026-12-12', 'www-wwww-www', [S.member, S.colleague, GUEST]), day: '2026-12-12' },
     { ev: ev('fakear-org14', '主催14', '2026-12-13', 'xxx-xxxx-xxx', [S.member, S.colleague, GUEST]), day: '2026-12-13' },
     { ev: ev('fakear-org15', '主催15', '2026-12-14', 'yyy-yyyy-yyy', [S.member, S.colleague, GUEST]), day: '2026-12-14' },
+    { ev: ev('fakear-sw1', '設定1', '2026-12-15', 'zzz-aaaa-zzz', [S.member, S.colleague, GUEST]), day: '2026-12-15' },
+    { ev: ev('fakear-sw2', '設定2', '2026-12-16', 'zzz-bbbb-zzz', [S.member, GUEST]), day: '2026-12-16' },
+    { ev: ev('fakear-sw3', '設定3', '2026-12-16', 'zzz-cccc-zzz', [S.member, S.colleague, GUEST], { visibility: 'private' }), day: '2026-12-16' },
   ]
   return {
     ...base,
@@ -685,5 +688,48 @@ describe('the organiser first (owner decisions 2026-11-25)', () => {
     google.faults.reset()
     expect(fieldsOf(m).assignee).toBe('ar-sato')
     expect((await requests(m)).map(r => r.actor_id)).toEqual(['acb:clock'])
+  })
+})
+
+describe('a member\'s own 会議 (「使う記録」, tasks.md "Each member\'s record switches")', () => {
+  const set = (user: string, value: string) =>
+    expect(services.recordSwitches.setMine({ companyId: CO, userId: user, role: 'member' }, { switch: 'meetings', value }).ok).toBe(true)
+  const told = (user: string, id: string) => (db.prepare("SELECT COUNT(*) AS n FROM notifications WHERE company_id = ? AND user_id = ? AND record_id = ?").get(CO, user, id) as Json).n as number
+  const claim = (user: string, id: string) => call(user, 'POST', `${C()}/ai-run-claims`, { recordId: id, step: 'minutes-reading', deviceId: 'app-device-sw', conversationId: `conv-sw-${id}` })
+
+  it('off: found through the others only, still on its list, not told, not read for them — unless they press', async () => {
+    at('2026-12-15T09:00:00+09:00')
+    await setMode('ar-sato', 'outside')
+    await setMode('ar-tanaka', 'outside')
+    set('ar-sato', 'off')
+    at('2026-12-15T18:00:00+09:00')
+    // His own calendar finds nothing.
+    await check('ar-sato')
+    expect(idOf('設定1')).toBeUndefined()
+    await check('ar-tanaka')
+    const m = idOf('設定1')
+    expect((await call('ar-sato', 'GET', `${C()}/records/item/${m}`)).status).toBe(200)
+    // The organiser who reads nothing is not waited for.
+    expect(fieldsOf(m).assignee).toBe('ar-tanaka')
+    expect(told('ar-tanaka', m)).toBe(1)
+    expect(told('ar-sato', m)).toBe(0)
+    expect((await press('ar-sato', m)).status).toBe(200)
+    expect((await claim('ar-sato', m)).status).toBeLessThan(300)
+  })
+
+  it('裏で読む: read, not told; turned off before this PC starts: the clock\'s reading does not start; an event marked private is never recorded', async () => {
+    set('ar-sato', 'hidden')
+    set('ar-tanaka', 'off')
+    at('2026-12-16T18:00:00+09:00')
+    await poll()
+    // Sato marked 設定3 private.
+    expect(idOf('設定3')).toBeUndefined()
+    const m = idOf('設定2')
+    expect(fieldsOf(m).assignee).toBe('ar-sato')
+    expect(told('ar-sato', m)).toBe(0)
+    set('ar-sato', 'off')
+    expect((await claim('ar-sato', m)).status).toBe(409)
+    set('ar-sato', 'hidden')
+    expect((await claim('ar-sato', m)).status).toBeLessThan(300)
   })
 })

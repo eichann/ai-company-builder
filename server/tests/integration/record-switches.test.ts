@@ -24,6 +24,7 @@ vi.mock('../../src/lib/auth', async () => {
 import { db, initDatabase } from '../../src/db'
 import { app } from '../../src/app'
 import { sqliteCompanyData } from '../../src/adapters/sqlite/company-data'
+import { services } from '../../src/composition'
 import { ensureCoreTypes } from '../../src/services/record-index'
 
 const CO = 'rs-co'
@@ -84,5 +85,36 @@ describe('頼まれごと', () => {
     expect(asked.handed).toEqual({ total: 1 })
     expect((await call('rs-alice', 'GET', '/me/decide?include=handed')).data.items).toEqual([])
     expect((await call('rs-bob', 'GET', `/records/item/${id}`)).status).toBe(200)
+  })
+})
+
+describe('what the app and the member\'s own AI get', () => {
+  const alice = { companyId: CO, userId: 'rs-alice', role: 'member' }
+  const set = (which: string, value: string) => call('rs-alice', 'PUT', '/me/record-switches', { switch: which, value })
+  const types = () => services.records.types(alice) as { ok: true; value: { onlyWhenAsked?: string[] } }
+
+  it('the kinds the AI makes only when asked, and nothing new when none is off', async () => {
+    await set('tasks', 'on')
+    expect(types().value).not.toHaveProperty('onlyWhenAsked')
+    for (const which of ['decisions', 'meetings', 'messages']) await set(which, 'off')
+    expect(types().value.onlyWhenAsked).toEqual(['decisions'])
+  })
+
+  it('決めたこと off: their AI, by itself, records none; in a consultation it does', async () => {
+    db.pragma('foreign_keys = OFF')
+    sqliteCompanyData(db).forCompany(CO).aiRuns.insert({
+      id: 'rs-run', subject: { kind: 'record', id: 'task-none' }, step: 'minutes-reading', userId: 'rs-alice', state: 'running', generation: 1, deviceId: 'device-pc-0001', conversationId: 'conv-rs',
+      claimExpiresAt: TS, failureClass: null, failureCode: null, retryAt: null, attempts: 0, pluginVersion: null, stepsVersion: null, procedure: null, createdAt: TS, updatedAt: TS, closedAt: null,
+    })
+    db.pragma('foreign_keys = ON')
+    const record = async (runId: string | null) => {
+      const r = await services.decisions.record(alice, { kind: 'ai', source: 'claude-code', conversationId: 'conv-rs', runId }, { title: '値上げする', why: 'w', source: 's', folder: '営業部' })
+      return r.ok ? 'made' : (r.body as { code?: string }).code
+    }
+    await set('decisions', 'off')
+    expect(await record('rs-run')).toBe('RECORD_SWITCH_OFF')
+    expect(await record(null)).not.toBe('RECORD_SWITCH_OFF')
+    await set('decisions', 'on')
+    expect(await record('rs-run')).not.toBe('RECORD_SWITCH_OFF')
   })
 })

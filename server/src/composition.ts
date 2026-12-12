@@ -79,6 +79,9 @@ import { replyTarget } from '../shared/core/task-settings'
 import { resolveAccess } from '../shared/core/permissions'
 import { createWorkSwitches } from './services/work-switches'
 import { createRecordSwitches } from './services/record-switches'
+import { createRecordSwitchNotices } from './services/record-switch-notices'
+import { createOwnAiMakes } from './services/own-ai-makes'
+import type { RecordSwitch } from '../shared/core/record-switches'
 import { slackFeaturesOf } from './services/slack-client'
 
 import { createViewersService } from './services/viewers'
@@ -441,6 +444,10 @@ export function createServices(conn: Database.Database, brokerCipher: BrokerCiph
     changed: (companyId, userId) => userId === null ? readAgain(companyId)
       : push.notify(companyId, [userId], { kind: 'records', version: shared.ids.newToken().slice(0, 32) }),
   })
+  /** The member's own 「使う記録」 answer, as every service below gets it: does it run by itself. */
+  const recordRuns = (companyId: string, userId: string, which: RecordSwitch) => recordSwitches.answer(companyId, userId, which).runs
+  const meetingsRunFor = (companyId: string, userId: string) => recordRuns(companyId, userId, 'meetings')
+  const ownAiMakes = createOwnAiMakes({ companyData: shared.companyData, runs: recordRuns })
   const readIncoming = {
     allowed: (companyId: string) => settingsWithFeatures(companyId).readIncoming.allowed,
     on: (companyId: string, userId: string) => workSwitches.isOn(companyId, userId, 'readIncoming'),
@@ -510,6 +517,8 @@ export function createServices(conn: Database.Database, brokerCipher: BrokerCiph
     outside: (companyId, rows) => connectorsLane.noticesOutside(companyId, rows),
     // A feature turned off writes none of its notices, nor any about its 「見るだけ」 records.
     noticeOff: (companyId, kind, recordType) => noticeTurnedOff(features.of(companyId), kind, recordType),
+    // Nor what its recipient turned off for themselves (「使う記録」, tasks.md).
+    hiddenFrom: createRecordSwitchNotices({ companyData: shared.companyData, hiddenKinds: recordSwitches.hiddenKinds }),
     // A restore's notice names the company's connectors (outside-words.ts); bound late: built below.
     connectorNamesOf: companyId => plugins.connectorNames(companyId),
   })
@@ -562,6 +571,7 @@ export function createServices(conn: Database.Database, brokerCipher: BrokerCiph
       return replyTarget(receivedAt, s.reply, s.companyHolidays.map(h => h.date)).date
     },
     featureOff: typeOff,
+    ownAiMakes,
     typeAudience,
     // 「AI に完了を頼めるようにする」: the member's own switch (records.md "The AI at the member's request").
     aiAskedOn: (companyId, userId) => workSwitches.isOn(companyId, userId, 'aiCompletes'),
@@ -582,12 +592,13 @@ export function createServices(conn: Database.Database, brokerCipher: BrokerCiph
     notify: notifyRecords,
     recordChanged,
   })
-  const minutesReview = createMinutesReview({ companyData: shared.companyData, writer: serviceRecords, tokenDigest: sha256TokenDigest })
+  const minutesReview = createMinutesReview({ companyData: shared.companyData, writer: serviceRecords, tokenDigest: sha256TokenDigest, runsFor: meetingsRunFor })
   // The content store's eraser: only the server clock's retention run here (no route; records.md).
   const contentEraser = sqliteRecordContentEraser(conn)
   const decisions = createDecisionService({
     ...shared,
     enabled: featureOn('decisions'),
+    ownAiMakes,
     writer: serviceRecords,
     tokenDigest: sha256TokenDigest,
     roleOf: (companyId, userId) => access.memberOf(companyId, userId)?.role ?? null,
@@ -744,6 +755,7 @@ export function createServices(conn: Database.Database, brokerCipher: BrokerCiph
     roleProviders: coreConnectors.roleProviders,
     meetingsOn: featureOn('meetings'),
     projectsOn: featureOn('projects'),
+    meetingsRunFor,
     typesNotSuggested: member => pluginUse.typesNotUsed(member),
     // 名寄せ (identity.md): built below with the inbox lane; called only after construction.
     resolveAddress: (member, address) => inboxLane.identities.resolveAddress(member, address),
@@ -764,12 +776,17 @@ export function createServices(conn: Database.Database, brokerCipher: BrokerCiph
   const records = createRecordService({
     ...shared, indexer: recordIndexer, recordFiles, actsFor, whoMay: (member, recordId, actions) => recordEngine.whoMay(member, recordId, actions),
     features: companyId => features.of(companyId),
+    onlyWhenAsked: member => (['tasks', 'replyRequests', 'decisions', 'projects'] as const).filter(s => !recordRuns(member.companyId, member.userId, s)),
   })
   // Execution runs of 「AI の番」 (S10b, records.md "Execution runs"): the server stores and checks; the AI runs on the PC.
   // What a run works on (ports/run-subjects.ts): records only today — a core step by aiTurnOf, a
   // business plugin's step by the plugins lane (bound below in wirePluginsLane).
   const runSubjects = createRecordRunSubjects({
-    aiTurnOf: (member, recordId, step) => records.aiTurnOf(member, recordId, step),
+    // A meeting's reading with nobody present follows the member's own 会議 (「使う記録」), unless they pressed ［AI に読ませる］.
+    aiTurnOf: (member, recordId, step) => {
+      const turn = records.aiTurnOf(member, recordId, step)
+      return turn === 'yes' && step === 'minutes-reading' && !minutes.mayReadByItself(member, recordId) ? 'not-ai-turn' : turn
+    },
     // An unfinished minutes reading goes back to 「届いた」 at once, as the run's doing (the app's step name).
     // A message's judgement that failed because its original is gone goes to its person (inbox.md "When the original is
     // gone"; the lane is built below and called only after construction).
@@ -825,6 +842,7 @@ export function createServices(conn: Database.Database, brokerCipher: BrokerCiph
     operatorStopped: connectorId => pluginShelf.isStopped(connectorId, ''),
     shelf: pluginShelf,
     readsIncoming: readIncoming.on,
+    takesIncoming: (companyId, userId) => readIncoming.on(companyId, userId) && recordRuns(companyId, userId, 'messages'),
     // The inbox (lane B) is built below: called only after construction.
     internalDomains: companyId => inboxLane.inbox.internalDomains(companyId),
     insideAddress: (companyId, address) => inboxLane.inbox.insideAddress(companyId, address),
@@ -855,6 +873,8 @@ export function createServices(conn: Database.Database, brokerCipher: BrokerCiph
     roleOf: (companyId, userId) => access.memberOf(companyId, userId)?.role ?? null,
     taskSettings: companyId => taskSettings.settingsOf(companyId),
     inboxOn: featureOn('inbox'),
+    takesFor: recordSwitches.takesMessages,
+    ownAiMakes,
     roles: connectorsLane.connectorRoles,
     onSlackSignal: listen => connectorsLane.onSlackSignal(listen),
     inboxSources: coreConnectors.inboxSources,
@@ -901,6 +921,7 @@ export function createServices(conn: Database.Database, brokerCipher: BrokerCiph
     roleOf: (companyId, userId) => access.memberOf(companyId, userId)?.role ?? null,
     placeUsable: (companyId, userId, place) => deliveryPlaces.live(companyId, userId, place) !== null,
     aiStepStates: (companyId, type) => pluginsLane.pluginSteps.aiStepStates(companyId, type),
+    meetingsRunFor,
   })
 
   // After a restore (deployment.md "After a restore"): jobs and the AI stopped, owners / admins told. The operator's

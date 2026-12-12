@@ -64,6 +64,8 @@ export type MailRead<T> = { ok: true; value: T } | { ok: false; reason: MailRead
 export interface MailListQuery {
   /** Only messages received at or after this time (ms since the epoch). */
   afterMs: number
+  /** Only messages with one of these addresses in From (a reply sent as it), To or Cc. */
+  withAddresses?: string[]
   /** The previous page's `nextPageToken`. */
   pageToken?: string
   /** At most this many per page (1–50; default 25). */

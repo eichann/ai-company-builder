@@ -4,7 +4,7 @@ import { CONTACT_NAME } from '../../../shared/thing-words'
 
 // The inbox declares two places (owner decision 2026-11-28: 「連絡」 is no feature of its own): the whole inbox, and the
 // same list narrowed to 連絡・メール. One list and one look behind both (hooks/useInboxSlot.tsx); a frame places them.
-// The list was made for the wide bottom panel: its rows (words, a badge, up to three buttons) want a wider column than
+// The list's rows (words, a badge, up to three buttons) want a wider column than
 // the files' 200 px (staging check of v0.2.0: a row one character a line, buttons cut off).
 const INBOX_LIST_MIN = 400
 export const INBOX_DESTINATION: Destination = {

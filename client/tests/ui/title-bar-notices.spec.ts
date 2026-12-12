@@ -13,6 +13,8 @@ const button = (page: Page) => page.locator('[data-inbox-button]')
 const panel = (page: Page) => page.getByRole('region', { name: '受け箱' })
 const news = (page: Page) => panel(page).getByRole('region', { name: '新着' })
 const waiting = (page: Page) => panel(page).getByRole('region', { name: 'あなた待ち' })
+/** Another place of the screen is chosen (the harness's button): the inbox's list is no longer drawn. */
+const leave = (page: Page) => page.locator('[data-harness-leave]').click()
 const openInbox = async (page: Page) => { await button(page).click(); await expect(panel(page)).toBeVisible() }
 type TitleBarPage = { __acbTitleBar: { task(on: boolean): void; arrive(): void; settle(): void; changeAgain(): void } }
 const call = (page: Page, f: 'arrive' | 'settle') => page.evaluate(n => (window as unknown as TitleBarPage).__acbTitleBar[n](), f)
@@ -36,7 +38,7 @@ test('the button: a blue 新着 count and a red あなた待ち count, both name
   // Only a new notice raises the blue count.
   await call(page, 'arrive')
   await expect(button(page).locator('[data-inbox-news]')).toHaveText('2')
-  await button(page).click()
+  await leave(page)
   await expect(panel(page)).toHaveCount(0)
   expectNoPageErrors(state)
 })
@@ -123,11 +125,11 @@ test('「返事をしたので完了にしました」 offers ［元に戻す］
   await expect(list.getByRole('button', { name: '元に戻す' })).toHaveCount(1)
   await list.getByRole('button', { name: '元に戻す' }).click()
   await expect(page.locator('#undone')).toHaveText('task-preview05|7|7')
-  // Marked seen, the row goes to 確認したもの; a line still says it was undone, gone once the panel opens again.
+  // Marked seen, the row goes to 確認したもの; a line still says it was undone, gone once the inbox is shown again.
   await expect(page.locator('#read')).toHaveText('n-r')
   await expect(list.getByRole('status')).toHaveText('「見積書を送る」を元に戻しました。')
   await expect(page.locator('#opened')).toHaveText('')
-  await button(page).click()
+  await leave(page)
   await openInbox(page)
   await expect(panel(page).getByRole('status')).toHaveCount(0)
   expectNoPageErrors(state)

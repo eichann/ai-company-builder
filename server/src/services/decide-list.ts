@@ -21,9 +21,10 @@
  * - **頼まれごと only when asked for** (`handed`): without it the answer is byte for byte what it was, and with it they
  *   are the first cut at `DECIDE_MAX`, so they never push a decision out.
  */
+import { madeBySelf, ORIGIN_ACTIONS } from '../../shared/core/record-origin'
 import {
   aiDoneOf, AI_DONE_DAYS, AI_DONE_ENTRIES, AI_DONE_MAX, AI_DONE_STATES,
-  decisionKindOf, madeBySelf, needsOlderRows, DECIDE_MAX, ORIGIN_ACTIONS, TURN_ENTRIES_MAX, TURN_FIELDS, UNCLAIMED_STATE, type DecideFacts, type DecideRun, type DecideVerdict, type TurnEntry, type TurnField,
+  decisionKindOf, needsOlderRows, DECIDE_MAX, TURN_ENTRIES_MAX, TURN_FIELDS, UNCLAIMED_STATE, type DecideFacts, type DecideRun, type DecideVerdict, type TurnEntry, type TurnField,
 } from '../../shared/core/decide-list'
 import { AI_RUN_PERSON_STATES } from '../../shared/core/ai-runs'
 import { MESSAGE_TYPE, MINUTES_REVIEW_KIND, PROPOSALS, TASK_KIND_FIELD } from '../../shared/core/core-types'
