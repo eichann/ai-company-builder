@@ -24,3 +24,14 @@ export type TodayFolderWrites = ElectronPort<'exists' | 'createDirectory'>
 export function todayFolderFs(writes: TodayFolderWrites = window.electronAPI) {
   return { exists: (p: string) => writes.exists(p), createDirectory: (p: string) => writes.createDirectory(p) }
 }
+
+/**
+ * 所属 (tasks.md "Each member's affiliation"), what decides in place of the department tab: the server's
+ * `GET …/me/affiliation` through main; an older server without it is asked the older way (each department's members),
+ * so a member there still gets their own departments. Sends only who the member is.
+ */
+export type AffiliationReads = ElectronPort<'getMyAffiliation' | 'getMyDepartments'>
+
+export function affiliationReads(reads: AffiliationReads = window.electronAPI) {
+  return { myAffiliation: (companyId: string) => reads.getMyAffiliation(companyId), myDepartments: (companyId: string) => reads.getMyDepartments(companyId) }
+}

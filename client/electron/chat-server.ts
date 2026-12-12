@@ -522,10 +522,12 @@ export async function startChatServer(config: ChatServerConfig) {
         finalSystemPrompt += `\n\n${externalRepositoryInstruction(companyRootPath)}`
         finalSystemPrompt += `\n\n${skillFileInstruction()}`
         finalSystemPrompt += `\n\n${documentImageInstruction()}`
+        // The screen has no department tab (design memo 2026-12-11 §3): the department is only the work's clue, and none
+        // is never 全社.
         if (activeDepartment) {
-          turnPrompt += `\n\n現在ユーザーが閲覧中の部署: 「${activeDepartment.name}」（フォルダ: ${activeDepartment.folder}/）\nユーザーの質問やファイル操作は、特に指定がなければこの部署のフォルダ内が対象です。`
+          turnPrompt += `\n\nいまの作業の手がかり: ユーザーが開いているファイルは部署「${activeDepartment.name}」のフォルダ（${activeDepartment.folder}/）にあります。特に指定がなければ、この部署の話として扱ってください。`
         } else {
-          turnPrompt += `\n\n現在ユーザーは全社共通の画面を閲覧しています。`
+          turnPrompt += `\n\nどの部署の話かは、話題・添付・開いているものから判断してください。分からなければユーザーの所属の部署の話とし、それでも分からなければ本人に聞いてください。全社の話と決めつけないでください。`
         }
       }
       if (referenceFiles && referenceFiles.length > 0) {
@@ -693,8 +695,9 @@ export async function startChatServer(config: ChatServerConfig) {
         ...(!aiTurnStep && requestedStep === undefined ? { renewExpired: true } : {}),
         // The department on screen: where a request for someone else goes (records.md "Where the AI puts a request").
         department: activeDepartment?.folder ?? null,
-        // The 全社 tab of a consultation the member is in (never an unattended run or a step): 全社 said on purpose.
-        companyScreen: !activeDepartment && requestedStep === undefined && !requestedPluginStep,
+        // No department tab any more (design memo 2026-12-11 §3): no department is never 「全社を選んだ」. An older app's
+        // tab said so; this app never does.
+        companyScreen: false,
         // How much of long minutes this turn's model is handed (minutes.md "Long minutes").
         largeContext: modelHasLargeContext(authMode, typeof modelId === 'string' ? modelId : undefined),
         // A member's proposal of a time job (jobs.md "Member proposals"): only where the member is present — never an

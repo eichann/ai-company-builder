@@ -195,7 +195,7 @@ function Preview() {
     <main className="flex h-screen flex-col bg-white text-gray-900">
       <pre id="acted" className="text-[10px]" />
       <div className="flex min-h-0 flex-1">
-        <TaskListPanel companyId="co-preview" rootPath="/Users/me/company" askFolder="営業部" list={list} aiTurns={MANUAL || STOPPED ? manualAiTurns : null} activeRecordId={opened} onOpen={setOpened}
+        <TaskListPanel companyId="co-preview" rootPath="/Users/me/company" askPlace={params.get('ask') === 'none' ? { kind: 'ask', choices: [{ folder: '営業部', name: '営業部' }, { folder: '開発部', name: '開発部' }] } : { kind: 'department', folder: '営業部', name: '営業部' }} list={list} aiTurns={MANUAL || STOPPED ? manualAiTurns : null} activeRecordId={opened} onOpen={setOpened}
           onConsult={t => { acted.push(`consult ${t.id}`); document.getElementById('acted')!.textContent = acted.join(',') }}
           onShowTable={() => { acted.push('show table'); document.getElementById('acted')!.textContent = acted.join(',') }} newInbox={newInbox} />
         {opened && <div data-testid="card">カード：{opened}</div>}

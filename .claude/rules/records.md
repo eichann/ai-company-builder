@@ -1603,7 +1603,9 @@ server build reads every new row the same way. What changes is what a **create**
   `personal: false` and without the screen's hints, so an older server places a request company-wide too (a new
   まとまり there still goes to the member's department — narrower, never wider). Since 2026-12-11 the AI's own
   `place: 'company'` is refused, and the hint released apps send (`defaultPlace: 'company'`, the 全社 tab of a
-  consultation: `chat-server.ts` `companyScreen`) is dropped (next section).
+  consultation: `chat-server.ts` `companyScreen`) is dropped (next section). Since the department tab went (design memo
+  2026-12-11 §3, step 7) this app never sends that hint (`companyScreen: false`; `tests/company-screen-place.test.ts`): the
+  department it sends is only the work's clue (the open file's department), and none is never 全社.
 - **"Nothing given"** = no folder, not owner-only, no list, no `place`, and nothing inherited (a まとまり's
   place, a members-only meeting's list, or — new — **the place of a meeting that is not members-only**: a
   task made from a meeting made before members-only meetings (11/4) takes that meeting's folder as stored (the

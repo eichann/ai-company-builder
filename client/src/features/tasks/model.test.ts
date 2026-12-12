@@ -5,7 +5,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import type { TaskListItem } from '../../../shared/tasks'
-import { askedByOthers, bundleListWord, bundlePlacesOf, companyNow, mayMakePrivateBundle, privateBundleFolderNames, companyPathOf, dueText, dueWhen, listEvents, listRows, listSections, listShownFor, keptTaskTabFacts, taskTabShown, filterByTag, linkCandidates, meetingRowText, nextCard, nextMondayDue, overdueFixes, postponeChoices, turnSectionsForNewInbox, workOrder } from './model'
+import { askedByOthers, askPlaceOf, bundleListWord, bundlePlacesOf, companyNow, mayMakePrivateBundle, privateBundleFolderNames, companyPathOf, dueText, dueWhen, listEvents, listRows, listSections, listShownFor, keptTaskTabFacts, taskTabShown, filterByTag, linkCandidates, meetingRowText, nextCard, nextMondayDue, overdueFixes, postponeChoices, turnSectionsForNewInbox, workOrder } from './model'
 import type { RowMark } from '../../../shared/decide-inbox'
 import type { TaskCardData, TaskCardResult } from '../../../shared/task-card'
 
@@ -216,21 +216,39 @@ test('延ばす offers more days, each different, past ones left out, holidays a
   }
 })
 
-test('a new 案件・プロジェクト belongs to the creator’s department: on screen when theirs, else their first; none → on screen', () => {
+// Without the department tab an unknown place once meant 「全社を選んだ」 (design memo 2026-12-11 §3): the default follows
+// 所属 alone, and whoever has none — or whose 所属 could not be read — is asked; 全社 is never the default.
+test('a new 案件・プロジェクト defaults to the creator’s first department (所属); none, unreadable or loading never default to 全社', () => {
   const departments = [{ id: 's', name: '営業部', folder: '営業部' }, { id: 'd', name: '開発部', folder: '開発部' }]
   const kinds = {
     core: { type: 'project', name: 'プロジェクト' },
     departments: [{ id: 's', folder: '営業部', kind: { type: 'deal', name: '案件' } }],
     kinds: [],
   } as unknown as Parameters<typeof bundlePlacesOf>[1]
-  const fromOther = bundlePlacesOf(departments, kinds, ['d'], '営業部')
+  const known = (ids: string[]) => ({ state: 'known' as const, departmentIds: ids })
+  const fromOther = bundlePlacesOf(departments, kinds, known(['d']))
   assert.equal(fromOther.defaultFolder, '開発部')
   assert.deepEqual(fromOther.choices.map(c => [c.name, c.kind?.name]), [['営業部', '案件'], ['開発部', 'プロジェクト']])
-  assert.equal(bundlePlacesOf(departments, kinds, ['s', 'd'], '開発部').defaultFolder, '開発部')
-  // Belonging nowhere on 全社: the whole company, offered as a choice.
-  const owner = bundlePlacesOf(departments, kinds, [], '')
-  assert.equal(owner.defaultFolder, null)
-  assert.deepEqual(owner.choices.at(-1), { folder: null, name: '全社', kind: { type: 'project', name: 'プロジェクト' }, departmentId: null })
+  // Two of them: the first in the company's order, whatever order 所属 lists them in.
+  assert.equal(bundlePlacesOf(departments, kinds, known(['d', 's'])).defaultFolder, '営業部')
+  for (const affiliation of [known([]), { state: 'unreadable' as const }, { state: 'loading' as const }]) {
+    const places = bundlePlacesOf(departments, kinds, affiliation)
+    assert.equal(places.defaultFolder, undefined)
+    assert.equal(places.choices.some(c => c.folder === null), false)
+  }
+  assert.equal(bundlePlacesOf(departments, kinds, { state: 'loading' }).waiting, true)
+  // A company without departments: 全社 is the one place, still chosen by the member.
+  const none = bundlePlacesOf([], kinds, known([]))
+  assert.deepEqual(none, { choices: [{ folder: null, name: '全社', kind: { type: 'project', name: 'プロジェクト' }, departmentId: null }] })
+})
+
+test('a task asked from the one line is shown to the home department; loading waits, none or unreadable asks — never 全社', () => {
+  const departments = [{ id: 's', name: '営業部', folder: '営業部' }, { id: 'd', name: '開発部', folder: '開発部' }]
+  assert.deepEqual(askPlaceOf(departments, { state: 'known', departmentIds: ['d', 's'] }), { kind: 'department', folder: '営業部', name: '営業部' })
+  assert.deepEqual(askPlaceOf(departments, { state: 'loading' }), { kind: 'loading' })
+  const ask = { kind: 'ask', choices: [{ folder: '営業部', name: '営業部' }, { folder: '開発部', name: '開発部' }] }
+  assert.deepEqual(askPlaceOf(departments, { state: 'known', departmentIds: [] }), ask)
+  assert.deepEqual(askPlaceOf(departments, { state: 'unreadable' }), ask)
 })
 
 test('非公開 is offered exactly to who may make a private folder there: owners / admins anywhere, a manager in their department', () => {

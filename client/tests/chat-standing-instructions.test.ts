@@ -46,14 +46,18 @@ async function turnOf(body: Record<string, unknown>) {
   return { standing: request?.standingInstructions ?? '', system }
 }
 
-test('a consultation: ACB\'s standing rules reach the agent\'s own slot, the department on screen rides with the turn', async () => {
+test('a consultation: ACB\'s standing rules reach the agent\'s own slot, the work\'s department clue rides with the turn', async () => {
   const { standing, system } = await turnOf({ activeDepartment: { name: '営業部', folder: '営業部' } })
   assert.match(standing, /返事の読み手/)
   assert.match(standing, /作業ディレクトリ/)
   assert.match(standing, /RECORD_RULES/)
-  assert.doesNotMatch(standing, /閲覧中の部署/)
-  assert.match(system, /閲覧中の部署: 「営業部」/)
+  assert.doesNotMatch(standing, /いまの作業の手がかり/)
+  assert.match(system, /いまの作業の手がかり: .*部署「営業部」/)
   assert.doesNotMatch(system, /RECORD_RULES/)
+  // No clue is never 全社: the AI is told to judge, then 所属, then ask (design memo 2026-12-11 §3).
+  const none = await turnOf({})
+  assert.doesNotMatch(none.system, /全社共通の画面/)
+  assert.match(none.system, /全社の話と決めつけないでください/)
 })
 
 // 「返事の形」 (reply-style.ts): ふつう adds nothing to what the AI is told; リッチ one line with the turn (so switching

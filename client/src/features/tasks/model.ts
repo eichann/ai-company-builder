@@ -12,7 +12,7 @@ import { isBusinessDay, nextBusinessDay } from '../../../../shared/core/business
 import { isPathWithin, normalizePathSeparators } from '../../shared/lib/path'
 import { bundleWords } from '../../../shared/thing-words'
 import type { BundleKind, BundleKindsResult } from '../../../../shared/types/records'
-import { defaultBundleFolder } from '../../../../shared/core/bundle-place'
+import { homeDepartment, type Affiliation } from '../../../../shared/core/affiliation'
 import { suggestFolderName } from '../../../../shared/core/names'
 import { featuresFrom } from '../../../../shared/core/features'
 
@@ -311,21 +311,50 @@ export function privateBundleFolderNames(title: string, word: string): string[] 
 }
 
 /**
- * Where 「新しい〇〇にする」 puts a new one (records.md "A task and its 案件・プロジェクト"): the
- * departments in the tabs' order — plus 全社 when that is the default — and the default, the
- * creator's own department (`defaultBundleFolder`, the server's rule for the AI too).
+ * Where 「新しい〇〇にする」 may put a new one and where it goes unless the member changes it (records.md "A task and its
+ * 案件・プロジェクト"). `defaultFolder`: the member's home department (所属, the first in the company's order); absent =
+ * nothing chosen for them — they belong nowhere or 所属 could not be read — so the dialog asks. Never 全社 by default:
+ * without the department tab, an unknown place used to mean 「全社を選んだ」. `waiting`: 所属 is still being read.
+ */
+export interface NewBundlePlaces {
+  choices: BundlePlace[]
+  defaultFolder?: string
+  waiting?: true
+}
+
+/**
+ * The departments in the company's order, each with what it makes; 全社 only for a company with no department at all
+ * (then the one place, still chosen by the member). The default from 所属, never 全社.
  */
 export function bundlePlacesOf(
   departments: ReadonlyArray<{ id: string; name: string; folder: string }>,
   kinds: BundleKindsResult | null | undefined,
-  mine: readonly string[] | null,
-  onScreen: string | null,
-): { choices: BundlePlace[]; defaultFolder: string | null } {
+  affiliation: Affiliation,
+): NewBundlePlaces {
   const listed = departments.filter(d => d.folder)
-  const defaultFolder = defaultBundleFolder({ departments: listed, mine, onScreen: onScreen || null })
   const choices: BundlePlace[] = listed.map(d => ({ folder: d.folder, name: d.name, kind: departmentBundleKind(kinds, d.folder), departmentId: d.id }))
-  if (defaultFolder === null) choices.push({ folder: null, name: '全社', kind: kinds?.core ?? null, departmentId: null })
-  return { choices, defaultFolder }
+  if (listed.length === 0) choices.push({ folder: null, name: '全社', kind: kinds?.core ?? null, departmentId: null })
+  if (affiliation.state === 'loading') return { choices, waiting: true }
+  const home = homeDepartment(affiliation, listed)
+  return home.kind === 'department' ? { choices, defaultFolder: home.department.folder } : { choices }
+}
+
+/**
+ * Where a task asked of someone from the list's one line is shown (tasks-ui.md: its readers are the folder's): the
+ * member's home department; `loading` while 所属 is read; `ask` (the line asks which department) when they belong nowhere
+ * or 所属 could not be read — never 全社, which the server takes as said on purpose.
+ */
+export type AskPlace =
+  | { kind: 'department'; folder: string; name: string }
+  | { kind: 'loading' }
+  | { kind: 'ask'; choices: Array<{ folder: string; name: string }> }
+
+export function askPlaceOf(departments: ReadonlyArray<{ id: string; name: string; folder: string }>, affiliation: Affiliation): AskPlace {
+  const listed = departments.filter(d => d.folder)
+  if (affiliation.state === 'loading') return { kind: 'loading' }
+  const home = homeDepartment(affiliation, listed)
+  if (home.kind === 'department') return { kind: 'department', folder: home.department.folder, name: home.department.name }
+  return { kind: 'ask', choices: listed.map(d => ({ folder: d.folder, name: d.name })) }
 }
 
 /** Tags in use, most used first, with how many items carry each; a number alone (「#1」) is not offered (owner 2026-12-10). */

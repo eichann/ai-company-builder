@@ -8,6 +8,8 @@ paths:
   - "server/tests/unit/affiliation-core.test.ts"
   - "client/tests/affiliation-read.test.ts"
   - "client/electron/services/my-affiliation.ts"
+  - "client/src/features/workspace/affiliation.ts"
+  - "client/src/features/workspace/hooks/useMyAffiliation.ts"
   - "shared/types/task-settings.ts"
   - "server/src/services/task-settings.ts"
   - "server/src/services/task-acceptance.ts"
@@ -249,8 +251,19 @@ What followed the department tab is answered from 所属 instead, so the tab can
   through the company's handle) → `MyAffiliation` (`shared/types/task-settings.ts`): `departmentIds` / `departments`
   (company order), `home` (or null), `bundleKind` (the home department's kind, else the company's; null when records
   are off). **Contract for the users** (who switch to it with the tab): a new 案件・プロジェクト's name is `bundleKind`;
-  a request's default place is `home` — with `home: null` or `unreadable`, ask (or owner-only), never 全社. Note
-  `defaultBundleFolder` (`bundle-place.ts`) still falls back to the tab's 全社 when 所属 is unknown; it changes with the tab.
+  a request's default place is `home` — with `home: null` or `unreadable`, ask (or owner-only), never 全社.
+  `defaultBundleFolder` (`bundle-place.ts`) is the server's (the AI's create); the app no longer calls it.
+- **The app's reading** (`features/workspace/affiliation.ts` `readAffiliation`, `hooks/useMyAffiliation.ts`): the
+  server's answer, else (an older server without `/me/affiliation`) the older per-department read
+  (`companySetup:myDepartments`), else `unreadable`; `loading` until main answers; an unreadable read is tried again when
+  the window comes back to the front. What it decides on the screen: the 案件・プロジェクト's name (the home department's
+  kind, none → the company's), 「新しい〇〇にする」's default place (`bundlePlacesOf`: the home department; `loading` →
+  「あなたの部署を確かめています…」 and ［作る］ waits; none / unreadable → 「選んでください」, ［作る］ waits for a choice; 全社
+  is a choice only in a company with no department), where the list's one line shows a task asked of someone
+  (`askPlaceOf`: the home department; `loading` → asked to try again; none / unreadable → 「見せる部署」 in the line, never
+  全社), the 「よく使う場所」 the company gives and whose Skills the AI lists. The department sent with a turn is the work's
+  clue only (`workDepartmentClue`: the department holding the file open in the middle), none otherwise. Tests:
+  `src/features/workspace/affiliation.test.ts`, `src/features/tasks/model.test.ts`.
 - **Whose AI instruction texts a consultation gets** (owner decision 2026-12-12, as the company key decides):
   `instructionDepartments(affiliation, departments, clue)` — the work's clue (the department the app sends with the turn:
   today the tab, later the 案件's or record's) when the member belongs to it; else **every** department they belong to,
