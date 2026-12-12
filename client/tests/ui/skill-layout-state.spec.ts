@@ -31,6 +31,8 @@ const leftTab = (page: Page, name: 'Skill' | 'ファイル' | '探す') => page.
 // In members' words (owner 2026-11-23): never 「ファイルツリー」 or 「AIチャット」.
 const companyWideBanner = (page: Page) => page.getByText('ダウンロードしていない部署があります。ファイルの一覧と AI への相談で扱えるのは、ダウンロードした部署だけです。', { exact: true })
 
+const firstPlace = (page: Page) => page.locator('[data-destination="files"][aria-current="page"]')
+
 test.describe('open files and the left tab', () => {
   test('come back per company from the first frame, with no empty editor in between', async ({ page }) => {
     await openPreview(page, 'skill-layout', { seed: JSON.stringify({
@@ -75,9 +77,10 @@ test.describe('open files and the left tab', () => {
     await expect(searchBox(page)).toBeVisible()
   })
 
-  test('a saved left tab this version does not know opens Skill, and the rest of the saved state still restores', async ({ page }) => {
+  // The first destination of the rail shown (here ファイル: no とまり, 受け箱 or records; destinationOrder.ts).
+  test('a saved left tab this version does not know opens the first destination, and the rest of the saved state still restores', async ({ page }) => {
     await openPreview(page, 'skill-layout', { seed: JSON.stringify({ 'editor:demo': editorState([GUIDE], GUIDE, 'tasks') }) })
-    await expect(page.getByRole('heading', { name: 'weekly-report' })).toBeVisible()
+    await expect(firstPlace(page)).toBeVisible()
     await expect(searchBox(page), 'no other tab was opened').toHaveCount(0)
     await leftTab(page, 'ファイル').click()
     await expect(editorTab(page, GUIDE)).toBeVisible()
@@ -86,12 +89,12 @@ test.describe('open files and the left tab', () => {
 
 test('a left tab remembered for a panel not registered yet (an extension still loading) is kept until the member picks another tab', async ({ page }) => {
   await openPreview(page, 'skill-layout', { seed: JSON.stringify({ 'editor:demo': editorState([GUIDE], GUIDE, 'tasks') }) })
-  await expect(page.getByRole('heading', { name: 'weekly-report' })).toBeVisible()
+  await expect(firstPlace(page)).toBeVisible()
   const savedTab = () => page.evaluate(() => JSON.parse(localStorage.getItem('editor:demo') ?? '{}').leftTab as string)
   // Opening the company and the background check of open files rewrite the entry; the id stays.
   await expect.poll(savedTab).toBe('tasks')
   await restart(page)
-  await expect(page.getByRole('heading', { name: 'weekly-report' })).toBeVisible()
+  await expect(firstPlace(page)).toBeVisible()
   expect(await savedTab()).toBe('tasks')
   await leftTab(page, '探す').click()
   await expect.poll(savedTab).toBe('search')

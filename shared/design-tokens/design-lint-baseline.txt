@@ -233,7 +233,6 @@ client/src/features/voice/components/VoicePromptSettings.tsx palette-color=27 ty
 client/src/features/voice/components/VoiceShortcutSettings.tsx palette-color=13 type-scale=1
 client/src/features/workspace/components/DepartmentBar.tsx palette-color=15 type-scale=3 white-black=1
 client/src/features/workspace/components/DepartmentTabs.tsx opacity-scale=1 palette-color=19 shadow-scale=3 type-scale=2 white-black=7
-client/src/features/workspace/components/LeftPanelTabs.tsx arbitrary-value=4 palette-color=10 z-index=1
 client/src/features/workspace/components/ResizeHandle.tsx palette-color=1
 client/src/shared/ui/ContextMenu.tsx arbitrary-value=1 type-scale=2
 client/src/shared/ui/DiffViewer.tsx arbitrary-value=7 type-scale=3
