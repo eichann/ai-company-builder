@@ -316,13 +316,18 @@ function SettingsForm({
             <ReplyCard draft={draft} change={change} />
           </WhenFeatureOn>
           {draft.teamMode && <AcceptanceCard draft={draft} change={change} />}
-          {/* 「どの部署で、やることの一覧を使いますか？」 is gone (owner decision 2026-12-12): whether the list shows is
-              「使う機能」 with each member's 「使う記録」; the server no longer reads the stored choice (tasks.md). */}
-          <Callout variant="info" title="「やること」を画面に出すかどうかは「使う機能」で決めます">
-            <Link className="text-link underline underline-offset-4 hover:text-link-hover" href={`/companies/${encodeURIComponent(companyId)}/advanced/features`}>
-              使う機能を開く
-            </Link>
-          </Callout>
+          {/* 「どの部署で、やることの一覧を使いますか？」 is no longer asked (owner decision 2026-12-12). The stored choice is
+              still read (and saved back unchanged) until the app's department bar goes; a company that narrowed it is told
+              where it is moving (tasks.md). */}
+          {view.settings.taskListDepartmentIds !== null && (
+            <Callout variant="info">
+              やることの一覧を使う部署を絞っています。この設定は近く
+              <Link className="text-link underline underline-offset-4 hover:text-link-hover" href={`/companies/${encodeURIComponent(companyId)}/advanced/features`}>
+                「使う機能」
+              </Link>
+              と各自の「使う記録」に移ります。
+            </Callout>
+          )}
         </>
       ) : (
         <HolidaysCard draft={draft} change={change} />

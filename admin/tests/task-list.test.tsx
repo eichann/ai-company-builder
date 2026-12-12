@@ -72,7 +72,7 @@ describe('仕事の進め方・会社の暦', () => {
     expect(calls.some((c) => c.url.endsWith('/task-settings'))).toBe(false)
   })
 
-  it('an owner’s save sends the whole document with the answers chosen; 「どの部署で…」 is gone, its stored value sent back untouched', async () => {
+  it('an owner’s save sends the whole document with the answers chosen; 「どの部署で…」 is no longer asked', async () => {
     const calls = stubApi(ownerCapabilities, () => ({ members: [], canEdit: true }), {
       [`PUT ${base}/task-settings`]: (call) => ({ body: ok({ ...view, settings: call.body, updatedAt: '2026-11-01T00:00:00.000Z' }) }),
     })
@@ -81,9 +81,9 @@ describe('仕事の進め方・会社の暦', () => {
     const cutoff = screen.getByLabelText(/この時刻より後に届いたものは/)
     await userEvent.clear(cutoff)
     await userEvent.type(cutoff, '16:30')
-    // Removed 2026-12-12: whether the list shows is 「使う機能」's (the server no longer reads the department choice).
+    // No longer asked (2026-12-12); a company that never narrowed it is told nothing.
     expect(screen.queryByText('どの部署で、やることの一覧を使いますか？')).not.toBeInTheDocument()
-    expect(screen.getByRole('link', { name: '使う機能を開く' })).toHaveAttribute('href', `${base.replace('/api', '')}/advanced/features`)
+    expect(screen.queryByText(/この設定は近く/)).not.toBeInTheDocument()
     // The holidays are 「会社の暦」's.
     expect(screen.queryByRole('button', { name: '休みに足す' })).not.toBeInTheDocument()
     await userEvent.click(screen.getByRole('button', { name: '保存' }))
@@ -92,6 +92,20 @@ describe('仕事の進め方・会社の暦', () => {
       ...defaultTaskSettings(),
       reply: { rule: 'same-day', sameDayCutoff: '16:30' },
     })
+  })
+
+  it('a company that narrowed the task list to some departments is told it is moving, and its choice is saved back unchanged', async () => {
+    const narrowed = { ...view, settings: { ...defaultTaskSettings(), taskListDepartmentIds: ['d_sales'] } }
+    const calls = stubApi(ownerCapabilities, () => ({ members: [], canEdit: true }), {
+      [`GET ${base}/task-settings`]: { body: ok(narrowed) },
+      [`PUT ${base}/task-settings`]: (call) => ({ body: ok({ ...narrowed, settings: call.body, updatedAt: '2026-11-01T00:00:00.000Z' }) }),
+    })
+    renderInCompany(<WorkSettingsPage />)
+    expect(await screen.findByText(/この設定は近く/)).toHaveTextContent('やることの一覧を使う部署を絞っています。この設定は近く「使う機能」と各自の「使う記録」に移ります。')
+    await userEvent.click(screen.getByRole('radio', { name: /その日のうち/ }))
+    await userEvent.click(screen.getByRole('button', { name: '保存' }))
+    await waitFor(() => expect(calls.some((c) => c.method === 'PUT')).toBe(true))
+    expect((calls.find((c) => c.method === 'PUT')!.body as { taskListDepartmentIds: unknown }).taskListDepartmentIds).toEqual(['d_sales'])
   })
 
   it('会社の暦 saves the holidays in the same document', async () => {

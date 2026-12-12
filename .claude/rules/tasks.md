@@ -43,12 +43,14 @@ The task list screen, the AI's turn running by itself and the shared inbox come 
   (`parseTaskSettings`, re-run on every read; a stored document that no longer validates falls
   back to the defaults). Every member reads it (the app needs it); only owner/admin change it —
   department managers do not. `PUT` takes the whole document.
-- `taskListDepartmentIds` (「どの部署で、やることの一覧を使いますか？」) is **no longer read** (owner decision
-  2026-12-12): every answer says `null` (every department), so whether the list shows is the company's
-  `taskList` feature and the member's 「使う記録」 alone. The stored value is kept as it was: a `PUT` (today's
-  console sends `null`, an older one its choice) neither checks nor stores the incoming one, and the
-  Google switch's save keeps it too (`services/task-settings.ts` `withStoredDepartments`). The admin console
-  no longer asks it (仕事の進め方 points to 「使う機能」). Test: `tests/integration/task-settings.test.ts`.
+- `taskListDepartmentIds`: departments that show the task list; `null` = every department (the
+  default, also departments created later). Ids must be departments of the company (another
+  company's id is refused exactly like one that exists nowhere); departments deleted later are
+  dropped on read. **The admin console no longer asks it** (「どの部署で、やることの一覧を使いますか？」, owner
+  decision 2026-12-12): the value is still read and answered as today until the app's department bar goes
+  (nobody's screen changes before), and is not read after that — then 「使う機能」 and each member's 「使う記録」
+  decide. The console saves it back unchanged and tells a company that narrowed it (not `null`) in one line that it
+  moves to 「使う機能」 and 「使う記録」 (`admin/tests/task-list.test.tsx`).
 - `reply` (返事の目安 of a message that names no deadline): `next-business-day` (翌営業日, the
   default) or `same-day` (当日中) with `sameDayCutoff` (`HH:MM`, default 17:00). Only `same-day`
   uses the cutoff.

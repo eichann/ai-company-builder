@@ -165,8 +165,8 @@ missing or not a boolean is its default —, `TYPE_FEATURE`, `FEATURE_TOOLS`, `F
   `bundleKindInUse`). 受信 off — no 「返事を待つ」, nothing comes in. 会議 off — the business plugin's
   「会議のあと自動で」 cannot start (a meeting can no longer become read); its button still works.
 - Existing switches keep their meaning: `record_settings.enabled` is still the whole records switch
-  (off = 404 everywhere); `taskListDepartmentIds` is no longer read (2026-12-12, `tasks.md`): the list follows
-  やることの一覧 and the member's 「使う記録」; `readIncoming.allowed` is kept as stored and only *read* as off while the inbox
+  (off = 404 everywhere); `taskListDepartmentIds` still says which departments show the list when
+  やることの一覧 is on (no longer asked in the admin console; read until the app's department bar goes, `tasks.md`); `readIncoming.allowed` is kept as stored and only *read* as off while the inbox
   is (`composition.ts` `settingsWithFeatures`).
 - Admin console: 詳しい設定 › 「使う機能」 (`/companies/[id]/advanced/features`,
   `admin/src/components/advanced/features-page.tsx`): the five switches with one line each on what

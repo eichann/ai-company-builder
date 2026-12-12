@@ -53,8 +53,14 @@ export function createTaskSettingsService(deps: TaskSettingsDeps) {
   const { companyData, memberships, accounts, clock, guardWrite } = deps
   const handle = (companyId: string) => companyData.forCompany(companyId)
 
-  /** The stored document re-validated (one that no longer validates falls back to the defaults), as stored. */
-  function storedSettings(companyId: string): TaskSettings {
+  /**
+   * The settings in force: the stored document re-validated (one that no
+   * longer validates falls back to the defaults), departments that are gone
+   * left out of the task-list list. `taskListDepartmentIds` is still read and
+   * answered as stored: the admin console no longer asks it (2026-12-12), and it
+   * stops being read when the app's department bar goes (tasks.md).
+   */
+  function settingsOf(companyId: string): TaskSettings {
     const stored = handle(companyId).tasks.get()
     if (!stored) return defaultTaskSettings()
     let parsed: unknown
@@ -64,21 +70,12 @@ export function createTaskSettingsService(deps: TaskSettingsDeps) {
       console.warn(`[task-settings] stored settings of company ${companyId} are invalid; using the defaults`)
       return defaultTaskSettings()
     }
-    return result.value
-  }
-
-  /**
-   * The settings in force. `taskListDepartmentIds` (「どの部署で、やることの一覧を使いますか？」) is no longer read
-   * (owner decision 2026-12-12, tasks.md "Each member's record switches"): it is answered as every department, so
-   * whether the list shows is the company's 「使う機能」 and the member's 「使う記録」 alone. The stored value is kept.
-   */
-  function settingsOf(companyId: string): TaskSettings {
-    return { ...storedSettings(companyId), taskListDepartmentIds: null }
-  }
-
-  /** What a save writes: `settings` with the stored `taskListDepartmentIds` kept as it was (never read, never lost). */
-  function withStoredDepartments(companyId: string, settings: TaskSettings): TaskSettings {
-    return { ...settings, taskListDepartmentIds: storedSettings(companyId).taskListDepartmentIds }
+    const settings = result.value
+    if (settings.taskListDepartmentIds) {
+      const departments = handle(companyId).departments
+      settings.taskListDepartmentIds = settings.taskListDepartmentIds.filter(id => departments.exists(id))
+    }
+    return settings
   }
 
   function view(member: Member): TaskSettingsView {
@@ -169,8 +166,14 @@ export function createTaskSettingsService(deps: TaskSettingsDeps) {
       if (!allowed.ok) return allowed
       const parsed = parseTaskSettings(body)
       if ('error' in parsed) return refuse('bad-request', parsed.error)
-      // An older admin console still sends its 部署 choice: not read any more, so it is neither checked nor stored.
-      const settings = withStoredDepartments(member.companyId, parsed.value)
+      const settings = parsed.value
+      if (settings.taskListDepartmentIds) {
+        const departments = handle(member.companyId).departments
+        // Another company's department is "not a department" here (the handle cannot see it).
+        if (settings.taskListDepartmentIds.some(id => !departments.exists(id))) {
+          return refuse('bad-request', 'taskListDepartmentIds names a department that does not exist')
+        }
+      }
       handle(member.companyId).tasks.save({ settings: JSON.stringify(settings), updatedAt: clock.now(), updatedBy: member.userId })
       return ok(view(member))
     },
@@ -180,7 +183,7 @@ export function createTaskSettingsService(deps: TaskSettingsDeps) {
      * google-connector.md "One consent"); the role check is the caller's.
      */
     setReadIncomingAllowed(companyId: string, allowed: boolean, by: string): void {
-      const settings = withStoredDepartments(companyId, settingsOf(companyId))
+      const settings = settingsOf(companyId)
       settings.readIncoming = { ...settings.readIncoming, allowed }
       handle(companyId).tasks.save({ settings: JSON.stringify(settings), updatedAt: clock.now(), updatedBy: by })
     },
