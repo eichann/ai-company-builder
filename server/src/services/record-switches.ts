@@ -32,6 +32,21 @@ function parsed(raw: string | null): RecordSwitchSet {
   try { return parseRecordSwitchSet(JSON.parse(raw)) } catch { return {} }
 }
 
+/** As `parsed`, but a document that cannot be read — or whose value for `which` cannot — throws instead of reading as never set. */
+function readable(raw: string | null, which: RecordSwitch): RecordSwitchSet {
+  if (raw === null) return {}
+  const doc = JSON.parse(raw) as unknown
+  if (!doc || typeof doc !== 'object' || Array.isArray(doc)) throw new Error('unreadable')
+  const set = parseRecordSwitchSet(doc)
+  if (which in doc && set[which] === undefined) throw new Error('unreadable')
+  return set
+}
+
+const answerOf = (company: string | null, member: string | null, which: RecordSwitch): { show: boolean; runs: boolean } => {
+  const { show, runs } = recordSwitchAnswer(readable(company, which), readable(member, which), which)
+  return { show, runs }
+}
+
 /** One value per switch. */
 function perSwitch<T>(value: (which: RecordSwitch) => T): Record<RecordSwitch, T> {
   return Object.fromEntries(RECORD_SWITCHES.map(s => [s, value(s)])) as Record<RecordSwitch, T>
@@ -74,7 +89,55 @@ export function createRecordSwitches(deps: RecordSwitchesDeps) {
     }
   }
 
+  /**
+   * What the intake, the notices and the AI ask (composition.ts hands them this answer, never the settings): is the kind
+   * shown to this member, does it run by itself for them? A read that fails changes nothing (on, as if never set) —
+   * except 来た連絡, which then reads nothing: a member's mail is never read on a setting nobody could read.
+   */
+  function answer(companyId: string, userId: string, which: RecordSwitch): { show: boolean; runs: boolean } {
+    return read(companyId, userId, which) ?? { show: true, runs: which !== 'messages' }
+  }
+
+  /** The stored answer, or null when it could not be read. */
+  function read(companyId: string, userId: string, which: RecordSwitch): { show: boolean; runs: boolean } | null {
+    try {
+      const tasks = repo(companyId)
+      return answerOf(tasks.companyRecordSwitches()?.defaults ?? null, tasks.memberRecordSwitches(userId), which)
+    } catch {
+      return null
+    }
+  }
+
+  /** Does 来た連絡 come in for the member? null = it could not be read (their mailbox is asked again later, nothing skipped). */
+  const takesMessages = (companyId: string, userId: string): boolean | null => read(companyId, userId, 'messages')?.runs ?? null
+
+  /**
+   * The kinds a member does not have shown, for one piece of work over many notices: the company's row is read once, a
+   * member's once. A kind that cannot be read counts as shown.
+   */
+  function hiddenKinds(companyId: string): (userId: string) => ReadonlySet<RecordSwitch> {
+    const tasks = repo(companyId)
+    const seen = new Map<string, ReadonlySet<RecordSwitch>>()
+    let company: string | null | undefined
+    return (userId) => {
+      let kinds = seen.get(userId)
+      if (!kinds) {
+        try {
+          if (company === undefined) company = tasks.companyRecordSwitches()?.defaults ?? null
+          const own = tasks.memberRecordSwitches(userId)
+          kinds = new Set(RECORD_SWITCHES.filter(s => { try { return !answerOf(company ?? null, own, s).show } catch { return false } }))
+        } catch { kinds = new Set() }
+        seen.set(userId, kinds)
+      }
+      return kinds
+    }
+  }
+
   return {
+    answer,
+    takesMessages,
+    hiddenKinds,
+
     /** GET …/me/record-switches (any member): their own. */
     mine,
 

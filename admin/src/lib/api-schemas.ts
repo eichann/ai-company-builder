@@ -359,7 +359,7 @@ export const departmentStatsSchema = topLevel<{ files: number; folders: number; 
 export const managersSchema = topLevel<{ managers: DepartmentManager[] }>({ managers: list })
 export const skillEditorsSchema = topLevel<SkillEditors>({ everyone: bool, company: list, departments: list })
 export const departmentMembersSchema = topLevel<DepartmentMembersView>({ members: list, canEdit: bool })
-export const departmentMembershipsSchema = topLevel<DepartmentMembershipsView>({ members: list, withoutDepartment: list })
+export const departmentMembershipsSchema = topLevel<DepartmentMembershipsView>({ members: list, withoutDepartment: list, mayChange: z.optional(list) })
 export const departmentBelongingSchema = topLevel<DepartmentBelonging>({ userId: str, departmentIds: list })
 
 // The AI action log, sandbox and emergency stop

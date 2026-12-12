@@ -67,6 +67,10 @@ a plugin can never draw a notice (§2-2).
   read the record now** (an owner-only record's
   notice reaches its owner alone, owners/admins included; `records.md`) — and pushes `{ kind: 'notifications', version }` to those who have that
   kind on. A failure there is logged and never fails the engine's write.
+- **The recipient's 「使う記録」** (`tasks.md`; `hiddenFrom`, `record-switch-notices.ts`): asked per recipient before a notice
+  is written (and in the morning counts). Left out: 会議 / 決めたこと; their own 来た連絡; a 返事のお願い the AI picked out
+  (never `reply_arrived` / `wait_over`); a task of theirs they made themselves. What someone else asked of them, a department's
+  message, 承認のお願い and 送るもの are always told. Test: `record-switch-rules.test.ts`.
 - **Absence** (`records.md` "Absence and the delegate"; `coverOf` / `managersOf` injected): a
   notice to a member who is absent today is also written for their delegate (`for_user_id` =
   the absentee, additive; the text starts 「（Xさんの代わり）」) when the delegate can read the
@@ -656,7 +660,9 @@ one piece.
 - **The switch** (`newInboxSwitch.ts`): per company, **on this PC only** (localStorage `newInbox:<company id>`: `off` = the
   member chose 使わない; nothing saved, anything else or unreadable storage = on — **on by default**, owner 2026-12-04; a 使わない
   saved before that was a removed key, so it reads as on again), one item in あなたの丸 → 「表示・言語」 「新しい受け箱 使う／使わない」,
-  Off: today's screens exactly. Nothing goes to the server.
+  Off: today's screens exactly. Nothing goes to the server. **A member who turned やること off (「使う記録」) always has the new
+  受け箱** (`useDecideSlot` `tasksOff`, 12/11: no way back then): the menu item goes, and 決めること asks `?include=handed`, its
+  頼まれごと rows saying 「頼まれています」 and their 期限 (`tasks-ui.md` "Each member's 「使う記録」 on the screen").
 - **On** = the switch and a server that has 決めること for the member (`DecideSlot.on`). Then 受け箱's
   place (its mark: 決めること's count) draws `components/DecideInbox.tsx`, two tabs:
   - **「決めること」**: the server's `GET /me/decide` (`decide-list.md`), one line a row — the kind's icon (⑦ stopped: red),

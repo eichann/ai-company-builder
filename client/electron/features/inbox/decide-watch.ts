@@ -24,6 +24,8 @@ const COMPANY = /^[A-Za-z0-9_-]{1,100}$/
 export function createDecideWatch(deps: DecideWatchDeps) {
   const now = deps.now ?? (() => new Date())
   let watching: string | null = null
+  /** 頼まれごと asked too (`?include=handed`). */
+  let handed = false
   let era = 0
   const known = new Map<string, DecideState>()
   const running = new Map<string, { again: boolean; done: Promise<void> }>()
@@ -39,7 +41,7 @@ export function createDecideWatch(deps: DecideWatchDeps) {
       do {
         state.again = false
         const asked = era
-        const shared = await deps.reads.decide(companyId)
+        const shared = await deps.reads.decide(companyId, handed)
         // Another company, the switch off or a sign-out since it was asked: this answer is nobody's now.
         if (asked !== era || watching !== companyId || shared.discarded) continue
         publish(companyId, nextDecideState(known.get(companyId) ?? DECIDE_NONE, shared.value, now().toISOString()))
@@ -61,11 +63,15 @@ export function createDecideWatch(deps: DecideWatchDeps) {
   }
 
   return {
-    /** The company whose switch is on in the window (null: off). Another one forgets what was read. */
-    watch(companyId: string | null): Promise<void> {
+    /**
+     * The company whose switch is on in the window (null: off), and whether 頼まれごと are asked too. Another company, or
+     * the other question, forgets what was read (an answer to the other question never shows).
+     */
+    watch(companyId: string | null, withHanded = false): Promise<void> {
       if (companyId !== null && !COMPANY.test(companyId)) return Promise.resolve()
-      if (companyId === watching) return look(companyId ?? '')
+      if (companyId === watching && withHanded === handed) return look(companyId ?? '')
       watching = companyId
+      handed = withHanded
       era++
       known.clear()
       if (companyId === null) return Promise.resolve()

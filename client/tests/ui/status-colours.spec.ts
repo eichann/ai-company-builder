@@ -151,18 +151,18 @@ for (const theme of ['light', 'dark'] as const) {
       expect(await style(banner.locator('svg').first(), 'color')).toBe(await token(page, 'warning-icon'))
     })
 
-    test('the left tabs\' count bubble and the chosen tab\'s underline are `primary`; a dragged divider\'s line too (P2d)', async ({ page }) => {
+    test('the destination strip\'s count bubble is `primary`, the chosen destination `selected`; a dragged divider\'s line `primary` (P2d)', async ({ page }) => {
       await open(page, 'status', theme)
       const tabs = page.getByRole('region', { name: '左のタブ' })
-      const count = tabs.locator('[data-left-tab="tasks"] [data-left-tab-name] + span')
+      const count = tabs.locator('[data-destination="tasks"] [data-destination-name] ~ span').last()
       await expect(count).toHaveText('3')
       expect(await style(count, 'backgroundColor'), 'count bubble').toBe(await token(page, 'primary'))
       expect(await style(count, 'color'), 'count text').toBe(await token(page, 'on-primary'))
-      const underline = (id: string) => tabs.locator(`[data-left-tab="${id}"]`).evaluate(n => getComputedStyle(n).borderBottomColor)
-      expect(await underline('files'), 'chosen tab').toBe(await token(page, 'primary'))
-      await tabs.locator('[data-left-tab="tasks"]').click()
-      await expect.poll(() => underline('tasks')).toBe(await token(page, 'primary'))
-      expect(await underline('files'), 'a tab not chosen has no line').toBe('rgba(0, 0, 0, 0)')
+      const fill = (id: string) => style(tabs.locator(`[data-destination="${id}"]`), 'backgroundColor')
+      expect(await fill('files'), 'chosen destination').toBe(await token(page, 'selected-bg'))
+      await tabs.locator('[data-destination="tasks"]').click()
+      await expect.poll(() => fill('tasks')).toBe(await token(page, 'selected-bg'))
+      expect(await fill('files'), 'a destination not chosen has no fill').toBe('rgba(0, 0, 0, 0)')
 
       const divider = page.getByRole('region', { name: '仕切り' }).locator('[role="separator"]')
       const box = (await divider.boundingBox())!

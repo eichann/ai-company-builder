@@ -135,11 +135,14 @@ describe('relay records, stop and caps', () => {
     const token = tokenFor()
     expect((await call(token, 'gemini-2.5-pro')).status).toBe(403)
     expect(lastEvent()).toMatchObject({ decision: 'guard-denied', guard_reason: 'destination-not-allowed', outcome: 'error' })
-    // A consultation outside 営業部: no key for this work.
+    // Someone the key no longer names: no key, recorded with who asked and the department the app sent.
     const elsewhere = services.brokerTokens.issue(owner, { conversationId: 'c-out', services: ['gemini'], department: '営業部' }).value.token
     db.prepare('UPDATE broker_tokens SET department = ? WHERE company_id = ? AND user_id = ?').run('開発', CO, 'rc-owner')
+    const audience = { allDepartments: false, departmentIds: ['rc-d-sales'], everyone: true, addUserIds: [], removeUserIds: ['rc-owner'] }
+    services.keyBroker.update(owner, keyId, { audience })
     expect((await call(elsewhere)).json.error.code).toBe('ACB_NO_KEY')
     expect(lastEvent()).toMatchObject({ user_id: 'rc-owner', decision: 'guard-denied', guard_reason: 'key-not-available', department: '開発' })
+    services.keyBroker.update(owner, keyId, { audience: { ...audience, removeUserIds: [] } })
   })
 
   it('the emergency stop (every key) acts on the next call; resuming a key brings it back', async () => {

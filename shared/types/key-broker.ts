@@ -49,7 +49,7 @@ export interface BrokerKeySummary {
   updatedBy: string
   /** When the value was last registered or replaced. */
   secretUpdatedAt: string
-  /** Who can use it now (active members; for a disabled key, who could). */
+  /** Who can use it now (step ①: active members; for a disabled key, who could) and why (`via`: by name, everyone, 所属, group). */
   usableBy: BrokerKeyUser[]
   /** The relay's use of this key today (the caps' day): calls forwarded and tokens counted. */
   usageToday: { requests: number; tokens: number }

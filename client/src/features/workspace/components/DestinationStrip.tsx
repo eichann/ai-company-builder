@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { Fragment, useState } from 'react'
 import { NewDot } from '../../../shared/ui/primitives'
 import { shownPanels, type LeftPanel } from '../leftPanels'
 
@@ -8,19 +8,22 @@ interface Props {
   /** The destination shown (already resolved: a remembered id without a panel is the first one). */
   activeId: string | null
   onSelect: (id: string) => void
+  /** The group a destination is in (the frame's): a thin line is drawn where it changes. Absent = one group. */
+  groupOf?: (id: string) => number
 }
 
 /**
  * The destination frame's strip at the far left (fixed width, `DESTINATION_STRIP_WIDTH`): one button
- * per destination, its name always shown under its icon (cut with … only past the strip's width).
+ * per destination, its name always shown under its icon (cut with … only past the strip's width), a thin line between
+ * the frame's groups.
  */
-export function DestinationStrip({ panels, activeId, onSelect }: Props) {
+export function DestinationStrip({ panels, activeId, onSelect, groupOf }: Props) {
   const shown = shownPanels(panels)
   const [peeking, setPeeking] = useState<string | null>(null)
   return (
     <nav aria-label="行き先" data-destination-strip
       className="flex-shrink-0 w-20 flex flex-col gap-0.5 overflow-y-auto overflow-x-hidden border-r border-[color:var(--color-border)] bg-surface-sunken py-1">
-      {shown.map(panel => {
+      {shown.map((panel, i) => {
         const active = panel.id === activeId
         const Icon = panel.icon
         const mark = panel.mark ? null : panel.badgeCount ? (
@@ -28,8 +31,11 @@ export function DestinationStrip({ panels, activeId, onSelect }: Props) {
             {panel.badgeCount}
           </span>
         ) : panel.dot ? <span className="absolute right-3 top-1.5"><NewDot label="新しいものがあります" /></span> : null
+        const groupStarts = !!groupOf && i > 0 && groupOf(shown[i - 1].id) !== groupOf(panel.id)
         return (
-          <div key={panel.id} className="relative px-1" data-peek-for={panel.peek ? panel.id : undefined}
+          <Fragment key={panel.id}>
+          {groupStarts && <hr data-destination-gap className="mx-3 my-1 border-t border-[color:var(--color-border)]" />}
+          <div className="relative px-1" data-peek-for={panel.peek ? panel.id : undefined}
             onMouseEnter={panel.peek ? () => setPeeking(panel.id) : undefined}
             onMouseLeave={panel.peek ? () => setPeeking(p => (p === panel.id ? null : p)) : undefined}
             onFocus={panel.peek ? () => setPeeking(panel.id) : undefined}
@@ -46,6 +52,7 @@ export function DestinationStrip({ panels, activeId, onSelect }: Props) {
             </button>
             {panel.peek && peeking === panel.id && <div className="absolute left-full top-0 z-menu pl-1">{panel.peek()}</div>}
           </div>
+          </Fragment>
         )
       })}
     </nav>

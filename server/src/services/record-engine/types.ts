@@ -1,4 +1,5 @@
 import type { LedgerEntry, LedgerValue, LedgerVia } from '../../../shared/core/record-ledger'
+import type { OwnAiMakes } from '../own-ai-makes'
 import type { ActionVia } from '../../../shared/core/record-types'
 import type { Clock, IdGenerator } from '../../ports/clock'
 import type { CompanyDataSource } from '../../ports/company-data'
@@ -104,6 +105,8 @@ export interface RecordEngineDeps {
    * or link change runs on it (409 FEATURE_OFF); reading is unchanged. Absent → never.
    */
   featureOff?: (companyId: string, type: string) => boolean
+  /** The member's own 「使う記録」: what their AI, working by itself, may not make (services/own-ai-makes.ts). Absent → anything. */
+  ownAiMakes?: OwnAiMakes
   /**
    * 「AI に完了を頼めるようにする」 (records.md "The AI at the member's request"): is the member's own setting
    * on now (services/work-switches.ts `isOn(…, 'aiCompletes')`)? Asked before the write and again inside its

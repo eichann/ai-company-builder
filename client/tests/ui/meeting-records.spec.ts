@@ -10,11 +10,11 @@ const destination = (page: Page) => strip(page).getByRole('button', { name: /^�
 test('the destination lists the recent meetings newest first; a row opens its tab, ［表で見る］ the meetings table', async ({ page }) => {
   const state = await openPreview(page, 'skill-layout', { meetings: '1' })
   await expect(destination(page)).toBeVisible()
-  // Placed by the frame: after やること / 確かめること (here neither shows), before 探す.
+  // Placed by the frame: the last of the records (やること・連絡・会議の記録), before ファイル・Skill・探す.
   const names = await strip(page).getByRole('button').allInnerTexts()
   const at = (re: RegExp) => names.findIndex(n => re.test(n))
-  expect(at(/会議の記録/)).toBeGreaterThan(at(/ファイル/))
-  expect(at(/会議の記録/)).toBeLessThan(at(/探す/))
+  expect(at(/会議の記録/)).toBeGreaterThan(at(/受け箱/))
+  expect(at(/会議の記録/)).toBeLessThan(at(/ファイル/))
 
   await destination(page).click()
   const list = page.getByRole('region', { name: '会議の記録' })

@@ -8,16 +8,16 @@ import { getDecideState, subscribeDecide } from '../api'
  * watcher's moments and tells when it may have changed. Off: nothing is asked and main forgets it — and so does this
  * hook: each time it is turned on it starts from nothing, and a read asked before never lands (Codex review of PR B).
  */
-export function useDecideState(companyId: string | undefined, enabled: boolean): DecideState {
+export function useDecideState(companyId: string | undefined, enabled: boolean, handed = false): DecideState {
   const [state, setState] = useState<{ companyId: string | undefined; value: DecideState }>({ companyId, value: DECIDE_NONE })
   const era = useRef(0)
   const subscribe = useCallback((listener: (payload: number) => void) => {
     if (!companyId) return undefined
     const mine = ++era.current
     setState({ companyId, value: DECIDE_NONE })
-    const stop = subscribeDecide(companyId, () => listener(mine))
+    const stop = subscribeDecide(companyId, () => listener(mine), handed)
     return () => { era.current++; stop() }
-  }, [companyId])
+  }, [companyId, handed])
   useIpcEvent(subscribe, (asked: number) => {
     if (!companyId) return
     void getDecideState(companyId).then(value => { if (asked === era.current) setState({ companyId, value }) }, () => {})

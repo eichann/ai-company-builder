@@ -342,7 +342,7 @@ fine), `color-opacity` (`bg-warning/10`).
   by its word): the left tabs' dot, the bell's unread dot and its unread rows (were red; since I2 the title bar's
   inbox rows' marks; the ［受け箱］ dot until 2026-11-26), the chat list's
   「新着」 (was a green word, row and folded group), the file tree's new review (was a blinking amber
-  dot). The count bubble (`LeftPanelTabs`) is `primary` / `on-primary` since P2d.
+  dot). The count bubble (now `DestinationStrip`'s) is `primary` / `on-primary` since P2d.
 - **「閲覧のみ」 replaces 「読むだけ」** in user-facing text: the bell 「起きたこと（閲覧のみ）」 (gone with the bell in I2), google-relay's
   scopes, the integrations' write choice 「書き戻さない（閲覧のみ）」, the relay summary, the agent-events
   description, the browser level's help, second-opinion's 「閲覧のみで聞きます」. Not changed: texts for
@@ -475,8 +475,8 @@ fine), `color-opacity` (`bg-warning/10`).
   `danger-text`, an added one `success-bg` / `success-text` (each pair AA in both themes, `PAIRS`),
   the two side headers the same sets, padding rows `bg`, unchanged lines `text-muted`, line
   numbers `text-subtle`.
-- **Primary by meaning**: `LeftPanelTabs`' count bubble `bg-primary text-on-primary` and the chosen
-  tab's underline `border-primary`; `ResizeHandle`'s line while dragged `bg-primary`; `ChatSidebar`'s
+- **Primary by meaning**: `DestinationStrip`'s count bubble `bg-primary text-on-primary` (the chosen destination is
+  `selected-bg` / `selected-text`; the old tab strip's `border-primary` underline went with it, 2026-12-12); `ResizeHandle`'s line while dragged `bg-primary`; `ChatSidebar`'s
   「表示中」 `selected-text`. Then `accent` left `client/tailwind.config.js` (with the unused `glow`
   colours); preview pages use `bg-primary` / `text-link`.
 - **What changed in light mode**: the diff's red / green text is darker (red-700 / emerald-700 on

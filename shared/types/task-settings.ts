@@ -48,7 +48,16 @@ export interface DepartmentMembershipsView {
    * (`PUT /home/without-department`). Empty while the company has no department.
    */
   withoutDepartment: string[]
+  /**
+   * The departments the viewer may change who belongs to (owner / admin: all; a manager: theirs; else none), and
+   * whether they may put people in — a manager not where the department's people read a read-restricted place or use a
+   * company key through 所属 (`why`; taking people off stays theirs). Absent from an older server.
+   */
+  mayChange?: Array<{ departmentId: string; add: boolean; why?: DepartmentAddHeldBack }>
 }
+
+/** Why a manager may not put people in a department (403 with this code when they try; tasks.md). */
+export type DepartmentAddHeldBack = 'READERS_OWNER_ONLY' | 'KEY_USERS_OWNER_ONLY'
 
 /**
  * PUT /api/companies/:id/department-memberships/:userId `{ add, remove, force? }` (owner / admin): one person put in
@@ -58,3 +67,39 @@ export interface DepartmentBelonging {
   userId: string
   departmentIds: string[]
 }
+
+/** One department in the member's affiliation answer. */
+export interface AffiliatedDepartment {
+  id: string
+  name: string
+  folder: string
+}
+
+/**
+ * GET /api/companies/:id/me/affiliation (any member, their own; tasks.md "Each member's affiliation", design memo
+ * 2026-12-11 §3): what used to follow the department tab, answered from 所属 instead. Read on the app's side with
+ * `affiliationFromAnswer` (shared/core/affiliation.ts): a failed read is `unreadable`, never 全社.
+ */
+export interface MyAffiliation {
+  /** The departments the member belongs to, in the company's order (sort order); empty = belongs nowhere. */
+  departmentIds: string[]
+  departments: AffiliatedDepartment[]
+  /**
+   * The first of them (`homeDepartment`), or null when they belong nowhere. It decides, in place of the tab: the name
+   * of a new 案件・プロジェクト (`bundleKind`), the place a request is put by default, and the department whose AI
+   * instruction text a consultation gets. null is never 全社: the caller asks the member, or keeps it theirs alone.
+   */
+  home: AffiliatedDepartment | null
+  /**
+   * What a new 案件・プロジェクト is called and made as for this member: the home department's kind, else the company's
+   * own kind; null when the records are off for the company.
+   */
+  bundleKind: { type: string; name: string; source: 'core' | 'plugin' } | null
+}
+
+/**
+ * The app's read of it (main's `companySetup:myAffiliation`): `known` with the answer, or `unreadable` (offline, an
+ * error, not signed in). The screen adds its own `loading` (shared/core/affiliation.ts `Affiliation`) while it waits.
+ * `unreadable` is never 全社.
+ */
+export type MyAffiliationAnswer = { state: 'unreadable' } | ({ state: 'known' } & MyAffiliation)

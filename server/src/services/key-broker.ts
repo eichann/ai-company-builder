@@ -37,7 +37,8 @@ import {
   checkBrokerSecret,
   isPracticeSecret,
   PRACTICE_KEY_PREFIX,
-  companyKeyEligibility,
+  companyKeyPeople,
+  type BrokerPerson,
   defaultBrokerRule,
   isValidBrokerServiceName,
   isPersonRelayService,
@@ -180,6 +181,21 @@ export function createKeyBrokerService(deps: KeyBrokerDeps) {
     return companyData.forCompany(companyId).departments.list().find(d => pathKey(d.folder) === key)?.id ?? null
   }
 
+  /**
+   * Who is asking, as step ① reads them (key-broker.md "Who may use a company key"): their 所属 — null when it cannot
+   * be read, which then grants nothing (never 全社) — and their groups, read now (a removal counts at the next call).
+   */
+  function peopleOf(companyId: string): (userId: string) => BrokerPerson {
+    const handle = companyData.forCompany(companyId)
+    let groups: Array<{ id: string; memberIds: string[] }> = []
+    try { groups = handle.groups.list() } catch { groups = [] }
+    return userId => {
+      let departmentIds: string[] | null
+      try { departmentIds = handle.tasks.departmentIdsOf(userId) } catch { departmentIds = null }
+      return { userId, departmentIds, groupIds: groups.filter(g => g.memberIds.includes(userId)).map(g => g.id) }
+    }
+  }
+
   function serviceSettings(companyId: string): Map<string, StoredBrokerService> {
     return new Map(brokerKeys.services(companyId).map(s => [s.service, s]))
   }
@@ -244,6 +260,7 @@ export function createKeyBrokerService(deps: KeyBrokerDeps) {
       ...rows.flatMap(r => (r.ownerUserId ? [r.ownerUserId] : [])),
     ])])
     const person = (userId: string) => ({ name: people.get(userId)?.name ?? null, email: people.get(userId)?.email ?? null })
+    const personOf = peopleOf(companyId)
 
     const keys: BrokerKeySummary[] = rows.map(row => {
       const s = snapshot(row)
@@ -252,7 +269,7 @@ export function createKeyBrokerService(deps: KeyBrokerDeps) {
         usableBy = members.some(m => m.user_id === row.ownerUserId) ? [{ userId: row.ownerUserId!, ...person(row.ownerUserId!), via: 'owner' }] : []
       } else {
         usableBy = members.flatMap(m => {
-          const via = companyKeyEligibility(s.audience, m.user_id)
+          const via = companyKeyPeople(s.audience, personOf(m.user_id))
           return via ? [{ userId: m.user_id, ...person(m.user_id), via }] : []
         })
       }
@@ -329,6 +346,9 @@ export function createKeyBrokerService(deps: KeyBrokerDeps) {
   function checkAudience(companyId: string, audience: BrokerAudience): string | null {
     const departmentIds = new Set(companyData.forCompany(companyId).departments.list().map(d => d.id))
     if (audience.departmentIds.some(id => !departmentIds.has(id))) return 'audience.departmentIds: unknown department'
+    if ((audience.memberDepartmentIds ?? []).some(id => !departmentIds.has(id))) return 'audience.memberDepartmentIds: unknown department'
+    const groupIds = new Set(companyData.forCompany(companyId).groups.list().map(g => g.id))
+    if ((audience.groupIds ?? []).some(id => !groupIds.has(id))) return 'audience.groupIds: unknown group'
     const userIds = new Set(memberships.listByCompany(companyId).map(m => m.user_id))
     if ([...audience.addUserIds, ...audience.removeUserIds].some(id => !userIds.has(id))) return 'audience: unknown member'
     return null
@@ -479,9 +499,21 @@ export function createKeyBrokerService(deps: KeyBrokerDeps) {
       if (body.audience !== undefined) {
         const v = parseBrokerAudience(body.audience)
         if ('error' in v) return refuse('bad-request', v.error)
-        const audienceError = checkAudience(member.companyId, v.value)
+        // An admin page from before 12/12 sends no 所属 / group lists: the key keeps the ones it has (never narrowed
+        // by an older page's save). A page that knows them sends `[]` to clear them.
+        const kept = {
+          ...(v.value.memberDepartmentIds === undefined && before.audience.memberDepartmentIds !== undefined ? { memberDepartmentIds: before.audience.memberDepartmentIds } : {}),
+          ...(v.value.groupIds === undefined && before.audience.groupIds !== undefined ? { groupIds: before.audience.groupIds } : {}),
+        }
+        // Nor does it know that a removal now counts under 指定した人 too (it sends `[]` there): while the key's people
+        // come by 所属 or group, the stored removals stay (an older page can take people off, never bring one back).
+        const olderPage = v.value.memberDepartmentIds === undefined && v.value.groupIds === undefined
+        const byLists = (before.audience.memberDepartmentIds?.length ?? 0) > 0 || (before.audience.groupIds?.length ?? 0) > 0
+        const removeUserIds = olderPage && byLists ? [...new Set([...v.value.removeUserIds, ...before.audience.removeUserIds])] : v.value.removeUserIds
+        const audience = { ...v.value, ...kept, removeUserIds }
+        const audienceError = checkAudience(member.companyId, audience)
         if (audienceError) return refuse('bad-request', audienceError)
-        after.audience = v.value
+        after.audience = audience
       }
       if (body.caps !== undefined) {
         const v = parseCapsPatch(body.caps, before.caps)
@@ -791,8 +823,20 @@ export function createKeyBrokerService(deps: KeyBrokerDeps) {
       return brokerKeys.services(companyId).map(s => s.service)
     },
 
-    /** The consultation's department (dial ①), for tokens. */
+    /** The department the app sent as the work's clue (step ②), for tokens. */
     departmentIdOfFolder,
+
+    /**
+     * Does belonging to this department make someone a person of a company key (`memberDepartmentIds`, any status: a
+     * stopped key resumed must not widen either)? Then only owners / admins add people to it (task-settings.ts).
+     */
+    departmentGivesKeys(companyId: string, departmentId: string): boolean {
+      return brokerKeys.list(companyId).some(r => r.scope === 'company'
+        && (upgradeBrokerAudience(parseJson<unknown>(r.audience, null)).memberDepartmentIds ?? []).includes(departmentId))
+    },
+
+    /** Who is asking, for step ① (their 所属 and groups, read now). */
+    personOf: (companyId: string, userId: string) => peopleOf(companyId)(userId),
 
     /** The one check of a key being saved (own keys use it too). */
     checkKey,

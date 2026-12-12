@@ -137,6 +137,31 @@ describe('the members table\'s 所属', () => {
     expect(writes(calls)).toEqual([['PUT', `${base}/department-memberships/u_admin`, { add: ['d_hr'], remove: [] }]])
   })
 
+  // #1192 + this PR: a manager changes 所属 in the departments they manage; where adding is the owners' and admins'
+  // (a company key or a read-restricted place through 所属), that department is greyed out with the reason.
+  it('a manager may change only their departments, and cannot put someone where only owners and admins add', async () => {
+    const { calls } = world({
+      ...companyRoutes(managerCapabilities),
+      [`GET ${base}/department-memberships`]: {
+        body: ok({
+          members: [{ userId: 'u_member', departmentIds: [] }],
+          withoutDepartment: [],
+          mayChange: [{ departmentId: 'd_sales', add: false, why: 'KEY_USERS_OWNER_ONLY' }, { departmentId: 'd_dev', add: true }],
+        }),
+      },
+      [`PUT ${base}/department-memberships/u_member`]: { body: ok({ userId: 'u_member', departmentIds: ['d_dev'] }) },
+    })
+    renderInCompany(<MembersPage />)
+    await userEvent.click(await screen.findByRole('button', { name: '田中 太郎さんの所属を変える' }))
+    const dialog = await screen.findByRole('dialog', { name: '田中 太郎さんの所属' })
+    expect(within(dialog).getByRole('checkbox', { name: /営業部/ })).toBeDisabled()
+    expect(dialog).toHaveTextContent('この部署の人は会社の API キーを使えるため、人を足せるのはオーナーと管理者だけです')
+    expect(within(dialog).getByRole('checkbox', { name: /人事部/ })).toBeDisabled()
+    await userEvent.click(within(dialog).getByRole('checkbox', { name: /開発部/ }))
+    await userEvent.click(within(dialog).getByRole('button', { name: '保存' }))
+    await waitFor(() => expect(writes(calls)).toEqual([['PUT', `${base}/department-memberships/u_member`, { add: ['d_dev'], remove: [] }]]))
+  })
+
   it('shows each member\'s departments, and 所属なし', async () => {
     world({ [`GET ${base}/overview`]: { body: ok(quietOverview) } })
     renderInCompany(<MembersPage />)

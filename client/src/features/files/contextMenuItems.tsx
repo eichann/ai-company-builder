@@ -1,3 +1,4 @@
+import type { ReactNode } from 'react'
 import type { TFunction } from 'i18next'
 import { Copy, CloudArrowDown, FilePlus, FolderPlus, Link, PencilSimple, PuzzlePiece, Trash } from '@phosphor-icons/react'
 import type { ContextMenuItem } from '../../shared/ui/ContextMenu'
@@ -21,6 +22,8 @@ export interface TreeMenuActions {
 /** A menu item another part of the app adds (a plugin's file action): its label and what choosing it does. */
 export interface FileMenuExtraItem {
   label: string
+  /** Its icon; absent = a plugin's piece. */
+  icon?: ReactNode
   run: () => void
 }
 
@@ -88,7 +91,7 @@ export function treeMenuItems(
   const extra = actions.extraItems?.(entry) ?? []
   if (extra.length > 0) {
     items.push({ label: '', divider: true, onClick: () => {} })
-    for (const x of extra) items.push({ label: x.label, icon: <PuzzlePiece size={16} />, onClick: () => { actions.closeContextMenu(); x.run() } })
+    for (const x of extra) items.push({ label: x.label, icon: x.icon ?? <PuzzlePiece size={16} />, onClick: () => { actions.closeContextMenu(); x.run() } })
   }
   return items
 }

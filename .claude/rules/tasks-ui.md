@@ -1162,6 +1162,29 @@ asked only while 決めたこと is on). AppShell reads them with `featuresFrom`
   「この機能は今オフです」 with one line on what it means (`FeatureOffBand`) and draws no actions, no
   案件 field and no meeting buttons.
 
+## Each member's 「使う記録」 on the screen (design 「左レールと記録のオンオフ」 2026-12-11 §4; `tasks.md` "Each member's record switches")
+
+設定 → 画面 → **使う記録** (`RecordSwitchesSection.tsx`): one switch per kind, 会議 three choices (使う / 画面に出さずに
+読む / 使わない; `hidden` says 「会社の業務のために、画面に出さずに読んでいます」, `off` 「非公開の会議を守るため、カレンダーは
+読み続けます」). A kind whose 「使う機能」 is off is not offered (`RECORD_SWITCH_FEATURE`); an older server (404) says so and
+nothing is hidden. Read and changed through main (`recordSwitches:get|set`, `electron/features/record-switches/ipc.ts`),
+held once per window and company (`features/settings/recordSwitchesStore.ts`, `useRecordSwitches`).
+
+- **The screen takes the server's `show` and works out nothing**: `recordShown` (true for anything not answered), then
+  `screenShows` adds the screen's one guard — やること is left out **only while 決めること takes 頼まれごと** (the answer to
+  `?include=handed` carries `handed`; `decideTakesHanded`). An older server, or nothing read yet: やること stays.
+- **Where it acts**: the rail (a destination's `records` in its declaration; the frame's `destinationLeftTabs(panels, shows)`
+  leaves out one whose kinds are all unseen: やること, 連絡 = 来た連絡 + 返事のお願い, 会議の記録), 今日の予定 and the
+  inbox's meeting rows (`useMinutesSlots` `shown`, `calendarShown`). **Not the notices**: which ones a switch stops is
+  the server's rule (`notifications.md`; `record-switch-notices`), so the app shows every notice it is sent and keeps no
+  copy of that rule (Codex review of #1191: a copy hid 返事が来ました, 返事待ちの見込み and 頼まれたものの知らせ).
+- **やること off brings the new 受け箱** (`useDecideSlot` `tasksOff`): used whatever this PC's switch says (its menu item
+  goes), and 決めること asks `?include=handed` (`watchDecide(companyId, true)`, a read of its own in main). A
+  頼まれごと row says 「頼まれています」 and its 期限 (`dueWords`). Once やること is left out, no row names it: ⑦'s 「やること」 tag goes (`DecideInbox` `tasksHidden`).
+- Tests: `tests/ui/record-switches.spec.ts` (the settings), `tests/ui/rail-and-switches.spec.ts` (nothing chosen, an older
+  server and no API: as before; やること off; no 頼まれごと answer; 会議 hidden), `tests/record-switches-screen.test.ts`,
+  `tests/record-switches-ipc.test.ts`, `decide-watch.test.ts` (the handed question).
+
 ## Minutes and AI turns (S11, owner decision 2026-11-01: 議事録の帯をやめる)
 
 Since 2026-11-26 the meetings of the server's arrivals are rows of the inbox (the block above the list is gone):

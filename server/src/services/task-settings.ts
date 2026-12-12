@@ -15,7 +15,7 @@
  *   rule (older ones) belonging changes nobody's folder access.
  */
 import { defaultTaskSettings, parseTaskSettings, type TaskSettings } from '../../shared/core/task-settings'
-import type { DepartmentBelonging, DepartmentMembershipsView, DepartmentMembersView, TaskSettingsView } from '../../shared/types/task-settings'
+import type { DepartmentAddHeldBack, DepartmentBelonging, DepartmentMembershipsView, DepartmentMembersView, TaskSettingsView } from '../../shared/types/task-settings'
 import type { AccountDirectory } from '../ports/accounts'
 import type { Clock } from '../ports/clock'
 import type { CompanyDataSource } from '../ports/company-data'
@@ -26,6 +26,11 @@ import { ok, refuse, type Outcome } from './outcome'
 export const TASK_SETTINGS_FORBIDDEN = 'Only owners and admins can change the task settings'
 export const DEPARTMENT_MEMBERS_FORBIDDEN = 'Only owners, admins and this department\'s managers can change who belongs to it'
 export const MAX_DEPARTMENT_MEMBERS = 1000
+/** The refusal of each reason a manager may not add people to a department (`addHeldBack`). */
+export const ADD_HELD_BACK: Record<DepartmentAddHeldBack, string> = {
+  READERS_OWNER_ONLY: 'この部署の人は見られる人を決めた場所を見られるため、人を足せるのはオーナーと管理者だけです。',
+  KEY_USERS_OWNER_ONLY: 'この部署の人は会社の API キーを使えるため、人を足せるのはオーナーと管理者だけです。',
+}
 /**
  * The admin home's mark 「所属なしでよい」 for one member (`admin_setup_marks`, `<prefix><userId>`): they are not listed
  * among the people without a department any more. Set once, kept (no new table: the marks the home already has).
@@ -47,6 +52,11 @@ export interface TaskSettingsDeps {
    * app that cannot recover from [WRITE_DENIED].
    */
   guardWrite<T>(actor: Member, force: boolean, roots: string[], mutate: () => T): Outcome<T>
+  /**
+   * Belonging to the department makes someone a person of a company key (key-broker.md "Who may use a company key"):
+   * only who manages keys (owner / admin) may then add people to it. Absent = no key names a department.
+   */
+  departmentGivesKeys?: (companyId: string, departmentId: string) => boolean
 }
 
 export function createTaskSettingsService(deps: TaskSettingsDeps) {
@@ -95,6 +105,24 @@ export function createTaskSettingsService(deps: TaskSettingsDeps) {
     return hasFullAccess(member.role) || handle(member.companyId).scopes.managedDepartmentIds(member.userId).includes(departmentId)
   }
 
+  const before = (member: Member, departmentId: string) => new Set(handle(member.companyId).tasks.departmentMemberIds(departmentId))
+
+  /**
+   * Why `member` may not put people in the department, or null when they may — the one rule for every way people are
+   * added (a department's list, the 所属 dialog, the screens that grey a department out): owners / admins always may; a
+   * manager not where the department's people read a read-restricted place (owner decision 2026-11-07, server.md
+   * "Groups": adding would widen its readers) or use a company key through 所属 (key-broker.md "Who may use a company
+   * key": only who manages keys widens who may use one). Taking people off stays the manager's.
+   */
+  function addHeldBack(member: Member, departmentId: string): DepartmentAddHeldBack | null {
+    if (hasFullAccess(member.role)) return null
+    const grantsRestrictedRead = handle(member.companyId).scopes.listWithRules().some(s => s.readRestricted === true
+      && s.rules.some(r => r.subjectType === 'department' && r.subjectId === departmentId && r.canRead))
+    if (grantsRestrictedRead) return 'READERS_OWNER_ONLY'
+    if (deps.departmentGivesKeys?.(member.companyId, departmentId)) return 'KEY_USERS_OWNER_ONLY'
+    return null
+  }
+
   function membersView(member: Member, departmentId: string): DepartmentMembersView {
     const ids = handle(member.companyId).tasks.departmentMemberIds(departmentId)
     const current = new Set(memberships.listByCompany(member.companyId).map(m => m.user_id))
@@ -138,6 +166,10 @@ export function createTaskSettingsService(deps: TaskSettingsDeps) {
       return {
         members: belongings(member.companyId),
         withoutDepartment: hasFullAccess(member.role) ? withoutDepartment(member.companyId) : [],
+        mayChange: handle(member.companyId).departments.list().filter(d => mayEditMembers(member, d.id)).map(d => {
+          const held = addHeldBack(member, d.id)
+          return held ? { departmentId: d.id, add: false, why: held } : { departmentId: d.id, add: true }
+        }),
       }
     },
 
@@ -195,15 +227,18 @@ export function createTaskSettingsService(deps: TaskSettingsDeps) {
     },
 
     /**
-     * PUT …/department-memberships/:userId `{ add, remove, force? }` (owner/admin): the admin console's 所属 dialog.
+     * PUT …/department-memberships/:userId `{ add, remove, force? }` (owner/admin, or a manager for the departments
+     * they manage — adding only where `addHeldBack` lets them; `force` owner/admin only): the admin console's 所属 dialog.
      * Puts one person in the departments named in `add` and takes them out of those in `remove`, each against the
      * department's list as it is now, in one transaction — departments not named stay as they are, so a dialog left
      * open never undoes another admin's change (nor gives back the access a department's rules gave). Runs under the
-     * outdated-app guard like a department's list. Check order: who → body → person → departments → rules.
+     * outdated-app guard like a department's list. Check order: who → body → person → departments → each department's
+     * rules → force.
      */
     setBelonging(member: Member, userId: string, body: unknown): Outcome<DepartmentBelonging> {
-      const allowed = requireFullAccess(member, DEPARTMENT_MEMBERS_FORBIDDEN)
-      if (!allowed.ok) return allowed
+      if (!hasFullAccess(member.role) && handle(member.companyId).scopes.managedDepartmentIds(member.userId).length === 0) {
+        return refuse('forbidden', DEPARTMENT_MEMBERS_FORBIDDEN)
+      }
       const b = body as { add?: unknown; remove?: unknown; force?: unknown } | null
       const ids = (v: unknown) => Array.isArray(v) && v.every(id => typeof id === 'string' && id.length > 0) ? [...new Set(v as string[])] : null
       const add = ids(b?.add)
@@ -213,6 +248,14 @@ export function createTaskSettingsService(deps: TaskSettingsDeps) {
       if (memberships.roleOf(member.companyId, userId) === null) return refuse('not-found', 'Member not found')
       const departments = handle(member.companyId).departments
       if ([...add, ...remove].some(id => !departments.exists(id))) return refuse('not-found', 'Department not found')
+      // The same rules as a department's own list: only where the caller may change it, and adding as `addHeldBack` says.
+      if ([...add, ...remove].some(id => !mayEditMembers(member, id))) return refuse('forbidden', DEPARTMENT_MEMBERS_FORBIDDEN)
+      for (const departmentId of add) {
+        if (before(member, departmentId).has(userId)) continue
+        const held = addHeldBack(member, departmentId)
+        if (held) return refuse('forbidden', ADD_HELD_BACK[held], { code: held })
+      }
+      if (b?.force === true && !hasFullAccess(member.role)) return refuse('forbidden', FORCE_NOT_ALLOWED_ERROR, { code: 'FORCE_NOT_ALLOWED' })
       const done = guardWrite(member, b?.force === true, [''], () => {
         const tasks = handle(member.companyId).tasks
         const at = clock.now()
@@ -257,16 +300,9 @@ export function createTaskSettingsService(deps: TaskSettingsDeps) {
       if (unique.length > MAX_DEPARTMENT_MEMBERS) return refuse('bad-request', `A department can have at most ${MAX_DEPARTMENT_MEMBERS} members`)
       const current = new Set(memberships.listByCompany(member.companyId).map(m => m.user_id))
       if (unique.some(id => !current.has(id))) return refuse('bad-request', 'Every user must be a member of this company')
-      // Only owners/admins change who reads a read-restricted place (owner decision 2026-11-07,
-      // server.md "Groups"): when a rule there lets this department's people read, a manager may
-      // take people off the department but not add them (adding would widen the place's readers).
-      if (!hasFullAccess(member.role)) {
-        const before = new Set(handle(member.companyId).tasks.departmentMemberIds(departmentId))
-        const grantsRestrictedRead = handle(member.companyId).scopes.listWithRules().some(s => s.readRestricted === true
-          && s.rules.some(r => r.subjectType === 'department' && r.subjectId === departmentId && r.canRead))
-        if (grantsRestrictedRead && unique.some(id => !before.has(id))) {
-          return refuse('forbidden', 'この部署の人は見られる人を決めた場所を見られるため、人を足せるのはオーナーと管理者だけです。', { code: 'READERS_OWNER_ONLY' })
-        }
+      if (unique.some(id => !before(member, departmentId).has(id))) {
+        const held = addHeldBack(member, departmentId)
+        if (held) return refuse('forbidden', ADD_HELD_BACK[held], { code: held })
       }
       const force = (body as { force?: unknown }).force === true
       if (force && !hasFullAccess(member.role)) return refuse('forbidden', FORCE_NOT_ALLOWED_ERROR, { code: 'FORCE_NOT_ALLOWED' })

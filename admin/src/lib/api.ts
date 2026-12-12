@@ -1410,7 +1410,7 @@ export const departmentsApi = {
 // shared/types/task-settings.ts, rules in shared/core/task-settings.ts.
 // ---------------------------------------------------------------------------
 
-export type { DepartmentBelonging, DepartmentMember, DepartmentMembershipsView, DepartmentMembersView, TaskSettingsView } from '../../../shared/types/task-settings'
+export type { DepartmentAddHeldBack, DepartmentBelonging, DepartmentMember, DepartmentMembershipsView, DepartmentMembersView, TaskSettingsView } from '../../../shared/types/task-settings'
 export type { CompanyHoliday, ReplyRule, TaskSettings } from '../../../shared/core/task-settings'
 
 import type { TaskSettings } from '../../../shared/core/task-settings'

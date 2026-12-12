@@ -114,6 +114,8 @@ export default function MembersPage() {
   // 所属 (design 4-3): one answer for everyone's departments.
   const memberships = useMemberships(companyId)
   const [belongingFor, setBelongingFor] = useState<Row | null>(null)
+  // Owners / admins, and a department manager for their departments (the server answers which: `mayChange`).
+  const mayChangeBelonging = isAdmin || (memberships.data?.mayChange?.length ?? 0) > 0
   // Build and sync activity are only visible to owners and admins.
   const activity = useQuery(isAdmin ? `client-activity:${companyId}` : null, () => clientActivityApi.list(companyId))
   const overview = useQuery(isAdmin ? `overview:${companyId}` : null, () => overviewApi.get(companyId))
@@ -289,7 +291,7 @@ export default function MembersPage() {
                     <TableCell>
                       {r.belongs === null ? (
                         <span className="text-muted-foreground">{memberships.loading || departments.loading ? '…' : '—'}</span>
-                      ) : isAdmin ? (
+                      ) : mayChangeBelonging ? (
                         <button
                           type="button"
                           onClick={() => setBelongingFor(r)}
@@ -430,6 +432,7 @@ export default function MembersPage() {
         person={belongingFor ? { userId: belongingFor.member.userId, name: belongingFor.member.name, email: belongingFor.member.email } : null}
         departments={[...(departments.data ?? [])].sort((a, b) => a.sortOrder - b.sortOrder)}
         current={(belongingFor?.belongs ?? []).map((d) => d.id)}
+        mayChange={memberships.data?.mayChange}
         onOpenChange={(o) => !o && setBelongingFor(null)}
         onSaved={memberships.reload}
       />

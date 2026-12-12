@@ -194,8 +194,9 @@ describe('department membership (所属する部署)', () => {
     // Adding someone already there, or taking out someone not there, changes nothing.
     expect((await call('ts-owner', 'PUT', belonging('ts-admin'), { add: [SALES], remove: [HR] })).status).toBe(200)
     expect(await ids(SALES)).toEqual(['ts-admin', 'ts-manager'])
-    // Owners and admins only; the body, the person and each department checked before anything is written.
-    expect((await call('ts-manager', 'PUT', belonging('ts-member'), { add: [SALES], remove: [] })).status).toBe(403)
+    // Owners and admins, and a manager in the departments they manage (broker-access-changes.test.ts holds what a
+    // manager may not add); the body, the person and each department checked before anything is written.
+    expect((await call('ts-manager', 'PUT', belonging('ts-member'), { add: [HR], remove: [] })).status).toBe(403)
     expect((await call('ts-member', 'PUT', belonging('ts-member'), { add: [SALES], remove: [] })).status).toBe(403)
     expect((await call('ts-owner', 'PUT', belonging('ts-member'), { add: SALES, remove: [] })).status).toBe(400)
     expect((await call('ts-owner', 'PUT', belonging('ts-member'), { add: [SALES], remove: [SALES] })).status).toBe(400)

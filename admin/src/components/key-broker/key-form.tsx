@@ -125,9 +125,13 @@ export function KeyForm({
         allDepartments,
         departmentIds: allDepartments ? [] : departmentIds,
         everyone,
-        // Under 全員 only removals mean anything; under 指定した人 only additions.
+        // Under 全員 additions mean nothing. Removals always go back: a key whose people come by 所属 or group
+        // (key-broker.md "Who may use a company key") keeps someone taken off it under 指定した人 too.
         addUserIds: everyone ? [] : Object.entries(people).filter(([, v]) => v === 'add').map(([u]) => u),
-        removeUserIds: everyone ? Object.entries(people).filter(([, v]) => v === 'remove').map(([u]) => u) : [],
+        removeUserIds: Object.entries(people).filter(([, v]) => v === 'remove').map(([u]) => u),
+        // This page does not edit the 所属 / group lists yet: it sends back what the key has.
+        ...(editing?.audience.memberDepartmentIds !== undefined ? { memberDepartmentIds: [...editing.audience.memberDepartmentIds] } : {}),
+        ...(editing?.audience.groupIds !== undefined ? { groupIds: [...editing.audience.groupIds] } : {}),
       },
       caps: capValues as BrokerCaps,
       allowPrivateContent: allowPrivate,

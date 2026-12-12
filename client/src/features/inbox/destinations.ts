@@ -13,4 +13,5 @@ export const INBOX_DESTINATION: Destination = {
 
 export const CONTACT_DESTINATION: Destination = {
   id: 'contact', title: () => CONTACT_NAME, icon: ChatsCircle, kind: 'list', mount: 'once-opened', listMin: INBOX_LIST_MIN,
+  records: ['messages', 'replyRequests'],
 }

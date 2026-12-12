@@ -35,11 +35,12 @@ test('every former settings item has a section the member reaches (nothing dropp
 test('each section is in exactly one group, and every section is listed', () => {
   const ids = SETTINGS_GROUPS.flatMap(group => group.items.map(item => item.id))
   assert.equal(new Set(ids).size, ids.length)
-  assert.deepEqual([...new Set(Object.values(BEFORE))].sort(), [...ids].sort())
+  // 使う記録 (2026-12-12) is new: it had no item before the reordering.
+  assert.deepEqual([...new Set([...Object.values(BEFORE), 'records'])].sort(), [...ids].sort())
 })
 
 test('grouped by what the member wants to do, with 詳しい設定 (the .env keys and AI environment) folded last', () => {
-  assert.deepEqual(settingsGroupsFor(ALL).map(group => group.label), ['AI', 'つないでいるサービス', '知らせ', 'ファイルと同期', '詳しい設定'])
+  assert.deepEqual(settingsGroupsFor(ALL).map(group => group.label), ['画面', 'AI', 'つないでいるサービス', '知らせ', 'ファイルと同期', '詳しい設定'])
   const advanced = settingsGroupsFor(ALL).at(-1)!
   assert.equal(advanced.folded, true)
   assert.deepEqual(advanced.items.map(item => item.id), ['gitignore', 'envkeys', 'aienv'])

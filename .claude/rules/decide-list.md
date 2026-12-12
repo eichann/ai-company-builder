@@ -44,7 +44,7 @@ For a member whose やること list is off (`tasks.md` "Each member's record sw
 answer then carries `handed: { total }` — also how the app knows the server understood (an older one ignores the query):
 it must not hide the やること list without it.
 
-- **Who made it** is the ledger's (`madeBySelf` over the newest `create` / `adopt` entry, `newestEntries`), never
+- **Who made it** is the ledger's (`madeBySelf` in `shared/core/record-origin.ts` — the notices of 「使う記録」 ask it too — over the newest `create` / `adopt` entry, `newestEntries`), never
   `requested_by`, which any creator may fill in with anyone's name. Theirs: in person or their AI in a conversation. Not
   theirs: another member, the server (定期の仕事, 「議事録を確認する」), an AI **run**. Covering someone: made by either of the two.
 - Still never: a task waiting for a reply (it comes back when the wait is over). The company's `taskList` is not asked.

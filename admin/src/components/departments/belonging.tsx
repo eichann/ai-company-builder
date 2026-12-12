@@ -9,7 +9,7 @@ import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Callout } from '@/components/ui/callout'
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
-import { departmentsApi, homeApi, type Department, type DepartmentMembershipsView, type Member } from '@/lib/api'
+import { departmentsApi, homeApi, type Department, type DepartmentAddHeldBack, type DepartmentMembershipsView, type Member } from '@/lib/api'
 import { describeError } from '@/lib/errors'
 import { useQuery, type QueryResult } from '@/lib/use-query'
 import { cn } from '@/lib/utils'
@@ -41,6 +41,13 @@ export interface PersonRef {
 }
 
 const nameOf = (p: PersonRef) => p.name || p.email || '名前未設定'
+
+/** Why a manager cannot put someone in a department (the server's `mayChange[].why`; it refuses the same with 403). */
+export const ADD_HELD_BACK_WORDS: Record<DepartmentAddHeldBack, string> = {
+  READERS_OWNER_ONLY: 'この部署の人は見られる人を決めた場所を見られるため、人を足せるのはオーナーと管理者だけです。',
+  KEY_USERS_OWNER_ONLY: 'この部署の人は会社の API キーを使えるため、人を足せるのはオーナーと管理者だけです。',
+}
+const NOT_YOURS = '管理役をしている部署だけ変えられます。'
 
 /** A member's departments as small chips, or 「所属なし」. */
 export function BelongingChips({ departments }: { departments: Department[] }) {
@@ -104,6 +111,7 @@ export function BelongingDialog({
   person,
   departments,
   current,
+  mayChange,
   onOpenChange,
   onSaved,
 }: {
@@ -113,6 +121,8 @@ export function BelongingDialog({
   departments: Department[]
   /** The departments the person belongs to now. */
   current: string[]
+  /** The server's `mayChange` (which departments the viewer may change, and add to); absent = all (an older server). */
+  mayChange?: DepartmentMembershipsView['mayChange']
   onOpenChange: (open: boolean) => void
   onSaved: () => void
 }) {
@@ -126,6 +136,7 @@ export function BelongingDialog({
             person={person}
             departments={departments}
             current={current}
+            mayChange={mayChange}
             onCancel={() => onOpenChange(false)}
             onSaved={() => {
               onSaved()
@@ -147,6 +158,7 @@ function BelongingForm({
   person,
   departments,
   current,
+  mayChange,
   onCancel,
   onSaved,
 }: {
@@ -154,12 +166,22 @@ function BelongingForm({
   person: PersonRef
   departments: Department[]
   current: string[]
+  mayChange?: DepartmentMembershipsView['mayChange']
   onCancel: () => void
   onSaved: () => void
 }) {
   const [chosen, setChosen] = useState<Set<string>>(() => new Set(current))
   const [busy, setBusy] = useState(false)
   const { catchOutdated, dialogProps: outdatedDialog } = useOutdatedClients()
+  // Why a department cannot be changed here, or null: not the viewer's to change, or (for a person not in it yet)
+  // adding held back by the server's rule. Taking someone out stays possible where it is theirs.
+  const lockedWhy = (id: string): string | null => {
+    if (!mayChange) return null
+    const mine = mayChange.find((m) => m.departmentId === id)
+    if (!mine) return NOT_YOURS
+    if (!mine.add && !current.includes(id)) return mine.why ? ADD_HELD_BACK_WORDS[mine.why] : 'この部署には人を足せません。'
+    return null
+  }
   const toggle = (id: string) =>
     setChosen((prev) => {
       const next = new Set(prev)
@@ -199,15 +221,19 @@ function BelongingForm({
         <ul aria-label="所属する部署" className="max-h-72 space-y-2 overflow-y-auto">
           {departments.map((d) => {
             const on = chosen.has(d.id)
+            const why = lockedWhy(d.id)
+            const whyId = `belonging-why-${d.id}`
             return (
               <li key={d.id}>
                 <button
                   type="button"
                   role="checkbox"
                   aria-checked={on}
+                  disabled={why !== null}
+                  aria-describedby={why ? whyId : undefined}
                   onClick={() => toggle(d.id)}
                   className={cn(
-                    'flex w-full items-center gap-2.5 rounded-control border px-3 py-2 text-left text-body outline-none focus-visible:ring-focus focus-visible:ring-focus-ring',
+                    'flex w-full items-center gap-2.5 rounded-control border px-3 py-2 text-left text-body outline-none focus-visible:ring-focus focus-visible:ring-focus-ring disabled:cursor-not-allowed disabled:opacity-disabled',
                     on && 'border-selected-border bg-selected-bg'
                   )}
                 >
@@ -220,6 +246,11 @@ function BelongingForm({
                   <span className="size-2 rounded-full" style={{ backgroundColor: d.color }} aria-hidden="true" />
                   {d.name}
                 </button>
+                {why && (
+                  <p id={whyId} className="mt-1 px-3 text-small text-muted-foreground">
+                    {why}
+                  </p>
+                )}
               </li>
             )
           })}

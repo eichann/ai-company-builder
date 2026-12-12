@@ -397,7 +397,7 @@ const MATRIX: Row[] = [
   r('PUT /api/companies/:companyId/task-settings', w => ({ path: `${C(w)}/task-settings`, body: 'x' }), [400, 400, 403, 403, 404, 401]),
   // Who belongs where, all at once (any member, like each department's list; 所属なし named to owner/admin only).
   r('GET /api/companies/:companyId/department-memberships', w => ({ path: `${C(w)}/department-memberships` }), MEMBERS),
-  r('PUT /api/companies/:companyId/department-memberships/:userId', w => ({ path: `${C(w)}/department-memberships/${USER.member}`, body: {} }), [400, 400, 403, 403, 404, 401]),
+  r('PUT /api/companies/:companyId/department-memberships/:userId', w => ({ path: `${C(w)}/department-memberships/${USER.member}`, body: {} }), [400, 400, 403, 400, 404, 401], 'a manager reaches the body: the departments named decide'),
   r('GET /api/companies/:companyId/features', w => ({ path: `${C(w)}/features` }), MEMBERS),
   r('PUT /api/companies/:companyId/features', w => ({ path: `${C(w)}/features`, body: 'x' }), [400, 400, 403, 403, 404, 401]),
   // 自分の設定 (受信を読む, AI が自動で進める; tasks.md): any member, their own only.
@@ -405,6 +405,7 @@ const MATRIX: Row[] = [
   r('PUT /api/companies/:companyId/me/work-switches', w => ({ path: `${C(w)}/me/work-switches`, body: {} }), [400, 400, 400, 400, 404, 401]),
   // 「使う記録」 (tasks.md "Each member's record switches"): a member's own; the company's 最初の値 by owners and admins only.
   r('GET /api/companies/:companyId/me/record-switches', w => ({ path: `${C(w)}/me/record-switches` }), MEMBERS),
+  r('GET /api/companies/:companyId/me/affiliation', w => ({ path: `${C(w)}/me/affiliation` }), MEMBERS),
   r('PUT /api/companies/:companyId/me/record-switches', w => ({ path: `${C(w)}/me/record-switches`, body: {} }), [400, 400, 400, 400, 404, 401]),
   r('GET /api/companies/:companyId/record-switch-defaults', w => ({ path: `${C(w)}/record-switch-defaults` }), MEMBERS),
   r('PUT /api/companies/:companyId/record-switch-defaults', w => ({ path: `${C(w)}/record-switch-defaults`, body: {} }), [400, 400, 403, 403, 404, 401]),

@@ -90,6 +90,7 @@ import { registerJobsIpc } from './features/jobs/ipc'
 import { registerJobProposalsIpc } from './features/jobs/proposals'
 import { createJobRepeatAsks, registerJobRepeatAsksIpc } from './features/jobs/repeat-asks'
 import { registerWorkSwitchesIpc } from './features/work-switches/ipc'
+import { registerRecordSwitchesIpc } from './features/record-switches/ipc'
 import { registerViewersIpc } from './features/viewers/ipc'
 import { createMinutesChecker } from './features/minutes/checker'
 import { registerMinutesIpc } from './features/minutes/ipc'
@@ -108,6 +109,7 @@ import { registerOutboundMailIpc } from './features/outbound-mail/ipc'
 import type { AppLifecycle } from './features/ports'
 import { createAppGit } from './services/app-git'
 import { createWorkingFolders, withoutWorkingFolders } from './services/working-folders'
+import { createMyAffiliationReader } from './services/my-affiliation'
 import { createSkillUseReporter } from './services/skill-use-reporter'
 import type { StoppableTurns } from './services/agent-stop'
 // Lanes (ipc-and-main-process.md "Lane markers"): add only right under your lane's ▼.
@@ -659,6 +661,7 @@ registerJobsIpc(ipc, {
 })
 // AI に任せること → 「受信を読む」「AI が自動で進める」 (features/work-switches): the member's own, with the session.
 // 「気づき」 as the server answers it here: turned on → read now; off → nothing more is read (features/insights).
+registerRecordSwitchesIpc(ipc, { baseUrl: getServerApiUrl, cookies: session.cookies })
 registerWorkSwitchesIpc(ipc, { baseUrl: getServerApiUrl, cookies: session.cookies, onSwitches: (companyId, switches) => insights.memberSwitch(companyId, switches.insights?.on) })
 // 見られる人 for the lists (features/viewers): with the session.
 registerViewersIpc(ipc, { baseUrl: getServerApiUrl, cookies: session.cookies })
@@ -1384,6 +1387,8 @@ app.whenReady().then(async () => {
   try {
     const serverConfig = createChatServerConfig({
       config,
+      // 所属 decides whose department instruction texts a working folder's turn gets (owner decision 2026-12-12).
+      myAffiliation: createMyAffiliationReader({ session, serverUrl: getServerApiUrl }),
       narrowing: tomariNarrowing,
       // Which consultation made a file (③), and — for a consultation とまり handed on — its 「作ったもの」 (stage 2b).
       madeFiles: { note: (companyId, conversationId, companyPath) => { madeFiles.note(companyId, conversationId, companyPath); tomariMade.fileMade(companyId, conversationId, companyPath) } },

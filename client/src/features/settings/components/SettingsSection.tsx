@@ -21,6 +21,8 @@ import { GoogleSection } from './GoogleSection'
 import { SlackSection } from './SlackSection'
 import { ConnectToolsScreen } from './ConnectToolsScreen'
 import { MySwitchesSection } from './MySwitchesSection'
+import { RecordSwitchesSection } from './RecordSwitchesSection'
+import type { CompanyFeatures } from '../../../../../shared/core/features'
 import { JobRepeatAskSetting } from './JobRepeatAskSetting'
 import { BrowserSection } from './BrowserSection'
 import { EnvKeysSection } from './EnvKeysSection'
@@ -44,6 +46,8 @@ export interface SettingsSectionProps {
   focusService?: string
   /** 「AI に任せること」's rows the screen composes (今日のフォルダ, 前の日のタブ). */
   mineRows?: ReactNode
+  /** The company's 「使う機能」: 「使う記録」 offers only the kinds the company uses. */
+  features: CompanyFeatures
 }
 
 const PAGE = 'space-y-5 px-8 pb-8 pt-7'
@@ -52,6 +56,8 @@ export function SettingsSection(props: SettingsSectionProps) {
   const { id, company, unsaved, go } = props
   const ref = unsaved.refFor(id)
   switch (id) {
+    case 'records':
+      return <RecordSwitchesSection key={company.id} companyId={company.id} features={props.features} />
     case 'mine':
       return (
         <>

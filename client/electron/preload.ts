@@ -28,6 +28,7 @@ import type { AfterMeetingChange } from '../shared/after-meeting'
 import type { DocViewBounds } from '../shared/doc-frame'
 import type { DocViewReview } from '../shared/doc-review-frame'
 import type { WorkSwitch } from '../shared/work-switches'
+import type { RecordSwitch, RecordSwitchValue } from '../shared/record-switches'
 import type { ViewersQuery } from '../shared/viewers'
 import type { InviteSet, LinkBundleOptions } from '../shared/minutes-app'
 import type { MeetingAutoReadMode } from '../../shared/core/minutes'
@@ -248,6 +249,8 @@ const api: ElectronAPI = {
   setJobRepeatAsk: (companyId: string, on: boolean) => invoke('jobRepeatAsks:set', companyId, on),
   getWorkSwitches: (companyId: string) => invoke('workSwitches:get', companyId),
   setWorkSwitch: (companyId: string, which: WorkSwitch, on: boolean) => invoke('workSwitches:set', companyId, which, on),
+  getRecordSwitches: (companyId: string) => invoke('recordSwitches:get', companyId),
+  setRecordSwitch: (companyId: string, which: RecordSwitch, value: RecordSwitchValue) => invoke('recordSwitches:set', companyId, which, value),
   getViewers: (companyId: string, query: ViewersQuery) => invoke('viewers:get', companyId, query),
   canMembersOpen: (companyId: string, companyPath: string, userIds: string[]) => invoke('viewers:canOpen', companyId, companyPath, userIds),
   recreatePluginOperation: (companyId: string, pluginId: string, operationId: string, confirm: boolean, conversationId?: string) =>
@@ -356,6 +359,7 @@ const api: ElectronAPI = {
   gitInspectCompanyFolder: (folder: string, companyId: string) =>
     invoke('git:inspectCompanyFolder', folder, companyId),
   getMyDepartments: (companyId: string) => invoke('companySetup:myDepartments', companyId),
+  getMyAffiliation: (companyId: string) => invoke('companySetup:myAffiliation', companyId),
   getDefaultParentFolder: () => invoke('companySetup:defaultParentFolder'),
   openWorkingFolder: (folder: string, companyId: string) => invoke('companySetup:openWorkingFolder', folder, companyId),
   onSetupProgress: callback => subscribe('setup:progress', callback),
@@ -594,7 +598,7 @@ const api: ElectronAPI = {
   tomariClearAsked: (companyId: string, requestId: string) => invoke('tomari:clearAsked', companyId, requestId),
   getTomariReviewTarget: (companyId: string, document: string) => invoke('tomari:reviewTarget', companyId, document),
   handTomariReview: (companyId: string, document: string, words: string, markId: string) => invoke('tomari:reviewHandOff', companyId, document, words, markId),
-  watchDecide: (companyId: string | null) => invoke('inbox:decideWatch', companyId),
+  watchDecide: (companyId: string | null, handed?: boolean) => invoke('inbox:decideWatch', companyId, handed),
   getDecideState: (companyId: string) => invoke('inbox:decide', companyId),
   getDecideAiDone: (companyId: string) => invoke('inbox:decideAiDone', companyId),
   markNeedsReply: (companyId: string, recordId: string, expectedVersion: number) => invoke('inbox:needsReply', companyId, recordId, expectedVersion),

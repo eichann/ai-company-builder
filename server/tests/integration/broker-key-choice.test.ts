@@ -145,6 +145,18 @@ describe('which company key a service uses', () => {
     expect(answer.message).not.toContain('[ACB_NO_KEY:')
   })
 
+  it('two keys the member may use that the department sent does not settle: the admin is asked, never one by order', async () => {
+    db.prepare('INSERT INTO departments (id, company_id, name, folder, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?)').run('kc-d-1', CO, '営業部', '営業部', ts(), ts())
+    const forSales = { ...everyone, allDepartments: false, departmentIds: ['kc-d-1'] }
+    for (const id of [keyA, keyB]) expect(services.keyBroker.update(owner, id, { audience: forSales }).ok).toBe(true)
+    // No department sent, or another one: the clue narrows nothing — still the member's keys, and the admin decides.
+    for (const department of [undefined, '開発']) {
+      const token = services.brokerTokens.issue(member, { conversationId: 'c-1', services: ['gemini'], department }).value.token as string
+      expect(services.brokerTokens.validate(token, 'gemini')).toMatchObject({ ok: false, reason: 'key-not-chosen' })
+    }
+    for (const id of [keyA, keyB]) expect(services.keyBroker.update(owner, id, { audience: everyone }).ok).toBe(true)
+  })
+
   it('the chosen key is the one sent upstream', async () => {
     const token = tokenOf(member)
     await choose('kc-owner', CO, keyB)
