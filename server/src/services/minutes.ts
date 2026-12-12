@@ -88,6 +88,12 @@ export interface MinutesServiceDeps {
    */
   enabled?: (companyId: string) => boolean
   /**
+   * Whether the member's 会議 runs by itself (「使う記録」, tasks.md "Each member's record switches"). Not: no meeting is
+   * found from their calendar (it is still read for events marked private) and their AI reads no minutes unless they press.
+   * They stay on every meeting's list. Absent → yes.
+   */
+  runsFor?: (companyId: string, userId: string) => boolean
+  /**
    * 「使う機能」 プロジェクト is on: off, 「どの〇〇の会議ですか？」 is asked only where a business
    * plugin's 束ねるもの exists (a department of the core's プロジェクト alone has nothing to choose).
    * Absent → on.
@@ -312,6 +318,7 @@ export function createMinutesService(deps: MinutesServiceDeps) {
   }
   const disabled = () => refuse('not-found', RECORDS_DISABLED.error, { code: RECORDS_DISABLED.code })
   const featureOn = (companyId: string) => deps.enabled?.(companyId) ?? true
+  const runsFor = (companyId: string, userId: string) => deps.runsFor?.(companyId, userId) ?? true
   const featureOff = () => refuse('conflict', FEATURE_OFF.error, { code: FEATURE_OFF.code })
   const notFound = () => refuse('not-found', RECORD_NOT_FOUND.error, { code: RECORD_NOT_FOUND.code })
 
@@ -676,6 +683,8 @@ export function createMinutesService(deps: MinutesServiceDeps) {
     const handle = companyData.forCompany(companyId)
     const records = handle.records
     const result: MinutesCheckResult = { checked: true, meetings: 0, internalOnly: 0, created: [], existing: 0, waiting: 0, stale: [] }
+    // Their own 会議 is off: the caller has already marked what they keep private; nothing is found for them.
+    if (!runsFor(companyId, userId)) return ok(result)
     const domain = handle.connectors.client()?.domain
     if (!domain) return refuse('forbidden', 'この会社では、いま Google につなげません（止められているか、まだ設定されていません）。', { code: 'GOOGLE_STOPPED' })
     // The meeting definition in force must know its states and fields before the intake writes them,
@@ -947,6 +956,7 @@ export function createMinutesService(deps: MinutesServiceDeps) {
   function autoReadNote(
     records: CompanyData['records'], companyId: string, userId: string, recordId: string, seriesId: string | null | undefined, joinedAt: string | null | undefined,
   ): string | null {
+    if (!runsFor(companyId, userId)) return null
     const series: MeetingSeriesChoice = seriesId ? records.meetingSeriesChoices(userId).get(seriesKey(seriesId)) ?? null : null
     if (series === 'auto') return AUTO_SERIES_NOTE
     const setting = autoReadOf(records, userId)
@@ -983,7 +993,7 @@ export function createMinutesService(deps: MinutesServiceDeps) {
      */
     attendedSince(member: Member, since: string, until: string, limit: number): Array<{ id: string; title: string; at: string; arrivedAt: string }> {
       const handle = companyData.forCompany(member.companyId)
-      if (!handle.records.settings().enabled || !featureOn(member.companyId)) return []
+      if (!handle.records.settings().enabled || !featureOn(member.companyId) || !runsFor(member.companyId, member.userId)) return []
       const reader = recordReader(member, handle.scopes.listWithRules())
       const ids = handle.records.listedRecordIds(member.userId, MEETING_TYPE)
       const out: Array<{ id: string; title: string; at: string; arrivedAt: string }> = []
@@ -998,6 +1008,17 @@ export function createMinutesService(deps: MinutesServiceDeps) {
         out.push({ id: row.id, title: row.title, at, arrivedAt: row.createdAt })
       }
       return out.sort((a, b) => Date.parse(a.arrivedAt) - Date.parse(b.arrivedAt) || (a.id < b.id ? -1 : 1)).slice(0, limit)
+    },
+
+    /**
+     * Whether the member's app may read this meeting with nobody present (the 「AI の番」 claim): their 会議 runs by
+     * itself, or they asked for it themselves (［AI に読ませる］ — the latest request is their own press).
+     */
+    mayReadByItself(member: Member, recordId: string): boolean {
+      if (runsFor(member.companyId, member.userId)) return true
+      const asks = companyData.forCompany(member.companyId).records.ledger(recordId).filter(e => e.action === MEETING_READ_REQUEST_ACTION)
+      const ask = asks[asks.length - 1]
+      return ask?.actorKind === 'human' && ask.actorId === member.userId
     },
 
     /** GET /google/minutes-folder — owner/admin. */

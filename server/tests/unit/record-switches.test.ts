@@ -51,6 +51,23 @@ describe('the rule', () => {
   })
 })
 
+describe('what the intake, the notices and the AI are told (`answer`)', () => {
+  it('the same answer as the member\'s screen; a row nobody can read changes nothing, except that 来た連絡 reads nothing', () => {
+    const tasks = source.forCompany('a').tasks
+    expect(switches.answer('a', 'u-sato', 'messages')).toEqual({ show: true, runs: true })
+    tasks.saveCompanyRecordSwitches('{"meetings":"hidden","tasks":"off"}', 'u-owner', TS)
+    expect(switches.answer('a', 'u-sato', 'meetings')).toEqual({ show: false, runs: true })
+    expect(switches.answer('a', 'u-sato', 'tasks')).toEqual({ show: false, runs: false })
+    for (const bad of ['{"tasks":', '{"messages":"maybe","meetings":3}']) {
+      tasks.saveMemberRecordSwitches('u-sato', bad, TS)
+      // Not 「off」: the intake asks again later, and skips nothing.
+      expect(switches.takesMessages('a', 'u-sato'), bad).toBeNull()
+      expect(switches.answer('a', 'u-sato', 'messages'), bad).toEqual({ show: true, runs: false })
+      expect(switches.answer('a', 'u-sato', 'meetings'), bad).toEqual({ show: true, runs: true })
+    }
+  })
+})
+
 describe('nothing set', () => {
   it('everything is on for everyone, also with a damaged row or a value no switch takes', () => {
     for (const s of RECORD_SWITCHES) expect(of('u-sato', s), s).toEqual([true, true, null])

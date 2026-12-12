@@ -14,7 +14,8 @@
  */
 import { describe, expect, it } from 'vitest'
 import { coreTypeDefinitions } from '../../../shared/core/core-types'
-import { comeBackOf, decisionKindOf, madeBySelf, needsOlderRows, type DecideFacts, type TurnEntry } from '../../../shared/core/decide-list'
+import { madeBySelf } from '../../../shared/core/record-origin'
+import { comeBackOf, decisionKindOf, needsOlderRows, type DecideFacts, type TurnEntry } from '../../../shared/core/decide-list'
 import type { TypeDefinition } from '../../../shared/core/record-types'
 
 const DEFS = new Map<string, TypeDefinition>(coreTypeDefinitions().map(d => [d.name, d]))

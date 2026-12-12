@@ -31,6 +31,7 @@ let source: CompanyDataSource
 let engine: RecordEngine
 let service: RecordService
 let review: MinutesReview
+let reviewWriter: ReturnType<typeof createServiceRecordWriter>
 let notified: string[][]
 let proposes = true
 
@@ -68,6 +69,7 @@ beforeEach(() => {
   const isMember = (_c: string, u: string) => PEOPLE.includes(u)
   const roleOf = (_c: string, u: string) => (u === 'u-owner' ? 'owner' : PEOPLE.includes(u) ? 'member' : null)
   const writer = createServiceRecordWriter({ ...shared, isMember, roleOf, notify: () => {} })
+  reviewWriter = writer
   review = createMinutesReview({ companyData: source, writer, tokenDigest: sha256TokenDigest })
   engine = createRecordEngine({
     ...shared, files: { appendHistoryLine: async () => true, fileAtCommit: async () => true }, managedFolders: () => [], isMember, roleOf,
@@ -115,6 +117,13 @@ describe('the AI’s homework of a meeting as proposals (案)', () => {
 describe('「議事録を確認する」', () => {
   const reviews = () => (conn.prepare(`SELECT l.source_id AS id FROM record_links l JOIN record_state s ON s.company_id = l.company_id AND s.record_id = l.source_id
     WHERE l.company_id = 'a' AND l.name = 'meeting' AND l.target_id = ? AND json_extract(s.fields, '$.task_kind') = 'minutes_review'`).all(meetingId) as Array<{ id: string }>).map(r => r.id)
+
+  it('none for a member whose 会議 does not run by itself (「使う記録」), one for anyone else', () => {
+    const off = (u: string) => createMinutesReview({ companyData: source, writer: reviewWriter, tokenDigest: sha256TokenDigest, runsFor: (_c, user) => user !== u })
+    expect(off('u-alice').ensure('a', meetingId)).toBeNull()
+    expect(reviews()).toEqual([])
+    expect(off('u-bob').ensure('a', meetingId)).toBe(reviews()[0])
+  })
 
   it('one for the meeting’s assignee when it is read, linked to it, never two; open until they complete it', async () => {
     ok(await engine.act(m('u-alice'), AI, meetingId, 'start_reading', { expectedVersion: 1 }))

@@ -46,7 +46,7 @@ import { hasFullAccess } from './access'
 import type { JobService } from './jobs'
 import { companyNow } from './notifications'
 import type { ServiceCreateInput, ServiceRecordWriter } from './record-engine'
-import { aiTurnState, createJobEvents, eventShown, type AiStepStates } from './job-events'
+import { aiTurnState, createJobEvents, eventShown, type AiStepStates, type JobEventDeps } from './job-events'
 import { isSetWatchOccurrence, setWatchCondition, type MinutesReviewId } from './job-set-watch'
 import { madeBefore } from './job-retry'
 
@@ -81,6 +81,8 @@ export interface JobOccurrenceDeps {
   aiStepStates?: AiStepStates
   /** 4b-4 PR2, the set watch: the id of a meeting's 「議事録を確認する」 (absent → a set watch reads nothing). */
   minutesReviewId?: MinutesReviewId
+  /** The responsible person's own 会議 (job-events.ts). Absent → on. */
+  meetingsRunFor?: JobEventDeps['meetingsRunFor']
 }
 
 /** Company time `YYYY-MM-DDTHH:MM` in `timeZone` → the UTC instant (ISO). Two passes settle a zone's offset. */
@@ -162,7 +164,7 @@ export function createJobOccurrences(deps: JobOccurrenceDeps) {
   const { companyData, transactions, clock, ids } = deps
   const log = deps.log ?? ((message: string) => console.log(message))
   // Event-triggered jobs (stage 4a, services/job-events.ts): the scan the clock runs, the checks before acting.
-  const events = createJobEvents({ transactions, clock, ids, roleOf: deps.roleOf, timeZoneOf: deps.timeZoneOf, aiStepStates: deps.aiStepStates, minutesReviewId: deps.minutesReviewId, log })
+  const events = createJobEvents({ transactions, clock, ids, roleOf: deps.roleOf, timeZoneOf: deps.timeZoneOf, aiStepStates: deps.aiStepStates, minutesReviewId: deps.minutesReviewId, meetingsRunFor: deps.meetingsRunFor, log })
 
   /** Write an occurrence notice for the responsible person and the job's creator (if owner / admin now), in the caller's transaction. */
   function notice(companyId: string, handle: CompanyData, kind: NotificationKind, occ: JobOccurrenceRow, job: JobRow | null, actingUserId: string | null, told: Set<string>) {

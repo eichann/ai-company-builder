@@ -241,6 +241,15 @@ inbox tools are not given to the AI; 「返事を待つ」 is not offered (`outb
 reads of what came before stay. On again, the poll reads from where it stopped (its window rules).
 Test: `inbox.test.ts` 「使う機能」.
 
+## A member's own 来た連絡 / 返事のお願い off (「使う記録」, `tasks.md` "Each member's record switches")
+
+`takesFor` false: nothing that came to the member is taken in, also when another's mailbox or Slack brings it, and no new
+connection is made. With no shared address their mailbox is not read; with one, Gmail is asked only for what those addresses
+got (`listSince`'s `withAddresses` → `{from:… to:… cc:…}`, so a reply sent as it counts: the member's own mail is never listed), and only departments' messages and
+threads are taken. A switch that cannot be read: nothing is read and the window stays, so the next poll takes it. Turned off, the window moves on, so on again reads from then (「過去7日を見直す」 for before). What came in before stays,
+its threads go on. 返事のお願い off: the AI's `reply` judgement of the member's own message (never a department's) closes it without one (`note`); 返事が要る and
+返事を待つ still make one. Tests: `inbox.test.ts` 「使う記録」, `google-inbox.test.ts`.
+
 ## In the app without mail or chat (owner decision 2026-11-03)
 
 A company with no usable connector for the `mail` and `chat` roles sees no mail / chat parts

@@ -347,6 +347,23 @@ describe('the guards (T4 / T6 / T21 / §3 ②)', () => {
     expect(markOf(folder.review).outcome).toBe('not_matched')
   })
 
+  it('the responsible person\'s own 会議 off (「使う記録」): no job starts from a meeting; 裏で読む: as before', async () => {
+    const job = await running()
+    const set = (value: string) => ok(services.recordSwitches.setMine(alice(), { switch: 'meetings', value }) as Parameters<typeof ok>[0])
+    try {
+      const m1 = meeting()
+      const review = await read(m1)
+      await complete(review)
+      set('off')
+      tick()
+      expect(occurrences(job)).toEqual([])
+      expect(markOf(review).outcome).toBe('not_matched')
+      set('hidden')
+      await completedReview()
+      expect(occurrences(job)).toHaveLength(1)
+    } finally { set('on') }
+  })
+
   it('the meeting first read before the acceptance (its review made later or not): before_acceptance, never made', async () => {
     const m1 = meeting()
     const early = await read(m1)

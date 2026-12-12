@@ -132,6 +132,8 @@ export interface ConnectorsLaneDeps {
   publicUrl(): string
   /** The member's own 受信を読む (services/work-switches.ts): Slack's signals only while it is on. */
   readsIncoming(companyId: string, userId: string): boolean
+  /** …and their own 来た連絡 too (「使う記録」, tasks.md): what Slack's signals ask. */
+  takesIncoming(companyId: string, userId: string): boolean
   /** The company's own mail domains (the inbox's, lane B; called after construction only): 身内 by mail. */
   internalDomains(companyId: string): readonly string[]
   /** A member's address or one of the company's domains (the inbox's, lane B; called after construction only). */
@@ -179,7 +181,7 @@ export function wireConnectorsLane(deps: ConnectorsLaneDeps) {
   const slackEvents = createSlackEvents({
     companyData, slackData, slack: slackClient, clock, isMember, operatorStopped,
     vaultEnabled: () => brokerVault.status().enabled,
-    readsIncoming: deps.readsIncoming,
+    readsIncoming: deps.takesIncoming,
     onSignal: signal => { for (const listen of signalListeners) listen(signal) },
     names: slackNames,
   })

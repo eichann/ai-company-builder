@@ -9,6 +9,7 @@
  * counted for someone who cannot read it. The handle is the caller's company
  * (`member.companyId`): another company's record id is a record that does not exist.
  */
+import type { RecordSwitch } from '../../shared/core/record-switches'
 import { findPrivateScope, type ScopeWithRules } from '../../shared/core/permissions'
 import { aiTurnStates, noTurnStates, normalizeTag, ONTOLOGY_NAME_RE, type FieldKind } from '../../shared/core/record-types'
 import { driveLinkFileId, fileLinkKind, fileLinkPath, fileLinkShown, localLinkPath, RECORD_ID_RE } from '../../shared/core/records'
@@ -57,6 +58,8 @@ export interface RecordServiceDeps {
    * it (tests that read no repository) file links carry no `broken`.
    */
   recordFiles?: Pick<RecordFileSource, 'existing'>
+  /** The kinds the member turned off in 「使う記録」: their AI makes one only when they ask (tasks.md). None without it. */
+  onlyWhenAsked?: (member: Member) => RecordSwitch[]
   /** Whom this member covers today (代わりの人, services/absences.ts); nobody without it. */
   actsFor?: (companyId: string, userId: string) => string[]
   /**
@@ -512,7 +515,7 @@ export function createRecordService(deps: RecordServiceDeps) {
       return indexer.schedule(member.companyId)
     },
 
-    types(member: Member): Outcome<{ types: RecordTypeView[]; features: CompanyFeatures }> {
+    types(member: Member): Outcome<{ types: RecordTypeView[]; features: CompanyFeatures; onlyWhenAsked?: RecordSwitch[] }> {
       const records = handleOf(member).records
       if (!records.settings().enabled) return refuse('not-found', RECORDS_DISABLED.error, { code: RECORDS_DISABLED.code })
       const versions = new Map<string, number[]>()
@@ -521,7 +524,9 @@ export function createRecordService(deps: RecordServiceDeps) {
         definition: t.definition, source: t.source, versions: versions.get(name) ?? [t.version],
       }))
       // 「使う機能」 rides along (an older app ignores it): the app's tools and screens follow it.
-      return ok({ types, features: featuresOf(member) })
+      // So do the kinds the member's AI makes only when they ask (「使う記録」), when there is one.
+      const onlyWhenAsked = deps.onlyWhenAsked?.(member) ?? []
+      return ok({ types, features: featuresOf(member), ...(onlyWhenAsked.length > 0 ? { onlyWhenAsked } : {}) })
     },
 
     query(member: Member, body: unknown): Outcome<RecordQueryResult> {

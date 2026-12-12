@@ -24,6 +24,7 @@
  * read gets exactly the missing record's answer. Lists answer only the
  * caller's own.
  */
+import type { OwnAiMakes } from './own-ai-makes'
 import { INBOX_ACTIONS, INBOX_ACTOR, WAIT_OVER_ACTION } from '../../shared/core/core-types'
 import { FEATURE_OFF } from '../../shared/core/features'
 import type { ConnectorRole, RoleResolution } from '../../shared/core/connector-roles'
@@ -136,6 +137,15 @@ export interface InboxDeps {
    * readable. Absent → on.
    */
   enabled?: (companyId: string) => boolean
+  /**
+   * The member's own 来た連絡 runs (「使う記録」, tasks.md "Each member's record switches"; 受信を読む is asked beside it, by the
+   * connector). Not: nothing that came to them is taken in — from their mailbox only what was sent to a department's shared
+   * address is read, so the department loses nothing. `null` = the switch could not be read: nothing is read this time, and the
+   * window stays where it was. Absent → it runs.
+   */
+  takesFor?: (companyId: string, userId: string) => boolean | null
+  /** The member's own 「使う記録」: what their AI, working by itself, may not pick out (services/own-ai-makes.ts). Absent → anything. */
+  ownAiMakes?: OwnAiMakes
   clock: Clock
   ids: IdGenerator
   /** 「返事が要る」 checks and creates in one transaction (inbox.md "返事が要る"). */
@@ -196,6 +206,9 @@ const READ_CHANNELS = new Set(['email', 'chat', 'slack'])
 export const SOURCE_GONE_CLOSED_NOTE = '元の連絡が見つからないため、やることから外しました（消されたか、見られなくなっています）'
 /** The same for a message a person put back: 確認待ち (the person reads it in 経緯 and on the 確認待ち row). */
 export const SOURCE_GONE_NOTE = '元の連絡が見つからないため、AI では判断できませんでした（消されたか、見られなくなっています）'
+
+/** To the AI: the member turned 返事のお願い off, so its judgement made none (there is nothing to draft for). */
+export const REPLY_NOT_PICKED_NOTE = 'メンバーが「使う記録」で返事のお願いをオフにしているため、返事のお願いは作りませんでした。下書きも作らず、ここで終わってください。'
 
 /** A message we sent first and wait an answer to (outbound-mail.md "Waiting for their answer"). */
 export interface OwnMessageAwaiting {
@@ -275,6 +288,15 @@ export function createInboxService(deps: InboxDeps) {
   const disabled = () => refuse('not-found', RECORDS_DISABLED.error, { code: RECORDS_DISABLED.code })
   const featureOn = (companyId: string) => deps.enabled?.(companyId) ?? true
   const featureOff = () => refuse('conflict', FEATURE_OFF.error, { code: FEATURE_OFF.code })
+  const takesFor = (companyId: string, userId: string): boolean | null => (deps.takesFor ? deps.takesFor(companyId, userId) : true)
+  /** What of a member's mailbox is read: all of it, only what these shared addresses got or sent, or nothing (`unknown`: not now). */
+  function mailOf(companyId: string, userId: string): 'all' | 'none' | 'unknown' | { sharedOnly: string[] } {
+    const takes = takesFor(companyId, userId)
+    if (takes === null) return 'unknown'
+    if (takes) return 'all'
+    const sharedOnly = settingsOf(companyId).sharedAddresses.map(s => s.address)
+    return sharedOnly.length > 0 ? { sharedOnly } : 'none'
+  }
   /** When the sweep last asked about a stuck message (this process only: `settleStuck`). */
   const stuckAskedAt = new Map<string, number>()
   /** The last message each company's sweep looked at (absent: from the start). */
@@ -592,7 +614,7 @@ export function createInboxService(deps: InboxDeps) {
   }
 
   /** One message (inbox.md "Receiving"): never throws; the outcome is a word, nothing of the message. */
-  function receive(companyId: string, reporterId: string, raw: unknown): IntakeOutcome {
+  function receive(companyId: string, reporterId: string, raw: unknown, departmentOnly = false): IntakeOutcome {
     const msg = readMessage(raw)
     if (!msg) { console.warn('[inbox] a message without the required pointers was skipped'); return 'skipped' }
     const handle = handleOf(companyId)
@@ -624,6 +646,7 @@ export function createInboxService(deps: InboxDeps) {
     for (const id of handle.inbox.interactionsOf(msg.channel, msg.references ?? [])) {
       const row = handle.records.byIds([id])[0]
       if (!row || row.removedAt !== null || row.type !== 'interaction') continue
+      if (departmentOnly && row.personalOwner !== null) continue
       // Someone's own interaction takes the other side's message only when it reached its owner
       // (a reply that went to another member alone is not the owner's to hear of).
       if (!outgoing && row.personalOwner !== null && !reporterAndRecipients.has(row.personalOwner)) continue
@@ -662,6 +685,8 @@ export function createInboxService(deps: InboxDeps) {
       internalDomains: msg.channel === 'email' ? companyDomains(settings, members.map(m => m.email)) : [],
     })
     if (decision.kind === 'skip') return 'skipped'
+    // The one it came to takes nothing in (「使う記録」) — also when another member's mailbox brought it.
+    if (decision.kind === 'member' && (departmentOnly || !takesFor(companyId, decision.owner))) return 'skipped'
 
     const title = oneLine(msg.subject ?? '', INBOX_LIMITS.title) || SUBJECT_NONE
     const owner = decision.kind === 'member' ? memberOf(companyId, decision.owner) : null
@@ -1074,10 +1099,13 @@ export function createInboxService(deps: InboxDeps) {
    * the last one got to, at most 7 days back — a longer break is kept as an
    * unchecked gap, shown to the member, never silently skipped.
    */
-  async function poll(companyId: string, userId: string): Promise<{ read: number; outcome: 'done' | 'not-connected' | 'no-source' }> {
+  async function poll(companyId: string, userId: string): Promise<{ read: number; outcome: 'done' | 'not-connected' | 'no-source' | 'turned-off' }> {
     const handle = handleOf(companyId)
     const conn = handle.inbox.connection(userId, 'email')
     if (!conn) return { read: 0, outcome: 'not-connected' }
+    const reads = mailOf(companyId, userId)
+    if (reads === 'none') return { read: 0, outcome: 'turned-off' }
+    if (reads === 'unknown') return { read: 0, outcome: 'not-connected' }
     const source = await sourceFor(companyId)
     if (!source) return { read: 0, outcome: 'no-source' }
     const startedMs = clock.nowMs()
@@ -1088,11 +1116,11 @@ export function createInboxService(deps: InboxDeps) {
     const since = new Date(Math.max(fromMs - INBOX_POLL_OVERLAP_MS, Math.min(fromMs, Date.parse(conn.connectedAt)))).toISOString()
     let listed: Awaited<ReturnType<InboxSource['listSince']>>
     try {
-      listed = await source.listSince(companyId, userId, since)
+      listed = await source.listSince(companyId, userId, since, reads === 'all' ? undefined : reads.sharedOnly)
     } catch {
       return { read: 0, outcome: 'not-connected' }
     }
-    if (listed === 'not-connected') return { read: 0, outcome: 'not-connected' }
+    if (listed === 'not-connected' || mailOf(companyId, userId) === 'unknown') return { read: 0, outcome: 'not-connected' }
     const messages = Array.isArray(listed) ? listed : listed.messages
     if (window.gap) handle.inbox.addGap({ userId, channel: 'email', from: window.gap.from, to: window.gap.to, notedAt: clock.now() })
     // The source stopped at its limit: what came before its oldest is an unchecked gap, never skipped silently.
@@ -1108,12 +1136,12 @@ export function createInboxService(deps: InboxDeps) {
       const parsed = notifiers.length > 0 ? readMessage(m) : null
       const service = parsed?.channel === 'email' ? notificationServiceOf({ from: parsed.from.address, sender: parsed.senderAddress }, notifiers) : null
       if (service) { left.set(service, (left.get(service) ?? 0) + 1); continue }
-      receive(companyId, userId, m)
+      receive(companyId, userId, m, reads !== 'all')
     }
     if (left.size > 0) console.info(`[inbox] notification mails of connected services left out: ${[...left].map(([k, n]) => `${k}=${n}`).join(' ')}`)
     handle.inbox.setCheckedUntil(userId, 'email', new Date(startedMs).toISOString())
     // What left the mailbox inbox since the last look (owner decision 2026-11-05): closed or noted here.
-    await syncLeft(companyId, userId, source).catch(() => 0)
+    if (reads === 'all') await syncLeft(companyId, userId, source).catch(() => 0)
     return { read: messages.length, outcome: 'done' }
   }
 
@@ -1199,6 +1227,7 @@ export function createInboxService(deps: InboxDeps) {
       if (source?.ready) {
         for (const { userId } of deps.memberAddresses(companyId)) {
           if (handleOf(companyId).inbox.connection(userId, 'email')) continue
+          if (['none', 'unknown'].includes(mailOf(companyId, userId) as string)) continue
           if (await source.ready(companyId, userId).catch(() => false)) connect(companyId, userId, 'email')
         }
       }
@@ -1335,10 +1364,14 @@ export function createInboxService(deps: InboxDeps) {
       const seen = handle.inbox.messagesOf(recordId)
       const alreadyReplied = outcome === 'reply' && seen.length > 0 && seen[seen.length - 1].direction === 'out'
       let replyRequestId: string | null = null
+      let notPicked = false
       if (outcome === 'reply' && !alreadyReplied) {
         const existing = replyRequestsOf(handle, recordId)[0]
         if (existing) {
           replyRequestId = existing.id
+        } else if (deps.ownAiMakes?.(member, actor, { type: 'reply_request', interactionId: recordId })) {
+          // The member does not have the AI pick out replies of their own: the message is closed as judged, with no 返事のお願い.
+          notPicked = true
         } else {
           const base = replyRequestBase(member, handle, found.row, cur.fields)
           const made = deps.writer.create(member.companyId, {
@@ -1361,8 +1394,9 @@ export function createInboxService(deps: InboxDeps) {
       const to = handled ? 'handled' : outcome === 'set_aside' ? 'excluded' : 'unsure'
       const moved = deps.writer.transition(member.companyId, {
         recordId, action: INBOX_ACTIONS.judged, expectedVersion: cur.version, to, actor,
-        note: alreadyReplied ? `${reason}（${REPLIED_THERE[cur.fields.channel === 'chat' ? 'chat' : 'email']}）` : reason,
-        fields: handled ? { needs_reply: outcome === 'reply' && !alreadyReplied } : {},
+        note: alreadyReplied ? `${reason}（${REPLIED_THERE[cur.fields.channel === 'chat' ? 'chat' : 'email']}）`
+          : notPicked ? `${reason}（返事のお願いをオフにしているため、作りませんでした）` : reason,
+        fields: handled ? { needs_reply: outcome === 'reply' && !alreadyReplied && !notPicked } : {},
         quiet: to !== 'unsure',
       })
       if (!moved.ok) return refuse('conflict', VERSION_CONFLICT.error, { code: VERSION_CONFLICT.code })
@@ -1371,7 +1405,7 @@ export function createInboxService(deps: InboxDeps) {
       if (aiTitle !== '' && found.row.title === SUBJECT_NONE && found.row.personalOwner === member.userId) {
         deps.writer.retitle(member.companyId, recordId, SUBJECT_NONE, aiTitle)
       }
-      return ok({ interactionId: recordId, state: to, replyRequestId, taskId, ...(alreadyReplied ? { alreadyReplied: true } : {}) })
+      return ok({ interactionId: recordId, state: to, replyRequestId, taskId, ...(alreadyReplied ? { alreadyReplied: true } : {}), ...(notPicked ? { note: REPLY_NOT_PICKED_NOTE } : {}) })
     },
 
     /**
