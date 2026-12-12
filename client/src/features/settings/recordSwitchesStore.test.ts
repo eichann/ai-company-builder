@@ -120,3 +120,23 @@ test('a company\'s records signal reads that company again, not the others', asy
   await tick()
   assert.deepEqual(asked, ['c1', 'c2', 'c2'])
 })
+
+// Codex review of this fix: every records signal started a fresh read and dropped the one under way, so with answers
+// slower than the signals nothing was ever applied, and twenty signals were twenty reads at once.
+test('signals during a read are one read after it; each answer is applied', async () => {
+  const ON_TASKS = { switches: { tasks: { value: 'on', show: true, runs: true, chosen: 'on', companyDefault: 'on' } } } as unknown as MyRecordSwitches
+  const pending: Array<(r: RecordSwitchesResult) => void> = []
+  const store = createRecordSwitchesStore({ getRecordSwitches: () => new Promise(r => { pending.push(r) }), setRecordSwitch: async () => ({ success: true, switches: OFF_TASKS }) })
+  store.retry('u1', 'c1')
+  pending[0]({ success: true, switches: OFF_TASKS })
+  await tick()
+  for (let i = 0; i < 20; i++) store.reload('c1')
+  assert.equal(pending.length, 2, 'one read under way')
+  pending[1]({ success: true, switches: OFF_TASKS })
+  await tick()
+  assert.equal(pending.length, 3, 'the signals that came meanwhile: one read after it')
+  pending[2]({ success: true, switches: ON_TASKS })
+  await tick()
+  assert.equal(store.view('u1', 'c1').switches, ON_TASKS)
+  assert.equal(pending.length, 3)
+})

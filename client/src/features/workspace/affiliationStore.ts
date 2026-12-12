@@ -29,7 +29,7 @@ function wrap(held: ReturnType<typeof createAccountCompanyReads<AffiliationRead,
     /** Starts the first read (from a subscription, never while drawing). */
     ensure: held.ensure,
     /** Asked again (the window back to the front): everything held is read again, kept until the new answer comes. */
-    reload: () => held.reload({ fresh: true }),
+    reload: () => held.reload({ queue: true }),
     forget: held.forget,
   }
 }

@@ -294,11 +294,12 @@ What followed the department tab is answered from 所属 instead; the tab went i
   (`companySetup:myDepartments`), else `unreadable`; `loading` until main answers. **Main's one reader**
   (`electron/services/my-affiliation.ts`, made in `main.ts` for the IPC and the chat's instruction texts): the company id
   is checked before it goes into the URL, no redirect is followed, a server out of reach answers the 所属 read a moment
-  ago for the same member, and a refusal (401 / 403 / 404: no longer a member) or a sign-out / another account drops it
+  ago for the same member, and a refusal (401 / 403 / 404: no longer a member) or a sign-out / another account drops it; of reads
+  at the same time only the one begun last changes what is kept
   (`tests/affiliation-read.test.ts`). **One copy per account × company** in the window (`affiliationStore.ts`, kept the
   one way `recordSwitchesStore` is too: `stores/accountCompanyReads.ts`): drawing only looks (the first read starts from
   the subscription), everything held is read again when the window comes back to the front (kept until the new answer;
-  an older answer never overwrites a newer one), and a sign-out or another account forgets it and drops an answer still
+  asked again while a read is on its way, one more read follows it), and a sign-out or another account forgets it and drops an answer still
   on its way, so one person's 所属 never places another's requests or 案件 on a shared PC (Codex review;
   `affiliationStore.test.ts`). 今日のフォルダ reads the same copy
   (`useTodayFolder`; it had a read of its own). **Every place taken from it is worked out in one pure function**
@@ -311,7 +312,9 @@ What followed the department tab is answered from 所属 instead; the tab went i
   only in a company **known** to have no department at all. The Skill tab lists 全社 plus every `onThisPc` choice and the
   new / copy dialogs offer exactly those (`skillPlacesOf`), so a Skill made always shows and runs; a dialog opened before
   所属 arrives takes the default once it does, and with one choice takes that one (`chosenPlace` in
-  `shared/lib/chosenPlace.ts`, for the Skill dialogs and 「新しい〇〇にする」 alike; `WhereWorkGoes` in `src/types`). What it decides on the screen: the 案件・プロジェクト's name (the home department's
+  `shared/lib/chosenPlace.ts`; `WhereWorkGoes` in `src/types`). 「新しい〇〇にする」 (`chosenBundlePlace`) takes one choice
+  only when it is 全社 in a company with no department: one department is never chosen for a member who belongs nowhere or
+  whose 所属 could not be read (Codex review). What it decides on the screen: the 案件・プロジェクト's name (the home department's
   kind, none → the company's), 「新しい〇〇にする」's default place (`bundlePlacesOf`, on the same `request` answer: the home department; `loading` (also departments that could not be read) →
   「あなたの部署を確かめています…」 and ［作る］ waits; none / unreadable → 「選んでください」, ［作る］ waits for a choice; 全社
   is a choice only in a company known to have no department — `company`, never a failed read: Codex review), where the list's one line shows a task asked of someone

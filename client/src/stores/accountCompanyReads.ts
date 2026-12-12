@@ -5,7 +5,9 @@
 //     `windowAccountCompanyReads` from authStore), and an answer to a read asked before that is dropped.
 //   - A held answer is not for ever: `reload` reads it again (the window back to the front), keeping what is held until
 //     the new answer comes; an answer to a read begun before a later read or change is older than it, and dropped.
-//   - Reads asked together are one (unless `fresh`), and no read runs while a change of the member's own is on its way.
+//   - Reads asked together are one: asked again while one is under way, one more read follows it (never a read per ask,
+//     and never one dropped for the next: answers slower than the asks still land), and no read runs while a change of
+//     the member's own is on its way.
 import { useAuthStore } from './authStore'
 
 const SEP = '\u0000'
@@ -29,15 +31,17 @@ export function createAccountCompanyReads<R, T>({ read, apply, failed }: Account
   const latest = new Map<string, number>()
   /** The read under way per key, by the number it started at. */
   const reading = new Map<string, number>()
+  /** Keys asked to be read again while a read was under way: one more read when it ends. */
+  const again = new Set<string>()
   /** Changes on their way per key: no read starts meanwhile (it could answer before the change is made). */
   const changing = new Map<string, number>()
   const listeners = new Set<() => void>()
   const tell = () => { for (const l of listeners) l() }
   const bump = (key: string) => { const n = (latest.get(key) ?? 0) + 1; latest.set(key, n); return n }
 
-  function load(key: string, fresh: boolean) {
+  function load(key: string, queue: boolean) {
     if ((changing.get(key) ?? 0) > 0) return
-    if (!fresh && reading.has(key)) return
+    if (reading.has(key)) { if (queue) again.add(key); return }
     const asked = era
     const mine = bump(key)
     reading.set(key, mine)
@@ -48,6 +52,7 @@ export function createAccountCompanyReads<R, T>({ read, apply, failed }: Account
       reading.delete(key)
       held.set(key, apply(held.get(key), answer))
       tell()
+      if (again.delete(key)) load(key, false)
     })
   }
 
@@ -67,13 +72,14 @@ export function createAccountCompanyReads<R, T>({ read, apply, failed }: Account
     },
     /**
      * Read again what is held — all of it, one company's (`companyId`), one account's there too (`accountId`), or what
-     * `only` picks (a failure); `fresh`: a read under way is superseded.
+     * `only` picks (a failure); `queue`: a read under way is followed by one more (something may have changed since it
+     * began), else it is the answer.
      */
-    reload(options: { only?: (value: T) => boolean; fresh?: boolean; accountId?: string; companyId?: string } = {}) {
+    reload(options: { only?: (value: T) => boolean; queue?: boolean; accountId?: string; companyId?: string } = {}) {
       for (const [key, value] of held) {
         if (options.companyId !== undefined && companyOf(key) !== options.companyId) continue
         if (options.accountId !== undefined && key !== keyOf(options.accountId, companyOf(key))) continue
-        if (!options.only || options.only(value)) load(key, options.fresh === true)
+        if (!options.only || options.only(value)) load(key, options.queue === true)
       }
     },
     /** Puts a value now (a change on its way: what the screen shows meanwhile). */
@@ -90,6 +96,7 @@ export function createAccountCompanyReads<R, T>({ read, apply, failed }: Account
       const asked = era
       const mine = bump(key)
       reading.delete(key)
+      again.delete(key)
       changing.set(key, (changing.get(key) ?? 0) + 1)
       return (answer: (before: T | undefined) => T) => {
         if (asked !== era) return
@@ -105,6 +112,7 @@ export function createAccountCompanyReads<R, T>({ read, apply, failed }: Account
       held = new Map()
       latest.clear()
       reading.clear()
+      again.clear()
       changing.clear()
       tell()
     },
@@ -120,6 +128,6 @@ export type AccountCompanyReads<R, T> = ReturnType<typeof createAccountCompanyRe
 export function windowAccountCompanyReads<R, T>(input: AccountCompanyReadsInput<R, T>): AccountCompanyReads<R, T> {
   const reads = createAccountCompanyReads(input)
   useAuthStore.subscribe((now, before) => { if (now.user?.id !== before.user?.id) reads.forget() })
-  if (typeof window !== 'undefined') window.addEventListener('focus', () => reads.reload({ fresh: true }))
+  if (typeof window !== 'undefined') window.addEventListener('focus', () => reads.reload({ queue: true }))
   return reads
 }

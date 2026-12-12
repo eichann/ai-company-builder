@@ -80,3 +80,29 @@ test('a sign-out (or another account) forgets what was kept, also for a read sti
   offline = true
   assert.equal((await reader2.read('co')).state, 'unreadable', 'the answer to a read begun before the sign-out is not kept')
 })
+
+// Codex review of this fix: two reads at once — a newer 403 dropped what was kept, then the older 200 arrived and put the
+// 所属 back, which the next failure answered. Only the answer of the read begun last is kept.
+test('reads at the same time: only the one begun last decides what is kept', async () => {
+  const replies: Array<(status: number) => void> = []
+  let offline = false
+  const fetch = (async () => {
+    if (offline) throw new Error('offline')
+    const status = await new Promise<number>(r => { replies.push(r) })
+    return new Response(JSON.stringify({ success: true, data: good }), { status })
+  }) as unknown as typeof globalThis.fetch
+  const reader = createMyAffiliationReader({ session: signedIn(), serverUrl: () => 'https://s', fetch })
+  const first = reader.read('co')
+  await new Promise(r => setTimeout(r, 0))
+  replies[0](200)
+  assert.equal((await first).state, 'known')
+  const older = reader.read('co')
+  const newer = reader.read('co')
+  await new Promise(r => setTimeout(r, 0))
+  replies[2](403)
+  assert.equal((await newer).state, 'unreadable')
+  replies[1](200)
+  await older
+  offline = true
+  assert.equal((await reader.read('co')).state, 'unreadable', 'the older 200 does not bring the 所属 back')
+})

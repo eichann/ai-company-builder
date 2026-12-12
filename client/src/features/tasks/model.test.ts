@@ -298,3 +298,11 @@ test('the new 案件\'s place: the pick while offered, else the home, else the o
   const homed = bundlePlacesOf(null, { state: 'known', choices: two.choices.map(c => ({ id: c.departmentId!, folder: c.folder!, name: c.name })), home: { id: 's', folder: '営業部', name: '営業部' } })
   assert.equal(chosenBundlePlace(homed, undefined)?.folder, '営業部')
 })
+
+// Codex review of this fix: the one choice was taken also in a company with one department, for a member who belongs
+// nowhere or whose 所属 could not be read — a department chosen for them. Only 全社 alone (no department) is taken.
+test('one department and no home: the member is asked, never given it', () => {
+  const one = bundlePlacesOf(null, { state: 'known', choices: [{ id: 's', folder: '営業部', name: '営業部' }] })
+  assert.equal(chosenBundlePlace(one, undefined), undefined)
+  assert.equal(chosenBundlePlace(one, '営業部')?.folder, '営業部')
+})

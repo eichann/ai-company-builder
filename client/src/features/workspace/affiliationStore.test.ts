@@ -76,7 +76,7 @@ test('looking never reads; the first read is asked for, and what is held is read
   assert.deepEqual(store.read('u1', 'c1').affiliation, { state: 'known', departmentIds: ['dev'] })
 })
 
-test('a read again supersedes one still on its way: the older answer never overwrites the newer', async () => {
+test('asked again while a read is on its way: its answer lands, then one more read, whose answer is the last', async () => {
   const pending: Array<(ids: string[]) => void> = []
   const store = createAffiliationStore({
     myAffiliation: () => new Promise(r => { pending.push(ids => r(known(ids))) }),
@@ -88,11 +88,15 @@ test('a read again supersedes one still on its way: the older answer never overw
   await tick(); await tick()
   store.reload()
   store.reload()
+  store.reload()
   await tick()
-  const [older, newer] = pending
-  newer(['newer'])
+  assert.equal(pending.length, 1, 'one read under way')
+  pending.shift()!(['older'])
   await tick(); await tick()
-  older(['older'])
+  assert.deepEqual(store.read('u1', 'c1').affiliation, { state: 'known', departmentIds: ['older'] })
+  assert.equal(pending.length, 1, 'the asks meanwhile: one more read')
+  pending.shift()!(['newer'])
   await tick(); await tick()
   assert.deepEqual(store.read('u1', 'c1').affiliation, { state: 'known', departmentIds: ['newer'] })
+  assert.equal(pending.length, 0)
 })

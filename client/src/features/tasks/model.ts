@@ -15,7 +15,6 @@ import type { BundleKind, BundleKindsResult } from '../../../../shared/types/rec
 import { suggestFolderName } from '../../../../shared/core/names'
 import { featuresFrom } from '../../../../shared/core/features'
 import type { WhereWorkGoes } from '../../types'
-import { chosenPlace } from '../../shared/lib/chosenPlace'
 
 /** 番ごと ｜ 〇〇ごと (what the items belong to: 案件, プロジェクト…) ｜ 日付ごと. */
 export type ListMode = 'turn' | 'bundle' | 'date'
@@ -338,9 +337,15 @@ export function bundlePlacesOf(kinds: BundleKindsResult | null | undefined, wher
 /** 所属's answer as `bundlePlacesOf` reads it (`affiliationPlaces().request`, handed in by the screen). */
 export type BundlePlacesAnswer = WhereWorkGoes<{ id: string; folder: string; name: string }>
 
-/** The place 「新しい〇〇にする」 puts it in: the member's pick (null = 全社) while offered, else the default, else the one there is. */
+/**
+ * The place 「新しい〇〇にする」 puts it in: the member's pick (null = 全社) while offered, else the default; with neither,
+ * 全社 only when it is the one place (a company with no department). One department is never chosen for a member who
+ * belongs nowhere or whose 所属 could not be read: they are asked (Codex review).
+ */
 export function chosenBundlePlace(places: NewBundlePlaces, picked: string | null | undefined): BundlePlace | undefined {
-  return chosenPlace<BundlePlace, string | null>(places, picked)
+  const of = (folder: string | null | undefined) => (folder !== undefined ? places.choices.find(c => c.folder === folder) : undefined)
+  const only = places.choices.length === 1 && places.choices[0].folder === null ? places.choices[0] : undefined
+  return of(picked) ?? of(places.defaultFolder) ?? only
 }
 
 /**

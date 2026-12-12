@@ -51,12 +51,16 @@ export function createMyAffiliationReader(deps: MyAffiliationDeps) {
   let kept = new Map<string, MyAffiliationAnswer>()
   /** Bumped by `forget`: a read begun before it keeps nothing. */
   let era = 0
+  /** Per key, the read begun last: an older one answering after it (a 200 after a newer 403) changes nothing kept. */
+  const latest = new Map<string, number>()
   return {
     async read(companyId: string): Promise<MyAffiliationAnswer> {
       const key = `${deps.session.userId() ?? ''}\u0000${companyId}`
       const asked = era
+      const mine = (latest.get(key) ?? 0) + 1
+      latest.set(key, mine)
       const { answer, refused } = await readMyAffiliation(deps, companyId)
-      if (asked !== era) return answer
+      if (asked !== era || latest.get(key) !== mine) return answer
       if (answer.state === 'known') { kept.set(key, answer); return answer }
       if (refused) { kept.delete(key); return answer }
       return kept.get(key) ?? answer
@@ -65,6 +69,7 @@ export function createMyAffiliationReader(deps: MyAffiliationDeps) {
     forget() {
       era++
       kept = new Map()
+      latest.clear()
     },
   }
 }

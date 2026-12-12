@@ -1,4 +1,4 @@
-// Generic: which of a dialog's offered places is chosen (the 案件 and Skill dialogs use it).
+// Generic: which of a dialog's offered places is chosen (the Skill dialogs; 「新しい〇〇にする」 has its own rule for one choice).
 /**
  * The place a dialog puts what is made in: the member's pick while it is still offered, else the default, else the one
  * choice there is. Worked out on every draw, so 所属 arriving after the dialog opened chooses (Codex review).

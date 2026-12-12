@@ -49,7 +49,7 @@ function wrap(held: ReturnType<typeof createAccountCompanyReads<RecordSwitchesRe
     /** Back on line: every failed read is read again. */
     retryFailed: () => held.reload({ only: failed }),
     /** The window back to the front (everything held), or the company's records signal (its own): read again. */
-    reload: (companyId?: string) => held.reload({ fresh: true, ...(companyId ? { companyId } : {}) }),
+    reload: (companyId?: string) => held.reload({ queue: true, ...(companyId ? { companyId } : {}) }),
     forget: held.forget,
     async change(accountId: string, companyId: string, which: RecordSwitch, value: RecordSwitchValue) {
       const before = held.get(accountId, companyId) ?? LOADING
