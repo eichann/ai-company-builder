@@ -116,12 +116,6 @@ export interface ApplyInput {
    * definition (`retired_type`). Absent → none retired.
    */
   retiredType?: (type: string) => boolean
-  /**
-   * Types a migration keeps 「見るだけ」 (records.md "Retired types": retired, moving or withdrawn): a renamed file's
-   * links on their records are not moved — such a record is frozen, so its link keeps the path it had (it reads as the
-   * file it named then; nothing is rewritten under it, as no person or import may). Absent → none.
-   */
-  closedType?: (type: string) => boolean
 }
 
 /**
@@ -138,7 +132,7 @@ export function followRename(source: { scopeId: string | null }, from: string, t
 }
 
 /** Point links at renamed files' new paths (company paths), where `followRename` allows. */
-function followRenames(records: RecordRepository, renames: Array<{ from: string; to: string }>, scopes: ScopeWithRules[], closedType?: (type: string) => boolean): void {
+function followRenames(records: RecordRepository, renames: Array<{ from: string; to: string }>, scopes: ScopeWithRules[]): void {
   const next = new Map(renames.map(r => [r.from, r.to]))
   const links = records.fileLinksTo([...next.keys()])
   if (links.length === 0) return
@@ -148,7 +142,7 @@ function followRenames(records: RecordRepository, renames: Array<{ from: string;
     const from = l.targetPath as string
     const to = next.get(from)
     const source = sources.get(l.sourceId)
-    if (to === undefined || !source || !followRename(source, from, to, scopes) || closedType?.(source.type)) continue
+    if (to === undefined || !source || !followRename(source, from, to, scopes)) continue
     moves.push({ sourceId: l.sourceId, name: l.name, position: l.position, targetPath: to })
   }
   records.retargetFileLinks(moves)
@@ -305,7 +299,7 @@ export function applyRecordChanges(records: RecordRepository, input: ApplyInput)
   // 3. Links follow renamed / moved files (after the record files: a record file re-read in this
   //    push wrote its links from its own text, which may still name the old path).
   if (input.renames && input.renames.length > 0) {
-    followRenames(records, input.renames.map(r => ({ from: companyPath(r.from), to: companyPath(r.to) })), input.scopes, input.closedType)
+    followRenames(records, input.renames.map(r => ({ from: companyPath(r.from), to: companyPath(r.to) })), input.scopes)
   }
 
   records.replaceProblems(input.repoKey, input.full ? null : [...touched], problems)
@@ -326,11 +320,9 @@ export interface RecordIndexerDeps {
   typeAudience: (companyId: string, type: string) => RecordAudience | null
   /** Types a migration retired in the company (`ApplyInput.retiredType`). Absent → none. */
   retiredType?: (companyId: string, type: string) => boolean
-  /** Types a migration keeps 「見るだけ」 in the company (`ApplyInput.closedType`). Absent → none. */
-  closedType?: (companyId: string, type: string) => boolean
 }
 
-export function createRecordIndexer({ companyData, transactions, clock, recordFiles, hasCompanyFolder, typeAudience, retiredType, closedType }: RecordIndexerDeps) {
+export function createRecordIndexer({ companyData, transactions, clock, recordFiles, hasCompanyFolder, typeAudience, retiredType }: RecordIndexerDeps) {
   const runs = new Map<string, { again: boolean; done: Promise<void> }>()
 
   async function indexCompany(companyId: string): Promise<void> {
@@ -353,7 +345,6 @@ export function createRecordIndexer({ companyData, transactions, clock, recordFi
         repoKey: r.key, scopeId: r.scopeId, prefix: r.prefix, full: read.full, tip, at: clock.now(), changes: read.changes, renames: read.renames, scopes,
         typeAudience: type => typeAudience(companyId, type),
         ...(retiredType ? { retiredType: (type: string) => retiredType(companyId, type) } : {}),
-        ...(closedType ? { closedType: (type: string) => closedType(companyId, type) } : {}),
       }))
     }
   }

@@ -410,8 +410,7 @@ export function createServices(conn: Database.Database, brokerCipher: BrokerCiph
   // A retired type's name takes no new definition, the company's file or a plugin's (records.md "Retired names are
   // never used again"): the index reports `retired_type`, a plugin version naming it is a conflict.
   const typeRetired = (companyId: string, type: string) => retirementOf(companyId, type) === 'retired'
-  const recordIndexer = createRecordIndexer({ ...shared, recordFiles, hasCompanyFolder: companyFolders.has, typeAudience, retiredType: typeRetired,
-    closedType: (companyId, type) => retirementOf(companyId, type) !== null })
+  const recordIndexer = createRecordIndexer({ ...shared, recordFiles, hasCompanyFolder: companyFolders.has, typeAudience, retiredType: typeRetired })
 
   const access = createAccessPolicy(repos.memberships)
   // The state engine (4-3): the only writer of record_state / record_ledger.

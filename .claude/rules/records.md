@@ -218,12 +218,15 @@ closed too (only the migration's own writer writes them), and a rollback never l
   `featureOffRefusal` / `stillOpenAtWrite`), the service writer (approvals' execution, the clock, the inbox) and the
   import writer read the runs again in the same transaction as the write; a run committed before it is seen, one
   after it waits for the write lock. The import writer also changes a stored record only as its own type
-  (`type-mismatch`: a mapping naming another type never reaches a retired record). A renamed file's links on a
-  closed type's records are **not** moved (`ApplyInput.closedType`, record-index.ts): the record is frozen, so its
-  link keeps the path it named. Deliberately not stopped (structure or access, not the record's content): a
-  department renamed by the server (`moveFolder` moves the records' folder and file-link paths, else they would
-  point to a folder that no longer exists), a member removed (`forgetMember`), a plugin's 範囲 (`giveAudience`),
-  erasing contents, and the one-time content-store migration.
+  (`type-mismatch`: a mapping naming another type never reaches a retired record).
+- **Closed types: no content change from any path; location follows renames and department moves; members leaving,
+  audience narrowing and erasure still apply since they only narrow** (owner decision 2026-12-13). So a view-only
+  record never points at a path that no longer exists: a renamed or moved file retargets its file links
+  (record-index.ts `followRenames`) and a department renamed by the server moves its folder and link paths
+  (`moveFolder`) — neither writes a version or a ledger entry. A member removed (`forgetMember`), a plugin's 範囲
+  (`giveAudience`), erasing contents and the one-time content-store migration apply too. Tests:
+  `record-link-renames.test.ts` (a retired record's link follows, version and ledger unchanged),
+  `type-retirement.test.ts` (content writes refused).
 - **The app**: `GET /records/types` (session and the AI's token) adds `retiredTypes: { type: reason }` when any
   (additive; an older app ignores it and the server still refuses). The app reads it with `typeRetirementsFrom`
   (unknown reasons dropped) and asks `recordTypeViewOnly(type, features, retirements)`: the record card (`featureOff` +
