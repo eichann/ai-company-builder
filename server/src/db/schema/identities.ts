@@ -46,7 +46,6 @@ export const identitySchema = `
       created_at TEXT NOT NULL,
       decided_by TEXT,
       decided_at TEXT,
-      members_seen TEXT,
       PRIMARY KEY (company_id, id)
     );
     CREATE INDEX IF NOT EXISTS idx_identity_proposals_status ON identity_proposals(company_id, status);
@@ -71,6 +70,7 @@ export const identitySchema = `
  * `identity_proposals.members_seen` (2026-12-12, identity.md "Approving"): the two groups as they
  * were when proposed, so an approval after they changed goes back to review. Additive and nullable:
  * an older build ignores it; a proposal without it (made before) is reviewed again at its approval.
+ * Only this ALTER adds it (a new database too), so new and upgraded databases have one shape.
  */
 export function migrateIdentityProposalMembersSeen(conn: import('better-sqlite3').Database): void {
   const cols = new Set((conn.prepare('PRAGMA table_info(identity_proposals)').all() as Array<{ name: string }>).map(c => c.name))
