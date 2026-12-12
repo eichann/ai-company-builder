@@ -505,7 +505,12 @@ export function createKeyBrokerService(deps: KeyBrokerDeps) {
           ...(v.value.memberDepartmentIds === undefined && before.audience.memberDepartmentIds !== undefined ? { memberDepartmentIds: before.audience.memberDepartmentIds } : {}),
           ...(v.value.groupIds === undefined && before.audience.groupIds !== undefined ? { groupIds: before.audience.groupIds } : {}),
         }
-        const audience = { ...v.value, ...kept }
+        // Nor does it know that a removal now counts under 指定した人 too (it sends `[]` there): while the key's people
+        // come by 所属 or group, the stored removals stay (an older page can take people off, never bring one back).
+        const olderPage = v.value.memberDepartmentIds === undefined && v.value.groupIds === undefined
+        const byLists = (before.audience.memberDepartmentIds?.length ?? 0) > 0 || (before.audience.groupIds?.length ?? 0) > 0
+        const removeUserIds = olderPage && byLists ? [...new Set([...v.value.removeUserIds, ...before.audience.removeUserIds])] : v.value.removeUserIds
+        const audience = { ...v.value, ...kept, removeUserIds }
         const audienceError = checkAudience(member.companyId, audience)
         if (audienceError) return refuse('bad-request', audienceError)
         after.audience = audience
@@ -820,6 +825,15 @@ export function createKeyBrokerService(deps: KeyBrokerDeps) {
 
     /** The department the app sent as the work's clue (step ②), for tokens. */
     departmentIdOfFolder,
+
+    /**
+     * Does belonging to this department make someone a person of a company key (`memberDepartmentIds`, any status: a
+     * stopped key resumed must not widen either)? Then only owners / admins add people to it (task-settings.ts).
+     */
+    departmentGivesKeys(companyId: string, departmentId: string): boolean {
+      return brokerKeys.list(companyId).some(r => r.scope === 'company'
+        && (upgradeBrokerAudience(parseJson<unknown>(r.audience, null)).memberDepartmentIds ?? []).includes(departmentId))
+    },
 
     /** Who is asking, for step ① (their 所属 and groups, read now). */
     personOf: (companyId: string, userId: string) => peopleOf(companyId)(userId),

@@ -604,6 +604,14 @@ export function createBrokerRelay(deps: BrokerRelayDeps) {
       for (const [name, value] of [...query]) if (value.includes(token) || name.includes(token)) query.delete(name)
       const search = query.toString()
 
+      // 4b. Decided again right before it is forwarded: reading the body and the key waited, and meanwhile the member
+      // may have been taken off the key (所属, a group, by name), the token revoked, the key stopped or replaced, or the
+      // company stopped. Only the same key, still the member's, goes.
+      const again = brokerTokens.validate(token, req.service)
+      if (!again.ok) return tokenRefusal(again.reason, target.label, req.service)
+      if (again.grant.keyId !== grant.keyId) return tokenRefusal('no-key', target.label, req.service)
+      if (deps.companyStopped?.(grant.companyId)) return jsonError(403, 'ACB_STOPPED', '管理者が AI の利用を一時停止しています。再開されるまで使えません。', grant)
+
       brokerKeys.addUsage(grant.companyId, grant.keyId, grant.userId, day, 1, 0)
       meta.forwarded = true
       const counted = body ? countBytes(body, n => { meta.bytesIn += n }) : null

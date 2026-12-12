@@ -230,6 +230,9 @@ company and a member that set nothing see no change.
   department's things is its 「見られる人」 — never 「見るのは全員できます」 there
   (`admin/tests/company-without-folder.test.tsx`).
 - Starts empty for every department: nobody belongs until an admin or manager says so.
+- A manager may take people off, but only owners / admins add people to a department whose people may read a
+  read-restricted place (`READERS_OWNER_ONLY`) or use a company key through 所属 (`KEY_USERS_OWNER_ONLY`,
+  `key-broker.md` "Who may use a company key").
 - Absences (代わりの人, `records.md` "Absence and the delegate") are stored next to it
   (`member_absences`, same repository) and use it: a department's managers set the absences of
   the people who belong to it.

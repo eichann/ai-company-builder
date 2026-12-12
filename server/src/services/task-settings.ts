@@ -41,6 +41,11 @@ export interface TaskSettingsDeps {
    * app that cannot recover from [WRITE_DENIED].
    */
   guardWrite<T>(actor: Member, force: boolean, roots: string[], mutate: () => T): Outcome<T>
+  /**
+   * Belonging to the department makes someone a person of a company key (key-broker.md "Who may use a company key"):
+   * only who manages keys (owner / admin) may then add people to it. Absent = no key names a department.
+   */
+  departmentGivesKeys?: (companyId: string, departmentId: string) => boolean
 }
 
 export function createTaskSettingsService(deps: TaskSettingsDeps) {
@@ -170,6 +175,10 @@ export function createTaskSettingsService(deps: TaskSettingsDeps) {
           && s.rules.some(r => r.subjectType === 'department' && r.subjectId === departmentId && r.canRead))
         if (grantsRestrictedRead && unique.some(id => !before.has(id))) {
           return refuse('forbidden', 'この部署の人は見られる人を決めた場所を見られるため、人を足せるのはオーナーと管理者だけです。', { code: 'READERS_OWNER_ONLY' })
+        }
+        // Likewise a company key whose people are this department's (only who manages keys widens who may use one).
+        if (unique.some(id => !before.has(id)) && deps.departmentGivesKeys?.(member.companyId, departmentId)) {
+          return refuse('forbidden', 'この部署の人は会社の API キーを使えるため、人を足せるのはオーナーと管理者だけです。', { code: 'KEY_USERS_OWNER_ONLY' })
         }
       }
       const force = (body as { force?: unknown }).force === true

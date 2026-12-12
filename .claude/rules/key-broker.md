@@ -11,6 +11,7 @@ paths:
   - "server/tests/unit/local-secret-cipher.test.ts"
   - "server/tests/unit/broker-kek.test.ts"
   - "server/tests/unit/broker-audience-diff.test.ts"
+  - "server/tests/integration/broker-access-changes.test.ts"
   - "server/tests/unit/broker-vault.test.ts"
   - "shared/types/key-broker.ts"
   - "server/src/services/key-broker.ts"
@@ -159,6 +160,17 @@ disable and delete still work). Audience departments must be the company's, peop
   member's usable key (30,036 calls), and under 会社優先 a member who used their own key for that reason now gets the
   company key (9,175); never `key-not-chosen` in place of a key they used.
   `PATCH` with an audience that omits the two lists keeps the stored ones (an admin page from before 12/12); `[]` clears.
+  Such an older page also sends `removeUserIds: []` under 指定した人 (removals meant nothing there before): while the key's
+  people come by 所属 or group, the stored removals stay (union) — an older page can take people off, never bring one
+  back. The admin form sends back the lists and every removal it holds.
+  **Only who manages keys widens who may use one** (owner / admin; Codex review 2026-12-12): a department manager may
+  not add people to a department named in any company key's `memberDepartmentIds` (any status; 403
+  `KEY_USERS_OWNER_ONLY`, `task-settings.ts` via `keyBroker.departmentGivesKeys`, as `READERS_OWNER_ONLY` for
+  read-restricted places); taking people off stays theirs. Groups and invitations' 所属 are owner / admin already.
+  **The relay decides again right before it forwards** (after the body and the key were read): `validate` again, the
+  same key id, the company not stopped — a member taken off, a token revoked, a key stopped or another key now theirs
+  meanwhile sends nothing. A streamed (non-JSON) body is checked before it starts, not during it.
+  Test: `server/tests/integration/broker-access-changes.test.ts`, `admin/tests/key-broker.test.tsx` — mutation-checked.
   Ids are checked: departments and groups of the company only. An audience without `allDepartments` (K2 rows) is
   converted by `upgradeBrokerAudience` as before. `usableBy` (「今使える人」) lists step ①, `via` `person` / `everyone` /
   `department` / `group` (the admin shows it as text; it never branched on `via`).
