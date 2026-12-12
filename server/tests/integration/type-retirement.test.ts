@@ -49,6 +49,7 @@ const PERSON_TYPE = '---\nlabel: 人物\nversion: 1\nstorage: server\nfields:\n 
 let services: any
 let conn: Database.Database
 let runs: Record<string, TypeMigrationRunShape[]>
+let closesAtWrite = false
 
 const run = (state: TypeMigrationRunShape['state'], startedAt = '2026-12-12T01:00:00.000Z'): TypeMigrationRunShape =>
   ({ oldType: 'edu_student', newTypes: ['edu_person'], state, startedAt })
@@ -87,7 +88,12 @@ beforeEach(async () => {
   conn = new Database(':memory:')
   initDatabase(conn)
   const { createServices } = await import('../../src/composition')
-  services = createServices(conn, { enabled: false, reason: 'missing', detail: '' } as never, { typeMigrationRuns: co => runs[co] ?? [] })
+  closesAtWrite = false
+  // `closesAtWrite`: the run is seen only inside a transaction — a migration started in another process after a
+  // writer's check and before its write (Codex review 2026-12-13).
+  services = createServices(conn, { enabled: false, reason: 'missing', detail: '' } as never, {
+    typeMigrationRuns: co => (closesAtWrite && conn.inTransaction ? [run('switching')] : runs[co] ?? []),
+  })
   company('a')
   company('b')
 })
@@ -197,6 +203,30 @@ describe('a retired type takes no change from 切替中 on, and stays readable',
   })
 })
 
+describe('a migration started between a writer\'s check and its write (another process): nothing is written', () => {
+  it('create, act, act together, undo, record link, share, invite, remove: the write\'s transaction checks again', async () => {
+    const s = student()
+    const paused = ok(await services.recordEngine.act(m('u-alice'), HUMAN, s.id, 'pause', { expectedVersion: 1 }))
+    const active = student()
+    const person = ok(services.recordEngine.create(m('u-alice'), HUMAN, { type: 'edu_person', title: '田中', folder: '営業部' })).record
+    const own = student({ folder: undefined, personal: true })
+    const listed = student({ folder: undefined, members: ['u-bob'] })
+    const ledger = () => conn.prepare("SELECT COUNT(*) AS n FROM record_ledger WHERE company_id = 'a'").get()
+    const before = ledger()
+    closesAtWrite = true
+
+    expect(code(services.recordEngine.create(m('u-alice'), HUMAN, { type: 'edu_student', title: '佐藤', folder: '営業部', fields: { assignee: 'u-alice' } }))).toBe('TYPE_RETIRED')
+    expect(code(await services.recordEngine.act(m('u-alice'), HUMAN, active.id, 'pause', { expectedVersion: 1 }))).toBe('TYPE_RETIRED')
+    expect(code(await services.recordEngine.actTogether(m('u-alice'), HUMAN, [{ recordId: active.id, action: 'pause', body: { expectedVersion: 1 } }]))).toBe('TYPE_RETIRED')
+    expect(code(services.recordEngine.undo(m('u-alice'), HUMAN, s.id, { version: paused.entry.version, expectedVersion: 2 }))).toBe('TYPE_RETIRED')
+    expect(code(services.recordEngine.recordLink(m('u-alice'), HUMAN, active.id, 'link', { link: 'related', target: person.id, expectedVersion: 1 }))).toBe('TYPE_RETIRED')
+    expect(code(services.recordEngine.share(m('u-alice'), HUMAN, own.id, { folder: '営業部', expectedVersion: 1 }))).toBe('TYPE_RETIRED')
+    expect(code(services.recordEngine.invite(m('u-alice'), HUMAN, listed.id, { add: ['u-owner'], expectedVersion: 1 }))).toBe('TYPE_RETIRED')
+    expect(code(services.recordEngine.removeMembers(m('u-alice'), HUMAN, listed.id, { remove: ['u-bob'], expectedVersion: 1 }))).toBe('TYPE_RETIRED')
+    expect(ledger()).toEqual(before)
+  })
+})
+
 describe('the import writer (a connector plugin\'s results)', () => {
   it('writes nothing to a retired type, new or old', () => {
     const source = sqliteCompanyData(conn)
@@ -218,6 +248,47 @@ describe('the import writer (a connector plugin\'s results)', () => {
     expect(writer.apply('a', { ...input, recordId: made.recordId, title: '外の田中（変更）' })).toEqual({ ok: false, reason: 'type-retired' })
     expect(source.forCompany('a').records.byIds([made.recordId])[0]?.title).toBe('外の田中')
     expect(writer.apply('b', input).ok).toBe(true)
+  })
+
+  it('changes a stored record only as its own type: a mapping naming another type never reaches it (Codex review 2026-12-13)', () => {
+    const source = sqliteCompanyData(conn)
+    const retirement = createTypeRetirement({ runsOf: co => runs[co] ?? [] })
+    const writer = createExternalRecordWriter({
+      companyData: source, transactions: sqliteTransactions(conn), clock: { now: () => TS, nowMs: () => Date.parse(TS) },
+      ids: { newId: () => crypto.randomUUID(), newToken: () => crypto.randomUUID().replace(/-/g, '') },
+      isMember: (_c, u) => PEOPLE.includes(u), roleOf: () => 'member', notify: () => {},
+      typeRetirement: (co, type) => retirement.reasonOf(co, type),
+    })
+    const input = {
+      recordId: null, type: 'edu_student', folder: '営業部', audience: null, title: '外の田中', fields: { email: 'x@example.com' }, links: {},
+      action: 'p.import', source: 'p', receipt: { system: 'p', objectId: '1', at: TS } as never,
+    }
+    const made = writer.apply('a', input)
+    if (!made.ok) throw new Error(made.reason)
+    runs.a = [run('done')]
+    // The old type is retired; the new one is open: an import naming the new type must not change the old record.
+    const through = writer.apply('a', { ...input, type: 'edu_person', recordId: made.recordId, title: '外の田中（変更）', fields: { email: 'y@example.com' } })
+    expect(through).toEqual({ ok: false, reason: 'type-mismatch' })
+    const stored = source.forCompany('a').records
+    expect(stored.byIds([made.recordId])[0]?.title).toBe('外の田中')
+    expect(stored.states([made.recordId])[0]?.version).toBe(1)
+  })
+
+  it('a migration started between its check and its write: nothing is written', () => {
+    const source = sqliteCompanyData(conn)
+    const retirement = createTypeRetirement({ runsOf: co => (conn.inTransaction ? [run('switching')] : runs[co] ?? []) })
+    const writer = createExternalRecordWriter({
+      companyData: source, transactions: sqliteTransactions(conn), clock: { now: () => TS, nowMs: () => Date.parse(TS) },
+      ids: { newId: () => crypto.randomUUID(), newToken: () => crypto.randomUUID().replace(/-/g, '') },
+      isMember: (_c, u) => PEOPLE.includes(u), roleOf: () => 'member', notify: () => {},
+      typeRetirement: (co, type) => retirement.reasonOf(co, type),
+    })
+    const input = {
+      recordId: null, type: 'edu_student', folder: '営業部', audience: null, title: '外の田中', fields: { email: 'x@example.com' }, links: {},
+      action: 'p.import', source: 'p', receipt: { system: 'p', objectId: '1', at: TS } as never,
+    }
+    expect(writer.apply('a', input)).toEqual({ ok: false, reason: 'type-retired' })
+    expect(conn.prepare("SELECT COUNT(*) AS n FROM records WHERE company_id = 'a' AND type = 'edu_student'").get()).toEqual({ n: 0 })
   })
 })
 

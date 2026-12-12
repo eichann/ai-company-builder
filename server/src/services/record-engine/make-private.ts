@@ -23,7 +23,7 @@ import { RECORD_NOT_FOUND, RECORDS_DISABLED } from '../records'
 import { AUDIENCE_DECIDED } from './audience'
 import { followLinkName, placeWithin } from './bundle-place'
 import type { EngineContext } from './context'
-import { bad, conflict, featureOffRefusal, FOLDER_NOT_PLACEABLE } from './refusals'
+import { bad, ClosedAtWrite, conflict, featureOffRefusal, FOLDER_NOT_PLACEABLE, stillOpenAtWrite } from './refusals'
 import type { ActorInput } from './types'
 import { NOTE_MAX, provenance } from './values'
 
@@ -293,6 +293,9 @@ export function makingPrivate(ctx: EngineContext) {
       const STOP = new Error('stale')
       try {
         transactions.run(() => {
+          // The types closed since the check (a migration started in another process): nothing is written.
+          stillOpenAtWrite(deps, member.companyId, row.type)
+          for (const t of wider) stillOpenAtWrite(deps, member.companyId, t.type)
           if (!records.writeState({ recordId: row.id, state: current.state, fields: JSON.stringify(current.fields), version: entry.version, updatedAt: at }, expected)) throw STOP
           records.setPlace(row.id, { folder, personalOwner: null }, at)
           records.appendLedger(entry)
@@ -307,6 +310,7 @@ export function makingPrivate(ctx: EngineContext) {
           }
         })
       } catch (err) {
+        if (err instanceof ClosedAtWrite) return err.refusal
         if (err === STOP) return conflict(STALE, 'VERSION_CONFLICT')
         throw err
       }

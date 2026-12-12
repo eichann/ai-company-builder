@@ -139,6 +139,22 @@ export function featureOffRefusal(deps: Pick<RecordEngineDeps, 'featureOff' | 't
   return deps.featureOff?.(companyId, type) ? conflict(FEATURE_OFF.error, FEATURE_OFF.code) : null
 }
 
+/** Thrown inside a write's transaction when the type closed after the check (rolled back; the caller answers the refusal). */
+export class ClosedAtWrite extends Error {
+  constructor(readonly refusal: Refusal) { super('closed at write') }
+}
+
+/**
+ * `featureOffRefusal` again **inside the write's transaction** (records.md "Retired types"): a migration's run is
+ * started by the operator's command in another process, so a check made before the transaction (and before any await)
+ * may be stale by the write. Read in the same transaction as the write, a run committed before it is seen; one
+ * committing after it waits for the write lock or makes the write fail — never a write into a closed type.
+ */
+export function stillOpenAtWrite(deps: Pick<RecordEngineDeps, 'featureOff' | 'typeRetirement'>, companyId: string, type: string): void {
+  const closed = featureOffRefusal(deps, companyId, type)
+  if (closed) throw new ClosedAtWrite(closed)
+}
+
 /**
  * The execution run's fence at the write (records.md "Execution runs"): only for the AI acting with a token bound to
  * a run. Called inside the write's transaction, after every await of the operation.

@@ -212,6 +212,18 @@ closed too (only the migration's own writer writes them), and a rollback never l
   (`noticeOff`); a nudge is refused with the reason's nudge words (「新しい形に移したので、この記録は見るだけです」),
   not the feature's (`NotificationDeps.typeRetirement`). Not covered: a company's `storage: file` record files (the
   index), so a first migration moves `storage: server` types only.
+- **Checked again inside the write's transaction** (Codex review 2026-12-13): the operator's command starts a run in
+  another process, so a check made before an await or outside the transaction can be stale. Create, act / act
+  together, undo, record and file links, 部署に出す / 招待する / 見る人を減らす, 非公開にする (`refusals.ts`
+  `featureOffRefusal` / `stillOpenAtWrite`), the service writer (approvals' execution, the clock, the inbox) and the
+  import writer read the runs again in the same transaction as the write; a run committed before it is seen, one
+  after it waits for the write lock. The import writer also changes a stored record only as its own type
+  (`type-mismatch`: a mapping naming another type never reaches a retired record). A renamed file's links on a
+  closed type's records are **not** moved (`ApplyInput.closedType`, record-index.ts): the record is frozen, so its
+  link keeps the path it named. Deliberately not stopped (structure or access, not the record's content): a
+  department renamed by the server (`moveFolder` moves the records' folder and file-link paths, else they would
+  point to a folder that no longer exists), a member removed (`forgetMember`), a plugin's 範囲 (`giveAudience`),
+  erasing contents, and the one-time content-store migration.
 - **The app**: `GET /records/types` (session and the AI's token) adds `retiredTypes: { type: reason }` when any
   (additive; an older app ignores it and the server still refuses). The app reads it with `typeRetirementsFrom`
   (unknown reasons dropped) and asks `recordTypeViewOnly(type, features, retirements)`: the record card (`featureOff` +
@@ -2192,11 +2204,14 @@ AI or plugin gets it (the ordinary create and the service / external writers are
   destination unchanged; then the **approval package**: old ids, a digest per old record (title, summary, state,
   fields, version, links, every layer of the place, ledger length), type versions, answers, conversion id, roles, a
   digest of the plan, the fingerprint — no record text). **apply** (切り替える: an owner's id; the live data must give the
-  same fingerprint — one old record changed, a title or a link alone included → nothing written; resumes the
+  same fingerprint — one old record changed, a title or a link alone included → nothing written. The run starts
+  first and the live data is read and checked **in that same transaction** (a mismatch rolls the start back: no run,
+  the type open as before), so the old type is never open after the check; resumes the
   switching run of the same package, refuses another package while one switches; roles in order, left-outs, 照合,
   済み; sends no `records` signal — the push is the server process's; apps catch up when they next read). **verify**
   (照合する). **rollback** (戻す: the latest run of its old type only; refused, naming the records, when a new record
-  has an entry after the move's, another state version, a changed row or a link from a record the move did not make;
+  has an entry after the move's, another state version, a changed row or a link from a record the move did not make,
+  or when the new types hold a record the move did not make (`not-made-by-the-move`: closing them would freeze it);
   else 戻した in one transaction, nothing deleted). **Moving again after a rollback reuses the earlier records** (same
   group keys); a plan that would leave one out or change it stops before writing. Reports print opaque ids, roles,
   types, counts, keyed group handles (never a group key) and the questions (`question <id> open|answered choices …`,

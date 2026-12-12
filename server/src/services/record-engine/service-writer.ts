@@ -382,9 +382,11 @@ export function createServiceRecordWriter(deps: Pick<RecordEngineDeps, 'companyD
         ...(input.actor.kind === 'human' && input.actor.via ? { via: { plugin: input.actor.via.plugin, version: input.actor.via.version } } : {}),
       }
       const existing = records.find(id)
-      let written = false
+      let written: boolean | 'feature-off' = false
       try {
-        written = deps.transactions.run(() => {
+        written = deps.transactions.run((): boolean | 'feature-off' => {
+          // Again inside the write: a migration started in another process since the check closes the type.
+          if (!SERVICE_RECEIPT_TYPES.includes(def.name) && deps.featureOff?.(companyId, def.name)) return 'feature-off'
           records.upsert({
             id, type: def.name, typeVersion: existing?.typeVersion ?? def.version, scopeId: null, path: null, folder: p.folder, personalOwner: p.personalOwner,
             members: p.members, audience: p.audience, title: p.title, summary: p.summary, createdAt: existing?.createdAt ?? at, updatedAt: at, removedAt: null,
@@ -399,6 +401,7 @@ export function createServiceRecordWriter(deps: Pick<RecordEngineDeps, 'companyD
       } catch {
         written = false
       }
+      if (written === 'feature-off') return fail('feature-off')
       if (!written) return fail('exists')
       tell(companyId, input.actor.id, [values.assignee, values.next_actor, ...(input.notify ?? [])], { type: def.name, entry, fields: values }, input.quiet)
       return { ok: true, record: recordSummaries(records, records.byIds([id])).get(id) as RecordSummary, entry }
@@ -492,13 +495,16 @@ export function createServiceRecordWriter(deps: Pick<RecordEngineDeps, 'companyD
         ...(input.actor.onBehalfOf ? { onBehalfOf: input.actor.onBehalfOf } : {}),
         runId: runOf(input.actor),
       }
-      const written = deps.transactions.run(() => {
+      const written = deps.transactions.run((): boolean | 'feature-off' => {
+        // Again inside the write: a migration started in another process since the check closes the type.
+        if (deps.featureOff?.(companyId, row.type)) return 'feature-off'
         if (!records.writeState({ recordId: row.id, state: nextState, fields: JSON.stringify(next), version: entry.version, updatedAt: at }, version)) return false
         if (replacedLinks) records.replaceLinks(row.id, replacedLinks)
         if (joined.length > 0) records.addMembers(row.id, joined, input.actor.id, at)
         records.appendLedger(entry)
         return true
       })
+      if (written === 'feature-off') return fail('feature-off')
       if (!written) return fail('stale')
       // A member's own AI acting for them, the service naming them in `notify` (the inbox's reply check,
       // owner FB #19): they did not do it, so they are told — the notices keep only the kinds meant for it.

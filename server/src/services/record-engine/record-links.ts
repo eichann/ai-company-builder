@@ -168,6 +168,9 @@ export function recordLinking(ctx: EngineContext) {
         attachments: [], decision: null, isDecision: false, typeVersion: row.typeVersion, reversesVersion: null, ...provenance(actor),
       }
       const written = transactions.run(() => {
+        // The type closed since the check (a migration started in another process): nothing is written.
+        const closed = featureOffRefusal(ctx.deps, member.companyId, row.type)
+        if (closed) return closed
         if (!records.writeState({ recordId: row.id, state: current.state, fields: JSON.stringify(current.fields), version: entry.version, updatedAt: at }, expected)) return false
         if (narrowTo) records.setPlace(row.id, narrowTo, at)
         if (giveAudience) records.giveAudience(row.id, giveAudience, at)
@@ -175,6 +178,7 @@ export function recordLinking(ctx: EngineContext) {
         records.appendLedger(entry)
         return true
       })
+      if (written !== true && written !== false) return written
       if (!written) return conflict('ほかの人が先に変えました。最新の状態を見てからもう一度お試しください', 'VERSION_CONFLICT')
       changed(member.companyId, row.id)
       return ok({ record: summaryOf(records, row.id), entry, changed: true })

@@ -15,7 +15,7 @@ import { listLedgerValue, listSubjects } from './members'
 import { inAudience, listedUserIds, onList, recordReader } from '../record-access'
 import { FULL_ACCESS_ROLES } from '../../../shared/core/permissions'
 import type { RecordSetSubject } from '../../ports/records'
-import { ASSIGNEE_CANNOT_READ, OWNER_CANNOT_READ, REVIEWER_CANNOT_READ, bad, conflict, featureOffRefusal, outsideTypeAudience } from './refusals'
+import { ASSIGNEE_CANNOT_READ, OWNER_CANNOT_READ, REVIEWER_CANNOT_READ, bad, conflict, featureOffRefusal, outsideTypeAudience, ClosedAtWrite, stillOpenAtWrite } from './refusals'
 import type { ActorInput } from './types'
 import { NOTE_MAX, provenance } from './values'
 import type { TypeDefinition } from '../../../shared/core/record-types'
@@ -190,6 +190,7 @@ export function sharing(ctx: EngineContext) {
       }
       try {
         transactions.run(() => {
+          stillOpenAtWrite(deps, member.companyId, row.type)
           if (!records.writeState({ recordId: row.id, state: current.state, fields: JSON.stringify(current.fields), version: entry.version, updatedAt: at }, expected)) throw STOP
           records.setPlace(row.id, { folder, personalOwner: null }, at)
           if (audience) records.giveAudience(row.id, audience.id, at)
@@ -197,6 +198,7 @@ export function sharing(ctx: EngineContext) {
           records.appendLedger(entry)
         })
       } catch (err) {
+        if (err instanceof ClosedAtWrite) return err.refusal
         if (err === STOP) return conflict(STALE, 'VERSION_CONFLICT')
         if (err === WIDER) return bad(followWords(row.type, SHARE_WIDER_THAN_BUNDLE).error, SHARE_WIDER_THAN_BUNDLE.code)
         throw err
@@ -256,6 +258,7 @@ export function sharing(ctx: EngineContext) {
       let addedSets: RecordSetSubject[] = []
       try {
         transactions.run(() => {
+          stillOpenAtWrite(deps, member.companyId, row.type)
           if (!records.writeState({ recordId: row.id, state: current.state, fields: JSON.stringify(current.fields), version: entry.version, updatedAt: at }, expected)) throw STOP
           added = records.addMembers(row.id, list.users, member.userId, at)
           addedSets = list.sets.length > 0 ? records.addMemberSets(row.id, list.sets, member.userId, at) : []
@@ -270,6 +273,7 @@ export function sharing(ctx: EngineContext) {
           }
         })
       } catch (err) {
+        if (err instanceof ClosedAtWrite) return err.refusal
         if (err === STOP) return conflict(STALE, 'VERSION_CONFLICT')
         if (err === WIDER) return bad(followWords(row.type, INVITE_WIDER_THAN_BUNDLE).error, INVITE_WIDER_THAN_BUNDLE.code)
         throw err
@@ -328,6 +332,9 @@ export function sharing(ctx: EngineContext) {
       const handle = companyData.forCompany(member.companyId)
       let removed: { users: string[]; sets: RecordSetSubject[] } = { users: [], sets: [] }
       const written = transactions.run(() => {
+        // The type closed since the check (a migration started in another process): nothing is written.
+        const closed = featureOffRefusal(deps, member.companyId, row.type)
+        if (closed) return closed
         if (!records.writeState({ recordId: row.id, state: current.state, fields: JSON.stringify(current.fields), version: entry.version, updatedAt: at }, expected)) return false
         removed = records.removeMembers(row.id, goneUsers, goneSets)
         records.appendLedger(entry)
@@ -337,6 +344,7 @@ export function sharing(ctx: EngineContext) {
         })
         return true
       })
+      if (written !== true && written !== false) return written
       if (!written) return conflict(STALE, 'VERSION_CONFLICT')
       changed(member.companyId, row.id)
       const still = records.byIds([row.id]).find(r => recordReader(member, handle.scopes.listWithRules()).record(r))

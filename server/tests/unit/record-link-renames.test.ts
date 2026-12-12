@@ -55,7 +55,7 @@ function company(id: string) {
 }
 
 /** A push to company `co`'s repository, or (scope) to its private folder's. */
-function push(co: string, opts: { changes?: Record<string, string | null>; renames?: RecordFileRename[]; scope?: boolean }) {
+function push(co: string, opts: { changes?: Record<string, string | null>; renames?: RecordFileRename[]; scope?: boolean; closedType?: (type: string) => boolean }) {
   const handle = source.forCompany(co)
   sqliteTransactions(conn).run(() => applyRecordChanges(handle.records, {
     repoKey: opts.scope ? `scope:${co}-priv` : 'company',
@@ -67,6 +67,7 @@ function push(co: string, opts: { changes?: Record<string, string | null>; renam
     changes: Object.entries(opts.changes ?? {}).map(([path, text]) => ({ path, text })),
     renames: opts.renames ?? [],
     scopes: handle.scopes.listWithRules(),
+    ...(opts.closedType ? { closedType: opts.closedType } : {}),
   }))
 }
 
@@ -92,6 +93,15 @@ describe('links follow renamed and moved files', () => {
     serverDeal('a', 'deal-srv00001', ['営業部/提案書.pptx', '営業部/見積.xlsx', '営業部/残る.md'])
     push('a', { renames: [{ from: '営業部/提案書.pptx', to: '営業部/提案書_v2.pptx' }, { from: '営業部/見積.xlsx', to: '経理部/見積/見積.xlsx' }] })
     expect(linked('a', 'deal-srv00001')).toEqual(['営業部/提案書_v2.pptx', '経理部/見積/見積.xlsx', '営業部/残る.md'])
+  })
+
+  it('a record of a type a migration keeps 「見るだけ」 is frozen: its link keeps the old path (Codex review 2026-12-13)', () => {
+    serverDeal('a', 'deal-srv00009', ['営業部/提案書.pptx'])
+    serverDeal('a', 'deal-srv00010', ['営業部/提案書.pptx'])
+    conn.prepare("UPDATE records SET type = 'memo' WHERE company_id = 'a' AND id = 'deal-srv00010'").run()
+    push('a', { renames: [{ from: '営業部/提案書.pptx', to: '営業部/提案書_v2.pptx' }], closedType: t => t === 'deal' })
+    expect(linked('a', 'deal-srv00009')).toEqual(['営業部/提案書.pptx'])
+    expect(linked('a', 'deal-srv00010')).toEqual(['営業部/提案書_v2.pptx'])
   })
 
   it('a swap in one push maps each link once', () => {

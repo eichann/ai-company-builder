@@ -18,7 +18,8 @@
  * - **照合する**: every old id has a destination for every role, every destination's record is there, and no new record
  *   is read by anyone who does not read every old record it comes from.
  * - **戻す**: only while no new record was changed (no entry after the move's first, no other change of its row, no link
- *   from another record onto it) — then, in one transaction, the run becomes 戻した: the old type opens, the new types
+ *   from another record onto it) and the new types hold no record the move did not make (closing them would freeze
+ *   it) — then, in one transaction, the run becomes 戻した: the old type opens, the new types
  *   become 「見るだけ」. Nothing is deleted. Changed → nothing is done, and the changed records are named.
  *   **Moving again after a rollback** reuses the records the rolled-back run made (same group keys): a plan must reuse
  *   every one of them with the same contents, or apply stops before writing (a record of the earlier run left out would
@@ -219,6 +220,11 @@ export type RollbackResult =
   | { ok: false; reason: 'run-not-found' | 'run-not-open' | 'not-latest-run' | 'changed'; changed?: Array<{ id: string; what: string[] }> }
 
 const PAGE = 500
+
+/** Thrown inside apply's first transaction to roll the run's start back and answer this instead. */
+class ApplyStop extends Error {
+  constructor(readonly result: Extract<ApplyResult, { ok: false }>) { super('apply stopped') }
+}
 
 /** As JSON would carry it (an absent optional key, not `undefined`): what a package file holds and is compared with. */
 const asJson = (v: unknown): unknown => (v === undefined ? null : JSON.parse(JSON.stringify(v)))
@@ -531,35 +537,53 @@ export function createTypeMigration(deps: TypeMigrationDeps) {
       if (!pkg || pkg.companyId !== companyId) return { ok: false, reason: 'package-damaged' }
       if (pkg.conversion !== conversion.id || pkg.oldType !== conversion.oldType) return { ok: false, reason: 'conversion-differs' }
       if (roleOf(companyId, approvedBy) !== 'owner') return { ok: false, reason: 'approver-not-owner' }
-      const live = readLive(companyId, pkg.oldType, pkg.newTypes)
-      if (!live) return { ok: false, reason: 'package-stale', detail: ['types'] }
-      const plan = conversion.convert({ records: live.sources, answers: pkg.answers, types: live.definitions })
-      const now = packageOf(companyId, conversion, live, pkg.answers, plan)
-      if (now.fingerprint !== pkg.fingerprint) {
-        const ids = new Set([...Object.keys(pkg.records), ...Object.keys(now.records)])
-        const detail = [...ids].filter(id => pkg.records[id] !== now.records[id]).sort()
-        if (canonicalJson(pkg.typeVersions) !== canonicalJson(now.typeVersions)) detail.push('types')
-        if (pkg.plan !== now.plan) detail.push('plan')
-        return { ok: false, reason: 'package-stale', detail }
-      }
-      const latest = latestRun(companyId, pkg.oldType)
-      if (latest?.state === 'done' && latest.packageFingerprint === pkg.fingerprint) {
-        return { ok: true, runId: latest.id, resumed: false, alreadyDone: true, made: {}, left: 0, signal: 'not-sent' }
-      }
-      const switching = bookOf(companyId).switchingRun(pkg.oldType)
-      if (switching && switching.packageFingerprint !== pkg.fingerprint) return { ok: false, reason: 'another-run-switching', runId: switching.id }
-      const check = checkPlan(companyId, pkg.oldType, pkg.newTypes, live, plan, secretOf(companyId, conversion, pkg.answers))
-      if (check.problems.length > 0) return { ok: false, reason: 'plan-problems', detail: check.problems }
-
-      let run = switching
-      if (!run) {
-        const started = writer.start(companyId, {
-          oldType: pkg.oldType, newTypes: pkg.newTypes, packageFingerprint: pkg.fingerprint, oldIds: Object.keys(pkg.records).sort(),
-          approvedBy, approvedAt: deps.clock.now(),
-        })
-        if (!started.ok) return { ok: false, reason: started.reason }
-        run = started.run
-      }
+      // Close first, then look (Codex review 2026-12-13): the run starts (the old type 「見るだけ」 from here on) and the
+      // live data is read and checked against the package **in the same transaction**. A change committed before it is
+      // seen (→ stale, the start rolled back: no run, the type open as before); none can come after it, since every
+      // writer checks the type again inside its own write's transaction. Never a moment where the package was checked
+      // and the old type is still open.
+      const begun = (() => {
+        try {
+          return deps.transactions.run(() => {
+            const latest = latestRun(companyId, pkg.oldType)
+            if (latest?.state === 'done' && latest.packageFingerprint === pkg.fingerprint) {
+              return { done: true as const, runId: latest.id }
+            }
+            const switching = bookOf(companyId).switchingRun(pkg.oldType)
+            if (switching && switching.packageFingerprint !== pkg.fingerprint) throw new ApplyStop({ ok: false, reason: 'another-run-switching', runId: switching.id })
+            let run = switching
+            if (!run) {
+              const started = writer.start(companyId, {
+                oldType: pkg.oldType, newTypes: pkg.newTypes, packageFingerprint: pkg.fingerprint, oldIds: Object.keys(pkg.records).sort(),
+                approvedBy, approvedAt: deps.clock.now(),
+              })
+              if (!started.ok) throw new ApplyStop({ ok: false, reason: started.reason })
+              run = started.run
+            }
+            const live = readLive(companyId, pkg.oldType, pkg.newTypes)
+            if (!live) throw new ApplyStop({ ok: false, reason: 'package-stale', detail: ['types'] })
+            const plan = conversion.convert({ records: live.sources, answers: pkg.answers, types: live.definitions })
+            const now = packageOf(companyId, conversion, live, pkg.answers, plan)
+            if (now.fingerprint !== pkg.fingerprint) {
+              const ids = new Set([...Object.keys(pkg.records), ...Object.keys(now.records)])
+              const detail = [...ids].filter(id => pkg.records[id] !== now.records[id]).sort()
+              if (canonicalJson(pkg.typeVersions) !== canonicalJson(now.typeVersions)) detail.push('types')
+              if (pkg.plan !== now.plan) detail.push('plan')
+              throw new ApplyStop({ ok: false, reason: 'package-stale', detail })
+            }
+            const check = checkPlan(companyId, pkg.oldType, pkg.newTypes, live, plan, secretOf(companyId, conversion, pkg.answers))
+            if (check.problems.length > 0) throw new ApplyStop({ ok: false, reason: 'plan-problems', detail: check.problems })
+            return { done: false as const, run, plan, resumed: switching !== null }
+          })
+        } catch (error) {
+          if (error instanceof ApplyStop) return error.result
+          throw error
+        }
+      })()
+      if ('ok' in begun) return begun
+      if (begun.done) return { ok: true, runId: begun.runId, resumed: false, alreadyDone: true, made: {}, left: 0, signal: 'not-sent' }
+      const { run, plan } = begun
+      const switching = begun.resumed
       const book = bookOf(companyId)
       const made: Record<string, { created: number; reused: number }> = Object.fromEntries(plan.roles.map(r => [r, { created: 0, reused: 0 }]))
       // 人物 → 契約 → 在籍: a link points only to a role made before.
@@ -585,7 +609,7 @@ export function createTypeMigration(deps: TypeMigrationDeps) {
       if (!verified.ok) return { ok: false, reason: 'not-verified', runId: run.id, detail: verified.problems }
       const ended = writer.end(companyId, run.id, 'done')
       if (!ended.ok) return { ok: false, reason: ended.reason, runId: run.id }
-      return { ok: true, runId: run.id, resumed: switching !== null, alreadyDone: false, made, left: plan.left.length, signal: 'not-sent' }
+      return { ok: true, runId: run.id, resumed: switching, alreadyDone: false, made, left: plan.left.length, signal: 'not-sent' }
     },
 
     /** 照合する: the run of this package (the latest with its fingerprint). */
@@ -619,6 +643,14 @@ export function createTypeMigration(deps: TypeMigrationDeps) {
           if (records.ledger(id).length !== 1) what.push('ledger')
           if (linkedFrom.has(id)) what.push('linked')
           if (what.length > 0) changed.push({ id, what })
+        }
+        // Rolling back closes the new types whole: a record of them the move did not make (a person's, the AI's, an
+        // import's, made once 済み opened them) would be frozen with them. Then nothing is rolled back; they are named.
+        for (let after: string | null = null; ;) {
+          const page = records.candidatePage({ types: run.newTypes }, after, PAGE)
+          for (const r of page) if (!ours.has(r.id)) changed.push({ id: r.id, what: ['not-made-by-the-move'] })
+          if (page.length < PAGE) break
+          after = page[page.length - 1].id
         }
         if (changed.length > 0) return { ok: false, reason: 'changed', changed }
         const ended = writer.end(companyId, run.id, 'rolled_back')

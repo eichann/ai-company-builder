@@ -324,6 +324,20 @@ describe('切り替える', () => {
     expect(count('records', " AND type IN ('edu_person', 'edu_contract', 'edu_enrollment')")).toBe(0)
   })
 
+  it('a change slipping in after the check: the run starts first and the check reads after it — refused, nothing started (Codex review 2026-12-13)', () => {
+    const pkg = trialPackage()
+    const [a] = oldIds()
+    conn.close()
+    let n = 0
+    // A live server's write committed just before apply's first transaction (after any read outside it).
+    open(real => ({ run: fn => { if (++n === 1) conn.prepare('UPDATE records SET title = ? WHERE company_id = ? AND id = ?').run('別の題名', CO, a); return real.run(fn) } }))
+    const r = migration.apply(CO, conversion, pkg, OWNER)
+    expect(r).toMatchObject({ ok: false, reason: 'package-stale' })
+    expect(count('record_migration_runs')).toBe(0)
+    expect(retirements()).toEqual({})
+    expect(count('records', " AND type IN ('edu_person', 'edu_contract', 'edu_enrollment')")).toBe(0)
+  })
+
   it('only an owner approves', () => {
     expect(reason(migration.apply(CO, conversion, trialPackage(), EDU_PEOPLE.admin.id))).toBe('approver-not-owner')
     expect(count('record_migration_runs')).toBe(0)
@@ -341,7 +355,8 @@ describe('切り替える', () => {
     expect(book().runs().map(x => x.state)).toEqual(['switching'])
   })
 
-  it.each([1, 30, 120, 170])('stopped at write %i and run again: resumes, nothing made twice', k => {
+  // Write 1 is the start itself (the run and its check in one transaction): stopped there, nothing started.
+  it.each([2, 30, 120, 170])('stopped at write %i and run again: resumes, nothing made twice', k => {
     const pkg = trialPackage()
     const clean = (() => { applied(pkg); return ['records', 'record_ledger', 'record_migration_made', 'record_migration_destinations', 'record_links'].map(t => count(t)) })()
     beforeEachAgain()
@@ -397,6 +412,14 @@ describe('戻す', () => {
     const acted = await engineOn(conn).act({ companyId: CO, userId: OWNER, role: 'owner' }, { kind: 'human' }, enrolled.id, 'take_leave', { expectedVersion: 1 })
     expect(acted.ok).toBe(true)
     expect(migration.rollback(CO, r.runId)).toEqual({ ok: false, reason: 'changed', changed: [{ id: enrolled.id, what: ['state', 'ledger'] }] })
+    expect(book().run(r.runId)?.state).toBe('done')
+  })
+
+  it('a record of a new type the move did not make: not rolled back, and it is named (Codex review 2026-12-13)', async () => {
+    const r = applied(trialPackage())
+    const made = await engineOn(conn).create({ companyId: CO, userId: OWNER, role: 'owner' }, { kind: 'human' }, { type: 'edu_person', title: '新しく来た人', folder: EDU_DEPARTMENTS[0] })
+    if (!made.ok) throw new Error(JSON.stringify(made.body))
+    expect(migration.rollback(CO, r.runId)).toEqual({ ok: false, reason: 'changed', changed: [{ id: made.value.record.id, what: ['not-made-by-the-move'] }] })
     expect(book().run(r.runId)?.state).toBe('done')
   })
 

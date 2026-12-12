@@ -650,6 +650,9 @@ export function acting(ctx: EngineContext) {
           // The run's fence again, after the awaits above (attached files): a stop or a re-claim meanwhile writes nothing.
           const fenced = runFenceRefusal(deps, member, actor)
           if (fenced) return fenced
+          // The type closed meanwhile (a migration started, a feature turned off): nothing is written.
+          const closed = featureOffRefusal(deps, member.companyId, row.type)
+          if (closed) return closed
           // The member's setting again, after those awaits: turned off meanwhile, nothing is written.
           if (askedNeedsSetting && deps.aiAskedOn?.(member.companyId, member.userId) !== true) return refuse('forbidden', AI_ASKED_REFUSALS.off.error, { code: AI_ASKED_REFUSALS.off.code })
           if (!records.writeState({ recordId: row.id, state: nextState, fields: JSON.stringify(nextFields), version: entry.version, updatedAt: at }, expected)) return false
