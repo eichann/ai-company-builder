@@ -1038,8 +1038,11 @@ describe('HTML and JSON are read as text; the AI reads back its own puts without
     google.pick(CLIENT_ID, GOOGLE_SEED.member, [GOOGLE_SEED.handNotesPdf])
     await keepDrivePicks(call, CO, 'm-sato', { mode: 'files', ids: [GOOGLE_SEED.handNotesPdf] })
     const at = ts()
+    // The run's record is one its member reads (a run whose record they do not read is a missing run: ai-runs `ownRun`).
+    db.prepare(`INSERT INTO records (company_id, id, type, scope_id, path, folder, personal_owner, title, created_at, updated_at)
+      VALUES (?, 'task-drive-read', 'task', NULL, NULL, NULL, NULL, '実行の記録', ?, ?)`).run(CO, at, at)
     db.prepare(`INSERT INTO ai_runs (company_id, id, subject_kind, record_id, step, user_id, state, generation, device_id, conversation_id, claim_expires_at, created_at, updated_at)
-      VALUES (?, 'run-drive-read', 'record', 'rec-drive-read', 'ai', 'm-sato', 'running', 1, 'device-aaaa', 'conv-drive', ?, ?, ?)`)
+      VALUES (?, 'run-drive-read', 'record', 'task-drive-read', 'ai', 'm-sato', 'running', 1, 'device-aaaa', 'conv-drive', ?, ?, ?)`)
       .run(CO, new Date(Date.now() + 3_600_000).toISOString(), at, at)
     const r = await call({ user: 'm-sato', method: 'POST', path: `${C}/me/record-tokens`, body: { conversationId: 'conv-drive', agent: 'claude-code', scope: 'act', run: { id: 'run-drive-read', generation: 1 } } })
     expect(r.status, r.text).toBe(201)
@@ -1051,6 +1054,7 @@ describe('HTML and JSON are read as text; the AI reads back its own puts without
     }
     expect(google.requests.length).toBe(calls)
     db.prepare("DELETE FROM ai_runs WHERE company_id = ? AND id = 'run-drive-read'").run(CO)
+    db.prepare("DELETE FROM records WHERE company_id = ? AND id = 'task-drive-read'").run(CO)
     // The consultation's token still reads both.
     expect((await ai(await tok('m-sato', 'read'), 'POST', '/read', { fileId: made.fileId })).status).toBe(200)
   })
