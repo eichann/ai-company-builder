@@ -359,6 +359,7 @@ const api: ElectronAPI = {
   gitInspectCompanyFolder: (folder: string, companyId: string) =>
     invoke('git:inspectCompanyFolder', folder, companyId),
   getMyDepartments: (companyId: string) => invoke('companySetup:myDepartments', companyId),
+  getMyAffiliation: (companyId: string) => invoke('companySetup:myAffiliation', companyId),
   getDefaultParentFolder: () => invoke('companySetup:defaultParentFolder'),
   openWorkingFolder: (folder: string, companyId: string) => invoke('companySetup:openWorkingFolder', folder, companyId),
   onSetupProgress: callback => subscribe('setup:progress', callback),

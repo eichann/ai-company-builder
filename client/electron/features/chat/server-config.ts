@@ -4,6 +4,8 @@
 // file tools, hand-off / recovery, and the member's answers (choice prompts,
 // tool approvals).
 
+import { instructionDepartments } from '../../../../shared/core/affiliation'
+import type { MyAffiliationAnswer } from '../../../../shared/types/task-settings'
 import { recoveryContext } from '../../handoff/recovery-context'
 import { normalizePermissionMode } from '../../../shared/permission-mode'
 import type { ChatServerConfig } from '../../chat-server'
@@ -37,6 +39,7 @@ import type { ShellEnvironment } from '../../services/shell-env'
 import { notDownloadedFolders } from '../../sync/not-downloaded'
 import { readLocalPrivateSkills } from '../../sync/local-ignores'
 import { departmentSkillFolders } from './department-skill-folders'
+import { chosenSkill } from './chosen-skill'
 import type { WriteAccessStore } from '../../write-access-store'
 import type { ToolApprovals } from '../agent-interactions/ipc'
 import type { ChatHistoryEvents } from '../chat-history/ipc'
@@ -128,6 +131,11 @@ export interface ChatServerConfigDeps {
   workingFolders?: Pick<WorkingFolders, 'has'>
   /** What the company delivered into a working folder (features/skill-shelf/store.ts). */
   skillShelf?: Pick<SkillShelfStore, 'managedPaths' | 'turn'>
+  /**
+   * The member's 所属 (`services/my-affiliation.ts`): decides whose department instruction texts a working folder's turn
+   * gets (owner decision 2026-12-12). Absent or not readable: the company's text only, no department's.
+   */
+  myAffiliation?: (companyId: string) => Promise<MyAffiliationAnswer>
   /** Before every AI turn: a browser login kept on this PC goes first unless the turn is enclosed (agent-browser.md "Keeping a login on disk"). */
   beforeAiTurn?: ChatServerConfig['beforeAiTurn']
   /**
@@ -199,7 +207,16 @@ export function createChatServerConfig(deps: ChatServerConfigDeps): ChatServerCo
       }
     },
     departmentSkillFolders: input => departmentSkillFolders({ ...input, notDownloaded: notDownloadedFolders(input.companyRoot) }),
-    shelfTurn: (companyId, root, departmentFolder) => (deps.workingFolders?.has(root) ? deps.skillShelf?.turn(companyId, root, departmentFolder) : undefined),
+    chosenSkill: input => chosenSkill({ ...input, notDownloaded: notDownloadedFolders(input.companyRoot) }),
+    // The department texts follow 所属 (owner decision 2026-12-12): the clue's department when the member belongs to it,
+    // else every one of theirs; 所属 not read → none (never the whole company's in its place).
+    shelfTurn: async (companyId, root, departmentFolder) => {
+      if (!deps.workingFolders?.has(root) || !deps.skillShelf) return undefined
+      const answer: MyAffiliationAnswer = await (deps.myAffiliation?.(companyId) ?? Promise.resolve({ state: 'unreadable' as const })).catch(() => ({ state: 'unreadable' as const }))
+      const decided = instructionDepartments(answer.state === 'known' ? { state: 'known', departmentIds: answer.departmentIds } : { state: 'unreadable' },
+        answer.state === 'known' ? answer.departments : [], departmentFolder ?? null)
+      return deps.skillShelf.turn(companyId, root, decided.kind === 'departments' ? decided.departments.map(d => d.folder) : [])
+    },
     getBrokerEnv: async ({ agent, companyId, conversationId, department }) =>
       deps.brokerTokens ? deps.brokerTokens.envFor({ companyId, conversationId, department, reservedServices: agentBrokerReservedServices(agent) }) : {},
     // 「もう一方の AI に聞く」: the company's setting from the policy (unknown = not allowed).

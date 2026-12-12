@@ -3,8 +3,8 @@
  * routes, database and vault with a temporary KEK.
  *
  * - A member gets a token only for the services they can use now (the
- *   service's rule, both dials of the company key — the consultation's
- *   department and the person — or their own key); the token is
+ *   service's rule, the people the company key names — the department the
+ *   app sends is only a clue among several keys — or their own key); the token is
  *   unguessable and only its hash is stored — the value is in no table and
  *   no log line.
  * - The relay's validation (`brokerTokens.validate`) re-decides on every call:
@@ -163,24 +163,57 @@ describe('broker tokens', () => {
     expect(r.json.data).toMatchObject({ enabled: true, token: null, services: [], unavailable: [{ service: 'gemini', reason: 'no-key' }] })
   })
 
-  it('dial ①: the key is for work in 営業部 only — another department or none gets no token', async () => {
-    for (const department of ['Dev', null, 'どこでもない']) {
-      const r = await issue('bt-sales', { services: ['gemini'], department })
-      expect(r.json.data, String(department)).toMatchObject({ token: null, unavailable: [{ service: 'gemini', reason: 'no-key' }] })
+  it('who may use the key decides (owner decision 2026-12-12); the department the app sends is only a clue', async () => {
+    // The member's only usable key: the department the app sends neither lets it in nor keeps it out.
+    for (const department of ['営業部', 'Dev', null, 'どこでもない', '営業部'.normalize('NFD')]) {
+      expect((await issue('bt-sales', { services: ['gemini'], department })).json.data.token, String(department)).toMatch(/^acb_tok_/)
     }
-    // The folder is compared as NFC (a Mac sends NFD) with A–Z folded.
-    expect((await issue('bt-sales', { services: ['gemini'], department: '営業部'.normalize('NFD') })).json.data.token).toMatch(/^acb_tok_/)
-    expect((await issue('bt-sales', { services: ['gemini'], department: 'dev' })).json.data.token).toBeNull()
-
-    // Changing the dial stops a live token at once; 全社 lets it work anywhere.
+    // Someone the key does not name gets nothing, whatever department they send.
+    for (const department of ['営業部', null]) {
+      expect((await issue('bt-dev', { services: ['gemini'], department })).json.data).toMatchObject({ token: null })
+    }
+    // Taking the member off the key stops a live token at the next call; adding them back lets it work again.
     const token = (await issue('bt-sales', { services: ['gemini'] })).json.data.token
     const keyId = services.brokerTokens.validate(token, 'gemini').grant.keyId
-    services.keyBroker.update(owner, keyId, { audience: { allDepartments: false, departmentIds: ['bt-d-dev'], everyone: false, addUserIds: ['bt-sales', 'bt-leaver'], removeUserIds: [] } })
+    services.keyBroker.update(owner, keyId, { audience: { allDepartments: false, departmentIds: ['bt-d-sales'], everyone: false, addUserIds: ['bt-leaver'], removeUserIds: [] } })
     expect(services.brokerTokens.validate(token, 'gemini')).toMatchObject({ ok: false, reason: 'no-key' })
-    services.keyBroker.update(owner, keyId, { audience: { allDepartments: true, departmentIds: [], everyone: false, addUserIds: ['bt-sales', 'bt-leaver'], removeUserIds: [] } })
-    expect(services.brokerTokens.validate(token, 'gemini').ok).toBe(true)
-    expect((await issue('bt-sales', { services: ['gemini'], department: null })).json.data.token).toMatch(/^acb_tok_/)
     services.keyBroker.update(owner, keyId, { audience: { allDepartments: false, departmentIds: ['bt-d-sales'], everyone: false, addUserIds: ['bt-sales', 'bt-leaver'], removeUserIds: [] } })
+    expect(services.brokerTokens.validate(token, 'gemini').ok).toBe(true)
+  })
+
+  it('the people of a key by 所属 or group: read on every call, a removal counts at the next one; an older admin page keeps them', async () => {
+    const token = (await issue('bt-sales', { services: ['gemini'] })).json.data.token
+    const keyId = services.brokerTokens.validate(token, 'gemini').grant.keyId
+    const legacy = { allDepartments: false, departmentIds: ['bt-d-sales'], everyone: false, addUserIds: ['bt-sales', 'bt-leaver'], removeUserIds: [] }
+    db.prepare('INSERT INTO member_groups (id, company_id, name, name_key, created_at) VALUES (?, ?, ?, ?, ?)').run('bt-g-1', CO, 'まとまり', 'まとまり', ts())
+    db.prepare('INSERT INTO member_groups (id, company_id, name, name_key, created_at) VALUES (?, ?, ?, ?, ?)').run('bt-g-x', 'bt-other', 'よそ', 'よそ', ts())
+    // Another company's group or an unknown department is refused like one that exists nowhere.
+    for (const audience of [{ ...legacy, groupIds: ['bt-g-x'] }, { ...legacy, memberDepartmentIds: ['nowhere'] }]) {
+      expect(services.keyBroker.update(owner, keyId, { audience })).toMatchObject({ ok: false, kind: 'bad-request' })
+    }
+    expect(services.keyBroker.update(owner, keyId, { audience: { ...legacy, memberDepartmentIds: ['bt-d-dev'], groupIds: ['bt-g-1'] } }).ok).toBe(true)
+    // Nobody belongs yet: bt-dev gets nothing.
+    expect((await issue('bt-dev', { services: ['gemini'] })).json.data.token).toBeNull()
+    // Put in 開発 (所属): a token, and the key lists them as one by 所属.
+    db.prepare('INSERT INTO department_members (company_id, department_id, user_id, created_at) VALUES (?, ?, ?, ?)').run(CO, 'bt-d-dev', 'bt-dev', ts())
+    const devToken = (await issue('bt-dev', { services: ['gemini'], department: null })).json.data.token
+    expect(devToken).toMatch(/^acb_tok_/)
+    const usable = (id: string) => services.keyBroker.get(owner).value.keys.find((k: Json) => k.id === id).usableBy
+    expect(usable(keyId)).toContainEqual(expect.objectContaining({ userId: 'bt-dev', via: 'department' }))
+    // An admin page from before 12/12 saves the audience without the lists: the key keeps them.
+    expect(services.keyBroker.update(owner, keyId, { audience: legacy }).ok).toBe(true)
+    expect(services.brokerTokens.validate(devToken, 'gemini').ok).toBe(true)
+    // Taken out of 開発: the live token stops at the next call. In the group instead: it works again.
+    db.prepare('DELETE FROM department_members WHERE department_id = ? AND user_id = ?').run('bt-d-dev', 'bt-dev')
+    expect(services.brokerTokens.validate(devToken, 'gemini')).toMatchObject({ ok: false, reason: 'no-key' })
+    db.prepare('INSERT INTO member_group_members (company_id, group_id, user_id, added_at) VALUES (?, ?, ?, ?)').run(CO, 'bt-g-1', 'bt-dev', ts())
+    expect(services.brokerTokens.validate(devToken, 'gemini').ok).toBe(true)
+    expect(usable(keyId)).toContainEqual(expect.objectContaining({ userId: 'bt-dev', via: 'group' }))
+    db.prepare('DELETE FROM member_group_members WHERE group_id = ? AND user_id = ?').run('bt-g-1', 'bt-dev')
+    expect(services.brokerTokens.validate(devToken, 'gemini')).toMatchObject({ ok: false, reason: 'no-key' })
+    // A page that knows the lists clears them with [].
+    expect(services.keyBroker.update(owner, keyId, { audience: { ...legacy, memberDepartmentIds: [], groupIds: [] } }).ok).toBe(true)
+    expect(services.keyBroker.get(owner).value.keys.find((k: Json) => k.id === keyId).audience).toMatchObject({ memberDepartmentIds: [], groupIds: [] })
   })
 
   it('the service rule decides between the company key and the member\'s own key', async () => {

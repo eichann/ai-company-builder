@@ -225,20 +225,24 @@ export interface BrokerDestinations {
 }
 
 /**
- * Who may use a company key — two dials (owner decision 2026-10-30):
- * ① **for which work**: `allDepartments` (全社), or only consultations whose
- *    department is one of `departmentIds` — the department the chat is in,
- *    which the token records;
- * ② **by whom**: `everyone` (全員), or only the people in `addUserIds`; with
- *    per-person exceptions: `addUserIds` may always use it, `removeUserIds`
- *    never may (even under 全員).
- * Reading a department's folder no longer decides anything (where everyone
- * reads everything, that rule meant "everyone").
+ * Who may use a company key (owner decision 2026-12-12, two steps; `key-broker.md` "Who may use a company key"):
+ * ① **who may use it** — a set of people the server decides per key: `everyone` (全員), or the people who belong
+ *    (所属) to `memberDepartmentIds`, or are in `groupIds` (見える人のまとまり), or are added by name (`addUserIds`);
+ *    `removeUserIds` never (even under 全員), `addUserIds` always. Absent lists = none (keys saved before 12/12).
+ * ② **which work it is for** — `allDepartments` (全社) or `departmentIds`: since 12/12 only a clue among two or
+ *    more keys a member may use (`decideCompanyKey`), never a way in: the app's department is the member's own claim.
+ * Before 12/12 ② was matched against the consultation's department and gated the key; the people who could use it
+ * then are exactly the people of ① now (the department was never checked against the member), so nobody gains or
+ * loses a key (`server/tests/unit/broker-audience-diff.test.ts`).
  */
 export interface BrokerAudience {
   allDepartments: boolean
   departmentIds: string[]
   everyone: boolean
+  /** ① the people who belong to these departments (所属), read on every call. Absent = none. */
+  memberDepartmentIds?: string[]
+  /** ① the people in these groups (member_groups), read on every call. Absent = none. */
+  groupIds?: string[]
   addUserIds: string[]
   removeUserIds: string[]
 }
@@ -308,8 +312,8 @@ export function parseBrokerAudience(input: unknown): Parsed<BrokerAudience> {
   if (!isObject(input)) return { error: 'audience must be an object' }
   if (typeof input.everyone !== 'boolean') return { error: 'audience.everyone must be true or false' }
   if (input.allDepartments !== undefined && typeof input.allDepartments !== 'boolean') return { error: 'audience.allDepartments must be true or false' }
-  const lists: Partial<Record<'departmentIds' | 'addUserIds' | 'removeUserIds', string[]>> = {}
-  for (const key of ['departmentIds', 'addUserIds', 'removeUserIds'] as const) {
+  const lists: Partial<Record<'departmentIds' | 'addUserIds' | 'removeUserIds' | 'memberDepartmentIds' | 'groupIds', string[]>> = {}
+  for (const key of ['departmentIds', 'addUserIds', 'removeUserIds', 'memberDepartmentIds', 'groupIds'] as const) {
     const list = uniqueList(input[key], idEntry, BROKER_LIMITS.audienceEntries, `audience.${key}`)
     if ('error' in list) return list
     lists[key] = list.value
@@ -317,7 +321,11 @@ export function parseBrokerAudience(input: unknown): Parsed<BrokerAudience> {
   const add = lists.addUserIds!
   const remove = lists.removeUserIds!
   if (add.some(id => remove.includes(id))) return { error: 'audience: a person cannot be both added and removed' }
-  const audience = upgradeBrokerAudience({ ...input, departmentIds: lists.departmentIds, addUserIds: add, removeUserIds: remove })
+  const people = {
+    ...(input.memberDepartmentIds !== undefined ? { memberDepartmentIds: lists.memberDepartmentIds } : {}),
+    ...(input.groupIds !== undefined ? { groupIds: lists.groupIds } : {}),
+  }
+  const audience = upgradeBrokerAudience({ ...input, ...people, departmentIds: lists.departmentIds, addUserIds: add, removeUserIds: remove })
   if (!audience.allDepartments && audience.departmentIds.length === 0) return { error: 'audience: choose allDepartments or at least one department' }
   return { value: audience }
 }
@@ -337,8 +345,13 @@ export function upgradeBrokerAudience(input: unknown): BrokerAudience {
   const addUserIds = ids(input.addUserIds)
   const removeUserIds = ids(input.removeUserIds)
   const everyone = input.everyone === true
+  // ① by 所属 or group: kept only when present (an audience without them reads, and is stored, as before 12/12).
+  const people = {
+    ...(Array.isArray(input.memberDepartmentIds) ? { memberDepartmentIds: ids(input.memberDepartmentIds) } : {}),
+    ...(Array.isArray(input.groupIds) ? { groupIds: ids(input.groupIds) } : {}),
+  }
   if (typeof input.allDepartments === 'boolean') {
-    return { allDepartments: input.allDepartments, departmentIds: input.allDepartments ? [] : departmentIds, everyone, addUserIds, removeUserIds }
+    return { allDepartments: input.allDepartments, departmentIds: input.allDepartments ? [] : departmentIds, everyone, ...people, addUserIds, removeUserIds }
   }
   if (!everyone && departmentIds.length > 0) return { allDepartments: false, departmentIds, everyone: true, addUserIds, removeUserIds }
   return { allDepartments: true, departmentIds: [], everyone, addUserIds, removeUserIds }
@@ -389,30 +402,85 @@ export function parseBrokerDisplayName(input: unknown): Parsed<string> {
 }
 
 /**
- * Dial ② — why a member may use a company key, or null: removed by name →
- * never; added by name; everyone.
+ * The member asking, as step ① reads them: their id, the departments they belong to (所属; null = could not be read —
+ * then belonging grants nothing, it is never read as 全社), the groups they are in.
  */
-export type BrokerEligibility = 'person' | 'everyone'
-export function companyKeyEligibility(audience: BrokerAudience, userId: string): BrokerEligibility | null {
-  if (audience.removeUserIds.includes(userId)) return null
-  if (audience.addUserIds.includes(userId)) return 'person'
+export interface BrokerPerson {
+  userId: string
+  departmentIds: readonly string[] | null
+  groupIds: readonly string[]
+}
+
+/**
+ * ① Why a member may use a company key, or null: removed by name → never; added by name; everyone; belonging to one
+ * of its departments (所属, only when known); in one of its groups.
+ */
+export type BrokerEligibility = 'person' | 'everyone' | 'department' | 'group'
+export function companyKeyPeople(audience: BrokerAudience, person: BrokerPerson): BrokerEligibility | null {
+  if (audience.removeUserIds.includes(person.userId)) return null
+  if (audience.addUserIds.includes(person.userId)) return 'person'
   if (audience.everyone) return 'everyone'
+  if (person.departmentIds && (audience.memberDepartmentIds ?? []).some(id => person.departmentIds!.includes(id))) return 'department'
+  if ((audience.groupIds ?? []).some(id => person.groupIds.includes(id))) return 'group'
   return null
 }
 
 /**
- * Dial ① — may the key be used for work in this department? `departmentId`
- * is the consultation's department (null: none, or a folder the company
- * does not know as a department) — then only a 全社 key applies.
+ * ② Is the key for work in this department? `departmentId` is the clue the app sent (null: none, or a folder the
+ * company does not know as a department) — then only a 全社 key matches. A clue only: it narrows among keys the
+ * member may use, never lets one in.
  */
 export function companyKeyCoversDepartment(audience: BrokerAudience, departmentId: string | null): boolean {
   if (audience.allDepartments) return true
   return departmentId !== null && audience.departmentIds.includes(departmentId)
 }
 
-/** Both dials: may `userId` use the key for a consultation in `departmentId`? */
-export function companyKeyUsable(audience: BrokerAudience, userId: string, departmentId: string | null): boolean {
-  return companyKeyEligibility(audience, userId) !== null && companyKeyCoversDepartment(audience, departmentId)
+/** A company key of the service, as `decideCompanyKey` weighs it. */
+export interface BrokerKeyCandidate {
+  id: string
+  audience: BrokerAudience
+  active: boolean
+}
+
+/**
+ * Which company key of a service a member's call uses (owner decision 2026-12-12):
+ * ① the keys the member may use (`companyKeyPeople`), stopped ones included so stopping the chosen key never hands
+ *    over another (none live → null);
+ * ② one → it. Two or more → the work clue narrows them to those whose work covers it (`companyKeyCoversDepartment`),
+ *    when that leaves any — it never widens, and never empties; then one → it; several → the connector plugin's
+ *    connection key, else the key the admin chose, among the active ones; else `not-chosen` when the clue narrowed
+ *    (as before 12/12), `unsettled` when it did not (the caller may still fall back to the member's own key under
+ *    会社優先, which they used before). Never the first registered, never by order.
+ */
+export function decideCompanyKey<K extends BrokerKeyCandidate>(input: {
+  keys: readonly K[]
+  person: BrokerPerson
+  hintDepartmentId: string | null
+  includeStopped: boolean
+  connectionKeyId: string | null
+  chosenKeyId: string | null
+}): K | 'not-chosen' | 'unsettled' | null {
+  const live = (k: K) => input.includeStopped || k.active
+  const usable = input.keys.filter(k => companyKeyPeople(k.audience, input.person) !== null)
+  if (!usable.some(live)) return null
+  if (usable.length === 1) return usable[0]
+  const covering = usable.filter(k => companyKeyCoversDepartment(k.audience, input.hintDepartmentId))
+  const narrowed = covering.length > 0
+  const pool = narrowed ? covering : usable
+  if (!pool.some(live)) return null
+  if (pool.length === 1) return pool[0]
+  const active = pool.filter(k => k.active)
+  return active.find(k => k.id === input.connectionKeyId) ?? active.find(k => k.id === input.chosenKeyId) ?? (narrowed ? 'not-chosen' : 'unsettled')
+}
+
+/**
+ * The company side of a call once `decideCompanyKey` answered: 'unsettled' (the clue did not narrow two or more keys
+ * the member may use) leaves the member their own key under 会社優先 — what they used before 12/12 — and otherwise asks
+ * the admin ('not-chosen').
+ */
+export function settleCompanyKey<K>(decided: K | 'not-chosen' | 'unsettled' | null, rule: BrokerKeyRule, ownKey: boolean): K | 'not-chosen' | null {
+  if (decided !== 'unsettled') return decided
+  return rule === 'company-first' && ownKey ? null : 'not-chosen'
 }
 
 /** Which kind of key a request uses under `rule`, given what exists for the member; null = none. */

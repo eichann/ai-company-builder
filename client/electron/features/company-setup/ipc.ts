@@ -23,6 +23,8 @@ import { isDownloadFailure } from '../../sync/sparse'
 import type { PathGuard } from '../ports'
 import type { WorkingFolders } from '../../services/working-folders'
 import { isValidFolderName } from '../../../../shared/core/names'
+import type { MyAffiliationAnswer } from '../../../../shared/types/task-settings'
+import { readMyAffiliation } from '../../services/my-affiliation'
 
 export interface CompanySetupDeps {
   paths: PathGuard
@@ -140,6 +142,12 @@ export function registerCompanySetupIpc(ipc: IpcRegistrar, { paths, appGit, sess
       return { success: false }
     }
   })
+
+  // 所属 and what it decides in place of the department tab (tasks.md "Each member's affiliation"): the server's
+  // `GET …/me/affiliation`, read strictly. Anything else — offline, an error, an older server without it, a malformed
+  // answer — is `unreadable`, never 全社 and never "belongs nowhere".
+  ipc.handle('companySetup:myAffiliation', async (_, companyId: string): Promise<MyAffiliationAnswer> =>
+    (typeof companyId === 'string' && companyId ? readMyAffiliation({ session, serverUrl }, companyId) : { state: 'unreadable' }))
 
   // The company's repository URL on the server (null when the server cannot say).
   async function companyRemoteUrl(companyId: string): Promise<string | null> {
@@ -407,3 +415,4 @@ export function registerCompanySetupIpc(ipc: IpcRegistrar, { paths, appGit, sess
     }
   })
 }
+

@@ -123,6 +123,7 @@ contract.invoke claudeSignIn:openPage
 contract.invoke claudeSignIn:start
 contract.invoke codex:status
 contract.invoke companySetup:defaultParentFolder
+contract.invoke companySetup:myAffiliation
 contract.invoke companySetup:myDepartments
 contract.invoke companySetup:openWorkingFolder
 contract.invoke config:getAgentEnvPassthrough
@@ -626,6 +627,7 @@ contract.type ElectronAPI.getMeetingAutoRead = getMeetingAutoRead: Invoke<'minut
 contract.type ElectronAPI.getMeetingBundleQuestion = getMeetingBundleQuestion: Invoke<'minutes:bundleQuestion'>
 contract.type ElectronAPI.getMeetingCardState = getMeetingCardState: Invoke<'minutes:meeting'>
 contract.type ElectronAPI.getMinutesNotices = getMinutesNotices: Invoke<'minutes:notices'>
+contract.type ElectronAPI.getMyAffiliation = getMyAffiliation: Invoke<'companySetup:myAffiliation'>
 contract.type ElectronAPI.getMyDepartments = getMyDepartments: Invoke<'companySetup:myDepartments'>
 contract.type ElectronAPI.getMyJobOccurrences = getMyJobOccurrences: Invoke<'jobs:occurrences'>
 contract.type ElectronAPI.getMyJobProposals = getMyJobProposals: Invoke<'jobProposals:mine'>
@@ -1125,6 +1127,7 @@ contract.type IpcInvokeChannels.'claudeSignIn:openPage' = 'claudeSignIn:openPage
 contract.type IpcInvokeChannels.'claudeSignIn:start' = 'claudeSignIn:start': { args: [root?: string]; result: ClaudeSignInResult }
 contract.type IpcInvokeChannels.'codex:status' = 'codex:status': { args: []; result: CodexStatus }
 contract.type IpcInvokeChannels.'companySetup:defaultParentFolder' = 'companySetup:defaultParentFolder': { args: []; result: { success: boolean; folder?: string } }
+contract.type IpcInvokeChannels.'companySetup:myAffiliation' = 'companySetup:myAffiliation': { args: [companyId: string]; result: MyAffiliationAnswer }
 contract.type IpcInvokeChannels.'companySetup:myDepartments' = 'companySetup:myDepartments': { args: [companyId: string]; result: { success: boolean; departmentIds?: string[] } }
 contract.type IpcInvokeChannels.'companySetup:openWorkingFolder' = 'companySetup:openWorkingFolder': { args: [folder: string, companyId: string]; result: { success: boolean; error?: string } }
 contract.type IpcInvokeChannels.'config:getAgentEnvPassthrough' = 'config:getAgentEnvPassthrough': { args: []; result: string[] }
@@ -1575,6 +1578,7 @@ main.handle claudeSignIn:openPage @ features/settings/ipc.ts ()
 main.handle claudeSignIn:start @ features/settings/ipc.ts (root?: string)
 main.handle codex:status @ features/settings/ipc.ts ()
 main.handle companySetup:defaultParentFolder @ features/company-setup/ipc.ts ()
+main.handle companySetup:myAffiliation @ features/company-setup/ipc.ts (companyId: string)
 main.handle companySetup:myDepartments @ features/company-setup/ipc.ts (companyId: string)
 main.handle companySetup:openWorkingFolder @ features/company-setup/ipc.ts (folder: string, companyId: string)
 main.handle config:getAgentEnvPassthrough @ features/settings/ipc.ts ()
@@ -2141,6 +2145,8 @@ preload getMeetingCardState -> invoke minutes:meeting($0, $1)
 preload getMeetingCardState : (companyId: string, meetingId: string) => Promise<MeetingCardStateResult>
 preload getMinutesNotices -> invoke minutes:notices($0)
 preload getMinutesNotices : (companyId: string) => Promise<MinutesNoticesResult>
+preload getMyAffiliation -> invoke companySetup:myAffiliation($0)
+preload getMyAffiliation : (companyId: string) => Promise<MyAffiliationAnswer>
 preload getMyDepartments -> invoke companySetup:myDepartments($0)
 preload getMyDepartments : (companyId: string) => Promise<{ success: boolean; departmentIds?: string[] | undefined; }>
 preload getMyJobOccurrences -> invoke jobs:occurrences($0)
@@ -2699,3 +2705,4 @@ preload withdrawRelayCard -> invoke relay:withdraw($0, $1, $2)
 preload withdrawRelayCard : (relayId: string, companyId: string, sourceSessionId: string) => Promise<RelayCardAnswer>
 preload writeFile -> invoke fs:writeFile($0, $1)
 preload writeFile : (path: string, content: string) => Promise<boolean>
+unmatched.preloadApiUnusedByRenderer getMyAffiliation

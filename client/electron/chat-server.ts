@@ -1,5 +1,6 @@
 import { OUTSIDE_WORK_RUN_STEP } from '../../shared/core/ai-runs'
 import { boundedShelfPrompt } from '../shared/skill-shelf'
+import { chosenSkillInstruction, type ChosenSkill } from '../shared/chosen-skill'
 import { JOB_PC_STEP } from '../../shared/core/jobs'
 import { aiTurnStepAllowsRecordCall, aiTurnStepAllowsRecordTool, aiTurnStepCreateTypes, aiTurnStepDefinition, isAiTurnStep } from '../shared/ai-turn-steps/registry'
 import { REFERENCE_INSTRUCTIONS, type ReferenceTools } from './consultations/tools'
@@ -183,8 +184,18 @@ export interface ChatServerConfig extends AgentHost {
    * consultation"; `features/chat/department-skill-folders.ts`): main checks the requested names against the disk.
    */
   departmentSkillFolders?: (input: { companyRoot: string; workingDirectory: string; departments: unknown }) => Promise<string[]>
-  /** A working folder's turn: the delivered instruction texts and where Codex's project root is (features/skill-shelf/store.ts `turn`). */
-  shelfTurn?: (companyId: string, root: string, departmentFolder: string | undefined) => { instructions: string; ruleInstructions: string; rootMarker?: string } | undefined
+  /**
+   * The Skill the member chose to run, checked on disk (plugins.md "The chosen Skill"; `features/chat/chosen-skill.ts`):
+   * null = no choice (the turn goes on with `/<name>` alone).
+   */
+  chosenSkill?: (input: { companyRoot: string; workingDirectory: string; requested: unknown }) => Promise<ChosenSkill | null>
+  /**
+   * A working folder's turn: the delivered instruction texts and where Codex's project root is (features/skill-shelf/store.ts
+   * `turn`). `departmentFolder` is the work's clue the app sent; whose department texts go is decided from 所属
+   * (`instructionDepartments`, shared/core/affiliation.ts).
+   */
+  shelfTurn?: (companyId: string, root: string, departmentFolder: string | undefined) =>
+    { instructions: string; ruleInstructions: string; rootMarker?: string } | undefined | Promise<{ instructions: string; ruleInstructions: string; rootMarker?: string } | undefined>
   /**
    * The write guard for a chat in this company (write-guard.ts): refreshes the
    * member's write access (short timeout, cached answer on failure) and
@@ -444,6 +455,7 @@ export async function startChatServer(config: ChatServerConfig) {
       pluginStep: requestedPluginStep,
       todayFolder: requestedTodayFolder,
       skillDepartments: requestedSkillDepartments,
+      skill: requestedSkill,
       droppedRecordIds: requestedDroppedRecords,
       replyStyle,
       ownWordsMarks,
@@ -529,7 +541,9 @@ export async function startChatServer(config: ChatServerConfig) {
 
     // A company without the shared folder (plugins.md "The Skill shelf in the app"): its AI instruction
     // texts go with the system prompt, for every agent. An unattended step loads no project instructions.
-    const shelf = !aiTurnStep && companyRootPath && companyId ? config.shelfTurn?.(companyId, companyRootPath, activeDepartment?.folder) : undefined
+    const shelf = !aiTurnStep && companyRootPath && companyId
+      ? await Promise.resolve(config.shelfTurn?.(companyId, companyRootPath, activeDepartment?.folder)).catch(() => undefined)
+      : undefined
     finalSystemPrompt = withShelfInstructions(finalSystemPrompt, shelf, can.ruleFiles)
 
     // A different provider/model starts from visible history, never an older native session.
@@ -830,9 +844,18 @@ export async function startChatServer(config: ChatServerConfig) {
       : undefined
     // Department Skills (plugins.md "Department Skills in a consultation"): an ordinary consultation only — an unattended
     // step keeps its own read places alone. A failed look hands none (the consultation goes on with the company's Skills).
-    const skillFolders = !aiTurnStep && companyRootPath && workingDirectory && requestedSkillDepartments !== undefined
+    const departmentFolders = !aiTurnStep && companyRootPath && workingDirectory && requestedSkillDepartments !== undefined
       ? await Promise.resolve(config.departmentSkillFolders?.({ companyRoot: companyRootPath, workingDirectory, departments: requestedSkillDepartments })).catch(() => undefined)
       : undefined
+    // The chosen Skill (plugins.md "The chosen Skill"): told by its place, and its folder handed first, so `/<name>` is that
+    // one whatever else has the name, and a deeper Skill is found. A failed look is no choice.
+    const chosen = !aiTurnStep && companyRootPath && workingDirectory && requestedSkill !== undefined
+      ? await Promise.resolve(config.chosenSkill?.({ companyRoot: companyRootPath, workingDirectory, requested: requestedSkill })).catch(() => null) ?? null
+      : null
+    if (chosen) turnPrompt += chosenSkillInstruction(chosen)
+    const skillFolders = chosen?.placeFolder
+      ? [chosen.placeFolder, ...(departmentFolders ?? []).filter(f => f !== chosen.placeFolder)]
+      : departmentFolders
     // The conversation's standing instructions go to the agent's own instructions slot; an unattended step (no member,
     // settings off) and the API key keep everything in the system message as before.
     const standingSlot = connection.ownsConversation && !aiTurnStep

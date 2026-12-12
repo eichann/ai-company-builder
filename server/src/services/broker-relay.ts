@@ -509,44 +509,79 @@ export function createBrokerRelay(deps: BrokerRelayDeps) {
       // 2. Where it may go: the key's destinations (a generic service: its one host, always).
       const path = checkUpstreamPath(rawPath)
       if (!path || path.path.includes(token)) return jsonError(400, 'ACB_BAD_PATH', '宛先のパスの書き方が正しくありません。', grant)
-      const { pathPrefixes, models } = grant.destinations
-      // A built-in service's key saved with another service's host (before the server refused that):
-      // never used, so one built-in service's key cannot reach another's host. The admin page marks it to fix.
-      if (builtin && builtinHostsOutside(builtin.service, grant.destinations.hosts).length > 0) {
-        return jsonError(403, 'ACB_DESTINATION_NOT_ALLOWED', `この ${builtin.label} の鍵は送り先の設定が正しくないため使えません。管理者に「API キー」の画面で鍵の設定を直してもらってください。`, grant)
+      /**
+       * The key's limits for this call, asked before the body (destinations, the plugin's connection, read-only), after
+       * it (the model, the daily caps) and once more right before forwarding with the grant read again (4b): an
+       * admin who narrowed them meanwhile is obeyed. Answers the host and hosts, or the refusal.
+       */
+      const limits = (g: BrokerGrant, stage: 'before-body' | 'after-body' | 'again', model?: string | null):
+        { refusal: RelayAnswer } | { host: string; hosts: string[] } => {
+        const no = (answer: RelayAnswer) => ({ refusal: answer })
+        const first = stage === 'before-body'
+        // A built-in service's key saved with another service's host (before the server refused that):
+        // never used, so one built-in service's key cannot reach another's host. The admin page marks it to fix.
+        if (builtin && builtinHostsOutside(builtin.service, g.destinations.hosts).length > 0) {
+          return no(jsonError(403, 'ACB_DESTINATION_NOT_ALLOWED', `この ${builtin.label} の鍵は送り先の設定が正しくないため使えません。管理者に「API キー」の画面で鍵の設定を直してもらってください。`, g))
+        }
+        const hosts = relay ? g.destinations.hosts.filter(h => h === relay.host) : g.destinations.hosts
+        const host = relay || !builtin ? hosts[0] : hosts.includes(builtin.defaultHosts[0]) ? builtin.defaultHosts[0] : hosts[0]
+        if (!host) return no(jsonError(403, 'ACB_DESTINATION_NOT_ALLOWED', 'この鍵には送ってよい宛先がありません。', g))
+        if (first) {
+          meta.host = host
+          meta.path = path.decoded
+        }
+        const { pathPrefixes, models } = g.destinations
+        if (pathPrefixes.length > 0 && !pathPrefixes.some(p => path.decoded.startsWith(p))) {
+          return no(jsonError(403, 'ACB_DESTINATION_NOT_ALLOWED', 'この鍵では、この宛先（パス）は使えません。', g))
+        }
+        if (stage !== 'after-body') {
+          // 2a. A connection managed by a connector plugin (once turned on, for good): writes go only through
+          // the plugin's typed operations; reads only by members in the connection's read scope (an
+          // admin's list of departments / members; empty = nobody), and searches only on the declared
+          // paths. Checked on every call, so an old token or consultation cannot write either, and
+          // turning the plugin off does not bring writes back. Logged with the connection and the path
+          // as a pattern (never a body or the key).
+          const managed = deps.managedConnection?.(g.companyId, g.userId, req.service, host) ?? null
+          if (managed) {
+            if (first) {
+              meta.path = relayPathPattern(path.decoded)
+              meta.connection = managed.connectionIds[0]
+            }
+            if (managed.closed) return no(jsonError(403, 'ACB_CLOSED_TO_RELAY', `${target.label} は、つなぎ先のプラグインの決まった呼び出しからだけ使えます（ここからは読めません）。`, g))
+            const reads = (req.method === 'GET' || req.method === 'HEAD' || (req.method === 'POST' && managed.searchPaths.includes(path.decoded)))
+              && !req.headers.some(([n]) => METHOD_OVERRIDE_HEADERS.has(n))
+            if (!reads) return no(jsonError(403, 'ACB_MANAGED_BY_PLUGIN', `${target.label} の書き換えは、ACB のプラグインの決まった操作からだけ行えます（ここからは読むだけです）。`, g))
+            if (!managed.mayRead) return no(jsonError(403, 'ACB_READ_NOT_ALLOWED', `${target.label} は、管理者が決めた「中継で読める人」だけがここから読めます。`, g))
+          }
+          // 2b. The company keeps this service read-only (a connector's service once its plugin is on: writes go only through
+          // the plugin's typed operations, which never pass here): only reads are forwarded.
+          // A method-override header would let a "GET" write on some APIs: refused while read-only.
+          if (keyBroker.relayReadOnly(g.companyId, req.service)
+            && (!brokerRelayReadOnlyAllows(builtin, req.method, path.decoded) || req.headers.some(([n]) => METHOD_OVERRIDE_HEADERS.has(n)))) {
+            return no(jsonError(403, 'ACB_READ_ONLY', `${target.label} は、ここからは読むだけです（書き換えは ACB の決まった操作から行います）。`, g))
+          }
+        }
+        if (!first) {
+          if (models.length > 0 && model != null && !models.includes(normalizeBrokerModel(model) ?? '')) {
+            return no(jsonError(403, 'ACB_DESTINATION_NOT_ALLOWED', `この鍵では、モデル「${normalizeBrokerModel(model) ?? '?'}」は使えません。`, g))
+          }
+          // 4a. The daily caps (company key: in total and per member; an own key: its own caps, none by default).
+          const used = brokerKeys.usage(g.companyId, g.keyId, g.userId, deps.dayOf(deps.nowMs()))
+          const caps = g.caps
+          const over = (caps.requestsPerDay !== null && used.requests >= caps.requestsPerDay)
+            || (caps.tokensPerDay !== null && used.tokens >= caps.tokensPerDay)
+            || (caps.requestsPerMemberPerDay !== null && used.memberRequests >= caps.requestsPerMemberPerDay)
+            || (caps.tokensPerMemberPerDay !== null && used.memberTokens >= caps.tokensPerMemberPerDay)
+          if (over) {
+            return no(jsonError(429, 'ACB_OVER_CAP', `${target.label} の鍵の、今日の上限に達しました。明日になるのを待つか、管理者に上限を見直してもらってください。`, g))
+          }
+        }
+        return { host, hosts }
       }
-      const hosts = relay ? grant.destinations.hosts.filter(h => h === relay.host) : grant.destinations.hosts
-      const host = relay || !builtin ? hosts[0] : hosts.includes(builtin.defaultHosts[0]) ? builtin.defaultHosts[0] : hosts[0]
+      const allowed = limits(grant, 'before-body')
+      if ('refusal' in allowed) return allowed.refusal
+      const { host, hosts } = allowed
       const basePath = relay?.basePath ?? ''
-      if (!host) return jsonError(403, 'ACB_DESTINATION_NOT_ALLOWED', 'この鍵には送ってよい宛先がありません。', grant)
-      meta.host = host
-      meta.path = path.decoded
-      if (pathPrefixes.length > 0 && !pathPrefixes.some(p => path.decoded.startsWith(p))) {
-        return jsonError(403, 'ACB_DESTINATION_NOT_ALLOWED', 'この鍵では、この宛先（パス）は使えません。', grant)
-      }
-      // 2a. A connection managed by a connector plugin (once turned on, for good): writes go only through
-      // the plugin's typed operations; reads only by members in the connection's read scope (an
-      // admin's list of departments / members; empty = nobody), and searches only on the declared
-      // paths. Checked on every call, so an old token or consultation cannot write either, and
-      // turning the plugin off does not bring writes back. Logged with the connection and the path
-      // as a pattern (never a body or the key).
-      const managed = deps.managedConnection?.(grant.companyId, grant.userId, req.service, host) ?? null
-      if (managed) {
-        meta.path = relayPathPattern(path.decoded)
-        meta.connection = managed.connectionIds[0]
-        if (managed.closed) return jsonError(403, 'ACB_CLOSED_TO_RELAY', `${target.label} は、つなぎ先のプラグインの決まった呼び出しからだけ使えます（ここからは読めません）。`, grant)
-        const reads = (req.method === 'GET' || req.method === 'HEAD' || (req.method === 'POST' && managed.searchPaths.includes(path.decoded)))
-          && !req.headers.some(([n]) => METHOD_OVERRIDE_HEADERS.has(n))
-        if (!reads) return jsonError(403, 'ACB_MANAGED_BY_PLUGIN', `${target.label} の書き換えは、ACB のプラグインの決まった操作からだけ行えます（ここからは読むだけです）。`, grant)
-        if (!managed.mayRead) return jsonError(403, 'ACB_READ_NOT_ALLOWED', `${target.label} は、管理者が決めた「中継で読める人」だけがここから読めます。`, grant)
-      }
-      // 2b. The company keeps this service read-only (a connector's service once its plugin is on: writes go only through
-      // the plugin's typed operations, which never pass here): only reads are forwarded.
-      // A method-override header would let a "GET" write on some APIs: refused while read-only.
-      if (keyBroker.relayReadOnly(grant.companyId, req.service)
-        && (!brokerRelayReadOnlyAllows(builtin, req.method, path.decoded) || req.headers.some(([n]) => METHOD_OVERRIDE_HEADERS.has(n)))) {
-        return jsonError(403, 'ACB_READ_ONLY', `${target.label} は、ここからは読むだけです（書き換えは ACB の決まった操作から行います）。`, grant)
-      }
 
       // 3. The body: JSON is read (model check, the record), anything else streams, both bounded.
       const declared = Number(req.headers.find(([n]) => n === 'content-length')?.[1] ?? NaN)
@@ -565,27 +600,16 @@ export function createBrokerRelay(deps: BrokerRelayDeps) {
       }
       const model = modelOf(path.decoded, json)
       if (model) meta.model = normalizeBrokerModel(model) ?? undefined
-      if (models.length > 0 && model !== null && !models.includes(normalizeBrokerModel(model) ?? '')) {
-        return jsonError(403, 'ACB_DESTINATION_NOT_ALLOWED', `この鍵では、モデル「${normalizeBrokerModel(model) ?? '?'}」は使えません。`, grant)
-      }
 
       // 4. The real key, in the service's one header; our token stays here.
-      // 4a. The daily caps (company key: in total and per member; an own key: its own caps, none by default).
       const day = deps.dayOf(deps.nowMs())
       if (day !== prunedFor) {
         // Daily use is kept 40 days (the admin page shows today; the log keeps the calls).
         prunedFor = day
         brokerKeys.pruneUsage(deps.dayOf(deps.nowMs() - 40 * 86_400_000))
       }
-      const used = brokerKeys.usage(grant.companyId, grant.keyId, grant.userId, day)
-      const caps = grant.caps
-      const over = (caps.requestsPerDay !== null && used.requests >= caps.requestsPerDay)
-        || (caps.tokensPerDay !== null && used.tokens >= caps.tokensPerDay)
-        || (caps.requestsPerMemberPerDay !== null && used.memberRequests >= caps.requestsPerMemberPerDay)
-        || (caps.tokensPerMemberPerDay !== null && used.memberTokens >= caps.tokensPerMemberPerDay)
-      if (over) {
-        return jsonError(429, 'ACB_OVER_CAP', `${target.label} の鍵の、今日の上限に達しました。明日になるのを待つか、管理者に上限を見直してもらってください。`, grant)
-      }
+      const withBody = limits(grant, 'after-body', model)
+      if ('refusal' in withBody) return withBody.refusal
 
       const secret = await brokerVault.reveal(grant.companyId, grant.keyId)
       if (!secret) return tokenRefusal('no-key', target.label, req.service)
@@ -603,6 +627,18 @@ export function createBrokerRelay(deps: BrokerRelayDeps) {
       query.delete('key')
       for (const [name, value] of [...query]) if (value.includes(token) || name.includes(token)) query.delete(name)
       const search = query.toString()
+
+      // 4b. Decided again right before it is forwarded: reading the body and the key waited, and meanwhile the member
+      // may have been taken off the key (所属, a group, by name), the token revoked, the key stopped or replaced, its
+      // limits narrowed (destinations, models, caps, read-only), or the company stopped. Only the same key, still the
+      // member's, within its limits now, to the same host, goes.
+      const again = brokerTokens.validate(token, req.service)
+      if (!again.ok) return tokenRefusal(again.reason, target.label, req.service)
+      if (again.grant.keyId !== grant.keyId) return tokenRefusal('no-key', target.label, req.service)
+      if (deps.companyStopped?.(grant.companyId)) return jsonError(403, 'ACB_STOPPED', '管理者が AI の利用を一時停止しています。再開されるまで使えません。', grant)
+      const now = limits(again.grant, 'again', model)
+      if ('refusal' in now) return now.refusal
+      if (now.host !== host) return jsonError(403, 'ACB_DESTINATION_NOT_ALLOWED', 'この鍵の送り先が変わりました。もう一度送ってください。', grant)
 
       brokerKeys.addUsage(grant.companyId, grant.keyId, grant.userId, day, 1, 0)
       meta.forwarded = true

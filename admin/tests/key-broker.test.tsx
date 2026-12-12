@@ -149,6 +149,24 @@ describe('API キー', () => {
     expect(body.audience).toEqual({ allDepartments: true, departmentIds: [], everyone: true, addUserIds: [], removeUserIds: ['u_member'] })
   })
 
+  it('saving a key whose people come by group sends back its lists and whoever was taken off (never brings them back)', async () => {
+    const byGroup = { ...stored, audience: { allDepartments: true, departmentIds: [], everyone: false, groupIds: ['g1'], memberDepartmentIds: ['d_sales'], addUserIds: [], removeUserIds: ['u_member'] } }
+    const calls = stubApi(ownerCapabilities, {
+      [`GET ${base}/broker`]: { body: ok({ ...view, keys: [byGroup] }) },
+      [`PATCH ${base}/broker/keys/k1`]: () => ({ body: ok({ ...view, keys: [byGroup] }) }),
+    })
+    renderInCompany(<ApiKeysPage />)
+    await userEvent.click(await screen.findByRole('button', { name: '設定を変更' }))
+    const dialog = await screen.findByRole('dialog')
+    const name = within(dialog).getByLabelText('名前')
+    await userEvent.clear(name)
+    await userEvent.type(name, '名前だけ変えた')
+    await userEvent.click(within(dialog).getByRole('button', { name: '保存' }))
+    await waitFor(() => expect(calls.some((c) => c.method === 'PATCH')).toBe(true))
+    const body = calls.find((c) => c.method === 'PATCH')!.body as { audience: Record<string, unknown> }
+    expect(body.audience).toMatchObject({ everyone: false, groupIds: ['g1'], memberDepartmentIds: ['d_sales'], removeUserIds: ['u_member'] })
+  })
+
   it('a built-in service\'s key goes to that service\'s host, also when its name is typed under その他 (staging: a HubSpot key saved with Gemini\'s host)', async () => {
     const calls = stubApi(ownerCapabilities, {
       [`POST ${base}/broker/keys`]: () => ({ body: ok(view) }),

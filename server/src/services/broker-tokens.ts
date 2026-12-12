@@ -21,7 +21,8 @@ import {
   builtinBrokerService,
   chooseBrokerKeySource,
   clampBrokerTokenTtl,
-  companyKeyUsable,
+  decideCompanyKey,
+  settleCompanyKey,
   isPersonRelayService,
   isValidBrokerServiceName,
   looksLikeBrokerToken,
@@ -115,25 +116,26 @@ export function createBrokerTokenService(deps: BrokerTokenDeps) {
   const ttlMax = clampBrokerTokenTtl(deps.ttlMinutes)
 
   /**
-   * The company key for this member and consultation: among the service's
-   * company keys they may use here (both dials, any status — a stopped key
-   * still counts, so stopping the chosen key never silently hands over another),
-   * one alone is used; with several, the connector plugin's key, else the key
-   * the admin chose; else 'not-chosen' (ask the admin). null: none applies.
+   * The company key for this member's call (owner decision 2026-12-12, `decideCompanyKey`): ① the service's company
+   * keys they may use (the people the key names, read now — any status, so stopping the chosen key never silently hands
+   * over another); ② with two or more, the department the app sent narrows them (a clue: it never lets a key in), then
+   * the connector plugin's key, else the key the admin chose; else 'not-chosen' (ask the admin) — or 'unsettled' when
+   * the clue did not narrow. null: none applies.
    */
   function companyKey(
     companyId: string, userId: string, department: string | null, service: string, rows: BrokerKeyRow[], includeStopped: boolean,
-  ): BrokerKeyRow | 'not-chosen' | null {
-    const departmentId = keyBroker.departmentIdOfFolder(companyId, department)
-    const candidates = rows.filter(r => r.scope === 'company' && r.service === service
-      && companyKeyUsable(upgradeBrokerAudience(parseJson<unknown>(r.audience, null)), userId, departmentId))
-    const live = (r: BrokerKeyRow) => includeStopped || r.status === 'active'
-    if (!candidates.some(live)) return null
-    if (candidates.length === 1) return candidates[0]
-    const active = candidates.filter(r => r.status === 'active')
-    const connectionKey = deps.connectionKeyId?.(companyId, service) ?? null
-    const chosen = keyBroker.chosenKeyId(companyId, service, rows)
-    return active.find(r => r.id === connectionKey) ?? active.find(r => r.id === chosen) ?? 'not-chosen'
+  ): BrokerKeyRow | 'not-chosen' | 'unsettled' | null {
+    const keys = rows.filter(r => r.scope === 'company' && r.service === service)
+      .map(row => ({ id: row.id, audience: upgradeBrokerAudience(parseJson<unknown>(row.audience, null)), active: row.status === 'active', row }))
+    const decided = decideCompanyKey({
+      keys,
+      person: keyBroker.personOf(companyId, userId),
+      hintDepartmentId: keyBroker.departmentIdOfFolder(companyId, department),
+      includeStopped,
+      connectionKeyId: deps.connectionKeyId?.(companyId, service) ?? null,
+      chosenKeyId: keyBroker.chosenKeyId(companyId, service, rows),
+    })
+    return decided === null || typeof decided === 'string' ? decided : decided.row
   }
 
   /**
@@ -141,7 +143,8 @@ export function createBrokerTokenService(deps: BrokerTokenDeps) {
    * service's rule: the company key (`companyKey`) or their own active key
    * (when members may have own keys and its hosts are still allowed).
    * 'not-chosen': the company key would apply but the admin has not chosen
-   * among several.
+   * among several. Keys the clue did not settle ('unsettled') leave the member
+   * their own key under 会社優先 — what they used before 12/12 — else ask the admin.
    */
   function resolveKey(
     companyId: string, userId: string, department: string | null, service: string,
@@ -149,11 +152,12 @@ export function createBrokerTokenService(deps: BrokerTokenDeps) {
   ): BrokerKeyRow | 'not-chosen' | null {
     const setting = keyBroker.serviceSetting(companyId, service)
     const live = (r: BrokerKeyRow) => includeStopped || r.status === 'active'
-    const company = companyKey(companyId, userId, department, service, rows, includeStopped)
+    const decided = companyKey(companyId, userId, department, service, rows, includeStopped)
     const own = keyBroker.memberKeysAllowed(companyId)
       ? rows.find(r => r.scope === 'user' && r.ownerUserId === userId && r.service === service && live(r)
         && parseJson<BrokerDestinations>(r.destinations, { hosts: [], pathPrefixes: [], models: [] }).hosts.every(h => setting.ownKeyHosts.includes(h))) ?? null
       : null
+    const company = settleCompanyKey(decided, setting.rule, !!own)
     const source = chooseBrokerKeySource(setting.rule, { company: !!company, user: !!own })
     return source === 'company' ? company : source === 'user' ? own : null
   }
