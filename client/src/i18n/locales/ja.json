@@ -79,7 +79,7 @@
   },
   "skillWizard": {
     "title": "新しい Skill を作成",
-    "subtitle": "{{department}}部署に新しい Skill を追加",
+    "subtitle": "{{department}}に新しい Skill を追加",
     "nameLabel": "Skill の名前",
     "namePlaceholder": "例: 提案書作成",
     "descriptionLabel": "説明",
