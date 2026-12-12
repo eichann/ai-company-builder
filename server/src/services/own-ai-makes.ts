@@ -10,7 +10,7 @@
  *   members are on, or from a department's message — is made as before.
  */
 import { coreStepCreateTypes } from '../../shared/core/ai-runs'
-import type { RecordSwitch } from '../../shared/core/record-switches'
+import { isAiMadeRecordSwitch, recordSwitchOfType, type RecordSwitch } from '../../shared/core/record-switches'
 import type { CompanyDataSource } from '../ports/company-data'
 import type { Member } from './access'
 import { refuse, type Refusal } from './outcome'
@@ -20,8 +20,6 @@ export const OWN_AI_MAKES_OFF = {
   error: 'メンバーが「使う記録」でこの種類をオフにしているため、AI が自分から作ることはできません。失敗ではありません。作らずに、残りを続けてください（来た連絡の判断なら、task の代わりに unsure にしてください）。',
   code: 'RECORD_SWITCH_OFF',
 }
-
-const SWITCH_OF: Readonly<Record<string, RecordSwitch>> = { task: 'tasks', decision: 'decisions', project: 'projects', reply_request: 'replyRequests' }
 
 export interface OwnAiMakesDeps {
   companyData: CompanyDataSource
@@ -50,8 +48,8 @@ export function createOwnAiMakes(deps: OwnAiMakesDeps): OwnAiMakes {
   }
 
   return (member, actor, made) => {
-    const which = typeof made.type === 'string' && Object.hasOwn(SWITCH_OF, made.type) ? SWITCH_OF[made.type] : null
-    if (which === null || actor.kind !== 'ai' || !actor.runId) return null
+    const which = recordSwitchOfType(made.type)
+    if (which === null || !isAiMadeRecordSwitch(which) || actor.kind !== 'ai' || !actor.runId) return null
     const run = deps.companyData.forCompany(member.companyId).aiRuns.byId(actor.runId)
     if (!run || coreStepCreateTypes(run.step) === undefined) return null
     if (deps.runs(member.companyId, member.userId, which)) return null

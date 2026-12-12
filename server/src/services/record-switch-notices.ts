@@ -7,7 +7,7 @@
  * wait for themselves, a department's message, and 承認のお願い / 送るもの (no switch).
  */
 import { madeBySelf, ORIGIN_ACTIONS } from '../../shared/core/record-origin'
-import type { RecordSwitch } from '../../shared/core/record-switches'
+import { recordSwitchOfType, type RecordSwitch } from '../../shared/core/record-switches'
 import type { CompanyDataSource } from '../ports/company-data'
 
 export interface RecordSwitchNoticesDeps {
@@ -36,25 +36,24 @@ export function createRecordSwitchNotices(deps: RecordSwitchNoticesDeps) {
   function about(companyId: string, userId: string, kind: string, recordId: string, kinds: ReadonlySet<RecordSwitch>): boolean {
     const { records } = deps.companyData.forCompany(companyId)
     const row = records.byIds([recordId])[0]
-    if (!row) return false
-    const off = (which: RecordSwitch) => kinds.has(which)
-    switch (row.type) {
-      case 'meeting': return off('meetings')
-      case 'decision': return off('decisions')
+    const which = row ? recordSwitchOfType(row.type) : null
+    // A kind with no switch (承認のお願い, 送るもの, a plugin's), or one the member has on: told.
+    if (!row || which === null || !kinds.has(which)) return false
+    switch (which) {
       // Only what came to the member themselves: a department's message may wait for them alone.
-      case 'interaction': return row.personalOwner === userId && off('messages')
+      case 'messages': return row.personalOwner === userId
       // Only those the AI picked out: one the member made (返事を待つ, 返事が要る) goes on.
-      case 'reply_request':
-        return !OWN_WAIT_KINDS.includes(kind) && off('replyRequests') && records.ledger(recordId)[0]?.actorKind === 'ai'
-      case 'task': {
-        if (!off('tasks')) return false
-        let fields: Record<string, unknown> = {}
-        try { fields = JSON.parse(records.states([recordId])[0]?.fields ?? '{}') as Record<string, unknown> } catch { return false }
+      case 'replyRequests':
+        return !OWN_WAIT_KINDS.includes(kind) && records.newestEntries([recordId], ['create'])[0]?.actorKind === 'ai'
+      case 'tasks': {
+        const values = records.stateFields([recordId], ['assignee', 'requested_by'])[0]?.values ?? {}
         // Their own only: a task they made for someone else, or that came from someone else, is told.
-        return fields.assignee === userId
-          && madeBySelf(records.newestEntries([recordId], ORIGIN_ACTIONS)[0] ?? null, typeof fields.requested_by === 'string' ? fields.requested_by : undefined, [userId])
+        return values.assignee === userId
+          && madeBySelf(records.newestEntries([recordId], ORIGIN_ACTIONS)[0] ?? null, typeof values.requested_by === 'string' ? values.requested_by : undefined, [userId])
       }
-      default: return false
+      case 'meetings': case 'decisions': return true
+      // A project's notices are told as before (no rule yet says which of them are the member's own).
+      case 'projects': return false
     }
   }
 }

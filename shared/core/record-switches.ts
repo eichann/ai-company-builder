@@ -35,6 +35,27 @@ export const RECORD_SWITCH_FEATURE: Readonly<Record<RecordSwitch, FeatureId>> = 
   tasks: 'taskList', meetings: 'meetings', messages: 'inbox', replyRequests: 'inbox', decisions: 'decisions', projects: 'projects',
 })
 
+/**
+ * The kind of record (its core type) each switch is about: the one map from a record to its switch. A type not listed
+ * (承認のお願い, 送るもの, a plugin's) has no switch — it is always shown and always made.
+ */
+export const RECORD_SWITCH_OF_TYPE: Readonly<Record<string, RecordSwitch>> = Object.freeze({
+  task: 'tasks', meeting: 'meetings', interaction: 'messages', reply_request: 'replyRequests', decision: 'decisions', project: 'projects',
+})
+
+/** A record's core type → its switch, or null (no switch: never left out). */
+export const recordSwitchOfType = (type: unknown): RecordSwitch | null =>
+  typeof type === 'string' && Object.prototype.hasOwnProperty.call(RECORD_SWITCH_OF_TYPE, type) ? RECORD_SWITCH_OF_TYPE[type] : null
+
+/**
+ * The kinds an AI makes by itself (a built-in 「AI の番」 step picks them out): with one of these off, the member's AI makes
+ * it only when asked. 会議 and 来た連絡 come from outside (a calendar, a mailbox), so turning them off is not about
+ * the AI's making.
+ */
+export const AI_MADE_RECORD_SWITCHES: readonly RecordSwitch[] = Object.freeze(['tasks', 'replyRequests', 'decisions', 'projects'] as const)
+
+export const isAiMadeRecordSwitch = (which: RecordSwitch): boolean => AI_MADE_RECORD_SWITCHES.includes(which)
+
 export const isRecordSwitch = (v: unknown): v is RecordSwitch => (RECORD_SWITCHES as readonly unknown[]).includes(v)
 
 /** The values a switch takes. `hidden` is 会議's alone: mail and Slack are read only when the member lets ACB read them. */
