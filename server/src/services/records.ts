@@ -279,21 +279,24 @@ export function recordSummaries(records: RecordRepository, rows: RecordRow[], ol
 /** Ids read per round when only some of them will be shown. */
 const SHOWN_CHUNK = 1000
 /**
- * The first `max` of `ids` (in their order) whose row `keep` accepts, read in chunks until that many are found: a row
- * the caller may not see never takes the place of one they may (records.md "No leaks": cut after the read check).
+ * The first `max` of `ids` (in their order) whose row `keep` accepts, reading at most `SCAN_CAP` of them: a row the
+ * caller may not see never takes the place of one they may (records.md "No leaks": cut after the read check). `more`
+ * when a readable one beyond `max` was found or the scan budget ran out first (then whether more exist is not known).
  */
-export function firstShown(records: RecordRepository, ids: readonly string[], keep: (r: RecordRow) => boolean, max: number): RecordRow[] {
+export function firstShown(records: RecordRepository, ids: readonly string[], keep: (r: RecordRow) => boolean, max: number): { rows: RecordRow[]; more: boolean } {
   const out: RecordRow[] = []
-  for (let i = 0; i < ids.length && out.length < max; i += SHOWN_CHUNK) {
-    const chunk = ids.slice(i, i + SHOWN_CHUNK)
+  const end = Math.min(ids.length, SCAN_CAP)
+  for (let i = 0; i < end; i += SHOWN_CHUNK) {
+    const chunk = ids.slice(i, Math.min(i + SHOWN_CHUNK, end))
     const rows = new Map(records.byIds(chunk).map(r => [r.id, r]))
     for (const id of chunk) {
       const r = rows.get(id)
-      if (r && keep(r)) out.push(r)
-      if (out.length >= max) break
+      if (!r || !keep(r)) continue
+      if (out.length >= max) return { rows: out, more: true }
+      out.push(r)
     }
   }
-  return out
+  return { rows: out, more: ids.length > end }
 }
 
 /**
@@ -332,8 +335,8 @@ export function readableCandidates(records: RecordRepository, filter: RecordCand
   return { rows, more: capped, capped }
 }
 
-/** Readable records linked to `from` (either direction), the link allowed for anyone. */
-export function neighbours(records: RecordRepository, reader: RecordReader, from: RecordAccessRow[]): RecordAccessRow[] {
+/** Readable records linked to `from` (either direction), the link allowed for anyone; `more` as `firstShown`'s. */
+export function linkedReadable(records: RecordRepository, reader: RecordReader, from: RecordAccessRow[]): { rows: RecordAccessRow[]; more: boolean } {
   const ids = from.map(r => r.id)
   const byId = new Map(from.map(r => [r.id, r]))
   const out = records.linksFrom(ids).filter(l => l.targetId !== null)
@@ -346,7 +349,8 @@ export function neighbours(records: RecordRepository, reader: RecordReader, from
   for (const l of inn) inFrom.set(l.sourceId, [...(inFrom.get(l.sourceId) ?? []), byId.get(l.targetId as string)!])
   const reachable = (r: RecordRow) => reader.record(r)
     && ((outTo.get(r.id) ?? []).some(src => linkAllowed(src, r)) || (inFrom.get(r.id) ?? []).some(tgt => linkAllowed(r, tgt)))
-  const others = new Map(firstShown(records, otherIds, reachable, MAX_NEIGHBOURS).map(r => [r.id, r]))
+  const first = firstShown(records, otherIds, reachable, MAX_NEIGHBOURS)
+  const others = new Map(first.rows.map(r => [r.id, r]))
   const found = new Map<string, RecordAccessRow>()
   for (const l of out) {
     const t = others.get(l.targetId as string)
@@ -356,7 +360,12 @@ export function neighbours(records: RecordRepository, reader: RecordReader, from
     const s = others.get(l.sourceId)
     if (s && linkAllowed(s, byId.get(l.targetId as string)!) && reader.record(s)) found.set(s.id, s)
   }
-  return [...found.values()]
+  return { rows: [...found.values()], more: first.more }
+}
+
+/** Readable records linked to `from` (either direction), the link allowed for anyone (as far as the scan budget reads). */
+export function neighbours(records: RecordRepository, reader: RecordReader, from: RecordAccessRow[]): RecordAccessRow[] {
+  return linkedReadable(records, reader, from).rows
 }
 
 function parseFields(raw: string | undefined): Record<string, Scalar> {
@@ -472,8 +481,9 @@ export function createRecordService(deps: RecordServiceDeps) {
     const inIds = new Set(inn.map(l => l.sourceId))
     // Cut after the read check (records.md "No leaks"): a linked record the reader cannot see never takes a shown one's place.
     const otherIds = [...new Set([...outIds, ...inIds])]
-    const others = new Map(firstShown(records, otherIds, r => reader.record(r)
-      && ((outIds.has(r.id) && linkAllowed(row, r)) || (inIds.has(r.id) && linkAllowed(r, row))), MAX_NEIGHBOURS).map(r => [r.id, r]))
+    const first = firstShown(records, otherIds, r => reader.record(r)
+      && ((outIds.has(r.id) && linkAllowed(row, r)) || (inIds.has(r.id) && linkAllowed(r, row))), MAX_NEIGHBOURS)
+    const others = new Map(first.rows.map(r => [r.id, r]))
     const shown = new Map<string, RecordRow>()
     const links: Array<{ name: string; direction: 'out' | 'in'; id?: string; path?: string; typed?: Pick<RecordLinkView, 'local' | 'drive'>; fixed: boolean; origin?: boolean }> = []
     // Whether a link of `source` cannot be removed by hand (records.md "Linking records later"):
@@ -525,6 +535,7 @@ export function createRecordService(deps: RecordServiceDeps) {
       record: sums.get(row.id)!,
       ...(own ? { privateFolder: { scopeId: own.id, path: own.path } } : {}),
       ...(Object.keys(decisionChecks).length > 0 ? { decisionChecks } : {}),
+      ...(first.more ? { linksMore: true as const } : {}),
       links: links.map((l): RecordLinkView => ({
         ...(l.id
           ? { name: l.name, direction: l.direction, record: sums.get(l.id)! }
@@ -660,12 +671,19 @@ export function createRecordService(deps: RecordServiceDeps) {
       if (q.ids) filter.ids = q.ids
 
       const reader = recordReader(member, handleOf(member).scopes.listWithRules())
+      /** The linked records were cut (more than `MAX_NEIGHBOURS`, or the scan budget spent): 「続きあり」. */
+      let linksCut = false
       if (q.linkedTo) {
         const start = records.byIds([q.linkedTo.id]).filter(r => reader.record(r))
         if (start.length === 0) return refuse('not-found', RECORD_NOT_FOUND.error, { code: RECORD_NOT_FOUND.code })
-        const hop1 = neighbours(records, reader, start)
-        const reached = new Map(hop1.map(r => [r.id, r]))
-        if (q.linkedTo.hops === 2) for (const r of neighbours(records, reader, hop1)) reached.set(r.id, r)
+        const hop1 = linkedReadable(records, reader, start)
+        const reached = new Map(hop1.rows.map(r => [r.id, r]))
+        linksCut = hop1.more
+        if (q.linkedTo.hops === 2) {
+          const hop2 = linkedReadable(records, reader, hop1.rows)
+          for (const r of hop2.rows) reached.set(r.id, r)
+          linksCut ||= hop2.more
+        }
         reached.delete(q.linkedTo.id)
         filter.ids = [...reached.keys()]
       }
@@ -679,8 +697,10 @@ export function createRecordService(deps: RecordServiceDeps) {
         const sourceIds = [...new Set(linksTo.map(l => l.sourceId))]
         // A `.personal/` path counts only where the caller made the link (records.md "Links into .personal/"); cut after
         // the read check, so an unreadable source never takes a readable one's place.
-        filter.ids = firstShown(records, sourceIds, r => reader.record(r) && linkAllowed(r, target)
-          && linksTo.some(l => l.sourceId === r.id && fileLinkShown(member.userId, r, l)), MAX_NEIGHBOURS).map(r => r.id)
+        const first = firstShown(records, sourceIds, r => reader.record(r) && linkAllowed(r, target)
+          && linksTo.some(l => l.sourceId === r.id && fileLinkShown(member.userId, r, l)), MAX_NEIGHBOURS)
+        filter.ids = first.rows.map(r => r.id)
+        linksCut = first.more
       }
       // By a link (a task's bundle): the target must be one the member reads, as linkedTo; a link that
       // may not be followed (public → private) never matches.
@@ -690,14 +710,14 @@ export function createRecordService(deps: RecordServiceDeps) {
         if (!linkTarget) return refuse('not-found', RECORD_NOT_FOUND.error, { code: RECORD_NOT_FOUND.code })
         filter.link = q.link
       }
-      if (filter.types?.length === 0 || filter.ids?.length === 0) return ok({ total: 0, records: [] })
+      if (filter.types?.length === 0 || filter.ids?.length === 0) return ok({ total: 0, records: [], ...(linksCut ? { more: true as const } : {}) })
 
       const old = oldConnectionIds(member)
       // The whole budget is read for `total`: an exact count of what the caller reads, or — the budget spent — 「続きあり」
       // (`more`) with `total` only what was found within it.
       const { rows: visible, capped } = readableCandidates(records, filter,
         r => reader.record(r) && (q.includeOldConnection || !old.has(r.id)) && (!linkTarget || linkAllowed(r, linkTarget)), Infinity)
-      const more = capped ? { more: true as const } : {}
+      const more = capped || linksCut ? { more: true as const } : {}
       if (q.countOnly) return ok({ total: visible.length, records: [], ...more })
       const page = visible.slice(q.offset, q.offset + q.limit)
       const byId = recordSummaries(records, records.byIds(page.map(r => r.id)), old)

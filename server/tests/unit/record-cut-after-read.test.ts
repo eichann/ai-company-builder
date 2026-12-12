@@ -28,9 +28,11 @@ let source: CompanyDataSource
 let service: RecordService
 let find: RecordFind
 /** The most candidate rows one call asked for, and read. */
-const scanned = { asked: 0, read: 0 }
+const scanned = { asked: 0, read: 0, hydrated: 0 }
 const SHOWN = 'task-zzzzzz9'
 const TARGET = 'task-zzzzzz0'
+/** Linked from every one of bob's records: more than the scan budget. */
+const WIDE = 'task-zzzzzz1'
 
 function ok<T>(r: { ok: true; value: T } | { ok: false; body: unknown }): T {
   if (!r.ok) throw new Error(JSON.stringify(r.body))
@@ -55,12 +57,16 @@ beforeAll(() => {
     // One record alice reads, older than all the rest; a target she reads that both link to.
     records.upsert(row(SHOWN, '見積の確認', null, TS))
     records.upsert(row(TARGET, '見積の雛形', null, TS))
+    records.upsert(row(WIDE, '共通の資料', null, TS))
     records.replaceLinks(SHOWN, [{ sourceId: SHOWN, name: 'related', position: 0, targetId: TARGET, targetPath: null }])
     // More of bob's own records than any cap, newer, matching the same words, linking the same target.
     for (let i = 0; i < MAX_CANDIDATES + 1; i++) {
       const id = `task-a${String(i).padStart(6, '0')}`
       records.upsert(row(id, `ボブの見積 ${i}`, 'u-bob', NEWER))
-      if (i <= 2000) records.replaceLinks(id, [{ sourceId: id, name: 'related', position: 0, targetId: TARGET, targetPath: null }])
+      records.replaceLinks(id, [
+        ...(i <= 2000 ? [{ sourceId: id, name: 'related', position: 0, targetId: TARGET, targetPath: null }] : []),
+        { sourceId: id, name: 'related', position: 1, targetId: WIDE, targetPath: null },
+      ])
       // Each waits for alice, who cannot read it.
       records.writeState({ recordId: id, state: 'todo', fields: JSON.stringify({ assignee: 'u-alice', next_actor: 'u-alice' }), version: 1, updatedAt: NEWER }, 0)
     }
@@ -75,7 +81,8 @@ beforeAll(() => {
       // Empty targets: the handle and its repositories are frozen.
       return new Proxy({} as typeof h, {
         get: (_t, k) => k !== 'records' ? Reflect.get(h, k) : new Proxy({} as typeof recs, {
-          get: (_rt, rk) => rk !== 'candidates' ? Reflect.get(recs, rk) : (f: Parameters<typeof recs.candidates>[0], limit: number) => {
+          get: (_rt, rk) => rk === 'byIds' ? (ids: string[]) => { scanned.hydrated += ids.length; return recs.byIds(ids) }
+            : rk !== 'candidates' ? Reflect.get(recs, rk) : (f: Parameters<typeof recs.candidates>[0], limit: number) => {
             const rows = recs.candidates(f, limit)
             scanned.asked = Math.max(scanned.asked, limit)
             scanned.read = Math.max(scanned.read, rows.length)
@@ -118,6 +125,15 @@ describe('records the caller cannot read never take a readable one\'s place, and
     const d = ok(await service.get(m('u-alice'), TARGET))
     expect(d.links.map(l => l.record?.id)).toEqual([SHOWN])
     expect(ok(service.query(m('u-alice'), { linkedTo: { id: TARGET, hops: 1 } })).records.map(r => r.id)).toEqual([SHOWN])
+  })
+
+  it('links beyond the scan budget: 「続きあり」, and never more read than the budget', async () => {
+    scanned.hydrated = 0
+    const d = ok(await service.get(m('u-alice'), WIDE))
+    expect(d.linksMore).toBe(true)
+    expect(scanned.hydrated).toBeLessThanOrEqual(SCAN_CAP + 10)
+    expect(ok(service.query(m('u-alice'), { linkedTo: { id: WIDE, hops: 1 } })).more).toBe(true)
+    expect(ok(await service.get(m('u-alice'), TARGET)).linksMore).toBeUndefined()
   })
 
   it('no answer reads more candidates than the budget', () => {

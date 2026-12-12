@@ -24,6 +24,8 @@ export interface FindState {
   /** Records off for the company, or none asked. */
   recordsShown: boolean
   recordsFailed: string | null
+  /** The server read only as far as its scan budget: more records may match (`PARTIAL_RESULTS_NOTE`). */
+  recordsMore: boolean
   lines: FindLine[]
   linesTruncated: boolean
   filesFailed: boolean
@@ -61,14 +63,14 @@ export function createFindRunner(ports: FindPorts, onChange: (s: FindState | nul
       const q = query.trim()
       if (!q) { state = null; onChange(null); return }
       state = {
-        query: q, folder, hits: [], hubs: [], recordsShown: !!ports.findRecords, recordsFailed: null, lines: [], linesTruncated: false,
+        query: q, folder, hits: [], hubs: [], recordsShown: !!ports.findRecords, recordsFailed: null, recordsMore: false, lines: [], linesTruncated: false,
         filesFailed: false, files: [], fileTimes: {}, consultations: [], pending: 3 + (ports.findRecords ? 1 : 0),
       }
       onChange(state)
       const done = (s: FindState) => ({ pending: s.pending - 1 })
       const records = ports.findRecords?.(q, today).then(r => set(mine, s => ({
         ...done(s),
-        ...(r?.success ? { hits: r.hits, hubs: r.hubs, recordsShown: r.available } : { recordsFailed: r?.error ?? '記録は探せませんでした' }),
+        ...(r?.success ? { hits: r.hits, hubs: r.hubs, recordsShown: r.available, recordsMore: r.more === true } : { recordsFailed: r?.error ?? '記録は探せませんでした' }),
       })), () => set(mine, s => ({ ...done(s), recordsFailed: '記録は探せませんでした' })))
       const consults = (ports.consultations?.() ?? Promise.resolve([])).then(c => set(mine, s => ({ ...done(s), consultations: c ?? [] })), () => set(mine, done))
       const grep = ports.grep(q, folder).then(r => (r?.cancelled ? null : r ?? { success: false, results: [] as FindLine[], truncated: false }), () => ({ success: false, results: [] as FindLine[], truncated: false }))

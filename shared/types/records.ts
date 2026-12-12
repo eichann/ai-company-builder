@@ -377,6 +377,11 @@ export interface RecordDetail {
    * `links`, keyed by its id — who may confirm (`DecisionCheck`). Absent from older servers.
    */
   decisionChecks?: Record<string, DecisionCheck>
+  /**
+   * 「続きあり」 (additive, 2026-12-13): `links` holds the first `MAX_NEIGHBOURS` linked records the caller reads, or those
+   * found within the scan budget; more may be linked. Absent = every readable link is there.
+   */
+  linksMore?: true
 }
 
 /** At most this many record ids in one `POST /records/topics`. */

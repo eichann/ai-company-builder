@@ -67,14 +67,18 @@ export function createOperationSimilar(
     const first = handle.records.byIds(linked)
       .filter(r => r.removedAt === null && counterpartTypes.has(r.type) && linkAllowed(meeting, r) && reader.record(r)).map(r => r.id)
     const ids = new Set<string>(first)
+    // A held 相手 (split off by a person) means "not what its address or domain stands for": never widened, never reached.
+    const held = (id: string) => handle.identities.member(id)?.held === true
     for (const id of first) {
       const m = handle.identities.member(id)
-      if (m && !m.held) for (const x of handle.identities.members(m.identityId)) if (!x.held) ids.add(x.recordId)
+      if (m?.held) continue
+      if (m) for (const x of handle.identities.members(m.identityId)) if (!x.held) ids.add(x.recordId)
       const s = handle.records.states([id])[0]
       const domain = s ? identityKeysOf(fieldsOf(s.fields)).domain : null
       if (domain && !isFreeMailDomain(domain) && counterpartTypes.size > 0) {
-        // The first SCAN the member reads (cut after the read check: records.md "No leaks").
-        const same = readableCandidates(handle.records, { types: [...counterpartTypes], fields: [{ name: 'domain', values: [domain] }] }, r => reader.record(r), SCAN)
+        // The first SCAN the member reads and that are not held (cut after the read check: records.md "No leaks").
+        const same = readableCandidates(handle.records, { types: [...counterpartTypes], fields: [{ name: 'domain', values: [domain] }] },
+          r => reader.record(r) && !held(r.id), SCAN)
         for (const r of same.rows) ids.add(r.id)
       }
     }

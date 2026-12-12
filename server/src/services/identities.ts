@@ -185,11 +185,7 @@ export function createIdentityService(deps: IdentityDeps) {
     const all = ctx.handle.identities.members(identityId)
     const rows = readable(ctx, all.map(m => m.recordId))
     const visible = all.filter(m => rows.has(m.recordId))
-    const members: IdentityMemberView[] = visible.map(m => {
-      const r = rows.get(m.recordId)!
-      return { recordId: m.recordId, type: r.type, title: r.title, how: shownHow(visible, m, m.how), held: m.held, joinedAt: m.joinedAt }
-    })
-    const visibleIds = new Set(members.map(m => m.recordId))
+    const visibleIds = new Set(visible.map(m => m.recordId))
     const byRecord = new Map(visible.map(m => [m.recordId, m]))
     const entries = ctx.handle.identities.historyOf([...visibleIds])
     // A proposal one of whose records the caller cannot read is a proposal that does not exist: its
@@ -198,7 +194,20 @@ export function createIdentityService(deps: IdentityDeps) {
     const proposals = proposalIds.map(id => ctx.handle.identities.proposal(id)).filter((p): p is IdentityProposalRow => p !== null)
     const sides = readable(ctx, proposals.flatMap(p => [p.a, p.b]))
     const seenProposals = new Set(proposals.filter(p => sides.has(p.a) && sides.has(p.b)).map(p => p.id))
-    const history: IdentityHistoryView[] = entries.filter(h => h.proposalId === null || seenProposals.has(h.proposalId)).map(h => {
+    const shownEntries = entries.filter(h => h.proposalId === null || seenProposals.has(h.proposalId))
+    // How and when a member joined come from the entries the caller is shown (identity.md "What a reader is told"): an
+    // approval of a proposal they cannot see never shows as `approved` nor dates the member by it — the last join they
+    // can see does (none: the start of the group, as first stored).
+    const lastJoin = new Map<string, { how: IdentityHow; at: string }>()
+    for (const h of shownEntries) if (h.how !== null) lastJoin.set(h.recordId, { how: h.how, at: h.at })
+    const members: IdentityMemberView[] = visible.map(m => {
+      const r = rows.get(m.recordId)!
+      const seen = lastJoin.get(m.recordId)
+      const how: IdentityHow = seen ? seen.how : (m.how === 'approved' ? 'new' : m.how)
+      const joinedAt = seen ? seen.at : (shownEntries.find(h => h.recordId === m.recordId)?.at ?? m.joinedAt)
+      return { recordId: m.recordId, type: r.type, title: r.title, how: shownHow(visible, m, how), held: m.held, joinedAt }
+    })
+    const history: IdentityHistoryView[] = shownEntries.map(h => {
       const m = byRecord.get(h.recordId)
       return {
         at: h.at, action: h.action, recordId: h.recordId, how: h.how !== null && m ? shownHow(visible, m, h.how) : h.how, proposalId: h.proposalId,

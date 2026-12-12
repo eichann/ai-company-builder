@@ -1208,7 +1208,10 @@ GET     /records/item/:recordId    any member: the record + its readable links (
   (`waitingFor`, also the morning counts and a delegate's cover check), 「AI の番」, the contact card (`truncated`: more
   than it shows, or the budget spent), the plugin's similar records (each search's first 50 readable: "Similar records",
   `plugins.md`); the detail's links, `linkedTo` and `linkedToFile` read linked ids until `MAX_NEIGHBOURS` readable ones are
-  found (`firstShown`). So records the caller cannot read never push readable ones out nor make a count; what remains is
+  found, at most `SCAN_CAP` of them (`firstShown`): cut there, the detail says `linksMore: true` and the query `more`.
+  **The app shows it** (`PARTIAL_RESULTS_NOTE` 「ほかにもある可能性があります（探す範囲の上限に達しました）」, `client/shared/record-views.ts`):
+  `recordViews:find` and the list reads carry `more` (additive), 探す's notes and the open file's 「つながっているもの」 say it
+  (`client/tests/record-views-partial.test.ts`); the record card does not show `linksMore` yet. So records the caller cannot read never push readable ones out nor make a count; what remains is
   whether the budget ran out at all, which unreadable candidates do count toward (accepted: the cost bound). Timing on
   50,000 tasks, half unreadable (`query` limit 50 / count / 探す / あなたの番, ms): before 81 / 65 / 136 / 17, after 57 / 55 /
   127 / 16. Tests: `tests/unit/record-cut-after-read.test.ts` (the budget too: no answer reads more candidates than it),

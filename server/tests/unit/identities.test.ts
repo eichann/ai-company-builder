@@ -418,6 +418,18 @@ describe('what a reader is told comes from what they read (identity.md "What a r
     expect(identityOf(shown).history.map(h => h.action)).toEqual(['joined', 'proposed'])
   })
 
+  it('an approval of a proposal with a 相手 the reader cannot read: not `approved`, not dated by it', () => {
+    const hidden = customer('ビー社（秘書室）', company_('b-secret.example'), { folder: '秘書室' })
+    const shown = customer('株式会社ビー', company_('b-corp.example'))
+    const before = identityOf(shown, 'u-mallory').members.find(x => x.recordId === shown)!
+    const p = ok(svc.propose(m('u-alice'), { kind: 'human' }, { a: shown, b: hidden, reason: '同じ会社' })).proposal
+    ok(svc.decide(m('u-alice'), p.id, 'approve'))
+    expect(identityOf(shown).members.find(x => x.recordId === shown)?.how).toBe('approved')
+    const after = identityOf(shown, 'u-mallory')
+    expect(after.members).toEqual([{ ...before }])
+    expect(after.history.map(h => h.action)).toEqual(['joined'])
+  })
+
   it('an address of a 相手 the reader cannot read does not lead to its group', () => {
     const hidden = customer('山口さん（秘書室）', person('yamaguchi@private.example'), { folder: '秘書室' })
     const shown = customer('山口さん', person('yamaguchi@a-corp.example'))

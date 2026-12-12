@@ -1876,7 +1876,8 @@ operations:
      (`basis.meetingId`), every record of that 相手's 名寄せ identity (`identity.md`) and the 相手
      records with the same company domain (`identityKeysOf`, never a free-mail domain) — only 相手
      the member may read (the first 50 of them, newest first, counted after the read check: 2026-12-13,
-     records.md "No leaks"; starting only from the meeting's 相手 the member reads and may follow, `identity.md`);
+     records.md "No leaks"; starting only from the meeting's 相手 the member reads and may follow, `identity.md`;
+     a held 相手 — split off by a person — is neither widened by its domain nor reached through one);
   2. the connector's search (read only, the member's key and checks as any read; nothing written):
      `counterpart.property EQ <outside id>` for up to 2 of those 相手 that this plugin imported
      through the current connection, and `CONTAINS_TOKEN` on the mapping's title property for up to

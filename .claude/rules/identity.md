@@ -84,7 +84,9 @@ connectors only propose here. No screen until stage 5.
 - **What a reader is told** (audit 9, 2026-12-13): how a member joined (`how`, in members and in
   `joined` history) says `email` / `domain` only when another member the caller reads has that
   address / domain — a match with someone they cannot read reads as `new`; history entries of a
-  proposal with a side they cannot read are left out; an address lookup starts only from 相手 the
+  proposal with a side they cannot read are left out — and so is what such an approval made of a member they read: its
+  `how` and `joinedAt` come from the last join entry the caller is shown (an approval they cannot see never reads as
+  `approved`, nor dates the member); an address lookup starts only from 相手 the
   caller reads (`resolveAddress`'s seeds), so an unreadable record's address never leads to its
   group. The plugin's similar records (`plugin-operation-similar.ts`) start only from the meeting's
   相手 the member reads and may follow (`linkAllowed`), and widen neither a held record nor to held
