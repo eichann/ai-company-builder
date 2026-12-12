@@ -168,7 +168,9 @@ disable and delete still work). Audience departments must be the company's, peop
   and every removal it holds; while a key's people come by 所属 or group it offers 所属・グループのとおり / 使える /
   使えない（除外） per person (`personChoiceOptions`), so someone taken off is shown and kept off. The 「この鍵を使う」 warning
   counts the members whose call would stop without a choice — the server's `usableBy` weighed by `decideCompanyKey` —
-  and says nothing when there are none (`admin/tests/key-broker.test.tsx`).
+  and says nothing when there are none; it says a member's own key is used only where the core falls back to it
+  (会社優先 and `unsettled`; a call narrowed to two or more 全社 keys is `not-chosen` and stops even with an own key)
+  (`admin/tests/key-broker.test.tsx`).
   **Only who manages keys widens who may use one** (owner / admin; Codex review 2026-12-12): a department manager may
   not add people to a department named in any company key's `memberDepartmentIds` (any status; 403
   `KEY_USERS_OWNER_ONLY`, `task-settings.ts` `addHeldBack` via `keyBroker.departmentGivesKeys`, as `READERS_OWNER_ONLY`

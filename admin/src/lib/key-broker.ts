@@ -84,23 +84,32 @@ export interface KeyChoice {
   keys: BrokerKeySummary[]
   chosenId: string | null
   /**
-   * How many members' calls would stop until a key is chosen: the server's ① (each key's `usableBy`) weighed by the
-   * core's ② (`decideCompanyKey`, with no work clue — the case a clue cannot settle). 0 = nobody: the choice is
-   * offered, nothing is said to stop.
+   * The members whose call, with no work clue, finds no one key until the admin chooses: the server's ① (each key's
+   * `usableBy`) weighed by the core's ② (`decideCompanyKey`). `notChosen`: stopped (it narrowed to two or more 全社 keys);
+   * `unsettled`: nothing narrowed them — under 会社優先 such a member's own key is used, else they stop too.
+   * Both 0 = nobody: the choice is offered, nothing is said to stop.
    */
-  stoppedFor: number
+  stopped: { notChosen: number; unsettled: number }
+  /** The service's rule (会社優先 lets an unsettled call fall back to the member's own key). */
+  rule: BrokerKeyRule
 }
 
-/** The members a service's company keys leave without one key until the admin chooses (see `KeyChoice.stoppedFor`). */
-function stoppedWithoutChoice(keys: readonly BrokerKeySummary[], chosenKeyId: string | null): number {
-  // The server already decided ① per key (usableBy): each key reads here as "these people, by name", so the core's
-  // decision runs on exactly the server's answer.
-  const candidates = keys.map((k) => ({ id: k.id, active: k.status === 'active', audience: { ...NOBODY, allDepartments: true, addUserIds: k.usableBy.map((u) => u.userId) } }))
+/** The members a service's company keys leave without one key until the admin chooses (see `KeyChoice.stopped`). */
+function stoppedWithoutChoice(keys: readonly BrokerKeySummary[], chosenKeyId: string | null): KeyChoice['stopped'] {
+  // The server already decided ① per key (usableBy): each key reads here as "these people, by name", with its own
+  // work dial (②), so the core's decision runs on exactly the server's answer.
+  const candidates = keys.map((k) => ({
+    id: k.id, active: k.status === 'active',
+    audience: { ...NOBODY, allDepartments: k.audience.allDepartments, departmentIds: k.audience.departmentIds, addUserIds: k.usableBy.map((u) => u.userId) },
+  }))
   const people = [...new Set(keys.flatMap((k) => k.usableBy.map((u) => u.userId)))]
-  return people.filter((userId) => {
+  const out = { notChosen: 0, unsettled: 0 }
+  for (const userId of people) {
     const decided = decideCompanyKey({ keys: candidates, person: { userId, departmentIds: null, groupIds: [] }, hintDepartmentId: null, includeStopped: false, connectionKeyId: null, chosenKeyId })
-    return decided === 'not-chosen' || decided === 'unsettled'
-  }).length
+    if (decided === 'not-chosen') out.notChosen++
+    if (decided === 'unsettled') out.unsettled++
+  }
+  return out
 }
 
 export function keyChoices(view: BrokerView): KeyChoice[] {
@@ -108,16 +117,27 @@ export function keyChoices(view: BrokerView): KeyChoice[] {
     const all = view.keys.filter((k) => k.scope === 'company' && k.service === s.service)
     if (all.length < 2) return []
     const keys = all.filter((k) => k.status === 'active')
-    return [{ service: s.service, label: s.label, keys, chosenId: s.defaultKeyId, stoppedFor: stoppedWithoutChoice(all, s.defaultKeyId) }]
+    return [{ service: s.service, label: s.label, keys, chosenId: s.defaultKeyId, stopped: stoppedWithoutChoice(all, s.defaultKeyId), rule: s.rule }]
   })
 }
+
+/** Whether 「この鍵を使う」 warns: some member's call finds no one key until the admin chooses. */
+export const keyChoiceNeeded = (c: KeyChoice) => c.stopped.notChosen + c.stopped.unsettled > 0
 
 export const KEY_CHOICE_HELP =
   '同じサービスに会社の鍵が2つ以上あるときは、どの鍵を使うかをここで選びます。使える鍵が1つだけの人はその鍵を、仕事の部署で1つに決まるときはその鍵を使います。選んだ鍵を止めたり削除したりすると「選んでいない」に戻り、もう一度選ぶまで別の鍵が勝手に使われることはありません。'
 
-/** The warning under a service whose key is not chosen while some members' calls need it. */
-export function keyChoiceNeededText(label: string, people: number): string {
-  return `${label} の会社の鍵を2つ以上使える人が${people}人います。どの鍵を使うか選んでください。選ぶまで、その人の AI は、仕事の部署で1つに決まらないとき ${label} の会社の鍵を使えません（「会社の鍵が優先」で自分の鍵があれば、自分の鍵を使います）。`
+/**
+ * The warning under a service whose key is not chosen while some members' calls need it. The own-key fallback is said
+ * only where the core makes it (会社優先 and a call nothing narrowed: `settleCompanyKey`); a call narrowed to two or more
+ * 全社 keys stops even with an own key.
+ */
+export function keyChoiceNeededText(c: KeyChoice): string {
+  const people = c.stopped.notChosen + c.stopped.unsettled
+  const head = `${c.label} の会社の鍵を2つ以上使える人が${people}人います。どの鍵を使うか選んでください。選ぶまで、その人の AI は、仕事の部署で1つに決まらないとき ${c.label} の会社の鍵を使えません`
+  if (c.rule !== 'company-first' || c.stopped.unsettled === 0) return `${head}。`
+  const some = c.stopped.notChosen > 0 ? `（そのうち${c.stopped.unsettled}人は、` : '（'
+  return `${head}${some}「会社の鍵が優先」なので、自分の鍵があれば、自分の鍵を使います）。`
 }
 
 /** One chosen key as a choice / history label: its name and last 4 (never its value). */

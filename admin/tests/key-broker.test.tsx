@@ -442,6 +442,24 @@ describe('API キー', () => {
     expect(screen.queryByText(/どの鍵を使うか選んでください/)).not.toBeInTheDocument()
   })
 
+  it('the warning says a member\'s own key is used only where the core would fall back to it (会社優先, no 全社 key to narrow to)', async () => {
+    const both = (audience: BrokerKeySummary['audience']): BrokerKeySummary[] => [
+      { ...stored, audience },
+      { ...stored, id: 'k2', displayName: '予備の Gemini', last4: 'ZZ99', audience },
+    ]
+    const firstRule = services.map((s) => (s.service === 'gemini' ? { ...s, rule: 'company-first' as const } : s))
+    // Two 全社 keys: the call narrows to them and stops (not-chosen) — an own key is not used.
+    stubApi(ownerCapabilities, { [`GET ${base}/broker`]: { body: ok({ ...view, services: firstRule, keys: both({ ...stored.audience, allDepartments: true, departmentIds: [] }) }) } })
+    const { unmount } = renderInCompany(<ApiKeysPage />)
+    expect(await screen.findByRole('alert')).toHaveTextContent('どの鍵を使うか選んでください')
+    expect(screen.getByRole('alert')).not.toHaveTextContent('自分の鍵')
+    unmount()
+    // Two keys for one department each: nothing narrows them (unsettled), so 会社優先 falls back to an own key.
+    stubApi(ownerCapabilities, { [`GET ${base}/broker`]: { body: ok({ ...view, services: firstRule, keys: both(stored.audience) }) } })
+    renderInCompany(<ApiKeysPage />)
+    expect(await screen.findByRole('alert')).toHaveTextContent('自分の鍵があれば、自分の鍵を使います')
+  })
+
   it('a service with one company key shows no choice', async () => {
     stubApi(ownerCapabilities, { [`GET ${base}/broker`]: { body: ok({ ...view, keys: [stored] }) } })
     renderInCompany(<ApiKeysPage />)
