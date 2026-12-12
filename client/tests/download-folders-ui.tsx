@@ -45,6 +45,8 @@ import { setWatchProposalDefinition } from '../../shared/core/job-proposals'
 import { JOB_SET_WATCH_OPENED } from '../../shared/core/jobs'
 import type { BrowserOperatorToolset } from '../shared/browser-operator-toolset-choice'
 import { DEFAULT_VOICE_INSTRUCTIONS } from '../shared/voice-prompt'
+import { recordSwitchesApi } from './ui/fixtures/record-switches'
+import { featuresFrom } from '../../shared/core/features'
 
 const params = new URLSearchParams(location.search)
 const view = params.get('view') ?? 'settings'
@@ -282,6 +284,7 @@ Object.assign(window, {
       getSlackStatus: async () => ({ success: true, data: { available: true, reason: null, connected: true, status: 'active', features: ['read', 'notices'], featuresOff: [], practice: false, seen: ['read', 'notices'] } }),
     } : {}),
     getWorkSwitches: async () => ({ success: true, switches: mySwitches() }),
+    ...recordSwitchesApi(params),
     // とまり's settings on this PC (T14): kept as main would; `?tomari=off` the agent answered auto compaction is turned off,
     // `?tomari=codex` / `apikey` the agent in use. What was saved is kept on the window (`__tomariSaved`).
     // `?tomarishown=no`: main's gate says とまり does not show for this member (role unknown: offline, not in the company);
@@ -462,7 +465,8 @@ function Preview() {
   return (
     <main className="h-screen bg-zinc-100 dark:bg-zinc-950">
       {params.get('closed') === '1' && <button type="button" className="m-6" onClick={() => setSettingsOpen(true)}>設定を開く</button>}
-      {settingsOpen && <SettingsPanel onClose={() => setSettingsOpen(false)} initialTab={tab as never} unsavedRef={settingsUnsaved} />}
+      {settingsOpen && <SettingsPanel onClose={() => setSettingsOpen(false)} initialTab={tab as never} unsavedRef={settingsUnsaved}
+        features={featuresFrom(Object.fromEntries((params.get('featuresoff') ?? '').split(',').filter(Boolean).map(f => [f, false])))} />}
     </main>
   )
 }

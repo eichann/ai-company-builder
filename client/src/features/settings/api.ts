@@ -7,6 +7,7 @@ import type { ElectronAPI, ElectronPort } from '../../shared/ipc/electron-api'
 import type { GoogleFeature, GoogleRelayService } from '../../../shared/google'
 import type { SlackFeature } from '../../../shared/slack'
 import type { WorkSwitch } from '../../../shared/work-switches'
+import type { RecordSwitch, RecordSwitchValue } from '../../../shared/record-switches'
 import type { TomariSettingsChange } from '../../../shared/tomari-settings'
 import type { BrowserRecordingEdit } from '../../../shared/browser-recorder'
 import type { BrowserOperatorToolset } from '../../../shared/browser-operator-toolsets'
@@ -248,6 +249,17 @@ export function getWorkSwitches(companyId: string, reads: WorkSwitchReads = wind
 
 export function setWorkSwitch(companyId: string, which: WorkSwitch, on: boolean, writes: WorkSwitchWrites = window.electronAPI) {
   return writes.setWorkSwitch(companyId, which, on)
+}
+
+/** 「使う記録」: the member's own record switches, as the company server holds them (an older server: `unsupported`). */
+export type RecordSwitchPort = ElectronPort<'getRecordSwitches' | 'setRecordSwitch'>
+
+export function getRecordSwitches(companyId: string, port: Pick<RecordSwitchPort, 'getRecordSwitches'> | undefined = window.electronAPI) {
+  return port.getRecordSwitches(companyId)
+}
+
+export function setRecordSwitch(companyId: string, which: RecordSwitch, value: RecordSwitchValue, port: Pick<RecordSwitchPort, 'setRecordSwitch'> | undefined = window.electronAPI) {
+  return port.setRecordSwitch(companyId, which, value)
 }
 
 /** AI に任せること →「届いた議事録を AI が自動で読む」: the member's own choice, as the company server holds it. */

@@ -1066,6 +1066,7 @@ export function AppShell({ inboxNewsSince }: AppShellProps = {}) {
         onOpenConsultation={openConsultation}
         tidying={tidying}
         showSettings={showSettings}
+        features={features}
         settingsFocus={settingsFocus}
         onCloseSettings={() => { setShowSettings(false); setSettingsFocus(null); sparseCheckout.refresh() }}
         todayFolderSetting={<TodayFolderSetting choices={today.choices} chosenId={today.chosenId} onChoose={today.choose}
