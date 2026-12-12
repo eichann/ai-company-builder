@@ -173,6 +173,8 @@ export function capOf(text: string): number | null | undefined {
 export interface Names {
   member: (userId: string) => string
   department: (departmentId: string) => string
+  /** A group's name (グループ管理); absent where the groups were not read. */
+  group?: (groupId: string) => string
 }
 
 /** Dial ①: 「全社」 or 「営業部・開発部」. */
@@ -183,8 +185,21 @@ export function describeWork(a: BrokerAudience, names: Names): string {
 /** Dial ②: 「全員 − 鈴木」, 「田中、佐藤」. */
 export function describePeople(a: BrokerAudience, names: Names): string {
   if (a.everyone) return a.removeUserIds.length ? `全員 − ${a.removeUserIds.map(names.member).join('、')}` : '全員'
-  return a.addUserIds.map(names.member).join('、') || 'だれもいない'
+  // People by name, by 所属 and by group (key-broker.md "Who may use a company key"); a removal holds over all of them.
+  const departments = a.memberDepartmentIds ?? []
+  const groups = a.groupIds ?? []
+  const parts = [
+    ...a.addUserIds.map(names.member),
+    ...(departments.length ? [`所属：${departments.map(names.department).join('・')}`] : []),
+    ...(groups.length ? [`グループ：${groups.map(names.group ?? (() => '（グループ）')).join('・')}`] : []),
+  ]
+  if (!parts.length) return 'だれもいない'
+  const removed = departments.length || groups.length ? a.removeUserIds.filter((u) => !a.addUserIds.includes(u)) : []
+  return parts.join('、') + (removed.length ? `（${removed.map(names.member).join('、')}を除く）` : '')
 }
+
+/** Why a member can use a key now, after their name (only the ways that are not the key's own list). */
+export const KEY_USER_VIA: Partial<Record<string, string>> = { department: '所属で', group: 'グループで' }
 
 /** Both dials in one line (the history; entries from before the dials are converted by the caller). */
 export function describeAudience(a: BrokerAudience, names: Names): string {

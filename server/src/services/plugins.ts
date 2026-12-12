@@ -52,7 +52,7 @@ import { createPluginRelayScope } from './plugin-relay-scope'
 import { OUTSIDE_FALLBACK, notAConnectorText, outsideName, outsideNameOfService, outsideWords } from './outside-words'
 import {
   CONNECTOR_PROBLEMS, CONTACT_OBJECT, NOT_A_BUSINESS, NOT_A_CONNECTOR, NO_CONNECTOR, PLUGIN_NOT_FOUND, PLUGINS_FORBIDDEN,
-  TYPE_EXTENSION_CONFLICT, businessTypePlan, connectorRequired, storeBusinessTypes, type ActivePlugin, type PluginServiceDeps,
+  TYPE_EXTENSION_CONFLICT, TYPE_UPGRADE_BREAKING, businessTypePlan, connectorRequired, storeBusinessTypes, type ActivePlugin, type PluginServiceDeps,
 } from './plugin-service-common'
 import { createPluginViews } from './plugin-views'
 
@@ -146,10 +146,12 @@ export function createPluginService(deps: PluginServiceDeps) {
     return null
   }
 
-  /** 409 TYPE_EXTENSION_CONFLICT (with the sentences) when the package's types would go over the company's extensions. */
+  /** 409 TYPE_EXTENSION_CONFLICT (with the sentences) when the package's types would go over the company's extensions or break a type in force. */
   function typeExtensionConflict(companyId: string, pkg: PluginPackage) {
-    const { conflicts } = businessTypePlan(companyData, companyId, pkg.types)
-    return conflicts.length > 0 ? refuse('conflict', TYPE_EXTENSION_CONFLICT.error, { code: TYPE_EXTENSION_CONFLICT.code, conflicts }) : null
+    const { conflicts, breakingUpgrade } = businessTypePlan(companyData, companyId, pkg.types)
+    // A version removing or renaming something of a type in force is the plugin's to fix, not the company's.
+    const words = breakingUpgrade ? TYPE_UPGRADE_BREAKING : TYPE_EXTENSION_CONFLICT
+    return conflicts.length > 0 ? refuse('conflict', words.error, { code: words.code, conflicts }) : null
   }
 
   /**

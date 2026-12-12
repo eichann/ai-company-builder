@@ -28,7 +28,7 @@ export function readerLabel(r: Reader, l: ReaderLookups): string {
   }
   if (r.subjectType === 'group') {
     const name = l.groups.find((g) => g.id === r.subjectId)?.name
-    return name ? `${name}の人` : l.labels?.get(readerKey(r)) ?? '（削除されたまとまり）'
+    return name ? `${name}の人` : l.labels?.get(readerKey(r)) ?? '（削除されたグループ）'
   }
   const m = l.members.find((x) => x.userId === r.subjectId)
   return m ? m.name || m.email || '名前未設定' : l.labels?.get(readerKey(r)) ?? 'もういない人'
@@ -67,7 +67,7 @@ export function ReaderPicker({ lookups, chosen, onToggle }: { lookups: ReaderLoo
   const people = lookups.members.filter((m) => !isAdminRole(m.role) || keys.has(readerKey({ subjectType: 'user', subjectId: m.userId })))
   return (
     <Command className="rounded-control border" loop>
-      <CommandInput placeholder="名前・部署・まとまりで絞り込む" />
+      <CommandInput placeholder="名前・部署・グループで絞り込む" />
       <CommandList className="max-h-64">
         <CommandEmpty>見つかりません</CommandEmpty>
         {lookups.departments.length > 0 && (
@@ -76,7 +76,7 @@ export function ReaderPicker({ lookups, chosen, onToggle }: { lookups: ReaderLoo
           </CommandGroup>
         )}
         {lookups.groups.length > 0 && (
-          <CommandGroup heading="見える人のまとまり">
+          <CommandGroup heading="グループ">
             {lookups.groups.map((g) => option({ subjectType: 'group', subjectId: g.id }, `${g.name}の人`, `${g.memberIds.length}人`))}
           </CommandGroup>
         )}
@@ -94,7 +94,7 @@ export function GroupsHint({ companyId }: { companyId: string }) {
     <p className="text-small text-muted-foreground">
       メンバーの組み合わせは
       <Link href={`/companies/${companyId}/groups`} className="underline underline-offset-2">
-        「見える人のまとまり」
+        「グループ管理」
       </Link>
       で作れます。
     </p>

@@ -11,8 +11,9 @@
  *   read). Nothing about other departments, rules or plugins.
  * - Anyone else: 403.
  *
- * The one mark set by hand is 「会社の休みを確かめた」 (`holidays-checked`): adding the summer
- * holidays, or saying there is nothing to add, cannot be read from the settings themselves.
+ * The marks set by hand are 「会社の休みを確かめた」 (`holidays-checked`): adding the summer
+ * holidays, or saying there is nothing to add, cannot be read from the settings themselves; and one
+ * member's 「所属なしでよい」 (services/task-settings.ts `WITHOUT_DEPARTMENT_OK`).
  */
 import type { SecurityAlertView } from '../../shared/types/security-alerts'
 import type { AccountDirectory } from '../ports/accounts'
@@ -67,6 +68,11 @@ export interface AdminHome {
      * 「預かったファイルを確かめてください（N件）」 — and those the clock discards within 7 days.
      */
     holding: { waiting: number; expiringSoon: number }
+    /**
+     * Owner / admin: members who belong to no department and were not marked 「このままでよい」 (design 4-3; a
+     * manager []). Without the department bar, 所属 decides whose department Skills and AI instructions reach them.
+     */
+    withoutDepartment: Array<{ userId: string; name: string | null; email: string | null }>
   }
   counts: { members: number; departments: number }
 }
@@ -91,6 +97,8 @@ export interface AdminHomeDeps {
   holding?: (member: Member) => { waiting: number; expiringSoon: number }
   /** The company has the shared company folder (services/company-folder.ts `has`). */
   hasCompanyFolder: (companyId: string) => boolean
+  /** Members without a department, not marked 「このままでよい」 (services/task-settings.ts `withoutDepartment`). */
+  withoutDepartment?: (companyId: string) => string[]
 }
 
 export function createAdminHomeService(deps: AdminHomeDeps) {
@@ -139,6 +147,12 @@ export function createAdminHomeService(deps: AdminHomeDeps) {
 
   const holdingOf = (member: Member) => deps.holding?.(member) ?? { waiting: 0, expiringSoon: 0 }
 
+  function withoutDepartmentOf(companyId: string): AdminHome['attention']['withoutDepartment'] {
+    const ids = deps.withoutDepartment?.(companyId) ?? []
+    const users = accounts.byIds(ids)
+    return ids.map(userId => ({ userId, name: users.get(userId)?.name ?? null, email: users.get(userId)?.email ?? null }))
+  }
+
   async function view(member: Member): Promise<Outcome<AdminHome>> {
     const handle = companyData.forCompany(member.companyId)
     const counts = { members: memberships.listByCompany(member.companyId).length, departments: handle.departments.count() }
@@ -148,7 +162,7 @@ export function createAdminHomeService(deps: AdminHomeDeps) {
         view: 'admin',
         setup: { steps, done: steps.filter(s => s.done).length, total: steps.length },
         departments: [],
-        attention: { ...syncAttention(member.companyId, overview.attention), meetingDuplicates: deps.meetingDuplicates(member) ?? 0, stoppedPlugins, securityAlerts: deps.securityAlerts?.(member) ?? [], holding: holdingOf(member) },
+        attention: { ...syncAttention(member.companyId, overview.attention), meetingDuplicates: deps.meetingDuplicates(member) ?? 0, stoppedPlugins, securityAlerts: deps.securityAlerts?.(member) ?? [], holding: holdingOf(member), withoutDepartment: withoutDepartmentOf(member.companyId) },
         counts,
       })
     }
@@ -159,7 +173,7 @@ export function createAdminHomeService(deps: AdminHomeDeps) {
       view: 'manager',
       setup: null,
       departments,
-      attention: { ...syncAttention(member.companyId, managerAttention(member, departments.map(d => d.id))), meetingDuplicates: 0, stoppedPlugins: [], securityAlerts: [], holding: holdingOf(member) },
+      attention: { ...syncAttention(member.companyId, managerAttention(member, departments.map(d => d.id))), meetingDuplicates: 0, stoppedPlugins: [], securityAlerts: [], holding: holdingOf(member), withoutDepartment: [] },
       counts,
     })
   }

@@ -12,6 +12,7 @@ import type { MyRecordSwitches, RecordSwitchDefaults } from '../../shared/types/
 import type { AccountDirectory } from '../ports/accounts'
 import type { Clock } from '../ports/clock'
 import type { CompanyDataSource } from '../ports/company-data'
+import type { MembershipRepository } from '../ports/memberships'
 import { hasFullAccess, requireFullAccess, type Member } from './access'
 import { ok, refuse, type Outcome } from './outcome'
 
@@ -19,6 +20,7 @@ export const RECORD_SWITCH_DEFAULTS_FORBIDDEN = 'Only owners and admins can chan
 
 export interface RecordSwitchesDeps {
   companyData: CompanyDataSource
+  memberships: MembershipRepository
   accounts: AccountDirectory
   clock: Clock
   /** After a change: the apps it concerns read again — that member's, or (`userId` null) everyone's. No content. */
@@ -65,16 +67,25 @@ export function createRecordSwitches(deps: RecordSwitchesDeps) {
     return { switches: perSwitch(s => ({ ...recordSwitchAnswer(company, own, s), chosen: own[s] ?? null, companyDefault: companyDefaultOf(company, s) })) }
   }
 
+  /** Per switch, the current members who never chose it: whose screen the company's value decides. */
+  function following(companyId: string): Record<RecordSwitch, number> {
+    const choices = deps.memberships.listByCompany(companyId).map(m => memberSet(companyId, m.user_id))
+    return perSwitch(s => choices.filter(own => own[s] === undefined).length)
+  }
+
   function defaults(member: Member): RecordSwitchDefaults {
     const stored = repo(member.companyId).companyRecordSwitches()
     const company = parsed(stored?.defaults ?? null)
     const by = stored?.updatedBy ?? null
+    const canEdit = hasFullAccess(member.role)
     return {
       defaults: perSwitch(s => companyDefaultOf(company, s)),
-      canEdit: hasFullAccess(member.role),
+      canEdit,
       updatedAt: stored?.updatedAt ?? null,
       updatedBy: by,
       updatedByName: by ? deps.accounts.byIds([by]).get(by)?.name ?? null : null,
+      // Who chose what is the member's own business: only the people who change the company's value see the counts.
+      ...(canEdit ? { following: following(member.companyId), members: deps.memberships.listByCompany(member.companyId).length } : {}),
     }
   }
 

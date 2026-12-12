@@ -2,7 +2,8 @@
  * Integration Test: the admin console's home (routes/admin-home.ts, server.md "Admin home") on
  * the real routes and database — the six 「最初にやること」 judged from the company's own data,
  * 「会社の休みを確かめた」 kept once set, and a department manager seeing only the members of the
- * departments they manage, without any blocked sync's paths.
+ * departments they manage, without any blocked sync's paths; the members without a department
+ * (所属なし) named to owners and admins only, and 「このままでよい」 kept per member.
  */
 import { describe, it, expect, beforeAll } from 'vitest'
 import { vi } from 'vitest'
@@ -25,9 +26,11 @@ vi.mock('../../src/lib/auth', () => ({
 import { Hono } from 'hono'
 import { db, initDatabase } from '../../src/db'
 import { adminHomeRoute } from '../../src/routes/admin-home'
+import { taskSettingsRoute } from '../../src/routes/task-settings'
 
 const app = new Hono()
 app.route('/api/companies/:companyId', adminHomeRoute)
+app.route('/api/companies/:companyId', taskSettingsRoute)
 
 const CO = 'ah-co'
 const OTHER = 'ah-other'
@@ -150,5 +153,44 @@ describe('the admin home', () => {
 
   it('refuses a member who manages nothing', async () => {
     expect((await call('ah-member', 'GET', `${BASE}/home`)).status).toBe(403)
+  })
+})
+
+describe('members without a department (所属なし, design 4-3)', () => {
+  const ids = (json: Json) => (json.data.attention.withoutDepartment as Json[]).map(m => m.userId).sort()
+
+  it('names them to owners and admins, with every member\'s departments in one answer; a manager or member learns no list', async () => {
+    // From the tests above: 営業部 has ah-member, 人事部 ah-hr.
+    const owner = await call('ah-owner', 'GET', `${BASE}/home`)
+    expect(ids(owner.json)).toEqual(['ah-admin', 'ah-manager', 'ah-owner'])
+    expect(owner.json.data.attention.withoutDepartment).toContainEqual({ userId: 'ah-admin', name: 'Name ah-admin', email: 'ah-admin@example.com' })
+    expect((await call('ah-manager', 'GET', `${BASE}/home`)).json.data.attention.withoutDepartment).toEqual([])
+
+    const all = await call('ah-member', 'GET', `${BASE}/department-memberships`)
+    expect(all.status).toBe(200)
+    expect(all.json.data.members).toContainEqual({ userId: 'ah-member', departmentIds: [SALES] })
+    expect(all.json.data.members).toContainEqual({ userId: 'ah-owner', departmentIds: [] })
+    expect(all.json.data.withoutDepartment).toEqual([])
+    expect((await call('ah-admin', 'GET', `${BASE}/department-memberships`)).json.data.withoutDepartment.sort()).toEqual(['ah-admin', 'ah-manager', 'ah-owner'])
+  })
+
+  it('「このままでよい」 is kept per member by an owner or admin only; nobody\'s department changes', async () => {
+    const mark = (user: string, body: unknown) => call(user, 'PUT', `${BASE}/home/without-department`, body)
+    expect((await mark('ah-member', { userId: 'ah-manager' })).status).toBe(403)
+    expect((await mark('ah-manager', { userId: 'ah-manager' })).status).toBe(403)
+    expect((await mark('ah-admin', {})).status).toBe(400)
+    expect((await mark('ah-admin', { userId: 'ah-nobody' })).status).toBe(404)
+    const r = await mark('ah-admin', { userId: 'ah-manager' })
+    expect(r.status).toBe(200)
+    expect(ids(r.json)).toEqual(['ah-admin', 'ah-owner'])
+    expect(ids((await call('ah-owner', 'GET', `${BASE}/home`)).json)).toEqual(['ah-admin', 'ah-owner'])
+    expect((await call('ah-owner', 'GET', `${BASE}/department-memberships`)).json.data.members).toContainEqual({ userId: 'ah-manager', departmentIds: [] })
+  })
+
+  it('asks about nobody while the company has no department', async () => {
+    const lone = 'ah-lone'
+    db.prepare('INSERT INTO companies (id, name, slug, owner_id, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?)').run(lone, lone, lone, 'ah-owner', ts(), ts())
+    db.prepare('INSERT INTO memberships (id, user_id, company_id, role, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?)').run('m-ah-lone', 'ah-owner', lone, 'owner', ts(), ts())
+    expect((await call('ah-owner', 'GET', `/api/companies/${lone}/home`)).json.data.attention.withoutDepartment).toEqual([])
   })
 })

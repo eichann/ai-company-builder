@@ -31,6 +31,7 @@ vi.mock('../../src/lib/auth', () => ({
 const CO = 'pd-co'
 const OTHER = 'pd-other'
 const EXT = 'pd-ext'
+const UPG = 'pd-upg'
 const ts = () => new Date().toISOString()
 const FIXTURES = join(__dirname, '../fixtures/plugins')
 const sha256Hex = (d: Uint8Array | string) => createHash('sha256').update(d).digest('hex')
@@ -45,6 +46,7 @@ const member = { companyId: CO, userId: 'pd-member', role: 'member' }
 const otherOwner = { companyId: OTHER, userId: 'pd-other-owner', role: 'owner' }
 const otherMember = { companyId: OTHER, userId: 'pd-other-member', role: 'member' }
 const extOwner = { companyId: EXT, userId: 'pd-ext-owner', role: 'owner' }
+const upgOwner = { companyId: UPG, userId: 'pd-upg-owner', role: 'owner' }
 
 /** sample-flow under another version (no upgrade point: nothing older to move from). */
 function putFlow(version: string, edit: (yaml: string) => string = y => y): void {
@@ -67,14 +69,22 @@ beforeAll(async () => {
   putFlow('0.3.0', y => y)
   const deal3 = join(shelfDir, 'sample-flow@0.3.0', 'types', 'deal.md')
   writeFileSync(deal3, readFileSync(deal3, 'utf8').replace('version: 2', 'version: 4').replace('  purpose:', '  region:     { label: 地域, kind: text, source: server }\n  purpose:'))
+  // A version whose deal drops a field the earlier ones had (close_date): a breaking change of a type in force.
+  putFlow('0.4.0')
+  const deal4 = join(shelfDir, 'sample-flow@0.4.0', 'types', 'deal.md')
+  writeFileSync(deal4, readFileSync(deal4, 'utf8').replace('version: 2', 'version: 5').replace(/ {2}close_date:.*\n/, ''))
+  // A version whose deal keeps 0.3.0's version (4) but lacks its region: changed without a higher version.
+  putFlow('0.5.0')
+  const deal5 = join(shelfDir, 'sample-flow@0.5.0', 'types', 'deal.md')
+  writeFileSync(deal5, readFileSync(deal5, 'utf8').replace('version: 2', 'version: 4'))
   cpSync(join(FIXTURES, 'sample-sales'), join(shelfDir, 'sample-sales@0.1.0'), { recursive: true })
   cpSync(join(FIXTURES, 'sample-hub'), join(shelfDir, 'sample-hub@0.1.0'), { recursive: true })
 
   const dbModule = await import('../../src/db')
   dbModule.initDatabase()
   db = dbModule.db
-  for (const co of [CO, OTHER, EXT]) db.prepare('INSERT INTO companies (id, name, slug, owner_id, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?)').run(co, co, co, 'x', ts(), ts())
-  for (const m of [owner, member, otherOwner, otherMember, extOwner]) {
+  for (const co of [CO, OTHER, EXT, UPG]) db.prepare('INSERT INTO companies (id, name, slug, owner_id, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?)').run(co, co, co, 'x', ts(), ts())
+  for (const m of [owner, member, otherOwner, otherMember, extOwner, upgOwner]) {
     db.prepare('INSERT INTO memberships (id, user_id, company_id, role, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?)').run(`m-${m.userId}`, m.userId, m.companyId, m.role, ts(), ts())
   }
   const { createServices } = await import('../../src/composition')
@@ -201,5 +211,45 @@ describe('a company\'s extension of a plugin type survives a newer plugin versio
     expect((await services.plugins.install(extOwner, 'sample-flow', { version: '0.3.0', keyId: null })).ok).toBe(true)
     expect(await services.plugins.setEnabled(extOwner, 'sample-flow', { enabled: true })).toMatchObject({ ok: false, body: { code: 'TYPE_EXTENSION_CONFLICT' } })
     expect(typeRows()).toEqual(before)
+  })
+})
+
+describe('a newer plugin version is checked like a company\'s own type change (2026-12-12)', () => {
+  const typeRows = () => db.prepare("SELECT version, source FROM record_types WHERE company_id = ? AND name = 'deal' ORDER BY version").all(UPG)
+  const installed = () => db.prepare("SELECT version FROM plugin_installs WHERE company_id = ? AND plugin_id = 'sample-flow'").get(UPG).version
+
+  it('the first install stores its types; an additive version is stored; one that removes a field is refused with the reason, nothing stored', async () => {
+    expect((await services.plugins.install(upgOwner, 'sample-flow', { version: '0.2.0', keyId: null })).ok).toBe(true)
+    expect(typeRows()).toEqual([{ version: 2, source: 'plugin' }])
+    // 0.3.0 only adds a field (deal version 4): stored as before.
+    expect((await services.plugins.install(upgOwner, 'sample-flow', { version: '0.3.0', keyId: null })).ok).toBe(true)
+    expect(typeRows()).toEqual([{ version: 2, source: 'plugin' }, { version: 4, source: 'plugin' }])
+
+    // 0.4.0's deal (version 5) drops close_date and region: refused, the install and the types unchanged.
+    const changed = await services.plugins.install(upgOwner, 'sample-flow', { version: '0.4.0', keyId: null })
+    expect(changed).toMatchObject({ ok: false, kind: 'conflict', body: { code: 'TYPE_EXTENSION_CONFLICT' } })
+    expect(changed.body.error).toContain('消す・名前を変える')
+    const conflicts = changed.body.conflicts as string[]
+    expect(conflicts.some(c => c.includes('型「deal」') && c.includes('close_date'))).toBe(true)
+    expect(conflicts.some(c => c.includes('region'))).toBe(true)
+    expect(installed()).toBe('0.3.0')
+    expect(typeRows()).toEqual([{ version: 2, source: 'plugin' }, { version: 4, source: 'plugin' }])
+
+    // 0.5.0 keeps deal's version 4 and drops region: a change without a higher version, refused too.
+    const same = await services.plugins.install(upgOwner, 'sample-flow', { version: '0.5.0', keyId: null })
+    expect(same).toMatchObject({ ok: false, kind: 'conflict', body: { code: 'TYPE_EXTENSION_CONFLICT' } })
+    expect((same.body.conflicts as string[]).some(c => c.includes('型「deal」') && c.includes('region'))).toBe(true)
+    expect(installed()).toBe('0.3.0')
+
+    // Off, the version can be chosen; turning it on is refused the same way, and storing never writes it.
+    expect((await services.plugins.setEnabled(upgOwner, 'sample-flow', { enabled: false })).ok).toBe(true)
+    expect((await services.plugins.install(upgOwner, 'sample-flow', { version: '0.4.0', keyId: null })).ok).toBe(true)
+    expect(await services.plugins.setEnabled(upgOwner, 'sample-flow', { enabled: true })).toMatchObject({ ok: false, body: { code: 'TYPE_EXTENSION_CONFLICT' } })
+    // The import's storing (storeBusinessTypes) skips it the same way.
+    const { storeBusinessTypes } = await import('../../src/services/plugin-service-common')
+    const { sqliteCompanyData } = await import('../../src/adapters/sqlite/company-data')
+    const pkg = services.pluginShelf.find(UPG, 'sample-flow', '0.4.0').pkg
+    expect(storeBusinessTypes(sqliteCompanyData(db), UPG, pkg.types, ts()).length).toBeGreaterThan(0)
+    expect(typeRows()).toEqual([{ version: 2, source: 'plugin' }, { version: 4, source: 'plugin' }])
   })
 })

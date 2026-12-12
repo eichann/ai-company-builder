@@ -25,10 +25,9 @@ admin/src/app/companies/new/page.tsx type-scale=4
 admin/src/app/invite/[token]/page.tsx radius-scale=1 type-scale=11 white-black=1
 admin/src/app/login/page.tsx type-scale=3
 admin/src/components/advanced/crumb.tsx arbitrary-value=1 color-opacity=1 type-scale=1
-admin/src/components/advanced/features-page.tsx type-scale=5
 admin/src/components/advanced/intake-settings.tsx radius-scale=2 type-scale=8
 admin/src/components/advanced/meeting-duplicates.tsx radius-scale=1 type-scale=5
-admin/src/components/advanced/task-settings-page.tsx shadow-scale=1 type-scale=23 z-index=1
+admin/src/components/advanced/task-settings-page.tsx shadow-scale=1 type-scale=21 z-index=1
 admin/src/components/agent-events/log-view.tsx arbitrary-value=7 color-opacity=5 palette-color=2 radius-scale=2 shadow-scale=2 type-scale=29
 admin/src/components/agent-events/settings-view.tsx arbitrary-value=5 color-opacity=3 shadow-scale=1 type-scale=13 z-index=1
 admin/src/components/agent-sandbox/impact-card.tsx type-scale=8

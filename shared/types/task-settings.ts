@@ -36,6 +36,38 @@ export interface DepartmentMembersView {
   canEdit: boolean
 }
 
+/**
+ * GET /api/companies/:id/department-memberships (every member): who belongs to which department, in one answer
+ * (the admin's 「所属」 column and 「所属のない人」; the per-department answer above stays). Only current members.
+ */
+export interface DepartmentMembershipsView {
+  /** Every member of the company with the departments they belong to (empty = 所属なし). */
+  members: Array<{ userId: string; departmentIds: string[] }>
+  /**
+   * Owner / admin only (else empty): members who belong to no department and were not marked 「このままでよい」
+   * (`PUT /home/without-department`). Empty while the company has no department.
+   */
+  withoutDepartment: string[]
+  /**
+   * The departments the viewer may change who belongs to (owner / admin: all; a manager: theirs; else none), and
+   * whether they may put people in — a manager not where the department's people read a read-restricted place or use a
+   * company key through 所属 (`why`; taking people off stays theirs). Absent from an older server.
+   */
+  mayChange?: Array<{ departmentId: string; add: boolean; why?: DepartmentAddHeldBack }>
+}
+
+/** Why a manager may not put people in a department (403 with this code when they try; tasks.md). */
+export type DepartmentAddHeldBack = 'READERS_OWNER_ONLY' | 'KEY_USERS_OWNER_ONLY'
+
+/**
+ * PUT /api/companies/:id/department-memberships/:userId `{ add, remove, force? }` (owner / admin): one person put in
+ * and taken out of the departments named, each against its list as it is now (the 所属 dialog). Answers their 所属 after.
+ */
+export interface DepartmentBelonging {
+  userId: string
+  departmentIds: string[]
+}
+
 /** One department in the member's affiliation answer. */
 export interface AffiliatedDepartment {
   id: string

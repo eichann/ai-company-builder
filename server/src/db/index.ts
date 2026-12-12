@@ -33,7 +33,7 @@ import { webhookSchema } from './schema/webhooks'
 import { migrateDrivePickTicketPurpose, migrateDrivePutConfirmations, migrateDrivePutDocFingerprints, migrateDrivePutUpdates, migrateGoogleCompanyFeatures, migrateGoogleRelay } from './schema/connectors'
 // lane A ▲
 // lane B ▼
-import { identitySchema } from './schema/identities'
+import { identitySchema, migrateIdentityProposalMembersSeen } from './schema/identities'
 import { inboxSchema, migrateInboxArchiveColumns, migrateInboxMessageSourceRef } from './schema/inbox'
 import { migrateRecordLedgerVia } from './schema/plugin-bridge'
 // lane B ▲
@@ -253,6 +253,8 @@ export function initDatabase(conn: Database.Database = sqlite) {
   migrateDrivePutConfirmations(conn)
   // lane A ▲
   // lane B ▼
+  // The groups as proposed, so an approval after they changed is reviewed again (identity.md "Approving").
+  migrateIdentityProposalMembersSeen(conn)
   migrateInboxMessageSourceRef(conn)
   migrateInboxArchiveColumns(conn)
   // The plugin screen a ledger entry came through (plugin-frame.md, B6).

@@ -70,7 +70,7 @@ export function AudienceFields({ draft, lookups, onChange }: { draft: ReadersDra
         <RadioCard checked={draft?.mode === 'everyone'} onSelect={() => onChange({ mode: 'everyone', readers })}
           label="全社" help="この会社のみんなが見られます（置いてあるフォルダを見られない人は除きます）" />
         <RadioCard checked={draft?.mode === 'chosen'} onSelect={() => onChange({ mode: 'chosen', readers })}
-          label="選んだ人だけ" help="選んだ部署・まとまり・人だけが見られます" />
+          label="選んだ人だけ" help="選んだ部署・グループ・人だけが見られます" />
       </div>
       {draft?.mode === 'chosen' && (
         <div className="space-y-2">

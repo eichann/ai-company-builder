@@ -173,6 +173,42 @@ describe('department membership (所属する部署)', () => {
     expect(otherMembers()).toEqual(before)
   })
 
+  // The admin console's 所属 dialog (review of the admin-departments PR, P1): it sends only the departments a person was
+  // put in or taken out of, applied to each department's list as it is at that moment — never a list read when the
+  // dialog opened, which would undo another admin's change made meanwhile (and give back a folder's access).
+  it('one person\'s 所属 changes only in the departments named, against each list as it is now', async () => {
+    const belonging = (user: string) => `${BASE}/department-memberships/${user}`
+    const ids = async (dept: string) => (await call('ts-owner', 'GET', members(dept))).json.data.members.map((m: Json) => m.userId).sort()
+    const hrBefore = await ids(HR)
+    const theirs = otherMembers()
+    expect((await call('ts-owner', 'PUT', belonging('ts-admin'), { add: [SALES], remove: [] })).status).toBe(200)
+    expect(await ids(SALES)).toEqual(['ts-admin', 'ts-manager', 'ts-member'])
+    expect(await ids(HR)).toEqual(hrBefore)
+    // Another admin takes ts-member out of 人事部 meanwhile; a save naming only 営業部 leaves 人事部 as it is now.
+    expect((await call('ts-admin', 'PUT', members(HR), { userIds: hrBefore.filter((id: string) => id !== 'ts-member') })).status).toBe(200)
+    const r = await call('ts-owner', 'PUT', belonging('ts-member'), { add: [], remove: [SALES] })
+    expect(r.status).toBe(200)
+    expect(r.json.data).toEqual({ userId: 'ts-member', departmentIds: [] })
+    expect(await ids(SALES)).toEqual(['ts-admin', 'ts-manager'])
+    expect(await ids(HR)).not.toContain('ts-member')
+    // Adding someone already there, or taking out someone not there, changes nothing.
+    expect((await call('ts-owner', 'PUT', belonging('ts-admin'), { add: [SALES], remove: [HR] })).status).toBe(200)
+    expect(await ids(SALES)).toEqual(['ts-admin', 'ts-manager'])
+    // Owners and admins, and a manager in the departments they manage (broker-access-changes.test.ts holds what a
+    // manager may not add); the body, the person and each department checked before anything is written.
+    expect((await call('ts-manager', 'PUT', belonging('ts-member'), { add: [HR], remove: [] })).status).toBe(403)
+    expect((await call('ts-member', 'PUT', belonging('ts-member'), { add: [SALES], remove: [] })).status).toBe(403)
+    expect((await call('ts-owner', 'PUT', belonging('ts-member'), { add: SALES, remove: [] })).status).toBe(400)
+    expect((await call('ts-owner', 'PUT', belonging('ts-member'), { add: [SALES], remove: [SALES] })).status).toBe(400)
+    expect((await call('ts-owner', 'PUT', belonging('ts-stranger'), { add: [SALES], remove: [] })).status).toBe(404)
+    expect((await call('ts-owner', 'PUT', belonging('ts-member'), { add: [SALES, OTHER_DEPT], remove: [] })).status).toBe(404)
+    expect(await ids(SALES)).toEqual(['ts-admin', 'ts-manager'])
+    expect(otherMembers()).toEqual(theirs)
+    // Back as the tests below expect.
+    expect((await call('ts-owner', 'PUT', belonging('ts-member'), { add: [SALES, HR], remove: [] })).status).toBe(200)
+    expect(await ids(HR)).toEqual(hrBefore)
+  })
+
   it('a member who leaves the company belongs to no department of it any more', async () => {
     expect((await call('ts-owner', 'DELETE', `/api/companies/${CO}/members/ts-leaver`)).status).toBe(200)
     expect(db.prepare('SELECT COUNT(*) AS n FROM department_members WHERE company_id = ? AND user_id = ?').get(CO, 'ts-leaver')).toEqual({ n: 0 })

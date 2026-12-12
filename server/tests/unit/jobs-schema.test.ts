@@ -159,6 +159,8 @@ const LATER_COLUMNS: Record<string, string[]> = {
   record_ai_tokens: ['member_turn INTEGER', 'asked_closes INTEGER NOT NULL DEFAULT 0'],
   // jobs.md "The set watch (schema 5)": the scheduled job whose approval closed a plugin step's request.
   plugin_step_requests: ['done_by_job TEXT'],
+  // identity.md "Approving": the two groups as proposed.
+  identity_proposals: ['members_seen TEXT'],
 }
 
 const objects = (conn: Database.Database) => (conn.prepare(`SELECT type, name, tbl_name, sql FROM sqlite_master ORDER BY type, name`).all() as Array<{ type: string; name: string; tbl_name: string; sql: string | null }>)

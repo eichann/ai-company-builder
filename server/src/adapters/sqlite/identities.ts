@@ -13,6 +13,7 @@ type MemberRow = {
 type ProposalRow = {
   id: string; a_record: string; b_record: string; reason: string; confidence: number | null
   proposed_by_kind: string; proposed_by: string; status: string; created_at: string; decided_by: string | null; decided_at: string | null
+  members_seen: string | null
 }
 type HistoryRow = {
   identity_id: string; record_id: string; action: string; how: string | null; proposal_id: string | null
@@ -21,7 +22,7 @@ type HistoryRow = {
 
 const MEMBER_COLS = 'record_id, identity_id, kind, email, domain, held, how, joined_at, joined_by'
 const MEMBER_ORDER = 'ORDER BY joined_at, record_id'
-const PROPOSAL_COLS = 'id, a_record, b_record, reason, confidence, proposed_by_kind, proposed_by, status, created_at, decided_by, decided_at'
+const PROPOSAL_COLS = 'id, a_record, b_record, reason, confidence, proposed_by_kind, proposed_by, status, created_at, decided_by, decided_at, members_seen'
 
 const member = (r: MemberRow): IdentityMemberRow => ({
   recordId: r.record_id, identityId: r.identity_id, kind: r.kind as IdentityKind | null, email: r.email, domain: r.domain,
@@ -31,6 +32,7 @@ const proposal = (r: ProposalRow): IdentityProposalRow => ({
   id: r.id, a: r.a_record, b: r.b_record, reason: r.reason, confidence: r.confidence,
   proposedByKind: r.proposed_by_kind as 'human' | 'ai', proposedBy: r.proposed_by,
   status: r.status as IdentityProposalRow['status'], createdAt: r.created_at, decidedBy: r.decided_by, decidedAt: r.decided_at,
+  membersSeen: r.members_seen,
 })
 const history = (r: HistoryRow): IdentityHistoryRow => ({
   identityId: r.identity_id, recordId: r.record_id, action: r.action as IdentityHistoryAction, how: r.how as IdentityHow | null,
@@ -88,8 +90,12 @@ export function sqliteIdentityRepository(conn: Database.Database, companyId: str
         .all(companyId) as ProposalRow[]).map(proposal)
     },
     insertProposal(row) {
-      conn.prepare(`INSERT INTO identity_proposals (company_id, ${PROPOSAL_COLS}) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
-        .run(companyId, row.id, row.a, row.b, row.reason, row.confidence, row.proposedByKind, row.proposedBy, row.status, row.createdAt, row.decidedBy, row.decidedAt)
+      conn.prepare(`INSERT INTO identity_proposals (company_id, ${PROPOSAL_COLS}) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
+        .run(companyId, row.id, row.a, row.b, row.reason, row.confidence, row.proposedByKind, row.proposedBy, row.status, row.createdAt, row.decidedBy, row.decidedAt, row.membersSeen)
+    },
+    restageProposal(id, membersSeen) {
+      return conn.prepare(`UPDATE identity_proposals SET members_seen = ? WHERE company_id = ? AND id = ? AND status = 'pending'`)
+        .run(membersSeen, companyId, id).changes === 1
     },
     decideProposal(id, status, by, at) {
       return conn.prepare(`UPDATE identity_proposals SET status = ?, decided_by = ?, decided_at = ?

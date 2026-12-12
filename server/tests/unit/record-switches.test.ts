@@ -7,12 +7,14 @@
  * - the member's own choice outlives the company changing its value; who never chose follows it;
  * - 会議 `hidden` is not shown and still runs, `off` neither; no other kind can be `hidden`;
  * - one member's choice is theirs alone, one company's value its own, and a leaver's row is forgotten;
- * - only the apps a change concerns are told.
+ * - only the apps a change concerns are told;
+ * - 「○人の画面が変わります」: per switch, the current members who never chose it — for owners / admins only.
  */
 import { beforeEach, describe, expect, it } from 'vitest'
 import Database from 'better-sqlite3'
 import { initDatabase } from '../../src/db'
 import { sqliteCompanyData } from '../../src/adapters/sqlite/company-data'
+import { sqliteMembershipRepository } from '../../src/adapters/sqlite/memberships'
 import type { CompanyDataSource } from '../../src/ports/company-data'
 import { createRecordSwitches, type RecordSwitches } from '../../src/services/record-switches'
 import type { Member } from '../../src/services/access'
@@ -37,7 +39,7 @@ beforeEach(() => {
   source = sqliteCompanyData(conn)
   told = []
   switches = createRecordSwitches({
-    companyData: source, accounts: { byIds: () => new Map() } as never,
+    companyData: source, memberships: sqliteMembershipRepository(conn), accounts: { byIds: () => new Map() } as never,
     clock: { now: () => TS, nowMs: () => Date.parse(TS) }, changed: (co, u) => { told.push([co, u]) },
   })
 })
@@ -127,5 +129,30 @@ describe('the company\'s 最初の値 and the member\'s choice', () => {
     source.forCompany('a').tasks.removeMember('u-sato', 'u-owner', TS)
     expect(of('u-sato', 'tasks')).toEqual([true, true, null])
     expect(of('u-sato', 'tasks', 'b')).toEqual([false, false, 'off'])
+  })
+})
+
+describe('how many screens a change of the company\'s value changes', () => {
+  it('counts the current members who never chose that switch; a leaver\'s or another company\'s choice is not counted', () => {
+    const join = (userId: string, co = 'a', role = 'member') => conn.prepare('INSERT INTO memberships (id, user_id, company_id, role, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?)').run(`m-${co}-${userId}`, userId, co, role, TS, TS)
+    join('u-owner', 'a', 'owner'); join('u-sato'); join('u-tanaka'); join('u-sato', 'b')
+    switches.setMine(m('u-sato'), { switch: 'tasks', value: 'on' })
+    switches.setMine(m('u-sato', 'b'), { switch: 'meetings', value: 'off' })
+    // Someone no longer a member whose row was left behind (removeMember forgets it; a damaged world may not).
+    source.forCompany('a').tasks.saveMemberRecordSwitches('u-gone', '{"meetings":"off"}', TS)
+    const following = switches.defaults(owner()).following!
+    expect(following.tasks).toBe(2)
+    expect(following.meetings).toBe(3)
+    // 使わない ↔ 使う reaches everyone, those who chose included: the company's members, not who never chose.
+    expect(switches.defaults(owner()).members).toBe(3)
+    // The company's own value does not count as a choice.
+    switches.setDefault(owner(), { switch: 'meetings', value: 'hidden' })
+    expect(switches.defaults(owner()).following!.meetings).toBe(3)
+  })
+
+  it('a member does not learn how many others chose', () => {
+    expect(switches.defaults(m('u-sato'))).not.toHaveProperty('following')
+    expect(switches.defaults(m('u-sato'))).not.toHaveProperty('members')
+    expect(switches.defaults(m('u-x', 'a', 'admin')).following).toBeDefined()
   })
 })

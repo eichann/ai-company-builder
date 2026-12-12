@@ -165,8 +165,10 @@ disable and delete still work). Audience departments must be the company's, peop
   back. The admin form sends back the lists and every removal it holds.
   **Only who manages keys widens who may use one** (owner / admin; Codex review 2026-12-12): a department manager may
   not add people to a department named in any company key's `memberDepartmentIds` (any status; 403
-  `KEY_USERS_OWNER_ONLY`, `task-settings.ts` via `keyBroker.departmentGivesKeys`, as `READERS_OWNER_ONLY` for
-  read-restricted places); taking people off stays theirs. Groups and invitations' 所属 are owner / admin already.
+  `KEY_USERS_OWNER_ONLY`, `task-settings.ts` `addHeldBack` via `keyBroker.departmentGivesKeys`, as `READERS_OWNER_ONLY`
+  for read-restricted places — the same check for a department's list and the 所属 dialog, `tasks.md`); taking people
+  off stays theirs. The admin's key page shows each key's people by name, 所属 and group, and 「今使える人」 says who is
+  there 「所属で」 / 「グループで」 (`usableBy[].via`; `describePeople`, `KEY_USER_VIA` in `admin/src/lib/key-broker.ts`). Groups and invitations' 所属 are owner / admin already.
   **The relay decides again right before it forwards** (after the body and the key were read): `validate` again, the
   same key id, the company not stopped, and the key's limits **as they are now** (`limits` in `broker-relay.ts`:
   destinations and the same host, path prefixes, the plugin's connection, read-only, models, daily caps) — a member taken

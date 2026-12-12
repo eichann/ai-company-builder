@@ -34,6 +34,11 @@ export interface IdentityProposalRow {
   createdAt: string
   decidedBy: string | null
   decidedAt: string | null
+  /**
+   * The two groups as they were when proposed (`identityMembersSeen`): server only, never answered.
+   * Null for a proposal made before 2026-12-12 — reviewed again at its approval.
+   */
+  membersSeen: string | null
 }
 
 export interface IdentityHistoryRow {
@@ -67,6 +72,8 @@ export interface IdentityRepository {
   pairProposals(a: string, b: string): IdentityProposalRow[]
   pendingProposals(): IdentityProposalRow[]
   insertProposal(row: IdentityProposalRow): void
+  /** Records the groups as they are now on a pending proposal (reviewed again); false when it is no longer pending. */
+  restageProposal(id: string, membersSeen: string): boolean
   /** Decides a pending proposal; false when it is no longer pending. */
   decideProposal(id: string, status: 'approved' | 'rejected', by: string, at: string): boolean
 

@@ -51,12 +51,17 @@ import { useDepartmentManagers } from '@/lib/managers'
 import { useQuery } from '@/lib/use-query'
 import { cn } from '@/lib/utils'
 import { MembershipCard } from '@/components/advanced/task-settings-page'
+import { useMemberships, WithoutDepartmentCallout } from '@/components/departments/belonging'
 
 export default function DepartmentsPage() {
   const { companyId, isAdmin, managedDepartmentIds, hasCompanyFolder } = useCompany()
   const departments = useQuery(`departments:${companyId}`, () => departmentsApi.list(companyId))
   const managers = useDepartmentManagers(companyId, departments.data)
   const members = useQuery(isAdmin ? `members:${companyId}` : null, () => companiesApi.getMembers(companyId))
+  // 所属なし (design 4-3): owners and admins are asked about members who belong to no department.
+  const memberships = useMemberships(companyId, isAdmin)
+  // Read again after the notice put someone in a department (the list below loads its own).
+  const [membershipRev, setMembershipRev] = useState(0)
   // 見られる人 of a department and the places inside it (a company without the shared folder).
   const readers = useDepartmentReaders(companyId, members.data, departments.data)
   const [readersFor, setReadersFor] = useState<Department | null>(null)
@@ -184,6 +189,15 @@ export default function DepartmentsPage() {
         }
       />
 
+      {isAdmin && departments.data && members.data && (
+        <WithoutDepartmentCallout
+          companyId={companyId}
+          departments={sorted}
+          members={members.data}
+          memberships={memberships}
+          onChanged={() => setMembershipRev((r) => r + 1)}
+        />
+      )}
       {departments.loading ? (
         <ListSkeleton rows={5} />
       ) : departments.error && !departments.data ? (
@@ -249,11 +263,13 @@ export default function DepartmentsPage() {
       {/* 所属する人・不在と代わりの人 (管理画面の見直し 2-3: here, one place; was on 「やることの一覧」). */}
       <div className="mt-6">
         <MembershipCard
+          key={membershipRev}
           departments={departments.data}
           error={departments.error}
           onRetry={departments.reload}
           openFor={membersFor}
           onOpened={membersOpened}
+          onChanged={memberships.reload}
         />
       </div>
 

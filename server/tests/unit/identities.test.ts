@@ -179,6 +179,97 @@ describe('proposals and approval', () => {
   })
 })
 
+describe('who may approve (owner decision 2026-12-12, identity.md "Approving")', () => {
+  // Group A: an open company and a note in 秘書室 (u-mallory cannot read it), one by domain.
+  // Group B: another company and u-alice's own record of it (only she reads it), one by domain.
+  function twoGroups() {
+    const open = customer('株式会社エイチ', company_('h-corp.example'))
+    const secret = customer('エイチ社（秘書室メモ）', company_('h-corp.example'), { folder: '秘書室' })
+    const other = customer('エイチ商事', company_('h-shoji.example'))
+    const mine = customer('エイチ商事（自分のメモ）', company_('h-shoji.example'), { owner: 'u-alice' })
+    const p = ok(svc.propose(m('u-alice'), { kind: 'ai' }, { a: open, b: other, reason: '同じ会社の別名' })).proposal
+    return { open, secret, other, mine, p }
+  }
+  const PEOPLE = ['u-alice', 'u-bob', 'u-mallory', 'u-owner', 'u-admin']
+
+  it('before: anyone who read the two named records; now: only who reads both groups whole', () => {
+    const { open, other, p } = twoGroups()
+    // The rule before this change, stated as it was: reading the two named records was enough.
+    const before = PEOPLE.filter(who => svc.ofRecord(m(who), open).ok && svc.ofRecord(m(who), other).ok)
+    expect(before).toEqual(['u-alice', 'u-bob', 'u-mallory', 'u-owner', 'u-admin'])
+    // Now: everyone but u-alice is handed on, nothing changes.
+    const refused = PEOPLE.filter(who => who !== 'u-alice').filter(who => {
+      const r = svc.decide(m(who), p.id, 'approve')
+      return !r.ok && r.kind === 'forbidden' && (r.body as { code: string }).code === 'IDENTITY_NEEDS_WIDER_APPROVER'
+    })
+    expect(refused).toEqual(['u-bob', 'u-mallory', 'u-owner', 'u-admin'])
+    expect(memberIds(open)).not.toContain(other)
+    expect(ok(svc.proposals(m('u-alice'))).proposals.map(x => x.id)).toEqual([p.id])
+    // u-alice reads every record of both: she approves, and the whole of B moves.
+    expect(ok(svc.decide(m('u-alice'), p.id, 'approve')).proposal.status).toBe('approved')
+    expect(memberIds(open)).toHaveLength(4)
+  })
+
+  it('the answer is the same whichever side hides what, and says nothing of it', () => {
+    const { secret, mine, p } = twoGroups()
+    const bob = svc.decide(m('u-bob'), p.id, 'approve') // hidden: u-alice's own record, in B
+    const mallory = svc.decide(m('u-mallory'), p.id, 'approve') // hidden: the 秘書室 note, in A
+    expect(bob).toEqual(mallory)
+    const text = JSON.stringify(bob)
+    for (const hidden of [secret, mine, '秘書室', '自分のメモ', '1', '2']) expect(text).not.toContain(hidden)
+  })
+
+  it('a removed record the approver cannot read still keeps them out (it would move too)', () => {
+    const open = customer('株式会社エル', company_('l-corp.example'))
+    const secret = customer('エル社（秘書室メモ）', company_('l-corp.example'), { folder: '秘書室' })
+    const other = customer('エル商事', company_('l-shoji.example'))
+    expect(memberIds(open)).toContain(secret)
+    conn.prepare('UPDATE records SET removed_at = ? WHERE company_id = ? AND id = ?').run(TS, 'a', secret)
+    const p = ok(svc.propose(m('u-alice'), { kind: 'ai' }, { a: open, b: other, reason: '同じ' })).proposal
+    expect(svc.decide(m('u-mallory'), p.id, 'approve')).toMatchObject({ ok: false, kind: 'forbidden', body: { code: 'IDENTITY_NEEDS_WIDER_APPROVER' } })
+    expect(source.forCompany('a').identities.member(secret)?.identityId).toBe(source.forCompany('a').identities.member(open)?.identityId)
+    expect(source.forCompany('a').identities.member(other)?.identityId).not.toBe(source.forCompany('a').identities.member(open)?.identityId)
+    ok(svc.decide(m('u-bob'), p.id, 'approve'))
+  })
+
+  it('rejecting stays with anyone who reads the two named records (it moves nothing)', () => {
+    const { p } = twoGroups()
+    expect(ok(svc.decide(m('u-mallory'), p.id, 'reject')).proposal.status).toBe('rejected')
+  })
+
+  it('groups changed after the proposal go back to review, then the next approval goes through', () => {
+    const x = customer('アイ物産', company_('i-bussan.example'))
+    const y = customer('アイ産業', company_('i-sangyo.example'))
+    const p = ok(svc.propose(m('u-alice'), { kind: 'ai' }, { a: x, b: y, reason: '同じ' })).proposal
+    // A record joins y's group by domain after the proposal.
+    const later = customer('アイ産業（支店）', company_('i-sangyo.example'))
+    expect(memberIds(y)).toContain(later)
+    expect(svc.decide(m('u-bob'), p.id, 'approve')).toMatchObject({ ok: false, kind: 'conflict', body: { code: 'IDENTITY_PROPOSAL_STALE' } })
+    expect(memberIds(x)).toEqual([x])
+    expect(ok(svc.proposals(m('u-bob'))).proposals.map(q => q.status)).toEqual(['pending'])
+    // Reviewed again (the proposal now holds the groups as they are): approved.
+    ok(svc.decide(m('u-bob'), p.id, 'approve'))
+    expect(memberIds(x)).toEqual([x, y, later].sort())
+  })
+
+  it('a member split off after the proposal sends it back too, and a proposal made before is reviewed once', () => {
+    const x = customer('ジェイ社', company_('j-corp.example'))
+    const x2 = customer('ジェイ社（請求）', company_('j-corp.example'))
+    const y = customer('ジェイ商会', company_('j-shokai.example'))
+    const p = ok(svc.propose(m('u-alice'), { kind: 'ai' }, { a: x, b: y, reason: '同じ' })).proposal
+    ok(svc.split(m('u-alice'), x2))
+    expect(svc.decide(m('u-bob'), p.id, 'approve')).toMatchObject({ ok: false, body: { code: 'IDENTITY_PROPOSAL_STALE' } })
+    // A proposal stored before members_seen existed.
+    const z = customer('ケイ社', company_('k-corp.example'))
+    const w = customer('ケイ商事', company_('k-shoji.example'))
+    const q = ok(svc.propose(m('u-alice'), { kind: 'ai' }, { a: z, b: w, reason: '同じ' })).proposal
+    conn.prepare('UPDATE identity_proposals SET members_seen = NULL WHERE id = ?').run(q.id)
+    expect(svc.decide(m('u-bob'), q.id, 'approve')).toMatchObject({ ok: false, body: { code: 'IDENTITY_PROPOSAL_STALE' } })
+    ok(svc.decide(m('u-bob'), q.id, 'approve'))
+    expect(memberIds(z)).toEqual([z, w].sort())
+  })
+})
+
 describe('split', () => {
   it('takes a record out for good; new records with the address still join the original', () => {
     const p1 = customer('代表アドレス（営業）', person('info@c-corp.example'))
@@ -206,6 +297,39 @@ describe('split', () => {
     expect(memberIds(p1)).toEqual([p1])
     expect(memberIds(p2)).toEqual([p2])
     expect(memberIds(p3)).toEqual([p3])
+  })
+})
+
+describe('looking up an address after a split (identity.md "Split")', () => {
+  it('a record a person split off is not found again by its address', () => {
+    const p1 = customer('代表アドレス（営業）', person('info@e-corp.example'))
+    const p2 = customer('代表アドレス（経理）', person('info@e-corp.example'))
+    expect(ok(svc.resolveAddress(m('u-alice'), 'info@e-corp.example')).person.sort()).toEqual([p1, p2].sort())
+    ok(svc.split(m('u-alice'), p1))
+    // The address stands for the identity it was not split from.
+    expect(ok(svc.resolveAddress(m('u-alice'), 'INFO@e-corp.example')).person).toEqual([p2])
+    // Both split: the address says nothing certain any more.
+    ok(svc.split(m('u-alice'), p2))
+    expect(ok(svc.resolveAddress(m('u-alice'), 'info@e-corp.example')).person).toEqual([])
+  })
+
+  it('a company split off is not found again by its domain', () => {
+    const c1 = customer('株式会社エフ', company_('f-corp.example'))
+    const c2 = customer('エフ物産（別会社）', company_('f-corp.example'))
+    ok(svc.split(m('u-alice'), c2))
+    expect(ok(svc.resolveAddress(m('u-alice'), 'someone@f-corp.example')).company).toEqual([c1])
+    // Brought back by an approved proposal: found again.
+    const pr = ok(svc.propose(m('u-alice'), { kind: 'human' }, { a: c1, b: c2, reason: '同じ会社だった' })).proposal
+    ok(svc.decide(m('u-alice'), pr.id, 'approve'))
+    expect(ok(svc.resolveAddress(m('u-alice'), 'someone@f-corp.example')).company.sort()).toEqual([c1, c2].sort())
+  })
+
+  it('a 相手 of unstated kind is not the person of an address', () => {
+    const unstated = customer('担当者不明', { email: 'who@g-corp.example' })
+    const p = customer('田中さん', person('tanaka@g-corp.example'))
+    expect(ok(svc.resolveAddress(m('u-alice'), 'who@g-corp.example'))).toEqual({ person: [], company: [] })
+    expect(ok(svc.resolveAddress(m('u-alice'), 'tanaka@g-corp.example')).person).toEqual([p])
+    expect(memberIds(unstated)).toEqual([unstated])
   })
 })
 

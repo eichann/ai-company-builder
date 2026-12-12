@@ -167,6 +167,30 @@ describe('API キー', () => {
     expect(body.audience).toMatchObject({ everyone: false, groupIds: ['g1'], memberDepartmentIds: ['d_sales'], removeUserIds: ['u_member'] })
   })
 
+  // #1192: a company key's people may come by 所属 or by group; the list of who can use it now says which.
+  it('says the people a key reaches by 所属 and by group, and why each one can use it now', async () => {
+    const byGroup: BrokerKeySummary = {
+      ...stored,
+      audience: { allDepartments: true, departmentIds: [], everyone: false, groupIds: ['g1'], memberDepartmentIds: ['d_sales'], addUserIds: ['u_owner'], removeUserIds: [] },
+      usableBy: [
+        { userId: 'u_owner', name: '佐藤 花子', email: null, via: 'person' },
+        { userId: 'u_member', name: '田中 太郎', email: null, via: 'department' },
+        { userId: 'u_admin', name: '鈴木 一郎', email: null, via: 'group' },
+      ],
+    }
+    stubApi(ownerCapabilities, {
+      [`GET ${base}/broker`]: { body: ok({ ...view, keys: [byGroup] }) },
+      [`GET ${base}/groups`]: { body: ok({ groups: [{ id: 'g1', name: '経理チーム', memberIds: ['u_admin'], usedIn: [], createdAt: '2026-12-01T00:00:00.000Z' }] }) },
+    })
+    renderInCompany(<ApiKeysPage />)
+    const people = await screen.findByText(/所属：営業部/)
+    expect(people).toHaveTextContent('佐藤 花子、所属：営業部、グループ：経理チーム')
+    await userEvent.click(screen.getByRole('button', { name: '今使える人（3人）' }))
+    expect(screen.getByText('田中 太郎（所属で）')).toBeInTheDocument()
+    expect(screen.getByText('鈴木 一郎（グループで）')).toBeInTheDocument()
+    expect(screen.getByText('佐藤 花子')).toBeInTheDocument()
+  })
+
   it('a built-in service\'s key goes to that service\'s host, also when its name is typed under その他 (staging: a HubSpot key saved with Gemini\'s host)', async () => {
     const calls = stubApi(ownerCapabilities, {
       [`POST ${base}/broker/keys`]: () => ({ body: ok(view) }),

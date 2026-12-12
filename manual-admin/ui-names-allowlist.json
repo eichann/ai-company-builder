@@ -1,4 +1,5 @@
 {
   "HubSpot に聞いて確かめる": "drawn from a template with the connector's label (`${system} に聞いて確かめる`, admin/src/components/business/mapping-editor.tsx), so the whole name is not one piece of text in the source",
-  "フォルダに入れる": "the button shows how many files it takes in (`フォルダに入れる（${n}件）`, admin/src/components/folders/holding-item-dialog.tsx); the guide names it without the count"
+  "フォルダに入れる": "the button shows how many files it takes in (`フォルダに入れる（${n}件）`, admin/src/components/folders/holding-item-dialog.tsx); the guide names it without the count",
+  "まとまりを作る": "the admin console renamed 見える人のまとまり to グループ管理 on 2026-12-12 (the button is now ［グループを作る］); the guide's words and pictures follow in the guide's own change"
 }
