@@ -23,6 +23,7 @@ import { sqliteTransactions } from '../../src/adapters/sqlite/transactions'
 import { ensureCoreTypes } from '../../src/services/record-index'
 import { createExternalRecordWriter } from '../../src/services/record-engine'
 import { createTypeRetirement } from '../../src/services/type-retirement'
+import { ClosedAtWrite } from '../../src/services/record-engine/refusals'
 import type { Member } from '../../src/services/access'
 import { canonicalTypeJson, parseTypeFile } from '../../../shared/core/record-types'
 import { typeRetirementsOf, type TypeMigrationRunShape } from '../../../shared/core/type-retirement'
@@ -79,6 +80,15 @@ function ok<T>(r: { ok: true; value: T } | { ok: false; body: unknown }): T {
   return r.value
 }
 const code = (r: { ok: boolean; body?: unknown }): string | undefined => (r.ok ? undefined : (r.body as { code?: string }).code)
+/** The code of a refusal returned, or of the closed-type gate's (thrown inside the write; app.ts answers it). */
+async function closedCode(run: () => unknown): Promise<string | undefined> {
+  try {
+    return code(await run() as { ok: boolean; body?: unknown })
+  } catch (error) {
+    if (error instanceof ClosedAtWrite) return code(error.refusal)
+    throw error
+  }
+}
 
 const student = (extra: Record<string, unknown> = {}, co = 'a') =>
   ok(services.recordEngine.create(m('u-alice', co), HUMAN, { type: 'edu_student', title: '田中', folder: '営業部', fields: { assignee: 'u-alice', email: 't@example.com' }, ...extra })).record as { id: string; version: number }
@@ -204,7 +214,7 @@ describe('a retired type takes no change from 切替中 on, and stays readable',
 })
 
 describe('a migration started between a writer\'s check and its write (another process): nothing is written', () => {
-  it('create, act, act together, undo, record link, share, invite, remove: the write\'s transaction checks again', async () => {
+  it('create, act, act together, undo, record link, share, invite, remove: the repository\'s gate refuses inside the write (composition wires it)', async () => {
     const s = student()
     const paused = ok(await services.recordEngine.act(m('u-alice'), HUMAN, s.id, 'pause', { expectedVersion: 1 }))
     const active = student()
@@ -215,14 +225,14 @@ describe('a migration started between a writer\'s check and its write (another p
     const before = ledger()
     closesAtWrite = true
 
-    expect(code(services.recordEngine.create(m('u-alice'), HUMAN, { type: 'edu_student', title: '佐藤', folder: '営業部', fields: { assignee: 'u-alice' } }))).toBe('TYPE_RETIRED')
-    expect(code(await services.recordEngine.act(m('u-alice'), HUMAN, active.id, 'pause', { expectedVersion: 1 }))).toBe('TYPE_RETIRED')
-    expect(code(await services.recordEngine.actTogether(m('u-alice'), HUMAN, [{ recordId: active.id, action: 'pause', body: { expectedVersion: 1 } }]))).toBe('TYPE_RETIRED')
-    expect(code(services.recordEngine.undo(m('u-alice'), HUMAN, s.id, { version: paused.entry.version, expectedVersion: 2 }))).toBe('TYPE_RETIRED')
-    expect(code(services.recordEngine.recordLink(m('u-alice'), HUMAN, active.id, 'link', { link: 'related', target: person.id, expectedVersion: 1 }))).toBe('TYPE_RETIRED')
-    expect(code(services.recordEngine.share(m('u-alice'), HUMAN, own.id, { folder: '営業部', expectedVersion: 1 }))).toBe('TYPE_RETIRED')
-    expect(code(services.recordEngine.invite(m('u-alice'), HUMAN, listed.id, { add: ['u-owner'], expectedVersion: 1 }))).toBe('TYPE_RETIRED')
-    expect(code(services.recordEngine.removeMembers(m('u-alice'), HUMAN, listed.id, { remove: ['u-bob'], expectedVersion: 1 }))).toBe('TYPE_RETIRED')
+    expect(await closedCode(() => services.recordEngine.create(m('u-alice'), HUMAN, { type: 'edu_student', title: '佐藤', folder: '営業部', fields: { assignee: 'u-alice' } }))).toBe('TYPE_RETIRED')
+    expect(await closedCode(() => services.recordEngine.act(m('u-alice'), HUMAN, active.id, 'pause', { expectedVersion: 1 }))).toBe('TYPE_RETIRED')
+    expect(await closedCode(() => services.recordEngine.actTogether(m('u-alice'), HUMAN, [{ recordId: active.id, action: 'pause', body: { expectedVersion: 1 } }]))).toBe('TYPE_RETIRED')
+    expect(await closedCode(() => services.recordEngine.undo(m('u-alice'), HUMAN, s.id, { version: paused.entry.version, expectedVersion: 2 }))).toBe('TYPE_RETIRED')
+    expect(await closedCode(() => services.recordEngine.recordLink(m('u-alice'), HUMAN, active.id, 'link', { link: 'related', target: person.id, expectedVersion: 1 }))).toBe('TYPE_RETIRED')
+    expect(await closedCode(() => services.recordEngine.share(m('u-alice'), HUMAN, own.id, { folder: '営業部', expectedVersion: 1 }))).toBe('TYPE_RETIRED')
+    expect(await closedCode(() => services.recordEngine.invite(m('u-alice'), HUMAN, listed.id, { add: ['u-owner'], expectedVersion: 1 }))).toBe('TYPE_RETIRED')
+    expect(await closedCode(() => services.recordEngine.removeMembers(m('u-alice'), HUMAN, listed.id, { remove: ['u-bob'], expectedVersion: 1 }))).toBe('TYPE_RETIRED')
     expect(ledger()).toEqual(before)
   })
 })

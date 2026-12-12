@@ -147,8 +147,6 @@ export function fileLinking(ctx: EngineContext) {
       // The run's fence again, in the write's transaction (the route awaited the body since the token's check).
       const fenced = runFenceRefusal(deps, member, actor)
       if (fenced) return fenced
-      const closed = featureOffRefusal(deps, member.companyId, row.type)
-      if (closed) return closed
       if (!records.writeState({ recordId: row.id, state: current.state, fields: JSON.stringify(current.fields), version: entry.version, updatedAt: at }, expected)) return false
       records.replaceLinks(row.id, nextLinks)
       records.appendLedger(entry)

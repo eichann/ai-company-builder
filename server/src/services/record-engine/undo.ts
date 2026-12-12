@@ -234,9 +234,6 @@ export function undoing(ctx: EngineContext) {
         write: () => {
           // The member's setting again, inside the write (turned off meanwhile: nothing written).
           if (undoNeedsSetting && ctx.deps.aiAskedOn?.(member.companyId, member.userId) !== true) return refuse('forbidden', AI_ASKED_REFUSALS.off.error, { code: AI_ASKED_REFUSALS.off.code })
-          // The type closed meanwhile (a migration started in another process): nothing is written.
-          const closed = featureOffRefusal(ctx.deps, member.companyId, row.type)
-          if (closed) return closed
           if (!records.writeState({ recordId: row.id, state: nextState, fields: JSON.stringify(nextFields), version: entry.version, updatedAt: at }, latest)) return false
           // One of the turn's `AI_ASKED_PER_TURN`, taken with the write (a write refused gives it back).
           if (askedTurn && !records.takeAskedAction(member.userId, askedTurn.tokenId, AI_ASKED_PER_TURN)) throw new AskedLimitReached()

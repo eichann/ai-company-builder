@@ -27,6 +27,7 @@ routes/    HTTP only: a guard (routes/guards.ts), parsed input, call a service, 
 src/composition.ts — the only module that imports adapters (with its lane parts composition/*.ts); routes take `services` from it
 src/cli/           operator commands (generate-broker-kek.ts, company-archive.ts, erase-content.ts, type-migration.ts), each its own composition root;
                    cli/type-migrations/ one business type's conversion each, only type-migration.ts imports them
+                   (layering.test.ts: only cli/ imports cli/, so an operator command's unguarded handle never reaches a request)
 ```
 
 - `server/tests/unit/layering.test.ts` enforces the direction: ports import only ports (and

@@ -101,6 +101,8 @@ import { createBrokerKeyCheck, type BrokerKeyCheckService } from './services/bro
 import { createRecordIndexer } from './services/record-index'
 import { createRecordService } from './services/records'
 import { createTypeRetirement, recordedMigrationRuns } from './services/type-retirement'
+import { closedTypeGatedCompanyData } from './services/closed-type-gate'
+import type { TypeRetirementReason } from '../shared/core/type-retirement'
 import type { TypeMigrationRunShape } from '../shared/core/type-retirement'
 import { createBundleKinds } from './services/bundle-kinds'
 import { createAffiliationService } from './services/affiliation'
@@ -240,9 +242,15 @@ export function createServices(conn: Database.Database, brokerCipher: BrokerCiph
     brokerKeys: sqliteKeyBrokerRepository(conn),
     brokerTokens: sqliteBrokerTokenRepository(conn),
   }
+  // The closed-type gate (services/closed-type-gate.ts): every content write of a record of a type a migration keeps
+  // 「見るだけ」 is refused by the repository itself. Its answers are set once the retirement is built (below); no
+  // record is written before that.
+  const closedTypes: { reasonOf: (companyId: string, type: string) => TypeRetirementReason | null; list: (companyId: string) => readonly string[] } = {
+    reasonOf: () => null, list: () => [],
+  }
   const shared = {
     // Company handles (ports/company-data.ts): services only; routes never get one.
-    companyData: sqliteCompanyData(conn, { readerChanges }),
+    companyData: closedTypeGatedCompanyData(sqliteCompanyData(conn, { readerChanges }), (c, t) => closedTypes.reasonOf(c, t), c => closedTypes.list(c)),
     accounts: betterAuthAccountDirectory(),
     transactions: sqliteTransactions(conn),
     clock: systemClock,
@@ -407,6 +415,8 @@ export function createServices(conn: Database.Database, brokerCipher: BrokerCiph
   // table's, read on every ask: the operator's command (cli/type-migration.ts) writes them from its own process.
   const typeRetirement = createTypeRetirement({ runsOf: options.typeMigrationRuns ?? recordedMigrationRuns(shared.companyData) })
   const retirementOf = (companyId: string, type: string) => typeRetirement.reasonOf(companyId, type)
+  closedTypes.reasonOf = retirementOf
+  closedTypes.list = companyId => Object.keys(typeRetirement.retirements(companyId))
   // A retired type's name takes no new definition, the company's file or a plugin's (records.md "Retired names are
   // never used again"): the index reports `retired_type`, a plugin version naming it is a conflict.
   const typeRetired = (companyId: string, type: string) => retirementOf(companyId, type) === 'retired'

@@ -123,6 +123,20 @@ describe('server layering', () => {
     }
   })
 
+  // Operator commands (cli/) are composition roots of their own: nothing the server runs reaches them, so a command's
+  // unguarded handle (the migration writer's, server.md "Layers") never ends up in a request. And one business type's
+  // conversion (cli/type-migrations/) is reached only through the migration command.
+  it('only cli/ imports cli/, and only cli/type-migration.ts imports a conversion', () => {
+    for (const file of tsFiles(SRC)) {
+      const rel = relative(SRC, file)
+      for (const spec of importsOf(file)) {
+        const t = target(file, spec)
+        if (!rel.startsWith('cli/')) expect(t, `${rel}: ${spec}`).not.toMatch(/^cli\//)
+        if (t.startsWith('cli/type-migrations/') && !rel.startsWith('cli/type-migrations/')) expect(rel, `${rel}: ${spec}`).toBe('cli/type-migration.ts')
+      }
+    }
+  })
+
   // Who may read a record, and how one is written, know nothing of the business plugins that use them (records.md
   // "Audiences", owner decision 2026-12-11): a plugin's service hands the core an audience, never the reverse.
   it('record access and the record engine import no plugin service', () => {

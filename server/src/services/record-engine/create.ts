@@ -537,9 +537,6 @@ export function creating(ctx: EngineContext) {
         // The run's fence again, in the write's transaction (the route awaited the place check since the token's).
         const refusal = runFenceRefusal(deps, member, actor)
         if (refusal) return refusal
-        // The type closed since the check (a migration started in another process): nothing is made.
-        const closed = featureOffRefusal(deps, member.companyId, def.name)
-        if (closed) return closed
         records.upsert({
           id, type: def.name, typeVersion: def.version, scopeId: null, path: null, folder, personalOwner, members, audience,
           title: b.title as string, summary: typeof b.summary === 'string' ? b.summary : '', createdAt: at, updatedAt: at, removedAt: null,

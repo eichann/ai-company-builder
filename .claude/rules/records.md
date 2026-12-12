@@ -212,13 +212,23 @@ closed too (only the migration's own writer writes them), and a rollback never l
   (`noticeOff`); a nudge is refused with the reason's nudge words (「新しい形に移したので、この記録は見るだけです」),
   not the feature's (`NotificationDeps.typeRetirement`). Not covered: a company's `storage: file` record files (the
   index), so a first migration moves `storage: server` types only.
-- **Checked again inside the write's transaction** (Codex review 2026-12-13): the operator's command starts a run in
-  another process, so a check made before an await or outside the transaction can be stale. Create, act / act
-  together, undo, record and file links, 部署に出す / 招待する / 見る人を減らす, 非公開にする (`refusals.ts`
-  `featureOffRefusal` / `stillOpenAtWrite`), the service writer (approvals' execution, the clock, the inbox) and the
-  import writer read the runs again in the same transaction as the write; a run committed before it is seen, one
-  after it waits for the write lock. The import writer also changes a stored record only as its own type
-  (`type-mismatch`: a mapping naming another type never reaches a retired record).
+- **The gate: the record repository itself refuses** (structural review 2026-12-13). The early checks above answer
+  first, in each path's words; the guarantee is `services/closed-type-gate.ts`: composition.ts wraps every company
+  handle's `records` (`closedTypeGatedCompanyData`), so a content write on a closed type's record — `upsert` (a new
+  record too), `markRemoved`, `setPlace`, `addMembers` / `addMemberSets`, `replaceLinks`, `writeState`,
+  `appendLedger`, and `setAudienceSubjects` widening an audience a closed record is in — throws `ClosedAtWrite`
+  inside whatever transaction runs it (rolled back; `app.ts` answers the 409 it carries). It reads the runs in that
+  transaction, so a run the operator's command (another process) committed after a writer's check is seen; a path
+  that forgot the check writes nothing either. Every method of the `RecordRepository` port has one class in
+  `RECORD_WRITE_CLASSES` (content / location / narrowing / audience / company / read); a new method without one fails
+  `tests/unit/closed-type-gate.test.ts`, which also refuses each content method and passes each location follow and
+  narrowing. The operator's migration command opens its own handle without the gate (the migration writer is the one
+  writer of `moving` types). The service writer and the import writer still check in their transaction too, to
+  answer their typed reason (`feature-off`, `type-retired`); the import writer changes a stored record only as its
+  own type (`type-mismatch`).
+- **Known gap (pre-existing, not fixed here):** the import writer (`external-writer.ts`) changes a stored record's
+  record links (and its title) without a ledger entry or a new version when no field changes — the record's history
+  does not show it. 戻す still sees it on a made record (`links-or-audience`); a fix would write an entry for it.
 - **Closed types: no content change from any path; location follows renames and department moves; members leaving,
   audience narrowing and erasure still apply since they only narrow** (owner decision 2026-12-13). So a view-only
   record never points at a path that no longer exists: a renamed or moved file retargets its file links
