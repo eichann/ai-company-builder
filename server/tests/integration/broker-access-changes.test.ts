@@ -7,7 +7,8 @@
  * - A department manager cannot add people to a department whose 所属 gives a company key (owner / admin only);
  *   taking people off, and adding to a department no key names, stay theirs.
  * - The relay decides again right before it forwards: a member taken off, a token revoked, a key stopped, or another
- *   key now theirs while the body was still arriving sends nothing upstream.
+ *   key now theirs, or the key's limits narrowed (path, model, cap, read-only) while the body was still arriving sends
+ *   nothing upstream.
  */
 import { describe, it, expect, beforeAll, afterAll, vi } from 'vitest'
 import { chmodSync, rmSync, writeFileSync } from 'fs'
@@ -156,6 +157,26 @@ describe('the relay decides again right before it forwards', () => {
       const before = sent
       const answer = await relayWith(token, change)
       expect([401, 403], name).toContain(answer.status)
+      expect(sent, name).toBe(before)
+      await undo()
+    }
+    // The key's limits narrowed while the body arrives: the limits now decide, not the ones read before.
+    const narrowed: Array<[string, () => unknown, () => unknown]> = [
+      ['path narrowed', () => services.keyBroker.update(owner, keyId, { destinations: { hosts: ['generativelanguage.googleapis.com'], pathPrefixes: ['/v1beta/files'], models: [] } }),
+        () => services.keyBroker.update(owner, keyId, { destinations: { hosts: ['generativelanguage.googleapis.com'], pathPrefixes: [], models: [] } })],
+      ['model narrowed', () => services.keyBroker.update(owner, keyId, { destinations: { hosts: ['generativelanguage.googleapis.com'], pathPrefixes: [], models: ['gemini-2.5-pro'] } }),
+        () => services.keyBroker.update(owner, keyId, { destinations: { hosts: ['generativelanguage.googleapis.com'], pathPrefixes: [], models: [] } })],
+      ['cap lowered', () => services.keyBroker.update(owner, keyId, { caps: { requestsPerMemberPerDay: 1 } }),
+        () => services.keyBroker.update(owner, keyId, { caps: { requestsPerMemberPerDay: null } })],
+      ['read only', () => services.keyBroker.setReadOnly(owner, 'gemini', { readOnly: true }),
+        () => services.keyBroker.setReadOnly(owner, 'gemini', { readOnly: false })],
+    ]
+    // One call reached the provider today, so a cap of one per member stops the next.
+    expect((await relayWith(tokenOf(alice), () => {})).status).toBe(200)
+    for (const [name, change, undo] of narrowed) {
+      const before = sent
+      const answer = await relayWith(tokenOf(alice), change)
+      expect([403, 429], name).toContain(answer.status)
       expect(sent, name).toBe(before)
       await undo()
     }

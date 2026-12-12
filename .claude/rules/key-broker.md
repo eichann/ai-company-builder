@@ -168,8 +168,9 @@ disable and delete still work). Audience departments must be the company's, peop
   `KEY_USERS_OWNER_ONLY`, `task-settings.ts` via `keyBroker.departmentGivesKeys`, as `READERS_OWNER_ONLY` for
   read-restricted places); taking people off stays theirs. Groups and invitations' 所属 are owner / admin already.
   **The relay decides again right before it forwards** (after the body and the key were read): `validate` again, the
-  same key id, the company not stopped — a member taken off, a token revoked, a key stopped or another key now theirs
-  meanwhile sends nothing. A streamed (non-JSON) body is checked before it starts, not during it.
+  same key id, the company not stopped, and the key's limits **as they are now** (`limits` in `broker-relay.ts`:
+  destinations and the same host, path prefixes, the plugin's connection, read-only, models, daily caps) — a member taken
+  off, a token revoked, a key stopped, another key now theirs, or limits narrowed meanwhile sends nothing. A streamed (non-JSON) body is checked before it starts, not during it.
   Test: `server/tests/integration/broker-access-changes.test.ts`, `admin/tests/key-broker.test.tsx` — mutation-checked.
   Ids are checked: departments and groups of the company only. An audience without `allDepartments` (K2 rows) is
   converted by `upgradeBrokerAudience` as before. `usableBy` (「今使える人」) lists step ①, `via` `person` / `everyone` /
