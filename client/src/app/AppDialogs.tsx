@@ -18,6 +18,7 @@ import { SyncNotification } from '../features/sync/components/SyncNotification'
 import type { useSkillsTab } from '../features/skills/hooks/useSkillsTab'
 import type { useSync } from '../features/sync/hooks/useSync'
 import type { DepartmentConfig } from '../types'
+import type { CompanyFeatures } from '../../../shared/core/features'
 
 // 探す ⌘K finds 「片づけたタブ」 by these words too.
 const PALETTE_ACTIONS: PaletteAction[] = [{ id: 'tidiedTabs', title: '片づけたタブ', words: ['タブ', '片づけ', '片付け', 'かたづけ', 'tab'] }, RECORDS_TABLE_PALETTE_ACTION, MANUAL_PALETTE_ACTION]
@@ -61,6 +62,8 @@ interface Props {
   onCloseSettings: () => void
   /** AI に任せること's 「今日のフォルダ」 row. */
   todayFolderSetting?: ReactNode
+  /** The company's 「使う機能」 (設定 → 使う記録 offers only what the company uses). */
+  features: CompanyFeatures
   /** 「タブを片づける」 (features/editor): 「片づけたタブ」, its ⌘K entry and the daily tidy's setting. */
   tidying: ReturnType<typeof useTabTidying>
   showBackupHistory: boolean
@@ -133,6 +136,7 @@ export function AppDialogs(props: Props) {
             key={settingsFocus?.at ?? 'settings'}
             onClose={onCloseSettings}
             {...(settingsFocus ? { initialTab: settingsFocus.tab ?? 'ownkeys', focusService: settingsFocus.service } : {})}
+            features={props.features}
             mineRows={<>{props.todayFolderSetting}<TidyTabsSetting on={props.tidying.dailyOn} onChange={props.tidying.setDailyTidy} /></>}
           />
         )}

@@ -50,6 +50,7 @@ import type { JobRepeatAskSetting } from './job-repeat-asks'
 import type { QueuedJobTurn } from './ai-turn-steps/job'
 import type { QueuedOutsideWork } from './ai-turn-steps/outside-work'
 import type { WorkSwitch, WorkSwitchesResult } from './work-switches'
+import type { RecordSwitch, RecordSwitchesResult, RecordSwitchValue } from './record-switches'
 import type { CanOpenResult, ViewersQuery, ViewersResult } from './viewers'
 import type { InviteSet, MeetingArrivalsResult, MeetingAutoReadResult, MeetingBundleQuestionResult, MeetingCardStateResult, MeetingInviteChoicesResult, MeetingInviteResult, MeetingPressResult, MinutesActionResult, MinutesNoticesResult, LinkBundleOptions } from './minutes-app'
 import type { MeetingAutoReadMode } from '../../shared/core/minutes'
@@ -697,6 +698,9 @@ export interface IpcInvokeChannels {
   'workSwitches:get': { args: [companyId: string]; result: WorkSwitchesResult }
   /** Turn one on / off (a switch the company does not allow cannot be turned on: `WORK_SWITCH_COMPANY_OFF`). */
   'workSwitches:set': { args: [companyId: string, which: WorkSwitch, on: boolean]; result: WorkSwitchesResult }
+  // 「使う記録」: the member's own record switches, with their session (an older server: `unsupported`).
+  'recordSwitches:get': { args: [companyId: string]; result: RecordSwitchesResult }
+  'recordSwitches:set': { args: [companyId: string, which: RecordSwitch, value: RecordSwitchValue]; result: RecordSwitchesResult }
   // 見られる人 for the lists: the phrase per record id / company path, with the member's session.
   'viewers:get': { args: [companyId: string, query: ViewersQuery]; result: ViewersResult }
   'viewers:canOpen': { args: [companyId: string, companyPath: string, userIds: string[]]; result: CanOpenResult }
@@ -1071,7 +1075,7 @@ export interface IpcInvokeChannels {
   /** 「AI に直してもらう」: exactly these words, with the press's mark made in とまり's conversation for them. */
   'tomari:reviewHandOff': { args: [companyId: string, document: string, words: string, markId: string]; result: TomariReviewResult }
   // The new 受け箱's 「決めること」 (notifications.md "The new 受け箱"): the company whose switch is on (null: off), and what main holds.
-  'inbox:decideWatch': { args: [companyId: string | null]; result: void }
+  'inbox:decideWatch': { args: [companyId: string | null, handed?: boolean]; result: void }
   'inbox:decide': { args: [companyId: string]; result: DecideState }
   /** 「AI が済ませたもの」 of the company whose switch is on, read now (`none` hides it). */
   'inbox:decideAiDone': { args: [companyId: string]; result: AiDoneState }
@@ -1450,6 +1454,9 @@ export interface ElectronAPI {
   // AI に任せること → 「受信を読む」「AI が自動で進める」.
   getWorkSwitches: Invoke<'workSwitches:get'>
   setWorkSwitch: Invoke<'workSwitches:set'>
+  // 「使う記録」.
+  getRecordSwitches: Invoke<'recordSwitches:get'>
+  setRecordSwitch: Invoke<'recordSwitches:set'>
   // 見られる人 for the lists.
   getViewers: Invoke<'viewers:get'>
   canMembersOpen: Invoke<'viewers:canOpen'>

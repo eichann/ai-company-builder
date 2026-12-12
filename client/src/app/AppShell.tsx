@@ -30,6 +30,7 @@ import { JOB_PROPOSAL_TAB_LOOK, JOB_PROPOSAL_VIEW, renderJobProposalTab, type Jo
 import { COMPANY_TAB_ID } from '../shared/lib/departments'
 import { TitleBar } from './TitleBar'
 import { FileTreePanel, type FileTreeControls } from '../features/files/components/FileTreePanel'
+import { useFilePlaces } from '../features/files/hooks/useFilePlaces'
 import { createEmptyFile } from '../features/files/api'
 import { useTodayFolder } from '../features/workspace/hooks/useTodayFolder'
 import { TodayFolderSetting } from '../features/settings/components/TodayFolderSetting'
@@ -124,6 +125,8 @@ import { useCompanySwitch } from '../features/company/hooks/useCompanySwitch'
 import { CompanySwitcher } from '../features/company/components/CompanySwitcher'
 import { DestinationFrame } from './frames/DestinationFrame'
 import { destinationLeftTabs } from './frames/destinationOrder'
+import { useRecordSwitches } from '../features/settings/hooks/useRecordSwitches'
+import { screenShows } from '../../shared/record-switches'
 import type { FrameParts } from './frames/frameParts'
 import { DESTINATION_LAYOUT_STORAGE, consultationListOpen, type ConsultationListChoice } from '../features/workspace/destinationLayout'
 import { Tray } from '@phosphor-icons/react'
@@ -182,6 +185,8 @@ export function AppShell({ inboxNewsSince }: AppShellProps = {}) {
   const [aiTurnItems, setAiTurnItems] = useState<AiTurnItemsView | null>(null)
   // 「あなたの番」 and the bell (features/notifications): main reads them with the session.
   const notices = useNotices(currentCompany?.id)
+  // 「使う記録」 (features/settings): the server's `show` per kind, handed to what shows each kind.
+  const recordSwitches = useRecordSwitches(currentCompany?.id)
   // やることの一覧 (features/tasks): read here for the tab's count and whether it shows.
   const taskList = useTaskList(currentCompany?.id)
   // The やること tab's dot: something of あなたの番 came that the member has not seen in the tab.
@@ -391,10 +396,17 @@ export function AppShell({ inboxNewsSince }: AppShellProps = {}) {
     [departments, myDepartmentIds],
   )
   const treeControls = useRef<FileTreeControls>(null)
+  // ファイル's 「よく使う場所」 (features/files/filePlaces.ts): the company's (the member's departments, worked out here each
+  // time; none without the shared folder) and the member's own; the chosen one narrows the tree.
+  const providedPlaces = useMemo(() => (sharedFolder ? departments.filter(d => d.folder && myDepartmentIds?.includes(d.id)).map(d => ({ path: d.folder, name: d.name })) : []),
+    [sharedFolder, departments, myDepartmentIds])
+  const filePlaces = useFilePlaces({ companyId: currentCompany?.id, rootPath: rootPath || '', provided: providedPlaces, fallback: effectiveDeptFolder,
+    notDownloaded: path => !isDownloaded(path.split('/')[0]), store: localStore() })
   const openToday = async () => {
     const made = await today.ensure()
     if ('error' in made) { sync.setSyncNotification({ type: 'error', message: made.error }); return }
     if (selectedDeptId !== made.department.id) handleSelectDept(made.department.id)
+    filePlaces.showing(made.folder)
     showLeftTab('files')
     // The tree shows the department after the next render.
     await new Promise(resolve => requestAnimationFrame(() => setTimeout(resolve, 0)))
@@ -417,6 +429,8 @@ export function AppShell({ inboxNewsSince }: AppShellProps = {}) {
     const top = inside.split('/')[0]
     const dept = departments.find(d => d.folder === top)
     if (dept && selectedDeptId !== dept.id) handleSelectDept(dept.id)
+    // Outside the place chosen in 「よく使う場所」: the tree shows everything, so the folder is found.
+    filePlaces.showing(inside)
     showLeftTab('files')
     await new Promise(resolve => requestAnimationFrame(() => setTimeout(resolve, 0)))
     await treeControls.current?.reveal(path)
@@ -513,7 +527,8 @@ export function AppShell({ inboxNewsSince }: AppShellProps = {}) {
   const bundleWord = deptBundleKind?.name ?? 'プロジェクト'
   // Meetings and received minutes (features/minutes): its banners, buttons and title bar rows.
   const meetings = useMinutesSlots({ companyId: currentCompany?.id, features, taskItems: taskList.data?.items ?? [], reloadTasks: taskList.reload, aiTurnItems,
-    tasksShown, bundleWord, linkBundle: linkMeetingBundle, openRecord: id => openTab(recordTabKey(id)), recordsOn: taskList.data?.available !== false, showMeetingTable: () => showRecordsTable('meeting') })
+    tasksShown, bundleWord, linkBundle: linkMeetingBundle, openRecord: id => openTab(recordTabKey(id)), recordsOn: taskList.data?.available !== false, showMeetingTable: () => showRecordsTable('meeting'),
+    shown: recordSwitches.shows('meetings') })
   // What the chat's runner starts by itself: every waiting kind that has a step (ai-turn-steps/registry.ts).
   const aiTurns = useMemo(
     () => aiTurnQueue({ minutes: meetings.aiTurnMinutes, tasks: taskList.data?.items ?? [], plugins: pluginTurns, jobs: jobTurns, outsideWorks: outsideWorkTurns, asked: meetings.askedMeetings }),
@@ -703,7 +718,11 @@ export function AppShell({ inboxNewsSince }: AppShellProps = {}) {
     onOpenRecord: id => { seenInInbox(id); openRecordFromInbox(id) }, activeRecordId,
     // What the AI does with outside notices, where members look (usability memo 67); 設定 → 定期の仕事 keeps the full list.
     belowList: () => currentCompany ? <Suspense fallback={null}><OutsideWorks key={currentCompany.id} companyId={currentCompany.id} inMotionOnly /></Suspense> : null,
+    tasksOff: !recordSwitches.shows('tasks'),
   })
+  // What the screen shows of each kind: やること is left out only once 決めること takes 頼まれごと.
+  const takesHanded = decide.takesHanded === true
+  const shows = useMemo(() => screenShows(recordSwitches.shows, takesHanded), [recordSwitches.shows, takesHanded])
   const inbox = useInboxSlot({
     shownElsewhere: decide.shownHere,
     // While the new 受け箱 is on, 受け箱 is its 「お知らせ」 and とまり's area sits above both of its tabs.
@@ -786,7 +805,8 @@ export function AppShell({ inboxNewsSince }: AppShellProps = {}) {
       render: () => (
         <FileTreePanel
           rootPath={rootPath || ''}
-          departmentFolder={effectiveDeptFolder}
+          departmentFolder={filePlaces.treeFolder}
+          places={filePlaces}
           selectedFilePath={activeFilePath}
           onSelectFile={openFileFromTree}
           onDoubleClickFile={handlePinFile}
@@ -821,7 +841,7 @@ export function AppShell({ inboxNewsSince }: AppShellProps = {}) {
           onConsult={consultAbout}
           onCompleted={recordEnded}
           askFolder={isCompanyWide ? null : (selectedDept?.folder ?? null)}
-          showCalendar={features.meetings}
+          showCalendar={meetings.calendarShown}
           meetingActions={meetings.taskListActions}
           onShowTable={() => showRecordsTable('task')}
           newInbox={decide.taskList}
@@ -835,7 +855,7 @@ export function AppShell({ inboxNewsSince }: AppShellProps = {}) {
       className: 'flex',
       visible: pressShown,
       render: () => currentCompany ? (
-        <CorePressPanel companyId={currentCompany.id} data={taskList.data} showCalendar={features.meetings}
+        <CorePressPanel companyId={currentCompany.id} data={taskList.data} showCalendar={meetings.calendarShown}
           onOpen={id => { const item = taskList.data?.items.find(i => i.id === id); if (item) openListItem(item); else openTab(recordTabKey(id)) }} />
       ) : null,
     }),
@@ -860,7 +880,7 @@ export function AppShell({ inboxNewsSince }: AppShellProps = {}) {
       mark: place.mark, render: place.render, companyWide: true, className: 'flex',
     })),
     ...plugins.tabs,
-  ])
+  ], shows)
   const shownLeft = leftPanels.find(p => p.id === resolveLeftPanel(selectedPlace, leftPanels))
   const chatFull = shownLeft?.kind === 'chat'
   middleHidden.current = shownLeft?.kind === 'wide' || chatFull
@@ -933,7 +953,8 @@ export function AppShell({ inboxNewsSince }: AppShellProps = {}) {
       departments={departments}
       isLoading={isLoadingDepartments}
       selectedId={selectedDeptId}
-      onSelect={handleSelectDept}
+      // A department chosen there shows it whole: the tree leaves 「よく使う場所」 for ［すべて］.
+      onSelect={id => { filePlaces.choose(null); handleSelectDept(id) }}
       unsyncedFolders={unsyncedFolders}
       showNotDownloadedNote={isCompanyWide && sparseCheckout.enabled && !!unsyncedFolders && unsyncedFolders.size > 0}
       onOpenSettings={() => setShowSettings(true)}
@@ -1066,6 +1087,7 @@ export function AppShell({ inboxNewsSince }: AppShellProps = {}) {
         onOpenConsultation={openConsultation}
         tidying={tidying}
         showSettings={showSettings}
+        features={features}
         settingsFocus={settingsFocus}
         onCloseSettings={() => { setShowSettings(false); setSettingsFocus(null); sparseCheckout.refresh() }}
         todayFolderSetting={<TodayFolderSetting choices={today.choices} chosenId={today.chosenId} onChoose={today.choose}

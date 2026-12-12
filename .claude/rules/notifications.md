@@ -660,7 +660,9 @@ one piece.
 - **The switch** (`newInboxSwitch.ts`): per company, **on this PC only** (localStorage `newInbox:<company id>`: `off` = the
   member chose 使わない; nothing saved, anything else or unreadable storage = on — **on by default**, owner 2026-12-04; a 使わない
   saved before that was a removed key, so it reads as on again), one item in あなたの丸 → 「表示・言語」 「新しい受け箱 使う／使わない」,
-  Off: today's screens exactly. Nothing goes to the server.
+  Off: today's screens exactly. Nothing goes to the server. **A member who turned やること off (「使う記録」) always has the new
+  受け箱** (`useDecideSlot` `tasksOff`, 12/11: no way back then): the menu item goes, and 決めること asks `?include=handed`, its
+  頼まれごと rows saying 「頼まれています」 and their 期限 (`tasks-ui.md` "Each member's 「使う記録」 on the screen").
 - **On** = the switch and a server that has 決めること for the member (`DecideSlot.on`). Then 受け箱's
   place (its mark: 決めること's count) draws `components/DecideInbox.tsx`, two tabs:
   - **「決めること」**: the server's `GET /me/decide` (`decide-list.md`), one line a row — the kind's icon (⑦ stopped: red),

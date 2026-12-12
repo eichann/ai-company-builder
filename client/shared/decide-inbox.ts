@@ -29,6 +29,20 @@ export type DecideState =
 
 export const DECIDE_NONE: DecideState = { status: 'none' }
 
+/**
+ * 頼まれごと have a place in 決めること now: it answered the question (`?include=handed`). Without that answer (an older
+ * server, nothing read yet) a member who turned やること off still sees the list: nothing asked of them is missed.
+ */
+export const decideTakesHanded = (s: DecideState): boolean => s.status === 'ready' && s.answer.handed !== undefined
+
+/** 「12/15まで」 from a due (`YYYY-MM-DD` or `YYYY-MM-DDTHH:MM`): what a 頼まれごと row says of its 期限. */
+export function dueWords(due: string | null): string | null {
+  const m = due ? /^(\d{4})-(\d{2})-(\d{2})(?:T(\d{2}):(\d{2}))?/.exec(due) : null
+  if (!m) return null
+  const day = `${Number(m[2])}/${Number(m[3])}`
+  return m[4] ? `${day} ${Number(m[4])}:${m[5]}まで` : `${day}まで`
+}
+
 /** Today's 受け箱 stands in for the new one: the server has no 決めること, or none for this member here. */
 export const fallsBackToToday = (s: DecideState): boolean => s.status === 'off' || s.status === 'unsupported'
 
@@ -67,7 +81,13 @@ export function decideAnswerOf(data: unknown): DecideListAnswer | null {
   if (!x || typeof x !== 'object' || typeof x.available !== 'boolean' || !Array.isArray(x.items) || typeof x.total !== 'number' || typeof x.checkedAt !== 'string') return null
   const items = x.items.slice(0, DECIDE_MAX).map(itemOf).filter((i): i is DecideItemView => i !== null)
   const coverage = Array.isArray(x.coverage) && x.coverage.includes('items_cap') ? ['items_cap' as const] : []
-  return { available: x.available, items, total: Math.max(items.length, Math.floor(x.total)), coverage, checkedAt: x.checkedAt.slice(0, 40) }
+  // `handed` only from a server that knows the question (`?include=handed`): its absence says 頼まれごと are not here.
+  const handed = x.handed as { total?: unknown } | undefined
+  const handedTotal = handed && typeof handed === 'object' && typeof handed.total === 'number' && handed.total >= 0 ? Math.floor(handed.total) : null
+  return {
+    available: x.available, items, total: Math.max(items.length, Math.floor(x.total)), coverage, checkedAt: x.checkedAt.slice(0, 40),
+    ...(handedTotal !== null ? { handed: { total: handedTotal } } : {}),
+  }
 }
 
 /** What one read gave (null: no answer at all — off line, no session, a time-out). */
@@ -134,7 +154,7 @@ export function decideLine(i: DecideItemView): string {
     switch (i.kind) {
       case 'reply_needed': return '返事が要ります'
       case 'unsorted': return i.detail === 'department' ? '部署あての連絡です。まだだれも引き受けていません' : '仕分けできませんでした。確かめてください'
-      case 'asked': return i.detail === 'review' ? '確かめてください' : '引き受けるか決めてください'
+      case 'asked': return i.detail === 'review' ? '確かめてください' : i.detail === 'handed' ? '頼まれています' : '引き受けるか決めてください'
       case 'approval': return i.detail === 'sent_back' ? '差し戻されました' : '承認のお願いです'
       case 'minutes_proposals': return '議事録の宿題の案があります'
       case 'came_back': return i.back ? COME_BACK_WORDS[i.back] : ''

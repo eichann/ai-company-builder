@@ -90,6 +90,7 @@ import { registerJobsIpc } from './features/jobs/ipc'
 import { registerJobProposalsIpc } from './features/jobs/proposals'
 import { createJobRepeatAsks, registerJobRepeatAsksIpc } from './features/jobs/repeat-asks'
 import { registerWorkSwitchesIpc } from './features/work-switches/ipc'
+import { registerRecordSwitchesIpc } from './features/record-switches/ipc'
 import { registerViewersIpc } from './features/viewers/ipc'
 import { createMinutesChecker } from './features/minutes/checker'
 import { registerMinutesIpc } from './features/minutes/ipc'
@@ -659,6 +660,7 @@ registerJobsIpc(ipc, {
 })
 // AI に任せること → 「受信を読む」「AI が自動で進める」 (features/work-switches): the member's own, with the session.
 // 「気づき」 as the server answers it here: turned on → read now; off → nothing more is read (features/insights).
+registerRecordSwitchesIpc(ipc, { baseUrl: getServerApiUrl, cookies: session.cookies })
 registerWorkSwitchesIpc(ipc, { baseUrl: getServerApiUrl, cookies: session.cookies, onSwitches: (companyId, switches) => insights.memberSwitch(companyId, switches.insights?.on) })
 // 見られる人 for the lists (features/viewers): with the session.
 registerViewersIpc(ipc, { baseUrl: getServerApiUrl, cookies: session.cookies })

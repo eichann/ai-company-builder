@@ -4,7 +4,7 @@
 // a come-back this app does not know is never drawn; a contact id the server did not give never opens a card.
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { aiDoneStateOf, AI_DONE_NONE, decideAnswerOf, decideOpenOf, decideRecordIds, fallsBackToToday, nextDecideState, rowMarksOf, DECIDE_NONE, type DecideState } from '../shared/decide-inbox'
+import { aiDoneStateOf, AI_DONE_NONE, decideAnswerOf, decideLine, decideOpenOf, decideRecordIds, decideTakesHanded, dueWords, fallsBackToToday, nextDecideState, rowMarksOf, DECIDE_NONE, type DecideState } from '../shared/decide-inbox'
 
 const item = (over: Record<string, unknown>) => ({ key: 'record:task-aaa111', kind: 'came_back', back: 'draft_ready', recordId: 'task-aaa111', recordType: 'task', title: '見積を作る', at: '2026-12-02T01:00:00.000Z', due: null, returnKey: 'v:7', ...over })
 const answer = (items: unknown[], over: Record<string, unknown> = {}) => ({ available: true, items, total: items.length, coverage: [], checkedAt: '2026-12-02T01:00:00.000Z', ...over })
@@ -110,4 +110,18 @@ test('「AI が済ませたもの」: shown only from a 200 answer; a server wit
     ['interaction-aaa111', 'set_aside', 'take_up'], ['interaction-bbb222', 'no_reply', null], ['interaction-eee555', 'no_reply', 'needs_reply'],
   ])
   assert.equal(s.answer.total, 6)
+})
+
+test('頼まれごと: `handed` is kept only when the server answered it; an older answer never says 決めること takes them', () => {
+  const handed = item({ kind: 'asked', back: undefined, detail: 'handed', due: '2026-12-15T17:00' })
+  const withHanded = nextDecideState(DECIDE_NONE, ok(answer([handed], { handed: { total: 1 } })), NOW)
+  assert.equal(decideTakesHanded(withHanded), true)
+  assert.equal(decideTakesHanded(nextDecideState(DECIDE_NONE, ok(answer([item({})])), NOW)), false)
+  assert.equal(decideTakesHanded(nextDecideState(DECIDE_NONE, ok(answer([], { handed: { total: 'many' } })), NOW)), false)
+  assert.equal(decideTakesHanded(DECIDE_NONE), false)
+  const row = withHanded.status === 'ready' ? withHanded.answer.items[0] : null
+  assert.equal(row && decideLine(row), '頼まれています')
+  assert.equal(dueWords(row?.due ?? null), '12/15 17:00まで')
+  assert.equal(dueWords('2026-12-03'), '12/3まで')
+  assert.equal(dueWords(null), null)
 })

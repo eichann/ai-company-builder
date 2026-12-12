@@ -23,6 +23,8 @@ import { NewFolderDialog } from './NewFolderDialog'
 import { FileTreeHeader, PrivateFolderBanner } from './FileTreeHeader'
 import { TreeRow, type ReviewBadge, type RowActions } from './TreeRow'
 import { TooLargeFileHelp } from './TooLargeFileHelp'
+import { FilePlacesPicker } from './FilePlacesPicker'
+import type { FilePlaces } from '../hooks/useFilePlaces'
 
 interface FileTreePanelProps {
   rootPath: string
@@ -46,6 +48,8 @@ interface FileTreePanelProps {
   onOpenToday?: () => void
   /** What the screen may ask of the tree: show a folder (its parents opened, it selected). */
   controls?: Ref<FileTreeControls>
+  /** 「よく使う場所」 (useFilePlaces): its pull-down above the tree and a folder's right-click 「よく使う場所に足す／から外す」. */
+  places?: FilePlaces
 }
 
 export interface FileTreeControls {
@@ -67,6 +71,7 @@ export function FileTreePanel({
   extraMenuItems,
   onOpenToday,
   controls,
+  places,
 }: FileTreePanelProps) {
   const { t } = useTranslation()
   const { isReadOnly } = useWriteAccess()
@@ -195,6 +200,7 @@ export function FileTreePanel({
 
   return (
     <div className="h-full flex flex-col bg-gray-50 dark:bg-zinc-900/50 border-r border-gray-200 dark:border-zinc-800/50 relative">
+      {places && <FilePlacesPicker places={places} />}
       <FileTreeHeader
         readOnly={!!departmentPath && isReadOnly(departmentPath)}
         showDotFiles={showDotFiles}
@@ -269,7 +275,7 @@ export function FileTreePanel({
               download: entry => { void notDownloaded.downloadFolder(entry) },
               closeContextMenu: menu.close,
               linkToTask: onLinkToTask ? entry => onLinkToTask(entry.path) : undefined,
-              extraItems: extraMenuItems,
+              extraItems: places ? entry => [...places.menuItems(entry, p => !!privateFolders.privateOf(p)), ...(extraMenuItems?.(entry) ?? [])] : extraMenuItems,
             },
             t,
           )}

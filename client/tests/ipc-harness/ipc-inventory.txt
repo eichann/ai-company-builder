@@ -292,6 +292,8 @@ contract.invoke privateFolders:members
 contract.invoke privateFolders:mine
 contract.invoke privateFolders:reservedPathRefusal
 contract.invoke privateFolders:setMembers
+contract.invoke recordSwitches:get
+contract.invoke recordSwitches:set
 contract.invoke recordViews:card
 contract.invoke recordViews:find
 contract.invoke recordViews:findHome
@@ -642,6 +644,7 @@ contract.type ElectronAPI.getPrivateFolderCreateContext = getPrivateFolderCreate
 contract.type ElectronAPI.getPrivateFolderMembers = getPrivateFolderMembers: Invoke<'privateFolders:members'>
 contract.type ElectronAPI.getRecordCard = getRecordCard: Invoke<'recordViews:card'>
 contract.type ElectronAPI.getRecordLineage = getRecordLineage: Invoke<'recordViews:lineage'>
+contract.type ElectronAPI.getRecordSwitches = getRecordSwitches: Invoke<'recordSwitches:get'>
 contract.type ElectronAPI.getRecordThread = getRecordThread: Invoke<'threads:get'>
 contract.type ElectronAPI.getRecordsForFile = getRecordsForFile: Invoke<'recordViews:forFile'>
 contract.type ElectronAPI.getRecordsTablePage = getRecordsTablePage: Invoke<'recordsTable:page'>
@@ -837,6 +840,7 @@ contract.type ElectronAPI.setMeetingAutoSeries = setMeetingAutoSeries: Invoke<'m
 contract.type ElectronAPI.setNotificationSetting = setNotificationSetting: Invoke<'notifications:setSetting'>
 contract.type ElectronAPI.setPermissionMode = setPermissionMode: Invoke<'config:setPermissionMode'>
 contract.type ElectronAPI.setPrivateFolderMembers = setPrivateFolderMembers: Invoke<'privateFolders:setMembers'>
+contract.type ElectronAPI.setRecordSwitch = setRecordSwitch: Invoke<'recordSwitches:set'>
 contract.type ElectronAPI.setServerUrl = setServerUrl: Invoke<'config:setServerUrl'>
 contract.type ElectronAPI.setSlackFeature = setSlackFeature: Invoke<'slack:setFeature'>
 contract.type ElectronAPI.setTomariMemoLine = setTomariMemoLine: Invoke<'tomari:setMemoLine'>
@@ -1209,7 +1213,7 @@ contract.type IpcInvokeChannels.'inbox:contact' = 'inbox:contact': { args: [comp
 contract.type IpcInvokeChannels.'inbox:contactArchived' = 'inbox:contactArchived': { args: [companyId: string, interactionId: string, afterVersion: number]; result: ContactArchivedResult }
 contract.type IpcInvokeChannels.'inbox:decide' = 'inbox:decide': { args: [companyId: string]; result: DecideState }
 contract.type IpcInvokeChannels.'inbox:decideAiDone' = 'inbox:decideAiDone': { args: [companyId: string]; result: AiDoneState }
-contract.type IpcInvokeChannels.'inbox:decideWatch' = 'inbox:decideWatch': { args: [companyId: string | null]; result: void }
+contract.type IpcInvokeChannels.'inbox:decideWatch' = 'inbox:decideWatch': { args: [companyId: string | null, handed?: boolean]; result: void }
 contract.type IpcInvokeChannels.'inbox:finishContact' = 'inbox:finishContact': { args: [companyId: string, interactionId: string, input: ContactFinishRequest]; result: ContactFinishAnswer }
 contract.type IpcInvokeChannels.'inbox:needsReply' = 'inbox:needsReply': { args: [companyId: string, recordId: string, expectedVersion: number]; result: NeedsReplyAnswer }
 contract.type IpcInvokeChannels.'inbox:undoContact' = 'inbox:undoContact': { args: [companyId: string, interactionId: string, input: ContactUndoRequest]; result: ContactUndoAnswer }
@@ -1290,6 +1294,8 @@ contract.type IpcInvokeChannels.'privateFolders:members' = 'privateFolders:membe
 contract.type IpcInvokeChannels.'privateFolders:mine' = 'privateFolders:mine': { args: [companyId: string]; result: { success: true; folders: MyPrivateFolder[] } | PrivateFoldersFailure }
 contract.type IpcInvokeChannels.'privateFolders:reservedPathRefusal' = 'privateFolders:reservedPathRefusal': { args: [targetPath: string]; result: string | null }
 contract.type IpcInvokeChannels.'privateFolders:setMembers' = 'privateFolders:setMembers': { args: [companyId: string, scopeId: string, input: SetPrivateFolderMembersRequest]; result: PrivateFolderMembersResult }
+contract.type IpcInvokeChannels.'recordSwitches:get' = 'recordSwitches:get': { args: [companyId: string]; result: RecordSwitchesResult }
+contract.type IpcInvokeChannels.'recordSwitches:set' = 'recordSwitches:set': { args: [companyId: string, which: RecordSwitch, value: RecordSwitchValue]; result: RecordSwitchesResult }
 contract.type IpcInvokeChannels.'recordViews:card' = 'recordViews:card': { args: [companyId: string, recordId: string]; result: RecordCardResult }
 contract.type IpcInvokeChannels.'recordViews:find' = 'recordViews:find': { args: [companyId: string, text: string, today: string]; result: FindResult }
 contract.type IpcInvokeChannels.'recordViews:findHome' = 'recordViews:findHome': { args: [companyId: string, today: string, from: string, to: string]; result: FindHomeResult }
@@ -1657,7 +1663,7 @@ main.handle inbox:contact @ features/inbox/contact-ipc.ts (companyId, id)
 main.handle inbox:contactArchived @ features/inbox/contact-ipc.ts (companyId, interactionId, afterVersion)
 main.handle inbox:decide @ features/inbox/decide-ipc.ts (companyId)
 main.handle inbox:decideAiDone @ features/inbox/decide-ipc.ts (companyId)
-main.handle inbox:decideWatch @ features/inbox/decide-ipc.ts (companyId)
+main.handle inbox:decideWatch @ features/inbox/decide-ipc.ts (companyId, handed)
 main.handle inbox:finishContact @ features/inbox/contact-ipc.ts (companyId, interactionId, input)
 main.handle inbox:needsReply @ features/inbox/contact-ipc.ts (companyId, interactionId, expectedVersion)
 main.handle inbox:undoContact @ features/inbox/contact-ipc.ts (companyId, interactionId, input)
@@ -1738,6 +1744,8 @@ main.handle privateFolders:members @ features/private-folders/ipc.ts (companyId:
 main.handle privateFolders:mine @ features/private-folders/ipc.ts (companyId: string)
 main.handle privateFolders:reservedPathRefusal @ features/private-folders/ipc.ts (targetPath: string)
 main.handle privateFolders:setMembers @ features/private-folders/ipc.ts (companyId: string, scopeId: string, input: SetPrivateFolderMembersRequest)
+main.handle recordSwitches:get @ features/record-switches/ipc.ts (companyId)
+main.handle recordSwitches:set @ features/record-switches/ipc.ts (companyId, which, value)
 main.handle recordViews:card @ features/record-views/ipc.ts (companyId, recordId)
 main.handle recordViews:find @ features/record-views/ipc.ts (companyId, text, today)
 main.handle recordViews:findHome @ features/record-views/ipc.ts (companyId, today, from, to)
@@ -2169,6 +2177,8 @@ preload getRecordCard -> invoke recordViews:card($0, $1)
 preload getRecordCard : (companyId: string, recordId: string) => Promise<RecordCardResult>
 preload getRecordLineage -> invoke recordViews:lineage($0, $1)
 preload getRecordLineage : (companyId: string, recordId: string) => Promise<RecordLineage>
+preload getRecordSwitches -> invoke recordSwitches:get($0)
+preload getRecordSwitches : (companyId: string) => Promise<RecordSwitchesResult>
 preload getRecordThread -> invoke threads:get($0, $1)
 preload getRecordThread : (companyId: string, recordId: string) => Promise<RecordThreadResult>
 preload getRecordsForFile -> invoke recordViews:forFile($0, $1)
@@ -2550,7 +2560,7 @@ preload setGoogleRelay : (companyId: string, on: boolean, service?: "sheets" | "
 preload setJobRepeatAsk -> invoke jobRepeatAsks:set($0, $1)
 preload setJobRepeatAsk : (companyId: string, on: boolean) => Promise<JobRepeatAskSetting>
 preload setMeetingAutoRead -> invoke minutes:setAutoRead($0, $1)
-preload setMeetingAutoRead : (companyId: string, mode: "outside" | "all" | "off") => Promise<MeetingAutoReadResult>
+preload setMeetingAutoRead : (companyId: string, mode: "off" | "outside" | "all") => Promise<MeetingAutoReadResult>
 preload setMeetingAutoSeries -> invoke minutes:autoSeries($0, $1, $2)
 preload setMeetingAutoSeries : (companyId: string, meetingId: string, auto: boolean | null) => Promise<MinutesActionResult>
 preload setNotificationSetting -> invoke notifications:setSetting($0, $1, $2)
@@ -2559,6 +2569,8 @@ preload setPermissionMode -> invoke config:setPermissionMode($0)
 preload setPermissionMode : (mode: "auto" | "default" | "bypassPermissions") => Promise<boolean>
 preload setPrivateFolderMembers -> invoke privateFolders:setMembers($0, $1, $2)
 preload setPrivateFolderMembers : (companyId: string, scopeId: string, input: SetPrivateFolderMembersRequest) => Promise<PrivateFolderMembersResult>
+preload setRecordSwitch -> invoke recordSwitches:set($0, $1, $2)
+preload setRecordSwitch : (companyId: string, which: "tasks" | "meetings" | "messages" | "replyRequests" | "decisions" | "projects", value: RecordSwitchValue) => Promise<RecordSwitchesResult>
 preload setServerUrl -> invoke config:setServerUrl($0)
 preload setServerUrl : (url: string) => Promise<boolean>
 preload setSlackFeature -> invoke slack:setFeature($0, $1, $2)
@@ -2671,8 +2683,8 @@ preload voiceInput.stop -> invoke voice:stop($0)
 preload voiceInput.stop : (requestId: string) => Promise<void>
 preload watchCompany -> invoke fs:watch($0)
 preload watchCompany : (rootPath: string) => Promise<SimpleResult>
-preload watchDecide -> invoke inbox:decideWatch($0)
-preload watchDecide : (companyId: string | null) => Promise<void>
+preload watchDecide -> invoke inbox:decideWatch($0, $1)
+preload watchDecide : (companyId: string | null, handed?: boolean | undefined) => Promise<void>
 preload watchMinutes -> invoke minutes:watch($0)
 preload watchMinutes : (companyId: string | null) => Promise<void>
 preload watchNotifications -> invoke notifications:watch($0)

@@ -1,0 +1,36 @@
+import { test } from 'node:test'
+import assert from 'node:assert/strict'
+import { addPlace, choiceToShow, dropPlace, parseSavedPlaces, placeRows, shownPlace, NO_SAVED_PLACES, type PlaceFacts, type SavedPlaces } from './filePlaces'
+
+const facts = (over: Partial<PlaceFacts> = {}): PlaceFacts => ({ provided: [{ path: '営業部', name: '営業部' }], exists: () => true, readsPrivate: () => true, ...over })
+
+test('the company\'s places are worked out each time: a move to another department follows; only what the member added or hid is kept', () => {
+  const saved = addPlace(NO_SAVED_PLACES, { path: '総務/規程' })
+  assert.deepEqual(Object.keys(saved).sort(), ['added', 'chosen', 'hidden'])
+  assert.deepEqual(placeRows(saved, facts()).map(r => r.path), ['営業部', '総務/規程'])
+  assert.deepEqual(placeRows(saved, facts({ provided: [{ path: '開発部', name: '開発部' }] })).map(r => r.path), ['開発部', '総務/規程'])
+})
+
+test('a hidden company place stays hidden, even after it is provided again; choosing a place that goes brings back ［すべて］', () => {
+  let saved: SavedPlaces = { ...NO_SAVED_PLACES, chosen: '営業部' }
+  saved = dropPlace(saved, { kind: 'company', path: '営業部' })
+  assert.equal(saved.chosen, null)
+  assert.deepEqual(placeRows(saved, facts()), [])
+  saved = { ...addPlace(saved, { path: '総務' }), chosen: '総務' }
+  assert.equal(dropPlace(saved, { kind: 'mine', path: '総務' }).chosen, null)
+})
+
+test('a favourite not found says so (never another place); one in a private folder no longer read shows no name', () => {
+  const saved = { ...addPlace(addPlace(NO_SAVED_PLACES, { path: '旧/資料' }), { path: '役員会/議事録', private: true as const }), chosen: '役員会/議事録' }
+  const rows = placeRows(saved, facts({ exists: p => p !== '旧/資料', readsPrivate: () => false }))
+  assert.deepEqual(rows[1], { kind: 'mine', path: '旧/資料', name: '資料', missing: true })
+  assert.deepEqual(rows[2], { kind: 'unreadable', path: '役員会/議事録' })
+  assert.equal(shownPlace(saved, rows), null, 'the tree never narrows to a place the member does not read')
+})
+
+test('opening something outside the chosen place shows everything; a damaged keep is nothing kept', () => {
+  assert.equal(choiceToShow('営業部', '営業部/2026-12-12'), '営業部')
+  assert.equal(choiceToShow('営業部', '営業部2/x'), null)
+  assert.deepEqual(parseSavedPlaces('{"added":[{"path":"../etc"},{"path":"a/b"}],"hidden":[1],"chosen":"/"}'), { added: [{ path: 'a/b' }], hidden: [], chosen: null })
+  assert.deepEqual(parseSavedPlaces('not json'), NO_SAVED_PLACES)
+})

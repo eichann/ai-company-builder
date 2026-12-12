@@ -8,12 +8,12 @@ export type DecideReads = ElectronPort<'watchDecide' | 'getDecideState' | 'onDec
 
 /**
  * The switch is on for this company: main reads it now and on its moments, and `listener` hears when it may have changed
- * (also once at the start). Unsubscribing tells main the switch is off (it forgets what it read).
+ * (also once at the start). `handed`: 頼まれごと too (`?include=handed`, the member turned やること off). Unsubscribing tells main the switch is off (it forgets what it read).
  */
-export function subscribeDecide(companyId: string, listener: () => void, reads: DecideReads = window.electronAPI): () => void {
+export function subscribeDecide(companyId: string, listener: () => void, handed = false, reads: DecideReads = window.electronAPI): () => void {
   let active = true
   const stop = reads.onDecideChanged(change => { if (active && change.companyId === companyId) listener() })
-  void Promise.resolve(reads.watchDecide(companyId)).catch(() => {}).then(() => { if (active) listener() })
+  void Promise.resolve(reads.watchDecide(companyId, handed)).catch(() => {}).then(() => { if (active) listener() })
   return () => {
     active = false
     stop?.()
