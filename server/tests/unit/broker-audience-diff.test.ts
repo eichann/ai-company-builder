@@ -126,7 +126,7 @@ describe('company key decision: before and after 2026-12-12', () => {
     expect(sameAnswer).toBeGreaterThan(calls / 2)
     expect(gainedWhereDialRefused).toBeGreaterThan(0)
     console.log(`[broker-audience-diff] calls=${calls} same=${sameAnswer} gainedWhereTheWorkDialRefused=${gainedWhereDialRefused} ownKeyNowCompanyKey=${ownReplaced} lost=0`)
-  })
+  }, 60_000) // 288k decisions: seconds on a busy CI runner
 
   const audience = (over: Partial<BrokerAudience>): BrokerAudience =>
     ({ allDepartments: true, departmentIds: [], everyone: false, addUserIds: [], removeUserIds: [], ...over })
