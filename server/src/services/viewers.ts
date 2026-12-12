@@ -32,7 +32,7 @@ import type { CompanyDataSource } from '../ports/company-data'
 import type { MembershipRepository } from '../ports/memberships'
 import type { Member } from './access'
 import { ok, refuse, type Outcome } from './outcome'
-import { recordReader, type RecordReader, type ConcernedReading } from './record-access'
+import { CONCERNED_TYPES, recordReader, type RecordReader, type ConcernedReading } from './record-access'
 import { currentTypes } from './record-index'
 
 export interface ViewersDeps {
@@ -159,7 +159,9 @@ export function createViewersService(deps: ViewersDeps) {
         // Members-only (records.md "Members-only records"): its own list decides, never the place —
         // before the per-place cache, which would hand one record's readers to another.
         // One with an audience (records.md "Audiences") likewise: its readers are the place's and the audience's.
-        if (row.members !== null || row.audience !== null) {
+        // A record of a concerned type (an approval request, an outbound draft: record-access.ts `CONCERNED_TYPES`) too —
+        // read by its people, not its place — so a mixed batch never labels it with a task's readers or the other way.
+        if (row.members !== null || row.audience !== null || CONCERNED_TYPES.has(row.type)) {
           out.records[row.id] = viewersLabel({
             viewerId: member.userId, readers: readers.filter(r => r.reader.record(row)).map(r => r.userId), ownerOnly: false,
             companyMembers: members.length, privateFolder: null, department: null, fullAccess, nameOf,

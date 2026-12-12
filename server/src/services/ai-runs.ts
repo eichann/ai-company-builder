@@ -148,7 +148,7 @@ export function createAiRunService(deps: AiRunDeps) {
 
   function view(r: AiRunRepository, run: AiRunRow, viewer?: Member): AiRunView {
     const operations = r.operations(run.id)
-    // Shown to its member (list, get): each operation's target only while they read it now (review #11).
+    // Shown to its member (every route of theirs): each operation's target only while they read it now (review #11).
     const reads = viewer ? readsNow(viewer) : null
     return {
       // `recordId` is the contract's (released apps match on it): a record run's id, nothing for another kind.
@@ -215,6 +215,9 @@ export function createAiRunService(deps: AiRunDeps) {
       const hidden = subjects.hides ? subjects.hides(member, liveRun(run)) : companyData.forCompany(member.companyId).jobs.isHiddenOccurrence(run.subject.id)
       if (hidden) return refuse('not-found', RUN_NOT_FOUND.error, { code: RUN_NOT_FOUND.code })
     }
+    // A record's run whose record the member no longer reads is a missing run on every route of theirs — get, renew,
+    // finish, retry, reconcile, token binding — not only the reading ones (review #11; Codex round 1 on #1203).
+    if (!shownTo(member, run)) return refuse('not-found', RUN_NOT_FOUND.error, { code: RUN_NOT_FOUND.code })
     return { r, run }
   }
 
@@ -330,21 +333,21 @@ export function createAiRunService(deps: AiRunDeps) {
         r.insert(run)
         event(r, run, { event: 'claimed', code: null }, at)
         taken(run)
-        return ok({ run: view(r, run), created: true })
+        return ok({ run: view(r, run, member), created: true })
       }
       const live = open.state === 'running' && open.claimExpiresAt !== null && Date.parse(open.claimExpiresAt) > nowMs
-      if (live && open.deviceId !== deviceId) return refuse('conflict', RUN_CLAIMED.error, { code: RUN_CLAIMED.code, run: view(r, open) })
-      if (open.state === 'waiting_reconcile') return refuse('conflict', RUN_NEEDS_RECONCILE.error, { code: RUN_NEEDS_RECONCILE.code, run: view(r, open) })
+      if (live && open.deviceId !== deviceId) return refuse('conflict', RUN_CLAIMED.error, { code: RUN_CLAIMED.code, run: view(r, open, member) })
+      if (open.state === 'waiting_reconcile') return refuse('conflict', RUN_NEEDS_RECONCILE.error, { code: RUN_NEEDS_RECONCILE.code, run: view(r, open, member) })
       if (open.state === 'waiting_setup' || open.state === 'waiting_person'
         || (open.state === 'retry_later' && open.retryAt !== null && Date.parse(open.retryAt) > nowMs)) {
-        return refuse('conflict', RUN_WAITING.error, { code: RUN_WAITING.code, run: view(r, open) })
+        return refuse('conflict', RUN_WAITING.error, { code: RUN_WAITING.code, run: view(r, open, member) })
       }
       // Taking it over: whatever the previous holder had in flight is unknown, and blocks resuming.
       inFlightToUnknown(r, open, at)
       if (unsettled(r.operations(open.id)).length > 0) {
         const waiting: AiRunRow = { ...open, state: 'waiting_reconcile', deviceId: null, claimExpiresAt: null, failureClass: 'unknown-result', failureCode: 'RESULT_UNKNOWN', updatedAt: at }
         if (save(r, open, waiting)) event(r, waiting, { event: 'claimed', code: 'RESULT_UNKNOWN' }, at)
-        return refuse('conflict', RUN_NEEDS_RECONCILE.error, { code: RUN_NEEDS_RECONCILE.code, run: view(r, waiting) })
+        return refuse('conflict', RUN_NEEDS_RECONCILE.error, { code: RUN_NEEDS_RECONCILE.code, run: view(r, waiting, member) })
       }
       const run: AiRunRow = {
         ...open, userId: member.userId, state: 'running', generation: open.generation + 1, deviceId, conversationId,
@@ -353,7 +356,7 @@ export function createAiRunService(deps: AiRunDeps) {
       if (!save(r, open, run)) return refuse('conflict', RUN_CLAIMED.error, { code: RUN_CLAIMED.code })
       event(r, run, { event: 'claimed', code: null }, at)
       taken(run)
-      return ok({ run: view(r, run), created: false })
+      return ok({ run: view(r, run, member), created: false })
     }))
   }
 
@@ -367,7 +370,7 @@ export function createAiRunService(deps: AiRunDeps) {
   }
 
   /** A person says whether an operation of unknown result happened; with nothing unknown left, a run waiting for it is `open` (`mayGoOn`). */
-  function reconcileRun(companyId: string, r: AiRunRepository, run: AiRunRow, key: string, done: boolean, byUserId: string): Outcome<{ run: AiRunView }> {
+  function reconcileRun(companyId: string, r: AiRunRepository, run: AiRunRow, key: string, done: boolean, byUserId: string, viewer?: Member): Outcome<{ run: AiRunView }> {
     const op = OPERATION_KEY_RE.test(key) ? r.operation(run.id, key) : null
     if (!op) return refuse('not-found', '操作が見つかりません', { code: 'OPERATION_NOT_FOUND' })
     const at = clock.now()
@@ -381,7 +384,7 @@ export function createAiRunService(deps: AiRunDeps) {
         if (save(r, run, next)) current = next
       }
       event(r, current, { event: 'reconciled', code: done ? 'DONE' : 'NOT_DONE' }, at)
-      return ok({ run: view(r, current) })
+      return ok({ run: view(r, current, viewer) })
     })
   }
 
@@ -464,7 +467,7 @@ export function createAiRunService(deps: AiRunDeps) {
       const at = clock.nowMs()
       const next: AiRunRow = { ...run, claimExpiresAt: nowIso(at + AI_RUN_CLAIM_TTL_MS), updatedAt: nowIso(at) }
       if (!save(r, run, next)) return refuse('conflict', RUN_SUPERSEDED.error, { code: RUN_SUPERSEDED.code })
-      return ok({ run: view(r, next) })
+      return ok({ run: view(r, next, member) })
     },
 
     /** POST …/ai-runs/:runId/finish — done, or failed with a class that decides where it goes. */
@@ -517,7 +520,7 @@ export function createAiRunService(deps: AiRunDeps) {
         // The subject's part, all or nothing with the finish (a job's occurrence and its one やること).
         const refused = subjects.finishing?.(member, liveRun(next), b) ?? null
         if (refused) throw new SubjectRefused(refused)
-        return ok({ run: view(r, next) })
+        return ok({ run: view(r, next, member) })
       }))
       if (finished.ok && finished.value.run.state === 'done') {
         try { subjects.afterDone(member, { id: run.id, subject: run.subject, step: run.step, createdAt: run.createdAt }) } catch { /* asked again by the next meeting */ }
@@ -539,16 +542,16 @@ export function createAiRunService(deps: AiRunDeps) {
       if (run.subject.kind === 'occurrence' || run.subject.kind === 'outside-work') return refuse('not-found', RUN_NOT_FOUND.error, { code: RUN_NOT_FOUND.code })
       const nowMs = clock.nowMs()
       if (run.state === 'done') return refuse('conflict', 'この実行はもう終わっています', { code: 'RUN_DONE' })
-      if (run.state === 'open') return ok({ run: view(r, run) })
+      if (run.state === 'open') return ok({ run: view(r, run, member) })
       if (run.state === 'running' && run.claimExpiresAt !== null && Date.parse(run.claimExpiresAt) > nowMs) {
         return refuse('conflict', RUN_CLAIMED.error, { code: RUN_CLAIMED.code })
       }
-      if (unsettled(r.operations(run.id)).length > 0) return refuse('conflict', RUN_NEEDS_RECONCILE.error, { code: RUN_NEEDS_RECONCILE.code, run: view(r, run) })
+      if (unsettled(r.operations(run.id)).length > 0) return refuse('conflict', RUN_NEEDS_RECONCILE.error, { code: RUN_NEEDS_RECONCILE.code, run: view(r, run, member) })
       const next = givenBack(run, nowIso(nowMs))
       return transactions.run((): Outcome<{ run: AiRunView }> => {
         if (!save(r, run, next)) return refuse('conflict', RUN_CLAIMED.error, { code: RUN_CLAIMED.code })
         event(r, next, { event: 'given_back', code: 'RETRY' }, next.updatedAt)
-        return ok({ run: view(r, next) })
+        return ok({ run: view(r, next, member) })
       })
     },
 
@@ -594,7 +597,7 @@ export function createAiRunService(deps: AiRunDeps) {
       // route's — the version's responsible person while they read its record, or an owner / admin who does): missing here.
       if (own.run.subject.kind === 'occurrence' || own.run.subject.kind === 'outside-work') return refuse('not-found', RUN_NOT_FOUND.error, { code: RUN_NOT_FOUND.code })
       if (!isObj(body) || typeof body.done !== 'boolean') return refuse('bad-request', 'done is true or false')
-      return reconcileRun(member.companyId, own.r, own.run, key, body.done, member.userId)
+      return reconcileRun(member.companyId, own.r, own.run, key, body.done, member.userId, member)
     },
 
     /**
@@ -619,7 +622,6 @@ export function createAiRunService(deps: AiRunDeps) {
     get(member: Member, runId: string): Outcome<{ run: AiRunView }> {
       const own = ownRun(member, runId)
       if ('ok' in own) return own
-      if (!shownTo(member, own.run)) return refuse('not-found', RUN_NOT_FOUND.error, { code: RUN_NOT_FOUND.code })
       return ok({ run: view(own.r, own.run, member) })
     },
 

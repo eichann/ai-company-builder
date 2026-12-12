@@ -93,8 +93,10 @@ of the company went to (`outbound.sentDomains()`).
 - Only the author sees or changes a draft: anyone else, another company's id or a missing one
   answer the same 404 `MAIL_NOT_FOUND`. A stale `expectedVersion` → 409 `VERSION_CONFLICT`. Every other road to
   its record too (review 2026-12-13 #7): a `draft` / `discarded` `outbound_message` is read by its author alone in
-  search, counts, the item, the hub, 気づき… (`records.md` "Records read by the people they concern"); once sent (or
-  its send unknown) it is read at its place.
+  search, counts, the item, the hub, 気づき… (`records.md` "Records read by the people they concern"); **once a send
+  of it started** — a `sending` / `sent` / `unknown` row in the send ledger, whatever its record's state (an accepted
+  send whose record move failed, an unknown send whose draft was later put away) — it is read at its place: the same
+  sends 「すでに〇〇さんが送りました」 / 「送ろうとしました」 name, so their ［開く］ always opens (`withStartedSend`).
 - Tests of the draft's place: `server/tests/integration/bundle-place-leaks.test.ts` (a draft of an
   owner-only / members-only まとまり by a person and by the AI: anyone else gets a missing record on the
   detail and its history and finds it in no query, 探す, 「あなたの番」 or 見られる人),

@@ -417,6 +417,14 @@ describe('outbound mail', () => {
     expect(counterpart?.target_id ?? null).toBe(customer?.target_id ?? null)
     // Sent, it is read at its place again (「すでに〇〇さんが送りました」 opens it for a colleague).
     expect(JSON.stringify((await person('m-tanaka', 'POST', '/records/query', { type: 'outbound_message' })).body)).toContain(draft.id)
+    // By the send ledger, the same sends that notice names (Codex round 1 on #1203): a send that went out whose record
+    // still says draft (its move failed) — or a draft put away after an unknown send — still opens for a colleague.
+    const sentState = stateOf(draft.id).state
+    for (const state of ['draft', 'discarded']) {
+      db.prepare('UPDATE record_state SET state = ? WHERE company_id = ? AND record_id = ?').run(state, CO, draft.id)
+      expect((await person('m-tanaka', 'GET', `/records/item/${draft.id}`)).status, state).toBe(200)
+    }
+    db.prepare('UPDATE record_state SET state = ? WHERE company_id = ? AND record_id = ?').run(sentState, CO, draft.id)
     // Never twice.
     const again = await person('m-sato', 'POST', `/outbound/${draft.id}/send`, { hash: now.hash })
     expect([again.status, again.body.code]).toEqual([409, 'NOT_DRAFT'])

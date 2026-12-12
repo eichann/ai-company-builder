@@ -128,6 +128,11 @@ export interface OutboundMailRepository {
    */
   sendsForSource(sourceKey: string): OutboundSendRow[]
   /**
+   * Which of these mails have a send that went out, is going out or may have gone out (`sent`, `sending`, `unknown`) —
+   * the same sends 「もう送りました」 / 「送ろうとしました」 name: such a mail is read at its place, whatever its record's state.
+   */
+  withStartedSend(messageIds: string[]): string[]
+  /**
    * A member's own sends that went out, are going out or may have gone out (`sending`, `sent`, `unknown`) started at
    * or after `since`, oldest first, at most `limit`: what 「わたしの書き方に合わせる」 leaves out of the member's samples
    * (writing-style.md "ACB's own sends"). Pointers only.

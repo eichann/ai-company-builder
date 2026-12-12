@@ -223,20 +223,26 @@ export type ApprovalAccess = ReturnType<typeof createApprovalAccess>
 /**
  * The rule `recordReader` takes for every concerned type (`CONCERNED_TYPES`): an approval request by
  * `approval.reading`, an outbound draft by its author alone (outbound-mail.md "Drafts and versions": 「Only the author
- * sees … a draft」; review #7 — its subject was readable to everyone at its place). Once sent (or its send unknown)
- * an outbound message is read at its place as before: 「すでに〇〇さんが送りました」 and its ［開く］ rely on it.
+ * sees … a draft」; review #7 — its subject was readable to everyone at its place). Once a send of it started
+ * (`sending`, `sent`, `unknown` in the send ledger — even while its record still says `draft`, or after an unknown
+ * send's draft was discarded) or its record left `draft` / `discarded`, it is read at its place as before:
+ * 「すでに〇〇さんが送りました」 / 「送ろうとしました」 judge from those same sends, and their ［開く］ relies on it.
  */
 export function concernedReadingOf(companyData: CompanyDataSource, approval: Pick<ApprovalAccess, 'reading'>): ConcernedReading {
   return member => {
     const approvals = approval.reading(member)
-    const records = companyData.forCompany(member.companyId).records
+    const handle = companyData.forCompany(member.companyId)
+    const records = handle.records
     const drafts = new Map<string, boolean>()
     const decideDrafts = (ids: string[]): void => {
       for (let i = 0; i < ids.length; i += PRIME_CHUNK) {
         const chunk = ids.slice(i, i + PRIME_CHUNK)
         for (const id of chunk) drafts.set(id, false)
+        // A send that started (sent, sending, unknown) makes it a mail at its place, whatever its record's state says —
+        // the sends 「すでに〇〇さんが送りました」/「送ろうとしました」 name, so that notice's ［開く］ always opens.
+        const started = new Set(handle.outbound.withStartedSend(chunk))
         for (const f of records.stateFields(chunk, ['requested_by'])) {
-          drafts.set(f.recordId, (f.state !== 'draft' && f.state !== 'discarded') || f.values.requested_by === member.userId)
+          drafts.set(f.recordId, started.has(f.recordId) || (f.state !== 'draft' && f.state !== 'discarded') || f.values.requested_by === member.userId)
         }
       }
     }

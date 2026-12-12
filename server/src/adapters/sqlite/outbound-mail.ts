@@ -169,6 +169,11 @@ export function sqliteOutboundMailRepository(conn: Database.Database, companyId:
       return (conn.prepare(`SELECT ${SEND_COLUMNS} FROM outbound_sends WHERE company_id = ? AND source_key = ? AND outcome IN ('sending', 'sent', 'unknown')
         ORDER BY started_at, rowid LIMIT 50`).all(companyId, sourceKey) as SendRow[]).map(toSend)
     },
+    withStartedSend(messageIds) {
+      if (messageIds.length === 0) return []
+      return (conn.prepare(`SELECT DISTINCT message_id FROM outbound_sends WHERE company_id = ? AND outcome IN ('sending', 'sent', 'unknown')
+        AND message_id IN (SELECT value FROM json_each(?))`).all(companyId, JSON.stringify(messageIds)) as Array<{ message_id: string }>).map(r => r.message_id)
+    },
     sendsBy(userId, since, limit) {
       return (conn.prepare(`SELECT ${SEND_COLUMNS} FROM outbound_sends WHERE company_id = ? AND by_user = ? AND started_at >= ? AND outcome IN ('sending', 'sent', 'unknown')
         ORDER BY started_at, rowid LIMIT ?`).all(companyId, userId, since, limit) as SendRow[]).map(toSend)

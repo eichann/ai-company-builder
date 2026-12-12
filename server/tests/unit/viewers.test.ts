@@ -20,6 +20,7 @@ import { sqliteMembershipRepository } from '../../src/adapters/sqlite/membership
 import { createViewersService, type ViewersService } from '../../src/services/viewers'
 import type { Member } from '../../src/services/access'
 import { viewersLabel } from '../../../shared/core/viewers'
+import { concernedOver } from '../helpers/concerned'
 
 const CO = 'co'
 const TS = '2026-11-02T00:00:00.000Z'
@@ -39,9 +40,9 @@ function privateFolder(id: string, path: string, readers: string[]) {
   }
 }
 
-function record(id: string, place: { scopeId?: string; path?: string; folder?: string; personalOwner?: string }) {
+function record(id: string, place: { scopeId?: string; path?: string; folder?: string; personalOwner?: string }, type = 'task') {
   conn.prepare('INSERT INTO records (company_id, id, type, scope_id, path, folder, personal_owner, title, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)')
-    .run(CO, id, 'task', place.scopeId ?? null, place.path ?? null, place.folder ?? null, place.personalOwner ?? null, id, TS, TS)
+    .run(CO, id, type, place.scopeId ?? null, place.path ?? null, place.folder ?? null, place.personalOwner ?? null, id, TS, TS)
 }
 
 function ask(userId: string, body: unknown) {
@@ -63,8 +64,9 @@ beforeEach(() => {
   initDatabase(conn) // company + department scopes, everyone read + write
   privateFolder('s-customer', '営業部/顧客A', ['abe', 'sato'])
   privateFolder('s-interview', '人事/面談', ['abe'])
+  const companyData = sqliteCompanyData(conn)
   viewers = createViewersService({
-    companyData: sqliteCompanyData(conn),
+    companyData, concerned: concernedOver(companyData),
     memberships: sqliteMembershipRepository(conn),
     accounts: { byIds: ids => new Map(ids.map(id => [id, { name: NAMES[id] ?? null, email: `${id}@example.com` }])) } as never,
   })
@@ -114,6 +116,25 @@ describe('見られる人', () => {
     expect(viewers.labels(m('sato'), { records: [...ids, 'task-x'] })).toMatchObject({ ok: false, kind: 'bad-request' })
     expect(viewers.labels(m('sato'), { records: 'task-1' })).toMatchObject({ ok: false, kind: 'bad-request' })
     expect(viewers.labels(m('sato'), null)).toMatchObject({ ok: false, kind: 'bad-request' })
+  })
+})
+
+describe('a record read by its people (approvals.md, outbound-mail.md; Codex round 1 on #1203)', () => {
+  it('an outbound draft is labelled by its own readers, also in one batch with a task at the same place', () => {
+    record('task-sales', { folder: '営業部' })
+    record('outbound_message-1', { folder: '営業部' }, 'outbound_message')
+    conn.prepare('INSERT INTO record_state (company_id, record_id, state, fields, version, updated_at) VALUES (?, ?, ?, ?, ?, ?)')
+      .run(CO, 'outbound_message-1', 'draft', JSON.stringify({ requested_by: 'sato' }), 1, TS)
+    const draftAlone = ask('sato', { records: ['outbound_message-1'] }).records['outbound_message-1']
+    const taskAlone = ask('sato', { records: ['task-sales'] }).records['task-sales']
+    expect(draftAlone).not.toEqual(taskAlone)
+    for (const order of [['task-sales', 'outbound_message-1'], ['outbound_message-1', 'task-sales']]) {
+      const both = ask('sato', { records: order }).records
+      expect(both['outbound_message-1']).toEqual(draftAlone)
+      expect(both['task-sales']).toEqual(taskAlone)
+    }
+    // Anyone else: the draft is not there at all.
+    expect(ask('tanaka', { records: ['outbound_message-1', 'task-sales'] }).records['outbound_message-1']).toBeUndefined()
   })
 })
 

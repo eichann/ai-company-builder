@@ -140,6 +140,18 @@ describe('a run whose record its member no longer reads (security review 2026-12
       expect(JSON.stringify(list.body)).not.toContain(id)
       const missing = await session('u-bob', 'GET', '/ai-runs/run-does-not-exist')
       expect(await session('u-bob', 'GET', `/ai-runs/${runId}`)).toEqual(missing)
+      // Every other route of theirs too answers the missing run (Codex round 1 on #1203): nothing of it comes back.
+      const gen = made.body.data.run.generation
+      for (const [path, body] of [
+        ['renew', { generation: gen }], ['finish', { generation: gen, outcome: 'done' }], ['retry', undefined], ['operations/k1/reconcile', { done: true }],
+      ] as const) {
+        const none = await session('u-bob', 'POST', `/ai-runs/run-does-not-exist/${path}`, body)
+        const r = await session('u-bob', 'POST', `/ai-runs/${runId}/${path}`, body)
+        expect(r, path).toEqual(none)
+        expect(JSON.stringify(r.body)).not.toContain(id)
+      }
+      const bind = await session('u-bob', 'POST', '/me/record-tokens', { conversationId: made.body.data.run.conversationId, agent: 'claude-code', scope: 'act', run: { id: runId, generation: gen } })
+      expect(bind).toMatchObject({ status: 404, body: { code: 'RUN_NOT_FOUND' } })
     } finally {
       db.prepare('UPDATE records SET personal_owner = NULL WHERE company_id = ? AND id = ?').run(CO, id)
     }
@@ -163,6 +175,10 @@ describe('an operation\'s target its member no longer reads (security review 202
     db.prepare('UPDATE records SET personal_owner = ? WHERE company_id = ? AND id = ?').run('u-carol', CO, target)
     try {
       for (const op of await opOf()) expect(op).toMatchObject({ key: 'make-ref-1', state: 'done', ref: null })
+      // The run's own answers to its member hide it too (renew answers the run's view).
+      const renewed = await session('u-bob', 'POST', `/ai-runs/${run.id}/renew`, { generation: run.generation })
+      expect(renewed.status).toBe(200)
+      expect(renewed.body.data.run.operations.find((o: Json) => o.key === 'make-ref-1').ref).toBeNull()
       expect(JSON.stringify((await session('u-bob', 'GET', `/ai-runs/${run.id}`)).body)).not.toContain(target)
     } finally {
       db.prepare('UPDATE records SET personal_owner = NULL WHERE company_id = ? AND id = ?').run(CO, target)

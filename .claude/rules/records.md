@@ -1230,7 +1230,8 @@ GET     /records/item/:recordId    any member: the record + its readable links (
 Two types are read by their people, not by everyone at their place: an **approval request** (its requester, the
 person asked, whoever qualifies to approve it — themselves or as an absentee's delegate —, owners / admins; for a create
 of a record also whoever reads its source: `approvals.md` "Reading") and an **outbound draft** (its author alone while
-`draft` or `discarded`; once its send started or ended it is read at its place, as 「すでに〇〇さんが送りました」 needs).
+`draft` or `discarded` with no send started; once a send of it is in the ledger as `sending` / `sent` / `unknown` it is
+read at its place, as 「すでに〇〇さんが送りました」 / 「送ろうとしました」 need — they name those same sends).
 Their own APIs always asked that; every other road only asked the place, so a colleague's AI found other people's
 requests (a Skill's name, who asked whom, the state) and draft subjects through `POST /records-ai/query`.
 
