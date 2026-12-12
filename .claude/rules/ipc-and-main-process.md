@@ -42,7 +42,7 @@ Full text: `docs/architecture/main-process-and-ipc.md` (internal).
   the member's own API keys, and `brokerKeys:moveFromEnv`, which reads a `.env` key in main, sends
   it and removes it locally only after the server kept it: `key-broker.md`), `download-choices`
   (git:sparse*, git:folderSizes), `skills` (skills:*, scan + cache), `skill-shelf` (skillShelf:publish / editLocally / restoreCompany / requestPublish / openBackup and the event
-  `skillShelf:changed`: a company without the shared folder, `plugins.md` "The Skill shelf in the app"), `tools` (tools:start/stop,
+  `skillShelf:changed`: a company without the shared folder, `plugins.md` "The Skill shelf in the app"; and `asks.ts` skillAsk:state / ask / place: 「管理する人に頼む」 in a company with the shared folder, `approvals.md` "Skills asked to be shared"), `tools` (tools:start/stop,
   shell:openExternal; running tools stop on quit), `app-link` (appLink:serverOffer / acceptServer /
   dismissServer: the invitation link's server address, below), `chat` (`server-config.ts`: what the embedded
   chat server gets; `system-prompt.ts`; `own-words-ipc.ts` chat:markOwnWords: 「本人の頼み」's one-turn mark, from a

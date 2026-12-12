@@ -96,6 +96,8 @@ export interface ApprovalView {
   /** How it ended (state other than pending). */
   /** `onBehalfOf`: the person decided as the delegate of this absent member (「代わりに承認（本来は X）」). */
   outcome: { at: string; by: string; onBehalfOf: string | null; note: string | null; resultOperationId: string | null } | null
+  /** 「管理する人に頼む」: the Skill asked to be shared (absent for a plugin's operation and from an older server). */
+  skill?: SkillShareView | null
 }
 
 /** One existing record that looks like the one a create would make (never one the viewer cannot read). */
@@ -181,3 +183,40 @@ export function alreadyRequestedText(name: string | null): string {
 export const CONTENT_CHANGED_TEXT = '内容が変わりました。もう一度確かめてください'
 /** The card's line under the buttons. */
 export const APPROVE_HASH_NOTE = '中身が変わっていないことを確かめて承認します'
+
+/** The Skill a 「管理する人に頼む」 request fixes, as the card shows it (approvals.md "Skills asked to be shared"). */
+export interface SkillShareView {
+  /** The department folder it goes to, null = the company's top. */
+  place: string | null
+  name: string
+  /** The listing's sha256 (`shelfListing`): what the approver's app checks the files against. */
+  version: string
+  files: Array<{ path: string; size: number }>
+  /** SKILL.md's text as fixed (cut at `SKILL_MD_SHOWN` characters: `skillMdCut`). */
+  skillMd: string
+  skillMdCut: boolean
+}
+
+export const SKILL_MD_SHOWN = 20_000
+
+/** GET …/skill-asks/:approvalId/files: the fixed files, for whoever may approve (to place them). */
+export interface SkillShareFiles {
+  approvalId: string
+  hash: string
+  place: string | null
+  name: string
+  version: string
+  files: Array<{ path: string; sha256: string; base64: string }>
+}
+
+/** One of the member's own 「管理する人に頼む」 (the newest per place and name): its state on the Skill screen. */
+export interface MySkillAsk {
+  approvalId: string
+  place: string | null
+  name: string
+  version: string
+  state: ApprovalState
+  /** The approver's reason when sent back (「断る」), else null. */
+  reason: string | null
+  at: string
+}

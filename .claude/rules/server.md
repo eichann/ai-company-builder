@@ -294,6 +294,8 @@ GET  /api/config                                  setup state (no auth)
                               POST /skill-shelf-requests/:requestId/publish | decline (公開のお願い)
                                                                              skill-shelf.ts
                                                                 (会社の Skill, no shared folder only: plugins.md "The Skill shelf")
+                              GET|POST /skill-asks, GET /skill-asks/:approvalId/files
+                              (管理する人に頼む, shared folder only: approvals.md)   skill-asks.ts
                               /private-folders…, /me/private-folders, /me/scopes,
                               POST /paths/check                               private-folders.ts
                               GET /holding, GET /holding/:itemId, GET /holding/:itemId/files/:idx,

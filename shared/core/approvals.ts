@@ -108,7 +108,38 @@ export interface PluginApprovalPayload {
   basis: { meetingId: string | null; quote: string | null }
 }
 
-export type ApprovalPayload = PluginApprovalPayload
+/**
+ * 「管理する人に頼む」 (a company with the shared folder, design 「左レールと記録のオンオフ」 §3-4 / §7 row 10):
+ * a member who may not share a Skill at a place asks those who may to put it there. Every file's
+ * bytes are inside, so the hash covers exactly what will be placed and the approver's app places
+ * nothing else. `place` is the department folder (NFC), null for the company's top.
+ */
+export interface SkillShareApprovalPayload {
+  v: 1
+  kind: 'skill_share'
+  place: string | null
+  name: string
+  /** The shelf listing's sha256 (`shelfListing`): the app checks what it places against it. */
+  version: string
+  files: Array<{ path: string; sha256: string; size: number; base64: string }>
+}
+
+export type ApprovalPayload = PluginApprovalPayload | SkillShareApprovalPayload
+
+/** The approval record's `operation` for 「管理する人に頼む」 (a plugin's is `<plugin>.<operation>`). */
+export const SKILL_SHARE_OPERATION = 'skill.share'
+
+export const isSkillSharePayload = (p: ApprovalPayload | null | undefined): p is SkillShareApprovalPayload =>
+  !!p && (p as { kind?: unknown }).kind === 'skill_share'
+
+/**
+ * Who checks a Skill asked to be shared (owner decision 2026-12-12): one at a department's top →
+ * that department's 管理役 (`dept_manager`: owners / admins too, and the server falls back to them
+ * when the department has none); one at the company's top → 管理者 (owner / admin) only.
+ */
+export function skillShareApproverRule(place: string | null): ApproverRule {
+  return place === null ? 'admin' : 'dept_manager'
+}
 
 /** The canonical text the server hashes for an approval payload. */
 export function approvalPayloadCanonical(p: ApprovalPayload): string {

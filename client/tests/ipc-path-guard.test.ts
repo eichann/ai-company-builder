@@ -104,6 +104,9 @@ const GUARDED: Record<string, { args: unknown[]; paths: number[]; fromChatWindow
   'skillShelf:editLocally': { args: [IN, IN], paths: [0, 1] },
   'skillShelf:restoreCompany': { args: [IN, IN], paths: [0, 1] },
   'skillShelf:requestPublish': { args: [IN, IN, false], paths: [0, 1] },
+  'skillAsk:state': { args: [IN, IN], paths: [0, 1] },
+  'skillAsk:ask': { args: [IN, IN], paths: [0, 1] },
+  'skillAsk:place': { args: [IN, 'approval-abc123', `sha256:${'a'.repeat(64)}`, 'ok'], paths: [0] },
   'skillShelf:openBackup': { args: [IN, IN], paths: [0, 1] },
   // lane C ▲
 }

@@ -701,6 +701,7 @@ export function AppShell({ inboxNewsSince }: AppShellProps = {}) {
           onEditFile={handleEditFile}
           onOpenTool={(tool, port) => skillsTab.setActiveTool({ tool, port })}
           onPublish={sharedFolder ? skillsTab.shareSkill : undefined}
+          rootPath={syncedRoot}
           onToggleNurturing={skillsTab.toggleNurturing}
           ruleClashes={ruleClashes}
           companyShelf={sharedFolder ? undefined : {

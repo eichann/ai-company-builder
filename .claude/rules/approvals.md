@@ -249,6 +249,33 @@ POST /api/companies/:id/approvals/:approvalId/same-as     { recordId, linkMeetin
   (`approvalSummaryForAi`). The update and create tools take an optional `basis { meetingId?,
   quote? }`.
 
+## Skills asked to be shared (「管理する人に頼む」, design 2026-12-11 §3-4 step 10)
+
+A company **with** the shared folder (the shelf's 公開のお願い is for one without it). A Skill kept on this PC only
+(「自分だけ」) whose member may not share it at its place asks the place's checker: a department's 部署の管理役
+(`skillShareApproverRule` → `dept_manager`), the company root's 管理者 (`admin`). Only the company root and a
+department's top `.claude/skills/<name>` are places (`shelfPlaceOfSkillFolder`).
+
+- **The request is an approval** (`operation` `skill.share`, `SkillSharePayload` in `shared/core/approvals.ts`): the
+  place, the name, the version (`shelfVersionOf`) and **every file's bytes** in the fixed payload, so the hash covers
+  exactly what is placed. `POST /skill-asks` (`requestSkillShare`): only someone who may not change skill files there
+  (`SKILL_ASK_NOT_NEEDED` otherwise), the shelf's upload rules, secrets and outputs (`checkSkillAsk`); a member's new
+  ask of the same Skill makes their open one `stale` (a rewrite makes the old request stale). `GET /skill-asks`: the
+  member's own asks (`MySkillAsk`); `GET /skill-asks/:approvalId/files`: the files, for whoever may approve it.
+- **Approve without execute**: approving records the decision only; the approver's app places the files
+  (`skillAsk:place`, `electron/features/skill-shelf/asks.ts`): it fetches the files, checks them against **the hash the
+  card showed** (`verifySkillShareFiles`: approval id, hash, each file's sha256, paths, sizes, the version) before
+  anything is sent or written, approves with that hash (skipped when already approved, so a failed placement is tried
+  again without approving twice), stages them in `.backups/`, moves a folder already there to `.backups/`
+  (`skill_ask_replaced`), renames into place and takes the local private mark off. The next sync shares it; the push
+  checker still decides.
+- **断る** is send-back: the reason reaches the requester (`MySkillAsk.reason`, the Skill screen's line).
+- The card (`ApprovalCard`, `SkillShareContent`): SKILL.md as written and the file list, ［承認して置く］／［断る］,
+  ［もう一度置く］ after a placement that failed (this session only).
+- Tests: `server/tests/integration/skill-asks.test.ts`, `client/tests/ipc-skill-asks.test.ts`,
+  `tests/ui/approval-card.spec.ts` 「a Skill asked to be shared」, `tests/ui/skill-layout.spec.ts` 「a Skill only the
+  member uses…」 (mutation-checked).
+
 ## Not yet
 
 The list screen (「あなたの番」, milestone 5); file materials at a commit; a persisted claim for a

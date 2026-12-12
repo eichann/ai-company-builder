@@ -260,6 +260,12 @@ const SKILLS: Record<string, ReturnType<typeof skill>[]> = MANUAL ? {
   総務: [],
 }
 // ?extra=1 (chapter 38): a Skill 山田さん made for himself, kept on this PC.
+// ?mine=ask|share (a company with the shared folder): 営業部's proposal is kept on this PC only (「自分だけ」); `ask`: the member may
+// not share it there (［管理する人に頼む］), `share`: they may. &asked=pending|declined|changed: their request.
+const MINE = params.get('mine')
+if (MINE && !MANUAL) SKILLS['営業部'] = SKILLS['営業部'].map(s => ({ ...s, isPrivate: true }))
+const ASKED = params.get('asked')
+const SKILL_ASK = ASKED ? { approvalId: 'approval-ask0001', place: '営業部', name: 'proposal', version: 'f'.repeat(64), state: ASKED === 'declined' ? 'sent_back' as const : 'pending' as const, reason: ASKED === 'declined' ? '個人の名前が入っています' : null, at: '2026-12-12T01:00:00Z' } : null
 if (EXTRA) SKILLS['営業部'].push({ ...skill('営業部', 'estimate-outline', '訪問メモから見積の骨子を作る'), isPrivate: true } as ReturnType<typeof skill>)
 
 const COMMITS = MANUAL ? [
@@ -572,6 +578,11 @@ const api: Partial<ElectronAPI> = {
     record('requestCompanySkill', [skillPath.split('/').pop(), leaveOutOutputs])
     if (params.get('outputs') === '1' && !leaveOutOutputs) return { success: false as const, outputs: SHELF_OUTPUTS }
     return { success: true as const, ...(leaveOutOutputs ? { keptAside: 'all' as const } : {}) }
+  },
+  skillAskState: async () => ({ success: true as const, mayShare: MINE === 'share', place: '営業部', name: 'proposal', ask: SKILL_ASK, changedSince: ASKED === 'changed' }),
+  askManagerForSkill: async (_root: string, skillPath: string) => {
+    record('askManagerForSkill', [skillPath.split('/').pop()])
+    return { success: true as const }
   },
   openCompanySkillBackup: async (_root: string, skillPath: string) => {
     record('openCompanySkillBackup', [skillPath.split('/').pop()])

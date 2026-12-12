@@ -57,6 +57,7 @@ export function percentText(p: number | null): string | null {
 /** The card's status line for each state (names from the app's member list). */
 export function stateLine(v: ApprovalView, names: Record<string, string>): string {
   const first = v.changes[0]
+  if (v.skill) return skillStateLine(v, names)
   switch (v.state as ApprovalState) {
     case 'pending': return `${nameOf(names, v.approver)}さんの承認待ち`
     case 'approved': return first
@@ -66,6 +67,18 @@ export function stateLine(v: ApprovalView, names: Record<string, string>): strin
     case 'stale': return `${v.systemLabel} 側で変わっています。もう一度お願いし直してください`
     case 'withdrawn': return '取り下げられました'
     case 'failed': return `${v.systemLabel} に書けたか確かめられませんでした。${v.systemLabel} の画面で確かめてください（自動で送り直すことはしません）`
+  }
+}
+
+/** 「管理する人に頼む」's state line (approvals.md "Skills asked to be shared"): no outside system is named. */
+function skillStateLine(v: ApprovalView, names: Record<string, string>): string {
+  switch (v.state as ApprovalState) {
+    case 'pending': return `${nameOf(names, v.approver)}さんが確かめるのを待っています`
+    case 'approved': return '承認されました。確かめた人の PC から置き、次の同期でみんなに届きます'
+    case 'sent_back': return `断られました：${v.outcome?.note ?? ''}`
+    case 'stale': return 'Skill が直されて頼み直されたため、このお願いは古くなりました'
+    case 'withdrawn': return '取り下げられました'
+    case 'failed': return 'うまく置けませんでした'
   }
 }
 

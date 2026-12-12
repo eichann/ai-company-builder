@@ -107,6 +107,7 @@ import type { BrowserWriteGetResult } from './browser-line-writes'
 import type { BrowserPcResult } from './browser-device'
 import type { BrowserRecordingEdit, BrowserRecordingResult } from './browser-recorder'
 import type { SkillShelfMark, SkillShelfRequestInfo, SkillShelfRestoreResult, SkillShelfSendResult } from './skill-shelf'
+import type { SkillAskResult, SkillAskState, SkillPlaceResult } from './skill-asks'
 import type { PluginStepButton, PluginStepContinuation, PluginStepContinueResult, PluginStepStartResult, QueuedPluginStep } from './ai-turn-steps/plugin'
 import type { StepDeliverablesView } from './step-deliverables'
 // lane C ▲
@@ -888,6 +889,10 @@ export interface IpcInvokeChannels {
   'skillShelf:editLocally': { args: [rootPath: string, skillPath: string]; result: SimpleResult }
   'skillShelf:restoreCompany': { args: [rootPath: string, skillPath: string]; result: SkillShelfRestoreResult }
   'skillShelf:requestPublish': { args: [rootPath: string, skillPath: string, leaveOutOutputs: boolean]; result: SkillShelfSendResult }
+  // 「管理する人に頼む」 (a company with the shared folder; approvals.md "Skills asked to be shared")
+  'skillAsk:state': { args: [rootPath: string, skillPath: string]; result: SkillAskState }
+  'skillAsk:ask': { args: [rootPath: string, skillPath: string]; result: SkillAskResult }
+  'skillAsk:place': { args: [rootPath: string, approvalId: string, hash: string, reason: string]; result: SkillPlaceResult }
   'skillShelf:openBackup': { args: [rootPath: string, skillPath: string]; result: SimpleResult }
   'tools:start': { args: [toolPath: string, startCommand?: string, companyId?: string]; result: StartToolResult }
   'tools:stop': { args: [toolPath: string]; result: StopToolResult }
@@ -1634,6 +1639,9 @@ export interface ElectronAPI {
   editCompanySkillLocally: Invoke<'skillShelf:editLocally'>
   restoreCompanySkill: Invoke<'skillShelf:restoreCompany'>
   requestCompanySkill: Invoke<'skillShelf:requestPublish'>
+  skillAskState: Invoke<'skillAsk:state'>
+  askManagerForSkill: Invoke<'skillAsk:ask'>
+  placeAskedSkill: Invoke<'skillAsk:place'>
   openCompanySkillBackup: Invoke<'skillShelf:openBackup'>
   onSkillShelfChanged: Subscribe<'skillShelf:changed'>
   stopDrivePick: Invoke<'tasks:cancelDrivePick'>

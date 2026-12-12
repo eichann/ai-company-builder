@@ -79,6 +79,14 @@ export const SHELF_REQUEST_NOT_NEEDED = {
   error: 'あなたはこの場所に公開できます。お願いせずに「会社に公開」を使ってください。',
   code: 'SHELF_REQUEST_NOT_NEEDED',
 } as const
+export const SKILL_ASK_NOT_NEEDED = {
+  error: 'あなたはこの場所で Skill をみんなで使えるようにできます。頼まずに［みんなで使えるようにする］を使ってください。',
+  code: 'SKILL_ASK_NOT_NEEDED',
+} as const
+export const SKILL_ASK_NO_FOLDER = {
+  error: 'この会社では、Skill は「会社に出してほしいと頼む」で頼みます。',
+  code: 'SKILL_ASK_NO_FOLDER',
+} as const
 export const SHELF_REQUEST_CHANGED = { error: 'お願いの中身が変わりました。もう一度中身を見てください。', code: 'SHELF_REQUEST_CHANGED' } as const
 export const SHELF_REQUEST_DECIDED = { error: 'このお願いは、もう公開されたか見送られています。', code: 'SHELF_REQUEST_DECIDED' } as const
 export const SHELF_REQUEST_NOT_DECIDER = {
@@ -622,6 +630,43 @@ export function createSkillShelfService(deps: SkillShelfDeps) {
       }
       const row = ctx.handle.skillShelf.request(written.id) as ShelfRequestRow
       return ok(requestView(ctx, member, row, people([member.userId])))
+    },
+
+    /**
+     * 「管理する人に頼む」 in a company WITH the shared folder (approvals.md "Skills asked to be shared"):
+     * the same checks as a 公開のお願い (`createRequest`) — name, paths, sizes, SKILL.md, the parts only an
+     * owner/admin may share, secrets, outputs — and the same rule for who must ask: someone who may share a
+     * Skill at that place (`problems`: the push checker's write and skill-file rules) is told to share it
+     * (409 SKILL_ASK_NOT_NEEDED). Nothing is kept here: the approval holds the files.
+     */
+    checkSkillAsk(member: Member, body: unknown): Outcome<{ place: string | null; name: string; version: string; files: Array<{ path: string; sha256: string; size: number; base64: string }> }> {
+      if (!deps.hasCompanyFolder(member.companyId)) return refuse('conflict', SKILL_ASK_NO_FOLDER.error, { code: SKILL_ASK_NO_FOLDER.code })
+      if (!isObject(body)) return bad('SHELF_BAD_CONTENT', 'Request body must be a JSON object')
+      if (!isValidShelfName('skill', body.name)) return bad('SHELF_BAD_NAME', '名前は半角の英小文字・数字・「-」「_」で入れてください（64文字まで）。')
+      const name = body.name
+      if (body.place !== null && typeof body.place !== 'string') return bad('SHELF_BAD_CONTENT', 'place must be a department folder or null')
+      const content = parseShelfContent('skill', name, { files: body.files })
+      if (!content.ok) return content
+      const files = content.value
+      const ctx = contextOf(member)
+      const wanted = typeof body.place === 'string' ? body.place.normalize('NFC') : null
+      const department = wanted === null ? null : [...ctx.departments.values()].find(d => d.folder.normalize('NFC') === wanted)
+      // A department that does not exist and one the member cannot read: one answer.
+      if (department === undefined || !ctx.reads(department?.id ?? null)) return refuse('not-found', SHELF_PLACE_NOT_FOUND.error, { code: SHELF_PLACE_NOT_FOUND.code })
+      const departmentId = department?.id ?? null
+      if (ctx.problems('skill', departmentId, name, files, false).length === 0) {
+        return refuse('conflict', SKILL_ASK_NOT_NEEDED.error, { code: SKILL_ASK_NOT_NEEDED.code })
+      }
+      const onlyOwners = shelfRequestProblems('skill', ctx.folderOf(departmentId) ?? null, name, files)
+      if (onlyOwners.length > 0) return notAllowed(onlyOwners)
+      const secret = secretsIn(files)
+      if (secret) return secret
+      const outputs = outputsIn('skill', files)
+      if (outputs) return outputs
+      return ok({
+        place: ctx.folderOf(departmentId) ?? null, name, version: versionOf(files),
+        files: files.map(f => ({ path: f.path, sha256: deps.sha256(f.bytes), size: f.bytes.length, base64: f.bytes.toString('base64') })),
+      })
     },
 
     /** GET /skill-shelf-requests/:requestId/files — a pending request's files (its sender, or who may decide it). */

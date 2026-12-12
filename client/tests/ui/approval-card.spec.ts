@@ -209,3 +209,41 @@ test('「これと同じ案件です（作らない）」 sends that record and,
   await expect(card.getByRole('button', { name: '承認する' })).toHaveCount(0)
   expectNoPageErrors(state)
 })
+
+// 「管理する人に頼む」 (approvals.md "Skills asked to be shared"): the card shows what would be shared — SKILL.md as written and
+// every file —, 「承認して置く」 hands main the hash of exactly that (main checks the files against it before writing), and
+// 「断る」's reason is what the requester reads.
+test.describe('a Skill asked to be shared', () => {
+  test('shows SKILL.md and the files; 「承認して置く」 sends the shown hash and the reason with the company folder', async ({ page }) => {
+    const state = await openPreview(page, 'approval-card', { kind: 'skill' })
+    const card = page.getByRole('group', { name: '承認のお願い' })
+    await expect(card).toContainText('Skill をみんなで使うお願い：visit-report')
+    await expect(card).toContainText('営業部 に Skill「visit-report」を置き')
+    await expect(card.locator('pre')).toContainText('1. 会った人と話したことを聞く')
+    await expect(card).toContainText('templates/report.md')
+    await expect(card.getByRole('button', { name: '承認する', exact: true })).toHaveCount(0)
+    await card.getByRole('textbox').fill('中身を確かめました')
+    await card.getByRole('button', { name: '承認して置く' }).click()
+    await expect(card).toContainText('置きました。次の同期で、みんなに届きます。')
+    expect(JSON.parse(await page.locator('#sent').textContent() ?? '{}')).toEqual({ rootPath: '/Users/preview/見本商事', hash: `sha256:${'9c1e'.repeat(16)}`, reason: '中身を確かめました' })
+    expectNoPageErrors(state)
+  })
+
+  test('「断る」 sends the reason the requester reads; a placement that failed after approving offers ［もう一度置く］', async ({ page }) => {
+    const state = await openPreview(page, 'approval-card', { kind: 'skill' })
+    const card = page.getByRole('group', { name: '承認のお願い' })
+    await card.getByRole('textbox').fill('個人の名前が入っています')
+    await card.getByRole('button', { name: '断る' }).click()
+    await expect(card).toContainText('断られました：個人の名前が入っています')
+    expect(JSON.parse(await page.locator('#sent').textContent() ?? '{}')).toEqual({ sendBack: '個人の名前が入っています' })
+    expectNoPageErrors(state)
+
+    const failing = await openPreview(page, 'approval-card', { kind: 'skill', place: 'fail' })
+    const again = page.getByRole('group', { name: '承認のお願い' })
+    await again.getByRole('textbox').fill('ok')
+    await again.getByRole('button', { name: '承認して置く' }).click()
+    await expect(again.getByRole('alert')).toContainText('置けませんでした')
+    await expect(again.getByRole('button', { name: 'もう一度置く' })).toBeVisible()
+    expectNoPageErrors(failing)
+  })
+})

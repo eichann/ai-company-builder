@@ -43,7 +43,7 @@ import { diskPluginShelf } from './adapters/plugin-shelf'
 import { BROKER_DAY_UTC_OFFSET_MINUTES, BROKER_KEK_FILE, BROKER_KEY_CHECK, BROKER_MAX_REQUEST_MB, BROKER_TOKEN_TTL_MINUTES, BROKER_UPSTREAM_TIMEOUT_SECONDS, COMPANY_CREATION_POLICY, DATA_DIR, HOLDING_DIR, PLUGINS_DIR, PRACTICE_UPSTREAMS, operatorUserIds, publicUrl, type PracticeUpstreams } from './lib/config'
 import type { BrokerCipherState } from './ports/key-broker'
 import type { UpstreamClient } from './ports/upstream'
-import { createAccessPolicy } from './services/access'
+import { createAccessPolicy, type Member } from './services/access'
 import { createCompanyService } from './services/companies'
 import { parseCompanyCreationPolicy, type CompanyCreationPolicy } from './services/company-creation-policy'
 import { createInvitationService } from './services/invitations'
@@ -1156,6 +1156,15 @@ export function createServices(conn: Database.Database, brokerCipher: BrokerCiph
     }),
     // The Skill shelf of a company without the shared folder (plugins.md "The Skill shelf").
     skillShelf,
+    // 「管理する人に頼む」 (approvals.md "Skills asked to be shared"): the shelf's checks of a 公開のお願い, then an approval.
+    skillAsks: {
+      async ask(member: Member, body: unknown) {
+        const checked = skillShelf.checkSkillAsk(member, body)
+        return checked.ok ? approvals.requestSkillShare(member, checked.value) : checked
+      },
+      files: (member: Member, approvalId: string) => approvals.skillFiles(member, approvalId),
+      mine: (member: Member) => approvals.mySkillAsks(member),
+    },
     // 見える人のまとまり (server.md "Groups"): owners/admins keep them; rules name them.
     groups: createGroupService({ ...repos, ...shared }),
     jobs,

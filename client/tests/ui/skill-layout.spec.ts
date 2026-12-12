@@ -646,7 +646,7 @@ test('without the shared folder: a company Skill whose edited copy was kept offe
 test('a git company keeps its 公開 section: no 会社に公開, no company mark', async ({ page }) => {
   await openPreview(page, 'skill-layout')
   await page.getByRole('heading', { name: 'weekly-report' }).click()
-  await expect(page.getByText('公開中')).toBeVisible()
+  await expect(page.getByText('みんなで使う', { exact: true })).toBeVisible()
   await expect(page.getByRole('button', { name: '会社に公開' })).toHaveCount(0)
   await expect(page.getByText('会社の Skill')).toHaveCount(0)
   await expect(page.getByText('会社の決まり')).toHaveCount(0)
@@ -667,3 +667,36 @@ for (const kind of ['git', 'none'] as const) {
     await expect(card.getByRole('button', { name: '新しいファイル' })).toHaveCount(shown)
   })
 }
+
+// 「管理する人に頼む」 (approvals.md "Skills asked to be shared"): a Skill kept on this PC says 「自分だけ」; who may share it there
+// gets ［みんなで使えるようにする］, anyone else ［管理する人に頼む］, which names who checks it and sends the folder once confirmed.
+test('a Skill only the member uses: ［管理する人に頼む］ names the place\'s checker and asks; a declined request shows its reason', async ({ page }) => {
+  await openPreview(page, 'skill-layout', { mine: 'ask' })
+  await leftTab(page, 'Skill').click()
+  await page.getByRole('button', { name: /^非公開/ }).click()
+  await page.getByRole('heading', { name: 'proposal' }).click()
+  const share = page.locator('[data-skill-share]')
+  await expect(share).toContainText('自分だけ')
+  await expect(share.getByRole('button', { name: 'みんなで使えるようにする' })).toHaveCount(0)
+  await share.getByRole('button', { name: '管理する人に頼む' }).click()
+  await expect(share).toContainText('営業部の管理役に送って確かめてもらいます')
+  await share.getByRole('button', { name: '頼む', exact: true }).click()
+  await expect.poll(() => calls(page, 'askManagerForSkill')).toEqual([['proposal']])
+
+  await openPreview(page, 'skill-layout', { mine: 'ask', asked: 'declined' })
+  await leftTab(page, 'Skill').click()
+  await page.getByRole('button', { name: /^非公開/ }).click()
+  await page.getByRole('heading', { name: 'proposal' }).click()
+  await expect(page.locator('[data-skill-share]')).toContainText('断られました：個人の名前が入っています')
+  await expect(page.locator('[data-skill-share]').getByRole('button', { name: '頼み直す' })).toBeVisible()
+})
+
+test('a Skill only the member uses, where they may share it: ［みんなで使えるようにする］ and no asking', async ({ page }) => {
+  await openPreview(page, 'skill-layout', { mine: 'share' })
+  await leftTab(page, 'Skill').click()
+  await page.getByRole('button', { name: /^非公開/ }).click()
+  await page.getByRole('heading', { name: 'proposal' }).click()
+  const share = page.locator('[data-skill-share]')
+  await expect(share.getByRole('button', { name: 'みんなで使えるようにする' })).toBeVisible()
+  await expect(share.getByRole('button', { name: '管理する人に頼む' })).toHaveCount(0)
+})

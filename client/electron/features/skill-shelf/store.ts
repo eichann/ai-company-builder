@@ -247,7 +247,7 @@ export class PartialMove extends Error {
  * (`moved`: those before it, which stay in the backup, named in its `_metadata.json`); the
  * folders made only for the failed one are taken away again, empty.
  */
-function moveToBackup(root: string, reason: BackupReason, rels: readonly string[], at: Date): string | 'backups' {
+export function moveToBackup(root: string, reason: BackupReason, rels: readonly string[], at: Date): string | 'backups' {
   const backups = path.join(root, '.backups')
   try {
     if (!fs.lstatSync(backups).isDirectory()) return 'backups'
