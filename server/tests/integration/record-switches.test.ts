@@ -65,6 +65,34 @@ describe('「使う記録」', () => {
   })
 })
 
+describe('「使う機能」: one kind\'s choice is one operation (PUT /record-use)', () => {
+  it('turns the feature on and sets the 最初の値 together; 使わない turns it off and keeps the 最初の値; owners and admins only', async () => {
+    await call('rs-owner', 'PUT', '/features', { feature: 'meetings', on: false })
+    expect((await call('rs-alice', 'PUT', '/record-use', { switch: 'meetings', use: 'hidden' })).status).toBe(403)
+    expect((await call('rs-owner', 'PUT', '/record-use', { switch: 'meetings', use: 'sometimes' })).status).toBe(400)
+    expect((await call('rs-owner', 'PUT', '/record-use', { switch: 'tasks', use: 'hidden' })).status).toBe(400)
+    const chosen = await call('rs-owner', 'PUT', '/record-use', { switch: 'meetings', use: 'hidden' })
+    expect(chosen.status).toBe(200)
+    expect(chosen.data.features.features.meetings).toBe(true)
+    expect(chosen.data.defaults.defaults.meetings).toBe('hidden')
+    const unused = await call('rs-owner', 'PUT', '/record-use', { switch: 'meetings', use: 'unused' })
+    expect(unused.data.features.features.meetings).toBe(false)
+    expect(unused.data.defaults.defaults.meetings).toBe('hidden')
+  })
+
+  it('a 最初の値 that cannot be written leaves the feature as it was (never on with the old 最初の値)', async () => {
+    await call('rs-owner', 'PUT', '/features', { feature: 'projects', on: false })
+    const spy = vi.spyOn(services.recordSwitches, 'setDefault').mockImplementation(() => { throw new Error('disk full') })
+    try {
+      expect((await call('rs-owner', 'PUT', '/record-use', { switch: 'projects', use: 'off' })).status).toBe(500)
+    } finally {
+      spy.mockRestore()
+    }
+    expect((await call('rs-owner', 'GET', '/features')).data.features.projects).toBe(false)
+    expect((await call('rs-owner', 'GET', '/record-switch-defaults')).data.defaults.projects).toBe('on')
+  })
+})
+
 describe('頼まれごと', () => {
   it('a request to someone with やること off comes with ?include=handed, with its due; any other query answers as before', async () => {
     await call('rs-bob', 'PUT', '/me/record-switches', { switch: 'tasks', value: 'off' })

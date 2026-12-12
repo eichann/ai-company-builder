@@ -99,6 +99,8 @@ export interface AdminHomeDeps {
   hasCompanyFolder: (companyId: string) => boolean
   /** Members without a department, not marked 「このままでよい」 (services/task-settings.ts `withoutDepartment`). */
   withoutDepartment?: (companyId: string) => string[]
+  /** 「このままでよい」 for one member (services/task-settings.ts `markWithoutDepartmentOk`: who → body → member). */
+  markWithoutDepartmentOk: (member: Member, body: unknown) => Outcome<void>
 }
 
 export function createAdminHomeService(deps: AdminHomeDeps) {
@@ -190,6 +192,13 @@ export function createAdminHomeService(deps: AdminHomeDeps) {
         return refuse('bad-request', 'Body: { checked: true }')
       }
       companyData.forCompany(member.companyId).tasks.saveSetupMark(HOLIDAYS_CHECKED, member.userId, clock.now())
+      return view(member)
+    },
+
+    /** PUT /home/without-department { userId } — owner/admin: 「このままでよい」, answered with the home after it. */
+    async keepWithoutDepartment(member: Member, body: unknown): Promise<Outcome<AdminHome>> {
+      const marked = deps.markWithoutDepartmentOk(member, body)
+      if (!marked.ok) return marked
       return view(member)
     },
   }

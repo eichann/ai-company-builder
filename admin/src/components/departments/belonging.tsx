@@ -9,10 +9,11 @@ import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Callout } from '@/components/ui/callout'
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
-import { departmentsApi, homeApi, type Department, type DepartmentAddHeldBack, type DepartmentMembershipsView, type Member } from '@/lib/api'
+import { departmentsApi, type Department, type DepartmentMembershipsView, type Member } from '@/lib/api'
 import { describeError } from '@/lib/errors'
 import { useQuery, type QueryResult } from '@/lib/use-query'
 import { cn } from '@/lib/utils'
+import { DEPARTMENT_ADD_HELD_BACK_WORDS } from '../../../../shared/core/task-settings'
 
 /**
  * 所属 (which departments a member belongs to), seen and changed per member (design 「左レールと記録のオンオフ」 4-3):
@@ -42,11 +43,6 @@ export interface PersonRef {
 
 const nameOf = (p: PersonRef) => p.name || p.email || '名前未設定'
 
-/** Why a manager cannot put someone in a department (the server's `mayChange[].why`; it refuses the same with 403). */
-export const ADD_HELD_BACK_WORDS: Record<DepartmentAddHeldBack, string> = {
-  READERS_OWNER_ONLY: 'この部署の人は見られる人を決めた場所を見られるため、人を足せるのはオーナーと管理者だけです。',
-  KEY_USERS_OWNER_ONLY: 'この部署の人は会社の API キーを使えるため、人を足せるのはオーナーと管理者だけです。',
-}
 const NOT_YOURS = '管理役をしている部署だけ変えられます。'
 
 /** A member's departments as small chips, or 「所属なし」. */
@@ -179,7 +175,7 @@ function BelongingForm({
     if (!mayChange) return null
     const mine = mayChange.find((m) => m.departmentId === id)
     if (!mine) return NOT_YOURS
-    if (!mine.add && !current.includes(id)) return mine.why ? ADD_HELD_BACK_WORDS[mine.why] : 'この部署には人を足せません。'
+    if (!mine.add && !current.includes(id)) return mine.why ? DEPARTMENT_ADD_HELD_BACK_WORDS[mine.why] : 'この部署には人を足せません。'
     return null
   }
   const toggle = (id: string) =>
@@ -307,8 +303,8 @@ export function WithoutDepartmentCallout({
             people={people}
             onPut={setPutting}
             onKeep={async (p) => {
-              await homeApi.keepWithoutDepartment(companyId, p.userId)
-              memberships.reload()
+              const next = await departmentsApi.keepWithoutDepartment(companyId, p.userId)
+              memberships.setData(() => next)
             }}
           />
         </ul>

@@ -27,7 +27,7 @@ admin/src/app/login/page.tsx type-scale=3
 admin/src/components/advanced/crumb.tsx arbitrary-value=1 color-opacity=1 type-scale=1
 admin/src/components/advanced/intake-settings.tsx radius-scale=2 type-scale=8
 admin/src/components/advanced/meeting-duplicates.tsx radius-scale=1 type-scale=5
-admin/src/components/advanced/task-settings-page.tsx shadow-scale=1 type-scale=21 z-index=1
+admin/src/components/advanced/task-settings-page.tsx shadow-scale=1 type-scale=17 z-index=1
 admin/src/components/agent-events/log-view.tsx arbitrary-value=7 color-opacity=5 palette-color=2 radius-scale=2 shadow-scale=2 type-scale=29
 admin/src/components/agent-events/settings-view.tsx arbitrary-value=5 color-opacity=3 shadow-scale=1 type-scale=13 z-index=1
 admin/src/components/agent-sandbox/impact-card.tsx type-scale=8
@@ -42,6 +42,7 @@ admin/src/components/departments/department-form-dialog.tsx arbitrary-value=2 co
 admin/src/components/departments/department-members-dialog.tsx arbitrary-value=1 radius-scale=1 type-scale=8
 admin/src/components/departments/managers-dialog.tsx type-scale=1
 admin/src/components/departments/member-checklist.tsx arbitrary-value=1 type-scale=2
+admin/src/components/departments/membership-card.tsx type-scale=4
 admin/src/components/departments/place-readers-dialog.tsx color-opacity=1 type-scale=14
 admin/src/components/folders/folder-tabs.tsx arbitrary-value=1 color-opacity=1 type-scale=1
 admin/src/components/folders/permissions-view.tsx arbitrary-value=4 color-opacity=6 radius-scale=2 type-scale=8

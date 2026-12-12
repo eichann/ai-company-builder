@@ -79,6 +79,7 @@ import { replyTarget } from '../shared/core/task-settings'
 import { resolveAccess } from '../shared/core/permissions'
 import { createWorkSwitches } from './services/work-switches'
 import { createRecordSwitches } from './services/record-switches'
+import { createRecordUse } from './services/record-use'
 import { createRecordSwitchNotices } from './services/record-switch-notices'
 import { createOwnAiMakes } from './services/own-ai-makes'
 import type { RecordSwitch } from '../shared/core/record-switches'
@@ -1008,6 +1009,8 @@ export function createServices(conn: Database.Database, brokerCipher: BrokerCiph
     taskSettings,
     features,
     recordSwitches,
+    // 「使う機能」's one choice per kind: its feature and 最初の値 in one transaction (services/record-use.ts).
+    recordUse: createRecordUse({ transactions: shared.transactions, features, recordSwitches }),
     workSwitches,
     // 見られる人 for the lists (records.md "Who can see it").
     viewers: createViewersService({ ...repos, ...shared, hasCompanyFolder: companyFolders.has }),
@@ -1067,6 +1070,7 @@ export function createServices(conn: Database.Database, brokerCipher: BrokerCiph
       securityAlerts: m => securityAlerts.forHome(m),
       holding: m => holdingReview.attention(m),
       withoutDepartment: taskSettings.withoutDepartment,
+      markWithoutDepartmentOk: taskSettings.markWithoutDepartmentOk,
       stoppedPlugins: async m => {
         const r = await plugins.list(m)
         if (!r.ok) return []

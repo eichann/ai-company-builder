@@ -62,6 +62,11 @@ function world(over: Record<string, unknown> = {}) {
       without = []
       return { body: ok(homeOf(quietOverview)) }
     },
+    // From 「部署」: the same mark, answered with that page's list (not the whole home).
+    [`PUT ${base}/without-department-ok`]: () => {
+      without = []
+      return memberships()
+    },
     ...over,
   })
 }
@@ -74,7 +79,7 @@ describe('所属のない人 on the departments page', () => {
     expect(within(list).getByText('田中 太郎')).toBeInTheDocument()
     await userEvent.click(within(list).getByRole('button', { name: 'このままでよい' }))
     await waitFor(() => expect(screen.queryByRole('list', { name: '部署に所属していない人' })).not.toBeInTheDocument())
-    expect(writes(calls)).toEqual([['PUT', `${base}/home/without-department`, { userId: 'u_member' }]])
+    expect(writes(calls)).toEqual([['PUT', `${base}/without-department-ok`, { userId: 'u_member' }]])
   })
 
   it('「部署に入れる」 adds only that person to the department chosen, keeping who was there', async () => {
@@ -174,19 +179,16 @@ describe('the members table\'s 所属', () => {
 describe('「最初の形」 of a new company', () => {
   const me = { body: ok({ id: 'u_1', email: 'sato@example.com', name: '佐藤 花子', canCreateCompany: true }) }
   const created = { body: ok({ ...company, id: 'co_new', name: '新会社', slug: 'new' }) }
-  const defaults = { body: ok({ defaults: {}, canEdit: true, updatedAt: null, updatedBy: null, updatedByName: null }) }
 
-  it.each([
-    ['業務に集中', [['tasks', 'off'], ['meetings', 'hidden'], ['messages', 'off'], ['replyRequests', 'off'], ['decisions', 'off'], ['projects', 'off']]],
-    ['全部使う', []],
-  ])('%s sends its 最初の値 to the company just made', async (label, sent) => {
-    const { calls } = mockApi({ 'GET /api/me': me, 'POST /api/companies': created, 'PUT /api/companies/co_new/record-switch-defaults': defaults })
+  it.each([['業務に集中', 'focus'], ['全部使う', 'all']])('%s is sent with the company, in the one request that makes it', async (label, shape) => {
+    const { calls } = mockApi({ 'GET /api/me': me, 'POST /api/companies': created })
     render(<AuthProvider><NewCompanyPage /></AuthProvider>)
     await userEvent.type(await screen.findByLabelText('会社名'), '新会社')
     await userEvent.click(within(screen.getByRole('radiogroup', { name: '最初に出すメニュー' })).getByRole('radio', { name: new RegExp(label) }))
     await userEvent.click(screen.getByRole('button', { name: '会社を作成' }))
     await waitFor(() => expect(push).toHaveBeenCalledWith('/companies/co_new'))
-    expect(calls.filter((c) => c.url.endsWith('/record-switch-defaults')).map((c) => c.body)).toEqual(sent.map(([s, v]) => ({ switch: s, value: v })))
+    expect(calls.find((c) => c.method === 'POST' && c.url.endsWith('/api/companies'))?.body).toMatchObject({ name: '新会社', startingShape: shape })
+    expect(calls.filter((c) => c.url.includes('/record-switch-defaults'))).toEqual([])
   })
 
   it('starts on 業務に集中 (the design\'s sample)', async () => {

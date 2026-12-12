@@ -5,6 +5,7 @@
  */
 import { DEFAULT_AGENT_SANDBOX_SETTINGS } from '../../../shared/core/agent-sandbox'
 import { DEFAULT_FEATURES, FEATURE_IDS, type CompanyFeatures } from '../../../shared/core/features'
+import { recordDefaultsChanged, type RecordSwitchDefaultsSet } from '../../../shared/core/record-use'
 import { DEFAULT_INTAKE_SETTINGS, type IntakeSettings } from '../../../shared/core/intake-settings'
 import { DEFAULT_TASK_SETTINGS, type TaskSettings } from '../../../shared/core/task-settings'
 import type { AgentBrowserView } from '../../../shared/types/agent-browser'
@@ -85,7 +86,11 @@ export function aiSafetyChanged(parts: {
   return false
 }
 
-/** 使う機能: some feature is turned off (every feature starts on, shared/core/features.ts). */
-export function featuresChanged(f: CompanyFeatures): boolean {
-  return FEATURE_IDS.some((id) => f[id] !== DEFAULT_FEATURES[id])
+/**
+ * 使う機能: some feature is not as it starts (shared/core/features.ts), or some kind's 最初の値 is not 最初から出す
+ * (「最初は出さない」「裏で読む」 — 「業務に集中」 included: shared/core/record-use.ts). `defaults` null/undefined = not known
+ * (loading, an older server): judged by the features alone.
+ */
+export function featuresChanged(f: CompanyFeatures, defaults?: RecordSwitchDefaultsSet | null): boolean {
+  return FEATURE_IDS.some((id) => f[id] !== DEFAULT_FEATURES[id]) || (!!defaults && recordDefaultsChanged(defaults))
 }

@@ -15,7 +15,7 @@ import { companyMember, serviceBody } from './guards'
 import { refusal } from './respond'
 
 export const adminHomeRoute = new Hono()
-const { adminHome, taskSettings } = services
+const { adminHome } = services
 
 adminHomeRoute.get('/home', companyMember, async (c) => {
   const result = await adminHome.view(c.var.member)
@@ -31,9 +31,7 @@ adminHomeRoute.put('/home/holidays-checked', companyMember, serviceBody, async (
 })
 
 adminHomeRoute.put('/home/without-department', companyMember, serviceBody, async (c) => {
-  const marked = taskSettings.markWithoutDepartmentOk(c.var.member, c.var.body)
-  if (!marked.ok) return refusal(c, marked)
-  const result = await adminHome.view(c.var.member)
+  const result = await adminHome.keepWithoutDepartment(c.var.member, c.var.body)
   if (!result.ok) return refusal(c, result)
   return c.json({ success: true, data: result.value })
 })

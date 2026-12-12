@@ -7,7 +7,7 @@ import { describe, expect, it, vi } from 'vitest'
 
 import CalendarSettingsPage from '@/app/companies/[id]/advanced/calendar/page'
 import WorkSettingsPage from '@/app/companies/[id]/advanced/work/page'
-import { MembershipCard } from '@/components/advanced/task-settings-page'
+import { MembershipCard } from '@/components/departments/membership-card'
 import { ADVANCED_ITEM, NAV_ITEMS, type NavContext } from '@/components/app/app-shell'
 import type { AbsenceCreated, Capabilities, DepartmentMembersView, MemberAbsencesView, TaskSettingsView } from '@/lib/api'
 import { defaultTaskSettings } from '../../shared/core/task-settings'

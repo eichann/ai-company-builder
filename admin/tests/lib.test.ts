@@ -3,6 +3,7 @@ import { describe, expect, it } from 'vitest'
 import { ApiError, type PermissionRule } from '@/lib/api'
 import { describeRules, draftFromRules, losingEdit, previewAccess, rulesFromDraft, sameDraft } from '@/lib/edit-access'
 import { describeError } from '@/lib/errors'
+import { DEPARTMENT_ADD_HELD_BACK_WORDS } from '../../shared/core/task-settings'
 import { isValidFolderName, suggestFolderName } from '@/lib/folder-name'
 import { compareBuilds, formatBuild, formatRelative, latest, parseBuild, parseServerDate } from '@/lib/format'
 import { isManualPath, manualSiteOf, safeRedirect } from '@/lib/redirect'
@@ -81,6 +82,13 @@ describe('errors', () => {
     expect(describeError(new ApiError(409, 'A folder with this name already exists'))).toMatch(/別のフォルダ名/)
     expect(describeError(new ApiError(500, 'boom'))).toMatch(/少し待って/)
     expect(describeError(new TypeError('Failed to fetch'))).toMatch(/サーバーに接続できません/)
+  })
+
+  it('says why a department manager may not put someone in a department, in the server\'s words, for each reason', () => {
+    for (const code of ['READERS_OWNER_ONLY', 'KEY_USERS_OWNER_ONLY'] as const) {
+      const message = DEPARTMENT_ADD_HELD_BACK_WORDS[code]
+      expect(describeError(new ApiError(403, message, { error: message, code })), code).toBe(message)
+    }
   })
 
   it('shows a failed company creation in the server\'s own words: nothing was kept, try again', () => {

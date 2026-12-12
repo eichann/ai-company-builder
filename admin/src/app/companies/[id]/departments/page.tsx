@@ -50,7 +50,7 @@ import { describeError } from '@/lib/errors'
 import { useDepartmentManagers } from '@/lib/managers'
 import { useQuery } from '@/lib/use-query'
 import { cn } from '@/lib/utils'
-import { MembershipCard } from '@/components/advanced/task-settings-page'
+import { MembershipCard } from '@/components/departments/membership-card'
 import { useMemberships, WithoutDepartmentCallout } from '@/components/departments/belonging'
 
 export default function DepartmentsPage() {

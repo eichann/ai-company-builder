@@ -27,6 +27,7 @@ import { Hono } from 'hono'
 import { db, initDatabase } from '../../src/db'
 import { adminHomeRoute } from '../../src/routes/admin-home'
 import { taskSettingsRoute } from '../../src/routes/task-settings'
+import { services } from '../../src/composition'
 
 const app = new Hono()
 app.route('/api/companies/:companyId', adminHomeRoute)
@@ -185,6 +186,21 @@ describe('members without a department (所属なし, design 4-3)', () => {
     expect(ids(r.json)).toEqual(['ah-admin', 'ah-owner'])
     expect(ids((await call('ah-owner', 'GET', `${BASE}/home`)).json)).toEqual(['ah-admin', 'ah-owner'])
     expect((await call('ah-owner', 'GET', `${BASE}/department-memberships`)).json.data.members).toContainEqual({ userId: 'ah-manager', departmentIds: [] })
+  })
+
+  it('from 「部署」 the same mark answers that page\'s list alone: it still lands when the home could not be built', async () => {
+    const keep = (user: string, body: unknown) => call(user, 'PUT', `${BASE}/without-department-ok`, body)
+    expect((await keep('ah-member', { userId: 'ah-admin' })).status).toBe(403)
+    expect((await keep('ah-owner', {})).status).toBe(400)
+    const broken = vi.spyOn(services.permissionViews, 'overview').mockRejectedValue(new Error('git is down'))
+    try {
+      const r = await keep('ah-owner', { userId: 'ah-admin' })
+      expect(r.status).toBe(200)
+      expect(r.json.data.withoutDepartment).toEqual(['ah-owner'])
+      expect(r.json.data.members).toContainEqual({ userId: 'ah-admin', departmentIds: [] })
+    } finally {
+      broken.mockRestore()
+    }
   })
 
   it('asks about nobody while the company has no department', async () => {
