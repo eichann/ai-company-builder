@@ -191,9 +191,15 @@ describe('送るもの made only from an owner-only / members-only まとまり'
   it('a members-only まとまり’s draft is the list’s, by a person and by the AI', async () => {
     const b = await bundle('bl-alice', { members: ['bl-bob'] }, '買収の検討')
     const token = await tokenFor('bl-bob')
-    for (const id of [await draft('bl-alice', b, '買収条件のご相談'), await draft('bl-bob', b, '買収価格のご相談', token)]) {
-      for (const u of ['bl-alice', 'bl-bob']) expect((await person(u, 'GET', `/records/item/${id}`)).status).toBe(200)
+    const drafts = [
+      { author: 'bl-alice', other: 'bl-bob', word: '買収条件', id: await draft('bl-alice', b, '買収条件のご相談') },
+      { author: 'bl-bob', other: 'bl-alice', word: '買収価格', id: await draft('bl-bob', b, '買収価格のご相談', token) },
+    ]
+    for (const { author, other, word, id } of drafts) {
+      expect((await person(author, 'GET', `/records/item/${id}`)).status).toBe(200)
       await unseenBy(OUTSIDERS, id, 'outbound_message', '買収')
+      // While a draft, only its author reads it — the list's other member too gets the missing record (review 2026-12-13 #7).
+      await unseenBy([other], id, 'outbound_message', word)
     }
   })
 })

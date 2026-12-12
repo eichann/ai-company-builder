@@ -88,8 +88,16 @@ export function audienceUserIds(audience: RecordAudience | null | undefined): st
  */
 export const CONCERNED_TYPES: ReadonlySet<string> = new Set(['approval', 'outbound_message'])
 
-/** Whether the member is among the people a record of a `CONCERNED_TYPES` type concerns (asked only after its place). */
-export type ConcernedReading = (member: Member) => (row: RecordAccessRow) => boolean
+/**
+ * Whether the member is among the people a record of a `CONCERNED_TYPES` type concerns (asked only after its place).
+ * `prime` reads what the rule needs for many rows at once (a page of candidates: a few queries, not a few per row);
+ * `reads` of a row not primed reads it alone.
+ */
+export interface ConcernedCheck {
+  reads(row: RecordAccessRow): boolean
+  prime(rows: readonly RecordAccessRow[]): void
+}
+export type ConcernedReading = (member: Member) => ConcernedCheck
 
 /**
  * `recordReader`'s third argument for the few checks that ask about a **place** and nothing else — who may be handed
@@ -100,6 +108,8 @@ export const BY_PLACE = 'by-place' as const
 
 export interface RecordReader {
   record(row: RecordAccessRow): boolean
+  /** Before asking `record` of many rows (a page of candidates): reads the concerned types' facts in one go. Optional to call. */
+  prime(rows: readonly RecordAccessRow[]): void
   /** A file of the company folder (a file link's target). */
   file(path: string): boolean
 }
@@ -132,11 +142,22 @@ export function recordReader(member: Member, scopes: ScopeWithRules[], concerned
     return readable(r.path)
   }
   // Without the rule, a record of a concerned type is unreadable: a road that forgets it shows nothing too much.
-  const concerns = concerned === BY_PLACE ? null : concerned ? concerned(member) : () => false
+  const concerns: ConcernedCheck | null = concerned === BY_PLACE ? null : concerned ? concerned(member) : { reads: () => false, prime: () => {} }
   return {
-    record: r => inAudience(r.audience, member) && byPlace(r) && (concerns === null || !CONCERNED_TYPES.has(r.type) || concerns(r)),
+    record: r => inAudience(r.audience, member) && byPlace(r) && (concerns === null || !CONCERNED_TYPES.has(r.type) || concerns.reads(r)),
+    prime: rows => {
+      if (concerns === null) return
+      const of = rows.filter(r => CONCERNED_TYPES.has(r.type))
+      if (of.length > 0) concerns.prime(of)
+    },
     file,
   }
+}
+
+/** The rows, after `reader.prime` has read the concerned types' facts for all of them at once. */
+export function primed<T extends RecordAccessRow>(reader: RecordReader, rows: T[]): T[] {
+  reader.prime(rows)
+  return rows
 }
 
 /**

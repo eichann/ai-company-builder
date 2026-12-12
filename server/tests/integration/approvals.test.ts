@@ -444,8 +444,23 @@ describe('every other road to a record (security review 2026-12-13 #1, #2, #8)',
       expect(card.recordId).toBeNull()
       expect(card.changes).toEqual([])
       expect(JSON.stringify(card)).not.toMatch(/2,?100,?000/)
+      // Nor in the requester's list line.
+      const line = (await person('ap-member', 'GET', '?scope=mine')).body.data.approvals.find((x: Json) => x.id === approval.id)
+      expect(line.summary).not.toMatch(/2,?100,?000/)
       // The approver still reads the deal and sees the change.
       expect((await person('ap-boss', 'GET', `/${approval.id}`)).body.data.approval.changes).toHaveLength(1)
+      // The approver loses it too: no values, and approving it is refused (what they cannot see they cannot approve).
+      db.prepare("UPDATE scope_rules SET can_read = 0, can_write = 0 WHERE company_id = ? AND id = 'ap-r8'").run(CO)
+      const blind = (await person('ap-boss', 'GET', `/${approval.id}`)).body.data.approval
+      expect(blind.changes).toEqual([])
+      const before = patches()
+      const refused = await person('ap-boss', 'POST', `/${approval.id}/approve`, { hash: blind.hash, reason: '妥当' })
+      expect(refused).toMatchObject({ status: 403, body: { code: 'TARGET_UNREADABLE', error: '対象の記録を読めないので、承認できません。依頼した人に確かめてください' } })
+      expect(patches()).toBe(before)
+      expect(stateOf(approval.id)).toMatchObject({ state: 'pending' })
+      // Sending it back stays open.
+      expect((await person('ap-boss', 'POST', `/${approval.id}/send-back`, { reason: '中身を確かめられません' })).status).toBe(200)
+      expect(stateOf(approval.id)).toMatchObject({ state: 'sent_back' })
     } finally {
       db.prepare('UPDATE records SET folder = ? WHERE company_id = ? AND id = ?').run(before, CO, deal)
     }

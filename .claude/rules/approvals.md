@@ -117,7 +117,10 @@ GET  /api/records-ai/approvals, /api/records-ai/approvals/:approvalId  record to
   `services/approval-access.ts` (`involves`, `standing`); every other road to a record asks it too through
   `recordReader`'s `ConcernedReading` (`records.md` "Records read by the people they concern"; review 2026-12-13 #1).
 - The view: operation label, the record's title, each field before → after (**only while the viewer reads the record
-  now**: a request about a record that became unreadable after it was made shows `changes: []`, review #8) (the type's labels and
+  now**: a request about a record that became unreadable after it was made shows `changes: []` — nor are they in the
+  list line's summary —, review #8; **approving it is refused** 403 `TARGET_UNREADABLE` 「対象の記録を読めないので、
+  承認できません。依頼した人に確かめてください」 — what the approver cannot see they cannot approve; sending it back
+  stays open) (the type's labels and
   `option_labels`, numbers with their % change), the basis (minutes quote; the minutes' title only
   when the viewer may read it), **precedents**, **materials**, the proposed reason, approver and
   rule, `hash` + `version`, `viewerMayApprove`, `viewerIsRequester`, the outcome (who, when, the

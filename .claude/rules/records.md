@@ -1241,6 +1241,10 @@ requests (a Skill's name, who asked whom, the state) and draft subjects through 
   the engine, record-find, 決めること, notices and the push signal, 見られる人, 気づき, the contact card, the inbox,
   decisions' links, ai-runs. **Without it a record of such a type is unreadable** (a road that forgets it shows too
   little, never too much).
+- **A page at a time**: a road that checks many candidates calls `reader.prime(rows)` first (`primed(reader, rows)`;
+  records' query and 「あなたの番」, record-find, 決めること's `readAll`), so the rule reads states, links, fixed
+  contents and source records for 500 rows in a few queries; a row not primed is read alone. Measured: the AI's
+  count of approval requests over 5,000 of them, 238 ms → 29 ms for a member not among their people (place only: 11 ms).
 - `BY_PLACE` (the third argument) is for questions about a place only — whether a person named on a record can read
   where it is (the service writer, `canRead`, `bundle-place`), whether an approver reads a request's folder, the
   claims `source-slots.ts` `heldBy` reads (an approval with a source is read by its folder's and source's readers
@@ -2254,7 +2258,8 @@ POST /ai-runs/:runId/operations/:key/reconcile   { done }
   `GET /ai-runs/:runId` answers the missing run's 404 for, a record's run whose record its member no longer reads
   (`shownTo`: the record, its consultation and its operations); an operation's target that is a record (`approval`,
   `outbound`, `record`) is shown only while they read it (`ref: null` otherwise). Renew / finish / reconcile keep
-  working on the member's own run. Test: `ai-runs.test.ts` 「a run whose record its member no longer reads」.
+  working on the member's own run. Tests: `ai-runs.test.ts` 「a run whose record its member no longer reads」 and
+  「an operation's target its member no longer reads」.
 - **Fencing**: `POST /me/record-tokens { …, run: { id, generation } }` binds the AI's token to
   the run (only the member's own run, claimed now at that generation for that consultation, else
   409 `RUN_SUPERSEDED`). `recordAiTokens.authenticate` refuses every call of a bound token once

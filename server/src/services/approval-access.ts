@@ -15,10 +15,11 @@ import { FULL_ACCESS_ROLES } from '../../shared/core/permissions'
 import type { LedgerValue } from '../../shared/core/record-ledger'
 import { resolveSource, sourceRecordId, type Source } from '../../shared/core/source-slots'
 import type { CompanyData, CompanyDataSource } from '../ports/company-data'
-import type { RecordAccessRow } from '../ports/records'
+import type { RecordAccessRow, RecordLinkRow, RecordStateRow } from '../ports/records'
 import type { Member } from './access'
+import type { FixedPayloadRow } from '../ports/fixed-payloads'
 import type { FixedPayloadService } from './fixed-payloads'
-import { recordReader, type ConcernedReading } from './record-access'
+import { recordReader, type ConcernedCheck, type ConcernedReading } from './record-access'
 
 export const APPROVAL_TYPE = 'approval'
 
@@ -43,11 +44,14 @@ export interface ApprovalFacts {
 
 export interface ApprovalAccessDeps {
   companyData: CompanyDataSource
-  fixed: Pick<FixedPayloadService, 'current'>
+  fixed: Pick<FixedPayloadService, 'current' | 'currentOf'>
   managedFolders: (companyId: string, userId: string) => string[]
   /** The absent members this member covers today (services/absences.ts); none without it. */
   actsFor?: (companyId: string, userId: string) => string[]
 }
+
+/** Rows read in one go when a page of candidates is primed (well under SQLite's bound on parameters). */
+const PRIME_CHUNK = 500
 
 const str = (v: LedgerValue | undefined): string | null => (typeof v === 'string' ? v : null)
 export const roleOfSpec = (s: ApproverSpec): string | null => (s.startsWith('role:') ? s.slice('role:'.length) : null)
@@ -74,7 +78,9 @@ export function createApprovalAccess(deps: ApprovalAccessDeps) {
 
   /** The request's current fixed content, when it is a plugin operation's (a Skill asked to be shared has no source). */
   function pluginPayloadOf(companyId: string, id: string): PluginApprovalPayload | null {
-    const row = deps.fixed.current(companyId, 'approval', id)
+    return pluginPayloadIn(deps.fixed.current(companyId, 'approval', id))
+  }
+  function pluginPayloadIn(row: FixedPayloadRow | null | undefined): PluginApprovalPayload | null {
     if (!row || row.canonical === null) return null
     try {
       const p = JSON.parse(row.canonical) as ApprovalPayload
@@ -84,11 +90,12 @@ export function createApprovalAccess(deps: ApprovalAccessDeps) {
 
   /** The facts of a request (null: no state or unreadable fields — read by nobody). */
   function factsOf(handle: CompanyData, row: Pick<RecordAccessRow, 'id' | 'folder'>): ApprovalFacts | null {
-    const s = handle.records.states([row.id])[0]
+    return factsFrom(row, handle.records.states([row.id])[0], handle.records.linksFrom([row.id]))
+  }
+  function factsFrom(row: Pick<RecordAccessRow, 'id' | 'folder'>, s: RecordStateRow | undefined, links: readonly RecordLinkRow[]): ApprovalFacts | null {
     if (!s) return null
     let fields: Record<string, LedgerValue> = {}
     try { fields = JSON.parse(s.fields) as Record<string, LedgerValue> } catch { return null }
-    const links = handle.records.linksFrom([row.id])
     const roleName = fields.approver_rule === 'role' ? str(fields.approver_role) : null
     const rule: ApproverSpec = roleName ? `role:${roleName}` : (['self', 'dept_manager', 'admin'] as const).find(r => r === fields.approver_rule) ?? 'admin'
     const operation = str(fields.operation) ?? ''
@@ -134,30 +141,67 @@ export function createApprovalAccess(deps: ApprovalAccessDeps) {
     return !!row && row.removedAt === null && recordReader(member, handle.scopes.listWithRules()).record(row)
   }
 
+  /** Requester, the person asked, an owner / admin, or someone who qualifies — what the request's own fields say. */
+  const involvedIn = (member: Member, a: ApprovalFacts): boolean =>
+    a.requestedBy === member.userId || a.fields.assignee === member.userId || FULL_ACCESS_ROLES.has(member.role) || standing(member, a).ok
+
   /**
    * Whether `member` is among the request's people — the place is the caller's to ask (`recordReader`). `reading`:
    * looking at it (a card, a read, every other road) — then also whoever reads the source of a create of a record.
    */
   function involves(member: Member, handle: CompanyData, id: string, a: ApprovalFacts, reading: boolean): boolean {
-    const involved = a.requestedBy === member.userId || a.fields.assignee === member.userId || FULL_ACCESS_ROLES.has(member.role) || standing(member, a).ok
-    if (involved) return true
+    if (involvedIn(member, a)) return true
     if (!reading) return false
     const payload = pluginPayloadOf(member.companyId, id)
     const source = payload ? createSourceOf(payload) : null
     return !!source && readsSource(member, handle, source)
   }
 
-  /** The rule for `recordReader` (`ConcernedReading`, approval rows only): reading, once per record per reader. */
-  const reading = (member: Member) => {
+  /**
+   * The rule for `recordReader` (`ConcernedReading`, approval rows only): reading, once per record per reader. `prime`
+   * decides a page of candidates with a few queries per 500 rows (states, links, then — for those the fields do not
+   * settle — fixed contents and source records), not a few per row; a row not primed is decided alone.
+   */
+  const reading = (member: Member): ConcernedCheck => {
     const handle = deps.companyData.forCompany(member.companyId)
     const seen = new Map<string, boolean>()
-    return (row: RecordAccessRow): boolean => {
-      const known = seen.get(row.id)
-      if (known !== undefined) return known
-      const a = factsOf(handle, row)
-      const yes = !!a && involves(member, handle, row.id, a, true)
-      seen.set(row.id, yes)
-      return yes
+    const decide = (rows: readonly RecordAccessRow[]): void => {
+      const todo = [...new Map(rows.filter(r => !seen.has(r.id)).map(r => [r.id, r])).values()]
+      for (let i = 0; i < todo.length; i += PRIME_CHUNK) {
+        const chunk = todo.slice(i, i + PRIME_CHUNK)
+        const ids = chunk.map(r => r.id)
+        const states = new Map(handle.records.states(ids).map(st => [st.recordId, st]))
+        const linksOf = new Map<string, RecordLinkRow[]>()
+        for (const l of handle.records.linksFrom(ids)) linksOf.set(l.sourceId, [...(linksOf.get(l.sourceId) ?? []), l])
+        const open: string[] = []
+        for (const r of chunk) {
+          const a = factsFrom(r, states.get(r.id), linksOf.get(r.id) ?? [])
+          if (!a) seen.set(r.id, false)
+          else if (involvedIn(member, a)) seen.set(r.id, true)
+          else open.push(r.id)
+        }
+        if (open.length === 0) continue
+        // Not among its people by its fields: read only through the source of a create (its basis meeting).
+        const sources = new Map<string, string>()
+        for (const f of deps.fixed.currentOf(member.companyId, 'approval', open)) {
+          const payload = pluginPayloadIn(f)
+          const source = payload ? createSourceOf(payload) : null
+          if (source) sources.set(f.ownerId, sourceRecordId(source))
+        }
+        const sourceRows = new Map(handle.records.byIds([...new Set(sources.values())]).map(r => [r.id, r]))
+        const reader = sourceRows.size > 0 ? recordReader(member, handle.scopes.listWithRules()) : null
+        for (const id of open) {
+          const src = sources.has(id) ? sourceRows.get(sources.get(id)!) : undefined
+          seen.set(id, !!src && src.removedAt === null && !!reader && reader.record(src))
+        }
+      }
+    }
+    return {
+      reads: row => {
+        if (!seen.has(row.id)) decide([row])
+        return seen.get(row.id) === true
+      },
+      prime: decide,
     }
   }
 
@@ -186,14 +230,29 @@ export function concernedReadingOf(companyData: CompanyDataSource, approval: Pic
   return member => {
     const approvals = approval.reading(member)
     const records = companyData.forCompany(member.companyId).records
-    return row => {
-      if (row.type === APPROVAL_TYPE) return approvals(row)
-      if (row.type === 'outbound_message') {
-        const f = records.stateFields([row.id], ['requested_by'])[0]
-        if (!f) return false
-        return (f.state !== 'draft' && f.state !== 'discarded') || f.values.requested_by === member.userId
+    const drafts = new Map<string, boolean>()
+    const decideDrafts = (ids: string[]): void => {
+      for (let i = 0; i < ids.length; i += PRIME_CHUNK) {
+        const chunk = ids.slice(i, i + PRIME_CHUNK)
+        for (const id of chunk) drafts.set(id, false)
+        for (const f of records.stateFields(chunk, ['requested_by'])) {
+          drafts.set(f.recordId, (f.state !== 'draft' && f.state !== 'discarded') || f.values.requested_by === member.userId)
+        }
       }
-      return false
+    }
+    return {
+      reads: row => {
+        if (row.type === APPROVAL_TYPE) return approvals.reads(row)
+        if (row.type === 'outbound_message') {
+          if (!drafts.has(row.id)) decideDrafts([row.id])
+          return drafts.get(row.id) === true
+        }
+        return false
+      },
+      prime: rows => {
+        approvals.prime(rows.filter(r => r.type === APPROVAL_TYPE))
+        decideDrafts([...new Set(rows.filter(r => r.type === 'outbound_message' && !drafts.has(r.id)).map(r => r.id))])
+      },
     }
   }
 }

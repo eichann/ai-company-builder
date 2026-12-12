@@ -146,6 +146,30 @@ describe('a run whose record its member no longer reads (security review 2026-12
   })
 })
 
+describe('an operation\'s target its member no longer reads (security review 2026-12-13 #11)', () => {
+  it('the run is shown, the operation\'s ref to that record is not (list and detail)', async () => {
+    const id = await preparingTask('参照を隠す下ごしらえ')
+    const run = (await claim('u-bob', id, 'device-refs')).body.data.run
+    const token = await runToken('u-bob', run)
+    const made = await ai(token, 'POST', '/item', { type: 'task', title: '先方に確認する', fields: { assignee: 'u-bob' } }, 'make-ref-1')
+    expect(made.status).toBe(201)
+    const target = made.body.data.record.id as string
+    const opOf = async () => {
+      const detail = (await session('u-bob', 'GET', `/ai-runs/${run.id}`)).body.data.run
+      const listed = (await session('u-bob', 'GET', '/ai-runs')).body.data.runs.find((r: Json) => r.id === run.id)
+      return [detail.operations.find((o: Json) => o.key === 'make-ref-1'), listed.operations.find((o: Json) => o.key === 'make-ref-1')]
+    }
+    for (const op of await opOf()) expect(op.ref).toEqual({ kind: 'record', id: target })
+    db.prepare('UPDATE records SET personal_owner = ? WHERE company_id = ? AND id = ?').run('u-carol', CO, target)
+    try {
+      for (const op of await opOf()) expect(op).toMatchObject({ key: 'make-ref-1', state: 'done', ref: null })
+      expect(JSON.stringify((await session('u-bob', 'GET', `/ai-runs/${run.id}`)).body)).not.toContain(target)
+    } finally {
+      db.prepare('UPDATE records SET personal_owner = NULL WHERE company_id = ? AND id = ?').run(CO, target)
+    }
+  })
+})
+
 describe('one run per record', () => {
   it('a live claim of one step refuses another step of the same record, naming neither; once that claim expired, the other step may run', async () => {
     const id = await preparingTask('ひとつの記録に二つの手順')

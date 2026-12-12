@@ -70,6 +70,8 @@ import type { OutsideWords } from './outside-words'
 const TYPE = 'approval'
 export const APPROVAL_NOT_FOUND = { error: '承認のお願いが見つかりません', code: 'APPROVAL_NOT_FOUND' }
 /** Refusing an approver who cannot see the record — never naming the place (like ASSIGNEE_CANNOT_READ). */
+/** Approving a request about a record the approver no longer reads (its values are not shown to them). */
+export const TARGET_UNREADABLE = { error: '対象の記録を読めないので、承認できません。依頼した人に確かめてください', code: 'TARGET_UNREADABLE' }
 export const APPROVER_CANNOT_READ = { error: '承認する人がこの記録を見られないため、お願いできません。管理者に相談してください。', code: 'APPROVER_CANNOT_READ' }
 /** The ledger note when a create is found to be the same as an existing record (never names it: the link holds it). */
 export const SAME_AS_NOTE = 'すでにある記録と同じため、作りませんでした'
@@ -390,6 +392,12 @@ export function createApprovalService(deps: ApprovalDeps) {
     return out
   }
 
+  /** Whether the member reads this live record now (the record a request is about). */
+  function readsNow(member: Member, handle: CompanyData, recordId: string): boolean {
+    const row = handle.records.byIds([recordId])[0]
+    return !!row && row.removedAt === null && recordReader(member, handle.scopes.listWithRules()).record(row)
+  }
+
   async function view(viewer: Member, a: Loaded): Promise<ApprovalView | null> {
     const handle = companyData.forCompany(viewer.companyId)
     const any = payloadOf(viewer.companyId, a.row.id)
@@ -431,7 +439,7 @@ export function createApprovalService(deps: ApprovalDeps) {
       recordTitle: aboutRow && reader.record(aboutRow) ? aboutRow.title : null,
       // The values came from the record: shown only while the viewer reads it now (review #8) — a request about a
       // record that went private after it was made shows what changes for none of them.
-      changes: !payload.record || (aboutRow && aboutRow.removedAt === null && reader.record(aboutRow)) ? fieldViews(payload, def) : [],
+      changes: !payload.record || readsNow(viewer, handle, payload.record.id) ? fieldViews(payload, def) : [],
       create, similar, similarRequests: requests,
       basis: {
         meetingId: meetingRow && reader.record(meetingRow) ? meetingRow.id : null,
@@ -867,9 +875,11 @@ export function createApprovalService(deps: ApprovalDeps) {
         if (scope === 'mine' ? a.requestedBy !== member.userId : !(mineToApprove || a.fields.assignee === member.userId)) continue
         const fp = pluginPayloadOf(member.companyId, a.row.id)
         const skill = fp ? null : payloadOf(member.companyId, a.row.id)?.payload
-        const summary = isSkillSharePayload(skill) ? skillPlaceWords(skill) : fp ? fp.payload.changes.map(c => `${shownValue(c.before)} → ${shownValue(c.after)}`).join('、') || (fp.payload.create?.title ?? '') : ''
         const aboutRow = a.about ? handle.records.byIds([a.about])[0] : undefined
-        const readsAbout = aboutRow ? recordReader(member, handle.scopes.listWithRules()).record(aboutRow) : false
+        const readsAbout = aboutRow ? aboutRow.removedAt === null && recordReader(member, handle.scopes.listWithRules()).record(aboutRow) : false
+        // The values come from the record: in the line only while the viewer reads it (as on the card, review #8).
+        const values = fp && (!a.about || readsAbout) ? fp.payload.changes.map(c => `${shownValue(c.before)} → ${shownValue(c.after)}`).join('、') : ''
+        const summary = isSkillSharePayload(skill) ? skillPlaceWords(skill) : fp ? values || (fp.payload.create?.title ?? '') : ''
         items.push({
           id: a.row.id, state: a.state, operationLabel: a.row.title, recordTitle: readsAbout && aboutRow ? aboutRow.title : null,
           summary: `${a.row.title}：${summary}`.slice(0, 300), requestedBy: a.requestedBy, approver: str(a.fields.assignee), createdAt: a.row.createdAt,
@@ -922,6 +932,11 @@ export function createApprovalService(deps: ApprovalDeps) {
         }
         const payload = fixedPayload
         const handle = companyData.forCompany(member.companyId)
+        // What the approver cannot see they cannot approve (review #8 from the other side): the card shows no values of a
+        // record its viewer no longer reads, so approving it would be approving blind. Sending back stays open.
+        if (payload.record && !readsNow(member, handle, payload.record.id)) {
+          return refuse('forbidden', TARGET_UNREADABLE.error, { code: TARGET_UNREADABLE.code })
+        }
         const { first } = requestOrigin(handle, a.row.id)
         const requestedFor = {
           userId: a.requestedBy, actorKind: first?.actorKind === 'ai' ? 'ai' as const : 'human' as const,

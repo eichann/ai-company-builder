@@ -29,7 +29,7 @@ import type { Member } from './access'
 import { requireFullAccess } from './access'
 import { logError } from '../lib/error-log'
 import { ok, refuse, type Outcome } from './outcome'
-import { linkAllowed, recordReader, type RecordReader, type ConcernedReading } from './record-access'
+import { linkAllowed, primed, recordReader, type RecordReader, type ConcernedReading } from './record-access'
 import { currentTypes, type CurrentType, type RecordIndexer } from './record-index'
 
 export const RECORDS_DISABLED = { error: 'この会社では記録の機能が有効になっていません', code: 'RECORDS_DISABLED' }
@@ -623,7 +623,7 @@ export function createRecordService(deps: RecordServiceDeps) {
       if (filter.types?.length === 0 || filter.ids?.length === 0) return ok({ total: 0, records: [] })
 
       const old = oldConnectionIds(member)
-      const visible = records.candidates(filter, MAX_CANDIDATES)
+      const visible = primed(reader, records.candidates(filter, MAX_CANDIDATES))
         .filter(r => reader.record(r) && (q.includeOldConnection || !old.has(r.id)) && (!linkTarget || linkAllowed(r, linkTarget)))
       if (q.countOnly) return ok({ total: visible.length, records: [] })
       const page = visible.slice(q.offset, q.offset + q.limit)
@@ -645,7 +645,9 @@ export function createRecordService(deps: RecordServiceDeps) {
       if (!records.settings().enabled) return refuse('not-found', RECORDS_DISABLED.error, { code: RECORDS_DISABLED.code })
       const reader = recordReader(member, handleOf(member).scopes.listWithRules(), deps.concerned)
       const viewOnly = viewOnlyOf(member)
-      const waiting = waitingFor(records, [member.userId, ...actsFor(member)], oldConnectionIds(member)).filter(w => reader.record(w.row) && !viewOnly(w.row.type))
+      const waits = waitingFor(records, [member.userId, ...actsFor(member)], oldConnectionIds(member))
+      reader.prime(waits.map(w => w.row))
+      const waiting = waits.filter(w => reader.record(w.row) && !viewOnly(w.row.type))
       const answer = turnAnswer(records, member, waiting)
       // Given back by the clock (task version 12): 「先方からの返事が来ていません（n日）」 and the Mac notice.
       for (const r of answer.records) {
@@ -680,8 +682,8 @@ export function createRecordService(deps: RecordServiceDeps) {
       const reader = recordReader(member, handleOf(member).scopes.listWithRules(), deps.concerned)
       const seen = new Set<string>()
       const viewOnly = viewOnlyOf(member)
-      const visible = ['assignee', 'next_actor']
-        .flatMap(field => records.candidates({ types: names, fields: [{ name: field, values: ids }] }, MAX_CANDIDATES))
+      const visible = primed(reader, ['assignee', 'next_actor']
+        .flatMap(field => records.candidates({ types: names, fields: [{ name: field, values: ids }] }, MAX_CANDIDATES)))
         .filter(r => !seen.has(r.id) && (seen.add(r.id), true) && reader.record(r) && !viewOnly(r.type))
       const states = new Map(records.states(visible.map(r => r.id)).map(s => [s.recordId, s]))
       const waiting = visible.filter(r => aiStates.get(r.type)?.has(states.get(r.id)?.state ?? '') && aiTakesUp(member, r)).map(row => {

@@ -18,7 +18,7 @@ import type { CompanyDataSource } from '../ports/company-data'
 import type { RecordAccessRow, RecordRepository } from '../ports/records'
 import type { Member } from './access'
 import { ok, refuse, type Outcome } from './outcome'
-import { linkAllowed, recordReader, type RecordReader, type ConcernedReading } from './record-access'
+import { linkAllowed, primed, recordReader, type RecordReader, type ConcernedReading } from './record-access'
 import { currentTypes, type CurrentType } from './record-index'
 import { MAX_CANDIDATES, neighbours, RECORDS_DISABLED, recordSummaries } from './records'
 
@@ -148,7 +148,7 @@ export function createRecordFind(deps: RecordFindDeps) {
       if (typeof b.today !== 'string' || !DAY.test(b.today)) return refuse('bad-request', 'today must be a date (YYYY-MM-DD)')
       const c = context(member)
       if (!c) return refuse('not-found', RECORDS_DISABLED.error, { code: RECORDS_DISABLED.code })
-      const visible = c.records.candidates({ text }, MAX_CANDIDATES).filter(r => c.reader.record(r) && !c.old.has(r.id))
+      const visible = primed(c.reader, c.records.candidates({ text }, MAX_CANDIDATES)).filter(r => c.reader.record(r) && !c.old.has(r.id))
       const hits = hitsOf(c.records, c.reader, c.defs, member, visible.slice(0, FIND_MAX_HITS), c.old)
       const words = foldAsciiCase(text)
       const hubs = hits
@@ -164,7 +164,7 @@ export function createRecordFind(deps: RecordFindDeps) {
       const c = context(member)
       if (!c) return refuse('not-found', RECORDS_DISABLED.error, { code: RECORDS_DISABLED.code })
       const bundleTypes = [...c.defs].filter(([, t]) => t.definition.implements.includes('bundle')).map(([n]) => n)
-      const readable = (rows: RecordAccessRow[]) => rows.filter(r => c.reader.record(r) && !c.old.has(r.id))
+      const readable = (rows: RecordAccessRow[]) => primed(c.reader, rows).filter(r => c.reader.record(r) && !c.old.has(r.id))
       // Newest first already; only the caller's own and unfinished, read until five are found.
       const bundles: RecordFindHome['bundles'] = []
       const candidates = bundleTypes.length > 0 ? readable(c.records.candidates({ types: bundleTypes }, MAX_CANDIDATES)) : []
