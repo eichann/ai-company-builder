@@ -172,6 +172,8 @@ describe('「AI の番」 and a meeting the member\'s 会議 does not read by it
     }
     const id = meeting('received')
 
+    // An earlier test in this file sets 会議 to 使わない (view only): use it again first.
+    expect((await call('rs-owner', 'PUT', '/features', { feature: 'meetings', on: true })).status).toBe(200)
     await set('meetings', 'on')
     expect(listed()).toContain(id)
     expect(services.records.aiTurnOf(alice, id, 'minutes-reading')).toBe('yes')
