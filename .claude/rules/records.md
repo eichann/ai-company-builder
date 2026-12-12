@@ -2207,7 +2207,7 @@ AI or plugin gets it (the ordinary create and the service / external writers are
   (the answer key `EDU_EXPECTED` per old id; the contract's state; `eduPlanOf`; each guard mutation-checked).
 - Tests: `server/tests/unit/record-migration-writer.test.ts` — each guard mutation-checked; `jobs-schema.test.ts`
   (additive), `company-scoped-sql.test.ts` (the handle).
-- **The operator's commands** (順6, `services/type-migration.ts`, `cli/type-migration.ts`; never a server, no startup
+- **The operator's commands** (順6, `services/type-migration.ts` — trial, apply, verify, rollback — with `type-migration-package.ts` (pure: the conversion's contract, the package and its fingerprint, handles), `type-migration-check.ts` (reading the live data, the plan check) and `type-migration-report.ts` (a viewer's report); `cli/type-migration.ts`; never a server, no startup
   migration: the tables must exist): **trial** (試す: read-only connection; the conversion — stage C step 5, a
   `MigrationConversion` listed in `TYPE_MIGRATION_CONVERSIONS` by old type, pure: records (with their ledger's actions
   and times) + the people's answers + the definitions in force → plan of groups per role in write order, left-outs,
