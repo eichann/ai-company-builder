@@ -51,6 +51,7 @@ import {
   hostsOf,
   invalidHosts,
   keyChoiceLabel,
+  keyChoiceNeeded,
   keyChoiceNeededText,
   keyChoices,
   misdirectedKeyText,
@@ -359,10 +360,10 @@ function KeyChoices({ view, busy, onChoose }: { view: BrokerView; busy: boolean;
                 ))}
               </select>
             </div>
-            {c.needed && (
+            {keyChoiceNeeded(c) && (
               <p role="alert" className="flex items-start gap-1.5 text-xs text-warning">
                 <Warning size={14} className="mt-0.5 shrink-0" aria-hidden />
-                {keyChoiceNeededText(c.label)}
+                {keyChoiceNeededText(c)}
               </p>
             )}
           </div>

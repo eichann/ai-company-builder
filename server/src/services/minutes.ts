@@ -1011,13 +1011,13 @@ export function createMinutesService(deps: MinutesServiceDeps) {
     },
 
     /**
-     * Whether the member's app may read this meeting with nobody present (the 「AI の番」 claim): their 会議 runs by
-     * itself, or they asked for it themselves (［AI に読ませる］ — the latest request is their own press).
+     * Whether the member's AI takes this record up by itself (records.ts `aiTakesUp`: the 「AI の番」 list and the claim
+     * alike). A meeting only when their 会議 runs by itself, or they asked for it themselves (［AI に読ませる］ — the latest
+     * request is their own press); any other record is not the minutes' to judge.
      */
-    mayReadByItself(member: Member, recordId: string): boolean {
-      if (runsFor(member.companyId, member.userId)) return true
-      const asks = companyData.forCompany(member.companyId).records.ledger(recordId).filter(e => e.action === MEETING_READ_REQUEST_ACTION)
-      const ask = asks[asks.length - 1]
+    aiTakesUp(member: Member, record: { id: string; type: string }): boolean {
+      if (record.type !== MEETING_TYPE || runsFor(member.companyId, member.userId)) return true
+      const ask = companyData.forCompany(member.companyId).records.newestEntries([record.id], [MEETING_READ_REQUEST_ACTION])[0]
       return ask?.actorKind === 'human' && ask.actorId === member.userId
     },
 

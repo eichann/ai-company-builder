@@ -23,11 +23,12 @@ import {
   isValidBrokerServiceName,
   modelsOf,
   pathPrefixesOf,
+  personChoiceOptions,
+  personChoiceShown,
+  type PersonChoice,
 } from '@/lib/key-broker'
 
 const OTHER = '__other__'
-/** Per person: as dial ② says, always allowed (added), or never (removed). */
-type PersonChoice = 'follow' | 'add' | 'remove'
 
 export interface KeyFormValues {
   service: string
@@ -95,6 +96,8 @@ export function KeyForm({
     Object.fromEntries(CAP_KEYS.map((k) => [k, editing?.caps[k] != null ? String(editing.caps[k]) : ''])) as Record<keyof BrokerCaps, string>
   )
   const [allowPrivate, setAllowPrivate] = useState(editing?.allowPrivateContent ?? false)
+  /** The key's people come by 所属 or group too (this page sends those lists back unchanged). */
+  const byLists = (editing?.audience.memberDepartmentIds?.length ?? 0) > 0 || (editing?.audience.groupIds?.length ?? 0) > 0
 
   // Shown: what is written wrongly. Not shown, but blocking: what is still missing.
   const errors: string[] = []
@@ -266,13 +269,12 @@ export function KeyForm({
           </label>
         </div>
         <p className="text-xs text-muted-foreground">
-          {everyone ? '使わせたくない人だけ「使えない」にします。' : '使ってよい人を「使える」にします。'}
+          {everyone ? '使わせたくない人だけ「使えない」にします。' : byLists ? '所属・グループで使える人のほかに使ってよい人を「使える」に、使わせたくない人を「使えない（除外）」にします。' : '使ってよい人を「使える」にします。'}
         </p>
         <ul className="divide-y rounded-md border">
           {members.map((m) => {
             const name = m.name || m.email || '名前未設定'
-            const choice = people[m.userId] ?? 'follow'
-            const value = everyone ? (choice === 'remove' ? 'remove' : 'follow') : choice === 'add' ? 'add' : 'follow'
+            const value = personChoiceShown(people[m.userId] ?? 'follow', everyone, byLists)
             return (
               <li key={m.userId} className="flex items-center gap-3 px-3 py-1.5 text-sm">
                 <span className="min-w-0 flex-1 truncate">{name}</span>
@@ -282,17 +284,9 @@ export function KeyForm({
                   value={value}
                   onChange={(e) => setPeople((p) => ({ ...p, [m.userId]: e.target.value as PersonChoice }))}
                 >
-                  {everyone ? (
-                    <>
-                      <option value="follow">使える</option>
-                      <option value="remove">使えない（除外）</option>
-                    </>
-                  ) : (
-                    <>
-                      <option value="follow">使えない</option>
-                      <option value="add">使える</option>
-                    </>
-                  )}
+                  {personChoiceOptions(everyone, byLists).map((o) => (
+                    <option key={o.value} value={o.value}>{o.label}</option>
+                  ))}
                 </select>
               </li>
             )

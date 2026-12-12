@@ -82,7 +82,7 @@ import { createRecordSwitches } from './services/record-switches'
 import { createRecordUse } from './services/record-use'
 import { createRecordSwitchNotices } from './services/record-switch-notices'
 import { createOwnAiMakes } from './services/own-ai-makes'
-import type { RecordSwitch } from '../shared/core/record-switches'
+import { AI_MADE_RECORD_SWITCHES, type RecordSwitch } from '../shared/core/record-switches'
 import { slackFeaturesOf } from './services/slack-client'
 
 import { createViewersService } from './services/viewers'
@@ -781,17 +781,15 @@ export function createServices(conn: Database.Database, brokerCipher: BrokerCiph
   const records = createRecordService({
     ...shared, indexer: recordIndexer, recordFiles, actsFor, whoMay: (member, recordId, actions) => recordEngine.whoMay(member, recordId, actions),
     features: companyId => features.of(companyId),
-    onlyWhenAsked: member => (['tasks', 'replyRequests', 'decisions', 'projects'] as const).filter(s => !recordRuns(member.companyId, member.userId, s)),
+    onlyWhenAsked: member => AI_MADE_RECORD_SWITCHES.filter(s => !recordRuns(member.companyId, member.userId, s)),
+    // A meeting's reading with nobody present follows the member's own 会議 (「使う記録」), unless they pressed ［AI に読ませる］.
+    aiTakesUp: (member, record) => minutes.aiTakesUp(member, record),
   })
   // Execution runs of 「AI の番」 (S10b, records.md "Execution runs"): the server stores and checks; the AI runs on the PC.
   // What a run works on (ports/run-subjects.ts): records only today — a core step by aiTurnOf, a
   // business plugin's step by the plugins lane (bound below in wirePluginsLane).
   const runSubjects = createRecordRunSubjects({
-    // A meeting's reading with nobody present follows the member's own 会議 (「使う記録」), unless they pressed ［AI に読ませる］.
-    aiTurnOf: (member, recordId, step) => {
-      const turn = records.aiTurnOf(member, recordId, step)
-      return turn === 'yes' && step === 'minutes-reading' && !minutes.mayReadByItself(member, recordId) ? 'not-ai-turn' : turn
-    },
+    aiTurnOf: (member, recordId, step) => records.aiTurnOf(member, recordId, step),
     // An unfinished minutes reading goes back to 「届いた」 at once, as the run's doing (the app's step name).
     // A message's judgement that failed because its original is gone goes to its person (inbox.md "When the original is
     // gone"; the lane is built below and called only after construction).

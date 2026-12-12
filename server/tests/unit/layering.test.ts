@@ -217,11 +217,7 @@ function cyclesIn(edges: Array<[from: string, to: string]>): string[] {
  * untangle it later. No new cycle may appear (a folder joining a listed one is a
  * new cycle too); when one disappears, remove it, so the list only gets shorter.
  */
-const KNOWN_FOLDER_CYCLES: Record<string, string> = {
-  'adapters ⇄ db':
-    'db/index.ts runs the sqlite adapters in DB_INDEX_ADAPTERS while it migrates at startup, and adapters use db/index.ts\'s '
-    + 'connection. To untangle later: run those per-company migrations from the composition root right after initDatabase().',
-}
+const KNOWN_FOLDER_CYCLES: Record<string, string> = {}
 
 /** Value imports between src/ files, as [importing file, imported file] (both src-relative, with extension). */
 function fileEdges(): Array<[from: string, to: string]> {

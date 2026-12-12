@@ -755,8 +755,9 @@ a digest (no calendar id leaves the server).
 
 - **The member's own 会議** (「使う記録」, `tasks.md`; `runsFor`): not running, `discoverEvents` finds nothing for them (their
   calendar is still read and private events marked), they are never an automatic reader (nor waited for as organiser), a
-  reading the clock asked of them does not start (`mayReadByItself`, at the claim), `attendedSince` is empty, and
-  `minutes-review.ts` makes none for them. They stay on every list and their own press reads. Tests: `meeting-auto-read.test.ts`.
+  reading the clock asked of them does not start nor is in 「AI の番」 (`aiTakesUp`, injected into records.ts: the list and
+  the claim ask the same), `attendedSince` is empty, and `minutes-review.ts` makes none for them. They stay on every
+  list and their own press reads. Tests: `meeting-auto-read.test.ts`, `integration/record-switches.test.ts`.
 - **「使う機能」 会議と議事録** (`records.md` "Features on and off"): off, `pollCompany` and `check`
   find nothing (no calendar read; `check` answers `checked: false` quietly for older apps), arrivals and
   まとまり questions answer empty, the reading / まとまり / skip / auto-series / text routes answer 409

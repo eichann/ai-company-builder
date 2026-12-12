@@ -18,7 +18,8 @@ import { sqliteMembershipRepository } from '../../src/adapters/sqlite/membership
 import type { CompanyDataSource } from '../../src/ports/company-data'
 import { createRecordSwitches, type RecordSwitches } from '../../src/services/record-switches'
 import type { Member } from '../../src/services/access'
-import { RECORD_SWITCHES, recordSwitchAnswer, type RecordSwitch } from '../../../shared/core/record-switches'
+import { RECORD_SWITCH_OF_TYPE, RECORD_SWITCHES, recordSwitchAnswer, type RecordSwitch } from '../../../shared/core/record-switches'
+import { CORE_TYPE_FILES } from '../../../shared/core/core-types'
 
 const TS = '2026-12-11T00:00:00.000Z'
 let conn: Database.Database
@@ -45,6 +46,11 @@ beforeEach(() => {
 })
 
 describe('the rule', () => {
+  it('each switch is about exactly one core type (the one map the notices and the AI\'s making read)', () => {
+    expect(Object.values(RECORD_SWITCH_OF_TYPE).sort()).toEqual([...RECORD_SWITCHES].sort())
+    for (const type of Object.keys(RECORD_SWITCH_OF_TYPE)) expect(Object.keys(CORE_TYPE_FILES)).toContain(type)
+  })
+
   it('会議: hidden is not shown and still runs; off neither', () => {
     expect(recordSwitchAnswer({}, { meetings: 'hidden' }, 'meetings')).toEqual({ value: 'hidden', show: false, runs: true })
     expect(recordSwitchAnswer({}, { meetings: 'off' }, 'meetings')).toEqual({ value: 'off', show: false, runs: false })

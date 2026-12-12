@@ -50,6 +50,7 @@ import type { ThreadUnavailableReason } from '../../shared/types/threads'
 import type { Clock, IdGenerator } from '../ports/clock'
 import type { CompanyData, CompanyDataSource } from '../ports/company-data'
 import type { InboxSource } from '../ports/inbox'
+import type { MailAddressFilter } from '../ports/mail'
 import type { Transactions } from '../ports/transactions'
 import type { RecordRow } from '../ports/records'
 import { hasFullAccess, type Member } from './access'
@@ -290,12 +291,12 @@ export function createInboxService(deps: InboxDeps) {
   const featureOff = () => refuse('conflict', FEATURE_OFF.error, { code: FEATURE_OFF.code })
   const takesFor = (companyId: string, userId: string): boolean | null => (deps.takesFor ? deps.takesFor(companyId, userId) : true)
   /** What of a member's mailbox is read: all of it, only what these shared addresses got or sent, or nothing (`unknown`: not now). */
-  function mailOf(companyId: string, userId: string): 'all' | 'none' | 'unknown' | { sharedOnly: string[] } {
+  function mailOf(companyId: string, userId: string): 'all' | 'none' | 'unknown' | { sharedOnly: MailAddressFilter } {
     const takes = takesFor(companyId, userId)
     if (takes === null) return 'unknown'
     if (takes) return 'all'
-    const sharedOnly = settingsOf(companyId).sharedAddresses.map(s => s.address)
-    return sharedOnly.length > 0 ? { sharedOnly } : 'none'
+    const [first, ...rest] = settingsOf(companyId).sharedAddresses.map(s => s.address)
+    return first !== undefined ? { sharedOnly: [first, ...rest] } : 'none'
   }
   /** When the sweep last asked about a stuck message (this process only: `settleStuck`). */
   const stuckAskedAt = new Map<string, number>()

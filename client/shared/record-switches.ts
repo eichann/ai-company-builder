@@ -1,5 +1,5 @@
 import type { MyRecordSwitches, RecordSwitch, RecordSwitchValue } from '../../shared/types/record-switches'
-import type { FeatureId } from '../../shared/core/features'
+import { RECORD_SWITCH_FEATURE, RECORD_SWITCH_NAMES as CORE_RECORD_SWITCH_NAMES } from '../../shared/core/record-switches'
 
 /**
  * 「使う記録」 (design 「左レールと記録のオンオフ」 2026-12-11 §4, §4-2; rule: shared/core/record-switches.ts): which kinds of
@@ -9,18 +9,14 @@ import type { FeatureId } from '../../shared/core/features'
 
 export type { MyRecordSwitches, RecordSwitch, RecordSwitchValue }
 
-/** Each switch's name in 「使う記録」, in the order it lists them. */
-export const RECORD_SWITCH_NAMES: Readonly<Record<RecordSwitch, string>> = {
-  tasks: 'やること', meetings: '会議の記録', messages: '来た連絡', replyRequests: '返事のお願い', decisions: '決めたこと', projects: 'プロジェクト',
-}
-
 /**
- * The company's 「使う機能」 a switch belongs to: one the company does not use is not offered (the company says whether
- * it *can* be used, the member whether they *see* it; the two are never mixed).
+ * The company's 「使う機能」 a switch belongs to: the core's one map (a switch whose feature the company does not use is not
+ * offered — the company says whether it *can* be used, the member whether they *see* it).
  */
-export const RECORD_SWITCH_FEATURE: Readonly<Record<RecordSwitch, FeatureId>> = {
-  tasks: 'taskList', meetings: 'meetings', messages: 'inbox', replyRequests: 'inbox', decisions: 'decisions', projects: 'projects',
-}
+export { RECORD_SWITCH_FEATURE }
+
+/** Each switch's name in the app's 「使う記録」: the core's names, 会議 said as what is kept (会議の記録). */
+export const RECORD_SWITCH_NAMES: Readonly<Record<RecordSwitch, string>> = { ...CORE_RECORD_SWITCH_NAMES, meetings: '会議の記録' }
 
 /** 会議's 裏で読む, said to the member as it is (design §4-2: never hidden from them). */
 export const MEETINGS_HIDDEN_TEXT = '会社の業務のために、画面に出さずに読んでいます'

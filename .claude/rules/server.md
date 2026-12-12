@@ -42,9 +42,9 @@ src/cli/           operator commands (generate-broker-kek.ts, company-archive.ts
   `lib/client-activity.ts` reads headers and receive-pack results, `lib/private-folders.ts` keeps
   paths, archives and the pushes in flight).
 - No new cycle between `src/` folders (same test, `KNOWN_FOLDER_CYCLES`; a folder is the first one
-  under `src/`, a file directly in `src/` its own unit; value imports only). Listed today:
-  `adapters ⇄ db` (the startup migrations above; untangle by running them from the composition
-  root after `initDatabase()`). A new cycle fails; a listed one that disappeared fails until
+  under `src/`, a file directly in `src/` its own unit; value imports only). None is listed today:
+  `adapters ⇄ db` went on 2026-12-12 (no adapter imports `db/index.ts`; an adapter takes its connection and
+  makes its own ids and times), so a read-only command can use an adapter on its own connection. A new cycle fails; a listed one that disappeared fails until
   removed from the list. Between files there is no cycle at all (same test, "no import cycle
   between src/ files", no list): the last one, `services/record-engine.ts` →
   `record-engine/create.ts` → `plugin-operation-checks.ts`, was untangled on 2026-11-11 by moving

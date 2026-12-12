@@ -320,7 +320,8 @@ export function parseBrokerAudience(input: unknown): Parsed<BrokerAudience> {
   }
   const add = lists.addUserIds!
   const remove = lists.removeUserIds!
-  if (add.some(id => remove.includes(id))) return { error: 'audience: a person cannot be both added and removed' }
+  const both = brokerAudienceConflict({ addUserIds: add, removeUserIds: remove })
+  if (both) return { error: both }
   const people = {
     ...(input.memberDepartmentIds !== undefined ? { memberDepartmentIds: lists.memberDepartmentIds } : {}),
     ...(input.groupIds !== undefined ? { groupIds: lists.groupIds } : {}),
@@ -328,6 +329,32 @@ export function parseBrokerAudience(input: unknown): Parsed<BrokerAudience> {
   const audience = upgradeBrokerAudience({ ...input, ...people, departmentIds: lists.departmentIds, addUserIds: add, removeUserIds: remove })
   if (!audience.allDepartments && audience.departmentIds.length === 0) return { error: 'audience: choose allDepartments or at least one department' }
   return { value: audience }
+}
+
+/** The invariant of ① every audience keeps: nobody is both added and removed by name (null = holds). */
+export function brokerAudienceConflict(audience: Pick<BrokerAudience, 'addUserIds' | 'removeUserIds'>): string | null {
+  return audience.addUserIds.some(id => audience.removeUserIds.includes(id)) ? 'audience: a person cannot be both added and removed' : null
+}
+
+/**
+ * The audience a save stores, from what the page sent (`parseBrokerAudience`) and what the key had. An admin page from
+ * before 12/12 sends no 所属 / group lists: the key keeps the ones it has (never narrowed by an older page's save; a
+ * page that knows them sends `[]` to clear them). Nor does it know that a removal now counts under 指定した人 too (it
+ * sends `[]` there): while the key's people come by 所属 or group, the stored removals stay — an older page can take
+ * people off, never bring one back. An older page that adds by name someone a kept removal takes off is refused
+ * (the invariant `brokerAudienceConflict` holds for what is stored; the admin is told, nothing is dropped silently).
+ */
+export function brokerAudienceAfterSave(sent: BrokerAudience, before: BrokerAudience): Parsed<BrokerAudience> {
+  const olderPage = sent.memberDepartmentIds === undefined && sent.groupIds === undefined
+  const kept = {
+    ...(sent.memberDepartmentIds === undefined && before.memberDepartmentIds !== undefined ? { memberDepartmentIds: before.memberDepartmentIds } : {}),
+    ...(sent.groupIds === undefined && before.groupIds !== undefined ? { groupIds: before.groupIds } : {}),
+  }
+  const byLists = (before.memberDepartmentIds?.length ?? 0) > 0 || (before.groupIds?.length ?? 0) > 0
+  const removeUserIds = olderPage && byLists ? [...new Set([...sent.removeUserIds, ...before.removeUserIds])] : sent.removeUserIds
+  const audience: BrokerAudience = { ...sent, ...kept, removeUserIds }
+  const conflict = brokerAudienceConflict(audience)
+  return conflict ? { error: conflict } : { value: audience }
 }
 
 /**

@@ -27,6 +27,7 @@ import { argDefaultOf, isActorArg, SERVICE_OWNED_TYPES, SERVICE_STATE_TYPES } fr
 import { DEFAULT_FEATURES, featuresFrom, toolAllowed, typeIsViewOnly, type CompanyFeatures } from '../../../shared/core/features'
 import { DATE_VALUE_RE, isSystemOnly, RECORD_TITLE_ARG, RECORD_TITLE_MAX, setsRecordTitle, TAG_MAX_LENGTH, TAGS_MAX_COUNT, type ActionDef, type FieldKind, type TypeDefinition } from '../../../shared/core/record-types'
 import { CALL_CURSOR_RE } from '../../../shared/core/plugin-call-answer'
+import { isAiMadeRecordSwitch, isRecordSwitch, RECORD_SWITCH_NAMES } from '../../../shared/core/record-switches'
 import type { PluginAiOperation, PluginAiTools } from '../../../shared/types/plugins'
 import { OLD_CONNECTION_LABEL, type RecordDetail } from '../../../shared/types/records'
 import { droppedRecordSummary } from '../../shared/record-drop'
@@ -1059,15 +1060,13 @@ export function recordsInstructions(features: CompanyFeatures = DEFAULT_FEATURES
 /** The instructions with every feature on (today's companies). */
 export const RECORDS_INSTRUCTIONS = recordsInstructions(DEFAULT_FEATURES)
 
-/** What the AI makes only when asked, in the words of 「使う記録」 (tasks.md "Each member's record switches"). */
-const ONLY_WHEN_ASKED_WORDS: Readonly<Record<string, string>> = { tasks: 'やること', replyRequests: '返事のお願い', decisions: '決めたこと', projects: 'プロジェクト' }
-
 /**
  * The kinds the member turned off (`onlyWhenAsked` of the types' answer; an older server sends none): the AI makes them
  * only when asked. Words only in a consultation — nobody can tell there what was asked; a run is refused by the server.
  */
 export function onlyWhenAskedInstructions(kinds: unknown): string {
-  const words = Array.isArray(kinds) ? kinds.flatMap(k => (typeof k === 'string' && Object.keys(ONLY_WHEN_ASKED_WORDS).includes(k) ? [ONLY_WHEN_ASKED_WORDS[k]] : [])) : []
+  // In the words of 「使う記録」, only the kinds an AI makes by itself (shared/core/record-switches.ts).
+  const words = Array.isArray(kinds) ? kinds.flatMap(k => (isRecordSwitch(k) && isAiMadeRecordSwitch(k) ? [RECORD_SWITCH_NAMES[k]] : [])) : []
   if (words.length === 0) return ''
   return `\n\nメンバーは「使う記録」で${words.join('・')}をオフにしています。この種類の記録は、メンバーがはっきり頼んだときだけ作ってください。自分から作ったり、作りましょうかとすすめたりはしないでください。`
 }

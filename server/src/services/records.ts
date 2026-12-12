@@ -60,6 +60,12 @@ export interface RecordServiceDeps {
   recordFiles?: Pick<RecordFileSource, 'existing'>
   /** The kinds the member turned off in 「使う記録」: their AI makes one only when they ask (tasks.md). None without it. */
   onlyWhenAsked?: (member: Member) => RecordSwitch[]
+  /**
+   * Whether the member's AI takes this record up by itself now (a meeting the member's 会議 does not read by itself is
+   * theirs to press: minutes.ts `aiTakesUp`). Asked by 「AI の番」's list and its claim alike, so the two never differ.
+   * Absent → every record.
+   */
+  aiTakesUp?: (member: Member, record: { id: string; type: string }) => boolean
   /** Whom this member covers today (代わりの人, services/absences.ts); nobody without it. */
   actsFor?: (companyId: string, userId: string) => string[]
   /**
@@ -353,6 +359,7 @@ export function createRecordService(deps: RecordServiceDeps) {
   const { companyData, clock, indexer } = deps
   /** Whom the member covers today (services/absences.ts, the one resolution point); none without it. */
   const actsFor = (member: Member): string[] => deps.actsFor?.(member.companyId, member.userId) ?? []
+  const aiTakesUp = (member: Member, record: { id: string; type: string }): boolean => deps.aiTakesUp?.(member, record) ?? true
 
   /** A turn list's answer: the first 200, those of an absentee marked `actingFor`. */
   function turnAnswer(records: RecordRepository, member: Member, waiting: Array<{ row: RecordAccessRow; userId: string }>): RecordQueryResult {
@@ -675,7 +682,7 @@ export function createRecordService(deps: RecordServiceDeps) {
         .flatMap(field => records.candidates({ types: names, fields: [{ name: field, values: ids }] }, MAX_CANDIDATES))
         .filter(r => !seen.has(r.id) && (seen.add(r.id), true) && reader.record(r) && !viewOnly(r.type))
       const states = new Map(records.states(visible.map(r => r.id)).map(s => [s.recordId, s]))
-      const waiting = visible.filter(r => aiStates.get(r.type)?.has(states.get(r.id)?.state ?? '')).map(row => {
+      const waiting = visible.filter(r => aiStates.get(r.type)?.has(states.get(r.id)?.state ?? '') && aiTakesUp(member, r)).map(row => {
         const fields = parseFields(states.get(row.id)?.fields)
         const people = [fields.assignee, fields.next_actor]
         const userId = people.includes(member.userId) ? member.userId : people.find((v): v is string => typeof v === 'string' && ids.includes(v)) ?? member.userId
@@ -712,6 +719,7 @@ export function createRecordService(deps: RecordServiceDeps) {
       // The wait-over step runs only a task the clock put in the AI's turn (a task a consultation
       // created in 準備中 is that consultation's to prepare).
       if (step === TASK_WAIT_OVER_STEP && (row.type !== 'task' || !enteredByWaitOver(records.ledger(row.id)))) return 'not-ai-turn'
+      if (!aiTakesUp(member, row)) return 'not-ai-turn'
       return 'yes'
     },
 
