@@ -23,14 +23,16 @@ export function createRecordSwitchesStore(port?: RecordSwitchPort) {
   const tell = () => { for (const l of listeners) l() }
   const put = (companyId: string, view: RecordSwitchesView) => { views.set(companyId, view); tell() }
 
-  function fromResult(before: RecordSwitchesView, r: RecordSwitchesResult): RecordSwitchesView {
+  function fromResult(before: RecordSwitchesView, r: RecordSwitchesResult | undefined): RecordSwitchesView {
+    // No answer at all (an app without the channel): as a failure, which hides nothing.
+    if (!r) return { ...before, status: before.switches ? before.status : 'failed', busy: null }
     if (r.success) return { switches: r.switches, status: 'ready', error: null, busy: null }
     if (r.unsupported) return { switches: null, status: 'unsupported', error: null, busy: null }
     return { ...before, status: before.switches ? before.status : 'failed', error: r.error, busy: null }
   }
 
   async function load(companyId: string) {
-    let r: RecordSwitchesResult
+    let r: RecordSwitchesResult | undefined
     try { r = await getRecordSwitches(companyId, port) } catch { r = { success: false, offline: true, code: null, error: '表示できませんでした。' } }
     put(companyId, fromResult(views.get(companyId) ?? LOADING, r))
   }
@@ -52,7 +54,7 @@ export function createRecordSwitchesStore(port?: RecordSwitchPort) {
     async change(companyId: string, which: RecordSwitch, value: RecordSwitchValue) {
       const before = views.get(companyId) ?? LOADING
       put(companyId, { ...before, busy: which, error: null })
-      let r: RecordSwitchesResult
+      let r: RecordSwitchesResult | undefined
       try { r = await setRecordSwitch(companyId, which, value, port) } catch { r = { success: false, offline: true, code: null, error: 'うまくいきませんでした。少し待ってから、もう一度選んでください' } }
       put(companyId, fromResult(before, r))
     },

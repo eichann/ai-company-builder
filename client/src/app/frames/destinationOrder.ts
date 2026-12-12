@@ -1,4 +1,5 @@
 import type { LeftPanel } from '../../features/workspace/leftPanels'
+import type { RecordSwitch } from '../../../../shared/core/record-switches'
 import { inFrameOrder } from './frameOrder'
 
 // The destination frame's strip, top to bottom, in groups with a thin line between (design 「左レールと記録のオンオフ」
@@ -27,9 +28,13 @@ export function destinationGroupOf(id: string): number {
   return at >= 0 ? at : PLUGIN_GROUP
 }
 
-/** The strip's destinations in this frame's order: by group, then by place in the group; plugins as given. */
-export function destinationLeftTabs(panels: ReadonlyArray<LeftPanel>): LeftPanel[] {
-  const byGroup = inFrameOrder(DESTINATION_ORDER, panels)
+/**
+ * The strip's destinations in this frame's order: by group, then by place in the group; plugins as given. `shows`: the
+ * member's 「使う記録」 as the screen has it — a destination of records (`records`) none of which the member sees has no tab.
+ */
+export function destinationLeftTabs(panels: ReadonlyArray<LeftPanel>, shows: (which: RecordSwitch) => boolean = () => true): LeftPanel[] {
+  const kept = panels.map(p => (p.records && p.records.length > 0 && !p.records.some(shows) ? { ...p, visible: false } : p))
+  const byGroup = inFrameOrder(DESTINATION_ORDER, kept)
   return byGroup.map((panel, given) => ({ panel, given }))
     .sort((a, b) => destinationGroupOf(a.panel.id) - destinationGroupOf(b.panel.id) || a.given - b.given)
     .map(p => p.panel)

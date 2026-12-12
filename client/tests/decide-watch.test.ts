@@ -26,7 +26,7 @@ function world() {
   const fetch = (async (input: string) => {
     const path = new URL(input).pathname.replace(/^\/api\/companies\/[^/]+/, '')
     const company = new URL(input).pathname.split('/')[3]
-    asked.push(`${company}${path}`)
+    asked.push(`${company}${path}${new URL(input).search}`)
     if (path === '/me/decide') {
       const now = decide
       if (hold) await new Promise<void>(r => held.push(r))
@@ -43,7 +43,7 @@ function world() {
   const notices = createNotificationsWatcher({ baseUrl: () => BASE, cookies: () => cookies, onChanged: () => {}, onLook: c => { void decideWatch.look(c) }, fetch, log: quiet, setInterval: () => 0, clearInterval: () => {} })
   return {
     asked, changed, decideWatch, notices, reads,
-    decides: () => asked.filter(a => a.endsWith('/me/decide')),
+    decides: () => asked.filter(a => /\/me\/decide(\?|$)/.test(a)),
     set: (v: typeof decide) => { decide = v },
     hold: (on: boolean) => { hold = on; if (!on) held.splice(0).forEach(r => r()) },
     signOut: () => { cookies = []; decideWatch.stop() },
@@ -141,4 +141,26 @@ test('「AI が済ませたもの」 is read only for the watched company with �
   assert.deepEqual(await ask('c1'), { status: 'none' })
   await watch.watch(null)
   assert.deepEqual(await ask('c1'), { status: 'none' })
+})
+
+test('頼まれごと are asked only when the window asks for them (やること off), and the other question\'s answer never shows', async () => {
+  const w = world()
+  await w.decideWatch.watch('co')
+  assert.deepEqual(w.decides(), ['co/me/decide'], 'a member who chose nothing: the list as it always was')
+  w.set({ status: 200, body: { data: { ...answer('頼まれた件'), handed: { total: 1 } } } })
+  await w.decideWatch.watch('co', true)
+  assert.deepEqual(w.decides(), ['co/me/decide', 'co/me/decide?include=handed'])
+  const state = w.decideWatch.state('co')
+  assert.equal(state.status === 'ready' && state.answer.handed?.total, 1)
+  // Asked without 頼まれごと while one with them was on its way: that answer is dropped.
+  w.hold(true)
+  const late = w.decideWatch.look('co')
+  await tick()
+  w.set({ status: 200, body: { data: answer('頼まれた件') } })
+  void w.decideWatch.watch('co', false)
+  w.hold(false)
+  await late
+  await tick()
+  const after = w.decideWatch.state('co')
+  assert.equal(after.status === 'ready' && after.answer.handed, undefined)
 })

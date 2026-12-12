@@ -1075,7 +1075,7 @@ export interface IpcInvokeChannels {
   /** 「AI に直してもらう」: exactly these words, with the press's mark made in とまり's conversation for them. */
   'tomari:reviewHandOff': { args: [companyId: string, document: string, words: string, markId: string]; result: TomariReviewResult }
   // The new 受け箱's 「決めること」 (notifications.md "The new 受け箱"): the company whose switch is on (null: off), and what main holds.
-  'inbox:decideWatch': { args: [companyId: string | null]; result: void }
+  'inbox:decideWatch': { args: [companyId: string | null, handed?: boolean]; result: void }
   'inbox:decide': { args: [companyId: string]; result: DecideState }
   /** 「AI が済ませたもの」 of the company whose switch is on, read now (`none` hides it). */
   'inbox:decideAiDone': { args: [companyId: string]; result: AiDoneState }

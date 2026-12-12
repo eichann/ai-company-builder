@@ -5,7 +5,7 @@ import type { ReactNode } from 'react'
 import { startupMarkAfterPaint } from '../../../shared/lib/startupTimeline'
 import { Check, WarningOctagon } from '@phosphor-icons/react'
 import type { DecideItemView } from '../../../../../shared/types/decide-list'
-import { decideLine, type DecideState } from '../../../../shared/decide-inbox'
+import { decideLine, dueWords, type DecideState } from '../../../../shared/decide-inbox'
 import type { ThingKind } from '../../../../shared/thing-words'
 import { ThingIcon } from '../../../shared/ui/ThingIcon'
 import { commandArea } from '../../../shared/commands/commands'
@@ -49,6 +49,8 @@ interface Props {
 
 function Row({ item, current, onOpen }: { item: DecideItemView; current: boolean; onOpen: () => void }) {
   const stopped = item.kind === 'came_back' && item.back === 'stopped'
+  // A 頼まれごと says its 期限 on its row (design §4: a member with やること off sees it nowhere else).
+  const due = item.detail === 'handed' ? dueWords(item.due) : null
   return (
     <li data-decide-row={item.key} className={`border-b border-[color:var(--color-border)] ${current ? 'bg-selected-bg' : ''}`}>
       <button type="button" data-work-row={item.key} aria-current={current ? 'true' : undefined} onClick={onOpen}
@@ -59,6 +61,7 @@ function Row({ item, current, onOpen }: { item: DecideItemView; current: boolean
         <span className="min-w-0 shrink truncate text-body text-text">{item.title}</span>
         <span className={`min-w-0 flex-1 truncate text-small ${stopped ? 'text-failed-text' : item.kind === 'came_back' ? 'text-link' : 'text-text-muted'}`}>{decideLine(item)}</span>
         {item.kind === 'came_back' && <span className="shrink-0 rounded-small bg-surface-sunken px-1 text-caption text-text-muted">やること</span>}
+        {due && <span data-decide-due className="shrink-0 text-caption tabular-nums text-text-muted">{due}</span>}
         <span className="w-9 shrink-0 text-right text-caption tabular-nums text-text-subtle">{shortWhen(item.at)}</span>
       </button>
     </li>

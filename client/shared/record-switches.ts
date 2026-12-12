@@ -1,5 +1,7 @@
 import type { MyRecordSwitches, RecordSwitch, RecordSwitchValue } from '../../shared/types/record-switches'
 import type { FeatureId } from '../../shared/core/features'
+import type { NotificationItem } from '../../shared/types/notifications'
+import type { NoticesState } from './notifications-app'
 
 /**
  * 「使う記録」 (design 「左レールと記録のオンオフ」 2026-12-11 §4, §4-2; rule: shared/core/record-switches.ts): which kinds of
@@ -40,4 +42,36 @@ export type RecordSwitchesResult = { success: true; switches: MyRecordSwitches }
  */
 export function recordShown(switches: MyRecordSwitches | null | undefined, which: RecordSwitch): boolean {
   return switches?.switches?.[which]?.show ?? true
+}
+
+/**
+ * What the screen shows, from the server's `show`, with the one guard of the screen's own: やること is left out only while
+ * 決めること takes 頼まれごと (`takesHanded`: it answered `?include=handed`). Otherwise — an older server, nothing read yet —
+ * it stays, so nothing asked of the member is missed (design §4 「頼まれごとは受け箱へ」).
+ */
+export function screenShows(shows: (which: RecordSwitch) => boolean, takesHanded: boolean): (which: RecordSwitch) => boolean {
+  return which => shows(which) || (which === 'tasks' && !takesHanded)
+}
+
+/** A record type's switch (やること's is the notice's own: see `noticeSwitch`). */
+const TYPE_SWITCH: Readonly<Record<string, RecordSwitch>> = {
+  meeting: 'meetings', interaction: 'messages', reply_request: 'replyRequests', decision: 'decisions', project: 'projects',
+}
+
+/**
+ * The switch a notice belongs to (null: always shown). 議事録が届きました is 会議's; a やること's notice is やること's, except
+ * being asked (`asked`): a 頼まれごと reaches the member whatever they chose. Approvals and what is sent belong to none.
+ */
+export function noticeSwitch(n: Pick<NotificationItem, 'kind' | 'recordType'>): RecordSwitch | null {
+  if (n.kind === 'minutes_arrived') return 'meetings'
+  if (n.recordType === 'task') return n.kind === 'asked' ? null : 'tasks'
+  return Object.prototype.hasOwnProperty.call(TYPE_SWITCH, n.recordType) ? TYPE_SWITCH[n.recordType] : null
+}
+
+/** The notices without those of a kind the member does not see (the unread count follows); the same object when none is left out. */
+export function noticesShown(state: NoticesState, shows: (which: RecordSwitch) => boolean): NoticesState {
+  const hidden = state.notices.items.filter(n => { const w = noticeSwitch(n); return w !== null && !shows(w) })
+  if (hidden.length === 0) return state
+  const out = new Set(hidden)
+  return { ...state, notices: { ...state.notices, items: state.notices.items.filter(n => !out.has(n)), unread: Math.max(0, state.notices.unread - hidden.filter(n => !n.read).length) } }
 }

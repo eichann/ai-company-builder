@@ -2,7 +2,7 @@
 // AppShell reaches this feature only here; the feature uses today's parts (the inbox's list, the cards, the task list)
 // through what AppShell hands in, and none of them knows this one (architecture-boundaries.test.ts).
 import { useMemo, useState, type ReactNode } from 'react'
-import { decideOpenOf, decideRecordIds, fallsBackToToday, rowMarksOf, type RowMark } from '../../../../shared/decide-inbox'
+import { decideOpenOf, decideRecordIds, decideTakesHanded, fallsBackToToday, rowMarksOf, type RowMark } from '../../../../shared/decide-inbox'
 import type { DecideItemView } from '../../../../../shared/types/decide-list'
 import { runCommand } from '../../../shared/commands/commands'
 import { useWorkThrough } from '../../../shared/hooks/useWorkThrough'
@@ -26,13 +26,23 @@ interface DecideSlotInput {
   activeRecordId: string | null
   /** Drawn under 決めること's list (AppShell hands in the member's outside works, usability memo 67). */
   belowList?: () => ReactNode
+  /**
+   * The member turned やること off (「使う記録」, the server's `show`): the new 受け箱 is used whatever this PC's switch says
+   * (12/11: no way back to today's screens then), and 決めること asks 頼まれごと too (`?include=handed`).
+   */
+  tasksOff?: boolean
 }
 
 export interface DecideSlot {
   /** The new screens are drawn now: the switch on, and a server that has 決めること for the member. */
   on: boolean
-  /** The member's menu's one item (あなたの丸 → 「表示・言語」); absent where it does nothing (no company). */
+  /** The member's menu's one item (あなたの丸 → 「表示・言語」); absent where it does nothing (no company, or やること off). */
   menu?: { on: boolean; toggle: () => void }
+  /**
+   * 頼まれごと have their place in 決めること (it answered `?include=handed`): only then may やること be left out of the
+   * screen. False on an older server or before the first answer, so nothing asked of the member is missed.
+   */
+  takesHanded?: boolean
   /**
    * While on: 受け箱's one count, 決めること's total (memo 60) — the strip's mark, the 決めること tab and the title bar's ［受け箱］
    * (AppShell hands it to the inbox slot) all show this number.
@@ -63,13 +73,13 @@ export interface TodayPlace {
 
 const COUNT = 'rounded-full bg-selected-bg px-1.5 text-caption font-strong tabular-nums text-selected-text'
 
-export function useDecideSlot({ companyId, store, onOpenRecord, activeRecordId, belowList }: DecideSlotInput): DecideSlot {
+export function useDecideSlot({ companyId, store, onOpenRecord, activeRecordId, belowList, tasksOff = false }: DecideSlotInput): DecideSlot {
   // AppShell is keyed by company: the switch is read once for the company on screen.
   const [switchOn, setSwitchOn] = useState(() => readNewInbox(store, companyId))
   const [tab, setTab] = useState<DecideTab>('decide')
   const [shownKey, setShownKey] = useState<string | null>(null)
-  const reading = switchOn && !!companyId
-  const state = useDecideState(companyId, reading)
+  const reading = (switchOn || tasksOff) && !!companyId
+  const state = useDecideState(companyId, reading, tasksOff)
   // An older server, or no 決めること for the member here: today's 受け箱 and やること, without a word.
   const on = reading && !fallsBackToToday(state)
   const aiDone = useAiDone(companyId, on)
@@ -93,14 +103,14 @@ export function useDecideSlot({ companyId, store, onOpenRecord, activeRecordId, 
   const currentKey = shownItem && ('card' in decideOpenOf(shownItem) ||shownItem.recordId === activeRecordId) ? shownItem.key : null
   const work = useWorkThrough({ listKey: DECIDE_WORK_KEY, shownId: currentKey, open })
 
-  const menu = companyId ? {
+  const menu = companyId && !tasksOff ? {
     on: switchOn,
     toggle: () => { writeNewInbox(store, companyId, !switchOn); setSwitchOn(!switchOn) },
   } : undefined
   if (!on) return { on: false, menu }
   const count = state.status === 'ready' ? state.answer.total : 0
   return {
-    on, menu, count,
+    on, menu, count, takesHanded: tasksOff && decideTakesHanded(state),
     taskList: { marks },
     shownHere,
     placeFor: today => ({

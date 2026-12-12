@@ -1213,7 +1213,7 @@ contract.type IpcInvokeChannels.'inbox:contact' = 'inbox:contact': { args: [comp
 contract.type IpcInvokeChannels.'inbox:contactArchived' = 'inbox:contactArchived': { args: [companyId: string, interactionId: string, afterVersion: number]; result: ContactArchivedResult }
 contract.type IpcInvokeChannels.'inbox:decide' = 'inbox:decide': { args: [companyId: string]; result: DecideState }
 contract.type IpcInvokeChannels.'inbox:decideAiDone' = 'inbox:decideAiDone': { args: [companyId: string]; result: AiDoneState }
-contract.type IpcInvokeChannels.'inbox:decideWatch' = 'inbox:decideWatch': { args: [companyId: string | null]; result: void }
+contract.type IpcInvokeChannels.'inbox:decideWatch' = 'inbox:decideWatch': { args: [companyId: string | null, handed?: boolean]; result: void }
 contract.type IpcInvokeChannels.'inbox:finishContact' = 'inbox:finishContact': { args: [companyId: string, interactionId: string, input: ContactFinishRequest]; result: ContactFinishAnswer }
 contract.type IpcInvokeChannels.'inbox:needsReply' = 'inbox:needsReply': { args: [companyId: string, recordId: string, expectedVersion: number]; result: NeedsReplyAnswer }
 contract.type IpcInvokeChannels.'inbox:undoContact' = 'inbox:undoContact': { args: [companyId: string, interactionId: string, input: ContactUndoRequest]; result: ContactUndoAnswer }
@@ -1663,7 +1663,7 @@ main.handle inbox:contact @ features/inbox/contact-ipc.ts (companyId, id)
 main.handle inbox:contactArchived @ features/inbox/contact-ipc.ts (companyId, interactionId, afterVersion)
 main.handle inbox:decide @ features/inbox/decide-ipc.ts (companyId)
 main.handle inbox:decideAiDone @ features/inbox/decide-ipc.ts (companyId)
-main.handle inbox:decideWatch @ features/inbox/decide-ipc.ts (companyId)
+main.handle inbox:decideWatch @ features/inbox/decide-ipc.ts (companyId, handed)
 main.handle inbox:finishContact @ features/inbox/contact-ipc.ts (companyId, interactionId, input)
 main.handle inbox:needsReply @ features/inbox/contact-ipc.ts (companyId, interactionId, expectedVersion)
 main.handle inbox:undoContact @ features/inbox/contact-ipc.ts (companyId, interactionId, input)
@@ -2683,8 +2683,8 @@ preload voiceInput.stop -> invoke voice:stop($0)
 preload voiceInput.stop : (requestId: string) => Promise<void>
 preload watchCompany -> invoke fs:watch($0)
 preload watchCompany : (rootPath: string) => Promise<SimpleResult>
-preload watchDecide -> invoke inbox:decideWatch($0)
-preload watchDecide : (companyId: string | null) => Promise<void>
+preload watchDecide -> invoke inbox:decideWatch($0, $1)
+preload watchDecide : (companyId: string | null, handed?: boolean | undefined) => Promise<void>
 preload watchMinutes -> invoke minutes:watch($0)
 preload watchMinutes : (companyId: string | null) => Promise<void>
 preload watchNotifications -> invoke notifications:watch($0)

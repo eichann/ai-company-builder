@@ -124,6 +124,8 @@ import { useCompanySwitch } from '../features/company/hooks/useCompanySwitch'
 import { CompanySwitcher } from '../features/company/components/CompanySwitcher'
 import { DestinationFrame } from './frames/DestinationFrame'
 import { destinationLeftTabs } from './frames/destinationOrder'
+import { useRecordSwitches } from '../features/settings/hooks/useRecordSwitches'
+import { noticesShown, screenShows } from '../../shared/record-switches'
 import type { FrameParts } from './frames/frameParts'
 import { DESTINATION_LAYOUT_STORAGE, consultationListOpen, type ConsultationListChoice } from '../features/workspace/destinationLayout'
 import { Tray } from '@phosphor-icons/react'
@@ -182,6 +184,8 @@ export function AppShell({ inboxNewsSince }: AppShellProps = {}) {
   const [aiTurnItems, setAiTurnItems] = useState<AiTurnItemsView | null>(null)
   // 「あなたの番」 and the bell (features/notifications): main reads them with the session.
   const notices = useNotices(currentCompany?.id)
+  // 「使う記録」 (features/settings): the server's `show` per kind, handed to what shows each kind.
+  const recordSwitches = useRecordSwitches(currentCompany?.id)
   // やることの一覧 (features/tasks): read here for the tab's count and whether it shows.
   const taskList = useTaskList(currentCompany?.id)
   // The やること tab's dot: something of あなたの番 came that the member has not seen in the tab.
@@ -513,7 +517,8 @@ export function AppShell({ inboxNewsSince }: AppShellProps = {}) {
   const bundleWord = deptBundleKind?.name ?? 'プロジェクト'
   // Meetings and received minutes (features/minutes): its banners, buttons and title bar rows.
   const meetings = useMinutesSlots({ companyId: currentCompany?.id, features, taskItems: taskList.data?.items ?? [], reloadTasks: taskList.reload, aiTurnItems,
-    tasksShown, bundleWord, linkBundle: linkMeetingBundle, openRecord: id => openTab(recordTabKey(id)), recordsOn: taskList.data?.available !== false, showMeetingTable: () => showRecordsTable('meeting') })
+    tasksShown, bundleWord, linkBundle: linkMeetingBundle, openRecord: id => openTab(recordTabKey(id)), recordsOn: taskList.data?.available !== false, showMeetingTable: () => showRecordsTable('meeting'),
+    shown: recordSwitches.shows('meetings') })
   // What the chat's runner starts by itself: every waiting kind that has a step (ai-turn-steps/registry.ts).
   const aiTurns = useMemo(
     () => aiTurnQueue({ minutes: meetings.aiTurnMinutes, tasks: taskList.data?.items ?? [], plugins: pluginTurns, jobs: jobTurns, outsideWorks: outsideWorkTurns, asked: meetings.askedMeetings }),
@@ -703,7 +708,12 @@ export function AppShell({ inboxNewsSince }: AppShellProps = {}) {
     onOpenRecord: id => { seenInInbox(id); openRecordFromInbox(id) }, activeRecordId,
     // What the AI does with outside notices, where members look (usability memo 67); 設定 → 定期の仕事 keeps the full list.
     belowList: () => currentCompany ? <Suspense fallback={null}><OutsideWorks key={currentCompany.id} companyId={currentCompany.id} inMotionOnly /></Suspense> : null,
+    tasksOff: !recordSwitches.shows('tasks'),
   })
+  // What the screen shows of each kind: やること is left out only once 決めること takes 頼まれごと.
+  const takesHanded = decide.takesHanded === true
+  const shows = useMemo(() => screenShows(recordSwitches.shows, takesHanded), [recordSwitches.shows, takesHanded])
+  const shownNotices = useMemo(() => noticesShown(notices, shows), [notices, shows])
   const inbox = useInboxSlot({
     shownElsewhere: decide.shownHere,
     // While the new 受け箱 is on, 受け箱 is its 「お知らせ」 and とまり's area sits above both of its tabs.
@@ -711,7 +721,7 @@ export function AppShell({ inboxNewsSince }: AppShellProps = {}) {
     // …and its one count (決めること's) is the title bar's too (memo 60).
     decideCount: decide.count,
     // From a department not downloaded here (its prompt hides the middle and the list), 全社 shows what was opened.
-    companyId: currentCompany?.id, notices, features,
+    companyId: currentCompany?.id, notices: shownNotices, features,
     // The meetings (the banner on やること before 2026-11-26) are its rows, each with the minutes feature's buttons.
     meetings: meetings.inboxMeetings, onMeetingSeen: meetings.inboxMeetingSeen, meetingNote: meetings.meetingSuggestion, newsSince: inboxNewsSince,
     onOpenRecord: openRecordFromInbox,
@@ -821,7 +831,7 @@ export function AppShell({ inboxNewsSince }: AppShellProps = {}) {
           onConsult={consultAbout}
           onCompleted={recordEnded}
           askFolder={isCompanyWide ? null : (selectedDept?.folder ?? null)}
-          showCalendar={features.meetings}
+          showCalendar={meetings.calendarShown}
           meetingActions={meetings.taskListActions}
           onShowTable={() => showRecordsTable('task')}
           newInbox={decide.taskList}
@@ -835,7 +845,7 @@ export function AppShell({ inboxNewsSince }: AppShellProps = {}) {
       className: 'flex',
       visible: pressShown,
       render: () => currentCompany ? (
-        <CorePressPanel companyId={currentCompany.id} data={taskList.data} showCalendar={features.meetings}
+        <CorePressPanel companyId={currentCompany.id} data={taskList.data} showCalendar={meetings.calendarShown}
           onOpen={id => { const item = taskList.data?.items.find(i => i.id === id); if (item) openListItem(item); else openTab(recordTabKey(id)) }} />
       ) : null,
     }),
@@ -860,7 +870,7 @@ export function AppShell({ inboxNewsSince }: AppShellProps = {}) {
       mark: place.mark, render: place.render, companyWide: true, className: 'flex',
     })),
     ...plugins.tabs,
-  ])
+  ], shows)
   const shownLeft = leftPanels.find(p => p.id === resolveLeftPanel(selectedPlace, leftPanels))
   const chatFull = shownLeft?.kind === 'chat'
   middleHidden.current = shownLeft?.kind === 'wide' || chatFull

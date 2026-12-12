@@ -97,6 +97,7 @@ import { builtinToolDisplay } from '../shared/tool-display'
 import { NO_INSIGHTS, type InsightItem, type InsightMarkInput, type InsightsState } from '../shared/insights'
 import { insightWords } from '../../shared/core/insight-words'
 import { aiDoneStateOf, DECIDE_NONE, nextDecideState } from '../shared/decide-inbox'
+import { recordSwitchesApi } from './ui/fixtures/record-switches'
 
 const params = new URLSearchParams(location.search)
 const featuresParam = (params.get('features') ?? '').split(',')
@@ -107,7 +108,8 @@ try {
   for (const [key, value] of Object.entries(JSON.parse(params.get('seed') ?? '{}') as Record<string, string>)) localStorage.setItem(key, value)
   // ?decide=…: the new 受け箱 (on by default in the app, newInboxSwitch.ts); without it a page that starts empty keeps
   // today's 受け箱, which the older specs were written for (as 使わない chosen).
-  if (params.get('decide')) localStorage.setItem('newInbox:demo', 'on')
+  // ?decideswitch=off: the member chose 使わない on this PC (やること off still brings the new 受け箱, 「使う記録」).
+  if (params.get('decide') && params.get('decideswitch') !== 'off') localStorage.setItem('newInbox:demo', 'on')
   else if (params.get('keep') !== '1') localStorage.setItem('newInbox:demo', 'off')
 } catch { /* preview only */ }
 // The one-time AI action log notice only with ?notice=1 (it would cover the chat in the other specs).
@@ -312,6 +314,8 @@ const calls: Array<{ name: string; args: unknown[] }> = []
 const record = (name: string, args: unknown[]) => { calls.push({ name, args }) }
 
 const api: Partial<ElectronAPI> = {
+  // 「使う記録」 (?records=…, tests/ui/fixtures/record-switches.ts); absent: no such API (everything shown).
+  ...(recordSwitchesApi(params) as Partial<ElectronAPI>),
   // 「使い方」: main would show the page in a view of its own; here it answers why not, so the pane shows it.
   openManual: async (pageId: string, anchor: string | null) => {
     record('openManual', [pageId, anchor])
@@ -696,9 +700,15 @@ if (params.get('decide')) {
     // `notice`: also the task inbox=1's notice is about, so お知らせ leaves that row out and opening it here reads it.
     ...(mode === 'notice' ? [{ key: 'record:task-done0001', kind: 'asked', detail: 'review', recordId: 'task-done0001', recordType: 'task', title: '見積書の確認', at, due: null }] : []),
   ]
-  let state = nextDecideState(DECIDE_NONE, mode === 'old'
+  // 頼まれごと when the app asks (`?include=handed`, やること off): one with its 期限. ?decide=nohanded: a server that does
+  // not know the question (no `handed` in its answer).
+  const handedItems = [{ key: 'record:task-handed01', kind: 'asked', detail: 'handed', recordId: 'task-handed01', recordType: 'task', title: '請求書の宛名を直す', at, due: '2026-12-15T17:00' }]
+  const read = (handed: boolean) => nextDecideState(DECIDE_NONE, mode === 'old'
     ? { status: 404, json: { code: 'NOT_FOUND' } }
-    : { status: 200, json: { data: { available: true, items, total: items.length, coverage: [], checkedAt: at } } }, at)
+    : handed && mode !== 'nohanded'
+      ? { status: 200, json: { data: { available: true, items: [...items, ...handedItems], total: items.length + 1, coverage: [], checkedAt: at, handed: { total: 1 } } } }
+      : { status: 200, json: { data: { available: true, items, total: items.length, coverage: [], checkedAt: at } } }, at)
+  let state = read(false)
   let holding = false
   const held: Array<() => void> = []
   decideHooks.holdReads = on => { holding = on; if (!on) held.splice(0).forEach(r => r()) }
@@ -725,7 +735,10 @@ if (params.get('decide')) {
   const actOnTask = api.actOnTask
   Object.assign(api, {
     ...(params.get('outside') ? { getMyOutsideWorks: async () => ({ success: true as const, works: outsideWorks }) } : {}),
-    watchDecide: async (companyId: string | null) => { record('watchDecide', [companyId]) },
+    watchDecide: async (companyId: string | null, handed?: boolean) => {
+      record('watchDecide', handed ? [companyId, handed] : [companyId])
+      if (companyId) state = read(handed === true)
+    },
     getDecideState: async () => { if (holding) await new Promise<void>(r => held.push(r)); return state },
     onDecideChanged: changed.subscribe,
     getDecideAiDone: async (companyId: string) => { record('getDecideAiDone', [companyId]); return aiDoneRead() },

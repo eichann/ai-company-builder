@@ -36,9 +36,14 @@ interface Args {
   recordsOn: boolean
   /** ［表で見る］ in 「会議の記録」: 「記録の一覧」 of meetings (the records-table feature's, handed in). */
   showMeetingTable: () => void
+  /**
+   * The member sees 会議 (「使う記録」, the server's `show`; true when not answered). Not shown — 画面に出さずに読む or off —:
+   * no meeting rows in the inbox, no 今日の予定; what is read keeps being read (the server's `runs`).
+   */
+  shown?: boolean
 }
 
-export function useMinutesSlots({ companyId, features, taskItems, reloadTasks, aiTurnItems, tasksShown, bundleWord, linkBundle, openRecord, recordsOn, showMeetingTable }: Args) {
+export function useMinutesSlots({ companyId, features, taskItems, reloadTasks, aiTurnItems, tasksShown, bundleWord, linkBundle, openRecord, recordsOn, showMeetingTable, shown = true }: Args) {
   // Received minutes: main checks while Google may read the member's minutes; the
   // AI turn runner reads them, the task list shows them in 「AI の番」.
   const minutes = useMinutesNotices(companyId)
@@ -85,12 +90,14 @@ export function useMinutesSlots({ companyId, features, taskItems, reloadTasks, a
     return { ...meetingNewsOfTurn(m), actions }
   })
   // One meeting is one row (owner: 「同じ会議が受け箱に2行出ない」): the arrival's row, a stop from the list winning its look.
-  const inboxMeetings = mergeMeetingRows(arrivalRows.rows, turnRows)
+  const inboxMeetings = shown ? mergeMeetingRows(arrivalRows.rows, turnRows) : []
   // 「会議の記録」 (the destination frame's list column): the same arrivals, newest first.
   const recordRows = useMemo(() => meetingRecordRows(meetings.arrivals.items), [meetings.arrivals])
   const recordsShown = !!companyId && meetingRecordsShown({ recordsOn, meetingsOn: features.meetings, read: meetings.read, available: meetings.arrivals.available })
 
   return {
+    /** 「今日の予定」 beside やること / 確かめること: 会議と議事録 is used by the company and shown to the member. */
+    calendarShown: features.meetings && shown,
     /** The runner's queue: the received minutes, and the meetings the member asked to be read. */
     aiTurnMinutes,
     askedMeetings,
