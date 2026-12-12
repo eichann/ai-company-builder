@@ -38,6 +38,7 @@ import {
   readPrivateScopesCache,
   heldForOtherAccountDir,
   OWNER_BEFORE_UPDATE,
+  readPrivateExcludes,
   writePrivateExcludes,
   writePrivateScopesCache,
   type MyPrivateScope,
@@ -164,6 +165,25 @@ async function holdForOtherAccount(deps: HoldDeps, repoPath: string, before: Pri
     if (files.every(readsNow)) continue
     moveAway(dir, path.join(held, 'backups', name))
     moved++
+  }
+  // The list and the exclude lines name the other account's private folders: what went out goes out of them too, kept
+  // whole beside what was moved (Codex review 2026-12-13 round 2 #3). What still stands in the checkout stays listed and
+  // excluded — never staged into the company folder — and its name is on disk to see anyway.
+  const stays = (scope: MyPrivateScope) => {
+    if (readsNow(scope.path)) return true
+    const dir = safeScopeDir(repoPath, scope.path)
+    return !!dir && fs.existsSync(dir)
+  }
+  const scopes = before.scopes.filter(stays)
+  const pendingPublic = (before.pendingPublic ?? []).filter(stays)
+  const excludes = readPrivateExcludes(repoPath)
+  const keptKeys = new Set([...scopes, ...pendingPublic].map(s => pathKey(s.path)))
+  const keptExcludes = excludes.filter(p => keptKeys.has(pathKey(p)))
+  if (scopes.length + pendingPublic.length < before.scopes.length + (before.pendingPublic ?? []).length || keptExcludes.length < excludes.length) {
+    fs.mkdirSync(held, { recursive: true })
+    fs.writeFileSync(path.join(held, 'private-list.json'), JSON.stringify({ ...before, excludes }, null, 2))
+    writePrivateScopesCache(repoPath, { ...before, scopes, pendingPublic })
+    writePrivateExcludes(repoPath, keptExcludes)
   }
   if (moved > 0) deps.log.log(`Git sync: Held ${moved} private item(s) another account left in this folder (not deleted)`)
 }

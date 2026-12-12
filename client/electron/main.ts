@@ -1283,7 +1283,9 @@ async function beforeOpening(companyId: string | null, folder: string): Promise<
   const hasGit = existsSync(path.join(folder, '.git'))
   const recorded = hasGit ? (await appGit.create(folder).raw(['config', '--local', '--get', 'user.email']).catch(() => '')).trim() : null
   if (session.generation() !== at) return false
-  const sameAccount = legacyOwnerIsMe(recorded, signedInEmail)
+  // A folder without git says nothing about whose it was: the history from before the update is the account's that
+  // used this computer before it (services/account-folders.ts `usedBeforeUpdate`; Codex review 2026-12-13 round 2 #4).
+  const sameAccount = hasGit ? legacyOwnerIsMe(recorded, signedInEmail) : accountFolders.usedBeforeUpdate(owner)
   if (hasGit) {
     await isolateCheckoutFor({ createGit: appGit.create, log: console, now: () => new Date(), heldRoot: path.join(userDataDir(), PRIVATE_HELD_DIR) }, folder, owner, sameAccount)
   }
@@ -1333,6 +1335,8 @@ registerAuthIpc(ipc, {
     signedInEmail = email
     // Everything of the history is this account's from now on (features/chat-history/wire.ts).
     const owner = ownerFolderName(getServerApiUrl(), userId)
+    // The first account after the update is the one this computer was used by before it (services/account-folders.ts).
+    accountFolders.claimUpdate(owner)
     chatHistory.signedIn(owner)
     // Another account than the folders were opened for: none of them stays reachable.
     if (rootsOwner !== owner) { allowedRoots.clear(); rootsOwner = owner }
@@ -1420,7 +1424,12 @@ const files = registerFsIpc(ipc, {
     serverUrl: getServerApiUrl,
     chosenBefore: (companyId, folder) => {
       const owner = currentOwner()
-      return owner !== null && accountFolders.chose(owner, companyId, folder)
+      if (owner === null) return false
+      if (accountFolders.chose(owner, companyId, folder)) return true
+      // The update: the account that used this computer before it keeps its folders — unless another one chose it since.
+      if (!accountFolders.usedBeforeUpdate(owner) || accountFolders.chosenByAnother(owner, folder)) return false
+      accountFolders.remember(owner, companyId, folder)
+      return true
     },
   },
   beforeExposing: beforeOpening,
@@ -1443,6 +1452,7 @@ registerCompanySetupIpc(ipc, {
   myAffiliation: myAffiliation.read,
   beforeOpening: (companyId, folder) => beforeOpening(companyId, folder),
   onWorkingFolderChosen: (companyId, folder) => { const owner = currentOwner(); if (owner) accountFolders.remember(owner, companyId, folder) },
+  generation: () => session.generation(),
 })
 registerDownloadChoicesIpc(ipc, { paths: allowedRoots, appGit, session, serverUrl: getServerApiUrl, privateFolders: gitSync, activity: syncActivity })
 

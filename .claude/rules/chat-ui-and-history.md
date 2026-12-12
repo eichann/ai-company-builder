@@ -478,7 +478,9 @@ request / status shapes and their checks, `closeStopsTheAI`), the window registr
   `fs:openCompanyFolder`, `git:setupCompanyRemote` (the selector), `companySetup:openWorkingFolder` (`main.ts`
   `beforeOpening` → `legacyFound`, before the folder is reachable or its identity rewritten): it moves into that account's folder when the folder's git identity is the account's email
   (`legacyOwnerIsMe`, `electron/account-scope.ts`; owner decision 2026-12-13: an update must not empty the one person's
-  list) and the account has none of that company yet (`handOverUnowned`); otherwise it is moved, untouched, to
+  list) — or, for a folder without git, when the account is the first one signed in after the update
+  (`services/account-folders.ts` `usedBeforeUpdate`; Codex review 2026-12-13 round 2 #4); offline setup of a clone runs it
+  too and the account has none of that company yet (`handOverUnowned`); otherwise it is moved, untouched, to
   `<userData>/chat-history-unowned/<time>/` (`setAsideUnowned`) — never handed to someone else. Every `chatHistory:*` /
   `handoff:*` handler naming a company checks it is one of the signed-in account's (`mayOpen`: `GET /api/companies` once
   per sign-in, `createMyCompanies`; not known offline = allowed); the synchronous unload save asks the answer already

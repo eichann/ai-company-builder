@@ -122,6 +122,11 @@ describe('git:sync private folders', { concurrency: CONCURRENCY }, () => {
     assert.equal(fs.existsSync(path.join(reader.dir, ...HR.split('/'))), false, 'gone from the folder before any sync')
     const stamps = fs.readdirSync(heldIn(world, reader.dir)).sort()
     assert.match(fs.readFileSync(path.join(heldIn(world, reader.dir), stamps.at(-1)!, 'folders', ...HR.split('/'), '評価表.md'), 'utf8'), /評価 二度目/)
+    // Round 2 #3: nothing left in .git names the folder (the list and the exclude lines went with it).
+    const hrName = HR.split('/').at(-1)!
+    assert.doesNotMatch(fs.readFileSync(cacheFile, 'utf8').normalize('NFC'), new RegExp(hrName), 'not in the private list')
+    assert.doesNotMatch(fs.readFileSync(path.join(reader.dir, '.git', 'info', 'exclude'), 'utf8').normalize('NFC'), new RegExp(hrName), 'not in the exclude lines')
+    assert.match(fs.readFileSync(path.join(heldIn(world, reader.dir), stamps.at(-1)!, 'private-list.json'), 'utf8').normalize('NFC'), new RegExp(hrName), 'kept beside what was held')
     const asOther = await other.syncAt(reader.dir)
     assert.equal(asOther.success, true, JSON.stringify(asOther))
     assert.equal(fs.existsSync(path.join(reader.dir, ...HR.split('/'))), false)

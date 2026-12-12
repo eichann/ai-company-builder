@@ -687,4 +687,17 @@ test('the default company folder goes under the home folder\'s 「AI Company Bui
   // reachable like a folder picked in the dialog: a company folder inside it can be inspected
   const inspected = await h.invoke<{ success: boolean; error?: string }>('git:inspectCompanyFolder', path.join(parent, 'サンプル商事'), 'co-x')
   assert.doesNotMatch(inspected.error ?? '', /outside allowed directories/)
+  // Codex review 2026-12-13 round 2 #1: the parent itself is never reachable — another account's company folder beside
+  // this one stays out of reach.
+  fs.mkdirSync(path.join(parent, 'ほかの人の会社'), { recursive: true })
+  fs.writeFileSync(path.join(parent, 'ほかの人の会社', 'secret.md'), 'theirs')
+  assert.deepEqual(await h.invoke('fs:readDirectory', parent), [])
+  assert.equal(await h.invoke('fs:readFile', path.join(parent, 'ほかの人の会社', 'secret.md')), null)
+  assert.equal(await h.invoke('fs:readFile', path.join(parent, 'ほかの人の会社', '..', 'ほかの人の会社', 'secret.md')), null)
+  // Not deeper than a company folder directly in it, and never through a link there.
+  const deeper = await h.invoke<{ success: boolean; error?: string }>('git:inspectCompanyFolder', path.join(parent, 'ほかの人の会社', '中'), 'co-x')
+  assert.match(deeper.error ?? '', /outside allowed directories/)
+  fs.symlinkSync(path.join(parent, 'ほかの人の会社'), path.join(parent, 'リンク'))
+  const linked = await h.invoke<{ success: boolean; error?: string }>('git:inspectCompanyFolder', path.join(parent, 'リンク'), 'co-x')
+  assert.match(linked.error ?? '', /outside allowed directories/)
 })

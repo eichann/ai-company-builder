@@ -18,6 +18,7 @@ import { git, loadMain, writeFiles, SERVER_URL, type MainHarness } from './ipc-h
 import { writePrivateScopesCache } from '../electron/sync/private-folders'
 import { notDownloadedUserMessage } from '../shared/sparse-paths'
 import { localVideoUrl } from '../shared/video-files'
+import type { ChatSession } from '../shared/chat-history'
 
 let h: MainHarness
 let root: string
@@ -167,6 +168,73 @@ test('roots: a working folder opens again only for the account that chose it, an
   assert.equal(await h.invoke('fs:readFile', path.join(folder, 'a.txt')), null, 'nothing reachable after the sign-out')
   h.server.on('GET', '/api/companies/co-n', { json: { success: true, data: { id: 'co-n', folderKind: 'none' } } })
   await h.allowRoot(root)
+})
+
+test('roots: a working folder chosen under one sign-in is never opened, nor remembered, under the next', async () => {
+  h.server.on('GET', '/api/companies/co-p/departments', { json: { success: true, data: [] } })
+  const parent = h.companyDir('pinned-parent')
+  const folder = path.join(parent, '作業')
+  writeFiles(folder, { 'a.txt': 'work' })
+  await h.signInAs('u-pin-a', ['co-p'])
+  await h.allowRoot(parent)
+  let release!: () => void
+  const held = new Promise<void>(resolve => { release = resolve })
+  h.server.on('GET', '/api/companies/co-p', async () => { await held; return { json: { success: true, data: { id: 'co-p', folderKind: 'none' } } } })
+  const before = h.server.to('/api/companies/co-p').length
+  const opening = h.invoke<{ success: boolean }>('companySetup:openWorkingFolder', folder, 'co-p')
+  while (h.server.to('/api/companies/co-p').length === before) await new Promise(resolve => setImmediate(resolve))
+  await h.signInAs('u-pin-b', ['co-p'])
+  release()
+  assert.equal((await opening).success, false)
+  assert.equal(await h.invoke('fs:readFile', path.join(folder, 'a.txt')), null, 'not reachable for the next account')
+  h.server.on('GET', '/api/companies/co-p', { json: { success: true, data: { id: 'co-p', folderKind: 'none' } } })
+  assert.equal((await h.invoke<{ success: boolean }>('fs:openCompanyFolder', 'co-p', folder)).success, false, 'nor remembered as its own')
+  await h.invoke('auth:signOut')
+  await h.allowRoot(root)
+})
+
+// Codex review 2026-12-13 round 2 #4 #6: before the update no account's folders were remembered and the history of a
+// company without the shared folder had no owner. The first account signed in after the update keeps both; any other
+// account gets the new rules.
+test('the update: the account that used this computer before keeps its working folder and history; another gets neither', async () => {
+  const history = (companyId: string, title: string) => {
+    const session: ChatSession = {
+      id: `old-${companyId}`, companyId, title, createdAt: '2026-01-01T00:00:00Z', updatedAt: '2026-01-01T00:00:00Z',
+      messages: [{ id: 'm1', role: 'user', content: '前から', timestamp: '2026-01-01T00:00:00Z' }],
+    }
+    writeFiles(path.join(h.userData, 'chat-history'), { [`${companyId}.json`]: JSON.stringify({ sessions: [session], deletedSessionIds: [] }) })
+  }
+  for (const c of ['co-u1', 'co-u2']) {
+    h.server.on('GET', `/api/companies/${c}`, { json: { success: true, data: { id: c, folderKind: 'none' } } })
+    h.server.on('GET', `/api/companies/${c}/departments`, { json: { success: true, data: [] } })
+  }
+  const before = h.companyDir('before-update')
+  writeFiles(before, { 'a.txt': 'before' })
+  history('co-u1', '更新前の相談')
+  history('co-u2', 'ほかの人の更新前の相談')
+  fs.rmSync(path.join(h.userData, 'account-folders', 'upgrade.json'))
+  try {
+    await h.signInAs('u-sole', ['co-u1', 'co-u2'])
+    assert.deepEqual(await h.invoke('fs:openCompanyFolder', 'co-u1', before), { success: true }, 'opens again with no extra step')
+    assert.equal(await h.invoke('fs:readFile', path.join(before, 'a.txt')), 'before')
+    assert.deepEqual((await h.invoke<Array<{ title: string }>>('chatHistory:getSummaries', 'co-u1')).map(x => x.title), ['更新前の相談'])
+
+    await h.signInAs('u-next', ['co-u1', 'co-u2'])
+    assert.equal((await h.invoke<{ success: boolean }>('fs:openCompanyFolder', 'co-u1', before)).success, false, 'not the next account\'s')
+    const another = h.companyDir('next-account')
+    assert.equal((await h.invoke<{ success: boolean }>('fs:openCompanyFolder', 'co-u2', another)).success, false, 'nothing inherited')
+    await h.allowRoot(another)
+    assert.deepEqual(await h.invoke('companySetup:openWorkingFolder', another, 'co-u2'), { success: true })
+    assert.deepEqual(await h.invoke('chatHistory:getSummaries', 'co-u2'), [], 'the history from before the update is not the next account\'s')
+
+    await h.signInAs('u-sole', ['co-u1', 'co-u2'])
+    assert.deepEqual(await h.invoke('fs:openCompanyFolder', 'co-u1', before), { success: true }, 'still its own after another account')
+    assert.equal((await h.invoke<{ success: boolean }>('fs:openCompanyFolder', 'co-u2', another)).success, false, 'never a folder another account chose')
+  } finally {
+    fs.writeFileSync(path.join(h.userData, 'account-folders', 'upgrade.json'), JSON.stringify({ owner: null }))
+    await h.invoke('auth:signOut')
+    await h.allowRoot(root)
+  }
 })
 
 test('symbolic links: judged by their real location — a link leading out of the company folder is refused, one inside works', async () => {

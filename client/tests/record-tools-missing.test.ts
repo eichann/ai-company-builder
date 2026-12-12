@@ -28,7 +28,7 @@ const FUTURE = '2999-01-01T00:00:00.000Z'
  * `expiresAt(n)`: the n-th token's expiry as the server answers it (default: the first already past, as a turn past
  * the token's life; later ones ahead). `holdIssue(n)`: the n-th issue answers only when the promise settles.
  */
-function server(answers: { issue?: Answer[]; types?: Answer[]; call?: Answer[] }, opts: { run?: boolean; expiresAt?: (n: number) => string; holdIssue?: (n: number) => Promise<void> | undefined; account?: { cookies: () => string[]; userId: () => string | null; generation: () => number } } = {}) {
+function server(answers: { issue?: Answer[]; types?: Answer[]; call?: Answer[] }, opts: { run?: boolean; expiresAt?: (n: number) => string; holdIssue?: (n: number) => Promise<void> | undefined; account?: { cookies: () => string[]; userId: () => string | null; generation: () => number }; beforeWrite?: (conversationId: string) => Promise<void>; holdCall?: () => Promise<void> | undefined } = {}) {
   const seen: Seen[] = []
   const queues = { issue: [...(answers.issue ?? [])], types: [...(answers.types ?? [])], call: [...(answers.call ?? [])] }
   let issued = 0
@@ -54,10 +54,12 @@ function server(answers: { issue?: Answer[]; types?: Answer[]; call?: Answer[] }
     if (url.includes('/me/record-tokens/')) return new Response(JSON.stringify({ data: { revoked: true } }), { status: 200 })
     if (url.endsWith('/api/records-ai/types')) return reply(next(queues.types, { status: 200, body: { data: { types: TYPES.map(definition => ({ definition })) } } }))
     if (url.endsWith('/api/records-ai/plugins')) return new Response(JSON.stringify({ data: { plugins: [] } }), { status: 200 })
+    await opts.holdCall?.()
     return reply(next(queues.call, { status: 200, body: { data: { ok: true } } }))
   }) as unknown as typeof globalThis.fetch
   const api = createRecordsApi({
     baseUrl: () => 'https://acb.example.jp', cookies: () => ['s=1'], fetch, retryDelayMs: 0, ...opts.account,
+    ...(opts.beforeWrite ? { beforeWrite: opts.beforeWrite } : {}),
     ...(opts.run ? { runOf: () => ({ id: 'run-1', generation: 1 }) } : {}),
   })
   return { api, seen, issues: () => seen.filter(s => s.url.endsWith('/me/record-tokens')) }
@@ -190,6 +192,33 @@ test('a token that arrives after another sign-in is ended and never used: the fi
   for (let i = 0; i < 20 && !renewing.seen.some(x => x.method === 'DELETE'); i++) await new Promise(resolve => setImmediate(resolve))
   assert.ok(renewing.seen.some(x => x.method === 'DELETE' && x.url.endsWith('/me/record-tokens/tok-2')), 'the late token is ended')
   assert.ok(!renewing.seen.some(x => x.headers.Authorization === `Bearer ${TOKEN(2)}`), 'and never used')
+})
+
+test('a sign-in that changes while a write waits, or while an answer is on its way: nothing goes out, nothing comes back', async () => {
+  let user = 'A'; let generation = 1; let cookies = ['s=A']
+  const account = { cookies: () => cookies, userId: () => user, generation: () => generation }
+  // Waiting for the write's preparation (beforeWrite) across a sign-in: the call is never sent.
+  const waiting = server({}, { account, expiresAt: () => FUTURE, beforeWrite: async () => { user = 'B'; generation++; cookies = ['s=B'] } })
+  const opened = await waiting.api.openTurnFor('co', ASK)
+  assert.ok('access' in opened)
+  const sent = await opened.access.call('POST', '/tasks', { title: 'x' }).then(() => 'answered', (e: Error & { code?: string }) => e.code)
+  assert.equal(sent, 'TURN_ENDED')
+  assert.ok(!waiting.seen.some(x => x.url.endsWith('/api/records-ai/tasks')), 'the write never goes out')
+
+  // An answer that comes back after another sign-in: not handed to the turn.
+  user = 'A'; generation++; cookies = ['s=A2']
+  let release!: () => void
+  let holding = false
+  const held = new Promise<void>(resolve => { release = resolve })
+  const answering = server({}, { account, expiresAt: () => FUTURE, holdCall: () => (holding ? held : undefined) })
+  const again = await answering.api.openTurnFor('co', ASK)
+  assert.ok('access' in again)
+  holding = true
+  const read = again.access.call('GET', '/my-turn').then(() => 'answered', (e: Error & { code?: string }) => e.code)
+  while (!answering.seen.some(x => x.url.endsWith('/my-turn'))) await new Promise(resolve => setImmediate(resolve))
+  user = 'B'; generation++; cookies = ['s=B']
+  release()
+  assert.equal(await read, 'TURN_ENDED')
 })
 
 test('the turn ending while its renewal is on the way: the new token is ended as soon as it comes, and never used', async () => {

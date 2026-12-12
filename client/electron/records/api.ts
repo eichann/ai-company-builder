@@ -299,15 +299,20 @@ export function createRecordsApi(deps: RecordsApiDeps): RecordsApi {
           if (closed) throw new RecordsApiError('TURN_ENDED', 'この会話のターンは終わりました。')
           // The turn began under a sign-in that is over (a sign-out, another account): nothing more goes out with it.
           if (!stillCurrent(source, pin)) throw new RecordsApiError('TURN_ENDED', 'ログインし直したため、この会話のターンは終わりました。')
+          const ended = () => new RecordsApiError('TURN_ENDED', 'ログインし直したため、この会話のターンは終わりました。')
           if (method !== 'GET' && deps.beforeWrite) await deps.beforeWrite(conversationId).catch(() => undefined)
+          // The sign-in may have changed while waiting (Codex review 2026-12-13 round 2 #5): checked again just before sending.
+          if (closed || !stillCurrent(source, pin)) throw ended()
           const used = token
           let r = await send(method, path, body, signal, opts?.timeoutMs, used)
           if (r.status === 401 && r.body.code === TOKEN_INVALID && await renewedFrom(used)) {
+            if (!stillCurrent(source, pin)) throw ended()
             r = await send(method, path, body, signal, opts?.timeoutMs)
           }
           // Done before with the same request: read back what it made instead of doing it again.
           const replay = r.status === 200 && (r.body.data as { replayed?: unknown } | undefined)?.replayed === true
             ? replayReadPath(path, (r.body.data as { ref?: { kind?: unknown; id?: unknown } | null }).ref ?? null) : null
+          if (replay && !stillCurrent(source, pin)) throw ended()
           if (replay) r = await send('GET', replay, undefined, signal)
           if (run && (r.status < 200 || r.status >= 300)) {
             const code = typeof r.body.code === 'string' && /^[A-Z_]{1,60}$/.test(r.body.code) ? r.body.code : undefined
@@ -320,6 +325,8 @@ export function createRecordsApi(deps: RecordsApiDeps): RecordsApi {
             const { error, code, ...details } = r.body
             throw new RecordsApiError(code || `HTTP_${r.status}`, error || `HTTP ${r.status}`, details)
           }
+          // An answer that came back under another sign-in is not handed to this turn.
+          if (!stillCurrent(source, pin)) throw ended()
           return r.body.data
         },
         async close() {

@@ -297,6 +297,31 @@ test('git:setupCompanyRemote of a folder an older app used: settled before its i
   await h.allowRoot(root)
 })
 
+test('git:setupCompanyRemote offline on this company\'s clone: settled before the screen goes on (history from before the update included)', async () => {
+  const url = serverRepo('offline-clone', { 'README.md': 'r' })
+  const dir = h.companyDir('offline-clone-here')
+  git(h.base, h.base, ['clone', '-q', url, dir])
+  git(h.base, dir, ['remote', 'set-url', 'origin', `${SERVER_URL}/api/git-http/co-z.git`])
+  git(h.base, dir, ['config', 'user.email', 'u-offline@example.com'])
+  const session: ChatSession = {
+    id: 'old-z', companyId: 'co-z', title: 'オフライン前の相談', createdAt: '2026-01-01T00:00:00Z', updatedAt: '2026-01-01T00:00:00Z',
+    messages: [{ id: 'm1', role: 'user', content: '前から', timestamp: '2026-01-01T00:00:00Z' }],
+  }
+  writeFiles(path.join(h.userData, 'chat-history'), { 'co-z.json': JSON.stringify({ sessions: [session], deletedSessionIds: [] }) })
+  await h.signInAs('u-offline', ['co-z'])
+  await h.allowRoot(dir)
+  h.server.offline = true
+  try {
+    const result = await h.invoke<{ success: boolean }>('git:setupCompanyRemote', dir, 'co-z')
+    assert.equal(result.success, false, 'offline: the screen goes on with the clone')
+    assert.deepEqual((await h.invoke<Array<{ title: string }>>('chatHistory:getSummaries', 'co-z')).map(x => x.title), ['オフライン前の相談'], 'handed over before the history shows')
+  } finally {
+    h.server.offline = false
+  }
+  await h.invoke('auth:signOut')
+  await h.allowRoot(root)
+})
+
 test('git:setupCompanyRemote: join (full or picked departments), owner first push, refusals', async () => {
   const url = serverRepo('setup', { '営業/a.md': 'a', '開発/b.md': 'b', 'README.md': 'r' })
   h.server.on('GET', '/api/git/repos/co-x', { json: { success: true, data: { companyId: 'co-x', httpsUrl: url } } })

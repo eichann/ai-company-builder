@@ -55,7 +55,10 @@ everyone else's editing kept, owners / admins never named: `src/features/records
   included) and each private backup holding a file outside the folders it reads are moved as they are **out of the
   company folder** to `<userData>/private-held/<digest of the checkout>/<time>/` (`heldForOtherAccountDir`,
   `SyncDeps.heldRoot`, `holdForOtherAccount` in `private-sync.ts`; across disks copied whole, then removed): nothing
-  under an allowed root reaches it — neither the file IPC nor the AI's own reads —, never deleted.
+  under an allowed root reaches it — neither the file IPC nor the AI's own reads —, never deleted. The list
+  (`.git/acb-private-scopes.json`) and the managed lines of `.git/info/exclude` keep only what still stands in the
+  checkout (still excluded, never staged); the whole list goes beside what was held (`private-list.json`; Codex review
+  2026-12-13 round 2 #3).
 - **Before a checkout is reachable** (opened again, set up from the selector, picked in the dialog: `main.ts`
   `beforeOpening`, before the setup rewrites the folder's git identity; Codex review 2026-12-13 #1 #3): an older app's
   list (no owner) gets one — the signed-in account when the folder's git identity is its email (`legacyOwnerIsMe`,

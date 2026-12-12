@@ -406,11 +406,16 @@ the `local-file` protocol; a fake server sits behind global `fetch` (`main-harne
   (`dialog:selectDirectory`), a working folder `companySetup:openWorkingFolder` checked, or a remembered company folder
   `fs:openCompanyFolder(companyId, folder)` opened — only for a company of the signed-in account and only that company's
   folder (a clone whose origin is its repository, or, without the shared folder, one with no `.git` that this account
-  chose as the company's working folder before — `services/account-folders.ts`, per account;
-  `features/fs/company-roots.ts`). `fs:registerAllowedRoot` adds no new root (only a folder already inside one). Every
-  root goes at a sign-out and when another account signs in (`AllowedRoots.clear`, `main.ts`). The folder dialog and
-  `fs:openCompanyFolder` are pinned to the sign-in they were asked in (`generation`): one answered after a sign-out or
-  another sign-in adds nothing. Before a folder is added, what another account or an older app left in it is put away
+  chose as the company's working folder before — `services/account-folders.ts`, per account; at the update, the first
+  account signed in after it keeps the folders it opens, unless another account chose one since (`upgrade.json`,
+  `claimUpdate`/`usedBeforeUpdate`) —; `features/fs/company-roots.ts`). The default parent
+  (`companySetup:defaultParentFolder`, `~/AI Company Builder`) is never a root: the setup handlers take only a company
+  folder directly in it (no link, never deeper: `placeOf`), and the folder becomes a root once it is set up as this
+  account's (Codex review 2026-12-13 round 2 #1; `ipc-app.test.ts` 「the default company folder…」). `fs:registerAllowedRoot` adds no new root (only a folder already inside one). Every
+  root goes at a sign-out and when another account signs in (`AllowedRoots.clear`, `main.ts`). The folder dialog,
+  `fs:openCompanyFolder`, `companySetup:openWorkingFolder` and `git:setupCompanyRemote` are pinned to the sign-in they
+  were asked in (`generation`): one answered after a sign-out or another sign-in adds and remembers nothing. Offline,
+  `git:setupCompanyRemote` on this company's clone still settles and opens it (the screen goes on with it). Before a folder is added, what another account or an older app left in it is put away
   (`beforeOpening`, `private-folders-client.md`). The harness makes roots through the dialog (`h.allowRoot`). Tests:
   `ipc-fs.test.ts` 「roots: …」.
 - **A history request is answered under the sign-in it arrived in** (`features/chat-history/ipc.ts`

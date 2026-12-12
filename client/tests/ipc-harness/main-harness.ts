@@ -123,6 +123,10 @@ export async function loadMain(options: { config?: Record<string, unknown> } = {
   fake.paths.documents = documents
   fake.paths.appPath = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..')
   fs.writeFileSync(path.join(userData, 'config.json'), JSON.stringify({ serverUrl: SERVER_URL, ...options.config }, null, 2))
+  // Not the first start after the update (services/account-folders.ts): no account inherits; a test about the update
+  // removes this file.
+  fs.mkdirSync(path.join(userData, 'account-folders'), { recursive: true })
+  fs.writeFileSync(path.join(userData, 'account-folders', 'upgrade.json'), JSON.stringify({ owner: null }))
 
   // Installed before main.ts wraps fetch with the client-identity headers.
   const server = new FakeServer()
