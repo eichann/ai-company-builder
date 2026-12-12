@@ -243,11 +243,10 @@ D7–D9, confirmed 2026-10-30).
 - **Panel registry (built, Phase 4-6).** The left panel's tabs are a list of registered panels,
   today's three (Skill / ファイル / 検索; the 履歴 tab gave way to a file's 「前の版」) included: `src/features/workspace/leftPanels.ts`
   (`LeftPanel`: id, title, icon, optional badge count and visibility, mount policy, `onOpen`,
-  `render`; `resolveLeftPanel`) drawn by `components/LeftPanelTabs.tsx`. Every tab
-  always shows its name on one line (owner 2026-11-02: never icons only, never a name broken
-  across lines): icon and name side by side when the strip has room (`tabStripWidth`), else the
-  name (11 px) under its icon; when even that does not fit (many plugin tabs) the strip scrolls
-  sideways and the chosen tab is scrolled into view. The narrow column's minimum (`PANE_LIMITS.fileTree`,
+  `render`; `resolveLeftPanel`) drawn by the destination strip (`components/DestinationStrip.tsx`) and the chosen one's
+  screen by `components/LeftPanelScreens.tsx` (the old tab strip `LeftPanelTabs` and its `tabStripWidth` were removed
+  2026-12-12 with the frame that used them; the preview pages `plugin-slots-ui` and `status-ui` draw the strip). Every
+  destination always shows its name (owner 2026-11-02: never icons only, never a name broken across lines), under its icon. The narrow column's minimum (`PANE_LIMITS.fileTree`,
   200 px) is what the five tabs need stacked (`tests/ui/tasks-layout.spec.ts`); `src/app/AppShell.tsx`
   registers them from the features' declarations ("Destinations" below). A remembered id with no shown panel opens the first one, and the saved id is
   kept (an extension's tab may register later; `skill-layout-state.spec.ts`). An extension's

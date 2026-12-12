@@ -1,7 +1,7 @@
 import { CaretLeft, ChatCircle } from '@phosphor-icons/react'
 import { SplitView } from '../../features/workspace/components/SplitView'
 import { DestinationStrip } from '../../features/workspace/components/DestinationStrip'
-import { LeftPanelScreens } from '../../features/workspace/components/LeftPanelTabs'
+import { LeftPanelScreens } from '../../features/workspace/components/LeftPanelScreens'
 import { PANE_LIMITS, paneSize, withPaneSize } from '../../features/workspace/layoutTree'
 import { resolveLeftPanel } from '../../features/workspace/leftPanels'
 import type { useSplitLayout } from '../../features/workspace/hooks/useSplitLayout'
