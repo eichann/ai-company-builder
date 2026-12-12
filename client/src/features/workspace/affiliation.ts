@@ -3,7 +3,9 @@
 // Pure: the reads are handed in.
 import { affiliatedInOrder, affiliationFromAnswer, homeDepartment, type Affiliation } from '../../../../shared/core/affiliation'
 import { pathKey } from '../../../../shared/core/paths'
+import type { BundleKind } from '../../../../shared/types/records'
 import type { MyAffiliation, MyAffiliationAnswer } from '../../../../shared/types/task-settings'
+import type { WhereWorkGoes } from '../../types'
 
 export interface AffiliationRead {
   affiliation: Affiliation
@@ -48,25 +50,8 @@ export function workDepartmentClue(activeKey: string | null, rootPath: string | 
   return departments.find(d => d.folder && pathKey(d.folder) === key)
 }
 
-/** The member's home department's folder (the first of 所属 in the company's order); null while loading, not readable or none — never 全社. */
-export function homeFolderOf(read: AffiliationRead, departments: readonly ClueDepartment[]): string | null {
-  const home = homeDepartment(read.affiliation, departments.filter(d => d.folder))
-  return home.kind === 'department' ? home.department.folder : null
-}
-
 /** A department the member's work may go into (a Skill's folder, a request's readers). */
 export interface WorkPlace { id: string; folder: string; name: string; color?: string }
-
-/**
- * Where the member's work goes: `known` with the departments to choose from and, when 所属 gives one, the home among them
- * (absent → the member is asked: they belong nowhere or 所属 could not be read — never 全社); `loading` while 所属 or the
- * departments are read (a failed department read waits too: no department known is not "none"); `company` only when the
- * company is known to have no department at all — then the company itself is the place.
- */
-export type WhereWorkGoes =
-  | { state: 'loading' }
-  | { state: 'known'; choices: WorkPlace[]; home?: WorkPlace }
-  | { state: 'company' }
 
 export interface AffiliationPlaces {
   read: AffiliationRead
@@ -74,37 +59,51 @@ export interface AffiliationPlaces {
   mine: WorkPlace[]
   /** The home department's folder; null while loading, unreadable or none. */
   homeFolder: string | null
+  /** What the home department makes as its 案件・プロジェクト (null: not known yet, or records off). */
+  bundleKind: BundleKind | null
   /** For what the server keeps (a request's readers): every department of the company. */
-  request: WhereWorkGoes
+  request: WhereWorkGoes<WorkPlace>
   /** For what is made on this PC (a Skill): the member's departments downloaded here, else every department here. */
-  onThisPc: WhereWorkGoes
+  onThisPc: WhereWorkGoes<WorkPlace>
 }
 
-/** Every 所属-based place the screen needs, worked out once from 所属 and the company's departments (design memo §3). */
+/**
+ * Every 所属-based place the screen needs, worked out once (design memo §3). The server's answer decides the member's
+ * departments, the home one and its 案件・プロジェクト kind (`/me/affiliation`: `departments`, `home`, `bundleKind`);
+ * only for an older server without it (`read.answer` null) are they worked out here — the home as the first of 所属 in
+ * the company's order, its kind by `olderBundleKind` (the task list's kinds). The company's departments are what may be
+ * chosen.
+ */
 export function affiliationPlaces(input: {
   read: AffiliationRead
   departments: ReadonlyArray<WorkPlace & { folder: string }>
   departmentsRead: 'loading' | 'failed' | 'ready'
   isDownloaded: (folder: string) => boolean
+  /** An older server only: what a department makes (null folder = the company's own kind). */
+  olderBundleKind: (folder: string | null) => BundleKind | null
 }): AffiliationPlaces {
   const { read, departmentsRead, isDownloaded } = input
   const listed: WorkPlace[] = input.departments.filter(d => d.folder)
-  const mine = affiliatedInOrder(read.affiliation, listed) ?? []
-  const home = homeDepartment(read.affiliation, listed)
-  const homePlace = home.kind === 'department' ? home.department : undefined
-  const base = { read, mine, homeFolder: homePlace?.folder ?? null }
+  const placeOf = (d: { id: string; folder: string; name: string }): WorkPlace => listed.find(l => l.id === d.id) ?? { id: d.id, folder: d.folder, name: d.name }
+  const answer = read.answer
+  const mine = answer ? answer.departments.map(placeOf) : affiliatedInOrder(read.affiliation, listed) ?? []
+  const older = answer ? null : homeDepartment(read.affiliation, listed)
+  const homePlace = answer ? (answer.home ? placeOf(answer.home) : undefined) : older?.kind === 'department' ? older.department : undefined
+  const bundleKind = answer ? answer.bundleKind : read.affiliation.state === 'loading' ? null : input.olderBundleKind(homePlace?.folder ?? null)
+  const base = { read, mine, homeFolder: homePlace?.folder ?? null, bundleKind }
   if (listed.length === 0) {
-    const state: WhereWorkGoes = departmentsRead === 'ready' && read.affiliation.state !== 'loading' ? { state: 'company' } : { state: 'loading' }
+    const state: WhereWorkGoes<WorkPlace> = departmentsRead === 'ready' && read.affiliation.state !== 'loading' ? { state: 'company' } : { state: 'loading' }
     return { ...base, request: state, onThisPc: state }
   }
   if (read.affiliation.state === 'loading') return { ...base, request: { state: 'loading' }, onThisPc: { state: 'loading' } }
+  const listedHome = homePlace && listed.find(d => d.id === homePlace.id)
   const mineHere = mine.filter(d => isDownloaded(d.folder))
   const pcChoices = mineHere.length > 0 ? mineHere : listed.filter(d => isDownloaded(d.folder))
   const pcHome = mineHere.length === 0 ? undefined
-    : homePlace && mineHere.includes(homePlace) ? homePlace : mineHere.length === 1 ? mineHere[0] : undefined
+    : homePlace && mineHere.some(d => d.id === homePlace.id) ? mineHere.find(d => d.id === homePlace.id) : mineHere.length === 1 ? mineHere[0] : undefined
   return {
     ...base,
-    request: { state: 'known', choices: listed, ...(homePlace ? { home: homePlace } : {}) },
+    request: { state: 'known', choices: listed, ...(listedHome ? { home: listedHome } : {}) },
     onThisPc: { state: 'known', choices: pcChoices, ...(pcHome ? { home: pcHome } : {}) },
   }
 }

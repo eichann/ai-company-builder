@@ -23,7 +23,7 @@ import { useDepartments } from '../shared/hooks/useDepartments'
 import { useWriteAccess } from '../shared/hooks/useWriteAccess'
 import { usePrivateFolderStore } from '../features/files/hooks/usePrivateFolders'
 import { isChatInputRecentlyActive } from '../shared/lib/chatInputActivity'
-import { recordIdOfTab, recordTabKey, tabDepartmentLabels, viewTabKey, type RecordTabLook } from '../features/editor/editorTabs'
+import { recordIdOfTab, recordTabKey, viewTabKey, type RecordTabLook } from '../features/editor/editorTabs'
 import { RECORDS_TABLE_TAB_LOOK, RECORDS_TABLE_VIEW, renderRecordsTable, startRecordsTable } from '../features/records-table/entry'
 import { MANUAL_TAB_LOOK, MANUAL_VIEW, renderManual, type ManualTarget } from '../features/editor/manual'
 import { JOB_PROPOSAL_TAB_LOOK, JOB_PROPOSAL_VIEW, renderJobProposalTab, type JobProposalTabTarget } from '../features/chat/jobProposalTab'
@@ -40,7 +40,7 @@ import { TabbedEditorPanel } from '../features/editor/components/TabbedEditorPan
 import { EDITOR_SELECTION } from './editorSelection'
 import { EDITOR_REVIEW_FRAME } from './editorReviewFrame'
 import { AppDialogs } from './AppDialogs'
-import { leftPanel, resolveLeftPanel } from '../features/workspace/leftPanels'
+import { leftPanel, resolveLeftPanel, type LeftPanel } from '../features/workspace/leftPanels'
 import { SKILLS_DESTINATION } from '../features/skills/destinations'
 import { FILES_DESTINATION } from '../features/files/destinations'
 import { PRESS_DESTINATION, TASKS_DESTINATION } from '../features/tasks/destinations'
@@ -207,8 +207,11 @@ export function AppShell({ inboxNewsSince }: AppShellProps = {}) {
     const left = departments.filter(d => d.folder && !isDownloaded(d.folder)).map(d => d.folder)
     return left.length > 0 ? new Set(left) : undefined
   }, [departments, isDownloaded])
-  const workPlaces = useAffiliationPlaces(currentCompany?.id, departments, departmentsLoading ? 'loading' : departmentsError ? 'failed' : 'ready', isDownloaded)
-  const { mine: myDepartments, homeFolder } = workPlaces
+  // An older server without `/me/affiliation` only: the home department's kind from the task list's kinds.
+  const bundleKinds = taskList.data?.bundleKinds
+  const olderBundleKind = useCallback((folder: string | null) => departmentBundleKind(bundleKinds, folder), [bundleKinds])
+  const workPlaces = useAffiliationPlaces(currentCompany?.id, departments, departmentsLoading ? 'loading' : departmentsError ? 'failed' : 'ready', isDownloaded, olderBundleKind)
+  const { mine: myDepartments, homeFolder, bundleKind: deptBundleKind } = workPlaces
   // The Skill tab's list and the dialogs' choices, from one answer (design §3-4, Codex review).
   const skillPlaces = useMemo(() => skillPlacesOf(workPlaces.onThisPc), [workPlaces.onThisPc])
 
@@ -238,11 +241,6 @@ export function AppShell({ inboxNewsSince }: AppShellProps = {}) {
   // Their order by drag, named groups and 「種類ごとにまとめる」 (per company on this Mac).
   const arrangement = useTabArrangement({ companyId: currentCompany?.id, openTabs: openFiles, setOpenTabs: setOpenFiles, pinned: tidying.pinned, recordLooks })
   useAiCommandRequests() // the consultation AI's app commands (the tabs above) run in this window
-  const tabLabels = useMemo(() => tabDepartmentLabels(openFiles, {
-    rootPath: rootPath || '',
-    departments,
-    selectedDeptId: null,
-  }), [openFiles, rootPath, departments])
 
   // Which panes the member hid, the left column and the chat (not saved: every pane shows at the next start).
   const [hidden, setHidden] = useState<ReadonlySet<string>>(() => new Set())
@@ -359,8 +357,10 @@ export function AppShell({ inboxNewsSince }: AppShellProps = {}) {
   // ファイル's 「よく使う場所」 (features/files/filePlaces.ts): the company's (the member's departments, worked out here each
   // time; none without the shared folder) and the member's own; the chosen one narrows the tree.
   const providedPlaces = useMemo(() => (sharedFolder ? myDepartments.map(d => ({ path: d.folder, name: d.name })) : []), [sharedFolder, myDepartments])
-  const filePlaces = useFilePlaces({ companyId: currentCompany?.id, rootPath: rootPath || '', provided: providedPlaces, fallback: '',
-    notDownloaded: path => !isDownloaded(path.split('/')[0]), store: localStore() })
+  // A favourite inside a folder left out of this PC (a department or any folder under one) is there, though not on disk.
+  const notDownloadedPlace = useCallback((path: string) => !isDownloaded(path), [isDownloaded])
+  const filePlaces = useFilePlaces({ companyId: currentCompany?.id, rootPath: rootPath || '', provided: providedPlaces,
+    notDownloaded: notDownloadedPlace, store: localStore() })
   const openToday = async () => {
     const made = await today.ensure()
     if ('error' in made) { sync.setSyncNotification({ type: 'error', message: made.error }); return }
@@ -470,20 +470,36 @@ export function AppShell({ inboxNewsSince }: AppShellProps = {}) {
   const plugins = pluginSlots({ companyId: currentCompany?.id, rootPath, plugins: pluginScreens, taskItems: taskList.data?.items ?? [], onFileAction: setFileAction })
   // 「使う機能」 (records.md "Features on and off"): an older server or main without them = everything on.
   const features = featuresFrom(taskList.data?.features)
-  // Shown while the list is still read (「読み込んでいます」 inside); hidden once an answer says it is off here (tasks-ui.md).
-  const tasksShown = !!currentCompany && taskTabShown(taskList.tabFacts)
+  // A record opened from 受け箱 or 決めること opens in a tab in the middle.
+  const openRecordFromInbox = (id: string) => { openTab(recordTabKey(id)) }
+  // The new 受け箱 (features/decide; notifications.md "The new 受け箱"): this PC's switch per company, today's 受け箱 under
+  // its 「お知らせ」 tab without what 決めること shows. Off, or a server without 決めること =
+  // today's screens exactly.
+  const decide = useDecideSlot({
+    companyId: currentCompany?.id, store: localStore(),
+    // Opened from 決めること: today's 受け箱 reads that record's notices too (it leaves the row out of お知らせ meanwhile).
+    onOpenRecord: id => { seenInInbox(id); openRecordFromInbox(id) }, activeRecordId,
+    // What the AI does with outside notices, where members look (usability memo 67); 設定 → 定期の仕事 keeps the full list.
+    belowList: () => currentCompany ? <Suspense fallback={null}><OutsideWorks key={currentCompany.id} companyId={currentCompany.id} inMotionOnly /></Suspense> : null,
+    tasksOff: !recordSwitches.shows('tasks'),
+  })
+  // What the screen shows of each kind (「使う記録」), worked out once before any part is made: やること is left out only
+  // once 決めること takes 頼まれごと.
+  const takesHanded = decide.takesHanded === true
+  const shows = useMemo(() => screenShows(recordSwitches.shows, takesHanded), [recordSwitches.shows, takesHanded])
+  // Shown while the list is still read (「読み込んでいます」 inside); hidden once an answer says it is off here (tasks-ui.md),
+  // or the member does not see やること (「使う記録」): then nothing opens, links to or lists by it either.
+  const tasksShown = !!currentCompany && taskTabShown(taskList.tabFacts) && shows('tasks')
   // The task list turned off for the company: 「確かめること」, the small list of what only ACB can act on.
   const pressShown = !!taskList.data?.available && !features.taskList
   // What the member's home department makes as its 案件・プロジェクト (none: the company's own kind; records.md "Bundle kinds").
-  const bundleKinds = taskList.data?.bundleKinds
-  const deptBundleKind = departmentBundleKind(bundleKinds, homeFolder)
   // 「新しい〇〇にする」 puts it in the member's own department (所属) by default, else asks (records.md "A task and its 案件・プロジェクト").
   const bundlePlaces = bundlePlacesOf(bundleKinds, workPlaces.request)
   const bundleWord = deptBundleKind?.name ?? 'プロジェクト'
   // Meetings and received minutes (features/minutes): its banners, buttons and title bar rows.
   const meetings = useMinutesSlots({ companyId: currentCompany?.id, features, taskItems: taskList.data?.items ?? [], reloadTasks: taskList.reload, aiTurnItems,
     tasksShown, bundleWord, linkBundle: linkMeetingBundle, openRecord: id => openTab(recordTabKey(id)), recordsOn: taskList.data?.available !== false, showMeetingTable: () => showRecordsTable('meeting'),
-    shown: recordSwitches.shows('meetings') })
+    shown: shows('meetings') })
   // What the chat's runner starts by itself: every waiting kind that has a step (ai-turn-steps/registry.ts).
   const aiTurns = useMemo(
     () => aiTurnQueue({ minutes: meetings.aiTurnMinutes, tasks: taskList.data?.items ?? [], plugins: pluginTurns, jobs: jobTurns, outsideWorks: outsideWorkTurns, asked: meetings.askedMeetings }),
@@ -605,7 +621,6 @@ export function AppShell({ inboxNewsSince }: AppShellProps = {}) {
   // The inbox (features/inbox): あなた待ち and 新着 from what main already read and the meetings; its approval and mail
   // rows open the same cards as a task: two places (受け箱・連絡), the card as one screen tab. Its ［受け箱］ is the title bar's.
   const inboxTabOpen = openFiles.includes(INBOX_TAB)
-  const openRecordFromInbox = (id: string) => { openTab(recordTabKey(id)) }
   // とまり (features/tomari, pieces T10, T11, T12): its one conversation pinned at the top of 「AIへの相談」 in the main chat
   // pane, the ways to call it — the box at the top of 受け箱, the member's key, ⌘K — and 「頼んだこと」 under that box.
   // Every member of the company with their own 「とまりを使う」 on (T10's one gate; 「気づき」 is not asked).
@@ -666,70 +681,9 @@ export function AppShell({ inboxNewsSince }: AppShellProps = {}) {
     characterPress: tomari.calls?.talkFromCharacter,
     asked: tomari.asked.panel ? <>{tomari.asked.since}{tomari.asked.panel}</> : null,
   })
-  // The new 受け箱 (features/decide; notifications.md "The new 受け箱"): this PC's switch per company, today's 受け箱 under
-  // its 「お知らせ」 tab without what 決めること shows. Off, or a server without 決めること =
-  // today's screens exactly.
-  const decide = useDecideSlot({
-    companyId: currentCompany?.id, store: localStore(),
-    // Opened from 決めること: today's 受け箱 reads that record's notices too (it leaves the row out of お知らせ meanwhile).
-    onOpenRecord: id => { seenInInbox(id); openRecordFromInbox(id) }, activeRecordId,
-    // What the AI does with outside notices, where members look (usability memo 67); 設定 → 定期の仕事 keeps the full list.
-    belowList: () => currentCompany ? <Suspense fallback={null}><OutsideWorks key={currentCompany.id} companyId={currentCompany.id} inMotionOnly /></Suspense> : null,
-    tasksOff: !recordSwitches.shows('tasks'),
-  })
-  // What the screen shows of each kind: やること is left out only once 決めること takes 頼まれごと.
-  const takesHanded = decide.takesHanded === true
-  const shows = useMemo(() => screenShows(recordSwitches.shows, takesHanded), [recordSwitches.shows, takesHanded])
-  const inbox = useInboxSlot({
-    shownElsewhere: decide.shownHere,
-    // While the new 受け箱 is on, 受け箱 is its 「お知らせ」 and とまり's area sits above both of its tabs.
-    asNotices: decide.on,
-    // …and its one count (決めること's) is the title bar's too (memo 60).
-    decideCount: decide.count,
-    // From a department not downloaded here (its prompt hides the middle and the list), 全社 shows what was opened.
-    companyId: currentCompany?.id, notices, features,
-    // The meetings (the banner on やること before 2026-11-26) are its rows, each with the minutes feature's buttons.
-    meetings: meetings.inboxMeetings, onMeetingSeen: meetings.inboxMeetingSeen, meetingNote: meetings.meetingSuggestion, newsSince: inboxNewsSince,
-    onOpenRecord: openRecordFromInbox,
-    onOpenTasks: openTasks,
-    onOpenJobs: () => { if (!showSettings) setSettingsFocus({ tab: 'jobs', at: Date.now() }); setShowSettings(true) },
-    renderApprovalCard: (id, onDone) => approvalCard(id, '', onDone),
-    renderMailDraft: (id, onDone) => currentCompany ? <PreparedMailCard key={id} companyId={currentCompany.id} messageId={id} onDone={onDone} /> : null,
-    // 「連絡」1枚 (small-fix memo 51): the message that came at its top, read now with the member's own connection and
-    // never kept, and the reply box under it (`renderContactReply`, above).
-    renderContactMessage: id => currentCompany ? <ContactMessage key={id} companyId={currentCompany.id} interactionId={id} /> : null,
-    renderContactReply,
-    // 「ブラウザ操作」's plans: main decides (the switch is per PC, agent-browser.md "This PC's opt-in"); switched off,
-    // `browserPlans:list` answers empty and asks the server nothing, so there is no row.
-    browserPlans: currentCompany ? { list: listBrowserPlans, renderCard: (id, onDone) => <BrowserPlanCard key={id} companyId={currentCompany.id} planId={id} onDone={onDone} />, planStates: PLAN_STATES } : undefined,
-    // 「連絡」1枚's 「田中さんが返します」: the names the task list already read (none yet → 「ほかの人」).
-    memberName: id => taskList.data?.members?.find(m => m.id === id)?.name ?? null,
-    // The record open in the middle and the inbox's card shown now are being dealt with: their 気づき wait meanwhile.
-    top: shownCardId => insights.panel(new Set([activeRecordId, shownCardId].filter((id): id is string => !!id))),
-    destinations: {
-      selectedId: leftTab, listShown: !hidden.has('fileTree'), select: selectLeftTab,
-      cardTab: {
-        open: inboxTabOpen,
-        shown: inboxTabOpen && activeFilePath === INBOX_TAB,
-        show: () => { openTab(INBOX_TAB) },
-        close: () => closeTabs([INBOX_TAB]),
-      },
-    },
-  })
-  /** A record opened from 決めること: today's 受け箱 reads its notices (hoisted: the decide slot is made before the inbox's). */
-  function seenInInbox(recordId: string) { inbox?.seeRecord(recordId) }
-  // ⌘J chooses 受け箱 (decision 6); declined while the company has none.
-  const toggleBottom = () => { inbox?.show() }
-  // The morning's 「今日のあなたの番」 Mac notification and ⌘K 「受け箱」 choose 受け箱 (I2); without one, the task list.
-  const showInbox = () => { if (!inbox) openTasks(); else inbox.show() }
-  useOpenTasksRequest(currentCompany?.id, showInbox)
-  // A skill opens where a click in the Skill tab opens it.
-  const openSkillFromPalette = (id: string) => {
-    skillsTab.selectSkill(id)
-    selectLeftTab('skills')
-  }
-  // The left panel's tabs: each feature's declared destination with its parts here; the frame orders them.
-  const leftPanels = destinationLeftTabs([
+  // The left panel's tabs: each feature's declared destination with its parts here (what the member sees decided above);
+  // 受け箱・連絡 join below, and the frame orders them.
+  const otherPanels: LeftPanel[] = [
     leftPanel(SKILLS_DESTINATION, {
       className: 'flex',
       render: () => (
@@ -822,20 +776,76 @@ export function AppShell({ inboxNewsSince }: AppShellProps = {}) {
     }),
     leftPanel(SEARCH_DESTINATION, {
       onOpen: () => requestAnimationFrame(() => searchInputRef.current?.focus()),
-      render: () => <SearchPanel rootPath={rootPath || ''} companyId={currentCompany?.id} departmentFolder="" inputRef={searchInputRef}
+      render: () => <SearchPanel rootPath={rootPath || ''} companyId={currentCompany?.id} inputRef={searchInputRef}
         departmentNames={departmentNames} recent={recentTabs} bundleWord={bundleWord} bundleKinds={bundleKinds} activeRecordId={activeRecordId}
         loadConsultations={loadFindConsultations} consultationTopics={consultationTopics} onOpenConsultation={openConsultation}
         notDownloaded={sparseCheckout.enabled ? sparseCheckout.excludedPaths : undefined}
         onOpenFile={(path, line) => { if (line !== undefined) setGotoLine({ path, line }); openTab(path) }} />,
     }),
-    leftPanel(tomari.destination, { visible: tomariPlace, render: () => null }),
+    leftPanel(tomari.destination, { visible: tomariPlace }),
+    ...plugins.tabs,
+  ]
+  const inbox = useInboxSlot({
+    shownElsewhere: decide.shownHere,
+    // While the new 受け箱 is on, 受け箱 is its 「お知らせ」 and とまり's area sits above both of its tabs.
+    asNotices: decide.on,
+    // …and its one count (決めること's) is the title bar's too (memo 60).
+    decideCount: decide.count,
+    // From a department not downloaded here (its prompt hides the middle and the list), 全社 shows what was opened.
+    companyId: currentCompany?.id, notices, features,
+    // The meetings (the banner on やること before 2026-11-26) are its rows, each with the minutes feature's buttons.
+    meetings: meetings.inboxMeetings, onMeetingSeen: meetings.inboxMeetingSeen, meetingNote: meetings.meetingSuggestion, newsSince: inboxNewsSince,
+    onOpenRecord: openRecordFromInbox,
+    onOpenTasks: openTasks,
+    onOpenJobs: () => { if (!showSettings) setSettingsFocus({ tab: 'jobs', at: Date.now() }); setShowSettings(true) },
+    renderApprovalCard: (id, onDone) => approvalCard(id, '', onDone),
+    renderMailDraft: (id, onDone) => currentCompany ? <PreparedMailCard key={id} companyId={currentCompany.id} messageId={id} onDone={onDone} /> : null,
+    // 「連絡」1枚 (small-fix memo 51): the message that came at its top, read now with the member's own connection and
+    // never kept, and the reply box under it (`renderContactReply`, above).
+    renderContactMessage: id => currentCompany ? <ContactMessage key={id} companyId={currentCompany.id} interactionId={id} /> : null,
+    renderContactReply,
+    // 「ブラウザ操作」's plans: main decides (the switch is per PC, agent-browser.md "This PC's opt-in"); switched off,
+    // `browserPlans:list` answers empty and asks the server nothing, so there is no row.
+    browserPlans: currentCompany ? { list: listBrowserPlans, renderCard: (id, onDone) => <BrowserPlanCard key={id} companyId={currentCompany.id} planId={id} onDone={onDone} />, planStates: PLAN_STATES } : undefined,
+    // 「連絡」1枚's 「田中さんが返します」: the names the task list already read (none yet → 「ほかの人」).
+    memberName: id => taskList.data?.members?.find(m => m.id === id)?.name ?? null,
+    // The record open in the middle and the inbox's card shown now are being dealt with: their 気づき wait meanwhile.
+    top: shownCardId => insights.panel(new Set([activeRecordId, shownCardId].filter((id): id is string => !!id))),
+    shows,
+    destinations: {
+      // The place on screen once every place's tab is known (a remembered one now hidden opens the first): the inbox's
+      // own two are told by the inbox.
+      chosen: inboxPlaces => resolveLeftPanel(selectedPlace, destinationLeftTabs([...otherPanels, ...inboxPlaces.map(p => leftPanel(p.destination, { visible: p.visible }))])),
+      listShown: !hidden.has('fileTree'), select: selectLeftTab,
+      cardTab: {
+        open: inboxTabOpen,
+        shown: inboxTabOpen && activeFilePath === INBOX_TAB,
+        show: () => { openTab(INBOX_TAB) },
+        close: () => closeTabs([INBOX_TAB]),
+      },
+    },
+  })
+  const leftPanels = destinationLeftTabs([
+    ...otherPanels,
     // 受け箱 and 連絡.
     ...(inbox?.places ?? []).map(place => (decide.placeFor && place.destination.id === INBOX_DESTINATION_ID
       ? { ...place, ...decide.placeFor({ title: place.destination.title(), mark: place.mark, render: place.render, top: place.top }) } : place)).map(place => leftPanel(place.destination, {
       mark: place.mark, render: place.render, className: 'flex',
+      visible: place.visible,
     })),
-    ...plugins.tabs,
-  ], shows)
+  ])
+  /** A record opened from 決めること: today's 受け箱 reads its notices (hoisted: the decide slot is made before the inbox's). */
+  function seenInInbox(recordId: string) { inbox?.seeRecord(recordId) }
+  // ⌘J chooses 受け箱 (decision 6); declined while the company has none.
+  const toggleBottom = () => { inbox?.show() }
+  // The morning's 「今日のあなたの番」 Mac notification and ⌘K 「受け箱」 choose 受け箱 (I2); without one, the task list.
+  const showInbox = () => { if (!inbox) openTasks(); else inbox.show() }
+  useOpenTasksRequest(currentCompany?.id, showInbox)
+  // A skill opens where a click in the Skill tab opens it.
+  const openSkillFromPalette = (id: string) => {
+    skillsTab.selectSkill(id)
+    selectLeftTab('skills')
+  }
   const shownLeft = leftPanels.find(p => p.id === resolveLeftPanel(selectedPlace, leftPanels))
   const chatFull = shownLeft?.kind === 'chat'
   middleHidden.current = shownLeft?.kind === 'wide' || chatFull
@@ -908,7 +918,6 @@ export function AppShell({ inboxNewsSince }: AppShellProps = {}) {
       openFiles={openFiles}
       activeFilePath={activeFilePath}
       previewFilePath={previewFilePath}
-      tabLabels={tabLabels}
       recordLooks={recordLooks}
       onSelectFile={selectOpenFile}
       // The inbox's card tab closed by its ×: the card goes with it.

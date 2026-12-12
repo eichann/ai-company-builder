@@ -80,3 +80,23 @@ test('notices are the server\'s to leave out: a notice it sends is shown whateve
   await expect(page.getByText('佐藤さんが「見積書の確認」を完了にしました')).toBeVisible()
   expectNoPageErrors(state)
 })
+
+// Review of #1185–#1194: the inbox was told the remembered place (やること, now without a tab) instead of the one on
+// screen, so 受け箱 opened in its stead with an empty list.
+test('a remembered やること turned off opens 受け箱 with its list, never an empty column', async ({ page }) => {
+  const editor = JSON.stringify({ openFiles: [], activeFilePath: null, leftTab: 'tasks' })
+  const state = await openPreview(page, 'skill-layout', { ...BASE, decide: '1', records: 'tasks:off', seed: JSON.stringify({ 'editor:demo': editor }) })
+  await expect(place(page, 'tasks')).toHaveCount(0)
+  await page.locator('[data-decide-tab="notices"]').click()
+  await expect(page.getByText('佐藤さんが「見積書の確認」を完了にしました')).toBeVisible()
+  expectNoPageErrors(state)
+})
+
+test('来た連絡 and 返事のお願い both off: no 連絡 on the rail; one of them on keeps it', async ({ page }) => {
+  const state = await openPreview(page, 'skill-layout', { ...BASE, records: 'messages:off,replyRequests:off' })
+  await expect(place(page, 'inbox')).toBeVisible()
+  await expect(place(page, 'contact')).toHaveCount(0)
+  await openPreview(page, 'skill-layout', { ...BASE, records: 'messages:off' })
+  await expect(place(page, 'contact')).toBeVisible()
+  expectNoPageErrors(state)
+})

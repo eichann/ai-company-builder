@@ -104,7 +104,6 @@ export function AppDialogs(props: Props) {
             onClose={onCloseFileSearch}
             rootPath={rootPath}
             companyId={companyId}
-            departmentFolder=""
             recent={props.recentTabs}
             onSelectFile={onFileSearchSelect}
             onOpenRecord={props.onOpenRecord}

@@ -180,7 +180,7 @@ One line above the tree (`components/FilePlacesPicker.tsx`, `hooks/useFilePlaces
 tested): ［すべて］, the company's places — for now the member's departments (所属), worked out by AppShell each time and
 never copied, none without the shared folder — then the member's favourites (any folder, a folder's right-click
 「よく使う場所に足す／から外す」). Choosing one makes it the tree's root (`departmentFolder`); ［すべて］ = today's tree.
-Only the tree narrows: 探す searches the whole company (its 「全社で探す」 scope is the default now), Skill lists 全社 and the
+Only the tree narrows: 探す searches the whole company (each row of a department carries its name), Skill lists 全社 and the
 member's departments on this PC (every department here when they belong nowhere or 所属 is unread: where a Skill may be made), and the AI gets the open file's department as a clue. Since the department tab went (2026-12-12) this
 is the one way to narrow the tree; nothing chosen = ［すべて］. Opening something outside the place (今日のフォルダ: `showing`)
 goes back to ［すべて］.
@@ -954,8 +954,8 @@ disk (`electron/plain-search.ts`). Skills show 「この PC だけの Skill で�
 - The 探す tab (formerly 検索; the narrow column, `SearchPanel`; `records.md` "探す"): live as the
   member types (250 ms after the last key, never mid-IME, Enter at once, Esc clears), one row per
   file however many lines match (its best line shown; it opens at that line, `gotoLine`), records and
-  consultations beside the files. The file contents are grepped in the department on screen, or the
-  whole company after 「全社で探す」 — still one capped `git:grep` per search, the previous one
+  consultations beside the files. The file contents are grepped in the whole company (no department on
+  screen since 2026-12-12) — still one capped `git:grep` per search, the previous one
   stopped; file names come from one `git:listFiles` of the company kept 30 s; only the found files'
   times are read (`fs:stat`, ≤ 80). A not-downloaded folder in the scope is said in one line
   (「ダウンロードしていないフォルダのファイルは探していません」); its files are never searched.

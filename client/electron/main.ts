@@ -1238,10 +1238,15 @@ const browserWrites = wireBrowserWriteLines(ipc, {
 })
 // lane C ▲
 
+// 所属 (tasks.md "Each member's affiliation"): one reader for the screen (IPC) and the chat's instruction texts; what it
+// kept is the signed-in member's alone.
+const myAffiliation = createMyAffiliationReader({ session, serverUrl: getServerApiUrl })
+
 registerAuthIpc(ipc, {
   session,
   serverUrl: getServerApiUrl,
   onSignedOut: () => {
+    myAffiliation.forget()
     writeAccessStore.clear()
     agentControl.signedOut()
     brokerTokens.clear()
@@ -1272,6 +1277,7 @@ registerAuthIpc(ipc, {
     writingStyles.signedOut()
   },
   onSignedIn: userId => {
+    myAffiliation.forget()
     tomariGate.forget()
     writingStyles.signedOut()
     agentControl.eventSender.sessionStarted()
@@ -1341,7 +1347,7 @@ registerReplyPagesIpc(ipc, {
 
 // Setting a company folder up, and what this computer downloads
 // (features/company-setup, features/download-choices).
-registerCompanySetupIpc(ipc, { paths: allowedRoots, appGit, session, serverUrl: getServerApiUrl, userDataDir, home: () => app.getPath('home'), workingFolders, onWorkingFolder: (companyId, folder) => void skillShelf.attach(companyId, folder), workingFolderTaken: (companyId, folder) => skillShelf.takenByAnother(companyId, folder) })
+registerCompanySetupIpc(ipc, { paths: allowedRoots, appGit, session, serverUrl: getServerApiUrl, userDataDir, home: () => app.getPath('home'), workingFolders, onWorkingFolder: (companyId, folder) => void skillShelf.attach(companyId, folder), workingFolderTaken: (companyId, folder) => skillShelf.takenByAnother(companyId, folder), myAffiliation: myAffiliation.read })
 registerDownloadChoicesIpc(ipc, { paths: allowedRoots, appGit, session, serverUrl: getServerApiUrl, privateFolders: gitSync, activity: syncActivity })
 
 registerBackupsIpc(ipc, { paths: allowedRoots, shell: desktopShell, writeRefusal: absPath => privateFolderGuards.writeRefusal(absPath) })
@@ -1388,7 +1394,7 @@ app.whenReady().then(async () => {
     const serverConfig = createChatServerConfig({
       config,
       // 所属 decides whose department instruction texts a working folder's turn gets (owner decision 2026-12-12).
-      myAffiliation: createMyAffiliationReader({ session, serverUrl: getServerApiUrl }),
+      myAffiliation: myAffiliation.read,
       narrowing: tomariNarrowing,
       // Which consultation made a file (③), and — for a consultation とまり handed on — its 「作ったもの」 (stage 2b).
       madeFiles: { note: (companyId, conversationId, companyPath) => { madeFiles.note(companyId, conversationId, companyPath); tomariMade.fileMade(companyId, conversationId, companyPath) } },

@@ -8,7 +8,8 @@ const NONE: RecordSwitchesView = { switches: null, status: 'loading', error: nul
 /**
  * 「使う記録」 of the signed-in account in the company on screen (one read per window, account and company, shared by
  * the settings and the screen). `shows(which)` is the server's `show`, and true for anything not answered (an older
- * server, not read yet, a failure). Each mount — the settings opened, the company shown again — reads a failed one again.
+ * server, not read yet, a failure). Each mount — the settings opened, the company shown again — starts the first read, or
+ * reads a failed one again; drawing only looks.
  */
 export function useRecordSwitches(companyId: string | undefined) {
   const accountId = useAuthStore(s => s.user?.id)

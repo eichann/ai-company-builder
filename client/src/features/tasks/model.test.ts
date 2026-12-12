@@ -5,7 +5,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import type { TaskListItem } from '../../../shared/tasks'
-import { askedByOthers, askPlaceOf as requestPlaceOf, bundleListWord, bundlePlacesOf, companyNow, mayMakePrivateBundle, privateBundleFolderNames, companyPathOf, dueText, dueWhen, listEvents, listRows, listSections, keptTaskTabFacts, taskTabShown, filterByTag, linkCandidates, meetingRowText, nextCard, nextMondayDue, overdueFixes, postponeChoices, turnSectionsForNewInbox, workOrder } from './model'
+import { askedByOthers, askPlaceOf as requestPlaceOf, bundleListWord, bundlePlacesOf, chosenBundlePlace, companyNow, mayMakePrivateBundle, privateBundleFolderNames, companyPathOf, dueText, dueWhen, listEvents, listRows, listSections, keptTaskTabFacts, taskTabShown, filterByTag, linkCandidates, meetingRowText, nextCard, nextMondayDue, overdueFixes, postponeChoices, turnSectionsForNewInbox, workOrder } from './model'
 import type { RowMark } from '../../../shared/decide-inbox'
 import type { TaskCardData, TaskCardResult } from '../../../shared/task-card'
 
@@ -140,17 +140,13 @@ test('a tag keeps only items carrying it', () => {
 // read, and only an answer (or the one this PC kept) that says the list is off here hides it.
 test('the やること tab shows while the list is read; only a known answer hides it', () => {
   assert.equal(taskTabShown(null), true)
-  const on = { available: true, taskList: true, listDepartmentIds: null }
+  const on = { available: true, taskList: true }
   assert.equal(taskTabShown(on), true)
   assert.equal(taskTabShown({ ...on, available: false }), false)
   assert.equal(taskTabShown({ ...on, taskList: false }), false)
-  // The admin's 「どの部署で、やることの一覧を使いますか？」 chose by the department tab, which is gone: it hides nothing now.
-  assert.equal(taskTabShown({ ...on, listDepartmentIds: [] }), true)
-  assert.equal(taskTabShown({ ...on, listDepartmentIds: ['d2'] }), true)
   // What this PC kept is read strictly: anything malformed counts as not known.
-  assert.deepEqual(keptTaskTabFacts({ available: true, taskList: false, listDepartmentIds: null }), { available: true, taskList: false, listDepartmentIds: null })
-  assert.equal(keptTaskTabFacts({ available: true, taskList: 'yes', listDepartmentIds: null }), null)
-  assert.equal(keptTaskTabFacts({ available: true, taskList: true, listDepartmentIds: [1] }), null)
+  assert.deepEqual(keptTaskTabFacts({ available: true, taskList: false, listDepartmentIds: null }), { available: true, taskList: false }, 'an older app\'s keep still reads')
+  assert.equal(keptTaskTabFacts({ available: true, taskList: 'yes' }), null)
   assert.equal(keptTaskTabFacts(null), null)
 })
 
@@ -289,4 +285,16 @@ test('a request without a 案件 goes to the home department, asks, waits — or
   assert.deepEqual(requestPlaceOf({ state: 'known', choices: [sales] }), { kind: 'ask', choices: [{ folder: '営業部', name: '営業部' }] })
   assert.deepEqual(requestPlaceOf({ state: 'loading' }), { kind: 'loading' })
   assert.deepEqual(requestPlaceOf({ state: 'company' }), { kind: 'company' })
+})
+
+// Review of #1185–#1194: in a company with no department, 「新しい〇〇にする」 offered 全社 alone yet chose nothing, so the
+// member had to pick the one choice there was.
+test('the new 案件\'s place: the pick while offered, else the home, else the one place there is (全社 in a company without departments)', () => {
+  const company = bundlePlacesOf(null, { state: 'company' })
+  assert.equal(chosenBundlePlace(company, undefined)?.name, '全社')
+  const two = bundlePlacesOf(null, { state: 'known', choices: [{ id: 's', folder: '営業部', name: '営業部' }, { id: 'd', folder: '開発部', name: '開発部' }] })
+  assert.equal(chosenBundlePlace(two, undefined), undefined, 'two and no home: the member is asked')
+  assert.equal(chosenBundlePlace(two, '開発部')?.folder, '開発部')
+  const homed = bundlePlacesOf(null, { state: 'known', choices: two.choices.map(c => ({ id: c.departmentId!, folder: c.folder!, name: c.name })), home: { id: 's', folder: '営業部', name: '営業部' } })
+  assert.equal(chosenBundlePlace(homed, undefined)?.folder, '営業部')
 })

@@ -24,7 +24,7 @@ import type { PathGuard } from '../ports'
 import type { WorkingFolders } from '../../services/working-folders'
 import { isValidFolderName } from '../../../../shared/core/names'
 import type { MyAffiliationAnswer } from '../../../../shared/types/task-settings'
-import { readMyAffiliation } from '../../services/my-affiliation'
+import type { MyAffiliationReader } from '../../services/my-affiliation'
 
 export interface CompanySetupDeps {
   paths: PathGuard
@@ -41,6 +41,8 @@ export interface CompanySetupDeps {
   onWorkingFolder?: (companyId: string, folder: string) => void
   /** Is this folder another company's working folder? Two companies' deliveries never share one. */
   workingFolderTaken?: (companyId: string, folder: string) => boolean
+  /** main's one 所属 reader (services/my-affiliation.ts): it checks the id, and forgets at a sign-out. */
+  myAffiliation: MyAffiliationReader['read']
 }
 
 /** Where company folders go when the member is not asked (`~/AI Company Builder/<会社名>`). */
@@ -53,7 +55,7 @@ export const WORKING_FOLDER_TAKEN_MESSAGE = 'このフォルダは、全社フ�
 export const SYNCED_FOLDER_MESSAGE = 'このフォルダはほかの会社と同期しているフォルダのため使えません。別のフォルダを選ぶか、「新しく作成」を使ってください。'
 const NOT_WITHOUT_FOLDER_MESSAGE = 'この会社のフォルダを準備できませんでした。もう一度お試しください。'
 
-export function registerCompanySetupIpc(ipc: IpcRegistrar, { paths, appGit, session, serverUrl, userDataDir, home, workingFolders, onWorkingFolder, workingFolderTaken }: CompanySetupDeps): void {
+export function registerCompanySetupIpc(ipc: IpcRegistrar, { paths, appGit, session, serverUrl, userDataDir, home, workingFolders, onWorkingFolder, workingFolderTaken, myAffiliation }: CompanySetupDeps): void {
   const authHeaders = (): Record<string, string> => session.cookies().length > 0 ? { 'Cookie': session.cookies().join('; ') } : {}
 
   // A company without the shared company folder (client/shared/company-folder.ts): its
@@ -146,8 +148,7 @@ export function registerCompanySetupIpc(ipc: IpcRegistrar, { paths, appGit, sess
   // 所属 and what it decides in place of the department tab (tasks.md "Each member's affiliation"): the server's
   // `GET …/me/affiliation`, read strictly. Anything else — offline, an error, an older server without it, a malformed
   // answer — is `unreadable`, never 全社 and never "belongs nowhere".
-  ipc.handle('companySetup:myAffiliation', async (_, companyId: string): Promise<MyAffiliationAnswer> =>
-    (typeof companyId === 'string' && companyId ? readMyAffiliation({ session, serverUrl }, companyId) : { state: 'unreadable' }))
+  ipc.handle('companySetup:myAffiliation', (_, companyId: string): Promise<MyAffiliationAnswer> => myAffiliation(companyId))
 
   // The company's repository URL on the server (null when the server cannot say).
   async function companyRemoteUrl(companyId: string): Promise<string | null> {

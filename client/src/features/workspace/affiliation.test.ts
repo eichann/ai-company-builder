@@ -1,6 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { homeFolderOf, readAffiliation, workDepartmentClue } from './affiliation'
+import { readAffiliation, workDepartmentClue } from './affiliation'
 import type { MyAffiliationAnswer } from '../../../../shared/types/task-settings'
 
 const known: MyAffiliationAnswer = {
@@ -26,14 +26,6 @@ test('所属 comes from the server; an older server is asked the older way; neit
   }
 })
 
-test('the home folder is the first department of 所属 in the company order; loading, unreadable or none have none', () => {
-  const departments = [{ id: 's', name: '営業部', folder: '営業部' }, { id: 'd', name: '開発部', folder: '開発部' }]
-  assert.equal(homeFolderOf({ affiliation: { state: 'known', departmentIds: ['d', 's'] }, answer: null }, departments), '営業部')
-  for (const affiliation of [{ state: 'loading' as const }, { state: 'unreadable' as const }, { state: 'known' as const, departmentIds: [] }]) {
-    assert.equal(homeFolderOf({ affiliation, answer: null }, departments), null)
-  }
-})
-
 test('the work clue is the department holding the open file; a record, a root file or another folder gives none', () => {
   const departments = [{ id: 's', name: '営業部', folder: '営業部' }, { id: 'x', name: 'Sales', folder: 'Sales' }]
   const root = '/Users/me/会社'
@@ -55,22 +47,23 @@ const DEPTS = [
   { id: 'g', name: '総務', folder: '総務', color: '#3' },
 ]
 const here = (f: string) => f !== '開発部'
+const NO_KIND = () => null
 const read = (affiliation: unknown) => ({ affiliation, answer: null }) as Parameters<typeof affiliationPlaces>[0]['read']
 
 test('where work goes: the home department; belonging nowhere or unreadable asks; loading waits; this PC only what is here', () => {
-  const mine = affiliationPlaces({ read: read({ state: 'known', departmentIds: ['g', 's'] }), departments: DEPTS, departmentsRead: 'ready', isDownloaded: here })
+  const mine = affiliationPlaces({ read: read({ state: 'known', departmentIds: ['g', 's'] }), departments: DEPTS, departmentsRead: 'ready', isDownloaded: here, olderBundleKind: NO_KIND })
   assert.equal(mine.homeFolder, '営業部')
   assert.deepEqual(mine.mine.map(d => d.folder), ['営業部', '総務'])
   assert.deepEqual(mine.request, { state: 'known', choices: DEPTS, home: DEPTS[0] })
   assert.deepEqual(mine.onThisPc, { state: 'known', choices: [DEPTS[0], DEPTS[2]], home: DEPTS[0] })
   for (const affiliation of [{ state: 'known', departmentIds: [] }, { state: 'unreadable' }]) {
-    const none = affiliationPlaces({ read: read(affiliation), departments: DEPTS, departmentsRead: 'ready', isDownloaded: here })
+    const none = affiliationPlaces({ read: read(affiliation), departments: DEPTS, departmentsRead: 'ready', isDownloaded: here, olderBundleKind: NO_KIND })
     assert.deepEqual(none.request, { state: 'known', choices: DEPTS }, 'asked, never 全社')
     assert.deepEqual(none.onThisPc, { state: 'known', choices: [DEPTS[0], DEPTS[2]] })
   }
-  assert.deepEqual(affiliationPlaces({ read: read({ state: 'loading' }), departments: DEPTS, departmentsRead: 'ready', isDownloaded: here }).request, { state: 'loading' })
+  assert.deepEqual(affiliationPlaces({ read: read({ state: 'loading' }), departments: DEPTS, departmentsRead: 'ready', isDownloaded: here, olderBundleKind: NO_KIND }).request, { state: 'loading' })
   // One department of mine on this PC is the home there even when the home itself is not downloaded.
-  const devHome = affiliationPlaces({ read: read({ state: 'known', departmentIds: ['d', 'g'] }), departments: DEPTS, departmentsRead: 'ready', isDownloaded: here })
+  const devHome = affiliationPlaces({ read: read({ state: 'known', departmentIds: ['d', 'g'] }), departments: DEPTS, departmentsRead: 'ready', isDownloaded: here, olderBundleKind: NO_KIND })
   assert.deepEqual(devHome.onThisPc, { state: 'known', choices: [DEPTS[2]], home: DEPTS[2] })
 })
 
@@ -78,11 +71,31 @@ test('where work goes: the home department; belonging nowhere or unreadable asks
 // 全社 not offered). Known to have no department — not 所属 unreadable — so the company itself is the place.
 test('a company known to have no department puts work at the company; departments not read (or failed) wait', () => {
   for (const affiliation of [{ state: 'known', departmentIds: [] }, { state: 'unreadable' }]) {
-    const p = affiliationPlaces({ read: read(affiliation), departments: [], departmentsRead: 'ready', isDownloaded: here })
+    const p = affiliationPlaces({ read: read(affiliation), departments: [], departmentsRead: 'ready', isDownloaded: here, olderBundleKind: NO_KIND })
     assert.deepEqual(p.request, { state: 'company' })
     assert.deepEqual(p.onThisPc, { state: 'company' })
   }
   for (const departmentsRead of ['loading', 'failed'] as const) {
-    assert.deepEqual(affiliationPlaces({ read: read({ state: 'unreadable' }), departments: [], departmentsRead, isDownloaded: here }).request, { state: 'loading' })
+    assert.deepEqual(affiliationPlaces({ read: read({ state: 'unreadable' }), departments: [], departmentsRead, isDownloaded: here, olderBundleKind: NO_KIND }).request, { state: 'loading' })
   }
+})
+
+// Review of #1185–#1194: the server's `home` and `bundleKind` were read and then thrown away; the screen worked them out
+// again from the department list and the task list, so the 案件's name waited for (and depended on) the task list.
+test('the server\'s answer decides the home and its kind; only an older server has them worked out here', () => {
+  const kind = { type: 'deal', name: '案件', source: 'plugin' as const }
+  const answer = { departmentIds: ['g', 's'], departments: [{ id: 'g', name: '総務', folder: '総務' }, { id: 's', name: '営業部', folder: '営業部' }], home: { id: 'g', name: '総務', folder: '総務' }, bundleKind: kind }
+  let asked = 0
+  const older = (folder: string | null) => { asked++; return folder === '営業部' ? { type: 'project', name: 'プロジェクト', source: 'core' as const } : null }
+  const server = affiliationPlaces({ read: { affiliation: { state: 'known', departmentIds: ['g', 's'] }, answer }, departments: DEPTS, departmentsRead: 'ready', isDownloaded: here, olderBundleKind: older })
+  assert.equal(server.homeFolder, '総務', 'the server\'s home, not the first in the list here')
+  assert.deepEqual(server.bundleKind, kind)
+  assert.deepEqual(server.mine.map(d => d.folder), ['総務', '営業部'])
+  assert.deepEqual(server.request, { state: 'known', choices: DEPTS, home: DEPTS[2] })
+  assert.equal(asked, 0, 'the task list is not asked')
+  const none = affiliationPlaces({ read: { affiliation: { state: 'known', departmentIds: [] }, answer: { ...answer, departmentIds: [], departments: [], home: null, bundleKind: null } }, departments: DEPTS, departmentsRead: 'ready', isDownloaded: here, olderBundleKind: older })
+  assert.equal(none.bundleKind, null)
+  const olderServer = affiliationPlaces({ read: read({ state: 'known', departmentIds: ['g', 's'] }), departments: DEPTS, departmentsRead: 'ready', isDownloaded: here, olderBundleKind: older })
+  assert.equal(olderServer.homeFolder, '営業部')
+  assert.deepEqual(olderServer.bundleKind, { type: 'project', name: 'プロジェクト', source: 'core' })
 })

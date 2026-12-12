@@ -1,7 +1,6 @@
 // Generic: a place of the main screen that a feature declares (renderer-structure.md "Destinations").
 // Only what never changes while the app runs; a frame decides the order and where it is shown.
 import type { Icon } from '@phosphor-icons/react'
-import type { RecordSwitch } from '../../../../shared/core/record-switches'
 
 export interface Destination {
   /** Unique over every declaration; a frame lists its places by these ids. */
@@ -26,9 +25,4 @@ export interface Destination {
    * chose for every place is kept.
    */
   listMin?: number
-  /**
-   * The kinds of records it shows (「使う記録」): the frame leaves it out when the member sees none of them. It only says
-   * what it shows; whether the member sees a kind is the server's answer, handed to the frame.
-   */
-  records?: readonly RecordSwitch[]
 }

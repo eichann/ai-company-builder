@@ -10,7 +10,11 @@
 // not exist yet. A company without the shared folder keeps it on this PC by design (a member's folder names never go to
 // the company).
 //
-// Pure: no React, no IPC.
+// Paths are compared as the push checker does (`pathKey`: NFC, A–Z folded), so a favourite spelled another way (a Mac's
+// NFD, 「Sales」 for 「sales」) is the same place. Pure: no React, no IPC.
+import { pathKey } from '../../../../shared/core/paths'
+
+const samePath = (a: string | null | undefined, b: string | null | undefined) => a != null && b != null && pathKey(a) === pathKey(b)
 
 /** A place the member added: a company-relative folder path; `private`: it was inside a private folder then. */
 export interface AddedPlace {
@@ -47,9 +51,13 @@ export function parseSavedPlaces(raw: string | null): SavedPlaces {
   const added: AddedPlace[] = []
   for (const a of Array.isArray(o.added) ? o.added : []) {
     const path = cleanPath((a as { path?: unknown } | null)?.path)
-    if (path && !added.some(p => p.path === path)) added.push({ path, ...((a as { private?: unknown }).private === true ? { private: true as const } : {}) })
+    if (path && !added.some(p => samePath(p.path, path))) added.push({ path, ...((a as { private?: unknown }).private === true ? { private: true as const } : {}) })
   }
-  const hidden = [...new Set((Array.isArray(o.hidden) ? o.hidden : []).map(cleanPath).filter((p): p is string => !!p))]
+  const hidden: string[] = []
+  for (const h of Array.isArray(o.hidden) ? o.hidden : []) {
+    const path = cleanPath(h)
+    if (path && !hidden.some(p => samePath(p, path))) hidden.push(path)
+  }
   return { added, hidden, chosen: cleanPath(o.chosen) }
 }
 
@@ -75,13 +83,13 @@ export function placeRows(saved: SavedPlaces, facts: PlaceFacts): PlaceRow[] {
   const rows: PlaceRow[] = []
   const seen = new Set<string>()
   for (const p of facts.provided) {
-    if (saved.hidden.includes(p.path) || seen.has(p.path)) continue
-    seen.add(p.path)
+    if (saved.hidden.some(h => samePath(h, p.path)) || seen.has(pathKey(p.path))) continue
+    seen.add(pathKey(p.path))
     rows.push({ kind: 'company', path: p.path, name: p.name, missing: false })
   }
   for (const a of saved.added) {
-    if (seen.has(a.path)) continue
-    seen.add(a.path)
+    if (seen.has(pathKey(a.path))) continue
+    seen.add(pathKey(a.path))
     if (a.private && !facts.readsPrivate(a.path)) { rows.push({ kind: 'unreadable', path: a.path }); continue }
     rows.push({ kind: 'mine', path: a.path, name: baseName(a.path), missing: facts.exists(a.path) === false })
   }
@@ -90,20 +98,24 @@ export function placeRows(saved: SavedPlaces, facts: PlaceFacts): PlaceRow[] {
 
 /** The folder the tree shows: the chosen place while it is still in the list and readable, else null (［すべて］). */
 export function shownPlace(saved: SavedPlaces, rows: readonly PlaceRow[]): string | null {
-  const row = rows.find(r => r.path === saved.chosen)
+  const row = rows.find(r => samePath(r.path, saved.chosen))
   return row && row.kind !== 'unreadable' ? row.path : null
 }
 
-export const isAdded = (saved: SavedPlaces, path: string) => saved.added.some(a => a.path === path)
+export const isAdded = (saved: SavedPlaces, path: string) => saved.added.some(a => samePath(a.path, path))
 
 export const addPlace = (saved: SavedPlaces, place: AddedPlace): SavedPlaces =>
-  isAdded(saved, place.path) ? saved : { ...saved, added: [...saved.added, place], hidden: saved.hidden.filter(h => h !== place.path) }
+  isAdded(saved, place.path) ? saved : { ...saved, added: [...saved.added, place], hidden: saved.hidden.filter(h => !samePath(h, place.path)) }
+
+/** How many of the company's places now the member hid. */
+export const hiddenProvided = (saved: SavedPlaces, provided: ReadonlyArray<{ path: string }>) =>
+  saved.hidden.filter(h => provided.some(p => samePath(p.path, h))).length
 
 /** A favourite taken off, or a company place hidden; the place chosen goes back to ［すべて］ when it was that one. */
 export function dropPlace(saved: SavedPlaces, row: Pick<PlaceRow, 'kind' | 'path'>): SavedPlaces {
-  const chosen = saved.chosen === row.path ? null : saved.chosen
-  if (row.kind === 'company') return { ...saved, hidden: [...saved.hidden.filter(h => h !== row.path), row.path], chosen }
-  return { ...saved, added: saved.added.filter(a => a.path !== row.path), chosen }
+  const chosen = samePath(saved.chosen, row.path) ? null : saved.chosen
+  if (row.kind === 'company') return { ...saved, hidden: [...saved.hidden.filter(h => !samePath(h, row.path)), row.path], chosen }
+  return { ...saved, added: saved.added.filter(a => !samePath(a.path, row.path)), chosen }
 }
 
 /** Hidden company places brought back (only when the member asks). */
@@ -111,5 +123,8 @@ export const unhideAll = (saved: SavedPlaces): SavedPlaces => ({ ...saved, hidde
 
 /** Opening `path` (今日のフォルダ, a link): the chosen place stays when it holds it, else ［すべて］. */
 export function choiceToShow(chosen: string | null, path: string): string | null {
-  return chosen && (path === chosen || path.startsWith(`${chosen}/`)) ? chosen : null
+  if (!chosen) return null
+  const at = pathKey(chosen)
+  const key = pathKey(path)
+  return key === at || key.startsWith(`${at}/`) ? chosen : null
 }

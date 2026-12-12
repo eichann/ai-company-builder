@@ -497,12 +497,8 @@ test('records_create: the consultation\'s department goes along as the server\'s
   await tools!.execute('records_create', { type: 'task', title: 'テスト自分用' })
   const sent = seen.find(s => s.url.endsWith('/api/records-ai/item'))!
   assert.deepEqual(JSON.parse(sent.body!), { type: 'task', title: 'テスト自分用', defaultFolder: 'コンテンツ' })
-  // The 全社 tab: 全社 said on purpose (records.md "全社 is a choice").
-  const { api: api2, seen: seen2 } = fakeServer('act')
-  const company = await createRecordTools((await api2.openTurn('co', { conversationId: 'c', agent: 'claude-code', scope: 'act' }))!, undefined, { department: null, companyScreen: true })
-  await company!.execute('records_create', { type: 'task', title: 'x' })
-  assert.deepEqual(JSON.parse(seen2.find(s => s.url.endsWith('/api/records-ai/item'))!.body!), { type: 'task', title: 'x', defaultPlace: 'company' })
-  // No screen (an unattended run): nothing is added, so the server never reads it as 全社 by the app's word.
+  // No department (no clue, or an unattended run): nothing is added, so the server never reads it as 全社 by the app's word
+  // (the department tab and its 全社 hint went: design memo 2026-12-11 §3).
   const { api: api3, seen: seen3 } = fakeServer('act')
   const run = await createRecordTools((await api3.openTurn('co', { conversationId: 'c', agent: 'claude-code', scope: 'act' }))!, undefined, { department: null })
   await run!.execute('records_create', { type: 'task', title: 'x' })

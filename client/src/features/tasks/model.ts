@@ -14,6 +14,8 @@ import { bundleWords } from '../../../shared/thing-words'
 import type { BundleKind, BundleKindsResult } from '../../../../shared/types/records'
 import { suggestFolderName } from '../../../../shared/core/names'
 import { featuresFrom } from '../../../../shared/core/features'
+import type { WhereWorkGoes } from '../../types'
+import { chosenPlace } from '../../shared/lib/chosenPlace'
 
 /** 番ごと ｜ 〇〇ごと (what the items belong to: 案件, プロジェクト…) ｜ 日付ごと. */
 export type ListMode = 'turn' | 'bundle' | 'date'
@@ -334,10 +336,12 @@ export function bundlePlacesOf(kinds: BundleKindsResult | null | undefined, wher
 }
 
 /** 所属's answer as `bundlePlacesOf` reads it (`affiliationPlaces().request`, handed in by the screen). */
-export type BundlePlacesAnswer =
-  | { state: 'loading' }
-  | { state: 'known'; choices: ReadonlyArray<{ id: string; folder: string; name: string }>; home?: { folder: string } }
-  | { state: 'company' }
+export type BundlePlacesAnswer = WhereWorkGoes<{ id: string; folder: string; name: string }>
+
+/** The place 「新しい〇〇にする」 puts it in: the member's pick (null = 全社) while offered, else the default, else the one there is. */
+export function chosenBundlePlace(places: NewBundlePlaces, picked: string | null | undefined): BundlePlace | undefined {
+  return chosenPlace<BundlePlace, string | null>(places, picked)
+}
 
 /**
  * Where a task asked of someone from the list's one line is shown (tasks-ui.md: its readers are the folder's): the
@@ -352,10 +356,7 @@ export type RequestPlace =
   | { kind: 'company' }
 
 /** 所属's answer for what the server keeps (`affiliationPlaces().request`, handed in by the screen). */
-export type RequestPlacesAnswer =
-  | { state: 'loading' }
-  | { state: 'known'; choices: ReadonlyArray<{ folder: string; name: string }>; home?: { folder: string; name: string } }
-  | { state: 'company' }
+export type RequestPlacesAnswer = WhereWorkGoes<{ folder: string; name: string }>
 
 export function askPlaceOf(where: RequestPlacesAnswer): RequestPlace {
   if (where.state === 'loading') return { kind: 'loading' }
@@ -377,29 +378,26 @@ export function filterByTag(items: readonly TaskListItem[], tag: string | null):
 }
 
 /**
- * What decides the やること tab: records on and 「やることの一覧」 on (使う機能). `listDepartmentIds` (the admin's
- * 「どの部署で、やることの一覧を使いますか？」) is still read from the answer but no longer decides anything: it chose by the
- * department tab, which is gone (design memo 2026-12-11 §3; tasks.md "Company task settings").
+ * What decides the やること tab: records on and 「やることの一覧」 on (使う機能). The admin's 「どの部署で、やることの一覧を
+ * 使いますか？」 (`listDepartmentIds`, still in the answer for released apps) decides nothing here: it chose by the department
+ * tab, which is gone (design memo 2026-12-11 §3; tasks.md "Company task settings").
  */
 export interface TaskTabFacts {
   available: boolean
   taskList: boolean
-  listDepartmentIds: string[] | null
 }
 
 /** The tab's facts from a list answer (an older main without `features` = everything on). */
 export function taskTabFactsOf(data: TaskListData): TaskTabFacts {
-  return { available: data.available, taskList: featuresFrom(data.features).taskList, listDepartmentIds: data.listDepartmentIds }
+  return { available: data.available, taskList: featuresFrom(data.features).taskList }
 }
 
-/** Facts this PC kept from an earlier answer (localStorage): anything malformed is none. */
+/** Facts this PC kept from an earlier answer (localStorage; an older app's extra keys are ignored): anything malformed is none. */
 export function keptTaskTabFacts(raw: unknown): TaskTabFacts | null {
   if (typeof raw !== 'object' || raw === null) return null
   const r = raw as Record<string, unknown>
-  const ids = r.listDepartmentIds
   if (typeof r.available !== 'boolean' || typeof r.taskList !== 'boolean') return null
-  if (ids !== null && !(Array.isArray(ids) && ids.every(x => typeof x === 'string'))) return null
-  return { available: r.available, taskList: r.taskList, listDepartmentIds: ids as string[] | null }
+  return { available: r.available, taskList: r.taskList }
 }
 
 /**

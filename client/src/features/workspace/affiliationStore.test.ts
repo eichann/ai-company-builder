@@ -15,15 +15,17 @@ test('所属 is read per account × company, and a sign-out or another account k
     myAffiliation: async () => { reads++; return known(answers[who]) },
     myDepartments: async () => ({ success: false }),
   })
-  store.read('u1', 'c1')
+  store.ensure('u1', 'c1')
   await tick()
   assert.deepEqual(store.read('u1', 'c1').affiliation, { state: 'known', departmentIds: ['sales'] })
   who = 'u2'
   assert.equal(store.read('u2', 'c1').affiliation.state, 'loading', 'another account on the same company starts from nothing')
+  store.ensure('u2', 'c1')
   await tick()
   assert.deepEqual(store.read('u2', 'c1').affiliation, { state: 'known', departmentIds: ['dev'] })
   store.forget()
   assert.equal(store.read('u2', 'c1').affiliation.state, 'loading', 'after a sign-out nothing is kept')
+  store.ensure('u2', 'c1')
   await tick()
   assert.equal(reads, 3)
 })
@@ -34,7 +36,7 @@ test('an answer to a read begun before a sign-out is dropped', async () => {
     myAffiliation: () => new Promise(r => { release = () => r(known(['sales'])) }),
     myDepartments: async () => ({ success: false }),
   })
-  store.read('u1', 'c1')
+  store.ensure('u1', 'c1')
   await tick()
   store.forget()
   release?.()
@@ -42,21 +44,55 @@ test('an answer to a read begun before a sign-out is dropped', async () => {
   assert.equal(store.read('u1', 'c1').affiliation.state, 'loading')
 })
 
-test('a read that failed is read again when asked again; a known one is kept', async () => {
-  let fail = true
+// Review of #1185–#1194: reading while drawing started reads (a side effect in getSnapshot), and a 所属 once known was
+// never read again, so a member moved by the admin kept their old department until the app restarted.
+test('looking never reads; the first read is asked for, and what is held is read again when asked (the window back)', async () => {
+  let ids = ['sales']
+  let fail = false
   let reads = 0
   const store = createAffiliationStore({
-    myAffiliation: async () => { reads++; if (fail) throw new Error('offline'); return known(['sales']) },
+    myAffiliation: async () => { reads++; if (fail) throw new Error('offline'); return known(ids) },
     myDepartments: async () => { throw new Error('offline') },
   })
   store.read('u1', 'c1')
-  await tick(); await tick()
-  assert.equal(store.read('u1', 'c1').affiliation.state, 'unreadable')
-  fail = false
-  store.retryUnreadable()
-  await tick(); await tick()
-  assert.deepEqual(store.read('u1', 'c1').affiliation, { state: 'known', departmentIds: ['sales'] })
-  store.retryUnreadable()
   await tick()
-  assert.equal(reads, 2)
+  assert.equal(reads, 0, 'drawing only looks')
+  store.ensure('u1', 'c1')
+  store.ensure('u1', 'c1')
+  await tick(); await tick()
+  assert.equal(reads, 1, 'asked twice, one read')
+  ids = ['dev']
+  store.reload()
+  assert.deepEqual(store.read('u1', 'c1').affiliation, { state: 'known', departmentIds: ['sales'] }, 'kept until the new answer comes')
+  await tick(); await tick()
+  assert.deepEqual(store.read('u1', 'c1').affiliation, { state: 'known', departmentIds: ['dev'] })
+  fail = true
+  store.reload()
+  await tick(); await tick()
+  assert.equal(store.read('u1', 'c1').affiliation.state, 'unreadable', 'main decides what still holds; its answer is taken')
+  fail = false
+  store.reload()
+  await tick(); await tick()
+  assert.deepEqual(store.read('u1', 'c1').affiliation, { state: 'known', departmentIds: ['dev'] })
+})
+
+test('a read again supersedes one still on its way: the older answer never overwrites the newer', async () => {
+  const pending: Array<(ids: string[]) => void> = []
+  const store = createAffiliationStore({
+    myAffiliation: () => new Promise(r => { pending.push(ids => r(known(ids))) }),
+    myDepartments: async () => ({ success: false }),
+  })
+  store.ensure('u1', 'c1')
+  await tick()
+  pending.shift()!(['first'])
+  await tick(); await tick()
+  store.reload()
+  store.reload()
+  await tick()
+  const [older, newer] = pending
+  newer(['newer'])
+  await tick(); await tick()
+  older(['older'])
+  await tick(); await tick()
+  assert.deepEqual(store.read('u1', 'c1').affiliation, { state: 'known', departmentIds: ['newer'] })
 })
