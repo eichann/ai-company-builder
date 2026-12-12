@@ -59,7 +59,9 @@ import { registerEnvIpc } from './features/env/ipc'
 import { registerBackupsIpc } from './features/backups/ipc'
 import { registerFsIpc } from './features/fs/ipc'
 import { registerReplyPagesIpc } from './features/reply-pages/ipc'
-import { wireSync } from './features/sync/wire'
+import { wireSync, PRIVATE_HELD_DIR } from './features/sync/wire'
+import { isolateCheckoutFor } from './sync/private-sync'
+import { createAccountFolders } from './services/account-folders'
 import { createChatServerConfig } from './features/chat/server-config'
 import { createOwnWordsMarks } from './features/chat/own-words'
 import { registerOwnWordsIpc } from './features/chat/own-words-ipc'
@@ -558,7 +560,13 @@ let historyLoads = 0
 // against (the history below, the company folders in fs). Not known (offline): the history opens, as before.
 const myCompanies = createMyCompanies({ serverUrl: getServerApiUrl, cookies: session.cookies, userId: session.userId, generation: session.generation })
 const chatHistory = wireChatHistory(ipc, {
-  mayOpen: async companyId => session.userId() !== null && (await myCompanies.isMine(companyId)) !== false,
+  // Not known offline = allowed; not known because the sign-in changed while asking = refused.
+  mayOpen: async companyId => {
+    const at = session.generation()
+    const mine = session.userId() !== null ? await myCompanies.isMine(companyId) : false
+    return session.generation() === at && mine !== false
+  },
+  generation: () => session.generation(),
   mayOpenNow: companyId => session.userId() !== null && myCompanies.knownNow(companyId) !== false,
   userDataDir: userDataDir(),
   shellEnv,
@@ -1256,6 +1264,32 @@ let rootsOwner: string | null = null
 // The signed-in account's email (/api/me), for telling whether an older app's files were this account's
 // (account-scope.ts `legacyOwnerIsMe`); null signed out.
 let signedInEmail: string | null = null
+const currentOwner = () => { const id = session.userId(); return id ? ownerFolderName(getServerApiUrl(), id) : null }
+// The working folders each account chose (companies without the shared folder: features/fs/company-roots.ts).
+const accountFolders = createAccountFolders(() => path.join(userDataDir(), 'account-folders'))
+/**
+ * Before a folder becomes reachable as the signed-in account's (opened again, set up, picked in the dialog): what an
+ * older app or another account left in it is settled first, before anything rewrites its git identity (Codex review
+ * 2026-12-13 #1 #3 #7). The folder's identity says whether an older app's files were this account's
+ * (`legacyOwnerIsMe`); another account's private folders and backups go out of the company folder
+ * (`isolateCheckoutFor`); the company's history from before the update is handed over or set aside. False: the sign-in
+ * changed meanwhile.
+ */
+async function beforeOpening(companyId: string | null, folder: string): Promise<boolean> {
+  const at = session.generation()
+  const owner = currentOwner()
+  // Nobody signed in: nobody to hand anything to (and every root goes at the next sign-in).
+  if (!owner) return true
+  const hasGit = existsSync(path.join(folder, '.git'))
+  const recorded = hasGit ? (await appGit.create(folder).raw(['config', '--local', '--get', 'user.email']).catch(() => '')).trim() : null
+  if (session.generation() !== at) return false
+  const sameAccount = legacyOwnerIsMe(recorded, signedInEmail)
+  if (hasGit) {
+    await isolateCheckoutFor({ createGit: appGit.create, log: console, now: () => new Date(), heldRoot: path.join(userDataDir(), PRIVATE_HELD_DIR) }, folder, owner, sameAccount)
+  }
+  if (companyId) chatHistory.legacyFound(companyId, sameAccount)
+  return session.generation() === at
+}
 
 registerAuthIpc(ipc, {
   session,
@@ -1384,16 +1418,13 @@ const files = registerFsIpc(ipc, {
     },
     originOf: async folder => (await appGit.create(folder).raw(['config', '--local', '--get', 'remote.origin.url']).catch(() => '')).trim() || null,
     serverUrl: getServerApiUrl,
+    chosenBefore: (companyId, folder) => {
+      const owner = currentOwner()
+      return owner !== null && accountFolders.chose(owner, companyId, folder)
+    },
   },
-  // An older app's history of this company (no owner): this account's only when the folder's identity names it.
-  onCompanyFolderOpened: async (companyId, folder) => {
-    const generation = session.generation()
-    const recorded = existsSync(path.join(folder, '.git'))
-      ? (await appGit.create(folder).raw(['config', '--local', '--get', 'user.email']).catch(() => '')).trim()
-      : null
-    if (session.generation() !== generation) return
-    chatHistory.legacyFound(companyId, legacyOwnerIsMe(recorded, signedInEmail))
-  },
+  beforeExposing: beforeOpening,
+  generation: () => session.generation(),
 })
 lifecycle.beforeQuit(() => files.closeWatchers())
 // A rich reply kept as a page in the member's 今日のフォルダ (features/reply-pages): main alone builds its path.
@@ -1405,7 +1436,14 @@ registerReplyPagesIpc(ipc, {
 
 // Setting a company folder up, and what this computer downloads
 // (features/company-setup, features/download-choices).
-registerCompanySetupIpc(ipc, { paths: allowedRoots, appGit, session, serverUrl: getServerApiUrl, userDataDir, home: () => app.getPath('home'), workingFolders, onWorkingFolder: (companyId, folder) => void skillShelf.attach(companyId, folder), workingFolderTaken: (companyId, folder) => skillShelf.takenByAnother(companyId, folder), myAffiliation: myAffiliation.read })
+registerCompanySetupIpc(ipc, {
+  paths: allowedRoots, appGit, session, serverUrl: getServerApiUrl, userDataDir, home: () => app.getPath('home'), workingFolders,
+  onWorkingFolder: (companyId, folder) => void skillShelf.attach(companyId, folder),
+  workingFolderTaken: (companyId, folder) => skillShelf.takenByAnother(companyId, folder),
+  myAffiliation: myAffiliation.read,
+  beforeOpening: (companyId, folder) => beforeOpening(companyId, folder),
+  onWorkingFolderChosen: (companyId, folder) => { const owner = currentOwner(); if (owner) accountFolders.remember(owner, companyId, folder) },
+})
 registerDownloadChoicesIpc(ipc, { paths: allowedRoots, appGit, session, serverUrl: getServerApiUrl, privateFolders: gitSync, activity: syncActivity })
 
 registerBackupsIpc(ipc, { paths: allowedRoots, shell: desktopShell, writeRefusal: absPath => privateFolderGuards.writeRefusal(absPath) })

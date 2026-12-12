@@ -6,7 +6,7 @@
 //   - `fs:openCompanyFolder(companyId, folder)` opens a remembered company folder: only for a company of the signed-in
 //     account (the server's list, electron/account-scope.ts `createMyCompanies`), and only a folder that is that
 //     company's: a clone whose origin is this company's repository, or — for a company without the shared folder
-//     (`none`) — a folder holding no `.git`.
+//     (`none`) — a folder holding no `.git` that this account chose as the company's working folder before.
 //   - Every root goes at a sign-out and when another account signs in (main.ts): the screen opens the new account's
 //     company again through the check.
 import fs from 'node:fs'
@@ -23,6 +23,12 @@ export interface CompanyRootCheckDeps {
   /** remote.origin.url of the clone at `folder` (null when none). */
   originOf: (folder: string) => Promise<string | null>
   serverUrl: () => string
+  /**
+   * The signed-in account chose this folder as the company's working folder before (companySetup:openWorkingFolder,
+   * remembered per account: services/account-folders.ts). A company without the shared folder has no repository that
+   * says whose a folder is: without this, any folder on the computer would do (Codex review 2026-12-13 #2).
+   */
+  chosenBefore: (companyId: string, folder: string) => boolean
 }
 
 const COMPANY = /^[A-Za-z0-9_-]{1,100}$/
@@ -35,5 +41,6 @@ export async function companyRootRefusal(deps: CompanyRootCheckDeps, companyId: 
     const origin = await deps.originOf(folder).catch(() => null)
     return origin && sameCompanyRemote(origin, `${deps.serverUrl()}/api/git-http/${companyId}.git`) ? null : NOT_YOUR_COMPANY_FOLDER
   }
+  if (!deps.chosenBefore(companyId, folder)) return NOT_YOUR_COMPANY_FOLDER
   return (await deps.folderKind(companyId).catch(() => null)) === 'none' ? null : NOT_YOUR_COMPANY_FOLDER
 }

@@ -474,8 +474,9 @@ request / status shapes and their checks, `closeStopsTheAI`), the window registr
   `electron/account-scope.ts`). `features/chat-history/wire.ts` keeps one store per account and hands out forwarders
   (`forwardToCurrent`) that reach the account signed in last (`signedIn`, from `onSignedIn`); before anyone signed in a
   call fails. Putting away by itself runs for the current account only. History an older app wrote by company alone stays
-  where it lies, read by nobody, until the signed-in account opens that company's folder (`fs:openCompanyFolder` →
-  `legacyFound`): it moves into that account's folder when the folder's git identity is the account's email
+  where it lies, read by nobody, until the signed-in account opens that company's folder — any way in:
+  `fs:openCompanyFolder`, `git:setupCompanyRemote` (the selector), `companySetup:openWorkingFolder` (`main.ts`
+  `beforeOpening` → `legacyFound`, before the folder is reachable or its identity rewritten): it moves into that account's folder when the folder's git identity is the account's email
   (`legacyOwnerIsMe`, `electron/account-scope.ts`; owner decision 2026-12-13: an update must not empty the one person's
   list) and the account has none of that company yet (`handOverUnowned`); otherwise it is moved, untouched, to
   `<userData>/chat-history-unowned/<time>/` (`setAsideUnowned`) — never handed to someone else. Every `chatHistory:*` /

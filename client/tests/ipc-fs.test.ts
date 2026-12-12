@@ -133,6 +133,42 @@ test('roots: a screen naming a path adds no new root; a remembered company folde
   await h.allowRoot(root)
 })
 
+// Codex review 2026-12-13 #2 #5: a company without the shared folder took any folder as its own, and an open still on
+// its way when the account signed out brought the folder back for whoever came next.
+test('roots: a working folder opens again only for the account that chose it, and never after a sign-out on the way', async () => {
+  h.server.on('GET', '/api/companies/co-n', { json: { success: true, data: { id: 'co-n', folderKind: 'none' } } })
+  h.server.on('GET', '/api/companies/co-n/departments', { json: { success: true, data: [] } })
+  const parent = h.companyDir('working-parent')
+  const folder = path.join(parent, '作業')
+  await h.signInAs('u-chooser', ['co-n'])
+  fs.mkdirSync(folder, { recursive: true })
+  writeFiles(folder, { 'a.txt': 'work' })
+  assert.equal((await h.invoke<{ success: boolean }>('fs:openCompanyFolder', 'co-n', folder)).success, false, 'never chosen: not this account\'s')
+  await h.allowRoot(parent)
+  assert.deepEqual(await h.invoke('companySetup:openWorkingFolder', folder, 'co-n'), { success: true })
+  await h.signInAs('u-someone-else', ['co-n'])
+  assert.equal((await h.invoke<{ success: boolean }>('fs:openCompanyFolder', 'co-n', folder)).success, false, 'another account never chose it')
+  await h.signInAs('u-chooser', ['co-n'])
+  assert.deepEqual(await h.invoke('fs:openCompanyFolder', 'co-n', folder), { success: true })
+  assert.equal(await h.invoke('fs:readFile', path.join(folder, 'a.txt')), 'work')
+
+  // An open waiting on the server when the account signs out.
+  await h.signInAs('u-chooser', ['co-n'])
+  let release!: () => void
+  const held = new Promise<void>(resolve => { release = resolve })
+  h.server.on('GET', '/api/companies/co-n', async () => { await held; return { json: { success: true, data: { id: 'co-n', folderKind: 'none' } } } })
+  const before = h.server.to('/api/companies/co-n').length
+  const opening = h.invoke<{ success: boolean }>('fs:openCompanyFolder', 'co-n', folder)
+  // The account and the folder were checked; the company's kind is still being asked.
+  while (h.server.to('/api/companies/co-n').length === before) await new Promise(resolve => setImmediate(resolve))
+  await h.invoke('auth:signOut')
+  release()
+  assert.equal((await opening).success, false)
+  assert.equal(await h.invoke('fs:readFile', path.join(folder, 'a.txt')), null, 'nothing reachable after the sign-out')
+  h.server.on('GET', '/api/companies/co-n', { json: { success: true, data: { id: 'co-n', folderKind: 'none' } } })
+  await h.allowRoot(root)
+})
+
 test('symbolic links: judged by their real location — a link leading out of the company folder is refused, one inside works', async () => {
   // A teammate can commit a link; the member must not read or overwrite
   // ~/.zshrc (or another company's folder) through it.

@@ -12,6 +12,8 @@ import assert from 'node:assert/strict'
 import fs from 'node:fs'
 import path from 'node:path'
 import { loadMain, commitRepo, git, writeFiles, SERVER_URL, type MainHarness } from './ipc-harness/main-harness.ts'
+import { OWNER_BEFORE_UPDATE, readPrivateScopesCache } from '../electron/sync/private-folders'
+import type { ChatSession } from '../shared/chat-history'
 
 let h: MainHarness
 let root: string
@@ -254,6 +256,45 @@ test('git:inspectCompanyFolder: online decision; offline only a clone of this co
   assert.deepEqual(await h.invoke('git:inspectCompanyFolder', clone, 'co-other'), { success: false, error: offlineMessage })
   assert.deepEqual(await h.invoke('git:inspectCompanyFolder', empty, 'co-i'), { success: false, error: offlineMessage })
   h.server.offline = false
+})
+
+// Codex review 2026-12-13 #1 #7: the company selector's way in (a folder picked, then set up) rewrote the folder's
+// identity before anything asked whose its older files were, and never handed the history over.
+test('git:setupCompanyRemote of a folder an older app used: settled before its identity becomes this account\'s', async () => {
+  const url = serverRepo('older-setup', { 'README.md': 'r' })
+  h.server.on('GET', '/api/git/repos/co-y', { json: { success: true, data: { companyId: 'co-y', httpsUrl: url } } })
+  h.server.on('GET', '/api/companies/co-y/departments', { json: { success: true, data: [] } })
+  const olderApp = (name: string, email: string) => {
+    const dir = h.companyDir(name)
+    git(h.base, h.base, ['clone', '-q', url, dir])
+    git(h.base, dir, ['config', 'user.email', email])
+    // The private folders' list an older app kept: no owner.
+    fs.writeFileSync(path.join(dir, '.git', 'acb-private-scopes.json'), JSON.stringify({ companyId: 'co-y', version: '1', fetchedAt: '2026-01-01T00:00:00Z', scopes: [] }))
+    const session: ChatSession = {
+      id: 'old-y', companyId: 'co-y', title: '前からの相談', createdAt: '2026-01-01T00:00:00Z', updatedAt: '2026-01-01T00:00:00Z',
+      messages: [{ id: 'm1', role: 'user', content: '前から', timestamp: '2026-01-01T00:00:00Z' }],
+    }
+    writeFiles(path.join(h.userData, 'chat-history'), { 'co-y.json': JSON.stringify({ sessions: [session], deletedSessionIds: [] }) })
+    return dir
+  }
+
+  const theirs = olderApp('older-theirs', 'u-before@example.com')
+  await h.signInAs('u-after', ['co-y'])
+  await h.allowRoot(theirs)
+  assert.equal((await h.invoke<{ success: boolean }>('git:setupCompanyRemote', theirs, 'co-y')).success, true)
+  assert.equal(git(h.base, theirs, ['config', 'user.email']).trim(), 'u-after@example.com')
+  assert.equal(readPrivateScopesCache(theirs)?.owner, OWNER_BEFORE_UPDATE, 'decided while the identity was still the earlier account\'s')
+  assert.deepEqual(await h.invoke('chatHistory:getSummaries', 'co-y'), [])
+
+  const mine = olderApp('older-mine', 'u-same-setup@example.com')
+  await h.signInAs('u-same-setup', ['co-y'])
+  await h.allowRoot(mine)
+  assert.equal((await h.invoke<{ success: boolean }>('git:setupCompanyRemote', mine, 'co-y')).success, true)
+  assert.deepEqual((await h.invoke<Array<{ title: string }>>('chatHistory:getSummaries', 'co-y')).map(x => x.title), ['前からの相談'])
+  assert.notEqual(readPrivateScopesCache(mine)?.owner, OWNER_BEFORE_UPDATE)
+  // Signing in and out closed every folder: the rest of this file works in `root` again.
+  await h.invoke('auth:signOut')
+  await h.allowRoot(root)
 })
 
 test('git:setupCompanyRemote: join (full or picked departments), owner first push, refusals', async () => {

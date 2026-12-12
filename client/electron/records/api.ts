@@ -233,6 +233,13 @@ export function createRecordsApi(deps: RecordsApiDeps): RecordsApi {
       outcome => !(outcome instanceof Error) && !outcome.ok && (outcome.missing === 'offline' || outcome.missing === 'server-error'),
       { quickMs: timeoutMs / 2, delayMs: deps.retryDelayMs ?? 500 })
     if (!first.ok) return { missing: first.missing }
+    // Answered after a sign-out or another sign-in: the token is the earlier sign-in's, used by nobody.
+    if (!stillCurrent(source, pin)) {
+      void request(`${root}/api/companies/${encodeURIComponent(companyId)}/me/record-tokens/${encodeURIComponent(first.tokenId)}`, {
+        method: 'DELETE', headers: { Cookie: pin.cookies.join('; ') },
+      }).catch(() => undefined)
+      return { missing: 'signed-out' }
+    }
     const conversationId = opts.conversationId
     let token = first.token
     let tokenId = first.tokenId
@@ -262,7 +269,8 @@ export function createRecordsApi(deps: RecordsApiDeps): RecordsApi {
       if (!(Date.now() >= expiresAtMs - RENEW_SKEW_MS)) return Promise.resolve(false)
       renewal = issue(companyId, { conversationId: ask.conversationId, agent: ask.agent, scope: ask.scope }, pin).then(next => {
         if (!next.ok) return false
-        if (closed) { void revoke(next.tokenId); return false }
+        // Closed meanwhile, or answered after another sign-in: never used.
+        if (closed || !stillCurrent(source, pin)) { void revoke(next.tokenId); return false }
         token = next.token
         tokenId = next.tokenId
         expiresAtMs = next.expiresAtMs
@@ -289,6 +297,8 @@ export function createRecordsApi(deps: RecordsApiDeps): RecordsApi {
         get memberTurn() { return first.memberTurn && run === null && !renewed },
         async call(method, path, body, signal, opts) {
           if (closed) throw new RecordsApiError('TURN_ENDED', 'この会話のターンは終わりました。')
+          // The turn began under a sign-in that is over (a sign-out, another account): nothing more goes out with it.
+          if (!stillCurrent(source, pin)) throw new RecordsApiError('TURN_ENDED', 'ログインし直したため、この会話のターンは終わりました。')
           if (method !== 'GET' && deps.beforeWrite) await deps.beforeWrite(conversationId).catch(() => undefined)
           const used = token
           let r = await send(method, path, body, signal, opts?.timeoutMs, used)

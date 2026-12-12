@@ -37,6 +37,7 @@ import {
   isOsFile,
   readPrivateScopesCache,
   heldForOtherAccountDir,
+  OWNER_BEFORE_UPDATE,
   writePrivateExcludes,
   writePrivateScopesCache,
   type MyPrivateScope,
@@ -47,7 +48,6 @@ import { isNotDownloaded, pathKey } from '../../shared/sparse-paths'
 import { recoverInterruptedState, recoveryNote } from './interrupted'
 import { findOpenFiles, openFilesStoppedMessage, removeLockFiles } from './open-files'
 import type { BackupReason } from '../../shared/backup-reasons'
-import { legacyOwnerIsMe } from '../account-scope'
 
 export interface PrivatePrep {
   /** The answer in effect for this sync (fresh, or the cached one when the server could not be asked). */
@@ -119,18 +119,31 @@ async function releaseMadePublic(deps: SyncDeps, dir: string, scope: MyPrivateSc
  * outside the folders this account reads. Nothing is deleted; nothing of it stays in this account's list, its backups
  * or its AI's view. Folders this account reads too stay where they are (they are its own as well).
  */
-async function holdForOtherAccount(deps: SyncDeps, repoPath: string, before: PrivateScopesCache, readable: readonly MyPrivateScope[]): Promise<void> {
+type HoldDeps = Pick<SyncDeps, 'createGit' | 'log' | 'now' | 'heldRoot'>
+
+/** A move that also works to another volume (the app's folder and the company folder may be on two disks). */
+function moveAway(from: string, to: string): void {
+  fs.mkdirSync(path.dirname(to), { recursive: true })
+  try {
+    fs.renameSync(from, to)
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== 'EXDEV') throw error
+    // Copied whole first; the original goes only once the copy is complete.
+    fs.cpSync(from, to, { recursive: true, verbatimSymlinks: true, errorOnExist: true, force: false })
+    fs.rmSync(from, { recursive: true, force: true })
+  }
+}
+
+async function holdForOtherAccount(deps: HoldDeps, repoPath: string, before: PrivateScopesCache, readable: readonly MyPrivateScope[]): Promise<void> {
   const keys = readable.map(s => pathKey(s.path))
   const readsNow = (rel: string) => { const k = pathKey(rel); return keys.some(r => k === r || k.startsWith(`${r}/`)) }
-  const held = path.join(heldForOtherAccountDir(repoPath), stampNow(deps))
+  const held = path.join(heldForOtherAccountDir(deps.heldRoot, repoPath), stampNow(deps))
   let moved = 0
   for (const scope of [...before.scopes, ...(before.pendingPublic ?? [])]) {
     if (readsNow(scope.path)) continue
     const dir = safeScopeDir(repoPath, scope.path)
     if (!dir || (await cloneStateOf(deps.createGit, dir, scope)) !== 'clone') continue
-    const target = path.join(held, 'folders', ...scope.path.split('/'))
-    fs.mkdirSync(path.dirname(target), { recursive: true })
-    fs.renameSync(dir, target)
+    moveAway(dir, path.join(held, 'folders', ...scope.path.split('/')))
     pruneEmptyUp(path.dirname(dir), repoPath)
     moved++
   }
@@ -149,22 +162,29 @@ async function holdForOtherAccount(deps: SyncDeps, repoPath: string, before: Pri
     }
     try { if (fs.lstatSync(dir).isDirectory()) walk(dir, '') } catch { continue }
     if (files.every(readsNow)) continue
-    fs.mkdirSync(path.join(held, 'backups'), { recursive: true })
-    fs.renameSync(dir, path.join(held, 'backups', name))
+    moveAway(dir, path.join(held, 'backups', name))
     moved++
   }
   if (moved > 0) deps.log.log(`Git sync: Held ${moved} private item(s) another account left in this folder (not deleted)`)
 }
 
-/** The company folder's git identity (the last account that synced it) is the signed-in account's. Not known: false. */
-async function identityIsMine(deps: SyncDeps, repoPath: string): Promise<boolean> {
-  try {
-    const recorded = (await deps.createGit(repoPath).raw(['config', '--local', '--get', 'user.email'])).trim()
-    if (!recorded) return false
-    return legacyOwnerIsMe(recorded, (await deps.api.getCurrentUser())?.email)
-  } catch {
-    return false
+/**
+ * Before a checkout is shown to the account signed in now (opened, set up again or picked: main.ts, before anything of
+ * it is reachable or its git identity is rewritten — Codex review 2026-12-13 #1 #3): an older app's list (no owner) is
+ * given its owner — this account when `sameAccount` (the folder's identity named it, account-scope.ts
+ * `legacyOwnerIsMe`), else `OWNER_BEFORE_UPDATE` —, and when the list is another account's, every private folder in it
+ * and every private backup is moved, as it is, out of the company folder (`heldForOtherAccountDir`). Nothing is
+ * deleted. This account's sync clones again what it may read.
+ */
+export async function isolateCheckoutFor(deps: HoldDeps, repoPath: string, owner: string, sameAccount: boolean): Promise<void> {
+  const cache = readPrivateScopesCache(repoPath)
+  if (!cache) return
+  let list = cache
+  if (cache.owner == null) {
+    list = { ...cache, owner: sameAccount ? owner : OWNER_BEFORE_UPDATE }
+    writePrivateScopesCache(repoPath, list)
   }
+  if (list.owner !== owner) await holdForOtherAccount(deps, repoPath, list, [])
 }
 
 /**
@@ -181,10 +201,10 @@ export async function preparePrivateFolders(deps: SyncDeps, repoPath: string, co
   // lose the other one's unsynced work). Once the server answered, what this account may not read is held aside.
   const owner = deps.owner?.() ?? null
   const sameCompany = previousRaw && previousRaw.companyId === companyId ? previousRaw : null
-  // An older app's list (no owner recorded) is this account's when the folder's identity names it
-  // (account-scope.ts `legacyOwnerIsMe`; read before this sync sets the identity).
-  const olderAppsOwn = !!sameCompany && sameCompany.owner == null && owner !== null && await identityIsMine(deps, repoPath)
-  const previous = sameCompany && ((sameCompany.owner ?? null) === owner || olderAppsOwn) ? sameCompany : null
+  // An older app's list (no owner) was given one when the checkout was opened (`isolateCheckoutFor`); one still without
+  // is nobody's here: held like another account's, never deleted.
+  // Without an owner of its own (no sign-in told): a list without one is the only one it can use.
+  const previous = sameCompany && (sameCompany.owner ?? null) === owner ? sameCompany : null
   const otherAccount = sameCompany && !previous ? sameCompany : null
   const prep: PrivatePrep = { cache: previous, fresh: false, lost: [], madePublic: [], madePublicBackup: null }
 

@@ -33,6 +33,9 @@ export interface SyncWiring extends Omit<CommitMessagesDeps, 'cwd'> {
   workingFolders: Pick<WorkingFolders, 'has'>
 }
 
+/** `<userData>/private-held`: what another account left in a checkout (sync/private-folders.ts `heldForOtherAccountDir`). */
+export const PRIVATE_HELD_DIR = 'private-held'
+
 export function wireSync(ipc: IpcRegistrar, { paths, appGit, userDataDir, dialog, serverUrl, session, writeAccess, aiRunning, workingFolders, ...messages }: SyncWiring) {
   const commitMessagesFor = createCommitMessages({ ...messages, cwd: () => path.join(userDataDir(), 'commit-message') })
 
@@ -50,6 +53,8 @@ export function wireSync(ipc: IpcRegistrar, { paths, appGit, userDataDir, dialog
     now: () => new Date(),
     // Whose the private folders' list kept in the checkout is (sync/private-sync.ts "another account's").
     owner: () => { const id = session.userId(); return id ? ownerFolderName(serverUrl(), id) : null },
+    // Another account's private folders found in a checkout are held here, outside every company folder.
+    heldRoot: path.join(userDataDir(), PRIVATE_HELD_DIR),
     platform: process.platform,
     log: console,
     otherGitRunning: options => gitMayBeRunningElsewhere(activity, aiRunning, options),

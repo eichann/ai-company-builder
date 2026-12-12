@@ -22,6 +22,7 @@
 
 import fs from 'fs'
 import path from 'path'
+import { createHash } from 'node:crypto'
 import type { SimpleGit } from 'simple-git'
 import type { MyPrivateScope, MyScopesResponse } from '../../../shared/types/private-folders'
 import { pathKey } from '../../shared/sparse-paths'
@@ -347,12 +348,19 @@ export function privateBackupsDir(repoPath: string): string {
 
 /**
  * Where what another account (or an account not known) left of its private folders in this checkout is held when the
- * account syncing now may not read it: its clones as they are (unsynced work included) and its private backups.
- * Inside .git like the backups: never in the working tree, never in the list or the AI's view of the account now.
+ * account signed in now may not read it: its clones as they are (unsynced work included) and its private backups.
+ * **Outside the company folder** (`heldRoot`: the app's own folder, `<userData>/private-held`; Codex review
+ * 2026-12-13 #3): nothing under an allowed root reaches it, neither the file IPC nor the AI's own file reads.
+ * One folder per checkout (a digest of its real path).
  */
-export function heldForOtherAccountDir(repoPath: string): string {
-  return path.join(repoPath, '.git', 'acb-held-for-other-account')
+export function heldForOtherAccountDir(heldRoot: string, repoPath: string): string {
+  let real = path.resolve(repoPath)
+  try { real = fs.realpathSync.native(real) } catch { /* not on disk: its name */ }
+  return path.join(heldRoot, createHash('sha256').update(real.normalize('NFC')).digest('hex').slice(0, 32))
 }
+
+/** The owner written for an older app's list whose account could not be told (never anyone's: held, not used). */
+export const OWNER_BEFORE_UPDATE = 'before-update:not-known'
 
 /**
  * The absolute directory of a private folder's clone, or null when it is not

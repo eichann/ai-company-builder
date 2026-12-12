@@ -80,6 +80,11 @@ export interface SyncDeps {
    * private folders' list kept in the checkout is this account's only (private-sync.ts "another account's").
    */
   owner?(): string | null
+  /**
+   * The app's own folder where another account's private folders and backups found in a checkout are held
+   * (`<userData>/private-held`): outside every company folder (private-folders.ts `heldForOtherAccountDir`).
+   */
+  heldRoot: string
   /** Decides whether a failed pull is a transient Windows file lock. */
   platform: NodeJS.Platform
   log: SyncLogger

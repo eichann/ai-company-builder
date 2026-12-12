@@ -8,6 +8,10 @@ import os from 'node:os'
 import path from 'node:path'
 import { handOverUnowned, setAsideUnowned, UNOWNED_HISTORY_DIR } from '../electron/features/chat-history/wire'
 import { legacyOwnerIsMe, ownerFolderName } from '../electron/account-scope'
+import { registerChatHistoryIpc, NOT_YOUR_COMPANY_HISTORY } from '../electron/features/chat-history/ipc'
+import type { IpcRegistrar } from '../electron/ipc/registrar'
+import type { ChatHistoryStore } from '../electron/chat-history-store'
+import type { HandoffService } from '../electron/handoff/service'
 
 test('history without an owner: set aside per company as it is, or handed to an account that has none of that company', () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'acb-unowned-'))
@@ -54,4 +58,35 @@ test('an account\'s folder name tells accounts and servers apart without spellin
   assert.notEqual(a, ownerFolderName('https://acb.example.jp', 'user-2'))
   assert.notEqual(a, ownerFolderName('https://other.example.jp', 'user-1'))
   assert.match(a, /^u-[0-9a-f]{32}$/)
+})
+
+// Codex review 2026-12-13 #4: a request of A's waiting for the account check when B signed in went on — the store
+// method already bound to A's — and answered (or wrote) as if nothing had changed.
+test('a history request is answered only under the sign-in it arrived in', async () => {
+  const handlers = new Map<string, (...args: unknown[]) => unknown>()
+  const registrar = { handle: (channel: string, fn: (...args: unknown[]) => unknown) => { handlers.set(channel, fn) }, on: () => {} } as unknown as IpcRegistrar
+  let generation = 1
+  let answer!: (mine: boolean) => void
+  const saved: string[] = []
+  const history = {
+    summaries: () => [{ id: 'chat-a', title: 'Aの相談' }],
+    save: (_: string, session: { id: string }) => { saved.push(session.id); return { status: 'saved', session: { revision: 1 } } },
+  } as unknown as ChatHistoryStore
+  registerChatHistoryIpc(registrar, {
+    history, handoffs: {} as HandoffService, window: { send: () => {} },
+    mayOpen: () => new Promise<boolean>(resolve => { answer = resolve }),
+    generation: () => generation,
+  })
+  const read = handlers.get('chatHistory:getSummaries')!({}, 'co-1') as Promise<unknown>
+  generation++
+  answer(true)
+  await assert.rejects(read, new RegExp(NOT_YOUR_COMPANY_HISTORY))
+  const write = handlers.get('chatHistory:saveSession')!({}, 'co-1', { id: 'chat-late' }) as Promise<unknown>
+  generation++
+  answer(true)
+  await assert.rejects(write, new RegExp(NOT_YOUR_COMPANY_HISTORY))
+  assert.deepEqual(saved, [], 'nothing written for a sign-in that is over')
+  const now = handlers.get('chatHistory:getSummaries')!({}, 'co-1') as Promise<unknown>
+  answer(true)
+  assert.deepEqual(await now, [{ id: 'chat-a', title: 'Aの相談' }])
 })

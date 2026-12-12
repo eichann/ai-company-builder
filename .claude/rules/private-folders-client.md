@@ -50,14 +50,19 @@ everyone else's editing kept, owners / admins never named: `src/features/records
   it. Without any answer the cached one applies: nothing is deleted or handed over, and an
   existing `info/exclude` block is kept when the cache is missing.
 - **The cache is one account's** (`owner`, `SyncDeps.owner`, security review 2026-12-13 #13): a list written for
-  another account is never this account's — nothing in it is "gone", nothing deleted. An older app's list (owner
-  unknown) is this account's when the company folder's git identity, read before this sync sets it, is the signed-in
-  account's email (`legacyOwnerIsMe`, `electron/account-scope.ts`); otherwise it is treated as another account's.
+  another account — or one with no owner — is never this account's at a sync: nothing in it is "gone", nothing deleted.
   Once the server answered, each of its folders this account may not read (a clone, its own history and unsynced work
-  included) and each private backup holding a file outside the folders it reads are moved as they are to
-  `.git/acb-held-for-other-account/<time>/` (`heldForOtherAccountDir`, `holdForOtherAccount` in `private-sync.ts`): out
-  of the list, the backups and the AI's view, never deleted. Test: `tests/sync/private-folders.test.ts` 「another account
-  syncing the same folder…」.
+  included) and each private backup holding a file outside the folders it reads are moved as they are **out of the
+  company folder** to `<userData>/private-held/<digest of the checkout>/<time>/` (`heldForOtherAccountDir`,
+  `SyncDeps.heldRoot`, `holdForOtherAccount` in `private-sync.ts`; across disks copied whole, then removed): nothing
+  under an allowed root reaches it — neither the file IPC nor the AI's own reads —, never deleted.
+- **Before a checkout is reachable** (opened again, set up from the selector, picked in the dialog: `main.ts`
+  `beforeOpening`, before the setup rewrites the folder's git identity; Codex review 2026-12-13 #1 #3): an older app's
+  list (no owner) gets one — the signed-in account when the folder's git identity is its email (`legacyOwnerIsMe`,
+  `electron/account-scope.ts`), else `OWNER_BEFORE_UPDATE` —, and a list that is not this account's has every private
+  folder and private backup held as above at once (`isolateCheckoutFor`); this account's sync clones again what it may
+  read. Tests: `tests/sync/private-folders.test.ts` 「another account syncing the same folder…」, 「an older app's list
+  (no owner)…」, `ipc-git.test.ts` 「git:setupCompanyRemote of a folder an older app used…」.
 - A private folder is downloaded or not as a whole (no exclusions inside). It is excluded when it
   lies at or under an excluded folder. The settings tree lists readable ones under their parent
   (lock, 「非公開」, no size). Applying runs `applyPrivateFolderChoices` at once: an excluded

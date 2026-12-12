@@ -890,6 +890,8 @@ export class Member {
       now: () => this.clock ?? new Date(),
       // Each member is its own account (the checkout's private list is kept per account).
       owner: () => `account-${name}`,
+      // The app's own folder (outside every checkout): where another account's private folders are held.
+      heldRoot: path.join(world.root, 'app-held'),
       platform: process.platform,
       largeFileThreshold: world.largeFileThreshold,
       otherGitRunning: options => this.otherGitRunning && !options?.ownActivity,

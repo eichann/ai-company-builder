@@ -34,6 +34,11 @@ export interface ChatHistoryDeps {
    * consultation was opened or written under. Absent: every write (tests).
    */
   writes?: { mayWrite(companyId: string, sessionId: string): boolean; saw(companyId: string, sessionId: string): void }
+  /**
+   * The sign-in's generation (services/session.ts): a request is answered only under the sign-in it arrived in — a
+   * sign-out or another sign-in meanwhile refuses it, whatever it read or wrote. Absent: no such check (tests).
+   */
+  generation?: () => number
 }
 
 /** A company the signed-in account does not belong to (or nobody signed in). */
@@ -48,22 +53,46 @@ export interface ChatHistoryEvents {
 
 const SAFE_KEY = /^[a-zA-Z0-9_:-]{1,200}$/
 
-export function registerChatHistoryIpc(ipc: IpcRegistrar, { history, handoffs, window, autoArchive, mayOpen, mayOpenNow, writes }: ChatHistoryDeps): ChatHistoryEvents {
+/**
+ * Every invoke answered only under the sign-in it arrived in (Codex review 2026-12-13 #4: a request of A's still on its
+ * way when B signed in answered A's consultations — or B's — to whoever asked).
+ */
+function withinOneSignIn(registrar: IpcRegistrar, generation: (() => number) | undefined): IpcRegistrar {
+  if (!generation) return registrar
+  return {
+    handle(channel, handler) {
+      const pinned = (async (event: Parameters<typeof handler>[0], ...args: unknown[]) => {
+        const at = generation()
+        const result = await (handler as (event: unknown, ...rest: unknown[]) => unknown)(event, ...args)
+        if (generation() !== at) throw new Error(NOT_YOUR_COMPANY_HISTORY)
+        return result
+      }) as unknown as typeof handler
+      registrar.handle(channel, pinned)
+    },
+    on: registrar.on.bind(registrar) as IpcRegistrar['on'],
+  }
+}
+
+export function registerChatHistoryIpc(registrar: IpcRegistrar, { history, handoffs, window, autoArchive, mayOpen, mayOpenNow, writes, generation }: ChatHistoryDeps): ChatHistoryEvents {
+  const ipc = withinOneSignIn(registrar, generation)
   /** Every handler naming a company asks first (the synchronous unload save asks `mayOpenNow`). */
   async function own(companyId: unknown): Promise<string> {
+    const at = generation?.()
     if (typeof companyId !== 'string' || (mayOpen && !(await mayOpen(companyId)))) throw new Error(NOT_YOUR_COMPANY_HISTORY)
+    // Another sign-in while the account was asked: nothing of this request is read or written.
+    if (generation && generation() !== at) throw new Error(NOT_YOUR_COMPANY_HISTORY)
     return companyId
   }
   ipc.handle('handoff:get', async (_, company: string, id: string) => { await own(company); handoffs.touch(company, id); return handoffs.view(company, id) })
-  ipc.handle('handoff:update', async (_, company: string, id: string) => handoffs.requestUpdate(await own(company), id))
-  ipc.handle('handoff:complete', async (_, company: string, id: string, receipt: HandoffCompletion) => handoffs.complete(await own(company), id, receipt))
+  ipc.handle('handoff:update', async (_, company: string, id: string) => { const owned = await own(company); return handoffs.requestUpdate(owned, id) })
+  ipc.handle('handoff:complete', async (_, company: string, id: string, receipt: HandoffCompletion) => { const owned = await own(company); return handoffs.complete(owned, id, receipt) })
   // Targeted change events: a tab re-reads only its own session's metadata and the
   // sidebar re-reads the summaries (no message bodies), never the whole history.
   function broadcastChatHistoryChanged(change: ChatHistoryChange): void {
     window.send('chatHistory:changed', change)
   }
-  ipc.handle('chatHistory:getSummaries', async (_, companyId: string) => history.summaries(await own(companyId)))
-  ipc.handle('chatHistory:search', async (_, companyId: string, query: string) => history.search(await own(companyId), query))
+  ipc.handle('chatHistory:getSummaries', async (_, companyId: string) => { const company = await own(companyId); return history.summaries(company) })
+  ipc.handle('chatHistory:search', async (_, companyId: string, query: string) => { const company = await own(companyId); return history.search(company, query) })
   // A page reads a conversation to open it: one put away comes back to the live list (archive memo, decision 1).
   ipc.handle('chatHistory:getSession', async (_, companyId: string, sessionId: string) => {
     await own(companyId)
@@ -144,7 +173,7 @@ export function registerChatHistoryIpc(ipc: IpcRegistrar, { history, handoffs, w
     if (result === 'restored') { autoArchive?.broughtBack(companyId, sessionId); broadcastChatHistoryChanged({ companyId, kind: 'restore' }) }
     return result
   })
-  ipc.handle('chatHistory:previousVersions', async (_, companyId: string) => history.previousVersions(await own(companyId)))
+  ipc.handle('chatHistory:previousVersions', async (_, companyId: string) => { const company = await own(companyId); return history.previousVersions(company) })
   ipc.handle('chatHistory:restorePrevious', async (_, companyId: string, key: string) => {
     await own(companyId)
     if (typeof key !== 'string') throw new Error('前の版の指定が不正です。')

@@ -47,6 +47,8 @@ export interface ChatHistoryWiring {
   mayOpen?: (companyId: string) => Promise<boolean>
   /** The same without waiting, for the synchronous unload save (chat-history/ipc.ts `mayOpenNow`). */
   mayOpenNow?: (companyId: string) => boolean
+  /** The sign-in's generation: each request is answered only under the sign-in it arrived in (chat-history/ipc.ts). */
+  generation?: () => number
 }
 
 /** Where each account's history lives, under `chat-history/` and `chat-handoffs/`. */
@@ -138,7 +140,7 @@ async function tidyAfterStartup(history: ChatHistoryStore, handoffStore: Handoff
   try { await handoffStore.cleanupDeleted() } catch { console.warn('[handoff] Cleanup deferred: history unavailable') }
 }
 
-export function wireChatHistory(ipc: IpcRegistrar, { userDataDir, shellEnv, claudeCli, aiAllowed, windows, onHandoffChanged, lifecycle, onHistoryLoaded, consultationUse, quiet, now, mayOpen, mayOpenNow }: ChatHistoryWiring) {
+export function wireChatHistory(ipc: IpcRegistrar, { userDataDir, shellEnv, claudeCli, aiAllowed, windows, onHandoffChanged, lifecycle, onHistoryLoaded, consultationUse, quiet, now, mayOpen, mayOpenNow, generation }: ChatHistoryWiring) {
   const clock = now ?? (() => new Date())
   const facts = (): ConsultationUse => consultationUse?.() ?? ALL_IN_USE
   const accounts = new Map<string, AccountHistory>()
@@ -229,7 +231,7 @@ export function wireChatHistory(ipc: IpcRegistrar, { userDataDir, shellEnv, clau
     const own = mine()
     return own.autoArchive ?? (own.autoArchive = startPuttingAway(own))
   })
-  const events = registerChatHistoryIpc(ipc, { history, handoffs, window: windows, autoArchive, mayOpen, mayOpenNow, writes: { mayWrite, saw } })
+  const events = registerChatHistoryIpc(ipc, { history, handoffs, window: windows, autoArchive, mayOpen, mayOpenNow, writes: { mayWrite, saw }, generation })
   return {
     history, handoffStore, handoffs, events, autoArchive,
     /**

@@ -43,6 +43,14 @@ export interface CompanySetupDeps {
   workingFolderTaken?: (companyId: string, folder: string) => boolean
   /** main's one 所属 reader (services/my-affiliation.ts): it checks the id, and forgets at a sign-out. */
   myAffiliation: MyAffiliationReader['read']
+  /**
+   * Before a folder becomes the signed-in account's company folder (set up, opened as a working folder): what an older
+   * app or another account left there is handed over or put away first (main.ts `beforeOpening`; security review
+   * 2026-12-13). False: the sign-in changed meanwhile — nothing more is done.
+   */
+  beforeOpening?: (companyId: string, folder: string) => Promise<boolean>
+  /** A working folder this account opened (remembered per account: features/fs/company-roots.ts). */
+  onWorkingFolderChosen?: (companyId: string, folder: string) => void
 }
 
 /** Where company folders go when the member is not asked (`~/AI Company Builder/<会社名>`). */
@@ -55,7 +63,7 @@ export const WORKING_FOLDER_TAKEN_MESSAGE = 'このフォルダは、全社フ�
 export const SYNCED_FOLDER_MESSAGE = 'このフォルダはほかの会社と同期しているフォルダのため使えません。別のフォルダを選ぶか、「新しく作成」を使ってください。'
 const NOT_WITHOUT_FOLDER_MESSAGE = 'この会社のフォルダを準備できませんでした。もう一度お試しください。'
 
-export function registerCompanySetupIpc(ipc: IpcRegistrar, { paths, appGit, session, serverUrl, userDataDir, home, workingFolders, onWorkingFolder, workingFolderTaken, myAffiliation }: CompanySetupDeps): void {
+export function registerCompanySetupIpc(ipc: IpcRegistrar, { paths, appGit, session, serverUrl, userDataDir, home, workingFolders, onWorkingFolder, workingFolderTaken, myAffiliation, beforeOpening, onWorkingFolderChosen }: CompanySetupDeps): void {
   const authHeaders = (): Record<string, string> => session.cookies().length > 0 ? { 'Cookie': session.cookies().join('; ') } : {}
 
   // A company without the shared company folder (client/shared/company-folder.ts): its
@@ -98,8 +106,10 @@ export function registerCompanySetupIpc(ipc: IpcRegistrar, { paths, appGit, sess
       console.warn('Working folder: could not prepare the folder:', error instanceof Error ? error.message : 'unknown')
       return { success: false, error: 'フォルダを作れませんでした。別の場所を選んでください。' }
     }
+    if (beforeOpening && !(await beforeOpening(companyId, safe))) return { success: false, error: NOT_WITHOUT_FOLDER_MESSAGE }
     workingFolders.add(safe)
     paths.add(safe)
+    onWorkingFolderChosen?.(companyId, safe)
     onWorkingFolder?.(companyId, safe)
     return { success: true }
   })
@@ -237,6 +247,10 @@ export function registerCompanySetupIpc(ipc: IpcRegistrar, { paths, appGit, sess
       }
       if (decision.action === 'refuse') {
         return { success: false, refused: true, error: decision.message }
+      }
+      // Before the identity below is rewritten to this account's: what the folder's last account left is settled.
+      if (typeof companyId === 'string' && beforeOpening && !(await beforeOpening(companyId, repoPath))) {
+        return { success: false, error: SETUP_OFFLINE_MESSAGE }
       }
 
       const git: SimpleGit = appGit.create(repoPath)

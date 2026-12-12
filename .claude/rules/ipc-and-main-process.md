@@ -405,10 +405,19 @@ the `local-file` protocol; a fake server sits behind global `fetch` (`main-harne
 - **Which folders are roots** (security review 2026-12-13 #13): a folder the member picked in the dialog
   (`dialog:selectDirectory`), a working folder `companySetup:openWorkingFolder` checked, or a remembered company folder
   `fs:openCompanyFolder(companyId, folder)` opened — only for a company of the signed-in account and only that company's
-  folder (a clone whose origin is its repository, or, without the shared folder, one with no `.git`;
+  folder (a clone whose origin is its repository, or, without the shared folder, one with no `.git` that this account
+  chose as the company's working folder before — `services/account-folders.ts`, per account;
   `features/fs/company-roots.ts`). `fs:registerAllowedRoot` adds no new root (only a folder already inside one). Every
-  root goes at a sign-out and when another account signs in (`AllowedRoots.clear`, `main.ts`). The harness makes roots
-  through the dialog (`h.allowRoot`). Test: `ipc-fs.test.ts` 「roots: …」.
+  root goes at a sign-out and when another account signs in (`AllowedRoots.clear`, `main.ts`). The folder dialog and
+  `fs:openCompanyFolder` are pinned to the sign-in they were asked in (`generation`): one answered after a sign-out or
+  another sign-in adds nothing. Before a folder is added, what another account or an older app left in it is put away
+  (`beforeOpening`, `private-folders-client.md`). The harness makes roots through the dialog (`h.allowRoot`). Tests:
+  `ipc-fs.test.ts` 「roots: …」.
+- **A history request is answered under the sign-in it arrived in** (`features/chat-history/ipc.ts`
+  `withinOneSignIn` and `own`): another sign-in while it waited refuses it, whatever it read or wrote (Codex review
+  2026-12-13 #4; `chat-history-owners.test.ts`). The record tools' tokens likewise: one answered after another
+  sign-in (first issue or renewal) is ended and never used, and a turn's call after it ends with `TURN_ENDED`
+  (`records/api.ts`; `record-tools-missing.test.ts`).
 - **Whose a copy in main is** (`electron/account-scope.ts`, security review 2026-12-13 #4 / #13–#15; the renderer's
   copy of the rule is `src/stores/accountCompanyReads.ts`): a read is pinned when it starts (`pinAccount`: server,
   account, the sign-in's `Session.generation()`, its cookies) and its answer used only while `stillCurrent`; a copy kept

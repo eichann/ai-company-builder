@@ -36,7 +36,7 @@ export interface ServerRequest {
 }
 
 type Reply = { status?: number; json?: unknown; text?: string; headers?: Record<string, string> }
-type Route = { method: string; path: string | RegExp; reply: Reply | ((req: ServerRequest) => Reply) }
+type Route = { method: string; path: string | RegExp; reply: Reply | ((req: ServerRequest) => Reply | Promise<Reply>) }
 
 /** The ACB server as main.ts reaches it (global fetch). Unrouted requests answer 404. */
 export class FakeServer {
@@ -68,7 +68,7 @@ export class FakeServer {
     const req: ServerRequest = { method: (init?.method ?? 'GET').toUpperCase(), path: url.pathname + url.search, headers: new Headers(init?.headers), body }
     this.requests.push(req)
     const route = this.routes.find(r => r.method === req.method && (typeof r.path === 'string' ? r.path === url.pathname : r.path.test(url.pathname)))
-    const reply = route ? (typeof route.reply === 'function' ? route.reply(req) : route.reply) : { status: 404, json: { success: false, error: 'Not found' } }
+    const reply = route ? (typeof route.reply === 'function' ? await route.reply(req) : route.reply) : { status: 404, json: { success: false, error: 'Not found' } }
     const headers = new Headers(reply.headers)
     if (reply.json !== undefined && !headers.has('Content-Type')) headers.set('Content-Type', 'application/json')
     return new Response(reply.json !== undefined ? JSON.stringify(reply.json) : (reply.text ?? ''), { status: reply.status ?? 200, headers })

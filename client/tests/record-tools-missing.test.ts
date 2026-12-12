@@ -152,10 +152,44 @@ test('a turn begun as A is never renewed as B: after another sign-in its expired
   const opened = await s.api.openTurnFor('co', ASK)
   assert.ok('access' in opened)
   user = 'B'; generation++; cookies = ['s=B']
-  await assert.rejects(opened.access.call('GET', '/my-turn'), (e: Error & { code?: string }) => e.code === 'RECORD_TOKEN_INVALID')
+  const calls = () => s.seen.filter(x => x.url.includes('/api/records-ai/')).length
+  const before = calls()
+  await assert.rejects(opened.access.call('GET', '/my-turn'), (e: Error & { code?: string }) => e.code === 'TURN_ENDED')
+  assert.equal(calls(), before, 'nothing more goes out with A\'s token')
   assert.equal(s.issues().length, 1, 'no token asked for B\'s sign-in')
   await opened.access.close()
   assert.ok(!s.seen.some(x => x.headers.Cookie === 's=B'), 'nothing of A\'s turn is sent with B\'s cookies')
+})
+
+// Codex review 2026-12-13 #6: a token answered after another sign-in (first issue or renewal) was still used.
+test('a token that arrives after another sign-in is ended and never used: the first one and a renewal', async () => {
+  let user = 'A'; let generation = 1; let cookies = ['s=A']
+  const account = { cookies: () => cookies, userId: () => user, generation: () => generation }
+  let release!: () => void
+  let held = new Promise<void>(resolve => { release = resolve })
+  const first = server({}, { account, holdIssue: n => (n === 1 ? held : undefined) })
+  const opening = first.api.openTurnFor('co', ASK)
+  while (first.issues().length < 1) await new Promise(resolve => setImmediate(resolve))
+  user = 'B'; generation++; cookies = ['s=B']
+  release()
+  assert.deepEqual(await opening, { missing: 'signed-out' })
+  for (let i = 0; i < 20 && !first.seen.some(x => x.method === 'DELETE'); i++) await new Promise(resolve => setImmediate(resolve))
+  assert.ok(first.seen.some(x => x.method === 'DELETE' && x.url.endsWith('/me/record-tokens/tok-1') && x.headers.Cookie === 's=A'))
+
+  user = 'A'; generation++; cookies = ['s=A2']
+  held = new Promise<void>(resolve => { release = resolve })
+  const expired = { status: 401, body: { error: 'Unauthorized', code: 'RECORD_TOKEN_INVALID' } }
+  const renewing = server({ call: [expired] }, { account, holdIssue: n => (n === 2 ? held : undefined) })
+  const opened = await renewing.api.openTurnFor('co', ASK)
+  assert.ok('access' in opened)
+  const pending = opened.access.call('GET', '/my-turn').then(() => 'answered', (e: Error & { code?: string }) => e.code)
+  while (renewing.issues().length < 2) await new Promise(resolve => setImmediate(resolve))
+  user = 'B'; generation++; cookies = ['s=B']
+  release()
+  assert.equal(await pending, 'RECORD_TOKEN_INVALID')
+  for (let i = 0; i < 20 && !renewing.seen.some(x => x.method === 'DELETE'); i++) await new Promise(resolve => setImmediate(resolve))
+  assert.ok(renewing.seen.some(x => x.method === 'DELETE' && x.url.endsWith('/me/record-tokens/tok-2')), 'the late token is ended')
+  assert.ok(!renewing.seen.some(x => x.headers.Authorization === `Bearer ${TOKEN(2)}`), 'and never used')
 })
 
 test('the turn ending while its renewal is on the way: the new token is ended as soon as it comes, and never used', async () => {
