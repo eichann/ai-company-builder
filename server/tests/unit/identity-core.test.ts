@@ -75,6 +75,14 @@ describe('re-judging domain-only merges under the planned rule (made-up data)', 
     expect(rejudgeDomainOnlyMerges(left)[0]).toMatchObject({ stays: ['r5', 'r6'], candidates: [{ recordIds: ['r4'] }] })
   })
 
+  it('with the first member split off, the group reached by address without a domain-only member stays', () => {
+    t = 0
+    // A(new, a@) → D(domain, d@) → E(email, d@: tied to D) → F(email, a@: tied to A); then A is split off.
+    const a = mem('rA', 'i1', 'split', { email: 'a@x.example', held: true })
+    const rows = [a, mem('rD', 'i1', 'domain', { email: 'd@x.example' }), mem('rE', 'i1', 'email', { email: 'd@x.example' }), mem('rF', 'i1', 'email', { email: 'a@x.example' })]
+    expect(rejudgeDomainOnlyMerges(rows)[0]).toMatchObject({ stays: ['rF'], candidates: [{ recordIds: ['rD', 'rE'] }] })
+  })
+
   it('identities without a domain-only member, and held members, are not reported', () => {
     t = 0
     const rows = [mem('r1', 'i1', 'new'), mem('r2', 'i1', 'email', { email: 'a@x.example' }), mem('r3', 'i2', 'split', { held: true }), mem('r4', 'i3', 'domain', { held: true })]

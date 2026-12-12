@@ -117,7 +117,9 @@ candidate, not a merge. What that would change in stored identities is shown, ne
 `rejudgeDomainOnlyMerges` (`shared/core/identity.ts`, pure: per identity, members stay together
 when tied by the same address of the same kind or by a person's decision — every `new` and
 `approved` member, judged by how each joined, never by `joinedAt` (an approval renews the named
-members' time) —; a `domain` member and what joined it by address since fall out as a candidate; held skipped; only identities that would change, with `before` / `stays` /
+members' time) —, and with no such member left (the first one split off) the oldest group tied by
+address alone, not through a domain-only member; a `domain` member and what joined it by address
+since fall out as a candidate; held skipped; only identities that would change, with `before` / `stays` /
 `candidates`) and the operator's command
 `cd server && node --import tsx src/cli/identity-domain-rejudge.ts [<companyId>]` (DATA_DIR as the
 server; only its own read-only connection — no adapter or `db` module is imported, so no

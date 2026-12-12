@@ -178,9 +178,11 @@ export function rejudgeDomainOnlyMerges(members: readonly RejudgeMember[]): Doma
     const groups = new Map<number, RejudgeMember[]>()
     sorted.forEach((m, i) => { const r = find(i); groups.set(r, [...(groups.get(r) ?? []), m]) })
     if (groups.size === 1) continue
-    // No decided member left (its first one split off): the oldest that joined by address, else the oldest.
-    const byAddress = sorted.findIndex(m => m.how === 'email')
-    const anchor = find(decided.length > 0 ? decided[0] : byAddress >= 0 ? byAddress : 0)
+    // No decided member left (its first one split off): the oldest group reached by address alone —
+    // one holding no domain-only member, so its tie does not run through a domain (Codex review) —,
+    // else the oldest group.
+    const clean = sorted.findIndex((_, i) => !(groups.get(find(i)) ?? []).some(g => g.how === 'domain'))
+    const anchor = find(decided.length > 0 ? decided[0] : clean >= 0 ? clean : 0)
     out.push({
       identityId,
       first: sorted[0],
