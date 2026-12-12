@@ -156,6 +156,11 @@ export interface RecordCardView {
    * the card says `FEATURE_OFF_NOTE` and offers nothing to press (the server refuses any change).
    */
   featureOff?: true
+  /**
+   * With `featureOff`: the record's type was retired by a migration (records.md "Retired types") — the card says
+   * `TYPE_RETIRED_NOTE` instead of the feature's words. Absent from an older app's main process.
+   */
+  retired?: true
   /** The record's version now (what a link change sends as `expectedVersion`). */
   version?: number
   /** A meeting's, a 来た連絡's or a bundle's own parts (`record-details.ts`); absent for other kinds. */

@@ -2,6 +2,7 @@
 import { SERVICE_STATE_TYPES } from '../../../shared/core/core-types'
 import { NO_COMPANY_FOLDER_FILE_LINK } from '../../../shared/core/company-folder'
 import { FEATURE_OFF } from '../../../shared/core/features'
+import { TYPE_RETIRED } from '../../../shared/core/type-retirement'
 import { refuse, type Refusal } from '../outcome'
 import type { Member } from '../access'
 import type { ActorInput, RecordEngineDeps } from './types'
@@ -127,11 +128,13 @@ export function fileLinksUnavailable(hasCompanyFolder: ((companyId: string) => b
 }
 
 /**
- * A record of a feature the company turned off (「使う機能」, records.md "Features on and off"): it
- * stays readable (「見るだけ」) but nothing changes it. Null when its feature is on (or not known).
+ * A record that is 「見るだけ」 now: of a feature the company turned off (「使う機能」, records.md "Features on
+ * and off") or of a type a migration retired (records.md "Retired types"). It stays readable but nothing
+ * changes it: 409 `TYPE_RETIRED` for a retired type (its own words), else `FEATURE_OFF`. Null when neither.
  */
-export function featureOffRefusal(featureOff: ((companyId: string, type: string) => boolean) | undefined, companyId: string, type: string) {
-  return featureOff && featureOff(companyId, type) ? conflict(FEATURE_OFF.error, FEATURE_OFF.code) : null
+export function featureOffRefusal(deps: Pick<RecordEngineDeps, 'featureOff' | 'typeRetired'>, companyId: string, type: string) {
+  if (deps.typeRetired?.(companyId, type)) return conflict(TYPE_RETIRED.error, TYPE_RETIRED.code)
+  return deps.featureOff?.(companyId, type) ? conflict(FEATURE_OFF.error, FEATURE_OFF.code) : null
 }
 
 /**

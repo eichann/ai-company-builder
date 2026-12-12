@@ -273,6 +273,18 @@ test('a record of a feature turned off: 「この機能は今オフです」 and
   expectNoPageErrors(state)
 })
 
+// Retired types (records.md "Retired types"): a record of a type a migration retired is 「見るだけ」 in its own
+// words — never 「この機能は今オフです」 — and offers nothing to press.
+test('a record of a retired type: 「新しい形に移しました」 and nothing to press', async ({ page }) => {
+  const state = await openPreview(page, 'record-card', { record: 'slack', retired: '1' })
+  const card = page.getByTestId('record-card')
+  await expect(card.getByTestId('feature-off')).toContainText('新しい形に移しました')
+  await expect(card.getByTestId('feature-off')).toContainText('これまでの記録として見られます')
+  await expect(card.getByTestId('feature-off')).not.toContainText('この機能は今オフです')
+  await expect(card.getByRole('button', { name: '済んだ', exact: true })).toHaveCount(0)
+  expectNoPageErrors(state)
+})
+
 test('a record whose feature is on has no such note', async ({ page }) => {
   const state = await openPreview(page, 'record-card', { record: 'slack' })
   const card = page.getByTestId('record-card')

@@ -15,7 +15,7 @@ import { listLedgerValue, listSubjects } from './members'
 import { inAudience, listedUserIds, onList, recordReader } from '../record-access'
 import { FULL_ACCESS_ROLES } from '../../../shared/core/permissions'
 import type { RecordSetSubject } from '../../ports/records'
-import { ASSIGNEE_CANNOT_READ, OWNER_CANNOT_READ, REVIEWER_CANNOT_READ, bad, conflict, outsideTypeAudience } from './refusals'
+import { ASSIGNEE_CANNOT_READ, OWNER_CANNOT_READ, REVIEWER_CANNOT_READ, bad, conflict, featureOffRefusal, outsideTypeAudience } from './refusals'
 import type { ActorInput } from './types'
 import { NOTE_MAX, provenance } from './values'
 import type { TypeDefinition } from '../../../shared/core/record-types'
@@ -48,6 +48,16 @@ export function sharing(ctx: EngineContext) {
     const row = RECORD_ID_RE.test(recordId) ? records.byIds([recordId]).find(r => reader.record(r)) : undefined
     if (!row) return refuse('not-found', RECORD_NOT_FOUND.error, { code: RECORD_NOT_FOUND.code })
     return { ok: true as const, records, reader, row }
+  }
+
+  /**
+   * The record as the member reads it, for a change of who sees it (share, invite, remove): one of a type a migration
+   * retired (records.md "Retired types") is refused, nothing written. (A feature that is off leaves these as they were.)
+   */
+  function changeable(member: Member, recordId: string) {
+    const found = readable(member, recordId)
+    if (!found.ok) return found
+    return featureOffRefusal({ typeRetired: deps.typeRetired }, member.companyId, found.row.type) ?? found
   }
 
   /** The body's object, `expectedVersion` and `note`, or the refusal. */
@@ -105,7 +115,7 @@ export function sharing(ctx: EngineContext) {
      * A task linked to a まとまり is never placed wider than it (400 `WIDER_THAN_BUNDLE`, nothing written).
      */
     share(member: Member, actor: ActorInput, recordId: string, body: unknown): Outcome<{ record: RecordSummary; entry: LedgerEntry; similar?: { id: string; title: string } }> {
-      const found = readable(member, recordId)
+      const found = changeable(member, recordId)
       if (!found.ok) return found
       const { records, reader, row } = found
       // Readable and owner-only means it is the member's own (the reader shows it to nobody else);
@@ -212,7 +222,7 @@ export function sharing(ctx: EngineContext) {
     invite(member: Member, actor: ActorInput, recordId: string, body: unknown): Outcome<{
       record: RecordSummary; entry: LedgerEntry; added: string[]; addedSets: RecordSetSubject[]
     }> {
-      const found = readable(member, recordId)
+      const found = changeable(member, recordId)
       if (!found.ok) return found
       const { records, row } = found
       if (row.members === null) return conflict('この記録は見る人を選んだ記録ではありません', 'NOT_MEMBERS_ONLY')
@@ -280,7 +290,7 @@ export function sharing(ctx: EngineContext) {
     removeMembers(member: Member, actor: ActorInput, recordId: string, body: unknown): Outcome<{
       record: RecordSummary | null; entry: LedgerEntry; removed: string[]; removedSets: RecordSetSubject[]
     }> {
-      const found = readable(member, recordId)
+      const found = changeable(member, recordId)
       if (!found.ok) return found
       const { records, row } = found
       if (row.members === null) return conflict('この記録は見る人を選んだ記録ではありません', 'NOT_MEMBERS_ONLY')

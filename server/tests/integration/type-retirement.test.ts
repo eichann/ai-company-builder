@@ -1,0 +1,200 @@
+/**
+ * Retired types (stage C of the type migration, records.md "Retired types"), through the services as
+ * composition.ts wires them, with the company's migration runs handed in (`typeMigrationRuns`).
+ *
+ * Guards:
+ * - the rule (`retiredTypesOf`): 切替中 and 済み retire the old type, 戻した the new types, a later run decides;
+ * - from 切替中 on, nothing changes a record of the old type — a person's or the AI's create, an action, an
+ *   undo, a record link, 部署に出す / 招待する / 見る人を減らす (409 `TYPE_RETIRED`), the screen is offered nothing
+ *   (`whoMay` null), no AI step may claim it, and the import writer writes nothing (`type-retired`);
+ * - it stays readable (detail, query) and the types' answer tells the app which types are retired;
+ * - no notice about a record of a retired type is written;
+ * - another type and another company are untouched; 戻した makes the old type writable and the new one view only.
+ */
+import { beforeEach, describe, expect, it, vi } from 'vitest'
+import Database from 'better-sqlite3'
+import { initDatabase } from '../../src/db'
+import { sqliteCompanyData } from '../../src/adapters/sqlite/company-data'
+import { sqliteTransactions } from '../../src/adapters/sqlite/transactions'
+import { ensureCoreTypes } from '../../src/services/record-index'
+import { createExternalRecordWriter } from '../../src/services/record-engine'
+import { createTypeRetirement } from '../../src/services/type-retirement'
+import type { Member } from '../../src/services/access'
+import { canonicalTypeJson, parseTypeFile } from '../../../shared/core/record-types'
+import { retiredTypesOf, type TypeMigrationRunShape } from '../../../shared/core/type-retirement'
+
+vi.mock('../../src/lib/auth', () => ({
+  getUserFromRequest: vi.fn().mockResolvedValue(null),
+  getUsersByIds: vi.fn().mockImplementation((ids: string[]) => new Map(ids.map(id => [id, { email: `${id}@example.com`, name: id }]))),
+  auth: { handler: vi.fn(), api: { getSession: vi.fn().mockResolvedValue(null) } },
+}))
+
+const TS = '2026-12-12T00:00:00.000Z'
+const PEOPLE = ['u-owner', 'u-alice', 'u-bob']
+const m = (userId: string, co = 'a'): Member => ({ companyId: co, userId, role: userId === 'u-owner' ? 'owner' : 'member' })
+const HUMAN = { kind: 'human' as const }
+const AI = { kind: 'ai' as const, source: 'claude-code', conversationId: 'conv-1' }
+
+const STUDENT_TYPE = '---\nlabel: 受講生（旧）\nversion: 1\nstorage: server\nfields:\n  assignee: { label: 担当コーチ, kind: person, source: server }\n' +
+  '  email: { label: メール, kind: text, source: server }\nlinks:\n  related: { label: 関係, target: edu_person, cardinality: many }\n' +
+  'states: [active, paused, done]\nfinal: [done]\nactions:\n  pause: { label: 休学にする, from: [active], to: paused, who: [anyone] }\n' +
+  '  check: { label: AI が確かめる, from: [active], to: active, who: [ai] }\n---\n'
+const PERSON_TYPE = '---\nlabel: 人物\nversion: 1\nstorage: server\nfields:\n  email: { label: メール, kind: text, source: server }\nstates: [open]\n---\n'
+
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+let services: any
+let conn: Database.Database
+let runs: Record<string, TypeMigrationRunShape[]>
+
+const run = (state: TypeMigrationRunShape['state'], startedAt = '2026-12-12T01:00:00.000Z'): TypeMigrationRunShape =>
+  ({ oldType: 'edu_student', newTypes: ['edu_person'], state, startedAt })
+
+function company(id: string) {
+  conn.prepare('INSERT INTO companies (id, name, slug, owner_id, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?)').run(id, id, id, 'u-owner', TS, TS)
+  for (const u of PEOPLE) {
+    conn.prepare('INSERT INTO memberships (id, user_id, company_id, role, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?)').run(`m-${id}-${u}`, u, id, u === 'u-owner' ? 'owner' : 'member', TS, TS)
+  }
+  conn.prepare("INSERT INTO scopes (id, company_id, path, kind, created_at) VALUES (?, ?, '', 'company', ?)").run(`${id}-root`, id, TS)
+  conn.prepare("INSERT INTO scope_rules (id, scope_id, subject_type, subject_id, can_read, can_write, created_at) VALUES (?, ?, 'everyone', NULL, 1, 1, ?)").run(`${id}-root-r`, `${id}-root`, TS)
+  conn.prepare("INSERT INTO scopes (id, company_id, path, kind, created_at) VALUES (?, ?, '営業部', 'folder', ?)").run(`${id}-sales`, id, TS)
+  conn.prepare("INSERT INTO scope_rules (id, scope_id, subject_type, subject_id, can_read, can_write, created_at) VALUES (?, ?, 'everyone', NULL, 1, 1, ?)").run(`${id}-sales-e`, `${id}-sales`, TS)
+  conn.prepare('INSERT INTO departments (id, company_id, name, folder, sort_order, created_at, updated_at) VALUES (?, ?, ?, ?, 0, ?, ?)').run(`${id}-d-sales`, id, '営業部', '営業部', TS, TS)
+  const records = sqliteCompanyData(conn).forCompany(id).records
+  records.setEnabled(true, 'u-owner', TS)
+  ensureCoreTypes(records, TS)
+  for (const [name, text] of [['edu_student', STUDENT_TYPE], ['edu_person', PERSON_TYPE]]) {
+    const parsed = parseTypeFile(name, text)
+    if (!parsed.ok) throw new Error(parsed.errors.join())
+    records.insertTypeVersion({ name, version: 1, definition: canonicalTypeJson(parsed.definition), source: 'file', commitSha: null, createdAt: TS })
+  }
+}
+
+function ok<T>(r: { ok: true; value: T } | { ok: false; body: unknown }): T {
+  if (!r.ok) throw new Error(JSON.stringify(r.body))
+  return r.value
+}
+const code = (r: { ok: boolean; body?: unknown }): string | undefined => (r.ok ? undefined : (r.body as { code?: string }).code)
+
+const student = (extra: Record<string, unknown> = {}, co = 'a') =>
+  ok(services.recordEngine.create(m('u-alice', co), HUMAN, { type: 'edu_student', title: '田中', folder: '営業部', fields: { assignee: 'u-alice', email: 't@example.com' }, ...extra })).record as { id: string; version: number }
+
+beforeEach(async () => {
+  runs = {}
+  conn = new Database(':memory:')
+  initDatabase(conn)
+  const { createServices } = await import('../../src/composition')
+  services = createServices(conn, { enabled: false, reason: 'missing', detail: '' } as never, { typeMigrationRuns: co => runs[co] ?? [] })
+  company('a')
+  company('b')
+})
+
+describe('which types a migration keeps 「見るだけ」 (retiredTypesOf)', () => {
+  it('切替中 and 済み retire the old type, 戻した the new ones; a later run decides', () => {
+    expect(retiredTypesOf([])).toEqual([])
+    expect(retiredTypesOf([run('switching')])).toEqual(['edu_student'])
+    expect(retiredTypesOf([run('done')])).toEqual(['edu_student'])
+    expect(retiredTypesOf([run('rolled_back')])).toEqual(['edu_person'])
+    // Rolled back, then run again: the later one decides, whatever order the runs come in.
+    expect(retiredTypesOf([run('switching', '2026-12-13T00:00:00.000Z'), run('rolled_back')])).toEqual(['edu_student'])
+    expect(retiredTypesOf([run('done'), run('rolled_back', '2026-12-13T00:00:00.000Z')])).toEqual(['edu_person'])
+  })
+})
+
+describe('a retired type takes no change from 切替中 on, and stays readable', () => {
+  it('create, action, undo, record link: refused with its own words; the screen and the AI are offered nothing', async () => {
+    const s = student()
+    const paused = ok(await services.recordEngine.act(m('u-alice'), HUMAN, s.id, 'pause', { expectedVersion: 1 }))
+    const active = student().id
+    expect(services.records.aiTurnOf(m('u-alice'), active)).toBe('yes')
+    const person = ok(services.recordEngine.create(m('u-alice'), HUMAN, { type: 'edu_person', title: '田中', folder: '営業部' })).record
+    runs.a = [run('switching')]
+
+    expect(code(services.recordEngine.create(m('u-alice'), HUMAN, { type: 'edu_student', title: '佐藤', folder: '営業部', fields: { assignee: 'u-alice' } }))).toBe('TYPE_RETIRED')
+    expect(code(services.recordEngine.createByAi(m('u-alice'), AI, { type: 'edu_student', title: '佐藤', folder: '営業部', fields: { assignee: 'u-alice' } }))).toBe('TYPE_RETIRED')
+    expect(code(await services.recordEngine.act(m('u-alice'), HUMAN, active, 'pause', { expectedVersion: 1 }))).toBe('TYPE_RETIRED')
+    expect(code(services.recordEngine.undo(m('u-alice'), HUMAN, s.id, { version: paused.entry.version, expectedVersion: 2 }))).toBe('TYPE_RETIRED')
+    expect(code(services.recordEngine.recordLink(m('u-alice'), HUMAN, active, 'link', { link: 'related', target: person.id, expectedVersion: 1 }))).toBe('TYPE_RETIRED')
+    expect(services.recordEngine.whoMay(m('u-alice'), active, ['pause'])).toBeNull()
+    // Out of 「AI の番」: no run can be claimed on it.
+    expect(services.records.aiTurnOf(m('u-alice'), active)).toBe('not-ai-turn')
+    expect(ok(services.records.aiTurn(m('u-alice'))).records.map((r: { id: string }) => r.id)).not.toContain(active)
+
+    // Still there to read, unchanged.
+    expect(ok(await services.records.get(m('u-alice'), s.id)).record.state).toBe('paused')
+    expect(ok(services.records.query(m('u-bob'), { type: 'edu_student' })).total).toBe(2)
+    expect(conn.prepare("SELECT COUNT(*) AS n FROM record_ledger WHERE company_id = 'a' AND record_id = ?").get(active)).toEqual({ n: 1 })
+    // The new type and the core's are untouched; so is another company.
+    ok(services.recordEngine.create(m('u-alice'), HUMAN, { type: 'edu_person', title: '佐藤', folder: '営業部' }))
+    ok(services.recordEngine.create(m('u-alice'), HUMAN, { type: 'task', title: '面談' }))
+    ok(await services.recordEngine.act(m('u-alice', 'b'), HUMAN, student({}, 'b').id, 'pause', { expectedVersion: 1 }))
+  })
+
+  it('部署に出す, 招待する and 見る人を減らす are refused on its records', () => {
+    const own = student({ folder: undefined, personal: true })
+    const listed = student({ folder: undefined, members: ['u-bob'] })
+    runs.a = [run('done')]
+    expect(code(services.recordEngine.share(m('u-alice'), HUMAN, own.id, { folder: '営業部', expectedVersion: 1 }))).toBe('TYPE_RETIRED')
+    expect(code(services.recordEngine.invite(m('u-alice'), HUMAN, listed.id, { add: ['u-owner'], expectedVersion: 1 }))).toBe('TYPE_RETIRED')
+    expect(code(services.recordEngine.removeMembers(m('u-alice'), HUMAN, listed.id, { remove: ['u-bob'], expectedVersion: 1 }))).toBe('TYPE_RETIRED')
+    // Rolled back: the old type is writable again.
+    runs.a = [run('rolled_back')]
+    ok(services.recordEngine.share(m('u-alice'), HUMAN, own.id, { folder: '営業部', expectedVersion: 1 }))
+  })
+
+  it('戻した: the old type is writable again and the new type is 「見るだけ」', async () => {
+    const s = student()
+    const person = ok(services.recordEngine.create(m('u-alice'), HUMAN, { type: 'edu_person', title: '田中', folder: '営業部' })).record
+    runs.a = [run('switching')]
+    runs.a = [run('rolled_back')]
+    ok(await services.recordEngine.act(m('u-alice'), HUMAN, s.id, 'pause', { expectedVersion: 1 }))
+    expect(code(services.recordEngine.create(m('u-alice'), HUMAN, { type: 'edu_person', title: '佐藤', folder: '営業部' }))).toBe('TYPE_RETIRED')
+    expect(ok(await services.records.get(m('u-alice'), person.id)).record.title).toBe('田中')
+  })
+
+  it('GET /records/types tells the app which types are retired (none: no key)', () => {
+    expect(ok(services.records.types(m('u-bob')))).not.toHaveProperty('retiredTypes')
+    runs.a = [run('switching')]
+    expect(ok(services.records.types(m('u-bob'))).retiredTypes).toEqual(['edu_student'])
+    expect(ok(services.records.types(m('u-bob', 'b')))).not.toHaveProperty('retiredTypes')
+  })
+
+  it('no notice about a record of a retired type is written', () => {
+    const s = student()
+    const notices = () => (conn.prepare("SELECT COUNT(*) AS n FROM notifications WHERE company_id = 'a' AND record_id = ?").get(s.id) as { n: number }).n
+    const change = {
+      type: 'edu_student', fields: { assignee: 'u-bob' },
+      entry: { recordId: s.id, version: 2, action: 'pause', fromState: 'active', toState: 'paused', actorId: 'u-alice', actorKind: 'human', actorSource: null, at: TS, note: '', changes: [], attachments: [], decision: null, isDecision: false, typeVersion: 1, reversesVersion: null, proposedBy: null, conversationId: null },
+    }
+    const before = notices()
+    services.notifications.recordChange('a', ['u-bob'], change)
+    expect(notices()).toBeGreaterThan(before)
+    const told = notices()
+    runs.a = [run('switching')]
+    services.notifications.recordChange('a', ['u-bob'], { ...change, entry: { ...change.entry, version: 3 } })
+    expect(notices()).toBe(told)
+  })
+})
+
+describe('the import writer (a connector plugin\'s results)', () => {
+  it('writes nothing to a retired type, new or old', () => {
+    const source = sqliteCompanyData(conn)
+    const retirement = createTypeRetirement({ runsOf: co => runs[co] ?? [] })
+    const writer = createExternalRecordWriter({
+      companyData: source, transactions: sqliteTransactions(conn), clock: { now: () => TS, nowMs: () => Date.parse(TS) },
+      ids: { newId: () => crypto.randomUUID(), newToken: () => crypto.randomUUID().replace(/-/g, '') },
+      isMember: (_c, u) => PEOPLE.includes(u), roleOf: () => 'member', notify: () => {},
+      typeRetired: (co, type) => retirement.isRetired(co, type),
+    })
+    const input = {
+      recordId: null, type: 'edu_student', folder: '営業部', audience: null, title: '外の田中', fields: { email: 'x@example.com' }, links: {},
+      action: 'p.import', source: 'p', receipt: { system: 'p', objectId: '1', at: TS } as never,
+    }
+    const made = writer.apply('a', input)
+    if (!made.ok) throw new Error(made.reason)
+    runs.a = [run('switching')]
+    expect(writer.apply('a', input)).toEqual({ ok: false, reason: 'type-retired' })
+    expect(writer.apply('a', { ...input, recordId: made.recordId, title: '外の田中（変更）' })).toEqual({ ok: false, reason: 'type-retired' })
+    expect(source.forCompany('a').records.byIds([made.recordId])[0]?.title).toBe('外の田中')
+    expect(writer.apply('b', input).ok).toBe(true)
+  })
+})

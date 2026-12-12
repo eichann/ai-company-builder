@@ -53,7 +53,7 @@ export function recordLinking(ctx: EngineContext) {
       const row = RECORD_ID_RE.test(recordId) ? records.byIds([recordId]).find(r => reader.record(r)) : undefined
       if (!row) return refuse('not-found', RECORD_NOT_FOUND.error, { code: RECORD_NOT_FOUND.code })
       if (serviceStateOnly(row.type)) return refuse('forbidden', STATE_CHANGED_BY_SERVICE.error, { code: STATE_CHANGED_BY_SERVICE.code })
-      const off = featureOffRefusal(ctx.deps.featureOff, member.companyId, row.type)
+      const off = featureOffRefusal(ctx.deps, member.companyId, row.type)
       if (off) return off
       const types = currentTypes(records)
       const def = types.get(row.type)?.definition

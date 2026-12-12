@@ -16,7 +16,8 @@ import { driveLinkFileId, fileLinkKind, fileLinkPath, fileLinkShown, localLinkPa
 import { pathKey } from '../../shared/core/paths'
 import { turnsOf } from '../../shared/core/record-turns'
 import { enteredByWaitOver, SERVICE_STATE_TYPES, TASK_WAIT_OVER_STEP, WAIT_OVER, waitCameBack } from '../../shared/core/core-types'
-import { featuresFrom, typeIsViewOnly, type CompanyFeatures } from '../../shared/core/features'
+import { featuresFrom, type CompanyFeatures } from '../../shared/core/features'
+import { recordTypeViewOnly } from '../../shared/core/type-retirement'
 import type {
   RecordDetail, RecordFieldValue, RecordIndexProblem, RecordLinkView, RecordQueryResult, RecordSettings, RecordSummary, RecordTopic, RecordTopicsResult, RecordTypeView,
 } from '../../shared/types/records'
@@ -80,6 +81,11 @@ export interface RecordServiceDeps {
    * action can be taken on them). Absent → every feature on.
    */
   features?: (companyId: string) => CompanyFeatures
+  /**
+   * The types a migration retired in the company now (`services/type-retirement.ts`, records.md "Retired types"):
+   * 「見るだけ」 like a feature that is off, and told to the app with the definitions. Absent → none.
+   */
+  retiredTypes?: (companyId: string) => readonly string[]
 }
 
 /**
@@ -374,10 +380,12 @@ export function createRecordService(deps: RecordServiceDeps) {
   }
   const handleOf = (member: Member) => companyData.forCompany(member.companyId)
   const featuresOf = (member: Member): CompanyFeatures => deps.features?.(member.companyId) ?? featuresFrom(null)
-  /** Whether a type's records are 「見るだけ」 for this member's company now (read once per answer). */
+  const retiredOf = (member: Member): readonly string[] => deps.retiredTypes?.(member.companyId) ?? []
+  /** Whether a type's records are 「見るだけ」 for this member's company now — its feature off or the type retired (read once per answer). */
   const viewOnlyOf = (member: Member) => {
     const f = featuresOf(member)
-    return (type: string) => typeIsViewOnly(type, f)
+    const retired = retiredOf(member)
+    return (type: string) => recordTypeViewOnly(type, f, retired)
   }
   /** Records of an earlier connection of an outside system (plugins.md "Connections"). */
   const oldConnectionIds = (member: Member): Set<string> => new Set(handleOf(member).plugins.oldConnectionRecordIds())
@@ -522,7 +530,7 @@ export function createRecordService(deps: RecordServiceDeps) {
       return indexer.schedule(member.companyId)
     },
 
-    types(member: Member): Outcome<{ types: RecordTypeView[]; features: CompanyFeatures; onlyWhenAsked?: RecordSwitch[] }> {
+    types(member: Member): Outcome<{ types: RecordTypeView[]; features: CompanyFeatures; onlyWhenAsked?: RecordSwitch[]; retiredTypes?: string[] }> {
       const records = handleOf(member).records
       if (!records.settings().enabled) return refuse('not-found', RECORDS_DISABLED.error, { code: RECORDS_DISABLED.code })
       const versions = new Map<string, number[]>()
@@ -533,7 +541,13 @@ export function createRecordService(deps: RecordServiceDeps) {
       // 「使う機能」 rides along (an older app ignores it): the app's tools and screens follow it.
       // So do the kinds the member's AI makes only when they ask (「使う記録」), when there is one.
       const onlyWhenAsked = deps.onlyWhenAsked?.(member) ?? []
-      return ok({ types, features: featuresOf(member), ...(onlyWhenAsked.length > 0 ? { onlyWhenAsked } : {}) })
+      // The types a migration retired ride along too (an older app ignores them; the server refuses any change anyway).
+      const retiredTypes = [...retiredOf(member)]
+      return ok({
+        types, features: featuresOf(member),
+        ...(onlyWhenAsked.length > 0 ? { onlyWhenAsked } : {}),
+        ...(retiredTypes.length > 0 ? { retiredTypes } : {}),
+      })
     },
 
     query(member: Member, body: unknown): Outcome<RecordQueryResult> {
