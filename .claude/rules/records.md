@@ -218,6 +218,36 @@ missing or not a boolean is its default —, `TYPE_FEATURE`, `FEATURE_TOOLS`, `F
   dropping `place_follows` or pointing it at another link, is
   **breaking** and refused until a migration tool exists. Every accepted version is kept
   (`record_types`); a record remembers the version it was indexed under.
+- **Kinds of type change** (type migration stage B, owner decision 2026-12-12; whoever changes a
+  company's `.acb/types/` or a plugin's types says which kind it is). Compatible is not the same as
+  safe: a change that keeps every value readable can still let more people read or act.
+  1. **表示名だけ** — `label`, `option_labels`, `state_labels`, an action's `label`, a link's `inverse`:
+     an ordinary change (a higher `version`); nothing stored changes meaning.
+  2. **足すだけ** — a field, link, state, action, choice, interface added: a higher `version`; records
+     keep the version they were made under, and an old record's new field stays empty (never guessed).
+  3. **権限が変わる** — `who`, `who_unless`, `who_fallback`, `ok_from`, `ai_on_request`, `via`,
+     `approval`, `notify`, adding `place_follows`: `compareTypeDefinitions` accepts it as an ordinary
+     change, so it is not "only additive": say who gains or loses reading or acting and get the
+     owner's OK. Dropping or repointing `place_follows` and removing `money: true` are kind 4.
+  4. **分割など（壊れる変更）** — removing or renaming a field / link / state / action / choice /
+     interface, changing a kind, source, target, cardinality or `storage`, splitting one type into
+     several: refused by `compareTypeDefinitions` (push checker, index, plugin upgrades). Done only
+     as a migration: new types under new names, each old record's destination kept, the old type
+     retired (kept as 見るだけ, never deleted; stage C, the design of 2026-12-12).
+- **Retired names are never used again** (stage B, `shared/core/record-type-retired.ts`): the ledger,
+  stored values and kept versions name things by their internal names, so a name coming back would
+  make old entries read as something they never meant. A field, link, state or action name that a
+  stored version of the type had and the version in force no longer has (the core `task`'s
+  `customer` link of task v4, renamed in the core reshape, is one) is refused when it comes back:
+  the type index reports `retired_name_reused` and keeps the definition in force
+  (`applyRecordChanges`); a plugin's newer version is a conflict (`businessTypePlan`, the same 409
+  `TYPE_EXTENSION_CONFLICT`). A type a migration retired takes no new definition under its name,
+  even an additive one (`retired_type`; a plugin version naming it is a conflict) — the caller says
+  which types are retired (`ApplyInput.retiredType`, `RecordIndexerDeps.retiredType`,
+  `businessTypePlan`'s `retiredType`); nothing passes it until the migration's run record exists
+  (stage C step 4). The push checker does not ask: it sees the file before and after a push, not the
+  versions kept on the server, so such a push lands and the index reports it (like `type_version`).
+  Test: `tests/unit/type-retired-names.test.ts` (mutation-checked).
 - **State names** (`state_labels: { <state>: <shown as> }`, `TypeDefinition.stateLabels`; owner decision
   2026-11-24, before the first real company type, クロチャレの回): members never see a raw state id
   (`planning`, `open`, `held`). Like a choice's `option_labels`: **display only** — states are stored,

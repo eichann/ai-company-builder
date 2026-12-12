@@ -377,6 +377,9 @@ it while on, or turning it on, → the same 409 `TYPE_EXTENSION_CONFLICT` + `con
 saying the change is the plugin's (`TYPE_UPGRADE_BREAKING`); the import's `storeBusinessTypes` skips
 it. An additive version and a type's first install are stored as before. Same test, 「a newer plugin
 version is checked…」 (mutation-checked).
+A newer version that brings back a field, link, state or action name an earlier stored version had
+and the version in force dropped, or any version of a type a migration retired, is a conflict the
+same way (`records.md` "Retired names are never used again"; `tests/unit/type-retired-names.test.ts`).
 **Choices a company's extension adds** to a plugin type's choice field count wherever the mapping is
 read and in the AI's tools (`useFor` in `plugin-evaluation.ts`, `withCompanyChoices`): div's 確度 in 8
 steps can be mapped. Only the choices and their labels; kinds, `money` and fields stay the package's.
