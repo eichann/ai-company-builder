@@ -36,6 +36,19 @@ import { currentTypes } from './record-index'
 import { RECORD_NOT_FOUND, RECORDS_DISABLED } from './records'
 
 export const IDENTITY_PROPOSAL_NOT_FOUND = { error: '提案が見つかりません', code: 'IDENTITY_PROPOSAL_NOT_FOUND' }
+/**
+ * Approving would move records the caller may not read (identity.md "Approving"): handed to someone
+ * who reads both groups whole. The same words whatever is hidden, on which side and how much.
+ */
+export const IDENTITY_NEEDS_WIDER_APPROVER = {
+  error: 'この提案は、あなたでは承認できません。まとめる二つの相手を、どちらも全部見られる人に承認を頼んでください',
+  code: 'IDENTITY_NEEDS_WIDER_APPROVER',
+}
+/** The groups changed since the proposal: reviewed again (the proposal now holds them as they are). */
+export const IDENTITY_PROPOSAL_STALE = {
+  error: '提案のあとで、まとめる相手の中身が変わりました。いまの中身を確かめてから、もう一度承認してください',
+  code: 'IDENTITY_PROPOSAL_STALE',
+}
 
 /** How many 相手 one catch-up looks at (a company's whole list of customers, in practice). */
 const CATCH_UP_LIMIT = 20_000
@@ -122,6 +135,24 @@ export function createIdentityService(deps: IdentityDeps) {
     return member ? { row, member } : null
   }
 
+  /**
+   * The two groups a proposal would put together, as they are now — every member, readable or not
+   * (server only, never answered). Kept on the proposal; an approval compares it.
+   */
+  function membersSeen(handle: CompanyData, a: string, b: string): string {
+    const group = (identityId: string) => [identityId, ...handle.identities.members(identityId).map(m => m.recordId).sort()]
+    return JSON.stringify([group(a), group(b)])
+  }
+
+  /** Can the caller read every record of these identities (hidden ones included)? */
+  function readsWhole(ctx: Ctx, identityIds: string[]): boolean {
+    const ids = [...new Set(identityIds.flatMap(i => ctx.handle.identities.members(i).map(m => m.recordId)))]
+    // Removed records still move with their group, so they count too — judged by their place as
+    // when live (`find` keeps removed rows; `byIds` would drop them: Codex review 2026-12-12).
+    // A membership whose record row is gone names nothing anyone could read; it does not block.
+    return ids.every(id => { const r = ctx.handle.records.find(id); return r === null || ctx.reader.record(r) })
+  }
+
   function proposalView(p: IdentityProposalRow): IdentityProposalView {
     return {
       id: p.id, a: p.a, b: p.b, reason: p.reason, confidence: p.confidence,
@@ -197,6 +228,7 @@ export function createIdentityService(deps: IdentityDeps) {
       const row: IdentityProposalRow = {
         id: deps.ids.newId(), a: input.a, b: input.b, reason: input.reason, confidence: input.confidence,
         proposedByKind: actor.kind, proposedBy: member.userId, status: 'pending', createdAt: at, decidedBy: null, decidedAt: null,
+        membersSeen: membersSeen(ctx.handle, a.member.identityId, b.member.identityId),
       }
       deps.transactions.run(() => {
         ctx.handle.identities.insertProposal(row)
@@ -210,7 +242,9 @@ export function createIdentityService(deps: IdentityDeps) {
     /**
      * POST …/identities/proposals/:id/approve|reject — a person decides. A
      * proposal one of whose records the caller cannot read is a proposal that
-     * does not exist. Approving merges b's identity into a's.
+     * does not exist. Approving merges b's identity into a's, and only someone
+     * who reads both groups whole may approve; groups changed since the
+     * proposal send it back to review (identity.md "Approving").
      */
     decide(member: Member, proposalId: string, decision: 'approve' | 'reject'): Outcome<{ proposal: IdentityProposalView; identity: IdentityView | null }> {
       const c = context(member)
@@ -223,6 +257,19 @@ export function createIdentityService(deps: IdentityDeps) {
       const b = readableMember(ctx, p.b)
       if (!a || !b) return missing()
       if (p.status !== 'pending') return refuse('conflict', 'この提案はもう判断されています', { code: 'IDENTITY_PROPOSAL_DECIDED' })
+      if (decision === 'approve') {
+        // Approving moves b's whole group into a's: only someone who reads both groups whole may
+        // (owner decision 2026-12-12). Else hand it on — never which records, how many, or where.
+        if (!readsWhole(ctx, [a.member.identityId, b.member.identityId])) {
+          return refuse('forbidden', IDENTITY_NEEDS_WIDER_APPROVER.error, { code: IDENTITY_NEEDS_WIDER_APPROVER.code })
+        }
+        // What the groups were when proposed is what was proposed: changed since → reviewed again.
+        const now = membersSeen(ctx.handle, a.member.identityId, b.member.identityId)
+        if (p.membersSeen !== now) {
+          if (!ctx.handle.identities.restageProposal(p.id, now)) return refuse('conflict', 'この提案はもう判断されています', { code: 'IDENTITY_PROPOSAL_DECIDED' })
+          return refuse('conflict', IDENTITY_PROPOSAL_STALE.error, { code: IDENTITY_PROPOSAL_STALE.code })
+        }
+      }
       const at = deps.clock.now()
       const done = deps.transactions.run(() => {
         if (!ctx.handle.identities.decideProposal(p.id, decision === 'approve' ? 'approved' : 'rejected', member.userId, at)) return false
@@ -276,6 +323,8 @@ export function createIdentityService(deps: IdentityDeps) {
      * Who a mail address is (for the inbox, B2): the 相手 records of the same
      * person (by address) and of the same company (by the address's domain,
      * never a free-mail one), each with its whole identity — readable ones only.
+     * A record a person split off is never found by its keys, and a 相手 of
+     * unstated kind is neither a person nor a company here.
      */
     resolveAddress(member: Member, address: string): Outcome<{ person: string[]; company: string[] }> {
       const c = context(member)
@@ -291,10 +340,16 @@ export function createIdentityService(deps: IdentityDeps) {
         const live = readable(ctx, all)
         return all.filter(id => live.has(id) && ctx.counterparts.has(live.get(id)!.type))
       }
-      const byEmail = ids.withKeys(email, null).filter(m => m.email === email)
-      const byDomain = domain ? ids.withKeys(null, domain).filter(m => m.kind === 'company' && m.domain === domain) : []
+      // A record a person split off (held) is not what this address or domain stands for: the split said
+      // so (identity.md "Split"), and automatic matching never takes it either. It is found only through
+      // the identity of a record that is not held (an approved proposal that brought it back clears held).
+      const seeds = (rows: IdentityMemberRow[]) => rows.filter(m => !m.held)
+      const byEmail = seeds(ids.withKeys(email, null).filter(m => m.email === email))
+      const byDomain = domain ? seeds(ids.withKeys(null, domain).filter(m => m.kind === 'company' && m.domain === domain)) : []
+      // Only the stated kinds: a 相手 of unstated kind (no counterpart_kind) is neither the person nor the
+      // company of the address — the inbox would link it as "the one person" (identity.md "Kinds").
       return ok({
-        person: gather(byEmail.filter(m => m.kind !== 'company')),
+        person: gather(byEmail.filter(m => m.kind === 'person')),
         company: [...new Set([...gather(byEmail.filter(m => m.kind === 'company')), ...gather(byDomain)])],
       })
     },

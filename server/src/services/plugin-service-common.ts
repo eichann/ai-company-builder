@@ -5,7 +5,7 @@
  * (`ActivePlugin`), and storing a business plugin's types.
  */
 import { companyExtensionConflicts, type PluginManifest, type PluginMapping } from '../../shared/core/plugins'
-import { canonicalTypeJson, storedTypeDefinition, type TypeDefinition } from '../../shared/core/record-types'
+import { canonicalTypeJson, compareTypeDefinitions, storedTypeDefinition, type TypeDefinition } from '../../shared/core/record-types'
 import type { PluginProblem } from '../../shared/types/plugins'
 import type { Clock, IdGenerator } from '../ports/clock'
 import type { CompanyDataSource } from '../ports/company-data'
@@ -46,7 +46,7 @@ export const CONNECTOR_PROBLEMS: readonly PluginProblem[] = ['connector-missing'
  * stored over: with a conflict it is reported, without one the company's
  * definition already holds everything.
  */
-export function businessTypePlan(companyData: CompanyDataSource, companyId: string, types: Record<string, TypeDefinition>): { store: TypeDefinition[]; conflicts: string[] } {
+export function businessTypePlan(companyData: CompanyDataSource, companyId: string, types: Record<string, TypeDefinition>): { store: TypeDefinition[]; conflicts: string[]; breakingUpgrade: boolean } {
   const records = companyData.forCompany(companyId).records
   const current = new Map<string, { version: number; definition: string; source: string }>()
   for (const row of records.typeVersions()) {
@@ -55,16 +55,37 @@ export function businessTypePlan(companyData: CompanyDataSource, companyId: stri
   }
   const store: TypeDefinition[] = []
   const conflicts: string[] = []
+  let breakingUpgrade = false
   for (const def of Object.values(types)) {
     const cur = current.get(def.name)
     if (cur?.source === 'file') {
       conflicts.push(...companyExtensionConflicts(storedTypeDefinition(cur.definition), def))
       continue
     }
-    if ((cur?.version ?? 0) >= def.version) continue
+    if (cur && cur.version > def.version) continue
+    if (cur) {
+      // A plugin version is held to the rule a company's own type change is (records.md "Type
+      // definitions": removing or renaming is breaking, refused until a migration tool exists;
+      // a changed definition needs a higher version). Its records keep the version in force;
+      // nothing is stored over it (2026-12-12). The same version is compared too: a field
+      // dropped without a higher version would otherwise pass unseen (Codex review).
+      const change = compareTypeDefinitions(storedTypeDefinition(cur.definition), def)
+      if (change.breaking.length > 0) {
+        breakingUpgrade = true
+        for (const b of change.breaking) conflicts.push(`型「${def.name}」: この版（版 ${def.version}）は、いまの版（版 ${cur.version}）から「${b}」変更です。消す・名前を変える変更はまだできません`)
+        continue
+      }
+      if (cur.version === def.version) {
+        if (change.changed) {
+          breakingUpgrade = true
+          conflicts.push(`型「${def.name}」: この版の定義は、いまの定義と同じ版（版 ${def.version}）なのに中身が違います`)
+        }
+        continue
+      }
+    }
     store.push(def)
   }
-  return { store, conflicts }
+  return { store, conflicts, breakingUpgrade }
 }
 
 /**
@@ -84,6 +105,12 @@ export function storeBusinessTypes(companyData: CompanyDataSource, companyId: st
 }
 
 /** 409 when a version's types conflict with the company's extensions (nothing changed). */
+/** The same 409 when the new version itself removes or renames something of a type in force (same code, `conflicts`). */
+export const TYPE_UPGRADE_BREAKING = {
+  error: 'この版の型は、いまの型から消す・名前を変える変更を含むため、変えていません。プラグインを作った側に確かめてください',
+  code: 'TYPE_EXTENSION_CONFLICT',
+} as const
+
 export const TYPE_EXTENSION_CONFLICT = {
   error: 'この版の型が、会社で広げた型と合わないため、変えていません。会社の型（.acb/types/）を先に直してください',
   code: 'TYPE_EXTENSION_CONFLICT',

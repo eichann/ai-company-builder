@@ -75,6 +75,8 @@ describe('watch generations are additive', () => {
       record_ledger: [', asked_by TEXT'],
       // records.md "Audiences".
       records: [', audience_id TEXT'],
+      // identity.md "Approving": the two groups as proposed.
+      identity_proposals: [', members_seen TEXT'],
     }
     const withoutLater = (o: { name: string; sql: string | null }) => (LATER_COLUMNS[o.name] && o.sql ? LATER_COLUMNS[o.name].reduce((s, c) => s.replace(c, ''), o.sql) : o.sql)
     const changed = once.filter(o => before.some(b => b.name === o.name) && !before.some(b => b.name === o.name && b.sql === withoutLater(o)))

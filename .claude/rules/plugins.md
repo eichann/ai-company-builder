@@ -366,6 +366,17 @@ another version while on, or turning on, with a conflict → 409 `TYPE_EXTENSION
 `conflicts` (Japanese sentences naming the type), nothing changed; the company (div's FDE) updates
 its `.acb/types/<name>.md` first. The import's `storeBusinessTypes` skips such a type the same way.
 Company fields are never dropped. Test: `tests/integration/plugin-distribution.test.ts` (mutation-checked).
+**A newer plugin version is checked like a company's own type change** (2026-12-12; before, only the
+versions were compared and the newer one stored over): when a type of the version in force came from
+a plugin (not the company), `businessTypePlan` compares the new definition with it
+(`compareTypeDefinitions`); a breaking change — a field, link, state, action or shared type removed
+or renamed, a kind / target / storage changed, `place_follows` dropped — is never stored, and the
+same version with another definition is refused too (「…同じ版なのに中身が違います」). Installing
+it while on, or turning it on, → the same 409 `TYPE_EXTENSION_CONFLICT` + `conflicts` (「型「deal」:
+この版（版 5）は、いまの版（版 4）から「欄「close_date」を消す（名前を変える）」変更です…」), its `error`
+saying the change is the plugin's (`TYPE_UPGRADE_BREAKING`); the import's `storeBusinessTypes` skips
+it. An additive version and a type's first install are stored as before. Same test, 「a newer plugin
+version is checked…」 (mutation-checked).
 **Choices a company's extension adds** to a plugin type's choice field count wherever the mapping is
 read and in the AI's tools (`useFor` in `plugin-evaluation.ts`, `withCompanyChoices`): div's 確度 in 8
 steps can be mapped. Only the choices and their labels; kinds, `money` and fields stay the package's.
