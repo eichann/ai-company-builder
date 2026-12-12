@@ -20,8 +20,7 @@
  */
 import Database from 'better-sqlite3'
 import { rejudgeDomainOnlyMerges, type RejudgeMember } from '../../shared/core/identity'
-
-type MemberRow = { record_id: string; identity_id: string; kind: string | null; email: string | null; domain: string | null; held: number; how: string; joined_at: string }
+import { sqliteIdentityRepository } from '../adapters/sqlite/identities'
 
 /** The report's lines for one company's identity members. */
 export function rejudgeLines(companyId: string, members: readonly RejudgeMember[]): string[] {
@@ -37,20 +36,22 @@ export function rejudgeLines(companyId: string, members: readonly RejudgeMember[
 }
 
 /**
- * Every company (or the one named) of the database at `dbPath`. Only this read-only connection
- * is opened: no adapter or `db` module is imported (they would open the server's database for
- * writing, run migrations and switch it to WAL — Codex review 2026-12-12).
+ * Every company (or the one named) of the database at `dbPath`. Only this read-only connection is opened, read through
+ * the identities adapter (which, like every adapter, opens nothing itself); `db/index.ts` is never imported — it would
+ * open the server's database for writing, run migrations and switch it to WAL (Codex review 2026-12-12).
  */
 export function rejudgeReport(dbPath: string, onlyCompany?: string): string[] | null {
   const conn = new Database(dbPath, { readonly: true, fileMustExist: true })
   try {
     const companies = (conn.prepare('SELECT id FROM companies ORDER BY id').all() as Array<{ id: string }>).map(r => r.id)
     if (onlyCompany !== undefined && !companies.includes(onlyCompany)) return null
-    const read = conn.prepare('SELECT record_id, identity_id, kind, email, domain, held, how, joined_at FROM identity_members WHERE company_id = ? ORDER BY joined_at, record_id')
-    return (onlyCompany !== undefined ? [onlyCompany] : companies).flatMap(id => rejudgeLines(id, (read.all(id) as MemberRow[]).map(r => ({
-      recordId: r.record_id, identityId: r.identity_id, kind: r.kind as RejudgeMember['kind'], email: r.email, domain: r.domain,
-      held: r.held === 1, how: r.how as RejudgeMember['how'], joinedAt: r.joined_at,
-    }))))
+    return (onlyCompany !== undefined ? [onlyCompany] : companies).flatMap(id => {
+      const identities = sqliteIdentityRepository(conn, id)
+      const members: RejudgeMember[] = identities.memberRecordIds()
+        .flatMap(recordId => identities.member(recordId) ?? [])
+        .sort((a, b) => (a.joinedAt < b.joinedAt ? -1 : a.joinedAt > b.joinedAt ? 1 : a.recordId < b.recordId ? -1 : a.recordId > b.recordId ? 1 : 0))
+      return rejudgeLines(id, members)
+    })
   } finally {
     conn.close()
   }

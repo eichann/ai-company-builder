@@ -122,7 +122,7 @@ address alone, not through a domain-only member; a `domain` member and what join
 since fall out as a candidate; held skipped; only identities that would change, with `before` / `stays` /
 `candidates`) and the operator's command
 `cd server && node --import tsx src/cli/identity-domain-rejudge.ts [<companyId>]` (DATA_DIR as the
-server; only its own read-only connection — no adapter or `db` module is imported, so no
+server; only its own read-only connection, read through `adapters/sqlite/identities.ts` — `db/index.ts` is never imported, so no
 migration, no WAL switch, no database made where there is none; prints opaque identity / record ids and counts,
 never a title, address or domain). The automatic rule itself is unchanged. Tests:
 `identity-core.test.ts` 「re-judging domain-only merges」, `identity-domain-rejudge.test.ts` (the file
