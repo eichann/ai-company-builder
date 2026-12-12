@@ -39,6 +39,7 @@ import type { OutboundMailRepository } from './outbound-mail'
 import type { PluginRepository } from './plugins'
 import type { PrivateFolderRepository } from './private-folders'
 import type { RecordRepository } from './records'
+import type { RecordMigrationRepository } from './record-migrations'
 import type { ScopeRepository } from './scopes'
 import type { SecondOpinionSettingRepository } from './second-opinion'
 import type { SecurityAlertRepository } from './security-alerts'
@@ -89,6 +90,8 @@ export interface CompanyData {
   readonly orphanedScopes: OrphanedScopeReader
   /** The company map of the light ontology: switch, types, record index, links, state (ports/records.ts). */
   readonly records: RecordRepository
+  /** Moving records to new types: runs, the new records made per group, where each old record went (ports/record-migrations.ts). */
+  readonly recordMigrations: RecordMigrationRepository
   /** Connector plugins: installs, mapping versions, history (ports/plugins.ts). */
   readonly plugins: PluginRepository
   /** The Google connection: the OAuth client, members' grants, pending starts (ports/connectors.ts). */

@@ -24,6 +24,7 @@ import { insightSchema } from './schema/insights'
 import { tomariSchema } from './schema/tomari'
 import { securityAlertSchema } from './schema/security-alerts'
 import { migrateShelfHistoryRequester, skillShelfSchema } from './schema/skill-shelf'
+import { recordMigrationSchema } from './schema/record-migrations'
 import { holdingSchema, migrateHoldingErased } from './schema/holding'
 
 // Lanes (server.md "Lane markers"): add only right under your lane's ▼.
@@ -115,6 +116,8 @@ const SCHEMA = [
   skillShelfSchema,
   // Holding tickets: who stopped reading which private folder (private-folders.md "Access removed").
   holdingSchema,
+  // Moving records to new types (records.md "Moving records to new types"): new tables only.
+  recordMigrationSchema,
   // Lanes (server.md "Lane markers"): add only right under your lane's ▼.
   // lane A ▼
   // The Slack connection (slack-connector.md).

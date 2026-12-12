@@ -87,6 +87,10 @@ const HANDLE_TABLES: Record<string, string[]> = {
   record_ledger: ['adapters/sqlite/records.ts', 'adapters/sqlite/record-contents.ts', 'adapters/sqlite/record-ledger-write.ts'],
   record_ledger_seq: ['adapters/sqlite/record-ledger-write.ts'],
   record_ai_tokens: ['adapters/sqlite/records.ts'],
+  // Moving records to new types (records.md "Moving records to new types").
+  record_migration_runs: ['adapters/sqlite/record-migrations.ts'],
+  record_migration_made: ['adapters/sqlite/record-migrations.ts'],
+  record_migration_destinations: ['adapters/sqlite/record-migrations.ts'],
   // The content store (records.md "The content store"): written through the records adapter, erased by the eraser.
   record_contents: ['adapters/sqlite/record-contents.ts'],
   // Execution runs of 「AI の番」 (records.md "Execution runs").
@@ -259,6 +263,7 @@ const HANDLE_FACTORIES = [
   'sqliteJobRepository',
   'sqliteInsightRepository',
   'sqliteTomariCountRepository',
+  'sqliteRecordMigrationRepository',
   // Lanes (server.md "Lane markers"): add only right under your lane's ▼.
   // lane A ▼
   'sqliteWebhookRepository',

@@ -196,6 +196,8 @@ construction, not by remembering a check (owner plan 0.13–0.14).
   `records.md` "Execution runs") and `jobs` (scheduled jobs: definitions, append-only versions,
   occurrences, the stop switch; `adapters/sqlite/jobs.ts`, `jobs.md`) and `securityAlerts` (「気になる動き」: alerts, their Slack setting,
   members' hourly download counts, the rules' read-only queries; `security-alerts.md`) and
+  `recordMigrations` (moving records to new types: runs, records made per group, where each old record went;
+  `adapters/sqlite/record-migrations.ts`, `records.md` "Moving records to new types") and
   `skillShelf` (the Skill shelf of a company without the shared folder: items, versions, history, requests to publish;
   `plugins.md` "The Skill shelf") and `holding` / `holdingItems` (holding tickets, and what members handed over with
   them: items and their files; `adapters/sqlite/holding.ts`, `private-folders.md` "Access removed", "Holding: the member's upload") and

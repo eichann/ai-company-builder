@@ -2055,6 +2055,34 @@ waiting → done as the member's AI, owner FB #19, `inbox.md` "Tasks made from t
 transition whose actor is a member's AI and whose `notify` names that member tells them too (the
 writer otherwise never tells the actor).
 
+### Moving records to new types (型の移行 段C, the migration writer; owner design 2026-12-12)
+
+An old type's records are moved into new types (受講生 → 人物・受講契約・在籍) by the operator's commands only; the old
+records stay, read-only (the retirement judgement: 段C 順3), and are **never written** — neither their rows nor their
+ledger. `createMigrationRecordWriter` (`services/record-engine/migration-writer.ts`) is its one writer; no route, screen,
+AI or plugin gets it (the ordinary create and the service / external writers are unchanged).
+
+- **Bookkeeping** (`ports/record-migrations.ts`, handle `recordMigrations`, `db/schema/record-migrations.ts`, new tables
+  only): `record_migration_runs` (old type, new types, state `switching` / `done` / `reverted` only, the approved
+  package's **fingerprint** and its old ids — not its contents, which would copy record texts out of the content store's
+  reach — who approved and when; at most one `switching` run per old type: a partial unique index);
+  `record_migration_made` ((old type, role, group key) → the new record, **once per company** whatever the run);
+  `record_migration_destinations` ((old type, old id, role) → group key, result `migrated` / `needs_review` / `excluded`,
+  reason; never changed once written).
+- **`start`** (switching; server types only; old ids live records of the old type), **`make`** (one new record of a
+  group for one or more old records, in **any state**, its links, and the destinations — one transaction), **`leave`**
+  (要確認 / 対象外 with a reason), **`end`** (`done` from switching, `reverted` from switching or done; compare-and-set).
+  `make` refuses unless the run is switching, the old type is retired and the new type is not (`retired`, injected
+  until 順3's judgement is wired), the old ids are in the approval and still live (read again in the transaction).
+- **Who sees it**: every layer of the old record is copied — folder (a private folder's too), owner-only, the
+  members-only list with its groups and departments, the audience — and then **new ⊆ old** for every old record it
+  comes from (`placeWithin`; an owner-only new record only when its owner reads the old one) and never wider than a
+  parent it follows (`place_follows`). Wider → nothing written (`wider-than-old` / `wider-than-parent`).
+- **Tells nobody** (no notice and no push signal: the writer has neither dependency). The first ledger entry is
+  `migrate_create` by `MIGRATION_ACTOR`, so it carries the `migration` origin (no event-triggered job takes it).
+- Tests: `server/tests/unit/record-migration-writer.test.ts` — each guard mutation-checked; `jobs-schema.test.ts`
+  (additive), `company-scoped-sql.test.ts` (the handle).
+
 ## The state engine (4-3, `services/record-engine.ts`)
 
 `services/record-engine.ts` is the one entry point (callers import only it); the parts are in
