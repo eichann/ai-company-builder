@@ -10,6 +10,7 @@ import { withoutBrokerEnv } from '../shared/broker-env'
 import { categorizeTool, type GuardReason, type ToolDecision, type ToolEventTracker } from '../shared/agent-events'
 import { AGENT_STOP_MESSAGES, type ToolStopCheck } from '../shared/agent-stop'
 import { AllowedRoots } from './allowed-roots'
+import { readVerifiedDir, withVerifiedFile, writeVerifiedFile } from './verified-files'
 
 // Approval callback type (optional, injected from chat-server)
 export type RequestApproval = (
@@ -102,17 +103,13 @@ function logCall(events: ToolEventTracker | undefined, tool: string, input: Reco
  * Only a regular file (a folder or device answers with an error).
  */
 export async function readFileHead(absPath: string, maxBytes: number): Promise<string> {
-  const stat = await fs.stat(absPath)
-  if (!stat.isFile()) throw new Error(`Not a file: ${path.basename(absPath)}`)
-  const handle = await fs.open(absPath, 'r')
-  try {
+  // Opened bound to its real location (verified-files.ts): no link swapped in, no hard link.
+  return withVerifiedFile(absPath, async (handle, stat) => {
     const buf = Buffer.alloc(Math.min(stat.size, maxBytes + 1))
     const { bytesRead } = await handle.read(buf, 0, buf.length, 0)
     const text = buf.subarray(0, Math.min(bytesRead, maxBytes)).toString('utf-8')
     return bytesRead > maxBytes || stat.size > maxBytes ? `${text}\n... (truncated)` : text
-  } finally {
-    await handle.close()
-  }
+  })
 }
 
 function truncate(text: string, maxBytes: number): string {
@@ -225,7 +222,9 @@ export function createFileSystemTools(workingDirectory: string, requestApproval?
           // Again: the member's approval may have taken minutes.
           opens(absPath)
           await fs.mkdir(path.dirname(absPath), { recursive: true })
-          await fs.writeFile(absPath, content, 'utf-8')
+          // The folder made may have been swapped meanwhile: checked again, then a new file renamed over the name.
+          opens(absPath)
+          await writeVerifiedFile(absPath, content)
           return `File written: ${filePath}`
         })
       },
@@ -241,7 +240,7 @@ export function createFileSystemTools(workingDirectory: string, requestApproval?
         return log.run(async () => {
           const absPath = validatePath(dirPath, workingDirectory)
           opens(absPath)
-          const entries = await fs.readdir(absPath, { withFileTypes: true })
+          const entries = await readVerifiedDir(absPath)
           const items = entries
             .filter((e) => !e.name.startsWith('.'))
             .map((e) => ({

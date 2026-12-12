@@ -96,3 +96,70 @@ test('the file tools open nothing whose real location is outside the company fol
     fs.rmSync(base, { recursive: true, force: true })
   }
 })
+
+// Codex round 1 on the fix above: a check followed by an open left a window — the file, or a folder above it, swapped
+// for a link right between them was followed; and a hard link to an outside file has no link to resolve at all.
+// The open is bound to what was checked (electron/verified-files.ts); `beforeOpen` swaps in that window.
+test('the file tools refuse a file or folder swapped for a link between the check and the open, and hard links', { skip: process.platform === 'win32' }, async () => {
+  const { verifiedFileHooks } = await import('../electron/verified-files')
+  const base = makeTempDir('acb-chat-tools-race-')
+  try {
+    const company = path.join(base, 'acme')
+    const other = path.join(base, 'other')
+    fs.mkdirSync(path.join(company, '資料'), { recursive: true })
+    fs.mkdirSync(other, { recursive: true })
+    fs.writeFileSync(path.join(other, 'a.md'), 'よその本文')
+    fs.writeFileSync(path.join(company, '資料/a.md'), 'a')
+    const tools = createFileSystemTools(company, undefined, undefined, undefined, undefined, undefined, { companyRoot: company })
+    const write = (p: string, content: string) => (tools.writeFile.execute as (i: { path: string; content: string }, o: { toolCallId: string; messages: [] }) => Promise<string>)({ path: p, content }, { toolCallId: 't', messages: [] })
+    const once = (swap: () => void) => { verifiedFileHooks.beforeOpen = () => { verifiedFileHooks.beforeOpen = undefined; swap() } }
+    const restore = () => {
+      fs.rmSync(path.join(company, '資料'), { recursive: true, force: true })
+      if (fs.existsSync(path.join(company, '資料-old'))) fs.renameSync(path.join(company, '資料-old'), path.join(company, '資料'))
+      fs.mkdirSync(path.join(company, '資料'), { recursive: true })
+      fs.writeFileSync(path.join(company, '資料/a.md'), 'a')
+    }
+    const swapFile = () => { fs.rmSync(path.join(company, '資料/a.md')); fs.symlinkSync(path.join(other, 'a.md'), path.join(company, '資料/a.md')) }
+    const swapFolder = () => { fs.renameSync(path.join(company, '資料'), path.join(company, '資料-old')); fs.symlinkSync(other, path.join(company, '資料')) }
+    for (const [what, swap] of [['the file', swapFile], ['a folder above it', swapFolder]] as const) {
+      once(swap)
+      await assert.rejects(run(tools.readFile, '資料/a.md'), what)
+      restore()
+    }
+    once(swapFolder)
+    await assert.rejects(run(tools.listDirectory, '資料'), 'listDirectory')
+    restore()
+    once(swapFolder)
+    await assert.rejects(write('資料/a.md', '上書き'), 'writeFile')
+    assert.equal(fs.readFileSync(path.join(other, 'a.md'), 'utf-8'), 'よその本文')
+    assert.deepEqual(fs.readdirSync(other), ['a.md'])
+    restore()
+    // Not swapped: read and written as before.
+    assert.equal(await run(tools.readFile, '資料/a.md'), 'a')
+    assert.equal(await write('資料/a.md', 'b'), 'File written: 資料/a.md')
+    assert.equal(fs.readFileSync(path.join(company, '資料/a.md'), 'utf-8'), 'b')
+    // A hard link to an outside file: neither read nor written (the outside file keeps its bytes).
+    fs.linkSync(path.join(other, 'a.md'), path.join(company, 'hard.md'))
+    await assert.rejects(run(tools.readFile, 'hard.md'), /ハードリンク/)
+    await assert.rejects(write('hard.md', '上書き'), /ハードリンク/)
+    assert.equal(fs.readFileSync(path.join(other, 'a.md'), 'utf-8'), 'よその本文')
+  } finally {
+    verifiedFileHooks.beforeOpen = undefined
+    fs.rmSync(base, { recursive: true, force: true })
+  }
+})
+
+test('writing through a link to another place of the same company folder still writes that file', { skip: process.platform === 'win32' }, async () => {
+  const company = makeTempDir('acb-chat-tools-inlink-')
+  try {
+    fs.mkdirSync(path.join(company, '経理部'))
+    fs.writeFileSync(path.join(company, '経理部/memo.md'), 'old')
+    fs.symlinkSync(path.join(company, '経理部/memo.md'), path.join(company, 'memo-link.md'))
+    const tools = createFileSystemTools(company, undefined, undefined, undefined, undefined, undefined, { companyRoot: company })
+    await (tools.writeFile.execute as (i: { path: string; content: string }, o: { toolCallId: string; messages: [] }) => Promise<string>)({ path: 'memo-link.md', content: 'new' }, { toolCallId: 't', messages: [] })
+    assert.equal(fs.readFileSync(path.join(company, '経理部/memo.md'), 'utf-8'), 'new')
+    assert.ok(fs.lstatSync(path.join(company, 'memo-link.md')).isSymbolicLink())
+  } finally {
+    fs.rmSync(company, { recursive: true, force: true })
+  }
+})

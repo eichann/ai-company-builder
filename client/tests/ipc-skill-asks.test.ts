@@ -310,6 +310,38 @@ test('skillAsk never reads a Skill through a link: the Skill\'s folder, skills o
   }
 })
 
+// Codex round 1 on the fix above: the steps were checked around the read, but each file was opened by name — one
+// swapped for a link (or a folder above it swapped and put back) between listing and reading sent another file's
+// bytes; and a hard link has no link to see. Every file is opened bound to what was checked (verified-files.ts).
+test('skillAsk:ask refuses a file swapped for a link while it is read, and a hard-linked file, sending nothing', { skip: process.platform === 'win32' }, async () => {
+  const { verifiedFileHooks, HARD_LINK_MESSAGE } = await import('../electron/verified-files.ts')
+  const root = await company('ask-race')
+  writeFiles(root, { '営業部/.claude/skills/visit/SKILL.md': 'visit', '経理部/秘密.md': '経理部だけの本文' })
+  let posts = 0
+  h.server.on('POST', '/api/companies/ask-race/skill-asks', () => { posts++; return { status: 201, json: { success: true, data: {} } } })
+  const skill = path.join(root, '営業部/.claude/skills/visit')
+  const file = path.join(skill, 'SKILL.md')
+  verifiedFileHooks.beforeOpen = () => {
+    verifiedFileHooks.beforeOpen = undefined
+    fs.rmSync(file)
+    fs.symlinkSync(path.join(root, '経理部/秘密.md'), file)
+  }
+  try {
+    const raced = await h.invoke<{ success: boolean }>('skillAsk:ask', root, skill)
+    assert.equal(raced.success, false)
+    assert.equal(posts, 0)
+  } finally {
+    verifiedFileHooks.beforeOpen = undefined
+  }
+  fs.rmSync(file)
+  fs.writeFileSync(file, 'visit')
+  fs.linkSync(path.join(root, '経理部/秘密.md'), path.join(skill, 'notes.md'))
+  assert.deepEqual(await h.invoke('skillAsk:ask', root, skill), { success: false, error: HARD_LINK_MESSAGE })
+  assert.equal(posts, 0)
+  fs.rmSync(path.join(skill, 'notes.md'))
+  assert.deepEqual(await h.invoke('skillAsk:ask', root, skill), { success: true })
+})
+
 test('the approval card and its list are asked with the kinds this app shows (a Skill asked to be shared)', async () => {
   let kinds: string | null = 'none'
   h.server.on('GET', '/api/companies/kinds-co/approvals/approval-kd0001', req => { kinds = req.headers.get('X-ACB-Approval-Kinds'); return { status: 404, json: { success: false, error: 'x' } } })

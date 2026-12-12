@@ -1,0 +1,122 @@
+// Reading and writing a file exactly where it was checked to be (Codex audit #6 / #12, round 1, 2026-12-13).
+// A path checked first and opened afterwards can be swapped in between: the file (or a folder above it) made a
+// link to somewhere else, and the open follows it. Here the open is bound to what was checked: the file is opened
+// at its real location (every link resolved) without following a link at the end (O_NOFOLLOW), the opened file
+// must be the very one looked at (device + inode), and the real location is read again afterwards (an ancestor
+// swapped meanwhile changes it). A file with more than one name (a hard link) is refused: its other name may be
+// anywhere on the disk, and Git never makes hard links, so a company folder holds none in normal use.
+//
+// Kept free of Electron (like allowed-roots.ts).
+
+import fs from 'node:fs'
+import path from 'node:path'
+import { randomBytes } from 'node:crypto'
+import { realLocation } from './allowed-roots'
+
+/** The file has another name elsewhere (a hard link): the app does not open it for the AI or a Skill request. */
+export const HARD_LINK_MESSAGE = 'このファイルには別の場所にも同じ中身の名前（ハードリンク）があるため、アプリでは開いたり変更したりできません。'
+/** The file or a folder above it changed (became a link) while it was being opened. */
+export const MOVED_MESSAGE = 'ファイルの場所が開いている途中で変わったため、開きませんでした。もう一度やり直してください。'
+
+const NOFOLLOW = fs.constants.O_NOFOLLOW ?? 0
+
+/** For tests only: called between the check and the open (a race is simulated by swapping a link there). */
+export const verifiedFileHooks: { beforeOpen?: (real: string) => void } = {}
+
+const sameFile = (a: fs.Stats, b: fs.Stats) => a.dev === b.dev && a.ino === b.ino
+
+function realAgain(p: string, real: string): void {
+  let now: string
+  try { now = realLocation(p) } catch { throw new Error(MOVED_MESSAGE) }
+  if (now !== real) throw new Error(MOVED_MESSAGE)
+}
+
+/**
+ * Opens the regular file `p` for reading, bound to its real location as it is now: `work` gets the open handle
+ * (read through it only). Throws when it is not a regular file, has another name (hard link), or moved meanwhile.
+ */
+export async function withVerifiedFile<T>(p: string, work: (handle: fs.promises.FileHandle, stat: fs.Stats) => Promise<T>): Promise<T> {
+  const real = realLocation(p)
+  const seen = fs.lstatSync(real)
+  if (!seen.isFile()) throw new Error(`Not a file: ${path.basename(p)}`)
+  if (seen.nlink > 1) throw new Error(HARD_LINK_MESSAGE)
+  verifiedFileHooks.beforeOpen?.(real)
+  let handle: fs.promises.FileHandle
+  try {
+    handle = await fs.promises.open(real, fs.constants.O_RDONLY | NOFOLLOW)
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ELOOP') throw new Error(MOVED_MESSAGE)
+    throw error
+  }
+  try {
+    const opened = await handle.stat()
+    if (!sameFile(opened, seen)) throw new Error(MOVED_MESSAGE)
+    if (!opened.isFile()) throw new Error(`Not a file: ${path.basename(p)}`)
+    if (opened.nlink > 1) throw new Error(HARD_LINK_MESSAGE)
+    const result = await work(handle, opened)
+    realAgain(p, real)
+    return result
+  } finally {
+    await handle.close()
+  }
+}
+
+/** The whole file `p`, read as `withVerifiedFile` does. */
+export function readVerifiedFile(p: string): Promise<Buffer> {
+  return withVerifiedFile(p, handle => handle.readFile())
+}
+
+/** The entries of the folder `p`, read at its real location; throws when it moved (became a link) meanwhile. */
+export async function readVerifiedDir(p: string): Promise<fs.Dirent[]> {
+  const real = realLocation(p)
+  const seen = fs.lstatSync(real)
+  if (!seen.isDirectory()) throw new Error(`Not a folder: ${path.basename(p)}`)
+  verifiedFileHooks.beforeOpen?.(real)
+  const entries = await fs.promises.readdir(real, { withFileTypes: true })
+  realAgain(p, real)
+  let after: fs.Stats
+  try { after = fs.lstatSync(real) } catch { throw new Error(MOVED_MESSAGE) }
+  if (!sameFile(after, seen)) throw new Error(MOVED_MESSAGE)
+  return entries
+}
+
+/**
+ * Writes `content` to `p` without writing into an existing file in place: a new file is made beside the target's
+ * real location (exclusive create: never through a link) and renamed over it, the folder checked to be the same
+ * before and after. An existing file with another name (hard link) is refused. The folder must exist.
+ */
+export async function writeVerifiedFile(p: string, content: string): Promise<void> {
+  const real = realLocation(p)
+  const dir = path.dirname(real)
+  const dirSeen = fs.lstatSync(dir)
+  if (!dirSeen.isDirectory()) throw new Error(MOVED_MESSAGE)
+  let mode = 0o666
+  try {
+    const existing = fs.lstatSync(real)
+    if (!existing.isFile()) throw new Error(`Not a file: ${path.basename(p)}`)
+    if (existing.nlink > 1) throw new Error(HARD_LINK_MESSAGE)
+    mode = existing.mode & 0o777
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error
+  }
+  verifiedFileHooks.beforeOpen?.(real)
+  const temp = path.join(dir, `.${path.basename(real)}.${randomBytes(6).toString('hex')}.tmp`)
+  const handle = await fs.promises.open(temp, fs.constants.O_WRONLY | fs.constants.O_CREAT | fs.constants.O_EXCL | NOFOLLOW, mode)
+  let renamed = false
+  try {
+    const made = await handle.stat()
+    await handle.writeFile(content, 'utf-8')
+    await handle.close()
+    // The folder is still the one checked, and the new file is still ours, right before it takes the name.
+    let dirNow: fs.Stats
+    let madeNow: fs.Stats
+    try { dirNow = fs.lstatSync(dir); madeNow = fs.lstatSync(temp) } catch { throw new Error(MOVED_MESSAGE) }
+    if (!sameFile(dirNow, dirSeen) || !sameFile(madeNow, made)) throw new Error(MOVED_MESSAGE)
+    realAgain(p, real)
+    fs.renameSync(temp, real)
+    renamed = true
+  } finally {
+    await handle.close().catch(() => undefined)
+    if (!renamed) fs.rmSync(temp, { force: true })
+  }
+}

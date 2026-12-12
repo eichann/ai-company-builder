@@ -118,6 +118,18 @@ test('enforce runs as record-only when the agent cannot take the sandbox', () =>
   assert.equal(decideTurnSandbox({ ...settings, mode: 'off' }, host, true).mode, 'off')
 })
 
+// Codex round 1 on the audit #6 fix: the API key's tools name paths relative to their working folder, and
+// readSkillFile was not a read — record-only marked `/…/社外秘/x` but not the same file named `x` from inside.
+test('observe marks a relative read from the tool\'s working folder, and the Skill tool\'s reads, like an absolute one', () => {
+  const denied = `${HOME}/社外秘`
+  assert.equal(sandboxConcern(resolved, 'readFile', { path: `${denied}/x.md` }, HOME), 'read')
+  assert.equal(sandboxConcern(resolved, 'readFile', { path: 'x.md' }, HOME, denied), 'read')
+  assert.equal(sandboxConcern(resolved, 'listDirectory', { path: '.' }, HOME, denied), 'read')
+  assert.equal(sandboxConcern(resolved, 'readFile', { path: '../../../社外秘/x.md' }, HOME, COMPANY), 'read')
+  assert.equal(sandboxConcern(resolved, 'readSkillFile', { path: 'SKILL.md' }, HOME, `${denied}/skills/a`), 'read')
+  assert.equal(sandboxConcern(resolved, 'readFile', { path: 'x.md' }, HOME, COMPANY), undefined)
+})
+
 // Codex audit #6 (2026-12-13): the API key's commands run as the member's OS user with no sandbox of their own, and
 // its turns never asked the company's 「AI の囲い」 at all — 「囲う」 with 「AI を使えなくする」 did not stop them.
 test('an API-key turn follows the company sandbox: enforce + stop refuses it, record-only runs it marked as observe', async () => {

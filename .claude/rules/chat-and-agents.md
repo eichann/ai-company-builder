@@ -167,9 +167,17 @@ callers ask capabilities instead of branching on agent ids. Related: `chat-write
 - Its file tools (`readFile`, `listDirectory`, `writeFile`, `readSkillFile`) open a path only when, every link
   resolved (an ancestor's too), it stays inside the turn's company folder and the places the app lets the member open
   (`ToolPlaces`, `AllowedRoots.validate`, `LINK_ESCAPE_MESSAGE`; Codex audit #6, 2026-12-13): checked right before
-  each open, a write again after the approval. Residual: a link swapped between the check and the open. Its
+  each open, a write again after the approval. The open itself is bound to that check (`electron/verified-files.ts`,
+  Codex round 1): opened at the real location with `O_NOFOLLOW`, the open file's device + inode must be the one
+  looked at, the real location read again afterwards; a folder listed the same way; a write goes to a new file in
+  the checked folder renamed over the name (never into an existing file in place). A file with another name (a hard
+  link, `nlink > 1`) is refused (`HARD_LINK_MESSAGE`): its other name can be anywhere, and Git never makes hard
+  links, so a company folder holds none in normal use. Residual: a folder above swapped and put back within one
+  read. Its
   `executeCommand` runs as the member's OS user once approved; the pattern list is no read boundary, and its turns
-  take the company's 「AI の囲い」 only as a degraded decision (`agent-sandbox.md`). Test: `chat-tools-read.test.ts`.
+  take the company's 「AI の囲い」 only as a degraded decision (`agent-sandbox.md`); record-only marks its reads
+  (`readFile`, `listDirectory`, `readSkillFile`) with relative paths resolved from the tool's working folder
+  (`sandboxConcern`'s `cwd`). Tests: `chat-tools-read.test.ts` (races through `verifiedFileHooks`), `sandbox-observe.test.ts`.
 - Escape hatch: Settings → AIに渡す環境変数 (`config.json` `agentEnvPassthrough`, this computer
   only; `config:get/setAgentEnvPassthrough`): exact names, ≤ 50, deny still wins; empty by
   default; the page says these become visible to the AI.

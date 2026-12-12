@@ -22,7 +22,8 @@ import {
 import type { IpcRegistrar } from '../../ipc/registrar'
 import type { PathGuard } from '../ports'
 import { sha256Hex } from './client'
-import { moveToBackup, readSkillFolder } from './store'
+import { moveToBackup, readSkillFolder, readSkillFolderBound } from './store'
+import { HARD_LINK_MESSAGE, MOVED_MESSAGE } from '../../verified-files'
 
 export interface SkillAskIpcDeps {
   paths: PathGuard
@@ -83,9 +84,17 @@ export function registerSkillAskIpc(ipc: IpcRegistrar, deps: SkillAskIpcDeps): v
    * The Skill's files, read where its place and name were decided: every step from the company folder a real folder
    * right before and after the read (a link would hand another place's Skill — Codex audit #12); null = a link or unread.
    */
-  async function readAtPlace(at: { root: string; skill: string; rel: string }) {
+  async function readAtPlace(at: { root: string; skill: string; rel: string }): Promise<Array<{ path: string; bytes: Buffer }> | null | { refused: string }> {
     if (!noLinkOnTheWay(at.root, at.rel)) return null
-    const files = await readSkillFolder(at.skill)
+    let files: Array<{ path: string; bytes: Buffer }> | null
+    try {
+      files = await readSkillFolderBound(at.skill)
+    } catch (error) {
+      const message = error instanceof Error ? error.message : ''
+      if (message === HARD_LINK_MESSAGE) return { refused: HARD_LINK_MESSAGE }
+      if (message === MOVED_MESSAGE) return { refused: SKILL_ASK_LINKED }
+      return null
+    }
     return noLinkOnTheWay(at.root, at.rel) ? files : null
   }
 
@@ -98,7 +107,9 @@ export function registerSkillAskIpc(ipc: IpcRegistrar, deps: SkillAskIpcDeps): v
       const asks = r && r.status === 200 && Array.isArray((r.json?.data as { asks?: unknown } | undefined)?.asks) ? (r.json!.data as { asks: MySkillAsk[] }).asks : []
       const ask = asks.find(a => a.name === at.name && (a.place ?? null) === at.place) ?? null
       let changedSince = false
-      const files = mayShare ? null : await readAtPlace(at)
+      const read = mayShare ? null : await readAtPlace(at)
+      if (read && 'refused' in read) return { success: false, error: read.refused }
+      const files = read
       if (!noLinkOnTheWay(at.root, at.rel)) return { success: false, error: SKILL_ASK_LINKED }
       if (ask && ask.state === 'pending') {
         changedSince = !files || shelfVersionOf(files.map(f => ({ path: f.path, sha256: sha256Hex(f.bytes) })), sha256Hex) !== ask.version
@@ -118,6 +129,7 @@ export function registerSkillAskIpc(ipc: IpcRegistrar, deps: SkillAskIpcDeps): v
       if ('error' in at) return { success: false, error: at.error }
       const read = await readAtPlace(at)
       if (!read) return { success: false, error: noLinkOnTheWay(at.root, at.rel) ? SKILL_ASK_UNREADABLE : SKILL_ASK_LINKED }
+      if ('refused' in read) return { success: false, error: read.refused }
       const outputs = outputLikePaths(read.map(f => f.path))
       if (outputs.length > 0) return { success: false, error: skillAskOutputsText(outputs) }
       if (read.length > SHELF_LIMITS.files || read.reduce((n, f) => n + f.bytes.length, 0) > SHELF_LIMITS.skillBytes) return { success: false, error: SKILL_ASK_TOO_MUCH }
