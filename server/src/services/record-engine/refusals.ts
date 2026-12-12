@@ -74,8 +74,7 @@ export const FOLDER_NOT_PLACEABLE = {
 /**
  * 全社 is a choice (records.md "全社 is a choice"): a create that says nowhere — no folder, not
  * owner-only, no list, not `place: 'company'`, nothing inherited — once that is no longer read as the
- * whole company. One sentence for a person, one for the AI (which can name the place itself); neither
- * names a place or a title.
+ * whole company. A person's; the AI has its own (`AI_PLACE_REQUIRED`). Names no place and no title.
  */
 export const PLACE_REQUIRED = {
   error: '見せる範囲が決まっていません。部署を選ぶか、会社全体にするかを選んでください。',
@@ -101,8 +100,18 @@ export const AI_HANDS_BY_CARD = {
   error: 'AI はほかの人に記録を渡せません（担当を替える・見てもらう・確かめる人や責任者を決める）。メンバーに頼まれたときは「渡す案」のカード（records_propose_hand）を出してメンバーに押してもらうか、メンバーに記録の画面のボタン（担当を替える・見てもらう など）から渡してもらってください。',
   code: 'AI_HANDS_BY_CARD',
 } as const
+/**
+ * The member's AI never makes what the whole company sees, whatever was said (`aiMayPlace`, shared/core/bundle-place.ts;
+ * owner decision 2026-12-11, records.md "The AI never makes it company-wide"). Words the AI can pass on as they are;
+ * the code is the one released apps' tools already explain (「どこに置くかメンバーに聞く」). One for a kind the member may
+ * keep for themself, one for a business plugin's (never owner-only). Names no place and no title.
+ */
 export const AI_PLACE_REQUIRED = {
-  error: 'どこに置くかが決まっていません。ほかの人に頼むときや、部署・会社全体のものにするときは、folder（部署のフォルダ）か place: "company"（会社全体）を指定してください。どちらか分からなければ、メンバーに聞いてください。',
+  error: '会社のみんなに見える記録は、AI からは作れません。どの部署に置くかを教えてください。あなただけに見える記録としてなら、部署を決めずに作れます（会社のみんなに見せたいときは、作ったあとでカード右上の「あなただけ」から、ご本人が出せます）。',
+  code: 'PLACE_REQUIRED',
+} as const
+export const AI_PLUGIN_PLACE_REQUIRED = {
+  error: '会社のみんなに見える記録は、AI からは作れません。どの部署に置くかを教えてください。案件などにつなぐ記録なら、どれにつなぐかを教えてください（この種類の記録は、あなただけに見えるようには作れません）。',
   code: 'PLACE_REQUIRED',
 } as const
 

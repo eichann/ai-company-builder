@@ -465,7 +465,7 @@ describe('noticing one’s own turn without Slack (owner decision 2026-11-03)', 
     expect(ofKind('u-bob', 'asked')).toHaveLength(1)
     expect(bobPc.filter(e => e.kind === 'notifications')).toHaveLength(1)
     // Someone's AI asks (alice's AI creates it for bob).
-    const byAi = ok(engine.create(m('u-alice'), { kind: 'ai' as const, source: 'claude-code' }, { type: 'task', title: '下調べ', fields: { assignee: 'u-bob' } })).record
+    const byAi = ok(engine.create(m('u-alice'), { kind: 'ai' as const, source: 'claude-code' }, { type: 'task', title: '下調べ', folder: '経理', fields: { assignee: 'u-bob' } })).record
     expect(ofKind('u-bob', 'asked').filter(i => i.recordId === byAi.id).map(i => i.text)).toEqual(['Aliceさんから「下調べ」を頼まれました'])
     // Prepared by bob's own AI first: told when his AI hands it over (he did not ask it of himself), once.
     const p = ok(engine.create(m('u-alice'), HUMAN, { type: 'task', title: '準備', state: 'preparing', fields: { assignee: 'u-bob' } })).record
