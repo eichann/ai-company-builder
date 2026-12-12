@@ -24,7 +24,8 @@
  */
 import { z, type ZodTypeAny } from 'zod'
 import { argDefaultOf, isActorArg, SERVICE_OWNED_TYPES, SERVICE_STATE_TYPES } from '../../../shared/core/core-types'
-import { DEFAULT_FEATURES, featuresFrom, toolAllowed, typeIsViewOnly, type CompanyFeatures } from '../../../shared/core/features'
+import { DEFAULT_FEATURES, featuresFrom, toolAllowed, type CompanyFeatures } from '../../../shared/core/features'
+import { recordTypeViewOnly, typeRetirementsFrom, type TypeRetirements } from '../../../shared/core/type-retirement'
 import { DATE_VALUE_RE, isSystemOnly, RECORD_TITLE_ARG, RECORD_TITLE_MAX, setsRecordTitle, TAG_MAX_LENGTH, TAGS_MAX_COUNT, type ActionDef, type FieldKind, type TypeDefinition } from '../../../shared/core/record-types'
 import { CALL_CURSOR_RE } from '../../../shared/core/plugin-call-answer'
 import { isAiMadeRecordSwitch, isRecordSwitch, RECORD_SWITCH_NAMES } from '../../../shared/core/record-switches'
@@ -644,11 +645,12 @@ const UNDO_TOOL: RecordToolSpec = {
  * (the server refuses them anyway) — and a feature's own tools (decisions_record,
  * minutes_propose_bundle) are offered only while it is on, whatever types exist.
  */
-export function actionToolSpecs(types: TypeDefinition[], place: { department?: string | null; askedTurn?: boolean; tools?: RecordTurnTools } = {}, features: CompanyFeatures = DEFAULT_FEATURES): RecordToolSpec[] {
+export function actionToolSpecs(types: TypeDefinition[], place: { department?: string | null; askedTurn?: boolean; tools?: RecordTurnTools } = {}, features: CompanyFeatures = DEFAULT_FEATURES, retired: TypeRetirements = {}): RecordToolSpec[] {
   const specs: RecordToolSpec[] = []
   const othersInRecords = place.tools?.othersInRecords !== false
   const actionsAtRequest = place.tools?.actionsAtRequest !== false
-  const live = types.filter(t => !typeIsViewOnly(t.name, features))
+  // 「見るだけ」: a feature that is off, or a type a migration keeps so (records.md "Retired types").
+  const live = types.filter(t => !recordTypeViewOnly(t.name, features, retired))
   // Service-owned types (議事録・承認のお願い・送るメール・決めたこと) are made by the server's own steps only.
   const creatable = live.filter(t => t.storage !== 'file' && !SERVICE_OWNED_TYPES.includes(t.name)).map(t => t.name)
   if (creatable.length > 0) {
@@ -1160,13 +1162,16 @@ export async function createRecordTools(access: RecordTurnAccess, signal?: Abort
   // 「使う機能」 rides on the types' answer; an older server sends none = everything on.
   let features: CompanyFeatures
   let onlyWhenAsked: unknown
+  // The types a migration keeps 「見るだけ」 ride on it too; an older server sends none.
+  let retired: TypeRetirements
   try {
     const answer = await onceMore(() => access.call('GET', '/types', undefined, signal),
       outcome => outcome instanceof RecordsApiError && (outcome.code === 'OFFLINE' || outcome.code === 'SERVER_ERROR') && !signal?.aborted,
-      { quickMs: 10_000 }) as { types?: Array<{ definition: TypeDefinition }>; features?: unknown; onlyWhenAsked?: unknown }
+      { quickMs: 10_000 }) as { types?: Array<{ definition: TypeDefinition }>; features?: unknown; onlyWhenAsked?: unknown; retiredTypes?: unknown }
     types = (answer.types ?? []).map(t => t.definition)
     features = featuresFrom(answer.features)
     onlyWhenAsked = answer.onlyWhenAsked
+    retired = typeRetirementsFrom(answer.retiredTypes)
   } catch (error) {
     await access.close()
     throw error
@@ -1191,7 +1196,7 @@ export async function createRecordTools(access: RecordTurnAccess, signal?: Abort
   // A feature's tools follow the feature, not whether its type exists (the types stay installed).
   const specs: RecordToolSpec[] = [
     ...LOOKUPS, ...(types.some(t => t.name === 'meeting') ? [minutesReadTool(features)] : []), ...(types.some(t => t.name === 'approval') ? APPROVAL_LOOKUPS : []),
-    ...(access.scope === 'act' ? actionToolSpecs(types, { department: options.department, askedTurn, tools: options.tools }, features) : []), ...pluginToolSpecs(plugins, access.scope === 'act'), ...pluginCallToolSpecs(plugins), ...mail,
+    ...(access.scope === 'act' ? actionToolSpecs(types, { department: options.department, askedTurn, tools: options.tools }, features, retired) : []), ...pluginToolSpecs(plugins, access.scope === 'act'), ...pluginCallToolSpecs(plugins), ...mail,
     ...(offersJobProposals ? jobProposalToolSpecs() : []),
     // 「部署に出す」 widens who sees it and is never taken back: the AI only proposes it, in a turn the member started.
     ...(askedTurn && options.onAppCard && options.companyId ? [SHARE_PROPOSAL_TOOL] : []),
@@ -1274,7 +1279,7 @@ export async function createRecordTools(access: RecordTurnAccess, signal?: Abort
       }
       if (spec.shareProposal) return proposeShare(parsed.data, req)
       if (spec.settleProposal && options.companyId && options.onAppCard) {
-        return proposeSettle(SETTLE_PROPOSAL_SCHEMA.parse(parsed.data), { access, signal, types, features, companyId: options.companyId, conversationId: options.conversationId ?? null, memberId: options.memberId ?? null, onCard: card => options.onAppCard?.(appCardPart(SETTLE_PROPOSAL_CARD, card)), newId, now })
+        return proposeSettle(SETTLE_PROPOSAL_SCHEMA.parse(parsed.data), { access, signal, types, features, retired, companyId: options.companyId, conversationId: options.conversationId ?? null, memberId: options.memberId ?? null, onCard: card => options.onAppCard?.(appCardPart(SETTLE_PROPOSAL_CARD, card)), newId, now })
       }
       if (spec.bundleProposal && options.companyId && options.onAppCard) {
         return proposeBundleLink(BUNDLE_PROPOSAL_SCHEMA.parse(parsed.data), { access, signal, types, companyId: options.companyId, onAppCard: options.onAppCard, newId })

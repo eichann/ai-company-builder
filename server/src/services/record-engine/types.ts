@@ -1,6 +1,7 @@
 import type { LedgerEntry, LedgerValue, LedgerVia } from '../../../shared/core/record-ledger'
 import type { OwnAiMakes } from '../own-ai-makes'
 import type { ActionVia } from '../../../shared/core/record-types'
+import type { TypeRetirementReason } from '../../../shared/core/type-retirement'
 import type { Clock, IdGenerator } from '../../ports/clock'
 import type { CompanyDataSource } from '../../ports/company-data'
 import type { TokenDigest } from '../../ports/key-broker'
@@ -105,6 +106,12 @@ export interface RecordEngineDeps {
    * or link change runs on it (409 FEATURE_OFF); reading is unchanged. Absent → never.
    */
   featureOff?: (companyId: string, type: string) => boolean
+  /**
+   * Why a migration keeps this type 「見るだけ」 now, or null (`services/type-retirement.ts`, records.md "Retired
+   * types"): like a feature that is off — composition.ts folds it into `featureOff` too, so every check above
+   * covers it — and this says which words the refusal carries. Absent → never.
+   */
+  typeRetirement?: (companyId: string, type: string) => TypeRetirementReason | null
   /** The member's own 「使う記録」: what their AI, working by itself, may not make (services/own-ai-makes.ts). Absent → anything. */
   ownAiMakes?: OwnAiMakes
   /**

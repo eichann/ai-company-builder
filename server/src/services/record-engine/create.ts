@@ -245,7 +245,7 @@ export function creating(ctx: EngineContext) {
       if (!def) return bad('Unknown type', 'TYPE_UNKNOWN')
       if (SERVICE_OWNED_TYPES.includes(def.name)) return bad(TYPE_CREATED_BY_SERVICE.error, TYPE_CREATED_BY_SERVICE.code)
       // A feature turned off makes nothing new (「使う機能」: a `project` while プロジェクト is off).
-      const off = featureOffRefusal(deps.featureOff, member.companyId, def.name)
+      const off = featureOffRefusal(deps, member.companyId, def.name)
       if (off) return off
       if (def.storage === 'file') return bad('Records of this type are files: create the file', 'FILE_RECORD')
       // One rule for a title, here and in 「件名を直す」 (task version 16): NFC, trimmed, 1–200 characters, one line.

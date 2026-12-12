@@ -50,7 +50,7 @@ export interface ExternalRecordInput {
 
 export type ExternalRecordResult =
   | { ok: true; recordId: string; version: number; created: boolean; changed: boolean; entry: LedgerEntry | null; problems: string[] }
-  | { ok: false; reason: 'records-off' | 'type-unknown' | 'stale' | 'not-found' }
+  | { ok: false; reason: 'records-off' | 'type-unknown' | 'type-retired' | 'stale' | 'not-found' }
 
 /**
  * The engine's one entry for results of an exchange with an outside system
@@ -60,13 +60,17 @@ export type ExternalRecordResult =
  * compare-and-set on the version, tell whom the record names — and nothing
  * else: it sends nothing outside, computes nothing, writes no file.
  */
-export function createExternalRecordWriter(deps: Pick<RecordEngineDeps, 'companyData' | 'transactions' | 'clock' | 'ids' | 'isMember' | 'roleOf' | 'notify' | 'recordChanged'>) {
+export function createExternalRecordWriter(deps: Pick<RecordEngineDeps, 'companyData' | 'transactions' | 'clock' | 'ids' | 'isMember' | 'roleOf' | 'notify' | 'recordChanged' | 'typeRetirement'>) {
   return {
     apply(companyId: string, input: ExternalRecordInput): ExternalRecordResult {
       const records = deps.companyData.forCompany(companyId).records
       if (!records.settings().enabled) return { ok: false, reason: 'records-off' }
       const def = currentTypes(records).get(input.type)?.definition
       if (!def) return { ok: false, reason: 'type-unknown' }
+      // A type a migration keeps 「見るだけ」 (records.md "Retired types": the old one from 切替中 on, the new ones until
+      // done or after a rollback) takes nothing from outside: no new record, no change of an old one. A feature that is
+      // off does not stop an import (records.md "Features on and off").
+      if (deps.typeRetirement?.(companyId, def.name)) return { ok: false, reason: 'type-retired' }
       const problems: string[] = []
       const fields: Record<string, LedgerValue> = {}
       for (const [name, value] of Object.entries(input.fields)) {

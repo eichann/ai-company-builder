@@ -15,7 +15,8 @@
 //   recordViews:findHome 探す with nothing typed: the member's unfinished 案件, this week's meetings
 // The server answers only what the member may read (counts included); nothing is added here.
 
-import { featuresFrom, typeIsViewOnly, type CompanyFeatures } from '../../../../shared/core/features'
+import { featuresFrom, type CompanyFeatures } from '../../../../shared/core/features'
+import { recordTypeViewOnly, retirementOf, typeRetirementsFrom, type TypeRetirements } from '../../../../shared/core/type-retirement'
 import type { TypeDefinition } from '../../../../shared/core/record-types'
 import type { LedgerEntry } from '../../../../shared/core/record-ledger'
 import { fileLinkPath, RECORD_ID_RE } from '../../../../shared/core/records'
@@ -91,11 +92,17 @@ export function createRecordViewsApi(deps: RecordViewsDeps) {
     error: a === null || a.status >= 500 ? RECORD_VIEWS_OFFLINE_TEXT : '表示できませんでした。',
   })
 
-  /** The type definitions in force and the company's 「使う機能」 (an older server sends none = everything on). */
-  async function typesAnswer(companyId: string): Promise<{ defs: Map<string, TypeDefinition>; features: CompanyFeatures }> {
+  /**
+   * The type definitions in force, the company's 「使う機能」 and the types a migration keeps 「見るだけ」, with why
+   * (records.md "Retired types"); an older server sends neither = everything on, nothing closed.
+   */
+  async function typesAnswer(companyId: string): Promise<{ defs: Map<string, TypeDefinition>; features: CompanyFeatures; retired: TypeRetirements }> {
     const a = await call(companyId, 'GET', '/records/types')
-    const data = a?.status === 200 ? (a.json?.data as { types?: RecordTypeView[]; features?: unknown } | undefined) : undefined
-    return { defs: new Map((data?.types ?? []).map(t => [t.definition.name, t.definition])), features: featuresFrom(data?.features) }
+    const data = a?.status === 200 ? (a.json?.data as { types?: RecordTypeView[]; features?: unknown; retiredTypes?: unknown } | undefined) : undefined
+    return {
+      defs: new Map((data?.types ?? []).map(t => [t.definition.name, t.definition])),
+      features: featuresFrom(data?.features), retired: typeRetirementsFrom(data?.retiredTypes),
+    }
   }
   /**
    * The member's workspace id for a 来た連絡 whose connector opens messages in its own desktop app (the connector's
@@ -239,7 +246,7 @@ export function createRecordViewsApi(deps: RecordViewsDeps) {
     async card(companyId: string, recordId: string): Promise<RecordCardResult> {
       if (!COMPANY.test(companyId) || typeof recordId !== 'string' || !RECORD_ID_RE.test(recordId)) return BAD_INPUT
       const id = encodeURIComponent(recordId)
-      const [item, history, { defs, features }, members, runs, me, viewers] = await Promise.all([
+      const [item, history, { defs, features, retired }, members, runs, me, viewers] = await Promise.all([
         call(companyId, 'GET', `/records/item/${id}`),
         call(companyId, 'GET', `/records/item/${id}/history`),
         typesAnswer(companyId),
@@ -270,16 +277,19 @@ export function createRecordViewsApi(deps: RecordViewsDeps) {
           : { label, ...linkedPathOf({ ...l, path: l.path as string }, cannotOpen) }
       })
       const isBundle = def?.implements.includes('bundle') ?? false
+      // 「見るだけ」: its feature off, or its type retired by a migration — nothing to press (the server refuses any change).
+      const viewOnly = recordTypeViewOnly(detail.record.type, features, retired)
+      const retirement = retirementOf(detail.record.type, retired)
       // ［Google Drive のファイルをつなぐ］ on a 案件・プロジェクト whose type has exactly one file link (the server takes
       // it without a link name), its feature on (owner decision 2026-11-13).
-      const driveLink = isBundle && !typeIsViewOnly(detail.record.type, features) && Object.values(def?.links ?? {}).filter(l => l.target === 'file').length === 1
+      const driveLink = isBundle && !viewOnly && Object.values(def?.links ?? {}).filter(l => l.target === 'file').length === 1
       // A 非公開 案件: only a well-formed scope id and a company path (an older server sends none).
       const pf = detail.privateFolder
       const own = isBundle && pf && typeof pf.scopeId === 'string' && PRIVATE_SCOPE_ID_RE.test(pf.scopeId) && typeof pf.path === 'string' && fileLinkPath(pf.path)
         ? { scopeId: pf.scopeId, path: pf.path } : null
       // 「非公開にする」 (records.md "Making a 案件・プロジェクト private"): asked only for a public 案件 the member may
       // still act on; the server answers only who may make it private (anyone else: nothing offered).
-      const plan = isBundle && !own && !typeIsViewOnly(detail.record.type, features)
+      const plan = isBundle && !own && !viewOnly
         ? await call(companyId, 'GET', `/records/item/${id}/make-private`) : null
       const makePrivate = plan?.status === 200 ? makePrivateOfferOf(plan.json?.data, members) : null
       // A 案件・プロジェクト's own buttons (owner FB #30): from its type and the member's place in it.
@@ -296,8 +306,9 @@ export function createRecordViewsApi(deps: RecordViewsDeps) {
         success: true,
         card: {
           record: summaryView(detail.record, def),
-          // Its feature turned off: 「見るだけ」 (the card offers nothing to press).
-          ...(typeIsViewOnly(detail.record.type, features) ? { featureOff: true as const } : {}),
+          // 「見るだけ」 (the card offers nothing to press); a migration's says why in its own words.
+          ...(viewOnly ? { featureOff: true as const } : {}),
+          ...(retirement ? { retired: retirement } : {}),
           version: detail.record.version,
           ...(view ? { detail: view } : {}),
           fields: cardFields(rest, def, members),

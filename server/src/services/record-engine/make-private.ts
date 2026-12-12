@@ -95,7 +95,7 @@ export function makingPrivate(ctx: EngineContext) {
     const { records, reader } = opened
     const row = RECORD_ID_RE.test(recordId) ? records.byIds([recordId]).find(r => r.removedAt === null && reader.record(r)) : undefined
     if (!row) return refuse('not-found', RECORD_NOT_FOUND.error, { code: RECORD_NOT_FOUND.code })
-    const off = featureOffRefusal(deps.featureOff, member.companyId, row.type)
+    const off = featureOffRefusal(deps, member.companyId, row.type)
     if (off) return off
     const types = currentTypes(records)
     const def = types.get(row.type)?.definition
