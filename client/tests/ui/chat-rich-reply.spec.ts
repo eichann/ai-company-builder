@@ -34,6 +34,16 @@ async function reply(page: Page, text: string, { size = text.length, pause = 0, 
 const finish = (page: Page, id = 't1') => page.evaluate(id => { const c = (window as unknown as PageGlobals).__acbChat; c.send({ type: 'text-end', id }); c.finish() }, id)
 const frames = (page: Page) => page.locator('iframe[data-rich-reply-frame]')
 const shownFrame = (page: Page) => frames(page).and(page.locator('[style*="visibility: visible"]')).last()
+/**
+ * The one reply drawn once: when the writing ends, the still frame gives way to a moving one, loaded hidden beside it and
+ * swapped in (ChatRichReply), so for a moment there are two. Wait until one is left and it is not the still one.
+ */
+/** A frame drawn still: STILL_CSS (richReplyFrame.ts) in its document. */
+const STILL_FRAME = '[srcdoc*="animation-duration: 0s !important; animation-delay: 0s !important"]'
+async function drawnOnce(page: Page) {
+  await expect.poll(async () => [await frames(page).count(), await frames(page).and(page.locator(STILL_FRAME)).count()]).toEqual([1, 0])
+  await expect(frames(page).first()).toHaveAttribute('style', /visibility: visible/)
+}
 const list = (page: Page) => page.locator('.overflow-auto.space-y-6').locator('visible=true')
 const fence = (info: string, body: string) => '```' + info + '\n' + body.trim() + '\n```'
 
@@ -90,7 +100,7 @@ test.describe('in the chat', () => {
     await send(page, '経費の精算を教えて')
     await reply(page, `**結論**：締め日は毎月25日です。\n\n${fence('acb-html', GOOD_REPLY)}\n\nわからないことがあれば聞いてください。`)
     await finish(page)
-    await expect(frames(page)).toHaveCount(1)
+    await drawnOnce(page)
     const frame = frames(page).first()
     await expect(frame).toHaveAttribute('style', /visibility: visible/)
     // The closed frame: no script, no origin of its own, and its own policy first in its document.
@@ -164,6 +174,7 @@ test.describe('in the chat', () => {
     await send(page, '案内は？')
     await reply(page, `こちらです。\n\n${fence('acb-html', '<p><a href="https://example.com/guide?q=1">案内のページ</a></p>')}`)
     await finish(page)
+    await drawnOnce(page)
     const inside = page.frameLocator('iframe[data-rich-reply-frame]')
     await inside.getByText('案内のページ').click()
     await expect.poll(() => seen.requests).toEqual(['https://example.com/guide?q=1'])
@@ -176,6 +187,7 @@ test.describe('in the chat', () => {
     await send(page, '表にして')
     await reply(page, `表です。\n\n${fence('acb-html', GOOD_REPLY)}`)
     await finish(page)
+    await drawnOnce(page)
     const frame = shownFrame(page)
     await expect(frame).toBeVisible()
     const inside = page.frameLocator('iframe[data-rich-reply-frame]')
@@ -432,6 +444,7 @@ test.describe('in the chat', () => {
     await send(page, '1枚の図で')
     await reply(page, fence('acb-slide', '<div style="display: flex; justify-content: space-between; height: 720px"><b>左はし</b><b id="right">右はし</b></div>'))
     await finish(page)
+    await drawnOnce(page)
     const frame = shownFrame(page)
     await expect(frame).toBeVisible()
     const width = (await frame.boundingBox())!.width
