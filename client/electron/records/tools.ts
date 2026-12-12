@@ -25,7 +25,7 @@
 import { z, type ZodTypeAny } from 'zod'
 import { argDefaultOf, isActorArg, SERVICE_OWNED_TYPES, SERVICE_STATE_TYPES } from '../../../shared/core/core-types'
 import { DEFAULT_FEATURES, featuresFrom, toolAllowed, type CompanyFeatures } from '../../../shared/core/features'
-import { recordTypeViewOnly, retiredTypesFrom } from '../../../shared/core/type-retirement'
+import { recordTypeViewOnly, typeRetirementsFrom, type TypeRetirements } from '../../../shared/core/type-retirement'
 import { DATE_VALUE_RE, isSystemOnly, RECORD_TITLE_ARG, RECORD_TITLE_MAX, setsRecordTitle, TAG_MAX_LENGTH, TAGS_MAX_COUNT, type ActionDef, type FieldKind, type TypeDefinition } from '../../../shared/core/record-types'
 import { CALL_CURSOR_RE } from '../../../shared/core/plugin-call-answer'
 import { isAiMadeRecordSwitch, isRecordSwitch, RECORD_SWITCH_NAMES } from '../../../shared/core/record-switches'
@@ -645,11 +645,11 @@ const UNDO_TOOL: RecordToolSpec = {
  * (the server refuses them anyway) — and a feature's own tools (decisions_record,
  * minutes_propose_bundle) are offered only while it is on, whatever types exist.
  */
-export function actionToolSpecs(types: TypeDefinition[], place: { department?: string | null; askedTurn?: boolean; tools?: RecordTurnTools } = {}, features: CompanyFeatures = DEFAULT_FEATURES, retired: readonly string[] = []): RecordToolSpec[] {
+export function actionToolSpecs(types: TypeDefinition[], place: { department?: string | null; askedTurn?: boolean; tools?: RecordTurnTools } = {}, features: CompanyFeatures = DEFAULT_FEATURES, retired: TypeRetirements = {}): RecordToolSpec[] {
   const specs: RecordToolSpec[] = []
   const othersInRecords = place.tools?.othersInRecords !== false
   const actionsAtRequest = place.tools?.actionsAtRequest !== false
-  // 「見るだけ」: a feature that is off, or a type a migration retired (records.md "Retired types").
+  // 「見るだけ」: a feature that is off, or a type a migration keeps so (records.md "Retired types").
   const live = types.filter(t => !recordTypeViewOnly(t.name, features, retired))
   // Service-owned types (議事録・承認のお願い・送るメール・決めたこと) are made by the server's own steps only.
   const creatable = live.filter(t => t.storage !== 'file' && !SERVICE_OWNED_TYPES.includes(t.name)).map(t => t.name)
@@ -1162,8 +1162,8 @@ export async function createRecordTools(access: RecordTurnAccess, signal?: Abort
   // 「使う機能」 rides on the types' answer; an older server sends none = everything on.
   let features: CompanyFeatures
   let onlyWhenAsked: unknown
-  // The types a migration retired ride on it too; an older server sends none.
-  let retired: string[]
+  // The types a migration keeps 「見るだけ」 ride on it too; an older server sends none.
+  let retired: TypeRetirements
   try {
     const answer = await onceMore(() => access.call('GET', '/types', undefined, signal),
       outcome => outcome instanceof RecordsApiError && (outcome.code === 'OFFLINE' || outcome.code === 'SERVER_ERROR') && !signal?.aborted,
@@ -1171,7 +1171,7 @@ export async function createRecordTools(access: RecordTurnAccess, signal?: Abort
     types = (answer.types ?? []).map(t => t.definition)
     features = featuresFrom(answer.features)
     onlyWhenAsked = answer.onlyWhenAsked
-    retired = retiredTypesFrom(answer.retiredTypes)
+    retired = typeRetirementsFrom(answer.retiredTypes)
   } catch (error) {
     await access.close()
     throw error

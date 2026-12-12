@@ -1,11 +1,12 @@
 /**
- * Retired types in the app (records.md "Retired types"): a type a migration retired is 「見るだけ」 like a
- * feature that is off, told by `GET /records/types` (`retiredTypes`; an older server sends none).
+ * Retired types in the app (records.md "Retired types"): a type a migration keeps 「見るだけ」 is so like a
+ * feature that is off, told with why by `GET /records/types` (`retiredTypes`; an older server sends none).
  *
  * Guards:
- * - a record's card of a retired type is 「見るだけ」 and says it was retired (`retired`); a feature that is off
- *   still says only `featureOff`; nothing retired → neither;
- * - the AI's record tools offer no action and no create of a retired type; the other types keep theirs.
+ * - a record's card of such a type is 「見るだけ」 and carries why (`retired`: retired / moving / withdrawn); a
+ *   feature that is off still says only `featureOff`; nothing closed or an unknown reason → neither;
+ * - the AI's record tools offer no action and no create of such a type; the other types keep theirs;
+ * - 「まとめて片づける案」 puts no record of such a type on its card.
  */
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
@@ -14,8 +15,10 @@ import { createRecordsApi } from '../electron/records/api'
 import { createRecordTools } from '../electron/records/tools'
 import { recordToolProviders } from '../electron/records/tool-providers'
 import { coreTypeDefinitions } from '../../shared/core/core-types'
+import { proposeSettle } from '../electron/records/settle-proposal-tool'
+import { DEFAULT_FEATURES } from '../../shared/core/features'
 
-test('a card of a retired type is 「見るだけ」 and says it was retired', async () => {
+test('a card of a closed type is 「見るだけ」 and says why', async () => {
   const card = async (extra: Record<string, unknown>) => {
     const api = createRecordViewsApi({
       baseUrl: () => 'https://acb.test', cookies: () => ['session=abc'], log: { warn: () => {} },
@@ -30,12 +33,15 @@ test('a card of a retired type is 「見るだけ」 and says it was retired', a
     })
     const r = await api.card('co1', 'decision-abc123')
     assert.ok(r.success)
-    return { off: r.card.featureOff === true, retired: r.card.retired === true }
+    return { off: r.card.featureOff === true, retired: r.card.retired ?? null }
   }
-  assert.deepEqual(await card({ retiredTypes: ['decision'] }), { off: true, retired: true })
-  assert.deepEqual(await card({ retiredTypes: ['meeting'] }), { off: false, retired: false })
-  assert.deepEqual(await card({ features: { decisions: false } }), { off: true, retired: false })
-  assert.deepEqual(await card({}), { off: false, retired: false })
+  assert.deepEqual(await card({ retiredTypes: { decision: 'retired' } }), { off: true, retired: 'retired' })
+  assert.deepEqual(await card({ retiredTypes: { decision: 'withdrawn' } }), { off: true, retired: 'withdrawn' })
+  assert.deepEqual(await card({ retiredTypes: { decision: 'moving' } }), { off: true, retired: 'moving' })
+  assert.deepEqual(await card({ retiredTypes: { meeting: 'retired' } }), { off: false, retired: null })
+  assert.deepEqual(await card({ retiredTypes: { decision: 'gone' } }), { off: false, retired: null })
+  assert.deepEqual(await card({ features: { decisions: false } }), { off: true, retired: null })
+  assert.deepEqual(await card({}), { off: false, retired: null })
 })
 
 test('the AI is offered no action or create of a retired type', async () => {
@@ -57,8 +63,31 @@ test('the AI is offered no action or create of a retired type', async () => {
   const before = await toolsWith(undefined)
   assert.ok(before.names.some(n => n.startsWith('project__')))
   assert.ok(before.creates('project'))
-  const after = await toolsWith(['project'])
+  const after = await toolsWith({ project: 'moving' })
   assert.deepEqual(after.names.filter(n => n.startsWith('project__')), [])
   assert.equal(after.creates('project'), false)
   assert.ok(after.creates('task') && after.names.includes('task__complete') && after.names.includes('records_get'))
+})
+
+test('「まとめて片づける案」 puts no record of a closed type on its card', async () => {
+  const types = coreTypeDefinitions()
+  const record = { id: 'task-abc123', type: 'task', state: 'todo', version: 3, fields: { assignee: 'u-me', requested_by: 'u-me' } }
+  const settle = async (retired: Record<string, 'retired' | 'moving' | 'withdrawn'>) => {
+    const cards: unknown[] = []
+    const answer = JSON.parse(await proposeSettle({ items: [{ id: record.id, action: 'complete' }] }, {
+      access: { memberTurn: true, call: async () => ({ record }) } as never,
+      types, features: DEFAULT_FEATURES, retired, companyId: 'co', conversationId: 'c', memberId: 'u-me',
+      onCard: card => { cards.push(card) }, newId: () => 'card-1', now: () => new Date('2026-12-12T00:00:00.000Z'),
+    })) as { code?: string; proposed?: unknown[]; notOnCard?: Array<{ reason: string }> }
+    return { cards: cards.length, answer }
+  }
+  const open = await settle({})
+  assert.equal(open.cards, 1)
+  assert.deepEqual(open.answer.proposed, [{ id: record.id, action: 'complete' }])
+  for (const reason of ['retired', 'moving', 'withdrawn'] as const) {
+    const closed = await settle({ task: reason })
+    assert.equal(closed.cards, 0, reason)
+    assert.equal(closed.answer.code, 'NOTHING_TO_SETTLE')
+    assert.equal(closed.answer.notOnCard?.[0]?.reason, 'この種類の記録は、ここでは片づけられません')
+  }
 })

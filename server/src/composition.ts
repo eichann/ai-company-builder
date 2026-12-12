@@ -418,12 +418,13 @@ export function createServices(conn: Database.Database, brokerCipher: BrokerCiph
     ...shared,
     changed: readAgain,
   })
-  // Retired types (records.md "Retired types"): a migration keeps its old type 「見るだけ」 from 切替中 on. The one
-  // answer is `typeRetirement.isRetired`; `typeOff` folds it in, so every writer, list and notice that asks whether a
-  // type is 「見るだけ」 covers it too. The migration runs come from stage C ④'s run table; until it exists, none.
+  // Retired types (records.md "Retired types"): a migration keeps its old type 「見るだけ」 from 切替中 on, its new
+  // types until it is done (and again after a rollback). The one answer is `typeRetirement.reasonOf`; `typeOff` folds
+  // it in, so every writer, list and notice that asks whether a type is 「見るだけ」 covers it too. The migration runs
+  // come from stage C ④'s run table; until it exists, none.
   const typeRetirement = createTypeRetirement({ runsOf: options.typeMigrationRuns ?? (() => []) })
-  const typeRetired = (companyId: string, type: string) => typeRetirement.isRetired(companyId, type)
-  const typeOff = (companyId: string, type: string) => typeRetired(companyId, type) || features.typeOff(companyId, type)
+  const retirementOf = (companyId: string, type: string) => typeRetirement.reasonOf(companyId, type)
+  const typeOff = (companyId: string, type: string) => retirementOf(companyId, type) !== null || features.typeOff(companyId, type)
   const featureOn = (feature: 'meetings' | 'inbox' | 'decisions' | 'projects') => (companyId: string) => features.isOn(companyId, feature)
   // 受信を読む follows the inbox feature too: off, it is off for everyone (as the company's own switch),
   // without changing what the company chose for it.
@@ -533,7 +534,9 @@ export function createServices(conn: Database.Database, brokerCipher: BrokerCiph
     // 大事な知らせを Slack の DM で (lane A, composition/connectors.ts): called after construction only.
     outside: (companyId, rows) => connectorsLane.noticesOutside(companyId, rows),
     // A feature turned off writes none of its notices, nor any about its 「見るだけ」 records.
-    noticeOff: (companyId, kind, recordType) => noticeTurnedOff(features.of(companyId), kind, recordType) || (recordType !== null && typeRetired(companyId, recordType)),
+    noticeOff: (companyId, kind, recordType) => noticeTurnedOff(features.of(companyId), kind, recordType) || (recordType !== null && retirementOf(companyId, recordType) !== null),
+    // A nudge about such a record is refused in the migration's words (not the feature's).
+    typeRetirement: retirementOf,
     // Nor what its recipient turned off for themselves (「使う記録」, tasks.md).
     hiddenFrom: createRecordSwitchNotices({ companyData: shared.companyData, hiddenKinds: recordSwitches.hiddenKinds }),
     // A restore's notice names the company's connectors (outside-words.ts); bound late: built below.
@@ -588,7 +591,7 @@ export function createServices(conn: Database.Database, brokerCipher: BrokerCiph
       return replyTarget(receivedAt, s.reply, s.companyHolidays.map(h => h.date)).date
     },
     featureOff: typeOff,
-    typeRetired,
+    typeRetirement: retirementOf,
     ownAiMakes,
     typeAudience,
     // 「AI に完了を頼めるようにする」: the member's own switch (records.md "The AI at the member's request").
@@ -659,7 +662,7 @@ export function createServices(conn: Database.Database, brokerCipher: BrokerCiph
   })
   const externalRecords = createExternalRecordWriter({
     ...shared,
-    typeRetired,
+    typeRetirement: retirementOf,
     isMember: (companyId, userId) => access.memberOf(companyId, userId) !== null,
     roleOf: (companyId, userId) => access.memberOf(companyId, userId)?.role ?? null,
     notify: notifyRecords,
@@ -795,7 +798,7 @@ export function createServices(conn: Database.Database, brokerCipher: BrokerCiph
   const records = createRecordService({
     ...shared, indexer: recordIndexer, recordFiles, actsFor, whoMay: (member, recordId, actions) => recordEngine.whoMay(member, recordId, actions),
     features: companyId => features.of(companyId),
-    retiredTypes: companyId => typeRetirement.retiredTypes(companyId),
+    retirements: companyId => typeRetirement.retirements(companyId),
     onlyWhenAsked: member => AI_MADE_RECORD_SWITCHES.filter(s => !recordRuns(member.companyId, member.userId, s)),
     // A meeting's reading with nobody present follows the member's own 会議 (「使う記録」), unless they pressed ［AI に読ませる］.
     aiTakesUp: (member, record) => minutes.aiTakesUp(member, record),

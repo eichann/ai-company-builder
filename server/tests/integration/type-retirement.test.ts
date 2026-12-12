@@ -3,13 +3,17 @@
  * composition.ts wires them, with the company's migration runs handed in (`typeMigrationRuns`).
  *
  * Guards:
- * - the rule (`retiredTypesOf`): 切替中 and 済み retire the old type, 戻した the new types, a later run decides;
+ * - the rule (`typeRetirementsOf`): 切替中 closes the old type (`retired`) and the new types (`moving`), 済み keeps
+ *   the old one closed and opens the new ones, 戻した opens the old one and closes the new ones (`withdrawn`); a
+ *   later run decides;
  * - from 切替中 on, nothing changes a record of the old type — a person's or the AI's create, an action, an
  *   undo, a record link, 部署に出す / 招待する / 見る人を減らす (409 `TYPE_RETIRED`), the screen is offered nothing
  *   (`whoMay` null), no AI step may claim it, and the import writer writes nothing (`type-retired`);
- * - it stays readable (detail, query) and the types' answer tells the app which types are retired;
- * - no notice about a record of a retired type is written;
- * - another type and another company are untouched; 戻した makes the old type writable and the new one view only.
+ * - while switching the new types take nothing either (409 `TYPE_MIGRATING`), and after done they open;
+ * - it stays readable (detail, query) and the types' answer tells the app which types are closed and why;
+ * - no notice about such a record is written, and a nudge is refused in the migration's words;
+ * - another type and another company are untouched; 戻した makes the old type writable and the new one view only
+ *   (`TYPE_MIGRATION_WITHDRAWN`).
  */
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import Database from 'better-sqlite3'
@@ -21,7 +25,7 @@ import { createExternalRecordWriter } from '../../src/services/record-engine'
 import { createTypeRetirement } from '../../src/services/type-retirement'
 import type { Member } from '../../src/services/access'
 import { canonicalTypeJson, parseTypeFile } from '../../../shared/core/record-types'
-import { retiredTypesOf, type TypeMigrationRunShape } from '../../../shared/core/type-retirement'
+import { typeRetirementsOf, type TypeMigrationRunShape } from '../../../shared/core/type-retirement'
 
 vi.mock('../../src/lib/auth', () => ({
   getUserFromRequest: vi.fn().mockResolvedValue(null),
@@ -88,15 +92,15 @@ beforeEach(async () => {
   company('b')
 })
 
-describe('which types a migration keeps 「見るだけ」 (retiredTypesOf)', () => {
-  it('切替中 and 済み retire the old type, 戻した the new ones; a later run decides', () => {
-    expect(retiredTypesOf([])).toEqual([])
-    expect(retiredTypesOf([run('switching')])).toEqual(['edu_student'])
-    expect(retiredTypesOf([run('done')])).toEqual(['edu_student'])
-    expect(retiredTypesOf([run('rolled_back')])).toEqual(['edu_person'])
+describe('which types a migration keeps 「見るだけ」, and why (typeRetirementsOf)', () => {
+  it('切替中 closes old and new, 済み only the old, 戻した only the new; a later run decides', () => {
+    expect(typeRetirementsOf([])).toEqual({})
+    expect(typeRetirementsOf([run('switching')])).toEqual({ edu_person: 'moving', edu_student: 'retired' })
+    expect(typeRetirementsOf([run('done')])).toEqual({ edu_student: 'retired' })
+    expect(typeRetirementsOf([run('rolled_back')])).toEqual({ edu_person: 'withdrawn' })
     // Rolled back, then run again: the later one decides, whatever order the runs come in.
-    expect(retiredTypesOf([run('switching', '2026-12-13T00:00:00.000Z'), run('rolled_back')])).toEqual(['edu_student'])
-    expect(retiredTypesOf([run('done'), run('rolled_back', '2026-12-13T00:00:00.000Z')])).toEqual(['edu_person'])
+    expect(typeRetirementsOf([run('done', '2026-12-13T00:00:00.000Z'), run('rolled_back')])).toEqual({ edu_student: 'retired' })
+    expect(typeRetirementsOf([run('done'), run('rolled_back', '2026-12-13T00:00:00.000Z')])).toEqual({ edu_person: 'withdrawn' })
   })
 })
 
@@ -123,8 +127,7 @@ describe('a retired type takes no change from 切替中 on, and stays readable',
     expect(ok(await services.records.get(m('u-alice'), s.id)).record.state).toBe('paused')
     expect(ok(services.records.query(m('u-bob'), { type: 'edu_student' })).total).toBe(2)
     expect(conn.prepare("SELECT COUNT(*) AS n FROM record_ledger WHERE company_id = 'a' AND record_id = ?").get(active)).toEqual({ n: 1 })
-    // The new type and the core's are untouched; so is another company.
-    ok(services.recordEngine.create(m('u-alice'), HUMAN, { type: 'edu_person', title: '佐藤', folder: '営業部' }))
+    // The core's types are untouched; so is another company.
     ok(services.recordEngine.create(m('u-alice'), HUMAN, { type: 'task', title: '面談' }))
     ok(await services.recordEngine.act(m('u-alice', 'b'), HUMAN, student({}, 'b').id, 'pause', { expectedVersion: 1 }))
   })
@@ -141,20 +144,32 @@ describe('a retired type takes no change from 切替中 on, and stays readable',
     ok(services.recordEngine.share(m('u-alice'), HUMAN, own.id, { folder: '営業部', expectedVersion: 1 }))
   })
 
-  it('戻した: the old type is writable again and the new type is 「見るだけ」', async () => {
-    const s = student()
-    const person = ok(services.recordEngine.create(m('u-alice'), HUMAN, { type: 'edu_person', title: '田中', folder: '営業部' })).record
+  it('while switching the new types take nothing from people or the AI either; once done they open', () => {
+    const person = { type: 'edu_person', title: '田中', folder: '営業部' }
     runs.a = [run('switching')]
-    runs.a = [run('rolled_back')]
-    ok(await services.recordEngine.act(m('u-alice'), HUMAN, s.id, 'pause', { expectedVersion: 1 }))
-    expect(code(services.recordEngine.create(m('u-alice'), HUMAN, { type: 'edu_person', title: '佐藤', folder: '営業部' }))).toBe('TYPE_RETIRED')
-    expect(ok(await services.records.get(m('u-alice'), person.id)).record.title).toBe('田中')
+    const refused = services.recordEngine.create(m('u-alice'), HUMAN, person)
+    expect(code(refused)).toBe('TYPE_MIGRATING')
+    expect((refused.body as { error: string }).error).toContain('いま新しい形に移している途中です')
+    expect(code(services.recordEngine.createByAi(m('u-alice'), AI, person))).toBe('TYPE_MIGRATING')
+    runs.a = [run('done')]
+    ok(services.recordEngine.create(m('u-alice'), HUMAN, person))
   })
 
-  it('GET /records/types tells the app which types are retired (none: no key)', () => {
+  it('戻した: the old type is writable again and the new type is 「見るだけ」 in its own words', async () => {
+    const s = student()
+    runs.a = [run('done')]
+    const person = ok(services.recordEngine.create(m('u-alice'), HUMAN, { type: 'edu_person', title: '田中', folder: '営業部' })).record
+    runs.a = [run('rolled_back')]
+    ok(await services.recordEngine.act(m('u-alice'), HUMAN, s.id, 'pause', { expectedVersion: 1 }))
+    expect(code(services.recordEngine.create(m('u-alice'), HUMAN, { type: 'edu_person', title: '佐藤', folder: '営業部' }))).toBe('TYPE_MIGRATION_WITHDRAWN')
+    expect(ok(await services.records.get(m('u-alice'), person.id)).record.title).toBe('田中')
+    expect(ok(services.records.types(m('u-bob'))).retiredTypes).toEqual({ edu_person: 'withdrawn' })
+  })
+
+  it('GET /records/types tells the app which types are closed and why (none: no key)', () => {
     expect(ok(services.records.types(m('u-bob')))).not.toHaveProperty('retiredTypes')
     runs.a = [run('switching')]
-    expect(ok(services.records.types(m('u-bob'))).retiredTypes).toEqual(['edu_student'])
+    expect(ok(services.records.types(m('u-bob'))).retiredTypes).toEqual({ edu_person: 'moving', edu_student: 'retired' })
     expect(ok(services.records.types(m('u-bob', 'b')))).not.toHaveProperty('retiredTypes')
   })
 
@@ -173,6 +188,13 @@ describe('a retired type takes no change from 切替中 on, and stays readable',
     services.notifications.recordChange('a', ['u-bob'], { ...change, entry: { ...change.entry, version: 3 } })
     expect(notices()).toBe(told)
   })
+
+  it('a nudge about such a record is refused in the migration\'s words, not the feature\'s', () => {
+    const s = student({ fields: { assignee: 'u-bob' } })
+    runs.a = [run('done')]
+    const r = services.notifications.nudge(m('u-alice'), { recordId: s.id, to: 'u-bob' })
+    expect(r).toMatchObject({ ok: false, body: { code: 'TYPE_RETIRED', error: '新しい形に移したので、この記録は見るだけです' } })
+  })
 })
 
 describe('the import writer (a connector plugin\'s results)', () => {
@@ -183,7 +205,7 @@ describe('the import writer (a connector plugin\'s results)', () => {
       companyData: source, transactions: sqliteTransactions(conn), clock: { now: () => TS, nowMs: () => Date.parse(TS) },
       ids: { newId: () => crypto.randomUUID(), newToken: () => crypto.randomUUID().replace(/-/g, '') },
       isMember: (_c, u) => PEOPLE.includes(u), roleOf: () => 'member', notify: () => {},
-      typeRetired: (co, type) => retirement.isRetired(co, type),
+      typeRetirement: (co, type) => retirement.reasonOf(co, type),
     })
     const input = {
       recordId: null, type: 'edu_student', folder: '営業部', audience: null, title: '外の田中', fields: { email: 'x@example.com' }, links: {},

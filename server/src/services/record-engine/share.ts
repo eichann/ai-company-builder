@@ -52,12 +52,12 @@ export function sharing(ctx: EngineContext) {
 
   /**
    * The record as the member reads it, for a change of who sees it (share, invite, remove): one of a type a migration
-   * retired (records.md "Retired types") is refused, nothing written. (A feature that is off leaves these as they were.)
+   * keeps 「見るだけ」 (records.md "Retired types") is refused, nothing written. (A feature that is off leaves these as they were.)
    */
   function changeable(member: Member, recordId: string) {
     const found = readable(member, recordId)
     if (!found.ok) return found
-    return featureOffRefusal({ typeRetired: deps.typeRetired }, member.companyId, found.row.type) ?? found
+    return featureOffRefusal({ typeRetirement: deps.typeRetirement }, member.companyId, found.row.type) ?? found
   }
 
   /** The body's object, `expectedVersion` and `note`, or the refusal. */

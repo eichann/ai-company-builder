@@ -187,31 +187,40 @@ missing or not a boolean is its default —, `TYPE_FEATURE`, `FEATURE_TOOLS`, `F
 
 A type migration (受講生（旧） → 人物・受講契約・在籍) keeps the old type and its records, **「見るだけ」**: readable
 everywhere as before, written by nobody — no person, AI, import, plugin or tool — **from 切替中 on**, not only once
-done. Kept apart from 「使う機能」: another reason, other words, and a migration never touches a feature switch.
+done. Kept apart from 「使う機能」: another reason, other words, and a migration never touches a feature switch. Owner
+direction: **fully reversible until the new records are changed** — so while a run is switching its new types are
+closed too (only the migration's own writer writes them), and a rollback never loses a person's edit.
 
-- **One rule, one answer.** Which types are retired: `shared/core/type-retirement.ts` `retiredTypesOf(runs)` — 切替中
-  (`switching`) and 済み (`done`) retire the run's old type, 戻した (`rolled_back`) its new types; a later run (by
-  `startedAt`) decides. The server's answer per company: `services/type-retirement.ts` `createTypeRetirement({ runsOf })`
-  → `isRetired(companyId, type)` / `retiredTypes(companyId)`, read on every ask (no cache). Everything else asks it
-  through composition.ts; the migration writer (stage C ④) asks it too before writing. The runs come from stage C ④'s
-  run table; until it exists `ServiceOptions.typeMigrationRuns` gives none (tests hand runs in).
+- **One rule, one answer.** Which types are closed, and why: `shared/core/type-retirement.ts` `typeRetirementsOf(runs)`
+  → `{ type: reason }` — 切替中 (`switching`): the old type `retired`, the new types `moving`; 済み (`done`): the old
+  type `retired`, the new ones open; 戻した (`rolled_back`): the old type open again, the new ones `withdrawn`. A later
+  run (by `startedAt`) decides. The words of each reason (card note and detail, the refusal's code and error, a
+  nudge's refusal) are `TYPE_RETIREMENT_WORDS` there. The server's answer per company: `services/type-retirement.ts`
+  `createTypeRetirement({ runsOf })` → `reasonOf(companyId, type)` / `retirements(companyId)`, read on every ask (no
+  cache). Everything else asks it through composition.ts; the migration writer (stage C ④) bypasses the engine and
+  writes only the new types while they are `moving`, never an old record. The runs come from stage C ④'s run table;
+  until it exists `ServiceOptions.typeMigrationRuns` gives none (tests hand runs in).
 - **Where it stops writes** — composition's `typeOff` folds it in, so every path that already asked 「見るだけ」 asks it:
   the engine's create (person and AI), actions, undo, file and record links, 非公開にする (`featureOffRefusal`, which
-  answers 409 **`TYPE_RETIRED`** — 「この種類の記録は新しい形に移しました…」 — for a retired type, `FEATURE_OFF` otherwise:
-  `RecordEngineDeps.typeRetired` picks the words), `whoMay` (null), the service writer (`feature-off`), 「あなたの番」 /
-  「AI の番」 / `aiTurnOf` (no run claimed), 気づき, 決めること, the inbox's reads. Added for retired types only (a feature
-  that is off leaves them as they were): 部署に出す / 招待する / 見る人を減らす (`share.ts` `changeable`: 409
-  `TYPE_RETIRED`) and the import writer (`external-writer.ts`: `type-retired`, nothing written — a plugin's type once
-  migrations reach them). Notices: none about a record of a retired type (`noticeOff`). Not covered: a company's
-  `storage: file` record files (the index), so a first migration moves `storage: server` types only.
-- **The app**: `GET /records/types` (session and the AI's token) adds `retiredTypes: string[]` when any (additive; an
-  older app ignores it and the server still refuses). The app reads it with `retiredTypesFrom` and asks
-  `recordTypeViewOnly(type, features, retired)`: the record card (`featureOff` + `retired`, band
-  「新しい形に移しました」 / 「これまでの記録として見られます。ここからは何も変えられません。」), the AI's action tools and
-  creates (`actionToolSpecs`), 片づける案 (`settle-proposal-tool.ts`).
+  answers 409 with the reason's code — **`TYPE_RETIRED`** 「この種類の記録は新しい形に移しました…」, **`TYPE_MIGRATING`**
+  「いま新しい形に移している途中です…」, **`TYPE_MIGRATION_WITHDRAWN`** 「新しい形に移すのを取りやめたため…」 —, `FEATURE_OFF`
+  otherwise: `RecordEngineDeps.typeRetirement` picks the words), `whoMay` (null), the service writer (`feature-off`),
+  「あなたの番」 / 「AI の番」 / `aiTurnOf` (no run claimed), 気づき, 決めること, the inbox's reads. Added for these types
+  only (a feature that is off leaves them as they were): 部署に出す / 招待する / 見る人を減らす (`share.ts` `changeable`)
+  and the import writer (`external-writer.ts`: `type-retired`, nothing written). Notices: none about such a record
+  (`noticeOff`); a nudge is refused with the reason's nudge words (「新しい形に移したので、この記録は見るだけです」),
+  not the feature's (`NotificationDeps.typeRetirement`). Not covered: a company's `storage: file` record files (the
+  index), so a first migration moves `storage: server` types only.
+- **The app**: `GET /records/types` (session and the AI's token) adds `retiredTypes: { type: reason }` when any
+  (additive; an older app ignores it and the server still refuses). The app reads it with `typeRetirementsFrom`
+  (unknown reasons dropped) and asks `recordTypeViewOnly(type, features, retirements)`: the record card (`featureOff` +
+  `retired: reason`, the band in that reason's words — after a rollback 「移すのを取りやめました」, never
+  「新しい形に移しました」), the AI's action tools and creates (`actionToolSpecs`), 片づける案 (`settle-proposal-tool.ts`).
 - Tests: `server/tests/integration/type-retirement.test.ts` (the rule, every path above through createServices,
-  readable, the types' answer, notices, the import writer, 戻した), `client/tests/retired-types.test.ts`,
-  `tests/ui/record-card.spec.ts` 「a record of a retired type」 — each guard mutation-checked.
+  switching closes the new types and done opens them, readable, the types' answer, notices and nudges, the import
+  writer, 戻した), `server/tests/integration/plugin-import.test.ts` (an import through composition.ts writes nothing to
+  such a type), `client/tests/retired-types.test.ts` (card, tools, 片づける案), `tests/ui/record-card.spec.ts`
+  「a record of a retired type」 / 「a new type after a rollback」 — each guard mutation-checked.
 
 ## Type definitions (`shared/core/record-types.ts`)
 

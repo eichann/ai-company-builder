@@ -1,6 +1,6 @@
 // Over ~300 lines on purpose: the card's presses and a 案件's やること shown beside it share the card's read and reload.
 import { FEATURE_OFF_DETAIL, FEATURE_OFF_NOTE } from '../../../../../shared/core/features'
-import { TYPE_RETIRED_DETAIL, TYPE_RETIRED_NOTE } from '../../../../../shared/core/type-retirement'
+import { TYPE_RETIREMENT_WORDS, type TypeRetirementReason } from '../../../../../shared/core/type-retirement'
 import { useState, type ReactNode } from 'react'
 import { CircleNotch } from '@phosphor-icons/react'
 import type { MakePrivateOffer, RecordCardView, RecordViewSummary, RemovableLink } from '../../../../shared/record-views'
@@ -407,7 +407,7 @@ function CardBody({ card, rootPath, incoming, renderMeeting, onReload, sections,
   return (
     <RecordPage testId="record-card" kind={record.thing} name={record.typeLabel} title={record.title} chips={chips} from={from} actions={actions || shareOwn || ask ? <>{actions}{shareOwn}{ask}</> : null}
       seenBy={seenByOwn ?? (card.viewers ? <SeenBy who={detail?.kind === 'meeting' ? meetingSeenWords(detail.attendees.length, card.viewers) : card.viewers.text} /> : record.personal ? <SeenBy who={ONLY_YOU} /> : null)}
-      top={card.featureOff || ai ? <>{card.featureOff && <FeatureOffBand retired={card.retired === true} />}{ai && <AiBand ai={ai} onShowHistory={() => setHistoryOpen(true)} />}</> : null}
+      top={card.featureOff || ai ? <>{card.featureOff && <FeatureOffBand retired={card.retired ?? null} />}{ai && <AiBand ai={ai} onShowHistory={() => setHistoryOpen(true)} />}</> : null}
       bottomLast={detail?.kind === 'meeting'}
       bottom={<><HistoryFold lines={card.history} open={historyOpen} onToggle={setHistoryOpen} /><FieldsFold fields={card.fields} /></>}
       links={<LinkedColumn rows={rows} notice={notes} drop={drop} extras={[...(driveExtra ? [driveExtra] : []), ...(consult.extra ? [consult.extra] : [])]} first={record.thing === 'bundle' ? 'task' : undefined} />}>
@@ -419,12 +419,13 @@ function CardBody({ card, rootPath, incoming, renderMeeting, onReload, sections,
   )
 }
 
-/** 「見るだけ」: a feature that is off, or a type a migration retired (records.md "Retired types"), each in its own words. */
-function FeatureOffBand({ retired }: { retired: boolean }) {
+/** 「見るだけ」: a feature that is off, or a type a migration keeps so (records.md "Retired types"), each in its own words. */
+function FeatureOffBand({ retired }: { retired: TypeRetirementReason | null }) {
+  const words = retired ? TYPE_RETIREMENT_WORDS[retired] : { note: FEATURE_OFF_NOTE, detail: FEATURE_OFF_DETAIL }
   return (
     <p data-testid="feature-off" role="note" className="mb-3 rounded-md bg-gray-100 px-3 py-2 text-small leading-relaxed text-gray-700 dark:bg-zinc-800 dark:text-zinc-300">
-      <span className="font-medium">{retired ? TYPE_RETIRED_NOTE : FEATURE_OFF_NOTE}</span>
-      <span className="block text-small text-gray-500 dark:text-zinc-400">{retired ? TYPE_RETIRED_DETAIL : FEATURE_OFF_DETAIL}</span>
+      <span className="font-medium">{words.note}</span>
+      <span className="block text-small text-gray-500 dark:text-zinc-400">{words.detail}</span>
     </p>
   )
 }

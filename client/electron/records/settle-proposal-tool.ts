@@ -5,7 +5,7 @@
 // General: it names no special conversation — `records/tools.ts` offers it from the turn's tools.
 import { z } from 'zod'
 import type { CompanyFeatures } from '../../../shared/core/features'
-import { recordTypeViewOnly } from '../../../shared/core/type-retirement'
+import { recordTypeViewOnly, type TypeRetirements } from '../../../shared/core/type-retirement'
 import { RECORD_ID_RE } from '../../../shared/core/records'
 import { aiOnRequestField, type TypeDefinition } from '../../../shared/core/record-types'
 import { ASKED_AFTER_RENEWAL } from '../../shared/record-tools-missing'
@@ -39,8 +39,8 @@ export interface SettleProposalContext {
   signal?: AbortSignal
   types: readonly TypeDefinition[]
   features: CompanyFeatures
-  /** The types a migration retired (the types' answer; none from an older server): 「見るだけ」 like a feature that is off. */
-  retired: readonly string[]
+  /** The types a migration keeps 「見るだけ」 (the types' answer; none from an older server), like a feature that is off. */
+  retired: TypeRetirements
   companyId: string
   conversationId: string | null
   /** The member the turn is for: only records where they hold the action's `ai_on_request` field go on the card. */

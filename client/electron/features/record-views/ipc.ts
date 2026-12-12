@@ -16,7 +16,7 @@
 // The server answers only what the member may read (counts included); nothing is added here.
 
 import { featuresFrom, type CompanyFeatures } from '../../../../shared/core/features'
-import { recordTypeViewOnly, retiredTypesFrom, typeIsRetired } from '../../../../shared/core/type-retirement'
+import { recordTypeViewOnly, retirementOf, typeRetirementsFrom, type TypeRetirements } from '../../../../shared/core/type-retirement'
 import type { TypeDefinition } from '../../../../shared/core/record-types'
 import type { LedgerEntry } from '../../../../shared/core/record-ledger'
 import { fileLinkPath, RECORD_ID_RE } from '../../../../shared/core/records'
@@ -93,15 +93,15 @@ export function createRecordViewsApi(deps: RecordViewsDeps) {
   })
 
   /**
-   * The type definitions in force, the company's 「使う機能」 and the types a migration retired (records.md "Retired
-   * types"); an older server sends neither = everything on, nothing retired.
+   * The type definitions in force, the company's 「使う機能」 and the types a migration keeps 「見るだけ」, with why
+   * (records.md "Retired types"); an older server sends neither = everything on, nothing closed.
    */
-  async function typesAnswer(companyId: string): Promise<{ defs: Map<string, TypeDefinition>; features: CompanyFeatures; retired: string[] }> {
+  async function typesAnswer(companyId: string): Promise<{ defs: Map<string, TypeDefinition>; features: CompanyFeatures; retired: TypeRetirements }> {
     const a = await call(companyId, 'GET', '/records/types')
     const data = a?.status === 200 ? (a.json?.data as { types?: RecordTypeView[]; features?: unknown; retiredTypes?: unknown } | undefined) : undefined
     return {
       defs: new Map((data?.types ?? []).map(t => [t.definition.name, t.definition])),
-      features: featuresFrom(data?.features), retired: retiredTypesFrom(data?.retiredTypes),
+      features: featuresFrom(data?.features), retired: typeRetirementsFrom(data?.retiredTypes),
     }
   }
   /**
@@ -279,6 +279,7 @@ export function createRecordViewsApi(deps: RecordViewsDeps) {
       const isBundle = def?.implements.includes('bundle') ?? false
       // 「見るだけ」: its feature off, or its type retired by a migration — nothing to press (the server refuses any change).
       const viewOnly = recordTypeViewOnly(detail.record.type, features, retired)
+      const retirement = retirementOf(detail.record.type, retired)
       // ［Google Drive のファイルをつなぐ］ on a 案件・プロジェクト whose type has exactly one file link (the server takes
       // it without a link name), its feature on (owner decision 2026-11-13).
       const driveLink = isBundle && !viewOnly && Object.values(def?.links ?? {}).filter(l => l.target === 'file').length === 1
@@ -305,9 +306,9 @@ export function createRecordViewsApi(deps: RecordViewsDeps) {
         success: true,
         card: {
           record: summaryView(detail.record, def),
-          // 「見るだけ」 (the card offers nothing to press); a retired type says so in its own words.
+          // 「見るだけ」 (the card offers nothing to press); a migration's says why in its own words.
           ...(viewOnly ? { featureOff: true as const } : {}),
-          ...(typeIsRetired(detail.record.type, retired) ? { retired: true as const } : {}),
+          ...(retirement ? { retired: retirement } : {}),
           version: detail.record.version,
           ...(view ? { detail: view } : {}),
           fields: cardFields(rest, def, members),
