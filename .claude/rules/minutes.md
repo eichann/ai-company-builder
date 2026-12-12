@@ -790,8 +790,8 @@ Records off → 404 `RECORDS_DISABLED`. The AI's emergency stop ends record toke
   (`meetingRecordsShown`). Records come from the task list's answer (`available`, read again on every change), because
   the arrivals keep their last good answer through a failed read and would keep the list after records were turned off
   (Codex review). Tests: `src/features/minutes/model.test.ts` (order, once, words, when shown),
-  `tests/ui/meeting-records.spec.ts` (`skill-layout-ui.html?frame=destinations&meetings=1|none`, `features=meetingsoff`,
-  `records=off` turned off after a read; the classic frame without it) — each checked by mutation.
+  `tests/ui/meeting-records.spec.ts` (`skill-layout-ui.html?meetings=1|none`, `features=meetingsoff`,
+  `records=off` turned off after a read) — each checked by mutation.
 - **Checking** (`client/electron/features/minutes/checker.ts`, main; the session stays there):
   the renderer names the company it works in (`minutes:watch`, from `useMinutesNotices` in
   `useMinutesSlots`, which `AppShell` mounts; the subscription's end sends `null`); main then checks at once, every 10 minutes

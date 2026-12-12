@@ -13,7 +13,7 @@ const TOGGLE = 'p-2 rounded-control text-text-muted hover:bg-surface-sunken hove
 
 /**
  * The title bar's layout buttons: show / hide the left column and the consultation. 「画面をいつもの形に戻す」
- * is in the member's menu (TitleBar, owner 2026-11-26); the bottom panel's button is the title bar's ［受け箱］ (I2).
+ * is in the member's menu (TitleBar, owner 2026-11-26).
  */
 export function LayoutControls({ leftShown, chatShown, onToggleLeft, onToggleChat, fixed = false }: Props) {
   return (

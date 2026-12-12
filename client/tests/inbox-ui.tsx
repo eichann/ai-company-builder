@@ -1,6 +1,6 @@
 /* eslint-disable react-refresh/only-export-components -- standalone preview page entry, never hot-reloaded as a module */
-// Preview page for the inbox (受け箱, features/inbox; あなた待ち and 新着 since 2026-11-26): the real slot hook, list and card dialog in the
-// real bottom panel frame, over a fake main process that keeps the read state like the server does (the
+// Preview page for the inbox (受け箱, features/inbox; あなた待ち and 新着 since 2026-11-26): the real slot hook, list and card dialog,
+// the list beside its card, over a fake main process that keeps the read state like the server does (the
 // read answer comes back through `notifications:changed`). The approval card is the real one (it reads
 // the request through `getApproval`). What was opened shows in `#opened`, the ids marked read in
 // `#read`, an approval or a send that reached main in `#acted` (a row must never get there by itself).
@@ -24,7 +24,6 @@ import '../src/i18n'
 import '../src/index.css'
 import { useNotices } from '../src/features/notifications/hooks/useNotices'
 import { useInboxSlot } from '../src/features/inbox/hooks/useInboxSlot'
-import { BottomPanel } from '../src/features/workspace/components/BottomPanel'
 import { ApprovalCard } from '../src/features/chat/components/ApprovalCard'
 import { PreparedMailCard } from '../src/features/chat/components/PreparedMailCard'
 import { ContactMessage } from '../src/features/threads/components/ContactMessage'
@@ -273,6 +272,7 @@ function undoOnServer(input: ContactUndoRequest): ContactUndoAnswer {
 
 function Preview() {
   const [opened, setOpened] = useState('')
+  const [cardOpen, setCardOpen] = useState(false)
   const [read, setRead] = useState('')
   const [acted, setActed] = useState('')
   const [planReads, setPlanReads] = useState(0)
@@ -371,7 +371,10 @@ function Preview() {
   useKeybindings()
   const notices = useNotices('co-preview')
   const inbox = useInboxSlot({
-    companyId: 'co-preview', notices, open: true, onToggle: () => setOpened('toggled'),
+    companyId: 'co-preview', notices,
+    // The inbox as the destination frame draws it, the list beside the card (the frame puts the card in the middle's tab).
+    destinations: { selectedId: 'inbox', listShown: true, select: id => setOpened(`select ${id}`),
+      cardTab: { open: cardOpen, shown: cardOpen, show: () => setCardOpen(true), close: () => setCardOpen(false) } },
     // The manual's fixed clock (2026-11-20) is before the inbox's first day: its notices count as 新着 here.
     newsSince: '2026-01-01T00:00:00.000Z',
     onOpenRecord: id => setOpened(`record ${id}`), onOpenTasks: () => setOpened('task list'), onOpenJobs: () => setOpened('jobs'),
@@ -398,7 +401,12 @@ function Preview() {
       <pre id="state-reads">{stateReads}</pre>
       <pre id="refreshes">{refreshes}</pre>
       {params.get('chatcard') === '1' && <section aria-label="相談のカード"><BrowserPlanCard companyId="co-preview" planId={DRAFT} /></section>}
-      <div className="mt-auto h-[480px]" style={params.get('narrow') === '1' ? { width: 360 } : undefined}>{inbox && <BottomPanel content={inbox} onClose={() => setOpened('closed')} />}</div>
+      <div className="mt-auto flex h-[480px] min-h-0" style={params.get('narrow') === '1' ? { width: 360 } : undefined}>
+        {inbox && <>
+          <div className={`flex min-h-0 min-w-0 flex-col ${inbox.content ? 'w-2/5 flex-shrink-0 border-r border-[color:var(--color-border)]' : 'flex-1'}`}>{inbox.list}</div>
+          {inbox.content}
+        </>}
+      </div>
       {inbox?.dialog}
     </main>
   )

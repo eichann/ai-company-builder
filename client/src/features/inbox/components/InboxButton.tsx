@@ -39,8 +39,8 @@ interface Props extends Counts {
 }
 
 /**
- * The title bar's ［受け箱］: the tray icon and the two counts — no word, no solid pill. Pressing it opens or closes the
- * bottom panel (⌘J); in the destination frame it chooses the 受け箱 place.
+ * The title bar's ［受け箱］: the tray icon and the two counts — no word, no solid pill. Pressing it chooses the 受け箱 place
+ * (⌘J).
  */
 export function InboxButton({ news, waiting, open, onToggle, decide }: Props) {
   const name = decide === undefined ? inboxButtonName(news, waiting) : decideButtonName(decide)

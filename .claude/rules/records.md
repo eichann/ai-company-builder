@@ -1563,8 +1563,9 @@ folder the creator's own department ("A task and its 案件・プロジェクト
 - **A department asked for** — `personal: false` (「部署のやることにして」), the member assigned → `folder` = the one the
   AI named, else the app's
   `defaultFolder` (the department on screen when the message was sent: `chat-server.ts` passes
-  `activeDepartment.folder` to the record tools, which add it to the body; the 全社 tab of a consultation
-  sends `defaultPlace: 'company'` = the whole company, "全社 is a choice" below); the member assigned. The default
+  `activeDepartment.folder` to the record tools, which add it to the body), else the member's own department (所属,
+  the first when several: `defaultBundleFolder`; not for a business plugin's type), else refused ("The AI never makes
+  it company-wide" below; an app's `defaultPlace: 'company'` is not used); the member assigned. The default
   folder is checked like any `folder` (`placeFolder`: a private one is refused, `FOLDER_NOT_PLACEABLE` — never placed
   company-wide instead).
 - A request made with an origin link to a message (a task's `interaction`) always gets a `due`: the
@@ -1593,17 +1594,15 @@ never means company-wide**. Storage is unchanged in this step: `folder = NULL` w
 still reads as the whole company (`record-access.ts`; ≈20 places compare `folder === null`), so an older
 server build reads every new row the same way. What changes is what a **create** may leave unsaid.
 
-- **The marker**: `place: 'company'` on `POST /records/item` and the AI's `records_create` = the whole
+- **The marker**: `place: 'company'` on `POST /records/item` (a person's) and the AI's `records_create` = the whole
   company, said on purpose. Only that word (else 400 `BAD_PLACE`); never with `folder`, `personal: true` or
   `members` (400 `PLACE_CONFLICT`); with a members-only meeting it is refused like a folder
   (`MEMBERS_WITH_PLACE`), with a まとまり it must be within it (`WIDER_THAN_BUNDLE`). The create body is not
   strict, so an older server ignores the key: a person's 全社 means the same there; the AI's `place` is sent with
   `personal: false` and without the screen's hints, so an older server places a request company-wide too (a new
-  まとまり there still goes to the member's department — narrower, never wider). The AI path's screen hint is
-  `defaultPlace: 'company'` (the 全社 tab of a consultation the member is in: `chat-server.ts`
-  `companyScreen` — never with a department on screen, never in an unattended run or a step), used only
-  where `defaultFolder` would have been (`aiPlacement`: a request for someone else / `personal: false`; a new
-  まとまり of a member who belongs to no department).
+  まとまり there still goes to the member's department — narrower, never wider). Since 2026-12-11 the AI's own
+  `place: 'company'` is refused, and the hint released apps send (`defaultPlace: 'company'`, the 全社 tab of a
+  consultation: `chat-server.ts` `companyScreen`) is dropped (next section).
 - **"Nothing given"** = no folder, not owner-only, no list, no `place`, and nothing inherited (a まとまり's
   place, a members-only meeting's list, or — new — **the place of a meeting that is not members-only**: a
   task made from a meeting made before members-only meetings (11/4) takes that meeting's folder as stored (the
@@ -1616,9 +1615,7 @@ server build reads every new row the same way. What changes is what a **create**
   - **the AI** (`createByAi`), when the type may be owner-only (not a business plugin's), `personal` is not
     `false` and no person field names anyone but the member → **owner-only (本人だけ)**, the answer's `placed`
     says so and `tellMember` tells the member (owner decision 2026-11-23). Otherwise (a plugin's type, a meeting's
-    output for someone else, `personal: false`) → as before, the whole company, **until the gate** (a released app's tool
-    cannot say `place`, and sends `defaultFolder` on a department tab, so the screen hint cannot tell old from new);
-    then 400 `PLACE_REQUIRED` (`AI_PLACE_REQUIRED`: name a `folder` or `place: "company"`, or ask the member).
+    output for someone else, `personal: false`) → 400 `PLACE_REQUIRED`, whatever the gate: the next section.
   - **a person**: the whole company, as every released app means it (its 全社 sends nothing), **until the
     gate**; then 400 `PLACE_REQUIRED` 「見せる範囲が決まっていません。部署を選ぶか、会社全体にするかを選んでください。」,
     nothing written.
@@ -1647,11 +1644,35 @@ server build reads every new row the same way. What changes is what a **create**
 - Tests: `server/tests/unit/record-company-place.test.ts` (the marker and its refusals, a person before / after
   the gate, inheritance not being "nothing given", a department meeting's task, an owner-only meeting's, the
   service writer and a copied empty folder), `record-ai-placement.test.ts` (the AI's owner-only default for any kind, a plugin's type
-  refused, `place` / `defaultPlace`, a released app's 全社 tab before / after the gate, no name in the refusal),
+  refused, `place` / `defaultPlace`, a released app's 全社 tab, no name in the refusal),
   `server/tests/integration/company-place-gate.test.ts` (the gate through the routes and the composition:
   cutoff unset, older / unknown / inactive members, the AI), `plugins.test.ts` (unit and integration: a mapping
   without `visible_to_folder`), `plugin-mapping-check.test.ts`, `client/tests/tasks-list.test.ts`, `bundle-create.test.ts`,
   `records-tools.test.ts`, `company-screen-place.test.ts` — each guard mutation-checked.
+
+### The AI never makes it company-wide (owner decision 2026-12-11)
+
+The app's department tabs go away, and an app with no department on screen tells the server 全社 — so the server alone
+decides: **what the member's AI creates is never read by the whole company unless a person pressed for it.**
+
+- **One check**, on the place the record ends up in (`create.ts`, actor `ai` — from the record token, never from the
+  body), after every default, hint and inheritance: `aiMayPlace` (`shared/core/bundle-place.ts`). Company-wide = no
+  folder, not owner-only, no list (an audience does not count: it may be taken off later). It covers `place: "company"`,
+  `defaultPlace`, nothing said, every type, whatever the gate, also an unattended run.
+- **The exceptions**, where a person already chose the whole company: a record made for a parent it follows
+  (`place_follows`: a task's 案件), or else for a meeting made before members-only meetings, that **is** company-wide stays
+  with it (any other link is none); and a business plugin's record when an owner / admin set that plugin's 「見られる人」 to
+  the whole company (owner decision 2026-12-12; `plugins.md` "Who sees its records": the engine's `typeAudience`, read for
+  this write). An audience of departments, groups or people, or none chosen, is refused as above.
+- **The answer**: 400 `PLACE_REQUIRED` (the code released apps' tools explain: ask the member), nothing written, in words
+  the AI passes on — which department, or (not for a business plugin's type) the member alone
+  (`AI_PLACE_REQUIRED` / `AI_PLUGIN_PLACE_REQUIRED`). To show it to everyone the member uses 「部署・全社に出す」 on their
+  own record.
+- What is placed elsewhere instead, always told by `placed`: 「部署のやることにして」 with no department → the member's own
+  (above); a new まとまり of a member with no department → owner-only ("nothing given" above).
+- A person's create (session) and what services write by a company's own setting (a plugin's mapping, a job's report) are untouched.
+- Tests (mutation-checked): `server/tests/unit/record-ai-placement.test.ts`, `record-bundle-place.test.ts` (`aiMayPlace`),
+  `record-place-follows.test.ts`, `server/tests/integration/company-place-gate.test.ts` (through the routes).
 
 ### Who can see it (見られる人, plan「新しい画面のデモ」K サーバー乙 ②, owner decision 2026-11-02)
 
@@ -1755,15 +1776,13 @@ Words on screen: 見える範囲 / 見られる人, never 置き場所.
   set would be a new rule, left to the owner. The same holds for every type that follows a parent (a
   members-only list inherited from a 番組 with a group on it).
 - **The AI making a business plugin's follower without its parent** (step 2b, open owner decision; the
-  safe side): such a type cannot be owner-only, so `aiPlacement` uses the screen's place — the department
-  on screen (`defaultFolder`), or the 全社 tab (`defaultPlace: 'company'`) — and with neither `create`
-  answers 400 `PLACE_REQUIRED` (`AI_PLACE_REQUIRED`) whatever the gate says, never the whole company by
-  default. With its parent given it takes the parent's place. A person's create and other types are as in
+  safe side): such a type cannot be owner-only, so `aiPlacement` uses the department on screen
+  (`defaultFolder`), and without one `create` answers 400 `PLACE_REQUIRED` ("The AI never makes it company-wide"). With its parent given it takes the parent's place. A person's create and other types are as in
   "全社 is a choice".
 - **The department a new まとまり belongs to** (`defaultBundleFolder`, `shared/core/bundle-place.ts`, one
   copy for the server and the app): the creator's own department (所属) — the one on screen when it is
   theirs, else their first in the tabs' order; belonging to none (an owner) or not known → the one on
-  screen (全社 = the whole company). The AI's create of a type implementing `bundle` without a folder
+  screen (全社 = the whole company for a person's; owner-only for the AI's). The AI's create of a type implementing `bundle` without a folder
   gets it (`aiPlacement`, `defaultFolder` = the screen's); the app's 「新しい〇〇にする」 shows 「〇〇部の
   案件」 with ［変える］ (`tasks-ui.md`).
 - **No leaks**: a まとまり the member cannot read answers as missing everywhere (`BAD_LINK`, the create's

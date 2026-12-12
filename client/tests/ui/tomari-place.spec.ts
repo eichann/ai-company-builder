@@ -1,12 +1,12 @@
 // とまり's place in the destination frame (renderer-structure.md "とまり's place"): the consultation fills the screen
 // with its list beside it, and going to another place and back moves the same mounted conversation — what is being
-// typed and a reply being written are never cut. Main screen: tests/skill-layout-ui.html?frame=destinations&tomari=1.
+// typed and a reply being written are never cut. Main screen: tests/skill-layout-ui.html?tomari=1.
 // SCREENSHOTS=<dir> shoots the place.
 import { test, expect, type Page } from '@playwright/test'
 import { expectNoPageErrors, openPreview } from './helpers'
 
 const SCREENSHOTS = process.env.SCREENSHOTS
-const QUERY = { companies: '2', manual: '1', frame: 'destinations', chat: 'live', tomari: '1' }
+const QUERY = { companies: '2', manual: '1', chat: 'live', tomari: '1' }
 const SKILLS_PLACE = JSON.stringify({ openFiles: [], activeFilePath: null, leftTab: 'skills' })
 const strip = (page: Page) => page.locator('[data-destination-strip]')
 const place = (page: Page, id: string) => strip(page).locator(`[data-destination="${id}"]`)
@@ -126,12 +126,9 @@ test('the keys that hide a column do nothing while the consultation fills the sc
   await expect(divider(page)).toBeVisible()
 })
 
-test('not where とまり is not shown, nor in the classic frame', async ({ page }) => {
+test('not where とまり is not shown', async ({ page }) => {
   const withTomari = JSON.stringify({ 'editor:demo': JSON.stringify({ openFiles: [], activeFilePath: null, leftTab: 'tomari' }) })
   await openPreview(page, 'skill-layout', { ...QUERY, tomari: '', seed: withTomari })
   await expect(place(page, 'skills')).toHaveAttribute('aria-current', 'page')
   await expect(place(page, 'tomari')).toHaveCount(0)
-  await openPreview(page, 'skill-layout', { ...QUERY, frame: 'classic', seed: withTomari })
-  await expect(page.locator('[data-left-tab="skills"]')).toBeVisible()
-  await expect(page.locator('[data-left-tab="tomari"]')).toHaveCount(0)
 })

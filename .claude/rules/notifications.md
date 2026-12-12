@@ -440,7 +440,7 @@ owner-only record, another company hear nothing; content-free) — mutation-chec
   same as a search hit. The consultation a record belongs to opens from there once S12 links them.
 
 ## The inbox (受け箱; redesign of 2026-11-26, owner decisions in 「受け箱の作り直し_開発への依頼」 依頼1)
-The bottom panel's content (`renderer-structure.md` "The bottom panel"). **Two things only** (owner decisions 2026-11-26, which
+The inbox's places (`renderer-structure.md` "The frame"). **Two things only** (owner decisions 2026-11-26, which
 replaced I1's ① 「the number = あなた待ち = this week's turn」 and ③ 「no 済んだ, a row leaves when opened」):
 
 - **あなた待ち** (red; named by why it waits, never 「すぐ」「急ぎ」): what is stopped until the member acts — an unread stop
@@ -509,8 +509,8 @@ replaced I1's ① 「the number = あなた待ち = this week's turn」 and ③ 
   sends, runs or confirms is added. The one blue button of a row is what あなた待ち asks for; news only opens.
 - **［元に戻す］** (`replied_done`, `mail_*`, `ai_changed`): on whatever row its notice lands, the newest such notice of a
   row; then 「「…」を元に戻しました。」 above the list until the panel closes or opens again.
-- With records off the server still sends the company's own notices (`bellOnly`): they are rows too. The panel stays reachable
-  over a department not downloaded on this PC (`renderer-structure.md` "The bottom panel"); opening a record from there
+- With records off the server still sends the company's own notices (`bellOnly`): they are rows too. The inbox stays reachable
+  over a department not downloaded on this PC (`renderer-structure.md` "The frame"); opening a record from there
   switches to 全社 first.
 
 ### The title bar's ［受け箱］ (owner decision 2026-11-26, look 「2」; the rest of the bar: `renderer-structure.md` "The title bar")
@@ -519,7 +519,7 @@ replaced I1's ① 「the number = あなた待ち = this week's turn」 and ③ 
   `data-inbox-waiting`), each exactly as the list counts it (`InboxView.counts`; 99+; the only place the two counts show,
   the chips carry none: "Working through the inbox"); no word 「受け箱」, no solid pill, no dot; a
   count of 0 is not shown. Its name (aria-label and tooltip alike, `inboxButtonName`): 「受け箱：新着 N 件・あなた待ち N 件 (⌘J)」.
-  Pressing it opens or closes the bottom panel — the same state as ⌘J (the destination frame: it chooses 受け箱, "The inbox in the destination frame"). No button when there is no inbox.
+  Pressing it chooses 受け箱, as ⌘J does ("The inbox in the destination frame"). No button when there is no inbox.
 - The morning summary's Mac notification and ⌘K 「受け箱」 open the inbox (`useOpenTasksRequest`, `AppDialogs`).
 - 「知らせの設定」 is in the inbox's heading (a late answer never reopens it once closed).
 
@@ -572,8 +572,8 @@ Never a row's own approve or send (unchanged): only the card's buttons act.
   one → the card goes) and the list says 「『…』を片づけました。次の件です」; ［取り消す］ only where the press can be taken back (a
   contact's finish, at the versions it answered); approvals and sends cannot. A send whose result nobody knows stays.
   A press answered after the member opened another card changes nothing on screen (that card stays); neither does one
-  answered after the card was closed (［閉じる］, its tab closed: no card reopens; owner 2026-11-29 for the classic frame too,
-  `frame-parity.spec.ts` 「a press answered after its card was closed…」). When the list was
+  answered after the card was closed (［閉じる］, its tab closed: no card reopens;
+  `frame-parity.spec.ts`). When the list was
   read again first and the finished row is already gone, the row now in its place comes next (`Beside.at`, the same line).
   The contact's undo from the list: not reached → its words and ［取り消す］ again (`WorkUndoAnswer` `{ again }`); whether
   Gmail keeps the mail not known → no Gmail line, never 「元に戻せませんでした」.
@@ -591,7 +591,7 @@ Never a row's own approve or send (unchanged): only the card's buttons act.
   案B (the card large with 前へ・次へ) on a narrow window.
 
 ### The inbox in the destination frame (UX stage 5 S2, owner decisions 2026-11-28 「21・22番」 3 and 11, plan decisions 3 and 6)
-The classic frame is unchanged (the bottom panel, the card beside the list). In the destination frame
+In the destination frame
 (`renderer-structure.md` "The frame") the same slot (`useInboxSlot`, input `destinations`) hands:
 
 - **Two places** declared by the inbox feature (`features/inbox/destinations.ts`; 「連絡」 is no feature of its own): 受け箱
@@ -603,33 +603,27 @@ The classic frame is unchanged (the bottom panel, the card beside the list). In 
   受け箱 (plan decision 6).
 - **A row's card is the middle's one screen tab** `acb-view:inbox` (named by the card's kind, 「承認のお願い」…; never kept
   across a restart, `files-and-editor.md` "Screen tabs"), with the same `WorkThroughBar` and the same `finishBeside`: the
-  next row's card takes the same tab, ［前の件］［次の件］, the notice and ［取り消す］ as beside the list. **［閉じる］ and Esc close
-  that tab** (decision 11; `useWorkThrough` `onBack`; the bar says 「Esc で閉じる」 — beside the list Esc still goes back to
-  the row). The card shows only while that tab is open: its ×, 「タブを片づける」 or anything else that closes it puts the card
+  next row's card takes the same tab, ［前の件］［次の件］, the notice and ［取り消す］. **［閉じる］ and Esc close
+  that tab** (decision 11; `useWorkThrough` `onBack`; the bar says 「Esc で閉じる」). The card shows only while that tab is open: its ×, 「タブを片づける」 or anything else that closes it puts the card
   away; its row is then no longer the one shown, so Enter on it opens the card again and a press answered after the tab
   closed opens no next card (Codex review of S2). **Open is not shown**: a press answered while the card's tab is open but
   the member selected another tab (`cardTab.shown` false; `BesideDoneDeps.away`) moves nothing — no next card, the tab
   neither selected nor closed, the finished card stays in it — and the list says 「「…」を片づけました。次の件は一覧から開けます」
   (`awayWords`; ［取り消す］ where the press can be taken back; Codex review of stage 5). A row that opens elsewhere (a record) closes the card's tab. From a department not downloaded here the card
   switches to 全社 first (the places themselves stay usable over its prompt: `companyWide`).
-- **Switching frames closes the card's tab** (explicitly, in AppShell's switch) and keeps the inbox on screen: 受け箱・連絡
-  become the bottom panel (ファイル beside it), the bottom panel becomes 受け箱.
-- **The card's tab gone, any way, leaves ← → too**: its ×, ［閉じる］, Esc, 「タブを片づける」, the last card finished and the frame
-  switch all close it through `useEditorTabs` (`closeFile` / `closeTabs`), whose `onClosed` hands AppShell the keys and the
+- **The card's tab gone, any way, leaves ← → too**: its ×, ［閉じる］, Esc, 「タブを片づける」 and the last card finished all close it through `useEditorTabs` (`closeFile` / `closeTabs`), whose `onClosed` hands AppShell the keys and the
   tab shown instead (`shownAfterClosingOne` / `shownAfterClosing`, the same rule the tabs use); AppShell forgets the card's
   tab there, in one place (`usePlaceHistory` `forget`, `places.ts` `forgetPlace`), and the tab shown instead becomes the
-  place shown. ［←］ never brings back an empty card tab, nor a second copy of a card the bottom panel shows (Codex reviews
+  place shown. ［←］ never brings back an empty card tab, (Codex reviews
   of stage 5). Another company starts a new history anyway.
 - **The list column** (staging check of v0.2.0): both places declare `listMin` 400 px (`renderer-structure.md` "The
   frame"), so the list is drawn that wide whenever the window has room. A row adapts to a narrower column: its mark, icon
-  and words keep `basis-56` and its buttons go under them (right-aligned, wrapping) instead of squeezing the words; in the
-  wide bottom panel they stay beside the words as before. The kind chips stay on one line (decision 6), and in a column
+  and words keep `basis-56` and its buttons go under them (right-aligned, wrapping) instead of squeezing the words. The kind chips stay on one line (decision 6), and in a column
   narrower than the folded chips that line scrolls on its own. Test: `tests/ui/narrow-columns.spec.ts`.
 - 「返事が来ました」 (`reply_arrived`) never enters あなた待ち, whatever the frame (`model.test.ts`).
-- Tests: `tests/ui/frame-parity.spec.ts` (a row opens its card beside / as a tab, ［閉じる］ and Esc, working through to the
-  next card in both frames; the places, counts and 連絡's narrowing, the title bar and ⌘J; not restored, closed by a frame
-  switch and ← not bringing it back, a late answer while another tab is selected; the classic tabs without them —
-  `skill-layout-ui.html?inbox=work|1`), `src/features/editor/places.test.ts`, `src/features/inbox/model.test.ts`
+- Tests: `tests/ui/frame-parity.spec.ts` (a row opens its card as a tab, ［閉じる］ and Esc, working through to the
+  next card; the places, counts and 連絡's narrowing, the title bar and ⌘J; not restored, ← not bringing it back, a late answer
+  while another tab is selected — `skill-layout-ui.html?inbox=work|1`), `src/features/editor/places.test.ts`, `src/features/inbox/model.test.ts`
   (「返事が来ました」 never あなた待ち) — mutation-checked.
 - Tests: `src/features/inbox/besideDone.test.ts` (a card of the company left behind finished late changes nothing, every
   kind; in its own era the next row comes), `src/features/inbox/workModel.test.ts` (案2's complement, replies 新着, kept in place and not counted, never twice,
@@ -662,8 +656,8 @@ one piece.
 - **The switch** (`newInboxSwitch.ts`): per company, **on this PC only** (localStorage `newInbox:<company id>`: `off` = the
   member chose 使わない; nothing saved, anything else or unreadable storage = on — **on by default**, owner 2026-12-04; a 使わない
   saved before that was a removed key, so it reads as on again), one item in あなたの丸 → 「表示・言語」 「新しい受け箱 使う／使わない」,
-  offered in the destination frame only. Off, or the classic frame: today's screens exactly. Nothing goes to the server.
-- **On** = the switch, the destination frame, and a server that has 決めること for the member (`DecideSlot.on`). Then 受け箱's
+  Off: today's screens exactly. Nothing goes to the server.
+- **On** = the switch and a server that has 決めること for the member (`DecideSlot.on`). Then 受け箱's
   place (its mark: 決めること's count) draws `components/DecideInbox.tsx`, two tabs:
   - **「決めること」**: the server's `GET /me/decide` (`decide-list.md`), one line a row — the kind's icon (⑦ stopped: red),
     the record's title, what to decide (`decideLine`: 承認のお願いです・差し戻されました・返事が要ります・仕分けできませんでした・部署あての
@@ -681,7 +675,7 @@ one piece.
     only ［新着］［確認したもの N］ (+ 知らせの設定) — no ［あなた待ち］ chip, no kind chips, no あなた待ち heading
     and no 案2 line (やること is in the strip). What still waits here and 決めること does not show (a stop with its ［済んだ］, a mail
     or browser plan to check, a meeting stopped) is not lost: it heads 新着's rows with its badge (`InboxList` `plain`; a look
-    chosen as あなた待ち under 連絡 shows 新着 here). 連絡 and the classic frame keep today's look. **とまり's area once above
+    chosen as あなた待ち under 連絡 shows 新着 here). 連絡 keeps today's look. **とまり's area once above
     both tabs**: what today's 受け箱 draws at its top (気づき, 「とまりに話しかける」, 頼んだこと — the inbox slot's `top`) is handed
     out apart (`InboxPlace.top` → `TodayPlace.top`) and drawn by `DecideInbox` under the tab bar (`data-decide-top`, scrolling on
     its own past 45 % of the column so the tab's list keeps the rest), one mounted part whichever tab is chosen; the inbox does
@@ -703,7 +697,7 @@ one piece.
     that comes on screen (`useWhenVisible`) while 「お知らせ」 is drawn is read on the server like opening it, and stays in its
     place with its dot until the next look (`freshHere`, `withLingering`; another chip, 受け箱 left or the tab chosen again).
     A stop is never seen by being shown. **No 「すべて確認した」** (nothing is left to clear by hand); 確認したもの stays as history.
-    Today's 受け箱 (the switch off, an older server, the classic frame) is unchanged: the due shown, 「片付きました」 as news,
+    Today's 受け箱 (the switch off, an older server) is unchanged: the due shown, 「片付きました」 as news,
     ［確認した］ and 「すべて確認した」.
   - **One count** (memo 60): the title bar's ［受け箱］ shows 決めること's total (`DecideSlot.count` → the inbox slot's
     `decideCount`; `data-inbox-decide`, name 「受け箱：決めること N 件 (⌘J)」) — the same number as the strip's 受け箱 and the
@@ -953,8 +947,8 @@ the server's; the app draws the answer.
   new state; `acted` does not. The server's refusal words are passed on (≤ 300 characters).
 - **The panel** (stage 1 PR 1-2, design §2-1–§2-4): `src/features/insights` — `model.ts` (`insightsPanelView`,
   `insightButtons`, pure), `components/InsightsPanel.tsx`, `hooks/useInsightsSlot.tsx` (its slot, `APP_SHELL_SLOTS`).
-  **Placed at the top of 受け箱's list in both frames** through the inbox's slot (`useInboxSlot` input `top`, drawn above
-  the rows in the classic bottom panel and in the destination frame's 受け箱 column; not under 連絡; with the new 受け箱 on, once
+  **Placed at the top of 受け箱's list** through the inbox's slot (`useInboxSlot` input `top`, drawn above
+  the rows in the 受け箱 column; not under 連絡; with the new 受け箱 on, once
   above its two tabs: "The new 受け箱"): AppShell hands the
   insights slot's `panel(openIds)` in, neither feature imports the other. Head row: the member's own character (`features/watch`
   `WatchCharacter`, composed by AppShell and handed to the slot as `character(state)`: the insights feature imports no
@@ -1005,9 +999,9 @@ the server's; the app draws the answer.
 - Tests: `src/features/insights/model.test.ts` (off → nothing; on + empty or only open ones → the quiet row, idle, the
   check time; never checked / off line → honest words, stale; the character's state; 3 at the head, the rest and the quiet ones folded;
   what is open waits; each kind's blue button and only opening; no id or kind code in the words; off line lines),
-  `tests/ui/insights-panel.spec.ts` (both frames: at the top of 受け箱, the fold, ［見張っているもの］, each button's target
+  `tests/ui/insights-panel.spec.ts` (at the top of 受け箱, the fold, ［見張っているもの］, each button's target
   and `acted`, the card shown and the record open hide theirs, 後回し / 要らない and the reason, off line without 「…」,
-  the switch off → no panel; on + empty → the compact quiet row with とまり idle and the check time in both frames; on +
+  the switch off → no panel; on + empty → the compact quiet row with とまり idle and the check time; on +
   off line / never checked with none → stale and honest words; the character's state, still when not confirmed and under reduced motion; the always-shown line; a title read for the nudge; the reason after the last card, then the quiet row) —
   mutation-checked.
 - **The Mac notification** (stage 1 PR 1-3, design §2-5 D3 / D4, §5-2; `features/insights/desktop.ts`): only from a review's
