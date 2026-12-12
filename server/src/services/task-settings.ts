@@ -15,7 +15,7 @@
  *   rule (older ones) belonging changes nobody's folder access.
  */
 import { defaultTaskSettings, parseTaskSettings, type TaskSettings } from '../../shared/core/task-settings'
-import type { DepartmentMembershipsView, DepartmentMembersView, TaskSettingsView } from '../../shared/types/task-settings'
+import type { DepartmentBelonging, DepartmentMembershipsView, DepartmentMembersView, TaskSettingsView } from '../../shared/types/task-settings'
 import type { AccountDirectory } from '../ports/accounts'
 import type { Clock } from '../ports/clock'
 import type { CompanyDataSource } from '../ports/company-data'
@@ -192,6 +192,49 @@ export function createTaskSettingsService(deps: TaskSettingsDeps) {
     departmentMembers(member: Member, departmentId: string): Outcome<DepartmentMembersView> {
       if (!handle(member.companyId).departments.exists(departmentId)) return refuse('not-found', 'Department not found')
       return ok(membersView(member, departmentId))
+    },
+
+    /**
+     * PUT …/department-memberships/:userId `{ add, remove, force? }` (owner/admin): the admin console's 所属 dialog.
+     * Puts one person in the departments named in `add` and takes them out of those in `remove`, each against the
+     * department's list as it is now, in one transaction — departments not named stay as they are, so a dialog left
+     * open never undoes another admin's change (nor gives back the access a department's rules gave). Runs under the
+     * outdated-app guard like a department's list. Check order: who → body → person → departments → rules.
+     */
+    setBelonging(member: Member, userId: string, body: unknown): Outcome<DepartmentBelonging> {
+      const allowed = requireFullAccess(member, DEPARTMENT_MEMBERS_FORBIDDEN)
+      if (!allowed.ok) return allowed
+      const b = body as { add?: unknown; remove?: unknown; force?: unknown } | null
+      const ids = (v: unknown) => Array.isArray(v) && v.every(id => typeof id === 'string' && id.length > 0) ? [...new Set(v as string[])] : null
+      const add = ids(b?.add)
+      const remove = ids(b?.remove)
+      if (!add || !remove) return refuse('bad-request', 'Body: { add: departmentIds, remove: departmentIds }')
+      if (add.some(id => remove.includes(id))) return refuse('bad-request', 'A department cannot be both added and removed')
+      if (memberships.roleOf(member.companyId, userId) === null) return refuse('not-found', 'Member not found')
+      const departments = handle(member.companyId).departments
+      if ([...add, ...remove].some(id => !departments.exists(id))) return refuse('not-found', 'Department not found')
+      const done = guardWrite(member, b?.force === true, [''], () => {
+        const tasks = handle(member.companyId).tasks
+        const at = clock.now()
+        const changes = [...add, ...remove].flatMap(departmentId => {
+          const before = tasks.departmentMemberIds(departmentId)
+          const has = before.includes(userId)
+          if (has === add.includes(departmentId)) return []
+          return [{ departmentId, before, after: has ? before.filter(id => id !== userId) : [...before, userId] }]
+        })
+        // Checked for every department before any is written: all or nothing.
+        if (changes.some(c => c.after.length > MAX_DEPARTMENT_MEMBERS)) {
+          return refuse('bad-request', `A department can have at most ${MAX_DEPARTMENT_MEMBERS} members`)
+        }
+        for (const { departmentId, before, after } of changes) {
+          tasks.replaceDepartmentMembers(departmentId, after, member.userId, at)
+          handle(member.companyId).permissionHistory.append({ action: 'department-members', detail: { departmentId, before, after }, at, byUser: member.userId })
+        }
+        return ok(undefined)
+      })
+      if (!done.ok) return done
+      if (!done.value.ok) return done.value
+      return ok(belongings(member.companyId).find(m => m.userId === userId) ?? { userId, departmentIds: [] })
     },
 
     /**

@@ -49,3 +49,12 @@ export interface DepartmentMembershipsView {
    */
   withoutDepartment: string[]
 }
+
+/**
+ * PUT /api/companies/:id/department-memberships/:userId `{ add, remove, force? }` (owner / admin): one person put in
+ * and taken out of the departments named, each against its list as it is now (the 所属 dialog). Answers their 所属 after.
+ */
+export interface DepartmentBelonging {
+  userId: string
+  departmentIds: string[]
+}

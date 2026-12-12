@@ -281,22 +281,32 @@ export function ChangeWords({ asking, defaults }: { asking: Asking; defaults: Re
   const together = RECORD_SWITCHES.filter((s) => s !== which && RECORD_SWITCH_FEATURE[s] === feature).map((s) => `「${RECORD_SWITCH_NAMES[s]}」`)
   const following = defaults.following?.[which]
   const screens = following === undefined ? 'まだ自分で選んでいない人の画面が変わります。' : `${following}人の画面が変わります（まだ自分で選んでいない人）。自分で選んだ人の画面は変わりません。`
+  // 使える ↔ 使わない reaches everyone, those who chose for themselves included: counted over the company, not `following`.
+  const everyone = defaults.members === undefined ? '会社の全員' : `会社の全員（${defaults.members}人）`
   if (to === 'unused') {
     return (
       <>
         <p>
-          会社の全員が使えなくなります{together.length > 0 ? `（${together.join('')}も一緒に止まります）` : ''}。{FEATURE_WORDS[feature].whenOff}
+          {everyone}が使えなくなり、自分で選んだ人の画面からも消えます{together.length > 0 ? `（${together.join('')}も一緒に止まります）` : ''}。
+          {FEATURE_WORDS[feature].whenOff}
         </p>
         <p className="mt-2">{FEATURE_OFF_CONFIRM}</p>
       </>
     )
   }
-  const sameShown = from !== 'unused' && defaults.defaults[which] === to
+  if (from === 'unused') {
+    return (
+      <>
+        <p>
+          {everyone}が使えるようになります{together.length > 0 ? `（${together.join('')}も一緒に使えるようになります）` : ''}。自分で「最初から出す」を選んでいた人の画面にも出ます。
+        </p>
+        <p className="mt-2">まだ自分で選んでいない人は「{CHOICE_WORDS[to]}」で始まります。{choiceHelp(which, to)}</p>
+      </>
+    )
+  }
+  const sameShown = defaults.defaults[which] === to
   return (
     <>
-      {from === 'unused' && (
-        <p className="mb-2">会社の全員が使えるようになります{together.length > 0 ? `（${together.join('')}も一緒に使えるようになります）` : ''}。</p>
-      )}
       <p>{sameShown ? '画面は変わりません。' : screens}</p>
       <p className="mt-2">{choiceHelp(which, to)}</p>
     </>

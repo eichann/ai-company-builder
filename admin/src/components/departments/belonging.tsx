@@ -171,14 +171,11 @@ function BelongingForm({
   const save = async (force = false) => {
     setBusy(true)
     try {
-      for (const d of departments) {
-        // Each department's list as it is now (someone else may have changed it): only this person is added or taken out.
-        const now = (await departmentsApi.getMembers(companyId, d.id)).members.map((m) => m.userId)
-        const has = now.includes(person.userId)
-        if (has === chosen.has(d.id)) continue
-        const next = has ? now.filter((id) => id !== person.userId) : [...now, person.userId]
-        await departmentsApi.setMembers(companyId, d.id, next, { force })
-      }
+      // Only what was changed in this dialog, applied by the server to each department as it is then (one
+      // transaction): a department merely shown here is never written back as it was when the dialog opened.
+      const add = departments.filter((d) => chosen.has(d.id) && !current.includes(d.id)).map((d) => d.id)
+      const remove = departments.filter((d) => !chosen.has(d.id) && current.includes(d.id)).map((d) => d.id)
+      if (add.length > 0 || remove.length > 0) await departmentsApi.setBelonging(companyId, person.userId, { add, remove }, { force })
       toast.success(`${nameOf(person)}さんの所属を変えました`)
       onSaved()
     } catch (err) {

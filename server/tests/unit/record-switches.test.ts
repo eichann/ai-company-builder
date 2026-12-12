@@ -126,6 +126,8 @@ describe('how many screens a change of the company\'s value changes', () => {
     const following = switches.defaults(owner()).following!
     expect(following.tasks).toBe(2)
     expect(following.meetings).toBe(3)
+    // 使わない ↔ 使う reaches everyone, those who chose included: the company's members, not who never chose.
+    expect(switches.defaults(owner()).members).toBe(3)
     // The company's own value does not count as a choice.
     switches.setDefault(owner(), { switch: 'meetings', value: 'hidden' })
     expect(switches.defaults(owner()).following!.meetings).toBe(3)
@@ -133,6 +135,7 @@ describe('how many screens a change of the company\'s value changes', () => {
 
   it('a member does not learn how many others chose', () => {
     expect(switches.defaults(m('u-sato'))).not.toHaveProperty('following')
+    expect(switches.defaults(m('u-sato'))).not.toHaveProperty('members')
     expect(switches.defaults(m('u-x', 'a', 'admin')).following).toBeDefined()
   })
 })

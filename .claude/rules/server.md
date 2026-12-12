@@ -353,7 +353,7 @@ GET  /api/config                                  setup state (no auth)
                                                                 (気になる動き: security-alerts.md)
                               GET|PUT /task-settings, GET|PUT /me/work-switches,
                               GET|PUT /features (「使う機能」: records.md),
-                              GET /department-memberships (所属: tasks.md)    task-settings.ts
+                              GET /department-memberships, PUT …/:userId (所属: tasks.md)    task-settings.ts
                               GET /home, PUT /home/holidays-checked,
                               PUT /home/without-department                    admin-home.ts
                                                                 (管理画面のホーム: "Admin home" below)

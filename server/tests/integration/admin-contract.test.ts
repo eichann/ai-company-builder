@@ -97,6 +97,7 @@ const TYPES: Record<string, string> = {
   Features: 'FeaturesView',
   RecordSwitchDefaults: 'RecordSwitchDefaults',
   DepartmentMemberships: 'DepartmentMembershipsView',
+  DepartmentBelonging: 'DepartmentBelonging',
   SandboxImpact: 'SandboxImpact',
   Broker: 'BrokerView',
   Google: 'GoogleAdminView',
@@ -580,6 +581,7 @@ describe('admin API types (admin/src/lib/api.ts) match the server', () => {
     await expectShape('RecordSwitchDefaults', USERS.owner, 'GET', `${base}/record-switch-defaults`)
     await expectShape('RecordSwitchDefaults', USERS.admin, 'PUT', `${base}/record-switch-defaults`, { switch: 'projects', value: 'on' })
     await expectShape('DepartmentMemberships', USERS.owner, 'GET', `${base}/department-memberships`)
+    await expectShape('DepartmentBelonging', USERS.owner, 'PUT', `${base}/department-memberships/${USERS.member}`, { add: [], remove: [] })
     await expectShape('AdminHome', USERS.owner, 'PUT', `${base}/home/without-department`, { userId: USERS.member })
   })
 

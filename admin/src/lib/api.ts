@@ -98,6 +98,7 @@ import {
   taskSettingsSchema,
   featuresSchema,
   recordSwitchDefaultsSchema,
+  departmentBelongingSchema,
   departmentMembershipsSchema,
   userSchema,
   memberGroupSchema,
@@ -1392,6 +1393,16 @@ export const departmentsApi = {
   /** Every member's departments at once (所属), and 所属なし for owner/admin. */
   memberships: (companyId: string) =>
     getData(`/api/companies/${enc(companyId)}/department-memberships`, departmentMembershipsSchema),
+
+  /**
+   * Owner/admin: one person put in `add` and taken out of `remove`, each department as it is now on the server (the
+   * 所属 dialog; departments not named are left alone). 409 OUTDATED_CLIENTS as `setMembers`; `force` for the same.
+   */
+  setBelonging: (companyId: string, userId: string, change: { add: string[]; remove: string[] }, { force = false }: ForceOption = {}) =>
+    getData(`/api/companies/${enc(companyId)}/department-memberships/${enc(userId)}`, departmentBelongingSchema, {
+      method: 'PUT',
+      body: force ? { ...change, force: true } : change,
+    }),
 }
 
 // ---------------------------------------------------------------------------
@@ -1399,7 +1410,7 @@ export const departmentsApi = {
 // shared/types/task-settings.ts, rules in shared/core/task-settings.ts.
 // ---------------------------------------------------------------------------
 
-export type { DepartmentMember, DepartmentMembershipsView, DepartmentMembersView, TaskSettingsView } from '../../../shared/types/task-settings'
+export type { DepartmentBelonging, DepartmentMember, DepartmentMembershipsView, DepartmentMembersView, TaskSettingsView } from '../../../shared/types/task-settings'
 export type { CompanyHoliday, ReplyRule, TaskSettings } from '../../../shared/core/task-settings'
 
 import type { TaskSettings } from '../../../shared/core/task-settings'

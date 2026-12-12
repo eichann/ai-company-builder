@@ -28,7 +28,7 @@ const featuresOf = (over: Partial<FeaturesView['features']> = {}, canEdit = true
 const allOn = Object.fromEntries(RECORD_SWITCHES.map((s) => [s, 'on'])) as RecordSwitchDefaults['defaults']
 const defaultsOf = (over: Partial<RecordSwitchDefaults['defaults']> = {}, canEdit = true, following = 3): RecordSwitchDefaults => ({
   defaults: { ...allOn, ...over }, canEdit, updatedAt: null, updatedBy: null, updatedByName: null,
-  ...(canEdit ? { following: Object.fromEntries(RECORD_SWITCHES.map((s) => [s, following])) as RecordSwitchDefaults['following'] } : {}),
+  ...(canEdit ? { following: Object.fromEntries(RECORD_SWITCHES.map((s) => [s, following])) as RecordSwitchDefaults['following'], members: 5 } : {}),
 })
 
 type Reply = { status?: number; body: unknown }
@@ -126,6 +126,24 @@ describe('使う機能', () => {
     await userEvent.click(within(dialog).getByRole('button', { name: '変更する' }))
     await waitFor(() => expect(row('replyRequests')).toHaveTextContent('使わない'))
     expect(puts(calls)).toEqual([['features', { feature: 'inbox', on: false }]])
+  })
+
+  // Review of the admin-departments PR (P2): 使える ↔ 使わない changes the screens of everyone — those who chose for
+  // themselves too — so it is counted over the whole company, never as 「まだ自分で選んでいない人」 (0 when all chose).
+  it('使わない ↔ 使う is counted over the whole company, also when everyone chose for themselves', async () => {
+    stubApi(ownerCapabilities, featuresOf({ decisions: false }), defaultsOf({}, true, 0))
+    renderInCompany(<FeaturesSettingsPage />)
+    await screen.findByRole('list', { name: '使う記録' })
+    await choose('decisions', '最初から出す')
+    const on = await screen.findByRole('dialog')
+    expect(on).toHaveTextContent('会社の全員（5人）が使えるようになります')
+    expect(on).toHaveTextContent('自分で「最初から出す」を選んでいた人の画面にも出ます')
+    expect(on).not.toHaveTextContent('0人の画面が変わります')
+    await userEvent.click(within(on).getByRole('button', { name: 'キャンセル' }))
+    await choose('projects', '使わない')
+    const off = await screen.findByRole('alertdialog')
+    expect(off).toHaveTextContent('会社の全員（5人）が使えなくなり、自分で選んだ人の画面からも消えます')
+    expect(off).not.toHaveTextContent('0人')
   })
 
   it('from 使わない: the feature on first, then the 最初の値 only when it differs', async () => {

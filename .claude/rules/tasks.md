@@ -113,7 +113,10 @@ company and a member that set nothing see no change.
 - **Nothing follows them yet** (intake, notices and the AI come next): `GET /me/decide?include=handed`
   (`decide-list.md`) is there first, so nothing asked of a member is missed.
 - `GET /record-switch-defaults` answers owners / admins also `following` (per switch, the current members who never
-  chose it): the admin's 「○人の画面が変わります」. Nobody else learns who chose.
+  chose it): the admin's 「○人の画面が変わります」 for a change of the 最初の値; and `members` (the company's member count):
+  turning a kind's feature off or on (使わない ↔ the rest) reaches everyone, those who chose included, so that is said as
+  「会社の全員（N人）」, never as `following` (which is 0 when all chose; review of the admin-departments PR). Nobody else
+  learns who chose.
 - Admin console 「使う機能」 (`admin/src/components/advanced/features-page.tsx`, design 4-2 / 4-3): one choice per kind —
   最初から出す (`on`) / 最初は出さない (`off`) / 使わない (its feature off, `RECORD_SWITCH_FEATURE`) and for 会議 裏で読む
   (`hidden`); no new storage. Every change asks first with the count; 使わない says that kinds sharing the feature
@@ -234,9 +237,13 @@ company and a member that set nothing see no change.
   once, and owners / admins `withoutDepartment` — members in no department, while the company has one, minus those
   marked 「このままでよい」 (`PUT /home/without-department { userId }`, owner/admin; a mark in `admin_setup_marks`,
   `WITHOUT_DEPARTMENT_OK`; changes nobody's access). The admin home lists them too (`attention.withoutDepartment`).
-  The console asks on the home and 「部署」 (「部署に入れる」 adds only that person to each department chosen, through
-  the departments' own `PUT`) and shows 「所属」 in the members table (`components/departments/belonging.tsx`).
-  Tests: `server/tests/integration/admin-home.test.ts`, `admin/tests/belonging.test.tsx`.
+  The console asks on the home and 「部署」 and shows 「所属」 in the members table (`components/departments/belonging.tsx`).
+  Its dialog sends **only the departments changed in it**: `PUT /department-memberships/:userId { add, remove, force? }`
+  (owner/admin) puts that person in / takes them out of each named department against its list as it is then, all in
+  one transaction under the outdated-app guard; departments not named are left alone, so a dialog left open never
+  undoes another admin's change (which could give back a folder's access; review of the admin-departments PR, P1).
+  Tests: `server/tests/integration/admin-home.test.ts`, `task-settings.test.ts` 「one person's 所属…」,
+  `admin/tests/belonging.test.tsx`.
 - Absences (代わりの人, `records.md` "Absence and the delegate") are stored next to it
   (`member_absences`, same repository) and use it: a department's managers set the absences of
   the people who belong to it.

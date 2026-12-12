@@ -64,7 +64,7 @@ import type { SecurityAlertSettings, SecurityAlertView, SecurityAlertsView } fro
 import type { InsightCountsAnswer } from '../../../shared/types/insights'
 import type { ShelfListView, ShelfPublishResult, ShelfRequestContent, ShelfRequestDecided, ShelfRequestsView, ShelfVersionsView } from '../../../shared/types/skill-shelf'
 import type { SlackAdminView } from '../../../shared/types/slack'
-import type { DepartmentMembershipsView, DepartmentMembersView, TaskSettingsView } from '../../../shared/types/task-settings'
+import type { DepartmentBelonging, DepartmentMembershipsView, DepartmentMembersView, TaskSettingsView } from '../../../shared/types/task-settings'
 import type { RecordSwitchDefaults } from '../../../shared/types/record-switches'
 import type {
   Capabilities,
@@ -360,6 +360,7 @@ export const managersSchema = topLevel<{ managers: DepartmentManager[] }>({ mana
 export const skillEditorsSchema = topLevel<SkillEditors>({ everyone: bool, company: list, departments: list })
 export const departmentMembersSchema = topLevel<DepartmentMembersView>({ members: list, canEdit: bool })
 export const departmentMembershipsSchema = topLevel<DepartmentMembershipsView>({ members: list, withoutDepartment: list })
+export const departmentBelongingSchema = topLevel<DepartmentBelonging>({ userId: str, departmentIds: list })
 
 // The AI action log, sandbox and emergency stop
 export const agentEventPageSchema = topLevel<AgentEventPage>({ events: list, nextCursor: nullableStr })
@@ -413,7 +414,7 @@ export const recordSettingsSchema = topLevel<RecordSettings>({ enabled: bool, up
 export const featuresSchema = topLevel<FeaturesView>({ features: obj, canEdit: bool, updatedAt: nullableStr, updatedBy: nullableStr, updatedByName: nullableStr })
 // 「使う記録」's company 最初の値 (shared/types/record-switches.ts); `following` only for owners / admins.
 export const recordSwitchDefaultsSchema = topLevel<RecordSwitchDefaults>({
-  defaults: obj, canEdit: bool, updatedAt: nullableStr, updatedBy: nullableStr, updatedByName: nullableStr, following: z.optional(obj),
+  defaults: obj, canEdit: bool, updatedAt: nullableStr, updatedBy: nullableStr, updatedByName: nullableStr, following: z.optional(obj), members: z.optional(z.number()),
 })
 
 // Tasks, inbox and absences

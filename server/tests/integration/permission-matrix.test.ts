@@ -397,6 +397,7 @@ const MATRIX: Row[] = [
   r('PUT /api/companies/:companyId/task-settings', w => ({ path: `${C(w)}/task-settings`, body: 'x' }), [400, 400, 403, 403, 404, 401]),
   // Who belongs where, all at once (any member, like each department's list; 所属なし named to owner/admin only).
   r('GET /api/companies/:companyId/department-memberships', w => ({ path: `${C(w)}/department-memberships` }), MEMBERS),
+  r('PUT /api/companies/:companyId/department-memberships/:userId', w => ({ path: `${C(w)}/department-memberships/${USER.member}`, body: {} }), [400, 400, 403, 403, 404, 401]),
   r('GET /api/companies/:companyId/features', w => ({ path: `${C(w)}/features` }), MEMBERS),
   r('PUT /api/companies/:companyId/features', w => ({ path: `${C(w)}/features`, body: 'x' }), [400, 400, 403, 403, 404, 401]),
   // 自分の設定 (受信を読む, AI が自動で進める; tasks.md): any member, their own only.
@@ -919,6 +920,7 @@ const CROSS: CrossRow[] = [
   x('PUT /api/companies/:companyId/departments/:id/managers', (w, id) => ({ path: `${D(w, id)}/managers`, body: { userIds: [] } }), w => w.other.department),
   x('GET /api/companies/:companyId/departments/:id/members', (w, id) => ({ path: `${D(w, id)}/members` }), w => w.other.department),
   x('PUT /api/companies/:companyId/departments/:id/members', (w, id) => ({ path: `${D(w, id)}/members`, body: { userIds: [] } }), w => w.other.department),
+  xBody('PUT /api/companies/:companyId/department-memberships/:userId', (w, id) => ({ path: `${C(w)}/department-memberships/${USER.member}`, body: { add: [id], remove: [] } }), w => w.other.department),
 
   x('PATCH /api/companies/:companyId/permissions/rules/:ruleId', (w, id) => ({ path: `${C(w)}/permissions/rules/${id}`, body: { canRead: true, canWrite: false, force: true } }), w => w.other.rule),
   x('DELETE /api/companies/:companyId/permissions/rules/:ruleId', (w, id) => ({ path: `${C(w)}/permissions/rules/${id}`, query: 'force=true' }), w => w.other.rule),
@@ -936,6 +938,7 @@ const CROSS: CrossRow[] = [
 
   x('PUT /api/companies/:companyId/members/:userId/role', (w, id) => ({ path: `${C(w)}/members/${id}/role`, body: { role: 'admin' } }), w => w.other.member, 'pm-nobody'),
   x('DELETE /api/companies/:companyId/members/:userId', (w, id) => ({ path: `${C(w)}/members/${id}` }), w => w.other.member, 'pm-nobody'),
+  x('PUT /api/companies/:companyId/department-memberships/:userId', (w, id) => ({ path: `${C(w)}/department-memberships/${id}`, body: { add: [], remove: [] } }), w => w.other.member, 'pm-nobody'),
   x('PUT /api/companies/:companyId/agent-sandbox/overrides/:userId', (w, id) => ({ path: `${C(w)}/agent-sandbox/overrides/${id}`, body: { mode: 'off' } }), w => w.other.member, 'pm-nobody'),
   x('PUT /api/companies/:companyId/agent-browser/overrides/:userId', (w, id) => ({ path: `${C(w)}/agent-browser/overrides/${id}`, body: { mode: 'on' } }), w => w.other.member, 'pm-nobody'),
   x('DELETE /api/companies/:companyId/agent-stops/:stopId', (w, id) => ({ path: `${C(w)}/agent-stops/${id}` }), w => w.other.stop),

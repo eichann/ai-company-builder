@@ -53,10 +53,10 @@ function world(over: Record<string, unknown> = {}) {
     [`GET ${base}/departments/d_sales/members`]: () => ({ body: ok({ members: sales, canEdit: true }) }),
     [`GET ${base}/departments/d_dev/members`]: { body: ok({ members: [], canEdit: true }) },
     [`GET ${base}/departments/d_hr/members`]: { body: ok({ members: [], canEdit: true }) },
-    [`PUT ${base}/departments/d_sales/members`]: () => {
+    [`PUT ${base}/department-memberships/u_member`]: () => {
       sales = [...sales, { userId: 'u_member', name: '田中 太郎', email: 'tanaka@example.com' }]
       without = []
-      return { body: ok({ members: sales, canEdit: true }) }
+      return { body: ok({ userId: 'u_member', departmentIds: ['d_sales'] }) }
     },
     [`PUT ${base}/home/without-department`]: () => {
       without = []
@@ -87,7 +87,7 @@ describe('所属のない人 on the departments page', () => {
     await userEvent.click(within(dialog).getByRole('checkbox', { name: /営業部/ }))
     await userEvent.click(within(dialog).getByRole('button', { name: '保存' }))
     await waitFor(() => expect(screen.queryByRole('list', { name: '部署に所属していない人' })).not.toBeInTheDocument())
-    expect(writes(calls)).toEqual([['PUT', `${base}/departments/d_sales/members`, { userIds: ['u_admin', 'u_member'] }]])
+    expect(writes(calls)).toEqual([['PUT', `${base}/department-memberships/u_member`, { add: ['d_sales'], remove: [] }]])
   })
 
   it('a department manager is not asked (the list is the owners\' and admins\')', async () => {
@@ -118,6 +118,25 @@ describe('所属のない人 on the home', () => {
 })
 
 describe('the members table\'s 所属', () => {
+  // Review of the admin-departments PR (P1): the dialog sends only what was changed in it; a department changed by
+  // another admin after it opened is not written back as the dialog saw it (that would give back a folder's access).
+  it('saving sends only the departments changed in the dialog, never the ones it merely showed', async () => {
+    const { calls } = world({
+      [`GET ${base}/overview`]: { body: ok(quietOverview) },
+      [`GET ${base}/department-memberships`]: { body: ok({ members: [{ userId: 'u_admin', departmentIds: ['d_sales', 'd_dev'] }], withoutDepartment: [] }) },
+      // Taken out of 開発部 by someone else after the dialog opened.
+      [`GET ${base}/departments/d_dev/members`]: { body: ok({ members: [], canEdit: true }) },
+      [`PUT ${base}/department-memberships/u_admin`]: { body: ok({ userId: 'u_admin', departmentIds: ['d_dev', 'd_hr'] }) },
+    })
+    renderInCompany(<MembersPage />)
+    await userEvent.click(await screen.findByRole('button', { name: '鈴木 一郎さんの所属を変える' }))
+    const dialog = await screen.findByRole('dialog', { name: '鈴木 一郎さんの所属' })
+    await userEvent.click(within(dialog).getByRole('checkbox', { name: /人事部/ }))
+    await userEvent.click(within(dialog).getByRole('button', { name: '保存' }))
+    await waitFor(() => expect(writes(calls)).toHaveLength(1))
+    expect(writes(calls)).toEqual([['PUT', `${base}/department-memberships/u_admin`, { add: ['d_hr'], remove: [] }]])
+  })
+
   it('shows each member\'s departments, and 所属なし', async () => {
     world({ [`GET ${base}/overview`]: { body: ok(quietOverview) } })
     renderInCompany(<MembersPage />)

@@ -70,7 +70,7 @@ export function createRecordSwitches(deps: RecordSwitchesDeps) {
       updatedBy: by,
       updatedByName: by ? deps.accounts.byIds([by]).get(by)?.name ?? null : null,
       // Who chose what is the member's own business: only the people who change the company's value see the counts.
-      ...(canEdit ? { following: following(member.companyId) } : {}),
+      ...(canEdit ? { following: following(member.companyId), members: deps.memberships.listByCompany(member.companyId).length } : {}),
     }
   }
 
