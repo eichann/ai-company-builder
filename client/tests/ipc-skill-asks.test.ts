@@ -132,6 +132,7 @@ function serve(id: string, approvalId: string, files: Record<string, string>, op
   const sent = { approved: [] as Array<Record<string, unknown>>, placed: [] as Array<Record<string, unknown>>, plainApprove: 0 }
   h.server.on('GET', `/api/companies/${id}/skill-asks/${approvalId}/files`, { json: { success: true, data: s.data } })
   h.server.on('POST', `/api/companies/${id}/skill-asks/${approvalId}/approve`, req => { sent.approved.push(JSON.parse(req.body!)); return { json: { success: true, data: { approval: { state: 'approved' } } } } })
+  h.server.on('GET', `/api/companies/${id}/skill-asks/${approvalId}/may-place`, { json: { success: true, data: { mayPlace: true } } })
   h.server.on('POST', `/api/companies/${id}/skill-asks/${approvalId}/placed`, req => { sent.placed.push(JSON.parse(req.body!)); return { json: { success: true, data: { already: false } } } })
   h.server.on('POST', `/api/companies/${id}/approvals/${approvalId}/approve`, () => { sent.plainApprove++; return { status: 409, json: { success: false, error: 'x', code: 'SKILL_ASK_NEEDS_APP' } } })
   return { hash: s.hash, sent }
@@ -234,6 +235,36 @@ test('「承認して置く」 checks the place again after the approval went ou
   assert.equal(sent.approved.length, 1)
   assert.equal(sent.placed.length, 0)
   assert.deepEqual(fs.readdirSync(outside), [])
+})
+
+const SUPERSEDED = { success: false, error: 'この Skill には、あとから頼まれた別の中身が承認されています。この中身は置きません。', code: 'SKILL_ASK_SUPERSEDED' }
+
+test('「承認して置く」 asks the server right before writing: a newer one approved meanwhile → nothing at the place changes', async () => {
+  const root = await company('place-may')
+  writeFiles(root, { '営業部/.claude/skills/visit/SKILL.md': 'the newer, placed' })
+  const { hash, sent } = serve('place-may', 'approval-my0001', { 'SKILL.md': 'older' })
+  h.server.on('GET', '/api/companies/place-may/skill-asks/approval-my0001/may-place', { status: 409, json: SUPERSEDED })
+  const r = await h.invoke<{ success: boolean; code: string; error: string }>('skillAsk:place', root, 'approval-my0001', hash, 'ok')
+  assert.deepEqual([r.success, r.code, r.error], [false, 'SKILL_ASK_SUPERSEDED', SUPERSEDED.error])
+  assert.equal(sent.placed.length, 0)
+  assert.equal(fs.readFileSync(path.join(root, '営業部/.claude/skills/visit/SKILL.md'), 'utf-8'), 'the newer, placed')
+  assert.deepEqual(fs.readdirSync(path.join(root, '.backups')).filter(n => !n.startsWith('.')), [])
+})
+
+test('「承認して置く」 refused as placed afterwards (a newer one approved at that moment): taken back, what stood there put back', async () => {
+  const root = await company('place-late')
+  writeFiles(root, { '営業部/.claude/skills/visit/SKILL.md': 'what stood there' })
+  setLocalPrivateSkill(root, '営業部/.claude/skills/visit/', true)
+  const { hash } = serve('place-late', 'approval-lt0002', { 'SKILL.md': 'older content' })
+  h.server.on('POST', '/api/companies/place-late/skill-asks/approval-lt0002/placed', { status: 409, json: SUPERSEDED })
+  const r = await h.invoke<{ success: boolean; code: string }>('skillAsk:place', root, 'approval-lt0002', hash, 'ok')
+  assert.deepEqual([r.success, r.code], [false, 'SKILL_ASK_SUPERSEDED'])
+  assert.equal(fs.readFileSync(path.join(root, '営業部/.claude/skills/visit/SKILL.md'), 'utf-8'), 'what stood there')
+  const taken = fs.readdirSync(path.join(root, '.backups')).filter(n => n.includes('skill_ask_superseded'))
+  assert.equal(taken.length, 1)
+  assert.equal(fs.readFileSync(path.join(root, '.backups', taken[0], '営業部/.claude/skills/visit/SKILL.md'), 'utf-8'), 'older content')
+  // Still this PC's only: the next sync shares nothing.
+  assert.deepEqual(readLocalPrivateSkills(root), ['営業部/.claude/skills/visit/'])
 })
 
 test('skillAsk:ask refuses a Skill holding a file the approver could not read, and the Skill screen says why', async () => {

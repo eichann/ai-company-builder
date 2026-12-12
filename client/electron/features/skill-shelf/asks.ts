@@ -155,6 +155,7 @@ export function registerSkillAskIpc(ipc: IpcRegistrar, deps: SkillAskIpcDeps): v
       if (!fs.existsSync(backups)) fs.mkdirSync(backups)
       if (!placeIsSafe(root, rel)) return { success: false, error: SKILL_PLACE_LINKED, approved }
       const staging = path.join(backups, `.skill-ask-${randomBytes(6).toString('hex')}`)
+      let kept: string | null = null
       fs.mkdirSync(staging)
       try {
         for (const f of checked.files) {
@@ -166,10 +167,16 @@ export function registerSkillAskIpc(ipc: IpcRegistrar, deps: SkillAskIpcDeps): v
         if (!back || shelfVersionOf(back.map(f => ({ path: f.path, sha256: sha256Hex(f.bytes) })), sha256Hex) !== checked.version) {
           return { success: false, error: SKILL_PLACE_FAILED, approved }
         }
+        // The server's word right before anything at the place changes: still approved, not placed, and no newer
+        // request for the same place approved meanwhile (an older content never replaces a newer one).
+        const may = await call(companyId, `/skill-asks/${approvalId}/may-place`, 'GET')
+        if (!may) return { success: false, error: SKILL_PLACE_OFFLINE, approved }
+        if (may.status !== 200) return { success: false, error: refusalText(may), approved, code: codeOf(may) }
         if (!placeIsSafe(root, rel)) return { success: false, error: SKILL_PLACE_LINKED, approved }
         if (fs.existsSync(target)) {
-          const kept = moveToBackup(root, 'skill_ask_replaced', [rel], deps.now?.() ?? new Date())
-          if (kept === 'backups') return { success: false, error: SKILL_PLACE_FAILED, approved }
+          const moved = moveToBackup(root, 'skill_ask_replaced', [rel], deps.now?.() ?? new Date())
+          if (moved === 'backups') return { success: false, error: SKILL_PLACE_FAILED, approved }
+          kept = moved
         }
         fs.mkdirSync(path.dirname(target), { recursive: true })
         if (!placeIsSafe(root, rel)) return { success: false, error: SKILL_PLACE_LINKED, approved }
@@ -177,17 +184,35 @@ export function registerSkillAskIpc(ipc: IpcRegistrar, deps: SkillAskIpcDeps): v
       } finally {
         fs.rmSync(staging, { recursive: true, force: true })
       }
-      if (fs.existsSync(path.join(root, '.git'))) deps.makeShared(root, `${rel}/`)
       // 4. Placed: the server keeps it, so this request is never placed again (a lost answer: the card offers
       //    ［もう一度置く］ and the server refuses nothing newer than it; the same files are placed once more).
       const done = await call(companyId, `/skill-asks/${approvalId}/placed`, 'POST', { hash })
+      if (done && done.status === 409 && codeOf(done) === 'SKILL_ASK_SUPERSEDED') {
+        // A newer request was approved between the check and now: take this content away again (kept in .backups)
+        // and put back what stood there, so nothing older is shared over the newer one.
+        takeBack(root, rel, kept, deps.now?.() ?? new Date())
+        return { success: false, error: refusalText(done), approved, code: codeOf(done) }
+      }
       if (!done || done.status !== 200) console.warn('Skill place: the placement was not recorded on the server')
+      if (fs.existsSync(path.join(root, '.git'))) deps.makeShared(root, `${rel}/`)
       return { success: true }
     } catch (error) {
       console.error('Skill place error:', error instanceof Error ? error.message : 'unknown')
       return { success: false, error: SKILL_PLACE_FAILED, approved }
     }
   })
+}
+
+/**
+ * Undo a placement the server refused afterwards: the placed folder to `.backups/<stamp>_skill_ask_superseded`, and
+ * the folder that stood there (`kept`, its `.backups` copy) renamed back — each only with no link on the way.
+ */
+function takeBack(root: string, rel: string, kept: string | null, at: Date): void {
+  if (!placeIsSafe(root, rel)) return
+  if (moveToBackup(root, 'skill_ask_superseded', [rel], at) === 'backups') return
+  if (kept === null) return
+  const copy = path.join(root, kept, ...rel.split('/'))
+  if (kindAt(copy) === 'folder' && placeIsSafe(root, rel)) fs.renameSync(copy, path.join(root, ...rel.split('/')))
 }
 
 /** What is at `abs`, never following a link. */

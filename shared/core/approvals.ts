@@ -158,6 +158,15 @@ export function skillSharePayload(p: { place: string | null; name: string; versi
  * `SKILL_SHARE_SHOWN_BYTES`. A Skill holding anything else (an image, a binary tool) is not asked about: the ask
  * button says why, and the server refuses it.
  */
+/**
+ * Where a Skill asked to be shared lands, as one key (the approval's `skill_destination` field): the company-relative
+ * folder `<place>/.claude/skills/<name>` (`.claude/skills/<name>` at the company root). Requests for the same key
+ * replace each other (approvals.md "Skills asked to be shared": an older content never replaces a newer one).
+ */
+export function skillShareDestination(p: { place: string | null; name: string }): string {
+  return p.place === null ? `.claude/skills/${p.name}` : `${p.place}/.claude/skills/${p.name}`
+}
+
 export const SKILL_SHARE_SHOWN_BYTES = 1024 * 1024
 
 export type SkillShareShowProblem = { code: 'SKILL_ASK_NOT_TEXT'; paths: string[] } | { code: 'SKILL_ASK_TOO_LONG' }

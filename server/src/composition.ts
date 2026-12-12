@@ -1164,6 +1164,7 @@ export function createServices(conn: Database.Database, brokerCipher: BrokerCiph
       },
       files: (member: Member, approvalId: string) => approvals.skillFiles(member, approvalId),
       approve: (member: Member, approvalId: string, body: unknown) => approvals.approve(member, approvalId, body, { skillShare: true }),
+      mayPlace: (member: Member, approvalId: string) => approvals.skillMayPlace(member, approvalId),
       placed: (member: Member, approvalId: string, body: unknown) => approvals.skillPlaced(member, approvalId, body),
       mine: (member: Member) => approvals.mySkillAsks(member),
     },

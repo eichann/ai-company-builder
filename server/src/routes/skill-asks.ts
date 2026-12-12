@@ -8,6 +8,8 @@
  *                                          one only while neither placed nor superseded by a newer approved one
  *   POST /skill-asks/:approvalId/approve { hash, reason }   「承認して置く」: the only route approving such a request
  *                                          (the plain approve refuses it: an older app would not place it)
+ *   GET  /skill-asks/:approvalId/may-place                  asked right before the approver's app writes (approved,
+ *                                          not placed, no newer one approved for the same place)
  *   POST /skill-asks/:approvalId/placed { hash }            the approver's app placed exactly those files (once)
  *
  * 断る is the approval's own send-back (routes/approvals.ts).
@@ -44,6 +46,8 @@ skillAsksRoute.get('/skill-asks/:approvalId/files', companyMember, (c) => answer
 
 skillAsksRoute.post('/skill-asks/:approvalId/approve', companyMember, serviceBody, async (c) =>
   answer(c, await skillAsks.approve(c.var.member, c.req.param('approvalId'), c.var.body)))
+
+skillAsksRoute.get('/skill-asks/:approvalId/may-place', companyMember, (c) => answer(c, skillAsks.mayPlace(c.var.member, c.req.param('approvalId'))))
 
 skillAsksRoute.post('/skill-asks/:approvalId/placed', companyMember, serviceBody, (c) =>
   answer(c, skillAsks.placed(c.var.member, c.req.param('approvalId'), c.var.body)))

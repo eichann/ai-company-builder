@@ -351,7 +351,7 @@ actions:
 `,
   approval: `---
 label: 承認のお願い
-version: 5
+version: 6
 implements: [request, prepared]
 storage: server
 fields:
@@ -367,6 +367,7 @@ fields:
   payload_version:     { label: 中身の版, kind: number, source: server }
   reason:              { label: 理由, kind: long_text, source: server }
   result_operation_id: { label: 操作の控え, kind: text, source: server }
+  skill_destination:   { label: Skill を置く場所, kind: text, source: server }
 links:
   bundle:              { label: まとまり, interface: bundle, cardinality: one, inverse: approvals }
   meeting:             { label: 会議, target: meeting, cardinality: one, inverse: approvals }

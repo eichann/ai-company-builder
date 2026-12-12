@@ -259,3 +259,60 @@ describe('an app that cannot place it never sees or uses it up (P4)', () => {
     expect((await call('GET', co(`/approvals/${made.id}`), undefined, 'ak-mgr-a')).body.data.approval.state).toBe('pending')
   })
 })
+
+describe('an older content never replaces a newer one (supersession)', () => {
+  const approve = (id: string, hash: string) => call('POST', co(`/skill-asks/${id}/approve`), { hash, reason: 'よい' }, 'ak-mgr-a')
+  const mayPlace = (id: string) => call('GET', co(`/skill-asks/${id}/may-place`), undefined, 'ak-mgr-a')
+
+  it('an older pending ask is neither approved nor handed out once a newer one for the same place was approved', async () => {
+    // Two members ask for the same place and name; the newer is approved and placed first.
+    const older = (await ask('both-ask', deptA, 'ak-bob')).body.data.approval
+    const newer = (await ask('both-ask', deptA, 'ak-mgr-b', `${SKILL}新しい方。\n`)).body.data.approval
+    expect((await approve(newer.id, newer.hash)).status).toBe(200)
+    expect((await mayPlace(newer.id)).status).toBe(200)
+    expect((await call('POST', co(`/skill-asks/${newer.id}/placed`), { hash: newer.hash }, 'ak-mgr-a')).status).toBe(200)
+    expect(await call('GET', co(`/skill-asks/${older.id}/files`), undefined, 'ak-mgr-a')).toMatchObject({ status: 409, body: { code: 'SKILL_ASK_SUPERSEDED' } })
+    expect(await approve(older.id, older.hash)).toMatchObject({ status: 409, body: { code: 'SKILL_ASK_SUPERSEDED' } })
+    expect((await call('GET', co(`/approvals/${older.id}`), undefined, 'ak-mgr-a')).body.data.approval.state).toBe('pending')
+    // A newer one only waiting does not stop the older from being approved.
+    const third = (await ask('both-ask-2', deptA, 'ak-bob')).body.data.approval
+    await ask('both-ask-2', deptA, 'ak-mgr-b', `${SKILL}待っているだけ。\n`)
+    expect((await approve(third.id, third.hash)).status).toBe(200)
+    expect((await mayPlace(third.id)).status).toBe(200)
+  })
+
+  it('may-place: only an approved request that is neither placed nor superseded; the requester is no approver', async () => {
+    const made = (await ask('may-place', deptA, 'ak-bob')).body.data.approval
+    expect(await mayPlace(made.id)).toMatchObject({ status: 409, body: { code: 'NOT_APPROVED' } })
+    expect((await approve(made.id, made.hash)).status).toBe(200)
+    expect(await call('GET', co(`/skill-asks/${made.id}/may-place`), undefined, 'ak-bob')).toMatchObject({ status: 403, body: { code: 'NOT_APPROVER' } })
+    expect((await mayPlace(made.id)).body.data).toEqual({ mayPlace: true })
+    expect((await call('POST', co(`/skill-asks/${made.id}/placed`), { hash: made.hash }, 'ak-mgr-a')).status).toBe(200)
+    expect(await mayPlace(made.id)).toMatchObject({ status: 409, body: { code: 'SKILL_ASK_PLACED' } })
+  })
+
+  it('found by where it lands, however many other approvals the company has', async () => {
+    const v1 = (await ask('many-others', deptA, 'ak-bob')).body.data.approval
+    expect((await approve(v1.id, v1.hash)).status).toBe(200)
+    const v2 = (await call('POST', co('/skill-asks'), { place: deptA, name: 'many-others', files: files(`${SKILL}二つめ。\n`) }, 'ak-bob')).body.data.approval
+    expect((await approve(v2.id, v2.hash)).status).toBe(200)
+    // 2,100 other approved Skill asks (another place), changed after v2: more than any company-wide window.
+    const cols = (t: string) => (db.prepare(`SELECT name FROM pragma_table_info('${t}')`).all() as Array<{ name: string }>).map(c => c.name)
+    const copy = (table: string, idCol: string, set: Record<string, string>) => {
+      const names = cols(table)
+      const select = names.map(n => (n === idCol ? '?' : set[n] ?? n)).join(', ')
+      return db.prepare(`INSERT INTO ${table} (${names.join(', ')}) SELECT ${select} FROM ${table} WHERE company_id = ? AND ${idCol} = ?`)
+    }
+    const records = copy('records', 'id', { updated_at: "'2999-01-01T00:00:00.000Z'" })
+    const states = copy('record_state', 'record_id', { updated_at: "'2999-01-01T00:00:00.000Z'", fields: "json_set(fields, '$.skill_destination', 'elsewhere/.claude/skills/x')" })
+    db.transaction(() => {
+      for (let i = 0; i < 2100; i++) {
+        const id = `approval-${String(i).padStart(16, 'f')}`
+        records.run(id, git, v2.id)
+        states.run(id, git, v2.id)
+      }
+    })()
+    expect((await call('GET', co(`/approvals/${v1.id}`), undefined, 'ak-mgr-a')).body.data.approval.skill.superseded).toBe(true)
+    expect(await call('GET', co(`/skill-asks/${v1.id}/files`), undefined, 'ak-mgr-a')).toMatchObject({ status: 409, body: { code: 'SKILL_ASK_SUPERSEDED' } })
+  })
+})

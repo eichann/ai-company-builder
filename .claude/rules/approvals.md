@@ -279,20 +279,30 @@ department's top `.claude/skills/<name>` are places (`shelfPlaceOfSkillFolder`).
 - **Approve without execute; placed once, never over a newer one**: approving records the decision only; the approver's
   app places the files (`skillAsk:place`, `electron/features/skill-shelf/asks.ts`):
   1. `GET /skill-asks/:id/files` (with its `state`) — refused 409 `SKILL_ASK_PLACED` once placed and 409
-     `SKILL_ASK_SUPERSEDED` when a newer request for the same place and name was approved (`skillShareStatus`: an
-     older content never replaces a newer one);
+     `SKILL_ASK_SUPERSEDED`, pending or approved, when a newer request for the same place and name was approved
+     (`skillShareStatus`: an older content never replaces a newer one). Newer = made later; found **by where it lands**
+     — the approval's `skill_destination` field (`skillShareDestination`: `<place>/.claude/skills/<name>`, approval
+     type version 6), every page read, never a company-wide capped scan (Codex review 2: a 2,000-row window let an old
+     request become placeable again);
   2. `verifySkillShareFiles` **computes the approval hash again** from the downloaded bytes (its own sha256 of each)
      and the place, name and version (`skillSharePayload` + `approvalPayloadCanonical`, the server's construction) and
      requires the hash the card showed — another byte or another place cannot pass with hashes the answer supplies —,
      plus the paths, sizes and the version, before anything is sent or written;
   3. `POST /skill-asks/:id/approve` with that hash, only while pending (approved: placing again, not approving twice);
+     the approval itself refuses a superseded request (409 `SKILL_ASK_SUPERSEDED`, checked in the same synchronous
+     stretch as the write, so an older pending request never becomes approved over a newer approved one);
   4. on disk, no link anywhere (`placeIsSafe`): `.backups` a real folder or absent, and every step from the company
      folder to the Skill's folder — department, `.claude`, `skills`, the folder itself — a real folder or absent
      (`SKILL_PLACE_LINKED`), asked before staging and **again right before each change** (after the approval's wait,
      before `.backups` is made, before the old folder is moved and before the rename); staged in `.backups/`, a folder
-     already there moved to `.backups/` (`skill_ask_replaced`), renamed into place, the local private mark taken off;
+     already there moved to `.backups/` (`skill_ask_replaced`), renamed into place. **Right before** the first change at
+     the place the app asks `GET /skill-asks/:id/may-place` (approved, not placed, not superseded; 409 otherwise →
+     nothing at the place changes);
   5. `POST /skill-asks/:id/placed { hash }`: the ledger's `skill_placed` entry (`SKILL_PLACED_ACTION`, no state
-     change, nobody told; once — a second answers `already`; superseded → 409).
+     change, nobody told; once — a second answers `already`; superseded → 409). A 409 `SKILL_ASK_SUPERSEDED` here (a
+     newer one approved between may-place and now) **takes the placement back**: the placed folder to
+     `.backups/<stamp>_skill_ask_superseded`, the folder that stood there renamed back, the private mark kept. Only
+     after the server took it is the local private mark taken off.
   The next sync shares it; the push checker still decides.
 - **［もう一度置く］ is the server's**: the card offers it whenever `skill.viewerMayPlace` (approved, not placed, not
   superseded, the viewer qualifies), so a placement that failed or whose answer was lost is offered again when the card
@@ -301,7 +311,8 @@ department's top `.claude/skills/<name>` are places (`shelfPlaceOfSkillFolder`).
 - Tests: `server/tests/integration/skill-asks.test.ts` (full text, not text / too long, placed once, superseded, the
   header gating and the plain approve), `client/tests/ipc-skill-asks.test.ts` (recomputed hash: other bytes, another
   place; links at `.backups`, `.claude`, `skills`, the folder and one made during the approval; the ask refused; placed
-  told), `decide-watch.test.ts` / `approval-tools.test.ts` (the header), `tests/ui/approval-card.spec.ts` 「a Skill asked
+  told; may-place refused → nothing changes; placed refused → taken back), the server's 「an older content never
+  replaces a newer one」 (approve refused, files refused while pending, found past 2,100 other approvals), `decide-watch.test.ts` / `approval-tools.test.ts` (the header), `tests/ui/approval-card.spec.ts` 「a Skill asked
   to be shared」, `tests/ui/skill-layout.spec.ts` 「a Skill only the member uses…」 (each guard mutation-checked).
 
 ## Not yet
